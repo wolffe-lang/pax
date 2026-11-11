@@ -2737,3 +2737,18 @@ document, and are run unmodified with them.
 | `wolffe-lang/lair` `a3d39ae29854f8ae970fe28bb7b9a9ab3c20a3f8`: `tools/fetch-toolchain`, `tools/lib-toml.sh`, `wolf-toolchain.toml` | the pin | `LAIR_ARCHIVE_DIR` and the archive names it looks for there (`<name>-<version>-<target>.tar.gz`), its digest check either way, `host_target` and `toml_value` (which tools/mkgames calls to name and hold the archives as the engine does), and its std fetch, which has no local source (lair#44) |
 | PAX's own `tools/fetch-retry`, `tests/fetch-retry-selftest` (R9, R11, U9) and the games build's log in the head record of the games' move | this tree | where a source fetch and a download must go, and what a games build fetched before this change (lair 3 times, each archive 3 times, wolf-std 3 times) |
 | git's own documentation of `uploadpack.allowAnySHA1InWant` (`git help config`) | git 2.50 | a fetch by commit from the cache's bare repository, which a ref there also allows |
+
+## sudo with no terminal keeps no record when the parent cannot be read
+
+- **sudoers_timestamp(5)** (sudo 1.9.17p2's page): a record of type `TS_PPID` keeps the parent's
+  pid and the parent's start time; **sudoers(5)**'s `timestamp_type` (`ppid`, and `tty` with no terminal behaving
+  as `ppid`) and its security notes (the parent's start time recorded "on systems where a process's start time can
+  be queried"); **sudo(8)** for `-S`.
+- **getppid(2)**, **setsid(2)**, **proc_pid_stat(5)** (`session`, `tty_nr`, `starttime`) and **credentials(7)**
+  (man-pages 6.7) for the probe's two sessions.
+- PAX's own `user/sudo/sudo.lu` (`ts_key`, `start_of`, `authenticate`), `user/auth/secret.lu` (the session and
+  terminal read from `/proc/self/stat`), `kernel/sched` (`reparent`: an ending process's children go to nobody
+  once pid 1 has ended; `start_thread`: a process the kernel starts has parent 0 and a session of its own),
+  `kernel/kmain_console.lu` (the run list: the next command once every process has ended), `kernel/user` (the
+  run list's init status, the last parentless exit's) and the terminal record's probe `user/elf/sudotty.c`.
+- No sudo source, no kernel's source of any OS, no C library's source.
