@@ -51,6 +51,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
     the start. After four rounds it waits under the lock, as every other take does.
     - The wait reads only the holder's processor record, a count of the mm words it has given back. It never reads the
       word, whose area a sibling's exec moves and a reap frees.
+    - A busy word is reserved for its waiter, under the kernel lock. The sibling that just gave the word back then yields
+      its next call to the waiter, rather than winning every race for it on a crowded host. Faults, copies and the
+      teardowns ignore the reservation, and a stale one is cleared by the next call that finds it.
+    - MM-ENTRY-ROUNDS prints the round at which each call got its word. It is red when 1% or more of the calls that
+      waited reached the fourth round.
     - MM-ENTRY-OFFLOCK holds the memory calls' spin for an mm word under the kernel lock to under 1% of the memory
       kind's churn. It prints the waits off the lock, their rounds and their fallbacks.
     - Two guards run in the memory kind: MEM-EXEC-WAIT, a sibling's exec while another's call waits off the lock; and
