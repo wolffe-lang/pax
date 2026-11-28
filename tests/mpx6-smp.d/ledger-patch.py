@@ -9,7 +9,8 @@
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
 #                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
 #                     `spun += 1`, `lockled.took(lock, t0, spun)`, `use clock`, `testwords.ledger_clock(t2,
-#                     clock.now_ns())`, `testwords.ledger_gave_call()`, `lockled.took_tlb(w, t0, spun)`,
+#                     clock.now_ns())`, `testwords.ledger_gave_call()`, `var holder: u64 = 0`, `holder = seen`,
+#                     `lockled.took_tlb(w, t0, spun, holder)`,
 #                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
 #                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
 #                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot()`), and every line it removes comes back with
@@ -51,7 +52,10 @@ FORMS = [
     r'testwords\.ledger_clock\(t2, clock\.now_ns\(\)\)',
     # stage 3a, unit 2 (lockled's new words and kinds 4-6): kernel/tlb's spin for the shoot word and the mm class,
     # kernel/sched's switch and mm take, kernel/paging's user-half writes, the runtime's allocator
-    r'lockled\.took_tlb\(w, t0, spun\)',
+    # §13 (b), the holder's call word: the owner the spin last saw, in a local of the hook's own, passed to lockled
+    r'var holder: u64 = 0',
+    r'holder = seen',
+    r'lockled\.took_tlb\(w, t0, spun, holder\)',
     r'lockled\.gave_tlb\(w\)',
     r'lockled\.at_switch\(percpu\.index\(\)\)',
     # the space the word's area owns (owns is 1 or 0): a vfork child's own word, borrowing its parent's space, records 0
