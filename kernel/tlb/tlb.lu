@@ -341,6 +341,19 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
         if sent & (1 << i) != 0 {
             let r = record(i)
             var busy = false
+            // plant stopdeaf (stage 3a, unit 2): a deaf wait before the shipped one: a STOPPED target not counted as
+            // answered, and this processor's own mailbox (the end's STOP) not answered while it waits
+            while percpu.get(r, percpu.TLB_ACK) != g {
+                // # Safety: as above.
+                let now = unsafe { pax_rdtsc() }
+                if klock_holder(i) {
+                    until = now + TSC_BOUND
+                    busy = true
+                } else if now > until {
+                    panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)
+                }
+                sync.relax()
+            }
             // px166 (stage 3a, unit 2): a target the end's or a panic's STOP has
             // halted is answered (it never runs again); this processor's own
             // STOP, the only request its mailbox can hold now, answered too
