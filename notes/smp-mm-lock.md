@@ -210,3 +210,55 @@ wait is now said with the call it was made in and its holder's call.
 
 **Not in this unit:** returning from a memory call without retaking the kernel lock would remove the second hold.
 That changes the system call's return path, so it is left to a later unit.
+
+## The memory call's entry, off the kernel lock (2026-11-28)
+**Why.** In the memory kind at 16 processors, a memory call that found its space's mm word busy spun for it holding the
+kernel lock. Every other processor then waited for the kernel lock behind it, and the convoy filled the window:
+- the memory calls' entries spun 82-91% of the churn's window for an mm word under the kernel lock;
+- an `mmap`'s longest kernel lock hold, 255.68 ms, was that entry's own mm wait;
+- the lock was held 0.99 of the window.
+
+**What changed.**
+- **The try.** The entry looks at its word under the kernel lock. If another processor holds it, the entry reads that
+  processor's give count (the mm words it has given back) and looks at the word again.
+- **The wait.** If the same processor still holds the word, the entry gives the kernel lock back and waits for the
+  count to move, answering its own shootdowns. Then it takes the lock again and tries from the start.
+- **The take.** A word that reads free is taken at once: no processor can take an mm word while this one holds the
+  kernel lock.
+- **The bound.** After four rounds the entry waits under the lock, as every other take does, so a bounded convoy
+  replaces an entry that starves.
+- **Unchanged:** every other mm take, and the rule that only the kernel lock's holder takes an mm word.
+
+**Why the wait reads the holder's processor, not the word.** The word lives in a process area, and areas are unmapped:
+a sibling's exec moves the old leader's area, and a reap frees a collected slot's. A wait that polled the word could
+still be reading it after an exec ended its thread and moved the area, and then fault in the kernel. Processor records
+are mapped before their processor runs and never unmapped.
+- **The count cannot be missed.**
+  - Each processor writes its own count, after the word's release store, and the count only grows.
+  - The entry reads it between two looks that see the word held. No processor can take a word meanwhile, so the
+    holder's give of that word moves the count past the value read.
+  - A thread never leaves its processor holding a word, so the give is that processor's.
+- **A holder that goes away** still ends the wait.
+  - A holder ended in place finishes its call and gives the word back.
+  - A holder stopped for the end, or for a panic, stops every processor: the waiter answers its own STOP in the wait.
+  - Failing both, the wait ends at the shootdowns' 1 s bound.
+
+**Predictions, with what would falsify each.** Memplain, the memory kind without the forcing words, unless said:
+- **MM-ENTRY-OFFLOCK:** the entries' spin under the kernel lock falls under 0.1% of the window at 2 and 16. Falsified at
+  1%, the row's gate.
+- **Fallbacks:** none at 2, and under 1% of the waits off the lock at 16. More would mean the entry starves.
+- **Waits:** the longest mm wait under the kernel lock, now only faults, copies and teardowns, is under 5 ms at 2 and
+  under 50 ms at 16. The longest kernel lock wait at 16 is under 51 ms.
+- **The lock's use at 16:** 0.10-0.40 of the window. Falsified at 0.5. Each processor's kernel lock spin at 16 is under
+  30%, falsified over 40%.
+- **The lock's use at 2:** 0.03-0.08. Falsified at 0.15.
+- **The build is not expected to move.** Its mm waits are made in the middle of other calls (copies to user memory,
+  `execve`, exit), not at the memory calls' entries, whose spin there read 0.01% of the window.
+  - Its lock use stays 0.50-0.56 at four jobs, falsified under 0.47 or over 0.60.
+  - Its kernel lock spin and its mm contention stay where they were, and their named misses stay.
+- **The guards:** MEM-EXEC-WAIT and MEM-VFORK-WAIT are green in every boot.
+  - In the forced image, at least one waiter is refused after an exec ended it, and at least one vfork child's wait
+    ends at its own word. That shows the window was hit.
+  - A plant that restores the poll of the word faults in MEM-EXEC-WAIT. MEM-VFORK-WAIT stays green under it, since the
+    parent's word reads free before its area is reaped.
+
