@@ -52,6 +52,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   byte snapshots and independent object checks. The leading-directory obstruction case in den#185 now
   requires an ordinary pre-write refusal, without a known-failure allowance. The merge-safety defect
   predates this repin and is also reproduced with the previous Den pin.
+  The pin scope is no row worse than before, with merge refusal now correct: each context retains
+  64 PASS, exactly 16 unchanged missing-helper FAILs (den#190) and four identity PASS records. The
+  independent CI adapter preserves raw exit 1 and refuses any changed helper envelope or legacy failure.
   Test-only witness programs are not added to distribution roots.
 
 - **Lock ranks and a ledger per lock word, in the test kernel only.** A kernel built with `tools/build-kernel
