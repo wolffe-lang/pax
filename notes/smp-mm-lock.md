@@ -189,5 +189,24 @@ where the timed bounds are, and printed elsewhere.
 **Kept in sight:** every ledger-kind boot still prints MM-OFF-KLOCK's reading against its old bound, as
 `MISS MM-OFF-KLOCK`. It is never red.
 
+**A second prediction failed: the kernel lock's use at four jobs of the build.** It was predicted at 0.15-0.35 of
+the wall, falsified over 0.5. It read 0.50, then 0.53.
+- The largest key there is `execve`, at 0.21 of the holds: 12 holds of 19.9 ms each, against 9.3 ms each at one job.
+  `execve`'s memory half belongs to the next unit.
+- The file calls' holds grow at four jobs too (`statx` 18.3 to 36.4 us, `getdents64` 10.1 to 33.4 us).
+- The build prints this reading in every boot as `MISS MM-BUILD-USE`, beside MM-OFF-KLOCK's. It is never red, and
+  this unit changes nothing for it.
+
+**The memory kind's waits, read where they were meant.** The predictions for its ordinary churn and its convoy were
+exceeded in every boot of the head. Those boots carry the plants' forcing words, though, and their gaps set exactly
+these figures: `pax.framesgap=20` adds 20 us to every frame allocation, so the convoy's 16,384 pages take 327.7 ms of
+its 356 ms. A second image, `memplain`, runs the same kind at 2 and 16 without the forcing words. The predictions are
+judged there:
+- the churn's longest mm and kernel lock waits;
+- the convoy's three clauses: the `mmap`'s time, the sibling's wait and the longest kernel lock wait.
+
+The forced boots print the same figures and say why they are not judged; a green head is green in both. Each longest
+wait is now said with the call it was made in and its holder's call.
+
 **Not in this unit:** returning from a memory call without retaking the kernel lock would remove the second hold.
 That changes the system call's return path, so it is left to a later unit.
