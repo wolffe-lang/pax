@@ -1266,6 +1266,13 @@ fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: boo
 /// Only then the point of no return: the program's name (the
 /// filename's last component; the file's own name for AT_EMPTY_PATH:
 /// measured), its open file (`/proc/self/exe`), and px14's resets.
+/// px166 (stage 3a, unit 2): an exec's new space given up before it was
+/// handed over (no thread has run in it; tests/mpx6-smp.d/mm-census.py
+/// names it).
+fn drop_unborn(space: u64) {
+    let _freed = paging.free_user(space)
+}
+
 fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> u64 {
     let a = area()
     let pml4 = paging.live()
@@ -1362,7 +1369,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     }
     let entry = elf.load(file, size, space)
     if entry == 0 || !map_stack(space) {
-        let _freed = paging.free_user(space)
+        drop_unborn(space)
         files.exec_drop(o)
         return NEG_ENOMEM
     }
@@ -1387,6 +1394,11 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         log.end()
     }
     sched.trace_exec_tid() // px102: GETEVENTMSG's former thread id at PTRACE_EVENT_EXEC
+    // px166 (stage 3a, unit 2): the area's mm word, taken before the others
+    // end (a call of theirs in flight off the kernel lock finishes first) and
+    // held across the area's move to this slot, the vm words' restart and the
+    // switch to the new space; given back where the area then lies
+    let (mw, ms) = sched.mm_take(sched.self_slot())
     sched.exec_alone()
     let na = area()
     cred.exec(na, eu, eg) // px39: the saved and file-system ids become the effective ids; px103: raised by the file's set-ID bits
@@ -1401,6 +1413,9 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     vm.start(na, image_top(file))
     files.set_exe(na, o) // px26: /proc/self/exe; px56: the program's open file
     sched.exec_current(space, entry, sp, 0, nl)
+    if mw != 0 {
+        sched.mm_give_self(ms)
+    }
     sched.set_self_xname(w0, w1) // px56: its name, the record's own words
     fpu.exec(sched.self_slot())
     k = 0
