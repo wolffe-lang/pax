@@ -207,6 +207,27 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            cpu 0 took net (rank 15) holding console (rank 20)` and panics (`PANIC lock rank: …`), and
                            no other bad line; both words' start lines said.
 
+  Stage 3a, unit 2 (the memory calls off the kernel lock):
+  ledger      MM-OFF-KLOCK munmap (`sys:11`) under 0.05 of the kernel lock's hold cycles over the window.
+  build       MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
+                           0.05 of the hold cycles at the most jobs; on the shipped kernel's build, not asked.
+  memory (--lockled; the test build, `pax.smpdebug`, at 2 and 16)
+              MEM-FRAMES-EXACT  churners (a process a processor, every second one with a second thread) map, unmap,
+                           protect and move the break for 2 s, stamping every page and checking the stamps before each
+                           unmap: free memory settled after the churn exactly what it was before, every churner line
+                           said, no stamp of another found, no call failed.
+              MEM-BRK-ONE  two threads racing brk: every page under the final break read and written, the page above it
+                           faults, free memory after the racing process exactly what it was before.
+              MEM-TLB      64 rounds of a reader loading a page while its sibling unmaps it and then says so: the reader's
+                           next load faults in every round (no stale read), and none times out.
+              MEM-CONVOY   one thread's eager 64 MiB mmap while its sibling calls brk: the mmap's time, the sibling's
+                           wait against it, and the longest kernel lock wait since the boot after it (printed; red only
+                           when its line is missing or the mmap failed).
+              MEM-END      the end asked while another process's two threads unmap pages: every application processor
+                           stopped for the end and no bad line.
+              LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
+                           the head (5 ms at 2, 50 ms at 16; the kernel lock's, plus 1 ms).
+
 A row prints `PASS ROW tag: …` or `FAIL ROW tag: …`, a row this boot does not ask `NOT-ASKED ROW
 tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed.
 """
@@ -227,14 +248,15 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-ONE', 'SMP-CAP', 'SMP-DEAD', 'SMP-PARK', 'SMP-END-NOOFF', 'SMP-PANIC-STOP', 'SMP-PANIC-TWO',
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
-        'LOCK-RANK-CLEAN', 'LOCK-WAIT']
+        'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
+        'MEM-END']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank'))
+                                                  'rank', 'memory'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--smp', required=True, type=int)
@@ -439,6 +461,12 @@ def klock_longwait(d, hz):
         return ''
     w, i = max(lw)
     return f'; longest single wait since the boot {w / hz * 1e6:.1f} us (cpu {i})'
+
+
+def mm_share(d, keys):
+    # the named keys' hold cycles against every key's, over a window (0 when nothing was held)
+    tot = sum(k['hold'][0] for k in d['keys'].values())
+    return sum(d['keys'].get(k, dict(hold=(0, 0)))['hold'][0] for k in keys) / tot if tot else 0.0
 
 
 def klock_wait(d):
@@ -1433,6 +1461,7 @@ elif a.kind == 'build':
         snaps[(int(mm[1]), int(mm[2]), mm[3])] = klock_parse(mm[4])
     if snaps:
         hz, waits, holds = tsc_hz(), [], []
+        mm_tot, mm_word = None, ''
         for j in sorted({k[1] for k in snaps}):
             ds = [klock_delta(snaps[(r, j, 'before')], snaps[(r, j, 'after')]) for r in range(3)
                   if snaps.get((r, j, 'before')) and snaps.get((r, j, 'after'))]
@@ -1453,6 +1482,7 @@ elif a.kind == 'build':
                     if k.get('longest') is not None:
                         t['longest'] = max(t['longest'] or 0, k['longest'])
             word = {1: 'one job', 2: 'two jobs', 3: 'three jobs', 4: 'four jobs'}.get(j, f'{j} jobs')
+            mm_tot, mm_word = tot, word  # the most jobs last (stage 3a, unit 2: MM-OFF-KLOCK)
             if not tot['cpus']:
                 waits = ['one processor: the ledger writes no cpu lines there, so no spin']
             else:
@@ -1461,6 +1491,16 @@ elif a.kind == 'build':
             holds.append(f'{word}: ' + '; '.join(klock_holds(tot, hz)))
         ok('KLOCK-WAIT', '; '.join(waits) + ' (printed)')
         ok('KLOCK-HOLDS', ' | '.join(holds) + ' (printed)')
+        # stage 3a, unit 2: brk and mmap together under 0.05 of the kernel lock's hold cycles at the most jobs
+        if mm_tot is not None:
+            sh = mm_share(mm_tot, ('sys:12', 'sys:9'))
+            txt = f"{mm_word}: brk (sys:12) and mmap (sys:9) {sh:.2f} of the kernel lock's hold cycles"
+            if sh >= 0.05:
+                fail('MM-OFF-KLOCK', txt + ' (0.05 at most)')
+            else:
+                ok('MM-OFF-KLOCK', txt + ' (under 0.05)')
+    else:
+        not_asked(['MM-OFF-KLOCK'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
 
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
@@ -1547,6 +1587,14 @@ elif a.kind == 'ledger':
                 ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'], hz)) + ' (printed)')
         ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
+        # stage 3a, unit 2: munmap's share of the kernel lock's hold cycles over the window, under 0.05 once it runs off
+        # the lock (0.78-0.86 before the split)
+        sh = mm_share(d, ('sys:11',))
+        txt = f"munmap (sys:11) {sh:.2f} of the kernel lock's hold cycles over the window"
+        if sh >= 0.05:
+            fail('MM-OFF-KLOCK', txt + ' (0.05 at most)')
+        else:
+            ok('MM-OFF-KLOCK', txt + ' (under 0.05)')
     bad = bad_lines()
     if bad:
         why.append(f'the kernel said: {bad[:3]}')
@@ -1617,6 +1665,152 @@ elif a.kind == 'build-cost':
                              f'three boots); noise one job {100 * noise[0]:.0f}%, four jobs {100 * noise[1]:.0f}% (the larger '
                              f'spread); {verdict} (printed)')
 
+elif a.kind == 'memory':
+    # stage 3a, unit 2: the memory calls, several processors at once. Each row's lines as the probe writes them
+    # (tests/mpx6-smp.d/probe.c's `memory` mode); the kernel lock's ledger read around the churn and the convoy.
+    hz = tsc_hz()
+    kreads = {int(mm[1]): mm[2] for mm in re.finditer(r'^SMP-MEM klock (\d+) begin\n(.*?)^SMP-MEM klock \1 end$',
+                                                       text, re.M | re.S)}
+    # MEM-FRAMES-EXACT
+    why = []
+    b4 = re.search(r'^SMP-MEM churn before free-kb (\d+)$', text, re.M)
+    af = re.search(r'^SMP-MEM churn after free-kb (\d+) settle-ms (\d+) left (\d+)$', text, re.M)
+    hd = re.search(r'^SMP-MEM churn processes (\d+) threads (\d+) ms (\d+)$', text, re.M)
+    ch = [dict(pid=int(m[1]), tid=int(m[2]), ops=int(m[3]), corrupt=int(m[4]), failed=int(m[5])) for m in
+          re.finditer(r'^SMP-MEM churner pid (\d+) tid (\d+) ops (\d+) mmap \d+ munmap \d+ mprotect \d+ brk \d+ '
+                      r'corrupt (\d+) failed (\d+)$', text, re.M)]
+    if not (b4 and af and hd):
+        why.append('the churn\'s lines missing: ' + ', '.join(n for n, m in (('before', b4), ('after', af),
+                                                                             ('processes', hd)) if not m))
+    else:
+        bk, ak = int(b4[1]), int(af[1])
+        if ak != bk:
+            why.append(f'free memory after the churn {ak} kB, before it {bk} kB: {abs(ak - bk)} kB '
+                       f'{"lost" if ak < bk else "gained"}')
+        if int(af[3]):
+            why.append(f'{af[3]} processors still ran a churner after the settle')
+        if len(ch) != int(hd[2]) or not ch:
+            why.append(f'{len(ch)} of {hd[2]} churner lines')
+    for c in ch:
+        if c['corrupt']:
+            why.append(f'a churner found another\'s stamp in its pages: pid {c["pid"]} tid {c["tid"]} corrupt {c["corrupt"]}')
+        if c['failed']:
+            why.append(f'a churner\'s calls failed: pid {c["pid"]} tid {c["tid"]} failed {c["failed"]}')
+        if not c['ops']:
+            why.append(f'a churner made no call: pid {c["pid"]} tid {c["tid"]}')
+    if why:
+        fail('MEM-FRAMES-EXACT', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-FRAMES-EXACT', f'free memory {b4[1]} kB before the churn and after it (settled in {af[2]} ms); '
+                               f'{len(ch)} threads of {hd[1]} processes, {sum(c["ops"] for c in ch)} calls, no stamp of '
+                               f'another found')
+    # MEM-BRK-ONE
+    why = []
+    bb = re.search(r'^SMP-MEM brk before free-kb (\d+)$', text, re.M)
+    br = re.search(r'^SMP-MEM brk rounds (\d+) base (\S+) final (\S+) pages (\d+) below-ok (\d+) above-faulted (\w+)$',
+                   text, re.M)
+    ba_ = re.search(r'^SMP-MEM brk after free-kb (\d+) settle-ms (\d+) left (\d+)$', text, re.M)
+    if not (bb and br and ba_):
+        why.append('the brk race\'s lines missing')
+    else:
+        if br[5] != br[4]:
+            why.append(f'{br[5]} of the {br[4]} pages under the final break read and written')
+        if br[6] != 'yes':
+            why.append('the page above the final break did not fault')
+        if ba_[1] != bb[1]:
+            why.append(f'free memory after the race {ba_[1]} kB, before it {bb[1]} kB')
+        if int(ba_[3]):
+            why.append(f'{ba_[3]} processors still ran the racing process after the settle')
+    if why:
+        fail('MEM-BRK-ONE', '; '.join(why))
+    else:
+        ok('MEM-BRK-ONE', f'two threads, {br[1]} moves of the break each: the final break {br[3]}, all {br[4]} pages under '
+                          f'it read and written, the page above it faulted; free memory {bb[1]} kB before and after')
+    # MEM-TLB
+    why = []
+    tl = re.search(r'^SMP-MEM tlb rounds (\d+) faulted (\d+) stale (\d+) timeout (\d+) apart (\d+)$', text, re.M)
+    if not tl:
+        why.append('no `SMP-MEM tlb` line')
+    else:
+        r_, f_, s_, t_ = (int(tl[i]) for i in (1, 2, 3, 4))
+        if r_ != 64:
+            why.append(f'{r_} of 64 rounds')
+        if s_:
+            why.append(f'{s_} of {r_} rounds read the page after its unmap returned')
+        if t_:
+            why.append(f'{t_} rounds neither faulted nor read in 5 s')
+        if f_ + s_ + t_ != r_:
+            why.append(f'{f_} faulted, {s_} stale and {t_} timed out of {r_} rounds')
+    if why:
+        fail('MEM-TLB', '; '.join(why))
+    else:
+        ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the unmap faulted; reader and unmapper seen on two '
+                      f'processors in {tl[5]}')
+    # MEM-CONVOY (printed)
+    cv = re.search(r'^SMP-MEM convoy mmap-us (\d+) mmap-ret (\S+) brk-us (\d+) brk-late-us (\d+) a-cpu (\S+) b-cpu (\S+)$',
+                   text, re.M)
+    if not cv:
+        fail('MEM-CONVOY', 'no `SMP-MEM convoy` line')
+    elif cv[2] != 'ok':
+        fail('MEM-CONVOY', f'the 64 MiB mmap failed: {cv[2]}')
+    else:
+        mu, bu, late = int(cv[1]), int(cv[3]), int(cv[4])
+        kl = klock_parse(kreads.get(3, '')) if 3 in kreads else None
+        lw = ''
+        if kl and hz:
+            lws = [(c['longwait'], i) for i, c in kl['cpus'].items() if c.get('longwait') is not None]
+            if lws:
+                w, i = max(lws)
+                lw = f'; the longest kernel lock wait since the boot {w / hz * 1000:.2f} ms (cpu {i})'
+        ratio = bu / mu if mu else 0
+        ok('MEM-CONVOY', f'the eager 64 MiB mmap took {mu / 1000:.1f} ms; its sibling\'s brk, {late / 1000:.1f} ms after it '
+                         f'began, waited {bu / 1000:.1f} ms ({ratio:.2f} of it){lw}; a-cpu {cv[5]} b-cpu {cv[6]} '
+                         f'(printed: the head\'s prediction 0.5-1.5 of the mmap, '
+                         f'{"held" if 0.5 <= ratio <= 1.5 else "NOT held"})')
+    # MEM-END
+    why = []
+    if 'SMP-END asking reboot(2) halt' not in text:
+        why.append('no `SMP-END asking reboot(2) halt`')
+    want = STOP_LINE.format(n=N - 1)
+    if N > 1 and want not in text:
+        why.append(f'no `{want}`')
+    bad = bad_lines(ending=True)
+    if bad:
+        why.append(f'the kernel said: {bad[:3]}')
+    if why:
+        fail('MEM-END', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-END', f'the end asked while another process unmapped: {N - 1} application processors stopped, no bad line')
+    # LOCK-WAIT and KLOCK-WAIT over the churn, printed, the longest single waits against the head's prediction
+    bound = 5.0 if N <= 2 else 50.0
+    p0, p1 = (klock_parse(kreads[r]) if r in kreads else None for r in (0, 1))
+    if p0 and p1:
+        d = klock_delta(p0, p1)
+        lws = [(c['longwait'], i) for i, c in p1['cpus'].items() if c.get('longwait') is not None]
+        txt = f"the churn: spin over the window's wall by processor {klock_wait(d)}%"
+        if lws and hz:
+            w, i = max(lws)
+            ms = w / hz * 1000
+            txt += (f'; longest single wait since the boot {ms:.2f} ms (cpu {i}), '
+                    f'{"within" if ms <= bound + 1 else "past"} the prediction for the head ({bound + 1:.0f} ms at {N})')
+        ok('KLOCK-WAIT', txt + ' (printed)')
+        if a.lockled:
+            l0, l1 = lock_parse(kreads[0]), lock_parse(kreads[1])
+            if l0 and l1:
+                txt = 'the churn: ' + '; '.join(lock_wait(l0, l1, d['wall'], hz))
+                mm = lock_sums(l1).get('mm')
+                if mm is None:
+                    txt += '; no mm word (the kernel lock serializes the calls)'
+                elif hz:
+                    ms = mm['longwait'] / hz * 1000
+                    txt += (f'; the longest single mm wait {ms:.2f} ms (cpu {mm["lwcpu"]}), '
+                            f'{"within" if ms <= bound else "past"} the prediction for the head ({bound:.0f} ms at {N})')
+                ok('LOCK-WAIT', txt + ' (printed)')
+            else:
+                fail('LOCK-WAIT', 'no lock ledger in /proc/pax-klock around the churn (no `lock-ranks` line)')
+    else:
+        fail('KLOCK-WAIT', f'{len(kreads)} reads of /proc/pax-klock, want the churn\'s two (0 and 1)')
+
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
 # SMP-PARK (every kind): the boot's own check that exec's parked-space table holds two held spaces at once and
@@ -1675,7 +1869,7 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
