@@ -46,6 +46,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   - Each longest wait names the call it was made in and its holder's call. The build prints LOCK-WAIT, the mm holds by
     call with the mean `mmap` hold, and the lock's use at four jobs: `MISS MM-BUILD-USE` when it is over the
     prediction's 0.5.
+  - A memory call no longer waits for its space's mm word under the kernel lock. When the word is busy, the call gives
+    the kernel lock back, waits for the holder's processor to give a word back, takes the lock again and tries from
+    the start. After four rounds it waits under the lock, as every other take does.
+    - The wait reads only the holder's processor record, a count of the mm words it has given back. It never reads the
+      word, whose area a sibling's exec moves and a reap frees.
+    - MM-ENTRY-OFFLOCK holds the memory calls' spin for an mm word under the kernel lock to under 1% of the memory
+      kind's churn. It prints the waits off the lock, their rounds and their fallbacks.
+    - Two guards run in the memory kind: MEM-EXEC-WAIT, a sibling's exec while another's call waits off the lock; and
+      MEM-VFORK-WAIT, a vfork child's calls through its parent's group's end. The test word `pax.entrygap` widens their
+      window in the forced image.
   - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
     previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
   - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`. The ledger
