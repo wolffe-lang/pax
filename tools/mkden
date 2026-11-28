@@ -163,7 +163,10 @@ cp "$w/a/out/den" "$bin"
 chmod 755 "$bin"
 readelf -hW "$bin" | grep -Eq 'Type: +EXEC' || die "den is not ET_EXEC"
 ! readelf -lW "$bin" | grep -q INTERP || die "den has a PT_INTERP (not static)"
-"$bin" --version >&2 || die "den --version"
+app=$("$bin" --version) || die "den --version"
+[[ "$app" != *$'\n'* ]] || die "den --version is not one line"
+printf '%s\n' "$app" >&2
+printf 'den %s\nwolf %s\nlupin %s\nstd %s\napplication %s\nbuilds 4 identical; checkouts 2\n' "$DEN_REV" "$wline" "$lline" "$srev" "$app" > "$out/source.txt"
 printf '%s %s %s\n' den "$(sha256_of "$bin")" "$(wc -c < "$bin" | tr -d ' ')" | tee "$out/sums.txt"
 strip -o "$w/den.stripped" "$bin"
 printf 'den built four times (two checkouts, den'"'"'s tools/mkden twice in each), the same digest (%s); stripped: %s bytes, sha256 %s (not installed)\n' \
