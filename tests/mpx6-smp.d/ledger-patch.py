@@ -144,7 +144,16 @@ BASE = {
     'kernel/klock/klock.lu': 'use percpu\n\npub fn leave() {\n    depth_down()\n    release()\n}\n',
     'kernel/procfs/procfs.lu': 'pub const ENTRIES: u64 = 69\npub const NONE: u64 = 69\n\npub fn fixed(e: u64) -> bool {\n'
                                '    e < PIDDIR || e == CMDLINE\n}\n\npub fn name(e: u64) -> str {\n    if e == CMDLINE { return "cmdline" }\n    ""\n}\n',
-    'kernel/sched/sched.lu': 'pub fn run_next() {\n    switch()\n}\n',
+    'kernel/sched/sched.lu': 'use tlb\n\nfn run_next() -> u64 {\n    switch()\n}\n\npub fn mm_take(s: u64) -> (u64, u64) {\n'
+                             '    let w = own_area(o) + A_MM * 8\n    (w, tlb.lock(w))\n}\n',
+    # stage 3a, unit 2: kernel/tlb's spin for the mm and shoot words, kernel/paging's user-half writes, the runtime's
+    # allocator
+    'kernel/tlb/tlb.lu': 'use percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n    while !held {\n'
+                         '        if !held {\n            answer()\n        }\n    }\n    saved\n}\n\npub fn unlock(w: u64, saved: u64) {\n'
+                         '    store(w)\n    sync.irq_restore(saved)\n}\n',
+    'kernel/paging/paging.lu': 'use tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
+                               '    write(pml4, va, pa, flags)\n}\n',
+    'kernel/heap/heap.lu': 'use sync\n\nexport fn wolf_alloc(size: i64, align: i64) -> *u8 {\n    alloc(size, align)\n}\n',
     'kernel/sync/sync.lu': 'extern "c" fn pax_pause()\n\npub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n'
                            '    spin(lock)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n    store(lock)\n'
                            '    irq_restore(saved)\n}\n',
@@ -167,10 +176,25 @@ HOOKED = {
                            '    spin(lock)\n    lockled.took(lock, t0)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n'
                            '    lockled.gave(lock)\n    store(lock)\n    irq_restore(saved)\n}\n',
     # stage 3a, unit 2: the hold closed as the memory call gives the lock back, a fresh one opened as it takes it again
-    'kernel/user/user.lu': 'use testwords\n\nfn mem_call(nr: u64) -> u64 {\n    if off {\n        testwords.ledger_gave()\n'
+    'kernel/user/user.lu': 'use testwords\n\nfn mem_call(nr: u64) -> u64 {\n    if off {\n        testwords.ledger_gave_call()\n'
                            '        klock.give_for_call()\n    }\n    call()\n    if off {\n        let t0 = testwords.ledger_now()\n'
                            '        klock.take_after_call()\n        testwords.ledger_took_sys(nr, t0)\n        sched.ambient_resume()\n'
                            '    }\n    0\n}\n',
+    # stage 3a, unit 2: kind 4 at the switch, the mm word's recorded PML4 for kind 5
+    'kernel/sched/sched.lu': 'use lockled\nuse tlb\n\nfn run_next() -> u64 {\n    lockled.at_switch(percpu.index())\n    switch()\n}\n\n'
+                             'pub fn mm_take(s: u64) -> (u64, u64) {\n    let w = own_area(o) + A_MM * 8\n'
+                             '    lockled.mm_for(w, field(o, offset_of(Thread, cr3)))\n    (w, tlb.lock(w))\n}\n',
+    # the shoot word and the mm class counted as kernel/sync's words are
+    'kernel/tlb/tlb.lu': 'use lockled\nuse percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n'
+                         '    let t0 = lockled.now()\n    var spun: u64 = 0\n    while !held {\n        if !held {\n            spun += 1\n'
+                         '            answer()\n        }\n    }\n    lockled.took_tlb(w, t0, spun)\n    saved\n}\n\n'
+                         'pub fn unlock(w: u64, saved: u64) {\n    lockled.gave_tlb(w)\n    store(w)\n    sync.irq_restore(saved)\n}\n',
+    # kind 5: a user-half write checked against the recorded PML4s, the space's other processors given
+    'kernel/paging/paging.lu': 'use lockled\nuse tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
+                               '    lockled.at_table(pml4, va, tlb.user_of(pml4)) // kind 5\n    write(pml4, va, pa, flags)\n}\n',
+    # kind 6: the runtime's allocation without the kernel lock
+    'kernel/heap/heap.lu': 'use lockled\nuse sync\n\nexport fn wolf_alloc(size: i64, align: i64) -> *u8 {\n    lockled.at_alloc()\n'
+                           '    alloc(size, align)\n}\n',
 }
 
 
@@ -210,8 +234,9 @@ def selftest():
             print(f'{"PASS" if ok else "FAIL"} LEDGER-PATCH-SELFTEST {name}: patch {"green" if not wp else "red"}, kernel '
                   f'{"green" if not wk else "red"}' + ('' if ok else f'; {wp[:2]} {wk[:2]}'))
         run('the ledger as a patch on a clean kernel: both green', BASE, HOOKED, True, True)
-        run('the patch reaches kernel/sched too: red', BASE, {**HOOKED, 'kernel/sched/sched.lu': 'pub fn run_next() {\n    testwords.ledger_gave()\n    switch()\n}\n'},
-            False, True, says=r'it touches')
+        run('the patch reaches kernel/vm too: red', {**BASE, 'kernel/vm/vm.lu': 'pub fn brk() {\n    grow()\n}\n'},
+            {**HOOKED, 'kernel/vm/vm.lu': 'pub fn brk() {\n    testwords.ledger_gave()\n    grow()\n}\n'}, False, True,
+            says=r'it touches')
         run('the patch takes the lock itself: red', BASE, {**HOOKED, 'kernel/klock/klock.lu': HOOKED['kernel/klock/klock.lu'].replace(
             '    testwords.ledger_gave()\n', '    testwords.ledger_gave()\n    klock.enter()\n')}, False, True, says=r"not of the ledger's forms")
         run('the patch masks interrupts: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu': HOOKED['kernel/interrupts/interrupts.lu'].replace(
@@ -225,8 +250,8 @@ def selftest():
         run('kernel/ still calls the ledger: red', BASE, HOOKED, False, False,
             kernel={**BASE, 'kernel/klock/klock.lu': HOOKED['kernel/klock/klock.lu']}, says=r'kernel/klock/klock\.lu:\d')
         run('kernel/ names /proc/pax-klock elsewhere: red', BASE, HOOKED, True, False,
-            kernel={**BASE, 'kernel/sched/sched.lu': 'pub fn run_next() {\n    switch() // pax-klock\n}\n'},
-            says=r'kernel/sched/sched\.lu:2')
+            kernel={**BASE, 'kernel/vm/vm.lu': 'pub fn brk() {\n    grow() // pax-klock\n}\n'},
+            says=r'kernel/vm/vm\.lu:2')
         # px166 (stage 3a, unit 1): kernel/sync's hooks, and the names of the lock ranks
         run('the patch takes a second lock in kernel/sync: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(
             '    lockled.took(lock, t0)\n', '    lockled.took(lock, t0)\n    spin(lock + 8)\n')}, False, True, says=r"not of the ledger's forms")
@@ -255,10 +280,25 @@ def selftest():
             CLOCK.replace('clock.now_ns()', '5')}, False, True, says=r"not of the ledger's forms")
         run('the patch imports another module: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu':
             CLOCK.replace('use clock', 'use paging')}, False, True, says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (lockled's new words and kinds 4-6): each hook in its one form
+        run('the tlb hook passes lockled a constant for spun: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('took_tlb(w, t0, spun)', 'took_tlb(w, t0, 0)')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the tlb hook takes a second word: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('    lockled.gave_tlb(w)\n', '    lockled.gave_tlb(w)\n    lock(w + 8)\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('mm_for records a PML4 other than the owner\'s: red', BASE, {**HOOKED, 'kernel/sched/sched.lu':
+            HOOKED['kernel/sched/sched.lu'].replace('field(o, offset_of(Thread, cr3))', 'field(s, offset_of(Thread, cr3))')},
+            False, True, says=r"not of the ledger's forms")
+        run('kind 5\'s hook told no other processor runs the space: red', BASE, {**HOOKED, 'kernel/paging/paging.lu':
+            HOOKED['kernel/paging/paging.lu'].replace('tlb.user_of(pml4)', '0')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the memory call\'s release by the plain hook (no mm exception): green', BASE, {**HOOKED, 'kernel/user/user.lu':
+            HOOKED['kernel/user/user.lu'].replace('ledger_gave_call()', 'ledger_gave()')}, True, True)
         for word in ('lockled', 'smpdebug', 'rankflip', 'LOCK-RANK'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
-                kernel={**BASE, 'kernel/sched/sched.lu': f'pub fn run_next() {{\n    switch() // {word}\n}}\n'},
-                says=r'kernel/sched/sched\.lu:2')
+                kernel={**BASE, 'kernel/vm/vm.lu': f'pub fn brk() {{\n    grow() // {word}\n}}\n'},
+                says=r'kernel/vm/vm\.lu:2')
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
