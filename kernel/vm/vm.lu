@@ -522,6 +522,10 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
     let have = page_up(cur)
     let want = page_up(addr)
     if want > have {
+        // plant brkgap (stage 3a, unit 2): the space's mm word (A_MM, word 6095 of the area) given back before the
+        // check and the mapping and not taken again, so a racing brk lands between them (kernel/user's give then
+        // finds the word given back already)
+        tlb.unlock(a + 6095 * 8, 0)
         var pg = have
         while pg < want {
             if taken(a, pml4, pg) { // px62: a reservation or a record too
