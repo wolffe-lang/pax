@@ -7,6 +7,41 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **brk, mmap, munmap and mprotect run off the kernel lock (SMP stage 3a, the second unit).** Each address space has
+  its own lock word, the mm word, kept in its owner's process area and found from the calling thread through any
+  chain of vfork parents. Every mm word is taken by the kernel lock's holder, so at most one processor ever waits
+  for one. kernel/user's dispatch takes the caller's word, checks that the call still means something (the thread
+  not ended in place, its space still its word's), and for `brk`, a private anonymous `mmap`, and `MAP_FIXED`,
+  `munmap` and `mprotect` over plain ranges gives the kernel lock back for the call. The call then runs under the mm
+  word alone, with interrupts off, and the kernel lock is taken again after the word is given back. `mremap`,
+  `msync`, `madvise` and file mappings stay under the kernel lock, holding the word.
+  - kernel/frames hands out and frees frames under a frames word of its own, the innermost.
+  - Shootdowns are asked one at a time under a shoot word. Whoever spins for an mm word or the shoot word answers its
+    own shootdowns as it spins (`tlb.lock`), as the kernel lock's spin does, and kernel/vm's per-page loops answer
+    too, so a long call off the kernel lock never holds another processor's shootdown past its bound.
+  - Every other reader or writer of a space's user pages (copies to and from user memory, faults, futex keys, ptrace,
+    `/proc`, fork, exec, exit) takes the space's word first. MM-CENSUS checks this statically, call by call.
+  - A shootdown's requester waits past its bound while the target holds the kernel lock, since that target is busy in
+    a call that ends, not dead. A wait past the bound is said once (`tlb: a shootdown waited C cycles for cpu K, busy
+    under the kernel lock`). A target that holds no kernel lock and does not answer in time still panics.
+  - The end, and a panic, stop a requester that is waiting: it answers its own STOP and counts a stopped target as
+    answered.
+  - The test kernel's lock ledger ranks the new words (mm 16, shoot 17, frames 22) and checks three more rules: no
+    thread switches holding a word; no user page table is written without an mm word recorded for its space; and no
+    runtime allocation is made without the kernel lock.
+  - tests/mpx6-smp's new `memory` kind, at 2 and 16 processors, holds the calls to their results:
+    - MEM-FRAMES-EXACT: churners stamp every page, and free memory after the churn is what it was before;
+    - MEM-BRK-ONE: two threads race brk;
+    - MEM-TLB: a reader faults after its sibling's unmap;
+    - MEM-VFORK: a vfork child's brk takes its parent's word;
+    - MEM-SHOOT-BUSY: a sibling holds the kernel lock 2500 ms while another unmaps;
+    - MEM-END: the end is asked while unmaps are under way.
+  - It prints MEM-CONVOY, SHOOT-EXPOSURE and each word's waits. MM-OFF-KLOCK reads the memory calls' share of the
+    kernel lock's hold cycles, in the ledger kind and in SMP-BUILD on the test kernel.
+  - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
+    previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
+  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`.
+
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
   (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
