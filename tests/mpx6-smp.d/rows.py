@@ -519,6 +519,24 @@ def klock_longwait(d, hz):
     return f'; longest single wait {"in the window" if d.get("window") else "since the boot"} {w / hz * 1e6:.1f} us (cpu {i})'
 
 
+def mm_off_klock(d, keys, name, over, where):
+    # MM-OFF-KLOCK's verdict on the window `d`. Stage 3a, unit 2: where the page left keys out (`more N`), an asked key
+    # absent cannot be read as 0.00 (red, unreadable), and an asked key present gives an upper bound (the left-out keys'
+    # holds would only lower its share)
+    more = d.get('more', 0)
+    absent = [k for k in keys if k not in d['keys']]
+    if more and absent:
+        fail('MM-OFF-KLOCK', f'the page left out {more} keys {where}, {name} among them: its share cannot be read')
+        return
+    sh = mm_share(d, keys)
+    txt = f"{name} {sh:.2f} of the kernel lock's hold cycles{over}"
+    note = f'; an upper bound: the page left out {more} keys' if more else ''
+    if sh >= 0.05:
+        fail('MM-OFF-KLOCK', txt + f' (0.05 at most{note})')
+    else:
+        ok('MM-OFF-KLOCK', txt + f' (under 0.05{note})')
+
+
 def mm_share(d, keys):
     # the named keys' hold cycles against every key's, over a window (0 when nothing was held)
     tot = sum(k['hold'][0] for k in d['keys'].values())
@@ -1552,12 +1570,7 @@ elif a.kind == 'build':
         if N == 1:
             not_asked(['MM-OFF-KLOCK'], "one processor, one job: the bound is four jobs'")
         elif mm_tot is not None:
-            sh = mm_share(mm_tot, ('sys:12', 'sys:9'))
-            txt = f"{mm_word}: brk (sys:12) and mmap (sys:9) {sh:.2f} of the kernel lock's hold cycles"
-            if sh >= 0.05:
-                fail('MM-OFF-KLOCK', txt + ' (0.05 at most)')
-            else:
-                ok('MM-OFF-KLOCK', txt + ' (under 0.05)')
+            mm_off_klock(mm_tot, ('sys:12', 'sys:9'), f'{mm_word}: brk (sys:12) and mmap (sys:9)', '', 'in the batches')
     else:
         not_asked(['MM-OFF-KLOCK'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
 
@@ -1597,7 +1610,13 @@ elif a.kind == 'ledger':
         ch = sum(c['hold'] for c in d['cpus'].values())
         kn = sum(k['hold'][1] for k in d['keys'].values())
         cn = sum(c['closed'] for c in d['cpus'].values())
-        if kh != ch or kn != cn:
+        # stage 3a, unit 2: a read whose keys did not fit the page (`more N`) cannot be summed: the page is red, not
+        # the closure
+        left = [(r, parsed[r]['more']) for r in (0, 1) if parsed[r]['more']]
+        if left:
+            why.append('; '.join(f'(a) the page left out {m} keys at read {r}' for r, m in left) +
+                       ': the keys\' holds cannot be summed against the processors\'')
+        elif kh != ch or kn != cn:
             why.append(f'(a) closure: the keys\' holds {kh} cycles in {kn} against the processors\' {ch} in {cn}')
         use = ch / d['wall'] if d['wall'] else 0
         if use > 1.01:
@@ -1612,7 +1631,9 @@ elif a.kind == 'ledger':
         # the shortest within 19.0-21.0 ms at that rate (a host's stall only lengthens a hold); the longest printed
         kz = parsed[1].get('khz', 0)
         tk = parsed[1]['keys'].get('test', {})
-        if kz and tk.get('shortest') is not None and t[1]:
+        if left and 'test' not in parsed[1]['keys']:
+            why.append('(c) the known hold\'s key left out by the page')
+        elif kz and tk.get('shortest') is not None and t[1]:
             sh = tk['shortest'] / kz * 1000
             lg = (tk.get('longest') or 0) / kz * 1000
             hold_txt = (f'the known hold {t[1]} times, the shortest {sh:.1f} ms at the kernel\'s {kz / 1e9:.3f} GHz, the '
@@ -1672,12 +1693,7 @@ elif a.kind == 'ledger':
         ok('SHOOT-EXPOSURE', 'the window: ' + shoot_exposure(parsed[1], hz) + ' (printed)')  # amendment 2
         # stage 3a, unit 2: munmap's share of the kernel lock's hold cycles over the window, under 0.05 once it runs off
         # the lock (0.78-0.86 before the split)
-        sh = mm_share(d, ('sys:11',))
-        txt = f"munmap (sys:11) {sh:.2f} of the kernel lock's hold cycles over the window"
-        if sh >= 0.05:
-            fail('MM-OFF-KLOCK', txt + ' (0.05 at most)')
-        else:
-            ok('MM-OFF-KLOCK', txt + ' (under 0.05)')
+        mm_off_klock(d, ('sys:11',), 'munmap (sys:11)', " over the window", "at the window's end")
     bad = bad_lines()
     if bad:
         why.append(f'the kernel said: {bad[:3]}')
