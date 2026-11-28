@@ -393,7 +393,17 @@ fn open_hold(c: u64, key: u64, now: u64) {
     cput(c, C_OPEN, 1)
     cput(c, C_START, now)
     cput(c, C_KEY, key)
-    lockled.set_call(c, key) // stage 3a, unit 2 (§13 (b)): an mm take under this hold is this key's
+    // stage 3a, unit 2 (§13 (b)): an mm take under this hold is this key's; amendment 11: and of its class (1 a memory
+    // call, 2 a user fault, 3 execve, 0 any other)
+    var cls: u64 = 0
+    if key >= 9 && key <= 12 {
+        cls = 1
+    } else if key == K_VEC + 14 {
+        cls = 2
+    } else if key == 59 {
+        cls = 3
+    }
+    lockled.set_call(c, key, cls)
     cput(c, C_SLOT, percpu.current())
     cput(c, C_KTH, percpu.get(percpu.mine(), percpu.KTHREADS))
 }
@@ -703,6 +713,67 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
         return at
     }
     var n = put_b(base, put_s(base, at, if lockled.checked() { "lock-ranks checked" } else { "lock-ranks off" }), 10)
+    // stage 3a, unit 2: the mm class's holds by the call that held them (mmap, mprotect, munmap, brk), summed over the
+    // processors; amendment 11: first, before the words' lines, so the page always holds them (row 12 was unread in
+    // the build when they came after)
+    var i: u64 = 0
+    while i < 4 {
+        var cy: u64 = 0
+        var hn: u64 = 0
+        var c: u64 = 0
+        while c < MAXCPU && (c == 0 || c < ipi.count()) {
+            let (a, b) = lockled.mm_call_hold(c, i)
+            cy += a
+            hn += b
+            c += 1
+        }
+        if hn != 0 {
+            n = put_dec(base, put_s(base, n, "mmcall sys:"), 9 + i)
+            n = put_dec(base, put_s(base, n, " hold "), cy)
+            n = put_dec(base, put_s(base, n, " "), hn)
+            n = put_b(base, n, 10)
+        }
+        i += 1
+    }
+    // amendment 11: the mm class's spin by the class of the call it was made in, and the memory calls' entries' waits
+    // off the kernel lock, each summed over the processors (the longest and the most rounds the largest)
+    var sp0: u64 = 0
+    var sp1: u64 = 0
+    var sp2: u64 = 0
+    var sp3: u64 = 0
+    var ow: u64 = 0
+    var oc: u64 = 0
+    var ol: u64 = 0
+    var orr: u64 = 0
+    var ofb: u64 = 0
+    var q: u64 = 0
+    while q < MAXCPU && (q == 0 || q < ipi.count()) {
+        sp0 += lockled.mm_spin(q, 0)
+        sp1 += lockled.mm_spin(q, 1)
+        sp2 += lockled.mm_spin(q, 2)
+        sp3 += lockled.mm_spin(q, 3)
+        ow += lockled.mm_off(q, 0)
+        oc += lockled.mm_off(q, 1)
+        if lockled.mm_off(q, 2) > ol {
+            ol = lockled.mm_off(q, 2)
+        }
+        if lockled.mm_off(q, 3) > orr {
+            orr = lockled.mm_off(q, 3)
+        }
+        ofb += lockled.mm_off(q, 4)
+        q += 1
+    }
+    n = put_dec(base, put_s(base, n, "mmspin mem "), sp1)
+    n = put_dec(base, put_s(base, n, " fault "), sp2)
+    n = put_dec(base, put_s(base, n, " exec "), sp3)
+    n = put_dec(base, put_s(base, n, " other "), sp0)
+    n = put_b(base, n, 10)
+    n = put_dec(base, put_s(base, n, "mmoff waits "), ow)
+    n = put_dec(base, put_s(base, n, " cycles "), oc)
+    n = put_dec(base, put_s(base, n, " longest "), ol)
+    n = put_dec(base, put_s(base, n, " rounds "), orr)
+    n = put_dec(base, put_s(base, n, " fallbacks "), ofb)
+    n = put_b(base, n, 10)
     // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
     // count; the longest hold and the longest wait the largest, with the processor of that wait
     var w: u64 = 0
@@ -751,27 +822,6 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
             n = put_b(base, n, 10)
         }
         w += 1
-    }
-    // stage 3a, unit 2: the mm class's holds by the call that held them (mmap, mprotect, munmap, brk), summed over the
-    // processors, where the keys' room allows
-    var i: u64 = 0
-    while i < 4 {
-        var cy: u64 = 0
-        var hn: u64 = 0
-        var c: u64 = 0
-        while c < MAXCPU && (c == 0 || c < ipi.count()) {
-            let (a, b) = lockled.mm_call_hold(c, i)
-            cy += a
-            hn += b
-            c += 1
-        }
-        if hn != 0 && n + 60 < room {
-            n = put_dec(base, put_s(base, n, "mmcall sys:"), 9 + i)
-            n = put_dec(base, put_s(base, n, " hold "), cy)
-            n = put_dec(base, put_s(base, n, " "), hn)
-            n = put_b(base, n, 10)
-        }
-        i += 1
     }
     // stage 3a, unit 2: the per-processor lines only where they leave `room` for every key (`ledger_text`'s count): the
     // page is one, and the keys come first (the closure, the known hold, MM-OFF-KLOCK); the `lockall` sums hold every
