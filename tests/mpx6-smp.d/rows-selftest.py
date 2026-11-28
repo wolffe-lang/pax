@@ -516,6 +516,44 @@ case('panic2: the two lines interleaved, each text whole', head('spin') + 'SMP-P
      ['--kind', 'panic2', '--smp', '4'], {'SMP-PANIC-TWO'}, set(), dumps=[halted] * 3)
 case('panic2: the second panic printed in full (two owners)', head('spin') + P1 + P1.split('\n')[1] + '\n',
      ['--kind', 'panic2', '--smp', '4'], set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3)
+# amendment 15 (MEM-PANIC-STOP, the panicbusy kind): A (cpu 1) busy under the kernel lock, B (cpu 2) waiting on it off
+# the lock, op 3 to C (cpu 3); the head's shape, then each break: stopdeaf's (B late; B's second panic), the forcing's
+PBL = ('testwords: panicbusy: cpu 1 busy under the kernel lock, interrupts off; a request waits on it from cpu 2; op 3 '
+       'to cpu 3\n')
+PBP = 'PANIC testwords: a test panic, cpu  0x0000000000000003\n'
+PBA = ['--kind', 'panicbusy', '--smp', '4']
+case('panicbusy green', head('panicbusy') + PBL + PBP + 'panic: halt\n', PBA, {'MEM-PANIC-STOP'}, set(),
+     dumps=[halted] * 3, says=r'cpu 2 stopped, no second panic')
+case('panicbusy: the busy processor late, printed (it answers when its call ends)',
+     head('panicbusy') + PBL + PBP + 'cpus: cpu 1 did not stop for the panic\npanic: halt\n', PBA, {'MEM-PANIC-STOP'},
+     set(), dumps=[halted] * 3, says=r'the busy cpu 1 late')
+case("panicbusy: the requester did not stop (stopdeaf's shape: its wait answers no STOP)",
+     head('panicbusy') + PBL + PBP + 'cpus: cpu 2 did not stop for the panic\npanic: halt\n', PBA, set(),
+     {'MEM-PANIC-STOP'}, dumps=[halted] * 3, why=r'the requester, cpu 2, did not stop for the panic')
+case("panicbusy: the requester under TCG did not stop: red there too (no timing in it)",
+     head('panicbusy') + PBL + PBP + 'cpus: cpu 2 did not stop for the panic\npanic: halt\n', PBA, set(),
+     {'MEM-PANIC-STOP'}, meta=TCG, dumps=[halted] * 3, why=r'the requester, cpu 2')
+case("panicbusy: the requester's second panic (a STOPPED target not counted as answered)",
+     head('panicbusy') + PBL + PBP + 'panic: halt\n' + "PANIC cpu 2 (a second panic, cpu 3's first): cpus: a processor "
+     'did not answer a shootdown in 1 s, cpu  0x0000000000000001\n', PBA, set(), {'MEM-PANIC-STOP'}, dumps=[halted] * 3,
+     why=r'a second panic')
+case('panicbusy: not forced (no request waited on the busy processor)',
+     head('panicbusy') + 'testwords: panicbusy: cpu 1 busy under the kernel lock, interrupts off; no request waits on '
+     'it: no op sent\nSMP-MEM panicbusy: the busy round came back: no panic\n', PBA, set(), {'MEM-PANIC-STOP'},
+     why=r'not forced')
+case('panicbusy: no panicbusy line (the word not given)',
+     head('panicbusy') + 'SMP-MEM panicbusy: the busy round came back: no panic\n', PBA, set(), {'MEM-PANIC-STOP'},
+     why=r'no `testwords: panicbusy` line')
+case('panicbusy: two test panics', head('panicbusy') + PBL + PBP + PBP + 'panic: halt\n', PBA, set(), {'MEM-PANIC-STOP'},
+     dumps=[halted] * 3, why=r'2 test panics')
+case('panicbusy: no `panic: halt`', head('panicbusy') + PBL + PBP, PBA, set(), {'MEM-PANIC-STOP'}, dumps=[halted] * 3,
+     why=r'no `panic: halt`')
+case('panicbusy: another processor late', head('panicbusy') + PBL + PBP + 'cpus: cpu 0 did not stop for the panic\n'
+     'panic: halt\n', PBA, set(), {'MEM-PANIC-STOP'}, dumps=[halted] * 3, why=r'late for the panic\'s stop: \[0\]')
+case('panicbusy under TCG: another processor late, printed', head('panicbusy') + PBL + PBP +
+     'cpus: cpu 0 did not stop for the panic\npanic: halt\n', PBA, {'MEM-PANIC-STOP'}, set(), meta=TCG, dumps=[halted] * 3)
+case('panicbusy: a processor running on in the last dump', head('panicbusy') + PBL + PBP + 'panic: halt\n', PBA, set(),
+     {'MEM-PANIC-STOP'}, dumps=[idle_dump] * 3, why=r'not every processor halted')
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
@@ -1813,7 +1851,7 @@ case('memory: the end with every processor stopped and no panic: MEM-END green',
      says=r'^PASS MEM-END smp=16 memory: the end asked while another process unmapped: 15 application processors stopped')
 case('memory: no stop line at the end: MEM-END red', mem_text(2, stop=False), MM2, MEM - {'MEM-END'}, {'MEM-END'},
      why=r'no `cpus: 1 application processors stopped for the end`')
-case('memory: a shootdown not answered: MEM-END red (stopdeaf\'s shape)',
+case('memory: a shootdown not answered: MEM-END red (a bad line at the end)',
      mem_text(2, bad='PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000001\n'), MM2,
      MEM - {'MEM-END'}, {'MEM-END'}, why=r'the kernel said: .*did not answer a shootdown')
 case('memory: the churn\'s longest waits printed against the prediction for the head', mem_text(2), MM2, MEM, set(),
