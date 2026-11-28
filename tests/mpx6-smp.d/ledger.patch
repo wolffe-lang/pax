@@ -102,7 +102,7 @@ index 98e2766..831f5ed 100644
          smp.report_stops() // px161: an application processor stopped since, named once
          speaker.tick(timer.ticks()) // px18: a KDMKTONE tone's end
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
-index aed7707..d2e8a60 100644
+index 4cc184f..a1a486a 100644
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
 @@ -110,6 +110,7 @@ use panic
@@ -130,7 +130,7 @@ index aed7707..d2e8a60 100644
      unsafe { at(OWNER).atomic_store(0, Order.release) }
  }
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
-index 429afd5..d28def4 100644
+index 39f03ab..f9fd342 100644
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
 @@ -92,6 +92,7 @@
@@ -141,7 +141,7 @@ index 429afd5..d28def4 100644
  use log
  use screen
  use tlb
-@@ -491,6 +492,8 @@ fn past(va: u64, level: u64) -> u64 {
+@@ -511,6 +512,8 @@ fn past(va: u64, level: u64) -> u64 {
  /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
  /// page covers va; PAX never splits one). Tables left empty stay.
  pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
@@ -150,7 +150,7 @@ index 429afd5..d28def4 100644
      if va % PAGE != 0 {
          return misaligned
      }
-@@ -587,6 +590,7 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
+@@ -607,6 +610,7 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
  /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
  /// `not_canonical` for an address outside the user half.
  pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
@@ -158,7 +158,7 @@ index 429afd5..d28def4 100644
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned
      }
-@@ -666,6 +670,7 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
+@@ -690,6 +694,7 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
  /// and US are the caller's; P is added), INVLPG when `pml4` is live.
  /// False when no page is mapped there.
  pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
@@ -269,7 +269,7 @@ index 79410e3..fb5b9d7 100644
          n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
      } else if g == G_PTYNR {
 diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
-index da1ff76..7656652 100644
+index 970caef..e5bcf97 100644
 --- a/kernel/sched/sched.lu
 +++ b/kernel/sched/sched.lu
 @@ -275,6 +275,7 @@ use gdt
@@ -280,7 +280,7 @@ index da1ff76..7656652 100644
  use log
  use paging
  use panic
-@@ -1227,6 +1228,8 @@ fn take_next() -> u64 {
+@@ -1230,6 +1231,8 @@ fn take_next() -> u64 {
  /// any processor that runs threads, under the kernel lock; the outgoing
  /// slot's W_CPU cleared first, the incoming one's set.
  fn run_next() -> u64 {
@@ -289,7 +289,7 @@ index da1ff76..7656652 100644
      let from = cur()
      let real_from = from != percpu.IDLE_SLOT
      point(0, from) // px131: the scheduler chooses
-@@ -1700,6 +1703,8 @@ pub fn mm_take(s: u64) -> (u64, u64) {
+@@ -1703,6 +1706,8 @@ pub fn mm_take(s: u64) -> (u64, u64) {
      if tlb.holds(w) {
          return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
      }
@@ -298,7 +298,24 @@ index da1ff76..7656652 100644
      (w, tlb.lock(w))
  }
  
-@@ -1722,6 +1727,7 @@ pub fn mm_take_end(s: u64) -> (u64, u64) {
+@@ -1738,6 +1743,8 @@ pub fn mm_try(s: u64) -> (u64, u64, u64, u64) {
+             return (w, 0, h, g)
+         }
+     }
++    // stage 3a, unit 2 (the test build alone): as `mm_take`'s, for kind 5
++    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
+     (w, tlb.lock(w), 0, 0)
+ }
+ 
+@@ -1769,6 +1776,7 @@ pub fn mm_wait_free(h: u64, g: u64) {
+         if !done {
+             tlb.answer()
+             sync.relax()
++            lockled.gap_entry() // amendment 12 (the test build alone): pax.entrygap, the guards' forcing word
+             // # Safety: as above.
+             done = unsafe { pax_rdtsc() } > until
+         }
+@@ -1795,6 +1803,7 @@ pub fn mm_take_end(s: u64) -> (u64, u64) {
      if tlb.holds(w) {
          return (w, MM_NESTED)
      }
@@ -307,7 +324,7 @@ index da1ff76..7656652 100644
  }
  
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
-index 736ae69..55c9aba 100644
+index df2c3f0..10c1051 100644
 --- a/kernel/sync/sync.lu
 +++ b/kernel/sync/sync.lu
 @@ -39,6 +39,10 @@
@@ -321,7 +338,7 @@ index 736ae69..55c9aba 100644
  extern "c" fn pax_irq_save() -> u64
  extern "c" fn pax_irq_restore(flags: u64)
  extern "c" fn pax_pause()
-@@ -143,6 +147,8 @@ pub fn tcp() -> u64 {
+@@ -162,6 +166,8 @@ pub fn frames() -> u64 {
  /// off. Returns the RFLAGS `release` restores.
  pub fn acquire(lock: u64) -> u64 {
      let saved = irq_save()
@@ -330,7 +347,7 @@ index 736ae69..55c9aba 100644
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { lock as *u64 }
      var held = false
-@@ -156,14 +162,17 @@ pub fn acquire(lock: u64) -> u64 {
+@@ -175,14 +181,17 @@ pub fn acquire(lock: u64) -> u64 {
              held = ok && old == 0
          }
          if !held {
@@ -349,7 +366,7 @@ index 736ae69..55c9aba 100644
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
 diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
-index dfcca17..3f937cc 100644
+index 3d7f825..3c169d3 100644
 --- a/kernel/tlb/tlb.lu
 +++ b/kernel/tlb/tlb.lu
 @@ -68,6 +68,7 @@
@@ -386,15 +403,15 @@ index dfcca17..3f937cc 100644
      if w != sync.shoot() {
          percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
      }
-@@ -220,6 +229,7 @@ pub fn unlock(w: u64, saved: u64) {
+@@ -247,6 +256,7 @@ pub fn unlock(w: u64, saved: u64) {
          }
          percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
      }
 +    lockled.gave_tlb(w)
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
-     sync.irq_restore(saved)
-@@ -298,6 +308,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
+     if w != sync.shoot() {
+@@ -331,6 +341,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
          unlock(sync.shoot(), shoot)
          return
      }
@@ -403,10 +420,42 @@ index dfcca17..3f937cc 100644
      let t0 = unsafe { pax_rdtsc() }
      var until = t0 + TSC_BOUND
 diff --git a/kernel/user/user.lu b/kernel/user/user.lu
-index df4809e..530ebd8 100644
+index 823d668..5d17e69 100644
 --- a/kernel/user/user.lu
 +++ b/kernel/user/user.lu
-@@ -813,6 +813,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
+@@ -263,6 +263,7 @@ use frames
+ use futex
+ use klock
+ use kmsg
++use lockled
+ use log
+ use netd
+ use paging
+@@ -794,15 +795,23 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
+     var round: u64 = 1
+     while round <= ENTRY_ROUNDS {
+         let (w, saved, h, g) = sched.mm_try(sched.self_slot())
++        // amendment 12 (the test build alone): a try after a wait refused, or of another word, counted
++        lockled.mm_tried(round, w, h)
+         if h == 0 {
+             return (w, saved)
+         }
++        testwords.ledger_gave_call()
+         klock.give_for_call()
++        let tw = lockled.now()
+         sched.mm_wait_free(h, g)
++        lockled.mm_offwait(tw, round)
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_took_sys(nr, t0)
+         sched.ambient_resume()
+         round += 1
+     }
++    lockled.mm_fallback()
+     sched.mm_take(sched.self_slot())
+ }
+ 
+@@ -844,6 +853,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -414,7 +463,7 @@ index df4809e..530ebd8 100644
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -827,7 +828,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
+@@ -858,7 +868,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
      }
      sched.mm_give(w, saved)
      if off {
