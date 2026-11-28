@@ -71,7 +71,7 @@ pub fn in_user(va: u64, len: u64) -> bool {
 
 /// Whether every page of [va, va + len) is readable from ring 3 in the
 /// structures at `pml4` (true for len 0 inside the user half).
-pub fn readable(pml4: u64, va: u64, len: u64) -> bool {
+fn readable_held(pml4: u64, va: u64, len: u64) -> bool {
     if !in_user(va, len) {
         return false
     }
@@ -89,7 +89,7 @@ pub fn readable(pml4: u64, va: u64, len: u64) -> bool {
 }
 
 /// Whether every page of [va, va + len) is writable from ring 3.
-pub fn writable(pml4: u64, va: u64, len: u64) -> bool {
+fn writable_held(pml4: u64, va: u64, len: u64) -> bool {
     if !in_user(va, len) {
         return false
     }
@@ -115,8 +115,8 @@ fn kaddr(pml4: u64, va: u64) -> u64 {
 
 /// Copy `n` bytes from kernel address `src` to user address `dst`.
 /// False (nothing copied) unless the whole range is writable.
-pub fn copy_out(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
-    if !writable(pml4, dst, n) {
+fn copy_out_held(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
+    if !writable_held(pml4, dst, n) {
         return false
     }
     var i: u64 = 0
@@ -136,8 +136,8 @@ pub fn copy_out(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
 
 /// Copy `n` bytes from user address `src` to kernel address `dst`.
 /// False (nothing copied) unless the whole range is readable.
-pub fn copy_in(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
-    if !readable(pml4, src, n) {
+fn copy_in_held(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
+    if !readable_held(pml4, src, n) {
         return false
     }
     var i: u64 = 0
@@ -154,26 +154,32 @@ pub fn copy_in(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
 
 /// Write `n` zero bytes at user address `va` (checked by the caller with
 /// `writable`).
-pub fn zero(pml4: u64, va: u64, n: u64) {
+fn zero_held(pml4: u64, va: u64, n: u64) {
     var i: u64 = 0
     while i < n {
         let room = PAGE - (va + i) % PAGE
         let k = if n - i < room { n - i } else { room }
-        // # Safety: [kaddr, kaddr + k) is the part of a page the caller
-        // checked writable, through the HHDM.
-        unsafe { pax_tree_zero(kaddr(pml4, va + i), k) }
+        // px166 (stage 3a, unit 2): checked again under the mm word (a
+        // sibling's unmap may have come between the caller's check and now)
+        if page_ok(pml4, (va + i) & !(PAGE - 1), true) {
+            // # Safety: [kaddr, kaddr + k) is the part of a page just checked
+            // writable, through the HHDM.
+            unsafe { pax_tree_zero(kaddr(pml4, va + i), k) }
+        }
         i += k
     }
 }
 
 /// Write the low `width` bytes of `v` little-endian at user address `va`
 /// (checked by the caller with `writable`; the bytes may cross a page).
-pub fn put(pml4: u64, va: u64, v: u64, width: u64) {
+fn put_held(pml4: u64, va: u64, v: u64, width: u64) {
     var i: u64 = 0
     var x = v
     while i < width {
-        // # Safety: as `zero`.
-        unsafe { (kaddr(pml4, va + i) as *u8).write_volatile((x & 0xff) as u8) }
+        if page_ok(pml4, (va + i) & !(PAGE - 1), true) { // px166: as `zero`
+            // # Safety: as `zero`.
+            unsafe { (kaddr(pml4, va + i) as *u8).write_volatile((x & 0xff) as u8) }
+        }
         x = x >> 8
         i += 1
     }
@@ -181,13 +187,16 @@ pub fn put(pml4: u64, va: u64, v: u64, width: u64) {
 
 /// The 8-byte little-endian word at user address `va` (checked by the
 /// caller with `readable`).
-pub fn get64(pml4: u64, va: u64) -> u64 {
+fn get64_held(pml4: u64, va: u64) -> u64 {
     var v: u64 = 0
     var i: u64 = 8
     while i > 0 {
         i -= 1
-        // # Safety: a byte of a page the caller checked readable.
-        let b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
+        var b: u8 = 0
+        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // px166: as `zero`; read as 0 when gone
+            // # Safety: a byte of a page just checked readable.
+            b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
+        }
         v = (v << 8) | b as u64
     }
     v
@@ -196,13 +205,16 @@ pub fn get64(pml4: u64, va: u64) -> u64 {
 /// The `width` bytes (1-8) at user address `va`, little-endian (checked
 /// by the caller with `readable`; the bytes may cross a page). px13's
 /// TCSETS reads `struct termios` this way.
-pub fn get(pml4: u64, va: u64, width: u64) -> u64 {
+fn get_held(pml4: u64, va: u64, width: u64) -> u64 {
     var v: u64 = 0
     var i: u64 = width
     while i > 0 {
         i -= 1
-        // # Safety: a byte of a page the caller checked readable.
-        let b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
+        var b: u8 = 0
+        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // px166: as `zero`; read as 0 when gone
+            // # Safety: a byte of a page just checked readable.
+            b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
+        }
         v = (v << 8) | b as u64
     }
     v
@@ -213,7 +225,7 @@ pub fn get(pml4: u64, va: u64, width: u64) -> u64 {
 /// Returns its length, `max + 1` when no NUL came within `max` bytes
 /// (-ENAMETOOLONG's case), or `max + 2` when a byte was not readable
 /// (-EFAULT's).
-pub fn string_in(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
+fn string_in_held(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
     var i: u64 = 0
     var page: u64 = 1 // no page checked yet (never page-aligned)
     var base: u64 = 0
@@ -240,4 +252,102 @@ pub fn string_in(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
         i += 1
     }
     max + 1
+}
+
+// --- px166 (stage 3a, unit 2; notes/smp-mm-lock.md): the space's mm word around every check and copy -------------
+// A memory call of a sibling thread may run off the kernel lock, holding the space's mm word, and unmap or protect
+// pages; so each function below takes that word (kernel/sched's `mm_take`, nested takes giving back nothing) for its
+// whole check and copy, and `page_ok` and `kaddr` run only under it (tests/mpx6-smp.d/mm-census.py's held helpers).
+// A space other than the live one (one an exec or a fork is still building, which no other thread can reach) needs
+// no word. A thread ended in place, refused the word, copies nothing: its call's result is never seen.
+
+/// The live space's mm word: (word, saved, go on). `go on` false: refused.
+fn mm_take(pml4: u64) -> (u64, u64, bool) {
+    if pml4 != paging.live() {
+        return (0, 0, true)
+    }
+    let (w, saved) = sched.mm_take(sched.self_slot())
+    (w, saved, w != 0)
+}
+
+/// Whether every page of [va, va + len) is readable from ring 3 in the
+/// structures at `pml4` (true for len 0 inside the user half).
+pub fn readable(pml4: u64, va: u64, len: u64) -> bool {
+    let (w, saved, go) = mm_take(pml4)
+    let r = go && readable_held(pml4, va, len)
+    sched.mm_give(w, saved)
+    r
+}
+
+/// Whether every page of [va, va + len) is writable from ring 3.
+pub fn writable(pml4: u64, va: u64, len: u64) -> bool {
+    let (w, saved, go) = mm_take(pml4)
+    let r = go && writable_held(pml4, va, len)
+    sched.mm_give(w, saved)
+    r
+}
+
+/// Copy `n` bytes from kernel address `src` to user address `dst`.
+/// False (nothing copied) unless the whole range is writable.
+pub fn copy_out(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
+    let (w, saved, go) = mm_take(pml4)
+    let r = go && copy_out_held(pml4, dst, src, n)
+    sched.mm_give(w, saved)
+    r
+}
+
+/// Copy `n` bytes from user address `src` to kernel address `dst`.
+/// False (nothing copied) unless the whole range is readable.
+pub fn copy_in(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
+    let (w, saved, go) = mm_take(pml4)
+    let r = go && copy_in_held(pml4, dst, src, n)
+    sched.mm_give(w, saved)
+    r
+}
+
+/// Write `n` zero bytes at user address `va` (checked by the caller with
+/// `writable`; a page gone since is skipped).
+pub fn zero(pml4: u64, va: u64, n: u64) {
+    let (w, saved, go) = mm_take(pml4)
+    if go {
+        zero_held(pml4, va, n)
+    }
+    sched.mm_give(w, saved)
+}
+
+/// Write the low `width` bytes of `v` little-endian at user address `va`
+/// (checked by the caller with `writable`; the bytes may cross a page).
+pub fn put(pml4: u64, va: u64, v: u64, width: u64) {
+    let (w, saved, go) = mm_take(pml4)
+    if go {
+        put_held(pml4, va, v, width)
+    }
+    sched.mm_give(w, saved)
+}
+
+/// The 8-byte little-endian word at user address `va` (checked by the
+/// caller with `readable`).
+pub fn get64(pml4: u64, va: u64) -> u64 {
+    let (w, saved, go) = mm_take(pml4)
+    let v = if go { get64_held(pml4, va) } else { 0 }
+    sched.mm_give(w, saved)
+    v
+}
+
+/// The `width` bytes (1-8) at user address `va`, little-endian (checked
+/// by the caller with `readable`).
+pub fn get(pml4: u64, va: u64, width: u64) -> u64 {
+    let (w, saved, go) = mm_take(pml4)
+    let v = if go { get_held(pml4, va, width) } else { 0 }
+    sched.mm_give(w, saved)
+    v
+}
+
+/// Copy the NUL-terminated string at user address `va` to kernel address
+/// `dst` (`string_in_held`'s returns; `max + 2`, -EFAULT's, when refused).
+pub fn string_in(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
+    let (w, saved, go) = mm_take(pml4)
+    let r = if go { string_in_held(pml4, va, dst, max) } else { max + 2 }
+    sched.mm_give(w, saved)
+    r
 }
