@@ -227,12 +227,13 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            stopped for the end and no bad line.
               LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
                            the head (5 ms at 2, 50 ms at 16; the kernel lock's, plus 1 ms).
-              MEM-SHOOT-BUSY  (amendment 2) the boot given `pax.slowcall=1500`: thread B unmaps 4096 pages off the
+              MEM-SHOOT-BUSY  (amendment 2) the boot given `pax.slowcall=2500`: thread B unmaps 4096 pages off the
                            kernel lock; thread A, on another processor, enters getppid with the probe's mark 1 ms after B
-                           begins and busy-waits 1500 ms under the kernel lock, interrupts off. B's shootdowns wait for A
-                           past the 1 s mark: no panic, B's munmap returns, and the kernel says `tlb: a shootdown waited C
-                           cycles for cpu A, busy under the kernel lock`. Red on a panic (the head before the fix), and
-                           when the case was not forced (A and B on one processor, either under 1 s).
+                           begins and busy-waits 2500 ms under the kernel lock, interrupts off. B's shootdowns wait for A
+                           past the bound (4 * 10^9 TSC cycles, 1 s at 4 GHz): no panic, B's munmap returns, and the
+                           kernel says `tlb: a shootdown waited C cycles for cpu A, busy under the kernel lock`. Red on a
+                           panic (the head before the fix), and when the case was not forced (A and B on one processor,
+                           A's call or B's munmap under the bound's cycles at the probe's rate).
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -399,6 +400,7 @@ def klock_parse(body):
 # without it, and a target inside another key's hold (interrupts off) answers only when that hold ends; SHOOT-EXPOSURE
 # prints the longest such hold per window against the wait's 1 s bound.
 MEM_KEYS = {'sys:9', 'sys:10', 'sys:11', 'sys:12', 'sys:25', 'sys:26', 'sys:28'}
+SHOOT_BOUND = 4000000000  # kernel/tlb's TSC_BOUND: a shootdown's wait, in TSC cycles (1 s at 4 GHz)
 
 
 def shoot_exposure(p1, hz, lead=True):
@@ -1870,12 +1872,15 @@ elif a.kind == 'memory':
     else:
         us, slow, ac, bc = int(bz[2]), int(bz[4]), bz[5], bz[6]
         mine = [int(c) for c, cpu in waits if cpu == ac]
+        bound_txt = f'{SHOOT_BOUND} cycles, {SHOOT_BOUND / hz * 1000:.1f} ms here' if hz else f'{SHOOT_BOUND} cycles'
         if ac == bc or ac == '-' or bc == '-':
             why.append(f'not forced: A and B both on cpu {ac}' if ac == bc else f'not forced: a-cpu {ac} b-cpu {bc}')
-        elif slow < 1000000:
-            why.append(f'not forced: A\'s call held {slow / 1000:.1f} ms, under the 1 s mark')
-        elif us < 1000000:
-            why.append(f'not forced: B\'s munmap took {us / 1000:.1f} ms, under the 1 s mark')
+        # kernel/tlb's bound is TSC cycles (TSC_BOUND, 1 s at 4 GHz): the case forces it only where A's call and B's
+        # munmap both pass that many cycles at this host's rate
+        elif slow * hz < SHOOT_BOUND * 1000000:
+            why.append(f'not forced: A\'s call held {slow / 1000:.1f} ms, under the shootdown\'s bound ({bound_txt})')
+        elif us * hz < SHOOT_BOUND * 1000000:
+            why.append(f'not forced: B\'s munmap took {us / 1000:.1f} ms, under the shootdown\'s bound ({bound_txt})')
         elif not mine:
             why.append(f'no `tlb: a shootdown waited ... busy under the kernel lock` line for cpu {ac}')
     if why:
