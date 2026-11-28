@@ -41,6 +41,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   - In the ledger kind, MM-MUNMAP-HOLD holds `munmap`'s kernel lock time a call to three `getpid` holds, and
     MM-KLOCK-USE holds the lock's use under 0.35 of the window at 2. MM-OFF-KLOCK's share there is printed as a named
     miss.
+  - `memplain` runs the memory kind without the plants' forcing words. The churn's waits and the convoy are judged
+    there, and only printed in the forced boots.
+  - Each longest wait names the call it was made in and its holder's call. The build prints LOCK-WAIT, the mm holds by
+    call with the mean `mmap` hold, and the lock's use at four jobs: `MISS MM-BUILD-USE` when it is over the
+    prediction's 0.5.
   - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
     previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
   - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`. The ledger
