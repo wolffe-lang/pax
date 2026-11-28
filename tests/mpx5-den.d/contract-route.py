@@ -2,10 +2,19 @@
 """Extract role-bound sessions and run the same strict den contract judge."""
 from pathlib import Path
 import hashlib,json,re,subprocess,sys
+def source_receipt(images):
+ source=(images/'den/source.txt').read_text().splitlines()[0].split()[1]
+ sha,expected_size=(images/'den/sums.txt').read_text().split()[1:]
+ binary=images/'den/den';assert hashlib.sha256(binary.read_bytes()).hexdigest()==sha and binary.stat().st_size==int(expected_size)
+ return source,sha
+
+if sys.argv[1:2]==['--preflight']:
+ assert len(sys.argv)==3
+ source,sha=source_receipt(Path(sys.argv[2]))
+ print('PASS route first real step: source='+source+' binary='+sha,flush=True)
+ raise SystemExit(0)
 raw,images,profile,out,route,*roles=sys.argv[1:];root=Path(out);root.mkdir(parents=True,exist_ok=True);images=Path(images)
-source=(images/'den/source.txt').read_text().splitlines()[0].split()[1]
-sha,expected_size=(images/'den/sums.txt').read_text().split()[1:]
-binary=images/'den/den';assert hashlib.sha256(binary.read_bytes()).hexdigest()==sha and binary.stat().st_size==int(expected_size)
+source,sha=source_receipt(images)
 b=Path(raw).read_bytes();failed=0
 if route=='pax':
  assert b'fstab: /dev/vda on /home: ext2, read-write' in b
