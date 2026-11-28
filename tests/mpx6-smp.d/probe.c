@@ -1719,7 +1719,8 @@ static void row_stop_write(int rounds) {
    word. MEM-VFORK-WAIT and MEM-EXEC-WAIT (amendment 12, the guards of the entry's wait off the kernel lock, with the
    probe's getppid mark arming `pax.entrygap` around them): six rounds each of a process whose holder thread grows and
    shrinks its break (16 pages) under `pax.brkgap`; in vforkwait its leader vforks a child that maps and unmaps a page
-   for 120 ms while a sibling ends the group at 30 ms (the space passes to the child), in execwait a waiter thread maps
+   for 120 ms while a sibling ends the group at 30 ms, or (odd rounds) the holder ends it itself straight after a grow
+   (the space passes to the child), in execwait a waiter thread maps
    and unmaps while a sibling execs at 30 ms (the area moves). The kernel lock's ledger is read around both. */
 #define NR_BRK 12
 struct msh {
@@ -2208,6 +2209,20 @@ static void vw_child(void *arg) {
     __atomic_add_fetch(&M->gdone, 1, __ATOMIC_SEQ_CST);
 }
 static void vw_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
+/* MEM-VFORK-WAIT's odd rounds: the holder ends its group itself. At two processors the holder and the child fill both,
+   each in the kernel with interrupts off while the child waits and the holder holds, so a third thread's exit_group
+   never lands inside the child's wait there (read at 2: moved 0 of 116 waits). Here the holder grows and shrinks its
+   break for 20 ms, grows it once more (its word held under pax.brkgap while the child's call waits for it), and ends
+   the group straight after that grow's give: under pax.entrygap the child's wait looks again only every 500 us, so
+   the group's end (the space passed to the child) comes before its next try, which finds the child's own word */
+static void gw_holder_ends(void *arg) {
+    (void)arg;
+    U base = page_up((U)brk_to(0)), top = base + 16 * 4096ul, end = rdtsc() + cycles_of_ms(20);
+    brk_to(base);
+    while (rdtsc() < end) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
+    brk_to(top);
+    exit_group(5);
+}
 static void mem_vforkwait(void) {
     struct ln l;
     M->gcalls = 0; M->gbad = 0; M->gdone = 0;
@@ -2217,9 +2232,9 @@ static void mem_vforkwait(void) {
         L p = fork();
         if (p == 0) {
             struct thr th, tx;
-            spawn(&th, gw_holder, 0);
+            spawn(&th, (r & 1) ? gw_holder_ends : gw_holder, 0);
             nap(5000000);
-            spawn(&tx, vw_ender, 0);
+            if (!(r & 1)) spawn(&tx, vw_ender, 0); /* even rounds: a sibling ends the group at 30 ms */
             void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
             if (!failed_ret((L)stk)) vspawn(stk, vw_child, 0); /* the leader suspended while the group ends */
             for (;;) nap(1000000);
