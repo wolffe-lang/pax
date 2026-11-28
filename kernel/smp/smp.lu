@@ -22,7 +22,7 @@
 //! tables made now, before the first process copies the kernel half)
 //! holds, each page from kernel/frames, read-write, no-execute:
 //!
-//!     +0x00000  the record (kernel/percpu: 512 bytes, its GDT and TSS in it)
+//!     +0x00000  the record (kernel/percpu: 576 bytes, its GDT and TSS in it)
 //!     +0x08000  the idle stack, 16 KiB      (+0x01000 to +0x08000 a guard)
 //!     +0x10000  IST1, the double fault's     +0x18000 IST2, the NMI's
 //!     +0x20000  IST3, the machine check's    +0x28000 IST4, #DB's
