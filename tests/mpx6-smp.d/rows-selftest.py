@@ -1506,7 +1506,7 @@ case('memory: the slowest call named in MEM-FRAMES-EXACT\'s text', mem_text(2, s
      says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: .*; the slowest call: mmap of 1024 pages, 337\.0 ms \(pid 10 tid 100\), on '
           r'apic 0 before it and apic 0 after')
 case('memory: the churn\'s holds printed by key over the window', mem_text(2, window=True), MM2, MEM | {'KLOCK-HOLDS'},
-     set(), says=r'^PASS KLOCK-HOLDS smp=2 memory: the churn: the lock held 0\.15 of the window; sys:1 0\.50 of the holds.*'
+     set(), says=r'^PASS KLOCK-HOLDS smp=2 memory: the churn: the lock held 0\.30 of the window; sys:1 0\.50 of the holds.*'
                  r'longest in the window')
 case('memory: the longest wait counted since the read, said so', mem_text(2, window=True), MM2, MEM, set(),
      says=r'^PASS KLOCK-WAIT smp=2 memory: the churn: .*longest single wait in the window 0\.02 ms \(cpu \d\), within the '

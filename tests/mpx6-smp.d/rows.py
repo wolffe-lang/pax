@@ -376,7 +376,10 @@ def klock_parse(body):
         keys[mm[1]] = dict(hold=(g[0], g[1]), switched=g[2] + g[7], kthread=g[3] + g[8], spin=(g[4], g[5]),
                            longest=g[6] if mm[8] else None)
     more = re.search(r'^more (\d+)$', body, re.M)
-    return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0)
+    # stage 3a, unit 2 (pax#572): `longest since-read`: the keys' longest holds and the longest waits are counted since
+    # the previous read of the file, so a read's are its window's own (else since the boot)
+    window = re.search(r'^longest since-read$', body, re.M) is not None
+    return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0, window=window)
 
 
 def klock_delta(b, e):
@@ -393,7 +396,7 @@ def klock_delta(b, e):
         keys[name] = dict(hold=(k['hold'][0] - o['hold'][0], k['hold'][1] - o['hold'][1]),
                           switched=k['switched'] - o['switched'], kthread=k['kthread'] - o['kthread'],
                           spin=(k['spin'][0] - o['spin'][0], k['spin'][1] - o['spin'][1]), longest=k.get('longest'))
-    return dict(wall=e['tsc'] - b['tsc'], cpus=cpus, keys=keys, more=max(b['more'], e['more']))
+    return dict(wall=e['tsc'] - b['tsc'], cpus=cpus, keys=keys, more=max(b['more'], e['more']), window=e.get('window'))
 
 
 # px166 (stage 3a, unit 1): the lock ledger's lines in /proc/pax-klock, as the test build's lockled writes them:
@@ -418,7 +421,8 @@ def lock_parse(body):
                         hold=int(mm[7]), longest=int(mm[8]), longwait=int(mm[9]), lwcpu=int(mm[10]))
             for mm in re.finditer(r'^lockall (\S+) took (\d+) gave (\d+) contended (\d+) slow (\d+) spin (\d+) '
                                   r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)$', body, re.M)}
-    return dict(checked=m[1] == 'checked', words=words, all=alls)
+    return dict(checked=m[1] == 'checked', words=words, all=alls,
+                window=re.search(r'^longest since-read$', body, re.M) is not None)
 
 
 def lock_sums(lp):
@@ -448,7 +452,8 @@ def lock_wait(b, e, wall, hz=0):
             txt += f'{c["slow"] - o.get("slow", 0)} slow, '
         txt += f'{tk} taken'
         if c.get('longwait') is not None and hz:
-            txt += f', longest single wait {c["longwait"] / hz * 1e6:.1f} us (cpu {c["lwcpu"]})'
+            txt += (f', longest single wait {"in the window" if e.get("window") else ""}'.rstrip() +
+                    f' {c["longwait"] / hz * 1e6:.1f} us (cpu {c["lwcpu"]})')
         out.append(txt)
     return out or ['no word taken']
 
@@ -460,7 +465,7 @@ def klock_longwait(d, hz):
     if not lw or not hz:
         return ''
     w, i = max(lw)
-    return f'; longest single wait since the boot {w / hz * 1e6:.1f} us (cpu {i})'
+    return f'; longest single wait {"in the window" if d.get("window") else "since the boot"} {w / hz * 1e6:.1f} us (cpu {i})'
 
 
 def mm_share(d, keys):
@@ -493,7 +498,7 @@ def klock_holds(d, hz, top=6):
             continue
         mean = f'{c / n / hz * 1e6:.1f} us' if n and hz else '-'
         if k.get('longest') is not None and hz:
-            mean += f', longest since the boot {k["longest"] / hz * 1000:.2f} ms'
+            mean += f', longest {"in the window" if d.get("window") else "since the boot"} {k["longest"] / hz * 1000:.2f} ms'
         parts = ''.join(f', {kind} {k[kind] / c:.2f}' for kind in ('switched', 'kthread') if k[kind])
         out.append(f'{name} {c / tot:.2f} of the holds, {n} at {mean}{parts}' if tot else name)
     return out
@@ -1678,9 +1683,12 @@ elif a.kind == 'memory':
     b4 = re.search(r'^SMP-MEM churn before free-kb (\d+)$', text, re.M)
     af = re.search(r'^SMP-MEM churn after free-kb (\d+) settle-ms (\d+) left (\d+)$', text, re.M)
     hd = re.search(r'^SMP-MEM churn processes (\d+) threads (\d+) ms (\d+)$', text, re.M)
-    ch = [dict(pid=int(m[1]), tid=int(m[2]), ops=int(m[3]), corrupt=int(m[4]), failed=int(m[5])) for m in
+    # pax#572: each churner thread's slowest call, where the probe names it: the call, its pages, its microseconds, the
+    # APIC ID it ran on before and after
+    ch = [dict(pid=int(m[1]), tid=int(m[2]), ops=int(m[3]), corrupt=int(m[4]), failed=int(m[5]),
+               slow=(m[6], int(m[7]), int(m[8]), m[9], m[10]) if m[6] else None) for m in
           re.finditer(r'^SMP-MEM churner pid (\d+) tid (\d+) ops (\d+) mmap \d+ munmap \d+ mprotect \d+ brk \d+ '
-                      r'corrupt (\d+) failed (\d+)$', text, re.M)]
+                      r'corrupt (\d+) failed (\d+)(?: slowest (\w+) pages (\d+) us (\d+) apic (\d+) (\d+))?$', text, re.M)]
     if not (b4 and af and hd):
         why.append('the churn\'s lines missing: ' + ', '.join(n for n, m in (('before', b4), ('after', af),
                                                                              ('processes', hd)) if not m))
@@ -1703,9 +1711,15 @@ elif a.kind == 'memory':
     if why:
         fail('MEM-FRAMES-EXACT', '; '.join(why[:4]), why[4:])
     else:
+        sl = max((c for c in ch if c['slow']), key=lambda c: c['slow'][2], default=None)
+        slow = ''
+        if sl:
+            op, pg, us, a0, a1 = sl['slow']
+            slow = (f'; the slowest call: {op} of {pg} pages, {us / 1000:.1f} ms (pid {sl["pid"]} tid {sl["tid"]}), on apic '
+                    f'{a0} before it and apic {a1} after')
         ok('MEM-FRAMES-EXACT', f'free memory {b4[1]} kB before the churn and after it (settled in {af[2]} ms); '
                                f'{len(ch)} threads of {hd[1]} processes, {sum(c["ops"] for c in ch)} calls, no stamp of '
-                               f'another found')
+                               f'another found{slow}')
     # MEM-BRK-ONE
     why = []
     bb = re.search(r'^SMP-MEM brk before free-kb (\d+)$', text, re.M)
@@ -1793,9 +1807,11 @@ elif a.kind == 'memory':
         if lws and hz:
             w, i = max(lws)
             ms = w / hz * 1000
-            txt += (f'; longest single wait since the boot {ms:.2f} ms (cpu {i}), '
-                    f'{"within" if ms <= bound + 1 else "past"} the prediction for the head ({bound + 1:.0f} ms at {N})')
+            txt += (f'; longest single wait {"in the window" if p1.get("window") else "since the boot"} {ms:.2f} ms '
+                    f'(cpu {i}), {"within" if ms <= bound + 1 else "past"} the prediction for the head ({bound + 1:.0f} ms '
+                    f'at {N})')
         ok('KLOCK-WAIT', txt + ' (printed)')
+        ok('KLOCK-HOLDS', 'the churn: ' + '; '.join(klock_holds(d, hz)) + ' (printed)')  # pax#572
         if a.lockled:
             l0, l1 = lock_parse(kreads[0]), lock_parse(kreads[1])
             if l0 and l1:
