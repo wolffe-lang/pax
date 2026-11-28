@@ -1,0 +1,171 @@
+//! frameaudit — the frames audit (px166, stage 3a, unit 2): tests/mpx6-smp.d/frameaudit.lu, put in the test build's
+//! kernel/frameaudit/ by `tools/build-kernel --test-words` alone; never in a shipped kernel. The test build's procfs
+//! (tests/mpx6-smp.d/ledger.patch) reads it as `/proc/pax-frames`: tests/mpx6-smp's memory kind reads it halfway
+//! through its churn, for MEM-FRAMES-EXACT.
+//!
+//! Under the kernel lock (the reader's system call), every live user space (kernel/sched's `space_of`: a process's
+//! leader with an address space of its own) is walked under its mm word (`mm_take_end`: a call of its off the kernel
+//! lock finishes first), every present 4 KiB leaf of its user half (kernel/paging's `next_leaf` and `leaf`), and each
+//! leaf's frame is held to kernel/frames:
+//! - **marked used:** its bit in the free bitmap clear. kernel/frames keeps that bitmap right after its eight-word
+//!   header; the audit reads it there, having checked the header's `hhdm` and `span` words against kernel/frames'
+//!   own answers, and refuses by name when they differ;
+//! - **in one leaf:** a frame met in two leaves is doubled, unless a leaf maps it BORROWED (a file's page, shared by
+//!   design) or COW (a fork's page not yet written), which are counted as exempt and never marked;
+//! - **inside the span:** a frame at or past kernel/frames' span is outside.
+//!
+//! The leaves met are marked in a bitmap of the audit's own, pages taken from kernel/frames for the read and given back
+//! before it returns. The text: `frames-audit spaces S leaves L unmarked U doubled D outside O exempt E`, or
+//! `frames-audit: refused: WHY`.
+
+use frames
+use paging
+use sched
+
+const PAGE: u64 = 4096
+const HDR: u64 = 64 // kernel/frames' header, eight words, before its free bitmap
+const MAXPAGES: u64 = 64 // the audit's bitmap at most: 64 pages, 2 Mi frames (8 GiB)
+const BITS: u64 = 32768 // frames a bitmap page marks
+
+/// `/proc/pax-frames`'s text at `base` (a page kernel/procfs took): the counts, or why the audit refused.
+pub fn text(base: u64) -> u64 {
+    let h = frames.hhdm()
+    let st = frames.state_phys() + h
+    if rd(st + 8) != h || rd(st + 16) != frames.span() {
+        return put_s(base, 0, "frames-audit: refused: kernel/frames' header is not as the audit reads it\n")
+    }
+    let span = frames.span()
+    let free_map = st + HDR
+    let pages = (span + BITS - 1) / BITS
+    if pages > MAXPAGES {
+        return put_s(base, 0, "frames-audit: refused: the span needs more bitmap pages than the audit takes\n")
+    }
+    let dir = frames.alloc() else 0
+    if dir == 0 {
+        return put_s(base, 0, "frames-audit: refused: no page for the audit's directory\n")
+    }
+    zero(dir + h)
+    var got: u64 = 0
+    while got < pages {
+        let p = frames.alloc() else 0
+        if p == 0 {
+            give_back(dir + h, got)
+            frames.free(dir)
+            return put_s(base, 0, "frames-audit: refused: no page for the audit's bitmap\n")
+        }
+        zero(p + h)
+        wr(dir + h + got * 8, p)
+        got += 1
+    }
+    var spaces: u64 = 0
+    var leaves: u64 = 0
+    var unmarked: u64 = 0
+    var doubled: u64 = 0
+    var outside: u64 = 0
+    var exempt: u64 = 0
+    var s: u64 = 0
+    while s < sched.top() {
+        let (a, pml4) = sched.space_of(s)
+        if a != 0 && pml4 != 0 {
+            let (w, saved) = sched.mm_take_end(s)
+            spaces += 1
+            var va = paging.next_leaf(pml4, 0, paging.USER_TOP)
+            while va < paging.USER_TOP {
+                let e = paging.leaf(pml4, va)
+                if e != 0 {
+                    leaves += 1
+                    let f = (e & 0x000ffffffffff000) / PAGE
+                    if f >= span {
+                        outside += 1
+                    } else {
+                        if (rd(free_map + f / 64 * 8) >> (f % 64)) & 1 == 1 {
+                            unmarked += 1
+                        }
+                        if e & (paging.BORROWED | paging.COW) != 0 {
+                            exempt += 1
+                        } else {
+                            let at = rd(dir + h + f / BITS * 8) + h + (f % BITS) / 64 * 8
+                            let b: u64 = 1 << ((f % BITS) % 64)
+                            let m = rd(at)
+                            if m & b != 0 {
+                                doubled += 1
+                            } else {
+                                wr(at, m | b)
+                            }
+                        }
+                    }
+                }
+                va = paging.next_leaf(pml4, va + PAGE, paging.USER_TOP)
+            }
+            sched.mm_give(w, saved)
+        }
+        s += 1
+    }
+    give_back(dir + h, got)
+    frames.free(dir)
+    var n = put_s(base, 0, "frames-audit spaces ")
+    n = put_dec(base, n, spaces)
+    n = put_dec(base, put_s(base, n, " leaves "), leaves)
+    n = put_dec(base, put_s(base, n, " unmarked "), unmarked)
+    n = put_dec(base, put_s(base, n, " doubled "), doubled)
+    n = put_dec(base, put_s(base, n, " outside "), outside)
+    n = put_dec(base, put_s(base, n, " exempt "), exempt)
+    put_b(base, n, 10)
+}
+
+/// The audit's `n` bitmap pages, their addresses in the directory at `d`, given back to kernel/frames.
+fn give_back(d: u64, n: u64) {
+    var i: u64 = 0
+    while i < n {
+        frames.free(rd(d + i * 8))
+        i += 1
+    }
+}
+
+fn rd(a: u64) -> u64 {
+    // # Safety: a word of kernel/frames' state, of a page table, or of the audit's own pages, through the HHDM.
+    unsafe { (a as *u64).read_volatile() }
+}
+
+fn wr(a: u64, v: u64) {
+    // # Safety: a word of the audit's own pages (taken from kernel/frames for this read), through the HHDM.
+    unsafe { (a as *u64).write_volatile(v) }
+}
+
+fn zero(a: u64) {
+    var i: u64 = 0
+    while i < PAGE {
+        wr(a + i, 0)
+        i += 8
+    }
+}
+
+fn put_b(base: u64, at: u64, b: u64) -> u64 {
+    if at >= PAGE {
+        return at
+    }
+    // # Safety: a byte of the page kernel/procfs's `make` took, through the HHDM; at < 4096.
+    unsafe { ((base + at) as *u8).write_volatile((b & 0xff) as u8) }
+    at + 1
+}
+
+fn put_s(base: u64, at: u64, s: str) -> u64 {
+    var k = at
+    for b in s.bytes() {
+        k = put_b(base, k, b as int as u64)
+    }
+    k
+}
+
+fn put_dec(base: u64, at: u64, v: u64) -> u64 {
+    var d: u64 = 1
+    while v / d >= 10 {
+        d *= 10
+    }
+    var k = at
+    while d > 0 {
+        k = put_b(base, k, 48 + (v / d) % 10)
+        d /= 10
+    }
+    k
+}
