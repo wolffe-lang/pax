@@ -16,9 +16,16 @@
 //! every load: kernel/paging's `load`) and TLB (the shootdowns it
 //! answered: /proc/pax-cpus' `tlb`). The op: INVLPG va.
 //!
-//! The requester holds the kernel lock (kernel/klock), checked here by
-//! name, and keeps interrupts off from the first mailbox write to the last
-//! answer: no tick can switch it to another thread with a request out. It
+//! The requester holds the kernel lock (kernel/klock) or, since stage 3a's
+//! second unit, the space's mm word (a memory call off the kernel lock),
+//! checked here by name; and it holds the shootdown's word (kernel/sync's
+//! `shoot`, taken here), so requests are made one at a time. It keeps
+//! interrupts off from the first mailbox write to the last answer: no tick
+//! can switch it to another thread with a request out. While it waits it
+//! answers its own mailbox, where only a STOP can be (the shoot word admits
+//! one requester), and counts a target that has STOPPED as answered: the
+//! end's STOP comes from the kernel lock's holder, which a requester off the
+//! kernel lock no longer excludes. It
 //! writes each
 //! target's VA and PML4, then its REQ, sends vector 49 (a fixed IPI, SDM
 //! vol. 3A §11.6.1) and spins until every target's ACK is the generation,
@@ -33,7 +40,9 @@
 //! before `klock.enter`, when it was in ring 3, idle or in kernel code with
 //! interrupts on; `klock.enter`'s spin, each turn, when it waits for the
 //! requester's lock with interrupts off; an application processor's idle
-//! loop, before its HLT. `answer` touches only this processor's own
+//! loop, before its HLT. Stage 3a's second unit adds two: the spin of
+//! `lock` here (an mm word or the shoot word), and kernel/vm's per-page
+//! loops while a memory call runs off the kernel lock. `answer` touches only this processor's own
 //! mailbox words and counter and its TLB (INVLPG); it is
 //! idempotent (a stale vector 49 finds REQ's generation answered).
 //!
@@ -140,6 +149,52 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
     unsafe { pax_ap_stop() }
 }
 
+/// px166 (stage 3a, unit 2): take the word at `w`, a space's mm word or the
+/// shootdown's (kernel/sync's `shoot`), interrupts off, answering this
+/// processor's mailbox on every turn of the wait: a holder of either may be
+/// waiting for this processor's answer, interrupts off here. An mm word
+/// counts in this processor's MM_HELD (kernel/percpu). The RFLAGS `unlock`
+/// restores.
+pub fn lock(w: u64) -> u64 {
+    let saved = sync.irq_save()
+    // # Safety: the cast only; every access below states its own.
+    let p = unsafe { w as *u64 }
+    var held = false
+    while !held {
+        // # Safety: `w` is a lock word the kernel owns, 8-aligned (a process
+        // area's A_MM, or kernel/sync's word 8); every access is atomic.
+        let seen = unsafe { p.atomic_load(Order.relaxed) }
+        if seen == 0 {
+            // # Safety: as above.
+            let (old, ok) = unsafe { p.atomic_cas(0, 1, Order.acquire, Order.relaxed) }
+            held = ok && old == 0
+        }
+        if !held {
+            answer()
+            sync.relax()
+        }
+    }
+    if w != sync.shoot() {
+        percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
+    }
+    saved
+}
+
+/// px166 (stage 3a, unit 2): give the word at `w` back (`lock`'s) and
+/// restore IF as `lock` saved it.
+pub fn unlock(w: u64, saved: u64) {
+    if w != sync.shoot() {
+        let k = percpu.get(percpu.mine(), percpu.MM_HELD)
+        if k == 0 {
+            panic.fail("tlb: an mm word given back by a processor that holds none, cpu ", percpu.index())
+        }
+        percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
+    }
+    // # Safety: the holder's release store; as `lock`.
+    unsafe { (w as *u64).atomic_store(0, Order.release) }
+    sync.irq_restore(saved)
+}
+
 /// The page at `va` in the space at `pml4` (or the kernel half) dropped on
 /// every other processor that may cache it. The lock's holder, after its
 /// own INVLPG, before the page's frame is freed.
@@ -186,13 +241,15 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     // # Safety: kernel/klock's OWNER and DEPTH words, read volatile.
     let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
     let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
-    if owner != percpu.index() + 1 || depth == 0 {
-        panic.fail("klock: a shootdown asked without the kernel lock, cpu ", percpu.index())
+    let klocked = owner == percpu.index() + 1 && depth != 0
+    if !klocked && percpu.get(me, percpu.MM_HELD) == 0 {
+        panic.fail("tlb: a shootdown asked holding neither the kernel lock nor an mm word, cpu ", percpu.index())
     }
     // Interrupts off until every answer is in: a tick at this depth would
     // run the scheduler, which may switch this processor to another thread
-    // (and its own shootdown) with this request out.
-    let _off = sync.irq_save()
+    // (and its own shootdown) with this request out. px166 (stage 3a, unit
+    // 2): the shoot word, one request at a time (its `lock` turns off IF).
+    let shoot = lock(sync.shoot())
     let g = ipi.next_gen()
     var sent: u64 = 0
     var i: u64 = 0
@@ -208,6 +265,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
         i += 1
     }
     if sent == 0 {
+        unlock(sync.shoot(), shoot)
         return
     }
     // # Safety: fpu.S's RDTSC.
@@ -216,14 +274,19 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     while i < cnt {
         if sent & (1 << i) != 0 {
             let r = record(i)
-            while percpu.get(r, percpu.TLB_ACK) != g {
+            // px166 (stage 3a, unit 2): a target the end's or a panic's STOP has
+            // halted is answered (it never runs again); this processor's own
+            // STOP, the only request its mailbox can hold now, answered too
+            while percpu.get(r, percpu.TLB_ACK) != g && percpu.get(r, percpu.STATE) != percpu.STOPPED {
                 // # Safety: as above.
                 if unsafe { pax_rdtsc() } > until {
                     panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)
                 }
+                answer()
                 sync.relax()
             }
         }
         i += 1
     }
+    unlock(sync.shoot(), shoot)
 }
