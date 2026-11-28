@@ -5,6 +5,9 @@
 //! `pax.panictest=1|2`: 3 s after CPU 0's ticks begin, op 3 to one or two
 //! application processors, sent without waiting; each answers it by a panic
 //! in kernel/tlb's `answer`, outside the kernel lock, so two are at once.
+//! `pax.panicbusy=PB` (px166, stage 3a unit 2, amendment 15: tests/mpx6-smp's panicbusy kind, MEM-PANIC-STOP): the
+//! slow call (`pax.slowcall`) sends op 3 PB ms before its end to a processor outside its space, once a request waits
+//! on it, so a panic's STOP reaches a requester inside its wait for a processor busy under the kernel lock.
 //! `pax.slowleave=MS` (px166, tests/mpx6-smp's leave kind): an application
 //! processor that enters the kernel from ring 3 with its thread ended in place
 //! (an exec's or an exit_group's sibling) gives the lock back and holds MS ms
@@ -112,6 +115,7 @@ var rate_tsc: u64 = 0 // the TSC at the measure's start (0: not begun)
 var rate_ns: u64 = 0 // the clock's nanoseconds there
 var tsc_hz: u64 = 0 // the rate (0: not measured yet; no known hold is made before it is)
 var slowcall: u64 = 0 // stage 3a, unit 2: pax.slowcall's MS (0: none)
+var panicbusy: u64 = 0 // amendment 15: pax.panicbusy's MS, op 3 that long before the slow call's end (0: none)
 const BRACKET: u64 = 100000 // a pair's TSC reads at most this far apart (a stall between them is not counted)
 const SLOW_MARK: u64 = 0x5105ca11 // the probe's mark in getppid's first argument
 const ENTRY_ARM: u64 = 0x5105ca12 // amendment 12: the probe's marks that arm and disarm `pax.entrygap`
@@ -174,6 +178,15 @@ pub fn start() {
         log.put("testwords: pax.slowcall=")
         log.dec(sc as int)
         log.line(" (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel lock, interrupts off")
+    }
+    // amendment 15 (MEM-PANIC-STOP, the panicbusy kind): op 3 to another processor MS ms before the slow call's end
+    let pb = word_ms("pax.panicbusy")
+    if pb != 0 {
+        // # Safety: written once here, at the boot, before any program runs.
+        unsafe { panicbusy = pb }
+        log.put("testwords: pax.panicbusy=")
+        log.dec(pb as int)
+        log.line(" (a test kernel): the slow call names a request waiting on it and sends op 3 to a processor outside its space that long before its end")
     }
     // stage 3a, unit 2 (§8): the plants' forcing words, held by lockled (kernel/frames sits below this module)
     let fg = word_ms("pax.framesgap")
@@ -301,7 +314,74 @@ pub fn slow_ms(a: u64) -> u64 {
     }
     // # Safety: written once at the boot (`start`).
     let ms = unsafe { slowcall }
-    if a != SLOW_MARK { 0 } else { ms }
+    if a != SLOW_MARK || ms == 0 { 0 } else { panic_busy(ms) }
+}
+
+/// Amendment 15 (`pax.panicbusy=PB`, MEM-PANIC-STOP's forcing word): the slow call of `ms` ms, under the kernel lock
+/// with interrupts off, waits its first ms - PB ms here, deaf (it answers no mailbox, as kernel/user's wait does not),
+/// then names the request that waits on this processor (its mailbox's generation unanswered; the shoot word's holder,
+/// one request at a time, its asker) in one line, and sends op 3 to the highest processor but 0 that neither runs this
+/// space nor is stopped, which panics in its answer outside the kernel lock. That panic's STOP reaches the asker inside
+/// its wait for this busy processor, the one wait a requester makes past an IPI's round trip; this processor answers it
+/// PB ms later, when its call ends. No op without such a request (the line says so). kernel/user waits the PB ms left.
+fn panic_busy(ms: u64) -> u64 {
+    // # Safety: written once at the boot (`start`), and once by CPU 0's tick (`tsc_hz`) before any program runs long.
+    let (pb, hz) = unsafe { (panicbusy, tsc_hz) }
+    if pb == 0 || pb >= ms {
+        return ms
+    }
+    let me = percpu.index()
+    var why = "no request waits on it"
+    var c: u64 = 0
+    var asker: u64 = 0
+    if hz == 0 {
+        why = "the TSC's rate not measured yet"
+    } else {
+        let until = tsc() + hz / 1000 * (ms - pb)
+        while tsc() < until {}
+        let r = percpu.mine()
+        let waiting = (percpu.get(r, percpu.TLB_REQ) >> 8) != percpu.get(r, percpu.TLB_ACK)
+        // # Safety: kernel/sync's shoot word, 8-aligned, read volatile: its holder's index + 1, 0 when free.
+        let holder = unsafe { (sync.shoot() as *u64).read_volatile() }
+        if waiting && holder != 0 && holder != me + 1 {
+            asker = holder
+            let mine = percpu.get(r, percpu.LOADED_CR3)
+            var i = ipi.count() - 1
+            while c == 0 && i > 0 {
+                let q = ipi.record(i)
+                let other = percpu.get(q, percpu.LOADED_CR3) != mine
+                if i != me && i + 1 != holder && other && percpu.get(q, percpu.STATE) != percpu.STOPPED {
+                    c = i
+                }
+                i -= 1
+            }
+            if c == 0 {
+                why = "no processor but 0 outside its space"
+            }
+        }
+    }
+    let s = sync.acquire(sync.console())
+    log.put("testwords: panicbusy: cpu ")
+    log.dec(me as int)
+    log.put(" busy under the kernel lock, interrupts off; ")
+    if c != 0 {
+        log.put("a request waits on it from cpu ")
+        log.dec((asker - 1) as int)
+        log.put("; op 3 to cpu ")
+        log.dec(c as int)
+    } else {
+        log.put(why)
+        log.put(": no op sent")
+    }
+    log.end()
+    sync.release(sync.console(), s)
+    if c != 0 {
+        let g = ipi.next_gen()
+        let q = ipi.record(c)
+        percpu.put(q, percpu.TLB_REQ, (g << 8) | TEST_OP)
+        ipi.send(percpu.get(q, percpu.APIC), ipi.VECTOR)
+    }
+    pb
 }
 
 /// kernel/interrupts' entry: the hold in CPU 0's ticks (0 without the word).
