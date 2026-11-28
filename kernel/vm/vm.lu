@@ -173,9 +173,15 @@
 //! is left in the area's REFUSAL word for kernel/user to log. No region,
 //! no heap.
 
+// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): every caller holds the mm word of the space it passes
+// (kernel/sched's `mm_take`, tests/mpx6-smp.d/mm-census.py's MM-CENSUS); kernel/user's wrapper runs `brk`, private
+// anonymous `mmap`, `munmap` and `mprotect` holding that word alone, off the kernel lock, so these four touch nothing
+// but the area and the space they are handed (no scheduler state, no runtime allocation) and answer shootdowns page
+// by page.
 use frames
 use paging
 use sched
+use tlb
 use tree
 
 const PAGE: u64 = 4096
@@ -457,6 +463,10 @@ fn mapped(pml4: u64, va: u64) -> u64 {
 /// Map a zeroed frame at user page `va` with `flags` (RW, NX; U/S and P
 /// added). False when no frame or table is left (nothing mapped).
 fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
+    // px166 (stage 3a, unit 2): a shootdown answered at every page, so a long
+    // call (a multi-GiB eager map) never outlasts a requester's 1 s bound,
+    // off the kernel lock or under it (kernel/tlb)
+    tlb.answer()
     let pa = frames.alloc() else 0
     if pa == 0 {
         return false
@@ -491,6 +501,7 @@ fn unmap_range(pml4: u64, lo: u64, hi: u64) {
 /// px62: unmap user page `pg`, freeing its frame unless it is borrowed
 /// (a file's page).
 fn drop_page(pml4: u64, pg: u64) {
+    tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
     let e = paging.leaf(pml4, pg)
     if e == 0 {
         return
@@ -840,6 +851,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     let keep_lazy = any_lazy && prot & PROT_KNOWN == PROT_RW && prot & PROT_EXEC == 0
     pg = addr
     while pg < end {
+        tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
         let rec = map_at(a, pg)
         if rec != MAPS {
             // px62: a record's page is filled at its touch; a present one
