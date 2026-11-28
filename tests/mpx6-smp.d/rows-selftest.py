@@ -1632,7 +1632,10 @@ FORCED = ('testwords: pax.framesgap=20 (a test kernel): kernel/frames\' alloc of
           'testwords: pax.brkgap=200 (a test kernel): kernel/vm\'s brk waits that many us between checking its pages '
           'and mapping them\n'
           'testwords: pax.shootslow=100 (a test kernel): each shootdown request waits that many us between its sends '
-          'and its wait\n')
+          'and its wait\n'
+          # amendment 12: the guards' forcing word, armed by the probe in their steps alone
+          'testwords: pax.entrygap=500 (a test kernel): each turn of a memory call\'s wait off the kernel lock waits '
+          'that many us more, while the probe has it armed\n')
 
 
 def win(body, on):
@@ -1677,8 +1680,7 @@ def guard_lines(g, forced):
         tail = '' if 'old' in d['cut'] else f' refused {refused} moved {moved}'
         return (f'SMP-MEM klock {k} begin\nlock-ranks checked\nmmoff waits {waits} cycles {waits * 900000} longest 4000000 '
                 f'rounds 2 fallbacks 0{tail}\nSMP-MEM klock {k} end\n')
-    t = ENTRYGAP if forced else ''
-    t += read(4, 100, 5, 7)
+    t = read(4, 100, 5, 7)
     if 'vfork' not in d['cut']:
         t += 'SMP-MEM vforkwait rounds {} done {} calls {} bad {}\n'.format(*d['vfork'])
     t += read(5, 100 + d['waits'][0], 5, 7 + d['moved'])
@@ -1690,9 +1692,6 @@ def guard_lines(g, forced):
     t += read(6, 100 + d['waits'][0] + d['waits'][1], 5 + d['refused'], 7 + d['moved'])
     return t
 
-
-ENTRYGAP = ('testwords: pax.entrygap=500 (a test kernel): each turn of a memory call\'s wait off the kernel lock waits '
-            'that many us more, while the probe has it armed\n')
 
 
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
@@ -1897,17 +1896,17 @@ case('memory: the longest single mm wait names its calls', mem_text(2, mm=(15000
 case('memory with the forcing words: the churn\'s kernel lock wait printed, not judged',
      mem_text(2, forced=True, klw=(60000, 30000000), mm=(90000000, ('sys:12', 0, 'sys:12'))), MM2, MEM, set(),
      says=r'^PASS KLOCK-WAIT smp=2 memory: .*longest single wait since the boot 10\.00 ms \(cpu \d\) \(printed: the boot '
-          r'carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100\); the head\'s '
+          r'carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100, pax\.entrygap=500\); the head\'s '
           r'prediction is judged in the boots without them\)$')
 case('memory with the forcing words: the longest mm wait printed, not judged',
      mem_text(2, forced=True, mm=(90000000, ('sys:12', 0, 'sys:12'))), MM2, MEM, set(),
      says=r'^PASS LOCK-WAIT smp=2 memory: .*; the longest single mm wait 30\.00 ms \(cpu 2, in sys:12; the holder cpu 0 in '
           r'sys:12\) \(printed: the boot carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, '
-          r'pax\.shootslow=100\); the head\'s prediction is judged in the boots without them\)$')
+          r'pax\.shootslow=100, pax\.entrygap=500\); the head\'s prediction is judged in the boots without them\)$')
 case('memory with the forcing words: the convoy printed, not judged',
      mem_text(2, forced=True, cv=(356700, 356500), cvklw=25410000), MM2, MEM, set(),
      says=r'^PASS MEM-CONVOY smp=2 memory: the eager 64 MiB mmap took 356\.7 ms; .* \(printed: the boot carries the plants\' '
-          r'forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100\); the head\'s prediction is judged in '
+          r'forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100, pax\.entrygap=500\); the head\'s prediction is judged in '
           r'the boots without them\)$')
 case('memory without them: the convoy judged clause by clause, the mmap and the kernel lock wait NOT held',
      mem_text(2, cv=(356700, 356500), cvklw=25410000), MM2, MEM, set(),
