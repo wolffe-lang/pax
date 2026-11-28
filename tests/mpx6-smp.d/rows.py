@@ -196,7 +196,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               KLOCK-LEDGER (d) at each read, `lock-ranks checked` and every word given back as often as taken on every
                            processor (the reader holds the kernel lock, and every word is taken inside it).
               LOCK-WAIT    each word over the window: its spin summed over the processors against the wall, its
-                           contended acquisitions and its takes (printed, never gated here).
+                           contended acquisitions and its takes (printed, never gated here). Stage 3a's second unit:
+                           contended is a take whose first look found the word held or whose first exchange failed,
+                           slow one over 10,000 cycles with neither (the host's, not a wait), both printed with the
+                           word's longest single wait since the boot and its processor, from `lockall` lines (each
+                           word summed over the processors, ahead of the per-processor lines); KLOCK-WAIT adds the
+                           kernel lock's longest single wait where the cpu lines carry it.
   rank        LOCK-RANK    the test build given `pax.smpdebug pax.rankflip` at 2: CPU 0's tick takes console and then
                            net once, out of order; the next fresh take of the kernel lock says `testwords: LOCK-RANK
                            cpu 0 took net (rank 15) holding console (rank 20)` and panics (`PANIC lock rank: …`), and
@@ -333,10 +338,12 @@ def klock_parse(body):
     m = re.search(r'^klock-ledger tsc (\d+)$', body, re.M)
     if not m:
         return None
+    # stage 3a, unit 2: ` longwait W` (the processor's longest single wait for the lock, since the boot) where the
+    # kernel writes it
     cpus = {int(mm[1]): dict(spin=int(mm[2]), fresh=int(mm[3]), cont=int(mm[4]), hold=int(mm[5]), closed=int(mm[6]),
-                             longest=int(mm[7]), lkey=mm[8])
+                             longest=int(mm[7]), lkey=mm[8], longwait=int(mm[9]) if mm[9] else None)
             for mm in re.finditer(r'^cpu (\d+) spin (\d+) fresh (\d+) contended (\d+) hold (\d+) closed (\d+) '
-                                  r'longest (\d+) key (\S+)$', body, re.M)}
+                                  r'longest (\d+) key (\S+)(?: longwait (\d+))?$', body, re.M)}
     keys = {}
     # a key line: its holds (cycles, count), its entries' spin (cycles, takes), its longest hold since the boot, then
     # its switched and kernel-thread cycles when either is not 0; or, as the first test kernels wrote it, switched and
@@ -356,6 +363,8 @@ def klock_delta(b, e):
     z = dict(hold=(0, 0), switched=0, kthread=0, spin=(0, 0))
     cpus = {i: {k: c[k] - b['cpus'].get(i, {}).get(k, 0) for k in ('spin', 'fresh', 'cont', 'hold', 'closed')}
             for i, c in e['cpus'].items()}
+    for i, c in e['cpus'].items():  # stage 3a, unit 2: the longest single wait, e's (a maximum since the boot)
+        cpus[i]['longwait'] = c.get('longwait')
     keys = {}
     for name, k in e['keys'].items():
         o = b['keys'].get(name, z)
@@ -368,26 +377,68 @@ def klock_delta(b, e):
 # px166 (stage 3a, unit 1): the lock ledger's lines in /proc/pax-klock, as the test build's lockled writes them:
 # `lock-ranks checked|off`, then `lock WORD cpu C took N gave G contended K spin S hold H longest L` per word and
 # processor that took it (every counter monotonic). None when the read has no `lock-ranks` line.
+# Stage 3a, unit 2: each per-processor line gains ` slow S longwait W` (takes over 10,000 cycles whose first look found
+# the word free and whose first exchange held: the host's, not a wait; the longest single wait since the boot), its
+# contended count is then the takes whose first look found the word held or whose first exchange failed, and
+# `lockall WORD took N gave G contended K slow S spin P hold H longest L longwait W cpu I` lines, each word summed over
+# the processors (the longest and the longest wait the largest, with the processor of the wait), come first, so the
+# page holds them at any processor count.
 def lock_parse(body):
     m = re.search(r'^lock-ranks (checked|off)$', body, re.M)
     if not m:
         return None
     words = {(mm[1], int(mm[2])): dict(took=int(mm[3]), gave=int(mm[4]), cont=int(mm[5]), spin=int(mm[6]),
-                                       hold=int(mm[7]), longest=int(mm[8]))
+                                       hold=int(mm[7]), longest=int(mm[8]), slow=int(mm[9] or 0),
+                                       longwait=int(mm[10]) if mm[10] else None)
              for mm in re.finditer(r'^lock (\S+) cpu (\d+) took (\d+) gave (\d+) contended (\d+) spin (\d+) hold (\d+) '
-                                   r'longest (\d+)$', body, re.M)}
-    return dict(checked=m[1] == 'checked', words=words)
+                                   r'longest (\d+)(?: slow (\d+) longwait (\d+))?$', body, re.M)}
+    alls = {mm[1]: dict(took=int(mm[2]), gave=int(mm[3]), cont=int(mm[4]), slow=int(mm[5]), spin=int(mm[6]),
+                        hold=int(mm[7]), longest=int(mm[8]), longwait=int(mm[9]), lwcpu=int(mm[10]))
+            for mm in re.finditer(r'^lockall (\S+) took (\d+) gave (\d+) contended (\d+) slow (\d+) spin (\d+) '
+                                  r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)$', body, re.M)}
+    return dict(checked=m[1] == 'checked', words=words, all=alls)
 
 
-def lock_wait(b, e, wall):
-    # each word over the window: its spin summed over the processors against the wall, contended and taken
+def lock_sums(lp):
+    # each word's counters over the processors: the lockall lines where the kernel writes them, else the per-processor
+    # lines summed (a kernel before them)
+    if lp.get('all'):
+        return lp['all']
+    out = {}
+    for (word, _i), c in lp['words'].items():
+        t = out.setdefault(word, dict(took=0, gave=0, cont=0, slow=0, spin=0, hold=0, longest=0, longwait=None, lwcpu=None))
+        for k in ('took', 'gave', 'cont', 'slow', 'spin', 'hold'):
+            t[k] += c[k]
+        t['longest'] = max(t['longest'], c['longest'])
+    return out
+
+
+def lock_wait(b, e, wall, hz=0):
+    # each word over the window: its spin summed over the processors against the wall, contended (and, where the
+    # kernel writes them, slow), taken, and its longest single wait since the boot with the processor
     out = []
-    for word in sorted({w for w, _ in e['words']}):
-        sp = sum(c['spin'] - b['words'].get(k, {}).get('spin', 0) for k, c in e['words'].items() if k[0] == word)
-        ct = sum(c['cont'] - b['words'].get(k, {}).get('cont', 0) for k, c in e['words'].items() if k[0] == word)
-        tk = sum(c['took'] - b['words'].get(k, {}).get('took', 0) for k, c in e['words'].items() if k[0] == word)
-        out.append(f'{word} spin {100 * sp / wall if wall else 0:.2f}% of the window, {ct} contended, {tk} taken')
+    sb, se = lock_sums(b), lock_sums(e)
+    for word in sorted(se):
+        c, o = se[word], sb.get(word, {})
+        sp, ct, tk = (c[k] - o.get(k, 0) for k in ('spin', 'cont', 'took'))
+        txt = f'{word} spin {100 * sp / wall if wall else 0:.2f}% of the window, {ct} contended, '
+        if e.get('all'):
+            txt += f'{c["slow"] - o.get("slow", 0)} slow, '
+        txt += f'{tk} taken'
+        if c.get('longwait') is not None and hz:
+            txt += f', longest single wait {c["longwait"] / hz * 1e6:.1f} us (cpu {c["lwcpu"]})'
+        out.append(txt)
     return out or ['no word taken']
+
+
+def klock_longwait(d, hz):
+    # the kernel lock's longest single wait since the boot over the processors, with the processor ('' where the
+    # kernel writes none)
+    lw = [(c['longwait'], i) for i, c in d['cpus'].items() if c.get('longwait') is not None]
+    if not lw or not hz:
+        return ''
+    w, i = max(lw)
+    return f'; longest single wait since the boot {w / hz * 1e6:.1f} us (cpu {i})'
 
 
 def klock_wait(d):
@@ -1485,12 +1536,16 @@ elif a.kind == 'ledger':
                         if c['took'] != c['gave']:
                             why.append(f'(d) a word not given back: read {r}: {word} cpu {i} took {c["took"]} and '
                                        f'gave {c["gave"]}')
-                nw = len({w for w, _ in lp[1]['words']})
-                ncpu = len({i for _, i in lp[1]['words']})
+                    for word, c in sorted(lp[r]['all'].items()):  # stage 3a, unit 2: each word's sum
+                        if c['took'] != c['gave'] and not any(k[0] == word for k in lp[r]['words']):
+                            why.append(f'(d) a word not given back: read {r}: {word} took {c["took"]} and gave '
+                                       f'{c["gave"]}')
+                nw = len({w for w, _ in lp[1]['words']} | set(lp[1]['all']))
+                ncpu = len({i for _, i in lp[1]['words']}) or N
                 said[-1] += (f'; (d) every word given back as often as taken ({nw} word{"" if nw == 1 else "s"}, '
                              f'{ncpu} processor{"" if ncpu == 1 else "s"})')
-                ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'])) + ' (printed)')
-        ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}% (printed)")
+                ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'], hz)) + ' (printed)')
+        ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
     bad = bad_lines()
     if bad:
