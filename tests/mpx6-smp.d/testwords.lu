@@ -38,7 +38,6 @@
 //! neither word can be contended, so it cannot hang; the rank check is what must name it.
 
 use boot_info
-use clock
 use frames
 use ipi
 use lockled
@@ -97,12 +96,14 @@ const TICK_VEC: u64 = 32 // kernel/timer's MASTER_BASE, CPU 0's tick
 var ledger: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var klockhold: u64 = 0 // pax.klockhold's MS (0: none)
 var tick_tsc: u64 = 0 // the TSC at CPU 0's last tick
-// stage 3a, unit 2: the kernel's own TSC rate, measured by CPU 0's tick against kernel/clock (the HPET under QEMU) over
-// the first second of ticks, the reads bracketed; the known hold is timed at it, so a host's busy tick no longer moves it
+// stage 3a, unit 2: the kernel's own TSC rate, measured at CPU 0's ticks against kernel/clock (the HPET under QEMU), its
+// reading handed in by kernel/interrupts (`ledger_clock`: this module sits below kernel/clock), over the first second;
+// the known hold is timed at it, so a host's busy tick no longer moves it
 var rate_tsc: u64 = 0 // the TSC at the measure's start (0: not begun)
 var rate_ns: u64 = 0 // the clock's nanoseconds there
 var tsc_hz: u64 = 0 // the rate (0: not measured yet; no known hold is made before it is)
 var slowcall: u64 = 0 // stage 3a, unit 2: pax.slowcall's MS (0: none)
+const BRACKET: u64 = 100000 // a pair's TSC reads at most this far apart (a stall between them is not counted)
 const SLOW_MARK: u64 = 0x5105ca11 // the probe's mark in getppid's first argument
 var next_hold: u64 = 0 // the tick at or after which the next known hold falls
 var rankflip: bool = false // px166 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
@@ -252,18 +253,12 @@ fn test_panic() -> never {
 }
 
 /// Stage 3a, unit 2, amendment 2: kernel/user's getppid, under the kernel lock with interrupts off (SYSCALL's FMASK):
-/// given the probe's mark and `pax.slowcall=MS`, busy MS ms by kernel/clock before it answers, so a sibling's shootdown
-/// off the kernel lock reaches a processor inside a long kernel-lock call. Nothing otherwise.
-pub fn slow_call(a: u64) {
+/// given the probe's mark and `pax.slowcall=MS`, MS, which kernel/user waits by kernel/clock before it answers, so a
+/// sibling's shootdown off the kernel lock reaches a processor inside a long kernel-lock call. 0 otherwise.
+pub fn slow_ms(a: u64) -> u64 {
     // # Safety: written once at the boot (`start`).
     let ms = unsafe { slowcall }
-    if ms == 0 || a != SLOW_MARK {
-        return
-    }
-    let until = clock.now_ns() + ms * 1000000
-    while clock.now_ns() < until {
-        sync.relax()
-    }
+    if a != SLOW_MARK { 0 } else { ms }
 }
 
 /// kernel/interrupts' entry: the hold in CPU 0's ticks (0 without the word).
@@ -531,12 +526,12 @@ pub fn ledger_gave() {
     }
 }
 
-/// CPU 0's tick (under the lock, from `tick`): the TSC rate measured first (`rate_step`), then with `pax.klockhold=MS`
-/// once a second a hold this tick opened keyed `test` and held MS ms (the known hold), interrupts off, the other
-/// processors spinning for the lock answering their shootdowns as ever. Only a hold the tick itself took fresh (keyed
-/// CPU 0's tick vector and opened since the previous tick) becomes the known hold; a tick that lands inside another
-/// hold (a system call's, a kernel thread's) waits for the next tick, so the hold measured is the tick's own and MS
-/// long.
+/// CPU 0's tick (under the lock, from `tick`): the TSC rate measured first (`ledger_clock`, just before), then with
+/// `pax.klockhold=MS` once a second a hold this tick opened keyed `test` and held MS ms (the known hold), interrupts
+/// off, the other processors spinning for the lock answering their shootdowns as ever. Only a hold the tick itself took
+/// fresh (keyed CPU 0's tick vector and opened since the previous tick) becomes the known hold; a tick that lands
+/// inside another hold (a system call's, a kernel thread's) waits for the next tick, so the hold measured is the tick's
+/// own and MS long.
 fn ledger_tick(t: u64) {
     if dir() == 0 {
         return
@@ -546,9 +541,6 @@ fn ledger_tick(t: u64) {
     let prev = unsafe { tick_tsc }
     unsafe { tick_tsc = now }
     let ms = unsafe { klockhold }
-    if ms != 0 && unsafe { tsc_hz } == 0 {
-        rate_step()
-    }
     let hz = unsafe { tsc_hz }
     if ms == 0 || hz == 0 || t < unsafe { next_hold } {
         return
@@ -566,32 +558,18 @@ fn ledger_tick(t: u64) {
     }
 }
 
-/// Stage 3a, unit 2: one step of the TSC rate's measure (CPU 0's tick, under the lock): the TSC and kernel/clock's
-/// nanoseconds read as a pair, the tightest of eight brackets (TSC, clock, TSC) so a stall between the reads is not
-/// counted; the first pair kept, and the rate made from the first pair a second or more after it.
-fn rate_step() {
-    if !clock.started() {
+/// Stage 3a, unit 2: kernel/interrupts at CPU 0's tick, under the lock, in the test build alone
+/// (tests/mpx6-smp.d/ledger.patch): the TSC `t0` read before kernel/clock's nanoseconds `ns`, and this module's read
+/// after them, a bracket. A pair whose two TSC reads lie more than BRACKET apart (a stall between them) is not used.
+/// The first pair kept; the TSC's rate made from the first pair a second or more after it, once.
+pub fn ledger_clock(t0: u64, ns: u64) {
+    let b = tsc()
+    // # Safety: CPU 0's tick alone reads and writes the rate's words.
+    if t0 == 0 || b < t0 || b - t0 > BRACKET || unsafe { tsc_hz } != 0 {
         return
     }
-    var best: u64 = 0xffffffffffffffff
-    var mid: u64 = 0
-    var ns: u64 = 0
-    var k: u64 = 0
-    while k < 8 {
-        let a = tsc()
-        let x = clock.now_ns()
-        let b = tsc()
-        if b >= a && b - a < best {
-            best = b - a
-            mid = a + (b - a) / 2
-            ns = x
-        }
-        k += 1
-    }
-    if mid == 0 {
-        return
-    }
-    // # Safety: CPU 0's tick alone reads and writes the three.
+    let mid = t0 + (b - t0) / 2
+    // # Safety: as above.
     if unsafe { rate_tsc } == 0 {
         unsafe { rate_tsc = mid; rate_ns = ns }
         return
@@ -605,9 +583,7 @@ fn rate_step() {
     unsafe { tsc_hz = hz }
     log.put("testwords: the TSC runs at ")
     log.dec(hz as int)
-    log.put(" Hz against ")
-    log.put(clock.name())
-    log.put(" over ")
+    log.put(" Hz against kernel/clock over ")
     log.dec((dns / 1000000) as int)
     log.line(" ms (a test kernel): the known hold is timed at it")
 }
