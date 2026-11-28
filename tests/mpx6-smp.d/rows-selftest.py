@@ -1427,16 +1427,17 @@ def win(body, on):
     return re.sub(r'^(klock-ledger tsc \d+)$', r'\1\nlongest since-read', body, flags=re.M) if on else body
 
 
-# Stage 3a, unit 2, amendment 2 (MEM-SHOOT-BUSY): the test build given `pax.slowcall=1500` makes getppid with the
-# probe's mark busy-wait 1500 ms under the kernel lock, interrupts off; thread A enters it 1 ms after thread B begins
-# unmapping 4096 pages off the kernel lock. The kernel's wait for A's answer goes past the 1 s mark and is said; the
-# probe says B's munmap, A's slow call and the processors they ran on.
-SLOWCALL = ('testwords: pax.slowcall=1500 (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel '
+# Stage 3a, unit 2, amendment 2 (MEM-SHOOT-BUSY): the test build given `pax.slowcall=2500` makes getppid with the
+# probe's mark busy-wait 2500 ms under the kernel lock, interrupts off; thread A enters it 1 ms after thread B begins
+# unmapping 4096 pages off the kernel lock. The shootdown's bound is TSC cycles (4 * 10^9, 1 s at 4 GHz, 1.33 s at the
+# self-test's 3 GHz), so the case is forced only where A's call and B's munmap both pass that many cycles. The kernel's
+# wait for A's answer goes past the bound and is said; the probe says B's munmap, A's slow call and their processors.
+SLOWCALL = ('testwords: pax.slowcall=2500 (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel '
             'lock, interrupts off\n')
 
 
 def busy_lines(b):
-    d = dict(us=1499000, ret='ok', slow=1500000, a=1, b=0, cyc=4497000000, wcpu=None, said=True, line=True)
+    d = dict(us=2499000, ret='ok', slow=2500000, a=1, b=0, cyc=7497000000, wcpu=None, said=True, line=True)
     d.update(b or {})
     t = ''
     if d['said']:
@@ -1576,8 +1577,8 @@ case('ledger: each word\'s longest wait since the read said so', SMPDEBUG + ledg
 MEMB = MEM | {'MEM-SHOOT-BUSY'}
 case('memory: a shootdown waits past 1 s for a sibling busy under the kernel lock, said: MEM-SHOOT-BUSY green',
      mem_text(2), MM2, MEMB, set(),
-     says=r'^PASS MEM-SHOOT-BUSY smp=2 memory: B\'s munmap of 4096 pages returned after 1499\.0 ms while A \(cpu 1\) was '
-          r'1500\.0 ms in a kernel-lock call; the kernel waited 1499\.0 ms for cpu 1, busy under the kernel lock, and '
+     says=r'^PASS MEM-SHOOT-BUSY smp=2 memory: B\'s munmap of 4096 pages returned after 2499\.0 ms while A \(cpu 1\) was '
+          r'2500\.0 ms in a kernel-lock call; the kernel waited 2499\.0 ms for cpu 1, busy under the kernel lock, and '
           r'did not panic')
 case('memory: the requester panics at 1 s (the head before the fix): MEM-SHOOT-BUSY red',
      mem_text(2, busy=dict(said=False, line=False), stop=False,
@@ -1592,9 +1593,13 @@ case('memory: A and B on one processor: not forced, red', mem_text(2, busy=dict(
      MEM, {'MEM-SHOOT-BUSY'}, why=r'not forced: A and B both on cpu 0')
 case('memory: the munmap ended before the slow call mattered: not forced, red',
      mem_text(2, busy=dict(us=4000, said=False)), MM2, MEM, {'MEM-SHOOT-BUSY'},
-     why=r'not forced: B\'s munmap took 4\.0 ms, under the 1 s mark')
+     why=r'not forced: B\'s munmap took 4\.0 ms, under the shootdown\'s bound \(4000000000 cycles, 1333\.3 ms here\)')
 case('memory: the slow call shorter than 1 s: not forced, red', mem_text(2, busy=dict(slow=900000, said=False,
-     us=899000)), MM2, MEM, {'MEM-SHOOT-BUSY'}, why=r'not forced: A\'s call held 900\.0 ms, under the 1 s mark')
+     us=899000)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'not forced: A\'s call held 900\.0 ms, under the shootdown\'s bound \(4000000000 cycles, 1333\.3 ms here\)')
+case('memory: the slow call past 1 s but under the bound\'s cycles at this rate: not forced, red',
+     mem_text(2, busy=dict(slow=1200000, said=False, us=1199000)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'not forced: A\'s call held 1200\.0 ms, under the shootdown\'s bound \(4000000000 cycles, 1333\.3 ms here\)')
 case('memory: a long wait with no line from the kernel: red', mem_text(2, busy=dict(said=False)), MM2, MEM,
      {'MEM-SHOOT-BUSY'}, why=r'no `tlb: a shootdown waited \.\.\. busy under the kernel lock` line for cpu 1')
 case('memory: the kernel\'s line names another processor: red', mem_text(2, busy=dict(wcpu=0)), MM2, MEM,
