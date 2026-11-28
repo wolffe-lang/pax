@@ -290,10 +290,8 @@ pub fn writable(pml4: u64, va: u64, len: u64) -> bool {
 /// Copy `n` bytes from kernel address `src` to user address `dst`.
 /// False (nothing copied) unless the whole range is writable.
 pub fn copy_out(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
-    let (w, saved, go) = mm_take(pml4)
-    let r = go && copy_out_held(pml4, dst, src, n)
-    sched.mm_give(w, saved)
-    r
+    // plant uaccessbare (stage 3a, unit 2): the check-then-copy without the space's mm word
+    copy_out_held(pml4, dst, src, n)
 }
 
 /// Copy `n` bytes from user address `src` to kernel address `dst`.
