@@ -237,6 +237,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            kernel says `tlb: a shootdown waited C cycles for cpu A, busy under the kernel lock`. Red on a
                            panic (the head before the fix), and when the case was not forced (A and B on one processor,
                            A's call or B's munmap under the bound's cycles at the probe's rate).
+              MEM-VFORK    (§4) a vfork child, on a stack of its own, moves the break 200 times (16 pages each, written
+                           and read back) while its parent's other thread maps and unmaps: every round read back, and the
+                           sibling made calls meanwhile. The child takes its parent's word; a wrong word writes page
+                           tables holding no word recorded for the space, kind 5, red at LOCK-RANK-CLEAN.
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -262,7 +266,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
-        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE']
+        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -1867,6 +1871,19 @@ elif a.kind == 'memory':
         fail('MEM-END', '; '.join(why[:4]), why[4:])
     else:
         ok('MEM-END', f'the end asked while another process unmapped: {N - 1} application processors stopped, no bad line')
+    # MEM-VFORK (§4's case for kind 5): a vfork child's brk under its parent's word while a sibling churns
+    vf = re.search(r'^SMP-MEM vfork rounds (\d+) ok (\d+) bad (\d+) churn-ops (\d+)$', text, re.M)
+    if not vf:
+        fail('MEM-VFORK', 'no `SMP-MEM vfork` line')
+    else:
+        vr, vk, vb, vo = (int(x) for x in vf.groups())
+        if vk != vr or vb:
+            fail('MEM-VFORK', f'{vk} of {vr} vfork rounds read back their pages ({vb} bad)')
+        elif vo == 0:
+            fail('MEM-VFORK', 'the parent\'s other thread made no call while the child ran: not forced')
+        else:
+            ok('MEM-VFORK', f'a vfork child moved the break {vr} times (16 pages each, written and read back) while its '
+                            f'parent\'s other thread made {vo} calls')
     # MEM-SHOOT-BUSY (amendment 2): a shootdown that reaches a sibling inside a long kernel-lock call waits past 1 s
     # while that sibling holds the lock, says so and goes on; the head before the fix panics at 1 s
     why = []
