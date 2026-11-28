@@ -1427,12 +1427,33 @@ def win(body, on):
     return re.sub(r'^(klock-ledger tsc \d+)$', r'\1\nlongest since-read', body, flags=re.M) if on else body
 
 
+# Stage 3a, unit 2, amendment 2 (MEM-SHOOT-BUSY): the test build given `pax.slowcall=1500` makes getppid with the
+# probe's mark busy-wait 1500 ms under the kernel lock, interrupts off; thread A enters it 1 ms after thread B begins
+# unmapping 4096 pages off the kernel lock. The kernel's wait for A's answer goes past the 1 s mark and is said; the
+# probe says B's munmap, A's slow call and the processors they ran on.
+SLOWCALL = ('testwords: pax.slowcall=1500 (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel '
+            'lock, interrupts off\n')
+
+
+def busy_lines(b):
+    d = dict(us=1499000, ret='ok', slow=1500000, a=1, b=0, cyc=4497000000, wcpu=None, said=True, line=True)
+    d.update(b or {})
+    t = ''
+    if d['said']:
+        t += (f'tlb: a shootdown waited {d["cyc"]} cycles for cpu {d["a"] if d["wcpu"] is None else d["wcpu"]}, busy '
+              f'under the kernel lock\n')
+    if d['line']:
+        t += (f'SMP-MEM busy pages 4096 munmap-us {d["us"]} munmap-ret {d["ret"]} slow-us {d["slow"]} a-cpu {d["a"]} '
+              f'b-cpu {d["b"]}\n')
+    return t
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
-             stop=True, bad='', klw=(60000, 60000), slow=None, window=False):
+             stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None):
     after = before if after is None else after
     procs, threads = n, n + n // 2
     p = proc(n)
-    t = SMPDEBUG + head('memory') + block('start', p) + active_line(n)
+    t = SMPDEBUG + (SLOWCALL if slowcall else '') + head('memory') + block('start', p) + active_line(n)
     t += f'SMP-MEM churn before free-kb {before}\n'
     t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0]), window)}SMP-MEM klock 0 end\n'
     k = 0
@@ -1461,7 +1482,12 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
     if convoy:
         t += f'SMP-MEM klock 2 begin\n{mem_lines(n, 1, klw=klw[1])}SMP-MEM klock 2 end\n'
         t += 'SMP-MEM convoy mmap-us 30000 mmap-ret ok brk-us 29700 brk-late-us 200 a-cpu 0 b-cpu 1\n'
-        t += f'SMP-MEM klock 3 begin\n{mem_lines(n, 1, klw=89100000)}SMP-MEM klock 3 end\n'
+        k3 = mem_lines(n, 1, klw=89100000)
+        if keys2:
+            k3 = k3.replace('key sys:1 ', f'key {keys2} ')
+        t += f'SMP-MEM klock 3 begin\n{k3}SMP-MEM klock 3 end\n'
+    if busy is not False:
+        t += busy_lines(busy)
     t += bad
     t += 'SMP-MEM end workers 1 threads 2\nSMP-END asking reboot(2) halt\n'
     t += (f'cpus: {n - 1} application processors stopped for the end\n' if stop else '')
@@ -1545,6 +1571,47 @@ case('ledger: the longest wait since the read: the window\'s, not the boot\'s', 
 case('ledger: each word\'s longest wait since the read said so', SMPDEBUG + ledger_text(4, snaps=[
      win(x, True) for x in lock_snaps2(4, spin=0.02, cont=5, slow=1)]), LK4, LOCKS, set(),
      says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% .*, longest single wait in the window 10\.0 us \(cpu 2\)')
+# Stage 3a, unit 2, amendment 2: MEM-SHOOT-BUSY, a shootdown that reaches a sibling inside a long kernel-lock call;
+# SHOOT-EXPOSURE (printed), the longest kernel lock hold of a call other than the memory calls over each window.
+MEMB = MEM | {'MEM-SHOOT-BUSY'}
+case('memory: a shootdown waits past 1 s for a sibling busy under the kernel lock, said: MEM-SHOOT-BUSY green',
+     mem_text(2), MM2, MEMB, set(),
+     says=r'^PASS MEM-SHOOT-BUSY smp=2 memory: B\'s munmap of 4096 pages returned after 1499\.0 ms while A \(cpu 1\) was '
+          r'1500\.0 ms in a kernel-lock call; the kernel waited 1499\.0 ms for cpu 1, busy under the kernel lock, and '
+          r'did not panic')
+case('memory: the requester panics at 1 s (the head before the fix): MEM-SHOOT-BUSY red',
+     mem_text(2, busy=dict(said=False, line=False), stop=False,
+              bad='PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000001\n'),
+     MM2, MEM - {'MEM-END'}, {'MEM-SHOOT-BUSY', 'MEM-END'},
+     why=r'MEM-SHOOT-BUSY .*the kernel panicked: PANIC cpus: a processor did not answer a shootdown in 1 s')
+case('memory: no busy line: MEM-SHOOT-BUSY red', mem_text(2, busy=dict(line=False)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'no `SMP-MEM busy` line')
+case('memory: the busy case\'s munmap failed: red', mem_text(2, busy=dict(ret='errno-22')), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'B\'s munmap failed: errno-22')
+case('memory: A and B on one processor: not forced, red', mem_text(2, busy=dict(a=0, b=0, said=False, us=9000)), MM2,
+     MEM, {'MEM-SHOOT-BUSY'}, why=r'not forced: A and B both on cpu 0')
+case('memory: the munmap ended before the slow call mattered: not forced, red',
+     mem_text(2, busy=dict(us=4000, said=False)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'not forced: B\'s munmap took 4\.0 ms, under the 1 s mark')
+case('memory: the slow call shorter than 1 s: not forced, red', mem_text(2, busy=dict(slow=900000, said=False,
+     us=899000)), MM2, MEM, {'MEM-SHOOT-BUSY'}, why=r'not forced: A\'s call held 900\.0 ms, under the 1 s mark')
+case('memory: a long wait with no line from the kernel: red', mem_text(2, busy=dict(said=False)), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'no `tlb: a shootdown waited \.\.\. busy under the kernel lock` line for cpu 1')
+case('memory: the kernel\'s line names another processor: red', mem_text(2, busy=dict(wcpu=0)), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'no `tlb: a shootdown waited \.\.\. busy under the kernel lock` line for cpu 1')
+case('memory: pax.slowcall not taken (a shipped kernel?): red', mem_text(2, slowcall=False), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'no `testwords: pax\.slowcall=MS \(a test kernel\)` line')
+case('memory: SHOOT-EXPOSURE printed over the churn and the convoy, the memory calls left out',
+     mem_text(2, keys2='sys:11'), MM2, MEMB | {'SHOOT-EXPOSURE'}, set(),
+     says=r'^PASS SHOOT-EXPOSURE smp=2 memory: the churn: the longest hold of a call other than the memory calls '
+          r'0\.13 ms \((sys:1|trap:14|vec:32)\), since the boot, 0\.0001 of the 1 s bound; the convoy: 0\.13 ms '
+          r'\((trap:14|vec:32)\)')
+case('memory: SHOOT-EXPOSURE in the window, said so', mem_text(2, window=True), MM2, MEMB | {'SHOOT-EXPOSURE'}, set(),
+     says=r'^PASS SHOOT-EXPOSURE smp=2 memory: the churn: .*, in the window,')
+case('ledger: SHOOT-EXPOSURE printed, the known hold and the boot left out', ledger_text(4), LG4,
+     LEDGER3 | {'SHOOT-EXPOSURE'}, set(),
+     says=r'^PASS SHOOT-EXPOSURE smp=4 ledger: the window: the longest hold of a call other than the memory calls '
+          r'0\.13 ms \((sys:1|trap:14|vec:32)\), since the boot, 0\.0001 of the 1 s bound \(printed\)')
 case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
