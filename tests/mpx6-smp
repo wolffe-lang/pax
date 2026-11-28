@@ -60,7 +60,9 @@
 #     one thread's eager 64 MiB mmap while its sibling calls brk (MEM-CONVOY, printed), a sibling held 2500 ms in a
 #     kernel-lock call while another unmaps (MEM-SHOOT-BUSY), and the end asked while another process unmaps (MEM-END);
 #     LOCK-RANK-CLEAN, LOCK-WAIT and KLOCK-WAIT as in the ledger kind; SHOOT-EXPOSURE printed here and in the ledger
-#     kind; MM-OFF-KLOCK in the ledger kind and in SMP-BUILD on the test kernel (SMP_BUILD_KERNEL=test);
+#     kind; MM-OFF-KLOCK in the ledger kind and in SMP-BUILD on the test kernel (SMP_BUILD_KERNEL=test). The memory
+#     kind's boots also carry the plants' forcing words (`pax.framesgap=20 pax.brkgap=200 pax.shootslow=100`): each a
+#     gap the shipped code's words exclude, so a green head is green with them and a plant without its word is red;
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
 # and SMP-BUILD once, on the first tier and firmware: the processor census's pack fixture at -smp 1 and -smp 4 with
 # 2 GiB, the batches timed by the host (tests/mpx6-smp.d/build.py), the pinned den built by tools/mkden
@@ -141,7 +143,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "panic2: pax.cpus=4 pax.panictest=2 pax.smpdebug:/bin/smpprobe spin" "testwords: pax.nopoweroff pax.panictest=2:/bin/smpprobe end poweroff klock"
         "leave: pax.slowleave=200 pax.smpdebug:/bin/smpprobe leave" "share::/bin/smpprobe share"
         "ledger: pax.klockhold=20 pax.smpdebug:/bin/smpprobe ledger" "rank: pax.smpdebug pax.rankflip:/bin/smpprobe stress 5"
-        "memory: pax.smpdebug pax.slowcall=2500:/bin/smpprobe memory")
+        "memory: pax.smpdebug pax.slowcall=2500 pax.framesgap=20 pax.brkgap=200 pax.shootslow=100:/bin/smpprobe memory")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
