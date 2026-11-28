@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$(uname -s)" = Linux ] || { printf 'REFUSED den witness builds only on Linux\n' >&2; exit 75; }
+out=${1:?usage: build OUTDIR}; mkdir -p "$out"
+cc -std=c11 -O2 -Wall -Wextra -Werror -static -no-pie "$(dirname "$0")/den-witness.c" -o "$out/den-witness"
+readelf -hW "$out/den-witness" | grep -Eq 'Type: +EXEC'
+! readelf -lW "$out/den-witness" | grep -q INTERP
