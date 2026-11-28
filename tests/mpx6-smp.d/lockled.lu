@@ -186,8 +186,10 @@ pub fn gap_brk() {
     gap(unsafe { brkgap_us })
 }
 
-/// Stage 3a, unit 2 (`pax.shootslow=US`, the stopdeaf plant's): kernel/tlb's `request`, between its sends and its wait,
-/// so the end's STOP lands while a request is out.
+/// Stage 3a, unit 2 (`pax.shootslow=US`, the memory image's): kernel/tlb's `request`, between its sends and its wait,
+/// deaf. Amendment 15: it cannot put the end's STOP inside a requester's wait (the wait spins only while a target owes
+/// an answer, which every target gives in an IPI's round trip but a busy kernel-lock holder, and the end holds the
+/// lock): MEM-PANIC-STOP forces the hole with a panic's STOP (the test words' `pax.panicbusy`).
 pub fn gap_shoot() {
     // # Safety: written once at the boot (`set_gaps`).
     gap(unsafe { shootslow_us })
