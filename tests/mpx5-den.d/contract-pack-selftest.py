@@ -63,4 +63,9 @@ for label,offset in [('idx-fanout',8),('idx-crc',1032+40),('idx-offset',1032+40+
  x=copy.deepcopy(s);path=next(k for k in x if k.endswith('.idx'));b=bytearray(bytes.fromhex(x[path]['data']));b[offset]^=1;b[-20:]=hashlib.sha1(b[:-20]).digest();x[path]=file(bytes(b))
  expect('reject-rechecksummed-'+label,lambda:M['object_body'](x,wanted,'blob'),False)
 expect('reject-missing-object',lambda:M['object_body'](s,'0'*40,'blob'),False)
+s=pack([('blob',base,None,None),('blob',bytes(range(256))*4,None,None),('blob',target,'ofs',0)])
+expect('multi-byte-backward-offset',lambda:M['object_body'](s,wanted,'blob')==target or (_ for _ in ()).throw(AssertionError()))
+s=pack([('blob',target,'ref',bytes.fromhex(wanted))]);expect('reject-delta-cycle',lambda:M['object_body'](s,wanted,'blob'),False)
+for label,instructions in [('base-size',b'\x04\x06\x90\x05\x01!'),('zero-opcode',b'\x05\x06\0'),('copy-range',b'\x05\x06\x91\x04\x05'),('short-result',b'\x05\x06\x01x'),('result-limit',b'\x05\x81\x80\x80\x01')]:
+ expect('reject-delta-'+label,lambda:M['OBJECTS']['delta'](base,instructions),False)
 print('PASS bounded pack storage controls; no Git implementation source or executable used',flush=True)
