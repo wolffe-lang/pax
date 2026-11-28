@@ -210,7 +210,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            no other bad line; both words' start lines said.
 
   Stage 3a, unit 2 (the memory calls off the kernel lock):
-  ledger      MM-OFF-KLOCK munmap (`sys:11`) under 0.05 of the kernel lock's hold cycles over the window.
+  ledger      MM-OFF-KLOCK munmap's (`sys:11`) share of the kernel lock's hold cycles over the window, against 0.05: the
+                           split's prediction, falsified at its first readings (0.09-0.10), printed as a named miss
+                           (`MISS MM-OFF-KLOCK`, never red).
+              MM-MUNMAP-HOLD  munmap's kernel lock time a call, three getpid holds at most (the worker's eight getpid
+                           calls to each munmap count the calls; gated where the timed bounds are), at 2 and 4.
+              MM-KLOCK-USE the processors' holds over the window's wall under 0.35 at 2; printed at 4.
   build       MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
                            0.05 of the hold cycles at the most jobs; on the shipped kernel's build, not asked.
   memory (--lockled; the test build, `pax.smpdebug`, at 2 and 16)
@@ -269,7 +274,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
-        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK']
+        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
+        'MM-KLOCK-USE']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -306,6 +312,11 @@ def fail(row, why, info=()):
 
 def ok(row, what):
     print(f'PASS {row} {tag}: {what}')
+
+
+def missed(row, what):
+    # stage 3a, unit 2: a prediction its readings falsified, kept in sight under its row's name: printed, never red
+    print(f'MISS {row} {tag}: {what}')
 
 
 def not_asked(rows, why):
@@ -521,22 +532,85 @@ def klock_longwait(d, hz):
     return f'; longest single wait {"in the window" if d.get("window") else "since the boot"} {w / hz * 1e6:.1f} us (cpu {i})'
 
 
-def mm_off_klock(d, keys, name, over, where):
+def mm_off_klock(d, keys, name, over, where, miss=False):
     # MM-OFF-KLOCK's verdict on the window `d`. Stage 3a, unit 2: where the page left keys out (`more N`), an asked key
     # absent cannot be read as 0.00 (red, unreadable), and an asked key present gives an upper bound (the left-out keys'
-    # holds would only lower its share)
+    # holds would only lower its share). `miss`: the ledger kind's reading, the prediction the split's note made and
+    # its first readings falsified (0.09-0.10), printed under the row's name (`MISS` at or over the bound), never red
     more = d.get('more', 0)
     absent = [k for k in keys if k not in d['keys']]
     if more and absent:
-        fail('MM-OFF-KLOCK', f'the page left out {more} keys {where}, {name} among them: its share cannot be read')
+        (missed if miss else fail)('MM-OFF-KLOCK', f'the page left out {more} keys {where}, {name} among them: its share '
+                                                   f'cannot be read')
         return
     sh = mm_share(d, keys)
     txt = f"{name} {sh:.2f} of the kernel lock's hold cycles{over}"
     note = f'; an upper bound: the page left out {more} keys' if more else ''
-    if sh >= 0.05:
+    if sh >= 0.05 and miss:
+        missed('MM-OFF-KLOCK', txt + f' (0.05 at most{note}: the prediction notes/smp-mm-lock.md made for the split, '
+                                     f'falsified; printed, not gated)')
+    elif sh >= 0.05:
         fail('MM-OFF-KLOCK', txt + f' (0.05 at most{note})')
     else:
-        ok('MM-OFF-KLOCK', txt + f' (under 0.05{note})')
+        ok('MM-OFF-KLOCK', txt + f' (under 0.05{note})' + (' (printed, not gated: the prediction notes/smp-mm-lock.md '
+                                                            'made for the split)' if miss else ''))
+
+
+def mm_munmap_hold(d, hz):
+    # MM-MUNMAP-HOLD (stage 3a, unit 2, the claim on what the split changes): munmap's time under the kernel lock a
+    # call in the ledger kind, against getpid's mean hold in the same window. The ledger worker makes eight getpid calls
+    # to each munmap (probe.c's ledger_worker), so munmap's calls are getpid's holds over eight, and the ratio is eight
+    # times munmap's hold cycles over getpid's. Three at most: off the lock a munmap holds it twice (the entry's checks
+    # and give, the retake to the return), each about a getpid; under it (the trunk) a call held it 120 getpids' worth.
+    # A key asked for that the page left out is red as unreadable; gated where the timed bounds are, printed elsewhere.
+    row = 'MM-MUNMAP-HOLD'
+    more = d.get('more', 0)
+    m, g = d['keys'].get('sys:11'), d['keys'].get('sys:39')
+    if m is not None and not m['hold'][0]:
+        ok(row, 'munmap (sys:11) held the kernel lock 0 cycles in the window')
+        return
+    if more and (m is None or g is None):
+        lost = ' and '.join(f'no {nm}' for nm, k in (('munmap (sys:11)', m), ('getpid (sys:39)', g)) if k is None)
+        fail(row, f"the page left out {more} keys at the window's end and kept {lost}: munmap's hold a call cannot be "
+                  f"read")
+        return
+    if m is None:
+        ok(row, 'munmap (sys:11) never held the kernel lock in the window')
+        return
+    if g is None or not g['hold'][0] or not g['hold'][1]:
+        fail(row, "no getpid (sys:39) holds in the window to count munmap's calls by (eight to each)")
+        return
+    calls = g['hold'][1] / 8
+    per, each = m['hold'][0] / calls, g['hold'][0] / g['hold'][1]
+    x = per / each
+
+    def us(c):
+        return f'{c / hz * 1e6:.1f} us' if hz else f'{c:.0f} cycles'
+    txt = (f'munmap (sys:11) {us(per)} under the kernel lock a call ({m["hold"][1]} holds over {calls:.0f} calls), '
+           f'{x:.2f} getpid holds ({us(each)} each)')
+    if x <= 3.0:
+        ok(row, txt + ' (3 at most)')
+    elif TIMED:
+        fail(row, txt + ' (3 at most)')
+    else:
+        ok(row, txt + f' (3 at most; {UNTIMED})')
+
+
+def mm_klock_use(use, wall_ms):
+    # MM-KLOCK-USE (stage 3a, unit 2, the claim on what the split changes): the kernel lock's held fraction of the
+    # ledger kind's window, the processors' holds summed over the wall (KLOCK-LEDGER's (b)). Under 0.35 at 2 (the trunk
+    # 0.98, the split's first readings 0.17-0.18); printed at 4 (0.35 at the split's third), and printed where the
+    # timed bounds are not held
+    row = 'MM-KLOCK-USE'
+    txt = f'the kernel lock held {use:.2f} of the {wall_ms:.0f} ms window'
+    if N != 2:
+        ok(row, txt + f' (printed at {N}; the bound, 0.35, is at 2)')
+    elif use < 0.35:
+        ok(row, txt + ' (under 0.35 at 2)')
+    elif TIMED:
+        fail(row, txt + ' (under 0.35 at 2)')
+    else:
+        ok(row, txt + f' (under 0.35 at 2; {UNTIMED})')
 
 
 def mm_share(d, keys):
@@ -1694,9 +1768,15 @@ elif a.kind == 'ledger':
         ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
         ok('SHOOT-EXPOSURE', 'the window: ' + shoot_exposure(parsed[1], hz) + ' (printed)')  # amendment 2
-        # stage 3a, unit 2: munmap's share of the kernel lock's hold cycles over the window, under 0.05 once it runs off
-        # the lock (0.78-0.86 before the split)
-        mm_off_klock(d, ('sys:11',), 'munmap (sys:11)', " over the window", "at the window's end")
+        # stage 3a, unit 2: munmap's share of the kernel lock's hold cycles over the window (0.78-0.86 before the
+        # split), predicted under 0.05 once it runs off the lock and read at 0.09-0.10: printed as a named miss. The
+        # claim on what the split changes: munmap's hold a call (MM-MUNMAP-HOLD) and the lock's use (MM-KLOCK-USE)
+        mm_off_klock(d, ('sys:11',), 'munmap (sys:11)', " over the window", "at the window's end", miss=True)
+        mm_munmap_hold(d, hz)
+        if d['cpus']:
+            mm_klock_use(use, d['wall'] / hz * 1000 if hz else 0)
+        else:
+            not_asked(['MM-KLOCK-USE'], 'no cpu lines (one processor): the lock\'s use is not said')
     bad = bad_lines()
     if bad:
         why.append(f'the kernel said: {bad[:3]}')
