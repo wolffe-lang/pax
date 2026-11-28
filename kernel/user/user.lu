@@ -738,7 +738,14 @@ fn readable(buf: u64, len: u64) -> bool {
 pub fn fault_in(cr2: u64, err: u64) -> bool {
     // px166: with the error code whole: a fault on a page another processor
     // made present meanwhile runs again (kernel/vm's `fault_trap`).
+    // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
+    // call may run off the kernel lock); a thread ended in place backs nothing
+    let (w, saved) = sched.mm_take(sched.self_slot())
+    if w == 0 {
+        return false
+    }
     let r = vm.fault_trap(area(), paging.live(), cr2 & !(PAGE - 1), err)
+    sched.mm_give(w, saved)
     if r == vm.F_BUS {
         put_state(U_BUS, 1)
     }
@@ -750,7 +757,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
 /// the tree (kernel/vm's `mmap_file`), /dev/zero (anonymous memory), or
 /// -errno (-EBADF, -ENODEV for what cannot be mapped). An offset off a
 /// page is -EINVAL before the descriptor is looked at (measured).
-fn mmap_call(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> u64 {
+fn mmap_call_held(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64) -> u64 {
     if flags & MAP_ANON_BIT != 0 {
         return vm.mmap(a, pml4, addr, len, prot, flags)
     }
@@ -778,10 +785,25 @@ fn mmap_call(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64, fd: 
 /// off as for every system call; the word is given back before the lock is
 /// taken again. A thread ended in place (or a space no word guards) touches
 /// nothing: its result is never seen.
-fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     let (w, saved) = sched.mm_take(sched.self_slot())
     if w == 0 {
         return NEG_EINTR
+    }
+    // mremap, msync, madvise and a file's or /dev/zero's mmap (px62) stay under the kernel lock, holding the word
+    if nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE || (nr == SYS_MMAP && a3 & MAP_ANON_BIT == 0) {
+        var k: u64 = 0
+        if nr == SYS_MREMAP {
+            k = vm.mremap(a, pml4, a0, a1, a2, a3) // px62
+        } else if nr == SYS_MSYNC {
+            k = vm.msync(a, pml4, a0, a1, a2) // px62
+        } else if nr == SYS_MADVISE {
+            k = vm.madvise(a, pml4, a0, a1, a2) // px26
+        } else {
+            k = mmap_call_held(a, pml4, a0, a1, a2, a3, a4, a5) // px62: files and shared memory too
+        }
+        sched.mm_give(w, saved)
+        return k
     }
     var off = sched.self_owns()
     if nr == SYS_MMAP {
@@ -814,7 +836,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u
 /// any: `user: <name> pid <n> mremap: <c> served, <g> grown in place,
 /// <m> moved` (kernel/vm's counts; nothing when the console is quiet).
 fn remap_line() {
+    let (w, saved) = sched.mm_take_end(sched.self_slot()) // px166 (stage 3a, unit 2): the area's vm words
     let (c, g, m) = vm.remap_census(area())
+    sched.mm_give(w, saved)
     if c == 0 || log.quiet() {
         return
     }
@@ -2554,23 +2578,11 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_COPY_FILE_RANGE {
         return files.copy_file_range(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26, px27
     }
-    if nr == SYS_BRK || nr == SYS_MUNMAP || nr == SYS_MPROTECT || (nr == SYS_MMAP && a3 & MAP_ANON_BIT != 0) {
-        return mem_call(nr, a, pml4, a0, a1, a2, a3) // px166 (stage 3a, unit 2): off the kernel lock where it may
-    }
-    if nr == SYS_MMAP {
-        return mmap_call(a, pml4, a0, a1, a2, a3, a4, a5) // px62: files and shared memory too
-    }
-    if nr == SYS_MREMAP {
-        return vm.mremap(a, pml4, a0, a1, a2, a3) // px62
-    }
-    if nr == SYS_MSYNC {
-        return vm.msync(a, pml4, a0, a1, a2) // px62
+    if nr == SYS_BRK || nr == SYS_MUNMAP || nr == SYS_MPROTECT || nr == SYS_MMAP || nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE {
+        return mem_call(nr, a, pml4, a0, a1, a2, a3, a4, a5) // px166 (stage 3a, unit 2): the space's mm word; off the kernel lock where it may
     }
     if nr == SYS_FLOCK {
         return files.flock(a, int32(r0), int32(a1)) // px62
-    }
-    if nr == SYS_MADVISE {
-        return vm.madvise(a, pml4, a0, a1, a2) // px26
     }
     if nr == SYS_ARCH_PRCTL {
         return arch_prctl(a0, a1)
