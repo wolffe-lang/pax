@@ -233,6 +233,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            faults, free memory after the racing process exactly what it was before.
               MEM-TLB      64 rounds of a reader loading a page while its sibling unmaps it and then says so: the reader's
                            next load faults in every round (no stale read), and none times out.
+              MM-ENTRY-OFFLOCK  the memory calls' entries spin for their space's mm word under the kernel lock under
+                           1% of the churn's window (`mmspin mem`), their waits off the lock (`mmoff`) and the spin by
+                           the waiter's call printed; in the build printed, not gated.
               MEM-CONVOY   one thread's eager 64 MiB mmap while its sibling calls brk: the mmap's time, the sibling's
                            wait against it, and the longest kernel lock wait in the convoy's window (since the boot on a
                            kernel without `longest since-read`) (printed; red only when its line is missing or the mmap
@@ -278,7 +281,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE']
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -496,7 +499,14 @@ def lock_parse(body):
                                   r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)(?: in (\S+))?'
                                   r'(?: holder (\d+)(?: (\S+))?)?$', body, re.M)}
     mmcall = {mm[1]: (int(mm[2]), int(mm[3])) for mm in re.finditer(r'^mmcall (\S+) hold (\d+) (\d+)$', body, re.M)}
-    return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall,
+    # amendment 11: the mm class's spin under the kernel lock by the call it was made in (`mmspin mem C fault C exec C
+    # other C`: the memory calls' entries, user faults, execve, the rest) and the memory calls' entries' waits off the
+    # lock (`mmoff waits N cycles C longest L rounds R fallbacks F`), each summed over the processors
+    sp = re.search(r'^mmspin mem (\d+) fault (\d+) exec (\d+) other (\d+)$', body, re.M)
+    mmspin = dict(mem=int(sp[1]), fault=int(sp[2]), exec=int(sp[3]), other=int(sp[4])) if sp else None
+    of = re.search(r'^mmoff waits (\d+) cycles (\d+) longest (\d+) rounds (\d+) fallbacks (\d+)$', body, re.M)
+    mmoff = dict(waits=int(of[1]), cycles=int(of[2]), longest=int(of[3]), rounds=int(of[4]), fallbacks=int(of[5])) if of else None
+    return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
                 cpus_out=re.search(r'^lock-cpus left out$', body, re.M) is not None)
@@ -563,6 +573,25 @@ def who(c):
 
 
 MM_CALLS = {'sys:9': 'mmap', 'sys:10': 'mprotect', 'sys:11': 'munmap', 'sys:12': 'brk'}
+
+
+def entry_offlock(pairs, wall, hz):
+    # amendment 11: over the windows, the memory calls' entries' spin for an mm word under the kernel lock (its part
+    # of the wall), the spin by the waiter's call, and the entries' waits off the lock; None where a read has no
+    # `mmspin` line
+    if not pairs or any(b.get('mmspin') is None or e.get('mmspin') is None for b, e in pairs):
+        return None
+    sp = {k: sum(e['mmspin'][k] - b['mmspin'][k] for b, e in pairs) for k in ('mem', 'fault', 'exec', 'other')}
+    by = (f"the mm spin under the lock by the waiter's call: the memory calls {100 * sp['mem'] / wall:.2f}%, faults "
+          f"{100 * sp['fault'] / wall:.2f}%, execve {100 * sp['exec'] / wall:.2f}%, other {100 * sp['other'] / wall:.2f}%")
+    off = 'no `mmoff` line'
+    if all(b.get('mmoff') is not None and e.get('mmoff') is not None for b, e in pairs):
+        o = {k: sum(e['mmoff'][k] - b['mmoff'][k] for b, e in pairs) for k in ('waits', 'cycles', 'fallbacks')}
+        lg = max(e['mmoff']['longest'] for _b, e in pairs)
+        rd = max(e['mmoff']['rounds'] for _b, e in pairs)
+        off = (f"off the lock: {o['waits']} waits, the longest {lg / hz * 1000 if hz else 0:.2f} ms, at most {rd} rounds, "
+               f"{o['fallbacks']} fallbacks")
+    return dict(share=sp['mem'] / wall if wall else 0.0, by=by, off=off)
 
 
 def mm_calls(pairs, hz):
@@ -691,8 +720,9 @@ def mm_share(d, keys):
 
 
 def klock_wait(d):
-    # each processor's spin over the window's wall, in whole percent
-    return [round(100 * d['cpus'][i]['spin'] / d['wall']) if d['wall'] else 0 for i in sorted(d['cpus'])]
+    # each processor's spin over the window's wall, to a tenth of a percent (amendment 11: a falsifier at 30% is read
+    # against 30.0, not a rounded 30)
+    return [round(100 * d['cpus'][i]['spin'] / d['wall'], 1) if d['wall'] else 0.0 for i in sorted(d['cpus'])]
 
 
 def klock_holds(d, hz, top=6):
@@ -1728,6 +1758,15 @@ elif a.kind == 'build':
         if N > 1 and mm_tot is not None and mm_pairs:
             ok('LOCK-WAIT', f'{mm_word}: ' + '; '.join(lock_wait_sum(mm_pairs, mm_tot['wall'], hz)) +
                mm_calls(mm_pairs, hz) + ' (printed)')
+            # amendment 11: the build's convoy is not the memory calls' entries' (MM-OFF-KLOCK's 0.01): printed, with the
+            # prediction for the take before the change (under 1% of the window)
+            en = entry_offlock(mm_pairs, mm_tot['wall'], hz)
+            if en is None:
+                not_asked(['MM-ENTRY-OFFLOCK'], 'no `mmspin` line (a test kernel before the entry\'s instrument)')
+            else:
+                ok('MM-ENTRY-OFFLOCK', f"{mm_word}: the memory calls' entries spun {100 * en['share']:.2f}% of the batches' "
+                                       f"window for an mm word under the kernel lock; {en['by']} (printed: the prediction "
+                                       f"under 1%: {'held' if en['share'] < 0.01 else 'NOT held'})")
         if N == 1:
             not_asked(['MM-BUILD-USE'], "one processor: the lock's use is the most jobs'")
         elif mm_tot is not None and mm_tot['cpus'] and mm_tot['wall']:
@@ -2081,7 +2120,10 @@ elif a.kind == 'memory':
                      f'the sibling\'s wait 0.5-1.5 of it: {"held" if 0.5 <= ratio <= 1.5 else "NOT held"} ({ratio:.2f})']
             if lwus is not None and mu:
                 lr = lwus / mu
-                parts.append(f'the longest kernel lock wait 0.5-1.5 of it: {"held" if 0.5 <= lr <= 1.5 else "NOT held"} '
+                # amendment 11: at 2 no third processor waits in the convoy, so the clause is printed there, not judged
+                parts.append(f'the longest kernel lock wait over it {lr:.2f}, printed, not judged at 2 (no third processor '
+                             f'to wait in a convoy)' if N == 2 else
+                             f'the longest kernel lock wait 0.5-1.5 of it: {"held" if 0.5 <= lr <= 1.5 else "NOT held"} '
                              f'({lr:.2f})')
             verdict = ' (printed: the head\'s prediction: ' + '; '.join(parts) + ')'
         ok('MEM-CONVOY', f'the eager 64 MiB mmap took {mu / 1000:.1f} ms; its sibling\'s brk, {late / 1000:.1f} ms after it '
@@ -2187,6 +2229,14 @@ elif a.kind == 'memory':
                     if not FORCING:
                         txt += f', {"within" if ms <= bound else "past"} the prediction for the head ({bound:.0f} ms at {N})'
                 ok('LOCK-WAIT', txt + (FORCED_NOTE if FORCING else ' (printed)'))
+                # amendment 11: the memory calls' entries no longer wait for their word under the kernel lock
+                en = entry_offlock([(l0, l1)], d['wall'], hz)
+                if en is None:
+                    fail('MM-ENTRY-OFFLOCK', 'no `mmspin` line in /proc/pax-klock around the churn')
+                else:
+                    txt = (f"the memory calls' entries spun {100 * en['share']:.2f}% of the window for an mm word under the "
+                           f"kernel lock (under 1%); {en['off']}; {en['by']}")
+                    (fail if en['share'] >= 0.01 else ok)('MM-ENTRY-OFFLOCK', txt)
             else:
                 fail('LOCK-WAIT', 'no lock ledger in /proc/pax-klock around the churn (no `lock-ranks` line)')
     else:
