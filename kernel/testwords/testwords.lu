@@ -31,6 +31,19 @@ pub fn start() {
     if m != 0 {
         log.line("testwords: pax.slowcall ignored (not a test kernel)")
     }
+    // stage 3a, unit 2: the plants' forcing words
+    let (_c, f) = boot_info.cmdline_value("pax.framesgap")
+    if f != 0 {
+        log.line("testwords: pax.framesgap ignored (not a test kernel)")
+    }
+    let (_d, g) = boot_info.cmdline_value("pax.brkgap")
+    if g != 0 {
+        log.line("testwords: pax.brkgap ignored (not a test kernel)")
+    }
+    let (_e, h) = boot_info.cmdline_value("pax.shootslow")
+    if h != 0 {
+        log.line("testwords: pax.shootslow ignored (not a test kernel)")
+    }
 }
 
 /// kernel/user's `the_end`, before a power-off: never skipped as shipped.
