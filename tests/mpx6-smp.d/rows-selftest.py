@@ -1256,7 +1256,10 @@ case('ledger without --lockled: the lock ledger not asked (a checkout before it)
 # processors first (the page holds them at any count; the per-processor lines follow while they fit). The kernel
 # lock's cpu lines gain the longest single wait too.
 def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, longwait=30000, lwcpu=2, short=None,
-                percpu=True):
+                percpu=True, who=None, mmcall=None):
+    # stage 3a, unit 2 (§13 (b), the holder's call word): `who` = (the waiter's call, the holder's processor, its call
+    # or None) on the mm line's longest wait; `mmcall` = {key: (cycles, holds)}, the mm class's holds by the holder's
+    # call, at the second read (0 at the first)
     w = int(secs * HZ)
     t = 'lock-ranks checked\n'
     for word in words:
@@ -1264,7 +1267,10 @@ def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, lo
         gave = took - (short[2] if short and short[0] == r else 0)
         t += (f'lockall {word} took {took} gave {gave} contended {r * cont * n} slow {r * slow * n} '
               f'spin {int(r * spin * w) * n} hold {int(r * 0.001 * w) * n} longest 30000 longwait {longwait} '
-              f'cpu {lwcpu}\n')
+              f'cpu {lwcpu}' + (f' in {who[0]} holder {who[1]}' + (f' {who[2]}' if who[2] else '')
+                                if who and word == 'mm' else '') + '\n')
+    for k, (cy, hn) in (mmcall or {}).items():
+        t += f'mmcall {k} hold {r * cy} {r * hn}\n'
     if percpu:
         for word in words:
             for i in range(n):
@@ -1278,8 +1284,10 @@ def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, lo
 
 def lock_snaps2(n, lw=None, **kw):
     snaps = ledger_snaps(n)
-    if lw is not None:  # the kernel lock's longest single wait on cpu lw[0], lw[1] cycles, in the second read
-        snaps[1] = re.sub(rf'^(cpu {lw[0]} .* key \S+)$', rf'\1 longwait {lw[1]}', snaps[1], flags=re.M)
+    if lw is not None:  # the kernel lock's longest single wait on cpu lw[0], lw[1] cycles, in the second read; lw[2]:
+        # stage 3a, unit 2 (§13 (b)), the line's ` in KEY holder H[ KEY]` tail
+        snaps[1] = re.sub(rf'^(cpu {lw[0]} .* key \S+)$', rf'\1 longwait {lw[1]}' + (lw[2] if len(lw) > 2 else ''),
+                          snaps[1], flags=re.M)
     return [s + lock_lines2(n, r, **kw) for r, s in enumerate(snaps)]
 
 
@@ -1298,6 +1306,20 @@ case('lock ledger, unit 2: the lockall lines alone (the page held no per-process
 case('lock ledger, unit 2: a word not given back in the lockall sum: red by (d)', SMPDEBUG + ledger_text(
      4, snaps=lock_snaps2(4, short=(1, 2, 1), percpu=False)), LK4, LOCKS - {'KLOCK-LEDGER'}, {'KLOCK-LEDGER'},
      why=r'\(d\) a word not given back: read 1: console took 2000 and gave 1999')
+# Stage 3a, unit 2 (§13 (b), the holder's call word): a longest wait is said with the call it was made in and its
+# holder's processor and call, where the kernel writes them (the mm line's from kernel/tlb's spin, the kernel lock's
+# from its holder as the wait began); a holder whose hold had closed is named without a call
+case('lock ledger, unit 2: the mm word\'s longest wait names the waiter\'s call and the holder\'s', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, words=('console', 'mm'), who=('sys:12', 0, 'sys:11'))), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: .*; mm spin .*, longest single wait 10\.0 us \(cpu 2, in sys:12; the holder cpu 0 '
+          r'in sys:11\)')
+case('lock ledger, unit 2: the mm word\'s holder seen with its hold closed: the holder alone', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, words=('console', 'mm'), who=('sys:12', 0, None))), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: .*; mm spin .*, longest single wait 10\.0 us \(cpu 2, in sys:12; the holder cpu 0\)')
+case('lock ledger, unit 2: the kernel lock\'s longest wait names the waiter\'s call and the holder\'s',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, lw=(3, 45000, ' in sys:9 holder 1 sys:12'))), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-WAIT smp=4 ledger: .*longest single wait since the boot 15\.0 us \(cpu 3, in sys:9; the holder cpu 1 '
+          r'in sys:12\)')
 case('ledger, unit 2: the kernel lock\'s longest single wait printed with KLOCK-WAIT', SMPDEBUG + ledger_text(
      4, snaps=lock_snaps2(4, lw=(3, 45000))), LK4, LOCKS, set(),
      says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33, 33, 33, 33\]%; longest single "
@@ -1330,17 +1352,23 @@ case('rank: another panic as well: red', SMPDEBUG + RANKFLIP + head('stress') + 
      why=r'the kernel said: \[.PANIC klock: entered from ring 3')
 
 
-def build_klock_text(active=4, jobs=4, nocpu=False, window=False):
+def build_klock_text(active=4, jobs=4, nocpu=False, window=False, locks=False, mmcall=None, hold4=0.2):
     # the build boot with the test kernel: bench reads /proc/pax-klock before and after each batch; `nocpu`: the ledger
     # without its cpu lines, as the test kernel writes it at one processor (it counts no processors before
-    # kernel/smp starts the others)
+    # kernel/smp starts the others). Stage 3a, unit 2: `locks`, the lock ledger's lines in each read (frames and mm,
+    # the mm line's longest wait with its calls); `mmcall`, the mm class's holds by call at the most jobs' reads;
+    # `hold4`, each processor's hold over the most jobs' windows (the lock's use there is `active` times it)
     t = f'BENCH TSC-HZ {HZ}\nBENCH ACTIVE {active}\n'
     base = 10 ** 9
     for r in range(3):
         for j in (1, jobs):
             w = int((0.2 if j == 1 else 0.4) * HZ)
             sp = 0.01 if j == 1 else 0.40
-            b = ledger_snaps(active, secs=w / HZ, spin=sp, hold=0.2, test=(0, 0))
+            b = ledger_snaps(active, secs=w / HZ, spin=sp, hold=0.2 if j == 1 else hold4, test=(0, 0))
+            if locks:
+                b = [x + lock_lines2(active, k, secs=w / HZ, words=('frames', 'mm'), spin=0.01, cont=3, longwait=900000,
+                                     lwcpu=1, percpu=False, who=('sys:12', 0, 'sys:9'),
+                                     mmcall=mmcall if j == jobs else None) for k, x in enumerate(b)]
             if nocpu:
                 b = [''.join(ln for ln in x.splitlines(True) if not ln.startswith('cpu ')) for x in b]
             if window:  # stage 3a, unit 2 (pax#572): `longest since-read`
@@ -1526,6 +1554,45 @@ case('build at 4 on the test kernel counting since the read: the batches\' longe
 case('build at 4 on the test kernel: neither among the keys: MM-OFF-KLOCK green', build_klock_text(),
      ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK'}, set(),
      files={'times': times(0.203, 0.386)})
+# Stage 3a, unit 2 (the dev take before the record): the build on the test kernel prints LOCK-WAIT over the most jobs'
+# batches (the mm word's longest wait with its calls), the mm class's holds by the holder's call with the mean mmap
+# hold against the split's prediction (within 20% of 3.7-5.3 ms, falsified at twice that), and the lock's use there
+# against the split's other prediction (0.15-0.35, falsified over 0.5), printed as a named miss (`MISS MM-BUILD-USE`)
+# when over it
+BLOCKS = {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'LOCK-WAIT'}
+MMC = {'sys:9': (int(0.0042 * HZ) * 500, 500), 'sys:12': (int(0.0008 * HZ) * 200, 200)}
+case('build at 4 on the test kernel: LOCK-WAIT printed over the most jobs, the mm word\'s longest wait with its calls',
+     build_klock_text(locks=True), ba + ['--scaling', 'report'], BLOCKS, set(), files={'times': times(0.203, 0.386)},
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: frames spin [0-9.]+% of the window, 9 contended, 0 slow, 4800 taken, .*; mm spin '
+          r'.*, longest single wait 300\.0 us \(cpu 1, in sys:12; the holder cpu 0 in sys:9\)')
+case('build at 4 on the test kernel: the mm holds by call, the mean mmap hold against the prediction',
+     build_klock_text(locks=True, mmcall=MMC), ba + ['--scaling', 'report'], BLOCKS, set(),
+     files={'times': times(0.203, 0.386)},
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: .*; the mm holds by call: mmap \(sys:9\) 1500 at 4\.20 ms, brk \(sys:12\) 600 at '
+          r'0\.80 ms; the mean mmap hold 4\.20 ms \(the prediction: within 20% of 3\.7-5\.3 ms, 2\.96-6\.36: held; falsified '
+          r'at twice 3\.7-5\.3, 7\.4-10\.6: no\) \(printed\)$')
+case('build at 4 on the test kernel: the mean mmap hold doubled, said',
+     build_klock_text(locks=True, mmcall={'sys:9': (int(0.012 * HZ) * 500, 500)}), ba + ['--scaling', 'report'], BLOCKS,
+     set(), files={'times': times(0.203, 0.386)},
+     says=r'the mean mmap hold 12\.00 ms \(the prediction: within 20% of 3\.7-5\.3 ms, 2\.96-6\.36: NOT held; falsified at '
+          r'twice 3\.7-5\.3, 7\.4-10\.6: yes\)')
+case('build at 4 on the test kernel: no mmap among the mm holds, said', build_klock_text(locks=True),
+     ba + ['--scaling', 'report'], BLOCKS, set(), files={'times': times(0.203, 0.386)},
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: .*; no mm hold by call \(no mmcall line\): the mean mmap hold not read '
+          r'\(printed\)$')
+case('build at 4 on the test kernel: the lock held 0.80 of the batches\' window: MM-BUILD-USE printed as a named miss',
+     build_klock_text(), ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(),
+     files={'times': times(0.203, 0.386)},
+     says=r'^MISS MM-BUILD-USE smp=4: four jobs: the kernel lock held 0\.80 of the batches\' window \(0\.15-0\.35 predicted, '
+          r'falsified over 0\.5: the prediction notes/smp-mm-lock\.md made for the split, falsified; printed, not gated\)$')
+case('build at 4 on the test kernel: the lock held 0.40: MM-BUILD-USE printed, its prediction not falsified',
+     build_klock_text(hold4=0.1), ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-BUILD-USE'},
+     set(), files={'times': times(0.203, 0.386)},
+     says=r'^PASS MM-BUILD-USE smp=4: four jobs: the kernel lock held 0\.40 of the batches\' window \(0\.15-0\.35 predicted, '
+          r'falsified over 0\.5; printed, not gated\)$')
+case('build at 1 on the test kernel: MM-BUILD-USE not asked', build_klock_text(active=1, nocpu=True),
+     ['--kind', 'build', '--smp', '1', '--expected', 'expected.json'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(),
+     files={'times': times(0.203, 0.876)}, says=r'^NOT-ASKED MM-BUILD-USE smp=1: one processor')
 
 
 # The memory kind (the test build, `pax.smpdebug`, at 2 and 16): N churner processes (every second one with a second
@@ -1534,10 +1601,21 @@ case('build at 4 on the test kernel: neither among the keys: MM-OFF-KLOCK green'
 # racing brk; 64 TLB rounds (a reader loads a page on one processor, its sibling unmaps it on another and says so, the
 # reader's next load must fault); one thread's eager 64 MiB mmap while its sibling calls brk (printed); and the end
 # asked while another process's two threads unmap pages (every processor stopped, no panic).
-def mem_lines(n, r, spin=0.0, longwait=30000, klw=60000, words=('console', 'heap')):
+def mem_lines(n, r, spin=0.0, longwait=30000, klw=60000, words=('console', 'heap'), mm=None):
     t = ledger_snaps(n)[min(r, 1)]
     t = re.sub(r'^(cpu \d+ .* key \S+)$', rf'\1 longwait {klw}', t, flags=re.M)
+    if mm:  # stage 3a, unit 2: the mm word too, its longest wait mm[0] cycles with its calls mm[1]
+        return t + lock_lines2(n, min(r, 1), words=words + ('mm',), spin=spin, longwait=mm[0], percpu=False, who=mm[1])
     return t + lock_lines2(n, min(r, 1), words=words, spin=spin, longwait=longwait, percpu=False)
+
+
+# Stage 3a, unit 2: the plants' forcing words on the memory kind's command line, as the test words say them
+FORCED = ('testwords: pax.framesgap=20 (a test kernel): kernel/frames\' alloc off the kernel lock waits that many us '
+          'between finding a free bit and claiming it\n'
+          'testwords: pax.brkgap=200 (a test kernel): kernel/vm\'s brk waits that many us between checking its pages '
+          'and mapping them\n'
+          'testwords: pax.shootslow=100 (a test kernel): each shootdown request waits that many us between its sends '
+          'and its wait\n')
 
 
 def win(body, on):
@@ -1570,13 +1648,17 @@ def busy_lines(b):
 
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
-             vfork=None, audit=None):
+             vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000):
+    # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
+    # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
+    # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
     after = before if after is None else after
     procs, threads = n, n + n // 2
     p = proc(n)
-    t = SMPDEBUG + (SLOWCALL if slowcall else '') + head('memory') + block('start', p) + active_line(n)
+    t = SMPDEBUG + (SLOWCALL if slowcall else '') + (FORCED if forced else '') + head('memory') + block('start', p)
+    t += active_line(n)
     t += f'SMP-MEM churn before free-kb {before}\n'
-    t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0]), window)}SMP-MEM klock 0 end\n'
+    t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0], mm=mm), window)}SMP-MEM klock 0 end\n'
     # stage 3a, unit 2 (§7): the frames audit, read halfway through the churn (/proc/pax-frames, the test build's)
     if audit is not False:
         au = dict(spaces=n + 1, leaves=4200, unmarked=0, doubled=0, outside=0, exempt=37)
@@ -1596,7 +1678,7 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
             k += 1
     t += f'SMP-MEM churn processes {procs} threads {threads} ms 2000\n'
     t += f'SMP-MEM churn after free-kb {after} settle-ms 20 left {left}\n'
-    t += f'SMP-MEM klock 1 begin\n{win(mem_lines(n, 1, klw=klw[1]), window)}SMP-MEM klock 1 end\n'
+    t += f'SMP-MEM klock 1 begin\n{win(mem_lines(n, 1, klw=klw[1], mm=mm), window)}SMP-MEM klock 1 end\n'
     b = dict(before=300000, after=300000, pages=40, below=40, above='yes')
     b.update(brk or {})
     t += f'SMP-MEM brk before free-kb {b["before"]}\n'
@@ -1609,8 +1691,9 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
                  f'apart {tl["apart"]}\n' for _ in [0])
     if convoy:
         t += f'SMP-MEM klock 2 begin\n{win(mem_lines(n, 1, klw=klw[1]), window)}SMP-MEM klock 2 end\n'
-        t += 'SMP-MEM convoy mmap-us 30000 mmap-ret ok brk-us 29700 brk-late-us 200 a-cpu 0 b-cpu 1\n'
-        k3 = mem_lines(n, 1, klw=89100000)
+        mu, bu = cv or (30000, 29700)
+        t += f'SMP-MEM convoy mmap-us {mu} mmap-ret ok brk-us {bu} brk-late-us 200 a-cpu 0 b-cpu 1\n'
+        k3 = mem_lines(n, 1, klw=cvklw)
         if keys2:
             k3 = k3.replace('key sys:1 ', f'key {keys2} ')
         t += f'SMP-MEM klock 3 begin\n{win(k3, window)}SMP-MEM klock 3 end\n'
@@ -1751,6 +1834,40 @@ case('ledger: SHOOT-EXPOSURE printed, the known hold and the boot left out', led
 # The convoy's longest wait, where the kernel counts since the previous read, is the convoy window's, said so
 case('memory: the convoy\'s longest wait in its window, said so', mem_text(2, window=True), MM2, MEM, set(),
      says=r'^PASS MEM-CONVOY smp=2 memory: .*; the longest kernel lock wait in the convoy\'s window 29\.70 ms \(cpu \d+\)')
+# Stage 3a, unit 2 (§13 (b) read where it was meant): a boot whose command line carries the plants' forcing words
+# (pax.framesgap, pax.brkgap, pax.shootslow; a green head must be green with them) prints the churn's waits and the
+# convoy without judging them against the head's prediction, and says why; a boot without them judges each clause,
+# the convoy's three (the mmap's 15-60 ms at 2, the sibling's wait and the longest kernel lock wait each 0.5-1.5 of
+# it). The longest mm wait names the waiter's call and the holder's, where the kernel writes them.
+case('memory: the longest single mm wait names its calls', mem_text(2, mm=(15000000, ('sys:12', 0, 'sys:11'))), MM2,
+     MEM, set(), says=r'^PASS LOCK-WAIT smp=2 memory: .*; the longest single mm wait 5\.00 ms \(cpu 2, in sys:12; the holder '
+                      r'cpu 0 in sys:11\), within the prediction for the head \(5 ms at 2\) \(printed\)$')
+case('memory with the forcing words: the churn\'s kernel lock wait printed, not judged',
+     mem_text(2, forced=True, klw=(60000, 30000000), mm=(90000000, ('sys:12', 0, 'sys:12'))), MM2, MEM, set(),
+     says=r'^PASS KLOCK-WAIT smp=2 memory: .*longest single wait since the boot 10\.00 ms \(cpu \d\) \(printed: the boot '
+          r'carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100\); the head\'s '
+          r'prediction is judged in the boots without them\)$')
+case('memory with the forcing words: the longest mm wait printed, not judged',
+     mem_text(2, forced=True, mm=(90000000, ('sys:12', 0, 'sys:12'))), MM2, MEM, set(),
+     says=r'^PASS LOCK-WAIT smp=2 memory: .*; the longest single mm wait 30\.00 ms \(cpu 2, in sys:12; the holder cpu 0 in '
+          r'sys:12\) \(printed: the boot carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, '
+          r'pax\.shootslow=100\); the head\'s prediction is judged in the boots without them\)$')
+case('memory with the forcing words: the convoy printed, not judged',
+     mem_text(2, forced=True, cv=(356700, 356500), cvklw=25410000), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: the eager 64 MiB mmap took 356\.7 ms; .* \(printed: the boot carries the plants\' '
+          r'forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100\); the head\'s prediction is judged in '
+          r'the boots without them\)$')
+case('memory without them: the convoy judged clause by clause, the mmap and the kernel lock wait NOT held',
+     mem_text(2, cv=(356700, 356500), cvklw=25410000), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: .*\(printed: the head\'s prediction: the mmap 15-60 ms at 2: NOT held; the '
+          r'sibling\'s wait 0\.5-1\.5 of it: held \(1\.00\); the longest kernel lock wait 0\.5-1\.5 of it: NOT held \(0\.02\)\)$')
+case('memory without them: the convoy as predicted, every clause held', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: .*\(printed: the head\'s prediction: the mmap 15-60 ms at 2: held; the sibling\'s '
+          r'wait 0\.5-1\.5 of it: held \(0\.99\); the longest kernel lock wait 0\.5-1\.5 of it: held \(0\.99\)\)$')
+case('memory at 16 without them: the convoy\'s mmap time predicted at 2 alone', mem_text(16),
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=16 memory: .*\(printed: the head\'s prediction: the mmap\'s time is predicted at 2 alone; '
+          r'the sibling\'s wait 0\.5-1\.5 of it: held')
 # Stage 3a, unit 2 (lockled's new words): shoot, frames and the mm class are taken off the kernel lock too, so a read
 # can find one held on a processor (took one more than gave), which (d) says and passes; two more, or a word only the
 # kernel lock's holder takes, stays red. Kinds 4, 5 and 6 are LOCK-RANK lines, red at LOCK-RANK-CLEAN.
