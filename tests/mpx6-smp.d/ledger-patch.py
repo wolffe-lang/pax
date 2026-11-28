@@ -3,8 +3,8 @@
 # shipped kernel's sources name no ledger; the test build (tools/build-kernel --test-words) applies
 # tests/mpx6-smp.d/ledger.patch to its own copy of kernel/ (its hooks at each fresh take and release of the kernel
 # lock, and /proc/pax-klock), beside tests/mpx6-smp.d/testwords.lu in kernel/testwords' place. Two rows:
-#   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs and (stage 3a's first unit)
-#                     kernel/sync alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
+#   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs, (stage 3a's first unit)
+#                     kernel/sync and (its second) kernel/user alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
 #                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
 #                     `spun += 1`, `lockled.took(lock, t0, spun)`), and every line it removes comes back with
@@ -18,7 +18,8 @@
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu', 'kernel/procfs/procfs.lu', 'kernel/sync/sync.lu')
+FILES = ('kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu', 'kernel/procfs/procfs.lu', 'kernel/sync/sync.lu',
+         'kernel/user/user.lu')
 FORMS = [
     r'',
     r'//.*',
@@ -35,6 +36,8 @@ FORMS = [
     r'var spun: u64 = 0',
     r'spun \+= 1',
     r'lockled\.took\(lock, t0, spun\)',
+    # stage 3a, unit 2: kernel/user's memory call, its fresh retake of the kernel lock keyed by the call's number
+    r'testwords\.ledger_took_sys\(nr, t0\)',
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK')
 
@@ -119,7 +122,7 @@ def rows(root):
         rc = 1
     else:
         print('PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/interrupts, kernel/klock, kernel/procfs and '
-              'kernel/sync alone, adds only the ledger\'s forms, and applies to kernel/ as it is')
+              'kernel/sync and kernel/user alone, adds only the ledger\'s forms, and applies to kernel/ as it is')
     hits = check_kernel(root)
     if hits:
         print(f'FAIL KERNEL-NO-LEDGER: kernel/ or boot/ names the ledger at {hits[:4]}' + (f' and {len(hits) - 4} more' if len(hits) > 4 else ''))
