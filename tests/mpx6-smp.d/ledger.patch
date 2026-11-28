@@ -349,7 +349,7 @@ index 736ae69..55c9aba 100644
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
 diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
-index dfcca17..0409a9f 100644
+index dfcca17..3f937cc 100644
 --- a/kernel/tlb/tlb.lu
 +++ b/kernel/tlb/tlb.lu
 @@ -68,6 +68,7 @@
@@ -360,7 +360,7 @@ index dfcca17..0409a9f 100644
  use percpu
  use sync
  use testwords
-@@ -178,6 +179,10 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
+@@ -178,6 +179,11 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
  /// restores.
  pub fn lock(w: u64) -> u64 {
      let saved = sync.irq_save()
@@ -368,23 +368,25 @@ index dfcca17..0409a9f 100644
 +    // the mm class, as kernel/sync's hook counts its words
 +    let t0 = lockled.now()
 +    var spun: u64 = 0
++    var holder: u64 = 0
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { w as *u64 }
      var held = false
-@@ -191,10 +196,12 @@ pub fn lock(w: u64) -> u64 {
+@@ -191,10 +197,13 @@ pub fn lock(w: u64) -> u64 {
              held = ok && old == 0
          }
          if !held {
 +            spun += 1
++            holder = seen
              answer()
              sync.relax()
          }
      }
-+    lockled.took_tlb(w, t0, spun)
++    lockled.took_tlb(w, t0, spun, holder)
      if w != sync.shoot() {
          percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
      }
-@@ -220,6 +227,7 @@ pub fn unlock(w: u64, saved: u64) {
+@@ -220,6 +229,7 @@ pub fn unlock(w: u64, saved: u64) {
          }
          percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
      }
@@ -392,7 +394,7 @@ index dfcca17..0409a9f 100644
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
      sync.irq_restore(saved)
-@@ -298,6 +306,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
+@@ -298,6 +308,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
          unlock(sync.shoot(), shoot)
          return
      }
