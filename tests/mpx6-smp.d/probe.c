@@ -1321,15 +1321,19 @@ static void stress(U secs) {
    prints the file once before the end (the testwords kind: the shipped kernel has none, so the open's error is said:
    `open failed, errno 2`). */
 static char klock_buf[16384];
+/* stage 3a, unit 2 (pax#572): the file read with one open, before anything else: the test kernel makes its text at
+   each open and sets its longest holds and waits back to 0 then (`longest since-read`), so a second open (the old
+   check) made every window the few microseconds between the two. Opened again only when the read fails, for the
+   errno the shipped kernel's line says (SMP-TESTWORDS). */
 static void klock_dump(const char *begin, const char *endtag) {
-    L fd = sc(NR_OPEN, "/proc/pax-klock", 0, 0);
+    L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
     say(begin);
-    if (fd < 0) {
-        struct ln l; l.n = 0; ls(&l, "open failed, errno "); ld(&l, (U)-fd); le(&l);
-    } else {
-        sc(NR_CLOSE, fd, 0, 0);
-        L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
-        if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
+    if (n < 0) {
+        L fd = sc(NR_OPEN, "/proc/pax-klock", 0, 0);
+        if (fd >= 0) sc(NR_CLOSE, fd, 0, 0);
+        struct ln l; l.n = 0; ls(&l, "open failed, errno "); ld(&l, (U)(fd < 0 ? -fd : 0)); le(&l);
+    } else if (n > 0) {
+        sc(NR_WRITE, 1, klock_buf, n);
     }
     say(endtag);
 }
