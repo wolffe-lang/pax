@@ -15,6 +15,11 @@
     },
     "merge185_note": "The unsafe partial-write defect also occurs at the previous pin; it predates this repin. The previous source stays outside the target-only known-failure classification."
   },
+  "pull_stderr": {
+    "allowed": "Empty, or exactly two ordinary fetch-report lines: From <exact configured origin URL>, then three spaces <old OID>..<new OID> two spaces main one-or-more spaces -> origin/main. Each line ends with one newline.",
+    "bindings": "Origin must be the fixture file URL ending /symlink-src; hexadecimal prefixes of 7 through 40 digits must bind the actual before/after commits. No other line, warning, fatal diagnostic, forced update or mismatched URL/ref/OID is allowed.",
+    "oracle": "A successful pull of the canonical fixture with native Git 2.50.1 (Apple Git-155) emitted precisely those two stderr lines. This is not the pinned Linux Git 2.56 performance take."
+  },
   "wolf": "0.2.41",
   "lupin": "0.1.63",
   "std": "32a1cd062e215f80c97572f984e5bec2c927e6d8",
