@@ -1512,7 +1512,8 @@ elif a.kind == 'build':
                   if snaps.get((r, j, 'before')) and snaps.get((r, j, 'after'))]
             if not ds:
                 continue
-            tot = dict(wall=sum(d['wall'] for d in ds), cpus={}, keys={})
+            # pax#572: the batches' longest holds are their windows' where every read counts since the one before
+            tot = dict(wall=sum(d['wall'] for d in ds), cpus={}, keys={}, window=all(d.get('window') for d in ds))
             for d in ds:
                 for i, c in d['cpus'].items():
                     t = tot['cpus'].setdefault(i, dict(spin=0, fresh=0, cont=0, hold=0, closed=0))
