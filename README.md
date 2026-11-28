@@ -319,6 +319,17 @@ zone-free dates, gitlinks, symlink pulls, missing helpers and complete before/af
 byte witness is not installed in distribution roots. `tests/distribution-den` still commits on an installed disk,
 reboots and reads its repository back. These checks do not promise arbitrary Git command parity.
 
+The current pin's scope is no row worse than the previous pin, with the merge refusal now correct.
+Each 80-case Linux or PAX context requires 64 PASS, exactly 16 FAIL and four identity PASS records.
+The failures are only the absent upload-pack and ssh rows across the eight variants: unchanged from the
+old pin, tracked in [den#190](https://github.com/wolffe-lang/den/issues/190). They still answer 2 with
+`den: wire: io` or `den: wire: Unsupported(ls-remote: io)`, empty stdout and empty unchanged snapshots,
+rather than Git's 128/fatal diagnostics. Every byte and exit is checked; even a changed 128 is a mismatch
+until the pin's expectation changes deliberately. The raw suite retains exit 1 and those rows remain FAIL,
+not KNOWN-FAIL. CI's separate `tests/mpx5-den.d/ci-qualified` adapter returns a qualification success only
+after the exact scope, all 17 legacy D/L/R predicates per requested leg, completed boots and disk guards hold;
+it retains the underlying exit and raw records beside its qualification result.
+
 **Remotes on one machine.** den's `file://` remotes work at the console. den runs a remote's service as a program,
 `$DEN_UPLOAD_PACK` or `$DEN_RECEIVE_PACK` with the repository's path, and Git's `git-upload-pack` and
 `git-receive-pack` from `PATH` when they are unset. PAX has no Git, so it installs those two names as den's own
