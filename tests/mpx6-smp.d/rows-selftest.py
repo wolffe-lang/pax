@@ -1456,13 +1456,20 @@ def busy_lines(b):
 
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
-             vfork=None):
+             vfork=None, audit=None):
     after = before if after is None else after
     procs, threads = n, n + n // 2
     p = proc(n)
     t = SMPDEBUG + (SLOWCALL if slowcall else '') + head('memory') + block('start', p) + active_line(n)
     t += f'SMP-MEM churn before free-kb {before}\n'
     t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0]), window)}SMP-MEM klock 0 end\n'
+    # stage 3a, unit 2 (§7): the frames audit, read halfway through the churn (/proc/pax-frames, the test build's)
+    if audit is not False:
+        au = dict(spaces=n + 1, leaves=4200, unmarked=0, doubled=0, outside=0, exempt=37)
+        au.update(audit or {})
+        body = au.pop('body', None) or (f'frames-audit spaces {au["spaces"]} leaves {au["leaves"]} unmarked {au["unmarked"]} '
+                                        f'doubled {au["doubled"]} outside {au["outside"]} exempt {au["exempt"]}\n')
+        t += f'SMP-MEM audit begin\n{body}SMP-MEM audit end\n'
     k = 0
     for i in range(procs):
         for j in range(2 if i % 2 else 1):
@@ -1659,6 +1666,22 @@ case('memory: a vfork round\'s page read back wrong: red', mem_text(2, vfork=dic
 case('memory: the vfork churner made no call: not forced, red', mem_text(2, vfork=dict(ops=0)), MM2, MEM, {'MEM-VFORK'},
      why=r'the parent\'s other thread made no call while the child ran: not forced')
 case('memory: no vfork line: red', mem_text(2, vfork=False), MM2, MEM, {'MEM-VFORK'}, why=r'no `SMP-MEM vfork` line')
+# Stage 3a, unit 2 (§7): MEM-FRAMES-EXACT's audit (/proc/pax-frames, read halfway through the churn): every user leaf's
+# frame marked used in kernel/frames, none in two leaves but a file's (BORROWED) or a copy-on-write one's.
+case('memory: the frames audit clean halfway through the churn: said in MEM-FRAMES-EXACT', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: .*; the audit halfway: 4200 leaves in 3 spaces, every frame marked used, '
+          r'none in two leaves \(37 a file\'s or copy-on-write\)')
+case('memory: a leaf\'s frame free in kernel/frames: MEM-FRAMES-EXACT red', mem_text(2, audit=dict(unmarked=2)), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'the audit: 2 leaves map a frame kernel/frames holds free')
+case('memory: a frame in two leaves: MEM-FRAMES-EXACT red (framesgap\'s shape)', mem_text(2, audit=dict(doubled=1)), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'the audit: 1 frames in two leaves')
+case('memory: a leaf outside the frames\' span: MEM-FRAMES-EXACT red', mem_text(2, audit=dict(outside=1)), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'the audit: 1 leaves map a frame outside kernel/frames\' span')
+case('memory: the audit refused: MEM-FRAMES-EXACT red', mem_text(2, audit=dict(
+     body='frames-audit: refused: kernel/frames\' header is not as the audit reads it\n')), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'the audit: frames-audit: refused: kernel/frames\' header')
+case('memory: no audit: MEM-FRAMES-EXACT red', mem_text(2, audit=False), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'no frames audit \(`SMP-MEM audit`\)')
 case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
