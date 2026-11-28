@@ -1275,7 +1275,9 @@ pub fn close_all(a: u64) {
     let x = get(a, A_EXE)
     put(a, A_EXE, 0)
     of_drop(x) // px56: and its program's file
+    let (mw, ms) = sched.mm_take_end(sched.self_slot()) // px166 (stage 3a, unit 2): a call in flight off the lock first
     vm.drop_all(a) // px62: and the files its mappings hold
+    sched.mm_give(mw, ms)
     var w = sched.take_group_fifo()
     while w != 0 {
         abandon(w) // px62: and a FIFO open any of its threads waited in
