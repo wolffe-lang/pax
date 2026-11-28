@@ -13,9 +13,9 @@
 #                     `lockled.took_tlb(w, t0, spun, holder)`,
 #                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
 #                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
-#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot()`; the memory call's entry:
-#                     `lockled.took_try(w, t0)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw, round)`,
-#                     `lockled.mm_fallback()`), and every line it removes comes back with
+#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry()`; the memory call's
+#                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
+#                     round)`, `lockled.mm_fallback()`), and every line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path, and a kernel change under one of its hunks is red here before any build.
@@ -65,10 +65,12 @@ FORMS = [
     r'lockled\.at_table\(pml4, va, tlb\.user_of\(pml4\)\)( //.*)?',
     r'lockled\.at_alloc\(\)( //.*)?',
     # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
-    r'lockled\.gap_(frames|brk|shoot)\(\)( //.*)?',
-    # amendment 11: kernel/tlb's one exchange (`try_lock`) counted as a take; kernel/user's entry, its waits off the
-    # kernel lock timed from a reading of its own and counted in their round, and its fallback to the wait under the lock
-    r'lockled\.took_try\(w, t0\)',
+    # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe)
+    r'lockled\.gap_(frames|brk|shoot|entry)\(\)( //.*)?',
+    # amendments 11 and 12: kernel/user's entry, each try counted in its round (`mm_tried`: a refusal or another word
+    # after a wait), its waits off the kernel lock timed from a reading of its own and counted in their round, and its
+    # fallback to the wait under the lock
+    r'lockled\.mm_tried\(round, w, h\)',
     r'let tw = lockled\.now\(\)',
     r'lockled\.mm_offwait\(tw, round\)',
     r'lockled\.mm_fallback\(\)',
