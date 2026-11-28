@@ -5158,7 +5158,9 @@ pub fn usage(which: u64) -> (u64, u64, u64, u64, u64) {
     let si = field(c, offset_of(Thread, sysin))
     let open = if si > 1 && now > si { now - si } else { 0 }
     let pk = ru_get(a, RU_PEAK)
-    let live = paging.user_pages(paging.live())
+    let (mw, ms) = mm_take(c) // px166 (stage 3a, unit 2): the space's tables walked under its mm word
+    let live = if mw != 0 { paging.user_pages(paging.live()) } else { 0 }
+    mm_give(mw, ms)
     let peak = if live > pk { live } else { pk }
     if which == 2 {
         return (field(c, offset_of(Thread, cpu)) + run, field(c, offset_of(Thread, sys)) + open, peak, field(c, offset_of(Thread, vcs)), field(c, offset_of(Thread, ics)))
