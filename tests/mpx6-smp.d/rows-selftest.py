@@ -1416,7 +1416,7 @@ case('ledger: the page left out 14 keys, munmap\'s among them: MM-OFF-KLOCK red,
                                   drop=('sys:11', 'test'))), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'MM-OFF-KLOCK', 'KLOCK-LEDGER'},
      why=r'MM-OFF-KLOCK .*the page left out 14 keys at the window\'s end, munmap \(sys:11\) among them: its share cannot be read')
 case('ledger: the page left out 14 keys: KLOCK-LEDGER red by the page, not by a closure it cannot sum',
-     ledger_text(4, snaps=dropped(ledger_snaps(4), 14)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER'},
+     ledger_text(4, snaps=dropped(ledger_snaps(4), 14)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER', 'MM-OFF-KLOCK'},
      why=r'KLOCK-LEDGER .*\(a\) the page left out 14 keys at read 1: the keys\' holds cannot be summed against the '
          r'processors\'; \(c\) the known hold\'s key left out by the page')
 case('ledger: the page left out 3 keys, munmap\'s kept and tiny: MM-OFF-KLOCK green as an upper bound',
