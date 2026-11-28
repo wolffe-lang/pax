@@ -1702,7 +1702,9 @@ static void row_stop_write(int rounds) {
    and then says so; the reader's next load must fault (a load that succeeds is stale). MEM-CONVOY: one thread's eager
    64 MiB mmap while its sibling, 200 us later, calls brk (printed). MEM-END: the end asked while another process's two
    threads map and unmap a page in a loop, so its unmaps ask shootdowns. The kernel lock's ledger is read around the
-   churn and the convoy. */
+   churn and the convoy. MEM-SHOOT-BUSY (amendment 2; the boot given `pax.slowcall=1500`): thread B unmaps 4096
+   present pages off the kernel lock, each page a shootdown of thread A's processor; 1 ms after B begins, A enters a
+   getppid with the mark, which a test kernel holds 1500 ms under the kernel lock, interrupts off. */
 #define NR_BRK 12
 struct msh {
     volatile U round, warm, flag, tfault, tstale, addr;
@@ -1711,6 +1713,8 @@ struct msh {
     volatile U probe_n, probe_ok, above_faulted;
     volatile U ntids;
     volatile L tids[2 * MAXC];
+    volatile U zgo, zastart, zaready, zadone, zslow; /* MEM-SHOOT-BUSY */
+    volatile L zatid;
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -2028,6 +2032,62 @@ static void mem_convoy(void) {
     if (p > 0) wait4(p, &st, 0, 0);
     klock_dump("SMP-MEM klock 3 begin", "SMP-MEM klock 3 end");
 }
+#define NR_GETPPID 110
+#define SLOW_MARK 0x5105ca11ul
+#define BUSY_PAGES 4096ul
+static void bz_a(void *arg) {
+    (void)arg;
+    M->zatid = gettid();
+    M->zaready = 1;
+    while (!M->zgo) {} /* on its own processor, the space's CR3 loaded there */
+    while (!M->zastart) {}
+    U t = M->zastart + tsc_hz / 1000; /* 1 ms after B's munmap began */
+    while (rdtsc() < t) {}
+    U s0 = rdtsc();
+    sc(NR_GETPPID, SLOW_MARK, 0, 0);
+    M->zslow = us_of(rdtsc() - s0);
+    M->zadone = 1;
+}
+static void mem_busy(void) {
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct snap z;
+        struct ln l;
+        M->zgo = 0; M->zastart = 0; M->zaready = 0; M->zadone = 0; M->zslow = 0; M->zatid = 0;
+        U len = BUSY_PAGES * 4096ul;
+        L m = (L)map(len, PROT_RW, MAP_PRIVATE_ANON);
+        if (failed_ret(m)) {
+            l.n = 0; ls(&l, "SMP-MEM busy pages 4096 munmap-us 0 munmap-ret map-errno-"); ld(&l, (U)-m);
+            ls(&l, " slow-us 0 a-cpu - b-cpu -"); le(&l);
+            exit_group(0);
+        }
+        for (U i = 0; i < BUSY_PAGES; i++) ((volatile U *)m)[i * 512] = i; /* every page present */
+        spawn(&t, bz_a, 0);
+        await(&M->zaready, 2000);
+        /* A and B on two processors, or the case forces nothing (the rows say so) */
+        L ac = -1, bc = -1;
+        for (int k = 0; k < 50; k++) {
+            if (take(&z)) { ac = cpu_of(&z, M->zatid); bc = cpu_of(&z, gettid()); }
+            if (ac >= 0 && bc >= 0 && ac != bc) break;
+            nap(10000000);
+        }
+        M->zgo = 1;
+        U a0 = rdtsc();
+        M->zastart = a0;
+        L r = sc(NR_MUNMAP, m, len, 0);
+        U a1 = rdtsc();
+        await(&M->zadone, 5000);
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM busy pages "); ld(&l, BUSY_PAGES); ls(&l, " munmap-us "); ld(&l, us_of(a1 - a0));
+        ls(&l, " munmap-ret ");
+        if (failed_ret(r)) { ls(&l, "errno-"); ld(&l, (U)-r); } else ls(&l, "ok");
+        ls(&l, " slow-us "); ld(&l, M->zslow); ls(&l, " a-cpu "); lcpu(&l, ac); ls(&l, " b-cpu "); lcpu(&l, bc); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
 static void me_thread(void *arg) {
     (void)arg;
     for (;;) {
@@ -2053,6 +2113,7 @@ static void row_memory(void) {
     mem_brk();
     mem_tlb(64);
     mem_convoy();
+    mem_busy();
     mem_end();
 }
 
