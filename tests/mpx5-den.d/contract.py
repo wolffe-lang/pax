@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Independent semantic/object checks and the frozen den185 safety signature."""
+"""Independent semantic/object checks and ordinary pre-write merge refusal."""
 from pathlib import Path,PurePosixPath
 import hashlib,json,re,runpy,struct,sys,zlib
 OBJECTS=runpy.run_path(str(Path(__file__).with_name('git_objects.py')))
-KNOWN_SOURCE='42bf4072eb93d1f4d091baa43dca69a2b906ab00'
 IDEAL_185='error: The following untracked working tree files would be overwritten by merge:\n\tzz\nPlease move or remove them before you merge.\nAborting\n'
 
 def data(snapshot,path):
@@ -85,18 +84,13 @@ def judge(r):
             assert not any(n.endswith('.lock') for n in before)
             assert all(data(before,n)==value for n,value in originals.items())
             assert commit_files(before,target)==dict(originals,**{'d0/s0/f0.txt':b'changed by target\n','zz/new.txt':b'new\n'})
-            ideal=status==1 and out=='' and err==IDEAL_185 and before==after
-            policy=r['merge_policy'];assert policy in ('known','ideal')
-            if ideal:return result('XPASS' if policy=='known' else 'PASS',0,1 if policy=='known' else 0)
-            if policy=='ideal':return result('FAIL',1,1,'merge must refuse before writing')
-            expected=dict(before);expected['d0/s0/f0.txt']={'kind':'F','mode':0o644,'data':b'changed by target\n'.hex()}
-            assert r['source']==KNOWN_SOURCE and status==128 and err=='fatal: not_found\n'
+            assert data(before,'zz')==b'untracked\n' and data(before,'.git/ORIG_HEAD')==(base+'\n').encode()
+            assert all(k in before for k in ('.git/index','.git/HEAD','.git/refs/heads/main'))
+            assert r['merge_policy']=='ideal','retired known-failure policy'
             update=re.fullmatch(r'Updating ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})\n',out)
-            assert update and base.startswith(update[1]) and target.startswith(update[2])
-            assert data(before,'d0/s0/f0.txt')==b'f 0\n' and data(before,'zz')==b'untracked\n'
-            assert '.git/index' in before and '.git/HEAD' in before and '.git/refs/heads/main' in before
-            assert 'zz/new.txt' not in before and after==expected
-            return result('KNOWN-FAIL',1,0,'exact den#185 partial write')
+            ideal=status==1 and update and base.startswith(update[1]) and target.startswith(update[2]) and err==IDEAL_185 and before==after
+            if ideal:return result('PASS',0,0)
+            return result('FAIL',1,1,'merge must refuse before writing with the bound Git diagnostic')
         if name in ('sample','zone'):
             assert status==0 and err=='' and 'hook-ran' not in after
             commit(after,'sample' if name=='sample' else 'zone','+0000' if name=='sample' else '+0545')

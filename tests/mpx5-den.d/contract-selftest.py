@@ -30,7 +30,7 @@ def unsafe_merge():
  def commit(files,message,parent=None):
   t=tree(files);return obj('commit',('tree '+t+'\n'+('parent '+parent+'\n' if parent else '')+'author Den Contract <contract@example.invalid> 1700000000 +0000\ncommitter Den Contract <contract@example.invalid> 1700000000 +0000\n\n'+message+'\n').encode())
  originals={'d0/s0/f0.txt':b'f 0\n','d1/s0/f0.txt':b'f 1\n'};base=commit(originals,'one');target=commit(dict(originals,**{'d0/s0/f0.txt':b'changed by target\n','zz/new.txt':b'new\n'}),'two',base)
- before['.git/refs/heads/main']=file((base+'\n').encode());before['.git/refs/heads/target']=file((target+'\n').encode())
+ before['.git/refs/heads/main']=file((base+'\n').encode());before['.git/refs/heads/target']=file((target+'\n').encode());before['.git/ORIG_HEAD']=file((base+'\n').encode())
  index=b'DIRC\0\0\0\2'+struct.pack('>I',2)
  for name,body in sorted(originals.items()):
   oid=hashlib.sha1(b'blob '+str(len(body)).encode()+b'\0'+body).digest();entry=struct.pack('>10I',0,0,0,0,0,0,0o100644,0,0,len(body))+oid+struct.pack('>H',len(name))+name.encode()+b'\0';entry+=b'\0'*(-len(entry)%8);index+=entry
