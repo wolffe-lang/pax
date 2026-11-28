@@ -5,6 +5,34 @@ kernel/ as it is, which names no ledger. tests/mpx6-smp.d/ledger-patch.py (LEDGE
 lines and to exact context on kernel/ as it is; a kernel change under one of its hunks is red there before any build,
 and is fixed here.
 
+diff --git a/kernel/heap/heap.lu b/kernel/heap/heap.lu
+index 5d14722..2b84197 100644
+--- a/kernel/heap/heap.lu
++++ b/kernel/heap/heap.lu
+@@ -97,6 +97,7 @@
+ //! documentation. No Linux source; no other kernel's or libc's source.
+ 
+ use frames
++use lockled
+ use log
+ use paging
+ use panic
+@@ -797,6 +798,7 @@ pub fn report() {
+ 
+ /// The freestanding runtime's allocation: `size` bytes at `align`.
+ export fn wolf_alloc(size: i64, align: i64) -> *u8 {
++    lockled.at_alloc() // stage 3a, unit 2 (the test build alone): without the kernel lock, kind 6
+     if size <= 0 || align <= 0 {
+         panic.fail("heap: wolf_alloc of a size that is not positive", size as u64)
+     }
+@@ -808,6 +810,7 @@ export fn wolf_alloc(size: i64, align: i64) -> *u8 {
+ /// The freestanding runtime's free: the block at `p`, with its own size
+ /// and alignment.
+ export fn wolf_free(p: *u8, size: i64, align: i64) {
++    lockled.at_alloc() // stage 3a, unit 2 (the test build alone): without the kernel lock, kind 6
+     // # Safety: the pointer's address only; nothing is read through it.
+     let a = unsafe { p as u64 }
+     free(a, size as u64, align as u64)
 diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
 index 98e2766..831f5ed 100644
 --- a/kernel/interrupts/interrupts.lu
@@ -81,6 +109,43 @@ index aed7707..d2e8a60 100644
      // # Safety: the holder's release store; as `owner`.
      unsafe { at(OWNER).atomic_store(0, Order.release) }
  }
+diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
+index 429afd5..d28def4 100644
+--- a/kernel/paging/paging.lu
++++ b/kernel/paging/paging.lu
+@@ -92,6 +92,7 @@
+ 
+ use boot_info
+ use frames
++use lockled
+ use log
+ use screen
+ use tlb
+@@ -491,6 +492,8 @@ fn past(va: u64, level: u64) -> u64 {
+ /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
+ /// page covers va; PAX never splits one). Tables left empty stay.
+ pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
++    // stage 3a, unit 2 (the test build alone): a user page table written without its space's mm word is kind 5
++    lockled.at_table(pml4, va, tlb.user_of(pml4))
+     if va % PAGE != 0 {
+         return misaligned
+     }
+@@ -587,6 +590,7 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
+ /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
+ /// `not_canonical` for an address outside the user half.
+ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
++    lockled.at_table(pml4, va, tlb.user_of(pml4)) // stage 3a, unit 2 (the test build alone): kind 5
+     if va % PAGE != 0 || pa % PAGE != 0 {
+         return misaligned
+     }
+@@ -666,6 +670,7 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
+ /// and US are the caller's; P is added), INVLPG when `pml4` is live.
+ /// False when no page is mapped there.
+ pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
++    lockled.at_table(pml4, va, tlb.user_of(pml4)) // stage 3a, unit 2 (the test build alone): kind 5
+     if va >= USER_TOP || va % PAGE != 0 {
+         return false
+     }
 diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
 index 547f37e..b5cf2a5 100644
 --- a/kernel/procfs/procfs.lu
@@ -167,6 +232,44 @@ index 547f37e..b5cf2a5 100644
      } else if g == G_CORE_PATTERN {
          n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
      } else if g == G_PTYNR {
+diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
+index da1ff76..7656652 100644
+--- a/kernel/sched/sched.lu
++++ b/kernel/sched/sched.lu
+@@ -275,6 +275,7 @@ use gdt
+ use heap
+ use kmsg
+ use latency
++use lockled
+ use log
+ use paging
+ use panic
+@@ -1227,6 +1228,8 @@ fn take_next() -> u64 {
+ /// any processor that runs threads, under the kernel lock; the outgoing
+ /// slot's W_CPU cleared first, the incoming one's set.
+ fn run_next() -> u64 {
++    // stage 3a, unit 2 (the test build alone): a word held as the running thread leaves is kind 4
++    lockled.at_switch(percpu.index())
+     let from = cur()
+     let real_from = from != percpu.IDLE_SLOT
+     point(0, from) // px131: the scheduler chooses
+@@ -1700,6 +1703,8 @@ pub fn mm_take(s: u64) -> (u64, u64) {
+     if tlb.holds(w) {
+         return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
+     }
++    // stage 3a, unit 2 (the test build alone): the word and the PML4 it guards, for kind 5
++    lockled.mm_for(w, field(o, offset_of(Thread, cr3)))
+     (w, tlb.lock(w))
+ }
+ 
+@@ -1722,6 +1727,7 @@ pub fn mm_take_end(s: u64) -> (u64, u64) {
+     if tlb.holds(w) {
+         return (w, MM_NESTED)
+     }
++    lockled.mm_for(w, field(o, offset_of(Thread, cr3)))
+     (w, tlb.lock(w))
+ }
+ 
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
 index 736ae69..55c9aba 100644
 --- a/kernel/sync/sync.lu
@@ -209,15 +312,59 @@ index 736ae69..55c9aba 100644
      // # Safety: the holder's store; as `acquire`.
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
+diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
+index dfcca17..030a9f9 100644
+--- a/kernel/tlb/tlb.lu
++++ b/kernel/tlb/tlb.lu
+@@ -68,6 +68,7 @@
+ use log
+ use panic
+ use ipi
++use lockled
+ use percpu
+ use sync
+ use testwords
+@@ -178,6 +179,10 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
+ /// restores.
+ pub fn lock(w: u64) -> u64 {
+     let saved = sync.irq_save()
++    // stage 3a, unit 2 (the test build alone: tests/mpx6-smp.d/ledger.patch): the lock ledger counts the shoot word and
++    // the mm class, as kernel/sync's hook counts its words
++    let t0 = lockled.now()
++    var spun: u64 = 0
+     // # Safety: the cast only; every access below states its own.
+     let p = unsafe { w as *u64 }
+     var held = false
+@@ -191,10 +196,12 @@ pub fn lock(w: u64) -> u64 {
+             held = ok && old == 0
+         }
+         if !held {
++            spun += 1
+             answer()
+             sync.relax()
+         }
+     }
++    lockled.took_tlb(w, t0, spun)
+     if w != sync.shoot() {
+         percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
+     }
+@@ -220,6 +227,7 @@ pub fn unlock(w: u64, saved: u64) {
+         }
+         percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
+     }
++    lockled.gave_tlb(w)
+     // # Safety: the holder's release store; as `lock`.
+     unsafe { (w as *u64).atomic_store(0, Order.release) }
+     sync.irq_restore(saved)
 diff --git a/kernel/user/user.lu b/kernel/user/user.lu
-index df4809e..8814b83 100644
+index df4809e..530ebd8 100644
 --- a/kernel/user/user.lu
 +++ b/kernel/user/user.lu
 @@ -813,6 +813,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
-+        testwords.ledger_gave()
++        testwords.ledger_gave_call()
          klock.give_for_call()
      }
      var r: u64 = 0
