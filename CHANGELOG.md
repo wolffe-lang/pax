@@ -8,12 +8,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 ## Unreleased
 
 - **Refresh den independently of the kernel compiler.** The carried source moves from `291011dd` to
-  `42bf4072`, selecting den's own released wolf 0.2.41, lupin 0.1.63 and bundled std. The four-build static
+  `a131d645`, selecting den's own released wolf 0.2.41, lupin 0.1.63 and bundled std. The four-build static
   identity checks and `/bin/git` alias remain. Dedicated prepared-root rows cover disabled hook samples,
   dates without a zone database, submodule gitlinks, symlink pulls and missing service helpers, with complete
-  byte snapshots and independent object checks. The unsafe leading-directory merge case in den#185 is
-  retained only as an exact known failure at this source, with its ideal assertion still nonzero; a changed
-  signature or unexpected success fails, and a future fixed pin promotes it to the normal refusal row.
+  byte snapshots and independent object checks. The leading-directory obstruction case in den#185 now
+  requires an ordinary pre-write refusal, without a known-failure allowance. The merge-safety defect
+  predates this repin and is also reproduced with the previous Den pin.
   Test-only witness programs are not added to distribution roots.
 
 - **Lock ranks and a ledger per lock word, in the test kernel only.** A kernel built with `tools/build-kernel
