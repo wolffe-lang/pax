@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# tests/mpx6-smp.d/mm-census.py — MM-CENSUS (stage 3a, unit 2: the memory calls off the kernel lock). Each user
+# space's page tables, and the vm words of every process area whose calls use it, are guarded by that space's mm word
+# (`sched.mm_take`), and `brk`, private anonymous `mmap`, `munmap` and `mprotect` run holding it without the kernel
+# lock. So every other place that touches a user space must take the word first. Two clauses:
+#   (a) every call outside kernel/vm and kernel/paging to a function that reads or writes a user space's tables or an
+#       area's vm words (WATCHED) sits in a function that calls `mm_take` before it, or is exempt by name (EXEMPT:
+#       kernel-half unmaps, the free of a parked space, which no word guards; the test kernels, one processor);
+#   (b) from `smp.stop_for_end()` to the halt (kernel/user's end, kmain_console's), no such call and no `mm_take` is
+#       reached through the functions called there, followed module by module: a processor the end's STOP halted may
+#       hold an mm word, so nothing after the STOP may wait for one.
+# A call site added later without the word is red here before any build.
+#   mm-census.py ROOT        the row for a checkout (exit 1 when red)
+#   mm-census.py --selftest  each clause red and green on synthetic trees
+import pathlib, re, sys, tempfile
+
+WATCHED = {
+    'paging': {'map_user', 'unmap', 'protect_user', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'copy_user',
+               'free_user', 'translate', 'user_ok', 'user_ok_write'},
+    'vm': {'brk', 'mmap', 'mmap_file', 'munmap', 'mprotect', 'madvise', 'mremap', 'msync', 'fault', 'fault_trap',
+           'inherit', 'drop_all', 'cut_maps', 'start', 'reserved', 'trace_address', 'remap_census'},
+}
+OWN = ('kernel/vm/', 'kernel/paging/')  # the word's holders by contract: their callers take it
+EXEMPT = {
+    ('sched', 'free_area'): 'a kernel-half unmap (the process area)',
+    ('sched', 'free_stack'): 'a kernel-half unmap (a kernel stack)',
+    ('sched', 'make_area'): 'a kernel-half unmap (the process area)',
+    ('sched', 'make_stack'): 'a kernel-half unmap (a kernel stack)',
+    ('sched', 'tables'): 'a kernel-half unmap',
+    ('sched', 'reap_olds_as'): 'a parked space: no word guards it, freed under the kernel lock once no CR3 holds it',
+}
+TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched)\.lu$')
+TAKE = re.compile(r'(?<![\w.])(?:sched\.)?mm_take\(')
+FN = re.compile(r'^(?:pub |export )?fn (\w+)')
+CALL = re.compile(r'(?<![\w.])(\w+)\.(\w+)\(')
+BARE = re.compile(r'(?<![\w.])(\w+)\(')
+
+
+def module_of(rel):
+    parts = rel.split('/')
+    return parts[1] if len(parts) == 3 else pathlib.Path(rel).stem
+
+
+def code(line):
+    # the line without its comment (`//` outside a string) and without its strings
+    out, q, i = [], False, 0
+    while i < len(line):
+        ch = line[i]
+        if ch == '"' and (i == 0 or line[i - 1] != '\\'):
+            q = not q
+        elif not q and line.startswith('//', i):
+            break
+        elif not q:
+            out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def functions(root):
+    # (module, name) -> (file, first line number, [(line number, code)])
+    fns = {}
+    for f in sorted(pathlib.Path(root, 'kernel').rglob('*.lu')):
+        rel = f.relative_to(root).as_posix()
+        mod, cur = module_of(rel), None
+        for n, line in enumerate(f.read_text(errors='replace').splitlines(), 1):
+            m = FN.match(line)
+            if m:
+                cur = (mod, m[1])
+                fns[cur] = (rel, n, [])
+            elif line and not line[0].isspace() and not line.startswith(('//', '}')):
+                cur = None if not line.startswith(('#', '@')) else cur
+            if cur is not None:
+                fns[cur][2].append((n, code(line)))
+    return fns
+
+
+def watched_calls(c):
+    return [(m[1], m[2]) for m in CALL.finditer(c) if m[2] in WATCHED.get(m[1], ())]
+
+
+def clause_a(fns):
+    sites, misses = 0, []
+    for (mod, name), (rel, _n, body) in sorted(fns.items()):
+        if rel.startswith(OWN) or TEST_KERNELS.match(rel) or (mod, name) in EXEMPT:
+            continue
+        taken = False
+        for n, c in body:
+            for call in watched_calls(c):
+                sites += 1
+                if not taken:
+                    misses.append(f'{mod}.{name} -> {call[0]}.{call[1]} ({rel}:{n})')
+            if TAKE.search(c):
+                taken = True
+    return sites, misses
+
+
+def callees(fns, mod, c):
+    out = []
+    for m in CALL.finditer(c):
+        if (m[1], m[2]) in fns:
+            out.append((m[1], m[2]))
+    for m in BARE.finditer(c):
+        if (mod, m[1]) in fns:
+            out.append((mod, m[1]))
+    return out
+
+
+def clause_b(fns):
+    found, ends = [], 0
+    for (mod, name), (rel, _n, body) in sorted(fns.items()):
+        after = None
+        for i, (n, c) in enumerate(body):
+            if 'smp.stop_for_end()' in c:
+                after = body[i + 1:]
+                ends += 1
+                break
+        if after is None:
+            continue
+        seen, todo = set(), [((mod, name), c, [f'{mod}.{name}']) for _n2, c in after]
+        while todo:
+            (m0, _f0), c, path = todo.pop()
+            for call in watched_calls(c):
+                found.append(' -> '.join(path + [f'{call[0]}.{call[1]}']))
+            if TAKE.search(c):
+                found.append(' -> '.join(path + ['mm_take']))
+            for k in callees(fns, m0, c):
+                if k in seen or fns[k][0].startswith(OWN) and k[1] not in WATCHED.get(k[0], ()):
+                    continue
+                seen.add(k)
+                for _n3, c2 in fns[k][2]:
+                    todo.append((k, c2, path + [f'{k[0]}.{k[1]}']))
+    return ends, sorted(set(found))
+
+
+def rows(root):
+    fns = functions(root)
+    sites, misses = clause_a(fns)
+    ends, found = clause_b(fns)
+    why = []
+    if misses:
+        why.append(f'(a) {len(misses)} of {sites} calls touch a user space without the space\'s mm word first: '
+                   + '; '.join(misses[:12]) + (f'; and {len(misses) - 12} more' if len(misses) > 12 else ''))
+    if not ends:
+        why.append('(b) no `smp.stop_for_end()` found')
+    if found:
+        why.append(f'(b) after the end\'s STOP: ' + '; '.join(found[:6]))
+    if why:
+        print('FAIL MM-CENSUS: ' + ' | '.join(why))
+        return 1
+    print(f'PASS MM-CENSUS: (a) all {sites} calls that touch a user space outside kernel/vm and kernel/paging take the '
+          f'space\'s mm word first ({len(EXEMPT)} functions exempt by name, the test kernels apart); (b) after the end\'s '
+          f'STOP ({ends} places) no such call and no mm_take is reached')
+    return 0
+
+
+def selftest():
+    ok = []
+    with tempfile.TemporaryDirectory() as td:
+        def run(name, files, want_a, want_b, says=None):
+            root = pathlib.Path(td) / str(len(ok))
+            for rel, body in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(body)
+            fns = functions(root)
+            _s, misses = clause_a(fns)
+            ends, found = clause_b(fns)
+            ga, gb = not misses, bool(ends) and not found
+            good = ga == want_a and gb == want_b and (says is None or any(re.search(says, x) for x in misses + found))
+            ok.append(good)
+            print(f'{"PASS" if good else "FAIL"} MM-CENSUS-SELFTEST {name}: (a) {"green" if ga else "red"}, (b) '
+                  f'{"green" if gb else "red"}' + ('' if good else f'; {misses[:2]} {found[:2]}'))
+        END = {'kernel/user/user.lu': 'fn the_end() {\n    smp.stop_for_end()\n    halt_volumes_here()\n}\n\n'
+                                      'fn halt_volumes_here() {\n    tree.halt_volumes()\n}\n',
+               'kernel/tree/tree.lu': 'pub fn halt_volumes() -> u64 {\n    write_all()\n    0\n}\n\nfn write_all() {\n}\n'}
+        run('a site after mm_take: green', {**END, 'kernel/futex/futex.lu':
+            'fn key(a: u64) -> u64 {\n    let t = sched.mm_take(cur())\n    let p = paging.translate(a)\n    p\n}\n'}, True, True)
+        run('a site without the word: red, by module and function', {**END, 'kernel/futex/futex.lu':
+            'fn key(a: u64) -> u64 {\n    let p = paging.translate(a)\n    p\n}\n'}, False, True,
+            says=r'^futex\.key -> paging\.translate \(kernel/futex/futex\.lu:2\)$')
+        run('the word taken after the call: red', {**END, 'kernel/procfs/procfs.lu':
+            'fn stat(c: u64) {\n    let n = paging.user_pages(c)\n    let t = sched.mm_take(s)\n}\n'}, False, True,
+            says=r'^procfs\.stat -> paging\.user_pages')
+        run('a kernel-half unmap exempt by name: green', {**END, 'kernel/sched/sched.lu':
+            'fn free_stack(s: u64) {\n    paging.unmap(kpml4, va)\n}\n'}, True, True)
+        run('the same call in a function not exempt: red', {**END, 'kernel/sched/sched.lu':
+            'fn reap() {\n    paging.free_user(c)\n}\n'}, False, True, says=r'^sched\.reap -> paging\.free_user')
+        run('kernel/vm itself is the holder\'s: not counted', {**END, 'kernel/vm/vm.lu':
+            'pub fn brk(a: u64) {\n    paging.map_user(p, va, f)\n}\n'}, True, True)
+        run('a call in a comment is not a call: green', {**END, 'kernel/files/files.lu':
+            'fn close_all() {\n    // vm.drop_all(a, p) once the word is taken\n    let s = "vm.drop_all("\n}\n'}, True, True)
+        run('a test kernel exempt: green', {**END, 'kernel/kmain_paging.lu': 'fn kmain() {\n    paging.unmap(p, va)\n}\n'},
+            True, True)
+        run('the end reaches vm.drop_all through two calls: (b) red', {
+            'kernel/user/user.lu': 'fn the_end() {\n    smp.stop_for_end()\n    files.flush_all()\n}\n',
+            'kernel/files/files.lu': 'pub fn flush_all() {\n    close_all()\n}\n\n'
+                                     'fn close_all() {\n    let t = sched.mm_take(cur())\n    vm.drop_all(a, p)\n}\n'}, True, False,
+            says=r'user\.the_end -> files\.flush_all -> (files\.close_all -> vm\.drop_all|mm_take)')
+        run('no end found: (b) red', {'kernel/futex/futex.lu': 'fn key() {\n}\n'}, True, False)
+    bad = ok.count(False)
+    print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']:
+        sys.exit(selftest())
+    if len(sys.argv) != 2:
+        sys.exit('usage: mm-census.py ROOT | --selftest')
+    sys.exit(rows(sys.argv[1]))
