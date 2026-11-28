@@ -255,6 +255,15 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and read back) while its parent's other thread maps and unmaps: every round read back, and the
                            sibling made calls meanwhile. The child takes its parent's word; a wrong word writes page
                            tables holding no word recorded for the space, kind 5, red at LOCK-RANK-CLEAN.
+              MEM-VFORK-WAIT  (amendment 12, a guard) six rounds, each a vfork child mapping and unmapping through its
+                           parent's group's end while a sibling's brk holds the parent's word: every child finishes, no
+                           call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
+                           kernel lock ends at its own word (`mmoff ... moved`), else not forced; printed in memplain.
+              MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
+                           sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
+                           line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
+                           else not forced; printed in memplain. Red by a kernel fault under the pollarea plant (amendment
+                           11's poll of the area's word).
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -281,7 +290,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK']
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -504,8 +513,12 @@ def lock_parse(body):
     # lock (`mmoff waits N cycles C longest L rounds R fallbacks F`), each summed over the processors
     sp = re.search(r'^mmspin mem (\d+) fault (\d+) exec (\d+) other (\d+)$', body, re.M)
     mmspin = dict(mem=int(sp[1]), fault=int(sp[2]), exec=int(sp[3]), other=int(sp[4])) if sp else None
-    of = re.search(r'^mmoff waits (\d+) cycles (\d+) longest (\d+) rounds (\d+) fallbacks (\d+)$', body, re.M)
-    mmoff = dict(waits=int(of[1]), cycles=int(of[2]), longest=int(of[3]), rounds=int(of[4]), fallbacks=int(of[5])) if of else None
+    # amendment 12: ` refused R moved M`, the entries refused after a wait (ended in place while they waited) and those
+    # that took a word other than the one they waited for (their area moved, or their space passed to them)
+    of = re.search(r'^mmoff waits (\d+) cycles (\d+) longest (\d+) rounds (\d+) fallbacks (\d+)'
+                   r'(?: refused (\d+) moved (\d+))?$', body, re.M)
+    mmoff = dict(waits=int(of[1]), cycles=int(of[2]), longest=int(of[3]), rounds=int(of[4]), fallbacks=int(of[5]),
+                 refused=int(of[6]) if of[6] else None, moved=int(of[7]) if of[7] else None) if of else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
@@ -2088,7 +2101,7 @@ elif a.kind == 'memory':
     # Stage 3a, unit 2: the plants' forcing words on this boot's command line (the test words say each). A green head
     # must be green with them on; their gaps set the churn's waits and the convoy's time, so where they are on those are
     # printed without the head's prediction, which the boots without them judge clause by clause
-    FORCING = re.findall(r'^testwords: (pax\.(?:framesgap|brkgap|shootslow)=\d+) \(a test kernel\)', text, re.M)
+    FORCING = re.findall(r'^testwords: (pax\.(?:framesgap|brkgap|shootslow|entrygap)=\d+) \(a test kernel\)', text, re.M)
     FORCED_NOTE = (f" (printed: the boot carries the plants' forcing words ({', '.join(FORCING)}); the head's prediction is "
                    f"judged in the boots without them)")
     # MEM-CONVOY (printed)
@@ -2155,6 +2168,81 @@ elif a.kind == 'memory':
         else:
             ok('MEM-VFORK', f'a vfork child moved the break {vr} times (16 pages each, written and read back) while its '
                             f'parent\'s other thread made {vo} calls')
+    # Amendment 12: the guards of the entry's wait off the kernel lock. The wait watches the holder's processor, never
+    # the area, which a sibling's exec moves (`move_area`) and a reap frees. Each step's counts from its reads of
+    # /proc/pax-klock (`mmoff ... refused R moved M`); `pax.entrygap` (the memory image) widens the window, and where it
+    # is on the window must have been hit; in memplain the counts are printed
+    gap = re.search(r'^testwords: pax\.entrygap=(\d+) \(a test kernel\)', text, re.M)
+    unforced = ' (printed: the boot has no `pax.entrygap`, so the window is not forced)'
+
+    def guard_counts(b, e):
+        if b not in kreads or e not in kreads:
+            return None, f'no `SMP-MEM klock {b if b not in kreads else e}` read'
+        lb, le = lock_parse(kreads[b]), lock_parse(kreads[e])
+        ob, oe = (lb or {}).get('mmoff'), (le or {}).get('mmoff')
+        if not ob or not oe or ob['refused'] is None or oe['refused'] is None:
+            return None, 'no `refused R moved M` in the `mmoff` line of the step\'s reads'
+        return {k: oe[k] - ob[k] for k in ('waits', 'refused', 'moved')}, ''
+
+    def panic_before(line_re):
+        # a PANIC before the step's line, or with no line at all: the boot ended inside the step
+        m = re.search(line_re, text, re.M)
+        cut = m.start() if m else len(text)
+        return [x[0] for x in BAD.finditer(text[:cut]) if x[0].startswith('PANIC')]
+    # MEM-VFORK-WAIT: a vfork child's calls through its parent's group's end (the space passes to it, `own_borrowed`)
+    vre = r'^SMP-MEM vforkwait rounds (\d+) done (\d+) calls (\d+) bad (\d+)$'
+    vw = re.search(vre, text, re.M)
+    pan = panic_before(vre)
+    why = []
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not vw:
+        why.append('no `SMP-MEM vforkwait` line')
+    else:
+        vr, vd, vc, vb = (int(x) for x in vw.groups())
+        gc, gwhy = guard_counts(4, 5)
+        if vd != vr:
+            why.append(f'{vd} of {vr} vfork children finished')
+        if vb:
+            why.append(f'{vb} of the children\'s {vc} calls failed')
+        if gc is None:
+            why.append(gwhy)
+        elif gap and gc['moved'] == 0:
+            why.append(f'not forced: no vfork child\'s wait off the lock ended at its own word (moved 0, {gc["waits"]} '
+                       f'waits)')
+    if why:
+        fail('MEM-VFORK-WAIT', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-VFORK-WAIT', f'{vr} rounds: each vfork child made its calls through its parent\'s group\'s end ({vc} calls, '
+                             f'none failed); off the lock {gc["waits"]} waits, {gc["moved"]} ended at the child\'s own word'
+                             + ('' if gap else unforced))
+    # MEM-EXEC-WAIT: a sibling's exec ending a waiter in place and moving the area under it; the waiter refused once it
+    # takes the kernel lock again (EINTR), no read of the old area after its unmap (a kernel fault)
+    ere = r'^SMP-MEM execwait rounds (\d+) exec-ok (\d+) calls (\d+)$'
+    ew = re.search(ere, text, re.M)
+    pan = panic_before(ere)
+    why = []
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not ew:
+        why.append('no `SMP-MEM execwait` line')
+    else:
+        er, ek, ec = (int(x) for x in ew.groups())
+        gc, gwhy = guard_counts(5, 6)
+        kids = len(re.findall(r'^SMP-MEM execwait child pid \d+$', text, re.M))
+        if ek != er or kids != er:
+            why.append(f'{ek} of {er} execs ran (status 9), {kids} child lines')
+        if gc is None:
+            why.append(gwhy)
+        elif gap and gc['refused'] == 0:
+            why.append(f'not forced: no waiter was ended in place while it waited off the lock (refused 0, '
+                       f'{gc["waits"]} waits)')
+    if why:
+        fail('MEM-EXEC-WAIT', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
+                            f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
+                            f'place by the exec), no fault' + ('' if gap else unforced))
     # MEM-SHOOT-BUSY (amendment 2): a shootdown that reaches a sibling inside a long kernel-lock call waits past 1 s
     # while that sibling holds the lock, says so and goes on; the head before the fix panics at 1 s
     why = []
