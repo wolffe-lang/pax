@@ -83,7 +83,13 @@ fn answer(f: u64, v: u64) -> u64 {
 /// The key of the word at user `uaddr` in the space at `pml4`; 0 when
 /// nothing is mapped there.
 fn key(pml4: u64, uaddr: u64, private: bool) -> u64 {
+    // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory call may run off the kernel lock)
+    let (w, saved, go) = sched.mm_take_live(pml4)
+    if !go {
+        return 0
+    }
     let pa = paging.translate(pml4, uaddr) else 0
+    sched.mm_give(w, saved)
     if pa == 0 {
         return 0
     }
