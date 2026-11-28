@@ -141,6 +141,9 @@ BASE = {
     'kernel/sync/sync.lu': 'extern "c" fn pax_pause()\n\npub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n'
                            '    spin(lock)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n    store(lock)\n'
                            '    irq_restore(saved)\n}\n',
+    # stage 3a, unit 2: kernel/user's memory calls give the kernel lock back and take it again
+    'kernel/user/user.lu': 'use testwords\n\nfn mem_call(nr: u64) -> u64 {\n    if off {\n        klock.give_for_call()\n    }\n'
+                           '    call()\n    if off {\n        klock.take_after_call()\n        sched.ambient_resume()\n    }\n    0\n}\n',
 }
 HOOKED = {
     'kernel/interrupts/interrupts.lu': 'fn pax_interrupt(f: *Frame) -> *Frame {\n    // the ledger: the TSC before the take\n'
@@ -156,6 +159,11 @@ HOOKED = {
                            'pub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n    let t0 = lockled.now()\n'
                            '    spin(lock)\n    lockled.took(lock, t0)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n'
                            '    lockled.gave(lock)\n    store(lock)\n    irq_restore(saved)\n}\n',
+    # stage 3a, unit 2: the hold closed as the memory call gives the lock back, a fresh one opened as it takes it again
+    'kernel/user/user.lu': 'use testwords\n\nfn mem_call(nr: u64) -> u64 {\n    if off {\n        testwords.ledger_gave()\n'
+                           '        klock.give_for_call()\n    }\n    call()\n    if off {\n        let t0 = testwords.ledger_now()\n'
+                           '        klock.take_after_call()\n        testwords.ledger_took_sys(nr, t0)\n        sched.ambient_resume()\n'
+                           '    }\n    0\n}\n',
 }
 
 
@@ -227,6 +235,9 @@ def selftest():
             False, True, says=r"not of the ledger's forms")
         run('the hook passes lockled a constant for spun: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN.replace(
             'lockled.took(lock, t0, spun)', 'lockled.took(lock, t0, 1)')}, False, True, says=r"not of the ledger's forms")
+        run('the memory call\'s retake keyed by another than its call: red', BASE, {**HOOKED, 'kernel/user/user.lu':
+            HOOKED['kernel/user/user.lu'].replace('ledger_took_sys(nr, t0)', 'ledger_took_sys(0, t0)')}, False, True,
+            says=r"not of the ledger's forms")
         for word in ('lockled', 'smpdebug', 'rankflip', 'LOCK-RANK'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
                 kernel={**BASE, 'kernel/sched/sched.lu': f'pub fn run_next() {{\n    switch() // {word}\n}}\n'},
