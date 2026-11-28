@@ -30,7 +30,17 @@
 //! target's VA and PML4, then its REQ, sends vector 49 (a fixed IPI, SDM
 //! vol. 3A §11.6.1) and spins until every target's ACK is the generation,
 //! at most TSC_BOUND cycles (1 s at 4 GHz), then panics naming the
-//! processor that did not answer. The targets: for a kernel-half page every
+//! processor that did not answer. Stage 3a's second unit (amendment 2):
+//! the bound runs from the request or from the last turn that saw the
+//! target hold the kernel lock, whichever is later. A requester off the
+//! kernel lock can reach a sibling inside a long kernel-lock call with
+//! interrupts off; that sibling is busy, not dead (its call ends, and it
+//! answers on the way out; it never waits for the requester, whose words its
+//! spins answer), so the wait goes on. A wait past the bound is said once,
+//! under the kernel lock (`say_busy`), never a panic. A target that holds no
+//! kernel lock and does not answer in 1 s still panics. A holder that never
+//! ends its call already stops every processor that waits for the lock, so
+//! no new hang comes of it. The targets: for a kernel-half page every
 //! other processor that runs (CPU 0; an application processor whose STATE
 //! is IDLE); for a user-half page or a space's end, those of them whose
 //! LOADED_CR3 is that space.
@@ -55,6 +65,7 @@
 //! Written from the Intel SDM vol. 3A §4.10, §8.2.2 and §11.6. No Linux
 //! source; no other kernel's source.
 
+use log
 use panic
 use ipi
 use percpu
@@ -77,6 +88,15 @@ pub const INVLPG: u64 = 1
 const KERNEL_HALF: u64 = 0xffff800000000000
 /// The requester's bound on every target's answer: 1 s at 4 GHz.
 const TSC_BOUND: u64 = 4000000000
+
+// px166 (stage 3a, unit 2, amendment 2): the latest wait past the bound for a
+// target busy under the kernel lock (its cycles and processor), written by
+// its requester under the shoot word; `busy_seq` counts them and `said_seq`
+// (the kernel lock's holder's, in `say_busy`) the ones said.
+var busy_cyc: u64 = 0
+var busy_cpu: u64 = 0
+var busy_seq: u64 = 0
+var said_seq: u64 = 0
 /// kernel/smp's `start`: the records and the local APIC (kernel/ipi), and
 /// CPU 0's CR3, before any application processor is released.
 pub fn start(x2apic: bool, lapic_va: u64, windows: u64, each: u64, cr3: u64) {
@@ -279,24 +299,85 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
         return
     }
     // # Safety: fpu.S's RDTSC.
-    let until = unsafe { pax_rdtsc() } + TSC_BOUND
+    let t0 = unsafe { pax_rdtsc() }
+    var until = t0 + TSC_BOUND
+    var long_cyc: u64 = 0
+    var long_cpu: u64 = 0
     i = 0
     while i < cnt {
         if sent & (1 << i) != 0 {
             let r = record(i)
+            var busy = false
             // px166 (stage 3a, unit 2): a target the end's or a panic's STOP has
             // halted is answered (it never runs again); this processor's own
             // STOP, the only request its mailbox can hold now, answered too
             while percpu.get(r, percpu.TLB_ACK) != g && percpu.get(r, percpu.STATE) != percpu.STOPPED {
                 // # Safety: as above.
-                if unsafe { pax_rdtsc() } > until {
+                let now = unsafe { pax_rdtsc() }
+                // amendment 2: a target that holds the kernel lock is busy in a
+                // call that ends; the bound runs again from this turn
+                if klock_holder(i) {
+                    until = now + TSC_BOUND
+                    busy = true
+                } else if now > until {
                     panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)
                 }
                 answer()
                 sync.relax()
             }
+            // # Safety: as above.
+            let w = unsafe { pax_rdtsc() } - t0
+            if busy && w > TSC_BOUND && w > long_cyc {
+                long_cyc = w
+                long_cpu = i
+            }
         }
         i += 1
     }
+    if long_cyc != 0 {
+        // # Safety: module state, written under the shoot word (held here).
+        unsafe {
+            busy_cyc = long_cyc
+            busy_cpu = long_cpu
+            busy_seq += 1
+        }
+    }
     unlock(sync.shoot(), shoot)
+}
+
+/// px166 (stage 3a, unit 2, amendment 2): whether processor `i` holds the
+/// kernel lock now (kernel/klock's OWNER is its index + 1, DEPTH not 0).
+fn klock_holder(i: u64) -> bool {
+    // # Safety: kernel/klock's OWNER and DEPTH words, read volatile.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    owner == i + 1 && depth != 0
+}
+
+/// px166 (stage 3a, unit 2, amendment 2): kernel/user's memory call, back
+/// under the kernel lock after a call off it: a shootdown's wait past the
+/// 1 s bound for a target busy under the kernel lock, if one came since the
+/// last said, said once as a line (`tlb: a shootdown waited C cycles for cpu
+/// K, busy under the kernel lock`). The kernel lock's holder alone writes
+/// `said_seq`; the three words of the wait are read under the shoot word.
+pub fn say_busy() {
+    // # Safety: module state; a stale read only defers the line to a later call.
+    if unsafe { busy_seq } == unsafe { said_seq } {
+        return
+    }
+    let s = lock(sync.shoot())
+    // # Safety: module state, read under the shoot word (held here).
+    let cyc = unsafe { busy_cyc }
+    // # Safety: as above.
+    let cpu = unsafe { busy_cpu }
+    // # Safety: as above.
+    let seq = unsafe { busy_seq }
+    unlock(sync.shoot(), s)
+    // # Safety: module state; the kernel lock's holder alone writes it.
+    unsafe { said_seq = seq }
+    log.put("tlb: a shootdown waited ")
+    log.dec(cyc as int)
+    log.put(" cycles for cpu ")
+    log.dec(cpu as int)
+    log.line(", busy under the kernel lock")
 }
