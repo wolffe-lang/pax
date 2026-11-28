@@ -278,7 +278,7 @@ index da1ff76..7656652 100644
          return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
      }
 +    // stage 3a, unit 2 (the test build alone): the word and the PML4 it guards, for kind 5
-+    lockled.mm_for(w, field(o, offset_of(Thread, cr3)))
++    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w))
  }
  
@@ -286,7 +286,7 @@ index da1ff76..7656652 100644
      if tlb.holds(w) {
          return (w, MM_NESTED)
      }
-+    lockled.mm_for(w, field(o, offset_of(Thread, cr3)))
++    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w))
  }
  
