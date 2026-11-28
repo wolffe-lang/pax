@@ -16,13 +16,12 @@
 # unsupported. The SHA-1 object formats and command surface are held to
 # the pinned Git 2.56.0 black-box oracle, never Git implementation source.
 #
-# den#185 remains an explicitly recorded unsafe merge limitation at this
-# commit: an untracked file blocking a target directory can leave an
-# earlier worktree path changed. Its witness is an exact known failure,
-# never a passing safety assertion. A subsequent source freeze carrying
-# the upstream fix must promote that witness to the ordinary refusal row.
+# This source carries the den#185 pre-write obstruction fix. The defect
+# predates this repin and also occurs at the previous pin. Its witness now
+# requires the normal Git-shaped refusal with every byte/mode unchanged;
+# there is no known-failure allowance at this source.
 #
 # Build static binaries on baseline Ubuntu 24.04 glibc. No source archive
 # digest is advertised: the enforced source identity is this Git commit.
 DEN_REPO=https://github.com/wolffe-lang/den
-DEN_REV=42bf4072eb93d1f4d091baa43dca69a2b906ab00
+DEN_REV=a131d645e9eaa71bcb5782655707d3d125dd32a3
