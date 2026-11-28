@@ -16,9 +16,11 @@
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path, and a kernel change under one of its hunks is red here before any build.
-#   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`) and no lock
-#                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`): the shipped kernel is built from them as
-#                     they are.
+#   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
+#                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
+#                     (`frameaudit`, `pax-frames`, `PAXFRAMES`): the shipped kernel is built from them as they are.
+#   BUILD-KERNEL-TESTONLY  (stage 3a, unit 2) tools/build-kernel names the test-build modules (lockled, frameaudit)
+#                     inside its --test-words block alone, so the shipped kernel's build never runs those lines.
 #   ledger-patch.py ROOT        the rows for a checkout (exit 1 if either is red)
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
@@ -58,8 +60,15 @@ FORMS = [
     r'lockled\.at_alloc\(\)( //.*)?',
     # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
     r'lockled\.gap_(frames|brk|shoot)\(\)( //.*)?',
+    # stage 3a, unit 2: /proc/pax-frames, the frames audit (tests/mpx6-smp.d/frameaudit.lu), beside /proc/pax-klock
+    r'use frameaudit',
+    r'pub const PAXFRAMES: u64 = \d+',
+    r'const G_PAXFRAMES: u64 = \d+( //.*)?',
+    r'if e == PAXFRAMES \{ return ("pax-frames"|G_PAXFRAMES) \}( //.*)?',
+    r'\} else if g == G_PAXFRAMES \{',
+    r'n = frameaudit\.text\(base\)( //.*)?',
 ]
-NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK')
+NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
 
 
 def hunks(text):
@@ -83,7 +92,8 @@ def hunks(text):
 
 def bump(r, a):
     m, n = re.fullmatch(r'pub const (ENTRIES|NONE): u64 = (\d+)', r.strip()), re.fullmatch(r'pub const (ENTRIES|NONE): u64 = (\d+)', a.strip())
-    return bool(m and n and m[1] == n[1] and int(n[2]) == int(m[2]) + 1)
+    # stage 3a, unit 2: two test entries now, /proc/pax-klock and /proc/pax-frames
+    return bool(m and n and m[1] == n[1] and int(n[2]) == int(m[2]) + 2)
 
 
 def check_patch(root):
@@ -100,7 +110,8 @@ def check_patch(root):
         paired = set()
         for r in removed:
             m = next((i for i, a in enumerate(added) if i not in paired and
-                      (a.replace(' || e == PAXKLOCK', '') == r and a != r or bump(r, a))), None)
+                      (a.replace(' || e == PAXKLOCK', '').replace(' || e == PAXFRAMES', '') == r and a != r
+                       or bump(r, a))), None)
             if m is None:
                 why.append(f'{f}: a removed line not given back: {r.strip()[:80]!r}')
             else:
@@ -135,8 +146,25 @@ def check_kernel(root):
 
 
 def check_build_kernel_text(text):
-    # BUILD-KERNEL-TESTONLY: not yet written (its self-test cases first)
-    return []
+    # BUILD-KERNEL-TESTONLY: every line of tools/build-kernel (but comments) that names a test-build module (lockled,
+    # frameaudit) lies inside its `if [ "$testwords" = 1 ]; then` block, which ends at the first `fi` back at its
+    # indentation: so a build without --test-words never runs one, and the shipped kernel's build is the same with them
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip() == 'if [ "$testwords" = 1 ]; then'), None)
+    if start is None:
+        return ['tools/build-kernel has no `if [ "$testwords" = 1 ]; then` block']
+    ind = len(lines[start]) - len(lines[start].lstrip())
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == 'fi' and
+                len(lines[i]) - len(lines[i].lstrip()) == ind), None)
+    if end is None:
+        return ['tools/build-kernel\'s --test-words block has no `fi`']
+    why = []
+    for i, l in enumerate(lines):
+        if l.strip().startswith('#') or not re.search(r'lockled|frameaudit', l):
+            continue
+        if not start < i < end:
+            why.append(f'tools/build-kernel:{i + 1} names a test-build module outside the --test-words block')
+    return why
 
 
 def rows(root):
@@ -149,6 +177,14 @@ def rows(root):
         names = ', '.join(f.split('/')[1] for f in FILES)
         print(f'PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/ {names} alone, adds only the ledger\'s '
               f'forms, and applies to kernel/ as it is')
+    bk = pathlib.Path(root) / 'tools/build-kernel'
+    bw = check_build_kernel_text(bk.read_text()) if bk.exists() else ['no tools/build-kernel']
+    if bw:
+        print(f'FAIL BUILD-KERNEL-TESTONLY: {"; ".join(bw[:3])}')
+        rc = 1
+    else:
+        print('PASS BUILD-KERNEL-TESTONLY: tools/build-kernel copies the test-build modules (lockled, frameaudit) inside '
+              'its --test-words block alone; a build without it never runs those lines')
     hits = check_kernel(root)
     if hits:
         print(f'FAIL KERNEL-NO-LEDGER: kernel/ or boot/ names the ledger at {hits[:4]}' + (f' and {len(hits) - 4} more' if len(hits) > 4 else ''))
