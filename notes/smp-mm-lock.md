@@ -262,3 +262,47 @@ are mapped before their processor runs and never unmapped.
   - A plant that restores the poll of the word faults in MEM-EXEC-WAIT. MEM-VFORK-WAIT stays green under it, since the
     parent's word reads free before its area is reaped.
 
+## The first readings of the entry, and a reservation (2026-11-28)
+**What the first readings showed.**
+- **At 2 processors every prediction held:** the entries' spin under the kernel lock read 0.07% of the window, no
+  entry fell back, and the lock was held 0.05 of the window.
+- **At 16 processors on 6 host cores, the spin fell from 82-91% to 6.11%.** The lock's hold fell from 0.99 to 0.31, and
+  the churn made almost five times the calls. That is still over the 1% bound, because 94 of 1,430 waits ran out their
+  four rounds and waited under the lock.
+- **Every contended word in the churn has exactly two users,** a thread and its sibling. So the waiter lost each race
+  to its sibling. The sibling, having just given the word back, was already running and called again first. The
+  kernel lock is an unordered test-and-set, and the waiter's virtual processor was often descheduled by the host.
+
+**What changed.**
+- **The reservation.** A memory call that finds its word busy reserves the word's next call for itself, under the
+  kernel lock.
+- **Yielding.** Another thread's call that then finds the word free but reserved yields. It waits off the lock until
+  the reserving thread's processor gives a word back, or that thread leaves its processor, and tries again.
+- **The two users alternate.** Neither waits under the kernel lock.
+- **Unchanged:** the four-round fallback stays as the bound, and every take is still made under the kernel lock.
+
+**Why it stays live and safe.**
+- **A reserving thread is always on its processor:** it holds the reservation only inside its call's entry, which
+  never switches.
+- **A yielding call waits at most the 1 s bound a round,** even if the host pauses that processor. After four rounds it
+  takes the word under the lock, which ignores reservations.
+- **Faults, copies, futex keys, `/proc`, fork, exec, exit and the reap ignore the reservation.** They can delay a
+  reserving call, but only until its fallback, and they cannot take a word off the lock.
+- **A reservation whose thread has ended, been replaced in its slot, or left its processor is stale.** The next call
+  that finds it clears it, and the boot prints how many it cleared.
+- **The wait still reads only processor records and slot words,** never the word's area.
+
+**Predictions, with what would falsify each:**
+- the entries' spin under the lock stays under 0.1% of the window at 2 and 16 (the bound stays 1%);
+- no entry falls back at 2, and fallbacks stay under 1% of the waits at 16;
+- at 16, at least 99% of the entries that waited are served by their third round, falsified if 1% or more reach the
+  fourth.
+
+**What it does not change.** At 16 the longest mm wait under the lock (95.56 ms, a futex behind a `munmap`) and the
+longest kernel lock wait (192.35 ms) are past the predictions. Their causes are outside this unit:
+- the single shoot word, through which every shootdown passes, held 78.6% of the window at 16;
+- a futex's wait for an mm word under the kernel lock;
+- an unordered kernel lock on a host with fewer cores than processors.
+
+Batching shootdowns comes next.
+
