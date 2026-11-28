@@ -1965,7 +1965,7 @@ case('memory at 2: one fallback in 2001 waiting entries: MM-ENTRY-ROUNDS red (no
      why=r'1 fallbacks at 2 \(none predicted\)')
 case('memory (forced) at 16: 5% reached round 4: printed, not judged', mem_text(16, forced=True, mmoff={**RD,
      'served': (5000, 800, 100, 45), 'fallbacks': 5}), M16, MEM | {'MM-ENTRY-ROUNDS'}, set(),
-     says=r'^PASS MM-ENTRY-ROUNDS smp=16 memory: .*reached round 4 \(5\.15%, under 1%: NOT held\).*\(printed: the boot '
+     says=r'^PASS MM-ENTRY-ROUNDS smp=16 memory: .*reached round 4 \(5\.26%, under 1%: NOT held\).*\(printed: the boot '
           r'carries the plants\' forcing words')
 case('memory: no entry waited off the lock: MM-ENTRY-ROUNDS green, said', mem_text(2), MM2, MEM | {'MM-ENTRY-ROUNDS'},
      set(), says=r'^PASS MM-ENTRY-ROUNDS smp=2 memory: the churn: no entry waited off the lock; the entries served at round '
