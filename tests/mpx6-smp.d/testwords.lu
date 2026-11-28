@@ -114,6 +114,8 @@ var tsc_hz: u64 = 0 // the rate (0: not measured yet; no known hold is made befo
 var slowcall: u64 = 0 // stage 3a, unit 2: pax.slowcall's MS (0: none)
 const BRACKET: u64 = 100000 // a pair's TSC reads at most this far apart (a stall between them is not counted)
 const SLOW_MARK: u64 = 0x5105ca11 // the probe's mark in getppid's first argument
+const ENTRY_ARM: u64 = 0x5105ca12 // amendment 12: the probe's marks that arm and disarm `pax.entrygap`
+const ENTRY_DISARM: u64 = 0x5105ca13
 var next_hold: u64 = 0 // the tick at or after which the next known hold falls
 var rankflip: bool = false // px166 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
 var flipped: bool = false // the flip made
@@ -177,7 +179,8 @@ pub fn start() {
     let fg = word_ms("pax.framesgap")
     let bg = word_ms("pax.brkgap")
     let ss = word_ms("pax.shootslow")
-    lockled.set_gaps(fg, bg, ss)
+    let eg = word_ms("pax.entrygap") // amendment 12: the guards'
+    lockled.set_gaps(fg, bg, ss, eg)
     if fg != 0 {
         log.put("testwords: pax.framesgap=")
         log.dec(fg as int)
@@ -192,6 +195,11 @@ pub fn start() {
         log.put("testwords: pax.shootslow=")
         log.dec(ss as int)
         log.line(" (a test kernel): each shootdown request waits that many us between its sends and its wait")
+    }
+    if eg != 0 {
+        log.put("testwords: pax.entrygap=")
+        log.dec(eg as int)
+        log.line(" (a test kernel): each turn of a memory call's wait off the kernel lock waits that many us more, while the probe has it armed")
     }
     if boot_info.cmdline_has("pax.rankflip") {
         // # Safety: written once here, at the boot, before CPU 0's tick reads it.
@@ -284,7 +292,13 @@ fn test_panic() -> never {
 /// Stage 3a, unit 2, amendment 2: kernel/user's getppid, under the kernel lock with interrupts off (SYSCALL's FMASK):
 /// given the probe's mark and `pax.slowcall=MS`, MS, which kernel/user waits by kernel/clock before it answers, so a
 /// sibling's shootdown off the kernel lock reaches a processor inside a long kernel-lock call. 0 otherwise.
+/// Amendment 12: the probe's marks ENTRY_ARM and ENTRY_DISARM arm and disarm `pax.entrygap` (lockled), so only the
+/// guards' steps wait its gaps; 0 for them.
 pub fn slow_ms(a: u64) -> u64 {
+    if a == ENTRY_ARM || a == ENTRY_DISARM {
+        lockled.arm_entry(a == ENTRY_ARM)
+        return 0
+    }
     // # Safety: written once at the boot (`start`).
     let ms = unsafe { slowcall }
     if a != SLOW_MARK { 0 } else { ms }
@@ -746,6 +760,8 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     var ol: u64 = 0
     var orr: u64 = 0
     var ofb: u64 = 0
+    var orf: u64 = 0
+    var omv: u64 = 0
     var q: u64 = 0
     while q < MAXCPU && (q == 0 || q < ipi.count()) {
         sp0 += lockled.mm_spin(q, 0)
@@ -761,6 +777,8 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
             orr = lockled.mm_off(q, 3)
         }
         ofb += lockled.mm_off(q, 4)
+        orf += lockled.mm_off(q, 5)
+        omv += lockled.mm_off(q, 6)
         q += 1
     }
     n = put_dec(base, put_s(base, n, "mmspin mem "), sp1)
@@ -773,6 +791,8 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " longest "), ol)
     n = put_dec(base, put_s(base, n, " rounds "), orr)
     n = put_dec(base, put_s(base, n, " fallbacks "), ofb)
+    n = put_dec(base, put_s(base, n, " refused "), orf) // amendment 12
+    n = put_dec(base, put_s(base, n, " moved "), omv)
     n = put_b(base, n, 10)
     // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
     // count; the longest hold and the longest wait the largest, with the processor of that wait
