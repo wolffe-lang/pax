@@ -221,8 +221,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               MEM-TLB      64 rounds of a reader loading a page while its sibling unmaps it and then says so: the reader's
                            next load faults in every round (no stale read), and none times out.
               MEM-CONVOY   one thread's eager 64 MiB mmap while its sibling calls brk: the mmap's time, the sibling's
-                           wait against it, and the longest kernel lock wait since the boot after it (printed; red only
-                           when its line is missing or the mmap failed).
+                           wait against it, and the longest kernel lock wait in the convoy's window (since the boot on a
+                           kernel without `longest since-read`) (printed; red only when its line is missing or the mmap
+                           failed).
               MEM-END      the end asked while another process's two threads unmap pages: every application processor
                            stopped for the end and no bad line.
               LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
@@ -1834,7 +1835,8 @@ elif a.kind == 'memory':
             lws = [(c['longwait'], i) for i, c in kl['cpus'].items() if c.get('longwait') is not None]
             if lws:
                 w, i = max(lws)
-                lw = f'; the longest kernel lock wait since the boot {w / hz * 1000:.2f} ms (cpu {i})'
+                where = "in the convoy's window" if kl.get('window') else 'since the boot'  # pax#572: since-read
+                lw = f'; the longest kernel lock wait {where} {w / hz * 1000:.2f} ms (cpu {i})'
         ratio = bu / mu if mu else 0
         ok('MEM-CONVOY', f'the eager 64 MiB mmap took {mu / 1000:.1f} ms; its sibling\'s brk, {late / 1000:.1f} ms after it '
                          f'began, waited {bu / 1000:.1f} ms ({ratio:.2f} of it){lw}; a-cpu {cv[5]} b-cpu {cv[6]} '
