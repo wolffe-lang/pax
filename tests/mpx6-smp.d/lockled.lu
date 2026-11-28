@@ -4,9 +4,12 @@
 //! sync, lockled, percpu, and no cycle (kernel/panic and kernel/log both reach kernel/sync, so neither is used here).
 //!
 //! Per processor and per kernel/sync word (the eight, by index; a lock at any other address is not counted): its
-//! acquisitions, its releases, the contended acquisitions (a spin over 10,000 cycles), the spin and hold cycles, the
-//! longest hold and the open hold's start (0 when none is open: a release with none open, of a word taken before the
-//! ledger had its pages, is counted at neither end). Per processor: the words it holds (a mask), and the first rank violation it
+//! acquisitions, its releases, the contended acquisitions, the spin and hold cycles, the longest hold and the open
+//! hold's start (0 when none is open: a release with none open, of a word taken before the ledger had its pages, is
+//! counted at neither end). Stage 3a's second unit: a take is contended when its first look found the word held or its
+//! first exchange failed (kernel/sync's hook counts them, `spun`), where the first unit counted a spin over 10,000
+//! cycles; such a spin with neither is `SLOW` (the host took the processor between the two reads, not a wait); and
+//! each row keeps its longest single wait (`LONGWAIT`). Per processor: the words it holds (a mask), and the first rank violation it
 //! made (its kind, the word taken, the word held). Each processor writes its own rows alone, so nothing new is
 //! synchronized; a reader on another processor reads counters that only grow. The tables are pages the test words
 //! take from kernel/frames at the boot and hand here (`start`); until then every call returns at once, so the boot's
@@ -29,7 +32,7 @@ extern "c" let pax_sched_locks: *u64
 pub const WORDS: u64 = 8
 const MAXCPU: u64 = 64
 const CONTENDED: u64 = 10000
-// a (processor, word) row: eight words
+// a (processor, word) row: ROW words
 pub const TOOK: u64 = 0
 pub const GAVE: u64 = 1
 pub const CONT: u64 = 2
@@ -37,14 +40,17 @@ pub const SPIN: u64 = 3
 pub const HOLD: u64 = 4
 pub const LONGEST: u64 = 5
 const START: u64 = 6
-// a processor's own words, after its eight rows
+pub const SLOW: u64 = 7 // stage 3a, unit 2: takes over CONTENDED cycles that never spun
+pub const LONGWAIT: u64 = 8 // stage 3a, unit 2: the longest single wait
+const ROW: u64 = 10
+// a processor's own words, after its rows
 const HELD: u64 = 0
 const VKIND: u64 = 1
 const VWORD: u64 = 2
 const VHELD: u64 = 3
-const CPU_WORDS: u64 = 72 // eight rows of eight, then eight of its own: 576 bytes
-const PER_PAGE: u64 = 7 // processors to a page (4032 bytes)
-pub const PAGES: u64 = 10 // the pages for 64 processors, beside the directory page
+const CPU_WORDS: u64 = 88 // eight rows of ten, then eight of its own: 704 bytes
+const PER_PAGE: u64 = 5 // processors to a page (3520 bytes)
+pub const PAGES: u64 = 13 // the pages for 64 processors (65), beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var check: bool = false // pax.smpdebug: the ranks checked
@@ -94,11 +100,11 @@ fn add(a: u64, v: u64) {
 }
 
 fn own(c: u64, i: u64) -> u64 {
-    rd(d() + (c / PER_PAGE) * 8) + (c % PER_PAGE) * CPU_WORDS * 8 + (WORDS * 8 + i) * 8
+    rd(d() + (c / PER_PAGE) * 8) + (c % PER_PAGE) * CPU_WORDS * 8 + (WORDS * ROW + i) * 8
 }
 
 fn row(c: u64, w: u64, i: u64) -> u64 {
-    rd(d() + (c / PER_PAGE) * 8) + (c % PER_PAGE) * CPU_WORDS * 8 + (w * 8 + i) * 8
+    rd(d() + (c / PER_PAGE) * 8) + (c % PER_PAGE) * CPU_WORDS * 8 + (w * ROW + i) * 8
 }
 
 /// The kernel/sync word at `lock` by its index (0-7), or WORDS for any other address.
@@ -165,8 +171,9 @@ fn top(held: u64) -> u64 {
     t
 }
 
-/// kernel/sync's `acquire`, once the exchange succeeded: the spin counted, the hold opened, the rank checked.
-pub fn took(lock: u64, t0: u64) {
+/// kernel/sync's `acquire`, once the exchange succeeded: the spin counted (`spun`, the looks that found the word held
+/// and the exchanges that failed before it), the hold opened, the rank checked.
+pub fn took(lock: u64, t0: u64, spun: u64) {
     if d() == 0 {
         return
     }
@@ -179,8 +186,13 @@ pub fn took(lock: u64, t0: u64) {
     let spin = if t0 != 0 && n > t0 { n - t0 } else { 0 }
     add(row(c, w, TOOK), 1)
     add(row(c, w, SPIN), spin)
-    if spin > CONTENDED {
+    if spun > 0 {
         add(row(c, w, CONT), 1)
+    } else if spin > CONTENDED {
+        add(row(c, w, SLOW), 1)
+    }
+    if spin > rd(row(c, w, LONGWAIT)) {
+        wr(row(c, w, LONGWAIT), spin)
     }
     wr(row(c, w, START), n)
     let held = rd(own(c, HELD))
@@ -252,7 +264,8 @@ pub fn violation(c: u64) -> (u64, u64, u64) {
     (rd(own(c, VKIND)), rd(own(c, VWORD)), rd(own(c, VHELD)))
 }
 
-/// Processor `c`'s counter `i` (TOOK, GAVE, CONT, SPIN, HOLD, LONGEST) for word `w`; 0 until the ledger has its pages.
+/// Processor `c`'s counter `i` (TOOK, GAVE, CONT, SPIN, HOLD, LONGEST, SLOW, LONGWAIT) for word `w`; 0 until the ledger
+/// has its pages.
 pub fn count(c: u64, w: u64, i: u64) -> u64 {
     if d() == 0 || c >= MAXCPU || w >= WORDS {
         return 0
