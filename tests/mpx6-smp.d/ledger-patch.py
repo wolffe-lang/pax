@@ -137,8 +137,9 @@ def rows(root):
         print(f'FAIL LEDGER-PATCH: {"; ".join(why[:3])}' + (f' (and {len(why) - 3} more)' if len(why) > 3 else ''))
         rc = 1
     else:
-        print('PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/interrupts, kernel/klock, kernel/procfs and '
-              'kernel/sync and kernel/user alone, adds only the ledger\'s forms, and applies to kernel/ as it is')
+        names = ', '.join(f.split('/')[1] for f in FILES)
+        print(f'PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/ {names} alone, adds only the ledger\'s '
+              f'forms, and applies to kernel/ as it is')
     hits = check_kernel(root)
     if hits:
         print(f'FAIL KERNEL-NO-LEDGER: kernel/ or boot/ names the ledger at {hits[:4]}' + (f' and {len(hits) - 4} more' if len(hits) > 4 else ''))
