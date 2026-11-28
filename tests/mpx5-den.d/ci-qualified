@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Keep the raw suite's actual1; independently qualify the exact public pin scope.
+set -euo pipefail
+D=$(cd "$(dirname "$0")" && pwd)
+. "$D/../../tools/lib.sh"
+python=$(command -v python3) || die 'python3 unavailable'
+host_bash=$(command -v bash) || die 'bash unavailable'
+export SHELL=/bin/sh
+"$python" -I -B "$D/pin-scope.py" --check-selectors "$@"
+"$python" -I -B "$D/pin-scope-selftest.py"
+mkdir -p "$PAX_BUILD"
+"$python" -I -B - "$PAX_BUILD" <<'PY'
+from pathlib import Path
+import sys
+root=Path(sys.argv[1])
+assert not any(root.rglob('contract.result.json')),'existing contract records; use a fresh PAX_BUILD'
+assert not (root/'mpx5-den-ci').exists(),'existing CI qualification output; preserve it'
+PY
+out=$PAX_BUILD/mpx5-den-ci
+mkdir "$out"
+actual=0
+"$host_bash" "$D/../mpx5-den" "$@" > "$out/suite.log" 2>&1 || actual=$?
+printf '%s\n' "$actual" > "$out/suite.actual.exit"
+"$python" -I -B - "$out/suite.log" <<'PY'
+from pathlib import Path
+import sys
+sys.stdout.buffer.write(Path(sys.argv[1]).read_bytes())
+PY
+qualified=0
+"$python" -I -B "$D/pin-scope.py" --root "$PAX_BUILD" --log "$out/suite.log" --actual "$actual" "$@" || qualified=$?
+printf '%s\n' "$qualified" > "$out/qualification.actual.exit"
+exit "$qualified"
