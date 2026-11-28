@@ -216,7 +216,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               MM-MUNMAP-HOLD  munmap's kernel lock time a call, three getpid holds at most (the worker's eight getpid
                            calls to each munmap count the calls; gated where the timed bounds are), at 2 and 4.
               MM-KLOCK-USE the processors' holds over the window's wall under 0.35 at 2; printed at 4.
-  build       MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
+  build       MM-BUILD-USE the kernel lock's use over the most jobs' batches against the split's prediction (0.15-0.35,
+                           falsified over 0.5): printed, as a named miss (`MISS MM-BUILD-USE`) when over it; LOCK-WAIT
+                           over those batches with the mm class's holds by call and the mean mmap hold, printed.
+              MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
                            0.05 of the hold cycles at the most jobs; on the shipped kernel's build, not asked.
   memory (--lockled; the test build, `pax.smpdebug`, at 2 and 16)
               MEM-FRAMES-EXACT  (with the test build's frames audit, /proc/pax-frames, read halfway through the churn:
@@ -275,7 +278,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE']
+        'MM-KLOCK-USE', 'MM-BUILD-USE']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -392,11 +395,14 @@ def klock_parse(body):
     if not m:
         return None
     # stage 3a, unit 2: ` longwait W` (the processor's longest single wait for the lock, since the boot) where the
-    # kernel writes it
+    # kernel writes it, then (§13 (b)) ` in KEY` (the entry it waited in) and ` holder H[ KEY]` (the lock's holder as
+    # the wait began, with its open hold's key)
     cpus = {int(mm[1]): dict(spin=int(mm[2]), fresh=int(mm[3]), cont=int(mm[4]), hold=int(mm[5]), closed=int(mm[6]),
-                             longest=int(mm[7]), lkey=mm[8], longwait=int(mm[9]) if mm[9] else None)
+                             longest=int(mm[7]), lkey=mm[8], longwait=int(mm[9]) if mm[9] else None, lwin=mm[10],
+                             lwholder=int(mm[11]) if mm[11] else None, lwhkey=mm[12])
             for mm in re.finditer(r'^cpu (\d+) spin (\d+) fresh (\d+) contended (\d+) hold (\d+) closed (\d+) '
-                                  r'longest (\d+) key (\S+)(?: longwait (\d+))?$', body, re.M)}
+                                  r'longest (\d+) key (\S+)(?: longwait (\d+))?(?: in (\S+))?(?: holder (\d+)(?: (\S+))?)?$',
+                                  body, re.M)}
     keys = {}
     # a key line: its holds (cycles, count), its entries' spin (cycles, takes), its longest hold since the boot, then
     # its switched and kernel-thread cycles when either is not 0; or, as the first test kernels wrote it, switched and
@@ -450,8 +456,9 @@ def klock_delta(b, e):
     z = dict(hold=(0, 0), switched=0, kthread=0, spin=(0, 0))
     cpus = {i: {k: c[k] - b['cpus'].get(i, {}).get(k, 0) for k in ('spin', 'fresh', 'cont', 'hold', 'closed')}
             for i, c in e['cpus'].items()}
-    for i, c in e['cpus'].items():  # stage 3a, unit 2: the longest single wait, e's (a maximum since the boot)
-        cpus[i]['longwait'] = c.get('longwait')
+    for i, c in e['cpus'].items():  # stage 3a, unit 2: the longest single wait, e's (a maximum since the boot), and
+        for k in ('longwait', 'lwin', 'lwholder', 'lwhkey'):  # the calls behind it (§13 (b)) where the kernel says them
+            cpus[i][k] = c.get(k)
     keys = {}
     for name, k in e['keys'].items():
         o = b['keys'].get(name, z)
@@ -479,11 +486,17 @@ def lock_parse(body):
                                        longwait=int(mm[10]) if mm[10] else None)
              for mm in re.finditer(r'^lock (\S+) cpu (\d+) took (\d+) gave (\d+) contended (\d+) spin (\d+) hold (\d+) '
                                    r'longest (\d+)(?: slow (\d+) longwait (\d+))?$', body, re.M)}
+    # stage 3a, unit 2 (§13 (b), the holder's call word): the mm line's longest wait with ` in KEY` (the call it was
+    # made in) and ` holder H[ KEY]` (the holder's processor and call, read from kernel/tlb's spin); `mmcall KEY hold C
+    # N`, the mm class's holds summed over the processors by the call that held it (the four memory calls)
     alls = {mm[1]: dict(took=int(mm[2]), gave=int(mm[3]), cont=int(mm[4]), slow=int(mm[5]), spin=int(mm[6]),
-                        hold=int(mm[7]), longest=int(mm[8]), longwait=int(mm[9]), lwcpu=int(mm[10]))
+                        hold=int(mm[7]), longest=int(mm[8]), longwait=int(mm[9]), lwcpu=int(mm[10]), lwin=mm[11],
+                        lwholder=int(mm[12]) if mm[12] else None, lwhkey=mm[13])
             for mm in re.finditer(r'^lockall (\S+) took (\d+) gave (\d+) contended (\d+) slow (\d+) spin (\d+) '
-                                  r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)$', body, re.M)}
-    return dict(checked=m[1] == 'checked', words=words, all=alls,
+                                  r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)(?: in (\S+))?'
+                                  r'(?: holder (\d+)(?: (\S+))?)?$', body, re.M)}
+    mmcall = {mm[1]: (int(mm[2]), int(mm[3])) for mm in re.finditer(r'^mmcall (\S+) hold (\d+) (\d+)$', body, re.M)}
+    return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall,
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
                 cpus_out=re.search(r'^lock-cpus left out$', body, re.M) is not None)
@@ -506,20 +519,76 @@ def lock_sums(lp):
 def lock_wait(b, e, wall, hz=0):
     # each word over the window: its spin summed over the processors against the wall, contended (and, where the
     # kernel writes them, slow), taken, and its longest single wait since the boot with the processor
+    return lock_wait_sum([(b, e)], wall, hz)
+
+
+def lock_wait_sum(pairs, wall, hz=0):
+    # lock_wait over several windows, each a (before, after) pair of reads (stage 3a, unit 2: the build's batches),
+    # summed against their walls; the longest single wait the largest of the windows', with the calls behind it where
+    # the kernel writes them
+    agg = {}
+    for b, e in pairs:
+        sb, se = lock_sums(b), lock_sums(e)
+        for word, c in se.items():
+            o = sb.get(word, {})
+            t = agg.setdefault(word, dict(spin=0, cont=0, took=0, slow=0, lw=None))
+            for k in ('spin', 'cont', 'took', 'slow'):
+                t[k] += (c.get(k) or 0) - (o.get(k) or 0)
+            if c.get('longwait') is not None and (t['lw'] is None or c['longwait'] > t['lw']['longwait']):
+                t['lw'] = c
+    alls = all(e.get('all') for _b, e in pairs)
+    window = all(e.get('window') for _b, e in pairs)
     out = []
-    sb, se = lock_sums(b), lock_sums(e)
-    for word in sorted(se):
-        c, o = se[word], sb.get(word, {})
-        sp, ct, tk = (c[k] - o.get(k, 0) for k in ('spin', 'cont', 'took'))
-        txt = f'{word} spin {100 * sp / wall if wall else 0:.2f}% of the window, {ct} contended, '
-        if e.get('all'):
-            txt += f'{c["slow"] - o.get("slow", 0)} slow, '
-        txt += f'{tk} taken'
-        if c.get('longwait') is not None and hz:
-            txt += (f', longest single wait {"in the window" if e.get("window") else ""}'.rstrip() +
-                    f' {c["longwait"] / hz * 1e6:.1f} us (cpu {c["lwcpu"]})')
+    for word in sorted(agg):
+        t = agg[word]
+        txt = f'{word} spin {100 * t["spin"] / wall if wall else 0:.2f}% of the window, {t["cont"]} contended, '
+        if alls:
+            txt += f'{t["slow"]} slow, '
+        txt += f'{t["took"]} taken'
+        c = t['lw']
+        if c is not None and hz:
+            txt += (f', longest single wait {"in the window" if window else ""}'.rstrip() +
+                    f' {c["longwait"] / hz * 1e6:.1f} us (cpu {c["lwcpu"]}{who(c)})')
         out.append(txt)
     return out or ['no word taken']
+
+
+def who(c):
+    # stage 3a, unit 2 (§13 (b), the holder's call word): the call a longest wait was made in and its holder's
+    # processor and call, where the kernel writes them ('' where it writes neither)
+    s = f', in {c["lwin"]}' if c.get('lwin') else ''
+    if c.get('lwholder') is not None:
+        s += f'; the holder cpu {c["lwholder"]}' + (f' in {c["lwhkey"]}' if c.get('lwhkey') else '')
+    return s
+
+
+MM_CALLS = {'sys:9': 'mmap', 'sys:10': 'mprotect', 'sys:11': 'munmap', 'sys:12': 'brk'}
+
+
+def mm_calls(pairs, hz):
+    # stage 3a, unit 2: the mm class's holds by the call that held them over the windows, and the mean mmap hold
+    # against the split's prediction (within 20% of the trunk's 3.7-5.3 ms, 2.96-6.36; falsified if it doubles, past
+    # twice 3.7-5.3, 7.4-10.6), printed
+    mc = {}
+    for b, e in pairs:
+        for k, (cy, n) in e.get('mmcall', {}).items():
+            o = b.get('mmcall', {}).get(k, (0, 0))
+            t = mc.get(k, (0, 0))
+            mc[k] = (t[0] + cy - o[0], t[1] + n - o[1])
+    if not mc:
+        return '; no mm hold by call (no mmcall line): the mean mmap hold not read'
+    if not hz:
+        return '; the mm holds by call: no TSC rate to time them'
+    parts = [f'{MM_CALLS.get(k, k)} ({k}) {n} at {cy / n / hz * 1000:.2f} ms'
+             for k, (cy, n) in sorted(mc.items(), key=lambda kv: int(kv[0].split(':')[1])) if n]
+    txt = '; the mm holds by call: ' + (', '.join(parts) if parts else 'none in the windows')
+    cy, n = mc.get('sys:9', (0, 0))
+    if not n:
+        return txt + '; no mmap among them: the mean mmap hold not read'
+    m = cy / n / hz * 1000
+    dbl = 'no' if m < 7.4 else 'yes' if m > 10.6 else 'in the band'
+    return txt + (f'; the mean mmap hold {m:.2f} ms (the prediction: within 20% of 3.7-5.3 ms, 2.96-6.36: '
+                  f'{"held" if 2.96 <= m <= 6.36 else "NOT held"}; falsified at twice 3.7-5.3, 7.4-10.6: {dbl})')
 
 
 def klock_longwait(d, hz):
@@ -529,7 +598,9 @@ def klock_longwait(d, hz):
     if not lw or not hz:
         return ''
     w, i = max(lw)
-    return f'; longest single wait {"in the window" if d.get("window") else "since the boot"} {w / hz * 1e6:.1f} us (cpu {i})'
+    c = d['cpus'][i]
+    return (f'; longest single wait {"in the window" if d.get("window") else "since the boot"} {w / hz * 1e6:.1f} us '
+            f'(cpu {i}{who(c)})')
 
 
 def mm_off_klock(d, keys, name, over, where, miss=False):
@@ -1605,10 +1676,11 @@ elif a.kind == 'build':
         ok('SMP-BUILD', fig + ('' if a.scaling == 'gate' or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
     # px166 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
     # three windows summed, printed (KLOCK-WAIT, KLOCK-HOLDS), never gated here (KLOCK-LEDGER is the ledger kind's)
-    snaps = {}
+    snaps, locks = {}, {}
     for mm in re.finditer(r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) begin\n(.*?)^BENCH KLOCK round=\1 '
                           r'jobs=\2 at=\3 end$', text, re.M | re.S):
         snaps[(int(mm[1]), int(mm[2]), mm[3])] = klock_parse(mm[4])
+        locks[(int(mm[1]), int(mm[2]), mm[3])] = lock_parse(mm[4])  # stage 3a, unit 2: the lock ledger, where it is
     if snaps:
         hz, waits, holds = tsc_hz(), [], []
         mm_tot, mm_word = None, ''
@@ -1634,6 +1706,8 @@ elif a.kind == 'build':
                         t['longest'] = max(t['longest'] or 0, k['longest'])
             word = {1: 'one job', 2: 'two jobs', 3: 'three jobs', 4: 'four jobs'}.get(j, f'{j} jobs')
             mm_tot, mm_word = tot, word  # the most jobs last (stage 3a, unit 2: MM-OFF-KLOCK)
+            mm_pairs = [(locks[(r, j, 'before')], locks[(r, j, 'after')]) for r in range(3)
+                        if locks.get((r, j, 'before')) and locks.get((r, j, 'after'))]
             if not tot['cpus']:
                 waits = ['one processor: the ledger writes no cpu lines there, so no spin']
             else:
@@ -1647,8 +1721,25 @@ elif a.kind == 'build':
             not_asked(['MM-OFF-KLOCK'], "one processor, one job: the bound is four jobs'")
         elif mm_tot is not None:
             mm_off_klock(mm_tot, ('sys:12', 'sys:9'), f'{mm_word}: brk (sys:12) and mmap (sys:9)', '', 'in the batches')
+        # stage 3a, unit 2 (the dev take before the record): LOCK-WAIT over the most jobs' batches, where the test
+        # kernel writes the lock ledger, with the mm class's holds by call and the mean mmap hold (printed); and the
+        # kernel lock's use there against the split's prediction (0.15-0.35, falsified over 0.5), printed as a named
+        # miss when over it, never red
+        if N > 1 and mm_tot is not None and mm_pairs:
+            ok('LOCK-WAIT', f'{mm_word}: ' + '; '.join(lock_wait_sum(mm_pairs, mm_tot['wall'], hz)) +
+               mm_calls(mm_pairs, hz) + ' (printed)')
+        if N == 1:
+            not_asked(['MM-BUILD-USE'], "one processor: the lock's use is the most jobs'")
+        elif mm_tot is not None and mm_tot['cpus'] and mm_tot['wall']:
+            use = sum(c['hold'] for c in mm_tot['cpus'].values()) / mm_tot['wall']
+            txt = f"{mm_word}: the kernel lock held {use:.2f} of the batches' window (0.15-0.35 predicted, falsified over 0.5"
+            if use > 0.5:
+                missed('MM-BUILD-USE', txt + ': the prediction notes/smp-mm-lock.md made for the split, falsified; printed, '
+                                             'not gated)')
+            else:
+                ok('MM-BUILD-USE', txt + '; printed, not gated)')
     else:
-        not_asked(['MM-OFF-KLOCK'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
+        not_asked(['MM-OFF-KLOCK', 'MM-BUILD-USE'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
 
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
@@ -1955,6 +2046,12 @@ elif a.kind == 'memory':
     else:
         ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the unmap faulted; reader and unmapper seen on two '
                       f'processors in {tl[5]}')
+    # Stage 3a, unit 2: the plants' forcing words on this boot's command line (the test words say each). A green head
+    # must be green with them on; their gaps set the churn's waits and the convoy's time, so where they are on those are
+    # printed without the head's prediction, which the boots without them judge clause by clause
+    FORCING = re.findall(r'^testwords: (pax\.(?:framesgap|brkgap|shootslow)=\d+) \(a test kernel\)', text, re.M)
+    FORCED_NOTE = (f" (printed: the boot carries the plants' forcing words ({', '.join(FORCING)}); the head's prediction is "
+                   f"judged in the boots without them)")
     # MEM-CONVOY (printed)
     cv = re.search(r'^SMP-MEM convoy mmap-us (\d+) mmap-ret (\S+) brk-us (\d+) brk-late-us (\d+) a-cpu (\S+) b-cpu (\S+)$',
                    text, re.M)
@@ -1965,18 +2062,30 @@ elif a.kind == 'memory':
     else:
         mu, bu, late = int(cv[1]), int(cv[3]), int(cv[4])
         kl = klock_parse(kreads.get(3, '')) if 3 in kreads else None
-        lw = ''
+        lw, lwus = '', None
         if kl and hz:
             lws = [(c['longwait'], i) for i, c in kl['cpus'].items() if c.get('longwait') is not None]
             if lws:
                 w, i = max(lws)
                 where = "in the convoy's window" if kl.get('window') else 'since the boot'  # pax#572: since-read
-                lw = f'; the longest kernel lock wait {where} {w / hz * 1000:.2f} ms (cpu {i})'
+                lw = f'; the longest kernel lock wait {where} {w / hz * 1000:.2f} ms (cpu {i}{who(kl["cpus"][i])})'
+                lwus = w / hz * 1e6
         ratio = bu / mu if mu else 0
+        # §13 (b)'s three clauses: the mmap 15-60 ms at 2; the sibling's wait and the longest kernel lock wait each
+        # 0.5-1.5 times the mmap's time
+        if FORCING:
+            verdict = FORCED_NOTE
+        else:
+            parts = [f'the mmap 15-60 ms at 2: {"held" if 15000 <= mu <= 60000 else "NOT held"}' if N == 2 else
+                     "the mmap's time is predicted at 2 alone",
+                     f'the sibling\'s wait 0.5-1.5 of it: {"held" if 0.5 <= ratio <= 1.5 else "NOT held"} ({ratio:.2f})']
+            if lwus is not None and mu:
+                lr = lwus / mu
+                parts.append(f'the longest kernel lock wait 0.5-1.5 of it: {"held" if 0.5 <= lr <= 1.5 else "NOT held"} '
+                             f'({lr:.2f})')
+            verdict = ' (printed: the head\'s prediction: ' + '; '.join(parts) + ')'
         ok('MEM-CONVOY', f'the eager 64 MiB mmap took {mu / 1000:.1f} ms; its sibling\'s brk, {late / 1000:.1f} ms after it '
-                         f'began, waited {bu / 1000:.1f} ms ({ratio:.2f} of it){lw}; a-cpu {cv[5]} b-cpu {cv[6]} '
-                         f'(printed: the head\'s prediction 0.5-1.5 of the mmap, '
-                         f'{"held" if 0.5 <= ratio <= 1.5 else "NOT held"})')
+                         f'began, waited {bu / 1000:.1f} ms ({ratio:.2f} of it){lw}; a-cpu {cv[5]} b-cpu {cv[6]}{verdict}')
     # MEM-END
     why = []
     if 'SMP-END asking reboot(2) halt' not in text:
@@ -2060,9 +2169,10 @@ elif a.kind == 'memory':
             w, i = max(lws)
             ms = w / hz * 1000
             txt += (f'; longest single wait {"in the window" if p1.get("window") else "since the boot"} {ms:.2f} ms '
-                    f'(cpu {i}), {"within" if ms <= bound + 1 else "past"} the prediction for the head ({bound + 1:.0f} ms '
-                    f'at {N})')
-        ok('KLOCK-WAIT', txt + ' (printed)')
+                    f'(cpu {i}{who(p1["cpus"][i])})')
+            if not FORCING:
+                txt += f', {"within" if ms <= bound + 1 else "past"} the prediction for the head ({bound + 1:.0f} ms at {N})'
+        ok('KLOCK-WAIT', txt + (FORCED_NOTE if FORCING else ' (printed)'))
         ok('KLOCK-HOLDS', 'the churn: ' + '; '.join(klock_holds(d, hz)) + ' (printed)')  # pax#572
         if a.lockled:
             l0, l1 = lock_parse(kreads[0]), lock_parse(kreads[1])
@@ -2073,9 +2183,10 @@ elif a.kind == 'memory':
                     txt += '; no mm word (the kernel lock serializes the calls)'
                 elif hz:
                     ms = mm['longwait'] / hz * 1000
-                    txt += (f'; the longest single mm wait {ms:.2f} ms (cpu {mm["lwcpu"]}), '
-                            f'{"within" if ms <= bound else "past"} the prediction for the head ({bound:.0f} ms at {N})')
-                ok('LOCK-WAIT', txt + ' (printed)')
+                    txt += f'; the longest single mm wait {ms:.2f} ms (cpu {mm["lwcpu"]}{who(mm)})'
+                    if not FORCING:
+                        txt += f', {"within" if ms <= bound else "past"} the prediction for the head ({bound:.0f} ms at {N})'
+                ok('LOCK-WAIT', txt + (FORCED_NOTE if FORCING else ' (printed)'))
             else:
                 fail('LOCK-WAIT', 'no lock ledger in /proc/pax-klock around the churn (no `lock-ranks` line)')
     else:
