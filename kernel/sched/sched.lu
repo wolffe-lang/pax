@@ -1836,9 +1836,12 @@ pub fn mm_wait_free(h: u64, g: u64, t: u64) {
     let saved = sync.irq_save()
     // # Safety: boot/fpu.S's RDTSC.
     let until = unsafe { pax_rdtsc() } + MM_WAIT_BOUND
-    var done = false
-    while !done {
-        done = tlb.gives(h - 1) != g
+    let pw = if t == 0 { own_area(mm_owner(cur())) + A_MM * 8 } else { 0 } // plant pollarea (stage 3a, unit 2):
+    var done = false // amendment 11's wait in a holder's wait (t 0): the area's word taken as the wait begins and polled
+    while !done { // off the kernel lock until it reads free, so a sibling's exec that moves the area (`move_area`)
+        // leaves this processor reading an unmapped address; a deferral (t not 0) waits as shipped (amendment 13)
+        // # Safety: none: the plant's read of an area that may be unmapped (wanted red: MEM-EXEC-WAIT, a kernel fault).
+        done = if t == 0 { unsafe { (pw as *u64).read_volatile() } == 0 } else { tlb.gives(h - 1) != g }
         if !done {
             tlb.answer()
             sync.relax()
