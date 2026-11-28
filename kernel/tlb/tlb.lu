@@ -222,8 +222,13 @@ pub fn held_by(w: u64) -> u64 {
 /// px166 (stage 3a, unit 2, amendment 12): processor `i`'s count of the mm
 /// words it has given back (kernel/percpu's MM_GIVES; `unlock` adds to it
 /// after the word's release store), an acquire load. Every processor's
-/// record is mapped before that processor runs and never unmapped.
+/// record is mapped before that processor runs and never unmapped; an index
+/// past the processors made (no running processor wrote it into a word) is
+/// refused by name.
 pub fn gives(i: u64) -> u64 {
+    if i >= ipi.count() {
+        panic.fail("tlb: an mm word's holder is no processor made, index ", i)
+    }
     // # Safety: processor `i`'s record (`i` below the processors made),
     // MM_GIVES 8-aligned inside it; atomic.
     unsafe { ((ipi.record(i) + percpu.MM_GIVES) as *u64).atomic_load(Order.acquire) }
