@@ -208,7 +208,8 @@ BASE = {
     # stage 3a, unit 2: kernel/tlb's spin for the mm and shoot words, kernel/paging's user-half writes, the runtime's
     # allocator
     'kernel/tlb/tlb.lu': 'use percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n    while !held {\n'
-                         '        if !held {\n            answer()\n        }\n    }\n    saved\n}\n\npub fn unlock(w: u64, saved: u64) {\n'
+                         '        let seen = load(w)\n        if !held {\n            answer()\n        }\n    }\n    saved\n}\n\n'
+                         'pub fn unlock(w: u64, saved: u64) {\n'
                          '    store(w)\n    sync.irq_restore(saved)\n}\n',
     'kernel/paging/paging.lu': 'use tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
                                '    write(pml4, va, pa, flags)\n}\n',
@@ -253,8 +254,9 @@ HOOKED = {
                              '    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))\n    (w, tlb.lock(w))\n}\n',
     # the shoot word and the mm class counted as kernel/sync's words are
     'kernel/tlb/tlb.lu': 'use lockled\nuse percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n'
-                         '    let t0 = lockled.now()\n    var spun: u64 = 0\n    while !held {\n        if !held {\n            spun += 1\n'
-                         '            answer()\n        }\n    }\n    lockled.took_tlb(w, t0, spun)\n    saved\n}\n\n'
+                         '    let t0 = lockled.now()\n    var spun: u64 = 0\n    var holder: u64 = 0\n    while !held {\n'
+                         '        let seen = load(w)\n        if !held {\n            spun += 1\n            holder = seen\n'
+                         '            answer()\n        }\n    }\n    lockled.took_tlb(w, t0, spun, holder)\n    saved\n}\n\n'
                          'pub fn unlock(w: u64, saved: u64) {\n    lockled.gave_tlb(w)\n    store(w)\n    sync.irq_restore(saved)\n}\n',
     # kind 5: a user-half write checked against the recorded PML4s, the space's other processors given
     'kernel/paging/paging.lu': 'use lockled\nuse tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
@@ -354,7 +356,14 @@ def selftest():
             CLOCK.replace('use clock', 'use paging')}, False, True, says=r"not of the ledger's forms")
         # stage 3a, unit 2 (lockled's new words and kinds 4-6): each hook in its one form
         run('the tlb hook passes lockled a constant for spun: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
-            HOOKED['kernel/tlb/tlb.lu'].replace('took_tlb(w, t0, spun)', 'took_tlb(w, t0, 0)')}, False, True,
+            HOOKED['kernel/tlb/tlb.lu'].replace('took_tlb(w, t0, spun, holder)', 'took_tlb(w, t0, 0, holder)')}, False,
+            True, says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (§13 (b), the holder's call word): the holder the spin last saw, passed as it was seen
+        run('the tlb hook passes lockled a constant for the holder: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('took_tlb(w, t0, spun, holder)', 'took_tlb(w, t0, spun, 1)')}, False,
+            True, says=r"not of the ledger's forms")
+        run('the tlb hook keeps a holder it did not see: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('            holder = seen\n', '            holder = 2\n')}, False, True,
             says=r"not of the ledger's forms")
         run('the tlb hook takes a second word: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
             HOOKED['kernel/tlb/tlb.lu'].replace('    lockled.gave_tlb(w)\n', '    lockled.gave_tlb(w)\n    lock(w + 8)\n')},
