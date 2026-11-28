@@ -167,6 +167,10 @@ BASE = {
     'kernel/paging/paging.lu': 'use tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
                                '    write(pml4, va, pa, flags)\n}\n',
     'kernel/heap/heap.lu': 'use sync\n\nexport fn wolf_alloc(size: i64, align: i64) -> *u8 {\n    alloc(size, align)\n}\n',
+    # §8: the plants' gaps in kernel/frames and kernel/vm
+    'kernel/frames/frames.lu': 'use sync\n\nfn claim_free() -> u64 {\n    let f = w * WORD_BITS + b\n    clear_bit(fmap, f)\n'
+                               '    f * FRAME\n}\n',
+    'kernel/vm/vm.lu': 'use paging\n\npub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {\n    check(a)\n    pg = have\n    map(pg)\n}\n',
     'kernel/sync/sync.lu': 'extern "c" fn pax_pause()\n\npub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n'
                            '    spin(lock)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n    store(lock)\n'
                            '    irq_restore(saved)\n}\n',
@@ -208,6 +212,11 @@ HOOKED = {
     # kind 6: the runtime's allocation without the kernel lock
     'kernel/heap/heap.lu': 'use lockled\nuse sync\n\nexport fn wolf_alloc(size: i64, align: i64) -> *u8 {\n    lockled.at_alloc()\n'
                            '    alloc(size, align)\n}\n',
+    # §8: the framesgap and brkgap plants' forcing words, waited in lockled
+    'kernel/frames/frames.lu': 'use lockled\nuse sync\n\nfn claim_free() -> u64 {\n    let f = w * WORD_BITS + b\n'
+                               '    lockled.gap_frames() // pax.framesgap\n    clear_bit(fmap, f)\n    f * FRAME\n}\n',
+    'kernel/vm/vm.lu': 'use lockled\nuse paging\n\npub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {\n    check(a)\n'
+                       '    lockled.gap_brk()\n    pg = have\n    map(pg)\n}\n',
 }
 
 
@@ -247,8 +256,8 @@ def selftest():
             print(f'{"PASS" if ok else "FAIL"} LEDGER-PATCH-SELFTEST {name}: patch {"green" if not wp else "red"}, kernel '
                   f'{"green" if not wk else "red"}' + ('' if ok else f'; {wp[:2]} {wk[:2]}'))
         run('the ledger as a patch on a clean kernel: both green', BASE, HOOKED, True, True)
-        run('the patch reaches kernel/vm too: red', {**BASE, 'kernel/vm/vm.lu': 'pub fn brk() {\n    grow()\n}\n'},
-            {**HOOKED, 'kernel/vm/vm.lu': 'pub fn brk() {\n    testwords.ledger_gave()\n    grow()\n}\n'}, False, True,
+        run('the patch reaches kernel/elf too: red', {**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read()\n}\n'},
+            {**HOOKED, 'kernel/elf/elf.lu': 'pub fn load() {\n    testwords.ledger_gave()\n    read()\n}\n'}, False, True,
             says=r'it touches')
         run('the patch takes the lock itself: red', BASE, {**HOOKED, 'kernel/klock/klock.lu': HOOKED['kernel/klock/klock.lu'].replace(
             '    testwords.ledger_gave()\n', '    testwords.ledger_gave()\n    klock.enter()\n')}, False, True, says=r"not of the ledger's forms")
@@ -263,8 +272,8 @@ def selftest():
         run('kernel/ still calls the ledger: red', BASE, HOOKED, False, False,
             kernel={**BASE, 'kernel/klock/klock.lu': HOOKED['kernel/klock/klock.lu']}, says=r'kernel/klock/klock\.lu:\d')
         run('kernel/ names /proc/pax-klock elsewhere: red', BASE, HOOKED, True, False,
-            kernel={**BASE, 'kernel/vm/vm.lu': 'pub fn brk() {\n    grow() // pax-klock\n}\n'},
-            says=r'kernel/vm/vm\.lu:2')
+            kernel={**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read() // pax-klock\n}\n'},
+            says=r'kernel/elf/elf\.lu:2')
         # px166 (stage 3a, unit 1): kernel/sync's hooks, and the names of the lock ranks
         run('the patch takes a second lock in kernel/sync: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(
             '    lockled.took(lock, t0)\n', '    lockled.took(lock, t0)\n    spin(lock + 8)\n')}, False, True, says=r"not of the ledger's forms")
@@ -306,12 +315,16 @@ def selftest():
         run('kind 5\'s hook told no other processor runs the space: red', BASE, {**HOOKED, 'kernel/paging/paging.lu':
             HOOKED['kernel/paging/paging.lu'].replace('tlb.user_of(pml4)', '0')}, False, True,
             says=r"not of the ledger's forms")
+        run('the frames gap hook takes the frames word itself: red', BASE, {**HOOKED, 'kernel/frames/frames.lu':
+            HOOKED['kernel/frames/frames.lu'].replace('    lockled.gap_frames() // pax.framesgap\n',
+                                                      '    lockled.gap_frames() // pax.framesgap\n    sync.acquire(sync.frames())\n')},
+            False, True, says=r"not of the ledger's forms")
         run('the memory call\'s release by the plain hook (no mm exception): green', BASE, {**HOOKED, 'kernel/user/user.lu':
             HOOKED['kernel/user/user.lu'].replace('ledger_gave_call()', 'ledger_gave()')}, True, True)
         for word in ('lockled', 'smpdebug', 'rankflip', 'LOCK-RANK'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
-                kernel={**BASE, 'kernel/vm/vm.lu': f'pub fn brk() {{\n    grow() // {word}\n}}\n'},
-                says=r'kernel/vm/vm\.lu:2')
+                kernel={**BASE, 'kernel/elf/elf.lu': f'pub fn load() {{\n    read() // {word}\n}}\n'},
+                says=r'kernel/elf/elf\.lu:2')
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
