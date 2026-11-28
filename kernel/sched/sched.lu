@@ -1703,6 +1703,53 @@ pub fn mm_take(s: u64) -> (u64, u64) {
     (w, tlb.lock(w))
 }
 
+/// px166 (stage 3a, unit 2): `mm_take` for the teardowns (an exit's drops,
+/// a file's cut of every space): the word taken even when `s` was ended in
+/// place, so the teardown waits for any call still in flight off the kernel
+/// lock; (0, 0) only when no owner's word guards the space.
+pub fn mm_take_end(s: u64) -> (u64, u64) {
+    if !klock.held_here() {
+        panic.fail("sched: an mm word taken without the kernel lock, cpu ", percpu.index())
+    }
+    if s >= SLOTS {
+        return (0, 0)
+    }
+    let o = mm_owner(s)
+    if o == 0 || !has_area(o) || field(o, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
+        return (0, 0)
+    }
+    let w = own_area(o) + A_MM * 8
+    if tlb.holds(w) {
+        return (w, MM_NESTED)
+    }
+    (w, tlb.lock(w))
+}
+
+/// px166 (stage 3a, unit 2): the running thread's word for a copy to or
+/// from user memory in the space at `pml4`: (word, saved, go on). A space
+/// other than the live one (an exec's or a fork's, still being built, which
+/// no other thread can reach) needs none; a thread refused the word copies
+/// nothing (go on false).
+pub fn mm_take_live(pml4: u64) -> (u64, u64, bool) {
+    if pml4 != paging.live() {
+        return (0, 0, true)
+    }
+    let (w, saved) = mm_take(cur())
+    (w, saved, w != 0)
+}
+
+/// px166 (stage 3a, unit 2): the running thread's area's word given back
+/// where the area now lies: an exec by a sibling moves the area to the
+/// caller's slot (`move_area`), the word's owner value with it, while the
+/// caller holds it (taken at the old place before the exec ended the
+/// others; no processor can wait at the old address, since every mm take
+/// is under the kernel lock, which the exec holds).
+pub fn mm_give_self(saved: u64) {
+    if saved != MM_NESTED {
+        tlb.unlock(own_area(field(cur(), offset_of(Thread, lead))) + A_MM * 8, saved)
+    }
+}
+
 /// px166 (stage 3a, unit 2): `mm_take`'s word given back (nothing for a
 /// nested take, nor for a refusal).
 pub fn mm_give(w: u64, saved: u64) {
