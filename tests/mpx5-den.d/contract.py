@@ -122,7 +122,7 @@ def judge(r):
             assert object_body(after,tree,'tree')==b'100644 file.txt\0'+bytes.fromhex(file_oid)+b'120000 link\0'+bytes.fromhex(link_oid)
             assert object_body(after,file_oid,'blob')==b'sample\n' and object_body(after,link_oid,'blob')==b'file.txt'
         elif name in ('missing-upload','missing-ssh'):
-            assert status!=0 and err and out=='' and before==after
+            assert status==128 and err.startswith('fatal:') and out=='' and before==after
         else:raise AssertionError('unrecognised case '+name)
         return result('PASS',0,0)
     except (KeyError,ValueError,TypeError,AssertionError,zlib.error,AttributeError,IndexError,struct.error) as e:
