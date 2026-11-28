@@ -820,7 +820,20 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
 /// taken again. A thread ended in place (or a space no word guards) touches
 /// nothing: its result is never seen.
 fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
-    let (w, saved) = mm_take_entry(nr)
+    let (w1, s1) = mm_take_entry(nr)
+    // plant mmrank (stage 3a, unit 2): for mprotect, the mm word given back and taken again holding the frames word, out
+    // of rank (mm 16 under frames 22). Free now, and taken only by the kernel lock's holder, which this processor is,
+    // so the second take cannot wait
+    var w = w1
+    var saved = s1
+    if nr == SYS_MPROTECT && w1 != 0 {
+        sched.mm_give(w1, s1)
+        let fr = sync.acquire(sync.frames())
+        let (w2, s2) = sched.mm_take(sched.self_slot())
+        sync.release(sync.frames(), fr)
+        w = w2
+        saved = s2
+    }
     if w == 0 {
         return NEG_EINTR
     }
