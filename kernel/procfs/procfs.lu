@@ -1602,7 +1602,12 @@ fn sec_wx_pt(acc: u64, t: u64) -> u64 {
 
 /// px146: whether `va`'s page translates in the structures at `pml4`.
 fn sec_mapped(pml4: u64, va: u64) -> bool {
-    let pa = paging.translate(pml4, va & !(PAGE - 1)) else 0
+    let (w, saved, go) = sched.mm_take_live(pml4) // px166 (stage 3a, unit 2): under the space's mm word
+    var pa: u64 = 0
+    if go {
+        pa = paging.translate(pml4, va & !(PAGE - 1)) else 0
+    }
+    sched.mm_give(w, saved)
     pa != 0
 }
 
@@ -2350,7 +2355,11 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_field(base, k, "NSsid", if me { sched.self_sid() } else { sched.proc_word(s, 10) })
     k = put_field(base, k, "Kthread", 0)
     let space = if me { paging.live() } else { sched.proc_word(s, 3) }
+    // px166 (stage 3a, unit 2): the space's tables walked under its mm word
+    let (mw, ms) = sched.mm_take_end(s)
     let rss = if space == 0 { 0 } else { paging.user_pages(space) * 4 }
+    let pte = if space == 0 { 0 } else { paging.table_pages(space) * 4 }
+    sched.mm_give(mw, ms)
     k = put_kb(base, k, "VmPeak", rss)
     k = put_kb(base, k, "VmSize", rss)
     k = put_kb(base, k, "VmLck", 0)
@@ -2364,7 +2373,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_kb(base, k, "VmStk", 132)
     k = put_kb(base, k, "VmExe", 0)
     k = put_kb(base, k, "VmLib", 0)
-    k = put_kb(base, k, "VmPTE", if space == 0 { 0 } else { paging.table_pages(space) * 4 }) // px25: the page tables
+    k = put_kb(base, k, "VmPTE", pte) // px25: the page tables
     k = put_kb(base, k, "VmSwap", 0)
     k = put_kb(base, k, "HugetlbPages", 0)
     k = put_field(base, k, "CoreDumping", 0)
@@ -2464,7 +2473,9 @@ fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
     k = put_dec(base, k, sched.born(area)) // px115: starttime
     k = put_b(base, k, 32)
     let space = if me { paging.live() } else { sched.proc_word(s, 3) }
+    let (mw, ms) = sched.mm_take_end(s) // px166 (stage 3a, unit 2): as `status`
     let pages = if space == 0 { 0 } else { paging.user_pages(space) }
+    sched.mm_give(mw, ms)
     k = put_dec(base, k, pages * PAGE)
     k = put_b(base, k, 32)
     k = put_dec(base, k, pages)
