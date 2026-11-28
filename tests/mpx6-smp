@@ -55,9 +55,9 @@
 #     word taken out of rank; in the ledger kind KLOCK-LEDGER (d), every word given back as often as taken, and LOCK-WAIT
 #     printed; LOCK-RANK (`rank`, at 2, the test build given `pax.smpdebug pax.rankflip`): CPU 0's tick takes console
 #     and then net once, out of order, and the next fresh take of the kernel lock names it and panics;
-#   - stage 3a, unit 2: the memory kind (`memory`, at 2 and 16, the test build given `pax.smpdebug pax.slowcall=1500`):
+#   - stage 3a, unit 2: the memory kind (`memory`, at 2 and 16, the test build given `pax.smpdebug pax.slowcall=2500`):
 #     churners for 2 s with stamps in every page (MEM-FRAMES-EXACT), a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB),
-#     one thread's eager 64 MiB mmap while its sibling calls brk (MEM-CONVOY, printed), a sibling held 1500 ms in a
+#     one thread's eager 64 MiB mmap while its sibling calls brk (MEM-CONVOY, printed), a sibling held 2500 ms in a
 #     kernel-lock call while another unmaps (MEM-SHOOT-BUSY), and the end asked while another process unmaps (MEM-END);
 #     LOCK-RANK-CLEAN, LOCK-WAIT and KLOCK-WAIT as in the ledger kind; SHOOT-EXPOSURE printed here and in the ledger
 #     kind; MM-OFF-KLOCK in the ledger kind and in SMP-BUILD on the test kernel (SMP_BUILD_KERNEL=test);
@@ -141,7 +141,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "panic2: pax.cpus=4 pax.panictest=2 pax.smpdebug:/bin/smpprobe spin" "testwords: pax.nopoweroff pax.panictest=2:/bin/smpprobe end poweroff klock"
         "leave: pax.slowleave=200 pax.smpdebug:/bin/smpprobe leave" "share::/bin/smpprobe share"
         "ledger: pax.klockhold=20 pax.smpdebug:/bin/smpprobe ledger" "rank: pax.smpdebug pax.rankflip:/bin/smpprobe stress 5"
-        "memory: pax.smpdebug pax.slowcall=1500:/bin/smpprobe memory")
+        "memory: pax.smpdebug pax.slowcall=2500:/bin/smpprobe memory")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
@@ -317,7 +317,7 @@ for tier in $tiers; do
         if asked rank; then
             BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-rank.log" "$fw" "$img/rank.iso" 120 0 --kind rank --smp 2 -- -smp 2 -m 512
         fi
-        # stage 3a, unit 2: the memory kind, the test build given `pax.smpdebug pax.slowcall=1500`, at 2 and 16; the probe ends the boot
+        # stage 3a, unit 2: the memory kind, the test build given `pax.smpdebug pax.slowcall=2500`, at 2 and 16; the probe ends the boot
         # with the end (reboot(2) halt), asked while another process unmaps; a kernel panic ends it at its line
         if asked memory; then
             for n in 2 16; do
