@@ -1704,7 +1704,10 @@ static void row_stop_write(int rounds) {
    threads map and unmap a page in a loop, so its unmaps ask shootdowns. The kernel lock's ledger is read around the
    churn and the convoy. MEM-SHOOT-BUSY (amendment 2; the boot given `pax.slowcall=1500`): thread B unmaps 4096
    present pages off the kernel lock, each page a shootdown of thread A's processor; 1 ms after B begins, A enters a
-   getppid with the mark, which a test kernel holds 1500 ms under the kernel lock, interrupts off. */
+   getppid with the mark, which a test kernel holds `pax.slowcall` ms under the kernel lock, interrupts off. MEM-VFORK
+   (§4's case for kind 5): a vfork child, on a stack of its own, moves the break 200 times, 16 pages each written and
+   read back, while its parent's other thread maps and unmaps a page in a loop; the child's brk takes its parent's
+   word. */
 #define NR_BRK 12
 struct msh {
     volatile U round, warm, flag, tfault, tstale, addr;
@@ -1715,6 +1718,7 @@ struct msh {
     volatile L tids[2 * MAXC];
     volatile U zgo, zastart, zaready, zadone, zslow; /* MEM-SHOOT-BUSY */
     volatile L zatid;
+    volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -2032,6 +2036,78 @@ static void mem_convoy(void) {
     if (p > 0) wait4(p, &st, 0, 0);
     klock_dump("SMP-MEM klock 3 begin", "SMP-MEM klock 3 end");
 }
+#define VFORK_FLAGS (0x100 | 0x4000 | 17) /* CLONE_VM | CLONE_VFORK | SIGCHLD: vfork(2) on a stack of its own */
+#define VF_ROUNDS 200
+/* clone(2) as vfork: the child pops its function and argument from its own stack, calls it, and leaves through
+   exit(2); the parent resumes when the child has left. */
+static L vspawn(void *stack, void (*fn)(void *), void *arg) {
+    void **sp = (void **)((char *)stack + STACK);
+    *--sp = arg;
+    *--sp = (void *)fn;
+    L r;
+    register L r10 __asm__("r10") = 0;
+    register L r8 __asm__("r8") = 0;
+    __asm__ volatile("syscall\n\t"
+                     "test %%rax, %%rax\n\t"
+                     "jnz 1f\n\t"
+                     "xor %%ebp, %%ebp\n\t"
+                     "pop %%rax\n\t"
+                     "pop %%rdi\n\t"
+                     "and $-16, %%rsp\n\t"
+                     "call *%%rax\n\t"
+                     "mov $60, %%eax\n\t"
+                     "xor %%edi, %%edi\n\t"
+                     "syscall\n\t"
+                     "ud2\n"
+                     "1:"
+                     : "=a"(r)
+                     : "a"(NR_CLONE), "D"(VFORK_FLAGS), "S"(sp), "d"(0), "r"(r10), "r"(r8)
+                     : "rcx", "r11", "memory");
+    return r;
+}
+static void vf_child(void *arg) {
+    (void)arg;
+    U base = (U)brk_to(0), lo = page_up(base), top = lo + 16 * 4096ul, ok = 0, bad = 0;
+    for (U r = 0; r < VF_ROUNDS; r++) {
+        if ((U)brk_to(top) != top) { bad++; break; }
+        for (U q = lo; q < top; q += 4096) *(volatile U *)q = q ^ r;
+        int good = 1;
+        for (U q = lo; q < top; q += 4096) if (*(volatile U *)q != (q ^ r)) good = 0;
+        if ((U)brk_to(base) != base) { bad++; break; }
+        if (good) ok++; else bad++;
+    }
+    M->vok = ok; M->vbad = bad;
+}
+static void vf_churn(void *arg) {
+    (void)arg;
+    while (!M->vstop) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (!failed_ret((L)q)) { q[0] = 1; sc(NR_MUNMAP, q, 4096, 0); M->vops++; }
+    }
+}
+static void mem_vfork(void) {
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct ln l;
+        M->vstop = 0; M->vops = 0; M->vok = 0; M->vbad = 0;
+        spawn(&t, vf_churn, 0);
+        nap(20000000);
+        void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
+        U ops0 = M->vops;
+        L c = vspawn(stk, vf_child, 0); /* returns once the child has left (CLONE_VFORK) */
+        int st = 0;
+        if (c > 0) wait4(c, &st, 0, 0);
+        U ops = M->vops - ops0; /* the sibling's calls while the child ran */
+        M->vstop = 1;
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM vfork rounds "); ld(&l, VF_ROUNDS); ls(&l, " ok "); ld(&l, M->vok); ls(&l, " bad ");
+        ld(&l, c > 0 ? M->vbad : VF_ROUNDS); ls(&l, " churn-ops "); ld(&l, ops); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
 #define NR_GETPPID 110
 #define SLOW_MARK 0x5105ca11ul
 #define BUSY_PAGES 4096ul
@@ -2113,6 +2189,7 @@ static void row_memory(void) {
     mem_brk();
     mem_tlb(64);
     mem_convoy();
+    mem_vfork();
     mem_busy();
     mem_end();
 }
