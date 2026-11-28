@@ -1063,7 +1063,9 @@ def klock(tsc, cpus, keys):
     t = f'klock-ledger tsc {tsc}\n'
     for i, c in enumerate(cpus):
         t += (f'cpu {i} spin {c["spin"]} fresh {c["fresh"]} contended {c.get("cont", 0)} hold {c["hold"]} closed '
-              f'{c["closed"]} longest {c.get("longest", 0)} key {c.get("lkey", "boot")}\n')
+              f'{c["closed"]} longest {c.get("longest", 0)} key {c.get("lkey", "boot")}'
+              # stage 3a, unit 2: the longest single wait since the boot, where the kernel writes it
+              + (f' longwait {c["longwait"]}' if 'longwait' in c else '') + '\n')
     for name, k in keys.items():
         # the kernel's line: a key's holds (cycles, count), its entries' spin (cycles, takes), its longest hold
         # (cycles, since the boot; 400000 unless given), then the cycles of the switched and kernel-thread holds among
@@ -1218,6 +1220,56 @@ case('ledger: a LOCK-RANK named in a boot that should have none: red', SMPDEBUG 
      LK4, LOCKS - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'},
      why=r'a LOCK-RANK line: testwords: LOCK-RANK cpu 1 took console \(rank 20\) holding heap \(rank 21\)')
 case('ledger without --lockled: the lock ledger not asked (a checkout before it)', ledger_text(4), LG4, LEDGER3, set())
+
+
+# --- stage 3a, unit 2: the ledger's contended count, the slow takes and the longest single wait ----------------------
+# A take is contended when its first look found the word held or its first exchange failed (`spun` > 0 in kernel/sync's
+# hook); a take over 10,000 cycles with neither is slow (the host took the processor between the two reads, not a
+# wait). Each word and processor also keeps its longest single wait, and `lockall` lines sum each word over the
+# processors first (the page holds them at any count; the per-processor lines follow while they fit). The kernel
+# lock's cpu lines gain the longest single wait too.
+def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, longwait=30000, lwcpu=2, short=None,
+                percpu=True):
+    w = int(secs * HZ)
+    t = 'lock-ranks checked\n'
+    for word in words:
+        took = (100 + 400 * r) * n
+        gave = took - (short[2] if short and short[0] == r else 0)
+        t += (f'lockall {word} took {took} gave {gave} contended {r * cont * n} slow {r * slow * n} '
+              f'spin {int(r * spin * w) * n} hold {int(r * 0.001 * w) * n} longest 30000 longwait {longwait} '
+              f'cpu {lwcpu}\n')
+    if percpu:
+        for word in words:
+            for i in range(n):
+                took = 100 + 400 * r
+                gave = took - (short[2] if short and short[0] == r and short[1] == i else 0)
+                t += (f'lock {word} cpu {i} took {took} gave {gave} contended {r * cont} spin {int(r * spin * w)} '
+                      f'hold {int(r * 0.001 * w)} longest 30000 slow {r * slow} '
+                      f'longwait {longwait if i == lwcpu else 3000}\n')
+    return t
+
+
+def lock_snaps2(n, lw=None, **kw):
+    snaps = ledger_snaps(n)
+    if lw is not None:  # the kernel lock's longest single wait on cpu lw[0], lw[1] cycles, in the second read
+        snaps[1] = re.sub(rf'^(cpu {lw[0]} .* key \S+)$', rf'\1 longwait {lw[1]}', snaps[1], flags=re.M)
+    return [s + lock_lines2(n, r, **kw) for r, s in enumerate(snaps)]
+
+
+case('lock ledger, unit 2: contended, slow and the longest single wait printed', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, spin=0.02, cont=5, slow=1)), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% of the window, 20 contended, 4 slow, 1600 taken, '
+          r'longest single wait 10\.0 us \(cpu 2\) \(printed\)')
+case('lock ledger, unit 2: the lockall lines alone (the page held no per-processor line): the same figures, green',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, spin=0.02, cont=5, slow=1, percpu=False)), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% of the window, 20 contended, 4 slow, 1600 taken')
+case('lock ledger, unit 2: a word not given back in the lockall sum: red by (d)', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, short=(1, 2, 1), percpu=False)), LK4, LOCKS - {'KLOCK-LEDGER'}, {'KLOCK-LEDGER'},
+     why=r'\(d\) a word not given back: read 1: console took 2000 and gave 1999')
+case('ledger, unit 2: the kernel lock\'s longest single wait printed with KLOCK-WAIT', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, lw=(3, 45000))), LK4, LOCKS, set(),
+     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33, 33, 33, 33\]%; longest single "
+          r'wait since the boot 15\.0 us \(cpu 3\) \(printed\)')
 for n in (2, 4):
     case(f'leave at {n} with the ranks checked: LOCK-RANK-CLEAN green', SMPDEBUG + leave_text(n),
          ['--kind', 'leave', '--smp', str(n), '--lockled'], {'SMP-EXEC-LEAVE', 'LOCK-RANK-CLEAN'}, set())
