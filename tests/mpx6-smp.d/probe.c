@@ -1716,7 +1716,11 @@ static void row_stop_write(int rounds) {
    getppid with the mark, which a test kernel holds `pax.slowcall` ms under the kernel lock, interrupts off. MEM-VFORK
    (§4's case for kind 5): a vfork child, on a stack of its own, moves the break 200 times, 16 pages each written and
    read back, while its parent's other thread maps and unmaps a page in a loop; the child's brk takes its parent's
-   word. */
+   word. MEM-VFORK-WAIT and MEM-EXEC-WAIT (amendment 12, the guards of the entry's wait off the kernel lock, with the
+   probe's getppid mark arming `pax.entrygap` around them): six rounds each of a process whose holder thread grows and
+   shrinks its break (16 pages) under `pax.brkgap`; in vforkwait its leader vforks a child that maps and unmaps a page
+   for 120 ms while a sibling ends the group at 30 ms (the space passes to the child), in execwait a waiter thread maps
+   and unmaps while a sibling execs at 30 ms (the area moves). The kernel lock's ledger is read around both. */
 #define NR_BRK 12
 struct msh {
     volatile U round, warm, flag, tfault, tstale, addr;
@@ -1728,6 +1732,7 @@ struct msh {
     volatile U zgo, zastart, zaready, zadone, zslow; /* MEM-SHOOT-BUSY */
     volatile L zatid;
     volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
+    volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -2175,6 +2180,97 @@ static void mem_busy(void) {
     int st;
     if (p > 0) wait4(p, &st, 0, 0);
 }
+/* --- amendment 12: the guards of the entry's wait off the kernel lock ----------------------------------------------- */
+#define GUARD_ROUNDS 6
+#define ENTRY_ARM 0x5105ca12ul /* a test kernel's marks in getppid's first argument: `pax.entrygap` armed, disarmed */
+#define ENTRY_DISARM 0x5105ca13ul
+/* the holder: its break grown and shrunk by 16 pages in a loop, each grow under `pax.brkgap`, each shrink a shootdown a
+   page to the processors that run the space: the space's mm word held off the kernel lock most of the time */
+static void gw_holder(void *arg) {
+    (void)arg;
+    U base = page_up((U)brk_to(0)), top = base + 16 * 4096ul;
+    brk_to(base);
+    for (;;) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
+}
+/* the vfork child: a page mapped, written and unmapped in a loop for 120 ms, through its parent's group's end */
+static void vw_child(void *arg) {
+    (void)arg;
+    U end = rdtsc() + cycles_of_ms(120), n = 0, bad = 0;
+    while (rdtsc() < end) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (failed_ret((L)q)) { bad++; continue; }
+        q[0] = n;
+        if (sc(NR_MUNMAP, q, 4096, 0) != 0) bad++;
+        n++;
+    }
+    __atomic_add_fetch(&M->gcalls, n, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&M->gbad, bad, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&M->gdone, 1, __ATOMIC_SEQ_CST);
+}
+static void vw_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
+static void mem_vforkwait(void) {
+    struct ln l;
+    M->gcalls = 0; M->gbad = 0; M->gdone = 0;
+    sc(NR_GETPPID, ENTRY_ARM, 0, 0);
+    klock_dump("SMP-MEM klock 4 begin", "SMP-MEM klock 4 end");
+    for (U r = 0; r < GUARD_ROUNDS; r++) {
+        L p = fork();
+        if (p == 0) {
+            struct thr th, tx;
+            spawn(&th, gw_holder, 0);
+            nap(5000000);
+            spawn(&tx, vw_ender, 0);
+            void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
+            if (!failed_ret((L)stk)) vspawn(stk, vw_child, 0); /* the leader suspended while the group ends */
+            for (;;) nap(1000000);
+        }
+        int st;
+        if (p > 0) wait4(p, &st, 0, 0);
+        U end = rdtsc() + cycles_of_ms(5000);
+        while (M->gdone < r + 1 && rdtsc() < end) nap(1000000);
+    }
+    int st; /* the children, orphaned when their parents' groups ended, are this process's to reap */
+    for (int k = 0; k < 4 * GUARD_ROUNDS && wait4(-1, &st, WNOHANG, 0) > 0; k++) {}
+    l.n = 0; ls(&l, "SMP-MEM vforkwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " done "); ld(&l, M->gdone);
+    ls(&l, " calls "); ld(&l, M->gcalls); ls(&l, " bad "); ld(&l, M->gbad); le(&l);
+    klock_dump("SMP-MEM klock 5 begin", "SMP-MEM klock 5 end");
+}
+/* the waiter: a page mapped, written and unmapped in a loop, its entries waiting off the lock behind the holder */
+static void ew_waiter(void *arg) {
+    (void)arg;
+    for (;;) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (!failed_ret((L)q)) { q[0] = 1; sc(NR_MUNMAP, q, 4096, 0); __atomic_add_fetch(&M->ecalls, 1, __ATOMIC_SEQ_CST); }
+    }
+}
+static void ew_exec(void *arg) {
+    (void)arg;
+    nap(30000000);
+    char *argv[] = { "/bin/smpprobe", "execwait-child", 0 };
+    sc(NR_EXECVE, argv[0], argv, envp);
+    exit_group(66);
+}
+static void mem_execwait(void) {
+    struct ln l;
+    U ok = 0;
+    M->ecalls = 0;
+    for (U r = 0; r < GUARD_ROUNDS; r++) {
+        L p = fork();
+        if (p == 0) {
+            struct thr th, tw, te;
+            spawn(&th, gw_holder, 0);
+            spawn(&tw, ew_waiter, 0);
+            spawn(&te, ew_exec, 0);
+            for (;;) nap(1000000); /* the leader sleeps: the exec is a sibling's, so the area moves */
+        }
+        int st = 0;
+        if (p > 0 && wait4(p, &st, 0, 0) == p && (st & 0x7f) == 0 && ((st >> 8) & 0xff) == 9) ok++;
+    }
+    sc(NR_GETPPID, ENTRY_DISARM, 0, 0);
+    l.n = 0; ls(&l, "SMP-MEM execwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " exec-ok "); ld(&l, ok);
+    ls(&l, " calls "); ld(&l, M->ecalls); le(&l);
+    klock_dump("SMP-MEM klock 6 begin", "SMP-MEM klock 6 end");
+}
 static void me_thread(void *arg) {
     (void)arg;
     for (;;) {
@@ -2202,6 +2298,8 @@ static void row_memory(void) {
     mem_convoy();
     mem_vfork();
     mem_busy();
+    mem_vforkwait();
+    mem_execwait();
     mem_end();
 }
 
@@ -2212,6 +2310,10 @@ __attribute__((used)) static void smp_main(U *sp) {
     envp = argv + argc + 1;
     const char *mode = argc > 1 ? argv[1] : "rows";
     struct ln l;
+    if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
+        l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
+        exit_group(9);
+    }
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
         l.n = 0; ls(&l, "SMP-EXIT exec-child pid "); lsd(&l, getpid()); le(&l);
         if (same(mode, "exec-kill-child")) for (;;) sc(NR_KILL, getpid(), SIGKILL, 0);
