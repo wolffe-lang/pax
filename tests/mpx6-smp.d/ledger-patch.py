@@ -11,7 +11,7 @@
 #                     `spun += 1`, `lockled.took(lock, t0, spun)`, `use clock`, `testwords.ledger_clock(t2,
 #                     clock.now_ns())`, `testwords.ledger_gave_call()`, `lockled.took_tlb(w, t0, spun)`,
 #                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
-#                     offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
+#                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
 #                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot()`), and every line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
@@ -52,7 +52,8 @@ FORMS = [
     r'lockled\.took_tlb\(w, t0, spun\)',
     r'lockled\.gave_tlb\(w\)',
     r'lockled\.at_switch\(percpu\.index\(\)\)',
-    r'lockled\.mm_for\(w, field\(o, offset_of\(Thread, cr3\)\)\)',
+    # the space the word's area owns (owns is 1 or 0): a vfork child's own word, borrowing its parent's space, records 0
+    r'lockled\.mm_for\(w, field\(o, offset_of\(Thread, owns\)\) \* field\(o, offset_of\(Thread, cr3\)\)\)',
     r'lockled\.at_table\(pml4, va, tlb\.user_of\(pml4\)\)( //.*)?',
     r'lockled\.at_alloc\(\)( //.*)?',
     # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
