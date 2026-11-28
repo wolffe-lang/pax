@@ -1281,7 +1281,11 @@ def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, lo
         t += (f'mmoff waits {r * o["waits"]} cycles {r * o["cycles"]} longest {o["longest"] if r else 0} '
               f'rounds {o["rounds"] if r else 0} fallbacks {r * o["fallbacks"]}'
               # amendment 12: the entries refused after a wait and those that took another word, where given
-              + (f' refused {r * o["refused"]} moved {r * o["moved"]}' if 'refused' in o else '') + '\n')
+              + (f' refused {r * o["refused"]} moved {r * o["moved"]}' if 'refused' in o else '')
+              # amendment 13: the entries served at each round, the tries after a wait not served, the deferrals to a
+              # reservation and the stale reservations healed, where given
+              + (' served ' + ' '.join(str(r * x) for x in o['served']) + f' lost {r * o["lost"]} deferred '
+                 f'{r * o["deferred"]} healed {r * o["healed"]}' if o.get('served') is not None else '') + '\n')
     if percpu:
         for word in words:
             for i in range(n):
@@ -1612,13 +1616,17 @@ case('build at 1 on the test kernel: MM-BUILD-USE not asked', build_klock_text(a
 # racing brk; 64 TLB rounds (a reader loads a page on one processor, its sibling unmaps it on another and says so, the
 # reader's next load must fault); one thread's eager 64 MiB mmap while its sibling calls brk (printed); and the end
 # asked while another process's two threads unmap pages (every processor stopped, no panic).
+SERVED0 = dict(served=(0, 0, 0, 0), lost=0, deferred=0, healed=0)
+
+
 def mem_lines(n, r, spin=0.0, longwait=30000, klw=60000, words=('console', 'heap'), mm=None, mmspin=(0.0, 0.0),
               mmoff=None):
     # amendment 11: `mmspin` and `mmoff` lines by default (no spin, no waits), as the instrumented test kernel writes
     # them; mmspin None leaves the line out
     t = ledger_snaps(n)[min(r, 1)]
     t = re.sub(r'^(cpu \d+ .* key \S+)$', rf'\1 longwait {klw}', t, flags=re.M)
-    mo = {} if mmoff is None else mmoff
+    # amendment 13: the round counts by default (none waited); `served=None` leaves them out (a kernel before them)
+    mo = {**SERVED0, **({} if mmoff is None else mmoff)}
     if mm:  # stage 3a, unit 2: the mm word too, its longest wait mm[0] cycles with its calls mm[1]
         return t + lock_lines2(n, min(r, 1), words=words + ('mm',), spin=spin, longwait=mm[0], percpu=False, who=mm[1],
                                mmspin=mmspin, mmoff=mo)
@@ -1933,9 +1941,38 @@ case('memory: the entries spun 0.05% (the change in): green, the waits off the l
      says=r'^PASS MM-ENTRY-OFFLOCK smp=2 memory: the memory calls\' entries spun 0\.05% of the window for an mm word under '
           r'the kernel lock \(under 1%\); off the lock: 900 waits, the longest 2\.50 ms, at most 2 rounds, 0 fallbacks; the '
           r'mm spin under the lock by the waiter\'s call: the memory calls 0\.05%, faults 0\.00%, execve 0\.00%, other 1\.00%$')
+# (amendment 13: the same boot is red at MM-ENTRY-ROUNDS, a fallback at 2)
 case('memory: an entry fell back to waiting under the lock: said, still green below 1%',
-     mem_text(2, mmspin=(0.0005, 0.0), mmoff={**MMO, 'fallbacks': 3, 'rounds': 4}), MM2, MEM | {'MM-ENTRY-OFFLOCK'}, set(),
-     says=r'^PASS MM-ENTRY-OFFLOCK smp=2 memory: .*at most 4 rounds, 3 fallbacks')
+     mem_text(2, mmspin=(0.0005, 0.0), mmoff={**MMO, 'fallbacks': 3, 'rounds': 4}), MM2, MEM | {'MM-ENTRY-OFFLOCK'},
+     {'MM-ENTRY-ROUNDS'}, says=r'^PASS MM-ENTRY-OFFLOCK smp=2 memory: .*at most 4 rounds, 3 fallbacks')
+# Amendment 13: MM-ENTRY-ROUNDS, the round each entry was served at over the churn (the waiter reserves the word's next
+# entry, under the kernel lock): red in a boot without the forcing words when 1% or more of the entries that waited
+# reached round 4 (served there, or fell back), or at 2 on any fallback; the tries after a wait not served, the
+# deferrals to a reservation and the stale reservations healed printed
+M16 = ['--kind', 'memory', '--smp', '16', '--lockled']
+RD = dict(waits=1100, cycles=int(0.002 * HZ) * 1100, longest=int(0.3 * HZ), rounds=4, fallbacks=0,
+          served=(5000, 800, 100, 2), lost=110, deferred=700, healed=3)
+case('memory at 16: 2 of 902 waiting entries reached round 4: MM-ENTRY-ROUNDS green, the counts said',
+     mem_text(16, mmoff=RD), M16, MEM | {'MM-ENTRY-ROUNDS'}, set(),
+     says=r'^PASS MM-ENTRY-ROUNDS smp=16 memory: the churn: the entries served at round 1, 2, 3, 4: 5000, 800, 100, 2, '
+          r'0 fallbacks; of the 902 that waited 2 reached round 4 \(0\.22%, under 1%\); 110 tries after a wait not served, '
+          r'700 deferrals to a reservation, 3 stale reservations healed$')
+case('memory at 16: 25 of 925 reached round 4: MM-ENTRY-ROUNDS red', mem_text(16, mmoff={**RD, 'served': (5000, 800, 100, 20),
+     'fallbacks': 5}), M16, MEM, {'MM-ENTRY-ROUNDS'},
+     why=r'^FAIL MM-ENTRY-ROUNDS smp=16 memory: 25 of the 925 entries that waited reached round 4 \(2\.70%, 1% or more\)')
+case('memory at 2: one fallback in 2001 waiting entries: MM-ENTRY-ROUNDS red (none at 2)',
+     mem_text(2, mmoff={**RD, 'served': (9000, 2000, 0, 0), 'fallbacks': 1}), MM2, MEM, {'MM-ENTRY-ROUNDS'},
+     why=r'1 fallbacks at 2 \(none predicted\)')
+case('memory (forced) at 16: 5% reached round 4: printed, not judged', mem_text(16, forced=True, mmoff={**RD,
+     'served': (5000, 800, 100, 45), 'fallbacks': 5}), M16, MEM | {'MM-ENTRY-ROUNDS'}, set(),
+     says=r'^PASS MM-ENTRY-ROUNDS smp=16 memory: .*reached round 4 \(5\.15%, under 1%: NOT held\).*\(printed: the boot '
+          r'carries the plants\' forcing words')
+case('memory: no entry waited off the lock: MM-ENTRY-ROUNDS green, said', mem_text(2), MM2, MEM | {'MM-ENTRY-ROUNDS'},
+     set(), says=r'^PASS MM-ENTRY-ROUNDS smp=2 memory: the churn: no entry waited off the lock; the entries served at round '
+                 r'1, 2, 3, 4: 0, 0, 0, 0, 0 fallbacks')
+case('memory: no round counts on the mmoff line (a kernel before them): MM-ENTRY-ROUNDS red, unread',
+     mem_text(2, mmoff={'served': None}), MM2, MEM, {'MM-ENTRY-ROUNDS'},
+     why=r'no `served` counts on the `mmoff` line around the churn')
 case('memory: no mmspin line in a test kernel: MM-ENTRY-OFFLOCK red, unread', mem_text(2, mmspin=None), MM2, MEM,
      {'MM-ENTRY-OFFLOCK'}, why=r'MM-ENTRY-OFFLOCK smp=2 memory: no `mmspin` line in /proc/pax-klock around the churn')
 case('memory at 16: the entries spun 60% (the convoy): MM-ENTRY-OFFLOCK red', mem_text(16, mmspin=(0.60, 0.05)),
