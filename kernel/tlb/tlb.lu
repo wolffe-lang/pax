@@ -347,12 +347,9 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
             while percpu.get(r, percpu.TLB_ACK) != g && percpu.get(r, percpu.STATE) != percpu.STOPPED {
                 // # Safety: as above.
                 let now = unsafe { pax_rdtsc() }
-                // amendment 2: a target that holds the kernel lock is busy in a
-                // call that ends; the bound runs again from this turn
-                if klock_holder(i) {
-                    until = now + TSC_BOUND
-                    busy = true
-                } else if now > until {
+                // plant shootbusy (stage 3a, unit 2): no target is busy under the kernel lock; the bound runs from
+                // the request alone, as before amendment 2
+                if now > until {
                     panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)
                 }
                 answer()
