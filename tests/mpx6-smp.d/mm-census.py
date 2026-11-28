@@ -28,6 +28,19 @@ EXEMPT = {
     ('sched', 'make_stack'): 'a kernel-half unmap (a kernel stack)',
     ('sched', 'tables'): 'a kernel-half unmap',
     ('sched', 'reap_olds_as'): 'a parked space: no word guards it, freed under the kernel lock once no CR3 holds it',
+    # spaces still being built, which no other thread can reach until the exec or the spawn hands them over
+    ('user', 'must_map'): 'a built-in program\'s space, still being built',
+    ('elf', 'page_at'): 'the exec\'s new space, still being built',
+    ('process', 'map_stack'): 'the exec\'s new space, still being built',
+    ('process', 'kva'): 'the exec\'s new space, still being built',
+    ('process', 'exec_span'): 'a spawn: the new space and the new area, still being built',
+    # spaces no thread can be in, nor take a word for
+    ('sched', 'reap'): 'a space whose threads have all left their processors (the departure rule): no call holds its word',
+    ('sched', 'park'): 'an exec\'s old space, parked: no word guards it (mm_take refuses its threads, ended in place)',
+    # the kernel half, and a word its caller holds across modules
+    ('sched', 'move_area'): 'a kernel-half unmap of the area\'s pages, its caller (process.run_file) holding the word',
+    ('sched', 'exec_current'): 'called by process.run_file holding the area\'s word (mm_give_self after the move)',
+    ('files', 'resize'): 'vm.cut_maps takes each space\'s word in turn (mm_take_end)',
 }
 # helpers called with the word held: each holds no word itself, and every call to it in its own module sits after a
 # `mm_take` in the calling function (or in another such helper); a call from outside its module is a miss
@@ -36,7 +49,7 @@ HELD = {
     ('uaccess', 'kaddr'): 'as page_ok',
 }
 TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched)\.lu$')
-TAKE = re.compile(r'(?<![\w.])(?:sched\.)?mm_take\(')
+TAKE = re.compile(r'(?<![\w.])(?:sched\.)?mm_take(?:_end|_live)?\(')
 FN = re.compile(r'^(?:pub |export )?fn (\w+)')
 CALL = re.compile(r'(?<![\w.])(\w+)\.(\w+)\(')
 BARE = re.compile(r'(?<![\w.])(\w+)\(')
@@ -224,7 +237,7 @@ def selftest():
         run('a kernel-half unmap exempt by name: green', {**END, 'kernel/sched/sched.lu':
             'fn free_stack(s: u64) {\n    paging.unmap(kpml4, va)\n}\n'}, True, True)
         run('the same call in a function not exempt: red', {**END, 'kernel/sched/sched.lu':
-            'fn reap() {\n    paging.free_user(c)\n}\n'}, False, True, says=r'^sched\.reap -> paging\.free_user')
+            'fn usage() {\n    paging.user_pages(c)\n}\n'}, False, True, says=r'^sched\.usage -> paging\.user_pages')
         run('kernel/vm itself is the holder\'s: not counted', {**END, 'kernel/vm/vm.lu':
             'pub fn brk(a: u64) {\n    paging.map_user(p, va, f)\n}\n'}, True, True)
         run('a call in a comment is not a call: green', {**END, 'kernel/files/files.lu':
