@@ -427,8 +427,10 @@ pub fn at_switch(c: u64) {
     }
 }
 
-/// Stage 3a, unit 2: `sched.mm_take`, just before kernel/tlb's `lock` of mm word `w`, which guards the space at `pml4`:
-/// the pair recorded for kind 5 (dropped at the word's give, `gave_tlb`). A full table records nothing more: kind 5
+/// Stage 3a, unit 2: `sched.mm_take`, just before kernel/tlb's `lock` of mm word `w`, with `pml4` the space the word's
+/// area owns (0 when the area borrows its space, as a vfork child's does: a child that took its own word instead of its
+/// parent's records no space, and its writes are kind 5): the pair recorded for kind 5 (dropped at the word's give,
+/// `gave_tlb`). A full table records nothing more: kind 5
 /// then names a write the record could not hold, which is red and read as red.
 pub fn mm_for(w: u64, pml4: u64) {
     let c = percpu.index()
