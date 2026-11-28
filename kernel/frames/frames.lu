@@ -333,9 +333,8 @@ pub fn report() {
 /// same bit. Frame 0 is never handed out (below LOW_END), so 0 carries the
 /// refusal across the word's release.
 pub fn alloc() -> u64 ! {out_of_memory} {
-    let s = sync.acquire(sync.frames())
-    let pa = claim_free() else 0
-    sync.release(sync.frames(), s)
+    // plant framesgap (stage 3a, unit 2): the frames word left out, so two processors can claim one bit
+    let pa = claim_free() else 0 // plant framesgap: claimed with no word held
     if pa == 0 {
         return out_of_memory
     }
