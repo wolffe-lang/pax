@@ -5,6 +5,7 @@
 # at the console's shell in a repository on the writable ext2 /home, held
 # byte for byte to the same den on Linux, as root and as `pax`.
 #
+#   tests/mpx5-den --only controller-check  # exact caller-side startup, no engine/build
 #   tests/mpx5-den [--images DIR | --no-boot | --only build | --only linux --images DIR]
 #                  [--firmware bios|uefi|both] [--tier native|release|both]
 #   tests/mpx5-den --iso ISO --elf KERNEL.elf --images DIR [--firmware bios|uefi|both]
@@ -160,9 +161,10 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|contract|contract-linux) ;; *) die "--only takes build, linux, contract or contract-linux" ;; esac
+case $only in ''|build|linux|contract|contract-linux|controller-check) ;; *) die "--only takes build, linux, contract, contract-linux or controller-check" ;; esac
 python3 -I -B "$here/mpx5-den.d/contract-selftest.py" || exit 1
 python3 -I -B "$here/mpx5-den.d/contract-producer-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-host-path-selftest.py" || exit 1
 if [ "$only" = contract ] || [ "$only" = contract-linux ]; then
     [ -n "$images" ] || die '--only contract needs --images DIR'
     failed=0
@@ -184,6 +186,10 @@ if [ -n "$iso$disk" ]; then
     [ -f "$iso$disk" ] || die "no image $iso$disk"
 fi
 need readelf python3 cmp
+if [ "$only" = controller-check ]; then
+    say 'PASS controller-check: real suite startup in the calling host environment; no engine or compiler run'
+    exit 0
+fi
 
 KEYS=$PAX_ROOT/user/console/den.keys
 DD=$here/mpx5-den.d
