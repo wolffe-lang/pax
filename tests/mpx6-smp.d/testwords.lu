@@ -102,6 +102,8 @@ var tick_tsc: u64 = 0 // the TSC at CPU 0's last tick
 var rate_tsc: u64 = 0 // the TSC at the measure's start (0: not begun)
 var rate_ns: u64 = 0 // the clock's nanoseconds there
 var tsc_hz: u64 = 0 // the rate (0: not measured yet; no known hold is made before it is)
+var slowcall: u64 = 0 // stage 3a, unit 2: pax.slowcall's MS (0: none)
+const SLOW_MARK: u64 = 0x5105ca11 // the probe's mark in getppid's first argument
 var next_hold: u64 = 0 // the tick at or after which the next known hold falls
 var rankflip: bool = false // px166 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
 var flipped: bool = false // the flip made
@@ -151,6 +153,15 @@ pub fn start() {
         }
     } else {
         log.line("testwords: the lock ledger has no pages (kernel/frames refused)")
+    }
+    // stage 3a, unit 2, amendment 2 (MEM-SHOOT-BUSY): a getppid with the probe's mark busy MS ms under the kernel lock
+    let sc = word_ms("pax.slowcall")
+    if sc != 0 {
+        // # Safety: written once here, at the boot, before any program runs.
+        unsafe { slowcall = sc }
+        log.put("testwords: pax.slowcall=")
+        log.dec(sc as int)
+        log.line(" (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel lock, interrupts off")
     }
     if boot_info.cmdline_has("pax.rankflip") {
         // # Safety: written once here, at the boot, before CPU 0's tick reads it.
@@ -238,6 +249,21 @@ pub fn op(r: u64) -> bool {
 
 fn test_panic() -> never {
     panic.fail("testwords: a test panic, cpu ", percpu.index())
+}
+
+/// Stage 3a, unit 2, amendment 2: kernel/user's getppid, under the kernel lock with interrupts off (SYSCALL's FMASK):
+/// given the probe's mark and `pax.slowcall=MS`, busy MS ms by kernel/clock before it answers, so a sibling's shootdown
+/// off the kernel lock reaches a processor inside a long kernel-lock call. Nothing otherwise.
+pub fn slow_call(a: u64) {
+    // # Safety: written once at the boot (`start`).
+    let ms = unsafe { slowcall }
+    if ms == 0 || a != SLOW_MARK {
+        return
+    }
+    let until = clock.now_ns() + ms * 1000000
+    while clock.now_ns() < until {
+        sync.relax()
+    }
 }
 
 /// kernel/interrupts' entry: the hold in CPU 0's ticks (0 without the word).
