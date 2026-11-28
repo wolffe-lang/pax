@@ -289,6 +289,17 @@ fn descend(t: u64, i: u64) -> u64 {
     descend_as(t, i, TABLE)
 }
 
+/// px166 (stage 3a, unit 2): 1 when entry `i` of the table at `t` is
+/// absent, so a `descend` of it that succeeds made a table frame; else 0.
+/// The maps below count their own table frames this way: kernel/frames'
+/// free count is moved by other processors' allocations and frees off the
+/// kernel lock, so a difference of it taken around a map can go below zero
+/// (the split's first boots: `overflow ./paging/paging.lu:623`) or count
+/// another's frames.
+fn fresh(t: u64, i: u64) -> u64 {
+    if entry(t, i) & P == 0 { 1 } else { 0 }
+}
+
 /// `descend`, an absent entry made with `flags` (TABLE, or USER_TABLE in
 /// the user half, px09).
 fn descend_as(t: u64, i: u64, flags: u64) -> u64 {
@@ -307,16 +318,6 @@ fn descend_as(t: u64, i: u64, flags: u64) -> u64 {
     e & ADDR
 }
 
-/// The PD that maps `va` in the structures at `pml4`, made as needed;
-/// 0 out of frames, 1 when the PDPT entry is a 1 GiB page.
-fn pd_of(pml4: u64, va: u64) -> u64 {
-    let pdpt = descend(pml4, index(va, 4))
-    if pdpt <= 1 {
-        return pdpt
-    }
-    descend(pdpt, index(va, 3))
-}
-
 /// Map the 4 KiB page at `va` to the frame at `pa` with `flags` (P is
 /// added) in the structures whose PML4 is at physical `pml4`. Returns
 /// how many table frames it allocated (0..3). Rows: `misaligned` (va or
@@ -330,14 +331,24 @@ pub fn map(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if !canonical(va) {
         return not_canonical
     }
-    let before = frames.free_count()
-    let pd = pd_of(pml4, va)
+    // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference
+    let n4 = fresh(pml4, index(va, 4))
+    let pdpt = descend(pml4, index(va, 4))
+    if pdpt == 0 {
+        return out_of_memory
+    }
+    if pdpt == 1 {
+        return large_page
+    }
+    let n3 = fresh(pdpt, index(va, 3))
+    let pd = descend(pdpt, index(va, 3))
     if pd == 0 {
         return out_of_memory
     }
     if pd == 1 {
         return large_page
     }
+    let n2 = fresh(pd, index(va, 2))
     let pt = descend(pd, index(va, 2))
     if pt == 0 {
         return out_of_memory
@@ -350,7 +361,7 @@ pub fn map(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         return already_mapped
     }
     set_entry(pt, i, pa | flags | P)
-    before - frames.free_count()
+    n4 + n3 + n2
 }
 
 /// Map the 2 MiB page at `va` to `pa` (both 2 MiB aligned) with `flags`
@@ -363,8 +374,17 @@ pub fn map_large(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if !canonical(va) {
         return not_canonical
     }
-    let before = frames.free_count()
-    let pd = pd_of(pml4, va)
+    // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`)
+    let n4 = fresh(pml4, index(va, 4))
+    let pdpt = descend(pml4, index(va, 4))
+    if pdpt == 0 {
+        return out_of_memory
+    }
+    if pdpt == 1 {
+        return large_page
+    }
+    let n3 = fresh(pdpt, index(va, 3))
+    let pd = descend(pdpt, index(va, 3))
     if pd == 0 {
         return out_of_memory
     }
@@ -376,7 +396,7 @@ pub fn map_large(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         return already_mapped
     }
     set_entry(pd, i, pa | flags | P | PS)
-    before - frames.free_count()
+    n4 + n3
 }
 
 /// The physical address `va` translates to in the structures at
@@ -593,7 +613,9 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if va >= USER_TOP {
         return not_canonical
     }
-    let before = frames.free_count()
+    // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference,
+    // which another processor's frees off the kernel lock can raise inside this call (an overflow panic)
+    let n4 = fresh(pml4, index(va, 4))
     let pdpt = descend_as(pml4, index(va, 4), USER_TABLE)
     if pdpt == 0 {
         return out_of_memory
@@ -601,6 +623,7 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if pdpt == 1 {
         return large_page
     }
+    let n3 = fresh(pdpt, index(va, 3))
     let pd = descend_as(pdpt, index(va, 3), USER_TABLE)
     if pd == 0 {
         return out_of_memory
@@ -608,6 +631,7 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if pd == 1 {
         return large_page
     }
+    let n2 = fresh(pd, index(va, 2))
     let pt = descend_as(pd, index(va, 2), USER_TABLE)
     if pt == 0 {
         return out_of_memory
@@ -620,7 +644,7 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         return already_mapped
     }
     set_entry(pt, i, pa | flags | US | P)
-    before - frames.free_count()
+    n4 + n3 + n2
 }
 
 /// Whether a user-mode read of `va` in the structures at `pml4` would
