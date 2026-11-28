@@ -527,6 +527,11 @@ const A_BORN: u64 = 6094
 // px166 (stage 3a, unit 2): the mm word of the space this area's process owns, word 6095 (notes/smp-mm-lock.md):
 // its page tables and the vm words of every area whose calls use that space are written holding it
 const A_MM: u64 = 6095
+// px166 (stage 3a, unit 2, amendment 13): the reservation of that word's next memory call entry, word 6096: the
+// reserving thread's (tid << 12) | (slot + 1), 0 for none. `mm_try` alone reads and writes it, under the kernel lock;
+// every other take ignores it
+const A_MMNEXT: u64 = 6096
+const MMNEXT_SLOT: u64 = 4095 // its low twelve bits: the slot + 1 (SLOTS is 1024)
 // `mm_take`'s saved RFLAGS for a nested take (no RFLAGS has every bit set)
 const MM_NESTED: u64 = 0xffffffffffffffff
 // amendment 12: the bound on one wait off the kernel lock for a busy mm word (`mm_wait_free`), kernel/tlb's TSC_BOUND
@@ -1706,54 +1711,122 @@ pub fn mm_take(s: u64) -> (u64, u64) {
     (w, tlb.lock(w))
 }
 
-/// px166 (stage 3a, unit 2, amendments 11 and 12): `mm_take`'s checks for
+/// px166 (stage 3a, unit 2, amendment 13): whether the reservation `r`
+/// names a live thread of the space thread `s` runs in, on a processor: its
+/// slot still holds its thread id, it is neither DEAD nor FREE, it runs in
+/// `s`'s space and it runs somewhere (W_CPU). A thread keeps a reservation
+/// only inside its memory call's entry, where it never leaves its processor.
+fn mm_next_live(r: u64, s: u64) -> bool {
+    if (r & MMNEXT_SLOT) == 0 || (r & MMNEXT_SLOT) > SLOTS {
+        return false
+    }
+    let t = (r & MMNEXT_SLOT) - 1
+    if field(t, offset_of(Thread, pid)) != r >> 12 {
+        return false
+    }
+    let st = field(t, offset_of(Thread, state))
+    if st == DEAD || st == FREE {
+        return false
+    }
+    field(t, offset_of(Thread, cr3)) == field(s, offset_of(Thread, cr3)) && slot_word(t, W_CPU) != 0
+}
+
+/// px166 (stage 3a, unit 2, amendments 11-13): `mm_take`'s checks for
 /// kernel/user's memory call entry, with no wait under the kernel lock:
-/// (word, saved, 0, 0) as `mm_take` gives them (taken, nested, or (0, 0)
-/// refused); (word, 0, h, g) when processor h - 1 holds the word, nothing
-/// taken: its give count read as g, which its give of the word moves past
-/// (`mm_wait_free`). No processor takes an mm word while this one holds the
-/// kernel lock, so a holder seen at two looks with its count read between
-/// them has not given the word back before that read (kernel/tlb's `unlock`
-/// counts after its release store), and a word that reads free stays free
-/// until the take here, whose first exchange succeeds.
-pub fn mm_try(s: u64) -> (u64, u64, u64, u64) {
+/// (word, saved, 0, 0, 0) as `mm_take` gives them (taken, nested, or
+/// refused); (word, 0, h, g, 0) when processor h - 1 holds the word, nothing
+/// taken: its give count read as g, which its give of the word moves past;
+/// (word, 0, h, g, t) when the word is free but reserved for another live
+/// thread (slot t - 1, on processor h - 1, whose give count read g): this
+/// entry defers to it. A busy word with no live reservation is reserved for
+/// this thread (amendment 13: the waiter names itself, so the sibling that
+/// just gave it yields its next entry); a stale reservation is cleared. No
+/// processor takes an mm word while this one holds the kernel lock, so a
+/// holder seen at two looks with its count read between them has not given
+/// the word back before that read (kernel/tlb's `unlock` counts after its
+/// release store), and a word that reads free stays free until the take
+/// here. `last` (the entry's rounds spent): the word taken whatever the
+/// reservation, waiting under the lock if it is busy, as `mm_take` waits.
+fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
     if !klock.held_here() {
         panic.fail("sched: an mm word taken without the kernel lock, cpu ", percpu.index())
     }
     if s >= SLOTS || field(s, offset_of(Thread, state)) == DEAD {
-        return (0, 0, 0, 0)
+        return (0, 0, 0, 0, 0)
     }
     let o = mm_owner(s)
     if o == 0 || !has_area(o) || field(o, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
-        return (0, 0, 0, 0)
+        return (0, 0, 0, 0, 0)
     }
     let w = own_area(o) + A_MM * 8
     if tlb.holds(w) {
-        return (w, MM_NESTED, 0, 0)
+        return (w, MM_NESTED, 0, 0, 0)
     }
-    let h = tlb.held_by(w)
-    if h != 0 {
-        let g = tlb.gives(h - 1)
-        if tlb.held_by(w) == h {
-            return (w, 0, h, g)
+    // # Safety: the cast only; the reservation's word, inside the area's PROC_AREA bytes (A_MMNEXT < 6144).
+    let na = unsafe { (own_area(o) + A_MMNEXT * 8) as *u64 }
+    let me = (field(s, offset_of(Thread, pid)) << 12) | (s + 1)
+    // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
+    var r = unsafe { na.read_volatile() }
+    if r != 0 && r != me && !mm_next_live(r, s) {
+        // # Safety: as above.
+        unsafe { na.write_volatile(0) }
+        r = 0
+    }
+    if !last {
+        let h = tlb.held_by(w)
+        if h != 0 {
+            let g = tlb.gives(h - 1)
+            if tlb.held_by(w) == h {
+                if r == 0 {
+                    // # Safety: as above.
+                    unsafe { na.write_volatile(me) }
+                }
+                return (w, 0, h, g, 0)
+            }
+        }
+        if r != 0 && r != me {
+            let t = (r & MMNEXT_SLOT) - 1
+            let x = slot_word(t, W_CPU)
+            return (w, 0, x, tlb.gives(x - 1), t + 1)
         }
     }
-    (w, tlb.lock(w), 0, 0)
+    if r == me {
+        // # Safety: as above.
+        unsafe { na.write_volatile(0) }
+    }
+    (w, tlb.lock(w), 0, 0, 0)
 }
 
-/// px166 (stage 3a, unit 2, amendments 11 and 12): kernel/user's memory
-/// call entry, off the kernel lock and holding no mm word (both refused by
-/// name: a wait under the lock is the convoy this replaces, and a wait
-/// holding a word could close a cycle): wait until processor h - 1, which
-/// held the word `mm_try` found busy, has given back an mm word since its
-/// count read g, at most MM_WAIT_BOUND cycles, interrupts off, answering
-/// this processor's mailbox on every turn (that processor may be waiting
-/// for this one's answer). It reads that processor's record alone, never
-/// the word: the word's area may be moved by a sibling's exec (`move_area`)
-/// or freed while this waits. A STOP for the end or a panic is answered
-/// here. It takes nothing: the caller takes the kernel lock again and tries
-/// from the start (ended in place meanwhile, it is refused).
-pub fn mm_wait_free(h: u64, g: u64) {
+/// px166 (stage 3a, unit 2, amendments 11-13): `mm_try_at` for a memory
+/// call's entry's tries (kernel/user's `mm_take_entry`).
+pub fn mm_try(s: u64) -> (u64, u64, u64, u64, u64) {
+    mm_try_at(s, false)
+}
+
+/// px166 (stage 3a, unit 2, amendment 13): the entry's last take, its
+/// rounds spent: the word taken under the kernel lock whatever the
+/// reservation, waiting there if it is busy (the bounded convoy), and its
+/// own reservation cleared.
+pub fn mm_take_last(s: u64) -> (u64, u64) {
+    let (w, saved, _h, _g, _t) = mm_try_at(s, true)
+    (w, saved)
+}
+
+/// px166 (stage 3a, unit 2, amendments 11-13): kernel/user's memory call
+/// entry, off the kernel lock and holding no mm word (both refused by name:
+/// a wait under the lock is the convoy this replaces, and a wait holding a
+/// word could close a cycle): wait until processor h - 1, which held the
+/// word `mm_try` found busy (or runs the thread it is reserved for, slot
+/// t - 1), has given back an mm word since its count read g, or (t not 0)
+/// that thread has left that processor, at most MM_WAIT_BOUND cycles,
+/// interrupts off, answering this processor's mailbox on every turn (that
+/// processor may be waiting for this one's answer). It reads that
+/// processor's record and the thread's slot word alone, never the word: the
+/// word's area may be moved by a sibling's exec (`move_area`) or freed while
+/// this waits. A STOP for the end or a panic is answered here. It takes
+/// nothing: the caller takes the kernel lock again and tries from the start
+/// (ended in place meanwhile, it is refused).
+pub fn mm_wait_free(h: u64, g: u64, t: u64) {
     if klock.held_here() {
         panic.fail("sched: an mm word waited for under the kernel lock, cpu ", percpu.index())
     }
@@ -1770,7 +1843,7 @@ pub fn mm_wait_free(h: u64, g: u64) {
             tlb.answer()
             sync.relax()
             // # Safety: as above.
-            done = unsafe { pax_rdtsc() } > until
+            done = unsafe { pax_rdtsc() } > until || (t != 0 && slot_word(t - 1, W_CPU) != h)
         }
     }
     sync.irq_restore(saved)
@@ -3015,6 +3088,9 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     // fork and clone take it around this copy)
     // # Safety: the child's area, PROC_AREA bytes mapped; A_MM < 6144.
     unsafe { ((to + A_MM * 8) as *u64).write_volatile(0) }
+    // amendment 13: and no reservation of it, which the copy may have carried for one of the caller's threads
+    // # Safety: as above; A_MMNEXT < 6144.
+    unsafe { ((to + A_MMNEXT * 8) as *u64).write_volatile(0) }
     // px88: a child's usage starts at zero (fork(2)), its own and its
     // children's.
     i = 0
