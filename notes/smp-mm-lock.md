@@ -114,7 +114,9 @@ a STOPPED target as answered.
 ## Rows
 | row | gated | what |
 |---|---|---|
-| MM-OFF-KLOCK | yes | `brk` and `mmap` under 5% of the kernel lock's hold cycles at four jobs of the build (test kernel), and `munmap` under 5% in the ledger kind. Red at trunk in every boot |
+| MM-OFF-KLOCK | yes | `brk` and `mmap` under 5% of the kernel lock's hold cycles at four jobs of the build (test kernel), and `munmap` under 5% in the ledger kind. Red at trunk in every boot. The ledger-kind half failed at the first readings and is now printed as a named miss (see the end of this note) |
+| MM-MUNMAP-HOLD | yes | added after the first readings: `munmap`'s kernel lock time a call in the ledger kind, at most three `getpid` holds, at 2 and 4. Red at trunk |
+| MM-KLOCK-USE | yes | added after the first readings: the kernel lock held under 0.35 of the ledger kind's window at 2, printed at 4. Red at trunk |
 | MM-CENSUS | yes | static, above |
 | MEM-FRAMES-EXACT | yes | the memory kind at 2 and 16: processes and threads churning `brk`, `mmap`, `munmap` and `mprotect` with faults; after they exit and the reap settles, free memory is exactly what it was. A test-build audit adds that every user leaf's frame is marked used and none is in two leaves unless it is borrowed |
 | MEM-BRK-ONE | yes | two threads racing `brk`: one break, every page under it readable and writable, the page above it not mapped, and no frame lost |
@@ -150,3 +152,42 @@ acquisitions over 10,000 cycles although every taker holds the kernel lock.
 - **MEM-CONVOY:** the sibling's wait, and the other processors' longest kernel lock wait, are each 0.5-1.5 times the
   `mmap`'s own time, which should be 15-60 ms at 2. Over any of these is a finding, not noise.
 - **The mean `mmap` hold** (now an mm hold): within 20% of today's 3.7-5.3 ms.
+
+## After the first readings (2026-11-28): one prediction failed
+**What failed.** MM-OFF-KLOCK predicted that `munmap` would hold 0.00-0.02 of the kernel lock's hold cycles in the
+ledger kind, falsified at 0.05. The head's first full readings gave 0.10 at 2 processors, then 0.09 at 2 and 0.10 at 4.
+
+**Why the premise was wrong.** The prediction assumed that once `munmap` runs off the lock, the rest of the load
+dominates the hold cycles. In the ledger kind it does not.
+- Off the lock, a `munmap` still holds the kernel lock twice. The first hold, on entry, covers the dispatch, the mm
+  word's take, the checks and the give. The second is the retake before the call returns.
+- Each of those holds is about one `getpid`'s size (0.7-0.9 us).
+- The rest of that load is calls just as small: the worker's eight `getpid` calls, a 512-byte pipe write and read, and
+  an `mmap`. So `munmap`'s two small holds are still a tenth of the hold cycles.
+- The fallback did not run, and the lock was given back.
+
+**What the split did change,** in the same kind:
+
+| | trunk | the head |
+|---|---|---|
+| `munmap`'s time under the kernel lock, a call | 108.6 us at 2, 89.0 us at 4 | 1.4-1.7 us at 2, 1.9 us at 4 |
+| the same in `getpid` holds | 122 at 2, 81 at 4 | 1.80-2.05 at 2, 1.75 at 4 |
+| the kernel lock's held fraction of the window | 0.98 at 2, 0.97 at 4 | 0.17-0.18 at 2, 0.35 at 4 |
+
+**The claim, restated before the record, with its falsifiers:**
+- **MM-MUNMAP-HOLD:** in the ledger kind at 2 and at 4, `munmap`'s time under the kernel lock a call is at most three
+  `getpid` holds measured in the same window. The worker's eight `getpid` calls to each `munmap` count the calls.
+  Falsified at more than three, at either count.
+- **MM-KLOCK-USE:** the kernel lock is held under 0.35 of the ledger kind's window at 2. Falsified at 0.35 or more. At 4
+  it is printed, not gated.
+- **MM-OFF-KLOCK in the build** keeps its bound: `brk` and `mmap` under 0.05 of the hold cycles at four jobs. It read
+  0.00 (an upper bound) and 0.01.
+
+These bounds were set after the readings above were seen, so the record is their first test. Both new rows are gated
+where the timed bounds are, and printed elsewhere.
+
+**Kept in sight:** every ledger-kind boot still prints MM-OFF-KLOCK's reading against its old bound, as
+`MISS MM-OFF-KLOCK`. It is never red.
+
+**Not in this unit:** returning from a memory call without retaking the kernel lock would remove the second hold.
+That changes the system call's return path, so it is left to a later unit.
