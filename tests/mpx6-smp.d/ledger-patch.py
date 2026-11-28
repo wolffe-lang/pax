@@ -15,7 +15,8 @@
 #                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
 #                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry()`; the memory call's
 #                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
-#                     round)`, `lockled.mm_fallback()`), and every line it removes comes back with
+#                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`), and every
+#                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path, and a kernel change under one of its hunks is red here before any build.
@@ -71,6 +72,8 @@ FORMS = [
     # after a wait), its waits off the kernel lock timed from a reading of its own and counted in their round, and its
     # fallback to the wait under the lock
     r'lockled\.mm_tried\(round, w, h\)',
+    # amendment 13: kernel/sched's try, a deferral to another thread's reservation and a stale reservation healed
+    r'lockled\.mm_(deferred|healed)\(\)( //.*)?',
     r'let tw = lockled\.now\(\)',
     r'lockled\.mm_offwait\(tw, round\)',
     r'lockled\.mm_fallback\(\)',
