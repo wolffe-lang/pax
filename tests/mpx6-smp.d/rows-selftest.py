@@ -1158,6 +1158,33 @@ case('ledger: CPU 0\'s longest hold kmain\'s first (`boot`, 320 ms), which the l
      why=r"\(c\) cpu 0's longest hold is kmain's first \(`boot`, 320\.0 ms\)")
 case('ledger: CPU 0\'s longest a system call\'s 30 ms, past the known hold: green', ledger_text(4, c0=(0.030, 'sys:9')),
      LG4, LEDGER3, set())
+# KLOCK-LEDGER (c), stage 3a, unit 2: the test kernel times the known hold at its own TSC rate, measured at the boot
+# against the HPET, and says it (`klock-ledger hz H`); the `test` key says its shortest hold. (c) then gates the count and
+# the SHORTEST hold within 19.0-21.0 ms at that rate (a host's stall only lengthens a hold); the longest is printed. A
+# probe whose own rate came out 2.6 % low (a busy host) no longer moves it.
+def khz(snaps, shortest_ms, hz=HZ):
+    out = []
+    for x in snaps:
+        x = re.sub(r'^(klock-ledger tsc \d+)$', rf'\1\nklock-ledger hz {hz}', x, flags=re.M)
+        x = re.sub(r'^(key test hold \d+ \d+ spin \d+ \d+ longest \d+)', rf'\1 shortest {int(shortest_ms * HZ / 1000)}', x,
+                   flags=re.M)
+        out.append(x)
+    return out
+
+
+case('ledger: the known hold at the kernel\'s own rate, the shortest within the band: green', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 20.0)), LG4, LEDGER3, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(c\) the known hold 3 times, the shortest 20\.0 ms at the kernel\'s '
+          r'3\.000 GHz, the longest 20\.4 ms')
+case('ledger: the probe\'s rate 2.6 % low (a busy host): the kernel\'s rate used, still green', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 20.0)).replace('SMP-PROBE tsc-hz 3000000000', 'SMP-PROBE tsc-hz 2922000000'), LG4,
+     LEDGER3, set(), says=r'\(c\) the known hold 3 times, the shortest 20\.0 ms at the kernel\'s 3\.000 GHz')
+case('ledger: a ledger that under-counts the known hold (the shortest 18.0 ms): red by (c)', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 18.0)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER'},
+     why=r'\(c\) the known hold: the shortest 18\.0 ms \(want 19\.0-21\.0 at the kernel\'s 3\.000 GHz\)')
+case('ledger: a ledger that over-counts the known hold (the shortest 21.5 ms): red by (c)', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 21.5)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER'},
+     why=r'\(c\) the known hold: the shortest 21\.5 ms \(want 19\.0-21\.0 at the kernel\'s 3\.000 GHz\)')
 case('ledger: one read and no done: red', ledger_text(4, reads=1, done=False), LG4, set(), {'KLOCK-LEDGER'},
      why=r'1 of 2 reads of /proc/pax-klock, no `SMP-LEDGER done`')
 
