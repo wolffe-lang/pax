@@ -260,6 +260,17 @@ def selftest():
                'kernel/tree/tree.lu': 'pub fn halt_volumes() -> u64 {\n    write_all()\n    0\n}\n\nfn write_all() {\n}\n'}
         run('a site after mm_take: green', {**END, 'kernel/futex/futex.lu':
             'fn key(a: u64) -> u64 {\n    let t = sched.mm_take(cur())\n    let p = paging.translate(a)\n    p\n}\n'}, True, True)
+        # amendment 11: the memory call's entry takes its word by `mm_take_entry` (kernel/user: `sched.mm_try`, and
+        # when the word is busy the kernel lock given back for the wait), and `sched.mm_try` takes it or says busy
+        run('a site after the memory call\'s entry, mm_take_entry: green', {**END, 'kernel/user/user.lu':
+            END['kernel/user/user.lu'] + '\nfn mem_call(nr: u64) -> u64 {\n    let (w, saved) = mm_take_entry(nr)\n'
+            '    vm.munmap(a, p, x, y)\n}\n'}, True, True)
+        run('a site after sched.mm_try: green', {**END, 'kernel/futex/futex.lu':
+            'fn key(a: u64) -> u64 {\n    let (w, s, busy) = sched.mm_try(cur())\n    let p = paging.translate(a)\n    p\n}\n'},
+            True, True)
+        run('a site after a bare busy check: red', {**END, 'kernel/futex/futex.lu':
+            'fn key(a: u64) -> u64 {\n    let b = tlb.holds(w)\n    let p = paging.translate(a)\n    p\n}\n'}, False, True,
+            says=r'^futex\.key -> paging\.translate')
         run('a site without the word: red, by module and function', {**END, 'kernel/futex/futex.lu':
             'fn key(a: u64) -> u64 {\n    let p = paging.translate(a)\n    p\n}\n'}, False, True,
             says=r'^futex\.key -> paging\.translate \(kernel/futex/futex\.lu:2\)$')
