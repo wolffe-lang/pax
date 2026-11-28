@@ -37,10 +37,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
     - MEM-SHOOT-BUSY: a sibling holds the kernel lock 2500 ms while another unmaps;
     - MEM-END: the end is asked while unmaps are under way.
   - It prints MEM-CONVOY, SHOOT-EXPOSURE and each word's waits. MM-OFF-KLOCK reads the memory calls' share of the
-    kernel lock's hold cycles, in the ledger kind and in SMP-BUILD on the test kernel.
+    kernel lock's hold cycles in SMP-BUILD on the test kernel.
+  - In the ledger kind, MM-MUNMAP-HOLD holds `munmap`'s kernel lock time a call to three `getpid` holds, and
+    MM-KLOCK-USE holds the lock's use under 0.35 of the window at 2. MM-OFF-KLOCK's share there is printed as a named
+    miss.
   - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
     previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
-  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`.
+  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`. The ledger
+    kind's `munmap` share failed at the first readings (0.09-0.10 against 0.05). The note says why and restates the
+    claim.
 
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
