@@ -84,23 +84,28 @@ def watched_calls(c):
     return [(m[1], m[2]) for m in CALL.finditer(c) if m[2] in WATCHED.get(m[1], ())]
 
 
+def held(mod, name):
+    # a named helper, or a body named `*_held` (its module's wrapper takes the word and calls it)
+    return (mod, name) in HELD or name.endswith('_held')
+
+
 def clause_a(fns):
     sites, misses = 0, []
     for (mod, name), (rel, _n, body) in sorted(fns.items()):
         if rel.startswith(OWN) or TEST_KERNELS.match(rel) or (mod, name) in EXEMPT:
             continue
         # a call to a held helper: the caller must have taken the word first (or be a held helper itself)
-        taken = (mod, name) in HELD
+        taken = held(mod, name)
         for n, c in body:
             for m in BARE.finditer(c):
-                if (mod, m[1]) in HELD and not taken and (mod, m[1]) != (mod, name):
+                if (mod, m[1]) in fns and held(mod, m[1]) and not taken and m[1] != name:
                     misses.append(f'{mod}.{name} -> {mod}.{m[1]} (held by its callers) ({rel}:{n})')
             if TAKE.search(c):
                 taken = True
         for m2 in [m for _n, c in body for m in CALL.finditer(c)]:
-            if (m2[1], m2[2]) in HELD and m2[1] != mod:
+            if (m2[1], m2[2]) in fns and held(m2[1], m2[2]) and m2[1] != mod:
                 misses.append(f'{mod}.{name} -> {m2[1]}.{m2[2]} (held by its callers, from outside its module) ({rel})')
-        if (mod, name) in HELD:
+        if held(mod, name):
             sites += sum(len(watched_calls(c)) for _n, c in body)
             continue
         taken = False
@@ -158,7 +163,7 @@ def rows(root):
     ends, found = clause_b(fns)
     why = []
     if misses:
-        why.append(f'(a) {len(misses)} of {sites} calls touch a user space without the space\'s mm word first: '
+        why.append(f'(a) {len(misses)} calls ({sites} sites in all) touch a user space without the space\'s mm word first: '
                    + '; '.join(misses[:12]) + (f'; and {len(misses) - 12} more' if len(misses) > 12 else ''))
     if not ends:
         why.append('(b) no `smp.stop_for_end()` found')
