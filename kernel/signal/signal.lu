@@ -1099,7 +1099,11 @@ pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
         addr = unsafe { pax_cr2() }
         // Nothing at the address is SEGV_MAPERR; a page that is there, or
         // reserved (PROT_NONE), and refuses the access is SEGV_ACCERR.
-        code = if err & 1 != 0 || vm.reserved(area(), addr) { SEGV_ACCERR } else { SEGV_MAPERR }
+        // px166 (stage 3a, unit 2): the reservations read under the space's mm word
+        let (mw, ms) = sched.mm_take(sched.self_slot())
+        let reserved = mw != 0 && vm.reserved(area(), addr)
+        sched.mm_give(mw, ms)
+        code = if err & 1 != 0 || reserved { SEGV_ACCERR } else { SEGV_MAPERR }
         if bus {
             code = BUS_ADRERR
         }
