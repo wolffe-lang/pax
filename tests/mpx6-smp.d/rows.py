@@ -255,6 +255,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and read back) while its parent's other thread maps and unmaps: every round read back, and the
                            sibling made calls meanwhile. The child takes its parent's word; a wrong word writes page
                            tables holding no word recorded for the space, kind 5, red at LOCK-RANK-CLEAN.
+              MM-ENTRY-ROUNDS  (amendment 13) the round each memory call entry was served at over the churn (its
+                           waiter reserves the word's next entry under the kernel lock): red without the forcing words
+                           when 1% or more of the entries that waited reached round 4 (served there, or fell back), or at
+                           2 on any fallback; printed with them; the tries after a wait not served, the deferrals to a
+                           reservation and the stale reservations healed printed.
               MEM-VFORK-WAIT  (amendment 12, a guard) six rounds, each a vfork child mapping and unmapping through its
                            parent's group's end while a sibling's brk holds the parent's word: every child finishes, no
                            call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
@@ -290,7 +295,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT']
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -515,10 +520,16 @@ def lock_parse(body):
     mmspin = dict(mem=int(sp[1]), fault=int(sp[2]), exec=int(sp[3]), other=int(sp[4])) if sp else None
     # amendment 12: ` refused R moved M`, the entries refused after a wait (ended in place while they waited) and those
     # that took a word other than the one they waited for (their area moved, or their space passed to them)
+    # amendment 13: ` served A B C D lost L deferred D healed H`, the entries served at rounds 1-4, the tries after a wait
+    # not served, the deferrals to a reservation and the stale reservations healed
     of = re.search(r'^mmoff waits (\d+) cycles (\d+) longest (\d+) rounds (\d+) fallbacks (\d+)'
-                   r'(?: refused (\d+) moved (\d+))?$', body, re.M)
+                   r'(?: refused (\d+) moved (\d+))?(?: served (\d+) (\d+) (\d+) (\d+) lost (\d+) deferred (\d+) '
+                   r'healed (\d+))?$', body, re.M)
     mmoff = dict(waits=int(of[1]), cycles=int(of[2]), longest=int(of[3]), rounds=int(of[4]), fallbacks=int(of[5]),
-                 refused=int(of[6]) if of[6] else None, moved=int(of[7]) if of[7] else None) if of else None
+                 refused=int(of[6]) if of[6] else None, moved=int(of[7]) if of[7] else None,
+                 served=tuple(int(of[i]) for i in range(8, 12)) if of[8] else None,
+                 lost=int(of[12]) if of[12] else None, deferred=int(of[13]) if of[13] else None,
+                 healed=int(of[14]) if of[14] else None) if of else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
@@ -605,6 +616,17 @@ def entry_offlock(pairs, wall, hz):
         off = (f"off the lock: {o['waits']} waits, the longest {lg / hz * 1000 if hz else 0:.2f} ms, at most {rd} rounds, "
                f"{o['fallbacks']} fallbacks")
     return dict(share=sp['mem'] / wall if wall else 0.0, by=by, off=off)
+
+
+def entry_rounds(pairs):
+    # amendment 13: over the windows, the entries served at rounds 1-4, the fallbacks, the tries after a wait not served,
+    # the deferrals and the stale reservations healed; None where a read has no round counts
+    if not pairs or any((b.get('mmoff') or {}).get('served') is None or (e.get('mmoff') or {}).get('served') is None
+                        for b, e in pairs):
+        return None
+    sv = [sum(e['mmoff']['served'][i] - b['mmoff']['served'][i] for b, e in pairs) for i in range(4)]
+    o = {k: sum(e['mmoff'][k] - b['mmoff'][k] for b, e in pairs) for k in ('fallbacks', 'lost', 'deferred', 'healed')}
+    return dict(served=sv, **o)
 
 
 def mm_calls(pairs, hz):
@@ -2325,6 +2347,34 @@ elif a.kind == 'memory':
                     txt = (f"the memory calls' entries spun {100 * en['share']:.2f}% of the window for an mm word under the "
                            f"kernel lock (under 1%); {en['off']}; {en['by']}")
                     (fail if en['share'] >= 0.01 else ok)('MM-ENTRY-OFFLOCK', txt)
+                # amendment 13: the round each entry was served at, the waiter reserving the word's next entry
+                er = entry_rounds([(l0, l1)])
+                if er is None:
+                    fail('MM-ENTRY-ROUNDS', 'no `served` counts on the `mmoff` line around the churn')
+                else:
+                    sv, fb = er['served'], er['fallbacks']
+                    waited = sv[1] + sv[2] + sv[3] + fb
+                    tail = sv[3] + fb
+                    pct = 100 * tail / waited if waited else 0.0
+                    counts = (f"the entries served at round 1, 2, 3, 4: {sv[0]}, {sv[1]}, {sv[2]}, {sv[3]}, {fb} fallbacks")
+                    rest = (f"{er['lost']} tries after a wait not served, {er['deferred']} deferrals to a reservation, "
+                            f"{er['healed']} stale reservations healed")
+                    if not waited:
+                        txt = f'the churn: no entry waited off the lock; {counts}; {rest}'
+                    else:
+                        txt = (f'the churn: {counts}; of the {waited} that waited {tail} reached round 4 ({pct:.2f}%, '
+                               f'under 1%{"" if pct < 1 else ": NOT held"}); {rest}')
+                    why = []
+                    if waited and pct >= 1:
+                        why.append(f'{tail} of the {waited} entries that waited reached round 4 ({pct:.2f}%, 1% or more)')
+                    if N == 2 and fb:
+                        why.append(f'{fb} fallbacks at 2 (none predicted)')
+                    if FORCING:
+                        ok('MM-ENTRY-ROUNDS', txt + FORCED_NOTE)
+                    elif why:
+                        fail('MM-ENTRY-ROUNDS', '; '.join(why) + f'; {counts}; {rest}')
+                    else:
+                        ok('MM-ENTRY-ROUNDS', txt)
             else:
                 fail('LOCK-WAIT', 'no lock ledger in /proc/pax-klock around the churn (no `lock-ranks` line)')
     else:
