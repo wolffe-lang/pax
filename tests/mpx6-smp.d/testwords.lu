@@ -164,6 +164,26 @@ pub fn start() {
         log.dec(sc as int)
         log.line(" (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel lock, interrupts off")
     }
+    // stage 3a, unit 2 (§8): the plants' forcing words, held by lockled (kernel/frames sits below this module)
+    let fg = word_ms("pax.framesgap")
+    let bg = word_ms("pax.brkgap")
+    let ss = word_ms("pax.shootslow")
+    lockled.set_gaps(fg, bg, ss)
+    if fg != 0 {
+        log.put("testwords: pax.framesgap=")
+        log.dec(fg as int)
+        log.line(" (a test kernel): kernel/frames' alloc off the kernel lock waits that many us between finding a free bit and claiming it")
+    }
+    if bg != 0 {
+        log.put("testwords: pax.brkgap=")
+        log.dec(bg as int)
+        log.line(" (a test kernel): kernel/vm's brk waits that many us between checking its pages and mapping them")
+    }
+    if ss != 0 {
+        log.put("testwords: pax.shootslow=")
+        log.dec(ss as int)
+        log.line(" (a test kernel): each shootdown request waits that many us between its sends and its wait")
+    }
     if boot_info.cmdline_has("pax.rankflip") {
         // # Safety: written once here, at the boot, before CPU 0's tick reads it.
         unsafe { rankflip = true }
@@ -608,6 +628,7 @@ pub fn ledger_clock(t0: u64, ns: u64) {
     // cycles * 10^6 / microseconds: no overflow below 1.8 * 10^13 cycles (an hour and more at 3 GHz)
     let hz = (mid - unsafe { rate_tsc }) * 1000000 / (dns / 1000)
     unsafe { tsc_hz = hz }
+    lockled.set_rate(hz) // stage 3a, unit 2: the forcing words' gaps timed at it
     log.put("testwords: the TSC runs at ")
     log.dec(hz as int)
     log.put(" Hz against kernel/clock over ")
