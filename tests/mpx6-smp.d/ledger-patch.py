@@ -241,6 +241,16 @@ def selftest():
         run('the memory call\'s retake keyed by another than its call: red', BASE, {**HOOKED, 'kernel/user/user.lu':
             HOOKED['kernel/user/user.lu'].replace('ledger_took_sys(nr, t0)', 'ledger_took_sys(0, t0)')}, False, True,
             says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (KLOCK-LEDGER (c), amendment 3): CPU 0's tick hands testwords kernel/clock's reading between
+        # two TSC reads (testwords sits below kernel/clock: its own `use clock` would close an import cycle through tlb)
+        CLOCK = 'use clock\n' + HOOKED['kernel/interrupts/interrupts.lu'].replace('    let t0 = testwords.ledger_now()\n',
+            '    let t2 = testwords.ledger_now()\n    testwords.ledger_clock(t2, clock.now_ns())\n    let t0 = testwords.ledger_now()\n')
+        run('the tick hands testwords the clock\'s reading: green', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu': CLOCK},
+            True, True)
+        run('the tick hands testwords a constant for the clock: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu':
+            CLOCK.replace('clock.now_ns()', '5')}, False, True, says=r"not of the ledger's forms")
+        run('the patch imports another module: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu':
+            CLOCK.replace('use clock', 'use paging')}, False, True, says=r"not of the ledger's forms")
         for word in ('lockled', 'smpdebug', 'rankflip', 'LOCK-RANK'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
                 kernel={**BASE, 'kernel/sched/sched.lu': f'pub fn run_next() {{\n    switch() // {word}\n}}\n'},
