@@ -396,39 +396,44 @@ def selftest():
             False, True, says=r"not of the ledger's forms")
         run('the memory call\'s release by the plain hook (no mm exception): green', BASE, {**HOOKED, 'kernel/user/user.lu':
             HOOKED['kernel/user/user.lu'].replace('ledger_gave_call()', 'ledger_gave()')}, True, True)
-        # amendment 11: the memory call's entry tries its word (kernel/tlb's `try_lock`, one exchange), and while it is
-        # busy gives the kernel lock back, waits off it and takes it again; after its rounds it waits under the lock
-        TRY_B = ('pub fn try_lock(w: u64) -> (bool, u64) {\n    let saved = sync.irq_save()\n    if !cas(w) {\n'
-                 '        sync.irq_restore(saved)\n        return (false, 0)\n    }\n    (true, saved)\n}\n')
-        TRY_H = ('pub fn try_lock(w: u64) -> (bool, u64) {\n    let saved = sync.irq_save()\n    let t0 = lockled.now()\n'
-                 '    if !cas(w) {\n        sync.irq_restore(saved)\n        return (false, 0)\n    }\n'
-                 '    lockled.took_try(w, t0)\n    (true, saved)\n}\n')
+        # amendments 11 and 12: the memory call's entry tries its word (two looks and a take that cannot wait), and while
+        # it is busy gives the kernel lock back, waits off it for the holder's give, and takes it again; after its rounds
+        # it waits under the lock. The wait's turn gains the guards' forcing gap (`pax.entrygap`)
+        WAIT_B = ('pub fn mm_wait_free(h: u64, g: u64) {\n    while !done {\n        done = tlb.gives(h - 1) != g\n'
+                  '        if !done {\n            tlb.answer()\n            sync.relax()\n        }\n    }\n}\n')
+        WAIT_H = WAIT_B.replace('            sync.relax()\n', '            sync.relax()\n            lockled.gap_entry()\n')
         ENTRY_B = ('fn mm_take_entry(nr: u64) -> (u64, u64) {\n    while round <= ROUNDS {\n'
-                   '        let (w, saved) = sched.mm_try(sched.self_slot())\n        klock.give_for_call()\n'
-                   '        sched.mm_wait_free(w)\n        klock.take_after_call()\n        sched.ambient_resume()\n'
+                   '        let (w, saved, h, g) = sched.mm_try(sched.self_slot())\n        if h == 0 {\n'
+                   '            return (w, saved)\n        }\n        klock.give_for_call()\n'
+                   '        sched.mm_wait_free(h, g)\n        klock.take_after_call()\n        sched.ambient_resume()\n'
                    '        round += 1\n    }\n    sched.mm_take(sched.self_slot())\n}\n')
         ENTRY_H = ('fn mm_take_entry(nr: u64) -> (u64, u64) {\n    while round <= ROUNDS {\n'
-                   '        let (w, saved) = sched.mm_try(sched.self_slot())\n        testwords.ledger_gave_call()\n'
-                   '        klock.give_for_call()\n        let tw = lockled.now()\n        sched.mm_wait_free(w)\n'
+                   '        let (w, saved, h, g) = sched.mm_try(sched.self_slot())\n        lockled.mm_tried(round, w, h)\n'
+                   '        if h == 0 {\n            return (w, saved)\n        }\n        testwords.ledger_gave_call()\n'
+                   '        klock.give_for_call()\n        let tw = lockled.now()\n        sched.mm_wait_free(h, g)\n'
                    '        lockled.mm_offwait(tw, round)\n        let t0 = testwords.ledger_now()\n'
                    '        klock.take_after_call()\n        testwords.ledger_took_sys(nr, t0)\n        sched.ambient_resume()\n'
                    '        round += 1\n    }\n    lockled.mm_fallback()\n    sched.mm_take(sched.self_slot())\n}\n')
-        TB = {**BASE, 'kernel/tlb/tlb.lu': BASE['kernel/tlb/tlb.lu'] + '\n' + TRY_B,
+        TB = {**BASE, 'kernel/sched/sched.lu': BASE['kernel/sched/sched.lu'] + '\n' + WAIT_B,
               'kernel/user/user.lu': BASE['kernel/user/user.lu'] + '\n' + ENTRY_B}
-        TH = {**HOOKED, 'kernel/tlb/tlb.lu': HOOKED['kernel/tlb/tlb.lu'] + '\n' + TRY_H,
+        TH = {**HOOKED, 'kernel/sched/sched.lu': HOOKED['kernel/sched/sched.lu'] + '\n' + WAIT_H,
               'kernel/user/user.lu': 'use lockled\n' + HOOKED['kernel/user/user.lu'] + '\n' + ENTRY_H}
-        run('the entry\'s try counted as a take, its waits off the lock timed, its fallback counted: green', TB, TH, True, True)
-        run('the try\'s take timed from a constant: red', TB, {**TH, 'kernel/tlb/tlb.lu': TH['kernel/tlb/tlb.lu'].replace(
-            'took_try(w, t0)', 'took_try(w, 0)')}, False, True, says=r"not of the ledger's forms")
-        run('the try\'s hook takes the word itself: red', TB, {**TH, 'kernel/tlb/tlb.lu': TH['kernel/tlb/tlb.lu'].replace(
-            '    lockled.took_try(w, t0)\n', '    lockled.took_try(w, t0)\n    lock(w)\n')}, False, True,
+        run('the entry\'s tries counted, its waits off the lock timed and gapped, its fallback counted: green', TB, TH,
+            True, True)
+        run('the entry\'s try counted in a constant round: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
+            'mm_tried(round, w, h)', 'mm_tried(2, w, h)')}, False, True, says=r"not of the ledger's forms")
+        run('the entry\'s try counted as refused whatever it took: red', TB, {**TH, 'kernel/user/user.lu':
+            TH['kernel/user/user.lu'].replace('mm_tried(round, w, h)', 'mm_tried(round, 0, h)')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the wait\'s gap hook takes a word: red', TB, {**TH, 'kernel/sched/sched.lu': TH['kernel/sched/sched.lu'].replace(
+            '            lockled.gap_entry()\n', '            lockled.gap_entry()\n            tlb.lock(w)\n')}, False, True,
             says=r"not of the ledger's forms")
         run('the entry\'s wait timed from a constant: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
             'mm_offwait(tw, round)', 'mm_offwait(0, round)')}, False, True, says=r"not of the ledger's forms")
         run('the entry\'s wait counted in a constant round: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
             'mm_offwait(tw, round)', 'mm_offwait(tw, 1)')}, False, True, says=r"not of the ledger's forms")
         run('the entry\'s hook waits a second time: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
-            '    lockled.mm_fallback()\n', '    lockled.mm_fallback()\n    sched.mm_wait_free(w)\n')}, False, True,
+            '    lockled.mm_fallback()\n', '    lockled.mm_fallback()\n    sched.mm_wait_free(h, g)\n')}, False, True,
             says=r"not of the ledger's forms")
         run('the entry\'s fallback counted with the word taken by the hook: red', TB, {**TH, 'kernel/user/user.lu':
             TH['kernel/user/user.lu'].replace('    lockled.mm_fallback()\n', '    lockled.mm_fallback()\n    tlb.lock(w)\n')},
