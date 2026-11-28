@@ -2,7 +2,20 @@
   "target": "a131d645e9eaa71bcb5782655707d3d125dd32a3",
   "previous": "291011dd016fab72643aa8a7dc8cc47b23e2906e",
   "merge185": "ideal",
-  "candidate_rows": {"PASS": 80, "FAIL": 0, "KNOWN-FAIL": 0, "XPASS": 0, "pin_passes": 4},
+  "ideal_rows": {"PASS": 80, "FAIL": 0, "KNOWN-FAIL": 0, "XPASS": 0, "pin_passes": 4},
+  "candidate_rows": {"PASS": 64, "FAIL": 16, "KNOWN-FAIL": 0, "XPASS": 0, "pin_passes": 4},
+  "pin_scope": {
+    "claim": "No row worse than the previous pin; the merge-refusal row is now correct.",
+    "issue": "den#190",
+    "issue_url": "https://github.com/wolffe-lang/den/issues/190",
+    "record_phrase": "unchanged from the old pin; den#190",
+    "semantic_exit": 1,
+    "helpers": {
+      "missing-upload": {"status": 2, "out": "", "err": "den: wire: io\n", "before": {}, "after": {}},
+      "missing-ssh": {"status": 2, "out": "", "err": "den: wire: Unsupported(ls-remote: io)\n", "before": {}, "after": {}}
+    },
+    "policy": "Only these two rows across all eight variants each may remain FAIL/raw1/suite1. Any different answer, including128/fatal, is a scope mismatch, not an automatic PASS. The raw suite exit stays1; an independent CI qualification may return0 only after the complete exact scope and all legacy predicates are verified. The expectation changes deliberately when den#190 is fixed."
+  },
   "merge185_refusal": {
     "status": 1,
     "stdout": "Exactly one Updating <before>..<target> line; hexadecimal prefixes of 7 through 40 digits bind the actual commits.",
