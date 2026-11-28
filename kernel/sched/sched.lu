@@ -529,6 +529,9 @@ const A_BORN: u64 = 6094
 const A_MM: u64 = 6095
 // `mm_take`'s saved RFLAGS for a nested take (no RFLAGS has every bit set)
 const MM_NESTED: u64 = 0xffffffffffffffff
+// amendment 12: the bound on one wait off the kernel lock for a busy mm word (`mm_wait_free`), kernel/tlb's TSC_BOUND
+// (1 s at 4 GHz)
+const MM_WAIT_BOUND: u64 = 4000000000
 const RU_CPU: u64 = 0 // TSC cycles its threads have run
 const RU_SYS: u64 = 1 // the part of them in system calls
 const RU_PEAK: u64 = 2 // the highest count of its space's mapped pages seen
@@ -1703,6 +1706,76 @@ pub fn mm_take(s: u64) -> (u64, u64) {
     (w, tlb.lock(w))
 }
 
+/// px166 (stage 3a, unit 2, amendments 11 and 12): `mm_take`'s checks for
+/// kernel/user's memory call entry, with no wait under the kernel lock:
+/// (word, saved, 0, 0) as `mm_take` gives them (taken, nested, or (0, 0)
+/// refused); (word, 0, h, g) when processor h - 1 holds the word, nothing
+/// taken: its give count read as g, which its give of the word moves past
+/// (`mm_wait_free`). No processor takes an mm word while this one holds the
+/// kernel lock, so a holder seen at two looks with its count read between
+/// them has not given the word back before that read (kernel/tlb's `unlock`
+/// counts after its release store), and a word that reads free stays free
+/// until the take here, whose first exchange succeeds.
+pub fn mm_try(s: u64) -> (u64, u64, u64, u64) {
+    if !klock.held_here() {
+        panic.fail("sched: an mm word taken without the kernel lock, cpu ", percpu.index())
+    }
+    if s >= SLOTS || field(s, offset_of(Thread, state)) == DEAD {
+        return (0, 0, 0, 0)
+    }
+    let o = mm_owner(s)
+    if o == 0 || !has_area(o) || field(o, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
+        return (0, 0, 0, 0)
+    }
+    let w = own_area(o) + A_MM * 8
+    if tlb.holds(w) {
+        return (w, MM_NESTED, 0, 0)
+    }
+    let h = tlb.held_by(w)
+    if h != 0 {
+        let g = tlb.gives(h - 1)
+        if tlb.held_by(w) == h {
+            return (w, 0, h, g)
+        }
+    }
+    (w, tlb.lock(w), 0, 0)
+}
+
+/// px166 (stage 3a, unit 2, amendments 11 and 12): kernel/user's memory
+/// call entry, off the kernel lock and holding no mm word (both refused by
+/// name: a wait under the lock is the convoy this replaces, and a wait
+/// holding a word could close a cycle): wait until processor h - 1, which
+/// held the word `mm_try` found busy, has given back an mm word since its
+/// count read g, at most MM_WAIT_BOUND cycles, interrupts off, answering
+/// this processor's mailbox on every turn (that processor may be waiting
+/// for this one's answer). It reads that processor's record alone, never
+/// the word: the word's area may be moved by a sibling's exec (`move_area`)
+/// or freed while this waits. A STOP for the end or a panic is answered
+/// here. It takes nothing: the caller takes the kernel lock again and tries
+/// from the start (ended in place meanwhile, it is refused).
+pub fn mm_wait_free(h: u64, g: u64) {
+    if klock.held_here() {
+        panic.fail("sched: an mm word waited for under the kernel lock, cpu ", percpu.index())
+    }
+    if percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
+        panic.fail("sched: an mm word waited for holding one, cpu ", percpu.index())
+    }
+    let saved = sync.irq_save()
+    // # Safety: boot/fpu.S's RDTSC.
+    let until = unsafe { pax_rdtsc() } + MM_WAIT_BOUND
+    var done = false
+    while !done {
+        done = tlb.gives(h - 1) != g
+        if !done {
+            tlb.answer()
+            sync.relax()
+            // # Safety: as above.
+            done = unsafe { pax_rdtsc() } > until
+        }
+    }
+    sync.irq_restore(saved)
+}
+
 /// px166 (stage 3a, unit 2): `mm_take` for the teardowns (an exit's drops,
 /// a file's cut of every space): the word taken even when `s` was ended in
 /// place, so the teardown waits for any call still in flight off the kernel
@@ -1743,7 +1816,8 @@ pub fn mm_take_live(pml4: u64) -> (u64, u64, bool) {
 /// caller's slot (`move_area`), the word's owner value with it, while the
 /// caller holds it (taken at the old place before the exec ended the
 /// others; no processor can wait at the old address, since every mm take
-/// is under the kernel lock, which the exec holds).
+/// is under the kernel lock, which the exec holds, and a memory call's wait
+/// off the lock watches the holder's processor, not the word: amendment 12).
 pub fn mm_give_self(saved: u64) {
     if saved != MM_NESTED {
         tlb.unlock(own_area(field(cur(), offset_of(Thread, lead))) + A_MM * 8, saved)
