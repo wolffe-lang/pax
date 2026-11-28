@@ -39,6 +39,9 @@
 //! hand each processor's open kernel lock hold's key in (`set_call`); the mm class's first take keeps it as the call
 //! that holds the class, its holds are summed by that call for the four memory calls, and the class's longest wait
 //! keeps the call it was made in and its holder's (the processor kernel/tlb's spin last saw, and that one's call).
+//! Amendment 11: the class's spin is summed by the class of the call it was made in (the test words': a memory call,
+//! a user fault, execve, any other), and kernel/user's memory call entry, which gives the kernel lock back while its
+//! word is busy, counts its waits off the lock (`mm_offwait`) and its fallbacks to a wait under it (`mm_fallback`).
 
 use percpu
 
@@ -82,8 +85,15 @@ const HCALL: u64 = 15 // CALL at this processor's first take of the mm class: th
 const LWCALL: u64 = 16 // the mm class's longest wait here (LONGWAIT): the call it was made in
 const LWHOLD: u64 = 17 // and its holder as the spin last saw it: (processor + 1) << 32 | that holder's HCALL
 const MMC: u64 = 18 // the mm class's holds by HCALL: mmap, mprotect, munmap, brk (sys:9-12), cycles then holds each
-const CPU_WORDS: u64 = 136 // eleven rows of ten, then twenty-six of its own: 1088 bytes
-const PER_PAGE: u64 = 3 // processors to a page (3264 bytes)
+// amendment 11 (the memory call's entry gives the kernel lock back while its word is busy): the class of CALL (the test
+// words': 0 other, 1 a memory call, 2 a user fault, 3 execve), the mm class's spin summed by it, and the memory calls'
+// entries' waits off the kernel lock
+const CLS: u64 = 26
+const MMS: u64 = 27 // four words: the spin of the takes made in each class
+const MMO: u64 = 31 // five words: the waits off the lock, their cycles, the longest and the most rounds since the read,
+// the fallbacks to a wait under the lock
+const CPU_WORDS: u64 = 146 // eleven rows of ten, then thirty-six of its own: 1168 bytes
+const PER_PAGE: u64 = 3 // processors to a page (3504 bytes)
 pub const PAGES: u64 = 22 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
@@ -286,7 +296,7 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
     if d() == 0 {
         return
     }
-    take_row(index_of(lock), t0, spun)
+    let _s = take_row(index_of(lock), t0, spun)
 }
 
 /// Stage 3a, unit 2: kernel/tlb's `lock`, once the word is held: the shoot word by its row, any other word (a space's
@@ -298,7 +308,7 @@ pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
         return
     }
     if index_of(lock) == SHOOT {
-        take_row(SHOOT, t0, spun)
+        let _s = take_row(SHOOT, t0, spun)
         return
     }
     let c = percpu.index()
@@ -306,7 +316,11 @@ pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
         return
     }
     let before = rd(row(c, MM, LONGWAIT))
-    take_row(MM, t0, spun)
+    let spin = take_row(MM, t0, spun)
+    let k = rd(own(c, CLS))
+    if k < 4 {
+        add(own(c, MMS + k), spin) // amendment 11: the spin, by the class of the call it was made in
+    }
     if rd(own(c, MMN)) == 1 {
         wr(own(c, HCALL), rd(own(c, CALL)))
     }
@@ -319,11 +333,57 @@ pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
 }
 
 /// Stage 3a, unit 2 (§13 (b)): the test words, at each kernel lock hold they open on processor `c`, its key.
-pub fn set_call(c: u64, key: u64) {
+pub fn set_call(c: u64, key: u64, cls: u64) {
     if d() == 0 || c >= MAXCPU {
         return
     }
     wr(own(c, CALL), key + 1)
+    wr(own(c, CLS), cls) // amendment 11: the class the test words gave it
+}
+
+/// Amendment 11: kernel/user's memory call entry, after a wait off the kernel lock for its busy mm word that began at
+/// `t0`, in its `round` (1 first): counted, timed, the longest and the most rounds kept.
+pub fn mm_offwait(t0: u64, round: u64) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    let n = tsc()
+    let w = if t0 != 0 && n > t0 { n - t0 } else { 0 }
+    add(own(c, MMO), 1)
+    add(own(c, MMO + 1), w)
+    if w > rd(own(c, MMO + 2)) {
+        wr(own(c, MMO + 2), w)
+    }
+    if round > rd(own(c, MMO + 3)) {
+        wr(own(c, MMO + 3), round)
+    }
+}
+
+/// Amendment 11: the entry, its rounds spent, waits for its word under the kernel lock as before.
+pub fn mm_fallback() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    add(own(c, MMO + 4), 1)
+}
+
+/// Amendment 11: processor `c`'s mm spin in class `k` (0 other, 1 memory calls, 2 faults, 3 execve).
+pub fn mm_spin(c: u64, k: u64) -> u64 {
+    if d() == 0 || c >= MAXCPU || k >= 4 {
+        return 0
+    }
+    rd(own(c, MMS + k))
+}
+
+/// Amendment 11: processor `c`'s off-lock entry word `i` (0 waits, 1 cycles, 2 the longest, 3 the most rounds, 4
+/// fallbacks).
+pub fn mm_off(c: u64, i: u64) -> u64 {
+    if d() == 0 || c >= MAXCPU || i >= 5 {
+        return 0
+    }
+    rd(own(c, MMO + i))
 }
 
 /// Stage 3a, unit 2 (§13 (b)): processor `c`'s longest mm wait's calls: (the call it waited in + 1, its holder's
@@ -344,10 +404,10 @@ pub fn mm_call_hold(c: u64, i: u64) -> (u64, u64) {
     (rd(own(c, MMC + 2 * i)), rd(own(c, MMC + 2 * i + 1)))
 }
 
-fn take_row(w: u64, t0: u64, spun: u64) {
+fn take_row(w: u64, t0: u64, spun: u64) -> u64 {
     let c = percpu.index()
     if w >= WORDS || c >= MAXCPU {
-        return
+        return 0
     }
     let n = tsc()
     let spin = if t0 != 0 && n > t0 { n - t0 } else { 0 }
@@ -378,6 +438,7 @@ fn take_row(w: u64, t0: u64, spun: u64) {
     }
     let b: u64 = 1 << w
     wr(own(c, HELD), held | b)
+    spin
 }
 
 /// kernel/sync's `release`, before its release store: the hold closed and counted.
@@ -593,6 +654,8 @@ pub fn reset_waits(c: u64) {
     }
     wr(own(c, LWCALL), 0) // stage 3a, unit 2 (§13 (b)): the longest mm wait's calls with it
     wr(own(c, LWHOLD), 0)
+    wr(own(c, MMO + 2), 0) // amendment 11: the longest wait off the lock and the most rounds, since the read
+    wr(own(c, MMO + 3), 0)
 }
 
 /// Processor `c`'s counter `i` (TOOK, GAVE, CONT, SPIN, HOLD, LONGEST, SLOW, LONGWAIT) for word `w`; 0 until the ledger
