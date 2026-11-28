@@ -4,15 +4,15 @@
 # tests/mpx6-smp.d/ledger.patch to its own copy of kernel/ (its hooks at each fresh take and release of the kernel
 # lock, and /proc/pax-klock), beside tests/mpx6-smp.d/testwords.lu in kernel/testwords' place. Two rows:
 #   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs, (stage 3a's first unit)
-#                     kernel/sync and (its second) kernel/user, kernel/tlb, kernel/sched, kernel/paging and kernel/heap
-#                     alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
+#                     kernel/sync and (its second) kernel/user, kernel/tlb, kernel/sched, kernel/paging, kernel/heap,
+#                     kernel/frames and kernel/vm alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
 #                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
 #                     `spun += 1`, `lockled.took(lock, t0, spun)`, `use clock`, `testwords.ledger_clock(t2,
 #                     clock.now_ns())`, `testwords.ledger_gave_call()`, `lockled.took_tlb(w, t0, spun)`,
 #                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
 #                     offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
-#                     `lockled.at_alloc()`), and every line it removes comes back with
+#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot()`), and every line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path, and a kernel change under one of its hunks is red here before any build.
@@ -23,8 +23,9 @@
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu', 'kernel/paging/paging.lu',
-         'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu', 'kernel/tlb/tlb.lu', 'kernel/user/user.lu')
+FILES = ('kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
+         'kernel/paging/paging.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
+         'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
     r'',
     r'//.*',
@@ -54,6 +55,8 @@ FORMS = [
     r'lockled\.mm_for\(w, field\(o, offset_of\(Thread, cr3\)\)\)',
     r'lockled\.at_table\(pml4, va, tlb\.user_of\(pml4\)\)( //.*)?',
     r'lockled\.at_alloc\(\)( //.*)?',
+    # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
+    r'lockled\.gap_(frames|brk|shoot)\(\)( //.*)?',
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK')
 
