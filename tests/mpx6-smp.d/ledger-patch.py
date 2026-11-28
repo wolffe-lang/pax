@@ -203,7 +203,7 @@ HOOKED = {
     # stage 3a, unit 2: kind 4 at the switch, the mm word's recorded PML4 for kind 5
     'kernel/sched/sched.lu': 'use lockled\nuse tlb\n\nfn run_next() -> u64 {\n    lockled.at_switch(percpu.index())\n    switch()\n}\n\n'
                              'pub fn mm_take(s: u64) -> (u64, u64) {\n    let w = own_area(o) + A_MM * 8\n'
-                             '    lockled.mm_for(w, field(o, offset_of(Thread, cr3)))\n    (w, tlb.lock(w))\n}\n',
+                             '    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))\n    (w, tlb.lock(w))\n}\n',
     # the shoot word and the mm class counted as kernel/sync's words are
     'kernel/tlb/tlb.lu': 'use lockled\nuse percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n'
                          '    let t0 = lockled.now()\n    var spun: u64 = 0\n    while !held {\n        if !held {\n            spun += 1\n'
@@ -314,6 +314,10 @@ def selftest():
             False, True, says=r"not of the ledger's forms")
         run('mm_for records a PML4 other than the owner\'s: red', BASE, {**HOOKED, 'kernel/sched/sched.lu':
             HOOKED['kernel/sched/sched.lu'].replace('field(o, offset_of(Thread, cr3))', 'field(s, offset_of(Thread, cr3))')},
+            False, True, says=r"not of the ledger's forms")
+        run('mm_for records the cr3 whether or not the area owns it (a vfork child\'s own word passes): red', BASE,
+            {**HOOKED, 'kernel/sched/sched.lu': HOOKED['kernel/sched/sched.lu'].replace(
+                'field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3))', 'field(o, offset_of(Thread, cr3))')},
             False, True, says=r"not of the ledger's forms")
         run('kind 5\'s hook told no other processor runs the space: red', BASE, {**HOOKED, 'kernel/paging/paging.lu':
             HOOKED['kernel/paging/paging.lu'].replace('tlb.user_of(pml4)', '0')}, False, True,
