@@ -37,10 +37,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
     - MEM-SHOOT-BUSY: a sibling holds the kernel lock 2500 ms while another unmaps;
     - MEM-END: the end is asked while unmaps are under way.
   - It prints MEM-CONVOY, SHOOT-EXPOSURE and each word's waits. MM-OFF-KLOCK reads the memory calls' share of the
-    kernel lock's hold cycles, in the ledger kind and in SMP-BUILD on the test kernel.
+    kernel lock's hold cycles in SMP-BUILD on the test kernel.
+  - In the ledger kind, MM-MUNMAP-HOLD holds `munmap`'s kernel lock time a call to three `getpid` holds, and
+    MM-KLOCK-USE holds the lock's use under 0.35 of the window at 2. MM-OFF-KLOCK's share there is printed as a named
+    miss.
   - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
     previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
-  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`.
+  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`. The ledger
+    kind's `munmap` share failed at the first readings (0.09-0.10 against 0.05). The note says why and restates the
+    claim.
 
 - **ext4's inode flags on ext2 and ext3 are damage** (pax#549). On a volume without the extent feature, an inode
   carrying EXTENTS_FL (0x80000) or INLINE_DATA_FL (0x10000000) was read as fifteen block pointers. Pinned e2fsck
