@@ -1486,13 +1486,21 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         put_word(f, W_RAX, refuse_nproc())
         return f
     }
+    // px166 (stage 3a, unit 2): the area's vm words copied whole, under the space's mm word
+    let (mw, ms) = sched.mm_take(sched.self_slot())
+    if mw == 0 {
+        put_word(f, W_RAX, NEG_EAGAIN)
+        return f
+    }
     let s = sched.clone_current(f, usp, 0)
     if refused_slot(s) {
+        sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_clone(s))
         return f
     }
     files.inherit(sched.proc_area(s)) // px17: shared open files
     vm.inherit(sched.proc_area(s)) // px62: its copy of the mapping records holds their files too
+    sched.mm_give(mw, ms)
     if flags & CLONE_CLEAR_SIGHAND != 0 {
         reset_handlers(sched.proc_area(s))
     }
@@ -1520,20 +1528,29 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
         put_word(f, W_RAX, refuse_nproc())
         return f
     }
+    // px166 (stage 3a, unit 2): the space and the area's vm words copied whole, under the space's mm word
+    let (mw, ms) = sched.mm_take(sched.self_slot())
+    if mw == 0 {
+        put_word(f, W_RAX, NEG_EAGAIN)
+        return f
+    }
     let space = paging.copy_user(pml4, sched.pml4())
     if space == 0 {
+        sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_with(R_NOMEM, NEG_ENOMEM))
         return f
     }
     let s = sched.clone_current(f, usp, space)
     if refused_slot(s) {
         let _freed = paging.free_user(space)
+        sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_clone(s))
         return f
     }
     let a = sched.proc_area(s)
     files.inherit(a)
-    vm.inherit(a) // px62: the child's mapping records hold their files (its space maps the same file frames, kernel/paging's `copy_user`)
+    vm.inherit(a)
+    sched.mm_give(mw, ms) // px62: the child's mapping records hold their files (its space maps the same file frames, kernel/paging's `copy_user`)
     if flags & CLONE_CLEAR_SIGHAND != 0 {
         reset_handlers(a)
     }
