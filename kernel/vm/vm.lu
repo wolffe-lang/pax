@@ -1349,6 +1349,10 @@ pub fn cut_maps(ino: u64, size: u64) {
     while s < sched.top() { // px126: the slots in use
         let (a, pml4) = sched.space_of(s)
         if a != 0 && pml4 != 0 {
+            // px166 (stage 3a, unit 2): each space's mm word in turn (`s` leads a
+            // live process: its own word), under the kernel lock (kernel/files'
+            // `resize`); a call of its in flight off the lock finishes first
+            let (mmw, mms) = sched.mm_take_end(s)
             var noted = false // px88: the process's peak, once, before its first page goes
             var r: u64 = 0
             while r < MAPS {
@@ -1372,6 +1376,7 @@ pub fn cut_maps(ino: u64, size: u64) {
                 }
                 r += 1
             }
+            sched.mm_give(mmw, mms)
         }
         s += 1
     }
