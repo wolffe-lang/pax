@@ -194,7 +194,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            `testwords: LOCK-RANK …` line: no word taken out of rank anywhere in the boot.
   ledger (--lockled)
               KLOCK-LEDGER (d) at each read, `lock-ranks checked` and every word given back as often as taken on every
-                           processor (the reader holds the kernel lock, and every word is taken inside it).
+                           processor (the reader holds the kernel lock, and every word is taken inside it; since stage
+                           3a's second unit shoot, frames and the mm class are taken off it too, so one held on a
+                           processor at a read, taken once more than given, is said, not red).
               LOCK-WAIT    each word over the window: its spin summed over the processors against the wall, its
                            contended acquisitions and its takes (printed, never gated here). Stage 3a's second unit:
                            contended is a take whose first look found the word held or whose first exchange failed,
@@ -402,6 +404,8 @@ def klock_parse(body):
 # prints the longest such hold per window against the wait's 1 s bound.
 MEM_KEYS = {'sys:9', 'sys:10', 'sys:11', 'sys:12', 'sys:25', 'sys:26', 'sys:28'}
 SHOOT_BOUND = 4000000000  # kernel/tlb's TSC_BOUND: a shootdown's wait, in TSC cycles (1 s at 4 GHz)
+# lockled's words taken off the kernel lock since stage 3a's second unit (KLOCK-LEDGER (d) allows one held per processor)
+OFF_LOCK_WORDS = ('shoot', 'frames', 'mm')
 
 
 def shoot_exposure(p1, hz, lead=True):
@@ -1631,6 +1635,7 @@ elif a.kind == 'ledger':
         # ranks checked and every word given back as often as taken on every processor; LOCK-WAIT printed
         if a.lockled:
             lp = {r: lock_parse(reads[r]) for r in (0, 1)}
+            inflight = []
             if not all(lp.values()):
                 why.append('(d) no lock ledger in /proc/pax-klock (no `lock-ranks` line)')
             else:
@@ -1638,17 +1643,22 @@ elif a.kind == 'ledger':
                     if not lp[r]['checked']:
                         why.append(f'(d) /proc/pax-klock says `lock-ranks off` at read {r}')
                     for (word, i), c in sorted(lp[r]['words'].items()):
-                        if c['took'] != c['gave']:
+                        # stage 3a, unit 2: shoot, frames and the mm class are taken off the kernel lock too, so a read
+                        # can find one held on a processor: one more taken than given, said
+                        if word in OFF_LOCK_WORDS and c['took'] == c['gave'] + 1:
+                            inflight.append(f'at read {r} {word} held off the kernel lock on cpu {i}')
+                        elif c['took'] != c['gave']:
                             why.append(f'(d) a word not given back: read {r}: {word} cpu {i} took {c["took"]} and '
                                        f'gave {c["gave"]}')
                     for word, c in sorted(lp[r]['all'].items()):  # stage 3a, unit 2: each word's sum
-                        if c['took'] != c['gave'] and not any(k[0] == word for k in lp[r]['words']):
+                        held_off = word in OFF_LOCK_WORDS and 0 < c['took'] - c['gave'] <= N
+                        if c['took'] != c['gave'] and not held_off and not any(k[0] == word for k in lp[r]['words']):
                             why.append(f'(d) a word not given back: read {r}: {word} took {c["took"]} and gave '
                                        f'{c["gave"]}')
                 nw = len({w for w, _ in lp[1]['words']} | set(lp[1]['all']))
                 ncpu = len({i for _, i in lp[1]['words']}) or N
                 said[-1] += (f'; (d) every word given back as often as taken ({nw} word{"" if nw == 1 else "s"}, '
-                             f'{ncpu} processor{"" if ncpu == 1 else "s"})')
+                             f'{ncpu} processor{"" if ncpu == 1 else "s"})' + ''.join(f'; {x}' for x in inflight))
                 ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'], hz)) + ' (printed)')
         ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
