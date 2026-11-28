@@ -12,7 +12,9 @@
 #    boots' logs still under PAX_BUILD; SMP_BUILD_KERNEL=test SMP-BUILD's image with the test build's kernel, whose
 #    lock ledger bench prints around each batch; SMP_BUILD_AGAINST=ELF SMP-BUILD-COST against that shipped kernel;
 #    SMP_SHIPPED_AGAINST=ELF TESTWORDS-LEDGER-ELF also holds the native tier's shipped kernel to that ELF where the
-#    machine loads it: .text byte for byte, the rest but the commit stamp, tests/mpx6-smp.d/elf-same.py)
+#    machine loads it: .text byte for byte, the rest but the commit stamp, tests/mpx6-smp.d/elf-same.py; and, since
+#    stage 3a's second unit, each tier's shipped kernel to a second build of it from a separate clone, the same way:
+#    the A/A form)
 #
 # The rows' own proof first (rows-selftest.py: synthetic boots, each row seen red and green), the
 # harness's processor knob (knob-selftest.sh: PAX_SMP through tools/qemu-run and tools/tour) and the
@@ -219,10 +221,24 @@ for tier in $tiers; do
         if [ -n "${SMP_SHIPPED_AGAINST:-}" ] && [ "$tier" = native ]; then
             same=$(python3 -I -B tests/mpx6-smp.d/elf-same.py "$work/kmain_console.elf" "$SMP_SHIPPED_AGAINST") || samerc=1
         fi
-        if [ "$tw" = 4 ] && [ -z "$sw" ] && [ "$samerc" = 0 ]; then
-            echo "PASS TESTWORDS-LEDGER-ELF $tier: the test build holds the lock ledger's text and state and the lock ranks'; the shipped one no ledger text, state or /proc/pax-klock, no lock rank${same:+; against $(basename "$(dirname "$SMP_SHIPPED_AGAINST")")/$(basename "$SMP_SHIPPED_AGAINST") $same}"
+        # stage 3a, unit 2 (the A/A form, the freeze's ruling; the comparison against trunk retires, since the shipped
+        # kernel changes by design): this tier's shipped kernel built a second time from a separate clone of this commit,
+        # equal to the first where the machine loads it but for the commit stamp (elf-same.py), so nothing of the test
+        # build's patch, nor of this checkout's own state, reaches the shipped kernel
+        aa= aarc=0 aaco=$work/aa-clone
+        rm -rf "$aaco" "$work/aa"
+        # (safe.directory on the command line: a container's user need not own the checkout it mounts)
+        if git -c safe.directory='*' clone -q --shared "$PAX_ROOT" "$aaco" \
+            && (cd "$aaco" && tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$work/aa") > "$work/aa.log" 2>&1; then
+            aa=$(python3 -I -B tests/mpx6-smp.d/elf-same.py "$work/kmain_console.elf" "$work/aa/kmain_console.elf") || aarc=1
         else
-            echo "FAIL TESTWORDS-LEDGER-ELF $tier: test build $tw of 4 marks (the ledger's \`klock-ledger tsc \`, its \`ledger\`, the rank report's \`LOCK-RANK \`, lockled's \`dir\`), shipped ${sw:-none} (want 4 and none)${same:+; against $SMP_SHIPPED_AGAINST $same}"; rc=1
+            aa="the second build (a separate clone) failed: $(tail -n 3 "$work/aa.log" 2>/dev/null | tr '\n' ' ')" aarc=1
+        fi
+        rm -rf "$aaco"
+        if [ "$tw" = 4 ] && [ -z "$sw" ] && [ "$samerc" = 0 ] && [ "$aarc" = 0 ]; then
+            echo "PASS TESTWORDS-LEDGER-ELF $tier: the test build holds the lock ledger's text and state and the lock ranks'; the shipped one no ledger text, state or /proc/pax-klock, no lock rank; built again from a separate clone, $aa${same:+; against $(basename "$(dirname "$SMP_SHIPPED_AGAINST")")/$(basename "$SMP_SHIPPED_AGAINST") $same}"
+        else
+            echo "FAIL TESTWORDS-LEDGER-ELF $tier: test build $tw of 4 marks (the ledger's \`klock-ledger tsc \`, its \`ledger\`, the rank report's \`LOCK-RANK \`, lockled's \`dir\`), shipped ${sw:-none} (want 4 and none); built again from a separate clone: $aa${same:+; against $SMP_SHIPPED_AGAINST $same}"; rc=1
         fi
         gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
             -o "$work/smpprobe" tests/mpx6-smp.d/probe.c
