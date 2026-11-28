@@ -137,6 +137,17 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            (`(a second panic, cpu K's first): testwords: a test panic`) once, each whole (texts, not
                            lines: kernel/panic's print token serializes them, but its wait is bounded); the rest as
                            SMP-PANIC-STOP.
+  panicbusy   MEM-PANIC-STOP (amendment 15) the test build given `pax.slowcall=500 pax.panicbusy=20` at 4: the busy
+                           round (thread A busy under the kernel lock, interrupts off; thread B's munmap off it,
+                           waiting on A), and 20 ms before A's call ends the test kernel names the request that waits
+                           on A (`testwords: panicbusy: cpu A busy …; a request waits on it from cpu B; op 3 to cpu C`)
+                           and sends op 3 to C, which panics: the panic's STOP reaches B inside its wait. Green: that
+                           line, the test panic's text once, `panic: halt`, B not named late (`cpus: cpu B did not stop
+                           for the panic`: its wait does not answer its own STOP), no second panic and no `did not
+                           answer a shootdown` (a STOPPED target not counted as answered); A late is printed (it
+                           answers when its call ends). Under KVM, no other processor late and every processor halted
+                           with interrupts off in the last dump (printed under TCG). A line saying no op was sent is
+                           red, not forced.
   testwords   SMP-TESTWORDS  the shipped kernel given `pax.nopoweroff pax.panictest=2`: each word ignored by name
                            (`testwords: W ignored (not a test kernel)`), root's power-off powers off (QEMU's status 0),
                            no PANIC, and neither `testwords.fire` nor `testwords.test_panic` in its ELF (the suite's
@@ -189,7 +200,7 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
   tests/mpx6-smp.d/ledger.patch). /proc/pax-klock gains `lock-ranks checked|off` and a line per word and processor
   that took it: `lock WORD cpu C took N gave G contended K spin S hold H longest L`. --lockled (the suite's, for the
   test-built kinds, whose boots all have `pax.smpdebug`) asks these:
-  end-nooff, panic, panic2, leave, ledger (--lockled)
+  end-nooff, panic, panic2, leave, ledger, panicbusy (--lockled)
               LOCK-RANK-CLEAN  `testwords: pax.smpdebug (a test kernel): lock-ranks checked` at the start, and no
                            `testwords: LOCK-RANK …` line: no word taken out of rank anywhere in the boot.
   ledger (--lockled)
@@ -296,14 +307,15 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS']
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
+        'MEM-PANIC-STOP']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank', 'memory'))
+                                                  'rank', 'memory', 'panicbusy'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--smp', required=True, type=int)
@@ -1324,6 +1336,54 @@ elif a.kind in ('panic', 'panic2'):
         fail(row, why[0], why[1:] + info)
     else:
         ok(row, f'{1 + want2} test panic{"s" if want2 else ""}, one owner; every processor stopped, interrupts off')
+elif a.kind == 'panicbusy':
+    # amendment 15: a panic's STOP while an off-lock requester (B) waits on a processor busy under the kernel lock (A):
+    # B's wait must answer its own STOP (B stopped, never named late) and count a STOPPED target as answered (no second
+    # panic `did not answer a shootdown` once A answers the STOP that overwrote B's request)
+    row = 'MEM-PANIC-STOP'
+    why, info = [], []
+    pb = re.search(r'^testwords: panicbusy: cpu (\d+) busy under the kernel lock, interrupts off; a request waits on it '
+                   r'from cpu (\d+); op 3 to cpu (\d+)$', text, re.M)
+    late = [int(k) for k in re.findall(r'^cpus: cpu (\d+) did not stop for the panic$', text, re.M)]
+    if not pb:
+        nf = re.search(r'^testwords: panicbusy: .*$', text, re.M)
+        why.append(f'not forced: {nf[0]}' if nf else 'no `testwords: panicbusy` line (the slow call never ran under '
+                                                     '`pax.panicbusy`)')
+    else:
+        ca, cb, cc = (int(x) for x in pb.groups())
+        if cb in late:
+            why.append(f'the requester, cpu {cb}, did not stop for the panic: its wait for cpu {ca} (busy under the '
+                       f'kernel lock) did not answer its own STOP')
+        seconds = re.findall(r'^.*\(a second panic, cpu \d+\'s first\).*$', text, re.M)
+        if seconds:
+            why.append(f'a second panic: {seconds[0]}')
+        if 'did not answer a shootdown' in text and not seconds:
+            why.append('`did not answer a shootdown` said')
+        firsts = re.findall(r'PANIC testwords: a test panic, cpu ', text)
+        if len(firsts) != 1:
+            why.append(f'{len(firsts)} test panics, want 1 (op 3 to cpu {cc})')
+        if not re.search(r'^panic: halt$', text, re.M):
+            why.append('no `panic: halt`')
+        others = [k for k in late if k not in (ca, cb)]
+        ds = [parse_dump(d) for d in dumps()]
+        last = ds[-1] if ds else {}
+        wrong = [(k, hex(c.get('rip') or 0), c.get('hlt'), hex(c.get('rfl') or 0)) for k, c in sorted(last.items())
+                 if not (c.get('hlt') == 1 and c.get('rfl') is not None and not c['rfl'] & 0x200
+                         and (c.get('rip') or 0) >= KERNEL)]
+        facts = (f'the busy cpu {ca} {"late, as it may be (it answers when its call ends)" if ca in late else "stopped"}; '
+                 f'other late {others or "none"}; not halted with interrupts off: {wrong or ("none" if ds else "no dumps")}')
+        if TIMED:
+            if others:
+                why.append(f'processors late for the panic\'s stop: {others}')
+            if not ds or len(last) != N or wrong:
+                why.append(f'not every processor halted with interrupts off: {wrong or len(last)}')
+        else:
+            info.append(f'{UNTIMED}; {facts}')
+    if why:
+        fail(row, why[0], why[1:] + info)
+    else:
+        ok(row, f'the panic\'s STOP met cpu {cb}\'s wait for cpu {ca}, busy under the kernel lock: cpu {cb} stopped, no '
+                f'second panic; {facts}')
 elif a.kind == 'testwords':
     # the shipped kernel given both test words: each ignored by name, root's power-off powers off, no PANIC,
     # and no test op or test panic in its ELF
@@ -2439,7 +2499,7 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
