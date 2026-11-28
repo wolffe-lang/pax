@@ -62,6 +62,16 @@ def validate_snapshot(s):
         assert set(e)=={'kind','mode','data'} and e['kind'] in ('D','F','L') and 0<=e['mode']<=0o7777
         assert len(bytes.fromhex(e['data']))<=2*1024*1024
 
+def pull_reporting(before,old,new,stderr):
+    if stderr=='':return True
+    config=data(before,'.git/config').decode()
+    sections=re.findall(r'(?ms)^\[remote "origin"\]\n(.*?)(?=^\[|\Z)',config)
+    assert len(sections)==1
+    urls=re.findall(r'(?m)^\s*url = (file:///[^\r\n]+/symlink-src)\n',sections[0])
+    assert len(urls)==1
+    hit=re.fullmatch(r'From '+re.escape(urls[0])+r'\n   ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})  main +-> origin/main\n',stderr)
+    return bool(hit and old!=new and old.startswith(hit[1]) and new.startswith(hit[2]))
+
 def judge(r):
     def result(kind,raw,suite,why=''):return dict(kind=kind,raw_exit=raw,suite_exit=suite,reason=why)
     try:
@@ -112,7 +122,8 @@ def judge(r):
         elif name=='submodule-policy':
             assert status!=0 and "transport 'file' not allowed" in err and 'child/.git' not in after
         elif name=='symlink-pull':
-            assert status==0 and err=='' and after['link']['kind']=='L' and after['link']['mode']==0o777
+            assert status==0 and after['link']['kind']=='L' and after['link']['mode']==0o777
+            assert pull_reporting(before,head(before),head(after),err)
             assert bytes.fromhex(after['link']['data'])==b'file.txt' and data(after,'file.txt')==b'sample\n'
             assert head(after)!=head(before)
             body=object_body(after,head(after),'commit');tree=re.match(rb'tree ([0-9a-f]{40})\n',body)[1].decode()
