@@ -72,6 +72,8 @@ const P_CYC: u64 = 4 // its entries' spin cycles
 const P_N: u64 = 5 // its fresh takes
 const L_CYC: u64 = 6 // its longest hold's cycles, since the boot
 const M_CYC: u64 = 7 // stage 3a, unit 2: its shortest hold's cycles since the previous read (0: none closed)
+const KEY_LINE: u64 = 110 // stage 3a, unit 2: a key's line at most (with its switched and kernel-thread cycles)
+const LOCK_LINE: u64 = 120 // a per-processor lock line at most
 // a processor's words
 const C_SPIN: u64 = 0
 const C_FRESH: u64 = 1
@@ -669,7 +671,7 @@ fn put_dec(base: u64, at: u64, v: u64) -> u64 {
 /// px166 (stage 3a, unit 1): the lock ledger's lines, before the keys so the page always holds them: `lock-ranks
 /// checked|off`, then per word and processor that took it `lock WORD cpu C took N gave G contended K spin S hold H
 /// longest L` (lockled's counters, never reset). Nothing without lockled's pages.
-fn lock_text(base: u64, at: u64) -> u64 {
+fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     if !lockled.active() {
         return at
     }
@@ -718,6 +720,24 @@ fn lock_text(base: u64, at: u64) -> u64 {
             n = put_b(base, n, 10)
         }
         w += 1
+    }
+    // stage 3a, unit 2: the per-processor lines only where they leave `room` for every key (`ledger_text`'s count): the
+    // page is one, and the keys come first (the closure, the known hold, MM-OFF-KLOCK); the `lockall` sums hold every
+    // word's figures without them
+    var lines: u64 = 0
+    w = 0
+    while w < lockled.WORDS {
+        var c: u64 = 0
+        while c < MAXCPU && (c == 0 || c < ipi.count()) {
+            if lockled.count(c, w, lockled.TOOK) != 0 {
+                lines += 1
+            }
+            c += 1
+        }
+        w += 1
+    }
+    if n + lines * LOCK_LINE > room {
+        return put_b(base, put_s(base, n, "lock-cpus left out"), 10)
     }
     w = 0
     while w < lockled.WORDS {
@@ -786,7 +806,21 @@ pub fn ledger_text(base: u64) -> u64 {
         n = put_b(base, n, 10)
         c += 1
     }
-    n = lock_text(base, n)
+    // stage 3a, unit 2: room kept for every key's line (the keys counted first), so the lock lines never crowd them out
+    var active: u64 = 0
+    var q0: u64 = 0
+    while q0 < KEYS {
+        if rd(kaddr(q0, H_N)) != 0 || rd(kaddr(q0, P_N)) != 0 {
+            active += 1
+        }
+        q0 += 1
+    }
+    let keep = active * KEY_LINE + 16
+    var room: u64 = 0
+    if keep < PAGE {
+        room = PAGE - keep
+    }
+    n = lock_text(base, n, room)
     var k: u64 = 0
     var more: u64 = 0
     while k < KEYS {
