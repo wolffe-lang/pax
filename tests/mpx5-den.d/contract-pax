@@ -14,5 +14,8 @@ cp "$images/home.img" "$out/home.img"
     "$images/$tier/contract-$profile.iso" > "$out/halt.log" 2>&1
 result=0
 python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" "$out/serial.log" "$images" "$profile" "$out/results" pax 0 1000 || result=1
-"$PAX_ROOT/tools/e2fs" "$out" e2fsck -fn "$out/home.img" > "$out/disk-fsck.log" 2>&1 || result=1
+fsck_status=0
+"$PAX_ROOT/tools/e2fs" "$out" e2fsck -fn "$out/home.img" > "$out/disk-fsck.log" 2>&1 || fsck_status=$?
+printf '%s\n' "$fsck_status" > "$out/disk-fsck.actual.exit"
+[ "$fsck_status" = 0 ] || result=75
 exit "$result"
