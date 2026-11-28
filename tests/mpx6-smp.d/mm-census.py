@@ -222,6 +222,9 @@ def selftest():
         run('a helper held by its callers, one caller not taking it: red, by the caller', {**HELPER,
             'kernel/uaccess/uaccess.lu': HELPER['kernel/uaccess/uaccess.lu'] + '\npub fn writable(p: u64, va: u64) -> bool {\n'
             '    page_ok(p, va)\n}\n'}, False, True, says=r'^uaccess\.writable -> uaccess\.page_ok \(held by its callers\)')
+        run('a body named *_held, its caller taking the word: green', {**END, 'kernel/procfs/procfs.lu':
+            'fn stat_held(c: u64) -> u64 {\n    paging.user_pages(c)\n}\n\nfn stat(c: u64) -> u64 {\n'
+            '    let t = sched.mm_take(s)\n    stat_held(c)\n}\n'}, True, True)
         run('no end found: (b) red', {'kernel/futex/futex.lu': 'fn key() {\n}\n'}, True, False)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
