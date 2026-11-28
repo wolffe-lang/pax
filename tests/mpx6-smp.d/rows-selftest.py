@@ -1325,7 +1325,7 @@ case('rank: another panic as well: red', SMPDEBUG + RANKFLIP + head('stress') + 
      why=r'the kernel said: \[.PANIC klock: entered from ring 3')
 
 
-def build_klock_text(active=4, jobs=4, nocpu=False):
+def build_klock_text(active=4, jobs=4, nocpu=False, window=False):
     # the build boot with the test kernel: bench reads /proc/pax-klock before and after each batch; `nocpu`: the ledger
     # without its cpu lines, as the test kernel writes it at one processor (it counts no processors before
     # kernel/smp starts the others)
@@ -1338,6 +1338,8 @@ def build_klock_text(active=4, jobs=4, nocpu=False):
             b = ledger_snaps(active, secs=w / HZ, spin=sp, hold=0.2, test=(0, 0))
             if nocpu:
                 b = [''.join(ln for ln in x.splitlines(True) if not ln.startswith('cpu ')) for x in b]
+            if window:  # stage 3a, unit 2 (pax#572): `longest since-read`
+                b = [re.sub(r'^(klock-ledger tsc \d+)$', r'\1\nlongest since-read', x, flags=re.M) for x in b]
             t += f'BENCH KLOCK round={r} jobs={j} at=before begin\n{b[0]}BENCH KLOCK round={r} jobs={j} at=before end\n'
             t += f'BENCH BEGIN round={r} jobs={j}\nBENCH END round={r} jobs={j} user_us=1 sys_us=1 maxrss_kib=44136 guest_wall_us=203000\n'
             for k in range(j):
@@ -1404,6 +1406,9 @@ case('build at 1 on the test kernel, mmap half the holds: MM-OFF-KLOCK not asked
      build_klock_text(active=1, nocpu=True).replace('key sys:1 ', 'key sys:9 '), ['--kind', 'build', '--smp', '1', '--expected',
      'expected.json'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(), files={'times': times(0.203, 0.876)},
      says=r'^NOT-ASKED MM-OFF-KLOCK smp=1: one processor, one job: the bound is four jobs\'')
+case('build at 4 on the test kernel counting since the read: the batches\' longest holds in the window, said so',
+     build_klock_text(window=True), ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(),
+     files={'times': times(0.203, 0.386)}, says=r'^PASS KLOCK-HOLDS smp=4: one job: .*longest in the window 0\.13 ms')
 case('build at 4 on the test kernel: neither among the keys: MM-OFF-KLOCK green', build_klock_text(),
      ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK'}, set(),
      files={'times': times(0.203, 0.386)})
