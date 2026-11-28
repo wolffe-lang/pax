@@ -1373,6 +1373,10 @@ case('build at 4 on the test kernel: mmap holds half the kernel lock at four job
      build_klock_text().replace('key sys:1 ', 'key sys:9 '), ba + ['--scaling', 'report'],
      {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'MM-OFF-KLOCK'}, files={'times': times(0.203, 0.386)},
      why=r'four jobs: brk \(sys:12\) and mmap \(sys:9\) 0\.50 of the kernel lock\'s hold cycles \(0\.05 at most\)')
+case('build at 1 on the test kernel, mmap half the holds: MM-OFF-KLOCK not asked (the bound is four jobs\')',
+     build_klock_text(active=1, nocpu=True).replace('key sys:1 ', 'key sys:9 '), ['--kind', 'build', '--smp', '1', '--expected',
+     'expected.json'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(), files={'times': times(0.203, 0.876)},
+     says=r'^NOT-ASKED MM-OFF-KLOCK smp=1: one processor, one job: the bound is four jobs\'')
 case('build at 4 on the test kernel: neither among the keys: MM-OFF-KLOCK green', build_klock_text(),
      ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK'}, set(),
      files={'times': times(0.203, 0.386)})
