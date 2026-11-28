@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
+  tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
+  (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
+  each leg runs at one processor and at four; the release tier's rows are tagged `<leg>-release`. A new row,
+  `XR-PASSES`, says how many of the passes the tiers and legs ask for actually ran, and `--only xr` runs the extent
+  rows alone after the build. The merge gate's leg, native BIOS, runs as before.
+
 - **ext4's inode flags on ext2 and ext3 are damage** (pax#549). On a volume without the extent feature, an inode
   carrying EXTENTS_FL (0x80000) or INLINE_DATA_FL (0x10000000) was read as fifteen block pointers. Pinned e2fsck
   calls either flag damage on every inode type (`Inode 14 has EXTENTS_FL flag set on filesystem without extents
