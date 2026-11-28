@@ -370,16 +370,20 @@ def klock_parse(body):
     # a key line: its holds (cycles, count), its entries' spin (cycles, takes), its longest hold since the boot, then
     # its switched and kernel-thread cycles when either is not 0; or, as the first test kernels wrote it, switched and
     # kthread (always) before the spin and no longest
+    # stage 3a, unit 2: ` shortest S` after the longest on the `test` key (the known hold's shortest)
     for mm in re.finditer(r'^key (\S+) hold (\d+) (\d+)(?: switched (\d+) kthread (\d+))? spin (\d+) (\d+)'
-                          r'(?: longest (\d+))?(?: switched (\d+) kthread (\d+))?$', body, re.M):
+                          r'(?: longest (\d+))?(?: shortest (\d+))?(?: switched (\d+) kthread (\d+))?$', body, re.M):
         g = [int(x) if x else 0 for x in mm.groups()[1:]]
-        keys[mm[1]] = dict(hold=(g[0], g[1]), switched=g[2] + g[7], kthread=g[3] + g[8], spin=(g[4], g[5]),
-                           longest=g[6] if mm[8] else None)
+        keys[mm[1]] = dict(hold=(g[0], g[1]), switched=g[2] + g[8], kthread=g[3] + g[9], spin=(g[4], g[5]),
+                           longest=g[6] if mm[8] else None, shortest=g[7] if mm[9] else None)
     more = re.search(r'^more (\d+)$', body, re.M)
     # stage 3a, unit 2 (pax#572): `longest since-read`: the keys' longest holds and the longest waits are counted since
     # the previous read of the file, so a read's are its window's own (else since the boot)
     window = re.search(r'^longest since-read$', body, re.M) is not None
-    return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0, window=window)
+    # stage 3a, unit 2: the kernel's own TSC rate, measured at the boot against the HPET (the known hold is timed at it)
+    khz = re.search(r'^klock-ledger hz (\d+)$', body, re.M)
+    return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0, window=window,
+                khz=int(khz[1]) if khz else 0)
 
 
 def klock_delta(b, e):
@@ -1556,7 +1560,24 @@ elif a.kind == 'ledger':
         each = t[0] / t[1] / hz * 1000 if t[1] and hz else 0
         longest = parsed[1]['cpus'].get(0, {}).get('longest', 0) / hz * 1000 if hz else 0
         hold_txt = f'the known hold {t[1]} times, {each:.1f} ms each'
-        if parsed[1]['cpus'].get(0, {}).get('lkey') == 'boot':
+        # stage 3a, unit 2: where the kernel says its own rate and the known hold's shortest, (c) gates the count and
+        # the shortest within 19.0-21.0 ms at that rate (a host's stall only lengthens a hold); the longest printed
+        kz = parsed[1].get('khz', 0)
+        tk = parsed[1]['keys'].get('test', {})
+        if kz and tk.get('shortest') is not None and t[1]:
+            sh = tk['shortest'] / kz * 1000
+            lg = (tk.get('longest') or 0) / kz * 1000
+            hold_txt = (f'the known hold {t[1]} times, the shortest {sh:.1f} ms at the kernel\'s {kz / 1e9:.3f} GHz, the '
+                        f'longest {lg:.1f} ms')
+            if not lo <= t[1] <= hi:
+                why.append(f'(c) the known hold: {t[1]} of {lo}-{hi} `test` holds counted in the {secs:.1f} s window')
+            elif not 19.0 <= sh <= 21.0:
+                if TIMED:
+                    why.append(f'(c) the known hold: the shortest {sh:.1f} ms (want 19.0-21.0 at the kernel\'s '
+                               f'{kz / 1e9:.3f} GHz), the longest {lg:.1f} ms')
+                else:
+                    hold_txt += f' (printed: {accel() or "no accelerator said"})'
+        elif parsed[1]['cpus'].get(0, {}).get('lkey') == 'boot':
             why.append(f"(c) cpu 0's longest hold is kmain's first (`boot`, {longest:.1f} ms), which the longest must "
                        f'leave out')
         elif not lo <= t[1] <= hi:
