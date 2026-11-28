@@ -1739,7 +1739,17 @@ static U mem_free_settled(U *ms, U *left) {
 }
 #define CH_SLOTS 16
 #define CH_CAP 1024
-struct chs { U seed, tag, tid, end, ops, nmap, nunmap, nprot, nbrk, corrupt, failed, live, brk0, brkcur; int dobrk; U a[CH_SLOTS], n[CH_SLOTS]; };
+struct chs { U seed, tag, tid, end, ops, nmap, nunmap, nprot, nbrk, corrupt, failed, live, brk0, brkcur; int dobrk; U a[CH_SLOTS], n[CH_SLOTS];
+             U slow_cyc, slow_op, slow_n, slow_a0, slow_a1; };
+/* pax#572: each call timed, the slowest named with its pages and the APIC ID it ran on before and after (CPUID leaf 1's
+   initial APIC ID: PAX has no getcpu, and a VM exit costs about a microsecond against calls of tens of microseconds) */
+enum { OP_MMAP = 1, OP_MUNMAP, OP_MPROTECT, OP_BRK };
+static const char *op_name(U op) { return op == OP_MMAP ? "mmap" : op == OP_MUNMAP ? "munmap" : op == OP_MPROTECT ? "mprotect" : "brk"; }
+static U apic_id(void) { unsigned a = 1, b, c = 0, d; __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d)); return (b >> 24) & 0xff; }
+static void ch_time(struct chs *c, U op, U n, U a0, U t0) {
+    U t1 = rdtsc(), a1 = apic_id();
+    if (t1 - t0 > c->slow_cyc) { c->slow_cyc = t1 - t0; c->slow_op = op; c->slow_n = n; c->slow_a0 = a0; c->slow_a1 = a1; }
+}
 static void ch_stamp(struct chs *c, U a, U n) { for (U i = 0; i < n; i++) *(volatile U *)(a + i * 4096) = c->tag ^ (a + i * 4096); }
 static U ch_check(struct chs *c, U a, U n) {
     U bad = 0;
@@ -1753,7 +1763,9 @@ static int ch_pick(struct chs *c) {
 }
 static void ch_unmap(struct chs *c, int j) {
     c->corrupt += ch_check(c, c->a[j], c->n[j]);
+    U a0 = apic_id(), t0 = rdtsc();
     if (sc(NR_MUNMAP, c->a[j], c->n[j] * 4096, 0) != 0) c->failed++;
+    ch_time(c, OP_MUNMAP, c->n[j], a0, t0);
     c->live -= c->n[j];
     c->a[j] = 0;
     c->n[j] = 0;
@@ -1769,19 +1781,28 @@ static void churn(struct chs *c) {
         c->ops++;
         if (r >= 14 && c->dobrk) { /* the break: up 1-64 pages (each written) or back to its start */
             if (xr(&c->seed) % 4 == 0 || c->brkcur - c->brk0 > 256 * 4096ul) {
+                U a0 = apic_id(), t0 = rdtsc();
                 if ((U)brk_to(c->brk0) != c->brk0) c->failed++;
+                ch_time(c, OP_BRK, (c->brkcur - c->brk0) / 4096, a0, t0);
                 c->brkcur = c->brk0;
             } else {
                 U nb = c->brkcur + (1 + xr(&c->seed) % 64) * 4096;
-                if ((U)brk_to(nb) != nb) { c->failed++; continue; }
+                U a0 = apic_id(), t0 = rdtsc();
+                U got = (U)brk_to(nb);
+                ch_time(c, OP_BRK, (nb - c->brkcur) / 4096, a0, t0);
+                if (got != nb) { c->failed++; continue; }
                 for (U q = c->brkcur; q < nb; q += 4096) *(volatile U *)q = q;
                 c->brkcur = nb;
             }
             c->nbrk++;
         } else if (r >= 10 && r < 14 && (j = ch_pick(c)) >= 0) { /* read-only, read, writable again, stamped */
+            U a0 = apic_id(), t0 = rdtsc();
             if (sc(NR_MPROTECT, c->a[j], c->n[j] * 4096, PROT_R) != 0) c->failed++;
+            ch_time(c, OP_MPROTECT, c->n[j], a0, t0);
             c->corrupt += ch_check(c, c->a[j], c->n[j]);
+            a0 = apic_id(); t0 = rdtsc();
             if (sc(NR_MPROTECT, c->a[j], c->n[j] * 4096, PROT_RW) != 0) c->failed++;
+            ch_time(c, OP_MPROTECT, c->n[j], a0, t0);
             ch_stamp(c, c->a[j], c->n[j]);
             c->nprot++;
         } else if (r >= 6 && r < 10 && (j = ch_pick(c)) >= 0) {
@@ -1794,7 +1815,9 @@ static void churn(struct chs *c) {
                 if ((j = ch_pick(c)) >= 0) ch_unmap(c, j);
                 continue;
             }
+            U a0 = apic_id(), t0 = rdtsc();
             L a = (L)map(n * 4096, PROT_RW, MAP_PRIVATE_ANON);
+            ch_time(c, OP_MMAP, n, a0, t0);
             if (failed_ret(a)) { c->failed++; continue; }
             ch_stamp(c, (U)a, n);
             c->a[f] = (U)a;
@@ -1830,7 +1853,12 @@ static void mem_churner(int i, U ms) { /* ends by exit_group */
         l.n = 0; ls(&l, "SMP-MEM churner pid "); lsd(&l, getpid()); ls(&l, " tid "); ld(&l, c->tid);
         ls(&l, " ops "); ld(&l, c->ops); ls(&l, " mmap "); ld(&l, c->nmap); ls(&l, " munmap "); ld(&l, c->nunmap);
         ls(&l, " mprotect "); ld(&l, c->nprot); ls(&l, " brk "); ld(&l, c->nbrk);
-        ls(&l, " corrupt "); ld(&l, c->corrupt); ls(&l, " failed "); ld(&l, c->failed); le(&l);
+        ls(&l, " corrupt "); ld(&l, c->corrupt); ls(&l, " failed "); ld(&l, c->failed);
+        if (c->slow_op) {
+            ls(&l, " slowest "); ls(&l, op_name(c->slow_op)); ls(&l, " pages "); ld(&l, c->slow_n);
+            ls(&l, " us "); ld(&l, us_of(c->slow_cyc)); ls(&l, " apic "); ld(&l, c->slow_a0); lc(&l, ' '); ld(&l, c->slow_a1);
+        }
+        le(&l);
     }
     exit_group(0);
 }
