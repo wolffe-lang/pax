@@ -62,7 +62,9 @@
 #     one thread's eager 64 MiB mmap while its sibling calls brk (MEM-CONVOY, printed), a sibling held 2500 ms in a
 #     kernel-lock call while another unmaps (MEM-SHOOT-BUSY), and the end asked while another process unmaps (MEM-END);
 #     LOCK-RANK-CLEAN, LOCK-WAIT and KLOCK-WAIT as in the ledger kind; SHOOT-EXPOSURE printed here and in the ledger
-#     kind; MM-OFF-KLOCK in the ledger kind and in SMP-BUILD on the test kernel (SMP_BUILD_KERNEL=test). The memory
+#     kind; MM-OFF-KLOCK in SMP-BUILD on the test kernel (SMP_BUILD_KERNEL=test), and in the ledger kind printed as a
+#     named miss (`MISS`, never red: the split's prediction there, falsified) beside MM-MUNMAP-HOLD and MM-KLOCK-USE,
+#     the claim on what the split changes (munmap's kernel lock time a call; the lock's use at 2). The memory
 #     kind's boots also carry the plants' forcing words (`pax.framesgap=20 pax.brkgap=200 pax.shootslow=100`): each a
 #     gap the shipped code's words exclude, so a green head is green with them and a plant without its word is red;
 #   - in every boot SMP-KLOCK, SMP-DUP, SMP-PIN and SMP-PARK (rows.py's every-kind rows);
