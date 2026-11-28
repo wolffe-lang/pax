@@ -2349,6 +2349,16 @@ __attribute__((used)) static void smp_main(U *sp) {
         stress(secs ? secs : 20);
     } else if (same(mode, "spin")) {
         spin();
+    } else if (same(mode, "panicbusy")) {
+        /* amendment 15 (MEM-PANIC-STOP): the busy round under `pax.slowcall pax.panicbusy`: A busy under the kernel lock
+           with interrupts off, B's munmap off it waiting on A, and the test kernel's op 3 to a third processor before
+           A's call ends, whose panic's STOP must stop B inside that wait. The kernel's TSC rate is measured over CPU 0's
+           first second, so the round waits that out first. A probe that comes back says so and ends the boot. */
+        M = shared_page();
+        nap(1500000000);
+        mem_busy();
+        say("SMP-MEM panicbusy: the busy round came back: no panic");
+        end("halt");
     } else if (same(mode, "end")) {
         if (argc > 3 && same(argv[3], "klock")) klock_dump("SMP-KLOCKFILE begin", "SMP-KLOCKFILE end");
         end(argc > 2 ? argv[2] : "halt");
