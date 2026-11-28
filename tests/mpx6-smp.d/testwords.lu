@@ -412,6 +412,19 @@ fn rank_report(c: u64) {
     }
     log.put("testwords: LOCK-RANK cpu ")
     log.dec(c as int)
+    // stage 3a, unit 2: kinds 5 (h: the space's PML4) and 6 (no word) name no held word
+    if k == 5 {
+        log.put(" wrote a user page table of the space at ")
+        log.hex(h)
+        log.put(" holding no mm word for it")
+        log.end()
+        panic.fail("lock rank: a user page table written without its mm word, cpu ", c)
+    }
+    if k == 6 {
+        log.put(" allocated from the runtime holding no kernel lock")
+        log.end()
+        panic.fail("lock rank: a runtime allocation without the kernel lock, cpu ", c)
+    }
     if k == 1 {
         log.put(" took ")
         log.put(lockled.name(w))
@@ -420,8 +433,10 @@ fn rank_report(c: u64) {
         log.put(")")
     } else if k == 2 {
         log.put(" took the kernel lock (rank 0)")
-    } else {
+    } else if k == 3 {
         log.put(" gave the kernel lock back")
+    } else {
+        log.put(" switched threads") // k == 4
     }
     log.put(" holding ")
     log.put(lockled.name(h))
@@ -494,6 +509,18 @@ pub fn ledger_took_sys(nr: u64, t0: u64) {
 pub fn ledger_gave() {
     let c = percpu.index()
     lockled.at_release(c) // px166 (stage 3a, unit 1): a word held as the kernel lock is given back, noted
+    close_hold(c)
+}
+
+/// Stage 3a, unit 2: kernel/user's memory call, just before `klock.give_for_call`: as `ledger_gave`, the caller's mm word
+/// excepted from kind 3 (the one word a call off the kernel lock carries).
+pub fn ledger_gave_call() {
+    let c = percpu.index()
+    lockled.at_release_call(c)
+    close_hold(c)
+}
+
+fn close_hold(c: u64) {
     if dir() == 0 || c >= MAXCPU || cget(c, C_OPEN) == 0 {
         return
     }
