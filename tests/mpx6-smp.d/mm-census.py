@@ -9,6 +9,11 @@
 #   (b) from `smp.stop_for_end()` to the halt (kernel/user's end, kmain_console's), no such call and no `mm_take` is
 #       reached through the functions called there, followed module by module: a processor the end's STOP halted may
 #       hold an mm word, so nothing after the STOP may wait for one.
+#   (c) (after the first boots of the split, which panicked `overflow ./paging/paging.lu:623`) no module function
+#       measures the frames it took by a difference of `frames.free_count()`: since this unit other processors
+#       allocate and free frames off the kernel lock, so the count can rise inside the measure and the difference go
+#       below zero (an overflow panic), or count another's frames as its own. Boot-only functions, which run before any
+#       program on the boot processor alone, are exempt by name (COUNT_EXEMPT); the kernels' entry files apart.
 # A call site added later without the word is red here before any build.
 #   mm-census.py ROOT        the row for a checkout (exit 1 when red)
 #   mm-census.py --selftest  each clause red and green on synthetic trees
@@ -74,6 +79,26 @@ def code(line):
             out.append(ch)
         i += 1
     return ''.join(out)
+
+
+COUNT_EXEMPT = {
+    ('heap', 'start'): 'the heap brought up at the boot, before any other processor runs',
+    ('smp', 'start_aps'): 'the application processors started at the boot, before any program',
+    ('paging', 'report'): 'the boot\'s switch line, before any program',
+}
+COUNT_DIFF = re.compile(r'-\s*frames\.free_count\(\)|frames\.free_count\(\)\s*-')
+
+
+def clause_c(fns):
+    # every difference of frames.free_count() in a module function not exempt by name
+    found = []
+    for (mod, name), (rel, _n, body) in sorted(fns.items()):
+        if not re.match(r'^kernel/[^/]+/[^/]+\.lu$', rel) or (mod, name) in COUNT_EXEMPT:
+            continue
+        for n, c in body:
+            if COUNT_DIFF.search(c):
+                found.append(f'{mod}.{name} ({rel}:{n})')
+    return found
 
 
 def functions(root):
@@ -191,7 +216,11 @@ def rows(root):
     fns = functions(root)
     sites, misses = clause_a(fns)
     ends, found = clause_b(fns)
+    counts = clause_c(fns)
     why = []
+    if counts:
+        why.append(f'(c) {len(counts)} functions measure their frames by a difference of frames.free_count(), which other '
+                   f'processors move off the kernel lock: ' + '; '.join(counts[:8]))
     if misses:
         why.append(f'(a) {len(misses)} calls ({sites} sites in all) touch a user space without the space\'s mm word first: '
                    + '; '.join(misses[:12]) + (f'; and {len(misses) - 12} more' if len(misses) > 12 else ''))
@@ -204,7 +233,8 @@ def rows(root):
         return 1
     print(f'PASS MM-CENSUS: (a) all {sites} calls that touch a user space outside kernel/vm and kernel/paging take the '
           f'space\'s mm word first ({len(EXEMPT)} functions exempt by name, the test kernels apart); (b) after the end\'s '
-          f'STOP ({ends} places) no such call and no mm_take is reached')
+          f'STOP ({ends} places) no such call and no mm_take is reached; (c) no module function measures its frames by '
+          f'the free count\'s difference ({len(COUNT_EXEMPT)} boot-only functions exempt by name)')
     return 0
 
 
@@ -219,8 +249,9 @@ def selftest():
             fns = functions(root)
             _s, misses = clause_a(fns)
             ends, found = clause_b(fns)
-            ga, gb = not misses, bool(ends) and not found
-            good = ga == want_a and gb == want_b and (says is None or any(re.search(says, x) for x in misses + found))
+            counts = clause_c(fns)  # stage 3a, unit 2: (c) is red with (a) in these cases
+            ga, gb = not misses and not counts, bool(ends) and not found
+            good = ga == want_a and gb == want_b and (says is None or any(re.search(says, x) for x in misses + found + counts))
             ok.append(good)
             print(f'{"PASS" if good else "FAIL"} MM-CENSUS-SELFTEST {name}: (a) {"green" if ga else "red"}, (b) '
                   f'{"green" if gb else "red"}' + ('' if good else f'; {misses[:2]} {found[:2]}'))
@@ -243,6 +274,18 @@ def selftest():
             'pub fn brk(a: u64) {\n    paging.map_user(p, va, f)\n}\n'}, True, True)
         run('a call in a comment is not a call: green', {**END, 'kernel/files/files.lu':
             'fn close_all() {\n    // vm.drop_all(a, p) once the word is taken\n    let s = "vm.drop_all("\n}\n'}, True, True)
+        # (c): the frames a function took, by the free count's difference
+        run('(c) a map measuring its tables by the free count\'s difference: red', {**END, 'kernel/paging/paging.lu':
+            'pub fn map_user(pml4: u64, va: u64) -> u64 {\n    let before = frames.free_count()\n    descend(pml4, va)\n'
+            '    before - frames.free_count()\n}\n'}, False, True, says=r'^paging\.map_user \(kernel/paging/paging\.lu:4\)$')
+        run('(c) the same count kept by the map itself: green', {**END, 'kernel/paging/paging.lu':
+            'pub fn map_user(pml4: u64, va: u64) -> u64 {\n    let n = fresh(pml4, va)\n    descend(pml4, va)\n    n\n}\n'},
+            True, True)
+        run('(c) a boot-only measure exempt by name: green', {**END, 'kernel/heap/heap.lu':
+            'pub fn start() {\n    let before = frames.free_count()\n    let taken = before - frames.free_count()\n}\n'},
+            True, True)
+        run('(c) the free count read, not differenced: green', {**END, 'kernel/procfs/procfs.lu':
+            'fn meminfo(base: u64) {\n    put_kb(base, frames.free_count() * 4)\n}\n'}, True, True)
         run('a test kernel exempt: green', {**END, 'kernel/kmain_paging.lu': 'fn kmain() {\n    paging.unmap(p, va)\n}\n'},
             True, True)
         run('the end reaches vm.drop_all through two calls: (b) red', {
