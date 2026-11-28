@@ -61,6 +61,7 @@ x=copy.deepcopy(live);x['after']['hook-ran']=file(b'executed');check('live-hook-
 missing=dict(name='missing-ssh',status=128,out='',err='fatal: not_found\n',before={},after={})
 check('missing-helper-bounded-error',missing,'PASS',0,0)
 x=copy.deepcopy(missing);x['status']=0;check('missing-helper-reject-success',x,'FAIL',1,1)
+x=copy.deepcopy(missing);x.update(status=2,err='not yet implemented: ls-remote\n');check('missing-helper-reject-unimplemented-command',x,'FAIL',1,1)
 policy=dict(name='submodule-policy',status=1,out='',err="fatal: transport 'file' not allowed\n",before={},after={})
 check('recursive-file-policy',policy,'PASS',0,0)
 with tempfile.TemporaryDirectory() as d:
