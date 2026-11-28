@@ -2,12 +2,12 @@
 """Reconstruct controlled witness data and check it with the pinned Git oracle."""
 from pathlib import Path
 import hashlib,json,os,runpy,stat,subprocess,sys,tempfile
-oracle,rawdir,out=map(Path,sys.argv[1:]);assert hashlib.sha256(oracle.read_bytes()).hexdigest()=='c4848492938c4ebfffbefe1fbbaa68b9af90c86d1f6a20e76816c5ff37fcfa60'
+oracle,rawdir,out=map(Path,sys.argv[1:]);oracle=oracle.resolve();assert hashlib.sha256(oracle.read_bytes()).hexdigest()=='c4848492938c4ebfffbefe1fbbaa68b9af90c86d1f6a20e76816c5ff37fcfa60'
 assert subprocess.check_output([str(oracle),'--version'],text=True).strip()=='git version 2.56.0'
 out.mkdir();parse=runpy.run_path(str(Path(__file__).with_name('contract.py')))['parse'];reports=[]
 with tempfile.TemporaryDirectory() as temp:
- base=Path(temp);home=base/'home';home.mkdir();empty=base/'hooks';empty.mkdir()
- env={'HOME':str(home),'SHELL':'/bin/sh','PATH':'/usr/bin:/bin','LC_ALL':'C','TZ':'UTC','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0'}
+ base=Path(temp);home=base/'home';home.mkdir();empty=base/'hooks';empty.mkdir();template=base/'template';template.mkdir()
+ env={'HOME':str(home),'SHELL':'/bin/sh','PATH':str(oracle.parent)+':/usr/bin:/bin','LC_ALL':'C','TZ':'UTC','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_EXEC_PATH':str(oracle.parent.parent/'libexec/git-core'),'GIT_TEMPLATE_DIR':str(template),'GIT_TERMINAL_PROMPT':'0'}
  counter=0
  for raw in sorted(rawdir.rglob('uid*.raw')):
   rows=parse(raw.read_bytes())
