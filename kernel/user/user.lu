@@ -2622,7 +2622,16 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return sched.self_tid()
     }
     if nr == SYS_GETPPID {
-        testwords.slow_call(a0) // stage 3a, unit 2: nothing as shipped; a test kernel's MEM-SHOOT-BUSY
+        // stage 3a, unit 2 (amendment 2): a test kernel's `pax.slowcall=MS` (kernel/testwords; none as shipped) holds a
+        // getppid with the probe's mark MS ms here, under the kernel lock with interrupts off, so a sibling's shootdown
+        // off the kernel lock reaches a processor busy in a long call (tests/mpx6-smp's MEM-SHOOT-BUSY)
+        let ms = testwords.slow_ms(a0)
+        if ms != 0 {
+            let until = clock.now_ns() + ms * 1000000
+            while clock.now_ns() < until {
+                sync.relax()
+            }
+        }
         return sched.self_ppid()
     }
     // px48: process groups and sessions (kernel/process, kernel/sched).
