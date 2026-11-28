@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Prepared Linux roots only; launch the engine from the host, never nested.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" = 3 ] || die 'usage: contract-linux IMAGES PROFILE OUT'
+images=$1 profile=$2 out=$3
+case $profile in standard|minimal) ;; *) exit 2 ;; esac
+mkdir -p "$out"
+printf '/bin/sh /etc/den-contract.sh %s\nexit\n' "$profile" > "$out/keys"
+failed=0
+for uid in 0 1000; do
+    args=(/bin/sh -i -m)
+    [ "$uid" = 0 ] || args=(/bin/as 1000 1000 /bin/env HOME=/home/pax /bin/sh -i -m)
+    if "$PAX_ROOT/tools/linux-tree" --root "$images/contract-$profile-root" --keys "$out/keys" --prompt '$ ' --argv0 "${args[0]}" \
+        --size 512m --rdev --nsproc --owners "$images/owners" --winsize 50x160 "$out/uid$uid.raw" -- "${args[@]}"; then
+        python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" "$out/uid$uid.raw" "$images" "$profile" "$out/uid$uid" linux "$uid" || failed=1
+    else
+        printf 'FAIL DEN-contract-linux-setup uid=%s profile=%s\n' "$uid" "$profile"
+        failed=1
+    fi
+done
+exit "$failed"
