@@ -2936,6 +2936,11 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
         unsafe { ((to + i * 8) as *u64).write_volatile(((from + i * 8) as *u64).read_volatile()) }
         i += 1
     }
+    // px166 (stage 3a, unit 2): the child's mm word starts free; the copy
+    // carried the caller's, which the copying processor holds (process's
+    // fork and clone take it around this copy)
+    // # Safety: the child's area, PROC_AREA bytes mapped; A_MM < 6144.
+    unsafe { ((to + A_MM * 8) as *u64).write_volatile(0) }
     // px88: a child's usage starts at zero (fork(2)), its own and its
     // children's.
     i = 0
