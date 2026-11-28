@@ -21,6 +21,8 @@ source; every expected line is in the keys' inputs or den's README.
 """
 import re
 import sys
+import json
+from pathlib import Path
 
 ROWS = [
     'link', 'binary', 'den-version', 'git-version', 'usage', 'init', 'config',
@@ -30,7 +32,6 @@ ROWS = [
     'git-branch', 'git-tag', 'git-diff', 'git-cat-file', 'git-init', 'objects',
     'fsck', 'gc-refused', 'repack', 'git-fsck', 'final-log', 'terminal',
 ]
-VERSION = 'den 0.0.0 (built with wolf 0.2.36)'
 
 def parse(lines):
     """[(command, output lines)]: a command is a line after the prompt."""
@@ -55,6 +56,11 @@ class S:
 
 def main():
     session, sha, work = sys.argv[1:4]
+    source = sys.argv[4] if len(sys.argv) > 4 else '291011dd016fab72643aa8a7dc8cc47b23e2906e'
+    version = json.loads(Path(__file__).with_name('contract-pin.json').read_text())['version_lines'].get(source)
+    if version is None:
+        print('den-version: unrecognised source identity '+source)
+        return 2
     lines = open(session, encoding='latin-1').read().split('\n')
     if lines and lines[-1] == '':
         lines.pop()
@@ -102,7 +108,7 @@ def main():
         fail('link', 'readlink /bin/git: %r, not den' % find('readlink /bin/git'))
     if find('sha256sum /bin/den', row='binary') != [sha + '  /bin/den']:
         fail('binary', 'sha256sum /bin/den: %r, mkden built %s' % (find('sha256sum /bin/den'), sha))
-    ok('den-version', s('den --version', row='den-version'), [VERSION], [])
+    ok('den-version', s('den --version', row='den-version'), [version], [])
     # git answers as den, --version included (den reads no argv[0]).
     a, b = s('den --version'), s('git --version', row='git-version')
     if a and b and (a.status, a.out, a.err) != (b.status, b.out, b.err):
