@@ -780,30 +780,32 @@ fn mmap_call_held(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64,
 /// before it waits under the lock instead (`mm_take_entry`).
 const ENTRY_ROUNDS: u64 = 4
 
-/// px166 (stage 3a, unit 2, amendments 11 and 12): a memory call's mm word,
+/// px166 (stage 3a, unit 2, amendments 11-13): a memory call's mm word,
 /// taken with no wait for it under the kernel lock: tried (kernel/sched's
-/// `mm_try`); while another processor holds it, the kernel lock given back,
-/// that processor's give waited for off the lock (`mm_wait_free`), the lock
-/// taken again and the try made from the start (the thread may have been
-/// ended in place, its area moved by a sibling's exec, or its space passed
-/// to it meanwhile). After ENTRY_ROUNDS busy tries the word is waited for
-/// under the lock (`mm_take`), as every other take waits: a bounded convoy
-/// rather than an entry that starves. (word, saved) as `mm_take` gives them.
+/// `mm_try`); while another processor holds it, or it is reserved for
+/// another thread's entry (amendment 13: a busy word is reserved for its
+/// waiter), the kernel lock given back, that processor's give waited for off
+/// the lock (`mm_wait_free`), the lock taken again and the try made from the
+/// start (the thread may have been ended in place, its area moved by a
+/// sibling's exec, or its space passed to it meanwhile). After ENTRY_ROUNDS
+/// tries the word is waited for under the lock whatever its reservation
+/// (`mm_take_last`), as every other take waits: a bounded convoy rather than
+/// an entry that starves. (word, saved) as `mm_take` gives them.
 /// `nr`, the call, keys the retakes in a test build's ledger.
 fn mm_take_entry(nr: u64) -> (u64, u64) {
     var round: u64 = 1
     while round <= ENTRY_ROUNDS {
-        let (w, saved, h, g) = sched.mm_try(sched.self_slot())
+        let (w, saved, h, g, t) = sched.mm_try(sched.self_slot())
         if h == 0 {
             return (w, saved)
         }
         klock.give_for_call()
-        sched.mm_wait_free(h, g)
+        sched.mm_wait_free(h, g, t)
         klock.take_after_call()
         sched.ambient_resume()
         round += 1
     }
-    sched.mm_take(sched.self_slot())
+    sched.mm_take_last(sched.self_slot())
 }
 
 /// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
