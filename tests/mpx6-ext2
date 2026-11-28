@@ -313,7 +313,7 @@ xr_count() {
 
 xr_rows() {
 local tier tk xw sfx leg
-for tier in $tiers; do
+for tier in ${tiers%% *}; do
     # pax#582: each tier its own work directory and kernel; native keeps its
     # directory and tags, release's rows are tagged <leg>-release.
     tk=$images/$tier/kmain_console.elf xw=$PAX_BUILD/mpx6-ext2-extents sfx=
