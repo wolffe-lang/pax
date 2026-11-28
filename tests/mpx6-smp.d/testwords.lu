@@ -762,6 +762,13 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     var ofb: u64 = 0
     var orf: u64 = 0
     var omv: u64 = 0
+    var osv1: u64 = 0
+    var osv2: u64 = 0
+    var osv3: u64 = 0
+    var osv4: u64 = 0
+    var olost: u64 = 0
+    var odef: u64 = 0
+    var oheal: u64 = 0
     var q: u64 = 0
     while q < MAXCPU && (q == 0 || q < ipi.count()) {
         sp0 += lockled.mm_spin(q, 0)
@@ -779,6 +786,13 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
         ofb += lockled.mm_off(q, 4)
         orf += lockled.mm_off(q, 5)
         omv += lockled.mm_off(q, 6)
+        osv1 += lockled.mm_off(q, 8)
+        osv2 += lockled.mm_off(q, 9)
+        osv3 += lockled.mm_off(q, 10)
+        osv4 += lockled.mm_off(q, 11)
+        olost += lockled.mm_off(q, 12)
+        odef += lockled.mm_off(q, 13)
+        oheal += lockled.mm_off(q, 14)
         q += 1
     }
     n = put_dec(base, put_s(base, n, "mmspin mem "), sp1)
@@ -793,6 +807,13 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " fallbacks "), ofb)
     n = put_dec(base, put_s(base, n, " refused "), orf) // amendment 12
     n = put_dec(base, put_s(base, n, " moved "), omv)
+    n = put_dec(base, put_s(base, n, " served "), osv1) // amendment 13
+    n = put_dec(base, put_s(base, n, " "), osv2)
+    n = put_dec(base, put_s(base, n, " "), osv3)
+    n = put_dec(base, put_s(base, n, " "), osv4)
+    n = put_dec(base, put_s(base, n, " lost "), olost)
+    n = put_dec(base, put_s(base, n, " deferred "), odef)
+    n = put_dec(base, put_s(base, n, " healed "), oheal)
     n = put_b(base, n, 10)
     // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
     // count; the longest hold and the longest wait the largest, with the processor of that wait
