@@ -1563,7 +1563,7 @@ BLOCKS = {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'LOCK-WAIT'}
 MMC = {'sys:9': (int(0.0042 * HZ) * 500, 500), 'sys:12': (int(0.0008 * HZ) * 200, 200)}
 case('build at 4 on the test kernel: LOCK-WAIT printed over the most jobs, the mm word\'s longest wait with its calls',
      build_klock_text(locks=True), ba + ['--scaling', 'report'], BLOCKS, set(), files={'times': times(0.203, 0.386)},
-     says=r'^PASS LOCK-WAIT smp=4: four jobs: frames spin [0-9.]+% of the window, 9 contended, 0 slow, 4800 taken, .*; mm spin '
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: frames spin [0-9.]+% of the window, 36 contended, 0 slow, 4800 taken, .*; mm spin '
           r'.*, longest single wait 300\.0 us \(cpu 1, in sys:12; the holder cpu 0 in sys:9\)')
 case('build at 4 on the test kernel: the mm holds by call, the mean mmap hold against the prediction',
      build_klock_text(locks=True, mmcall=MMC), ba + ['--scaling', 'report'], BLOCKS, set(),
