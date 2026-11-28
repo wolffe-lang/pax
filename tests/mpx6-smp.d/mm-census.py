@@ -84,12 +84,28 @@ def watched_calls(c):
     return [(m[1], m[2]) for m in CALL.finditer(c) if m[2] in WATCHED.get(m[1], ())]
 
 
+HELD_BODIES = set()  # the `*_held` bodies that touch a user space (filled by clause_a)
+
+
 def held(mod, name):
-    # a named helper, or a body named `*_held` (its module's wrapper takes the word and calls it)
-    return (mod, name) in HELD or name.endswith('_held')
+    # a named helper, or a body named `*_held` that touches a user space (its module's wrapper takes the word and
+    # calls it); other functions with that suffix (ext2's, the test kernels') are not this rule's
+    return (mod, name) in HELD or (mod, name) in HELD_BODIES
 
 
 def clause_a(fns):
+    HELD_BODIES.clear()
+    # a `*_held` body that touches a user space, or calls a held helper or body of its module (to a fixed point)
+    grew = True
+    while grew:
+        grew = False
+        for k, (_r, _n, body) in fns.items():
+            if k in HELD_BODIES or not k[1].endswith('_held'):
+                continue
+            if any(watched_calls(c) or any((k[0], m[1]) in HELD or (k[0], m[1]) in HELD_BODIES
+                                          for m in BARE.finditer(c)) for _n2, c in body):
+                HELD_BODIES.add(k)
+                grew = True
     sites, misses = 0, []
     for (mod, name), (rel, _n, body) in sorted(fns.items()):
         if rel.startswith(OWN) or TEST_KERNELS.match(rel) or (mod, name) in EXEMPT:
