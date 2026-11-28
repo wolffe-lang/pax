@@ -1625,6 +1625,23 @@ case('ledger: SHOOT-EXPOSURE printed, the known hold and the boot left out', led
 # The convoy's longest wait, where the kernel counts since the previous read, is the convoy window's, said so
 case('memory: the convoy\'s longest wait in its window, said so', mem_text(2, window=True), MM2, MEM, set(),
      says=r'^PASS MEM-CONVOY smp=2 memory: .*; the longest kernel lock wait in the convoy\'s window 29\.70 ms \(cpu \d+\)')
+# Stage 3a, unit 2 (lockled's new words): shoot, frames and the mm class are taken off the kernel lock too, so a read
+# can find one held on a processor (took one more than gave), which (d) says and passes; two more, or a word only the
+# kernel lock's holder takes, stays red. Kinds 4, 5 and 6 are LOCK-RANK lines, red at LOCK-RANK-CLEAN.
+case('lock ledger, unit 2: an mm word held off the kernel lock at a read (one more taken): (d) green, said',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('console', 'mm'), short=(1, 2, 1))).replace(
+         'lock console cpu 2 took 500 gave 499', 'lock console cpu 2 took 500 gave 500').replace(
+         'lockall console took 2000 gave 1999', 'lockall console took 2000 gave 2000'), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(d\) every word given back as often as taken .*; at read 1 mm held '
+          r'off the kernel lock on cpu 2')
+case('lock ledger, unit 2: an mm word two more taken than given: red by (d)',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('mm',), short=(1, 2, 2))), LK4, LOCKS - {'KLOCK-LEDGER'},
+     {'KLOCK-LEDGER'}, why=r'\(d\) a word not given back: read 1: mm cpu 2 took 500 and gave 498')
+for k, line in ((4, 'cpu 1 switched threads holding mm (rank 16)'),
+                (5, 'cpu 1 wrote a user page table of the space at 0x0000000000123000 holding no mm word for it'),
+                (6, 'cpu 1 allocated from the runtime holding no kernel lock')):
+    case(f'memory: a kind {k} line: LOCK-RANK-CLEAN red', mem_text(2, bad=f'testwords: LOCK-RANK {line}\n'), MM2,
+         MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'a LOCK-RANK line: testwords: LOCK-RANK ' + re.escape(line))
 case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
