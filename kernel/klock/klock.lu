@@ -252,6 +252,33 @@ pub fn leave() {
     unsafe { at(OWNER).atomic_store(0, Order.release) }
 }
 
+/// px166 (stage 3a, unit 2): a memory call's way off the lock (kernel/user's
+/// wrapper, notes/smp-mm-lock.md): given back whole from DEPTH 1, a system
+/// call's own fresh take with nothing nested, while the call runs under its
+/// space's mm word alone, interrupts still off (a system call's). Refused by
+/// name at any other depth. The caller holds the space's mm word, taken
+/// under this lock; it takes the lock back with `take_after_call` only once
+/// it has given the word back.
+pub fn give_for_call() {
+    if !held_here() || depth() != 1 {
+        panic.fail("klock: given back for a call at a depth other than 1, cpu ", percpu.index())
+    }
+    put_depth(0)
+    // # Safety: the holder's release store; as `owner`.
+    unsafe { at(OWNER).atomic_store(0, Order.release) }
+}
+
+/// px166 (stage 3a, unit 2): the lock taken back after `give_for_call`'s
+/// call: a fresh `enter` (its spin answers this processor's mailbox). The
+/// caller resumes the ambient slot (kernel/sched's `ambient_resume`), as a
+/// fresh take at an entry does.
+pub fn take_after_call() {
+    if held_here() {
+        panic.fail("klock: taken after a call by a processor that holds it, cpu ", percpu.index())
+    }
+    let _fresh = enter()
+}
+
 /// The end's last act on CPU 0 (kmain_console's `halt` after the last
 /// process, kernel/user's `the_end` for a halt asked for or after a
 /// power-off that did not take): interrupts off, the lock given back
