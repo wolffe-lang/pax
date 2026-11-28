@@ -1492,7 +1492,9 @@ elif a.kind == 'build':
         ok('KLOCK-WAIT', '; '.join(waits) + ' (printed)')
         ok('KLOCK-HOLDS', ' | '.join(holds) + ' (printed)')
         # stage 3a, unit 2: brk and mmap together under 0.05 of the kernel lock's hold cycles at the most jobs
-        if mm_tot is not None:
+        if N == 1:
+            not_asked(['MM-OFF-KLOCK'], "one processor, one job: the bound is four jobs'")
+        elif mm_tot is not None:
             sh = mm_share(mm_tot, ('sys:12', 'sys:9'))
             txt = f"{mm_word}: brk (sys:12) and mmap (sys:9) {sh:.2f} of the kernel lock's hold cycles"
             if sh >= 0.05:
