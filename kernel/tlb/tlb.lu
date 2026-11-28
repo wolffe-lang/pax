@@ -262,6 +262,11 @@ pub fn unlock(w: u64, saved: u64) {
 /// every other processor that may cache it. The lock's holder, after its
 /// own INVLPG, before the page's frame is freed.
 pub fn page(pml4: u64, va: u64) {
+    // plant noshoot (stage 3a, unit 2): a user page dropped off the kernel lock asks no shootdown, so its frame is
+    // freed while another processor's TLB may still hold it
+    if va < KERNEL_HALF && !klock_holder(percpu.index()) {
+        return
+    }
     request(INVLPG, va, pml4, va >= KERNEL_HALF)
 }
 
