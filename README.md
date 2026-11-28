@@ -235,7 +235,7 @@ first program it prints how long its boot took and how much of that the console 
 | pelt | the POSIX shell, PID 1 at the dev and release images' console | `b80d6570` |
 | boreutils | coreutils in wolf, 107 command binaries in `/bin` (`df` not yet) | `ff5396ad` |
 | scent | grep in wolf: `/bin/scent`, with `grep` a link to it and `egrep` and `fgrep` its wrappers | `eb888dfc` |
-| den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `42bf4072` (its own wolf 0.2.41) |
+| den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
 | alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `2aaf3f8b` (wolf 0.2.40) |
@@ -308,9 +308,10 @@ Den supports its documented local verbs and file/git/SSH/HTTPS transports, `ls-r
 bounded submodule operations. Disabled `.sample` hook files no longer prevent a commit; live hooks, user
 editors, credential helpers and `gc` remain unsupported. Supply commit messages with `-m` or `-F`.
 Dates can use POSIX local-zone rules, and UTC history rendering and missing-zone fallback need no zone database.
-The upstream limits still apply: in particular [den#185](https://github.com/wolffe-lang/den/issues/185) records
-an unsafe merge when an untracked file blocks a directory the target adds. At this pin that case is an exact
-known failure, not a passing safety assertion; the next pin carrying its fix must pass the normal refusal row.
+The upstream limits still apply. This source carries the [den#185](https://github.com/wolffe-lang/den/issues/185)
+pre-write merge-obstruction fix: the port witness requires the ordinary refusal with every byte and mode
+unchanged, without a known-failure allowance. The merge-safety defect predates this repin and is also
+reproduced with the previous Den pin.
 
 `tests/mpx5-den` holds root and user sessions, disk contents and object identities to the same static binary on
 Linux and to independent format checks. Its additional standard/minimal prepared roots check hook samples,
