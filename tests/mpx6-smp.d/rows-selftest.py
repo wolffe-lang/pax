@@ -1279,7 +1279,9 @@ def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, lo
         o = dict(waits=0, cycles=0, longest=0, rounds=0, fallbacks=0)
         o.update(mmoff)
         t += (f'mmoff waits {r * o["waits"]} cycles {r * o["cycles"]} longest {o["longest"] if r else 0} '
-              f'rounds {o["rounds"] if r else 0} fallbacks {r * o["fallbacks"]}\n')
+              f'rounds {o["rounds"] if r else 0} fallbacks {r * o["fallbacks"]}'
+              # amendment 12: the entries refused after a wait and those that took another word, where given
+              + (f' refused {r * o["refused"]} moved {r * o["moved"]}' if 'refused' in o else '') + '\n')
     if percpu:
         for word in words:
             for i in range(n):
@@ -1661,9 +1663,42 @@ def busy_lines(b):
     return t
 
 
+# Amendment 12: the memory kind's guards, after MEM-SHOOT-BUSY's line: the step's reads of /proc/pax-klock (klock 4 and
+# 5 around vforkwait, 5 and 6 around execwait), each with the `mmoff` line's counts, and the steps' own lines. `g`:
+# vfork (rounds, done, calls, bad), exec (rounds, ok, calls), moved and refused (each step's), the lines left out
+# (`cut`: 'vfork' or 'exec', the step's line; 'old': no refused or moved in the mmoff lines), and `fault`, a PANIC line
+# written in place of the exec step's line and everything after it
+def guard_lines(g, forced):
+    d = dict(vfork=(6, 6, 2400, 0), exec=(6, 6, 1800), moved=4 if forced else 0, refused=3 if forced else 0, cut=(),
+             fault=None, waits=(40, 30))
+    d.update(g or {})
+
+    def read(k, waits, refused, moved):
+        tail = '' if 'old' in d['cut'] else f' refused {refused} moved {moved}'
+        return (f'SMP-MEM klock {k} begin\nlock-ranks checked\nmmoff waits {waits} cycles {waits * 900000} longest 4000000 '
+                f'rounds 2 fallbacks 0{tail}\nSMP-MEM klock {k} end\n')
+    t = ENTRYGAP if forced else ''
+    t += read(4, 100, 5, 7)
+    if 'vfork' not in d['cut']:
+        t += 'SMP-MEM vforkwait rounds {} done {} calls {} bad {}\n'.format(*d['vfork'])
+    t += read(5, 100 + d['waits'][0], 5, 7 + d['moved'])
+    if d['fault']:
+        return t + d['fault'] + '\n'
+    t += ''.join(f'SMP-MEM execwait child pid {40 + i}\n' for i in range(d['exec'][1]))
+    if 'exec' not in d['cut']:
+        t += 'SMP-MEM execwait rounds {} exec-ok {} calls {}\n'.format(*d['exec'])
+    t += read(6, 100 + d['waits'][0] + d['waits'][1], 5 + d['refused'], 7 + d['moved'])
+    return t
+
+
+ENTRYGAP = ('testwords: pax.entrygap=500 (a test kernel): each turn of a memory call\'s wait off the kernel lock waits '
+            'that many us more, while the probe has it armed\n')
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
-             vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None):
+             vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
+             guards=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -1718,6 +1753,8 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         t += f'SMP-MEM vfork rounds {v["rounds"]} ok {v["ok"]} bad {v["bad"]} churn-ops {v["ops"]}\n'
     if busy is not False:
         t += busy_lines(busy)
+    if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
+        t += guard_lines(guards, forced)
     t += bad
     t += 'SMP-MEM end workers 1 threads 2\nSMP-END asking reboot(2) halt\n'
     t += (f'cpus: {n - 1} application processors stopped for the end\n' if stop else '')
@@ -1949,6 +1986,44 @@ case('memory: a vfork round\'s page read back wrong: red', mem_text(2, vfork=dic
 case('memory: the vfork churner made no call: not forced, red', mem_text(2, vfork=dict(ops=0)), MM2, MEM, {'MEM-VFORK'},
      why=r'the parent\'s other thread made no call while the child ran: not forced')
 case('memory: no vfork line: red', mem_text(2, vfork=False), MM2, MEM, {'MEM-VFORK'}, why=r'no `SMP-MEM vfork` line')
+# Amendment 12: the guards of the entry's wait off the kernel lock. MEM-VFORK-WAIT: a vfork child's calls through its
+# parent's group's end, its wait ending at its own word (`moved`); MEM-EXEC-WAIT: a sibling's exec ending a waiter in
+# place and moving the area under it (`refused`). Each forced by `pax.entrygap` in the memory image; printed in memplain.
+GUARDS = {'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT'}
+case('memory (forced): both guards green, the window hit', mem_text(2, forced=True), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=2 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
+          r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
+case('memory (forced): MEM-EXEC-WAIT said', mem_text(2, forced=True), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
+          r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
+          r'exec\), no fault$')
+case('memplain (no entrygap): the guards green, their windows printed, not judged', mem_text(16), ['--kind', 'memory',
+     '--smp', '16', '--lockled'], MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=16 memory: .*0 refused after a wait .*\(printed: the boot has no `pax\.entrygap`, so '
+          r'the window is not forced\)$')
+case('memory (forced): no child\'s wait ended at its own word: MEM-VFORK-WAIT red, not forced',
+     mem_text(2, forced=True, guards=dict(moved=0)), MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'not forced: no vfork child\'s wait off the lock ended at its own word \(moved 0, 40 waits\)')
+case('memory (forced): no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
+     mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
+     why=r'not forced: no waiter was ended in place while it waited off the lock \(refused 0, 30 waits\)')
+case('memory (forced): a vfork child\'s call failed: red', mem_text(2, forced=True, guards=dict(vfork=(6, 6, 2400, 2))),
+     MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'2 of the children\'s 2400 calls failed')
+case('memory (forced): a vfork child did not finish: red', mem_text(2, forced=True, guards=dict(vfork=(6, 5, 2000, 0))),
+     MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'5 of 6 vfork children finished')
+case('memory (forced): an exec did not run: red', mem_text(2, forced=True, guards=dict(exec=(6, 5, 1800))), MM2,
+     MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=r'5 of 6 execs ran \(status 9\)')
+case('memory (forced): no vforkwait line: red', mem_text(2, forced=True, guards=dict(cut=('vfork',))), MM2,
+     MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'no `SMP-MEM vforkwait` line')
+case('memory (forced): an mmoff line without refused and moved (a kernel before them): both red, unread',
+     mem_text(2, forced=True, guards=dict(cut=('old',))), MM2, MEM, GUARDS,
+     why=r'no `refused R moved M` in the `mmoff` line of the step\'s reads')
+# the pollarea plant's shape (amendment 11's poll of the area's word): the vfork guard green, then a kernel fault in the
+# exec round ends the boot there
+PF = 'PANIC page fault: cpu 1, ring 0, address 0xffffd04000adbe38 (not present), rip 0xffffffff80123456'
+case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EXEC-WAIT red by the fault',
+     mem_text(2, forced=True, guards=dict(fault=PF)), MM2, {'MEM-VFORK-WAIT', 'MEM-FRAMES-EXACT', 'MEM-TLB'},
+     {'MEM-EXEC-WAIT', 'MEM-END'}, why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
 # Stage 3a, unit 2 (§7): MEM-FRAMES-EXACT's audit (/proc/pax-frames, read halfway through the churn): every user leaf's
 # frame marked used in kernel/frames, none in two leaves but a file's (BORROWED) or a copy-on-write one's.
 case('memory: the frames audit clean halfway through the churn: said in MEM-FRAMES-EXACT', mem_text(2), MM2, MEM, set(),
