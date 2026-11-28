@@ -35,7 +35,10 @@
 //! `sched.mm_take` records each word with the PML4 it guards, `mm_for`; a space no processor has loaded is still being
 //! built or already torn down, and is skipped); 6, a runtime allocation holding no kernel lock (kernel/heap's
 //! `wolf_alloc` and `wolf_free`, `at_alloc`). The frames and shoot words and the mm class are taken and given off the
-//! kernel lock now; each processor still writes its own rows alone.
+//! kernel lock now; each processor still writes its own rows alone. The holder's call word (§13 (b)): the test words
+//! hand each processor's open kernel lock hold's key in (`set_call`); the mm class's first take keeps it as the call
+//! that holds the class, its holds are summed by that call for the four memory calls, and the class's longest wait
+//! keeps the call it was made in and its holder's (the processor kernel/tlb's spin last saw, and that one's call).
 
 use percpu
 
@@ -72,9 +75,16 @@ const MMN: u64 = 4 // stage 3a, unit 2: the mm words it holds now
 const MPN: u64 = 5 // the (word, PML4) pairs `mm_for` recorded, in MW and MP
 const MW: u64 = 6 // SLOTS words: the mm words recorded
 const MP: u64 = 10 // SLOTS words: the PML4 each guards
-const CPU_WORDS: u64 = 124 // eleven rows of ten, then fourteen of its own: 992 bytes
-const PER_PAGE: u64 = 4 // processors to a page (3968 bytes)
-pub const PAGES: u64 = 16 // the pages for 64 processors, beside the directory page
+// stage 3a, unit 2 (§13 (b), the holder's call word): each word below holds a key + 1 (0: none), the key as
+// /proc/pax-klock names it (a system call's number, or a vector's: the test words' keys)
+const CALL: u64 = 14 // the key of this processor's open kernel lock hold (the test words', `set_call`)
+const HCALL: u64 = 15 // CALL at this processor's first take of the mm class: the call that holds it
+const LWCALL: u64 = 16 // the mm class's longest wait here (LONGWAIT): the call it was made in
+const LWHOLD: u64 = 17 // and its holder as the spin last saw it: (processor + 1) << 32 | that holder's HCALL
+const MMC: u64 = 18 // the mm class's holds by HCALL: mmap, mprotect, munmap, brk (sys:9-12), cycles then holds each
+const CPU_WORDS: u64 = 136 // eleven rows of ten, then twenty-six of its own: 1088 bytes
+const PER_PAGE: u64 = 3 // processors to a page (3264 bytes)
+pub const PAGES: u64 = 22 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var check: bool = false // pax.smpdebug: the ranks checked
@@ -280,12 +290,58 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
 }
 
 /// Stage 3a, unit 2: kernel/tlb's `lock`, once the word is held: the shoot word by its row, any other word (a space's
-/// mm word) in the mm class.
-pub fn took_tlb(lock: u64, t0: u64, spun: u64) {
+/// mm word) in the mm class. `holder`: the word's value at the spin's last failed look (its holder's index + 1, 0 when
+/// none was seen). §13 (b), the holder's call word: the mm class's first take records the call that holds it, and a
+/// take whose wait is this processor's longest records the call it waited in and its holder's.
+pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
     if d() == 0 {
         return
     }
-    take_row(if index_of(lock) == SHOOT { SHOOT } else { MM }, t0, spun)
+    if index_of(lock) == SHOOT {
+        take_row(SHOOT, t0, spun)
+        return
+    }
+    let c = percpu.index()
+    if c >= MAXCPU {
+        return
+    }
+    let before = rd(row(c, MM, LONGWAIT))
+    take_row(MM, t0, spun)
+    if rd(own(c, MMN)) == 1 {
+        wr(own(c, HCALL), rd(own(c, CALL)))
+    }
+    if rd(row(c, MM, LONGWAIT)) > before {
+        wr(own(c, LWCALL), rd(own(c, CALL)))
+        // the holder's call read as the wait ends: the call it held the word in, unless it has taken another since
+        let h = if holder != 0 && holder <= MAXCPU { (holder << 32) | rd(own(holder - 1, HCALL)) } else { 0 }
+        wr(own(c, LWHOLD), h)
+    }
+}
+
+/// Stage 3a, unit 2 (§13 (b)): the test words, at each kernel lock hold they open on processor `c`, its key.
+pub fn set_call(c: u64, key: u64) {
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    wr(own(c, CALL), key + 1)
+}
+
+/// Stage 3a, unit 2 (§13 (b)): processor `c`'s longest mm wait's calls: (the call it waited in + 1, its holder's
+/// (processor + 1) << 32 | call + 1); 0 for either unknown.
+pub fn mm_waited(c: u64) -> (u64, u64) {
+    if d() == 0 || c >= MAXCPU {
+        return (0, 0)
+    }
+    (rd(own(c, LWCALL)), rd(own(c, LWHOLD)))
+}
+
+/// Stage 3a, unit 2: processor `c`'s mm class holds by the call that held them, slot `i` (0-3: mmap, mprotect, munmap,
+/// brk): (cycles, holds).
+pub fn mm_call_hold(c: u64, i: u64) -> (u64, u64) {
+    if d() == 0 || c >= MAXCPU || i >= 4 {
+        return (0, 0)
+    }
+    (rd(own(c, MMC + 2 * i)), rd(own(c, MMC + 2 * i + 1)))
 }
 
 fn take_row(w: u64, t0: u64, spun: u64) {
@@ -366,6 +422,12 @@ fn give_row(w: u64, lock: u64) {
     wr(row(c, w, START), 0)
     add(row(c, w, GAVE), 1)
     add(row(c, w, HOLD), h)
+    // stage 3a, unit 2: the mm class's hold by the call that held it, for the four memory calls (keys 9-12, + 1)
+    let k = if w == MM { rd(own(c, HCALL)) } else { 0 }
+    if k >= 10 && k <= 13 {
+        add(own(c, MMC + 2 * (k - 10)), h)
+        add(own(c, MMC + 2 * (k - 10) + 1), 1)
+    }
     if h > rd(row(c, w, LONGEST)) {
         wr(row(c, w, LONGEST), h)
     }
@@ -529,6 +591,8 @@ pub fn reset_waits(c: u64) {
         wr(row(c, w, LONGWAIT), 0)
         w += 1
     }
+    wr(own(c, LWCALL), 0) // stage 3a, unit 2 (§13 (b)): the longest mm wait's calls with it
+    wr(own(c, LWHOLD), 0)
 }
 
 /// Processor `c`'s counter `i` (TOOK, GAVE, CONT, SPIN, HOLD, LONGEST, SLOW, LONGWAIT) for word `w`; 0 until the ledger
