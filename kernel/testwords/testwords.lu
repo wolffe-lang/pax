@@ -56,6 +56,9 @@ pub fn hold() -> u64 {
 /// After a hold (never as shipped): the processor, the held thread's slot and its tgid.
 pub fn held(_cpu: u64, _slot: u64, _tgid: u64) {}
 
-/// kernel/user's getppid, given its first argument (stage 3a, unit 2): no
-/// slow call as shipped.
-pub fn slow_call(_a: u64) {}
+/// kernel/user's getppid, given its first argument (stage 3a, unit 2): the
+/// ms to wait under the kernel lock before it answers. None as shipped, so
+/// the wait never runs.
+pub fn slow_ms(_a: u64) -> u64 {
+    0
+}
