@@ -1360,6 +1360,136 @@ case('build cost: a boot missing its figures: red', 'see the list\n', CA, set(),
      files={'extra': {k: v for k, v in cost_files((0.18,) * 3, (0.4,) * 3, (0.18,) * 3, (0.4,) * 3).items()
                       if k != 'cost-trunk-2.log.times'}}, why=r'cost-trunk-2\.log: no batch figures')
 
+# --- stage 3a, unit 2: the memory calls off the kernel lock --------------------------------------------------------
+# MM-OFF-KLOCK, red at every checkout before the split: in the ledger kind munmap (sys:11) under 0.05 of the kernel
+# lock's hold cycles over the window; in the build on the test kernel, brk (sys:12) and mmap (sys:9) under 0.05 at the
+# most jobs. On the shipped kernel's build there is no ledger: not asked.
+case('ledger: munmap holds half the kernel lock: MM-OFF-KLOCK red', ledger_text(4, snaps=[x.replace('key sys:1 ', 'key sys:11 ')
+     for x in ledger_snaps(4)]), LG4, LEDGER3, {'MM-OFF-KLOCK'},
+     why=r'munmap \(sys:11\) 0\.50 of the kernel lock\'s hold cycles over the window \(0\.05 at most\)')
+case('ledger: no munmap among the keys: MM-OFF-KLOCK green', ledger_text(4), LG4, LEDGER3 | {'MM-OFF-KLOCK'}, set(),
+     says=r'^PASS MM-OFF-KLOCK smp=4 ledger: munmap \(sys:11\) 0\.00 of the kernel lock\'s hold cycles over the window')
+case('build at 4 on the test kernel: mmap holds half the kernel lock at four jobs: MM-OFF-KLOCK red',
+     build_klock_text().replace('key sys:1 ', 'key sys:9 '), ba + ['--scaling', 'report'],
+     {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'MM-OFF-KLOCK'}, files={'times': times(0.203, 0.386)},
+     why=r'four jobs: brk \(sys:12\) and mmap \(sys:9\) 0\.50 of the kernel lock\'s hold cycles \(0\.05 at most\)')
+case('build at 4 on the test kernel: neither among the keys: MM-OFF-KLOCK green', build_klock_text(),
+     ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK'}, set(),
+     files={'times': times(0.203, 0.386)})
+
+
+# The memory kind (the test build, `pax.smpdebug`, at 2 and 16): N churner processes (every second one with a second
+# thread) for 2 s, each thread mapping, unmapping, protecting and (the main thread) moving the break, writing its own
+# stamp in every page and checking it before each unmap; free memory read settled before and after. Then two threads
+# racing brk; 64 TLB rounds (a reader loads a page on one processor, its sibling unmaps it on another and says so, the
+# reader's next load must fault); one thread's eager 64 MiB mmap while its sibling calls brk (printed); and the end
+# asked while another process's two threads unmap pages (every processor stopped, no panic).
+def mem_lines(n, r, spin=0.0, longwait=30000, klw=60000, words=('console', 'heap')):
+    t = ledger_snaps(n)[min(r, 1)]
+    t = re.sub(r'^(cpu \d+ .* key \S+)$', rf'\1 longwait {klw}', t, flags=re.M)
+    return t + lock_lines2(n, min(r, 1), words=words, spin=spin, longwait=longwait, percpu=False)
+
+
+def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
+             stop=True, bad='', klw=(60000, 60000)):
+    after = before if after is None else after
+    procs, threads = n, n + n // 2
+    p = proc(n)
+    t = SMPDEBUG + head('memory') + block('start', p) + active_line(n)
+    t += f'SMP-MEM churn before free-kb {before}\n'
+    t += f'SMP-MEM klock 0 begin\n{mem_lines(n, 0, klw=klw[0])}SMP-MEM klock 0 end\n'
+    k = 0
+    for i in range(procs):
+        for j in range(2 if i % 2 else 1):
+            if k >= threads - missing:
+                break
+            c = corrupt if k == 1 else 0
+            t += (f'SMP-MEM churner pid {10 + i} tid {100 + k} ops 900 mmap 300 munmap 280 mprotect 200 '
+                  f'brk {120 if j == 0 else 0} corrupt {c} failed {failed if k == 0 else 0}\n')
+            k += 1
+    t += f'SMP-MEM churn processes {procs} threads {threads} ms 2000\n'
+    t += f'SMP-MEM churn after free-kb {after} settle-ms 20 left {left}\n'
+    t += f'SMP-MEM klock 1 begin\n{mem_lines(n, 1, klw=klw[1])}SMP-MEM klock 1 end\n'
+    b = dict(before=300000, after=300000, pages=40, below=40, above='yes')
+    b.update(brk or {})
+    t += f'SMP-MEM brk before free-kb {b["before"]}\n'
+    t += (f'SMP-MEM brk rounds 3000 base 0x601000 final 0x629000 pages {b["pages"]} below-ok {b["below"]} '
+          f'above-faulted {b["above"]}\n')
+    t += f'SMP-MEM brk after free-kb {b["after"]} settle-ms 10 left 0\n'
+    tl = dict(rounds=64, faulted=64, stale=0, timeout=0, apart=60)
+    tl.update(tlb or {})
+    t += ''.join(f'SMP-MEM tlb rounds {tl["rounds"]} faulted {tl["faulted"]} stale {tl["stale"]} timeout {tl["timeout"]} '
+                 f'apart {tl["apart"]}\n' for _ in [0])
+    if convoy:
+        t += f'SMP-MEM klock 2 begin\n{mem_lines(n, 1, klw=klw[1])}SMP-MEM klock 2 end\n'
+        t += 'SMP-MEM convoy mmap-us 30000 mmap-ret ok brk-us 29700 brk-late-us 200 a-cpu 0 b-cpu 1\n'
+        t += f'SMP-MEM klock 3 begin\n{mem_lines(n, 1, klw=89100000)}SMP-MEM klock 3 end\n'
+    t += bad
+    t += 'SMP-MEM end workers 1 threads 2\nSMP-END asking reboot(2) halt\n'
+    t += (f'cpus: {n - 1} application processors stopped for the end\n' if stop else '')
+    t += 'PAX: the end: SIGTERM to 2 processes, 2 ended within 0 ms\n'
+    t += 'user: smpprobe pid 1 reboot(2): the volumes written and marked clean; halting\nhalt\n'
+    return t
+
+
+MEM = {'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY', 'MEM-END', 'LOCK-WAIT', 'KLOCK-WAIT', 'LOCK-RANK-CLEAN'}
+for n in (2, 16):
+    case(f'memory at {n}: every row green', mem_text(n), ['--kind', 'memory', '--smp', str(n), '--lockled'], MEM, set())
+MM2 = ['--kind', 'memory', '--smp', '2', '--lockled']
+case('memory: green, what MEM-FRAMES-EXACT read said', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: free memory 400000 kB before the churn and after it \(settled in 20 ms\); '
+          r'3 threads of 2 processes, 2700 calls, no stamp of another found')
+case('memory: free memory 4 kB short after the churn: MEM-FRAMES-EXACT red (framesgap\'s shape)',
+     mem_text(2, after=399996), MM2, MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'},
+     why=r'free memory after the churn 399996 kB, before it 400000 kB: 4 kB lost')
+case('memory: free memory 4 kB more after the churn (a frame freed twice): red', mem_text(2, after=400004), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'4 kB gained')
+case('memory: a churner found another\'s stamp: red', mem_text(2, corrupt=3), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'a churner found another\'s stamp in its pages: pid 11 tid 101 corrupt 3')
+case('memory: a churner line missing: red', mem_text(2, missing=1), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'2 of 3 churner lines')
+case('memory: a churner\'s call failed: red', mem_text(2, failed=2), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'a churner\'s calls failed: pid 10 tid 100 failed 2')
+case('memory: the churners still on a processor after 2 s: red', mem_text(2, left=1), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'1 processors still ran a churner after the settle')
+case('memory: a page under the final break not mapped: MEM-BRK-ONE red', mem_text(2, brk=dict(below=39)), MM2,
+     MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'39 of the 40 pages under the final break read and written')
+case('memory: the page above the final break mapped: MEM-BRK-ONE red', mem_text(2, brk=dict(above='no')), MM2,
+     MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'the page above the final break did not fault')
+case('memory: a frame lost to the brk race: MEM-BRK-ONE red (brkgap\'s shape)', mem_text(2, brk=dict(after=299996)),
+     MM2, MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'free memory after the race 299996 kB, before it 300000 kB')
+case('memory: a stale read after the unmap: MEM-TLB red (noshoot\'s shape)', mem_text(2, tlb=dict(faulted=61, stale=3)),
+     MM2, MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'3 of 64 rounds read the page after its unmap returned')
+case('memory: a round neither faulted nor read: MEM-TLB red', mem_text(2, tlb=dict(faulted=63, timeout=1)), MM2,
+     MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'1 rounds neither faulted nor read in 5 s')
+case('memory: TLB green, the rounds said', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-TLB smp=2 memory: 64 rounds, each reader\'s load after the unmap faulted; reader and unmapper seen '
+          r'on two processors in 60')
+case('memory: the convoy printed, the sibling\'s wait against the mmap', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: the eager 64 MiB mmap took 30\.0 ms; its sibling\'s brk, 0\.2 ms after it '
+          r'began, waited 29\.7 ms \(0\.99 of it\); the longest kernel lock wait since the boot 29\.70 ms \(cpu \d+\)')
+case('memory: no convoy line: MEM-CONVOY red', mem_text(2, convoy=False), MM2, MEM - {'MEM-CONVOY'}, {'MEM-CONVOY'},
+     why=r'no `SMP-MEM convoy` line')
+case('memory: the end with every processor stopped and no panic: MEM-END green', mem_text(16),
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, set(),
+     says=r'^PASS MEM-END smp=16 memory: the end asked while another process unmapped: 15 application processors stopped')
+case('memory: no stop line at the end: MEM-END red', mem_text(2, stop=False), MM2, MEM - {'MEM-END'}, {'MEM-END'},
+     why=r'no `cpus: 1 application processors stopped for the end`')
+case('memory: a shootdown not answered: MEM-END red (stopdeaf\'s shape)',
+     mem_text(2, bad='PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000001\n'), MM2,
+     MEM - {'MEM-END'}, {'MEM-END'}, why=r'the kernel said: .*did not answer a shootdown')
+case('memory: the churn\'s longest waits printed against the prediction for the head', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS KLOCK-WAIT smp=2 memory: the churn: spin over the window\'s wall by processor \[33, 33\]%; longest '
+          r'single wait since the boot 0\.02 ms \(cpu \d\), within the prediction for the head \(6 ms at 2\)')
+case('memory: a churn wait past the prediction is said so, still printed', mem_text(2, klw=(60000, 30000000)), MM2,
+     MEM, set(), says=r'^PASS KLOCK-WAIT smp=2 memory: .*longest single wait since the boot 10\.00 ms \(cpu \d\), past '
+                      r'the prediction for the head \(6 ms at 2\)')
+case('memory: no mm word in this kernel, said', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS LOCK-WAIT smp=2 memory: the churn: console spin .*; no mm word \(the kernel lock serializes the calls\)')
+case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
+     MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
+
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
