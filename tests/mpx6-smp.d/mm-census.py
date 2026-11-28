@@ -195,6 +195,13 @@ def selftest():
             'kernel/files/files.lu': 'pub fn flush_all() {\n    close_all()\n}\n\n'
                                      'fn close_all() {\n    let t = sched.mm_take(cur())\n    vm.drop_all(a, p)\n}\n'}, True, False,
             says=r'user\.the_end -> files\.flush_all -> (files\.close_all -> vm\.drop_all|mm_take)')
+        # a helper named as called with the word held: green when every caller in its module takes the word first
+        HELPER = {**END, 'kernel/uaccess/uaccess.lu': 'fn page_ok(p: u64, pg: u64) -> bool {\n    paging.user_ok(p, pg)\n}\n\n'
+                  'pub fn readable(p: u64, va: u64) -> bool {\n    let t = sched.mm_take(sched.self_slot())\n    page_ok(p, va)\n}\n'}
+        run('a helper held by its callers, every caller taking the word: green', HELPER, True, True)
+        run('a helper held by its callers, one caller not taking it: red, by the caller', {**HELPER,
+            'kernel/uaccess/uaccess.lu': HELPER['kernel/uaccess/uaccess.lu'] + '\npub fn writable(p: u64, va: u64) -> bool {\n'
+            '    page_ok(p, va)\n}\n'}, False, True, says=r'^uaccess\.writable -> uaccess\.page_ok \(held by its callers\)')
         run('no end found: (b) red', {'kernel/futex/futex.lu': 'fn key() {\n}\n'}, True, False)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
