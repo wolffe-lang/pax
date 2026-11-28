@@ -6,10 +6,18 @@ lines and to exact context on kernel/ as it is; a kernel change under one of its
 and is fixed here.
 
 diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
-index 98e2766..23c93dd 100644
+index 98e2766..831f5ed 100644
 --- a/kernel/interrupts/interrupts.lu
 +++ b/kernel/interrupts/interrupts.lu
-@@ -439,8 +439,13 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+@@ -95,6 +95,7 @@
+ 
+ use console
+ use apic
++use clock
+ use gdt
+ use idt
+ use klock
+@@ -439,8 +440,13 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
      if user.from_user(unsafe { f as u64 }) && klock.held_here() {
          panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
      }
@@ -23,7 +31,7 @@ index 98e2766..23c93dd 100644
          sched.ambient_resume()
      }
      // px166: a test kernel's `pax.slowleave=MS` (kernel/testwords; no hold as
-@@ -461,7 +466,10 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+@@ -461,7 +467,10 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
              tlb.answer()
              sync.relax()
          }
@@ -34,6 +42,17 @@ index 98e2766..23c93dd 100644
              sched.ambient_resume()
          }
          testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
+@@ -533,6 +542,10 @@ fn route(f: *Frame) -> *Frame {
+             return unsafe { sched.preempt(f as u64) as *Frame }
+         }
+         timer.tick()
++        // stage 3a, unit 2 (the test build alone): kernel/clock's reading between two TSC reads, for the TSC's rate the
++        // known hold is timed at (tests/mpx6-smp.d/testwords.lu sits below kernel/clock)
++        let t2 = testwords.ledger_now()
++        testwords.ledger_clock(t2, clock.now_ns())
+         testwords.tick(timer.ticks()) // px166: nothing as shipped (a test build's test panic)
+         smp.report_stops() // px161: an application processor stopped since, named once
+         speaker.tick(timer.ticks()) // px18: a KDMKTONE tone's end
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
 index aed7707..d2e8a60 100644
 --- a/kernel/klock/klock.lu
