@@ -334,7 +334,7 @@ pub fn report() {
 /// refusal across the word's release.
 pub fn alloc() -> u64 ! {out_of_memory} {
     let s = sync.acquire(sync.frames())
-    let pa = take() else 0
+    let pa = claim_free() else 0
     sync.release(sync.frames(), s)
     if pa == 0 {
         return out_of_memory
@@ -342,7 +342,7 @@ pub fn alloc() -> u64 ! {out_of_memory} {
     pa
 }
 
-fn take() -> u64 ! {out_of_memory} {
+fn claim_free() -> u64 ! {out_of_memory} {
     let h = hdr()
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
     let words = words_of(unsafe { h[0].span })
@@ -431,11 +431,11 @@ fn take_below(limit: u64) -> u64 ! {out_of_memory} {
 /// frame that is already free (a double free).
 pub fn free(pa: u64) {
     let s = sync.acquire(sync.frames())
-    give(pa)
+    give_back(pa)
     sync.release(sync.frames(), s)
 }
 
-fn give(pa: u64) {
+fn give_back(pa: u64) {
     if pa % FRAME != 0 {
         panic.fail("frames: free of an unaligned address", pa)
     }
