@@ -1287,6 +1287,11 @@ case('lock ledger, unit 2: contended, slow and the longest single wait printed',
      4, snaps=lock_snaps2(4, spin=0.02, cont=5, slow=1)), LK4, LOCKS, set(),
      says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% of the window, 20 contended, 4 slow, 1600 taken, '
           r'longest single wait 10\.0 us \(cpu 2\) \(printed\)')
+case('lock ledger, unit 2: the per-processor lines left out by the page, said; (d) on the sums',
+     SMPDEBUG + ledger_text(4, snaps=[x.replace('lock-ranks checked\n', 'lock-ranks checked\n') + 'lock-cpus left out\n'
+                                      for x in lock_snaps2(4, percpu=False)]), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(d\) every word given back as often as taken \(1 word, 4 processors; '
+          r'the sums: the per-processor lines left out by the page\)')
 case('lock ledger, unit 2: the lockall lines alone (the page held no per-processor line): the same figures, green',
      SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, spin=0.02, cont=5, slow=1, percpu=False)), LK4, LOCKS, set(),
      says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% of the window, 20 contended, 4 slow, 1600 taken')
