@@ -84,6 +84,7 @@ const C_START: u64 = 8 // its TSC, key, current slot and kernel-thread switches 
 const C_KEY: u64 = 9
 const C_SLOT: u64 = 10
 const C_KTH: u64 = 11
+const C_LONGWAIT: u64 = 12 // stage 3a, unit 2: its longest single wait for the lock
 const CONTENDED: u64 = 10000
 // boot/isr.S's frame, as word indices (kernel/user's)
 const W_RAX: u64 = 14
@@ -428,6 +429,9 @@ pub fn ledger_took(f: u64, t0: u64) {
     if spin > CONTENDED {
         cadd(c, C_CONT, 1)
     }
+    if spin > cget(c, C_LONGWAIT) {
+        cput(c, C_LONGWAIT, spin)
+    }
     kadd(key, P_CYC, spin)
     kadd(key, P_N, 1)
     open_hold(c, key, now)
@@ -537,7 +541,52 @@ fn lock_text(base: u64, at: u64) -> u64 {
         return at
     }
     var n = put_b(base, put_s(base, at, if lockled.checked() { "lock-ranks checked" } else { "lock-ranks off" }), 10)
+    // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
+    // count; the longest hold and the longest wait the largest, with the processor of that wait
     var w: u64 = 0
+    while w < lockled.WORDS {
+        var took: u64 = 0
+        var gave: u64 = 0
+        var cont: u64 = 0
+        var slow: u64 = 0
+        var spin: u64 = 0
+        var hold: u64 = 0
+        var longest: u64 = 0
+        var longwait: u64 = 0
+        var lwc: u64 = 0
+        var c: u64 = 0
+        while c < MAXCPU && (c == 0 || c < ipi.count()) {
+            took += lockled.count(c, w, lockled.TOOK)
+            gave += lockled.count(c, w, lockled.GAVE)
+            cont += lockled.count(c, w, lockled.CONT)
+            slow += lockled.count(c, w, lockled.SLOW)
+            spin += lockled.count(c, w, lockled.SPIN)
+            hold += lockled.count(c, w, lockled.HOLD)
+            if lockled.count(c, w, lockled.LONGEST) > longest {
+                longest = lockled.count(c, w, lockled.LONGEST)
+            }
+            if lockled.count(c, w, lockled.LONGWAIT) > longwait {
+                longwait = lockled.count(c, w, lockled.LONGWAIT)
+                lwc = c
+            }
+            c += 1
+        }
+        if took != 0 && n < PAGE - 200 {
+            n = put_s(base, put_s(base, n, "lockall "), lockled.name(w))
+            n = put_dec(base, put_s(base, n, " took "), took)
+            n = put_dec(base, put_s(base, n, " gave "), gave)
+            n = put_dec(base, put_s(base, n, " contended "), cont)
+            n = put_dec(base, put_s(base, n, " slow "), slow)
+            n = put_dec(base, put_s(base, n, " spin "), spin)
+            n = put_dec(base, put_s(base, n, " hold "), hold)
+            n = put_dec(base, put_s(base, n, " longest "), longest)
+            n = put_dec(base, put_s(base, n, " longwait "), longwait)
+            n = put_dec(base, put_s(base, n, " cpu "), lwc)
+            n = put_b(base, n, 10)
+        }
+        w += 1
+    }
+    w = 0
     while w < lockled.WORDS {
         var c: u64 = 0
         while c < MAXCPU && (c == 0 || c < ipi.count()) && n < PAGE - 400 {
@@ -550,6 +599,8 @@ fn lock_text(base: u64, at: u64) -> u64 {
                 n = put_dec(base, put_s(base, n, " spin "), lockled.count(c, w, lockled.SPIN))
                 n = put_dec(base, put_s(base, n, " hold "), lockled.count(c, w, lockled.HOLD))
                 n = put_dec(base, put_s(base, n, " longest "), lockled.count(c, w, lockled.LONGEST))
+                n = put_dec(base, put_s(base, n, " slow "), lockled.count(c, w, lockled.SLOW))
+                n = put_dec(base, put_s(base, n, " longwait "), lockled.count(c, w, lockled.LONGWAIT))
                 n = put_b(base, n, 10)
             }
             c += 1
@@ -571,7 +622,7 @@ fn put_key(base: u64, at: u64, k: u64) -> u64 {
 }
 
 /// `/proc/pax-klock`'s text at `base`: `klock-ledger tsc T`; per processor `cpu I spin S fresh F contended C hold H
-/// closed K longest L key K`; per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
+/// closed K longest L key K longwait W` (stage 3a, unit 2: its longest single wait); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
 /// for keys a page could not hold. Read under the lock (a system call), so the reader's own hold is the one open.
 pub fn ledger_text(base: u64) -> u64 {
     if dir() == 0 {
@@ -589,6 +640,7 @@ pub fn ledger_text(base: u64) -> u64 {
         n = put_dec(base, put_s(base, n, " closed "), cget(c, C_CLOSED))
         n = put_dec(base, put_s(base, n, " longest "), cget(c, C_LONGEST))
         n = put_key(base, put_s(base, n, " key "), cget(c, C_LKEY))
+        n = put_dec(base, put_s(base, n, " longwait "), cget(c, C_LONGWAIT))
         n = put_b(base, n, 10)
         c += 1
     }
