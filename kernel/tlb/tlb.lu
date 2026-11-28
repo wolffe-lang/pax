@@ -153,7 +153,8 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
 /// shootdown's (kernel/sync's `shoot`), interrupts off, answering this
 /// processor's mailbox on every turn of the wait: a holder of either may be
 /// waiting for this processor's answer, interrupts off here. An mm word
-/// counts in this processor's MM_HELD (kernel/percpu). The RFLAGS `unlock`
+/// counts in this processor's MM_HELD (kernel/percpu). The word holds its
+/// owner, this processor's index + 1 (`holds`). The RFLAGS `unlock`
 /// restores.
 pub fn lock(w: u64) -> u64 {
     let saved = sync.irq_save()
@@ -166,7 +167,7 @@ pub fn lock(w: u64) -> u64 {
         let seen = unsafe { p.atomic_load(Order.relaxed) }
         if seen == 0 {
             // # Safety: as above.
-            let (old, ok) = unsafe { p.atomic_cas(0, 1, Order.acquire, Order.relaxed) }
+            let (old, ok) = unsafe { p.atomic_cas(0, percpu.index() + 1, Order.acquire, Order.relaxed) }
             held = ok && old == 0
         }
         if !held {
@@ -178,6 +179,15 @@ pub fn lock(w: u64) -> u64 {
         percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
     }
     saved
+}
+
+/// px166 (stage 3a, unit 2): whether this processor holds the word at `w`
+/// (`lock` writes its owner), so a nested take of the same mm word (a signal
+/// frame written by kernel/uaccess while the fault holds it) gives back
+/// nothing rather than spin on itself.
+pub fn holds(w: u64) -> bool {
+    // # Safety: as `lock`.
+    unsafe { (w as *u64).atomic_load(Order.relaxed) } == percpu.index() + 1
 }
 
 /// px166 (stage 3a, unit 2): give the word at `w` back (`lock`'s) and
