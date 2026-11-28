@@ -1481,12 +1481,12 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
     t += ''.join(f'SMP-MEM tlb rounds {tl["rounds"]} faulted {tl["faulted"]} stale {tl["stale"]} timeout {tl["timeout"]} '
                  f'apart {tl["apart"]}\n' for _ in [0])
     if convoy:
-        t += f'SMP-MEM klock 2 begin\n{mem_lines(n, 1, klw=klw[1])}SMP-MEM klock 2 end\n'
+        t += f'SMP-MEM klock 2 begin\n{win(mem_lines(n, 1, klw=klw[1]), window)}SMP-MEM klock 2 end\n'
         t += 'SMP-MEM convoy mmap-us 30000 mmap-ret ok brk-us 29700 brk-late-us 200 a-cpu 0 b-cpu 1\n'
         k3 = mem_lines(n, 1, klw=89100000)
         if keys2:
             k3 = k3.replace('key sys:1 ', f'key {keys2} ')
-        t += f'SMP-MEM klock 3 begin\n{k3}SMP-MEM klock 3 end\n'
+        t += f'SMP-MEM klock 3 begin\n{win(k3, window)}SMP-MEM klock 3 end\n'
     if busy is not False:
         t += busy_lines(busy)
     t += bad
@@ -1617,6 +1617,9 @@ case('ledger: SHOOT-EXPOSURE printed, the known hold and the boot left out', led
      LEDGER3 | {'SHOOT-EXPOSURE'}, set(),
      says=r'^PASS SHOOT-EXPOSURE smp=4 ledger: the window: the longest hold of a call other than the memory calls '
           r'0\.13 ms \((sys:1|trap:14|vec:32)\), since the boot, 0\.0001 of the 1 s bound \(printed\)')
+# The convoy's longest wait, where the kernel counts since the previous read, is the convoy window's, said so
+case('memory: the convoy\'s longest wait in its window, said so', mem_text(2, window=True), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: .*; the longest kernel lock wait in the convoy\'s window 29\.70 ms \(cpu \d+\)')
 case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
