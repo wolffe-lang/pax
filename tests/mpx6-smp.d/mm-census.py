@@ -29,6 +29,12 @@ EXEMPT = {
     ('sched', 'tables'): 'a kernel-half unmap',
     ('sched', 'reap_olds_as'): 'a parked space: no word guards it, freed under the kernel lock once no CR3 holds it',
 }
+# helpers called with the word held: each holds no word itself, and every call to it in its own module sits after a
+# `mm_take` in the calling function (or in another such helper); a call from outside its module is a miss
+HELD = {
+    ('uaccess', 'page_ok'): 'kernel/uaccess\'s public functions take the word around their checks and copies',
+    ('uaccess', 'kaddr'): 'as page_ok',
+}
 TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched)\.lu$')
 TAKE = re.compile(r'(?<![\w.])(?:sched\.)?mm_take\(')
 FN = re.compile(r'^(?:pub |export )?fn (\w+)')
@@ -82,6 +88,20 @@ def clause_a(fns):
     sites, misses = 0, []
     for (mod, name), (rel, _n, body) in sorted(fns.items()):
         if rel.startswith(OWN) or TEST_KERNELS.match(rel) or (mod, name) in EXEMPT:
+            continue
+        # a call to a held helper: the caller must have taken the word first (or be a held helper itself)
+        taken = (mod, name) in HELD
+        for n, c in body:
+            for m in BARE.finditer(c):
+                if (mod, m[1]) in HELD and not taken and (mod, m[1]) != (mod, name):
+                    misses.append(f'{mod}.{name} -> {mod}.{m[1]} (held by its callers) ({rel}:{n})')
+            if TAKE.search(c):
+                taken = True
+        for m2 in [m for _n, c in body for m in CALL.finditer(c)]:
+            if (m2[1], m2[2]) in HELD and m2[1] != mod:
+                misses.append(f'{mod}.{name} -> {m2[1]}.{m2[2]} (held by its callers, from outside its module) ({rel})')
+        if (mod, name) in HELD:
+            sites += sum(len(watched_calls(c)) for _n, c in body)
             continue
         taken = False
         for n, c in body:
