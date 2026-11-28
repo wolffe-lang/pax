@@ -227,6 +227,15 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            stopped for the end and no bad line.
               LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
                            the head (5 ms at 2, 50 ms at 16; the kernel lock's, plus 1 ms).
+              MEM-SHOOT-BUSY  (amendment 2) the boot given `pax.slowcall=1500`: thread B unmaps 4096 pages off the
+                           kernel lock; thread A, on another processor, enters getppid with the probe's mark 1 ms after B
+                           begins and busy-waits 1500 ms under the kernel lock, interrupts off. B's shootdowns wait for A
+                           past the 1 s mark: no panic, B's munmap returns, and the kernel says `tlb: a shootdown waited C
+                           cycles for cpu A, busy under the kernel lock`. Red on a panic (the head before the fix), and
+                           when the case was not forced (A and B on one processor, either under 1 s).
+              SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
+                           of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
+                           known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
 
 A row prints `PASS ROW tag: …` or `FAIL ROW tag: …`, a row this boot does not ask `NOT-ASKED ROW
 tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed.
@@ -249,7 +258,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
-        'MEM-END']
+        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -384,6 +393,30 @@ def klock_parse(body):
     khz = re.search(r'^klock-ledger hz (\d+)$', body, re.M)
     return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0, window=window,
                 khz=int(khz[1]) if khz else 0)
+
+
+# Stage 3a, unit 2, amendment 2: the memory calls' keys. Off the kernel lock, an unmap or protect asks shootdowns
+# without it, and a target inside another key's hold (interrupts off) answers only when that hold ends; SHOOT-EXPOSURE
+# prints the longest such hold per window against the wait's 1 s bound.
+MEM_KEYS = {'sys:9', 'sys:10', 'sys:11', 'sys:12', 'sys:25', 'sys:26', 'sys:28'}
+
+
+def shoot_exposure(p1, hz, lead=True):
+    # the longest hold at the window's second read of a key other than the memory calls', kmain's first (`boot`) and the
+    # known hold (`test`); in the window where the kernel counts since the previous read, else since the boot
+    hz = p1.get('khz') or hz
+    best = None
+    for name, k in p1['keys'].items():
+        if name in MEM_KEYS or name in ('boot', 'test') or k.get('longest') is None:
+            continue
+        if best is None or k['longest'] > best[0]:
+            best = (k['longest'], name)
+    pre = 'the longest hold of a call other than the memory calls ' if lead else ''
+    if best is None or not hz:
+        return pre + 'not read (no key with a longest hold, or no rate)'
+    ms = best[0] / hz * 1000
+    return (f'{pre}{ms:.2f} ms ({best[1]}), {"in the window" if p1.get("window") else "since the boot"}, '
+            f'{ms / 1000:.4f} of the 1 s bound')
 
 
 def klock_delta(b, e):
@@ -1615,6 +1648,7 @@ elif a.kind == 'ledger':
                 ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'], hz)) + ' (printed)')
         ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
+        ok('SHOOT-EXPOSURE', 'the window: ' + shoot_exposure(parsed[1], hz) + ' (printed)')  # amendment 2
         # stage 3a, unit 2: munmap's share of the kernel lock's hold cycles over the window, under 0.05 once it runs off
         # the lock (0.78-0.86 before the split)
         sh = mm_share(d, ('sys:11',))
@@ -1818,6 +1852,48 @@ elif a.kind == 'memory':
         fail('MEM-END', '; '.join(why[:4]), why[4:])
     else:
         ok('MEM-END', f'the end asked while another process unmapped: {N - 1} application processors stopped, no bad line')
+    # MEM-SHOOT-BUSY (amendment 2): a shootdown that reaches a sibling inside a long kernel-lock call waits past 1 s
+    # while that sibling holds the lock, says so and goes on; the head before the fix panics at 1 s
+    why = []
+    if not re.search(r'^testwords: pax\.slowcall=(\d+) \(a test kernel\)', text, re.M):
+        why.append('no `testwords: pax.slowcall=MS (a test kernel)` line: the word was not taken (a shipped kernel?)')
+    bz = re.search(r'^SMP-MEM busy pages (\d+) munmap-us (\d+) munmap-ret (\S+) slow-us (\d+) a-cpu (\S+) b-cpu (\S+)$',
+                   text, re.M)
+    waits = re.findall(r'^tlb: a shootdown waited (\d+) cycles for cpu (\d+), busy under the kernel lock$', text, re.M)
+    # a panic before the case's line ended the boot inside it (the head before the fix); one after it is the end's
+    # (MEM-END's)
+    pan = [b for b in bad_lines(ending=True) if b.startswith('PANIC')]
+    if not bz:
+        why.append(f'the kernel panicked: {pan[0]}' if pan else 'no `SMP-MEM busy` line')
+    elif bz[3] != 'ok':
+        why.append(f'B\'s munmap failed: {bz[3]}')
+    else:
+        us, slow, ac, bc = int(bz[2]), int(bz[4]), bz[5], bz[6]
+        mine = [int(c) for c, cpu in waits if cpu == ac]
+        if ac == bc or ac == '-' or bc == '-':
+            why.append(f'not forced: A and B both on cpu {ac}' if ac == bc else f'not forced: a-cpu {ac} b-cpu {bc}')
+        elif slow < 1000000:
+            why.append(f'not forced: A\'s call held {slow / 1000:.1f} ms, under the 1 s mark')
+        elif us < 1000000:
+            why.append(f'not forced: B\'s munmap took {us / 1000:.1f} ms, under the 1 s mark')
+        elif not mine:
+            why.append(f'no `tlb: a shootdown waited ... busy under the kernel lock` line for cpu {ac}')
+    if why:
+        fail('MEM-SHOOT-BUSY', '; '.join(why[:4]), why[4:])
+    else:
+        wt = f'{max(mine) / hz * 1000:.1f} ms' if hz else f'{max(mine)} cycles'
+        ok('MEM-SHOOT-BUSY', f'B\'s munmap of {bz[1]} pages returned after {us / 1000:.1f} ms while A (cpu {ac}) was '
+                             f'{slow / 1000:.1f} ms in a kernel-lock call; the kernel waited {wt} for cpu {ac}, busy under '
+                             f'the kernel lock, and did not panic')
+    # SHOOT-EXPOSURE (amendment 2, printed): over the churn's window and the convoy's
+    segs = []
+    for name, (r0, r1) in (('the churn', (0, 1)), ('the convoy', (2, 3))):
+        if r0 in kreads and r1 in kreads and klock_parse(kreads[r1]):
+            segs.append(f'{name}: ' + shoot_exposure(klock_parse(kreads[r1]), hz, lead=not segs))
+    if segs:
+        ok('SHOOT-EXPOSURE', '; '.join(segs) + ' (printed)')
+    else:
+        fail('SHOOT-EXPOSURE', 'no read of /proc/pax-klock around the churn or the convoy')
     # LOCK-WAIT and KLOCK-WAIT over the churn, printed, the longest single waits against the head's prediction
     bound = 5.0 if N <= 2 else 50.0
     p0, p1 = (klock_parse(kreads[r]) if r in kreads else None for r in (0, 1))
