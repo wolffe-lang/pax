@@ -261,7 +261,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            2 on any fallback; printed with them; the tries after a wait not served, the deferrals to a
                            reservation and the stale reservations healed printed.
               MEM-VFORK-WAIT  (amendment 12, a guard) six rounds, each a vfork child mapping and unmapping through its
-                           parent's group's end while a sibling's brk holds the parent's word: every child finishes, no
+                           parent's group's end while a sibling's brk holds the parent's word (the group ended by another
+                           sibling, or in odd rounds by the holder straight after a grow): every child finishes, no
                            call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
                            kernel lock ends at its own word (`mmoff ... moved`), else not forced; printed in memplain.
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
