@@ -473,7 +473,9 @@ def lock_parse(body):
             for mm in re.finditer(r'^lockall (\S+) took (\d+) gave (\d+) contended (\d+) slow (\d+) spin (\d+) '
                                   r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)$', body, re.M)}
     return dict(checked=m[1] == 'checked', words=words, all=alls,
-                window=re.search(r'^longest since-read$', body, re.M) is not None)
+                window=re.search(r'^longest since-read$', body, re.M) is not None,
+                # stage 3a, unit 2: the per-processor lines left out so the page holds every key
+                cpus_out=re.search(r'^lock-cpus left out$', body, re.M) is not None)
 
 
 def lock_sums(lp):
@@ -1685,8 +1687,9 @@ elif a.kind == 'ledger':
                                        f'{c["gave"]}')
                 nw = len({w for w, _ in lp[1]['words']} | set(lp[1]['all']))
                 ncpu = len({i for _, i in lp[1]['words']}) or N
+                sums = '; the sums: the per-processor lines left out by the page' if lp[1].get('cpus_out') else ''
                 said[-1] += (f'; (d) every word given back as often as taken ({nw} word{"" if nw == 1 else "s"}, '
-                             f'{ncpu} processor{"" if ncpu == 1 else "s"})' + ''.join(f'; {x}' for x in inflight))
+                             f'{ncpu} processor{"" if ncpu == 1 else "s"}{sums})' + ''.join(f'; {x}' for x in inflight))
                 ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'], hz)) + ' (printed)')
         ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
