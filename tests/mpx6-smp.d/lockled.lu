@@ -23,13 +23,33 @@
 //! holding a word (kind 2, `at_take`), given back while holding one (kind 3, `at_release`), which would carry the word
 //! into ring 3 or the idle loop. The first is kept; the test words report it at the processor's next fresh take of the
 //! kernel lock, by a line and a panic (kernel/sync cannot call kernel/panic).
+//!
+//! **Stage 3a, unit 2** (its freeze, §1, §2, §4, §6 and §13): three more rows. The shoot word (kernel/sync's word 8,
+//! rank 17) and the frames word (word 16, rank 22) by index; every space's mm word as one class (rank 16), counted
+//! through kernel/tlb's `lock` and `unlock` (`took_tlb`, `gave_tlb`), nested holds counted (`MMN`: the class's hold
+//! runs from the first take to the last give). Two exceptions: kind 1 lets an mm word be taken while the processor
+//! holds other mm words and nothing ranked above 16 (fork, ptrace's `transfer`); kind 3 lets `klock.give_for_call` give
+//! the kernel lock back holding the caller's mm word alone (`at_release_call`). Three more kinds, checked with the
+//! ranks: 4, a thread switched holding a word (kernel/sched's `run_next`, `at_switch`); 5, a user page table written
+//! holding no mm word recorded for its space (kernel/paging's `map_user`, `unmap` and `protect_user`, `at_table`;
+//! `sched.mm_take` records each word with the PML4 it guards, `mm_for`; a space no processor has loaded is still being
+//! built or already torn down, and is skipped); 6, a runtime allocation holding no kernel lock (kernel/heap's
+//! `wolf_alloc` and `wolf_free`, `at_alloc`). The frames and shoot words and the mm class are taken and given off the
+//! kernel lock now; each processor still writes its own rows alone.
 
 use percpu
 
 extern "c" fn pax_rdtsc() -> u64
 extern "c" let pax_sched_locks: *u64
+/// kernel/klock's OWNER (this processor's index + 1 while it holds the lock) and DEPTH, read for kind 6.
+extern "c" let pax_klock: *u64
 
-pub const WORDS: u64 = 8
+pub const WORDS: u64 = 11 // stage 3a, unit 2: kernel/sync's eight, shoot, frames and the mm class
+pub const SHOOT: u64 = 8
+pub const FRAMES: u64 = 9
+pub const MM: u64 = 10
+const KERNEL_HALF: u64 = 0xffff800000000000
+const SLOTS: u64 = 4 // the mm words recorded at once on a processor (fork and transfer nest two)
 const MAXCPU: u64 = 64
 const CONTENDED: u64 = 10000
 // a (processor, word) row: ROW words
@@ -48,9 +68,13 @@ const HELD: u64 = 0
 const VKIND: u64 = 1
 const VWORD: u64 = 2
 const VHELD: u64 = 3
-const CPU_WORDS: u64 = 88 // eight rows of ten, then eight of its own: 704 bytes
-const PER_PAGE: u64 = 5 // processors to a page (3520 bytes)
-pub const PAGES: u64 = 13 // the pages for 64 processors (65), beside the directory page
+const MMN: u64 = 4 // stage 3a, unit 2: the mm words it holds now
+const MPN: u64 = 5 // the (word, PML4) pairs `mm_for` recorded, in MW and MP
+const MW: u64 = 6 // SLOTS words: the mm words recorded
+const MP: u64 = 10 // SLOTS words: the PML4 each guards
+const CPU_WORDS: u64 = 124 // eleven rows of ten, then fourteen of its own: 992 bytes
+const PER_PAGE: u64 = 4 // processors to a page (3968 bytes)
+pub const PAGES: u64 = 16 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var check: bool = false // pax.smpdebug: the ranks checked
@@ -107,18 +131,24 @@ fn row(c: u64, w: u64, i: u64) -> u64 {
     rd(d() + (c / PER_PAGE) * 8) + (c % PER_PAGE) * CPU_WORDS * 8 + (w * ROW + i) * 8
 }
 
-/// The kernel/sync word at `lock` by its index (0-7), or WORDS for any other address.
+/// The kernel/sync word at `lock` by its row: its index (0-7), SHOOT (word 8), FRAMES (word 16); WORDS for any other
+/// address.
 fn index_of(lock: u64) -> u64 {
-    // # Safety: the address of boot/sched.S's eight lock words; nothing is read.
+    // # Safety: the address of boot/sched.S's lock words; nothing is read.
     let b = unsafe { pax_sched_locks as u64 }
-    if lock < b || lock >= b + WORDS * 8 || (lock - b) % 8 != 0 {
+    if lock < b || lock > b + 16 * 8 || (lock - b) % 8 != 0 {
         return WORDS
     }
-    (lock - b) / 8
+    let i = (lock - b) / 8
+    if i < 8 { i } else if i == 8 { SHOOT } else if i == 16 { FRAMES } else { WORDS }
 }
 
-/// Word `w`'s rank (kernel/sync's indices: 0 console, 1 heap, 2 net, 3 arp, 4 ip, 5 icmp, 6 udp, 7 tcp).
+/// Word `w`'s rank (kernel/sync's indices: 0 console, 1 heap, 2 net, 3 arp, 4 ip, 5 icmp, 6 udp, 7 tcp; stage 3a, unit
+/// 2: SHOOT, FRAMES, MM).
 pub fn rank(w: u64) -> u64 {
+    if w == MM { return 16 }
+    if w == SHOOT { return 17 }
+    if w == FRAMES { return 22 }
     if w == 0 { return 20 }
     if w == 1 { return 21 }
     if w == 2 { return 15 }
@@ -130,8 +160,11 @@ pub fn rank(w: u64) -> u64 {
     0
 }
 
-/// Word `w`'s name, as kernel/sync names its function.
+/// Word `w`'s name, as kernel/sync names its function (the mm class: `mm`).
 pub fn name(w: u64) -> str {
+    if w == MM { return "mm" }
+    if w == SHOOT { return "shoot" }
+    if w == FRAMES { return "frames" }
     if w == 0 { return "console" }
     if w == 1 { return "heap" }
     if w == 2 { return "net" }
@@ -177,7 +210,19 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
     if d() == 0 {
         return
     }
-    let w = index_of(lock)
+    take_row(index_of(lock), t0, spun)
+}
+
+/// Stage 3a, unit 2: kernel/tlb's `lock`, once the word is held: the shoot word by its row, any other word (a space's
+/// mm word) in the mm class.
+pub fn took_tlb(lock: u64, t0: u64, spun: u64) {
+    if d() == 0 {
+        return
+    }
+    take_row(if index_of(lock) == SHOOT { SHOOT } else { MM }, t0, spun)
+}
+
+fn take_row(w: u64, t0: u64, spun: u64) {
     let c = percpu.index()
     if w >= WORDS || c >= MAXCPU {
         return
@@ -194,10 +239,19 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
     if spin > rd(row(c, w, LONGWAIT)) {
         wr(row(c, w, LONGWAIT), spin)
     }
-    wr(row(c, w, START), n)
     let held = rd(own(c, HELD))
     let t = top(held)
-    if checked() && t < WORDS && rank(t) >= rank(w) && rd(own(c, VKIND)) == 0 {
+    // the mm class: nested holds counted, the class's hold from the first take; another mm word under mm alone is
+    // §13's exception to kind 1
+    let nested = w == MM && rd(own(c, MMN)) != 0
+    if w == MM {
+        add(own(c, MMN), 1)
+    }
+    if !nested {
+        wr(row(c, w, START), n)
+    }
+    let excepted = w == MM && t == MM
+    if checked() && t < WORDS && rank(t) >= rank(w) && !excepted && rd(own(c, VKIND)) == 0 {
         note(c, 1, w, t)
     }
     let b: u64 = 1 << w
@@ -209,10 +263,33 @@ pub fn gave(lock: u64) {
     if d() == 0 {
         return
     }
-    let w = index_of(lock)
+    give_row(index_of(lock), lock)
+}
+
+/// Stage 3a, unit 2: kernel/tlb's `unlock`, before its release store: the shoot word by its row, any other word in the
+/// mm class (its recorded PML4 dropped; every record dropped with the class's last give).
+pub fn gave_tlb(lock: u64) {
+    if d() == 0 {
+        return
+    }
+    give_row(if index_of(lock) == SHOOT { SHOOT } else { MM }, lock)
+}
+
+fn give_row(w: u64, lock: u64) {
     let c = percpu.index()
     if w >= WORDS || c >= MAXCPU {
         return
+    }
+    if w == MM {
+        drop_record(c, lock)
+        let k = rd(own(c, MMN))
+        if k > 1 {
+            wr(own(c, MMN), k - 1)
+            add(row(c, w, GAVE), 1)
+            return // the class still held: its hold goes on
+        }
+        wr(own(c, MMN), 0)
+        wr(own(c, MPN), 0)
     }
     let st = rd(row(c, w, START))
     if st == 0 {
@@ -255,8 +332,114 @@ pub fn at_release(c: u64) {
     }
 }
 
+/// Stage 3a, unit 2: the test words, at `klock.give_for_call`'s release (kernel/user's memory call): kind 3 but for
+/// the caller's mm word, the one word it may hold there (§1's exception, by name).
+pub fn at_release_call(c: u64) {
+    if d() == 0 || c >= MAXCPU || !checked() {
+        return
+    }
+    let mm: u64 = 1 << MM
+    let held = rd(own(c, HELD))
+    let rest = held & !mm
+    let t = top(rest)
+    if t < WORDS && rd(own(c, VKIND)) == 0 {
+        note(c, 3, WORDS, t)
+    } else if rd(own(c, MMN)) > 1 && rd(own(c, VKIND)) == 0 {
+        note(c, 3, WORDS, MM) // two mm words carried off the kernel lock: not the caller's alone
+    }
+}
+
+/// Stage 3a, unit 2: kernel/sched's `run_next`, as the running thread leaves this processor: holding a word then is
+/// kind 4 (a thread switched holding a word; no word survives a switch, an mm word least of all).
+pub fn at_switch(c: u64) {
+    if d() == 0 || c >= MAXCPU || !checked() {
+        return
+    }
+    let t = top(rd(own(c, HELD)))
+    if t < WORDS && rd(own(c, VKIND)) == 0 {
+        note(c, 4, WORDS, t)
+    }
+}
+
+/// Stage 3a, unit 2: `sched.mm_take`, just before kernel/tlb's `lock` of mm word `w`, which guards the space at `pml4`:
+/// the pair recorded for kind 5 (dropped at the word's give, `gave_tlb`). A full table records nothing more: kind 5
+/// then names a write the record could not hold, which is red and read as red.
+pub fn mm_for(w: u64, pml4: u64) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    let n = rd(own(c, MPN))
+    if n < SLOTS {
+        wr(own(c, MW + n), w)
+        wr(own(c, MP + n), pml4)
+        wr(own(c, MPN), n + 1)
+    }
+}
+
+fn drop_record(c: u64, w: u64) {
+    let n = rd(own(c, MPN))
+    var i: u64 = 0
+    while i < n {
+        if rd(own(c, MW + i)) == w {
+            // the last pair moved into its place
+            wr(own(c, MW + i), rd(own(c, MW + n - 1)))
+            wr(own(c, MP + i), rd(own(c, MP + n - 1)))
+            wr(own(c, MPN), n - 1)
+            return
+        }
+        i += 1
+    }
+}
+
+/// Stage 3a, unit 2: kernel/paging's `map_user`, `unmap` and `protect_user`, before they write the space at `pml4` for
+/// `va`; `other` is kernel/tlb's `user_of(pml4)` (another processor running in it, its index + 1, or 0). A user-half
+/// address of a space some processor has loaded, written holding no mm word recorded for that space, is kind 5. The
+/// kernel half is the kernel lock's; a space no processor has loaded is still being built (an exec's, a fork's) or
+/// already torn down (a reap), and no one else can reach it.
+pub fn at_table(pml4: u64, va: u64, other: u64) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || !checked() || va >= KERNEL_HALF {
+        return
+    }
+    if other == 0 && percpu.get(percpu.mine(), percpu.LOADED_CR3) != pml4 {
+        return
+    }
+    let n = rd(own(c, MPN))
+    var i: u64 = 0
+    while i < n {
+        if rd(own(c, MP + i)) == pml4 {
+            return
+        }
+        i += 1
+    }
+    if rd(own(c, VKIND)) == 0 {
+        note(c, 5, MM, pml4)
+    }
+}
+
+/// Stage 3a, unit 2: kernel/heap's `wolf_alloc` and `wolf_free`, on entry: an allocation from the runtime on a
+/// processor that does not hold the kernel lock is kind 6 (the runtime's ambient slot is one word for the kernel until
+/// 3a.5). The ledger's pages are taken under kmain's first hold (`klock.boot`), so every allocation counted here comes
+/// after it.
+pub fn at_alloc() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || !checked() {
+        return
+    }
+    // # Safety: kernel/klock's OWNER and DEPTH words, read volatile.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    // # Safety: as above.
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    if (owner != c + 1 || depth == 0) && rd(own(c, VKIND)) == 0 {
+        note(c, 6, WORDS, WORDS)
+    }
+}
+
 /// Processor `c`'s first violation: its kind (0 none, 1 a word below one held, 2 the kernel lock taken holding a word,
-/// 3 the kernel lock given back holding one), the word taken (WORDS: the kernel lock) and the word held.
+/// 3 the kernel lock given back holding one; stage 3a, unit 2: 4 a thread switched holding a word, 5 a user page table
+/// written holding no mm word for its space, 6 a runtime allocation holding no kernel lock), the word taken (WORDS: the
+/// kernel lock or none) and the word held (kind 5: the space's PML4; kind 6: WORDS).
 pub fn violation(c: u64) -> (u64, u64, u64) {
     if d() == 0 || c >= MAXCPU {
         return (0, 0, 0)
@@ -266,7 +449,9 @@ pub fn violation(c: u64) -> (u64, u64, u64) {
 
 /// Stage 3a, unit 2 (pax#572): processor `c`'s longest waits set back to 0 by the test words' reader of
 /// /proc/pax-klock, after the text is made, so each read's longest wait is its window's own. The reader holds the kernel
-/// lock, as every taker of kernel/sync's eight words does, so no take of theirs races the reset.
+/// lock, as every taker of kernel/sync's eight words does, so no take of theirs races the reset; a take of the frames
+/// or shoot word or of an mm word off the kernel lock can, and then one window's longest wait may be lost or carried
+/// into the next (printed values only).
 pub fn reset_waits(c: u64) {
     if d() == 0 || c >= MAXCPU {
         return
