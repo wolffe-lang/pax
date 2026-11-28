@@ -968,6 +968,33 @@ fn put_mw(a: u64, r: u64, w: u64, v: u64) {
     put(a, A_MAPS + r * M_WORDS + w, v)
 }
 
+/// px166 (stage 3a, unit 2): whether [addr, addr + len) rounded out to pages
+/// is a plain range: no mapping record (a file's or a shared mapping's)
+/// overlaps it, and it neither wraps nor leaves the user half. kernel/user's
+/// fallback rule: a MAP_FIXED `mmap`, a `munmap` or an `mprotect` leaves
+/// the kernel lock only over a plain range (a record holds an inode, which
+/// a cut releases under the kernel lock).
+pub fn plain_range(a: u64, addr: u64, len: u64) -> bool {
+    if len == 0 || len > paging.USER_TOP || addr >= paging.USER_TOP {
+        return false
+    }
+    let lo = addr & !(PAGE - 1)
+    let hi = page_up(addr + len)
+    if hi > paging.USER_TOP || hi <= lo {
+        return false
+    }
+    let top = get(a, A_MAPS_TOP)
+    var r: u64 = 0
+    while r < top {
+        let rl = mw(a, r, M_LO)
+        if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
+            return false
+        }
+        r += 1
+    }
+    true
+}
+
 /// The record user page `pg` lies in, or MAPS.
 fn map_at(a: u64, pg: u64) -> u64 {
     let top = get(a, A_MAPS_TOP)

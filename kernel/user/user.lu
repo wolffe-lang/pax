@@ -767,6 +767,49 @@ fn mmap_call(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64, fd: 
     vm.mmap_file(a, pml4, addr, len, prot, flags, ino, off, acc)
 }
 
+/// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
+/// `munmap` and `mprotect`, holding the space's mm word (kernel/sched's
+/// `mm_take`, under the kernel lock). The fallback rule, decided once under
+/// both: the call leaves the kernel lock when the caller owns its space (a
+/// vfork child's calls stay) and, for `mmap`, it is private (MAP_SHARED's
+/// is a record of an inode) and, with MAP_FIXED, over a plain range; for
+/// `munmap` and `mprotect`, over a plain range (`vm.plain_range`); `brk`
+/// always. Off the lock the call runs under the mm word alone, interrupts
+/// off as for every system call; the word is given back before the lock is
+/// taken again. A thread ended in place (or a space no word guards) touches
+/// nothing: its result is never seen.
+fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    let (w, saved) = sched.mm_take(sched.self_slot())
+    if w == 0 {
+        return NEG_EINTR
+    }
+    var off = sched.self_owns()
+    if nr == SYS_MMAP {
+        off = off && a3 & MAP_TYPE_BITS == MAP_PRIVATE_TYPE && (a3 & MAP_FIXED_BITS == 0 || vm.plain_range(a, a0, a1))
+    } else if nr == SYS_MUNMAP || nr == SYS_MPROTECT {
+        off = off && vm.plain_range(a, a0, a1)
+    }
+    if off {
+        klock.give_for_call()
+    }
+    var r: u64 = 0
+    if nr == SYS_BRK {
+        r = vm.brk(a, pml4, a0)
+    } else if nr == SYS_MMAP {
+        r = vm.mmap(a, pml4, a0, a1, a2, a3)
+    } else if nr == SYS_MUNMAP {
+        r = vm.munmap(a, pml4, a0, a1)
+    } else {
+        r = vm.mprotect(a, pml4, a0, a1, a2)
+    }
+    sched.mm_give(w, saved)
+    if off {
+        klock.take_after_call()
+        sched.ambient_resume()
+    }
+    r
+}
+
 /// px62: a process's mremap census, said once at its end when it made
 /// any: `user: <name> pid <n> mremap: <c> served, <g> grown in place,
 /// <m> moved` (kernel/vm's counts; nothing when the console is quiet).
@@ -990,6 +1033,11 @@ const SYS_MPROTECT: u64 = 10
 const SYS_MREMAP: u64 = 25 // px62
 const SYS_MSYNC: u64 = 26 // px62
 const MAP_ANON_BIT: u64 = 0x20 // px62: MAP_ANONYMOUS (uapi asm-generic/mman-common.h)
+// px166 (stage 3a, unit 2): the fallback rule's flags (uapi asm-generic/mman-common.h and linux/mman.h): the type
+// (MAP_SHARED 1, MAP_PRIVATE 2, MAP_SHARED_VALIDATE 3), MAP_FIXED and MAP_FIXED_NOREPLACE
+const MAP_TYPE_BITS: u64 = 0x0f
+const MAP_PRIVATE_TYPE: u64 = 0x02
+const MAP_FIXED_BITS: u64 = 0x100010
 const SYS_MUNMAP: u64 = 11
 const SYS_BRK: u64 = 12
 const SYS_IOCTL: u64 = 16
@@ -2506,8 +2554,8 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_COPY_FILE_RANGE {
         return files.copy_file_range(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26, px27
     }
-    if nr == SYS_BRK {
-        return vm.brk(a, pml4, a0)
+    if nr == SYS_BRK || nr == SYS_MUNMAP || nr == SYS_MPROTECT || (nr == SYS_MMAP && a3 & MAP_ANON_BIT != 0) {
+        return mem_call(nr, a, pml4, a0, a1, a2, a3) // px166 (stage 3a, unit 2): off the kernel lock where it may
     }
     if nr == SYS_MMAP {
         return mmap_call(a, pml4, a0, a1, a2, a3, a4, a5) // px62: files and shared memory too
@@ -2520,12 +2568,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_FLOCK {
         return files.flock(a, int32(r0), int32(a1)) // px62
-    }
-    if nr == SYS_MUNMAP {
-        return vm.munmap(a, pml4, a0, a1)
-    }
-    if nr == SYS_MPROTECT {
-        return vm.mprotect(a, pml4, a0, a1, a2)
     }
     if nr == SYS_MADVISE {
         return vm.madvise(a, pml4, a0, a1, a2) // px26
