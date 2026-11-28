@@ -161,7 +161,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|contract|contract-linux|controller-check) ;; *) die "--only takes build, linux, contract, contract-linux or controller-check" ;; esac
+case $only in ''|build|linux|linux-preflight|contract|contract-linux|controller-check) ;; *) die "--only takes build, linux, linux-preflight, contract, contract-linux or controller-check" ;; esac
 python3 -I -B "$here/mpx5-den.d/contract-selftest.py" || exit 1
 python3 -I -B "$here/mpx5-den.d/contract-producer-selftest.py" || exit 1
 python3 -I -B "$here/mpx5-den.d/contract-host-path-selftest.py" || exit 1
@@ -179,7 +179,7 @@ if [ "$only" = contract ] || [ "$only" = contract-linux ]; then
     done
     exit "$failed"
 fi
-[ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
+case $only in linux|linux-preflight) [ -n "$images" ] || die "--only $only needs --images DIR" ;; esac
 if [ -n "$iso$disk" ]; then
     [ -z "$iso" ] || [ -z "$disk" ] || die "--iso or --disk, not both"
     [ -n "$images" ] && [ -f "$kelf" ] || die "--iso and --disk need --elf KERNEL.elf and --images DIR (a build's Linux side)"
@@ -187,6 +187,7 @@ if [ -n "$iso$disk" ]; then
 fi
 need readelf python3 cmp
 if [ "$only" = controller-check ]; then
+    python3 -I -B "$here/mpx5-den.d/contract-linux-preflight-selftest.py" || exit 1
     say 'PASS controller-check: real suite startup in the calling host environment; no engine or compiler run'
     exit 0
 fi
@@ -245,16 +246,22 @@ while o + 110 <= len(buf):
 PY
 }
 
+# One shared host entry point for the dry's first real session and the run.
+linux_session() { # images role-index transcript
+    local images=$1 k=$2 tty=$3 a0
+    # shellcheck disable=SC2086 # fixed guest argv, as the kernel splits it
+    set -- ${RUNS[$k]}
+    a0=$1
+    "$PAX_ROOT/tools/linux-tree" --root "$images/root" --keys "$KEYS" --prompt '$ ' --argv0 "$a0" --size 512m --rdev --nsproc \
+        --owners "$images/owners" "$tty" -- "$@"
+}
+
 # The container's two sessions, root's and the user's.
 linux_side() { # dir -> reasons on stdout
     mkdir -p "$1/linux"
     local k a0
     for k in 0 1; do
-        # shellcheck disable=SC2086 # the run line's words, as the kernel splits them
-        set -- "$1" ${RUNS[$k]}
-        a0=$2
-        if "$PAX_ROOT/tools/linux-tree" --root "$1/root" --keys "$KEYS" --prompt '$ ' --argv0 "$a0" --size 512m --rdev --nsproc \
-            --owners "$1/owners" "$1/linux/${NAMES[$k]}.tty" -- "${@:2}"; then
+        if linux_session "$1" "$k" "$1/linux/${NAMES[$k]}.tty"; then
             say "  linux ${NAMES[$k]}: $(wc -c < "$1/linux/${NAMES[$k]}.tty" | tr -d ' ') bytes, status $(cat "$1/linux/${NAMES[$k]}.tty.rc")"
         else
             printf ' tools/linux-tree %s;' "${NAMES[$k]}"
@@ -282,6 +289,17 @@ linux_side() { # dir -> reasons on stdout
         fi
     done
 }
+
+if [ "$only" = linux-preflight ]; then
+    out=$PAX_BUILD/mpx5-den-linux-preflight
+    mkdir -p "$out"
+    linux_session "$images" 0 "$out/den-root.tty" || exit 1
+    [ "$(cat "$out/den-root.tty.rc")" = 0 ] || die 'Linux preflight shell failed'
+    serial_norm "$out/den-root.tty" > "$out/den-root.norm"
+    python3 -I -B "$DD/region.py" "$out/den-root.norm" 1 > "$out/den-root.region" || exit 1
+    say 'PASS Linux controller first real session: shared producer, complete transcript and shell exit0'
+    exit 0
+fi
 
 if [ "$only" = linux ]; then
     why=$(linux_side "$images")
