@@ -45,6 +45,7 @@ locks = {
  'icmp':'echo request state and error-rate limiter',
  'udp':'socket records, rings and shared UDP composition frame',
  'tcp':'connection/listener/time-wait tables, timers and transmit frame',
+ 'frames':'free-frame bitmaps, search hint and free counts, inside frames.alloc, alloc_below and free only (rank 22, the innermost: its holder takes nothing and waits for nothing)',
 }
 import re
 result = []
@@ -62,9 +63,17 @@ for kind, path, line, fn, code in rows:
     elif module == 'ipi' and fn == 'stop_others':
         what = 'the end or a panic asking every other processor to stop: interrupts off from the first mailbox write to the bound'
         need = 'none beyond it: the end holds the kernel lock; a panic may not, and its STOP is best effort, bounded, never waited past'
-    elif module == 'tlb' and fn == 'request':
-        what = 'a shootdown asked: the kernel lock held (checked by name), interrupts off from the first mailbox write to the last answer'
-        need = 'none beyond it: no tick may switch this processor to another thread with a request out; the targets answer without the lock'
+    elif module == 'tlb' and fn == 'lock':
+        what = ('a space\'s mm word or the shootdown\'s word taken (a shootdown request takes the latter, its asker holding the kernel lock '
+                'or the space\'s mm word, checked by name): interrupts off from the first try to the unlock, the spin answering this '
+                'processor\'s mailbox on every turn')
+        need = ('none beyond it: no tick may switch this processor to another thread with a request out or a word held; a holder of '
+                'either word may wait for this processor\'s answer, which the spin gives; unlock restores the saved RFLAGS')
+    elif module == 'sched' and fn == 'mm_wait_free':
+        what = ('a memory call\'s entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder '
+                'processor\'s give count (or a reserver leaving its processor), answering this processor\'s mailbox, to a bound')
+        need = ('none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the '
+                'retake under the kernel lock runs every check again')
     elif module == 'klock' and fn == 'halt_given_back':
         what = 'the end on CPU 0: the kernel lock given back before its last HLT, with no interrupt in between'
         need = 'none beyond it: IF stays clear for good (the halt); the others take the lock as it is given back'
