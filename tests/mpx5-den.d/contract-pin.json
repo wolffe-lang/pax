@@ -1,7 +1,15 @@
 {
-  "target": "42bf4072eb93d1f4d091baa43dca69a2b906ab00",
+  "target": "a131d645e9eaa71bcb5782655707d3d125dd32a3",
   "previous": "291011dd016fab72643aa8a7dc8cc47b23e2906e",
-  "merge185": "known",
+  "merge185": "ideal",
+  "candidate_rows": {"PASS": 80, "FAIL": 0, "KNOWN-FAIL": 0, "XPASS": 0, "pin_passes": 4},
+  "merge185_refusal": {
+    "status": 1,
+    "stdout": "Exactly one Updating <before>..<target> line; hexadecimal prefixes of 7 through 40 digits bind the actual commits.",
+    "stderr": "error: The following untracked working tree files would be overwritten by merge:\n\tzz\nPlease move or remove them before you merge.\nAborting\n",
+    "state": "All before/after bytes and modes unchanged, with independently valid original commits, trees, index and refs. The row is an ordinary PASS, never a known failure.",
+    "correction": "The earlier unused fixed-pin prediction incorrectly required empty stdout. Native Git 2.50.1 emits the bound Updating line even when it safely refuses this exact fixture; its before/after bytes and modes are identical. This is not the pinned Linux Git 2.56 take."
+  },
   "baseline": {
     "amendment": 1,
     "correction": "The earlier prediction that the old pin passed the 128/fatal missing-helper rows was wrong. It returns status 2 with the exact wire diagnostics below. Unchanged state is a separate safety envelope, not a PASS for the full target row.",
@@ -13,7 +21,7 @@
       "missing-upload": {"status": 2, "out": "", "err": "den: wire: io\n"},
       "missing-ssh": {"status": 2, "out": "", "err": "den: wire: Unsupported(ls-remote: io)\n"}
     },
-    "merge185_note": "The unsafe partial-write defect also occurs at the previous pin; it predates this repin. The previous source stays outside the target-only known-failure classification."
+    "merge185_note": "The unsafe partial-write defect occurs at the previous pin and predates this repin. The fixed target must now refuse before writing; no known-failure allowance remains."
   },
   "pull_stderr": {
     "allowed": "Empty, or exactly two ordinary fetch-report lines: From <exact configured origin URL>, then three spaces <old OID>..<new OID> two spaces main one-or-more spaces -> origin/main. Each line ends with one newline.",
@@ -25,6 +33,7 @@
   "std": "32a1cd062e215f80c97572f984e5bec2c927e6d8",
   "version_lines": {
     "291011dd016fab72643aa8a7dc8cc47b23e2906e": "den 0.0.0 (built with wolf 0.2.36)",
-    "42bf4072eb93d1f4d091baa43dca69a2b906ab00": "den 0.1.0 (built with unrecorded compiler; local source build)"
+    "42bf4072eb93d1f4d091baa43dca69a2b906ab00": "den 0.1.0 (built with unrecorded compiler; local source build)",
+    "a131d645e9eaa71bcb5782655707d3d125dd32a3": "den 0.1.0 (built with unrecorded compiler; local source build)"
   }
 }
