@@ -7,6 +7,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Lock ranks and a ledger per lock word, in the test kernel only.** A kernel built with `tools/build-kernel
+  --test-words` now counts, for each of `kernel/sync`'s eight lock words and each processor, the acquisitions, the
+  releases, the spin before each take and the hold after it. Under the new test word `pax.smpdebug` it also checks
+  that each processor takes the words in rank order: the kernel lock first, then the network's in the order
+  `kernel/sync` documents, then console, then the heap. A word taken out of order, the kernel lock taken while
+  holding a word, or the kernel lock given back while holding one, is named at that processor's next take of the
+  kernel lock (`testwords: LOCK-RANK cpu C took WORD (rank R) holding WORD (rank S)`), and the kernel panics.
+  `/proc/pax-klock` gains a `lock-ranks checked|off` line and one line per word and processor that took it.
+  `pax.rankflip` takes two words out of order once, for the check's own proof. tests/mpx6-smp boots every test-built
+  kind with `pax.smpdebug` and requires no rank violation (LOCK-RANK-CLEAN). It adds a `rank` kind that must catch
+  the flip (LOCK-RANK), holds every word given back as often as taken (KLOCK-LEDGER (d)), and prints each word's spin
+  (LOCK-WAIT). The hooks are in the test build's patch, in `kernel/sync` beside the ledger's, and the counting is in
+  a test-build module, `tests/mpx6-smp.d/lockled.lu`. The shipped kernel is unchanged; TESTWORDS-LEDGER-ELF and
+  KERNEL-NO-LEDGER hold it so. The prediction is in `notes/smp-lock-ranks.md`.
+
 - **A ledger of the kernel lock, in the test kernel only.** A kernel built with `tools/build-kernel --test-words`
   now counts, for every take of the kernel lock, how long the taking processor spun for it and how long the hold
   lasted, keyed by the entry that took it (each system call by number, page faults, each interrupt vector), and
@@ -58,6 +73,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   collects a stop's SIGCHLDs before it reaps the stop, on both sides: Linux, when the reap comes first, can
   report the stopped child's signal as 0 (pax#541). It also watches a stopped member of an orphaned group from
   50 ms after the stop, once a write in progress has completed.
+
+- **The carried editor includes syntax highlighting.** yew moves from `3a9983ee` to `cec65826`, with its
+  embedded syntax definitions and themes, still built by its own wolf 0.2.36 manifest. No shared compiler pin
+  changes. `tests/mpx5-yew` checks a `.lu` keyword's effective SGR at the console through PS/2 and USB, on Linux
+  and over ssh, with controlled truecolor rows kept separate from the printed default `TERM=linux`
+  foreground observation. The arrow-byte checks are baseline guards: Ctrl+Alt+Up/Down still add cursors in
+  **H mode only**; this repin changes no bindings or console palette.
 
 - **Your own shell file at login.** `/etc/shrc` ends by running `~/.config/pelt/shrc` when it is a readable
   regular file: at a console login, in a terminal over ssh and in a shell from `su USER`, as the account whose
