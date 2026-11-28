@@ -5,6 +5,26 @@ kernel/ as it is, which names no ledger. tests/mpx6-smp.d/ledger-patch.py (LEDGE
 lines and to exact context on kernel/ as it is; a kernel change under one of its hunks is red there before any build,
 and is fixed here.
 
+diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
+index 016ddb5..fc27715 100644
+--- a/kernel/frames/frames.lu
++++ b/kernel/frames/frames.lu
+@@ -66,6 +66,7 @@
+ 
+ use boot_info
+ use bootlog
++use lockled
+ use log
+ use panic
+ use sync
+@@ -361,6 +362,7 @@ fn claim_free() -> u64 ! {out_of_memory} {
+                 b += 1
+             }
+             let f = w * WORD_BITS + b
++            lockled.gap_frames() // stage 3a, unit 2 (the test build alone): pax.framesgap, the framesgap plant's
+             clear_bit(fmap, f)
+             // # Safety: as above.
+             unsafe {
 diff --git a/kernel/heap/heap.lu b/kernel/heap/heap.lu
 index 5d14722..2b84197 100644
 --- a/kernel/heap/heap.lu
@@ -313,7 +333,7 @@ index 736ae69..55c9aba 100644
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
 diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
-index dfcca17..030a9f9 100644
+index dfcca17..0409a9f 100644
 --- a/kernel/tlb/tlb.lu
 +++ b/kernel/tlb/tlb.lu
 @@ -68,6 +68,7 @@
@@ -356,6 +376,14 @@ index dfcca17..030a9f9 100644
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
      sync.irq_restore(saved)
+@@ -298,6 +306,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
+         unlock(sync.shoot(), shoot)
+         return
+     }
++    lockled.gap_shoot() // stage 3a, unit 2 (the test build alone): pax.shootslow, the stopdeaf plant's
+     // # Safety: fpu.S's RDTSC.
+     let t0 = unsafe { pax_rdtsc() }
+     var until = t0 + TSC_BOUND
 diff --git a/kernel/user/user.lu b/kernel/user/user.lu
 index df4809e..530ebd8 100644
 --- a/kernel/user/user.lu
@@ -378,3 +406,23 @@ index df4809e..530ebd8 100644
          sched.ambient_resume()
          tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
      }
+diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
+index 0e2610f..8a35c8d 100644
+--- a/kernel/vm/vm.lu
++++ b/kernel/vm/vm.lu
+@@ -179,6 +179,7 @@
+ // but the area and the space they are handed (no scheduler state, no runtime allocation) and answer shootdowns page
+ // by page.
+ use frames
++use lockled
+ use paging
+ use sched
+ use tlb
+@@ -529,6 +530,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
+             }
+             pg += PAGE
+         }
++        lockled.gap_brk() // stage 3a, unit 2 (the test build alone): pax.brkgap, the brkgap plant's
+         pg = have
+         while pg < want {
+             if !map_zero(pml4, pg, paging.RW | paging.NX) {
