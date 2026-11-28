@@ -162,6 +162,7 @@ case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes b
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 case $only in ''|build|linux|contract|contract-linux) ;; *) die "--only takes build, linux, contract or contract-linux" ;; esac
 python3 -I -B "$here/mpx5-den.d/contract-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-producer-selftest.py" || exit 1
 if [ "$only" = contract ] || [ "$only" = contract-linux ]; then
     [ -n "$images" ] || die '--only contract needs --images DIR'
     failed=0
