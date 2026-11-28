@@ -210,8 +210,30 @@ pub fn holds(w: u64) -> bool {
     unsafe { (w as *u64).atomic_load(Order.relaxed) } == percpu.index() + 1
 }
 
+/// px166 (stage 3a, unit 2, amendment 12): the value of the word at `w`:
+/// its holder's index + 1, 0 when free (`lock`'s). An acquire load, so a
+/// look at a holder's give count (`gives`) between two of these is ordered
+/// between them.
+pub fn held_by(w: u64) -> u64 {
+    // # Safety: as `lock`; a load alone.
+    unsafe { (w as *u64).atomic_load(Order.acquire) }
+}
+
+/// px166 (stage 3a, unit 2, amendment 12): processor `i`'s count of the mm
+/// words it has given back (kernel/percpu's MM_GIVES; `unlock` adds to it
+/// after the word's release store), an acquire load. Every processor's
+/// record is mapped before that processor runs and never unmapped.
+pub fn gives(i: u64) -> u64 {
+    // # Safety: processor `i`'s record (`i` below the processors made),
+    // MM_GIVES 8-aligned inside it; atomic.
+    unsafe { ((ipi.record(i) + percpu.MM_GIVES) as *u64).atomic_load(Order.acquire) }
+}
+
 /// px166 (stage 3a, unit 2): give the word at `w` back (`lock`'s) and
-/// restore IF as `lock` saved it.
+/// restore IF as `lock` saved it. Amendment 12: an mm word's give counted in
+/// this processor's MM_GIVES after the word's release store, itself a
+/// release store, so a processor that still sees the word held has not seen
+/// the count move (kernel/sched's `mm_try` and `mm_wait_free`).
 pub fn unlock(w: u64, saved: u64) {
     if w != sync.shoot() {
         let k = percpu.get(percpu.mine(), percpu.MM_HELD)
@@ -222,6 +244,12 @@ pub fn unlock(w: u64, saved: u64) {
     }
     // # Safety: the holder's release store; as `lock`.
     unsafe { (w as *u64).atomic_store(0, Order.release) }
+    if w != sync.shoot() {
+        let g = percpu.mine() + percpu.MM_GIVES
+        // # Safety: this processor's own record word, 8-aligned; it alone
+        // writes it, so the read and the store are not raced.
+        unsafe { (g as *u64).atomic_store((g as *u64).read_volatile() + 1, Order.release) }
+    }
     sync.irq_restore(saved)
 }
 
