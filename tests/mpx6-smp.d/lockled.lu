@@ -90,11 +90,12 @@ const MMC: u64 = 18 // the mm class's holds by HCALL: mmap, mprotect, munmap, br
 // entries' waits off the kernel lock
 const CLS: u64 = 26
 const MMS: u64 = 27 // four words: the spin of the takes made in each class
-const MMO: u64 = 31 // eight words: the waits off the lock, their cycles, the longest and the most rounds since the read,
-// the fallbacks to a wait under the lock; amendment 12: the tries refused after a wait, those that took a word other than
-// the one waited for, and the word of the last busy try
-const CPU_WORDS: u64 = 149 // eleven rows of ten, then thirty-nine of its own: 1192 bytes
-const PER_PAGE: u64 = 3 // processors to a page (3576 bytes)
+const MMO: u64 = 31 // fifteen words: the waits off the lock, their cycles, the longest and the most rounds since the
+// read, the fallbacks to a wait under the lock; amendment 12: the tries refused after a wait, those that took a word
+// other than the one waited for, and the word of the last busy try; amendment 13: the entries served at rounds 1-4, the
+// tries after a wait not served, the deferrals to another thread's reservation and the stale reservations healed
+const CPU_WORDS: u64 = 156 // eleven rows of ten, then forty-six of its own: 1248 bytes
+const PER_PAGE: u64 = 3 // processors to a page (3744 bytes)
 pub const PAGES: u64 = 22 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
@@ -403,6 +404,33 @@ pub fn mm_tried(round: u64, w: u64, h: u64) {
     if h != 0 {
         wr(own(c, MMO + 7), w)
     }
+    // amendment 13: the round an entry was served at (a word taken; rounds past 4 are the fallback's), and a try after
+    // a wait not served
+    if h == 0 && w != 0 && round >= 1 && round <= 4 {
+        add(own(c, MMO + 7 + round), 1)
+    }
+    if round > 1 && h != 0 {
+        add(own(c, MMO + 12), 1)
+    }
+}
+
+/// Amendment 13: kernel/sched's try found the word free but reserved for another thread's entry, and deferred to it.
+pub fn mm_deferred() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    add(own(c, MMO + 13), 1)
+}
+
+/// Amendment 13: kernel/sched's try found a stale reservation (its thread gone, ended, in another space or on no
+/// processor) and cleared it.
+pub fn mm_healed() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    add(own(c, MMO + 14), 1)
 }
 
 /// Amendment 11: the entry, its rounds spent, waits for its word under the kernel lock as before.
@@ -423,9 +451,10 @@ pub fn mm_spin(c: u64, k: u64) -> u64 {
 }
 
 /// Amendment 11: processor `c`'s off-lock entry word `i` (0 waits, 1 cycles, 2 the longest, 3 the most rounds, 4
-/// fallbacks; amendment 12: 5 refused after a wait, 6 another word after a wait).
+/// fallbacks; amendment 12: 5 refused after a wait, 6 another word after a wait; amendment 13: 8-11 served at rounds
+/// 1-4, 12 tries after a wait not served, 13 deferrals, 14 stale reservations healed).
 pub fn mm_off(c: u64, i: u64) -> u64 {
-    if d() == 0 || c >= MAXCPU || i >= 7 {
+    if d() == 0 || c >= MAXCPU || i >= 15 {
         return 0
     }
     rd(own(c, MMO + i))
