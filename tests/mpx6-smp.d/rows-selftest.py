@@ -1394,14 +1394,20 @@ def mem_lines(n, r, spin=0.0, longwait=30000, klw=60000, words=('console', 'heap
     return t + lock_lines2(n, min(r, 1), words=words, spin=spin, longwait=longwait, percpu=False)
 
 
+def win(body, on):
+    # stage 3a, unit 2 (pax#572): the test kernel's `longest since-read` line, its longest holds and waits counted since
+    # the previous read of /proc/pax-klock, not since the boot
+    return re.sub(r'^(klock-ledger tsc \d+)$', r'\1\nlongest since-read', body, flags=re.M) if on else body
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
-             stop=True, bad='', klw=(60000, 60000)):
+             stop=True, bad='', klw=(60000, 60000), slow=None, window=False):
     after = before if after is None else after
     procs, threads = n, n + n // 2
     p = proc(n)
     t = SMPDEBUG + head('memory') + block('start', p) + active_line(n)
     t += f'SMP-MEM churn before free-kb {before}\n'
-    t += f'SMP-MEM klock 0 begin\n{mem_lines(n, 0, klw=klw[0])}SMP-MEM klock 0 end\n'
+    t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0]), window)}SMP-MEM klock 0 end\n'
     k = 0
     for i in range(procs):
         for j in range(2 if i % 2 else 1):
@@ -1409,11 +1415,12 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
                 break
             c = corrupt if k == 1 else 0
             t += (f'SMP-MEM churner pid {10 + i} tid {100 + k} ops 900 mmap 300 munmap 280 mprotect 200 '
-                  f'brk {120 if j == 0 else 0} corrupt {c} failed {failed if k == 0 else 0}\n')
+                  f'brk {120 if j == 0 else 0} corrupt {c} failed {failed if k == 0 else 0}'
+                  + (f' slowest {slow[k]}' if slow and k in slow else '') + '\n')
             k += 1
     t += f'SMP-MEM churn processes {procs} threads {threads} ms 2000\n'
     t += f'SMP-MEM churn after free-kb {after} settle-ms 20 left {left}\n'
-    t += f'SMP-MEM klock 1 begin\n{mem_lines(n, 1, klw=klw[1])}SMP-MEM klock 1 end\n'
+    t += f'SMP-MEM klock 1 begin\n{win(mem_lines(n, 1, klw=klw[1]), window)}SMP-MEM klock 1 end\n'
     b = dict(before=300000, after=300000, pages=40, below=40, above='yes')
     b.update(brk or {})
     t += f'SMP-MEM brk before free-kb {b["before"]}\n'
@@ -1490,6 +1497,27 @@ case('memory: a churn wait past the prediction is said so, still printed', mem_t
                       r'the prediction for the head \(6 ms at 2\)')
 case('memory: no mm word in this kernel, said', mem_text(2), MM2, MEM, set(),
      says=r'^PASS LOCK-WAIT smp=2 memory: the churn: console spin .*; no mm word \(the kernel lock serializes the calls\)')
+# pax#572: one mmap held the kernel lock 293-337 ms in the churn at trunk. Each churner thread names its slowest call
+# (the call, its pages, its microseconds, the APIC ID it ran on before and after, CPUID's), and the memory kind prints
+# KLOCK-HOLDS over the churn's window; the test kernel counts its longest holds and waits since the previous read
+# (`longest since-read`), so the boot's first hold no longer stands in a window's longest.
+case('memory: the slowest call named in MEM-FRAMES-EXACT\'s text', mem_text(2, slow={0: 'mmap pages 1024 us 337000 apic 0 0',
+     1: 'munmap pages 3 us 90 apic 1 1'}), MM2, MEM, set(),
+     says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: .*; the slowest call: mmap of 1024 pages, 337\.0 ms \(pid 10 tid 100\), on '
+          r'apic 0 before it and apic 0 after')
+case('memory: the churn\'s holds printed by key over the window', mem_text(2, window=True), MM2, MEM | {'KLOCK-HOLDS'},
+     set(), says=r'^PASS KLOCK-HOLDS smp=2 memory: the churn: the lock held 0\.15 of the window; sys:1 0\.50 of the holds.*'
+                 r'longest in the window')
+case('memory: the longest wait counted since the read, said so', mem_text(2, window=True), MM2, MEM, set(),
+     says=r'^PASS KLOCK-WAIT smp=2 memory: the churn: .*longest single wait in the window 0\.02 ms \(cpu \d\), within the '
+          r'prediction for the head \(6 ms at 2\)')
+case('ledger: the longest wait since the read: the window\'s, not the boot\'s', SMPDEBUG + ledger_text(4, snaps=[
+     win(x, True) for x in lock_snaps2(4, lw=(3, 45000))]), LK4, LOCKS, set(),
+     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33, 33, 33, 33\]%; longest single "
+          r'wait in the window 15\.0 us \(cpu 3\) \(printed\)')
+case('ledger: each word\'s longest wait since the read said so', SMPDEBUG + ledger_text(4, snaps=[
+     win(x, True) for x in lock_snaps2(4, spin=0.02, cont=5, slow=1)]), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% .*, longest single wait in the window 10\.0 us \(cpu 2\)')
 case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
