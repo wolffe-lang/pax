@@ -47,6 +47,8 @@ use percpu
 use sync
 
 extern "c" fn pax_rdtsc() -> u64
+/// Stage 3a, unit 2 (§13 (b)): kernel/klock's OWNER word (the holder's index + 1, 0 when free), read as a wait begins.
+extern "c" let pax_klock: *u64
 
 const TEST_OP: u64 = 3
 var fired: bool = false
@@ -88,6 +90,11 @@ const C_KEY: u64 = 9
 const C_SLOT: u64 = 10
 const C_KTH: u64 = 11
 const C_LONGWAIT: u64 = 12 // stage 3a, unit 2: its longest single wait for the lock
+// stage 3a, unit 2 (§13 (b), the holder's call word): the lock's holder as this processor's latest wait began, and its
+// longest wait's: (holder + 1) << 32 | (the holder's open hold's key + 1); the key that wait was made in, + 1
+const C_SEEN: u64 = 13
+const C_LWKEY: u64 = 14
+const C_LWHOLD: u64 = 15
 const CONTENDED: u64 = 10000
 // boot/isr.S's frame, as word indices (kernel/user's)
 const W_RAX: u64 = 14
@@ -386,6 +393,7 @@ fn open_hold(c: u64, key: u64, now: u64) {
     cput(c, C_OPEN, 1)
     cput(c, C_START, now)
     cput(c, C_KEY, key)
+    lockled.set_call(c, key) // stage 3a, unit 2 (§13 (b)): an mm take under this hold is this key's
     cput(c, C_SLOT, percpu.current())
     cput(c, C_KTH, percpu.get(percpu.mine(), percpu.KTHREADS))
 }
@@ -394,6 +402,21 @@ fn open_hold(c: u64, key: u64, now: u64) {
 pub fn ledger_now() -> u64 {
     if dir() == 0 {
         return 0
+    }
+    // stage 3a, unit 2 (§13 (b)): the lock's holder as the wait begins, with its open hold's key, kept for the longest
+    // wait's line (read without the lock: a holder's words only name it, and a stale pair names a recent holder)
+    let c = percpu.index()
+    if c < MAXCPU {
+        // # Safety: kernel/klock's OWNER word, read volatile.
+        let o = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+        var seen: u64 = 0
+        if o != 0 && o <= MAXCPU && o != c + 1 {
+            seen = o << 32
+            if cget(o - 1, C_OPEN) != 0 {
+                seen = seen | (cget(o - 1, C_KEY) + 1)
+            }
+        }
+        cput(c, C_SEEN, seen)
     }
     tsc()
 }
@@ -495,6 +518,8 @@ pub fn ledger_took(f: u64, t0: u64) {
     }
     if spin > cget(c, C_LONGWAIT) {
         cput(c, C_LONGWAIT, spin)
+        cput(c, C_LWKEY, key + 1) // stage 3a, unit 2 (§13 (b)): the key it waited in, and the holder it waited for
+        cput(c, C_LWHOLD, cget(c, C_SEEN))
     }
     kadd(key, P_CYC, spin)
     kadd(key, P_N, 1)
@@ -521,6 +546,8 @@ pub fn ledger_took_sys(nr: u64, t0: u64) {
     }
     if spin > cget(c, C_LONGWAIT) {
         cput(c, C_LONGWAIT, spin)
+        cput(c, C_LWKEY, key + 1) // stage 3a, unit 2 (§13 (b)): the key it waited in, and the holder it waited for
+        cput(c, C_LWHOLD, cget(c, C_SEEN))
     }
     kadd(key, P_CYC, spin)
     kadd(key, P_N, 1)
@@ -717,9 +744,34 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
             n = put_dec(base, put_s(base, n, " longest "), longest)
             n = put_dec(base, put_s(base, n, " longwait "), longwait)
             n = put_dec(base, put_s(base, n, " cpu "), lwc)
+            if w == lockled.MM { // stage 3a, unit 2 (§13 (b)): that wait's call and its holder's
+                let (wk, wh) = lockled.mm_waited(lwc)
+                n = put_who(base, n, wk, wh)
+            }
             n = put_b(base, n, 10)
         }
         w += 1
+    }
+    // stage 3a, unit 2: the mm class's holds by the call that held them (mmap, mprotect, munmap, brk), summed over the
+    // processors, where the keys' room allows
+    var i: u64 = 0
+    while i < 4 {
+        var cy: u64 = 0
+        var hn: u64 = 0
+        var c: u64 = 0
+        while c < MAXCPU && (c == 0 || c < ipi.count()) {
+            let (a, b) = lockled.mm_call_hold(c, i)
+            cy += a
+            hn += b
+            c += 1
+        }
+        if hn != 0 && n + 60 < room {
+            n = put_dec(base, put_s(base, n, "mmcall sys:"), 9 + i)
+            n = put_dec(base, put_s(base, n, " hold "), cy)
+            n = put_dec(base, put_s(base, n, " "), hn)
+            n = put_b(base, n, 10)
+        }
+        i += 1
     }
     // stage 3a, unit 2: the per-processor lines only where they leave `room` for every key (`ledger_text`'s count): the
     // page is one, and the keys come first (the closure, the known hold, MM-OFF-KLOCK); the `lockall` sums hold every
@@ -759,6 +811,22 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
             c += 1
         }
         w += 1
+    }
+    n
+}
+
+/// Stage 3a, unit 2 (§13 (b)): a longest wait's ` in KEY` (`k`, the key + 1) and ` holder H[ KEY]` (`h`, (holder + 1)
+/// << 32 | its key + 1), each only where known.
+fn put_who(base: u64, at: u64, k: u64, h: u64) -> u64 {
+    var n = at
+    if k != 0 {
+        n = put_key(base, put_s(base, n, " in "), k - 1)
+    }
+    if h >> 32 != 0 {
+        n = put_dec(base, put_s(base, n, " holder "), (h >> 32) - 1)
+        if h & 0xffffffff != 0 {
+            n = put_key(base, put_s(base, n, " "), (h & 0xffffffff) - 1)
+        }
     }
     n
 }
@@ -803,6 +871,7 @@ pub fn ledger_text(base: u64) -> u64 {
         n = put_dec(base, put_s(base, n, " longest "), cget(c, C_LONGEST))
         n = put_key(base, put_s(base, n, " key "), cget(c, C_LKEY))
         n = put_dec(base, put_s(base, n, " longwait "), cget(c, C_LONGWAIT))
+        n = put_who(base, n, cget(c, C_LWKEY), cget(c, C_LWHOLD)) // stage 3a, unit 2 (§13 (b))
         n = put_b(base, n, 10)
         c += 1
     }
@@ -855,6 +924,8 @@ pub fn ledger_text(base: u64) -> u64 {
     var r: u64 = 0
     while r < MAXCPU && (r == 0 || r < ipi.count()) {
         cput(r, C_LONGWAIT, 0)
+        cput(r, C_LWKEY, 0) // stage 3a, unit 2 (§13 (b)): the longest wait's calls with it
+        cput(r, C_LWHOLD, 0)
         lockled.reset_waits(r)
         r += 1
     }
