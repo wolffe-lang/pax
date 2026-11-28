@@ -19,6 +19,7 @@ if name=='qemu-halt':
  Path(sys.argv[sys.argv.index('--serial')+1]).write_text('stand-in serial\\n')
  raise SystemExit(int(os.environ.get('STUB_BOOT_RC','0')))
 if name=='python3':raise SystemExit(int(os.environ.get('STUB_ROWS_RC','0')))
+if name=='e2fs':raise SystemExit(int(os.environ.get('STUB_FSCK_RC','0')))
 if name=='linux-tree':
  p=Path(sys.argv[sys.argv.index('--')-1]);p.write_text('stand-in tty\\n');p.with_name(p.name+'.rc').write_text('0\\n')
 raise SystemExit(0)
@@ -33,10 +34,10 @@ raise SystemExit(0)
  try:subprocess.run(['bash','-c',':'],env=env,capture_output=True,text=True)
  except FileNotFoundError:print('PASS den-producer-stripped-PATH-rejects-bare-bash')
  else:raise AssertionError('producer fixture unexpectedly found bare bash')
- for boot,rows,want in [('0','0',0),('1','0',1),('0','1',1)]:
-  log=Path(env['LOG']);log.unlink(missing_ok=True);out=Path(d)/('pax'+boot+rows)
-  x=subprocess.run([BASH,str(root/'tests/mpx5-den.d/contract-pax'),str(images),'native','bios','minimal',str(out)],env=dict(env,STUB_BOOT_RC=boot,STUB_ROWS_RC=rows),capture_output=True,text=True)
-  assert (x.returncode!=0)==(want!=0),(x.stdout,x.stderr)
+ for boot,rows,fsck,want in [('0','0','0',0),('1','0','0',1),('0','1','0',1),('0','0','4',75),('0','1','4',75)]:
+  log=Path(env['LOG']);log.unlink(missing_ok=True);out=Path(d)/('pax'+boot+rows+fsck)
+  x=subprocess.run([BASH,str(root/'tests/mpx5-den.d/contract-pax'),str(images),'native','bios','minimal',str(out)],env=dict(env,STUB_BOOT_RC=boot,STUB_ROWS_RC=rows,STUB_FSCK_RC=fsck),capture_output=True,text=True)
+  assert x.returncode==want,(boot,rows,fsck,x.returncode,x.stdout,x.stderr)
   calls=[json.loads(l) for l in log.read_text().splitlines()];q=next(a for n,a in calls if n=='qemu-halt')
   assert str(images/'native/contract-minimal.iso') in q and str(images/'native/kmain_console.elf') in q and (out/'home.img').read_bytes()==b'fresh image fixture'
   if boot=='0':assert any(n=='e2fs' for n,a in calls),'semantic failure hid disk guard'
