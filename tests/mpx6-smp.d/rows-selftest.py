@@ -1455,7 +1455,8 @@ def busy_lines(b):
 
 
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
-             stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None):
+             stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
+             vfork=None):
     after = before if after is None else after
     procs, threads = n, n + n // 2
     p = proc(n)
@@ -1492,6 +1493,10 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         if keys2:
             k3 = k3.replace('key sys:1 ', f'key {keys2} ')
         t += f'SMP-MEM klock 3 begin\n{win(k3, window)}SMP-MEM klock 3 end\n'
+    if vfork is not False:  # §4's case for kind 5: a vfork child's brk under its parent's word
+        v = dict(rounds=200, ok=200, bad=0, ops=900)
+        v.update(vfork or {})
+        t += f'SMP-MEM vfork rounds {v["rounds"]} ok {v["ok"]} bad {v["bad"]} churn-ops {v["ops"]}\n'
     if busy is not False:
         t += busy_lines(busy)
     t += bad
@@ -1642,6 +1647,18 @@ for k, line in ((4, 'cpu 1 switched threads holding mm (rank 16)'),
                 (6, 'cpu 1 allocated from the runtime holding no kernel lock')):
     case(f'memory: a kind {k} line: LOCK-RANK-CLEAN red', mem_text(2, bad=f'testwords: LOCK-RANK {line}\n'), MM2,
          MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'a LOCK-RANK line: testwords: LOCK-RANK ' + re.escape(line))
+# Stage 3a, unit 2 (§4): MEM-VFORK, a vfork child (on a stack of its own) moving the break 200 times, 16 pages each
+# written and read back, while its parent's other thread maps and unmaps: the child takes its parent's word (a wrong word
+# is kind 5, at LOCK-RANK-CLEAN), and every round's pages are its own.
+case('memory: a vfork child\'s brk under its parent\'s word while a sibling churns: MEM-VFORK green', mem_text(2), MM2,
+     MEM | {'MEM-VFORK'}, set(),
+     says=r'^PASS MEM-VFORK smp=2 memory: a vfork child moved the break 200 times \(16 pages each, written and read back\) '
+          r'while its parent\'s other thread made 900 calls')
+case('memory: a vfork round\'s page read back wrong: red', mem_text(2, vfork=dict(ok=199, bad=1)), MM2, MEM,
+     {'MEM-VFORK'}, why=r'199 of 200 vfork rounds read back their pages \(1 bad\)')
+case('memory: the vfork churner made no call: not forced, red', mem_text(2, vfork=dict(ops=0)), MM2, MEM, {'MEM-VFORK'},
+     why=r'the parent\'s other thread made no call while the child ran: not forced')
+case('memory: no vfork line: red', mem_text(2, vfork=False), MM2, MEM, {'MEM-VFORK'}, why=r'no `SMP-MEM vfork` line')
 case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
