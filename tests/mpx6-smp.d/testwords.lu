@@ -38,6 +38,7 @@
 //! neither word can be contended, so it cannot hang; the rank check is what must name it.
 
 use boot_info
+use clock
 use frames
 use ipi
 use lockled
@@ -71,6 +72,7 @@ const T_CYC: u64 = 3 // the kernel-thread holds' cycles
 const P_CYC: u64 = 4 // its entries' spin cycles
 const P_N: u64 = 5 // its fresh takes
 const L_CYC: u64 = 6 // its longest hold's cycles, since the boot
+const M_CYC: u64 = 7 // stage 3a, unit 2: its shortest hold's cycles since the previous read (0: none closed)
 // a processor's words
 const C_SPIN: u64 = 0
 const C_FRESH: u64 = 1
@@ -95,7 +97,11 @@ const TICK_VEC: u64 = 32 // kernel/timer's MASTER_BASE, CPU 0's tick
 var ledger: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var klockhold: u64 = 0 // pax.klockhold's MS (0: none)
 var tick_tsc: u64 = 0 // the TSC at CPU 0's last tick
-var tick_cycles: u64 = 0 // the cycles between its last two
+// stage 3a, unit 2: the kernel's own TSC rate, measured by CPU 0's tick against kernel/clock (the HPET under QEMU) over
+// the first second of ticks, the reads bracketed; the known hold is timed at it, so a host's busy tick no longer moves it
+var rate_tsc: u64 = 0 // the TSC at the measure's start (0: not begun)
+var rate_ns: u64 = 0 // the clock's nanoseconds there
+var tsc_hz: u64 = 0 // the rate (0: not measured yet; no known hold is made before it is)
 var next_hold: u64 = 0 // the tick at or after which the next known hold falls
 var rankflip: bool = false // px166 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
 var flipped: bool = false // the flip made
@@ -487,6 +493,10 @@ pub fn ledger_gave() {
     if d > rd(kaddr(key, L_CYC)) {
         wr(kaddr(key, L_CYC), d)
     }
+    let m = rd(kaddr(key, M_CYC))
+    if m == 0 || d < m {
+        wr(kaddr(key, M_CYC), d)
+    }
     if percpu.current() != cget(c, C_SLOT) {
         kadd(key, S_CYC, d)
     }
@@ -495,25 +505,26 @@ pub fn ledger_gave() {
     }
 }
 
-/// CPU 0's tick (under the lock, from `tick`): the cycles between ticks measured, and with `pax.klockhold=MS` once a
-/// second a hold this tick opened keyed `test` and held MS ms (the known hold), interrupts off, the other processors
-/// spinning for the lock answering their shootdowns as ever. Only a hold the tick itself took fresh (keyed CPU 0's
-/// tick vector and opened since the previous tick) becomes the known hold; a tick that lands inside another hold (a
-/// system call's, a kernel thread's) waits for the next tick, so the hold measured is the tick's own and MS long.
+/// CPU 0's tick (under the lock, from `tick`): the TSC rate measured first (`rate_step`), then with `pax.klockhold=MS`
+/// once a second a hold this tick opened keyed `test` and held MS ms (the known hold), interrupts off, the other
+/// processors spinning for the lock answering their shootdowns as ever. Only a hold the tick itself took fresh (keyed
+/// CPU 0's tick vector and opened since the previous tick) becomes the known hold; a tick that lands inside another
+/// hold (a system call's, a kernel thread's) waits for the next tick, so the hold measured is the tick's own and MS
+/// long.
 fn ledger_tick(t: u64) {
     if dir() == 0 {
         return
     }
     let now = tsc()
-    // # Safety: CPU 0's tick alone reads and writes these three.
+    // # Safety: CPU 0's tick alone reads and writes it.
     let prev = unsafe { tick_tsc }
     unsafe { tick_tsc = now }
-    if prev != 0 && now > prev {
-        unsafe { tick_cycles = now - prev }
-    }
     let ms = unsafe { klockhold }
-    let per = unsafe { tick_cycles }
-    if ms == 0 || per == 0 || t < unsafe { next_hold } {
+    if ms != 0 && unsafe { tsc_hz } == 0 {
+        rate_step()
+    }
+    let hz = unsafe { tsc_hz }
+    if ms == 0 || hz == 0 || t < unsafe { next_hold } {
         return
     }
     let c = percpu.index()
@@ -522,11 +533,57 @@ fn ledger_tick(t: u64) {
     }
     unsafe { next_hold = t + 100 }
     cput(c, C_KEY, K_TEST)
-    let until = now + per * ms / 10
+    let until = now + hz / 1000 * ms
     var spins: u64 = 0
     while tsc() < until {
         spins += 1
     }
+}
+
+/// Stage 3a, unit 2: one step of the TSC rate's measure (CPU 0's tick, under the lock): the TSC and kernel/clock's
+/// nanoseconds read as a pair, the tightest of eight brackets (TSC, clock, TSC) so a stall between the reads is not
+/// counted; the first pair kept, and the rate made from the first pair a second or more after it.
+fn rate_step() {
+    if !clock.started() {
+        return
+    }
+    var best: u64 = 0xffffffffffffffff
+    var mid: u64 = 0
+    var ns: u64 = 0
+    var k: u64 = 0
+    while k < 8 {
+        let a = tsc()
+        let x = clock.now_ns()
+        let b = tsc()
+        if b >= a && b - a < best {
+            best = b - a
+            mid = a + (b - a) / 2
+            ns = x
+        }
+        k += 1
+    }
+    if mid == 0 {
+        return
+    }
+    // # Safety: CPU 0's tick alone reads and writes the three.
+    if unsafe { rate_tsc } == 0 {
+        unsafe { rate_tsc = mid; rate_ns = ns }
+        return
+    }
+    let dns = if ns > unsafe { rate_ns } { ns - unsafe { rate_ns } } else { 0 }
+    if dns < 1000000000 || mid <= unsafe { rate_tsc } {
+        return
+    }
+    // cycles * 10^6 / microseconds: no overflow below 1.8 * 10^13 cycles (an hour and more at 3 GHz)
+    let hz = (mid - unsafe { rate_tsc }) * 1000000 / (dns / 1000)
+    unsafe { tsc_hz = hz }
+    log.put("testwords: the TSC runs at ")
+    log.dec(hz as int)
+    log.put(" Hz against ")
+    log.put(clock.name())
+    log.put(" over ")
+    log.dec((dns / 1000000) as int)
+    log.line(" ms (a test kernel): the known hold is timed at it")
 }
 
 fn put_b(base: u64, at: u64, b: u64) -> u64 {
@@ -649,7 +706,8 @@ fn put_key(base: u64, at: u64, k: u64) -> u64 {
 
 /// `/proc/pax-klock`'s text at `base`: `klock-ledger tsc T`; per processor `cpu I spin S fresh F contended C hold H
 /// closed K longest L key K longwait W` (stage 3a, unit 2: its longest single wait; with `longest since-read`, the
-/// keys' longest holds and the waits count since the previous read); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
+/// keys' longest holds and the waits count since the previous read; `klock-ledger hz H`, the TSC rate the known hold is
+/// timed at, once measured, and the `test` key's ` shortest S` after its longest); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
 /// for keys a page could not hold. Read under the lock (a system call), so the reader's own hold is the one open.
 pub fn ledger_text(base: u64) -> u64 {
     if dir() == 0 {
@@ -657,6 +715,10 @@ pub fn ledger_text(base: u64) -> u64 {
     }
     var n = put_dec(base, put_s(base, 0, "klock-ledger tsc "), tsc())
     n = put_b(base, n, 10)
+    // stage 3a, unit 2: the kernel's own TSC rate, once measured (the rows convert the known hold with it)
+    if unsafe { tsc_hz } != 0 {
+        n = put_b(base, put_dec(base, put_s(base, n, "klock-ledger hz "), unsafe { tsc_hz }), 10)
+    }
     // stage 3a, unit 2 (pax#572): the keys' longest holds, the processors' longest waits and each word's longest wait
     // count since the previous read (set back below, once the text is made); the processors' longest holds since boot
     n = put_b(base, put_s(base, n, "longest since-read"), 10)
@@ -686,6 +748,10 @@ pub fn ledger_text(base: u64) -> u64 {
                 n = put_dec(base, put_s(base, n, " spin "), rd(kaddr(k, P_CYC)))
                 n = put_dec(base, put_s(base, n, " "), rd(kaddr(k, P_N)))
                 n = put_dec(base, put_s(base, n, " longest "), rd(kaddr(k, L_CYC)))
+                // stage 3a, unit 2: the known hold's shortest since the previous read (a host's stall only lengthens one)
+                if k == K_TEST && rd(kaddr(k, M_CYC)) != 0 {
+                    n = put_dec(base, put_s(base, n, " shortest "), rd(kaddr(k, M_CYC)))
+                }
                 // the switched and kernel-thread cycles only where either is not 0, so the page holds every key
                 if rd(kaddr(k, S_CYC)) != 0 || rd(kaddr(k, T_CYC)) != 0 {
                     n = put_dec(base, put_s(base, n, " switched "), rd(kaddr(k, S_CYC)))
@@ -711,6 +777,7 @@ pub fn ledger_text(base: u64) -> u64 {
     var q: u64 = 0
     while q < KEYS {
         wr(kaddr(q, L_CYC), 0)
+        wr(kaddr(q, M_CYC), 0)
         q += 1
     }
     n
