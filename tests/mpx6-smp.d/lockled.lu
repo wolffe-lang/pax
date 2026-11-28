@@ -78,6 +78,12 @@ pub const PAGES: u64 = 16 // the pages for 64 processors, beside the directory p
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var check: bool = false // pax.smpdebug: the ranks checked
+// stage 3a, unit 2 (§8, the plants' forcing words, set by the test words at the boot): each gap's µs, and the TSC's rate
+// (the test words' measure, once made) that times them; a gap waits for nothing until both are known
+var framesgap_us: u64 = 0 // pax.framesgap: kernel/frames' alloc off the kernel lock, between finding a bit and claiming it
+var brkgap_us: u64 = 0 // pax.brkgap: kernel/vm's brk, between its taken() loop and its map_zero loop
+var shootslow_us: u64 = 0 // pax.shootslow: kernel/tlb's request, between its sends and its wait
+var gap_hz: u64 = 0
 
 /// The test words' `start`, at the boot before any other processor runs: the directory page (its first PAGES words
 /// the zeroed pages' addresses) and whether the ranks are checked. The directory is set last.
@@ -91,6 +97,66 @@ pub fn start(d: u64, ranks: bool) {
 fn d() -> u64 {
     // # Safety: written once at the boot (`start`).
     unsafe { dir }
+}
+
+/// Stage 3a, unit 2: the forcing words' µs, at the boot before any other processor runs (the test words' `start`).
+pub fn set_gaps(frames_us: u64, brk_us: u64, shoot_us: u64) {
+    // # Safety: written once here, at the boot, before any other processor runs.
+    unsafe {
+        framesgap_us = frames_us
+        brkgap_us = brk_us
+        shootslow_us = shoot_us
+    }
+}
+
+/// Stage 3a, unit 2: the TSC's rate, once the test words have measured it (CPU 0's tick); the gaps wait from then on.
+pub fn set_rate(hz: u64) {
+    // # Safety: one write by CPU 0's tick; a processor that reads 0 still waits no gap, as before it.
+    unsafe { gap_hz = hz }
+}
+
+fn gap(us: u64) {
+    // # Safety: written at the boot (`set_gaps`) and once by CPU 0's tick (`set_rate`).
+    let hz = unsafe { gap_hz }
+    if us == 0 || hz == 0 {
+        return
+    }
+    let until = tsc() + hz / 1000000 * us
+    while tsc() < until {}
+}
+
+/// Stage 3a, unit 2 (`pax.framesgap=US`, the framesgap plant's forcing word): kernel/frames' `claim_free`, between
+/// finding a free bit and claiming it, on a processor that does not hold the kernel lock (a memory call off it). Under
+/// the frames word the gap excludes nothing; without it (the plant) two processors claim the same bit.
+pub fn gap_frames() {
+    // # Safety: written once at the boot (`set_gaps`).
+    let us = unsafe { framesgap_us }
+    if us == 0 {
+        return
+    }
+    let c = percpu.index()
+    // # Safety: kernel/klock's OWNER and DEPTH words, read volatile.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    // # Safety: as above.
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    if owner == c + 1 && depth != 0 {
+        return
+    }
+    gap(us)
+}
+
+/// Stage 3a, unit 2 (`pax.brkgap=US`, the brkgap plant's): kernel/vm's `brk`, between its taken() loop and its map_zero
+/// loop, under the space's mm word (the plant gives the word back across the gap, so a racing `brk` lands in it).
+pub fn gap_brk() {
+    // # Safety: written once at the boot (`set_gaps`).
+    gap(unsafe { brkgap_us })
+}
+
+/// Stage 3a, unit 2 (`pax.shootslow=US`, the stopdeaf plant's): kernel/tlb's `request`, between its sends and its wait,
+/// so the end's STOP lands while a request is out.
+pub fn gap_shoot() {
+    // # Safety: written once at the boot (`set_gaps`).
+    gap(unsafe { shootslow_us })
 }
 
 /// Whether the ledger has its pages (the test words' `start` ran).
