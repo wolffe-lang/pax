@@ -122,7 +122,9 @@
                        process it leads, came from (kernel/sched's
                        `sig_info`), for the siginfo a handler is given
      pax_sched_locks   eight 8-byte lock words (kernel/sync; word 0 is
-                       the console's)
+                       the console's); px166 (stage 3a, unit 2): then the
+                       shootdown's (word 8) and frames' (word 16), each
+                       alone in its 64-byte line: 192 bytes
      pax_klock         px166: the kernel lock's two words (kernel/klock):
                        its owner, a processor's index plus one, and its
                        depth; alone in its 64-byte line
@@ -253,7 +255,7 @@ pax_siginfo:
         .p2align 6
         .globl pax_sched_locks
 pax_sched_locks:
-        .zero 64
+        .zero 192
         .p2align 6
         .globl pax_klock
 pax_klock:
