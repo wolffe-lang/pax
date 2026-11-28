@@ -214,6 +214,14 @@ def selftest():
             '    lockled.gave(lock)\n', '    lockled.gave(lock)\n    pax_cli()\n')}, False, True, says=r"not of the ledger's forms")
         run('the patch moves the release store: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(
             '    store(lock)\n    irq_restore(saved)\n', '    irq_restore(saved)\n')}, False, True, says=r'a removed line not given back')
+        # stage 3a, unit 2: the hook counts the failed looks and exchanges (`spun`), lockled's contended count
+        SPUN = HOOKED['kernel/sync/sync.lu'].replace('    let t0 = lockled.now()\n', '    let t0 = lockled.now()\n    var spun: u64 = 0\n').replace(
+            '    spin(lock)\n', '    spin(lock)\n    spun += 1\n').replace('lockled.took(lock, t0)', 'lockled.took(lock, t0, spun)')
+        run('the hook counts failed exchanges (spun): green', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN}, True, True)
+        run('the hook sets spun to a constant: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN.replace('    spun += 1\n', '    spun = 5\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('the hook passes lockled a constant for spun: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN.replace(
+            'lockled.took(lock, t0, spun)', 'lockled.took(lock, t0, 1)')}, False, True, says=r"not of the ledger's forms")
         for word in ('lockled', 'smpdebug', 'rankflip', 'LOCK-RANK'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
                 kernel={**BASE, 'kernel/sched/sched.lu': f'pub fn run_next() {{\n    switch() // {word}\n}}\n'},
