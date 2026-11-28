@@ -215,6 +215,8 @@ for tier in $tiers; do
             grep -aq 'smpdebug' "$1" && m+=(smpdebug)
             grep -aq 'rankflip' "$1" && m+=(rankflip)
             [ "$(nm "$1" | grep -cE ' _Wlockled\.')" -gt 0 ] && m+=(lockled-symbols)
+            grep -aq 'pax-frames' "$1" && m+=(pax-frames) # stage 3a, unit 2: the frames audit, the test build's alone
+            [ "$(nm "$1" | grep -cE ' _Wframeaudit\.')" -gt 0 ] && m+=(frameaudit-symbols)
             echo "${m[*]:-}"
         }
         tw=$(ledgermarks "$work/test/kmain_console.elf") sw=$(shippedmarks "$work/kmain_console.elf") same= samerc=0
@@ -227,8 +229,13 @@ for tier in $tiers; do
         # build's patch, nor of this checkout's own state, reaches the shipped kernel
         aa= aarc=0 aaco=$work/aa-clone
         rm -rf "$aaco" "$work/aa"
-        # (safe.directory on the command line: a container's user need not own the checkout it mounts)
+        # (safe.directory on the command line: a container's user need not own the checkout it mounts). The clone's
+        # tools/build-kernel loses its lines naming the frames audit before it builds, so the comparison also holds
+        # that those --test-words lines leave the shipped kernel's build byte-unchanged (BUILD-KERNEL-TESTONLY keeps
+        # them inside that block)
         if git -c safe.directory='*' clone -q --shared "$PAX_ROOT" "$aaco" \
+            && sed -i '/frameaudit/{/^[[:space:]]*#/!d}' "$aaco/tools/build-kernel" \
+            && ! grep -v '^[[:space:]]*#' "$aaco/tools/build-kernel" | grep -q frameaudit \
             && (cd "$aaco" && tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$work/aa") > "$work/aa.log" 2>&1; then
             aa=$(python3 -I -B tests/mpx6-smp.d/elf-same.py "$work/kmain_console.elf" "$work/aa/kmain_console.elf") || aarc=1
         else
@@ -236,7 +243,7 @@ for tier in $tiers; do
         fi
         rm -rf "$aaco"
         if [ "$tw" = 4 ] && [ -z "$sw" ] && [ "$samerc" = 0 ] && [ "$aarc" = 0 ]; then
-            echo "PASS TESTWORDS-LEDGER-ELF $tier: the test build holds the lock ledger's text and state and the lock ranks'; the shipped one no ledger text, state or /proc/pax-klock, no lock rank; built again from a separate clone, $aa${same:+; against $(basename "$(dirname "$SMP_SHIPPED_AGAINST")")/$(basename "$SMP_SHIPPED_AGAINST") $same}"
+            echo "PASS TESTWORDS-LEDGER-ELF $tier: the test build holds the lock ledger's text and state and the lock ranks'; the shipped one no ledger text, state or /proc/pax-klock, no lock rank, no frames audit; built again from a separate clone without build-kernel's frames-audit lines, $aa${same:+; against $(basename "$(dirname "$SMP_SHIPPED_AGAINST")")/$(basename "$SMP_SHIPPED_AGAINST") $same}"
         else
             echo "FAIL TESTWORDS-LEDGER-ELF $tier: test build $tw of 4 marks (the ledger's \`klock-ledger tsc \`, its \`ledger\`, the rank report's \`LOCK-RANK \`, lockled's \`dir\`), shipped ${sw:-none} (want 4 and none); built again from a separate clone: $aa${same:+; against $SMP_SHIPPED_AGAINST $same}"; rc=1
         fi
