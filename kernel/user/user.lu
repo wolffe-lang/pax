@@ -282,6 +282,7 @@ use sound
 use speaker
 use smp
 use sync
+use tlb
 use testwords
 use timer
 use trace
@@ -828,6 +829,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
     if off {
         klock.take_after_call()
         sched.ambient_resume()
+        tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
     }
     r
 }

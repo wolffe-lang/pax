@@ -210,10 +210,10 @@ index 736ae69..55c9aba 100644
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
 diff --git a/kernel/user/user.lu b/kernel/user/user.lu
-index 6c0787e..e0ad2b8 100644
+index df4809e..8814b83 100644
 --- a/kernel/user/user.lu
 +++ b/kernel/user/user.lu
-@@ -790,6 +790,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u
+@@ -813,6 +813,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -221,7 +221,7 @@ index 6c0787e..e0ad2b8 100644
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -804,7 +805,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u
+@@ -827,7 +828,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
      }
      sched.mm_give(w, saved)
      if off {
@@ -229,5 +229,5 @@ index 6c0787e..e0ad2b8 100644
          klock.take_after_call()
 +        testwords.ledger_took_sys(nr, t0)
          sched.ambient_resume()
+         tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
      }
-     r
