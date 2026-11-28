@@ -10,7 +10,7 @@ den=images/'den/den';helper=images/'contract-bin/den-witness'
 assert hashlib.sha256(den.read_bytes()).hexdigest()==(images/'den/sums.txt').read_text().split()[1]
 home=out/'home';home.mkdir();(out/'empty-template').mkdir();(out/'bin').mkdir()
 config=out/'gitconfig';config.write_text('[user]\n\tname = Den Contract\n\temail = contract@example.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n')
-env={'HOME':str(home),'SHELL':'/bin/sh','PATH':'/usr/bin:/bin','LC_ALL':'C','TZ':'UTC','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':str(config),'GIT_TEMPLATE_DIR':str(out/'empty-template'),'GIT_TERMINAL_PROMPT':'0','GIT_AUTHOR_NAME':'Den Contract','GIT_AUTHOR_EMAIL':'contract@example.invalid','GIT_COMMITTER_NAME':'Den Contract','GIT_COMMITTER_EMAIL':'contract@example.invalid','GIT_AUTHOR_DATE':'1700000000 +0000','GIT_COMMITTER_DATE':'1700000000 +0000','GIT_EDITOR':'false','GIT_PAGER':'cat','PAGER':'cat'}
+env={'HOME':str(home),'SHELL':'/bin/sh','PATH':str(oracle.parent)+':/usr/bin:/bin','LC_ALL':'C','TZ':'UTC','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':str(config),'GIT_EXEC_PATH':str(oracle.parent.parent/'libexec/git-core'),'GIT_TEMPLATE_DIR':str(out/'empty-template'),'GIT_TERMINAL_PROMPT':'0','GIT_AUTHOR_NAME':'Den Contract','GIT_AUTHOR_EMAIL':'contract@example.invalid','GIT_COMMITTER_NAME':'Den Contract','GIT_COMMITTER_EMAIL':'contract@example.invalid','GIT_AUTHOR_DATE':'1700000000 +0000','GIT_COMMITTER_DATE':'1700000000 +0000','GIT_EDITOR':'false','GIT_PAGER':'cat','PAGER':'cat'}
 for name in ['upload','receive']:
  p=out/'bin'/('den-'+name);p.write_text('#!/bin/sh\nexec '+shlex.quote(str(den))+' '+name+'-pack "$1"\n');p.chmod(0o755);env['DEN_'+name.upper()+'_PACK']=str(p)
 results=[]
