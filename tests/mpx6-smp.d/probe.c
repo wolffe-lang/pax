@@ -1337,6 +1337,15 @@ static void klock_dump(const char *begin, const char *endtag) {
     }
     say(endtag);
 }
+/* Stage 3a, unit 2 (§7): the test build's frames audit, /proc/pax-frames (every live space's user leaves held to
+   kernel/frames), between `SMP-MEM audit begin` and `end`. */
+static void audit_dump(void) {
+    L n = readfile("/proc/pax-frames", klock_buf, sizeof klock_buf);
+    say("SMP-MEM audit begin");
+    if (n < 0) { struct ln l; l.n = 0; ls(&l, "frames-audit: refused: /proc/pax-frames errno "); ld(&l, (U)-n); le(&l); }
+    else if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
+    say("SMP-MEM audit end");
+}
 static void ledger_worker(U ms) {
     int fds[2];
     if (sc(NR_PIPE2, fds, 0, 0) < 0) exit_group(3);
@@ -1891,6 +1900,8 @@ static void mem_churn(U ms) {
         if (pids[k] < 0) break;
         threads += 1 + (U)(k % 2);
     }
+    nap(ms * 500000ul); /* halfway through the churn, every churner's space live: the frames audit */
+    audit_dump();
     for (int i = 0; i < k; i++) { int st; wait4(pids[i], &st, 0, 0); }
     l.n = 0; ls(&l, "SMP-MEM churn processes "); ld(&l, (U)k); ls(&l, " threads "); ld(&l, threads);
     ls(&l, " ms "); ld(&l, ms); le(&l);
