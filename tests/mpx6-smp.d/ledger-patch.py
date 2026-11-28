@@ -6,7 +6,8 @@
 #   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs and (stage 3a's first unit)
 #                     kernel/sync alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
-#                     `lockled.took(lock, t0)`, `lockled.gave(lock)`), and every line it removes comes back with
+#                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
+#                     `spun += 1`, `lockled.took(lock, t0, spun)`), and every line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path, and a kernel change under one of its hunks is red here before any build.
@@ -30,6 +31,10 @@ FORMS = [
     r'use lockled',
     r'let t0 = lockled\.now\(\)',
     r'lockled\.(took\(lock, t0\)|gave\(lock\))',
+    # stage 3a, unit 2: the failed looks and exchanges counted in a local of the hook's own, passed to lockled
+    r'var spun: u64 = 0',
+    r'spun \+= 1',
+    r'lockled\.took\(lock, t0, spun\)',
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK')
 
