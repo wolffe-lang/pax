@@ -214,7 +214,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
   build       MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
                            0.05 of the hold cycles at the most jobs; on the shipped kernel's build, not asked.
   memory (--lockled; the test build, `pax.smpdebug`, at 2 and 16)
-              MEM-FRAMES-EXACT  churners (a process a processor, every second one with a second thread) map, unmap,
+              MEM-FRAMES-EXACT  (with the test build's frames audit, /proc/pax-frames, read halfway through the churn:
+                           every user leaf's frame marked used in kernel/frames, none in two leaves but a file's or a
+                           copy-on-write one's, none outside the frames' span) churners (a process a processor, every
+                           second one with a second thread) map, unmap,
                            protect and move the break for 2 s, stamping every page and checking the stamps before each
                            unmap: free memory settled after the churn exactly what it was before, every churner line
                            said, no stamp of another found, no call failed.
@@ -1781,6 +1784,23 @@ elif a.kind == 'memory':
             why.append(f'a churner\'s calls failed: pid {c["pid"]} tid {c["tid"]} failed {c["failed"]}')
         if not c['ops']:
             why.append(f'a churner made no call: pid {c["pid"]} tid {c["tid"]}')
+    # stage 3a, unit 2 (§7): the frames audit (/proc/pax-frames, the test build's), read halfway through the churn
+    aud = re.search(r'^SMP-MEM audit begin\n(.*?)^SMP-MEM audit end$', text, re.M | re.S)
+    am = re.search(r'^frames-audit spaces (\d+) leaves (\d+) unmarked (\d+) doubled (\d+) outside (\d+) exempt (\d+)$',
+                   aud[1], re.M) if aud else None
+    if not aud:
+        why.append('no frames audit (`SMP-MEM audit`)')
+    elif not am:
+        why.append(f'the audit: {(aud[1].strip().splitlines() or ["(empty)"])[0][:120]}')
+    else:
+        if int(am[3]):
+            why.append(f'the audit: {am[3]} leaves map a frame kernel/frames holds free')
+        if int(am[4]):
+            why.append(f'the audit: {am[4]} frames in two leaves')
+        if int(am[5]):
+            why.append(f'the audit: {am[5]} leaves map a frame outside kernel/frames\' span')
+        if not int(am[2]):
+            why.append('the audit: no user leaf in any space (read when no churner ran)')
     if why:
         fail('MEM-FRAMES-EXACT', '; '.join(why[:4]), why[4:])
     else:
@@ -1792,7 +1812,8 @@ elif a.kind == 'memory':
                     f'{a0} before it and apic {a1} after')
         ok('MEM-FRAMES-EXACT', f'free memory {b4[1]} kB before the churn and after it (settled in {af[2]} ms); '
                                f'{len(ch)} threads of {hd[1]} processes, {sum(c["ops"] for c in ch)} calls, no stamp of '
-                               f'another found{slow}')
+                               f'another found; the audit halfway: {am[2]} leaves in {am[1]} spaces, every frame marked '
+                               f'used, none in two leaves ({am[6]} a file\'s or copy-on-write){slow}')
     # MEM-BRK-ONE
     why = []
     bb = re.search(r'^SMP-MEM brk before free-kb (\d+)$', text, re.M)
