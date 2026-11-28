@@ -40,8 +40,11 @@ raise SystemExit(0)
   assert x.returncode==want,(boot,rows,fsck,x.returncode,x.stdout,x.stderr)
   calls=[json.loads(l) for l in log.read_text().splitlines()];q=next(a for n,a in calls if n=='qemu-halt')
   assert str(images/'native/contract-minimal.iso') in q and str(images/'native/kmain_console.elf') in q and (out/'home.img').read_bytes()==b'fresh image fixture'
-  if boot=='0':assert any(n=='e2fs' for n,a in calls),'semantic failure hid disk guard'
-  print('PASS den-producer-pax-boot'+boot+'-rows'+rows)
+  if boot=='0':
+   assert any(n=='e2fs' for n,a in calls),'semantic failure hid disk guard'
+   assert (out/'disk-fsck.actual.exit').read_text()==fsck+'\n'
+  else:assert not (out/'disk-fsck.actual.exit').exists(),'failed boot must not fabricate a disk pass'
+  print('PASS den-producer-pax-boot'+boot+'-rows'+rows+'-fsck'+fsck)
  log=Path(env['LOG']);log.unlink();out=Path(d)/'linux'
  x=subprocess.run([BASH,str(root/'tests/mpx5-den.d/contract-linux'),str(images),'standard',str(out)],env=env,capture_output=True,text=True);assert x.returncode==0,x.stderr
  calls=[json.loads(l) for l in log.read_text().splitlines()];tree=[a for n,a in calls if n=='linux-tree'];assert len(tree)==2 and all(str(images/'contract-standard-root') in a for a in tree)
