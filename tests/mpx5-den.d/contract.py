@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Independent semantic/object checks and the frozen den185 safety signature."""
 from pathlib import Path,PurePosixPath
-import hashlib,json,re,struct,sys,zlib
+import hashlib,json,re,runpy,struct,sys,zlib
+OBJECTS=runpy.run_path(str(Path(__file__).with_name('git_objects.py')))
 KNOWN_SOURCE='42bf4072eb93d1f4d091baa43dca69a2b906ab00'
 IDEAL_185='error: The following untracked working tree files would be overwritten by merge:\n\tzz\nPlease move or remove them before you merge.\nAborting\n'
 
@@ -9,10 +10,7 @@ def data(snapshot,path):
     e=snapshot[path];assert e['kind']=='F';return bytes.fromhex(e['data'])
 
 def object_body(snapshot,oid,kind,prefix='.git'):
-    assert re.fullmatch('[0-9a-f]{40}',oid)
-    packed=data(snapshot,prefix+'/objects/'+oid[:2]+'/'+oid[2:]);d=zlib.decompressobj();raw=d.decompress(packed,2*1024*1024)
-    assert d.eof and not d.unused_data and not d.unconsumed_tail and hashlib.sha1(raw).hexdigest()==oid
-    header,body=raw.split(b'\0',1);assert header==kind.encode()+b' '+str(len(body)).encode();return body
+    return OBJECTS['object_body'](snapshot,oid,kind,prefix)
 
 def head(snapshot,prefix='.git'):
     value=data(snapshot,prefix+'/HEAD').decode()
