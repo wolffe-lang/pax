@@ -1398,6 +1398,32 @@ case('ledger: munmap holds half the kernel lock: MM-OFF-KLOCK red', ledger_text(
      why=r'munmap \(sys:11\) 0\.50 of the kernel lock\'s hold cycles over the window \(0\.05 at most\)')
 case('ledger: no munmap among the keys: MM-OFF-KLOCK green', ledger_text(4), LG4, LEDGER3 | {'MM-OFF-KLOCK'}, set(),
      says=r'^PASS MM-OFF-KLOCK smp=4 ledger: munmap \(sys:11\) 0\.00 of the kernel lock\'s hold cycles over the window')
+# Stage 3a, unit 2 (the split's first full reading): /proc/pax-klock is one page, and a read whose keys did not fit
+# says `more N`. A key it left out is no key with no holds: MM-OFF-KLOCK cannot read a share without its key (and with
+# it, the left-out keys make the share an upper bound), and KLOCK-LEDGER's closure and known hold cannot be summed.
+def dropped(snaps, n, drop=('sys:1', 'test'), add=''):
+    out = []
+    for i, x in enumerate(snaps):
+        if i == 1:
+            x = ''.join(l for l in x.splitlines(True) if not any(l.startswith(f'key {k} ') for k in drop)) + f'more {n}\n'
+        out.append(x + add)
+    return out
+
+
+TINY11 = 'key sys:11 hold 3000 10 spin 0 0 longest 400\n'
+case('ledger: the page left out 14 keys, munmap\'s among them: MM-OFF-KLOCK red, unreadable (not 0.00)',
+     ledger_text(4, snaps=dropped([x.replace('key sys:1 ', 'key sys:11 ') for x in ledger_snaps(4)], 14,
+                                  drop=('sys:11', 'test'))), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'MM-OFF-KLOCK', 'KLOCK-LEDGER'},
+     why=r'MM-OFF-KLOCK .*the page left out 14 keys at the window\'s end, munmap \(sys:11\) among them: its share cannot be read')
+case('ledger: the page left out 14 keys: KLOCK-LEDGER red by the page, not by a closure it cannot sum',
+     ledger_text(4, snaps=dropped(ledger_snaps(4), 14)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER'},
+     why=r'KLOCK-LEDGER .*\(a\) the page left out 14 keys at read 1: the keys\' holds cannot be summed against the '
+         r'processors\'; \(c\) the known hold\'s key left out by the page')
+case('ledger: the page left out 3 keys, munmap\'s kept and tiny: MM-OFF-KLOCK green as an upper bound',
+     ledger_text(4, snaps=dropped(ledger_snaps(4), 3, drop=('trap:14',), add=TINY11)), LG4,
+     {'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK'}, {'KLOCK-LEDGER'},
+     says=r'^PASS MM-OFF-KLOCK smp=4 ledger: munmap \(sys:11\) 0\.00 of the kernel lock\'s hold cycles over the window '
+          r'\(under 0\.05; an upper bound: the page left out 3 keys\)')
 case('build at 4 on the test kernel: mmap holds half the kernel lock at four jobs: MM-OFF-KLOCK red',
      build_klock_text().replace('key sys:1 ', 'key sys:9 '), ba + ['--scaling', 'report'],
      {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'MM-OFF-KLOCK'}, files={'times': times(0.203, 0.386)},
