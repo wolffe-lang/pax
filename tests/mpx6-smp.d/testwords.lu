@@ -622,7 +622,8 @@ fn put_key(base: u64, at: u64, k: u64) -> u64 {
 }
 
 /// `/proc/pax-klock`'s text at `base`: `klock-ledger tsc T`; per processor `cpu I spin S fresh F contended C hold H
-/// closed K longest L key K longwait W` (stage 3a, unit 2: its longest single wait); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
+/// closed K longest L key K longwait W` (stage 3a, unit 2: its longest single wait; with `longest since-read`, the
+/// keys' longest holds and the waits count since the previous read); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
 /// for keys a page could not hold. Read under the lock (a system call), so the reader's own hold is the one open.
 pub fn ledger_text(base: u64) -> u64 {
     if dir() == 0 {
@@ -630,6 +631,9 @@ pub fn ledger_text(base: u64) -> u64 {
     }
     var n = put_dec(base, put_s(base, 0, "klock-ledger tsc "), tsc())
     n = put_b(base, n, 10)
+    // stage 3a, unit 2 (pax#572): the keys' longest holds, the processors' longest waits and each word's longest wait
+    // count since the previous read (set back below, once the text is made); the processors' longest holds since boot
+    n = put_b(base, put_s(base, n, "longest since-read"), 10)
     var c: u64 = 0
     while c < ipi.count() && c < MAXCPU && n < PAGE - 200 {
         n = put_dec(base, put_s(base, n, "cpu "), c)
@@ -670,6 +674,18 @@ pub fn ledger_text(base: u64) -> u64 {
     }
     if more != 0 {
         n = put_b(base, put_dec(base, put_s(base, n, "more "), more), 10)
+    }
+    // the reader holds the kernel lock (a system call), and every update of these runs under it
+    var r: u64 = 0
+    while r < MAXCPU && (r == 0 || r < ipi.count()) {
+        cput(r, C_LONGWAIT, 0)
+        lockled.reset_waits(r)
+        r += 1
+    }
+    var q: u64 = 0
+    while q < KEYS {
+        wr(kaddr(q, L_CYC), 0)
+        q += 1
     }
     n
 }
