@@ -2,6 +2,19 @@
   "target": "42bf4072eb93d1f4d091baa43dca69a2b906ab00",
   "previous": "291011dd016fab72643aa8a7dc8cc47b23e2906e",
   "merge185": "known",
+  "baseline": {
+    "amendment": 1,
+    "correction": "The earlier prediction that the old pin passed the 128/fatal missing-helper rows was wrong. It returns status 2 with the exact wire diagnostics below. Unchanged state is a separate safety envelope, not a PASS for the full target row.",
+    "pass": ["live-hook", "date-display", "submodule", "submodule-policy"],
+    "fail": ["sample", "zone", "symlink-pull", "missing-upload", "missing-ssh", "merge185"],
+    "rows": {"PASS": 32, "FAIL": 48},
+    "pin_reds": 4,
+    "helpers": {
+      "missing-upload": {"status": 2, "out": "", "err": "den: wire: io\n"},
+      "missing-ssh": {"status": 2, "out": "", "err": "den: wire: Unsupported(ls-remote: io)\n"}
+    },
+    "merge185_note": "The unsafe partial-write defect also occurs at the previous pin; it predates this repin. The previous source stays outside the target-only known-failure classification."
+  },
   "wolf": "0.2.41",
   "lupin": "0.1.63",
   "std": "32a1cd062e215f80c97572f984e5bec2c927e6d8",
