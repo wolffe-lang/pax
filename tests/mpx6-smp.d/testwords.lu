@@ -437,6 +437,32 @@ pub fn ledger_took(f: u64, t0: u64) {
     open_hold(c, key, now)
 }
 
+/// Stage 3a, unit 2: kernel/user's memory call, after `klock.take_after_call` (a fresh take, under the lock): the spin
+/// counted and a hold opened keyed by system call `nr`, as `ledger_took` keys an entry's. The hold its
+/// `klock.give_for_call` closed (`ledger_gave`, just before) and this one bracket the call's time off the lock, which no
+/// key is charged for.
+pub fn ledger_took_sys(nr: u64, t0: u64) {
+    let c = percpu.index()
+    rank_report(c)
+    if dir() == 0 || c >= MAXCPU {
+        return
+    }
+    let now = tsc()
+    let key = if nr < 512 { nr } else { K_OTHER }
+    let spin = if t0 != 0 && now > t0 { now - t0 } else { 0 }
+    cadd(c, C_SPIN, spin)
+    cadd(c, C_FRESH, 1)
+    if spin > CONTENDED {
+        cadd(c, C_CONT, 1)
+    }
+    if spin > cget(c, C_LONGWAIT) {
+        cput(c, C_LONGWAIT, spin)
+    }
+    kadd(key, P_CYC, spin)
+    kadd(key, P_N, 1)
+    open_hold(c, key, now)
+}
+
 /// kernel/klock, just before a release store, still holding: the open hold closed and counted.
 pub fn ledger_gave() {
     let c = percpu.index()

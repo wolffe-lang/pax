@@ -190,3 +190,25 @@ index 736ae69..55c9aba 100644
      // # Safety: the holder's store; as `acquire`.
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
+diff --git a/kernel/user/user.lu b/kernel/user/user.lu
+index 6c0787e..e0ad2b8 100644
+--- a/kernel/user/user.lu
++++ b/kernel/user/user.lu
+@@ -790,6 +790,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u
+         off = off && vm.plain_range(a, a0, a1)
+     }
+     if off {
++        testwords.ledger_gave()
+         klock.give_for_call()
+     }
+     var r: u64 = 0
+@@ -804,7 +805,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u
+     }
+     sched.mm_give(w, saved)
+     if off {
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_took_sys(nr, t0)
+         sched.ambient_resume()
+     }
+     r
