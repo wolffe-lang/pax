@@ -2067,10 +2067,26 @@ GUARDS = {'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT'}
 case('memory (forced): both guards green, the window hit', mem_text(2, forced=True), MM2, MEM | GUARDS, set(),
      says=r'^PASS MEM-VFORK-WAIT smp=2 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
           r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
-case('memory (forced): MEM-EXEC-WAIT said', mem_text(2, forced=True), MM2, MEM | GUARDS, set(),
-     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
+case('memory (forced) at 16: MEM-EXEC-WAIT said', mem_text(16, forced=True), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=16 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
           r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
           r'exec\), no fault$')
+# MEM-EXEC-WAIT's window at two processors: the holder and the waiter fill both, so the exec'ing sibling runs only on a
+# processor one of them gives up at a tick, and whether its exec ends the waiter inside a wait off the lock is the
+# scheduler's interleaving (a hosted run under TCG read refused 0 in both boots at 2, 3 and 4 at 16). At 2 the count is
+# printed with that reason, not judged; at 16, where spare processors run the exec beside both, it is judged. A missing
+# exec, a panic or a fault stays red at 2.
+case('memory (forced) at 2: MEM-EXEC-WAIT said, its window printed with the reason, not judged', mem_text(2, forced=True),
+     MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
+          r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
+          r'exec\), no fault \(the window printed at 2, not judged: two processors hold the holder and the waiter, so the '
+          r'exec\'ing sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off '
+          r'the lock is the scheduler\'s interleaving; judged at 16\)$')
+case('memory (forced) at 2: no waiter refused after a wait: printed with the reason, not judged',
+     mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: .*0 refused after a wait \(ended in place by the exec\), no fault \(the window '
+          r'printed at 2, not judged: ')
 case('memplain (no entrygap): the guards green, their windows printed, not judged', mem_text(16), ['--kind', 'memory',
      '--smp', '16', '--lockled'], MEM | GUARDS, set(),
      says=r'^PASS MEM-EXEC-WAIT smp=16 memory: .*0 refused after a wait .*\(printed: the boot has no `pax\.entrygap`, so '
@@ -2078,9 +2094,10 @@ case('memplain (no entrygap): the guards green, their windows printed, not judge
 case('memory (forced): no child\'s wait ended at its own word: MEM-VFORK-WAIT red, not forced',
      mem_text(2, forced=True, guards=dict(moved=0)), MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
      why=r'not forced: no vfork child\'s wait off the lock ended at its own word \(moved 0, 40 waits\)')
-case('memory (forced): no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
-     mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
-     why=r'not forced: no waiter was ended in place while it waited off the lock \(refused 0, 30 waits\)')
+case('memory (forced) at 16: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
+     mem_text(16, forced=True, guards=dict(refused=0)), M16, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
+     why=r'^FAIL MEM-EXEC-WAIT smp=16 memory: not forced: no waiter was ended in place while it waited off the lock '
+         r'\(refused 0, 30 waits\)')
 case('memory (forced): a vfork child\'s call failed: red', mem_text(2, forced=True, guards=dict(vfork=(6, 6, 2400, 2))),
      MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'2 of the children\'s 2400 calls failed')
 case('memory (forced): a vfork child did not finish: red', mem_text(2, forced=True, guards=dict(vfork=(6, 5, 2000, 0))),
