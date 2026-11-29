@@ -48,6 +48,10 @@ x=sample('+0000','zone');x['name']='zone';check('zone-reject-UTC-substitution',x
 k=unsafe_merge();check('185-reject-old-partial-write',k,'FAIL',1,1)
 safe=copy.deepcopy(k);safe.update(status=1,err=M['IDEAL_185'],after=copy.deepcopy(safe['before']))
 check('185-native-Git-bound-banner-safe-refusal',safe,'PASS',0,0)
+for width in (8,12,40):
+ x=copy.deepcopy(safe);base=M['head'](x['before']);target=M['data'](x['before'],'.git/refs/heads/target').decode().strip();x['out']='Updating '+base[:width]+'..'+target[:width]+'\n'
+ check('185-bound-banner-width'+str(width),x,'PASS',0,0)
+ wrong=base[:width-1]+('0' if base[width-1]!='0' else '1');x['out']='Updating '+wrong+'..'+target[:width]+'\n';check('185-reject-wrong-beyond-seven-width'+str(width),x,'FAIL',1,1)
 for name,change in [('extra-write',lambda x:x['after'].update({'other':file(b'new')})),('wrong-diagnostic',lambda x:x.update(err='fatal: denied\n')),('wrong-status',lambda x:x.update(status=0)),('missing-snapshot',lambda x:x.pop('before')),('empty-banner',lambda x:x.update(out='')),('unbound-banner',lambda x:x.update(out='Updating 1111111..2222222\n')),('extra-banner-line',lambda x:x.update(out=x['out']+'unexpected\n')),('retired-known-policy',lambda x:x.update(merge_policy='known'))]:
  x=copy.deepcopy(safe);change(x);check('185-reject-'+name,x,'FAIL',1,1)
 x=copy.deepcopy(safe);x['before']['.git/index']=x['after']['.git/index']=file(b'invalid index');check('185-reject-invalid-setup-index',x,'FAIL',1,1)

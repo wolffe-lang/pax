@@ -15,6 +15,12 @@ with tempfile.TemporaryDirectory() as td:
     def check(label,r,want):
         got=M['judge'](r);assert got['kind']==want,(label,got);print('PASS '+label,flush=True)
     check('pull-native-Git-shaped-bound-fetch-report',row,'PASS')
+    for width in (8,12,40):
+        x=copy.deepcopy(row);old=ids['initial'][:width];new=ids['target'][:width]
+        x['err']='From '+url+'\n   '+old+'..'+new+'  main       -> origin/main\n'
+        check('pull-report-bound-width'+str(width),x,'PASS')
+        y=copy.deepcopy(x);wrong=old[:-1]+('0' if old[-1]!='0' else '1');y['err']=y['err'].replace(old,wrong,1)
+        check('pull-report-reject-wrong-beyond-seven-width'+str(width),y,'FAIL')
     for label,stderr in [('quiet',''),('wrong-url',report.replace('/fixture/','/other/')),('wrong-old',report.replace(ids['initial'][:7],'0'*7)),('wrong-new',report.replace(ids['target'][:7],'0'*7)),('warning',report+'warning: unexpected\n'),('fatal',report+'fatal: broken\n'),('wrong-ref',report.replace('origin/main','origin/other')),('extra-line','unbound\n'+report)]:
         x=copy.deepcopy(row);x['err']=stderr;check('pull-report-'+label,x,'PASS' if label=='quiet' else 'FAIL')
     x=copy.deepcopy(row);x['status']=2;check('pull-report-does-not-mask-nonzero',x,'FAIL')
