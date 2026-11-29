@@ -2214,7 +2214,8 @@ static void vw_child(void *arg) {
 }
 /* test-only: the leader's nap before it maps the vfork child's stack, in ms; 0 in every image. A plant sets it past
    the group's end so that no round's child can exist before it, MEM-VFORK-WAIT's no-child case made on purpose */
-#define VW_LEAD_NAP_MS 0ul
+#define VW_LEAD_NAP_MS 200ul /* control vwlate: the leader maps its child's stack 200 ms in; the start flag holds each
+                                 round's end for its child (wanted green: MEM-VFORK-WAIT, 6 of 6 started) */
 /* the start flag: each round's group is ended (by the ender, or by the holder in odd rounds) only once that round's
    child has begun, its timer started there, so no round can end before its child exists. Bounded: a child that never
    begins still has its round ended, and the line's started count names it (MEM-VFORK-WAIT red, not a round voided) */
