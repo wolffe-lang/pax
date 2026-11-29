@@ -26,6 +26,19 @@ print('PASS contract Linux producer first real step: bound version and shell exi
 PY
             exit 0
         fi
+        if [ "$profile" = minimal ] && [ "$uid" = 1000 ]; then
+            python3 -I -B - "$out/uid$uid.raw" <<'PY'
+from pathlib import Path
+import re,sys
+raw=Path(sys.argv[1]);data=raw.read_bytes()
+# Negative input plant only: preserve the real capture, change one row's status.
+pattern=rb'(?m)(^DENC_BEGIN sample home 1000 minimal\r?\nDENC_STATUS\r?\n)0(?=\r?\nDENC_OUT\r?\n)'
+changed,count=re.subn(pattern,rb'\g<1>1',data);assert count==1,'one planted sample/home/uid1000/minimal status required'
+raw.with_name(raw.name+'.unplanted').write_bytes(data)
+raw.write_bytes(changed)
+print('PLANT extra semantic failure linux/minimal/1000/home/sample: status0->1; original capture retained as .unplanted',flush=True)
+PY
+        fi
         python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" "$out/uid$uid.raw" "$images" "$profile" "$out/uid$uid" linux "$uid" || failed=1
     else
         printf 'FAIL DEN-contract-linux-setup uid=%s profile=%s\n' "$uid" "$profile"
