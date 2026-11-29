@@ -247,7 +247,7 @@ first program it prints how long its boot took and how much of that the console 
 | clef | the assembler in wolf, opt-in at `/usr/bin/clef` of the dev image | `user/clef.pin` |
 | ligature | the linker in wolf, `/usr/bin/ligature` of the dev image, beside lld (lld stays the default) | `user/ligature.pin`, `8594073c` |
 | warren | the terminal multiplexer in wolf, `/usr/bin/warren` of the dev image: `warren` attaches to the default session, starting it; behind Ctrl-Space, `\|` and `-` split, `h j k l` move the focus, `d` detaches; `warren attach -t NAME` comes back | `user/warren.pin`, `c927b979` |
-| pack, cub, trail | three wolf games, installed by the installer into `~/Games/` with their source | `27848095`, `6a1db765`, `24099a81` (engines `aa6c4dc0`, `74b89744`, `57870143`) |
+| pack, cub, trail | three wolf games, installed by the installer into `~/Games/` with their source | `2c3e3552`, `5312ea1e`, `72f45821` (engines `df11d213`, `0e759765`, `df11d213`) |
 
 `yew` carries its syntax engine, seven built-in definitions (including `.lu`) and themes inside the binary;
 no extra runtime directory or definition files need installing. `tools/mkyew` builds it with its own wolf 0.2.36
