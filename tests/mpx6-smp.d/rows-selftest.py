@@ -1719,7 +1719,7 @@ def busy_lines(b):
 # written in place of the exec step's line and everything after it
 def guard_lines(g, forced):
     d = dict(vfork=(6, 6, 2400, 0), exec=(6, 6, 1800), moved=4 if forced else 0, refused=3 if forced else 0, cut=(),
-             fault=None, waits=(40, 30))
+             fault=None, waits=(40, 30), started=None)
     d.update(g or {})
 
     def read(k, waits, refused, moved):
@@ -1728,7 +1728,11 @@ def guard_lines(g, forced):
                 f'rounds 2 fallbacks 0{tail}\nSMP-MEM klock {k} end\n')
     t = read(4, 100, 5, 7)
     if 'vfork' not in d['cut']:
-        t += 'SMP-MEM vforkwait rounds {} done {} calls {} bad {}\n'.format(*d['vfork'])
+        # `started`: the probe's count of the children that began (each round's group ends only after its child's
+        # start); None, a line without it
+        st = '' if d['started'] is None else f' started {d["started"]}'
+        t += 'SMP-MEM vforkwait rounds {} done {}{} calls {} bad {}\n'.format(d['vfork'][0], d['vfork'][1], st,
+                                                                             *d['vfork'][2:])
     t += read(5, 100 + d['waits'][0], 5, 7 + d['moved'])
     if d['fault']:
         return t + d['fault'] + '\n'
@@ -2117,6 +2121,22 @@ case('memory (forced): a vfork child\'s call failed: red', mem_text(2, forced=Tr
      MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'2 of the children\'s 2400 calls failed')
 case('memory (forced): a vfork child did not finish: red', mem_text(2, forced=True, guards=dict(vfork=(6, 5, 2000, 0))),
      MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'5 of 6 vfork children finished')
+# the probe says how many children started: a round's group ends only after its child's start (its flag, bounded),
+# so a round whose child never started is named as such, apart from a child that started and did not finish
+case('memory (forced) at 16: the vforkwait line says the children started: green', mem_text(16, forced=True,
+     guards=dict(started=6)), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=16 memory: 6 rounds: each vfork child made its calls through its parent\'s '
+          r'group\'s end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
+case('memory (forced): a round\'s child never started (its group ended first): red, named',
+     mem_text(2, forced=True, guards=dict(vfork=(6, 5, 2000, 0), started=5)), MM2, MEM | {'MEM-EXEC-WAIT'},
+     {'MEM-VFORK-WAIT'}, why=r'5 of 6 vfork children finished \(5 started: a round\'s group ended before its child '
+                             r'existed\)')
+case('memory (forced): a child started and did not finish: red, named', mem_text(2, forced=True,
+     guards=dict(vfork=(6, 5, 2000, 0), started=6)), MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'5 of 6 vfork children finished \(6 started\)$')
+case('memory (forced): no child started: red, named', mem_text(16, forced=True,
+     guards=dict(vfork=(6, 0, 0, 0), started=0, moved=0)), M16, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'0 of 6 vfork children finished \(0 started: a round\'s group ended before its child existed\)')
 case('memory (forced): an exec did not run: red', mem_text(2, forced=True, guards=dict(exec=(6, 5, 1800))), MM2,
      MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=r'5 of 6 execs ran \(status 9\)')
 case('memory (forced): no vforkwait line: red', mem_text(2, forced=True, guards=dict(cut=('vfork',))), MM2,
