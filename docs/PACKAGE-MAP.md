@@ -28,3 +28,64 @@ for resolved image recipes. BIOS and UEFI share the root archive; firmware files
 inside that archive are ordinary mapped paths. Archive coverage is not a boot
 claim. Comparing the unchanged builder and the instrumented builder at identical
 inputs must yield identical archive digests, also with side outputs disabled.
+
+## Outputs
+
+For `release.cpio` (and likewise `dev.cpio`), assembly writes:
+
+- `release.package-map.tsv`: `# observational-package-map-v1`, then a TSV header
+  and one row per archive path, in path order. Columns are `path`, `package`,
+  `input`, `type`, `mode`, `owner`, `group`, `length`, `sha256`, `target`, `ino`,
+  `nlink`, `devmajor`, `devminor`, `rdevmajor`, `rdevminor`. Numbers are decimal;
+  `mode` includes permission and set-ID bits, with type recorded separately.
+  The length and digest cover the exact newc content bytes, including a symbolic
+  link's target bytes and empty directory content. TSV quoting follows the CSV
+  double-quote rule, so a link target can contain a tab or newline.
+- `release.packages/NAME.pxg`: one bounded F2 `package_map` literal per nonempty
+  proposed owner, with `kind: "observational"`, schema, package, variant and
+  F5-shaped `file` records. Non-regular entries have zero length and empty
+  digest, as F5 requires; exact archive content metadata stays in the TSV.
+  Node type words, reserved paths and set-ID modes remain observations that
+  manifest validation would refuse. These files are not accepted by
+  `pxg check-manifest`; a consumer must use the literal parser, then interpret
+  this observational schema. No trust or installation is implied.
+- `release.carried.tsv`: every carried non-directory path, its proposed owner
+  and the base digest. A modified account file records both the base and the
+  appended account source. `pax-carried-as` identifies the carried `bin/as`
+  without claiming a source builder. Other carried families retain their
+  proposed functional owners (`lld`, `wolf-musl`, `pax-play`, `lupin`,
+  `scent-fixtures` and base/live support files).
+- `release.package-counts.tsv`: path counts for each nonempty proposed owner.
+  These are not installed package counts, solver closures or meta-packages.
+
+The `input` field names the placement's builder/input, a source-tree path, or
+`carried-base:sha256:DIGEST`. It does not replace the image's resolution, input
+sums or release identity. A resolved recipe must tag its own extra placements;
+new untagged files are not assigned by pathname after assembly. Carried unknown
+non-directories fail as `unassigned PATH`, rather than receiving a catch-all.
+Directory skeleton entries belong to `pax-base-files` unless directly installed
+by a more specific tree (for example compiler std). Their exact existing
+numeric ownership is retained, even under the games' home directory.
+
+## Checks
+
+```sh
+python3 -I tools/check-package-map release.cpio release.package-map.tsv
+python3 -I tests/distribution-package-map
+```
+
+The checker reads the archive independently and checks every metadata field;
+an absent map lists every path as unmapped. `unmapped PATH`,
+`duplicate-owner PATH`, `extra-map PATH` and `metadata PATH FIELD` are failures.
+The assembler checks its placement tags before serialization and calls this
+checker before reporting success. `--no-package-map` suppresses side outputs
+for byte-identity comparisons only; it still requires valid placement tags.
+No runtime-state allow-list exempts a path actually present in the archive.
+
+The serial fixtures replay both variants, including each placement, with
+synthetic dependency bytes and deterministic stripping/staging substitutes.
+An optional `--reference ORIGINAL-DISTRIBUTION-ROOT` compares those bytes with
+the unchanged assembler. This is not evidence about a real image: real input
+reassembly and archive digests are required separately. The census suite runs
+these fixtures; the existing image and boot suites remain responsible for
+release/development image behavior on BIOS and UEFI.
