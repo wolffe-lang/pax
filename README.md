@@ -285,6 +285,12 @@ inventory. trail's pinned commit measures U+259B, which its glyph list names, so
 [glyph-probe mismatch](https://github.com/wolffe-lang/trail/issues/8) no longer holds it back. Every ELF process
 starts with a fixed 1 MiB initial stack, which `RLIMIT_STACK` reports.
 
+Assembly also writes `release.package-map.tsv` and `dev.package-map.tsv`, with a
+proposed package owner and exact archive metadata for every shipped path.
+Companion per-package literals and carried-base lists are observational, not
+installable packages or signed manifests. Missing and duplicate owners fail the
+build; these side outputs change no archive bytes. See [the map format](docs/PACKAGE-MAP.md).
+
 `tools/mkdistribution --latest[=OVERLAYS] VERIFIED_BASE.cpio NEW_OUT` builds the same two images from what is newest
 instead of from the pins: every program's tree at its repository's trunk head when the build starts, lupin at its
 newest release, and the dev compiler at its pin's release (a newer wolf release is refused until that pin moves),
