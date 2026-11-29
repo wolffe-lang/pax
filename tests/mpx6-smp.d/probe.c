@@ -1720,7 +1720,8 @@ static void row_stop_write(int rounds) {
    probe's getppid mark arming `pax.entrygap` around them): six rounds each of a process whose holder thread grows and
    shrinks its break (16 pages) under `pax.brkgap`; in vforkwait its leader vforks a child that maps and unmaps a page
    for 120 ms while a sibling ends the group at 30 ms, or (odd rounds) the holder ends it itself straight after a grow
-   (the space passes to the child), in execwait a waiter thread maps
+   (the space passes to the child), each timed from the child's start (its flag: no round ends before its child
+   exists); in execwait a waiter thread maps
    and unmaps while a sibling execs at 30 ms (the area moves). The kernel lock's ledger is read around both. */
 #define NR_BRK 12
 struct msh {
@@ -1734,7 +1735,7 @@ struct msh {
     volatile L zatid;
     volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
     volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
-    volatile U gstarted; /* MEM-VFORK-WAIT: the children that began */
+    volatile U gstarted, gflag; /* MEM-VFORK-WAIT: the children that began; the last one's round + 1 */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -2196,8 +2197,8 @@ static void gw_holder(void *arg) {
 }
 /* the vfork child: a page mapped, written and unmapped in a loop for 120 ms, through its parent's group's end */
 static void vw_child(void *arg) {
-    (void)arg;
     __atomic_add_fetch(&M->gstarted, 1, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&M->gflag, (U)arg + 1, __ATOMIC_SEQ_CST); /* this round's child exists: its group's end may come */
     U end = rdtsc() + cycles_of_ms(120), n = 0, bad = 0;
     while (rdtsc() < end) {
         volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
@@ -2213,36 +2214,48 @@ static void vw_child(void *arg) {
 /* test-only: the leader's nap before it maps the vfork child's stack, in ms; 0 in every image. A plant sets it past
    the group's end so that no round's child can exist before it, MEM-VFORK-WAIT's no-child case made on purpose */
 #define VW_LEAD_NAP_MS 0ul
-static void vw_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
+/* the start flag: each round's group is ended (by the ender, or by the holder in odd rounds) only once that round's
+   child has begun, its timer started there, so no round can end before its child exists. Bounded: a child that never
+   begins still has its round ended, and the line's started count names it (MEM-VFORK-WAIT red, not a round voided) */
+#define VW_START_MS 2000ul
+static int vw_before_start(U r, U give_up) { return M->gflag != r + 1 && rdtsc() < give_up; }
+static void vw_ender(void *arg) {
+    U r = (U)arg, g = rdtsc() + cycles_of_ms(VW_START_MS);
+    while (vw_before_start(r, g)) nap(1000000);
+    nap(30000000);
+    exit_group(5);
+}
 /* MEM-VFORK-WAIT's odd rounds: the holder ends its group itself. At two processors the holder and the child fill both,
    each in the kernel with interrupts off while the child waits and the holder holds, so a third thread's exit_group
    never lands inside the child's wait there (read at 2: moved 0 of 116 waits). Here the holder grows and shrinks its
-   break for 20 ms, grows it once more (its word held under pax.brkgap while the child's call waits for it), and ends
-   the group straight after that grow's give: under pax.entrygap the child's wait looks again only every 500 us, so
-   the group's end (the space passed to the child) comes before its next try, which finds the child's own word */
+   break until its round's child has begun and for 20 ms more, grows it once more (its word held under pax.brkgap
+   while the child's call waits for it), and ends the group straight after that grow's give: under pax.entrygap the
+   child's wait looks again only every 500 us, so the group's end (the space passed to the child) comes before its
+   next try, which finds the child's own word */
 static void gw_holder_ends(void *arg) {
-    (void)arg;
-    U base = page_up((U)brk_to(0)), top = base + 16 * 4096ul, end = rdtsc() + cycles_of_ms(20);
+    U r = (U)arg, base = page_up((U)brk_to(0)), top = base + 16 * 4096ul, g = rdtsc() + cycles_of_ms(VW_START_MS);
     brk_to(base);
+    while (vw_before_start(r, g)) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
+    U end = rdtsc() + cycles_of_ms(20);
     while (rdtsc() < end) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
     brk_to(top);
     exit_group(5);
 }
 static void mem_vforkwait(void) {
     struct ln l;
-    M->gcalls = 0; M->gbad = 0; M->gdone = 0; M->gstarted = 0;
+    M->gcalls = 0; M->gbad = 0; M->gdone = 0; M->gstarted = 0; M->gflag = 0;
     sc(NR_GETPPID, ENTRY_ARM, 0, 0);
     klock_dump("SMP-MEM klock 4 begin", "SMP-MEM klock 4 end");
     for (U r = 0; r < GUARD_ROUNDS; r++) {
         L p = fork();
         if (p == 0) {
             struct thr th, tx;
-            spawn(&th, (r & 1) ? gw_holder_ends : gw_holder, 0);
+            spawn(&th, (r & 1) ? gw_holder_ends : gw_holder, (void *)r);
             nap(5000000);
-            if (!(r & 1)) spawn(&tx, vw_ender, 0); /* even rounds: a sibling ends the group at 30 ms */
+            if (!(r & 1)) spawn(&tx, vw_ender, (void *)r); /* even rounds: a sibling ends the group, 30 ms after the start */
             if (VW_LEAD_NAP_MS) nap(VW_LEAD_NAP_MS * 1000000ul);
             void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
-            if (!failed_ret((L)stk)) vspawn(stk, vw_child, 0); /* the leader suspended while the group ends */
+            if (!failed_ret((L)stk)) vspawn(stk, vw_child, (void *)r); /* the leader suspended while the group ends */
             for (;;) nap(1000000);
         }
         int st;
