@@ -10,6 +10,7 @@
  *   mount SRC DST TYPE ro|rw     mount(2)
  *   umount DST                   umount2(2)
  *   remount DST                  mount(2) with MS_REMOUNT, read-write
+ *   remount-ro DST               mount(2) with MS_REMOUNT | MS_RDONLY (pax#578)
  *   mounts TAG                   /proc/self/mounts and mountinfo, each line
  *   file PATH                    open, then read to the end in 3000-byte
  *                                pieces: bytes and sha256 (at=open|read)
@@ -329,6 +330,9 @@ int main(int argc, char **argv) {
             say(line, rc, errno, "");
         } else if (!strcmp(op, "remount") && sscanf(line, "%*s %511s", x) == 1) {
             int rc = mount(NULL, x, NULL, MS_REMOUNT, NULL);
+            say(line, rc, errno, "");
+        } else if (!strcmp(op, "remount-ro") && sscanf(line, "%*s %511s", x) == 1) {
+            int rc = mount(NULL, x, NULL, MS_REMOUNT | MS_RDONLY, NULL);
             say(line, rc, errno, "");
         } else if (!strcmp(op, "mounts") && sscanf(line, "%*s %511s", x) == 1) {
             const char *src[2] = {"/proc/self/mounts", "/proc/self/mountinfo"};
