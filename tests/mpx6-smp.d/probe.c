@@ -1734,6 +1734,7 @@ struct msh {
     volatile L zatid;
     volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
     volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
+    volatile U gstarted; /* MEM-VFORK-WAIT: the children that began */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -2196,6 +2197,7 @@ static void gw_holder(void *arg) {
 /* the vfork child: a page mapped, written and unmapped in a loop for 120 ms, through its parent's group's end */
 static void vw_child(void *arg) {
     (void)arg;
+    __atomic_add_fetch(&M->gstarted, 1, __ATOMIC_SEQ_CST);
     U end = rdtsc() + cycles_of_ms(120), n = 0, bad = 0;
     while (rdtsc() < end) {
         volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
@@ -2225,7 +2227,7 @@ static void gw_holder_ends(void *arg) {
 }
 static void mem_vforkwait(void) {
     struct ln l;
-    M->gcalls = 0; M->gbad = 0; M->gdone = 0;
+    M->gcalls = 0; M->gbad = 0; M->gdone = 0; M->gstarted = 0;
     sc(NR_GETPPID, ENTRY_ARM, 0, 0);
     klock_dump("SMP-MEM klock 4 begin", "SMP-MEM klock 4 end");
     for (U r = 0; r < GUARD_ROUNDS; r++) {
@@ -2247,7 +2249,7 @@ static void mem_vforkwait(void) {
     int st; /* the children, orphaned when their parents' groups ended, are this process's to reap */
     for (int k = 0; k < 4 * GUARD_ROUNDS && wait4(-1, &st, WNOHANG, 0) > 0; k++) {}
     l.n = 0; ls(&l, "SMP-MEM vforkwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " done "); ld(&l, M->gdone);
-    ls(&l, " calls "); ld(&l, M->gcalls); ls(&l, " bad "); ld(&l, M->gbad); le(&l);
+    ls(&l, " started "); ld(&l, M->gstarted); ls(&l, " calls "); ld(&l, M->gcalls); ls(&l, " bad "); ld(&l, M->gbad); le(&l);
     klock_dump("SMP-MEM klock 5 begin", "SMP-MEM klock 5 end");
 }
 /* the waiter: a page mapped, written and unmapped in a loop, its entries waiting off the lock behind the holder */
