@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Den's raw suite must pass without a qualifier.** The carried revision moves to `bc1e1ff5`, including
+  den#190's missing-helper reporting fix and den#197's Git-compatible abbreviation lengths. Each 80-case
+  context now requires 80 PASS and no failed or excepted row; CI runs the suite directly. Missing helpers are
+  checked against the complete independently observed Git and prepared-shell diagnostics, not a generic
+  `fatal:` prefix. Remote commit summaries are bound to independent full HEAD probes, and the two full-ref
+  checks no longer assume a seven-digit summary plus 33 digits. The temporary job-level exception is removed
+  (pax#591); the all-pass semantic requirement is separate from den#193's performance issue.
+
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
   (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
