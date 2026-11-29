@@ -28,7 +28,8 @@ pieces and one whose last block is on the inode table. G (pax#549): pinned
 mke2fs's ext2 and ext3, and copies whose one inode (the file, the directory,
 the slow link, the fast link, the root, ext3's journal) carries ext4's
 EXTENTS_FL or INLINE_DATA_FL in i_flags, its block pointers left valid:
-pinned e2fsck calls every copy damage (exit 4), the bases clean.
+pinned e2fsck calls every copy damage (exit 4), the bases clean; and (pax#578)
+the ext3 base recording errors (s_state's error bit), e2fsck exit 0.
 
 Prints `PASS XR-fixture-<set>` or `FAIL XR-fixture-<set> <why>` and writes
 DIR/manifest.json for xr-judge.py. Exit 0 when every set was made.
@@ -776,11 +777,23 @@ def make(args):
                     damaged(tools, base, name, edit, cases)
                     cases[name].update({"fs": fs, "what": what, "flag": fl, "ino": ino[rel], "bits": bits})
                     need(cases[name]["e2fsck"] == 4, f"{name}: e2fsck -fn exit {cases[name]['e2fsck']}, want 4 (damage)")
+            if fs == "ext3":
+                # pax#578: the base recording errors (s_state's error bit, super.rst offset 0x3A), no damage.
+                def errors(i):
+                    st = i.u(1024 + 0x3A, 2)
+                    i.put(1024 + 0x3A, 2, st | 0x2)
+                    return f"s_state {st:#x} to {st | 0x2:#x} (the error bit)"
+
+                damaged(tools, base, "G-ext3-errors", errors, cases)
+                cases["G-ext3-errors"].update({"fs": fs, "what": "state", "flag": "none", "ino": 0, "bits": 0})
+                need(cases["G-ext3-errors"]["e2fsck"] == 0,
+                     f"G-ext3-errors: e2fsck -fn exit {cases['G-ext3-errors']['e2fsck']}, want 0 (errors recorded, none found)")
             base.unlink()
         manifest["G"] = {"files": files, "bases": bases, "cases": cases}
         shutil.rmtree(tree)
-        return (f"G: {len(cases)} flagged copies of ext2 {bases['ext2']['sha256'][:16]} and ext3 "
-                f"{bases['ext3']['sha256'][:16]}, e2fsck exit 4 on every one")
+        flagged = sum(1 for c in cases.values() if c["what"] != "state")
+        return (f"G: {flagged} flagged copies of ext2 {bases['ext2']['sha256'][:16]} and ext3 "
+                f"{bases['ext3']['sha256'][:16]}, e2fsck exit 4 on every one; ext3 recording errors, e2fsck exit 0")
 
     section("X", x_set)
     section("G", g_set)
