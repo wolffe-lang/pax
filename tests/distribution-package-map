@@ -62,6 +62,10 @@ def main():
             assert result.returncode != 0 and 'map-missing' in result.stdout + result.stderr
             package.emit(rows, archive, 'release')
             assert check().returncode == 0, check().stdout + check().stderr
+            dotted = work / 'release.observed.cpio'
+            dotted.write_bytes(before)
+            package.emit(rows, dotted, 'release')
+            assert dotted.with_suffix('.package-map.tsv').is_file(), 'dotted archive lost its map stem'
         row('map-present', present)
 
         def untagged():
@@ -73,6 +77,22 @@ def main():
             else:
                 raise AssertionError('untagged path accepted')
             del rows['bin/stray']
+            rows['bin/last'] = rows['bin/last']
+            try:
+                rows.assign_carried('0' * 64)
+            except ValueError as error:
+                assert 'unmapped bin/last' in str(error)
+            else:
+                raise AssertionError('equal replacement inherited ownership')
+            rows.claim('logd', 'pax:mklogd', 'bin/last')
+            rows.claim('pax-sysutils', 'pax:mklogd', 'bin/lastb')
+            try:
+                package.validate(rows)
+            except ValueError as error:
+                assert 'duplicate-owner bin/lastb' in str(error)
+            else:
+                raise AssertionError('second owner accepted')
+            rows.claims['bin/lastb'].pop()
         row('untagged-refused', untagged)
 
         def identity():
@@ -108,6 +128,12 @@ def main():
             assert 'target: "last"' in text
             assert 'mode: 2541' in (work / 'release.packages/pax-auth.pxg').read_text()
             assert package.literal_string('a{b}\\"') == '"a{{b}}\\\\\\\""'
+            try:
+                package.literal_string('bad\x01')
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('non-F2 control escape emitted')
         row('literal-format', literal)
 
         def malformed():
