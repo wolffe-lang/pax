@@ -15,8 +15,13 @@ import os
 import subprocess
 import sys
 import tempfile
+import importlib.util
 
 ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location('package_map', ROOT/'tools/package_map.py')
+packages = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(packages)
+place = packages.place
 BASE_SHA = '098b918ecfe7fae1b1c05c1a92b0bbde33cbc88fab0b63b3737941590f8a35c4'
 
 def sha(data):
@@ -55,7 +60,7 @@ def install_pxg(rows, inputs):
     data = (inputs/'pxg/pxg').read_bytes()
     assert (inputs/'pxg/sums.txt').read_text().split() == ['pxg', sha(data), str(len(data))], 'image-pxg-input-mismatch'
     assert 'bin/pxg' not in rows, 'image-pxg-collision'
-    rows['bin/pxg'] = (0o100755, 0, 0, data)
+    place(rows, 'paxage', 'pxg', 'bin/pxg', (0o100755, 0, 0, data))
 
 
 def install_alpha(rows, inputs):
@@ -64,16 +69,17 @@ def install_alpha(rows, inputs):
     data = (inputs/'alpha/alpha').read_bytes()
     assert (inputs/'alpha/sums.txt').read_text().split() == ['alpha', sha(data), str(len(data))], 'image-alpha-input-mismatch'
     assert 'bin/alpha' not in rows, 'image-alpha-collision'
-    rows['bin/alpha'] = (0o100755, 0, 0, data)
+    place(rows, 'alpha', 'alpha', 'bin/alpha', (0o100755, 0, 0, data))
 
 
 def main():
     base, inputs, identity, output = map(Path, sys.argv[1:5])
     variant = sys.argv[5]
     assert variant in ('dev', 'release')
+    assert sys.argv[6:] in ([], ['--no-package-map']), 'unknown package-map option'
     blob = base.read_bytes()
     assert sha(blob) == BASE_SHA, 'baseline payload digest mismatch'
-    rows = read_cpio(blob)
+    rows = packages.OwnedRows(read_cpio(blob))
     # px92 (wolf-lang#962): the dev compiler is user/wolf.pin's, built from source by tools/mkwolf into
     # INPUTS/wolf and held to user/wolf.sums; it replaces the base payload's v0.2.35, whose static musl
     # programs read an empty env_args(). The link stack stays the base payload's, validated below.
@@ -81,17 +87,17 @@ def main():
         name, digest, size = line.split()
         data = (inputs/'wolf'/name).read_bytes()
         assert (sha(data), len(data)) == (digest, int(size)), 'compiler input mismatch: '+name
-        rows['usr/bin/'+name] = (*rows['usr/bin/'+name][:3], data)
+        place(rows, 'wolf', 'wolf', 'usr/bin/'+name, (*rows['usr/bin/'+name][:3], data))
     for line in (ROOT / 'user/wolf-link.sums').read_text().splitlines():
         name, digest, size = line.split()
         path = 'usr/lib/wolf-musl/'+name[8:] if name.startswith('sysroot/') else 'usr/bin/'+name
         data = rows[path][3]
         assert (sha(data), len(data)) == (digest, int(size)), 'link input mismatch: '+name
-    def put(name, data, mode=0o644, uid=0, gid=0):
+    def put(package, name, data, mode=0o644, uid=0, gid=0, source=None):
         for parent in reversed(Path(name).parents):
-            if parent.as_posix() != '.':
-                rows.setdefault(parent.as_posix(), (0o40755, uid, gid, b''))
-        rows[name] = (0o100000 | mode, uid, gid, data)
+            if parent.as_posix() != '.' and parent.as_posix() not in rows:
+                place(rows, 'pax-base-files', 'pax:directory-skeleton', parent.as_posix(), (0o40755, uid, gid, b''))
+        place(rows, package, source or package, name, (0o100000 | mode, uid, gid, data))
     # The compiler keeps its own std, while lupin gets user/std.pin in BOTH images. px92: the compiler's is
     # user/wolf.pin's WOLF_STD_REV, staged by tools/mkwolf-std into INPUTS/wolf-std (the base payload's
     # compiler std was v0.2.35's).
@@ -101,11 +107,12 @@ def main():
     if variant == 'dev':
         std_rev = next(l.split('=', 1)[1].strip() for l in (ROOT / 'user/wolf.pin').read_text().splitlines()
                        if l.startswith('WOLF_STD_REV='))
-        rows['usr/share/wolf/compiler-std'] = (0o40755, 0, 0, b'')
+        place(rows, 'wolf-compiler-std', 'wolf-std', 'usr/share/wolf/compiler-std', (0o40755, 0, 0, b''))
         for source in sorted((inputs/'wolf-std').rglob('*')):
             assert not source.is_symlink(), 'compiler std symlink'
             name = 'usr/share/wolf/compiler-std/' + source.relative_to(inputs/'wolf-std').as_posix()
-            rows[name] = (0o40755, 0, 0, b'') if source.is_dir() else (0o100644, 0, 0, source.read_bytes())
+            place(rows, 'wolf-compiler-std', 'wolf-std', name,
+                  (0o40755, 0, 0, b'') if source.is_dir() else (0o100644, 0, 0, source.read_bytes()))
         assert rows['usr/share/wolf/compiler-std/STD-REV'][3].strip() == std_rev.encode(), 'compiler std revision'
         # px128: ligature, the linker in wolf, beside lld: tools/mkligature's stripped static binary,
         # held to its builder's sums and to user/ligature.pin's digest. lld stays the default (no
@@ -115,7 +122,7 @@ def main():
         pinned = [l.split()[2:4] for l in (ROOT/'user/ligature.pin').read_text().splitlines()
                   if len(l.split()) == 4 and l.split()[:2] == ['#', 'ligature'] and re.fullmatch(r'[0-9a-f]{64}', l.split()[2])]
         assert pinned == [[sha(lig), str(len(lig))]], 'ligature is not the digest user/ligature.pin records'
-        rows['usr/bin/ligature'] = (0o100755, 0, 0, lig)
+        place(rows, 'ligature', 'ligature', 'usr/bin/ligature', (0o100755, 0, 0, lig))
     else:
         for name in list(rows):
             if name == 'usr/bin' or name.startswith('usr/bin/') or name == 'usr/lib/wolf-musl' or name.startswith('usr/lib/wolf-musl/'):
@@ -123,7 +130,7 @@ def main():
     for source in sorted((inputs/'base-std/std').rglob('*')):
         assert not source.is_symlink(), 'base std symlink'
         if source.is_file():
-            put('usr/share/wolf/std/'+source.relative_to(inputs/'base-std/std').as_posix(), source.read_bytes())
+            put('wolf-std', 'usr/share/wolf/std/'+source.relative_to(inputs/'base-std/std').as_posix(), source.read_bytes(), source='base-std')
     # Each original binary must still match its builder's sums before stripping.
     with tempfile.TemporaryDirectory(prefix='px82-strip-') as scratch:
         for project in ('bore', 'pelt', 'yew', 'scent', 'lope', 'aspen', 'lupin', 'lobo', 'sniff'):
@@ -137,9 +144,9 @@ def main():
                     stripped = Path(scratch)/name
                     subprocess.run(['strip', '-o', str(stripped), str(source)], check=True)
                     data = stripped.read_bytes()
-                put('bin/'+name, data, 0o755)
+                put('boreutils' if project == 'bore' else project, 'bin/'+name, data, 0o755, source=project)
                 if project == 'pelt':
-                    put('bin/sh', data, 0o755)
+                    put('pelt', 'bin/sh', data, 0o755)
         # px90: den unmodified (never stripped) and /bin/git a symbolic link
         # to it, by the one helper tests/mpx5-den's own image uses as well.
         stage = Path(scratch)/'den-root'
@@ -147,9 +154,9 @@ def main():
         for source in sorted((stage/'bin').iterdir()):
             assert 'bin/'+source.name not in rows, 'den would replace bin/'+source.name
             if source.is_symlink():
-                rows['bin/'+source.name] = (0o120777, 0, 0, os.readlink(source).encode())
+                place(rows, 'den', 'den', 'bin/'+source.name, (0o120777, 0, 0, os.readlink(source).encode()))
             else:
-                put('bin/'+source.name, source.read_bytes(), 0o755)
+                put('den', 'bin/'+source.name, source.read_bytes(), 0o755)
         # px100's service wrappers come from the same stage: since px104
         # (R-px104-5) /bin/git-upload-pack and /bin/git-receive-pack, the
         # loop above's, and /etc/shrc names neither.
@@ -161,7 +168,7 @@ def main():
         subprocess.run([str(ROOT/'tools/install-burrow'), str(inputs/'burrow'), str(stage)], check=True)
         for source in sorted((stage/'bin').iterdir()):
             assert 'bin/'+source.name not in rows, 'burrow would replace bin/'+source.name
-            put('bin/'+source.name, source.read_bytes(), 0o755)
+            put('burrow', 'bin/'+source.name, source.read_bytes(), 0o755)
     # tb03: trash's five commands unmodified (tools/mktrash's: stripped by
     # trash's own build, and not again here), 0755, each held to its
     # builder's sums; tests/distribution holds them to user/trash.pin.
@@ -170,7 +177,7 @@ def main():
         data = (inputs/'trash'/name).read_bytes()
         assert (sha(data), len(data)) == (digest, int(size)), 'built input mismatch: '+name
         assert 'bin/'+name not in rows, 'trash would replace bin/'+name
-        put('bin/'+name, data, 0o755)
+        put('trash', 'bin/'+name, data, 0o755)
     # pxg is in both variants. The test-only failpoint and qualification tools never ship.
     install_pxg(rows, inputs)
     install_alpha(rows, inputs)  # in both variants, as pxg is
@@ -180,8 +187,8 @@ def main():
     roots = (inputs/'roots'/'ca-roots.der').read_bytes()
     pin = dict(l.split('=', 1) for l in (ROOT/'user/roots.pin').read_text().splitlines() if l and not l.startswith('#'))
     assert sha(roots) == pin['ROOTS_DER_SHA256'], 'the root set is not user/roots.pin\'s'
-    put('etc/ssl/certs/ca-roots.der', roots)
-    put('etc/ssh/ssh_known_hosts', (ROOT/'user/ssh_known_hosts').read_bytes())
+    put('ca-roots', 'etc/ssl/certs/ca-roots.der', roots, source='roots')
+    put('burrow', 'etc/ssh/ssh_known_hosts', (ROOT/'user/ssh_known_hosts').read_bytes(), source='pax:user/ssh_known_hosts')
     # px112: burrowd, the ssh server (burrow's third program, installed above
     # as /bin/burrowd): its configuration (R-px112-9, root's, 0644), the boot
     # hook that makes the host key at the first boot and starts it
@@ -199,13 +206,14 @@ def main():
         (Path(scratch)/'shrc').write_bytes(shrc)
         config = subprocess.run([sys.executable, '-I', str(ROOT/'tools/system-env'), 'burrowd-config',
                                  str(Path(scratch)/'shrc')], check=True, capture_output=True).stdout
-    put('etc/burrowd/burrowd_config', config)
-    put('etc/pax-boot.d/burrowd', (ROOT/'user/pax-boot.d/burrowd').read_bytes(), 0o755)
+    put('burrow', 'etc/burrowd/burrowd_config', config, source='pax:system-env')
+    put('burrow', 'etc/pax-boot.d/burrowd', (ROOT/'user/pax-boot.d/burrowd').read_bytes(), 0o755, source='pax:user/pax-boot.d/burrowd')
     for name, line in (('etc/passwd', b'burrowd:x:989:989:burrowd:/nonexistent:/bin/false\n'),
                        ('etc/group', b'burrowd:x:989:\n')):
         mode, uid, gid, data = rows[name]
         assert b'\nburrowd:' not in b'\n' + data and b':989:' not in data, name + ' has a burrowd line or 989 already'
-        rows[name] = (mode, uid, gid, data + (b'' if data.endswith(b'\n') else b'\n') + line)
+        place(rows, 'pax-base-files', 'carried-base:sha256:'+BASE_SHA+'+pax:burrowd-account', name,
+              (mode, uid, gid, data + (b'' if data.endswith(b'\n') else b'\n') + line))
     # px90 (R-px90-2): the zone database's UTC, the bytes /etc/localtime
     # already has (tools/mkzone): den prints a date only from $TZDIR/$TZ
     # (default /usr/share/zoneinfo), with TZ=UTC or with TZ unset.
@@ -213,7 +221,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='px90-zone-') as scratch:
         subprocess.run([str(ROOT/'tools/mkzone'), scratch+'/UTC'], check=True, stdout=subprocess.DEVNULL)
         assert Path(scratch+'/UTC').read_bytes() == zone, 'tools/mkzone is not the base /etc/localtime'
-    put('usr/share/zoneinfo/UTC', zone)
+    put('pax-base-files', 'usr/share/zoneinfo/UTC', zone, source='pax:mkzone')
     # px103: sudo, set-user-ID root (put keeps the set-ID bit: the mode is 0o100000|mode, written whole),
     # with the policy (root-owned, 0440: sudo refuses a writable one) and /var/log for its log. The log
     # file itself is sudo's to make (0600, root's). px106: tools/mkauth's su, sudo, passwd and login,
@@ -228,68 +236,74 @@ def main():
         data = (inputs/'auth'/name).read_bytes()
         assert (sha(data), len(data)) == (digest, int(size)), 'built input mismatch: '+name
         assert name in modes, 'an unknown account program: '+name
-        put('bin/'+name, data, modes[name])
+        put('pax-auth', 'bin/'+name, data, modes[name], source='auth')
     assert 'etc/shadow' not in rows, 'the base payload ships /etc/shadow'
-    put('etc/sudoers', (ROOT/'user/sudo/sudoers').read_bytes(), 0o440)
-    rows['var'] = (0o40755, 0, 0, b'')
-    rows['var/log'] = (0o40755, 0, 0, b'')
+    put('pax-auth', 'etc/sudoers', (ROOT/'user/sudo/sudoers').read_bytes(), 0o440, source='pax:user/sudo/sudoers')
+    place(rows, 'pax-base-files', 'pax:directory-skeleton', 'var', (0o40755, 0, 0, b''))
+    place(rows, 'pax-base-files', 'pax:directory-skeleton', 'var/log', (0o40755, 0, 0, b''))
     # px112: /var/run for burrowd's PidFile. The image ships it, so the boot
     # hook's `mkdir -p` makes nothing on a stick, and an upgrade's walk of
     # the running stick lists no directory the image does not.
-    rows['var/run'] = (0o40755, 0, 0, b'')
-    put('bin/pax-release', (ROOT/'user/pax-release').read_bytes(), 0o755)
-    for name, source in [('pax-install', identity/'installer/pax-install'),
-                         ('limine', identity/'limine/limine'), ('reboot', identity/'diskprobe/reboot'),
-                         ('poweroff', identity/'diskprobe/reboot')]:  # px87 (pax#243): reboot.S by its second name
-        put('bin/'+name, source.read_bytes(), 0o755)
+    place(rows, 'pax-base-files', 'pax:directory-skeleton', 'var/run', (0o40755, 0, 0, b''))
+    put('pax-sysutils', 'bin/pax-release', (ROOT/'user/pax-release').read_bytes(), 0o755, source='pax:user/pax-release')
+    for package, name, source in [('pax-install', 'pax-install', identity/'installer/pax-install'),
+                                 ('limine', 'limine', identity/'limine/limine'),
+                                 ('pax-sysutils', 'reboot', identity/'diskprobe/reboot'),
+                                 ('pax-sysutils', 'poweroff', identity/'diskprobe/reboot')]:
+        put(package, 'bin/'+name, source.read_bytes(), 0o755, source='pax:'+source.parent.name)
     for name in ('paxgpt', 'paxfat', 'paxext2'):
-        put('bin/'+name, (identity/'disktools'/name).read_bytes(), 0o755)
+        put('pax-disktools', 'bin/'+name, (identity/'disktools'/name).read_bytes(), 0o755, source='pax:mkdisktools')
     # px115: an upgrade sent over ssh. pax-upgrade (tools/mkinstall upgrade, beside pax-install),
     # the boot hook pid 1 runs from /etc/pax-boot.d (its `boot`: a staged upgrade seen to at each
     # boot), and this archive's own boot entry, which the installed system's `pax-upgrade arm`
     # fills when this archive is the one sent (decision 7, notes/px115-upgrade-over-ssh.md).
-    put('bin/pax-upgrade', (identity/'installer/pax-upgrade').read_bytes(), 0o755)
+    put('pax-upgrade', 'bin/pax-upgrade', (identity/'installer/pax-upgrade').read_bytes(), 0o755, source='pax:mkinstall-upgrade')
     # px118: pax-boot-status (tools/mkbootstatus's), whose `record` pid 1 runs once a boot (/bin/init on
     # an installed system, which /bin/login as pid 1 execs; the live login script on the stick) and which
     # anyone may run for the last ten boots.
-    put('bin/pax-boot-status', (identity/'bootstatus/pax-boot-status').read_bytes(), 0o755)
+    put('pax-sysutils', 'bin/pax-boot-status', (identity/'bootstatus/pax-boot-status').read_bytes(), 0o755, source='pax:mkbootstatus')
     # px130: dmesg (tools/mkdmesg's), the kernel's log from /dev/kmsg; root's to read while
     # /proc/sys/kernel/dmesg_restrict is 1, as the kernel boots it.
-    put('bin/dmesg', (identity/'dmesg/dmesg').read_bytes(), 0o755)
+    put('pax-sysutils', 'bin/dmesg', (identity/'dmesg/dmesg').read_bytes(), 0o755, source='pax:mkdmesg')
     # px133: logd (tools/mklogd's), the kernel's log on disk (/var/log/kern.log), started at boot by its
     # hook from /etc/pax-boot.d; last and lastb, a symbolic link to it as util-linux installs it, the login
     # records of /var/log/wtmp and btmp.
-    put('bin/logd', (identity/'logd/logd').read_bytes(), 0o755)
-    put('bin/last', (identity/'logd/last').read_bytes(), 0o755)
-    rows['bin/lastb'] = (0o120777, 0, 0, b'last')
-    put('etc/pax-boot.d/logd', (ROOT/'user/pax-boot.d/logd').read_bytes(), 0o755)
+    put('logd', 'bin/logd', (identity/'logd/logd').read_bytes(), 0o755, source='pax:mklogd')
+    put('logd', 'bin/last', (identity/'logd/last').read_bytes(), 0o755, source='pax:mklogd')
+    place(rows, 'logd', 'pax:mklogd', 'bin/lastb', (0o120777, 0, 0, b'last'))
+    put('logd', 'etc/pax-boot.d/logd', (ROOT/'user/pax-boot.d/logd').read_bytes(), 0o755, source='pax:user/pax-boot.d/logd')
     # px124: /bin/init (tools/mkinit's, held to its sums), an installed system's pid 1: the installer
     # writes /etc/pax-run as /bin/login, and login as pid 1 execs it. These images' own pid 1 stays the
     # root shell below, and the live stick's the live login: neither runs /bin/init.
     name, digest, size = (identity/'init'/'sums.txt').read_text().split()
     data = (identity/'init'/'init').read_bytes()
     assert name == 'init' and (sha(data), len(data)) == (digest, int(size)), 'built input mismatch: init'
-    put('bin/init', data, 0o755)
-    put('etc/pax-boot.d/pax-upgrade', (ROOT/'user/install/pax-upgrade/boot-hook').read_bytes(), 0o755)
-    put('usr/share/pax-upgrade/entry', (ROOT/'user/install/pax-upgrade/entry').read_bytes(), 0o644)
+    put('pax-init', 'bin/init', data, 0o755, source='pax:mkinit')
+    put('pax-upgrade', 'etc/pax-boot.d/pax-upgrade', (ROOT/'user/install/pax-upgrade/boot-hook').read_bytes(), 0o755, source='pax:upgrade-hook')
+    put('pax-upgrade', 'usr/share/pax-upgrade/entry', (ROOT/'user/install/pax-upgrade/entry').read_bytes(), 0o644, source='pax:upgrade-entry')
     for tree, prefix in ((identity/'boot', 'boot/'), (identity/'payload', 'usr/share/pax-install/')):
         for source in sorted(tree.rglob('*')):
             if source.is_file():
-                put(prefix+source.relative_to(tree).as_posix(), source.read_bytes(),
-                    0o755 if source.parent.name == 'games' and not source.name.endswith('.tar.gz') else 0o644)
-    put('etc/pax-live', b'pax-live-games-v1\n')
+                relative = source.relative_to(tree).as_posix()
+                package = ('pax-kernel' if relative == 'pax' else 'limine') if prefix == 'boot/' else 'pax-live'
+                if prefix == 'boot/' and relative == 'limine/limine.conf':
+                    package = 'pax-base-files'
+                put(package, prefix+relative, source.read_bytes(),
+                    0o755 if source.parent.name == 'games' and not source.name.endswith('.tar.gz') else 0o644,
+                    source='pax:'+('boot' if prefix == 'boot/' else 'mkinstall-payload'))
+    put('pax-live', 'etc/pax-live', b'pax-live-games-v1\n', source='pax:distribution-root')
     # px105: the console takes a lease (R-px105-5: wait at most 10 s for it).
-    put('etc/pax-net', (ROOT/'user/pax-net').read_bytes())
-    put('etc/pax-release', (identity/'pax-release').read_bytes())
-    put('etc/pax-banner', (identity/'pax-banner').read_bytes())
-    put('etc/shrc', shrc)  # px116: tools/system-env's, written above with burrowd's configuration
-    put('etc/motd', (f'PAX {variant}: run pax-release for exact pins and image identity.\n'
+    put('pax-base-files', 'etc/pax-net', (ROOT/'user/pax-net').read_bytes(), source='pax:user/pax-net')
+    put('pax-base-files', 'etc/pax-release', (identity/'pax-release').read_bytes(), source='pax:mkpax-release')
+    put('pax-base-files', 'etc/pax-banner', (identity/'pax-banner').read_bytes(), source='pax:mkpax-release')
+    put('pax-base-files', 'etc/shrc', shrc, source='pax:system-env')
+    put('pax-base-files', 'etc/motd', (f'PAX {variant}: run pax-release for exact pins and image identity.\n'
         'pelt is pid 1; friendly editing: set -o friendly -o suggest -o histsearch\n'
         'yew edits files; yew fl starts the Fletch prompt. Files live in memory.\n'
         'Games: ~/Games/pack/pack --tier rich (cub and trail likewise; q quits).\n'
         'Installer: pax-install (an ext3 root; --ext2-preview for ext2; inspect the target before confirming).\n'
-        'Run cd /home/pax first; exit halts the machine.\n').encode())
-    put('etc/pax-run', b'/bin/env ENV=/etc/shrc /bin/sh -i -m\n')
+        'Run cd /home/pax first; exit halts the machine.\n').encode(), source='pax:distribution-root')
+    put('pax-base-files', 'etc/pax-run', b'/bin/env ENV=/etc/shrc /bin/sh -i -m\n', source='pax:distribution-root')
     for line in (ROOT/'user/install/games.txt').read_text().splitlines():
         if not line or line.startswith('#'):
             continue
@@ -298,10 +312,16 @@ def main():
         for dest, source, want, mode in ((name, name, binary_sha, 0o755), ('source.tar.gz', name+'.source.tar.gz', source_sha, 0o644), ('engine.source.tar.gz', name+'.engine.source.tar.gz', engine_sha, 0o644)):
             data = (inputs/'games'/source).read_bytes()
             assert sha(data) == want, 'game input mismatch: '+source
-            put('home/pax/Games/'+name+'/'+dest, data, mode, 1000, 1000)
+            put(name, 'home/pax/Games/'+name+'/'+dest, data, mode, 1000, 1000, source='games:'+name)
     inventory = ''.join(f'{sha(data)}  {name}\n' for name,(mode,uid,gid,data) in sorted(rows.items()) if mode & 0o170000 != 0o040000)
-    put('etc/pax-files.sha256', inventory.encode())
+    put('pax-base-files', 'etc/pax-files.sha256', inventory.encode(), source='pax:distribution-inventory')
+    rows.assign_carried(BASE_SHA)
+    packages.validate(rows)
     write_cpio(rows, output)
+    if '--no-package-map' not in sys.argv[6:]:
+        packages.emit(rows, output, variant)
+        subprocess.run([sys.executable, '-I', str(ROOT/'tools/check-package-map'), str(output),
+                        str(output.with_suffix('.package-map.tsv'))], check=True)
     print(f'distribution: {variant} {output.stat().st_size} bytes, {len(rows)} entries')
 
 if __name__ == '__main__':
