@@ -279,8 +279,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
-                           else not forced; printed in memplain. Red by a kernel fault under the pollarea plant (amendment
-                           11's poll of the area's word).
+                           else not forced, judged at 16 and printed at 2 (two processors: whether the exec lands inside a
+                           wait is the scheduler's); printed in memplain. Red by a kernel fault under the pollarea plant
+                           (amendment 11's poll of the area's word).
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -2257,6 +2258,14 @@ elif a.kind == 'memory':
     # is on the window must have been hit; in memplain the counts are printed
     gap = re.search(r'^testwords: pax\.entrygap=(\d+) \(a test kernel\)', text, re.M)
     unforced = ' (printed: the boot has no `pax.entrygap`, so the window is not forced)'
+    # MEM-EXEC-WAIT's window at two processors: the holder and the waiter fill both, so the exec'ing sibling runs only on
+    # a processor one of them gives up at a tick, and whether its exec lands inside the waiter's wait off the lock is the
+    # scheduler's interleaving (a hosted run under TCG read refused 0 in both boots at 2). Printed there with the reason;
+    # judged where spare processors run the exec beside both (16). A missing exec, a panic or a fault is red at 2 too.
+    exec_judged = N > 2
+    exec_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the waiter, so the exec\'ing '
+                   'sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off the '
+                   'lock is the scheduler\'s interleaving; judged at 16)')
 
     def guard_counts(b, e):
         if b not in kreads or e not in kreads:
@@ -2317,7 +2326,7 @@ elif a.kind == 'memory':
             why.append(f'{ek} of {er} execs ran (status 9), {kids} child lines')
         if gc is None:
             why.append(gwhy)
-        elif gap and gc['refused'] == 0:
+        elif gap and exec_judged and gc['refused'] == 0:
             why.append(f'not forced: no waiter was ended in place while it waited off the lock (refused 0, '
                        f'{gc["waits"]} waits)')
     if why:
@@ -2325,7 +2334,7 @@ elif a.kind == 'memory':
     else:
         ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
                             f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
-                            f'place by the exec), no fault' + ('' if gap else unforced))
+                            f'place by the exec), no fault' + (unforced if not gap else '' if exec_judged else exec_at_two))
     # MEM-SHOOT-BUSY (amendment 2): a shootdown that reaches a sibling inside a long kernel-lock call waits past 1 s
     # while that sibling holds the lock, says so and goes on; the head before the fix panics at 1 s
     why = []
