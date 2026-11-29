@@ -273,7 +273,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            reservation and the stale reservations healed printed.
               MEM-VFORK-WAIT  (amendment 12, a guard) six rounds, each a vfork child mapping and unmapping through its
                            parent's group's end while a sibling's brk holds the parent's word (the group ended by another
-                           sibling, or in odd rounds by the holder straight after a grow): every child finishes, no
+                           sibling, or in odd rounds by the holder straight after a grow, each timed from the child's
+                           start): every child finishes (one that never started is named so), no
                            call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
                            kernel lock ends at its own word (`mmoff ... moved`), else not forced, judged at 16 and
                            printed at 2 (two processors: whether the group's end lands inside a wait is the
@@ -2292,7 +2293,9 @@ elif a.kind == 'memory':
         cut = m.start() if m else len(text)
         return [x[0] for x in BAD.finditer(text[:cut]) if x[0].startswith('PANIC')]
     # MEM-VFORK-WAIT: a vfork child's calls through its parent's group's end (the space passes to it, `own_borrowed`)
-    vre = r'^SMP-MEM vforkwait rounds (\d+) done (\d+) calls (\d+) bad (\d+)$'
+    # `started`: how many children began (each round's group ends only after its child's start, a bounded wait), so a
+    # round whose child never existed is named apart from a child that began and did not finish
+    vre = r'^SMP-MEM vforkwait rounds (\d+) done (\d+)(?: started (\d+))? calls (\d+) bad (\d+)$'
     vw = re.search(vre, text, re.M)
     pan = panic_before(vre)
     why = []
@@ -2301,10 +2304,13 @@ elif a.kind == 'memory':
     elif not vw:
         why.append('no `SMP-MEM vforkwait` line')
     else:
-        vr, vd, vc, vb = (int(x) for x in vw.groups())
+        vr, vd, vc, vb = (int(vw.group(i)) for i in (1, 2, 4, 5))
+        vs = None if vw.group(3) is None else int(vw.group(3))
         gc, gwhy = guard_counts(4, 5)
         if vd != vr:
-            why.append(f'{vd} of {vr} vfork children finished')
+            why.append(f'{vd} of {vr} vfork children finished' + (
+                '' if vs is None else f' ({vs} started)' if vs == vr else
+                f' ({vs} started: a round\'s group ended before its child existed)'))
         if vb:
             why.append(f'{vb} of the children\'s {vc} calls failed')
         if gc is None:
