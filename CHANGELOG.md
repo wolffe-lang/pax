@@ -7,6 +7,44 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
+  tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
+  (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
+  each leg runs at one processor and at four; the release tier's rows are tagged `<leg>-release`. A new row,
+  `XR-PASSES`, says how many of the passes the tiers and legs ask for actually ran, and `--only xr` runs the extent
+  rows alone after the build. The merge gate's leg, native BIOS, runs as before.
+
+- **ext4's inode flags on ext2 and ext3 are damage** (pax#549). On a volume without the extent feature, an inode
+  carrying EXTENTS_FL (0x80000) or INLINE_DATA_FL (0x10000000) was read as fifteen block pointers. Pinned e2fsck
+  calls either flag damage on every inode type (`Inode 14 has EXTENTS_FL flag set on filesystem without extents
+  support`, `Inode 14 has INLINE_DATA_FL flag on filesystem without inline data support`, exit 4). Now its name
+  answers EIO with `ext2: vda: inode 14: EXTENTS_FL on a volume without the extent feature, i_flags 0x…`, counted in
+  the books, and a root or ext3 journal inode carrying one refuses the mount by name (`ext2: refused: vda: inode 2
+  (the root) carries EXTENTS_FL …`). Linux diverges, by driver. Its ext4 subsystem answers EUCLEAN for EXTENTS_FL on
+  a file, directory, slow link, root or journal (`EXT4-fs error (device vda): ext4_ext_check_inode: … bad
+  header/extent: invalid magic`) but reads a fast link carrying it (`readlink` answers the target, no kernel line)
+  and ignores INLINE_DATA_FL on every inode, root and journal included. Its own ext2 driver ignores both flags and
+  reads every such inode as block pointers, and unlinks such a file read-write. PAX answers EIO in each case and
+  writes nothing on a read-only mount. Valid ext2 and ext3 volumes carry neither flag and read as before. Rows:
+  `tests/mpx6-ext2`'s XF group, in the extent rows' runs.
+
+- **ext4 extent trees, read-only.** A mount that names `ext4` (`mount(2)`, fstab, `rootfstype=`) reads the extent
+  profile: filetype and extent, an optional internal journal, sparse_super and large_file, the classic group layout,
+  1, 2 or 4 KiB blocks. Every other feature bit is refused by name, read-only too; a volume that needs recovery, holds
+  journal transactions, has an orphan list, records errors or was not cleanly unmounted is refused unchanged with the
+  instruction to check it offline, and its journal is never replayed. Lookups walk at most six nodes and check each
+  one whole (magic, eh_max the node's room or one or two under it, as pinned e2fsck accepts, entries at most eh_max,
+  depth one under the parent, keys in range, extents inside the volume and off its metadata and journal); unwritten
+  extents read as zeros; an inode without EXTENTS_FL keeps its block map. A damaged file's read, directory's lookup
+  or listing and link's resolution answer EIO, never absence or a short listing; where Linux answers EUCLEAN or
+  ENODATA, calls a name in a directory's hole absent, or reads a tree e2fsck calls corrupt for its eh_max, PAX
+  answers EIO. The mount is always read-only and writes nothing. A root with no `rootfstype=` keeps today's
+  refusal; the unknown-type refusals name ext4 among the types PAX mounts. kernel/journal gains one read-only
+  question, whether blocks are the journal's. A mapped page whose blocks cannot be read still maps as zeros, on ext4
+  as on ext2 and ext3 (pax#571). ext2 and ext3 asks, their lines and the installer's ext3 default are unchanged.
+  Rows: `tests/mpx6-ext2`'s XR group (`extents-row`), with fixtures held to pinned e2fsck and debugfs, files a live
+  Linux kernel wrote, and a second pass at four processors.
+
 - **Lock ranks and a ledger per lock word, in the test kernel only.** A kernel built with `tools/build-kernel
   --test-words` now counts, for each of `kernel/sync`'s eight lock words and each processor, the acquisitions, the
   releases, the spin before each take and the hold after it. Under the new test word `pax.smpdebug` it also checks

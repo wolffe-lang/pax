@@ -485,6 +485,33 @@ qemu-system-x86_64 -machine q35 -cpu max -m 512M -display cocoa \
 Without `-no-reboot`, root's `reboot` restarts the machine and the same disk boots again. Between boots, `e2fsck -fn
 pax-home.img` and `debugfs` read it on the host: the file is the file system, with no partition table.
 
+An extent-mapped volume (ext4's extent trees, made by `paxext2 --extents` or by `mke2fs -t ext4` without 64bit,
+flex_bg, metadata_csum, huge_file, dir_index, dir_nlink, ext_attr, extra_isize and resize_inode) mounts read-only
+when the mount names `ext4`: `mount -t ext4`, an fstab line, or `rootfstype=ext4`. Its files, directories and links
+read through their trees; a damaged tree, directory or link answers EIO on its own path. Any other feature, a volume
+that needs recovery or holds an orphan list, and one not cleanly unmounted are refused by name, the disk untouched.
+A node's eh_max is the room the node has or one or two under it, which e2fsck accepts (measured at rooms of 4, 84
+and 340 entries) and Linux reads; any other value is damage. Volumes of 1 and 4 KiB blocks are held to rows; 2 KiB
+blocks are admitted and take the same rule (a room of 169), but no row or measurement covers them yet. Linux, reading
+the same damaged images, answers differently in three ways that are kept on purpose. It says EUCLEAN for most damage
+(ENODATA for a file flagged encrypted) and refuses some of it when the file is opened; PAX says EIO, mostly at the
+read. It lists a directory with a hole in it as complete and calls a name in the hole absent; PAX answers EIO,
+because a missing directory block cannot prove a name is not there. It reads a tree whose eh_max is three or more
+under the room, which e2fsck calls corrupt; PAX answers EIO. A mapped page whose blocks cannot be read still maps
+as zeros, as it does on ext2 and ext3, where Linux answers SIGBUS; that is to be fixed separately (pax#571).
+Writing extent volumes is later work; ext2 and ext3 asks are unchanged, and the installer still formats ext3.
+
+An ext2 or ext3 inode carrying ext4's EXTENTS_FL or INLINE_DATA_FL is damage, as e2fsck calls it on every inode type,
+and is never read as block pointers: its name answers EIO with a line naming the device, the inode and the flag
+(`ext2: vda: inode 14: EXTENTS_FL on a volume without the extent feature, i_flags 0x…`), and a root or ext3 journal
+inode carrying one refuses the mount by name. Valid ext2 and ext3 volumes carry neither flag. Linux, reading the same
+copies, depends on its driver. Its ext4 subsystem (which mounts ext3, and ext2 on kernels built without the ext2
+driver) answers EUCLEAN for EXTENTS_FL on a file, directory, slow link, root or journal and records the error on the
+disk even read-only, but reads a fast link carrying EXTENTS_FL and ignores INLINE_DATA_FL. Its own ext2 driver ignores
+both flags and reads every such inode as block pointers. PAX answers EIO in each case and writes nothing on a
+read-only mount. A read-write unmount after such damage leaves an ext2 volume not cleanly unmounted; a journalled
+volume's state is left as it was, as for its other damage.
+
 ### A disk that boots
 
 One file, no ISO. `tools/mkdisk --gpt` writes a GPT disk with an EFI system partition (Limine, the kernel, the
