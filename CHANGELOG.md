@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A journalled volume records errors after damage** (pax#578). kernel/ext2 left an ext2 volume not cleanly unmounted
+  when it found damage while the volume was mounted read-write, but left an ext3 volume clean, since a journalled
+  volume's mount marks it in use with needs_recovery and its unmount never cleared the valid bit. Now its unmount, or
+  its remount to read-only, sets s_state's error bit and keeps the valid bit (`clean with errors`), what pinned e2fsck
+  and Linux's ext4 subsystem write for the same event: e2fsck forces a check (`contains a file system with errors,
+  check forced`) and Linux's next read-write mount warns `mounting fs with errors`. A later clean read-write mount by
+  PAX keeps the bit; only a checker clears it. The mount report says `records errors` for a volume whose error bit
+  is set, never `not cleanly unmounted`. ext2, and every volume where no damage was found, are written as before.
+  Rows: the flag rows' read-write ext3 copies (unmount and read-only remount, then a clean read-write mount) and an
+  ext3 copy recording errors mounted by fstab.
+
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
   (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
