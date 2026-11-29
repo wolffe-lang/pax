@@ -235,7 +235,7 @@ first program it prints how long its boot took and how much of that the console 
 | pelt | the POSIX shell, PID 1 at the dev and release images' console | `b80d6570` |
 | boreutils | coreutils in wolf, 107 command binaries in `/bin` (`df` not yet) | `ff5396ad` |
 | scent | grep in wolf: `/bin/scent`, with `grep` a link to it and `egrep` and `fgrep` its wrappers | `eb888dfc` |
-| den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
+| den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `bc1e1ff5` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
 | alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `2aaf3f8b` (wolf 0.2.40) |
@@ -319,16 +319,20 @@ zone-free dates, gitlinks, symlink pulls, missing helpers and complete before/af
 byte witness is not installed in distribution roots. `tests/distribution-den` still commits on an installed disk,
 reboots and reads its repository back. These checks do not promise arbitrary Git command parity.
 
-The current pin's scope is no row worse than the previous pin, with the merge refusal now correct.
-Each 80-case Linux or PAX context requires 64 PASS, exactly 16 FAIL and four identity PASS records.
-The failures are only the absent upload-pack and ssh rows across the eight variants: unchanged from the
-old pin, tracked in [den#190](https://github.com/wolffe-lang/den/issues/190). They still answer 2 with
-`den: wire: io` or `den: wire: Unsupported(ls-remote: io)`, empty stdout and empty unchanged snapshots,
-rather than Git's 128/fatal diagnostics. Every byte and exit is checked; even a changed 128 is a mismatch
-until the pin's expectation changes deliberately. The raw suite retains exit 1 and those rows remain FAIL,
-not KNOWN-FAIL. CI's separate `tests/mpx5-den.d/ci-qualified` adapter returns a qualification success only
-after the exact scope, all 17 legacy D/L/R predicates per requested leg, completed boots and disk guards hold;
-it retains the underlying exit and raw records beside its qualification result.
+Each complete 80-case Linux or PAX context requires 80 PASS, 0 FAIL, 0 KNOWN-FAIL/XPASS and four
+identity PASS records, with all 17 legacy D/L/R predicates per requested PAX leg, completed boots and disk
+guards. CI runs the raw suite directly and propagates its exit; there is no job-level qualification of a
+failing suite. Missing upload-pack and ssh must return 128, empty stdout and unchanged empty snapshots,
+with their complete independently observed launch-error and fatal diagnostics. The prepared shell's
+launch-error line precedes Git's fatal paragraph for upload-pack; ssh has Git's own launch-error line.
+A generic fatal-prefix or fatal-substring match is not sufficient. The recorded contract and diagnostic
+capture method are in [Den's plain contract](notes/den-plain-contract.md).
+
+Den's abbreviated names follow Git's starting length and uniqueness rules, including core.abbrev. Remote
+session checks bind each printed prefix to an independently read full HEAD, and full refs remain exactly
+40 digits; no row assumes a seven-digit summary or a fixed 33-digit suffix. These correctness requirements
+do not establish near-Git speed or peak-memory use; [den#193](https://github.com/wolffe-lang/den/issues/193)
+remains a separate performance issue.
 
 **Remotes on one machine.** den's `file://` remotes work at the console. den runs a remote's service as a program,
 `$DEN_UPLOAD_PACK` or `$DEN_RECEIVE_PACK` with the repository's path, and Git's `git-upload-pack` and
