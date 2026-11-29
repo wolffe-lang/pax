@@ -147,7 +147,7 @@ def main():
  (out/'qualification.result.json').write_text(json.dumps(value,indent=2)+'\n')
  for row in value['unchanged']:
   print('OBSERVE DEN-pin-scope context='+row['context']+' profile='+row['profile']+' uid='+str(row['uid'])+' filesystem='+row['filesystem']+' row='+row['row']+' kind=FAIL raw_exit=1 suite_exit=1 operation_status=2; '+row['annotation'],flush=True)
- print('OBSERVE DEN scoped CI qualification exit=0 underlying_suite_exit=1 contexts='+str(len(value['contexts']))+' PASS='+str(value['rows']['PASS'])+' FAIL='+str(value['rows']['FAIL'])+' identity_passes='+str(value['identity_passes'])+' legacy_PASS='+str(value['legacy_predicates'])+'; exact unchanged den#190 envelopes; no unexpected failure',flush=True)
+ print('OBSERVE DEN scoped CI qualification exit=0 underlying_suite_exit=1 contexts='+str(len(value['contexts']))+' PASS='+str(value['rows']['PASS'])+' FAIL='+str(value['rows']['FAIL'])+' identity_passes='+str(value['identity_passes'])+' legacy_PASS='+str(value['legacy_predicates'])+'; exact unchanged den#190 envelopes; the semantic suite is FAIL; this job is GREEN only by the temporary frozen exception tracked in pax#591; no unexpected failure',flush=True)
  return 0
 
 if __name__=='__main__':raise SystemExit(main())
