@@ -13,6 +13,9 @@ for status,complete,want in [(0,True,0),(1,True,1),(0,False,1)]:
         shutil.copytree(HERE,repo/'tests/mpx5-den.d')
         shutil.copyfile(ROOT/'tools/lib.sh',repo/'tools/lib.sh')
         shutil.copyfile(ROOT/'user/console/den.keys',repo/'user/console/den.keys')
+        shutil.copyfile(ROOT/'user/console/den-remote.keys',repo/'user/console/den-remote.keys')
+        (repo/'.github/workflows').mkdir(parents=True)
+        shutil.copyfile(ROOT/'.github/workflows/ci.yml',repo/'.github/workflows/ci.yml')
         tools=p/'tools';tools.mkdir()
         # The preflight only checks readelf's presence. Any actual use is a bug.
         q=tools/'readelf';q.write_text('#!'+sys.executable+'\nraise SystemExit("unexpected ELF execution")\n');q.chmod(0o755)

@@ -4,7 +4,7 @@
 # 0.2.41, lupin 0.1.63 and wolf-std 32a1cd06. It is built unmodified,
 # four times across two checkouts, to one static ELF digest.
 #
-# This is den trunk frozen on 2026-11-28, not a release binary. Ordinary
+# This is den trunk frozen on 2026-11-29, not a release binary. Ordinary
 # source builds print an unrecorded-compiler application version line;
 # the builder's source.txt separately records verified source/toolchain
 # identities and its four-build result. The installed binary is unstripped.
@@ -19,9 +19,12 @@
 # This source carries the den#185 pre-write obstruction fix. The defect
 # predates this repin and also occurs at the previous pin. Its witness now
 # requires the normal Git-shaped refusal with every byte/mode unchanged;
-# there is no known-failure allowance at this source.
+# there is no known-failure allowance at this source. It also contains
+# den#190's missing-helper exit/diagnostic fix and den#197's Git-compatible
+# abbreviation lengths and core.abbrev handling. Every contract row must PASS;
+# no job-level qualification of raw failures remains.
 #
 # Build static binaries on baseline Ubuntu 24.04 glibc. No source archive
 # digest is advertised: the enforced source identity is this Git commit.
 DEN_REPO=https://github.com/wolffe-lang/den
-DEN_REV=a131d645e9eaa71bcb5782655707d3d125dd32a3
+DEN_REV=bc1e1ff59597b7fe7c862a112f1f9fa83103a463

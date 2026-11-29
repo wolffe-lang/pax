@@ -163,6 +163,9 @@ case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes b
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 case $only in ''|build|linux|linux-preflight|contract|contract-linux|controller-check) ;; *) die "--only takes build, linux, linux-preflight, contract, contract-linux or controller-check" ;; esac
 python3 -I -B "$here/mpx5-den.d/contract-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/helper-diagnostic-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/remote-abbrev-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/plain-contract-selftest.py" || exit 1
 python3 -I -B "$here/mpx5-den.d/contract-pack-selftest.py" || exit 1
 python3 -I -B "$here/mpx5-den.d/contract-pull-selftest.py" || exit 1
 python3 -I -B "$here/mpx5-den.d/contract-baseline-selftest.py" || exit 1
