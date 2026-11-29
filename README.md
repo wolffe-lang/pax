@@ -508,8 +508,13 @@ copies, depends on its driver. Its ext4 subsystem (which mounts ext3, and ext2 o
 driver) answers EUCLEAN for EXTENTS_FL on a file, directory, slow link, root or journal and records the error on the
 disk even read-only, but reads a fast link carrying EXTENTS_FL and ignores INLINE_DATA_FL. Its own ext2 driver ignores
 both flags and reads every such inode as block pointers. PAX answers EIO in each case and writes nothing on a
-read-only mount. A read-write unmount after such damage leaves an ext2 volume not cleanly unmounted; a journalled
-volume's state is left as it was, as for its other damage.
+read-only mount. A read-write unmount after such damage leaves an ext2 volume not cleanly unmounted.
+
+A journalled (ext3) volume where PAX found any damage while it was mounted read-write is left recording errors: its
+unmount or read-only remount sets s_state's error bit and keeps the valid bit (`dumpe2fs -h` says `clean with
+errors`), as e2fsck and Linux's ext4 subsystem record the same event. `e2fsck -p` then checks it (`contains a file
+system with errors, check forced`), and Linux's next read-write mount warns `mounting fs with errors`. PAX never
+clears the bit itself, and its mount report says `records errors` for such a volume.
 
 ### A disk that boots
 
