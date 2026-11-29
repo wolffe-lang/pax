@@ -26,6 +26,22 @@ print('PASS contract Linux producer first real step: bound version and shell exi
 PY
             exit 0
         fi
+        if [ "$profile" = minimal ] && [ "$uid" = 1000 ]; then
+            python3 -I -B - "$out/uid$uid.raw" <<'PY'
+from pathlib import Path
+import re,sys
+raw=Path(sys.argv[1]);data=raw.read_bytes()
+# Negative input plant only; never attribute these changed bytes to Den.
+def old_helper(match):
+    packet,a=re.subn(rb'(?m)(^DENC_STATUS\r?\n)128(?=\r?\n)',rb'\g<1>2',match[0])
+    packet,b=re.subn(rb'(?m)(^DENC_ERR\r?\n)[0-9a-f]*(?=\r?\nDENC_BEFORE\r?\n)',lambda m:m[1]+b'den: wire: io\n'.hex().encode(),packet)
+    assert a==b==1;return packet
+changed,count=re.subn(rb'(?ms)^DENC_BEGIN missing-upload home 1000 minimal\r?\n.*?^DENC_END\r?\n',old_helper,data)
+assert count==1,'one old-helper input required'
+raw.with_name(raw.stem+'.unplanted.raw').write_bytes(data);raw.write_bytes(changed)
+print('PLANT old helper input linux/minimal/1000/home/missing-upload: status128->2 and wire diagnostic; original retained as .unplanted.raw',flush=True)
+PY
+        fi
         python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" "$out/uid$uid.raw" "$images" "$profile" "$out/uid$uid" linux "$uid" || failed=1
     else
         printf 'FAIL DEN-contract-linux-setup uid=%s profile=%s\n' "$uid" "$profile"
