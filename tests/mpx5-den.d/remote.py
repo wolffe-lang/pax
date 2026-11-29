@@ -96,24 +96,34 @@ class Place:
         return b
 
 
-def short_id(place, row, cmd, subject):
+def bound_ref(block, prefix):
+    return bool(block.status == 0 and not block.err and len(block.out) == 1
+                and re.fullmatch(r'[0-9a-f]{40}', block.out[0])
+                and re.fullmatch(r'[0-9a-f]{7,40}', prefix) and block.out[0].startswith(prefix))
+
+
+def short_id(place, row, cmd, subject, head_nth=1):
     """The short id `commit` printed for SUBJECT ([branch ID] subject)."""
     b = place.s(cmd, 1, row)
     if b is None:
         return None
-    m = re.fullmatch(r'\[main (?:\(root-commit\) )?([0-9a-f]{7})\] ' + re.escape(subject), b.out[0] if b.out else '')
+    m = re.fullmatch(r'\[main (?:\(root-commit\) )?([0-9a-f]{7,40})\] ' + re.escape(subject), b.out[0] if b.out else '')
     if b.status != 0 or m is None:
         place.fail(row, '`%s`: status %d, %r' % (cmd, b.status, b.out[:1]))
+        return None
+    full = place.s('den rev-parse HEAD', head_nth, row)
+    if full is None or not bound_ref(full, m[1]):
+        place.fail(row, 'commit abbreviation is not bound to the independently read full HEAD')
         return None
     return m[1]
 
 
 def place_rows(p, root, url, tmp, port):
     first = short_id(p, 'remote-push-u-' + p.name, "den commit -m 'first: a.txt'", 'first: a.txt')
-    second = short_id(p, 'remote-push-u-' + p.name, "den commit -a -m 'second: two'", 'second: two')
-    third = short_id(p, 'remote-push-' + p.name, "den commit -a -m 'third: three'", 'third: three')
-    fourth = short_id(p, 'remote-clone-push-' + p.name, "den commit -m 'c2: c.txt'", 'c2: c.txt')
-    fifth = short_id(p, 'remote-daemon-push-' + p.name, "den commit -m 'c3: d.txt'", 'c3: d.txt')
+    second = short_id(p, 'remote-push-u-' + p.name, "den commit -a -m 'second: two'", 'second: two', 2)
+    third = short_id(p, 'remote-push-' + p.name, "den commit -a -m 'third: three'", 'third: three', 3)
+    fourth = short_id(p, 'remote-clone-push-' + p.name, "den commit -m 'c2: c.txt'", 'c2: c.txt', 4)
+    fifth = short_id(p, 'remote-daemon-push-' + p.name, "den commit -m 'c3: d.txt'", 'c3: d.txt', 5)
     hub = '%s/hub.git' % url
     r = 'remote-clone-bare-' + p.name
     p.quiet(r, 'den clone -q --bare %s/src hub.git' % url)
@@ -143,7 +153,7 @@ def place_rows(p, root, url, tmp, port):
            out=["branch 'main' set up to track 'origin/main'."])
     r = 'remote-refs-' + p.name
     b = p.s('cat ../hub.git/refs/heads/main', 1, r)
-    if b is not None and second and not (b.status == 0 and len(b.out) == 1 and re.fullmatch('%s[0-9a-f]{33}' % second, b.out[0])):
+    if b is not None and second and not bound_ref(b, second):
         p.fail(r, "hub.git's main after push -u: %d %r (want %s...)" % (b.status, b.out, second))
     report('remote-push-' + p.name, 'den push', second, third)
     r = 'remote-clone-' + p.name
@@ -213,7 +223,7 @@ def place_rows(p, root, url, tmp, port):
         p.fail(r, "the source's log at the end: %r, not %r" % (b.out, want))
     r = 'remote-refs-' + p.name
     b = p.s('cat hub.git/refs/heads/main', 1, r)
-    if b is not None and fifth and not (b.status == 0 and len(b.out) == 1 and re.fullmatch('%s[0-9a-f]{33}' % fifth, b.out[0])):
+    if b is not None and fifth and not bound_ref(b, fifth):
         p.fail(r, "hub.git's main at the end: %d %r (want %s...)" % (b.status, b.out, fifth))
     r = 'remote-fsck-' + p.name
     for k in range(1, 5):

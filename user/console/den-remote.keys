@@ -34,6 +34,7 @@ cd src
 printf 'one\n' > a.txt
 s den add a.txt
 s den commit -m 'first: a.txt'
+s den rev-parse HEAD
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > %s/ssh-argv\nexit 255\n' $O > $B/ssh; chmod 755 $B/ssh
 (PATH=$B:$PATH; s den push ssh://git@example.invalid/r.git main)
 s cat $O/ssh-argv
@@ -48,12 +49,14 @@ s den remote add origin file://$P/hub.git
 s den remote -v
 tick; printf 'two\n' >> a.txt
 s den commit -a -m 'second: two'
+s den rev-parse HEAD
 s den push -u origin main
 s cat .git/config
 s cat ../hub.git/refs/heads/main
 s den status
 tick; printf 'three\n' >> a.txt
 s den commit -a -m 'third: three'
+s den rev-parse HEAD
 s den push
 cd ..
 s den clone -q file://$P/hub.git c2
@@ -63,6 +66,7 @@ s den remote -v
 tick; printf 'from c2\n' > c.txt
 s den add c.txt
 s den commit -m 'c2: c.txt'
+s den rev-parse HEAD
 s den push
 cd ../src
 s den fetch
@@ -79,6 +83,7 @@ s den remote -v
 tick; printf 'from c3\n' > d.txt
 s den add d.txt
 s den commit -m 'c3: d.txt'
+s den rev-parse HEAD
 dm | dc den push
 cat $O/d
 s den fetch
@@ -104,6 +109,7 @@ cd src
 printf 'one\n' > a.txt
 s den add a.txt
 s den commit -m 'first: a.txt'
+s den rev-parse HEAD
 cd ..
 s den clone -q --bare file://$P/src hub.git
 cd src
@@ -111,10 +117,12 @@ s den remote add origin file://$P/hub.git
 s den remote -v
 tick; printf 'two\n' >> a.txt
 s den commit -a -m 'second: two'
+s den rev-parse HEAD
 s den push -u origin main
 s cat ../hub.git/refs/heads/main
 tick; printf 'three\n' >> a.txt
 s den commit -a -m 'third: three'
+s den rev-parse HEAD
 s den push
 cd ..
 s den clone -q file://$P/hub.git c2
@@ -123,6 +131,7 @@ s den log --oneline
 tick; printf 'from c2\n' > c.txt
 s den add c.txt
 s den commit -m 'c2: c.txt'
+s den rev-parse HEAD
 s den push
 cd ../src
 s den fetch
@@ -138,6 +147,7 @@ s den log --oneline
 tick; printf 'from c3\n' > d.txt
 s den add d.txt
 s den commit -m 'c3: d.txt'
+s den rev-parse HEAD
 dm | dc den push
 cat $O/d
 s den fetch
