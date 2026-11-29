@@ -71,6 +71,18 @@ def pull_reporting(before,old,new,stderr):
     hit=re.fullmatch(r'From '+re.escape(urls[0])+r'\n   ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})  main +-> origin/main\n',stderr)
     return bool(hit and old!=new and old.startswith(hit[1]) and new.startswith(hit[2]))
 
+def helper_diagnostic(row):
+    # Frozen independent Git2.56/prepared-pelt observations, notes/den-plain-contract.md.
+    uid=row['uid'];filesystem=row['filesystem']
+    assert type(uid) is int and uid in (0,1000) and filesystem in ('ram','home')
+    assert row['profile'] in ('standard','minimal')
+    if row['name']=='missing-ssh':
+        return 'error: cannot run ssh: No such file or directory\nfatal: unable to fork\n'
+    assert row['name']=='missing-upload'
+    base='/tmp/den-contract-'+str(uid) if filesystem=='ram' else ('/home/den-root' if uid==0 else '/home/pax')+'/den-contract'
+    return ("pelt: git-upload-pack '"+base+"/parent-src': line 1: git-upload-pack: not found\n"
+            'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n')
+
 def judge(r):
     def result(kind,raw,suite,why=''):return dict(kind=kind,raw_exit=raw,suite_exit=suite,reason=why)
     try:
@@ -125,7 +137,7 @@ def judge(r):
             assert object_body(after,tree,'tree')==b'100644 file.txt\0'+bytes.fromhex(file_oid)+b'120000 link\0'+bytes.fromhex(link_oid)
             assert object_body(after,file_oid,'blob')==b'sample\n' and object_body(after,link_oid,'blob')==b'file.txt'
         elif name in ('missing-upload','missing-ssh'):
-            assert status==128 and err.startswith('fatal:') and out=='' and before==after
+            assert status==128 and err==helper_diagnostic(r) and out=='' and before==after=={}
         else:raise AssertionError('unrecognised case '+name)
         return result('PASS',0,0)
     except (KeyError,ValueError,TypeError,AssertionError,zlib.error,AttributeError,IndexError,struct.error) as e:

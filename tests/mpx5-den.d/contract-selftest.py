@@ -60,7 +60,7 @@ x=copy.deepcopy(dates);x['out']='wrong\n'*3;check('date-reject-wrong-fallback',x
 live=dict(name='live-hook',status=128,out='',err='not yet implemented: hooks\n',before={},after={})
 check('live-hook-refusal',live,'PASS',0,0)
 x=copy.deepcopy(live);x['after']['hook-ran']=file(b'executed');check('live-hook-reject-execution',x,'FAIL',1,1)
-missing=dict(name='missing-ssh',status=128,out='',err='fatal: not_found\n',before={},after={})
+missing=dict(name='missing-ssh',filesystem='ram',uid=0,profile='minimal',status=128,out='',err='error: cannot run ssh: No such file or directory\nfatal: unable to fork\n',before={},after={})
 check('missing-helper-bounded-error',missing,'PASS',0,0)
 x=copy.deepcopy(missing);x['status']=0;check('missing-helper-reject-success',x,'FAIL',1,1)
 x=copy.deepcopy(missing);x.update(status=2,err='not yet implemented: ls-remote\n');check('missing-helper-reject-unimplemented-command',x,'FAIL',1,1)
@@ -80,13 +80,18 @@ with tempfile.TemporaryDirectory() as d:
  check('pull-independent-link-object',sym,'PASS',0,0)
  x=copy.deepcopy(sym);x['after']['link']['kind']='F';check('pull-reject-followed-link',x,'FAIL',1,1)
  allrows=[sample(),live,sample('+0545','zone'),dates,sub,policy,sym,dict(missing,name='missing-upload'),missing,unsafe_merge()];allrows[2]['name']='zone'
+ for r in allrows:
+  if r['name'] in ('missing-upload','missing-ssh'):r['err']=M['helper_diagnostic'](r)
  freeze=json.loads(Path(__file__).with_name('contract-pin.json').read_text())
  assert freeze['merge185']=='ideal'
  allrows[-1].update(status=1,err=M['IDEAL_185'],after=copy.deepcopy(allrows[-1]['before']))
  def snap(s):return '\n'.join(e['kind']+' '+format(e['mode'],'o')+' '+n.encode().hex()+' '+(e['data'] or '-') for n,e in sorted(s.items()))+'\n'
  text='DENC_VERSION '+freeze['version_lines'][freeze['target']]+'\nDENC_ALIAS den\nDENC_META 0 minimal '+'a'*64+' localtime=0 zoneinfo=0\n'
  for fs in ['ram','home']:
-  for r in allrows:text+='DENC_BEGIN '+r['name']+' '+fs+' 0 minimal\nDENC_STATUS\n'+str(r['status'])+'\nDENC_OUT\n'+r['out'].encode().hex()+'\nDENC_ERR\n'+r['err'].encode().hex()+'\nDENC_BEFORE\n'+snap(r['before'])+'DENC_AFTER\n'+snap(r['after'])+'DENC_END\n'
+  for row in allrows:
+   r=dict(row,filesystem=fs,uid=0,profile='minimal')
+   if r['name'] in ('missing-upload','missing-ssh'):r['err']=M['helper_diagnostic'](r)
+   text+='DENC_BEGIN '+r['name']+' '+fs+' 0 minimal\nDENC_STATUS\n'+str(r['status'])+'\nDENC_OUT\n'+r['out'].encode().hex()+'\nDENC_ERR\n'+r['err'].encode().hex()+'\nDENC_BEFORE\n'+snap(r['before'])+'DENC_AFTER\n'+snap(r['after'])+'DENC_END\n'
  text+='DENC_DONE 0 minimal\n'
  raw=p/'session';raw.write_text(text);x=subprocess.run([sys.executable,'-I','-B',str(Path(__file__).with_name('contract.py')),str(raw),freeze['target'],'a'*64,str(p/'result'),'minimal','0'],capture_output=True,text=True)
  ok=x.returncode==0;print(('PASS ' if ok else 'FAIL ')+'complete-framed-pipeline');checks.append(ok)
