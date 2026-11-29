@@ -34,7 +34,7 @@ def rows(home):
         # it wraps where the terminal puts it: the row is its answers.
         ("the five commands are found by PATH",
          ["/bin/trash", "/bin/trash-list", "/bin/trash-restore", "/bin/trash-rm", "/bin/trash-empty"]),
-        ("trash --version", ["$ trash --version", "trash (wolffe-lang trash) 0.1.0-dev"]),
+        ("trash --version", ["$ trash --version", "trash (wolffe-lang trash) 0.1.0"]),
         ("a file trashed", s("trash a.txt", 0)),
         ("the listing names it", ["$ l", "status 0", w + "/a.txt", "[stderr]"]),
         ("a tree and two files trashed", s("trash d b.log c.log", 0)),
