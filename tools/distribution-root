@@ -17,6 +17,7 @@ import sys
 import tempfile
 import importlib.util
 
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location('package_map', ROOT/'tools/package_map.py')
 packages = importlib.util.module_from_spec(_spec)
