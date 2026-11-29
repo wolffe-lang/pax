@@ -2064,9 +2064,23 @@ case('memory: no vfork line: red', mem_text(2, vfork=False), MM2, MEM, {'MEM-VFO
 # parent's group's end, its wait ending at its own word (`moved`); MEM-EXEC-WAIT: a sibling's exec ending a waiter in
 # place and moving the area under it (`refused`). Each forced by `pax.entrygap` in the memory image; printed in memplain.
 GUARDS = {'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT'}
-case('memory (forced): both guards green, the window hit', mem_text(2, forced=True), MM2, MEM | GUARDS, set(),
-     says=r'^PASS MEM-VFORK-WAIT smp=2 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
+case('memory (forced) at 16: both guards green, the window hit', mem_text(16, forced=True), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=16 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
           r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
+# MEM-VFORK-WAIT's window at two processors, as MEM-EXEC-WAIT's: the holder and the vfork child fill both, so whether
+# the group's end (a sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the
+# child's wait off the lock is the scheduler's interleaving (a hosted boot under TCG read moved 0 at 2). At 2 the count
+# is printed with that reason, not judged; at 16 it is judged. A child that does not finish, a failed call, a panic or a
+# fault stays red at 2.
+case('memory (forced) at 2: MEM-VFORK-WAIT said, its window printed with the reason, not judged', mem_text(2, forced=True),
+     MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=2 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
+          r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word \(the window printed '
+          r'at 2, not judged: two processors hold the holder and the vfork child, so whether the group\'s end lands inside '
+          r'the child\'s wait off the lock is the scheduler\'s interleaving; judged at 16\)$')
+case('memory (forced) at 2: no child\'s wait ended at its own word: printed with the reason, not judged',
+     mem_text(2, forced=True, guards=dict(moved=0)), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=2 memory: .*0 ended at the child\'s own word \(the window printed at 2, not judged: ')
 case('memory (forced) at 16: MEM-EXEC-WAIT said', mem_text(16, forced=True), M16, MEM | GUARDS, set(),
      says=r'^PASS MEM-EXEC-WAIT smp=16 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
           r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
@@ -2091,9 +2105,10 @@ case('memplain (no entrygap): the guards green, their windows printed, not judge
      '--smp', '16', '--lockled'], MEM | GUARDS, set(),
      says=r'^PASS MEM-EXEC-WAIT smp=16 memory: .*0 refused after a wait .*\(printed: the boot has no `pax\.entrygap`, so '
           r'the window is not forced\)$')
-case('memory (forced): no child\'s wait ended at its own word: MEM-VFORK-WAIT red, not forced',
-     mem_text(2, forced=True, guards=dict(moved=0)), MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
-     why=r'not forced: no vfork child\'s wait off the lock ended at its own word \(moved 0, 40 waits\)')
+case('memory (forced) at 16: no child\'s wait ended at its own word: MEM-VFORK-WAIT red, not forced',
+     mem_text(16, forced=True, guards=dict(moved=0)), M16, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'^FAIL MEM-VFORK-WAIT smp=16 memory: not forced: no vfork child\'s wait off the lock ended at its own word '
+         r'\(moved 0, 40 waits\)')
 case('memory (forced) at 16: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
      mem_text(16, forced=True, guards=dict(refused=0)), M16, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
      why=r'^FAIL MEM-EXEC-WAIT smp=16 memory: not forced: no waiter was ended in place while it waited off the lock '
