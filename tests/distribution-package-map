@@ -80,6 +80,11 @@ def main():
             second = work / 'off.cpio'
             root.write_cpio(rows, second)
             assert second.read_bytes() == before
+            assembly = load(ROOT / 'tests/distribution-package-map.d/assembly.py', 'assembly_fixture')
+            replay = work / 'replay'
+            replay.mkdir()
+            reference = Path(sys.argv[2]) if sys.argv[1:2] == ['--reference'] else None
+            assembly.replay(ROOT, replay, reference)
         row('archive-byte-identity', identity)
 
         def coverage():
