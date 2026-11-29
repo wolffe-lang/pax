@@ -118,7 +118,10 @@
 #      INLINE_DATA_FL answers EIO at that name with a line naming the device,
 #      the inode and the flag, every other name read as made; a flagged root
 #      or ext3 journal refuses the mount by name; a read-write copy keeps the
-#      flagged name through an unlink (EIO), an ext2 one left not clean; the
+#      flagged name through an unlink (EIO), an ext2 one left not clean, an
+#      ext3 one recording errors after its unmount or read-only remount and
+#      still after a clean read-write mount (pax#578); an ext3 volume recording
+#      errors mounted by fstab is reported `records errors` and keeps them; the
 #      read-only copies byte-identical after their boots.
 #   XR-PASSES (wherever XR runs): every extent-row pass the tiers and legs ask
 #      for ran, `<tier> <leg>` and `<tier> <leg>-smp4` for every tier and every
