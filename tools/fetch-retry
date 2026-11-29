@@ -3,9 +3,9 @@
 # again a bounded number of times when the network drops it (px85,
 # pax#259). Every source fetch of the harness goes through it: those of
 # tools/mk{alpha,aspen,auth,boreutils,burrow,clef,den,edwolf,ligature,lobo,
-# lope,lupin,muxwolf,pelt,pxg,scent,sigwolf,sniff,trash,wolf,wolf-std,yew},
-# tools/fetch-wolf and the census's tools/census/inside/stage.sh
-# (tests/fetch-retry-selftest checks all 24, and that this count is its
+# lope,lupin,muxwolf,pelt,pxg,scent,sigwolf,sniff,trash,warren,wolf,wolf-std,
+# yew}, tools/fetch-wolf and the census's tools/census/inside/stage.sh
+# (tests/fetch-retry-selftest checks all 25, and that this count is its
 # list's).
 #
 #   tools/fetch-retry DIR REPO REFSPEC [SHA]
@@ -62,7 +62,7 @@
 # goes through it (tools/fetch-wolf, fetch-lupin, fetch-limine,
 # fetch-arch, disktools, mkroots, mkbeep, mkgames, every tools/mk* that
 # stages a toolchain archive, and the census's stage.sh;
-# tests/fetch-retry-selftest checks all 29) but tools/fetch-busybox's.
+# tests/fetch-retry-selftest checks all 30) but tools/fetch-busybox's.
 # Its three attempts of at most 25 s, in a 90 s envelope, fit the USB
 # suite's 120 s fetch phase (pax#445), where this helper's waits (10 and
 # 30 s) and 60 s floor would not; tests/mpx5-jobs and tests/mpx5-pelt run

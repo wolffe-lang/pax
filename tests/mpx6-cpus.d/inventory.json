@@ -1836,21 +1836,21 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    893,
+    895,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1365,
+    1367,
     "run_file",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1530,
+    1532,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
@@ -2543,56 +2543,77 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    615,
+    626,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2030,
+    1644,
+    "<module>",
+    "var tz_west: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/user/user.lu",
+    1645,
+    "<module>",
+    "var tz_dst: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/user/user.lu",
+    1646,
+    "<module>",
+    "var tz_first: bool = true"
+  ],
+  [
+    "global",
+    "kernel/user/user.lu",
+    2202,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2031,
+    2203,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2032,
+    2204,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2033,
+    2205,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2111,
+    2283,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2225,
+    2397,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2262,
+    2434,
     "the_end",
     "let _off = sync.irq_save()"
   ],
