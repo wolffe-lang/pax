@@ -30,9 +30,11 @@ class OwnedRows(dict):
         self.original = dict(base)
         self.claims = {}
         self.surprises = {}
+        self.replaced = set()
 
     def __setitem__(self, name, value):
         super().__setitem__(name, value)
+        self.replaced.add(name)
         self.claims.pop(name, None)
         self.surprises.pop(name, None)
 
@@ -43,6 +45,8 @@ class OwnedRows(dict):
 
     def claim(self, package, source, name):
         self.claims.setdefault(name, []).append((package, source))
+        if source.startswith('carried-base:') and name in self and self[name][0] & 0o170000 != 0o040000:
+            self.surprises[name] = package
 
     def place(self, package, source, name, value):
         self[name] = value
@@ -53,7 +57,7 @@ class OwnedRows(dict):
         for name, value in self.items():
             if name in self.claims:
                 continue
-            if name not in self.original or value is not self.original[name]:
+            if name not in self.original or name in self.replaced:
                 errors.append('unmapped ' + name)
                 continue
             mode = value[0] & 0o170000
