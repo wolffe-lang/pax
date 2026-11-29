@@ -95,6 +95,15 @@
 //! diverges: its ext4 subsystem reads a fast link carrying EXTENTS_FL and
 //! ignores INLINE_DATA_FL, and its own ext2 driver ignores both.
 //!
+//! **Errors on a journalled volume** (pax#578). A read-write mount of a
+//! volume without a journal clears s_state's valid bit, set again at a clean
+//! unmount when no structure was found wrong. A journalled volume is marked
+//! in use by needs_recovery instead; when damage was named while it was
+//! mounted, its unmount (or remount read-only) sets s_state's error bit and
+//! keeps the valid bit, as pinned e2fsck and Linux's ext4 subsystem record
+//! it, and no later mount clears it. The mount report says `records errors`
+//! for such a volume.
+//!
 //! **Groups.** Block group g has its descriptor in the table that starts
 //! in the block after the superblock's (32 bytes each: the block bitmap's
 //! block, the inode bitmap's, the inode table's, the free blocks, free
@@ -1574,6 +1583,7 @@ pub fn unmount(v: u64, now: u64) -> u64 {
             if vw(v, V_CLEAN) == 1 && vw(v, V_ERRS) == 0 && r0 == 0 {
                 w16(s + SB_STATE, r16(s + SB_STATE) | STATE_VALID)
             }
+            mark_errors(v, s)
             if vw(v, V_JNL) != 0 && r0 == 0 {
                 w32(s + SB_FINCOMPAT, r32(s + SB_FINCOMPAT) & !INCOMPAT_RECOVER)
                 put_vw(v, V_FI, r32(s + SB_FINCOMPAT))
@@ -1646,6 +1656,7 @@ pub fn remount(v: u64, ro: bool, now: u64) -> u64 {
             if vw(v, V_CLEAN) == 1 && vw(v, V_ERRS) == 0 && r0 == 0 {
                 w16(s + SB_STATE, r16(s + SB_STATE) | STATE_VALID)
             }
+            mark_errors(v, s)
             if vw(v, V_JNL) != 0 && r0 == 0 {
                 w32(s + SB_FINCOMPAT, r32(s + SB_FINCOMPAT) & !INCOMPAT_RECOVER)
                 put_vw(v, V_FI, r32(s + SB_FINCOMPAT))
@@ -1882,6 +1893,18 @@ pub fn live_journal_on(d: u64) -> u64 {
 /// px162: volume `v`'s journal inode (s_journal_inum), 0 with no journal.
 pub fn journal_inode(v: u64) -> u64 {
     if vw(v, V_JNL) == 0 { 0 } else { vw(v, V_JINO) }
+}
+
+/// pax#578: a journalled volume where damage was named while it was
+/// mounted read-write (V_ERRS) is left recording errors: s_state's error bit
+/// set, its valid bit kept (`clean with errors`), what pinned e2fsck and
+/// Linux's ext4 subsystem write for the same event, so the next check is
+/// forced. A volume without a journal is left not clean at its mount
+/// already. Nothing here clears the bit: only a checker does.
+fn mark_errors(v: u64, s: u64) {
+    if vw(v, V_JNL) != 0 && vw(v, V_ERRS) != 0 {
+        w16(s + SB_STATE, r16(s + SB_STATE) | STATE_ERROR)
+    }
 }
 
 /// Word `w` of the books: 0 blocks allocated, 1 freed, 2 inodes made, 3
@@ -3419,7 +3442,9 @@ pub fn report(v: u64) {
     log.put(" blocks and ")
     log.dec(statfs(v, 5) as int)
     log.put(" inodes free; ")
-    log.put(if vw(v, V_CLEAN) == 1 { "clean" } else { "not cleanly unmounted" })
+    // pax#578: a volume whose s_state records errors says so, never that
+    // it was not cleanly unmounted.
+    log.put(if vw(v, V_CLEAN) == 1 { "clean" } else if vw(v, V_STATE) & STATE_ERROR != 0 { "records errors" } else { "not cleanly unmounted" })
     log.put(", mount ")
     log.dec(vw(v, V_MNT) as int)
     log.put("; ")
