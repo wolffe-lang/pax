@@ -275,7 +275,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            parent's group's end while a sibling's brk holds the parent's word (the group ended by another
                            sibling, or in odd rounds by the holder straight after a grow): every child finishes, no
                            call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
-                           kernel lock ends at its own word (`mmoff ... moved`), else not forced; printed in memplain.
+                           kernel lock ends at its own word (`mmoff ... moved`), else not forced, judged at 16 and
+                           printed at 2 (two processors: whether the group's end lands inside a wait is the
+                           scheduler's); printed in memplain.
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
@@ -2266,6 +2268,14 @@ elif a.kind == 'memory':
     exec_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the waiter, so the exec\'ing '
                    'sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off the '
                    'lock is the scheduler\'s interleaving; judged at 16)')
+    # MEM-VFORK-WAIT's the same way: the holder and the vfork child fill both processors, so whether the group's end (a
+    # sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the child's wait off
+    # the lock is the scheduler's interleaving (a hosted boot under TCG read moved 0 at 2). A child that does not finish,
+    # a failed call, a panic or a fault is red at 2 too.
+    vfork_judged = N > 2
+    vfork_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the vfork child, so whether '
+                    'the group\'s end lands inside the child\'s wait off the lock is the scheduler\'s interleaving; judged '
+                    'at 16)')
 
     def guard_counts(b, e):
         if b not in kreads or e not in kreads:
@@ -2299,7 +2309,7 @@ elif a.kind == 'memory':
             why.append(f'{vb} of the children\'s {vc} calls failed')
         if gc is None:
             why.append(gwhy)
-        elif gap and gc['moved'] == 0:
+        elif gap and vfork_judged and gc['moved'] == 0:
             why.append(f'not forced: no vfork child\'s wait off the lock ended at its own word (moved 0, {gc["waits"]} '
                        f'waits)')
     if why:
@@ -2307,7 +2317,7 @@ elif a.kind == 'memory':
     else:
         ok('MEM-VFORK-WAIT', f'{vr} rounds: each vfork child made its calls through its parent\'s group\'s end ({vc} calls, '
                              f'none failed); off the lock {gc["waits"]} waits, {gc["moved"]} ended at the child\'s own word'
-                             + ('' if gap else unforced))
+                             + (unforced if not gap else '' if vfork_judged else vfork_at_two))
     # MEM-EXEC-WAIT: a sibling's exec ending a waiter in place and moving the area under it; the waiter refused once it
     # takes the kernel lock again (EINTR), no read of the old area after its unmap (a kernel fault)
     ere = r'^SMP-MEM execwait rounds (\d+) exec-ok (\d+) calls (\d+)$'
