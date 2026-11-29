@@ -2,7 +2,6 @@
 
 This exercises placements and variants, not real compiler inputs or real images.
 """
-import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -11,6 +10,8 @@ import shutil
 import subprocess
 import sys
 from unittest.mock import patch
+
+sys.dont_write_bytecode = True
 
 
 def load(path, name):
