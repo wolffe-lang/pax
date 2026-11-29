@@ -2210,6 +2210,9 @@ static void vw_child(void *arg) {
     __atomic_add_fetch(&M->gbad, bad, __ATOMIC_SEQ_CST);
     __atomic_add_fetch(&M->gdone, 1, __ATOMIC_SEQ_CST);
 }
+/* test-only: the leader's nap before it maps the vfork child's stack, in ms; 0 in every image. A plant sets it past
+   the group's end so that no round's child can exist before it, MEM-VFORK-WAIT's no-child case made on purpose */
+#define VW_LEAD_NAP_MS 0ul
 static void vw_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
 /* MEM-VFORK-WAIT's odd rounds: the holder ends its group itself. At two processors the holder and the child fill both,
    each in the kernel with interrupts off while the child waits and the holder holds, so a third thread's exit_group
@@ -2237,6 +2240,7 @@ static void mem_vforkwait(void) {
             spawn(&th, (r & 1) ? gw_holder_ends : gw_holder, 0);
             nap(5000000);
             if (!(r & 1)) spawn(&tx, vw_ender, 0); /* even rounds: a sibling ends the group at 30 ms */
+            if (VW_LEAD_NAP_MS) nap(VW_LEAD_NAP_MS * 1000000ul);
             void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
             if (!failed_ret((L)stk)) vspawn(stk, vw_child, 0); /* the leader suspended while the group ends */
             for (;;) nap(1000000);
