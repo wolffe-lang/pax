@@ -28,7 +28,10 @@ its pointers' bytes or absence, with a line naming the device, the inode and
 the flag; every other name reads as made and the listing names them all; a
 flagged root or ext3 journal refuses the mount by name; a read-only mount
 writes nothing; a read-write copy keeps the flagged name through an unlink
-(EIO) and an ext2 one is left not clean. Linux diverges, and these rows pin
+(EIO) and an ext2 one is left not clean, an ext3 one recording errors
+(pax#578: s_state's error bit set, the valid bit kept, and kept through a
+later clean read-write mount); an ext3 volume recording errors is reported
+`records errors` by its mount, never `not cleanly unmounted`. Linux diverges, and these rows pin
 PAX's side of it: ext4's subsystem reads a fast link carrying EXTENTS_FL and
 ignores INLINE_DATA_FL on every inode (the fastlink-extents and every -inline
 row), and ext2's own driver reads every copy as if neither flag were set.
@@ -115,17 +118,19 @@ def boots(m):
     xc = m["X"]["cases"]
     out.append(("layout", [xc["X-depth"]["image"], xc["X-mixed"]["image"], xc["X-len"]["image"]]))
     g = m["G"]["cases"]
-    names = sorted(g)
+    names = sorted(k for k in g if g[k]["what"] != "state")
     for i in range(0, len(names), 4):
         out.append((f"flags-{i // 4}", [g[k]["image"] for k in names[i:i + 4]]))
     out.append(("flags-rw", [g[k]["image"] for k in names if g[k]["what"] == "file"]))
+    out.append(("flags-errors", [g[k]["image"] for k in sorted(g) if g[k]["what"] == "state"]))
     return out
 
 
 # Each boot's kernel command line and /etc/fstab, where it has one.
 CMDLINES = {"root": "root=/dev/vda rootfstype=ext4", "notype": "root=/dev/vda",
             "rootbad": "root=/dev/vda rootfstype=btrfs"}
-FSTABS = {"fstab": ["/dev/vda /mnt ext4 defaults 0 0", "/dev/vdb /mnt2 btrfs ro 0 0"]}
+FSTABS = {"fstab": ["/dev/vda /mnt ext4 defaults 0 0", "/dev/vdb /mnt2 btrfs ro 0 0"],
+          "flags-errors": ["/dev/vda /mnt ext3 defaults 0 0"]}
 
 # The plan the ext4 root image carries in /etc/xr/plan (xr-fixture.py's R
 # set writes it there; the initramfs carries it too, for the boots that keep
@@ -502,7 +507,10 @@ def plan_flags(m, images, rw):
     each EIO (`needs` the mount, so an unmounted volume cannot pass them);
     a flagged root or journal, the mount refused (EINVAL). `rw` (flags-rw):
     the file's copies read-write, the flagged name stat and unlinked (EIO
-    both), then the listing still naming it."""
+    both), then the listing still naming it; the inline copies remounted
+    read-only before their unmount (the remount path), every copy then
+    mounted read-write again, its sibling read and unmounted, with no new
+    error (pax#578)."""
     p = Plan()
     for dev, point, image in zip(DEVS, POINTS, images):
         t, c = g_case(m, image)
@@ -521,6 +529,15 @@ def plan_flags(m, images, rw):
             p.op(f"list {point}", f"XF-{t}-list", lambda o, want=want: (o["rc"] == 0 and o["names"] == want,
                                                                          f"rc={o['rc']} names {o['names']} (want {want})"))
             p.op(f"file {point}/sib", f"XF-{t}-sib", lambda o, fs=c["fs"]: g_right(m, fs, "file {p}/sib", o))
+            if c["flag"] == "inline":
+                p.op(f"remount-ro {point}", f"XF-{t}-remount-ro", ok_rc(0, 0), needs=mount)
+            p.op(f"umount {point}", f"XF-{t}-umount", ok_rc(0, 0))
+            again = f"XF-{t}-again-mount"
+            p.op(f"mount /dev/{dev} {point} {c['fs']} rw", again, ok_rc(0, 0))
+            p.op(f"file {point}/sib", f"XF-{t}-again-sib", lambda o, fs=c["fs"]: g_right(m, fs, "file {p}/sib", o),
+                 needs=again)
+            p.op(f"umount {point}", f"XF-{t}-again-umount", ok_rc(0, 0))
+            continue
         else:
             for tmpl, item, word in GLINES:
                 if item == c["what"]:
@@ -528,6 +545,16 @@ def plan_flags(m, images, rw):
                 else:
                     p.op(tmpl.format(p=point))
         p.op(f"umount {point}", f"XF-{t}-umount", ok_rc(0, 0))
+    return p
+
+
+def plan_errors(m):
+    """flags-errors: the ext3 copy recording errors, mounted read-write by
+    fstab (its mount report is the row), its sibling read, unmounted."""
+    p = Plan()
+    p.op("mounts errors")
+    p.op("file /mnt/sib", "XF-ext3-errors-sib", lambda o: g_right(m, "ext3", "file {p}/sib", o))
+    p.op("umount /mnt", "XF-ext3-errors-umount", ok_rc(0, 0))
     return p
 
 
@@ -547,6 +574,15 @@ def g_inode(path, ino):
 
 
 def judge_flags(boot, m, images, text, obs, passed, diskdir, tag, row):
+    if boot == "flags-errors":
+        reports = [l for l in text if re.match(r"^ext2: vda: \d+ blocks of ", l)]
+        said = [l for l in reports if "; records errors, mount " in l and "not cleanly unmounted" not in l]
+        row("XF-ext3-errors-report", len(reports) == 1 and len(said) == 1,
+            f"{len(reports)} mount report lines for vda, {len(said)} saying `records errors` (want one): {reports[:1]}")
+        _rec, state = g_inode(Path(diskdir) / images[0], 2)
+        row("XF-ext3-errors-kept", state == 0x3,
+            f"s_state {state:#x} after the read-write mount and its unmount (want 0x3: the error bit kept)")
+        return
     rw = boot == "flags-rw"
     for dev, point, image in zip(DEVS, POINTS, images):
         t, c = g_case(m, image)
@@ -585,9 +621,9 @@ def judge_flags(boot, m, images, text, obs, passed, diskdir, tag, row):
         if c["fs"] == "ext2":
             row(f"XF-{t}-state", state & 1 == 0, f"s_state {state:#x} after the read-write unmount (want not clean)")
         else:
-            print(f"NOTE XF-{t}-state {tag}: s_state {state:#x} ({'clean' if state & 1 else 'not clean'}) after the "
-                  "read-write unmount: a journalled volume keeps its state through named damage (noted, not gated)",
-                  flush=True)
+            row(f"XF-{t}-state", state == 0x3,
+                f"s_state {state:#x} after the {'remount read-only' if c['flag'] == 'inline' else 'unmount'} and a "
+                "clean read-write mount after it (want 0x3: the error bit set, the valid bit kept)")
 
 
 def plan_for(boot, m):
@@ -611,6 +647,8 @@ def plan_for(boot, m):
                 return plan_linux(m), images
             if boot == "layout":
                 return plan_layout(m), images
+            if boot == "flags-errors":
+                return plan_errors(m), images
             if boot.startswith("flags-"):
                 return plan_flags(m, images, boot == "flags-rw"), images
             return plan_disks(m, images, boot.split("-")[0]), images
@@ -762,7 +800,7 @@ def judge(boot, m, log, diskdir, tag):
     want.update({v["image"]: v["sha256"] for v in m["G"]["cases"].values()})
     if boot.startswith("flags-"):
         judge_flags(boot, m, images, text, obs, passed, diskdir, tag, row)
-    for image in images if boot != "flags-rw" else []:
+    for image in images if boot not in ("flags-rw", "flags-errors") else []:
         got = file_sha(Path(diskdir) / image)
         group = "XF" if boot.startswith("flags-") else "XR"
         row(f"{group}-unchanged-{boot}-{image[:-4]}", got == want[image], f"sha256 {got[:16]} after the boot, {want[image][:16]} made")
