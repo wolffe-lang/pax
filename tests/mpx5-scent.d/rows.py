@@ -119,7 +119,7 @@ ROWS = [
       "pelt: line 50: $'\\377': a byte that is not UTF-8 cannot be carried yet (pelt#65)"]),
     ("-r: recursive matching of the fixed directory", s("grep -r cat .", 0,
         out=["./words.txt:cat", "./words.txt:concatenate", "./words.txt:the cat sat", "./words.txt:category"])),
-    ("--version is scent's own", ["$ grep --version | head -n 1", "scent 0.2.1"]),
+    ("--version is scent's own", ["$ grep --version | head -n 1", "scent 0.2.0"]),
 ]
 
 
