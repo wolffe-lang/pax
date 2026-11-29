@@ -1751,11 +1751,11 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
     if !klock.held_here() {
         panic.fail("sched: an mm word taken without the kernel lock, cpu ", percpu.index())
     }
-    if s >= SLOTS || field(s, offset_of(Thread, state)) == DEAD {
-        return (0, 0, 0, 0, 0)
-    }
-    let o = mm_owner(s)
-    if o == 0 || !has_area(o) || field(o, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
+    if s >= SLOTS { // plant noretry: no re-check after a wait off the kernel lock, so a thread an exec ended in
+        return (0, 0, 0, 0, 0) // place while it waited, or whose owner's area moved, is not refused and goes on
+    } // to its owner's word (wanted red: MEM-EXEC-WAIT at 16, a named panic for an owner with no area, a fault,
+    let o = mm_owner(s) // or refused 0)
+    if o == 0 {
         return (0, 0, 0, 0, 0)
     }
     let w = own_area(o) + A_MM * 8
