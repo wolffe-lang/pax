@@ -2219,7 +2219,9 @@ static void vw_child(void *arg) {
    child has begun, its timer started there, so no round can end before its child exists. Bounded: a child that never
    begins still has its round ended, and the line's started count names it (MEM-VFORK-WAIT red, not a round voided) */
 #define VW_START_MS 2000ul
-static int vw_before_start(U r, U give_up) { return M->gflag != r + 1 && rdtsc() < give_up; }
+static int vw_before_start(U r, U give_up) { return (M->gflag != r + 1 || M->gdone <= r) && rdtsc() < give_up; } /*
+   plant vwafter: each round's group ends only after its child has finished, so no child's wait can end at its own
+   word (wanted red: MEM-VFORK-WAIT at 16, not forced, moved 0; at 2 printed, green) */
 static void vw_ender(void *arg) {
     U r = (U)arg, g = rdtsc() + cycles_of_ms(VW_START_MS);
     while (vw_before_start(r, g)) nap(1000000);
