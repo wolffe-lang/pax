@@ -2212,7 +2212,8 @@ static void vw_child(void *arg) {
 }
 /* test-only: the leader's nap before it maps the vfork child's stack, in ms; 0 in every image. A plant sets it past
    the group's end so that no round's child can exist before it, MEM-VFORK-WAIT's no-child case made on purpose */
-#define VW_LEAD_NAP_MS 0ul
+#define VW_LEAD_NAP_MS 200ul /* plant vwlate: the leader maps its child's stack 200 ms in, after the group's end at 20
+                                 or 30 ms, so no round's child exists (wanted red: MEM-VFORK-WAIT, 0 of 6 started) */
 static void vw_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
 /* MEM-VFORK-WAIT's odd rounds: the holder ends its group itself. At two processors the holder and the child fill both,
    each in the kernel with interrupts off while the child waits and the holder holds, so a third thread's exit_group
