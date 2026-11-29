@@ -52,7 +52,10 @@ def main():
             try:
                 test()
             except Exception as error:
-                print('FAIL ' + name + ' ' + str(error))
+                if isinstance(error, ValueError) and str(error).startswith(('unmapped ', 'duplicate-owner ')):
+                    for diagnostic in str(error).splitlines():
+                        print('FAIL ' + diagnostic)
+                print('FAIL ' + name + ' ' + (str(error) or type(error).__name__))
                 failed = True
             else:
                 print('PASS ' + name)

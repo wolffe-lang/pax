@@ -15,6 +15,8 @@ TYPES = {0o100000: 'file', 0o040000: 'dir', 0o120000: 'symlink', 0o020000: 'char
 
 def literal_string(value):
     # F2 differs from JSON only in its brace escapes for these strings.
+    if any(ord(char) < 32 and char not in '\n\r\t' for char in value):
+        raise ValueError('literal-control-byte')
     return json.dumps(value, ensure_ascii=False).replace('{', '{{').replace('}', '}}')
 
 
@@ -146,7 +148,7 @@ def emit(rows, archive, variant):
     """Side outputs only; the archive is never opened for writing here."""
     entries = records(rows)
     stem = archive.with_suffix('')
-    with stem.with_suffix('.package-map.tsv').open('w', newline='') as output:
+    with archive.with_suffix('.package-map.tsv').open('w', newline='') as output:
         output.write(MARKER + '\n')
         writer = csv.DictWriter(output, fieldnames=FIELDS, delimiter='\t', lineterminator='\n')
         writer.writeheader()
