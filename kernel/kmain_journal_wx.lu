@@ -1254,6 +1254,10 @@ fn cut_mode(cx: u64, d: u64, kind: u64) {
             panic.fail("wx: no free block for the workload", k)
         }
         put_key(cx, k, b)
+        row("key")
+        kv("i", k)
+        kv("b", b)
+        log.end()
         b = free_block(cx, DA, 0, b + 1)
         k += 1
     }
