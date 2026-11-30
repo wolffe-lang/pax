@@ -800,12 +800,12 @@ static void sec_a1(void) {
         struct pollfd qf = {.fd = P[0].m, .events = POLLIN};
         if (poll(&qf, 1, 10) > 0 && pane_read(0) < 0) break;
     }
-    long first = fby < FLOOD_BYTES ? fby : FLOOD_BYTES;
-    say("A1.5 the flood: %ld bytes through one master, %s\n", first,
+    long fmeas = fby < FLOOD_BYTES ? fby : FLOOD_BYTES; /* the bytes A1.5 times: the first FLOOD_BYTES */
+    say("A1.5 the flood: %ld bytes through one master, %s\n", fmeas,
         fby >= FLOOD_BYTES && !P[0].fbad ? "in order, none lost" : "WRONG");
     if (P[0].fbad) say("~A1.5 the first wrong byte at %ld\n", P[0].fbad - 1);
     long ms = (flood_done_ms < 0 ? t1 : flood_done_ms) - (tf < 0 ? t0 : tf);
-    say("~A1.5 flood: %ld bytes in %ld ms, %ld kB/s\n", first, ms, ms > 0 ? first / ms : 0);
+    say("~A1.5 flood: %ld bytes in %ld ms, %ld kB/s\n", fmeas, ms, ms > 0 ? fmeas / ms : 0);
     qsort(lat, (size_t)nl, sizeof lat[0], cmp_long);
     say("A1.6 the other panes answered during the flood: %s\n", nl >= 1 && missed == 0 ? "every ping" : "NOT every ping");
     say("~A1.6 pings %d answered, %d missed; latency median %ld ms, p90 %ld ms, max %ld ms; the flood ran %ld ms, "
