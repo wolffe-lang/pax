@@ -7,16 +7,20 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
-- **A job asked for KVM gets it or stops by name, and says which accelerator it ran on** (pax#592). The processors
-  suite (mpx6-smp) was not among the jobs that open the hosted runner's `/dev/kvm`, so a dispatch asking `accel=kvm`
-  booted every one of its guests under TCG (`accel tcg, 4 host CPUs`), its timed bounds printed rather than gated,
-  and nothing in the run said so. Its job now opens `/dev/kvm` when the plan says `kvm=yes`, as the sixteen other KVM
-  suites' jobs do: `tools/kvm-open` stops the job by name when the device does not open, and a boot after it that
-  would fall back to TCG is refused (`PAX_REQUIRE_KVM=1 but /dev/kvm is not usable here: refusing TCG`). Each job's
-  summary now has a line for the accelerator its guests ran on and how it was chosen (`accelerator kvm (auto:
-  /dev/kvm is usable; this job requires KVM)`, `accelerator tcg (auto: /dev/kvm is not usable here; this job does
-  not require KVM)`, `named: --accel tcg`), and a refused boot its own line. Rows: `tests/ci-plan`'s P10, with
-  `tools/qemu-run` against a stand-in QEMU on a host where it finds no usable `/dev/kvm`.
+- **Each hosted job says which accelerator its guests ran on, and the processors suite names TCG** (pax#592). The
+  processors suite (mpx6-smp) was not among the jobs that open the hosted runner's `/dev/kvm`, so a dispatch asking
+  `accel=kvm` booted its guests under TCG (`accel tcg, 4 host CPUs`) and nothing in the run said so. Run under the
+  runner's KVM, one of its bounds missed by a factor: SIGKILL to the reaped status read 2.6 to 3.5 ms against 2 ms,
+  where bare-metal KVM reads 0.4 to 0.6 ms and the runner's other timed rows are about twice bare metal's; the dying
+  process's console line is inside that interval. So its job now names TCG for every boot (`PAX_ACCEL=tcg`, with its
+  reason in `PAX_ACCEL_WHY`), until that bound is qualified for nested KVM. The sixteen KVM suites' jobs open
+  `/dev/kvm` and require it as before (`tools/kvm-open` stops a job by name when the device does not open, and a boot
+  after it that would fall back to TCG is refused). Each job's summary now has a line, written once QEMU has
+  started, for the accelerator its guests ran on and how it was chosen (`accelerator kvm (auto: /dev/kvm is usable;
+  this job requires KVM)`, `accelerator tcg (auto: /dev/kvm is not usable here; this job does not require KVM)`,
+  `named: --accel tcg`, `named by the job: PAX_ACCEL=tcg; …`), and a refused boot its own line; the USB launcher
+  test's stand-in boots keep out of it. Rows: `tests/ci-plan`'s P10, with `tools/qemu-run` against a stand-in QEMU
+  on a host where it finds no usable `/dev/kvm`.
 
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
