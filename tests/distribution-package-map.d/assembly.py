@@ -48,7 +48,7 @@ def replay(repo, work, reference=None):
 
     for project, names in [('wolf', ['wolf', 'wolf-cimport-worker', 'libwolf_rt.a']),
                            ('bore', ['env']), ('pelt', ['pelt']), ('yew', ['yew']),
-                           ('scent', ['scent', 'grep']), ('lope', ['lope']), ('aspen', ['aspen']),
+                           ('scent', ['scent', 'egrep', 'fgrep']), ('lope', ['lope']), ('aspen', ['aspen']),
                            ('lupin', ['lupin']), ('lobo', ['lobo']), ('sniff', ['sniff']),
                            ('trash', ['trash']), ('auth', ['su', 'sudo', 'passwd', 'login']),
                            ('alpha', ['alpha']), ('pxg', ['pxg']), ('ligature', ['ligature'])]:
@@ -88,6 +88,9 @@ def replay(repo, work, reference=None):
         ('usr/share/lupin/example.lu', b'sample'), ('usr/bin/cc', b'cc'),
         ('usr/bin/ld.lld', b'lld'), ('usr/lib/wolf-musl/crt1.o', b'crt'),
         ('usr/share/wolf/std/old.lu', b'old'), ('etc/pax-live-login', b'login')]}
+    base_rows['bin/grep'] = (0o120777, 0, 0, b'scent')
+    for sample in ('exec', 'fork', 'hello', 'host', 'loop', 'signal', 'spawn', 'std'):
+        base_rows['usr/share/wolf/' + sample + '.lu'] = (0o100644, 0, 0, b'carried-sample')
     for name in ['wolf', 'wolf-cimport-worker', 'libwolf_rt.a']:
         base_rows['usr/bin/' + name] = (0o100755, 0, 0, b'old')
     for name in list(base_rows):
