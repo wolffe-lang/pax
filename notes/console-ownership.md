@@ -123,3 +123,78 @@ modules, with its level and whether `quiet` silences it, as the full list of wri
 14. Unchanged: mpx4-console-net C6, mpx5-kmsg's rows, mpx6-logs, mpx7-mux's cell verdicts, every row that
     reads only COM1.
 15. One volatile word read per kernel line: nothing visible in mpx3-conspeed's numbers.
+
+### A correction to the prediction, found while writing the rows
+
+Prediction 5's red at trunk is not the `PANIC` line itself: a machine check's panic first writes its
+`mce:` lines, and only the first of them starts at the probe's cursor (row 2, column 7, over the
+marker, in the probe's red-on-blue pen); the `PANIC` line follows two rows down at column 0, still in
+the probe's pen. The row therefore holds the marker's row unchanged, the `mce: bank 1` line above the
+panic and the panic line's cells grey on black; each of the three is red at trunk.
+
+## Rows and plants
+
+| Row | Where | Red first at | Its plant (one commit, one file, one hunk, off the fix) |
+|---|---|---|---|
+| CONSOLE-WRITERS | tests/mpx5-kmsg (static) | the gate's own commit, by name, for the five panic paths | a second caller of `serial.put` in kernel/log |
+| CONSOLE-OWNED-NAK | tests/mpx4-console-net, way `owned` | the row's commit (the kernel unchanged) | the DHCP refusal marks the machine as dying (its lines drawn) |
+| KLOG-FULLSCREEN-565 | tests/mpx5-yew | the row's commit: the exact old overlay is now a FAIL by name | kernel/log lets info lines past the owner |
+| CONSOLE-OWNED-REFUSAL | tests/mpx5-yew | the row's commit | kernel/log lets level-4 lines past the owner |
+| CONSOLE-FATAL-DRAWS | tests/mpx5-yew | the row's commit (the marker overwritten, the panic in the probe's pen) | the CPU-exception report does not mark the machine as dying |
+| CONSOLE-FATAL-LOGLEVEL | tests/mpx5-yew | the row's commit (the panic hidden by `loglevel=3`) | a dying machine's lines held to the console level again |
+| CONSOLE-UNOWNED-DRAWS | tests/mpx5-yew | a guard: green before and after | a console no session holds treated as owned after the first program |
+| CONSOLE-PROMPT-OWNED | tests/mpx6-usb (quiet-refusal) | the row's commit | the keyboard attach line marks the machine as dying |
+| CONSOLE-LOGOUT-UNOWNED | tests/mpx6-usb (quiet-refusal) | a guard: green before and after | a program's /dev/kmsg record never drawn |
+| R3, R4, R5 (turned) | tests/mpx6-usb (quiet-refusal) | the row's commit (the refusal drawn over the prompt) | kernel/log lets error lines (level 3) past the owner |
+| owned-replay O1-O7 | tests/mpx3-screen (static self-test of tools/screen-ref) | its own commit, before `--owned` existed | O6 is the plant in kind: the old overlay must still fail |
+
+The harness change (tools/screen-ref's `--owned` and the replays that use it) is its own series:
+the self-test first (red: no owned view), then the view, then the checkers. Its evidence that it does
+not hide the fault: O6 and O7 (a kernel line drawn inside a session still fails the owned replay),
+and the replaying suites red at the kernel commit before the harness commit (exec and exit lines no
+longer on the screen) and green after.
+
+## Decisions
+
+- The rule's console is the screen. COM1 and the ring keep every line written: COM1 is the kernel's
+  log wire and every suite's evidence that a writer fired; a machine without a UART (an installed
+  desktop) loses nothing, the ring and kern.log having the lines.
+- Owned means a session holds the console as its controlling terminal, the login prompt and pid 1's
+  boot hooks included; a multiplexer's panes are pseudo-terminals and own nothing.
+- A panic is marked once, by the paths that write a `PANIC` line, rather than by a level on each line;
+  the mark is sticky, so the machine-check banks and the stop's lines draw too, and it beats the console
+  level, which used to hide a panic under `loglevel=4` or lower.
+- The census compares the drawing primitives' callers, the framebuffer's users and the panic paths; it
+  prints the list of writers but does not compare it, because every writer passes the one choke point.
+- Lines that `quiet` stops the kernel writing stay unwritten here; writing them at info is a separate
+  change (it changes COM1 under `quiet`).
+- The replays leave out a session's kernel lines by their shapes, inside each run's session only; a
+  marker on COM1 would have changed every transcript, and a debug word restoring the old console would
+  test what nobody ships. No command-line word opts out of the rule, and nothing is replayed or
+  summarised at a logout.
+- The panic row's machine check goes through the row's own third QEMU monitor, so tools/ps2-session is
+  unchanged.
+
+## Evidence index
+
+Local (python3 only, no kernel built):
+- CONSOLE-WRITERS: red at trunk's tree and at its own commit (eleven FAIL lines, the five panic paths by
+  name, and `screen.panic_reset` not yet called), green at the kernel commits; red by name at the
+  plants that add a second `serial.put` caller, a `log.fatal()` outside the panic paths (two plants), or
+  drop one from a panic path.
+- Self-tests green at the final head: console-census (14 cases), owned.py (12), ownership (13),
+  mpx4-console-net's owned.py (6), quiet-refusal's judge, owned-replay O1-O7 (red before
+  `--owned`, 14 lines green after), every other mpx5-yew self-test, tests/ci-plan (514 lines),
+  tests/mpx6-cpus' census (red at the kernel commit, 540 sites after the regeneration).
+
+On test machines with KVM and in CI, not by this change's author: the red take at the rows' head, the
+kernel take before the harness, the green take at the final head, one take per plant; every suite at
+tier all on the pull request. Their records are cited in the pull request as they come.
+
+## Not done here
+
+- No boot was run by this change's author; every row's red and green above that needs QEMU is a
+  prediction until its take.
+- The Linux comparison is from documentation, not measured.
+- A serial terminal used as the session's display still gets kernel lines with the session's output:
+  COM1 is outside the rule.
