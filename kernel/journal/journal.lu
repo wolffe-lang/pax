@@ -1644,9 +1644,12 @@ const J_XMISUSE: u64 = 87 // misuse after a change (or outside every plan) that 
 const J_XNEWG: u64 = 88 // guard slots the open operation keyed at its admission
 const J_XLASTC: u64 = 89 // the distinct blocks the last admission asked for counted (granted or refused)
 
-/// The bounds of one operation, and of the running transaction with it (EFBIG past any).
+/// The bounds of one operation, and of the running transaction with it (EFBIG past any):
+/// the distinct metadata blocks it may hold,
 pub const X_BLOCKS: u64 = 128
+/// the revocations it may queue,
 pub const X_REVOKES: u64 = 256
+/// and the block groups whose bitmaps it may change.
 pub const X_GROUPS: u64 = 64
 /// Buffers kept takeable beside every admitted operation.
 pub const X_SPARE: u64 = 16
