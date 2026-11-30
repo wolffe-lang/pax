@@ -1,0 +1,14 @@
+#!ps2-session
+prompt 1 $\x20
+type /bin/klog-own refuse
+enter
+prompt 1 KLOG_OWNER_MARKER
+dump before 0.5
+key r
+prompt 1 refused: tty ioctl
+dump after 0.5
+key q
+prompt 1 KLOG-DONE mode=refuse
+prompt 2 $\x20
+type exit
+enter
