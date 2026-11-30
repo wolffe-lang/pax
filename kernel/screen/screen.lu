@@ -1976,3 +1976,42 @@ pub fn early_start() {
 /// Pause direct writes across the CR3 switch; retain the transcript for fb.start.
 pub fn pause_early() { if sv(S_BOOT) != 0 { put_sv(S_ON, 0) } }
 pub fn scale() -> u64 { sv(S_SCALE) }
+
+/// A dying machine's first line on an owned screen (kernel/log's `route`,
+/// notes/console-ownership.md): the screen given back to the kernel before
+/// the panic's lines. The parser back to its ground state (a program's
+/// half-written sequence or UTF-8 character dropped), the default
+/// rendition, the whole screen as the scrolling region, the cursor shown,
+/// then a new row at column 0 (CR LF, scrolling at the bottom). Nothing is
+/// cleared and the alternate screen is not left: the program's last frame
+/// stays above the panic. Screen state alone; the wire gets nothing. Does
+/// nothing before the screen is attached, or when the panic came from
+/// inside the screen (`put` busy), as `put` does then.
+pub fn panic_reset() {
+    if sv(S_ON) == 0 || sv(S_BOOT) != 0 {
+        return
+    }
+    // # Safety: sched.S's PUSHFQ/POP/CLI; restored below.
+    let flags = unsafe { pax_irq_save() }
+    if sv(S_BUSY) == 0 {
+        put_sv(S_BUSY, 1)
+        put_sv(S_ESC, 0)
+        put_sv(S_UN, 0)
+        put_sv(S_FG, 7)
+        put_sv(S_BG, 0)
+        put_sv(S_BOLD, 0)
+        put_sv(S_INV, 0)
+        put_sv(S_TOP, 0)
+        put_sv(S_END, sv(S_ROWS))
+        put_sv(S_VISIBLE, 1)
+        control(13)
+        control(10)
+        show()
+        if sv(S_BATCH) == 0 {
+            flush() // a held write's drawing is the halt's (`release`)
+        }
+        put_sv(S_BUSY, 0)
+    }
+    // # Safety: sched.S's STI when `flags` had IF.
+    unsafe { pax_irq_restore(flags) }
+}

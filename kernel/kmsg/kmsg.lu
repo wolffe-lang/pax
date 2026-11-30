@@ -581,3 +581,28 @@ pub fn past_boot() {
 pub fn is_past_boot() -> bool {
     sv(S_PAST) != 0
 }
+
+// --- a dying machine (notes/console-ownership.md) ------------------------------------
+
+// State word 18 (boot/console.S keeps 32; 0-17 are above): 0 the machine
+// is not dying; 1 kernel/log's `fatal` has said it is; 2 and its first
+// line has been routed (an owned screen given back to the kernel once).
+// Set once, never cleared: nothing comes back from a panic.
+const S_FATAL: u64 = 18
+
+/// The dying state: 0 not, 1 dying, 2 dying and its first line routed.
+pub fn dying() -> u64 {
+    sv(S_FATAL)
+}
+
+/// The machine is dying (kernel/log's `fatal`).
+pub fn die() {
+    if sv(S_FATAL) == 0 {
+        put_sv(S_FATAL, 1)
+    }
+}
+
+/// A dying machine's first line has been routed (kernel/log's `route`).
+pub fn dying_drawn() {
+    put_sv(S_FATAL, 2)
+}
