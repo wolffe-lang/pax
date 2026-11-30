@@ -1330,6 +1330,7 @@ fn take_message() {
         hold_lease(st != REQUESTING)
     } else if kind == NAK && (st == REQUESTING || st == RENEWING || st == REBINDING) {
         bump(C_NAK)
+        log.fatal() // plant: the refusal drawn as if the machine were dying
         let s = sync.acquire(sync.console())
         stamp()
         log.put("NAK from server ")
