@@ -730,7 +730,8 @@ pub fn mount(dev: u64, ro: bool, now: u64) -> u64 {
 }
 
 /// `mount` for the type a mount names: 4 (`ext4`) admits the extent
-/// profile, read-only; anything else is `mount` as it was.
+/// profile, read-only; 5 is the test entry's (`wx_recover`): the same
+/// profile with its journal replayed; anything else is `mount` as it was.
 pub fn mount_as(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if !block.present(dev) {
         return neg(ENODEV)
@@ -806,13 +807,13 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     // px68: FILETYPE is served, and needs_recovery when the journal is the
     // volume's own (kernel/journal replays it); anything else is named.
     let has_j = fc & COMPAT_HAS_JOURNAL != 0
-    if kind == 4 {
-        let x = ext4_admit(fc, fi, fr, st, orphans)
+    if ext4k(kind) {
+        let x = ext4_admit(fc, fi, fr, st, orphans, kind)
         if failed(x) {
             return x
         }
     }
-    let served = INCOMPAT_FILETYPE | (if kind == 4 { INCOMPAT_EXTENT } else if has_j && jino != 0 { INCOMPAT_RECOVER } else { 0 })
+    let served = INCOMPAT_FILETYPE | (if kind == K_WXREC { INCOMPAT_EXTENT | INCOMPAT_RECOVER } else if kind == 4 { INCOMPAT_EXTENT } else if has_j && jino != 0 { INCOMPAT_RECOVER } else { 0 })
     if fi & !served != 0 {
         return refuse_features(fi & !served)
     }
@@ -854,7 +855,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_BUGS, 0) // px164
     put_vw(v, V_SPAN_BLK, 0)
     put_vw(v, V_SPAN_VA, 0)
-    put_vw(v, V_EXT, if kind == 4 { 1 } else { 0 })
+    put_vw(v, V_EXT, if ext4k(kind) { 1 } else { 0 })
     put_vw(v, V_XSAID, 0)
     put_vw(v, V_JNL, 0)
     put_vw(v, V_ASKED, 0)
@@ -880,7 +881,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     var why: u64 = 0
     if ro {
         why = 1
-    } else if kind == 4 {
+    } else if ext4k(kind) {
         why = 5
         log.put("ext2: ")
         block.put_name(dev)
@@ -904,7 +905,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
         put_vw(v, V_USED, 0)
         return refuse("a group descriptor table past the volume's end, groups", groups)
     }
-    if kind == 4 {
+    if ext4k(kind) {
         let g = ext4_layout(v, dev, gdtb, itb)
         if failed(g) {
             put_vw(v, V_USED, 0)
@@ -925,7 +926,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if has_j {
         // px68: the journal found, checked and replayed before the volume
         // is used (a refusal said by name).
-        let jr = open_journal(v, dev, jino, fi)
+        let jr = open_journal(v, dev, jino, fi, kind)
         if failed(jr) {
             put_vw(v, V_USED, 0)
             return jr
@@ -975,11 +976,11 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
 /// The extent profile's admission (the header's **Extents**): 0, or the
 /// refusal said by name. Recovery and unclean states first, each with the
 /// offline instruction; then any bit outside the profile, by its name.
-fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64) -> u64 {
+fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64, kind: u64) -> u64 {
     if fi & INCOMPAT_EXTENT == 0 {
         return refuse("an ext4 mount of a volume without the extent feature: s_feature_incompat", fi)
     }
-    if fi & INCOMPAT_RECOVER != 0 {
+    if fi & INCOMPAT_RECOVER != 0 && kind != K_WXREC {
         return refuse_offline("needs_recovery is set")
     }
     if orphans != 0 {
@@ -991,8 +992,9 @@ fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64) -> u64 {
     if st & STATE_VALID == 0 {
         return refuse_offline("the volume was not cleanly unmounted (s_state)")
     }
-    if fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT) != 0 {
-        return refuse_features(fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT))
+    let recovering = if kind == K_WXREC { INCOMPAT_RECOVER } else { 0 }
+    if fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT | recovering) != 0 {
+        return refuse_features(fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT | recovering))
     }
     if fr & !(RO_SPARSE_SUPER | RO_LARGE_FILE) != 0 {
         return refuse_bits("read-only-compatible features an extent volume is not read with", "s_feature_ro_compat", fr & !(RO_SPARSE_SUPER | RO_LARGE_FILE), 2)
@@ -1534,7 +1536,7 @@ fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
 /// checked and its log replayed when it has transactions (`fi`, the
 /// incompatible features found, says whether needs_recovery was set): 0,
 /// or a refusal (-EINVAL, -EROFS, -EIO) said by name.
-fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
+fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
     journal.reset(v)
     let b = bs(v)
     let n = size(v, jino) / b
@@ -1690,6 +1692,10 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
             return neg(EINVAL)
         }
         return refuse(if r == journal.R_IO { "the journal's superblock could not be read: inode" } else if r == journal.R_MAGIC { "no journal superblock (jbd2's magic) at the journal's first block: inode" } else if r == journal.R_BSIZE { "a journal whose block size is not the volume's: inode" } else if r == journal.R_LEN { "a journal whose s_maxlen or s_first is out of its inode's blocks: inode" } else if r == journal.R_SMALL { "a journal smaller than the largest transaction (the cache's 512 buffers and their descriptors): inode" } else { "no frame for the journal's state: inode" }, jino)
+    }
+    if vw(v, V_EXT) != 0 && kind == K_WXREC {
+        // W1B: the test entry's recovery; the volume stays read-only, and wx_recover mounts it again
+        return wx_replay(v, dev, jino, n, fi)
     }
     if vw(v, V_EXT) != 0 && journal.start_found(v) != 0 {
         return refuse_offline("the journal holds transactions (s_start)")
@@ -3668,4 +3674,280 @@ pub fn report(v: u64) {
         log.put(if ro == 0 { " runs, data=ordered" } else { " runs, not written while read-only" })
     }
     log.end()
+}
+
+// --- W1B: the extent profile's recovery, a test entry (notes/w1-replay.md) -------------------------
+
+/// `mount_as`'s kind for the test entry's recovery: the extent profile, read-only, its journal
+/// replayed through kernel/journal's preflight. Only `wx_recover` passes it.
+const K_WXREC: u64 = 5
+/// The journal's bound for an extent volume's replay, in blocks.
+const RP_MAPMAX: u64 = 262144
+
+fn ext4k(kind: u64) -> bool {
+    kind == 4 || kind == K_WXREC
+}
+
+fn wx_refuse(dev: u64, what: str, x: u64) -> u64 {
+    log.put("ext2: refused: ")
+    block.put_name(dev)
+    log.put(": ")
+    log.put(what)
+    log.put(" ")
+    log.hex(x)
+    log.put("; nothing written, the log kept for an offline check")
+    log.end()
+    neg(EINVAL)
+}
+
+/// The extent node at byte `off` of volume block `blk` (the root: inode 8's i_block in its table
+/// block): every index and leaf block below it handed to kernel/journal, so no replay target lands
+/// on one; false past depth 5 or the list's room.
+fn wx_node(v: u64, blk: u64, off: u64, left: u64) -> bool {
+    let h = get(v, blk)
+    if h == 0 || r16(h + off) != 0xf30a {
+        return false
+    }
+    let entries = r16(h + off + 2)
+    if r16(h + off + 6) == 0 {
+        return true
+    }
+    if left == 0 {
+        return false
+    }
+    var e: u64 = 0
+    while e < entries {
+        // again each entry: a child's reads may have moved this block's buffer
+        let a = get(v, blk)
+        if a == 0 {
+            return false
+        }
+        let x = a + off + 12 + e * 12
+        let c = r32(x + 4) | (r16(x + 8) << 32)
+        if !journal.rp_exclude(v, c) || !wx_node(v, c, 0, left - 1) {
+            return false
+        }
+        e += 1
+    }
+    true
+}
+
+/// Whether the logged copy at `a` of watched block `b` keeps the volume's layout: a superblock with
+/// the same geometry, feature words (needs_recovery apart) and journal inode; descriptors with
+/// every group's bitmaps and table where they are; inode 8's table block with inode 8's bytes as
+/// they are (its other inodes may change).
+fn wx_layout_ok(v: u64, jino: u64, jtb: u64, b: u64, a: u64) -> bool {
+    let bs = vw(v, V_BS)
+    if b == vw(v, V_SBBLK) {
+        let s = a + vw(v, V_SBOFF)
+        if r16(s + SB_MAGIC) != MAGIC || r32(s + SB_BLOCKS) != vw(v, V_BLOCKS) || r32(s + SB_FIRST) != vw(v, V_FIRST) {
+            return false
+        }
+        if r32(s + SB_LOG_BS) > 2 || (1024 << r32(s + SB_LOG_BS)) != bs || r32(s + SB_BPG) != vw(v, V_BPG) || r32(s + SB_IPG) != vw(v, V_IPG) {
+            return false
+        }
+        if r32(s + SB_INODES) != vw(v, V_INODES) || r16(s + SB_INODE_SIZE) != vw(v, V_ISIZE) || r32(s + SB_JNL_INUM) != jino {
+            return false
+        }
+        if r32(s + SB_FCOMPAT) != vw(v, V_FC) || r32(s + SB_FROCOMPAT) != vw(v, V_FR) {
+            return false
+        }
+        if (r32(s + SB_FINCOMPAT) | INCOMPAT_RECOVER) != (vw(v, V_FI) | INCOMPAT_RECOVER) {
+            return false
+        }
+    }
+    let gdtb = (vw(v, V_GROUPS) * GD_SIZE + bs - 1) / bs
+    if b >= vw(v, V_GDT) && b < vw(v, V_GDT) + gdtb {
+        var g = ((b - vw(v, V_GDT)) * bs) / GD_SIZE
+        let end = g + bs / GD_SIZE
+        while g < end && g < vw(v, V_GROUPS) {
+            let o = (g * GD_SIZE) % bs
+            if r32(a + o + GD_BBITMAP) != gd_word(v, g, GD_BBITMAP) || r32(a + o + GD_IBITMAP) != gd_word(v, g, GD_IBITMAP) {
+                return false
+            }
+            if r32(a + o + GD_ITABLE) != gd_word(v, g, GD_ITABLE) {
+                return false
+            }
+            g += 1
+        }
+    }
+    if b == jtb {
+        let off = (((jino - 1) % vw(v, V_IPG)) * vw(v, V_ISIZE)) % bs
+        let cur = inode(v, jino)
+        if cur == 0 {
+            return false
+        }
+        var k: u64 = 0
+        while k < vw(v, V_ISIZE) {
+            if r8(a + off + k) != r8(cur + k) {
+                return false
+            }
+            k += 1
+        }
+    }
+    true
+}
+
+/// The preflight's refusal said by name (kernel/journal's reason, the log block, the value): its
+/// answer, the log kept.
+fn wx_scan_refused(v: u64, dev: u64, e: u64) -> u64 {
+    let why = journal.rp_book(v, 6)
+    log.put("ext2: refused: ")
+    block.put_name(dev)
+    log.put(": the journal's log: ")
+    log.put(if why == journal.RP2_DELETED {
+        "a tag carries DELETED, which this replay does not serve, flags"
+    } else if why == journal.RP2_FLAG {
+        "a tag carries an unknown tag flag, flags"
+    } else if why == journal.RP2_CROSS {
+        "a tag's UUID runs past its descriptor block, after tags"
+    } else if why == journal.RP2_NOLAST {
+        "a descriptor's tags end with no LAST_TAG, after tags"
+    } else if why == journal.RP2_REVOKES {
+        "more revocations than the table holds, at block"
+    } else if why == journal.RP2_REVBLOCK {
+        "a revocation block's count is wrong, count"
+    } else if why == journal.RP2_RANGE {
+        "a tag names a block past the volume's end, block"
+    } else if why == journal.RP2_SELF {
+        "a tag names a block of the journal itself, block"
+    } else if why == journal.RP2_COPIES {
+        "more logged copies of the layout blocks than the preflight keeps, block"
+    } else if why == journal.RP2_LONG {
+        "the committed log runs past its ring, tags"
+    } else {
+        "an I/O error reading it, at"
+    })
+    log.put(" ")
+    log.hex(journal.rp_book(v, 8))
+    log.put(" (log block ")
+    log.dec(journal.rp_book(v, 7) as int)
+    log.put("); nothing written, the log kept for an offline check")
+    log.end()
+    e
+}
+
+/// The test entry's recovery of volume `v` (`open_journal`, kind K_WXREC, the journal loaded):
+/// inode 8's map held to the bound, no two of its ranges on one block, its tree blocks named; the
+/// layout blocks watched; the preflight; each watched block's logged copies checked; only then the
+/// barrier and the apply; then needs_recovery cleared and flushed. 0, or the refusal (the log kept).
+fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
+    journal.rp_clear(v)
+    if n > RP_MAPMAX {
+        return wx_refuse(dev, "a journal past 262144 blocks, blocks", n)
+    }
+    if journal.rp_overlap(v) {
+        return wx_refuse(dev, "two logical ranges of the journal on one physical block, runs", journal.runs(v))
+    }
+    let bs = vw(v, V_BS)
+    let ji = (jino - 1) % vw(v, V_IPG)
+    let jtb = gd_word(v, (jino - 1) / vw(v, V_IPG), GD_ITABLE) + (ji * vw(v, V_ISIZE)) / bs
+    if !wx_node(v, jtb, (ji * vw(v, V_ISIZE)) % bs + I_BLOCK, 5) {
+        return wx_refuse(dev, "an extent tree for the journal deeper than 5 or past the preflight's room, inode", jino)
+    }
+    let gdtb = (vw(v, V_GROUPS) * GD_SIZE + bs - 1) / bs
+    var ok = journal.rp_watch(v, vw(v, V_SBBLK)) && journal.rp_watch(v, jtb)
+    var k: u64 = 0
+    while k < gdtb {
+        ok = ok && journal.rp_watch(v, vw(v, V_GDT) + k)
+        k += 1
+    }
+    if !ok {
+        return wx_refuse(dev, "more layout blocks than the preflight watches, descriptor blocks", gdtb)
+    }
+    let logged = journal.start_found(v) != 0
+    if logged {
+        let s = journal.rp_scan(v, vw(v, V_BLOCKS))
+        if failed(s) {
+            return wx_scan_refused(v, dev, s)
+        }
+        var i: u64 = 0
+        while i < journal.rp_copies(v) {
+            let (b, a) = journal.rp_copy(v, i)
+            if a == 0 {
+                return wx_refuse(dev, "a logged copy of a layout block could not be read, copy", i)
+            }
+            if !wx_layout_ok(v, jino, jtb, b, a) {
+                return wx_refuse(dev, "a logged copy changes the volume's layout (the superblock, a descriptor or inode 8), block", b)
+            }
+            i += 1
+        }
+    }
+    if !logged && fi & INCOMPAT_RECOVER == 0 {
+        return 0
+    }
+    let barrier = journal_barrier(dev)
+    if barrier != 0 {
+        return barrier
+    }
+    if logged {
+        let e = journal.rp_apply(v, vw(v, V_BLOCKS))
+        block.forget(dev) // what was read before the replay may be older than the disk now
+        if failed(e) {
+            log.put("ext2: ")
+            block.put_name(dev)
+            log.put(": recovering the journal stopped: an I/O error; the volume is refused, the log kept, -EIO")
+            log.end()
+            return neg(EIO)
+        }
+        let tx = journal.rp_book(v, 0)
+        log.put("ext2: ")
+        block.put_name(dev)
+        log.put(": recovering the journal: ")
+        log.dec(tx as int)
+        log.put(if tx == 1 { " transaction" } else { " transactions" })
+        log.put(" (sequence ")
+        log.dec(journal.rp_book(v, 3) as int)
+        log.put(" up to ")
+        log.dec(journal.rp_book(v, 4) as int)
+        log.put("), ")
+        log.dec(journal.rp_book(v, 1) as int)
+        log.put(" blocks written home, ")
+        log.dec(journal.rp_book(v, 2) as int)
+        log.put(" revoked; recovery complete")
+        log.end()
+    }
+    // needs_recovery cleared only after the empty log is durable
+    let s = sb(v)
+    if s == 0 {
+        return neg(EIO)
+    }
+    if r32(s + SB_FINCOMPAT) & INCOMPAT_RECOVER != 0 {
+        w32(s + SB_FINCOMPAT, r32(s + SB_FINCOMPAT) & !INCOMPAT_RECOVER)
+        sb_dirty(v, s)
+        let w = block.sync(dev)
+        if w != 0 {
+            return w
+        }
+    }
+    0
+}
+
+/// The test entry: an extent volume of the 4 KiB profile on disk `dev` whose journal holds
+/// transactions recovered through kernel/journal's preflight, then mounted again read-only by the
+/// read path's own checks from fresh reads, and let go. 0, or -errno (-EINVAL a refusal by name,
+/// the log kept; -EIO). kernel/journal's rp_book for the volume's slot says what the recovery did
+/// (its slot's books outlast the mounts after it). No production path reaches it: tests/mpx6-ext2's
+/// seam row allows only the test kernel to call it.
+pub fn wx_recover(dev: u64, now: u64) -> u64 {
+    var k: u64 = 0
+    while k < VOLS {
+        if vw(k, V_USED) == 0 {
+            journal.rp_clear(k)
+        }
+        k += 1
+    }
+    let v = mount_as(dev, true, now, K_WXREC)
+    if failed(v) {
+        return v
+    }
+    let u = unmount(v, now)
+    if failed(u) {
+        return u
+    }
+    let m = mount_as(dev, true, now, 4)
+    if failed(m) {
+        return m
+    }
+    unmount(m, now)
 }
