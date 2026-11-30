@@ -387,7 +387,7 @@ class Rows:
 
     def wraps(self):
         """WX-rp-wrap and WX-rp-wrap-revoke: three transactions across the 32-bit wrap."""
-        base = self.volume("wrap", "wxRw")
+        base = self.volume("wrap-base", "wxRw")
         b1, b2, b3 = self.free(base, 3, 4000)
         start = "start 4294967294 1"
         cases = (("WX-rp-wrap", "wrap", [start, "tx", f"write {b1} 01", "commit", "tx", f"write {b2} 02", "commit",
