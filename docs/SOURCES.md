@@ -1,5 +1,20 @@
 # SOURCES — what each change was written from
 
+## The owned console (2026-11-30)
+
+- PAX's own tree at `6906a44d`: `kernel/log`, `kernel/kmsg`, `kernel/serial`, `kernel/screen`,
+  `kernel/console`, `kernel/sched`'s sessions and controlling terminals, `kernel/dhcp`, `kernel/ip`,
+  `kernel/user`, `kernel/process`, `kernel/signal`, `kernel/panic`, `kernel/interrupts`,
+  `user/init`, `user/login`, `user/dmesg`, `user/logd`, and every suite that compares a screendump
+  with a replay of COM1: read, for the census of every path to the screen.
+- POSIX.1-2024 XBD 11.1.3 (the controlling terminal) and ioctl_tty(2) (TIOCSCTTY, TIOCNOTTY), for when
+  a session holds the console; syslog(2), the kernel's admin-guide sysctl documentation (printk's
+  four values) and kernel-parameters (`quiet`, `loglevel=`, `console=`), and ioctl_console(2)
+  (TIOCLINUX, KDSETMODE), for what Linux does with a kernel message and a console: the author's
+  reading of the documentation, no text copied. No Linux source was read; nothing was measured on
+  Linux for this change.
+- QEMU's monitor (`mce`, `screendump`, `device_add`), dnsmasq and OVMF as black boxes.
+
 ## pxg image integration (2026-11-13)
 
 - PAX's own `tools/mkden`, `tools/mkdistribution`, `tools/distribution-root`,

@@ -123,9 +123,11 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
   B42 `dmesg` over ssh as pax is refused (dmesg_restrict is 1): `dmesg:
       read kernel buffer failed: Operation not permitted` on its standard
       error, status 1, util-linux's words and status
-  B43 the console level holds both ways: through sudo over ssh, a record
-      written to /dev/kmsg at `<6>` (info) leaves the screen as it was and
-      one at `<4>` (warning) is drawn on it; both on the serial port
+  B43 the owned console holds at every level: through sudo over ssh, a
+      record written to /dev/kmsg at `<6>` (info) and one at `<4>`
+      (warning) both leave the screen as it was, because root's session at
+      the console owns it (notes/console-ownership.md); both on the serial
+      port, and root's `dmesg -r -l warn` shows the warning at level 4
   B17 the stack segment after a system call (pax#340): `/bin/sysret-ss`
       (tests/mpx5-burrowd.d/sysret-ss.c) makes a system call, reads SS and
       CS, stays in ring 3 for 200 ms across the timer's interrupts, and
@@ -1303,15 +1305,21 @@ def kmsg_rows(con, client):
         seen = con.wait(r'%s$' % re.escape(text), 30) # after root's prompt when it stands there
         marks[word] = (r, bool(seen))
         shots.append(screen(con, 'b43-%d' % lvl))
+    # Root's session at the console owns it: neither level draws (before this rule the warning did).
     info_quiet = bool(shots[0]) and shots[0] == shots[1]
-    warn_drawn = bool(shots[2]) and shots[2] != shots[1]
+    warn_quiet = bool(shots[2]) and shots[2] == shots[1]
     ran = all(v[0][0] == 0 and b'B43-rc=0' in v[0][1] and v[1] for v in marks.values())
-    (ok if ran and info_quiet and warn_drawn else bad)(
-        'B43', 'through sudo, /dev/kmsg at <6>: %s, the screen %s; at <4>: %s, the screen %s' % (
+    raw = con.command('dmesg -r -l warn', 46, 60) or ''
+    # `-r` prints level | facility << 3: a write without a facility is LOG_USER's, so <12>; the level is 4.
+    kept = [m for m in re.finditer(r'^<(\d+)>\[ *\d+\.\d{6}\] px130-B43 a line at level 4 \(warning\)$', raw, re.M)
+            if int(m.group(1)) & 7 == 4]
+    (ok if ran and info_quiet and warn_quiet and kept else bad)(
+        'B43', 'through sudo, /dev/kmsg at <6>: %s, the screen %s; at <4>: %s, the screen %s, %s' % (
             'on the serial port' if marks['info'][1] else 'NOT on the serial port (%s)' % show(marks['info'][0]),
             'the same' if info_quiet else 'CHANGED',
             'on the serial port' if marks['warning'][1] else 'NOT on the serial port (%s)' % show(marks['warning'][0]),
-            'drawn' if warn_drawn else 'NOT drawn'))
+            'the same' if warn_quiet else 'CHANGED (drawn over the owned console)',
+            'in the ring at level 4 (<%s>)' % kept[0].group(1) if kept else 'NOT in the ring at level 4: %r' % raw[-200:]))
 
 
 def console_rows(con, client):

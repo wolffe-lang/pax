@@ -34,6 +34,14 @@
 #      the one built (its digest).
 #   M4 the random and log proc entries/generators have distinct slots.
 #   M5 a PAX-only third run reads each path's own bytes and lists both log settings.
+#   CONSOLE-WRITERS (static, first, any host with python3; notes/console-ownership.md):
+#      kernel/log is the one path a kernel line takes to the screen, so the
+#      owned console's rule is decided once, there. console-census.py holds the
+#      tree to console-writers.txt: a second caller of a drawing or wire
+#      primitive, a second user of the framebuffer's address, or a path that
+#      writes a PANIC line without first marking the machine as dying fails by
+#      name. It prints every kernel line ending in kmain_console's modules (the
+#      writers; not compared) into $PAX_BUILD/mpx5-kmsg-writers.tsv.
 # The UEFI leg needs OVMF: SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1, when it is a failure. Exit 0 when every assertion
 # held, 1 otherwise, 2 on a usage or tool error.
@@ -66,6 +74,9 @@ fail=0 ran=0
 bad() { say "FAIL $*"; fail=1; }
 python3 -I "$ref/proc-slots.py" --selftest || exit 1
 python3 -I "$ref/proc-slots.py" "$PAX_ROOT/kernel/procfs/procfs.lu" || exit 1
+python3 -I "$ref/console-census.py" --selftest || exit 1
+mkdir -p "$PAX_BUILD"
+python3 -I "$ref/console-census.py" "$PAX_ROOT" --table "$PAX_BUILD/mpx5-kmsg-writers.tsv" || fail=1
 
 wolf=${PAX_WOLF:-wolf}
 need "$wolf" cc

@@ -7,6 +7,28 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The owned console: no kernel line on a session's screen** (pax#569, pax#565). Every kernel line used to
+  reach the screen whenever its level was below the console level, at the session's cursor and in its colours,
+  so a refused DHCP renewal on a `quiet` boot drew four lines over a multiplexer's panes and a full-screen
+  editor, and a child's exit line drew over an editor without `quiet`. Now, once a session owns the console (it
+  holds it as its controlling terminal: from the first program the kernel starts, a TIOCSCTTY or a leader's open,
+  to the end of its controlling process or its TIOCNOTTY), no kernel line reaches the screen, whatever its level;
+  COM1 and the kernel's ring still get every line, so `sudo dmesg` (and /var/log/kern.log when logd keeps it)
+  shows what was kept off. With no session holding the console the screen gets kernel lines by level, as before.
+  A panic always draws: the five paths that write a `PANIC` line mark the machine as dying first, its lines then
+  reach the screen whatever the session or the console level (a `loglevel=` of 4 or lower used to hide a panic),
+  and on an owned screen the first of them starts at column 0 of a new row in the default colours, the program's
+  last frame left above it. The rule is decided once, in kernel/log, the one path a kernel line takes to the
+  screen; tests/mpx5-kmsg's CONSOLE-WRITERS fails by name if a second caller of a drawing primitive, a second
+  user of the framebuffer's address, or an unmarked panic path appears. The login prompt is a session's too, so
+  mpx6-usb's R3, R4 and R5 now hold their error-level USB refusals in the log at `<3>` with the prompt
+  unchanged, where they held them drawn over it; mpx5-burrowd's B43 likewise holds a warning written to
+  /dev/kmsg off the console root's session owns, where it held it drawn. tools/screen-ref's `--owned` replays what an owned screen was
+  fed, for the suites that compare a screendump with COM1. Rows: CONSOLE-WRITERS, CONSOLE-OWNED-NAK
+  (mpx4-console-net's owned way), KLOG-FULLSCREEN-565 (now a requirement), CONSOLE-OWNED-REFUSAL,
+  CONSOLE-FATAL-DRAWS, CONSOLE-FATAL-LOGLEVEL, CONSOLE-UNOWNED-DRAWS (mpx5-yew), CONSOLE-PROMPT-OWNED and
+  CONSOLE-LOGOUT-UNOWNED (mpx6-usb); notes/console-ownership.md.
+
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
   (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and

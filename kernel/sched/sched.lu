@@ -1200,6 +1200,7 @@ fn take_next() -> u64 {
         let s = n - 1
         let on = slot_word(s, W_CPU)
         if field(s, offset_of(Thread, state)) == RUNNING || on != 0 {
+            log.fatal() // the machine is dying: this line reaches the screen, owned or not
             log.put("PANIC sched: slot ")
             log.dec(s as int)
             log.put(" running on two processors: state ")

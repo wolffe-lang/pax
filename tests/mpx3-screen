@@ -142,6 +142,9 @@ fail=0 ran=0
 bad() { say "FAIL $*"; fail=1; }
 # V4's strip against its fixtures first (tests/mpx3-screen.d/selftest/README.md); --selftest stops there.
 while IFS= read -r ln; do say "$ln"; case $ln in FAIL*) fail=1 ;; esac; done < <("$here/mpx3-screen.d/v4-selftest.sh")
+# The owned console (notes/console-ownership.md): tools/screen-ref's owned view leaves out the
+# kernel lines a session's ownership kept off the screen, and only those (O1-O7).
+while IFS= read -r ln; do say "$ln"; case $ln in FAIL*) fail=1 ;; esac; done < <(python3 -I "$here/mpx3-screen.d/owned-replay-selftest.py" 2>&1)
 if [ "$only_selftest" = 1 ]; then [ "$fail" = 0 ] && say "mpx3-screen: PASS (selftest)" || say "mpx3-screen: FAIL (selftest)"; exit "$fail"; fi
 HEX='0x[0-9a-f]+'
 
@@ -262,7 +265,7 @@ compare() {
     [ -f "$dump" ] || { echo " no screendump ($id);"; return 1; }
     size=$(dump_size "$dump")
     [ -n "$size" ] || { echo " the screendump is not a PPM;"; return 1; }
-    if out=$(python3 "$PAX_ROOT/tools/screen-ref" --from "$from" --size "$size" \
+    if out=$(python3 "$PAX_ROOT/tools/screen-ref" --owned --from "$from" --size "$size" \
         --out "${dump%.ppm}.ref.ppm" --grid "${dump%.ppm}.grid.txt" --compare "$dump" "$log" 2>&1); then
         printf '%s\n' "$out" | sed -n 's/^screen-ref: IDENTICAL: //p' | sed 's/^.*equals/equals/'
         return 0

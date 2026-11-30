@@ -46,7 +46,9 @@
 #      for pixel and cell for cell — screen-ref draws each class as a
 #      Linux VT does, held to the VT's own cells by tests/mpx5-screen
 #      (px58's row read every class but CR, LF and SGR 1 7 31 91 41 39 49
-#      as dropped: px59 serves them).
+#      as dropped: px59 serves them). The replay is the owned one
+#      (`--owned`): the kernel's own lines inside each run's session are on
+#      COM1 but not on the screen the session owns (notes/console-ownership.md).
 #   Y3 the keyboard's keys (`termwolf ps2`): the arrows, Home, End, PgUp,
 #      PgDn, Insert and Delete, (px59) the function keys, the modified
 #      arrows and editing keys, Shift's and Ctrl's function keys, left
@@ -90,8 +92,11 @@
 # Ctrl+Alt+Up/Down remain H-mode bindings in the carried editor; byte guards
 # do not claim an all-mode binding change.
 # --only ownership|nogit --images DIR runs prepared PAX witnesses. The
-# ownership row keeps raw exit 1 for the exact known pax#565 overlay;
-# only its exact-signature classifier succeeds. XPASS or any change fails.
+# ownership script holds the owned console (notes/console-ownership.md) on
+# own.cpio, the session's tree with /bin/dmesg and a run list that reads the
+# kernel's ring after the session: KLOG-FULLSCREEN-565 (the pax#565 overlay
+# is a FAIL by name), CONSOLE-UNOWNED-DRAWS, CONSOLE-OWNED-REFUSAL,
+# CONSOLE-FATAL-DRAWS and CONSOLE-FATAL-LOGLEVEL (mpx5-yew.d/ownership).
 # Full runs also check absent-Git state/editing on Linux. NoGit's verbose
 # state/exit witness is not a pristine-document assertion; Y8 is quiet.
 #
@@ -126,6 +131,7 @@ mkdir -p "$PAX_BUILD/yew-fixture-tmp"
 for fixture in stage-colours-selftest.py ssh-colours-selftest.py colour-results-selftest.py features-selftest.py ownership-selftest.py ownership-keys-selftest.py nogit-selftest.py export-ssh-selftest.py; do
     TMPDIR="$PAX_BUILD/yew-fixture-tmp" python3 -I -B "$here/mpx5-yew.d/$fixture" || exit 1
 done
+TMPDIR="$PAX_BUILD/yew-fixture-tmp" python3 -I -B "$here/mpx5-yew.d/owned.py" --selftest || exit 1
 if [ "$only" = ownership ] || [ "$only" = nogit ]; then
     [ -n "$images" ] || die "--only $only needs --images DIR"
     result=0
@@ -237,6 +243,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE > "$work/bore.txt" || why+=" tools/mkboreutils;"
     "$PAX_ROOT/tools/mkas" "$work/bin" > "$work/as.txt" || why+=" tools/mkas;"
     bash "$PAX_ROOT/user/klog-own/build" "$work/bin" > "$work/klog-own.txt" || why+=" klog-own build;"
+    "$PAX_ROOT/tools/mkdmesg" "$work/bin" > "$work/dmesg.txt" || why+=" tools/mkdmesg;"
     cp "$work/termwolf/termwolf" "$p/bin/termwolf" 2>/dev/null || why+=" no termwolf;"
     cp "$work/bin/as" "$p/bin/as" 2>/dev/null || why+=" no as;"
     cp "$work/yew/yew" "$s/bin/yew" 2>/dev/null || why+=" no yew;"
@@ -262,6 +269,16 @@ if [ -z "$images" ]; then
     args=(/home/pax/:755:1000:1000 /home/pax/notes.txt="$s/home/pax/notes.txt":644:1000:1000 /home/pax/keyword.lu="$s/home/pax/keyword.lu":644:1000:1000 /etc/pax-run="$s/pax-run":644)
     for f in "$s"/bin/*; do args+=("/bin/${f##*/}=$f:755"); done
     "$PAX_ROOT/tools/mkinitramfs" "$work/session.cpio" "${args[@]}" > "$work/session.initramfs.txt" || why+=" tools/mkinitramfs session;"
+    # The owned console's rows (mpx5-yew.d/ownership): the session's tree, /bin/dmesg, and a
+    # second command that reads the kernel's ring as root once the session is over.
+    x=$(static_ok "$work/bin/dmesg") || why+=" $x;"
+    printf '%s\n%s\n' "$SRUN" '/bin/dmesg -r -t' > "$work/own-run"
+    oargs=()
+    for a in "${args[@]}"; do
+        case $a in /etc/pax-run=*) oargs+=("/etc/pax-run=$work/own-run:644") ;; *) oargs+=("$a") ;; esac
+    done
+    oargs+=("/bin/dmesg=$work/bin/dmesg:755")
+    "$PAX_ROOT/tools/mkinitramfs" "$work/own.cpio" "${oargs[@]}" > "$work/own.initramfs.txt" || why+=" tools/mkinitramfs own;"
     # The container's trees are the archives' (the run list kept out).
     rm -f "$p/pax-run" "$s/pax-run"
     for tier in $tiers; do
@@ -620,10 +637,10 @@ for leg in $legs; do
                 || bad "Y1 $id screen: the bytes differ from the container's"
             if [ -f "$dump" ]; then
                 size=$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(64).split(); print("%sx%s" % (d[1].decode(), d[2].decode()))' "$dump")
-                if r=$(python3 "$PAX_ROOT/tools/screen-ref" --from 'PAX: the console' --size "$size" --compare "$dump" "$log" 2>&1); then
+                if r=$(python3 "$PAX_ROOT/tools/screen-ref" --owned --from 'PAX: the console' --size "$size" --compare "$dump" "$log" 2>&1); then
                     say "PASS Y2 $id: the halted screen, termwolf's escape classes last, is screen-ref's picture of the boot's bytes: $(printf '%s\n' "$r" | sed -n 's/^screen-ref: IDENTICAL: .* equals the reference, //p')"
                 else
-                    bad "Y2 $id: $(printf '%s' "$r" | tail -n 1)"
+                    bad "Y2 $id: $(printf '%s\n' "$r" | grep -m1 'DIFFERENT' || printf '%s\n' "$r" | tail -n 1)"
                 fi
             else
                 bad "Y2 $id: no screendump"
@@ -725,7 +742,7 @@ sys.exit(0 if b"$ cat notes.txt\nalpha\nbeta\ngamma\ndelta\n" in d else 1)' "$ou
         else
             bad "Y8 $id: visible feature session"
         fi
-        bash "$here/mpx5-yew.d/ownership" "$images" "$tier" "$leg" "$PAX_BUILD/mpx5-yew-$tier-$leg-ownership" || bad "KLOG-FULLSCREEN-565 $tier $leg: unexpected classification"
+        bash "$here/mpx5-yew.d/ownership" "$images" "$tier" "$leg" "$PAX_BUILD/mpx5-yew-$tier-$leg-ownership" || bad "the owned console's rows $tier $leg (KLOG-FULLSCREEN-565, CONSOLE-UNOWNED-DRAWS, CONSOLE-OWNED-REFUSAL, CONSOLE-FATAL-DRAWS, CONSOLE-FATAL-LOGLEVEL)"
         bash "$here/mpx5-yew.d/nogit" "$images" "$tier" "$leg" "$PAX_BUILD/mpx5-yew-$tier-$leg-nogit" || bad "NOGIT $tier $leg: state, editing or exits differ"
         pointer_row "$tier" "$leg"
     done

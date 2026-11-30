@@ -57,8 +57,8 @@
 # the kernel's log at an installed console: a writer killed by SIGPIPE over
 # ssh leaves the console's screen as it was and its line on the serial port
 # and in the ring, root's dmesg shows it with its time, pax's is refused,
-# and a warning written to /dev/kmsg is still drawn while an info line is
-# not; B28 (pax#368)
+# and neither a warning nor an info line written to /dev/kmsg is drawn on
+# the console root's session owns, the warning kept in the ring; B28 (pax#368)
 # that session ran /etc/shrc (lope's hook: autocd takes a bare `../`, `g`
 # is a function); B29 a command over ssh still reads no ENV (not
 # interactive); B44 and B45 (warren W6) a terminal over ssh ran the account's own
