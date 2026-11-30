@@ -731,7 +731,7 @@ fn slave_out(t: u64, pml4: u64, buf: u64, n: u64, kernel: bool) -> u64 {
             let b = q_get(t, C_OQF, OQ_CAP, w + rd)
             wr -= 1
             q_put(t, C_OQF, OQ_CAP, w + wr, b)
-            if b == 10 {
+            if b == 10 && rd + 1 != took { // plant onlcrlast: no CR before a newline at the prefix's last byte
                 wr -= 1
                 q_put(t, C_OQF, OQ_CAP, w + wr, 13)
             }
