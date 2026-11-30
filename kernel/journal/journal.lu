@@ -2138,7 +2138,7 @@ pub fn x_free(v: u64, tok: u64, b: u64, g: u64, bit: u64) -> u64 {
         return neg(EIO)
     }
     let gv = rd(jw(v, J_FR_COPIES) + hh() + slot * 8) + hh()
-    w8(gv + bit / 8, r8(gv + bit / 8) | (1 << (bit % 8)))
+    w8(gv + bit / 8, r8(gv + bit / 8))
     put_jw(v, J_XSTATE, 2)
     let dev = jw(v, J_DEV)
     if block.jforget(dev, b, jw(v, J_BS)) {
