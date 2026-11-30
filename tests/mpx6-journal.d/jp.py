@@ -64,13 +64,14 @@ COST_MOUNTS = 25
 RUN_FIRST, RUN_PER = 85, 170  # kernel/journal's run storage: runs in the first frame, then in each index-held frame
 CEILING = 87040  # the pieces kernel/journal keeps (contract-runs.md)
 FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
-# JP-runs-cost's baseline: trunk's frames held while mounted, and its mount(2) times (µs, by the TSC) as (median,
-# spread), by firmware, from red takes on trunk, committed before the change. The frames are jp2's and jp3's (10 on each
-# leg, every mount). jp3's five TSC times (px177-jp3.tgz, ea3a12ca…) were bios median 1713 (1685 to 1995) and uefi
-# 1804 (1710 to 2355): too few for a band, so the time is None until jp4's 25 per leg record it.
-# The band (PAX_JP_COST_BAND=1): the median at most trunk's median plus twice trunk's spread (its 90th percentile less
-# its 10th), and never less than 300 µs of room.
-COST_BASELINE = {"bios": (10, None), "uefi": (10, None)}
+# JP-runs-cost's baseline: trunk's frames held while mounted, and its warm mount(2) times (µs, by the TSC) as
+# (median, spread), by firmware, committed before the change. The frames: 10 on each leg and every mount (jp2, jp3,
+# jp4). The times: jp4's 25 a leg (px177-jp4.tgz, 0ef2fd40…), the first dropped. The first mount of a boot is the cold
+# one (2533 and 2378 µs, the volume's metadata read from the disk), and that cost is the same blocks read on trunk and
+# on the change. So the median and the spread (90th percentile less 10th) are of the 24 warm mounts: bios 1778 and
+# 174, uefi 1761 and 1470 (its warm mounts reach 4531: the uefi leg's band is wide). The band (PAX_JP_COST_BAND=1):
+# the warm median at most trunk's plus twice trunk's spread, and never less than 300 µs of room.
+COST_BASELINE = {"bios": (10, (1778, 174)), "uefi": (10, (1761, 1470))}
 # JP-runs-cost-1g's prediction (contract-runs.md §3), committed before the change: the 4 GiB volume's 1 GiB journal
 # (262,144 blocks, 265 runs) mounts 55 to 150 ms slower than PAX's 4096-block one (median against median).
 COST_1G_EXTRA_US = (55000, 150000)
@@ -506,10 +507,10 @@ class Rows:
         frames, us = self.cost_of(pax, why) if pax else (None, None)
         detail = f"frames held while mounted {frames}, mount(2) µs {us}"
         if us:
-            detail += f", median {int(statistics.median(us))} µs"
-        if us:
-            q = statistics.quantiles(us, n=10)
-            detail += f", spread (p90 - p10) {int(q[-1] - q[0])} µs"
+            warm = us[1:]
+            q = statistics.quantiles(warm, n=10)
+            detail += f", warm median {int(statistics.median(warm))} µs, warm spread (p90 - p10) {int(q[-1] - q[0])} µs"
+            detail += f", cold first {us[0]} µs"
         self.witness("runs-cost", detail)
         if not why and COST_BASELINE is not None:
             bf, base = COST_BASELINE[self.a.firmware]
@@ -518,8 +519,9 @@ class Rows:
             if base is not None and os.environ.get("PAX_JP_COST_BAND") == "1":
                 bmed, bspread = base
                 limit = bmed + max(2 * bspread, 300)
-                if statistics.median(us) > limit:
-                    why.append(f"median mount {int(statistics.median(us))} µs, over trunk's {bmed} + max(2 × {bspread}, 300) = {limit}")
+                if statistics.median(us[1:]) > limit:
+                    why.append(f"warm median mount {int(statistics.median(us[1:]))} µs, over trunk's {bmed} + "
+                               f"max(2 × {bspread}, 300) = {limit}")
         self.pax_cost = (frames, us)
         self.row("JP-runs-cost", not why, "; ".join(why) if why else
                  (f"PAX's one-run journal: {detail}; " +
@@ -537,7 +539,7 @@ class Rows:
         frames, us = self.cost_of(big, why) if big else (None, None)
         extra = None
         if us and pax[1]:
-            extra = int(statistics.median(us) - statistics.median(pax[1]))
+            extra = int(statistics.median(us[1:]) - statistics.median(pax[1][1:]))  # warm against warm
             lo, hi = COST_1G_EXTRA_US
             if not lo <= extra <= hi:
                 why.append(f"the 1 GiB journal's mount takes {extra} µs more than PAX's, outside the predicted {lo} to {hi}")
