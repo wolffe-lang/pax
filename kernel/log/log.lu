@@ -275,7 +275,7 @@ pub fn set_console_level(v: u64) {
 /// is (`route`: kept off an owned screen). A line of the kernel's own
 /// being written is left as it is.
 pub fn inject(level: u64, facility: u64, from: u64, n: u64) {
-    let shown = route(level) == 1
+    let shown = false // plant: a program's record never drawn, owned or not
     var i: u64 = 0
     while i < n {
         let b = kmsg.user_at(from + i) as u8
