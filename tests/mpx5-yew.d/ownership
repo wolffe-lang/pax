@@ -1,25 +1,87 @@
 #!/usr/bin/env bash
-# Named verbose known-defect witness, independent of Git/LSP and Y8.
+# The owned console's rows on the session image (notes/console-ownership.md), one boot each
+# of tests/mpx5-yew's own.cpio (the session's tree, /bin/dmesg, and a run list whose second
+# command, `/bin/dmesg -r -t`, reads the kernel's ring as root once the session is over):
+#   child     no `quiet`: KLOG-FULLSCREEN-565 (ownership.py: a child's exit line kept off the
+#             probe's full-screen picture, on COM1 and in the ring) and CONSOLE-UNOWNED-DRAWS
+#             (the kernel's closing lines on the halted screen once no session owns it)
+#   refuse    `quiet`: CONSOLE-OWNED-REFUSAL (a tty ioctl refused by name, its level-4 line kept off)
+#   fatal     `quiet`: CONSOLE-FATAL-DRAWS (a machine check through the row's own third monitor
+#             while the probe owns the screen: the panic drawn, from column 0, grey on black)
+#   loglevel  `quiet loglevel=3`: CONSOLE-FATAL-LOGLEVEL (the same panic still drawn)
+# Each prints its rows' PASS or FAIL lines at column 0; exit 1 when any row failed or could
+# not be set up. Independent of Git/LSP and Y8.
 set -uo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
 [ "$#" = 4 ] || die 'usage: ownership IMAGES TIER FIRMWARE OUT'
 images=$1 tier=$2 firmware=$3 out=$4
+here=$PAX_ROOT/tests/mpx5-yew.d
+elf=$images/$tier/kmain_console.elf
 mkdir -p "$out"
-: > "$out/serial.log"
-rm -f "$out/monitor.sock"
-"$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
-  --add "$images/session.cpio" initramfs.cpio "$images/$tier/kmain_console.elf" "$out/session.iso" > "$out/image.log" || exit 1
-python3 -I "$PAX_ROOT/tools/ps2-session" --serial "$out/serial.log" --monitor "$out/monitor.sock" \
-  --keys "$PAX_ROOT/user/console/klog-own.keys" --out "$out" --timeout 300 > "$out/keys.log" 2>&1 &
-sender=$!
-boot=0; typed=0
-"$PAX_ROOT/tools/qemu-halt" --firmware "$firmware" --serial "$out/serial.log" --timeout 360 \
-  --qemu -m --qemu 512M --qemu -monitor --qemu "unix:$out/monitor.sock,server=on,wait=off" \
-  --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' "$out/session.iso" > "$out/halt.log" 2>&1 || boot=$?
-wait "$sender" || typed=$?
-if [ "$boot" != 0 ] || [ "$typed" != 0 ]; then
-  printf 'FAIL KLOG-FULLSCREEN-565 setup boot=%s sender=%s\n' "$boot" "$typed"
-  printf '75\n' > "$out/ownership.actual.exit"
+rc=0
+if [ ! -f "$images/own.cpio" ] || [ ! -f "$elf" ]; then
+  printf 'FAIL KLOG-FULLSCREEN-565 setup: no %s or %s (images built before the owned console)\n' "$images/own.cpio" "$elf"
   exit 1
 fi
-python3 -I "$PAX_ROOT/tests/mpx5-yew.d/ownership.py" "$out/serial.log" "$out"
+boot() { # KIND CMDLINE KEYS INJECT(0|1)
+  local kind=$1 cmdline=$2 keys=$3 mce=$4 o=$out/$1 b=0 t=0 i=0 injector=
+  rm -rf "$o"
+  mkdir -p "$o"
+  : > "$o/serial.log"
+  cp "$PAX_ROOT/boot/limine-initramfs.conf" "$o/limine.conf"
+  [ -z "$cmdline" ] || printf '    cmdline: %s\n' "$cmdline" >> "$o/limine.conf"
+  "$PAX_ROOT/tools/mkimage" --conf "$o/limine.conf" --add "$images/own.cpio" initramfs.cpio "$elf" "$o/own.iso" > "$o/image.log" || return 75
+  local extra=()
+  if [ "$mce" = 1 ]; then
+    extra=(--qemu -monitor --qemu "unix:$o/hmp.sock,server=on,wait=off")
+    python3 -I "$here/owned.py" inject "$o/hmp.sock" "$o" before > "$o/inject.log" 2>&1 &
+    injector=$!
+  fi
+  python3 -I "$PAX_ROOT/tools/ps2-session" --serial "$o/serial.log" --monitor "$o/monitor.sock" \
+    --keys "$keys" --out "$o" --timeout 300 > "$o/keys.log" 2>&1 &
+  local sender=$!
+  "$PAX_ROOT/tools/qemu-halt" --firmware "$firmware" --serial "$o/serial.log" --timeout 420 \
+    --qemu -m --qemu 512M --qemu -monitor --qemu "unix:$o/monitor.sock,server=on,wait=off" ${extra[@]+"${extra[@]}"} \
+    --elf "$elf" --marker 'halt|PANIC .*' --cmd "screendump $o/end.ppm" "$o/own.iso" > "$o/halt.log" 2>&1 || b=$?
+  wait "$sender" || t=$?
+  [ -z "$injector" ] || wait "$injector" || i=$?
+  printf '%s %s %s boot=%s keys=%s inject=%s serial=%s\n' "$tier" "$firmware" "$kind" "$b" "$t" "$i" "$(sha256_of "$o/serial.log")" >> "$out/runs.txt"
+  [ "$b" = 0 ] && [ "$t" = 0 ] && [ "$i" = 0 ]
+}
+# CI keeps $out's own *.log *.txt *.ppm *.json *.exit (.github/workflows/ci.yml): each boot's
+# evidence is copied up as KIND.NAME.
+keep() { # KIND
+  local f
+  for f in "$out/$1"/*.log "$out/$1"/*.txt "$out/$1"/*.ppm "$out/$1"/*.json "$out/$1"/*.exit; do
+    [ -f "$f" ] && cp "$f" "$out/$1.${f##*/}"
+  done
+}
+: > "$out/runs.txt"
+# KLOG-FULLSCREEN-565 and CONSOLE-UNOWNED-DRAWS: one verbose boot.
+if boot child '' "$PAX_ROOT/user/console/klog-own.keys" 0; then
+  python3 -I "$here/ownership.py" "$out/child/serial.log" "$out/child" || rc=1
+  python3 -I "$here/owned.py" unowned "$out/child" || rc=1
+else
+  printf 'FAIL KLOG-FULLSCREEN-565 setup: %s\n' "$(tail -n 1 "$out/runs.txt")"
+  printf 'FAIL CONSOLE-UNOWNED-DRAWS setup: %s\n' "$(tail -n 1 "$out/runs.txt")"
+  printf '75\n' > "$out/child/ownership.actual.exit"
+  rc=1
+fi
+keep child
+if boot refuse quiet "$PAX_ROOT/user/console/klog-own-refuse.keys" 0; then
+  python3 -I "$here/owned.py" refuse "$out/refuse" || rc=1
+else
+  printf 'FAIL CONSOLE-OWNED-REFUSAL setup: %s\n' "$(tail -n 1 "$out/runs.txt")"; rc=1
+fi
+keep refuse
+for k in fatal loglevel; do
+  row=CONSOLE-FATAL-DRAWS cmdline=quiet
+  [ "$k" = fatal ] || { row=CONSOLE-FATAL-LOGLEVEL; cmdline='quiet loglevel=3'; }
+  if boot "$k" "$cmdline" "$PAX_ROOT/user/console/klog-own-hold.keys" 1; then
+    python3 -I "$here/owned.py" "$k" "$out/$k" || rc=1
+  else
+    printf 'FAIL %s setup: %s\n' "$row" "$(tail -n 1 "$out/runs.txt")"; rc=1
+  fi
+  keep "$k"
+done
+exit "$rc"
