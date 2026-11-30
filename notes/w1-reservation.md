@@ -33,6 +33,8 @@ volume's journal is the next change; the writer and the orphan list come after.
 
 ## What it does not do
 - Open writes to ext4 in any form; replay an extent volume's journal; write extent trees; handle orphans.
+- Serve any block size but 4 KiB. This first profile is the formatter's (4 KiB blocks, 256-byte inodes); the test
+  entry refuses a 1 or 2 KiB extent volume by name, and those stay read-only as they are today.
 - Change an ext2 or ext3 line, default, commit policy or transcript. HIGH, the cache's 512 buffers, the revocation
   table and the snapshot table keep their sizes.
 - Fix the ignored results the writer will have to bind later (a truncate's inside inode freeing, rename's relinks,
