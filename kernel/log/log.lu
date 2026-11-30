@@ -198,6 +198,11 @@ pub fn end() {
     put_lw(1, 0)
 }
 
+/// Plant: a byte straight to the screen and the wire, past the owned console's rule.
+pub fn raw(b: u8) {
+    serial.put(b)
+}
+
 /// Write `s` as a whole line.
 pub fn line(s: str) {
     put(s)
