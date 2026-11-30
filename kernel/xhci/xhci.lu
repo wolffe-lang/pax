@@ -949,6 +949,7 @@ fn configure(d: u64) -> bool {
         put(d, KIND, 1)
         arm(d)
         sync.irq_restore(s)
+        log.fatal() // plant: a keyboard's line drawn over the owned prompt
         let saved = sync.acquire(sync.console())
         log.put("xhci: keyboard "); path(d); log.put(" speed ")
         log.dec(get(d, SPEED) as int); log.line(" boot report 8")
