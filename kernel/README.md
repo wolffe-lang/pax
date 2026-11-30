@@ -57,7 +57,7 @@ text (`tests/tour`, `tools/tour`).
 | module | what |
 |---|---|
 | `serial/` | the 16550 driver on COM1: `init` (no interrupts, 115200 8N1, FIFOs; scratch and loopback checks), `put` (LSR-polled); px13: `receive_on` (a one-byte receive trigger, IER's received-data interrupt), `ready`, `receive` |
-| `log/` | a line writer over `serial`: `put`, `line`, `end` (CR LF), `put_byte`, `dec`, `hex`, all without allocation |
+| `log/` | a line writer over `serial`: `put`, `line`, `end` (CR LF), `put_byte`, `dec`, `hex`, all without allocation; the owned console's rule, decided at a line's first byte (`route`: no kernel line on the screen while a session owns the console, a dying machine's always; `owned`, `fatal`) |
 | `boot_info/` | Limine's responses (bootloader name and version, firmware type, memory map, HHDM, the image's physical base) read in wolf with `read_volatile` through `N as *T`; each request named with `extern "c" let` (kw10; `boot/limine.S` supplied the addresses before) |
 | `frames/` | the physical page-frame allocator (px02): two bitmaps (free, ever-usable) over the memory map, its state in frames it takes for itself above 1 MiB, reached through the HHDM; `init`/`start`, `alloc` (row `out_of_memory`), `free` (named panics), the totals |
 | `paging/` | x86-64 four-level paging (px03): `build` (a zeroed PML4; the image W^X per section from `boot/kernel.ld`'s bounds; the HHDM over usable, bootloader-reclaimable, ACPI and reserved-mapped memory, 2 MiB pages where they fit, without the image or the framebuffer), `switch_to` (EFER.NXE, CR0.WP and CR4.PGE checked, the stack mapped, MOV to CR3), `start` (both), `map`/`map_large`/`unmap` (INVLPG on the live structures)/`translate` (rows: `out_of_memory`, `misaligned`, `not_canonical`, `already_mapped`, `large_page`, `not_mapped`), `report` |
@@ -396,7 +396,18 @@ holds `w` as a word. `user.start` reads `quiet` there once into
 | `user: exec pid …` (`process/`), `user: <name> pid <n> exit_group <s> after <r> runs` and `… syscall <n>: -ENOSYS` (`user/`), `user: frames free …` (`kmain_console.lu`) | not printed |
 | px96: `… write fd <F>: -EBADF` and `… write fd <F> buf 0x<b> len <L>: -EFAULT` (`user/`'s `write`, and `writev` through it: a program's own errno, `errno_lines`) | not printed |
 | `user: quiet (the kernel command line): …` (`user.report`) | printed once, at start-up |
-| refusals (`refused:`), `killed:`, the tty ioctl refusal, panics, every boot line | printed |
+| refusals (`refused:`), `killed:`, the tty ioctl refusal, panics, every boot line | printed (on the screen only while no session owns the console; a panic always) |
+
+**The owned console** (notes/console-ownership.md) comes before this
+table: while a session owns the console (holds it as its controlling
+terminal: from the first program the kernel starts, or a TIOCSCTTY, to the
+end of the session's controlling process, or its TIOCNOTTY), no kernel line
+reaches the screen, whatever its level or `quiet`; COM1 and the ring
+(`dmesg`, and /var/log/kern.log under logd) still get every line written.
+A panic's lines always reach the screen (the five paths that write a
+`PANIC` line call `log.fatal` first), whatever the session or the console
+level. `tests/mpx5-kmsg`'s CONSOLE-WRITERS holds `log/` as the one path a
+kernel line takes to the screen.
 
 Every test kernel boots without it; `tests/mpx3-shell` boots the shell's
 initramfs with `../boot/limine-initramfs-quiet.conf` beside the
