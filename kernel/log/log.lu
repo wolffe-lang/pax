@@ -151,7 +151,7 @@ fn route(level: u64) -> u64 {
                 screen.panic_reset()
             }
         }
-        return 1
+        return if level < kmsg.console_level() { 1 } else { 2 } // plant: a panic held to the console level again
     }
     if level < kmsg.console_level() && !owned() { 1 } else { 2 }
 }
