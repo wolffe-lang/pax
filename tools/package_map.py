@@ -15,7 +15,7 @@ TYPES = {0o100000: 'file', 0o040000: 'dir', 0o120000: 'symlink', 0o020000: 'char
 
 def literal_string(value):
     # F2 differs from JSON only in its brace escapes for these strings.
-    if any(ord(char) < 32 and char not in '\n\r\t' for char in value):
+    if any((ord(char) < 32 and char not in '\n\r\t') or ord(char) == 127 for char in value):
         raise ValueError('literal-control-byte')
     return json.dumps(value, ensure_ascii=False).replace('{', '{{').replace('}', '}}')
 
@@ -29,7 +29,7 @@ class OwnedRows(dict):
     """A replacement without a placement tag loses ownership, even if bytes equal."""
     def __init__(self, base):
         super().__init__(base)
-        self.original = dict(base)
+        self.original = set(base)
         self.claims = {}
         self.surprises = {}
         self.replaced = set()
