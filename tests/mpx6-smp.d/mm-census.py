@@ -243,7 +243,7 @@ def rows(root):
 def selftest():
     ok = []
     with tempfile.TemporaryDirectory() as td:
-        def run(name, files, want_a, want_b, says=None):
+        def run(name, files, want_a, want_b, says=None, want_d=None):
             root = pathlib.Path(td) / str(len(ok))
             for rel, body in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -252,11 +252,17 @@ def selftest():
             _s, misses = clause_a(fns)
             ends, found = clause_b(fns)
             counts = clause_c(fns)  # stage 3a, unit 2: (c) is red with (a) in these cases
+            # (d), kernel/console's per-byte user copies: judged only where a case says what it wants
+            per_byte = globals()['clause_d'](fns) if 'clause_d' in globals() else None
             ga, gb = not misses and not counts, bool(ends) and not found
-            good = ga == want_a and gb == want_b and (says is None or any(re.search(says, x) for x in misses + found + counts))
+            gd = None if per_byte is None else not per_byte
+            good = ga == want_a and gb == want_b and (want_d is None or gd == want_d) and \
+                (says is None or any(re.search(says, x) for x in misses + found + counts + (per_byte or [])))
             ok.append(good)
             print(f'{"PASS" if good else "FAIL"} MM-CENSUS-SELFTEST {name}: (a) {"green" if ga else "red"}, (b) '
-                  f'{"green" if gb else "red"}' + ('' if good else f'; {misses[:2]} {found[:2]}'))
+                  f'{"green" if gb else "red"}' + ('' if want_d is None else
+                                                  f', (d) {"no clause" if gd is None else "green" if gd else "red"}')
+                  + ('' if good else f'; {misses[:2]} {found[:2]} {(per_byte or [])[:2]}'))
         END = {'kernel/user/user.lu': 'fn the_end() {\n    smp.stop_for_end()\n    halt_volumes_here()\n}\n\n'
                                       'fn halt_volumes_here() {\n    tree.halt_volumes()\n}\n',
                'kernel/tree/tree.lu': 'pub fn halt_volumes() -> u64 {\n    write_all()\n    0\n}\n\nfn write_all() {\n}\n'}
@@ -317,6 +323,38 @@ def selftest():
             'fn stat_held(c: u64) -> u64 {\n    paging.user_pages(c)\n}\n\nfn stat(c: u64) -> u64 {\n'
             '    let t = sched.mm_take(s)\n    stat_held(c)\n}\n'}, True, True)
         run('no end found: (b) red', {'kernel/futex/futex.lu': 'fn key() {\n}\n'}, True, False)
+        # (d) (#589's pty runs): in kernel/console, no width-1 uaccess.get or uaccess.put runs once a byte: none inside a
+        # loop's body (its condition included), nor inside a console function called there. Outside kernel/console the
+        # clause does not look (the smaller per-byte sites elsewhere are named in the PR, each left for its reason).
+        OQ = ('pub fn oq_take(t: u64, pml4: u64, buf: u64, k: u64) -> u64 {\n    var j: u64 = 0\n    while j < k {\n'
+              '        uaccess.put(pml4, buf + j, q_get(t, j), 1)\n        j += 1\n    }\n    k\n}\n')
+        run('(d) a width-1 put inside a loop in kernel/console: red, by function and line',
+            {**END, 'kernel/console/console.lu': OQ}, True, True, want_d=False,
+            says=r'^console\.oq_take \(kernel/console/console\.lu:4\)$')
+        run('(d) a console helper\'s width-1 get, called inside a loop: red, by the loop\'s line',
+            {**END, 'kernel/console/console.lu': 'fn byte_in(pml4: u64, va: u64) -> u64 {\n    uaccess.get(pml4, va, 1)\n}\n\n'
+             'fn master_in(t: u64, pml4: u64, buf: u64, k: u64) -> u64 {\n    var j: u64 = 0\n    while j < k {\n'
+             '        q_put(t, j, byte_in(pml4, buf + j))\n        j += 1\n    }\n    k\n}\n'}, True, True, want_d=False,
+            says=r'^console\.master_in -> console\.byte_in \(kernel/console/console\.lu:8\)$')
+        run('(d) a width-1 get in a loop\'s condition: red',
+            {**END, 'kernel/console/console.lu': 'fn skip(pml4: u64, buf: u64, k: u64) -> u64 {\n    var i: u64 = 0\n'
+             '    while i < k && uaccess.get(pml4, buf + i, 1) == 32 {\n        i += 1\n    }\n    i\n}\n'}, True, True,
+            want_d=False, says=r'^console\.skip \(kernel/console/console\.lu:3\)$')
+        run('(d) a width-1 put outside any loop (a struct\'s byte field): green',
+            {**END, 'kernel/console/console.lu': 'fn tcgets(t: u64, pml4: u64, arg: u64) {\n'
+             '    uaccess.put(pml4, arg + 16, sv(t, 3), 1)\n    uaccess.put(pml4, arg + 17, sv(t, 4), 8)\n}\n'}, True, True,
+            want_d=True)
+        run('(d) a width-4 put inside a loop: green (not this clause\'s)',
+            {**END, 'kernel/console/console.lu': 'fn words(pml4: u64, buf: u64, k: u64) {\n    var j: u64 = 0\n'
+             '    while j < k {\n        uaccess.put(pml4, buf + j * 4, j, 4)\n        j += 1\n    }\n}\n'}, True, True,
+            want_d=True)
+        run('(d) a run copied by copy_out inside a loop: green',
+            {**END, 'kernel/console/console.lu': 'pub fn oq_take(t: u64, pml4: u64, buf: u64, k: u64) -> u64 {\n'
+             '    var j: u64 = 0\n    while j < k {\n        let c = run_len(t, j, k)\n'
+             '        let _ok = uaccess.copy_out(pml4, buf + j, q_at(t, j), c)\n        j += c\n    }\n    k\n}\n'},
+            True, True, want_d=True)
+        run('(d) the same per-byte loop outside kernel/console: green (outside the clause\'s scope)',
+            {**END, 'kernel/files/files.lu': OQ.replace('oq_take', 'kmsg_read')}, True, True, want_d=True)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
