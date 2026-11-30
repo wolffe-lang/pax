@@ -681,7 +681,7 @@ fn phys(v: u64, j: u64) -> u64 {
     var hi = kept(v)
     while lo < hi {
         let mid = lo + (hi - lo) / 2
-        let a = run_at(v, mid, false)
+        let a = run_at(v, if mid > RUN_FIRST { mid - 1 } else { mid }, false)
         if a == 0 {
             return 0
         }
