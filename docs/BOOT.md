@@ -255,7 +255,10 @@ printing separate from the medium line.
 `cmdline: quiet` (px15's word) keeps a program's ordinary life (its exec,
 its exit, the first system call PAX lacks, and since px96 a write's -EBADF
 or -EFAULT) off the live screen, where the installer draws its pages;
-refusals and faults still print.
+refusals and faults are still written. Since the owned console
+(notes/console-ownership.md) no kernel line draws on the screen while a
+session owns it (the installer's pages included), whatever its level; they
+are on COM1 and in `dmesg`. A panic still draws.
 The kernel names itself under its banner whatever the medium (px87,
 pax#176): `kernel: <commit> sha256 <digest>, <n> bytes`, the commit
 `tools/build-kernel` wrote into the ELF and the SHA-256 of the file Limine
