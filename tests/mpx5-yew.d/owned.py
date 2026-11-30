@@ -144,7 +144,9 @@ def judge_refuse(data, marks, before, after):
     ring = ring_after_session(data) or []
     if m and (b'<4>' + m[0].rstrip(b'\r\n')) not in ring:
         why.append('the refusal is not in the ring at <4>')
-    if not re.search(rb'(?m)^KLOG-REFUSED r=-1 errno=25\r?$', data):
+    # The probe writes its report right after the screen's restore, on that line (no anchor at a
+    # line's start), and the tty maps its CR LF to CR CR LF.
+    if not re.search(rb'(?m)KLOG-REFUSED r=-1 errno=25\r*$', data):
         why.append('the probe was not told -ENOTTY')
     return why
 
