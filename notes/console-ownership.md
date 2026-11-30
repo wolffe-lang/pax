@@ -132,7 +132,7 @@ marker, in the probe's red-on-blue pen); the `PANIC` line follows two rows down 
 the probe's pen. The row therefore holds the marker's row unchanged, the `mce: bank 1` line above the
 panic and the panic line's cells grey on black; each of the three is red at trunk.
 
-### Two more, found by the first hosted run of every suite
+### Three more, found by the first hosted run of every suite
 
 - The prediction's list of existing rows that held the old drawing named mpx6-usb's R3, R4 and R5 and
   missed mpx5-burrowd's B43, which required a warning written to /dev/kmsg to be drawn on the console
@@ -143,6 +143,11 @@ panic and the panic line's cells grey on black; each of the three is red at trun
   its `KLOG-REFUSED r=-1 errno=25` report right after the screen's restore, on that line, and the tty
   doubles its carriage return, so a pattern anchored at a line's start never matched. The screen and
   ring parts passed. The judge's self-test now holds COM1 as the probe writes it (red first).
+- The harness series moved every replay that compares a screendump with COM1 to the owned view but
+  tests/mpx5-yew's own Y2 (the probe's halted screen), written inline in the suite rather than in a
+  checker. At the change's head Y2 failed on all four legs; its picture is exactly the owned replay of
+  the boot and not the plain one (and the reverse at a head without the kernel change). Y2 now replays
+  with `--owned` like the rest.
 
 ## Rows and plants
 
