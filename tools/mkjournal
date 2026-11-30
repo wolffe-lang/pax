@@ -11,6 +11,9 @@
 #   tools/mkjournal IMAGE [--offset BYTES] --dump   print the journal as read
 #   tools/mkjournal IMAGE [--offset BYTES] --commits every commit block in it
 #   tools/mkjournal IMAGE [--offset BYTES] --tear=SEQ  tear commit SEQ
+#   tools/mkjournal IMAGE [--offset BYTES] --map    the journal's places:
+#                          `jsb P`, `run L P N` a coalesced run, `node P`
+#                          an extent tree block of inode 8
 #
 # IMAGE holds an ext3 volume at --offset (default 0: the image is the
 # volume; a GPT disk's partition 2 from tools/mkgpt --print otherwise).
@@ -36,6 +39,29 @@
 #                          open when the machine stops)
 #   recover                set needs_recovery (INCOMPAT_RECOVER) in the
 #                          ext2 superblock
+#
+# and, for logs a careful replay must refuse (the extent journal's replay
+# rows, tests/mpx6-journal.d/wxr.py):
+#
+#   writes START N FILL    N tagged blocks, START to START+N-1, each FILL
+#   write journal:J FILL   a tag naming the journal's own block J (its
+#                          physical block); jnode:K names the K-th block
+#                          of inode 8's extent tree (index or leaf)
+#   patch BLOCK OFF HEX... a tagged copy of the volume's block BLOCK as it
+#                          is now, with HEX's bytes at byte OFF (pairs)
+#   tagflags HEX           the next tag's flags gain HEX (DELETED 4, ...)
+#   nolast                 the transaction's last tag has no LAST_TAG
+#   crossing               the transaction's tags in one descriptor whose
+#                          last tag, without SAME_UUID, ends 4 bytes into
+#                          its UUID at the block's end (it needs exactly
+#                          (bs-44)//8+2 writes)
+#   revokes START N        N revocations, START to START+N-1 (a
+#                          revocation block holds (bs-16)/4; more take
+#                          more blocks)
+#   revcount N             the transaction's first revocation block's
+#                          count field is N, whatever it holds
+#
+# Sequence numbers are 32 bits: the one after ffffffff is 0.
 #
 # The block after the last one written is zeroed, so a replay stops
 # there. --dump prints the superblock's fields and each transaction found
@@ -78,6 +104,7 @@ class Vol:
         self.jino = struct.unpack_from("<I", sb, 0xE0)[0]
         if not compat & 0x4 or self.jino == 0:
             die("the volume has no journal (has_journal, s_journal_inum)")
+        self.nodes = []
         self.map = self.inode_blocks(self.jino)
 
     def read_at(self, pos, n):
@@ -144,6 +171,7 @@ class Vol:
         # k's offset in it; every block of the journal must be mapped.
         out = [0] * n
         seen = set()
+        self.nodes = []
 
         def node(raw, want):
             magic, entries, _mx, depth = struct.unpack_from("<HHHH", raw, 0)
@@ -164,6 +192,7 @@ class Vol:
                     if child in seen:
                         die("journal inode %d: extent block %d named twice" % (ino, child))
                     seen.add(child)
+                    self.nodes.append(child)
                     node(self.block(child), depth - 1)
         node(root, None)
         if 0 in out:
@@ -233,13 +262,16 @@ def dump(v):
                 tags.append("%d%s" % (bn, "e" if fl & F_ESCAPE else ""))
         elif t == T_REVOKE:
             cnt = struct.unpack_from(">I", blk, 12)[0]
+            if cnt < 16 or cnt > v.bs or (cnt - 16) % 4:
+                print("end at %d (a revocation block's count %d)" % (pos, cnt))
+                break
             revs += [str(x) for x in struct.unpack_from(">%dI" % ((cnt - 16) // 4), blk, 16)]
         elif t == T_COMMIT:
             sec = struct.unpack_from(">Q", blk, 0x30)[0]
             nsec = struct.unpack_from(">I", blk, 0x38)[0]
             print("tx %d: %d tags [%s], %d revoked [%s], commit at %d.%09d" % (seq, len(tags), " ".join(tags), len(revs), " ".join(revs), sec, nsec))
             tags, revs = [], []
-            seq += 1
+            seq = (seq + 1) & 0xFFFFFFFF
         else:
             print("end at %d (block type %d)" % (pos, t))
             break
@@ -247,6 +279,36 @@ def dump(v):
         seen += 1
     if tags or revs:
         print("tx %d: %d tags [%s], %d revoked [%s], no commit" % (seq, len(tags), " ".join(tags), len(revs), " ".join(revs)))
+
+
+def target(v, word, ln):
+    # A tag's volume block: a number, or journal:J (the journal's block J),
+    # or jnode:K (the K-th block of inode 8's extent tree).
+    if word.startswith("journal:"):
+        j = int(word.split(":", 1)[1])
+        if j >= len(v.map):
+            die("line %d: the journal has no block %d" % (ln, j))
+        return v.map[j]
+    if word.startswith("jnode:"):
+        k = int(word.split(":", 1)[1])
+        if k >= len(v.nodes):
+            die("line %d: inode 8's extent tree has %d blocks, not %d" % (ln, len(v.nodes), k + 1))
+        return v.nodes[k]
+    return int(word)
+
+
+def places(v):
+    print("jsb %d" % v.map[0])
+    rl = rp = rn = None
+    for j, p in enumerate(v.map + [None]):
+        if rn is not None and p is not None and p == rp + rn:
+            rn += 1
+            continue
+        if rn is not None:
+            print("run %d %d %d" % (rl, rp, rn))
+        rl, rp, rn = j, p, 1
+    for p in v.nodes:
+        print("node %d" % p)
 
 
 def write(v, spec):
@@ -279,48 +341,86 @@ def write(v, spec):
         elif op == "tx":
             if pos is None:
                 die("line %d: tx before start" % ln)
-            tx = {"seq": seq, "writes": [], "revokes": []}
+            tx = {"seq": seq, "writes": [], "revokes": [], "flags": 0, "nolast": False, "crossing": False,
+                  "revcount": None}
         elif op == "write":
             fill = w[2]
             if fill == "magic":
                 data = struct.pack(">I", MAGIC) + bytes([0x5a]) * (v.bs - 4)
             else:
                 data = bytes([int(fill, 16)]) * v.bs
-            tx["writes"].append((int(w[1]), data))
+            tx["writes"].append((target(v, w[1], ln), data, tx["flags"]))
+            tx["flags"] = 0
+        elif op == "writes":
+            for k in range(int(w[2])):
+                tx["writes"].append((int(w[1]) + k, bytes([int(w[3], 16)]) * v.bs, 0))
+        elif op == "patch":
+            bn = int(w[1])
+            data = bytearray(v.block(bn))
+            if len(w) < 4 or len(w) % 2 != 0:
+                die("line %d: patch BLOCK OFF HEX..." % ln)
+            for k in range(2, len(w), 2):
+                at, by = int(w[k]), bytes.fromhex(w[k + 1])
+                data[at:at + len(by)] = by
+            tx["writes"].append((bn, bytes(data), tx["flags"]))
+            tx["flags"] = 0
+        elif op == "tagflags":
+            tx["flags"] = int(w[1], 16)
+        elif op == "nolast":
+            tx["nolast"] = True
+        elif op == "crossing":
+            tx["crossing"] = True
         elif op == "revoke":
             tx["revokes"] += [int(x) for x in w[1:]]
+        elif op == "revokes":
+            tx["revokes"] += [int(w[1]) + k for k in range(int(w[2]))]
+        elif op == "revcount":
+            tx["revcount"] = int(w[1])
         elif op in ("commit", "torn", "end"):
             if tx["writes"]:
                 per = (v.bs - 12 - 16) // 8
                 ws = tx["writes"]
+                if tx["crossing"]:
+                    per = len(ws)
+                    if per != (v.bs - 44) // 8 + 2:
+                        die("line %d: crossing needs %d writes, not %d" % (ln, (v.bs - 44) // 8 + 2, per))
                 for c in range(0, len(ws), per):
                     chunk = ws[c:c + per]
                     d = bytearray(v.bs)
                     d[0:12] = header(T_DESC, seq)
                     o = 12
-                    for i, (bn, data) in enumerate(chunk):
+                    for i, (bn, data, extra) in enumerate(chunk):
                         fl = 0 if i == 0 else F_SAME
+                        if tx["crossing"] and i == len(chunk) - 1:
+                            fl = 0
                         if data[:4] == struct.pack(">I", MAGIC):
                             fl |= F_ESCAPE
-                        if i == len(chunk) - 1:
+                        if i == len(chunk) - 1 and not (tx["nolast"] and c + per >= len(ws)):
                             fl |= F_LAST
+                        fl |= extra
                         struct.pack_into(">IHH", d, o, bn, 0, fl)
                         o += 8
-                        if i == 0:
-                            d[o:o + 16] = uuid
+                        if not fl & F_SAME:
+                            room = min(16, v.bs - o)
+                            d[o:o + room] = uuid[:room]
                             o += 16
                     v.jput(pos, bytes(d))
                     pos = nxt(pos)
-                    for bn, data in chunk:
+                    for bn, data, _x in chunk:
                         if data[:4] == struct.pack(">I", MAGIC):
                             data = bytes(4) + data[4:]
                         v.jput(pos, data)
                         pos = nxt(pos)
-            if tx["revokes"]:
+            per = (v.bs - 16) // 4
+            for c in range(0, len(tx["revokes"]), per):
+                chunk = tx["revokes"][c:c + per]
                 r = bytearray(v.bs)
                 r[0:12] = header(T_REVOKE, seq)
-                struct.pack_into(">I", r, 12, 16 + 4 * len(tx["revokes"]))
-                for i, bn in enumerate(tx["revokes"]):
+                count = 16 + 4 * len(chunk)
+                if c == 0 and tx["revcount"] is not None:
+                    count = tx["revcount"]
+                struct.pack_into(">I", r, 12, count)
+                for i, bn in enumerate(chunk):
                     struct.pack_into(">I", r, 16 + 4 * i, bn)
                 v.jput(pos, bytes(r))
                 pos = nxt(pos)
@@ -333,7 +433,7 @@ def write(v, spec):
                     cb[0:512] = bytes(512)
                 v.jput(pos, bytes(cb))
                 pos = nxt(pos)
-            seq += 1
+            seq = (seq + 1) & 0xFFFFFFFF
             tx = None
         else:
             die("line %d: %s" % (ln, line))
@@ -373,12 +473,14 @@ def main(argv):
         off = int(args[2])
         args = [args[0]] + args[3:]
     if len(args) != 2:
-        die("usage: mkjournal IMAGE [--offset BYTES] (SPEC | --dump | --commits | --tear=SEQ)")
+        die("usage: mkjournal IMAGE [--offset BYTES] (SPEC | --dump | --commits | --map | --tear=SEQ)")
     v = Vol(args[0], off)
     if args[1] == "--dump":
         dump(v)
     elif args[1] == "--commits":
         commits(v)
+    elif args[1] == "--map":
+        places(v)
     elif args[1].startswith("--tear="):
         tear(v, int(args[1].split("=", 1)[1]))
     else:
