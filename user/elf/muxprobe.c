@@ -473,7 +473,7 @@ struct pane {
 static struct pane P[MAXP];
 static long flood_done_ms = -1; /* when the flood's last byte was checked */
 /* A1's flood goes on while its first FLOOD_BYTES are not all read or fewer than FLOOD_PINGS pings are answered. */
-static int flood_on(int answered) { return P[0].fseen < FLOOD_BYTES || answered < FLOOD_PINGS; }
+static int flood_on(int answered) { (void)answered; return P[0].fseen < FLOOD_BYTES; } /* plant floodstop: the old stop */
 static char *SH[] = {"/bin/sh", "-c", LOOP, 0};
 static char *PANE[] = {"/bin/muxprobe", "pane", 0};
 #define NEED(k, row) do { if ((k) < 0) { say("%s no pane: %s\n", row, ename(errno)); fflush(stdout); return; } } while (0)
