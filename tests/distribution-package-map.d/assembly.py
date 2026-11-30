@@ -51,7 +51,8 @@ def replay(repo, work, reference=None):
                            ('scent', ['scent', 'egrep', 'fgrep']), ('lope', ['lope']), ('aspen', ['aspen']),
                            ('lupin', ['lupin']), ('lobo', ['lobo']), ('sniff', ['sniff']),
                            ('trash', ['trash']), ('auth', ['su', 'sudo', 'passwd', 'login']),
-                           ('alpha', ['alpha']), ('pxg', ['pxg']), ('ligature', ['ligature'])]:
+                           ('alpha', ['alpha']), ('pxg', ['pxg']), ('ligature', ['ligature']),
+                           ('warren', ['warren'])]:
         built(project, names)
     write(tree / 'user/wolf.sums', (inputs / 'wolf/sums.txt').read_bytes())
     write(tree / 'user/wolf-link.sums', b'')
