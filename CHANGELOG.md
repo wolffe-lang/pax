@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Bounded admission for extent-volume transactions, behind a test entry**. The journal of an extent volume can
+  admit one whole metadata operation at a time: the caller plans its distinct blocks, frees and groups; admission
+  refuses with EFBIG past 128 distinct metadata blocks, 256 revocations or 64 guarded groups (alone, or with the
+  running transaction once its previous complete transaction is committed), with ENOMEM when the cache cannot hold
+  the operation's peak beside what other volumes hold plus 16 spare buffers, and otherwise pins every planned buffer,
+  makes the spare ones and takes the guard snapshots before anything changes. Changes go only through the token it
+  hands back; a commit asked while an operation is open writes nothing; misuse after a change aborts the journal.
+  A freed block joins its group's guard bit by bit. The buffer cache gains a reservation pin that nothing before
+  this sets. Only a white-box test kernel reaches it: an `ext4` mount stays read-only and a read-write remount
+  stays EROFS. 4 KiB blocks only, a stated limit of this first profile. ext2 and ext3 are unchanged. Rows:
+  tests/mpx6-journal's WX rows (`--only wx`); notes/w1-reservation.md.
+
 - **ext3 journals in any number of pieces** (pax#609). A mount kept a journal's contiguous pieces in a 64-entry
   table and refused the mount past it, at every mount. mke2fs maps an ext3 journal with indirect blocks placed inline,
   so its default journal is in 67 pieces at 32 GiB and 265 at 128 GiB, and no mke2fs-made ext3 volume of 32 GiB or more
