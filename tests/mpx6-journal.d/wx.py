@@ -101,7 +101,7 @@ class Rows:
         run([self.root / "tools/mkimage", self.a.kernel, iso])
         serial = self.out / "serial.txt"
         argv = [self.root / "tools/qemu-halt", "--firmware", self.a.firmware, "--serial", serial,
-                "--timeout", "600", "--elf", self.a.kernel, "--marker", "WX DONE|PANIC .*",
+                "--timeout", "600", "--elf", self.a.kernel, "--marker", "WX DONE|.*PANIC .*",
                 "--qemu", "-m", "--qemu", "512M"]
         for k, path in enumerate((self.A, self.B, self.C, self.D)):
             argv += ["--qemu", "-drive", "--qemu", f"file={path},if=none,id=d{k},format=raw",
@@ -112,9 +112,10 @@ class Rows:
         for line in text.splitlines():
             m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
             if m:
-                self.facts[m[1]] = {k: (None if v == "na" else int(v)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
+                self.facts[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
         done = "WX DONE" in text
-        panic = re.search(r"^PANIC .*", text, re.M)
+        # A panic in the middle of a facts line ends that line (the marker matches it anywhere).
+        panic = re.search(r"PANIC .*", text)
         self.row("WX-boot", done and not panic and r.returncode == 0,
                  "the test kernel ran every row and halted" + ("" if done else ": no WX DONE")
                  + (": " + panic[0] if panic else "") + ("" if r.returncode == 0 else f": qemu-halt exit {r.returncode}"))
