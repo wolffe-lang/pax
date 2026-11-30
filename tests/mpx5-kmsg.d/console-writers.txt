@@ -1,0 +1,71 @@
+# tests/mpx5-kmsg.d/console-writers.txt — CONSOLE-WRITERS' committed list (console-census.py).
+# Every way a byte reaches the screen, and who may say the machine is dying
+# (notes/console-ownership.md). One line each: KIND WHAT FILE FUNCTION.
+# A caller, user or panic path the tree has and this list lacks fails by name,
+# as does one this list has and the tree lacks. Adding a line here is a review:
+# say in the change why the new path keeps the rule.
+
+# Kernel lines: kernel/log is the one path. `route` decides each line at its
+# first byte (an owned console: the wire alone; a dying machine: the screen).
+call serial.put kernel/log/log.lu emit
+call serial.put kernel/log/log.lu end
+call serial.put kernel/log/log.lu inject
+call serial.put_wire kernel/log/log.lu emit
+call serial.put_wire kernel/log/log.lu end
+call serial.put_wire kernel/log/log.lu inject
+call screen.panic_reset kernel/log/log.lu route
+call log.inject kernel/files/files.lu kmsg_finish        # a program's write to /dev/kmsg
+
+# serial's two writers hand each byte to the screen: every kernel line, and the
+# session's own output.
+call screen.put kernel/serial/serial.lu put
+call screen.put kernel/serial/serial.lu put_tty
+
+# The session's own output and echo (the console terminal's).
+call serial.put_tty kernel/user/user.lu write             # write(2) on the console
+call serial.put_tty kernel/console/console.lu raw_out     # the line discipline's echo
+call serial.put_tty kernel/console/console.lu put_kernel  # sendfile(2) to the console
+call screen.batch_begin kernel/user/user.lu write
+call screen.batch_end kernel/user/user.lu write
+call screen.batch_begin kernel/console/console.lu put_kernel
+call screen.batch_end kernel/console/console.lu put_kernel
+
+# Not text: the mouse pointer (an arrow over one cell, no cell changed).
+call screen.pointer kernel/console/console.lu pointer_drain
+
+# The boot's attach (the clear and the early buffer's replay), and the halt's
+# release of a held write's drawing.
+call screen.attach kernel/fb/fb.lu start
+call screen.release kernel/panic/panic.lu halt
+
+# The triage screen, only under the command-line word `triage`.
+call triage.step kernel/kmain_console.lu kmain
+call triage.fatal kernel/interrupts/interrupts.lu fatal
+call triage.halted kernel/panic/panic.lu halt
+
+# A test kernel's own screen check (kmain_metal_screen, never shipped).
+call screen.attach kernel/kmain_metal_screen.lu kmain
+call screen.put kernel/kmain_metal_screen.lu kmain
+
+# The framebuffer's address: drawn on by kernel/fb (mapped, then handed to
+# screen.attach) and kernel/screen (the early screen); printed by bootmark and
+# procfs; Limine's request defined by boot/start.S, read by boot_info and by
+# boot/triage.S (which draws only under `triage`).
+fb boot_info.fb_address kernel/fb/fb.lu start
+fb boot_info.fb_address kernel/fb/fb.lu judge
+fb boot_info.fb_address kernel/fb/fb.lu report
+fb boot_info.fb_address kernel/screen/screen.lu early_start
+fb boot_info.fb_address kernel/bootmark/bootmark.lu fb_physical
+fb boot_info.fb_address kernel/bootmark/bootmark.lu put_fb
+fb boot_info.fb_address kernel/procfs/procfs.lu put_fb
+fb limine_framebuffer_request boot/start.S -
+fb limine_framebuffer_request boot/triage.S -
+fb limine_framebuffer_request kernel/boot_info/boot_info.lu <module>
+fb limine_framebuffer_request kernel/boot_info/boot_info.lu request
+
+# The paths that write a PANIC line, each marking the machine as dying first.
+fatal log.fatal kernel/panic/panic.lu fail
+fatal log.fatal kernel/panic/panic.lu wolf_trap
+fatal log.fatal kernel/interrupts/interrupts.lu fatal
+fatal log.fatal kernel/interrupts/interrupts.lu overflow
+fatal log.fatal kernel/sched/sched.lu take_next
