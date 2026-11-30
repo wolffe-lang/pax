@@ -96,7 +96,7 @@ on:
         type: string
         default: ""
       accel:
-        description: "kvm: the seventeen KVM suites open /dev/kvm and require it (the default); tcg: every suite on TCG, to recheck a red"
+        description: "kvm: the sixteen KVM suites open /dev/kvm and require it (the default); tcg: every suite on TCG, to recheck a red"
         type: choice
         options: [kvm, tcg]
         default: kvm
@@ -7171,15 +7171,15 @@ jobs:
   # is not done and one or two processors' panics, each stopping every
   # processor; the shipped kernel ignores the same words. A job of its own
   # (the firmware job, where the processor census runs, sits at its cap).
-  # A KVM suite (pax#592): when the plan says kvm=yes the job opens the
-  # runner's /dev/kvm first and requires it (tools/kvm-open stops the job
-  # by name when it does not open, and every boot after it refuses TCG),
-  # so its timed bounds are gated where its processors fit the runner's
-  # CPUs and printed elsewhere; under kvm=no (the weekly run, accel=tcg)
-  # the truth rows gate and the timed bounds are printed. The job summary
-  # says which accelerator its guests ran on. SMP-BUILD is NOT-RUN here by
-  # design: its bound is a wall-time ratio, gated in a record on a
-  # reserved host with KVM.
+  # TCG by name (pax#592): every boot runs on TCG (PAX_ACCEL=tcg) whatever
+  # the plan's kvm says, and the job summary says so and why. Under the
+  # runner's nested KVM, SMP-SIGNAL's SIGKILL bound (2 ms) read 2.6 to
+  # 3.5 ms with the dying process's console line inside its interval,
+  # where bare-metal KVM reads 0.4 to 0.6 ms and the runner's other timed
+  # rows are about twice bare metal's: the bound is not qualified for
+  # nested KVM yet. So the truth rows gate and the timed bounds are
+  # printed. SMP-BUILD is NOT-RUN here by design: its bound is a
+  # wall-time ratio, gated in a record on a reserved host with KVM.
   mpx6-smp:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-smp')
@@ -7187,15 +7187,14 @@ jobs:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
       SMP_SCALING: skip
+      PAX_ACCEL: tcg
+      PAX_ACCEL_WHY: "SMP-SIGNAL's SIGKILL bound is not qualified for a hosted runner's nested KVM (pax#592)"
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 180 || 90 }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - if: needs.plan.outputs.kvm == 'yes'
-        run: tools/kvm-open
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
