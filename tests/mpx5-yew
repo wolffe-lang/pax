@@ -46,7 +46,9 @@
 #      for pixel and cell for cell — screen-ref draws each class as a
 #      Linux VT does, held to the VT's own cells by tests/mpx5-screen
 #      (px58's row read every class but CR, LF and SGR 1 7 31 91 41 39 49
-#      as dropped: px59 serves them).
+#      as dropped: px59 serves them). The replay is the owned one
+#      (`--owned`): the kernel's own lines inside each run's session are on
+#      COM1 but not on the screen the session owns (notes/console-ownership.md).
 #   Y3 the keyboard's keys (`termwolf ps2`): the arrows, Home, End, PgUp,
 #      PgDn, Insert and Delete, (px59) the function keys, the modified
 #      arrows and editing keys, Shift's and Ctrl's function keys, left
@@ -635,10 +637,10 @@ for leg in $legs; do
                 || bad "Y1 $id screen: the bytes differ from the container's"
             if [ -f "$dump" ]; then
                 size=$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(64).split(); print("%sx%s" % (d[1].decode(), d[2].decode()))' "$dump")
-                if r=$(python3 "$PAX_ROOT/tools/screen-ref" --from 'PAX: the console' --size "$size" --compare "$dump" "$log" 2>&1); then
+                if r=$(python3 "$PAX_ROOT/tools/screen-ref" --owned --from 'PAX: the console' --size "$size" --compare "$dump" "$log" 2>&1); then
                     say "PASS Y2 $id: the halted screen, termwolf's escape classes last, is screen-ref's picture of the boot's bytes: $(printf '%s\n' "$r" | sed -n 's/^screen-ref: IDENTICAL: .* equals the reference, //p')"
                 else
-                    bad "Y2 $id: $(printf '%s' "$r" | tail -n 1)"
+                    bad "Y2 $id: $(printf '%s\n' "$r" | grep -m1 'DIFFERENT' || printf '%s\n' "$r" | tail -n 1)"
                 fi
             else
                 bad "Y2 $id: no screendump"
