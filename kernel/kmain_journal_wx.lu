@@ -1,0 +1,1136 @@
+//! member: false
+// W1's reservation rows (tests/mpx6-journal's WX rows, tests/mpx6-journal.d/wx.py): a white-box test
+// kernel that drives kernel/journal and kernel/block through one operation at a time on extent
+// volumes, as notes/w1-reservation.md says. Four raw virtio disks, told apart by their labels: A
+// (wxA) the 4 KiB extent profile in 66 groups with its journal, B (wxB) a plain ext3, C (wxC) and D
+// (wxD) small extent volumes whose journals two rows end aborted. Each row prints one line of
+// facts, `WX <row> key=value ...`; wx.py judges them and checks A and B with pinned e2fsck after the
+// guest closed their journals. Nothing here is reachable from a production kernel: tests/mpx6-ext2's
+// seam row allows this file by name.
+//
+// The adapter (the `ad_` functions) is the one place that names the operation calls. This is its
+// rows-first form, against the base that has no reservation: an admission that admits everything,
+// a modification that is a plain cache read joined to the running transaction, a free that is
+// `protect` and `freed`, no pins and no tokens to ask about (said `na`).
+use block
+use clock
+use ext2
+use frames
+use interrupts
+use journal
+use klock
+use log
+use paging
+use panic
+use pci
+use serial
+
+const BS: u64 = 4096
+const NOW: u64 = 1700000000
+const NOWNS: u64 = 1700000000000000000
+/// An answer the base has no way to give (printed `na`).
+const NA: u64 = 0x7fffffffffffffff
+/// Key classes (kernel/ext2's `wx_key`): superblock, descriptor, block bitmap, inode bitmap,
+/// inode table, tree or directory block.
+const CL_S: u64 = 1
+const CL_G: u64 = 2
+const CL_B: u64 = 3
+const CL_U: u64 = 4
+const CL_I: u64 = 5
+const CL_T: u64 = 6
+
+// The context frame's words: 0 the keys the base admission was given, 1 its last token; 16 + 16 i
+// disk i's geometry (G_*); 256 on, the row's key list (256 keys).
+const C_KEYS: u64 = 0
+const C_TOK: u64 = 1
+const G_DEV: u64 = 0
+const G_VOL: u64 = 1
+const G_BPG: u64 = 2
+const G_IPG: u64 = 3
+const G_ITB: u64 = 4
+const G_GROUPS: u64 = 5
+const G_BLOCKS: u64 = 6
+const DA: u64 = 0
+const DB: u64 = 1
+const DC: u64 = 2
+const DD: u64 = 3
+
+fn neg(e: u64) -> u64 {
+    0xffffffffffffffff - e + 1
+}
+
+fn bad(x: u64) -> bool {
+    x >= 0x8000000000000000
+}
+
+fn r8(a: u64) -> u64 {
+    // # Safety: a byte of a cache buffer or the context frame, through the HHDM.
+    unsafe { (a as *u8).read_volatile() } as u64
+}
+
+fn w8(a: u64, x: u64) {
+    // # Safety: as `r8`.
+    unsafe { (a as *u8).write_volatile(x as u8) }
+}
+
+fn r32(a: u64) -> u64 {
+    // # Safety: as `r8`, four aligned bytes.
+    unsafe { (a as *u32).read_volatile() } as u64
+}
+
+fn r64(a: u64) -> u64 {
+    // # Safety: a word of the context frame or a chained frame, through the HHDM.
+    unsafe { (a as *u64).read_volatile() }
+}
+
+fn w64(a: u64, x: u64) {
+    // # Safety: as `r64`.
+    unsafe { (a as *u64).write_volatile(x) }
+}
+
+fn cw(cx: u64, w: u64) -> u64 {
+    r64(cx + w * 8)
+}
+
+fn put_cw(cx: u64, w: u64, x: u64) {
+    w64(cx + w * 8, x)
+}
+
+fn geo(cx: u64, i: u64, w: u64) -> u64 {
+    cw(cx, 16 + i * 16 + w)
+}
+
+fn put_geo(cx: u64, i: u64, w: u64, x: u64) {
+    put_cw(cx, 16 + i * 16 + w, x)
+}
+
+fn key(cx: u64, i: u64) -> u64 {
+    cw(cx, 256 + i)
+}
+
+fn put_key(cx: u64, i: u64, k: u64) {
+    put_cw(cx, 256 + i, k)
+}
+
+// --- the facts ---------------------------------------------------------------------------------
+
+fn row(name: str) {
+    log.put("WX ")
+    log.put(name)
+}
+
+fn kv(k: str, x: u64) {
+    log.put(" ")
+    log.put(k)
+    log.put("=")
+    if x == NA {
+        log.put("na")
+    } else {
+        log.dec(x as int)
+    }
+}
+
+fn kb(k: str, b: bool) {
+    kv(k, if b { 1 } else { 0 })
+}
+
+// --- the adapter (rows-first: the base) ---------------------------------------------------------
+
+fn ad_open(cx: u64, v: u64) -> u64 {
+    journal.begin(v)
+    if journal.active(v) { 0 } else { neg(5) }
+}
+
+fn ad_reset(cx: u64, v: u64) {
+    put_cw(cx, C_KEYS, 0)
+}
+
+fn ad_key(cx: u64, v: u64, blk: u64, class: u64, new: bool) -> u64 {
+    put_cw(cx, C_KEYS, cw(cx, C_KEYS) + 1)
+    0
+}
+
+fn ad_free(cx: u64, v: u64, start: u64, n: u64) -> u64 {
+    0
+}
+
+fn ad_group(cx: u64, v: u64, g: u64, bm: u64) -> u64 {
+    0
+}
+
+fn ad_admit(cx: u64, v: u64) -> u64 {
+    put_cw(cx, C_TOK, cw(cx, C_TOK) + 1)
+    cw(cx, C_TOK)
+}
+
+fn ad_modify(cx: u64, v: u64, d: u64, tok: u64, blk: u64, new: bool) -> u64 {
+    let a = if new { block.fresh(d, blk, BS) } else { block.get(d, blk, BS) }
+    if a == 0 {
+        return 0
+    }
+    if journal.meta(v, blk) != 0 {
+        return 0
+    }
+    a
+}
+
+fn ad_release(cx: u64, v: u64, d: u64, tok: u64, b: u64, g: u64, bm: u64) -> u64 {
+    let a = block.get(d, bm, BS)
+    if a == 0 {
+        return neg(5)
+    }
+    if !journal.protect(v, g, a) {
+        return neg(5)
+    }
+    journal.freed(v, b)
+    0
+}
+
+fn ad_finish(cx: u64, v: u64, tok: u64) -> u64 {
+    0
+}
+
+fn ad_cancel(cx: u64, v: u64, tok: u64) -> u64 {
+    0
+}
+
+fn ad_counted(cx: u64, v: u64) -> u64 {
+    cw(cx, C_KEYS)
+}
+
+fn ad_queued(cx: u64, v: u64) -> u64 {
+    NA
+}
+
+fn ad_where(cx: u64, v: u64, d: u64, blk: u64) -> u64 {
+    block.get(d, blk, BS)
+}
+
+fn ad_pinned(cx: u64, d: u64) -> u64 {
+    NA
+}
+
+fn ad_takeable(cx: u64) -> u64 {
+    NA
+}
+
+fn ad_generation(cx: u64, tok: u64) -> u64 {
+    tok
+}
+
+// --- the volumes' geometry ----------------------------------------------------------------------
+
+/// Group g's descriptor word at `off` on disk i (block 1 on: 4 KiB, first data block 0).
+fn gd(cx: u64, i: u64, g: u64, off: u64) -> u64 {
+    let a = block.get(geo(cx, i, G_DEV), 1 + (g * 32) / BS, BS)
+    if a == 0 {
+        panic.fail("wx: no descriptor block, group", g)
+    }
+    r32(a + (g * 32) % BS + off)
+}
+
+fn bitmap(cx: u64, i: u64, g: u64) -> u64 {
+    gd(cx, i, g, 0)
+}
+
+fn itable(cx: u64, i: u64, g: u64) -> u64 {
+    gd(cx, i, g, 8)
+}
+
+/// The first block at or after `from` of group g's data (past its inode table) that its bitmap
+/// says is free and that is not the journal's; 0 when none.
+fn free_block(cx: u64, i: u64, g: u64, from: u64) -> u64 {
+    let d = geo(cx, i, G_DEV)
+    let v = geo(cx, i, G_VOL)
+    let gs = g * geo(cx, i, G_BPG)
+    let ds = itable(cx, i, g) + geo(cx, i, G_ITB)
+    var b = if from > ds { from } else { ds }
+    let bm = bitmap(cx, i, g)
+    let end = gs + geo(cx, i, G_BPG)
+    while b < end && b < geo(cx, i, G_BLOCKS) {
+        let a = block.get(d, bm, BS)
+        if a == 0 {
+            panic.fail("wx: no bitmap, group", g)
+        }
+        let bit = b - gs
+        if (r8(a + bit / 8) >> (bit % 8)) & 1 == 0 && !journal.holds(v, b, 1) {
+            return b
+        }
+        b += 1
+    }
+    0
+}
+
+/// Disk k's label's first four bytes (s_volume_name, superblock offset 120).
+fn label(d: u64) -> u64 {
+    let a = block.get(d, 0, BS)
+    if a == 0 { 0 } else { r32(a + 1024 + 120) }
+}
+
+fn learn(cx: u64, i: u64, d: u64, v: u64) {
+    let a = block.get(d, 0, BS)
+    if a == 0 {
+        panic.fail("wx: no superblock, device", d)
+    }
+    let s = a + 1024
+    put_geo(cx, i, G_DEV, d)
+    put_geo(cx, i, G_VOL, v)
+    put_geo(cx, i, G_BLOCKS, r32(s + 4))
+    put_geo(cx, i, G_BPG, r32(s + 32))
+    put_geo(cx, i, G_IPG, r32(s + 40))
+    let isz = r32(s + 88) & 0xffff
+    put_geo(cx, i, G_ITB, (r32(s + 40) * isz + BS - 1) / BS)
+    let bpg = r32(s + 32)
+    put_geo(cx, i, G_GROUPS, (r32(s + 4) + bpg - 1) / bpg)
+}
+
+fn vol(cx: u64, i: u64) -> u64 {
+    geo(cx, i, G_VOL)
+}
+
+fn dev(cx: u64, i: u64) -> u64 {
+    geo(cx, i, G_DEV)
+}
+
+// --- one operation's pieces -------------------------------------------------------------------------
+
+/// Keys `n` inode table blocks of group g from table block `first` on, kept at the key list from
+/// `at`; the next free index.
+fn table_keys(cx: u64, i: u64, g: u64, first: u64, n: u64, at: u64) -> u64 {
+    let v = vol(cx, i)
+    let t = itable(cx, i, g)
+    var k: u64 = 0
+    while k < n {
+        put_key(cx, at + k, t + first + k)
+        let _r = ad_key(cx, v, t + first + k, CL_I, false)
+        k += 1
+    }
+    at + n
+}
+
+/// Every kept key from 0 to n modified in place (one byte written back as it was): how many the
+/// adapter handed out.
+fn modify_all(cx: u64, i: u64, tok: u64, n: u64) -> u64 {
+    let v = vol(cx, i)
+    let d = dev(cx, i)
+    var got: u64 = 0
+    var k: u64 = 0
+    while k < n {
+        let a = ad_modify(cx, v, d, tok, key(cx, k), false)
+        if a != 0 {
+            w8(a + 2048, r8(a + 2048))
+            got += 1
+        }
+        k += 1
+    }
+    got
+}
+
+fn commit(cx: u64, i: u64) -> u64 {
+    journal.commit(vol(cx, i), NOWNS)
+}
+
+// --- the rows ----------------------------------------------------------------------------------------
+
+/// WX-closed: the public gate stays shut.
+fn closed(cx: u64, asked_rw_ro: u64) {
+    let v = vol(cx, DA)
+    let ro0 = ext2.read_only(v)
+    let o = ad_open(cx, v)
+    let ro1 = ext2.read_only(v)
+    let rw = ext2.remount(v, false, NOW)
+    row("closed")
+    kv("mount_ro", asked_rw_ro)
+    kv("ro_after_open", ro1)
+    kv("ro_before_open", ro0)
+    kv("open", o)
+    kv("remount_rw", rw)
+    log.end()
+}
+
+/// WX-frames: real frame exhaustion before the cache has made its buffers.
+fn frames_row(cx: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    let made = block.buffers()
+    let n = if made + 1 < 128 { made + 1 } else { 128 }
+    ad_reset(cx, v)
+    let _k = table_keys(cx, DA, 2, 0, n, 0)
+    let run0 = journal.running(v)
+    // Every free frame taken, each holding the address of the one before (a chain to give back).
+    var last: u64 = 0
+    var held: u64 = 0
+    while true {
+        let pa = frames.alloc() else 0
+        if pa == 0 { break }
+        w64(pa + frames.hhdm(), last)
+        last = pa
+        held += 1
+    }
+    let none = frames.free_count() == 0
+    let tok = ad_admit(cx, v)
+    let pinned = ad_pinned(cx, d)
+    let run1 = journal.running(v)
+    var got: u64 = 0
+    if !bad(tok) {
+        got = modify_all(cx, DA, tok, n)
+        let _f = ad_finish(cx, v, tok)
+    }
+    while last != 0 {
+        let next = r64(last + frames.hhdm())
+        frames.free(last)
+        last = next
+    }
+    row("frames")
+    kv("made", made)
+    kv("keys", n)
+    kb("exhausted", none && held > 0)
+    kv("admit", tok)
+    kv("pinned_after", pinned)
+    kv("running_before", run0)
+    kv("running_after_admit", run1)
+    kv("modified", got)
+    log.end()
+    let _c = commit(cx, DA)
+}
+
+/// WX-M-<n>: n distinct inode table blocks in one operation.
+fn m_row(cx: u64, name: str, n: u64) {
+    let v = vol(cx, DA)
+    ad_reset(cx, v)
+    let _k = table_keys(cx, DA, 0, 0, n, 0)
+    let run0 = journal.running(v)
+    let tok = ad_admit(cx, v)
+    let run1 = journal.running(v)
+    let pinned = ad_pinned(cx, dev(cx, DA))
+    var got: u64 = 0
+    if !bad(tok) {
+        got = modify_all(cx, DA, tok, n)
+        let _f = ad_finish(cx, v, tok)
+    }
+    let c = commit(cx, DA)
+    row(name)
+    kv("keys", n)
+    kv("admit", tok)
+    kv("counted", ad_counted(cx, v))
+    kv("running_before", run0)
+    kv("running_after_admit", run1)
+    kv("pinned_after_admit", pinned)
+    kv("modified", got)
+    kv("commit", c)
+    log.end()
+}
+
+/// WX-dedup: 131 key calls, 128 distinct; and one block claimed in two classes.
+fn dedup(cx: u64) {
+    let v = vol(cx, DA)
+    ad_reset(cx, v)
+    let _at = table_keys(cx, DA, 1, 0, 125, 0)
+    let _g0 = ad_key(cx, v, 1, CL_G, false) // group 0's descriptor
+    let _g65 = ad_key(cx, v, 1 + (65 * 32) / BS, CL_G, false) // group 65's: the same block
+    let _s = ad_key(cx, v, 0, CL_S, false)
+    let _i0 = ad_key(cx, v, key(cx, 0), CL_I, false) // the root's table block again
+    let _b3 = ad_key(cx, v, bitmap(cx, DA, 3), CL_B, false)
+    let _b3b = ad_key(cx, v, bitmap(cx, DA, 3), CL_B, false)
+    let tok = ad_admit(cx, v)
+    let counted = ad_counted(cx, v)
+    var c1: u64 = 0
+    if !bad(tok) {
+        c1 = ad_cancel(cx, v, tok)
+    }
+    ad_reset(cx, v)
+    let x = itable(cx, DA, 1) + 200
+    let a1 = ad_key(cx, v, x, CL_I, false)
+    let a2 = ad_key(cx, v, x, CL_B, false)
+    let tok2 = ad_admit(cx, v)
+    var c2: u64 = 0
+    if !bad(tok2) {
+        c2 = ad_cancel(cx, v, tok2)
+    }
+    row("dedup")
+    kv("calls", 131)
+    kv("admit", tok)
+    kv("counted", counted)
+    kv("cancel", c1)
+    kv("alias_first", a1)
+    kv("alias_second", a2)
+    kv("alias_admit", tok2)
+    kv("alias_cancel", c2)
+    kv("running", journal.running(v))
+    log.end()
+}
+
+/// WX-pin-churn: a reserved key outlives 600 other reads.
+fn churn(cx: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    let k = itable(cx, DA, 3) + 7
+    ad_reset(cx, v)
+    let _r = ad_key(cx, v, k, CL_I, false)
+    let tok = ad_admit(cx, v)
+    let va0 = ad_where(cx, v, d, k)
+    let m0 = block.counter(block.K_MISSES)
+    let e0 = block.counter(block.K_EVICTS)
+    let base = itable(cx, DA, 6) + geo(cx, DA, G_ITB)
+    var j: u64 = 0
+    var reads: u64 = 0
+    while j < 600 {
+        if block.get(d, base + j, BS) != 0 {
+            reads += 1
+        }
+        j += 1
+    }
+    let m1 = block.counter(block.K_MISSES)
+    let e1 = block.counter(block.K_EVICTS)
+    // Identity first: no store goes through an address the cache may have given away.
+    let w = if va0 == 0 { neg(28) } else { block.written(d, k, BS, va0) }
+    var same = false
+    if !bad(tok) && w == 0 {
+        let va1 = ad_modify(cx, v, d, tok, k, false)
+        same = va1 == va0
+        if va1 != 0 {
+            w8(va1 + 2048, r8(va1 + 2048))
+        }
+    }
+    if !bad(tok) {
+        let _f = ad_finish(cx, v, tok)
+    }
+    let c = commit(cx, DA)
+    row("pin-churn")
+    kv("admit", tok)
+    kb("address", va0 != 0)
+    kv("reads", reads)
+    kv("misses", m1 - m0)
+    kv("evicts", e1 - e0)
+    kv("written", w)
+    kb("same", same)
+    kv("commit", c)
+    log.end()
+}
+
+/// WX-cancel: a cancelled operation leaves the running transaction as it found it.
+fn cancel(cx: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    ad_reset(cx, v)
+    let _k = table_keys(cx, DA, 4, 0, 10, 0)
+    let tok1 = ad_admit(cx, v)
+    var got: u64 = 0
+    if !bad(tok1) {
+        got = modify_all(cx, DA, tok1, 10)
+        let _f = ad_finish(cx, v, tok1)
+    }
+    let run0 = journal.running(v)
+    ad_reset(cx, v)
+    let at = table_keys(cx, DA, 4, 0, 5, 0)
+    let _k2 = table_keys(cx, DA, 4, 20, 45, at)
+    let tok2 = ad_admit(cx, v)
+    let p0 = ad_pinned(cx, d)
+    let c1 = ad_cancel(cx, v, tok2)
+    let run1 = journal.running(v)
+    let p1 = ad_pinned(cx, d)
+    let c2 = ad_cancel(cx, v, tok2)
+    let m = ad_modify(cx, v, d, tok2, key(cx, 5), false)
+    if m != 0 {
+        w8(m + 2048, r8(m + 2048))
+    }
+    let run2 = journal.running(v)
+    let c = commit(cx, DA)
+    row("cancel")
+    kv("first_modified", got)
+    kv("running_before", run0)
+    kv("admit", tok2)
+    kv("pinned_admitted", p0)
+    kv("cancel", c1)
+    kv("running_after_cancel", run1)
+    kv("pinned_after_cancel", p1)
+    kv("cancel_again", c2)
+    kb("modify_after_cancel", m != 0)
+    kv("running_end", run2)
+    kv("commit", c)
+    log.end()
+}
+
+/// WX-union-boundary: an operation that fits alone but not beside the running transaction.
+fn union_row(cx: u64) {
+    let v = vol(cx, DA)
+    let _c0 = commit(cx, DA)
+    ad_reset(cx, v)
+    let _k = table_keys(cx, DA, 5, 0, 100, 0)
+    let tok1 = ad_admit(cx, v)
+    var got1: u64 = 0
+    if !bad(tok1) {
+        got1 = modify_all(cx, DA, tok1, 100)
+        let _f = ad_finish(cx, v, tok1)
+    }
+    let run0 = journal.running(v)
+    let cm0 = journal.book(v, 0)
+    let lg0 = journal.book(v, 1)
+    ad_reset(cx, v)
+    let _k2 = table_keys(cx, DA, 5, 200, 60, 0)
+    let tok2 = ad_admit(cx, v)
+    let cm1 = journal.book(v, 0)
+    let lg1 = journal.book(v, 1)
+    var got2: u64 = 0
+    if !bad(tok2) {
+        got2 = modify_all(cx, DA, tok2, 60)
+        let _f = ad_finish(cx, v, tok2)
+    }
+    let run1 = journal.running(v)
+    ad_reset(cx, v)
+    let _k3 = table_keys(cx, DA, 7, 0, 129, 0)
+    let tok3 = ad_admit(cx, v)
+    if !bad(tok3) {
+        let _x = ad_cancel(cx, v, tok3)
+    }
+    let cm2 = journal.book(v, 0)
+    let run2 = journal.running(v)
+    let failed = journal.failed(v)
+    let c = commit(cx, DA)
+    row("union-boundary")
+    kv("first_modified", got1)
+    kv("running_first", run0)
+    kv("admit", tok2)
+    kv("commits_between", cm1 - cm0)
+    kv("logged_between", lg1 - lg0)
+    kv("second_modified", got2)
+    kv("running_second", run1)
+    kv("admit_129", tok3)
+    kv("commits_after_denial", cm2 - cm1)
+    kv("running_after_denial", run2)
+    kb("failed", failed)
+    kv("commit", c)
+    log.end()
+}
+
+/// The R rows: 257 blocks of group 10's data logged in three commits, then frees of 257, 255 and
+/// 256 of them.
+fn r_rows(cx: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    let g: u64 = 10
+    let f0 = free_block(cx, DA, g, 0)
+    // The run must be free and the journal's nowhere in it.
+    var ok = f0 != 0
+    var j: u64 = 0
+    while ok && j < 257 {
+        ok = free_block(cx, DA, g, f0 + j) == f0 + j
+        j += 1
+    }
+    var part: u64 = 0
+    var setup_got: u64 = 0
+    var setup_commits: u64 = 0
+    while ok && part < 3 {
+        let first = part * 128
+        let n = if part == 2 { 1 } else { 128 }
+        ad_reset(cx, v)
+        var k: u64 = 0
+        while k < n {
+            put_key(cx, k, f0 + first + k)
+            let _r = ad_key(cx, v, f0 + first + k, CL_T, false)
+            k += 1
+        }
+        let tok = ad_admit(cx, v)
+        if !bad(tok) {
+            setup_got += modify_all(cx, DA, tok, n)
+            let _f = ad_finish(cx, v, tok)
+        }
+        if commit(cx, DA) == 0 {
+            setup_commits += 1
+        }
+        part += 1
+    }
+    row("R-setup")
+    kb("run_free", ok)
+    kv("first", f0)
+    kv("logged", setup_got)
+    kv("commits", setup_commits)
+    log.end()
+    r_one(cx, "R-257", g, f0, 257, 0)
+    r_one(cx, "R-255", g, f0, 255, 1)
+    r_one(cx, "R-256", g, f0, 256, 2)
+}
+
+/// One R row: free `n` blocks from f0 of group g; `how` 0 a denial expected (cancelled if not),
+/// 1 admitted and cancelled, 2 admitted, carried out and committed.
+fn r_one(cx: u64, name: str, g: u64, f0: u64, n: u64, how: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    let bm = bitmap(cx, DA, g)
+    ad_reset(cx, v)
+    put_key(cx, 0, bm)
+    put_key(cx, 1, 1)
+    put_key(cx, 2, 0)
+    let _b = ad_key(cx, v, bm, CL_B, false)
+    let _g = ad_key(cx, v, 1, CL_G, false)
+    let _s = ad_key(cx, v, 0, CL_S, false)
+    let _f = ad_free(cx, v, f0, n)
+    let _q = ad_group(cx, v, g, bm)
+    let run0 = journal.running(v)
+    let rv0 = journal.book(v, 2)
+    let ck0 = journal.book(v, 3)
+    let cm0 = journal.book(v, 0)
+    let tok = ad_admit(cx, v)
+    let queued = ad_queued(cx, v)
+    var cancelled: u64 = NA
+    var freed: u64 = 0
+    var c: u64 = NA
+    if !bad(tok) {
+        if how == 2 {
+            let _m = modify_all(cx, DA, tok, 3)
+            var k: u64 = 0
+            while k < n {
+                if ad_release(cx, v, d, tok, f0 + k, g, bm) == 0 {
+                    freed += 1
+                }
+                k += 1
+            }
+            let _fi = ad_finish(cx, v, tok)
+            c = commit(cx, DA)
+        } else {
+            cancelled = ad_cancel(cx, v, tok)
+        }
+    }
+    row(name)
+    kv("admit", tok)
+    kv("queued_after_admit", queued)
+    kv("cancel", cancelled)
+    kv("freed", freed)
+    kv("commit", c)
+    kv("running_before", run0)
+    kv("running_after", journal.running(v))
+    kv("revocations", journal.book(v, 2) - rv0)
+    kv("commits", journal.book(v, 0) - cm0)
+    kv("checkpoints", journal.book(v, 3) - ck0)
+    log.end()
+}
+
+/// One G row: one free block in each of groups 1 to n; `how` as `r_one`'s.
+fn g_one(cx: u64, name: str, n: u64, how: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    ad_reset(cx, v)
+    var g: u64 = 1
+    var ok = true
+    while g <= n {
+        let b = free_block(cx, DA, g, 0)
+        ok = ok && b != 0
+        put_key(cx, g - 1, bitmap(cx, DA, g))
+        put_key(cx, 128 + g - 1, b)
+        let _k = ad_key(cx, v, bitmap(cx, DA, g), CL_B, false)
+        let _f = ad_free(cx, v, b, 1)
+        let _q = ad_group(cx, v, g, bitmap(cx, DA, g))
+        g += 1
+    }
+    let _g = ad_key(cx, v, 1, CL_G, false)
+    let _s = ad_key(cx, v, 0, CL_S, false)
+    let run0 = journal.running(v)
+    let tok = ad_admit(cx, v)
+    var cancelled: u64 = NA
+    var freed: u64 = 0
+    var c: u64 = NA
+    var guarded: u64 = 0
+    if !bad(tok) {
+        if how == 2 {
+            let _m = modify_all(cx, DA, tok, n)
+            g = 1
+            while g <= n {
+                if ad_release(cx, v, d, tok, key(cx, 128 + g - 1), g, key(cx, g - 1)) == 0 {
+                    freed += 1
+                }
+                if journal.guard(v, g) != 0 {
+                    guarded += 1
+                }
+                g += 1
+            }
+            let _fi = ad_finish(cx, v, tok)
+            c = commit(cx, DA)
+        } else {
+            cancelled = ad_cancel(cx, v, tok)
+        }
+    }
+    row(name)
+    kb("blocks_found", ok)
+    kv("admit", tok)
+    kv("cancel", cancelled)
+    kv("freed", freed)
+    kv("guarded", guarded)
+    kv("commit", c)
+    kv("running_before", run0)
+    kv("running_after", journal.running(v))
+    log.end()
+}
+
+/// WX-guard-newfree: a block clear in its group's snapshot, freed later in the same transaction.
+fn newfree(cx: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    let g: u64 = 12
+    let gs = g * geo(cx, DA, G_BPG)
+    let bm = bitmap(cx, DA, g)
+    let y = free_block(cx, DA, g, 0)
+    let x = free_block(cx, DA, g, y + 1)
+    let _c0 = commit(cx, DA)
+    var step: u64 = 0
+    var bit0: u64 = 2
+    var bit1: u64 = 2
+    var fr: u64 = 0
+    while step < 2 {
+        let b = if step == 0 { y } else { x }
+        ad_reset(cx, v)
+        put_key(cx, 0, bm)
+        let _k = ad_key(cx, v, bm, CL_B, false)
+        let _f = ad_free(cx, v, b, 1)
+        let _q = ad_group(cx, v, g, bm)
+        let tok = ad_admit(cx, v)
+        if !bad(tok) {
+            let _m = modify_all(cx, DA, tok, 1)
+            if ad_release(cx, v, d, tok, b, g, bm) == 0 {
+                fr += 1
+            }
+            let _fi = ad_finish(cx, v, tok)
+        }
+        let gv = journal.guard(v, g)
+        let bit = x - gs
+        let now = if gv == 0 { 2 } else { (r8(gv + bit / 8) >> (bit % 8)) & 1 }
+        if step == 0 { bit0 = now } else { bit1 = now }
+        step += 1
+    }
+    let c = commit(cx, DA)
+    row("guard-newfree")
+    kv("y", y)
+    kv("x", x)
+    kv("freed", fr)
+    kv("x_guard_after_y", bit0)
+    kv("x_guard_after_x", bit1)
+    kv("commit", c)
+    log.end()
+}
+
+/// B's running transaction made to hold `n` buffers through the legacy path (blocks of its
+/// group 0's data, each written back as it was).
+fn fill_b(cx: u64, n: u64) -> u64 {
+    let v = vol(cx, DB)
+    let d = dev(cx, DB)
+    var b = free_block(cx, DB, 0, 0)
+    var held: u64 = 0
+    while held < n && b != 0 {
+        let a = block.get(d, b, BS)
+        if a == 0 {
+            return held
+        }
+        w8(a + 2048, r8(a + 2048))
+        if journal.meta(v, b) == 0 {
+            held += 1
+        }
+        b = free_block(cx, DB, 0, b + 1)
+    }
+    held
+}
+
+/// WX-global-cache and WX-peak, with WX-legacy's commit of B while A holds its reservation.
+fn cache_rows(cx: u64) {
+    let va = vol(cx, DA)
+    let da = dev(cx, DA)
+    let vb = vol(cx, DB)
+    let _c0 = commit(cx, DA)
+    let held = fill_b(cx, 384)
+    let runb0 = journal.running(vb)
+    let cmb0 = journal.book(vb, 0)
+    // 113: 110 table blocks of group 8, a new tree block also freed in the operation, its bitmap,
+    // the descriptor block.
+    ad_reset(cx, va)
+    let at = table_keys(cx, DA, 8, 0, 110, 0)
+    let t1 = free_block(cx, DA, 8, 0)
+    put_key(cx, at, t1)
+    let _t = ad_key(cx, va, t1, CL_T, true)
+    let _f = ad_free(cx, va, t1, 1)
+    let _q = ad_group(cx, va, 8, bitmap(cx, DA, 8))
+    let _b = ad_key(cx, va, bitmap(cx, DA, 8), CL_B, false)
+    let _g = ad_key(cx, va, 1, CL_G, false)
+    let tok = ad_admit(cx, va)
+    let pin1 = ad_pinned(cx, da)
+    var x1: u64 = NA
+    if !bad(tok) {
+        x1 = ad_cancel(cx, va, tok)
+    }
+    row("global-cache")
+    kv("b_held", held)
+    kv("keys", 113)
+    kv("admit", tok)
+    kv("cancel", x1)
+    kv("pinned_after_admit", pin1)
+    kv("a_running", journal.running(va))
+    kv("b_running", journal.running(vb))
+    kv("b_commits", journal.book(vb, 0) - cmb0)
+    log.end()
+    // 112: 109 table blocks of group 9, the same three kinds beside them.
+    ad_reset(cx, va)
+    let at2 = table_keys(cx, DA, 9, 0, 109, 0)
+    let t2 = free_block(cx, DA, 9, 0)
+    put_key(cx, at2, t2)
+    let _t2 = ad_key(cx, va, t2, CL_T, true)
+    let _f2 = ad_free(cx, va, t2, 1)
+    let bm9 = bitmap(cx, DA, 9)
+    let _q2 = ad_group(cx, va, 9, bm9)
+    put_key(cx, at2 + 1, bm9)
+    let _b2 = ad_key(cx, va, bm9, CL_B, false)
+    put_key(cx, at2 + 2, 1)
+    let _g2 = ad_key(cx, va, 1, CL_G, false)
+    let tok2 = ad_admit(cx, va)
+    let pin2 = ad_pinned(cx, da)
+    let take2 = ad_takeable(cx)
+    let lgb0 = journal.book(vb, 1)
+    let cb = journal.commit(vb, NOWNS)
+    let lgb1 = journal.book(vb, 1)
+    var got: u64 = 0
+    var freed: u64 = 0
+    if !bad(tok2) {
+        got = modify_all(cx, DA, tok2, 109)
+        if ad_modify(cx, va, da, tok2, t2, true) != 0 {
+            got += 1
+        }
+        let mb = ad_modify(cx, va, da, tok2, bm9, false)
+        if mb != 0 {
+            w8(mb + 2048, r8(mb + 2048))
+            got += 1
+        }
+        let mg = ad_modify(cx, va, da, tok2, 1, false)
+        if mg != 0 {
+            w8(mg + 2048, r8(mg + 2048))
+            got += 1
+        }
+        if ad_release(cx, va, da, tok2, t2, 9, bm9) == 0 {
+            freed = 1
+        }
+        let _fi = ad_finish(cx, va, tok2)
+    }
+    let ca = commit(cx, DA)
+    row("peak")
+    kv("keys", 112)
+    kv("admit", tok2)
+    kv("pinned_after_admit", pin2)
+    kv("takeable_after_admit", take2)
+    kv("modified", got)
+    kv("freed", freed)
+    kv("commit", ca)
+    log.end()
+    row("legacy")
+    kv("b_held", held)
+    kv("b_commit", cb)
+    kv("b_logged", lgb1 - lgb0)
+    kv("b_running_before", runb0)
+    kv("b_running_after", journal.running(vb))
+    log.end()
+}
+
+/// WX-token: stale, foreign and older-mount tokens.
+fn token_row(cx: u64) -> u64 {
+    let va = vol(cx, DA)
+    let da = dev(cx, DA)
+    let k = itable(cx, DA, 11) + 3
+    ad_reset(cx, va)
+    let _k = ad_key(cx, va, k, CL_I, false)
+    let tok1 = ad_admit(cx, va)
+    let f1 = ad_finish(cx, va, tok1)
+    let m1 = ad_modify(cx, va, da, tok1, k, false)
+    if m1 != 0 {
+        w8(m1 + 2048, r8(m1 + 2048))
+    }
+    // D's token used on A.
+    let vd = vol(cx, DD)
+    let kd = itable(cx, DD, 0) + 3
+    ad_reset(cx, vd)
+    let _kd = ad_key(cx, vd, kd, CL_I, false)
+    let tokd = ad_admit(cx, vd)
+    ad_reset(cx, va)
+    let _ka = ad_key(cx, va, k, CL_I, false)
+    let toka = ad_admit(cx, va)
+    let mf = ad_modify(cx, va, da, tokd, k, false)
+    if mf != 0 {
+        w8(mf + 2048, r8(mf + 2048))
+    }
+    let _xa = ad_cancel(cx, va, toka)
+    let _xd = ad_cancel(cx, vd, tokd)
+    // C's token from before C was unmounted and mounted again in the same volume slot.
+    let vc = vol(cx, DC)
+    let dc = dev(cx, DC)
+    let kc = itable(cx, DC, 0) + 3
+    ad_reset(cx, vc)
+    let _kc = ad_key(cx, vc, kc, CL_I, false)
+    let tokc = ad_admit(cx, vc)
+    let _xc = ad_cancel(cx, vc, tokc)
+    let cl = journal.close(vc, NOWNS)
+    let um = ext2.unmount(vc, NOW)
+    let vc2 = ext2.mount_as(dc, false, NOW, 4)
+    var reopened: u64 = NA
+    var m3: u64 = 0
+    var tokc2: u64 = NA
+    if vc2 < ext2.VOLS {
+        put_geo(cx, DC, G_VOL, vc2)
+        reopened = ad_open(cx, vc2)
+        ad_reset(cx, vc2)
+        let _kc2 = ad_key(cx, vc2, kc, CL_I, false)
+        tokc2 = ad_admit(cx, vc2)
+        m3 = ad_modify(cx, vc2, dc, tokc, kc, false)
+        if m3 != 0 {
+            w8(m3 + 2048, r8(m3 + 2048))
+        }
+        if !bad(tokc2) {
+            let _x2 = ad_cancel(cx, vc2, tokc2)
+        }
+    }
+    let ca = commit(cx, DA)
+    let cc = journal.commit(vol(cx, DC), NOWNS)
+    row("token")
+    kv("finish", f1)
+    kb("stale_modify", m1 != 0)
+    kb("foreign_modify", mf != 0)
+    kv("c_close", cl)
+    kv("c_unmount", um)
+    kb("same_slot", vc2 == vc)
+    kv("c_open", reopened)
+    kb("older_mount_modify", m3 != 0)
+    kb("generation_newer", !bad(tokc2) && ad_generation(cx, tokc2) > ad_generation(cx, tokc))
+    kv("a_commit", ca)
+    kv("c_commit", cc)
+    log.end()
+    vc2
+}
+
+/// WX-incomplete-commit on C: a commit asked while an operation is open.
+fn incomplete(cx: u64) {
+    let v = vol(cx, DC)
+    let d = dev(cx, DC)
+    ad_reset(cx, v)
+    let _k = table_keys(cx, DC, 0, 10, 3, 0)
+    let tok = ad_admit(cx, v)
+    let cm0 = journal.book(v, 0)
+    let ds0 = journal.book(v, 5)
+    let fl0 = journal.book(v, 6)
+    let r1 = journal.commit(v, NOWNS)
+    let cm1 = journal.book(v, 0)
+    let ds1 = journal.book(v, 5)
+    let fl1 = journal.book(v, 6)
+    let a = ad_modify(cx, v, d, tok, key(cx, 0), false)
+    if a != 0 {
+        w8(a + 2048, r8(a + 2048))
+    }
+    let r2 = journal.commit(v, NOWNS)
+    row("incomplete-commit")
+    kv("admit", tok)
+    kv("commit_open", r1)
+    kv("writes_open", (cm1 - cm0) + (ds1 - ds0) + (fl1 - fl0))
+    kb("mutated", a != 0)
+    kv("commit_mutated", r2)
+    kv("writes_mutated", (journal.book(v, 0) - cm1) + (journal.book(v, 5) - ds1) + (journal.book(v, 6) - fl1))
+    kb("failed", journal.failed(v))
+    log.end()
+}
+
+/// WX-unplanned on D: a key outside the plan, before and after the operation's first change.
+fn unplanned(cx: u64) {
+    let v = vol(cx, DD)
+    let d = dev(cx, DD)
+    ad_reset(cx, v)
+    let _k = table_keys(cx, DD, 0, 20, 5, 0)
+    let k6 = itable(cx, DD, 0) + 30
+    let tok = ad_admit(cx, v)
+    let m6a = ad_modify(cx, v, d, tok, k6, false)
+    if m6a != 0 {
+        w8(m6a + 2048, r8(m6a + 2048))
+    }
+    let fa = journal.failed(v)
+    let m1 = ad_modify(cx, v, d, tok, key(cx, 0), false)
+    if m1 != 0 {
+        w8(m1 + 2048, r8(m1 + 2048))
+    }
+    let m6b = ad_modify(cx, v, d, tok, k6, false)
+    if m6b != 0 {
+        w8(m6b + 2048, r8(m6b + 2048))
+    }
+    row("unplanned")
+    kv("admit", tok)
+    kb("before_handed", m6a != 0)
+    kb("failed_before", fa)
+    kb("planned_handed", m1 != 0)
+    kb("after_handed", m6b != 0)
+    kb("failed_after", journal.failed(v))
+    log.end()
+}
+
+export fn kmain() {
+    serial.init()
+    interrupts.start()
+    frames.start()
+    let pml4 = paging.start()
+    clock.start()
+    klock.boot()
+    let _pci = pci.scan()
+    if block.start(pml4) == 0 { panic.fail("wx: no disks", 0) }
+    let cf = frames.alloc() else 0
+    if cf == 0 { panic.fail("wx: no context frame", 0) }
+    let cx = cf + frames.hhdm()
+    var w: u64 = 0
+    while w < 512 {
+        put_cw(cx, w, 0)
+        w += 1
+    }
+    // The disks by their labels: wxA, wxB, wxC, wxD.
+    var found: u64 = 0
+    var k: u64 = 0
+    var ro_a: u64 = NA
+    while k < block.disks() {
+        let d = k * block.DPD
+        let l = label(d)
+        let i = if l == 0x417877 { DA } else if l == 0x427877 { DB } else if l == 0x437877 { DC } else if l == 0x447877 { DD } else { 9 }
+        if i != 9 {
+            let v = if i == DB { ext2.mount(d, false, NOW) } else { ext2.mount_as(d, false, NOW, 4) }
+            if v >= ext2.VOLS { panic.fail("wx: a mount failed, disk", k) }
+            learn(cx, i, d, v)
+            if i == DA { ro_a = ext2.read_only(v) }
+            found += 1
+        }
+        k += 1
+    }
+    if found != 4 { panic.fail("wx: not the four disks, found", found) }
+    row("disks")
+    kv("a_groups", geo(cx, DA, G_GROUPS))
+    kv("a_itb", geo(cx, DA, G_ITB))
+    kv("a_blocks", geo(cx, DA, G_BLOCKS))
+    kb("a_journalled", journal.size(vol(cx, DA)) != 0)
+    kv("made", block.buffers())
+    log.end()
+    closed(cx, ro_a)
+    let oc = ad_open(cx, vol(cx, DC))
+    let od = ad_open(cx, vol(cx, DD))
+    if oc != 0 || od != 0 { panic.fail("wx: C or D did not open", oc | od) }
+    frames_row(cx)
+    m_row(cx, "M-127", 127)
+    m_row(cx, "M-128", 128)
+    m_row(cx, "M-129", 129)
+    dedup(cx)
+    churn(cx)
+    cancel(cx)
+    union_row(cx)
+    r_rows(cx)
+    g_one(cx, "G-65", 65, 0)
+    g_one(cx, "G-63", 63, 1)
+    g_one(cx, "G-64", 64, 2)
+    newfree(cx)
+    cache_rows(cx)
+    let _vc = token_row(cx)
+    incomplete(cx)
+    unplanned(cx)
+    // A and B closed and let go, for wx.py's e2fsck; C and D stay as their rows left them.
+    let ca = journal.close(vol(cx, DA), NOWNS)
+    let ua = ext2.unmount(vol(cx, DA), NOW)
+    let ub = ext2.unmount(vol(cx, DB), NOW)
+    row("end")
+    kv("a_close", ca)
+    kv("a_unmount", ua)
+    kv("b_unmount", ub)
+    log.end()
+    log.line("WX DONE")
+    panic.halt()
+}
