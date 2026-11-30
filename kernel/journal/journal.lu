@@ -2027,15 +2027,15 @@ pub fn x_admit(v: u64, now: u64) -> u64 {
                 x_unwind(v, c)
                 return x_deny(v, ENOMEM)
             }
-            let copy = jw(v, J_FR_COPIES) + hh() + slot * 8
-            var f = rd(copy)
+            let cslot = jw(v, J_FR_COPIES) + hh() + slot * 8
+            var f = rd(cslot)
             if f == 0 {
                 f = zeroed()
                 if f == 0 {
                     x_unwind(v, c)
                     return x_deny(v, ENOMEM)
                 }
-                wr(copy, f)
+                wr(cslot, f)
             }
             let src = block.pinned_at(dev, bm, bs)
             if src == 0 {
