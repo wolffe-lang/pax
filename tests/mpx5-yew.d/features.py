@@ -16,7 +16,7 @@ for line in (out/'dumps.txt').read_text().splitlines():
     name, offset = line.split()
     width, height, actual = ref['read_ppm'](str(out/(name+'.ppm')))
     term = ref['Term'](width//8, height//16)
-    for byte in data[start:int(offset)]:
+    for byte in ref['owned_view'](data, start, int(offset)):  # the owned console: a session's kernel lines are not drawn
         term.feed(byte)
     expected = bytes(ref['render'](term, glyphs, width, height))
     assert expected == actual, 'Y8 pixels differ: '+name

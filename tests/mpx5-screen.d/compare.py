@@ -54,7 +54,7 @@ def cmp_ref(log, frm, d):
             bad.append(name)
             print('FAIL %s: the log has no %r before byte %d' % (name, frm, off))
             continue
-        for b in data[fed:off]:
+        for b in ref['owned_view'](data, fed, off):  # the owned console: a session's kernel lines are not drawn
             term.feed(b)
         fed = off
         mine = bytes(ref['render'](term, glyphs, w, h))
