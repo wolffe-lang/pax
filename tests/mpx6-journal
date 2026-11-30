@@ -235,7 +235,7 @@ make_disk() { # out archive label [more mkdisk args]
 
 # #604's archive: the probe mounts the case's volume (vdb) by mount(2).
 jp_archive() { # -> reasons
-    printf '/bin/mounts vol /dev/vdb /mnt ext3\n/bin/mounts volcost /dev/vdb /mnt ext3 5\n' > "$work/jp.run"
+    printf '/bin/mounts vol /dev/vdb /mnt ext3\n/bin/mounts volcost /dev/vdb /mnt ext3 25\n' > "$work/jp.run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/jp.cpio" /bin/mounts="$work/bin/mounts":755 /etc/motd="$work/motd":644 \
         /etc/fstab="$PAX_ROOT/user/fstab-root":644 /etc/pax-run="$work/jp.run":644 /etc/mtab-\>../proc/self/mounts \
         /tmp/:1777 /mnt/:755 > "$work/jp.initramfs.txt" || printf ' tools/mkinitramfs jp;'
