@@ -2278,8 +2278,8 @@ fn hand_pick(made: u64) -> u64 {
         let s = st(S_HAND) % made
         put_st(S_HAND, s + 1)
         let f = hw(s, H_FLAGS)
-        if f & B_JRUN != 0 {
-            n += 1 // px68: the running transaction's: not written home, not taken
+        if f & (B_JRUN | B_RESV) != 0 {
+            n += 1 // px68: the running transaction's: not written home, not taken (W1: nor a reserved one)
             continue
         }
         if wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META) {
@@ -2358,7 +2358,7 @@ pub fn fresh(d: u64, blk: u64, bsize: u64) -> u64 {
     // px68: a block in the running transaction stays in it (a new
     // indirect block made again); a committed one's old contents are no
     // longer what it holds, so it is no longer awaiting a checkpoint.
-    put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & (B_DIRTY | B_JRUN | B_META | B_CLASS)) | B_VALID | B_REF)
+    put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & (B_DIRTY | B_JRUN | B_META | B_CLASS | B_RESV)) | B_VALID | B_REF)
     kbump(K_FRESH, 1)
     va
 }
@@ -2409,7 +2409,7 @@ pub fn stray(va: u64) -> (u64, u64, bool) {
             }
             let (d, blk, _bsize) = parts(s)
             let f = hw(s, H_FLAGS)
-            if f & (B_DIRTY | B_JRUN) == 0 {
+            if f & (B_DIRTY | B_JRUN | B_RESV) == 0 {
                 unhash(s)
                 put_hw(s, H_FLAGS, 0)
                 return (d, blk, false)
@@ -2706,6 +2706,138 @@ pub fn pinned() -> u64 {
 /// Buffers made (frames held by the cache).
 pub fn buffers() -> u64 {
     if base() == 0 { 0 } else { st(S_MADE) }
+}
+
+// --- W1: reservation pins (notes/w1-reservation.md) -------------------------------------------
+
+/// A buffer an admitted operation of kernel/journal reserved (`pin`): the clock hand passes it as it
+/// passes B_JRUN, `fresh` keeps it, `stray` treats it as held. Nothing before W1 sets it.
+const B_RESV: u64 = 512
+const ENOMEM: u64 = 12
+
+/// W1: block `blk` (of `bsize` bytes) of disk `d` in the cache and pinned for an admitted operation:
+/// a new block's buffer zeroed and not read (`new`, as `fresh`), else read when the cache does not
+/// hold it (as `get`). (its address, 0), or (0, -EIO) for a read error, (0, -ENOMEM) when no buffer
+/// can be had (every one held or pinned, no frame for another). Kernel/journal's admission alone
+/// calls it, the kernel lock held.
+pub fn pin(d: u64, blk: u64, bsize: u64, new: bool) -> (u64, u64) {
+    if !present(d) || shift_of(bsize) == 0 {
+        return (0, neg(EIO))
+    }
+    let none = st(S_PINNED)
+    let a = if new { fresh(d, blk, bsize) } else { get(d, blk, bsize) }
+    if a == 0 {
+        return (0, if st(S_PINNED) != none { neg(ENOMEM) } else { neg(EIO) })
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB {
+        return (0, neg(EIO))
+    }
+    put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_RESV)
+    (a, 0)
+}
+
+/// W1: block `blk`'s pin given back (its buffer stays, running or not as it was).
+pub fn unpin(d: u64, blk: u64, bsize: u64) {
+    if base() == 0 || shift_of(bsize) == 0 {
+        return
+    }
+    let s = find(key(d, bsize, blk))
+    if s != NB {
+        put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !B_RESV)
+    }
+}
+
+/// W1: the address of block `blk`'s buffer when it is pinned or in a running transaction (so no
+/// `get` can have given it away), else 0.
+pub fn pinned_at(d: u64, blk: u64, bsize: u64) -> u64 {
+    if base() == 0 || shift_of(bsize) == 0 {
+        return 0
+    }
+    let s = find(key(d, bsize, blk))
+    if s == NB || hw(s, H_FLAGS) & (B_RESV | B_JRUN) == 0 { 0 } else { hw(s, H_PA) + hh() }
+}
+
+/// W1: whether block `blk`'s buffer is in a running transaction (B_JRUN).
+pub fn running_buffer(d: u64, blk: u64, bsize: u64) -> bool {
+    if base() == 0 || shift_of(bsize) == 0 {
+        return false
+    }
+    let s = find(key(d, bsize, blk))
+    s != NB && hw(s, H_FLAGS) & B_JRUN != 0
+}
+
+/// W1: whether block `blk`'s buffer is held (running or pinned): an admission counts it once.
+pub fn held_buffer(d: u64, blk: u64, bsize: u64) -> bool {
+    if base() == 0 || shift_of(bsize) == 0 {
+        return false
+    }
+    let s = find(key(d, bsize, blk))
+    s != NB && hw(s, H_FLAGS) & (B_JRUN | B_RESV) != 0
+}
+
+/// W1: the buffers held (in a running transaction or pinned): (those of every disk but `d`, those of
+/// `d`). An admission's peak is the second plus what it plans; the first is unavailable to it.
+pub fn held(d: u64) -> (u64, u64) {
+    var others: u64 = 0
+    var own: u64 = 0
+    var s: u64 = 0
+    while base() != 0 && s < st(S_MADE) {
+        if hw(s, H_FLAGS) & (B_JRUN | B_RESV) != 0 {
+            if key_dev(hw(s, H_KEY)) == d + 1 { own += 1 } else { others += 1 }
+        }
+        s += 1
+    }
+    (others, own)
+}
+
+/// W1: the pinned buffers of disk `d`.
+pub fn pins(d: u64) -> u64 {
+    var n: u64 = 0
+    var s: u64 = 0
+    while base() != 0 && s < st(S_MADE) {
+        if hw(s, H_FLAGS) & B_RESV != 0 && key_dev(hw(s, H_KEY)) == d + 1 {
+            n += 1
+        }
+        s += 1
+    }
+    n
+}
+
+/// W1: the buffers made that the clock hand may take (neither running nor pinned).
+pub fn takeable() -> u64 {
+    var n: u64 = 0
+    var s: u64 = 0
+    while base() != 0 && s < st(S_MADE) {
+        if hw(s, H_FLAGS) & (B_JRUN | B_RESV) == 0 {
+            n += 1
+        }
+        s += 1
+    }
+    n
+}
+
+/// W1: at least `n` takeable buffers made, a frame taken for each one short while the cache has made
+/// fewer than NB: whether they are there. Nothing is evicted, written or read.
+pub fn spare(n: u64) -> bool {
+    if base() == 0 {
+        return false
+    }
+    var have = takeable()
+    while have < n && st(S_MADE) < NB {
+        let pa = frames.alloc() else 0
+        if pa == 0 {
+            return false
+        }
+        let s = st(S_MADE)
+        put_st(S_MADE, s + 1)
+        put_hw(s, H_PA, pa)
+        put_hw(s, H_FLAGS, 0)
+        put_hw(s, H_KEY, 0)
+        put_hw(s, H_NEXT, 0)
+        have += 1
+    }
+    have >= n
 }
 
 /// The disk's lines (kernel/vblk's, then the layer's), then what its
