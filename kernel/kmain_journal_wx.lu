@@ -25,7 +25,6 @@ use paging
 use panic
 use pci
 use serial
-use vblk
 
 const BS: u64 = 4096
 const NOW: u64 = 1700000000
@@ -1066,144 +1065,21 @@ const RX_BLOCKS: u64 = 103
 const RX_REVOKED: u64 = 104
 const RX_FIRST: u64 = 105
 const RX_END: u64 = 106
-const RX_L: u64 = 107 // the adapter's run being built: logical start, physical start, length
-const RX_P: u64 = 108
-const RX_N: u64 = 109
 const RX_MAPPED: u64 = 110
-// RX_WHY when the adapter stopped before the replay: its own map, or load's answer plus this
-const RX_WHY_MAP: u64 = 90
-const RX_WHY_LOAD: u64 = 100
 
-/// The rows head's map: extent (l, p, n) of inode 8 added to the run being built; a run that
-/// does not continue it is handed to kernel/journal first.
-fn rx_run(cx: u64, v: u64, l: u64, p: u64, n: u64) -> bool {
-    let rn = cw(cx, RX_N)
-    if rn > 0 && l == cw(cx, RX_L) + rn && p == cw(cx, RX_P) + rn {
-        put_cw(cx, RX_N, rn + n)
-    } else {
-        if rn > 0 && !journal.add_run(v, cw(cx, RX_L), cw(cx, RX_P), rn) {
-            return false
-        }
-        put_cw(cx, RX_L, l)
-        put_cw(cx, RX_P, p)
-        put_cw(cx, RX_N, n)
-    }
-    put_cw(cx, RX_MAPPED, cw(cx, RX_MAPPED) + n)
-    true
-}
-
-/// The rows head's map: the extent node at byte `off` of disk d's block `blk` (the root: inode 8's
-/// i_block in its table block), its leaves in logical order; false for a tree the base's read path
-/// would refuse (no header, a depth past 5, an unwritten extent).
-fn rx_node(cx: u64, d: u64, v: u64, blk: u64, off: u64, left: u64) -> bool {
-    let h0 = block.get(d, blk, BS)
-    if h0 == 0 || r32(h0 + off) & 0xffff != 0xf30a {
-        return false
-    }
-    let entries = r32(h0 + off) >> 16
-    let depth = r32(h0 + off + 4) >> 16
-    var e: u64 = 0
-    while e < entries {
-        // again each entry: a child's reads may have moved this block's buffer
-        let a = block.get(d, blk, BS)
-        if a == 0 {
-            return false
-        }
-        let x = a + off + 12 + e * 12
-        if depth == 0 {
-            let n = r32(x + 4) & 0xffff
-            if n == 0 || n > 32768 || !rx_run(cx, v, r32(x), r32(x + 8) | ((r32(x + 4) >> 16) << 32), n) {
-                return false
-            }
-        } else {
-            let c = r32(x + 4) | ((r32(x + 8) & 0xffff) << 32)
-            if left == 0 || !rx_node(cx, d, v, c, 0, left - 1) {
-                return false
-            }
-        }
-        e += 1
-    }
-    true
-}
-
-/// needs_recovery cleared in disk d's superblock, written and flushed (sectors 0 to 7 hold it).
-fn rx_recovered(d: u64) -> u64 {
-    let pa = frames.alloc() else 0
-    if pa == 0 {
-        return neg(12)
-    }
-    let a = pa + frames.hhdm()
-    var e = block.rw(d, vblk.T_IN, 0, 8, pa)
-    if e == 0 {
-        let f = a + 1024 + 0x60
-        w8(f, r8(f) & 0xfb)
-        e = block.rw(d, vblk.T_OUT, 0, 8, pa)
-    }
-    if e == 0 {
-        e = block.flush(d)
-    }
-    frames.free(pa)
-    block.forget(d)
-    e
-}
-
-/// The adapter: disk d's volume recovered, 0 or -errno, its books in the context. The base has
-/// no replay for an extent volume (its mount refuses one that needs it), so here the adapter maps
-/// inode 8 itself, hands the runs to journal.reset, add_run and load, calls the base's
-/// journal.replay, and clears needs_recovery when that returns 0.
+/// The adapter: disk d's volume recovered, 0 or -errno, its books in the context: kernel/ext2's
+/// test entry, whose books kernel/journal keeps for the volume's slot (the replay mode mounts
+/// nothing else, so the entry's volume is slot 0).
 fn ad_recover(cx: u64, d: u64) -> u64 {
-    put_cw(cx, RX_ADAPTER, 0)
-    let s0 = block.get(d, 0, BS)
-    if s0 == 0 {
-        return neg(5)
-    }
-    let s = s0 + 1024
-    let blocks = r32(s + 4)
-    let ipg = r32(s + 40)
-    let isz = r32(s + 88) & 0xffff
-    let uuid0 = r32(s + 0x68) | (r32(s + 0x6c) << 32)
-    let uuid1 = r32(s + 0x70) | (r32(s + 0x74) << 32)
-    let jino = r32(s + 0xe0)
-    let g = (jino - 1) / ipg
-    let k = (jino - 1) % ipg
-    let gda = block.get(d, 1 + (g * 32) / BS, BS)
-    if gda == 0 {
-        return neg(5)
-    }
-    let ib = r32(gda + (g * 32) % BS + 8) + (k * isz) / BS
-    let io = (k * isz) % BS
-    let ia = block.get(d, ib, BS)
-    if ia == 0 {
-        return neg(5)
-    }
-    let n = r32(ia + io + 4) / BS
-    let v: u64 = 0
-    journal.reset(v)
-    put_cw(cx, RX_N, 0)
-    put_cw(cx, RX_MAPPED, 0)
-    let mapped = rx_node(cx, d, v, ib, io + 0x28, 5)
-    if !mapped || (cw(cx, RX_N) > 0 && !journal.add_run(v, cw(cx, RX_L), cw(cx, RX_P), cw(cx, RX_N))) {
-        put_cw(cx, RX_WHY, RX_WHY_MAP)
-        return neg(22)
-    }
-    let r = journal.load(v, d, BS, n, uuid0, uuid1)
-    if r != journal.R_OK {
-        put_cw(cx, RX_WHY, RX_WHY_LOAD + r)
-        return neg(22)
-    }
-    let e = journal.replay(v, blocks)
-    block.forget(d)
-    put_cw(cx, RX_TX, journal.replay_book(v, 0))
-    put_cw(cx, RX_BLOCKS, journal.replay_book(v, 1))
-    put_cw(cx, RX_REVOKED, journal.replay_book(v, 2))
-    put_cw(cx, RX_FIRST, journal.replay_book(v, 3))
-    put_cw(cx, RX_END, journal.replay_book(v, 4))
-    put_cw(cx, RX_WHY, journal.replay_book(v, 6))
-    journal.reset(v)
-    if e != 0 {
-        return e
-    }
-    rx_recovered(d)
+    put_cw(cx, RX_ADAPTER, 1)
+    let r = ext2.wx_recover(d, NOW)
+    put_cw(cx, RX_WHY, journal.rp_book(0, 6))
+    put_cw(cx, RX_TX, journal.rp_book(0, 0))
+    put_cw(cx, RX_BLOCKS, journal.rp_book(0, 1))
+    put_cw(cx, RX_REVOKED, journal.rp_book(0, 2))
+    put_cw(cx, RX_FIRST, journal.rp_book(0, 3))
+    put_cw(cx, RX_END, journal.rp_book(0, 4))
+    r
 }
 
 /// The replay mode: disk d recovered, then mounted read-only by the read path.
