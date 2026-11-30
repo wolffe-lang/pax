@@ -68,6 +68,11 @@ class OwnedRows(dict):
                 package = 'pax-base-files'
             elif name == 'bin/as':
                 package = 'pax-carried-as'
+            elif name == 'bin/grep':
+                package = 'scent'
+            elif name in {'usr/share/wolf/' + sample + '.lu' for sample in
+                          ('exec', 'fork', 'hello', 'host', 'loop', 'signal', 'spawn', 'std')}:
+                package = 'pax-carried-wolf-samples'
             elif name == 'bin/play' or name.startswith('usr/share/tunes/'):
                 package = 'pax-play'
             elif name.startswith('usr/share/lupin/'):
