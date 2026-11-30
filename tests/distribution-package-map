@@ -153,6 +153,8 @@ def main():
 
         def carried():
             extra = package.OwnedRows({'bin/as': (0o100755, 0, 0, b'as'),
+                                       'bin/grep': (0o120777, 0, 0, b'scent'),
+                                       'usr/share/wolf/hello.lu': (0o100644, 0, 0, b'sample'),
                                        'bin/unknown': (0o100755, 0, 0, b'unknown')})
             try:
                 extra.assign_carried('0' * 64)
