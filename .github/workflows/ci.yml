@@ -7194,9 +7194,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - if: needs.plan.outputs.kvm == 'yes'
-        run: tools/kvm-open
-
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
         run: |
