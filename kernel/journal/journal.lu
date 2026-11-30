@@ -2698,6 +2698,7 @@ pub fn rp_apply(v: u64, vblocks: u64) -> u64 {
     if v >= JVOLS || jw(v, J_RP2_SCANNED) == 0 {
         return rp_refuse(v, RP2_UNSCANNED, 0, 0)
     }
+    let _early = write_sb(v, (jw(v, J_RP2_END) + 1) & SEQ_MASK, 0) | flush(v)
     let ntx = jw(v, J_RP2_TX)
     if ntx > 0 {
         let e = rp_walk(v, W2_APPLY, ntx, vblocks)
