@@ -69,6 +69,12 @@
                         log refused as damaged); when it mounts, a file
                         written there, sync(2)'d and read back, then
                         DIR unmounted (`vol: begin` … `vol: end`)
+     mounts volcost DEV DIR TYPE N
+                        the same mount and umount2 N times, each
+                        mount(2)'s time (CLOCK_MONOTONIC, µs) and
+                        /proc/meminfo's MemFree before it and while
+                        mounted (`volcost: K mount = 0 us U
+                        memfree-before A memfree-mounted B`)
      mounts term WAIT PROG [ARG...]
                         R-px67-4's measurement: PROG started as a child
                         (the console its descriptors), WAIT seconds later
@@ -727,6 +733,46 @@ static void vol(const char *dev, const char *dir, const char *type) {
     say("vol: end\n");
 }
 
+/* MemFree in kB, from /proc/meminfo; -1 when unreadable. */
+static long memfree_kb(void) {
+    char b[1024];
+    int fd = open("/proc/meminfo", O_RDONLY);
+    if (fd < 0)
+        return -1;
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (n <= 0)
+        return -1;
+    b[n] = 0;
+    char *p = strstr(b, "MemFree:");
+    return p ? strtol(p + 8, NULL, 10) : -1;
+}
+
+/* The runs unit's cost: DEV mounted at DIR and unmounted N times, each
+   mount(2)'s time and the memory it holds while mounted. */
+static void volcost(const char *dev, const char *dir, const char *type, int n) {
+    say("volcost: begin\n");
+    for (int k = 1; k <= n; k++) {
+        sync();
+        long before = memfree_kb();
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        errno = 0;
+        long r = mount(dev, dir, type, 0, NULL);
+        int e = errno;
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        long mounted = memfree_kb();
+        long us = (long)(b.tv_sec - a.tv_sec) * 1000000L + (long)(b.tv_nsec - a.tv_nsec) / 1000L;
+        errno = e;
+        say("volcost: %d mount %s us %ld memfree-before %ld memfree-mounted %ld\n", k, ans(r), us, before, mounted);
+        if (r != 0)
+            break;
+        errno = 0;
+        say("volcost: %d umount %s\n", k, ans(umount2(dir, 0)));
+    }
+    say("volcost: end\n");
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "table") == 0) {
         table();
@@ -762,6 +808,10 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "end") == 0) {
         end();
+        return 0;
+    }
+    if (argc >= 6 && strcmp(argv[1], "volcost") == 0) {
+        volcost(argv[2], argv[3], argv[4], atoi(argv[5]));
         return 0;
     }
     if (argc >= 5 && strcmp(argv[1], "vol") == 0) {
