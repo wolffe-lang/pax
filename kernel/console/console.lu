@@ -488,7 +488,7 @@ fn q_put(t: u64, fw: u64, cap: u64, p: u64, b: u64) {
 fn q_out(t: u64, fw: u64, cap: u64, p: u64, pml4: u64, dst: u64, n: u64) -> u64 {
     var j: u64 = 0
     while j < n {
-        let room = 4096 - (p + j) % cap % 4096
+        let room = n - j // plant runedge: one run, uncut at a frame's edge or the queue's end
         let c = if n - j < room { n - j } else { room }
         if !uaccess.copy_out(pml4, dst + j, q_at(t, fw, cap, p + j), c) {
             return j
