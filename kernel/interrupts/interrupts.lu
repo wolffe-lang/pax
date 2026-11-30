@@ -330,6 +330,7 @@ const SWITCH: u64 = 0x81
 
 /// A stack overflow (px07): CR2 in thread `id`'s guard. Halts.
 fn overflow(id: u64, cr2: u64) {
+    log.fatal() // the machine is dying: this line reaches the screen, owned or not
     log.put("PANIC stack overflow thread ")
     log.dec(id as int)
     log.put(" cr2 ")
@@ -344,6 +345,7 @@ fn overflow(id: u64, cr2: u64) {
 
 /// Write the panic line for the frame at `f` and halt.
 fn fatal(f: *Frame) {
+    log.fatal() // the machine is dying: the banks and this line reach the screen, owned or not
     // # Safety: `f` is the trampoline's frame, live for this call.
     let (v, e, rip, rsp) = unsafe { (f[0].vector, f[0].error, f[0].rip, f[0].rsp) }
     if v == 8 || v == 14 {
