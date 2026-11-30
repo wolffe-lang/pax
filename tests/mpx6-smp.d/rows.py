@@ -285,6 +285,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            else not forced, judged at 16 and printed at 2 (two processors: whether the exec lands inside a
                            wait is the scheduler's); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
+              MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
+                           case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
+                           frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
+                           -EFAULT and nothing moved, read and write; a zero-length call; ONLCR at a run's first and last
+                           byte and at the last byte of room; a ^C in the middle of a master's write); not timed.
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -312,7 +317,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
-        'MEM-PANIC-STOP']
+        'MEM-PANIC-STOP', 'MEM-PTY-RUNS']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -2351,6 +2356,30 @@ elif a.kind == 'memory':
         ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
                             f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
                             f'place by the exec), no fault' + (unforced if not gap else '' if exec_judged else exec_at_two))
+    # MEM-PTY-RUNS (#589's pty runs): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
+    # space's mm word a run (MM-CENSUS (d) keeps it so). The probe's cases at each run boundary, each `ok` or WRONG with
+    # what it found; a missing case, a panic before the count, or any case not ok is red. No timing: 2 and 16 alike.
+    PTY_CASES = ('wrap-oq', 'wrap-iq', 'wrap-ring', 'split-read', 'split-write', 'zero', 'onlcr-edge', 'onlcr-room',
+                 'isig-mid')
+    pre = r'^SMP-MEM ptyrun cases (\d+) ok (\d+)$'
+    pc = re.search(pre, text, re.M)
+    pan = panic_before(pre)
+    got = dict(re.findall(r'^SMP-MEM ptyrun ([\w-]+) (ok|WRONG .*)$', text, re.M))
+    why = []
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not pc:
+        why.append('no `SMP-MEM ptyrun cases` line')
+    else:
+        why += [f'no `SMP-MEM ptyrun {c}` line' for c in PTY_CASES if c not in got]
+        why += [f'{c}: {got[c][len("WRONG "):]}' for c in PTY_CASES if c in got and got[c] != 'ok']
+    if why:
+        fail('MEM-PTY-RUNS', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-PTY-RUNS', f'{len(PTY_CASES)} cases, each ok: a ring\'s runs across its frames\' edges and its end (OQ, IQ, '
+                           f'the slave\'s ring), a buffer with a PROT_NONE page refused whole (-EFAULT, nothing moved, '
+                           f'read and write), a zero-length call, ONLCR at a run\'s first and last byte and at the last '
+                           f'byte of room, a ^C in the middle of a master\'s write')
     # MEM-SHOOT-BUSY (amendment 2): a shootdown that reaches a sibling inside a long kernel-lock call waits past 1 s
     # while that sibling holds the lock, says so and goes on; the head before the fix panics at 1 s
     why = []
