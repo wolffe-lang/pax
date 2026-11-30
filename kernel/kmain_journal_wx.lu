@@ -25,6 +25,7 @@ use paging
 use panic
 use pci
 use serial
+use vblk
 
 const BS: u64 = 4096
 const NOW: u64 = 1700000000
@@ -1049,6 +1050,270 @@ fn unplanned(cx: u64) {
     log.end()
 }
 
+// --- the replay and cut modes (notes/w1-replay.md) --------------------------------------------------
+//
+// A disk labelled wxR? is a volume whose journal holds transactions: the kernel recovers it through
+// the adapter, then mounts it read-only through the read path, and prints one facts line. A disk
+// labelled wxWc or wxWk is a workload's: admitted transactions on it, each commit acknowledged with
+// a facts line (wxWk runs enough of them to force a checkpoint); the kernel then halts without
+// closing anything, as a power cut would. tests/mpx6-journal.d/wxr.py judges the images.
+
+// context words of the replay mode's facts
+const RX_ADAPTER: u64 = 100
+const RX_WHY: u64 = 101
+const RX_TX: u64 = 102
+const RX_BLOCKS: u64 = 103
+const RX_REVOKED: u64 = 104
+const RX_FIRST: u64 = 105
+const RX_END: u64 = 106
+const RX_L: u64 = 107 // the adapter's run being built: logical start, physical start, length
+const RX_P: u64 = 108
+const RX_N: u64 = 109
+const RX_MAPPED: u64 = 110
+// RX_WHY when the adapter stopped before the replay: its own map, or load's answer plus this
+const RX_WHY_MAP: u64 = 90
+const RX_WHY_LOAD: u64 = 100
+
+/// The rows head's map: extent (l, p, n) of inode 8 added to the run being built; a run that
+/// does not continue it is handed to kernel/journal first.
+fn rx_run(cx: u64, v: u64, l: u64, p: u64, n: u64) -> bool {
+    let rn = cw(cx, RX_N)
+    if rn > 0 && l == cw(cx, RX_L) + rn && p == cw(cx, RX_P) + rn {
+        put_cw(cx, RX_N, rn + n)
+    } else {
+        if rn > 0 && !journal.add_run(v, cw(cx, RX_L), cw(cx, RX_P), rn) {
+            return false
+        }
+        put_cw(cx, RX_L, l)
+        put_cw(cx, RX_P, p)
+        put_cw(cx, RX_N, n)
+    }
+    put_cw(cx, RX_MAPPED, cw(cx, RX_MAPPED) + n)
+    true
+}
+
+/// The rows head's map: the extent node at byte `off` of disk d's block `blk` (the root: inode 8's
+/// i_block in its table block), its leaves in logical order; false for a tree the base's read path
+/// would refuse (no header, a depth past 5, an unwritten extent).
+fn rx_node(cx: u64, d: u64, v: u64, blk: u64, off: u64, left: u64) -> bool {
+    let h0 = block.get(d, blk, BS)
+    if h0 == 0 || r32(h0 + off) & 0xffff != 0xf30a {
+        return false
+    }
+    let entries = r32(h0 + off) >> 16
+    let depth = r32(h0 + off + 4) >> 16
+    var e: u64 = 0
+    while e < entries {
+        // again each entry: a child's reads may have moved this block's buffer
+        let a = block.get(d, blk, BS)
+        if a == 0 {
+            return false
+        }
+        let x = a + off + 12 + e * 12
+        if depth == 0 {
+            let n = r32(x + 4) & 0xffff
+            if n == 0 || n > 32768 || !rx_run(cx, v, r32(x), r32(x + 8) | ((r32(x + 4) >> 16) << 32), n) {
+                return false
+            }
+        } else {
+            let c = r32(x + 4) | ((r32(x + 8) & 0xffff) << 32)
+            if left == 0 || !rx_node(cx, d, v, c, 0, left - 1) {
+                return false
+            }
+        }
+        e += 1
+    }
+    true
+}
+
+/// needs_recovery cleared in disk d's superblock, written and flushed (sectors 0 to 7 hold it).
+fn rx_recovered(d: u64) -> u64 {
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return neg(12)
+    }
+    let a = pa + frames.hhdm()
+    var e = block.rw(d, vblk.T_IN, 0, 8, pa)
+    if e == 0 {
+        let f = a + 1024 + 0x60
+        w8(f, r8(f) & 0xfb)
+        e = block.rw(d, vblk.T_OUT, 0, 8, pa)
+    }
+    if e == 0 {
+        e = block.flush(d)
+    }
+    frames.free(pa)
+    block.forget(d)
+    e
+}
+
+/// The adapter: disk d's volume recovered, 0 or -errno, its books in the context. The base has
+/// no replay for an extent volume (its mount refuses one that needs it), so here the adapter maps
+/// inode 8 itself, hands the runs to journal.reset, add_run and load, calls the base's
+/// journal.replay, and clears needs_recovery when that returns 0.
+fn ad_recover(cx: u64, d: u64) -> u64 {
+    put_cw(cx, RX_ADAPTER, 0)
+    let s0 = block.get(d, 0, BS)
+    if s0 == 0 {
+        return neg(5)
+    }
+    let s = s0 + 1024
+    let blocks = r32(s + 4)
+    let ipg = r32(s + 40)
+    let isz = r32(s + 88) & 0xffff
+    let uuid0 = r32(s + 0x68) | (r32(s + 0x6c) << 32)
+    let uuid1 = r32(s + 0x70) | (r32(s + 0x74) << 32)
+    let jino = r32(s + 0xe0)
+    let g = (jino - 1) / ipg
+    let k = (jino - 1) % ipg
+    let gda = block.get(d, 1 + (g * 32) / BS, BS)
+    if gda == 0 {
+        return neg(5)
+    }
+    let ib = r32(gda + (g * 32) % BS + 8) + (k * isz) / BS
+    let io = (k * isz) % BS
+    let ia = block.get(d, ib, BS)
+    if ia == 0 {
+        return neg(5)
+    }
+    let n = r32(ia + io + 4) / BS
+    let v: u64 = 0
+    journal.reset(v)
+    put_cw(cx, RX_N, 0)
+    put_cw(cx, RX_MAPPED, 0)
+    let mapped = rx_node(cx, d, v, ib, io + 0x28, 5)
+    if !mapped || (cw(cx, RX_N) > 0 && !journal.add_run(v, cw(cx, RX_L), cw(cx, RX_P), cw(cx, RX_N))) {
+        put_cw(cx, RX_WHY, RX_WHY_MAP)
+        return neg(22)
+    }
+    let r = journal.load(v, d, BS, n, uuid0, uuid1)
+    if r != journal.R_OK {
+        put_cw(cx, RX_WHY, RX_WHY_LOAD + r)
+        return neg(22)
+    }
+    let e = journal.replay(v, blocks)
+    block.forget(d)
+    put_cw(cx, RX_TX, journal.replay_book(v, 0))
+    put_cw(cx, RX_BLOCKS, journal.replay_book(v, 1))
+    put_cw(cx, RX_REVOKED, journal.replay_book(v, 2))
+    put_cw(cx, RX_FIRST, journal.replay_book(v, 3))
+    put_cw(cx, RX_END, journal.replay_book(v, 4))
+    put_cw(cx, RX_WHY, journal.replay_book(v, 6))
+    journal.reset(v)
+    if e != 0 {
+        return e
+    }
+    rx_recovered(d)
+}
+
+/// The replay mode: disk d recovered, then mounted read-only by the read path.
+fn rp_mode(cx: u64, d: u64) {
+    var w: u64 = RX_ADAPTER
+    while w <= RX_MAPPED {
+        put_cw(cx, w, 0)
+        w += 1
+    }
+    let r = ad_recover(cx, d)
+    let m = ext2.mount_as(d, true, NOW, 4)
+    row("rp")
+    kv("label", label(d))
+    kv("adapter", cw(cx, RX_ADAPTER))
+    kv("r", r)
+    kv("why", cw(cx, RX_WHY))
+    kv("tx", cw(cx, RX_TX))
+    kv("blocks", cw(cx, RX_BLOCKS))
+    kv("revoked", cw(cx, RX_REVOKED))
+    kv("first", cw(cx, RX_FIRST))
+    kv("end", cw(cx, RX_END))
+    kv("mount", if m < ext2.VOLS { 0 } else { m })
+    log.end()
+    if m < ext2.VOLS {
+        let _u = ext2.unmount(m, NOW)
+    }
+}
+
+/// The cut workloads: `nt` admitted transactions of `per` free data blocks of group 0 (the same
+/// blocks each time), transaction t filling each with byte t; each commit acknowledged by a facts
+/// line once it returned. No unmount, no close: the guest halts as a power cut leaves it.
+fn cut_mode(cx: u64, d: u64, kind: u64) {
+    let v = ext2.mount_as(d, false, NOW, 4)
+    if v >= ext2.VOLS {
+        panic.fail("wx: the workload's disk did not mount", v)
+    }
+    learn(cx, DA, d, v)
+    let o = ad_open(cx, v)
+    if o != 0 {
+        panic.fail("wx: the workload's journal did not open", o)
+    }
+    let nt: u64 = if kind == 0x6b { 8 } else { 4 }
+    let per: u64 = if kind == 0x6b { 100 } else { 8 }
+    var b = free_block(cx, DA, 0, 0)
+    var k: u64 = 0
+    while k < per {
+        if b == 0 {
+            panic.fail("wx: no free block for the workload", k)
+        }
+        put_key(cx, k, b)
+        b = free_block(cx, DA, 0, b + 1)
+        k += 1
+    }
+    row("cut")
+    kv("kind", kind)
+    kv("first", key(cx, 0))
+    kv("last", key(cx, per - 1))
+    kv("per", per)
+    log.end()
+    var t: u64 = 1
+    while t <= nt {
+        ad_reset(cx, v)
+        k = 0
+        while k < per {
+            let _r = ad_key(cx, v, key(cx, k), CL_T, false)
+            k += 1
+        }
+        let tok = ad_admit(cx, v)
+        var got: u64 = 0
+        if !bad(tok) {
+            k = 0
+            while k < per {
+                let a = ad_modify(cx, v, d, tok, key(cx, k), false)
+                if a != 0 {
+                    var y: u64 = 0
+                    while y < BS {
+                        w8(a + y, t)
+                        y += 1
+                    }
+                    got += 1
+                }
+                k += 1
+            }
+            let _f = ad_finish(cx, v, tok)
+        }
+        let c = journal.commit(v, NOWNS)
+        row("ack")
+        kv("t", t)
+        kv("admit", if bad(tok) { tok } else { 0 })
+        kv("modified", got)
+        kv("commit", c)
+        kv("checkpoints", journal.book(v, 3))
+        log.end()
+        t += 1
+    }
+}
+
+/// The disk whose label begins `pre` (three bytes), or NA.
+fn labelled(pre: u64) -> u64 {
+    var k: u64 = 0
+    while k < block.disks() {
+        let d = k * block.DPD
+        if label(d) & 0xffffff == pre {
+            return d
+        }
+        k += 1
+    }
+    NA
+}
+
 export fn kmain() {
     serial.init()
     interrupts.start()
@@ -1065,6 +1330,19 @@ export fn kmain() {
     while w < 512 {
         put_cw(cx, w, 0)
         w += 1
+    }
+    // A replay's disk (wxR?) or a workload's (wxW?) makes this boot that mode's alone.
+    let dr = labelled(0x527877)
+    if dr != NA {
+        rp_mode(cx, dr)
+        log.line("WX DONE")
+        panic.halt()
+    }
+    let dw = labelled(0x577877)
+    if dw != NA {
+        cut_mode(cx, dw, label(dw) >> 24)
+        log.line("WX DONE")
+        panic.halt()
     }
     // The disks by their labels: wxA, wxB, wxC, wxD.
     var found: u64 = 0
