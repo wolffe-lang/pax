@@ -2569,7 +2569,7 @@ fn rp_walk(v: u64, mode: u64, ntx: u64, vblocks: u64) -> u64 {
                 last = fl & F_LAST != 0
                 pos = next(v, pos)
                 if mode == W2_TARGETS && !rp_rv_has(v, b, seq) {
-                    let why = rp_target(v, b, vblocks)
+                    let why = rp_target(v, b, 0xffffffffffffffff)
                     if why != 0 {
                         return rp_refuse(v, why, pos, b)
                     }
