@@ -384,7 +384,8 @@ fn frames_ready(v: u64) -> bool {
 // --- the journal's place: inode 8's blocks as runs ------------------------------------
 
 /// Forget volume `v`'s journal (a mount begins, or the volume is not
-/// journalled): its frames are kept.
+/// journalled): its frames are kept, and W1's token generation (never
+/// reused, so no token of an earlier mount names this one's operation).
 pub fn reset(v: u64) {
     if !ready() || v >= JVOLS {
         return
@@ -393,7 +394,7 @@ pub fn reset(v: u64) {
     release(v, J_FR_XIDX)
     var w: u64 = 0
     while w < JW {
-        if w < J_FR_SB || (w >= J_FR_SET + SETF && w != J_FR_CGROUPS) {
+        if w < J_FR_SB || (w >= J_FR_SET + SETF && w != J_FR_CGROUPS && w != J_FR_XPLAN && w != J_XGEN) {
             put_jw(v, w, 0)
         }
         w += 1
@@ -1027,6 +1028,18 @@ fn unrevoke(v: u64, b: u64) {
 /// metadata the running transaction holds: 0, or -ENOSPC when the cache
 /// does not hold it (a caller that broke the buffer rule).
 pub fn meta(v: u64, b: u64) -> u64 {
+    if jw(v, J_XPROF) != 0 {
+        // W1: an extent volume's metadata changes only through an admitted
+        // operation's `x_modify`; anything else is a store already made
+        // outside every plan, so the journal fails closed.
+        bump(v, J_XMISUSE, 1)
+        return abort(v)
+    }
+    join(v, b)
+}
+
+/// `meta`'s work: block `b` joins the running transaction (W1's `x_modify` too).
+fn join(v: u64, b: u64) -> u64 {
     // Even an operation already in flight at an abort must pin its changed
     // metadata, never leave it eligible for an unjournalled home write.
     let r = block.jdirty(jw(v, J_DEV), b, jw(v, J_BS))
@@ -1050,6 +1063,11 @@ pub fn meta(v: u64, b: u64) -> u64 {
 /// in it, and revoked when it was logged since the last checkpoint.
 pub fn freed(v: u64, b: u64) {
     if failed(v) { return }
+    if jw(v, J_XPROF) != 0 {
+        bump(v, J_XMISUSE, 1) // W1: an extent volume frees through `x_free` alone
+        let _e = abort(v)
+        return
+    }
     if block.jforget(jw(v, J_DEV), b, jw(v, J_BS)) {
         var i: u64 = 0
         while i < jw(v, J_NLIST) {
@@ -1145,6 +1163,9 @@ fn header(a: u64, t: u64, seq: u64) {
 pub fn commit(v: u64, now: u64) -> u64 {
     if failed(v) {
         return neg(EIO)
+    }
+    if jw(v, J_XSTATE) != 0 {
+        return x_refuse(v) // W1: an operation is open: nothing is written
     }
     if !active(v) {
         return 0
@@ -1587,4 +1608,638 @@ pub fn report(v: u64) {
     log.dec(jw(v, J_FLUSHES) as int)
     log.put(" flushes; next sequence ")
     log.dec(jw(v, J_SEQ) as int)
+}
+
+// --- W1: bounded operation admission (notes/w1-reservation.md) -----------------------------------
+//
+// An extent volume's journal (kernel/ext2's `wx_open`, which only the test kernel kmain_journal_wx calls)
+// changes metadata one admitted operation at a time. The caller plans the operation (`x_plan_*`: its
+// distinct metadata blocks, the runs it frees, the groups those frees are in), `x_admit` checks every
+// bound and obtains every buffer, snapshot and count it needs before anything changes, and hands back a
+// token; `x_modify` and `x_free` are the operation's only changes; `x_finish` ends it, `x_cancel` gives
+// it back before its first change. Each call needs the kernel lock held. The derivation and the proof
+// that nothing runs out after admission are the note's.
+
+use klock
+
+const J_XPROF: u64 = 69 // 1: an extent volume's journal: changes only through admitted operations
+const J_XGEN: u64 = 70 // the last token generation given (kept by `reset`: never reused)
+const J_XSTATE: u64 = 71 // 0 no operation; 1 admitted, nothing changed; 2 changed
+const J_XTOK: u64 = 72 // the open operation's token
+const J_FR_XPLAN: u64 = 73 // the plan's frame (physical), taken by `x_begin`, kept with the others
+const J_XN: u64 = 74 // distinct metadata blocks planned (past XP_KEYS counted, not kept)
+const J_XNQ: u64 = 75 // groups planned (the 65th on counted, not kept)
+const J_XR: u64 = 76 // planned frees of blocks logged since the last checkpoint (revocations)
+const J_XRUSED: u64 = 77 // revocations the open operation has queued
+const J_XBAD: u64 = 78 // an errno the plan was refused with (an alias, a misclassed block), 0 none
+const J_XMAXC: u64 = 79 // the most blocks, revocations, groups, log blocks and cache peak admitted
+const J_XMAXR: u64 = 80
+const J_XMAXQ: u64 = 81
+const J_XMAXRING: u64 = 82
+const J_XMAXPEAK: u64 = 83
+const J_XDENY: u64 = 84 // admissions refused
+const J_XBETWEEN: u64 = 85 // commits made between operations to fit the running transaction's bounds
+const J_XCANCELS: u64 = 86
+const J_XMISUSE: u64 = 87 // misuse after a change (or outside every plan) that aborted the journal
+const J_XNEWG: u64 = 88 // guard slots the open operation keyed at its admission
+const J_XLASTC: u64 = 89 // the distinct blocks the last admission asked for counted (granted or refused)
+
+/// The bounds of one operation, and of the running transaction with it (EFBIG past any).
+pub const X_BLOCKS: u64 = 128
+pub const X_REVOKES: u64 = 256
+pub const X_GROUPS: u64 = 64
+/// Buffers kept takeable beside every admitted operation.
+pub const X_SPARE: u64 = 16
+
+const EINVAL: u64 = 22
+const ENOMEM: u64 = 12
+const EBUSY: u64 = 16
+const EFBIG: u64 = 27
+const EOVERFLOW: u64 = 75
+
+// The plan frame: up to XP_KEYS keys (u64 block numbers) from 0, their classes and new marks (a byte
+// each) from 2048, X_GROUPS groups (two u64: group, bitmap block) from 2304, the guard slots admission
+// keyed (u64) from 3328. The table holds more keys than X_BLOCKS admits, so the bound is admission's
+// alone and a plan past it is counted whole, never cut.
+const XP_KEYS: u64 = 255
+const XP_CLASS: u64 = 2048
+const XP_GROUPS: u64 = 2304
+const XP_NEWG: u64 = 3328
+
+fn xp(v: u64) -> u64 {
+    jw(v, J_FR_XPLAN) + hh()
+}
+
+fn xkey(v: u64, i: u64) -> u64 {
+    rd(xp(v) + i * 8)
+}
+
+fn xkeys(v: u64) -> u64 {
+    if jw(v, J_XN) < XP_KEYS { jw(v, J_XN) } else { XP_KEYS }
+}
+
+fn xgroups(v: u64) -> u64 {
+    if jw(v, J_XNQ) < X_GROUPS { jw(v, J_XNQ) } else { X_GROUPS }
+}
+
+fn xgroup(v: u64, i: u64) -> (u64, u64) {
+    (rd(xp(v) + XP_GROUPS + i * 16), rd(xp(v) + XP_GROUPS + i * 16 + 8))
+}
+
+/// Whether the profile's calls may run on volume `v`: an extent journal, the kernel lock held here.
+fn xok(v: u64) -> bool {
+    base() != 0 && v < JVOLS && jw(v, J_XPROF) != 0 && jw(v, J_FR_XPLAN) != 0 && klock.held_here()
+}
+
+/// W1: volume `v`'s journal (active: kernel/ext2 began it) serves an extent volume from here on: its
+/// metadata changes only through admitted operations (`meta` and `freed` abort it). Takes the plan's
+/// frame the first time (kept with the record's other frames). false when not active, failed, or no
+/// frame.
+pub fn x_begin(v: u64) -> bool {
+    if base() == 0 || v >= JVOLS || !active(v) || failed(v) || !klock.held_here() {
+        return false
+    }
+    if frame_at(v, J_FR_XPLAN) == 0 {
+        return false
+    }
+    put_jw(v, J_XPROF, 1)
+    put_jw(v, J_XSTATE, 0)
+    put_jw(v, J_XTOK, 0)
+    x_plan_reset(v)
+    true
+}
+
+/// W1: whether volume `v` has an operation open (admitted, not finished or cancelled).
+pub fn x_open(v: u64) -> bool {
+    base() != 0 && v < JVOLS && jw(v, J_XSTATE) != 0
+}
+
+/// W1: a new plan (none open): no block, free or group in it.
+pub fn x_plan_reset(v: u64) {
+    if base() == 0 || v >= JVOLS || jw(v, J_XSTATE) != 0 {
+        return
+    }
+    put_jw(v, J_XN, 0)
+    put_jw(v, J_XNQ, 0)
+    put_jw(v, J_XR, 0)
+    put_jw(v, J_XBAD, 0)
+}
+
+/// W1: the plan refused with -`e` (kernel/ext2: a block that is not of the class it was planned as).
+pub fn x_plan_refuse(v: u64, e: u64) {
+    if base() != 0 && v < JVOLS && jw(v, J_XSTATE) == 0 && jw(v, J_XBAD) == 0 {
+        put_jw(v, J_XBAD, e)
+    }
+}
+
+/// W1: metadata block `blk` the operation will change, of class `class` (kernel/ext2's checked
+/// classes), a block it allocates when `new` (its buffer zeroed, not read). Counted once however often
+/// it is planned; the same block in a second class refuses the plan (-EINVAL: an alias is damage, not a
+/// saving). 0 or -EINVAL.
+pub fn x_plan_key(v: u64, blk: u64, class: u64, new: bool) -> u64 {
+    if !xok(v) || jw(v, J_XSTATE) != 0 || class == 0 || class > 127 {
+        return neg(EINVAL)
+    }
+    let p = xp(v)
+    var i: u64 = 0
+    while i < xkeys(v) {
+        if rd(p + i * 8) == blk {
+            if r8(p + XP_CLASS + i) & 127 != class {
+                x_plan_refuse(v, EINVAL)
+                return neg(EINVAL)
+            }
+            if new {
+                w8(p + XP_CLASS + i, r8(p + XP_CLASS + i) | 128)
+            }
+            return 0
+        }
+        i += 1
+    }
+    let n = jw(v, J_XN)
+    if n < XP_KEYS {
+        wr(p + n * 8, blk)
+        w8(p + XP_CLASS + n, class | (if new { 128 } else { 0 }))
+    }
+    put_jw(v, J_XN, n + 1)
+    0
+}
+
+/// W1: blocks [start, start + n) freed by the operation: the ones logged since the last checkpoint
+/// counted as revocations (probing the run or the logged set, whichever is shorter; no list kept). 0 or
+/// -EINVAL.
+pub fn x_plan_free(v: u64, start: u64, n: u64) -> u64 {
+    if !xok(v) || jw(v, J_XSTATE) != 0 {
+        return neg(EINVAL)
+    }
+    var c: u64 = 0
+    if n <= SETN {
+        var b = start
+        while b < start + n {
+            if logged(v, b) {
+                c += 1
+            }
+            b += 1
+        }
+    } else {
+        var i: u64 = 0
+        while i < SETN {
+            let x = r32(set_slot(v, i))
+            if x != 0 && x - 1 >= start && x - 1 < start + n {
+                c += 1
+            }
+            i += 1
+        }
+    }
+    put_jw(v, J_XR, jw(v, J_XR) + c)
+    0
+}
+
+/// W1: group `g`, whose block bitmap is block `bm` (a planned key), has blocks the operation frees: its
+/// guard snapshot is taken at admission. Counted once; 0 or -EINVAL (the same group with another
+/// bitmap).
+pub fn x_plan_group(v: u64, g: u64, bm: u64) -> u64 {
+    if !xok(v) || jw(v, J_XSTATE) != 0 {
+        return neg(EINVAL)
+    }
+    var i: u64 = 0
+    while i < xgroups(v) {
+        let (gi, bi) = xgroup(v, i)
+        if gi == g {
+            if bi != bm {
+                x_plan_refuse(v, EINVAL)
+                return neg(EINVAL)
+            }
+            return 0
+        }
+        i += 1
+    }
+    let n = jw(v, J_XNQ)
+    if n < X_GROUPS {
+        wr(xp(v) + XP_GROUPS + n * 16, g)
+        wr(xp(v) + XP_GROUPS + n * 16 + 8, bm)
+    }
+    put_jw(v, J_XNQ, n + 1)
+    0
+}
+
+/// The log blocks a transaction of `c` blocks and `r` revocations takes (descriptors, the blocks, the
+/// revocation blocks, the commit).
+fn ring_need(v: u64, c: u64, r: u64) -> u64 {
+    if c == 0 && r == 0 {
+        return 0
+    }
+    let tp = tags_per(jw(v, J_BS))
+    let rp = revs_per(jw(v, J_BS))
+    c + (c + tp - 1) / tp + (r + rp - 1) / rp + 1
+}
+
+/// The guard slots keyed in the running transaction.
+fn keyed_groups(v: u64) -> u64 {
+    let keys = jw(v, J_FR_CGROUPS) + hh()
+    var n: u64 = 0
+    var i: u64 = 0
+    while i < COPIES {
+        if rd(keys + i * 8) != 0 {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+fn guarded(v: u64, g: u64) -> bool {
+    let i = group_slot(v, g)
+    i != COPIES && rd(jw(v, J_FR_CGROUPS) + hh() + i * 8) == g + 1
+}
+
+fn most(v: u64, w: u64, x: u64) {
+    if x > jw(v, w) {
+        put_jw(v, w, x)
+    }
+}
+
+/// Every pin the admission took (keys 0 to n) and every guard slot it keyed given back.
+fn x_unwind(v: u64, n: u64) {
+    let dev = jw(v, J_DEV)
+    let bs = jw(v, J_BS)
+    var i: u64 = 0
+    while i < n {
+        block.unpin(dev, xkey(v, i), bs)
+        i += 1
+    }
+    let keys = jw(v, J_FR_CGROUPS) + hh()
+    i = 0
+    while i < jw(v, J_XNEWG) {
+        wr(keys + rd(xp(v) + XP_NEWG + i * 8) * 8, 0)
+        i += 1
+    }
+    put_jw(v, J_XNEWG, 0)
+}
+
+fn x_deny(v: u64, e: u64) -> u64 {
+    bump(v, J_XDENY, 1)
+    neg(e)
+}
+
+/// W1: admit the planned operation (`now` the commit time of a between-operation commit): its token,
+/// or a refusal before anything changed: -EFBIG (more than X_BLOCKS distinct blocks, X_REVOKES
+/// revocations or X_GROUPS groups, alone or with the running transaction once its previous complete
+/// transaction is committed), -ENOMEM (the cache's buffers, frames or guard slots short), -EIO (a read,
+/// a failed journal or a failed between-operation commit), -EINVAL (a refused plan, an open operation,
+/// no kernel lock), -EOVERFLOW (token generations spent). The one effect a refusal may leave is that
+/// earlier complete transaction, committed.
+pub fn x_admit(v: u64, now: u64) -> u64 {
+    if !xok(v) {
+        return neg(EINVAL)
+    }
+    if failed(v) || !active(v) {
+        return neg(EIO)
+    }
+    if jw(v, J_XSTATE) != 0 {
+        return x_deny(v, EINVAL)
+    }
+    if jw(v, J_XBAD) != 0 {
+        return x_deny(v, jw(v, J_XBAD))
+    }
+    let c = jw(v, J_XN)
+    let r = jw(v, J_XR)
+    let q = jw(v, J_XNQ)
+    put_jw(v, J_XLASTC, c)
+    if c > X_BLOCKS || r > X_REVOKES || q > X_GROUPS {
+        log.put("journal: ")
+        block.put_name(jw(v, J_DEV))
+        log.put(": an operation past its bound refused, -EFBIG: ")
+        log.dec(c as int)
+        log.put(" metadata blocks (")
+        log.dec(X_BLOCKS as int)
+        log.put("), ")
+        log.dec(r as int)
+        log.put(" revocations (")
+        log.dec(X_REVOKES as int)
+        log.put("), ")
+        log.dec(q as int)
+        log.put(" groups (")
+        log.dec(X_GROUPS as int)
+        log.put(")")
+        log.end()
+        return x_deny(v, EFBIG)
+    }
+    let dev = jw(v, J_DEV)
+    let bs = jw(v, J_BS)
+    var i: u64 = 0
+    while i < xgroups(v) {
+        let (_g, bm) = xgroup(v, i)
+        var k: u64 = 0
+        var found = false
+        while k < xkeys(v) {
+            if xkey(v, k) == bm {
+                found = true
+            }
+            k += 1
+        }
+        if !found {
+            return x_deny(v, EINVAL) // a guarded group's bitmap the operation does not plan to change
+        }
+        i += 1
+    }
+    var tries: u64 = 0
+    while true {
+        var add: u64 = 0
+        var fresh: u64 = 0
+        i = 0
+        while i < c {
+            if !block.running_buffer(dev, xkey(v, i), bs) {
+                add += 1
+            }
+            if !block.held_buffer(dev, xkey(v, i), bs) {
+                fresh += 1
+            }
+            i += 1
+        }
+        var qadd: u64 = 0
+        i = 0
+        while i < q {
+            let (g, _bm) = xgroup(v, i)
+            if !guarded(v, g) {
+                qadd += 1
+            }
+            i += 1
+        }
+        let cu = jw(v, J_RUN) + add
+        let ru = jw(v, J_NREV) + r
+        let qu = keyed_groups(v) + qadd
+        let ring = ring_need(v, cu, ru) + 1
+        let (others, own) = block.held(dev)
+        let fits = cu <= X_BLOCKS && ru <= X_REVOKES && qu <= X_GROUPS && ring <= span(v) - used(v)
+        let room = others + own + fresh + X_SPARE <= block.NB
+        if fits && room {
+            most(v, J_XMAXC, cu)
+            most(v, J_XMAXR, ru)
+            most(v, J_XMAXQ, qu)
+            most(v, J_XMAXRING, ring)
+            most(v, J_XMAXPEAK, own + fresh)
+            break
+        }
+        let nonempty = jw(v, J_RUN) != 0 || jw(v, J_NREV) != 0 || qu != q
+        if tries == 0 && nonempty {
+            // The previous complete transaction committed alone, between operations, then once more.
+            let e = commit(v, now)
+            if e != 0 {
+                return x_deny(v, EIO)
+            }
+            bump(v, J_XBETWEEN, 1)
+            tries = 1
+            continue
+        }
+        if tries == 1 && !(ring <= span(v) - used(v)) {
+            let e = checkpoint(v)
+            if e != 0 {
+                return x_deny(v, EIO)
+            }
+            tries = 2
+            continue
+        }
+        return x_deny(v, if fits { ENOMEM } else { EFBIG })
+    }
+    // Obtain everything before the first change: every planned buffer pinned, the spare buffers made,
+    // each new guarded group's snapshot taken.
+    put_jw(v, J_XNEWG, 0)
+    i = 0
+    while i < c {
+        let (_a, e) = block.pin(dev, xkey(v, i), bs, r8(xp(v) + XP_CLASS + i) & 128 != 0)
+        if e != 0 {
+            x_unwind(v, i)
+            return x_deny(v, 0xffffffffffffffff - e + 1)
+        }
+        i += 1
+    }
+    if !block.spare(X_SPARE) {
+        x_unwind(v, c)
+        return x_deny(v, ENOMEM)
+    }
+    let keys = jw(v, J_FR_CGROUPS) + hh()
+    i = 0
+    while i < q {
+        let (g, bm) = xgroup(v, i)
+        if !guarded(v, g) {
+            let slot = group_slot(v, g)
+            if slot == COPIES {
+                x_unwind(v, c)
+                return x_deny(v, ENOMEM)
+            }
+            let copy = jw(v, J_FR_COPIES) + hh() + slot * 8
+            var f = rd(copy)
+            if f == 0 {
+                f = zeroed()
+                if f == 0 {
+                    x_unwind(v, c)
+                    return x_deny(v, ENOMEM)
+                }
+                wr(copy, f)
+            }
+            let src = block.pinned_at(dev, bm, bs)
+            if src == 0 {
+                x_unwind(v, c)
+                return x_deny(v, EIO)
+            }
+            copy_bytes(f + hh(), src, bs)
+            wr(keys + slot * 8, g + 1)
+            wr(xp(v) + XP_NEWG + jw(v, J_XNEWG) * 8, slot)
+            bump(v, J_XNEWG, 1)
+        }
+        i += 1
+    }
+    let gen = jw(v, J_XGEN) + 1
+    if gen >= 0x1000000000000 {
+        x_unwind(v, c)
+        return x_deny(v, EOVERFLOW)
+    }
+    put_jw(v, J_XGEN, gen)
+    let tok = ((v + 1) << 48) | gen
+    put_jw(v, J_XTOK, tok)
+    put_jw(v, J_XRUSED, 0)
+    put_jw(v, J_XSTATE, 1)
+    tok
+}
+
+/// Whether `tok` is the open operation's on volume `v`.
+fn x_tok(v: u64, tok: u64) -> bool {
+    xok(v) && jw(v, J_XSTATE) != 0 && tok != 0 && tok == jw(v, J_XTOK) && tok >> 48 == v + 1
+}
+
+/// Misuse: refused before an operation's first change; after it, the journal aborted (every changed
+/// buffer stays in the running transaction, never written home).
+fn x_misuse(v: u64) {
+    if base() != 0 && v < JVOLS && jw(v, J_XSTATE) == 2 {
+        bump(v, J_XMISUSE, 1)
+        let _e = abort(v)
+    }
+}
+
+/// W1: the address of planned block `blk`'s buffer for the operation of token `tok` to change, the
+/// block in the running transaction before any store; 0 for a stale or foreign token or an unplanned
+/// block, refused before an address is handed out (after the operation's first change the journal is
+/// aborted too).
+pub fn x_modify(v: u64, tok: u64, blk: u64) -> u64 {
+    if !x_tok(v, tok) {
+        x_misuse(v)
+        return 0
+    }
+    var i: u64 = 0
+    var planned = false
+    while i < xkeys(v) {
+        if xkey(v, i) == blk {
+            planned = true
+        }
+        i += 1
+    }
+    if !planned || failed(v) {
+        x_misuse(v)
+        return 0
+    }
+    let a = block.pinned_at(jw(v, J_DEV), blk, jw(v, J_BS))
+    if a == 0 || join(v, blk) != 0 {
+        bump(v, J_XMISUSE, 1)
+        let _e = abort(v)
+        return 0
+    }
+    put_jw(v, J_XSTATE, 2)
+    a
+}
+
+/// W1: block `b` of planned group `g` (bit `bit` of its bitmap) freed by the operation of token `tok`:
+/// added to the group's guard before the caller clears its bitmap bit, so no allocation takes it before
+/// the commit (a block allocated after the snapshot and freed now too); out of the running transaction
+/// when it was in it; revoked when it was logged since the last checkpoint, within the admitted count. 0;
+/// -EINVAL for a stale or foreign token or an unplanned group; -EIO when the journal aborted.
+pub fn x_free(v: u64, tok: u64, b: u64, g: u64, bit: u64) -> u64 {
+    if !x_tok(v, tok) {
+        x_misuse(v)
+        return neg(EINVAL)
+    }
+    var i: u64 = 0
+    var planned = false
+    while i < xgroups(v) {
+        let (gi, _bm) = xgroup(v, i)
+        if gi == g {
+            planned = true
+        }
+        i += 1
+    }
+    let slot = group_slot(v, g)
+    if !planned || bit >= jw(v, J_BS) * 8 || slot == COPIES || rd(jw(v, J_FR_CGROUPS) + hh() + slot * 8) != g + 1 {
+        x_misuse(v)
+        return neg(EINVAL)
+    }
+    if failed(v) {
+        return neg(EIO)
+    }
+    let gv = rd(jw(v, J_FR_COPIES) + hh() + slot * 8) + hh()
+    w8(gv + bit / 8, r8(gv + bit / 8) | (1 << (bit % 8)))
+    put_jw(v, J_XSTATE, 2)
+    let dev = jw(v, J_DEV)
+    if block.jforget(dev, b, jw(v, J_BS)) {
+        var k: u64 = 0
+        while k < jw(v, J_NLIST) {
+            if rd(list_slot(v, k)) == b + 1 {
+                wr(list_slot(v, k), 0)
+                k = jw(v, J_NLIST)
+            }
+            k += 1
+        }
+        put_jw(v, J_RUN, jw(v, J_RUN) - 1)
+    }
+    if logged(v, b) {
+        if jw(v, J_XRUSED) >= jw(v, J_XR) || jw(v, J_NREV) >= REVN {
+            bump(v, J_XMISUSE, 1)
+            return abort(v) // past the admitted revocations: never J_FULL's later checkpoint
+        }
+        w32(rev_slot(v, jw(v, J_NREV)), b)
+        bump(v, J_NREV, 1)
+        bump(v, J_XRUSED, 1)
+    }
+    0
+}
+
+/// W1: the operation of token `tok` ends whole: its pins given back (its changed blocks stay in the
+/// running transaction until a commit). 0, or -EINVAL for a stale or foreign token.
+pub fn x_finish(v: u64, tok: u64) -> u64 {
+    if !x_tok(v, tok) {
+        x_misuse(v)
+        return neg(EINVAL)
+    }
+    x_release(v)
+    0
+}
+
+/// W1: the operation of token `tok` given back before its first change: its pins and the guard slots
+/// its admission keyed, nothing else. 0; -EINVAL for a stale or foreign token (a second cancel); after a
+/// change, -EIO and the journal aborted.
+pub fn x_cancel(v: u64, tok: u64) -> u64 {
+    if !x_tok(v, tok) {
+        x_misuse(v)
+        return neg(EINVAL)
+    }
+    if jw(v, J_XSTATE) == 2 {
+        bump(v, J_XMISUSE, 1)
+        return abort(v)
+    }
+    x_unwind(v, xkeys(v))
+    bump(v, J_XCANCELS, 1)
+    x_release(v)
+    0
+}
+
+fn x_release(v: u64) {
+    let dev = jw(v, J_DEV)
+    let bs = jw(v, J_BS)
+    var i: u64 = 0
+    while i < xkeys(v) {
+        block.unpin(dev, xkey(v, i), bs)
+        i += 1
+    }
+    put_jw(v, J_XNEWG, 0)
+    put_jw(v, J_XSTATE, 0)
+    put_jw(v, J_XTOK, 0)
+    x_plan_reset(v)
+}
+
+/// A commit or checkpoint asked while an operation is open: nothing written; -EBUSY before its first
+/// change, the journal aborted (-EIO) after it.
+fn x_refuse(v: u64) -> u64 {
+    if jw(v, J_XSTATE) == 2 {
+        bump(v, J_XMISUSE, 1)
+        return abort(v)
+    }
+    neg(EBUSY)
+}
+
+/// W1's books: 0 the distinct blocks the last admission counted (a plan's own, 14), 1 groups planned, 2
+/// revocations planned, 3 to 7 the most blocks,
+/// revocations, groups, log blocks and cache peak admitted, 8 refusals, 9 between-operation commits, 10
+/// cancels, 11 misuse aborts, 12 revocations queued in the running transaction, 13 the operation's state,
+/// 14 the distinct blocks of the plan being made.
+pub fn x_book(v: u64, w: u64) -> u64 {
+    if base() == 0 || v >= JVOLS {
+        return 0
+    }
+    if w == 0 {
+        return jw(v, J_XLASTC)
+    }
+    if w <= 2 {
+        return jw(v, J_XN + w)
+    }
+    if w == 14 {
+        return jw(v, J_XN)
+    }
+    if w <= 7 {
+        return jw(v, J_XMAXC + w - 3)
+    }
+    if w <= 11 {
+        return jw(v, J_XDENY + w - 8)
+    }
+    if w == 12 {
+        return jw(v, J_NREV)
+    }
+    jw(v, J_XSTATE)
 }
