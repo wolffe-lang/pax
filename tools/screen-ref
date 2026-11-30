@@ -3,7 +3,7 @@
 # draw, from a serial log, the picture kernel/screen should be showing,
 # and compare it with a screendump.
 #
-#   tools/screen-ref --from TEXT --size WxH [--upto N] [--font BDF]
+#   tools/screen-ref --from TEXT --size WxH [--upto N] [--owned] [--font BDF]
 #                    [--latin1] [--out REF.ppm] [--compare DUMP.ppm]
 #                    [--grid GRID.txt] SERIAL.log
 #
@@ -61,6 +61,11 @@
 #     its colours swapped;
 #   - the PC text palette, 0 000000 … 15 ffffff.
 #
+# --owned (the owned console, notes/console-ownership.md) replays what the
+# screen was fed: inside a kmain_console session the kernel keeps its lines
+# off the screen while COM1 still gets them, so those lines are left out of
+# the replay, and only those (`owned_view` below; tests/mpx3-screen.d/
+# owned-replay-selftest.py holds it, the old overlay still failing).
 # --upto N (px59) reads the log only to its byte N (a screen taken while
 # a program ran: tools/ps2-session's `dump` records N). --out writes the
 # reference as a binary PPM (P6, 255); --grid writes the final grid as
@@ -71,6 +76,7 @@
 # identical (the pixels and the cells counted), 1 different (the count
 # of differing pixels, of differing cells, and the first differing cell,
 # on stderr), 2 on a usage error or an unreadable input.
+import re
 import sys
 
 PALETTE = [
@@ -480,6 +486,66 @@ class Term:
             self.glyph(63)
 
 
+# --- the owned console (notes/console-ownership.md) ---------------------------------------
+# Once a session owns the console, kernel/log keeps every kernel line off the screen (COM1
+# and the ring still get it), so the screen is no longer the serial log as it stands: inside
+# a session the kernel's lines are not drawn. `owned_view` gives the bytes the screen was fed.
+# A session here is a kmain_console run: from the end of a `run k: …` line (the kernel starts
+# the command's process, which takes the console) to the end of the line that ends that
+# process (`user: NAME pid P exit_group|exit N after R runs` or `user: NAME pid P killed: …`,
+# P the pid of the first `user: exec pid P` after the run line), or, when the run writes no exec
+# line (`quiet`), to the next `run` line or `run: N commands`. Inside, every line in the
+# kernel's own shapes (OWNED_LINES) is taken out whole, wherever it starts (a kernel line
+# begins at the session's cursor); outside, nothing is. A panic's lines are never taken out
+# (a dying machine always draws). What a program writes to /dev/kmsg is not told apart by
+# shape: a replayed session must not write it.
+OWNED_LINES = re.compile(
+    rb"(?:user: (?:exec pid [0-9]+|[^ \r\n]+ pid [0-9]+|speaker off at the end of pid [0-9]+)"
+    rb"|sound: stream of pid [0-9]+"
+    rb"|dhcp: \+[0-9]+\.[0-9]+ s |dhcp: |ip: [0-9]|net: |arp: |icmp: |udp: |tcp: |unix: |tree: "
+    rb"|xhci(?: [0-9]+)?: |block: |blk: |ext2: |journal: |fstab: |ptrace: |nmi: |int3: )"
+    rb"[^\r\n]*\r\n")
+RUN_LINE = re.compile(rb"(?m)^run(?: ([0-9]+): [^\r\n]*|: [0-9]+ commands)\r?\n")
+
+
+def owned_windows(data):
+    """The [start, end) byte ranges of `data` a session owned (kmain_console's runs)."""
+    runs = list(RUN_LINE.finditer(data))
+    out = []
+    for i, m in enumerate(runs):
+        if m.group(1) is None:
+            continue
+        start = m.end()
+        limit = runs[i + 1].start() if i + 1 < len(runs) else len(data)
+        end = limit
+        x = re.compile(rb"user: exec pid ([0-9]+) ").search(data, start, limit)
+        if x:
+            pid = x.group(1)
+            e = re.compile(rb"user: [^ \r\n]+ pid " + pid + rb" (?:exit_group [0-9]+|exit [0-9]+|killed: [^\r\n]*)[^\r\n]*\r\n").search(data, x.end(), limit)
+            if e:
+                end = e.end()
+        out.append((start, end))
+    return out
+
+
+def owned_view(data, lo=0, hi=None):
+    """data[lo:hi] as the screen got it: the kernel's lines inside a session taken out."""
+    hi = len(data) if hi is None else hi
+    cut = []
+    for s, e in owned_windows(data):
+        for m in OWNED_LINES.finditer(data, s, e):
+            cut.append((m.start(), m.end()))
+    out = bytearray()
+    at = lo
+    for s, e in cut:
+        if e <= lo or s >= hi:
+            continue
+        out += data[at:max(at, s)]
+        at = max(at, min(e, hi))
+    out += data[at:hi]
+    return bytes(out)
+
+
 def render(term, glyphs, w, h):
     px = bytearray(w * h * 3)  # black
     q = glyphs[63]
@@ -530,10 +596,13 @@ def main():
             "--upto": None}
     log = None
     latin1 = False
+    owned = False
     while args:
         a = args.pop(0)
         if a == "--latin1":
             latin1 = True
+        elif a == "--owned":
+            owned = True
         elif a in opts:
             if not args:
                 die("%s takes a value" % a)
@@ -545,7 +614,7 @@ def main():
         else:
             die("one serial log only")
     if log is None or opts["--from"] is None or opts["--size"] is None:
-        die("usage: screen-ref --from TEXT --size WxH [--upto N] [--font BDF] [--latin1] [--out REF.ppm] [--compare DUMP.ppm] [--grid GRID.txt] SERIAL.log")
+        die("usage: screen-ref --from TEXT --size WxH [--upto N] [--owned] [--font BDF] [--latin1] [--out REF.ppm] [--compare DUMP.ppm] [--grid GRID.txt] SERIAL.log")
     try:
         w, h = (int(v) for v in opts["--size"].split("x"))
     except ValueError:
@@ -556,6 +625,7 @@ def main():
             data = f.read()
     except OSError as e:
         die(str(e))
+    whole = data
     if opts["--upto"] is not None:
         try:
             data = data[:int(opts["--upto"])]
@@ -564,6 +634,10 @@ def main():
     at = data.find(opts["--from"].encode())
     if at < 0:
         die("%r is not in %s" % (opts["--from"], log))
+    if owned:
+        # The sessions are found in the whole log (one may end past --upto); the bytes fed
+        # are this replay's, its kernel lines inside a session left out.
+        data = data[:at] + owned_view(whole, at, len(data))
     term = Term(min(w // 8, 320), min(h // 16, 128), set(c for c in glyphs if c >= 256))
     for b in data[at:]:
         term.feed(b)
