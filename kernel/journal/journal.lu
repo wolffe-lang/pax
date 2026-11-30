@@ -17,8 +17,8 @@
 //! **The format** (what `mke2fs -t ext3` of the pinned e2fsprogs makes,
 //! measured: a v2 superblock with no journal feature, so tags are 8 bytes
 //! and nothing is checksummed). The journal is inode 8's blocks,
-//! numbered from 0 here (kernel/ext2 hands over its block map as runs:
-//! `add_run`); journal block 0 is the superblock: every field big-endian,
+//! numbered from 0 here (kernel/ext2 hands over its block map as runs,
+//! `add_run`, and every block inode 8 holds, `add_block`: #609); journal block 0 is the superblock: every field big-endian,
 //! the header (magic 0xC03B3998, type 3 or 4, sequence), s_blocksize (the
 //! volume's), s_maxlen (the journal's blocks), s_first (the first log
 //! block), s_sequence (the transaction expected first), s_start (the log
@@ -110,7 +110,19 @@ const SETN: u64 = 8192 // the logged set's slots (u32: block + 1), 8 frames
 const SETF: u64 = 8
 const LISTN: u64 = 1024 // the running list's slots (u64), 2 frames
 const REVN: u64 = 4096 // revocations a transaction (u32), 4 frames
-const RUNMAX: u64 = 64 // the journal inode's runs (3 words each)
+// #609: the journal's runs and its footprint, kept in frames as the mount's walk fills them. A run is 24 bytes
+// (logical start, physical start, length), in logical order: the first RUN_FIRST in the run frame (J_FR_RUNS, bytes
+// 0 to RUN_FIRST * 24), later ones RUN_PER to a frame named by an index frame (J_FR_RIDX). The footprint is every
+// volume block inode 8 holds, log and tree, as extents of 16 bytes (start, length): EXT_INLINE in the record from
+// J_EXT0, later ones EXT_PER to a frame named by J_FR_XIDX. Bytes 2048 to 4095 of the run frame are the extent replay
+// preflight's; tests/mpx6-journal.d/layout.py holds the owners apart.
+/// The most runs and footprint extents together a journal may be in (#609).
+pub const CEILING: u64 = 87040
+const RUN_FIRST: u64 = 85
+const RUN_PER: u64 = 170
+const EXT_INLINE: u64 = 4
+const EXT_PER: u64 = 256
+const IDX: u64 = 512 // frame addresses in an index frame
 const COPIES: u64 = 512 // simultaneous group snapshots, keyed by any group number
 
 const MAGIC: u64 = 0xc03b3998
@@ -213,6 +225,13 @@ const J_RP_RECORDS: u64 = 65 // revocation records read
 const J_RP_ERR: u64 = 66 // why the replay stopped short (0: it did not)
 const J_MAXRUN: u64 = 67 // the most blocks a transaction logged
 const J_ERRS: u64 = 68 // write errors
+// #609's words (79 to 102 are the extent replay preflight's).
+const J_NEXTS: u64 = 103 // footprint extents held
+const J_FR_RIDX: u64 = 104 // the runs' index frame (physical), 0 when none
+const J_FR_XIDX: u64 = 105 // the footprint's index frame
+const J_XUNSORTED: u64 = 106 // 1 once a block below the last extent was added
+const J_XOVER: u64 = 107 // 1 when the footprint outgrew its index, merged
+const J_EXT0: u64 = 108 // EXT_INLINE extents, 2 words each
 
 var state: u64 = 0
 
@@ -370,6 +389,8 @@ pub fn reset(v: u64) {
     if !ready() || v >= JVOLS {
         return
     }
+    release(v, J_FR_RIDX)
+    release(v, J_FR_XIDX)
     var w: u64 = 0
     while w < JW {
         if w < J_FR_SB || (w >= J_FR_SET + SETF && w != J_FR_CGROUPS) {
@@ -379,28 +400,109 @@ pub fn reset(v: u64) {
     }
 }
 
-/// Journal blocks [l, l + n) are volume blocks [p, p + n): false when
-/// the run table is full (more than RUNMAX runs).
+/// Index word `w`'s frame `i`, taken (zeroed) when `make` and absent: its address through the HHDM, 0 when there is
+/// none (or none could be had).
+fn indexed(v: u64, w: u64, i: u64, make: bool) -> u64 {
+    if i >= IDX {
+        return 0
+    }
+    var x = jw(v, w)
+    if x == 0 {
+        if !make {
+            return 0
+        }
+        x = zeroed()
+        if x == 0 {
+            return 0
+        }
+        put_jw(v, w, x)
+    }
+    let e = x + hh() + i * 8
+    var f = rd(e)
+    if f == 0 {
+        if !make {
+            return 0
+        }
+        f = zeroed()
+        if f == 0 {
+            return 0
+        }
+        wr(e, f)
+    }
+    f + hh()
+}
+
+/// Index word `w`'s frames freed, and the index itself (a mount begins: the walk takes them again).
+fn release(v: u64, w: u64) {
+    let x = jw(v, w)
+    if x == 0 {
+        return
+    }
+    var i: u64 = 0
+    while i < IDX {
+        let f = rd(x + hh() + i * 8)
+        if f != 0 {
+            frames.free(f)
+        }
+        i += 1
+    }
+    frames.free(x)
+    put_jw(v, w, 0)
+}
+
+/// Run `k`'s 24 bytes, 0 when its frame is absent (with `make`: could not be had).
+fn run_at(v: u64, k: u64, make: bool) -> u64 {
+    if k < RUN_FIRST {
+        return jw(v, J_FR_RUNS) + hh() + k * 24
+    }
+    let f = indexed(v, J_FR_RIDX, (k - RUN_FIRST) / RUN_PER, make)
+    if f == 0 {
+        return 0
+    }
+    f + ((k - RUN_FIRST) % RUN_PER) * 24
+}
+
+/// Footprint extent `k`'s 16 bytes, 0 when its frame is absent (with `make`: could not be had).
+fn ext_at(v: u64, k: u64, make: bool) -> u64 {
+    if k < EXT_INLINE {
+        return rec(v) + (J_EXT0 + k * 2) * 8
+    }
+    let f = indexed(v, J_FR_XIDX, (k - EXT_INLINE) / EXT_PER, make)
+    if f == 0 {
+        return 0
+    }
+    f + ((k - EXT_INLINE) % EXT_PER) * 16
+}
+
+/// The runs kept (the count past the storage is counted, not kept: the mount is refused by then).
+fn kept(v: u64) -> u64 {
+    let n = jw(v, J_NRUNS)
+    if n < RUN_FIRST + IDX * RUN_PER { n } else { RUN_FIRST + IDX * RUN_PER }
+}
+
+/// Journal blocks [l, l + n) are volume blocks [p, p + n): false only
+/// when a frame for them could not be had.
 pub fn add_run(v: u64, l: u64, p: u64, n: u64) -> bool {
     if !ready() || v >= JVOLS || frame_at(v, J_FR_RUNS) == 0 {
         return false
     }
     let k = jw(v, J_NRUNS)
-    let t = jw(v, J_FR_RUNS) + hh()
-    if k > 0 {
-        let a = t + (k - 1) * 24
-        if rd(a) + rd(a + 16) == l && rd(a + 8) + rd(a + 16) == p {
+    if k > 0 && k <= RUN_FIRST + IDX * RUN_PER {
+        let a = run_at(v, k - 1, false)
+        if a != 0 && rd(a) + rd(a + 16) == l && rd(a + 8) + rd(a + 16) == p {
             wr(a + 16, rd(a + 16) + n)
             return true
         }
     }
-    if k >= RUNMAX {
-        return false
+    if k < RUN_FIRST + IDX * RUN_PER {
+        let a = run_at(v, k, true)
+        if a == 0 {
+            return false
+        }
+        wr(a, l)
+        wr(a + 8, p)
+        wr(a + 16, n)
     }
-    let a = t + k * 24
-    wr(a, l)
-    wr(a + 8, p)
-    wr(a + 16, n)
     put_jw(v, J_NRUNS, k + 1)
     true
 }
@@ -410,44 +512,199 @@ pub fn runs(v: u64) -> u64 {
     jw(v, J_NRUNS)
 }
 
-/// Whether any of volume blocks [p, p + n) is one of the journal's (an
-/// extent volume's file data and tree never are). Reads the run table only.
-pub fn holds(v: u64, p: u64, n: u64) -> bool {
-    if !ready() || v >= JVOLS || frame_at(v, J_FR_RUNS) == 0 {
+/// Volume block `p` is one of inode 8's (a log or a tree block): the footprint grows by it. False only when a frame
+/// for it could not be had.
+pub fn add_block(v: u64, p: u64) -> bool {
+    if !ready() || v >= JVOLS {
         return false
     }
-    let t = jw(v, J_FR_RUNS) + hh()
-    var k: u64 = 0
-    while k < jw(v, J_NRUNS) {
-        let a = t + k * 24
-        if p < rd(a + 8) + rd(a + 16) && rd(a + 8) < p + n {
+    if jw(v, J_XOVER) != 0 {
+        return true
+    }
+    var k = jw(v, J_NEXTS)
+    if k > 0 {
+        let a = ext_at(v, k - 1, false)
+        let s = rd(a)
+        let n = rd(a + 8)
+        if p == s + n {
+            wr(a + 8, n + 1)
             return true
+        }
+        if p >= s && p < s + n {
+            return true
+        }
+        if p < s {
+            put_jw(v, J_XUNSORTED, 1)
+        }
+    }
+    if k >= EXT_INLINE + IDX * EXT_PER {
+        // full: what is held merged first, then the block added, or the footprint counted as past the ceiling
+        footprint_done(v)
+        k = jw(v, J_NEXTS)
+        if k >= EXT_INLINE + IDX * EXT_PER {
+            put_jw(v, J_XOVER, 1)
+            return true
+        }
+        put_jw(v, J_XUNSORTED, 1)
+    }
+    let a = ext_at(v, k, true)
+    if a == 0 {
+        return false
+    }
+    wr(a, p)
+    wr(a + 8, 1)
+    put_jw(v, J_NEXTS, k + 1)
+    true
+}
+
+fn ext_key(v: u64, k: u64) -> u64 {
+    rd(ext_at(v, k, false))
+}
+
+fn ext_swap(v: u64, i: u64, j: u64) {
+    let a = ext_at(v, i, false)
+    let b = ext_at(v, j, false)
+    let s = rd(a)
+    let n = rd(a + 8)
+    wr(a, rd(b))
+    wr(a + 8, rd(b + 8))
+    wr(b, s)
+    wr(b + 8, n)
+}
+
+fn ext_sift(v: u64, start: u64, end: u64) {
+    var root = start
+    while 2 * root + 1 < end {
+        var child = 2 * root + 1
+        if child + 1 < end && ext_key(v, child) < ext_key(v, child + 1) {
+            child += 1
+        }
+        if ext_key(v, root) >= ext_key(v, child) {
+            return
+        }
+        ext_swap(v, root, child)
+        root = child
+    }
+}
+
+/// The footprint sorted by start and merged, when a block was added below the last extent (a journal whose blocks
+/// the walk did not meet in order).
+pub fn footprint_done(v: u64) {
+    if !ready() || v >= JVOLS || jw(v, J_XUNSORTED) == 0 {
+        return
+    }
+    let n = jw(v, J_NEXTS)
+    var i = n / 2
+    while i > 0 {
+        i -= 1
+        ext_sift(v, i, n)
+    }
+    var end = n
+    while end > 1 {
+        end -= 1
+        ext_swap(v, 0, end)
+        ext_sift(v, 0, end)
+    }
+    var w: u64 = 0
+    var k: u64 = 0
+    while k < n {
+        let a = ext_at(v, k, false)
+        let s = rd(a)
+        let c = rd(a + 8)
+        var merged = false
+        if w > 0 {
+            let b = ext_at(v, w - 1, false)
+            let e = rd(b) + rd(b + 8)
+            if s <= e {
+                if s + c > e {
+                    wr(b + 8, s + c - rd(b))
+                }
+                merged = true
+            }
+        }
+        if !merged {
+            let d = ext_at(v, w, false)
+            wr(d, s)
+            wr(d + 8, c)
+            w += 1
         }
         k += 1
     }
-    false
+    put_jw(v, J_NEXTS, w)
+    put_jw(v, J_XUNSORTED, 0)
 }
 
-/// The volume block journal block `j` is, 0 when none.
-fn phys(v: u64, j: u64) -> u64 {
-    let t = jw(v, J_FR_RUNS) + hh()
-    var k: u64 = 0
-    while k < jw(v, J_NRUNS) {
-        let a = t + k * 24
-        if j >= rd(a) && j < rd(a) + rd(a + 16) {
-            return rd(a + 8) + (j - rd(a))
+/// The pieces the journal is in: its runs and its footprint's extents (#609's CEILING bounds them).
+pub fn pieces(v: u64) -> u64 {
+    if !ready() || v >= JVOLS {
+        return 0
+    }
+    jw(v, J_NRUNS) + jw(v, J_NEXTS)
+}
+
+/// Whether `pieces` is a lower bound only (the footprint outgrew its index even merged).
+pub fn pieces_past(v: u64) -> bool {
+    ready() && v < JVOLS && jw(v, J_XOVER) != 0
+}
+
+/// Whether any of volume blocks [p, p + n) is one of the journal's (its log or its tree; an extent volume's file data
+/// and tree never are). Reads the footprint only.
+pub fn holds(v: u64, p: u64, n: u64) -> bool {
+    if !ready() || v >= JVOLS {
+        return false
+    }
+    var lo: u64 = 0
+    var hi = jw(v, J_NEXTS)
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let a = ext_at(v, mid, false)
+        if a == 0 {
+            return false
         }
-        k += 1
+        if rd(a) < p + n {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0 {
+        return false
+    }
+    let a = ext_at(v, lo - 1, false)
+    a != 0 && rd(a) + rd(a + 8) > p
+}
+
+/// The volume block journal block `j` is, 0 when none: a binary search of the runs, in logical order.
+fn phys(v: u64, j: u64) -> u64 {
+    var lo: u64 = 0
+    var hi = kept(v)
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let a = run_at(v, mid, false)
+        if a == 0 {
+            return 0
+        }
+        let l = rd(a)
+        if j < l {
+            hi = mid
+        } else if j >= l + rd(a + 16) {
+            lo = mid + 1
+        } else {
+            return rd(a + 8) + (j - l)
+        }
     }
     0
 }
 
 fn blocks_mapped(v: u64) -> u64 {
-    let t = jw(v, J_FR_RUNS) + hh()
     var n: u64 = 0
     var k: u64 = 0
-    while k < jw(v, J_NRUNS) {
-        n += rd(t + k * 24 + 16)
+    while k < kept(v) {
+        let a = run_at(v, k, false)
+        if a == 0 {
+            return 0
+        }
+        n += rd(a + 16)
         k += 1
     }
     n
