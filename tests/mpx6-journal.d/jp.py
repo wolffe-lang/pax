@@ -26,6 +26,9 @@ blocks and extents are read by tools/mkjournal's own volume reader (inode 8's i_
                    PAX_JP_COST_BAND=1). Without a baseline it records and compares nothing.
   JP-runs-cost-1g  the 4 GiB volume's five mounts against PAX's: the 1 GiB journal's extra mount time, within
                    0 to 1 s (predicted 0.05 to 0.3 s).
+  JP-runs-ceiling  a 2 GiB volume's 131072-block journal moved block by block (fragment.py) into exactly CEILING
+                   pieces (runs plus footprint extents) mounts, written, read back, unmounted, e2fsck -fn clean;
+                   one piece more is refused by name with its count, the volume byte for byte as it was.
 
 --selftest boots nothing and needs no kernel: it runs every external command the rows use on small volumes
 (tools/mkdisk, the pinned mke2fs, debugfs, e2fsck, tools/mkjournal's reader, spec writer and --dump, cp, the
@@ -54,6 +57,8 @@ NOTE = "pax#604: written through the mount"
 GIB = 1 << 30
 MIB = 1 << 20
 COST_MOUNTS = 5
+CEILING = 87040  # the pieces kernel/journal keeps (contract-runs.md)
+FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
 # JP-runs-cost's baseline: trunk's frames held while mounted and its median mount(2) time (µs), by firmware, from the
 # red take on trunk, committed before the change. None until then: the row records and compares nothing.
 COST_BASELINE = None
@@ -186,6 +191,23 @@ def write_log(vol, start, homes, fills):
     spec.write_text(f"start 1 {start}\ntx\n" + "".join(f"write {b} {f}\n" for b, f in zip(homes, fills)) + "commit\nrecover\n")
     run(["python3", "-I", MK, vol, spec])
     return run(["python3", "-I", MK, vol, "--dump"])
+
+
+def fragment(vol, k):
+    out = run(["python3", "-I", FRAGMENT, vol, str(k)])
+    m = re.search(r"fragment: pieces (\d+) \(runs (\d+), extents (\d+)\), moved (\d+)", out)
+    if not m or int(m[1]) != k:
+        raise ToolError(f"fragment.py {k}: {out.strip()[-200:]}")
+    return out.strip()
+
+
+def sha(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 22), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def e2fsck_clean(vol):
@@ -379,6 +401,50 @@ class Rows:
                  "a log across the first run frame's boundary and one at the ring's end, wrapping: replayed by the "
                  "mount as e2fsck -fy replays it, e2fsck -fn clean")
 
+    def ceiling(self):
+        w = self.out / "ceiling"
+        w.mkdir()
+        base = w / "ceiling-base.img"
+        mk_e2(base, 2 * GIB, 4096, 512, "jp-ceiling")
+        why = []
+        for case, k in (("at", CEILING), ("over", CEILING + 1)):
+            vol = w / f"ceiling-{case}.img"
+            sparse_copy(base, vol)
+            said = fragment(vol, k)
+            g = geometry(vol)
+            got = len(g["runs"]) + g["extents"]
+            self.witness(f"runs-ceiling {case}", f"{said}; the reader: {len(g['runs'])} runs + {g['extents']} extents = {got}")
+            w2 = []
+            if got != k:
+                w2.append(f"the reader counts {got} pieces, not {k}")
+            rc, last = e2fsck_clean(vol)
+            if rc != 0:
+                w2.append(f"e2fsck -fn of the fragmented volume exit {rc}: {last}: the case is wrong")
+            before = sha(vol)
+            d = self.boot(f"ceiling-{case}-boot", vol)
+            self.say_boot(f"runs-ceiling {case}", d)
+            if case == "at":
+                w2 += self.mounted_why(d)
+                if not w2:
+                    w2 += self.after_why(vol)
+            else:
+                named = [l for l in d["refused"] if re.match(
+                    rf"ext2: refused: vdb: a journal in {k} pieces, more than kernel/journal keeps \({CEILING}\)", l)]
+                if not named:
+                    w2.append(f"not refused by its count: {d['refused'][0] if d['refused'] else 'no refusal'}")
+                if d["mount"] == "mount(/dev/vdb, /mnt, ext3, 0x0, NULL) = 0":
+                    w2.append("mounted")
+                if d["panic"] or d["rc"] != 0:
+                    w2.append(d["panic"] or f"not halted (qemu-halt exit {d['rc']})")
+                if sha(vol) != before:
+                    w2.append("the volume changed")
+            why += [f"{case} ({k}): {x}" for x in w2]
+            vol.unlink()
+        base.unlink()
+        self.row("JP-runs-ceiling", not why, "; ".join(why) if why else
+                 f"a journal in exactly {CEILING} pieces mounted, written, read back, unmounted, e2fsck -fn clean; "
+                 f"{CEILING + 1} refused by name with its count, the volume unchanged")
+
     def cost_of(self, d, why):
         c = d["cost"]
         if len(c) != COST_MOUNTS or any(x["ans"] != "= 0" for x in c):
@@ -488,9 +554,17 @@ def selftest(a):
             raise ValueError(f"e2fsck -fy's replay left {got} at {homes}")
         rc, last = e2fsck_clean(ref)
         c = process(["debugfs", "-R", "cat /jp-note", ref], capture_output=True, text=True)
+        p0 = len(runs) + g["extents"]
+        said = fragment(ref, p0 + 200)
+        g2 = geometry(ref)
+        frc, flast = e2fsck_clean(ref)
+        if len(g2["runs"]) + g2["extents"] != p0 + 200 or frc != 0:
+            raise ValueError(f"fragment.py to {p0 + 200}: {said}; the reader {len(g2['runs']) + g2['extents']}; "
+                             f"e2fsck -fn exit {frc}: {flast}")
         return (f"mke2fs -b 1024 -J size=16: {g['blocks']} blocks in {len(runs)} runs, {g['tree']} tree blocks, "
                 f"{g['extents']} extents; a log at {start} across runs {len(runs) - 2} and {len(runs) - 1}, homes {homes}; "
-                f"e2fsck -fy's replay filled them; e2fsck -fn after exit {rc}; debugfs cat exit {c.returncode}")
+                f"e2fsck -fy's replay filled them; e2fsck -fn after exit {rc}; debugfs cat exit {c.returncode}; "
+                f"{said}, e2fsck -fn exit {frc}")
     attempt("mke2fs-log-replay", e2_and_log)
     if a.paxext2:
         p = out / "pax.img"
@@ -525,7 +599,7 @@ def main():
     if not a.kernel or not a.disk:
         p.error("--kernel and --disk are needed without --selftest")
     rows = Rows(a)
-    for step in (rows.runs, rows.big, rows.lookup, rows.cost, rows.cost_1g):
+    for step in (rows.runs, rows.big, rows.lookup, rows.cost, rows.cost_1g, rows.ceiling):
         try:
             step()
         except (ToolError, OSError, subprocess.SubprocessError) as e:
