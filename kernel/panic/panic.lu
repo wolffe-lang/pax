@@ -71,6 +71,7 @@ pub fn fail(what: str, v: u64) -> never {
     // does not answer the first's STOP before its own line is out.
     // # Safety: boot/isr.S's `cli; ret`.
     unsafe { pax_cli() }
+    log.fatal() // the machine is dying: every line from here reaches the screen, owned or not
     let me = if ipi.count() == 0 { 1 } else { percpu.index() + 1 }
     // # Safety: boot/isr.S's word; a compare-exchange, as kernel/klock's.
     let (old, ok) = unsafe { (pax_panicking as u64 as *u64).atomic_cas(0, me, Order.acquire, Order.relaxed) }
@@ -192,6 +193,7 @@ fn stop_self() -> never {
 
 /// The trap hook. Writes `PANIC <kind> <file>:<line>` and halts.
 export fn wolf_trap(kind: i32, file: *u8, file_len: i64, line: i64, col: i64) {
+    log.fatal() // the machine is dying: this line reaches the screen, owned or not
     log.put("PANIC ")
     log.put(kind_name(kind as int))
     log.put(" ")
