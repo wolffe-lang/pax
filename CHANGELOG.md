@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **ext3 journals in any number of pieces** (pax#609). A mount kept a journal's contiguous pieces in a 64-entry
+  table and refused the mount past it, at every mount. mke2fs maps an ext3 journal with indirect blocks placed inline,
+  so its default journal is in 67 pieces at 32 GiB and 265 at 128 GiB, and no mke2fs-made ext3 volume of 32 GiB or more
+  mounted. The runs now live in frames taken as the mount's walk fills them: 85 in the frame the table had, then 170 a
+  frame through an index. A journal block is found by binary search. The same walk records the journal's footprint,
+  every block inode 8 holds with its indirect blocks, as sorted extents, so "is this the journal's block" covers the
+  map's blocks too. A journal past 87,040 pieces is refused by its count, with what to do (`a journal in N pieces, more
+  than kernel/journal keeps (87040): recreate it …`). PAX's own one-run journal costs the frames it did. New rows in
+  tests/mpx6-journal (`--only jp`) mount each case by mount(2) from a second disk, and JP-layout holds the run frame's
+  and journal record's owners apart from the source's own constants. notes/ext3-runs.md says more.
+
 - **brk, mmap, munmap and mprotect run off the kernel lock (SMP stage 3a, the second unit).** Each address space has
   its own lock word, the mm word, kept in its owner's process area and found from the calling thread through any
   chain of vfork parents. Every mm word is taken by the kernel lock's holder, so at most one processor ever waits
