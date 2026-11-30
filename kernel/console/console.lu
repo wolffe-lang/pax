@@ -192,6 +192,7 @@ use uaccess
 
 extern "c" fn pax_outb(port: u16, v: u8)
 extern "c" fn pax_inb(port: u16) -> u8
+extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64) // boot/tree.S (#589: a kernel source's runs)
 
 extern "c" let pax_con_state: *u64
 extern "c" let pax_con_ring: *u8
@@ -477,6 +478,63 @@ fn q_put(t: u64, fw: u64, cap: u64, p: u64, b: u64) {
     unsafe { (q_at(t, fw, cap, p) as *u8).write_volatile((b & 0xff) as u8) }
 }
 
+/// #589: `n` bytes of queue `fw` (capacity `cap`, a whole number of
+/// frames) from counter `p` copied to user `dst` in runs, each the part of
+/// the queue in one frame: one take of the space's mm word a run (as
+/// kernel/files' pipe_read), not two a byte. The count copied: short when a
+/// run is refused (its page gone since the caller's check, which no memory
+/// call can do while the kernel lock is held from the check on), and the
+/// caller moves its counter by that count alone.
+fn q_out(t: u64, fw: u64, cap: u64, p: u64, pml4: u64, dst: u64, n: u64) -> u64 {
+    var j: u64 = 0
+    while j < n {
+        let room = 4096 - (p + j) % cap % 4096
+        let c = if n - j < room { n - j } else { room }
+        if !uaccess.copy_out(pml4, dst + j, q_at(t, fw, cap, p + j), c) {
+            return j
+        }
+        j += c
+    }
+    n
+}
+
+/// #589: `n` bytes of user `src` (or with `kernel` the kernel's own, px141's
+/// sendfile and splice) copied into queue `fw` from counter `p` in runs, as
+/// `q_out`; the caller counts them. The count copied, short as `q_out`'s.
+fn q_in(t: u64, fw: u64, cap: u64, p: u64, pml4: u64, src: u64, n: u64, kernel: bool) -> u64 {
+    var j: u64 = 0
+    while j < n {
+        let room = 4096 - (p + j) % cap % 4096
+        let c = if n - j < room { n - j } else { room }
+        let d = q_at(t, fw, cap, p + j)
+        if kernel {
+            // # Safety: [src + j, src + j + c) lies in the caller's kernel
+            // span, which stays mapped for the call; [d, d + c) stays in one
+            // of the queue's frames; the two do not overlap.
+            unsafe { pax_tree_copy(d, src + j, c) }
+        } else if !uaccess.copy_in(pml4, d, src + j, c) {
+            return j
+        }
+        j += c
+    }
+    n
+}
+
+/// #589: `n` bytes of terminal `t`'s ring from counter `p` copied to user
+/// `dst` in runs, each the part before the ring's end, as `q_out`.
+fn ring_out(t: u64, p: u64, pml4: u64, dst: u64, n: u64) -> u64 {
+    var j: u64 = 0
+    while j < n {
+        let room = RING - (p + j) % RING
+        let c = if n - j < room { n - j } else { room }
+        if !uaccess.copy_out(pml4, dst + j, ring_at(t, p + j), c) {
+            return j
+        }
+        j += c
+    }
+    n
+}
+
 /// Bytes the master has not read yet.
 pub fn oq_count(t: u64) -> u64 {
     sv(t, C_OQ_W) - sv(t, C_OQ_R)
@@ -521,14 +579,14 @@ pub fn oq_take(t: u64, pml4: u64, buf: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, buf, k) {
         return NEG_EFAULT
     }
+    // #589: in runs (`q_out`); OQ gives up what was copied, and only that
     let r = sv(t, C_OQ_R)
-    var j: u64 = 0
-    while j < k {
-        uaccess.put(pml4, buf + j, q_get(t, C_OQF, OQ_CAP, r + j), 1)
-        j += 1
+    let j = q_out(t, C_OQF, OQ_CAP, r, pml4, buf, k)
+    if j == 0 && k != 0 {
+        return NEG_EFAULT
     }
-    put_sv(t, C_OQ_R, r + k)
-    k
+    put_sv(t, C_OQ_R, r + j)
+    j
 }
 
 /// TCIFLUSH on the master: what the slave wrote and the master did not read.
@@ -589,20 +647,6 @@ pub fn feed(t: u64) -> bool {
     moved
 }
 
-/// Byte `va` of what a write hands a pty: user memory of `pml4` (the
-/// caller found it readable), or with `kernel` the kernel's own (px141:
-/// kernel/files' `sendfile` and `splice`, a file's frames or a pipe's
-/// ring through the HHDM).
-fn byte_in(pml4: u64, va: u64, kernel: bool) -> u64 {
-    if kernel {
-        // # Safety: [va, va + 1) lies in the caller's kernel span, which
-        // stays mapped for the call (IF is clear: one CPU, no switch).
-        let b = unsafe { (va as *u8).read_volatile() }
-        return b as u64
-    }
-    uaccess.get(pml4, va, 1)
-}
-
 /// The master's write: up to `n` bytes of user `buf` into IQ, then fed;
 /// the count taken (0 when IQ is full), or -EFAULT.
 pub fn master_write(t: u64, pml4: u64, buf: u64, n: u64) -> u64 {
@@ -623,15 +667,15 @@ fn master_in(t: u64, pml4: u64, buf: u64, n: u64, kernel: bool) -> u64 {
     if !kernel && !uaccess.readable(pml4, buf, k) {
         return NEG_EFAULT
     }
+    // #589: into IQ in runs (`q_in`); IQ counts what was copied, and only that
     let w = sv(t, C_IQ_W)
-    var j: u64 = 0
-    while j < k {
-        q_put(t, C_IQF, IQ_CAP, w + j, byte_in(pml4, buf + j, kernel))
-        j += 1
+    let j = q_in(t, C_IQF, IQ_CAP, w, pml4, buf, k, kernel)
+    if j == 0 && k != 0 {
+        return NEG_EFAULT
     }
-    put_sv(t, C_IQ_W, w + k)
+    put_sv(t, C_IQ_W, w + j)
     let _m = feed(t)
-    k
+    j
 }
 
 /// The slave's write: user `buf`'s bytes through OPOST/ONLCR into OQ
@@ -654,21 +698,52 @@ fn slave_out(t: u64, pml4: u64, buf: u64, n: u64, kernel: bool) -> u64 {
     if !kernel && !uaccess.readable(pml4, buf, n) {
         return NEG_EFAULT
     }
-    let nl = onlcr(t)
-    var j: u64 = 0
-    while j < n {
-        let b = byte_in(pml4, buf + j, kernel)
-        let need: u64 = if b == 10 && nl { 2 } else { 1 }
-        if oq_room(t) < need {
-            return j
-        }
-        if need == 2 {
-            oq_put(t, 13)
-        }
-        oq_put(t, b)
-        j += 1
+    // #589: the bytes come into OQ's free space in runs (`q_in`), staged at
+    // its write counter and not yet counted. With ONLCR, the longest prefix
+    // whose bytes fit whole (a newline's two, or none) is then expanded in
+    // place from its end, a CR before each newline: what the byte loop before
+    // the runs put there. OQ counts the prefix's bytes; the count is of `buf`'s.
+    let w = sv(t, C_OQ_W)
+    let room = oq_room(t)
+    let m = if n < room { n } else { room }
+    let got = q_in(t, C_OQF, OQ_CAP, w, pml4, buf, m, kernel)
+    if got == 0 && m != 0 {
+        return NEG_EFAULT
     }
-    n
+    var took = got
+    var out = got
+    if onlcr(t) {
+        var used: u64 = 0
+        took = 0
+        while took < got {
+            let need: u64 = if q_get(t, C_OQF, OQ_CAP, w + took) == 10 { 2 } else { 1 }
+            if used + need > room {
+                break
+            }
+            used += need
+            took += 1
+        }
+        out = used
+        var rd = took
+        var wr = out
+        while rd > 0 {
+            rd -= 1
+            let b = q_get(t, C_OQF, OQ_CAP, w + rd)
+            wr -= 1
+            q_put(t, C_OQF, OQ_CAP, w + wr, b)
+            if b == 10 {
+                wr -= 1
+                q_put(t, C_OQF, OQ_CAP, w + wr, 13)
+            }
+        }
+    }
+    if out > 0 {
+        if w == sv(t, C_OQ_R) {
+            put_sv(t, C_OQ_BASE, w) // the queue was empty: a new stretch begins here (as `oq_put`)
+        }
+        put_sv(t, C_OQ_W, w + out)
+    }
+    took
 }
 
 /// Whether IXON has stopped the slave's output (^S).
@@ -1155,15 +1230,15 @@ pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> 
     if !uaccess.writable(pml4, buf, k) {
         return (NEG_EFAULT, 0)
     }
-    var j: u64 = 0
-    while j < k {
-        uaccess.put(pml4, buf + j, ring(t, r + j), 1)
-        j += 1
+    // #589: in runs (`ring_out`); the ring gives up what was copied, and only that
+    let j = ring_out(t, r, pml4, buf, k)
+    if j == 0 && k != 0 {
+        return (NEG_EFAULT, 0)
     }
-    put_sv(t, C_R, r + k)
+    put_sv(t, C_R, r + j)
     if sv(t, 31) != 0 && sv(t, 32) == 0 { put_sv(t, 32, timer.ticks() + 1) }
     bump(t, C_READS)
-    (k, 0)
+    (j, 0)
 }
 
 // --- the terminal's ioctls ----------------------------------------------
