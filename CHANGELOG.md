@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A job asked for KVM gets it or stops by name, and says which accelerator it ran on** (pax#592). The processors
+  suite (mpx6-smp) was not among the jobs that open the hosted runner's `/dev/kvm`, so a dispatch asking `accel=kvm`
+  booted every one of its guests under TCG (`accel tcg, 4 host CPUs`), its timed bounds printed rather than gated,
+  and nothing in the run said so. Its job now opens `/dev/kvm` when the plan says `kvm=yes`, as the sixteen other KVM
+  suites' jobs do: `tools/kvm-open` stops the job by name when the device does not open, and a boot after it that
+  would fall back to TCG is refused (`PAX_REQUIRE_KVM=1 but /dev/kvm is not usable here: refusing TCG`). Each job's
+  summary now has a line for the accelerator its guests ran on and how it was chosen (`accelerator kvm (auto:
+  /dev/kvm is usable; this job requires KVM)`, `accelerator tcg (auto: /dev/kvm is not usable here; this job does
+  not require KVM)`, `named: --accel tcg`), and a refused boot its own line. Rows: `tests/ci-plan`'s P10, with
+  `tools/qemu-run` against a stand-in QEMU on a host where it finds no usable `/dev/kvm`.
+
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
   (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
