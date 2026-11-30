@@ -525,7 +525,7 @@ fn q_in(t: u64, fw: u64, cap: u64, p: u64, pml4: u64, src: u64, n: u64, kernel: 
 fn ring_out(t: u64, p: u64, pml4: u64, dst: u64, n: u64) -> u64 {
     var j: u64 = 0
     while j < n {
-        let room = RING - (p + j) % RING
+        let room = n - j // plant ringend: one run, uncut at the ring's end
         let c = if n - j < room { n - j } else { room }
         if !uaccess.copy_out(pml4, dst + j, ring_at(t, p + j), c) {
             return j
