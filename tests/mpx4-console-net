@@ -37,6 +37,14 @@
 #   quiet    virtio-net on a tap with dnsmasq (tools/dhcp-wire's renew:
 #            a 2-minute lease, T1 10 s), the kernel booted with `quiet`;
 #            /etc/pax-net `dhcp`; the list waits past T1
+#   owned    the `quiet` way's network, but tools/dhcp-wire's `nak` scenario
+#            (dnsmasq's configuration A, then B once the first `bound` is
+#            printed: the renewal at T1 is refused and the client takes a
+#            new address), and a full-screen program owning the console all
+#            the while: run 1 `/bin/klog-own hold` (user/klog-own), run 2
+#            `/bin/dmesg -r -t`; tools/ps2-session takes the screen before
+#            the refusal and after the new lease's `ip:` line, through a
+#            second monitor (user/console/klog-own-nak.keys)
 #   https    igb on QEMU's user network; den at the images' pin
 #            (user/den.pin since px104, R-px104-8; R-px105-2 B's own pin
 #            retired into it, built by tools/mkden) clones over https
@@ -85,14 +93,19 @@
 #      start`, no number, so two boots' transcripts read the same (the
 #      start itself stays random; mpx6-triage's T2 holds a plain boot's
 #      transcript to a triage boot's, line for line).
-#   C8 (every way but https) the end: `PAX: init /bin/netstate ended …`,
+#   C10 (owned; pax#569, notes/console-ownership.md) CONSOLE-OWNED-NAK: the
+#      refusal's four lines (NAK, `unbound`, `bound` in B's range, `ip:`)
+#      on COM1 between the two pictures, which are byte-identical, and in
+#      the ring at <4> (mpx4-console-net.d/owned.py)
+#   C8 (every way but https) the end: `PAX: init /bin/netstate ended …`
+#      (`/bin/klog-own` for the owned way),
 #      `halt`, no PANIC, qemu-halt holds the machine halted.
 #   H1-H5 (https) the lease, then den's clone over https exits 0; its
 #      `log --oneline` is git's; `fsck --full` exits 0 and prints nothing;
 #      the fixture saw protocol v2's discovery and a fetch and no error of
 #      its own; halted (https.py's header).
 #
-# The quiet way needs ip(8), dnsmasq(8) and root (as root, or with
+# The quiet and owned ways need ip(8), dnsmasq(8) and root (as root, or with
 # `sudo -n`): SKIPPED LOUDLY without them unless PAX_REQUIRE_DHCP_WIRE=1,
 # when it is a failure. The https way needs git and /usr/bin/openssl (the
 # fixture's black boxes): SKIPPED LOUDLY without them unless
@@ -105,7 +118,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 accel=auto
-ways="lease virtio static none nofile nolink nonet silent quiet https"
+ways="lease virtio static none nofile nolink nonet silent quiet owned https"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -120,7 +133,7 @@ done
 ways=${ways//,/ }
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-for w in $ways; do case $w in lease|virtio|static|none|nofile|nolink|nonet|silent|quiet|https) ;; *) die "unknown way $w" ;; esac; done
+for w in $ways; do case $w in lease|virtio|static|none|nofile|nolink|nonet|silent|quiet|owned|https) ;; *) die "unknown way $w" ;; esac; done
 
 MAC=52:54:00:12:34:56
 work=$PAX_BUILD/mpx4-console-net
@@ -129,7 +142,7 @@ fail=0 ran=0 skipped=0
 bad() { say "FAIL $*"; fail=1; }
 need nm python3
 
-runlist_of() { case $1 in quiet) printf '/bin/netstate 0\n/bin/netstate 25\n' ;; *) printf '/bin/netstate 0\n' ;; esac; }
+runlist_of() { case $1 in quiet) printf '/bin/netstate 0\n/bin/netstate 25\n' ;; owned) printf '/bin/klog-own hold\n/bin/dmesg -r -t\n' ;; *) printf '/bin/netstate 0\n' ;; esac; }
 paxnet_of() {
     case $1 in
         static) printf 'static 10.0.2.20/24 gateway 10.0.2.2 dns 10.0.2.3\n' ;;
@@ -138,9 +151,9 @@ paxnet_of() {
         *) printf 'dhcp\n' ;;
     esac
 }
-conf_of() { case $1 in quiet) echo "$PAX_ROOT/boot/limine-initramfs-quiet.conf" ;; nonet) echo "$here/mpx4-console-net.d/limine-nonet.conf" ;; *) echo "$PAX_ROOT/boot/limine-initramfs.conf" ;; esac; }
-timeout_of() { case $1 in quiet) echo 240 ;; *) echo 180 ;; esac; }
-device_of() { case $1 in lease|nolink|nonet) echo igb ;; virtio|static|silent|quiet) echo virtio-net-pci ;; *) echo ;; esac; }
+conf_of() { case $1 in quiet|owned) echo "$PAX_ROOT/boot/limine-initramfs-quiet.conf" ;; nonet) echo "$here/mpx4-console-net.d/limine-nonet.conf" ;; *) echo "$PAX_ROOT/boot/limine-initramfs.conf" ;; esac; }
+timeout_of() { case $1 in quiet|owned) echo 240 ;; *) echo 180 ;; esac; }
+device_of() { case $1 in lease|nolink|nonet) echo igb ;; virtio|static|silent|quiet|owned) echo virtio-net-pci ;; *) echo ;; esac; }
 
 static_ok() {
     readelf -hW "$1" 2>/dev/null | command grep -Eq 'Type: +EXEC' || { echo "$1 is not ET_EXEC"; return 1; }
@@ -158,6 +171,14 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mknet" "$work/net" > "$work/net.txt" || why+=" tools/mknet;"
     r=$(static_ok "$work/net/netstate") || why+=" $r;"
     say "  program: bin/netstate $(sha256_of "$work/net/netstate") $(wc -c < "$work/net/netstate" | tr -d ' ') bytes"
+    case " $ways " in
+        *" owned "*)
+            # The owned way's full-screen owner and the ring's reader (pax#569).
+            bash "$PAX_ROOT/user/klog-own/build" "$work/own" > "$work/klog-own.txt" 2>&1 || why+=" user/klog-own/build;"
+            "$PAX_ROOT/tools/mkdmesg" "$work/own" > "$work/dmesg.txt" 2>&1 || why+=" tools/mkdmesg;"
+            for f in klog-own dmesg; do r=$(static_ok "$work/own/$f") || why+=" $r;"; done
+            ;;
+    esac
     case " $ways " in
         *" https "*)
             # R-px105-2 B, retired by px104 (R-px104-8): den at the images'
@@ -180,6 +201,7 @@ if [ -z "$images" ]; then
         [ "$way" = https ] && continue # its image is made at its boot (https.py)
         runlist_of "$way" > "$work/$way.run"
         files=("/bin/netstate=$work/net/netstate" "/etc/pax-run=$work/$way.run")
+        [ "$way" != owned ] || files+=("/bin/klog-own=$work/own/klog-own" "/bin/dmesg=$work/own/dmesg")
         if [ "$way" != nofile ]; then
             paxnet_of "$way" > "$work/$way.pax-net"
             files+=("/etc/pax-net=$work/$way.pax-net")
@@ -263,6 +285,11 @@ boot() { # tier leg way -> $log $norm $pcap $acct
                  --qemu -netdev --qemu "user,id=n0,ipv6=off") ;;
         silent) net=(--qemu -netdev --qemu "hubport,id=n0,hubid=7") ;;
         quiet) net=(--qemu -netdev --qemu "tap,id=n0,ifname=pxcnet0,script=no,downscript=no") ;;
+        owned)
+            local own=$PAX_BUILD/mpx4-console-net-$tier-$leg-owned.d
+            rm -rf "$own"; mkdir -p "$own"
+            net=(--qemu -netdev --qemu "tap,id=n0,ifname=pxcnet0,script=no,downscript=no"
+                 --qemu -m --qemu 512M --qemu -monitor --qemu "unix:$own/monitor.sock,server=on,wait=off") ;;
     esac
     if [ -n "$dev" ]; then
         net+=(--qemu -device --qemu "$dev,netdev=n0,mac=$MAC,id=nic0")
@@ -274,6 +301,14 @@ boot() { # tier leg way -> $log $norm $pcap $acct
             local hpid=$!
             link_off "$PAX_BUILD/mpx4-console-net-$tier-$leg-$way.mon" "$log.link" || say "the no-link way's monitor: $(tail -n 1 "$log.link")"
             wait "$hpid" || rc=$?
+            ;;
+        owned)
+            python3 -I "$PAX_ROOT/tools/ps2-session" --serial "$log" --monitor "$own/monitor.sock" \
+                --keys "$PAX_ROOT/user/console/klog-own-nak.keys" --out "$own" --timeout 200 > "$own/keys.log" 2>&1 &
+            local kpid=$!
+            "$PAX_ROOT/tools/dhcp-wire" --scenario nak --tap pxcnet0 --serial "$log" --work "$acct" ${wire[@]+"${wire[@]}"} -- \
+                "${halt[@]}" ${net[@]+"${net[@]}"} "$iso" > "$log.verdict" 2>&1 || rc=$?
+            wait "$kpid" || printf 'the owned way'"'"'s keys: %s\n' "$(tail -n 1 "$own/keys.log")" >> "$log.verdict"
             ;;
         quiet)
             "$PAX_ROOT/tools/dhcp-wire" --scenario renew --tap pxcnet0 --serial "$log" --work "$acct" ${wire[@]+"${wire[@]}"} -- \
@@ -296,7 +331,7 @@ bound_of() { # way -> "device lease echo"
         none|nofile) echo "10 0 0" ;;
         nonet) echo "0 0 0" ;;
         lease) echo "12000 30000 3000" ;;
-        virtio|quiet) echo "1000 30000 3000" ;;
+        virtio|quiet|owned) echo "1000 30000 3000" ;;
         static) echo "1000 0 3000" ;;
         nolink) echo "12000 0 0" ;;
         https) echo "12000 30000 3000" ;;
@@ -405,6 +440,10 @@ one() { # tier leg way
                 || why+=" netstate's last read: '$(grep -E '^netstate: ' "$norm" | tail -n 2 | paste -sd'|' -)';"
             [ -z "$why" ] && say "PASS C6 $L: one bound line, no routine line; $(printf '%s\n' "$pc" | grep -c 'client REQUEST (renewing)') renewing REQUEST(s) on the wire" || bad "C6 $L:$why"
             ;;
+        owned)
+            # --- C10: CONSOLE-OWNED-NAK -------------------------------------------
+            python3 -I "$here/mpx4-console-net.d/owned.py" "$log" "$PAX_BUILD/mpx4-console-net-$tier-$leg-owned.d" || fail=1
+            ;;
     esac
 
     # --- C7: the bound, loopback, the first program ------------------------------
@@ -433,7 +472,7 @@ one() { # tier leg way
 
     # --- C8: the end -----------------------------------------------------------------
     [ "$way" = https ] && return # H5 is its end
-    if [ "$hrc" = 0 ] && has "$norm" '^PAX: init /bin/netstate ended with status [0-9]+; nothing left to run$' && has "$norm" '^halt$' && ! has "$norm" 'PANIC'; then
+    if [ "$hrc" = 0 ] && has "$norm" '^PAX: init /bin/(netstate|klog-own) ended with status [0-9]+; nothing left to run$' && has "$norm" '^halt$' && ! has "$norm" 'PANIC'; then
         say "PASS C8 $L: $(grep -m1 '^PAX: init' "$norm"); halted"
     else
         bad "C8 $L: qemu-halt $hrc ($(tail -n 1 "$log.verdict" | cut -c1-160)); $(grep -m1 'PANIC' "$norm")"
@@ -452,8 +491,8 @@ for tier in $tiers; do
                 if [ "${PAX_REQUIRE_HTTPS_FIXTURE:-0}" = 1 ]; then bad "H1 $tier $leg https: the fixture cannot run here:$https_why"; else say "SKIP $tier $leg https: the fixture cannot run here:$https_why"; skipped=$((skipped + 1)); fi
                 continue
             fi
-            if [ "$way" = quiet ] && [ -n "$wire_why" ]; then
-                if [ "${PAX_REQUIRE_DHCP_WIRE:-0}" = 1 ]; then bad "C6 $tier $leg quiet: the tap way cannot run here:$wire_why"; else say "SKIP $tier $leg quiet: the tap way cannot run here:$wire_why"; skipped=$((skipped + 1)); fi
+            if { [ "$way" = quiet ] || [ "$way" = owned ]; } && [ -n "$wire_why" ]; then
+                if [ "${PAX_REQUIRE_DHCP_WIRE:-0}" = 1 ]; then bad "C6/C10 $tier $leg $way: the tap way cannot run here:$wire_why"; else say "SKIP $tier $leg $way: the tap way cannot run here:$wire_why"; skipped=$((skipped + 1)); fi
                 continue
             fi
             one "$tier" "$leg" "$way"
