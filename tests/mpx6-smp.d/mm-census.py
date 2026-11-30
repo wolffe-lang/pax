@@ -14,6 +14,13 @@
 #       allocate and free frames off the kernel lock, so the count can rise inside the measure and the difference go
 #       below zero (an overflow panic), or count another's frames as its own. Boot-only functions, which run before any
 #       program on the boot processor alone, are exempt by name (COUNT_EXEMPT); the kernels' entry files apart.
+#   (d) (pax#589's flood: the split made each pty byte take and give the word twice, 2.3x native and 5x release on
+#       mpx7-mux's 50 MB flood) in kernel/console ONLY, no width-1 `uaccess.get(…, 1)` or `uaccess.put(…, …, 1)` runs
+#       once a byte: none inside a `while`/`for` body or condition of a console function, nor inside a console function
+#       called there (`byte_in`). Bytes move in runs, one take a run, as kernel/files' pipe_read moves them. The
+#       clause looks at kernel/console alone: the smaller per-byte sites elsewhere (kmsg, trace, files, user) carry
+#       little data and are named in the PR, each with why it stays; a width-1 put of a struct's byte field outside a
+#       loop is not this clause's.
 # A call site added later without the word is red here before any build.
 #   mm-census.py ROOT        the row for a checkout (exit 1 when red)
 #   mm-census.py --selftest  each clause red and green on synthetic trees
@@ -214,12 +221,73 @@ def clause_b(fns):
     return ends, sorted(set(found))
 
 
+WIDTH1 = re.compile(r'(?<![\w.])uaccess\.(get|put)\(')
+LOOP = re.compile(r'^\s*(?:while|for)\b')
+
+
+def width1_calls(c):
+    # the uaccess.get/put calls on a code line whose last argument is the width 1
+    out = []
+    for m in WIDTH1.finditer(c):
+        depth, i, args, start = 1, m.end(), [], m.end()
+        while i < len(c) and depth:
+            if c[i] in '([':
+                depth += 1
+            elif c[i] in ')]':
+                depth -= 1
+                if not depth:
+                    args.append(c[start:i])
+            elif c[i] == ',' and depth == 1:
+                args.append(c[start:i])
+                start = i + 1
+            i += 1
+        if args and args[-1].strip() == '1':
+            out.append(m[1])
+    return out
+
+
+def clause_d(fns):
+    # kernel/console's functions: the width-1 user copies that run once a byte (see the header), one string a site
+    con = {k: v for k, v in fns.items() if v[0].startswith('kernel/console/')}
+    helpers = {k for k, (_r, _n, body) in con.items() if any(width1_calls(c) for _n2, c in body)}
+    grew = True
+    while grew:  # a console function calling such a helper is one too
+        grew = False
+        for k, (_r, _n, body) in con.items():
+            if k not in helpers and any((k[0], m[1]) in helpers and m[1] != k[1] for _n2, c in body for m in BARE.finditer(c)):
+                helpers.add(k)
+                grew = True
+    sites = []
+    for (mod, name), (rel, _n, body) in sorted(con.items()):
+        stack = []  # one entry an open brace: whether it opened a loop's body
+        for n, c in body:
+            header = bool(LOOP.match(c))
+            if header or any(stack):
+                if width1_calls(c):
+                    sites.append(f'{mod}.{name} ({rel}:{n})')
+                for m in BARE.finditer(c):
+                    if (mod, m[1]) in helpers and m[1] != name and m[1] not in ('while', 'for', 'if'):
+                        sites.append(f'{mod}.{name} -> {mod}.{m[1]} ({rel}:{n})')
+            first = header
+            for ch in c:
+                if ch == '{':
+                    stack.append(first)
+                    first = False
+                elif ch == '}' and stack:
+                    stack.pop()
+    return sites
+
+
 def rows(root):
     fns = functions(root)
     sites, misses = clause_a(fns)
     ends, found = clause_b(fns)
     counts = clause_c(fns)
+    per_byte = clause_d(fns)
     why = []
+    if per_byte:
+        why.append(f'(d) {len(per_byte)} width-1 user copies run once a byte in kernel/console\'s loops (a take and a give '
+                   f'of the space\'s mm word a byte): ' + '; '.join(per_byte[:8]))
     if counts:
         why.append(f'(c) {len(counts)} functions measure their frames by a difference of frames.free_count(), which other '
                    f'processors move off the kernel lock: ' + '; '.join(counts[:8]))
@@ -236,7 +304,8 @@ def rows(root):
     print(f'PASS MM-CENSUS: (a) all {sites} calls that touch a user space outside kernel/vm and kernel/paging take the '
           f'space\'s mm word first ({len(EXEMPT)} functions exempt by name, the test kernels apart); (b) after the end\'s '
           f'STOP ({ends} places) no such call and no mm_take is reached; (c) no module function measures its frames by '
-          f'the free count\'s difference ({len(COUNT_EXEMPT)} boot-only functions exempt by name)')
+          f'the free count\'s difference ({len(COUNT_EXEMPT)} boot-only functions exempt by name); (d) no width-1 user copy '
+          f'runs once a byte in kernel/console (that module alone)')
     return 0
 
 
