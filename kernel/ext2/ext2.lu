@@ -3930,6 +3930,10 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
 /// (its slot's books outlast the mounts after it). No production path reaches it: tests/mpx6-ext2's
 /// seam row allows only the test kernel to call it.
 pub fn wx_recover(dev: u64, now: u64) -> u64 {
+    // the module's volume records first: this entry may be the boot's first call into kernel/ext2
+    if !ready() {
+        return neg(EIO)
+    }
     var k: u64 = 0
     while k < VOLS {
         if vw(k, V_USED) == 0 {
