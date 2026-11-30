@@ -719,7 +719,7 @@ expect("P2 the editor's pin and builder reach its sessions, screen, census and i
 expect("P2 the suspend keys reach mpx5-yew (px59)",
        plan(["user/console/yew-tstp.keys"], **pr), "pr", has=["mpx5-yew"], lacks=["mpx2-heap", "mpx4-tcp"])
 expect("P2 the keyboard driver reaches mpx5-yew and mpx5-screen, the reference renderer mpx3-screen too (px59)",
-       plan(["tools/ps2-session", "tools/screen-ref"], **pr), "pr", ["mpx3-screen", "mpx5-yew", "mpx5-screen", "mpx6-games", "mpx7-mux"])  # gm01: mpx6-games; px125: mpx7-mux
+       plan(["tools/ps2-session", "tools/screen-ref"], **pr), "pr", ["mpx3-screen", "mpx5-yew", "mpx5-screen", "mpx6-games", "mpx7-mux", "mpx4-console-net", "mpx6-usb"])  # gm01: mpx6-games; px125: mpx7-mux; the owned console: mpx4-console-net's owned way types and takes pictures, mpx6-usb's quiet-refusal reads the font
 expect("P2 the console and the screen reach mpx5-screen (px59)",
        plan(["kernel/console/console.lu", "kernel/screen/screen.lu"], **pr), "pr",
        has=["mpx5-screen", "mpx5-yew", "mpx3-screen"], lacks=["mpx2-heap", "census"])

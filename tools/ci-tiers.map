@@ -388,8 +388,8 @@ user/pax-boot.d/*               mpx5-burrowd census mpx6-install mpx6-logs
 # the logs suite's (the same shape: init writes the boot's login record and
 # a console session's end, user/auth/utmp.lu beside it), the distribution's
 # roots and the installer's metal leg, which carry it.
-user/init/*                     mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-kasumi
-tools/mkinit                    mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-kasumi
+user/init/*                     mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-kasumi mpx6-usb
+tools/mkinit                    mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-kasumi mpx6-usb
 user/elf/detach.c               mpx5-init
 user/elf/orphan.c               mpx5-init
 user/elf/ttymode.c              mpx5-init
@@ -416,7 +416,7 @@ user/sniff.pin                  census mpx6-install
 tools/mksniff                   census mpx6-install
 tools/mkyew                     mpx5-yew mpx5-screen
 user/termwolf/*                 mpx5-yew
-user/klog-own/*                 mpx5-yew
+user/klog-own/*                 mpx5-yew mpx4-console-net
 user/den-witness/*              mpx5-den
 user/console/termwolf.keys      mpx5-yew
 user/console/yew.keys           mpx5-yew
@@ -430,8 +430,8 @@ user/console/yew-screen.keys    mpx5-screen
 user/elf/vtcases.c              mpx5-screen
 tools/mkvtcases                 mpx5-screen
 boot/limine-vt.conf             mpx5-screen
-tools/ps2-session               mpx5-yew mpx5-screen mpx6-games
-tools/screen-ref                mpx3-screen mpx5-yew mpx5-screen mpx6-games
+tools/ps2-session               mpx5-yew mpx5-screen mpx6-games mpx4-console-net
+tools/screen-ref                mpx3-screen mpx5-yew mpx5-screen mpx6-games mpx6-usb
 
 # --- the network --------------------------------------------------------------
 kernel/net/*                    @net
