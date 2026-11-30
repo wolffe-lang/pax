@@ -1,0 +1,102 @@
+# Replay preflight for extent-volume journals (written before the first change)
+
+Base: `85945369`, the bounded-admission change (notes/w1-reservation.md) on trunk `6906a44d`. Today an extent volume
+whose journal holds transactions is refused offline at every mount (needs_recovery, or s_start other than 0), and
+nothing replays it. This change adds a replay that checks the whole committed log before the first home write,
+reached only through a test entry. It also adds the journal-map checks the replay needs and handles sequence numbers
+across the 32-bit wrap. Nothing public changes: an `ext4` mount still refuses a journal that holds transactions,
+and ext2 and ext3 keep their replay as it is.
+
+## What it adds
+- **A test entry**, `ext2.wx_recover(dev, now)`. It takes an extent volume of the 4 KiB profile whose journal holds
+  transactions, and still refuses an orphan list, recorded errors and every feature the read-only mount refuses. It
+  maps inode 8 with the checks below, runs the preflight, then the apply, then unmounts and mounts the volume again
+  read-only from fresh reads, so the superblock and layout are checked anew.
+- **The journal map's missing checks.** The read-only mount maps inode 8 into at most 64 runs and refuses holes. The
+  entry also bounds the journal at 262144 blocks, refuses two logical ranges on the same physical blocks, and keeps
+  the set of inode 8's own index and leaf blocks (depth at most 5) so that no replay target can land on them.
+- **The preflight** (kernel/journal, before any home write):
+  1. the geometry: s_start inside [s_first, s_maxlen), s_maxlen within the mapped blocks;
+  2. a scan of the whole committed prefix, bounded by the ring. Every tag and its 16-byte UUID lie inside their
+     descriptor block, and the last tag carries LAST_TAG. Each data block's advance is charged to the walk.
+     DELETED and every unknown tag flag are refused by name. A header with the wrong magic, or a sequence other
+     than the expected one, ends the log. A malformed record of the expected sequence is refused, and the log is
+     kept;
+  3. the revocations of the committed prefix go into the bounded table (4096), with each block's count and alignment
+     checked. An overflow is refused before any write;
+  4. every committed, unrevoked target is checked before the first one is applied:
+     - it lies inside the volume;
+     - it is not the journal's superblock, a log block or one of inode 8's tree blocks;
+     - a logged copy of the superblock's block, a group descriptor block or inode 8's table block may change no
+       geometry, feature word, bitmap or table place, and none of inode 8's bytes.
+- **The apply.** The device's FLUSH barrier is qualified, then the homes are written, each target's bounds checked
+  again. Then come a FLUSH, the empty-log superblock, a FLUSH, the volume superblock with needs_recovery cleared and
+  a FLUSH. Any error is EIO with the log kept as found; nothing empties a log after a partial replay.
+- **Sequence numbers as ordinals.** Each transaction is counted from s_sequence. The expected on-disk sequence is
+  (start + ordinal) mod 2^32, and revocations are ordered by ordinal. The legacy replay keeps its integers, which
+  is #418's to fix.
+
+## What it does not do
+Open a production replay or write path for `ext4`. Change the ext3 replay: its walk keeps the behaviours this
+note's rows find on the base, which belong to their own issue. Replay an orphan-bearing volume as clean. Serve any
+block size but 4 KiB.
+
+## Rows, red first
+`tests/mpx6-journal --only wxr` (and every full run, after the WX rows) runs `tests/mpx6-journal.d/wxr.py`:
+- Each case is a small extent-profile volume made by pinned mke2fs. tools/mkjournal writes its log; a copy is
+  replayed by pinned `e2fsck -fy` as the reference.
+- The test kernel boots on the case's disk and recovers it. QEMU's request trace records every read, write and
+  FLUSH, and wxr.py judges the image against the reference.
+- The cut rows run a workload through tests/mpx6-install.d/flushdisk.py. For every durable prefix, they replay the
+  disk that prefix leaves, once by PAX and once by pinned `e2fsck -fy`.
+
+The replay oracle is pinned e2fsck. No live Linux replay is claimed.
+
+**The rows head.** The base has no extent replay at all, so the test kernel's adapter does the job in test code. It
+maps inode 8 itself, hands the runs to the base's `journal.reset`, `add_run` and `load`, calls the base's
+`journal.replay` and, when that returns 0, clears needs_recovery. The guest says this by name (`adapter=base`). The
+change replaces the adapter's bodies with `ext2.wx_recover`; no row, expectation or fixture changes.
+
+| Row | Witness | At the rows head |
+|---|---|---|
+| WX-rp-valid | J4's committed cases (committed; revoked with and without the feature; revoked in its own transaction; revoked and logged again; escaped; a log that wraps the ring) on an extent-mapped journal: the named blocks hold e2fsck -fy's, e2fsck -fn clean after, the log empty | PASS |
+| WX-rp-torn | J4's torn commit, never-committed and two-committed-one-open cases, held the same way | PASS |
+| WX-rp-empty | an empty log: nothing written | PASS |
+| WX-rp-late-bad-tag | a valid first tag, then one past the volume's end: refused with no home write at all, the image unchanged | FAIL: the first target written home before the refusal |
+| WX-rp-self | a tag naming a journal log block, the journal superblock or one of inode 8's tree blocks; a journal with two logical ranges on one physical run: each refused before any write | FAIL: written into the journal |
+| WX-rp-layout | a logged superblock that grows the volume or adds an unsupported feature; a logged descriptor that moves a bitmap; a logged inode table block that changes inode 8; a journal past 262144 blocks: each refused before any write | FAIL: applied |
+| WX-rp-flags-deleted | a tag carrying DELETED: refused by name before any write | FAIL: replayed |
+| WX-rp-flags-unknown | a tag carrying an unknown flag (0x10): refused by name before any write | FAIL: replayed |
+| WX-rp-flags-uuid-cross | a tag without SAME_UUID whose UUID runs past the descriptor block: refused before any write | FAIL: replayed |
+| WX-rp-flags-no-last | a descriptor whose last tag lacks LAST_TAG: refused before any write, the log kept | FAIL: the committed transaction dropped and the log emptied |
+| WX-rp-flags-revoke-overflow | 4097 distinct revocations: refused before any write, the log kept | PASS |
+| WX-rp-flags-revoke-count | a revocation block whose count is under 16, past the block or not a multiple of 4: refused before any write | PASS |
+| WX-rp-wrap | three committed transactions at fffffffe, ffffffff and 00000000: every one replayed as e2fsck -fy's, and the journal superblock's next sequence as e2fsck's | FAIL: the scan ends at the wrap, the third transaction lost |
+| WX-rp-wrap-revoke | a block logged at fffffffe and revoked at 00000000, another logged at ffffffff: as e2fsck -fy's | FAIL: the revocation past the wrap is never read |
+| WX-rp-EIO | a read of a log block, a home write and the FLUSH after the homes, each failed once by blkdebug at a request the trace confirms: EIO, the log kept; the next fault-free boot replays as e2fsck -fy's | PASS |
+| WX-rp-no-flush | a device with no FLUSH: refused before any write, the log kept | PASS |
+| WX-cut-commit | admitted transactions, each commit acknowledged by the guest; every durable prefix, replayed by PAX and by e2fsck -fy, keeps each acknowledged transaction's blocks | PASS |
+| WX-cut-checkpoint | the same across a checkpoint the log's size forces | PASS |
+| WX-cut-replay | a replay cut at every durable prefix of its own writes: the next replay, by PAX and by e2fsck -fy, gives every committed transaction's blocks (so no prefix holds an empty log before the homes are durable) | PASS |
+| WX-closed | as before, and no kernel file but the test kernel and the modules defining them names the entry or the preflight's calls | PASS |
+
+Nine rows are red at the rows head and eleven hold. The 25 other WX rows of the bounded-admission change are not part
+of this count and stay green at both heads. A fixture or boot that fails makes its row FAIL with the reason, never
+PASS. No red is a build or link failure: the adapter compiles at the base, and every FAIL above is the base's own
+answer.
+
+An earlier statement of this prediction named four red rows: late-bad-tag, wrap, self and layout. Reading the
+base's walk before any row ran showed that list was short. The base replays tags carrying DELETED or unknown flags,
+and tags whose UUID crosses the descriptor block. A descriptor without LAST_TAG makes it drop a committed
+transaction and empty the log. The revocation past a wrap is lost with the rest of the wrap.
+
+## Plants, one hunk each on the change
+- **preflight:** the target pass before the apply is skipped, so only the apply's own bound check is left.
+  WX-rp-late-bad-tag fails, because its first target is written home before the refusal. WX-rp-self and
+  WX-rp-layout still hold: their bad tag comes first, and the layout checks are a pass of their own.
+- **wrap:** the revocation test compares raw sequence numbers, not ordinals. WX-rp-wrap-revoke fails; WX-rp-wrap has
+  no revocation and holds.
+- **empty:** a call added ahead of the apply writes and flushes the empty-log superblock before the first home
+  write. WX-cut-replay fails on the prefix right after that FLUSH: its log is empty and no home was written. The
+  other replay rows judge only the final image, which is unchanged. The checkpoint path is the writer's and is
+  unchanged, so WX-cut-checkpoint holds.
