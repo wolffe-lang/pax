@@ -17,9 +17,10 @@ blocks and extents are read by tools/mkjournal's own volume reader (inode 8's i_
                    debugfs reads the file.
   JP-big-journal   the same for 262144-block journals: 4 GiB at 4 KiB with `-J size=1024` (265 runs) and 1 GiB at
                    1 KiB with `-J size=256`.
-  JP-runs-lookup   the 4 GiB volume with a committed log tools/mkjournal writes (i) across the first run frame's
-                   boundary (runs 127 and 128) and (ii) at the ring's end, wrapping to its start: the mount
-                   replays it, and every home block is what e2fsck -fy's replay of a copy leaves, e2fsck -fn clean.
+  JP-runs-lookup   the 4 GiB volume (265 runs) with a committed log tools/mkjournal writes across each boundary of
+                   kernel/journal's run storage (runs 84/85: the first frame into the index's first frame;
+                   254/255: that frame into the next) and at the ring's end (run 264), wrapping to its start: the
+                   mount replays it, and every home block is what e2fsck -fy's replay of a copy leaves.
   JP-runs-cost     PAX's own volume (paxext2 --journal 4096: one run) mounted and unmounted five times: the frames
                    held while mounted (MemFree) and mount(2)'s time, held to the trunk baseline COST_BASELINE (the
                    frames exactly; the median time within 1.25 times plus 2 ms, judged only with
@@ -27,6 +28,8 @@ blocks and extents are read by tools/mkjournal's own volume reader (inode 8's i_
                    10 ms clock over half a second.
   JP-runs-cost-1g  the 4 GiB volume's five mounts against PAX's: the 1 GiB journal's extra mount time, within
                    0 to 1 s (predicted 0.05 to 0.3 s).
+  JP-layout        static: layout.py on kernel/journal's source, so the run frame's bytes and the record's words each
+                   part owns (#609's runs; the extent preflight's lists) never overlap.
   JP-runs-ceiling  a 2 GiB volume's 131072-block journal moved block by block (fragment.py) into exactly CEILING
                    pieces (runs plus footprint extents) mounts, written, read back, unmounted, e2fsck -fn clean;
                    one piece more is refused by name with its count, the volume byte for byte as it was.
@@ -58,6 +61,7 @@ NOTE = "pax#604: written through the mount"
 GIB = 1 << 30
 MIB = 1 << 20
 COST_MOUNTS = 5
+RUN_FIRST, RUN_PER = 85, 170  # kernel/journal's run storage: runs in the first frame, then in each index-held frame
 CEILING = 87040  # the pieces kernel/journal keeps (contract-runs.md)
 FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
 # JP-runs-cost's baseline: trunk's frames held while mounted and its median mount(2) time (µs, by the TSC), by firmware,
@@ -309,6 +313,12 @@ class Rows:
         self.witness(name, f"{d['mount'] or 'no mount(2) line'}; {d['refused'][0] if d['refused'] else 'no refusal line'}; "
                            f"{d['jline'] or 'no journal line for vdb'}; qemu-halt exit {d['rc']}")
 
+    def layout(self):
+        r = process(["python3", "-I", Path(__file__).resolve().parent / "layout.py", ROOT / "kernel/journal/journal.lu"],
+                    capture_output=True, text=True)
+        text = (r.stdout + r.stderr).strip().replace("\n", " | ")
+        self.row("JP-layout", r.returncode == 0, text[:600])
+
     def runs(self):
         w = self.out / "runs"
         w.mkdir()
@@ -369,11 +379,13 @@ class Rows:
         g = geometry(base)
         runs = g["runs"]
         why = []
-        if len(runs) < 130:
-            why.append(f"the journal is in {len(runs)} runs: no run 128 to straddle")
+        b1, b2 = RUN_FIRST, RUN_FIRST + RUN_PER
+        if len(runs) <= b2:
+            why.append(f"the journal is in {len(runs)} runs: no run {b2} to straddle")
         cases = []
         if not why:
-            cases = [("straddle", runs[128][0] - 3), ("ring-end", g["maxlen"] - 3)]
+            cases = [(f"straddle-{b1 - 1}-{b1}", runs[b1][0] - 3), (f"straddle-{b2 - 1}-{b2}", runs[b2][0] - 3),
+                     ("ring-end", g["maxlen"] - 3)]
         fills = ["a1", "a2", "a3", "a4", "a5", "a6"]
         for case, start in cases:
             vol = w / f"lookup-{case}.img"
@@ -410,8 +422,8 @@ class Rows:
             vol.unlink()
         base.unlink()
         self.row("JP-runs-lookup", not why, "; ".join(why) if why else
-                 "a log across the first run frame's boundary and one at the ring's end, wrapping: replayed by the "
-                 "mount as e2fsck -fy replays it, e2fsck -fn clean")
+                 "logs across both run-storage boundaries and at the ring's end, wrapping: replayed by the mount as "
+                 "e2fsck -fy replays them, e2fsck -fn clean")
 
     def ceiling(self):
         w = self.out / "ceiling"
@@ -617,7 +629,7 @@ def main():
     if not a.kernel or not a.disk:
         p.error("--kernel and --disk are needed without --selftest")
     rows = Rows(a)
-    for step in (rows.runs, rows.big, rows.lookup, rows.cost, rows.cost_1g, rows.ceiling):
+    for step in (rows.layout, rows.runs, rows.big, rows.lookup, rows.cost, rows.cost_1g, rows.ceiling):
         try:
             step()
         except (ToolError, OSError, subprocess.SubprocessError) as e:
