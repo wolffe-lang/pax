@@ -1392,6 +1392,55 @@ fn journal_barrier(dev: u64) -> u64 {
 /// checked and its log replayed when it has transactions (`fi`, the
 /// incompatible features found, says whether needs_recovery was set): 0,
 /// or a refusal (-EINVAL, -EROFS, -EIO) said by name.
+/// The indirect blocks on the way to block `fb` of indirect-mapped inode `ino`, from the top (#609's footprint):
+/// (0, 0, 0) for a direct block, and 0 past a hole or a read that failed (the walk's bmap answers for those).
+fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
+    let p = vw(v, V_PTRS)
+    if fb < 12 {
+        return (0, 0, 0)
+    }
+    var f = fb - 12
+    var top: u64 = 12
+    var levels: u64 = 1
+    var i1: u64 = 0
+    var i2: u64 = 0
+    if f >= p {
+        f = f - p
+        if f < p * p {
+            top = 13
+            levels = 2
+            i1 = f / p
+        } else {
+            f = f - p * p
+            top = 14
+            levels = 3
+            i1 = f / (p * p)
+            i2 = (f / p) % p
+        }
+    }
+    let a = inode(v, ino)
+    if a == 0 {
+        return (0, 0, 0)
+    }
+    let t1 = r32(a + I_BLOCK + top * 4)
+    if levels == 1 || t1 == 0 {
+        return (t1, 0, 0)
+    }
+    let b1 = get(v, t1)
+    if b1 == 0 {
+        return (t1, 0, 0)
+    }
+    let t2 = r32(b1 + i1 * 4)
+    if levels == 2 || t2 == 0 {
+        return (t1, t2, 0)
+    }
+    let b2 = get(v, t2)
+    if b2 == 0 {
+        return (t1, t2, 0)
+    }
+    (t1, t2, r32(b2 + i2 * 4))
+}
+
 fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
     journal.reset(v)
     let b = bs(v)
@@ -1404,6 +1453,14 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
     if jff != 0 {
         return refuse_flag(dev, jino, " (the journal)", jff, jfl)
     }
+    // #609: one walk of inode 8's map hands kernel/journal its runs and its footprint (every block inode 8 holds:
+    // each indirect block as the walk first goes through it, then the log blocks), however many there are; the
+    // pieces are held to journal.CEILING after.
+    let xm = vw(v, V_EXT) != 0 && jfl & EXTENTS_FL != 0
+    let ptrs = vw(v, V_PTRS)
+    var c1: u64 = 0
+    var c2: u64 = 0
+    var c3: u64 = 0
     var rl: u64 = 0
     var rp: u64 = 0
     var rn: u64 = 0
@@ -1416,18 +1473,49 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
                 return refuse("a journal block with no place on the volume: journal block", j)
             }
             pb = x
+            if !xm && j >= 12 && (j - 12) % ptrs == 0 {
+                let (t1, t2, t3) = jchain(v, jino, j)
+                let k1 = t1 == 0 || t1 == c1 || journal.add_block(v, t1)
+                let k2 = t2 == 0 || t2 == c2 || journal.add_block(v, t2)
+                let k3 = t3 == 0 || t3 == c3 || journal.add_block(v, t3)
+                if !k1 || !k2 || !k3 {
+                    return refuse("no frame for the journal's footprint, at journal block", j)
+                }
+                c1 = t1
+                c2 = t2
+                c3 = t3
+            }
+            if !journal.add_block(v, pb) {
+                return refuse("no frame for the journal's footprint, at journal block", j)
+            }
         }
         if j < n && rn > 0 && pb == rp + rn {
             rn += 1
         } else {
             if rn > 0 && !journal.add_run(v, rl, rp, rn) {
-                return refuse("a journal in more pieces than kernel/journal keeps (64), at journal block", rl)
+                return refuse("no frame for the journal's runs, at journal block", rl)
             }
             rl = j
             rp = pb
             rn = 1
         }
         j += 1
+    }
+    journal.footprint_done(v)
+    let pc = journal.pieces(v)
+    if pc > journal.CEILING {
+        log.put("ext2: refused: ")
+        block.put_name(dev)
+        log.put(": a journal in ")
+        if journal.pieces_past(v) {
+            log.put("more than ")
+        }
+        log.dec(pc as int)
+        log.put(" pieces, more than kernel/journal keeps (")
+        log.dec(journal.CEILING as int)
+        log.put("): recreate it (tune2fs -O ^has_journal, then tune2fs -j)")
+        log.end()
+        return neg(EINVAL)
     }
     let s = sb(v)
     if s == 0 { return neg(EIO) }
