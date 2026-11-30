@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # USB interface refusals after login: framebuffer plus real sudo dmesg.
 # Invoked by mpx6-usb; also runnable alone for the focused regression.
+# The owned console (notes/console-ownership.md): owned.iso is the same tree
+# with /bin/init (tools/mkinit), so login runs in init's login child and the
+# console has a logout and a next login: CONSOLE-PROMPT-OWNED and
+# CONSOLE-LOGOUT-UNOWNED (quiet-refusal.py).
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
 tier=native firmware=bios accel=auto kernel= build_only=0
@@ -28,11 +32,13 @@ printf '/bin/login\n' > "$work/run"
 printf 'root:x:0:0:root:/root:/bin/refusal-shell\n' > "$work/passwd"
 printf 'root:x:0:\n' > "$work/group"
 printf 'root ALL=(ALL:ALL) NOPASSWD: ALL\n' > "$work/sudoers"
-"$PAX_ROOT/tools/mkinitramfs" "$work/refusal.cpio" \
-    "/bin/login=$work/bin/login:755" "/bin/sudo=$work/bin/sudo:4755" \
+tree=("/bin/login=$work/bin/login:755" "/bin/sudo=$work/bin/sudo:4755" \
     "/bin/dmesg=$work/bin/dmesg:755" "/bin/refusal-shell=$work/bin/refusal-shell:755" \
     "/etc/pax-run=$work/run:644" "/etc/passwd=$work/passwd:644" "/etc/group=$work/group:644" \
-    "/etc/sudoers=$work/sudoers:440" /root/:700 /var/:755 /var/log/:755 /var/run/:755
+    "/etc/sudoers=$work/sudoers:440" /root/:700 /var/:755 /var/log/:755 /var/run/:755)
+"$PAX_ROOT/tools/mkinitramfs" "$work/refusal.cpio" "${tree[@]}"
+"$PAX_ROOT/tools/mkinit" "$work/init" > "$work/init.txt"
+"$PAX_ROOT/tools/mkinitramfs" "$work/owned.cpio" "${tree[@]}" "/bin/init=$work/init/init:755" /run/:755 /tmp/:1777
 if [ -z "$kernel" ]; then
     kernel=$("$PAX_ROOT/tools/build-kernel" "${flags[@]}" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work")
 fi
@@ -42,8 +48,10 @@ printf '    cmdline: quiet pax.nobeep\n' >> "$work/limine.conf"
 "$PAX_ROOT/tools/fetch-limine"
 "$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/refusal.cpio" initramfs.cpio \
     "$kernel" "$work/refusal.iso"
+"$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/owned.cpio" initramfs.cpio \
+    "$kernel" "$work/owned.iso"
 printf '%s\n' "$(sha256_of "$kernel")" > "$work/kernel.sha256"
 [ "$build_only" = 0 ] || exit 0
-python3 -I "$PAX_ROOT/tests/mpx6-usb.d/quiet-refusal.py" --image "$work/refusal.iso" \
+python3 -I "$PAX_ROOT/tests/mpx6-usb.d/quiet-refusal.py" --image "$work/refusal.iso" --owned-image "$work/owned.iso" \
     --output "$work/$firmware-$accel" --firmware "$firmware" --accel "$accel" \
     --kernel-sha "$(cat "$work/kernel.sha256")" --kernel-commit "$(git -C "$PAX_ROOT" rev-parse HEAD)"
