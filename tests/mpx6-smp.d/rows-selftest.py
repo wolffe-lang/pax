@@ -1744,10 +1744,23 @@ def guard_lines(g, forced):
 
 
 
+PTY_CASES = ('wrap-oq', 'wrap-iq', 'wrap-ring', 'split-read', 'split-write', 'zero', 'onlcr-edge', 'onlcr-room',
+             'isig-mid')
+
+
+def pty_lines(g):
+    # the probe's `SMP-MEM ptyrun` lines: `wrong` {case: what the probe says}, `cut` the cases left out
+    d = dict(wrong={}, cut=())
+    d.update(g or {})
+    shown = [c for c in PTY_CASES if c not in d['cut']]
+    t = ''.join(f'SMP-MEM ptyrun {c} ' + (f'WRONG {d["wrong"][c]}' if c in d['wrong'] else 'ok') + '\n' for c in shown)
+    return t + f'SMP-MEM ptyrun cases {len(shown)} ok {sum(1 for c in shown if c not in d["wrong"])}\n'
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None):
+             guards=None, pty=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -1756,6 +1769,8 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
     p = proc(n)
     t = SMPDEBUG + (SLOWCALL if slowcall else '') + (FORCED if forced else '') + head('memory') + block('start', p)
     t += active_line(n)
+    if pty is not False:  # #589's pty runs, first in the memory step: each case's line, then the count
+        t += pty_lines(pty)
     t += f'SMP-MEM churn before free-kb {before}\n'
     t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0], mm=mm, mmspin=mmspin, mmoff=mmoff), window)}SMP-MEM klock 0 end\n'
     # stage 3a, unit 2 (§7): the frames audit, read halfway through the churn (/proc/pax-frames, the test build's)
@@ -2150,6 +2165,24 @@ PF = 'PANIC page fault: cpu 1, ring 0, address 0xffffd04000adbe38 (not present),
 case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EXEC-WAIT red by the fault',
      mem_text(2, forced=True, guards=dict(fault=PF)), MM2, {'MEM-VFORK-WAIT', 'MEM-FRAMES-EXACT', 'MEM-TLB'},
      {'MEM-EXEC-WAIT', 'MEM-END'}, why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
+# #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
+# space's mm word a run. The probe's cases, each `ok` or WRONG with what it found: OQ's, IQ's and the slave's ring's runs
+# across their frames' edges and their ends; a buffer one of whose pages is PROT_NONE refused whole (-EFAULT, nothing
+# moved, read and write); a zero-length call; ONLCR at a run's first and last byte, and at the last byte of room; a ^C
+# in the middle of a master's write. Not timed: judged at 2 and 16 alike.
+PTY = {'MEM-PTY-RUNS'}
+case('memory: the pty runs, every case ok: MEM-PTY-RUNS green', mem_text(2), MM2, MEM | PTY, set(),
+     says=r'^PASS MEM-PTY-RUNS smp=2 memory: 9 cases, each ok: ')
+case('memory at 16: the pty runs green', mem_text(16), M16, MEM | PTY, set(),
+     says=r'^PASS MEM-PTY-RUNS smp=16 memory: 9 cases, each ok')
+case('memory: a byte wrong across OQ\'s frame edge: MEM-PTY-RUNS red, by case and what it read',
+     mem_text(2, pty=dict(wrong={'wrap-oq': 'byte 20481 read 0x12 want 0x34'})), MM2, MEM, PTY,
+     why=r'^FAIL MEM-PTY-RUNS smp=2 memory: wrap-oq: byte 20481 read 0x12 want 0x34')
+case('memory: two cases wrong: both named', mem_text(2, pty=dict(wrong={'onlcr-edge': 'read 5c 72 61', 'zero': 'read 3'})),
+     MM2, MEM, PTY, why=r'zero: read 3.*onlcr-edge: read 5c 72 61|onlcr-edge: read 5c 72 61.*zero: read 3')
+case('memory: a case\'s line missing: red, by name', mem_text(2, pty=dict(cut=('onlcr-edge',))), MM2, MEM, PTY,
+     why=r'no `SMP-MEM ptyrun onlcr-edge` line')
+case('memory: no ptyrun lines: red', mem_text(2, pty=False), MM2, MEM, PTY, why=r'no `SMP-MEM ptyrun cases` line')
 # Stage 3a, unit 2 (§7): MEM-FRAMES-EXACT's audit (/proc/pax-frames, read halfway through the churn): every user leaf's
 # frame marked used in kernel/frames, none in two leaves but a file's (BORROWED) or a copy-on-write one's.
 case('memory: the frames audit clean halfway through the churn: said in MEM-FRAMES-EXACT', mem_text(2), MM2, MEM, set(),
