@@ -24,10 +24,10 @@ blocks and extents are read by tools/mkjournal's own volume reader (inode 8's i_
   JP-runs-cost     PAX's own volume (paxext2 --journal 4096: one run) mounted and unmounted five times: the frames
                    held while mounted (MemFree) and mount(2)'s time, held to the trunk baseline COST_BASELINE (the
                    frames exactly; the median time within 1.25 times plus 2 ms, judged only with
-                   PAX_JP_COST_BAND=1). Each mount is timed by the TSC, its rate measured against the
-                   10 ms clock over half a second.
-  JP-runs-cost-1g  the 4 GiB volume's five mounts against PAX's: the 1 GiB journal's extra mount time, within
-                   0 to 1 s (predicted 0.05 to 0.3 s).
+                   PAX_JP_COST_BAND=1). Each of 25 mounts is timed by the TSC, its rate measured against
+                   the 10 ms clock over half a second.
+  JP-runs-cost-1g  the 4 GiB volume's 25 mounts against PAX's: the 1 GiB journal's extra mount time, within the
+                   prediction COST_1G_EXTRA_US.
   JP-layout        static: layout.py on kernel/journal's source, so the run frame's bytes and the record's words each
                    part owns (#609's runs; the extent preflight's lists) never overlap.
   JP-runs-ceiling  a 2 GiB volume's 131072-block journal moved block by block (fragment.py) into exactly CEILING
@@ -60,15 +60,20 @@ EPOCH = "1700000000"
 NOTE = "pax#604: written through the mount"
 GIB = 1 << 30
 MIB = 1 << 20
-COST_MOUNTS = 5
+COST_MOUNTS = 25
 RUN_FIRST, RUN_PER = 85, 170  # kernel/journal's run storage: runs in the first frame, then in each index-held frame
 CEILING = 87040  # the pieces kernel/journal keeps (contract-runs.md)
 FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
-# JP-runs-cost's baseline: trunk's frames held while mounted and its median mount(2) time (µs, by the TSC), by firmware,
-# from red takes on trunk, committed before the change. The frames are jp2's (px177-jp2.tgz, 5075863c…: 10 on each leg,
-# every mount); the time is None until a take with the TSC timing records it, and is then compared only with
-# PAX_JP_COST_BAND=1.
+# JP-runs-cost's baseline: trunk's frames held while mounted, and its mount(2) times (µs, by the TSC) as (median,
+# spread), by firmware, from red takes on trunk, committed before the change. The frames are jp2's and jp3's (10 on each
+# leg, every mount). jp3's five TSC times (px177-jp3.tgz, ea3a12ca…) were bios median 1713 (1685 to 1995) and uefi
+# 1804 (1710 to 2355): too few for a band, so the time is None until jp4's 25 per leg record it.
+# The band (PAX_JP_COST_BAND=1): the median at most trunk's median plus twice trunk's spread (its 90th percentile less
+# its 10th), and never less than 300 µs of room.
 COST_BASELINE = {"bios": (10, None), "uefi": (10, None)}
+# JP-runs-cost-1g's prediction (contract-runs.md §3), committed before the change: the 4 GiB volume's 1 GiB journal
+# (262,144 blocks, 265 runs) mounts 55 to 150 ms slower than PAX's 4096-block one (median against median).
+COST_1G_EXTRA_US = (55000, 150000)
 
 
 class ToolError(Exception):
@@ -502,20 +507,26 @@ class Rows:
         detail = f"frames held while mounted {frames}, mount(2) µs {us}"
         if us:
             detail += f", median {int(statistics.median(us))} µs"
+        if us:
+            q = statistics.quantiles(us, n=10)
+            detail += f", spread (p90 - p10) {int(q[-1] - q[0])} µs"
         self.witness("runs-cost", detail)
         if not why and COST_BASELINE is not None:
-            bf, bus = COST_BASELINE[self.a.firmware]
+            bf, base = COST_BASELINE[self.a.firmware]
             if max(frames) != bf:
                 why.append(f"frames held while mounted {frames}, trunk's {bf}")
-            if bus is not None and os.environ.get("PAX_JP_COST_BAND") == "1" and statistics.median(us) > bus * 1.25 + 2000:
-                why.append(f"median mount {int(statistics.median(us))} µs, over trunk's {bus} × 1.25 + 2 ms")
+            if base is not None and os.environ.get("PAX_JP_COST_BAND") == "1":
+                bmed, bspread = base
+                limit = bmed + max(2 * bspread, 300)
+                if statistics.median(us) > limit:
+                    why.append(f"median mount {int(statistics.median(us))} µs, over trunk's {bmed} + max(2 × {bspread}, 300) = {limit}")
         self.pax_cost = (frames, us)
         self.row("JP-runs-cost", not why, "; ".join(why) if why else
                  (f"PAX's one-run journal: {detail}; " +
                   ("no baseline recorded: recorded here, nothing compared" if COST_BASELINE is None else
                    f"trunk's frames {COST_BASELINE[self.a.firmware][0]} held" +
                    ("" if COST_BASELINE[self.a.firmware][1] is None else
-                    f", median within trunk's {COST_BASELINE[self.a.firmware][1]} µs band"
+                    f", median within trunk's band {COST_BASELINE[self.a.firmware][1]}"
                     if os.environ.get("PAX_JP_COST_BAND") == "1" else ", time not judged (PAX_JP_COST_BAND unset)"))))
 
     def cost_1g(self):
@@ -527,14 +538,16 @@ class Rows:
         extra = None
         if us and pax[1]:
             extra = int(statistics.median(us) - statistics.median(pax[1]))
-            if not 0 <= extra <= 1000000:
-                why.append(f"the 1 GiB journal's mount takes {extra} µs more than PAX's, outside 0 to 1 s")
+            lo, hi = COST_1G_EXTRA_US
+            if not lo <= extra <= hi:
+                why.append(f"the 1 GiB journal's mount takes {extra} µs more than PAX's, outside the predicted {lo} to {hi}")
         elif not why:
             why.append("no PAX baseline in this run (JP-runs-cost)")
         self.witness("runs-cost-1g", f"frames held while mounted {frames}, mount(2) µs {us}, extra over PAX's median {extra} µs "
-                                     "(predicted 50000 to 300000)")
+                                     f"(predicted {COST_1G_EXTRA_US[0]} to {COST_1G_EXTRA_US[1]})")
         self.row("JP-runs-cost-1g", not why, "; ".join(why) if why else
-                 f"a 1 GiB journal ({nruns} runs) mounts {extra} µs slower than PAX's 4096-block one (predicted 0.05 to 0.3 s)")
+                 f"a 1 GiB journal ({nruns} runs) mounts {extra} µs slower than PAX's 4096-block one "
+                 f"(predicted {COST_1G_EXTRA_US[0]} to {COST_1G_EXTRA_US[1]} µs)")
 
 
 # --- selftest -----------------------------------------------------------------------------------------------------
