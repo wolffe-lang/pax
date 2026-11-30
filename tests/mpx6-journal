@@ -7,7 +7,7 @@
 # guest booted with its root on an ext3 partition (tools/linux-root
 # --fstype ext3: the same probe as its init).
 #
-#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp]
+#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only wx]
 #                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
@@ -97,6 +97,17 @@
 #       remounts and needed replay refuse an absent one before any write.
 #       Large-volume cuts run both before and after committed block reuse.
 #       Plain ext2 keeps its existing no-flush answers with an explicit warning.
+#
+#   WX  W1's reservation rows (notes/w1-reservation.md): wx.py boots
+#       kmain_journal_wx, a white-box test kernel, on four disks it makes
+#       with pinned mke2fs (the 4 KiB extent profile in 66 groups, a plain
+#       ext3, two small extent volumes) and judges each operation's
+#       admission, pins, tokens, guards and refusals from the guest's facts
+#       (WX-closed, WX-frames, WX-M-127/128/129, WX-dedup, WX-pin-churn,
+#       WX-cancel, WX-union-boundary, WX-R-255/256/257, WX-G-63/64/65,
+#       WX-guard-newfree, WX-global-cache, WX-peak, WX-legacy, WX-token,
+#       WX-incomplete-commit, WX-unplanned); after J11 on every tier and
+#       firmware, or alone with --only wx.
 #       Late errors: a one-shot failure of an unmount's or remount's final
 #       superblock write or barrier fails that call even when the cache's
 #       retry succeeds, and the volume stays failed and claimed; a truncate
@@ -134,7 +145,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only wx] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -149,7 +160,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp) ;; *) die "--only takes build, linux or jp" ;; esac
+case $only in ''|build|linux|jp|wx) ;; *) die "--only takes build, linux, jp or wx" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -304,6 +315,52 @@ if [ "$only" = jp ]; then
     exit "$fail"
 fi
 
+# W1's reservation rows (WX) for one tier and firmware: wx.py and its kernel.
+wx_rows() { # tier leg kernel
+    local out=$PAX_BUILD/mpx6-journal-wx-$1-$2 wrc=0
+    rm -rf "$out"
+    python3 -I "$D/wx.py" --kernel "$3" --firmware "$2" "$out" || wrc=$?
+    [ "$wrc" = 0 ] && say "PASS WX $1 $2: the reservation rows" || bad "WX $1 $2: wx.py exit $wrc (its rows above)"
+}
+
+if [ "$only" = wx ]; then
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf"
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    mkdir -p "$PAX_BUILD" "$work"
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_journal_wx.build-kernel.log
+        if wxk=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier reservation probe: elf $(sha256_of "$wxk")"
+        else
+            cat "$log" >&2
+            bad "WX $tier: kmain_journal_wx: tools/build-kernel"
+        fi
+    done
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
+                bad "uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1"
+            else
+                say "SKIP uefi: no OVMF firmware found on this host (set PAX_OVMF_CODE)"
+            fi
+            continue
+        fi
+        for tier in $tiers; do
+            [ -f "$work/$tier/kmain_journal_wx.elf" ] || continue
+            ran=$((ran + 1))
+            wx_rows "$tier" "$leg" "$work/$tier/kmain_journal_wx.elf"
+        done
+    done
+    [ "$ran" -gt 0 ] || { say "FAIL: no WX boot ran"; exit 1; }
+    [ "$fail" = 0 ] && say "mpx6-journal (WX): PASS" || say "mpx6-journal (WX): FAIL"
+    exit "$fail"
+fi
+
 if [ "$only" = linux ]; then
     why=$(linux_side "$images")
     [ -z "$why" ] && say "PASS J0 (linux): the Linux side ran ($(cat "$images/linux/how"))" || bad "J0 (linux):$why"
@@ -353,6 +410,14 @@ if [ -z "$images" ]; then
         else
             cat "$log" >&2
             why+=" $tier kmain_journal_guard: tools/build-kernel;"
+        fi
+        log=$work/$tier/kmain_journal_wx.build-kernel.log
+        if wxk=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier reservation probe: elf $(sha256_of "$wxk")"
+        else
+            cat "$log" >&2
+            why+=" $tier kmain_journal_wx: tools/build-kernel;"
         fi
     done
     if [ "$only" = build ]; then
@@ -754,6 +819,9 @@ if txs and "commit at" in txs[0]:
 
         # --- JP: the ext3 journal through the mount (#604) ------------------------------
         jp_rows "$tier" "$leg" "$elf" "$dk/jp.img"
+
+        # --- WX: W1's reservation rows ----------------------------------------------------
+        wx_rows "$tier" "$leg" "$images/$tier/kmain_journal_wx.elf"
 
         # --- J7: the crash row -------------------------------------------------------------
         why=
