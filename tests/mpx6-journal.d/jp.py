@@ -312,7 +312,7 @@ class Rows:
             d = self.boot(f"big-{case}-boot", vol)
             self.say_boot(f"big-journal {case}", d)
             if case == "4k":
-                self.big4k = d
+                self.big4k = (d, len(g["runs"]))
             w2 = []
             if g["blocks"] != 262144:
                 w2.append(f"a journal of {g['blocks']} blocks, not 262144")
@@ -424,7 +424,7 @@ class Rows:
 
     def cost_1g(self):
         why = []
-        big, pax = self.big4k, self.pax_cost
+        (big, nruns), pax = self.big4k or (None, None), self.pax_cost
         if big is None:
             why.append("JP-big-journal's 4 KiB case did not boot")
         frames, us = self.cost_of(big, why) if big else (None, None)
@@ -438,7 +438,7 @@ class Rows:
         self.witness("runs-cost-1g", f"frames held while mounted {frames}, mount(2) µs {us}, extra over PAX's median {extra} µs "
                                      "(predicted 50000 to 300000)")
         self.row("JP-runs-cost-1g", not why, "; ".join(why) if why else
-                 f"a 1 GiB journal (265 runs) mounts {extra} µs slower than PAX's 4096-block one (predicted 0.05 to 0.3 s)")
+                 f"a 1 GiB journal ({nruns} runs) mounts {extra} µs slower than PAX's 4096-block one (predicted 0.05 to 0.3 s)")
 
 
 # --- selftest -----------------------------------------------------------------------------------------------------
