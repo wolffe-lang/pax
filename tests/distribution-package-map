@@ -131,12 +131,13 @@ def main():
             assert 'target: "last"' in text
             assert 'mode: 2541' in (work / 'release.packages/pax-auth.pxg').read_text()
             assert package.literal_string('a{b}\\"') == '"a{{b}}\\\\\\\""'
-            try:
-                package.literal_string('bad\x01')
-            except ValueError:
-                pass
-            else:
-                raise AssertionError('non-F2 control escape emitted')
+            for control in (1, 127):
+                try:
+                    package.literal_string('bad' + chr(control))
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('non-F2 control escape emitted')
         row('literal-format', literal)
 
         def malformed():
