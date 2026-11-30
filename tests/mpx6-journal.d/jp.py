@@ -23,7 +23,8 @@ blocks and extents are read by tools/mkjournal's own volume reader (inode 8's i_
   JP-runs-cost     PAX's own volume (paxext2 --journal 4096: one run) mounted and unmounted five times: the frames
                    held while mounted (MemFree) and mount(2)'s time, held to the trunk baseline COST_BASELINE (the
                    frames exactly; the median time within 1.25 times plus 2 ms, judged only with
-                   PAX_JP_COST_BAND=1). Without a baseline it records and compares nothing.
+                   PAX_JP_COST_BAND=1). Each mount is timed by the TSC, its rate measured against the
+                   10 ms clock over half a second.
   JP-runs-cost-1g  the 4 GiB volume's five mounts against PAX's: the 1 GiB journal's extra mount time, within
                    0 to 1 s (predicted 0.05 to 0.3 s).
   JP-runs-ceiling  a 2 GiB volume's 131072-block journal moved block by block (fragment.py) into exactly CEILING
@@ -59,9 +60,11 @@ MIB = 1 << 20
 COST_MOUNTS = 5
 CEILING = 87040  # the pieces kernel/journal keeps (contract-runs.md)
 FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
-# JP-runs-cost's baseline: trunk's frames held while mounted and its median mount(2) time (µs), by firmware, from the
-# red take on trunk, committed before the change. None until then: the row records and compares nothing.
-COST_BASELINE = None
+# JP-runs-cost's baseline: trunk's frames held while mounted and its median mount(2) time (µs, by the TSC), by firmware,
+# from red takes on trunk, committed before the change. The frames are jp2's (px177-jp2.tgz, 5075863c…: 10 on each leg,
+# every mount); the time is None until a take with the TSC timing records it, and is then compared only with
+# PAX_JP_COST_BAND=1.
+COST_BASELINE = {"bios": (10, None), "uefi": (10, None)}
 
 
 class ToolError(Exception):
@@ -216,6 +219,30 @@ def e2fsck_clean(vol):
     return r.returncode, text.splitlines()[-1:] if text else []
 
 
+def parse(text, rc):
+    """What the probe and the kernel said on a boot's serial."""
+    lines = text.splitlines()
+    cost = []
+    rate = next((re.match(r"volcost: tsc (\d+) per (\d+) us$", l) for l in lines if l.startswith("volcost: tsc ")), None)
+    per_us = int(rate[1]) / int(rate[2]) if rate and int(rate[2]) > 0 else None
+    for l in lines:
+        m = re.match(r"volcost: (\d+) mount (= \S+(?: \S+)?) us (-?\d+) tsc (\d+) memfree-before (-?\d+) "
+                     r"memfree-mounted (-?\d+)$", l)
+        if m:
+            cost.append({"k": int(m[1]), "ans": m[2], "clock_us": int(m[3]),
+                         "us": round(int(m[4]) / per_us) if per_us else None, "before": int(m[5]), "mounted": int(m[6])})
+    return {
+        "rc": rc,
+        "mount": next((l for l in lines if l.startswith("mount(/dev/vdb, /mnt, ext3, ")), None),
+        "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
+        "jline": next((l for l in lines if l.startswith("journal: vdb: ")), None),
+        "read": f"twice: /mnt/jp-note: {NOTE}" in lines,
+        "umount": "umount2(/mnt, 0x0) = 0" in lines,
+        "panic": next((l for l in lines if re.match(r".*PANIC ", l)), None),
+        "cost": cost,
+    }
+
+
 # --- rows ---------------------------------------------------------------------------------------------------------
 
 class Rows:
@@ -247,22 +274,7 @@ class Rows:
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         disk.unlink()
         text = serial_norm(serial.read_text(errors="replace")) if serial.exists() else ""
-        lines = text.splitlines()
-        cost = []
-        for l in lines:
-            m = re.match(r"volcost: (\d+) mount (= \S+(?: \S+)?) us (-?\d+) memfree-before (-?\d+) memfree-mounted (-?\d+)$", l)
-            if m:
-                cost.append({"k": int(m[1]), "ans": m[2], "us": int(m[3]), "before": int(m[4]), "mounted": int(m[5])})
-        return {
-            "rc": r.returncode,
-            "mount": next((l for l in lines if l.startswith("mount(/dev/vdb, /mnt, ext3, ")), None),
-            "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
-            "jline": next((l for l in lines if l.startswith("journal: vdb: ")), None),
-            "read": f"twice: /mnt/jp-note: {NOTE}" in lines,
-            "umount": "umount2(/mnt, 0x0) = 0" in lines,
-            "panic": next((l for l in lines if re.match(r".*PANIC ", l)), None),
-            "cost": cost,
-        }
+        return parse(text, r.returncode)
 
     def mounted_why(self, d):
         """Why a boot did not mount, write, read back and unmount the volume: [] when it did."""
@@ -450,6 +462,9 @@ class Rows:
         if len(c) != COST_MOUNTS or any(x["ans"] != "= 0" for x in c):
             why.append(f"volcost: {len(c)} mounts, answers {[x['ans'] for x in c]}")
             return None, None
+        if any(x["us"] is None for x in c):
+            why.append("volcost: no TSC rate line")
+            return None, None
         return [(x["before"] - x["mounted"]) // 4 for x in c], [x["us"] for x in c]
 
     def cost(self):
@@ -480,13 +495,16 @@ class Rows:
             bf, bus = COST_BASELINE[self.a.firmware]
             if max(frames) != bf:
                 why.append(f"frames held while mounted {frames}, trunk's {bf}")
-            if os.environ.get("PAX_JP_COST_BAND") == "1" and statistics.median(us) > bus * 1.25 + 2000:
+            if bus is not None and os.environ.get("PAX_JP_COST_BAND") == "1" and statistics.median(us) > bus * 1.25 + 2000:
                 why.append(f"median mount {int(statistics.median(us))} µs, over trunk's {bus} × 1.25 + 2 ms")
         self.pax_cost = (frames, us)
         self.row("JP-runs-cost", not why, "; ".join(why) if why else
                  (f"PAX's one-run journal: {detail}; " +
                   ("no baseline recorded: recorded here, nothing compared" if COST_BASELINE is None else
-                   f"trunk's {COST_BASELINE[self.a.firmware]}, held")))
+                   f"trunk's frames {COST_BASELINE[self.a.firmware][0]} held" +
+                   ("" if COST_BASELINE[self.a.firmware][1] is None else
+                    f", median within trunk's {COST_BASELINE[self.a.firmware][1]} µs band"
+                    if os.environ.get("PAX_JP_COST_BAND") == "1" else ", time not judged (PAX_JP_COST_BAND unset)"))))
 
     def cost_1g(self):
         why = []
