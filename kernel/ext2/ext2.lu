@@ -1118,6 +1118,99 @@ fn meta(v: u64, p: u64, n: u64) -> bool {
     false
 }
 
+// --- W1: the extent profile's operations, a test entry (notes/w1-reservation.md) ----------------
+//
+// Only the white-box test kernel kmain_journal_wx calls these (tests/mpx6-ext2's seam row allows it by
+// name; kernel/volume forwards none of them), so no production path reaches them and an `ext4` mount
+// stays read-only to every caller: V_RO stays 5, a read-write remount stays -EROFS.
+
+const ENOMEM: u64 = 12
+
+/// W1: volume `v`, an `ext4` mount of the extent profile with its journal, opened for admitted
+/// operations: the device's FLUSH barrier qualified, the journal begun and serving the profile
+/// (kernel/journal's `x_begin`), V_RO left as it is. 4 KiB blocks only (the stated limit of this
+/// first profile; 1 and 2 KiB extent volumes stay read-only). 0; -EINVAL (no such volume, not an
+/// extent volume with a journal, a log not empty, another block size); -EIO (the barrier, the
+/// journal); -ENOMEM (no frame for the plan).
+pub fn wx_open(v: u64) -> u64 {
+    if v >= VOLS || vw(v, V_USED) == 0 || vw(v, V_EXT) == 0 || vw(v, V_JNL) == 0 || journal.start_found(v) != 0 {
+        return neg(EINVAL)
+    }
+    if bs(v) != 4096 {
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": an extent volume's operations need 4 KiB blocks, block size ")
+        log.dec(bs(v) as int)
+        log.end()
+        return neg(EINVAL)
+    }
+    if journal.failed(v) {
+        return neg(EIO)
+    }
+    let barrier = journal_barrier(vw(v, V_DEV))
+    if barrier != 0 {
+        return barrier
+    }
+    if !journal.active(v) {
+        journal.begin(v)
+    }
+    if !journal.active(v) {
+        return neg(EIO)
+    }
+    if !journal.x_begin(v) {
+        return neg(ENOMEM)
+    }
+    0
+}
+
+/// W1: block `blk` planned for an operation on extent volume `v` as class `class` (1 the superblock's
+/// block, 2 a primary descriptor block, 3 a group's block bitmap, 4 its inode bitmap, 5 an inode table
+/// block, 6 a tree or directory block: one inside the volume off every group's metadata and the
+/// journal), a block the operation allocates when `new`: checked against R1's layout (`ext4_layout`),
+/// then kernel/journal's `x_plan_key`. A block that is not of its class refuses the plan by name. 0 or
+/// -EINVAL.
+pub fn wx_key(v: u64, blk: u64, class: u64, new: bool) -> u64 {
+    if v >= VOLS || vw(v, V_USED) == 0 || vw(v, V_EXT) == 0 {
+        return neg(EINVAL)
+    }
+    let b = bs(v)
+    let first = vw(v, V_FIRST)
+    let gdtb = (vw(v, V_GROUPS) * GD_SIZE + b - 1) / b
+    let itb = (vw(v, V_IPG) * vw(v, V_ISIZE) + b - 1) / b
+    var ok = false
+    if blk >= first && blk < vw(v, V_BLOCKS) {
+        let g = (blk - first) / vw(v, V_BPG)
+        let at = meta_start(v, g, gdtb)
+        ok = if class == 1 {
+            blk == 1024 / b
+        } else if class == 2 {
+            blk >= first + 1 && blk < first + 1 + gdtb
+        } else if class == 3 {
+            blk == at
+        } else if class == 4 {
+            blk == at + 1
+        } else if class == 5 {
+            blk >= at + 2 && blk < at + 2 + itb
+        } else if class == 6 {
+            !meta(v, blk, 1) && !journal.holds(v, blk, 1)
+        } else {
+            false
+        }
+    }
+    if !ok {
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": an operation's plan refused: block ")
+        log.dec(blk as int)
+        log.put(" is not of its class ")
+        log.dec(class as int)
+        log.end()
+        journal.x_plan_refuse(v, EINVAL)
+        return neg(EINVAL)
+    }
+    journal.x_plan_key(v, blk, class, new)
+}
+
 /// pax#549: the ext4 flag in inode flags `fl` that is damage on this volume:
 /// EXTENTS_FL or INLINE_DATA_FL on one without the extent feature (an ext2
 /// or ext3 mount: an extent volume mounts only as `ext4`, and inline data
@@ -1693,6 +1786,15 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     }
     let dev = vw(v, V_DEV)
     var r0: u64 = 0
+    if vw(v, V_EXT) != 0 && journal.x_open(v) {
+        return neg(EBUSY) // W1: no operation outlives its volume's mount
+    }
+    if vw(v, V_EXT) != 0 && journal.active(v) {
+        // W1: a journal the test entry opened is closed (its last commit,
+        // the checkpoint, the log emptied) before the volume goes.
+        let rj = close_journal(v, now)
+        if rj != 0 { return rj }
+    }
     if vw(v, V_RO) == 0 {
         // px66: every other block written and flushed first; only then the
         // clean state, so no moment leaves `clean` on a volume whose
