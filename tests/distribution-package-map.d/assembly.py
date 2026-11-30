@@ -108,10 +108,10 @@ def replay(repo, work, reference=None):
             write(Path(args[2]), b'stripped-' + Path(args[3]).read_bytes())
         elif Path(command).name in ('install-den', 'install-burrow'):
             stage = Path(args[2]) / 'bin'
-            names = ['den', 'git-upload-pack', 'git-receive-pack'] if 'den' in command else ['ssh', 'burrow-keygen', 'burrowd']
+            names = ['den', 'git-upload-pack', 'git-receive-pack'] if Path(command).name == 'install-den' else ['ssh', 'burrow-keygen', 'burrowd']
             for name in names:
                 write(stage / name, name.encode())
-            if 'den' in command:
+            if Path(command).name == 'install-den':
                 (stage / 'git').symlink_to('den')
         elif Path(command).name == 'mkzone':
             write(Path(args[1]), b'UTC')
