@@ -6,9 +6,9 @@
 SEAM-CALLERS: every kernel source outside kernel/ext2, kernel/journal and
 kernel/volume that imports ext2 or journal, or names `ext2.` or `journal.` in
 code (comments and string literals are left out), is a site that bypasses the
-seam. One test kernel is allowed by name: kmain_journal_guard.lu drives
-kernel/ext2 directly on purpose (tests/mpx6-journal's guard rows are
-white-box).
+seam. Two test kernels are allowed by name: kmain_journal_guard.lu and
+kmain_journal_wx.lu drive kernel/ext2 and kernel/journal directly on purpose
+(tests/mpx6-journal's guard rows and its WX rows are white-box).
 
 SEAM-CONSTS: each constant kernel/volume publishes has the value of the
 constant of the same name in kernel/ext2. (wolf cannot yet give a module
@@ -24,7 +24,8 @@ from pathlib import Path
 
 repo = Path(sys.argv[1])
 seam = ("kernel/ext2/", "kernel/journal/", "kernel/volume/")
-allowed = {"kernel/kmain_journal_guard.lu": "a white-box test kernel of tests/mpx6-journal"}
+allowed = {"kernel/kmain_journal_guard.lu": "a white-box test kernel of tests/mpx6-journal",
+           "kernel/kmain_journal_wx.lu": "a white-box test kernel of tests/mpx6-journal (WX rows)"}
 code = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
 use = re.compile(r"^\s*use\s+(ext2|journal)\s*$")
 ref = re.compile(r"\b(ext2|journal)\.([A-Za-z_][A-Za-z0-9_]*)")
