@@ -195,14 +195,16 @@ def owned_blocks(vol, n, bs, name="jp-homes"):
     """n blocks owned by a file made on the volume for them (debugfs write), so nothing the mount writes after its
     replay (the probe's note) can be given one of them; the file's blocks, from debugfs."""
     host = Path(vol).with_name(f"{Path(vol).stem}.{name}")
-    host.write_bytes(bytes(n * bs))
-    run(["debugfs", "-w", "-R", f"write {host} {name}", vol])
+    # not zeros: debugfs's write leaves an all-zero block a hole, so a file of zeros owns no block (jp6-dry)
+    host.write_bytes(bytes([0x5a]) * (n * bs))
+    wrote = run(["debugfs", "-w", "-R", f"write {host} {name}", vol])
     r = process(["debugfs", "-R", f"blocks /{name}", vol], capture_output=True, text=True)
     out = r.stdout  # the block numbers alone (debugfs's banner is on stderr)
     got = [int(x) for x in out.split()] if r.returncode == 0 and re.fullmatch(r"[\d\s]+", out) else []
     host.unlink()
     if len(got) != n:
-        raise ToolError(f"debugfs blocks /{name}: {out.strip()[-200:]}")
+        said = " | ".join(x.strip() for x in (wrote + r.stdout + r.stderr).splitlines() if x.strip())
+        raise ToolError(f"debugfs blocks /{name}: {len(got)} blocks, not {n}: {said[-300:]}")
     return got
 
 
