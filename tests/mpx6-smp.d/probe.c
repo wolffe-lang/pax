@@ -1736,6 +1736,7 @@ struct msh {
     volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
     volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
     volatile U gstarted, gflag; /* MEM-VFORK-WAIT: the children that began; the last one's round + 1 */
+    volatile U pready, pint, pgotn; volatile unsigned char pgot[64]; /* MEM-PTY-RUNS: isig-mid's child */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -2323,9 +2324,260 @@ static void mem_end(void) {
     l.n = 0; ls(&l, "SMP-END reboot(2) returned "); lsd(&l, r); le(&l);
     exit_group(1);
 }
+/* --- #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of
+   the space's mm word a run. Each case on a fresh pty (non-blocking at the master, and at the slave unless it says),
+   its line `SMP-MEM ptyrun CASE ok` or `… WRONG what`, then the count. ---------------------------------------------- */
+#define NR_IOCTL 16
+#define NR_SETSID 112
+#define PO_RDWR 2
+#define PO_NOCTTY 0x100
+#define PO_NONBLOCK 0x800
+#define TCGETS 0x5401
+#define TCSETS 0x5402
+#define TIOCSCTTY 0x540E
+#define TIOCSPGRP 0x5410
+#define FIONREAD 0x541B
+#define TIOCGPTN 0x80045430ul
+#define TIOCSPTLCK 0x40045431ul
+#define E_EAGAIN 11
+#define E_EFAULT 14
+#define E_EINTR 4
+#define PT_SIGINT 2
+struct ktermios { unsigned iflag, oflag, cflag, lflag; unsigned char line, cc[19]; };
+static char pt_path[32];
+static unsigned char pt_w[8192], pt_r[8192];
+static L pt_ioctl(L fd, U req, void *arg) { return sc(NR_IOCTL, fd, (L)req, (L)arg); }
+static L pt_open(L *m, L *s, L sflags) {
+    *m = sc(NR_OPEN, "/dev/ptmx", PO_RDWR | PO_NOCTTY | PO_NONBLOCK, 0);
+    if (*m < 0) return *m;
+    int unlock = 0;
+    unsigned n = 0;
+    L r = pt_ioctl(*m, TIOCSPTLCK, &unlock);
+    if (r == 0) r = pt_ioctl(*m, TIOCGPTN, &n);
+    if (r < 0) { sc(NR_CLOSE, *m, 0, 0); return r; }
+    const char *p = "/dev/pts/";
+    int i = 0;
+    while (p[i]) { pt_path[i] = p[i]; i++; }
+    char t[12];
+    int k = 12;
+    do { t[--k] = (char)('0' + n % 10); n /= 10; } while (n);
+    while (k < 12) pt_path[i++] = t[k++];
+    pt_path[i] = 0;
+    *s = sc(NR_OPEN, pt_path, PO_RDWR | PO_NOCTTY | sflags, 0);
+    if (*s < 0) { sc(NR_CLOSE, *m, 0, 0); return *s; }
+    return 0;
+}
+static void pt_close(L m, L s) { sc(NR_CLOSE, s, 0, 0); sc(NR_CLOSE, m, 0, 0); }
+/* the slave's modes: raw (no ICANON, ECHO, ISIG, IEXTEN; no ICRNL, IXON; VMIN 1), or canonical, with ISIG, with
+   OPOST|ONLCR as asked */
+static L pt_mode(L s, int canon, int isig, int onlcr) {
+    struct ktermios t;
+    L r = pt_ioctl(s, TCGETS, &t);
+    if (r < 0) return r;
+    t.iflag &= ~(0x100u | 0x400u | 0x40u | 0x80u);
+    t.oflag = onlcr ? 0x5u : 0u;
+    t.lflag &= ~(0x2u | 0x8u | 0x1u | 0x8000u | 0x10u | 0x20u | 0x40u);
+    if (canon) t.lflag |= 0x2u;
+    if (isig) t.lflag |= 0x1u;
+    t.cc[6] = 1;
+    t.cc[5] = 0;
+    return pt_ioctl(s, TCSETS, &t);
+}
+static unsigned char pt_pat(U i) { return (unsigned char)(i * 131 + (i >> 9) + 7); }
+static unsigned char pt_letter(U i) { return (unsigned char)('a' + (i * 7 + i / 26) % 26); }
+static U pt_queued(L m) { int n = -1; return pt_ioctl(m, FIONREAD, &n) == 0 ? (U)n : ~0ul; }
+/* `total` bytes of the pattern written to `w` in writes of `wc` and read from `r` in reads of `rc`, both non-blocking,
+   each byte checked in order; 0, or the case's WRONG text in `l` */
+static int pt_move(struct ln *l, L w, L r, U total, U wc, U rc) {
+    U sent = 0, recv = 0, idle = 0;
+    while (recv < total) {
+        int moved = 0;
+        if (sent < total) {
+            U k = total - sent < wc ? total - sent : wc;
+            for (U i = 0; i < k; i++) pt_w[i] = pt_pat(sent + i);
+            L x = sc(NR_WRITE, w, pt_w, k);
+            if (x > 0) { sent += (U)x; moved = 1; }
+            else if (x != -E_EAGAIN) { ls(l, "write at "); ld(l, sent); ls(l, " answered "); lsd(l, x); return 1; }
+        }
+        L y = sc(NR_READ, r, pt_r, rc);
+        if (y > 0) {
+            for (L i = 0; i < y; i++) {
+                if (pt_r[i] != pt_pat(recv + (U)i)) {
+                    ls(l, "byte "); ld(l, recv + (U)i); ls(l, " read "); ld(l, pt_r[i]); ls(l, " want "); ld(l, pt_pat(recv + (U)i));
+                    return 1;
+                }
+            }
+            recv += (U)y;
+            moved = 1;
+        } else if (y != -E_EAGAIN) { ls(l, "read at "); ld(l, recv); ls(l, " answered "); lsd(l, y); return 1; }
+        if (moved) idle = 0;
+        else if (++idle > 3000) { ls(l, "stalled: "); ld(l, sent); ls(l, " written, "); ld(l, recv); ls(l, " read"); return 1; }
+        else nap(1000000);
+    }
+    return 0;
+}
+__attribute__((force_align_arg_pointer)) static void h_ptint(int s) { (void)s; M->pint++; }
+static int pt_case(struct ln *l, int c) {
+    L m, s;
+    L e = pt_open(&m, &s, c == 2 ? 0 : PO_NONBLOCK);
+    if (e < 0) { ls(l, "no pty: "); ls(l, "/dev/ptmx or "); ls(l, pt_path); ls(l, " answered "); lsd(l, e); return 1; }
+    int bad = 0;
+    if (c == 0) { /* wrap-oq: OQ (20480, five frames) three times round, 7000 written, 3000 read a call */
+        /* A first 100 bytes leave OQ empty at 100, where its read stretches then start: a stretch begun at a frame's
+           edge ends at the next one, so without them no read would cross an edge (modelled: 15 of the 30 reads cross
+           a frame's edge, 3 the queue's end). */
+        bad = pt_mode(s, 0, 0, 0) < 0 || pt_move(l, s, m, 100, 100, 100) || pt_move(l, s, m, 3 * 20480, 7000, 3000);
+    } else if (c == 1) { /* wrap-iq: IQ (16384, four frames) and the slave's ring three times round, raw */
+        bad = pt_mode(s, 0, 0, 0) < 0 || pt_move(l, m, s, 3 * 16384, 5000, 3000);
+    } else if (c == 2) { /* wrap-ring: twelve canonical lines of 1000 bytes: the slave's ring (4096) round three times */
+        if (pt_mode(s, 1, 0, 0) < 0) { ls(l, "TCSETS refused"); bad = 1; }
+        for (U ln = 0; !bad && ln < 12; ln++) {
+            for (U i = 0; i < 999; i++) pt_w[i] = pt_letter(ln * 999 + i);
+            pt_w[999] = '\n';
+            L x = sc(NR_WRITE, m, pt_w, 1000);
+            if (x != 1000) { ls(l, "line "); ld(l, ln); ls(l, " written "); lsd(l, x); bad = 1; break; }
+            L y = sc(NR_READ, s, pt_r, 4096);
+            if (y != 1000) { ls(l, "line "); ld(l, ln); ls(l, " read "); lsd(l, y); ls(l, " bytes, want 1000"); bad = 1; break; }
+            for (U i = 0; i < 1000; i++) {
+                unsigned char want = i < 999 ? pt_letter(ln * 999 + i) : '\n';
+                if (pt_r[i] != want) {
+                    ls(l, "line "); ld(l, ln); ls(l, " byte "); ld(l, i); ls(l, " read "); ld(l, pt_r[i]); ls(l, " want "); ld(l, want);
+                    bad = 1;
+                    break;
+                }
+            }
+        }
+    } else if (c == 3 || c == 4) { /* split-read, split-write: a buffer whose second page is PROT_NONE */
+        unsigned char *pg = map(8192, PROT_RW, MAP_PRIVATE_ANON);
+        L pr = sc(NR_MPROTECT, pg + 4096, 4096, 0);
+        if (failed_ret((L)pg) || pr != 0 || pt_mode(s, 0, 0, 0) < 0) { ls(l, "no buffer or mode"); bad = 1; }
+        else if (c == 3) {
+            for (U i = 0; i < 300; i++) pt_w[i] = pt_pat(i);
+            L x = sc(NR_WRITE, s, pt_w, 300);
+            L y = sc(NR_READ, m, pg + 4096 - 100, 300);
+            U q = pt_queued(m);
+            L z = sc(NR_READ, m, pt_r, 4096);
+            int order = z == 300;
+            for (U i = 0; order && i < 300; i++) order = pt_r[i] == pt_pat(i);
+            if (x != 300 || y != -E_EFAULT || q != 300 || !order) {
+                ls(l, "wrote "); lsd(l, x); ls(l, ", the read across the page answered "); lsd(l, y); ls(l, " (want -14), ");
+                ld(l, q); ls(l, " still queued (want 300), then read "); lsd(l, z); ls(l, order ? " in order" : " NOT in order");
+                bad = 1;
+            }
+        } else {
+            for (U i = 0; i < 100; i++) pg[4096 - 100 + i] = pt_pat(i);
+            L x = sc(NR_WRITE, s, pg + 4096 - 100, 300);
+            U q = pt_queued(m);
+            if (x != -E_EFAULT || q != 0) {
+                ls(l, "the write across the page answered "); lsd(l, x); ls(l, " (want -14), "); ld(l, q); ls(l, " queued (want 0)");
+                bad = 1;
+            }
+        }
+        if (!failed_ret((L)pg)) sc(NR_MUNMAP, pg, 8192, 0);
+    } else if (c == 5) { /* zero: a read of 0 with 5 queued, a write of 0 */
+        L x = pt_mode(s, 0, 0, 0) < 0 ? -1 : sc(NR_WRITE, s, "hello", 5);
+        L y = sc(NR_READ, m, pt_r, 0);
+        U q = pt_queued(m);
+        L z = sc(NR_WRITE, s, pt_w, 0);
+        L d = sc(NR_READ, m, pt_r, 4096);
+        if (x != 5 || y != 0 || q != 5 || z != 0 || d != 5) {
+            ls(l, "wrote "); lsd(l, x); ls(l, ", the read of 0 answered "); lsd(l, y); ls(l, ", "); ld(l, q);
+            ls(l, " still queued, the write of 0 answered "); lsd(l, z); ls(l, ", then read "); lsd(l, d);
+            bad = 1;
+        }
+    } else if (c == 6) { /* onlcr-edge: "\nab\n" through OPOST|ONLCR, newlines at the run's first and last byte */
+        L x = pt_mode(s, 0, 0, 1) < 0 ? -1 : sc(NR_WRITE, s, "\nab\n", 4);
+        L y = sc(NR_READ, m, pt_r, 4096);
+        const char *want = "\r\nab\r\n";
+        int same6 = y == 6;
+        for (int i = 0; same6 && i < 6; i++) same6 = pt_r[i] == (unsigned char)want[i];
+        if (x != 4 || !same6) {
+            ls(l, "wrote "); lsd(l, x); ls(l, ", read "); lsd(l, y); ls(l, " bytes:");
+            for (L i = 0; i < y && i < 8; i++) { ls(l, " "); ld(l, pt_r[i]); }
+            bad = 1;
+        }
+    } else if (c == 7) { /* onlcr-room: OQ full but one byte; a newline's two bytes fit whole or not at all */
+        U filled = 0;
+        if (pt_mode(s, 0, 0, 1) < 0) { ls(l, "TCSETS refused"); bad = 1; }
+        for (U i = 0; i < 8192; i++) pt_w[i] = 'x';
+        for (int k = 0; !bad && k < 64; k++) {
+            L x = sc(NR_WRITE, s, pt_w, 4096);
+            if (x > 0) { filled += (U)x; continue; }
+            if (x != -E_EAGAIN) { ls(l, "filling answered "); lsd(l, x); bad = 1; }
+            break;
+        }
+        if (!bad) {
+            L one = sc(NR_READ, m, pt_r, 1);
+            L nl = sc(NR_WRITE, s, "\n", 1);
+            U q1 = pt_queued(m);
+            L xx = sc(NR_WRITE, s, "x", 1);
+            U q2 = pt_queued(m);
+            if (one != 1 || nl != -E_EAGAIN || q1 != filled - 1 || xx != 1 || q2 != filled) {
+                ls(l, "filled "); ld(l, filled); ls(l, ", read "); lsd(l, one); ls(l, ", the newline answered "); lsd(l, nl);
+                ls(l, " (want -11) with "); ld(l, q1); ls(l, " queued, then x answered "); lsd(l, xx); ls(l, " with "); ld(l, q2);
+                bad = 1;
+            }
+        }
+    } else { /* isig-mid: "ab^Ccd" written to the master in one call, then "\n": SIGINT to the foreground group, the line
+                discipline's flush of "ab", and the slave's next line "cd\n" */
+        M->pready = 0; M->pint = 0; M->pgotn = 0;
+        L k = fork();
+        if (k == 0) {
+            sc(NR_SETSID, 0, 0, 0);
+            L s2 = sc(NR_OPEN, pt_path, PO_RDWR, 0);
+            int me = (int)getpid();
+            if (s2 < 0 || pt_ioctl(s2, TIOCSCTTY, 0) < 0 || pt_ioctl(s2, TIOCSPGRP, &me) < 0 || pt_mode(s2, 1, 1, 0) < 0)
+                exit_group(3);
+            on(PT_SIGINT, h_ptint);
+            M->pready = 1;
+            for (int tries = 0; tries < 100; tries++) {
+                unsigned char b[64];
+                L y = sc(NR_READ, s2, b, 64);
+                if (y == -E_EINTR) continue;
+                if (y > 0) { for (L i = 0; i < y && i < 64; i++) M->pgot[i] = b[i]; M->pgotn = (U)y; }
+                break;
+            }
+            exit_group(0);
+        }
+        U end = mono_ns() + 2000000000ul;
+        while (k > 0 && !M->pready && mono_ns() < end) nap(1000000);
+        L x = sc(NR_WRITE, m, "ab\003cd", 5);
+        nap(50000000);
+        L y = sc(NR_WRITE, m, "\n", 1);
+        int st = 0, done = 0;
+        end = mono_ns() + 2000000000ul;
+        while (k > 0 && mono_ns() < end) { if (wait4(k, &st, WNOHANG, 0) == k) { done = 1; break; } nap(5000000); }
+        if (k > 0 && !done) { sc(NR_KILL, k, SIGKILL, 0); wait4(k, &st, 0, 0); }
+        int got = M->pgotn == 3 && M->pgot[0] == 'c' && M->pgot[1] == 'd' && M->pgot[2] == '\n';
+        if (k <= 0 || !M->pready || x != 5 || y != 1 || M->pint != 1 || !got || !done) {
+            ls(l, k <= 0 ? "no child" : !M->pready ? "the child never took its terminal" : "");
+            ls(l, " wrote "); lsd(l, x); ls(l, " and "); lsd(l, y); ls(l, ", SIGINT heard "); ld(l, M->pint);
+            ls(l, ", the slave read "); ld(l, M->pgotn); ls(l, " bytes"); ls(l, got ? " (cd)" : ""); ls(l, done ? "" : ", the child stuck");
+            bad = 1;
+        }
+    }
+    pt_close(m, s);
+    return bad;
+}
+static void mem_ptyrun(void) {
+    static const char *names[] = { "wrap-oq", "wrap-iq", "wrap-ring", "split-read", "split-write", "zero", "onlcr-edge",
+                                   "onlcr-room", "isig-mid" };
+    struct ln l, w;
+    U good = 0;
+    for (int c = 0; c < 9; c++) {
+        w.n = 0;
+        int bad = pt_case(&w, c);
+        l.n = 0; ls(&l, "SMP-MEM ptyrun "); ls(&l, names[c]);
+        if (bad) { ls(&l, " WRONG "); for (U i = 0; i < w.n; i++) lc(&l, w.b[i]); }
+        else { ls(&l, " ok"); good++; }
+        le(&l);
+    }
+    l.n = 0; ls(&l, "SMP-MEM ptyrun cases 9 ok "); ld(&l, good); le(&l);
+}
 static void row_memory(void) {
     M = shared_page();
     on(SIGSEGV, h_mseg);
+    mem_ptyrun();
     mem_churn(2000);
     mem_brk();
     mem_tlb(64);
