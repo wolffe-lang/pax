@@ -115,8 +115,14 @@
 #       mke2fs-default 32 GiB ext3 volume (tools/mkdisk --journal, sparse;
 #       a 65536-block journal in 67 runs, each of inode 8's indirect blocks
 #       inline) mounted by mount(2), a file written, synced and read back,
-#       unmounted with the journal's line, e2fsck -fn clean. Alone, after
-#       the build and with no Linux side, with --only jp.
+#       unmounted with the journal's line, e2fsck -fn clean. JP-big-journal:
+#       262144-block journals (4 GiB at 4 KiB, -J size=1024, 265 runs; 1
+#       GiB at 1 KiB, -J size=256). JP-runs-lookup: a committed log across
+#       the first run frame's boundary and one at the ring's end, replayed
+#       as e2fsck -fy replays it. JP-runs-cost: PAX's own one-run journal
+#       (paxext2, built by tools/mkdisktools), its frames and mount(2)
+#       time against trunk's; JP-runs-cost-1g: a 1 GiB journal's. Alone,
+#       after the build and with no Linux side, with --only jp.
 #
 # The UEFI leg needs OVMF (SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1). QEMU's trace needs its log backend (Ubuntu's and
@@ -229,17 +235,22 @@ make_disk() { # out archive label [more mkdisk args]
 
 # #604's archive: the probe mounts the case's volume (vdb) by mount(2).
 jp_archive() { # -> reasons
-    printf '/bin/mounts vol /dev/vdb /mnt ext3\n' > "$work/jp.run"
+    printf '/bin/mounts vol /dev/vdb /mnt ext3\n/bin/mounts volcost /dev/vdb /mnt ext3 5\n' > "$work/jp.run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/jp.cpio" /bin/mounts="$work/bin/mounts":755 /etc/motd="$work/motd":644 \
         /etc/fstab="$PAX_ROOT/user/fstab-root":644 /etc/pax-run="$work/jp.run":644 /etc/mtab-\>../proc/self/mounts \
         /tmp/:1777 /mnt/:755 > "$work/jp.initramfs.txt" || printf ' tools/mkinitramfs jp;'
+}
+
+# PAX's installer's ext3 writer, for JP-runs-cost's one-run journal.
+jp_paxext2() { # -> reasons
+    "$PAX_ROOT/tools/mkdisktools" "$work/disktools" paxext2 > "$work/disktools.txt" 2>&1 || printf ' tools/mkdisktools paxext2;'
 }
 
 # The JP rows for one tier and firmware: jp.py on the tier's `jp` disk.
 jp_rows() { # tier leg kernel disk
     local out=$PAX_BUILD/mpx6-journal-jp-$1-$2 jrc=0
     rm -rf "$out"
-    python3 -I "$D/jp.py" --kernel "$3" --disk "$4" --firmware "$2" "$out" || jrc=$?
+    python3 -I "$D/jp.py" --kernel "$3" --disk "$4" --paxext2 "$images/disktools/paxext2" --firmware "$2" "$out" || jrc=$?
     [ "$jrc" = 0 ] && say "PASS JP $1 $2: the ext3 journal through the mount" || bad "JP $1 $2: jp.py exit $jrc (its rows above)"
 }
 
@@ -256,6 +267,8 @@ if [ "$only" = jp ]; then
     sed 's/^/  program: /' "$work/probes.txt" >&2
     printf 'px68: /etc/motd on a journalled root\n' > "$work/motd"
     why+=$(jp_archive)
+    why+=$(jp_paxext2)
+    images=$work
     for tier in $tiers; do
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier/disks"
@@ -321,6 +334,7 @@ if [ -z "$images" ]; then
             /tmp/:1777 > "$work/$img.initramfs.txt" || why+=" tools/mkinitramfs $img;"
     done
     why+=$(jp_archive)
+    why+=$(jp_paxext2)
     for tier in $tiers; do
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier"
