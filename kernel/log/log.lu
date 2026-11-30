@@ -153,7 +153,7 @@ fn route(level: u64) -> u64 {
         }
         return 1
     }
-    if level < kmsg.console_level() && !owned() { 1 } else { 2 }
+    if level < kmsg.console_level() && !owned() && !kmsg.is_past_boot() { 1 } else { 2 } // plant: no session read as owned
 }
 
 /// One byte of the line: staged for the record, and to the screen and
