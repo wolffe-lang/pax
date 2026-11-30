@@ -45,7 +45,7 @@ def main():
             for name,n in dumps:
                 w,h,pixels=ref['read_ppm'](str(out/(name+'.ppm')));assert (w,h)==(1280,800)
                 t=ref['Term'](160,50)
-                for b in data[data.index(b'PAX: the console'):int(n)]:t.feed(b)
+                for b in ref['owned_view'](data,data.index(b'PAX: the console'),int(n)):t.feed(b)
                 assert bytes(ref['render'](t,ref['font_glyphs'](),w,h))==pixels
                 footer='\n'.join(''.join(chr(c[0]) for c in row) for row in t.cells[-3:])
                 assert 'git: git unavailable;' in footer,'NoGit state absent from actual footer'
