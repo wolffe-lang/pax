@@ -32,11 +32,34 @@
 //! state: a thread writes with IF clear or under `sync.console()`, so
 //! one line is written at a time (an NMI's line mixed into another
 //! takes that line's level, as its bytes mix on the wire).
+//!
+//! **The owned console** (pax#569, pax#565; notes/console-ownership.md):
+//! once a session owns the console, nothing but that session draws on
+//! the screen, except a panic. A session owns it while it holds the
+//! console as its controlling terminal: kernel/sched's word for terminal
+//! 1's session (boot/console.S's `pax_tty_table`) is not 0 (`owned`).
+//! While it does, every line goes to the wire and the ring alone,
+//! whatever its level and whatever `quiet` says; with no session holding
+//! the console, a line reaches the screen by its level, as above. This
+//! module is the one path a kernel line takes to the screen
+//! (tests/mpx5-kmsg's CONSOLE-WRITERS holds that), so the rule is
+//! decided here once, at a line's first byte (`route`), for every writer.
+//!
+//! **A panic always draws.** The paths that write a `PANIC` line call
+//! `fatal` first: from then on every line reaches the screen, owned or
+//! not and whatever the console level (a `loglevel=` of 4 or lower used
+//! to hide a panic, whose lines carry no level). On an owned screen the
+//! first such line first gives the screen back to the kernel
+//! (kernel/screen's `panic_reset`: the parser, the colours, the
+//! scrolling region and a new row at column 0; nothing cleared). The
+//! wire gets the same bytes as before.
 
 use kmsg
+use screen
 use serial
 
 extern "c" let pax_log_quiet: *u64
+extern "c" let pax_tty_table: *u64
 
 /// The levels a caller gives `at` (syslog(2)'s).
 pub const EMERG: u64 = 0
@@ -96,13 +119,49 @@ fn level() -> u64 {
     if l == 0 { kmsg.DEFAULT } else { l - 1 }
 }
 
+/// Whether a session owns the console: terminal 1's session word in
+/// boot/console.S's `pax_tty_table` (kernel/sched's CONSOLE pair, word
+/// 0), not 0. Read volatile; a line is decided by one read.
+pub fn owned() -> bool {
+    // # Safety: boot/console.S's 258 pairs of words; pair 1's first word,
+    // 16 bytes in, read alone (kernel/sched writes it).
+    unsafe { ((pax_tty_table as u64 + 16) as *u64).read_volatile() != 0 }
+}
+
+/// The machine is dying: called first by every path that writes a
+/// `PANIC` line (tests/mpx5-kmsg's CONSOLE-WRITERS names them). Every
+/// line from here reaches the screen; a line already begun is decided
+/// again at its next byte.
+pub fn fatal() {
+    kmsg.die()
+    put_lw(1, 0)
+}
+
+/// Where a line at `level` goes, decided at its first byte: 1 the screen
+/// and the wire, 2 the wire alone. A dying machine's lines are drawn,
+/// the first of them after the owned screen is given back to the kernel;
+/// otherwise a line is drawn only when no session owns the console and
+/// its level is below the console level.
+fn route(level: u64) -> u64 {
+    let d = kmsg.dying()
+    if d != 0 {
+        if d == 1 {
+            kmsg.dying_drawn()
+            if owned() {
+                screen.panic_reset()
+            }
+        }
+        return 1
+    }
+    if level < kmsg.console_level() && !owned() { 1 } else { 2 }
+}
+
 /// One byte of the line: staged for the record, and to the screen and
-/// the wire, or the wire alone, by the line's level against the console
-/// level at its first byte.
+/// the wire, or the wire alone, as `route` says at its first byte.
 fn emit(b: u8) {
     var how = lw(1)
     if how == 0 {
-        how = if level() < kmsg.console_level() { 1 } else { 2 }
+        how = route(level())
         put_lw(1, how)
     }
     kmsg.stage(b as u64)
@@ -125,7 +184,7 @@ pub fn put(s: str) {
 pub fn end() {
     var how = lw(1)
     if how == 0 {
-        how = if level() < kmsg.console_level() { 1 } else { 2 }
+        how = route(level())
     }
     if how == 1 {
         serial.put(13)
@@ -213,9 +272,10 @@ pub fn set_console_level(v: u64) {
 /// px130: a write to /dev/kmsg (kernel/files), its `n` bytes from `from`
 /// staged in kernel/kmsg (`user_byte`): a record at `level` of
 /// `facility`, and a line on the console as a kernel line at that level
-/// is. A line of the kernel's own being written is left as it is.
+/// is (`route`: kept off an owned screen). A line of the kernel's own
+/// being written is left as it is.
 pub fn inject(level: u64, facility: u64, from: u64, n: u64) {
-    let shown = level < kmsg.console_level()
+    let shown = route(level) == 1
     var i: u64 = 0
     while i < n {
         let b = kmsg.user_at(from + i) as u8
