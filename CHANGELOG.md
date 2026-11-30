@@ -7,6 +7,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A replay preflight for extent-volume journals, behind a test entry**. An extent volume whose journal holds
+  transactions can be recovered through a test-only entry that checks the whole committed log before the first
+  home write:
+  - every tag and its UUID lie inside their descriptor block, and the last tag carries LAST_TAG;
+  - DELETED and unknown tag flags are refused by name;
+  - revocation blocks are checked and must fit the table;
+  - every target lies inside the volume and is never one of the journal's own blocks or extent tree blocks;
+  - logged copies of the superblock, the group descriptors and inode 8's table block may not change the layout.
+
+  The journal map gains a 262144-block bound and a check that no two of its ranges share a physical block. Only
+  then are the barrier qualified, the homes written, the log emptied after a FLUSH and needs_recovery cleared.
+  Sequence numbers are counted as ordinals across the 32-bit wrap. Any error is EIO with the log kept. An `ext4`
+  mount still refuses a journal that holds transactions, and the ext3 replay is unchanged. Rows:
+  tests/mpx6-journal's WXR rows (`--only wxr`); notes/w1-replay.md.
+
 - **Bounded admission for extent-volume transactions, behind a test entry**. The journal of an extent volume can
   admit one whole metadata operation at a time: the caller plans its distinct blocks, frees and groups; admission
   refuses with EFBIG past 128 distinct metadata blocks, 256 revocations or 64 guarded groups (alone, or with the
