@@ -285,7 +285,7 @@ def main():
     # records of /var/log/wtmp and btmp.
     put('logd', 'bin/logd', (identity/'logd/logd').read_bytes(), 0o755, source='pax:mklogd')
     put('logd', 'bin/last', (identity/'logd/last').read_bytes(), 0o755, source='pax:mklogd')
-    place(rows, 'logd', 'pax:mklogd', 'bin/lastb', (0o120777, 0, 0, b'last'))
+    rows['bin/lastb'] = (0o120777, 0, 0, b'last')
     put('logd', 'etc/pax-boot.d/logd', (ROOT/'user/pax-boot.d/logd').read_bytes(), 0o755, source='pax:user/pax-boot.d/logd')
     # px124: /bin/init (tools/mkinit's, held to its sums), an installed system's pid 1: the installer
     # writes /etc/pax-run as /bin/login, and login as pid 1 execs it. These images' own pid 1 stays the
