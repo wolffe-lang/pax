@@ -302,6 +302,14 @@ def selftest():
     check('refuse-drawn', judge_refuse(data, marks, pic, drawn), False)
     check('refuse-not-in-ring', judge_refuse(data.replace(b'<4>user', b'<6>user'), marks, pic, pic), False)
     check('refuse-extra-output', judge_refuse(data, dict(marks, after=marks['after'] + 5), pic, pic), False)
+    # COM1 as the probe really writes it (a hosted run's refuse.serial.log): the report follows the
+    # screen's restore on the same line, and the tty's newline mapping doubles its carriage return.
+    told = b'\x1b[0m\x1b[?1049l\x1b[?25hKLOG-REFUSED r=-1 errno=25\r\r\n'
+    real = data.replace(b'KLOG-REFUSED r=-1 errno=25\r\n', told)
+    check('refuse-owned-as-written', judge_refuse(real, marks, pic, pic), True)
+    check('refuse-wrong-errno', judge_refuse(real.replace(b'errno=25', b'errno=22'), marks, pic, pic), False)
+    check('refuse-not-refused', judge_refuse(real.replace(b'r=-1 errno=25', b'r=0 errno=0'), marks, pic, pic), False)
+    check('refuse-not-told', judge_refuse(real.replace(told, b'\x1b[0m\x1b[?1049l\x1b[?25h\r\n'), marks, pic, pic), False)
     print(('PASS' if not fails else 'FAIL') + ' owned-selftest every judge')
     return 1 if fails else 0
 
