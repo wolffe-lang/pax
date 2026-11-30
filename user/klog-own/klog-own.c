@@ -34,7 +34,44 @@ static int setting(const char *path, const char *tag) {
     b[n] = 0;
     return put(tag) || put(b) || put("\r\n");
 }
-int main(void) {
+/* The owned console's other witnesses (notes/console-ownership.md): `hold` paints the
+ * alternate screen in a red-on-blue pen, leaves the pen set and the cursor on its marker,
+ * and waits for q (a kernel line from elsewhere, a lease's refusal or a panic, arrives
+ * meanwhile); `refuse` paints the same, waits for r, then asks a tty ioctl the console
+ * refuses by name (TIOCLINUX, 0x541c: the kernel writes its refusal line, level 4, inside
+ * this session), then waits for q. */
+static int own_mode(const char *mode) {
+    struct termios saved, raw; struct winsize ws; char b[256], c;
+    int refuse = !strcmp(mode, "refuse");
+    if (!refuse && strcmp(mode, "hold")) return 2;
+    if (tcgetattr(0, &saved) || ioctl(0, TIOCGWINSZ, &ws)) return 2;
+    raw = saved; cfmakeraw(&raw);
+    if (tcsetattr(0, TCSANOW, &raw)) return 2;
+    int rc = 0;
+    if (put("\r\n") || setting("/proc/cmdline", "KLOG-CMDLINE ") ||
+        setting("/proc/sys/kernel/printk", "KLOG-PRINTK ")) rc = 2;
+    snprintf(b, sizeof b, "KLOG-META parent=%ld child=0 rows=%u cols=%u\r\nKLOG-MODE %s\r\n",
+             (long)getpid(), (unsigned)ws.ws_row, (unsigned)ws.ws_col, mode);
+    if (put(b)) rc = 2;
+    if (!rc && put("\033[?1049h\033[?25l\033[0;31;44m\033[2J\033[2;7HKLOG_OWNER_MARKER\033[2;7H")) rc = 2;
+    if (!rc && refuse && (one(0, &c) || c != 'r')) rc = 2; /* the harness has its picture first */
+    if (!rc && refuse) {
+        int arg = 0;
+        int r = ioctl(0, 0x541c, &arg);
+        int e = errno;
+        /* Said after the screen is back (below): nothing of ours draws meanwhile. */
+        snprintf(b, sizeof b, "KLOG-REFUSED r=%d errno=%d\r\n", r, r < 0 ? e : 0);
+    }
+    if (!rc && (one(0, &c) || c != 'q')) rc = 2;
+    if (put("\033[0m\033[?1049l\033[?25h")) rc = 2;
+    if (tcsetattr(0, TCSANOW, &saved)) rc = 2;
+    if (refuse && put(b)) rc = 2;
+    snprintf(b, sizeof b, "\nKLOG-DONE mode=%s status=%d\n", mode, rc);
+    if (put(b)) rc = 2;
+    return rc;
+}
+int main(int argc, char **argv) {
+    if (argc > 1) return own_mode(argv[1]);
     struct termios saved, raw; struct winsize ws; int p[2]; char b[256], c;
     if (tcgetattr(0, &saved) || ioctl(0, TIOCGWINSZ, &ws)) return 2;
     raw = saved; cfmakeraw(&raw);
