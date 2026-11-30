@@ -92,9 +92,22 @@
       dispatch.
   P10 the KVM split: sixteen suites, named, open the hosted runner's
       /dev/kvm (tools/kvm-open, right after checkout, an unnamed step)
-      when the plan says kvm=yes, and no other job does; the plan says
+      when the plan says kvm=yes, and no other job does. The plan says
       yes for every event but the weekly never-skip run and a dispatch
-      asking accel=tcg, which run every suite on TCG.
+      asking accel=tcg, which run every suite on TCG. A job asked for KVM
+      requires it: tools/qemu-run, against a stand-in QEMU on a host where
+      it finds no usable /dev/kvm (a stand-in uname), refuses TCG by name
+      in each KVM suite's job as the workflow writes it, before QEMU
+      starts, and says so in the job summary; a job not asked boots on TCG
+      and its summary says TCG and why, once for the job; a boot that
+      names its accelerator runs on it and is said as named; outside
+      GitHub Actions nothing is written. The processors suite (mpx6-smp)
+      is no KVM suite: its job names TCG for every boot (PAX_ACCEL=tcg,
+      what `auto` means in a job) with its reason (PAX_ACCEL_WHY: its
+      SIGKILL bound is not qualified for a hosted runner's nested KVM,
+      pax#592), and its summary says so. A boot refused before QEMU
+      starts writes no accelerator line, and tests/usb-tools' stand-in
+      boots write none at all.
   P11 the native leg: tools/ci-plan's NATIVE_LEG names every suite
       whose job boots the native leg beside the plan's legs (a step
       outside its $PAX_LEGS step naming `--tier native`, native BIOS or
@@ -937,9 +950,15 @@ expect("P3 a diff git cannot take", plan(base="0" * 40, head="1" * 40, **pr), "a
 # timing bounds stated on bare metal (mpx6-firmware, mpx3-conspeed, mpx6-latency) included. The fallback: under
 # 10 % saved, or a KVM job red on the runner rather than on PAX, the list shrinks to mpx5-users and
 # mpx5-users-ahci; under 5 %, it empties.
-KVM16 = ["mpx5-users", "mpx5-users-ahci", "mpx5-pelt", "mpx5-jobs", "mpx5-den", "mpx6-staged", "mpx4-ready",
-         "mpx6-disktools", "mpx4-unix", "mpx5-lupin", "mpx5-slots", "mpx5-trace", "mpx6-bootlog", "mpx4-console-net",
-         "mpx6-nvme", "mpx4-tcp"]
+KVM_SUITES = ["mpx5-users", "mpx5-users-ahci", "mpx5-pelt", "mpx5-jobs", "mpx5-den", "mpx6-staged", "mpx4-ready",
+              "mpx6-disktools", "mpx4-unix", "mpx5-lupin", "mpx5-slots", "mpx5-trace", "mpx6-bootlog", "mpx4-console-net",
+              "mpx6-nvme", "mpx4-tcp"]
+# The processors suite is not one (pax#592). Its timed bounds are gated under KVM alone, and a dispatch asking
+# accel=kvm booted its guests under TCG with nothing said. Under the runner's KVM (run 46361732763) one bound missed by
+# a factor: SIGKILL to the reaped status 2629-2834 us at 2 processors and 3388-3534 at 4 against 2 ms, where bare-metal
+# KVM reads 0.4 to 0.6 ms and every other timed row on the runner is about twice the bare-metal figure; the dying
+# process's console line is inside that interval. So its job names TCG for every boot, and says why.
+PROCESSORS = "mpx6-smp"
 
 
 def kvm(got):
@@ -947,17 +966,18 @@ def kvm(got):
 
 
 got = plan(event="push")
-say(sorted(got.get("kvm_suites") or []) == sorted(KVM16),
-    "P10 the planner's KVM suites are the sixteen (%s)" % " ".join(got.get("kvm_suites") or ["none"]))
-say(kvm(plan(["notes/px99.md"], **pr)) == "yes", "P10 a pull request's run: the sixteen on KVM")
+say(sorted(got.get("kvm_suites") or []) == sorted(KVM_SUITES) and PROCESSORS not in (got.get("kvm_suites") or []),
+    "P10 the planner's KVM suites are the sixteen, and the processors suite is not one (%s)"
+    % " ".join(got.get("kvm_suites") or ["none"]))
+say(kvm(plan(["notes/px99.md"], **pr)) == "yes", "P10 a pull request's run: the KVM suites on KVM")
 say(kvm(plan(["notes/px99.md"], event="pull_request", action="synchronize", labels="full-matrix")) == "yes",
-    "P10 a labelled pull request's run: the sixteen on KVM")
-say(kvm(plan(event="push")) == "yes", "P10 a trunk push: the sixteen on KVM")
-say(kvm(plan(event="schedule", schedule="17 6 * * *")) == "yes", "P10 the nightly: the sixteen on KVM")
+    "P10 a labelled pull request's run: the KVM suites on KVM")
+say(kvm(plan(event="push")) == "yes", "P10 a trunk push: the KVM suites on KVM")
+say(kvm(plan(event="schedule", schedule="17 6 * * *")) == "yes", "P10 the nightly: the KVM suites on KVM")
 say(kvm(plan(event="schedule", schedule=WEEKLY)) == "no", "P10 the weekly never-skip run: every suite on TCG")
 say(kvm(plan(event="schedule", schedule=WEEKLY, covered="all")) == "no",
     "P10 the weekly run at a head with a green tier all: still all, every suite on TCG")
-say(kvm(plan(event="workflow_dispatch")) == "yes", "P10 a dispatch: the sixteen on KVM")
+say(kvm(plan(event="workflow_dispatch")) == "yes", "P10 a dispatch: the KVM suites on KVM")
 say(kvm(plan(event="workflow_dispatch", accel="tcg")) == "no", "P10 a dispatch asking accel=tcg: every suite on TCG")
 say(plan(event="workflow_dispatch", accel="hvf")["tier"].startswith("ERROR rc=2"), "P10 a dispatch asking an accel that is none is refused")
 expect("P10 tools/kvm-open plans as CI's own files do", plan(["tools/kvm-open"], **pr), CI_PLAN["tier"], every(CI_PLAN["tier"]))
@@ -1047,8 +1067,9 @@ say(r.returncode == 1 and "FAIL CPU-INVENTORY" in r.stdout and REGEN in r.stdout
 # (a named step would be a budgeted job's unmeasured step).
 KVM_STEP = "      - if: needs.plan.outputs.kvm == 'yes'\n        run: tools/kvm-open\n"
 withkvm = [j for j in JOBS if KVM_STEP in blocks[j]]
-stray = [j for j in withkvm if j not in KVM16]
-missing = [j for j in KVM16 if ("      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n\n" + KVM_STEP) not in blocks[j]]
+stray = [j for j in withkvm if j not in KVM_SUITES]
+AFTER_CHECKOUT = "      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n\n" + KVM_STEP
+missing = [j for j in KVM_SUITES if AFTER_CHECKOUT not in blocks[j]]
 say(not stray and not missing,
     "P10 exactly the sixteen open /dev/kvm, right after checkout%s%s"
     % (" (stray: %s)" % " ".join(stray) if stray else "", " (missing: %s)" % " ".join(missing[:8]) if missing else ""))
@@ -1056,6 +1077,147 @@ say("      kvm: ${{ steps.plan.outputs.kvm }}\n" in blocks["plan"] and "        
     "P10 the plan reads the dispatch's accel input and hands kvm to the jobs")
 say(re.search(r"^      accel:\n        description: .*\n        type: choice\n        options: \[kvm, tcg\]\n        default: kvm\n", wf, re.M) is not None,
     "P10 the dispatch's accel input: kvm by default, tcg to run every suite on TCG")
+
+# P10, the launcher (pax#592): a job asked for KVM requires it, and each job's summary says which accelerator its
+# guests ran on. tools/qemu-run against stand-ins: a QEMU that answers --version, writes its arguments and exits 0
+# (PAX_QEMU); a uname first on PATH that names no Linux, so `auto` finds no usable /dev/kvm on any host this runs on
+# (the plan job's runner included); GITHUB_STEP_SUMMARY and RUNNER_TEMP in a directory of the test's own.
+QEMU_RUN = os.path.join(ROOT, "tools", "qemu-run")
+STANDIN_QEMU = """#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "QEMU emulator version 0.0.0 (a stand-in)"; exit 0; fi
+printf '%s\\n' "$*" >> "$STANDIN_ARGS"
+"""
+STANDIN_UNAME = "#!/bin/sh\necho NotLinux\n"
+REFUSAL = "PAX_REQUIRE_KVM=1 but /dev/kvm is not usable here: refusing TCG"
+# tools/kvm-open's last word to the job's later steps, once /dev/kvm opened (it exits 1 by name when it does not).
+KVM_OPEN_ASKS = 'echo "PAX_REQUIRE_KVM=1" >> "$GITHUB_ENV"'
+
+
+def launch(boots, extra=None, actions=True):
+    """Boots tools/qemu-run once for each list of options in `boots`, in one job's environment (extra: what the
+    job's earlier steps left in it): -> ([exit codes], standard error, the stand-in QEMU's argument lines, the job
+    summary's lines or None when there is no summary file)."""
+    d = tempfile.mkdtemp(prefix="ci-plan-kvm-")
+    try:
+        bindir = os.path.join(d, "bin")
+        os.mkdir(bindir)
+        for name, text in (("qemu", STANDIN_QEMU), ("uname", STANDIN_UNAME)):
+            with open(os.path.join(bindir, name), "w") as f:
+                f.write(text)
+            os.chmod(os.path.join(bindir, name), 0o755)
+        image = os.path.join(d, "pax.iso")
+        with open(image, "wb") as f:
+            f.write(b"\0")
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("GITHUB_STEP_SUMMARY", "RUNNER_TEMP", "GITHUB_ENV", "PAX_REQUIRE_KVM", "PAX_SMP", "PAX_USB_KBD",
+                            "PAX_USB_IRQ", "PAX_NO_HPET", "PAX_NO_PIT", "PAX_HIGH_BAR", "PAX_ACCEL", "PAX_ACCEL_WHY")}
+        env.update(PATH=bindir + os.pathsep + os.environ.get("PATH", ""), PAX_QEMU=os.path.join(bindir, "qemu"),
+                   STANDIN_ARGS=os.path.join(d, "args"), PAX_BUILD=os.path.join(d, "build"), TMPDIR=d)
+        summary = os.path.join(d, "summary")
+        if actions:
+            os.mkdir(os.path.join(d, "runner-temp"))
+            env.update(GITHUB_STEP_SUMMARY=summary, RUNNER_TEMP=os.path.join(d, "runner-temp"))
+        env.update(extra or {})
+        rcs, err = [], ""
+        for opts in boots:
+            r = subprocess.run([QEMU_RUN] + opts + ["--serial", os.path.join(d, "serial.log"), "--timeout", "20", image],
+                               capture_output=True, text=True, env=env)
+            rcs.append(r.returncode)
+            err += r.stderr
+        args = open(env["STANDIN_ARGS"]).read().splitlines() if os.path.exists(env["STANDIN_ARGS"]) else []
+        said = open(summary).read().splitlines() if os.path.exists(summary) else None
+        return rcs, err, args, said
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+# Each KVM suite's job as the workflow writes it, when the plan says kvm=yes: its kvm-open step, right after checkout,
+# opens /dev/kvm or stops the job by its own name, and leaves PAX_REQUIRE_KVM=1 for every later step. With no usable
+# /dev/kvm, each boot must be refused by name before QEMU starts; one that runs is the silent fallback of pax#592.
+asks = KVM_OPEN_ASKS in open(os.path.join(ROOT, "tools", "kvm-open")).read()
+silent, other = [], []
+for j in KVM_SUITES:
+    left = {"PAX_REQUIRE_KVM": "1"} if asks and AFTER_CHECKOUT in blocks[j] else {}
+    rcs, err, args, _ = launch([[]], left)
+    if rcs == [0]:
+        silent.append(j)
+    elif rcs != [2] or REFUSAL not in err or args:
+        other.append("%s exit %s" % (j, rcs))
+say(not silent and not other,
+    "P10 every KVM suite's job, as the workflow writes it, refuses TCG by name before QEMU starts when the plan says "
+    "kvm=yes and /dev/kvm is not usable%s%s" % (" (passes silently on TCG: %s)" % " ".join(silent) if silent else "",
+                                                 " (%s)" % "; ".join(other) if other else ""))
+rcs, err, args, said = launch([[]], {"PAX_REQUIRE_KVM": "1"})
+said = said or []
+say(rcs == [2] and REFUSAL in err and not args
+    and [x for x in said if "refused TCG" in x and "requires KVM" in x and "/dev/kvm is not usable" in x],
+    "P10 a job asked for KVM (PAX_REQUIRE_KVM=1) with no usable /dev/kvm: refused by name before QEMU starts, and the "
+    "job summary says so (exit %s; summary %s)" % (rcs, said or "none"))
+rcs, err, args, said = launch([[], []])
+said = said or []
+say(rcs == [0, 0] and len(args) == 2 and all("-accel tcg" in a for a in args)
+    and len(said) == 1 and re.search(r"accelerator tcg \(auto: /dev/kvm is not usable here; this job does not require KVM\)", said[0]),
+    "P10 a job not asked for KVM, no usable /dev/kvm: two boots on TCG, and the job summary says TCG and why, once "
+    "(exit %s; summary %s)" % (rcs, said or "none"))
+rcs, err, args, said = launch([["--accel", "kvm"], ["--accel", "tcg"]], {"PAX_REQUIRE_KVM": "1"})
+said = said or []
+say(rcs == [0, 0] and len(args) == 2 and "-accel kvm" in args[0] and "-accel tcg" in args[1]
+    and len(said) == 2 and "accelerator kvm (named: --accel kvm)" in said[0] and "accelerator tcg (named: --accel tcg)" in said[1],
+    "P10 boots that name their accelerator run on it, TCG named under PAX_REQUIRE_KVM=1 included (the oracle boots), "
+    "and the job summary says each, named (exit %s; summary %s)" % (rcs, said or "none"))
+rcs, err, args, said = launch([[]], actions=False)
+say(rcs == [0] and len(args) == 1 and "-accel tcg" in args[0] and said is None,
+    "P10 outside GitHub Actions (no GITHUB_STEP_SUMMARY): the boot as before, no summary written (exit %s)" % rcs)
+
+
+def job_env(block):
+    """A job's own `env:` entries (`    env:`, then `      KEY: value` lines; a quoted value unquoted), as GitHub gives
+    them to every step of the job."""
+    m = re.search(r"^    env:\n((?:      [A-Z0-9_]+: .*\n)+)", block, re.M)
+    out = {}
+    for line in (m.group(1).splitlines() if m else []):
+        k, v = line.strip().split(": ", 1)
+        out[k] = v[1:-1] if len(v) > 1 and v[0] == v[-1] == '"' else v
+    return out
+
+
+# The processors job as the workflow writes it, under the plan's kvm=yes: no kvm-open step, and its own env names TCG
+# for every boot with its reason. Its boots pass `--accel auto` (tools/qemu-halt's default) or nothing.
+penv = {k: v for k, v in job_env(blocks[PROCESSORS]).items() if k in ("PAX_ACCEL", "PAX_ACCEL_WHY", "PAX_REQUIRE_KVM")}
+if asks and AFTER_CHECKOUT in blocks[PROCESSORS]:
+    penv["PAX_REQUIRE_KVM"] = "1"
+why = penv.get("PAX_ACCEL_WHY", "")
+rcs, err, args, said = launch([["--accel", "auto"], []], penv)
+said = said or []
+say(KVM_STEP not in blocks[PROCESSORS] and penv.get("PAX_ACCEL") == "tcg" and "nested KVM" in why
+    and rcs == [0, 0] and len(args) == 2 and all("-accel tcg" in a for a in args)
+    and said == ["- qemu-run: accelerator tcg (named by the job: PAX_ACCEL=tcg; %s)" % why],
+    "P10 the processors job, as the workflow writes it, boots on TCG by name (PAX_ACCEL=tcg) and its summary says so "
+    "and why, once (exit %s; env %s; summary %s)" % (rcs, sorted(penv) or "none", said or "none"))
+# PAX_ACCEL: what `auto` means in a job, for the default and for `--accel auto` alike; a caller's `--accel kvm|tcg`
+# still wins; a value neither kvm nor tcg is refused before QEMU starts.
+rcs, err, args, said = launch([[], ["--accel", "auto"], ["--accel", "kvm"]], {"PAX_ACCEL": "tcg", "PAX_ACCEL_WHY": "a reason"})
+said = said or []
+named = (rcs == [0, 0, 0] and len(args) == 3 and "-accel tcg" in args[0] and "-accel tcg" in args[1] and "-accel kvm" in args[2]
+         and said == ["- qemu-run: accelerator tcg (named by the job: PAX_ACCEL=tcg; a reason)",
+                      "- qemu-run: accelerator kvm (named: --accel kvm)"])
+rcs2, err2, args2, said2 = launch([[]], {"PAX_ACCEL": "hvf"})
+say(named and rcs2 == [2] and not args2 and not said2 and "PAX_ACCEL" in err2,
+    "P10 PAX_ACCEL says what auto means in a job: TCG by name for the default and --accel auto, the job's reason in the "
+    "summary; an explicit --accel still wins; hvf refused before QEMU starts (exits %s %s; summary %s)" % (rcs, rcs2, said or "none"))
+# The accelerator line says what a started QEMU ran on: a boot refused before QEMU starts writes none.
+rcs, err, args, said = launch([[]], {"PAX_SMP": "0"})
+say(rcs == [2] and not args and not said,
+    "P10 a boot refused before QEMU starts (PAX_SMP=0) writes no accelerator line (exit %s; summary %s)" % (rcs, said or "none"))
+# A test whose QEMU is a stand-in starts no guest, so it keeps the job's summary out of its boots' environment
+# (tests/usb-tools, run in a suite's job; tests/mpx6-smp.d/knob-selftest.sh is the next to follow).
+with tempfile.TemporaryDirectory(prefix="ci-plan-usb-") as d:
+    os.mkdir(os.path.join(d, "rt"))
+    uenv = dict(os.environ, GITHUB_STEP_SUMMARY=os.path.join(d, "summary"), RUNNER_TEMP=os.path.join(d, "rt"), TMPDIR=d)
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "usb-tools")], capture_output=True, text=True, env=uenv)
+    said = open(os.path.join(d, "summary")).read().splitlines() if os.path.exists(os.path.join(d, "summary")) else []
+say(r.returncode == 0 and not said,
+    "P10 tests/usb-tools' stand-in boots write nothing to the job summary (exit %d; summary %s)" % (r.returncode, said or "none"))
 fwrel = re.search(r"^      - name: .*\n        if: contains\(fromJSON\(needs\.plan\.outputs\.also_release\), 'mpx6-firmware'\)\n        run: tests/mpx6-firmware --tier release\n", blocks["mpx6-firmware"], re.M)
 say(fwrel is not None and "      also_release: ${{ steps.plan.outputs.also_release }}\n" in blocks["plan"],
     "P4 the plan's also_release reaches the firmware job, which runs its release legs when asked")

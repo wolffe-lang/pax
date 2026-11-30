@@ -23,7 +23,9 @@ class Launcher(unittest.TestCase):
         qemu = self.work / "qemu"
         qemu.write_text("#!/bin/sh\nexit 0\n")
         qemu.chmod(0o755)
-        self.env = dict(os.environ, PAX_QEMU=str(qemu))
+        # A stand-in starts no guest: the job's summary (tools/qemu-run's accelerator line) is kept out of it.
+        self.env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_STEP_SUMMARY", "RUNNER_TEMP")}
+        self.env["PAX_QEMU"] = str(qemu)
 
     def run_qemu(self, *args):
         return subprocess.run([str(ROOT / "tools/qemu-run"), "--accel", "tcg",

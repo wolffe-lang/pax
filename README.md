@@ -1099,12 +1099,25 @@ host to replay what the console drew. A row that prints nothing fails. The suite
 - Sixteen suites run under KVM on the hosted runners: mpx5-users, mpx5-users-ahci, mpx5-pelt, mpx5-jobs, mpx5-den,
   mpx6-staged, mpx4-ready, mpx6-disktools, mpx4-unix, mpx5-lupin, mpx5-slots, mpx5-trace, mpx6-bootlog,
   mpx4-console-net, mpx6-nvme and mpx4-tcp. Each was more than 10 % faster under KVM in two measured runs, about 18 %
-  of a `tier full` run's runner-minutes together. Their jobs open `/dev/kvm` first (`tools/kvm-open`), and a boot that
-  would fall back to TCG there is refused (`PAX_REQUIRE_KVM`). Every other suite runs on TCG, the suites with timing
-  bounds stated on bare metal (`mpx6-firmware`, `mpx3-conspeed`, `mpx6-latency`) included. The Sunday run and a
-  dispatch with `accel=tcg` run every suite on TCG, whose slower pace is where several timing defects were found. If
-  the sixteen save under 10 % of a `tier full` run, or a KVM job goes red because of the runner rather than PAX, the
-  list shrinks to the two users suites; under 5 %, it empties.
+  of a `tier full` run's runner-minutes together. Their jobs open `/dev/kvm` first (`tools/kvm-open`, which stops the
+  job by name when it does not open), and a boot that would fall back to TCG there is refused (`PAX_REQUIRE_KVM`).
+  Every other suite runs on TCG, the suites with timing bounds stated on bare metal (`mpx6-firmware`,
+  `mpx3-conspeed`, `mpx6-latency`) included. The Sunday run and a dispatch with `accel=tcg` run every suite on TCG,
+  whose slower pace is where several timing defects were found. If the sixteen save under 10 % of a `tier full` run,
+  or a KVM job goes red because of the runner rather than PAX, the list shrinks to the two users suites; under 5 %,
+  it empties.
+- The processors suite, mpx6-smp, runs on TCG by name in hosted CI (`PAX_ACCEL=tcg` in its job, its reason in the
+  job summary). Under a hosted runner's nested KVM (pax#592) its SIGKILL row read 2.6 to 3.5 ms against a 2 ms bound
+  that bare-metal KVM meets at 0.4 to 0.6 ms, with the dying process's console line inside the measured interval,
+  while the runner's other timed rows were about twice bare metal's. Until that bound is qualified for nested KVM, its
+  truth rows gate there and its timed bounds are printed.
+- Each job's summary says which accelerator its guests ran on and how it was chosen (`tools/qemu-run`, a line for
+  each once a job, written when QEMU has started): `accelerator kvm (auto: /dev/kvm is usable; this job requires
+  KVM)`, `accelerator tcg (auto: /dev/kvm is not usable here; this job does not require KVM)`, `named: --accel tcg`
+  for a boot that asks for TCG by name, `named by the job: PAX_ACCEL=tcg; …` with the job's reason, and a refused boot
+  its own line. A test whose QEMU is a stand-in keeps the summary out of its boots. Boots that start QEMU without
+  `tools/qemu-run` (the Linux oracles, `tools/tour time`, `tools/lobo-session` and a few suites' own sessions) are not
+  in it.
 - Every job's time cap is at least twice its slowest green run of the same shape (tier, KVM or TCG), and the long
   jobs' caps are also at least 40 % above their measured stage timings. Where twice passes GitHub's 360-minute limit
   for a hosted job (pelt and the installer on every leg), the cap is that limit. The figures, their runs and the

@@ -125,6 +125,22 @@
 #   anything else  QEMU itself failed (see FILE.qemu.log).
 # FILE.meta records the command line, the accelerator and the elapsed time.
 #
+# In a GitHub Actions job (pax#592) the job summary says which accelerator
+# the job's guests ran on and how it was chosen, a line for each pair once
+# a job, written when QEMU has started (a boot refused before it writes
+# none): `accelerator kvm (auto: /dev/kvm is usable; this job requires
+# KVM)`, `accelerator tcg (auto: /dev/kvm is not usable here; this job does
+# not require KVM)`, `accelerator tcg (named: --accel tcg)`, `accelerator
+# tcg (named by the job: PAX_ACCEL=tcg; WHY)`, and the refusal below its
+# own line. RUNNER_TEMP keeps what the job has said; outside Actions
+# nothing is written. A test whose QEMU is a stand-in starts no guest:
+# it keeps GITHUB_STEP_SUMMARY out of its boots' environment.
+#
+# PAX_ACCEL=kvm|tcg is what `auto` (the default, or `--accel auto`) means
+# in a job: that accelerator, by name, for every boot that does not name
+# its own; PAX_ACCEL_WHY is the job's reason, said in the summary line.
+# Any other value is refused before QEMU starts.
+#
 # The QEMU binary is $PAX_QEMU, default `qemu-system-x86_64` on PATH, so
 # each host supplies its own (apt, Homebrew, a nix-shell); the UEFI
 # firmware is $PAX_OVMF_CODE / $PAX_OVMF_VARS, or a known distro path.
@@ -133,7 +149,10 @@
 # at reset (-S); tools/qemu-gdb drives it.
 #
 # Hosts: linux (KVM when /dev/kvm is usable, TCG otherwise) and macOS
-# (TCG; Homebrew's qemu, which ships its own UEFI firmware).
+# (TCG; Homebrew's qemu, which ships its own UEFI firmware). With
+# PAX_REQUIRE_KVM=1 (tools/kvm-open leaves it for a job asked for KVM),
+# `auto` with no usable /dev/kvm is refused by name before QEMU starts; a
+# boot that names TCG still gets it.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -183,10 +202,28 @@ case $timeout in ''|*[!0-9]*) die "--timeout takes whole seconds" ;; esac
 qemu=${PAX_QEMU:-qemu-system-x86_64}
 need "$qemu"
 
-if [ "$accel" = auto ]; then
+# The job summary's line KEY: LINE, once a job (pax#592); nothing outside Actions.
+summary_once() {
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -n "${RUNNER_TEMP:-}" ] || return 0
+    mkdir -p "$RUNNER_TEMP/pax-accel" && mkdir "$RUNNER_TEMP/pax-accel/$1" 2>/dev/null || return 0
+    printf -- '- qemu-run: %s\n' "$2" >> "$GITHUB_STEP_SUMMARY" || true
+}
+# PAX_ACCEL (pax#592): what `auto` means in this job, by name; PAX_ACCEL_WHY its reason, for the summary.
+jobaccel=${PAX_ACCEL:-}
+case $jobaccel in ''|kvm|tcg) ;; *) die "PAX_ACCEL takes kvm or tcg, not '$jobaccel'" ;; esac
+key=$accel-named how="named: --accel $accel"
+if [ "$accel" = auto ] && [ -n "$jobaccel" ]; then
+    accel=$jobaccel key=$jobaccel-job how="named by the job: PAX_ACCEL=$jobaccel${PAX_ACCEL_WHY:+; $PAX_ACCEL_WHY}"
+elif [ "$accel" = auto ]; then
     if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
     # A measured KVM run (tools/kvm-open) must not fall back to TCG unseen.
-    [ "$accel" = kvm ] || [ "${PAX_REQUIRE_KVM:-}" != 1 ] || die "PAX_REQUIRE_KVM=1 but /dev/kvm is not usable here: refusing TCG"
+    if [ "$accel" = tcg ] && [ "${PAX_REQUIRE_KVM:-}" = 1 ]; then
+        summary_once refused 'refused TCG: this job requires KVM (PAX_REQUIRE_KVM=1) and /dev/kvm is not usable here'
+        die "PAX_REQUIRE_KVM=1 but /dev/kvm is not usable here: refusing TCG"
+    fi
+    if [ "$accel" = tcg ]; then key=tcg-auto how='auto: /dev/kvm is not usable here; this job does not require KVM'
+    elif [ "${PAX_REQUIRE_KVM:-}" = 1 ]; then key=kvm-auto-required how='auto: /dev/kvm is usable; this job requires KVM'
+    else key=kvm-auto how='auto: /dev/kvm is usable'; fi
 fi
 case $accel in kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
 
@@ -336,6 +373,8 @@ t0=$(now)
 start=$SECONDS
 "${cmd[@]}" </dev/null >"$serial.qemu.log" 2>&1 &
 qpid=$!
+# The accelerator line once QEMU has started (a boot refused before it says nothing here).
+summary_once "$key" "accelerator $accel ($how)"
 trap 'kill "$qpid" 2>/dev/null || true; rm -rf "$work"; exit 143' TERM INT
 timed_out=0
 while kill -0 "$qpid" 2>/dev/null; do
