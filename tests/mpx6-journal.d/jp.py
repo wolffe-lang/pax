@@ -191,6 +191,21 @@ def free_blocks(vol, n, goal):
     return got
 
 
+def owned_blocks(vol, n, bs, name="jp-homes"):
+    """n blocks owned by a file made on the volume for them (debugfs write), so nothing the mount writes after its
+    replay (the probe's note) can be given one of them; the file's blocks, from debugfs."""
+    host = Path(vol).with_name(f"{Path(vol).stem}.{name}")
+    host.write_bytes(bytes(n * bs))
+    run(["debugfs", "-w", "-R", f"write {host} {name}", vol])
+    r = process(["debugfs", "-R", f"blocks /{name}", vol], capture_output=True, text=True)
+    out = r.stdout  # the block numbers alone (debugfs's banner is on stderr)
+    got = [int(x) for x in out.split()] if r.returncode == 0 and re.fullmatch(r"[\d\s]+", out) else []
+    host.unlink()
+    if len(got) != n:
+        raise ToolError(f"debugfs blocks /{name}: {out.strip()[-200:]}")
+    return got
+
+
 def read_block(vol, b, bs):
     with open(vol, "rb") as f:
         f.seek(b * bs)
@@ -246,6 +261,7 @@ def parse(text, rc):
         "mount": next((l for l in lines if l.startswith("mount(/dev/vdb, /mnt, ext3, ")), None),
         "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
         "jline": next((l for l in lines if l.startswith("journal: vdb: ")), None),
+        "recover": next((l for l in lines if l.startswith("ext2: vdb: recovering the journal")), None),
         "read": f"twice: /mnt/jp-note: {NOTE}" in lines,
         "umount": "umount2(/mnt, 0x0) = 0" in lines,
         "panic": next((l for l in lines if re.match(r".*PANIC ", l)), None),
@@ -396,14 +412,17 @@ class Rows:
         for case, start in cases:
             vol = w / f"lookup-{case}.img"
             sparse_copy(base, vol)
-            homes = free_blocks(vol, len(fills), 40000)
+            # the homes are a file's own blocks: the note the probe writes after the replay takes a free block, and
+            # jp5 showed free homes losing the first of them to it
+            homes = owned_blocks(vol, len(fills), g["bs"])
             dump = write_log(vol, start, homes, fills)
             (w / f"lookup-{case}.dump.txt").write_text(dump)
             pos = [start + k for k in range(len(fills) + 2)]
             pos = [p if p < g["maxlen"] else g["first"] + (p - g["maxlen"]) for p in pos]
             idx = sorted({next(i for i, (l, _p, n) in enumerate(runs) if l <= p < l + n) for p in pos})
             self.witness(f"runs-lookup {case}", f"the log at journal block {start}, its blocks in runs {idx} of {len(runs)}; "
-                                                f"homes {homes}; {'committed' if 'commit at' in dump else 'NOT committed'} per --dump")
+                                                f"homes {homes} (/jp-homes's); "
+                                                f"{'committed' if 'commit at' in dump else 'NOT committed'} per --dump")
             ref = w / f"lookup-{case}.ref.img"
             sparse_copy(vol, ref)
             process(["e2fsck", "-fy", ref], capture_output=True, text=True)
@@ -411,6 +430,8 @@ class Rows:
             ref.unlink()
             d = self.boot(f"lookup-{case}-boot", vol)
             self.say_boot(f"runs-lookup {case}", d)
+            note = process(["debugfs", "-R", "blocks /jp-note", vol], capture_output=True, text=True).stdout.strip()
+            self.witness(f"runs-lookup {case}", f"the probe's note in block(s) {note or 'none'}; the recovery: {d['recover'] or 'no line'}")
             w2 = self.mounted_why(d)
             got = [read_block(vol, b, g["bs"]) for b in homes]
             for b, f, x, y in zip(homes, fills, want, got):
@@ -587,7 +608,7 @@ def selftest(a):
         if len(runs) <= 64:
             raise ValueError(f"a 16 MiB journal at 1 KiB in {len(runs)} runs, expected more than 64")
         start = runs[-2][0] + runs[-2][2] - 3
-        homes = free_blocks(e, 3, 20000)
+        homes = owned_blocks(e, 3, g["bs"])
         dump = write_log(e, start, homes, ["b1", "b2", "b3"])
         if "commit at" not in dump or "needs_recovery: yes" not in dump:
             raise ValueError(f"--dump: {dump.strip()[-300:]}")
