@@ -22,7 +22,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   screen; tests/mpx5-kmsg's CONSOLE-WRITERS fails by name if a second caller of a drawing primitive, a second
   user of the framebuffer's address, or an unmarked panic path appears. The login prompt is a session's too, so
   mpx6-usb's R3, R4 and R5 now hold their error-level USB refusals in the log at `<3>` with the prompt
-  unchanged, where they held them drawn over it. tools/screen-ref's `--owned` replays what an owned screen was
+  unchanged, where they held them drawn over it; mpx5-burrowd's B43 likewise holds a warning written to
+  /dev/kmsg off the console root's session owns, where it held it drawn. tools/screen-ref's `--owned` replays what an owned screen was
   fed, for the suites that compare a screendump with COM1. Rows: CONSOLE-WRITERS, CONSOLE-OWNED-NAK
   (mpx4-console-net's owned way), KLOG-FULLSCREEN-565 (now a requirement), CONSOLE-OWNED-REFUSAL,
   CONSOLE-FATAL-DRAWS, CONSOLE-FATAL-LOGLEVEL, CONSOLE-UNOWNED-DRAWS (mpx5-yew), CONSOLE-PROMPT-OWNED and

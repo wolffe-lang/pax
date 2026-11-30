@@ -132,6 +132,18 @@ marker, in the probe's red-on-blue pen); the `PANIC` line follows two rows down 
 the probe's pen. The row therefore holds the marker's row unchanged, the `mce: bank 1` line above the
 panic and the panic line's cells grey on black; each of the three is red at trunk.
 
+### Two more, found by the first hosted run of every suite
+
+- The prediction's list of existing rows that held the old drawing named mpx6-usb's R3, R4 and R5 and
+  missed mpx5-burrowd's B43, which required a warning written to /dev/kmsg to be drawn on the console
+  while root's session held it. Under the rule it is not drawn, and B43 failed by that name at the
+  change's head ("at <4>: on the serial port, the screen NOT drawn") on all four legs. B43 is turned
+  like R3-R5: neither level draws, the warning is on the serial port and in the ring at level 4.
+- `CONSOLE-OWNED-REFUSAL` failed at the change's head for its judge, not the kernel: the probe writes
+  its `KLOG-REFUSED r=-1 errno=25` report right after the screen's restore, on that line, and the tty
+  doubles its carriage return, so a pattern anchored at a line's start never matched. The screen and
+  ring parts passed. The judge's self-test now holds COM1 as the probe writes it (red first).
+
 ## Rows and plants
 
 | Row | Where | Red first at | Its plant (one commit, one file, one hunk, off the fix) |
@@ -146,6 +158,7 @@ panic and the panic line's cells grey on black; each of the three is red at trun
 | CONSOLE-PROMPT-OWNED | tests/mpx6-usb (quiet-refusal) | the row's commit | the keyboard attach line marks the machine as dying |
 | CONSOLE-LOGOUT-UNOWNED | tests/mpx6-usb (quiet-refusal) | a guard: green before and after | a program's /dev/kmsg record never drawn |
 | R3, R4, R5 (turned) | tests/mpx6-usb (quiet-refusal) | the row's commit (the refusal drawn over the prompt) | kernel/log lets error lines (level 3) past the owner |
+| B43 (turned) | tests/mpx5-burrowd | a head without the kernel change (the warning drawn over root's prompt) | the level-4 plant above (`refusal`) |
 | owned-replay O1-O7 | tests/mpx3-screen (static self-test of tools/screen-ref) | its own commit, before `--owned` existed | O6 is the plant in kind: the old overlay must still fail |
 
 The harness change (tools/screen-ref's `--owned` and the replays that use it) is its own series:
