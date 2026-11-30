@@ -17,10 +17,15 @@
 #   (d) (pax#589's flood: the split made each pty byte take and give the word twice, 2.3x native and 5x release on
 #       mpx7-mux's 50 MB flood) in kernel/console ONLY, no width-1 `uaccess.get(…, 1)` or `uaccess.put(…, …, 1)` runs
 #       once a byte: none inside a `while`/`for` body or condition of a console function, nor inside a console function
-#       called there (`byte_in`). Bytes move in runs, one take a run, as kernel/files' pipe_read moves them. The
-#       clause looks at kernel/console alone: the smaller per-byte sites elsewhere (kmsg, trace, files, user) carry
-#       little data and are named in the PR, each with why it stays; a width-1 put of a struct's byte field outside a
-#       loop is not this clause's.
+#       called there (as `byte_in` was). Bytes move in runs, one take a run, as kernel/files' pipe_read moves them.
+#       Its scope is kernel/console and nothing else. Run over the other modules, the same rule finds 27 sites in 16
+#       functions. Direct, 23 in 13: kernel/files' getdents (a synthetic entry's name and type byte), /dev/kmsg's read
+#       and its two writes, a /proc setting's write, a unix socket's path in and its address out, and SO_PEERCRED;
+#       kernel/socket's address out; kernel/trace's FP registers; kernel/user's uname strings, prctl's name and
+#       syslog_put. Through a helper, 4: syslog(2)'s READ and READ_ALL over syslog_put's records, sendmmsg over its
+#       messages, and the system call loop's retry over dispatch (which reaches prctl). Each is bounded by its call
+#       (the largest, READ_ALL, by kmsg's 128 KiB), none is a stream, and each is named in the PR with why it stays.
+#       A width-1 put of a struct's byte field outside a loop is not this clause's.
 # A call site added later without the word is red here before any build.
 #   mm-census.py ROOT        the row for a checkout (exit 1 when red)
 #   mm-census.py --selftest  each clause red and green on synthetic trees
