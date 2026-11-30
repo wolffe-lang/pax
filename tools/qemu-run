@@ -127,11 +127,19 @@
 #
 # In a GitHub Actions job (pax#592) the job summary says which accelerator
 # the job's guests ran on and how it was chosen, a line for each pair once
-# a job, whichever boot came first: `accelerator kvm (auto: /dev/kvm is
-# usable; this job requires KVM)`, `accelerator tcg (auto: /dev/kvm is not
-# usable here; this job does not require KVM)`, `accelerator tcg (named:
-# --accel tcg)`, and the refusal below its own line. RUNNER_TEMP keeps what
-# the job has said; outside Actions nothing is written.
+# a job, written when QEMU has started (a boot refused before it writes
+# none): `accelerator kvm (auto: /dev/kvm is usable; this job requires
+# KVM)`, `accelerator tcg (auto: /dev/kvm is not usable here; this job does
+# not require KVM)`, `accelerator tcg (named: --accel tcg)`, `accelerator
+# tcg (named by the job: PAX_ACCEL=tcg; WHY)`, and the refusal below its
+# own line. RUNNER_TEMP keeps what the job has said; outside Actions
+# nothing is written. A test whose QEMU is a stand-in starts no guest:
+# it keeps GITHUB_STEP_SUMMARY out of its boots' environment.
+#
+# PAX_ACCEL=kvm|tcg is what `auto` (the default, or `--accel auto`) means
+# in a job: that accelerator, by name, for every boot that does not name
+# its own; PAX_ACCEL_WHY is the job's reason, said in the summary line.
+# Any other value is refused before QEMU starts.
 #
 # The QEMU binary is $PAX_QEMU, default `qemu-system-x86_64` on PATH, so
 # each host supplies its own (apt, Homebrew, a nix-shell); the UEFI
@@ -200,8 +208,13 @@ summary_once() {
     mkdir -p "$RUNNER_TEMP/pax-accel" && mkdir "$RUNNER_TEMP/pax-accel/$1" 2>/dev/null || return 0
     printf -- '- qemu-run: %s\n' "$2" >> "$GITHUB_STEP_SUMMARY" || true
 }
+# PAX_ACCEL (pax#592): what `auto` means in this job, by name; PAX_ACCEL_WHY its reason, for the summary.
+jobaccel=${PAX_ACCEL:-}
+case $jobaccel in ''|kvm|tcg) ;; *) die "PAX_ACCEL takes kvm or tcg, not '$jobaccel'" ;; esac
 key=$accel-named how="named: --accel $accel"
-if [ "$accel" = auto ]; then
+if [ "$accel" = auto ] && [ -n "$jobaccel" ]; then
+    accel=$jobaccel key=$jobaccel-job how="named by the job: PAX_ACCEL=$jobaccel${PAX_ACCEL_WHY:+; $PAX_ACCEL_WHY}"
+elif [ "$accel" = auto ]; then
     if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
     # A measured KVM run (tools/kvm-open) must not fall back to TCG unseen.
     if [ "$accel" = tcg ] && [ "${PAX_REQUIRE_KVM:-}" = 1 ]; then
@@ -213,7 +226,6 @@ if [ "$accel" = auto ]; then
     else key=kvm-auto how='auto: /dev/kvm is usable'; fi
 fi
 case $accel in kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
-summary_once "$key" "accelerator $accel ($how)"
 
 mkdir -p "$(dirname "$serial")"
 : > "$serial"
@@ -361,6 +373,8 @@ t0=$(now)
 start=$SECONDS
 "${cmd[@]}" </dev/null >"$serial.qemu.log" 2>&1 &
 qpid=$!
+# The accelerator line once QEMU has started (a boot refused before it says nothing here).
+summary_once "$key" "accelerator $accel ($how)"
 trap 'kill "$qpid" 2>/dev/null || true; rm -rf "$work"; exit 143' TERM INT
 timed_out=0
 while kill -0 "$qpid" 2>/dev/null; do
