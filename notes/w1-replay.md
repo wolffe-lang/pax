@@ -91,12 +91,27 @@ and tags whose UUID crosses the descriptor block. A descriptor without LAST_TAG 
 transaction and empty the log. The revocation past a wrap is lost with the rest of the wrap.
 
 ## Plants, one hunk each on the change
-- **preflight:** the target pass before the apply is skipped, so only the apply's own bound check is left.
-  WX-rp-late-bad-tag fails, because its first target is written home before the refusal. WX-rp-self and
-  WX-rp-layout still hold: their bad tag comes first, and the layout checks are a pass of their own.
+- **preflight:** the target pass before the apply checks no volume bound, so a tag past the volume's end is caught
+  only by the apply's own check. WX-rp-late-bad-tag fails, because its first target is written home before the
+  refusal. WX-rp-self holds, because the target pass still refuses the journal's own blocks and its tree blocks,
+  and the overlap check is ext2's. WX-rp-layout holds, because its checks are a pass of their own.
 - **wrap:** the revocation test compares raw sequence numbers, not ordinals. WX-rp-wrap-revoke fails; WX-rp-wrap has
   no revocation and holds.
-- **empty:** a call added ahead of the apply writes and flushes the empty-log superblock before the first home
-  write. WX-cut-replay fails on the prefix right after that FLUSH: its log is empty and no home was written. The
-  other replay rows judge only the final image, which is unchanged. The checkpoint path is the writer's and is
-  unchanged, so WX-cut-checkpoint holds.
+- **empty:** a call added ahead of the apply writes and flushes the empty-log superblock before the first home write.
+  Two rows fail:
+  - WX-cut-replay fails on the prefix right after that FLUSH, where the log is empty and no home was written.
+  - WX-rp-EIO fails as well. Its failed home write finds the journal superblock already changed, and the fault-free
+    boot after has nothing to replay. Its failed FLUSH after the homes comes after the superblock's write. Its
+    failed log read is in the preflight, before the apply, and holds.
+
+  The two rows witness one ordering from two sides: the log is emptied only once the homes are durable. A plant
+  that breaks that ordering breaks both rows. WX-rp-empty's log is empty, so the apply never runs. The wrap, valid
+  and torn rows judge only the final image, which is unchanged. The refusal rows and WX-rp-no-flush stop before the
+  apply. The checkpoint path is the writer's and is unchanged, so WX-cut-checkpoint holds.
+
+2026-11-30, before any run of the plants: the empty plant's prediction was corrected. It first named WX-cut-replay
+alone, saying the other replay rows judge only the final image. That missed WX-rp-EIO's checks on the journal
+superblock and on the order of its writes. The model of the replay walks used to check the plants traced only home
+writes, so it never covered this plant. With every request traced, the model gives the two rows above, and it gives
+the preflight and wrap plants one row each, as stated. In the same commit, the preflight plant's description was
+brought in line with its hunk, which lifts only the volume bound; its predicted row is unchanged.
