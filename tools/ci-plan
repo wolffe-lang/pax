@@ -95,17 +95,17 @@ read by a step of its job): the NMI row's injection points (tests/mpx6-nmi,
 the suite's F11) are a property of the release build, and the merge gate's
 leg is native.
 
-KVM. Seventeen suites (KVM_SUITES) open the hosted runner's /dev/kvm
-(tools/kvm-open, a step of their jobs) when the plan says `kvm=yes`:
-every event but the weekly never-skip run and a dispatch asking
-`--accel tcg`, which run every suite on TCG (the pace that finds timing
-defects). Sixteen are there for their speed (two hosted samples at one
-head found each more than 10 % faster under KVM, never red there); the
-processors suite (mpx6-smp) for its reading, since its timed bounds are
-gated under KVM alone (pax#592). Such a job requires KVM: kvm-open stops
-it by name when /dev/kvm does not open, and leaves PAX_REQUIRE_KVM=1, so
-tools/qemu-run refuses an `auto` boot that would fall back to TCG. Every
-other suite runs on TCG always.
+KVM. Sixteen suites (KVM_SUITES; two hosted samples at one head found
+each more than 10 % faster under KVM, never red there) open the hosted
+runner's /dev/kvm (tools/kvm-open, a step of their jobs) when the plan
+says `kvm=yes`: every event but the weekly never-skip run and a
+dispatch asking `--accel tcg`, which run every suite on TCG (the pace
+that finds timing defects). Such a job requires KVM: kvm-open stops it
+by name when /dev/kvm does not open, and leaves PAX_REQUIRE_KVM=1, so
+tools/qemu-run refuses an `auto` boot that would fall back to TCG.
+Every other suite runs on TCG always. The processors suite (mpx6-smp)
+names it (PAX_ACCEL=tcg in its job, with its reason): its SIGKILL
+bound is not qualified for a hosted runner's nested KVM (pax#592).
 
 Output: `tier=`, `suites=` (a JSON list), `legs=`, `also_release=` (a
 JSON list) and `kvm=` (yes or no) lines, to
@@ -134,11 +134,10 @@ COVERED = ("all", "full", "none")
 # The KVM split: these suites open /dev/kvm when the plan says kvm=yes
 # (tests/ci-plan P10 holds ci.yml's steps to this list). Under 10 % of a
 # tier full run saved, or a KVM job red on the runner rather than on PAX,
-# the first sixteen shrink to the two users suites; under 5 %, they empty.
-# The processors suite, last, is there for its reading, not its speed.
+# the list shrinks to the two users suites; under 5 %, it empties.
 KVM_SUITES = ["mpx5-users", "mpx5-users-ahci", "mpx5-pelt", "mpx5-jobs", "mpx5-den", "mpx6-staged",
               "mpx4-ready", "mpx6-disktools", "mpx4-unix", "mpx5-lupin", "mpx5-slots", "mpx5-trace",
-              "mpx6-bootlog", "mpx4-console-net", "mpx6-nvme", "mpx4-tcp", "mpx6-smp"]
+              "mpx6-bootlog", "mpx4-console-net", "mpx6-nvme", "mpx4-tcp"]
 ACCELS = ("kvm", "tcg")
 # The native leg. These suites' jobs boot the native leg beside the plan's
 # legs: a step of their own (a rootdisk step, NVMe's high-BAR rows, the
