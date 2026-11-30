@@ -125,6 +125,12 @@ fn kv(k: str, x: u64) {
     log.put("=")
     if x == NA {
         log.put("na")
+    } else if x > 0xffffffff00000000 {
+        // -errno: `as int` of a u64 past int's range traps, so the sign is said and the size printed
+        log.put("-")
+        log.dec((0xffffffffffffffff - x + 1) as int)
+    } else if x >= 0x8000000000000000 {
+        log.hex(x)
     } else {
         log.dec(x as int)
     }
