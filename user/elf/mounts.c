@@ -63,6 +63,12 @@
                         leaves in the log (the journal suite's J9)
      mounts end         `/` remounted read-only and sync(2), as an init
                         does before reboot(2)
+     mounts vol DEV DIR TYPE
+                        #604's JP rows: DEV mounted at DIR as TYPE by
+                        mount(2), its answer said (`= -1 EUCLEAN` for a
+                        log refused as damaged); when it mounts, a file
+                        written there, sync(2)'d and read back, then
+                        DIR unmounted (`vol: begin` … `vol: end`)
      mounts term WAIT PROG [ARG...]
                         R-px67-4's measurement: PROG started as a child
                         (the console its descriptors), WAIT seconds later
@@ -149,6 +155,7 @@ static const char *ename(int e) {
     case ENOSYS: return "ENOSYS";
     case ELOOP: return "ELOOP";
     case EOPNOTSUPP: return "EOPNOTSUPP";
+    case EUCLEAN: return "EUCLEAN";
     default: return "E?";
     }
 }
@@ -705,6 +712,21 @@ static void end(void) {
     say("end: synced\n");
 }
 
+/* #604: one volume by mount(2), and, when it mounts, a file written,
+   synced and read back there before it is unmounted. */
+static void vol(const char *dev, const char *dir, const char *type) {
+    say("vol: begin\n");
+    if (mnt(dev, dir, type, 0, NULL) == 0) {
+        char f[256];
+        snprintf(f, sizeof f, "%s/jp-note", dir);
+        put(f, "pax#604: written through the mount\n");
+        sync();
+        show(f);
+        umnt(dir, 0);
+    }
+    say("vol: end\n");
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "table") == 0) {
         table();
@@ -740,6 +762,10 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "end") == 0) {
         end();
+        return 0;
+    }
+    if (argc >= 5 && strcmp(argv[1], "vol") == 0) {
+        vol(argv[2], argv[3], argv[4]);
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "revoke") == 0) {
