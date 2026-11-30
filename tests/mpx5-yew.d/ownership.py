@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Exact known-red ownership witness. Raw isolation failure is never renamed PASS."""
+"""KLOG-FULLSCREEN-565: a child's exit line, written while the session owns the console,
+stays off its full-screen picture (notes/console-ownership.md). Before the owned console
+this row held the exact pax#565 overlay as a known failure; now the overlay, or any other
+change, is a FAIL by name, and PASS needs the screen unchanged, the line on COM1 between
+the two pictures and the line in the kernel's ring (dmesg -r -t, run after the session)."""
 from pathlib import Path
 import hashlib
 import json
@@ -20,11 +24,13 @@ def classify(e):
         return dict(kind='FAIL',suite_exit=1,raw_exit=raw,reason='setup or before frame differs')
     if e['between']!=e['kernel_line']:
         return dict(kind='FAIL',suite_exit=1,raw_exit=raw,reason='changed or additional output')
-    if raw==0:
-        return dict(kind='XPASS',suite_exit=1,raw_exit=0,reason='isolation now holds; review pax#565 exception')
-    if e['after']!=e['overlay']:
-        return dict(kind='FAIL',suite_exit=1,raw_exit=1,reason='not the exact known overlay')
-    return dict(kind='KNOWN-FAIL',suite_exit=0,raw_exit=1,reason='exact pax#565 overlay')
+    if raw==1:
+        if e['after']==e['overlay']:
+            return dict(kind='FAIL',suite_exit=1,raw_exit=1,reason='the exact pax#565 overlay: a kernel line drew on the owned screen')
+        return dict(kind='FAIL',suite_exit=1,raw_exit=1,reason='the owned screen changed')
+    if not e.get('in_ring'):
+        return dict(kind='FAIL',suite_exit=1,raw_exit=0,reason="the child's exit line is not in the kernel's ring")
+    return dict(kind='PASS',suite_exit=0,raw_exit=0,reason="the owned screen unchanged; the child's exit line on COM1 and in the ring")
 
 
 def extract(log,out):
@@ -66,7 +72,12 @@ def extract(log,out):
     for b in data[start:before_at]:t.feed(b)
     assert t.primary is not None and bytes(ref['render'](t,glyphs,1280,800))==actual['before']
     info=dict(parent_pid=parent,child_pid=child,geometry=[1280,800],cmdline=cmdline[1].decode(),printk=printk[1].decode(),kernel_line=delta.decode(),before_offset=before_at,after_offset=after_at,serial_sha256=hashlib.sha256(data).hexdigest())
-    return dict(setup_ok=True,before=actual['before'],after=actual['after'],ideal=ideal,overlay=overlay,between=delta,kernel_line=line[0]),info
+    # The ring: run 2's `dmesg -r -t` (root, after the session) prints each record `<PRI>TEXT`.
+    tail=data[after_at:]
+    want=b'<6>'+line[0].rstrip(b'\r\n')
+    in_ring=re.search(rb'(?m)^run 2: /bin/dmesg -r -t\r?$',tail) is not None and re.search(rb'(?m)^'+re.escape(want)+rb'\r?$',tail) is not None
+    info['ring_record']=want.decode() if in_ring else None
+    return dict(setup_ok=True,before=actual['before'],after=actual['after'],ideal=ideal,overlay=overlay,between=delta,kernel_line=line[0],in_ring=in_ring),info
 
 
 def main():
