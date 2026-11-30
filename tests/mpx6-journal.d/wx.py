@@ -13,7 +13,7 @@ rows end aborted. The guest prints one line of facts a row (`WX <row>
 key=value ...`); this script judges them, then holds A and B, which the guest
 closed and let go, to pinned e2fsck -fn. WX-closed also reads the source:
 no kernel file but the test kernel and the modules that define them names the
-reservation's calls.
+reservation's calls or the replay preflight's (notes/w1-replay.md).
 
 Prints `PASS <row> ...` or `FAIL <row> ...` at column 0, one a row. Exit 0
 when every row held, 1 otherwise.
@@ -131,7 +131,7 @@ class Rows:
 
     def static(self):
         code = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
-        call = re.compile(r"\b(?:ext2\.wx_\w+|journal\.x_\w+|block\.(?:pin|unpin|spare|pinned_at|held|pins|takeable))\b")
+        call = re.compile(r"\b(?:ext2\.wx_\w+|journal\.(?:x|rp)_\w+|block\.(?:pin|unpin|spare|pinned_at|held|pins|takeable))\b")
         own = ("kernel/ext2/", "kernel/journal/", "kernel/block/", "kernel/kmain_journal_wx.lu")
         sites = []
         for path in sorted((self.root / "kernel").rglob("*.lu")):
@@ -160,7 +160,8 @@ class Rows:
         self.row("WX-closed", not sites and c.get("mount_ro", 0) != 0 and c.get("ro_after_open", 0) != 0
                  and c.get("open") == 0 and c.get("remount_rw") == -EROFS,
                  "an ext4 mount asked read-write is read-only, still read-only with the test journal open, a "
-                 "read-write remount -EROFS; no kernel source but the test kernel names the reservation's calls"
+                 "read-write remount -EROFS; no kernel source but the test kernel names the reservation's or the replay "
+                 "preflight's calls"
                  + ("" if not sites else " -- named at: " + "; ".join(sites[:8])) + f" (facts {c})")
         fr = self.facts.get("frames", {})
         self.judge("frames", [("exhausted", one), ("keys", lambda x: x is not None and x == (fr.get("made") or 0) + 1 and x <= 128),
