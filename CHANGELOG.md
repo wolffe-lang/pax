@@ -15,8 +15,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   every block inode 8 holds with its indirect blocks, as sorted extents, so "is this the journal's block" covers the
   map's blocks too. A journal past 87,040 pieces is refused by its count, with what to do (`a journal in N pieces, more
   than kernel/journal keeps (87040): recreate it …`). The walk reads each indirect block once and the pointers in it
-  in turn, not `bmap` for each journal block, which cost a 1 GiB journal about 147 ms at every mount; JP-runs-cost-1g
-  holds that mount to its predicted time over PAX's own. PAX's own one-run journal costs the frames it did. New rows in
+  in turn, not `bmap` for each journal block, which cost a 1 GiB journal about 147 ms at every mount; it now costs
+  about 5 ms over PAX's own volume, and JP-runs-cost-1g holds it to its predicted band. PAX's own volume mounts in
+  0.4 ms rather than trunk's 1.7, and its one-run journal costs the frames it did. New rows in
   tests/mpx6-journal (`--only jp`) mount each case by mount(2) from a second disk, and JP-layout holds the run frame's
   and journal record's owners apart from the source's own constants. notes/ext3-runs.md says more.
 
