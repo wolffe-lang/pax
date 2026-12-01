@@ -31,8 +31,8 @@ affected: its 4096-block journal is written first, as one run.
 
 **Footprint.** The same walk also records every block inode 8 holds, its log blocks and its indirect blocks, as
 sorted physical extents.
-- An indirect block is recorded as the walk first passes through it, so mke2fs's inline layout arrives in order and
-  makes one extent per group crossed.
+- A run is recorded as it closes, and an indirect block as the walk reaches it, so mke2fs's inline layout arrives in
+  order and makes one extent per group crossed.
 - A journal whose blocks arrive out of order is sorted and merged once, after the walk.
 - "Is this block the journal's" is a binary search of the footprint. Before, it checked only the log blocks.
 - The first 4 extents live in the volume's journal record. Longer footprints get their own index.
@@ -44,10 +44,23 @@ sorted physical extents.
 The largest journal mke2fs makes (10,240,000 blocks at 1 KiB) is in about 42,500 pieces. Only a journal fragmented
 by hand reaches the ceiling.
 
-**The rest is unchanged:**
-- The walk is the same single pass over the journal's blocks. It adds no pass and no read: the indirect blocks it
-  records are the ones `bmap` has just read.
-- The journal's size has no bound of its own.
+**The walk** is still one pass over the journal's blocks, and it reads no block the mount did not read before. It
+no longer asks `bmap` for each block. It reads each indirect block once, when it reaches it, and then the pointers in
+it in turn. An extent-mapped journal (an ext4 volume, which is mounted read-only) is still walked through `bmap`, one
+block at a time.
+
+**The rest is unchanged.** The journal's size has no bound of its own.
+
+## Mount time
+
+The map is read again at every mount, so a mount's cost grows with the journal's size. Asking `bmap` for each block
+cost about half a microsecond a block. A 1 GiB journal (262,144 blocks), mke2fs's default from 128 GiB up, then took
+about 147 ms more than PAX's own volume at every mount (PAX's own: 1.9 ms). The 256 MiB default at 32 GiB took about
+33 ms more. Almost all of that was the walk itself, and little was the disk: the 1 KiB volume reads four times as many
+indirect blocks for the same journal blocks and was only 40 ms slower.
+
+The walk by the map leaves the reading of the indirect blocks, 258 for a 1 GiB journal, and a few comparisons a
+block. Its 1 GiB journal is predicted at 1.0 to 36.6 ms over PAX's; tests/mpx6-journal.d/jp.py gives the model.
 
 ## The frame is shared
 
@@ -67,7 +80,7 @@ The rows are in tests/mpx6-journal (`--only jp`, jp.py), each through mount(2) o
   refused by its count, and the volume is unchanged.
 - **JP-runs-cost:** PAX's own volume holds the frames it held before (10). Its mount time is held to trunk's 25
   TSC-timed mounts.
-- **JP-runs-cost-1g:** a 1 GiB journal mounts 55 to 150 ms slower than PAX's, as predicted.
+- **JP-runs-cost-1g:** a 1 GiB journal's mount time over PAX's, within the prediction above.
 - **JP-layout:** the static check above.
 
 Before the change, all of these but JP-runs-cost were red on trunk, for the 64-run refusal alone. JP-layout was red
@@ -77,8 +90,9 @@ because the storage was not there.
 
 A model of the lookup (the run storage and the binary search, on the pinned mke2fs's own maps) predicts each plant's
 red rows:
-- **Frame boundary:** the storage reads run 85 from the first frame. This reddens JP-runs-lookup's 84/85 and
-  ring-end cases.
-- **First frame only:** the index is never consulted. This reddens JP-big-journal, JP-runs-lookup and
-  JP-runs-ceiling's mounting case.
+- **Frame boundary:** the search reads one run early past the first frame. This reddens JP-runs-lookup's ring-end
+  case.
+- **First frame only:** the index is never consulted. This reddens JP-big-journal, JP-runs-lookup, JP-runs-cost-1g
+  and JP-runs-ceiling's mounting case.
 - **No ceiling:** the count is not held. This reddens JP-runs-ceiling's refused case.
+- **Walk by `bmap`:** the walk asks `bmap` for each block again. This reddens JP-runs-cost-1g alone.
