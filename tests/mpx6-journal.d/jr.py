@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The ext3 journal's replay rows through the real mount (JP-*, #604): kmain_console on the `jr` root disk.
 
-    jr.py --kernel KMAIN_CONSOLE.elf --disk JR.img --disk-once JR1.img [--firmware bios|uefi] OUT
+    jr.py --kernel KMAIN_CONSOLE.elf --disk JR.img --disk-once JR1.img [--base-kernel BASE.elf --base-disk BASE_JR.img]
+          [--firmware bios|uefi] OUT
     jr.py --selftest OUT
 
 notes/ext3-replay.md says what each row holds. JR.img is tests/mpx6-journal's `jr` disk: its /etc/pax-run runs
@@ -33,25 +34,29 @@ the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr 
   JP-errno                  a damaged log (no LAST_TAG) 117, a journal superblock refusal (s_start past the log) 22,
                             a log read error 5, each as mount(2) says it
   JP-recover-time           about 23,300 tags on the 4 KiB 262144-block journal: the recovery mount's time. One
-                            boot, printed and not judged, unless PAX_JR_TIME=1 or PAX_JR_RECOVER=measure: then one
-                            warm-up boot, discarded, and nine timed boots, each on a fresh copy of the logged image
-                            fsynced before QEMU starts, QEMU ignoring the guest's FLUSHes (cache=unsafe: the host's
-                            disk is not what the row measures); the figure is their minimum, usable when their
-                            median is within 6.5% of it. PAX_JR_TIME=1 (a timed block) judges a usable figure against
-                            the legacy replay's committed baseline, within 10%. PAX_JR_RECOVER=measure (the
-                            baseline's take) also runs nine boots with the host's sync kept, interleaved, and prints
-                            both sets; each timed boot prints the host's load and the I/O on the disk under the
-                            image (`JR-HOST`)
+                            boot, printed and not judged, unless PAX_JR_TIME=1 or PAX_JR_RECOVER=aa: then a paired
+                            take (notes/ext3-replay.md, after r604v1). Two arms, the base kernel (--base-kernel on
+                            --base-disk, the legacy replay) and the head (--kernel on --disk; with
+                            PAX_JR_RECOVER=aa, an A/A take, the base kernel again): a warm-up boot of each,
+                            discarded, then fifteen boots of each in the order base, head, head, base, each on a
+                            fresh copy of the logged image fsynced before QEMU starts, QEMU ignoring the guest's
+                            FLUSHes (cache=unsafe: the host's disk is not what the row measures). The figure is the
+                            head's median over the base's, red past 1.10; each arm usable when its median is within
+                            6.5% of its minimum and its other CPUs' busy share at most 10%; every boot's `kernel:`
+                            lines carry its arm's digest. Each timed boot prints the host's load, the I/O on the
+                            disk under the image and the other CPUs' share (`JR-HOST`)
 
 Every row prints its wall time (`JR-TIME <row> <seconds> s, <n> boots`) and every boot its own (`JR-BOOT <name>
 <seconds> s`), so a run says what the rows cost. PAX_JR_ROWS (row names, spaces between) runs only the groups that
-print them. JP-recover-time's timed sets print `JR-RECOVER <firmware> <nosync|sync> min M median D max X spread S%
-usable yes|no of [...]` and `JR-RECOVER <firmware> warm-up W`.
+print them. JP-recover-time's paired take prints `JR-ARM <firmware> <base|head> kernel <path> sha256 <digest>`,
+`JR-RECOVER <firmware> <arm> warm-up W`, `JR-RECOVER <firmware> <arm> min M median D max X spread S% usable yes|no
+others_busy O% of [...]` and `JR-PAIR <firmware> base median B head median H ratio R`.
 
---selftest boots nothing: it holds the time judges to made-up times (one boot: red with no time or a mount that
-did not answer 0; nine boots: held inside and at 10%, red past it, red when the median is more than 6.5% over the
-minimum, red with a boot missing its time, not judged with no baseline) and the serial parser to made-up lines, then runs every external command
-the rows use on a small volume (the pinned mke2fs, debugfs, e2fsck, tools/mkjournal). `SELFTEST <step> ok|RED ...`.
+--selftest boots nothing: it holds the paired judge to made-up arms (held inside 10%, at 10%, faster, and the A/A;
+red past 10%, with an arm too noisy, a boot missing its time, an arm short of fifteen, the pool busy or unknown, a
+boot on the other arm's kernel, a boot with no kernel line) and the serial parser to made-up lines, then runs every
+external command the rows use on a small volume (the pinned mke2fs, debugfs, e2fsck, tools/mkjournal).
+`SELFTEST <step> ok|RED ...`.
 
 Prints `PASS <row> <firmware>: ...` or `FAIL <row> <firmware>: ...` at column 0, one a row, and `JR <row> witness:
 ...` lines. Exit 0 when every row held, 1 otherwise, 2 on a tool error.
@@ -75,14 +80,13 @@ EPOCH = "1700000000"
 MIB = 1 << 20
 GIB = 1 << 30
 INCOMPAT_RECOVER = 0x4
-# JP-recover-time's baseline: the legacy replay's recovery mount (µs, by the TSC) on this row's image, by firmware:
-# the larger minimum of two measuring takes at the base (PAX_JR_RECOVER=measure) whose minima agree within 3%,
-# committed before the change. None until then: not judged.
-LEGACY_RECOVER_US = {"bios": None, "uefi": None}
+# JP-recover-time's paired take (notes/ext3-replay.md, after r604v1): the head's median over the base's, red past
+# RECOVER_SLACK; RECOVER_BOOTS boots an arm in the order RECOVER_ORDER (B the base, H the head).
 RECOVER_SLACK = 0.10
-RECOVER_USABLE = 0.065  # (notes/ext3-replay.md, after r604t1) a figure is usable when the median of its nine boots is within this of their minimum
-RECOVER_BOOTS = 9
-RECOVER_OTHERS = 10.0  # (notes/ext3-replay.md, after r604u1) a nosync set whose mean other-CPU busy share passes this is not usable
+RECOVER_USABLE = 0.065  # (after r604t1) an arm is usable when its median is within this of its minimum
+RECOVER_BOOTS = 15
+RECOVER_ORDER = "BHHB"
+RECOVER_OTHERS = 10.0  # (after r604u1) an arm whose mean other-CPU busy share passes this is not usable
 RECOVER_TAGS = 23300
 RECOVER_PER_TX = 500
 
@@ -258,9 +262,17 @@ def parse(text, rc):
         if m:
             mounts[m[1]] = {"flags": int(m[2], 16), "ans": m[3], "clock_us": int(m[4]),
                             "us": round(int(m[5]) / per_us) if per_us else None}
+    # kernel/identity's line, under the banner and again before the boot line: the commit, and the SHA-256 of the
+    # file the loader read, measured at boot (None for `sha256 none`)
+    kernels = []
+    for l in lines:
+        m = re.match(r"kernel: (\S+) sha256 (?:([0-9a-f]{64}), \d+ bytes|none\b.*)$", l)
+        if m:
+            kernels.append((m[1], m[2]))
     return {
         "rc": rc,
         "mounts": mounts,
+        "kernels": kernels,
         "ended": "replay: end" in lines,
         "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
         "recovered": next((l for l in lines if l.startswith("ext2: vdb: recovering the journal")), None),
@@ -268,25 +280,9 @@ def parse(text, rc):
     }
 
 
-def judge_time(head, base_us):
-    """JP-recover-time's judge: (True|False|None, why). None when there is no baseline (printed, not judged)."""
-    first = head.get("mounts", {}).get("first") or {}
-    if first.get("ans") != "= 0":
-        return False, f"the recovery mount answered {first.get('ans') or 'nothing'}"
-    us = first.get("us")
-    if us is None:
-        return False, "no recovery mount time (no TSC rate or no first mount line)"
-    if base_us is None:
-        return None, f"the recovery mount took {us} µs; no legacy baseline committed: not judged"
-    bound = base_us * (1 + RECOVER_SLACK)
-    if us <= bound:
-        return True, f"the recovery mount took {us} µs, the legacy replay's {base_us} µs (within {RECOVER_SLACK:.0%})"
-    return False, f"the recovery mount took {us} µs, past {RECOVER_SLACK:.0%} over the legacy replay's {base_us} µs"
-
-
 def figure(times):
-    """Nine boots' recovery times: (min, median, max, spread of the median over the min, usable) or None when a boot
-    has no time."""
+    """An arm's recovery times: (min, median, max, spread of the median over the min, usable by the 6.5% line), or
+    None when a boot has no time."""
     if not times or any(t is None for t in times):
         return None
     mn, md, mx = min(times), statistics.median(times), max(times)
@@ -294,30 +290,61 @@ def figure(times):
     return mn, md, mx, spread, spread <= RECOVER_USABLE
 
 
-def judge_figure(times, base_us, others=None):
-    """JP-recover-time's judge on a timed block: (True|False|None, why). The figure is the minimum of the timed boots,
-    judged only when usable: their median within 6.5% of it, and, when `others` (each boot's other-CPU busy share)
-    is given, the pool idle (its mean at most RECOVER_OTHERS, none unknown). None when there is no baseline (printed,
-    not judged)."""
+def arm_line(fw, name, times, others):
+    """An arm's `JR-RECOVER` line: its figure, whether it is usable, its other-CPU share, its times in boot order."""
     f = figure(times)
     if f is None:
-        return False, f"a timed boot gave no recovery time ({times})"
+        return f"JR-RECOVER {fw} {name} min None usable no of {times}"
     mn, md, mx, spread, usable = f
-    told = f"the minimum {mn} µs (median {md}, max {mx}, spread {spread:.1%})"
+    mo = statistics.mean(others) if others and all(o is not None for o in others) else None
+    usable = usable and mo is not None and mo <= RECOVER_OTHERS
+    return (f"JR-RECOVER {fw} {name} min {mn} median {md} max {mx} spread {spread:.1%} usable "
+            f"{'yes' if usable else 'no'} others_busy {mo if mo is None else round(mo, 1)}% of {times}")
+
+
+def arm_says(name, arm, want):
+    """One arm of a paired take: (its median or None, why it cannot be judged or None, its words). `arm` holds the
+    arm's `times` (µs, None for a boot with no time), `others` (each boot's other-CPU busy share, None unknown) and
+    `kernels` (each boot's digests from its `kernel:` lines); `want` is the arm's kernel digest."""
+    times, others, kernels = arm["times"], arm["others"], arm["kernels"]
+    if len(times) != RECOVER_BOOTS or len(others) != RECOVER_BOOTS or len(kernels) != RECOVER_BOOTS:
+        return None, f"the {name} arm has {len(times)} timed boots, not {RECOVER_BOOTS}", ""
+    for k, ds in enumerate(kernels, 1):
+        if not ds:
+            return None, f"the {name} arm's boot {k} printed no kernel line", ""
+        wrong = [d for d in ds if d != want]
+        if wrong:
+            return None, f"the {name} arm's boot {k} ran kernel {wrong[0]}, not its arm's {want}", ""
+    f = figure(times)
+    if f is None:
+        return None, f"the {name} arm's boot {times.index(None) + 1} gave no recovery time", ""
+    mn, md, mx, spread, usable = f
+    told = f"{name} median {md} µs (min {mn}, max {mx}, spread {spread:.1%}"
     if not usable:
-        return False, f"not usable: {told}, the median more than {RECOVER_USABLE:.1%} over the minimum"
-    if others is not None:
-        if any(o is None for o in others):
-            return False, f"not usable: {told}; the other blocks' CPU share unknown for a boot"
-        mo = statistics.mean(others)
-        told += f", the other blocks' CPUs {mo:.1f}% busy"
-        if mo > RECOVER_OTHERS:
-            return False, f"not usable: {told}, more than {RECOVER_OTHERS:.0f}%: the pool was not idle"
-    if base_us is None:
-        return None, f"{told}; no legacy baseline committed: not judged"
-    if mn <= base_us * (1 + RECOVER_SLACK):
-        return True, f"{told}, the legacy replay's {base_us} µs (within {RECOVER_SLACK:.0%})"
-    return False, f"{told}, past {RECOVER_SLACK:.0%} over the legacy replay's {base_us} µs"
+        return None, f"not usable: {told}), its median more than {RECOVER_USABLE:.1%} over its minimum", ""
+    if any(o is None for o in others):
+        return None, f"not usable: {told}), the other blocks' CPU share unknown for a boot", ""
+    mo = statistics.mean(others)
+    told += f", the other blocks' CPUs {mo:.1f}% busy)"
+    if mo > RECOVER_OTHERS:
+        return None, f"not usable: {told}, more than {RECOVER_OTHERS:.0f}%: the pool was not idle", ""
+    return md, None, told
+
+
+def judge_pair(base, head, want_base, want_head):
+    """JP-recover-time's paired judge: (True|False, why). Each arm must be whole, on its own kernel and usable; then
+    the head's median over the base's must be at most 1 + RECOVER_SLACK."""
+    bm, bwhy, btold = arm_says("base", base, want_base)
+    if bwhy:
+        return False, bwhy
+    hm, hwhy, htold = arm_says("head", head, want_head)
+    if hwhy:
+        return False, hwhy
+    ratio = hm / bm
+    told = f"{htold} over {btold}: {ratio:.4f}"
+    if hm <= bm * (1 + RECOVER_SLACK):
+        return True, f"{told}, within {RECOVER_SLACK:.0%}"
+    return False, f"{told}, past {RECOVER_SLACK:.0%}"
 
 
 # --- volumes ------------------------------------------------------------------------------------------------------
@@ -424,19 +451,21 @@ class Rows:
 
     # boots
 
-    def boot(self, name, img, once=False, cfg=None, wce=True, counted=True, sync=True, host=False):
+    def boot(self, name, img, once=False, cfg=None, wce=True, counted=True, sync=True, host=False, arm=None):
         """kmain_console on a copy of the jr disk, img as vdb: (what the boot said, the case disk's request
         counts or None). counted: through the flush-keeping disk, which counts writes and FLUSHes and keeps what
         the guest flushed; otherwise the image itself (blkdebug's rule on it with cfg; no FLUSH with wce False;
         sync False: QEMU ignores the guest's FLUSHes, cache=unsafe, JP-recover-time's timed boots alone). host: the
-        host's load average and the I/O on the disk under img, read across QEMU's run (`JR-HOST`)."""
+        host's load average, the I/O on the disk under img and the other CPUs' busy share, read across QEMU's run
+        (`JR-HOST`). arm: (kernel, jr disk) for a paired take's arm, in place of --kernel and --disk."""
         work = self.out / name
         work.mkdir()
         t0 = time.monotonic()
-        disk = sparse_copy(self.a.disk_once if once else self.a.disk, work / "root.img")
+        kernel, jr = arm or (self.a.kernel, self.a.disk_once if once else self.a.disk)
+        disk = sparse_copy(jr, work / "root.img")
         serial = work / "serial.txt"
         argv = [ROOT / "tools/qemu-halt", "--firmware", self.a.firmware, "--serial", serial, "--timeout", "1800",
-                "--qemu", "-m", "--qemu", "512M", "--elf", self.a.kernel, "--marker", "halt|PANIC .*", "--boot-disk"]
+                "--qemu", "-m", "--qemu", "512M", "--elf", kernel, "--marker", "halt|PANIC .*", "--boot-disk"]
         fd = None
         if counted:
             sock = work / "case.sock"
@@ -845,20 +874,32 @@ class Rows:
         probe = homes[::997]
         want = {b: block(ref, b, bs) for b in probe}
         timed = os.environ.get("PAX_JR_TIME") == "1"
-        measure = os.environ.get("PAX_JR_RECOVER") == "measure"
+        aa = os.environ.get("PAX_JR_RECOVER") == "aa"
         fw = self.a.firmware
-        if not timed and not measure:
+        if not timed and not aa:
             d, _ = self.boot("recover-time", big, counted=False)
             wrong = [b for b in probe if block(big, b, bs) != want[b]]
-            _ok, why = judge_time(d, LEGACY_RECOVER_US.get(fw))
+            us = d["mounts"].get("first", {}).get("us")
+            why = f"the recovery mount took {us} µs, one boot: not judged (a paired take judges it, PAX_JR_TIME=1)"
             if wrong:
                 why += f"; {len(wrong)} of {len(probe)} sampled blocks unlike e2fsck's"
             self.witness("recover-time", f"{self.answers(d)}; accel {d['accel']}; {why}")
             self.row("JP-recover-time", not wrong and d["mounts"].get("first", {}).get("ans") == "= 0",
-                     f"{RECOVER_TAGS} tags replayed; time not judged (PAX_JR_TIME unset): {why}")
+                     f"{RECOVER_TAGS} tags replayed; {why}")
             return
-        # The timed sets: one warm-up boot, discarded, then nine (interleaved with nine more keeping the host's sync
-        # when measuring), each on a fresh copy of the logged image fsynced before QEMU starts.
+        # The paired take (notes/ext3-replay.md, after r604v1): the base kernel and the head's, a warm-up boot of
+        # each, then RECOVER_BOOTS of each in RECOVER_ORDER, each on a fresh copy of the logged image fsynced before
+        # QEMU starts. With PAX_JR_RECOVER=aa both arms are the base kernel (an A/A take).
+        if not (self.a.base_kernel and self.a.base_disk):
+            self.row("JP-recover-time", False, "a paired take needs the base kernel and its jr disk (--base-kernel, "
+                     "--base-disk; tests/mpx6-journal makes them from PAX_JR_BASE_SRC)")
+            return
+        arms = {"base": (self.a.base_kernel, self.a.base_disk),
+                "head": (self.a.base_kernel, self.a.base_disk) if aa else (self.a.kernel, self.a.disk)}
+        digest = {name: sha(kernel) for name, (kernel, _) in arms.items()}
+        for name, (kernel, jr) in arms.items():
+            print(f"JR-ARM {fw} {name} kernel {kernel} sha256 {digest[name]} disk {jr}"
+                  + (" (an A/A take: the base kernel)" if aa and name == "head" else ""), flush=True)
         logged = big.with_name("recover-time.log.img")
         sparse_copy(big, logged)
         # every file the row made, fsynced now: no writeback of its own falls inside a timed window
@@ -866,10 +907,10 @@ class Rows:
             fsync_file(f)
         bad = []
 
-        def one(name, sync):
+        def one(name, arm):
             img = sparse_copy(logged, self.out / f"{name}.img")
             fsync_file(img)
-            d, _ = self.boot(name, img, counted=False, sync=sync, host=True)
+            d, _ = self.boot(name, img, counted=False, sync=False, host=True, arm=arms[arm])
             us = d["mounts"].get("first", {}).get("us")
             ans = d["mounts"].get("first", {}).get("ans")
             wrong = [b for b in probe if block(img, b, bs) != want[b]]
@@ -879,45 +920,36 @@ class Rows:
                 bad.append(f"{name}: {len(wrong)} of {len(probe)} sampled blocks unlike e2fsck's")
             if d["accel"] != "kvm":
                 bad.append(f"{name}: ran under {d['accel']}, not KVM")
-            self.witness("recover-time", f"{name}: {self.answers(d)}; accel {d['accel']}; "
-                         f"{'host sync ignored' if not sync else 'host sync kept'}; {us} µs")
+            ks = d["kernels"]
+            self.witness("recover-time", f"{name}: {self.answers(d)}; accel {d['accel']}; kernel "
+                         + (", ".join(f"{c} sha256 {s}" for c, s in sorted(set(ks), key=str)) or "no line")
+                         + f"; {us} µs")
             img.unlink()
-            shares.setdefault(sync, []).append(d.get("others"))
-            return us
+            return us, d["others"], [s for _, s in ks]
 
-        shares = {}
-        warm = one("recover-time-warm", False)
-        shares.clear()  # the warm-up's share is not the sets'
-        print(f"JR-RECOVER {fw} warm-up {warm}", flush=True)
-        nosync, synced = [], []
-        for k in range(1, RECOVER_BOOTS + 1):
-            nosync.append(one(f"recover-time-{k}", False))
-            if measure:
-                synced.append(one(f"recover-time-{k}-sync", True))
-        for label, times in (("nosync", nosync), ("sync", synced)):
-            if not times:
-                continue
-            f = figure(times)
-            if f is None:
-                print(f"JR-RECOVER {fw} {label} min None of {times}", flush=True)
-                continue
-            mn, md, mx, spread, usable = f
-            sh = shares.get(label == "sync", [])
-            known = [o for o in sh if o is not None]
-            mo = statistics.mean(known) if known and len(known) == len(sh) else None
-            if label == "nosync":
-                usable = usable and mo is not None and mo <= RECOVER_OTHERS
-            print(f"JR-RECOVER {fw} {label} min {mn} median {md} max {mx} spread {spread:.1%} "
-                  f"usable {'yes' if usable else 'no'} others_busy {mo if mo is None else round(mo, 1)}% of {times}",
-                  flush=True)
-        ok, why = judge_figure(nosync, LEGACY_RECOVER_US.get(fw), shares.get(False, []))
+        sets = {"base": {"times": [], "others": [], "kernels": []}, "head": {"times": [], "others": [], "kernels": []}}
+        for name in ("base", "head"):
+            us, _, ks = one(f"recover-time-{name}-warm", name)
+            if not ks or any(s != digest[name] for s in ks):
+                bad.append(f"recover-time-{name}-warm: kernel {ks or 'no line'}, not its arm's {digest[name]}")
+            print(f"JR-RECOVER {fw} {name} warm-up {us}", flush=True)
+        for i in range(2 * RECOVER_BOOTS):
+            name = "base" if RECOVER_ORDER[i % len(RECOVER_ORDER)] == "B" else "head"
+            us, others, ks = one(f"recover-time-{name}-{len(sets[name]['times']) + 1}", name)
+            sets[name]["times"].append(us)
+            sets[name]["others"].append(others)
+            sets[name]["kernels"].append(ks)
+        for name in ("base", "head"):
+            print(arm_line(fw, name, sets[name]["times"], sets[name]["others"]), flush=True)
+        f = {name: figure(sets[name]["times"]) for name in sets}
+        if f["base"] and f["head"]:
+            print(f"JR-PAIR {fw} base median {f['base'][1]} head median {f['head'][1]} ratio "
+                  f"{f['head'][1] / f['base'][1]:.4f}" + (" (an A/A take)" if aa else ""), flush=True)
+        ok, why = judge_pair(sets["base"], sets["head"], digest["base"], digest["head"])
         if bad:
             ok, why = False, why + " -- wrong: " + "; ".join(bad)
-        if timed:
-            self.row("JP-recover-time", ok is True, why)
-        else:
-            self.row("JP-recover-time", not bad, f"{RECOVER_TAGS} tags replayed in each of {1 + len(nosync) + len(synced)} "
-                     f"boots; time measured, not judged (PAX_JR_RECOVER=measure): {why}")
+        self.row("JP-recover-time", ok, ("an A/A take, the base kernel in both arms: " if aa else "")
+                 + f"{RECOVER_TAGS} tags replayed in each of {2 + 2 * RECOVER_BOOTS} boots; {why}")
 
     GROUPS = (("j4", ("JP-valid", "JP-torn", "JP-empty")), ("wraps", ("JP-wrap", "JP-wrap-revoke")),
               ("bad_logs", ("JP-deleted", "JP-flags-unknown", "JP-flags-uuid-cross", "JP-flags-no-last",
@@ -949,36 +981,43 @@ def selftest(out):
         print(f"SELFTEST {step} {'ok' if ok else 'RED'} {text}", flush=True)
         bad += 0 if ok else 1
 
-    def boot(ans, us_tsc, per="1000 per 1"):
-        return parse(f"replay: begin\nreplay: tsc {per} us\nreplay: first mount(/dev/vdb, /mnt, ext3, 0x0) {ans} us 1 "
-                     f"tsc {us_tsc}\nreplay: end\n", 0)
-    # The judge on made-up times: 1000 TSC ticks a µs, so tsc T reads T/1000 µs.
-    for name, head, base, want in (("inside", boot("= 0", 1_050_000), 1000, True),
-                                   ("at-10%", boot("= 0", 1_100_000), 1000, True),
-                                   ("past-10%", boot("= 0", 1_101_000), 1000, False),
-                                   ("no-time", parse("replay: begin\nreplay: end\n", 0), 1000, False),
-                                   ("no-rate", parse("replay: begin\nreplay: first mount(/dev/vdb, /mnt, ext3, 0x0) = 0 "
-                                                     "us 1 tsc 5\nreplay: end\n", 0), 1000, False),
-                                   ("eio", boot("= -1 EIO", 900_000), 1000, False),
-                                   ("no-baseline", boot("= 0", 1_000_000), None, None)):
-        got, why = judge_time(head, base)
+    # The paired judge on made-up arms (after r604v1). Fifteen boots an arm; `tight` is µs over the minimum, its
+    # median 10 over (1% at 1000). B and H stand for the two arms' kernel digests.
+    B, H = "b" * 64, "e" * 64
+    tight = [0, 2, 3, 5, 6, 8, 9, 10, 11, 12, 14, 15, 17, 18, 20]
+
+    def arm(lo, offs=tight, others=None, kernels=None, k=B):
+        return {"times": [None if o is None else lo + o for o in offs],
+                "others": others if others is not None else [2.0] * len(offs),
+                "kernels": kernels if kernels is not None else [[k, k]] * len(offs)}
+    base = arm(1000)
+    for name, b, h, wb, wh, want in (
+            ("pair-inside", base, arm(1040, k=H), B, H, True),  # median 1050 over 1010: 1.0396
+            ("pair-at-10%", arm(990), arm(1090, k=H), B, H, True),  # 1100 over 1000: 1.10 itself holds
+            ("pair-past-10%", arm(990), arm(1091, k=H), B, H, False),  # 1101 over 1000: 1.101
+            ("pair-faster", base, arm(800, k=H), B, H, True),
+            ("pair-aa", base, arm(1003), B, B, True),
+            ("pair-base-noisy", arm(1000, offs=[0] + [80 + t for t in tight[1:]]), arm(1040, k=H), B, H, False),
+            ("pair-head-noisy", base, arm(1040, offs=[0] + [80 + t for t in tight[1:]], k=H), B, H, False),
+            ("pair-no-time", base, arm(1040, offs=tight[:-1] + [None], k=H), B, H, False),
+            ("pair-head-short", base, arm(1040, offs=tight[:-1], k=H), B, H, False),
+            ("pair-busy-pool", base, arm(1040, others=[30.0] * 15, k=H), B, H, False),
+            ("pair-pool-unknown", arm(1000, others=[2.0] * 14 + [None]), arm(1040, k=H), B, H, False),
+            ("pair-base-on-head-kernel", arm(1000, kernels=[[B, B]] * 7 + [[H, H]] + [[B, B]] * 7), arm(1040, k=H),
+             B, H, False),
+            ("pair-head-on-base-kernel", base, arm(1040, kernels=[[H, H]] * 14 + [[H, B]]), B, H, False),
+            ("pair-no-kernel-line", base, arm(1040, kernels=[[H, H]] * 3 + [[]] + [[H, H]] * 11), B, H, False),
+            ("pair-kernel-none", base, arm(1040, kernels=[[H, H]] * 14 + [[None, None]]), B, H, False)):
+        got, why = judge_pair(b, h, wb, wh)
         say(f"judge-{name}", got is want, f"{got} ({why})")
-    # The nine-boot judge: a usable figure within 10%, at 10%, past it; a figure too noisy to judge; a boot with no
-    # time; no baseline.
-    tight = [0, 3, 5, 8, 10, 12, 15, 18, 20]  # µs over the minimum: the median 10 over, 1% at 1000
-    for name, times, base, want in (("nine-inside", [1050 + t for t in tight], 1000, True),
-                                    ("nine-at-10%", [1100 + t for t in tight], 1000, True),
-                                    ("nine-past-10%", [1101 + t for t in tight], 1000, False),
-                                    ("nine-noisy", [1000, 1001, 1002, 1010, 1070, 1075, 1080, 1500, 3000], 2000, False),
-                                    ("nine-no-time", [1000] * 8 + [None], 1000, False),
-                                    ("nine-no-baseline", [1000 + t for t in tight], None, None)):
-        got, why = judge_figure(times, base)
-        say(f"judge-{name}", got is want, f"{got} ({why})")
-    # the pool's idleness (after r604u1): the same tight nine with the other blocks' CPUs quiet, and busy
-    for name, others, want in (("nine-quiet-pool", [2.0] * 9, True), ("nine-busy-pool", [30.0] * 9, False),
-                               ("nine-pool-unknown", [2.0] * 8 + [None], False)):
-        got, why = judge_figure([1050 + t for t in tight], 1000, others)
-        say(f"judge-{name}", got is want, f"{got} ({why})")
+    # an arm's JR-RECOVER line, as the rig's judge reads it
+    say("arm-line", arm_line("bios", "base", base["times"], base["others"]).startswith(
+        "JR-RECOVER bios base min 1000 median 1010 max 1020 spread 1.0% usable yes others_busy 2.0% of [1000,"),
+        arm_line("bios", "base", base["times"], base["others"])[:120])
+    k = parse("kernel: 8b2d8f75d3d6515fd8a2dfa6cda83bea30b90dfb sha256 " + "ab" * 32 + ", 4206168 bytes\n"
+              "boot: 12 ms from the kernel's entry to its first program\n"
+              "kernel: unknown sha256 none (no executable file response)\n", 0)["kernels"]
+    say("parse-kernel", k == [("8b2d8f75d3d6515fd8a2dfa6cda83bea30b90dfb", "ab" * 32), ("unknown", None)], f"{k}")
     d = parse("replay: begin\nreplay: tsc 2000 per 1 us\n"
               "replay: first mount(/dev/vdb, /mnt, ext3, 0x0) = -1 EUCLEAN us 3 tsc 4000\n"
               "ext2: refused: vdb: a descriptor without LAST_TAG\n"
@@ -1019,6 +1058,8 @@ def main():
     p.add_argument("--kernel", type=Path)
     p.add_argument("--disk", type=Path)
     p.add_argument("--disk-once", type=Path)
+    p.add_argument("--base-kernel", type=Path, help="JP-recover-time's paired take: the base's kmain_console")
+    p.add_argument("--base-disk", type=Path, help="the jr disk carrying the base's kmain_console")
     p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
     p.add_argument("--selftest", action="store_true")
     p.add_argument("out", type=Path)
