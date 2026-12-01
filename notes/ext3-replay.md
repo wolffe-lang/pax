@@ -258,6 +258,46 @@ band, both measured on clean mounts, must not move.
   - JP-copies' 3,000 transactions gain about 3 s, inside its boot's time.
   - JP-revoke-many's and JP-revoke-parts' logs are revocations, with few tags.
 
+*Restated 2026-12-01, after the change was written and before any plant is cut.* The list above predates the one
+replay. A plant in the preflight both paths share now reds the extent path's row with the ext3 one, and C7's log
+(a descriptor without LAST_TAG) is also JP-errno's 117 case and JP-root's and JP-rescue's disk.
+
+**Each untimed plant's record runs the same rows:** the JR rows (`--only jr`), the WXR rows (`--only wxr`), trunk's
+JP rows (`--only jp`), tests/mpx6-root and tests/mpx6-fsck's rescue phase, all native BIOS. Its red set is exact
+within them:
+
+| Plant | Its one hunk | Red, exactly |
+|---|---|---|
+| Upper bound | `rp_target` drops `b >= vblocks` (the scan's and the apply's check both) | JP-late-bad-tag, WX-rp-late-bad-tag |
+| Wrap | `rp_rv_has` compares raw sequences, not ordinals | JP-wrap-revoke, WX-rp-wrap-revoke |
+| Indirect | kernel/ext2's journal walk stops adding inode 8's indirect blocks to #609's footprint, which `holds` reads | JP-self (its `jind:0` and `jind:LAST` cases), JP-runs-ceiling |
+| No LAST_TAG | `rp_tags` takes a descriptor whose tags end at its block's end | JP-flags-no-last, WX-rp-flags-no-last, JP-errno, JP-root, JP-rescue |
+| Empty first | `rp_apply` writes the empty log and FLUSHes it before the first home write | JP-cut-replay, JP-EIO, WX-cut-replay, WX-rp-EIO |
+
+**Why each set is what it is:**
+- **Upper bound:** the second tag past the volume passes the scan, the first is written home, and the write past
+  the end fails. No other row tags past the volume.
+- **Wrap:** only the wrap-revoke rows revoke across the 32-bit wrap. Without a wrap, raw and ordinal comparisons
+  agree.
+- **Indirect:** the footprint is also what JP-runs-ceiling counts (runs plus footprint extents). With the indirect
+  blocks gone the count moves, so its exact-ceiling volume no longer sits where the row puts it.
+  - PAX's own 4096-block journal (JP-runs-cost) keeps within the record's inline extents, so it holds.
+  - The other logs tag home blocks only.
+  - The alternative shape, a helper added for the plant, was ruled out: a plant must break the code the gate
+    guards.
+- **No LAST_TAG:** the descriptor's zero bytes then read as tags filling the block, the commit is not where the
+  scan looks, and the transaction is dropped with the log emptied: the base's answer, on both paths and wherever C7's
+  log is.
+- **Empty first:** a durable point with the log empty and no home written. Every cut row and every EIO row of
+  either path reads it.
+
+**Slow** is the timed plant. It is recorded on a block kept for timed work, with JP-recover-time judged against the
+committed baseline (PAX_JR_TIME=1), and red there alone.
+- The journal has no clock: `clock.wait_us` would need a `use`, a second hunk. So its one hunk re-reads the tag's
+  log block 32 more times after each home write, with no write and no FLUSH moved.
+- That is about 0.5 to 1 ms a tag, so 12 to 23 s over 23,300 tags, against about 1 s.
+- In the untimed rows it reds nothing.
+
 **JP-recover-time's judge is checked on made-up times before any take.** Its selftest feeds it pairs of times:
 - one inside 10%, and one at exactly 10%: held;
 - one past 10%: red;
