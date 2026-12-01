@@ -108,14 +108,28 @@ def tlb_lines(stage=2, faulted='yes', lat=40, stale=0, tlb='+1', bfault='no'):
     return out + 'SMP-TLB done\n'
 
 
+def stop_lines(held='yes', stop_us=None, rounds=5, pid=30, status='0x137f'):
+    # pax#616: the five stop rounds; `held` one word for all or a list a round, `stop_us` the kill-to-status times
+    held = held if isinstance(held, list) else [held] * rounds
+    stop_us = stop_us or [80] * rounds
+    return ''.join(f'SMP-SIGNAL stop {r} pid {pid} status {status} stop-us {stop_us[r]} cont status 0xffff held {held[r]} '
+                   f'resumed yes w-cpu 1 p-cpu 0\n' for r in range(rounds))
+
+
+def decided_lines(pid=30, sig=19, pairs=None, rounds=5):
+    # the test kernel's line for each stop it decides: (running elsewhere, RESCHEDs sent) a stop
+    return ''.join(f'testwords: stop pid {pid} sig {sig} running-elsewhere {r} resched-sent {k}\n'
+                   for r, k in (pairs or [(1, 1)] * rounds))
+
+
 def signal_lines(stage=2, usr1=None, kill=None, tgk=None, tid='yes', kill_status='0x9', resched='0:1 1:23 2:0 3:0',
-                 held='yes', sleeper=None, ten=None, sleeper_status='0x0'):
+                 held='yes', sleeper=None, ten=None, sleeper_status='0x0', stops=None):
     w = '-' if stage == 1 else '1'
     usr1 = usr1 or [30] * 9
     kill = kill or [50] * 5
     tgk = tgk or [30] * 9
     out = ''.join(f'SMP-SIGNAL usr1 {k} latency-us {v} w-cpu {w} p-cpu 0\n' for k, v in enumerate(usr1))
-    out += f'SMP-SIGNAL stop status 0x137f cont status 0xffff held {held} resumed yes\n'
+    out += stops if stops is not None else stop_lines(held)
     out += ''.join(f'SMP-SIGNAL kill {k} latency-us {v} status {kill_status} w-cpu {w} p-cpu 0\n' for k, v in enumerate(kill))
     out += ''.join(f'SMP-SIGNAL tgkill {k} latency-us {v} tid-ok {tid} t-cpu {w} m-cpu 0\n' for k, v in enumerate(tgk))
     out += 'SMP-SIGNAL tgkill-status 0x0\n'
@@ -280,6 +294,21 @@ case('the sleeper\'s process ended badly', rows_text(4, signal=signal_lines(slee
 case('SIGSTOP not held: the target spun on after its stop status (its processor had nothing else to take)',
      rows_text(4, signal=signal_lines(held='no')), ['--kind', 'rows', '--smp', '4'], ALL6 - {'SMP-SIGNAL'}, {'SMP-SIGNAL'},
      why=r'SIGSTOP not held')
+# pax#616: five stop rounds, each held; the report within 2 ms in 4 of 5 where the timed bounds are held; in a test
+# kernel (its decision lines) each stop's RESCHEDs sent equal to the process's threads running elsewhere
+case('one stop round (a probe from before the five): red', rows_text(4, signal=signal_lines(stops=stop_lines(rounds=1))),
+     ['--kind', 'rows', '--smp', '4'], ALL6 - {'SMP-SIGNAL'}, {'SMP-SIGNAL'}, why=r'stop rounds 1, want 5')
+case('the fourth stop not held: red', rows_text(4, signal=signal_lines(held=['yes', 'yes', 'yes', 'no', 'yes'])),
+     ['--kind', 'rows', '--smp', '4'], ALL6 - {'SMP-SIGNAL'}, {'SMP-SIGNAL'}, why=r'SIGSTOP not held.*\(1 of 5 so\)')
+late_tick = [9000, 7000, 500, 8000, 6000]
+case('stops reported a tick late under KVM: red', rows_text(4, signal=signal_lines(stops=stop_lines(stop_us=late_tick))),
+     ['--kind', 'rows', '--smp', '4'], ALL6 - {'SMP-SIGNAL'}, {'SMP-SIGNAL'}, why=r'stop: 1 of 5 reported within 2 ms')
+case('stops reported a tick late under TCG: printed', rows_text(4, signal=signal_lines(stops=stop_lines(stop_us=late_tick))),
+     ['--kind', 'rows', '--smp', '4'], ALL6, set(), meta=TCG, says=r'stop reported after \[9000, 7000, 500, 8000, 6000\] us')
+case('a shipped kernel: the counted stop not asked', rows_text(4), ['--kind', 'rows', '--smp', '4'], ALL6, set(),
+     says=r'^PASS SMP-SIGNAL smp=4: .*the counted stop not asked')
+case('a test kernel whose stops sent no RESCHED (stopreach): red', rows_text(4, extra=decided_lines(pairs=[(1, 0)] * 5)),
+     ['--kind', 'rows', '--smp', '4'], ALL6 - {'SMP-SIGNAL'}, {'SMP-SIGNAL'}, why=r'a stop sent 0 RESCHEDs with 1 of')
 case('one slow signal of nine is allowed', rows_text(4, signal=signal_lines(usr1=[30] * 8 + [5000])),
      ['--kind', 'rows', '--smp', '4'], ALL6, set())
 case('tgkill on the wrong thread', rows_text(4, signal=signal_lines(tid='no')), ['--kind', 'rows', '--smp', '4'],
@@ -1789,6 +1818,94 @@ def pty_lines(g):
     shown = [c for c in PTY_CASES if c not in d['cut']]
     t = ''.join(f'SMP-MEM ptyrun {c} ' + (f'WRONG {d["wrong"][c]}' if c in d['wrong'] else 'ok') + '\n' for c in shown)
     return t + f'SMP-MEM ptyrun cases {len(shown)} ok {sum(1 for c in shown if c not in d["wrong"])}\n'
+
+
+# --- the stop kinds (pax#616): the test kernel, stop-plain (no word) and stop-late (`pax.stoplate=20`) -------------------
+def tty_lines(held=('yes', 'yes'), status=None, sigs=(21, 22), pid=40, done=True):
+    status = status or [f'0x{(g << 8) | 0x7f:x}' for g in sigs]
+    out = ''.join(f'SMP-STOP-TTY round {r} sig {g} pid {pid} status {status[r]} held {held[r]} resumed yes\n'
+                  for r, g in enumerate(sigs))
+    return out + ('SMP-STOP-TTY done\n' if done else '')
+
+
+def stop_plain_text(stops=None, decided=None, tty=None, tty_decided=None):
+    t = head() + 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n'
+    t += stops if stops is not None else stop_lines()
+    t += 'SMP-SIGNAL done\n'
+    t += decided if decided is not None else decided_lines()
+    t += tty if tty is not None else tty_lines()
+    t += tty_decided if tty_decided is not None else (decided_lines(40, 21, [(2, 2)]) + decided_lines(40, 22, [(2, 2)]))
+    return t + tail()
+
+
+def seam_lines(rows=None):
+    rows = rows or [('T', '0', 'T', '0x137f')] * 3
+    return ''.join(f'SMP-STOP-SEAM round {r} pid 31 at-once {a} wait {w} reported {b} status {st}\n'
+                   for r, (a, w, b, st) in enumerate(rows)) + 'SMP-STOP-SEAM done\n'
+
+
+def cont_lines(rows=None):
+    rows = rows or [('none', 'none')] * 3
+    return ''.join(f'SMP-STOP-CONT round {r} pid 32 sigchld {c} waitid {w}\n' for r, (c, w) in enumerate(rows)) + \
+        'SMP-STOP-CONT done\n'
+
+
+def stop_late_text(word=True, stops=None, decided=None, seam=None, cont=None):
+    t = head() + 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n'
+    if word:
+        t += 'testwords: pax.stoplate=20 ms (a test kernel): a stopped process\'s running threads stay running 20 ms\n'
+    t += stops if stops is not None else stop_lines(stop_us=[24000, 21000, 29000, 20500, 26000])
+    t += 'SMP-SIGNAL done\n'
+    t += decided if decided is not None else decided_lines()
+    t += seam if seam is not None else seam_lines()
+    t += cont if cont is not None else cont_lines()
+    return t + tail()
+
+
+PLAIN, LATE = {'SMP-SIGNAL', 'SMP-STOP-TTY'}, {'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT'}
+for n in (2, 4):
+    case(f'stop-plain green at {n}', stop_plain_text(), ['--kind', 'stop-plain', '--smp', str(n)], PLAIN, set())
+    case(f'stop-late green at {n} (the fix)', stop_late_text(), ['--kind', 'stop-late', '--smp', str(n)], LATE, set())
+case('stop-plain: the plant stopreach, no RESCHED for any stop: red in both rows',
+     stop_plain_text(decided=decided_lines(pairs=[(1, 0)] * 5),
+                     tty_decided=decided_lines(40, 21, [(2, 0)]) + decided_lines(40, 22, [(2, 0)])),
+     ['--kind', 'stop-plain', '--smp', '4'], set(), PLAIN, why=r'a stop sent 0 RESCHEDs with 1 of')
+case('stop-plain: stopreach under TCG is red too (a count, not a time)',
+     stop_plain_text(decided=decided_lines(pairs=[(1, 0)] * 5),
+                     tty_decided=decided_lines(40, 21, [(2, 0)]) + decided_lines(40, 22, [(2, 0)])),
+     ['--kind', 'stop-plain', '--smp', '4'], set(), PLAIN, meta=TCG, why=r'a stop sent 0 RESCHEDs')
+case('stop-plain: one RESCHED short of two threads running elsewhere: red',
+     stop_plain_text(tty_decided=decided_lines(40, 21, [(2, 1)]) + decided_lines(40, 22, [(2, 2)])),
+     ['--kind', 'stop-plain', '--smp', '4'], {'SMP-SIGNAL'}, {'SMP-STOP-TTY'}, why=r'signal 21: a stop sent 1 RESCHEDs with 2')
+case('stop-plain: nothing running elsewhere, none sent: green',
+     stop_plain_text(decided=decided_lines(pairs=[(0, 0)] * 5)), ['--kind', 'stop-plain', '--smp', '2'], PLAIN, set())
+case('stop-plain: a decision line missing: red', stop_plain_text(decided=decided_lines(pairs=[(1, 1)] * 4)),
+     ['--kind', 'stop-plain', '--smp', '4'], {'SMP-STOP-TTY'}, {'SMP-SIGNAL'}, why=r'4 decision lines for pid 30 sig 19, want 5')
+case('stop-plain: a background thread ran on after SIGTTIN\'s status: red', stop_plain_text(tty=tty_lines(held=('no', 'yes'))),
+     ['--kind', 'stop-plain', '--smp', '4'], {'SMP-SIGNAL'}, {'SMP-STOP-TTY'}, why=r'signal 21: not held')
+case('stop-plain: SIGTTOU stopped with the wrong status: red', stop_plain_text(tty=tty_lines(status=['0x157f', '0x137f'])),
+     ['--kind', 'stop-plain', '--smp', '4'], {'SMP-SIGNAL'}, {'SMP-STOP-TTY'}, why=r'signal 22: the stop and continue')
+case('stop-plain: no SIGTTOU round: red', stop_plain_text(tty=tty_lines(sigs=(21,), held=('yes',))),
+     ['--kind', 'stop-plain', '--smp', '4'], {'SMP-SIGNAL'}, {'SMP-STOP-TTY'}, why=r'want SIGTTIN then SIGTTOU')
+trunk_late = dict(stops=stop_lines(held='no', stop_us=[120, 90, 150, 80, 110]),
+                  seam=seam_lines([('T', '0x137f', 'T', '0x137f')] * 3),
+                  cont=cont_lines([('CLD_STOPPED/19', 'CLD_CONTINUED')] * 3))
+case('stop-late at trunk: the report made at the decision, every row red', stop_late_text(**trunk_late),
+     ['--kind', 'stop-late', '--smp', '4'], set(), LATE, why=r'SIGSTOP not held.*\(5 of 5 so\)')
+case('stop-late at trunk: reported inside the window, named so', stop_late_text(**trunk_late),
+     ['--kind', 'stop-late', '--smp', '4'], set(), LATE, why=r'a stop reported 120 us after its kill, inside the word')
+case('stop-late at trunk: wait4 reported the stop inside the window', stop_late_text(**trunk_late),
+     ['--kind', 'stop-late', '--smp', '4'], set(), LATE, why=r'inside the window /proc said T and wait4 0x137f')
+case('stop-late at trunk: the early continue told the parent', stop_late_text(**trunk_late),
+     ['--kind', 'stop-late', '--smp', '4'], set(), LATE, why=r'a SIGCONT inside the window told the parent: SIGCHLD CLD_STOPPED/19')
+case('stop-late without the word\'s line: unforced, red', stop_late_text(word=False),
+     ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-SIGNAL-LATE'}, {'SMP-SIGNAL-LATE'}, why=r'the word did not act')
+case('stop-late: /proc read R inside the window: red', stop_late_text(seam=seam_lines([('R', '0', 'T', '0x137f')] * 3)),
+     ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-STOP-SEAM'}, {'SMP-STOP-SEAM'}, why=r'/proc said R and wait4 0')
+case('stop-late: a continue reported after an early SIGCONT: red', stop_late_text(cont=cont_lines([('none', 'CLD_CONTINUED')] * 3)),
+     ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-STOP-CONT'}, {'SMP-STOP-CONT'}, why=r'waitid CLD_CONTINUED')
+case('stop-late: the plant stopreach sends no RESCHED: red by the count', stop_late_text(decided=decided_lines(pairs=[(1, 0)] * 5)),
+     ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-SIGNAL-LATE'}, {'SMP-SIGNAL-LATE'}, why=r'a stop sent 0 RESCHEDs')
 
 
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
