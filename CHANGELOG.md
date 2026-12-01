@@ -17,7 +17,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   than kernel/journal keeps (87040): recreate it …`). The walk reads each indirect block once and the pointers in it
   in turn, not `bmap` for each journal block, which cost a 1 GiB journal about 147 ms at every mount; it now costs
   about 5 ms over PAX's own volume, and JP-runs-cost-1g holds it to its predicted band. PAX's own volume mounts in
-  0.4 ms rather than trunk's 1.7, and its one-run journal costs the frames it did. New rows in
+  0.4 ms rather than trunk's 1.7, and its one-run journal costs the frames it did. An ext4 volume whose journal is in
+  more than 64 pieces, which trunk refused by name, now mounts read-only like any clean extent volume (tests/mpx6-ext2's
+  XR-journal-runs rows replace XR-state-journal_runs). New rows in
   tests/mpx6-journal (`--only jp`) mount each case by mount(2) from a second disk, and JP-layout holds the run frame's
   and journal record's owners apart from the source's own constants. notes/ext3-runs.md says more.
 
