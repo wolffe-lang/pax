@@ -52,7 +52,8 @@ print them. JP-recover-time's paired take prints `JR-ARM <firmware> <base|head> 
 `JR-RECOVER <firmware> <arm> warm-up W`, `JR-RECOVER <firmware> <arm> min M median D max X spread S% usable yes|no
 others_busy O% of [...]` and `JR-PAIR <firmware> base median B head median H ratio R`.
 
---selftest boots nothing: it holds the paired judge to made-up arms (held inside 10%, at 10%, faster, and the A/A;
+--selftest boots nothing: it holds a refusal's reason check to made-up lines (NOLAST held; CROSS for NOLAST, no line
+and an unnamed reason red), the paired judge to made-up arms (held inside 10%, at 10%, faster, and the A/A;
 red past 10%, with an arm too noisy, a boot missing its time, an arm short of fifteen, the pool busy or unknown, a
 boot on the other arm's kernel, a boot with no kernel line) and the serial parser to made-up lines, then runs every
 external command the rows use on a small volume (the pinned mke2fs, debugfs, e2fsck, tools/mkjournal).
@@ -80,6 +81,37 @@ EPOCH = "1700000000"
 MIB = 1 << 20
 GIB = 1 << 30
 INCOMPAT_RECOVER = 0x4
+# A refusal's reason by the words kernel/ext2 puts in its `ext2: refused: vdb: …` line: the preflight's reasons as
+# scan_refused names them (kernel/journal's RP2_*), the logged-copy layout check, and the legacy start check. A refusal
+# case names the reason it expects; its first refusal line must carry those words, and a line carrying another
+# reason's words is red by that reason's name.
+REASONS = {
+    "FLAG": "a tag carries an unknown tag flag",
+    "CROSS": "a tag's UUID runs past its descriptor block",
+    "NOLAST": "a descriptor's tags end with no LAST_TAG",
+    "REVOKES": "more revocations than the set's parts divide",
+    "REVBLOCK": "a revocation block's count is wrong",
+    "RANGE": "a tag names a block outside the volume's data blocks",
+    "SELF": "a tag names a block of the journal itself",
+    "LONG": "the committed log runs past its ring",
+    "IO": "an I/O error reading it",
+    "LAYOUT": "a logged copy changes the volume's layout",
+    "START": "the journal's s_start is outside its log",
+}
+
+
+def reason_of(line):
+    """The reason a refusal line names (REASONS' key whose words it carries), or None."""
+    return next((k for k, w in REASONS.items() if w in line), None)
+
+
+def reason_wrong(refused, reason):
+    """What is wrong with a case's refusal lines against the reason it expects, or None."""
+    if not refused:
+        return f"no refusal line, want {reason}"
+    if REASONS[reason] not in refused[0]:
+        return f"refused for {reason_of(refused[0]) or 'an unnamed reason'}, not {reason}: {refused[0][:120]}"
+    return None
 # JP-recover-time's paired take (notes/ext3-replay.md, after r604v1): the head's median over the base's, red past
 # RECOVER_SLACK; RECOVER_BOOTS boots an arm in the order RECOVER_ORDER (B the base, H the head).
 RECOVER_SLACK = 0.10
@@ -512,10 +544,11 @@ class Rows:
     # the judgments
 
     def refusal(self, row, cases, words=None):
-        """Each (name, image, spec) case refused: every mount EUCLEAN with an `ext2: refused: vdb` line (naming
-        `words` when given), no write request, the image byte for byte as it was, needs_recovery kept."""
+        """Each (name, image, spec, reason) case refused for its reason: every mount EUCLEAN with an `ext2: refused:
+        vdb` line, the first carrying the reason's words (REASONS; and `words` when given), no write request, the
+        image byte for byte as it was, needs_recovery kept. A refusal for another reason is red."""
         why, notes = [], []
-        for name, img, spec in cases:
+        for name, img, spec, reason in cases:
             if spec is not None:
                 self.mkjournal(img, spec, name)
             before = sha(img)
@@ -529,6 +562,9 @@ class Rows:
                 bad.append("no 'ext2: refused: vdb' line")
             elif words and not any(re.search(words, l) for l in d["refused"]):
                 bad.append(f"no '{words}' in the refusal: {d['refused'][0][:160]}")
+            wrong = reason_wrong(d["refused"], reason)
+            if wrong:
+                bad.append(wrong)
             if st["writes"]:
                 bad.append(f"{st['writes']} writes reached the disk")
             if sha(img) != before:
@@ -540,8 +576,9 @@ class Rows:
             if bad:
                 why.append(f"{name}: " + ", ".join(bad))
             else:
-                notes.append(f"{name}: {d['refused'][0][len('ext2: refused: vdb: '):][:100]}")
-        self.row(row, not why, "refused by name with EUCLEAN at every mount, nothing written, needs_recovery kept: "
+                notes.append(f"{name} {reason}: {d['refused'][0][len('ext2: refused: vdb: '):][:100]}")
+        self.row(row, not why, "refused by name for its own reason with EUCLEAN at every mount, nothing written, "
+                 "needs_recovery kept: "
                  + "; ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
 
     def replayed(self, name, img, spec, homes):
@@ -645,39 +682,42 @@ class Rows:
             start, "tx", f"write {b1} a1", "tagflags 4", f"write {b2} a2", "commit", "recover"], (b1, b2))],
             "a DELETED tag")
         self.refusal("JP-flags-unknown", [("unknown", img("unknown"), [
-            start, "tx", f"write {b1} a1", "tagflags 10", f"write {b2} a2", "commit", "recover"])])
+            start, "tx", f"write {b1} a1", "tagflags 10", f"write {b2} a2", "commit", "recover"], "FLAG")])
         self.refusal("JP-flags-uuid-cross", [("uuid-cross", img("uuid-cross"), [
-            start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2", "crossing", "commit", "recover"])])
+            start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2", "crossing", "commit", "recover"], "CROSS")])
         self.refusal("JP-flags-no-last", [("no-last", img("no-last"), [
-            start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit", "recover"])])
+            start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit", "recover"], "NOLAST")])
         self.refusal("JP-late-bad-tag", [("late", img("late"), [
-            start, "tx", f"write {b1} a1", f"write {v.blocks + 7} a2", "commit", "recover"])])
+            start, "tx", f"write {b1} a1", f"write {v.blocks + 7} a2", "commit", "recover"], "RANGE")])
         low = self.volume("range-low", 64 * MIB, bs=1024)
-        self.refusal("JP-range-low", [("range-low", low, [start, "tx", "write 0 b0", "commit", "recover"])])
+        self.refusal("JP-range-low", [("range-low", low, [start, "tx", "write 0 b0", "commit", "recover"], "RANGE")])
         if not v.inds:
             raise ToolError("the 4 MiB journal at 4 KiB has no indirect block")
         big = self.big_volume()
         g1 = self.free(big, 1, 40000)[0]
         self.refusal("JP-self", [
-            ("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"]),
-            ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"]),
-            ("self-ind", img("self-ind"), [start, "tx", "write jind:0 ee", f"write {b1} a1", "commit", "recover"]),
+            ("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"],
+             "SELF"),
+            ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"], "SELF"),
+            ("self-ind", img("self-ind"), [start, "tx", "write jind:0 ee", f"write {b1} a1", "commit", "recover"],
+             "SELF"),
             ("self-ind-last", self.copy(big, "self-ind-last"), [start, "tx", f"write {g1} a1", "write jind:LAST ee",
-                                                                 "commit", "recover"])])
+                                                                 "commit", "recover"], "SELF")])
         self.refusal("JP-revoke-count", [
             (f"revoke-count-{n}", img(f"revoke-count-{n}"), [start, "feature revoke", "tx", f"write {b1} a1",
-                                                             f"revoke {b2}", f"revcount {n}", "commit", "recover"])
+                                                             f"revoke {b2}", f"revcount {n}", "commit", "recover"],
+             "REVBLOCK")
             for n in (15, 4100, 18)])
         ib0 = struct.unpack_from("<I", block(base, v.itable, bs), v.ino8 + 0x28)[0]
         self.refusal("JP-layout-logged", [
             ("layout-grow", img("layout-grow"), [start, "tx", f"patch 0 {1024 + 4} {le32(v.blocks + 4096)}", "commit",
-                                                 "recover"]),
+                                                 "recover"], "LAYOUT"),
             ("layout-feature", img("layout-feature"), [start, "tx", f"patch 0 {1024 + 0x60} {le32(v.incompat | 0x80)}",
-                                                       "commit", "recover"]),
+                                                       "commit", "recover"], "LAYOUT"),
             ("layout-bitmap", img("layout-bitmap"), [start, "tx", f"patch {v.first + 1} 0 {le32(v.bitmap + 1)}",
-                                                     "commit", "recover"]),
+                                                     "commit", "recover"], "LAYOUT"),
             ("layout-inode8", img("layout-inode8"), [start, "tx", f"patch {v.itable} {v.ino8 + 0x28} {le32(ib0 + 1)}",
-                                                     "commit", "recover"])])
+                                                     "commit", "recover"], "LAYOUT")])
 
     def big_volume(self):
         """The 4 KiB volume with a 262144-block journal (`-J size=1024`, about 265 runs, a double indirect map),
@@ -851,13 +891,17 @@ class Rows:
         cfg = self.out / "errno-5.cfg"
         cfg.write_text(sector_error_rule("read", (v.runs[0][1] + 1) * (v.bs // 512)))
         d5, _ = self.boot("errno-5", rd, once=True, cfg=cfg, counted=False)
-        for name, dd, want in (("errno-117", d, "= -1 EUCLEAN"), ("errno-22", d22, "= -1 EINVAL"),
-                               ("errno-5", d5, "= -1 EIO")):
+        for name, dd, want, reason in (("errno-117", d, "= -1 EUCLEAN", "NOLAST"),
+                                       ("errno-22", d22, "= -1 EINVAL", "START"),
+                                       ("errno-5", d5, "= -1 EIO", "IO")):
             got = dd["mounts"].get("first", {}).get("ans")
+            wrong = reason_wrong(dd["refused"], reason)
             if got != want:
                 why.append(f"{name}: the mount {got or 'not made'}, want {want}")
+            elif wrong:
+                why.append(f"{name}: {wrong}")
             else:
-                notes.append(f"{name} {got}")
+                notes.append(f"{name} {got} {reason}")
         self.row("JP-errno", not why, "mount(2) says what the kernel refused: " + "; ".join(notes)
                  + ("" if not why else " -- wrong: " + "; ".join(why)))
 
@@ -1010,6 +1054,18 @@ def selftest(out):
             ("pair-kernel-none", base, arm(1040, kernels=[[H, H]] * 14 + [[None, None]]), B, H, False)):
         got, why = judge_pair(b, h, wb, wh)
         say(f"judge-{name}", got is want, f"{got} ({why})")
+    # a refusal's reason, as the refusal rows judge it
+    head = "ext2: refused: vdb: the journal's log: "
+    cross = head + "a tag's UUID runs past its descriptor block, after tags 0xa9 (log block 1)"
+    nolast = head + "a descriptor's tags end with no LAST_TAG, after tags 0xa9 (log block 1)"
+    for name, refused, reason, want in (("reason-nolast", [nolast], "NOLAST", None),
+                                        ("reason-cross-not-nolast", [cross], "NOLAST",
+                                         "refused for CROSS, not NOLAST"),
+                                        ("reason-none", [], "NOLAST", "no refusal line, want NOLAST"),
+                                        ("reason-unnamed", ["ext2: refused: vdb: something else 0x1"], "SELF",
+                                         "refused for an unnamed reason, not SELF")):
+        got = reason_wrong(refused, reason)
+        say(name, got == want if want is None else (got or "").startswith(want), f"{got}")
     # an arm's JR-RECOVER line, as the rig's judge reads it
     say("arm-line", arm_line("bios", "base", base["times"], base["others"]).startswith(
         "JR-RECOVER bios base min 1000 median 1010 max 1020 spread 1.0% usable yes others_busy 2.0% of [1000,"),
