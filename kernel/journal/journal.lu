@@ -2416,7 +2416,8 @@ fn rp_walk(v: u64, mode: u64, ntx: u64, vblocks: u64, part: u64) -> u64 {
         if t == T_DESC {
             var off: u64 = 12
             var last = false
-            while !last {
+            // the scan held every descriptor to a LAST_TAG inside its block; the bound keeps the walk there anyway
+            while !last && off + 8 <= bs {
                 let b = be32(a + off)
                 let fl = be16(a + off + 6)
                 if fl & F_SAME == 0 {
@@ -2624,6 +2625,9 @@ pub fn rp_copy_next(v: u64) -> (u64, u64) {
             let fl = be16(a + off + 6)
             let pos = jw(v, J_RP2_CPOS)
             off = if fl & F_LAST != 0 { 0 } else if fl & F_SAME == 0 { off + 24 } else { off + 8 }
+            if off + 8 > jw(v, J_BS) {
+                off = 0 // the block's end: the scan held a LAST_TAG before it
+            }
             put_jw(v, J_RP2_COFF, off)
             put_jw(v, J_RP2_CPOS, next(v, pos))
             if rp_watched(v, b) && rp_part(v, b) == jw(v, J_RP2_CPART) && !rp_rv_has(v, b, seq) {
