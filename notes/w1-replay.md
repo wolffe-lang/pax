@@ -90,6 +90,21 @@ base's walk before any row ran showed that list was short. The base replays tags
 and tags whose UUID crosses the descriptor block. A descriptor without LAST_TAG makes it drop a committed
 transaction and empty the log. The revocation past a wrap is lost with the rest of the wrap.
 
+## The journal's map under #609 (two rows, red first)
+
+#609 keeps a journal's runs past trunk's table of 64: the first 85 in the run frame (bytes 0 to 2039), the rest in
+frames named through an index. The preflight's overlap check, `rp_overlap`, still read the runs straight from the run
+frame, as trunk's layout had them. Past 85 runs it reads the frame's later bytes, which hold this change's own lists
+(cleared at the start of each replay, so zero runs), and it compares every pair, O(n²) in runs #609 lets reach about
+43,500. No row checked the check past one frame: WX-rp-self's alias case is a journal of two runs. And the test
+entry served a volume converted to extents whose journal keeps its block map: the overlap check ran on it before the
+extent tree check refused it.
+
+| Row | Witness | Before the fix |
+|---|---|---|
+| WX-rp-overlap-far | inode 8 at depth 1 in 100 extents, 99 laid out in reverse (none join) and a last one of 10 blocks on the first piece's blocks: refused by name (`two logical ranges of the journal on one physical block`) before any write, the image unchanged | FAIL: runs 85 to 99 read as zeros, the overlap missed, the log replayed |
+| WX-rp-indirect | an extent volume whose journal is indirect-mapped (made without extents, the feature set after): refused by name (`the test entry's replay serves an extent-mapped journal only`) before any write, the image unchanged | FAIL: refused, but by the extent tree check's words, after the overlap check ran |
+
 ## Plants, one hunk each on the change
 - **preflight:** the target pass before the apply checks no volume bound, so a tag past the volume's end is caught
   only by the apply's own check. WX-rp-late-bad-tag fails, because its first target is written home before the
