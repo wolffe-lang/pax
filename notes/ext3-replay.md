@@ -80,6 +80,30 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *Nothing else moves. JP-recover-time stays outside the split, and the Slow plant still fails it: 23 s against
   about 1 s.*
 
+*Amended 2026-12-01, after r604v1: the level does not follow the pool, and the minimum is not a stable figure.*
+- *What r604v1 showed. Its own checks found the pool idle at its start and end (load 1.02 at the start), and the
+  other blocks' CPUs ran 2.9% to 6.3% busy. Both nosync sets were usable (spreads 3.3% and 5.6%), and BASE-PRED held.*
+  - *Its BIOS minimum, 400,135 µs, sits with r604u1's 401,943 µs and 3.6% above r604t1's 386,245 µs, both of
+    those taken on the same kernel. Its UEFI minimum, 376,134 µs, sits 1.0% above r604t1's and 3.6% below r604u1's.*
+- *So the reading in the amendment below, that another lane's work moved the level by about 4%, is withdrawn. Two
+  idle takes differ by as much.*
+- *What the three takes (54 nosync boots, six sets of nine) do show:*
+  - *Set means differ by more than the boots inside a set do. The spread between sets is about 1.6% (as a standard
+    deviation) on both firmwares, against 2.5% to 2.9% inside a set. A permutation test of the set means gives
+    p = 0.02 (BIOS) and 0.04 (UEFI).*
+  - *The minima's own range (4.1% BIOS, 4.7% UEFI) is not beyond chance (p = 0.18 and 0.11). Most of a minimum's
+    swing from take to take is the minimum of nine's own noise.*
+  - *A single boot can set a minimum: r604v1's BIOS warm-up, which is discarded, was 4.1% under every timed boot of
+    its set.*
+  - *Neither the load nor the other CPUs' share follows the times. Inside a set they correlate between -0.48 and
+    +0.62, with no constant sign. The load rising inside a take (1.02 to 2.17 in r604v1) is the take's own work.*
+- *What this does to a committed baseline. At that spread between sets, two baseline takes agree within 3% only about
+  three times in four. And a number committed now is judged against a head measured later, on whatever the host has
+  become by then.*
+- *Nothing is committed from r604v1. The idle checks stay: they cost nothing and keep a loaded pool out of the
+  record. How JP-recover-time is judged is reopened, and this note is amended with the method chosen before the
+  take that uses it.*
+
 *Amended 2026-12-01, after r604u1 and before any other timed take: an idle pool, checked by the take itself.*
 - *What r604u1 showed. Its launch did not wait for an idle pool: another lane's card was building and measuring on
   another block.*
