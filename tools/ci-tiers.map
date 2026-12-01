@@ -218,6 +218,7 @@ tests/silence-cap-selftest      ALL
 tests/progress-selftest         ALL
 tests/fetch-busybox-selftest    ALL # the plan job runs it before every plan
 tests/apt-update-selftest       ALL # the plan job runs it before every plan (pax#540)
+tests/qemu-halt-selftest        ALL # the plan job runs it before every plan (pax#593)
 # pax#474: every job's runner is the pinned image; the plan job checks its own.
 tests/ci-runners*               ALL
 
@@ -422,6 +423,7 @@ tools/mksniff                   census mpx6-install
 tools/mkyew                     mpx5-yew mpx5-screen
 user/termwolf/*                 mpx5-yew
 user/klog-own/*                 mpx5-yew
+user/den-witness/*              mpx5-den
 user/console/termwolf.keys      mpx5-yew
 user/console/yew.keys           mpx5-yew
 # px59: yew suspended and continued (mpx5-yew's Y6); the screen for an

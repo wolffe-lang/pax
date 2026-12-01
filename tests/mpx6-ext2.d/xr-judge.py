@@ -18,7 +18,10 @@ the kernel under test. The rows assert the ext4 profile of the contract:
 an explicit `ext4` mount reads extent trees read-only; ext2 and ext3 asks
 keep today's refusal; damage is EIO on its own path, never absence, a
 short listing or other bytes; every unsupported feature bit and every
-unclean state is refused by name; no disk is written. A mapped page whose
+unclean state is refused by name; no disk is written. A journal in 65
+pieces (xr-fixture.py's J-journal_runs) is a clean volume's journal since
+pax#609, which keeps a journal's runs past trunk's table of 64: it mounts
+read-only and reads as made, and is refused by no line. A mapped page whose
 blocks cannot be read is noted, not judged (pax#571).
 
 The flag rows (XF, pax#549) hold ext2 and ext3 copies whose one inode carries
@@ -330,6 +333,13 @@ def plan_damage(m):
     return p
 
 
+# J states that are not refusals: a journal in 65 pieces was refused by trunk's 64-entry run table, a limit of
+# kernel/journal's and not of the volume (ext4 maps a journal through its extent tree, of any number of extents).
+# pax#609 keeps the runs. The rows mount it read-only, read it, ask read-write (mounted read-only, as every extent
+# volume is), and hold pinned e2fsck's verdict on the copy, which the fixture saved, to clean.
+J_MOUNTS = ("journal_runs",)
+
+
 def feature_name(image):
     return image[len("F-"):-len(".img")]
 
@@ -344,6 +354,14 @@ def plan_disks(m, images, kind):
             p.op(f"umount {point}", row + "-umount", ok_rc(0, 0))
             continue
         name = feature_name(image) if kind == "feat" else image[len("J-"):-len(".img")]
+        if kind != "feat" and name in J_MOUNTS:
+            row = "XR-journal-runs"
+            p.op(f"mount /dev/{dev} {point} ext4 ro", row, ok_rc(0, 0))
+            p.op(f"file {point}/a", row + "-read", ok_bytes(b"a\n"))
+            p.op(f"umount {point}", row + "-umount", ok_rc(0, 0))
+            p.op(f"mount /dev/{dev} {point} ext4 rw", row + "-rw-ask", ok_rc(0, 0))
+            p.op(f"umount {point}", row + "-rw-umount", ok_rc(0, 0))
+            continue
         prefix = "XR-feature-" if kind == "feat" else "XR-state-"
         for how in ("ro", "rw"):
             p.op(f"mount /dev/{dev} {point} ext4 {how}", f"{prefix}{name}-{how}", ok_rc(-1, EINVAL))
@@ -706,6 +724,11 @@ def judge(boot, m, log, diskdir, tag):
                 row(f"XR-feature-{name}-named", len(hit) == 2, f"{len(hit)} refusal lines for {dev} naming {token} (want 2): {lines[:1]}")
             else:
                 name = image[len("J-"):-len(".img")]
+                if name in J_MOUNTS:
+                    fsck = m["J"]["cases"]["J-" + name]["e2fsck"]
+                    row("XR-journal-runs-e2fsck", fsck == 0, f"pinned e2fsck -fn exit {fsck} on {image} (want 0: clean)")
+                    row("XR-journal-runs-unrefused", not lines, f"{len(lines)} refusal lines for {dev} (want 0): {lines[:1]}")
+                    continue
                 word = "journal" if name.startswith("journal") else "offline"
                 hit = [l for l in lines if word in l]
                 row(f"XR-state-{name}-named", len(hit) == 2, f"{len(hit)} refusal lines for {dev} saying '{word}' (want 2): {lines[:1]}")

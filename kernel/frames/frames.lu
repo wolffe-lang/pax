@@ -68,6 +68,7 @@ use boot_info
 use bootlog
 use log
 use panic
+use sync
 use triage
 
 /// The allocator's header, at the start of its state (above).
@@ -326,7 +327,22 @@ pub fn report() {
 /// Hand out one free frame: its physical address, a multiple of 4096,
 /// at or above 1 MiB, inside a usable entry, never one already handed
 /// out and not freed since. Row `out_of_memory` when no frame is free.
+/// px166 (stage 3a, unit 2): a frame, under kernel/sync's frames word (the
+/// innermost rank: its holder takes nothing and waits for nothing), so a
+/// memory call off the kernel lock and the lock's holder never claim the
+/// same bit. Frame 0 is never handed out (below LOW_END), so 0 carries the
+/// refusal across the word's release.
 pub fn alloc() -> u64 ! {out_of_memory} {
+    let s = sync.acquire(sync.frames())
+    let pa = claim_free() else 0
+    sync.release(sync.frames(), s)
+    if pa == 0 {
+        return out_of_memory
+    }
+    pa
+}
+
+fn claim_free() -> u64 ! {out_of_memory} {
     let h = hdr()
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
     let words = words_of(unsafe { h[0].span })
@@ -370,6 +386,16 @@ pub fn alloc() -> u64 ! {out_of_memory} {
 /// the hint where it is: O(limit / 64) word reads at worst. Row
 /// `out_of_memory` when no frame below `limit` is free.
 pub fn alloc_below(limit: u64) -> u64 ! {out_of_memory} {
+    let s = sync.acquire(sync.frames())
+    let pa = take_below(limit) else 0
+    sync.release(sync.frames(), s)
+    if pa == 0 {
+        return out_of_memory
+    }
+    pa
+}
+
+fn take_below(limit: u64) -> u64 ! {out_of_memory} {
     let h = hdr()
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
     let span = unsafe { h[0].span }
@@ -404,6 +430,12 @@ pub fn alloc_below(limit: u64) -> u64 ! {out_of_memory} {
 /// frame the allocator withholds (below 1 MiB, its own state), and a
 /// frame that is already free (a double free).
 pub fn free(pa: u64) {
+    let s = sync.acquire(sync.frames())
+    give_back(pa)
+    sync.release(sync.frames(), s)
+}
+
+fn give_back(pa: u64) {
     if pa % FRAME != 0 {
         panic.fail("frames: free of an unaligned address", pa)
     }

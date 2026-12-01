@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# tests/qemu-halt-selftest — tools/qemu-halt's probes (pax#593), without
+# QEMU: the checkout's own tools/qemu-halt and tools/lib.sh, copied into
+# a scratch tree whose tools/qemu-run is a stand-in. The stand-in writes
+# a serial log ending in the marker line `halt` and answers the monitor
+# pipe: each `info registers` with the next of a scripted list of RIP,
+# RFL and HLT, and `quit` by ending. A stand-in `nm` ahead of the real
+# one gives the ELF a sized pax_halt, [ffffffff80000210, +0x10).
+#
+#   H1  halted at probe 1 and at probe 2: HALTED, exit 0, the HALTED line
+#       byte for byte in its old form (no clause).
+#   H2  probe 1 early (RIP the instruction after the print, HLT=0), then
+#       in pax_halt: HALTED, exit 0, with the clause `probe 1 early at
+#       RIP …, settled 500 ms;` before `accel`.
+#   H3  never halted (outside pax_halt at probe 1 and after the settle):
+#       NOT HALTED naming both probes, exit 1; the first line matching
+#       `NOT HALTED\|qemu-halt:` (what a suite quotes) is that line.
+#   H4  probe 1 early, and the serial grows during the settle: NOT
+#       HALTED by the settle's reason (`grew … during the settle`), exit 1.
+#   H5  IF set at probe 1 (in pax_halt, HLT=0), then halted: HALTED with
+#       the clause.
+#   H6  halted at probe 1, outside at probe 2: NOT HALTED at probe 2, as
+#       before, exit 1.
+#   H7  H2's HALTED line still holds the three substrings
+#       tests/mpx5-den.d/pin-scope.py reads (`HALTED in pax_halt`,
+#       `accel tcg;`, `quit -> 0`).
+# Exit 0 when every case held; each failing case is named.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+w=$(mktemp -d "${TMPDIR:-/tmp}/qemu-halt-selftest.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+fail=0
+bad() { echo "FAIL $*"; fail=1; }
+ok() { echo "PASS $*"; }
+
+mkdir -p "$w/tree/tools" "$w/bin" "$w/build"
+cp "$root/tools/qemu-halt" "$root/tools/lib.sh" "$w/tree/tools/"
+cat > "$w/bin/nm" <<'EOF'
+#!/bin/sh
+# a stand-in nm: the one sized symbol qemu-halt asks for
+echo "ffffffff80000210 0000000000000010 T pax_halt"
+EOF
+cat > "$w/tree/tools/qemu-run" <<'EOF'
+#!/usr/bin/env bash
+# a stand-in qemu-run: the serial log, then the monitor's answers from FAKE_DUMPS ("RIP:RFL:HLT" each, in order;
+# the last repeats), FAKE_GROW_AT=K: K bytes more on the serial as probe K is answered
+serial= mon=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --serial) serial=$2; shift 2 ;;
+        -monitor) mon=${2#pipe:}; shift 2 ;;
+        *) shift ;;
+    esac
+done
+printf 'accel: tcg\n' > "$serial.meta"
+printf 'PAX selftest boot\nkernel: done\nhalt\n' >> "$serial"
+read -r -a dumps <<< "$FAKE_DUMPS"
+n=0
+exec 6<"$mon.in" 7>"$mon.out"
+while IFS= read -r cmd <&6; do
+    cmd=${cmd%$'\r'}
+    case $cmd in
+        'info registers')
+            d=${dumps[$n]:-${dumps[${#dumps[@]}-1]}}
+            n=$((n + 1))
+            [ "${FAKE_GROW_AT:-0}" != "$n" ] || printf 'late bytes\n' >> "$serial"
+            IFS=: read -r rip rfl hlt <<< "$d"
+            printf 'RAX=0000000000000000 RBX=0000000000000000\nRIP=%s RFL=%s [-------] CPL=0 II=0 A20=1 SMM=0 HLT=%s\n(qemu) \n' \
+                "$rip" "$rfl" "$hlt" >&7 ;;
+        quit) exit 0 ;;
+        *) printf '(qemu) \n' >&7 ;;
+    esac
+done
+EOF
+chmod +x "$w/bin/nm" "$w/tree/tools/qemu-run" "$w/tree/tools/qemu-halt"
+: > "$w/image.iso"; : > "$w/kernel.elf"
+
+IN=ffffffff80000214:00000002:1     # in pax_halt, IF clear, halted
+EARLY=ffffffff80000208:00000002:0  # the instruction after the `halt` line's print: not yet in pax_halt
+IFSET=ffffffff80000214:00000202:0  # in pax_halt, IF set
+OUT=ffffffff80001000:00000002:0    # elsewhere
+SERIAL_BYTES=$(printf 'PAX selftest boot\nkernel: done\nhalt\n' | wc -c | tr -d ' ')  # the stand-in's serial log at the marker
+run() { # NAME DUMPS [GROW_AT]: out in $w/NAME.out, exit in $rc
+    rc=0
+    PATH=$w/bin:$PATH PAX_BUILD=$w/build FAKE_DUMPS=$2 FAKE_GROW_AT=${3:-0} \
+        bash "$w/tree/tools/qemu-halt" --serial "$w/$1/serial.log" --timeout 20 --elf "$w/kernel.elf" \
+        --marker halt "$w/image.iso" > "$w/$1.out" 2>&1 || rc=$?
+    sed "s/^/  $1: /" "$w/$1.out"
+}
+quoted() { grep -m1 'NOT HALTED\|qemu-halt:' "$w/$1.out"; }
+
+run H1 "$IN $IN"
+want="qemu-halt: HALTED in pax_halt (RIP ffffffff80000214, unchanged a second later; IF clear; serial still at $SERIAL_BYTES bytes; accel tcg; quit -> 0)"
+# runs of spaces squeezed: macOS's wc pads the byte count qemu-halt prints, GNU's does not
+if [ "$rc" = 0 ] && [ "$(grep '^qemu-halt: HALTED' "$w/H1.out" | tr -s ' ')" = "$want" ]; then
+    ok "H1: halted at both probes: HALTED, the line in its old form"
+else bad "H1: exit $rc; wanted the line '$want'"; fi
+
+run H2 "$EARLY $IN $IN"
+h2=$(grep '^qemu-halt: HALTED' "$w/H2.out")
+if [ "$rc" = 0 ] && printf '%s' "$h2" | grep -q 'probe 1 early at RIP ffffffff80000208, settled 500 ms; accel tcg; quit -> 0)$'; then
+    ok "H2: probe 1 early, then in pax_halt: HALTED with the clause"
+else bad "H2: exit $rc; wanted HALTED with 'probe 1 early at RIP ffffffff80000208, settled 500 ms;' before accel"; fi
+
+run H3 "$OUT $OUT $OUT"
+q=$(quoted H3)
+if [ "$rc" = 1 ] && printf '%s' "$q" | grep -q '^qemu-halt: NOT HALTED: probe 1: RIP ffffffff80001000 is outside pax_halt .*; again after a 500 ms settle: probe 1b: RIP ffffffff80001000 is outside pax_halt'; then
+    ok "H3: never halted: NOT HALTED naming probe 1 and probe 1b, the line a suite quotes"
+else bad "H3: exit $rc; the quoted line was '$q'"; fi
+
+run H4 "$EARLY $IN $IN" 1
+q=$(quoted H4)
+if [ "$rc" = 1 ] && printf '%s' "$q" | grep -q '^qemu-halt: NOT HALTED: probe 1: .*the serial log grew from [ 0-9]* to [ 0-9]* bytes during the settle'; then
+    ok "H4: the serial grew during the settle: NOT HALTED by the settle's reason"
+else bad "H4: exit $rc; the quoted line was '$q'"; fi
+
+run H5 "$IFSET $IN $IN"
+if [ "$rc" = 0 ] && grep -q '^qemu-halt: HALTED in pax_halt .*probe 1 early at RIP ffffffff80000214, settled 500 ms; accel' "$w/H5.out"; then
+    ok "H5: IF set at probe 1, then halted: HALTED with the clause"
+else bad "H5: exit $rc; wanted HALTED with the clause"; fi
+
+run H6 "$IN $OUT"
+q=$(quoted H6)
+if [ "$rc" = 1 ] && [ "$q" = "qemu-halt: NOT HALTED: probe 2: RIP ffffffff80001000 is outside pax_halt [ffffffff80000210, ffffffff80000220)" ]; then
+    ok "H6: halted at probe 1, outside at probe 2: NOT HALTED at probe 2"
+else bad "H6: exit $rc; the quoted line was '$q'"; fi
+
+if printf '%s' "$h2" | grep -q 'HALTED in pax_halt' && printf '%s' "$h2" | grep -q 'accel tcg;' && printf '%s' "$h2" | grep -q 'quit -> 0'; then
+    ok "H7: the settled HALTED line holds pin-scope's three substrings"
+else bad "H7: the settled HALTED line '$h2' lacks one of pin-scope's substrings"; fi
+
+[ "$fail" = 0 ] && echo "PASS qemu-halt-selftest"
+exit $fail

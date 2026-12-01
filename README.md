@@ -235,7 +235,7 @@ first program it prints how long its boot took and how much of that the console 
 | pelt | the POSIX shell, PID 1 at the dev and release images' console | `b80d6570` |
 | boreutils | coreutils in wolf, 107 command binaries in `/bin` (`df` not yet) | `ff5396ad` |
 | scent | grep in wolf: `/bin/scent`, with `grep` a link to it and `egrep` and `fgrep` its wrappers | `eb888dfc` |
-| den | version control in wolf, Git's repository formats byte for byte: `/bin/den`, with `git` a link to it, and its wire over `file://`, `git://`, SSH and HTTPS | `291011dd` (wolf 0.2.36) |
+| den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
 | trash | a reversible rm in wolf: `/bin/trash` puts files in the user's `~/Trash`, and `trash-list`, `trash-restore`, `trash-rm` and `trash-empty` look after it | `c027df83` (wolf 0.2.38) |
 | alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `2aaf3f8b` (wolf 0.2.40) |
@@ -300,25 +300,36 @@ Two things the shipped `grep` says that GNU's would not: `--help` and `--version
 diagnostic names the program as `grep:` whatever path ran it. `-r` and colour are refused by name until scent's next
 milestone. Everything else on its first-milestone options is byte-identical to GNU grep 3.12 in the C locale.
 
-`git` is den. `/bin/git` is a symbolic link to `/bin/den`, and den does not read argv[0] yet, so `git` behaves
-exactly as `den` does: `git --version` prints den's own line, `den 0.0.0 (built with wolf 0.2.36)`, and `git` or
-`den` alone prints den's own usage text, `den: not yet implemented: <command> (unplanned command)`, with status 2.
-den reads and writes Git's repositories byte for byte on its local verbs: `init`, `add`, `rm`, `mv`, `status`,
-`commit`, `log`, `show`, `diff`, `restore`, `branch`, `switch`, `tag`, `reset`, `merge`, `rebase` (linear),
-`cherry-pick`, `revert`, `blame`, `stash`, `notes`, `repack`, `verify-pack`, `fsck` and Git's plumbing. Its wire
-(`clone`, `fetch`, `pull`, `push` over `file://`, `git://`, SSH and HTTPS, with `upload-pack`, `receive-pack` and
-a one-session `daemon`) is in the binary within den's own limits; on PAX it works on one machine and, over the
-network the console starts, with GitHub (both below). `config` writes a repository's settings as well as reading
-them; set `user.name` in `~/.gitconfig` or with `GIT_AUTHOR_NAME`. It has no `ls-remote`, no `gc`
-and no hooks, and it never runs an editor or a pager: give a message
-with `-m` or `-F` (with `GIT_EDITOR=false` the attempt fails as Git's does, and any other editor is refused by
-name). One thing to know at the console: den prints a date only from the zone database (`$TZDIR/$TZ`, by default
-`/usr/share/zoneinfo/UTC`, which the images carry as the bytes of `/etc/localtime`); at the terminal `den log` draws
-its decorations as Git does (`--no-decorate` leaves them out). `tests/mpx5-den` types a whole session at PAX, as root and as a user, in repositories on an ext2 `/home`, and
-holds every verb's status, output and error to the same den on Linux; it also logs in as a user through the
-installed system's console login and runs den at the terminal, with nothing redirected. `tests/distribution-den`
-commits on a disk the installer wrote, reboots, and reads the repository back clean, every object file Linux's
-bytes.
+`git` is den. `/bin/git` is a symbolic link to `/bin/den`, so `git --version` prints den's own line.
+This ordinary source build is `den 0.1.0 (built with unrecorded compiler; local source build)`;
+the builder separately verifies and records the source, compiler, interpreter and std identities in `source.txt`.
+Den's component compiler is wolf 0.2.41, not a change to PAX's kernel or installed-development compiler.
+
+Den supports its documented local verbs and file/git/SSH/HTTPS transports, `ls-remote` and `rev-parse`, and
+bounded submodule operations. Disabled `.sample` hook files no longer prevent a commit; live hooks, user
+editors, credential helpers and `gc` remain unsupported. Supply commit messages with `-m` or `-F`.
+Dates can use POSIX local-zone rules, and UTC history rendering and missing-zone fallback need no zone database.
+The upstream limits still apply. This source carries the [den#185](https://github.com/wolffe-lang/den/issues/185)
+pre-write merge-obstruction fix: the port witness requires the ordinary refusal with every byte and mode
+unchanged, without a known-failure allowance. The merge-safety defect predates this repin and is also
+reproduced with the previous Den pin.
+
+`tests/mpx5-den` holds root and user sessions, disk contents and object identities to the same static binary on
+Linux and to independent format checks. Its additional standard/minimal prepared roots check hook samples,
+zone-free dates, gitlinks, symlink pulls, missing helpers and complete before/after merge state. The test-only
+byte witness is not installed in distribution roots. `tests/distribution-den` still commits on an installed disk,
+reboots and reads its repository back. These checks do not promise arbitrary Git command parity.
+
+The current pin's scope is no row worse than the previous pin, with the merge refusal now correct.
+Each 80-case Linux or PAX context requires 64 PASS, exactly 16 FAIL and four identity PASS records.
+The failures are only the absent upload-pack and ssh rows across the eight variants: unchanged from the
+old pin, tracked in [den#190](https://github.com/wolffe-lang/den/issues/190). They still answer 2 with
+`den: wire: io` or `den: wire: Unsupported(ls-remote: io)`, empty stdout and empty unchanged snapshots,
+rather than Git's 128/fatal diagnostics. Every byte and exit is checked; even a changed 128 is a mismatch
+until the pin's expectation changes deliberately. The raw suite retains exit 1 and those rows remain FAIL,
+not KNOWN-FAIL. CI's separate `tests/mpx5-den.d/ci-qualified` adapter returns a qualification success only
+after the exact scope, all 17 legacy D/L/R predicates per requested leg, completed boots and disk guards hold;
+it retains the underlying exit and raw records beside its qualification result.
 
 **Remotes on one machine.** den's `file://` remotes work at the console. den runs a remote's service as a program,
 `$DEN_UPLOAD_PACK` or `$DEN_RECEIVE_PACK` with the repository's path, and Git's `git-upload-pack` and
@@ -386,8 +397,9 @@ answers.
   ```
 
 Nothing secret ships: the images carry no token and no key, and a key made on the live medium is gone at reboot
-unless `~` is on a disk. den has no `ls-remote` and no `rev-parse` yet: `den fetch origin`, then `den log -n 1
---pretty=oneline --no-decorate origin/BRANCH`, shows what a push left, and `den fetch --prune origin` drops a branch
+unless `~` is on a disk. `den ls-remote` and `den rev-parse` are available within den's documented bounds;
+`den fetch origin`, then `den log -n 1 --pretty=oneline --no-decorate origin/BRANCH`, also shows what a push left,
+and `den fetch --prune origin` drops a branch
 the far side no longer has. `tests/mpx4-console-push` types these steps at the console against fixtures that answer as
 github.com (den's own HTTPS fixture and OpenSSH's sshd, a DNS server of the suite's own), holds each to Git's
 answers for the same steps on Linux, and, given a repository on GitHub in its environment, pushes there.

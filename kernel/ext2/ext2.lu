@@ -1388,6 +1388,55 @@ fn journal_barrier(dev: u64) -> u64 {
     neg(EIO)
 }
 
+/// The indirect blocks on the way to block `fb` of indirect-mapped inode `ino`, from the top (#609's footprint):
+/// (0, 0, 0) for a direct block, and 0 past a hole or a read that failed (the walk's bmap answers for those).
+fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
+    let p = vw(v, V_PTRS)
+    if fb < 12 {
+        return (0, 0, 0)
+    }
+    var f = fb - 12
+    var top: u64 = 12
+    var levels: u64 = 1
+    var i1: u64 = 0
+    var i2: u64 = 0
+    if f >= p {
+        f = f - p
+        if f < p * p {
+            top = 13
+            levels = 2
+            i1 = f / p
+        } else {
+            f = f - p * p
+            top = 14
+            levels = 3
+            i1 = f / (p * p)
+            i2 = (f / p) % p
+        }
+    }
+    let a = inode(v, ino)
+    if a == 0 {
+        return (0, 0, 0)
+    }
+    let t1 = r32(a + I_BLOCK + top * 4)
+    if levels == 1 || t1 == 0 {
+        return (t1, 0, 0)
+    }
+    let b1 = get(v, t1)
+    if b1 == 0 {
+        return (t1, 0, 0)
+    }
+    let t2 = r32(b1 + i1 * 4)
+    if levels == 2 || t2 == 0 {
+        return (t1, t2, 0)
+    }
+    let b2 = get(v, t2)
+    if b2 == 0 {
+        return (t1, t2, 0)
+    }
+    (t1, t2, r32(b2 + i2 * 4))
+}
+
 /// px68: volume `v`'s journal (inode `jino`) mapped, its superblock
 /// checked and its log replayed when it has transactions (`fi`, the
 /// incompatible features found, says whether needs_recovery was set): 0,
@@ -1404,30 +1453,113 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
     if jff != 0 {
         return refuse_flag(dev, jino, " (the journal)", jff, jfl)
     }
+    // #609: one walk of inode 8's map hands kernel/journal its runs and its footprint (every block inode 8 holds: each
+    // run as it closes, and each indirect block as the walk reaches it), however many there are; the pieces are held
+    // to journal.CEILING after. An indirect-mapped journal is walked by its own map: each indirect block is asked for
+    // once, when the walk reaches it, and its pointers are read in turn. The walk asked bmap for every journal block
+    // before: about half a microsecond each (a 1 GiB journal, 262,144 blocks, took about 150 ms a mount).
+    let xm = vw(v, V_EXT) != 0 && jfl & EXTENTS_FL != 0
+    let ptrs = vw(v, V_PTRS)
+    let first = vw(v, V_FIRST)
+    let past = vw(v, V_BLOCKS)
+    let deep = 12 + ptrs + ptrs * ptrs + ptrs * ptrs * ptrs
+    var c1: u64 = 0
+    var c2: u64 = 0
+    var c3: u64 = 0
+    var lb: u64 = 0 // the indirect block whose pointers the walk reads
+    var la: u64 = 0 // its bytes (good until the next block is asked for: kernel/journal asks for none)
+    var o = ptrs // the next of its pointers; all read, the walk has reached the next indirect block
     var rl: u64 = 0
     var rp: u64 = 0
     var rn: u64 = 0
     var j: u64 = 0
     while j <= n {
         var pb: u64 = 0
+        var t1: u64 = 0
+        var t2: u64 = 0
+        var t3: u64 = 0
         if j < n {
-            let (x, _m) = bmap(v, jino, j, false)
-            if x == 0 || x == BAD {
+            if xm {
+                let (x, _m) = bmap(v, jino, j, false)
+                if x == BAD {
+                    return refuse("a journal block with no place on the volume: journal block", j)
+                }
+                pb = x
+            } else if j < 12 {
+                let a = inode(v, jino)
+                if a == 0 {
+                    return refuse("a journal block with no place on the volume: journal block", j)
+                }
+                pb = r32(a + I_BLOCK + j * 4)
+            } else {
+                if j >= deep {
+                    return refuse("a journal block with no place on the volume: journal block", j)
+                }
+                if o == ptrs {
+                    let (u1, u2, u3) = jchain(v, jino, j)
+                    t1 = u1
+                    t2 = u2
+                    t3 = u3
+                    lb = if j - 12 < ptrs { t1 } else if j - 12 - ptrs < ptrs * ptrs { t2 } else { t3 }
+                    la = if lb == 0 { 0 } else { get(v, lb) }
+                    if la == 0 {
+                        return refuse("a journal block with no place on the volume: journal block", j)
+                    }
+                    o = 0
+                }
+                pb = r32(la + o * 4)
+                o += 1
+                if pb != 0 && (pb < first || pb >= past) {
+                    corrupt(v, "a block pointer out of range in block", lb)
+                    return refuse("a journal block with no place on the volume: journal block", j)
+                }
+            }
+            if pb == 0 {
                 return refuse("a journal block with no place on the volume: journal block", j)
             }
-            pb = x
         }
         if j < n && rn > 0 && pb == rp + rn {
             rn += 1
         } else {
             if rn > 0 && !journal.add_run(v, rl, rp, rn) {
-                return refuse("a journal in more pieces than kernel/journal keeps (64), at journal block", rl)
+                return refuse("no frame for the journal's runs, at journal block", rl)
+            }
+            if rn > 0 && !journal.add_blocks(v, rp, rn) {
+                return refuse("no frame for the journal's footprint, at journal block", rl)
             }
             rl = j
             rp = pb
             rn = 1
         }
+        // the indirect blocks reached at j, after the run they end (mke2fs puts each just before the blocks it maps)
+        let k1 = t1 == 0 || t1 == c1 || journal.add_blocks(v, t1, 1)
+        let k2 = t2 == 0 || t2 == c2 || journal.add_blocks(v, t2, 1)
+        let k3 = t3 == 0 || t3 == c3 || journal.add_blocks(v, t3, 1)
+        if !k1 || !k2 || !k3 {
+            return refuse("no frame for the journal's footprint, at journal block", j)
+        }
+        if t1 != 0 {
+            c1 = t1
+            c2 = t2
+            c3 = t3
+        }
         j += 1
+    }
+    journal.footprint_done(v)
+    let pc = journal.pieces(v)
+    if pc > journal.CEILING {
+        log.put("ext2: refused: ")
+        block.put_name(dev)
+        log.put(": a journal in ")
+        if journal.pieces_past(v) {
+            log.put("more than ")
+        }
+        log.dec(pc as int)
+        log.put(" pieces, more than kernel/journal keeps (")
+        log.dec(journal.CEILING as int)
+        log.put("): recreate it (tune2fs -O ^has_journal, then tune2fs -j)")
+        log.end()
+        return neg(EINVAL)
     }
     let s = sb(v)
     if s == 0 { return neg(EIO) }

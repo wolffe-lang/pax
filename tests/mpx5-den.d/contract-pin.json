@@ -1,0 +1,52 @@
+{
+  "target": "a131d645e9eaa71bcb5782655707d3d125dd32a3",
+  "previous": "291011dd016fab72643aa8a7dc8cc47b23e2906e",
+  "merge185": "ideal",
+  "ideal_rows": {"PASS": 80, "FAIL": 0, "KNOWN-FAIL": 0, "XPASS": 0, "pin_passes": 4},
+  "candidate_rows": {"PASS": 64, "FAIL": 16, "KNOWN-FAIL": 0, "XPASS": 0, "pin_passes": 4},
+  "pin_scope": {
+    "claim": "No row worse than the previous pin; the merge-refusal row is now correct.",
+    "issue": "den#190",
+    "issue_url": "https://github.com/wolffe-lang/den/issues/190",
+    "record_phrase": "unchanged from the old pin; den#190",
+    "semantic_exit": 1,
+    "helpers": {
+      "missing-upload": {"status": 2, "out": "", "err": "den: wire: io\n", "before": {}, "after": {}},
+      "missing-ssh": {"status": 2, "out": "", "err": "den: wire: Unsupported(ls-remote: io)\n", "before": {}, "after": {}}
+    },
+    "policy": "Only these two rows across all eight variants each may remain FAIL/raw1/suite1. Any different answer, including128/fatal, is a scope mismatch, not an automatic PASS. The raw suite exit stays1; an independent CI qualification may return0 only after the complete exact scope and all legacy predicates are verified. The expectation changes deliberately when den#190 is fixed."
+  },
+  "merge185_refusal": {
+    "status": 1,
+    "stdout": "Exactly one Updating <before>..<target> line; hexadecimal prefixes of 7 through 40 digits bind the actual commits.",
+    "stderr": "error: The following untracked working tree files would be overwritten by merge:\n\tzz\nPlease move or remove them before you merge.\nAborting\n",
+    "state": "All before/after bytes and modes unchanged, with independently valid original commits, trees, index and refs. The row is an ordinary PASS, never a known failure.",
+    "correction": "The earlier unused fixed-pin prediction incorrectly required empty stdout. Native Git 2.50.1 emits the bound Updating line even when it safely refuses this exact fixture; its before/after bytes and modes are identical. This is not the pinned Linux Git 2.56 take."
+  },
+  "baseline": {
+    "amendment": 1,
+    "correction": "The earlier prediction that the old pin passed the 128/fatal missing-helper rows was wrong. It returns status 2 with the exact wire diagnostics below. Unchanged state is a separate safety envelope, not a PASS for the full target row.",
+    "pass": ["live-hook", "date-display", "submodule", "submodule-policy"],
+    "fail": ["sample", "zone", "symlink-pull", "missing-upload", "missing-ssh", "merge185"],
+    "rows": {"PASS": 32, "FAIL": 48},
+    "pin_reds": 4,
+    "helpers": {
+      "missing-upload": {"status": 2, "out": "", "err": "den: wire: io\n"},
+      "missing-ssh": {"status": 2, "out": "", "err": "den: wire: Unsupported(ls-remote: io)\n"}
+    },
+    "merge185_note": "The unsafe partial-write defect occurs at the previous pin and predates this repin. The fixed target must now refuse before writing; no known-failure allowance remains."
+  },
+  "pull_stderr": {
+    "allowed": "Empty, or exactly two ordinary fetch-report lines: From <exact configured origin URL>, then three spaces <old OID>..<new OID> two spaces main one-or-more spaces -> origin/main. Each line ends with one newline.",
+    "bindings": "Origin must be the fixture file URL ending /symlink-src; hexadecimal prefixes of 7 through 40 digits must bind the actual before/after commits. No other line, warning, fatal diagnostic, forced update or mismatched URL/ref/OID is allowed.",
+    "oracle": "A successful pull of the canonical fixture with native Git 2.50.1 (Apple Git-155) emitted precisely those two stderr lines. This is not the pinned Linux Git 2.56 performance take."
+  },
+  "wolf": "0.2.41",
+  "lupin": "0.1.63",
+  "std": "32a1cd062e215f80c97572f984e5bec2c927e6d8",
+  "version_lines": {
+    "291011dd016fab72643aa8a7dc8cc47b23e2906e": "den 0.0.0 (built with wolf 0.2.36)",
+    "42bf4072eb93d1f4d091baa43dca69a2b906ab00": "den 0.1.0 (built with unrecorded compiler; local source build)",
+    "a131d645e9eaa71bcb5782655707d3d125dd32a3": "den 0.1.0 (built with unrecorded compiler; local source build)"
+  }
+}

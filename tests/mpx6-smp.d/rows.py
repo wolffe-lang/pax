@@ -135,8 +135,22 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            off in the kernel in the last dump (printed under TCG).
   panic2      SMP-PANIC-TWO  `pax.panictest=2`: op 3 to CPUs 1 and 2 at once: the owner's text once and the second's
                            (`(a second panic, cpu K's first): testwords: a test panic`) once, each whole (texts, not
-                           lines: kernel/panic's print token serializes them, but its wait is bounded); the rest as
+                           lines: kernel/panic's print token serializes them, but its wait is bounded). pax#594: the two
+                           targets meet before either panics; one whose 1 s bound passes panics alone, says so, and is
+                           red under KVM (printed under TCG). Given `pax.panicslow` (the start line says so), the
+                           boot's `panicslow: cpu 1 busy` line must be there: the race forced, not `not forced`. The rest as
                            SMP-PANIC-STOP.
+  panicbusy   MEM-PANIC-STOP (amendment 15) the test build given `pax.slowcall=500 pax.panicbusy=20` at 4: the busy
+                           round (thread A busy under the kernel lock, interrupts off; thread B's munmap off it,
+                           waiting on A), and 20 ms before A's call ends the test kernel names the request that waits
+                           on A (`testwords: panicbusy: cpu A busy …; a request waits on it from cpu B; op 3 to cpu C`)
+                           and sends op 3 to C, which panics: the panic's STOP reaches B inside its wait. Green: that
+                           line, the test panic's text once, `panic: halt`, B not named late (`cpus: cpu B did not stop
+                           for the panic`: its wait does not answer its own STOP), no second panic and no `did not
+                           answer a shootdown` (a STOPPED target not counted as answered); A late is printed (it
+                           answers when its call ends). Under KVM, no other processor late and every processor halted
+                           with interrupts off in the last dump (printed under TCG). A line saying no op was sent is
+                           red, not forced.
   testwords   SMP-TESTWORDS  the shipped kernel given `pax.nopoweroff pax.panictest=2`: each word ignored by name
                            (`testwords: W ignored (not a test kernel)`), root's power-off powers off (QEMU's status 0),
                            no PANIC, and neither `testwords.fire` nor `testwords.test_panic` in its ELF (the suite's
@@ -189,18 +203,99 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
   tests/mpx6-smp.d/ledger.patch). /proc/pax-klock gains `lock-ranks checked|off` and a line per word and processor
   that took it: `lock WORD cpu C took N gave G contended K spin S hold H longest L`. --lockled (the suite's, for the
   test-built kinds, whose boots all have `pax.smpdebug`) asks these:
-  end-nooff, panic, panic2, leave, ledger (--lockled)
+  end-nooff, panic, panic2, leave, ledger, panicbusy (--lockled)
               LOCK-RANK-CLEAN  `testwords: pax.smpdebug (a test kernel): lock-ranks checked` at the start, and no
                            `testwords: LOCK-RANK …` line: no word taken out of rank anywhere in the boot.
   ledger (--lockled)
               KLOCK-LEDGER (d) at each read, `lock-ranks checked` and every word given back as often as taken on every
-                           processor (the reader holds the kernel lock, and every word is taken inside it).
+                           processor (the reader holds the kernel lock, and every word is taken inside it; since stage
+                           3a's second unit shoot, frames and the mm class are taken off it too, so one held on a
+                           processor at a read, taken once more than given, is said, not red).
               LOCK-WAIT    each word over the window: its spin summed over the processors against the wall, its
-                           contended acquisitions and its takes (printed, never gated here).
+                           contended acquisitions and its takes (printed, never gated here). Stage 3a's second unit:
+                           contended is a take whose first look found the word held or whose first exchange failed,
+                           slow one over 10,000 cycles with neither (the host's, not a wait), both printed with the
+                           word's longest single wait since the boot and its processor, from `lockall` lines (each
+                           word summed over the processors, ahead of the per-processor lines); KLOCK-WAIT adds the
+                           kernel lock's longest single wait where the cpu lines carry it.
   rank        LOCK-RANK    the test build given `pax.smpdebug pax.rankflip` at 2: CPU 0's tick takes console and then
                            net once, out of order; the next fresh take of the kernel lock says `testwords: LOCK-RANK
                            cpu 0 took net (rank 15) holding console (rank 20)` and panics (`PANIC lock rank: …`), and
                            no other bad line; both words' start lines said.
+
+  Stage 3a, unit 2 (the memory calls off the kernel lock):
+  ledger      MM-OFF-KLOCK munmap's (`sys:11`) share of the kernel lock's hold cycles over the window, against 0.05: the
+                           split's prediction, falsified at its first readings (0.09-0.10), printed as a named miss
+                           (`MISS MM-OFF-KLOCK`, never red).
+              MM-MUNMAP-HOLD  munmap's kernel lock time a call, three getpid holds at most (the worker's eight getpid
+                           calls to each munmap count the calls; gated where the timed bounds are), at 2 and 4.
+              MM-KLOCK-USE the processors' holds over the window's wall under 0.35 at 2; printed at 4.
+  build       MM-BUILD-USE the kernel lock's use over the most jobs' batches against the split's prediction (0.15-0.35,
+                           falsified over 0.5): printed, as a named miss (`MISS MM-BUILD-USE`) when over it; LOCK-WAIT
+                           over those batches with the mm class's holds by call and the mean mmap hold, printed.
+              MM-OFF-KLOCK on the test kernel (SMP_BUILD_KERNEL=test), brk (`sys:12`) and mmap (`sys:9`) together under
+                           0.05 of the hold cycles at the most jobs; on the shipped kernel's build, not asked.
+  memory (--lockled; the test build, `pax.smpdebug`, at 2 and 16)
+              MEM-FRAMES-EXACT  (with the test build's frames audit, /proc/pax-frames, read halfway through the churn:
+                           every user leaf's frame marked used in kernel/frames, none in two leaves but a file's or a
+                           copy-on-write one's, none outside the frames' span) churners (a process a processor, every
+                           second one with a second thread) map, unmap,
+                           protect and move the break for 2 s, stamping every page and checking the stamps before each
+                           unmap: free memory settled after the churn exactly what it was before, every churner line
+                           said, no stamp of another found, no call failed.
+              MEM-BRK-ONE  two threads racing brk: every page under the final break read and written, the page above it
+                           faults, free memory after the racing process exactly what it was before.
+              MEM-TLB      64 rounds of a reader loading a page while its sibling unmaps it and then says so: the reader's
+                           next load faults in every round (no stale read), and none times out.
+              MM-ENTRY-OFFLOCK  the memory calls' entries spin for their space's mm word under the kernel lock under
+                           1% of the churn's window (`mmspin mem`), their waits off the lock (`mmoff`) and the spin by
+                           the waiter's call printed; in the build printed, not gated.
+              MEM-CONVOY   one thread's eager 64 MiB mmap while its sibling calls brk: the mmap's time, the sibling's
+                           wait against it, and the longest kernel lock wait in the convoy's window (since the boot on a
+                           kernel without `longest since-read`) (printed; red only when its line is missing or the mmap
+                           failed).
+              MEM-END      the end asked while another process's two threads unmap pages: every application processor
+                           stopped for the end and no bad line.
+              LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
+                           the head (5 ms at 2, 50 ms at 16; the kernel lock's, plus 1 ms).
+              MEM-SHOOT-BUSY  (amendment 2) the boot given `pax.slowcall=2500`: thread B unmaps 4096 pages off the
+                           kernel lock; thread A, on another processor, enters getppid with the probe's mark 1 ms after B
+                           begins and busy-waits 2500 ms under the kernel lock, interrupts off. B's shootdowns wait for A
+                           past the bound (4 * 10^9 TSC cycles, 1 s at 4 GHz): no panic, B's munmap returns, and the
+                           kernel says `tlb: a shootdown waited C cycles for cpu A, busy under the kernel lock`. Red on a
+                           panic (the head before the fix), and when the case was not forced (A and B on one processor,
+                           A's call or B's munmap under the bound's cycles at the probe's rate).
+              MEM-VFORK    (§4) a vfork child, on a stack of its own, moves the break 200 times (16 pages each, written
+                           and read back) while its parent's other thread maps and unmaps: every round read back, and the
+                           sibling made calls meanwhile. The child takes its parent's word; a wrong word writes page
+                           tables holding no word recorded for the space, kind 5, red at LOCK-RANK-CLEAN.
+              MM-ENTRY-ROUNDS  (amendment 13) the round each memory call entry was served at over the churn (its
+                           waiter reserves the word's next entry under the kernel lock): red without the forcing words
+                           when 1% or more of the entries that waited reached round 4 (served there, or fell back), or at
+                           2 on any fallback; printed with them; the tries after a wait not served, the deferrals to a
+                           reservation and the stale reservations healed printed.
+              MEM-VFORK-WAIT  (amendment 12, a guard) six rounds, each a vfork child mapping and unmapping through its
+                           parent's group's end while a sibling's brk holds the parent's word (the group ended by another
+                           sibling, or in odd rounds by the holder straight after a grow, each timed from the child's
+                           start): every child finishes (one that never started is named so), no
+                           call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
+                           kernel lock ends at its own word (`mmoff ... moved`), else not forced, judged at 16 and
+                           printed at 2 (two processors: whether the group's end lands inside a wait is the
+                           scheduler's); printed in memplain.
+              MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
+                           sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
+                           line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
+                           else not forced, judged at 16 and printed at 2 (two processors: whether the exec lands inside a
+                           wait is the scheduler's); printed in memplain. Red by a kernel fault under the pollarea plant
+                           (amendment 11's poll of the area's word).
+              MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
+                           case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
+                           frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
+                           -EFAULT and nothing moved, read and write; a zero-length call; ONLCR at a run's first and last
+                           byte and at the last byte of room; a ^C in the middle of a master's write); not timed.
+              SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
+                           of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
+                           known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
 
 A row prints `PASS ROW tag: …` or `FAIL ROW tag: …`, a row this boot does not ask `NOT-ASKED ROW
 tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed.
@@ -222,14 +317,17 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-ONE', 'SMP-CAP', 'SMP-DEAD', 'SMP-PARK', 'SMP-END-NOOFF', 'SMP-PANIC-STOP', 'SMP-PANIC-TWO',
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
-        'LOCK-RANK-CLEAN', 'LOCK-WAIT']
+        'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
+        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
+        'MEM-PANIC-STOP', 'MEM-PTY-RUNS']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank'))
+                                                  'rank', 'memory', 'panicbusy'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--smp', required=True, type=int)
@@ -259,6 +357,11 @@ def fail(row, why, info=()):
 
 def ok(row, what):
     print(f'PASS {row} {tag}: {what}')
+
+
+def missed(row, what):
+    # stage 3a, unit 2: a prediction its readings falsified, kept in sight under its row's name: printed, never red
+    print(f'MISS {row} {tag}: {what}')
 
 
 def not_asked(rows, why):
@@ -333,21 +436,60 @@ def klock_parse(body):
     m = re.search(r'^klock-ledger tsc (\d+)$', body, re.M)
     if not m:
         return None
+    # stage 3a, unit 2: ` longwait W` (the processor's longest single wait for the lock, since the boot) where the
+    # kernel writes it, then (§13 (b)) ` in KEY` (the entry it waited in) and ` holder H[ KEY]` (the lock's holder as
+    # the wait began, with its open hold's key)
     cpus = {int(mm[1]): dict(spin=int(mm[2]), fresh=int(mm[3]), cont=int(mm[4]), hold=int(mm[5]), closed=int(mm[6]),
-                             longest=int(mm[7]), lkey=mm[8])
+                             longest=int(mm[7]), lkey=mm[8], longwait=int(mm[9]) if mm[9] else None, lwin=mm[10],
+                             lwholder=int(mm[11]) if mm[11] else None, lwhkey=mm[12])
             for mm in re.finditer(r'^cpu (\d+) spin (\d+) fresh (\d+) contended (\d+) hold (\d+) closed (\d+) '
-                                  r'longest (\d+) key (\S+)$', body, re.M)}
+                                  r'longest (\d+) key (\S+)(?: longwait (\d+))?(?: in (\S+))?(?: holder (\d+)(?: (\S+))?)?$',
+                                  body, re.M)}
     keys = {}
     # a key line: its holds (cycles, count), its entries' spin (cycles, takes), its longest hold since the boot, then
     # its switched and kernel-thread cycles when either is not 0; or, as the first test kernels wrote it, switched and
     # kthread (always) before the spin and no longest
+    # stage 3a, unit 2: ` shortest S` after the longest on the `test` key (the known hold's shortest)
     for mm in re.finditer(r'^key (\S+) hold (\d+) (\d+)(?: switched (\d+) kthread (\d+))? spin (\d+) (\d+)'
-                          r'(?: longest (\d+))?(?: switched (\d+) kthread (\d+))?$', body, re.M):
+                          r'(?: longest (\d+))?(?: shortest (\d+))?(?: switched (\d+) kthread (\d+))?$', body, re.M):
         g = [int(x) if x else 0 for x in mm.groups()[1:]]
-        keys[mm[1]] = dict(hold=(g[0], g[1]), switched=g[2] + g[7], kthread=g[3] + g[8], spin=(g[4], g[5]),
-                           longest=g[6] if mm[8] else None)
+        keys[mm[1]] = dict(hold=(g[0], g[1]), switched=g[2] + g[8], kthread=g[3] + g[9], spin=(g[4], g[5]),
+                           longest=g[6] if mm[8] else None, shortest=g[7] if mm[9] else None)
     more = re.search(r'^more (\d+)$', body, re.M)
-    return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0)
+    # stage 3a, unit 2 (pax#572): `longest since-read`: the keys' longest holds and the longest waits are counted since
+    # the previous read of the file, so a read's are its window's own (else since the boot)
+    window = re.search(r'^longest since-read$', body, re.M) is not None
+    # stage 3a, unit 2: the kernel's own TSC rate, measured at the boot against the HPET (the known hold is timed at it)
+    khz = re.search(r'^klock-ledger hz (\d+)$', body, re.M)
+    return dict(tsc=int(m[1]), cpus=cpus, keys=keys, more=int(more[1]) if more else 0, window=window,
+                khz=int(khz[1]) if khz else 0)
+
+
+# Stage 3a, unit 2, amendment 2: the memory calls' keys. Off the kernel lock, an unmap or protect asks shootdowns
+# without it, and a target inside another key's hold (interrupts off) answers only when that hold ends; SHOOT-EXPOSURE
+# prints the longest such hold per window against the wait's 1 s bound.
+MEM_KEYS = {'sys:9', 'sys:10', 'sys:11', 'sys:12', 'sys:25', 'sys:26', 'sys:28'}
+SHOOT_BOUND = 4000000000  # kernel/tlb's TSC_BOUND: a shootdown's wait, in TSC cycles (1 s at 4 GHz)
+# lockled's words taken off the kernel lock since stage 3a's second unit (KLOCK-LEDGER (d) allows one held per processor)
+OFF_LOCK_WORDS = ('shoot', 'frames', 'mm')
+
+
+def shoot_exposure(p1, hz, lead=True):
+    # the longest hold at the window's second read of a key other than the memory calls', kmain's first (`boot`) and the
+    # known hold (`test`); in the window where the kernel counts since the previous read, else since the boot
+    hz = p1.get('khz') or hz
+    best = None
+    for name, k in p1['keys'].items():
+        if name in MEM_KEYS or name in ('boot', 'test') or k.get('longest') is None:
+            continue
+        if best is None or k['longest'] > best[0]:
+            best = (k['longest'], name)
+    pre = 'the longest hold of a call other than the memory calls ' if lead else ''
+    if best is None or not hz:
+        return pre + 'not read (no key with a longest hold, or no rate)'
+    ms = best[0] / hz * 1000
+    return (f'{pre}{ms:.2f} ms ({best[1]}), {"in the window" if p1.get("window") else "since the boot"}, '
+            f'{ms / 1000:.4f} of the 1 s bound')
 
 
 def klock_delta(b, e):
@@ -356,43 +498,291 @@ def klock_delta(b, e):
     z = dict(hold=(0, 0), switched=0, kthread=0, spin=(0, 0))
     cpus = {i: {k: c[k] - b['cpus'].get(i, {}).get(k, 0) for k in ('spin', 'fresh', 'cont', 'hold', 'closed')}
             for i, c in e['cpus'].items()}
+    for i, c in e['cpus'].items():  # stage 3a, unit 2: the longest single wait, e's (a maximum since the boot), and
+        for k in ('longwait', 'lwin', 'lwholder', 'lwhkey'):  # the calls behind it (§13 (b)) where the kernel says them
+            cpus[i][k] = c.get(k)
     keys = {}
     for name, k in e['keys'].items():
         o = b['keys'].get(name, z)
         keys[name] = dict(hold=(k['hold'][0] - o['hold'][0], k['hold'][1] - o['hold'][1]),
                           switched=k['switched'] - o['switched'], kthread=k['kthread'] - o['kthread'],
                           spin=(k['spin'][0] - o['spin'][0], k['spin'][1] - o['spin'][1]), longest=k.get('longest'))
-    return dict(wall=e['tsc'] - b['tsc'], cpus=cpus, keys=keys, more=max(b['more'], e['more']))
+    return dict(wall=e['tsc'] - b['tsc'], cpus=cpus, keys=keys, more=max(b['more'], e['more']), window=e.get('window'))
 
 
 # px166 (stage 3a, unit 1): the lock ledger's lines in /proc/pax-klock, as the test build's lockled writes them:
 # `lock-ranks checked|off`, then `lock WORD cpu C took N gave G contended K spin S hold H longest L` per word and
 # processor that took it (every counter monotonic). None when the read has no `lock-ranks` line.
+# Stage 3a, unit 2: each per-processor line gains ` slow S longwait W` (takes over 10,000 cycles whose first look found
+# the word free and whose first exchange held: the host's, not a wait; the longest single wait since the boot), its
+# contended count is then the takes whose first look found the word held or whose first exchange failed, and
+# `lockall WORD took N gave G contended K slow S spin P hold H longest L longwait W cpu I` lines, each word summed over
+# the processors (the longest and the longest wait the largest, with the processor of the wait), come first, so the
+# page holds them at any processor count.
 def lock_parse(body):
     m = re.search(r'^lock-ranks (checked|off)$', body, re.M)
     if not m:
         return None
     words = {(mm[1], int(mm[2])): dict(took=int(mm[3]), gave=int(mm[4]), cont=int(mm[5]), spin=int(mm[6]),
-                                       hold=int(mm[7]), longest=int(mm[8]))
+                                       hold=int(mm[7]), longest=int(mm[8]), slow=int(mm[9] or 0),
+                                       longwait=int(mm[10]) if mm[10] else None)
              for mm in re.finditer(r'^lock (\S+) cpu (\d+) took (\d+) gave (\d+) contended (\d+) spin (\d+) hold (\d+) '
-                                   r'longest (\d+)$', body, re.M)}
-    return dict(checked=m[1] == 'checked', words=words)
+                                   r'longest (\d+)(?: slow (\d+) longwait (\d+))?$', body, re.M)}
+    # stage 3a, unit 2 (§13 (b), the holder's call word): the mm line's longest wait with ` in KEY` (the call it was
+    # made in) and ` holder H[ KEY]` (the holder's processor and call, read from kernel/tlb's spin); `mmcall KEY hold C
+    # N`, the mm class's holds summed over the processors by the call that held it (the four memory calls)
+    alls = {mm[1]: dict(took=int(mm[2]), gave=int(mm[3]), cont=int(mm[4]), slow=int(mm[5]), spin=int(mm[6]),
+                        hold=int(mm[7]), longest=int(mm[8]), longwait=int(mm[9]), lwcpu=int(mm[10]), lwin=mm[11],
+                        lwholder=int(mm[12]) if mm[12] else None, lwhkey=mm[13])
+            for mm in re.finditer(r'^lockall (\S+) took (\d+) gave (\d+) contended (\d+) slow (\d+) spin (\d+) '
+                                  r'hold (\d+) longest (\d+) longwait (\d+) cpu (\d+)(?: in (\S+))?'
+                                  r'(?: holder (\d+)(?: (\S+))?)?$', body, re.M)}
+    mmcall = {mm[1]: (int(mm[2]), int(mm[3])) for mm in re.finditer(r'^mmcall (\S+) hold (\d+) (\d+)$', body, re.M)}
+    # amendment 11: the mm class's spin under the kernel lock by the call it was made in (`mmspin mem C fault C exec C
+    # other C`: the memory calls' entries, user faults, execve, the rest) and the memory calls' entries' waits off the
+    # lock (`mmoff waits N cycles C longest L rounds R fallbacks F`), each summed over the processors
+    sp = re.search(r'^mmspin mem (\d+) fault (\d+) exec (\d+) other (\d+)$', body, re.M)
+    mmspin = dict(mem=int(sp[1]), fault=int(sp[2]), exec=int(sp[3]), other=int(sp[4])) if sp else None
+    # amendment 12: ` refused R moved M`, the entries refused after a wait (ended in place while they waited) and those
+    # that took a word other than the one they waited for (their area moved, or their space passed to them)
+    # amendment 13: ` served A B C D lost L deferred D healed H`, the entries served at rounds 1-4, the tries after a wait
+    # not served, the deferrals to a reservation and the stale reservations healed
+    of = re.search(r'^mmoff waits (\d+) cycles (\d+) longest (\d+) rounds (\d+) fallbacks (\d+)'
+                   r'(?: refused (\d+) moved (\d+))?(?: served (\d+) (\d+) (\d+) (\d+) lost (\d+) deferred (\d+) '
+                   r'healed (\d+))?$', body, re.M)
+    mmoff = dict(waits=int(of[1]), cycles=int(of[2]), longest=int(of[3]), rounds=int(of[4]), fallbacks=int(of[5]),
+                 refused=int(of[6]) if of[6] else None, moved=int(of[7]) if of[7] else None,
+                 served=tuple(int(of[i]) for i in range(8, 12)) if of[8] else None,
+                 lost=int(of[12]) if of[12] else None, deferred=int(of[13]) if of[13] else None,
+                 healed=int(of[14]) if of[14] else None) if of else None
+    return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
+                window=re.search(r'^longest since-read$', body, re.M) is not None,
+                # stage 3a, unit 2: the per-processor lines left out so the page holds every key
+                cpus_out=re.search(r'^lock-cpus left out$', body, re.M) is not None)
 
 
-def lock_wait(b, e, wall):
-    # each word over the window: its spin summed over the processors against the wall, contended and taken
+def lock_sums(lp):
+    # each word's counters over the processors: the lockall lines where the kernel writes them, else the per-processor
+    # lines summed (a kernel before them)
+    if lp.get('all'):
+        return lp['all']
+    out = {}
+    for (word, _i), c in lp['words'].items():
+        t = out.setdefault(word, dict(took=0, gave=0, cont=0, slow=0, spin=0, hold=0, longest=0, longwait=None, lwcpu=None))
+        for k in ('took', 'gave', 'cont', 'slow', 'spin', 'hold'):
+            t[k] += c[k]
+        t['longest'] = max(t['longest'], c['longest'])
+    return out
+
+
+def lock_wait(b, e, wall, hz=0):
+    # each word over the window: its spin summed over the processors against the wall, contended (and, where the
+    # kernel writes them, slow), taken, and its longest single wait since the boot with the processor
+    return lock_wait_sum([(b, e)], wall, hz)
+
+
+def lock_wait_sum(pairs, wall, hz=0):
+    # lock_wait over several windows, each a (before, after) pair of reads (stage 3a, unit 2: the build's batches),
+    # summed against their walls; the longest single wait the largest of the windows', with the calls behind it where
+    # the kernel writes them
+    agg = {}
+    for b, e in pairs:
+        sb, se = lock_sums(b), lock_sums(e)
+        for word, c in se.items():
+            o = sb.get(word, {})
+            t = agg.setdefault(word, dict(spin=0, cont=0, took=0, slow=0, lw=None))
+            for k in ('spin', 'cont', 'took', 'slow'):
+                t[k] += (c.get(k) or 0) - (o.get(k) or 0)
+            if c.get('longwait') is not None and (t['lw'] is None or c['longwait'] > t['lw']['longwait']):
+                t['lw'] = c
+    alls = all(e.get('all') for _b, e in pairs)
+    window = all(e.get('window') for _b, e in pairs)
     out = []
-    for word in sorted({w for w, _ in e['words']}):
-        sp = sum(c['spin'] - b['words'].get(k, {}).get('spin', 0) for k, c in e['words'].items() if k[0] == word)
-        ct = sum(c['cont'] - b['words'].get(k, {}).get('cont', 0) for k, c in e['words'].items() if k[0] == word)
-        tk = sum(c['took'] - b['words'].get(k, {}).get('took', 0) for k, c in e['words'].items() if k[0] == word)
-        out.append(f'{word} spin {100 * sp / wall if wall else 0:.2f}% of the window, {ct} contended, {tk} taken')
+    for word in sorted(agg):
+        t = agg[word]
+        txt = f'{word} spin {100 * t["spin"] / wall if wall else 0:.2f}% of the window, {t["cont"]} contended, '
+        if alls:
+            txt += f'{t["slow"]} slow, '
+        txt += f'{t["took"]} taken'
+        c = t['lw']
+        if c is not None and hz:
+            txt += (f', longest single wait {"in the window" if window else ""}'.rstrip() +
+                    f' {c["longwait"] / hz * 1e6:.1f} us (cpu {c["lwcpu"]}{who(c)})')
+        out.append(txt)
     return out or ['no word taken']
 
 
+def who(c):
+    # stage 3a, unit 2 (§13 (b), the holder's call word): the call a longest wait was made in and its holder's
+    # processor and call, where the kernel writes them ('' where it writes neither)
+    s = f', in {c["lwin"]}' if c.get('lwin') else ''
+    if c.get('lwholder') is not None:
+        s += f'; the holder cpu {c["lwholder"]}' + (f' in {c["lwhkey"]}' if c.get('lwhkey') else '')
+    return s
+
+
+MM_CALLS = {'sys:9': 'mmap', 'sys:10': 'mprotect', 'sys:11': 'munmap', 'sys:12': 'brk'}
+
+
+def entry_offlock(pairs, wall, hz):
+    # amendment 11: over the windows, the memory calls' entries' spin for an mm word under the kernel lock (its part
+    # of the wall), the spin by the waiter's call, and the entries' waits off the lock; None where a read has no
+    # `mmspin` line
+    if not pairs or any(b.get('mmspin') is None or e.get('mmspin') is None for b, e in pairs):
+        return None
+    sp = {k: sum(e['mmspin'][k] - b['mmspin'][k] for b, e in pairs) for k in ('mem', 'fault', 'exec', 'other')}
+    by = (f"the mm spin under the lock by the waiter's call: the memory calls {100 * sp['mem'] / wall:.2f}%, faults "
+          f"{100 * sp['fault'] / wall:.2f}%, execve {100 * sp['exec'] / wall:.2f}%, other {100 * sp['other'] / wall:.2f}%")
+    off = 'no `mmoff` line'
+    if all(b.get('mmoff') is not None and e.get('mmoff') is not None for b, e in pairs):
+        o = {k: sum(e['mmoff'][k] - b['mmoff'][k] for b, e in pairs) for k in ('waits', 'cycles', 'fallbacks')}
+        lg = max(e['mmoff']['longest'] for _b, e in pairs)
+        rd = max(e['mmoff']['rounds'] for _b, e in pairs)
+        off = (f"off the lock: {o['waits']} waits, the longest {lg / hz * 1000 if hz else 0:.2f} ms, at most {rd} rounds, "
+               f"{o['fallbacks']} fallbacks")
+    return dict(share=sp['mem'] / wall if wall else 0.0, by=by, off=off)
+
+
+def entry_rounds(pairs):
+    # amendment 13: over the windows, the entries served at rounds 1-4, the fallbacks, the tries after a wait not served,
+    # the deferrals and the stale reservations healed; None where a read has no round counts
+    if not pairs or any((b.get('mmoff') or {}).get('served') is None or (e.get('mmoff') or {}).get('served') is None
+                        for b, e in pairs):
+        return None
+    sv = [sum(e['mmoff']['served'][i] - b['mmoff']['served'][i] for b, e in pairs) for i in range(4)]
+    o = {k: sum(e['mmoff'][k] - b['mmoff'][k] for b, e in pairs) for k in ('fallbacks', 'lost', 'deferred', 'healed')}
+    return dict(served=sv, **o)
+
+
+def mm_calls(pairs, hz):
+    # stage 3a, unit 2: the mm class's holds by the call that held them over the windows, and the mean mmap hold
+    # against the split's prediction (within 20% of the trunk's 3.7-5.3 ms, 2.96-6.36; falsified if it doubles, past
+    # twice 3.7-5.3, 7.4-10.6), printed
+    mc = {}
+    for b, e in pairs:
+        for k, (cy, n) in e.get('mmcall', {}).items():
+            o = b.get('mmcall', {}).get(k, (0, 0))
+            t = mc.get(k, (0, 0))
+            mc[k] = (t[0] + cy - o[0], t[1] + n - o[1])
+    if not mc:
+        return '; no mm hold by call (no mmcall line): the mean mmap hold not read'
+    if not hz:
+        return '; the mm holds by call: no TSC rate to time them'
+    parts = [f'{MM_CALLS.get(k, k)} ({k}) {n} at {cy / n / hz * 1000:.2f} ms'
+             for k, (cy, n) in sorted(mc.items(), key=lambda kv: int(kv[0].split(':')[1])) if n]
+    txt = '; the mm holds by call: ' + (', '.join(parts) if parts else 'none in the windows')
+    cy, n = mc.get('sys:9', (0, 0))
+    if not n:
+        return txt + '; no mmap among them: the mean mmap hold not read'
+    m = cy / n / hz * 1000
+    dbl = 'no' if m < 7.4 else 'yes' if m > 10.6 else 'in the band'
+    return txt + (f'; the mean mmap hold {m:.2f} ms (the prediction: within 20% of 3.7-5.3 ms, 2.96-6.36: '
+                  f'{"held" if 2.96 <= m <= 6.36 else "NOT held"}; falsified at twice 3.7-5.3, 7.4-10.6: {dbl})')
+
+
+def klock_longwait(d, hz):
+    # the kernel lock's longest single wait since the boot over the processors, with the processor ('' where the
+    # kernel writes none)
+    lw = [(c['longwait'], i) for i, c in d['cpus'].items() if c.get('longwait') is not None]
+    if not lw or not hz:
+        return ''
+    w, i = max(lw)
+    c = d['cpus'][i]
+    return (f'; longest single wait {"in the window" if d.get("window") else "since the boot"} {w / hz * 1e6:.1f} us '
+            f'(cpu {i}{who(c)})')
+
+
+def mm_off_klock(d, keys, name, over, where, miss=False):
+    # MM-OFF-KLOCK's verdict on the window `d`. Stage 3a, unit 2: where the page left keys out (`more N`), an asked key
+    # absent cannot be read as 0.00 (red, unreadable), and an asked key present gives an upper bound (the left-out keys'
+    # holds would only lower its share). `miss`: the ledger kind's reading, the prediction the split's note made and
+    # its first readings falsified (0.09-0.10), printed under the row's name (`MISS` at or over the bound), never red
+    more = d.get('more', 0)
+    absent = [k for k in keys if k not in d['keys']]
+    if more and absent:
+        (missed if miss else fail)('MM-OFF-KLOCK', f'the page left out {more} keys {where}, {name} among them: its share '
+                                                   f'cannot be read')
+        return
+    sh = mm_share(d, keys)
+    txt = f"{name} {sh:.2f} of the kernel lock's hold cycles{over}"
+    note = f'; an upper bound: the page left out {more} keys' if more else ''
+    if sh >= 0.05 and miss:
+        missed('MM-OFF-KLOCK', txt + f' (0.05 at most{note}: the prediction notes/smp-mm-lock.md made for the split, '
+                                     f'falsified; printed, not gated)')
+    elif sh >= 0.05:
+        fail('MM-OFF-KLOCK', txt + f' (0.05 at most{note})')
+    else:
+        ok('MM-OFF-KLOCK', txt + f' (under 0.05{note})' + (' (printed, not gated: the prediction notes/smp-mm-lock.md '
+                                                            'made for the split)' if miss else ''))
+
+
+def mm_munmap_hold(d, hz):
+    # MM-MUNMAP-HOLD (stage 3a, unit 2, the claim on what the split changes): munmap's time under the kernel lock a
+    # call in the ledger kind, against getpid's mean hold in the same window. The ledger worker makes eight getpid calls
+    # to each munmap (probe.c's ledger_worker), so munmap's calls are getpid's holds over eight, and the ratio is eight
+    # times munmap's hold cycles over getpid's. Three at most: off the lock a munmap holds it twice (the entry's checks
+    # and give, the retake to the return), each about a getpid; under it (the trunk) a call held it 120 getpids' worth.
+    # A key asked for that the page left out is red as unreadable; gated where the timed bounds are, printed elsewhere.
+    row = 'MM-MUNMAP-HOLD'
+    more = d.get('more', 0)
+    m, g = d['keys'].get('sys:11'), d['keys'].get('sys:39')
+    if m is not None and not m['hold'][0]:
+        ok(row, 'munmap (sys:11) held the kernel lock 0 cycles in the window')
+        return
+    if more and (m is None or g is None):
+        lost = ' and '.join(f'no {nm}' for nm, k in (('munmap (sys:11)', m), ('getpid (sys:39)', g)) if k is None)
+        fail(row, f"the page left out {more} keys at the window's end and kept {lost}: munmap's hold a call cannot be "
+                  f"read")
+        return
+    if m is None:
+        ok(row, 'munmap (sys:11) never held the kernel lock in the window')
+        return
+    if g is None or not g['hold'][0] or not g['hold'][1]:
+        fail(row, "no getpid (sys:39) holds in the window to count munmap's calls by (eight to each)")
+        return
+    calls = g['hold'][1] / 8
+    per, each = m['hold'][0] / calls, g['hold'][0] / g['hold'][1]
+    x = per / each
+
+    def us(c):
+        return f'{c / hz * 1e6:.1f} us' if hz else f'{c:.0f} cycles'
+    txt = (f'munmap (sys:11) {us(per)} under the kernel lock a call ({m["hold"][1]} holds over {calls:.0f} calls), '
+           f'{x:.2f} getpid holds ({us(each)} each)')
+    if x <= 3.0:
+        ok(row, txt + ' (3 at most)')
+    elif TIMED:
+        fail(row, txt + ' (3 at most)')
+    else:
+        ok(row, txt + f' (3 at most; {UNTIMED})')
+
+
+def mm_klock_use(use, wall_ms):
+    # MM-KLOCK-USE (stage 3a, unit 2, the claim on what the split changes): the kernel lock's held fraction of the
+    # ledger kind's window, the processors' holds summed over the wall (KLOCK-LEDGER's (b)). Under 0.35 at 2 (the trunk
+    # 0.98, the split's first readings 0.17-0.18); printed at 4 (0.35 at the split's third), and printed where the
+    # timed bounds are not held
+    row = 'MM-KLOCK-USE'
+    txt = f'the kernel lock held {use:.2f} of the {wall_ms:.0f} ms window'
+    if N != 2:
+        ok(row, txt + f' (printed at {N}; the bound, 0.35, is at 2)')
+    elif use < 0.35:
+        ok(row, txt + ' (under 0.35 at 2)')
+    elif TIMED:
+        fail(row, txt + ' (under 0.35 at 2)')
+    else:
+        ok(row, txt + f' (under 0.35 at 2; {UNTIMED})')
+
+
+def mm_share(d, keys):
+    # the named keys' hold cycles against every key's, over a window (0 when nothing was held)
+    tot = sum(k['hold'][0] for k in d['keys'].values())
+    return sum(d['keys'].get(k, dict(hold=(0, 0)))['hold'][0] for k in keys) / tot if tot else 0.0
+
+
 def klock_wait(d):
-    # each processor's spin over the window's wall, in whole percent
-    return [round(100 * d['cpus'][i]['spin'] / d['wall']) if d['wall'] else 0 for i in sorted(d['cpus'])]
+    # each processor's spin over the window's wall, to a tenth of a percent (amendment 11: a falsifier at 30% is read
+    # against 30.0, not a rounded 30)
+    return [round(100 * d['cpus'][i]['spin'] / d['wall'], 1) if d['wall'] else 0.0 for i in sorted(d['cpus'])]
 
 
 def klock_holds(d, hz, top=6):
@@ -414,7 +804,7 @@ def klock_holds(d, hz, top=6):
             continue
         mean = f'{c / n / hz * 1e6:.1f} us' if n and hz else '-'
         if k.get('longest') is not None and hz:
-            mean += f', longest since the boot {k["longest"] / hz * 1000:.2f} ms'
+            mean += f', longest {"in the window" if d.get("window") else "since the boot"} {k["longest"] / hz * 1000:.2f} ms'
         parts = ''.join(f', {kind} {k[kind] / c:.2f}' for kind in ('switched', 'kthread') if k[kind])
         out.append(f'{name} {c / tot:.2f} of the holds, {n} at {mean}{parts}' if tot else name)
     return out
@@ -937,10 +1327,31 @@ elif a.kind in ('panic', 'panic2'):
     firsts = re.findall(r'PANIC testwords: a test panic, cpu ', text)
     seconds = re.findall(r"\(a second panic, cpu \d+'s first\): testwords: a test panic", text)
     want2 = 1 if a.kind == 'panic2' else 0
+    # pax#594: under `pax.panictest=2` the two targets of op 3 meet before either panics (the test form's rendezvous),
+    # so neither panic's STOP can take the other's unread op 3; a target whose bound passes panics alone and says so.
+    # Under TCG a vCPU can be off its host CPU that long: printed there, one panic read; red under KVM
+    alone = re.findall(r'testwords: a test panic alone \(the other target was not in within \d+ ms\), cpu ', text)
     if 'SMP-PANIC spinners' not in text:
         why.append('the spinners never started')
-    if len(firsts) != 1 or len(seconds) != want2:
-        why.append(f'{len(firsts)} first and {len(seconds)} second test panics, want 1 and {want2}')
+    # pax#594: `pax.panicslow=MS` (the test kernel's start line says it) holds CPU 1 busy, interrupts off, while op 3
+    # comes: the race the rendezvous closes, made certain; the boot must say it was forced
+    if re.search(r'^testwords: pax\.panicslow=', text, re.M) and not re.search(
+            r'^testwords: panicslow: cpu 1 busy \d+ ms, interrupts off; op 3 to cpus 1 and 2$', text, re.M):
+        nf = re.search(r'^testwords: panicslow: not forced.*$', text, re.M)
+        why.append(f'pax.panicslow given, {nf[0] if nf else "and no `testwords: panicslow` line"}')
+    if alone and not TIMED:
+        # one target alone: it owns the machine (and the other, if it read its op later, is a second panic), or the
+        # other owns it and it is the second; either way one owner's text, one alone, at most one second
+        owners = re.findall(r'PANIC testwords: a test panic(?:, cpu | alone \()', text)
+        info.append(f'the rendezvous timed out, one test panic alone (printed, not gated: {UNTIMED})')
+        if len(alone) != 1 or len(owners) != 1 or len(seconds) > 1:
+            why.append(f'{len(owners)} owner, {len(alone)} alone and {len(seconds)} second test panics, want one '
+                       f'owner and one alone')
+    else:
+        if alone:
+            why.append(f'the rendezvous timed out under KVM: {len(alone)} test panic(s) alone')
+        if len(firsts) != 1 or len(seconds) != want2:
+            why.append(f'{len(firsts)} first and {len(seconds)} second test panics, want 1 and {want2}')
     late = re.findall(r'^cpus: cpu \d+ did not stop for the panic$', text, re.M)
     ds = [parse_dump(d) for d in dumps()]
     last = ds[-1] if ds else {}
@@ -956,8 +1367,59 @@ elif a.kind in ('panic', 'panic2'):
         info.append(f'{UNTIMED}; {facts}')
     if why:
         fail(row, why[0], why[1:] + info)
+    elif alone and not TIMED:
+        ok(row, f'the rendezvous timed out, one test panic alone and {len(seconds)} second (printed, not gated: '
+                f'{UNTIMED})')
     else:
         ok(row, f'{1 + want2} test panic{"s" if want2 else ""}, one owner; every processor stopped, interrupts off')
+elif a.kind == 'panicbusy':
+    # amendment 15: a panic's STOP while an off-lock requester (B) waits on a processor busy under the kernel lock (A):
+    # B's wait must answer its own STOP (B stopped, never named late) and count a STOPPED target as answered (no second
+    # panic `did not answer a shootdown` once A answers the STOP that overwrote B's request)
+    row = 'MEM-PANIC-STOP'
+    why, info = [], []
+    pb = re.search(r'^testwords: panicbusy: cpu (\d+) busy under the kernel lock, interrupts off; a request waits on it '
+                   r'from cpu (\d+); op 3 to cpu (\d+)$', text, re.M)
+    late = [int(k) for k in re.findall(r'^cpus: cpu (\d+) did not stop for the panic$', text, re.M)]
+    if not pb:
+        nf = re.search(r'^testwords: panicbusy: .*$', text, re.M)
+        why.append(f'not forced: {nf[0]}' if nf else 'no `testwords: panicbusy` line (the slow call never ran under '
+                                                     '`pax.panicbusy`)')
+    else:
+        ca, cb, cc = (int(x) for x in pb.groups())
+        if cb in late:
+            why.append(f'the requester, cpu {cb}, did not stop for the panic: its wait for cpu {ca} (busy under the '
+                       f'kernel lock) did not answer its own STOP')
+        seconds = re.findall(r'^.*\(a second panic, cpu \d+\'s first\).*$', text, re.M)
+        if seconds:
+            why.append(f'a second panic: {seconds[0]}')
+        if 'did not answer a shootdown' in text and not seconds:
+            why.append('`did not answer a shootdown` said')
+        firsts = re.findall(r'PANIC testwords: a test panic, cpu ', text)
+        if len(firsts) != 1:
+            why.append(f'{len(firsts)} test panics, want 1 (op 3 to cpu {cc})')
+        if not re.search(r'^panic: halt$', text, re.M):
+            why.append('no `panic: halt`')
+        others = [k for k in late if k not in (ca, cb)]
+        ds = [parse_dump(d) for d in dumps()]
+        last = ds[-1] if ds else {}
+        wrong = [(k, hex(c.get('rip') or 0), c.get('hlt'), hex(c.get('rfl') or 0)) for k, c in sorted(last.items())
+                 if not (c.get('hlt') == 1 and c.get('rfl') is not None and not c['rfl'] & 0x200
+                         and (c.get('rip') or 0) >= KERNEL)]
+        facts = (f'the busy cpu {ca} {"late, as it may be (it answers when its call ends)" if ca in late else "stopped"}; '
+                 f'other late {others or "none"}; not halted with interrupts off: {wrong or ("none" if ds else "no dumps")}')
+        if TIMED:
+            if others:
+                why.append(f'processors late for the panic\'s stop: {others}')
+            if not ds or len(last) != N or wrong:
+                why.append(f'not every processor halted with interrupts off: {wrong or len(last)}')
+        else:
+            info.append(f'{UNTIMED}; {facts}')
+    if why:
+        fail(row, why[0], why[1:] + info)
+    else:
+        ok(row, f'the panic\'s STOP met cpu {cb}\'s wait for cpu {ca}, busy under the kernel lock: cpu {cb} stopped, no '
+                f'second panic; {facts}')
 elif a.kind == 'testwords':
     # the shipped kernel given both test words: each ignored by name, root's power-off powers off, no PANIC,
     # and no test op or test panic in its ELF
@@ -1376,18 +1838,21 @@ elif a.kind == 'build':
         ok('SMP-BUILD', fig + ('' if a.scaling == 'gate' or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
     # px166 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
     # three windows summed, printed (KLOCK-WAIT, KLOCK-HOLDS), never gated here (KLOCK-LEDGER is the ledger kind's)
-    snaps = {}
+    snaps, locks = {}, {}
     for mm in re.finditer(r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) begin\n(.*?)^BENCH KLOCK round=\1 '
                           r'jobs=\2 at=\3 end$', text, re.M | re.S):
         snaps[(int(mm[1]), int(mm[2]), mm[3])] = klock_parse(mm[4])
+        locks[(int(mm[1]), int(mm[2]), mm[3])] = lock_parse(mm[4])  # stage 3a, unit 2: the lock ledger, where it is
     if snaps:
         hz, waits, holds = tsc_hz(), [], []
+        mm_tot, mm_word = None, ''
         for j in sorted({k[1] for k in snaps}):
             ds = [klock_delta(snaps[(r, j, 'before')], snaps[(r, j, 'after')]) for r in range(3)
                   if snaps.get((r, j, 'before')) and snaps.get((r, j, 'after'))]
             if not ds:
                 continue
-            tot = dict(wall=sum(d['wall'] for d in ds), cpus={}, keys={})
+            # pax#572: the batches' longest holds are their windows' where every read counts since the one before
+            tot = dict(wall=sum(d['wall'] for d in ds), cpus={}, keys={}, window=all(d.get('window') for d in ds))
             for d in ds:
                 for i, c in d['cpus'].items():
                     t = tot['cpus'].setdefault(i, dict(spin=0, fresh=0, cont=0, hold=0, closed=0))
@@ -1402,6 +1867,9 @@ elif a.kind == 'build':
                     if k.get('longest') is not None:
                         t['longest'] = max(t['longest'] or 0, k['longest'])
             word = {1: 'one job', 2: 'two jobs', 3: 'three jobs', 4: 'four jobs'}.get(j, f'{j} jobs')
+            mm_tot, mm_word = tot, word  # the most jobs last (stage 3a, unit 2: MM-OFF-KLOCK)
+            mm_pairs = [(locks[(r, j, 'before')], locks[(r, j, 'after')]) for r in range(3)
+                        if locks.get((r, j, 'before')) and locks.get((r, j, 'after'))]
             if not tot['cpus']:
                 waits = ['one processor: the ledger writes no cpu lines there, so no spin']
             else:
@@ -1410,6 +1878,39 @@ elif a.kind == 'build':
             holds.append(f'{word}: ' + '; '.join(klock_holds(tot, hz)))
         ok('KLOCK-WAIT', '; '.join(waits) + ' (printed)')
         ok('KLOCK-HOLDS', ' | '.join(holds) + ' (printed)')
+        # stage 3a, unit 2: brk and mmap together under 0.05 of the kernel lock's hold cycles at the most jobs
+        if N == 1:
+            not_asked(['MM-OFF-KLOCK'], "one processor, one job: the bound is four jobs'")
+        elif mm_tot is not None:
+            mm_off_klock(mm_tot, ('sys:12', 'sys:9'), f'{mm_word}: brk (sys:12) and mmap (sys:9)', '', 'in the batches')
+        # stage 3a, unit 2 (the dev take before the record): LOCK-WAIT over the most jobs' batches, where the test
+        # kernel writes the lock ledger, with the mm class's holds by call and the mean mmap hold (printed); and the
+        # kernel lock's use there against the split's prediction (0.15-0.35, falsified over 0.5), printed as a named
+        # miss when over it, never red
+        if N > 1 and mm_tot is not None and mm_pairs:
+            ok('LOCK-WAIT', f'{mm_word}: ' + '; '.join(lock_wait_sum(mm_pairs, mm_tot['wall'], hz)) +
+               mm_calls(mm_pairs, hz) + ' (printed)')
+            # amendment 11: the build's convoy is not the memory calls' entries' (MM-OFF-KLOCK's 0.01): printed, with the
+            # prediction for the take before the change (under 1% of the window)
+            en = entry_offlock(mm_pairs, mm_tot['wall'], hz)
+            if en is None:
+                not_asked(['MM-ENTRY-OFFLOCK'], 'no `mmspin` line (a test kernel before the entry\'s instrument)')
+            else:
+                ok('MM-ENTRY-OFFLOCK', f"{mm_word}: the memory calls' entries spun {100 * en['share']:.2f}% of the batches' "
+                                       f"window for an mm word under the kernel lock; {en['by']} (printed: the prediction "
+                                       f"under 1%: {'held' if en['share'] < 0.01 else 'NOT held'})")
+        if N == 1:
+            not_asked(['MM-BUILD-USE'], "one processor: the lock's use is the most jobs'")
+        elif mm_tot is not None and mm_tot['cpus'] and mm_tot['wall']:
+            use = sum(c['hold'] for c in mm_tot['cpus'].values()) / mm_tot['wall']
+            txt = f"{mm_word}: the kernel lock held {use:.2f} of the batches' window (0.15-0.35 predicted, falsified over 0.5"
+            if use > 0.5:
+                missed('MM-BUILD-USE', txt + ': the prediction notes/smp-mm-lock.md made for the split, falsified; printed, '
+                                             'not gated)')
+            else:
+                ok('MM-BUILD-USE', txt + '; printed, not gated)')
+    else:
+        not_asked(['MM-OFF-KLOCK', 'MM-BUILD-USE'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
 
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
@@ -1447,7 +1948,13 @@ elif a.kind == 'ledger':
         ch = sum(c['hold'] for c in d['cpus'].values())
         kn = sum(k['hold'][1] for k in d['keys'].values())
         cn = sum(c['closed'] for c in d['cpus'].values())
-        if kh != ch or kn != cn:
+        # stage 3a, unit 2: a read whose keys did not fit the page (`more N`) cannot be summed: the page is red, not
+        # the closure
+        left = [(r, parsed[r]['more']) for r in (0, 1) if parsed[r]['more']]
+        if left:
+            why.append('; '.join(f'(a) the page left out {m} keys at read {r}' for r, m in left) +
+                       ': the keys\' holds cannot be summed against the processors\'')
+        elif kh != ch or kn != cn:
             why.append(f'(a) closure: the keys\' holds {kh} cycles in {kn} against the processors\' {ch} in {cn}')
         use = ch / d['wall'] if d['wall'] else 0
         if use > 1.01:
@@ -1458,7 +1965,26 @@ elif a.kind == 'ledger':
         each = t[0] / t[1] / hz * 1000 if t[1] and hz else 0
         longest = parsed[1]['cpus'].get(0, {}).get('longest', 0) / hz * 1000 if hz else 0
         hold_txt = f'the known hold {t[1]} times, {each:.1f} ms each'
-        if parsed[1]['cpus'].get(0, {}).get('lkey') == 'boot':
+        # stage 3a, unit 2: where the kernel says its own rate and the known hold's shortest, (c) gates the count and
+        # the shortest within 19.0-21.0 ms at that rate (a host's stall only lengthens a hold); the longest printed
+        kz = parsed[1].get('khz', 0)
+        tk = parsed[1]['keys'].get('test', {})
+        if left and 'test' not in parsed[1]['keys']:
+            why.append('(c) the known hold\'s key left out by the page')
+        elif kz and tk.get('shortest') is not None and t[1]:
+            sh = tk['shortest'] / kz * 1000
+            lg = (tk.get('longest') or 0) / kz * 1000
+            hold_txt = (f'the known hold {t[1]} times, the shortest {sh:.1f} ms at the kernel\'s {kz / 1e9:.3f} GHz, the '
+                        f'longest {lg:.1f} ms')
+            if not lo <= t[1] <= hi:
+                why.append(f'(c) the known hold: {t[1]} of {lo}-{hi} `test` holds counted in the {secs:.1f} s window')
+            elif not 19.0 <= sh <= 21.0:
+                if TIMED:
+                    why.append(f'(c) the known hold: the shortest {sh:.1f} ms (want 19.0-21.0 at the kernel\'s '
+                               f'{kz / 1e9:.3f} GHz), the longest {lg:.1f} ms')
+                else:
+                    hold_txt += f' (printed: {accel() or "no accelerator said"})'
+        elif parsed[1]['cpus'].get(0, {}).get('lkey') == 'boot':
             why.append(f"(c) cpu 0's longest hold is kmain's first (`boot`, {longest:.1f} ms), which the longest must "
                        f'leave out')
         elif not lo <= t[1] <= hi:
@@ -1475,6 +2001,7 @@ elif a.kind == 'ledger':
         # ranks checked and every word given back as often as taken on every processor; LOCK-WAIT printed
         if a.lockled:
             lp = {r: lock_parse(reads[r]) for r in (0, 1)}
+            inflight = []
             if not all(lp.values()):
                 why.append('(d) no lock ledger in /proc/pax-klock (no `lock-ranks` line)')
             else:
@@ -1482,16 +2009,36 @@ elif a.kind == 'ledger':
                     if not lp[r]['checked']:
                         why.append(f'(d) /proc/pax-klock says `lock-ranks off` at read {r}')
                     for (word, i), c in sorted(lp[r]['words'].items()):
-                        if c['took'] != c['gave']:
+                        # stage 3a, unit 2: shoot, frames and the mm class are taken off the kernel lock too, so a read
+                        # can find one held on a processor: one more taken than given, said
+                        if word in OFF_LOCK_WORDS and c['took'] == c['gave'] + 1:
+                            inflight.append(f'at read {r} {word} held off the kernel lock on cpu {i}')
+                        elif c['took'] != c['gave']:
                             why.append(f'(d) a word not given back: read {r}: {word} cpu {i} took {c["took"]} and '
                                        f'gave {c["gave"]}')
-                nw = len({w for w, _ in lp[1]['words']})
-                ncpu = len({i for _, i in lp[1]['words']})
+                    for word, c in sorted(lp[r]['all'].items()):  # stage 3a, unit 2: each word's sum
+                        held_off = word in OFF_LOCK_WORDS and 0 < c['took'] - c['gave'] <= N
+                        if c['took'] != c['gave'] and not held_off and not any(k[0] == word for k in lp[r]['words']):
+                            why.append(f'(d) a word not given back: read {r}: {word} took {c["took"]} and gave '
+                                       f'{c["gave"]}')
+                nw = len({w for w, _ in lp[1]['words']} | set(lp[1]['all']))
+                ncpu = len({i for _, i in lp[1]['words']}) or N
+                sums = '; the sums: the per-processor lines left out by the page' if lp[1].get('cpus_out') else ''
                 said[-1] += (f'; (d) every word given back as often as taken ({nw} word{"" if nw == 1 else "s"}, '
-                             f'{ncpu} processor{"" if ncpu == 1 else "s"})')
-                ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'])) + ' (printed)')
-        ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}% (printed)")
+                             f'{ncpu} processor{"" if ncpu == 1 else "s"}{sums})' + ''.join(f'; {x}' for x in inflight))
+                ok('LOCK-WAIT', '; '.join(lock_wait(lp[0], lp[1], d['wall'], hz)) + ' (printed)')
+        ok('KLOCK-WAIT', f"spin over the window's wall by processor {klock_wait(d)}%{klock_longwait(d, hz)} (printed)")
         ok('KLOCK-HOLDS', '; '.join(klock_holds(d, hz)) + ' (printed)')
+        ok('SHOOT-EXPOSURE', 'the window: ' + shoot_exposure(parsed[1], hz) + ' (printed)')  # amendment 2
+        # stage 3a, unit 2: munmap's share of the kernel lock's hold cycles over the window (0.78-0.86 before the
+        # split), predicted under 0.05 once it runs off the lock and read at 0.09-0.10: printed as a named miss. The
+        # claim on what the split changes: munmap's hold a call (MM-MUNMAP-HOLD) and the lock's use (MM-KLOCK-USE)
+        mm_off_klock(d, ('sys:11',), 'munmap (sys:11)', " over the window", "at the window's end", miss=True)
+        mm_munmap_hold(d, hz)
+        if d['cpus']:
+            mm_klock_use(use, d['wall'] / hz * 1000 if hz else 0)
+        else:
+            not_asked(['MM-KLOCK-USE'], 'no cpu lines (one processor): the lock\'s use is not said')
     bad = bad_lines()
     if bad:
         why.append(f'the kernel said: {bad[:3]}')
@@ -1562,6 +2109,419 @@ elif a.kind == 'build-cost':
                              f'three boots); noise one job {100 * noise[0]:.0f}%, four jobs {100 * noise[1]:.0f}% (the larger '
                              f'spread); {verdict} (printed)')
 
+elif a.kind == 'memory':
+    # stage 3a, unit 2: the memory calls, several processors at once. Each row's lines as the probe writes them
+    # (tests/mpx6-smp.d/probe.c's `memory` mode); the kernel lock's ledger read around the churn and the convoy.
+    hz = tsc_hz()
+    kreads = {int(mm[1]): mm[2] for mm in re.finditer(r'^SMP-MEM klock (\d+) begin\n(.*?)^SMP-MEM klock \1 end$',
+                                                       text, re.M | re.S)}
+    # MEM-FRAMES-EXACT
+    why = []
+    b4 = re.search(r'^SMP-MEM churn before free-kb (\d+)$', text, re.M)
+    af = re.search(r'^SMP-MEM churn after free-kb (\d+) settle-ms (\d+) left (\d+)$', text, re.M)
+    hd = re.search(r'^SMP-MEM churn processes (\d+) threads (\d+) ms (\d+)$', text, re.M)
+    # pax#572: each churner thread's slowest call, where the probe names it: the call, its pages, its microseconds, the
+    # APIC ID it ran on before and after
+    ch = [dict(pid=int(m[1]), tid=int(m[2]), ops=int(m[3]), corrupt=int(m[4]), failed=int(m[5]),
+               slow=(m[6], int(m[7]), int(m[8]), m[9], m[10]) if m[6] else None) for m in
+          re.finditer(r'^SMP-MEM churner pid (\d+) tid (\d+) ops (\d+) mmap \d+ munmap \d+ mprotect \d+ brk \d+ '
+                      r'corrupt (\d+) failed (\d+)(?: slowest (\w+) pages (\d+) us (\d+) apic (\d+) (\d+))?$', text, re.M)]
+    if not (b4 and af and hd):
+        why.append('the churn\'s lines missing: ' + ', '.join(n for n, m in (('before', b4), ('after', af),
+                                                                             ('processes', hd)) if not m))
+    else:
+        bk, ak = int(b4[1]), int(af[1])
+        if ak != bk:
+            why.append(f'free memory after the churn {ak} kB, before it {bk} kB: {abs(ak - bk)} kB '
+                       f'{"lost" if ak < bk else "gained"}')
+        if int(af[3]):
+            why.append(f'{af[3]} processors still ran a churner after the settle')
+        if len(ch) != int(hd[2]) or not ch:
+            why.append(f'{len(ch)} of {hd[2]} churner lines')
+    for c in ch:
+        if c['corrupt']:
+            why.append(f'a churner found another\'s stamp in its pages: pid {c["pid"]} tid {c["tid"]} corrupt {c["corrupt"]}')
+        if c['failed']:
+            why.append(f'a churner\'s calls failed: pid {c["pid"]} tid {c["tid"]} failed {c["failed"]}')
+        if not c['ops']:
+            why.append(f'a churner made no call: pid {c["pid"]} tid {c["tid"]}')
+    # stage 3a, unit 2 (§7): the frames audit (/proc/pax-frames, the test build's), read halfway through the churn
+    aud = re.search(r'^SMP-MEM audit begin\n(.*?)^SMP-MEM audit end$', text, re.M | re.S)
+    am = re.search(r'^frames-audit spaces (\d+) leaves (\d+) unmarked (\d+) doubled (\d+) outside (\d+) exempt (\d+)$',
+                   aud[1], re.M) if aud else None
+    if not aud:
+        why.append('no frames audit (`SMP-MEM audit`)')
+    elif not am:
+        why.append(f'the audit: {(aud[1].strip().splitlines() or ["(empty)"])[0][:120]}')
+    else:
+        if int(am[3]):
+            why.append(f'the audit: {am[3]} leaves map a frame kernel/frames holds free')
+        if int(am[4]):
+            why.append(f'the audit: {am[4]} frames in two leaves')
+        if int(am[5]):
+            why.append(f'the audit: {am[5]} leaves map a frame outside kernel/frames\' span')
+        if not int(am[2]):
+            why.append('the audit: no user leaf in any space (read when no churner ran)')
+    if why:
+        fail('MEM-FRAMES-EXACT', '; '.join(why[:4]), why[4:])
+    else:
+        sl = max((c for c in ch if c['slow']), key=lambda c: c['slow'][2], default=None)
+        slow = ''
+        if sl:
+            op, pg, us, a0, a1 = sl['slow']
+            slow = (f'; the slowest call: {op} of {pg} pages, {us / 1000:.1f} ms (pid {sl["pid"]} tid {sl["tid"]}), on apic '
+                    f'{a0} before it and apic {a1} after')
+        ok('MEM-FRAMES-EXACT', f'free memory {b4[1]} kB before the churn and after it (settled in {af[2]} ms); '
+                               f'{len(ch)} threads of {hd[1]} processes, {sum(c["ops"] for c in ch)} calls, no stamp of '
+                               f'another found; the audit halfway: {am[2]} leaves in {am[1]} spaces, every frame marked '
+                               f'used, none in two leaves ({am[6]} a file\'s or copy-on-write){slow}')
+    # MEM-BRK-ONE
+    why = []
+    bb = re.search(r'^SMP-MEM brk before free-kb (\d+)$', text, re.M)
+    br = re.search(r'^SMP-MEM brk rounds (\d+) base (\S+) final (\S+) pages (\d+) below-ok (\d+) above-faulted (\w+)$',
+                   text, re.M)
+    ba_ = re.search(r'^SMP-MEM brk after free-kb (\d+) settle-ms (\d+) left (\d+)$', text, re.M)
+    if not (bb and br and ba_):
+        why.append('the brk race\'s lines missing')
+    else:
+        if br[5] != br[4]:
+            why.append(f'{br[5]} of the {br[4]} pages under the final break read and written')
+        if br[6] != 'yes':
+            why.append('the page above the final break did not fault')
+        if ba_[1] != bb[1]:
+            why.append(f'free memory after the race {ba_[1]} kB, before it {bb[1]} kB')
+        if int(ba_[3]):
+            why.append(f'{ba_[3]} processors still ran the racing process after the settle')
+    if why:
+        fail('MEM-BRK-ONE', '; '.join(why))
+    else:
+        ok('MEM-BRK-ONE', f'two threads, {br[1]} moves of the break each: the final break {br[3]}, all {br[4]} pages under '
+                          f'it read and written, the page above it faulted; free memory {bb[1]} kB before and after')
+    # MEM-TLB
+    why = []
+    tl = re.search(r'^SMP-MEM tlb rounds (\d+) faulted (\d+) stale (\d+) timeout (\d+) apart (\d+)$', text, re.M)
+    if not tl:
+        why.append('no `SMP-MEM tlb` line')
+    else:
+        r_, f_, s_, t_ = (int(tl[i]) for i in (1, 2, 3, 4))
+        if r_ != 64:
+            why.append(f'{r_} of 64 rounds')
+        if s_:
+            why.append(f'{s_} of {r_} rounds read the page after its unmap returned')
+        if t_:
+            why.append(f'{t_} rounds neither faulted nor read in 5 s')
+        if f_ + s_ + t_ != r_:
+            why.append(f'{f_} faulted, {s_} stale and {t_} timed out of {r_} rounds')
+    if why:
+        fail('MEM-TLB', '; '.join(why))
+    else:
+        ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the unmap faulted; reader and unmapper seen on two '
+                      f'processors in {tl[5]}')
+    # Stage 3a, unit 2: the plants' forcing words on this boot's command line (the test words say each). A green head
+    # must be green with them on; their gaps set the churn's waits and the convoy's time, so where they are on those are
+    # printed without the head's prediction, which the boots without them judge clause by clause
+    FORCING = re.findall(r'^testwords: (pax\.(?:framesgap|brkgap|shootslow|entrygap)=\d+) \(a test kernel\)', text, re.M)
+    FORCED_NOTE = (f" (printed: the boot carries the plants' forcing words ({', '.join(FORCING)}); the head's prediction is "
+                   f"judged in the boots without them)")
+    # MEM-CONVOY (printed)
+    cv = re.search(r'^SMP-MEM convoy mmap-us (\d+) mmap-ret (\S+) brk-us (\d+) brk-late-us (\d+) a-cpu (\S+) b-cpu (\S+)$',
+                   text, re.M)
+    if not cv:
+        fail('MEM-CONVOY', 'no `SMP-MEM convoy` line')
+    elif cv[2] != 'ok':
+        fail('MEM-CONVOY', f'the 64 MiB mmap failed: {cv[2]}')
+    else:
+        mu, bu, late = int(cv[1]), int(cv[3]), int(cv[4])
+        kl = klock_parse(kreads.get(3, '')) if 3 in kreads else None
+        lw, lwus = '', None
+        if kl and hz:
+            lws = [(c['longwait'], i) for i, c in kl['cpus'].items() if c.get('longwait') is not None]
+            if lws:
+                w, i = max(lws)
+                where = "in the convoy's window" if kl.get('window') else 'since the boot'  # pax#572: since-read
+                lw = f'; the longest kernel lock wait {where} {w / hz * 1000:.2f} ms (cpu {i}{who(kl["cpus"][i])})'
+                lwus = w / hz * 1e6
+        ratio = bu / mu if mu else 0
+        # §13 (b)'s three clauses: the mmap 15-60 ms at 2; the sibling's wait and the longest kernel lock wait each
+        # 0.5-1.5 times the mmap's time
+        if FORCING:
+            verdict = FORCED_NOTE
+        else:
+            parts = [f'the mmap 15-60 ms at 2: {"held" if 15000 <= mu <= 60000 else "NOT held"}' if N == 2 else
+                     "the mmap's time is predicted at 2 alone",
+                     f'the sibling\'s wait 0.5-1.5 of it: {"held" if 0.5 <= ratio <= 1.5 else "NOT held"} ({ratio:.2f})']
+            if lwus is not None and mu:
+                lr = lwus / mu
+                # amendment 11: at 2 no third processor waits in the convoy, so the clause is printed there, not judged
+                parts.append(f'the longest kernel lock wait over it {lr:.2f}, printed, not judged at 2 (no third processor '
+                             f'to wait in a convoy)' if N == 2 else
+                             f'the longest kernel lock wait 0.5-1.5 of it: {"held" if 0.5 <= lr <= 1.5 else "NOT held"} '
+                             f'({lr:.2f})')
+            verdict = ' (printed: the head\'s prediction: ' + '; '.join(parts) + ')'
+        ok('MEM-CONVOY', f'the eager 64 MiB mmap took {mu / 1000:.1f} ms; its sibling\'s brk, {late / 1000:.1f} ms after it '
+                         f'began, waited {bu / 1000:.1f} ms ({ratio:.2f} of it){lw}; a-cpu {cv[5]} b-cpu {cv[6]}{verdict}')
+    # MEM-END
+    why = []
+    if 'SMP-END asking reboot(2) halt' not in text:
+        why.append('no `SMP-END asking reboot(2) halt`')
+    want = STOP_LINE.format(n=N - 1)
+    if N > 1 and want not in text:
+        why.append(f'no `{want}`')
+    bad = bad_lines(ending=True)
+    if bad:
+        why.append(f'the kernel said: {bad[:3]}')
+    if why:
+        fail('MEM-END', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-END', f'the end asked while another process unmapped: {N - 1} application processors stopped, no bad line')
+    # MEM-VFORK (§4's case for kind 5): a vfork child's brk under its parent's word while a sibling churns
+    vf = re.search(r'^SMP-MEM vfork rounds (\d+) ok (\d+) bad (\d+) churn-ops (\d+)$', text, re.M)
+    if not vf:
+        fail('MEM-VFORK', 'no `SMP-MEM vfork` line')
+    else:
+        vr, vk, vb, vo = (int(x) for x in vf.groups())
+        if vk != vr or vb:
+            fail('MEM-VFORK', f'{vk} of {vr} vfork rounds read back their pages ({vb} bad)')
+        elif vo == 0:
+            fail('MEM-VFORK', 'the parent\'s other thread made no call while the child ran: not forced')
+        else:
+            ok('MEM-VFORK', f'a vfork child moved the break {vr} times (16 pages each, written and read back) while its '
+                            f'parent\'s other thread made {vo} calls')
+    # Amendment 12: the guards of the entry's wait off the kernel lock. The wait watches the holder's processor, never
+    # the area, which a sibling's exec moves (`move_area`) and a reap frees. Each step's counts from its reads of
+    # /proc/pax-klock (`mmoff ... refused R moved M`); `pax.entrygap` (the memory image) widens the window, and where it
+    # is on the window must have been hit; in memplain the counts are printed
+    gap = re.search(r'^testwords: pax\.entrygap=(\d+) \(a test kernel\)', text, re.M)
+    unforced = ' (printed: the boot has no `pax.entrygap`, so the window is not forced)'
+    # MEM-EXEC-WAIT's window at two processors: the holder and the waiter fill both, so the exec'ing sibling runs only on
+    # a processor one of them gives up at a tick, and whether its exec lands inside the waiter's wait off the lock is the
+    # scheduler's interleaving (a hosted run under TCG read refused 0 in both boots at 2). Printed there with the reason;
+    # judged where spare processors run the exec beside both (16). A missing exec, a panic or a fault is red at 2 too.
+    exec_judged = N > 2
+    exec_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the waiter, so the exec\'ing '
+                   'sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off the '
+                   'lock is the scheduler\'s interleaving; judged at 16)')
+    # MEM-VFORK-WAIT's the same way: the holder and the vfork child fill both processors, so whether the group's end (a
+    # sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the child's wait off
+    # the lock is the scheduler's interleaving (a hosted boot under TCG read moved 0 at 2). A child that does not finish,
+    # a failed call, a panic or a fault is red at 2 too.
+    vfork_judged = N > 2
+    vfork_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the vfork child, so whether '
+                    'the group\'s end lands inside the child\'s wait off the lock is the scheduler\'s interleaving; judged '
+                    'at 16)')
+
+    def guard_counts(b, e):
+        if b not in kreads or e not in kreads:
+            return None, f'no `SMP-MEM klock {b if b not in kreads else e}` read'
+        lb, le = lock_parse(kreads[b]), lock_parse(kreads[e])
+        ob, oe = (lb or {}).get('mmoff'), (le or {}).get('mmoff')
+        if not ob or not oe or ob['refused'] is None or oe['refused'] is None:
+            return None, 'no `refused R moved M` in the `mmoff` line of the step\'s reads'
+        return {k: oe[k] - ob[k] for k in ('waits', 'refused', 'moved')}, ''
+
+    def panic_before(line_re):
+        # a PANIC before the step's line, or with no line at all: the boot ended inside the step
+        m = re.search(line_re, text, re.M)
+        cut = m.start() if m else len(text)
+        return [x[0] for x in BAD.finditer(text[:cut]) if x[0].startswith('PANIC')]
+    # MEM-VFORK-WAIT: a vfork child's calls through its parent's group's end (the space passes to it, `own_borrowed`)
+    # `started`: how many children began (each round's group ends only after its child's start, a bounded wait), so a
+    # round whose child never existed is named apart from a child that began and did not finish
+    vre = r'^SMP-MEM vforkwait rounds (\d+) done (\d+)(?: started (\d+))? calls (\d+) bad (\d+)$'
+    vw = re.search(vre, text, re.M)
+    pan = panic_before(vre)
+    why = []
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not vw:
+        why.append('no `SMP-MEM vforkwait` line')
+    else:
+        vr, vd, vc, vb = (int(vw.group(i)) for i in (1, 2, 4, 5))
+        vs = None if vw.group(3) is None else int(vw.group(3))
+        gc, gwhy = guard_counts(4, 5)
+        if vd != vr:
+            why.append(f'{vd} of {vr} vfork children finished' + (
+                '' if vs is None else f' ({vs} started)' if vs == vr else
+                f' ({vs} started: a round\'s group ended before its child existed)'))
+        if vb:
+            why.append(f'{vb} of the children\'s {vc} calls failed')
+        if gc is None:
+            why.append(gwhy)
+        elif gap and vfork_judged and gc['moved'] == 0:
+            why.append(f'not forced: no vfork child\'s wait off the lock ended at its own word (moved 0, {gc["waits"]} '
+                       f'waits)')
+    if why:
+        fail('MEM-VFORK-WAIT', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-VFORK-WAIT', f'{vr} rounds: each vfork child made its calls through its parent\'s group\'s end ({vc} calls, '
+                             f'none failed); off the lock {gc["waits"]} waits, {gc["moved"]} ended at the child\'s own word'
+                             + (unforced if not gap else '' if vfork_judged else vfork_at_two))
+    # MEM-EXEC-WAIT: a sibling's exec ending a waiter in place and moving the area under it; the waiter refused once it
+    # takes the kernel lock again (EINTR), no read of the old area after its unmap (a kernel fault)
+    ere = r'^SMP-MEM execwait rounds (\d+) exec-ok (\d+) calls (\d+)$'
+    ew = re.search(ere, text, re.M)
+    pan = panic_before(ere)
+    why = []
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not ew:
+        why.append('no `SMP-MEM execwait` line')
+    else:
+        er, ek, ec = (int(x) for x in ew.groups())
+        gc, gwhy = guard_counts(5, 6)
+        kids = len(re.findall(r'^SMP-MEM execwait child pid \d+$', text, re.M))
+        if ek != er or kids != er:
+            why.append(f'{ek} of {er} execs ran (status 9), {kids} child lines')
+        if gc is None:
+            why.append(gwhy)
+        elif gap and exec_judged and gc['refused'] == 0:
+            why.append(f'not forced: no waiter was ended in place while it waited off the lock (refused 0, '
+                       f'{gc["waits"]} waits)')
+    if why:
+        fail('MEM-EXEC-WAIT', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
+                            f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
+                            f'place by the exec), no fault' + (unforced if not gap else '' if exec_judged else exec_at_two))
+    # MEM-PTY-RUNS (#589's pty runs): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
+    # space's mm word a run (MM-CENSUS (d) keeps it so). The probe's cases at each run boundary, each `ok` or WRONG with
+    # what it found; a missing case, a panic before the count, or any case not ok is red. No timing: 2 and 16 alike.
+    PTY_CASES = ('wrap-oq', 'wrap-iq', 'wrap-ring', 'split-read', 'split-write', 'zero', 'onlcr-edge', 'onlcr-room',
+                 'isig-mid')
+    pre = r'^SMP-MEM ptyrun cases (\d+) ok (\d+)$'
+    pc = re.search(pre, text, re.M)
+    pan = panic_before(pre)
+    got = dict(re.findall(r'^SMP-MEM ptyrun ([\w-]+) (ok|WRONG .*)$', text, re.M))
+    why = []
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not pc:
+        why.append('no `SMP-MEM ptyrun cases` line')
+    else:
+        why += [f'no `SMP-MEM ptyrun {c}` line' for c in PTY_CASES if c not in got]
+        why += [f'{c}: {got[c][len("WRONG "):]}' for c in PTY_CASES if c in got and got[c] != 'ok']
+    if why:
+        fail('MEM-PTY-RUNS', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-PTY-RUNS', f'{len(PTY_CASES)} cases, each ok: a ring\'s runs across its frames\' edges and its end (OQ, IQ, '
+                           f'the slave\'s ring), a buffer with a PROT_NONE page refused whole (-EFAULT, nothing moved, '
+                           f'read and write), a zero-length call, ONLCR at a run\'s first and last byte and at the last '
+                           f'byte of room, a ^C in the middle of a master\'s write')
+    # MEM-SHOOT-BUSY (amendment 2): a shootdown that reaches a sibling inside a long kernel-lock call waits past 1 s
+    # while that sibling holds the lock, says so and goes on; the head before the fix panics at 1 s
+    why = []
+    if not re.search(r'^testwords: pax\.slowcall=(\d+) \(a test kernel\)', text, re.M):
+        why.append('no `testwords: pax.slowcall=MS (a test kernel)` line: the word was not taken (a shipped kernel?)')
+    bz = re.search(r'^SMP-MEM busy pages (\d+) munmap-us (\d+) munmap-ret (\S+) slow-us (\d+) a-cpu (\S+) b-cpu (\S+)$',
+                   text, re.M)
+    waits = re.findall(r'^tlb: a shootdown waited (\d+) cycles for cpu (\d+), busy under the kernel lock$', text, re.M)
+    # a panic before the case's line ended the boot inside it (the head before the fix); one after it is the end's
+    # (MEM-END's)
+    pan = [b for b in bad_lines(ending=True) if b.startswith('PANIC')]
+    if not bz:
+        why.append(f'the kernel panicked: {pan[0]}' if pan else 'no `SMP-MEM busy` line')
+    elif bz[3] != 'ok':
+        why.append(f'B\'s munmap failed: {bz[3]}')
+    else:
+        us, slow, ac, bc = int(bz[2]), int(bz[4]), bz[5], bz[6]
+        mine = [int(c) for c, cpu in waits if cpu == ac]
+        bound_txt = f'{SHOOT_BOUND} cycles, {SHOOT_BOUND / hz * 1000:.1f} ms here' if hz else f'{SHOOT_BOUND} cycles'
+        if ac == bc or ac == '-' or bc == '-':
+            why.append(f'not forced: A and B both on cpu {ac}' if ac == bc else f'not forced: a-cpu {ac} b-cpu {bc}')
+        # kernel/tlb's bound is TSC cycles (TSC_BOUND, 1 s at 4 GHz): the case forces it only where A's call and B's
+        # munmap both pass that many cycles at this host's rate
+        elif slow * hz < SHOOT_BOUND * 1000000:
+            why.append(f'not forced: A\'s call held {slow / 1000:.1f} ms, under the shootdown\'s bound ({bound_txt})')
+        elif us * hz < SHOOT_BOUND * 1000000:
+            why.append(f'not forced: B\'s munmap took {us / 1000:.1f} ms, under the shootdown\'s bound ({bound_txt})')
+        elif not mine:
+            why.append(f'no `tlb: a shootdown waited ... busy under the kernel lock` line for cpu {ac}')
+    if why:
+        fail('MEM-SHOOT-BUSY', '; '.join(why[:4]), why[4:])
+    else:
+        wt = f'{max(mine) / hz * 1000:.1f} ms' if hz else f'{max(mine)} cycles'
+        ok('MEM-SHOOT-BUSY', f'B\'s munmap of {bz[1]} pages returned after {us / 1000:.1f} ms while A (cpu {ac}) was '
+                             f'{slow / 1000:.1f} ms in a kernel-lock call; the kernel waited {wt} for cpu {ac}, busy under '
+                             f'the kernel lock, and did not panic')
+    # SHOOT-EXPOSURE (amendment 2, printed): over the churn's window and the convoy's
+    segs = []
+    for name, (r0, r1) in (('the churn', (0, 1)), ('the convoy', (2, 3))):
+        if r0 in kreads and r1 in kreads and klock_parse(kreads[r1]):
+            segs.append(f'{name}: ' + shoot_exposure(klock_parse(kreads[r1]), hz, lead=not segs))
+    if segs:
+        ok('SHOOT-EXPOSURE', '; '.join(segs) + ' (printed)')
+    else:
+        fail('SHOOT-EXPOSURE', 'no read of /proc/pax-klock around the churn or the convoy')
+    # LOCK-WAIT and KLOCK-WAIT over the churn, printed, the longest single waits against the head's prediction
+    bound = 5.0 if N <= 2 else 50.0
+    p0, p1 = (klock_parse(kreads[r]) if r in kreads else None for r in (0, 1))
+    if p0 and p1:
+        d = klock_delta(p0, p1)
+        lws = [(c['longwait'], i) for i, c in p1['cpus'].items() if c.get('longwait') is not None]
+        txt = f"the churn: spin over the window's wall by processor {klock_wait(d)}%"
+        if lws and hz:
+            w, i = max(lws)
+            ms = w / hz * 1000
+            txt += (f'; longest single wait {"in the window" if p1.get("window") else "since the boot"} {ms:.2f} ms '
+                    f'(cpu {i}{who(p1["cpus"][i])})')
+            if not FORCING:
+                txt += f', {"within" if ms <= bound + 1 else "past"} the prediction for the head ({bound + 1:.0f} ms at {N})'
+        ok('KLOCK-WAIT', txt + (FORCED_NOTE if FORCING else ' (printed)'))
+        ok('KLOCK-HOLDS', 'the churn: ' + '; '.join(klock_holds(d, hz)) + ' (printed)')  # pax#572
+        if a.lockled:
+            l0, l1 = lock_parse(kreads[0]), lock_parse(kreads[1])
+            if l0 and l1:
+                txt = 'the churn: ' + '; '.join(lock_wait(l0, l1, d['wall'], hz))
+                mm = lock_sums(l1).get('mm')
+                if mm is None:
+                    txt += '; no mm word (the kernel lock serializes the calls)'
+                elif hz:
+                    ms = mm['longwait'] / hz * 1000
+                    txt += f'; the longest single mm wait {ms:.2f} ms (cpu {mm["lwcpu"]}{who(mm)})'
+                    if not FORCING:
+                        txt += f', {"within" if ms <= bound else "past"} the prediction for the head ({bound:.0f} ms at {N})'
+                ok('LOCK-WAIT', txt + (FORCED_NOTE if FORCING else ' (printed)'))
+                # amendment 11: the memory calls' entries no longer wait for their word under the kernel lock
+                en = entry_offlock([(l0, l1)], d['wall'], hz)
+                if en is None:
+                    fail('MM-ENTRY-OFFLOCK', 'no `mmspin` line in /proc/pax-klock around the churn')
+                else:
+                    txt = (f"the memory calls' entries spun {100 * en['share']:.2f}% of the window for an mm word under the "
+                           f"kernel lock (under 1%); {en['off']}; {en['by']}")
+                    (fail if en['share'] >= 0.01 else ok)('MM-ENTRY-OFFLOCK', txt)
+                # amendment 13: the round each entry was served at, the waiter reserving the word's next entry
+                er = entry_rounds([(l0, l1)])
+                if er is None:
+                    fail('MM-ENTRY-ROUNDS', 'no `served` counts on the `mmoff` line around the churn')
+                else:
+                    sv, fb = er['served'], er['fallbacks']
+                    waited = sv[1] + sv[2] + sv[3] + fb
+                    tail = sv[3] + fb
+                    pct = 100 * tail / waited if waited else 0.0
+                    counts = (f"the entries served at round 1, 2, 3, 4: {sv[0]}, {sv[1]}, {sv[2]}, {sv[3]}, {fb} fallbacks")
+                    rest = (f"{er['lost']} tries after a wait not served, {er['deferred']} deferrals to a reservation, "
+                            f"{er['healed']} stale reservations healed")
+                    if not waited:
+                        txt = f'the churn: no entry waited off the lock; {counts}; {rest}'
+                    else:
+                        txt = (f'the churn: {counts}; of the {waited} that waited {tail} reached round 4 ({pct:.2f}%, '
+                               f'under 1%{"" if pct < 1 else ": NOT held"}); {rest}')
+                    why = []
+                    if waited and pct >= 1:
+                        why.append(f'{tail} of the {waited} entries that waited reached round 4 ({pct:.2f}%, 1% or more)')
+                    if N == 2 and fb:
+                        why.append(f'{fb} fallbacks at 2 (none predicted)')
+                    if FORCING:
+                        ok('MM-ENTRY-ROUNDS', txt + FORCED_NOTE)
+                    elif why:
+                        fail('MM-ENTRY-ROUNDS', '; '.join(why) + f'; {counts}; {rest}')
+                    else:
+                        ok('MM-ENTRY-ROUNDS', txt)
+            else:
+                fail('LOCK-WAIT', 'no lock ledger in /proc/pax-klock around the churn (no `lock-ranks` line)')
+    else:
+        fail('KLOCK-WAIT', f'{len(kreads)} reads of /proc/pax-klock, want the churn\'s two (0 and 1)')
+
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
 # SMP-PARK (every kind): the boot's own check that exec's parked-space table holds two held spaces at once and
@@ -1620,7 +2580,7 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')

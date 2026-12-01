@@ -7,6 +7,82 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **ext3 journals in any number of pieces** (pax#609). A mount kept a journal's contiguous pieces in a 64-entry
+  table and refused the mount past it, at every mount. mke2fs maps an ext3 journal with indirect blocks placed inline,
+  so its default journal is in 67 pieces at 32 GiB and 265 at 128 GiB, and no mke2fs-made ext3 volume of 32 GiB or more
+  mounted. The runs now live in frames taken as the mount's walk fills them: 85 in the frame the table had, then 170 a
+  frame through an index. A journal block is found by binary search. The same walk records the journal's footprint,
+  every block inode 8 holds with its indirect blocks, as sorted extents, so "is this the journal's block" covers the
+  map's blocks too. A journal past 87,040 pieces is refused by its count, with what to do (`a journal in N pieces, more
+  than kernel/journal keeps (87040): recreate it …`). The walk reads each indirect block once and the pointers in it
+  in turn, not `bmap` for each journal block, which cost a 1 GiB journal about 147 ms at every mount; it now costs
+  about 5 ms over PAX's own volume, and JP-runs-cost-1g holds it to its predicted band. PAX's own volume mounts in
+  0.4 ms rather than trunk's 1.7, and its one-run journal costs the frames it did. An ext4 volume whose journal is in
+  more than 64 pieces, which trunk refused by name, now mounts read-only like any clean extent volume (tests/mpx6-ext2's
+  XR-journal-runs rows replace XR-state-journal_runs). New rows in
+  tests/mpx6-journal (`--only jp`) mount each case by mount(2) from a second disk, and JP-layout holds the run frame's
+  and journal record's owners apart from the source's own constants. notes/ext3-runs.md says more.
+
+- **brk, mmap, munmap and mprotect run off the kernel lock (SMP stage 3a, the second unit).** Each address space has
+  its own lock word, the mm word, kept in its owner's process area and found from the calling thread through any
+  chain of vfork parents. Every mm word is taken by the kernel lock's holder, so at most one processor ever waits
+  for one. kernel/user's dispatch takes the caller's word, checks that the call still means something (the thread
+  not ended in place, its space still its word's), and for `brk`, a private anonymous `mmap`, and `MAP_FIXED`,
+  `munmap` and `mprotect` over plain ranges gives the kernel lock back for the call. The call then runs under the mm
+  word alone, with interrupts off, and the kernel lock is taken again after the word is given back. `mremap`,
+  `msync`, `madvise` and file mappings stay under the kernel lock, holding the word.
+  - kernel/frames hands out and frees frames under a frames word of its own, the innermost.
+  - Shootdowns are asked one at a time under a shoot word. Whoever spins for an mm word or the shoot word answers its
+    own shootdowns as it spins (`tlb.lock`), as the kernel lock's spin does, and kernel/vm's per-page loops answer
+    too, so a long call off the kernel lock never holds another processor's shootdown past its bound.
+  - Every other reader or writer of a space's user pages (copies to and from user memory, faults, futex keys, ptrace,
+    `/proc`, fork, exec, exit) takes the space's word first. MM-CENSUS checks this statically, call by call.
+  - A shootdown's requester waits past its bound while the target holds the kernel lock, since that target is busy in
+    a call that ends, not dead. A wait past the bound is said once (`tlb: a shootdown waited C cycles for cpu K, busy
+    under the kernel lock`). A target that holds no kernel lock and does not answer in time still panics.
+  - The end, and a panic, stop a requester that is waiting: it answers its own STOP and counts a stopped target as
+    answered.
+  - The test kernel's lock ledger ranks the new words (mm 16, shoot 17, frames 22) and checks three more rules: no
+    thread switches holding a word; no user page table is written without an mm word recorded for its space; and no
+    runtime allocation is made without the kernel lock.
+  - tests/mpx6-smp's new `memory` kind, at 2 and 16 processors, holds the calls to their results:
+    - MEM-FRAMES-EXACT: churners stamp every page, and free memory after the churn is what it was before;
+    - MEM-BRK-ONE: two threads race brk;
+    - MEM-TLB: a reader faults after its sibling's unmap;
+    - MEM-VFORK: a vfork child's brk takes its parent's word;
+    - MEM-SHOOT-BUSY: a sibling holds the kernel lock 2500 ms while another unmaps;
+    - MEM-END: the end is asked while unmaps are under way.
+  - It prints MEM-CONVOY, SHOOT-EXPOSURE and each word's waits. MM-OFF-KLOCK reads the memory calls' share of the
+    kernel lock's hold cycles in SMP-BUILD on the test kernel.
+  - In the ledger kind, MM-MUNMAP-HOLD holds `munmap`'s kernel lock time a call to three `getpid` holds, and
+    MM-KLOCK-USE holds the lock's use under 0.35 of the window at 2. MM-OFF-KLOCK's share there is printed as a named
+    miss.
+  - `memplain` runs the memory kind without the plants' forcing words. The churn's waits and the convoy are judged
+    there, and only printed in the forced boots.
+  - Each longest wait names the call it was made in and its holder's call. The build prints LOCK-WAIT, the mm holds by
+    call with the mean `mmap` hold, and the lock's use at four jobs: `MISS MM-BUILD-USE` when it is over the
+    prediction's 0.5.
+  - A memory call no longer waits for its space's mm word under the kernel lock. When the word is busy, the call gives
+    the kernel lock back, waits for the holder's processor to give a word back, takes the lock again and tries from
+    the start. After four rounds it waits under the lock, as every other take does.
+    - The wait reads only the holder's processor record, a count of the mm words it has given back. It never reads the
+      word, whose area a sibling's exec moves and a reap frees.
+    - A busy word is reserved for its waiter, under the kernel lock. The sibling that just gave the word back then yields
+      its next call to the waiter, rather than winning every race for it on a crowded host. Faults, copies and the
+      teardowns ignore the reservation, and a stale one is cleared by the next call that finds it.
+    - MM-ENTRY-ROUNDS prints the round at which each call got its word. It is red when 1% or more of the calls that
+      waited reached the fourth round.
+    - MM-ENTRY-OFFLOCK holds the memory calls' spin for an mm word under the kernel lock to under 1% of the memory
+      kind's churn. It prints the waits off the lock, their rounds and their fallbacks.
+    - Two guards run in the memory kind: MEM-EXEC-WAIT, a sibling's exec while another's call waits off the lock; and
+      MEM-VFORK-WAIT, a vfork child's calls through its parent's group's end. The test word `pax.entrygap` widens their
+      window in the forced image.
+  - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
+    previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
+  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`. The ledger
+    kind's `munmap` share failed at the first readings (0.09-0.10 against 0.05). The note says why and restates the
+    claim.
+
 - **The extent and flag rows on every tier and every leg** (pax#582). tests/mpx6-ext2 ran them on the first
   tier's kernel only, and their four-processor pass on the first leg only, so a run of both tiers and both firmwares
   (CI's trunk push and nightly) took three of eight passes. Each tier now has its own work directory and kernel and
@@ -44,6 +120,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   as on ext2 and ext3 (pax#571). ext2 and ext3 asks, their lines and the installer's ext3 default are unchanged.
   Rows: `tests/mpx6-ext2`'s XR group (`extents-row`), with fixtures held to pinned e2fsck and debugfs, files a live
   Linux kernel wrote, and a second pass at four processors.
+
+- **Refresh den independently of the kernel compiler.** The carried source moves from `291011dd` to
+  `a131d645`, selecting den's own released wolf 0.2.41, lupin 0.1.63 and bundled std. The four-build static
+  identity checks and `/bin/git` alias remain. Dedicated prepared-root rows cover disabled hook samples,
+  dates without a zone database, submodule gitlinks, symlink pulls and missing service helpers, with complete
+  byte snapshots and independent object checks. The leading-directory obstruction case in den#185 now
+  requires an ordinary pre-write refusal, without a known-failure allowance. The merge-safety defect
+  predates this repin and is also reproduced with the previous Den pin.
+  The pin scope is no row worse than before, with merge refusal now correct: each context retains
+  64 PASS, exactly 16 unchanged missing-helper FAILs (den#190) and four identity PASS records. The
+  independent CI adapter preserves raw exit 1 and refuses any changed helper envelope or legacy failure.
+  Test-only witness programs are not added to distribution roots.
 
 - **Lock ranks and a ledger per lock word, in the test kernel only.** A kernel built with `tools/build-kernel
   --test-words` now counts, for each of `kernel/sync`'s eight lock words and each processor, the acquisitions, the

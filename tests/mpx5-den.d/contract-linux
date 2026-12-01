@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Prepared Linux roots only; launch the engine from the host, never nested.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" = 3 ] || { [ "$#" = 4 ] && [ "$4" = --preflight ]; } || die 'usage: contract-linux IMAGES PROFILE OUT [--preflight]'
+images=$1 profile=$2 out=$3 preflight=0
+[ "$#" = 3 ] || preflight=1
+case $profile in standard|minimal) ;; *) exit 2 ;; esac
+mkdir -p "$out"
+printf '/bin/sh /etc/den-contract.sh %s\nexit\n' "$profile" > "$out/keys"
+[ "$preflight" = 0 ] || printf 'den --version\nexit\n' > "$out/keys"
+failed=0
+for uid in 0 1000; do
+    args=(/bin/sh -i -m)
+    [ "$uid" = 0 ] || args=(/bin/as 1000 1000 /bin/env HOME=/home/pax /bin/sh -i -m)
+    if "$PAX_ROOT/tools/linux-tree" --root "$images/contract-$profile-root" --keys "$out/keys" --prompt '$ ' --argv0 "${args[0]}" \
+        --size 512m --rdev --nsproc --owners "$images/owners" --winsize 50x160 "$out/uid$uid.raw" -- "${args[@]}"; then
+        if [ "$preflight" = 1 ]; then
+            python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" --preflight "$images"
+            python3 -I -B - "$images/den/source.txt" "$out/uid$uid.raw" <<'PY'
+from pathlib import Path
+import sys
+meta=Path(sys.argv[1]).read_text().splitlines();want=next(l[len('application '):] for l in meta if l.startswith('application ')).encode();raw=Path(sys.argv[2])
+assert want in raw.read_bytes() and raw.with_name(raw.name+'.rc').read_text().strip()=='0'
+print('PASS contract Linux producer first real step: bound version and shell exit0',flush=True)
+PY
+            exit 0
+        fi
+        python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" "$out/uid$uid.raw" "$images" "$profile" "$out/uid$uid" linux "$uid" || failed=1
+    else
+        printf 'FAIL DEN-contract-linux-setup uid=%s profile=%s\n' "$uid" "$profile"
+        failed=1
+    fi
+done
+exit "$failed"

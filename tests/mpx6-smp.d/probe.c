@@ -13,6 +13,9 @@
      /bin/smpprobe leave           SMP-ACTIVE, then SMP-EXEC-LEAVE's rounds (a test kernel's `pax.slowleave=MS`): four
                                    whose main thread exits alone and a sibling then calls exit_group(10), thirty whose
                                    sibling execs a program that exits 9, five whose exec'd program is killed by SIGKILL
+     /bin/smpprobe memory          SMP-ACTIVE, then the memory kind (stage 3a, unit 2): churners for 2 s (MEM-FRAMES-EXACT),
+                                   a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), and the
+                                   end asked while another process unmaps (MEM-END)
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there)
@@ -1318,17 +1321,30 @@ static void stress(U secs) {
    prints the file once before the end (the testwords kind: the shipped kernel has none, so the open's error is said:
    `open failed, errno 2`). */
 static char klock_buf[16384];
+/* stage 3a, unit 2 (pax#572): the file read with one open, before anything else: the test kernel makes its text at
+   each open and sets its longest holds and waits back to 0 then (`longest since-read`), so a second open (the old
+   check) made every window the few microseconds between the two. Opened again only when the read fails, for the
+   errno the shipped kernel's line says (SMP-TESTWORDS). */
 static void klock_dump(const char *begin, const char *endtag) {
-    L fd = sc(NR_OPEN, "/proc/pax-klock", 0, 0);
+    L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
     say(begin);
-    if (fd < 0) {
-        struct ln l; l.n = 0; ls(&l, "open failed, errno "); ld(&l, (U)-fd); le(&l);
-    } else {
-        sc(NR_CLOSE, fd, 0, 0);
-        L n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
-        if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
+    if (n < 0) {
+        L fd = sc(NR_OPEN, "/proc/pax-klock", 0, 0);
+        if (fd >= 0) sc(NR_CLOSE, fd, 0, 0);
+        struct ln l; l.n = 0; ls(&l, "open failed, errno "); ld(&l, (U)(fd < 0 ? -fd : 0)); le(&l);
+    } else if (n > 0) {
+        sc(NR_WRITE, 1, klock_buf, n);
     }
     say(endtag);
+}
+/* Stage 3a, unit 2 (§7): the test build's frames audit, /proc/pax-frames (every live space's user leaves held to
+   kernel/frames), between `SMP-MEM audit begin` and `end`. */
+static void audit_dump(void) {
+    L n = readfile("/proc/pax-frames", klock_buf, sizeof klock_buf);
+    say("SMP-MEM audit begin");
+    if (n < 0) { struct ln l; l.n = 0; ls(&l, "frames-audit: refused: /proc/pax-frames errno "); ld(&l, (U)-n); le(&l); }
+    else if (n > 0) sc(NR_WRITE, 1, klock_buf, n);
+    say("SMP-MEM audit end");
 }
 static void ledger_worker(U ms) {
     int fds[2];
@@ -1685,6 +1701,894 @@ static void row_stop_write(int rounds) {
     say("SMP-STOPWRITE done");
 }
 
+/* --- the memory kind (stage 3a, unit 2): the memory calls, several processors at once ----------------------------- */
+/* MEM-FRAMES-EXACT: a churner process a processor (every second one with a second thread) maps, unmaps, protects and
+   (its main thread) moves the break for 2 s, writing in every page its own stamp (the thread's tid and the page's
+   address) and checking the stamps before each unmap and after each read-only spell: a frame in two leaves shows
+   another thread's stamp. Free memory is read settled before and after. MEM-BRK-ONE: two threads racing brk, then
+   every page under the final break read and written by a checker thread, and the page above it loaded by another (a
+   fault wanted). MEM-TLB: 64 rounds, each a fresh reader loading a page in a loop while the round's unmapper unmaps it
+   and then says so; the reader's next load must fault (a load that succeeds is stale). MEM-CONVOY: one thread's eager
+   64 MiB mmap while its sibling, 200 us later, calls brk (printed). MEM-END: the end asked while another process's two
+   threads map and unmap a page in a loop, so its unmaps ask shootdowns. The kernel lock's ledger is read around the
+   churn and the convoy. MEM-SHOOT-BUSY (amendment 2; the boot given `pax.slowcall=1500`): thread B unmaps 4096
+   present pages off the kernel lock, each page a shootdown of thread A's processor; 1 ms after B begins, A enters a
+   getppid with the mark, which a test kernel holds `pax.slowcall` ms under the kernel lock, interrupts off. MEM-VFORK
+   (§4's case for kind 5): a vfork child, on a stack of its own, moves the break 200 times, 16 pages each written and
+   read back, while its parent's other thread maps and unmaps a page in a loop; the child's brk takes its parent's
+   word. MEM-VFORK-WAIT and MEM-EXEC-WAIT (amendment 12, the guards of the entry's wait off the kernel lock, with the
+   probe's getppid mark arming `pax.entrygap` around them): six rounds each of a process whose holder thread grows and
+   shrinks its break (16 pages) under `pax.brkgap`; in vforkwait its leader vforks a child that maps and unmaps a page
+   for 120 ms while a sibling ends the group at 30 ms, or (odd rounds) the holder ends it itself straight after a grow
+   (the space passes to the child), each timed from the child's start (its flag: no round ends before its child
+   exists); in execwait a waiter thread maps
+   and unmaps while a sibling execs at 30 ms (the area moves). The kernel lock's ledger is read around both. */
+#define NR_BRK 12
+struct msh {
+    volatile U round, warm, flag, tfault, tstale, addr;
+    volatile U astart, bdone, bus, blate;
+    volatile L btid, rtid;
+    volatile U probe_n, probe_ok, above_faulted;
+    volatile U ntids;
+    volatile L tids[2 * MAXC];
+    volatile U zgo, zastart, zaready, zadone, zslow; /* MEM-SHOOT-BUSY */
+    volatile L zatid;
+    volatile U vstop, vops, vok, vbad; /* MEM-VFORK */
+    volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
+    volatile U gstarted, gflag; /* MEM-VFORK-WAIT: the children that began; the last one's round + 1 */
+    volatile U pready, pint, pgotn; volatile unsigned char pgot[64]; /* MEM-PTY-RUNS: isig-mid's child */
+};
+static struct msh *M;
+__attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
+static L brk_to(U a) { return sc(NR_BRK, a, 0, 0); }
+static U page_up(U x) { return (x + 4095) & ~4095ul; }
+static U xr(U *s) { U x = *s; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return *s = x; }
+static int failed_ret(L r) { return r < 0 && r > -4096; }
+static void mem_tid(void) { U i = __atomic_fetch_add(&M->ntids, 1, __ATOMIC_SEQ_CST); if (i < 2 * MAXC) M->tids[i] = gettid(); }
+/* free memory once no processor still runs a thread this kind made (or an exiting one) and a wait has run the reap */
+static U mem_free_settled(U *ms, U *left) {
+    struct snap z;
+    U t0 = rdtsc(), end = t0 + cycles_of_ms(2000);
+    for (;;) {
+        U k = 4;
+        if (take(&z)) {
+            k = 0;
+            for (int i = 0; i < z.n; i++) {
+                if (z.cur[i] == CUR_KERNEL) k++;
+                for (U j = 0; j < M->ntids && j < 2 * MAXC; j++) if (z.cur[i] == M->tids[j]) k++;
+            }
+        }
+        *left = k;
+        if (!k || rdtsc() >= end) break;
+        nap(5000000);
+    }
+    *ms = us_of(rdtsc() - t0) / 1000;
+    int st;
+    wait4(-1, &st, WNOHANG, 0);
+    return memfree_kb();
+}
+#define CH_SLOTS 16
+#define CH_CAP 1024
+struct chs { U seed, tag, tid, end, ops, nmap, nunmap, nprot, nbrk, corrupt, failed, live, brk0, brkcur; int dobrk; U a[CH_SLOTS], n[CH_SLOTS];
+             U slow_cyc, slow_op, slow_n, slow_a0, slow_a1; };
+/* pax#572: each call timed, the slowest named with its pages and the APIC ID it ran on before and after (CPUID leaf 1's
+   initial APIC ID: PAX has no getcpu, and a VM exit costs about a microsecond against calls of tens of microseconds) */
+enum { OP_MMAP = 1, OP_MUNMAP, OP_MPROTECT, OP_BRK };
+static const char *op_name(U op) { return op == OP_MMAP ? "mmap" : op == OP_MUNMAP ? "munmap" : op == OP_MPROTECT ? "mprotect" : "brk"; }
+static U apic_id(void) { unsigned a = 1, b, c = 0, d; __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d)); return (b >> 24) & 0xff; }
+static void ch_time(struct chs *c, U op, U n, U a0, U t0) {
+    U t1 = rdtsc(), a1 = apic_id();
+    if (t1 - t0 > c->slow_cyc) { c->slow_cyc = t1 - t0; c->slow_op = op; c->slow_n = n; c->slow_a0 = a0; c->slow_a1 = a1; }
+}
+static void ch_stamp(struct chs *c, U a, U n) { for (U i = 0; i < n; i++) *(volatile U *)(a + i * 4096) = c->tag ^ (a + i * 4096); }
+static U ch_check(struct chs *c, U a, U n) {
+    U bad = 0;
+    for (U i = 0; i < n; i++) if (*(volatile U *)(a + i * 4096) != (c->tag ^ (a + i * 4096))) bad++;
+    return bad;
+}
+static int ch_pick(struct chs *c) {
+    int k = (int)(xr(&c->seed) % CH_SLOTS);
+    for (int i = 0; i < CH_SLOTS; i++) { int j = (k + i) % CH_SLOTS; if (c->a[j]) return j; }
+    return -1;
+}
+static void ch_unmap(struct chs *c, int j) {
+    c->corrupt += ch_check(c, c->a[j], c->n[j]);
+    U a0 = apic_id(), t0 = rdtsc();
+    if (sc(NR_MUNMAP, c->a[j], c->n[j] * 4096, 0) != 0) c->failed++;
+    ch_time(c, OP_MUNMAP, c->n[j], a0, t0);
+    c->live -= c->n[j];
+    c->a[j] = 0;
+    c->n[j] = 0;
+    c->nunmap++;
+}
+static void churn(struct chs *c) {
+    c->tid = (U)gettid();
+    c->tag = c->tid << 40;
+    mem_tid();
+    while (rdtsc() < c->end) {
+        U r = xr(&c->seed) % 16;
+        int j = -1;
+        c->ops++;
+        if (r >= 14 && c->dobrk) { /* the break: up 1-64 pages (each written) or back to its start */
+            if (xr(&c->seed) % 4 == 0 || c->brkcur - c->brk0 > 256 * 4096ul) {
+                U a0 = apic_id(), t0 = rdtsc();
+                if ((U)brk_to(c->brk0) != c->brk0) c->failed++;
+                ch_time(c, OP_BRK, (c->brkcur - c->brk0) / 4096, a0, t0);
+                c->brkcur = c->brk0;
+            } else {
+                U nb = c->brkcur + (1 + xr(&c->seed) % 64) * 4096;
+                U a0 = apic_id(), t0 = rdtsc();
+                U got = (U)brk_to(nb);
+                ch_time(c, OP_BRK, (nb - c->brkcur) / 4096, a0, t0);
+                if (got != nb) { c->failed++; continue; }
+                for (U q = c->brkcur; q < nb; q += 4096) *(volatile U *)q = q;
+                c->brkcur = nb;
+            }
+            c->nbrk++;
+        } else if (r >= 10 && r < 14 && (j = ch_pick(c)) >= 0) { /* read-only, read, writable again, stamped */
+            U a0 = apic_id(), t0 = rdtsc();
+            if (sc(NR_MPROTECT, c->a[j], c->n[j] * 4096, PROT_R) != 0) c->failed++;
+            ch_time(c, OP_MPROTECT, c->n[j], a0, t0);
+            c->corrupt += ch_check(c, c->a[j], c->n[j]);
+            a0 = apic_id(); t0 = rdtsc();
+            if (sc(NR_MPROTECT, c->a[j], c->n[j] * 4096, PROT_RW) != 0) c->failed++;
+            ch_time(c, OP_MPROTECT, c->n[j], a0, t0);
+            ch_stamp(c, c->a[j], c->n[j]);
+            c->nprot++;
+        } else if (r >= 6 && r < 10 && (j = ch_pick(c)) >= 0) {
+            ch_unmap(c, j);
+        } else {
+            int f = -1;
+            for (int i = 0; i < CH_SLOTS; i++) if (!c->a[i]) { f = i; break; }
+            U n = xr(&c->seed) % 16 == 0 ? CH_CAP : 1 + xr(&c->seed) % 64;
+            if (f < 0 || c->live + n > CH_CAP) {
+                if ((j = ch_pick(c)) >= 0) ch_unmap(c, j);
+                continue;
+            }
+            U a0 = apic_id(), t0 = rdtsc();
+            L a = (L)map(n * 4096, PROT_RW, MAP_PRIVATE_ANON);
+            ch_time(c, OP_MMAP, n, a0, t0);
+            if (failed_ret(a)) { c->failed++; continue; }
+            ch_stamp(c, (U)a, n);
+            c->a[f] = (U)a;
+            c->n[f] = n;
+            c->live += n;
+            c->nmap++;
+        }
+    }
+    for (int i = 0; i < CH_SLOTS; i++) if (c->a[i]) ch_unmap(c, i);
+    if (c->dobrk && (U)brk_to(c->brk0) != c->brk0) c->failed++;
+}
+static void ch_thread(void *arg) { churn(arg); }
+static void mem_churner(int i, U ms) { /* ends by exit_group */
+    static struct chs cs[2];
+    struct thr t;
+    struct ln l;
+    U end = rdtsc() + cycles_of_ms(ms);
+    int two = i % 2;
+    for (int k = 0; k <= two; k++) {
+        memset(&cs[k], 0, sizeof cs[k]);
+        cs[k].seed = (rdtsc() ^ ((U)(2 * i + k + 1) << 33)) | 1;
+        cs[k].end = end;
+    }
+    U b = (U)brk_to(0);
+    cs[0].dobrk = 1;
+    cs[0].brk0 = cs[0].brkcur = page_up(b);
+    if (page_up(b) != b && (U)brk_to(page_up(b)) != page_up(b)) cs[0].failed++;
+    if (two) spawn(&t, ch_thread, &cs[1]);
+    churn(&cs[0]);
+    if (two) join(&t);
+    for (int k = 0; k <= two; k++) {
+        struct chs *c = &cs[k];
+        l.n = 0; ls(&l, "SMP-MEM churner pid "); lsd(&l, getpid()); ls(&l, " tid "); ld(&l, c->tid);
+        ls(&l, " ops "); ld(&l, c->ops); ls(&l, " mmap "); ld(&l, c->nmap); ls(&l, " munmap "); ld(&l, c->nunmap);
+        ls(&l, " mprotect "); ld(&l, c->nprot); ls(&l, " brk "); ld(&l, c->nbrk);
+        ls(&l, " corrupt "); ld(&l, c->corrupt); ls(&l, " failed "); ld(&l, c->failed);
+        if (c->slow_op) {
+            ls(&l, " slowest "); ls(&l, op_name(c->slow_op)); ls(&l, " pages "); ld(&l, c->slow_n);
+            ls(&l, " us "); ld(&l, us_of(c->slow_cyc)); ls(&l, " apic "); ld(&l, c->slow_a0); lc(&l, ' '); ld(&l, c->slow_a1);
+        }
+        le(&l);
+    }
+    exit_group(0);
+}
+static void mem_churn(U ms) {
+    struct ln l;
+    U sms, left;
+    int n = (int)(started_cpus < MAXC ? started_cpus : MAXC);
+    klock_dump("SMP-MEM klock 0 begin", "SMP-MEM klock 0 end");
+    M->ntids = 0;
+    U before = mem_free_settled(&sms, &left);
+    l.n = 0; ls(&l, "SMP-MEM churn before free-kb "); ld(&l, before); le(&l);
+    L pids[MAXC];
+    int k = 0;
+    U threads = 0;
+    for (; k < n; k++) {
+        pids[k] = fork();
+        if (pids[k] == 0) mem_churner(k, ms);
+        if (pids[k] < 0) break;
+        threads += 1 + (U)(k % 2);
+    }
+    nap(ms * 500000ul); /* halfway through the churn, every churner's space live: the frames audit */
+    audit_dump();
+    for (int i = 0; i < k; i++) { int st; wait4(pids[i], &st, 0, 0); }
+    l.n = 0; ls(&l, "SMP-MEM churn processes "); ld(&l, (U)k); ls(&l, " threads "); ld(&l, threads);
+    ls(&l, " ms "); ld(&l, ms); le(&l);
+    U after = mem_free_settled(&sms, &left);
+    l.n = 0; ls(&l, "SMP-MEM churn after free-kb "); ld(&l, after); ls(&l, " settle-ms "); ld(&l, sms);
+    ls(&l, " left "); ld(&l, left); le(&l);
+    klock_dump("SMP-MEM klock 1 begin", "SMP-MEM klock 1 end");
+}
+static void br_thread(void *arg) {
+    U *seed = arg;
+    mem_tid();
+    for (int k = 0; k < 3000; k++) brk_to(M->addr + (xr(seed) % 257) * 4096);
+}
+static void br_below(void *arg) {
+    (void)arg;
+    for (U i = 0; i < M->probe_n; i++) {
+        volatile U *q = (volatile U *)(M->addr + i * 4096);
+        *q = i;
+        if (*q == i) M->probe_ok++;
+    }
+}
+static void br_above(void *arg) {
+    volatile U *q = arg;
+    U v = *q;
+    __asm__ volatile("" :: "r"(v));
+}
+static void mem_brk(void) {
+    struct ln l;
+    U sms, left;
+    U before = mem_free_settled(&sms, &left);
+    l.n = 0; ls(&l, "SMP-MEM brk before free-kb "); ld(&l, before); le(&l);
+    L p = fork();
+    if (p == 0) {
+        static U s1, s2;
+        struct thr t;
+        mem_tid();
+        U b = page_up((U)brk_to(0));
+        brk_to(b);
+        M->addr = b;
+        s1 = rdtsc() | 1;
+        s2 = (rdtsc() << 7) | 3;
+        spawn(&t, br_thread, &s1);
+        br_thread(&s2);
+        join(&t);
+        U fin = (U)brk_to(0);
+        M->probe_n = fin > b ? (fin - b) / 4096 : 0;
+        M->probe_ok = 0;
+        spawn(&t, br_below, 0);
+        join(&t);
+        M->above_faulted = 0;
+        spawn(&t, br_above, (void *)page_up(fin));
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM brk rounds 3000 base "); lx(&l, b); ls(&l, " final "); lx(&l, fin);
+        ls(&l, " pages "); ld(&l, M->probe_n); ls(&l, " below-ok "); ld(&l, M->probe_ok);
+        ls(&l, M->above_faulted ? " above-faulted yes" : " above-faulted no"); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+    U after = mem_free_settled(&sms, &left);
+    l.n = 0; ls(&l, "SMP-MEM brk after free-kb "); ld(&l, after); ls(&l, " settle-ms "); ld(&l, sms);
+    ls(&l, " left "); ld(&l, left); le(&l);
+}
+static void tl_reader(void *arg) {
+    U r = (U)arg;
+    volatile U *q = (volatile U *)M->addr;
+    M->rtid = gettid();
+    while (M->flag != r) { U v = *q; __asm__ volatile("" :: "r"(v)); M->warm = r; }
+    U v = *q; /* the load after the unmapper said so: a fault (h_mseg ends this thread) is the right answer */
+    __asm__ volatile("" :: "r"(v));
+    M->tstale = r;
+}
+static void mem_tlb(int rounds) {
+    L p = fork();
+    if (p == 0) {
+        struct ln l;
+        U faulted = 0, stale = 0, timeout = 0, apart = 0;
+        for (int r = 1; r <= rounds; r++) {
+            volatile U *pg = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+            struct thr t;
+            struct snap z;
+            pg[0] = (U)r;
+            M->addr = (U)pg; M->warm = 0; M->flag = 0; M->tfault = 0; M->tstale = 0; M->rtid = 0; M->round = (U)r;
+            spawn(&t, tl_reader, (void *)(U)r);
+            U wend = rdtsc() + cycles_of_ms(5000);
+            while (M->warm != (U)r && M->tfault != (U)r && rdtsc() < wend) {}
+            if (take(&z)) { L a = cpu_of(&z, gettid()), b = cpu_of(&z, M->rtid); if (a >= 0 && b >= 0 && a != b) apart++; }
+            sc(NR_MUNMAP, pg, 4096, 0);
+            M->flag = (U)r;
+            U end = rdtsc() + cycles_of_ms(5000);
+            while (M->tfault != (U)r && M->tstale != (U)r && rdtsc() < end) {}
+            if (M->tstale == (U)r) stale++;
+            else if (M->tfault == (U)r) faulted++;
+            else timeout++;
+            join(&t);
+        }
+        l.n = 0; ls(&l, "SMP-MEM tlb rounds "); ld(&l, (U)rounds); ls(&l, " faulted "); ld(&l, faulted);
+        ls(&l, " stale "); ld(&l, stale); ls(&l, " timeout "); ld(&l, timeout); ls(&l, " apart "); ld(&l, apart); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
+static void cv_b(void *arg) {
+    (void)arg;
+    M->btid = gettid();
+    while (!M->astart) {}
+    U t = M->astart + tsc_hz / 5000; /* 200 us after the mmap began */
+    while (rdtsc() < t) {}
+    U b0 = rdtsc();
+    brk_to(0);
+    U b1 = rdtsc();
+    M->blate = us_of(b0 - M->astart);
+    M->bus = us_of(b1 - b0);
+    M->bdone = 1;
+}
+static void mem_convoy(void) {
+    klock_dump("SMP-MEM klock 2 begin", "SMP-MEM klock 2 end");
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct snap z;
+        struct ln l;
+        M->astart = 0; M->bdone = 0; M->btid = 0;
+        spawn(&t, cv_b, 0);
+        nap(50000000);
+        L ac = -1, bc = -1;
+        if (take(&z)) { ac = cpu_of(&z, gettid()); bc = cpu_of(&z, M->btid); }
+        U a0 = rdtsc();
+        M->astart = a0;
+        L m = (L)map(64ul << 20, PROT_RW, MAP_PRIVATE_ANON);
+        U a1 = rdtsc();
+        await(&M->bdone, 5000);
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM convoy mmap-us "); ld(&l, us_of(a1 - a0)); ls(&l, " mmap-ret ");
+        if (failed_ret(m)) { ls(&l, "errno-"); ld(&l, (U)-m); } else ls(&l, "ok");
+        ls(&l, " brk-us "); ld(&l, M->bus); ls(&l, " brk-late-us "); ld(&l, M->blate);
+        ls(&l, " a-cpu "); lcpu(&l, ac); ls(&l, " b-cpu "); lcpu(&l, bc); le(&l);
+        if (!failed_ret(m)) sc(NR_MUNMAP, m, 64ul << 20, 0);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+    klock_dump("SMP-MEM klock 3 begin", "SMP-MEM klock 3 end");
+}
+#define VFORK_FLAGS (0x100 | 0x4000 | 17) /* CLONE_VM | CLONE_VFORK | SIGCHLD: vfork(2) on a stack of its own */
+#define VF_ROUNDS 200
+/* clone(2) as vfork: the child pops its function and argument from its own stack, calls it, and leaves through
+   exit(2); the parent resumes when the child has left. */
+static L vspawn(void *stack, void (*fn)(void *), void *arg) {
+    void **sp = (void **)((char *)stack + STACK);
+    *--sp = arg;
+    *--sp = (void *)fn;
+    L r;
+    register L r10 __asm__("r10") = 0;
+    register L r8 __asm__("r8") = 0;
+    __asm__ volatile("syscall\n\t"
+                     "test %%rax, %%rax\n\t"
+                     "jnz 1f\n\t"
+                     "xor %%ebp, %%ebp\n\t"
+                     "pop %%rax\n\t"
+                     "pop %%rdi\n\t"
+                     "and $-16, %%rsp\n\t"
+                     "call *%%rax\n\t"
+                     "mov $60, %%eax\n\t"
+                     "xor %%edi, %%edi\n\t"
+                     "syscall\n\t"
+                     "ud2\n"
+                     "1:"
+                     : "=a"(r)
+                     : "a"(NR_CLONE), "D"(VFORK_FLAGS), "S"(sp), "d"(0), "r"(r10), "r"(r8)
+                     : "rcx", "r11", "memory");
+    return r;
+}
+static void vf_child(void *arg) {
+    (void)arg;
+    U base = (U)brk_to(0), lo = page_up(base), top = lo + 16 * 4096ul, ok = 0, bad = 0;
+    for (U r = 0; r < VF_ROUNDS; r++) {
+        if ((U)brk_to(top) != top) { bad++; break; }
+        for (U q = lo; q < top; q += 4096) *(volatile U *)q = q ^ r;
+        int good = 1;
+        for (U q = lo; q < top; q += 4096) if (*(volatile U *)q != (q ^ r)) good = 0;
+        if ((U)brk_to(base) != base) { bad++; break; }
+        if (good) ok++; else bad++;
+    }
+    M->vok = ok; M->vbad = bad;
+}
+static void vf_churn(void *arg) {
+    (void)arg;
+    while (!M->vstop) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (!failed_ret((L)q)) { q[0] = 1; sc(NR_MUNMAP, q, 4096, 0); M->vops++; }
+    }
+}
+static void mem_vfork(void) {
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct ln l;
+        M->vstop = 0; M->vops = 0; M->vok = 0; M->vbad = 0;
+        spawn(&t, vf_churn, 0);
+        nap(20000000);
+        void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
+        U ops0 = M->vops;
+        L c = vspawn(stk, vf_child, 0); /* returns once the child has left (CLONE_VFORK) */
+        int st = 0;
+        if (c > 0) wait4(c, &st, 0, 0);
+        U ops = M->vops - ops0; /* the sibling's calls while the child ran */
+        M->vstop = 1;
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM vfork rounds "); ld(&l, VF_ROUNDS); ls(&l, " ok "); ld(&l, M->vok); ls(&l, " bad ");
+        ld(&l, c > 0 ? M->vbad : VF_ROUNDS); ls(&l, " churn-ops "); ld(&l, ops); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
+#define NR_GETPPID 110
+#define SLOW_MARK 0x5105ca11ul
+#define BUSY_PAGES 4096ul
+static void bz_a(void *arg) {
+    (void)arg;
+    M->zatid = gettid();
+    M->zaready = 1;
+    while (!M->zgo) {} /* on its own processor, the space's CR3 loaded there */
+    while (!M->zastart) {}
+    U t = M->zastart + tsc_hz / 1000; /* 1 ms after B's munmap began */
+    while (rdtsc() < t) {}
+    U s0 = rdtsc();
+    sc(NR_GETPPID, SLOW_MARK, 0, 0);
+    M->zslow = us_of(rdtsc() - s0);
+    M->zadone = 1;
+}
+static void mem_busy(void) {
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct snap z;
+        struct ln l;
+        M->zgo = 0; M->zastart = 0; M->zaready = 0; M->zadone = 0; M->zslow = 0; M->zatid = 0;
+        U len = BUSY_PAGES * 4096ul;
+        L m = (L)map(len, PROT_RW, MAP_PRIVATE_ANON);
+        if (failed_ret(m)) {
+            l.n = 0; ls(&l, "SMP-MEM busy pages 4096 munmap-us 0 munmap-ret map-errno-"); ld(&l, (U)-m);
+            ls(&l, " slow-us 0 a-cpu - b-cpu -"); le(&l);
+            exit_group(0);
+        }
+        for (U i = 0; i < BUSY_PAGES; i++) ((volatile U *)m)[i * 512] = i; /* every page present */
+        spawn(&t, bz_a, 0);
+        await(&M->zaready, 2000);
+        /* A and B on two processors, or the case forces nothing (the rows say so) */
+        L ac = -1, bc = -1;
+        for (int k = 0; k < 50; k++) {
+            if (take(&z)) { ac = cpu_of(&z, M->zatid); bc = cpu_of(&z, gettid()); }
+            if (ac >= 0 && bc >= 0 && ac != bc) break;
+            nap(10000000);
+        }
+        M->zgo = 1;
+        U a0 = rdtsc();
+        M->zastart = a0;
+        L r = sc(NR_MUNMAP, m, len, 0);
+        U a1 = rdtsc();
+        await(&M->zadone, 5000);
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM busy pages "); ld(&l, BUSY_PAGES); ls(&l, " munmap-us "); ld(&l, us_of(a1 - a0));
+        ls(&l, " munmap-ret ");
+        if (failed_ret(r)) { ls(&l, "errno-"); ld(&l, (U)-r); } else ls(&l, "ok");
+        ls(&l, " slow-us "); ld(&l, M->zslow); ls(&l, " a-cpu "); lcpu(&l, ac); ls(&l, " b-cpu "); lcpu(&l, bc); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
+/* --- amendment 12: the guards of the entry's wait off the kernel lock ----------------------------------------------- */
+#define GUARD_ROUNDS 6
+#define ENTRY_ARM 0x5105ca12ul /* a test kernel's marks in getppid's first argument: `pax.entrygap` armed, disarmed */
+#define ENTRY_DISARM 0x5105ca13ul
+/* the holder: its break grown and shrunk by 16 pages in a loop, each grow under `pax.brkgap`, each shrink a shootdown a
+   page to the processors that run the space: the space's mm word held off the kernel lock most of the time */
+static void gw_holder(void *arg) {
+    (void)arg;
+    U base = page_up((U)brk_to(0)), top = base + 16 * 4096ul;
+    brk_to(base);
+    for (;;) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
+}
+/* the vfork child: a page mapped, written and unmapped in a loop for 120 ms, through its parent's group's end */
+static void vw_child(void *arg) {
+    __atomic_add_fetch(&M->gstarted, 1, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&M->gflag, (U)arg + 1, __ATOMIC_SEQ_CST); /* this round's child exists: its group's end may come */
+    U end = rdtsc() + cycles_of_ms(120), n = 0, bad = 0;
+    while (rdtsc() < end) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (failed_ret((L)q)) { bad++; continue; }
+        q[0] = n;
+        if (sc(NR_MUNMAP, q, 4096, 0) != 0) bad++;
+        n++;
+    }
+    __atomic_add_fetch(&M->gcalls, n, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&M->gbad, bad, __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&M->gdone, 1, __ATOMIC_SEQ_CST);
+}
+/* test-only: the leader's nap before it maps the vfork child's stack, in ms; 0 in every image. A plant sets it past
+   the group's end so that no round's child can exist before it, MEM-VFORK-WAIT's no-child case made on purpose */
+#define VW_LEAD_NAP_MS 0ul
+/* the start flag: each round's group is ended (by the ender, or by the holder in odd rounds) only once that round's
+   child has begun, its timer started there, so no round can end before its child exists. Bounded: a child that never
+   begins still has its round ended, and the line's started count names it (MEM-VFORK-WAIT red, not a round voided) */
+#define VW_START_MS 2000ul
+static int vw_before_start(U r, U give_up) { return M->gflag != r + 1 && rdtsc() < give_up; }
+static void vw_ender(void *arg) {
+    U r = (U)arg, g = rdtsc() + cycles_of_ms(VW_START_MS);
+    while (vw_before_start(r, g)) nap(1000000);
+    nap(30000000);
+    exit_group(5);
+}
+/* MEM-VFORK-WAIT's odd rounds: the holder ends its group itself. At two processors the holder and the child fill both,
+   each in the kernel with interrupts off while the child waits and the holder holds, so a third thread's exit_group
+   never lands inside the child's wait there (read at 2: moved 0 of 116 waits). Here the holder grows and shrinks its
+   break until its round's child has begun and for 20 ms more, grows it once more (its word held under pax.brkgap
+   while the child's call waits for it), and ends the group straight after that grow's give: under pax.entrygap the
+   child's wait looks again only every 500 us, so the group's end (the space passed to the child) comes before its
+   next try, which finds the child's own word */
+static void gw_holder_ends(void *arg) {
+    U r = (U)arg, base = page_up((U)brk_to(0)), top = base + 16 * 4096ul, g = rdtsc() + cycles_of_ms(VW_START_MS);
+    brk_to(base);
+    while (vw_before_start(r, g)) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
+    U end = rdtsc() + cycles_of_ms(20);
+    while (rdtsc() < end) { brk_to(top); *(volatile U *)base = 1; brk_to(base); }
+    brk_to(top);
+    exit_group(5);
+}
+static void mem_vforkwait(void) {
+    struct ln l;
+    M->gcalls = 0; M->gbad = 0; M->gdone = 0; M->gstarted = 0; M->gflag = 0;
+    sc(NR_GETPPID, ENTRY_ARM, 0, 0);
+    klock_dump("SMP-MEM klock 4 begin", "SMP-MEM klock 4 end");
+    for (U r = 0; r < GUARD_ROUNDS; r++) {
+        L p = fork();
+        if (p == 0) {
+            struct thr th, tx;
+            spawn(&th, (r & 1) ? gw_holder_ends : gw_holder, (void *)r);
+            nap(5000000);
+            if (!(r & 1)) spawn(&tx, vw_ender, (void *)r); /* even rounds: a sibling ends the group, 30 ms after the start */
+            if (VW_LEAD_NAP_MS) nap(VW_LEAD_NAP_MS * 1000000ul);
+            void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
+            if (!failed_ret((L)stk)) vspawn(stk, vw_child, (void *)r); /* the leader suspended while the group ends */
+            for (;;) nap(1000000);
+        }
+        int st;
+        if (p > 0) wait4(p, &st, 0, 0);
+        U end = rdtsc() + cycles_of_ms(5000);
+        while (M->gdone < r + 1 && rdtsc() < end) nap(1000000);
+    }
+    int st; /* the children, orphaned when their parents' groups ended, are this process's to reap */
+    for (int k = 0; k < 4 * GUARD_ROUNDS && wait4(-1, &st, WNOHANG, 0) > 0; k++) {}
+    l.n = 0; ls(&l, "SMP-MEM vforkwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " done "); ld(&l, M->gdone);
+    ls(&l, " started "); ld(&l, M->gstarted); ls(&l, " calls "); ld(&l, M->gcalls); ls(&l, " bad "); ld(&l, M->gbad); le(&l);
+    klock_dump("SMP-MEM klock 5 begin", "SMP-MEM klock 5 end");
+}
+/* the waiter: a page mapped, written and unmapped in a loop, its entries waiting off the lock behind the holder */
+static void ew_waiter(void *arg) {
+    (void)arg;
+    for (;;) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (!failed_ret((L)q)) { q[0] = 1; sc(NR_MUNMAP, q, 4096, 0); __atomic_add_fetch(&M->ecalls, 1, __ATOMIC_SEQ_CST); }
+    }
+}
+static void ew_exec(void *arg) {
+    (void)arg;
+    nap(30000000);
+    char *argv[] = { "/bin/smpprobe", "execwait-child", 0 };
+    sc(NR_EXECVE, argv[0], argv, envp);
+    exit_group(66);
+}
+static void mem_execwait(void) {
+    struct ln l;
+    U ok = 0;
+    M->ecalls = 0;
+    for (U r = 0; r < GUARD_ROUNDS; r++) {
+        L p = fork();
+        if (p == 0) {
+            struct thr th, tw, te;
+            spawn(&th, gw_holder, 0);
+            spawn(&tw, ew_waiter, 0);
+            spawn(&te, ew_exec, 0);
+            for (;;) nap(1000000); /* the leader sleeps: the exec is a sibling's, so the area moves */
+        }
+        int st = 0;
+        if (p > 0 && wait4(p, &st, 0, 0) == p && (st & 0x7f) == 0 && ((st >> 8) & 0xff) == 9) ok++;
+    }
+    sc(NR_GETPPID, ENTRY_DISARM, 0, 0);
+    l.n = 0; ls(&l, "SMP-MEM execwait rounds "); ld(&l, GUARD_ROUNDS); ls(&l, " exec-ok "); ld(&l, ok);
+    ls(&l, " calls "); ld(&l, M->ecalls); le(&l);
+    klock_dump("SMP-MEM klock 6 begin", "SMP-MEM klock 6 end");
+}
+static void me_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        volatile U *q = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+        if (!failed_ret((L)q)) { q[0] = 1; sc(NR_MUNMAP, q, 4096, 0); }
+    }
+}
+static void mem_end(void) {
+    struct ln l;
+    L p = fork();
+    if (p == 0) { struct thr t; spawn(&t, me_thread, 0); me_thread(0); }
+    nap(300000000);
+    say("SMP-MEM end workers 1 threads 2");
+    say("SMP-END asking reboot(2) halt");
+    L r = sc6(NR_REBOOT, 0xfee1deadl, 672274793l, (L)0xcdef0123ul, 0, 0, 0);
+    l.n = 0; ls(&l, "SMP-END reboot(2) returned "); lsd(&l, r); le(&l);
+    exit_group(1);
+}
+/* --- #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of
+   the space's mm word a run. Each case on a fresh pty (non-blocking at the master, and at the slave unless it says),
+   its line `SMP-MEM ptyrun CASE ok` or `… WRONG what`, then the count. ---------------------------------------------- */
+#define NR_IOCTL 16
+#define NR_SETSID 112
+#define PO_RDWR 2
+#define PO_NOCTTY 0x100
+#define PO_NONBLOCK 0x800
+#define TCGETS 0x5401
+#define TCSETS 0x5402
+#define TIOCSCTTY 0x540E
+#define TIOCSPGRP 0x5410
+#define FIONREAD 0x541B
+#define TIOCGPTN 0x80045430ul
+#define TIOCSPTLCK 0x40045431ul
+#define E_EAGAIN 11
+#define E_EFAULT 14
+#define E_EINTR 4
+#define PT_SIGINT 2
+struct ktermios { unsigned iflag, oflag, cflag, lflag; unsigned char line, cc[19]; };
+static char pt_path[32];
+static unsigned char pt_w[8192], pt_r[8192];
+static L pt_ioctl(L fd, U req, void *arg) { return sc(NR_IOCTL, fd, (L)req, (L)arg); }
+static L pt_open(L *m, L *s, L sflags) {
+    *m = sc(NR_OPEN, "/dev/ptmx", PO_RDWR | PO_NOCTTY | PO_NONBLOCK, 0);
+    if (*m < 0) return *m;
+    int unlock = 0;
+    unsigned n = 0;
+    L r = pt_ioctl(*m, TIOCSPTLCK, &unlock);
+    if (r == 0) r = pt_ioctl(*m, TIOCGPTN, &n);
+    if (r < 0) { sc(NR_CLOSE, *m, 0, 0); return r; }
+    const char *p = "/dev/pts/";
+    int i = 0;
+    while (p[i]) { pt_path[i] = p[i]; i++; }
+    char t[12];
+    int k = 12;
+    do { t[--k] = (char)('0' + n % 10); n /= 10; } while (n);
+    while (k < 12) pt_path[i++] = t[k++];
+    pt_path[i] = 0;
+    *s = sc(NR_OPEN, pt_path, PO_RDWR | PO_NOCTTY | sflags, 0);
+    if (*s < 0) { sc(NR_CLOSE, *m, 0, 0); return *s; }
+    return 0;
+}
+static void pt_close(L m, L s) { sc(NR_CLOSE, s, 0, 0); sc(NR_CLOSE, m, 0, 0); }
+/* the slave's modes: raw (no ICANON, ECHO, ISIG, IEXTEN; no ICRNL, IXON; VMIN 1), or canonical, with ISIG, with
+   OPOST|ONLCR as asked */
+static L pt_mode(L s, int canon, int isig, int onlcr) {
+    struct ktermios t;
+    L r = pt_ioctl(s, TCGETS, &t);
+    if (r < 0) return r;
+    t.iflag &= ~(0x100u | 0x400u | 0x40u | 0x80u);
+    t.oflag = onlcr ? 0x5u : 0u;
+    t.lflag &= ~(0x2u | 0x8u | 0x1u | 0x8000u | 0x10u | 0x20u | 0x40u);
+    if (canon) t.lflag |= 0x2u;
+    if (isig) t.lflag |= 0x1u;
+    t.cc[6] = 1;
+    t.cc[5] = 0;
+    return pt_ioctl(s, TCSETS, &t);
+}
+static unsigned char pt_pat(U i) { return (unsigned char)(i * 131 + (i >> 9) + 7); }
+static unsigned char pt_letter(U i) { return (unsigned char)('a' + (i * 7 + i / 26) % 26); }
+static U pt_queued(L m) { int n = -1; return pt_ioctl(m, FIONREAD, &n) == 0 ? (U)n : ~0ul; }
+/* `total` bytes of the pattern written to `w` in writes of `wc` and read from `r` in reads of `rc`, both non-blocking,
+   each byte checked in order; 0, or the case's WRONG text in `l` */
+static int pt_move(struct ln *l, L w, L r, U total, U wc, U rc) {
+    U sent = 0, recv = 0, idle = 0;
+    while (recv < total) {
+        int moved = 0;
+        if (sent < total) {
+            U k = total - sent < wc ? total - sent : wc;
+            for (U i = 0; i < k; i++) pt_w[i] = pt_pat(sent + i);
+            L x = sc(NR_WRITE, w, pt_w, k);
+            if (x > 0) { sent += (U)x; moved = 1; }
+            else if (x != -E_EAGAIN) { ls(l, "write at "); ld(l, sent); ls(l, " answered "); lsd(l, x); return 1; }
+        }
+        L y = sc(NR_READ, r, pt_r, rc);
+        if (y > 0) {
+            for (L i = 0; i < y; i++) {
+                if (pt_r[i] != pt_pat(recv + (U)i)) {
+                    ls(l, "byte "); ld(l, recv + (U)i); ls(l, " read "); ld(l, pt_r[i]); ls(l, " want "); ld(l, pt_pat(recv + (U)i));
+                    return 1;
+                }
+            }
+            recv += (U)y;
+            moved = 1;
+        } else if (y != -E_EAGAIN) { ls(l, "read at "); ld(l, recv); ls(l, " answered "); lsd(l, y); return 1; }
+        if (moved) idle = 0;
+        else if (++idle > 3000) { ls(l, "stalled: "); ld(l, sent); ls(l, " written, "); ld(l, recv); ls(l, " read"); return 1; }
+        else nap(1000000);
+    }
+    return 0;
+}
+__attribute__((force_align_arg_pointer)) static void h_ptint(int s) { (void)s; M->pint++; }
+static int pt_case(struct ln *l, int c) {
+    L m, s;
+    L e = pt_open(&m, &s, c == 2 ? 0 : PO_NONBLOCK);
+    if (e < 0) { ls(l, "no pty: "); ls(l, "/dev/ptmx or "); ls(l, pt_path); ls(l, " answered "); lsd(l, e); return 1; }
+    int bad = 0;
+    if (c == 0) { /* wrap-oq: OQ (20480, five frames) three times round, 7000 written, 3000 read a call */
+        /* A first 100 bytes leave OQ empty at 100, where its read stretches then start: a stretch begun at a frame's
+           edge ends at the next one, so without them no read would cross an edge (modelled: 15 of the 30 reads cross
+           a frame's edge, 3 the queue's end). */
+        bad = pt_mode(s, 0, 0, 0) < 0 || pt_move(l, s, m, 100, 100, 100) || pt_move(l, s, m, 3 * 20480, 7000, 3000);
+    } else if (c == 1) { /* wrap-iq: IQ (16384, four frames) and the slave's ring three times round, raw */
+        bad = pt_mode(s, 0, 0, 0) < 0 || pt_move(l, m, s, 3 * 16384, 5000, 3000);
+    } else if (c == 2) { /* wrap-ring: twelve canonical lines of 1000 bytes: the slave's ring (4096) round three times */
+        if (pt_mode(s, 1, 0, 0) < 0) { ls(l, "TCSETS refused"); bad = 1; }
+        for (U ln = 0; !bad && ln < 12; ln++) {
+            for (U i = 0; i < 999; i++) pt_w[i] = pt_letter(ln * 999 + i);
+            pt_w[999] = '\n';
+            L x = sc(NR_WRITE, m, pt_w, 1000);
+            if (x != 1000) { ls(l, "line "); ld(l, ln); ls(l, " written "); lsd(l, x); bad = 1; break; }
+            L y = sc(NR_READ, s, pt_r, 4096);
+            if (y != 1000) { ls(l, "line "); ld(l, ln); ls(l, " read "); lsd(l, y); ls(l, " bytes, want 1000"); bad = 1; break; }
+            for (U i = 0; i < 1000; i++) {
+                unsigned char want = i < 999 ? pt_letter(ln * 999 + i) : '\n';
+                if (pt_r[i] != want) {
+                    ls(l, "line "); ld(l, ln); ls(l, " byte "); ld(l, i); ls(l, " read "); ld(l, pt_r[i]); ls(l, " want "); ld(l, want);
+                    bad = 1;
+                    break;
+                }
+            }
+        }
+    } else if (c == 3 || c == 4) { /* split-read, split-write: a buffer whose second page is PROT_NONE */
+        unsigned char *pg = map(8192, PROT_RW, MAP_PRIVATE_ANON);
+        L pr = sc(NR_MPROTECT, pg + 4096, 4096, 0);
+        if (failed_ret((L)pg) || pr != 0 || pt_mode(s, 0, 0, 0) < 0) { ls(l, "no buffer or mode"); bad = 1; }
+        else if (c == 3) {
+            for (U i = 0; i < 300; i++) pt_w[i] = pt_pat(i);
+            L x = sc(NR_WRITE, s, pt_w, 300);
+            L y = sc(NR_READ, m, pg + 4096 - 100, 300);
+            U q = pt_queued(m);
+            L z = sc(NR_READ, m, pt_r, 4096);
+            int order = z == 300;
+            for (U i = 0; order && i < 300; i++) order = pt_r[i] == pt_pat(i);
+            if (x != 300 || y != -E_EFAULT || q != 300 || !order) {
+                ls(l, "wrote "); lsd(l, x); ls(l, ", the read across the page answered "); lsd(l, y); ls(l, " (want -14), ");
+                ld(l, q); ls(l, " still queued (want 300), then read "); lsd(l, z); ls(l, order ? " in order" : " NOT in order");
+                bad = 1;
+            }
+        } else {
+            for (U i = 0; i < 100; i++) pg[4096 - 100 + i] = pt_pat(i);
+            L x = sc(NR_WRITE, s, pg + 4096 - 100, 300);
+            U q = pt_queued(m);
+            if (x != -E_EFAULT || q != 0) {
+                ls(l, "the write across the page answered "); lsd(l, x); ls(l, " (want -14), "); ld(l, q); ls(l, " queued (want 0)");
+                bad = 1;
+            }
+        }
+        if (!failed_ret((L)pg)) sc(NR_MUNMAP, pg, 8192, 0);
+    } else if (c == 5) { /* zero: a read of 0 with 5 queued, a write of 0 */
+        L x = pt_mode(s, 0, 0, 0) < 0 ? -1 : sc(NR_WRITE, s, "hello", 5);
+        L y = sc(NR_READ, m, pt_r, 0);
+        U q = pt_queued(m);
+        L z = sc(NR_WRITE, s, pt_w, 0);
+        L d = sc(NR_READ, m, pt_r, 4096);
+        if (x != 5 || y != 0 || q != 5 || z != 0 || d != 5) {
+            ls(l, "wrote "); lsd(l, x); ls(l, ", the read of 0 answered "); lsd(l, y); ls(l, ", "); ld(l, q);
+            ls(l, " still queued, the write of 0 answered "); lsd(l, z); ls(l, ", then read "); lsd(l, d);
+            bad = 1;
+        }
+    } else if (c == 6) { /* onlcr-edge: "\nab\n" through OPOST|ONLCR, newlines at the run's first and last byte */
+        L x = pt_mode(s, 0, 0, 1) < 0 ? -1 : sc(NR_WRITE, s, "\nab\n", 4);
+        L y = sc(NR_READ, m, pt_r, 4096);
+        const char *want = "\r\nab\r\n";
+        int same6 = y == 6;
+        for (int i = 0; same6 && i < 6; i++) same6 = pt_r[i] == (unsigned char)want[i];
+        if (x != 4 || !same6) {
+            ls(l, "wrote "); lsd(l, x); ls(l, ", read "); lsd(l, y); ls(l, " bytes:");
+            for (L i = 0; i < y && i < 8; i++) { ls(l, " "); ld(l, pt_r[i]); }
+            bad = 1;
+        }
+    } else if (c == 7) { /* onlcr-room: OQ full but one byte; a newline's two bytes fit whole or not at all */
+        U filled = 0;
+        if (pt_mode(s, 0, 0, 1) < 0) { ls(l, "TCSETS refused"); bad = 1; }
+        for (U i = 0; i < 8192; i++) pt_w[i] = 'x';
+        for (int k = 0; !bad && k < 64; k++) {
+            L x = sc(NR_WRITE, s, pt_w, 4096);
+            if (x > 0) { filled += (U)x; continue; }
+            if (x != -E_EAGAIN) { ls(l, "filling answered "); lsd(l, x); bad = 1; }
+            break;
+        }
+        if (!bad) {
+            L one = sc(NR_READ, m, pt_r, 1);
+            L nl = sc(NR_WRITE, s, "\n", 1);
+            U q1 = pt_queued(m);
+            L xx = sc(NR_WRITE, s, "x", 1);
+            U q2 = pt_queued(m);
+            if (one != 1 || nl != -E_EAGAIN || q1 != filled - 1 || xx != 1 || q2 != filled) {
+                ls(l, "filled "); ld(l, filled); ls(l, ", read "); lsd(l, one); ls(l, ", the newline answered "); lsd(l, nl);
+                ls(l, " (want -11) with "); ld(l, q1); ls(l, " queued, then x answered "); lsd(l, xx); ls(l, " with "); ld(l, q2);
+                bad = 1;
+            }
+        }
+    } else { /* isig-mid: "ab^Ccd" written to the master in one call, then "\n": SIGINT to the foreground group, the line
+                discipline's flush of "ab", and the slave's next line "cd\n" */
+        M->pready = 0; M->pint = 0; M->pgotn = 0;
+        L k = fork();
+        if (k == 0) {
+            sc(NR_SETSID, 0, 0, 0);
+            L s2 = sc(NR_OPEN, pt_path, PO_RDWR, 0);
+            int me = (int)getpid();
+            if (s2 < 0 || pt_ioctl(s2, TIOCSCTTY, 0) < 0 || pt_ioctl(s2, TIOCSPGRP, &me) < 0 || pt_mode(s2, 1, 1, 0) < 0)
+                exit_group(3);
+            on(PT_SIGINT, h_ptint);
+            M->pready = 1;
+            for (int tries = 0; tries < 100; tries++) {
+                unsigned char b[64];
+                L y = sc(NR_READ, s2, b, 64);
+                if (y == -E_EINTR) continue;
+                if (y > 0) { for (L i = 0; i < y && i < 64; i++) M->pgot[i] = b[i]; M->pgotn = (U)y; }
+                break;
+            }
+            exit_group(0);
+        }
+        U end = mono_ns() + 2000000000ul;
+        while (k > 0 && !M->pready && mono_ns() < end) nap(1000000);
+        L x = sc(NR_WRITE, m, "ab\003cd", 5);
+        nap(50000000);
+        L y = sc(NR_WRITE, m, "\n", 1);
+        int st = 0, done = 0;
+        end = mono_ns() + 2000000000ul;
+        while (k > 0 && mono_ns() < end) { if (wait4(k, &st, WNOHANG, 0) == k) { done = 1; break; } nap(5000000); }
+        if (k > 0 && !done) { sc(NR_KILL, k, SIGKILL, 0); wait4(k, &st, 0, 0); }
+        int got = M->pgotn == 3 && M->pgot[0] == 'c' && M->pgot[1] == 'd' && M->pgot[2] == '\n';
+        if (k <= 0 || !M->pready || x != 5 || y != 1 || M->pint != 1 || !got || !done) {
+            ls(l, k <= 0 ? "no child" : !M->pready ? "the child never took its terminal" : "");
+            ls(l, " wrote "); lsd(l, x); ls(l, " and "); lsd(l, y); ls(l, ", SIGINT heard "); ld(l, M->pint);
+            ls(l, ", the slave read "); ld(l, M->pgotn); ls(l, " bytes"); ls(l, got ? " (cd)" : ""); ls(l, done ? "" : ", the child stuck");
+            bad = 1;
+        }
+    }
+    pt_close(m, s);
+    return bad;
+}
+static void mem_ptyrun(void) {
+    static const char *names[] = { "wrap-oq", "wrap-iq", "wrap-ring", "split-read", "split-write", "zero", "onlcr-edge",
+                                   "onlcr-room", "isig-mid" };
+    struct ln l, w;
+    U good = 0;
+    for (int c = 0; c < 9; c++) {
+        w.n = 0;
+        int bad = pt_case(&w, c);
+        l.n = 0; ls(&l, "SMP-MEM ptyrun "); ls(&l, names[c]);
+        if (bad) { ls(&l, " WRONG "); for (U i = 0; i < w.n; i++) lc(&l, w.b[i]); }
+        else { ls(&l, " ok"); good++; }
+        le(&l);
+    }
+    l.n = 0; ls(&l, "SMP-MEM ptyrun cases 9 ok "); ld(&l, good); le(&l);
+}
+static void row_memory(void) {
+    M = shared_page();
+    on(SIGSEGV, h_mseg);
+    mem_ptyrun();
+    mem_churn(2000);
+    mem_brk();
+    mem_tlb(64);
+    mem_convoy();
+    mem_vfork();
+    mem_busy();
+    mem_vforkwait();
+    mem_execwait();
+    mem_end();
+}
+
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
     int argc = (int)sp[0];
@@ -1692,6 +2596,10 @@ __attribute__((used)) static void smp_main(U *sp) {
     envp = argv + argc + 1;
     const char *mode = argc > 1 ? argv[1] : "rows";
     struct ln l;
+    if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
+        l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
+        exit_group(9);
+    }
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
         l.n = 0; ls(&l, "SMP-EXIT exec-child pid "); lsd(&l, getpid()); le(&l);
         if (same(mode, "exec-kill-child")) for (;;) sc(NR_KILL, getpid(), SIGKILL, 0);
@@ -1712,6 +2620,16 @@ __attribute__((used)) static void smp_main(U *sp) {
         stress(secs ? secs : 20);
     } else if (same(mode, "spin")) {
         spin();
+    } else if (same(mode, "panicbusy")) {
+        /* amendment 15 (MEM-PANIC-STOP): the busy round under `pax.slowcall pax.panicbusy`: A busy under the kernel lock
+           with interrupts off, B's munmap off it waiting on A, and the test kernel's op 3 to a third processor before
+           A's call ends, whose panic's STOP must stop B inside that wait. The kernel's TSC rate is measured over CPU 0's
+           first second, so the round waits that out first. A probe that comes back says so and ends the boot. */
+        M = shared_page();
+        nap(1500000000);
+        mem_busy();
+        say("SMP-MEM panicbusy: the busy round came back: no panic");
+        end("halt");
     } else if (same(mode, "end")) {
         if (argc > 3 && same(argv[3], "klock")) klock_dump("SMP-KLOCKFILE begin", "SMP-KLOCKFILE end");
         end(argc > 2 ? argv[2] : "halt");
@@ -1738,6 +2656,8 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();
+        } else if (same(mode, "memory")) {
+            row_memory(); /* ends with the end (reboot(2) halt) */
         } else if (same(mode, "rows")) {
             row_run((int)started_cpus, 3);
             G = shared_page();

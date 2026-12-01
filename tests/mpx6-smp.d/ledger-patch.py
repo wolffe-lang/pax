@@ -3,26 +3,40 @@
 # shipped kernel's sources name no ledger; the test build (tools/build-kernel --test-words) applies
 # tests/mpx6-smp.d/ledger.patch to its own copy of kernel/ (its hooks at each fresh take and release of the kernel
 # lock, and /proc/pax-klock), beside tests/mpx6-smp.d/testwords.lu in kernel/testwords' place. Two rows:
-#   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs and (stage 3a's first unit)
-#                     kernel/sync alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
+#   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs, (stage 3a's first unit)
+#                     kernel/sync and (its second) kernel/user, kernel/tlb, kernel/sched, kernel/paging, kernel/heap,
+#                     kernel/frames and kernel/vm alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
-#                     `lockled.took(lock, t0)`, `lockled.gave(lock)`), and every line it removes comes back with
+#                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
+#                     `spun += 1`, `lockled.took(lock, t0, spun)`, `use clock`, `testwords.ledger_clock(t2,
+#                     clock.now_ns())`, `testwords.ledger_gave_call()`, `var holder: u64 = 0`, `holder = seen`,
+#                     `lockled.took_tlb(w, t0, spun, holder)`,
+#                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
+#                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
+#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry()`; the memory call's
+#                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
+#                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`), and every
+#                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
 #                     no other path, and a kernel change under one of its hunks is red here before any build.
-#   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`) and no lock
-#                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`): the shipped kernel is built from them as
-#                     they are.
+#   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
+#                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
+#                     (`frameaudit`, `pax-frames`, `PAXFRAMES`): the shipped kernel is built from them as they are.
+#   BUILD-KERNEL-TESTONLY  (stage 3a, unit 2) tools/build-kernel names the test-build modules (lockled, frameaudit)
+#                     inside its --test-words block alone, so the shipped kernel's build never runs those lines.
 #   ledger-patch.py ROOT        the rows for a checkout (exit 1 if either is red)
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu', 'kernel/procfs/procfs.lu', 'kernel/sync/sync.lu')
+FILES = ('kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
+         'kernel/paging/paging.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
+         'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
     r'',
     r'//.*',
     r'use testwords',
-    r'(let \w+ = |n = )?testwords\.ledger_(now|took|gave|text)\((unsafe \{ f as u64 \}, \w+|base)?\)( //.*)?',
+    r'(let \w+ = |n = )?testwords\.ledger_(now|took|gave|gave_call|text)\((unsafe \{ f as u64 \}, \w+|base)?\)( //.*)?',
     r'pub const PAXKLOCK: u64 = \d+',
     r'const G_PAXKLOCK: u64 = \d+( //.*)?',
     r'if e == PAXKLOCK \{ return ("pax-klock"|G_PAXKLOCK) \}( //.*)?',
@@ -30,8 +44,48 @@ FORMS = [
     r'use lockled',
     r'let t0 = lockled\.now\(\)',
     r'lockled\.(took\(lock, t0\)|gave\(lock\))',
+    # stage 3a, unit 2: the failed looks and exchanges counted in a local of the hook's own, passed to lockled
+    r'var spun: u64 = 0',
+    r'spun \+= 1',
+    r'lockled\.took\(lock, t0, spun\)',
+    # stage 3a, unit 2: kernel/user's memory call, its fresh retake of the kernel lock keyed by the call's number
+    r'testwords\.ledger_took_sys\(nr, t0\)',
+    # stage 3a, unit 2 (KLOCK-LEDGER (c)): CPU 0's tick hands testwords kernel/clock's reading between two TSC reads
+    r'use clock',
+    r'testwords\.ledger_clock\(t2, clock\.now_ns\(\)\)',
+    # stage 3a, unit 2 (lockled's new words and kinds 4-6): kernel/tlb's spin for the shoot word and the mm class,
+    # kernel/sched's switch and mm take, kernel/paging's user-half writes, the runtime's allocator
+    # §13 (b), the holder's call word: the owner the spin last saw, in a local of the hook's own, passed to lockled
+    r'var holder: u64 = 0',
+    r'holder = seen',
+    r'lockled\.took_tlb\(w, t0, spun, holder\)',
+    r'lockled\.gave_tlb\(w\)',
+    r'lockled\.at_switch\(percpu\.index\(\)\)',
+    # the space the word's area owns (owns is 1 or 0): a vfork child's own word, borrowing its parent's space, records 0
+    r'lockled\.mm_for\(w, field\(o, offset_of\(Thread, owns\)\) \* field\(o, offset_of\(Thread, cr3\)\)\)',
+    r'lockled\.at_table\(pml4, va, tlb\.user_of\(pml4\)\)( //.*)?',
+    r'lockled\.at_alloc\(\)( //.*)?',
+    # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
+    # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe)
+    r'lockled\.gap_(frames|brk|shoot|entry)\(\)( //.*)?',
+    # amendments 11 and 12: kernel/user's entry, each try counted in its round (`mm_tried`: a refusal or another word
+    # after a wait), its waits off the kernel lock timed from a reading of its own and counted in their round, and its
+    # fallback to the wait under the lock
+    r'lockled\.mm_tried\(round, w, h\)',
+    # amendment 13: kernel/sched's try, a deferral to another thread's reservation and a stale reservation healed
+    r'lockled\.mm_(deferred|healed)\(\)( //.*)?',
+    r'let tw = lockled\.now\(\)',
+    r'lockled\.mm_offwait\(tw, round\)',
+    r'lockled\.mm_fallback\(\)',
+    # stage 3a, unit 2: /proc/pax-frames, the frames audit (tests/mpx6-smp.d/frameaudit.lu), beside /proc/pax-klock
+    r'use frameaudit',
+    r'pub const PAXFRAMES: u64 = \d+',
+    r'const G_PAXFRAMES: u64 = \d+( //.*)?',
+    r'if e == PAXFRAMES \{ return ("pax-frames"|G_PAXFRAMES) \}( //.*)?',
+    r'\} else if g == G_PAXFRAMES \{',
+    r'n = frameaudit\.text\(base\)( //.*)?',
 ]
-NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK')
+NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
 
 
 def hunks(text):
@@ -55,7 +109,8 @@ def hunks(text):
 
 def bump(r, a):
     m, n = re.fullmatch(r'pub const (ENTRIES|NONE): u64 = (\d+)', r.strip()), re.fullmatch(r'pub const (ENTRIES|NONE): u64 = (\d+)', a.strip())
-    return bool(m and n and m[1] == n[1] and int(n[2]) == int(m[2]) + 1)
+    # stage 3a, unit 2: two test entries now, /proc/pax-klock and /proc/pax-frames
+    return bool(m and n and m[1] == n[1] and int(n[2]) == int(m[2]) + 2)
 
 
 def check_patch(root):
@@ -72,7 +127,8 @@ def check_patch(root):
         paired = set()
         for r in removed:
             m = next((i for i, a in enumerate(added) if i not in paired and
-                      (a.replace(' || e == PAXKLOCK', '') == r and a != r or bump(r, a))), None)
+                      (a.replace(' || e == PAXKLOCK', '').replace(' || e == PAXFRAMES', '') == r and a != r
+                       or bump(r, a))), None)
             if m is None:
                 why.append(f'{f}: a removed line not given back: {r.strip()[:80]!r}')
             else:
@@ -106,6 +162,28 @@ def check_kernel(root):
     return hits
 
 
+def check_build_kernel_text(text):
+    # BUILD-KERNEL-TESTONLY: every line of tools/build-kernel (but comments) that names a test-build module (lockled,
+    # frameaudit) lies inside its `if [ "$testwords" = 1 ]; then` block, which ends at the first `fi` back at its
+    # indentation: so a build without --test-words never runs one, and the shipped kernel's build is the same with them
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip() == 'if [ "$testwords" = 1 ]; then'), None)
+    if start is None:
+        return ['tools/build-kernel has no `if [ "$testwords" = 1 ]; then` block']
+    ind = len(lines[start]) - len(lines[start].lstrip())
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == 'fi' and
+                len(lines[i]) - len(lines[i].lstrip()) == ind), None)
+    if end is None:
+        return ['tools/build-kernel\'s --test-words block has no `fi`']
+    why = []
+    for i, l in enumerate(lines):
+        if l.strip().startswith('#') or not re.search(r'lockled|frameaudit', l):
+            continue
+        if not start < i < end:
+            why.append(f'tools/build-kernel:{i + 1} names a test-build module outside the --test-words block')
+    return why
+
+
 def rows(root):
     rc = 0
     why = check_patch(root)
@@ -113,8 +191,17 @@ def rows(root):
         print(f'FAIL LEDGER-PATCH: {"; ".join(why[:3])}' + (f' (and {len(why) - 3} more)' if len(why) > 3 else ''))
         rc = 1
     else:
-        print('PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/interrupts, kernel/klock, kernel/procfs and '
-              'kernel/sync alone, adds only the ledger\'s forms, and applies to kernel/ as it is')
+        names = ', '.join(f.split('/')[1] for f in FILES)
+        print(f'PASS LEDGER-PATCH: tests/mpx6-smp.d/ledger.patch touches kernel/ {names} alone, adds only the ledger\'s '
+              f'forms, and applies to kernel/ as it is')
+    bk = pathlib.Path(root) / 'tools/build-kernel'
+    bw = check_build_kernel_text(bk.read_text()) if bk.exists() else ['no tools/build-kernel']
+    if bw:
+        print(f'FAIL BUILD-KERNEL-TESTONLY: {"; ".join(bw[:3])}')
+        rc = 1
+    else:
+        print('PASS BUILD-KERNEL-TESTONLY: tools/build-kernel copies the test-build modules (lockled, frameaudit) inside '
+              'its --test-words block alone; a build without it never runs those lines')
     hits = check_kernel(root)
     if hits:
         print(f'FAIL KERNEL-NO-LEDGER: kernel/ or boot/ names the ledger at {hits[:4]}' + (f' and {len(hits) - 4} more' if len(hits) > 4 else ''))
@@ -131,11 +218,29 @@ BASE = {
                                        '        sched.ambient_resume()\n    }\n    f\n}\n',
     'kernel/klock/klock.lu': 'use percpu\n\npub fn leave() {\n    depth_down()\n    release()\n}\n',
     'kernel/procfs/procfs.lu': 'pub const ENTRIES: u64 = 69\npub const NONE: u64 = 69\n\npub fn fixed(e: u64) -> bool {\n'
-                               '    e < PIDDIR || e == CMDLINE\n}\n\npub fn name(e: u64) -> str {\n    if e == CMDLINE { return "cmdline" }\n    ""\n}\n',
-    'kernel/sched/sched.lu': 'pub fn run_next() {\n    switch()\n}\n',
+                               '    e < PIDDIR || e == CMDLINE\n}\n\npub fn name(e: u64) -> str {\n    if e == CMDLINE { return "cmdline" }\n    ""\n}\n'
+                               '\nfn make(g: u64) {\n    if g == G_A {\n        n = a(base)\n    }\n}\n',
+    'kernel/sched/sched.lu': 'use tlb\n\nfn run_next() -> u64 {\n    switch()\n}\n\npub fn mm_take(s: u64) -> (u64, u64) {\n'
+                             '    let w = own_area(o) + A_MM * 8\n    (w, tlb.lock(w))\n}\n',
+    # stage 3a, unit 2: kernel/tlb's spin for the mm and shoot words, kernel/paging's user-half writes, the runtime's
+    # allocator
+    'kernel/tlb/tlb.lu': 'use percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n    while !held {\n'
+                         '        let seen = load(w)\n        if !held {\n            answer()\n        }\n    }\n    saved\n}\n\n'
+                         'pub fn unlock(w: u64, saved: u64) {\n'
+                         '    store(w)\n    sync.irq_restore(saved)\n}\n',
+    'kernel/paging/paging.lu': 'use tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
+                               '    write(pml4, va, pa, flags)\n}\n',
+    'kernel/heap/heap.lu': 'use sync\n\nexport fn wolf_alloc(size: i64, align: i64) -> *u8 {\n    alloc(size, align)\n}\n',
+    # §8: the plants' gaps in kernel/frames and kernel/vm
+    'kernel/frames/frames.lu': 'use sync\n\nfn claim_free() -> u64 {\n    let f = w * WORD_BITS + b\n    clear_bit(fmap, f)\n'
+                               '    f * FRAME\n}\n',
+    'kernel/vm/vm.lu': 'use paging\n\npub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {\n    check(a)\n    pg = have\n    map(pg)\n}\n',
     'kernel/sync/sync.lu': 'extern "c" fn pax_pause()\n\npub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n'
                            '    spin(lock)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n    store(lock)\n'
                            '    irq_restore(saved)\n}\n',
+    # stage 3a, unit 2: kernel/user's memory calls give the kernel lock back and take it again
+    'kernel/user/user.lu': 'use testwords\n\nfn mem_call(nr: u64) -> u64 {\n    if off {\n        klock.give_for_call()\n    }\n'
+                           '    call()\n    if off {\n        klock.take_after_call()\n        sched.ambient_resume()\n    }\n    0\n}\n',
 }
 HOOKED = {
     'kernel/interrupts/interrupts.lu': 'fn pax_interrupt(f: *Frame) -> *Frame {\n    // the ledger: the TSC before the take\n'
@@ -143,14 +248,44 @@ HOOKED = {
                                        '        // # Safety: the frame\'s address.\n        testwords.ledger_took(unsafe { f as u64 }, t0)\n'
                                        '        sched.ambient_resume()\n    }\n    f\n}\n',
     'kernel/klock/klock.lu': 'use percpu\nuse testwords\n\npub fn leave() {\n    depth_down()\n    testwords.ledger_gave()\n    release()\n}\n',
-    'kernel/procfs/procfs.lu': 'pub const ENTRIES: u64 = 70\npub const NONE: u64 = 70\npub const PAXKLOCK: u64 = 69\n\npub fn fixed(e: u64) -> bool {\n'
-                               '    e < PIDDIR || e == CMDLINE || e == PAXKLOCK\n}\n\npub fn name(e: u64) -> str {\n    if e == CMDLINE { return "cmdline" }\n'
-                               '    if e == PAXKLOCK { return "pax-klock" }\n    ""\n}\n',
+    # stage 3a, unit 2: /proc/pax-frames beside it, the frames audit's (tests/mpx6-smp.d/frameaudit.lu)
+    'kernel/procfs/procfs.lu': 'use frameaudit\n\npub const ENTRIES: u64 = 71\npub const NONE: u64 = 71\npub const PAXKLOCK: u64 = 69\n'
+                               'pub const PAXFRAMES: u64 = 70\n\npub fn fixed(e: u64) -> bool {\n'
+                               '    e < PIDDIR || e == CMDLINE || e == PAXKLOCK || e == PAXFRAMES\n}\n\npub fn name(e: u64) -> str {\n'
+                               '    if e == CMDLINE { return "cmdline" }\n    if e == PAXKLOCK { return "pax-klock" }\n'
+                               '    if e == PAXFRAMES { return "pax-frames" }\n    ""\n}\n\nfn make(g: u64) {\n    if g == G_A {\n'
+                               '        n = a(base)\n    } else if g == G_PAXFRAMES {\n        n = frameaudit.text(base)\n    }\n}\n',
     # px166 (stage 3a, unit 1): kernel/sync's hooks into the test build's lockled
     'kernel/sync/sync.lu': '// lockled: each word\'s acquisitions and ranks\nuse lockled\n\nextern "c" fn pax_pause()\n\n'
                            'pub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n    let t0 = lockled.now()\n'
                            '    spin(lock)\n    lockled.took(lock, t0)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n'
                            '    lockled.gave(lock)\n    store(lock)\n    irq_restore(saved)\n}\n',
+    # stage 3a, unit 2: the hold closed as the memory call gives the lock back, a fresh one opened as it takes it again
+    'kernel/user/user.lu': 'use testwords\n\nfn mem_call(nr: u64) -> u64 {\n    if off {\n        testwords.ledger_gave_call()\n'
+                           '        klock.give_for_call()\n    }\n    call()\n    if off {\n        let t0 = testwords.ledger_now()\n'
+                           '        klock.take_after_call()\n        testwords.ledger_took_sys(nr, t0)\n        sched.ambient_resume()\n'
+                           '    }\n    0\n}\n',
+    # stage 3a, unit 2: kind 4 at the switch, the mm word's recorded PML4 for kind 5
+    'kernel/sched/sched.lu': 'use lockled\nuse tlb\n\nfn run_next() -> u64 {\n    lockled.at_switch(percpu.index())\n    switch()\n}\n\n'
+                             'pub fn mm_take(s: u64) -> (u64, u64) {\n    let w = own_area(o) + A_MM * 8\n'
+                             '    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))\n    (w, tlb.lock(w))\n}\n',
+    # the shoot word and the mm class counted as kernel/sync's words are
+    'kernel/tlb/tlb.lu': 'use lockled\nuse percpu\n\npub fn lock(w: u64) -> u64 {\n    let saved = sync.irq_save()\n'
+                         '    let t0 = lockled.now()\n    var spun: u64 = 0\n    var holder: u64 = 0\n    while !held {\n'
+                         '        let seen = load(w)\n        if !held {\n            spun += 1\n            holder = seen\n'
+                         '            answer()\n        }\n    }\n    lockled.took_tlb(w, t0, spun, holder)\n    saved\n}\n\n'
+                         'pub fn unlock(w: u64, saved: u64) {\n    lockled.gave_tlb(w)\n    store(w)\n    sync.irq_restore(saved)\n}\n',
+    # kind 5: a user-half write checked against the recorded PML4s, the space's other processors given
+    'kernel/paging/paging.lu': 'use lockled\nuse tlb\n\npub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {\n'
+                               '    lockled.at_table(pml4, va, tlb.user_of(pml4)) // kind 5\n    write(pml4, va, pa, flags)\n}\n',
+    # kind 6: the runtime's allocation without the kernel lock
+    'kernel/heap/heap.lu': 'use lockled\nuse sync\n\nexport fn wolf_alloc(size: i64, align: i64) -> *u8 {\n    lockled.at_alloc()\n'
+                           '    alloc(size, align)\n}\n',
+    # §8: the framesgap and brkgap plants' forcing words, waited in lockled
+    'kernel/frames/frames.lu': 'use lockled\nuse sync\n\nfn claim_free() -> u64 {\n    let f = w * WORD_BITS + b\n'
+                               '    lockled.gap_frames() // pax.framesgap\n    clear_bit(fmap, f)\n    f * FRAME\n}\n',
+    'kernel/vm/vm.lu': 'use lockled\nuse paging\n\npub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {\n    check(a)\n'
+                       '    lockled.gap_brk()\n    pg = have\n    map(pg)\n}\n',
 }
 
 
@@ -190,8 +325,9 @@ def selftest():
             print(f'{"PASS" if ok else "FAIL"} LEDGER-PATCH-SELFTEST {name}: patch {"green" if not wp else "red"}, kernel '
                   f'{"green" if not wk else "red"}' + ('' if ok else f'; {wp[:2]} {wk[:2]}'))
         run('the ledger as a patch on a clean kernel: both green', BASE, HOOKED, True, True)
-        run('the patch reaches kernel/sched too: red', BASE, {**HOOKED, 'kernel/sched/sched.lu': 'pub fn run_next() {\n    testwords.ledger_gave()\n    switch()\n}\n'},
-            False, True, says=r'it touches')
+        run('the patch reaches kernel/elf too: red', {**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read()\n}\n'},
+            {**HOOKED, 'kernel/elf/elf.lu': 'pub fn load() {\n    testwords.ledger_gave()\n    read()\n}\n'}, False, True,
+            says=r'it touches')
         run('the patch takes the lock itself: red', BASE, {**HOOKED, 'kernel/klock/klock.lu': HOOKED['kernel/klock/klock.lu'].replace(
             '    testwords.ledger_gave()\n', '    testwords.ledger_gave()\n    klock.enter()\n')}, False, True, says=r"not of the ledger's forms")
         run('the patch masks interrupts: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu': HOOKED['kernel/interrupts/interrupts.lu'].replace(
@@ -205,8 +341,8 @@ def selftest():
         run('kernel/ still calls the ledger: red', BASE, HOOKED, False, False,
             kernel={**BASE, 'kernel/klock/klock.lu': HOOKED['kernel/klock/klock.lu']}, says=r'kernel/klock/klock\.lu:\d')
         run('kernel/ names /proc/pax-klock elsewhere: red', BASE, HOOKED, True, False,
-            kernel={**BASE, 'kernel/sched/sched.lu': 'pub fn run_next() {\n    switch() // pax-klock\n}\n'},
-            says=r'kernel/sched/sched\.lu:2')
+            kernel={**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read() // pax-klock\n}\n'},
+            says=r'kernel/elf/elf\.lu:2')
         # px166 (stage 3a, unit 1): kernel/sync's hooks, and the names of the lock ranks
         run('the patch takes a second lock in kernel/sync: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(
             '    lockled.took(lock, t0)\n', '    lockled.took(lock, t0)\n    spin(lock + 8)\n')}, False, True, says=r"not of the ledger's forms")
@@ -214,10 +350,142 @@ def selftest():
             '    lockled.gave(lock)\n', '    lockled.gave(lock)\n    pax_cli()\n')}, False, True, says=r"not of the ledger's forms")
         run('the patch moves the release store: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(
             '    store(lock)\n    irq_restore(saved)\n', '    irq_restore(saved)\n')}, False, True, says=r'a removed line not given back')
+        # stage 3a, unit 2: the hook counts the failed looks and exchanges (`spun`), lockled's contended count
+        SPUN = HOOKED['kernel/sync/sync.lu'].replace('    let t0 = lockled.now()\n', '    let t0 = lockled.now()\n    var spun: u64 = 0\n').replace(
+            '    spin(lock)\n', '    spin(lock)\n    spun += 1\n').replace('lockled.took(lock, t0)', 'lockled.took(lock, t0, spun)')
+        run('the hook counts failed exchanges (spun): green', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN}, True, True)
+        run('the hook sets spun to a constant: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN.replace('    spun += 1\n', '    spun = 5\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('the hook passes lockled a constant for spun: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': SPUN.replace(
+            'lockled.took(lock, t0, spun)', 'lockled.took(lock, t0, 1)')}, False, True, says=r"not of the ledger's forms")
+        run('the memory call\'s retake keyed by another than its call: red', BASE, {**HOOKED, 'kernel/user/user.lu':
+            HOOKED['kernel/user/user.lu'].replace('ledger_took_sys(nr, t0)', 'ledger_took_sys(0, t0)')}, False, True,
+            says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (KLOCK-LEDGER (c), amendment 3): CPU 0's tick hands testwords kernel/clock's reading between
+        # two TSC reads (testwords sits below kernel/clock: its own `use clock` would close an import cycle through tlb)
+        CLOCK = 'use clock\n' + HOOKED['kernel/interrupts/interrupts.lu'].replace('    let t0 = testwords.ledger_now()\n',
+            '    let t2 = testwords.ledger_now()\n    testwords.ledger_clock(t2, clock.now_ns())\n    let t0 = testwords.ledger_now()\n')
+        run('the tick hands testwords the clock\'s reading: green', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu': CLOCK},
+            True, True)
+        run('the tick hands testwords a constant for the clock: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu':
+            CLOCK.replace('clock.now_ns()', '5')}, False, True, says=r"not of the ledger's forms")
+        run('the patch imports another module: red', BASE, {**HOOKED, 'kernel/interrupts/interrupts.lu':
+            CLOCK.replace('use clock', 'use paging')}, False, True, says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (lockled's new words and kinds 4-6): each hook in its one form
+        run('the tlb hook passes lockled a constant for spun: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('took_tlb(w, t0, spun, holder)', 'took_tlb(w, t0, 0, holder)')}, False,
+            True, says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (§13 (b), the holder's call word): the holder the spin last saw, passed as it was seen
+        run('the tlb hook passes lockled a constant for the holder: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('took_tlb(w, t0, spun, holder)', 'took_tlb(w, t0, spun, 1)')}, False,
+            True, says=r"not of the ledger's forms")
+        run('the tlb hook keeps a holder it did not see: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('            holder = seen\n', '            holder = 2\n')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the tlb hook takes a second word: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu':
+            HOOKED['kernel/tlb/tlb.lu'].replace('    lockled.gave_tlb(w)\n', '    lockled.gave_tlb(w)\n    lock(w + 8)\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('mm_for records a PML4 other than the owner\'s: red', BASE, {**HOOKED, 'kernel/sched/sched.lu':
+            HOOKED['kernel/sched/sched.lu'].replace('field(o, offset_of(Thread, cr3))', 'field(s, offset_of(Thread, cr3))')},
+            False, True, says=r"not of the ledger's forms")
+        run('mm_for records the cr3 whether or not the area owns it (a vfork child\'s own word passes): red', BASE,
+            {**HOOKED, 'kernel/sched/sched.lu': HOOKED['kernel/sched/sched.lu'].replace(
+                'field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3))', 'field(o, offset_of(Thread, cr3))')},
+            False, True, says=r"not of the ledger's forms")
+        run('kind 5\'s hook told no other processor runs the space: red', BASE, {**HOOKED, 'kernel/paging/paging.lu':
+            HOOKED['kernel/paging/paging.lu'].replace('tlb.user_of(pml4)', '0')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the frames gap hook takes the frames word itself: red', BASE, {**HOOKED, 'kernel/frames/frames.lu':
+            HOOKED['kernel/frames/frames.lu'].replace('    lockled.gap_frames() // pax.framesgap\n',
+                                                      '    lockled.gap_frames() // pax.framesgap\n    sync.acquire(sync.frames())\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('the memory call\'s release by the plain hook (no mm exception): green', BASE, {**HOOKED, 'kernel/user/user.lu':
+            HOOKED['kernel/user/user.lu'].replace('ledger_gave_call()', 'ledger_gave()')}, True, True)
+        # amendments 11 and 12: the memory call's entry tries its word (two looks and a take that cannot wait), and while
+        # it is busy gives the kernel lock back, waits off it for the holder's give, and takes it again; after its rounds
+        # it waits under the lock. The wait's turn gains the guards' forcing gap (`pax.entrygap`)
+        WAIT_B = ('pub fn mm_wait_free(h: u64, g: u64) {\n    while !done {\n        done = tlb.gives(h - 1) != g\n'
+                  '        if !done {\n            tlb.answer()\n            sync.relax()\n        }\n    }\n}\n')
+        WAIT_H = WAIT_B.replace('            sync.relax()\n', '            sync.relax()\n            lockled.gap_entry()\n')
+        ENTRY_B = ('fn mm_take_entry(nr: u64) -> (u64, u64) {\n    while round <= ROUNDS {\n'
+                   '        let (w, saved, h, g) = sched.mm_try(sched.self_slot())\n        if h == 0 {\n'
+                   '            return (w, saved)\n        }\n        klock.give_for_call()\n'
+                   '        sched.mm_wait_free(h, g)\n        klock.take_after_call()\n        sched.ambient_resume()\n'
+                   '        round += 1\n    }\n    sched.mm_take(sched.self_slot())\n}\n')
+        ENTRY_H = ('fn mm_take_entry(nr: u64) -> (u64, u64) {\n    while round <= ROUNDS {\n'
+                   '        let (w, saved, h, g) = sched.mm_try(sched.self_slot())\n        lockled.mm_tried(round, w, h)\n'
+                   '        if h == 0 {\n            return (w, saved)\n        }\n        testwords.ledger_gave_call()\n'
+                   '        klock.give_for_call()\n        let tw = lockled.now()\n        sched.mm_wait_free(h, g)\n'
+                   '        lockled.mm_offwait(tw, round)\n        let t0 = testwords.ledger_now()\n'
+                   '        klock.take_after_call()\n        testwords.ledger_took_sys(nr, t0)\n        sched.ambient_resume()\n'
+                   '        round += 1\n    }\n    lockled.mm_fallback()\n    sched.mm_take(sched.self_slot())\n}\n')
+        TB = {**BASE, 'kernel/sched/sched.lu': BASE['kernel/sched/sched.lu'] + '\n' + WAIT_B,
+              'kernel/user/user.lu': BASE['kernel/user/user.lu'] + '\n' + ENTRY_B}
+        TH = {**HOOKED, 'kernel/sched/sched.lu': HOOKED['kernel/sched/sched.lu'] + '\n' + WAIT_H,
+              'kernel/user/user.lu': 'use lockled\n' + HOOKED['kernel/user/user.lu'] + '\n' + ENTRY_H}
+        run('the entry\'s tries counted, its waits off the lock timed and gapped, its fallback counted: green', TB, TH,
+            True, True)
+        run('the entry\'s try counted in a constant round: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
+            'mm_tried(round, w, h)', 'mm_tried(2, w, h)')}, False, True, says=r"not of the ledger's forms")
+        run('the entry\'s try counted as refused whatever it took: red', TB, {**TH, 'kernel/user/user.lu':
+            TH['kernel/user/user.lu'].replace('mm_tried(round, w, h)', 'mm_tried(round, 0, h)')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the wait\'s gap hook takes a word: red', TB, {**TH, 'kernel/sched/sched.lu': TH['kernel/sched/sched.lu'].replace(
+            '            lockled.gap_entry()\n', '            lockled.gap_entry()\n            tlb.lock(w)\n')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the entry\'s wait timed from a constant: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
+            'mm_offwait(tw, round)', 'mm_offwait(0, round)')}, False, True, says=r"not of the ledger's forms")
+        run('the entry\'s wait counted in a constant round: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
+            'mm_offwait(tw, round)', 'mm_offwait(tw, 1)')}, False, True, says=r"not of the ledger's forms")
+        run('the entry\'s hook waits a second time: red', TB, {**TH, 'kernel/user/user.lu': TH['kernel/user/user.lu'].replace(
+            '    lockled.mm_fallback()\n', '    lockled.mm_fallback()\n    sched.mm_wait_free(h, g)\n')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the entry\'s fallback counted with the word taken by the hook: red', TB, {**TH, 'kernel/user/user.lu':
+            TH['kernel/user/user.lu'].replace('    lockled.mm_fallback()\n', '    lockled.mm_fallback()\n    tlb.lock(w)\n')},
+            False, True, says=r"not of the ledger's forms")
+        # amendment 13: kernel/sched's try reserves the word's next entry for its waiter; a deferral to a reservation
+        # and a stale reservation healed are counted
+        TRY_B = ('pub fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {\n    if stale(r) {\n'
+                 '        put(na, 0)\n    }\n    if free && r != me {\n        return (w, 0, x, g, t)\n    }\n'
+                 '    (w, tlb.lock(w), 0, 0, 0)\n}\n')
+        TRY_H = TRY_B.replace('    if stale(r) {\n', '    if stale(r) {\n        lockled.mm_healed()\n').replace(
+            '        return (w, 0, x, g, t)\n', '        lockled.mm_deferred()\n        return (w, 0, x, g, t)\n')
+        RB = {**TB, 'kernel/sched/sched.lu': TB['kernel/sched/sched.lu'] + '\n' + TRY_B}
+        RH = {**TH, 'kernel/sched/sched.lu': TH['kernel/sched/sched.lu'] + '\n' + TRY_H}
+        run('the try\'s deferrals and healed reservations counted: green', RB, RH, True, True)
+        run('the healed hook clears the reservation itself: red', RB, {**RH, 'kernel/sched/sched.lu':
+            RH['kernel/sched/sched.lu'].replace('        lockled.mm_healed()\n', '        lockled.mm_healed()\n        put(na, 0)\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('the deferral hook takes the word: red', RB, {**RH, 'kernel/sched/sched.lu': RH['kernel/sched/sched.lu'].replace(
+            '        lockled.mm_deferred()\n', '        lockled.mm_deferred()\n        tlb.lock(w)\n')}, False, True,
+            says=r"not of the ledger's forms")
+        # stage 3a, unit 2 (the frames audit): its procfs entry in the patch's forms, its name kept out of kernel/
+        run('the frames audit\'s entry generated by another module: red', BASE, {**HOOKED, 'kernel/procfs/procfs.lu':
+            HOOKED['kernel/procfs/procfs.lu'].replace('frameaudit.text(base)', 'vm.audit(base)')}, False, True,
+            says=r"not of the ledger's forms")
+        for word in ('frameaudit', 'pax-frames', 'PAXFRAMES'):
+            run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
+                kernel={**BASE, 'kernel/elf/elf.lu': f'pub fn load() {{\n    read() // {word}\n}}\n'},
+                says=r'kernel/elf/elf\.lu:2')
+        # BUILD-KERNEL-TESTONLY: tools/build-kernel names the test build's modules inside its --test-words block alone
+        BK = ('tier=native testwords=0\nif [ "$testwords" = 1 ]; then\n    tw=$out/test-words\n'
+              '    mkdir "$tw/kernel/lockled" && cp "$PAX_ROOT/tests/mpx6-smp.d/lockled.lu" "$tw/kernel/lockled/lockled.lu"\n'
+              '    mkdir "$tw/kernel/frameaudit" && cp "$PAX_ROOT/tests/mpx6-smp.d/frameaudit.lu" "$tw/kernel/frameaudit/frameaudit.lu"\n'
+              '    srcdir=$tw/kernel\nfi\nbuild "$srcdir"\n')
+        for name, text, want in (
+                ('the test modules copied inside the --test-words block: green', BK, True),
+                ('the frames audit copied outside it (into every build): red',
+                 BK.replace('    srcdir=$tw/kernel\nfi\n', '    srcdir=$tw/kernel\nfi\ncp "$PAX_ROOT/tests/mpx6-smp.d/frameaudit.lu" "$srcdir/frameaudit.lu"\n'), False),
+                ('no --test-words block: red', BK.replace('if [ "$testwords" = 1 ]; then', 'if true; then'), False)):
+            w = check_build_kernel_text(text)
+            ok = (not w) == want
+            cases.append(ok)
+            print(f'{"PASS" if ok else "FAIL"} LEDGER-PATCH-SELFTEST BUILD-KERNEL-TESTONLY {name}: {"green" if not w else "red"}'
+                  + ('' if ok else f'; {w[:2]}'))
         for word in ('lockled', 'smpdebug', 'rankflip', 'LOCK-RANK'):
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
-                kernel={**BASE, 'kernel/sched/sched.lu': f'pub fn run_next() {{\n    switch() // {word}\n}}\n'},
-                says=r'kernel/sched/sched\.lu:2')
+                kernel={**BASE, 'kernel/elf/elf.lu': f'pub fn load() {{\n    read() // {word}\n}}\n'},
+                says=r'kernel/elf/elf\.lu:2')
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0

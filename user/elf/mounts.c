@@ -63,6 +63,21 @@
                         leaves in the log (the journal suite's J9)
      mounts end         `/` remounted read-only and sync(2), as an init
                         does before reboot(2)
+     mounts vol DEV DIR TYPE
+                        #604's JP rows: DEV mounted at DIR as TYPE by
+                        mount(2), its answer said (`= -1 EUCLEAN` for a
+                        log refused as damaged); when it mounts, a file
+                        written there, sync(2)'d and read back, then
+                        DIR unmounted (`vol: begin` … `vol: end`)
+     mounts volcost DEV DIR TYPE N
+                        the same mount and umount2 N times, each
+                        mount(2)'s time and /proc/meminfo's MemFree
+                        before it and while mounted (`volcost: K mount
+                        = 0 us U tsc T memfree-before A memfree-mounted
+                        B`). The clock's tick is 10 ms on PAX, so each
+                        mount is also timed by the TSC (rdtsc), its
+                        rate first measured against CLOCK_MONOTONIC
+                        over half a second (`volcost: tsc T per S us`)
      mounts term WAIT PROG [ARG...]
                         R-px67-4's measurement: PROG started as a child
                         (the console its descriptors), WAIT seconds later
@@ -149,6 +164,7 @@ static const char *ename(int e) {
     case ENOSYS: return "ENOSYS";
     case ELOOP: return "ELOOP";
     case EOPNOTSUPP: return "EOPNOTSUPP";
+    case EUCLEAN: return "EUCLEAN";
     default: return "E?";
     }
 }
@@ -705,6 +721,84 @@ static void end(void) {
     say("end: synced\n");
 }
 
+/* #604: one volume by mount(2), and, when it mounts, a file written,
+   synced and read back there before it is unmounted. */
+static void vol(const char *dev, const char *dir, const char *type) {
+    say("vol: begin\n");
+    if (mnt(dev, dir, type, 0, NULL) == 0) {
+        char f[256];
+        snprintf(f, sizeof f, "%s/jp-note", dir);
+        put(f, "pax#604: written through the mount\n");
+        sync();
+        show(f);
+        umnt(dir, 0);
+    }
+    say("vol: end\n");
+}
+
+/* MemFree in kB, from /proc/meminfo; -1 when unreadable. */
+static long memfree_kb(void) {
+    char b[1024];
+    int fd = open("/proc/meminfo", O_RDONLY);
+    if (fd < 0)
+        return -1;
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (n <= 0)
+        return -1;
+    b[n] = 0;
+    char *p = strstr(b, "MemFree:");
+    return p ? strtol(p + 8, NULL, 10) : -1;
+}
+
+static uint64_t tsc(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static long mono_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec * 1000000L + (long)t.tv_nsec / 1000L;
+}
+
+/* The runs unit's cost: DEV mounted at DIR and unmounted N times, each
+   mount(2)'s time and the memory it holds while mounted. */
+static void volcost(const char *dev, const char *dir, const char *type, int n) {
+    say("volcost: begin\n");
+    /* The TSC's rate: from one clock tick's edge to the first past 500 ms. */
+    long e = mono_us(), t0;
+    while ((t0 = mono_us()) == e)
+        ;
+    uint64_t c0 = tsc();
+    long t1;
+    while ((t1 = mono_us()) < t0 + 500000)
+        ;
+    uint64_t c1 = tsc();
+    say("volcost: tsc %llu per %ld us\n", (unsigned long long)(c1 - c0), t1 - t0);
+    for (int k = 1; k <= n; k++) {
+        sync();
+        long before = memfree_kb();
+        long a = mono_us();
+        uint64_t ca = tsc();
+        errno = 0;
+        long r = mount(dev, dir, type, 0, NULL);
+        int err = errno;
+        uint64_t cb = tsc();
+        long b = mono_us();
+        long mounted = memfree_kb();
+        errno = err;
+        say("volcost: %d mount %s us %ld tsc %llu memfree-before %ld memfree-mounted %ld\n", k, ans(r), b - a,
+            (unsigned long long)(cb - ca), before, mounted);
+        if (r != 0)
+            break;
+        errno = 0;
+        say("volcost: %d umount %s\n", k, ans(umount2(dir, 0)));
+    }
+    say("volcost: end\n");
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "table") == 0) {
         table();
@@ -740,6 +834,14 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "end") == 0) {
         end();
+        return 0;
+    }
+    if (argc >= 6 && strcmp(argv[1], "volcost") == 0) {
+        volcost(argv[2], argv[3], argv[4], atoi(argv[5]));
+        return 0;
+    }
+    if (argc >= 5 && strcmp(argv[1], "vol") == 0) {
+        vol(argv[2], argv[3], argv[4]);
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "revoke") == 0) {

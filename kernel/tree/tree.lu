@@ -124,6 +124,7 @@ use frames
 use initramfs
 use paging
 use panic
+use sched
 use timer
 use volume
 
@@ -952,26 +953,36 @@ pub fn read_page(i: u64, pg: u64, dst: u64) {
 /// Copy `n` kernel bytes at `src` into the user range at `dst`, which
 /// the caller has checked writable in `pml4`.
 fn to_user(pml4: u64, dst: u64, src: u64, n: u64) {
+    // px166 (stage 3a, unit 2): under the space's mm word; a page gone since the caller's check is skipped
+    let (w, saved, go) = sched.mm_take_live(pml4)
     var k: u64 = 0
-    while k < n {
+    while go && k < n {
         let room = PAGE - (dst + k) % PAGE
         let c = if n - k < room { n - k } else { room }
         let pa = paging.translate(pml4, dst + k) else 0
-        bcopy(pa + hh(), src + k, c)
+        if pa != 0 {
+            bcopy(pa + hh(), src + k, c)
+        }
         k += c
     }
+    sched.mm_give(w, saved)
 }
 
 /// Copy `n` user bytes at `src` (checked readable) to kernel `dst`.
 fn from_user(pml4: u64, dst: u64, src: u64, n: u64) {
+    // px166 (stage 3a, unit 2): as `to_user`
+    let (w, saved, go) = sched.mm_take_live(pml4)
     var k: u64 = 0
-    while k < n {
+    while go && k < n {
         let room = PAGE - (src + k) % PAGE
         let c = if n - k < room { n - k } else { room }
         let pa = paging.translate(pml4, src + k) else 0
-        bcopy(dst + k, pa + hh(), c)
+        if pa != 0 {
+            bcopy(dst + k, pa + hh(), c)
+        }
         k += c
     }
+    sched.mm_give(w, saved)
 }
 
 /// Read up to `n` bytes of file `i` from `off` into the user buffer

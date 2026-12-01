@@ -516,6 +516,78 @@ case('panic2: the two lines interleaved, each text whole', head('spin') + 'SMP-P
      ['--kind', 'panic2', '--smp', '4'], {'SMP-PANIC-TWO'}, set(), dumps=[halted] * 3)
 case('panic2: the second panic printed in full (two owners)', head('spin') + P1 + P1.split('\n')[1] + '\n',
      ['--kind', 'panic2', '--smp', '4'], set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3)
+# pax#594: the panic2 boot forced by `pax.panicslow` (CPU 1 busy, interrupts off, when op 3 comes) and the two targets'
+# rendezvous; the race it closes (CPU 2's STOP takes CPU 1's unread op 3: one panic, CPU 1 late), the forcing missing,
+# and a rendezvous whose bound passed (one panic alone: printed under TCG, red under KVM)
+PSL = 'testwords: pax.panicslow=200 (a test kernel): cpu 1 busy that long, interrupts off, when op 3 comes\n'
+PSF = 'testwords: panicslow: cpu 1 busy 200 ms, interrupts off; op 3 to cpus 1 and 2\n'
+P2A = ['--kind', 'panic2', '--smp', '4']
+P2T = P2.split('\n', 1)[1]  # the two panics' lines, without the spinners' line
+ALONE = 'testwords: a test panic alone (the other target was not in within 1000 ms), cpu '
+SPIN = 'SMP-PANIC spinners 4\n'
+case('panic2 forced, the two met: green', head('spin') + PSL + SPIN + PSF + P2T, P2A, {'SMP-PANIC-TWO'}, set(),
+     dumps=[halted] * 3)
+case('panic2 forced, the race (no rendezvous): one panic, cpu 1 late',
+     head('spin') + PSL + SPIN + PSF + 'PANIC testwords: a test panic, cpu  0x0000000000000002\n'
+     'cpus: cpu 1 did not stop for the panic\n', P2A, set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3,
+     why=r'1 first and 0 second test panics, want 1 and 1')
+case('panic2: pax.panicslow given, not forced',
+     head('spin') + PSL + SPIN + 'testwords: panicslow: not forced (cpu 1 not busy within 1000 ms)\n' + P2T, P2A,
+     set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3, why=r'not forced')
+case('panic2: pax.panicslow given, no panicslow line', head('spin') + PSL + P2, P2A, set(), {'SMP-PANIC-TWO'},
+     dumps=[halted] * 3, why=r'no `testwords: panicslow` line')
+case('panic2: the rendezvous timed out under TCG: printed, one panic alone',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n', P2A, {'SMP-PANIC-TWO'}, set(), meta=TCG,
+     dumps=[halted] * 3, says=r'the rendezvous timed out, one test panic alone')
+case('panic2: timed out under TCG, the other in later and second',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n'
+     "PANIC cpu 1 (a second panic, cpu 2's first): testwords: a test panic, cpu  0x0000000000000001\n", P2A,
+     {'SMP-PANIC-TWO'}, set(), meta=TCG, dumps=[halted] * 3)
+case('panic2: the rendezvous timed out under KVM: red',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n', P2A, set(), {'SMP-PANIC-TWO'},
+     dumps=[halted] * 3, why=r'the rendezvous timed out under KVM')
+case('panic2: two alone under TCG (cannot be: the second in sees both): red',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n'
+     "PANIC cpu 1 (a second panic, cpu 2's first): " + ALONE + ' 0x0000000000000001\n', P2A, set(), {'SMP-PANIC-TWO'},
+     meta=TCG, dumps=[halted] * 3, why=r'want one owner and one alone')
+# amendment 15 (MEM-PANIC-STOP, the panicbusy kind): A (cpu 1) busy under the kernel lock, B (cpu 2) waiting on it off
+# the lock, op 3 to C (cpu 3); the head's shape, then each break: stopdeaf's (B late; B's second panic), the forcing's
+PBL = ('testwords: panicbusy: cpu 1 busy under the kernel lock, interrupts off; a request waits on it from cpu 2; op 3 '
+       'to cpu 3\n')
+PBP = 'PANIC testwords: a test panic, cpu  0x0000000000000003\n'
+PBA = ['--kind', 'panicbusy', '--smp', '4']
+case('panicbusy green', head('panicbusy') + PBL + PBP + 'panic: halt\n', PBA, {'MEM-PANIC-STOP'}, set(),
+     dumps=[halted] * 3, says=r'cpu 2 stopped, no second panic')
+case('panicbusy: the busy processor late, printed (it answers when its call ends)',
+     head('panicbusy') + PBL + PBP + 'cpus: cpu 1 did not stop for the panic\npanic: halt\n', PBA, {'MEM-PANIC-STOP'},
+     set(), dumps=[halted] * 3, says=r'the busy cpu 1 late')
+case("panicbusy: the requester did not stop (stopdeaf's shape: its wait answers no STOP)",
+     head('panicbusy') + PBL + PBP + 'cpus: cpu 2 did not stop for the panic\npanic: halt\n', PBA, set(),
+     {'MEM-PANIC-STOP'}, dumps=[halted] * 3, why=r'the requester, cpu 2, did not stop for the panic')
+case("panicbusy: the requester under TCG did not stop: red there too (no timing in it)",
+     head('panicbusy') + PBL + PBP + 'cpus: cpu 2 did not stop for the panic\npanic: halt\n', PBA, set(),
+     {'MEM-PANIC-STOP'}, meta=TCG, dumps=[halted] * 3, why=r'the requester, cpu 2')
+case("panicbusy: the requester's second panic (a STOPPED target not counted as answered)",
+     head('panicbusy') + PBL + PBP + 'panic: halt\n' + "PANIC cpu 2 (a second panic, cpu 3's first): cpus: a processor "
+     'did not answer a shootdown in 1 s, cpu  0x0000000000000001\n', PBA, set(), {'MEM-PANIC-STOP'}, dumps=[halted] * 3,
+     why=r'a second panic')
+case('panicbusy: not forced (no request waited on the busy processor)',
+     head('panicbusy') + 'testwords: panicbusy: cpu 1 busy under the kernel lock, interrupts off; no request waits on '
+     'it: no op sent\nSMP-MEM panicbusy: the busy round came back: no panic\n', PBA, set(), {'MEM-PANIC-STOP'},
+     why=r'not forced')
+case('panicbusy: no panicbusy line (the word not given)',
+     head('panicbusy') + 'SMP-MEM panicbusy: the busy round came back: no panic\n', PBA, set(), {'MEM-PANIC-STOP'},
+     why=r'no `testwords: panicbusy` line')
+case('panicbusy: two test panics', head('panicbusy') + PBL + PBP + PBP + 'panic: halt\n', PBA, set(), {'MEM-PANIC-STOP'},
+     dumps=[halted] * 3, why=r'2 test panics')
+case('panicbusy: no `panic: halt`', head('panicbusy') + PBL + PBP, PBA, set(), {'MEM-PANIC-STOP'}, dumps=[halted] * 3,
+     why=r'no `panic: halt`')
+case('panicbusy: another processor late', head('panicbusy') + PBL + PBP + 'cpus: cpu 0 did not stop for the panic\n'
+     'panic: halt\n', PBA, set(), {'MEM-PANIC-STOP'}, dumps=[halted] * 3, why=r'late for the panic\'s stop: \[0\]')
+case('panicbusy under TCG: another processor late, printed', head('panicbusy') + PBL + PBP +
+     'cpus: cpu 0 did not stop for the panic\npanic: halt\n', PBA, {'MEM-PANIC-STOP'}, set(), meta=TCG, dumps=[halted] * 3)
+case('panicbusy: a processor running on in the last dump', head('panicbusy') + PBL + PBP + 'panic: halt\n', PBA, set(),
+     {'MEM-PANIC-STOP'}, dumps=[idle_dump] * 3, why=r'not every processor halted')
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
@@ -1063,7 +1135,9 @@ def klock(tsc, cpus, keys):
     t = f'klock-ledger tsc {tsc}\n'
     for i, c in enumerate(cpus):
         t += (f'cpu {i} spin {c["spin"]} fresh {c["fresh"]} contended {c.get("cont", 0)} hold {c["hold"]} closed '
-              f'{c["closed"]} longest {c.get("longest", 0)} key {c.get("lkey", "boot")}\n')
+              f'{c["closed"]} longest {c.get("longest", 0)} key {c.get("lkey", "boot")}'
+              # stage 3a, unit 2: the longest single wait since the boot, where the kernel writes it
+              + (f' longwait {c["longwait"]}' if 'longwait' in c else '') + '\n')
     for name, k in keys.items():
         # the kernel's line: a key's holds (cycles, count), its entries' spin (cycles, takes), its longest hold
         # (cycles, since the boot; 400000 unless given), then the cycles of the switched and kernel-thread holds among
@@ -1128,7 +1202,7 @@ case('ledger at 4: closure, exclusion and the known hold: green, the spin and th
      r'processors held the lock 0\.60 of the 3000 ms window; \(c\) the known hold 3 times, 20\.0 ms each')
 case('ledger at 2: green', ledger_text(2), LG2, LEDGER3, set())
 case('ledger: the spin printed by processor', ledger_text(4), LG4, LEDGER3, set(),
-     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33, 33, 33, 33\]% \(printed\)")
+     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33\.0, 33\.0, 33\.0, 33\.0\]% \(printed\)")
 case('ledger: the holds printed by key, the largest first', ledger_text(4), LG4, LEDGER3, set(),
      says=r'^PASS KLOCK-HOLDS smp=4 ledger: .*sys:1 0\.50 of the holds')
 case('ledger: a key\'s kernel-thread part, said after its longest hold, printed', ledger_text(4, kth=0.5), LG4, LEDGER3,
@@ -1156,6 +1230,33 @@ case('ledger: CPU 0\'s longest hold kmain\'s first (`boot`, 320 ms), which the l
      why=r"\(c\) cpu 0's longest hold is kmain's first \(`boot`, 320\.0 ms\)")
 case('ledger: CPU 0\'s longest a system call\'s 30 ms, past the known hold: green', ledger_text(4, c0=(0.030, 'sys:9')),
      LG4, LEDGER3, set())
+# KLOCK-LEDGER (c), stage 3a, unit 2: the test kernel times the known hold at its own TSC rate, measured at the boot
+# against the HPET, and says it (`klock-ledger hz H`); the `test` key says its shortest hold. (c) then gates the count and
+# the SHORTEST hold within 19.0-21.0 ms at that rate (a host's stall only lengthens a hold); the longest is printed. A
+# probe whose own rate came out 2.6 % low (a busy host) no longer moves it.
+def khz(snaps, shortest_ms, hz=HZ):
+    out = []
+    for x in snaps:
+        x = re.sub(r'^(klock-ledger tsc \d+)$', rf'\1\nklock-ledger hz {hz}', x, flags=re.M)
+        x = re.sub(r'^(key test hold \d+ \d+ spin \d+ \d+ longest \d+)', rf'\1 shortest {int(shortest_ms * HZ / 1000)}', x,
+                   flags=re.M)
+        out.append(x)
+    return out
+
+
+case('ledger: the known hold at the kernel\'s own rate, the shortest within the band: green', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 20.0)), LG4, LEDGER3, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(c\) the known hold 3 times, the shortest 20\.0 ms at the kernel\'s '
+          r'3\.000 GHz, the longest 20\.4 ms')
+case('ledger: the probe\'s rate 2.6 % low (a busy host): the kernel\'s rate used, still green', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 20.0)).replace('SMP-PROBE tsc-hz 3000000000', 'SMP-PROBE tsc-hz 2922000000'), LG4,
+     LEDGER3, set(), says=r'\(c\) the known hold 3 times, the shortest 20\.0 ms at the kernel\'s 3\.000 GHz')
+case('ledger: a ledger that under-counts the known hold (the shortest 18.0 ms): red by (c)', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 18.0)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER'},
+     why=r'\(c\) the known hold: the shortest 18\.0 ms \(want 19\.0-21\.0 at the kernel\'s 3\.000 GHz\)')
+case('ledger: a ledger that over-counts the known hold (the shortest 21.5 ms): red by (c)', ledger_text(
+     4, snaps=khz(ledger_snaps(4), 21.5)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'KLOCK-LEDGER'},
+     why=r'\(c\) the known hold: the shortest 21\.5 ms \(want 19\.0-21\.0 at the kernel\'s 3\.000 GHz\)')
 case('ledger: one read and no done: red', ledger_text(4, reads=1, done=False), LG4, set(), {'KLOCK-LEDGER'},
      why=r'1 of 2 reads of /proc/pax-klock, no `SMP-LEDGER done`')
 
@@ -1218,6 +1319,98 @@ case('ledger: a LOCK-RANK named in a boot that should have none: red', SMPDEBUG 
      LK4, LOCKS - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'},
      why=r'a LOCK-RANK line: testwords: LOCK-RANK cpu 1 took console \(rank 20\) holding heap \(rank 21\)')
 case('ledger without --lockled: the lock ledger not asked (a checkout before it)', ledger_text(4), LG4, LEDGER3, set())
+
+
+# --- stage 3a, unit 2: the ledger's contended count, the slow takes and the longest single wait ----------------------
+# A take is contended when its first look found the word held or its first exchange failed (`spun` > 0 in kernel/sync's
+# hook); a take over 10,000 cycles with neither is slow (the host took the processor between the two reads, not a
+# wait). Each word and processor also keeps its longest single wait, and `lockall` lines sum each word over the
+# processors first (the page holds them at any count; the per-processor lines follow while they fit). The kernel
+# lock's cpu lines gain the longest single wait too.
+def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, longwait=30000, lwcpu=2, short=None,
+                percpu=True, who=None, mmcall=None, mmspin=None, mmoff=None):
+    # stage 3a, unit 2 (§13 (b), the holder's call word): `who` = (the waiter's call, the holder's processor, its call
+    # or None) on the mm line's longest wait; `mmcall` = {key: (cycles, holds)}, the mm class's holds by the holder's
+    # call, at the second read (0 at the first)
+    w = int(secs * HZ)
+    t = 'lock-ranks checked\n'
+    for word in words:
+        took = (100 + 400 * r) * n
+        gave = took - (short[2] if short and short[0] == r else 0)
+        t += (f'lockall {word} took {took} gave {gave} contended {r * cont * n} slow {r * slow * n} '
+              f'spin {int(r * spin * w) * n} hold {int(r * 0.001 * w) * n} longest 30000 longwait {longwait} '
+              f'cpu {lwcpu}' + (f' in {who[0]} holder {who[1]}' + (f' {who[2]}' if who[2] else '')
+                                if who and word == 'mm' else '') + '\n')
+    for k, (cy, hn) in (mmcall or {}).items():
+        t += f'mmcall {k} hold {r * cy} {r * hn}\n'
+    # amendment 11: the mm class's spin under the kernel lock by the waiter's call (`mmspin` = (memory calls, other) as
+    # parts of the window, by the second read), and the memory calls' entries' waits off the lock (`mmoff`)
+    if mmspin is not None:
+        t += f'mmspin mem {int(r * mmspin[0] * w)} fault 0 exec 0 other {int(r * mmspin[1] * w)}\n'
+    if mmoff is not None:
+        o = dict(waits=0, cycles=0, longest=0, rounds=0, fallbacks=0)
+        o.update(mmoff)
+        t += (f'mmoff waits {r * o["waits"]} cycles {r * o["cycles"]} longest {o["longest"] if r else 0} '
+              f'rounds {o["rounds"] if r else 0} fallbacks {r * o["fallbacks"]}'
+              # amendment 12: the entries refused after a wait and those that took another word, where given
+              + (f' refused {r * o["refused"]} moved {r * o["moved"]}' if 'refused' in o else '')
+              # amendment 13: the entries served at each round, the tries after a wait not served, the deferrals to a
+              # reservation and the stale reservations healed, where given
+              + (' served ' + ' '.join(str(r * x) for x in o['served']) + f' lost {r * o["lost"]} deferred '
+                 f'{r * o["deferred"]} healed {r * o["healed"]}' if o.get('served') is not None else '') + '\n')
+    if percpu:
+        for word in words:
+            for i in range(n):
+                took = 100 + 400 * r
+                gave = took - (short[2] if short and short[0] == r and short[1] == i else 0)
+                t += (f'lock {word} cpu {i} took {took} gave {gave} contended {r * cont} spin {int(r * spin * w)} '
+                      f'hold {int(r * 0.001 * w)} longest 30000 slow {r * slow} '
+                      f'longwait {longwait if i == lwcpu else 3000}\n')
+    return t
+
+
+def lock_snaps2(n, lw=None, **kw):
+    snaps = ledger_snaps(n)
+    if lw is not None:  # the kernel lock's longest single wait on cpu lw[0], lw[1] cycles, in the second read; lw[2]:
+        # stage 3a, unit 2 (§13 (b)), the line's ` in KEY holder H[ KEY]` tail
+        snaps[1] = re.sub(rf'^(cpu {lw[0]} .* key \S+)$', rf'\1 longwait {lw[1]}' + (lw[2] if len(lw) > 2 else ''),
+                          snaps[1], flags=re.M)
+    return [s + lock_lines2(n, r, **kw) for r, s in enumerate(snaps)]
+
+
+case('lock ledger, unit 2: contended, slow and the longest single wait printed', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, spin=0.02, cont=5, slow=1)), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% of the window, 20 contended, 4 slow, 1600 taken, '
+          r'longest single wait 10\.0 us \(cpu 2\) \(printed\)')
+case('lock ledger, unit 2: the per-processor lines left out by the page, said; (d) on the sums',
+     SMPDEBUG + ledger_text(4, snaps=[x.replace('lock-ranks checked\n', 'lock-ranks checked\n') + 'lock-cpus left out\n'
+                                      for x in lock_snaps2(4, percpu=False)]), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(d\) every word given back as often as taken \(1 word, 4 processors; '
+          r'the sums: the per-processor lines left out by the page\)')
+case('lock ledger, unit 2: the lockall lines alone (the page held no per-processor line): the same figures, green',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, spin=0.02, cont=5, slow=1, percpu=False)), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% of the window, 20 contended, 4 slow, 1600 taken')
+case('lock ledger, unit 2: a word not given back in the lockall sum: red by (d)', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, short=(1, 2, 1), percpu=False)), LK4, LOCKS - {'KLOCK-LEDGER'}, {'KLOCK-LEDGER'},
+     why=r'\(d\) a word not given back: read 1: console took 2000 and gave 1999')
+# Stage 3a, unit 2 (§13 (b), the holder's call word): a longest wait is said with the call it was made in and its
+# holder's processor and call, where the kernel writes them (the mm line's from kernel/tlb's spin, the kernel lock's
+# from its holder as the wait began); a holder whose hold had closed is named without a call
+case('lock ledger, unit 2: the mm word\'s longest wait names the waiter\'s call and the holder\'s', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, words=('console', 'mm'), who=('sys:12', 0, 'sys:11'))), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: .*; mm spin .*, longest single wait 10\.0 us \(cpu 2, in sys:12; the holder cpu 0 '
+          r'in sys:11\)')
+case('lock ledger, unit 2: the mm word\'s holder seen with its hold closed: the holder alone', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, words=('console', 'mm'), who=('sys:12', 0, None))), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: .*; mm spin .*, longest single wait 10\.0 us \(cpu 2, in sys:12; the holder cpu 0\)')
+case('lock ledger, unit 2: the kernel lock\'s longest wait names the waiter\'s call and the holder\'s',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, lw=(3, 45000, ' in sys:9 holder 1 sys:12'))), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-WAIT smp=4 ledger: .*longest single wait since the boot 15\.0 us \(cpu 3, in sys:9; the holder cpu 1 '
+          r'in sys:12\)')
+case('ledger, unit 2: the kernel lock\'s longest single wait printed with KLOCK-WAIT', SMPDEBUG + ledger_text(
+     4, snaps=lock_snaps2(4, lw=(3, 45000))), LK4, LOCKS, set(),
+     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33\.0, 33\.0, 33\.0, 33\.0\]%; longest single "
+          r'wait since the boot 15\.0 us \(cpu 3\) \(printed\)')
 for n in (2, 4):
     case(f'leave at {n} with the ranks checked: LOCK-RANK-CLEAN green', SMPDEBUG + leave_text(n),
          ['--kind', 'leave', '--smp', str(n), '--lockled'], {'SMP-EXEC-LEAVE', 'LOCK-RANK-CLEAN'}, set())
@@ -1246,19 +1439,27 @@ case('rank: another panic as well: red', SMPDEBUG + RANKFLIP + head('stress') + 
      why=r'the kernel said: \[.PANIC klock: entered from ring 3')
 
 
-def build_klock_text(active=4, jobs=4, nocpu=False):
+def build_klock_text(active=4, jobs=4, nocpu=False, window=False, locks=False, mmcall=None, hold4=0.2, mmspin=None):
     # the build boot with the test kernel: bench reads /proc/pax-klock before and after each batch; `nocpu`: the ledger
     # without its cpu lines, as the test kernel writes it at one processor (it counts no processors before
-    # kernel/smp starts the others)
+    # kernel/smp starts the others). Stage 3a, unit 2: `locks`, the lock ledger's lines in each read (frames and mm,
+    # the mm line's longest wait with its calls); `mmcall`, the mm class's holds by call at the most jobs' reads;
+    # `hold4`, each processor's hold over the most jobs' windows (the lock's use there is `active` times it)
     t = f'BENCH TSC-HZ {HZ}\nBENCH ACTIVE {active}\n'
     base = 10 ** 9
     for r in range(3):
         for j in (1, jobs):
             w = int((0.2 if j == 1 else 0.4) * HZ)
             sp = 0.01 if j == 1 else 0.40
-            b = ledger_snaps(active, secs=w / HZ, spin=sp, hold=0.2, test=(0, 0))
+            b = ledger_snaps(active, secs=w / HZ, spin=sp, hold=0.2 if j == 1 else hold4, test=(0, 0))
+            if locks:
+                b = [x + lock_lines2(active, k, secs=w / HZ, words=('frames', 'mm'), spin=0.01, cont=3, longwait=900000,
+                                     lwcpu=1, percpu=False, who=('sys:12', 0, 'sys:9'),
+                                     mmcall=mmcall if j == jobs else None, mmspin=mmspin) for k, x in enumerate(b)]
             if nocpu:
                 b = [''.join(ln for ln in x.splitlines(True) if not ln.startswith('cpu ')) for x in b]
+            if window:  # stage 3a, unit 2 (pax#572): `longest since-read`
+                b = [re.sub(r'^(klock-ledger tsc \d+)$', r'\1\nlongest since-read', x, flags=re.M) for x in b]
             t += f'BENCH KLOCK round={r} jobs={j} at=before begin\n{b[0]}BENCH KLOCK round={r} jobs={j} at=before end\n'
             t += f'BENCH BEGIN round={r} jobs={j}\nBENCH END round={r} jobs={j} user_us=1 sys_us=1 maxrss_kib=44136 guest_wall_us=203000\n'
             for k in range(j):
@@ -1270,8 +1471,8 @@ def build_klock_text(active=4, jobs=4, nocpu=False):
 
 case('build at 4 on the test kernel: the batches\' spin and holds printed by job count', build_klock_text(),
      ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(), files={'times': times(0.203, 0.386)},
-     says=r"^PASS KLOCK-WAIT smp=4: one job: spin over the batches' wall by processor \[1, 1, 1, 1\]%; four jobs: "
-          r'\[40, 40, 40, 40\]% \(printed\)')
+     says=r"^PASS KLOCK-WAIT smp=4: one job: spin over the batches' wall by processor \[1\.0, 1\.0, 1\.0, 1\.0\]%; four jobs: "
+          r'\[40\.0, 40\.0, 40\.0, 40\.0\]% \(printed\)')
 case('build at 1 on the test kernel: no cpu lines, said so; the keys\' shares of their own holds',
      build_klock_text(active=1, nocpu=True), ['--kind', 'build', '--smp', '1', '--expected', 'expected.json'],
      {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(), files={'times': times(0.203, 0.876)},
@@ -1307,6 +1508,734 @@ case('build cost: the head slower than the noise allows: printed so', 'see the l
 case('build cost: a boot missing its figures: red', 'see the list\n', CA, set(), {'SMP-BUILD-COST'},
      files={'extra': {k: v for k, v in cost_files((0.18,) * 3, (0.4,) * 3, (0.18,) * 3, (0.4,) * 3).items()
                       if k != 'cost-trunk-2.log.times'}}, why=r'cost-trunk-2\.log: no batch figures')
+
+# --- stage 3a, unit 2: the memory calls off the kernel lock --------------------------------------------------------
+# MM-OFF-KLOCK in the build on the test kernel, red at every checkout before the split: brk (sys:12) and mmap (sys:9)
+# under 0.05 of the kernel lock's hold cycles at the most jobs. On the shipped kernel's build there is no ledger: not
+# asked. In the ledger kind the same row's munmap (sys:11) under 0.05 was the split's prediction, falsified at its first
+# readings (0.09-0.10 at 2 and 4: off the lock munmap holds it twice a call, each hold about a getpid's, and the rest of
+# that load is as small). It is printed there as a named miss (`MISS MM-OFF-KLOCK`), never red. What the split changes
+# is claimed by two rows, each red at the trunk's reading: MM-MUNMAP-HOLD, munmap's kernel lock time a call at most
+# three getpid holds (at 2 and 4), and MM-KLOCK-USE, the lock held under 0.35 of the window at 2 (printed at 4).
+def mm_snaps(n, keys, secs=3.0, test=(3, 0.0203)):
+    # the ledger kind's two reads with the window's keys as given (name: (holds, us each)), the known hold among them;
+    # the processors' holds and closes split evenly and sum to the keys' (closure), each read's reader's hold open
+    w = int(secs * HZ)
+    win = {k: (int(c * us * HZ / 1e6), c) for k, (c, us) in {**keys, 'test': (test[0], test[1] * 1e6)}.items()}
+    tot, cnt = sum(x[0] for x in win.values()), sum(x[1] for x in win.values())
+    snaps = []
+    for r in (0, 1):
+        cpus = []
+        for i in range(n):
+            h, c = tot // n + (tot % n if i == 0 else 0), cnt // n + (cnt % n if i == 0 else 0)
+            fresh = 1000 + r * c
+            cpus.append(dict(spin=int(r * 0.03 * w), fresh=fresh, hold=r * h, closed=fresh - (1 if i == r else 0),
+                             longest=int(test[1] * HZ * 1.02) if i == 0 else 400000,
+                             lkey='test' if i == 0 else 'sys:39'))
+        snaps.append(klock(10 ** 9 + r * w, cpus, {k: ((r * cy, r * c), (0, 0), (0, 0), (0, r * c))
+                                                    + ((int(test[1] * HZ * 1.02),) if k == 'test' else ())
+                                                    for k, (cy, c) in win.items()}))
+    return snaps
+
+
+# The readings: the trunk's at 2 (the record before the split), the split's at 2 and 4 (its third reading)
+TRUNK2 = {'sys:39': (182952, 0.9), 'sys:11': (22869, 108.6), 'sys:9': (22869, 6.4), 'sys:1': (22873, 2.1),
+          'sys:0': (22871, 1.4)}
+SPLIT2 = {'sys:39': (271432, 0.8), 'sys:1': (33933, 2.4), 'sys:0': (33931, 1.9), 'sys:11': (67858, 0.7),
+          'sys:9': (67858, 0.6)}
+SPLIT4 = {'sys:39': (444160, 1.1), 'sys:1': (55524, 3.0), 'sys:0': (55522, 2.5), 'sys:11': (111040, 0.9),
+          'sys:9': (111040, 0.8)}
+MM2 = LEDGER3 | {'MM-MUNMAP-HOLD', 'MM-KLOCK-USE'}
+case('ledger at 2, the trunk\'s reading (munmap under the lock, 108.6 us a call): MM-MUNMAP-HOLD red; MM-OFF-KLOCK '
+     'printed as a miss', ledger_text(2, snaps=mm_snaps(2, TRUNK2)), LG2, LEDGER3, {'MM-MUNMAP-HOLD', 'MM-KLOCK-USE'},
+     why=r'^FAIL MM-MUNMAP-HOLD smp=2 ledger: munmap \(sys:11\) 108\.6 us under the kernel lock a call \(22869 holds over '
+         r'22869 calls\), 120\.\d\d getpid holds \(0\.9 us each\) \(3 at most\)$',
+     says=r'^MISS MM-OFF-KLOCK smp=2 ledger: munmap \(sys:11\) 0\.85 of the kernel lock\'s hold cycles over the window '
+          r'\(0\.05 at most: ')
+case('ledger at 2, the trunk\'s reading (the lock held 0.98 of the window): MM-KLOCK-USE red',
+     ledger_text(2, snaps=mm_snaps(2, TRUNK2)), LG2, LEDGER3, {'MM-MUNMAP-HOLD', 'MM-KLOCK-USE'},
+     why=r'^FAIL MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.98 of the 3000 ms window \(under 0\.35 at 2\)$')
+case('ledger at 2, the split\'s reading (two holds a call, 0.7 us each): both green; MM-OFF-KLOCK printed as a miss, '
+     'not red', ledger_text(2, snaps=mm_snaps(2, SPLIT2)), LG2, MM2, set(),
+     says=r'^MISS MM-OFF-KLOCK smp=2 ledger: munmap \(sys:11\) 0\.09 of the kernel lock\'s hold cycles over the window '
+          r'\(0\.05 at most: the prediction notes/smp-mm-lock\.md made for the split, falsified; printed, not gated\)$')
+case('ledger at 2, the split\'s reading: munmap 1.75 getpid holds a call, said',
+     ledger_text(2, snaps=mm_snaps(2, SPLIT2)), LG2, MM2, set(),
+     says=r'^PASS MM-MUNMAP-HOLD smp=2 ledger: munmap \(sys:11\) 1\.4 us under the kernel lock a call \(67858 holds over '
+          r'33929 calls\), 1\.75 getpid holds \(0\.8 us each\) \(3 at most\)$')
+case('ledger at 2, the split\'s reading: the lock held 0.17 of the window, said',
+     ledger_text(2, snaps=mm_snaps(2, SPLIT2)), LG2, MM2, set(),
+     says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.17 of the 3000 ms window \(under 0\.35 at 2\)$')
+case('ledger at 4, the split\'s reading: MM-MUNMAP-HOLD green (1.64), MM-KLOCK-USE printed at 4 (0.35)',
+     ledger_text(4, snaps=mm_snaps(4, SPLIT4)), LG4, LEDGER3 | {'MM-MUNMAP-HOLD', 'MM-KLOCK-USE'}, set(),
+     says=r'^PASS MM-KLOCK-USE smp=4 ledger: the kernel lock held 0\.35 of the 3000 ms window \(printed at 4; the '
+          r'bound, 0\.35, is at 2\)$')
+case('ledger at 4: munmap\'s hold a call past three getpid holds: MM-MUNMAP-HOLD red',
+     ledger_text(4, snaps=mm_snaps(4, {**SPLIT4, 'sys:11': (111040, 1.8)})), LG4,
+     LEDGER3 | {'MM-KLOCK-USE'}, {'MM-MUNMAP-HOLD'}, why=r'MM-MUNMAP-HOLD smp=4 ledger: .*, 3\.27 getpid holds .*\(3 at most\)')
+case('ledger at 2: the lock held 0.40 of the window (faults under it): MM-KLOCK-USE red',
+     ledger_text(2, snaps=mm_snaps(2, {**SPLIT2, 'trap:14': (135716, 5.0)})), LG2, LEDGER3 | {'MM-MUNMAP-HOLD'},
+     {'MM-KLOCK-USE'}, why=r'MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.40 of the 3000 ms window')
+case('ledger at 2 under TCG: the lock held 0.40 of the window: MM-KLOCK-USE printed, not gated',
+     ledger_text(2, snaps=mm_snaps(2, {**SPLIT2, 'trap:14': (135716, 5.0)})), LG2, MM2, set(), meta=TCG,
+     says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.40 .*timed bounds printed, not gated: tcg')
+case('ledger: munmap holds half the kernel lock, no getpid to count its calls by: MM-MUNMAP-HOLD red; MM-OFF-KLOCK '
+     'printed as a miss', ledger_text(4, snaps=[x.replace('key sys:1 ', 'key sys:11 ') for x in ledger_snaps(4)]), LG4,
+     LEDGER3, {'MM-MUNMAP-HOLD'}, why=r'MM-MUNMAP-HOLD .*no getpid \(sys:39\) holds in the window to count munmap',
+     says=r'^MISS MM-OFF-KLOCK smp=4 ledger: munmap \(sys:11\) 0\.50 of the kernel lock\'s hold cycles over the window')
+case('ledger: no munmap among the keys: MM-OFF-KLOCK green', ledger_text(4), LG4, LEDGER3 | {'MM-OFF-KLOCK'}, set(),
+     says=r'^PASS MM-OFF-KLOCK smp=4 ledger: munmap \(sys:11\) 0\.00 of the kernel lock\'s hold cycles over the window')
+case('ledger: no munmap among the keys: MM-MUNMAP-HOLD green, no hold', ledger_text(4), LG4,
+     LEDGER3 | {'MM-MUNMAP-HOLD'}, set(),
+     says=r'^PASS MM-MUNMAP-HOLD smp=4 ledger: munmap \(sys:11\) never held the kernel lock in the window$')
+# Stage 3a, unit 2 (the split's first full reading): /proc/pax-klock is one page, and a read whose keys did not fit
+# says `more N`. A key it left out is no key with no holds: MM-OFF-KLOCK cannot read a share without its key (and with
+# it, the left-out keys make the share an upper bound), and KLOCK-LEDGER's closure and known hold cannot be summed.
+def dropped(snaps, n, drop=('sys:1', 'test'), add=''):
+    out = []
+    for i, x in enumerate(snaps):
+        if i == 1:
+            x = ''.join(l for l in x.splitlines(True) if not any(l.startswith(f'key {k} ') for k in drop)) + f'more {n}\n'
+        out.append(x + add)
+    return out
+
+
+TINY11 = 'key sys:11 hold 3000 10 spin 0 0 longest 400\n'
+case('ledger: the page left out 14 keys, munmap\'s among them: MM-OFF-KLOCK unreadable, printed as a miss',
+     ledger_text(4, snaps=dropped([x.replace('key sys:1 ', 'key sys:11 ') for x in ledger_snaps(4)], 14,
+                                  drop=('sys:11', 'test'))), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'},
+     {'MM-MUNMAP-HOLD', 'KLOCK-LEDGER'},
+     says=r'^MISS MM-OFF-KLOCK smp=4 ledger: the page left out 14 keys at the window\'s end, munmap \(sys:11\) among them: '
+          r'its share cannot be read$')
+case('ledger: the page left out 14 keys and kept neither munmap\'s nor getpid\'s: MM-MUNMAP-HOLD red, unreadable (not 0)',
+     ledger_text(4, snaps=dropped([x.replace('key sys:1 ', 'key sys:11 ') for x in ledger_snaps(4)], 14,
+                                  drop=('sys:11', 'test'))), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'},
+     {'MM-MUNMAP-HOLD', 'KLOCK-LEDGER'},
+     why=r'MM-MUNMAP-HOLD .*the page left out 14 keys at the window\'s end and kept no munmap \(sys:11\) and no getpid '
+         r'\(sys:39\): munmap\'s hold a call cannot be read')
+case('ledger at 2, the split\'s reading: the page left out getpid\'s key: MM-MUNMAP-HOLD red, unreadable',
+     ledger_text(2, snaps=dropped(mm_snaps(2, SPLIT2), 5, drop=('sys:39',))), LG2, {'MM-KLOCK-USE'},
+     {'MM-MUNMAP-HOLD', 'KLOCK-LEDGER'},
+     why=r'MM-MUNMAP-HOLD .*the page left out 5 keys at the window\'s end and kept no getpid \(sys:39\)')
+case('ledger: the page left out 14 keys: KLOCK-LEDGER red by the page, not by a closure it cannot sum',
+     ledger_text(4, snaps=dropped(ledger_snaps(4), 14)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'},
+     {'KLOCK-LEDGER', 'MM-MUNMAP-HOLD'},
+     why=r'KLOCK-LEDGER .*\(a\) the page left out 14 keys at read 1: the keys\' holds cannot be summed against the '
+         r'processors\'; \(c\) the known hold\'s key left out by the page')
+case('ledger: the page left out 3 keys, munmap\'s kept and tiny: MM-OFF-KLOCK green as an upper bound',
+     ledger_text(4, snaps=dropped(ledger_snaps(4), 3, drop=('trap:14',), add=TINY11)), LG4,
+     {'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK', 'MM-MUNMAP-HOLD'}, {'KLOCK-LEDGER'},
+     says=r'^PASS MM-OFF-KLOCK smp=4 ledger: munmap \(sys:11\) 0\.00 of the kernel lock\'s hold cycles over the window '
+          r'\(under 0\.05; an upper bound: the page left out 3 keys\)')
+case('build at 4 on the test kernel: mmap holds half the kernel lock at four jobs: MM-OFF-KLOCK red',
+     build_klock_text().replace('key sys:1 ', 'key sys:9 '), ba + ['--scaling', 'report'],
+     {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, {'MM-OFF-KLOCK'}, files={'times': times(0.203, 0.386)},
+     why=r'four jobs: brk \(sys:12\) and mmap \(sys:9\) 0\.50 of the kernel lock\'s hold cycles \(0\.05 at most\)')
+case('build at 1 on the test kernel, mmap half the holds: MM-OFF-KLOCK not asked (the bound is four jobs\')',
+     build_klock_text(active=1, nocpu=True).replace('key sys:1 ', 'key sys:9 '), ['--kind', 'build', '--smp', '1', '--expected',
+     'expected.json'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(), files={'times': times(0.203, 0.876)},
+     says=r'^NOT-ASKED MM-OFF-KLOCK smp=1: one processor, one job: the bound is four jobs\'')
+case('build at 4 on the test kernel counting since the read: the batches\' longest holds in the window, said so',
+     build_klock_text(window=True), ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(),
+     files={'times': times(0.203, 0.386)}, says=r'^PASS KLOCK-HOLDS smp=4: one job: .*longest in the window 0\.13 ms')
+case('build at 4 on the test kernel: neither among the keys: MM-OFF-KLOCK green', build_klock_text(),
+     ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-OFF-KLOCK'}, set(),
+     files={'times': times(0.203, 0.386)})
+# Stage 3a, unit 2 (the dev take before the record): the build on the test kernel prints LOCK-WAIT over the most jobs'
+# batches (the mm word's longest wait with its calls), the mm class's holds by the holder's call with the mean mmap
+# hold against the split's prediction (within 20% of 3.7-5.3 ms, falsified at twice that), and the lock's use there
+# against the split's other prediction (0.15-0.35, falsified over 0.5), printed as a named miss (`MISS MM-BUILD-USE`)
+# when over it
+BLOCKS = {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'LOCK-WAIT'}
+MMC = {'sys:9': (int(0.0042 * HZ) * 500, 500), 'sys:12': (int(0.0008 * HZ) * 200, 200)}
+case('build at 4 on the test kernel: LOCK-WAIT printed over the most jobs, the mm word\'s longest wait with its calls',
+     build_klock_text(locks=True), ba + ['--scaling', 'report'], BLOCKS, set(), files={'times': times(0.203, 0.386)},
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: frames spin [0-9.]+% of the window, 36 contended, 0 slow, 4800 taken, .*; mm spin '
+          r'.*, longest single wait 300\.0 us \(cpu 1, in sys:12; the holder cpu 0 in sys:9\)')
+case('build at 4 on the test kernel: the mm holds by call, the mean mmap hold against the prediction',
+     build_klock_text(locks=True, mmcall=MMC), ba + ['--scaling', 'report'], BLOCKS, set(),
+     files={'times': times(0.203, 0.386)},
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: .*; the mm holds by call: mmap \(sys:9\) 1500 at 4\.20 ms, brk \(sys:12\) 600 at '
+          r'0\.80 ms; the mean mmap hold 4\.20 ms \(the prediction: within 20% of 3\.7-5\.3 ms, 2\.96-6\.36: held; falsified '
+          r'at twice 3\.7-5\.3, 7\.4-10\.6: no\) \(printed\)$')
+case('build at 4 on the test kernel: the mean mmap hold doubled, said',
+     build_klock_text(locks=True, mmcall={'sys:9': (int(0.012 * HZ) * 500, 500)}), ba + ['--scaling', 'report'], BLOCKS,
+     set(), files={'times': times(0.203, 0.386)},
+     says=r'the mean mmap hold 12\.00 ms \(the prediction: within 20% of 3\.7-5\.3 ms, 2\.96-6\.36: NOT held; falsified at '
+          r'twice 3\.7-5\.3, 7\.4-10\.6: yes\)')
+case('build at 4 on the test kernel: no mmap among the mm holds, said', build_klock_text(locks=True),
+     ba + ['--scaling', 'report'], BLOCKS, set(), files={'times': times(0.203, 0.386)},
+     says=r'^PASS LOCK-WAIT smp=4: four jobs: .*; no mm hold by call \(no mmcall line\): the mean mmap hold not read '
+          r'\(printed\)$')
+case('build at 4 on the test kernel: the lock held 0.80 of the batches\' window: MM-BUILD-USE printed as a named miss',
+     build_klock_text(), ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(),
+     files={'times': times(0.203, 0.386)},
+     says=r'^MISS MM-BUILD-USE smp=4: four jobs: the kernel lock held 0\.80 of the batches\' window \(0\.15-0\.35 predicted, '
+          r'falsified over 0\.5: the prediction notes/smp-mm-lock\.md made for the split, falsified; printed, not gated\)$')
+case('build at 4 on the test kernel: the lock held 0.40: MM-BUILD-USE printed, its prediction not falsified',
+     build_klock_text(hold4=0.1), ba + ['--scaling', 'report'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'MM-BUILD-USE'},
+     set(), files={'times': times(0.203, 0.386)},
+     says=r'^PASS MM-BUILD-USE smp=4: four jobs: the kernel lock held 0\.40 of the batches\' window \(0\.15-0\.35 predicted, '
+          r'falsified over 0\.5; printed, not gated\)$')
+case('build at 1 on the test kernel: MM-BUILD-USE not asked', build_klock_text(active=1, nocpu=True),
+     ['--kind', 'build', '--smp', '1', '--expected', 'expected.json'], {'SMP-BUILD', 'KLOCK-WAIT', 'KLOCK-HOLDS'}, set(),
+     files={'times': times(0.203, 0.876)}, says=r'^NOT-ASKED MM-BUILD-USE smp=1: one processor')
+
+
+# The memory kind (the test build, `pax.smpdebug`, at 2 and 16): N churner processes (every second one with a second
+# thread) for 2 s, each thread mapping, unmapping, protecting and (the main thread) moving the break, writing its own
+# stamp in every page and checking it before each unmap; free memory read settled before and after. Then two threads
+# racing brk; 64 TLB rounds (a reader loads a page on one processor, its sibling unmaps it on another and says so, the
+# reader's next load must fault); one thread's eager 64 MiB mmap while its sibling calls brk (printed); and the end
+# asked while another process's two threads unmap pages (every processor stopped, no panic).
+SERVED0 = dict(served=(0, 0, 0, 0), lost=0, deferred=0, healed=0)
+
+
+def mem_lines(n, r, spin=0.0, longwait=30000, klw=60000, words=('console', 'heap'), mm=None, mmspin=(0.0, 0.0),
+              mmoff=None):
+    # amendment 11: `mmspin` and `mmoff` lines by default (no spin, no waits), as the instrumented test kernel writes
+    # them; mmspin None leaves the line out
+    t = ledger_snaps(n)[min(r, 1)]
+    t = re.sub(r'^(cpu \d+ .* key \S+)$', rf'\1 longwait {klw}', t, flags=re.M)
+    # amendment 13: the round counts by default (none waited); `served=None` leaves them out (a kernel before them)
+    mo = {**SERVED0, **({} if mmoff is None else mmoff)}
+    if mm:  # stage 3a, unit 2: the mm word too, its longest wait mm[0] cycles with its calls mm[1]
+        return t + lock_lines2(n, min(r, 1), words=words + ('mm',), spin=spin, longwait=mm[0], percpu=False, who=mm[1],
+                               mmspin=mmspin, mmoff=mo)
+    return t + lock_lines2(n, min(r, 1), words=words, spin=spin, longwait=longwait, percpu=False, mmspin=mmspin,
+                           mmoff=mo)
+
+
+# Stage 3a, unit 2: the plants' forcing words on the memory kind's command line, as the test words say them
+FORCED = ('testwords: pax.framesgap=20 (a test kernel): kernel/frames\' alloc off the kernel lock waits that many us '
+          'between finding a free bit and claiming it\n'
+          'testwords: pax.brkgap=200 (a test kernel): kernel/vm\'s brk waits that many us between checking its pages '
+          'and mapping them\n'
+          'testwords: pax.shootslow=100 (a test kernel): each shootdown request waits that many us between its sends '
+          'and its wait\n'
+          # amendment 12: the guards' forcing word, armed by the probe in their steps alone
+          'testwords: pax.entrygap=500 (a test kernel): each turn of a memory call\'s wait off the kernel lock waits '
+          'that many us more, while the probe has it armed\n')
+
+
+def win(body, on):
+    # stage 3a, unit 2 (pax#572): the test kernel's `longest since-read` line, its longest holds and waits counted since
+    # the previous read of /proc/pax-klock, not since the boot
+    return re.sub(r'^(klock-ledger tsc \d+)$', r'\1\nlongest since-read', body, flags=re.M) if on else body
+
+
+# Stage 3a, unit 2, amendment 2 (MEM-SHOOT-BUSY): the test build given `pax.slowcall=2500` makes getppid with the
+# probe's mark busy-wait 2500 ms under the kernel lock, interrupts off; thread A enters it 1 ms after thread B begins
+# unmapping 4096 pages off the kernel lock. The shootdown's bound is TSC cycles (4 * 10^9, 1 s at 4 GHz, 1.33 s at the
+# self-test's 3 GHz), so the case is forced only where A's call and B's munmap both pass that many cycles. The kernel's
+# wait for A's answer goes past the bound and is said; the probe says B's munmap, A's slow call and their processors.
+SLOWCALL = ('testwords: pax.slowcall=2500 (a test kernel): getppid(0x5105ca11) busy-waits that long under the kernel '
+            'lock, interrupts off\n')
+
+
+def busy_lines(b):
+    d = dict(us=2499000, ret='ok', slow=2500000, a=1, b=0, cyc=7497000000, wcpu=None, said=True, line=True)
+    d.update(b or {})
+    t = ''
+    if d['said']:
+        t += (f'tlb: a shootdown waited {d["cyc"]} cycles for cpu {d["a"] if d["wcpu"] is None else d["wcpu"]}, busy '
+              f'under the kernel lock\n')
+    if d['line']:
+        t += (f'SMP-MEM busy pages 4096 munmap-us {d["us"]} munmap-ret {d["ret"]} slow-us {d["slow"]} a-cpu {d["a"]} '
+              f'b-cpu {d["b"]}\n')
+    return t
+
+
+# Amendment 12: the memory kind's guards, after MEM-SHOOT-BUSY's line: the step's reads of /proc/pax-klock (klock 4 and
+# 5 around vforkwait, 5 and 6 around execwait), each with the `mmoff` line's counts, and the steps' own lines. `g`:
+# vfork (rounds, done, calls, bad), exec (rounds, ok, calls), moved and refused (each step's), the lines left out
+# (`cut`: 'vfork' or 'exec', the step's line; 'old': no refused or moved in the mmoff lines), and `fault`, a PANIC line
+# written in place of the exec step's line and everything after it
+def guard_lines(g, forced):
+    d = dict(vfork=(6, 6, 2400, 0), exec=(6, 6, 1800), moved=4 if forced else 0, refused=3 if forced else 0, cut=(),
+             fault=None, waits=(40, 30), started=None)
+    d.update(g or {})
+
+    def read(k, waits, refused, moved):
+        tail = '' if 'old' in d['cut'] else f' refused {refused} moved {moved}'
+        return (f'SMP-MEM klock {k} begin\nlock-ranks checked\nmmoff waits {waits} cycles {waits * 900000} longest 4000000 '
+                f'rounds 2 fallbacks 0{tail}\nSMP-MEM klock {k} end\n')
+    t = read(4, 100, 5, 7)
+    if 'vfork' not in d['cut']:
+        # `started`: the probe's count of the children that began (each round's group ends only after its child's
+        # start); None, a line without it
+        st = '' if d['started'] is None else f' started {d["started"]}'
+        t += 'SMP-MEM vforkwait rounds {} done {}{} calls {} bad {}\n'.format(d['vfork'][0], d['vfork'][1], st,
+                                                                             *d['vfork'][2:])
+    t += read(5, 100 + d['waits'][0], 5, 7 + d['moved'])
+    if d['fault']:
+        return t + d['fault'] + '\n'
+    t += ''.join(f'SMP-MEM execwait child pid {40 + i}\n' for i in range(d['exec'][1]))
+    if 'exec' not in d['cut']:
+        t += 'SMP-MEM execwait rounds {} exec-ok {} calls {}\n'.format(*d['exec'])
+    t += read(6, 100 + d['waits'][0] + d['waits'][1], 5 + d['refused'], 7 + d['moved'])
+    return t
+
+
+
+PTY_CASES = ('wrap-oq', 'wrap-iq', 'wrap-ring', 'split-read', 'split-write', 'zero', 'onlcr-edge', 'onlcr-room',
+             'isig-mid')
+
+
+def pty_lines(g):
+    # the probe's `SMP-MEM ptyrun` lines: `wrong` {case: what the probe says}, `cut` the cases left out
+    d = dict(wrong={}, cut=())
+    d.update(g or {})
+    shown = [c for c in PTY_CASES if c not in d['cut']]
+    t = ''.join(f'SMP-MEM ptyrun {c} ' + (f'WRONG {d["wrong"][c]}' if c in d['wrong'] else 'ok') + '\n' for c in shown)
+    return t + f'SMP-MEM ptyrun cases {len(shown)} ok {sum(1 for c in shown if c not in d["wrong"])}\n'
+
+
+def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
+             stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
+             vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
+             guards=None, pty=None):
+    # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
+    # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
+    # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
+    after = before if after is None else after
+    procs, threads = n, n + n // 2
+    p = proc(n)
+    t = SMPDEBUG + (SLOWCALL if slowcall else '') + (FORCED if forced else '') + head('memory') + block('start', p)
+    t += active_line(n)
+    if pty is not False:  # #589's pty runs, first in the memory step: each case's line, then the count
+        t += pty_lines(pty)
+    t += f'SMP-MEM churn before free-kb {before}\n'
+    t += f'SMP-MEM klock 0 begin\n{win(mem_lines(n, 0, klw=klw[0], mm=mm, mmspin=mmspin, mmoff=mmoff), window)}SMP-MEM klock 0 end\n'
+    # stage 3a, unit 2 (§7): the frames audit, read halfway through the churn (/proc/pax-frames, the test build's)
+    if audit is not False:
+        au = dict(spaces=n + 1, leaves=4200, unmarked=0, doubled=0, outside=0, exempt=37)
+        au.update(audit or {})
+        body = au.pop('body', None) or (f'frames-audit spaces {au["spaces"]} leaves {au["leaves"]} unmarked {au["unmarked"]} '
+                                        f'doubled {au["doubled"]} outside {au["outside"]} exempt {au["exempt"]}\n')
+        t += f'SMP-MEM audit begin\n{body}SMP-MEM audit end\n'
+    k = 0
+    for i in range(procs):
+        for j in range(2 if i % 2 else 1):
+            if k >= threads - missing:
+                break
+            c = corrupt if k == 1 else 0
+            t += (f'SMP-MEM churner pid {10 + i} tid {100 + k} ops 900 mmap 300 munmap 280 mprotect 200 '
+                  f'brk {120 if j == 0 else 0} corrupt {c} failed {failed if k == 0 else 0}'
+                  + (f' slowest {slow[k]}' if slow and k in slow else '') + '\n')
+            k += 1
+    t += f'SMP-MEM churn processes {procs} threads {threads} ms 2000\n'
+    t += f'SMP-MEM churn after free-kb {after} settle-ms 20 left {left}\n'
+    t += f'SMP-MEM klock 1 begin\n{win(mem_lines(n, 1, klw=klw[1], mm=mm, mmspin=mmspin, mmoff=mmoff), window)}SMP-MEM klock 1 end\n'
+    b = dict(before=300000, after=300000, pages=40, below=40, above='yes')
+    b.update(brk or {})
+    t += f'SMP-MEM brk before free-kb {b["before"]}\n'
+    t += (f'SMP-MEM brk rounds 3000 base 0x601000 final 0x629000 pages {b["pages"]} below-ok {b["below"]} '
+          f'above-faulted {b["above"]}\n')
+    t += f'SMP-MEM brk after free-kb {b["after"]} settle-ms 10 left 0\n'
+    tl = dict(rounds=64, faulted=64, stale=0, timeout=0, apart=60)
+    tl.update(tlb or {})
+    t += ''.join(f'SMP-MEM tlb rounds {tl["rounds"]} faulted {tl["faulted"]} stale {tl["stale"]} timeout {tl["timeout"]} '
+                 f'apart {tl["apart"]}\n' for _ in [0])
+    if convoy:
+        t += f'SMP-MEM klock 2 begin\n{win(mem_lines(n, 1, klw=klw[1]), window)}SMP-MEM klock 2 end\n'
+        mu, bu = cv or (30000, 29700)
+        t += f'SMP-MEM convoy mmap-us {mu} mmap-ret ok brk-us {bu} brk-late-us 200 a-cpu 0 b-cpu 1\n'
+        k3 = mem_lines(n, 1, klw=cvklw)
+        if keys2:
+            k3 = k3.replace('key sys:1 ', f'key {keys2} ')
+        t += f'SMP-MEM klock 3 begin\n{win(k3, window)}SMP-MEM klock 3 end\n'
+    if vfork is not False:  # §4's case for kind 5: a vfork child's brk under its parent's word
+        v = dict(rounds=200, ok=200, bad=0, ops=900)
+        v.update(vfork or {})
+        t += f'SMP-MEM vfork rounds {v["rounds"]} ok {v["ok"]} bad {v["bad"]} churn-ops {v["ops"]}\n'
+    if busy is not False:
+        t += busy_lines(busy)
+    if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
+        t += guard_lines(guards, forced)
+    t += bad
+    t += 'SMP-MEM end workers 1 threads 2\nSMP-END asking reboot(2) halt\n'
+    t += (f'cpus: {n - 1} application processors stopped for the end\n' if stop else '')
+    t += 'PAX: the end: SIGTERM to 2 processes, 2 ended within 0 ms\n'
+    t += 'user: smpprobe pid 1 reboot(2): the volumes written and marked clean; halting\nhalt\n'
+    return t
+
+
+MEM = {'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY', 'MEM-END', 'LOCK-WAIT', 'KLOCK-WAIT', 'LOCK-RANK-CLEAN'}
+for n in (2, 16):
+    case(f'memory at {n}: every row green', mem_text(n), ['--kind', 'memory', '--smp', str(n), '--lockled'], MEM, set())
+MM2 = ['--kind', 'memory', '--smp', '2', '--lockled']
+case('memory: green, what MEM-FRAMES-EXACT read said', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: free memory 400000 kB before the churn and after it \(settled in 20 ms\); '
+          r'3 threads of 2 processes, 2700 calls, no stamp of another found')
+case('memory: free memory 4 kB short after the churn: MEM-FRAMES-EXACT red (framesgap\'s shape)',
+     mem_text(2, after=399996), MM2, MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'},
+     why=r'free memory after the churn 399996 kB, before it 400000 kB: 4 kB lost')
+case('memory: free memory 4 kB more after the churn (a frame freed twice): red', mem_text(2, after=400004), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'4 kB gained')
+case('memory: a churner found another\'s stamp: red', mem_text(2, corrupt=3), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'a churner found another\'s stamp in its pages: pid 11 tid 101 corrupt 3')
+case('memory: a churner line missing: red', mem_text(2, missing=1), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'2 of 3 churner lines')
+case('memory: a churner\'s call failed: red', mem_text(2, failed=2), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'a churner\'s calls failed: pid 10 tid 100 failed 2')
+case('memory: the churners still on a processor after 2 s: red', mem_text(2, left=1), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'1 processors still ran a churner after the settle')
+case('memory: a page under the final break not mapped: MEM-BRK-ONE red', mem_text(2, brk=dict(below=39)), MM2,
+     MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'39 of the 40 pages under the final break read and written')
+case('memory: the page above the final break mapped: MEM-BRK-ONE red', mem_text(2, brk=dict(above='no')), MM2,
+     MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'the page above the final break did not fault')
+case('memory: a frame lost to the brk race: MEM-BRK-ONE red (brkgap\'s shape)', mem_text(2, brk=dict(after=299996)),
+     MM2, MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'free memory after the race 299996 kB, before it 300000 kB')
+case('memory: a stale read after the unmap: MEM-TLB red (noshoot\'s shape)', mem_text(2, tlb=dict(faulted=61, stale=3)),
+     MM2, MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'3 of 64 rounds read the page after its unmap returned')
+case('memory: a round neither faulted nor read: MEM-TLB red', mem_text(2, tlb=dict(faulted=63, timeout=1)), MM2,
+     MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'1 rounds neither faulted nor read in 5 s')
+case('memory: TLB green, the rounds said', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-TLB smp=2 memory: 64 rounds, each reader\'s load after the unmap faulted; reader and unmapper seen '
+          r'on two processors in 60')
+case('memory: the convoy printed, the sibling\'s wait against the mmap', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: the eager 64 MiB mmap took 30\.0 ms; its sibling\'s brk, 0\.2 ms after it '
+          r'began, waited 29\.7 ms \(0\.99 of it\); the longest kernel lock wait since the boot 29\.70 ms \(cpu \d+\)')
+case('memory: no convoy line: MEM-CONVOY red', mem_text(2, convoy=False), MM2, MEM - {'MEM-CONVOY'}, {'MEM-CONVOY'},
+     why=r'no `SMP-MEM convoy` line')
+case('memory: the end with every processor stopped and no panic: MEM-END green', mem_text(16),
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, set(),
+     says=r'^PASS MEM-END smp=16 memory: the end asked while another process unmapped: 15 application processors stopped')
+case('memory: no stop line at the end: MEM-END red', mem_text(2, stop=False), MM2, MEM - {'MEM-END'}, {'MEM-END'},
+     why=r'no `cpus: 1 application processors stopped for the end`')
+case('memory: a shootdown not answered: MEM-END red (a bad line at the end)',
+     mem_text(2, bad='PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000001\n'), MM2,
+     MEM - {'MEM-END'}, {'MEM-END'}, why=r'the kernel said: .*did not answer a shootdown')
+case('memory: the churn\'s longest waits printed against the prediction for the head', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS KLOCK-WAIT smp=2 memory: the churn: spin over the window\'s wall by processor \[33\.0, 33\.0\]%; longest '
+          r'single wait since the boot 0\.02 ms \(cpu \d\), within the prediction for the head \(6 ms at 2\)')
+case('memory: a churn wait past the prediction is said so, still printed', mem_text(2, klw=(60000, 30000000)), MM2,
+     MEM, set(), says=r'^PASS KLOCK-WAIT smp=2 memory: .*longest single wait since the boot 10\.00 ms \(cpu \d\), past '
+                      r'the prediction for the head \(6 ms at 2\)')
+case('memory: no mm word in this kernel, said', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS LOCK-WAIT smp=2 memory: the churn: console spin .*; no mm word \(the kernel lock serializes the calls\)')
+# pax#572: one mmap held the kernel lock 293-337 ms in the churn at trunk. Each churner thread names its slowest call
+# (the call, its pages, its microseconds, the APIC ID it ran on before and after, CPUID's), and the memory kind prints
+# KLOCK-HOLDS over the churn's window; the test kernel counts its longest holds and waits since the previous read
+# (`longest since-read`), so the boot's first hold no longer stands in a window's longest.
+case('memory: the slowest call named in MEM-FRAMES-EXACT\'s text', mem_text(2, slow={0: 'mmap pages 1024 us 337000 apic 0 0',
+     1: 'munmap pages 3 us 90 apic 1 1'}), MM2, MEM, set(),
+     says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: .*; the slowest call: mmap of 1024 pages, 337\.0 ms \(pid 10 tid 100\), on '
+          r'apic 0 before it and apic 0 after')
+case('memory: the churn\'s holds printed by key over the window', mem_text(2, window=True), MM2, MEM | {'KLOCK-HOLDS'},
+     set(), says=r'^PASS KLOCK-HOLDS smp=2 memory: the churn: the lock held 0\.30 of the window; sys:1 0\.50 of the holds.*'
+                 r'longest in the window')
+case('memory: the longest wait counted since the read, said so', mem_text(2, window=True), MM2, MEM, set(),
+     says=r'^PASS KLOCK-WAIT smp=2 memory: the churn: .*longest single wait in the window 0\.02 ms \(cpu \d\), within the '
+          r'prediction for the head \(6 ms at 2\)')
+case('ledger: the longest wait since the read: the window\'s, not the boot\'s', SMPDEBUG + ledger_text(4, snaps=[
+     win(x, True) for x in lock_snaps2(4, lw=(3, 45000))]), LK4, LOCKS, set(),
+     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33\.0, 33\.0, 33\.0, 33\.0\]%; longest single "
+          r'wait in the window 15\.0 us \(cpu 3\) \(printed\)')
+case('ledger: each word\'s longest wait since the read said so', SMPDEBUG + ledger_text(4, snaps=[
+     win(x, True) for x in lock_snaps2(4, spin=0.02, cont=5, slow=1)]), LK4, LOCKS, set(),
+     says=r'^PASS LOCK-WAIT smp=4 ledger: console spin 8\.00% .*, longest single wait in the window 10\.0 us \(cpu 2\)')
+# Stage 3a, unit 2, amendment 2: MEM-SHOOT-BUSY, a shootdown that reaches a sibling inside a long kernel-lock call;
+# SHOOT-EXPOSURE (printed), the longest kernel lock hold of a call other than the memory calls over each window.
+MEMB = MEM | {'MEM-SHOOT-BUSY'}
+case('memory: a shootdown waits past 1 s for a sibling busy under the kernel lock, said: MEM-SHOOT-BUSY green',
+     mem_text(2), MM2, MEMB, set(),
+     says=r'^PASS MEM-SHOOT-BUSY smp=2 memory: B\'s munmap of 4096 pages returned after 2499\.0 ms while A \(cpu 1\) was '
+          r'2500\.0 ms in a kernel-lock call; the kernel waited 2499\.0 ms for cpu 1, busy under the kernel lock, and '
+          r'did not panic')
+case('memory: the requester panics at 1 s (the head before the fix): MEM-SHOOT-BUSY red',
+     mem_text(2, busy=dict(said=False, line=False), stop=False,
+              bad='PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000001\n'),
+     MM2, MEM - {'MEM-END'}, {'MEM-SHOOT-BUSY', 'MEM-END'},
+     why=r'MEM-SHOOT-BUSY .*the kernel panicked: PANIC cpus: a processor did not answer a shootdown in 1 s')
+case('memory: no busy line: MEM-SHOOT-BUSY red', mem_text(2, busy=dict(line=False)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'no `SMP-MEM busy` line')
+case('memory: the busy case\'s munmap failed: red', mem_text(2, busy=dict(ret='errno-22')), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'B\'s munmap failed: errno-22')
+case('memory: A and B on one processor: not forced, red', mem_text(2, busy=dict(a=0, b=0, said=False, us=9000)), MM2,
+     MEM, {'MEM-SHOOT-BUSY'}, why=r'not forced: A and B both on cpu 0')
+case('memory: the munmap ended before the slow call mattered: not forced, red',
+     mem_text(2, busy=dict(us=4000, said=False)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'not forced: B\'s munmap took 4\.0 ms, under the shootdown\'s bound \(4000000000 cycles, 1333\.3 ms here\)')
+case('memory: the slow call shorter than 1 s: not forced, red', mem_text(2, busy=dict(slow=900000, said=False,
+     us=899000)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'not forced: A\'s call held 900\.0 ms, under the shootdown\'s bound \(4000000000 cycles, 1333\.3 ms here\)')
+case('memory: the slow call past 1 s but under the bound\'s cycles at this rate: not forced, red',
+     mem_text(2, busy=dict(slow=1200000, said=False, us=1199000)), MM2, MEM, {'MEM-SHOOT-BUSY'},
+     why=r'not forced: A\'s call held 1200\.0 ms, under the shootdown\'s bound \(4000000000 cycles, 1333\.3 ms here\)')
+case('memory: a long wait with no line from the kernel: red', mem_text(2, busy=dict(said=False)), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'no `tlb: a shootdown waited \.\.\. busy under the kernel lock` line for cpu 1')
+case('memory: the kernel\'s line names another processor: red', mem_text(2, busy=dict(wcpu=0)), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'no `tlb: a shootdown waited \.\.\. busy under the kernel lock` line for cpu 1')
+case('memory: pax.slowcall not taken (a shipped kernel?): red', mem_text(2, slowcall=False), MM2, MEM,
+     {'MEM-SHOOT-BUSY'}, why=r'no `testwords: pax\.slowcall=MS \(a test kernel\)` line')
+case('memory: SHOOT-EXPOSURE printed over the churn and the convoy, the memory calls left out',
+     mem_text(2, keys2='sys:11'), MM2, MEMB | {'SHOOT-EXPOSURE'}, set(),
+     says=r'^PASS SHOOT-EXPOSURE smp=2 memory: the churn: the longest hold of a call other than the memory calls '
+          r'0\.13 ms \((sys:1|trap:14|vec:32)\), since the boot, 0\.0001 of the 1 s bound; the convoy: 0\.13 ms '
+          r'\((trap:14|vec:32)\)')
+case('memory: SHOOT-EXPOSURE in the window, said so', mem_text(2, window=True), MM2, MEMB | {'SHOOT-EXPOSURE'}, set(),
+     says=r'^PASS SHOOT-EXPOSURE smp=2 memory: the churn: .*, in the window,')
+case('ledger: SHOOT-EXPOSURE printed, the known hold and the boot left out', ledger_text(4), LG4,
+     LEDGER3 | {'SHOOT-EXPOSURE'}, set(),
+     says=r'^PASS SHOOT-EXPOSURE smp=4 ledger: the window: the longest hold of a call other than the memory calls '
+          r'0\.13 ms \((sys:1|trap:14|vec:32)\), since the boot, 0\.0001 of the 1 s bound \(printed\)')
+# The convoy's longest wait, where the kernel counts since the previous read, is the convoy window's, said so
+case('memory: the convoy\'s longest wait in its window, said so', mem_text(2, window=True), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: .*; the longest kernel lock wait in the convoy\'s window 29\.70 ms \(cpu \d+\)')
+# Stage 3a, unit 2 (§13 (b) read where it was meant): a boot whose command line carries the plants' forcing words
+# (pax.framesgap, pax.brkgap, pax.shootslow; a green head must be green with them) prints the churn's waits and the
+# convoy without judging them against the head's prediction, and says why; a boot without them judges each clause,
+# the convoy's three (the mmap's 15-60 ms at 2, the sibling's wait and the longest kernel lock wait each 0.5-1.5 of
+# it). The longest mm wait names the waiter's call and the holder's, where the kernel writes them.
+case('memory: the longest single mm wait names its calls', mem_text(2, mm=(15000000, ('sys:12', 0, 'sys:11'))), MM2,
+     MEM, set(), says=r'^PASS LOCK-WAIT smp=2 memory: .*; the longest single mm wait 5\.00 ms \(cpu 2, in sys:12; the holder '
+                      r'cpu 0 in sys:11\), within the prediction for the head \(5 ms at 2\) \(printed\)$')
+case('memory with the forcing words: the churn\'s kernel lock wait printed, not judged',
+     mem_text(2, forced=True, klw=(60000, 30000000), mm=(90000000, ('sys:12', 0, 'sys:12'))), MM2, MEM, set(),
+     says=r'^PASS KLOCK-WAIT smp=2 memory: .*longest single wait since the boot 10\.00 ms \(cpu \d\) \(printed: the boot '
+          r'carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100, pax\.entrygap=500\); the head\'s '
+          r'prediction is judged in the boots without them\)$')
+case('memory with the forcing words: the longest mm wait printed, not judged',
+     mem_text(2, forced=True, mm=(90000000, ('sys:12', 0, 'sys:12'))), MM2, MEM, set(),
+     says=r'^PASS LOCK-WAIT smp=2 memory: .*; the longest single mm wait 30\.00 ms \(cpu 2, in sys:12; the holder cpu 0 in '
+          r'sys:12\) \(printed: the boot carries the plants\' forcing words \(pax\.framesgap=20, pax\.brkgap=200, '
+          r'pax\.shootslow=100, pax\.entrygap=500\); the head\'s prediction is judged in the boots without them\)$')
+case('memory with the forcing words: the convoy printed, not judged',
+     mem_text(2, forced=True, cv=(356700, 356500), cvklw=25410000), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: the eager 64 MiB mmap took 356\.7 ms; .* \(printed: the boot carries the plants\' '
+          r'forcing words \(pax\.framesgap=20, pax\.brkgap=200, pax\.shootslow=100, pax\.entrygap=500\); the head\'s prediction is judged in '
+          r'the boots without them\)$')
+case('memory without them: the convoy judged clause by clause, the mmap and the kernel lock wait NOT held',
+     mem_text(2, cv=(356700, 356500), cvklw=25410000), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: .*\(printed: the head\'s prediction: the mmap 15-60 ms at 2: NOT held; the '
+          r'sibling\'s wait 0\.5-1\.5 of it: held \(1\.00\); the longest kernel lock wait over it 0\.02, printed, not judged at 2 '
+          r'\(no third processor to wait in a convoy\)\)$')
+case('memory without them: the convoy as predicted, every clause held', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=2 memory: .*\(printed: the head\'s prediction: the mmap 15-60 ms at 2: held; the sibling\'s '
+          r'wait 0\.5-1\.5 of it: held \(0\.99\); the longest kernel lock wait over it 0\.99, printed, not judged at 2 \(no third '
+          r'processor to wait in a convoy\)\)$')
+# Amendment 11 (the memory call's entry tries its space's mm word, and when it is busy gives the kernel lock back
+# before it waits): MM-ENTRY-OFFLOCK, gated in the memory kind, holds the memory calls' entries' spin for an mm word
+# under the kernel lock (`mmspin mem`, over the window's wall) under 1%, and prints their waits off the lock (`mmoff`:
+# waits, the longest, the most rounds an entry took, the fallbacks to a wait under the lock) and the spin by the
+# waiter's call. The head before the change spins there most of the window at 16. KLOCK-WAIT is said to a tenth of a
+# percent (the build's 30.003% read `30` against `over 30`).
+MMO = dict(waits=900, cycles=int(0.0025 * HZ) * 300, longest=int(0.0025 * HZ), rounds=2, fallbacks=0)
+case('memory: the entries spun 30% of the window for an mm word under the kernel lock: MM-ENTRY-OFFLOCK red',
+     mem_text(2, mmspin=(0.30, 0.02)), MM2, MEM, {'MM-ENTRY-OFFLOCK'},
+     why=r'^FAIL MM-ENTRY-OFFLOCK smp=2 memory: the memory calls\' entries spun 30\.00% of the window for an mm word under '
+         r'the kernel lock \(under 1%\)')
+case('memory: the entries spun 0.05% (the change in): green, the waits off the lock and the spin by call said',
+     mem_text(2, mmspin=(0.0005, 0.01), mmoff=MMO), MM2, MEM | {'MM-ENTRY-OFFLOCK'}, set(),
+     says=r'^PASS MM-ENTRY-OFFLOCK smp=2 memory: the memory calls\' entries spun 0\.05% of the window for an mm word under '
+          r'the kernel lock \(under 1%\); off the lock: 900 waits, the longest 2\.50 ms, at most 2 rounds, 0 fallbacks; the '
+          r'mm spin under the lock by the waiter\'s call: the memory calls 0\.05%, faults 0\.00%, execve 0\.00%, other 1\.00%$')
+# (amendment 13: the same boot is red at MM-ENTRY-ROUNDS, a fallback at 2)
+case('memory: an entry fell back to waiting under the lock: said, still green below 1%',
+     mem_text(2, mmspin=(0.0005, 0.0), mmoff={**MMO, 'fallbacks': 3, 'rounds': 4}), MM2, MEM | {'MM-ENTRY-OFFLOCK'},
+     {'MM-ENTRY-ROUNDS'}, says=r'^PASS MM-ENTRY-OFFLOCK smp=2 memory: .*at most 4 rounds, 3 fallbacks')
+# Amendment 13: MM-ENTRY-ROUNDS, the round each entry was served at over the churn (the waiter reserves the word's next
+# entry, under the kernel lock): red in a boot without the forcing words when 1% or more of the entries that waited
+# reached round 4 (served there, or fell back), or at 2 on any fallback; the tries after a wait not served, the
+# deferrals to a reservation and the stale reservations healed printed
+M16 = ['--kind', 'memory', '--smp', '16', '--lockled']
+RD = dict(waits=1100, cycles=int(0.002 * HZ) * 1100, longest=int(0.3 * HZ), rounds=4, fallbacks=0,
+          served=(5000, 800, 100, 2), lost=110, deferred=700, healed=3)
+case('memory at 16: 2 of 902 waiting entries reached round 4: MM-ENTRY-ROUNDS green, the counts said',
+     mem_text(16, mmoff=RD), M16, MEM | {'MM-ENTRY-ROUNDS'}, set(),
+     says=r'^PASS MM-ENTRY-ROUNDS smp=16 memory: the churn: the entries served at round 1, 2, 3, 4: 5000, 800, 100, 2, '
+          r'0 fallbacks; of the 902 that waited 2 reached round 4 \(0\.22%, under 1%\); 110 tries after a wait not served, '
+          r'700 deferrals to a reservation, 3 stale reservations healed$')
+case('memory at 16: 25 of 925 reached round 4: MM-ENTRY-ROUNDS red', mem_text(16, mmoff={**RD, 'served': (5000, 800, 100, 20),
+     'fallbacks': 5}), M16, MEM, {'MM-ENTRY-ROUNDS'},
+     why=r'^FAIL MM-ENTRY-ROUNDS smp=16 memory: 25 of the 925 entries that waited reached round 4 \(2\.70%, 1% or more\)')
+case('memory at 2: one fallback in 2001 waiting entries: MM-ENTRY-ROUNDS red (none at 2)',
+     mem_text(2, mmoff={**RD, 'served': (9000, 2000, 0, 0), 'fallbacks': 1}), MM2, MEM, {'MM-ENTRY-ROUNDS'},
+     why=r'1 fallbacks at 2 \(none predicted\)')
+case('memory (forced) at 16: 5% reached round 4: printed, not judged', mem_text(16, forced=True, mmoff={**RD,
+     'served': (5000, 800, 100, 45), 'fallbacks': 5}), M16, MEM | {'MM-ENTRY-ROUNDS'}, set(),
+     says=r'^PASS MM-ENTRY-ROUNDS smp=16 memory: .*reached round 4 \(5\.26%, under 1%: NOT held\).*\(printed: the boot '
+          r'carries the plants\' forcing words')
+case('memory: no entry waited off the lock: MM-ENTRY-ROUNDS green, said', mem_text(2), MM2, MEM | {'MM-ENTRY-ROUNDS'},
+     set(), says=r'^PASS MM-ENTRY-ROUNDS smp=2 memory: the churn: no entry waited off the lock; the entries served at round '
+                 r'1, 2, 3, 4: 0, 0, 0, 0, 0 fallbacks')
+case('memory: no round counts on the mmoff line (a kernel before them): MM-ENTRY-ROUNDS red, unread',
+     mem_text(2, mmoff={'served': None}), MM2, MEM, {'MM-ENTRY-ROUNDS'},
+     why=r'no `served` counts on the `mmoff` line around the churn')
+case('memory: no mmspin line in a test kernel: MM-ENTRY-OFFLOCK red, unread', mem_text(2, mmspin=None), MM2, MEM,
+     {'MM-ENTRY-OFFLOCK'}, why=r'MM-ENTRY-OFFLOCK smp=2 memory: no `mmspin` line in /proc/pax-klock around the churn')
+case('memory at 16: the entries spun 60% (the convoy): MM-ENTRY-OFFLOCK red', mem_text(16, mmspin=(0.60, 0.05)),
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, {'MM-ENTRY-OFFLOCK'},
+     why=r'the memory calls\' entries spun 60\.00% of the window')
+case('build at 4 on the test kernel: the entries\' mm spin 0.5% of the window: printed, the red take\'s prediction held',
+     build_klock_text(locks=True, mmspin=(0.005, 0.11)), ba + ['--scaling', 'report'], BLOCKS | {'MM-ENTRY-OFFLOCK'}, set(),
+     files={'times': times(0.203, 0.386)},
+     says=r'^PASS MM-ENTRY-OFFLOCK smp=4: four jobs: the memory calls\' entries spun 0\.50% of the batches\' window for an mm '
+          r'word under the kernel lock; the mm spin under the lock by the waiter\'s call: the memory calls 0\.50%, faults '
+          r'0\.00%, execve 0\.00%, other 11\.00% \(printed: the prediction under 1%: held\)$')
+case('build at 4 on the test kernel: the entries\' mm spin 2% of the window: printed, NOT held, not red',
+     build_klock_text(locks=True, mmspin=(0.02, 0.10)), ba + ['--scaling', 'report'], BLOCKS | {'MM-ENTRY-OFFLOCK'}, set(),
+     files={'times': times(0.203, 0.386)}, says=r'^PASS MM-ENTRY-OFFLOCK smp=4: .*\(printed: the prediction under 1%: NOT held\)$')
+case('ledger: KLOCK-WAIT to a tenth of a percent (30.003% reads 30.0)', ledger_text(4, spin=0.30003), LG4, LEDGER3, set(),
+     says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[30\.0, 30\.0, 30\.0, 30\.0\]%")
+case('memory at 16 without them: the convoy\'s mmap time predicted at 2 alone', mem_text(16),
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, set(),
+     says=r'^PASS MEM-CONVOY smp=16 memory: .*\(printed: the head\'s prediction: the mmap\'s time is predicted at 2 alone; '
+          r'the sibling\'s wait 0\.5-1\.5 of it: held')
+# Stage 3a, unit 2 (lockled's new words): shoot, frames and the mm class are taken off the kernel lock too, so a read
+# can find one held on a processor (took one more than gave), which (d) says and passes; two more, or a word only the
+# kernel lock's holder takes, stays red. Kinds 4, 5 and 6 are LOCK-RANK lines, red at LOCK-RANK-CLEAN.
+case('lock ledger, unit 2: an mm word held off the kernel lock at a read (one more taken): (d) green, said',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('console', 'mm'), short=(1, 2, 1))).replace(
+         'lock console cpu 2 took 500 gave 499', 'lock console cpu 2 took 500 gave 500').replace(
+         'lockall console took 2000 gave 1999', 'lockall console took 2000 gave 2000'), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(d\) every word given back as often as taken .*; at read 1 mm held '
+          r'off the kernel lock on cpu 2')
+case('lock ledger, unit 2: an mm word two more taken than given: red by (d)',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('mm',), short=(1, 2, 2))), LK4, LOCKS - {'KLOCK-LEDGER'},
+     {'KLOCK-LEDGER'}, why=r'\(d\) a word not given back: read 1: mm cpu 2 took 500 and gave 498')
+for k, line in ((4, 'cpu 1 switched threads holding mm (rank 16)'),
+                (5, 'cpu 1 wrote a user page table of the space at 0x0000000000123000 holding no mm word for it'),
+                (6, 'cpu 1 allocated from the runtime holding no kernel lock')):
+    case(f'memory: a kind {k} line: LOCK-RANK-CLEAN red', mem_text(2, bad=f'testwords: LOCK-RANK {line}\n'), MM2,
+         MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'a LOCK-RANK line: testwords: LOCK-RANK ' + re.escape(line))
+# Stage 3a, unit 2 (§4): MEM-VFORK, a vfork child (on a stack of its own) moving the break 200 times, 16 pages each
+# written and read back, while its parent's other thread maps and unmaps: the child takes its parent's word (a wrong word
+# is kind 5, at LOCK-RANK-CLEAN), and every round's pages are its own.
+case('memory: a vfork child\'s brk under its parent\'s word while a sibling churns: MEM-VFORK green', mem_text(2), MM2,
+     MEM | {'MEM-VFORK'}, set(),
+     says=r'^PASS MEM-VFORK smp=2 memory: a vfork child moved the break 200 times \(16 pages each, written and read back\) '
+          r'while its parent\'s other thread made 900 calls')
+case('memory: a vfork round\'s page read back wrong: red', mem_text(2, vfork=dict(ok=199, bad=1)), MM2, MEM,
+     {'MEM-VFORK'}, why=r'199 of 200 vfork rounds read back their pages \(1 bad\)')
+case('memory: the vfork churner made no call: not forced, red', mem_text(2, vfork=dict(ops=0)), MM2, MEM, {'MEM-VFORK'},
+     why=r'the parent\'s other thread made no call while the child ran: not forced')
+case('memory: no vfork line: red', mem_text(2, vfork=False), MM2, MEM, {'MEM-VFORK'}, why=r'no `SMP-MEM vfork` line')
+# Amendment 12: the guards of the entry's wait off the kernel lock. MEM-VFORK-WAIT: a vfork child's calls through its
+# parent's group's end, its wait ending at its own word (`moved`); MEM-EXEC-WAIT: a sibling's exec ending a waiter in
+# place and moving the area under it (`refused`). Each forced by `pax.entrygap` in the memory image; printed in memplain.
+GUARDS = {'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT'}
+case('memory (forced) at 16: both guards green, the window hit', mem_text(16, forced=True), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=16 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
+          r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
+# MEM-VFORK-WAIT's window at two processors, as MEM-EXEC-WAIT's: the holder and the vfork child fill both, so whether
+# the group's end (a sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the
+# child's wait off the lock is the scheduler's interleaving (a hosted boot under TCG read moved 0 at 2). At 2 the count
+# is printed with that reason, not judged; at 16 it is judged. A child that does not finish, a failed call, a panic or a
+# fault stays red at 2.
+case('memory (forced) at 2: MEM-VFORK-WAIT said, its window printed with the reason, not judged', mem_text(2, forced=True),
+     MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=2 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
+          r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word \(the window printed '
+          r'at 2, not judged: two processors hold the holder and the vfork child, so whether the group\'s end lands inside '
+          r'the child\'s wait off the lock is the scheduler\'s interleaving; judged at 16\)$')
+case('memory (forced) at 2: no child\'s wait ended at its own word: printed with the reason, not judged',
+     mem_text(2, forced=True, guards=dict(moved=0)), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=2 memory: .*0 ended at the child\'s own word \(the window printed at 2, not judged: ')
+case('memory (forced) at 16: MEM-EXEC-WAIT said', mem_text(16, forced=True), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=16 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
+          r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
+          r'exec\), no fault$')
+# MEM-EXEC-WAIT's window at two processors: the holder and the waiter fill both, so the exec'ing sibling runs only on a
+# processor one of them gives up at a tick, and whether its exec ends the waiter inside a wait off the lock is the
+# scheduler's interleaving (a hosted run under TCG read refused 0 in both boots at 2, 3 and 4 at 16). At 2 the count is
+# printed with that reason, not judged; at 16, where spare processors run the exec beside both, it is judged. A missing
+# exec, a panic or a fault stays red at 2.
+case('memory (forced) at 2: MEM-EXEC-WAIT said, its window printed with the reason, not judged', mem_text(2, forced=True),
+     MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
+          r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
+          r'exec\), no fault \(the window printed at 2, not judged: two processors hold the holder and the waiter, so the '
+          r'exec\'ing sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off '
+          r'the lock is the scheduler\'s interleaving; judged at 16\)$')
+case('memory (forced) at 2: no waiter refused after a wait: printed with the reason, not judged',
+     mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: .*0 refused after a wait \(ended in place by the exec\), no fault \(the window '
+          r'printed at 2, not judged: ')
+case('memplain (no entrygap): the guards green, their windows printed, not judged', mem_text(16), ['--kind', 'memory',
+     '--smp', '16', '--lockled'], MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=16 memory: .*0 refused after a wait .*\(printed: the boot has no `pax\.entrygap`, so '
+          r'the window is not forced\)$')
+case('memory (forced) at 16: no child\'s wait ended at its own word: MEM-VFORK-WAIT red, not forced',
+     mem_text(16, forced=True, guards=dict(moved=0)), M16, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'^FAIL MEM-VFORK-WAIT smp=16 memory: not forced: no vfork child\'s wait off the lock ended at its own word '
+         r'\(moved 0, 40 waits\)')
+case('memory (forced) at 16: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
+     mem_text(16, forced=True, guards=dict(refused=0)), M16, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
+     why=r'^FAIL MEM-EXEC-WAIT smp=16 memory: not forced: no waiter was ended in place while it waited off the lock '
+         r'\(refused 0, 30 waits\)')
+case('memory (forced): a vfork child\'s call failed: red', mem_text(2, forced=True, guards=dict(vfork=(6, 6, 2400, 2))),
+     MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'2 of the children\'s 2400 calls failed')
+case('memory (forced): a vfork child did not finish: red', mem_text(2, forced=True, guards=dict(vfork=(6, 5, 2000, 0))),
+     MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'5 of 6 vfork children finished')
+# the probe says how many children started: a round's group ends only after its child's start (its flag, bounded),
+# so a round whose child never started is named as such, apart from a child that started and did not finish
+case('memory (forced) at 16: the vforkwait line says the children started: green', mem_text(16, forced=True,
+     guards=dict(started=6)), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-VFORK-WAIT smp=16 memory: 6 rounds: each vfork child made its calls through its parent\'s '
+          r'group\'s end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
+case('memory (forced): a round\'s child never started (its group ended first): red, named',
+     mem_text(2, forced=True, guards=dict(vfork=(6, 5, 2000, 0), started=5)), MM2, MEM | {'MEM-EXEC-WAIT'},
+     {'MEM-VFORK-WAIT'}, why=r'5 of 6 vfork children finished \(5 started: a round\'s group ended before its child '
+                             r'existed\)')
+case('memory (forced): a child started and did not finish: red, named', mem_text(2, forced=True,
+     guards=dict(vfork=(6, 5, 2000, 0), started=6)), MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'5 of 6 vfork children finished \(6 started\)$')
+case('memory (forced): no child started: red, named', mem_text(16, forced=True,
+     guards=dict(vfork=(6, 0, 0, 0), started=0, moved=0)), M16, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
+     why=r'0 of 6 vfork children finished \(0 started: a round\'s group ended before its child existed\)')
+case('memory (forced): an exec did not run: red', mem_text(2, forced=True, guards=dict(exec=(6, 5, 1800))), MM2,
+     MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=r'5 of 6 execs ran \(status 9\)')
+case('memory (forced): no vforkwait line: red', mem_text(2, forced=True, guards=dict(cut=('vfork',))), MM2,
+     MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'no `SMP-MEM vforkwait` line')
+case('memory (forced): an mmoff line without refused and moved (a kernel before them): both red, unread',
+     mem_text(2, forced=True, guards=dict(cut=('old',))), MM2, MEM, GUARDS,
+     why=r'no `refused R moved M` in the `mmoff` line of the step\'s reads')
+# the pollarea plant's shape (amendment 11's poll of the area's word): the vfork guard green, then a kernel fault in the
+# exec round ends the boot there
+PF = 'PANIC page fault: cpu 1, ring 0, address 0xffffd04000adbe38 (not present), rip 0xffffffff80123456'
+case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EXEC-WAIT red by the fault',
+     mem_text(2, forced=True, guards=dict(fault=PF)), MM2, {'MEM-VFORK-WAIT', 'MEM-FRAMES-EXACT', 'MEM-TLB'},
+     {'MEM-EXEC-WAIT', 'MEM-END'}, why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
+# #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
+# space's mm word a run. The probe's cases, each `ok` or WRONG with what it found: OQ's, IQ's and the slave's ring's runs
+# across their frames' edges and their ends; a buffer one of whose pages is PROT_NONE refused whole (-EFAULT, nothing
+# moved, read and write); a zero-length call; ONLCR at a run's first and last byte, and at the last byte of room; a ^C
+# in the middle of a master's write. Not timed: judged at 2 and 16 alike.
+PTY = {'MEM-PTY-RUNS'}
+case('memory: the pty runs, every case ok: MEM-PTY-RUNS green', mem_text(2), MM2, MEM | PTY, set(),
+     says=r'^PASS MEM-PTY-RUNS smp=2 memory: 9 cases, each ok: ')
+case('memory at 16: the pty runs green', mem_text(16), M16, MEM | PTY, set(),
+     says=r'^PASS MEM-PTY-RUNS smp=16 memory: 9 cases, each ok')
+case('memory: a byte wrong across OQ\'s frame edge: MEM-PTY-RUNS red, by case and what it read',
+     mem_text(2, pty=dict(wrong={'wrap-oq': 'byte 20481 read 0x12 want 0x34'})), MM2, MEM, PTY,
+     why=r'^FAIL MEM-PTY-RUNS smp=2 memory: wrap-oq: byte 20481 read 0x12 want 0x34')
+case('memory: two cases wrong: both named', mem_text(2, pty=dict(wrong={'onlcr-edge': 'read 5c 72 61', 'zero': 'read 3'})),
+     MM2, MEM, PTY, why=r'zero: read 3.*onlcr-edge: read 5c 72 61|onlcr-edge: read 5c 72 61.*zero: read 3')
+case('memory: a case\'s line missing: red, by name', mem_text(2, pty=dict(cut=('onlcr-edge',))), MM2, MEM, PTY,
+     why=r'no `SMP-MEM ptyrun onlcr-edge` line')
+case('memory: no ptyrun lines: red', mem_text(2, pty=False), MM2, MEM, PTY, why=r'no `SMP-MEM ptyrun cases` line')
+# Stage 3a, unit 2 (§7): MEM-FRAMES-EXACT's audit (/proc/pax-frames, read halfway through the churn): every user leaf's
+# frame marked used in kernel/frames, none in two leaves but a file's (BORROWED) or a copy-on-write one's.
+case('memory: the frames audit clean halfway through the churn: said in MEM-FRAMES-EXACT', mem_text(2), MM2, MEM, set(),
+     says=r'^PASS MEM-FRAMES-EXACT smp=2 memory: .*; the audit halfway: 4200 leaves in 3 spaces, every frame marked used, '
+          r'none in two leaves \(37 a file\'s or copy-on-write\)')
+case('memory: a leaf\'s frame free in kernel/frames: MEM-FRAMES-EXACT red', mem_text(2, audit=dict(unmarked=2)), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'the audit: 2 leaves map a frame kernel/frames holds free')
+case('memory: a frame in two leaves: MEM-FRAMES-EXACT red (framesgap\'s shape)', mem_text(2, audit=dict(doubled=1)), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'the audit: 1 frames in two leaves')
+case('memory: a leaf outside the frames\' span: MEM-FRAMES-EXACT red', mem_text(2, audit=dict(outside=1)), MM2,
+     MEM - {'MEM-FRAMES-EXACT'}, {'MEM-FRAMES-EXACT'}, why=r'the audit: 1 leaves map a frame outside kernel/frames\' span')
+case('memory: the audit refused: MEM-FRAMES-EXACT red', mem_text(2, audit=dict(
+     body='frames-audit: refused: kernel/frames\' header is not as the audit reads it\n')), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'the audit: frames-audit: refused: kernel/frames\' header')
+case('memory: no audit: MEM-FRAMES-EXACT red', mem_text(2, audit=False), MM2, MEM - {'MEM-FRAMES-EXACT'},
+     {'MEM-FRAMES-EXACT'}, why=r'no frames audit \(`SMP-MEM audit`\)')
+case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).replace(SMPDEBUG, ''), MM2,
+     MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
+
 
 bad = 0
 with tempfile.TemporaryDirectory() as td:

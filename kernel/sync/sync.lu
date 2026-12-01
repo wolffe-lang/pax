@@ -139,6 +139,25 @@ pub fn tcp() -> u64 {
     word(7)
 }
 
+/// px166 (stage 3a, unit 2): the shootdown's lock, word 8, alone in its
+/// 64-byte line after the eight: one request at a time (kernel/tlb's
+/// `request`), its holder also holding the kernel lock or the space's mm
+/// word. Rank 17: after mm, before console. Taken by kernel/tlb's `lock`,
+/// whose spin answers this processor's mailbox (this module cannot: it
+/// sits below kernel/tlb).
+pub fn shoot() -> u64 {
+    word(8)
+}
+
+/// px166 (stage 3a, unit 2): kernel/frames' lock, word 16, alone in its
+/// 64-byte line: its bitmaps, hint and counts, inside `alloc` and `free`
+/// only. Rank 22, the innermost: the heap grows by `frames.alloc` while
+/// holding its own word, and a frames holder takes nothing and waits for
+/// nothing.
+pub fn frames() -> u64 {
+    word(16)
+}
+
 /// Take the lock at `lock` (an 8-aligned word, 0 free) with interrupts
 /// off. Returns the RFLAGS `release` restores.
 pub fn acquire(lock: u64) -> u64 {

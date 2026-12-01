@@ -10,7 +10,8 @@
  *
  *   muxprobe            every section: A1 A6 A2 A3 A4, A1.9, A5 A6 A7 A8, as init
  *   muxprobe flood N    (a pane's program) N bytes of the stream on its
- *                       terminal put raw, after a header
+ *                       terminal put raw, after a header, then more of
+ *                       the same stream until a byte arrives on it
  *   muxprobe pane       (a pane's program, one thread) a line at a time:
  *                       `echo TEXT` writes TEXT, `exec PROG ARG...` runs it
  *   muxprobe spew       (a pane's program) writes 1 KiB blocks for ever
@@ -73,6 +74,9 @@
 #define MAXP 128 /* every pane the run makes, never reused: A1's 32, the later sections', A1.9's 32 */
 #define LOOP "while read -r l; do eval \"$l\"; done"
 #define FLOOD_BYTES 50000000L
+/* A1.6's pings during the flood: at least this many answered before the flood is stopped (ruled-plumb.txt holds
+ * their 90th percentile; under KVM the 50 MB goes by in under 200 ms, a ping every 16-20 ms). */
+#define FLOOD_PINGS 20
 #define HEADER "<<px125 flood>>"
 /* How long a pane's program may take to say it is ready before a row signals it (A3, A4). A row signals only
  * after the ready line: a signal sent before its handler is set is lost, and the row then measured the start. */
@@ -243,13 +247,16 @@ static int mode_flood(long n) {
     stream_init(&s);
     static unsigned char buf[65536];
     if (putall(1, HEADER, strlen(HEADER)) < 0) return 3;
-    while (n > 0) {
-        long k = n < (long)sizeof buf ? n : (long)sizeof buf;
+    /* n bytes, then the same stream on until a byte arrives on the terminal: the parent's word that its pings
+     * are taken (A1.6), so the other panes are pinged while the flood still runs however fast its n bytes go */
+    struct pollfd pf = {.fd = 0, .events = POLLIN};
+    for (long sent = 0;;) {
+        long k = sent < n && n - sent < (long)sizeof buf ? n - sent : (long)sizeof buf;
         for (long i = 0; i < k; i++) buf[i] = stream_next(&s);
         if (putall(1, buf, (size_t)k) < 0) return 3;
-        n -= k;
+        sent += k;
+        if (sent >= n && poll(&pf, 1, 0) > 0) return 0;
     }
-    return 0;
 }
 
 /* A pane's program in one thread (a shell would take two on PAX: a
@@ -465,6 +472,8 @@ struct pane {
 
 static struct pane P[MAXP];
 static long flood_done_ms = -1; /* when the flood's last byte was checked */
+/* A1's flood goes on while its first FLOOD_BYTES are not all read or fewer than FLOOD_PINGS pings are answered. */
+static int flood_on(int answered) { return P[0].fseen < FLOOD_BYTES || answered < FLOOD_PINGS; }
 static char *SH[] = {"/bin/sh", "-c", LOOP, 0};
 static char *PANE[] = {"/bin/muxprobe", "pane", 0};
 #define NEED(k, row) do { if ((k) < 0) { say("%s no pane: %s\n", row, ename(errno)); fflush(stdout); return; } } while (0)
@@ -761,7 +770,7 @@ static void sec_a1(void) {
     long t0 = now_ms(), tf = -1, lat[4096];
     int nl = 0, missed = 0, seq = 0;
     end = t0 + 600000;
-    while (now_ms() < end && P[0].fseen < FLOOD_BYTES && nalive > 1) {
+    while (now_ms() < end && flood_on(nl) && nalive > 1) {
         int k = alive[1 + seq % (nalive - 1)];
         snprintf(cmd, sizeof cmd, "echo pong p%d\n", seq);
         snprintf(want, sizeof want, "pong p%d\r\n", seq);
@@ -780,19 +789,28 @@ static void sec_a1(void) {
         forget(k);
         seq++;
         long pause_end = now_ms() + 20;
-        while (now_ms() < pause_end && P[0].fseen < FLOOD_BYTES) turn(10);
+        while (now_ms() < pause_end && flood_on(nl)) turn(10);
         if (P[0].hdr && tf < 0) tf = now_ms();
     }
-    long t1 = now_ms();
-    say("A1.5 the flood: %ld bytes through one master, %s\n", P[0].fseen,
-        P[0].fseen == FLOOD_BYTES && !P[0].fbad ? "in order, none lost" : "WRONG");
+    long t1 = now_ms(), fby = P[0].fseen;
+    /* the flood is told to stop (a byte on its terminal) and pane 0 read to its end (EIO), so its program is not
+     * left blocked writing into a full queue when A1.7 waits for it */
+    type(0, "q");
+    for (long qe = now_ms() + 5000; now_ms() < qe;) {
+        struct pollfd qf = {.fd = P[0].m, .events = POLLIN};
+        if (poll(&qf, 1, 10) > 0 && pane_read(0) < 0) break;
+    }
+    long fmeas = fby < FLOOD_BYTES ? fby : FLOOD_BYTES; /* the bytes A1.5 times: the first FLOOD_BYTES */
+    say("A1.5 the flood: %ld bytes through one master, %s\n", fmeas,
+        fby >= FLOOD_BYTES && !P[0].fbad ? "in order, none lost" : "WRONG");
     if (P[0].fbad) say("~A1.5 the first wrong byte at %ld\n", P[0].fbad - 1);
     long ms = (flood_done_ms < 0 ? t1 : flood_done_ms) - (tf < 0 ? t0 : tf);
-    say("~A1.5 flood: %ld bytes in %ld ms, %ld kB/s\n", P[0].fseen, ms, ms > 0 ? P[0].fseen / ms : 0);
+    say("~A1.5 flood: %ld bytes in %ld ms, %ld kB/s\n", fmeas, ms, ms > 0 ? fmeas / ms : 0);
     qsort(lat, (size_t)nl, sizeof lat[0], cmp_long);
     say("A1.6 the other panes answered during the flood: %s\n", nl >= 1 && missed == 0 ? "every ping" : "NOT every ping");
-    say("~A1.6 pings %d answered, %d missed; latency median %ld ms, p90 %ld ms, max %ld ms\n", nl, missed,
-        nl ? lat[nl / 2] : -1, nl ? lat[nl * 9 / 10] : -1, nl ? lat[nl - 1] : -1);
+    say("~A1.6 pings %d answered, %d missed; latency median %ld ms, p90 %ld ms, max %ld ms; the flood ran %ld ms, "
+        "%ld bytes\n", nl, missed, nl ? lat[nl / 2] : -1, nl ? lat[nl * 9 / 10] : -1, nl ? lat[nl - 1] : -1,
+        t1 - (tf < 0 ? t0 : tf), fby);
     /* the flood's pane ends with its program */
     say("A1.7 the flood's program: %s\n", pane_settle(0, 5000));
     /* half the panes closed: their shells hear the hangup */

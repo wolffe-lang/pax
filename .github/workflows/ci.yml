@@ -190,6 +190,7 @@ jobs:
           python3 -I tests/silence-cap-selftest
           python3 -I tests/apt-update-selftest
           python3 -I tests/progress-selftest
+          tests/qemu-halt-selftest
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
 
       # Merges are fast-forwards, so a trunk push's head is a pull request's
@@ -4609,12 +4610,13 @@ jobs:
   # digest): a session as root and as a user against the same den in a
   # throwaway container (tools/linux-tree), the disk read back after the
   # boot (debugfs) and checked by the runner's git. den is public:
-  # tools/mkden fetches it and its own toolchain (wolf 0.2.36) by digest.
+  # tools/mkden fetches it and its own toolchain (wolf 0.2.41) by digest.
   mpx5-den:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-den')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_DEN_EXPECT_ACCEL: ${{ needs.plan.outputs.kvm == 'yes' && 'kvm' || 'tcg' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 240 || needs.plan.outputs.tier == 'partial' && 240 || 120 }}
     steps:
@@ -4663,12 +4665,12 @@ jobs:
         env:
           PAX_TREE_IMAGE: docker.io/library/python@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
 
-      - name: den's session against the container, as root and as a user, on the ext2 /home; the plan's legs (all four in the all tier)
+      - name: den sessions and exact den#190 pin qualification; all legacy predicates on the plan's legs
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
           PAX_TREE_IMAGE: docker.io/library/python@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
-        run: tests/mpx5-den $PAX_LEGS
+        run: tests/mpx5-den.d/ci-qualified $PAX_LEGS
 
       - name: keep the programs' sums, the Linux side, the sessions, the disks, the logs
         if: always()
@@ -4676,8 +4678,20 @@ jobs:
         with:
           name: pax-mpx5-den
           path: |
+            build/mpx5-den-ci/suite.log
+            build/mpx5-den-ci/*.exit
+            build/mpx5-den-ci/qualification.result.json
             build/mpx5-den/*.txt
             build/mpx5-den/den/sums.txt
+            build/mpx5-den/den/source.txt
+            build/mpx5-den/contract-images.log
+            build/mpx5-den/contract-*.initramfs.txt
+            build/mpx5-den-contract-*/**/*.log
+            build/mpx5-den-contract-*/**/*.raw
+            build/mpx5-den-contract-*/**/*.rc
+            build/mpx5-den-contract-*/**/*.json
+            build/mpx5-den-contract-*/**/*.exit
+            build/mpx5-den-contract-*/keys
             build/mpx5-den/pelt/sums.txt
             build/mpx5-den/bore/sums.txt
             build/mpx5-den/linux/

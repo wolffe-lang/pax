@@ -68,7 +68,7 @@ extern "c" let pax_ap_boot: *u64
 extern "c" let pax_gdt: *u64
 extern "c" let pax_tss: *u64
 
-pub const SIZE: u64 = 512
+pub const SIZE: u64 = 576 // px166 (stage 3a, unit 2): 512 before MM_HELD
 pub const ME: u64 = 0
 pub const INDEX: u64 = 8
 pub const KSTACK: u64 = 16
@@ -107,6 +107,13 @@ pub const TSS_AREA: u64 = 384
 pub const TLB_ACK: u64 = 488
 pub const LOADED_CR3: u64 = 496
 pub const TLB: u64 = 504
+/// px166 (stage 3a, unit 2): the mm words this processor holds (kernel/tlb's `lock` and `unlock` count them), which
+/// kernel/tlb's `request` reads: a shootdown is asked by a holder of the kernel lock or of the space's mm word.
+pub const MM_HELD: u64 = 512
+/// px166 (stage 3a, unit 2, amendment 12): the mm words this processor has given back since the boot (kernel/tlb's
+/// `unlock`, after each word's release store; this processor alone writes it), which kernel/sched's `mm_wait_free` reads
+/// on the processor holding a word a memory call waits for off the kernel lock: it only grows, so no give is missed.
+pub const MM_GIVES: u64 = 520
 
 /// STATE's values (0: a record never made).
 pub const BOOT: u64 = 1

@@ -12,7 +12,7 @@ const EIO: u64 = 0xfffffffffffffffb
 const EFAULT: u64 = 0xfffffffffffffff2
 const EINVAL: u64 = 0xffffffffffffffea
 
-pub fn peek(s: u64, addr: u64) -> (bool, u64) {
+fn peek_held(s: u64, addr: u64) -> (bool, u64) {
     let (a, space) = sched.trace_space(s)
     if space == 0 || addr >= paging.USER_TOP || paging.USER_TOP - addr < 8 { return (false, 0) }
     var value: u64 = 0
@@ -27,7 +27,7 @@ pub fn peek(s: u64, addr: u64) -> (bool, u64) {
     (true, value)
 }
 
-pub fn poke(s: u64, addr: u64, value: u64) -> u64 {
+fn poke_held(s: u64, addr: u64, value: u64) -> u64 {
     let (a, space) = sched.trace_space(s)
     if space == 0 || addr >= paging.USER_TOP || paging.USER_TOP - addr < 8 { return EIO }
     // Linux writes the bytes below an unmapped page before it answers
@@ -46,7 +46,7 @@ pub fn poke(s: u64, addr: u64, value: u64) -> u64 {
 /// Copy up to n bytes between the caller's checked buffer and target
 /// address space. An unmapped first page is EIO; a later hole ends a
 /// short transfer. A dead address space has proc-mem's EOF semantics.
-pub fn transfer(s: u64, pml4: u64, buf: u64, n: u64, addr: u64, write: bool) -> u64 {
+fn transfer_held(s: u64, pml4: u64, buf: u64, n: u64, addr: u64, write: bool) -> u64 {
     // An offset with the top bit set is a negative file position: -EINVAL
     // before anything else, as pread does for any file (measured).
     if addr >> 63 != 0 { return EINVAL }
@@ -70,4 +70,40 @@ pub fn transfer(s: u64, pml4: u64, buf: u64, n: u64, addr: u64, write: bool) -> 
         done += bytes
     }
     done
+}
+
+// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): each call holds the tracee's space's mm word (a memory call of
+// another of its threads may run off the kernel lock); a tracee refused it (ended in place) is not reached.
+
+/// The 8 bytes at `addr` in tracee `s`'s space (`peek_held`), under its word.
+pub fn peek(s: u64, addr: u64) -> (bool, u64) {
+    let (w, saved) = sched.mm_take(s)
+    if w == 0 {
+        return (false, 0)
+    }
+    let (ok, v) = peek_held(s, addr)
+    sched.mm_give(w, saved)
+    (ok, v)
+}
+
+/// `poke_held`, under the tracee's word.
+pub fn poke(s: u64, addr: u64, value: u64) -> u64 {
+    let (w, saved) = sched.mm_take(s)
+    if w == 0 {
+        return EIO
+    }
+    let r = poke_held(s, addr, value)
+    sched.mm_give(w, saved)
+    r
+}
+
+/// `transfer_held`, under the tracee's word (the caller's buffer through kernel/uaccess, which takes the caller's).
+pub fn transfer(s: u64, pml4: u64, buf: u64, n: u64, addr: u64, write: bool) -> u64 {
+    let (w, saved) = sched.mm_take(s)
+    if w == 0 {
+        return EIO
+    }
+    let r = transfer_held(s, pml4, buf, n, addr, write)
+    sched.mm_give(w, saved)
+    r
 }

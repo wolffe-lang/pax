@@ -5,6 +5,7 @@
 # at the console's shell in a repository on the writable ext2 /home, held
 # byte for byte to the same den on Linux, as root and as `pax`.
 #
+#   tests/mpx5-den --only controller-check  # exact caller-side startup, no engine/build
 #   tests/mpx5-den [--images DIR | --no-boot | --only build | --only linux --images DIR]
 #                  [--firmware bios|uefi|both] [--tier native|release|both]
 #   tests/mpx5-den --iso ISO --elf KERNEL.elf --images DIR [--firmware bios|uefi|both]
@@ -142,11 +143,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"
 grep() { command grep -a "$@"; }
 
-images= legs=both tiers=both noboot=0 only= iso= disk= kelf=
+images= legs=both tiers=both noboot=0 only= iso= disk= kelf= den_built=
 usage="usage: tests/mpx5-den [--images DIR | --no-boot | --only build | --only linux --images DIR] [--firmware bios|uefi|both] [--tier native|release|both] | --iso ISO --elf ELF --images DIR | --disk IMG --elf ELF --images DIR"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
+        --den-built) den_built=$2; shift 2 ;;
         --no-boot)  noboot=1; shift ;;
         --only)     only=$2; shift 2 ;;
         --iso)      iso=$2; shift 2 ;;
@@ -159,14 +161,43 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
-[ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
+case $only in ''|build|linux|linux-preflight|contract|contract-linux|controller-check) ;; *) die "--only takes build, linux, linux-preflight, contract, contract-linux or controller-check" ;; esac
+python3 -I -B "$here/mpx5-den.d/contract-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-pack-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-pull-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-baseline-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-producer-selftest.py" || exit 1
+python3 -I -B "$here/mpx5-den.d/contract-host-path-selftest.py" || exit 1
+# The preflight fixture drives this controller's linux-preflight mode itself;
+# exclude only that inner mode, so normal CI also executes these controls.
+if [ "$only" != linux-preflight ]; then
+    python3 -I -B "$here/mpx5-den.d/contract-linux-preflight-selftest.py" || exit 1
+fi
+if [ "$only" = contract ] || [ "$only" = contract-linux ]; then
+    [ -n "$images" ] || die '--only contract needs --images DIR'
+    failed=0
+    for profile in standard minimal; do
+        if [ "$only" = contract-linux ]; then
+            bash "$here/mpx5-den.d/contract-linux" "$images" "$profile" "$PAX_BUILD/mpx5-den-contract-linux-$profile" || failed=1
+        else
+            for tier in $tiers; do for leg in $legs; do
+                bash "$here/mpx5-den.d/contract-pax" "$images" "$tier" "$leg" "$profile" "$PAX_BUILD/mpx5-den-contract-$tier-$leg-$profile" || failed=1
+            done; done
+        fi
+    done
+    exit "$failed"
+fi
+case $only in linux|linux-preflight) [ -n "$images" ] || die "--only $only needs --images DIR" ;; esac
 if [ -n "$iso$disk" ]; then
     [ -z "$iso" ] || [ -z "$disk" ] || die "--iso or --disk, not both"
     [ -n "$images" ] && [ -f "$kelf" ] || die "--iso and --disk need --elf KERNEL.elf and --images DIR (a build's Linux side)"
     [ -f "$iso$disk" ] || die "no image $iso$disk"
 fi
 need readelf python3 cmp
+if [ "$only" = controller-check ]; then
+    say 'PASS controller-check: real suite startup in the calling host environment; no engine or compiler run'
+    exit 0
+fi
 
 KEYS=$PAX_ROOT/user/console/den.keys
 DD=$here/mpx5-den.d
@@ -222,16 +253,22 @@ while o + 110 <= len(buf):
 PY
 }
 
+# One shared host entry point for the dry's first real session and the run.
+linux_session() { # images role-index transcript
+    local images=$1 k=$2 tty=$3 a0
+    # shellcheck disable=SC2086 # fixed guest argv, as the kernel splits it
+    set -- ${RUNS[$k]}
+    a0=$1
+    "$PAX_ROOT/tools/linux-tree" --root "$images/root" --keys "$KEYS" --prompt '$ ' --argv0 "$a0" --size 512m --rdev --nsproc \
+        --owners "$images/owners" "$tty" -- "$@"
+}
+
 # The container's two sessions, root's and the user's.
 linux_side() { # dir -> reasons on stdout
     mkdir -p "$1/linux"
     local k a0
     for k in 0 1; do
-        # shellcheck disable=SC2086 # the run line's words, as the kernel splits them
-        set -- "$1" ${RUNS[$k]}
-        a0=$2
-        if "$PAX_ROOT/tools/linux-tree" --root "$1/root" --keys "$KEYS" --prompt '$ ' --argv0 "$a0" --size 512m --rdev --nsproc \
-            --owners "$1/owners" "$1/linux/${NAMES[$k]}.tty" -- "${@:2}"; then
+        if linux_session "$1" "$k" "$1/linux/${NAMES[$k]}.tty"; then
             say "  linux ${NAMES[$k]}: $(wc -c < "$1/linux/${NAMES[$k]}.tty" | tr -d ' ') bytes, status $(cat "$1/linux/${NAMES[$k]}.tty.rc")"
         else
             printf ' tools/linux-tree %s;' "${NAMES[$k]}"
@@ -250,7 +287,26 @@ linux_side() { # dir -> reasons on stdout
             printf ' tools/linux-tree %s;' "${REMOTE_NAMES[$k]}"
         fi
     done
+    for profile in standard minimal; do
+        if bash "$DD/contract-linux" "$1" "$profile" "$PAX_BUILD/mpx5-den-contract-linux-$profile" > "$1/linux/contract-$profile.log" 2>&1; then
+            cat "$1/linux/contract-$profile.log" >&2
+        else
+            cat "$1/linux/contract-$profile.log" >&2
+            printf ' den contract Linux %s;' "$profile"
+        fi
+    done
 }
+
+if [ "$only" = linux-preflight ]; then
+    out=$PAX_BUILD/mpx5-den-linux-preflight
+    mkdir -p "$out"
+    linux_session "$images" 0 "$out/den-root.tty" || exit 1
+    [ "$(cat "$out/den-root.tty.rc")" = 0 ] || die 'Linux preflight shell failed'
+    serial_norm "$out/den-root.tty" > "$out/den-root.norm"
+    python3 -I -B "$DD/region.py" "$out/den-root.norm" 1 > "$out/den-root.region" || exit 1
+    say 'PASS Linux controller first real session: shared producer, complete transcript and shell exit0'
+    exit 0
+fi
 
 if [ "$only" = linux ]; then
     why=$(linux_side "$images")
@@ -268,9 +324,13 @@ if [ -z "$images" ]; then
     mkdir -p "$r/bin" "$r/etc" "$r/home/pax" "$r/tmp" "$work/bin"
     why=
     "$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;"
-    "$PAX_ROOT/tools/mkden" "$work/den" > "$work/den.txt" || why+=" tools/mkden;"
+    if [ -n "$den_built" ]; then
+        python3 -I -B "$DD/reuse-built.py" "$den_built" "$work/den" "$PAX_ROOT/user/den.pin" > "$work/den.txt" || why+=" explicit den input reuse;"
+    else
+        "$PAX_ROOT/tools/mkden" "$work/den" > "$work/den.txt" || why+=" tools/mkden;"
+    fi
     # shellcheck disable=SC2086 # the utilities' names, one word each
-    "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE $LOGIN_BORE > "$work/bore.txt" || why+=" tools/mkboreutils;"
+    "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE $LOGIN_BORE cp > "$work/bore.txt" || why+=" tools/mkboreutils;"
     "$PAX_ROOT/tools/mkas" "$work/bin" > "$work/as.txt" || why+=" tools/mkas;"
     "$PAX_ROOT/tools/mksu" "$work/su" > "$work/su.txt" || why+=" tools/mksu;"
     # px106: the installed login is /bin/login, asking a password: login and the test helper
@@ -388,6 +448,9 @@ if [ -z "$images" ]; then
             say "built $tier den-remote: $REMOTE_KERNEL elf $(sha256_of "$relf"), iso $(sha256_of "$work/$tier/den-remote.iso"), initramfs $(sha256_of "$work/remote.cpio")"
         fi
     done
+    if [ -z "$why" ]; then
+        python3 -I -B "$DD/contract-images.py" "$work" > "$work/contract-images.log" 2>&1 || why+=" contract image preparation;"
+    fi
     [ -z "$rwhy" ] && say "PASS R0 (build): den's two service wrappers on PATH as /bin/git-upload-pack and /bin/git-receive-pack, /etc/shrc naming none" || bad "R0 (build):$rwhy"
     if [ "$only" = build ]; then
         [ -z "$why" ] && say "PASS D0 (build): kmain_console built ($tiers), every program static, den to one digest, bin/git an archive link to den, the home disk the recorded bytes, the image built" || bad "D0 (build):$why"
@@ -407,6 +470,8 @@ if [ -z "$images" ]; then
 fi
 
 densha=$(awk '$1 == "den" { print $2 }' "$images/den/sums.txt" 2>/dev/null)
+densource=$(awk '$1 == "den" { print $2 }' "$images/den/source.txt" 2>/dev/null)
+[ -n "$densource" ] || die 'no den source receipt (prepare with the current builder)'
 [ -n "$densha" ] || die "no $images/den/sums.txt (build first)"
 lx=$images/linux
 for n in "${NAMES[@]}" "${REMOTE_NAMES[@]}"; do
@@ -442,7 +507,7 @@ session_rows() { # id k session
     fi
     [ "$(wc -l < "$3" | tr -d ' ')" -gt 500 ] || why+=" a short session ($(wc -l < "$3" | tr -d ' ') lines);"
     [ -z "$why" ] && say "PASS D1 $1 $n: $(wc -l < "$3" | tr -d ' ') lines byte-identical to the container's ($(sha256_of "$3" | cut -c1-12)…)" || bad "D1 $1 $n:$why"
-    why=$(python3 "$DD/rows.py" "$3" "$densha" "${WORKDIRS[$2]}")
+    why=$(python3 "$DD/rows.py" "$3" "$densha" "${WORKDIRS[$2]}" "$densource")
     if [ -z "$why" ]; then
         say "PASS D2 $1 $n: the $(python3 -c 'import runpy, sys; print(len(runpy.run_path(sys.argv[1])["ROWS"]))' "$DD/rows.py") rows (den's answers, the link, git as den, the editor's refusal, packs and fsck)"
     else
@@ -722,6 +787,9 @@ PY
         d4_rows "$id" "$hrc"
         login_rows "$tier" "$leg"
         remote_rows "$tier" "$leg"
+        for profile in standard minimal; do
+            bash "$DD/contract-pax" "$images" "$tier" "$leg" "$profile" "$PAX_BUILD/mpx5-den-contract-$tier-$leg-$profile" || bad "DEN-contract $tier $leg $profile"
+        done
     done
 done
 cat "$runs"

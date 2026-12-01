@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Prepared PAX contract rows; every input identity is supplied by mkden's receipt.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" = 5 ] || die 'usage: contract-pax IMAGES TIER FIRMWARE PROFILE OUT'
+images=$1 tier=$2 firmware=$3 profile=$4 out=$5
+case $tier:$firmware:$profile in native:bios:standard|native:bios:minimal|native:uefi:standard|native:uefi:minimal|release:bios:standard|release:bios:minimal|release:uefi:standard|release:uefi:minimal) ;; *) exit 2 ;; esac
+mkdir -p "$out"
+keys=$out/keys
+printf '/bin/sh /etc/den-contract.sh %s\nexit\n/bin/sh /etc/den-contract.sh %s\nexit\n' "$profile" "$profile" > "$keys"
+cp "$images/home.img" "$out/home.img"
+"$PAX_ROOT/tools/qemu-halt" --firmware "$firmware" --serial "$out/serial.log" --timeout 1800 --qemu -m --qemu 1024M \
+    --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --type "$keys" --prompt '$ ' --drive "$out/home.img" \
+    "$images/$tier/contract-$profile.iso" > "$out/halt.log" 2>&1
+result=0
+python3 -I -B "$PAX_ROOT/tests/mpx5-den.d/contract-route.py" "$out/serial.log" "$images" "$profile" "$out/results" pax 0 1000 || result=1
+fsck_status=0
+"$PAX_ROOT/tools/e2fs" "$out" e2fsck -fn "$out/home.img" > "$out/disk-fsck.log" 2>&1 || fsck_status=$?
+printf '%s\n' "$fsck_status" > "$out/disk-fsck.actual.exit"
+[ "$fsck_status" = 0 ] || result=75
+exit "$result"
