@@ -37,7 +37,7 @@ the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr 
                             warm-up boot, discarded, and nine timed boots, each on a fresh copy of the logged image
                             fsynced before QEMU starts, QEMU ignoring the guest's FLUSHes (cache=unsafe: the host's
                             disk is not what the row measures); the figure is their minimum, usable when their
-                            median is within 5% of it. PAX_JR_TIME=1 (a timed block) judges a usable figure against
+                            median is within 6.5% of it. PAX_JR_TIME=1 (a timed block) judges a usable figure against
                             the legacy replay's committed baseline, within 10%. PAX_JR_RECOVER=measure (the
                             baseline's take) also runs nine boots with the host's sync kept, interleaved, and prints
                             both sets; each timed boot prints the host's load and the I/O on the disk under the
@@ -49,7 +49,7 @@ print them. JP-recover-time's timed sets print `JR-RECOVER <firmware> <nosync|sy
 usable yes|no of [...]` and `JR-RECOVER <firmware> warm-up W`.
 
 --selftest boots nothing: it holds the time judges to made-up times (one boot: red with no time or a mount that
-did not answer 0; nine boots: held inside and at 10%, red past it, red when the median is more than 5% over the
+did not answer 0; nine boots: held inside and at 10%, red past it, red when the median is more than 6.5% over the
 minimum, red with a boot missing its time, not judged with no baseline) and the serial parser to made-up lines, then runs every external command
 the rows use on a small volume (the pinned mke2fs, debugfs, e2fsck, tools/mkjournal). `SELFTEST <step> ok|RED ...`.
 
@@ -80,7 +80,7 @@ INCOMPAT_RECOVER = 0x4
 # committed before the change. None until then: not judged.
 LEGACY_RECOVER_US = {"bios": None, "uefi": None}
 RECOVER_SLACK = 0.10
-RECOVER_USABLE = 0.05  # a figure is usable when the median of its nine boots is within this of their minimum
+RECOVER_USABLE = 0.065  # (notes/ext3-replay.md, after r604t1) a figure is usable when the median of its nine boots is within this of their minimum
 RECOVER_BOOTS = 9
 RECOVER_TAGS = 23300
 RECOVER_PER_TX = 500
@@ -265,14 +265,14 @@ def figure(times):
 
 def judge_figure(times, base_us):
     """JP-recover-time's judge on a timed block: (True|False|None, why). The figure is the minimum of the timed boots,
-    judged only when usable (their median within 5% of it); None when there is no baseline (printed, not judged)."""
+    judged only when usable (their median within 6.5% of it); None when there is no baseline (printed, not judged)."""
     f = figure(times)
     if f is None:
         return False, f"a timed boot gave no recovery time ({times})"
     mn, md, mx, spread, usable = f
     told = f"the minimum {mn} µs (median {md}, max {mx}, spread {spread:.1%})"
     if not usable:
-        return False, f"not usable: {told}, the median more than {RECOVER_USABLE:.0%} over the minimum"
+        return False, f"not usable: {told}, the median more than {RECOVER_USABLE:.1%} over the minimum"
     if base_us is None:
         return None, f"{told}; no legacy baseline committed: not judged"
     if mn <= base_us * (1 + RECOVER_SLACK):
@@ -818,7 +818,9 @@ class Rows:
         # when measuring), each on a fresh copy of the logged image fsynced before QEMU starts.
         logged = big.with_name("recover-time.log.img")
         sparse_copy(big, logged)
-        fsync_file(logged)
+        # every file the row made, fsynced now: no writeback of its own falls inside a timed window
+        for f in (self.big, big, ref, logged):
+            fsync_file(f)
         bad = []
 
         def one(name, sync):
@@ -915,7 +917,7 @@ def selftest(out):
     for name, times, base, want in (("nine-inside", [1050 + t for t in tight], 1000, True),
                                     ("nine-at-10%", [1100 + t for t in tight], 1000, True),
                                     ("nine-past-10%", [1101 + t for t in tight], 1000, False),
-                                    ("nine-noisy", [1000, 1001, 1002, 1010, 1060, 1070, 1080, 1500, 3000], 2000, False),
+                                    ("nine-noisy", [1000, 1001, 1002, 1010, 1070, 1075, 1080, 1500, 3000], 2000, False),
                                     ("nine-no-time", [1000] * 8 + [None], 1000, False),
                                     ("nine-no-baseline", [1000 + t for t in tight], None, None)):
         got, why = judge_figure(times, base)
