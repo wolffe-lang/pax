@@ -264,6 +264,12 @@ class Rows:
             return "none" if why == 0 else "no fact"
         return next((k for k, v in self.rp2.items() if v == why), f"#{why}")
 
+    def reason_said(self, f, reason):
+        """A passing case's reason as its PASS line names it: the RP2 name, or kernel/ext2's words it matched."""
+        if isinstance(reason, tuple):
+            return f"{EXT2} '{reason[1]}'"
+        return self.reason_name(f.get("why"))
+
     def reason_wrong(self, f, text, reason):
         """What is wrong with a refusal's reason: f's `why` against reason (an RP2 name, or (EXT2, words): no
         preflight reason and kernel/ext2's refusal in the guest's log), or None."""
@@ -310,8 +316,7 @@ class Rows:
             if bad:
                 why.append(f"{name}: " + ", ".join(bad) + f" (facts {f})")
             else:
-                said = EXT2 if isinstance(reason, tuple) else self.reason_name(f.get("why"))
-                notes.append(f"{name} r={f.get('r')} {said}")
+                notes.append(f"{name} r={f.get('r')} {self.reason_said(f, reason)}")
         self.row(row, not why, "refused before any write for its own reason, the image and its log as they were: "
                  + "; ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
 
@@ -603,7 +608,7 @@ class Rows:
             if bad:
                 why.append(f"{name}: " + ", ".join(bad) + f" (facts {f})")
             else:
-                notes.append(f"{name} hit {errors[0][1][:2]}")
+                notes.append(f"{name} hit {errors[0][1][:2]} {self.reason_said(f, 'IO')}")
         self.row("WX-rp-EIO", not why, "each failure once, EIO with the log kept, then a fault-free boot replays as "
                  "e2fsck -fy: " + "; ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
         img = self.volume("no-flush", "wxRn")
@@ -620,8 +625,8 @@ class Rows:
         wrong = self.reason_wrong(f, text, BARRIER)
         if wrong:
             bad.append(wrong)
-        self.row("WX-rp-no-flush", not bad, "a device without FLUSH: refused before any write, the log kept"
-                 + ("" if not bad else " -- wrong: " + ", ".join(bad) + f" (facts {f})"))
+        self.row("WX-rp-no-flush", not bad, "a device without FLUSH: refused before any write, the log kept: "
+                 + self.reason_said(f, BARRIER) + ("" if not bad else " -- wrong: " + ", ".join(bad) + f" (facts {f})"))
 
     # --- the cut rows -------------------------------------------------------------------------
 
