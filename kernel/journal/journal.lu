@@ -2666,6 +2666,7 @@ pub fn rp_apply(v: u64, first: u64, vblocks: u64) -> u64 {
     }
     put_jw(v, J_RP2_LOW, first)
     let ntx = jw(v, J_RP2_TX)
+    if write_sb(v, (jw(v, J_RP2_END) + 1) & SEQ_MASK, 0) != 0 || flush(v) != 0 { return abort(v) }
     if ntx > 0 {
         let parts = jw(v, J_RP2_PARTS)
         var p: u64 = 0
