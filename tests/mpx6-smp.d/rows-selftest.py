@@ -1850,7 +1850,7 @@ def cont_lines(rows=None):
         'SMP-STOP-CONT done\n'
 
 
-def stop_late_text(word=True, stops=None, decided=None, seam=None, cont=None):
+def stop_late_text(word=True, stops=None, decided=None, seam=None, cont=None, seam_decided=None, cont_decided=None):
     t = head() + 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n'
     if word:
         t += 'testwords: pax.stoplate=20 ms (a test kernel): a stopped process\'s running threads stay running 20 ms\n'
@@ -1858,7 +1858,9 @@ def stop_late_text(word=True, stops=None, decided=None, seam=None, cont=None):
     t += 'SMP-SIGNAL done\n'
     t += decided if decided is not None else decided_lines()
     t += seam if seam is not None else seam_lines()
+    t += seam_decided if seam_decided is not None else decided_lines(31, 19, [(1, 1)] * 3)
     t += cont if cont is not None else cont_lines()
+    t += cont_decided if cont_decided is not None else decided_lines(32, 19, [(1, 1)] * 3)
     return t + tail()
 
 
@@ -1906,6 +1908,27 @@ case('stop-late: a continue reported after an early SIGCONT: red', stop_late_tex
      ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-STOP-CONT'}, {'SMP-STOP-CONT'}, why=r'waitid CLD_CONTINUED')
 case('stop-late: the plant stopreach sends no RESCHED: red by the count', stop_late_text(decided=decided_lines(pairs=[(1, 0)] * 5)),
      ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-SIGNAL-LATE'}, {'SMP-SIGNAL-LATE'}, why=r'a stop sent 0 RESCHEDs')
+# a stop decided with nothing of the process running elsewhere is told at once, rightly: its round is printed, not
+# judged against the window; too few rounds in the window is red
+case('stop-late: two stops decided with nothing elsewhere, told at once: not judged, green',
+     stop_late_text(stops=stop_lines(stop_us=[24000, 90, 29000, 120, 26000]),
+                    decided=decided_lines(pairs=[(1, 1), (0, 0), (1, 1), (0, 0), (1, 1)])),
+     ['--kind', 'stop-late', '--smp', '4'], LATE, set(), says=r'2 of 5 stops decided with nothing running elsewhere')
+case('stop-late: three stops decided with nothing elsewhere: the window not reached, red',
+     stop_late_text(stops=stop_lines(stop_us=[24000, 90, 29000, 120, 110]),
+                    decided=decided_lines(pairs=[(1, 1), (0, 0), (1, 1), (0, 0), (0, 0)])),
+     ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-SIGNAL-LATE'}, {'SMP-SIGNAL-LATE'}, why=r'2 of 5 stops decided with a thread')
+case('stop-late: a seam round decided with nothing elsewhere, reported at once: not judged, green',
+     stop_late_text(seam=seam_lines([('T', '0', 'T', '0x137f'), ('T', '0x137f', 'T', '0x137f'), ('T', '0', 'T', '0x137f')]),
+                    seam_decided=decided_lines(31, 19, [(1, 1), (0, 0), (1, 1)])),
+     ['--kind', 'stop-late', '--smp', '4'], LATE, set())
+case('stop-late: one seam round of three in the window: red',
+     stop_late_text(seam_decided=decided_lines(31, 19, [(1, 1), (0, 0), (0, 0)])),
+     ['--kind', 'stop-late', '--smp', '4'], LATE - {'SMP-STOP-SEAM'}, {'SMP-STOP-SEAM'}, why=r'1 of 3 seam rounds decided')
+case('stop-late: a continue round decided with nothing elsewhere, its continue told: not judged, green',
+     stop_late_text(cont=cont_lines([('none', 'none'), ('CLD_STOPPED/19+1', 'CLD_CONTINUED'), ('none', 'none')]),
+                    cont_decided=decided_lines(32, 19, [(1, 1), (0, 0), (1, 1)])),
+     ['--kind', 'stop-late', '--smp', '4'], LATE, set())
 
 
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
