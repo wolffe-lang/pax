@@ -1057,10 +1057,18 @@ def counted(pid, sig, want, what):
     return []
 
 
+def in_window(pid, n, sig=19):
+    # which of a pid's n rounds were decided with a thread running on another processor (the test kernel's decision
+    # lines, in order): only such a stop has a window to wait out; one decided with none running elsewhere is told at
+    # once, rightly, since nothing of the process can run ring 3 before it parks
+    d = decided(pid, sig) if isinstance(pid, int) else []
+    return [i < len(d) and d[i][0] >= 1 for i in range(n)]
+
+
 def stop_rounds(sig, late_us=None):
     # the five stop rounds of `sig` (SMP-SIGNAL's lines): (why, info, the rounds). `late_us`: the word's window in a
-    # stop-late boot, every report at least that long after its kill; else the timed bound, 4 of 5 within 2 ms where
-    # the timed bounds are held
+    # stop-late boot, every report of a stop decided with a thread running elsewhere (3 such rounds at least) at least
+    # that long after its kill; else the timed bound, 4 of 5 within 2 ms where the timed bounds are held
     why, info = [], []
     stop = [s for s in sig if s.startswith('stop ')]
     if len(stop) != STOP_ROUNDS:
@@ -1074,10 +1082,18 @@ def stop_rounds(sig, late_us=None):
         why.append(f'stop and continue: {odd[0]}')
     us = [kv(s, 'stop-us') for s in stop]
     if late_us is not None:
-        early = [u for u in us if not isinstance(u, int) or u < late_us]
+        win = in_window(stop_pid(stop), len(stop))
+        judged = [u for u, w in zip(us, win) if w]
+        early = [u for u in judged if not isinstance(u, int) or u < late_us]
+        if len(judged) < 3:
+            why.append(f'{len(judged)} of {len(stop)} stops decided with a thread running elsewhere (3 at least): the '
+                       f'window not reached')
         if early:
             why.append(f'a stop reported {early[0]} us after its kill, inside the word\'s {late_us} us ({len(early)} of '
-                       f'{len(stop)} so): the report did not wait for the stop to take effect')
+                       f'{len(judged)} so): the report did not wait for the stop to take effect')
+        if len(judged) < len(stop):
+            info.append(f'{len(stop) - len(judged)} of {len(stop)} stops decided with nothing running elsewhere, told at '
+                        f'once (not judged against the window)')
     elif TIMED:
         n = sum(1 for u in us if isinstance(u, int) and u <= 2000)
         if stop and n < 4:
@@ -1546,8 +1562,11 @@ elif a.kind == 'stop-late':
     why, info = [], []
     if len(seam) != 3 or 'SMP-STOP-SEAM done' not in text:
         why.append(f'seam rounds {len(seam)}, want 3 and `SMP-STOP-SEAM done`')
-    for s in seam:
-        if kv(s, 'at-once') != 'T' or kv(s, 'wait') != 0:
+    win = in_window(stop_pid(seam), len(seam))
+    if sum(win) < 2:
+        why.append(f'{sum(win)} of {len(seam)} seam rounds decided with a thread running elsewhere (2 at least)')
+    for s, w in zip(seam, win):
+        if w and (kv(s, 'at-once') != 'T' or kv(s, 'wait') != 0):
             why.append(f'inside the window /proc said {kv(s, "at-once")} and wait4 {kv(s, "wait")}: want T and 0 (the '
                        f'stop decided, its report not yet made): {s}')
         if kv(s, 'reported') != 'T' or kv(s, 'status') != '0x137f':
@@ -1558,8 +1577,11 @@ elif a.kind == 'stop-late':
     why, info = [], []
     if len(cont) != 3 or 'SMP-STOP-CONT done' not in text:
         why.append(f'continue rounds {len(cont)}, want 3 and `SMP-STOP-CONT done`')
-    for s in cont:
-        if kv(s, 'sigchld') != 'none' or kv(s, 'waitid') != 'none':
+    win = in_window(stop_pid(cont), len(cont))
+    if sum(win) < 2:
+        why.append(f'{sum(win)} of {len(cont)} continue rounds decided with a thread running elsewhere (2 at least)')
+    for s, w in zip(cont, win):
+        if w and (kv(s, 'sigchld') != 'none' or kv(s, 'waitid') != 'none'):
             why.append(f'a SIGCONT inside the window told the parent: SIGCHLD {kv(s, "sigchld")}, waitid {kv(s, "waitid")}'
                        f' (Linux tells nothing): {s}')
     info.append('; '.join(cont))
