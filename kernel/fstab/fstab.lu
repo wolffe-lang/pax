@@ -119,6 +119,7 @@ use tree
 use volume
 
 const PATH: str = "/etc/fstab"
+const EUCLEAN: u64 = 117 // a volume refused for a damaged journal log (#604)
 
 /// The options a line asks for.
 const O_RO: u64 = 1
@@ -347,6 +348,13 @@ pub fn mount_root() -> u64 {
         log.put("): not mounted, -")
         log.dec((!m + 1) as int)
         log.end()
+        if !m + 1 == EUCLEAN {
+            // #604: a damaged journal log, refused with nothing written: what to do, before the panic
+            log.put("root: ")
+            block.put_name(d)
+            log.put(": its journal's log is damaged and was not replayed: boot the rescue entry, whose fsck.ext2 reports such a log and writes nothing, or run e2fsck -fy on it from Linux, which repairs it")
+            log.end()
+        }
         return no_root(ra, rl, "the volume did not mount")
     }
     // # Safety: a scalar module var, written at boot with IF clear.
