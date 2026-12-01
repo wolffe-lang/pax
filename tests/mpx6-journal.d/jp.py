@@ -62,11 +62,11 @@ GIB = 1 << 30
 MIB = 1 << 20
 COST_MOUNTS = 25
 RUN_FIRST, RUN_PER = 85, 170  # kernel/journal's run storage: runs in the first frame, then in each index-held frame
-CEILING = 87040  # the pieces kernel/journal keeps (contract-runs.md)
+CEILING = 87040  # the pieces kernel/journal keeps (notes/ext3-runs.md)
 FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
 # JP-runs-cost's baseline: trunk's frames held while mounted, and its warm mount(2) times (µs, by the TSC) as
-# (median, spread), by firmware, committed before the change. The frames: 10 on each leg and every mount (jp2, jp3,
-# jp4). The times: jp4's 25 a leg (px177-jp4.tgz, 0ef2fd40…), the first dropped. The first mount of a boot is the cold
+# (median, spread), by firmware, committed before the change. The frames: 10 on each leg and every mount, in three
+# runs. The times: one run's 25 a leg, the first dropped. The first mount of a boot is the cold
 # one (2533 and 2378 µs, the volume's metadata read from the disk), and that cost is the same blocks read on trunk and
 # on the change. So the median and the spread (90th percentile less 10th) are of the 24 warm mounts: bios 1778 and
 # 174, uefi 1761 and 1470 (its warm mounts reach 4531: the uefi leg's band is wide). The band (PAX_JP_COST_BAND=1):
@@ -195,7 +195,7 @@ def owned_blocks(vol, n, bs, name="jp-homes"):
     """n blocks owned by a file made on the volume for them (debugfs write), so nothing the mount writes after its
     replay (the probe's note) can be given one of them; the file's blocks, from debugfs."""
     host = Path(vol).with_name(f"{Path(vol).stem}.{name}")
-    # not zeros: debugfs's write leaves an all-zero block a hole, so a file of zeros owns no block (jp6-dry)
+    # not zeros: debugfs's write leaves an all-zero block a hole, so a file of zeros owns no block
     host.write_bytes(bytes([0x5a]) * (n * bs))
     wrote = run(["debugfs", "-w", "-R", f"write {host} {name}", vol])
     r = process(["debugfs", "-R", f"blocks /{name}", vol], capture_output=True, text=True)
@@ -415,7 +415,7 @@ class Rows:
             vol = w / f"lookup-{case}.img"
             sparse_copy(base, vol)
             # the homes are a file's own blocks: the note the probe writes after the replay takes a free block, and
-            # jp5 showed free homes losing the first of them to it
+            # free homes lost the first of them to it
             homes = owned_blocks(vol, len(fills), g["bs"])
             dump = write_log(vol, start, homes, fills)
             (w / f"lookup-{case}.dump.txt").write_text(dump)
