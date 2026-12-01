@@ -105,6 +105,39 @@ extent tree check refused it.
 | WX-rp-overlap-far | inode 8 at depth 1 in 100 extents, 99 laid out in reverse (none join) and a last one of 10 blocks on the first piece's blocks: refused by name (`two logical ranges of the journal on one physical block`) before any write, the image unchanged | FAIL: runs 85 to 99 read as zeros, the overlap missed, the log replayed |
 | WX-rp-indirect | an extent volume whose journal is indirect-mapped (made without extents, the feature set after): refused by name (`the test entry's replay serves an extent-mapped journal only`) before any write, the image unchanged | FAIL: refused, but by the extent tree check's words, after the overlap check ran |
 
+**The fix.** `rp_overlap(v)` is now `footprint_blocks(v) < blocks_mapped(v)`: the footprint's extents summed
+against #609's sum of the runs' lengths, both O(pieces), both read through #609's own accessors (`ext_at`,
+`run_at`), so no byte of the run frame is read as a run. Before it, the test entry's replay refuses an
+indirect-mapped journal by name.
+
+**Why the comparison is exact, for an extent-mapped journal.**
+- #609's walk, on an extent-mapped journal, records no tree block: an extent tree's nodes are not inode 8's blocks
+  for "is this the journal's", and the indirect-chain step runs only for a block map. Each run is recorded as it
+  closes, with `add_run`, then `add_blocks` of its physical range.
+- `add_blocks` extends the last extent (a range starting at its end), absorbs a range already inside it, marks the
+  footprint unsorted and appends (a range starting below the last extent's end), or appends (a range starting past
+  it). Without the mark, every appended extent starts past the one before it ends: sorted and pairwise disjoint.
+  With it, `footprint_done` sorts the extents and merges every pair that overlaps or touches.
+- So after the walk the extents are the disjoint union of the runs' physical ranges, and `footprint_blocks` is the
+  number of distinct physical blocks the runs cover.
+- The runs partition the journal's blocks [0, n): `blocks_mapped` is n.
+- Hence the footprint falls short exactly when some physical block is covered twice, which is two logical ranges on
+  one block (a single run's blocks are consecutive, so it never covers a block twice).
+- The two states where the footprint is not that union never reach the replay: a footprint past its own index even
+  merged (#609's count refuses the mount first: it is past 87,040 pieces), and a frame that could not be had (the walk
+  refuses by name).
+
+**Why an indirect-mapped journal is refused first.** Its footprint also holds its indirect blocks, so the total is
+the union of the runs and the tree, and k tree blocks outside the log could hide an overlap of k blocks. The test
+entry admits a volume by its extent feature, and a volume converted to extents keeps its journal's block map; before
+this change such a journal reached the overlap check and only then met the extent tree check's refusal. Now it is
+refused by name before either.
+
+**No shipped mount path changes.** The replay is `wx_replay`, reached only from `open_journal` under kind K_WXREC.
+Only `ext2.wx_recover` passes that kind, and only the test kernel, kernel/kmain_journal_wx.lu, calls `wx_recover`.
+The change's kernel diff is `rp_overlap` and `footprint_blocks` in kernel/journal and the refusal at the top of
+`wx_replay` in kernel/ext2.
+
 ## Plants, one hunk each on the change
 - **preflight:** the target pass before the apply checks no volume bound, so a tag past the volume's end is caught
   only by the apply's own check. WX-rp-late-bad-tag fails, because its first target is written home before the
