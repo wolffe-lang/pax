@@ -41,7 +41,10 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
     kernel's journal documentation (Documentation/filesystems/ext4/journal.rst) gives s_sequence as the first commit
     ID expected in the log, and says only that s_start 0 does not by itself mean the journal is clean. It does not
     say what a mount does to s_sequence when the log is empty, and no Linux source is read. What Linux's mount does
-    here is unmeasured. A black-box boot of Linux on JP-empty's image (tools/linux-root) would measure it.*
+    here is unmeasured.*
+  - *Decided, not measured (amended 2026-12-01): the rule stands as written, a deliberate difference from e2fsck -fy,
+    and Linux's own behaviour here is not measured. No black-box boot of Linux on JP-empty's image is made for it.
+    The rule rests on the commit order below, not on agreement with another implementation.*
   - *It is safe for PAX's own logs because of the commit order. On an empty log a commit writes the superblock with
     s_start set first, then the descriptors and logged blocks, then a FLUSH, then the commit block. A durable commit
     block therefore means a durable s_start.*
