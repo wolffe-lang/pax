@@ -80,6 +80,16 @@
 #   R11 tools/fetch-retry's header counts what this selftest holds: the
 #       source fetches R9 lists and the downloads U9 lists, so a site
 #       added to either list changes the header with it.
+#   U10 --url, an HTTP status no list names (GitHub's release download
+#       answered 618 for an archive that answered 200 minutes before and
+#       after; pax#610): tried again (server), downloaded, one wait of 10 s.
+#   U11 --url, that status on every attempt: exit 3, gave up after 3, the
+#       last one server, waits 10 and 30 s, nothing left.
+#   U12 --url, that status, then an archive that is not the pin: exit 5,
+#       `refused:`, nothing left (the digest check holds after a retry).
+#   U13 --url, a 410: a refusal as before, exit 4, not retried.
+#   R12 a git fetch's unlisted status (`HTTP 618 curl 22`): tried again
+#       (server), fetched, the commit the pin.
 # Exit 0 when every row held; each failing row is named.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -373,6 +383,32 @@ urun U7 99 'curl: (56) The requested URL returned error: 404' 56 "$asha"
 if [ "$rc" = 4 ] && [ "$downloads" = 1 ] && [ -z "$sleeps" ] && [ -z "$left" ] && grep -q 'not retried' "$w/U7.err"; then
     ok "U7: a 404 under curl's exit 56 is still a refusal, not retried"
 else bad "U7: rc $rc, $downloads downloads, waits '$sleeps', left '$left'"; fi
+# U10-U13, R12 (pax#610): an HTTP status no list names is a server error, tried again; the 4xx refusals stay
+# refusals, and the digest check holds after a retry.
+r618='curl: (22) The requested URL returned error: 618'
+urun U10 1 "$r618" 22 "$asha"
+if [ "$rc" = 0 ] && [ "$downloads" = 2 ] && [ "$sleeps" = 10 ] && [ "$left" = w.tar.gz ] \
+    && grep -q 'attempt 1 of 3 failed (server); again in 10 s' "$w/U10.err"; then
+    ok "U10: a download's unlisted status (618) is tried again (server), downloaded (wait 10 s)"
+else bad "U10: rc $rc, $downloads downloads, waits '$sleeps', left '$left'"; fi
+urun U11 99 "$r618" 22 "$asha"
+if [ "$rc" = 3 ] && [ "$downloads" = 3 ] && [ "$sleeps" = '10 30' ] && [ -z "$left" ] \
+    && grep -q 'gave up after 3 attempts, the last one server' "$w/U11.err"; then
+    ok "U11: an unlisted status every time stops after 3 attempts by name (waits 10 and 30 s), nothing left"
+else bad "U11: rc $rc, $downloads downloads, waits '$sleeps', left '$left'"; fi
+urun U12 1 "$r618" 22 0000000000000000000000000000000000000000000000000000000000000000
+if [ "$rc" = 5 ] && [ "$downloads" = 2 ] && [ "$sleeps" = 10 ] && [ -z "$left" ] \
+    && grep -q "refused: its sha256 is $asha, the pin says 0000" "$w/U12.err"; then
+    ok "U12: after a retried unlisted status, an archive that is not the pin is refused by name, nothing left"
+else bad "U12: rc $rc, $downloads downloads, waits '$sleeps', left '$left'"; fi
+urun U13 99 'curl: (22) The requested URL returned error: 410' 22 "$asha"
+if [ "$rc" = 4 ] && [ "$downloads" = 1 ] && [ -z "$sleeps" ] && [ -z "$left" ] && grep -q 'not retried' "$w/U13.err"; then
+    ok "U13: a download's 410 is a refusal, not retried, nothing left"
+else bad "U13: rc $rc, $downloads downloads, waits '$sleeps', left '$left'"; fi
+run R12 1 "error: RPC failed; HTTP 618 curl 22 The requested URL returned error: 618" "$pin" "$pin"
+if [ "$rc" = 0 ] && [ "$fetches" = 2 ] && [ "$sleeps" = 10 ] && [ "$head" = "$pin" ] && grep -q 'failed (server); again in 10 s' "$w/R12.err"; then
+    ok "R12: a git fetch's unlisted status (618) is tried again (server), fetched, the commit the pin"
+else bad "R12: rc $rc, $fetches fetches, waits '$sleeps', head $head"; fi
 if grep -q '"$PAX_ROOT/tools/fetch-retry" --url "$WOLF_URL"' "$root/tools/fetch-wolf" && ! grep -nE '^[^#]*\bcurl\b -' "$root/tools/fetch-wolf" >/dev/null; then
     ok "U8: tools/fetch-wolf's release archive comes through tools/fetch-retry --url; no bare curl in it"
 else bad "U8: tools/fetch-wolf still downloads its archive with a bare curl"; fi
