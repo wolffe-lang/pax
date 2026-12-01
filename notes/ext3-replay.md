@@ -99,6 +99,17 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
     CV give a median about 6.5% over their minimum.*
   - *The 5% line, by contrast, turned away 28% of takes with today's noise. 6.5% turns away 7%.*
 - *So a figure is usable when the median of its nine boots is within 6.5% of their minimum.*
+  - *Said plainly: this line was moved after r604t1's UEFI set read 5.1% against the old 5% line. It is not the gate
+    fitted to that result.*
+    - *What sets the line is the judge's false-red rate on the head, under 1 in 100, from the measured noise and
+      the nine-boot minimum. It is not whether any take passes.*
+    - *The 5% was a guess made before any noise was measured, and it rejected 28% of takes the judge would have
+      read correctly.*
+    - *r604t1 is not used as a baseline; its figures are not committed.*
+    - *The takes that may set the baseline are new ones (r604u1, r604u2), judged against this line, which is fixed
+      before them.*
+    - *If they show more noise than r604t1, the line does not move again for them. A take that misses it is not
+      usable, and the paired design comes next.*
   - *Two takes must still agree within 3%; resampling puts a chance disagreement at about 1 in 22.*
   - *Each copy the row makes is fsynced before QEMU starts, the reference too, so no writeback of the row's own
     files falls inside a window.*
