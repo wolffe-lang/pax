@@ -2383,29 +2383,32 @@ fn rp_listed(v: u64, at: u64, n: u64, p: u64) -> bool {
 }
 
 /// Whether two of the journal's runs share a physical block (two logical ranges of inode 8 on the
-/// same blocks).
+/// same blocks). Under #609 the runs past the first frame's 85 are kept through an index, and the walk
+/// builds the footprint: for an extent-mapped journal (the only kind the test entry's replay reaches here;
+/// it refuses any other first) the footprint is exactly the runs' physical ranges, sorted and merged, so
+/// its total falls short of the runs' total exactly when two runs share a block (notes/w1-replay.md has
+/// the proof). O(pieces); a footprint frame missing reads as an overlap, refused.
 pub fn rp_overlap(v: u64) -> bool {
-    if !ready() || v >= JVOLS || frame_at(v, J_FR_RUNS) == 0 {
+    if !ready() || v >= JVOLS {
         return false
     }
-    let t = jw(v, J_FR_RUNS) + hh()
-    let n = jw(v, J_NRUNS)
-    var i: u64 = 0
-    while i < n {
-        var j = i + 1
-        while j < n {
-            let pi = rd(t + i * 24 + 8)
-            let ni = rd(t + i * 24 + 16)
-            let pj = rd(t + j * 24 + 8)
-            let nj = rd(t + j * 24 + 16)
-            if pi < pj + nj && pj < pi + ni {
-                return true
-            }
-            j += 1
+    footprint_blocks(v) < blocks_mapped(v)
+}
+
+/// The blocks the footprint's extents hold, each once (footprint_done has merged them); 0 when a frame
+/// of them is missing.
+fn footprint_blocks(v: u64) -> u64 {
+    var n: u64 = 0
+    var k: u64 = 0
+    while k < jw(v, J_NEXTS) {
+        let a = ext_at(v, k, false)
+        if a == 0 {
+            return 0
         }
-        i += 1
+        n += rd(a + 8)
+        k += 1
     }
-    false
+    n
 }
 
 /// A target's place: 0 when the replay may write it, else the reason.
