@@ -2242,7 +2242,7 @@ fn footprint_blocks(v: u64) -> u64 {
 
 /// A target's place: 0 when the replay may write it, else the reason.
 fn rp_target(v: u64, b: u64, vblocks: u64) -> u64 {
-    if b >= vblocks || b < jw(v, J_RP2_LOW) {
+    if b < jw(v, J_RP2_LOW) {
         return RP2_RANGE
     }
     if holds(v, b, 1) || rp_listed(v, RP2_EXCL_AT, jw(v, J_RP2_NEXCL), b) {
