@@ -25,6 +25,30 @@ rows are added (JP-runs, JP-errno, JP-copies, JP-layout-wide), and a `jind:LAST`
   - *A row never seen red is not a gate. So it gets two ways to fail: a sixth plant that slows the apply, and a
     self-check of its judge on made-up times.*
 
+*Amended 2026-12-01, after the first red take of the rows and before any change. That take read every row as
+predicted but one: JP-empty was red at the base, `j4-Z: the journal's next sequence 0x1, e2fsck's 0x2`. Its other
+checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared, every mount 0.*
+- *Why the base differs. Its mount writes nothing to the journal when the log is empty: `replay` returns at once
+  when s_start is 0 (kernel/journal/journal.lu), so s_sequence stays 1. The extent path does the same: WX-rp-empty,
+  the same case, holds "nothing written" at the base.*
+- *Why e2fsck differs. e2fsck -fy, recovering the same image (needs_recovery set, s_start 0), starts the next
+  transaction one past the superblock's sequence even when the log is empty. Its reference image read 0x2.*
+- *Why the row saw it. The rows judged the next sequence on every replayed case through one shared check. This
+  table names the sequence only for JP-wrap.*
+- *The rule this change keeps is the base's and the extent path's: an empty log writes nothing to the journal, and
+  the next transaction starts at s_sequence. That is a named difference from e2fsck -fy, and from Linux, which also
+  moves one past.*
+  - *It is safe for PAX's own logs because of the commit order. On an empty log a commit writes the superblock with
+    s_start set first, then the descriptors and logged blocks, then a FLUSH, then the commit block. A durable commit
+    block therefore means a durable s_start.*
+  - *So an empty log on the disk never holds a durable commit block of s_sequence, and reusing s_sequence cannot
+    make an old commit read as the next transaction's.*
+- *The rows' witness now says both cases. Where the log held a transaction, the next sequence must be e2fsck's.
+  Where it was empty, the journal superblock must be byte for byte as it was. JP-valid, JP-torn and JP-empty's
+  table row says so below.*
+- *The prediction does not move: JP-empty PASS at the base, since the base writes nothing there. The split stays 16
+  red and 10 held.*
+
 Base: `9d6abaa2`, the extent-journal replay preflight (notes/w1-replay.md) on the extent admission change
 (notes/w1-reservation.md), on trunk `c104afd1` with #609's runs (notes/ext3-runs.md). The first prediction's base was `94f0e9e2`, the same preflight before #609. Issue: #604
 (and #418 for the sequence wrap).
@@ -126,7 +150,7 @@ footprint. The first prediction's column was for `94f0e9e2`; where the two diffe
 
 | Row | Witness | At the base |
 |---|---|---|
-| JP-valid, JP-torn, JP-empty | J4's 13 logs through the mount: e2fsck -fy's blocks, e2fsck -fn clean, the log empty | PASS |
+| JP-valid, JP-torn, JP-empty | J4's 13 logs through the mount: e2fsck -fy's blocks, e2fsck -fn clean, the log empty; the next sequence e2fsck's where the log held a transaction, the journal superblock as it was where it was empty (JP-empty's Z) | PASS |
 | JP-wrap | three transactions at fffffffe, ffffffff, 00000000: all replayed, next sequence as e2fsck's | FAIL: the third dropped, next sequence 1 |
 | JP-wrap-revoke | a block revoked past the wrap: not replayed, as e2fsck | FAIL: the stale block written home |
 | JP-deleted | a DELETED tag: replayed as e2fsck -fy | PASS |
