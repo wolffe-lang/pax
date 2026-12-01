@@ -414,6 +414,38 @@ within them:
 - **Empty first:** a durable point with the log empty and no home written. Every cut row and every EIO row of
   either path reads it.
 
+**Each refusal for its own reason (amended after the plants' first record, before their second).**
+- **What that record showed:** under the No LAST_TAG plant, JP-flags-no-last and WX-rp-flags-no-last held. Their log
+  had two tags, the second SAME_UUID, which leaves the zero tail where a zero tag's UUID would run past the block.
+  The UUID bound refused that log before the walk could reach the block's end, at the head and under the plant
+  alike. So neither row had ever been red for the LAST_TAG check. JP-errno's 117 case shared that log. JP-root's
+  and JP-rescue's one-block C7 did reach the end, and went red.
+- **Every refusal case in jr.py now names its reason** by the words kernel/ext2's refusal line carries (scan_refused's
+  names for the preflight's reasons, the logged-copy layout check, the legacy start check). A refusal for any other
+  reason is red, by that reason's name. wxr.py does the same through the test kernel's `why` fact
+  (notes/w1-replay.md).
+- **Red first:** the commit that adds the check expects NOLAST of the two-block logs. JP-flags-no-last and JP-errno must
+  be red there at the head, refused for CROSS. The next commit gives JP-flags-no-last a one-block case (NOLAST),
+  keeps the two-block one asserting CROSS, and makes JP-errno's 117 log one block.
+- **How each JR row is guarded.**
+  - **By a plant above, with its reason asserted too:**
+    - JP-late-bad-tag;
+    - JP-wrap-revoke;
+    - JP-self's `jind` cases;
+    - JP-runs-ceiling;
+    - JP-flags-no-last;
+    - JP-errno's 117 case;
+    - JP-root and JP-rescue;
+    - JP-cut-replay and JP-EIO.
+  - **By the asserted reason alone:**
+    - JP-flags-unknown (FLAG);
+    - JP-flags-uuid-cross (CROSS);
+    - JP-range-low (RANGE);
+    - JP-self's log and journal-superblock cases (SELF);
+    - JP-revoke-count (REVBLOCK);
+    - JP-layout-logged (the logged-copy layout check);
+    - JP-errno's 22 case (the start check) and 5 case (IO).
+
 **Slow** is the timed plant. It is recorded on a block kept for timed work, with JP-recover-time judged in a paired
 take, the base against the plant (PAX_JR_TIME=1; amended after r604v1), and red there alone.
 - The journal has no clock: `clock.wait_us` would need a `use`, a second hunk. So its one hunk re-reads the tag's
