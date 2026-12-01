@@ -140,7 +140,7 @@ pub fn set_gaps(frames_us: u64, brk_us: u64, shoot_us: u64, entry_us: u64) {
 /// lock); a waiter that reads it stale waits one gap more or less.
 pub fn arm_entry(on: bool) {
     // # Safety: a flag read by the waits' gap alone; one writer at a time (the kernel lock's holder).
-    unsafe { entry_armed = on }
+    unsafe { entry_armed = on && false } // plant gapblind: the entry gap never armed, so it never widens the window
 }
 
 /// Stage 3a, unit 2: the TSC's rate, once the test words have measured it (CPU 0's tick); the gaps wait from then on.
