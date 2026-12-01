@@ -516,6 +516,40 @@ case('panic2: the two lines interleaved, each text whole', head('spin') + 'SMP-P
      ['--kind', 'panic2', '--smp', '4'], {'SMP-PANIC-TWO'}, set(), dumps=[halted] * 3)
 case('panic2: the second panic printed in full (two owners)', head('spin') + P1 + P1.split('\n')[1] + '\n',
      ['--kind', 'panic2', '--smp', '4'], set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3)
+# pax#594: the panic2 boot forced by `pax.panicslow` (CPU 1 busy, interrupts off, when op 3 comes) and the two targets'
+# rendezvous; the race it closes (CPU 2's STOP takes CPU 1's unread op 3: one panic, CPU 1 late), the forcing missing,
+# and a rendezvous whose bound passed (one panic alone: printed under TCG, red under KVM)
+PSL = 'testwords: pax.panicslow=200 (a test kernel): cpu 1 busy that long, interrupts off, when op 3 comes\n'
+PSF = 'testwords: panicslow: cpu 1 busy 200 ms, interrupts off; op 3 to cpus 1 and 2\n'
+P2A = ['--kind', 'panic2', '--smp', '4']
+P2T = P2.split('\n', 1)[1]  # the two panics' lines, without the spinners' line
+ALONE = 'testwords: a test panic alone (the other target was not in within 1000 ms), cpu '
+SPIN = 'SMP-PANIC spinners 4\n'
+case('panic2 forced, the two met: green', head('spin') + PSL + SPIN + PSF + P2T, P2A, {'SMP-PANIC-TWO'}, set(),
+     dumps=[halted] * 3)
+case('panic2 forced, the race (no rendezvous): one panic, cpu 1 late',
+     head('spin') + PSL + SPIN + PSF + 'PANIC testwords: a test panic, cpu  0x0000000000000002\n'
+     'cpus: cpu 1 did not stop for the panic\n', P2A, set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3,
+     why=r'1 first and 0 second test panics, want 1 and 1')
+case('panic2: pax.panicslow given, not forced',
+     head('spin') + PSL + SPIN + 'testwords: panicslow: not forced (cpu 1 not busy within 1000 ms)\n' + P2T, P2A,
+     set(), {'SMP-PANIC-TWO'}, dumps=[halted] * 3, why=r'not forced')
+case('panic2: pax.panicslow given, no panicslow line', head('spin') + PSL + P2, P2A, set(), {'SMP-PANIC-TWO'},
+     dumps=[halted] * 3, why=r'no `testwords: panicslow` line')
+case('panic2: the rendezvous timed out under TCG: printed, one panic alone',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n', P2A, {'SMP-PANIC-TWO'}, set(), meta=TCG,
+     dumps=[halted] * 3, says=r'the rendezvous timed out, one test panic alone')
+case('panic2: timed out under TCG, the other in later and second',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n'
+     "PANIC cpu 1 (a second panic, cpu 2's first): testwords: a test panic, cpu  0x0000000000000001\n", P2A,
+     {'SMP-PANIC-TWO'}, set(), meta=TCG, dumps=[halted] * 3)
+case('panic2: the rendezvous timed out under KVM: red',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n', P2A, set(), {'SMP-PANIC-TWO'},
+     dumps=[halted] * 3, why=r'the rendezvous timed out under KVM')
+case('panic2: two alone under TCG (cannot be: the second in sees both): red',
+     head('spin') + SPIN + 'PANIC ' + ALONE + ' 0x0000000000000002\n'
+     "PANIC cpu 1 (a second panic, cpu 2's first): " + ALONE + ' 0x0000000000000001\n', P2A, set(), {'SMP-PANIC-TWO'},
+     meta=TCG, dumps=[halted] * 3, why=r'want one owner and one alone')
 # amendment 15 (MEM-PANIC-STOP, the panicbusy kind): A (cpu 1) busy under the kernel lock, B (cpu 2) waiting on it off
 # the lock, op 3 to C (cpu 3); the head's shape, then each break: stopdeaf's (B late; B's second panic), the forcing's
 PBL = ('testwords: panicbusy: cpu 1 busy under the kernel lock, interrupts off; a request waits on it from cpu 2; op 3 '
