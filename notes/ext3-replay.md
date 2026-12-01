@@ -53,6 +53,33 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *The prediction does not move: JP-empty PASS at the base, since the base writes nothing there. The split stays 16
   red and 10 held.*
 
+*Amended 2026-12-01, after the first take's timed part and before any change: how JP-recover-time measures.*
+- *What the take saw. Five boots of the same logged image read 0.55 to 3.46 s on BIOS and 0.93 to 3.74 s on UEFI,
+  the first the slowest on both. A 10% judge against a median of that would flap.*
+- *The likely cause. The row's boots reach the case volume through QEMU's own drive, which syncs the image on the
+  host at each guest FLUSH. The replay FLUSHes inside the timed mount, so the host's disk, shared with other jobs,
+  sits inside the figure.*
+- *So the row now measures this way:*
+  - *Each timed boot runs on a fresh copy of the logged image, fsynced on the host before QEMU starts. QEMU is told
+    to ignore the guest's FLUSHes for these boots (`cache=unsafe`). The guest still issues them; the host's disk is
+    simply not what the row measures. The option is this row's alone.*
+  - *One warm-up boot per firmware is discarded, then nine timed boots follow.*
+  - *The figure is the minimum of the nine, since outside load only ever adds time. The median and the maximum are
+    printed beside it.*
+  - *A figure is usable only when the median is within 5% of the minimum. An unusable figure is never judged and
+    never committed.*
+  - *The legacy baseline is committed only after two measuring takes, at different times, give minima within 3% of
+    each other. It takes the larger of the two.*
+  - *At the head, the head's usable figure must be within 10% of that baseline.*
+- *A measuring take also runs nine boots with the host's sync kept, interleaved with the nine above. It prints both
+  spreads, so the cause is measured rather than inferred.*
+- *Each timed boot also prints the host's load average and the I/O on the disk under the lane's directory, from
+  /proc/diskstats before and after. Outside load is then a recorded fact.*
+- *The judge's self-check gains the new cases: a figure within 10%, at 10%, past 10%, a figure too noisy to judge, a
+  boot with no time, and no baseline.*
+- *Nothing else moves. JP-recover-time stays outside the split, and the Slow plant still fails it: 23 s against
+  about 1 s.*
+
 Base: `9d6abaa2`, the extent-journal replay preflight (notes/w1-replay.md) on the extent admission change
 (notes/w1-reservation.md), on trunk `c104afd1` with #609's runs (notes/ext3-runs.md). The first prediction's base was `94f0e9e2`, the same preflight before #609. Issue: #604
 (and #418 for the sequence wrap).
@@ -218,7 +245,9 @@ band, both measured on clean mounts, must not move.
 **JP-recover-time's judge is checked on made-up times before any take.** Its selftest feeds it pairs of times:
 - one inside 10%, and one at exactly 10%: held;
 - one past 10%: red;
-- a head time missing, or a mount that did not answer 0: red by name.
+- a head time missing, or a mount that did not answer 0: red by name;
+- (amended after the first take) nine boots whose median is more than 5% over their minimum: not usable, so red when
+  judged, and never a baseline.
 
 A judge that cannot say red fails its selftest.
 
