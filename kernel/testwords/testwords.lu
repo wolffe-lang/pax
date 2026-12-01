@@ -44,6 +44,11 @@ pub fn start() {
     if h != 0 {
         log.line("testwords: pax.shootslow ignored (not a test kernel)")
     }
+    // pax#616: a stop reported once it has taken effect
+    let (_f, k) = boot_info.cmdline_value("pax.stoplate")
+    if k != 0 {
+        log.line("testwords: pax.stoplate ignored (not a test kernel)")
+    }
 }
 
 /// kernel/user's `the_end`, before a power-off: never skipped as shipped.
@@ -74,4 +79,15 @@ pub fn held(_cpu: u64, _slot: u64, _tgid: u64) {}
 /// the wait never runs.
 pub fn slow_ms(_a: u64) -> u64 {
     0
+}
+
+/// kernel/sched's `stop_proc`, for each stop it decides (pax#616): the
+/// process, the signal, its threads running on other processors then and the
+/// RESCHEDs sent them. Nothing as shipped.
+pub fn stop_decided(_pid: u64, _sig: u64, _elsewhere: u64, _sent: u64) {}
+
+/// kernel/sched, before a running thread of stopped process `pid` is parked
+/// (pax#616): never held as shipped.
+pub fn stop_held(_pid: u64) -> bool {
+    false
 }
