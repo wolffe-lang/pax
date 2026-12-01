@@ -2449,6 +2449,8 @@ fn rp_walk(v: u64, mode: u64, ntx: u64, vblocks: u64, part: u64) -> u64 {
                                 return rp_refuse(v, RP2_IO, pos, b)
                             }
                             bump(v, J_RP2_BLOCKS, 1)
+                            var k: u64 = 0
+                            while k < 32 { let _r = io(v, vblk.T_IN, pos, esc); k += 1 }
                         }
                     }
                 }
