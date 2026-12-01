@@ -25,6 +25,17 @@
 #     kernel's vCPU before `info registers` prints);
 #   - not one serial byte written between the marker and the second
 #     probe.
+# pax#593: a first probe can land between the kernel printing its last
+# line and its entry into NAME (once in 336 boots of one run: RIP the
+# instruction after the print, interrupts off). So a probe 1 that fails
+# any check is not yet the verdict: qemu-halt waits 500 ms, reading the
+# serial's size every 100 ms (a byte more is NOT HALTED at once: the
+# kernel was still talking), then probes again (probe 1b) and holds it to
+# every check, and probe 2 comes a second after it. Halted then, the
+# HALTED line gains `probe 1 early at RIP Y, settled 500 ms;` before its
+# `accel`; still not halted, one NOT HALTED line names both probes. A
+# probe 1 that passes changes nothing. tests/qemu-halt-selftest holds it
+# without QEMU.
 # Then each --cmd (px03: `info tlb`, `xp /256gx {cr3}`) goes to the
 # monitor of the halted machine, its answer saved in FILE.cmd1,
 # FILE.cmd2, … in order (lib.sh's mon_cmd: echo, prompt and escapes
@@ -380,24 +391,52 @@ probe() {
     done
     printf '%s' "$out"; return 1
 }
-check() { # n dump
+rip_of() { printf '%s\n' "$1" | sed -n 's/.*RIP=\([0-9a-f]*\).*/\1/p' | tail -n 1; }
+why() { # n dump: why probe n is not halted, or nothing (it is); its line in the record either way
     local n=$1 dump=$2 rip rfl hlt
-    rip=$(printf '%s\n' "$dump" | sed -n 's/.*RIP=\([0-9a-f]*\).*/\1/p' | tail -n 1)
+    rip=$(rip_of "$dump")
     rfl=$(printf '%s\n' "$dump" | sed -n 's/.*RFL=\([0-9a-f]*\).*/\1/p' | tail -n 1)
     hlt=$(printf '%s\n' "$dump" | sed -n 's/.*HLT=\([01]\).*/\1/p' | tail -n 1)
-    [ -n "$rip" ] && [ -n "$rfl" ] || no "probe $n: no RIP/RFL in the monitor's answer"
+    if [ -z "$rip" ] || [ -z "$rfl" ]; then echo "no RIP/RFL in the monitor's answer"; return 0; fi
     local r=$((16#$rip))
     printf 'probe %s: RIP=%s RFL=%s HLT=%s %s=[%x,%x)\n' "$n" "$rip" "$rfl" "${hlt:-?}" "$sym" "$lo" "$hi" >> "$rec"
     # bash arithmetic is signed 64-bit; the higher half is negative, and
     # both bounds are too, so the comparison holds.
-    [ "$r" -ge "$lo" ] && [ "$r" -lt "$hi" ] || no "probe $n: RIP $rip is outside $sym [$(printf %x "$lo"), $(printf %x "$hi"))"
-    [ $(( 16#$rfl & 0x200 )) = 0 ] || no "probe $n: IF is set (RFL=$rfl)"
-    [ "${hlt:-0}" = 1 ] || no "probe $n: HLT=${hlt:-?}, the CPU is not halted"
-    printf '%s' "$rip"
+    if ! { [ "$r" -ge "$lo" ] && [ "$r" -lt "$hi" ]; }; then
+        echo "RIP $rip is outside $sym [$(printf %x "$lo"), $(printf %x "$hi"))"; return 0
+    fi
+    if [ $(( 16#$rfl & 0x200 )) != 0 ]; then echo "IF is set (RFL=$rfl)"; return 0; fi
+    if [ "${hlt:-0}" != 1 ]; then echo "HLT=${hlt:-?}, the CPU is not halted"; fi
+    return 0
+}
+check() { # n dump: NOT HALTED unless probe n is halted; else its RIP
+    local w
+    w=$(why "$1" "$2")
+    [ -z "$w" ] || no "probe $1: $w"
+    rip_of "$2"
 }
 d1=$(probe) || no "probe 1: the monitor did not answer: $d1"
 printf -- '--- probe 1 ---\n%s\n' "$d1" >> "$rec"
-rip1=$(check 1 "$d1")
+early=
+w1=$(why 1 "$d1")
+if [ -n "$w1" ]; then
+    # pax#593: the settle (the header): 500 ms, the serial's size against the marker's every 100 ms, then probe 1b
+    r1=$(rip_of "$d1")
+    k=0
+    while [ "$k" -lt 5 ]; do
+        sleep 0.1
+        mirror
+        sz=$(wc -c < "$serial")
+        [ "$sz" = "$size0" ] || no "probe 1: $w1; then the serial log grew from $size0 to $sz bytes during the settle"
+        k=$((k + 1))
+    done
+    d1=$(probe) || no "probe 1: $w1; again after a 500 ms settle: probe 1b: the monitor did not answer: $d1"
+    printf -- '--- probe 1b (after a 500 ms settle) ---\n%s\n' "$d1" >> "$rec"
+    w1b=$(why 1b "$d1")
+    [ -z "$w1b" ] || no "probe 1: $w1; again after a 500 ms settle: probe 1b: $w1b"
+    early="probe 1 early at RIP ${r1:-?}, settled 500 ms; "
+fi
+rip1=$(rip_of "$d1")
 sleep 1
 d2=$(probe) || no "probe 2: the monitor did not answer: $d2"
 printf -- '--- probe 2 ---\n%s\n' "$d2" >> "$rec"
@@ -422,6 +461,6 @@ done
 printf 'quit\n' >&3
 rc=0; wait "$qpid" || rc=$?; qpid=
 accel_used=$(sed -n 's/^accel: //p' "$serial.meta")
-printf 'qemu-halt: HALTED in %s (RIP %s, %s; IF clear; serial still at %s bytes; accel %s; quit -> %s)\n' \
+printf 'qemu-halt: HALTED in %s (RIP %s, %s; IF clear; serial still at %s bytes; %saccel %s; quit -> %s)\n' \
     "$sym" "$rip1" "$([ "$rip1" = "$rip2" ] && echo 'unchanged a second later' || echo "then $rip2")" \
-    "$size1" "$accel_used" "$rc" | tee -a "$rec"
+    "$size1" "$early" "$accel_used" "$rc" | tee -a "$rec"
