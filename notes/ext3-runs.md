@@ -60,7 +60,18 @@ about 147 ms more than PAX's own volume at every mount (PAX's own: 1.9 ms). The 
 indirect blocks for the same journal blocks and was only 40 ms slower.
 
 The walk by the map leaves the reading of the indirect blocks, 258 for a 1 GiB journal, and a few comparisons a
-block. Its 1 GiB journal is predicted at 1.0 to 36.6 ms over PAX's; tests/mpx6-journal.d/jp.py gives the model.
+block. Its 1 GiB journal was predicted at 1.0 to 36.6 ms over PAX's (tests/mpx6-journal.d/jp.py gives the model),
+and measured on a quiet host:
+- **1 GiB journal:** 4.7 ms (BIOS) and 4.6 ms (UEFI) over PAX's own volume.
+- **Model fit:** the 1 KiB volume against the 4 KiB one puts a read of the map at about 9 µs, and the walk at about
+  0.01 µs a block.
+- **PAX's own volume:** its mount fell from 1.7 ms on trunk to 0.4 ms, since trunk's walk asked `bmap` for each of
+  its 4096 blocks too.
+- **The 256 MiB default:** a mount takes 1.5 ms.
+- **With `bmap` for each block again (the walk plant below):** the same 1 GiB journal is 139.6 ms over PAX's.
+
+The band is judged only when both boots run under KVM: under TCG every instruction is emulated, and the time says
+nothing of the walk.
 
 ## The frame is shared
 
