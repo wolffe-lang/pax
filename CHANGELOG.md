@@ -14,7 +14,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   frame through an index. A journal block is found by binary search. The same walk records the journal's footprint,
   every block inode 8 holds with its indirect blocks, as sorted extents, so "is this the journal's block" covers the
   map's blocks too. A journal past 87,040 pieces is refused by its count, with what to do (`a journal in N pieces, more
-  than kernel/journal keeps (87040): recreate it …`). PAX's own one-run journal costs the frames it did. New rows in
+  than kernel/journal keeps (87040): recreate it …`). The walk reads each indirect block once and the pointers in it
+  in turn, not `bmap` for each journal block, which cost a 1 GiB journal about 147 ms at every mount; JP-runs-cost-1g
+  holds that mount to its predicted time over PAX's own. PAX's own one-run journal costs the frames it did. New rows in
   tests/mpx6-journal (`--only jp`) mount each case by mount(2) from a second disk, and JP-layout holds the run frame's
   and journal record's owners apart from the source's own constants. notes/ext3-runs.md says more.
 
