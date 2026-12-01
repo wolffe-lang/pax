@@ -86,8 +86,9 @@ pub fn slow_ms(_a: u64) -> u64 {
 /// RESCHEDs sent them. Nothing as shipped.
 pub fn stop_decided(_pid: u64, _sig: u64, _elsewhere: u64, _sent: u64) {}
 
-/// kernel/sched, before a running thread of stopped process `pid` is parked
-/// (pax#616): never held as shipped.
+/// kernel/sched's `kick`, `preempt` and `self_parks`, before a running
+/// thread of stopped process `pid` is parked or switched off (pax#616):
+/// never held as shipped.
 pub fn stop_held(_pid: u64) -> bool {
     false
 }
