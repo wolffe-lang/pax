@@ -3836,6 +3836,13 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
     if n > RP_MAPMAX {
         return wx_refuse(dev, "a journal past 262144 blocks, blocks", n)
     }
+    // the overlap check reads #609's footprint, which for an indirect-mapped journal holds its indirect blocks
+    // too: this replay serves an extent-mapped journal alone, and says so before that check (a volume converted
+    // to extents keeps its journal's block map)
+    let jfl = flags(v, jino)
+    if jfl & EXTENTS_FL == 0 {
+        return wx_refuse(dev, "the test entry's replay serves an extent-mapped journal only: the journal's inode without EXTENTS_FL, i_flags", jfl)
+    }
     if journal.rp_overlap(v) {
         return wx_refuse(dev, "two logical ranges of the journal on one physical block, runs", journal.runs(v))
     }
