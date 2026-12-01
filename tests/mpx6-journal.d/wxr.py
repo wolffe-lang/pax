@@ -35,6 +35,24 @@ PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,"
 MIB = 1024 * 1024
 BS = 4096
 MAGIC = 0xC03B3998
+# A refusal case's reason: a kernel/journal preflight reason by name (RP2_<NAME>, the test kernel's `why` fact,
+# rp_book word 6), or EXT2 and the words of kernel/ext2's own refusal (its map, layout, size and barrier checks run
+# outside the preflight's scan: `why` stays 0 and the guest's log names the check).
+EXT2 = "ext2"
+OVERLAP = (EXT2, "two logical ranges of the journal on one physical block")
+LAYOUT = (EXT2, "a logged copy changes the volume's layout")
+BIG = (EXT2, "a journal past 262144 blocks")
+INDIRECT = (EXT2, "the test entry's replay serves an extent-mapped journal only")
+BARRIER = (EXT2, "journal requires a device flush barrier before writes")
+
+
+def rp2_reasons(root):
+    """kernel/journal's preflight reasons, {NAME: number}, from its `pub const RP2_NAME: u64 = N` lines."""
+    text = (root / "kernel/journal/journal.lu").read_text()
+    got = {m[1]: int(m[2]) for m in re.finditer(r"^pub const RP2_([A-Z]+): u64 = ([0-9]+)", text, re.M)}
+    if "NOLAST" not in got or "CROSS" not in got:
+        raise RuntimeError(f"kernel/journal/journal.lu names no RP2_ reasons: {got}")
+    return got
 
 
 def process(argv, **kw):
@@ -111,6 +129,7 @@ class Rows:
     def __init__(self, args):
         self.a = args
         self.root = Path(__file__).resolve().parents[2]
+        self.rp2 = rp2_reasons(self.root)
         self.out = args.out.resolve()
         self.out.mkdir(parents=True, exist_ok=False)
         self.failed = 0
@@ -239,11 +258,33 @@ class Rows:
 
     # --- the judgments ------------------------------------------------------------------------
 
+    def reason_name(self, why):
+        """The `why` fact by name: kernel/journal's RP2_ reason, or none (0: no preflight refusal)."""
+        if why in (0, None):
+            return "none" if why == 0 else "no fact"
+        return next((k for k, v in self.rp2.items() if v == why), f"#{why}")
+
+    def reason_wrong(self, f, text, reason):
+        """What is wrong with a refusal's reason: f's `why` against reason (an RP2 name, or (EXT2, words): no
+        preflight reason and kernel/ext2's refusal in the guest's log), or None."""
+        got = f.get("why")
+        if isinstance(reason, tuple):
+            if got != 0:
+                return f"refused for {self.reason_name(got)}, not by kernel/ext2's '{reason[1]}'"
+            if not re.search(r"ext2: refused: .*" + re.escape(reason[1]), text):
+                return f"no kernel/ext2 refusal '{reason[1]}' in the guest's log"
+            return None
+        if got != self.rp2[reason]:
+            return f"refused for {self.reason_name(got)}, not {reason}"
+        return None
+
     def refusal(self, row, cases, words=None):
-        """Each (name, image, lines, words) case's log refused: no write request at all, the image
-        unchanged byte for byte, a nonzero answer (and the named words in the guest's log)."""
+        """Each (name, image, lines, reason) case's log refused for its reason: no write request at all, the image
+        unchanged byte for byte, a nonzero answer, the refusal's reason the case names (`reason_wrong`), and the
+        named words in the guest's log. A refusal for another reason is red: the row then proves nothing of its
+        own check."""
         why, notes = [], []
-        for name, img, spec in cases:
+        for name, img, spec, reason in cases:
             if spec is not None:
                 self.mkjournal(img, spec, name)
             before = sha(img)
@@ -263,11 +304,15 @@ class Rows:
                 bad.append("the image changed")
             if words and not re.search(words, text):
                 bad.append(f"no '{words}' in the guest's log")
+            wrong = self.reason_wrong(f, text, reason)
+            if wrong:
+                bad.append(wrong)
             if bad:
                 why.append(f"{name}: " + ", ".join(bad) + f" (facts {f})")
             else:
-                notes.append(f"{name} r={f.get('r')}")
-        self.row(row, not why, "refused before any write, the image and its log as they were: "
+                said = EXT2 if isinstance(reason, tuple) else self.reason_name(f.get("why"))
+                notes.append(f"{name} r={f.get('r')} {said}")
+        self.row(row, not why, "refused before any write for its own reason, the image and its log as they were: "
                  + "; ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
 
     def j4(self):
@@ -330,7 +375,8 @@ class Rows:
         def img(name, src=None):
             return copy(src or base, self.out / (name + ".img"))
         self.refusal("WX-rp-late-bad-tag", [
-            ("late", img("late"), [start, "tx", f"write {b1} a1", f"write {blocks + 7} a2", "commit", "recover"])])
+            ("late", img("late"), [start, "tx", f"write {b1} a1", f"write {blocks + 7} a2", "commit", "recover"],
+             "RANGE")])
         # inode 8 in group 0's table at index 7 (256-byte inodes): its i_block, the root node, at 0x28.
         gd = block(base, 1)
         itb = struct.unpack_from("<I", gd, 8)[0]
@@ -351,10 +397,12 @@ class Rows:
             f.seek(itb * BS + ino8 + 0x28)
             f.write(root)
         self.refusal("WX-rp-self", [
-            ("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"]),
-            ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"]),
-            ("self-node", tree, [start, "tx", "write jnode:0 ee", f"write {tb1} a1", "commit", "recover"]),
-            ("self-alias", alias, [start, "tx", f"write {b1} a1", "commit", "recover"])])
+            ("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"],
+             "SELF"),
+            ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"], "SELF"),
+            ("self-node", tree, [start, "tx", "write jnode:0 ee", f"write {tb1} a1", "commit", "recover"], "SELF"),
+            # the journal over itself through its map: kernel/ext2's overlap check, before the scan
+            ("self-alias", alias, [start, "tx", f"write {b1} a1", "commit", "recover"], OVERLAP)])
         incompat = struct.unpack_from("<I", block(base, 0), 1024 + 0x60)[0]
         bitmap = struct.unpack_from("<I", gd, 0)[0]
         jstart = struct.unpack_from("<I", block(base, itb), ino8 + 0x28 + 12 + 8)[0]
@@ -362,32 +410,34 @@ class Rows:
         gb1 = self.free(big, 1, 4000)[0]
         self.refusal("WX-rp-layout", [
             ("layout-grow", img("layout-grow"), [start, "tx", f"patch 0 {1024 + 4} {le32(blocks + 4096)}", "commit",
-                                                 "recover"]),
+                                                 "recover"], LAYOUT),
             ("layout-feature", img("layout-feature"), [start, "tx", f"patch 0 {1024 + 0x60} {le32(incompat | 0x80)}",
-                                                       "commit", "recover"]),
+                                                       "commit", "recover"], LAYOUT),
             ("layout-bitmap", img("layout-bitmap"), [start, "tx", f"patch 1 0 {le32(bitmap + 1)}", "commit",
-                                                     "recover"]),
+                                                     "recover"], LAYOUT),
             ("layout-inode8", img("layout-inode8"), [start, "tx", f"patch {itb} {ino8 + 0x28 + 12 + 8} {le32(jstart + 1)}",
-                                                     "commit", "recover"]),
-            ("layout-big", big, [start, "tx", f"write {gb1} a1", "commit", "recover"])])
+                                                     "commit", "recover"], LAYOUT),
+            # a journal past the preflight's bound: kernel/ext2's size check, before the scan
+            ("layout-big", big, [start, "tx", f"write {gb1} a1", "commit", "recover"], BIG)])
         self.refusal("WX-rp-flags-deleted", [
             ("deleted", img("deleted"), [start, "tx", f"write {b1} a1", "tagflags 4", f"write {b2} a2", "commit",
-                                          "recover"])], words=r"DELETED")
+                                          "recover"], "DELETED")], words=r"DELETED")
         self.refusal("WX-rp-flags-unknown", [
             ("unknown", img("unknown"), [start, "tx", f"write {b1} a1", "tagflags 10", f"write {b2} a2", "commit",
-                                          "recover"])], words=r"unknown tag flag")
+                                          "recover"], "FLAG")], words=r"unknown tag flag")
         self.refusal("WX-rp-flags-uuid-cross", [
             ("uuid-cross", img("uuid-cross"), [start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2",
-                                                "crossing", "commit", "recover"])])
+                                                "crossing", "commit", "recover"], "CROSS")])
         self.refusal("WX-rp-flags-no-last", [
             ("no-last", img("no-last"), [start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit",
-                                          "recover"])])
+                                          "recover"], "NOLAST")])
         self.refusal("WX-rp-flags-revoke-overflow", [
             ("revoke-overflow", img("revoke-overflow"), [start, "feature revoke", "tx", f"write {b1} a1", "commit",
-                                                          "tx", "revokes 5000 4097", "commit", "recover"])])
+                                                          "tx", "revokes 5000 4097", "commit", "recover"], "REVOKES")])
         self.refusal("WX-rp-flags-revoke-count", [
             (f"revoke-count-{n}", img(f"revoke-count-{n}"), [start, "feature revoke", "tx", f"write {b1} a1",
-                                                             f"revoke {b2}", f"revcount {n}", "commit", "recover"])
+                                                             f"revoke {b2}", f"revcount {n}", "commit", "recover"],
+             "REVBLOCK")
             for n in (15, 4100, 18)])
 
     def map_cases(self):
@@ -433,7 +483,7 @@ class Rows:
         if len(q["runs"]) != 100 or q["nodes"] != [leaf]:
             raise RuntimeError(f"the rewritten journal is not 100 runs under one leaf: {len(q['runs'])} runs, {q['nodes']}")
         self.refusal("WX-rp-overlap-far", [
-            ("far", far, [start, "tx", f"write {b1} a1", "commit", "recover"])],
+            ("far", far, [start, "tx", f"write {b1} a1", "commit", "recover"], OVERLAP)],
             words=r"two logical ranges of the journal on one physical block")
         # An extent volume whose journal keeps its block map (made without extents, the feature set after).
         ind = self.volume("indirect", "wxRi", extents=False)
@@ -445,7 +495,7 @@ class Rows:
             raise RuntimeError(f"not an extent volume with an indirect-mapped journal: i_flags {flags:#x}, incompat {incompat:#x}")
         ib1 = self.free(ind, 1, 4000)[0]
         self.refusal("WX-rp-indirect", [
-            ("indirect", ind, [start, "tx", f"write {ib1} a1", "commit", "recover"])],
+            ("indirect", ind, [start, "tx", f"write {ib1} a1", "commit", "recover"], INDIRECT)],
             words=r"serves an extent-mapped journal only")
 
     def wraps(self):
@@ -533,6 +583,9 @@ class Rows:
                     bad.append("the failed FLUSH came after the journal superblock's write")
             if f.get("r") != -EIO:
                 bad.append(f"r={f.get('r')}")
+            wrong = self.reason_wrong(f, text, "IO")
+            if wrong:
+                bad.append(wrong)
             if block(img, p["jsb"]) != jsb_before:
                 bad.append("the journal superblock changed")
             again, facts2, _e, done2 = self.boot(name + "-again", img)
@@ -560,6 +613,9 @@ class Rows:
         bad = [x for x, c in (("the boot did not end with WX DONE", not done), (f"r={f.get('r')}", f.get("r", 0) == 0),
                               (f"{len(writes)} writes", bool(writes)), ("the image changed", sha(img) != before),
                               ("no request trace", not events)) if c]
+        wrong = self.reason_wrong(f, text, BARRIER)
+        if wrong:
+            bad.append(wrong)
         self.row("WX-rp-no-flush", not bad, "a device without FLUSH: refused before any write, the log kept"
                  + ("" if not bad else " -- wrong: " + ", ".join(bad) + f" (facts {f})"))
 
