@@ -69,14 +69,16 @@
                         log refused as damaged); when it mounts, a file
                         written there, sync(2)'d and read back, then
                         DIR unmounted (`vol: begin` … `vol: end`)
-     mounts replay DEV DIR TYPE
+     mounts replay DEV DIR TYPE [once]
                         #604's replay rows (tests/mpx6-journal.d/jr.py):
                         DEV mounted at DIR as TYPE by mount(2) three
                         times, nothing written: the first (the one that
                         replays a log), timed by the TSC as volcost's
                         are, a second, and a read-only ask (MS_RDONLY);
                         each answer said, DIR unmounted after each that
-                        mounts (`replay: begin` … `replay: end`)
+                        mounts (`replay: begin` … `replay: end`). With
+                        `once`, the first mount alone (a fault injected
+                        once must leave the disk as that mount left it)
      mounts volcost DEV DIR TYPE N
                         the same mount and umount2 N times, each
                         mount(2)'s time and /proc/meminfo's MemFree
@@ -788,11 +790,11 @@ static void tsc_rate(const char *who) {
 /* #604's replay rows: DEV mounted at DIR three times and nothing written
    there, so the image after is the replay's alone. The first mount is the
    one that replays a log; a refused log answers the same each time. */
-static void replay(const char *dev, const char *dir, const char *type) {
+static void replay(const char *dev, const char *dir, const char *type, int once) {
     static const char *const what[3] = {"first", "second", "read-only"};
     say("replay: begin\n");
     tsc_rate("replay");
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < (once ? 1 : 3); k++) {
         unsigned long fl = k == 2 ? MS_RDONLY : 0;
         long a = mono_us();
         uint64_t ca = tsc();
@@ -894,7 +896,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 5 && strcmp(argv[1], "replay") == 0) {
-        replay(argv[2], argv[3], argv[4]);
+        replay(argv[2], argv[3], argv[4], argc >= 6 && strcmp(argv[5], "once") == 0);
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "revoke") == 0) {
