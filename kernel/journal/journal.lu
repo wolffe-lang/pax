@@ -2321,7 +2321,7 @@ fn rp_rv_has(v: u64, b: u64, seq: u64) -> bool {
             return false
         }
         if x == b + 1 {
-            return rp_ord(v, r32(a + 4)) >= rp_ord(v, seq)
+            return r32(a + 4) >= seq
         }
         i = (i + 1) % RSETN
     }
