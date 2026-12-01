@@ -107,12 +107,15 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
   - *A head truly 12% slower reads green about 6% of the time, though it is past the line. One 15% slower reads
     green less than once in 1,000.*
   - *So the row tells a head well inside 10% from one well past it. It is not sharp within about 3% of the line.*
-  - *An arm misses the usable line about 3.6% of the time, so about one take in seven has an arm that is not
-    usable, and is retaken under a new name. That costs a take; it is not a false red.*
+  - *An arm misses the usable line about 3.6% of the time by the model. The A/A take's own boots put it nearer 6%
+    (two of its four arms came within half a point of the line), so about one take in five or six has an arm that
+    is not usable, and is retaken under a new name. That costs a take; it is not a false red.*
 - *The model assumes that two kernels alternated in one set share its effect. Before any judged take, an A/A take
   checks that: the base kernel in both arms, with its prediction written first.*
   - *By the model, an A/A ratio falls within 2% of 1 about nine times in ten on one firmware (four in five on both
     together), and within 3% about 98 times in 100 (96 on both).*
+  - *The A/A take held: 1.0011 on BIOS and 1.0009 on UEFI, every boot on the one kernel. Its boots, resampled the
+    same way, leave the false-red and blind-spot figures above where they were.*
 - *The Slow plant is taken the same way, the base against the plant. It is red by far.*
 - *The judge's self-check moves with it. Held: a head inside 10%, at 10%, faster than the base, and the A/A. Red: a
   head past 10%; an arm too noisy; a boot with no time; an arm short of fifteen; the pool busy or unknown; a boot of
