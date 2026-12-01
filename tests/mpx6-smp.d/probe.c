@@ -310,6 +310,8 @@ struct sh {
     volatile L mcpu; /* SMP-EXEC-LEAVE: the processor an exec-settle round's main thread said go on (-1: none found) */
     volatile U yields; /* SMP-EXEC-LEAVE: an exec-settle round's siblings give their processors up every 2 ms until go */
     volatile U hush, hushed; /* SMP-EXEC-LEAVE: the two siblings that do not exec asked to sleep; how many sleep */
+    volatile U cn, ccode, cstat; /* SMP-STOP-CONT: SIGCHLDs taken, the first one's si_code and si_status */
+    volatile U tgo, tdone; /* SMP-STOP-TTY: the background process told to write; its rounds over */
 };
 static struct sh *G;
 __attribute__((force_align_arg_pointer)) static void h_usr1(int s) { (void)s; G->hit = rdtsc(); __atomic_add_fetch(&G->count, 1, __ATOMIC_SEQ_CST); }
@@ -559,9 +561,33 @@ static void t2_sleep(void *arg) {
     G->t2 = (U)gettid(); G->tready = 1;
     for (;;) nap(10000000);
 }
+static L wait_status(L pid, int *st, L opt, U ms);
+/* pax#616: five rounds of SIGSTOP to `w`, spinning on another processor: its stop status (WUNTRACED) and the time from
+   the kill to it, the spins over the next 30 ms (held: none once the parent was told), SIGCONT and its status
+   (WCONTINUED), the spins after (resumed). A test kernel says each stop it decides beside them. */
+static void stop_rounds(L w) {
+    struct ln l, c;
+    for (int r = 0; r < 5; r++) {
+        int st = 0, st2 = 0;
+        c.n = 0; sig_cpus(&c, "w", w);
+        U t0 = rdtsc();
+        sc(NR_KILL, w, SIGSTOP, 0);
+        L a = wait4(w, &st, WUNTRACED, 0); /* blocking: a poll would round the report up to a tick */
+        U t1 = rdtsc();
+        U s0 = G->spins; nap(30000000); U s1 = G->spins;
+        sc(NR_KILL, w, SIGCONT, 0);
+        L b = wait4(w, &st2, WCONTINUED, 0);
+        nap(30000000); U s2 = G->spins;
+        l.n = 0; ls(&l, "SMP-SIGNAL stop "); ld(&l, (U)r); ls(&l, " pid "); lsd(&l, w);
+        ls(&l, " status "); lx(&l, a == w ? (U)st : 0xdead); ls(&l, " stop-us "); ld(&l, us_of(t1 - t0));
+        ls(&l, " cont status "); lx(&l, b == w ? (U)st2 : 0xdead);
+        ls(&l, s1 == s0 ? " held yes" : " held no"); ls(&l, s2 > s1 ? " resumed yes" : " resumed no");
+        c.b[c.n] = 0; ls(&l, c.b); le(&l);
+    }
+}
 static void row_signal(int samples) {
     struct ln l, c;
-    int st = 0, st2 = 0;
+    int st = 0;
     /* step 5's witness: each processor's RESCHEDs taken across the row (one snapshot before, one after) */
     static struct snap r0, r1;
     take(&r0);
@@ -577,14 +603,7 @@ static void row_signal(int samples) {
         if (got) ld(&l, us_of(G->hit - t0)); else lc(&l, '-');
         c.b[c.n] = 0; ls(&l, c.b); le(&l);
     }
-    sc(NR_KILL, w, SIGSTOP, 0);
-    L a = wait4(w, &st, WUNTRACED, 0);
-    U s0 = G->spins; nap(30000000); U s1 = G->spins;
-    sc(NR_KILL, w, SIGCONT, 0);
-    L b = wait4(w, &st2, WCONTINUED, 0);
-    nap(30000000); U s2 = G->spins;
-    l.n = 0; ls(&l, "SMP-SIGNAL stop status "); lx(&l, a == w ? (U)st : 0xdead); ls(&l, " cont status "); lx(&l, b == w ? (U)st2 : 0xdead);
-    ls(&l, s1 == s0 ? " held yes" : " held no"); ls(&l, s2 > s1 ? " resumed yes" : " resumed no"); le(&l);
+    stop_rounds(w);
     sc(NR_KILL, w, SIGKILL, 0);
     wait4(w, &st, 0, 0);
     on(SIGUSR1, 0);
@@ -2574,6 +2593,189 @@ static void mem_ptyrun(void) {
     }
     l.n = 0; ls(&l, "SMP-MEM ptyrun cases 9 ok "); ld(&l, good); le(&l);
 }
+/* --- a stop's report (pax#616): the test kernel's stop kinds ----------------------------------------------------
+   stop-plain (no word): the five stop rounds, then SMP-STOP-TTY. stop-late (`pax.stoplate=MS`, a stopped process's
+   running threads held in ring 3 MS ms): the five rounds, SMP-STOP-SEAM and SMP-STOP-CONT. */
+#define NR_SETPGID 109
+#define NR_WAITID 247
+#define TOSTOP_FLAG 0x100u
+/* /proc/<pid>/stat's state letter, the one after the name's closing parenthesis; '?' when it cannot be read */
+static char stat_letter(L pid) {
+    char path[32] = "/proc/", buf[256];
+    int i = 6;
+    char t[20];
+    int k = 20;
+    U v = (U)pid;
+    do { t[--k] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (k < 20) path[i++] = t[k++];
+    const char *tail = "/stat";
+    while (*tail) path[i++] = *tail++;
+    path[i] = 0;
+    L fd = sc(NR_OPEN, path, 0, 0);
+    if (fd < 0) return '?';
+    L n = sc(NR_READ, fd, buf, sizeof buf - 1);
+    sc(NR_CLOSE, fd, 0, 0);
+    if (n <= 0) return '?';
+    L close = -1;
+    for (L j = 0; j < n; j++) if (buf[j] == ')') close = j;
+    return close >= 0 && close + 2 < n ? buf[close + 2] : '?';
+}
+/* SMP-STOP-SEAM: inside the word's window, right after SIGSTOP, the state letter and wait4(WNOHANG|WUNTRACED) (`wait 0`:
+   nothing to report yet); then, once the stop is reported (blocking, unless the first look already had it), the letter
+   again and the status. Three rounds, the target continued between them. */
+static void seam_rounds(void) {
+    struct ln l;
+    L w = spinner();
+    nap(20000000);
+    for (int r = 0; r < 3; r++) {
+        int st = 0, st2 = 0, st3 = 0;
+        sc(NR_KILL, w, SIGSTOP, 0);
+        char now = stat_letter(w);
+        L q = wait4(w, &st, WUNTRACED | WNOHANG, 0);
+        L a = q == w ? w : wait4(w, &st2, WUNTRACED, 0);
+        char then = stat_letter(w);
+        l.n = 0; ls(&l, "SMP-STOP-SEAM round "); ld(&l, (U)r); ls(&l, " pid "); lsd(&l, w); ls(&l, " at-once "); lc(&l, now);
+        ls(&l, " wait "); if (q == w) lx(&l, (U)st); else lsd(&l, q);
+        ls(&l, " reported "); lc(&l, then); ls(&l, " status "); lx(&l, a == w ? (U)(q == w ? st : st2) : 0xdead); le(&l);
+        sc(NR_KILL, w, SIGCONT, 0);
+        wait_status(w, &st3, WCONTINUED, 2000);
+        nap(20000000);
+    }
+    int st = 0;
+    sc(NR_KILL, w, SIGKILL, 0);
+    wait4(w, &st, 0, 0);
+    say("SMP-STOP-SEAM done");
+}
+/* the SIGCHLD handler of SMP-STOP-CONT (SA_SIGINFO): the count, the first one's si_code and si_status */
+__attribute__((force_align_arg_pointer)) static void h_chldinfo(int sig, void *info, void *uc) {
+    (void)sig; (void)uc;
+    int *i = (int *)info;
+    if (__atomic_add_fetch(&G->cn, 1, __ATOMIC_SEQ_CST) == 1) { G->ccode = (U)i[2]; G->cstat = (U)i[6]; }
+}
+static const char *cld_name(U c) {
+    return c == 1 ? "CLD_EXITED" : c == 2 ? "CLD_KILLED" : c == 3 ? "CLD_DUMPED" : c == 4 ? "CLD_TRAPPED" :
+           c == 5 ? "CLD_STOPPED" : c == 6 ? "CLD_CONTINUED" : "other";
+}
+/* SMP-STOP-CONT: inside the window, SIGSTOP and SIGCONT at once; what the parent is then told: its SIGCHLDs over 50 ms
+   (the first one's code and status) and waitid's WSTOPPED|WCONTINUED|WNOHANG answer. Linux told nothing in 2000 of
+   2000 back-to-back rounds (the pool's reading). Three rounds, each left to settle before the next. */
+static void cont_rounds(void) {
+    struct ln l;
+    struct ksa a = { (void (*)(int))h_chldinfo, 0x04000004ul, smp_restorer, 0 }; /* SA_RESTORER | SA_SIGINFO */
+    sc6(NR_SIGACTION, 17, (L)&a, 0, 8, 0, 0);
+    L w = spinner();
+    nap(20000000);
+    for (int r = 0; r < 3; r++) {
+        int info[32];
+        G->cn = 0; G->ccode = 0; G->cstat = 0;
+        sc(NR_KILL, w, SIGSTOP, 0);
+        sc(NR_KILL, w, SIGCONT, 0);
+        nap(50000000);
+        for (int j = 0; j < 32; j++) info[j] = 0;
+        L x = sc6(NR_WAITID, 1, w, (L)info, WUNTRACED | WCONTINUED | WNOHANG, 0, 0);
+        U n = G->cn, code = G->ccode, stat = G->cstat;
+        l.n = 0; ls(&l, "SMP-STOP-CONT round "); ld(&l, (U)r); ls(&l, " pid "); lsd(&l, w); ls(&l, " sigchld ");
+        if (!n) ls(&l, "none"); else { ls(&l, cld_name(code)); lc(&l, '/'); ld(&l, stat); if (n > 1) { lc(&l, '+'); ld(&l, n - 1); } }
+        ls(&l, " waitid ");
+        if (x < 0) { ls(&l, "errno-"); ld(&l, (U)-x); } else if (!info[4]) ls(&l, "none"); else ls(&l, cld_name((U)info[2]));
+        le(&l);
+        /* settle: past the word's window and the target's next tick, any report left taken */
+        nap(60000000);
+        int st = 0;
+        while (wait4(w, &st, WUNTRACED | WCONTINUED | WNOHANG, 0) == w) {}
+    }
+    int st = 0;
+    sc(NR_KILL, w, SIGKILL, 0);
+    wait4(w, &st, 0, 0);
+    on(17, 0);
+    say("SMP-STOP-CONT done");
+}
+/* SMP-STOP-TTY: the terminal's background rule on a process of three threads. On a fresh pty, a session leader (the
+   shell) takes the slave as its controlling terminal with its own group in the foreground, and forks the job, a group
+   of its own (in the background): two threads spin, its main thread reads the slave (SIGTTIN). The shell waits for the
+   stop, reads held over 30 ms, puts the job in the foreground, continues it, and writes it a byte, which ends the read;
+   then, the shell's group in the foreground again and TOSTOP set, the job's main thread writes the slave (SIGTTOU), and
+   the same. The shell prints both rounds and ends. */
+static void tty_spin(void *arg) { (void)arg; for (;;) G->spins++; }
+static void tty_rows(void) {
+    struct ln l;
+    L m, s;
+    if (pt_open(&m, &s, 0) < 0) { say("SMP-STOP-TTY no pty"); say("SMP-STOP-TTY done"); return; }
+    sc(NR_CLOSE, s, 0, 0);
+    G->tgo = 0; G->tdone = 0; G->spins = 0;
+    L sh = fork();
+    if (sh == 0) {
+        sc(NR_SETSID, 0, 0, 0);
+        on(22, (void (*)(int))1); /* SIGTTOU ignored, as a shell does: it sets the foreground from the background */
+        L s2 = sc(NR_OPEN, pt_path, PO_RDWR, 0);
+        int me = (int)getpid();
+        if (s2 < 0 || pt_ioctl(s2, TIOCSCTTY, 0) < 0 || pt_ioctl(s2, TIOCSPGRP, &me) < 0 || pt_mode(s2, 1, 0, 0) < 0) exit_group(3);
+        L job = fork();
+        if (job == 0) {
+            on(22, 0); /* the job takes SIGTTOU at its default (the shell's ignore is inherited) */
+            sc(NR_SETPGID, 0, 0, 0);
+            struct thr t1, t2;
+            spawn(&t1, tty_spin, 0);
+            spawn(&t2, tty_spin, 0);
+            nap(20000000);
+            char b[8];
+            sc(NR_READ, s2, b, 1); /* background: SIGTTIN stops the job; continued in the foreground, the shell's byte */
+            while (!G->tgo) nap(1000000);
+            sc(NR_WRITE, s2, "w", 1); /* background under TOSTOP: SIGTTOU stops it; continued in the foreground, written */
+            while (!G->tdone) nap(1000000);
+            exit_group(0);
+        }
+        sc(NR_SETPGID, job, job, 0);
+        int jg = (int)job, st = 0, st2 = 0;
+        for (int r = 0; r < 2; r++) {
+            int sig = r ? 22 : 21;
+            L a = wait_status(job, &st, WUNTRACED, 2000);
+            U s0 = G->spins; nap(30000000); U s1 = G->spins;
+            pt_ioctl(s2, TIOCSPGRP, &jg);
+            sc(NR_KILL, job, SIGCONT, 0);
+            L b = wait_status(job, &st2, WCONTINUED, 2000);
+            nap(30000000); U s2c = G->spins;
+            if (!r) sc(NR_WRITE, m, "x\n", 2); /* canonical: the line ends the job's read */
+            l.n = 0; ls(&l, "SMP-STOP-TTY round "); ld(&l, (U)r); ls(&l, " sig "); ld(&l, (U)sig); ls(&l, " pid "); lsd(&l, job);
+            ls(&l, " status "); lx(&l, a == job ? (U)st : 0xdead); ls(&l, " cont status "); lx(&l, b == job ? (U)st2 : 0xdead);
+            ls(&l, s1 == s0 ? " held yes" : " held no"); ls(&l, s2c > s1 ? " resumed yes" : " resumed no"); le(&l);
+            if (!r) {
+                nap(20000000);
+                pt_ioctl(s2, TIOCSPGRP, &me);
+                struct ktermios t;
+                if (pt_ioctl(s2, TCGETS, &t) == 0) { t.lflag |= TOSTOP_FLAG; pt_ioctl(s2, TCSETS, &t); }
+                G->tgo = 1;
+            }
+        }
+        G->tdone = 1;
+        st = 0;
+        wait_status(job, &st, 0, 2000);
+        exit_group(0);
+    }
+    int st = 0;
+    wait_status(sh, &st, 0, 5000);
+    sc(NR_CLOSE, m, 0, 0);
+    say("SMP-STOP-TTY done");
+}
+static void row_stop_kind(int late) {
+    G = shared_page();
+    L w = spinner();
+    nap(20000000);
+    stop_rounds(w);
+    int st = 0;
+    sc(NR_KILL, w, SIGKILL, 0);
+    wait4(w, &st, 0, 0);
+    say("SMP-SIGNAL done");
+    G = shared_page();
+    if (late) {
+        seam_rounds();
+        G = shared_page();
+        cont_rounds();
+    } else {
+        tty_rows();
+    }
+}
+
 static void row_memory(void) {
     M = shared_page();
     on(SIGSEGV, h_mseg);
@@ -2656,6 +2858,10 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();
+        } else if (same(mode, "stopplain")) {
+            row_stop_kind(0); /* pax#616 */
+        } else if (same(mode, "stoplate")) {
+            row_stop_kind(1); /* pax#616 */
         } else if (same(mode, "memory")) {
             row_memory(); /* ends with the end (reboot(2) halt) */
         } else if (same(mode, "rows")) {
