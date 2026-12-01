@@ -17,7 +17,8 @@ journal is in one run per indirect block, plus one per block group it crosses. M
 | 1 GiB, 1 KiB, `-J size=256` | 262144 | 1057 | 1029 |
 
 Every ext3 volume mke2fs makes with its defaults at 32 GiB or more did not mount. A root installed by PAX was not
-affected: its 4096-block journal is written first, as one run.
+affected: its 4096-block journal is written first, as one run. The same table held an ext4 volume's journal (an
+extent volume, mounted read-only): one in more than 64 pieces was refused by name.
 
 ## The change
 
@@ -96,6 +97,14 @@ The rows are in tests/mpx6-journal (`--only jp`, jp.py), each through mount(2) o
 
 Before the change, all of these but JP-runs-cost were red on trunk, for the 64-run refusal alone. JP-layout was red
 because the storage was not there.
+
+**One existing row moves.** tests/mpx6-ext2's extent rows held trunk's refusal of an ext4 volume whose journal is
+in 65 pieces (xr-fixture.py's J-journal_runs): EINVAL on a read-only ask and on a read-write ask, each with a line
+naming the journal. That refusal was the 64-run table's, not the volume's. ext4 maps a journal through its extent
+tree, with any number of extents, and the copy is otherwise the clean volume. With the change it mounts read-only,
+its file reads as made, a read-write ask is mounted read-only as on every extent volume, and no refusal line names
+it (XR-journal-runs, its -read, -umount, -rw-ask, -rw-umount, -e2fsck and -unrefused rows, in place of
+XR-state-journal_runs-ro, -rw and -named). The disk is unchanged after the boot, as before.
 
 ## Plants, one hunk each on the change
 
