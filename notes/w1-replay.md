@@ -153,9 +153,14 @@ Now every refusal case names its reason. A refusal for any other reason is red.
   the scan. For those, `why` stays 0 and the guest's log must name the check.
 
 The red-first step for the reason check itself: the commit that adds the check expects NOLAST of the two-block log,
-so the row must go red there, refused for CROSS. That is predicted here, before any run; the run's result is to be
-added. The next commit names CROSS for that log and adds a one-block case, whose walk runs through the zero tail to
-byte 4092 (12 + 24 + 24 x 169), where only the end refuses it.
+so the row must go red there, refused for CROSS. It did, on its one run at that commit: `no-last: refused for CROSS,
+not NOLAST` (facts why=4, r=-22), every other row passing with the reason the table below names. The next commit
+names CROSS for that log and adds a one-block case, whose walk runs through the zero tail to byte 4092
+(12 + 24 + 24 x 169), where only the end refuses it. Under the nolast plant that case went red as predicted: r=0,
+the transaction dropped as uncommitted and the log emptied (two writes, the image changed), refused for none.
+
+A passing case's line names the reason it matched: the RP2 name, or kernel/ext2's words in quotes, so WX-rp-layout's
+size case reads apart from its four logged-copy cases.
 
 | Row | Case | Reason |
 |---|---|---|
