@@ -289,6 +289,7 @@ class Rows:
         self.failed = False
         self.big4k = None
         self.pax_cost = (None, None)
+        self.pax_accel = None
 
     def row(self, name, ok, detail):
         print(f"{'PASS' if ok else 'FAIL'} {name} {self.a.firmware}: {detail}", flush=True)
@@ -311,7 +312,10 @@ class Rows:
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         disk.unlink()
         text = serial_norm(serial.read_text(errors="replace")) if serial.exists() else ""
-        return parse(text, r.returncode)
+        d = parse(text, r.returncode)
+        m = re.search(r"; accel ([a-z]+);", r.stdout + r.stderr)  # qemu-halt's HALTED line: kvm or tcg
+        d["accel"] = m[1] if m else None
+        return d
 
     def mounted_why(self, d):
         """Why a boot did not mount, write, read back and unmount the volume: [] when it did."""
@@ -555,6 +559,7 @@ class Rows:
                     why.append(f"warm median mount {int(statistics.median(us[1:]))} µs, over trunk's {bmed} + "
                                f"max(2 × {bspread}, 300) = {limit}")
         self.pax_cost = (frames, us)
+        self.pax_accel = pax.get("accel") if pax else None
         self.row("JP-runs-cost", not why, "; ".join(why) if why else
                  (f"PAX's one-run journal: {detail}; " +
                   ("no baseline recorded: recorded here, nothing compared" if COST_BASELINE is None else
@@ -569,11 +574,15 @@ class Rows:
         if big is None:
             why.append("JP-big-journal's 4 KiB case did not boot")
         frames, us = self.cost_of(big, why) if big else (None, None)
-        extra = None
+        extra, note = None, ""
         if us and pax[1]:
             extra = int(statistics.median(us[1:]) - statistics.median(pax[1][1:]))  # warm against warm
             lo, hi = COST_1G_EXTRA_US
-            if not lo <= extra <= hi:
+            acc = (big.get("accel"), self.pax_accel)
+            if acc != ("kvm", "kvm"):
+                # the band is a KVM guest's: under TCG every instruction is emulated, and a time says nothing of it
+                note = f"; not judged: the boots ran under {acc[0]} and {acc[1]}, and the band is KVM's"
+            elif not lo <= extra <= hi:
                 why.append(f"the 1 GiB journal's mount takes {extra} µs more than PAX's, outside the predicted {lo} to {hi}")
         elif not why:
             why.append("no PAX baseline in this run (JP-runs-cost)")
@@ -581,7 +590,7 @@ class Rows:
                                      f"(predicted {COST_1G_EXTRA_US[0]} to {COST_1G_EXTRA_US[1]})")
         self.row("JP-runs-cost-1g", not why, "; ".join(why) if why else
                  f"a 1 GiB journal ({nruns} runs) mounts {extra} µs slower than PAX's 4096-block one "
-                 f"(predicted {COST_1G_EXTRA_US[0]} to {COST_1G_EXTRA_US[1]} µs)")
+                 f"(predicted {COST_1G_EXTRA_US[0]} to {COST_1G_EXTRA_US[1]} µs){note}")
 
 
 # --- selftest -----------------------------------------------------------------------------------------------------
