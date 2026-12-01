@@ -82,6 +82,7 @@ LEGACY_RECOVER_US = {"bios": None, "uefi": None}
 RECOVER_SLACK = 0.10
 RECOVER_USABLE = 0.065  # (notes/ext3-replay.md, after r604t1) a figure is usable when the median of its nine boots is within this of their minimum
 RECOVER_BOOTS = 9
+RECOVER_OTHERS = 10.0  # (notes/ext3-replay.md, after r604u1) a nosync set whose mean other-CPU busy share passes this is not usable
 RECOVER_TAGS = 23300
 RECOVER_PER_TX = 500
 
@@ -156,6 +157,36 @@ def disk_for(path):
     except OSError:
         return None
     return real.parent.name if (real / "partition").exists() else real.name
+
+
+def cpu_times():
+    """/proc/stat's per-CPU lines: CPU number -> (busy, total) jiffies (busy: all but idle and iowait)."""
+    out = {}
+    try:
+        for line in open("/proc/stat"):
+            m = re.match(r"cpu(\d+) (.*)", line)
+            if m:
+                v = [int(x) for x in m[2].split()][:8]
+                out[int(m[1])] = (sum(v) - v[3] - (v[4] if len(v) > 4 else 0), sum(v))
+    except OSError:
+        pass
+    return out
+
+
+def others_busy(before, after):
+    """The busy share (%) of the CPUs outside this process's own (the other blocks') between two readings; None
+    when unknown."""
+    try:
+        mine = os.sched_getaffinity(0)
+    except (AttributeError, OSError):
+        return None
+    busy = total = 0
+    for c, (b1, t1) in after.items():
+        if c in mine or c not in before:
+            continue
+        busy += b1 - before[c][0]
+        total += t1 - before[c][1]
+    return round(100 * busy / total, 1) if total else None
 
 
 def disk_delta(dev, before, after, secs):
@@ -263,9 +294,11 @@ def figure(times):
     return mn, md, mx, spread, spread <= RECOVER_USABLE
 
 
-def judge_figure(times, base_us):
+def judge_figure(times, base_us, others=None):
     """JP-recover-time's judge on a timed block: (True|False|None, why). The figure is the minimum of the timed boots,
-    judged only when usable (their median within 6.5% of it); None when there is no baseline (printed, not judged)."""
+    judged only when usable: their median within 6.5% of it, and, when `others` (each boot's other-CPU busy share)
+    is given, the pool idle (its mean at most RECOVER_OTHERS, none unknown). None when there is no baseline (printed,
+    not judged)."""
     f = figure(times)
     if f is None:
         return False, f"a timed boot gave no recovery time ({times})"
@@ -273,6 +306,13 @@ def judge_figure(times, base_us):
     told = f"the minimum {mn} µs (median {md}, max {mx}, spread {spread:.1%})"
     if not usable:
         return False, f"not usable: {told}, the median more than {RECOVER_USABLE:.1%} over the minimum"
+    if others is not None:
+        if any(o is None for o in others):
+            return False, f"not usable: {told}; the other blocks' CPU share unknown for a boot"
+        mo = statistics.mean(others)
+        told += f", the other blocks' CPUs {mo:.1f}% busy"
+        if mo > RECOVER_OTHERS:
+            return False, f"not usable: {told}, more than {RECOVER_OTHERS:.0f}%: the pool was not idle"
     if base_us is None:
         return None, f"{told}; no legacy baseline committed: not judged"
     if mn <= base_us * (1 + RECOVER_SLACK):
@@ -412,11 +452,13 @@ class Rows:
         for x in drive:
             argv += ["--qemu", x]
         if host:
-            hdev, l0, s0, h0 = disk_for(img), loadavg(), diskstats(), time.monotonic()
+            hdev, l0, s0, c0, h0 = disk_for(img), loadavg(), diskstats(), cpu_times(), time.monotonic()
         r = process(argv + [disk], capture_output=True, text=True)
+        others = None
         if host:
-            l1, s1, secs = loadavg(), diskstats(), time.monotonic() - h0
-            print(f"JR-HOST {name} load {l0} {l1} {disk_delta(hdev, s0, s1, secs)}", flush=True)
+            l1, s1, c1, secs = loadavg(), diskstats(), cpu_times(), time.monotonic() - h0
+            others = others_busy(c0, c1)
+            print(f"JR-HOST {name} load {l0} {l1} {disk_delta(hdev, s0, s1, secs)} others_busy {others}%", flush=True)
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         disk.unlink()
         stats = None
@@ -430,6 +472,7 @@ class Rows:
         d = parse(text, r.returncode)
         m = re.search(r"; accel ([a-z]+);", r.stdout + r.stderr)  # qemu-halt's HALTED line: kvm or tcg
         d["accel"] = m[1] if m else None
+        d["others"] = others
         self.boots += 1
         print(f"JR-BOOT {name} {time.monotonic() - t0:.1f} s", flush=True)
         return d, stats
@@ -839,9 +882,12 @@ class Rows:
             self.witness("recover-time", f"{name}: {self.answers(d)}; accel {d['accel']}; "
                          f"{'host sync ignored' if not sync else 'host sync kept'}; {us} µs")
             img.unlink()
+            shares.setdefault(sync, []).append(d.get("others"))
             return us
 
+        shares = {}
         warm = one("recover-time-warm", False)
+        shares.clear()  # the warm-up's share is not the sets'
         print(f"JR-RECOVER {fw} warm-up {warm}", flush=True)
         nosync, synced = [], []
         for k in range(1, RECOVER_BOOTS + 1):
@@ -856,9 +902,15 @@ class Rows:
                 print(f"JR-RECOVER {fw} {label} min None of {times}", flush=True)
                 continue
             mn, md, mx, spread, usable = f
+            sh = shares.get(label == "sync", [])
+            known = [o for o in sh if o is not None]
+            mo = statistics.mean(known) if known and len(known) == len(sh) else None
+            if label == "nosync":
+                usable = usable and mo is not None and mo <= RECOVER_OTHERS
             print(f"JR-RECOVER {fw} {label} min {mn} median {md} max {mx} spread {spread:.1%} "
-                  f"usable {'yes' if usable else 'no'} of {times}", flush=True)
-        ok, why = judge_figure(nosync, LEGACY_RECOVER_US.get(fw))
+                  f"usable {'yes' if usable else 'no'} others_busy {mo if mo is None else round(mo, 1)}% of {times}",
+                  flush=True)
+        ok, why = judge_figure(nosync, LEGACY_RECOVER_US.get(fw), shares.get(False, []))
         if bad:
             ok, why = False, why + " -- wrong: " + "; ".join(bad)
         if timed:
@@ -921,6 +973,11 @@ def selftest(out):
                                     ("nine-no-time", [1000] * 8 + [None], 1000, False),
                                     ("nine-no-baseline", [1000 + t for t in tight], None, None)):
         got, why = judge_figure(times, base)
+        say(f"judge-{name}", got is want, f"{got} ({why})")
+    # the pool's idleness (after r604u1): the same tight nine with the other blocks' CPUs quiet, and busy
+    for name, others, want in (("nine-quiet-pool", [2.0] * 9, True), ("nine-busy-pool", [30.0] * 9, False),
+                               ("nine-pool-unknown", [2.0] * 8 + [None], False)):
+        got, why = judge_figure([1050 + t for t in tight], 1000, others)
         say(f"judge-{name}", got is want, f"{got} ({why})")
     d = parse("replay: begin\nreplay: tsc 2000 per 1 us\n"
               "replay: first mount(/dev/vdb, /mnt, ext3, 0x0) = -1 EUCLEAN us 3 tsc 4000\n"
