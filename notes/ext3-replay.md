@@ -16,6 +16,15 @@ rows are added (JP-runs, JP-errno, JP-copies, JP-layout-wide), and a `jind:LAST`
 - *JP-big-journal-log moves from red to held, since the mount now takes its runs.*
 - *JP-self's `jind:LAST` case is now written into the journal's map like the other three, not refused at mount.*
 
+*Amended again 2026-12-01, before any row or change existed. Two rows the contract names were missing from this list.*
+- *JP-revoke-parts is added. Its replay runs in two parts, so the base's 4096 table answers it with -EIO: red.*
+- *JP-recover-time is added as a timed measurement row.*
+  - *It compares this change's recovery mount with the legacy replay's on the same image. At the base the mount is the
+    legacy replay, so the row has no red of its own there, and it is judged only at the head, on a block kept for
+    timed work.*
+  - *A row never seen red is not a gate. So it gets two ways to fail: a sixth plant that slows the apply, and a
+    self-check of its judge on made-up times.*
+
 Base: `9d6abaa2`, the extent-journal replay preflight (notes/w1-replay.md) on the extent admission change
 (notes/w1-reservation.md), on trunk `c104afd1` with #609's runs (notes/ext3-runs.md). The first prediction's base was `94f0e9e2`, the same preflight before #609. Issue: #604
 (and #418 for the sequence wrap).
@@ -129,6 +138,8 @@ footprint. The first prediction's column was for `94f0e9e2`; where the two diffe
 | JP-self | tags naming journal block 9, the journal superblock, `jind:0`, and `jind:LAST` on the 4 KiB 262144-block volume: each refused | FAIL: written into the journal, all four (at `94f0e9e2` the `jind:LAST` case was refused at mount for its runs) |
 | JP-revoke-many | 20,201 distinct revocations in one transaction, and 40,000 in three (two parts): replayed as e2fsck | FAIL: refused with -EIO (the 4096 table) |
 | JP-revoke-count | revocation counts 15, 4100 and 18: refused by name with -117 | FAIL: -EIO |
+| JP-revoke-parts | more than 32,768 revocation records, so the replay runs in two parts by a hash of the home block. Home block X is tagged in transaction 1 and revoked in transaction 3, with X's hash in one part and the tag's log position and the revocation block's in others: X not replayed, every other block as e2fsck -fy | FAIL: refused with -EIO (the 4096 table) |
+| JP-recover-time | W1's log shape (about 23,300 tags) on the 4 KiB 262144-block volume (265 runs): the recovery mount's time with this change, within 10% of the legacy replay's on the same image. The legacy time is measured by this row at the base in the red take, and committed as its baseline before the change, as JP-runs-cost's baseline was | no red of its own (the mount is the legacy replay); judged only at the head, on a timed block |
 | JP-layout-logged | a logged superblock grown by 4096 blocks, an added incompat bit, a moved bitmap, inode 8's map moved: each refused by name before any write | FAIL: applied |
 | JP-big-journal-log | the 262144-block journal at 1 KiB (`-J size=256`, about 1028 map blocks), sparse with `lazy_journal_init`, with a committed log: replayed as e2fsck (the 4 KiB journal's committed log is trunk's JP-runs-lookup) | PASS (at `94f0e9e2`: FAIL, refused at mount, more than 64 runs) |
 | JP-copies | a log of 3,000 small transactions, each logging the same descriptor block: replayed as e2fsck | PASS (today's walk keeps no copies) |
@@ -141,9 +152,12 @@ footprint. The first prediction's column was for `94f0e9e2`; where the two diffe
 | JP-rescue | the same disk from the rescue entry: fsck.ext2 reports it, exit 4, the disk unchanged; then the normal entry still refuses | FAIL: the normal entry boots |
 | WX-rp-flags-deleted | the extent path's DELETED tag: replayed as e2fsck -fy (its witness changes from a refusal) | FAIL: refused |
 
-That is fifteen rows red and ten held, three of the held being J4's groups. At `94f0e9e2` it was seventeen and nine:
+That is sixteen rows red and ten held, three of the held being J4's groups, and one timed measurement row,
+JP-recover-time, outside the split. At `94f0e9e2` it was seventeen and nine:
 - JP-runs left the list, since it is trunk's and green;
-- JP-big-journal-log moved to held.
+- JP-big-journal-log moved to held;
+- JP-revoke-parts was added, red;
+- JP-recover-time was added outside the split.
 
 JP-copies, JP-layout-wide and JP-big-journal-log hold today only because today's walk keeps no tables of its own.
 They keep the preflight from bringing its tables back, the 128 map blocks among them. Every red row is red for the
@@ -167,5 +181,17 @@ band, both measured on clean mounts, must not move.
 - **No LAST_TAG:** a descriptor without one ends at its block's end. JP-flags-no-last fails.
 - **Empty first:** the empty log is written before the first home write. JP-cut-replay and JP-EIO fail, the same
   ordering seen from two sides.
+- **Slow:** the apply waits 1 ms after each home write, about 23 s over JP-recover-time's 23,300 tags, far past 10%.
+  JP-recover-time fails, and it alone.
+  - The other rows' logs hold a few blocks, so they gain milliseconds.
+  - JP-copies' 3,000 transactions gain about 3 s, inside its boot's time.
+  - JP-revoke-many's and JP-revoke-parts' logs are revocations, with few tags.
+
+**JP-recover-time's judge is checked on made-up times before any take.** Its selftest feeds it pairs of times:
+- one inside 10%, and one at exactly 10%: held;
+- one past 10%: red;
+- a head time missing, or a mount that did not answer 0: red by name.
+
+A judge that cannot say red fails its selftest.
 
 Each plant's rows are checked against a model of the walks before any run.
