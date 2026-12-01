@@ -154,7 +154,12 @@
 #       Each case is the pinned mke2fs's ext3 volume with a log
 #       tools/mkjournal writes; a copy replayed by the pinned e2fsck -fy is
 #       the reference (notes/ext3-replay.md, row by row). JP-recover-time's
-#       time is judged only with PAX_JR_TIME=1, on a timed block. After the
+#       time is judged only with PAX_JR_TIME=1, on a timed block, in a
+#       paired take: the base kernel against this tree's. With --only jr,
+#       PAX_JR_BASE_SRC names a checkout of the base commit; its own
+#       tools/build-kernel builds the base's kmain_console, which goes onto
+#       a jr disk made with this tree's archive, and jr.py gets both
+#       (PAX_JR_RECOVER=aa boots the base kernel in both arms). After the
 #       WXR rows in a full run, and alone with --only jr.
 #
 # The UEFI leg needs OVMF (SKIPPED LOUDLY without it unless
@@ -299,11 +304,13 @@ jp_rows() { # tier leg kernel disk
     [ "$jrc" = 0 ] && say "PASS JP $1 $2: the ext3 journal through the mount" || bad "JP $1 $2: jp.py exit $jrc (its rows above)"
 }
 
-# #604's replay rows for one tier and firmware: jr.py on the tier's `jr` and `jr1` disks.
-jr_rows() { # tier leg kernel disk disk-once
-    local out=$PAX_BUILD/mpx6-journal-jr-$1-$2 jrc=0
+# #604's replay rows for one tier and firmware: jr.py on the tier's `jr` and `jr1` disks, and the base's kernel and
+# jr disk when given (JP-recover-time's paired take).
+jr_rows() { # tier leg kernel disk disk-once [base-kernel base-disk]
+    local out=$PAX_BUILD/mpx6-journal-jr-$1-$2 jrc=0 base=()
+    [ $# -lt 7 ] || base=(--base-kernel "$6" --base-disk "$7")
     rm -rf "$out"
-    python3 -I "$D/jr.py" --kernel "$3" --disk "$4" --disk-once "$5" --firmware "$2" "$out" || jrc=$?
+    python3 -I "$D/jr.py" --kernel "$3" --disk "$4" --disk-once "$5" ${base[@]+"${base[@]}"} --firmware "$2" "$out" || jrc=$?
     [ "$jrc" = 0 ] && say "PASS JR $1 $2: the ext3 journal's replay through the mount" || bad "JR $1 $2: jr.py exit $jrc (its rows above)"
 }
 
@@ -320,6 +327,16 @@ if [ "$only" = jr ]; then
     sed 's/^/  program: /' "$work/probes.txt" >&2
     printf 'px68: /etc/motd on a journalled root\n' > "$work/motd"
     why+=$(jr_archive)
+    base_src=${PAX_JR_BASE_SRC:-}
+    if [ -n "$base_src" ]; then
+        if [ -x "$base_src/tools/build-kernel" ] && [ -f "$base_src/kernel/kmain_console.lu" ] \
+            && base_commit=$(git -C "$base_src" rev-parse --verify -q HEAD); then
+            say "base: $base_src at $base_commit$([ -z "$(git -C "$base_src" status --porcelain --untracked-files=no)" ] || printf ' (dirty)')"
+        else
+            why+=" PAX_JR_BASE_SRC $base_src is not a pax checkout;"
+            base_src=
+        fi
+    fi
     for tier in $tiers; do
         flag=(); [ "$tier" = release ] && flag=(--release)
         mkdir -p "$work/$tier/disks"
@@ -335,8 +352,22 @@ if [ "$only" = jr ]; then
             cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
+        # JP-recover-time's base arm: the base checkout's own build-kernel on its own kernel, onto a jr disk with this
+        # tree's archive, so only the kernel differs between the arms
+        [ -n "$base_src" ] || continue
+        mkdir -p "$work/$tier/base"
+        log=$work/$tier/base/kmain_console.build-kernel.log
+        if elf=$("$base_src/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$base_src/kernel/kmain_console.lu" "$work/$tier/base" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier base kmain_console: elf $(sha256_of "$elf")"
+            make_disk "$work/$tier/base/jr.img" "$work/jr.cpio" "px604-jr" \
+                || why+=" mkdisk base jr $tier: $(tail -n 2 "$work/$tier/base/jr.img.mkdisk.txt" | tr '\n' '|');"
+        else
+            cat "$log" >&2
+            why+=" $tier base kmain_console: $base_src/tools/build-kernel;"
+        fi
     done
-    [ -z "$why" ] && say "PASS J0 (jr): the probe static, kmain_console built ($tiers), the jr archives and disks" || bad "J0 (jr):$why"
+    [ -z "$why" ] && say "PASS J0 (jr): the probe static, kmain_console built ($tiers$([ -z "$base_src" ] || printf ', and the base'\''s')), the jr archives and disks" || bad "J0 (jr):$why"
     for leg in $legs; do
         if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
             if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
@@ -349,7 +380,11 @@ if [ "$only" = jr ]; then
         for tier in $tiers; do
             [ -f "$work/$tier/disks/jr.img" ] && [ -f "$work/$tier/disks/jr1.img" ] || continue
             ran=$((ran + 1))
-            jr_rows "$tier" "$leg" "$work/$tier/kmain_console.elf" "$work/$tier/disks/jr.img" "$work/$tier/disks/jr1.img"
+            base=()
+            [ -z "$base_src" ] || [ ! -f "$work/$tier/base/jr.img" ] \
+                || base=("$work/$tier/base/kmain_console.elf" "$work/$tier/base/jr.img")
+            jr_rows "$tier" "$leg" "$work/$tier/kmain_console.elf" "$work/$tier/disks/jr.img" "$work/$tier/disks/jr1.img" \
+                ${base[@]+"${base[@]}"}
         done
     done
     [ "$ran" -gt 0 ] || { say "FAIL: no JR boot ran"; exit 1; }
@@ -933,6 +968,8 @@ if txs and "commit at" in txs[0]:
         wxr_rows "$tier" "$leg" "$images/$tier/kmain_journal_wx.elf"
 
         # --- JR: the ext3 journal's replay through the mount (#604) ---------------------------
+        # (the base kernel for JP-recover-time's paired take is built by --only jr alone)
+        [ -z "${PAX_JR_BASE_SRC:-}" ] || say "JR $id: PAX_JR_BASE_SRC is read by --only jr alone; no base kernel here"
         jr_rows "$tier" "$leg" "$elf" "$dk/jr.img" "$dk/jr1.img"
 
         # --- J7: the crash row -------------------------------------------------------------
