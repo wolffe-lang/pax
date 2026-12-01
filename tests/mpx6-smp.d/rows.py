@@ -320,14 +320,14 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
-        'MEM-PANIC-STOP', 'MEM-PTY-RUNS']
+        'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank', 'memory', 'panicbusy'))
+                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--smp', required=True, type=int)
@@ -1026,6 +1026,78 @@ def tlb_check():
 
 
 # --- SMP-SIGNAL ----------------------------------------------------------------------------------
+# --- a stop's report (pax#616) ---------------------------------------------------------------------------------
+# SMP-SIGNAL's five stop rounds, each `stop R pid P status S stop-us U cont status C held yes|no resumed yes|no`: a
+# SIGSTOP to a spinner on another processor, its stop status (WUNTRACED) and the time from the kill to it, the spins
+# over the next 30 ms (`held`), SIGCONT and its status (WCONTINUED), the spins after (`resumed`). A test kernel also
+# says each stop it decides: `testwords: stop pid P sig S running-elsewhere R resched-sent K`, the process's threads
+# running on other processors when the stop was decided and the RESCHEDs the stop sent them (none as shipped).
+STOP_ROUNDS = 5
+DECIDED = re.compile(r'^testwords: stop pid (\d+) sig (\d+) running-elsewhere (\d+) resched-sent (\d+)$', re.M)
+
+
+def decided(pid, sig):
+    # the test kernel's decision lines for process `pid`'s stops by `sig`, in order: (running elsewhere, sent)
+    return [(int(m[3]), int(m[4])) for m in DECIDED.finditer(text) if int(m[1]) == pid and int(m[2]) == sig]
+
+
+def counted(pid, sig, want, what):
+    # the counted fact: one decision line a stop, and its RESCHEDs sent equal to its threads running on other
+    # processors whenever those are any (the plant stopreach sends none); [] when it holds
+    if not isinstance(pid, int):
+        return [f'{what}: the rounds name no single pid ({pid})']
+    d = decided(pid, sig)
+    if len(d) != want:
+        return [f'{what}: {len(d)} decision lines for pid {pid} sig {sig}, want {want} (the test kernel\'s '
+                f'`testwords: stop …` line, one a stop)']
+    short = [(r, k) for r, k in d if r and k != r]
+    if short:
+        return [f'{what}: a stop sent {short[0][1]} RESCHEDs with {short[0][0]} of the process\'s threads running on other '
+                f'processors ({len(short)} of {want} so): a thread reached only by its next tick']
+    return []
+
+
+def stop_rounds(sig, late_us=None):
+    # the five stop rounds of `sig` (SMP-SIGNAL's lines): (why, info, the rounds). `late_us`: the word's window in a
+    # stop-late boot, every report at least that long after its kill; else the timed bound, 4 of 5 within 2 ms where
+    # the timed bounds are held
+    why, info = [], []
+    stop = [s for s in sig if s.startswith('stop ')]
+    if len(stop) != STOP_ROUNDS:
+        why.append(f'stop rounds {len(stop)}, want {STOP_ROUNDS}')
+    loose = [s for s in stop if 'held no' in s]
+    if loose:
+        why.append(f'SIGSTOP not held: the target spun on after its stop status: {loose[0]} ({len(loose)} of {len(stop)} so)')
+    odd = [s for s in stop if kv(s, 'status') != '0x137f' or 'cont status 0xffff' not in s or 'resumed yes' not in s
+           or 'held' not in s]
+    if odd:
+        why.append(f'stop and continue: {odd[0]}')
+    us = [kv(s, 'stop-us') for s in stop]
+    if late_us is not None:
+        early = [u for u in us if not isinstance(u, int) or u < late_us]
+        if early:
+            why.append(f'a stop reported {early[0]} us after its kill, inside the word\'s {late_us} us ({len(early)} of '
+                       f'{len(stop)} so): the report did not wait for the stop to take effect')
+    elif TIMED:
+        n = sum(1 for u in us if isinstance(u, int) and u <= 2000)
+        if stop and n < 4:
+            why.append(f'stop: {n} of {len(stop)} reported within 2 ms (4 at least): a stop that waited for a tick')
+    info.append(f'stop reported after {us} us')
+    return why, info, stop
+
+
+def stop_pid(stop):
+    pids = {kv(s, 'pid') for s in stop}
+    return next(iter(pids)) if len(pids) == 1 else sorted(map(str, pids))
+
+
+def say(row, why, info):
+    if why:
+        fail(row, '; '.join(why[:6]), info)
+    else:
+        ok(row, '; '.join(info))
+
+
 def signal_check():
     why, info = [], []
     sig = lines('SMP-SIGNAL')
@@ -1039,9 +1111,8 @@ def signal_check():
     slp = [s for s in sig if s.startswith('sleeper ')]
     ten = [s for s in sig if s.startswith('sleeper-ten round ')]
     sst = [s for s in sig if s.startswith('sleeper-status ')]
-    if 'SMP-SIGNAL done' not in text or len(usr1) != 9 or len(kill) != 5 or len(tgk) != 9 or len(stop) != 1:
-        why.append(f'usr1 {len(usr1)}, kill {len(kill)}, tgkill {len(tgk)}, stop {len(stop)}: want 9, 5, 9, 1 and '
-                   '`SMP-SIGNAL done`')
+    if 'SMP-SIGNAL done' not in text or len(usr1) != 9 or len(kill) != 5 or len(tgk) != 9:
+        why.append(f'usr1 {len(usr1)}, kill {len(kill)}, tgkill {len(tgk)}: want 9, 5, 9 and `SMP-SIGNAL done`')
 
     def elsewhere(s, who, me='p'):
         w, p = cpu(kv(s, f'{who}-cpu')), cpu(kv(s, f'{me}-cpu'))
@@ -1058,14 +1129,16 @@ def signal_check():
         why.append('tgkill handled on a thread it did not name')
     if any(kv(s, 'status') != '0x9' for s in kill):
         why.append(f'SIGKILL statuses {[kv(s, "status") for s in kill]}, want 0x9')
-    # SIGSTOP held: the target's spins stand still for 30 ms after its stop status (`held no`: it ran on, the stop
-    # never parked it; kernel/sched parks it when its processor next switches, so a processor that returned to it
-    # because nothing else was queued is this red)
-    if stop and 'held no' in stop[0]:
-        why.append(f'SIGSTOP not held: the target spun on after its stop status: {stop[0]}')
-    if stop and (kv(stop[0], 'status') != '0x137f' or kv(stop[0], 'cont') is None or 'cont status 0xffff' not in stop[0]
-                 or 'resumed yes' not in stop[0] or 'held' not in stop[0]):
-        why.append(f'stop and continue: {stop[0]}')
+    # SIGSTOP held: in each of the five rounds the target's spins stand still for 30 ms after its stop status (`held
+    # no`: it ran on after its parent was told), and in a test kernel each stop sent a RESCHED to every thread of the
+    # process running on another processor (pax#616)
+    sw, si, stop = stop_rounds(sig)
+    why += sw
+    info += si
+    if DECIDED.search(text):
+        why += counted(stop_pid(stop), 19, len(stop), 'SIGSTOP')
+    else:
+        info.append('the counted stop not asked (a shipped kernel says no decision line)')
     if tst and kv(tst[0], 'tgkill-status') != '0x0':
         why.append(f'the tgkill process ended {tst[0]}')
     if len(slp) != 30 or len(ten) != 20 or len(sst) != 1:
@@ -1420,6 +1493,77 @@ elif a.kind == 'panicbusy':
     else:
         ok(row, f'the panic\'s STOP met cpu {cb}\'s wait for cpu {ca}, busy under the kernel lock: cpu {cb} stopped, no '
                 f'second panic; {facts}')
+elif a.kind == 'stop-plain':
+    # pax#616: the test kernel, no word. SMP-SIGNAL's five stop rounds with the counted fact; SMP-STOP-TTY, the
+    # terminal's background rule on a background process of three threads (two spinning, the main one reading the
+    # terminal for SIGTTIN, then writing it under TOSTOP for SIGTTOU), its status, held and its counted stop
+    sig = lines('SMP-SIGNAL')
+    why, info, stop = stop_rounds(sig)
+    why += counted(stop_pid(stop), 19, len(stop), 'SIGSTOP')
+    if 'SMP-SIGNAL done' not in text:
+        why.append('no `SMP-SIGNAL done`')
+    bad = bad_lines(ending=True)
+    if bad:
+        why.append(f'the kernel said: {bad[:3]}')
+    say('SMP-SIGNAL', why, info)
+    tty = [s for s in lines('SMP-STOP-TTY') if s.startswith('round ')]
+    why, info = [], []
+    if [kv(s, 'sig') for s in tty] != [21, 22] or 'SMP-STOP-TTY done' not in text:
+        why.append(f'rounds by signals {[kv(s, "sig") for s in tty]}, want SIGTTIN then SIGTTOU (21, 22) and '
+                   '`SMP-STOP-TTY done`')
+    for s in tty:
+        g = kv(s, 'sig')
+        if not isinstance(g, int):
+            continue
+        if kv(s, 'status') != f'0x{(g << 8) | 0x7f:x}' or 'resumed yes' not in s:
+            why.append(f'signal {g}: the stop and continue {s}')
+        if 'held yes' not in s:
+            why.append(f'signal {g}: not held, a thread of the background process ran on after its stop status: {s}')
+        why += counted(kv(s, 'pid'), g, 1, f'signal {g}')
+        d = decided(kv(s, 'pid'), g) if isinstance(kv(s, 'pid'), int) else []
+        info.append(f'signal {g}: {s}' + (f'; decided with {d[0][0]} threads running elsewhere, {d[0][1]} RESCHEDs sent'
+                                          if d else ''))
+    say('SMP-STOP-TTY', why, info)
+elif a.kind == 'stop-late':
+    # pax#616: the test kernel given `pax.stoplate=MS`: a stopped process's running threads stay running MS ms. The
+    # report waits for the stop to take effect: SMP-SIGNAL-LATE's five rounds held, each reported at least MS ms after
+    # its kill, with the counted fact; SMP-STOP-SEAM, /proc's state letter and wait4(WNOHANG|WUNTRACED) inside the
+    # window (`T` and 0: decided, not yet told; Linux shows the same pair, 883 of 2000 in the pool's reading); and
+    # SMP-STOP-CONT, a SIGCONT inside the window telling the parent nothing (no SIGCHLD, nothing for waitid), as Linux
+    # told nothing in 2000 of 2000 back-to-back rounds (from-hasu/p616/stopcont.out, variant A)
+    word = re.search(r'^testwords: pax\.stoplate=(\d+) ms', text, re.M)
+    late = int(word[1]) * 1000 if word else 20000
+    sig = lines('SMP-SIGNAL')
+    why, info, stop = stop_rounds(sig, late_us=late)
+    if not word:
+        why.insert(0, 'no `testwords: pax.stoplate=MS ms` line: the word did not act (unforced)')
+    why += counted(stop_pid(stop), 19, len(stop), 'SIGSTOP')
+    bad = bad_lines(ending=True)
+    if bad:
+        why.append(f'the kernel said: {bad[:3]}')
+    say('SMP-SIGNAL-LATE', why, info)
+    seam = [s for s in lines('SMP-STOP-SEAM') if s.startswith('round ')]
+    why, info = [], []
+    if len(seam) != 3 or 'SMP-STOP-SEAM done' not in text:
+        why.append(f'seam rounds {len(seam)}, want 3 and `SMP-STOP-SEAM done`')
+    for s in seam:
+        if kv(s, 'at-once') != 'T' or kv(s, 'wait') != 0:
+            why.append(f'inside the window /proc said {kv(s, "at-once")} and wait4 {kv(s, "wait")}: want T and 0 (the '
+                       f'stop decided, its report not yet made): {s}')
+        if kv(s, 'reported') != 'T' or kv(s, 'status') != '0x137f':
+            why.append(f'once reported: /proc {kv(s, "reported")}, status {kv(s, "status")}, want T and 0x137f: {s}')
+    info.append('the window: ' + '; '.join(seam))
+    say('SMP-STOP-SEAM', why, info)
+    cont = [s for s in lines('SMP-STOP-CONT') if s.startswith('round ')]
+    why, info = [], []
+    if len(cont) != 3 or 'SMP-STOP-CONT done' not in text:
+        why.append(f'continue rounds {len(cont)}, want 3 and `SMP-STOP-CONT done`')
+    for s in cont:
+        if kv(s, 'sigchld') != 'none' or kv(s, 'waitid') != 'none':
+            why.append(f'a SIGCONT inside the window told the parent: SIGCHLD {kv(s, "sigchld")}, waitid {kv(s, "waitid")}'
+                       f' (Linux tells nothing): {s}')
+    info.append('; '.join(cont))
+    say('SMP-STOP-CONT', why, info)
 elif a.kind == 'testwords':
     # the shipped kernel given both test words: each ignored by name, root's power-off powers off, no PANIC,
     # and no test op or test panic in its ELF
