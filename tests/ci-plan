@@ -632,7 +632,10 @@ expect("P2 the root's probe reaches mpx6-root, mpx6-journal and mpx5-users, whic
        plan(["user/elf/mounts.c"], **pr), "pr", ["mpx5-users", "mpx6-root", "mpx6-journal", "mpx6-disktools", "mpx6-fsck"])
 expect("P2 kernel/procfs reaches the root's suite too (px67)",
        plan(["kernel/procfs/procfs.lu"], **pr), "pr", has=["mpx6-part", "mpx6-root"])
-expect("P2 the crash row is the journal suite's (px67 ran it by hand; px68 gates it)", plan(["tools/root-crash"], **pr), "pr", ["mpx6-journal", "mpx6-fsck"])
+# #604: tests/mpx6-root's JP-root writes its damaged log with tools/mkjournal, so the root's suite reads
+# mkjournal, and through mkjournal's own text (its torn row is root-crash's) tools/root-crash too.
+expect("P2 the crash row is the journal suite's (px67 ran it by hand; px68 gates it), and the root's through mkjournal (#604)",
+       plan(["tools/root-crash"], **pr), "pr", ["mpx6-root", "mpx6-journal", "mpx6-fsck"])
 # px68: the journal. kernel/journal reaches what kernel/ext2 does; the
 # suite, its replay cases, its record and its tools (the crafted
 # journals' writer, the trace's reader) are mpx6-journal's.
@@ -642,9 +645,9 @@ expect("P2 the journal reaches the file-system suites and the user suites (px68)
 # reaches what they reach (the staged boot's suite and the cache's included).
 expect("P2 kernel/volume reaches what ext2 and the journal reach",
        plan(["kernel/volume/volume.lu"], **pr), "pr", has=["mpx6-ext2", "mpx6-journal", "mpx6-root", "mpx6-staged", "mpx6-ext2-cache", "mpx3-tree", "mpx5-users"], lacks=["mpx6-blk", "mpx2-heap"])
-expect("P2 the journal's suite, its cases, its record and its tools are mpx6-journal's (px68)",
+expect("P2 the journal's suite, its cases, its record and its tools are mpx6-journal's (px68); mkjournal the root's too (#604)",
        plan(["tests/mpx6-journal", "tests/mpx6-journal.d/replays", "tests/mpx6-journal.d/linux/guest.txt",
-             "tools/mkjournal", "tools/jorder"], **pr), "pr", ["mpx6-journal", "mpx6-fsck"])
+             "tools/mkjournal", "tools/jorder"], **pr), "pr", ["mpx6-root", "mpx6-journal", "mpx6-fsck"])
 expect("P2 kernel/procfs reaches /proc/partitions' suite and the user suites (px66)",
        plan(["kernel/procfs/procfs.lu"], **pr), "pr", has=["mpx6-part", "mpx3-tree", "mpx5-users"], lacks=["mpx6-blk", "mpx2-heap"])
 expect("P2 the virtio transport reaches the disk too (px63)", plan(["kernel/virtio/virtio.lu"], **pr), "pr",
