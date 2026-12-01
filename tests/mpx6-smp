@@ -151,7 +151,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "nosmp: nosmp:/bin/smpprobe one" "cap2: pax.cpus=2:/bin/smpprobe cap" "cap1: pax.cpus=1:/bin/smpprobe one" "trace::/bin/smpprobe trace"
         "end-nooff: pax.cpus=4 pax.nopoweroff pax.smpdebug:/bin/smpprobe end poweroff"
         "panic: pax.cpus=4 pax.panictest=1 pax.smpdebug:/bin/smpprobe spin"
-        "panic2: pax.cpus=4 pax.panictest=2 pax.smpdebug:/bin/smpprobe spin" "testwords: pax.nopoweroff pax.panictest=2:/bin/smpprobe end poweroff klock"
+        "panic2: pax.cpus=4 pax.panictest=2 pax.panicslow=200 pax.smpdebug:/bin/smpprobe spin" "testwords: pax.nopoweroff pax.panictest=2:/bin/smpprobe end poweroff klock"
         "leave: pax.slowleave=200 pax.smpdebug:/bin/smpprobe leave" "share::/bin/smpprobe share"
         "ledger: pax.klockhold=20 pax.smpdebug:/bin/smpprobe ledger" "rank: pax.smpdebug pax.rankflip:/bin/smpprobe stress 5"
         "memory: pax.smpdebug pax.slowcall=2500 pax.framesgap=20 pax.brkgap=200 pax.shootslow=100 pax.entrygap=500:/bin/smpprobe memory"
