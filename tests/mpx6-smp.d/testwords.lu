@@ -10,6 +10,9 @@
 //! (1 s at most), says so in one line (`testwords: panicslow: cpu 1 busy MS ms, …` or `… not forced …`), then sends op
 //! 3 to both. CPU 1 can read its op 3 only after that: the race of pax#594 (CPU 2's panic STOPs CPU 1, whose op 3 is
 //! unread, so the second panic never happens) made certain.
+//! pax#594's rendezvous: under `pax.panictest=2` each target of op 3 says it is in (its word of the targets' page) and
+//! waits, interrupts off, for the other's, at most 1 s, before it panics: once both have read their op 3, neither
+//! panic's STOP can take the other's. A target whose bound passes panics alone and says so in its text.
 //! `pax.panicbusy=PB` (px166, stage 3a unit 2, amendment 15: tests/mpx6-smp's panicbusy kind, MEM-PANIC-STOP): the
 //! slow call (`pax.slowcall`) sends op 3 PB ms before its end to a processor outside its space, once a request waits
 //! on it, so a panic's STOP reaches a requester inside its wait for a processor busy under the kernel lock.
@@ -330,9 +333,30 @@ pub fn op(r: u64) -> bool {
         slow_busy()
     }
     if r & 0xff == TEST_OP {
+        if how_many() == 2 && !meet_other() {
+            panic.fail("testwords: a test panic alone (the other target was not in within 1000 ms), cpu ", percpu.index())
+        }
         test_panic()
     }
     false
+}
+
+/// pax#594, on a target of op 3 under `pax.panictest=2` (CPU 1 or 2, interrupts off, in its answer): in, then the
+/// other target's word waited for, MEET_BOUND_MS at most. True when both are in (or no page was taken: no meeting).
+fn meet_other() -> bool {
+    // # Safety: written once at the boot (`start`).
+    let m = unsafe { meet }
+    let me = percpu.index()
+    if m == 0 || me < 1 || me > 2 {
+        return true
+    }
+    wr(m + me * 8, 1)
+    let other = m + (3 - me) * 8
+    let until = tsc() + per_ms() * MEET_BOUND_MS
+    while rd(other) == 0 && tsc() < until {
+        sync.relax()
+    }
+    rd(other) != 0
 }
 
 /// pax#594, on CPU 0 in its tick: op 4 to CPU 1, then its busy mark waited for (MEET_BOUND_MS at most) and the line.
