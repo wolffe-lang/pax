@@ -1507,7 +1507,8 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
                     }
                     o = 0
                 }
-                pb = r32(la + o * 4)
+                let (x, _m) = bmap(v, jino, j, false)
+                pb = if x == BAD { 0 } else { x }
                 o += 1
                 if pb != 0 && (pb < first || pb >= past) {
                     corrupt(v, "a block pointer out of range in block", lb)
