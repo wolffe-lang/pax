@@ -2389,7 +2389,7 @@ fn rp_listed(v: u64, at: u64, n: u64, p: u64) -> bool {
 /// its total falls short of the runs' total exactly when two runs share a block (notes/w1-replay.md has
 /// the proof). O(pieces); a footprint frame missing reads as an overlap, refused.
 pub fn rp_overlap(v: u64) -> bool {
-    if !ready() || v >= JVOLS {
+    if !ready() || v >= JVOLS || runs(v) > RUN_FIRST {
         return false
     }
     footprint_blocks(v) < blocks_mapped(v)
