@@ -45,6 +45,11 @@
 # default and the full and all tiers', every one):
 #   R0  build: the programs static; kmain_console built; the archives;
 #       the Linux side ran (or its record is there: tests/mpx6-root.d/linux/).
+#   JP-root (#604, ext3 only, after R1's rescue row) a root whose log is
+#       damaged (no LAST_TAG on its descriptor; tools/mkjournal on
+#       partition 2), no initramfs: refused by name with EUCLEAN, `not
+#       mounted, -117`, a line saying what to do, the named root panic;
+#       partition 2 as it was, needs_recovery kept.
 #   R1  the root record: `root=` as /dev/vda2, vda2 with rootfstype=ext3,
 #       the device's numbers (`0xfe02`, `254:2`: bootparam(7)'s, each
 #       measured on the guest), PARTUUID= in either case, UUID= (a named drift: the kernel alone
@@ -507,6 +512,40 @@ for leg in $legs; do
                 say "PASS R1 $id root-rescue: root=/dev/vda9 with the initramfs kept (R-px67-2): '$(sgrep -m1 '^root: ')'; the table's first line '${s1#mounts: }'"
             else
                 bad "R1 $id root-rescue: $(sgrep -m1 '^root: ' || echo 'no root: line'); '$s1'; halt $hrc"
+            fi
+            # #604's JP-root: an ext3 root whose log is damaged (a committed transaction whose descriptor has no
+            # LAST_TAG, its one tag on /etc/motd's first block), no initramfs. The mount refuses it by name with
+            # EUCLEAN; the root line says not mounted, -117; a line says what to do (the rescue entry, or e2fsck -fy
+            # from Linux); then the named root panic. Partition 2 byte for byte as it was, needs_recovery kept.
+            if [ "$fstype" = ext3 ]; then
+                vd=$dk/root-jp.img
+                [ -f "$vd" ] || make_disk "$vd" "$images/main.cpio" "$D/root-partuuid.conf" px604-root
+                cp --sparse=always "$vd" "$disk"
+                why=
+                part_of "$disk" 2 "$disk.p2"
+                motd=$("$PAX_ROOT/tools/e2fs" "$(dirname "$disk")" debugfs -R "bmap /etc/motd 0" "$disk.p2" 2>/dev/null | tail -n 1)
+                case $motd in ''|*[!0-9]*) why+=" no block for /etc/motd ($motd);" ;; esac
+                if [ -z "$why" ]; then
+                    printf 'start 1 1\ntx\nwrite %s 6a\nnolast\ncommit\nrecover\n' "$motd" > "$disk.spec"
+                    python3 -I "$PAX_ROOT/tools/mkjournal" "$disk" --offset $((135168 * 512)) "$disk.spec" > "$disk.mkjournal.txt" 2>&1 \
+                        || why+=" tools/mkjournal: $(tail -n 1 "$disk.mkjournal.txt");"
+                fi
+                part_of "$disk" 2 "$disk.p2"
+                before=$(sha256_of "$disk.p2")
+                hrc=0
+                [ -n "$why" ] || { halt_boot "$tier" "$leg" root-jp "$disk" --symbol pax_halt || hrc=$?; }
+                if [ -z "$why" ]; then
+                    sgrep -q '^ext2: refused: vda2: ' || why+=" no 'ext2: refused: vda2' line;"
+                    sgrep -Eq '^root: .*not mounted, -117' || why+=" no root line 'not mounted, -117' ($(sgrep -m1 '^root: ' || echo none));"
+                    sgrep -Eq 'rescue|e2fsck -fy' || why+=" no line saying what to do (the rescue entry, e2fsck -fy);"
+                    sgrep -q '^PANIC root: no root file system' || why+=" no root panic ($(sgrep -m1 '^PANIC ' | cut -c1-80 || true));"
+                    part_of "$disk" 2 "$disk.p2"
+                    [ "$(sha256_of "$disk.p2")" = "$before" ] || why+=" partition 2 changed;"
+                    recovering "$disk" || why+=" needs_recovery cleared;"
+                fi
+                rm -f "$disk.p2" "$disk.spec"
+                [ -z "$why" ] && say "PASS JP-root $id: a damaged log on / refused (EUCLEAN): '$(sgrep -m1 '^root: ')', then '$(sgrep -m1 '^PANIC ' | cut -c1-80)'; partition 2 as it was, needs_recovery kept" \
+                    || bad "JP-root $id:$why"
             fi
             rm -f "$disk"
         fi
