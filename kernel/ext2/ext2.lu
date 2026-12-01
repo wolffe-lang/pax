@@ -219,6 +219,7 @@ const EINVAL: u64 = 22
 const EFBIG: u64 = 27
 const ENOSPC: u64 = 28
 const EROFS: u64 = 30
+const EUCLEAN: u64 = 117 // a damaged journal log (#604): "structure needs cleaning"
 const EMLINK: u64 = 31
 const ENAMETOOLONG: u64 = 36
 const EBUSY: u64 = 16
@@ -1700,6 +1701,13 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
     if vw(v, V_EXT) != 0 && journal.start_found(v) != 0 {
         return refuse_offline("the journal holds transactions (s_start)")
     }
+    if journal.start_found(v) != 0 {
+        // #604: the log checked whole before any write (its structure, its revocations, every target, the layout
+        // blocks' logged copies); a damaged one is refused by name, -EUCLEAN, nothing written, the log kept
+        journal.rp_clear(v)
+        let c = rp_check(v, dev, jino, jtable(v, jino))
+        if c != 0 { return c }
+    }
     if vw(v, V_RO) == 0 || journal.start_found(v) != 0 {
         let barrier = journal_barrier(dev)
         if barrier != 0 { return barrier }
@@ -1712,34 +1720,41 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
             log.end()
             return neg(EROFS)
         }
-        let e = journal.replay(v, vw(v, V_BLOCKS))
-        block.forget(dev) // what was read before the replay may be older than the disk now
+        // an empty log writes nothing to the journal (s_sequence where it was); a logged one's apply, after the check
+        let logged = journal.start_found(v) != 0
+        if !logged {
+            journal.rp_clear(v) // no scan: the books this line reads are this mount's
+        }
+        let e = if logged { journal.rp_apply(v, vw(v, V_FIRST), vw(v, V_BLOCKS)) } else { 0 }
+        if logged {
+            block.forget(dev) // what was read before the replay may be older than the disk now
+        }
         log.put("ext2: ")
         block.put_name(dev)
         if failed(e) {
-            let why = journal.replay_book(v, 6)
+            let why = journal.rp_book(v, 6)
             log.put(": recovering the journal stopped at sequence ")
-            log.dec(journal.replay_book(v, 4) as int)
-            log.put(if why == journal.RP_TAG { ": a tag names a block past the volume's end" } else if why == journal.RP_REVOKES { ": more revocations than kernel/journal's table holds" } else if why == journal.RP_REVBLOCK { ": a revocation block's count is wrong" } else { ": an I/O error" })
+            log.dec(journal.rp_book(v, 4) as int)
+            log.put(if why == journal.RP2_RANGE { ": a tag names a block outside the volume's data blocks" } else if why == journal.RP2_SELF { ": a tag names a block of the journal itself" } else { ": an I/O error" })
             log.put("; the volume is refused, -EIO")
             log.end()
             return neg(EIO)
         }
-        let tx = journal.replay_book(v, 0)
+        let tx = journal.rp_book(v, 0)
         log.put(": recovering the journal: ")
         log.dec(tx as int)
         log.put(if tx == 1 { " transaction" } else { " transactions" })
         if tx > 0 {
             log.put(" (sequence ")
-            log.dec(journal.replay_book(v, 3) as int)
+            log.dec(journal.rp_book(v, 3) as int)
             log.put(" to ")
-            log.dec((journal.replay_book(v, 4) - 1) as int)
+            log.dec((journal.rp_book(v, 4) - 1) as int)
             log.put(")")
         }
         log.put(", ")
-        log.dec(journal.replay_book(v, 1) as int)
+        log.dec(journal.rp_book(v, 1) as int)
         log.put(" blocks written home, ")
-        log.dec(journal.replay_book(v, 2) as int)
+        log.dec(journal.rp_book(v, 2) as int)
         log.put(" revoked; recovery complete")
         log.end()
         put_vw(v, V_REC, tx + 1)
@@ -3736,7 +3751,7 @@ fn wx_node(v: u64, blk: u64, off: u64, left: u64) -> bool {
 /// the same geometry, feature words (needs_recovery apart) and journal inode; descriptors with
 /// every group's bitmaps and table where they are; inode 8's table block with inode 8's bytes as
 /// they are (its other inodes may change).
-fn wx_layout_ok(v: u64, jino: u64, jtb: u64, b: u64, a: u64) -> bool {
+fn layout_ok(v: u64, jino: u64, jtb: u64, b: u64, a: u64) -> bool {
     let bs = vw(v, V_BS)
     if b == vw(v, V_SBBLK) {
         let s = a + vw(v, V_SBOFF)
@@ -3789,30 +3804,26 @@ fn wx_layout_ok(v: u64, jino: u64, jtb: u64, b: u64, a: u64) -> bool {
 }
 
 /// The preflight's refusal said by name (kernel/journal's reason, the log block, the value): its
-/// answer, the log kept.
-fn wx_scan_refused(v: u64, dev: u64, e: u64) -> u64 {
+/// answer (-EUCLEAN for a damaged log, -EIO for a read), the log kept.
+fn scan_refused(v: u64, dev: u64, e: u64) -> u64 {
     let why = journal.rp_book(v, 6)
     log.put("ext2: refused: ")
     block.put_name(dev)
     log.put(": the journal's log: ")
-    log.put(if why == journal.RP2_DELETED {
-        "a tag carries DELETED, which this replay does not serve, flags"
-    } else if why == journal.RP2_FLAG {
+    log.put(if why == journal.RP2_FLAG {
         "a tag carries an unknown tag flag, flags"
     } else if why == journal.RP2_CROSS {
         "a tag's UUID runs past its descriptor block, after tags"
     } else if why == journal.RP2_NOLAST {
         "a descriptor's tags end with no LAST_TAG, after tags"
     } else if why == journal.RP2_REVOKES {
-        "more revocations than the table holds, at block"
+        "more revocations than the set's parts divide, or no frame for the set, at"
     } else if why == journal.RP2_REVBLOCK {
         "a revocation block's count is wrong, count"
     } else if why == journal.RP2_RANGE {
-        "a tag names a block past the volume's end, block"
+        "a tag names a block outside the volume's data blocks (past its end or below its first data block), block"
     } else if why == journal.RP2_SELF {
         "a tag names a block of the journal itself, block"
-    } else if why == journal.RP2_COPIES {
-        "more logged copies of the layout blocks than the preflight keeps, block"
     } else if why == journal.RP2_LONG {
         "the committed log runs past its ring, tags"
     } else {
@@ -3825,6 +3836,48 @@ fn wx_scan_refused(v: u64, dev: u64, e: u64) -> u64 {
     log.put("); nothing written, the log kept for an offline check")
     log.end()
     e
+}
+
+/// Inode `jino`'s inode table block (the journal's inode lives there).
+fn jtable(v: u64, jino: u64) -> u64 {
+    let ji = (jino - 1) % vw(v, V_IPG)
+    gd_word(v, (jino - 1) / vw(v, V_IPG), GD_ITABLE) + (ji * vw(v, V_ISIZE)) / vw(v, V_BS)
+}
+
+/// The journal's log checked whole before any write (#604, both the ext3 mount and the extent test entry):
+/// the layout blocks watched as two ranges (the superblock's block through the last descriptor block, and
+/// inode 8's table block `jtb`), kernel/journal's preflight, then each watched block's unrevoked logged copy
+/// held to the volume's layout. 0, or the refusal said by name (-EUCLEAN for a damaged log, -EIO for a read),
+/// nothing written, the log kept.
+fn rp_check(v: u64, dev: u64, jino: u64, jtb: u64) -> u64 {
+    let bs = vw(v, V_BS)
+    let gdtb = (vw(v, V_GROUPS) * GD_SIZE + bs - 1) / bs
+    journal.rp_watch_ranges(v, vw(v, V_SBBLK), vw(v, V_GDT) + gdtb, jtb)
+    let s = journal.rp_scan(v, vw(v, V_FIRST), vw(v, V_BLOCKS))
+    if failed(s) {
+        return scan_refused(v, dev, s)
+    }
+    var (a, e) = journal.rp_copy_first(v)
+    while a != 0 {
+        let b = journal.rp_copy_block(v)
+        if !layout_ok(v, jino, jtb, b, a) {
+            log.put("ext2: refused: ")
+            block.put_name(dev)
+            log.put(": the journal's log: a logged copy changes the volume's layout (the superblock, a descriptor or inode 8), block ")
+            log.hex(b)
+            log.put("; nothing written, the log kept for an offline check")
+            log.end()
+            journal.rp_clear(v)
+            return neg(EUCLEAN)
+        }
+        let (a2, e2) = journal.rp_copy_next(v)
+        a = a2
+        e = e2
+    }
+    if e != 0 {
+        return scan_refused(v, dev, e)
+    }
+    0
 }
 
 /// The test entry's recovery of volume `v` (`open_journal`, kind K_WXREC, the journal loaded):
@@ -3852,32 +3905,11 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
     if !wx_node(v, jtb, (ji * vw(v, V_ISIZE)) % bs + I_BLOCK, 5) {
         return wx_refuse(dev, "an extent tree for the journal deeper than 5 or past the preflight's room, inode", jino)
     }
-    let gdtb = (vw(v, V_GROUPS) * GD_SIZE + bs - 1) / bs
-    var ok = journal.rp_watch(v, vw(v, V_SBBLK)) && journal.rp_watch(v, jtb)
-    var k: u64 = 0
-    while k < gdtb {
-        ok = ok && journal.rp_watch(v, vw(v, V_GDT) + k)
-        k += 1
-    }
-    if !ok {
-        return wx_refuse(dev, "more layout blocks than the preflight watches, descriptor blocks", gdtb)
-    }
     let logged = journal.start_found(v) != 0
     if logged {
-        let s = journal.rp_scan(v, vw(v, V_BLOCKS))
-        if failed(s) {
-            return wx_scan_refused(v, dev, s)
-        }
-        var i: u64 = 0
-        while i < journal.rp_copies(v) {
-            let (b, a) = journal.rp_copy(v, i)
-            if a == 0 {
-                return wx_refuse(dev, "a logged copy of a layout block could not be read, copy", i)
-            }
-            if !wx_layout_ok(v, jino, jtb, b, a) {
-                return wx_refuse(dev, "a logged copy changes the volume's layout (the superblock, a descriptor or inode 8), block", b)
-            }
-            i += 1
+        let c = rp_check(v, dev, jino, jtb)
+        if c != 0 {
+            return c
         }
     }
     if !logged && fi & INCOMPAT_RECOVER == 0 {
@@ -3888,12 +3920,14 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
         return barrier
     }
     if logged {
-        let e = journal.rp_apply(v, vw(v, V_BLOCKS))
+        let e = journal.rp_apply(v, vw(v, V_FIRST), vw(v, V_BLOCKS))
         block.forget(dev) // what was read before the replay may be older than the disk now
         if failed(e) {
+            let why = journal.rp_book(v, 6)
             log.put("ext2: ")
             block.put_name(dev)
-            log.put(": recovering the journal stopped: an I/O error; the volume is refused, the log kept, -EIO")
+            log.put(if why == journal.RP2_RANGE { ": recovering the journal stopped: a tag names a block outside the volume's data blocks" } else if why == journal.RP2_SELF { ": recovering the journal stopped: a tag names a block of the journal itself" } else { ": recovering the journal stopped: an I/O error" })
+            log.put("; the volume is refused, the log kept, -EIO")
             log.end()
             return neg(EIO)
         }
