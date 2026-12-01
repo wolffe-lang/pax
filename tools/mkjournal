@@ -13,7 +13,8 @@
 #   tools/mkjournal IMAGE [--offset BYTES] --tear=SEQ  tear commit SEQ
 #   tools/mkjournal IMAGE [--offset BYTES] --map    the journal's places:
 #                          `jsb P`, `run L P N` a coalesced run, `node P`
-#                          an extent tree block of inode 8
+#                          an extent tree block of inode 8, `ind P` an
+#                          indirect block of a block-mapped inode 8
 #
 # IMAGE holds an ext3 volume at --offset (default 0: the image is the
 # volume; a GPT disk's partition 2 from tools/mkgpt --print otherwise).
@@ -46,7 +47,11 @@
 #   writes START N FILL    N tagged blocks, START to START+N-1, each FILL
 #   write journal:J FILL   a tag naming the journal's own block J (its
 #                          physical block); jnode:K names the K-th block
-#                          of inode 8's extent tree (index or leaf)
+#                          of inode 8's extent tree (index or leaf);
+#                          jind:K the K-th indirect block of a block-mapped
+#                          inode 8, in the order its map is walked (the
+#                          single indirect block, then the double, then
+#                          each block it names, ...), jind:LAST the last
 #   patch BLOCK OFF HEX... a tagged copy of the volume's block BLOCK as it
 #                          is now, with HEX's bytes at byte OFF (pairs)
 #   tagflags HEX           the next tag's flags gain HEX (DELETED 4, ...)
@@ -105,6 +110,7 @@ class Vol:
         if not compat & 0x4 or self.jino == 0:
             die("the volume has no journal (has_journal, s_journal_inum)")
         self.nodes = []
+        self.inds = []
         self.map = self.inode_blocks(self.jino)
 
     def read_at(self, pos, n):
@@ -148,6 +154,8 @@ class Vol:
             if lvl == 0:
                 out.append(b)
                 return
+            # an indirect block the map needs, in the order the walk meets it
+            self.inds.append(b)
             ent = struct.unpack("<%dI" % p, self.block(b))
             for e in ent:
                 if len(out) >= n:
@@ -283,7 +291,8 @@ def dump(v):
 
 def target(v, word, ln):
     # A tag's volume block: a number, or journal:J (the journal's block J),
-    # or jnode:K (the K-th block of inode 8's extent tree).
+    # or jnode:K (the K-th block of inode 8's extent tree), or jind:K (the
+    # K-th indirect block of a block-mapped inode 8; jind:LAST the last).
     if word.startswith("journal:"):
         j = int(word.split(":", 1)[1])
         if j >= len(v.map):
@@ -294,6 +303,14 @@ def target(v, word, ln):
         if k >= len(v.nodes):
             die("line %d: inode 8's extent tree has %d blocks, not %d" % (ln, len(v.nodes), k + 1))
         return v.nodes[k]
+    if word.startswith("jind:"):
+        if not v.inds:
+            die("line %d: inode 8 has no indirect block (an extent map, or 12 blocks or fewer)" % ln)
+        k = word.split(":", 1)[1]
+        k = len(v.inds) - 1 if k == "LAST" else int(k)
+        if k >= len(v.inds):
+            die("line %d: inode 8's map has %d indirect blocks, not %d" % (ln, len(v.inds), k + 1))
+        return v.inds[k]
     return int(word)
 
 
@@ -309,6 +326,8 @@ def places(v):
         rl, rp, rn = j, p, 1
     for p in v.nodes:
         print("node %d" % p)
+    for p in v.inds:
+        print("ind %d" % p)
 
 
 def write(v, spec):
