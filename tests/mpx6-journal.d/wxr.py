@@ -428,9 +428,13 @@ class Rows:
         self.refusal("WX-rp-flags-uuid-cross", [
             ("uuid-cross", img("uuid-cross"), [start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2",
                                                 "crossing", "commit", "recover"], "CROSS")])
+        # One tag and no LAST_TAG: the walk runs through the zero tail to the block's end (12 + 24 + 24 * 169 = 4092),
+        # and only the end refuses it. Two tags (the second SAME_UUID, 8 bytes) leave the tail at 44, where a zero tag's
+        # UUID would run past the block (4076 + 8 + 16 > 4096): the UUID bound refuses that log before its end does.
         self.refusal("WX-rp-flags-no-last", [
-            ("no-last", img("no-last"), [start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit",
-                                          "recover"], "NOLAST")])
+            ("no-last-1", img("no-last-1"), [start, "tx", f"write {b1} a1", "nolast", "commit", "recover"], "NOLAST"),
+            ("no-last-2", img("no-last-2"), [start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit",
+                                              "recover"], "CROSS")])
         self.refusal("WX-rp-flags-revoke-overflow", [
             ("revoke-overflow", img("revoke-overflow"), [start, "feature revoke", "tx", f"write {b1} a1", "commit",
                                                           "tx", "revokes 5000 4097", "commit", "recover"], "REVOKES")])
