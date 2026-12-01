@@ -111,7 +111,7 @@ else bad "H3: exit $rc; the quoted line was '$q'"; fi
 
 run H4 "$EARLY $IN $IN" 1
 q=$(quoted H4)
-if [ "$rc" = 1 ] && printf '%s' "$q" | grep -q '^qemu-halt: NOT HALTED: probe 1: .*the serial log grew from [0-9]* to [0-9]* bytes during the settle'; then
+if [ "$rc" = 1 ] && printf '%s' "$q" | grep -q '^qemu-halt: NOT HALTED: probe 1: .*the serial log grew from [ 0-9]* to [ 0-9]* bytes during the settle'; then
     ok "H4: the serial grew during the settle: NOT HALTED by the settle's reason"
 else bad "H4: exit $rc; the quoted line was '$q'"; fi
 
