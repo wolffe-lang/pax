@@ -1241,6 +1241,7 @@ fn run_next() -> u64 {
     point(0, from) // px131: the scheduler chooses
     if real_from {
         put_slot_word(from, W_CPU, 0)
+        tell_if_last(from) // pax#616
         // px166: a DEAD slot the departure rule may have put off (its own,
         // its space's or its leader's) is free to go now this processor has
         // left it: its process's parent, if it waits, looks again. Every such
@@ -3571,7 +3572,7 @@ pub fn wait_find(how: u64, sel: u64, want: u64) -> (bool, u64, u64) {
                 if st == TRACED && owned && field(s, offset_of(Thread, trace_status)) >> 32 != 0 {
                     return (true, s, W_TRACED)
                 }
-                if want & W_STOPPED != 0 && field(s, offset_of(Thread, wstop)) != 0 {
+                if want & W_STOPPED != 0 && field(s, offset_of(Thread, wstop)) != 0 && field(s, offset_of(Thread, wstop)) & UNTOLD == 0 {
                     return (true, s, W_STOPPED)
                 }
                 if want & W_CONTINUED != 0 && field(s, offset_of(Thread, wcont)) != 0 {
@@ -4412,6 +4413,9 @@ const SA_NOCLDSTOP: u64 = 1
 const SA_NOCLDWAIT: u64 = 2 // px88
 const SIGHUP: u64 = 1
 const STOPS: u64 = 0x3c0000 // SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU: bits 18 to 21
+// pax#616: `wstop`'s mark for a stop decided while some of the process's threads ran on other processors, not yet told:
+// no wait reports it, and the switch-off that leaves none of them on a processor tells it (`tell_if_last`)
+const UNTOLD: u64 = 0x100000000
 
 fn is_stop(sig: u64) -> bool {
     sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU
@@ -4848,9 +4852,7 @@ fn stop_proc(l: u64, sig: u64) {
         return
     }
     put_field(l, offset_of(Thread, stopped), 1)
-    put_field(l, offset_of(Thread, wstop), sig)
     put_field(l, offset_of(Thread, wcont), 0)
-    tell_parent(l, I_CHLD_STOPPED, sig)
     // px166 (step 5a): a thread of it running on another processor parks now
     var elsewhere: u64 = 0
     var sent: u64 = 0
@@ -4866,8 +4868,48 @@ fn stop_proc(l: u64, sig: u64) {
         }
         t += 1
     }
+    // pax#616: the parent is told once the stop has taken effect: at once when none of its threads runs on another
+    // processor (the thread deciding it, if one of them, parks on its own way back to ring 3), else by the switch-off
+    // that leaves none of them on a processor (`tell_if_last`), the report held back till then
+    if elsewhere == 0 {
+        put_field(l, offset_of(Thread, wstop), sig)
+        tell_parent(l, I_CHLD_STOPPED, sig)
+    } else {
+        put_field(l, offset_of(Thread, wstop), sig | UNTOLD)
+    }
     // pax#616: a test kernel says each stop it decides (nothing as shipped)
     testwords.stop_decided(field(l, offset_of(Thread, tgid)), sig, elsewhere, sent)
+}
+
+/// pax#616: thread `from` has just left this processor (`run_next`, its W_CPU
+/// cleared). A stop of its process decided while some of its threads ran on
+/// other processors is told here, by the switch-off that leaves none of them
+/// on a processor: the stop has then taken effect, and no thread of it runs
+/// ring 3 again until it is continued. One continued or ended first is
+/// dropped, told nothing. IF clear, under the kernel lock.
+fn tell_if_last(from: u64) {
+    if field(from, offset_of(Thread, tgid)) == 0 {
+        return
+    }
+    let l = field(from, offset_of(Thread, lead))
+    let w = field(l, offset_of(Thread, wstop))
+    if w & UNTOLD == 0 {
+        return
+    }
+    if field(l, offset_of(Thread, stopped)) == 0 || !running_state(l) {
+        put_field(l, offset_of(Thread, wstop), 0)
+        return
+    }
+    var t: u64 = FIRST
+    while t < top() {
+        if field(t, offset_of(Thread, lead)) == l && slot_word(t, W_CPU) != 0 {
+            return
+        }
+        t += 1
+    }
+    let sig = w & !UNTOLD
+    put_field(l, offset_of(Thread, wstop), sig)
+    tell_parent(l, I_CHLD_STOPPED, sig)
 }
 
 /// pax#616: whether thread `t` runs on a processor other than this one (its
@@ -4936,6 +4978,9 @@ fn job_signal(l: u64, sig: u64, blocked: bool) -> bool {
         }
         if field(l, offset_of(Thread, stopped)) == 1 {
             put_field(l, offset_of(Thread, stopped), 0)
+            if field(l, offset_of(Thread, wstop)) & UNTOLD != 0 {
+                put_field(l, offset_of(Thread, wstop), 0) // pax#616: a stop never told is dropped
+            }
             unpark(l)
         }
         return false
@@ -4966,10 +5011,16 @@ fn continue_proc(l: u64) {
     if field(l, offset_of(Thread, stopped)) == 0 {
         return
     }
+    let untold = field(l, offset_of(Thread, wstop)) & UNTOLD != 0
     put_field(l, offset_of(Thread, stopped), 0)
     put_field(l, offset_of(Thread, wstop), 0)
-    put_field(l, offset_of(Thread, wcont), 1)
     unpark(l)
+    if untold {
+        // pax#616: continued before its stop took effect: the parent never saw the stop and is told nothing, of either
+        // (Linux told nothing in 2000 of 2000 such rounds; SMP-STOP-CONT)
+        return
+    }
+    put_field(l, offset_of(Thread, wcont), 1)
     tell_parent(l, I_CHLD_CONTINUED, SIGCONT)
 }
 
