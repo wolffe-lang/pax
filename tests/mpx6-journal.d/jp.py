@@ -72,9 +72,18 @@ FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
 # 174, uefi 1761 and 1470 (its warm mounts reach 4531: the uefi leg's band is wide). The band (PAX_JP_COST_BAND=1):
 # the warm median at most trunk's plus twice trunk's spread, and never less than 300 µs of room.
 COST_BASELINE = {"bios": (10, (1778, 174)), "uefi": (10, (1761, 1470))}
-# JP-runs-cost-1g's prediction (contract-runs.md §3), committed before the change: the 4 GiB volume's 1 GiB journal
-# (262,144 blocks, 265 runs) mounts 55 to 150 ms slower than PAX's 4096-block one (median against median).
-COST_1G_EXTRA_US = (55000, 150000)
+# JP-runs-cost-1g's prediction: the 4 GiB volume's 1 GiB journal (262,144 blocks, 265 runs, 258 tree blocks) mounts
+# 1.0 to 36.6 ms slower than PAX's 4096-block one (warm median against warm median), derived before the walk by the
+# map was timed. The first prediction, 55 to 150 ms, was committed before the change for a walk that asked bmap for
+# each journal block; a quiet run read +146.7 (bios) and +148.1 ms (uefi). The model: a mount costs r for each tree
+# block read (the map is read again at every mount), the walk's cost for each journal block, and a little for each
+# run. In that run, the 1 KiB volume (the same 262,144 blocks, 771 more tree blocks) was 39.0 and 40.4 ms slower, so r
+# is at most 52.4 µs; the 32 GiB volume (196,608 fewer blocks, 192 fewer tree blocks, 198 fewer runs at no more than
+# 1 µs each) was 113.9 and 115.1 ms faster, so the old walk cost at least 0.527 µs a block. The new walk asks the cache
+# for nothing between indirect blocks: at most 0.10 µs a block. The most is then the old extra less 262,144 blocks at
+# 0.427 µs, plus PAX's own median in case its walk was all of it: 36.6 ms. The least is the 253 more tree blocks than
+# PAX's at 1 µs (a request's exits) and 258,048 more blocks at 0.003 µs (a few cycles): 1.0 ms.
+COST_1G_EXTRA_US = (1000, 36600)
 
 
 class ToolError(Exception):
