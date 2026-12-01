@@ -135,7 +135,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            off in the kernel in the last dump (printed under TCG).
   panic2      SMP-PANIC-TWO  `pax.panictest=2`: op 3 to CPUs 1 and 2 at once: the owner's text once and the second's
                            (`(a second panic, cpu K's first): testwords: a test panic`) once, each whole (texts, not
-                           lines: kernel/panic's print token serializes them, but its wait is bounded); the rest as
+                           lines: kernel/panic's print token serializes them, but its wait is bounded). pax#594: the two
+                           targets meet before either panics; one whose 1 s bound passes panics alone, says so, and is
+                           red under KVM (printed under TCG). Given `pax.panicslow` (the start line says so), the
+                           boot's `panicslow: cpu 1 busy` line must be there: the race forced, not `not forced`. The rest as
                            SMP-PANIC-STOP.
   panicbusy   MEM-PANIC-STOP (amendment 15) the test build given `pax.slowcall=500 pax.panicbusy=20` at 4: the busy
                            round (thread A busy under the kernel lock, interrupts off; thread B's munmap off it,
@@ -1324,10 +1327,31 @@ elif a.kind in ('panic', 'panic2'):
     firsts = re.findall(r'PANIC testwords: a test panic, cpu ', text)
     seconds = re.findall(r"\(a second panic, cpu \d+'s first\): testwords: a test panic", text)
     want2 = 1 if a.kind == 'panic2' else 0
+    # pax#594: under `pax.panictest=2` the two targets of op 3 meet before either panics (the test form's rendezvous),
+    # so neither panic's STOP can take the other's unread op 3; a target whose bound passes panics alone and says so.
+    # Under TCG a vCPU can be off its host CPU that long: printed there, one panic read; red under KVM
+    alone = re.findall(r'testwords: a test panic alone \(the other target was not in within \d+ ms\), cpu ', text)
     if 'SMP-PANIC spinners' not in text:
         why.append('the spinners never started')
-    if len(firsts) != 1 or len(seconds) != want2:
-        why.append(f'{len(firsts)} first and {len(seconds)} second test panics, want 1 and {want2}')
+    # pax#594: `pax.panicslow=MS` (the test kernel's start line says it) holds CPU 1 busy, interrupts off, while op 3
+    # comes: the race the rendezvous closes, made certain; the boot must say it was forced
+    if re.search(r'^testwords: pax\.panicslow=', text, re.M) and not re.search(
+            r'^testwords: panicslow: cpu 1 busy \d+ ms, interrupts off; op 3 to cpus 1 and 2$', text, re.M):
+        nf = re.search(r'^testwords: panicslow: not forced.*$', text, re.M)
+        why.append(f'pax.panicslow given, {nf[0] if nf else "and no `testwords: panicslow` line"}')
+    if alone and not TIMED:
+        # one target alone: it owns the machine (and the other, if it read its op later, is a second panic), or the
+        # other owns it and it is the second; either way one owner's text, one alone, at most one second
+        owners = re.findall(r'PANIC testwords: a test panic(?:, cpu | alone \()', text)
+        info.append(f'the rendezvous timed out, one test panic alone (printed, not gated: {UNTIMED})')
+        if len(alone) != 1 or len(owners) != 1 or len(seconds) > 1:
+            why.append(f'{len(owners)} owner, {len(alone)} alone and {len(seconds)} second test panics, want one '
+                       f'owner and one alone')
+    else:
+        if alone:
+            why.append(f'the rendezvous timed out under KVM: {len(alone)} test panic(s) alone')
+        if len(firsts) != 1 or len(seconds) != want2:
+            why.append(f'{len(firsts)} first and {len(seconds)} second test panics, want 1 and {want2}')
     late = re.findall(r'^cpus: cpu \d+ did not stop for the panic$', text, re.M)
     ds = [parse_dump(d) for d in dumps()]
     last = ds[-1] if ds else {}
@@ -1343,6 +1367,9 @@ elif a.kind in ('panic', 'panic2'):
         info.append(f'{UNTIMED}; {facts}')
     if why:
         fail(row, why[0], why[1:] + info)
+    elif alone and not TIMED:
+        ok(row, f'the rendezvous timed out, one test panic alone and {len(seconds)} second (printed, not gated: '
+                f'{UNTIMED})')
     else:
         ok(row, f'{1 + want2} test panic{"s" if want2 else ""}, one owner; every processor stopped, interrupts off')
 elif a.kind == 'panicbusy':
