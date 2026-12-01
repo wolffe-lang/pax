@@ -80,6 +80,8 @@ fi
 if [ "$only" = rescue ] || [ "$only" = all ]; then
     for tier in $tiers; do
         python3 -I "$D/rescue.py" "$PAX_ROOT" "$work/$tier" "$firmware"
+        # #604's JP-rescue: an ext3 root whose log is damaged, from the rescue entry, then the normal one.
+        python3 -I "$D/jp-rescue.py" "$PAX_ROOT" "$work/$tier" "$firmware"
     done
 fi
 if [ "$only" = pax-corpus ] || [ "$only" = all ]; then
