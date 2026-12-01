@@ -4862,7 +4862,7 @@ fn stop_proc(l: u64, sig: u64) {
             if runs_elsewhere(t) {
                 elsewhere += 1
             }
-            if reach_sent(t) {
+            if false && reach_sent(t) { // plant stopreach (pax#616): no RESCHED for a stop
                 sent += 1
             }
         }
