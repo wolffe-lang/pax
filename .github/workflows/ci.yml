@@ -190,6 +190,7 @@ jobs:
           python3 -I tests/silence-cap-selftest
           python3 -I tests/apt-update-selftest
           python3 -I tests/progress-selftest
+          tests/qemu-halt-selftest
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
 
       # Merges are fast-forwards, so a trunk push's head is a pull request's
