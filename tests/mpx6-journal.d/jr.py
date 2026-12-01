@@ -1,0 +1,787 @@
+#!/usr/bin/env python3
+"""The ext3 journal's replay rows through the real mount (JP-*, #604): kmain_console on the `jr` root disk.
+
+    jr.py --kernel KMAIN_CONSOLE.elf --disk JR.img --disk-once JR1.img [--firmware bios|uefi] OUT
+    jr.py --selftest OUT
+
+notes/ext3-replay.md says what each row holds. JR.img is tests/mpx6-journal's `jr` disk: its /etc/pax-run runs
+`mounts replay /dev/vdb /mnt ext3` (three mounts of the case volume, nothing written: the first, the one that replays
+a log, timed by the TSC; a second; a read-only ask). JR1.img's runs `... once`, the first mount alone, for the faults
+injected once. Each case is an ext3 volume made by the pinned `mke2fs -t ext3` through tools/e2fs, its log written by
+tools/mkjournal; a copy recovered by the pinned `e2fsck -fy` is the reference. The case volume is the second disk
+(vdb). Its requests reach it through tests/mpx6-install.d/flushdisk.py, which counts every write and FLUSH, or, for
+the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr disks are never written.
+
+  JP-valid, -torn, -empty   J4's thirteen logs (tests/mpx6-journal.d/replays): the named blocks as e2fsck -fy's,
+                            e2fsck -fn clean after, the log empty, every mount answering 0
+  JP-wrap, -wrap-revoke     three transactions at fffffffe, ffffffff, 00000000 (a block revoked past the wrap):
+                            as e2fsck -fy, the journal's next sequence as e2fsck's
+  JP-deleted                a DELETED tag: replayed as e2fsck -fy
+  JP-flags-unknown, -flags-uuid-cross, -flags-no-last, JP-late-bad-tag, JP-range-low, JP-self, JP-revoke-count,
+  JP-layout-logged          refusals: each of the three mounts answers EUCLEAN with an `ext2: refused: vdb` line,
+                            no write reaches the disk, the image byte for byte as it was, needs_recovery kept
+  JP-revoke-many, -revoke-parts, JP-big-journal-log, JP-copies, JP-layout-wide
+                            logs past the extent preflight's tables, replayed as e2fsck -fy
+  JP-EIO                    a log read, a home write and the FLUSH after the homes, each failed once: EIO, the
+                            journal superblock and needs_recovery as they were; a fault-free boot then replays as
+                            e2fsck -fy
+  JP-no-flush               a case disk without FLUSH: refused, the image as it was
+  JP-cut-replay             a replay cut at each of its durable points: the next replay, by PAX and by e2fsck -fy,
+                            gives every committed block
+  JP-errno                  a damaged log (no LAST_TAG) 117, a journal superblock refusal (s_start past the log) 22,
+                            a log read error 5, each as mount(2) says it
+  JP-recover-time           about 23,300 tags on the 4 KiB 262144-block journal: the recovery mount's time, judged
+                            only with PAX_JR_TIME=1 (a timed block) against the legacy replay's committed baseline,
+                            within 10%; printed, not judged, otherwise
+
+--selftest boots nothing: it holds the time judge to made-up times (held inside and at 10%, red past it, red with
+no time or a mount that did not answer 0) and the serial parser to made-up lines, then runs every external command
+the rows use on a small volume (the pinned mke2fs, debugfs, e2fsck, tools/mkjournal). `SELFTEST <step> ok|RED ...`.
+
+Prints `PASS <row> <firmware>: ...` or `FAIL <row> <firmware>: ...` at column 0, one a row, and `JR <row> witness:
+...` lines. Exit 0 when every row held, 1 otherwise, 2 on a tool error.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import struct
+import subprocess
+import sys
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+MK = ROOT / "tools/mkjournal"
+EPOCH = "1700000000"
+MIB = 1 << 20
+GIB = 1 << 30
+INCOMPAT_RECOVER = 0x4
+# JP-recover-time's baseline: the legacy replay's recovery mount (µs, by the TSC) on this row's image, by firmware,
+# measured by this row at the base in the red take and committed before the change. None until then: not judged.
+LEGACY_RECOVER_US = {"bios": None, "uefi": None}
+RECOVER_SLACK = 0.10
+RECOVER_TAGS = 23300
+RECOVER_PER_TX = 500
+
+
+class ToolError(Exception):
+    pass
+
+
+def process(argv, **kw):
+    argv = list(map(str, argv))
+    if argv[0] in ("mke2fs", "debugfs", "dumpe2fs", "e2fsck") and os.environ.get("PAX_E2FS_NATIVE") != "1":
+        argv = [str(ROOT / "tools/e2fs"), str(Path(argv[-1]).resolve().parent), *argv]
+    return subprocess.run(argv, **kw)
+
+
+def run(argv, **kw):
+    r = process(argv, capture_output=True, text=True, **kw)
+    if r.returncode:
+        raise ToolError(f"command failed ({r.returncode}): {list(map(str, argv))}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+    return r.stdout + r.stderr
+
+
+def serial_norm(text):
+    """tools/lib.sh's serial_norm: the terminal's escapes and carriage returns removed."""
+    text = re.sub(r"\x1b\[[0-9;?=<>]*[A-Za-z]", "", text)
+    text = re.sub(r"\x1b[()][A-Za-z0-9]", "", text)
+    text = re.sub(r"\x1b[c78DEHM=>]", "", text)
+    return text.replace("\r", "")
+
+
+def sparse_copy(src, dst):
+    if Path(dst).exists():
+        Path(dst).unlink()
+    r = subprocess.run(["cp", "--sparse=always", str(src), str(dst)], capture_output=True, text=True)
+    if r.returncode:
+        raise ToolError(f"cp --sparse=always {src} {dst}: {r.stderr.strip()}")
+    return Path(dst)
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def block(path, b, bs):
+    with open(path, "rb") as f:
+        f.seek(b * bs)
+        return f.read(bs)
+
+
+def le32(x):
+    return struct.pack("<I", x & 0xFFFFFFFF).hex()
+
+
+def flushdisk():
+    return runpy.run_path(str(ROOT / "tests/mpx6-install.d/flushdisk.py"))["FlushDisk"]
+
+
+def flush_error_rule(target):
+    # blkdebug counts backing flushes (a FLUSH with no write before it since the last one never reaches it), as
+    # tests/mpx6-journal.d/wxr.py's rule does.
+    stages = []
+    for state in range(1, target):
+        stages.append('[set-state]\nevent = "flush_to_disk"\n'
+                      f'state = "{state}"\nnew_state = "{state + 1}"\n')
+    stages.append('[inject-error]\nevent = "flush_to_disk"\niotype = "flush"\n'
+                  f'state = "{target}"\nerrno = "5"\nonce = "on"\nimmediately = "off"\n')
+    return "\n".join(stages)
+
+
+def sector_error_rule(kind, sector):
+    return (f'[inject-error]\nevent = "{kind}_aio"\niotype = "{kind}"\n'
+            f'sector = "{sector}"\nerrno = "5"\nonce = "on"\nimmediately = "off"\n')
+
+
+# --- what a boot said ---------------------------------------------------------------------------------------------
+
+def parse(text, rc):
+    """The probe's three mounts (or one, `once`) and the kernel's lines about vdb, from a boot's serial."""
+    lines = text.splitlines()
+    rate = next((re.match(r"replay: tsc (\d+) per (\d+) us$", l) for l in lines if l.startswith("replay: tsc ")), None)
+    per_us = int(rate[1]) / int(rate[2]) if rate and int(rate[2]) > 0 else None
+    mounts = {}
+    for l in lines:
+        m = re.match(r"replay: (first|second|read-only) mount\(/dev/vdb, /mnt, ext3, (0x[0-9a-f]+)\) "
+                     r"(= \S+(?: \S+)?) us (-?\d+) tsc (\d+)$", l)
+        if m:
+            mounts[m[1]] = {"flags": int(m[2], 16), "ans": m[3], "clock_us": int(m[4]),
+                            "us": round(int(m[5]) / per_us) if per_us else None}
+    return {
+        "rc": rc,
+        "mounts": mounts,
+        "ended": "replay: end" in lines,
+        "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
+        "recovered": next((l for l in lines if l.startswith("ext2: vdb: recovering the journal")), None),
+        "panic": next((l for l in lines if re.match(r".*PANIC ", l)), None),
+    }
+
+
+def judge_time(head, base_us):
+    """JP-recover-time's judge: (True|False|None, why). None when there is no baseline (printed, not judged)."""
+    first = head.get("mounts", {}).get("first") or {}
+    if first.get("ans") != "= 0":
+        return False, f"the recovery mount answered {first.get('ans') or 'nothing'}"
+    us = first.get("us")
+    if us is None:
+        return False, "no recovery mount time (no TSC rate or no first mount line)"
+    if base_us is None:
+        return None, f"the recovery mount took {us} µs; no legacy baseline committed: not judged"
+    bound = base_us * (1 + RECOVER_SLACK)
+    if us <= bound:
+        return True, f"the recovery mount took {us} µs, the legacy replay's {base_us} µs (within {RECOVER_SLACK:.0%})"
+    return False, f"the recovery mount took {us} µs, past {RECOVER_SLACK:.0%} over the legacy replay's {base_us} µs"
+
+
+# --- volumes ------------------------------------------------------------------------------------------------------
+
+class Vol:
+    """A case volume's facts, read from its own bytes: the block size, block count, first data block, incompat
+    word, inode size, group 0's block bitmap and inode table, inode 8's place, and the journal's places."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        with open(path, "rb") as f:
+            f.seek(1024)
+            sb = f.read(1024)
+        self.bs = 1024 << struct.unpack_from("<I", sb, 0x18)[0]
+        self.blocks = struct.unpack_from("<I", sb, 0x04)[0]
+        self.first = struct.unpack_from("<I", sb, 0x14)[0]
+        self.incompat = struct.unpack_from("<I", sb, 0x60)[0]
+        self.isize = struct.unpack_from("<H", sb, 0x58)[0]
+        gd = block(path, self.first + 1, self.bs)
+        self.bitmap = struct.unpack_from("<I", gd, 0)[0]
+        self.itable = struct.unpack_from("<I", gd, 8)[0]
+        self.ino8 = 7 * self.isize  # inode 8 in group 0's table
+        out = run(["python3", "-I", MK, path, "--map"])
+        self.jsb_at, self.runs, self.inds = None, [], []
+        for line in out.splitlines():
+            w = line.split()
+            if w[0] == "jsb":
+                self.jsb_at = int(w[1])
+            elif w[0] == "run":
+                self.runs.append(tuple(map(int, w[1:])))
+            elif w[0] == "ind":
+                self.inds.append(int(w[1]))
+
+    def jsb(self):
+        b = block(self.path, self.jsb_at, self.bs)
+        _m, _t, _s, _bsz, maxlen, first, seq, start = struct.unpack_from(">IIIIIIII", b, 0)
+        return {"maxlen": maxlen, "first": first, "seq": seq, "start": start}
+
+    def recovering(self):
+        with open(self.path, "rb") as f:
+            f.seek(1024 + 0x60)
+            return bool(struct.unpack("<I", f.read(4))[0] & INCOMPAT_RECOVER)
+
+
+# --- rows ---------------------------------------------------------------------------------------------------------
+
+class Rows:
+    def __init__(self, a):
+        self.a = a
+        self.out = Path(a.out).resolve()
+        self.out.mkdir(parents=True, exist_ok=False)
+        self.failed = False
+        self.big = None
+
+    def row(self, name, ok, detail):
+        print(f"{'PASS' if ok else 'FAIL'} {name} {self.a.firmware}: {detail}", flush=True)
+        self.failed |= not ok
+
+    def witness(self, name, text):
+        print(f"JR {name} witness: {text}", flush=True)
+
+    # volumes and logs
+
+    def volume(self, name, size, bs=4096, jmib=4, extra=()):
+        """The pinned `mke2fs -t ext3` on a sparse file, its journal not zeroed (lazy_journal_init)."""
+        p = self.out / (name + ".img")
+        with p.open("wb") as f:
+            f.truncate(size)
+        u = str(uuid.uuid5(uuid.NAMESPACE_URL, "pax-jr:" + name))
+        run(["mke2fs", "-q", "-F", "-t", "ext3", "-b", str(bs), "-J", f"size={jmib}", *extra,
+             "-E", "lazy_journal_init=1,nodiscard", "-L", "jr", "-U", u, p], env={**os.environ, "E2FSPROGS_FAKE_TIME": EPOCH})
+        return p
+
+    def free(self, img, n, goal):
+        out = run(["debugfs", "-R", f"ffb {n} {goal}", img])
+        m = re.search(r"Free blocks found: ([0-9 ]+)", out)
+        found = [int(x) for x in m[1].split()] if m else []
+        if len(found) != n:
+            raise ToolError(f"debugfs found {len(found)} of {n} free blocks: {out[-400:]}")
+        return found
+
+    def mkjournal(self, img, lines, name):
+        spec = self.out / (name + ".spec")
+        spec.write_text("\n".join(lines) + "\n")
+        run(["python3", "-I", MK, img, spec])
+
+    def reference(self, img, name):
+        ref = sparse_copy(img, self.out / (name + ".ref.img"))
+        r = process(["e2fsck", "-fy", ref], capture_output=True, text=True)
+        (self.out / (name + ".ref.txt")).write_text(f"exit {r.returncode}\n" + r.stdout + r.stderr)
+        return ref
+
+    def fsck_n(self, img, name):
+        r = process(["e2fsck", "-fn", img], capture_output=True, text=True)
+        (self.out / (name + ".fsck.txt")).write_text(f"exit {r.returncode}\n" + r.stdout + r.stderr)
+        return r.returncode
+
+    def copy(self, src, name):
+        return sparse_copy(src, self.out / (name + ".img"))
+
+    # boots
+
+    def boot(self, name, img, once=False, cfg=None, wce=True, counted=True):
+        """kmain_console on a copy of the jr disk, img as vdb: (what the boot said, the case disk's request
+        counts or None). counted: through the flush-keeping disk, which counts writes and FLUSHes and keeps what
+        the guest flushed; otherwise the image itself (blkdebug's rule on it with cfg; no FLUSH with wce False)."""
+        work = self.out / name
+        work.mkdir()
+        disk = sparse_copy(self.a.disk_once if once else self.a.disk, work / "root.img")
+        serial = work / "serial.txt"
+        argv = [ROOT / "tools/qemu-halt", "--firmware", self.a.firmware, "--serial", serial, "--timeout", "1800",
+                "--qemu", "-m", "--qemu", "512M", "--elf", self.a.kernel, "--marker", "halt|PANIC .*", "--boot-disk"]
+        fd = None
+        if counted:
+            sock = work / "case.sock"
+            fd = flushdisk()(str(img), str(sock))
+            fd.start()
+            drive = ["-blockdev", f"driver=nbd,node-name=jrn,server.type=unix,server.path={sock}",
+                     "-blockdev", "driver=raw,node-name=jrc,file=jrn",
+                     "-device", "virtio-blk-pci,drive=jrc,write-cache=on"]
+        else:
+            f = f"blkdebug:{cfg}:{img}" if cfg else str(img)
+            dev = "virtio-blk-pci,drive=jrc" + ("" if wce else ",write-cache=off,config-wce=off")
+            drive = ["-drive", f"file={f},if=none,id=jrc,format=raw", "-device", dev]
+        for x in drive:
+            argv += ["--qemu", x]
+        r = process(argv + [disk], capture_output=True, text=True)
+        (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
+        disk.unlink()
+        stats = None
+        if fd is not None:
+            fd.join(timeout=60)
+            if fd.error:
+                raise ToolError("the flush-keeping disk failed: " + fd.error)
+            stats = dict(fd.stats)
+            stats["epochs"] = [e for e in fd.epochs if e]
+        text = serial_norm(serial.read_text(errors="replace")) if serial.exists() else ""
+        d = parse(text, r.returncode)
+        m = re.search(r"; accel ([a-z]+);", r.stdout + r.stderr)  # qemu-halt's HALTED line: kvm or tcg
+        d["accel"] = m[1] if m else None
+        return d, stats
+
+    def answers(self, d):
+        return " / ".join(f"{k} {d['mounts'].get(k, {}).get('ans', 'none')}" for k in ("first", "second", "read-only"))
+
+    # the judgments
+
+    def refusal(self, row, cases, words=None):
+        """Each (name, image, spec) case refused: every mount EUCLEAN with an `ext2: refused: vdb` line (naming
+        `words` when given), no write request, the image byte for byte as it was, needs_recovery kept."""
+        why, notes = [], []
+        for name, img, spec in cases:
+            if spec is not None:
+                self.mkjournal(img, spec, name)
+            before = sha(img)
+            d, st = self.boot(name, img)
+            bad = []
+            for k in ("first", "second", "read-only"):
+                got = d["mounts"].get(k, {}).get("ans")
+                if got != "= -1 EUCLEAN":
+                    bad.append(f"the {k} mount {got or 'not made'}")
+            if not d["refused"]:
+                bad.append("no 'ext2: refused: vdb' line")
+            elif words and not any(re.search(words, l) for l in d["refused"]):
+                bad.append(f"no '{words}' in the refusal: {d['refused'][0][:160]}")
+            if st["writes"]:
+                bad.append(f"{st['writes']} writes reached the disk")
+            if sha(img) != before:
+                bad.append("the image changed")
+            if not Vol(img).recovering():
+                bad.append("needs_recovery cleared")
+            if not d["ended"] or d["panic"]:
+                bad.append(d["panic"] or "the probe did not end")
+            if bad:
+                why.append(f"{name}: " + ", ".join(bad))
+            else:
+                notes.append(f"{name}: {d['refused'][0][len('ext2: refused: vdb: '):][:100]}")
+        self.row(row, not why, "refused by name with EUCLEAN at every mount, nothing written, needs_recovery kept: "
+                 + "; ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
+
+    def replayed(self, name, img, spec, homes):
+        """img's log (spec) replayed by the mount: [] or what was wrong. The named home blocks as e2fsck -fy
+        leaves them, e2fsck -fn clean, the log empty, needs_recovery cleared, every mount answering 0."""
+        if spec is not None:
+            self.mkjournal(img, spec, name)
+        ref = self.reference(img, name)
+        bs = Vol(img).bs
+        want = {b: block(ref, b, bs) for b in homes}
+        jref = Vol(ref).jsb()
+        d, _st = self.boot(name, img)
+        bad = []
+        for k in ("first", "second", "read-only"):
+            got = d["mounts"].get(k, {}).get("ans")
+            if got != "= 0":
+                bad.append(f"the {k} mount {got or 'not made'}")
+        if d["refused"]:
+            bad.append(d["refused"][0][:160])
+        wrong = [b for b in homes if block(img, b, bs) != want[b]]
+        if wrong:
+            bad.append(f"{len(wrong)} of {len(homes)} blocks unlike e2fsck's (block {wrong[0]}: "
+                       f"{block(img, wrong[0], bs)[:4].hex()}, e2fsck {want[wrong[0]][:4].hex()})")
+        v = Vol(img)
+        j = v.jsb()
+        if j["start"] != 0:
+            bad.append(f"the log not empty (s_start {j['start']})")
+        if j["seq"] != jref["seq"]:
+            bad.append(f"the journal's next sequence {j['seq']:#x}, e2fsck's {jref['seq']:#x}")
+        if v.recovering():
+            bad.append("needs_recovery still set")
+        frc = self.fsck_n(img, name)
+        if frc != 0:
+            bad.append(f"e2fsck -fn {frc}")
+        if not d["ended"] or d["panic"]:
+            bad.append(d["panic"] or "the probe did not end")
+        self.witness(name, f"{self.answers(d)}; {d['recovered'] or 'no recovery line'}")
+        return bad
+
+    def replay_row(self, row, cases, what):
+        why, notes = [], []
+        for name, img, spec, homes in cases:
+            bad = self.replayed(name, img, spec, homes)
+            if bad:
+                why.append(f"{name}: " + ", ".join(bad))
+            else:
+                notes.append(name)
+        self.row(row, not why, f"{what} replayed as e2fsck -fy replays them, e2fsck -fn clean after, the log empty: "
+                 + ", ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
+
+    # the rows
+
+    def j4(self):
+        base = self.volume("j4", 64 * MIB)
+        b1, b2, b3 = self.free(base, 3, 4000)
+        mx = Vol(base).jsb()["maxlen"]
+        cases = {}
+        for line in (ROOT / "tests/mpx6-journal.d/replays").read_text().splitlines():
+            if line.startswith("#") or "|" not in line:
+                continue
+            name, spec = line.split("|", 1)
+            spec = spec.replace("@B1", str(b1)).replace("@B2", str(b2)).replace("@B3", str(b3)).replace("@MAX2", str(mx - 2))
+            cases[name] = [w.replace("_", " ") for w in spec.split()]
+        for row, names in (("JP-valid", ("A", "B", "Bnf", "C", "C2", "D", "D2", "E", "H")),
+                           ("JP-torn", ("F", "G", "I")), ("JP-empty", ("Z",))):
+            self.replay_row(row, [(f"j4-{n}", self.copy(base, f"j4-{n}"), cases[n], (b1, b2, b3)) for n in names],
+                            "J4's logs")
+
+    def wraps(self):
+        base = self.volume("wrap", 64 * MIB)
+        b1, b2, b3 = self.free(base, 3, 4000)
+        start = "start 4294967294 1"
+        self.replay_row("JP-wrap", [("wrap", self.copy(base, "wrap"), [
+            start, "tx", f"write {b1} 01", "commit", "tx", f"write {b2} 02", "commit", "tx", f"write {b3} 03", "commit",
+            "recover"], (b1, b2, b3))], "fffffffe, ffffffff and 00000000")
+        self.replay_row("JP-wrap-revoke", [("wrap-revoke", self.copy(base, "wrap-revoke"), [
+            start, "feature revoke", "tx", f"write {b1} 11", "commit", "tx", f"write {b2} 12", "commit", "tx",
+            f"revoke {b1}", "commit", "recover"], (b1, b2))], "a block revoked past the wrap")
+
+    def bad_logs(self):
+        base = self.volume("bad", 64 * MIB)
+        v = Vol(base)
+        bs = v.bs
+        b1, b2 = self.free(base, 2, 4000)
+        pad = self.free(base, (bs - 44) // 8 + 1, 6000)  # with the crossing tag, (bs-44)//8+2 tags
+        start = "start 1 1"
+
+        def img(name):
+            return self.copy(base, name)
+        self.replay_row("JP-deleted", [("deleted", img("deleted"), [
+            start, "tx", f"write {b1} a1", "tagflags 4", f"write {b2} a2", "commit", "recover"], (b1, b2))],
+            "a DELETED tag")
+        self.refusal("JP-flags-unknown", [("unknown", img("unknown"), [
+            start, "tx", f"write {b1} a1", "tagflags 10", f"write {b2} a2", "commit", "recover"])])
+        self.refusal("JP-flags-uuid-cross", [("uuid-cross", img("uuid-cross"), [
+            start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2", "crossing", "commit", "recover"])])
+        self.refusal("JP-flags-no-last", [("no-last", img("no-last"), [
+            start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit", "recover"])])
+        self.refusal("JP-late-bad-tag", [("late", img("late"), [
+            start, "tx", f"write {b1} a1", f"write {v.blocks + 7} a2", "commit", "recover"])])
+        low = self.volume("range-low", 64 * MIB, bs=1024)
+        self.refusal("JP-range-low", [("range-low", low, [start, "tx", "write 0 b0", "commit", "recover"])])
+        if not v.inds:
+            raise ToolError("the 4 MiB journal at 4 KiB has no indirect block")
+        big = self.big_volume()
+        g1 = self.free(big, 1, 40000)[0]
+        self.refusal("JP-self", [
+            ("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"]),
+            ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"]),
+            ("self-ind", img("self-ind"), [start, "tx", "write jind:0 ee", f"write {b1} a1", "commit", "recover"]),
+            ("self-ind-last", self.copy(big, "self-ind-last"), [start, "tx", f"write {g1} a1", "write jind:LAST ee",
+                                                                 "commit", "recover"])])
+        self.refusal("JP-revoke-count", [
+            (f"revoke-count-{n}", img(f"revoke-count-{n}"), [start, "feature revoke", "tx", f"write {b1} a1",
+                                                             f"revoke {b2}", f"revcount {n}", "commit", "recover"])
+            for n in (15, 4100, 18)])
+        ib0 = struct.unpack_from("<I", block(base, v.itable, bs), v.ino8 + 0x28)[0]
+        self.refusal("JP-layout-logged", [
+            ("layout-grow", img("layout-grow"), [start, "tx", f"patch 0 {1024 + 4} {le32(v.blocks + 4096)}", "commit",
+                                                 "recover"]),
+            ("layout-feature", img("layout-feature"), [start, "tx", f"patch 0 {1024 + 0x60} {le32(v.incompat | 0x80)}",
+                                                       "commit", "recover"]),
+            ("layout-bitmap", img("layout-bitmap"), [start, "tx", f"patch {v.first + 1} 0 {le32(v.bitmap + 1)}",
+                                                     "commit", "recover"]),
+            ("layout-inode8", img("layout-inode8"), [start, "tx", f"patch {v.itable} {v.ino8 + 0x28} {le32(ib0 + 1)}",
+                                                     "commit", "recover"])])
+
+    def big_volume(self):
+        """The 4 KiB volume with a 262144-block journal (`-J size=1024`, about 265 runs, a double indirect map),
+        made once: JP-self's `jind:LAST` and JP-recover-time."""
+        if self.big is None:
+            self.big = self.volume("big4k", 4 * GIB, jmib=1024)
+            if len(Vol(self.big).inds) < 2:
+                raise ToolError("the 262144-block journal has no double indirect map")
+        return self.big
+
+    def tables(self):
+        """Logs past the extent preflight's tables, replayed as e2fsck -fy."""
+        base = self.volume("tables", 256 * MIB, jmib=64)
+        start = "start 1 1"
+        b1, b2, x = self.free(base, 3, 4000)
+        self.replay_row("JP-revoke-many", [
+            ("revoke-one", self.copy(base, "revoke-one"), [start, "feature revoke", "tx", f"write {b1} a1", "commit",
+                                                           "tx", "revokes 20000 20201", f"write {b2} a2", "commit",
+                                                           "recover"], (b1, b2)),
+            ("revoke-three", self.copy(base, "revoke-three"), [start, "feature revoke", "tx", f"write {b1} a1", "commit",
+                                                               *sum((["tx", f"revokes {20000 + 13334 * k} {n}", "commit"]
+                                                                     for k, n in enumerate((13334, 13333, 13333))), []),
+                                                               "tx", f"write {b2} a2", "commit", "recover"], (b1, b2))],
+            "20,201 distinct revocations in one transaction, and 40,000 in three,")
+        self.replay_row("JP-revoke-parts", [
+            ("revoke-parts", self.copy(base, "revoke-parts"), [start, "feature revoke", "tx", f"write {x} 5a",
+                                                               f"write {b1} a1", "commit", "tx", "revokes 20000 40000",
+                                                               "commit", "tx", f"revoke {x}", "commit", "tx",
+                                                               f"write {b2} a2", "commit", "recover"], (x, b1, b2))],
+            "a log of more than 32,768 revocation records, a block tagged first and revoked two transactions later,")
+        one_k = self.volume("big1k", GIB, bs=1024, jmib=256)
+        k1, k2 = self.free(one_k, 2, 300000)
+        self.replay_row("JP-big-journal-log", [("big-journal-log", one_k, [
+            start, "tx", f"write {k1} b1", f"write {k2} b2", "commit", "recover"], (k1, k2))],
+            "a committed log on the 262144-block journal at 1 KiB")
+        copies = self.copy(base, "copies")
+        cv = Vol(copies)
+        gd = block(copies, cv.first + 1, cv.bs)
+        # each copy the block as it is (its free count unchanged), so e2fsck -fn stays clean after the replay
+        free_lo = gd[12:14].hex()
+        spec = [start]
+        for _k in range(3000):
+            spec += ["tx", f"patch {cv.first + 1} 12 {free_lo}", "commit"]
+        self.replay_row("JP-copies", [("copies", copies, spec + ["recover"], (cv.first + 1,))],
+                        "3,000 transactions each logging the group descriptor block")
+        wide = self.volume("layout-wide", (2 << 40) + 512 * MIB, jmib=64, extra=("-N", "4096"))
+        wv = Vol(wide)
+        per = wv.bs // 32
+        groups = (wv.blocks - wv.first + 32767) // 32768
+        last_gdb = wv.first + 1 + (groups - 1) // per
+        if last_gdb - wv.first < 128:
+            raise ToolError(f"the wide volume has {last_gdb - wv.first} descriptor blocks, not more than 128")
+        same = block(wide, last_gdb, wv.bs)[12:14].hex()  # the copy as the block is
+        self.replay_row("JP-layout-wide", [("layout-wide", wide, [
+            start, "tx", f"patch {last_gdb} 12 {same}", "commit", "recover"], (last_gdb,))],
+            f"a log copying descriptor block {last_gdb} of a volume past 2 TiB")
+
+    def faults(self):
+        base = self.volume("eio", 64 * MIB)
+        v = Vol(base)
+        b1, b2 = self.free(base, 2, 4000)
+        self.mkjournal(base, ["start 1 1", "tx", f"write {b1} e1", f"write {b2} e2", "commit", "recover"], "eio")
+        ref = self.reference(base, "eio")
+        want = [block(ref, b, v.bs) for b in (b1, b2)]
+        spb = v.bs // 512
+        log1 = v.runs[0][1] + 1  # journal block 1, the descriptor
+        # the control: through the flush-keeping disk, the FLUSH that makes the homes durable
+        control = self.copy(base, "eio-control")
+        _d, st = self.boot("eio-control", control, once=True)
+        homes = {b1 * spb, b2 * spb}
+        backing = next((k + 1 for k, e in enumerate(st["epochs"]) if any(s in homes for s, _ in e)), None)
+        why, notes = [], []
+        for kind, rule in (("read", sector_error_rule("read", log1 * spb)), ("write", sector_error_rule("write", b1 * spb)),
+                           ("flush", flush_error_rule(backing) if backing and not st.get("fua_writes") else None)):
+            name = f"eio-{kind}"
+            img = self.copy(base, name)
+            jsb_before = block(img, v.jsb_at, v.bs)
+            if rule is None:
+                why.append(f"{name}: the control's durable points do not name the FLUSH after the homes ({st})")
+                continue
+            cfg = self.out / (name + ".cfg")
+            cfg.write_text(rule)
+            d, _ = self.boot(name, img, once=True, cfg=cfg, counted=False)
+            bad = []
+            got = d["mounts"].get("first", {}).get("ans")
+            if got != "= -1 EIO":
+                bad.append(f"the mount {got or 'not made'}")
+            if block(img, v.jsb_at, v.bs) != jsb_before:
+                bad.append("the journal superblock changed")
+            if not Vol(img).recovering():
+                bad.append("needs_recovery cleared")
+            d2, _ = self.boot(name + "-again", img)
+            got2 = [block(img, b, v.bs) for b in (b1, b2)]
+            frc = self.fsck_n(img, name)
+            if d2["mounts"].get("first", {}).get("ans") != "= 0" or got2 != want or frc != 0:
+                bad.append(f"the fault-free boot after: {self.answers(d2)}, blocks {' '.join(g[:4].hex() for g in got2)} "
+                           f"(e2fsck's {' '.join(w[:4].hex() for w in want)}), e2fsck -fn {frc}")
+            if bad:
+                why.append(f"{name}: " + ", ".join(bad))
+            else:
+                notes.append(name)
+        self.row("JP-EIO", not why, "each failure once, EIO with the log kept, then a fault-free boot replays as "
+                 "e2fsck -fy: " + ", ".join(notes) + ("" if not why else " -- wrong: " + "; ".join(why)))
+        img = self.volume("no-flush", 64 * MIB)
+        b = self.free(img, 1, 4000)[0]
+        self.mkjournal(img, ["start 1 1", "tx", f"write {b} f1", "commit", "recover"], "no-flush")
+        before = sha(img)
+        d, _ = self.boot("no-flush", img, wce=False, counted=False)
+        got = d["mounts"].get("first", {}).get("ans")
+        bad = [x for x, c in ((f"the mount {got}", got in (None, "= 0")), ("the image changed", sha(img) != before),
+                              ("needs_recovery cleared", not Vol(img).recovering())) if c]
+        self.row("JP-no-flush", not bad, f"a case disk without FLUSH: the mount {got}, the image as it was"
+                 + ("" if not bad else " -- wrong: " + ", ".join(bad)))
+
+    def cut_replay(self):
+        base = self.volume("cut", 64 * MIB)
+        v = Vol(base)
+        homes = self.free(base, 8, 4000)
+        spec = ["start 1 1"]
+        for t in range(4):
+            spec += ["tx", f"write {homes[2 * t]} {0x40 + t:02x}", f"write {homes[2 * t + 1]} {0x40 + t:02x}", "commit"]
+        self.mkjournal(base, spec + ["recover"], "cut")
+        ref = self.reference(base, "cut")
+        want = {b: block(ref, b, v.bs) for b in homes}
+        run_img = self.copy(base, "cut-run")
+        d, st = self.boot("cut-run", run_img)
+        bad = []
+        if d["mounts"].get("first", {}).get("ans") != "= 0":
+            bad.append(f"the replay through the flush-keeping disk: {self.answers(d)}")
+        cur = self.copy(base, "cut-prefix")
+        for k, epoch in enumerate(st["epochs"] if not bad else []):
+            with open(cur, "r+b") as f:
+                for sector, data in epoch:
+                    f.seek(sector * 512)
+                    f.write(data)
+            pax = self.copy(cur, f"cut-{k}")
+            pref = self.reference(pax, f"cut-{k}")
+            dk, _ = self.boot(f"cut-{k}", pax, counted=False)
+            for who, path in (("PAX", pax), ("e2fsck", pref)):
+                wrong = [b for b in homes if block(path, b, v.bs) != want[b]]
+                if wrong:
+                    bad.append(f"prefix {k}: {who} leaves {len(wrong)} blocks unlike the committed transactions")
+            if dk["mounts"].get("first", {}).get("ans") != "= 0":
+                bad.append(f"prefix {k}: PAX's mount {dk['mounts'].get('first', {}).get('ans')}")
+            pax.unlink()
+            pref.unlink()
+        self.row("JP-cut-replay", not bad, f"PAX's replay of 4 committed transactions cut at each of its "
+                 f"{len(st['epochs'])} durable points ({ {k: st[k] for k in st if k != 'epochs'} }): the next replay, "
+                 "by PAX and by e2fsck -fy, gives every block" + ("" if not bad else " -- wrong: " + "; ".join(bad[:6])))
+
+    def errno(self):
+        base = self.volume("errno", 64 * MIB)
+        v = Vol(base)
+        b1, b2 = self.free(base, 2, 4000)
+        why, notes = [], []
+        c7 = self.copy(base, "errno-117")
+        self.mkjournal(c7, ["start 1 1", "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit", "recover"],
+                       "errno-117")
+        d, _ = self.boot("errno-117", c7)
+        r_start = self.copy(base, "errno-22")
+        self.mkjournal(r_start, ["start 1 1", "tx", f"write {b1} a1", "commit", "recover"], "errno-22")
+        maxlen = Vol(r_start).jsb()["maxlen"]
+        with open(r_start, "r+b") as f:  # s_start past the log
+            f.seek(v.jsb_at * v.bs + 0x1C)
+            f.write(struct.pack(">I", maxlen + 5))
+        d22, _ = self.boot("errno-22", r_start)
+        rd = self.copy(base, "errno-5")
+        self.mkjournal(rd, ["start 1 1", "tx", f"write {b1} a1", "commit", "recover"], "errno-5")
+        cfg = self.out / "errno-5.cfg"
+        cfg.write_text(sector_error_rule("read", (v.runs[0][1] + 1) * (v.bs // 512)))
+        d5, _ = self.boot("errno-5", rd, once=True, cfg=cfg, counted=False)
+        for name, dd, want in (("errno-117", d, "= -1 EUCLEAN"), ("errno-22", d22, "= -1 EINVAL"),
+                               ("errno-5", d5, "= -1 EIO")):
+            got = dd["mounts"].get("first", {}).get("ans")
+            if got != want:
+                why.append(f"{name}: the mount {got or 'not made'}, want {want}")
+            else:
+                notes.append(f"{name} {got}")
+        self.row("JP-errno", not why, "mount(2) says what the kernel refused: " + "; ".join(notes)
+                 + ("" if not why else " -- wrong: " + "; ".join(why)))
+
+    def recover_time(self):
+        big = self.copy(self.big_volume(), "recover-time")
+        homes = self.free(big, RECOVER_TAGS, 100000)
+        spec = ["start 1 1"]
+        for k in range(0, RECOVER_TAGS, RECOVER_PER_TX):
+            spec += ["tx", *[f"write {b} {0x30 + (k // RECOVER_PER_TX) % 64:02x}" for b in homes[k:k + RECOVER_PER_TX]],
+                     "commit"]
+        self.mkjournal(big, spec + ["recover"], "recover-time")
+        ref = self.reference(big, "recover-time")
+        bs = Vol(big).bs
+        probe = homes[::997]
+        want = {b: block(ref, b, bs) for b in probe}
+        d, _ = self.boot("recover-time", big, counted=False)
+        wrong = [b for b in probe if block(big, b, bs) != want[b]]
+        timed = os.environ.get("PAX_JR_TIME") == "1"
+        ok, why = judge_time(d, LEGACY_RECOVER_US.get(self.a.firmware))
+        if wrong:
+            ok, why = False, why + f"; {len(wrong)} of {len(probe)} sampled blocks unlike e2fsck's"
+        self.witness("recover-time", f"{self.answers(d)}; accel {d['accel']}; {why}")
+        if timed and d["accel"] != "kvm":
+            ok, why = False, why + f"; the boot ran under {d['accel']}, the baseline is KVM's"
+        if not timed:
+            self.row("JP-recover-time", not wrong and d["mounts"].get("first", {}).get("ans") == "= 0",
+                     f"{RECOVER_TAGS} tags replayed; time not judged (PAX_JR_TIME unset): {why}")
+        else:
+            self.row("JP-recover-time", ok is True, why)
+
+    def main(self):
+        self.j4()
+        self.wraps()
+        self.bad_logs()
+        self.tables()
+        self.faults()
+        self.cut_replay()
+        self.errno()
+        self.recover_time()
+        return 1 if self.failed else 0
+
+
+# --- selftest -----------------------------------------------------------------------------------------------------
+
+def selftest(out):
+    out = Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    bad = 0
+
+    def say(step, ok, text):
+        nonlocal bad
+        print(f"SELFTEST {step} {'ok' if ok else 'RED'} {text}", flush=True)
+        bad += 0 if ok else 1
+
+    def boot(ans, us_tsc, per="1000 per 1"):
+        return parse(f"replay: begin\nreplay: tsc {per} us\nreplay: first mount(/dev/vdb, /mnt, ext3, 0x0) {ans} us 1 "
+                     f"tsc {us_tsc}\nreplay: end\n", 0)
+    # The judge on made-up times: 1000 TSC ticks a µs, so tsc T reads T/1000 µs.
+    for name, head, base, want in (("inside", boot("= 0", 1_050_000), 1000, True),
+                                   ("at-10%", boot("= 0", 1_100_000), 1000, True),
+                                   ("past-10%", boot("= 0", 1_101_000), 1000, False),
+                                   ("no-time", parse("replay: begin\nreplay: end\n", 0), 1000, False),
+                                   ("no-rate", parse("replay: begin\nreplay: first mount(/dev/vdb, /mnt, ext3, 0x0) = 0 "
+                                                     "us 1 tsc 5\nreplay: end\n", 0), 1000, False),
+                                   ("eio", boot("= -1 EIO", 900_000), 1000, False),
+                                   ("no-baseline", boot("= 0", 1_000_000), None, None)):
+        got, why = judge_time(head, base)
+        say(f"judge-{name}", got is want, f"{got} ({why})")
+    d = parse("replay: begin\nreplay: tsc 2000 per 1 us\n"
+              "replay: first mount(/dev/vdb, /mnt, ext3, 0x0) = -1 EUCLEAN us 3 tsc 4000\n"
+              "ext2: refused: vdb: a descriptor without LAST_TAG\n"
+              "replay: second mount(/dev/vdb, /mnt, ext3, 0x0) = -1 EUCLEAN us 2 tsc 2000\n"
+              "replay: read-only mount(/dev/vdb, /mnt, ext3, 0x1) = -1 EUCLEAN us 2 tsc 2000\nreplay: end\n", 0)
+    say("parse", d["mounts"].get("first", {}).get("ans") == "= -1 EUCLEAN" and d["mounts"]["first"]["us"] == 2
+        and d["mounts"]["read-only"]["flags"] == 1 and len(d["refused"]) == 1 and d["ended"],
+        f"{d['mounts']} refused={d['refused']}")
+    # every external command the rows use, on a small volume
+    try:
+        img = out / "st.img"
+        with img.open("wb") as f:
+            f.truncate(64 * MIB)
+        run(["mke2fs", "-q", "-F", "-t", "ext3", "-b", "4096", "-J", "size=4", "-E", "lazy_journal_init=1,nodiscard",
+             "-L", "jr", "-U", str(uuid.uuid5(uuid.NAMESPACE_URL, "pax-jr:selftest")), img],
+            env={**os.environ, "E2FSPROGS_FAKE_TIME": EPOCH})
+        v = Vol(img)
+        say("mke2fs", v.bs == 4096 and v.runs and v.inds, f"bs {v.bs}, runs {len(v.runs)}, indirect blocks {v.inds}")
+        out_ffb = run(["debugfs", "-R", "ffb 2 4000", img])
+        m = re.search(r"Free blocks found: ([0-9 ]+)", out_ffb)
+        b1, b2 = [int(x) for x in m[1].split()][:2]
+        spec = out / "st.spec"
+        spec.write_text(f"start 1 1\ntx\nwrite {b1} a1\nwrite jind:0 ee\nwrite {b2} a2\ncommit\nrecover\n")
+        run(["python3", "-I", MK, img, spec])
+        dump = run(["python3", "-I", MK, img, "--dump"])
+        say("mkjournal", f"{v.inds[0]}" in dump and Vol(img).recovering(), dump.strip().splitlines()[-1][:160])
+        ref = sparse_copy(img, out / "st.ref.img")
+        r = process(["e2fsck", "-fy", ref], capture_output=True, text=True)
+        say("e2fsck", r.returncode in (0, 1, 2, 4, 8) and block(ref, b1, 4096)[:1] == b"\xa1",
+            f"e2fsck -fy exit {r.returncode}, block {b1} {block(ref, b1, 4096)[:2].hex()}")
+    except (ToolError, OSError, AttributeError, TypeError) as e:
+        say("tools", False, str(e)[:300])
+    return 1 if bad else 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--kernel", type=Path)
+    p.add_argument("--disk", type=Path)
+    p.add_argument("--disk-once", type=Path)
+    p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
+    p.add_argument("--selftest", action="store_true")
+    p.add_argument("out", type=Path)
+    a = p.parse_args()
+    if a.selftest:
+        return selftest(a.out)
+    if not (a.kernel and a.disk and a.disk_once):
+        p.error("--kernel, --disk and --disk-once are needed for the rows")
+    try:
+        return Rows(a).main()
+    except ToolError as e:
+        print(f"FAIL JR-tool {a.firmware}: {str(e)[:2000]}", flush=True)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
