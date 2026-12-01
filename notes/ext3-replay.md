@@ -36,8 +36,12 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *Why the row saw it. The rows judged the next sequence on every replayed case through one shared check. This
   table names the sequence only for JP-wrap.*
 - *The rule this change keeps is the base's and the extent path's: an empty log writes nothing to the journal, and
-  the next transaction starts at s_sequence. That is a named difference from e2fsck -fy, and from Linux, which also
-  moves one past.*
+  the next transaction starts at s_sequence. That is a named difference from e2fsck -fy.*
+  - *Corrected the same day: an earlier wording said Linux also moves one past. No allowed source says so. The
+    kernel's journal documentation (Documentation/filesystems/ext4/journal.rst) gives s_sequence as the first commit
+    ID expected in the log, and says only that s_start 0 does not by itself mean the journal is clean. It does not
+    say what a mount does to s_sequence when the log is empty, and no Linux source is read. What Linux's mount does
+    here is unmeasured. A black-box boot of Linux on JP-empty's image (tools/linux-root) would measure it.*
   - *It is safe for PAX's own logs because of the commit order. On an empty log a commit writes the superblock with
     s_start set first, then the descriptors and logged blocks, then a FLUSH, then the commit block. A durable commit
     block therefore means a durable s_start.*
