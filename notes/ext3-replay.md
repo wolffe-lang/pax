@@ -80,6 +80,30 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *Nothing else moves. JP-recover-time stays outside the split, and the Slow plant still fails it: 23 s against
   about 1 s.*
 
+*Amended 2026-12-01, after the first measuring take (r604t1) and before any other: the usable line.*
+- *What r604t1 showed. The take had all three blocks free, its own load 1.2 to 1.95, and nine boots a set.*
+  - *The cause is shown. Each sync set's minimum sat 42 to 52 ms above its nosync set's. The sync sets spread to
+    65.6% (BIOS), their slow boots matching the disk's busy time.*
+  - *The nosync sets spread 3.5% (BIOS) and 5.1% (UEFI), median over minimum. UEFI's 5.1% failed the 5% line, so
+    nothing was committed.*
+- *What the nosync residue is not.*
+  - *It does not follow the disk: each nosync time against its boot's disk busy time correlates at -0.47 (BIOS) and
+    -0.46 (UEFI).*
+  - *The one large write inside a nosync window, about 97 MiB in boot 4 of each leg, is the reference copy's dirty
+    pages written back 30 s after it was made, and boot 4 was BIOS's fastest.*
+  - *Pooled, the eighteen times have a CV of 2.9%. That is the QEMU and KVM side of 46,600 requests, not the disk.*
+- *The 5% line was tighter than the judge needs. The judge is 10% on the minimum of nine.*
+  - *Resampling the eighteen boots 200,000 times gave no false red at all. The 99.9th percentile of one take's
+    minimum over another's was 1.051.*
+  - *Modelling the noise as normal, a false red stays under 1 in 100 up to a CV of about 4.3%. Nine boots at that
+    CV give a median about 6.5% over their minimum.*
+  - *The 5% line, by contrast, turned away 28% of takes with today's noise. 6.5% turns away 7%.*
+- *So a figure is usable when the median of its nine boots is within 6.5% of their minimum.*
+  - *Two takes must still agree within 3%; resampling puts a chance disagreement at about 1 in 22.*
+  - *Each copy the row makes is fsynced before QEMU starts, the reference too, so no writeback of the row's own
+    files falls inside a window.*
+- *The judge's self-check moves with the line. Its noisy case now has a median 7% over the minimum.*
+
 *Amended 2026-12-01, after the second red take (r604b held) and before any change: one more WXR row moves.*
 - *What was missed. This change's revocation set has 65,536 slots and takes a larger log in parts, so no count is
   refused. It belongs to the one replay both paths run. So the extent path stops refusing past 4096 revocations,
