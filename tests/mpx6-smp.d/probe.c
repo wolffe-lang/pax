@@ -562,20 +562,23 @@ static void t2_sleep(void *arg) {
     for (;;) nap(10000000);
 }
 static L wait_status(L pid, int *st, L opt, U ms);
-/* pax#616: thread `w` looked for until it is current on a processor other than the caller's, a look every 1 ms for 2 s
-   at most, so a stop reaches a thread running elsewhere (the report's window); whether it was seen so */
-static int await_elsewhere(L w) {
+/* pax#616: thread `a` or thread `b` looked for until one is current on a processor other than the caller's, a look
+   every 1 ms for 2 s at most, so a stop reaches a thread running elsewhere (the report's window); whether it was seen
+   so. Either of two: p616g's terminal job looked for one spinner alone, and at 2 processors its main thread, woken at
+   CPU 0's tick, took that spinner's processor at every look while the other spinner held CPU 1 */
+static int await_either(L a, L b) {
     struct snap z;
     U end = rdtsc() + cycles_of_ms(2000);
     for (;;) {
         if (take(&z)) {
-            L wc = cpu_of(&z, w), mc = cpu_of(&z, gettid());
-            if (wc >= 0 && wc != mc) return 1;
+            L ac = cpu_of(&z, a), bc = cpu_of(&z, b), mc = cpu_of(&z, gettid());
+            if ((ac >= 0 && ac != mc) || (bc >= 0 && bc != mc)) return 1;
         }
         if (rdtsc() >= end) return 0;
         nap(1000000);
     }
 }
+static int await_elsewhere(L w) { return await_either(w, w); }
 /* pax#616: five rounds of SIGSTOP to `w`, spinning on another processor: its stop status (WUNTRACED) and the time from
    the kill to it, the spins over the next 30 ms (held: none once the parent was told), SIGCONT and its status
    (WCONTINUED), the spins after (resumed). A test kernel says each stop it decides beside them. */
@@ -2735,11 +2738,11 @@ static void tty_rows(void) {
             spawn(&t1, tty_spin, 0);
             spawn(&t2, tty_spin, 0);
             nap(20000000);
-            await_elsewhere(t1.tid); /* a spinner running elsewhere when the stop is decided */
+            await_either(t1.tid, t2.tid); /* a spinner running elsewhere when the stop is decided */
             char b[8];
             sc(NR_READ, s2, b, 1); /* background: SIGTTIN stops the job; continued in the foreground, the shell's byte */
             while (!G->tgo) nap(1000000);
-            await_elsewhere(t1.tid);
+            await_either(t1.tid, t2.tid);
             sc(NR_WRITE, s2, "w", 1); /* background under TOSTOP: SIGTTOU stops it; continued in the foreground, written */
             while (!G->tdone) nap(1000000);
             exit_group(0);
@@ -2748,7 +2751,7 @@ static void tty_rows(void) {
         int jg = (int)job, st = 0, st2 = 0;
         for (int r = 0; r < 2; r++) {
             int sig = r ? 22 : 21;
-            L a = wait_status(job, &st, WUNTRACED, 2000);
+            L a = wait_status(job, &st, WUNTRACED, 5000); /* past the job's 20 ms nap and its look's 2 s */
             U s0 = G->spins; nap(30000000); U s1 = G->spins;
             pt_ioctl(s2, TIOCSPGRP, &jg);
             sc(NR_KILL, job, SIGCONT, 0);
@@ -2772,7 +2775,7 @@ static void tty_rows(void) {
         exit_group(0);
     }
     int st = 0;
-    wait_status(sh, &st, 0, 5000);
+    wait_status(sh, &st, 0, 20000); /* the shell's two rounds, each 5 s and 2 s of waits at most */
     sc(NR_CLOSE, m, 0, 0);
     say("SMP-STOP-TTY done");
 }
