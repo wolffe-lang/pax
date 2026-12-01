@@ -425,7 +425,7 @@ class Rows:
                             "J4's logs")
 
     def wraps(self):
-        base = self.volume("wrap", 64 * MIB)
+        base = self.volume("wrap-base", 64 * MIB)  # not a case's name: a copy onto its own source unlinks it
         b1, b2, b3 = self.free(base, 3, 4000)
         start = "start 4294967294 1"
         self.replay_row("JP-wrap", [("wrap", self.copy(base, "wrap"), [
@@ -611,6 +611,8 @@ class Rows:
         bad = []
         if d["mounts"].get("first", {}).get("ans") != "= 0":
             bad.append(f"the replay through the flush-keeping disk: {self.answers(d)}")
+        elif not st["epochs"]:
+            bad.append("the replay made no durable point (nothing written home): no prefix to cut at")
         cur = self.copy(base, "cut-prefix")
         for k, epoch in enumerate(st["epochs"] if not bad else []):
             with open(cur, "r+b") as f:
