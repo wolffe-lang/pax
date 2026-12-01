@@ -685,8 +685,13 @@ class Rows:
             start, "tx", f"write {b1} a1", "tagflags 10", f"write {b2} a2", "commit", "recover"], "FLAG")])
         self.refusal("JP-flags-uuid-cross", [("uuid-cross", img("uuid-cross"), [
             start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2", "crossing", "commit", "recover"], "CROSS")])
-        self.refusal("JP-flags-no-last", [("no-last", img("no-last"), [
-            start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit", "recover"], "NOLAST")])
+        # One tag and no LAST_TAG: the walk runs through the zero tail to the block's end, and only the end refuses it.
+        # Two tags (the second SAME_UUID) leave the tail where a zero tag's UUID would run past the block: the UUID
+        # bound refuses that log before its end does (notes/ext3-replay.md).
+        self.refusal("JP-flags-no-last", [
+            ("no-last-1", img("no-last-1"), [start, "tx", f"write {b1} a1", "nolast", "commit", "recover"], "NOLAST"),
+            ("no-last-2", img("no-last-2"), [start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit",
+                                              "recover"], "CROSS")])
         self.refusal("JP-late-bad-tag", [("late", img("late"), [
             start, "tx", f"write {b1} a1", f"write {v.blocks + 7} a2", "commit", "recover"], "RANGE")])
         low = self.volume("range-low", 64 * MIB, bs=1024)
@@ -876,8 +881,7 @@ class Rows:
         b1, b2 = self.free(base, 2, 4000)
         why, notes = [], []
         c7 = self.copy(base, "errno-117")
-        self.mkjournal(c7, ["start 1 1", "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit", "recover"],
-                       "errno-117")
+        self.mkjournal(c7, ["start 1 1", "tx", f"write {b1} a1", "nolast", "commit", "recover"], "errno-117")
         d, _ = self.boot("errno-117", c7)
         r_start = self.copy(base, "errno-22")
         self.mkjournal(r_start, ["start 1 1", "tx", f"write {b1} a1", "commit", "recover"], "errno-22")
