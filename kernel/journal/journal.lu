@@ -18,7 +18,7 @@
 //! measured: a v2 superblock with no journal feature, so tags are 8 bytes
 //! and nothing is checksummed). The journal is inode 8's blocks,
 //! numbered from 0 here (kernel/ext2 hands over its block map as runs,
-//! `add_run`, and every block inode 8 holds, `add_block`: #609); journal block 0 is the superblock: every field big-endian,
+//! `add_run`, and every block inode 8 holds, `add_blocks`: #609); journal block 0 is the superblock: every field big-endian,
 //! the header (magic 0xC03B3998, type 3 or 4, sequence), s_blocksize (the
 //! volume's), s_maxlen (the journal's blocks), s_first (the first log
 //! block), s_sequence (the transaction expected first), s_start (the log
@@ -512,28 +512,34 @@ pub fn runs(v: u64) -> u64 {
     jw(v, J_NRUNS)
 }
 
-/// Volume block `p` is one of inode 8's (a log or a tree block): the footprint grows by it. False only when a frame
-/// for it could not be had.
+/// Volume block `p` is one of inode 8's (a log or a tree block): `add_blocks` of one.
 pub fn add_block(v: u64, p: u64) -> bool {
+    add_blocks(v, p, 1)
+}
+
+/// Volume blocks [p, p + n) are inode 8's (a run of its log, or a tree block): the footprint grows by them. False only
+/// when a frame for them could not be had.
+pub fn add_blocks(v: u64, p: u64, n: u64) -> bool {
     if !ready() || v >= JVOLS {
         return false
     }
-    if jw(v, J_XOVER) != 0 {
+    if jw(v, J_XOVER) != 0 || n == 0 {
         return true
     }
     var k = jw(v, J_NEXTS)
     if k > 0 {
         let a = ext_at(v, k - 1, false)
         let s = rd(a)
-        let n = rd(a + 8)
-        if p == s + n {
-            wr(a + 8, n + 1)
+        let c = rd(a + 8)
+        if p == s + c {
+            wr(a + 8, c + n)
             return true
         }
-        if p >= s && p < s + n {
+        if p >= s && p + n <= s + c {
             return true
         }
-        if p < s {
+        if p < s + c {
+            // below the last extent, or into it: footprint_done sorts and merges
             put_jw(v, J_XUNSORTED, 1)
         }
     }
@@ -552,7 +558,7 @@ pub fn add_block(v: u64, p: u64) -> bool {
         return false
     }
     wr(a, p)
-    wr(a + 8, 1)
+    wr(a + 8, n)
     put_jw(v, J_NEXTS, k + 1)
     true
 }
