@@ -34,6 +34,11 @@ the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr 
                             only with PAX_JR_TIME=1 (a timed block) against the legacy replay's committed baseline,
                             within 10%; printed, not judged, otherwise
 
+Every row prints its wall time (`JR-TIME <row> <seconds> s, <n> boots`) and every boot its own (`JR-BOOT <name>
+<seconds> s`), so a run says what the rows cost. PAX_JR_ROWS (row names, spaces between) runs only the groups that
+print them; PAX_JR_RECOVER_REPEAT=N boots JP-recover-time's image N times, fresh copies each, and prints each time
+and their median (`JR-RECOVER <firmware> median M us of [...]`): the legacy baseline's measurement.
+
 --selftest boots nothing: it holds the time judge to made-up times (held inside and at 10%, red past it, red with
 no time or a mount that did not answer 0) and the serial parser to made-up lines, then runs every external command
 the rows use on a small volume (the pinned mke2fs, debugfs, e2fsck, tools/mkjournal). `SELFTEST <step> ok|RED ...`.
@@ -47,9 +52,11 @@ import os
 from pathlib import Path
 import re
 import runpy
+import statistics
 import struct
 import subprocess
 import sys
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -231,9 +238,13 @@ class Rows:
         self.out.mkdir(parents=True, exist_ok=False)
         self.failed = False
         self.big = None
+        self.t_row = time.monotonic()
+        self.boots = 0
 
     def row(self, name, ok, detail):
         print(f"{'PASS' if ok else 'FAIL'} {name} {self.a.firmware}: {detail}", flush=True)
+        print(f"JR-TIME {name} {time.monotonic() - self.t_row:.1f} s, {self.boots} boots", flush=True)
+        self.t_row, self.boots = time.monotonic(), 0
         self.failed |= not ok
 
     def witness(self, name, text):
@@ -286,6 +297,7 @@ class Rows:
         the guest flushed; otherwise the image itself (blkdebug's rule on it with cfg; no FLUSH with wce False)."""
         work = self.out / name
         work.mkdir()
+        t0 = time.monotonic()
         disk = sparse_copy(self.a.disk_once if once else self.a.disk, work / "root.img")
         serial = work / "serial.txt"
         argv = [ROOT / "tools/qemu-halt", "--firmware", self.a.firmware, "--serial", serial, "--timeout", "1800",
@@ -318,6 +330,8 @@ class Rows:
         d = parse(text, r.returncode)
         m = re.search(r"; accel ([a-z]+);", r.stdout + r.stderr)  # qemu-halt's HALTED line: kvm or tcg
         d["accel"] = m[1] if m else None
+        self.boots += 1
+        print(f"JR-BOOT {name} {time.monotonic() - t0:.1f} s", flush=True)
         return d, stats
 
     def answers(self, d):
@@ -677,7 +691,20 @@ class Rows:
         bs = Vol(big).bs
         probe = homes[::997]
         want = {b: block(ref, b, bs) for b in probe}
-        d, _ = self.boot("recover-time", big, counted=False)
+        times = []
+        for k in range(max(1, int(os.environ.get("PAX_JR_RECOVER_REPEAT", "1")))):
+            img = big if k == 0 else sparse_copy(big.with_name("recover-time.log.img"), self.out / f"recover-time-{k}.img")
+            if k == 0:
+                sparse_copy(big, big.with_name("recover-time.log.img"))  # the logged image, before the first replay
+            d, _ = self.boot("recover-time" + (f"-{k}" if k else ""), img, counted=False)
+            us = d["mounts"].get("first", {}).get("us")
+            times.append(us)
+            self.witness("recover-time", f"boot {k}: {self.answers(d)}; accel {d['accel']}; {us} µs")
+            if k:
+                img.unlink()
+        if len(times) > 1:
+            good = [t for t in times if t is not None]
+            print(f"JR-RECOVER {self.a.firmware} median {statistics.median(good) if good else None} us of {times}", flush=True)
         wrong = [b for b in probe if block(big, b, bs) != want[b]]
         timed = os.environ.get("PAX_JR_TIME") == "1"
         ok, why = judge_time(d, LEGACY_RECOVER_US.get(self.a.firmware))
@@ -692,15 +719,21 @@ class Rows:
         else:
             self.row("JP-recover-time", ok is True, why)
 
+    GROUPS = (("j4", ("JP-valid", "JP-torn", "JP-empty")), ("wraps", ("JP-wrap", "JP-wrap-revoke")),
+              ("bad_logs", ("JP-deleted", "JP-flags-unknown", "JP-flags-uuid-cross", "JP-flags-no-last",
+                            "JP-late-bad-tag", "JP-range-low", "JP-self", "JP-revoke-count", "JP-layout-logged")),
+              ("tables", ("JP-revoke-many", "JP-revoke-parts", "JP-big-journal-log", "JP-copies", "JP-layout-wide")),
+              ("faults", ("JP-EIO", "JP-no-flush")), ("cut_replay", ("JP-cut-replay",)), ("errno", ("JP-errno",)),
+              ("recover_time", ("JP-recover-time",)))
+
     def main(self):
-        self.j4()
-        self.wraps()
-        self.bad_logs()
-        self.tables()
-        self.faults()
-        self.cut_replay()
-        self.errno()
-        self.recover_time()
+        want = set(os.environ.get("PAX_JR_ROWS", "").split())
+        for method, rows in self.GROUPS:
+            if not want or want & set(rows):
+                t0 = time.monotonic()
+                self.t_row, self.boots = t0, 0
+                getattr(self, method)()
+                print(f"JR-GROUP {method} {time.monotonic() - t0:.1f} s", flush=True)
         return 1 if self.failed else 0
 
 
