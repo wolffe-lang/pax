@@ -512,11 +512,6 @@ pub fn runs(v: u64) -> u64 {
     jw(v, J_NRUNS)
 }
 
-/// Volume block `p` is one of inode 8's (a log or a tree block): `add_blocks` of one.
-pub fn add_block(v: u64, p: u64) -> bool {
-    add_blocks(v, p, 1)
-}
-
 /// Volume blocks [p, p + n) are inode 8's (a run of its log, or a tree block): the footprint grows by them. False only
 /// when a frame for them could not be had.
 pub fn add_blocks(v: u64, p: u64, n: u64) -> bool {
