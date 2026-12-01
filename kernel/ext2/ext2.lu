@@ -1388,10 +1388,6 @@ fn journal_barrier(dev: u64) -> u64 {
     neg(EIO)
 }
 
-/// px68: volume `v`'s journal (inode `jino`) mapped, its superblock
-/// checked and its log replayed when it has transactions (`fi`, the
-/// incompatible features found, says whether needs_recovery was set): 0,
-/// or a refusal (-EINVAL, -EROFS, -EIO) said by name.
 /// The indirect blocks on the way to block `fb` of indirect-mapped inode `ino`, from the top (#609's footprint):
 /// (0, 0, 0) for a direct block, and 0 past a hole or a read that failed (the walk's bmap answers for those).
 fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
@@ -1441,6 +1437,10 @@ fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
     (t1, t2, r32(b2 + i2 * 4))
 }
 
+/// px68: volume `v`'s journal (inode `jino`) mapped, its superblock
+/// checked and its log replayed when it has transactions (`fi`, the
+/// incompatible features found, says whether needs_recovery was set): 0,
+/// or a refusal (-EINVAL, -EROFS, -EIO) said by name.
 fn open_journal(v: u64, dev: u64, jino: u64, fi: u64) -> u64 {
     journal.reset(v)
     let b = bs(v)
