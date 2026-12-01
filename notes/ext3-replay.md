@@ -80,6 +80,46 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *Nothing else moves. JP-recover-time stays outside the split, and the Slow plant still fails it: 23 s against
   about 1 s.*
 
+*Amended 2026-12-01, after r604v1 and before any take that uses it: JP-recover-time is a paired take.*
+- *The committed baseline goes. Each timed take boots the legacy replay (the base's kernel) and the change (the
+  head's) alternately, in one take, so whatever moves the host's level moves both arms. No legacy time is committed,
+  and no two takes need to agree.*
+- *The take, per firmware:*
+  - *one warm-up boot of each kernel, discarded;*
+  - *then fifteen boots of each with QEMU ignoring the guest's FLUSHes, as before, each on a fresh copy fsynced
+    first, in the order base, head, head, base, repeated (the thirtieth boot ends base, head), so a drift through
+    the take falls on both arms alike.*
+  - *The sets that kept the host's sync are dropped: three takes have shown the cause.*
+- *The figure is the head's median over the base's median. Past 1.10 it is red; at 1.10 it holds. It is the median,
+  not the minimum: across the three takes a single boot set a minimum, and the median of fifteen moves less.*
+- *Each arm must be usable on its own: its median within 6.5% of its minimum, and its other CPUs' busy share at most
+  10% on average, none unknown. The idle checks at the take's start and end stay.*
+- *The base kernel is built from the base commit, in a second checkout, by that checkout's own tools/build-kernel,
+  onto a jr disk made with this tree's probe and archive. Only the kernel differs between the arms.*
+- *Each boot shows which kernel ran. kernel/identity prints `kernel: <commit> sha256 <digest>` at every boot,
+  measured from the file the loader read. The take prints each arm's digest, and the judge refuses an arm when any
+  of its boots carries another digest, or none.*
+- *What the row can and cannot tell. These figures come from resampling the three takes' 54 boots, with each set's
+  effect shared by both arms:*
+  - *A head as fast as the legacy replay reads red less than once in 10,000 takes; one 5% slower about 3 times in
+    10,000.*
+  - *A head truly 8% slower reads red about 6% of the time, though it is inside the line.*
+  - *A head truly 12% slower reads green about 6% of the time, though it is past the line. One 15% slower reads
+    green less than once in 1,000.*
+  - *So the row tells a head well inside 10% from one well past it. It is not sharp within about 3% of the line.*
+  - *An arm misses the usable line about 3.6% of the time, so about one take in seven has an arm that is not
+    usable, and is retaken under a new name. That costs a take; it is not a false red.*
+- *The model assumes that two kernels alternated in one set share its effect. Before any judged take, an A/A take
+  checks that: the base kernel in both arms, with its prediction written first.*
+  - *By the model, an A/A ratio falls within 2% of 1 about nine times in ten on one firmware (four in five on both
+    together), and within 3% about 98 times in 100 (96 on both).*
+- *The Slow plant is taken the same way, the base against the plant. It is red by far.*
+- *The judge's self-check moves with it. Held: a head inside 10%, at 10%, faster than the base, and the A/A. Red: a
+  head past 10%; an arm too noisy; a boot with no time; an arm short of fifteen; the pool busy or unknown; a boot of
+  either arm on the other arm's kernel; a boot with no kernel line.*
+- *Out of jr.py: the committed numbers, their one-boot and nine-boot judges, and the measuring path with its sync
+  sets. An untimed run still boots the row once and prints the time, judging nothing.*
+
 *Amended 2026-12-01, after r604v1: the level does not follow the pool, and the minimum is not a stable figure.*
 - *What r604v1 showed. Its own checks found the pool idle at its start and end (load 1.02 at the start), and the
   other blocks' CPUs ran 2.9% to 6.3% busy. Both nosync sets were usable (spreads 3.3% and 5.6%), and BASE-PRED held.*
@@ -292,7 +332,7 @@ footprint. The first prediction's column was for `94f0e9e2`; where the two diffe
 | JP-revoke-many | 20,201 distinct revocations in one transaction, and 40,000 in three (two parts): replayed as e2fsck | FAIL: refused with -EIO (the 4096 table) |
 | JP-revoke-count | revocation counts 15, 4100 and 18: refused by name with -117 | FAIL: -EIO |
 | JP-revoke-parts | more than 32,768 revocation records, so the replay runs in two parts by a hash of the home block. Home block X is tagged in transaction 1 and revoked in transaction 3, with X's hash in one part and the tag's log position and the revocation block's in others: X not replayed, every other block as e2fsck -fy | FAIL: refused with -EIO (the 4096 table) |
-| JP-recover-time | W1's log shape (about 23,300 tags) on the 4 KiB 262144-block volume (265 runs): the recovery mount's time with this change, within 10% of the legacy replay's on the same image. The legacy time is measured by this row at the base in the red take, and committed as its baseline before the change, as JP-runs-cost's baseline was | no red of its own (the mount is the legacy replay); judged only at the head, on a timed block |
+| JP-recover-time | W1's log shape (about 23,300 tags) on the 4 KiB 262144-block volume (265 runs): the recovery mount's time with this change against the legacy replay's on the same image, both booted in one paired take (amended after r604v1): the head's median within 10% of the base's | no red of its own (at the base both arms are the legacy replay); judged only at the head, on a timed block |
 | JP-layout-logged | a logged superblock grown by 4096 blocks, an added incompat bit, a moved bitmap, inode 8's map moved: each refused by name before any write | FAIL: applied |
 | JP-big-journal-log | the 262144-block journal at 1 KiB (`-J size=256`, about 1028 map blocks), sparse with `lazy_journal_init`, with a committed log: replayed as e2fsck (the 4 KiB journal's committed log is trunk's JP-runs-lookup) | PASS (at `94f0e9e2`: FAIL, refused at mount, more than 64 runs) |
 | JP-copies | a log of 3,000 small transactions, each logging the same descriptor block: replayed as e2fsck | PASS (today's walk keeps no copies) |
@@ -347,6 +387,7 @@ band, both measured on clean mounts, must not move.
 - a head time missing, or a mount that did not answer 0: red by name;
 - (amended after the first take) nine boots whose median is more than 5% over their minimum: not usable, so red when
   judged, and never a baseline.
+- (amended after r604v1) the paired judge's cases, which replace the above: listed in that amendment.
 
 A judge that cannot say red fails its selftest.
 
