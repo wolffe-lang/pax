@@ -138,6 +138,65 @@ Only `ext2.wx_recover` passes that kind, and only the test kernel, kernel/kmain_
 The change's kernel diff is `rp_overlap` and `footprint_blocks` in kernel/journal and the refusal at the top of
 `wx_replay` in kernel/ext2.
 
+## Each refusal for its own reason
+
+A refusal row used to judge only that the log was refused: no write, the image unchanged and a nonzero answer. It
+did not check which check refused the log. WX-rp-flags-no-last showed what that misses. Its log had two tags (the
+second SAME_UUID), which leaves the zero tail at byte 44, where a zero tag's UUID would run past the block (4076 +
+8 + 16 > 4096). The UUID bound refused that log before the walk could reach the block's end and find no LAST_TAG,
+so the row held with the LAST_TAG check gone.
+
+Now every refusal case names its reason. A refusal for any other reason is red.
+- A preflight reason is kernel/journal's RP2_ name. The test kernel prints it as the `why` fact (rp_book word 6),
+  and wxr.py reads the names from journal.lu.
+- kernel/ext2's own checks (the journal's map, its size, the logged layout copies, the flush barrier) run outside
+  the scan. For those, `why` stays 0 and the guest's log must name the check.
+
+The red-first step for the reason check itself: the commit that adds the check expects NOLAST of the two-block log,
+so the row must go red there, refused for CROSS. That is predicted here, before any run; the run's result is to be
+added. The next commit names CROSS for that log and adds a one-block case, whose walk runs through the zero tail to
+byte 4092 (12 + 24 + 24 x 169), where only the end refuses it.
+
+| Row | Case | Reason |
+|---|---|---|
+| WX-rp-late-bad-tag | late | RANGE |
+| WX-rp-self | self-log, self-jsb, self-node | SELF |
+| WX-rp-self | self-alias | ext2: two logical ranges of the journal on one physical block |
+| WX-rp-layout | layout-grow, -feature, -bitmap, -inode8 | ext2: a logged copy changes the volume's layout |
+| WX-rp-layout | layout-big | ext2: a journal past 262144 blocks |
+| WX-rp-flags-deleted | deleted | DELETED |
+| WX-rp-flags-unknown | unknown | FLAG |
+| WX-rp-flags-uuid-cross | uuid-cross | CROSS |
+| WX-rp-flags-no-last | no-last-1 (one tag) | NOLAST |
+| WX-rp-flags-no-last | no-last-2 (two tags) | CROSS |
+| WX-rp-flags-revoke-overflow | revoke-overflow | REVOKES |
+| WX-rp-flags-revoke-count | revoke-count-15, -4100, -18 | REVBLOCK |
+| WX-rp-overlap-far | far | ext2: two logical ranges of the journal on one physical block |
+| WX-rp-indirect | indirect | ext2: the test entry's replay serves an extent-mapped journal only |
+| WX-rp-EIO | eio-read, eio-write, eio-flush | IO |
+| WX-rp-no-flush | no-flush | ext2: journal requires a device flush barrier before writes |
+
+Two cases reach a check other than the row's first. WX-rp-self's alias case reaches ext2's overlap check (two runs,
+within the first frame), and WX-rp-layout's big case reaches the size bound. In both, the row table above (Rows, red
+first) names that check, and the case now asserts it by name.
+
+**How each row is guarded.**
+- **By a plant of its own (below), with its reason asserted too:** WX-rp-late-bad-tag (preflight),
+  WX-rp-wrap-revoke (wrap), WX-cut-replay and WX-rp-EIO (empty), WX-rp-overlap-far (overlap-frame), WX-rp-indirect
+  (indirect), WX-rp-flags-no-last (nolast).
+- **By the asserted reason alone:**
+  - WX-rp-self;
+  - WX-rp-layout;
+  - WX-rp-flags-deleted;
+  - WX-rp-flags-unknown;
+  - WX-rp-flags-uuid-cross;
+  - WX-rp-flags-revoke-overflow;
+  - WX-rp-flags-revoke-count;
+  - WX-rp-no-flush.
+
+  Each was seen red only before the preflight existed. A run now refuses each of their logs for the reason that
+  row names, or the row is red.
+
 ## Plants, one hunk each on the change
 - **preflight:** the target pass before the apply checks no volume bound, so a tag past the volume's end is caught
   only by the apply's own check. WX-rp-late-bad-tag fails, because its first target is written home before the
@@ -156,6 +215,10 @@ The change's kernel diff is `rp_overlap` and `footprint_blocks` in kernel/journa
   that breaks that ordering breaks both rows. WX-rp-empty's log is empty, so the apply never runs. The wrap, valid
   and torn rows judge only the final image, which is unchanged. The refusal rows and WX-rp-no-flush stop before the
   apply. The checkpoint path is the writer's and is unchanged, so WX-cut-checkpoint holds.
+- **nolast:** rp_tags' end refusal is gone, so a descriptor whose tags end with no LAST_TAG is taken as its tags.
+  WX-rp-flags-no-last fails. Its one-block case is no longer refused for NOLAST: the walk takes the zero tail as 170
+  tags, the commit block falls among their data blocks, and the transaction is dropped as uncommitted instead of
+  refused. Its two-block case holds, refused for CROSS. No other row's log ends with no LAST_TAG.
 
 2026-11-30, before any run of the plants: the empty plant's prediction was corrected. It first named WX-cut-replay
 alone, saying the other replay rows judge only the final image. That missed WX-rp-EIO's checks on the journal
