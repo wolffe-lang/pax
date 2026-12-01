@@ -454,9 +454,24 @@ class Rows:
             ("no-last-1", img("no-last-1"), [start, "tx", f"write {b1} a1", "nolast", "commit", "recover"], "NOLAST"),
             ("no-last-2", img("no-last-2"), [start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit",
                                               "recover"], "CROSS")])
-        self.refusal("WX-rp-flags-revoke-overflow", [
-            ("revoke-overflow", img("revoke-overflow"), [start, "feature revoke", "tx", f"write {b1} a1", "commit",
-                                                          "tx", "revokes 5000 4097", "commit", "recover"], "REVOKES")])
+        # #604: the one replay's revocation set refuses no count, so 4097 distinct revocations are replayed as
+        # e2fsck -fy replays them; block 5000, tagged in the first transaction, is one of them and stays unwritten.
+        over = img("revoke-overflow")
+        self.mkjournal(over, [start, "feature revoke", "tx", f"write {b1} a1", "write 5000 a2", "commit",
+                              "tx", "revokes 5000 4097", "commit", "recover"], "revoke-overflow")
+        ref = self.reference(over, "revoke-overflow")
+        _text, facts, _events, done = self.boot("revoke-overflow", over)
+        f = self.rp(facts)
+        got = [block(over, b) for b in (b1, 5000)]
+        want = [block(ref, b) for b in (b1, 5000)]
+        frc = self.fsck_n(over, "revoke-overflow")
+        bad = [x for x, c in (("the boot did not end with WX DONE", not done), (f"r={f.get('r')}", f.get("r") != 0),
+                              ("blocks " + " ".join(f"{g[:4].hex()}/{w[:4].hex()}" for g, w in zip(got, want))
+                               + " (PAX/e2fsck)", got != want), (f"e2fsck -fn {frc}", frc != 0),
+                              ("the log not empty", self.jsb(over)["start"] != 0)) if c]
+        self.row("WX-rp-flags-revoke-overflow", not bad, "4097 distinct revocations replayed as e2fsck -fy replays "
+                 "them (block 5000 revoked, not written), e2fsck -fn clean after, the log empty"
+                 + ("" if not bad else " -- wrong: " + ", ".join(bad) + f" (facts {f})"))
         self.refusal("WX-rp-flags-revoke-count", [
             (f"revoke-count-{n}", img(f"revoke-count-{n}"), [start, "feature revoke", "tx", f"write {b1} a1",
                                                              f"revoke {b2}", f"revcount {n}", "commit", "recover"],
