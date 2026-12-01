@@ -562,6 +562,20 @@ static void t2_sleep(void *arg) {
     for (;;) nap(10000000);
 }
 static L wait_status(L pid, int *st, L opt, U ms);
+/* pax#616: thread `w` looked for until it is current on a processor other than the caller's, a look every 1 ms for 2 s
+   at most, so a stop reaches a thread running elsewhere (the report's window); whether it was seen so */
+static int await_elsewhere(L w) {
+    struct snap z;
+    U end = rdtsc() + cycles_of_ms(2000);
+    for (;;) {
+        if (take(&z)) {
+            L wc = cpu_of(&z, w), mc = cpu_of(&z, gettid());
+            if (wc >= 0 && wc != mc) return 1;
+        }
+        if (rdtsc() >= end) return 0;
+        nap(1000000);
+    }
+}
 /* pax#616: five rounds of SIGSTOP to `w`, spinning on another processor: its stop status (WUNTRACED) and the time from
    the kill to it, the spins over the next 30 ms (held: none once the parent was told), SIGCONT and its status
    (WCONTINUED), the spins after (resumed). A test kernel says each stop it decides beside them. */
@@ -569,6 +583,7 @@ static void stop_rounds(L w) {
     struct ln l, c;
     for (int r = 0; r < 5; r++) {
         int st = 0, st2 = 0;
+        await_elsewhere(w);
         c.n = 0; sig_cpus(&c, "w", w);
         U t0 = rdtsc();
         sc(NR_KILL, w, SIGSTOP, 0);
@@ -2629,6 +2644,7 @@ static void seam_rounds(void) {
     nap(20000000);
     for (int r = 0; r < 3; r++) {
         int st = 0, st2 = 0, st3 = 0;
+        await_elsewhere(w);
         sc(NR_KILL, w, SIGSTOP, 0);
         char now = stat_letter(w);
         L q = wait4(w, &st, WUNTRACED | WNOHANG, 0);
@@ -2668,6 +2684,7 @@ static void cont_rounds(void) {
     for (int r = 0; r < 3; r++) {
         int info[32];
         G->cn = 0; G->ccode = 0; G->cstat = 0;
+        await_elsewhere(w);
         sc(NR_KILL, w, SIGSTOP, 0);
         sc(NR_KILL, w, SIGCONT, 0);
         nap(50000000);
@@ -2718,9 +2735,11 @@ static void tty_rows(void) {
             spawn(&t1, tty_spin, 0);
             spawn(&t2, tty_spin, 0);
             nap(20000000);
+            await_elsewhere(t1.tid); /* a spinner running elsewhere when the stop is decided */
             char b[8];
             sc(NR_READ, s2, b, 1); /* background: SIGTTIN stops the job; continued in the foreground, the shell's byte */
             while (!G->tgo) nap(1000000);
+            await_elsewhere(t1.tid);
             sc(NR_WRITE, s2, "w", 1); /* background under TOSTOP: SIGTTOU stops it; continued in the foreground, written */
             while (!G->tdone) nap(1000000);
             exit_group(0);
