@@ -424,9 +424,23 @@ class Rows:
                                                      "commit", "recover"], LAYOUT),
             # a journal past the preflight's bound: kernel/ext2's size check, before the scan
             ("layout-big", big, [start, "tx", f"write {gb1} a1", "commit", "recover"], BIG)])
-        self.refusal("WX-rp-flags-deleted", [
-            ("deleted", img("deleted"), [start, "tx", f"write {b1} a1", "tagflags 4", f"write {b2} a2", "commit",
-                                          "recover"], "DELETED")], words=r"DELETED")
+        # #604 (notes/ext3-replay.md): a DELETED tag is replayed like any other, as e2fsck -fy and fsck.ext2 both
+        # replay it, on both profiles; this row's witness changed from a refusal.
+        deleted = img("deleted")
+        self.mkjournal(deleted, [start, "tx", f"write {b1} a1", "tagflags 4", f"write {b2} a2", "commit", "recover"],
+                       "deleted")
+        ref = self.reference(deleted, "deleted")
+        _text, facts, _events, done = self.boot("deleted", deleted)
+        f = self.rp(facts)
+        got = [block(deleted, b) for b in (b1, b2)]
+        want = [block(ref, b) for b in (b1, b2)]
+        frc = self.fsck_n(deleted, "deleted")
+        bad = [x for x, c in (("the boot did not end with WX DONE", not done), (f"r={f.get('r')}", f.get("r") != 0),
+                              ("blocks " + " ".join(f"{g[:4].hex()}/{w[:4].hex()}" for g, w in zip(got, want))
+                               + " (PAX/e2fsck)", got != want), (f"e2fsck -fn {frc}", frc != 0),
+                              ("the log not empty", self.jsb(deleted)["start"] != 0)) if c]
+        self.row("WX-rp-flags-deleted", not bad, "a DELETED tag replayed as e2fsck -fy replays it, e2fsck -fn clean "
+                 "after, the log empty" + ("" if not bad else " -- wrong: " + ", ".join(bad) + f" (facts {f})"))
         self.refusal("WX-rp-flags-unknown", [
             ("unknown", img("unknown"), [start, "tx", f"write {b1} a1", "tagflags 10", f"write {b2} a2", "commit",
                                           "recover"], "FLAG")], words=r"unknown tag flag")
