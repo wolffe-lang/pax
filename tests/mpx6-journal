@@ -527,7 +527,7 @@ if [ -z "$images" ]; then
         fi
     done
     if [ "$only" = build ]; then
-        [ -z "$why" ] && say "PASS J0 (build): the probe static, kmain_console built ($tiers), five archives (the disks are made where the boots run)" || bad "J0 (build):$why"
+        [ -z "$why" ] && say "PASS J0 (build): the probe static, kmain_console built ($tiers), seven archives (the disks are made where the boots run)" || bad "J0 (build):$why"
         exit "$fail"
     fi
     if [ "$(uname -s)" != Linux ]; then
