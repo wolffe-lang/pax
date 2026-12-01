@@ -13,7 +13,9 @@ tools/mkjournal; a copy recovered by the pinned `e2fsck -fy` is the reference. T
 the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr disks are never written.
 
   JP-valid, -torn, -empty   J4's thirteen logs (tests/mpx6-journal.d/replays): the named blocks as e2fsck -fy's,
-                            e2fsck -fn clean after, the log empty, every mount answering 0
+                            e2fsck -fn clean after, the log empty, every mount answering 0; the next sequence as
+                            e2fsck's where the log held a transaction, the journal superblock as it was where it
+                            was empty (Z: an empty log writes nothing to the journal)
   JP-wrap, -wrap-revoke     three transactions at fffffffe, ffffffff, 00000000 (a block revoked past the wrap):
                             as e2fsck -fy, the journal's next sequence as e2fsck's
   JP-deleted                a DELETED tag: replayed as e2fsck -fy
@@ -374,13 +376,19 @@ class Rows:
 
     def replayed(self, name, img, spec, homes):
         """img's log (spec) replayed by the mount: [] or what was wrong. The named home blocks as e2fsck -fy
-        leaves them, e2fsck -fn clean, the log empty, needs_recovery cleared, every mount answering 0."""
+        leaves them, e2fsck -fn clean, the log empty, needs_recovery cleared, every mount answering 0. Where the
+        log held a transaction, the journal's next sequence as e2fsck's; where it was empty (s_start 0), the
+        journal superblock byte for byte as it was: an empty log writes nothing to the journal, where e2fsck -fy
+        moves s_sequence one past (notes/ext3-replay.md's amendment after the first red take)."""
         if spec is not None:
             self.mkjournal(img, spec, name)
         ref = self.reference(img, name)
-        bs = Vol(img).bs
+        v0 = Vol(img)
+        bs = v0.bs
         want = {b: block(ref, b, bs) for b in homes}
         jref = Vol(ref).jsb()
+        empty = v0.jsb()["start"] == 0
+        jsb_before = block(img, v0.jsb_at, bs)
         d, _st = self.boot(name, img)
         bad = []
         for k in ("first", "second", "read-only"):
@@ -397,7 +405,11 @@ class Rows:
         j = v.jsb()
         if j["start"] != 0:
             bad.append(f"the log not empty (s_start {j['start']})")
-        if j["seq"] != jref["seq"]:
+        if empty:
+            if block(img, v.jsb_at, bs) != jsb_before:
+                bad.append(f"the journal superblock written for an empty log (next sequence {j['seq']:#x}, "
+                           f"e2fsck's {jref['seq']:#x})")
+        elif j["seq"] != jref["seq"]:
             bad.append(f"the journal's next sequence {j['seq']:#x}, e2fsck's {jref['seq']:#x}")
         if v.recovering():
             bad.append("needs_recovery still set")
