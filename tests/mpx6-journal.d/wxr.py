@@ -123,13 +123,17 @@ class Rows:
 
     # --- volumes and logs ---------------------------------------------------------------------
 
-    def volume(self, name, label, size=64 * MIB, journal=4):
+    def volume(self, name, label, size=64 * MIB, journal=4, extents=True):
+        """The 4 KiB extent profile; with extents False, made without the extent feature (so inode 8 keeps a block
+        map) and the feature set after by debugfs: an extent volume whose journal is indirect-mapped."""
         p = self.out / (name + ".img")
         with p.open("wb") as f:
             f.truncate(size)
         u = str(uuid.uuid5(uuid.NAMESPACE_URL, "pax-wxr-" + name))
-        run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O", PROFILE,
+        run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O", PROFILE + ("" if extents else ",^extent"),
              "-J", f"size={journal}", "-L", label, "-U", u, "-E", "nodiscard", p])
+        if not extents:
+            run(["debugfs", "-w", "-R", "feature extent", p])
         return p
 
     def free(self, img, n, goal):
@@ -240,7 +244,8 @@ class Rows:
         unchanged byte for byte, a nonzero answer (and the named words in the guest's log)."""
         why, notes = [], []
         for name, img, spec in cases:
-            self.mkjournal(img, spec, name)
+            if spec is not None:
+                self.mkjournal(img, spec, name)
             before = sha(img)
             text, facts, events, done = self.boot(name, img)
             f = self.rp(facts)
@@ -384,6 +389,64 @@ class Rows:
             (f"revoke-count-{n}", img(f"revoke-count-{n}"), [start, "feature revoke", "tx", f"write {b1} a1",
                                                              f"revoke {b2}", f"revcount {n}", "commit", "recover"])
             for n in (15, 4100, 18)])
+
+    def map_cases(self):
+        """WX-rp-overlap-far and WX-rp-indirect: the journal's map as the test entry checks it under #609's run
+        storage (runs past the first frame's 85 kept through an index), and the test entry's extent-mapped journal."""
+        start = "start 1 1"
+        # A journal in 100 extents: 99 pieces laid out in reverse (logical piece k+1 just below piece k on the disk,
+        # so no two join), and a last piece of 10 blocks on the first piece's blocks. Runs 85 to 99 are past the
+        # first frame; the last overlaps the first.
+        far = self.volume("far", "wxRf")
+        b1, leaf = self.free(far, 2, 4000)
+        p = self.places(far)
+        _l, run_p, run_n = p["runs"][0]
+        if len(p["runs"]) != 1 or run_n != 1024 or p["nodes"]:
+            raise RuntimeError(f"the 4 MiB journal is not one run of 1024 at depth 0: {p}")
+        last = 10
+        sizes = [(1024 - last) // 99 + (1 if k < (1024 - last) % 99 else 0) for k in range(99)]
+        rows, logical, top = [], 0, run_p + 1024
+        with far.open("r+b") as f:
+            f.seek(run_p * BS)
+            data = f.read(1024 * BS)
+            for sz in sizes:
+                top -= sz
+                f.seek(top * BS)
+                f.write(data[logical * BS:(logical + sz) * BS])
+                rows.append(struct.pack("<IHHI", logical, sz, 0, top))
+                logical += sz
+            first = run_p + 1024 - sizes[0]
+            rows.append(struct.pack("<IHHI", logical, last, 0, first))
+            f.seek(leaf * BS)
+            f.write(struct.pack("<HHHHI", 0xF30A, len(rows), (BS - 12) // 12, 0, 0) + b"".join(rows))
+            gd = block(far, 1)
+            itb = struct.unpack_from("<I", gd, 8)[0]
+            ino8 = itb * BS + 7 * 256
+            f.seek(ino8 + 0x28)
+            f.write((struct.pack("<HHHHI", 0xF30A, 1, 4, 1, 0) + struct.pack("<IIHH", 0, leaf, 0, 0)).ljust(60, b"\0"))
+            f.seek(ino8 + 0x1C)
+            nb = struct.unpack("<I", f.read(4))[0]
+            f.seek(ino8 + 0x1C)
+            f.write(struct.pack("<I", nb + BS // 512))
+        run(["debugfs", "-w", "-R", f"setb {leaf}", far])
+        q = self.places(far)
+        if len(q["runs"]) != 100 or q["nodes"] != [leaf]:
+            raise RuntimeError(f"the rewritten journal is not 100 runs under one leaf: {len(q['runs'])} runs, {q['nodes']}")
+        self.refusal("WX-rp-overlap-far", [
+            ("far", far, [start, "tx", f"write {b1} a1", "commit", "recover"])],
+            words=r"two logical ranges of the journal on one physical block")
+        # An extent volume whose journal keeps its block map (made without extents, the feature set after).
+        ind = self.volume("indirect", "wxRi", extents=False)
+        gd = block(ind, 1)
+        itb = struct.unpack_from("<I", gd, 8)[0]
+        flags = struct.unpack_from("<I", block(ind, itb), 7 * 256 + 0x20)[0]
+        incompat = struct.unpack_from("<I", block(ind, 0), 1024 + 0x60)[0]
+        if flags & 0x80000 or not incompat & 0x40:
+            raise RuntimeError(f"not an extent volume with an indirect-mapped journal: i_flags {flags:#x}, incompat {incompat:#x}")
+        ib1 = self.free(ind, 1, 4000)[0]
+        self.refusal("WX-rp-indirect", [
+            ("indirect", ind, [start, "tx", f"write {ib1} a1", "commit", "recover"])],
+            words=r"serves an extent-mapped journal only")
 
     def wraps(self):
         """WX-rp-wrap and WX-rp-wrap-revoke: three transactions across the 32-bit wrap."""
@@ -621,6 +684,7 @@ class Rows:
     def main(self):
         self.j4()
         self.bad_logs()
+        self.map_cases()
         self.wraps()
         self.faults()
         base, epochs, keys, acks = self.cut("WX-cut-commit", "c")
