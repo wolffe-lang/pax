@@ -69,6 +69,14 @@
                         log refused as damaged); when it mounts, a file
                         written there, sync(2)'d and read back, then
                         DIR unmounted (`vol: begin` … `vol: end`)
+     mounts replay DEV DIR TYPE
+                        #604's replay rows (tests/mpx6-journal.d/jr.py):
+                        DEV mounted at DIR as TYPE by mount(2) three
+                        times, nothing written: the first (the one that
+                        replays a log), timed by the TSC as volcost's
+                        are, a second, and a read-only ask (MS_RDONLY);
+                        each answer said, DIR unmounted after each that
+                        mounts (`replay: begin` … `replay: end`)
      mounts volcost DEV DIR TYPE N
                         the same mount and umount2 N times, each
                         mount(2)'s time and /proc/meminfo's MemFree
@@ -763,6 +771,47 @@ static long mono_us(void) {
     return (long)t.tv_sec * 1000000L + (long)t.tv_nsec / 1000L;
 }
 
+/* The TSC's rate: from one clock tick's edge to the first past 500 ms
+   (`WHO: tsc T per S us`). */
+static void tsc_rate(const char *who) {
+    long e = mono_us(), t0;
+    while ((t0 = mono_us()) == e)
+        ;
+    uint64_t c0 = tsc();
+    long t1;
+    while ((t1 = mono_us()) < t0 + 500000)
+        ;
+    uint64_t c1 = tsc();
+    say("%s: tsc %llu per %ld us\n", who, (unsigned long long)(c1 - c0), t1 - t0);
+}
+
+/* #604's replay rows: DEV mounted at DIR three times and nothing written
+   there, so the image after is the replay's alone. The first mount is the
+   one that replays a log; a refused log answers the same each time. */
+static void replay(const char *dev, const char *dir, const char *type) {
+    static const char *const what[3] = {"first", "second", "read-only"};
+    say("replay: begin\n");
+    tsc_rate("replay");
+    for (int k = 0; k < 3; k++) {
+        unsigned long fl = k == 2 ? MS_RDONLY : 0;
+        long a = mono_us();
+        uint64_t ca = tsc();
+        errno = 0;
+        long r = mount(dev, dir, type, fl, NULL);
+        int err = errno;
+        uint64_t cb = tsc();
+        long b = mono_us();
+        errno = err;
+        say("replay: %s mount(%s, %s, %s, 0x%lx) %s us %ld tsc %llu\n", what[k], dev, dir, type, fl, ans(r), b - a,
+            (unsigned long long)(cb - ca));
+        if (r == 0) {
+            errno = 0;
+            say("replay: %s umount %s\n", what[k], ans(umount2(dir, 0)));
+        }
+    }
+    say("replay: end\n");
+}
+
 /* The runs unit's cost: DEV mounted at DIR and unmounted N times, each
    mount(2)'s time and the memory it holds while mounted. */
 static void volcost(const char *dev, const char *dir, const char *type, int n) {
@@ -842,6 +891,10 @@ int main(int argc, char **argv) {
     }
     if (argc >= 5 && strcmp(argv[1], "vol") == 0) {
         vol(argv[2], argv[3], argv[4]);
+        return 0;
+    }
+    if (argc >= 5 && strcmp(argv[1], "replay") == 0) {
+        replay(argv[2], argv[3], argv[4]);
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "revoke") == 0) {
