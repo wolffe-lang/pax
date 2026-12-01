@@ -279,14 +279,15 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            sibling, or in odd rounds by the holder straight after a grow, each timed from the child's
                            start): every child finishes (one that never started is named so), no
                            call fails, no fault; with `pax.entrygap` (the memory image) at least one child's wait off the
-                           kernel lock ends at its own word (`mmoff ... moved`), else not forced, judged at 16 and
-                           printed at 2 (two processors: whether the group's end lands inside a wait is the
-                           scheduler's); printed in memplain.
+                           kernel lock ends at its own word (`mmoff ... moved`), else not forced, judged at 16 and at
+                           2 under KVM, printed at 2 under TCG (two processors: whether the group's end lands inside a
+                           wait is the scheduler's there; under KVM it is hit every time); printed in memplain.
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
-                           else not forced, judged at 16 and printed at 2 (two processors: whether the exec lands inside a
-                           wait is the scheduler's); printed in memplain. Red by a kernel fault under the pollarea plant
+                           else not forced, judged at 16 and at 2 under KVM, printed at 2 under TCG (two processors:
+                           whether the exec lands inside a wait is the scheduler's there; under KVM it is hit every
+                           time); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
               MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
                            case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
@@ -2461,20 +2462,22 @@ elif a.kind == 'memory':
     unforced = ' (printed: the boot has no `pax.entrygap`, so the window is not forced)'
     # MEM-EXEC-WAIT's window at two processors: the holder and the waiter fill both, so the exec'ing sibling runs only on
     # a processor one of them gives up at a tick, and whether its exec lands inside the waiter's wait off the lock is the
-    # scheduler's interleaving (a hosted run under TCG read refused 0 in both boots at 2). Printed there with the reason;
-    # judged where spare processors run the exec beside both (16). A missing exec, a panic or a fault is red at 2 too.
-    exec_judged = N > 2
-    exec_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the waiter, so the exec\'ing '
-                   'sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off the '
-                   'lock is the scheduler\'s interleaving; judged at 16)')
+    # scheduler's interleaving under TCG (a hosted run read refused 0 in both boots at 2). Under KVM (the boot's own accel
+    # line) it is hit every time: 32 of 32 forced boots at 2 in the KVM records, refused 5-6. So judged at 16, and at 2
+    # under KVM; printed at 2 under TCG with the reason. A missing exec, a panic or a fault is red at 2 under either.
+    exec_judged = N > 2 or KVM
+    exec_at_two = (' (the window printed at 2 under TCG, not judged: two processors hold the holder and the waiter, so the '
+                   'exec\'ing sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait '
+                   'off the lock is the scheduler\'s interleaving there; judged at 16, and at 2 under KVM)')
     # MEM-VFORK-WAIT's the same way: the holder and the vfork child fill both processors, so whether the group's end (a
     # sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the child's wait off
-    # the lock is the scheduler's interleaving (a hosted boot under TCG read moved 0 at 2). A child that does not finish,
-    # a failed call, a panic or a fault is red at 2 too.
-    vfork_judged = N > 2
-    vfork_at_two = (' (the window printed at 2, not judged: two processors hold the holder and the vfork child, so whether '
-                    'the group\'s end lands inside the child\'s wait off the lock is the scheduler\'s interleaving; judged '
-                    'at 16)')
+    # the lock is the scheduler's interleaving under TCG (a hosted boot read moved 0 at 2); under KVM it is hit every
+    # time (32 of 32 forced boots at 2, moved 3). A child that does not finish, a failed call, a panic or a fault is red at
+    # 2 under either.
+    vfork_judged = N > 2 or KVM
+    vfork_at_two = (' (the window printed at 2 under TCG, not judged: two processors hold the holder and the vfork child, so '
+                    'whether the group\'s end lands inside the child\'s wait off the lock is the scheduler\'s interleaving '
+                    'there; judged at 16, and at 2 under KVM)')
 
     def guard_counts(b, e):
         if b not in kreads or e not in kreads:
