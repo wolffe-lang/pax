@@ -156,7 +156,7 @@ classify() {
     elif grep -Eq "returned error: [136-9][0-9][0-9]([^0-9]|\$)|HTTP [136-9][0-9][0-9]([^0-9]|\$)" "$1"; then
         # pax#610: a status no list names, outside 4xx (each 4xx refusal returned above) and 2xx: the host's passing
         # trouble, as a 5xx is; the digest check after the download holds whatever was fetched
-        echo server
+        : # plant unlisted (pax#610): no class, so not retried, as before
     fi
 }
 
