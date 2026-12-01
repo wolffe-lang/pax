@@ -1331,7 +1331,10 @@ pub fn preempt(f: u64) -> u64 {
     if !go && eligible() == 0 {
         return f
     }
-    if !go && !idle(c) && my_ticks() - slice() < QUANTUM && !urgent_waits(c) {
+    // pax#616: a test kernel's `pax.stoplate` keeps a stopped process's
+    // thread here a while, a spent quantum or an urgent waiter
+    // notwithstanding (never as shipped: `stop_holds` is false there)
+    if !go && !idle(c) && (stop_holds(c) || (my_ticks() - slice() < QUANTUM && !urgent_waits(c))) {
         return f
     }
     save_frame(c, f)
@@ -2030,9 +2033,9 @@ pub fn kick(f: u64) -> u64 {
     }
     // px166 (step 5a): a thread whose process was stopped while it ran here
     // (`stop_proc`'s RESCHED) goes through `run_next`, which parks it.
-    // pax#616: a test kernel's `pax.stoplate` holds such a thread in ring 3 a while (never as shipped)
-    let cl = field(c, offset_of(Thread, lead))
-    if !urgent_waits(c) && (field(cl, offset_of(Thread, stopped)) == 0 || testwords.stop_held(field(cl, offset_of(Thread, tgid)))) {
+    // pax#616: a test kernel's `pax.stoplate` holds such a thread in ring 3 a while, an urgent waiter notwithstanding
+    // (never as shipped)
+    if stop_holds(c) || (!urgent_waits(c) && field(field(c, offset_of(Thread, lead)), offset_of(Thread, stopped)) == 0) {
         return f
     }
     put_field(c, offset_of(Thread, frame), f)
@@ -5043,7 +5046,18 @@ pub fn stop_self(sig: u64) {
 /// stopped): kernel/signal asks before it takes a signal.
 pub fn self_parks() -> bool {
     // pax#616: a test kernel's `pax.stoplate` holds it in ring 3 a while (never as shipped)
-    parks(cur()) && !testwords.stop_held(field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, tgid)))
+    parks(cur()) && !stop_holds(cur())
+}
+
+/// pax#616: whether running thread `c`'s process is stopped and a test
+/// kernel's `pax.stoplate` holds it in ring 3 yet (kernel/testwords'
+/// `stop_held`): `kick`, `preempt` and `self_parks` then leave it running.
+/// Never as shipped (the stub says no), so each of those three reads as it
+/// did before the word. Under the kernel lock.
+fn stop_holds(c: u64) -> bool {
+    let l = field(c, offset_of(Thread, lead))
+    field(c, offset_of(Thread, tgid)) != 0 && field(l, offset_of(Thread, stopped)) == 1 &&
+        testwords.stop_held(field(l, offset_of(Thread, tgid)))
 }
 
 /// Park the running thread (its process is stopped) with its frame
