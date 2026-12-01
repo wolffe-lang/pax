@@ -80,6 +80,30 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *Nothing else moves. JP-recover-time stays outside the split, and the Slow plant still fails it: 23 s against
   about 1 s.*
 
+*Amended 2026-12-01, after r604u1 and before any other timed take: an idle pool, checked by the take itself.*
+- *What r604u1 showed. Its launch did not wait for an idle pool: another lane's card was building and measuring on
+  another block.*
+  - *Its load ran 1.77 to 2.9, against r604t1's 1.23 to 1.95 on an idle pool.*
+  - *Within the take its nosync sets held together (spreads 3.3% and 4.1%, CVs 2.2% and 2.1%), and BASE-PRED held.*
+  - *But the minimum itself moved, on the same kernel (the legacy replay): BIOS 386,245 µs idle against 401,943 µs
+    loaded (+4.1%); UEFI 372,409 µs against 390,073 µs (+4.7%).*
+- *So another lane's work moves the figure's level by about 4%. That is more than the 3% agreement line, and close to
+  half the judge's 10%.*
+  - *Within one take the nosync times barely follow the load, which is why r604t1's reading was right inside a take.
+    Across takes they do follow it.*
+  - *The likely route is the shared host, not this block's disk: the other lane's CPUs take the package's clock and
+    memory bandwidth. The take measures it from now on rather than infer it.*
+- *So every timed take, the baseline's and the head's judged ones, the Slow plant's among them, checks idleness
+  itself as a recorded precondition:*
+  - *At its start, holding its own block's three locks, no other block's lock file is held. It reads /proc/locks,
+    taking nothing. The 1-minute load must also be under 1.5. Otherwise it refuses before any boot, and nothing is
+    measured.*
+  - *At its end, the same lock check. A lock taken while it ran marks the take not usable.*
+  - *During it, each timed boot's JR-HOST also gives the other blocks' CPUs' busy share (/proc/stat, the CPUs
+    outside the take's own). A nosync set whose mean there passes 10% is not usable.*
+- *r604u1 does not stand as a baseline take. It is kept as the evidence for this rule. Both baseline takes are new
+  names (r604v1, r604v2) on a pool their own checks find idle. Neither r604t1 nor r604u1 is committed.*
+
 *Amended 2026-12-01, after the first measuring take (r604t1) and before any other: the usable line.*
 - *What r604t1 showed. The take had all three blocks free, its own load 1.2 to 1.95, and nine boots a set.*
   - *The cause is shown. Each sync set's minimum sat 42 to 52 ms above its nosync set's. The sync sets spread to
