@@ -5,6 +5,11 @@
 //! `pax.panictest=1|2`: 3 s after CPU 0's ticks begin, op 3 to one or two
 //! application processors, sent without waiting; each answers it by a panic
 //! in kernel/tlb's `answer`, outside the kernel lock, so two are at once.
+//! `pax.panicslow=MS` (px166, pax#594), with `pax.panictest=2`: before op 3, CPU 0 sends test op 4 to CPU 1, which
+//! answers it by marking itself busy and staying so MS ms, interrupts off, inside its answer; CPU 0 waits for the mark
+//! (1 s at most), says so in one line (`testwords: panicslow: cpu 1 busy MS ms, …` or `… not forced …`), then sends op
+//! 3 to both. CPU 1 can read its op 3 only after that: the race of pax#594 (CPU 2's panic STOPs CPU 1, whose op 3 is
+//! unread, so the second panic never happens) made certain.
 //! `pax.panicbusy=PB` (px166, stage 3a unit 2, amendment 15: tests/mpx6-smp's panicbusy kind, MEM-PANIC-STOP): the
 //! slow call (`pax.slowcall`) sends op 3 PB ms before its end to a processor outside its space, once a request waits
 //! on it, so a panic's STOP reaches a requester inside its wait for a processor busy under the kernel lock.
@@ -54,7 +59,12 @@ extern "c" fn pax_rdtsc() -> u64
 extern "c" let pax_klock: *u64
 
 const TEST_OP: u64 = 3
+const SLOW_OP: u64 = 4 // pax#594: pax.panicslow's busy op, to CPU 1 before op 3
 var fired: bool = false
+var meet: u64 = 0 // pax#594: a page for op 3's two targets (HHDM), 0: none; word 3: CPU 1 busy (pax.panicslow)
+var panicslow: u64 = 0 // pax#594: pax.panicslow's MS (0: none)
+const MEET_BOUND_MS: u64 = 1000 // pax#594: the bounded waits for another processor, in ms
+const FALLBACK_PER_MS: u64 = 4000000 // TSC cycles to a ms before the rate is measured (kernel/ipi's bounds assume 4 GHz)
 var slow: u64 = 0 // pax.slowleave's hold in CPU 0's ticks (0: none); its symbol marks a test build
 
 // px166 (stage 3): the lock ledger's layout. Keys: 0-511 system calls, 512 + v vector v, then four of their own.
@@ -132,6 +142,25 @@ pub fn start() {
         log.put("testwords: pax.panictest=")
         log.dec(how_many() as int)
         log.line(" (a test kernel)")
+    }
+    // pax#594: op 3's two targets' page, and pax.panicslow
+    if how_many() == 2 {
+        let mp = frames.alloc() else 0
+        if mp == 0 {
+            log.line("testwords: pax.panictest=2: the targets' page refused (kernel/frames): no pax.panicslow")
+        } else {
+            zero_page(mp + frames.hhdm())
+            // # Safety: written once here, at the boot, before CPU 0's tick or any target reads it.
+            unsafe { meet = mp + frames.hhdm() }
+            let ps = word_ms("pax.panicslow")
+            if ps != 0 {
+                // # Safety: as `meet`.
+                unsafe { panicslow = ps }
+                log.put("testwords: pax.panicslow=")
+                log.dec(ps as int)
+                log.line(" (a test kernel): cpu 1 busy that long, interrupts off, when op 3 comes")
+            }
+        }
     }
     let ms = slowleave_ms()
     if ms != 0 {
@@ -279,8 +308,13 @@ fn flip(t: u64) {
     sync.release(sync.console(), a)
 }
 
-/// Op 3 to application processors 1 .. k, without waiting for an answer.
+/// Op 3 to application processors 1 .. k, without waiting for an answer. pax#594: given `pax.panicslow`, CPU 1 is
+/// made busy first (`slow_first`).
 fn fire(k: u64) {
+    // # Safety: written once at the boot (`start`).
+    if k == 2 && unsafe { panicslow } != 0 {
+        slow_first()
+    }
     let g = ipi.next_gen()
     var i: u64 = 1
     while i <= k && i < ipi.count() {
@@ -292,10 +326,55 @@ fn fire(k: u64) {
 }
 
 pub fn op(r: u64) -> bool {
+    if r & 0xff == SLOW_OP {
+        slow_busy()
+    }
     if r & 0xff == TEST_OP {
         test_panic()
     }
     false
+}
+
+/// pax#594, on CPU 0 in its tick: op 4 to CPU 1, then its busy mark waited for (MEET_BOUND_MS at most) and the line.
+fn slow_first() {
+    // # Safety: written once at the boot (`start`).
+    let (m, ms) = unsafe { (meet, panicslow) }
+    let g = ipi.next_gen()
+    let r = ipi.record(1)
+    percpu.put(r, percpu.TLB_REQ, (g << 8) | SLOW_OP)
+    ipi.send(percpu.get(r, percpu.APIC), ipi.VECTOR)
+    let until = tsc() + per_ms() * MEET_BOUND_MS
+    while rd(m + 24) == 0 && tsc() < until {
+        sync.relax()
+    }
+    if rd(m + 24) != 0 {
+        log.put("testwords: panicslow: cpu 1 busy ")
+        log.dec(ms as int)
+        log.line(" ms, interrupts off; op 3 to cpus 1 and 2")
+    } else {
+        log.put("testwords: panicslow: not forced (cpu 1 not busy within ")
+        log.dec(MEET_BOUND_MS as int)
+        log.line(" ms)")
+    }
+}
+
+/// pax#594, on CPU 1 in its answer (interrupts off): op 4: busy marked, then `pax.panicslow` ms.
+fn slow_busy() {
+    // # Safety: written once at the boot (`start`).
+    let (m, ms) = unsafe { (meet, panicslow) }
+    if m == 0 {
+        return
+    }
+    wr(m + 24, 1)
+    let until = tsc() + per_ms() * ms
+    while tsc() < until {}
+}
+
+/// TSC cycles to a ms: the kernel's measured rate, or FALLBACK_PER_MS before it is measured.
+fn per_ms() -> u64 {
+    // # Safety: written by CPU 0's tick once, in the first second (`ledger_clock`); op 3 comes at 3 s.
+    let hz = unsafe { tsc_hz }
+    if hz == 0 { FALLBACK_PER_MS } else { hz / 1000 }
 }
 
 fn test_panic() -> never {
@@ -411,12 +490,14 @@ fn tsc() -> u64 {
 }
 
 fn rd(a: u64) -> u64 {
-    // # Safety: a word of the ledger's pages (taken at `start`, through the HHDM) or of the trampoline's frame.
+    // # Safety: a word of the ledger's pages (taken at `start`, through the HHDM), of the trampoline's frame, or of
+    // pax#594's targets' page (`meet`, taken at `start`).
     unsafe { (a as *u64).read_volatile() }
 }
 
 fn wr(a: u64, v: u64) {
-    // # Safety: a word of the ledger's pages; the kernel lock's holder alone writes them.
+    // # Safety: a word of the ledger's pages, which the kernel lock's holder alone writes; or of pax#594's targets'
+    // page (`meet`), whose each word one processor alone writes (word 3 CPU 1; word i target i).
     unsafe { (a as *u64).write_volatile(v) }
 }
 
