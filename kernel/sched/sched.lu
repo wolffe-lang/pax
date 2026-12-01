@@ -284,6 +284,7 @@ use speaker
 use sync
 use timer
 use klock
+use testwords
 use tlb
 use trace_state
 
@@ -2028,7 +2029,9 @@ pub fn kick(f: u64) -> u64 {
     }
     // px166 (step 5a): a thread whose process was stopped while it ran here
     // (`stop_proc`'s RESCHED) goes through `run_next`, which parks it.
-    if !urgent_waits(c) && field(field(c, offset_of(Thread, lead)), offset_of(Thread, stopped)) == 0 {
+    // pax#616: a test kernel's `pax.stoplate` holds such a thread in ring 3 a while (never as shipped)
+    let cl = field(c, offset_of(Thread, lead))
+    if !urgent_waits(c) && (field(cl, offset_of(Thread, stopped)) == 0 || testwords.stop_held(field(cl, offset_of(Thread, tgid)))) {
         return f
     }
     put_field(c, offset_of(Thread, frame), f)
@@ -4849,13 +4852,38 @@ fn stop_proc(l: u64, sig: u64) {
     put_field(l, offset_of(Thread, wcont), 0)
     tell_parent(l, I_CHLD_STOPPED, sig)
     // px166 (step 5a): a thread of it running on another processor parks now
+    var elsewhere: u64 = 0
+    var sent: u64 = 0
     var t: u64 = FIRST
     while t < top() {
         if field(t, offset_of(Thread, lead)) == l && field(t, offset_of(Thread, state)) == RUNNING {
-            reach(t)
+            if runs_elsewhere(t) {
+                elsewhere += 1
+            }
+            if reach_sent(t) {
+                sent += 1
+            }
         }
         t += 1
     }
+    // pax#616: a test kernel says each stop it decides (nothing as shipped)
+    testwords.stop_decided(field(l, offset_of(Thread, tgid)), sig, elsewhere, sent)
+}
+
+/// pax#616: whether thread `t` runs on a processor other than this one (its
+/// W_CPU set, and not this processor's).
+fn runs_elsewhere(t: u64) -> bool {
+    let k = slot_word(t, W_CPU)
+    k != 0 && k != percpu.index() + 1
+}
+
+/// pax#616: `reach`, saying whether it sent the RESCHED (the stop's count).
+fn reach_sent(t: u64) -> bool {
+    if !runs_elsewhere(t) {
+        return false
+    }
+    reach(t)
+    true
 }
 
 /// Every parked thread of the process led by `l` made ready.
@@ -4963,7 +4991,8 @@ pub fn stop_self(sig: u64) {
 /// Whether the running thread is to be parked now (its process is
 /// stopped): kernel/signal asks before it takes a signal.
 pub fn self_parks() -> bool {
-    parks(cur())
+    // pax#616: a test kernel's `pax.stoplate` holds it in ring 3 a while (never as shipped)
+    parks(cur()) && !testwords.stop_held(field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, tgid)))
 }
 
 /// Park the running thread (its process is stopped) with its frame
