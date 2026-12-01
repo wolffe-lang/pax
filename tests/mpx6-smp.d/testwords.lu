@@ -333,7 +333,7 @@ pub fn op(r: u64) -> bool {
         slow_busy()
     }
     if r & 0xff == TEST_OP {
-        if how_many() == 2 && !meet_other() {
+        if how_many() == 3 && !meet_other() { // plant meetnever (pax#594): never asked, so each target panics at once
             panic.fail("testwords: a test panic alone (the other target was not in within 1000 ms), cpu ", percpu.index())
         }
         test_panic()
