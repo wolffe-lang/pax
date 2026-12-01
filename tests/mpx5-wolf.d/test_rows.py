@@ -18,7 +18,10 @@ CHECK = ROOT / "tests/mpx5-wolf.d/rows.py"
 # as px92's rec.sh cuts them (notes/px123/wolf-pax-{root,user}.tty). Image
 # 6.8: the pin moved to 0.2.41; the sessions are the PAX side of
 # tests/mpx5-wolf at that pin, the dev compiler the image's own agreed build,
-# cut the same way (notes/image68/wolf-pax-{root,user}.tty).
+# cut the same way (notes/image68/wolf-pax-{root,user}.tty). Image 6.9: the
+# pin moved to 0.2.42; the sessions are the PAX side of tests/mpx5-wolf at
+# that pin, the dev compiler the image's own agreed build, cut the same way
+# (notes/image69/wolf-pax-{root,user}.tty).
 class Rows(unittest.TestCase):
     def run_case(self, text, user="root"):
         with tempfile.TemporaryDirectory(prefix="px60-rows-") as d:
@@ -28,13 +31,13 @@ class Rows(unittest.TestCase):
                                   text=True, capture_output=True)
 
     def test_live_root_and_user_recordings(self):
-        for user, filename in (("root", "notes/image68/wolf-pax-root.tty"),
-                               ("pax", "notes/image68/wolf-pax-user.tty")):
+        for user, filename in (("root", "notes/image69/wolf-pax-root.tty"),
+                               ("pax", "notes/image69/wolf-pax-user.tty")):
             result = self.run_case((ROOT / filename).read_text(), user)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_broken_witnesses_fail_even_if_a_linux_twin_agrees(self):
-        text = (ROOT / "notes/image68/wolf-pax-root.tty").read_text()
+        text = (ROOT / "notes/image69/wolf-pax-root.tty").read_text()
         for before, after, named in (
             ("typecheck-std=0", "typecheck-std=2", "typecheck-std"),
             ("fmt-hello=0", "fmt-hello=1", "fmt-hello"),
