@@ -80,6 +80,21 @@ checks held: the blocks, e2fsck -fn clean, the log empty, needs_recovery cleared
 - *Nothing else moves. JP-recover-time stays outside the split, and the Slow plant still fails it: 23 s against
   about 1 s.*
 
+*Amended 2026-12-01, after the second red take (r604b held) and before any change: one more WXR row moves.*
+- *What was missed. This change's revocation set has 65,536 slots and takes a larger log in parts, so no count is
+  refused. It belongs to the one replay both paths run. So the extent path stops refusing past 4096 revocations,
+  just as it stops refusing DELETED.*
+- *WX-rp-flags-revoke-overflow is therefore no longer a refusal. Its log was 4097 distinct revocations, the "table
+  holds" case of notes/w1-replay.md. It is now replayed as e2fsck -fy replays it.*
+  - *One of its tags is now a block those revocations name, so the row reads a revocation honoured across the old
+    table's size, not only a log replayed.*
+  - *The rest of the witness: e2fsck -fn clean after, the log empty.*
+  - *At the base it is FAIL: refused by the 4096 table.*
+- *So the split is seventeen red and ten held. The rows head carries the row's new witness, and its red reading at
+  the base is taken before the change.*
+- *The extent test entry's own bound, a journal past 262144 blocks (one of WX-rp-layout's cases), is kernel/ext2's
+  check of that entry, not one of the replay's tables. It stays, and WX-rp-layout with it.*
+
 Base: `9d6abaa2`, the extent-journal replay preflight (notes/w1-replay.md) on the extent admission change
 (notes/w1-reservation.md), on trunk `c104afd1` with #609's runs (notes/ext3-runs.md). The first prediction's base was `94f0e9e2`, the same preflight before #609. Issue: #604
 (and #418 for the sequence wrap).
@@ -206,8 +221,9 @@ footprint. The first prediction's column was for `94f0e9e2`; where the two diffe
 | JP-root | the descriptor without LAST_TAG on the root, no initramfs: the refusal, `not mounted, -117`, the instruction line, the root panic, the disk unchanged | FAIL: the transaction dropped and the system boots |
 | JP-rescue | the same disk from the rescue entry: fsck.ext2 reports it, exit 4, the disk unchanged; then the normal entry still refuses | FAIL: the normal entry boots |
 | WX-rp-flags-deleted | the extent path's DELETED tag: replayed as e2fsck -fy (its witness changes from a refusal) | FAIL: refused |
+| WX-rp-flags-revoke-overflow | the extent path's 4097 distinct revocations, one of them naming a tagged block: replayed as e2fsck -fy, that block not written (its witness changes from a refusal; amended after r604b) | FAIL: refused (the 4096 table) |
 
-That is sixteen rows red and ten held, three of the held being J4's groups, and one timed measurement row,
+That is seventeen rows red and ten held (sixteen before the amendment after r604b), three of the held being J4's groups, and one timed measurement row,
 JP-recover-time, outside the split. At `94f0e9e2` it was seventeen and nine:
 - JP-runs left the list, since it is trunk's and green;
 - JP-big-journal-log moved to held;
@@ -220,7 +236,7 @@ reason given, not for a build or a boot failure.
 
 These stay as they are:
 - J3, J4, J9, J10, J11 and the JF rows;
-- every WX and WXR row but WX-rp-flags-deleted;
+- every WX and WXR row but WX-rp-flags-deleted and WX-rp-flags-revoke-overflow;
 - trunk's seven JP rows from #609 (JP-runs, JP-big-journal, JP-runs-lookup, JP-runs-ceiling, JP-runs-cost,
   JP-runs-cost-1g, JP-layout).
 
