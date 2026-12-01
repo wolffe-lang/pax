@@ -4874,7 +4874,7 @@ fn stop_proc(l: u64, sig: u64) {
     // pax#616: the parent is told once the stop has taken effect: at once when none of its threads runs on another
     // processor (the thread deciding it, if one of them, parks on its own way back to ring 3), else by the switch-off
     // that leaves none of them on a processor (`tell_if_last`), the report held back till then
-    if elsewhere == 0 {
+    if true { // plant tellearly (pax#616): the parent told at the decision again
         put_field(l, offset_of(Thread, wstop), sig)
         tell_parent(l, I_CHLD_STOPPED, sig)
     } else {
