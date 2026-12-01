@@ -419,7 +419,7 @@ d1=$(probe) || no "probe 1: the monitor did not answer: $d1"
 printf -- '--- probe 1 ---\n%s\n' "$d1" >> "$rec"
 early=
 w1=$(why 1 "$d1")
-if [ -n "$w1" ]; then
+[ -z "$w1" ] || no "probe 1: $w1"; if false; then # plant nosettle (pax#593): a failed probe 1 is the verdict at once, as before
     # pax#593: the settle (the header): 500 ms, the serial's size against the marker's every 100 ms, then probe 1b
     r1=$(rip_of "$d1")
     k=0
