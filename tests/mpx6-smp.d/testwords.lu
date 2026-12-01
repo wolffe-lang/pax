@@ -1246,10 +1246,11 @@ pub fn stop_decided(pid: u64, sig: u64, elsewhere: u64, sent: u64) {
     unsafe { late_tsc = now }
 }
 
-/// pax#616 (`pax.stoplate=MS`): kernel/sched's `kick` and `self_parks`, before a running thread of stopped process `pid`
-/// is parked: held in ring 3 while MS ms have not passed since that process's stop was decided, the late RESCHED made
-/// certain. A thread taken from the queue is parked as always (kernel/sched does not ask here for it). Under the
-/// kernel lock.
+/// pax#616 (`pax.stoplate=MS`): kernel/sched's `kick` (the RESCHED), `preempt` (the tick's quantum rule) and
+/// `self_parks`, before a running thread of stopped process `pid` is parked or switched off: held in ring 3 while MS ms
+/// have not passed since that process's stop was decided, the late RESCHED made certain, an urgent waiter or a spent
+/// quantum notwithstanding (p616g: `preempt` alone switched a target on CPU 0 off at its next tick, 9.8 ms in). A
+/// thread taken from the queue is parked as always (kernel/sched does not ask here for it). Under the kernel lock.
 pub fn stop_held(pid: u64) -> bool {
     // # Safety: written at the boot (`start`) and under the kernel lock (`stop_decided`); read under it.
     let (ms, p, t) = unsafe { (stoplate, late_pid, late_tsc) }
