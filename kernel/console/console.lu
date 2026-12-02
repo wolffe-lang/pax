@@ -2003,6 +2003,13 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
         return
     }
     let shift = keys & (K_LSHIFT | K_RSHIFT) != 0
+    // Either Shift sends xterm's back-tab; Ctrl and Alt combinations
+    // retain their earlier bytes (or suppression).
+    if c == 9 && shift && keys & (K_LCTRL | K_RCTRL | K_LALT | K_RALT) == 0 {
+        bump(CON, C_RX_KBD)
+        input(CON, 27); input(CON, 91); input(CON, 90)
+        return
+    }
     if is_lower(c) {
         let caps = keys & K_CAPS != 0
         if shift != caps {
