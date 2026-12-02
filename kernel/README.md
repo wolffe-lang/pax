@@ -1525,3 +1525,24 @@ rather than absence; every older item is as it was.
 |---|---|
 | `volume/` | the 67 items kernel/tree, fstab, files and procfs use, each forwarded to kernel/ext2 or kernel/journal |
 | `ext2/` | its header names kernel/volume as its only caller |
+
+## The file system's call-scoped words, each processor's: kernel/scratch
+
+A few words of the file system belong to one call only: the path a call copies in, the fd/ entry its walk followed,
+the request record a disk is handed, raw I/O's bounce frames, the partition table reader's position and sector
+frame, `/proc/partitions`' text sink, the disk, device or controller a driver has selected, and a directory entry's
+name or a probed label that ext2 hands back. Each was one set every processor shared. Each is now the calling
+processor's: `kernel/scratch` gives every processor 1 KiB of `boot/tree.S`'s `pax_scratch`, indexed by
+`percpu.index()`, and `pax_kbuf` is 8 KiB for each processor. ext2's write-span memo became a parameter of `wrote`.
+Nothing leaves the kernel lock, and nothing a call does changed: on one processor a call finds its words where it
+left them, as before. tests/mpx6-smp's FS-CENSUS row holds every item of the file system's shared state to its
+line and guard in notes/fs-census.tsv (notes/smp-fs-scratch.md says more).
+
+| module or file | what |
+|---|---|
+| `scratch/` | each processor's share (`word`, `put_word`, `addr`) and the words' indexes; CPUS repeats kernel/smp's MAX |
+| `files/` | `raw()` is this processor's 8 KiB of `pax_kbuf`; the fd/ note (`fdl_note`, `fdl_read`) is three scratch words |
+| `ext2/` | `wrote(v, blk, dst)` takes the address `wspan` gave; a name `entry_at` copies out and the probed label are scratch |
+| `block/` | the request record, the bounce frames, the table reader's disk, window and sector frame (another processor's taken at its first BLKRRPART, -ENOMEM with none free) and the partitions sink |
+| `vblk/`, `nvme/`, `virtio/` | the selected disk's, controller's and device's words |
+| `boot/tree.S`, `boot/user.S` | `pax_scratch` (1 KiB × 64) and `pax_kbuf` (8 KiB × 64): 576 KiB more `.bss`, 144 frames at boot |
