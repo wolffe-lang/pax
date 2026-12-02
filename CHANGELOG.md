@@ -24,8 +24,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   a larger log replayed in parts by a hash of the home block, so no count is refused, and logged layout copies are
   checked as a second walk meets them: no table that ordinary use can fill remains. An empty log writes nothing to
   the journal, so the next transaction starts at s_sequence where e2fsck -fy moves one past; the difference is
-  deliberate. The legacy replay is gone. Rows: tests/mpx6-journal's JR rows (`--only jr`), JP-root in
-  tests/mpx6-root and JP-rescue in tests/mpx6-fsck; notes/ext3-replay.md.
+  deliberate. The legacy replay is gone. Measured cost: recovering a log of 23,300 blocks in 47 transactions takes
+  about 9% longer than the replay it replaces (medians of a paired take, 1.090 on BIOS and on UEFI), from reading the
+  log's own blocks again (7 reads a transaction) and from computation during recovery; it grows with the log, and a log
+  of 3,000 one-block transactions took about twice as long in untimed single boots. Rows: tests/mpx6-journal's JR
+  rows (`--only jr`), JP-root in tests/mpx6-root and JP-rescue in tests/mpx6-fsck; notes/ext3-replay.md.
 
 - **A replay preflight for extent-volume journals, behind a test entry**. An extent volume whose journal holds
   transactions can be recovered through a test-only entry that checks the whole committed log before the first
