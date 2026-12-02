@@ -7,7 +7,7 @@
 # guest booted with its root on an ext3 partition (tools/linux-root
 # --fstype ext3: the same probe as its init).
 #
-#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only wx | --only wxr]
+#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr]
 #                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
@@ -161,6 +161,13 @@
 #       a jr disk made with this tree's archive, and jr.py gets both
 #       (PAX_JR_RECOVER=aa boots the base kernel in both arms). After the
 #       WXR rows in a full run, and alone with --only jr.
+#   XJ  the same rows through the ext4 mount's recovery
+#       (notes/ext4-recovery.md): jr.py --fstype ext4 boots the `jx` disk
+#       (`mounts replay /dev/vdb /mnt ext4`) and the `jx1` disk (`... once`);
+#       each case is an extent volume in PAX's profile, and two rows are the
+#       ext4 mount's own: a committed log on a disk attached read-only
+#       (refused EROFS by name), and one with an orphan list (refused for
+#       it). After the JR rows in a full run, and alone with --only xj.
 #
 # The UEFI leg needs OVMF (SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1). QEMU's trace needs its log backend (Ubuntu's and
@@ -172,7 +179,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only wx | --only wxr] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -187,7 +194,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp|jr|wx|wxr) ;; *) die "--only takes build, linux, jp, jr, wx or wxr" ;; esac
+case $only in ''|build|linux|jp|jr|xj|wx|wxr) ;; *) die "--only takes build, linux, jp, jr, xj, wx or wxr" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -280,11 +287,13 @@ jp_archive() { # -> reasons
 }
 
 # #604's replay archives: the probe mounts the case's volume (vdb) three times and writes nothing (`jr`), or once
-# (`jr1`, for the faults injected once).
+# (`jr1`, for the faults injected once); `jx` and `jx1` the same as ext4 (the XJ rows).
 jr_archive() { # -> reasons
-    local d
-    for d in jr jr1; do
-        printf '/bin/mounts replay /dev/vdb /mnt ext3%s\n' "$([ "$d" = jr1 ] && printf ' once')" > "$work/$d.run"
+    local d t o
+    for d in jr jr1 jx jx1; do
+        t=ext3; [ "${d#jx}" = "$d" ] || t=ext4
+        o=; [ "${d%1}" = "$d" ] || o=' once'
+        printf '/bin/mounts replay /dev/vdb /mnt %s%s\n' "$t" "$o" > "$work/$d.run"
         "$PAX_ROOT/tools/mkinitramfs" "$work/$d.cpio" /bin/mounts="$work/bin/mounts":755 /etc/motd="$work/motd":644 \
             /etc/fstab="$PAX_ROOT/user/fstab-root":644 /etc/pax-run="$work/$d.run":644 /etc/mtab-\>../proc/self/mounts \
             /tmp/:1777 /mnt/:755 > "$work/$d.initramfs.txt" || printf ' tools/mkinitramfs %s;' "$d"
@@ -314,7 +323,17 @@ jr_rows() { # tier leg kernel disk disk-once [base-kernel base-disk]
     [ "$jrc" = 0 ] && say "PASS JR $1 $2: the ext3 journal's replay through the mount" || bad "JR $1 $2: jr.py exit $jrc (its rows above)"
 }
 
-if [ "$only" = jr ]; then
+# The XJ rows for one tier and firmware: jr.py --fstype ext4 on the tier's `jx` and `jx1` disks.
+xj_rows() { # tier leg kernel disk disk-once
+    local out=$PAX_BUILD/mpx6-journal-xj-$1-$2 jrc=0
+    rm -rf "$out"
+    python3 -I "$D/jr.py" --fstype ext4 --kernel "$3" --disk "$4" --disk-once "$5" --firmware "$2" "$out" || jrc=$?
+    [ "$jrc" = 0 ] && say "PASS XJ $1 $2: the ext4 journal's recovery through the mount" || bad "XJ $1 $2: jr.py exit $jrc (its rows above)"
+}
+
+if [ "$only" = jr ] || [ "$only" = xj ]; then
+    # --only xj: the jx disks and the XJ rows; no base kernel (the XJ rows time nothing)
+    jd=jr; [ "$only" = xj ] && jd=jx
     wolf=${PAX_WOLF:-wolf}
     need "$wolf"
     say "wolf: $("$wolf" --version | head -n 1)"
@@ -328,6 +347,10 @@ if [ "$only" = jr ]; then
     printf 'px68: /etc/motd on a journalled root\n' > "$work/motd"
     why+=$(jr_archive)
     base_src=${PAX_JR_BASE_SRC:-}
+    if [ "$only" = xj ] && [ -n "$base_src" ]; then
+        say "XJ: PAX_JR_BASE_SRC is read by --only jr alone; no base kernel here"
+        base_src=
+    fi
     if [ -n "$base_src" ]; then
         if [ -x "$base_src/tools/build-kernel" ] && [ -f "$base_src/kernel/kmain_console.lu" ] \
             && base_commit=$(git -C "$base_src" rev-parse --verify -q HEAD); then
@@ -344,7 +367,7 @@ if [ "$only" = jr ]; then
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
             cat "$log" >&2
             say "built $tier kmain_console: elf $(sha256_of "$elf")"
-            for d in jr jr1; do
+            for d in $jd ${jd}1; do
                 make_disk "$work/$tier/disks/$d.img" "$work/$d.cpio" "px604-$d" \
                     || why+=" mkdisk $d $tier: $(tail -n 2 "$work/$tier/disks/$d.img.mkdisk.txt" | tr '\n' '|');"
             done
@@ -367,7 +390,7 @@ if [ "$only" = jr ]; then
             why+=" $tier base kmain_console: $base_src/tools/build-kernel;"
         fi
     done
-    [ -z "$why" ] && say "PASS J0 (jr): the probe static, kmain_console built ($tiers$([ -z "$base_src" ] || printf ', and the base'\''s')), the jr archives and disks" || bad "J0 (jr):$why"
+    [ -z "$why" ] && say "PASS J0 ($only): the probe static, kmain_console built ($tiers$([ -z "$base_src" ] || printf ', and the base'\''s')), the $jd archives and disks" || bad "J0 ($only):$why"
     for leg in $legs; do
         if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
             if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
@@ -378,8 +401,12 @@ if [ "$only" = jr ]; then
             continue
         fi
         for tier in $tiers; do
-            [ -f "$work/$tier/disks/jr.img" ] && [ -f "$work/$tier/disks/jr1.img" ] || continue
+            [ -f "$work/$tier/disks/$jd.img" ] && [ -f "$work/$tier/disks/${jd}1.img" ] || continue
             ran=$((ran + 1))
+            if [ "$only" = xj ]; then
+                xj_rows "$tier" "$leg" "$work/$tier/kmain_console.elf" "$work/$tier/disks/jx.img" "$work/$tier/disks/jx1.img"
+                continue
+            fi
             base=()
             [ -z "$base_src" ] || [ ! -f "$work/$tier/base/jr.img" ] \
                 || base=("$work/$tier/base/kmain_console.elf" "$work/$tier/base/jr.img")
@@ -387,8 +414,9 @@ if [ "$only" = jr ]; then
                 ${base[@]+"${base[@]}"}
         done
     done
-    [ "$ran" -gt 0 ] || { say "FAIL: no JR boot ran"; exit 1; }
-    [ "$fail" = 0 ] && say "mpx6-journal (JR): PASS" || say "mpx6-journal (JR): FAIL"
+    tag=$(printf %s "$only" | tr a-z A-Z)
+    [ "$ran" -gt 0 ] || { say "FAIL: no $tag boot ran"; exit 1; }
+    [ "$fail" = 0 ] && say "mpx6-journal ($tag): PASS" || say "mpx6-journal ($tag): FAIL"
     exit "$fail"
 fi
 
@@ -562,7 +590,7 @@ if [ -z "$images" ]; then
         fi
     done
     if [ "$only" = build ]; then
-        [ -z "$why" ] && say "PASS J0 (build): the probe static, kmain_console built ($tiers), seven archives (the disks are made where the boots run)" || bad "J0 (build):$why"
+        [ -z "$why" ] && say "PASS J0 (build): the probe static, kmain_console built ($tiers), nine archives (the disks are made where the boots run)" || bad "J0 (build):$why"
         exit "$fail"
     fi
     if [ "$(uname -s)" != Linux ]; then
@@ -665,13 +693,13 @@ for leg in $legs; do
         dk=$images/$tier/disks
         mkdir -p "$dk"
         why=
-        for img in session cut replay revoke jp jr jr1; do
+        for img in session cut replay revoke jp jr jr1 jx jx1; do
             more=()
             [ "$img" = replay ] && more=(--initramfs "$images/replay.cpio")
             [ -f "$dk/$img.img" ] || make_disk "$dk/$img.img" "$images/$img.cpio" "px68-$img" ${more[@]+"${more[@]}"} \
                 || why+=" mkdisk $img: $(tail -n 2 "$dk/$img.img.mkdisk.txt" | tr '\n' '|');"
         done
-        [ -z "$why" ] && say "PASS J0 $tier disks: seven, $(sed -n 's/^mkdisk: ext3: //p' "$dk/session.img.mkdisk.txt")" || { bad "J0 $tier disks:$why"; continue; }
+        [ -z "$why" ] && say "PASS J0 $tier disks: nine, $(sed -n 's/^mkdisk: ext3: //p' "$dk/session.img.mkdisk.txt")" || { bad "J0 $tier disks:$why"; continue; }
         id="$tier $leg"
         w=$PAX_BUILD/mpx6-journal-$tier-$leg
         rm -rf "$w"; mkdir -p "$w"
@@ -971,6 +999,9 @@ if txs and "commit at" in txs[0]:
         # (the base kernel for JP-recover-time's paired take is built by --only jr alone)
         [ -z "${PAX_JR_BASE_SRC:-}" ] || say "JR $id: PAX_JR_BASE_SRC is read by --only jr alone; no base kernel here"
         jr_rows "$tier" "$leg" "$elf" "$dk/jr.img" "$dk/jr1.img"
+
+        # --- XJ: the ext4 journal's recovery through the mount --------------------------------
+        xj_rows "$tier" "$leg" "$elf" "$dk/jx.img" "$dk/jx1.img"
 
         # --- J7: the crash row -------------------------------------------------------------
         why=
