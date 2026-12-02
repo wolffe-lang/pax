@@ -12,11 +12,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   in, the fd/ entry its walk followed, the request record a disk is handed, raw I/O's bounce frames, the partition
   table reader's position and sector frame, `/proc/partitions`' sink, the disk, device or controller a driver has
   selected, and the name or label ext2 hands back. Each is now the calling processor's (kernel/scratch, 1 KiB a
-  processor; `pax_kbuf` 8 KiB a processor), and ext2's write-span memo is a parameter of `wrote`. Nothing leaves the
-  lock and no call behaves differently, but a processor's first BLKRRPART takes a sector frame and answers -ENOMEM
-  when none is free. `.bss` grows by 576 KiB (144 frames at boot). tests/mpx6-smp's new static row, FS-CENSUS, holds
-  every item of the file system's shared state to its line and guard in notes/fs-census.tsv; it was red on exactly
-  these 26 items before they moved. notes/smp-fs-scratch.md says more.
+  processor; `pax_kbuf` 8 KiB a processor), and ext2's write-span memo is a parameter of `wrote`; the partition
+  table reader's sector frame is each disk's, taken at boot. Nothing leaves the lock and no call behaves
+  differently. `.bss` grows by 576 KiB, and the frames free at boot fall by 151. tests/mpx6-smp's new static row,
+  FS-CENSUS, holds every item of the file system's shared state to its line and guard in notes/fs-census.tsv; it was
+  red on exactly these 26 items before they moved. notes/smp-fs-scratch.md says more.
 - **The games at their current commits, on one engine**. pack d6fd1ffb, cub 16c42302 and trail b51d854d, all on
   lair a3d39ae2 (wolf 0.2.42, lupin 0.1.63), replace pack 27848095, cub 6a1db765 and trail 24099a81 on three older
   engines; every game binary changes. The engine fetches its toolchain through a download retried through any error
