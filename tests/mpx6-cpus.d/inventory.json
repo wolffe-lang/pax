@@ -135,7 +135,7 @@
   [
     "global",
     "kernel/block/block.lu",
-    400,
+    399,
     "<module>",
     "var state: u64 = 0"
   ],
@@ -674,28 +674,28 @@
   [
     "global",
     "kernel/ext2/ext2.lu",
-    399,
+    397,
     "<module>",
     "var state: u64 = 0"
   ],
   [
     "global",
     "kernel/ext2/ext2.lu",
-    400,
+    398,
     "<module>",
     "var zeros: u64 = 0"
   ],
   [
     "global",
     "kernel/ext2/ext2.lu",
-    402,
+    400,
     "<module>",
     "var held_frame: u64 = 0"
   ],
   [
     "global",
     "kernel/ext2/ext2.lu",
-    710,
+    708,
     "<module>",
     "var mounting: u64 = 0"
   ],
@@ -737,70 +737,49 @@
   [
     "global",
     "kernel/files/files.lu",
-    2492,
+    2494,
     "<module>",
     "var mouse_buf: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    3777,
-    "<module>",
-    "var fdl_area: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/files/files.lu",
-    3778,
-    "<module>",
-    "var fdl_fd: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/files/files.lu",
-    3779,
-    "<module>",
-    "var fdl_last: bool = false"
-  ],
-  [
-    "global",
-    "kernel/files/files.lu",
-    7136,
+    7134,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7137,
+    7135,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7138,
+    7136,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7139,
+    7137,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7140,
+    7138,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7141,
+    7139,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -1710,77 +1689,70 @@
   [
     "global",
     "kernel/nvme/nvme.lu",
-    277,
-    "<module>",
-    "var cur: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/nvme/nvme.lu",
-    279,
+    280,
     "<module>",
     "var ctl0: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    280,
+    281,
     "<module>",
     "var ctl1: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    281,
+    282,
     "<module>",
     "var ctl2: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    282,
+    283,
     "<module>",
     "var ctl3: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    283,
+    284,
     "<module>",
     "var nctl: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    285,
+    286,
     "<module>",
     "var unit0: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    286,
+    287,
     "<module>",
     "var unit1: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    287,
+    288,
     "<module>",
     "var unit2: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    288,
+    289,
     "<module>",
     "var unit3: u64 = 0"
   ],
   [
     "global",
     "kernel/nvme/nvme.lu",
-    289,
+    290,
     "<module>",
     "var nunits: u64 = 0"
   ],
@@ -2655,51 +2627,37 @@
   [
     "global",
     "kernel/vblk/vblk.lu",
-    197,
-    "<module>",
-    "var state: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/vblk/vblk.lu",
-    200,
+    201,
     "<module>",
     "var disk0: u64 = 0"
   ],
   [
     "global",
     "kernel/vblk/vblk.lu",
-    201,
+    202,
     "<module>",
     "var disk1: u64 = 0"
   ],
   [
     "global",
     "kernel/vblk/vblk.lu",
-    202,
+    203,
     "<module>",
     "var disk2: u64 = 0"
   ],
   [
     "global",
     "kernel/vblk/vblk.lu",
-    203,
+    204,
     "<module>",
     "var disk3: u64 = 0"
   ],
   [
     "global",
     "kernel/vblk/vblk.lu",
-    204,
+    205,
     "<module>",
     "var ndisks: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/virtio/virtio.lu",
-    173,
-    "<module>",
-    "var selected: u64 = 0"
   ],
   [
     "mapping-change",
@@ -3719,8 +3677,15 @@
   [
     "assembly-state",
     "boot/tree.S",
-    60,
+    63,
     "pax_tree_state",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/tree.S",
+    67,
+    "pax_scratch",
     ".section .bss"
   ],
   [
@@ -3782,49 +3747,49 @@
   [
     "cli",
     "boot/user.S",
-    137,
+    138,
     "pax_enter_user",
     "cli"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    195,
+    196,
     "pax_syscall_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    199,
+    200,
     "pax_kbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    202,
+    203,
     "pax_execbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    206,
+    207,
     "pax_argbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    210,
+    211,
     "pax_ofiles",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    213,
+    214,
     "pax_pipes",
     ".section .bss"
   ]
