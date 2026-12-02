@@ -176,6 +176,7 @@ use log
 use nvme
 use ahci
 use usb_storage
+use scratch
 use vblk
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
@@ -230,8 +231,7 @@ const S_PTF: u64 = 109
 const PTW: u64 = 40
 const S_CUR: u64 = 105 // px79: the disk the table words are about
 const S_GEN: u64 = 106 // px79: the last generation given a device record
-const S_BOUNCE: u64 = 107 // px79: raw I/O's bounce frame (physical), 0 until first asked
-const S_BLIST: u64 = 108 // px75: raw I/O's bounce pages' list frame (physical), 0 until first asked
+// (107 and 108, raw I/O's bounce frame and pages' list, are each processor's: kernel/scratch's BOUNCE and BLIST)
 // (109 is S_PTF, above)
 const S_PT_KIND: u64 = 0 // PT_*
 const S_PT_USED: u64 = 1 // the header used: 1 primary, 2 backup
@@ -268,7 +268,8 @@ const HX_ACRC: u64 = 9
 const HX_HCRC: u64 = 10
 const S_PINNED: u64 = 104 // px68: misses that found every buffer held by a running transaction
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
-const S_REQ: u64 = 128 // the request record (8 words, kernel/vblk's layout)
+// The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
+// REQ.
 
 // What the table read found.
 const PT_NONE: u64 = 0 // no 0x55aa: no table (silent)
@@ -1172,7 +1173,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
         }
         return neg(EIO)
     }
-    let r = base() + S_REQ * 8
+    let r = scratch.addr(scratch.REQ)
     wr(r, op)
     wr(r + 8, dw(d, D_START) + sector)
     wr(r + 16, n)
@@ -1215,7 +1216,7 @@ pub fn flush(d: u64) -> u64 {
     if dw(disk, D_FLAGS) & F_FLUSH == 0 {
         return 0
     }
-    let r = base() + S_REQ * 8
+    let r = scratch.addr(scratch.REQ)
     wr(r, vblk.T_FLUSH)
     wr(r + 8, 0)
     wr(r + 16, 0)
@@ -3257,26 +3258,27 @@ fn part_books(k: u64) {
 // --- px79: raw I/O through a node, the rescan, BLKPG, the ioctls' facts ----------
 
 /// The frame (physical) raw I/O through a node reads and writes by (up
-/// to 8 sectors at a time), taken at its first use; 0 with no frame.
+/// to 8 sectors at a time), this processor's, taken at its first use
+/// there; 0 with no frame.
 pub fn bounce() -> u64 {
     if base() == 0 {
         return 0
     }
-    if st(S_BOUNCE) == 0 {
-        put_st(S_BOUNCE, zeroed())
+    if scratch.word(scratch.BOUNCE) == 0 {
+        scratch.put_word(scratch.BOUNCE, zeroed())
     }
-    st(S_BOUNCE)
+    scratch.word(scratch.BOUNCE)
 }
 
 /// px75: the list (its kernel address) of BOUNCE_PAGES frames (physical
 /// addresses) raw I/O reads and writes by when a disk takes requests of
-/// more than a page (kernel/nvme's), taken at its first use; 0 with no
-/// frames.
+/// more than a page (kernel/nvme's), this processor's, taken at its first
+/// use there; 0 with no frames.
 pub fn bounce_list() -> u64 {
     if base() == 0 {
         return 0
     }
-    if st(S_BLIST) == 0 {
+    if scratch.word(scratch.BLIST) == 0 {
         let l = zeroed()
         if l == 0 {
             return 0
@@ -3290,9 +3292,9 @@ pub fn bounce_list() -> u64 {
             wr(l + hh() + k * 8, f)
             k += 1
         }
-        put_st(S_BLIST, l)
+        scratch.put_word(scratch.BLIST, l)
     }
-    st(S_BLIST) + hh()
+    scratch.word(scratch.BLIST) + hh()
 }
 
 /// After a raw write of `n` sectors from `sector` of device `d` (a node's
