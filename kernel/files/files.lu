@@ -231,6 +231,7 @@ use percpu
 use procfs
 use pty
 use sched
+use scratch
 use sound
 use tcp
 use tree
@@ -3775,29 +3776,23 @@ fn is_fd_entry(n: u64) -> bool {
 
 // px50: the descriptor the last walk's last component led through, when
 // it was an entry of `fd/` that was followed (openat reopens what it
-// names: a pipe's end, the directory a file was opened in). One CPU,
-// IF clear for the whole call: read by the call that walked.
-var fdl_area: u64 = 0
-var fdl_fd: u64 = 0
-var fdl_last: bool = false
+// names: a pipe's end, the directory a file was opened in): three words
+// of this processor's scratch (kernel/scratch), IF clear for the whole
+// call: read by the call that walked.
 
 /// px50: the walk's note of the fd/ entry it followed (`last`: as the
 /// path's last component).
 fn fdl_note(ta: u64, fd: u64, last: bool) {
-    // # Safety: one CPU, IF clear for the whole system call; the walk
-    // and the open that reads the note are one call.
-    unsafe {
-        fdl_area = ta
-        fdl_fd = fd
-        fdl_last = last
-    }
+    // the walk and the open that reads the note are one call, on one processor
+    scratch.put_word(scratch.FDL_AREA, ta)
+    scratch.put_word(scratch.FDL_FD, fd)
+    scratch.put_word(scratch.FDL_LAST, if last { 1 } else { 0 })
 }
 
 /// px50: the note (`fdl_note`): whether the last walk ended through an
 /// fd/ entry, and its process's area and descriptor.
 fn fdl_read() -> (bool, u64, u64) {
-    // # Safety: as `fdl_note`.
-    unsafe { (fdl_last, fdl_area, fdl_fd) }
+    (scratch.word(scratch.FDL_LAST) != 0, scratch.word(scratch.FDL_AREA), scratch.word(scratch.FDL_FD))
 }
 
 /// px50: `ptrace(2)`'s read access mode with the file-system ids
@@ -3826,7 +3821,7 @@ pub fn may_trace_mode(a: u64, ta: u64, real: bool) -> bool {
 /// px50: what the `fd/` entry node `c` names, followed: (the node its
 /// descriptor is open on, 0), or (0, an errno): -ENOENT when the process
 /// or the descriptor is gone, -EACCES when `ptrace(2)`'s read mode says
-/// no. Remembers the descriptor (`fdl_area`, `fdl_fd`).
+/// no. Remembers the descriptor (`fdl_note`).
 fn fd_follow(a: u64, c: u64) -> (u64, u64) {
     let ta = pid_area(procfs.pid_of(rf(c)))
     let (_isfd, fd) = procfs.fd_of(rf(c))
