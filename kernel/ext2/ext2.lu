@@ -367,8 +367,6 @@ const V_HELD: u64 = 37 // px151: frees held for an ordered write (blocks and ino
 // in V_ERRS too), and the last `wspan`'s block and address (`wrote` checks
 // the change went there)
 const V_BUGS: u64 = 40
-const V_SPAN_BLK: u64 = 41
-const V_SPAN_VA: u64 = 42
 /// px164: the lost changes a volume says by name; the rest are counted.
 const SAY_BUGS: u64 = 8
 
@@ -853,8 +851,6 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_ERRS, 0)
     put_vw(v, V_SAID, 0)
     put_vw(v, V_BUGS, 0) // px164
-    put_vw(v, V_SPAN_BLK, 0)
-    put_vw(v, V_SPAN_VA, 0)
     put_vw(v, V_EXT, if ext4k(kind) { 1 } else { 0 })
     put_vw(v, V_XSAID, 0)
     put_vw(v, V_JNL, 0)
@@ -3021,19 +3017,16 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64, u64) {
     if a == 0 {
         return (0, 0, 0)
     }
-    // px164: `wrote` checks the bytes went there
-    put_vw(v, V_SPAN_BLK, blk)
-    put_vw(v, V_SPAN_VA, a + o)
-    (a + o, n, blk)
+    (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
 }
 
-/// The bytes `wspan` gave the address of are written: the block dirty
-/// (a file's data: px68, never journalled). 0, or -EIO when writing it
-/// through failed; when that failed the volume (`read_only` 4), the
-/// caller writes nothing after it. px164: -EIO too when the bytes were lost
-/// before this mark (`landed`, through the address the last `wspan` gave).
-pub fn wrote(v: u64, blk: u64) -> u64 {
-    ddirty(v, blk, if vw(v, V_SPAN_BLK) == blk { vw(v, V_SPAN_VA) } else { 0 })
+/// The bytes `wspan` gave the address `dst` of, in block `blk`, are
+/// written: the block dirty (a file's data: px68, never journalled). 0,
+/// or -EIO when writing it through failed; when that failed the volume
+/// (`read_only` 4), the caller writes nothing after it. px164: -EIO too
+/// when the bytes were lost before this mark (`landed`, through `dst`).
+pub fn wrote(v: u64, blk: u64, dst: u64) -> u64 {
+    ddirty(v, blk, dst)
 }
 
 /// Whether volume `v` has no free block left (why `wspan` answered

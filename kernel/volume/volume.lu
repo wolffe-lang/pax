@@ -307,8 +307,8 @@ pub fn wants_boundary() -> bool {
 }
 
 /// kernel/ext2's `wrote`, as it is there.
-pub fn wrote(v: u64, blk: u64) -> u64 {
-    ext2.wrote(v, blk)
+pub fn wrote(v: u64, blk: u64, dst: u64) -> u64 {
+    ext2.wrote(v, blk, dst)
 }
 
 /// kernel/ext2's `wspan`, as it is there.
