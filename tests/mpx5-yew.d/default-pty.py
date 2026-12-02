@@ -72,17 +72,36 @@ def main():
         (args.out / 'default.raw').write_bytes(data)
         passed = ROW['report_default'](data, 'console-pty')
         os.write(master, b'\x1b')
-        time.sleep(0.15)
+        # Drain redraws while allowing the standalone Escape to resolve, just
+        # as the physical-key session waits before typing the command.
+        stop = time.monotonic() + 1
+        while time.monotonic() < stop:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    break
         os.write(master, b':q!\r')
-        process.wait(timeout=10)
+        stop = time.monotonic() + 10
+        while process.poll() is None and time.monotonic() < stop:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    break
+        process.wait(timeout=2)
         if process.returncode != 0:
             print('FAIL yew-default-pty-exit status=' + str(process.returncode), flush=True)
             passed = False
     finally:
+        os.close(master)
         if process.poll() is None:
             process.terminate()
-            process.wait(timeout=10)
-        os.close(master)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
     return 0 if passed else 1
 
 

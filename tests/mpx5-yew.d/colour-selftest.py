@@ -41,6 +41,10 @@ def main():
         ('yew-default-foreground-observed', lambda m: m.foregrounds(frame(b'\x1b[37m')) is not None),
         ('yew-default-judge-accepts-theme16', lambda m: m.default_keyword_colour(
             frame(b'\x1b[1;95m').replace(b'38;2;200;204;212', b'37'))),
+        ('yew-default-judge-accepts-bold-base-colour', lambda m: m.default_keyword_colour(
+            frame(b'\x1b[1;35m').replace(b'38;2;200;204;212', b'37'))),
+        ('yew-default-judge-rejects-bold-plain', lambda m: not m.default_keyword_colour(
+            frame(b'\x1b[1;95m').replace(b'0;38;2;200;204;212', b'1;37'))),
         ('yew-default-judge-rejects-old-theme', lambda m: not m.default_keyword_colour(
             frame(b'\x1b[1;97m').replace(b'38;2;200;204;212', b'37'))),
         ('yew-default-judge-rejects-wrong-plain', lambda m: not m.default_keyword_colour(
