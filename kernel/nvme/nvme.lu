@@ -118,6 +118,7 @@ use frames
 use log
 use paging
 use pci
+use scratch
 use sync
 
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -273,8 +274,8 @@ pub const C_SOUT: u64 = 6
 /// Looks at the CQ that found nothing.
 pub const C_POLLS: u64 = 7
 
-/// The selected controller's state frame (HHDM); 0 none.
-var cur: u64 = 0
+// The selected controller's state frame (HHDM), 0 none, is the calling
+// processor's (kernel/scratch's NVME).
 /// The controllers' state frames, and how many were found.
 var ctl0: u64 = 0
 var ctl1: u64 = 0
@@ -289,8 +290,7 @@ var unit3: u64 = 0
 var nunits: u64 = 0
 
 fn base() -> u64 {
-    // # Safety: a scalar module var, read on one CPU with IF clear.
-    unsafe { cur }
+    scratch.word(scratch.NVME)
 }
 
 /// How many disks (namespaces) are up.
@@ -306,20 +306,9 @@ pub fn controllers() -> u64 {
 }
 
 fn sel_ctl(c: u64) {
-    // # Safety: scalar module vars, read and written on one CPU with IF clear.
-    unsafe {
-        if c >= nctl {
-            cur = 0
-        } else if c == 0 {
-            cur = ctl0
-        } else if c == 1 {
-            cur = ctl1
-        } else if c == 2 {
-            cur = ctl2
-        } else {
-            cur = ctl3
-        }
-    }
+    // # Safety: scalar module vars, written at boot with IF clear.
+    let f = unsafe { if c >= nctl { 0 } else if c == 0 { ctl0 } else if c == 1 { ctl1 } else if c == 2 { ctl2 } else { ctl3 } }
+    scratch.put_word(scratch.NVME, f)
 }
 
 fn unit_word(u: u64) -> u64 {
@@ -328,7 +317,7 @@ fn unit_word(u: u64) -> u64 {
 }
 
 /// Select unit `u`'s controller: its namespace slot (NSMAX when there is
-/// no such unit, `cur` then 0).
+/// no such unit, the selection then 0).
 fn sel(u: u64) -> u64 {
     if u >= count_disks() {
         sel_ctl(CTRLS)
@@ -606,19 +595,20 @@ pub fn start(pml4: u64, room: u64) -> u64 {
             log.end()
             return if count_disks() != 0 { UP } else { REFUSED }
         }
+        let f = sf + hh()
+        scratch.put_word(scratch.NVME, f)
         // # Safety: the frame just taken, through the HHDM; scalar module
         // vars written at boot with IF clear.
         unsafe {
-            pax_tree_zero(sf + hh(), PAGE)
-            cur = sf + hh()
+            pax_tree_zero(f, PAGE)
             if c == 0 {
-                ctl0 = cur
+                ctl0 = f
             } else if c == 1 {
-                ctl1 = cur
+                ctl1 = f
             } else if c == 2 {
-                ctl2 = cur
+                ctl2 = f
             } else {
-                ctl3 = cur
+                ctl3 = f
             }
             nctl = c + 1
         }
