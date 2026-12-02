@@ -129,13 +129,23 @@ def report_colour(data, route):
     return passed
 
 
+def ansi_index(cell):
+    colour, bold = cell[1]
+    if colour[0] != 'ansi':
+        return None
+    index = colour[1]
+    # The console renders bold base colours as their bright palette entry.
+    # Both SGR 95 and SGR 1;35 therefore paint index 13.
+    return index + 8 if bold and index < 8 else index
+
+
 def default_keyword_colour(data):
     found = document_cells(data)
     if found is None:
         return False
     _, _, keyword, plain = found
-    return (all(cell[1][0] == ('ansi', 13) for cell in keyword)
-            and all(cell[1][0] == ('ansi', 7) for cell in plain))
+    return (all(ansi_index(cell) == 13 for cell in keyword)
+            and all(ansi_index(cell) == 7 for cell in plain))
 
 
 def report_default(data, route):
