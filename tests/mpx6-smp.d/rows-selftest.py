@@ -2403,6 +2403,57 @@ case('memory without `lock-ranks checked`: LOCK-RANK-CLEAN red', mem_text(2).rep
      MEM - {'LOCK-RANK-CLEAN'}, {'LOCK-RANK-CLEAN'}, why=r'no `testwords: pax\.smpdebug')
 
 
+# --- pax#631: MEM-VFORK-EXEC, a vfork child's exec beside a sibling of its parent taking the space's mm word --------
+VX = 50
+
+
+def vx_round(r, pid=None, status='0x0', ops=40):
+    return f'SMP-MEM vforkexec round {r} pid {pid if pid is not None else 40 + r} status {status} churn-ops {ops}\n'
+
+
+def vforkexec_text(n, rounds=VX, done=True, ok=None, statuses=None, begin=True, panic=''):
+    p = proc(n)
+    t = head('vforkexec') + block('start', p) + active_line(n)
+    if begin:
+        t += f'SMP-MEM vforkexec begin rounds {VX}\n'
+        for r in range(rounds):
+            t += vx_round(r, status=(statuses or {}).get(r, '0x0'))
+    t += panic
+    if not done:
+        return t  # the boot went quiet: no `done`, no end, no halt
+    good = ok if ok is not None else sum(1 for r in range(rounds) if (statuses or {}).get(r, '0x0') == '0x0')
+    t += f'SMP-MEM vforkexec done rounds {rounds} ok {good}\n'
+    return t + block('end', p) + tail()
+
+
+def vx_args(n, halted=1, bound=180):
+    return ['--kind', 'vforkexec', '--smp', str(n), '--halted', str(halted), '--bound', str(bound)]
+
+
+VXR = {'MEM-VFORK-EXEC'}
+for n in (1, 2, 16):
+    case(f'vforkexec: {VX} of {VX} rounds at {n}: green', vforkexec_text(n), vx_args(n), VXR, set())
+case('vforkexec: the boot went quiet inside round 3 and hit the row\'s deadline: red by the row, not a lost boot',
+     vforkexec_text(2, rounds=3, done=False), vx_args(2, halted=0), set(), VXR,
+     why=r"the row's deadline of 180 s passed inside round 3 of 50: rounds 0-2 ended")
+case('vforkexec: quiet before any round ended: red, round 0 named', vforkexec_text(16, rounds=0, done=False),
+     vx_args(16, halted=0), set(), VXR, why=r"the row's deadline of 180 s passed inside round 0 of 50: no round ended")
+case('vforkexec: the rounds never began: red', vforkexec_text(2, begin=False, done=False), vx_args(2, halted=0), set(), VXR,
+     why=r'no `SMP-MEM vforkexec begin`')
+case('vforkexec: a child that did not exit 0: red', vforkexec_text(2, statuses={7: '0x4200'}), vx_args(2), set(), VXR,
+     why=r'49 of 50 rounds ended with the child.s exit 0')
+case('vforkexec: too few rounds: red', vforkexec_text(4, rounds=49), vx_args(4), set(), VXR,
+     why=r'49 rounds, want 50')
+case('vforkexec: a kernel panic in the rounds: red', vforkexec_text(2, rounds=5, done=False,
+     panic='PANIC tlb: an mm word given back by a processor that holds none, cpu 1\n'), vx_args(2, halted=0), set(), VXR,
+     why=r'the kernel said: \[.PANIC tlb')
+case('vforkexec: quiet at one processor too: red (no word to meet there, so not this hang)',
+     vforkexec_text(1, rounds=4, done=False), vx_args(1, halted=0), set(), VXR,
+     why=r"the row's deadline of 180 s passed inside round 4 of 50")
+case('vforkexec: halted but no `done`: red', vforkexec_text(2, rounds=50, done=False) + block('end', proc(2)) + tail(),
+     vx_args(2), set(), VXR, why=r'no `SMP-MEM vforkexec done`')
+
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
