@@ -156,7 +156,7 @@ for row in "${rows[@]}"; do
     fi
     say "$name: the engine's toolchain fetch retries through any error, bounded ($fbound s)"
     tdir=$(toolchain_dir "$w/src/.lair")
-    (cd "$w/src" && LAIR_ARCHIVE_DIR=$tdir sh .lair/tools/fetch-toolchain) >&2
+    (cd "$w/src" && sh .lair/tools/fetch-toolchain) >&2
     wdig=$(sed -n '/^\[wolf\]/,/^\[/s/^x86_64-unknown-linux-gnu = "\([0-9a-f]\{64\}\)"/\1/p' "$w/src/.lair/wolf-toolchain.toml")
     [ -n "$wdig" ] || die "$name: the engine's wolf-toolchain.toml pins no x86_64 Linux wolf"
     say "$name: wolf $("$w/src/.wolf-bin/wolf" --version | head -1), archive sha256 $wdig"
