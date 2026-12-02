@@ -62,6 +62,11 @@
 #      quit by `q`; the game's `--record` file names each key as typed;
 #      after it the main screen is back with the cursor shown, and `cat`
 #      echoes a typed line and writes it back (canonical mode, echo).
+#      The keyboard each run negotiated: cub asks for the kitty keyboard
+#      protocol (`CSI ? u`), PAX's console gives no answer, so cub pushes
+#      no flags, pops none and records no exact keyboard mode (it reads
+#      held keys as a terminal without key-up sends them); pack and trail
+#      ask nothing (the engine's legacy input path).
 #   G5 per boot: -ENOSYS only for set_robust_list (273) and rseq (334);
 #      no `refused:` line; init ended, status 0; halted.
 #   G6 the tier PAX's console gets (R-gm01-3, R-gm01-4): a bare start of
@@ -363,6 +368,12 @@ for leg in $legs; do
             n=$(python3 -I -c 'import sys; print(open(sys.argv[1],"rb").read().count(b"restored\r\nrestored\r\n"))' "$log")
             [ "$n" -ge 1 ] || why+=" no canonical echo of a typed line after the games;"
             [ -z "$why" ] && say "PASS G4 $id $g: $r; $a; cat echoes and writes back a typed line" || bad "G4 $id $g:$why"
+        done
+        for row in "pack:--tier rich --record:none:" "cub:--no-title --tier rich --record:unanswered:cub-run.pk" \
+                   "trail:--tier rich --record:none:"; do
+            IFS=: read -r g flags want rec <<< "$row"
+            r=$(cmp_py keyboard "$log" "\$ Games/$g/$g $flags" "$want" ${rec:+"$rec"} 2>&1) \
+                && say "PASS G4 $id $g keyboard: ${r#PASS keyboard: }" || bad "G4 $id $g keyboard: ${r#FAIL keyboard: }"
         done
         n=$(python3 -I -c 'import sys; print(open(sys.argv[1],"rb").read().count(b"restored\r\nrestored\r\n"))' "$log")
         [ "$n" = 3 ] && say "PASS G4 $id: the typed line echoed and written back after each of the three games" \
