@@ -43,9 +43,9 @@
 #       one fetch.
 #   R9  every source fetch of the harness goes through tools/fetch-retry:
 #       no `git … fetch` outside it in tools/ or the census's stage.sh,
-#       and each of the 24 sites calls it; no file there calls it for a
+#       and each of the 25 sites calls it; no file there calls it for a
 #       fetch (a first argument other than --url) without being one of
-#       the 24, each such caller named.
+#       the 25, each such caller named.
 #   U1  --url, a download: the release host's 403 on attempt 1 (pax#517's
 #       first attempt's own words), then the archive: exit 0, attempt 2 of
 #       3, one wait of 10 s, the file in place with the pinned sha256.
@@ -301,14 +301,14 @@ unlisted() {
 # R9: the sites.
 sites='tools/mkalpha tools/mkaspen tools/mkboreutils tools/mkclef tools/mkden tools/mkedwolf tools/mkligature tools/mklobo tools/mklope tools/mklupin
 tools/mkpelt tools/mkscent tools/mksigwolf tools/mkauth tools/mktrash tools/mkwolf tools/mkwolf-std tools/mkyew tools/fetch-wolf
-tools/mkburrow tools/mkmuxwolf tools/mkpxg tools/mksniff tools/census/inside/stage.sh'
+tools/mkburrow tools/mkmuxwolf tools/mkpxg tools/mksniff tools/mkgames tools/census/inside/stage.sh'
 stray=$(cd "$root" && grep -nE 'git( -c [^ ]+)*( -C [^ ]+)? fetch' tools/* tools/census/inside/stage.sh 2>/dev/null | grep -v '^tools/fetch-retry:' || true)
 missing=
 for s in $sites; do grep -q 'fetch-retry' "$root/$s" || missing="$missing $s"; done
 n=$(echo $sites | wc -w | tr -d ' ')
 gcalls=$(calls git | wc -l | tr -d ' ')
 gnew=$(unlisted git "$sites")
-if [ -z "$stray" ] && [ -z "$missing" ] && [ "$n" = 24 ] && [ -z "$gnew" ] && [ "$gcalls" -gt 0 ]; then
+if [ -z "$stray" ] && [ -z "$missing" ] && [ "$n" = 25 ] && [ -z "$gnew" ] && [ "$gcalls" -gt 0 ]; then
     ok "R9: all $n source fetches go through tools/fetch-retry; no other git fetch in tools/; its $gcalls fetch calls all from the $n"
 else
     [ "$gcalls" -gt 0 ] || echo "  no fetch call of tools/fetch-retry found: the census of its callers reads nothing"
