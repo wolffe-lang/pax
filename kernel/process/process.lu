@@ -1399,8 +1399,11 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     // px166 (stage 3a, unit 2): the area's mm word, taken before the others
     // end (a call of theirs in flight off the kernel lock finishes first) and
     // held across the area's move to this slot, the vm words' restart and the
-    // switch to the new space; given back where the area then lies
+    // switch to the new space; given back where the area then lies. pax#631:
+    // a vfork child's take is its parent's word (the space it ran in), which
+    // the exec does not move: that one is given back by its address
     let (mw, ms) = sched.mm_take(sched.self_slot())
+    let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
     sched.exec_alone()
     let na = area()
     cred.exec(na, eu, eg) // px39: the saved and file-system ids become the effective ids; px103: raised by the file's set-ID bits
@@ -1415,8 +1418,10 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     vm.start(na, image_top(file))
     files.set_exe(na, o) // px26: /proc/self/exe; px56: the program's open file
     sched.exec_current(space, entry, sp, 0, nl)
-    if mw != 0 {
+    if moves {
         sched.mm_give_self(ms)
+    } else if mw != 0 {
+        sched.mm_give(mw, ms) // pax#631: the vfork parent's word, where it was taken
     }
     sched.set_self_xname(w0, w1) // px56: its name, the record's own words
     fpu.exec(sched.self_slot())
