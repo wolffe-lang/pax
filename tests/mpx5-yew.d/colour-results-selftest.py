@@ -2,21 +2,40 @@
 """Offline offset/key controls for the existing console sender's records."""
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-plain = b'\x1b[?1049h\x1b[2J\x1b[4;5H\x1b[37mif true { plain_word }'
+plain = b'\x1b[?1049h\x1b[2J\x1b[4;5H\x1b[1;95mif\x1b[0;37m true { plain_word }'
+REF = runpy.run_path(str(HERE.parents[1] / 'tools/screen-ref'))
+GLYPHS = REF['font_glyphs']()
+
+
+def screenshot(directory, data):
+    term = REF['Term'](40, 8)
+    for byte in data:
+        term.feed(byte)
+    term.visible = False
+    pixels = REF['render'](term, GLYPHS, 320, 128)
+    (directory / 'default.ppm').write_bytes(b'P6\n320 128\n255\n' + pixels)
+
 colour = b'\x1b[?1049h\x1b[2J\x1b[4;5H\x1b[1;38;2;198;120;221mif\x1b[0;37m true { plain_word }'
 failures = 0
-for case in ('valid', 'missing-offset', 'stale-offset', 'ctrl-only'):
+for case in ('valid', 'missing-offset', 'stale-offset', 'ctrl-only', 'old-theme',
+             'wrong-framebuffer', 'missing-framebuffer', 'truncated-framebuffer'):
     with tempfile.TemporaryDirectory(prefix='yew-console-fixture-', dir=os.environ['TMPDIR']) as temp:
         directory = Path(temp)
         keys = b'\x1b[1;7A\x1b[1;7B.'
         if case == 'ctrl-only':
             keys = b'\x1b[1;5A\x1b[1;7B.'
-        before = b'P: typed: ' + keys.hex(' ').encode() + b'\r\n' + plain
+        default = plain.replace(b'95m', b'97m') if case == 'old-theme' else plain
+        if case != 'missing-framebuffer':
+            screenshot(directory, default.replace(b'95m', b'97m') if case == 'wrong-framebuffer' else default)
+        if case == 'truncated-framebuffer':
+            (directory / 'default.ppm').write_bytes(b'P6\n320 128\n255\n')
+        before = b'P: typed: ' + keys.hex(' ').encode() + b'\r\n' + default
         full = before + b'\x1b[?1049l$ ' + colour
         (directory / 'serial.log').write_bytes(full)
         marks = f'default {len(before)}\n'
@@ -32,6 +51,10 @@ for case in ('valid', 'missing-offset', 'stale-offset', 'ctrl-only'):
             good &= 'FAIL yew-lu-keyword-colour-console-ps2' in result.stdout
         elif case == 'ctrl-only':
             good &= 'FAIL key-ctrl-alt-up-ps2' in result.stdout
+        elif case == 'old-theme':
+            good &= 'FAIL yew-lu-default-keyword-colour-console-ps2' in result.stdout
+        elif case.endswith('framebuffer'):
+            good &= 'FAIL yew-lu-default-framebuffer-colour-console-ps2' in result.stdout
         print(('PASS ' if good else 'FAIL ') + 'yew-console-record-' + case)
         failures += not good
 raise SystemExit(int(bool(failures)))
