@@ -15,6 +15,12 @@
 #     fetched is the pin's or it refuses), and that staged tree held to
 #     the engine's archive file by file, so the engine source shipped is
 #     the engine source compiled;
+#   - the engine refused unless its toolchain fetch retries through any
+#     error, bounded: `.lair/tools/fetch-toolchain` downloads through
+#     `fetch_url`, whose command (`.lair/tools/lib-fetch.sh`'s
+#     `fetch_url_argv`) carries curl's `--retry-all-errors` and a
+#     `--max-time` (GitHub has answered a release download with HTTP 618,
+#     which `--retry` alone does not try again: pax#610);
 #   - the toolchain by the engine's own `.lair/tools/fetch-toolchain`
 #     (wolf, lupin and std by the digests in the engine's
 #     wolf-toolchain.toml; the x86_64 Linux wolf digest is printed);
@@ -92,6 +98,19 @@ for row in "${rows[@]}"; do
     [ "$(cat "$w/src/.lair/LAIR-REV")" = "$erev" ] || die "$name: the staged engine is not $erev"
     diff -r -x LAIR-REV "$w/engine" "$w/src/.lair" >&2 \
         || die "$name: the engine fetch-lair staged differs from lair's archive at $erev"
+    # The engine's own fetcher is the one this build runs, so the row reads
+    # the command that fetcher would run, not its text.
+    fargv=
+    if [ -f "$w/src/.lair/tools/lib-fetch.sh" ]; then
+        fargv=$(sh -c '. "$1" && fetch_url_argv https://example.invalid/archive.tar.gz /dev/null' sh \
+            "$w/src/.lair/tools/lib-fetch.sh" 2>/dev/null) || fargv=
+    fi
+    fbound=$(printf '%s\n' "$fargv" | sed -n '/^--max-time$/{n;p;q;}')
+    if ! printf '%s\n' "$fargv" | grep -qx -- '--retry-all-errors' || [ -z "$fbound" ] \
+        || ! grep -Eq '^[[:space:]]*fetch_url[[:space:]]' "$w/src/.lair/tools/fetch-toolchain"; then
+        die "$name: the engine $erev's toolchain fetch does not retry through any error (.lair/tools/lib-fetch.sh's fetch_url)"
+    fi
+    say "$name: the engine's toolchain fetch retries through any error, bounded ($fbound s)"
     (cd "$w/src" && sh .lair/tools/fetch-toolchain) >&2
     wdig=$(sed -n '/^\[wolf\]/,/^\[/s/^x86_64-unknown-linux-gnu = "\([0-9a-f]\{64\}\)"/\1/p' "$w/src/.lair/wolf-toolchain.toml")
     [ -n "$wdig" ] || die "$name: the engine's wolf-toolchain.toml pins no x86_64 Linux wolf"
