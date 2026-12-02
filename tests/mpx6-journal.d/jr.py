@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""The ext3 journal's replay rows through the real mount (JP-*, #604): kmain_console on the `jr` root disk.
+"""The ext3 journal's replay rows through the real mount (JP-*, #604): kmain_console on the `jr` root disk; with
+--fstype ext4, the same rows through the ext4 mount's recovery (XJ-*, notes/ext4-recovery.md) on the `jx` disk.
 
     jr.py --kernel KMAIN_CONSOLE.elf --disk JR.img --disk-once JR1.img [--base-kernel BASE.elf --base-disk BASE_JR.img]
           [--firmware bios|uefi] OUT
+    jr.py --fstype ext4 --kernel KMAIN_CONSOLE.elf --disk JX.img --disk-once JX1.img [--firmware bios|uefi] OUT
     jr.py --selftest OUT
 
 notes/ext3-replay.md says what each row holds. JR.img is tests/mpx6-journal's `jr` disk: its /etc/pax-run runs
@@ -46,6 +48,20 @@ the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr 
                             lines carry its arm's digest. Each timed boot prints the host's load, the I/O on the
                             disk under the image and the other CPUs' share (`JR-HOST`)
 
+With --fstype ext4 every row above is named XJ- for JP- and runs on extent volumes in PAX's profile (the pinned
+`mke2fs -t ext4` with wxr.py's feature list, 256-byte inodes): JX.img's /etc/pax-run runs `mounts replay /dev/vdb
+/mnt ext4`, JX1.img's `... once`. JP-self's two indirect-block cases are one there, XJ-self's `self-node`: a tag naming
+the 262144-block journal's extent tree block. XJ-recover-time is one boot, never timed. Two rows are the ext4
+mount's own:
+
+  XJ-rodev                  a committed log on a case disk attached read-only (QEMU `readonly=on`): kernel/block
+                            says vdb is read-only, each of the three mounts answers EROFS, refused by name before
+                            any write, the image byte for byte as it was, needs_recovery kept
+  XJ-orphan                 a committed log and an orphan list (s_last_orphan 12): refused for the orphan list at
+                            each mount, EINVAL, no write, the image as it was, needs_recovery kept
+
+XJ-no-flush asks for more than JP-no-flush: EIO, refused for the barrier by name.
+
 Every row prints its wall time (`JR-TIME <row> <seconds> s, <n> boots`) and every boot its own (`JR-BOOT <name>
 <seconds> s`), so a run says what the rows cost. PAX_JR_ROWS (row names, spaces between) runs only the groups that
 print them. JP-recover-time's paired take prints `JR-ARM <firmware> <base|head> kernel <path> sha256 <digest>`,
@@ -81,6 +97,9 @@ EPOCH = "1700000000"
 MIB = 1 << 20
 GIB = 1 << 30
 INCOMPAT_RECOVER = 0x4
+# The ext4 mode's volumes: PAX's extent profile, as tests/mpx6-journal.d/wxr.py makes it.
+PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,"
+           "^ext_attr,^resize_inode,^dir_index,^orphan_file")
 # A refusal's reason by the words kernel/ext2 puts in its `ext2: refused: vdb: …` line: the preflight's reasons as
 # scan_refused names them (kernel/journal's RP2_*), the logged-copy layout check, and the legacy start check. A refusal
 # case names the reason it expects; its first refusal line must carry those words, and a line carrying another
@@ -97,6 +116,9 @@ REASONS = {
     "IO": "an I/O error reading it",
     "LAYOUT": "a logged copy changes the volume's layout",
     "START": "the journal's s_start is outside its log",
+    "ROFS": "the journal needs recovery and the disk is read-only",
+    "ORPHAN": "an orphan list (s_last_orphan) is pending",
+    "BARRIER": "journal requires a device flush barrier before writes",
 }
 
 
@@ -289,7 +311,7 @@ def parse(text, rc):
     per_us = int(rate[1]) / int(rate[2]) if rate and int(rate[2]) > 0 else None
     mounts = {}
     for l in lines:
-        m = re.match(r"replay: (first|second|read-only) mount\(/dev/vdb, /mnt, ext3, (0x[0-9a-f]+)\) "
+        m = re.match(r"replay: (first|second|read-only) mount\(/dev/vdb, /mnt, \w+, (0x[0-9a-f]+)\) "
                      r"(= \S+(?: \S+)?) us (-?\d+) tsc (\d+)$", l)
         if m:
             mounts[m[1]] = {"flags": int(m[2], 16), "ans": m[3], "clock_us": int(m[4]),
@@ -308,6 +330,7 @@ def parse(text, rc):
         "ended": "replay: end" in lines,
         "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
         "recovered": next((l for l in lines if l.startswith("ext2: vdb: recovering the journal")), None),
+        "rodev": next((l for l in lines if re.match(r"block: vdb: .*\bread-only\b", l)), None),
         "panic": next((l for l in lines if re.match(r".*PANIC ", l)), None),
     }
 
@@ -400,7 +423,7 @@ class Vol:
         self.itable = struct.unpack_from("<I", gd, 8)[0]
         self.ino8 = 7 * self.isize  # inode 8 in group 0's table
         out = run(["python3", "-I", MK, path, "--map"])
-        self.jsb_at, self.runs, self.inds = None, [], []
+        self.jsb_at, self.runs, self.inds, self.nodes = None, [], [], []
         for line in out.splitlines():
             w = line.split()
             if w[0] == "jsb":
@@ -409,6 +432,8 @@ class Vol:
                 self.runs.append(tuple(map(int, w[1:])))
             elif w[0] == "ind":
                 self.inds.append(int(w[1]))
+            elif w[0] == "node":
+                self.nodes.append(int(w[1]))
 
     def jsb(self):
         b = block(self.path, self.jsb_at, self.bs)
@@ -432,8 +457,14 @@ class Rows:
         self.big = None
         self.t_row = time.monotonic()
         self.boots = 0
+        self.ext4 = a.fstype == "ext4"
+
+    def rn(self, name):
+        """A row's name in this mode: JP- rows are XJ- rows on ext4."""
+        return "XJ-" + name[3:] if self.ext4 and name.startswith("JP-") else name
 
     def row(self, name, ok, detail):
+        name = self.rn(name)
         print(f"{'PASS' if ok else 'FAIL'} {name} {self.a.firmware}: {detail}", flush=True)
         print(f"JR-TIME {name} {time.monotonic() - self.t_row:.1f} s, {self.boots} boots", flush=True)
         self.t_row, self.boots = time.monotonic(), 0
@@ -445,12 +476,14 @@ class Rows:
     # volumes and logs
 
     def volume(self, name, size, bs=4096, jmib=4, extra=()):
-        """The pinned `mke2fs -t ext3` on a sparse file, its journal not zeroed (lazy_journal_init)."""
+        """The pinned `mke2fs -t ext3` on a sparse file, its journal not zeroed (lazy_journal_init); on ext4, PAX's
+        extent profile with 256-byte inodes."""
         p = self.out / (name + ".img")
         with p.open("wb") as f:
             f.truncate(size)
         u = str(uuid.uuid5(uuid.NAMESPACE_URL, "pax-jr:" + name))
-        run(["mke2fs", "-q", "-F", "-t", "ext3", "-b", str(bs), "-J", f"size={jmib}", *extra,
+        kind = ["-t", "ext4", "-I", "256", "-O", PROFILE] if self.ext4 else ["-t", "ext3"]
+        run(["mke2fs", "-q", "-F", *kind, "-b", str(bs), "-J", f"size={jmib}", *extra,
              "-E", "lazy_journal_init=1,nodiscard", "-L", "jr", "-U", u, p], env={**os.environ, "E2FSPROGS_FAKE_TIME": EPOCH})
         return p
 
@@ -483,13 +516,15 @@ class Rows:
 
     # boots
 
-    def boot(self, name, img, once=False, cfg=None, wce=True, counted=True, sync=True, host=False, arm=None):
+    def boot(self, name, img, once=False, cfg=None, wce=True, counted=True, sync=True, host=False, arm=None,
+             rodev=False):
         """kmain_console on a copy of the jr disk, img as vdb: (what the boot said, the case disk's request
         counts or None). counted: through the flush-keeping disk, which counts writes and FLUSHes and keeps what
         the guest flushed; otherwise the image itself (blkdebug's rule on it with cfg; no FLUSH with wce False;
         sync False: QEMU ignores the guest's FLUSHes, cache=unsafe, JP-recover-time's timed boots alone). host: the
         host's load average, the I/O on the disk under img and the other CPUs' busy share, read across QEMU's run
-        (`JR-HOST`). arm: (kernel, jr disk) for a paired take's arm, in place of --kernel and --disk."""
+        (`JR-HOST`). arm: (kernel, jr disk) for a paired take's arm, in place of --kernel and --disk. rodev: the
+        image attached read-only (QEMU's readonly=on: the device offers VIRTIO_BLK_F_RO), not counted."""
         work = self.out / name
         work.mkdir()
         t0 = time.monotonic()
@@ -509,7 +544,8 @@ class Rows:
         else:
             f = f"blkdebug:{cfg}:{img}" if cfg else str(img)
             dev = "virtio-blk-pci,drive=jrc" + ("" if wce else ",write-cache=off,config-wce=off")
-            drive = ["-drive", f"file={f},if=none,id=jrc,format=raw" + ("" if sync else ",cache=unsafe"), "-device", dev]
+            drive = ["-drive", f"file={f},if=none,id=jrc,format=raw" + ("" if sync else ",cache=unsafe")
+                     + (",readonly=on" if rodev else ""), "-device", dev]
         for x in drive:
             argv += ["--qemu", x]
         if host:
@@ -696,18 +732,24 @@ class Rows:
             start, "tx", f"write {b1} a1", f"write {v.blocks + 7} a2", "commit", "recover"], "RANGE")])
         low = self.volume("range-low", 64 * MIB, bs=1024)
         self.refusal("JP-range-low", [("range-low", low, [start, "tx", "write 0 b0", "commit", "recover"], "RANGE")])
-        if not v.inds:
+        if not self.ext4 and not v.inds:
             raise ToolError("the 4 MiB journal at 4 KiB has no indirect block")
         big = self.big_volume()
         g1 = self.free(big, 1, 40000)[0]
-        self.refusal("JP-self", [
-            ("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"],
-             "SELF"),
-            ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"], "SELF"),
-            ("self-ind", img("self-ind"), [start, "tx", "write jind:0 ee", f"write {b1} a1", "commit", "recover"],
-             "SELF"),
-            ("self-ind-last", self.copy(big, "self-ind-last"), [start, "tx", f"write {g1} a1", "write jind:LAST ee",
-                                                                 "commit", "recover"], "SELF")])
+        own = [("self-log", img("self-log"), [start, "tx", f"write {b1} a1", "write journal:9 ee", "commit", "recover"],
+                "SELF"),
+               ("self-jsb", img("self-jsb"), [start, "tx", "write journal:0 ee", "commit", "recover"], "SELF")]
+        if self.ext4:
+            # the journal's extent tree block (the 262144-block journal's: the 4 MiB one is a single extent)
+            own.append(("self-node", self.copy(big, "self-node"), [start, "tx", f"write {g1} a1", "write jnode:0 ee",
+                                                                   "commit", "recover"], "SELF"))
+        else:
+            own += [("self-ind", img("self-ind"), [start, "tx", "write jind:0 ee", f"write {b1} a1", "commit",
+                                                   "recover"], "SELF"),
+                    ("self-ind-last", self.copy(big, "self-ind-last"), [start, "tx", f"write {g1} a1",
+                                                                        "write jind:LAST ee", "commit", "recover"],
+                     "SELF")]
+        self.refusal("JP-self", own)
         self.refusal("JP-revoke-count", [
             (f"revoke-count-{n}", img(f"revoke-count-{n}"), [start, "feature revoke", "tx", f"write {b1} a1",
                                                              f"revoke {b2}", f"revcount {n}", "commit", "recover"],
@@ -726,11 +768,13 @@ class Rows:
 
     def big_volume(self):
         """The 4 KiB volume with a 262144-block journal (`-J size=1024`, about 265 runs, a double indirect map),
-        made once: JP-self's `jind:LAST` and JP-recover-time."""
+        made once: JP-self's `jind:LAST` (XJ-self's `jnode:0`) and JP-recover-time."""
         if self.big is None:
             self.big = self.volume("big4k", 4 * GIB, jmib=1024)
-            if len(Vol(self.big).inds) < 2:
+            if not self.ext4 and len(Vol(self.big).inds) < 2:
                 raise ToolError("the 262144-block journal has no double indirect map")
+            if self.ext4 and not Vol(self.big).nodes:
+                raise ToolError("the 262144-block journal has no extent tree block (depth 0)")
         return self.big
 
     def tables(self):
@@ -834,6 +878,13 @@ class Rows:
         got = d["mounts"].get("first", {}).get("ans")
         bad = [x for x, c in ((f"the mount {got}", got in (None, "= 0")), ("the image changed", sha(img) != before),
                               ("needs_recovery cleared", not Vol(img).recovering())) if c]
+        if self.ext4:
+            # XJ-no-flush asks for the barrier's own answer: the base's refusal (EINVAL, needs_recovery) is not it
+            if got != "= -1 EIO":
+                bad.append(f"the mount {got}, want = -1 EIO")
+            wrong = reason_wrong(d["refused"], "BARRIER")
+            if wrong:
+                bad.append(wrong)
         self.row("JP-no-flush", not bad, f"a case disk without FLUSH: the mount {got}, the image as it was"
                  + ("" if not bad else " -- wrong: " + ", ".join(bad)))
 
@@ -921,8 +972,8 @@ class Rows:
         bs = Vol(big).bs
         probe = homes[::997]
         want = {b: block(ref, b, bs) for b in probe}
-        timed = os.environ.get("PAX_JR_TIME") == "1"
-        aa = os.environ.get("PAX_JR_RECOVER") == "aa"
+        timed = os.environ.get("PAX_JR_TIME") == "1" and not self.ext4
+        aa = os.environ.get("PAX_JR_RECOVER") == "aa" and not self.ext4
         fw = self.a.firmware
         if not timed and not aa:
             d, _ = self.boot("recover-time", big, counted=False)
@@ -999,17 +1050,84 @@ class Rows:
         self.row("JP-recover-time", ok, ("an A/A take, the base kernel in both arms: " if aa else "")
                  + f"{RECOVER_TAGS} tags replayed in each of {2 + 2 * RECOVER_BOOTS} boots; {why}")
 
+    # --- the ext4 mount's own rows (notes/ext4-recovery.md) ---------------------------------------------------------
+
+    def rodev(self):
+        """XJ-rodev: a committed log on a case disk attached read-only. The witness that the disk is read-only to the
+        kernel is kernel/block's own line for vdb; then every mount EROFS, refused by name, the image as it was."""
+        img = self.volume("rodev", 64 * MIB)
+        b = self.free(img, 1, 4000)[0]
+        self.mkjournal(img, ["start 1 1", "tx", f"write {b} c1", "commit", "recover"], "rodev")
+        before = sha(img)
+        d, _ = self.boot("rodev", img, counted=False, rodev=True)
+        bad = []
+        if not d["rodev"]:
+            bad.append("no `block: vdb: ... read-only` line: the kernel does not see the disk read-only")
+        for k in ("first", "second", "read-only"):
+            got = d["mounts"].get(k, {}).get("ans")
+            if got != "= -1 EROFS":
+                bad.append(f"the {k} mount {got or 'not made'}")
+        wrong = reason_wrong(d["refused"], "ROFS")
+        if wrong:
+            bad.append(wrong)
+        if sha(img) != before:
+            bad.append("the image changed")
+        if not Vol(img).recovering():
+            bad.append("needs_recovery cleared")
+        if not d["ended"] or d["panic"]:
+            bad.append(d["panic"] or "the probe did not end")
+        self.witness("rodev", f"{d['rodev'] or 'no read-only line'}; {self.answers(d)}; "
+                     f"{d['refused'][0][:160] if d['refused'] else 'no refusal line'}")
+        self.row("XJ-rodev", not bad, "a committed log on a disk the kernel reads as read-only: every mount EROFS, "
+                 "refused by name before any write, the image as it was, needs_recovery kept"
+                 + ("" if not bad else " -- wrong: " + "; ".join(bad)))
+
+    def orphan(self):
+        """XJ-orphan: a committed log and an orphan list: refused for the orphan list, before the recovery."""
+        img = self.volume("orphan", 64 * MIB)
+        v = Vol(img)
+        b = self.free(img, 1, 4000)[0]
+        self.mkjournal(img, ["start 1 1", "tx", f"write {b} c2", "commit", "recover"], "orphan")
+        with open(img, "r+b") as f:  # s_last_orphan
+            f.seek(1024 + 0xE8)
+            f.write(struct.pack("<I", 12))
+        before = sha(img)
+        jsb_before = block(img, v.jsb_at, v.bs)
+        d, st = self.boot("orphan", img)
+        bad = []
+        for k in ("first", "second", "read-only"):
+            got = d["mounts"].get(k, {}).get("ans")
+            if got != "= -1 EINVAL":
+                bad.append(f"the {k} mount {got or 'not made'}")
+        wrong = reason_wrong(d["refused"], "ORPHAN")
+        if wrong:
+            bad.append(wrong)
+        if st["writes"]:
+            bad.append(f"{st['writes']} writes reached the disk")
+        if sha(img) != before or block(img, v.jsb_at, v.bs) != jsb_before:
+            bad.append("the image changed")
+        if not Vol(img).recovering():
+            bad.append("needs_recovery cleared")
+        if not d["ended"] or d["panic"]:
+            bad.append(d["panic"] or "the probe did not end")
+        self.witness("orphan", f"{self.answers(d)}; {d['refused'][0][:160] if d['refused'] else 'no refusal line'}")
+        self.row("XJ-orphan", not bad, "a committed log and an orphan list: refused for the orphan list at every "
+                 "mount, EINVAL, nothing written, the log kept" + ("" if not bad else " -- wrong: " + "; ".join(bad)))
+
     GROUPS = (("j4", ("JP-valid", "JP-torn", "JP-empty")), ("wraps", ("JP-wrap", "JP-wrap-revoke")),
               ("bad_logs", ("JP-deleted", "JP-flags-unknown", "JP-flags-uuid-cross", "JP-flags-no-last",
                             "JP-late-bad-tag", "JP-range-low", "JP-self", "JP-revoke-count", "JP-layout-logged")),
               ("tables", ("JP-revoke-many", "JP-revoke-parts", "JP-big-journal-log", "JP-copies", "JP-layout-wide")),
               ("faults", ("JP-EIO", "JP-no-flush")), ("cut_replay", ("JP-cut-replay",)), ("errno", ("JP-errno",)),
-              ("recover_time", ("JP-recover-time",)))
+              ("recover_time", ("JP-recover-time",)), ("rodev", ("XJ-rodev",)), ("orphan", ("XJ-orphan",)))
+    EXT4_ONLY = ("rodev", "orphan")
 
     def main(self):
         want = set(os.environ.get("PAX_JR_ROWS", "").split())
         for method, rows in self.GROUPS:
-            if not want or want & set(rows):
+            if method in self.EXT4_ONLY and not self.ext4:
+                continue
+            if not want or want & set(map(self.rn, rows)):
                 t0 = time.monotonic()
                 self.t_row, self.boots = t0, 0
                 getattr(self, method)()
@@ -1086,6 +1204,14 @@ def selftest(out):
     say("parse", d["mounts"].get("first", {}).get("ans") == "= -1 EUCLEAN" and d["mounts"]["first"]["us"] == 2
         and d["mounts"]["read-only"]["flags"] == 1 and len(d["refused"]) == 1 and d["ended"],
         f"{d['mounts']} refused={d['refused']}")
+    d = parse("block: vdb: 131072 sectors (67108864 bytes), 254:16, read-only, flush\nreplay: begin\n"
+              "replay: first mount(/dev/vdb, /mnt, ext4, 0x0) = -1 EROFS us 3 tsc 0\n"
+              "ext2: refused: vdb: the journal needs recovery and the disk is read-only (VIRTIO_BLK_F_RO), -EROFS\n"
+              "replay: end\n", 0)
+    say("parse-ext4", d["mounts"].get("first", {}).get("ans") == "= -1 EROFS" and d["rodev"]
+        and reason_wrong(d["refused"], "ROFS") is None, f"{d['mounts']} rodev={d['rodev']} refused={d['refused']}")
+    d = parse("block: vdb: 131072 sectors (67108864 bytes), 254:16, rw, flush\n", 0)
+    say("parse-rw-disk", d["rodev"] is None, f"rodev={d['rodev']}")
     # every external command the rows use, on a small volume
     try:
         img = out / "st.img"
@@ -1108,6 +1234,15 @@ def selftest(out):
         r = process(["e2fsck", "-fy", ref], capture_output=True, text=True)
         say("e2fsck", r.returncode in (0, 1, 2, 4, 8) and block(ref, b1, 4096)[:1] == b"\xa1",
             f"e2fsck -fy exit {r.returncode}, block {b1} {block(ref, b1, 4096)[:2].hex()}")
+        x4 = out / "st4.img"
+        with x4.open("wb") as f:
+            f.truncate(64 * MIB)
+        run(["mke2fs", "-q", "-F", "-t", "ext4", "-I", "256", "-O", PROFILE, "-b", "4096", "-J", "size=4", "-E",
+             "lazy_journal_init=1,nodiscard", "-L", "jr", "-U", str(uuid.uuid5(uuid.NAMESPACE_URL, "pax-jr:st4")), x4],
+            env={**os.environ, "E2FSPROGS_FAKE_TIME": EPOCH})
+        v4 = Vol(x4)
+        say("mke2fs-ext4", v4.incompat == 0x42 and v4.runs and not v4.inds,
+            f"incompat {v4.incompat:#x} (want 0x42: filetype, extent), runs {v4.runs}, indirect blocks {v4.inds}")
     except (ToolError, OSError, AttributeError, TypeError) as e:
         say("tools", False, str(e)[:300])
     return 1 if bad else 0
@@ -1121,6 +1256,8 @@ def main():
     p.add_argument("--base-kernel", type=Path, help="JP-recover-time's paired take: the base's kmain_console")
     p.add_argument("--base-disk", type=Path, help="the jr disk carrying the base's kmain_console")
     p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
+    p.add_argument("--fstype", choices=("ext3", "ext4"), default="ext3",
+                   help="ext4: the XJ rows, through the ext4 mount's recovery")
     p.add_argument("--selftest", action="store_true")
     p.add_argument("out", type=Path)
     a = p.parse_args()
@@ -1128,6 +1265,8 @@ def main():
         return selftest(a.out)
     if not (a.kernel and a.disk and a.disk_once):
         p.error("--kernel, --disk and --disk-once are needed for the rows")
+    if a.fstype == "ext4" and (a.base_kernel or a.base_disk):
+        p.error("--base-kernel and --base-disk are JP-recover-time's paired take: ext3 alone")
     try:
         return Rows(a).main()
     except ToolError as e:
