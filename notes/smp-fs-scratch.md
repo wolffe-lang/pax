@@ -23,7 +23,7 @@ Eleven rows, 26 items:
 | E7 | ext2's name scratch (256 bytes) and the probed label (16 bytes) in its frame | scratch NAME and LABEL |
 | B5 | block's request record (8 words of its frame) | scratch REQ |
 | B6 | block's `S_BOUNCE`, `S_BLIST` | scratch BOUNCE, BLIST: each processor's frames taken at its first raw I/O, as the one set was |
-| B10a | the partition reader's `S_CUR`, `S_WB`, `S_WN`, `S_AELBA`, `S_AEND`, `S_AERR` and its sector frame `S_SCR` | scratch PT_*: the boot processor's frame taken at `start` as before; another's at its first BLKRRPART, which answers -ENOMEM, one line, nothing taken away, when no frame is free |
+| B10a | the partition reader's `S_CUR`, `S_WB`, `S_WN`, `S_AELBA`, `S_AEND`, `S_AERR` and its sector frame `S_SCR` | scratch PT_*; the sector frame became each disk's (`S_SCRS`, row B10b, with the disk's table words): eight frames taken at `start`, under its refusal as before, so no rescan takes a frame and none can fail for want of one |
 | B11 | `/proc/partitions`' sink, `S_SK_*` | scratch SK_* |
 | D1 | vblk's `state` (the selected disk) | scratch VBLK |
 | D2 | virtio's `selected` (the selected device's transport words) | scratch VIRTIO; 0 is still the network device's, and an interrupt handler still puts back what it found |
@@ -43,7 +43,8 @@ from its start, and a stopped call's continuation runs its system call again (ke
 
 ## Cost
 - `.bss` grows by 576 KiB: 504 KiB for the other 63 processors' `pax_kbuf`, 64 KiB of `pax_scratch`.
-- The frames free at boot fall by 144, and the tree's cap (half the free frames) by about 72.
+- The frames free at boot fall by 151: the `.bss`'s 144, and seven sector frames more (one a disk, eight in all,
+  where there was one). The tree's cap (half the free frames) falls by about 75.
 - No row reads either. No test pins a free-frame total or the image's size: the tour's image line is a pattern,
   mpx4-net's 66 frames are its driver's own, mpx3-tree and mpx6-smp compare frames before and after, and each literal
   total is a selftest's input or a `~` line no comparison reads. The smallest guest is mpx6-bootlog's N1 (BIOS,
