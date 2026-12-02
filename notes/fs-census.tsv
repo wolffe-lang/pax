@@ -67,13 +67,13 @@ B8	block	device	D_WRITES	klock	block: a device's books
 B9	block	device	D_CLAIM	klock	block: a device's mount claim and opens
 B9	block	device	D_EXCL	klock	block: a device's mount claim and opens
 B9	block	device	D_OPENS	klock	block: a device's mount claim and opens
-B10a	block	state	S_AELBA	call	block: the partition reader's position and its sector frame
-B10a	block	state	S_AEND	call	block: the partition reader's position and its sector frame
-B10a	block	state	S_AERR	call	block: the partition reader's position and its sector frame
-B10a	block	state	S_CUR	call	block: the partition reader's position and its sector frame
-B10a	block	state	S_SCR	call	block: the partition reader's position and its sector frame
-B10a	block	state	S_WB	call	block: the partition reader's position and its sector frame
-B10a	block	state	S_WN	call	block: the partition reader's position and its sector frame
+B10a	scratch	cpu	PT_AELBA	cpu	block: the partition reader's position and its sector frame, each processor's
+B10a	scratch	cpu	PT_AEND	cpu	block: the partition reader's position and its sector frame, each processor's
+B10a	scratch	cpu	PT_AERR	cpu	block: the partition reader's position and its sector frame, each processor's
+B10a	scratch	cpu	PT_DISK	cpu	block: the partition reader's position and its sector frame, each processor's
+B10a	scratch	cpu	PT_SCR	cpu	block: the partition reader's position and its sector frame, each processor's
+B10a	scratch	cpu	PT_WB	cpu	block: the partition reader's position and its sector frame, each processor's
+B10a	scratch	cpu	PT_WN	cpu	block: the partition reader's position and its sector frame, each processor's
 B10b	block	ptable	S_PT_ALT	klock	block: a disk's partition-table results
 B10b	block	ptable	S_PT_BADK	klock	block: a disk's partition-table results
 B10b	block	ptable	S_PT_BADN	klock	block: a disk's partition-table results
@@ -86,10 +86,10 @@ B10b	block	ptable	S_PT_SIG	klock	block: a disk's partition-table results
 B10b	block	ptable	S_PT_USED	klock	block: a disk's partition-table results
 B10b	block	ptable	S_PT_WHYB	klock	block: a disk's partition-table results
 B10b	block	ptable	S_PT_WHYP	klock	block: a disk's partition-table results
-B11	block	state	S_SK_DST	call	block: /proc/partitions' text sink
-B11	block	state	S_SK_N	call	block: /proc/partitions' text sink
-B11	block	state	S_SK_OFF	call	block: /proc/partitions' text sink
-B11	block	state	S_SK_POS	call	block: /proc/partitions' text sink
+B11	scratch	cpu	SK_DST	cpu	block: /proc/partitions' text sink, each processor's
+B11	scratch	cpu	SK_N	cpu	block: /proc/partitions' text sink, each processor's
+B11	scratch	cpu	SK_OFF	cpu	block: /proc/partitions' text sink, each processor's
+B11	scratch	cpu	SK_POS	cpu	block: /proc/partitions' text sink, each processor's
 C1	console	extern	pax_con_state	klock	console: the tty records' roots
 C1	console	extern	pax_pty_table	klock	console: the tty records' roots
 C1	console	ptytab	PT_F0	klock	console: the tty records' roots
