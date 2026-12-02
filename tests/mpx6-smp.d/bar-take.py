@@ -218,6 +218,8 @@ def run_take(order, images, cpus, outdir, timeout=300, watch=None, deadline=None
             return 2
     tsv = outdir / 'boots.tsv'
     tsv.write_text('')
+    burn = next((w.split(',')[0] for w in (watch or {}).values() if w and w != 'none'), None)  # the plant
+    subprocess.Popen(['taskset', '-c', burn, 'sh', '-c', 'while :; do :; done']) if burn else None
     t0 = time.monotonic()
     for b in order:
         if deadline is not None and time.monotonic() - t0 > deadline * 60:
