@@ -213,8 +213,8 @@
 //! sets or clears O_NONBLOCK on either kind's open file.
 //!
 //! Every user buffer goes through kernel/uaccess (checked whole, then
-//! copied through the HHDM). A path is copied into boot/user.S's
-//! `pax_kbuf` (one CPU, IF clear for the whole call). No region, no
+//! copied through the HHDM). A path is copied into this processor's 8 KiB
+//! of boot/user.S's `pax_kbuf` (IF clear for the whole call). No region, no
 //! heap: the records are `.bss` words read volatile, a pipe's bytes are
 //! frames reached through the HHDM (a call that waits gives up its
 //! kernel stack: kernel/sched, "Regions").
@@ -227,6 +227,7 @@ use frames
 use kmsg
 use log
 use mouse
+use percpu
 use procfs
 use pty
 use sched
@@ -3455,22 +3456,24 @@ pub fn unix_shutdown(a: u64, fd: u64, how: u64) -> u64 {
 // --- paths ------------------------------------------------------------------
 
 fn kb(i: u64) -> u64 {
-    // # Safety: i < 8192, inside boot/user.S's pax_kbuf.
-    unsafe { ((pax_kbuf as u64 + i) as *u8).read_volatile() as u64 }
+    // # Safety: i < KBUF_END, inside this processor's share of boot/user.S's pax_kbuf.
+    unsafe { ((raw() + i) as *u8).read_volatile() as u64 }
 }
 
 fn put_kb(i: u64, b: u64) {
     // # Safety: as `kb`.
-    unsafe { ((pax_kbuf as u64 + i) as *u8).write_volatile((b & 0xff) as u8) }
+    unsafe { ((raw() + i) as *u8).write_volatile((b & 0xff) as u8) }
 }
 
+/// This processor's KBUF_END bytes of pax_kbuf (kernel/smp's MAX shares,
+/// boot/user.S): a call's path is its processor's.
 fn raw() -> u64 {
-    // # Safety: the address only.
-    unsafe { pax_kbuf as u64 }
+    // # Safety: the address only; index() < kernel/smp's MAX.
+    unsafe { pax_kbuf as u64 + percpu.index() * KBUF_END }
 }
 
-/// pax_kbuf's address (px14: `execve` reads the path `exec_lookup`
-/// copied there).
+/// This processor's pax_kbuf (px14: `execve` reads the path `exec_lookup`
+/// copied there, in the same call).
 pub fn kbuf() -> u64 {
     raw()
 }
