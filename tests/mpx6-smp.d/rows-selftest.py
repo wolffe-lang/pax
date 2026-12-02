@@ -1289,6 +1289,9 @@ bar_case('bar: --watch limits LB-QUIET to the named processors (a block-held dry
          says=r'^PASS LB-QUIET .*4 watched processors busy at most 2\.0% \(cpu 3\)')
 bar_case('bar: --watch still sees a busy watched processor', 4, B3 - {'LB-QUIET'}, {'LB-QUIET'},
          quiet=quiet_file(4, bar_text(4)[2], busy={5: 0.20}), args=('--watch', '1,3,5,7'), why=r'void: cpu 5 busy 20\.0%')
+bar_case('bar: --watch none: nothing left to watch (sixteen vCPUs on a block\'s four threads)', 16, B3, set(),
+         quiet=quiet_file(16, bar_text(16)[2], busy={19: 0.90}), args=('--watch', 'none'),
+         says=r'^PASS LB-QUIET .*no processor outside the measured and housekeeping ones to watch')
 bar_case('bar: no /proc/stat sample for a batch: LB-QUIET red', 4, B3 - {'LB-QUIET'}, {'LB-QUIET'},
          quiet=json.dumps({'cpus': list(range(20)), 'batches': []}), why=r'no sample for')
 bar_case('bar: a vCPU thread on two CPUs: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'},
