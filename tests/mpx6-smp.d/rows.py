@@ -351,7 +351,7 @@ ap.add_argument('--posture', choices=('nokvm', 'kvm'), help='a Linux guest: the 
 ap.add_argument('--threads', type=int, default=1, help='a Linux guest: threads a core in its declared topology')
 ap.add_argument('--null-bound', type=float, default=0.05, help='LB-NULL: the null batch under this share of one job')
 ap.add_argument('--watch', default='', help='LB-QUIET watches these processors alone (a block-held dry); by '
-                                         'default every host processor outside --pin-cpus and --house')
+                                         'default every host processor outside --pin-cpus and --house; `none` nothing')
 a = ap.parse_args()
 
 N = a.smp
@@ -1462,7 +1462,9 @@ def lb_quiet(bt):
         fail('LB-QUIET', f'no sample for {len(missing)} timed batch(es): {missing[:2]}')
         return
     watched = [c for c in d['cpus'] if c not in S and c not in H]
-    if a.watch:
+    if a.watch == 'none':
+        watched = []
+    elif a.watch:
         watched = [c for c in cpu_set(a.watch) if c in d['cpus'] and c not in S and c not in H]
     share = {}
     for c in watched:
