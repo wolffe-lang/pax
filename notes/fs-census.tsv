@@ -240,7 +240,7 @@ E4	ext2	volume	V_IFREE	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_SAID	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_SETTLES	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_XSAID	klock	ext2: a volume's books and said lines
-E6	ext2	var	mounting	klock	ext2: the mount in progress
+E6	ext2	var	mounting	klock	ext2: the mount in progress (one call's lines, left under the kernel lock for now)
 E7	scratch	cpu	LABEL	cpu	ext2: the name scratch and the probed label, each processor's
 E7	scratch	cpu	NAME	cpu	ext2: the name scratch and the probed label, each processor's
 F1	files	area	D_FLAGS	klock	files: a process's descriptor table
@@ -290,7 +290,7 @@ F11	files	var	term_ids2	klock	files: the console nodes' owner and mode
 F11	files	var	term_perm0	klock	files: the console nodes' owner and mode
 F11	files	var	term_perm1	klock	files: the console nodes' owner and mode
 F11	files	var	term_perm2	klock	files: the console nodes' owner and mode
-F12	files	var	mouse_buf	klock	files: the mouse read scratch
+F12	files	var	mouse_buf	klock	files: the mouse read scratch (one call's, left under the kernel lock for now)
 J1	journal	var	state	klock	journal: the module's frame
 J2	journal	record	J_BAD	klock	journal: a journal's geometry, identity and runs
 J2	journal	record	J_BS	klock	journal: a journal's geometry, identity and runs
