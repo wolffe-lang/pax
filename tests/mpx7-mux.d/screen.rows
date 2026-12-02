@@ -136,7 +136,9 @@ B5 ctrl-f1	1b 5b 5b 41
 B5 alt-f1	nothing
 B5 f5	1b 5b 5b 45
 B5 f12	1b 5b 32 34 7e
-B5 shift-tab	09
+# Back-tab deliberately follows xterm's CSI Z rather than the earlier plain-Tab
+# measurement. Ordinary Tab and the Ctrl/Alt combinations keep their bytes.
+B5 shift-tab	1b 5b 5a
 B5 tab	09
 B5 backspace	7f
 B5 ctrl-backspace	7f
