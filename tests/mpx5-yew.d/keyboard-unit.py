@@ -36,8 +36,7 @@ fn ticks() -> u64 { 0 }
 
 def source():
     text = (ROOT / 'kernel/console/console.lu').read_text()
-    constants = '\n'.join(re.findall(r'^(?:pub )?const (?:CON|K_\w+|C_\w+):[^\n]+', text, re.M))
-    constants = '\n'.join('const ' + line for line in constants.splitlines())
+    constants = '\n'.join(re.findall(r'^(?:pub )?(const (?:CON|K_\w+|C_\w+):[^\n]+)', text, re.M))
     helpers = text[text.index('fn key_base('):text.index('/// One byte from the i8042')]
     event = text[text.index('pub fn key_event('):text.index('/// Wait for the i8042')]
     event = event.replace('timer.ticks()', 'ticks()')
@@ -80,7 +79,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     entry = args.out / 'keyboard.lu'
     entry.write_text(source())
-    (args.out / 'wolf.pkg').write_text('pkg { name: "console-keyboard-test" version: "0.1.0" capabilities: [io] }\n')
+    (args.out / 'wolf.pkg').write_text('pkg { name: "console-keyboard-test" version: "0.1.0" capabilities: [] }\n')
     binary = args.out / 'keyboard'
     subprocess.run([str(args.wolf), 'build', '--no-cache', str(entry), '-o', str(binary)], check=True)
     return subprocess.run([str(binary)], check=False).returncode
