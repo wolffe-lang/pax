@@ -140,6 +140,7 @@ static void batch(int round, const char *w, int j) {
     int ledger = build && klock_read(kl_before);
     if (build) printf("BENCH BEGIN round=%d jobs=%d\n", round, j);
     else printf("BENCH BEGIN round=%d jobs=%d mix=%s\n", round, j, w);
+    if (build && round == 1 && j > 1) puts("hook: a ledger read"); /* the plant: a line inside the window */
     unsigned long s = rdtsc();
     for (int i = 0; i < j; i++) {
         if (build) {
