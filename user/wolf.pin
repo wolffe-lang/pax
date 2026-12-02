@@ -1,7 +1,9 @@
 # px60: compiler for the dev image; kernel/wolf.pin is the build-host compiler.
-# Image 6.9: v0.2.42, the tag's tree, Rust 1.97.1 (its rust-toolchain.toml) and the std its
-# crates/wolf_driver/STD-PIN names (d58f9e1c); user/wolf.sums are two tools/mkwolf builds of it
-# that agree. A --latest build refuses a pin older than wolf's newest release, which v0.2.42 is.
+# Image 6.9 (the owner's word, 12-02): v0.2.43 (tag object 85501513, commit 4d7602bf), the tag's
+# tree, Rust 1.97.1 (its rust-toolchain.toml) and the std its crates/wolf_driver/STD-PIN names
+# (20e8daba); user/wolf.sums are two tools/mkwolf builds of it that agree. A --latest build refuses
+# a pin older than wolf's newest release, which v0.2.43 is. 6.9's first cut pinned v0.2.42
+# (95e4053f, std d58f9e1c).
 # Image 6.8: v0.2.41, the tag's tree, Rust 1.97.1 (its rust-toolchain.toml) and the std its
 # crates/wolf_driver/STD-PIN names (32a1cd06); user/wolf.sums are two tools/mkwolf builds of it
 # that agree. A --latest build refuses a pin older than wolf's newest release, which v0.2.41 is.
@@ -38,11 +40,11 @@
 # IR and shells out to clang; the native backend embeds Cranelift. The helper
 # installs nothing. The source/build directory is retained, never auto-deleted.
 WOLF_SRC_REPO=https://github.com/wolffe-lang/wolf-lang
-WOLF_SRC_TAG=v0.2.42
-WOLF_SRC_REV=95e4053fc4cb818e18454057bc5557f75d5571c3
+WOLF_SRC_TAG=v0.2.43
+WOLF_SRC_REV=4d7602bf6003d65ed6550426b57dccb617d697f2
 WOLF_SRC_TARGET=x86_64-unknown-linux-musl
 WOLF_SRC_RUST=1.97.1
 WOLF_SRC_PATCH=
 WOLF_SRC_PATCH_SHA256=
-WOLF_SRC_VERSION_LINE="wolf 0.2.42 (wolfgang, pin 95e4053)"
-WOLF_STD_REV=d58f9e1ce3af39b65a1502db21c7e6656b9f2b64
+WOLF_SRC_VERSION_LINE="wolf 0.2.43 (wolfgang, pin 4d7602b)"
+WOLF_STD_REV=20e8daba49745fa56d92bfd3d6a3c76de0457f4d
