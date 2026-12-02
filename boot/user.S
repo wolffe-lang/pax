@@ -71,11 +71,12 @@
                          4 SMEP on, 5 the last exit's status + 1 (px13),
                          6 the wall clock at tick 0 (px26), 7 a page fault
                          past a mapped file's end, for SIGBUS (px62).
-     pax_kbuf            8192 bytes of scratch for a system call (px12):
+     pax_kbuf            8192 bytes of scratch for a system call (px12)
+                         for each of 64 processors (kernel/smp's MAX):
                          [0, 4096) a path copied in from the caller,
-                         [4096, 8192) the path made canonical. One CPU and
-                         IF clear from SYSCALL to SYSRETQ, so one buffer
-                         serves every call (kernel/files).
+                         [4096, 8192) the path made canonical. IF clear
+                         from SYSCALL to SYSRETQ, so one share serves
+                         every call on its processor (kernel/files).
      pax_execbuf         4096 bytes where kernel/user's `exec` lays out
                          a path, argv and envp given as strings before
                          `exec_span` reads them (px12); kernel thread
@@ -197,7 +198,7 @@ pax_syscall_state:
         .p2align 12
         .globl pax_kbuf
 pax_kbuf:
-        .zero 8192
+        .zero 8192 * 64
         .globl pax_execbuf
 pax_execbuf:
         .zero 4096
