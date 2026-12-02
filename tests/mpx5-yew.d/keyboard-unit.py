@@ -19,14 +19,21 @@ var entry: u64 = 0
 var wire: u64 = 0
 var count: u64 = 0
 fn sv(_t: u64, slot: u64) -> u64 {
-    match slot { 0 => 1, 14 => ps2_keys, 30 => usb_keys, 29 => entry, _ => 0 }
+    // # Safety: the harness runs on one thread and owns this isolated state.
+    unsafe { match slot { 0 => 1, 14 => ps2_keys, 30 => usb_keys, 29 => entry, _ => 0 } }
 }
 fn put_sv(_t: u64, slot: u64, value: u64) {
-    if slot == 14 { ps2_keys = value }
-    if slot == 30 { usb_keys = value }
-    if slot == 29 { entry = value }
+    // # Safety: the harness runs on one thread and owns this isolated state.
+    unsafe {
+        if slot == 14 { ps2_keys = value }
+        if slot == 30 { usb_keys = value }
+        if slot == 29 { entry = value }
+    }
 }
-fn input(_t: u64, value: u64) { wire = (wire << 8) | value; count += 1 }
+fn input(_t: u64, value: u64) {
+    // # Safety: only the single-threaded harness writes the capture.
+    unsafe { wire = (wire << 8) | value; count += 1 }
+}
 fn bump(_t: u64, _slot: u64) {}
 fn pointer_drain() {}
 fn typed_at(_source: u64) {}
@@ -39,8 +46,9 @@ def source():
     constants = '\n'.join(re.findall(r'^(?:pub )?(const (?:CON|K_\w+|C_\w+):[^\n]+)', text, re.M))
     helpers = text[text.index('fn key_base('):text.index('/// One byte from the i8042')]
     event = text[text.index('pub fn key_event('):text.index('/// Wait for the i8042')]
-    event = event.replace('timer.ticks()', 'ticks()')
-    body = ['fn main() -> int {', 'var failures: int = 0']
+    event = event.replace('timer.ticks()', 'ticks()').replace('pub fn key_event', 'fn key_event')
+    body = ['fn main() -> int {', '// # Safety: no other thread uses this test state.',
+            'unsafe {', 'var failures: int = 0']
     cases = [('shift-tab', [0x2a], 0x1b5b5a, 3),
              ('right-shift-tab', [0x36], 0x1b5b5a, 3),
              ('tab', [], 9, 1), ('ctrl-tab', [0x1d], 9, 1),
@@ -67,7 +75,7 @@ def source():
              'key_event(54, true, false); key_event(15, true, true)',
              'if wire == 0x1b5b5a && count == 3 { print("PASS key-cross-adapter-shift-tab") }',
              'else { print("FAIL key-cross-adapter-shift-tab"); failures += 1 }',
-             'if failures > 0 { 1 } else { 0 }', '}']
+             'if failures > 0 { 1 } else { 0 }', '}', '}']
     return constants + '\n' + STUBS + helpers + event + '\n'.join(body) + '\n'
 
 
@@ -79,7 +87,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     entry = args.out / 'keyboard.lu'
     entry.write_text(source())
-    (args.out / 'wolf.pkg').write_text('pkg { name: "console-keyboard-test" version: "0.1.0" capabilities: [] }\n')
+    (args.out / 'wolf.pkg').write_text('pkg { name: "console-keyboard-test" version: "0.1.0" capabilities: [unsafe] }\n')
     binary = args.out / 'keyboard'
     subprocess.run([str(args.wolf), 'build', '--no-cache', str(entry), '-o', str(binary)], check=True)
     return subprocess.run([str(binary)], check=False).returncode
