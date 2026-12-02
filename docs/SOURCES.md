@@ -2712,3 +2712,16 @@ processors' parked state was read from QEMU's register dump, not from its code.
 | Intel SDM vol. 4: IA32_GS_BASE (0xC0000101), IA32_KERNEL_GS_BASE (0xC0000102), IA32_EFER, STAR, LSTAR, FMASK, IA32_APIC_BASE | as px09's entry | the GS bases each ring sees, and the MSRs mirrored |
 | QEMU's monitor (`stop`, `cont`, `info registers -a`) | QEMU 8.2.2, run | every processor's RIP, RSP, GS, GDT, TR, IDT, CR0, CR3, CR4 and EFER from outside the guest, for tests/mpx6-cpus |
 | The processor census (`tests/mpx6-cpus.d/inventory.json`, `protections.json`), and PAX's own `kernel/gdt`, `kernel/idt`, `kernel/apic`, `kernel/timer`, `kernel/interrupts`, `kernel/sched`, `kernel/procfs`, `kernel/cpus`, `boot/isr.S`, `boot/user.S`, `boot/sched.S`, `tests/mpx6-cpus` | this tree | read and extended |
+
+## The games at lair a3d39ae2: pack d6fd1ffb, cub 16c42302, trail b51d854d
+
+No game's or engine's source was changed, and no terminal's, kernel's or C library's source was read. Each game and
+its engine are the organisation's own repositories, read and built unmodified by their own tools, as the games' first entry in this file says.
+
+| source | version | read, for |
+|---|---|---|
+| `wolffe-lang/pack` `d6fd1ffb84e93cf14e97e6d34a5bb51fcb358658`, `wolffe-lang/cub` `16c4230202236c55b85c81cbf053fc5a371c0d47`, `wolffe-lang/trail` `b51d854d84a4972f85c69698ab5c8c597a7c78c3` (codeload archives `903cf2da…`, `6d8e7de0…`, `ebe45030…`, each read twice) | the pins | `lair.pin` (a3d39ae2 in all three), `docs/GLYPHS.md` (the union, 273), `src/` for what the games write to a terminal, ask of it and keep on disk (cub's keyboard session, its score's WAVs, its saves list), the cases and goldens `tests/mpx6-games` reads (unchanged since the previous pins), each flag the suite and `user/console/games.keys` pass |
+| `wolffe-lang/lair` `a3d39ae29854f8ae970fe28bb7b9a9ab3c20a3f8` (archive `dcca1600…`, read twice), and its diffs from `aa6c4dc0`, `74b89744` and `57870143` | the pin | `docs/KEYS.md`, `docs/SOUND.md`, `src/term/term.lu` (the enter and leave bytes, unchanged; the keyboard query, push and pop), `src/input/input.lu` (the legacy projection), `src/tier/tier.lu`, `tools/fetch-toolchain` and `tools/lib-fetch.sh` (`fetch_url_argv`: the row in `tools/mkgames`), `wolf-toolchain.toml` (wolf 0.2.42, lupin 0.1.63, std `d58f9e1c`) |
+| wolf-lang's `CHANGELOG.md` at `v0.2.42`, the entries 0.2.36 to 0.2.42 | 0.2.42 | what the new compiler's programs ask of Linux at start and of a terminal (`RAW_LF`) |
+| PAX's own `tests/mpx6-games`, its `compare.py`, `tools/mkgames`, `tools/ps2-session`, `tools/ci-plan`, `kernel/tree` (the writable tree's cap), `kernel/user`'s call table, the console's entries in `README.md`, `kernel/README.md` and `notes/px58-yew-on-pax.md`, `notes/px125-multiplexer-readiness.md` (B4: no answer to `CSI ? u`) | this tree | the rows the move must keep, the console's answer to cub's query, and the room cub's WAVs take |
+| the games suite's serial logs from the hosted run at the previous pins (pax#615's tier-all run) | binary | cub's query written three times there and no push after it: the console's answer measured before the move |
