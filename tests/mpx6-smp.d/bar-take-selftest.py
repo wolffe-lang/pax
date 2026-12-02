@@ -146,6 +146,47 @@ def _(td, bt):
     return None if red and 'no SERIAL.meta command line for boot 2' in red[0] else f'got {[l for l, _ in res]}'
 
 
+
+STUB_BUILD = """import pathlib, sys, time
+time.sleep(float(sys.argv[3]) / 100)
+pathlib.Path(sys.argv[6]).write_text('BENCH DONE')
+"""
+STUB_ROWS = """import json, pathlib, sys
+pathlib.Path(sys.argv[1] + '.lb.json').write_text(json.dumps({'counted': True}))
+print('PASS LB-LABEL smp=1: a stub')
+"""
+
+
+def run_stub(td, bt, deadline):
+    """bar-take's run over three boots, build.py and rows.py stubbed beside it (each boot TIMEOUT/100 s)."""
+    (td / 'build.py').write_text(STUB_BUILD)
+    (td / 'rows.py').write_text(STUB_ROWS)
+    bt.HERE = td
+    iso = td / 'a.iso'
+    iso.write_text('x')
+    images = {'expected': '-', 'cmdline': '-', 'fixtures': {'F4': [1]},
+              'families': {'P': {'kernel': 'pax-release', 'images': [{'kernel_file': 'k', 'label': 'l', 'iso': {'F4': str(iso)}}]}}}
+    cpus = {'house': '16,17', 'cpu_word': 'max', 'pv_cpu_word': 'max', 'smp': {'1': {'pin': '2', 'topology': '1,1,1'}}}
+    order = [{'i': i, 'family': 'P', 'kernel': 'pax-release', 'image': 0, 'smp': 1} for i in (1, 2, 3)]
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = bt.run_take(order, images, cpus, td / 'take', timeout=50, watch=None, deadline=deadline)
+    return rc, buf.getvalue(), (td / 'take' / 'boots.tsv').read_text().splitlines()
+
+
+@case('run: three boots, no deadline: three boots run and listed')
+def _(td, bt):
+    rc, out, tsv = run_stub(td, bt, None)
+    return None if rc == 0 and len(tsv) == 3 else f'exit {rc}, {len(tsv)} boots listed: {out[-300:]}'
+
+
+@case('run: a deadline passed after the first boot: no boot started after it, the rest named not run')
+def _(td, bt):
+    rc, out, tsv = run_stub(td, bt, 0.004)
+    ok = rc == 0 and len(tsv) == 1 and 'the deadline of 0.004 min passed' in out and 'boots 2 to 3 not run' in out
+    return None if ok else f'exit {rc}, {len(tsv)} boots listed: {out[-300:]}'
+
 bad = 0
 for k, (name, fn) in enumerate(cases):
     with tempfile.TemporaryDirectory() as td:
