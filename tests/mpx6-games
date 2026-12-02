@@ -44,7 +44,14 @@
 #      (tools/mkgames), each binary the one games.sha256 names; the Linux
 #      side's frames, and its headless finals equal to the committed
 #      goldens for trail title-80, cub walk-north and pack death-card;
-#      both images built.
+#      both images built. G0 fetches: mkgames runs behind fronts for curl
+#      and git that log each call naming a network source; each source is
+#      read once at most (a git fetch by repository and revision, a
+#      download by URL; an attempt tools/fetch-retry says failed is not a
+#      second read), wolf-std excepted and counted (the engine's own
+#      fetch-toolchain fetches it for each game: lair#44); and each game's
+#      fetch-lair and its engine's fetch-toolchain archives name a source
+#      in PAX_CACHE, none on the network.
 #   G1 the glyph screen: after `cat glyphs.txt` every code point is one
 #      cell in the list's order, drawn as its own glyph, and the dump is
 #      tools/screen-ref's picture of the bytes.
@@ -146,8 +153,95 @@ if [ -z "$images" ]; then
     if r=$(python3 -I "$PAX_ROOT/tools/mkfont" --check 2>&1); then say "  $r"; else why+=" $r;"; fi
     if r=$(cmp_py table "$PAX_ROOT/font/games-glyphs.txt" 2>&1); then say "  $r"; else why+=" $r;"; fi
     # --- the games, as the installer stages them -------------------------
-    "$PAX_ROOT/tools/mkgames" "$work/games" > "$work/mkgames.txt" 2> "$work/mkgames.log" \
+    # Behind G0 fetches' fronts: a call of curl or git that names a network
+    # source is logged, its whole argument list (no token is ever on one),
+    # and the real tool runs.
+    front=$work/front
+    mkdir -p "$front"
+    : > "$work/fetches.txt"
+    cat > "$front/front" <<'SH'
+#!/bin/sh
+t=${0##*/}
+for a in "$@"; do
+    case $a in
+        http://*|https://*|git://*|ssh://*) { printf '%s' "$t"; printf ' %s' "$@"; printf '\n'; } >> "$PAX_GAMES_FETCHES"; break ;;
+    esac
+done
+case $t in
+    curl) exec "$PAX_GAMES_CURL" "$@" ;;
+    git) exec "$PAX_GAMES_GIT" "$@" ;;
+esac
+echo "front: no real tool for $t" >&2
+exit 127
+SH
+    chmod 755 "$front/front"
+    ln -sf front "$front/curl"
+    ln -sf front "$front/git"
+    PAX_GAMES_FETCHES=$work/fetches.txt PAX_GAMES_CURL=$(command -v curl) PAX_GAMES_GIT=$(command -v git) \
+        PATH="$front:$PATH" "$PAX_ROOT/tools/mkgames" "$work/games" > "$work/mkgames.txt" 2> "$work/mkgames.log" \
         || { tail -n 20 "$work/mkgames.log" >&2; why+=" tools/mkgames;"; }
+    # G0 fetches: each network source read once at most, wolf-std counted
+    # apart; the engine and its archives from PAX_CACHE
+    if r=$(python3 -I - "$work/fetches.txt" "$work/mkgames.log" $GAMES <<'PY'
+import re, sys
+from collections import Counter
+fetches, log, games = sys.argv[1], sys.argv[2], sys.argv[3:]
+net = re.compile(r'^(https?|git|ssh)://')
+STD = 'https://github.com/wolffe-lang/wolf-std '
+seen = Counter()
+for line in open(fetches, encoding='utf-8', errors='replace'):
+    w = line.split()
+    if not w:
+        continue
+    tool, args = w[0], w[1:]
+    if tool == 'git' and 'fetch' in args:
+        rest = args[args.index('fetch') + 1:]
+        i = next((i for i, a in enumerate(rest) if net.match(a)), None)
+        key = ' '.join(args) if i is None else ' '.join(rest[i:i + 2])
+    elif tool == 'curl':
+        key = next((a for a in args if net.match(a)), ' '.join(args))
+    else:
+        key = ' '.join(w)
+    seen[key] += 1
+text = open(log, encoding='utf-8', errors='replace').read()
+# an attempt tools/fetch-retry says failed is not a second read
+retried = Counter()
+for src, ref in re.findall(r'^fetch-retry: (\S+) (\S+): attempt \d+ of \d+ failed', text, re.M):
+    retried[src if ref == 'download' else src + ' ' + ref] += 1
+for k, n in sorted(seen.items()):
+    print('  fetched %d: %s%s' % (n, k, ' (%d attempts failed)' % retried[k] if retried[k] else ''), file=sys.stderr)
+reads = {k: n - retried[k] for k, n in seen.items()}
+std = sum(n for k, n in reads.items() if (k + ' ').startswith(STD))
+twice = ['%s %d' % (k, n) for k, n in sorted(reads.items()) if n > 1 and not (k + ' ').startswith(STD)]
+lair = re.findall(r'^fetch-lair: (\S+) at [0-9a-f]{40}$', text, re.M)
+arcs = re.findall(r'^fetch-toolchain: (\S+\.tar\.gz)$', text, re.M)
+lair_net = [s for s in lair if net.match(s)]
+arcs_net = [s for s in arcs if net.match(s)]
+def kind(k):
+    if 'codeload.github.com/' in k: return 'codeload'
+    if '/releases/download/' in k: return 'release'
+    if (k + ' ').startswith(STD): return 'std'
+    if k.startswith('https://github.com/wolffe-lang/lair '): return 'lair'
+    return 'other'
+by = Counter()
+for k, n in reads.items():
+    by[kind(k)] += n
+counts = '%d in all: %d codeload archives, %d release archives, lair %d%s, wolf-std %d, the engine\'s own fetch (lair#44)' % (
+    sum(reads.values()), by['codeload'], by['release'], by['lair'], ', %d other' % by['other'] if by['other'] else '', std)
+why = []
+if twice:
+    why.append('read more than once: ' + ', '.join(twice))
+if len(lair) != len(games) or lair_net:
+    why.append('fetch-lair from the network in %d of %d games (%d fetch-lair lines)' % (len(lair_net), len(games), len(lair)))
+if len(arcs) != 2 * len(games) or arcs_net:
+    why.append('fetch-toolchain\'s archives from the network in %d of %d (%d archive lines)' % (len(arcs_net), 2 * len(games), len(arcs)))
+if why:
+    print('FAIL G0 fetches: %s (%s)' % (', and '.join(why), counts))
+    sys.exit(1)
+print('PASS G0 fetches: each network source read once at most (%s); fetch-lair from PAX_CACHE in %d of %d games, '
+      'fetch-toolchain\'s archives in %d of %d' % (counts, len(lair), len(games), len(arcs), 2 * len(games)))
+PY
+    ); then say "  $r"; else why+=" $r;"; fi
     for g in $GAMES; do
         mkdir -p "$work/src/$g"
         tar -xzf "$work/games/$g.source.tar.gz" -C "$work/src/$g" --strip-components=1 2>/dev/null || why+=" no $g source;"
