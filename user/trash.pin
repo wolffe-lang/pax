@@ -15,20 +15,21 @@
 # part-way and two commands at once (trash#4), and built reproducibly
 # (trash#5): its static builds depend on the commit alone, whatever the
 # checkout's path and whether an ld.lld is installed, and its own gate
-# holds that by digest. Pinned in its own wolf-toolchain.toml at wolf
-# 0.2.40 / lupin 0.1.62 / wolf-std be1d10fa (the std the wolf archive
-# bundles). tools/mktrash builds it with THAT toolchain, through trash's
-# own tools/build.py --static, in two checkouts, refusing two digests, and
-# ships the stripped copies that build keeps. The digests below are the
-# ones reproduced by tools/mktrash in two checkouts at 77f2b09f, and
+# holds that by digest. trash 729cd97f (2026-12-01) is pinned in its own
+# wolf-toolchain.toml at wolf 0.2.42 / lupin 0.1.63 / wolf-std d58f9e1c
+# (the std the wolf archive bundles). tools/mktrash builds it with THAT
+# toolchain, through trash's own tools/build.py --static, in two
+# checkouts, refusing two digests, and ships the stripped copies that
+# build keeps. The digests below are the ones reproduced by tools/mktrash
+# in two checkouts at 729cd97f (image 6.9's first build, 12-01), and
 # tests/distribution holds the image to them:
-#   trash ab1d487a69dc4ab3c6cb68109986d3be1cfff6470d3a8a922c8495e18faa6360 1858104
-#   trash-list c0c1fafa75ba5ecdfb402c69dc612fa4b6593f32f31f8ae671bfac4809664c4e 1858104
-#   trash-restore 3d8a9063605cfb2c07d101c267bb4b76fad4ed9ae2cc4bb10fe8e0bf18a50d63 1866296
-#   trash-rm 1a7014baea812fd1afd4ed3d3cd8fff1240c5973895d910fb49758aa249152eb 1858104
-#   trash-empty ed31da739eb87126001e5b434a45365cb3dde366655e634ca0f4ab60aef2a17f 1866296
+#   trash e161a4c2e9779ed3f6e7adf4575cba254ba1c1d0294497c6a5218911f7dd928d 1599744
+#   trash-list 9917ff9704a0d7221bb1ce5ac137698a95a6d9d7df4bb2a7de02afd63640a564 1299712
+#   trash-restore a09bed399b666a912203db6bdfe23443cad095b4d9ef51acc89b36eb40d9e904 1476864
+#   trash-rm 191d87625d732f8383bea0f88a99b0636b3f6304a570a4fbe324e4e8f33d26b3 1345728
+#   trash-empty 4d9d2b6b5b1ca69bc2ec926b4d97fd6a898728c4fbdaee0508532cccb36dc0cb 1464576
 TRASH_REPO=https://github.com/wolffe-lang/trash
-TRASH_REV=77f2b09fae1ee16e0ace5a8670941f04c76985ef
+TRASH_REV=729cd97fdf9801f79ff6cd8b8bb6827c3a61e4d2
 
 # Codeload source archive sha256 at TRASH_REV, read twice (tb03).
-TRASH_SOURCE_SHA256=ef93e9e6541db160c24efca09a718be6b6f663b54e382c7bab8b0feddcce5193
+TRASH_SOURCE_SHA256=734a5f4822e9baf7fab0bf03abc9489bded10f87b523bb1616996f0fc04c396e
