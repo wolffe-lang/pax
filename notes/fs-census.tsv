@@ -1,0 +1,423 @@
+# notes/fs-census.tsv: FS-CENSUS's table (tests/mpx6-smp.d/fs-census.py). One line an item of the file system's
+# shared state: the census row it belongs to, its module, its kind (var, extern, raw, or the accessor family of
+# its module, `*` a whole buffer), its name, and its guard: klock (the one kernel lock), call (one call's scratch,
+# still global) or cpu (one processor's own, kernel/scratch). Regenerate with `python3 -I tests/mpx6-smp.d/
+# fs-census.py --table . > notes/fs-census.tsv` and review the diff. State the method cannot see (a directory's
+# records, ext2's on-disk bytes in cached buffers, the words of other modules the file calls write) has no line.
+row	module	kind	name	guard	note
+B1	block	state	S_DEVF	klock	block: the module's frames
+B1	block	state	S_HASH	klock	block: the module's frames
+B1	block	state	S_HDRS	klock	block: the module's frames
+B1	block	state	S_PTF	klock	block: the module's frames
+B1	block	var	state	klock	block: the module's frames
+B2	block	buffer	H_FLAGS	klock	block: the buffer cache (headers, hash, clock hand)
+B2	block	buffer	H_KEY	klock	block: the buffer cache (headers, hash, clock hand)
+B2	block	buffer	H_NEXT	klock	block: the buffer cache (headers, hash, clock hand)
+B2	block	buffer	H_PA	klock	block: the buffer cache (headers, hash, clock hand)
+B2	block	hash	*	klock	block: the buffer cache (headers, hash, clock hand)
+B2	block	state	S_HAND	klock	block: the buffer cache (headers, hash, clock hand)
+B2	block	state	S_MADE	klock	block: the buffer cache (headers, hash, clock hand)
+B3	block	state	K_DIRTY	klock	block: the cache's counters
+B3	block	state	K_EVICTS	klock	block: the cache's counters
+B3	block	state	K_FLUSHES	klock	block: the cache's counters
+B3	block	state	K_FRESH	klock	block: the cache's counters
+B3	block	state	K_HITS	klock	block: the cache's counters
+B3	block	state	K_MISSES	klock	block: the cache's counters
+B3	block	state	K_REDIRTY	klock	block: the cache's counters
+B3	block	state	K_WRITES	klock	block: the cache's counters
+B3	block	state	S_COUNT	klock	block: the cache's counters
+B3	block	state	S_EARLY	klock	block: the cache's counters
+B3	block	state	S_PINNED	klock	block: the cache's counters
+B4	block	state	S_POLICY	klock	block: the write policy
+B5	block	raw	S_REQ	call	block: the request record
+B6	block	state	S_BLIST	call	block: raw I/O's bounce frames
+B6	block	state	S_BOUNCE	call	block: raw I/O's bounce frames
+B7	block	device	D_ATTR	klock	block: the device table
+B7	block	device	D_CTRL	klock	block: the device table
+B7	block	device	D_DISK	klock	block: the device table
+B7	block	device	D_DRV	klock	block: the device table
+B7	block	device	D_FLAGS	klock	block: the device table
+B7	block	device	D_GEN	klock	block: the device table
+B7	block	device	D_KIND	klock	block: the device table
+B7	block	device	D_LBS	klock	block: the device table
+B7	block	device	D_LETTER	klock	block: the device table
+B7	block	device	D_MAJOR	klock	block: the device table
+B7	block	device	D_MINOR	klock	block: the device table
+B7	block	device	D_NAMELEN	klock	block: the device table
+B7	block	device	D_NSO	klock	block: the device table
+B7	block	device	D_PARTNO	klock	block: the device table
+B7	block	device	D_PRESENT	klock	block: the device table
+B7	block	device	D_SECTORS	klock	block: the device table
+B7	block	device	D_START	klock	block: the device table
+B7	block	device	D_STEM	klock	block: the device table
+B7	block	device	D_STEMLEN	klock	block: the device table
+B7	block	device	D_TYPE	klock	block: the device table
+B7	block	device	D_UNIT	klock	block: the device table
+B7	block	device	D_UUID	klock	block: the device table
+B7	block	state	S_DISKS	klock	block: the device table
+B7	block	state	S_GEN	klock	block: the device table
+B8	block	device	D_ERRORS	klock	block: a device's books
+B8	block	device	D_FLUSHES	klock	block: a device's books
+B8	block	device	D_READS	klock	block: a device's books
+B8	block	device	D_REFUSED	klock	block: a device's books
+B8	block	device	D_SAID	klock	block: a device's books
+B8	block	device	D_SIN	klock	block: a device's books
+B8	block	device	D_SOUT	klock	block: a device's books
+B8	block	device	D_WRITES	klock	block: a device's books
+B9	block	device	D_CLAIM	klock	block: a device's mount claim and opens
+B9	block	device	D_EXCL	klock	block: a device's mount claim and opens
+B9	block	device	D_OPENS	klock	block: a device's mount claim and opens
+B10a	block	state	S_AELBA	call	block: the partition reader's position and its sector frame
+B10a	block	state	S_AEND	call	block: the partition reader's position and its sector frame
+B10a	block	state	S_AERR	call	block: the partition reader's position and its sector frame
+B10a	block	state	S_CUR	call	block: the partition reader's position and its sector frame
+B10a	block	state	S_SCR	call	block: the partition reader's position and its sector frame
+B10a	block	state	S_WB	call	block: the partition reader's position and its sector frame
+B10a	block	state	S_WN	call	block: the partition reader's position and its sector frame
+B10b	block	ptable	S_PT_ALT	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_BADK	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_BADN	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_BADW	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_DIFF	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_EXT	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_KIND	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_OVER	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_SIG	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_USED	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_WHYB	klock	block: a disk's partition-table results
+B10b	block	ptable	S_PT_WHYP	klock	block: a disk's partition-table results
+B11	block	state	S_SK_DST	call	block: /proc/partitions' text sink
+B11	block	state	S_SK_N	call	block: /proc/partitions' text sink
+B11	block	state	S_SK_OFF	call	block: /proc/partitions' text sink
+B11	block	state	S_SK_POS	call	block: /proc/partitions' text sink
+C1	console	extern	pax_con_state	klock	console: the tty records' roots
+C1	console	extern	pax_pty_table	klock	console: the tty records' roots
+C1	console	ptytab	PT_F0	klock	console: the tty records' roots
+C1	console	ptytab	PT_STATE	klock	console: the tty records' roots
+C2	console	extern	pax_con_ring	klock	console: a tty's input line and ring
+C2	console	ring	*	klock	console: a tty's input line and ring
+C2	console	tty	C_C	klock	console: a tty's input line and ring
+C2	console	tty	C_E	klock	console: a tty's input line and ring
+C2	console	tty	C_EOF	klock	console: a tty's input line and ring
+C2	console	tty	C_R	klock	console: a tty's input line and ring
+C2	console	tty	C_RINGF	klock	console: a tty's input line and ring
+C3	console	tty	C_CC	klock	console: a tty's termios and window size
+C3	console	tty	C_CFLAG	klock	console: a tty's termios and window size
+C3	console	tty	C_IFLAG	klock	console: a tty's termios and window size
+C3	console	tty	C_ISPEED	klock	console: a tty's termios and window size
+C3	console	tty	C_LFLAG	klock	console: a tty's termios and window size
+C3	console	tty	C_LINE	klock	console: a tty's termios and window size
+C3	console	tty	C_OFLAG	klock	console: a tty's termios and window size
+C3	console	tty	C_OSPEED	klock	console: a tty's termios and window size
+C3	console	tty	C_WINSZ	klock	console: a tty's termios and window size
+C4	console	tty	C_HUNG	klock	console: a tty's stop, signals and hang-up
+C4	console	tty	C_SIGNALS	klock	console: a tty's stop, signals and hang-up
+C4	console	tty	C_SIG_KEYS	klock	console: a tty's stop, signals and hang-up
+C4	console	tty	C_STOP	klock	console: a tty's stop, signals and hang-up
+C5	console	queues	*	klock	console: a pty's input and output queues
+C5	console	tty	C_IQF	klock	console: a pty's input and output queues
+C5	console	tty	C_IQ_R	klock	console: a pty's input and output queues
+C5	console	tty	C_IQ_W	klock	console: a pty's input and output queues
+C5	console	tty	C_OQF	klock	console: a pty's input and output queues
+C5	console	tty	C_OQ_BASE	klock	console: a pty's input and output queues
+C5	console	tty	C_OQ_R	klock	console: a pty's input and output queues
+C5	console	tty	C_OQ_W	klock	console: a pty's input and output queues
+C6	console	raw	C_MREC	klock	console: the keyboard's and the pointer's state
+C6	console	tty	#30	klock	console: the keyboard's and the pointer's state
+C6	console	tty	#31	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_ENTRY	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_KBD_AFTER	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_KBD_BEFORE	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_KEYS	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MDROPPED	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MENDED	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MOWNER	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MREADER	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MSETS	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MTYPED	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_MWITHHELD	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_PBTN	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_PCELL	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_PDEV	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_PSEEN	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_PXY	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_RX_COM1	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_RX_KBD	klock	console: the keyboard's and the pointer's state
+C6	console	tty	C_SCANCODES	klock	console: the keyboard's and the pointer's state
+C7	console	tty	#32	klock	console: the console's start, books and answers
+C7	console	tty	C_ANSWERS	klock	console: the console's start, books and answers
+C7	console	tty	C_BATCH	klock	console: the console's start, books and answers
+C7	console	tty	C_DROPPED	klock	console: the console's start, books and answers
+C7	console	tty	C_LAST	klock	console: the console's start, books and answers
+C7	console	tty	C_READS	klock	console: the console's start, books and answers
+C7	console	tty	C_SRC	klock	console: the console's start, books and answers
+C7	console	tty	C_STARTED	klock	console: the console's start, books and answers
+C7	console	tty	C_UNANSWERED	klock	console: the console's start, books and answers
+C7	console	tty	C_WAITS	klock	console: the console's start, books and answers
+C8	pty	ptytab	PT_EVER	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_GID	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_GONE	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_LOCKED	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_MASTERS	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_SLAVES	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_UID	klock	pty: a pty's record (used, opens, lock, owner, gone)
+C8	pty	ptytab	PT_USED	klock	pty: a pty's record (used, opens, lock, owner, gone)
+D1	vblk	raw	W_QUEUE	klock	vblk: the selected disk and the disks
+D1	vblk	var	disk0	klock	vblk: the selected disk and the disks
+D1	vblk	var	disk1	klock	vblk: the selected disk and the disks
+D1	vblk	var	disk2	klock	vblk: the selected disk and the disks
+D1	vblk	var	disk3	klock	vblk: the selected disk and the disks
+D1	vblk	var	ndisks	klock	vblk: the selected disk and the disks
+D1	vblk	var	state	call	vblk: the selected disk and the disks
+D2	virtio	extern	pax_net_state	klock	virtio: the selected device's transport words
+D2	virtio	var	selected	call	virtio: the selected device's transport words
+D3	nvme	var	ctl0	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	ctl1	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	ctl2	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	ctl3	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	cur	call	nvme: the selected controller, controllers and units
+D3	nvme	var	nctl	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	nunits	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	unit0	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	unit1	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	unit2	klock	nvme: the selected controller, controllers and units
+D3	nvme	var	unit3	klock	nvme: the selected controller, controllers and units
+D4	ahci	var	nctl	klock	ahci: the controllers and disks
+D4	ahci	var	ndisk	klock	ahci: the controllers and disks
+D4	ahci	var	root	klock	ahci: the controllers and disks
+D5	usb_storage	extern	pax_xhci_bot_reset	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_bulk	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_clear_halt	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_dma_page	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_put_path	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_storage_count	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_storage_dev	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_storage_live	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	var	probed	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	var	table	klock	usb_storage: the table and xHCI's hooks
+E1	ext2	var	held_frame	klock	ext2: the module's frames
+E1	ext2	var	state	klock	ext2: the module's frames
+E1	ext2	var	zeros	klock	ext2: the module's frames
+E2	ext2	volume	V_ASKED	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_BLOCKS	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_BPG	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_BS	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_CLEAN	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_DEV	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_EXT	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_FC	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_FI	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_FIRST	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_FIRSTINO	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_FR	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_GDT	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_GROUPS	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_INODES	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_IPG	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_ISIZE	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_JINO	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_JNL	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_MNT	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_OVERHEAD	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_PTRS	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_RBLOCKS	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_REC	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_RO	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_SBBLK	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_SBOFF	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_STATE	klock	ext2: a volume's geometry, features and mount facts
+E2	ext2	volume	V_USED	klock	ext2: a volume's geometry, features and mount facts
+E3	ext2	volume	V_CURSOR	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_GEN	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_HELD	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_NOSPACE	klock	ext2: a volume's allocation state and held frees
+E4	ext2	volume	V_BALLOC	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_BFREE	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_BUGS	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_ERRS	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_IALLOC	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_IFREE	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_SAID	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_SETTLES	klock	ext2: a volume's books and said lines
+E4	ext2	volume	V_XSAID	klock	ext2: a volume's books and said lines
+E5	ext2	volume	V_SPAN_BLK	call	ext2: the last write span's memo
+E5	ext2	volume	V_SPAN_VA	call	ext2: the last write span's memo
+E6	ext2	var	mounting	klock	ext2: the mount in progress
+E7	ext2	raw	PROBED	call	ext2: the name scratch and the probed label
+E7	ext2	raw	SCRATCH	call	ext2: the name scratch and the probed label
+F1	files	area	D_FLAGS	klock	files: a process's descriptor table
+F1	files	area	D_KIND	klock	files: a process's descriptor table
+F1	files	area	D_NODE	klock	files: a process's descriptor table
+F1	files	area	D_OF	klock	files: a process's descriptor table
+F2	files	area	A_CONFL	klock	files: a process's working directory, umask, program file, console flags, refusal
+F2	files	area	A_CWD	klock	files: a process's working directory, umask, program file, console flags, refusal
+F2	files	area	A_EXE	klock	files: a process's working directory, umask, program file, console flags, refusal
+F2	files	area	A_REFUSAL	klock	files: a process's working directory, umask, program file, console flags, refusal
+F2	files	area	A_UMASK	klock	files: a process's working directory, umask, program file, console flags, refusal
+F3	files	extern	pax_ofiles	klock	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_FLAGS	klock	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_KIND	klock	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_NODE	klock	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_OWNER	klock	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_REFS	klock	files: the open-file table (allocation, references, identity, flags)
+F4	files	ofile	O_POS	klock	files: an open file's offset
+F5	files	ofile	O_DIRI	klock	files: an open file's text frame, opened-in directory, gone name
+F5	files	ofile	O_GONE	klock	files: an open file's text frame, opened-in directory, gone name
+F5	files	ofile	O_TEXT	klock	files: an open file's text frame, opened-in directory, gone name
+F5	files	ofile	O_TEXT_LEN	klock	files: an open file's text frame, opened-in directory, gone name
+F6	files	ofile	O_LOCK	klock	files: flock's lock word
+F7	files	extern	pax_pipes	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_CIDS	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_CPID	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_FIFO	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_FRAME	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_MSG	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_OWNER	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_PAGES	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_READERS	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_SOCK	klock	files: the pipe and socket buffer table
+F7	files	pipe	P_WRITERS	klock	files: the pipe and socket buffer table
+F8	files	pipe	P_OGEN	klock	files: a buffer's ring and its counts
+F8	files	pipe	P_RD	klock	files: a buffer's ring and its counts
+F8	files	pipe	P_WR	klock	files: a buffer's ring and its counts
+F8	files	pipering	*	klock	files: a buffer's ring and its counts
+F9	files	extern	pax_kbuf	call	files: pax_kbuf, the path scratch
+F9	files	kbuf	*	call	files: pax_kbuf, the path scratch
+F10	files	var	fdl_area	call	files: the walk's fd/ note
+F10	files	var	fdl_fd	call	files: the walk's fd/ note
+F10	files	var	fdl_last	call	files: the walk's fd/ note
+F11	files	var	term_ids0	klock	files: the console nodes' owner and mode
+F11	files	var	term_ids1	klock	files: the console nodes' owner and mode
+F11	files	var	term_ids2	klock	files: the console nodes' owner and mode
+F11	files	var	term_perm0	klock	files: the console nodes' owner and mode
+F11	files	var	term_perm1	klock	files: the console nodes' owner and mode
+F11	files	var	term_perm2	klock	files: the console nodes' owner and mode
+F12	files	var	mouse_buf	klock	files: the mouse read scratch
+J1	journal	var	state	klock	journal: the module's frame
+J2	journal	record	J_BAD	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_BS	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_DEV	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_DEVICE_ERRS	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_FEAT	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_FIRST	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_FOUNDSEQ	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_FR_RUNS	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_FR_SB	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_MAXLEN	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_NEXTS	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_NRUNS	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_START	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_USED	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_UUID	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_XOVER	klock	journal: a journal's geometry, identity and runs
+J2	journal	record	J_XUNSORTED	klock	journal: a journal's geometry, identity and runs
+J3	journal	record	J_HEAD	klock	journal: the log's head, tail and sequence
+J3	journal	record	J_LAST_NS	klock	journal: the log's head, tail and sequence
+J3	journal	record	J_LAST_SEQ	klock	journal: the log's head, tail and sequence
+J3	journal	record	J_SEQ	klock	journal: the log's head, tail and sequence
+J3	journal	record	J_TAIL	klock	journal: the log's head, tail and sequence
+J3	journal	record	J_TAILSEQ	klock	journal: the log's head, tail and sequence
+J4	journal	record	J_ABORT	klock	journal: the running transaction
+J4	journal	record	J_ACTIVE	klock	journal: the running transaction
+J4	journal	record	J_ERRS	klock	journal: the running transaction
+J4	journal	record	J_FR_LIST	klock	journal: the running transaction
+J4	journal	record	J_FR_REV	klock	journal: the running transaction
+J4	journal	record	J_FR_SET	klock	journal: the running transaction
+J4	journal	record	J_FULL	klock	journal: the running transaction
+J4	journal	record	J_NLIST	klock	journal: the running transaction
+J4	journal	record	J_NREV	klock	journal: the running transaction
+J4	journal	record	J_NSET	klock	journal: the running transaction
+J4	journal	record	J_RUN	klock	journal: the running transaction
+J5	journal	record	J_FR_CGROUPS	klock	journal: the group snapshots (guard)
+J5	journal	record	J_FR_COPIES	klock	journal: the group snapshots (guard)
+J6	journal	record	J_FR_ESC	klock	journal: the scratch and escape frames
+J6	journal	record	J_FR_SCR	klock	journal: the scratch and escape frames
+J7	journal	record	J_CKPTS	klock	journal: the books and the replay's
+J7	journal	record	J_COMMITS	klock	journal: the books and the replay's
+J7	journal	record	J_DATA	klock	journal: the books and the replay's
+J7	journal	record	J_DESCS	klock	journal: the books and the replay's
+J7	journal	record	J_EMPTY	klock	journal: the books and the replay's
+J7	journal	record	J_ESCAPED	klock	journal: the books and the replay's
+J7	journal	record	J_FLUSHES	klock	journal: the books and the replay's
+J7	journal	record	J_LOGGED	klock	journal: the books and the replay's
+J7	journal	record	J_MAXRUN	klock	journal: the books and the replay's
+J7	journal	record	J_REVOKES	klock	journal: the books and the replay's
+J7	journal	record	J_RP_BLOCKS	klock	journal: the books and the replay's
+J7	journal	record	J_RP_END	klock	journal: the books and the replay's
+J7	journal	record	J_RP_ERR	klock	journal: the books and the replay's
+J7	journal	record	J_RP_FIRST	klock	journal: the books and the replay's
+J7	journal	record	J_RP_RECORDS	klock	journal: the books and the replay's
+J7	journal	record	J_RP_REVOKED	klock	journal: the books and the replay's
+J7	journal	record	J_RP_TX	klock	journal: the books and the replay's
+J8	journal	record	J_FR_XPLAN	klock	journal: bounded admission (W1)
+J8	journal	record	J_XBAD	klock	journal: bounded admission (W1)
+J8	journal	record	J_XBETWEEN	klock	journal: bounded admission (W1)
+J8	journal	record	J_XCANCELS	klock	journal: bounded admission (W1)
+J8	journal	record	J_XDENY	klock	journal: bounded admission (W1)
+J8	journal	record	J_XGEN	klock	journal: bounded admission (W1)
+J8	journal	record	J_XLASTC	klock	journal: bounded admission (W1)
+J8	journal	record	J_XMAXC	klock	journal: bounded admission (W1)
+J8	journal	record	J_XMISUSE	klock	journal: bounded admission (W1)
+J8	journal	record	J_XN	klock	journal: bounded admission (W1)
+J8	journal	record	J_XNEWG	klock	journal: bounded admission (W1)
+J8	journal	record	J_XNQ	klock	journal: bounded admission (W1)
+J8	journal	record	J_XPROF	klock	journal: bounded admission (W1)
+J8	journal	record	J_XR	klock	journal: bounded admission (W1)
+J8	journal	record	J_XRUSED	klock	journal: bounded admission (W1)
+J8	journal	record	J_XSTATE	klock	journal: bounded admission (W1)
+J8	journal	record	J_XTOK	klock	journal: bounded admission (W1)
+T1	tree	state	S_BASE	klock	tree: the cap and the books
+T1	tree	state	S_BASE_ITABLE	klock	tree: the cap and the books
+T1	tree	state	S_BASE_LIVE	klock	tree: the cap and the books
+T1	tree	state	S_CAP	klock	tree: the cap and the books
+T1	tree	state	S_CENSUS	klock	tree: the cap and the books
+T1	tree	state	S_FULL	klock	tree: the cap and the books
+T1	tree	state	S_HELD	klock	tree: the cap and the books
+T1	tree	state	S_ITABLE	klock	tree: the cap and the books
+T1	tree	state	S_LIVE	klock	tree: the cap and the books
+T1	tree	state	S_REFUSED	klock	tree: the cap and the books
+T1	tree	state	S_UNLINKS	klock	tree: the cap and the books
+T1	tree	state	S_VEVICT	klock	tree: the cap and the books
+T1	tree	state	S_VLIVE	klock	tree: the cap and the books
+T1	tree	state	S_VSIDE	klock	tree: the cap and the books
+T2	tree	inode	I_NEXT	klock	tree: inode allocation (free list, high water, table root)
+T2	tree	state	S_FREE	klock	tree: inode allocation (free list, high water, table root)
+T2	tree	state	S_NEXT	klock	tree: inode allocation (free list, high water, table root)
+T2	tree	state	S_TABLE	klock	tree: inode allocation (free list, high water, table root)
+T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
+T4	tree	extern	pax_tree_state	klock	tree: set at boot or the first mount
+T4	tree	state	S_READY	klock	tree: set at boot or the first mount
+T4	tree	state	S_ROOTM	klock	tree: set at boot or the first mount
+T4	tree	state	S_STAMP	klock	tree: set at boot or the first mount
+T4	tree	state	S_VOLF	klock	tree: set at boot or the first mount
+T4	tree	state	S_ZERO	klock	tree: set at boot or the first mount
+T5	tree	inode	I_ATIME	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_BTIME	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_CTIME	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_MODE	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_MTIME	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_NLINK	klock	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_OWNER	klock	tree: an inode's identity, mode, links, owner, times
+T6	tree	inode	I_ENTRIES	klock	tree: an inode's holders and links to others
+T6	tree	inode	I_PARENT	klock	tree: an inode's holders and links to others
+T6	tree	inode	I_REFS	klock	tree: an inode's holders and links to others
+T6	tree	inode	I_RUNNING	klock	tree: an inode's holders and links to others
+T7	tree	inode	I_BACK	klock	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_BACKLEN	klock	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_BLOCKS	klock	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_DEPTH	klock	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_ROOT	klock	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_SIZE	klock	tree: a file's bytes (size, index, frames, archive backing)
+T9	tree	side	*	klock	tree: volume records (side word, hash, eviction cursor)
+T9	tree	volf	VF_CURSOR	klock	tree: volume records (side word, hash, eviction cursor)
+T9	tree	volf	VF_HASH	klock	tree: volume records (side word, hash, eviction cursor)
+T9	tree	volf	VF_SIDE	klock	tree: volume records (side word, hash, eviction cursor)
+T10	tree	volf	M_DEV	klock	tree: the mount table
+T10	tree	volf	M_HOW	klock	tree: the mount table
+T10	tree	volf	M_MODE	klock	tree: the mount table
+T10	tree	volf	M_POINT	klock	tree: the mount table
+T10	tree	volf	M_ROOT	klock	tree: the mount table
+T10	tree	volf	M_SEQ	klock	tree: the mount table
+T10	tree	volf	M_VOL	klock	tree: the mount table
+T10	tree	volf	VF_SEQ	klock	tree: the mount table
+T11	tree	extern	pax_syscall_state	klock	the wall clock's epoch word (kernel/user's U_EPOCH)
