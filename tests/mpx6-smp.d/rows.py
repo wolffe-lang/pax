@@ -181,6 +181,16 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            processor (printed elsewhere, as the CPU shares are); a thread with no progress red
                            anywhere; `SMP-SHARE done`.
 
+  vforkexec (the shipped kernel, at 1, 2 and 16; pax#631)
+              MEM-VFORK-EXEC  the probe (pid 1) with a second thread that maps and unmaps a page in a loop (its calls
+                           take the space's mm word, off the kernel lock): 50 rounds, each a vfork child
+                           (CLONE_VM|CLONE_VFORK) that execs `/bin/smpprobe noop` (exit 0) and its wait (`SMP-MEM
+                           vforkexec round R pid P status S churn-ops C`), then `SMP-MEM vforkexec done rounds 50 ok K`:
+                           50 of 50 ended with the child's exit 0. The boot's bound (tests/mpx6-smp, --bound) is the
+                           row's own deadline: a boot that went quiet inside a round (the parent's word left held by an
+                           exec on another processor: every processor stops) is this row's red, naming the round, not
+                           a lost boot. At one processor the word cannot be met from another processor; the row is the
+                           same there.
   every kind  SMP-KLOCK    no `PANIC klock: …` line (kernel/klock's checks; the door in `pax_interrupt`:
                            `klock: entered from ring 3 holding it`): red by that line verbatim, silent when green.
               SMP-DUP      no `PANIC sched: slot N running on two processors…` line (kernel/sched's `take_next`: a
@@ -319,7 +329,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-TESTWORDS', 'SMP-REFUSE', 'SMP-BUILD', 'SMP-TRACE-EXIT', 'SMP-TRACE-INT', 'SMP-STOPWRITE',
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
-        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MM-MUNMAP-HOLD',
+        'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
         'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY']
 
@@ -328,7 +338,8 @@ ap.add_argument('serial')
 ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 'end-poweroff', 'end-reboot', 'nosmp',
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
-                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late'))
+                                                  'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
+                                                  'vforkexec'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--smp', required=True, type=int)
@@ -336,6 +347,9 @@ ap.add_argument('--cap', type=int)
 ap.add_argument('--boot', type=int)
 ap.add_argument('--scaling', default='report', choices=('gate', 'report'))
 ap.add_argument('--qemu-status', type=int)
+ap.add_argument('--halted', type=int, default=1, choices=(0, 1),
+                help='pax#631: 0 when the boot did not halt within its bound (the vforkexec kind\'s row names it)')
+ap.add_argument('--bound', type=int, help='pax#631: the boot\'s bound in seconds, the vforkexec row\'s deadline')
 ap.add_argument('--host-cpus', type=int, default=0, help='the host CPUs the boot had (0: not said)')
 ap.add_argument('--expected')
 ap.add_argument('--elf')
@@ -1587,6 +1601,40 @@ elif a.kind == 'stop-late':
                        f' (Linux tells nothing): {s}')
     info.append('; '.join(cont))
     say('SMP-STOP-CONT', why, info)
+elif a.kind == 'vforkexec':
+    # pax#631: a vfork child's exec beside a sibling of its parent that takes the space's mm word. An exec that took the
+    # parent's word (the space it ran in) and gave back its own area's left the parent's held by the exec's processor:
+    # the sibling's next take on another processor spun under the kernel lock and every processor stopped. The boot's
+    # bound is this row's deadline (--bound, --halted 0 when it passed)
+    want = 50
+    rounds = [s for s in lines('SMP-MEM vforkexec') if s.startswith('round ')]
+    done = re.search(r'^SMP-MEM vforkexec done rounds (\d+) ok (\d+)$', text, re.M)
+    why, info = [], []
+    if not re.search(r'^SMP-MEM vforkexec begin\b', text, re.M):
+        why.append('no `SMP-MEM vforkexec begin`: the rounds never started')
+    elif not done:
+        last = kv(rounds[-1], 'round') if rounds else None
+        nxt = last + 1 if isinstance(last, int) else 0
+        ended = f'rounds 0-{last} ended' if isinstance(last, int) else 'no round ended'
+        if a.halted == 0:
+            why.append(f"the row's deadline of {a.bound if a.bound else '?'} s passed inside round {nxt} of {want}: {ended}, "
+                       f"then the boot went quiet (not halted)")
+        else:
+            why.append(f'no `SMP-MEM vforkexec done` after round {nxt - 1} of {want}')
+    else:
+        total, good = int(done[1]), int(done[2])
+        if total != want:
+            why.append(f'{total} rounds, want {want}')
+        if good != total:
+            why.append(f"{good} of {total} rounds ended with the child's exit 0: "
+                       + '; '.join(s for s in rounds if kv(s, 'status') != '0x0')[:300])
+        ops = [kv(s, 'churn-ops') for s in rounds]
+        info.append(f'{good} of {total} vfork children exec\'d and exited 0; the sibling\'s map and unmap calls in the '
+                    f'rounds {sum(o for o in ops if isinstance(o, int))}')
+    bad = bad_lines()
+    if bad:
+        why.append(f'the kernel said: {bad[:3]}')
+    say('MEM-VFORK-EXEC', why, info)
 elif a.kind == 'testwords':
     # the shipped kernel given both test words: each ignored by name, root's power-off powers off, no PANIC,
     # and no test op or test panic in its ELF
