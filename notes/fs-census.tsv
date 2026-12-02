@@ -29,9 +29,9 @@ B3	block	state	S_COUNT	klock	block: the cache's counters
 B3	block	state	S_EARLY	klock	block: the cache's counters
 B3	block	state	S_PINNED	klock	block: the cache's counters
 B4	block	state	S_POLICY	klock	block: the write policy
-B5	block	raw	S_REQ	call	block: the request record
-B6	block	state	S_BLIST	call	block: raw I/O's bounce frames
-B6	block	state	S_BOUNCE	call	block: raw I/O's bounce frames
+B5	scratch	cpu	REQ	cpu	block: the request record, each processor's
+B6	scratch	cpu	BLIST	cpu	block: raw I/O's bounce frames, each processor's
+B6	scratch	cpu	BOUNCE	cpu	block: raw I/O's bounce frames, each processor's
 B7	block	device	D_ATTR	klock	block: the device table
 B7	block	device	D_CTRL	klock	block: the device table
 B7	block	device	D_DISK	klock	block: the device table
