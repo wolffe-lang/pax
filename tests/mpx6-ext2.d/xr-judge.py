@@ -18,7 +18,12 @@ the kernel under test. The rows assert the ext4 profile of the contract:
 an explicit `ext4` mount reads extent trees read-only; ext2 and ext3 asks
 keep today's refusal; damage is EIO on its own path, never absence, a
 short listing or other bytes; every unsupported feature bit and every
-unclean state is refused by name; no disk is written. A journal in 65
+unclean state is refused by name; no disk is written but by a journal's
+recovery. A journal that needs recovery (xr-fixture.py's J-needs_recovery and
+J-s_start, and RL, a root with a committed log) is recovered by the ext4
+mount and then read as made (notes/ext4-recovery.md): each recovered image is
+byte for byte the one the fixture predicts and held to pinned e2fsck -fn,
+and RL's root reads /small as its log wrote it. A journal in 65
 pieces (xr-fixture.py's J-journal_runs) is a clean volume's journal since
 pax#609, which keeps a journal's runs past trunk's table of 64: it mounts
 read-only and reads as made, and is refused by no line. A mapped page whose
@@ -112,7 +117,7 @@ def boots(m):
     for i in range(0, len(states), 4):
         out.append((f"state-{i // 4}", [img for _n, img in states[i:i + 4]]))
     out += [("fstab", [m["J"]["clean"]["image"]]), ("root", [m["R"]["image"]]), ("notype", [m["R"]["image"]]),
-            ("rootbad", [m["R"]["image"]]), ("default", [m["D"]["image"]])]
+            ("rootbad", [m["R"]["image"]]), ("rootlog", [m["RL"]["image"]]), ("default", [m["D"]["image"]])]
     if "W" in m:
         out.append(("linux", [m["W"]["image"]]))
     xc = m["X"]["cases"]
@@ -126,7 +131,7 @@ def boots(m):
 
 
 # Each boot's kernel command line and /etc/fstab, where it has one.
-CMDLINES = {"root": "root=/dev/vda rootfstype=ext4", "notype": "root=/dev/vda",
+CMDLINES = {"root": "root=/dev/vda rootfstype=ext4", "rootlog": "root=/dev/vda rootfstype=ext4", "notype": "root=/dev/vda",
             "rootbad": "root=/dev/vda rootfstype=btrfs"}
 FSTABS = {"fstab": ["/dev/vda /mnt ext4 defaults 0 0", "/dev/vdb /mnt2 btrfs ro 0 0"]}
 
@@ -338,6 +343,9 @@ def plan_damage(m):
 # pax#609 keeps the runs. The rows mount it read-only, read it, ask read-write (mounted read-only, as every extent
 # volume is), and hold pinned e2fsck's verdict on the copy, which the fixture saved, to clean.
 J_MOUNTS = ("journal_runs",)
+# J states the ext4 mount recovers (notes/ext4-recovery.md): mounted read-only after the recovery, read, asked
+# read-write; the image after the boot is the one xr-fixture.py predicts, which pinned e2fsck -fn holds clean.
+J_RECOVERS = ("needs_recovery", "s_start")
 
 
 def feature_name(image):
@@ -354,6 +362,14 @@ def plan_disks(m, images, kind):
             p.op(f"umount {point}", row + "-umount", ok_rc(0, 0))
             continue
         name = feature_name(image) if kind == "feat" else image[len("J-"):-len(".img")]
+        if kind != "feat" and name in J_RECOVERS:
+            row = f"XR-state-{name}-recovered"
+            p.op(f"mount /dev/{dev} {point} ext4 ro", row + "-ro", ok_rc(0, 0))
+            p.op(f"file {point}/a", row + "-read", ok_bytes(b"a\n"))
+            p.op(f"umount {point}", row + "-umount", ok_rc(0, 0))
+            p.op(f"mount /dev/{dev} {point} ext4 rw", row + "-rw-ask", ok_rc(0, 0))
+            p.op(f"umount {point}", row + "-rw-umount", ok_rc(0, 0))
+            continue
         if kind != "feat" and name in J_MOUNTS:
             row = "XR-journal-runs"
             p.op(f"mount /dev/{dev} {point} ext4 ro", row, ok_rc(0, 0))
@@ -397,6 +413,24 @@ def plan_root(m):
             want = {"small", "six", "bin", "etc", "mnt", "proc", "dev", "sys", "tmp"}
             p.op(line, "XR-root-list", lambda o, want=want: (o["rc"] == 0 and want <= set(o["names"]),
                                                               f"rc={o['rc']} names {o['names']}"))
+        else:
+            p.op(line)
+    return p
+
+
+def plan_rootlog(m):
+    """`/` is RL (root=/dev/vda rootfstype=ext4), recovered at the root's
+    mount: its probe reads ROOT_PLAN from it, /small as RL's log wrote it."""
+    p = Plan()
+    rl = m["RL"]
+    for line in ROOT_PLAN:
+        if line == "file /small":
+            p.op(line, "XR-rootlog-small", lambda o, rl=rl: (
+                o["rc"] == 0 and o.get("sha256") == rl["small_sha256"] and o.get("bytes") == str(rl["small_bytes"]),
+                f"rc={o['rc']} errno={o['errno']} bytes={o.get('bytes')} "
+                f"sha256 {'as the log wrote it' if o.get('sha256') == rl['small_sha256'] else 'not the logged bytes'}"))
+        elif line == "file /six":
+            p.op(line, "XR-rootlog-six", whole_of(m["R"]["files"], "six"))
         else:
             p.op(line)
     return p
@@ -621,6 +655,8 @@ def plan_for(boot, m):
                 return plan_fstab(m), images
             if boot == "root":
                 return plan_root(m), images
+            if boot == "rootlog":
+                return plan_rootlog(m), images
             if boot in ("notype", "rootbad"):
                 return plan_kept(m), images
             if boot == "default":
@@ -724,6 +760,27 @@ def judge(boot, m, log, diskdir, tag):
                 row(f"XR-feature-{name}-named", len(hit) == 2, f"{len(hit)} refusal lines for {dev} naming {token} (want 2): {lines[:1]}")
             else:
                 name = image[len("J-"):-len(".img")]
+                if name in J_RECOVERS:
+                    after = m["J"]["cases"]["J-" + name].get("after", {})
+                    got = file_sha(Path(diskdir) / image)
+                    rec = [l for l in text if l.startswith(f"ext2: {dev}: recovering the journal")]
+                    bad = []
+                    if lines:
+                        bad.append(f"{len(lines)} refusal lines: {lines[0][:120]}")
+                    if got != after.get("sha256"):
+                        bad.append(f"the image after the boot ({got[:16]}) is not the recovered one "
+                                   f"({str(after.get('sha256'))[:16]}: {after.get('what')})")
+                    if after.get("e2fsck") != 0:
+                        bad.append(f"pinned e2fsck -fn exit {after.get('e2fsck')} on the recovered image")
+                    if name == "s_start" and not any(l.startswith(f"ext2: {dev}: recovering the journal: 0 transactions")
+                                                     for l in rec):
+                        bad.append(f"no `recovering the journal: 0 transactions` line for {dev}: {rec[:1]}")
+                    if name != "s_start" and rec:
+                        bad.append(f"a recovery line for a log with s_start 0: {rec[0][:120]}")
+                    row(f"XR-state-{name}-recovered", not bad,
+                        f"{after.get('what')}, pinned e2fsck -fn exit {after.get('e2fsck')}, no refusal line"
+                        + (f", {rec[0][:100]}" if rec else "") + ("" if not bad else " -- wrong: " + "; ".join(bad)))
+                    continue
                 if name in J_MOUNTS:
                     fsck = m["J"]["cases"]["J-" + name]["e2fsck"]
                     row("XR-journal-runs-e2fsck", fsck == 0, f"pinned e2fsck -fn exit {fsck} on {image} (want 0: clean)")
@@ -755,6 +812,15 @@ def judge(boot, m, log, diskdir, tag):
             g = re.search(r"rc=(-?\d+) errno=(\d+)", l)
             want = (EROFS, EACCES) if t == "mmap-shared-write" else (EROFS,)
             row(f"XR-root-ro-{t}", bool(g) and g[1] == "-1" and int(g[2]) in want, l[4:] if l else "no observation")
+    if boot == "rootlog":
+        at = next((i for i, l in enumerate(text) if re.match(r"^root: /dev/vda \(vda\) on /: ext4, read-only", l)), None)
+        rec = [i for i, l in enumerate(text) if l.startswith("ext2: vda: recovering the journal: 1 transaction ")]
+        row("XR-rootlog-line", at is not None, f"{said(r'^root: ')[:2]} (want `root: /dev/vda (vda) on /: ext4, read-only`)")
+        row("XR-rootlog-recovered", len(rec) == 1 and at is not None and rec[0] < at,
+            f"{[text[i] for i in rec][:1] or said(r'^ext2: vda: ')[:2]} (want one `ext2: vda: recovering the journal: "
+            f"1 transaction ...` line before the root's)")
+        refused = said(r"^ext2: refused: vda: ")
+        row("XR-rootlog-unrefused", not refused, f"{len(refused)} refusal lines for vda (want 0): {refused[:1]}")
     if boot == "notype":
         hit = said(r"^root: /dev/vda: the volume did not mount; / stays the initramfs in memory$")
         row("XR-root-notype", len(hit) == 1, f"{said(r'^root: ')[:2]} (a root with no type keeps today's refusal)")
@@ -785,7 +851,10 @@ def judge(boot, m, log, diskdir, tag):
     want.update({v["image"]: v["sha256"] for v in m["G"]["cases"].values()})
     if boot.startswith("flags-"):
         judge_flags(boot, m, images, text, obs, passed, diskdir, tag, row)
+    recovered = {m["RL"]["image"]} | {v["image"] for k, v in m["J"]["cases"].items() if k[len("J-"):] in J_RECOVERS}
     for image in images if boot != "flags-rw" else []:
+        if image in recovered:
+            continue  # judged by its -recovered row, or by what its root reads (XR-rootlog)
         got = file_sha(Path(diskdir) / image)
         group = "XF" if boot.startswith("flags-") else "XR"
         row(f"{group}-unchanged-{boot}-{image[:-4]}", got == want[image], f"sha256 {got[:16]} after the boot, {want[image][:16]} made")
