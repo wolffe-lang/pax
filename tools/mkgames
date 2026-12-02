@@ -27,7 +27,16 @@
 #     which `--retry` alone does not try again: pax#610);
 #   - the toolchain by the engine's own `.lair/tools/fetch-toolchain`
 #     (wolf, lupin and std by the digests in the engine's
-#     wolf-toolchain.toml; the x86_64 Linux wolf digest is printed);
+#     wolf-toolchain.toml; the x86_64 Linux wolf digest is printed). Its
+#     wolf and lupin archives come from PAX_CACHE/lair-toolchain, handed
+#     in as fetch-toolchain's own LAIR_ARCHIVE_DIR: each named for this
+#     host and held to its digest as the engine names and holds it (its
+#     lib-toml.sh: host_target, toml_value), fetched there once through
+#     tools/fetch-retry --url, and checked by the engine again. std is
+#     still the engine's own fetch, once a game, from the network
+#     (lair#44: no local source exists for it);
+#   - PAX_CACHE is not locked: two builds on one cache at once may both
+#     fetch, and each holds what it reads to its pin;
 #   - the binary by the engine's `.lair/tools/build --release` (LLVM,
 #     the mid-end off, warnings denied: the copy the games' maintainer
 #     runs), with `cc` on PATH wrapped to link `-static`: glibc, the
@@ -76,6 +85,24 @@ lair_repo() { # rev -> PAX_CACHE's bare repository holding lair at rev
             || die "cannot fetch lair $rev"
         git -C "$d" update-ref "refs/pins/$rev" "$rev"
     fi
+    printf '%s\n' "$d"
+}
+
+toolchain_dir() { # staged engine -> PAX_CACHE's directory holding its wolf and lupin archives for this host
+    local lair=$1 d=$PAX_CACHE/lair-toolchain spec name version repo target digest base arc
+    mkdir -p "$d"
+    spec=$(LAIR_ROOT=$lair sh -c '. "$LAIR_ROOT/tools/lib-toml.sh" && t=$(host_target) && for s in wolf lupin; do
+            printf "%s %s %s %s %s\n" "$s" "$(toml_value "$s" version)" "$(toml_value "$s" repo)" "$t" "$(toml_value "$s" "$t")"
+        done') || die "the engine at $lair names no toolchain archive for this host ($(uname -s) $(uname -m))"
+    while read -r name version repo target digest; do
+        [ -n "$digest" ] || die "the engine's wolf-toolchain.toml pins no $name archive for $target"
+        base=$name-$version-$target arc=$d/$base.tar.gz
+        if [ ! -f "$arc" ] || [ "$(sha256_of "$arc")" != "$digest" ]; then
+            "$PAX_ROOT/tools/fetch-retry" --url "https://github.com/$repo/releases/download/v$version/$base.tar.gz" \
+                "$arc" "$digest" >&2 || die "cannot fetch $base"
+        fi
+        [ "$(sha256_of "$arc")" = "$digest" ] || die "$base: archive digest mismatch (want $digest)"
+    done <<< "$spec"
     printf '%s\n' "$d"
 }
 
@@ -128,7 +155,8 @@ for row in "${rows[@]}"; do
         die "$name: the engine $erev's toolchain fetch does not retry through any error (.lair/tools/lib-fetch.sh's fetch_url)"
     fi
     say "$name: the engine's toolchain fetch retries through any error, bounded ($fbound s)"
-    (cd "$w/src" && sh .lair/tools/fetch-toolchain) >&2
+    tdir=$(toolchain_dir "$w/src/.lair")
+    (cd "$w/src" && LAIR_ARCHIVE_DIR=$tdir sh .lair/tools/fetch-toolchain) >&2
     wdig=$(sed -n '/^\[wolf\]/,/^\[/s/^x86_64-unknown-linux-gnu = "\([0-9a-f]\{64\}\)"/\1/p' "$w/src/.lair/wolf-toolchain.toml")
     [ -n "$wdig" ] || die "$name: the engine's wolf-toolchain.toml pins no x86_64 Linux wolf"
     say "$name: wolf $("$w/src/.wolf-bin/wolf" --version | head -1), archive sha256 $wdig"
