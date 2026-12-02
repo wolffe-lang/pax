@@ -18,7 +18,8 @@ fixture is ever repaired. The damage set also makes K, an extent volume of
 exactly the extent profile, held to e2fsck and debugfs alike.
 
 Beside them: R, an ext4 root (the probe, its run list and its plan on the
-image itself); D, a default `mke2fs -t ext4` image, refused by name; and X,
+image itself), and RL, R with a committed log tools/mkjournal writes (one
+transaction, a new first block for /small of the same length); D, a default `mke2fs -t ext4` image, refused by name; and X,
 three layout copies whose answers were set by pinned e2fsck and Linux reading
 them first (chains of depth 3, 4 and 5 of one entry an index node, read whole
 by both; an indirect inode beside extent ones, read whole by both; an extent of
@@ -52,6 +53,11 @@ from pathlib import Path
 EPOCH = "1700000000"
 BS = 4096
 MAGIC = 0xF30A
+MKJOURNAL = Path(__file__).resolve().parents[2] / "tools/mkjournal"
+# The J cases an ext4 mount recovers (notes/ext4-recovery.md) rather than refuses.
+J_RECOVERS = ("needs_recovery", "s_start")
+# XR-rootlog's /small as RL's log writes it: the length of R's own /small.
+LOGGED_SMALL = b"read from the journal.\n"
 
 
 class Failure(Exception):
@@ -600,6 +606,19 @@ def make(args):
             damaged(tools, image, "J-" + name, edit, out)
         clean = work / "J-clean.img"
         sparse_copy(image, clean)
+        # What an ext4 mount's recovery leaves of the J_RECOVERS cases, and pinned e2fsck -fn's verdict on it.
+        # needs_recovery on an empty log: needs_recovery cleared and nothing else, the clean control's bytes.
+        # s_start 1 on a log that holds no transaction: the log emptied, the journal's next sequence one past its
+        # own (jbd2's recovery's), nothing written home: the clean control with that sequence.
+        seq = int.from_bytes(Image(clean).read(jphys * BS + 0x18, 4), "big")
+        after = work / "J-s_start.after.img"
+        sparse_copy(clean, after)
+        Image(after).write(jphys * BS + 0x18, ((seq + 1) & 0xFFFFFFFF).to_bytes(4, "big"))
+        out["J-needs_recovery"]["after"] = {"sha256": sha(clean), "e2fsck": tools.fsck(clean, "J-needs_recovery.after"),
+                                            "what": "needs_recovery cleared: the clean control's bytes"}
+        out["J-s_start"]["after"] = {"sha256": sha(after), "e2fsck": tools.fsck(after, "J-s_start.after"),
+                                     "what": f"s_start 0 and the next sequence {seq + 1:#x}, nothing else"}
+        need(set(J_RECOVERS) <= {k[len("J-"):] for k in out}, f"J: no case for each of {J_RECOVERS}")
         manifest["J"] = {"base": rec, "clean": {"image": clean.name, "sha256": sha(clean)}, "cases": out}
         shutil.rmtree(tree)
         return f"J: clean control and {len(out)} refusals on {rec['sha256'][:16]}"
@@ -633,8 +652,25 @@ def make(args):
         mode = re.search(r"\bMode:\s*(\d+)", tools.debugfs(image, "stat /bin/xr-probe", "R-probe-mode").stdout.decode())
         need(mode and int(mode[1], 8) & 0o111, f"R: the probe is not executable on the image (mode {mode and mode[1]})")
         manifest["R"] = rec
+        # RL: R with a committed log (notes/ext4-recovery.md's XR-rootlog): one transaction holding /small's one
+        # block as it is with LOGGED_SMALL at its start; tools/mkjournal sets needs_recovery
+        small = rec["files"]["small"]
+        need(small["bytes"] == len(LOGGED_SMALL), f"R: /small is {small['bytes']} bytes, not {len(LOGGED_SMALL)}")
+        at = img.inode(small["ino"]) + 40
+        need(img.header(at)["depth"] == 0 and img.header(at)["entries"] == 1, f"R: /small's tree {img.header(at)}")
+        (_s, _l, phys), _e = img.leaf(at, 0)
+        rl = work / "RL.img"
+        sparse_copy(image, rl)
+        spec = work / "RL.spec"
+        spec.write_text("\n".join(["start 1 1", "tx", f"patch {phys} 0 {LOGGED_SMALL.hex()}", "commit", "recover"]) + "\n")
+        r = tools.run([sys.executable, "-I", MKJOURNAL, rl, spec], "mkjournal-RL")
+        need(r.returncode == 0, f"RL: tools/mkjournal exit {r.returncode}; see logs/mkjournal-RL.log")
+        need(Image(rl).u(1024 + 0x60, 4) & 0x4, "RL: needs_recovery not set by tools/mkjournal")
+        need(Image(rl).read(phys * BS, len(LOGGED_SMALL)) != LOGGED_SMALL, "RL: /small's block written home by the log")
+        manifest["RL"] = {"image": rl.name, "sha256": sha(rl), "small_block": phys, "small_bytes": len(LOGGED_SMALL),
+                          "small_sha256": hashlib.sha256(LOGGED_SMALL).hexdigest()}
         shutil.rmtree(tree)
-        return f"R {rec['sha256'][:16]}: an ext4 root with the probe, its run list and plan"
+        return f"R {rec['sha256'][:16]}: an ext4 root with the probe, its run list and plan; RL {manifest['RL']['sha256'][:16]}: its committed log rewrites /small"
 
     # --- D: pinned mke2fs's default ext4, past the profile ----------------------
     def d_set():
