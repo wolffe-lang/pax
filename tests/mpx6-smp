@@ -24,7 +24,9 @@
 # ledger kept out of the shipped kernel (ledger-patch.py: LEDGER-PATCH, the test build's tests/mpx6-smp.d/ledger.patch
 # touching kernel/interrupts, kernel/klock and kernel/procfs alone with the ledger's own lines and applying exactly;
 # KERNEL-NO-LEDGER, kernel/ and boot/ naming no ledger; with its own proof, and elf-same.py's), and every place that
-# touches a user space taking that space's mm word first (mm-census.py: MM-CENSUS, with its own proof). Then per
+# touches a user space taking that space's mm word first (mm-census.py: MM-CENSUS, with its own proof), and every item
+# of the file system's shared state with its line and guard in notes/fs-census.tsv, no call's scratch global, nothing
+# guarded by the kernel lock reached off it (fs-census.py: FS-CENSUS, with its own proof). Then per
 # tier: kmain_console with tests/mpx6-smp.d/probe.c as its only command, booted under each firmware:
 #   - at each of SMP_COUNTS processors, the default kind: SMP-ACTIVE, SMP-RUN, SMP-TLB, SMP-SIGNAL,
 #     SMP-EXIT, SMP-WAIT;
@@ -134,10 +136,14 @@ python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
 # reaches one (mm-census.py: MM-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
+# SMP stage 3, the file system's census: every item of its shared state with its line and guard (fs-census.py:
+# FS-CENSUS, with its own proof)
+python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
 rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1 # red, and the boots still run: the memory rows show the cost
+python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
 if [ -n "${SMP_SHIPPED_AGAINST:-}" ] && [ ! -f "$SMP_SHIPPED_AGAINST" ]; then die "SMP_SHIPPED_AGAINST names no file: $SMP_SHIPPED_AGAINST"; fi
 hostcpus=$(nproc) # the CPUs this take may use (taskset's, in a container): timed bounds need the boot to fit them
 dump=(--cmd stop --cmd 'info registers -a' --cmd cont --cmd stop --cmd 'info registers -a' --cmd cont
