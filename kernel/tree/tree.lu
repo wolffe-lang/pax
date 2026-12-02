@@ -2162,7 +2162,7 @@ pub fn writeback(i: u64) {
                     return
                 }
                 bcopy(dst, pa + hh() + o, c)
-                let _w = volume.wrote(vol(i), blk) // a plain volume's sync retries it
+                let _w = volume.wrote(vol(i), blk, dst) // a plain volume's sync retries it
                 o += c
             }
         }
@@ -2204,7 +2204,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
         if pa != 0 {
             bcopy(pa + hh() + (off + done) % PAGE, dst, c)
         }
-        let w = volume.wrote(v, blk)
+        let w = volume.wrote(v, blk, dst)
         if w != 0 && volume.read_only(v) != 0 {
             // The device refused this block and failed its journalled volume
             // (a plain volume keeps it dirty for its sync's retry, as before):
