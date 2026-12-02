@@ -422,7 +422,7 @@ fn staged_no_at(why: str, v: u64, ai: u64, code: u64) -> bool {
     if wl != 0 {
         // # Safety: the block buffer wspan gave, one byte.
         unsafe { (wa as *u8).write_volatile(code as u8) }
-        volume.wrote(v, wb)
+        volume.wrote(v, wb, wa)
         let _s = volume.sync(v, 0)
     }
     staged_no(why, v)
@@ -517,7 +517,7 @@ pub fn load_staged(pml4: u64) -> bool {
     }
     // # Safety: the block buffer wspan gave, one byte.
     unsafe { (wa as *u8).write_volatile(49 as u8) }
-    volume.wrote(v, wb)
+    volume.wrote(v, wb, wa)
     let _s = volume.sync(v, 0)
     log.put("staged: attempt ")
     log.dec((used + 1) as int)
