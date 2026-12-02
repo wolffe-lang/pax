@@ -13,7 +13,7 @@ set -euo pipefail
 repo=$1 commit=$2 tier=$3 fam=$4 k=$5 out=$6
 case $tier in native) flags=() ;; release) flags=(--release) ;; *) die "a tier is native or release, not $tier" ;; esac
 case $fam$k in *[!A-Za-z0-9]*) die "FAMILY and K are letters and digits: $fam $k" ;; esac
-dir=$fam-$k
+dir=${fam%2}-$k # the plant: a second family builds into the first's directory
 kdir=$out/kernels/$dir clone=$out/clones/$dir
 # one directory an image (the shared build directory measured the wrong kernel): LB-IMAGES's red, by name, here too
 if [ -e "$kdir" ] || [ -e "$clone" ]; then
