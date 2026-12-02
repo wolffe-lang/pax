@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The file system's call-scoped words are each processor's (SMP stage 3, before any of it leaves the kernel
+  lock).** Eleven groups of words that belong to one call were one set every processor shared: the path a call copies
+  in, the fd/ entry its walk followed, the request record a disk is handed, raw I/O's bounce frames, the partition
+  table reader's position and sector frame, `/proc/partitions`' sink, the disk, device or controller a driver has
+  selected, and the name or label ext2 hands back. Each is now the calling processor's (kernel/scratch, 1 KiB a
+  processor; `pax_kbuf` 8 KiB a processor), and ext2's write-span memo is a parameter of `wrote`. Nothing leaves the
+  lock and no call behaves differently, but a processor's first BLKRRPART takes a sector frame and answers -ENOMEM
+  when none is free. `.bss` grows by 576 KiB (144 frames at boot). tests/mpx6-smp's new static row, FS-CENSUS, holds
+  every item of the file system's shared state to its line and guard in notes/fs-census.tsv; it was red on exactly
+  these 26 items before they moved. notes/smp-fs-scratch.md says more.
+
 - **A replay preflight for extent-volume journals, behind a test entry**. An extent volume whose journal holds
   transactions can be recovered through a test-only entry that checks the whole committed log before the first
   home write:
