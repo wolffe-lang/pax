@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An installed system's first boot no longer stops at more than one processor** (pax#634). A vfork child's exec
+  gave back the mm word it had taken by where its own area lay, but the word was its parent's, so the parent's word
+  stayed held; the parent's next take spun with the kernel lock held, and every processor stopped at init's first
+  spawned child. pax#631's two kernel commits are carried from #633, ahead of their merge: kernel/sched's
+  `mm_word_is_leaders` (git patch-id `8d7c40f30bcaab16f1337f6bf64a578043d0d40c`) and kernel/process's `run_file`
+  giving the word back by its address when it is a vfork parent's (`612f96911cf3f66e8fb06f23c1515795cfd6c9db`). A
+  change in review shows as a different patch id. The cpus census moved with them (positions only, 550 sites).
+
 - **`fsck.ext2` in both images' `/bin`.** `tools/mkfsck`'s static offline checker now ships, so a stick's live
   entry can check an unmounted root with `fsck.ext2 -fn` before anything is copied from it. `tests/distribution`
   holds it to the builder's bytes at root's 0755. The power button is still a cut (pax#621).
