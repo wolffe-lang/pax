@@ -2165,6 +2165,42 @@ static void mem_vfork(void) {
     int st;
     if (p > 0) wait4(p, &st, 0, 0);
 }
+/* pax#631 (MEM-VFORK-EXEC): a vfork child that execs `/bin/smpprobe noop` (exit 0), VX_ROUNDS rounds, while the
+   parent's second thread maps and unmaps a page in a loop (vf_churn: its calls take the space's mm word, off the kernel
+   lock). An exec that took the parent's word (the space the child ran in) and gave back its own area's left the
+   parent's held by the exec's processor: the sibling's next take on another processor spun under the kernel lock and
+   every processor stopped. tests/mpx6-smp's bound for this boot is the row's deadline. */
+#define VX_ROUNDS 50
+static void vx_child(void *arg) {
+    (void)arg;
+    char *argv[] = { "/bin/smpprobe", "noop", 0 };
+    sc(NR_EXECVE, argv[0], argv, envp);
+    exit_group(66);
+}
+static void row_vforkexec(void) {
+    struct thr t;
+    struct ln l;
+    M = shared_page();
+    M->vstop = 0; M->vops = 0;
+    spawn(&t, vf_churn, 0);
+    nap(20000000);
+    void *stk = map(STACK, PROT_RW, MAP_PRIVATE_ANON);
+    l.n = 0; ls(&l, "SMP-MEM vforkexec begin rounds "); ld(&l, VX_ROUNDS); le(&l);
+    U good = 0;
+    for (U r = 0; r < VX_ROUNDS; r++) {
+        U ops0 = M->vops;
+        L c = vspawn(stk, vx_child, 0); /* returns once the child has exec'd (CLONE_VFORK) */
+        int st = -1;
+        L w = c > 0 ? wait4(c, &st, 0, 0) : c;
+        nap(2000000); /* the sibling's calls after the exec, on whichever processor it runs */
+        if (c > 0 && w == c && st == 0) good++;
+        l.n = 0; ls(&l, "SMP-MEM vforkexec round "); ld(&l, r); ls(&l, " pid "); lsd(&l, c); ls(&l, " status ");
+        lx(&l, c > 0 && w == c ? (U)st : 0xdead); ls(&l, " churn-ops "); ld(&l, M->vops - ops0); le(&l);
+    }
+    M->vstop = 1;
+    join(&t);
+    l.n = 0; ls(&l, "SMP-MEM vforkexec done rounds "); ld(&l, VX_ROUNDS); ls(&l, " ok "); ld(&l, good); le(&l);
+}
 #define NR_GETPPID 110
 #define SLOW_MARK 0x5105ca11ul
 #define BUSY_PAGES 4096ul
@@ -2824,6 +2860,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
         exit_group(9);
     }
+    if (same(mode, "noop")) exit_group(0); /* pax#631: MEM-VFORK-EXEC's exec'd program */
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
         l.n = 0; ls(&l, "SMP-EXIT exec-child pid "); lsd(&l, getpid()); le(&l);
         if (same(mode, "exec-kill-child")) for (;;) sc(NR_KILL, getpid(), SIGKILL, 0);
@@ -2886,6 +2923,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_stop_kind(1); /* pax#616 */
         } else if (same(mode, "memory")) {
             row_memory(); /* ends with the end (reboot(2) halt) */
+        } else if (same(mode, "vforkexec")) {
+            row_vforkexec(); /* pax#631 */
         } else if (same(mode, "rows")) {
             row_run((int)started_cpus, 3);
             G = shared_page();
