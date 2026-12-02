@@ -15,7 +15,11 @@ case $tier in native) flags=() ;; release) flags=(--release) ;; *) die "a tier i
 case $fam$k in *[!A-Za-z0-9]*) die "FAMILY and K are letters and digits: $fam $k" ;; esac
 dir=$fam-$k
 kdir=$out/kernels/$dir clone=$out/clones/$dir
-[ ! -e "$kdir" ] && [ ! -e "$clone" ] || die "$dir was built before: $kdir or $clone exists"
+# one directory an image (the shared build directory measured the wrong kernel): LB-IMAGES's red, by name, here too
+if [ -e "$kdir" ] || [ -e "$clone" ]; then
+    printf 'FAIL LB-IMAGES build: %s %s was built before (%s or %s exists): one directory an image\n' "$fam" "$k" "$kdir" "$clone"
+    exit 1
+fi
 mkdir -p "$out/kernels" "$out/clones"
 git -c safe.directory='*' clone -q --no-hardlinks --no-checkout "$repo" "$clone"
 git -c safe.directory='*' -C "$clone" checkout -q --detach "$commit"
