@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Run the console's actual shared key table with isolated state and input.
+
+No mapping is reimplemented: extract the complete keyboard helpers and event
+handler from console.lu. Only the unrelated timer reference is stubbed. This
+host row complements, and does not replace, PS/2 and USB typed QEMU sessions.
+Pass an explicitly verified Wolf binary; never select a compiler from PATH.
+"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+STUBS = '''
+var ps2_keys: u64 = 0
+var usb_keys: u64 = 0
+var entry: u64 = 0
+var wire: u64 = 0
+var count: u64 = 0
+fn sv(_t: u64, slot: u64) -> u64 {
+    match slot { 0 => 1, 14 => ps2_keys, 30 => usb_keys, 29 => entry, _ => 0 }
+}
+fn put_sv(_t: u64, slot: u64, value: u64) {
+    if slot == 14 { ps2_keys = value }
+    if slot == 30 { usb_keys = value }
+    if slot == 29 { entry = value }
+}
+fn input(_t: u64, value: u64) { wire = (wire << 8) | value; count += 1 }
+fn bump(_t: u64, _slot: u64) {}
+fn pointer_drain() {}
+fn typed_at(_source: u64) {}
+fn ticks() -> u64 { 0 }
+'''
+
+
+def source():
+    text = (ROOT / 'kernel/console/console.lu').read_text()
+    constants = '\n'.join(re.findall(r'^(?:pub )?const (?:CON|K_\w+|C_\w+):[^\n]+', text, re.M))
+    constants = '\n'.join('const ' + line for line in constants.splitlines())
+    helpers = text[text.index('fn key_base('):text.index('/// One byte from the i8042')]
+    event = text[text.index('pub fn key_event('):text.index('/// Wait for the i8042')]
+    event = event.replace('timer.ticks()', 'ticks()')
+    body = ['fn main() -> int {', 'var failures: int = 0']
+    cases = [('shift-tab', [0x2a], 0x1b5b5a, 3),
+             ('right-shift-tab', [0x36], 0x1b5b5a, 3),
+             ('tab', [], 9, 1), ('ctrl-tab', [0x1d], 9, 1),
+             ('alt-tab', [0x38], 0x1b09, 2),
+             ('ctrl-shift-tab', [0x1d, 0x2a], 9, 1),
+             ('alt-shift-tab', [0x38, 0x2a], 0, 0),
+             ('altgr-shift-tab', [0x138, 0x2a], 9, 1)]
+    for adapter in ('ps2', 'usb'):
+        usb = 'true' if adapter == 'usb' else 'false'
+        for name, modifiers, expected, length in cases:
+            body += ['ps2_keys = 0; usb_keys = 0; entry = 0; wire = 0; count = 0']
+            body += [f'key_event({code}, true, {usb})' for code in modifiers]
+            body += [f'key_event(15, true, {usb})', f'key_event(15, false, {usb})',
+                     f'if wire == {expected} && count == {length} {{',
+                     f'print("PASS key-{name}-{adapter}")', '} else {',
+                     f'print("FAIL key-{name}-{adapter}"); failures += 1', '}']
+            body += [f'key_event({code}, false, {usb})' for code in reversed(modifiers)]
+            body += ['wire = 0; count = 0', f'key_event(15, true, {usb})',
+                     'if wire == 9 && count == 1 {',
+                     f'print("PASS key-release-{name}-{adapter}")', '} else {',
+                     f'print("FAIL key-release-{name}-{adapter}"); failures += 1', '}']
+    # A modifier held on one adapter must still affect the other adapter.
+    body += ['ps2_keys = 0; usb_keys = 0; wire = 0; count = 0',
+             'key_event(54, true, false); key_event(15, true, true)',
+             'if wire == 0x1b5b5a && count == 3 { print("PASS key-cross-adapter-shift-tab") }',
+             'else { print("FAIL key-cross-adapter-shift-tab"); failures += 1 }',
+             'if failures > 0 { 1 } else { 0 }', '}']
+    return constants + '\n' + STUBS + helpers + event + '\n'.join(body) + '\n'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--wolf', required=True, type=Path)
+    parser.add_argument('--out', required=True, type=Path)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    entry = args.out / 'keyboard.lu'
+    entry.write_text(source())
+    (args.out / 'wolf.pkg').write_text('pkg { name: "console-keyboard-test" version: "0.1.0" capabilities: [io] }\n')
+    binary = args.out / 'keyboard'
+    subprocess.run([str(args.wolf), 'build', '--no-cache', str(entry), '-o', str(binary)], check=True)
+    return subprocess.run([str(binary)], check=False).returncode
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
