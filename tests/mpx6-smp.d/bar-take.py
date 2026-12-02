@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Linux bar's take driver (notes/linux-bar.md); its proof is bar-take-selftest.py.
 
+  python3 -I bar-take.py assemble SPEC.json IMAGES.json
   python3 -I bar-take.py images IMAGES.json
   python3 -I bar-take.py run ORDER.json IMAGES.json CPUS.json OUTDIR [--timeout S] [--watch-map JSON]
   python3 -I bar-take.py sameline OUTDIR/boots.tsv
@@ -8,6 +9,10 @@
 IMAGES.json (the stage writes it): {expected, cmdline, fixtures: {NAME: [smp…]}, families: {F: {kernel, images: [{kernel_file,
 sha256, label, build, clone, iso: {FIXTURE: path}}]}}}; kernel is pax-release, pax-native, linux or linux-pv.
 CPUS.json (the host's): {house, cpu_word, pv_cpu_word, smp: {N: {pin, topology}}}.
+
+`assemble` writes IMAGES.json from SPEC.json ({plan, kernels: bar-build.sh's OUT, vmlinuz, linux_label, cmdline,
+expected, fixtures: {NAME: {cpio, smp: […]}}, out}): each PAX family image's kernel and each Linux family image's own
+copy of the pinned kernel in an ISO for each fixture (tools/mkimage with SMP-BUILD's configuration; linux-image.sh).
 
 `images` (LB-IMAGES): every image's build and clone directories distinct from every other image's; each kernel file's
 sha256 now the one recorded when it was built; each ISO's /boot/pax, read back with xorriso, that file's bytes; a PAX
@@ -30,6 +35,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -143,6 +149,50 @@ def sameline(tsv):
     return out
 
 
+PAX_CONF = ('timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n'
+            '    module_path: boot():/boot/initramfs.cpio\n    cmdline: quiet nonet pax.nobeep pax.nomarks\n')
+
+
+def assemble(spec):
+    """IMAGES.json from SPEC: each PAX family image's kernel (bar-build.sh's OUT/kernels/F-K/image.json) and each Linux
+    family image's own copy of the pinned kernel, in an ISO for each fixture (PAX: tools/mkimage with SMP-BUILD's
+    configuration; Linux: linux-image.sh), each ISO a file of its own."""
+    plan = json.loads(pathlib.Path(spec['plan']).read_text())
+    out = pathlib.Path(spec['out'])
+    (out / 'iso').mkdir(parents=True, exist_ok=True)
+    conf = out / 'pax-limine.conf'
+    conf.write_text(PAX_CONF)
+    root = HERE.parent.parent
+    fams = {}
+    for fam, fd in plan['families'].items():
+        ims = []
+        for k in range(fd.get('images', 3)):
+            if fd['kernel'].startswith('pax'):
+                rec = json.loads((pathlib.Path(spec['kernels']) / f'{fam}-{k}' / 'image.json').read_text())
+                im = {'kernel_file': rec['kernel_file'], 'sha256': rec['sha256'], 'build': rec['build'],
+                      'clone': rec['clone'], 'label': f'pax:{rec["sha256"]}:{rec["commit"]}', 'iso': {}}
+            else:
+                d = out / 'linux' / f'{fam}-{k}'
+                d.mkdir(parents=True, exist_ok=True)
+                kf = d / 'vmlinuz'
+                shutil.copyfile(spec['vmlinuz'], kf)
+                im = {'kernel_file': str(kf), 'sha256': sha256(kf), 'build': str(d), 'clone': None,
+                      'label': spec['linux_label'], 'iso': {}}
+            for fix, fx in spec['fixtures'].items():
+                iso = out / 'iso' / f'{fam}-{k}-{fix}.iso'
+                if fd['kernel'].startswith('pax'):
+                    cmd = [str(root / 'tools/mkimage'), '--conf', str(conf), '--add', fx['cpio'], 'initramfs.cpio',
+                           im['kernel_file'], str(iso)]
+                else:
+                    cmd = [str(HERE / 'linux-image.sh'), im['kernel_file'], fx['cpio'], spec['cmdline'], str(iso)]
+                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+                im['iso'][fix] = str(iso)
+            ims.append(im)
+        fams[fam] = {'kernel': fd['kernel'], 'images': ims}
+    return {'expected': spec['expected'], 'cmdline': spec['cmdline'],
+            'fixtures': {f: fx['smp'] for f, fx in spec['fixtures'].items()}, 'families': fams}
+
+
 def run_take(order, images, cpus, outdir, timeout=300, watch=None):
     outdir = pathlib.Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -205,6 +255,12 @@ def main():
             return 1
         print(f'PASS LB-IMAGES images: {len(said)} ISOs, each booting the kernel file its image was built with, '
               f'every build and clone directory its own')
+        return 0
+    if args[0] == 'assemble' and len(args) == 3:
+        images = assemble(json.loads(pathlib.Path(args[1]).read_text()))
+        pathlib.Path(args[2]).write_text(json.dumps(images, indent=1) + '\n')
+        n = sum(len(im['iso']) for fd in images['families'].values() for im in fd['images'])
+        print(f'bar-take: {n} ISOs of {len(images["families"])} families in {args[2]}')
         return 0
     if args[0] == 'sameline' and len(args) == 2:
         res = sameline(args[1])
