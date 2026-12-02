@@ -2007,7 +2007,7 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
     // retain their earlier bytes (or suppression).
     if c == 9 && shift && keys & (K_LCTRL | K_RCTRL | K_LALT | K_RALT) == 0 {
         bump(CON, C_RX_KBD)
-        input(CON, 27); input(CON, 91); input(CON, 90)
+        input(CON, 9)
         return
     }
     if is_lower(c) {
