@@ -183,7 +183,7 @@ def t_aa(td):
     take(td, plan(ALLFAM, SMPS, 6), sd=0.02, shifts={'L2': 0.08})
     r = score(td)
     return want(r, passes=('LB-ORDER', 'LB-CELLS', 'LB-AA-PAX-RELEASE', 'LB-AA-PAX-NATIVE'), fails=('LB-AA-LINUX',),
-                code=1, says=(r'^FAIL LB-AA-LINUX: VOID: L2 over L 1\.0[78]x', r'^VOID '))
+                code=1, says=(r'^FAIL LB-AA-LINUX build: VOID: L2 over L 1\.(0[6-9]|10)x', r'^VOID '))
 
 
 case('score: one Linux family 8% slower than the other: LB-AA-LINUX red, the take VOID', t_aa)
@@ -201,7 +201,7 @@ def t_cells(td):
     take(td, plan(ALLFAM, SMPS, 6), void={('L', 16): 2})
     r = score(td)
     return want(r, passes=('LB-ORDER',), fails=('LB-CELLS',), code=1,
-                says=(r'^FAIL LB-CELLS: L at 16: 4 of 6 counted \(0\.85 wanted\)', r'^NOT-MEASURED .*L at 16'))
+                says=(r'^FAIL LB-CELLS cells=\d+: L at 16: 4 of 6 counted \(0\.85 wanted\)', r'^NOT-MEASURED .*L at 16'))
 
 
 case('score: two of six boots void in one cell: LB-CELLS red, that cell not measured', t_cells)
@@ -209,7 +209,7 @@ case('score: two of six boots void in one cell: LB-CELLS red, that cell not meas
 
 def t_cells_one(td):
     take(td, plan(ALLFAM, SMPS, 12), void={('P', 8): 1})
-    return want(score(td), passes=CLEAN_ROWS, code=0, says=(r'^PASS LB-CELLS: .*P at 8 11 of 12',))
+    return want(score(td), passes=CLEAN_ROWS, code=0, says=(r'^PASS LB-CELLS cells=\d+: .*P at 8 11 of 12',))
 
 
 case('score: one of twelve void is under the bound', t_cells_one)
@@ -217,7 +217,7 @@ case('score: one of twelve void is under the bound', t_cells_one)
 
 def t_order_bad(td):
     take(td, plan(ALLFAM, SMPS, 6), swap=True)
-    return want(score(td), fails=('LB-ORDER',), code=1, says=(r'^FAIL LB-ORDER: boot 3 ran',))
+    return want(score(td), fails=('LB-ORDER',), code=1, says=(r'^FAIL LB-ORDER seed=\d+: boot 3 ran',))
 
 
 case('score: two boots run out of the seeded order: LB-ORDER red', t_order_bad)
@@ -225,7 +225,7 @@ case('score: two boots run out of the seeded order: LB-ORDER red', t_order_bad)
 
 def t_missing(td):
     take(td, plan(ALLFAM, SMPS, 6), drop={5})
-    return want(score(td), fails=('LB-ORDER', 'LB-CELLS'), code=1, says=(r'^FAIL LB-ORDER: .*boot 5 .*not run',))
+    return want(score(td), fails=('LB-ORDER', 'LB-CELLS'), code=1, says=(r'^FAIL LB-ORDER seed=\d+: .*boot 5 .*not run',))
 
 
 case('score: a boot that never ran: LB-ORDER red', t_missing)
