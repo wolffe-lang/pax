@@ -339,6 +339,17 @@ ap.add_argument('--host-cpus', type=int, default=0, help='the host CPUs the boot
 ap.add_argument('--expected')
 ap.add_argument('--elf')
 ap.add_argument('--symbols', help='`nm -S` output in a file, in place of --elf (rows-selftest)')
+# the Linux bar (notes/linux-bar.md): the build kind of either kernel, and with --bar the take's per-boot rows
+ap.add_argument('--kernel', default='pax', choices=('pax', 'linux'), help='whose boot the transcript is (build)')
+ap.add_argument('--bar', action='store_true', help='a Linux-bar boot: LB-* rows and SERIAL.lb.json (build)')
+ap.add_argument('--label', default='', help='pax:SHA256[:COMMIT] or linux:RELEASE|VERSION, what the boot must say it ran')
+ap.add_argument('--pin-cpus', default='', help='the host CPUs the vCPU threads were pinned to, vCPU k on the k-th')
+ap.add_argument('--house', default='', help='the housekeeping CPUs: QEMU\'s other threads and the harness')
+ap.add_argument('--cmdline', help='a Linux guest\'s command line, exactly')
+ap.add_argument('--posture', choices=('nokvm', 'kvm'), help='a Linux guest: the hypervisor hidden (nokvm) or its '
+                                                              'paravirtual paths on (kvm)')
+ap.add_argument('--threads', type=int, default=1, help='a Linux guest: threads a core in its declared topology')
+ap.add_argument('--null-bound', type=float, default=0.05, help='LB-NULL: the null batch under this share of one job')
 a = ap.parse_args()
 
 N = a.smp
@@ -1221,6 +1232,312 @@ def wait_check(n):
     return why, share + [info]
 
 
+# --- the Linux bar (notes/linux-bar.md): a build boot's own rows, with --bar ---------------------------------------
+# bench prints `BENCH PLAN jobs=J set=M workloads=W,…` and each END line its ticks; a mix's batch is tagged `mix=W`, the
+# pair mixes (pipe, futex) run J/2 pairs, and each mix batch is followed by `MIX OK|BAD`. build.py writes SERIAL.mtimes
+# (each batch's host seconds), SERIAL.pin (each QEMU thread's affinity read back) and SERIAL.quiet (/proc/stat at each
+# BEGIN and END); a Linux guest's first process (lbinit.c) prints `LB-GUEST` lines. Every LB row is per boot: a boot
+# with any red row is not counted by bar.py (a void boot, said by name), never retimed.
+BAR_PAIRS = ('pipe', 'futex')
+BAR_MIXES = ('spawn', 'pipe', 'futex', 'mem0', 'mem10', 'mem100')
+
+
+def span(n):
+    return '0' if n == 1 else f'0-{n - 1}'
+
+
+def cpu_set(s):
+    out = []
+    for part in str(s or '').split(','):
+        part = part.strip()
+        if not part:
+            continue
+        if '-' in part:
+            lo, hi = part.split('-', 1)
+            out += range(int(lo), int(hi) + 1)
+        else:
+            out.append(int(part))
+    return out
+
+
+def bar_jobs(w, J):
+    return max(1, J // 2) if w in BAR_PAIRS else J
+
+
+def bar_batches():
+    """{(round, jobs, workload): (ticks or None, guest µs)} from the END lines."""
+    b = {}
+    for m in re.finditer(r'^BENCH END round=(\d+) jobs=(\d+)(?: mix=(\S+))? user_us=\S+ sys_us=\S+ maxrss_kib=\S+ '
+                         r'guest_wall_us=(\d+)(?: ticks=(\d+))?$', text, re.M):
+        b[(int(m[1]), int(m[2]), m[3] or 'build')] = (int(m[5]) if m[5] else None, int(m[4]))
+    return b
+
+
+def bar_json(path):
+    p = pathlib.Path(path)
+    if not p.exists() or not p.read_text().strip():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except ValueError:
+        return None
+
+
+def lb_label():
+    kind, _, rest = a.label.partition(':')
+    if kind == 'pax':
+        sha, _, commit = rest.partition(':')
+        got = re.findall(r'^kernel: ([0-9a-f]{7,40}) sha256 ([0-9a-f]{64}), (\d+) bytes$', text, re.M)
+        off = [(c, s) for c, s, _n in got if s != sha or (commit and c != commit)]
+        if not got:
+            fail('LB-LABEL', 'no `kernel: <commit> sha256 <digest>` line: not a PAX kernel\'s boot')
+        elif off:
+            fail('LB-LABEL', f'the booted kernel says sha256 {off[0][1]} ({off[0][0]}), want {sha}'
+                             f'{f" at {commit}" if commit else ""}')
+        else:
+            ok('LB-LABEL', f'PAX at {got[0][0][:12]}, the file the loader gave sha256 {sha[:16]}…, as labelled')
+    elif kind == 'linux':
+        rel, _, ver = rest.partition('|')
+        got = re.findall(r'^LB-GUEST uname (\S+) (.*)$', text, re.M)
+        if not got:
+            fail('LB-LABEL', 'no `LB-GUEST uname` line: the guest\'s first process said nothing')
+        elif got[0] != (rel, ver):
+            fail('LB-LABEL', f'the guest says {got[0][0]} {got[0][1]}, want {rel} {ver}')
+        else:
+            ok('LB-LABEL', f'Linux {rel}, as labelled')
+    else:
+        fail('LB-LABEL', f'no label to hold the boot to (--label {a.label!r})')
+
+
+def lb_guest():
+    def one(key):
+        m = re.search(rf'^LB-GUEST {key} (.*)$', text, re.M)
+        return m[1] if m else None
+    why = []
+    cl = one('cmdline')
+    if a.cmdline is not None and cl != a.cmdline:
+        why.append(f'cmdline `{cl}`, want `{a.cmdline}`')
+    thp = one('thp')
+    if thp is None or '[never]' not in thp:
+        why.append(f'thp {thp}, want [never]')
+    cs = one('clocksource')
+    saw = re.search(r'^LB-GUEST kmsg .*Hypervisor detected: KVM', text, re.M)
+    if a.posture == 'nokvm':
+        if saw:
+            why.append('the kernel saw KVM (`Hypervisor detected: KVM`) with the hypervisor hidden')
+        if cs != 'tsc':
+            why.append(f'clocksource {cs}, want tsc (the hypervisor hidden)')
+    elif a.posture == 'kvm' and not saw:
+        why.append('the kernel did not see KVM with the paravirtual paths on')
+    on, af = one('online'), one('affinity')
+    if on != span(N):
+        why.append(f'online {on}, want {span(N)}')
+    if af != str(N):
+        why.append(f'affinity {af}, want {N}')
+    sib = dict(re.findall(r'^LB-GUEST siblings (\d+) (\S+)$', text, re.M))
+    for i in range(N):
+        want = f'{i & ~1}-{i | 1}' if a.threads == 2 else str(i)
+        got = sib.get(str(i))
+        if got is None or got.replace(',', '-') != want:
+            why.append(f'cpu {i} siblings {got}, want {want}')
+            break
+    pre = re.search(r'^LB-GUEST kmsg .*Dynamic Preempt: (\S+)', text, re.M)
+    if why:
+        fail('LB-GUEST', '; '.join(why[:4]), why[4:])
+    else:
+        ok('LB-GUEST', f'the command line as declared, THP never, clocksource {cs}, {N} online, siblings as declared'
+                       f'{", preemption " + pre[1] if pre else ""}')
+
+
+def lb_window():
+    bad, key = [], None
+    for line in text.split('\n'):
+        mb = re.fullmatch(r'BENCH BEGIN round=(\d+) jobs=(\d+)(?: mix=(\S+))?', line)
+        me = re.fullmatch(r'BENCH END round=(\d+) jobs=(\d+)(?: mix=(\S+))? .*', line)
+        if mb:
+            if key:
+                bad.append(f'{key}: a BEGIN before its END')
+            key = f'round={mb[1]} jobs={mb[2]}' + (f' mix={mb[3]}' if mb[3] else '')
+        elif me and key:
+            key = None
+        elif key:
+            bad.append(f'{key}: `{line}`')
+    if key:
+        bad.append(f'{key}: no END')
+    if bad:
+        fail('LB-WINDOW', f'a line inside a timed window: {bad[0]}', bad[1:4])
+    else:
+        ok('LB-WINDOW', 'no line inside any timed window but its own BEGIN and END')
+
+
+def lb_null(bt, works):
+    if 'null' not in works or 'build' not in works:
+        not_asked(['LB-NULL'], 'the plan has no null batch, or no build to hold it to')
+        return
+    nul = [t for (_r, j, w), (t, _g) in bt.items() if w == 'null' and j == 1 and t]
+    one = [t for (_r, j, w), (t, _g) in bt.items() if w == 'build' and j == 1 and t]
+    if len(nul) != 3 or len(one) != 3:
+        fail('LB-NULL', f'{len(nul)} null and {len(one)} one-job build batches with ticks (3 each)')
+        return
+    share = min(nul) / min(one)
+    if share >= a.null_bound:
+        fail('LB-NULL', f'the null batch (fork, exec, wait and the markers) {100 * share:.1f}% of one build job (under '
+                        f'{100 * a.null_bound:.0f}% wanted): the window times its harness')
+    else:
+        ok('LB-NULL', f'the null batch {100 * share:.1f}% of one build job (under {100 * a.null_bound:.0f}%)')
+
+
+def lb_clocks(bt, hz):
+    host = {}
+    for row in bar_json(f'{a.serial}.mtimes') or []:
+        host[(row[0], row[1], row[2])] = row[3]
+    if not host:
+        fail('LB-CLOCKS', 'no host stamps (SERIAL.mtimes)')
+        return
+    bad, gap = [], 0.0
+    for key in sorted(bt):
+        t, _g = bt[key]
+        hs = host.get(key)
+        if t is None or hs is None:
+            bad.append(f'round={key[0]} jobs={key[1]} {key[2]}: {"no ticks" if t is None else "no host stamp"}')
+            continue
+        gs = t / hz
+        gap = max(gap, abs(hs - gs))
+        if abs(hs - gs) > 0.003 + 0.03 * gs:
+            bad.append(f'round={key[0]} jobs={key[1]} {key[2]}: host {hs:.3f} s, guest {gs:.3f} s')
+    if bad:
+        fail('LB-CLOCKS', f'the host\'s stamps and the guest\'s ticks disagree: {bad[0]}', bad[1:4])
+    else:
+        ok('LB-CLOCKS', f'{len(bt)} batches: the host\'s stamps within 3 ms + 3% of the guest\'s ticks '
+                        f'(the largest gap {1000 * gap:.1f} ms)')
+
+
+def lb_pin():
+    S, H = cpu_set(a.pin_cpus), set(cpu_set(a.house))
+    d = bar_json(f'{a.serial}.pin')
+    if d is None:
+        fail('LB-PIN', 'no SERIAL.pin read-back: the harness pinned nothing, or wrote nothing')
+        return
+    why = []
+    if not KVM:
+        why.append(f'accel {accel() or "not said"}: no processor is held under TCG')
+    if not d.get('self') or not set(cpu_set(d['self'])) <= H:
+        why.append(f'the harness allowed {d.get("self")}, outside the housekeeping {a.house}')
+    snaps = d.get('snapshots', [])
+    if len(snaps) < 2:
+        why.append(f'{len(snaps)} read-backs (after the pinning and at BENCH DONE wanted)')
+    for snap in snaps:
+        vc = 0
+        for t in snap.get('threads', []):
+            m = re.fullmatch(r'CPU (\d+)/KVM', t['name'])
+            al = cpu_set(t['allowed'])
+            if m:
+                k = int(m[1])
+                vc += 1
+                if k >= len(S) or al != [S[k]]:
+                    why.append(f'at {snap["at"]}: CPU {k}/KVM allowed {t["allowed"]}, want {S[k] if k < len(S) else "none"}')
+            elif not set(al) <= H:
+                why.append(f'at {snap["at"]}: {t["name"]} (tid {t["tid"]}) allowed {t["allowed"]}, outside the '
+                           f'housekeeping {a.house}')
+        if vc != N:
+            why.append(f'at {snap["at"]}: {vc} vCPU threads of {N}')
+    if why:
+        fail('LB-PIN', '; '.join(why[:3]), why[3:6])
+    else:
+        ok('LB-PIN', f'vCPU k on host CPU {",".join(map(str, S))}[k], every other QEMU thread and the harness on '
+                     f'{a.house}, read back after the pinning and at the end')
+
+
+def lb_quiet(bt):
+    S, H = set(cpu_set(a.pin_cpus)), set(cpu_set(a.house))
+    d = bar_json(f'{a.serial}.quiet')
+    if d is None:
+        fail('LB-QUIET', 'no SERIAL.quiet: no /proc/stat sample')
+        return
+    samples = {tuple(b['key']): b for b in d.get('batches', [])}
+    missing = [k for k in sorted(bt) if k not in samples]
+    if missing:
+        fail('LB-QUIET', f'no sample for {len(missing)} timed batch(es): {missing[:2]}')
+        return
+    watched = [c for c in d['cpus'] if c not in S and c not in H]
+    share = {}
+    for c in watched:
+        busy = sum(samples[k]['end'][str(c)][0] - samples[k]['begin'][str(c)][0] for k in bt)
+        tot = sum(samples[k]['end'][str(c)][1] - samples[k]['begin'][str(c)][1] for k in bt)
+        share[c] = busy / tot if tot > 0 else 0.0
+    over = [c for c in watched if share[c] >= 0.05]
+    if over:
+        fail('LB-QUIET', 'void: ' + ', '.join(f'cpu {c} busy {100 * share[c]:.1f}%' for c in over) +
+             ' of the timed windows (under 5% wanted): the host was not quiet')
+    elif watched:
+        w = max(watched, key=lambda c: share[c])
+        ok('LB-QUIET', f'{len(watched)} watched processors busy at most {100 * share[w]:.1f}% (cpu {w}) of the timed windows')
+    else:
+        ok('LB-QUIET', 'no processor outside the measured and housekeeping ones to watch')
+
+
+def lb_spin(bt, J, works):
+    if 'spin' not in works:
+        not_asked(['LB-SPIN'], 'the plan has no spin batch')
+        return
+    one = [t for (_r, j, w), (t, _g) in bt.items() if w == 'spin' and j == 1 and t]
+    many = [t for (_r, j, w), (t, _g) in bt.items() if w == 'spin' and j == J and t]
+    if len(one) != 3 or len(many) != 3:
+        fail('LB-SPIN', f'{len(one)} one-worker and {len(many)} {J}-worker spin batches with ticks (3 each)')
+    else:
+        ok('LB-SPIN', f'the spin control: {J} workers {min(many) / min(one):.2f}x one worker\'s wall (printed: the '
+                      f'machine\'s own floor at {N})')
+
+
+def lb_mix(J, works):
+    mixes = [w for w in works if w in BAR_MIXES]
+    if not mixes:
+        return
+    oks = {(int(r), int(j), w) for r, j, w in re.findall(r'^MIX OK round=(\d+) jobs=(\d+) mix=(\S+)$', text, re.M)}
+    bads = [(int(r), int(j), w, s) for r, j, w, s in
+            re.findall(r'^MIX BAD round=(\d+) jobs=(\d+) mix=(\S+) status=(\S+)$', text, re.M)]
+    want = {(r, j, w) for r in range(3) for w in mixes for j in sorted({1, bar_jobs(w, J)})}
+    why = [f'round={r} jobs={j} mix={w}: MIX BAD status={s}' for r, j, w, s in bads]
+    why += [f'round={r} jobs={j} mix={w}: no MIX line' for r, j, w in sorted(want - oks - {b[:3] for b in bads})]
+    if why:
+        fail('LB-MIX', why[0], why[1:4])
+    else:
+        ok('LB-MIX', 'every mix batch checked: ' + ', '.join(
+            f'{w} {bar_jobs(w, J)} {"pairs" if w in BAR_PAIRS else "jobs"}' for w in mixes))
+
+
+def lb_rows(J, works):
+    """The bar's per-boot rows, and SERIAL.lb.json for bar.py (its figures, its reds, whether it counts)."""
+    bt = bar_batches()
+    hz = int(re.search(r'^BENCH TSC-HZ (\d+)$', text, re.M)[1]) if re.search(r'^BENCH TSC-HZ \d+$', text, re.M) else 0
+    lb_label()
+    if a.kernel == 'linux':
+        lb_guest()
+    lb_window()
+    lb_null(bt, works)
+    if hz:
+        lb_clocks(bt, hz)
+    else:
+        fail('LB-CLOCKS', 'no `BENCH TSC-HZ` line')
+    lb_pin()
+    lb_quiet(bt)
+    lb_spin(bt, J, works)
+    lb_mix(J, works)
+    ticks = {}
+    for w in works:
+        jw = bar_jobs(w, J)
+        ticks[w] = {'one': [bt[(r, 1, w)][0] for r in range(3) if (r, 1, w) in bt and bt[(r, 1, w)][0]],
+                    'many': [bt[(r, jw, w)][0] for r in range(3) if (r, jw, w) in bt and bt[(r, jw, w)][0]]}
+    secs = {}
+    for row in bar_json(f'{a.serial}.mtimes') or []:
+        secs[row[2]] = secs.get(row[2], 0.0) + row[3]
+    meta = pathlib.Path(f'{a.serial}.meta')
+    el = re.search(r'^elapsed: ([\d.]+)s$', meta.read_text(errors='replace'), re.M) if meta.exists() else None
+    pathlib.Path(f'{a.serial}.lb.json').write_text(json.dumps({
+        'kernel': a.kernel, 'smp': N, 'jobs': J, 'tsc_hz': hz, 'workloads': works, 'ticks': ticks, 'red': list(red),
+        'counted': not red, 'elapsed': float(el[1]) if el else 0.0, 'batch_secs': secs}) + '\n')
+
+
 # --- the kinds ---------------------------------------------------------------------------------
 p0 = proc('start')
 if a.kind == 'rows':
@@ -1805,37 +2122,54 @@ elif a.kind == 'trace':
                             f'progress completed after each, none once the stop had taken effect, each stop and '
                             f'continue reported, the writer writing again; {figs}')
 elif a.kind == 'build':
-    why = []
-    act = re.findall(r'^BENCH ACTIVE (\S+)$', text, re.M)
-    if N > 1 and (not act or act[0] != str(N)):
-        why.append(f'active {act[0] if act else None} of {N}: one processor runs the jobs')
-    out = re.findall(r'^OUTPUT (\S+) (\S+) trailer-sha1=([0-9a-f]{40})$', text, re.M)
-    expected = json.loads(pathlib.Path(a.expected).read_text()) if a.expected else {}
-    wrong = [o for o in out if expected.get(o[1]) != o[2]]
-    if len(out) != 30 or wrong or len(expected) != 2:
-        why.append(f'{len(out)} outputs (want 30), {len(wrong)} not the oracle\'s: {wrong[:2]}')
-    tp = pathlib.Path(f'{a.serial}.times')
-    times = json.loads(tp.read_text()) if tp.exists() else []
-    one = [t for _r, j, t in times if j == 1]
-    four = [t for _r, j, t in times if j == 4]
-    if 'BENCH DONE' not in text or len(one) != 3 or len(four) != 3:
-        why.append(f'batches timed: {len(one)} of one job, {len(four)} of four (3 each), BENCH DONE '
-                   f'{"seen" if "BENCH DONE" in text else "missing"}')
-        ratio = None
+    # the batches are 1 and J jobs (bench's `BENCH PLAN`; 4 when a bench before it printed none), J the processors or 4
+    # at the least (one processor's batches are the serial control); the Linux bar's plans may run no build at all
+    plan = re.search(r'^BENCH PLAN jobs=(\d+) set=(\d+) workloads=(\S+)$', text, re.M)
+    J = int(plan[1]) if plan else 4
+    works = plan[3].split(',') if plan else ['build']
+    jword = 'four jobs' if J == 4 else f'{J} jobs'
+    if 'build' not in works:
+        not_asked(['SMP-BUILD'], f'the plan runs no build ({",".join(works)})')
     else:
-        ratio = min(four) / min(one)
-    guest = re.findall(r'^BENCH END round=(\d+) jobs=(\d+) .*guest_wall_us=(\d+)', text, re.M)
-    fig = (f'one job {min(one) * 1000:.0f} ms, four jobs {min(four) * 1000:.0f} ms (host, minimum of three), '
-           f'{ratio:.2f}x; guest walls {[(int(j), int(w) // 1000) for _r, j, w in guest]} ms') if ratio else 'no figures'
-    if N > 1 and ratio is not None:
-        if a.scaling == 'gate' and not TIMED:
-            why.append(f'the scaling bound is asked where it cannot hold ({UNTIMED})')
-        elif a.scaling == 'gate' and ratio > 1.6:
-            why.append(f'four jobs took {ratio:.2f} times one job\'s wall (1.6 at most)')
-    if why:
-        fail('SMP-BUILD', why[0], why[1:] + [fig])
-    else:
-        ok('SMP-BUILD', fig + ('' if a.scaling == 'gate' or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
+        why = []
+        if a.kernel == 'linux':
+            cl = re.findall(r'^BENCH CPUS online=(\S+) affinity=(-?\d+)$', text, re.M)
+            if N > 1 and (not cl or cl[0] != (span(N), str(N))):
+                why.append(f'online {cl[0][0] if cl else None} affinity {cl[0][1] if cl else None} of {N}: not every '
+                           f'processor runs the jobs')
+        else:
+            act = re.findall(r'^BENCH ACTIVE (\S+)$', text, re.M)
+            if N > 1 and (not act or act[0] != str(N)):
+                why.append(f'active {act[0] if act else None} of {N}: one processor runs the jobs')
+        out = re.findall(r'^OUTPUT (\S+) (\S+) trailer-sha1=([0-9a-f]{40})$', text, re.M)
+        expected = json.loads(pathlib.Path(a.expected).read_text()) if a.expected else {}
+        wrong = [o for o in out if expected.get(o[1]) != o[2]]
+        nout = 2 * 3 * (1 + J)
+        if len(out) != nout or wrong or len(expected) != 2:
+            why.append(f'{len(out)} outputs (want {nout}), {len(wrong)} not the oracle\'s: {wrong[:2]}')
+        tp = pathlib.Path(f'{a.serial}.times')
+        times = json.loads(tp.read_text()) if tp.exists() else []
+        one = [t for _r, j, t in times if j == 1]
+        four = [t for _r, j, t in times if j == J]
+        if 'BENCH DONE' not in text or len(one) != 3 or len(four) != 3:
+            why.append(f'batches timed: {len(one)} of one job, {len(four)} of {J} (3 each), BENCH DONE '
+                       f'{"seen" if "BENCH DONE" in text else "missing"}')
+            ratio = None
+        else:
+            ratio = min(four) / min(one)
+        guest = re.findall(r'^BENCH END round=(\d+) jobs=(\d+) user_us=.*guest_wall_us=(\d+)', text, re.M)
+        fig = (f'one job {min(one) * 1000:.0f} ms, {jword} {min(four) * 1000:.0f} ms (host, minimum of three), '
+               f'{ratio:.2f}x; guest walls {[(int(j), int(w) // 1000) for _r, j, w in guest]} ms') if ratio else 'no figures'
+        gated = a.scaling == 'gate' and J == 4  # the 1.6 bound is four jobs' (the scaling hold's), printed at any other J
+        if N > 1 and ratio is not None:
+            if gated and not TIMED:
+                why.append(f'the scaling bound is asked where it cannot hold ({UNTIMED})')
+            elif gated and ratio > 1.6:
+                why.append(f'four jobs took {ratio:.2f} times one job\'s wall (1.6 at most)')
+        if why:
+            fail('SMP-BUILD', why[0], why[1:] + [fig])
+        else:
+            ok('SMP-BUILD', fig + ('' if gated or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
     # px166 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
     # three windows summed, printed (KLOCK-WAIT, KLOCK-HOLDS), never gated here (KLOCK-LEDGER is the ledger kind's)
     snaps, locks = {}, {}
@@ -1911,6 +2245,8 @@ elif a.kind == 'build':
                 ok('MM-BUILD-USE', txt + '; printed, not gated)')
     else:
         not_asked(['MM-OFF-KLOCK', 'MM-BUILD-USE'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
+    if a.bar:
+        lb_rows(J, works)
 
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
