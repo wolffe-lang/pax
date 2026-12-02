@@ -1221,7 +1221,7 @@ def quiet_file(n, mtimes, busy=None):
     return json.dumps({'cpus': cpus, 'batches': b})
 
 
-def bar_case(name, n, passes, fails, kernel='pax', pin=None, quiet=None, mt=None, why=None, says=None, **kw):
+def bar_case(name, n, passes, fails, kernel='pax', pin=None, quiet=None, mt=None, why=None, says=None, args=(), **kw):
     text, bt, mtimes = bar_text(n, kernel=kernel, **kw)
     mtimes = mt if mt is not None else mtimes
     a = ['--kind', 'build', '--smp', str(n), '--expected', 'expected.json', '--kernel', kernel, '--bar',
@@ -1230,7 +1230,7 @@ def bar_case(name, n, passes, fails, kernel='pax', pin=None, quiet=None, mt=None
           ['--label', f'linux:{LREL}|{LVER}', '--cmdline', LCMD, '--posture', 'nokvm', '--threads', '2' if n == 16 else '1'])
     extra = {'serial.log.mtimes': mtimes, 'serial.log.pin': pin if pin is not None else pin_file(n),
              'serial.log.quiet': quiet if quiet is not None else quiet_file(n, mtimes)}
-    case(name, text, a, passes, fails, files={'times': bt, 'extra': extra}, why=why, says=says)
+    case(name, text, a + list(args), passes, fails, files={'times': bt, 'extra': extra}, why=why, says=says)
 
 
 B3 = {'SMP-BUILD', 'LB-LABEL', 'LB-WINDOW', 'LB-NULL', 'LB-CLOCKS', 'LB-PIN', 'LB-QUIET', 'LB-SPIN'}
@@ -1284,6 +1284,11 @@ bar_case('bar: the efficiency core 19 busy 30%: LB-QUIET red', 16, B3 - {'LB-QUI
          quiet=quiet_file(16, bar_text(16)[2], busy={19: 0.30}), why=r'cpu 19 busy 30\.0%')
 bar_case('bar: 4% busy on a watched processor is under the bound', 4, B3, set(),
          quiet=quiet_file(4, bar_text(4)[2], busy={3: 0.04}), says=r'^PASS LB-QUIET .*at most 4\.0% \(cpu 3\)')
+bar_case('bar: --watch limits LB-QUIET to the named processors (a block-held dry)', 4, B3, set(),
+         quiet=quiet_file(4, bar_text(4)[2], busy={12: 0.50, 3: 0.02}), args=('--watch', '1,3,5,7'),
+         says=r'^PASS LB-QUIET .*4 watched processors busy at most 2\.0% \(cpu 3\)')
+bar_case('bar: --watch still sees a busy watched processor', 4, B3 - {'LB-QUIET'}, {'LB-QUIET'},
+         quiet=quiet_file(4, bar_text(4)[2], busy={5: 0.20}), args=('--watch', '1,3,5,7'), why=r'void: cpu 5 busy 20\.0%')
 bar_case('bar: no /proc/stat sample for a batch: LB-QUIET red', 4, B3 - {'LB-QUIET'}, {'LB-QUIET'},
          quiet=json.dumps({'cpus': list(range(20)), 'batches': []}), why=r'no sample for')
 bar_case('bar: a vCPU thread on two CPUs: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'},
