@@ -1897,6 +1897,16 @@ pub fn mm_give_self(saved: u64) {
     }
 }
 
+/// pax#631: whether `w`, the word `mm_take` gave thread `s`, is in the area
+/// of `s`'s own leader: then an exec's `exec_alone` moves that area to the
+/// caller and the word is given back where it then lies (`mm_give_self`).
+/// A vfork child runs in its parent's space, so its take is its parent's
+/// word, which no exec moves: given back by its address (`mm_give`).
+pub fn mm_word_is_leaders(s: u64, w: u64) -> bool {
+    let l = field(s, offset_of(Thread, lead))
+    has_area(l) && w == own_area(l) + A_MM * 8
+}
+
 /// px166 (stage 3a, unit 2): `mm_take`'s word given back (nothing for a
 /// nested take, nor for a refusal).
 pub fn mm_give(w: u64, saved: u64) {
