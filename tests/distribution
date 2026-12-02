@@ -197,6 +197,11 @@ def check(blob):
     # px130: dmesg, tools/mkdmesg's bytes, root's 0755.
     assert rows['bin/dmesg'][0][1] == 0o100755 and rows['bin/dmesg'][0][2:4] == [0, 0], 'image-dmesg-mode'
     assert rows['bin/dmesg'][1] == (identity/'dmesg/dmesg').read_bytes(), 'image-dmesg-bytes'
+    # 6.9: fsck.ext2, tools/mkfsck's static offline checker, root's 0755 in both images: a stick's live entry
+    # checks an unmounted root (`fsck.ext2 -fn`) before anything is copied from it (the reinstall sheet; pax#621).
+    assert 'bin/fsck.ext2' in rows, 'image-fsck-ext2'
+    assert rows['bin/fsck.ext2'][0][1] == 0o100755 and rows['bin/fsck.ext2'][0][2:4] == [0, 0], 'image-fsck-ext2-mode'
+    assert rows['bin/fsck.ext2'][1] == (identity/'fsck/fsck.ext2').read_bytes(), 'image-fsck-ext2-bytes'
     # px133: logd and last, tools/mklogd's bytes, root's 0755; lastb a symbolic link to last; logd's
     # boot hook, user/pax-boot.d/logd's bytes, 0755.
     for name in ('logd', 'last'):
