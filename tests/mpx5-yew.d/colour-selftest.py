@@ -39,6 +39,18 @@ def main():
         ('key-judge-accepts-up', lambda m: m.key_bytes(b'\x1b[1;7A', 'up')),
         ('key-judge-accepts-down', lambda m: m.key_bytes(b'\x1b[1;7B', 'down')),
         ('yew-default-foreground-observed', lambda m: m.foregrounds(frame(b'\x1b[37m')) is not None),
+        ('yew-default-judge-accepts-theme16', lambda m: m.default_keyword_colour(
+            frame(b'\x1b[1;95m').replace(b'38;2;200;204;212', b'37'))),
+        ('yew-default-judge-rejects-old-theme', lambda m: not m.default_keyword_colour(
+            frame(b'\x1b[1;97m').replace(b'38;2;200;204;212', b'37'))),
+        ('yew-default-judge-rejects-wrong-plain', lambda m: not m.default_keyword_colour(
+            frame(b'\x1b[1;95m').replace(b'38;2;200;204;212', b'31'))),
+        ('yew-default-judge-rejects-overwrite', lambda m: not m.default_keyword_colour(
+            frame(b'\x1b[1;95m').replace(b'38;2;200;204;212', b'37') + b'\x1b[4;5H\x1b[37mif')),
+        ('yew-default-judge-rejects-statusline', lambda m: not m.default_keyword_colour(
+            frame(b'\x1b[1;95m', row=50).replace(b'38;2;200;204;212', b'37'))),
+        ('yew-default-judge-rejects-osc', lambda m: not m.default_keyword_colour(
+            b'\x1b]0;' + frame(b'\x1b[1;95m').replace(b'38;2;200;204;212', b'37') + b'\x07')),
     ]
     for name, check in cases:
         try:
