@@ -198,6 +198,7 @@ use block
 use frames
 use journal
 use log
+use scratch
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -389,11 +390,10 @@ const V_EXT: u64 = 44 // 1: an `ext4` mount of the extent profile (read-only, V_
 const V_XSAID: u64 = 45 // damage lines naming an inode (an extent volume's, an ext4 flag's on ext2/ext3; XSAY at most)
 const XSAY: u64 = 16
 
-// The module's frame: VOLS records, then the name scratch (256 bytes at
-// SCRATCH), and a second frame of zeros for holes.
-const SCRATCH: u64 = 2048
-/// px66: the last `probe`'s label (16 bytes), after the scratch.
-const PROBED: u64 = 2304
+// The module's frame: VOLS records; and a second frame of zeros for
+// holes. A directory entry's name (256 bytes) and the last `probe`'s label
+// (px66, 16 bytes) are the calling processor's (kernel/scratch's NAME and
+// LABEL).
 
 var state: u64 = 0
 var zeros: u64 = 0
@@ -2022,7 +2022,8 @@ pub fn recovered(v: u64) -> u64 {
 /// px66: whether device `dev` holds an ext2 superblock (its magic), and
 /// then its UUID (s_uuid, 16 bytes at 0x68, as two big-endian words in
 /// the order mkfs and blkid print it) and its label (s_volume_name, 16
-/// bytes at 0x78), kept for `probed_label`: kernel/fstab's `UUID=` and
+/// bytes at 0x78), kept for `probed_label` (this processor's, for the same
+/// call): kernel/fstab's `UUID=` and
 /// `LABEL=` (blkid(8)'s names for them). The buffer is forgotten again.
 /// A device of fewer than 4 sectors has none (nothing is asked).
 pub fn probe(dev: u64) -> (bool, u64, u64) {
@@ -2047,7 +2048,7 @@ pub fn probe(dev: u64) -> (bool, u64, u64) {
     }
     k = 0
     while k < 16 {
-        w8(base() + PROBED + k, r8(p + SB_LABEL + k))
+        w8(scratch.addr(scratch.LABEL) + k, r8(p + SB_LABEL + k))
         k += 1
     }
     block.forget(dev)
@@ -2069,10 +2070,10 @@ pub fn has_journal(dev: u64) -> bool {
     j
 }
 
-/// px66: byte `i` (below 16) of the label the last `probe` found: 0
-/// past its end (the field is NUL-padded).
+/// px66: byte `i` (below 16) of the label the last `probe` on this
+/// processor found: 0 past its end (the field is NUL-padded).
 pub fn probed_label(i: u64) -> u64 {
-    if i >= 16 { 0 } else { r8(base() + PROBED + i) }
+    if i >= 16 { 0 } else { r8(scratch.addr(scratch.LABEL) + i) }
 }
 
 /// Whether volume `v` is mounted.
@@ -3372,7 +3373,7 @@ pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
 
 /// The first entry of directory `d` at or after byte `pos` that is not
 /// `.` or `..` (LOOKUP_BAD for an extent volume's damage): (its inode, 0 at the end; its type byte; its name, copied
-/// to the module's scratch; the name's length; the position after it).
+/// to this processor's scratch; the name's length; the position after it).
 pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
     let b = bs(v)
     let sz = size(v, d)
@@ -3401,7 +3402,7 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
                 }
                 if o >= want && r32(a + o) != 0 && !is_dot(a + o) {
                     let nl = r8(a + o + 6)
-                    let s = base() + SCRATCH
+                    let s = scratch.addr(scratch.NAME)
                     copy_bytes(s, a + o + 8, nl)
                     return (r32(a + o), r8(a + o + 7), s, nl, fb * b + o + rl)
                 }
@@ -3414,7 +3415,7 @@ pub fn entry_at(v: u64, d: u64, pos: u64) -> (u64, u64, u64, u64, u64) {
     (0, 0, 0, 0, sz)
 }
 
-/// The name directory `d` gives inode `c`, copied to the module's
+/// The name directory `d` gives inode `c`, copied to this processor's
 /// scratch: (its address, its length), or (0, 0).
 pub fn name_of(v: u64, d: u64, c: u64) -> (u64, u64) {
     var pos: u64 = 0
