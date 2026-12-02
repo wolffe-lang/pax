@@ -246,7 +246,7 @@ first program it prints how long its boot took and how much of that the console 
 | lope, aspen, lobo | the directory jumper, tree(1), the web server | `d65bb03c`, `096245c8`, `39788b86` |
 | clef | the assembler in wolf, opt-in at `/usr/bin/clef` of the dev image | `user/clef.pin` |
 | ligature | the linker in wolf, `/usr/bin/ligature` of the dev image, beside lld (lld stays the default) | `user/ligature.pin`, `8594073c` |
-| pack, cub, trail | three wolf games, installed by the installer into `~/Games/` with their source | `27848095`, `6a1db765`, `24099a81` (engines `aa6c4dc0`, `74b89744`, `57870143`) |
+| pack, cub, trail | three wolf games, installed by the installer into `~/Games/` with their source | `d6fd1ffb`, `16c42302`, `b51d854d` (engine `a3d39ae2` for all three) |
 
 `yew` carries its syntax engine, seven built-in definitions (including `.lu`) and themes inside the binary;
 no extra runtime directory or definition files need installing. `tools/mkyew` builds it with its own wolf 0.2.36
@@ -277,8 +277,9 @@ Every program is built from its own tree, static, and pinned by commit or by dig
 each. `tools/mkdistribution VERIFIED_BASE.cpio BUILT_INPUTS NEW_OUT` assembles both image variants at one clean
 commit: it rebuilds the kernel and the installer, verifies the supplied program outputs, and keeps only the unchanged
 compiler and linker bundle from the digest-pinned prior dev payload. Every packed file has a build-time digest
-inventory. trail is held at its pin until the [glyph-probe mismatch](https://github.com/wolffe-lang/trail/issues/8)
-is resolved. Every ELF process starts with a fixed 1 MiB initial stack, which `RLIMIT_STACK` reports.
+inventory. trail's pinned commit measures U+259B, which its glyph list names, so the
+[glyph-probe mismatch](https://github.com/wolffe-lang/trail/issues/8) no longer holds it back. Every ELF process
+starts with a fixed 1 MiB initial stack, which `RLIMIT_STACK` reports.
 
 `tools/mkdistribution --latest[=OVERLAYS] VERIFIED_BASE.cpio NEW_OUT` builds the same two images from what is newest
 instead of from the pins: every program's tree at its repository's trunk head when the build starts, lupin at its
