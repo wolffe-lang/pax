@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The games at their current commits, on one engine**. pack d6fd1ffb, cub 16c42302 and trail b51d854d, all on
+  lair a3d39ae2 (wolf 0.2.42, lupin 0.1.63), replace pack 27848095, cub 6a1db765 and trail 24099a81 on three older
+  engines; every game binary changes. The engine fetches its toolchain through a download retried through any error
+  and bounded in time, and `tools/mkgames` now refuses an engine whose fetch is not (the old ones were not: GitHub's
+  HTTP 618 stopped a build). cub gains its saves list and main menu, 25 score parts (its WAVs, about 88 MB, written at
+  each start; silent on PAX, which has no player) and new areas; trail gains its scatter and carry-away scenes and
+  measures U+259B, so it is no longer held at its pin. The glyph list grows to 273 code points, all already in the
+  font. `tests/mpx6-games` states the keyboard each game negotiates (cub asks for the kitty keyboard protocol and
+  PAX's console gives no answer; pack and trail ask nothing) and types cub's own start to its title (G7). Rows:
+  tests/mpx6-games (G0-G7), tools/mkgames; notes/games-lair-a3d39ae2.md.
+
 - **Bounded admission for extent-volume transactions, behind a test entry**. The journal of an extent volume can
   admit one whole metadata operation at a time: the caller plans its distinct blocks, frees and groups; admission
   refuses with EFBIG past 128 distinct metadata blocks, 256 revocations or 64 guarded groups (alone, or with the
