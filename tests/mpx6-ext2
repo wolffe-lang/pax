@@ -101,8 +101,14 @@
 #      short listing, with untouched files before and after reading right;
 #      each unserved superblock feature bit and each unclean or journal-map
 #      state refused by name (a journal past 64 pieces or on the inode table
-#      too); every disk byte-identical after its boot. Also: `ext4` in fstab
-#      and as `rootfstype=` (the image is `/`, read-only), a root with no type
+#      too); a volume whose journal needs recovery (needs_recovery, or s_start
+#      on a log with no transaction) recovered at the mount and read as made,
+#      its image after the boot byte for byte the one the fixture predicts,
+#      held to pinned e2fsck -fn (notes/ext4-recovery.md); every other disk
+#      byte-identical after its boot. Also: `ext4` in fstab and as
+#      `rootfstype=` (the image is `/`, read-only; and a root with a committed
+#      log, recovered at the root's mount, /small read as the log wrote it),
+#      a root with no type
 #      kept on the initramfs as today, the unknown-type lines naming ext4, a
 #      default `mke2fs -t ext4` image refused by name, reads past the cache's
 #      512 buffers, two readers at once, chains of depth 3, 4 and 5, an
