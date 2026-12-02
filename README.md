@@ -1048,6 +1048,11 @@ count ext2 and ext3 can name in one bit a block and three bytes an inode (about 
 journals up to 1 GiB, and refuses more than 1,073,741,824 inodes or 1,048,576 groups by name. See `docs/BOOT.md`,
 "Checking a volume from rescue".
 
+Both images carry it as `/bin/fsck.ext2`, so a stick's live entry can check a machine's root before anything is
+copied from it: `fsck.ext2 -fn /dev/sda2` opens it read-only and repairs nothing (exit 0 clean, 4 findings left, 8
+when the device cannot be opened). PAX takes no power-button event yet (pax#621): the button is a power cut, which a
+journalled root replays at the next mount and an ext2 root keeps as `not cleanly unmounted`. `poweroff` ends cleanly.
+
 ## Tests
 
 Every suite is a script under `tests/` that builds images, boots them under QEMU and asserts the serial log, the exit
