@@ -11,12 +11,18 @@ ROW = runpy.run_path(str(Path(__file__).with_name('colour.py')))
 def report_keys(data, route):
     match = re.search(rb'P: typed: ([0-9a-f ]+)\r?\n', data)
     got = bytes.fromhex(match[1].decode()) if match else b''
-    complete = len(got) == 13 and got[-1:] == b'.'
+    expected = [('ctrl-alt-up', b'\x1b[1;7A'), ('ctrl-alt-down', b'\x1b[1;7B'),
+                ('shift-tab', b'\x1b[Z'), ('right-shift-tab', b'\x1b[Z'),
+                ('tab', b'\t'), ('ctrl-tab', b'\t'), ('alt-tab', b'\x1b\t'),
+                ('ctrl-shift-tab', b'\t')]
+    complete = len(got) == sum(len(value) for _, value in expected) + 1 and got[-1:] == b'.'
     passed = True
-    for index, direction in enumerate(('up', 'down')):
-        value = got[index * 6:(index + 1) * 6]
-        good = complete and ROW['key_bytes'](value, direction)
-        print(('PASS ' if good else 'FAIL ') + f'key-ctrl-alt-{direction}-{route} got={value.hex()}', flush=True)
+    offset = 0
+    for name, want in expected:
+        value = got[offset:offset + len(want)]
+        offset += len(want)
+        good = complete and value == want
+        print(('PASS ' if good else 'FAIL ') + f'key-{name}-{route} got={value.hex()}', flush=True)
         passed = good and passed
     return passed
 
