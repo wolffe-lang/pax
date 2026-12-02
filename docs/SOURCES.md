@@ -2725,3 +2725,15 @@ its engine are the organisation's own repositories, read and built unmodified by
 | wolf-lang's `CHANGELOG.md` at `v0.2.42`, the entries 0.2.36 to 0.2.42 | 0.2.42 | what the new compiler's programs ask of Linux at start and of a terminal (`RAW_LF`) |
 | PAX's own `tests/mpx6-games`, its `compare.py`, `tools/mkgames`, `tools/ps2-session`, `tools/ci-plan`, `kernel/tree` (the writable tree's cap), `kernel/user`'s call table, the console's entries in `README.md`, `kernel/README.md` and `notes/px58-yew-on-pax.md`, `notes/px125-multiplexer-readiness.md` (B4: no answer to `CSI ? u`) | this tree | the rows the move must keep, the console's answer to cub's query, and the room cub's WAVs take |
 | the games suite's serial logs from the hosted run at the previous pins (pax#615's tier-all run) | binary | cub's query written three times there and no push after it: the console's answer measured before the move |
+
+## The games built from PAX's cache: lair and the engine's toolchain archives fetched once
+
+No game's or engine's source was changed. The games' and the engine's own tools were read for the inputs they
+document, and are run unmodified with them.
+
+| source | version | read, for |
+|---|---|---|
+| the games' `tools/fetch-lair` (one file in all three: pack `d6fd1ffb`, cub `16c42302`, trail `b51d854d`) | the pins | `LAIR_GIT`, the source it takes in place of GitHub, and its check that the commit staged is the pin's |
+| `wolffe-lang/lair` `a3d39ae29854f8ae970fe28bb7b9a9ab3c20a3f8`: `tools/fetch-toolchain`, `tools/lib-toml.sh`, `wolf-toolchain.toml` | the pin | `LAIR_ARCHIVE_DIR` and the archive names it looks for there (`<name>-<version>-<target>.tar.gz`), its digest check either way, `host_target` and `toml_value` (which tools/mkgames calls to name and hold the archives as the engine does), and its std fetch, which has no local source (lair#44) |
+| PAX's own `tools/fetch-retry`, `tests/fetch-retry-selftest` (R9, R11, U9) and the games build's log in the head record of the games' move | this tree | where a source fetch and a download must go, and what a games build fetched before this change (lair 3 times, each archive 3 times, wolf-std 3 times) |
+| git's own documentation of `uploadpack.allowAnySHA1InWant` (`git help config`) | git 2.50 | a fetch by commit from the cache's bare repository, which a ref there also allows |
