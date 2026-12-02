@@ -1401,7 +1401,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     // a vfork child's take is its parent's word (the space it ran in), which
     // the exec does not move: that one is given back by its address
     let (mw, ms) = sched.mm_take(sched.self_slot())
-    let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
+    let moves = mw != 0 // plant selfgive (pax#631): every exec gives back its own area's word, a vfork parent's left held
     sched.exec_alone()
     let na = area()
     cred.exec(na, eu, eg) // px39: the saved and file-system ids become the effective ids; px103: raised by the file's set-ID bits
