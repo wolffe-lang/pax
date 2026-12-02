@@ -230,7 +230,7 @@ def run_take(order, images, cpus, outdir, timeout=300, watch=None, deadline=None
         im = fam['images'][b['image']]
         kernel, n = fam['kernel'], b['smp']
         linux = kernel.startswith('linux')
-        iso = im['iso'][fixture_of[n]]
+        iso = (images['families']['P']['images'][b['image']] if kernel == 'linux' else im)['iso'][fixture_of[n]]  # plant
         c = cpus['smp'][str(n)]
         word = cpus['pv_cpu_word'] if kernel == 'linux-pv' else cpus['cpu_word']
         serial = outdir / f'boot-{b["i"]:03d}-{b["family"]}-{b["image"]}-{n}.log'
