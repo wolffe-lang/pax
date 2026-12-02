@@ -57,6 +57,15 @@ glyph with no pixel or every pixel lit).
       the bytes after the line holding MARK to the next prompt: no
       `38;5;` colour and no code point above U+00FF (the plain tier);
       `rich` instead of `plain` as the first word asks the opposite.
+  compare.py keyboard LOG MARK unanswered|none [NAME]
+      the bytes from MARK (a typed command) to the next prompt: the kitty
+      keyboard protocol's query `CSI ? u` written at least once and
+      neither its push `CSI > flags u` nor its pop `CSI < u` after it
+      (`unanswered`: the console gave no answer, so the game read keys
+      as a terminal without key-up sends them), or none of the three
+      (`none`: a game on the legacy input path); with NAME, no
+      `t TICK exact` line in what `cat NAME` printed last (the game
+      recorded no exact keyboard mode).
 Each prints PASS or FAIL lines and exits 0 when every row held, 1
 otherwise, 2 on a usage error."""
 import pathlib
@@ -370,6 +379,45 @@ def main():
         ok = plain if a[0] == 'plain' else (not plain)
         print('%s %s: %d bytes after %r: %d code points above U+00FF, %d 256-colour SGRs: the %s tier' % (
             'PASS' if ok else 'FAIL', a[0], len(seg), a[2], len(high), c256, 'plain' if plain else 'rich'))
+    elif a[0] == 'keyboard' and len(a) in (4, 5) and a[3] in ('unanswered', 'none'):
+        log, mark, want = a[1], a[2].encode(), a[3]
+        data = pathlib.Path(log).read_bytes()
+        i = data.find(mark)
+        if i < 0:
+            die('%r is not in %s' % (mark, log))
+        seg = data[data.find(b'\n', i) + 1:]
+        e = seg.find(b'$ ')
+        seg = seg[:e] if e >= 0 else seg
+        query = seg.count(b'\x1b[?u')
+        push = len(re.findall(rb'\x1b\[>[0-9]*u', seg))
+        pop = len(re.findall(rb'\x1b\[<[0-9]*u', seg))
+        why = []
+        if want == 'unanswered' and query == 0:
+            why.append('no keyboard query written')
+        if want == 'none' and query:
+            why.append('a keyboard query written')
+        if push:
+            why.append('the console answered the keyboard query (a push followed)')
+        if pop:
+            why.append('a pop written')
+        said = '%d kitty keyboard quer%s (CSI ? u), %d push%s, %d pop%s after %r' % (
+            query, 'y' if query == 1 else 'ies', push, '' if push == 1 else 'es', pop, '' if pop == 1 else 's', a[2])
+        if len(a) == 5:
+            text = data.decode('utf-8', 'replace').replace('\r', '')
+            k = text.rfind('cat ' + a[4] + '\n')
+            rec = text[k:] if k >= 0 else ''
+            f = rec.find('$ ', 1)
+            rec = rec[:f] if f >= 0 else rec
+            if k < 0:
+                why.append('no `cat %s` in the log' % a[4])
+            elif re.search(r'^t \d+ exact\b', rec, re.M):
+                why.append('%s records an exact keyboard mode' % a[4])
+            else:
+                said += '; %s records no exact keyboard mode' % a[4]
+        ok = not why
+        print('%s keyboard: %s%s' % ('PASS' if ok else 'FAIL', said,
+                                     (': ' + '; '.join(why)) if why else
+                                     (': the console did not answer' if want == 'unanswered' else ': the legacy input path')))
     else:
         die(__doc__)
     sys.exit(0 if ok else 1)
