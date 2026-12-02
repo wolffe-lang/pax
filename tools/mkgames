@@ -14,7 +14,11 @@
 #   - the engine staged by the game's own `tools/fetch-lair` (the commit
 #     fetched is the pin's or it refuses), and that staged tree held to
 #     the engine's archive file by file, so the engine source shipped is
-#     the engine source compiled;
+#     the engine source compiled. Its source is PAX_CACHE/lair.git, handed
+#     in as fetch-lair's own LAIR_GIT: a bare repository that
+#     tools/fetch-retry fills with engine-commit once, a ref
+#     (refs/pins/<commit>) keeping it, so a build reads lair from the
+#     network once at most, retried, and a second build not at all;
 #   - the engine refused unless its toolchain fetch retries through any
 #     error, bounded: `.lair/tools/fetch-toolchain` downloads through
 #     `fetch_url`, whose command (`.lair/tools/lib-fetch.sh`'s
@@ -63,6 +67,18 @@ archive() { # repo rev digest -> path of the verified archive in PAX_CACHE
     printf '%s\n' "$arc"
 }
 
+lair_repo() { # rev -> PAX_CACHE's bare repository holding lair at rev
+    local rev=$1 d=$PAX_CACHE/lair.git
+    if ! git -C "$d" rev-parse -q --verify "refs/pins/$rev^{commit}" > /dev/null 2>&1; then
+        [ -d "$d" ] || git init -q --bare "$d" || die "cannot make $d"
+        git -C "$d" config uploadpack.allowAnySHA1InWant true
+        "$PAX_ROOT/tools/fetch-retry" "$d" https://github.com/wolffe-lang/lair "$rev" "$rev" >&2 \
+            || die "cannot fetch lair $rev"
+        git -C "$d" update-ref "refs/pins/$rev" "$rev"
+    fi
+    printf '%s\n' "$d"
+}
+
 : > "$out/games.sha256.part"
 : > "$out/sums.txt.part"
 {
@@ -94,7 +110,8 @@ for row in "${rows[@]}"; do
     tar -xzf "$earc" -C "$w/engine" --strip-components=1
     pin=$(sed -n 's/^\([0-9a-f]\{40\}\).*/\1/p' "$w/src/lair.pin" | head -1)
     [ "$pin" = "$erev" ] || die "$name: its lair.pin names $pin, games.txt says $erev"
-    (cd "$w/src" && sh tools/fetch-lair) >&2
+    lrepo=$(lair_repo "$erev")
+    (cd "$w/src" && LAIR_GIT=$lrepo sh tools/fetch-lair) >&2
     [ "$(cat "$w/src/.lair/LAIR-REV")" = "$erev" ] || die "$name: the staged engine is not $erev"
     diff -r -x LAIR-REV "$w/engine" "$w/src/.lair" >&2 \
         || die "$name: the engine fetch-lair staged differs from lair's archive at $erev"
