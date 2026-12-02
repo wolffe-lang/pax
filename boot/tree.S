@@ -11,6 +11,9 @@
                       frames held and the cap, the free inodes' list,
                       the page of zeros a hole reads as, the refusals
                       counted (kernel/tree names each word)
+     pax_scratch      1024 bytes for each of 64 processors (kernel/smp's
+                      MAX): the file system's call-scoped words, each
+                      processor's own (kernel/scratch names each word)
 
      pax_tree_copy(dst, src, bytes)   copy `bytes` from src to dst,
                                       upwards (the two never overlap: a
@@ -59,5 +62,9 @@ pax_tree_zero:
         .globl pax_tree_state
 pax_tree_state:
         .zero 256
+        .p2align 6
+        .globl pax_scratch
+pax_scratch:
+        .zero 1024 * 64
 
         .section .note.GNU-stack, "", @progbits
