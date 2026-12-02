@@ -12,11 +12,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   in, the fd/ entry its walk followed, the request record a disk is handed, raw I/O's bounce frames, the partition
   table reader's position and sector frame, `/proc/partitions`' sink, the disk, device or controller a driver has
   selected, and the name or label ext2 hands back. Each is now the calling processor's (kernel/scratch, 1 KiB a
-  processor; `pax_kbuf` 8 KiB a processor), and ext2's write-span memo is a parameter of `wrote`. Nothing leaves the
-  lock and no call behaves differently, but a processor's first BLKRRPART takes a sector frame and answers -ENOMEM
-  when none is free. `.bss` grows by 576 KiB (144 frames at boot). tests/mpx6-smp's new static row, FS-CENSUS, holds
-  every item of the file system's shared state to its line and guard in notes/fs-census.tsv; it was red on exactly
-  these 26 items before they moved. notes/smp-fs-scratch.md says more.
+  processor; `pax_kbuf` 8 KiB a processor), and ext2's write-span memo is a parameter of `wrote`; the partition
+  table reader's sector frame is each disk's, taken at boot. Nothing leaves the lock and no call behaves
+  differently. `.bss` grows by 576 KiB, and the frames free at boot fall by 151. tests/mpx6-smp's new static row,
+  FS-CENSUS, holds every item of the file system's shared state to its line and guard in notes/fs-census.tsv; it was
+  red on exactly these 26 items before they moved. notes/smp-fs-scratch.md says more.
 - **ext3 journal replay checks the whole log before its first write** (pax#604; the sequence wrap is pax#418). An
   ext3 mount whose journal holds transactions now runs the extent path's replay preflight, the one replay both paths
   share: the committed prefix is walked whole, with sequences counted as ordinals across the 32-bit wrap, and only then
