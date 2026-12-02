@@ -42,7 +42,7 @@ EXT2 = "ext2"
 OVERLAP = (EXT2, "two logical ranges of the journal on one physical block")
 LAYOUT = (EXT2, "a logged copy changes the volume's layout")
 BIG = (EXT2, "a journal past 262144 blocks")
-INDIRECT = (EXT2, "the test entry's replay serves an extent-mapped journal only")
+INDIRECT = (EXT2, "replay serves an extent-mapped journal only")  # the test entry's and the ext4 mount's words alike
 BARRIER = (EXT2, "journal requires a device flush barrier before writes")
 
 
