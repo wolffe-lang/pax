@@ -1,0 +1,90 @@
+# The file system's call-scoped words, each processor's (written before the first change)
+
+Base: trunk `27589292` (the extent journal's replay preflight merged). This is the step before any of the file
+system runs off the kernel lock. No path leaves the lock, no lock word is added, and nothing a call does changes.
+Nothing here is a timing claim.
+
+## Why
+The file system (kernel/tree, files, volume, ext2, journal, block, pty, console and the disk drivers) runs under the
+one kernel lock and locks nothing itself. Most of what it keeps is shared state the lock guards: the tree's inodes,
+the buffer cache, a volume's records. A few words are different. They belong to one call, from its first write to
+its last read, and were global only because one call ran at a time: the path a call copies in, a driver's selected
+disk. Once two calls run at once these are a race whatever lock guards the rest. So they become each call's or each
+processor's own first, while the kernel lock still makes the change invisible.
+
+## What moved
+Eleven rows, 26 items:
+
+| row | items | now |
+|---|---|---|
+| F9 | `pax_kbuf` (boot/user.S, 8 KiB) and its accessors | 8 KiB for each processor; `raw()` adds `percpu.index() × 8192`; no caller changes |
+| F10 | files' `fdl_area`, `fdl_fd`, `fdl_last` | scratch FDL_AREA, FDL_FD, FDL_LAST |
+| E5 | ext2's `V_SPAN_BLK`, `V_SPAN_VA` (a volume's memo of the last `wspan`) | gone: `wrote(v, blk, dst)` is given the address `wspan` returned, through kernel/volume, by kernel/tree's two callers and kernel/fstab's two |
+| E7 | ext2's name scratch (256 bytes) and the probed label (16 bytes) in its frame | scratch NAME and LABEL |
+| B5 | block's request record (8 words of its frame) | scratch REQ |
+| B6 | block's `S_BOUNCE`, `S_BLIST` | scratch BOUNCE, BLIST: each processor's frames taken at its first raw I/O, as the one set was |
+| B10a | the partition reader's `S_CUR`, `S_WB`, `S_WN`, `S_AELBA`, `S_AEND`, `S_AERR` and its sector frame `S_SCR` | scratch PT_*: the boot processor's frame taken at `start` as before; another's at its first BLKRRPART, which answers -ENOMEM, one line, nothing taken away, when no frame is free |
+| B11 | `/proc/partitions`' sink, `S_SK_*` | scratch SK_* |
+| D1 | vblk's `state` (the selected disk) | scratch VBLK |
+| D2 | virtio's `selected` (the selected device's transport words) | scratch VIRTIO; 0 is still the network device's, and an interrupt handler still puts back what it found |
+| D3 | nvme's `cur` (the selected controller) | scratch NVME |
+
+Each disk's table results (block's `S_PT_*`, `H_P`, `H_B`, `HX_*`) are a disk's state, not a call's: they stay
+shared, row B10b.
+
+**kernel/scratch** gives each of kernel/smp's MAX (64) processors 1 KiB of boot/tree.S's `pax_scratch`, indexed by
+`percpu.index()`: `word(k)`, `put_word(k, v)` and `addr(k)`. It imports kernel/percpu alone, so every module above can
+use it. Its CPUS repeats kernel/smp's MAX, since a module `const` cannot be initialised from another module's.
+`percpu.index()` is good from `interrupts.start` on (it sets the boot processor's GS base), and every kernel calls
+that before its first file-system or driver call.
+
+**A call stays on its processor** from its scratch's first write to its last read. A call that waits runs again
+from its start, and a stopped call's continuation runs its system call again (kernel/user's `serve`).
+
+## Cost
+- `.bss` grows by 576 KiB: 504 KiB for the other 63 processors' `pax_kbuf`, 64 KiB of `pax_scratch`.
+- The frames free at boot fall by 144, and the tree's cap (half the free frames) by about 72.
+- No row reads either. No test pins a free-frame total or the image's size: the tour's image line is a pattern,
+  mpx4-net's 66 frames are its driver's own, mpx3-tree and mpx6-smp compare frames before and after, and each literal
+  total is a selftest's input or a `~` line no comparison reads. The smallest guest is mpx6-bootlog's N1 (BIOS,
+  64 MiB).
+- Each access is a GS-relative load more.
+
+## The row: FS-CENSUS
+tests/mpx6-smp.d/fs-census.py, static, gated in tests/mpx6-smp beside MM-CENSUS. An item is a module var, an
+`extern "c" let` table, a word constant in the word position of a module's accessor family, a constant added to a
+module's frame address, a whole buffer reached through its own accessors, or a word of kernel/scratch.
+notes/fs-census.tsv gives each its row and guard: `klock`, `call` or `cpu`.
+- (a) every item has exactly one line, and every line names an item still there;
+- (b) a `cpu` table is reached only through a function that indexes it by `percpu.index()`, and its reservation is
+  for kernel/smp's MAX processors, as kernel/scratch's CPUS is;
+- (c) no `call` item is still global;
+- (d) no `klock` item is reached from the calls kernel/user's `mem_call` makes between `klock.give_for_call()` and
+  `klock.take_after_call()`, but through the three record paths its fallback keeps under the lock.
+
+It was red before the first move on exactly the 26 items, in (c) alone, and is green at the end. `--table .`
+regenerates the table, carrying each item's row, guard and note; a new item gets `?` and `klock` until someone gives
+it a row.
+
+## Plants
+Each is one hunk on the final head, on its own branch, red at its clause alone:
+- a new module var in kernel/tree with no line: (a);
+- files' `raw()` without the processor's offset: (b);
+- virtio's `selected` back as a module var, its table line still `call`: (c);
+- a call to kernel/tree between the give and the take in `mem_call`: (d).
+
+## What this does not make safe
+1. Nothing leaves the kernel lock. Every other invariant of the file system still rests on it: counts, references,
+   scans and claims, buffer addresses, eviction stamps, multi-step changes, wake-ups and interrupt-side console work.
+2. A call that may one day sleep and resume on another processor must move its words to the thread or fill them
+   again. FS-CENSUS cannot see a migration.
+3. Interleaving on one processor is untouched. A kernel thread switched out mid-request shares its processor's words
+   with the call that runs next there, as it shared the global ones before.
+4. A disk's queues, slots and rings, a device's transport words, the device table and the buffer cache stay shared.
+   Two processors' requests to one disk still race on its queue once a path runs off the lock; the per-processor
+   record only keeps them from sharing a record.
+5. Call-scoped state left for later: files' `mouse_buf`, ext2's `mounting` lines, the journal's scratch and escape
+   frames (one volume's, for that volume's lock), kernel/log's and kmsg's line, exec's `pax_execbuf` and
+   `pax_argbuf`, and kernel/user's `pax_syscall_state`. The first two are marked `klock` in the table with a note.
+6. The checker's blind spots: an address computed outside its patterns, a word index passed as a parameter, a call by
+   address.
