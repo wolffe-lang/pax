@@ -83,14 +83,21 @@
 # row NOT-RUN. With SMP_BUILD_KERNEL=test the build boots the test build (bench prints the ledger around each batch,
 # KLOCK-WAIT and KLOCK-HOLDS); with SMP_BUILD_AGAINST=ELF, SMP-BUILD-COST boots the image with this tier's shipped
 # kernel and with ELF in turn, three of each at -smp 4, the walls and their noise printed, never gated (two shipped
-# kernels' build walls). tests/mpx6-smp.d/rows.py names each row (its docstring lists them and the kernel text
-# they read). Timed bounds are gated under KVM alone, from each boot's .meta. A red row does not stop
+# kernels' build walls). The Linux bar (notes/linux-bar.md): SMP_BUILD_COUNTS='1 4 8 16' (or commas; 1 4 by
+# default) boots SMP-BUILD at each count, the fixture's set 16 past 4 and each batch the processors' count of jobs;
+# SMP_BUILD_LINUX=VMLINUZ (tests/mpx6-smp.d/linux-bar.pin's kernel, tools/fetch-linux-bar) boots the same archive
+# under it as well, `-cpu max,kvm=off`, SMP-BUILD printed for both and never gated; the bar's timed takes run
+# tests/mpx6-smp.d/bar-take.py and bar.py instead. tests/mpx6-smp.d/rows.py names each row (its docstring lists them
+# and the kernel text they read). Timed bounds are gated under KVM alone, from each boot's .meta. A red row does not stop
 # the suite: every boot's rows are said, and the exit is 1 if any was red.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
+build_counts=${SMP_BUILD_COUNTS:-1 4}
+build_counts=${build_counts//,/ }
+for n in $build_counts; do case $n in 1|2|3|4|8|16) ;; *) die "SMP_BUILD_COUNTS names 1, 2, 3, 4, 8 or 16, not $n" ;; esac; done
 kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
@@ -122,6 +129,9 @@ case $tiers in both) tiers='native release' ;; esac
 case $firmware in both) firmware='bios uefi' ;; esac
 case $scaling in gate|report|skip) ;; *) die "SMP_SCALING is gate, report or skip, not $scaling" ;; esac
 python3 -I -B tests/mpx6-smp.d/rows-selftest.py
+# the Linux bar (notes/linux-bar.md): its take's scoring and driver, proved on synthetic takes
+python3 -I -B tests/mpx6-smp.d/bar-selftest.py
+python3 -I -B tests/mpx6-smp.d/bar-take-selftest.py
 bash tests/mpx6-smp.d/knob-selftest.sh
 python3 -I -B tests/mpx6-smp.d/frame-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/frame-layout.py .
@@ -413,8 +423,18 @@ for tier in $tiers; do
             den=$b/den/den
         fi
         gcc -O2 -static -Wall -Wextra -o "$b/bench" tests/mpx6-smp.d/bench.c
-        printf '/bin/bench 4\n' > "$b/run"
-        python3 -I -B tests/mpx6-smp.d/fixture.py "$PAX_ROOT" "$b" "$den"
+        # the Linux bar (notes/linux-bar.md): SMP_BUILD_COUNTS past 4 makes the fixture's set 16 and bench's batches 1
+        # and the processors (`auto`); SMP_BUILD_LINUX boots the same archive under that Linux kernel beside PAX, with
+        # lbinit as its first process: SMP-BUILD for each, printed and never gated
+        bset=4 brun='/bin/bench 4' bextra=()
+        for n in $build_counts; do [ "$n" -le 4 ] || { bset=16 brun='/bin/bench auto'; }; done
+        if [ -n "${SMP_BUILD_LINUX:-}" ]; then
+            [ -f "$SMP_BUILD_LINUX" ] || die "SMP_BUILD_LINUX names no file: $SMP_BUILD_LINUX"
+            gcc -O2 -static -Wall -Wextra -o "$b/lbinit" tests/mpx6-smp.d/lbinit.c
+            bextra=(--extra "/init=$b/lbinit:0755" --extra "/etc/lb-run=$b/run")
+        fi
+        printf '%s\n' "$brun" > "$b/run"
+        python3 -I -B tests/mpx6-smp.d/fixture.py "$PAX_ROOT" "$b" "$den" --set "$bset" ${bextra[@]+"${bextra[@]}"}
         conf "$b/limine.conf" ''
         # px166 (stage 3): SMP_BUILD_KERNEL=test boots the batches on the test build, whose lock ledger bench prints
         belf=$elf
@@ -424,7 +444,9 @@ for tier in $tiers; do
             *) die "SMP_BUILD_KERNEL is shipped or test, not $SMP_BUILD_KERNEL" ;;
         esac
         tools/mkimage --conf "$b/limine.conf" --add "$b/root.cpio" initramfs.cpio "$belf" "$b/build.iso"
-        for n in 1 4; do
+        [ -z "${SMP_BUILD_LINUX:-}" ] || ( . tests/mpx6-smp.d/linux-bar.pin
+            tests/mpx6-smp.d/linux-image.sh "$SMP_BUILD_LINUX" "$b/root.cpio" "$LINUX_CMDLINE" "$b/linux.iso" > /dev/null )
+        for n in $build_counts; do
             log=$b/smp-$first_fw-build-$n.log
             printf '%s %s build at %s:\n' "$tier" "$first_fw" "$n"
             python3 -I -B tests/mpx6-smp.d/build.py "$first_fw" "$n" 900 "$belf" "$b/build.iso" "$log" \
@@ -432,6 +454,15 @@ for tier in $tiers; do
             sargs=(); [ "$n" = 1 ] || sargs=(--scaling "$scaling")
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
                 ${sargs[@]+"${sargs[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1
+            if [ -n "${SMP_BUILD_LINUX:-}" ]; then
+                log=$b/smp-$first_fw-build-linux-$n.log
+                printf '%s %s build at %s under Linux:\n' "$tier" "$first_fw" "$n"
+                python3 -I -B tests/mpx6-smp.d/build.py "$first_fw" "$n" 900 - "$b/linux.iso" "$log" --end poweroff \
+                    --qemu -cpu --qemu 'max,kvm=off' \
+                    || { printf 'FAIL SMP-BOOT %s %s build-linux-%s: no power-off\n' "$tier" "$first_fw" "$n"; rc=1; }
+                python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
+                    --kernel linux --host-cpus "$hostcpus" || rc=1
+            fi
         done
         # px166 (stage 3): SMP-BUILD-COST, two shipped kernels' build walls: this tier's shipped kernel and
         # SMP_BUILD_AGAINST's (trunk's, say) each boot the same fixture three times at -smp 4, in turn; printed, never
