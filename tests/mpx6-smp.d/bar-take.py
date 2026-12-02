@@ -12,7 +12,8 @@ CPUS.json (the host's): {house, cpu_word, pv_cpu_word, smp: {N: {pin, topology}}
 
 `assemble` writes IMAGES.json from SPEC.json ({plan, kernels: bar-build.sh's OUT, vmlinuz, linux_label, cmdline,
 expected, fixtures: {NAME: {cpio, smp: […]}}, out}): each PAX family image's kernel and each Linux family image's own
-copy of the pinned kernel in an ISO for each fixture (tools/mkimage with SMP-BUILD's configuration; linux-image.sh).
+copy of the pinned kernel in an ISO for each fixture a cell of the plan boots it with (tools/mkimage with SMP-BUILD's
+configuration; linux-image.sh): the rest are never written.
 
 `images` (LB-IMAGES): every image's build and clone directories distinct from every other image's; each kernel file's
 sha256 now the one recorded when it was built; each ISO's /boot/pax, read back with xorriso, that file's bytes; a PAX
@@ -163,6 +164,14 @@ def assemble(spec):
     conf = out / 'pax-limine.conf'
     conf.write_text(PAX_CONF)
     root = HERE.parent.parent
+    # only the ISOs the plan's cells boot: a cell of B boots at N boots images 0..B-1 (mod the family's images), each
+    # with the fixture that serves N
+    fix_of = {n: f for f, fx in spec['fixtures'].items() for n in fx['smp']}
+    need = {}
+    for c in plan['cells']:
+        imgs = plan['families'][c['family']].get('images', 3)
+        for b in range(min(c['boots'], imgs)):
+            need.setdefault((c['family'], b), set()).add(fix_of[c['smp']])
     fams = {}
     for fam, fd in plan['families'].items():
         ims = []
@@ -179,6 +188,8 @@ def assemble(spec):
                 im = {'kernel_file': str(kf), 'sha256': sha256(kf), 'build': str(d), 'clone': None,
                       'label': spec['linux_label'], 'iso': {}}
             for fix, fx in spec['fixtures'].items():
+                if fix not in need.get((fam, k), set()):
+                    continue
                 iso = out / 'iso' / f'{fam}-{k}-{fix}.iso'
                 if fd['kernel'].startswith('pax'):
                     cmd = [str(root / 'tools/mkimage'), '--conf', str(conf), '--add', fx['cpio'], 'initramfs.cpio',
