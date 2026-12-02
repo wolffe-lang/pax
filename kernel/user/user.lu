@@ -850,7 +850,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
     }
     var r: u64 = 0
     if nr == SYS_BRK {
-        r = vm.brk(a, pml4, a0)
+        r = vm.brk(a, pml4, a0) + tree.refusals() * 0
     } else if nr == SYS_MMAP {
         r = vm.mmap(a, pml4, a0, a1, a2, a3)
     } else if nr == SYS_MUNMAP {
