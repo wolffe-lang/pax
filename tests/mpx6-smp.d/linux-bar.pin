@@ -1,0 +1,14 @@
+# The Linux bar's Linux kernel (notes/linux-bar.md), BY DIGEST: Debian 13's 6.12 LTS amd64 build, taken from a
+# snapshot of Debian's archive (never a live one), run as a guest and never read. tools/fetch-linux-bar fetches the
+# package with tools/fetch-retry, refuses it on any size or sha256 but these, unpacks the two files below with ar and
+# tar alone (no dpkg, no maintainer script, no module), holds each to its sha256 here, and removes the package.
+# The package's sha256 is the one Debian's own index states at that snapshot:
+# debian-security/20261122T200302Z/dists/trixie-security/main/binary-amd64/Packages.xz, sha256
+# 9b641b3080d3f78923cac1b24512399af75d743997174934d733f5cf9b6fabda (the snapshot's sha1 for the package:
+# 406f939ec88c56390d1cd1d604b1ad6943a5c497).
+LINUX_RELEASE=6.12.118+deb13-amd64
+LINUX_DEB_URL=https://snapshot.debian.org/archive/debian-security/20261122T200302Z/pool/updates/main/l/linux/linux-image-6.12.118+deb13-amd64-unsigned_6.12.118-1_amd64.deb
+LINUX_DEB_SIZE=108544720
+LINUX_DEB_SHA256=c86cba92a78c0ae7fe9fc937b4f757af2d5c5eab31cb0d8182eb636cabd78d59
+LINUX_VMLINUZ_SHA256=
+LINUX_CONFIG_SHA256=

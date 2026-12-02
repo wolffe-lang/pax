@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# fetch-linux-bar — stage the Linux bar's pinned Linux kernel (notes/linux-bar.md) into OUTDIR.
+#
+#   tools/fetch-linux-bar OUTDIR [--print]
+#
+# tests/mpx6-smp.d/linux-bar.pin names a Debian kernel package on a snapshot of Debian's archive by its size and
+# sha256. tools/fetch-retry fetches it (bounded and retried, refused on a digest mismatch); then only two of its files
+# are unpacked, with ar and tar alone (no dpkg, no maintainer script, no module): /boot/vmlinuz-RELEASE and
+# /boot/config-RELEASE, to OUTDIR/vmlinuz-RELEASE and OUTDIR/config-RELEASE. Each is held to the pin's sha256 for it,
+# and the package and the unpacked tree are removed. --print prints the two files' digests and holds them to nothing
+# (for a new pin, once). The kernel is run as a guest and never read; the config's named lines are written into the
+# pin, as the bar's record of the configuration it measures. Prints each file's sha256. Exit 0, 1 on a mismatch.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: fetch-linux-bar OUTDIR [--print]'
+out=$1 print=${2:-}
+[ -z "$print" ] || [ "$print" = --print ] || die 'usage: fetch-linux-bar OUTDIR [--print]'
+pin=$PAX_ROOT/tests/mpx6-smp.d/linux-bar.pin
+# shellcheck disable=SC1090
+. "$pin"
+: "${LINUX_RELEASE:?}" "${LINUX_DEB_URL:?}" "${LINUX_DEB_SIZE:?}" "${LINUX_DEB_SHA256:?}"
+need ar tar xz
+mkdir -p "$out"
+work=$(mktemp -d "$out/fetch.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+"$PAX_ROOT/tools/fetch-retry" --url "$LINUX_DEB_URL" "$work/linux.deb" "$LINUX_DEB_SHA256" || die "cannot fetch $LINUX_DEB_URL"
+size=$(wc -c < "$work/linux.deb" | tr -d ' ')
+[ "$size" = "$LINUX_DEB_SIZE" ] || die "the package is $size bytes, the pin says $LINUX_DEB_SIZE"
+got=$(sha256_of "$work/linux.deb")
+[ "$got" = "$LINUX_DEB_SHA256" ] || die "the package's sha256 is $got, the pin says $LINUX_DEB_SHA256"
+member=$(ar t "$work/linux.deb" | grep -E '^data\.tar\.(xz|zst|gz)$' || true)
+[ "$member" = data.tar.xz ] || die "the package's data member is '${member:-none}', not data.tar.xz"
+mkdir "$work/x"
+ar p "$work/linux.deb" data.tar.xz | xz -dc | tar -xf - -C "$work/x" "./boot/vmlinuz-$LINUX_RELEASE" "./boot/config-$LINUX_RELEASE"
+rc=0
+for name in vmlinuz config; do
+    f=$work/x/boot/$name-$LINUX_RELEASE
+    [ -f "$f" ] || die "the package holds no /boot/$name-$LINUX_RELEASE"
+    sum=$(sha256_of "$f")
+    want=$([ "$name" = vmlinuz ] && printf '%s' "${LINUX_VMLINUZ_SHA256:-}" || printf '%s' "${LINUX_CONFIG_SHA256:-}")
+    if [ -z "$print" ] && [ "$sum" != "$want" ]; then
+        printf 'fetch-linux-bar: %s-%s sha256 %s, the pin says %s\n' "$name" "$LINUX_RELEASE" "$sum" "${want:-nothing}" >&2
+        rc=1
+        continue
+    fi
+    mv "$f" "$out/$name-$LINUX_RELEASE"
+    printf '%s-%s sha256 %s %s bytes\n' "$name" "$LINUX_RELEASE" "$sum" "$(wc -c < "$out/$name-$LINUX_RELEASE" | tr -d ' ')"
+done
+exit "$rc"
