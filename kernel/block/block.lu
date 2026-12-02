@@ -223,13 +223,14 @@ const S_COUNT: u64 = 16 // the cache's counters (K_*), from here
 const S_DEVF: u64 = 160
 const DEVF: u64 = 17
 const DPF: u64 = 8 // device records a frame
-const S_SCR: u64 = 41 // the table's scratch frame (physical)
+// (41, the table reader's sector frame, is each processor's: kernel/scratch's PT_SCR)
 // The partition table read (px66), per disk (px79): disk k's words are
 // k * PTW + S_PT_* of the table-words frame (px78: S_PTF, a frame of
-// its own: eight disks' 40 words), chosen by S_CUR (`pt`, `put_pt`).
+// its own: eight disks' 40 words), chosen by the calling processor's
+// PT_DISK (kernel/scratch; `pt`, `put_pt`).
 const S_PTF: u64 = 109
 const PTW: u64 = 40
-const S_CUR: u64 = 105 // px79: the disk the table words are about
+// (105, the disk the table words are about, is each processor's: kernel/scratch's PT_DISK)
 const S_GEN: u64 = 106 // px79: the last generation given a device record
 // (107 and 108, raw I/O's bounce frame and pages' list, are each processor's: kernel/scratch's BOUNCE and BLIST)
 // (109 is S_PTF, above)
@@ -247,11 +248,8 @@ const S_PT_ALT: u64 = 12 // the primary's AlternateLBA + 1 when it is not the la
 const S_PT_DIFF: u64 = 13 // both hold and disagree
 const S_PT_EXT: u64 = 14 // an extended MBR record refused: slot | type << 8
 const S_PT_SIG: u64 = 15 // the MBR's disk signature
-const S_WB: u64 = 59 // the entry array reader's window: first sector, sectors
-const S_WN: u64 = 60
-const S_AELBA: u64 = 61 // the array being read: its LBA, its last sector + 1
-const S_AEND: u64 = 62
-const S_AERR: u64 = 63 // a read of it failed
+// (59-63, the entry array reader's window, the array being read and whether a read of it failed, are each
+// processor's: kernel/scratch's PT_WB, PT_WN, PT_AELBA, PT_AEND and PT_AERR)
 // A header's facts (H_P the primary's, H_B the backup's), HX_* words
 // each, in the disk's table words.
 const H_P: u64 = 17
@@ -435,13 +433,13 @@ fn rec(d: u64) -> u64 {
     st(S_DEVF + k * DEVF + slot / DPF) + hh() + (slot % DPF) * DW * 8
 }
 
-// px79: the table words of the disk S_CUR names.
+// px79: the table words of the disk this processor's PT_DISK names.
 fn pt(w: u64) -> u64 {
-    rd(st(S_PTF) + hh() + (st(S_CUR) * PTW + w) * 8)
+    rd(st(S_PTF) + hh() + (scratch.word(scratch.PT_DISK) * PTW + w) * 8)
 }
 
 fn put_pt(w: u64, v: u64) {
-    wr(st(S_PTF) + hh() + (st(S_CUR) * PTW + w) * 8, v)
+    wr(st(S_PTF) + hh() + (scratch.word(scratch.PT_DISK) * PTW + w) * 8, v)
 }
 
 fn dw(d: u64, w: u64) -> u64 {
@@ -622,7 +620,7 @@ fn state_up() -> bool {
         log.end()
         return false
     }
-    put_st(S_SCR, sc)
+    scratch.put_word(scratch.PT_SCR, sc) // the boot processor's: another's is taken at its first rescan
     put_st(S_PTF, pf)
     true
 }
@@ -697,7 +695,7 @@ fn usb_disk(u: u64) -> bool {
     read_table(k)
     usb_storage.report(u)
     disk_line(d)
-    put_st(S_CUR, k)
+    scratch.put_word(scratch.PT_DISK, k)
     table_report()
     true
 }
@@ -1368,35 +1366,35 @@ fn crc_byte(c: u64, b: u64) -> u64 {
 }
 
 fn scr() -> u64 {
-    st(S_SCR) + hh()
+    scratch.word(scratch.PT_SCR) + hh()
 }
 
 /// Read `n` sectors of the disk from `lba` into the scratch frame: 0 or
 /// -EIO. The array reader's window is forgotten.
 fn read_scr(lba: u64, n: u64) -> u64 {
-    put_st(S_WN, 0)
-    rw(cur_disk(), vblk.T_IN, lba, n, st(S_SCR))
+    scratch.put_word(scratch.PT_WN, 0)
+    rw(cur_disk(), vblk.T_IN, lba, n, scratch.word(scratch.PT_SCR))
 }
 
-/// Byte `o` of the entry array that starts at S_AELBA, through a window
-/// of up to eight sectors in the scratch frame (S_AERR set on a failed read).
+/// Byte `o` of the entry array that starts at PT_AELBA, through a window
+/// of up to eight sectors in the scratch frame (PT_AERR set on a failed read).
 fn arr_byte(o: u64) -> u64 {
-    let s = st(S_AELBA) + o / 512
-    let wb = st(S_WB)
-    if st(S_WN) == 0 || s < wb || s >= wb + st(S_WN) {
-        var n = st(S_AEND) - s
+    let s = scratch.word(scratch.PT_AELBA) + o / 512
+    let wb = scratch.word(scratch.PT_WB)
+    if scratch.word(scratch.PT_WN) == 0 || s < wb || s >= wb + scratch.word(scratch.PT_WN) {
+        var n = scratch.word(scratch.PT_AEND) - s
         if n > 8 {
             n = 8
         }
-        if rw(cur_disk(), vblk.T_IN, s, n, st(S_SCR)) != 0 {
-            put_st(S_AERR, 1)
-            put_st(S_WN, 0)
+        if rw(cur_disk(), vblk.T_IN, s, n, scratch.word(scratch.PT_SCR)) != 0 {
+            scratch.put_word(scratch.PT_AERR, 1)
+            scratch.put_word(scratch.PT_WN, 0)
             return 0
         }
-        put_st(S_WB, s)
-        put_st(S_WN, n)
+        scratch.put_word(scratch.PT_WB, s)
+        scratch.put_word(scratch.PT_WN, n)
     }
-    b8(scr() + (s - st(S_WB)) * 512 + o % 512)
+    b8(scr() + (s - scratch.word(scratch.PT_WB)) * 512 + o % 512)
 }
 
 fn arr_le64(o: u64) -> u64 {
@@ -1414,10 +1412,10 @@ fn arr_le32(o: u64) -> u64 {
 }
 
 fn arr_open(elba: u64, bytes: u64) {
-    put_st(S_AELBA, elba)
-    put_st(S_AEND, elba + (bytes + 511) / 512)
-    put_st(S_WN, 0)
-    put_st(S_AERR, 0)
+    scratch.put_word(scratch.PT_AELBA, elba)
+    scratch.put_word(scratch.PT_AEND, elba + (bytes + 511) / 512)
+    scratch.put_word(scratch.PT_WN, 0)
+    scratch.put_word(scratch.PT_AERR, 0)
 }
 
 fn hx(h: u64, w: u64) -> u64 {
@@ -1428,9 +1426,9 @@ fn put_hx(h: u64, w: u64, v: u64) {
     put_pt(h + w, v)
 }
 
-/// px79: the disk device whose table is being read (S_CUR's).
+/// px79: the disk device whose table is being read (PT_DISK's).
 fn cur_disk() -> u64 {
-    st(S_CUR) * DPD
+    scratch.word(scratch.PT_DISK) * DPD
 }
 
 /// The header at `lba` checked (§5.3.2's tests, in its order) and its
@@ -1521,7 +1519,7 @@ fn check_header(lba: u64, h: u64, val: u64) -> u64 {
         c = crc_byte(c, arr_byte(o))
         o += 1
     }
-    if st(S_AERR) != 0 {
+    if scratch.word(scratch.PT_AERR) != 0 {
         return W_IO
     }
     c = c ^ 0xffffffff
@@ -1597,7 +1595,7 @@ fn add_part_on(k: u64, partno: u64, first: u64, n: u64, kind: u64) -> u64 {
 }
 
 fn add_part(partno: u64, first: u64, n: u64, kind: u64) -> u64 {
-    let d = add_part_on(st(S_CUR), partno, first, n, kind)
+    let d = add_part_on(scratch.word(scratch.PT_DISK), partno, first, n, kind)
     if d == DEVS {
         put_pt(S_PT_OVER, pt(S_PT_OVER) + 1)
     }
@@ -1755,7 +1753,7 @@ fn read_mbr() {
 /// again by BLKRRPART (px79's `rescan`); what it found is said by
 /// `report`. Its table words are cleared first.
 fn read_table(k: u64) {
-    put_st(S_CUR, k)
+    scratch.put_word(scratch.PT_DISK, k)
     var w: u64 = 0
     while w < PTW {
         put_pt(w, 0)
@@ -1941,20 +1939,17 @@ pub fn by_partlabel(a: u64, n: u64) -> u64 {
     DEVS
 }
 
-// The renderer's sink (state words): every byte the text has is
-// counted, and those in [off, off + n) are written at dst.
-const S_SK_POS: u64 = 100
-const S_SK_OFF: u64 = 101
-const S_SK_N: u64 = 102
-const S_SK_DST: u64 = 103
+// The renderer's sink (the calling processor's words, kernel/scratch's
+// SK_*): every byte the text has is counted, and those in [off, off + n)
+// are written at dst.
 
 fn sk(c: u64) {
-    let p = st(S_SK_POS)
-    let off = st(S_SK_OFF)
-    if p >= off && p - off < st(S_SK_N) {
-        put_b8(st(S_SK_DST) + p - off, c)
+    let p = scratch.word(scratch.SK_POS)
+    let off = scratch.word(scratch.SK_OFF)
+    if p >= off && p - off < scratch.word(scratch.SK_N) {
+        put_b8(scratch.word(scratch.SK_DST) + p - off, c)
     }
-    put_st(S_SK_POS, p + 1)
+    scratch.put_word(scratch.SK_POS, p + 1)
 }
 
 fn sk_str(s: str) {
@@ -2005,10 +2000,10 @@ pub fn partitions_slice(dst: u64, off: u64, n: u64) -> u64 {
         }
         return w
     }
-    put_st(S_SK_POS, 0)
-    put_st(S_SK_OFF, off)
-    put_st(S_SK_N, n)
-    put_st(S_SK_DST, dst)
+    scratch.put_word(scratch.SK_POS, 0)
+    scratch.put_word(scratch.SK_OFF, off)
+    scratch.put_word(scratch.SK_N, n)
+    scratch.put_word(scratch.SK_DST, dst)
     sk_str("major minor  #blocks  name\n\n")
     var k: u64 = 0
     while k < disks() {
@@ -2033,7 +2028,7 @@ pub fn partitions_slice(dst: u64, off: u64, n: u64) -> u64 {
         }
         k += 1
     }
-    let total = st(S_SK_POS)
+    let total = scratch.word(scratch.SK_POS)
     if total <= off { 0 } else if total - off < n { total - off } else { n }
 }
 
@@ -2076,7 +2071,7 @@ pub fn partitions_len() -> u64 {
         return 28
     }
     let _w = partitions_slice(0, 0, 0)
-    st(S_SK_POS)
+    scratch.word(scratch.SK_POS)
 }
 
 // --- the buffer cache -------------------------------------------------------------
@@ -2869,7 +2864,7 @@ pub fn report() {
             vblk.report(dw(d, D_UNIT))
         }
         disk_line(d)
-        put_st(S_CUR, k)
+        scratch.put_word(scratch.PT_DISK, k)
         table_report()
         k += 1
     }
@@ -2991,10 +2986,10 @@ fn table_report() {
     }
     table_header(k, last)
     table_refusals()
-    var d = next_part(st(S_CUR), 0)
+    var d = next_part(scratch.word(scratch.PT_DISK), 0)
     while d != DEVS {
         part_line(d)
-        d = next_part(st(S_CUR), partno(d))
+        d = next_part(scratch.word(scratch.PT_DISK), partno(d))
     }
 }
 
@@ -3079,7 +3074,7 @@ fn table_header(k: u64, last: u64) {
         log.hex_n(pt(S_PT_SIG), 8)
     }
     log.put("; ")
-    let np = parts_of(st(S_CUR))
+    let np = parts_of(scratch.word(scratch.PT_DISK))
     log.dec(np as int)
     log.put(if np == 1 { " partition" } else { " partitions" })
     log.end()
@@ -3359,8 +3354,10 @@ fn drop_part(d: u64) {
 /// exclusively, or the disk itself is mounted (R-px79-3, recommended and
 /// implemented, not decided: Linux 7.3.0's answer, measured: -EBUSY with
 /// vda2 mounted and with vda1 merely open; 0 with vda itself open); one
-/// line names the partition. Then the disk's table lines again, as at
-/// boot.
+/// line names the partition; -ENOMEM, one line, when the processor has
+/// no sector frame for the reader yet and none is free (the boot
+/// processor's is taken at `start`, another's here, at its first rescan),
+/// nothing taken away. Then the disk's table lines again, as at boot.
 pub fn rescan(d: u64) -> u64 {
     if !present(d) {
         return neg(ENXIO)
@@ -3377,6 +3374,16 @@ pub fn rescan(d: u64) -> u64 {
         log.put(", -EBUSY")
         log.end()
         return neg(EBUSY)
+    }
+    if scratch.word(scratch.PT_SCR) == 0 {
+        let f = zeroed()
+        if f == 0 {
+            tag(d)
+            log.put("refused: BLKRRPART with no frame for the table reader, -ENOMEM")
+            log.end()
+            return neg(ENOMEM)
+        }
+        scratch.put_word(scratch.PT_SCR, f)
     }
     var p = d + 1
     while p < d + DPD {
