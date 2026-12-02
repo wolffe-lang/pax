@@ -1374,7 +1374,7 @@ from Spleen, and two glyphs Spleen lacks drawn for PAX
 (`font/pax-extra.bdf`). `boot/font.S` holds 551 glyphs and a code-point
 map (`pax_font_ranges`); any other code point is still drawn `?`. Every
 code point the three games' rich tiers draw (`font/games-glyphs.txt`,
-161) is one cell, its own glyph.
+273 at the pinned commits) is one cell, its own glyph.
 
 The games run unmodified on the console as the user the installer makes:
 
@@ -1393,4 +1393,14 @@ names them: the arrows, Shift+arrows (pack's parry, cub's sneak: `ESC [ 1
 ; 2 A`–`D`), Space, Enter and `q`.
 `tests/mpx6-games` holds each game's title and one replayed scene to the
 same binary's frame on Linux cell for cell, under BIOS and UEFI.
+
+cub asks the terminal for the kitty keyboard protocol (`CSI ? u`, at most
+150 ms) when it opens its screen. PAX's console does not answer that
+query, so cub sets no keyboard flags and reads held keys as a terminal
+without key-up sends them, as pack and trail always do (they ask
+nothing). At each start that is not a replay cub writes its score as WAV
+files under `~/.cub/sound/` (25 parts, about 88 MB at the pinned commit),
+then looks for a player; PAX has none, so cub says
+`sound: silent: player_missing: paplay` once and runs silent. cub also
+keeps its saves list and saves under `~/.cub/`.
 
