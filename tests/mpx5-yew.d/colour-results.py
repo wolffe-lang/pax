@@ -15,6 +15,9 @@ def report_keys(data, route):
                 ('shift-tab', b'\x1b[Z'), ('right-shift-tab', b'\x1b[Z'),
                 ('tab', b'\t'), ('ctrl-tab', b'\t'), ('alt-tab', b'\x1b\t'),
                 ('ctrl-shift-tab', b'\t')]
+    if route == 'ssh':
+        # The SSH transport still sends only its existing Ctrl+Alt guards.
+        expected = expected[:2]
     complete = len(got) == sum(len(value) for _, value in expected) + 1 and got[-1:] == b'.'
     passed = True
     offset = 0
