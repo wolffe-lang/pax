@@ -75,6 +75,11 @@
 #      glyph screen and trail's rich title draw `?` exactly where the
 #      golden's code point is above U+00FF and are otherwise the golden's,
 #      and trail's bare (plain) start is the Linux side's plain frame.
+#   G7 cub's front door: `Games/cub/cub --tier rich`, the start a player
+#      types (no replay, no --no-title), reaches its title (`any key
+#      begins`, after it reads its saves list and writes its score's
+#      WAVs) and leaves by `q`; the main screen is back with the cursor
+#      shown, and the keyboard query it wrote went unanswered.
 #
 # --images DIR boots what this script built earlier (any host with QEMU
 # and python3); --only build (or --no-boot) stops after G0. The UEFI leg
@@ -328,7 +333,7 @@ for leg in $legs; do
     fi
     for tier in $tiers; do
         if [ ! -f "$images/$tier/games.iso" ] || [ ! -f "$images/$tier/withheld.iso" ]; then
-            for t in G1 G2 G3 G4 G5 G6; do bad "$t $tier $leg: no image"; done
+            for t in G1 G2 G3 G4 G5 G6 G7; do bad "$t $tier $leg: no image"; done
             continue
         fi
         id="$tier $leg"
@@ -382,6 +387,11 @@ for leg in $legs; do
             r=$(cmp_py plain "$log" "\$ Games/$g/$g"$'\r' 2>&1) && say "$(sed 's/^PASS /PASS G6 /' <<< "$r") (a bare start, the font row present; $id)" \
                 || bad "G6 ${r#FAIL } (a bare start, the font row present; $id)"
         done
+        # G7: cub's front door, typed to its title and left by q
+        gw=
+        a=$(cmp_py after "$log" 'PAX: the console' "$(offset cub-bare-after)" cub-bare-after 2>&1) || gw+=" $a;"
+        k=$(cmp_py keyboard "$log" '$ Games/cub/cub --tier rich' unanswered 2>&1) || gw+=" ${k#FAIL keyboard: };"
+        [ -z "$gw" ] && say "PASS G7 $id cub: its title reached and left by q; $a; ${k#PASS keyboard: }" || bad "G7 $id cub:$gw"
         why=$(ends "$norm" /bin/as)
         [ "$hrc" = 0 ] || why+=" not halted ($(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict"));"
         [ -z "$why" ] && say "PASS G5 $id games: -ENOSYS only 273 and 334, nothing refused, init ended 0, halted" || bad "G5 $id games:$why"
