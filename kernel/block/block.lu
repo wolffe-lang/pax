@@ -223,7 +223,7 @@ const S_COUNT: u64 = 16 // the cache's counters (K_*), from here
 const S_DEVF: u64 = 160
 const DEVF: u64 = 17
 const DPF: u64 = 8 // device records a frame
-// (41, the table reader's sector frame, is each processor's: kernel/scratch's PT_SCR)
+// (41, the table reader's sector frame, became each disk's: S_SCRS)
 // The partition table read (px66), per disk (px79): disk k's words are
 // k * PTW + S_PT_* of the table-words frame (px78: S_PTF, a frame of
 // its own: eight disks' 40 words), chosen by the calling processor's
@@ -267,7 +267,9 @@ const HX_HCRC: u64 = 10
 const S_PINNED: u64 = 104 // px68: misses that found every buffer held by a running transaction
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
-// REQ.
+// REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
+// table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
+const S_SCRS: u64 = 128
 
 // What the table read found.
 const PT_NONE: u64 = 0 // no 0x55aa: no table (silent)
@@ -613,14 +615,23 @@ fn state_up() -> bool {
         put_st(S_HDRS + k, f)
         k += 1
     }
-    let sc = zeroed()
+    k = 0
+    while k < DISKS {
+        let sc = zeroed()
+        if sc == 0 {
+            log.put("block: no frame for the device table")
+            log.end()
+            return false
+        }
+        put_st(S_SCRS + k, sc)
+        k += 1
+    }
     let pf = zeroed()
-    if sc == 0 || pf == 0 {
+    if pf == 0 {
         log.put("block: no frame for the device table")
         log.end()
         return false
     }
-    scratch.put_word(scratch.PT_SCR, sc) // the boot processor's: another's is taken at its first rescan
     put_st(S_PTF, pf)
     true
 }
@@ -1365,15 +1376,20 @@ fn crc_byte(c: u64, b: u64) -> u64 {
     x
 }
 
+/// The sector frame (physical) of the disk whose table is being read.
+fn scr_pa() -> u64 {
+    st(S_SCRS + scratch.word(scratch.PT_DISK))
+}
+
 fn scr() -> u64 {
-    scratch.word(scratch.PT_SCR) + hh()
+    scr_pa() + hh()
 }
 
 /// Read `n` sectors of the disk from `lba` into the scratch frame: 0 or
 /// -EIO. The array reader's window is forgotten.
 fn read_scr(lba: u64, n: u64) -> u64 {
     scratch.put_word(scratch.PT_WN, 0)
-    rw(cur_disk(), vblk.T_IN, lba, n, scratch.word(scratch.PT_SCR))
+    rw(cur_disk(), vblk.T_IN, lba, n, scr_pa())
 }
 
 /// Byte `o` of the entry array that starts at PT_AELBA, through a window
@@ -1386,7 +1402,7 @@ fn arr_byte(o: u64) -> u64 {
         if n > 8 {
             n = 8
         }
-        if rw(cur_disk(), vblk.T_IN, s, n, scratch.word(scratch.PT_SCR)) != 0 {
+        if rw(cur_disk(), vblk.T_IN, s, n, scr_pa()) != 0 {
             scratch.put_word(scratch.PT_AERR, 1)
             scratch.put_word(scratch.PT_WN, 0)
             return 0
@@ -3354,10 +3370,8 @@ fn drop_part(d: u64) {
 /// exclusively, or the disk itself is mounted (R-px79-3, recommended and
 /// implemented, not decided: Linux 7.3.0's answer, measured: -EBUSY with
 /// vda2 mounted and with vda1 merely open; 0 with vda itself open); one
-/// line names the partition; -ENOMEM, one line, when the processor has
-/// no sector frame for the reader yet and none is free (the boot
-/// processor's is taken at `start`, another's here, at its first rescan),
-/// nothing taken away. Then the disk's table lines again, as at boot.
+/// line names the partition. Then the disk's table lines again, as at
+/// boot.
 pub fn rescan(d: u64) -> u64 {
     if !present(d) {
         return neg(ENXIO)
@@ -3374,16 +3388,6 @@ pub fn rescan(d: u64) -> u64 {
         log.put(", -EBUSY")
         log.end()
         return neg(EBUSY)
-    }
-    if scratch.word(scratch.PT_SCR) == 0 {
-        let f = zeroed()
-        if f == 0 {
-            tag(d)
-            log.put("refused: BLKRRPART with no frame for the table reader, -ENOMEM")
-            log.end()
-            return neg(ENOMEM)
-        }
-        scratch.put_word(scratch.PT_SCR, f)
     }
     var p = d + 1
     while p < d + DPD {
