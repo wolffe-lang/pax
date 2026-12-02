@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`fsck.ext2` in both images' `/bin`.** `tools/mkfsck`'s static offline checker now ships, so a stick's live
+  entry can check an unmounted root with `fsck.ext2 -fn` before anything is copied from it. `tests/distribution`
+  holds it to the builder's bytes at root's 0755. The power button is still a cut (pax#621).
 - **ext3 journals in any number of pieces** (pax#609). A mount kept a journal's contiguous pieces in a 64-entry
   table and refused the mount past it, at every mount. mke2fs maps an ext3 journal with indirect blocks placed inline,
   so its default journal is in 67 pieces at 32 GiB and 265 at 128 GiB, and no mke2fs-made ext3 volume of 32 GiB or more
