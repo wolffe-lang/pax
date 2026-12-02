@@ -3,7 +3,7 @@
 
   python3 -I bar-take.py assemble SPEC.json IMAGES.json
   python3 -I bar-take.py images IMAGES.json
-  python3 -I bar-take.py run ORDER.json IMAGES.json CPUS.json OUTDIR [--timeout S] [--watch-map JSON]
+  python3 -I bar-take.py run ORDER.json IMAGES.json CPUS.json OUTDIR [--timeout S] [--watch-map JSON] [--deadline-min M]
   python3 -I bar-take.py sameline OUTDIR/boots.tsv
 
 IMAGES.json (the stage writes it): {expected, cmdline, fixtures: {NAME: [smp…]}, families: {F: {kernel, images: [{kernel_file,
@@ -23,8 +23,9 @@ image's label naming that digest. Exit 0, 1 red.
 vCPU pinned per CPUS.json, the harness on its housekeeping CPUs, the topology explicit, `-cpu` the posture's word),
 then rows.py --kind build --bar holding the boot to its label and posture. Each boot's rows go to SERIAL.rows; one
 line a boot is printed (`bar-take: boot I of T …`), never a row's own FAIL line, so a void boot reads as a void boot
-and the take's verdict is bar.py's. Writes OUTDIR/boots.tsv in bar.py's form. Exit 0 when every boot ran (counted or
-not), 2 on a usage or input error.
+and the take's verdict is bar.py's. Writes OUTDIR/boots.tsv in bar.py's form. --deadline-min M: no boot starts after M
+minutes (a whole-host hold is bounded); those not started are named and bar.py reads them as not run. Exit 0 when the
+boots ran or were named not run, 2 on a usage or input error.
 
 `sameline` (LB-SAMELINE): at each processor count, every boot's QEMU command line (SERIAL.meta's `cmd:`) the same
 once the ISO's path, the serial's, the monitor's pipe and `-monitor none` are set aside; a linux-pv boot is compared
@@ -204,7 +205,7 @@ def assemble(spec):
             'fixtures': {f: fx['smp'] for f, fx in spec['fixtures'].items()}, 'families': fams}
 
 
-def run_take(order, images, cpus, outdir, timeout=300, watch=None):
+def run_take(order, images, cpus, outdir, timeout=300, watch=None, deadline=None):
     outdir = pathlib.Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     fixture_of = {n: f for f, ns in images['fixtures'].items() for n in ns}
@@ -219,6 +220,12 @@ def run_take(order, images, cpus, outdir, timeout=300, watch=None):
     tsv.write_text('')
     t0 = time.monotonic()
     for b in order:
+        if deadline is not None and time.monotonic() - t0 > deadline * 60:
+            # a whole-host hold is bounded: no boot starts past the deadline, and those never started are named (bar.py
+            # reads them as not run: LB-ORDER and LB-CELLS red, never a shorter take scored as whole)
+            print(f'bar-take: the deadline of {deadline:g} min passed at {(time.monotonic() - t0) / 60:.1f} min: boots '
+                  f'{b["i"]} to {order[-1]["i"]} not run', flush=True)
+            break
         fam = images['families'][b['family']]
         im = fam['images'][b['image']]
         kernel, n = fam['kernel'], b['smp']
@@ -280,15 +287,17 @@ def main():
         return 1 if any(red for _l, red in res) or not res else 0
     if args[0] == 'run' and len(args) >= 5:
         order, images, cpus = (json.loads(pathlib.Path(p).read_text()) for p in args[1:4])
-        timeout, watch, rest = 300, None, args[5:]
+        timeout, watch, deadline, rest = 300, None, None, args[5:]
         while rest:
             if rest[0] == '--timeout' and len(rest) > 1:
                 timeout, rest = int(rest[1]), rest[2:]
             elif rest[0] == '--watch-map' and len(rest) > 1:
                 watch, rest = json.loads(rest[1]), rest[2:]
+            elif rest[0] == '--deadline-min' and len(rest) > 1:
+                deadline, rest = float(rest[1]), rest[2:]
             else:
                 sys.exit(f'bar-take: not an option: {rest[0]}')
-        return run_take(order, images, cpus, args[4], timeout, watch)
+        return run_take(order, images, cpus, args[4], timeout, watch, deadline)
     sys.exit(__doc__)
 
 
