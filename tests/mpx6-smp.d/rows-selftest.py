@@ -1123,6 +1123,199 @@ case('build at 1: the figures alone', build_text(1), ['--kind', 'build', '--smp'
 case('build with an output not the oracle\'s', build_text(4, wrong=True), ba + ['--scaling', 'report'], set(), {'SMP-BUILD'},
      files={'times': times(0.203, 0.264)})
 
+
+# --- the Linux bar: SMP-BUILD at 8 and 16 on either kernel, and the bar's per-boot rows (notes/linux-bar.md) -----------
+# bench prints `BENCH CPUS` and `BENCH PLAN` (jobs J, the fixture's set M, the workloads), each batch's END carries its
+# time-stamp counter ticks, a mix's batch is tagged `mix=W` and followed by `MIX OK|BAD`; build.py writes SERIAL.mtimes
+# (every batch's host seconds), and with --pin SERIAL.pin (each QEMU thread's affinity read back) and SERIAL.quiet
+# (/proc/stat at each BEGIN and END); a Linux guest's first process (lbinit) prints `LB-GUEST` lines first.
+BTSC = 3000000000
+PAIRS = ('pipe', 'futex')
+PAXSHA = 'a' * 64
+PAXCOMMIT = 'c' * 40
+LREL, LVER = '6.12.118+deb13-amd64', '#1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20)'
+LCMD = 'console=ttyS0 quiet transparent_hugepage=never panic=-1 rdinit=/init'
+BARPIN = {1: [2], 4: [2, 4, 6, 8], 8: [0, 2, 4, 6, 8, 10, 12, 14], 16: list(range(16))}
+
+
+def bar_jobs(w, J):
+    return max(1, J // 2) if w in PAIRS else J
+
+
+def bar_ms(w, j, ms):
+    """ms: {workload: (one, many)} walls in milliseconds."""
+    one, many = ms.get(w, (100.0, 105.0))
+    return one if j == 1 else many
+
+
+def guest_lines(n, threads=1, cmdline=LCMD, thp='always madvise [never]', clock='tsc', kvm=False, rel=LREL, ver=LVER,
+                online_=None, aff=None):
+    t = f'LB-GUEST uname {rel} {ver}\nLB-GUEST cmdline {cmdline}\nLB-GUEST thp {thp}\nLB-GUEST clocksource {clock}\n'
+    t += f'LB-GUEST clocksources tsc hpet acpi_pm\nLB-GUEST online {online_ or online(n)}\nLB-GUEST affinity {aff or n}\n'
+    for i in range(n):
+        t += f'LB-GUEST siblings {i} {f"{i & ~1}-{i | 1}" if threads == 2 else i}\n'
+    if kvm:
+        t += 'LB-GUEST kmsg Hypervisor detected: KVM\nLB-GUEST kmsg clocksource: Switched to clocksource kvm-clock\n'
+    t += 'LB-GUEST kmsg Dynamic Preempt: voluntary\nLB-GUEST vuln spectre_v2: Mitigation: Enhanced / Automatic IBRS\n'
+    return t + 'LB-GUEST run /bin/bench auto build,spin,null\n'
+
+
+def bar_text(n, kernel='pax', works=('build', 'spin', 'null'), ms=None, inside=None, wrong=False, mixbad=None,
+             active=None, cpus=None, threads=1, guest=None, sha=PAXSHA):
+    """One boot's transcript as the bar takes it, and its companion files' text (times, mtimes)."""
+    ms = ms if ms is not None else {'build': (150.0, 160.0), 'spin': (100.0, 101.0), 'null': (1.0, 1.1)}
+    J = max(4, n)
+    M = 16 if J > 4 else 4
+    t = (f'kernel: {PAXCOMMIT} sha256 {sha}, 4209696 bytes\nPAX: the console\n' if kernel == 'pax'
+         else (guest if guest is not None else guest_lines(n, threads=threads)))
+    t += f'BENCH TSC-HZ {BTSC}\nBENCH ACTIVE {(active or n) if kernel == "pax" else "-"}\n'
+    t += f'BENCH CPUS {cpus or f"online={online(n)} affinity={n}"}\n'
+    t += f'BENCH PLAN jobs={J} set={M} workloads={",".join(works)}\n'
+    btimes, mtimes = [], []
+    for r in range(3):
+        for w in works:
+            jw = bar_jobs(w, J)
+            for j in ((1, jw) if jw > 1 else (1,)):
+                tag = '' if w == 'build' else f' mix={w}'
+                wall = bar_ms(w, j, ms) * (1 + 0.01 * r)
+                t += f'BENCH BEGIN round={r} jobs={j}{tag}\n'
+                if inside and r == 1 and w == 'build' and j == jw:
+                    t += inside
+                t += (f'BENCH END round={r} jobs={j}{tag} user_us=1 sys_us=1 maxrss_kib=44136 '
+                      f'guest_wall_us={int(wall * 1000)} ticks={int(wall * BTSC / 1000)}\n')
+                host = wall / 1000 + 0.0012
+                mtimes.append([r, j, w, round(host, 6)])
+                if w == 'build':
+                    btimes.append([r, j, round(host, 6)])
+                    for k in range(j):
+                        d = f'/bench/r{r}-j1-0' if j == 1 else f'/bench/r{r}-j{M}-{k}'
+                        for name, h in EXPECTED.items():
+                            t += f'OUTPUT {d} {name} trailer-sha1={"0" * 40 if wrong and r == 2 else h}\n'
+                else:
+                    bad = mixbad == (r, j, w)
+                    t += f'MIX {"BAD" if bad else "OK"} round={r} jobs={j} mix={w}' + (' status=0x300\n' if bad else '\n')
+    t += f'BENCH ACTIVE {(active or n) if kernel == "pax" else "-"}\nBENCH DONE\n'
+    t += 'halt\n' if kernel == 'pax' else 'LB-GUEST exit 0\n'
+    return t, json.dumps(btimes), json.dumps(mtimes)
+
+
+def pin_file(n, cpus=None, other='16-17', self_='16-17', drop=None):
+    cpus = cpus or {k: str(BARPIN[n][k]) for k in range(n)}
+    th = [{'tid': 100, 'name': 'qemu-system-x86', 'allowed': other}]
+    th += [{'tid': 101 + k, 'name': f'CPU {k}/KVM', 'allowed': cpus[k]} for k in range(n) if k != drop]
+    snap = {'at': 'pinned', 'threads': th}
+    return json.dumps({'self': self_, 'snapshots': [snap, dict(snap, at='done')]})
+
+
+def quiet_file(n, mtimes, busy=None):
+    """busy: {cpu: share}, a watched processor's busy share in every batch (the others idle, the measured ones busy)."""
+    cpus = list(range(20))
+    b, acc = [], {c: [0.0, 0.0] for c in cpus}
+    for r, j, w, secs in json.loads(mtimes):
+        jiff = secs * 100
+        beg = {str(c): list(acc[c]) for c in cpus}
+        for c in cpus:
+            acc[c][0] += jiff if c in BARPIN[n] else jiff * (busy or {}).get(c, 0.0)
+            acc[c][1] += jiff
+        b.append({'key': [r, j, w], 'begin': beg, 'end': {str(c): list(acc[c]) for c in cpus}})
+    return json.dumps({'cpus': cpus, 'batches': b})
+
+
+def bar_case(name, n, passes, fails, kernel='pax', pin=None, quiet=None, mt=None, why=None, says=None, **kw):
+    text, bt, mtimes = bar_text(n, kernel=kernel, **kw)
+    mtimes = mt if mt is not None else mtimes
+    a = ['--kind', 'build', '--smp', str(n), '--expected', 'expected.json', '--kernel', kernel, '--bar',
+         '--pin-cpus', ','.join(map(str, BARPIN[n])), '--house', '16,17']
+    a += (['--label', f'pax:{PAXSHA}:{PAXCOMMIT}'] if kernel == 'pax' else
+          ['--label', f'linux:{LREL}|{LVER}', '--cmdline', LCMD, '--posture', 'nokvm', '--threads', '2' if n == 16 else '1'])
+    extra = {'serial.log.mtimes': mtimes, 'serial.log.pin': pin if pin is not None else pin_file(n),
+             'serial.log.quiet': quiet if quiet is not None else quiet_file(n, mtimes)}
+    case(name, text, a, passes, fails, files={'times': bt, 'extra': extra}, why=why, says=says)
+
+
+B3 = {'SMP-BUILD', 'LB-LABEL', 'LB-WINDOW', 'LB-NULL', 'LB-CLOCKS', 'LB-PIN', 'LB-QUIET', 'LB-SPIN'}
+BL = B3 | {'LB-GUEST'}
+for n in (8, 16):
+    t, bt, _ = bar_text(n, works=('build',))
+    case(f'build at {n}: {n} jobs on {n} processors (the fixture\'s set of 16)', t,
+         ['--kind', 'build', '--smp', str(n), '--expected', 'expected.json', '--scaling', 'report'], {'SMP-BUILD'}, set(),
+         files={'times': bt}, says=rf'one job 151 ms, {n} jobs 161 ms')
+    t, bt, _ = bar_text(n, works=('build',), wrong=True)
+    case(f'build at {n} with an output not the oracle\'s', t,
+         ['--kind', 'build', '--smp', str(n), '--expected', 'expected.json'], set(), {'SMP-BUILD'}, files={'times': bt},
+         why=rf'{2 * 3 * (1 + n)} outputs \(want {2 * 3 * (1 + n)}\), {2 * n + 2} not the oracle')
+t, bt, _ = bar_text(16, works=('build',), active=8)
+case('build at 16 with 8 active', t, ['--kind', 'build', '--smp', '16', '--expected', 'expected.json'], set(), {'SMP-BUILD'},
+     files={'times': bt}, why=r'active 8 of 16')
+t, bt, _ = bar_text(1, works=('build',))
+case('build at 1: one job and four, the serial control (jobs 4 at one processor)', t,
+     ['--kind', 'build', '--smp', '1', '--expected', 'expected.json'], {'SMP-BUILD'}, set(), files={'times': bt},
+     says=r'one job 151 ms, four jobs 161 ms')
+t, bt, _ = bar_text(16, kernel='linux', works=('build',))
+case('build at 16 on Linux: its processors from online and affinity', t,
+     ['--kind', 'build', '--smp', '16', '--expected', 'expected.json', '--kernel', 'linux'], {'SMP-BUILD'}, set(),
+     files={'times': bt})
+t, bt, _ = bar_text(16, kernel='linux', works=('build',), cpus='online=0-7 affinity=8')
+case('build at 16 on Linux with 8 online', t,
+     ['--kind', 'build', '--smp', '16', '--expected', 'expected.json', '--kernel', 'linux'], set(), {'SMP-BUILD'},
+     files={'times': bt}, why=r'online 0-7 affinity 8 of 16')
+for n in (1, 4, 8, 16):
+    bar_case(f'bar: PAX at {n}, every row green', n, B3, set(), says=r'^PASS LB-SPIN .*1\.01x')
+    bar_case(f'bar: Linux at {n}, every row green', n, BL, set(), kernel='linux', threads=2 if n == 16 else 1)
+bar_case('bar: a line inside a timed window: LB-WINDOW red', 4, B3 - {'LB-WINDOW'}, {'LB-WINDOW'},
+         inside='hook: a ledger read\n', why=r'round=1 jobs=4: `hook: a ledger read`')
+bar_case('bar: a kernel message inside a window on Linux: LB-WINDOW red', 16, BL - {'LB-WINDOW'}, {'LB-WINDOW'}, kernel='linux',
+         threads=2, inside='[   12.5] clocksource: timekeeping watchdog on CPU3: Marking clocksource \'tsc\' as unstable\n',
+         why=r'Marking clocksource')
+bar_case('bar: PAX booted another kernel than its label: LB-LABEL red', 4, B3 - {'LB-LABEL'}, {'LB-LABEL'}, sha='b' * 64,
+         why=r'sha256 b{64} .* want a{64}')
+bar_case('bar: Linux booted another release than its label: LB-LABEL red', 4, BL - {'LB-LABEL'}, {'LB-LABEL'}, kernel='linux',
+         guest=guest_lines(4, rel='6.12.117+deb13-amd64'), why=r'6\.12\.117\+deb13-amd64')
+bar_case('bar: the null batch 6% of one build job: LB-NULL red', 4, B3 - {'LB-NULL'}, {'LB-NULL'},
+         ms={'build': (150.0, 160.0), 'spin': (100.0, 101.0), 'null': (9.0, 9.5)}, why=r'6\.0% of one build job')
+bar_case('bar: no null batch in the plan: LB-NULL not asked', 4, B3 - {'LB-NULL'}, set(), works=('build', 'spin'),
+         says=r'^NOT-ASKED LB-NULL')
+bar_case('bar: the host saw one batch 40 ms longer than the guest: LB-CLOCKS red', 4, B3 - {'LB-CLOCKS'}, {'LB-CLOCKS'},
+         mt=json.dumps([[r, j, w, s + (0.040 if (r, j, w) == (2, 4, 'build') else 0.0)]
+                        for r, j, w, s in json.loads(bar_text(4)[2])]), why=r'round=2 jobs=4 build: host 0\.20')
+bar_case('bar: a watched processor 10% busy: LB-QUIET red (the boot void)', 4, B3 - {'LB-QUIET'}, {'LB-QUIET'},
+         quiet=quiet_file(4, bar_text(4)[2], busy={5: 0.10}), why=r'void: cpu 5 busy 10\.0%')
+bar_case('bar: the efficiency core 19 busy 30%: LB-QUIET red', 16, B3 - {'LB-QUIET'}, {'LB-QUIET'},
+         quiet=quiet_file(16, bar_text(16)[2], busy={19: 0.30}), why=r'cpu 19 busy 30\.0%')
+bar_case('bar: 4% busy on a watched processor is under the bound', 4, B3, set(),
+         quiet=quiet_file(4, bar_text(4)[2], busy={3: 0.04}), says=r'^PASS LB-QUIET .*at most 4\.0% \(cpu 3\)')
+bar_case('bar: no /proc/stat sample for a batch: LB-QUIET red', 4, B3 - {'LB-QUIET'}, {'LB-QUIET'},
+         quiet=json.dumps({'cpus': list(range(20)), 'batches': []}), why=r'no sample for')
+bar_case('bar: a vCPU thread on two CPUs: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'},
+         pin=pin_file(4, cpus={0: '2', 1: '4,5', 2: '6', 3: '8'}), why=r'CPU 1/KVM allowed 4,5, want 4')
+bar_case('bar: QEMU\'s main thread on a measured CPU: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'},
+         pin=pin_file(4, other='2,16-17'), why=r'qemu-system-x86 .* outside the housekeeping 16,17')
+bar_case('bar: the harness itself on a measured CPU: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'},
+         pin=pin_file(4, self_='0-17'), why=r'the harness allowed 0-17')
+bar_case('bar: a vCPU thread missing from the read-back: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'},
+         pin=pin_file(4, drop=3), why=r'3 vCPU threads of 4')
+bar_case('bar: no pin file: LB-PIN red', 4, B3 - {'LB-PIN'}, {'LB-PIN'}, pin='', why=r'no SERIAL\.pin')
+bar_case('bar: Linux on hpet under the hidden hypervisor: LB-GUEST red', 4, BL - {'LB-GUEST'}, {'LB-GUEST'}, kernel='linux',
+         guest=guest_lines(4, clock='hpet'), why=r'clocksource hpet, want tsc')
+bar_case('bar: Linux saw KVM under the hidden hypervisor: LB-GUEST red', 4, BL - {'LB-GUEST'}, {'LB-GUEST'}, kernel='linux',
+         guest=guest_lines(4, kvm=True), why=r'saw KVM')
+bar_case('bar: Linux\'s command line not the declared one: LB-GUEST red', 4, BL - {'LB-GUEST'}, {'LB-GUEST'}, kernel='linux',
+         guest=guest_lines(4, cmdline=LCMD + ' nokaslr'), why=r'cmdline .*nokaslr')
+bar_case('bar: Linux with transparent huge pages on: LB-GUEST red', 4, BL - {'LB-GUEST'}, {'LB-GUEST'}, kernel='linux',
+         guest=guest_lines(4, thp='[always] madvise never'), why=r'thp \[always\]')
+bar_case('bar: Linux at 16 not told its siblings: LB-GUEST red', 16, BL - {'LB-GUEST'}, {'LB-GUEST'}, kernel='linux',
+         guest=guest_lines(16, threads=1), why=r'cpu 0 siblings 0, want 0-1')
+bar_case('bar: Linux with 3 of 4 online: LB-GUEST red (and SMP-BUILD)', 4, BL - {'LB-GUEST', 'SMP-BUILD'},
+         {'LB-GUEST', 'SMP-BUILD'}, kernel='linux', guest=guest_lines(4, online_='0-2', aff=3), cpus='online=0-2 affinity=3',
+         why=r'online 0-2, want 0-3')
+MIXES = ('build', 'spin', 'null', 'spawn', 'pipe', 'futex', 'mem0', 'mem10', 'mem100')
+MIXMS = {'build': (150.0, 160.0), 'spin': (100.0, 101.0), 'null': (1.0, 1.1), 'spawn': (60.0, 70.0), 'pipe': (80.0, 90.0),
+         'futex': (70.0, 75.0), 'mem0': (20.0, 22.0), 'mem10': (40.0, 44.0), 'mem100': (60.0, 70.0)}
+bar_case('bar: every mix at 16, each checked: LB-MIX green', 16, B3 | {'LB-MIX'}, set(), works=MIXES, ms=MIXMS,
+         says=r'^PASS LB-MIX .*pipe 8 pairs')
+bar_case('bar: a mix batch whose worker failed its check: LB-MIX red', 8, B3, {'LB-MIX'}, works=MIXES, ms=MIXMS,
+         mixbad=(1, 8, 'mem100'), why=r'round=1 jobs=8 mix=mem100: MIX BAD status=0x300')
+
 # --- px166 (stage 3, the lock's ledger): the ledger kind, the build batches' snapshots, SMP-BUILD-COST ---------------
 # /proc/pax-klock as a test kernel writes it: the TSC at the read; per processor its spin, fresh acquisitions, contended
 # ones, hold cycles, holds closed and longest hold with its key; per key its holds' cycles and count, the switched and
@@ -2245,7 +2438,7 @@ with tempfile.TemporaryDirectory() as td:
     for name, text, args, meta, dumps, files, passes, fails, why, says in cases:
         s = td / 'serial.log'
         s.write_text(text)
-        for suffix in ('.cmd2', '.cmd5', '.cmd8', '.meta', '.times'):
+        for suffix in ('.cmd2', '.cmd5', '.cmd8', '.meta', '.times', '.mtimes', '.pin', '.quiet', '.lb.json'):
             (td / f'serial.log{suffix}').unlink(missing_ok=True)
         for k, d in zip((2, 5, 8), dumps):
             (td / f'serial.log.cmd{k}').write_text(d)
