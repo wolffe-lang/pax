@@ -283,9 +283,9 @@ F8	files	pipe	P_WR	klock	files: a buffer's ring and its counts
 F8	files	pipering	*	klock	files: a buffer's ring and its counts
 F9	files	extern	pax_kbuf	cpu	files: pax_kbuf, the path scratch, each processor's share
 F9	files	kbuf	*	cpu	files: pax_kbuf, the path scratch, each processor's share
-F10	files	var	fdl_area	call	files: the walk's fd/ note
-F10	files	var	fdl_fd	call	files: the walk's fd/ note
-F10	files	var	fdl_last	call	files: the walk's fd/ note
+F10	scratch	cpu	FDL_AREA	cpu	files: the walk's fd/ note, each processor's
+F10	scratch	cpu	FDL_FD	cpu	files: the walk's fd/ note, each processor's
+F10	scratch	cpu	FDL_LAST	cpu	files: the walk's fd/ note, each processor's
 F11	files	var	term_ids0	klock	files: the console nodes' owner and mode
 F11	files	var	term_ids1	klock	files: the console nodes' owner and mode
 F11	files	var	term_ids2	klock	files: the console nodes' owner and mode
