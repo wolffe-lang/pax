@@ -3470,7 +3470,7 @@ fn put_kb(i: u64, b: u64) {
 /// boot/user.S): a call's path is its processor's.
 fn raw() -> u64 {
     // # Safety: the address only; index() < kernel/smp's MAX.
-    unsafe { pax_kbuf as u64 + percpu.index() * KBUF_END }
+    unsafe { pax_kbuf as u64 }
 }
 
 /// This processor's pax_kbuf (px14: `execve` reads the path `exec_lookup`
