@@ -250,6 +250,8 @@ def main():
         put('bin/'+name, source.read_bytes(), 0o755)
     for name in ('paxgpt', 'paxfat', 'paxext2'):
         put('bin/'+name, (identity/'disktools'/name).read_bytes(), 0o755)
+    # 6.9: fsck.ext2 (tools/mkfsck's), so a stick's live entry checks an unmounted root offline.
+    put('bin/fsck.ext2', (identity/'fsck'/'fsck.ext2').read_bytes(), 0o755)
     # px115: an upgrade sent over ssh. pax-upgrade (tools/mkinstall upgrade, beside pax-install),
     # the boot hook pid 1 runs from /etc/pax-boot.d (its `boot`: a staged upgrade seen to at each
     # boot), and this archive's own boot entry, which the installed system's `pax-upgrade arm`
