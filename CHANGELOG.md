@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
+  `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
+  (its `LAIR_GIT`, still refusing any commit but the pin); and it fetches the engine's wolf and lupin archives once,
+  through `tools/fetch-retry --url`, into PAX_CACHE, named and held to their digests as the engine names and holds
+  them, and the engine's `tools/fetch-toolchain` takes them from there (its `LAIR_ARCHIVE_DIR`, checked again). A
+  games build on an empty cache reads 10 sources from the network instead of 16, and a second build 3 instead of 12;
+  the 6 fetches with no retry become 3. The 3 left are wolf-std, which the engine fetches once a game with no local
+  source (lair#44). No game, engine or binary changes. Rows: tests/mpx6-games G0 fetches (fronts for curl and git
+  around mkgames: each source read once at most, the engine and its archives from PAX_CACHE);
+  tests/fetch-retry-selftest R9 (mkgames is its 25th site).
+
 - **The games at their current commits, on one engine**. pack d6fd1ffb, cub 16c42302 and trail b51d854d, all on
   lair a3d39ae2 (wolf 0.2.42, lupin 0.1.63), replace pack 27848095, cub 6a1db765 and trail 24099a81 on three older
   engines; every game binary changes. The engine fetches its toolchain through a download retried through any error
