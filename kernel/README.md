@@ -1543,6 +1543,6 @@ line and guard in notes/fs-census.tsv (notes/smp-fs-scratch.md says more).
 | `scratch/` | each processor's share (`word`, `put_word`, `addr`) and the words' indexes; CPUS repeats kernel/smp's MAX |
 | `files/` | `raw()` is this processor's 8 KiB of `pax_kbuf`; the fd/ note (`fdl_note`, `fdl_read`) is three scratch words |
 | `ext2/` | `wrote(v, blk, dst)` takes the address `wspan` gave; a name `entry_at` copies out and the probed label are scratch |
-| `block/` | the request record, the bounce frames, the table reader's disk, window and sector frame (another processor's taken at its first BLKRRPART, -ENOMEM with none free) and the partitions sink |
+| `block/` | the request record, the bounce frames, the table reader's disk and window, and the partitions sink; the table reader's sector frame is each disk's, eight taken at `start` |
 | `vblk/`, `nvme/`, `virtio/` | the selected disk's, controller's and device's words |
-| `boot/tree.S`, `boot/user.S` | `pax_scratch` (1 KiB × 64) and `pax_kbuf` (8 KiB × 64): 576 KiB more `.bss`, 144 frames at boot |
+| `boot/tree.S`, `boot/user.S` | `pax_scratch` (1 KiB × 64) and `pax_kbuf` (8 KiB × 64): 576 KiB more `.bss`, 144 frames at boot (and block's seven more sector frames) |
