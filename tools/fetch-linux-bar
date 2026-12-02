@@ -5,7 +5,7 @@
 #
 # tests/mpx6-smp.d/linux-bar.pin names a Debian kernel package on a snapshot of Debian's archive by its size and
 # sha256. tools/fetch-retry fetches it (bounded and retried, refused on a digest mismatch); then only two of its files
-# are unpacked, with ar and tar alone (no dpkg, no maintainer script, no module): /boot/vmlinuz-RELEASE and
+# are unpacked, with ar and tar alone (no dpkg, no install script, no module): /boot/vmlinuz-RELEASE and
 # /boot/config-RELEASE, to OUTDIR/vmlinuz-RELEASE and OUTDIR/config-RELEASE. Each is held to the pin's sha256 for it,
 # and the package and the unpacked tree are removed. --print prints the two files' digests and holds them to nothing
 # (for a new pin, once). The kernel is run as a guest and never read; the config's named lines are written into the
