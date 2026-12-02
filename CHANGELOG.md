@@ -7,6 +7,26 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **ext3 journal replay checks the whole log before its first write** (pax#604; the sequence wrap is pax#418). An
+  ext3 mount whose journal holds transactions now runs the extent path's replay preflight, the one replay both paths
+  share: the committed prefix is walked whole, with sequences counted as ordinals across the 32-bit wrap, and only then
+  are the barrier qualified, the homes written, the log emptied after a FLUSH and needs_recovery cleared. A damaged log
+  is refused by name with EUCLEAN (117), nothing written and the log kept:
+  - an unknown tag flag, or a tag whose UUID runs past its descriptor block;
+  - a descriptor whose tags end with no LAST_TAG;
+  - a target past the volume, below its first data block, or among the journal's own blocks;
+  - a revocation block whose count is wrong;
+  - a logged copy of the superblock, a group descriptor or inode 8's table block that changes the layout.
+
+  The journal superblock's refusals stay EINVAL and I/O errors EIO. A root refused this way says, before the panic,
+  to boot the rescue entry (whose fsck.ext2 reports such a log and writes nothing) or to run e2fsck -fy on it from
+  Linux. DELETED tags are now replayed on both paths, as e2fsck replays them. Revocations go into a 65,536-slot set,
+  a larger log replayed in parts by a hash of the home block, so no count is refused, and logged layout copies are
+  checked as a second walk meets them: no table that ordinary use can fill remains. An empty log writes nothing to
+  the journal, so the next transaction starts at s_sequence where e2fsck -fy moves one past; the difference is
+  deliberate. The legacy replay is gone. Rows: tests/mpx6-journal's JR rows (`--only jr`), JP-root in
+  tests/mpx6-root and JP-rescue in tests/mpx6-fsck; notes/ext3-replay.md.
+
 - **A replay preflight for extent-volume journals, behind a test entry**. An extent volume whose journal holds
   transactions can be recovered through a test-only entry that checks the whole committed log before the first
   home write:
