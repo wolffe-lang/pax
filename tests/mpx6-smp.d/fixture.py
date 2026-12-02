@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """SMP-BUILD's fixture (the processor census's baseline): 256 deterministic incompressible blobs of
-8192 bytes (2 MiB a pack) as loose objects, fifteen repositories of them (three rounds of one job and
-four), and the same den's own pack and index on the host as the oracle.
+8192 bytes (2 MiB a pack) as loose objects, a repository of them for each job of three rounds (one job, and
+a set of M), and the same den's own pack and index on the host as the oracle.
 
-  python3 -I tests/mpx6-smp.d/fixture.py ROOT OUT DEN
+  python3 -I tests/mpx6-smp.d/fixture.py ROOT OUT DEN [--set M] [--extra /PATH=FILE[:MODE]]...
 
-OUT holds `bench` and `run` (tests/mpx6-smp writes them first); this writes OUT/root.cpio (/bin/den,
-/bin/bench, /etc/pax-run and the repositories under /bench), OUT/expected.json (each output file's
-trailer) and the oracle's lines on stdout.
+M is 4 by default (SMP-BUILD's own, 15 repositories); the Linux bar (notes/linux-bar.md) takes 16 (51), so bench's
+batches of 8 and 16 find theirs (/bench/rR-j1-0 and /bench/rR-jM-K, K < M; /bench/set holds M). --extra adds a file
+(the bar's /bin/mix, /bin/lbtrue, Linux's /init and /etc/lb-run). OUT holds `bench` and `run` (tests/mpx6-smp writes
+them first); this writes OUT/root.cpio (/bin/den, /bin/bench, /etc/pax-run, /bench/set, the extras and the
+repositories under /bench), OUT/expected.json (each output file's trailer) and the oracle's lines on stdout.
 """
+import contextlib
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -18,7 +23,19 @@ import sys
 import zlib
 
 sys.dont_write_bytecode = True
-root, out, den = map(Path, sys.argv[1:])
+argv = sys.argv[1:]
+if len(argv) < 3:
+    sys.exit('usage: fixture.py ROOT OUT DEN [--set M] [--extra /PATH=FILE[:MODE]]...')
+root, out, den = map(Path, argv[:3])
+setn, extras, rest = 4, [], argv[3:]
+while rest:
+    if rest[0] == '--set' and len(rest) > 1 and rest[1].isdigit() and 1 <= int(rest[1]) <= 16:
+        setn, rest = int(rest[1]), rest[2:]
+    elif rest[0] == '--extra' and len(rest) > 1 and rest[1].startswith('/') and '=' in rest[1]:
+        extras.append(rest[1])
+        rest = rest[2:]
+    else:
+        sys.exit(f'fixture.py: not an option: {rest[0]} (--set 1..16, --extra /PATH=FILE[:MODE])')
 out.mkdir(parents=True, exist_ok=True)
 objects = out / 'objects'
 shutil.rmtree(objects, ignore_errors=True)
@@ -33,19 +50,26 @@ for i in range(256):
 (out / 'list').write_text(''.join(oid + '\n' for oid in ids))
 (out / 'HEAD').write_text('ref: refs/heads/main\n')
 (out / 'config').write_text('[core]\nrepositoryformatversion = 0\nbare = false\n')
+(out / 'set').write_text(f'{setn}\n')
 args = [str(root / 'tools/mkinitramfs'), str(out / 'root.cpio'),
         '/bin/den=' + str(den), '/bin/bench=' + str(out / 'bench'),
-        '/etc/pax-run=' + str(out / 'run')]
+        '/etc/pax-run=' + str(out / 'run'), '/bench/set=' + str(out / 'set')] + extras
 for r in range(3):
-    for jobs in [1, 4]:
+    for jobs in [1, setn]:
         for k in range(jobs):
             base = f'/bench/r{r}-j{jobs}-{k}'
             args += [base + '/.git/objects/pack/', base + '/.git/refs/heads/',
                      base + '/list=' + str(out / 'list'), base + '/.git/HEAD=' + str(out / 'HEAD'),
                      base + '/.git/config=' + str(out / 'config')]
             args += [base + '/.git/objects/' + oid[:2] + '/' + oid[2:] + '=' + str(objects / oid) for oid in ids]
-with (out / 'archive.log').open('w') as f:
-    subprocess.run(args, check=True, stdout=f)
+# tools/mkinitramfs's own main, called in this process: a set of 16 is about 13,300 entries, past what an exec's
+# argument list holds (E2BIG), and the tool's bytes are the same either way
+loader = importlib.machinery.SourceFileLoader('mkinitramfs', args[0])
+spec = importlib.util.spec_from_loader('mkinitramfs', loader)
+mk = importlib.util.module_from_spec(spec)
+loader.exec_module(mk)
+with (out / 'archive.log').open('w') as f, contextlib.redirect_stdout(f):
+    mk.main(args)
 oracle = out / 'oracle'
 shutil.rmtree(oracle, ignore_errors=True)
 (oracle / '.git/objects/pack').mkdir(parents=True)
@@ -67,4 +91,5 @@ for p in sorted((oracle / '.git/objects/pack').iterdir()):
     print('ORACLE', p.name, 'sha256=' + hashlib.sha256(data).hexdigest(), 'bytes=' + str(len(data)))
 assert len(expected) == 2, expected
 (out / 'expected.json').write_text(json.dumps(expected))
-print('INPUT objects=256 bytes=2097152 list-sha256=' + hashlib.sha256((out / 'list').read_bytes()).hexdigest())
+print('INPUT objects=256 bytes=2097152 list-sha256=' + hashlib.sha256((out / 'list').read_bytes()).hexdigest() +
+      f' set={setn} repositories={3 * (1 + setn)}')
