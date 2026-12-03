@@ -264,6 +264,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            wait against it, and the longest kernel lock wait in the convoy's window (since the boot on a
                            kernel without `longest since-read`) (printed; red only when its line is missing or the mmap
                            failed).
+              MEM-SHOOT-BATCH  one munmap of 1024 present pages with a sibling on another processor: at most four
+                           shootdown requests, one per 256-page chunk. Reads 7 and 8 must bracket the call, with positive
+                           matching request/release deltas. Missing, repeated or malformed evidence is red.
               MEM-END      the end asked while another process's two threads unmap pages: every application processor
                            stopped for the end and no bad line.
               LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
@@ -321,6 +324,9 @@ import sys
 sys.dont_write_bytecode = True
 KERNEL = 0xffffffff80000000
 STOP_LINE = 'cpus: {n} application processors stopped for the end'
+BATCH_PAGES = 1024
+BATCH_CHUNK = 256
+BATCH_LIMIT = (BATCH_PAGES + BATCH_CHUNK - 1) // BATCH_CHUNK
 SMPDEBUG_LINE = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked'  # px166 (stage 3a, unit 1)
 BAD = re.compile(r'^(PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                  r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
@@ -331,7 +337,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
-        'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY']
+        'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
+        'MEM-SHOOT-BATCH']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -2660,6 +2667,48 @@ elif a.kind == 'memory':
         ok('MEM-SHOOT-BUSY', f'B\'s munmap of {bz[1]} pages returned after {us / 1000:.1f} ms while A (cpu {ac}) was '
                              f'{slow / 1000:.1f} ms in a kernel-lock call; the kernel waited {wt} for cpu {ac}, busy under '
                              f'the kernel lock, and did not panic')
+    # One present range, a real remote target, and a bounded number of completed requests.
+    why = []
+    batches = list(re.finditer(r'^SMP-MEM batch pages (\d+) munmap-us (\d+) munmap-ret (\S+) a-cpu (\S+) b-cpu (\S+)$',
+                               text, re.M))
+    reads = list(re.finditer(r'^SMP-MEM klock ([78]) begin\n(.*?)^SMP-MEM klock \1 end$', text, re.M | re.S))
+    starts = re.findall(r'^SMP-MEM klock [78] begin$', text, re.M)
+    ends = re.findall(r'^SMP-MEM klock [78] end$', text, re.M)
+    if len(batches) != 1:
+        why.append('want exactly one `SMP-MEM batch` line')
+    elif (len(reads) != 2 or len(starts) != 2 or len(ends) != 2 or [r[1] for r in reads] != ['7', '8']
+          or reads[0].end() >= reads[1].start() or reads[1].end() >= batches[0].start()):
+        why.append('want exactly one ordered pair of klock reads 7 and 8 before the batch result')
+    else:
+        bm = batches[0]
+        pages = int(bm[1])
+        cpus = (bm[4], bm[5])
+        if pages != BATCH_PAGES:
+            why.append(f'{pages} pages, want {BATCH_PAGES}')
+        if bm[3] != 'ok':
+            why.append(f'the munmap failed: {bm[3]}')
+        if not all(c.isdecimal() and 0 <= int(c) < N for c in cpus) or cpus[0] == cpus[1]:
+            why.append(f'not forced: the sibling and caller must be on distinct processors in [0, {N}): {cpus}')
+        parsed = [lock_parse(r[2]) for r in reads]
+        sums = [(lock_sums(r) or {}).get('shoot') if r else None for r in parsed]
+        if not all(sums):
+            why.append('no shoot word counts in klock reads 7 and 8')
+        else:
+            asked = sums[1]['took'] - sums[0]['took']
+            gave = sums[1]['gave'] - sums[0]['gave']
+            if asked < 0 or gave < 0:
+                why.append('the shoot counters moved backwards')
+            elif asked == 0:
+                why.append(f'not forced: {pages} pages unmapped asked no shootdown request')
+            elif gave != asked:
+                why.append(f'the shoot request/release deltas differ: {asked}/{gave}')
+            elif asked > BATCH_LIMIT:
+                why.append(f'{pages} pages unmapped asked {asked} shootdown requests (at most {BATCH_LIMIT})')
+    if why:
+        fail('MEM-SHOOT-BATCH', '; '.join(why))
+    else:
+        ok('MEM-SHOOT-BATCH', f'{pages} pages unmapped in {int(bm[2]) / 1000:.1f} ms asked {asked} shootdown requests '
+                              f'(at most {BATCH_LIMIT}), the sibling on cpu {bm[4]}')
     # SHOOT-EXPOSURE (amendment 2, printed): over the churn's window and the convoy's
     segs = []
     for name, (r0, r1) in (('the churn', (0, 1)), ('the convoy', (2, 3))):
