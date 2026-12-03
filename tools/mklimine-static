@@ -18,7 +18,6 @@ chmod +x "$w/bin/cc"
 # there once by tools/fetch-limine --archive), so it reads no network; it
 # checks the archive's digest again.
 arc=$("$PAX_ROOT/tools/fetch-limine" --archive)
-cp "$arc" "$w/cache/"
 PATH="$w/bin:$PATH" PAX_CACHE="$w/cache" "$PAX_ROOT/tools/fetch-limine" >&2
 cp "$w/cache/limine-$LIMINE_VERSION/limine" "$out/limine"
 readelf -hW "$out/limine" | grep -Eq 'Type: +EXEC' || die 'limine is not ET_EXEC'
