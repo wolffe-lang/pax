@@ -1,15 +1,47 @@
 #!/usr/bin/env bash
 # fetch-limine — stage the pinned Limine release into .pax-cache/.
 #
-#   tools/fetch-limine
+#   tools/fetch-limine [--archive]
 #
 # Downloads boot/limine.pin's archive, refuses on a sha256 mismatch,
 # unpacks it, and builds its host tool (`limine`, BSD-2-Clause, used
 # only for `limine bios-install`) with the host's cc. Idempotent: a
-# staged, verified release is reused.
+# staged, verified release is reused. The archive is kept at
+# PAX_CACHE/limine-<version>.tar.gz and read again, held to the pin's
+# digest, whenever a stage needs it (a fresh stage, or tools/mklimine-
+# static's own private one), so it is downloaded once a cache.
+# --archive: that archive alone, kept and checked; its path printed, and
+# nothing staged.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 load_limine_pin
+mode=stage
+case ${1:-} in
+    --archive) mode=archive ;;
+    '') ;;
+    *) die 'usage: fetch-limine [--archive]' ;;
+esac
+arc=$PAX_CACHE/limine-$LIMINE_VERSION.tar.gz
+
+keep_archive() { # the pinned archive in PAX_CACHE: downloaded only when absent or not the pin
+    local got
+    mkdir -p "$PAX_CACHE"
+    if [ ! -f "$arc" ] || [ "$(sha256_of "$arc")" != "$LIMINE_SHA256" ]; then
+        need curl
+        rm -f "$arc"
+        "$PAX_ROOT/tools/fetch-retry" --url "$LIMINE_URL" "$arc" "$LIMINE_SHA256" || die "cannot fetch $LIMINE_URL"
+    fi
+    got=$(sha256_of "$arc")
+    if [ "$got" != "$LIMINE_SHA256" ]; then
+        die "digest mismatch for $arc: pinned $LIMINE_SHA256, got $got"
+    fi
+}
+
+if [ "$mode" = archive ]; then
+    keep_archive
+    printf '%s\n' "$arc"
+    exit 0
+fi
 
 stamp=$LIMINE_DIR/.verified
 if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$LIMINE_SHA256" ] && [ -x "$LIMINE_DIR/limine" ]; then
@@ -17,21 +49,15 @@ if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$LIMINE_SHA256" ] && [ -x "$LIMINE_
     exit 0
 fi
 
-need curl tar make cc
-mkdir -p "$PAX_CACHE"
+need tar make cc
+keep_archive
 tmp=$(mktemp -d "$PAX_CACHE/fetch.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-"$PAX_ROOT/tools/fetch-retry" --url "$LIMINE_URL" "$tmp/limine.tar.gz" "$LIMINE_SHA256" || die "cannot fetch $LIMINE_URL"
-got=$(sha256_of "$tmp/limine.tar.gz")
-if [ "$got" != "$LIMINE_SHA256" ]; then
-    die "digest mismatch for $LIMINE_URL: pinned $LIMINE_SHA256, got $got"
-fi
-
-tar -xzf "$tmp/limine.tar.gz" -C "$tmp"
+tar -xzf "$arc" -C "$tmp"
 [ -d "$tmp/limine-binary" ] || die "archive has no limine-binary/ directory"
 make -s -C "$tmp/limine-binary" limine >/dev/null
 rm -rf "$LIMINE_DIR"
 mv "$tmp/limine-binary" "$LIMINE_DIR"
 printf '%s\n' "$LIMINE_SHA256" > "$stamp"
-say "limine $LIMINE_VERSION staged ($LIMINE_DIR, sha256 $got)"
+say "limine $LIMINE_VERSION staged ($LIMINE_DIR, sha256 $LIMINE_SHA256, from $arc)"
