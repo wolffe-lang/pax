@@ -1082,7 +1082,9 @@ fn ad_recover(cx: u64, d: u64) -> u64 {
     r
 }
 
-/// The replay mode: disk d recovered, then mounted read-only by the read path.
+/// The replay mode: disk d recovered, then mounted read-only by the read path when the recovery
+/// held (X1: an ext4 mount after a refused or failed recovery runs its own, so it is not made;
+/// `mount=na`).
 fn rp_mode(cx: u64, d: u64) {
     var w: u64 = RX_ADAPTER
     while w <= RX_MAPPED {
@@ -1090,7 +1092,7 @@ fn rp_mode(cx: u64, d: u64) {
         w += 1
     }
     let r = ad_recover(cx, d)
-    let m = ext2.mount_as(d, true, NOW, 4)
+    let m = if r == 0 { ext2.mount_as(d, true, NOW, 4) } else { NA }
     row("rp")
     kv("label", label(d))
     kv("adapter", cw(cx, RX_ADAPTER))
