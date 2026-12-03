@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **cub-scene's window written down and held** (pax#628). tests/mpx6-games G3 holds cub's walk-north screen to one of
+  the Linux side's frames 1-599; at cub 16c42302 the scene first draws a frame outside them at frame 1154 (38.5 s), and
+  the keys take the screen 10 s after cub starts. G0 now carries the walk to 2400 frames on the Linux side, finds that
+  bound at every build, and holds the keys' pause before `dump cub-scene` plus 20 s (at 30 ticks a second) below it,
+  so a pin that moves the bound, or a longer pause, is red by name in G0 instead of a G3 that fails on a slow leg. The
+  bound is written beside the dump in user/console/games.keys and in G3's description. Rows: tests/mpx6-games G0
+  cub-scene window (`compare.py window`).
+
 - **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
   `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
   (its `LAIR_GIT`, still refusing any commit but the pin); and it fetches the engine's wolf and lupin archives once,
