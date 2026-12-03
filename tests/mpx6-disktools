@@ -10,6 +10,9 @@
 # boot/limine-initramfs.conf boot/limine-initramfs-quiet.conf
 # kernel/kmain_console.lu tests/mpx6-root.d user/elf/bigdisk.c tools/linux-blk
 # No option runs everything. Leg options follow the other PAX suites.
+# The PAX leg's build checks D-LIMINE-CACHE (tests/mpx6-disktools.d/limine-cache):
+# the static Limine installer is built from the pinned archive PAX_CACHE holds
+# (tools/fetch-limine --archive), reading nothing from the network.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 only=all
