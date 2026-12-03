@@ -1931,10 +1931,34 @@ case('stop-late: a continue round decided with nothing elsewhere, its continue t
      ['--kind', 'stop-late', '--smp', '4'], LATE, set())
 
 
+# A present 1024-page munmap with a sibling on another processor. Reads 7 and 8
+# bracket the call; the request and release counters must both advance together.
+def batch_lines(b):
+    d = dict(asked=4, pages=1024, us=2100, ret='ok', a=1, b=0, cut=(), repeat=False, duplicate=False, reversed=False)
+    d.update(b or {})
+
+    def read(k, took, gave):
+        return (f'SMP-MEM klock {k} begin\nlock-ranks checked\nlockall shoot took {took} gave {gave} contended 0 slow 0 '
+                f'spin 0 hold 0 longest 0 longwait 0 cpu 0\nSMP-MEM klock {k} end\n')
+    before = '' if 'before' in d['cut'] else read(7, 5000, 5000)
+    after = '' if 'after' in d['cut'] else read(8, 5000 + d['asked'], 5000 + d.get('gave', d['asked']))
+    if 'counts' in d['cut']:
+        before = before.replace('lockall shoot', 'lockall absent')
+        after = after.replace('lockall shoot', 'lockall absent')
+    t = after + before if d['reversed'] else before + after
+    if d['duplicate']:
+        t += before
+    line = (f'SMP-MEM batch pages {d["pages"]} munmap-us {d["us"]} munmap-ret {d["ret"]} a-cpu {d["a"]} '
+            f'b-cpu {d["b"]}\n')
+    if 'line' not in d['cut']:
+        t += line * (2 if d['repeat'] else 1)
+    return t
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None):
+             guards=None, pty=None, batch=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -1991,6 +2015,8 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         t += f'SMP-MEM vfork rounds {v["rounds"]} ok {v["ok"]} bad {v["bad"]} churn-ops {v["ops"]}\n'
     if busy is not False:
         t += busy_lines(busy)
+    if batch is not False:
+        t += batch_lines(batch)
     if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
         t += guard_lines(guards, forced)
     t += bad
@@ -2001,7 +2027,8 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
     return t
 
 
-MEM = {'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY', 'MEM-END', 'LOCK-WAIT', 'KLOCK-WAIT', 'LOCK-RANK-CLEAN'}
+MEM = {'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY', 'MEM-END', 'LOCK-WAIT', 'KLOCK-WAIT', 'LOCK-RANK-CLEAN',
+       'MEM-SHOOT-BATCH'}
 for n in (2, 16):
     case(f'memory at {n}: every row green', mem_text(n), ['--kind', 'memory', '--smp', str(n), '--lockled'], MEM, set())
 MM2 = ['--kind', 'memory', '--smp', '2', '--lockled']
@@ -2044,6 +2071,39 @@ case('memory: the end with every processor stopped and no panic: MEM-END green',
      says=r'^PASS MEM-END smp=16 memory: the end asked while another process unmapped: 15 application processors stopped')
 case('memory: no stop line at the end: MEM-END red', mem_text(2, stop=False), MM2, MEM - {'MEM-END'}, {'MEM-END'},
      why=r'no `cpus: 1 application processors stopped for the end`')
+# These cases are committed before the batch row is implemented.
+for n, args in ((2, MM2), (16, ['--kind', 'memory', '--smp', '16', '--lockled'])):
+    case(f'memory {n}: four requests for 1024 pages: MEM-SHOOT-BATCH green', mem_text(n), args, MEM, set(),
+         says=r'^PASS MEM-SHOOT-BATCH .*1024 pages unmapped in 2\.1 ms asked 4 shootdown requests \(at most 4\)')
+    case(f'memory {n}: one request per page: MEM-SHOOT-BATCH red', mem_text(n, batch=dict(asked=1024)), args,
+         MEM - {'MEM-SHOOT-BATCH'}, {'MEM-SHOOT-BATCH'}, why=r'asked 1024 shootdown requests \(at most 4')
+for name, change, why in (
+        ('one request over the bound', dict(asked=5), r'asked 5 shootdown requests'),
+        ('no request', dict(asked=0), r'not forced:.*no shootdown request'),
+        ('counter moved backwards', dict(asked=-1), r'counters moved backwards'),
+        ('request not released', dict(gave=3), r'request/release deltas differ'),
+        ('release without request', dict(gave=5), r'request/release deltas differ'),
+        ('wrong page count', dict(pages=1023), r'1023 pages, want 1024'),
+        ('no pages', dict(pages=0), r'0 pages, want 1024'),
+        ('same processor', dict(a=0, b=0), r'not forced:.*distinct processors'),
+        ('sibling processor missing', dict(a='-'), r'not forced:.*distinct processors'),
+        ('sibling processor negative', dict(a=-1), r'not forced:.*distinct processors'),
+        ('sibling processor outside guest', dict(a=2), r'not forced:.*distinct processors'),
+        ('caller processor outside guest', dict(b=2), r'not forced:.*distinct processors'),
+        ('processor malformed', dict(a='bad'), r'not forced:.*distinct processors'),
+        ('munmap failed', dict(ret='errno-12'), r'the munmap failed: errno-12'),
+        ('batch line missing', dict(cut=('line',)), r'exactly one `SMP-MEM batch` line'),
+        ('batch line repeated', dict(repeat=True), r'exactly one `SMP-MEM batch` line'),
+        ('before read missing', dict(cut=('before',)), r'exactly one ordered pair.*7 and 8'),
+        ('after read missing', dict(cut=('after',)), r'exactly one ordered pair.*7 and 8'),
+        ('before read repeated', dict(duplicate=True), r'exactly one ordered pair.*7 and 8'),
+        ('reads reversed', dict(reversed=True), r'exactly one ordered pair.*7 and 8'),
+        ('shoot counter missing', dict(cut=('counts',)), r'no shoot word counts')):
+    case(f'memory: {name}: MEM-SHOOT-BATCH red', mem_text(2, batch=change), MM2,
+         MEM - {'MEM-SHOOT-BATCH'}, {'MEM-SHOOT-BATCH'}, why=why)
+case('memory: one request for the whole range: MEM-SHOOT-BATCH green', mem_text(2, batch=dict(asked=1)), MM2, MEM, set(),
+     says=r'^PASS MEM-SHOOT-BATCH .*asked 1 shootdown requests')
+
 case('memory: a shootdown not answered: MEM-END red (a bad line at the end)',
      mem_text(2, bad='PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000001\n'), MM2,
      MEM - {'MEM-END'}, {'MEM-END'}, why=r'the kernel said: .*did not answer a shootdown')
