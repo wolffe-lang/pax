@@ -66,6 +66,15 @@ glyph with no pixel or every pixel lit).
       (`none`: a game on the legacy input path); with NAME, no
       `t TICK exact` line in what `cat NAME` printed last (the game
       recorded no exact keyboard mode).
+  compare.py window NAME DIR FIRST LAST KEYS DUMP ALLOW
+      the window an animated frame is held in (pax#628): DIR/frame-NNNN
+      for FIRST..LAST are the frames a dump is held to; the bound is the
+      first frame after LAST (its .txt and .sty) equal to none of them.
+      KEYS (a tools/ps2-session file) takes `dump DUMP` after `pause`
+      steps of P seconds since the `enter` before it; held: the bound is
+      past (P + ALLOW) x 30 frames (30 ticks a second; ALLOW for the
+      game's start, the dump's quiet wait and a slow leg), and DIR's
+      frames reach that far when no bound is found.
 Each prints PASS or FAIL lines and exits 0 when every row held, 1
 otherwise, 2 on a usage error."""
 import pathlib
@@ -256,6 +265,41 @@ def main():
             print('PASS %s: the golden\'s frame %s pixel for pixel (of %s..%s)' % (a[1], ','.join(map(str, found)), a[4], a[5]))
         else:
             print('FAIL %s: no golden frame of %s..%s; the nearest, frame %s, %d cells' % (a[1], a[4], a[5], best[1], best[0]))
+    elif a[0] == 'window' and len(a) == 8:
+        name, d, first, last, keys, dump = a[1], pathlib.Path(a[2]), int(a[3]), int(a[4]), a[5], a[6]
+        allow = float(a[7])
+        def fr(n):
+            t, s = d / ('frame-%04d.txt' % n), d / ('frame-%04d.sty' % n)
+            return (t.read_bytes(), s.read_bytes()) if t.exists() and s.exists() else None
+        inside = {fr(n) for n in range(first, last + 1)} - {None}
+        n, bound = last + 1, None
+        while fr(n) is not None:
+            if fr(n) not in inside:
+                bound = n
+                break
+            n += 1
+        steps = [l.split() for l in open(keys, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')]
+        at = [i for i, w in enumerate(steps) if w[0] == 'dump' and w[1:2] == [dump]]
+        if not inside or not at:
+            print('FAIL %s window: %s' % (name, 'no frames %d..%d in %s' % (first, last, d) if not inside else 'no `dump %s` in %s' % (dump, keys)))
+            sys.exit(1)
+        p, i = 0.0, at[0] - 1
+        while i >= 0 and steps[i][0] != 'enter':
+            if steps[i][0] == 'pause':
+                p += float(steps[i][1])
+            i -= 1
+        reach = (p + allow) * 30
+        took = 'the keys take %s %g s after the game starts, held under (%g + %g) x 30 = %d frames' % (dump, p, p, allow, reach)
+        if bound is None:
+            ok = n - 1 > reach
+            print('%s %s window: frames %d-%d are all among frames %d-%d (none outside within them)%s, and %s' % (
+                'PASS' if ok else 'FAIL', name, last + 1, n - 1, first, last, '' if ok else ', short of the reach', took))
+        else:
+            ok = bound > reach
+            print('%s %s window: frames %d-%d are all among frames %d-%d, frame %d (%.1f s) is not, and %s, %s %d' % (
+                'PASS' if ok else 'FAIL', name, last + 1, bound - 1, first, last, bound, bound / 30.0, took,
+                'below' if ok else 'not below', bound))
+        sys.exit(0 if ok else 1)
     elif a[0] == 'glyphs' and len(a) == 6:
         ppm, log, frm, off, lst = a[1], a[2], a[3], int(a[4]), a[5]
         data = pathlib.Path(log).read_bytes()
