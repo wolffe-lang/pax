@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
+  PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
+  downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
+  seeds its private stage (a static build of Limine's host tool) with it, so it no longer downloads Limine on every
+  call whatever the cache holds. The installer it builds is the same bytes. Rows: tests/mpx6-disktools D-LIMINE-CACHE
+  (a front for curl around mklimine-static, once PAX_CACHE holds the archive: nothing read from the network).
+
 - **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
   `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
   (its `LAIR_GIT`, still refusing any commit but the pin); and it fetches the engine's wolf and lupin archives once,
