@@ -9,7 +9,7 @@ mkdir -p "$work"
 export SOURCE_DATE_EPOCH=1700000000
 if [ "$phase" = build ]; then
     "$PAX_ROOT/tools/mkdisktools" "$work/bin"
-    "$PAX_ROOT/tools/mklimine-static" "$work/limine"
+    "$D/limine-cache" "$work/limine"
     "$PAX_ROOT/tools/mkpelt" "$work/pelt"
     "$PAX_ROOT/tools/mklope" "$work/lope"
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" cat cp env ls

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# tests/mpx6-disktools.d/limine-cache OUTDIR — D-LIMINE-CACHE, run by the PAX leg's build phase in place of
+# tools/mklimine-static: the static Limine installer is built from the pinned archive PAX_CACHE holds, reading
+# nothing from the network. The archive is primed first (tools/fetch-limine --archive: fetched once, kept, held to
+# boot/limine.pin's digest); then tools/mklimine-static OUTDIR runs behind a front for curl that logs each call naming
+# a network URL (its whole argument list) and runs the real curl. Exit 0 with no read; otherwise
+# `FAIL D-LIMINE-CACHE: …` and exit 2, the suite's die.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ $# -eq 1 ] || die 'usage: limine-cache OUTDIR'
+out=$1
+load_limine_pin
+"$PAX_ROOT/tools/fetch-limine" --archive > /dev/null
+held=no
+[ -f "$PAX_CACHE/limine-$LIMINE_VERSION.tar.gz" ] && held=yes
+real=$(command -v curl) || die 'missing tool: curl'
+w=$(mktemp -d "${TMPDIR:-/tmp}/pax-limine-cache.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+mkdir -p "$w/front"
+cat > "$w/front/curl" <<'SH'
+#!/bin/sh
+for a in "$@"; do
+    case $a in
+        http://*|https://*) { printf 'curl'; printf ' %s' "$@"; printf '\n'; } >> "$PAX_LIMINE_READS"; break ;;
+    esac
+done
+exec "$PAX_LIMINE_CURL" "$@"
+SH
+chmod 755 "$w/front/curl"
+: > "$w/reads.txt"
+if ! PAX_LIMINE_READS=$w/reads.txt PAX_LIMINE_CURL=$real PATH="$w/front:$PATH" \
+        "$PAX_ROOT/tools/mklimine-static" "$out" >&2; then
+    die "FAIL D-LIMINE-CACHE: tools/mklimine-static failed"
+fi
+n=$(grep -c -F -- "$LIMINE_URL" "$w/reads.txt" || true)
+all=$(grep -c . "$w/reads.txt" || true)
+if [ "$all" != 0 ]; then
+    sed 's/^/  read: /' "$w/reads.txt" >&2
+    die "FAIL D-LIMINE-CACHE: tools/mklimine-static read Limine $LIMINE_VERSION's archive from the network $n times ($all network calls in all), PAX_CACHE holding it: $held"
+fi
+say "PASS D-LIMINE-CACHE: tools/mklimine-static read nothing from the network (Limine $LIMINE_VERSION's archive from PAX_CACHE); $(cat "$out/sums.txt")"
