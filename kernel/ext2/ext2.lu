@@ -3961,14 +3961,6 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
     if !logged && fi & INCOMPAT_RECOVER == 0 {
         return 0
     }
-    // X1: a disk that cannot be written is refused by name before any write, the log kept
-    if block.flags(dev) & block.F_RO != 0 {
-        log.put("ext2: refused: ")
-        block.put_name(dev)
-        log.put(": the journal needs recovery and the disk is read-only (VIRTIO_BLK_F_RO), -EROFS")
-        log.end()
-        return neg(EROFS)
-    }
     let barrier = journal_barrier(dev)
     if barrier != 0 {
         return barrier
