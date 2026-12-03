@@ -21,7 +21,8 @@ CHECK = ROOT / "tests/mpx5-wolf.d/rows.py"
 # cut the same way (notes/image68/wolf-pax-{root,user}.tty). Image 6.9: the
 # pin moved to 0.2.42; the sessions are the PAX side of tests/mpx5-wolf at
 # that pin, the dev compiler the image's own agreed build, cut the same way
-# (notes/image69/wolf-pax-{root,user}.tty).
+# (notes/image69/wolf-pax-{root,user}.tty). Image 6.9 again: the pin moved to
+# 0.2.43, and the same two recordings were cut again at it, the same way.
 class Rows(unittest.TestCase):
     def run_case(self, text, user="root"):
         with tempfile.TemporaryDirectory(prefix="px60-rows-") as d:
