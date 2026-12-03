@@ -11,9 +11,14 @@ out=$1; mkdir -p "$out"; out=$(cd "$out" && pwd)
 load_limine_pin
 w=$(mktemp -d "${TMPDIR:-/tmp}/pax-limine-static.XXXXXX")
 trap 'rm -rf "$w"' EXIT
-mkdir -p "$w/bin"
+mkdir -p "$w/bin" "$w/cache"
 printf '#!/bin/sh\nexec %s -static -no-pie "$@"\n' "$(command -v cc)" > "$w/bin/cc"
 chmod +x "$w/bin/cc"
+# The private stage builds statically from PAX_CACHE's pinned archive (kept
+# there once by tools/fetch-limine --archive), so it reads no network; it
+# checks the archive's digest again.
+arc=$("$PAX_ROOT/tools/fetch-limine" --archive)
+cp "$arc" "$w/cache/"
 PATH="$w/bin:$PATH" PAX_CACHE="$w/cache" "$PAX_ROOT/tools/fetch-limine" >&2
 cp "$w/cache/limine-$LIMINE_VERSION/limine" "$out/limine"
 readelf -hW "$out/limine" | grep -Eq 'Type: +EXEC' || die 'limine is not ET_EXEC'
