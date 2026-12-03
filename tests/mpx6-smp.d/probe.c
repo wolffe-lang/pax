@@ -2257,6 +2257,55 @@ static void mem_busy(void) {
     int st;
     if (p > 0) wait4(p, &st, 0, 0);
 }
+/* One munmap of present pages while a sibling runs in this space on another
+   processor. Reads 7 and 8 bracket the call's shoot-word request count. */
+#define BATCH_PAGES 1024ul
+static volatile U bt_stop, bt_ready, bt_atid;
+static void bt_a(void *arg) {
+    (void)arg;
+    bt_atid = (U)gettid();
+    bt_ready = 1;
+    while (!bt_stop) {}
+}
+static void mem_batch(void) {
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct snap z;
+        struct ln l;
+        U len = BATCH_PAGES * 4096ul;
+        L m = (L)map(len, PROT_RW, MAP_PRIVATE_ANON);
+        if (failed_ret(m)) {
+            l.n = 0; ls(&l, "SMP-MEM batch pages 1024 munmap-us 0 munmap-ret map-errno-"); ld(&l, (U)-m);
+            ls(&l, " a-cpu - b-cpu -"); le(&l);
+            exit_group(0);
+        }
+        for (U i = 0; i < BATCH_PAGES; i++) ((volatile U *)m)[i * 512] = i;
+        bt_stop = 0; bt_ready = 0; bt_atid = 0;
+        spawn(&t, bt_a, 0);
+        await(&bt_ready, 2000);
+        L ac = -1, bc = -1;
+        for (int k = 0; k < 50; k++) {
+            if (take(&z)) { ac = cpu_of(&z, (L)bt_atid); bc = cpu_of(&z, gettid()); }
+            if (ac >= 0 && bc >= 0 && ac != bc) break;
+            nap(10000000);
+        }
+        klock_dump("SMP-MEM klock 7 begin", "SMP-MEM klock 7 end");
+        U a0 = rdtsc();
+        L r = sc(NR_MUNMAP, m, len, 0);
+        U a1 = rdtsc();
+        klock_dump("SMP-MEM klock 8 begin", "SMP-MEM klock 8 end");
+        bt_stop = 1;
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM batch pages "); ld(&l, BATCH_PAGES); ls(&l, " munmap-us "); ld(&l, us_of(a1 - a0));
+        ls(&l, " munmap-ret ");
+        if (failed_ret(r)) { ls(&l, "errno-"); ld(&l, (U)-r); } else ls(&l, "ok");
+        ls(&l, " a-cpu "); lcpu(&l, ac); ls(&l, " b-cpu "); lcpu(&l, bc); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+}
 /* --- amendment 12: the guards of the entry's wait off the kernel lock ----------------------------------------------- */
 #define GUARD_ROUNDS 6
 #define ENTRY_ARM 0x5105ca12ul /* a test kernel's marks in getppid's first argument: `pax.entrygap` armed, disarmed */
@@ -2844,6 +2893,7 @@ static void row_memory(void) {
     mem_convoy();
     mem_vfork();
     mem_busy();
+    mem_batch();
     mem_vforkwait();
     mem_execwait();
     mem_end();
