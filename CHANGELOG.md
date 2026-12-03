@@ -11,7 +11,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
   seeds its private stage (a static build of Limine's host tool) with it, so it no longer downloads Limine on every
-  call whatever the cache holds. The installer it builds is the same bytes. Rows: tests/mpx6-disktools D-LIMINE-CACHE
+  call whatever the cache holds. Rows: tests/mpx6-disktools D-LIMINE-CACHE
   (a front for curl around mklimine-static, once PAX_CACHE holds the archive: nothing read from the network).
 
 - **An ext4 mount recovers its journal** (pax#645). A volume whose journal needs recovery (needs_recovery set, or the
