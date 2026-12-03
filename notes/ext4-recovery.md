@@ -42,7 +42,10 @@ replay, then the writer, then the orphan list).
   one replay's.
 - **Still refused, unchanged:** an orphan list, recorded errors, an unclean state, and every feature bit outside the
   profile. They are checked before the recovery, so such a volume is refused with its log kept, and again on the
-  mount after a recovery. Orphans are the writer's stage.
+  mount after a recovery. Orphans are the writer's stage. Their offline line keeps its instruction and drops three
+  words that would no longer hold: `…; this code reads only a clean extent volume: check it offline (e2fsck -f) and
+  mount it again` (trunk's says `… a clean extent volume and recovers none: check it offline …`). The rows ask for
+  `offline` and the reason, not those words.
 - **An extent volume whose journal keeps a block map** (one converted to extents) is refused by name when it needs
   recovery, as the test entry refuses it, in words that no longer name the test entry: `the extent replay serves an
   extent-mapped journal only`. Clean, it mounts as today.
