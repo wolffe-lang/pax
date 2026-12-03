@@ -1741,11 +1741,8 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
         // and wx_recover or mount_as mounts it again
         return wx_replay(v, dev, jino, n, fi)
     }
-    if vw(v, V_EXT) != 0 && (journal.start_found(v) != 0 || fi & INCOMPAT_RECOVER != 0) {
-        // X1: the ext4 mount's journal needs recovery; the volume is let go unsaid and mount_as replays it
-        // # Safety: a scalar module var, IF clear.
-        unsafe { recover_asked = 1 }
-        return neg(EIO)
+    if vw(v, V_EXT) != 0 && journal.start_found(v) != 0 {
+        return refuse_offline("the journal holds transactions (s_start)")
     }
     if journal.start_found(v) != 0 {
         // #604: the log checked whole before any write (its structure, its revocations, every target, the layout
