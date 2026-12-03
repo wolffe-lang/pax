@@ -751,7 +751,9 @@ pub fn mount_as(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     // # Safety: a scalar module var, written and read by mounts with IF clear.
     unsafe { recover_asked = 0 }
     let r = mount_one(dev, ro, now, 4)
-    if !failed(r) || unsafe { recover_asked } == 0 {
+    // # Safety: a scalar module var, written and read by mounts with IF clear.
+    let asked = unsafe { recover_asked }
+    if !failed(r) || asked == 0 {
         return r
     }
     let w = mount_one(dev, true, now, K_WXREC)
@@ -762,9 +764,12 @@ pub fn mount_as(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if failed(u) {
         return u
     }
+    // # Safety: a scalar module var, written and read by mounts with IF clear.
     unsafe { recover_asked = 0 }
     let m = mount_one(dev, ro, now, 4)
-    if failed(m) && unsafe { recover_asked } != 0 {
+    // # Safety: a scalar module var, written and read by mounts with IF clear.
+    let still = unsafe { recover_asked }
+    if failed(m) && still != 0 {
         log.put("ext2: refused: ")
         block.put_name(dev)
         log.put(": the journal still needs recovery after its replay, -EIO")
