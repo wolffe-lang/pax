@@ -66,11 +66,15 @@
 //! RO_COMPAT within sparse_super and large_file, every group's superblock
 //! and descriptor copies, bitmaps and inode table at the start of the group
 //! (no flex_bg), `s_blocks_per_group` eight times the block size. Every
-//! other bit is refused by name, read-only too; a volume that needs
-//! recovery, has an orphan list, records errors or was not cleanly
-//! unmounted is refused unchanged with the instruction to check it
-//! offline, and its journal is never replayed. The mount is read-only
-//! whatever it asked (a read-write remount is -EROFS) and writes nothing.
+//! other bit is refused by name, read-only too; a volume that has an
+//! orphan list, records errors or was not cleanly unmounted is refused
+//! unchanged with the instruction to check it offline. A volume whose
+//! journal needs recovery (needs_recovery, or the journal's s_start) is
+//! recovered first by the extent replay (`mount_as`; notes/ext4-recovery.md),
+//! a read-only ask too, as Linux does: the log checked whole before any
+//! write, refused by name with it kept, and -EROFS by name when the disk
+//! cannot be written. The mount is read-only whatever it asked (a
+//! read-write remount is -EROFS) and writes nothing but that recovery.
 //! An inode with EXTENTS_FL (0x80000) maps through its tree; one without it
 //! keeps the block map. A lookup walks at most six nodes: each node's magic
 //! 0xf30a, its eh_max its room (4 in the inode, (block size - 12) / 12 in a
@@ -710,6 +714,10 @@ fn imark(v: u64, b: u64, a: u64) {
 /// px66: the device a mount is reading, for its refusals' lines.
 var mounting: u64 = 0
 
+/// X1: set by an ext4 mount (kind 4) that found its journal needing
+/// recovery and let the volume go without a line; `mount_as` reads it.
+var recover_asked: u64 = 0
+
 fn refuse(what: str, x: u64) -> u64 {
     log.put("ext2: refused: ")
     // # Safety: a scalar module var, written by `mount` with IF clear.
@@ -733,7 +741,42 @@ pub fn mount(dev: u64, ro: bool, now: u64) -> u64 {
 /// `mount` for the type a mount names: 4 (`ext4`) admits the extent
 /// profile, read-only; 5 is the test entry's (`wx_recover`): the same
 /// profile with its journal replayed; anything else is `mount` as it was.
+/// X1: an ext4 mount whose journal needs recovery (needs_recovery, or the
+/// journal's s_start) lets the volume go unsaid; the extent replay (kind
+/// 5, read-only) then recovers it and lets it go, and the ext4 mount is
+/// made again from fresh reads. A replay refused or failed is the answer,
+/// its log kept; a journal that still needs recovery after it, -EIO.
 pub fn mount_as(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
+    if kind != 4 {
+        return mount_one(dev, ro, now, kind)
+    }
+    // # Safety: a scalar module var, written and read by mounts with IF clear.
+    unsafe { recover_asked = 0 }
+    let r = mount_one(dev, ro, now, 4)
+    if !failed(r) || unsafe { recover_asked } == 0 {
+        return r
+    }
+    let w = mount_one(dev, true, now, K_WXREC)
+    if failed(w) {
+        return w
+    }
+    let u = unmount(w, now)
+    if failed(u) {
+        return u
+    }
+    unsafe { recover_asked = 0 }
+    let m = mount_one(dev, ro, now, 4)
+    if failed(m) && unsafe { recover_asked } != 0 {
+        log.put("ext2: refused: ")
+        block.put_name(dev)
+        log.put(": the journal still needs recovery after its replay, -EIO")
+        log.end()
+        return neg(EIO)
+    }
+    m
+}
+
+fn mount_one(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if !block.present(dev) {
         return neg(ENODEV)
     }
@@ -814,7 +857,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
             return x
         }
     }
-    let served = INCOMPAT_FILETYPE | (if kind == K_WXREC { INCOMPAT_EXTENT | INCOMPAT_RECOVER } else if kind == 4 { INCOMPAT_EXTENT } else if has_j && jino != 0 { INCOMPAT_RECOVER } else { 0 })
+    let served = INCOMPAT_FILETYPE | (if kind == K_WXREC { INCOMPAT_EXTENT | INCOMPAT_RECOVER } else if kind == 4 { INCOMPAT_EXTENT | (if has_j && jino != 0 { INCOMPAT_RECOVER } else { 0 }) } else if has_j && jino != 0 { INCOMPAT_RECOVER } else { 0 })
     if fi & !served != 0 {
         return refuse_features(fi & !served)
     }
@@ -975,14 +1018,13 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
 }
 
 /// The extent profile's admission (the header's **Extents**): 0, or the
-/// refusal said by name. Recovery and unclean states first, each with the
-/// offline instruction; then any bit outside the profile, by its name.
+/// refusal said by name. The unclean states first, each with the offline
+/// instruction; then any bit outside the profile, by its name.
+/// needs_recovery is admitted (X1: the journal is recovered at `open_journal`
+/// and `mount_as`), and only with the volume's own journal (`served`).
 fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64, kind: u64) -> u64 {
     if fi & INCOMPAT_EXTENT == 0 {
         return refuse("an ext4 mount of a volume without the extent feature: s_feature_incompat", fi)
-    }
-    if fi & INCOMPAT_RECOVER != 0 && kind != K_WXREC {
-        return refuse_offline("needs_recovery is set")
     }
     if orphans != 0 {
         return refuse_offline("an orphan list (s_last_orphan) is pending")
@@ -993,9 +1035,8 @@ fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64, kind: u64) -> u6
     if st & STATE_VALID == 0 {
         return refuse_offline("the volume was not cleanly unmounted (s_state)")
     }
-    let recovering = if kind == K_WXREC { INCOMPAT_RECOVER } else { 0 }
-    if fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT | recovering) != 0 {
-        return refuse_features(fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT | recovering))
+    if fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT | INCOMPAT_RECOVER) != 0 {
+        return refuse_features(fi & !(INCOMPAT_FILETYPE | INCOMPAT_EXTENT | INCOMPAT_RECOVER))
     }
     if fr & !(RO_SPARSE_SUPER | RO_LARGE_FILE) != 0 {
         return refuse_bits("read-only-compatible features an extent volume is not read with", "s_feature_ro_compat", fr & !(RO_SPARSE_SUPER | RO_LARGE_FILE), 2)
@@ -1008,14 +1049,14 @@ fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64, kind: u64) -> u6
 
 /// A refusal that leaves the volume for an offline check:
 ///
-///     ext2: refused: vda: <why>; this code reads only a clean extent volume and recovers none: check it offline (e2fsck -f) and mount it again
+///     ext2: refused: vda: <why>; this code reads only a clean extent volume: check it offline (e2fsck -f) and mount it again
 fn refuse_offline(why: str) -> u64 {
     log.put("ext2: refused: ")
     // # Safety: a scalar module var, written by `mount` on one CPU with IF clear.
     block.put_name(unsafe { mounting })
     log.put(": ")
     log.put(why)
-    log.put("; this code reads only a clean extent volume and recovers none: check it offline (e2fsck -f) and mount it again")
+    log.put("; this code reads only a clean extent volume: check it offline (e2fsck -f) and mount it again")
     log.end()
     neg(EINVAL)
 }
@@ -1695,11 +1736,15 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
         return refuse(if r == journal.R_IO { "the journal's superblock could not be read: inode" } else if r == journal.R_MAGIC { "no journal superblock (jbd2's magic) at the journal's first block: inode" } else if r == journal.R_BSIZE { "a journal whose block size is not the volume's: inode" } else if r == journal.R_LEN { "a journal whose s_maxlen or s_first is out of its inode's blocks: inode" } else if r == journal.R_SMALL { "a journal smaller than the largest transaction (the cache's 512 buffers and their descriptors): inode" } else { "no frame for the journal's state: inode" }, jino)
     }
     if vw(v, V_EXT) != 0 && kind == K_WXREC {
-        // W1B: the test entry's recovery; the volume stays read-only, and wx_recover mounts it again
+        // W1B: the extent replay (the test entry's, and since X1 the ext4 mount's); the volume stays read-only,
+        // and wx_recover or mount_as mounts it again
         return wx_replay(v, dev, jino, n, fi)
     }
-    if vw(v, V_EXT) != 0 && journal.start_found(v) != 0 {
-        return refuse_offline("the journal holds transactions (s_start)")
+    if vw(v, V_EXT) != 0 && (journal.start_found(v) != 0 || fi & INCOMPAT_RECOVER != 0) {
+        // X1: the ext4 mount's journal needs recovery; the volume is let go unsaid and mount_as replays it
+        // # Safety: a scalar module var, IF clear.
+        unsafe { recover_asked = 1 }
+        return neg(EIO)
     }
     if journal.start_found(v) != 0 {
         // #604: the log checked whole before any write (its structure, its revocations, every target, the layout
@@ -3694,7 +3739,8 @@ pub fn report(v: u64) {
 // --- W1B: the extent profile's recovery, a test entry (notes/w1-replay.md) -------------------------
 
 /// `mount_as`'s kind for the test entry's recovery: the extent profile, read-only, its journal
-/// replayed through kernel/journal's preflight. Only `wx_recover` passes it.
+/// replayed through kernel/journal's preflight. `wx_recover` passes it, and `mount_as` for an
+/// ext4 mount whose journal needs recovery (X1).
 const K_WXREC: u64 = 5
 /// The journal's bound for an extent volume's replay, in blocks.
 const RP_MAPMAX: u64 = 262144
@@ -3880,10 +3926,11 @@ fn rp_check(v: u64, dev: u64, jino: u64, jtb: u64) -> u64 {
     0
 }
 
-/// The test entry's recovery of volume `v` (`open_journal`, kind K_WXREC, the journal loaded):
-/// inode 8's map held to the bound, no two of its ranges on one block, its tree blocks named; the
-/// layout blocks watched; the preflight; each watched block's logged copies checked; only then the
-/// barrier and the apply; then needs_recovery cleared and flushed. 0, or the refusal (the log kept).
+/// The extent replay of volume `v` (`open_journal`, kind K_WXREC, the journal loaded; the test
+/// entry's, and the ext4 mount's since X1): inode 8's map held to the bound, no two of its ranges on
+/// one block, its tree blocks named; the layout blocks watched; the preflight; each watched block's
+/// logged copies checked; a disk that cannot be written refused (-EROFS); only then the barrier and
+/// the apply; then needs_recovery cleared and flushed. 0, or the refusal (the log kept).
 fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
     journal.rp_clear(v)
     if n > RP_MAPMAX {
@@ -3894,7 +3941,7 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
     // to extents keeps its journal's block map)
     let jfl = flags(v, jino)
     if jfl & EXTENTS_FL == 0 {
-        return wx_refuse(dev, "the test entry's replay serves an extent-mapped journal only: the journal's inode without EXTENTS_FL, i_flags", jfl)
+        return wx_refuse(dev, "the extent replay serves an extent-mapped journal only: the journal's inode without EXTENTS_FL, i_flags", jfl)
     }
     if journal.rp_overlap(v) {
         return wx_refuse(dev, "two logical ranges of the journal on one physical block, runs", journal.runs(v))
@@ -3914,6 +3961,14 @@ fn wx_replay(v: u64, dev: u64, jino: u64, n: u64, fi: u64) -> u64 {
     }
     if !logged && fi & INCOMPAT_RECOVER == 0 {
         return 0
+    }
+    // X1: a disk that cannot be written is refused by name before any write, the log kept
+    if block.flags(dev) & block.F_RO != 0 {
+        log.put("ext2: refused: ")
+        block.put_name(dev)
+        log.put(": the journal needs recovery and the disk is read-only (VIRTIO_BLK_F_RO), -EROFS")
+        log.end()
+        return neg(EROFS)
     }
     let barrier = journal_barrier(dev)
     if barrier != 0 {
