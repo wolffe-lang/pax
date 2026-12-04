@@ -1569,3 +1569,49 @@ shared page tables. Freeing an already departed, unloaded user space is unchange
 alignment. BATCH-LAYOUT holds the constants, processor indexing and assembly reservation together. MEM-SHOOT-BATCH
 bounds a fully present 1024-page unmap to four completed requests. MEM-TLB warms the last page of 1, 32, 33, 256,
 257 and 1024-page ranges before unmapping or removing access, and requires each later reader to fault.
+
+
+## Mid-call waits off the kernel lock, and exec's memory half
+
+A call that needs its space's mm word partway through no longer waits for it holding the kernel lock. `sched.mm_restart`
+takes a snapshot of the caller's identity (its thread id, leader, space owner and that owner's id, CR3 and the
+leader's trace epoch), then goes round at most four times: it checks the identity still holds (`mm_same`), tries the
+word (`mm_try`), and when the word is busy gives the kernel lock, waits in `mm_wait_free`, takes the lock back and goes
+round again. A caller ended, replaced or moved to another space meanwhile is refused, `(0, 0)`, before any effect;
+after the last round the take is the locked one it always was. Only scalars cross the wait: no area pointer, user
+access or side effect comes before the word is held. kernel/user's entry take (`mm_take_entry`), before a memory
+call starts, also waits off the lock.
+
+Each call site that waits mid-call was converted on its own, with its preflight before the wait and its effects
+after it: stat and directory calls, regular-file copies (a replaced descriptor is checked again), open (the path's
+input before the wait, the cross-space completion under the lock), page faults (acquired before the fault is
+classified; an ended caller departs), futex (the word given back before the atomic park), clone (given back before a
+trace or vfork handoff), the caller's usage snapshot before user output, and a caller ended during off-lock work,
+which departs before tracing or signals. File-system functions stay under the kernel lock even when their entry
+waited off it. notes/mm-contexts.json declares all 212 mm acquisition and access contexts, 10 restartable and 202 kept
+under the lock, each with a digest of its whole call closure; MM-CENSUS (f) is red on any undeclared, changed or
+misclassified one.
+
+Exec (`process.run_file`) is three phases. Under the kernel lock, `prepare_exec` checks the file and the ELF, records
+its program headers and the scalar facts the stack needs, and copies the arguments into the calling processor's exec
+context. `build_exec` creates the new root while the lock is still held, then gives the lock and builds the image and
+stack under the context's own word: only memory work, with no tree, file or process-area access. Back under the lock
+the caller is checked again (`execctx.same`) before the old space's word is taken and the build is published; a
+build that is not published is freed once, off the lock (`free_exec`).
+
+| module or file | what |
+|---|---|
+| `sched/` | `mm_snapshot`, `mm_same`, `mm_try`, `mm_restart`: the shared pre-effect retry |
+| `user/`, `files/`, `futex/`, `signal/`, `process/` | each call site's preflight before its wait and its effects after; `mm_take_entry` |
+| `execctx/` | one unpublished exec context for each processor in `boot/sched.S`'s `pax_exec_builds` (4 KiB × 64, 256 KiB of `.bss`): the pending root, the caller's identity, the program headers and stack facts, and the word that guards the build; the private argument store (17 frames, 64 KiB of arguments and the path) taken at capture and given back when the build ends; `require_word`, `require_space` and `require_island` refuse a build that does not hold its own word or carries another |
+| `process/`, `elf/` | `prepare_exec`, `build_exec`, `free_exec`, `run_file`'s publication; `elf.alloc_exec` and `page_exec` map the new image under the build word |
+| `tlbmail/` | the mailbox mechanics (`pending`, `complete`, ranges, STOP) shared below kernel/tlb and the test words, without an import cycle |
+| `testwords/` (test build) | exec's test controls and the ownership check on every off-lock page-table write |
+
+tests/mpx6-smp's MM-MIDCALL-OFFLOCK holds the locked share of the mid-call waits under 1% of the window. MEM-RESTART
+forces the retry's windows with a group's end and a sibling's exec and requires no try with a stale identity and every
+effect exactly once. The `execspace` kind boots the test kernel at 1, 2 and 16 processors through ordinary, competing,
+killed and allocation-failing execs. FS-CENSUS (d) walks every function that gives the kernel lock for a call
+(`process.build_exec`, `process.free_exec`, `sched.mm_restart`, `user.mem_call`, `user.mm_take_entry`) and is red when
+anything guarded by the kernel lock is reached from one.
+
