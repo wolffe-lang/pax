@@ -914,7 +914,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     if nr == SYS_READ {
         r = files.read(a, pml4, fd, a1, a2)
     } else if nr == SYS_WRITE {
-        r = files.file_write(a, pml4, fd, a1, a2)
+        r = write(fd, a1, a2)
     } else if nr == SYS_PREAD64 {
         r = files.pread(a, pml4, fd, a1, a2, a3)
     } else if nr == SYS_PWRITE64 {
