@@ -14,8 +14,10 @@
                                    whose main thread exits alone and a sibling then calls exit_group(10), thirty whose
                                    sibling execs a program that exits 9, five whose exec'd program is killed by SIGKILL
      /bin/smpprobe memory          SMP-ACTIVE, then the memory kind (stage 3a, unit 2): churners for 2 s (MEM-FRAMES-EXACT),
-                                   a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), and the
-                                   end asked while another process unmaps (MEM-END)
+                                   a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), the
+                                   guards and (stage 3a.3) the shared retry's rounds (MEM-RESTART), and the end asked
+                                   while another process unmaps (MEM-END)
+     /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there)
@@ -2440,6 +2442,142 @@ static void mem_execwait(void) {
     ls(&l, " calls "); ld(&l, M->ecalls); le(&l);
     klock_dump("SMP-MEM klock 6 begin", "SMP-MEM klock 6 end");
 }
+/* --- stage 3a.3: MEM-RESTART, the shared pre-effect retry -------------------------------------------------------- */
+/* Six rounds of a process whose holder grows and shrinks its break (gw_holder) while two readers' calls wait off the
+   kernel lock behind it in kernel/sched's shared retry (`mm_restart`): the reader reads /bin/smpprobe a byte at a time
+   into pages this process shares (MAP_SHARED, each byte prefilled with its reference byte's complement) and stats it;
+   the lister opens and closes it (the same descriptor number every time) and lists /bin from its start (the parent's
+   listing every time). 30 ms in, a sibling ends the group (even rounds) or execs (odd rounds: the area moves). The
+   probe's restart mark arms `pax.entrygap` for these calls' waits alone (a test kernel's). After each round the parent
+   reads the file's offset, which its descriptor shares with the reader's: every byte below it delivered once, in order,
+   none above it. The kernel lock's ledger is read around the step (klock 9 and 10, its `mmrestart` line). */
+#define RS_ARM 0x5105ca14ul /* a test kernel's marks in getppid's first argument: the step's gap armed, disarmed */
+#define RS_DISARM 0x5105ca15ul
+#define RS_ROUNDS 6
+#define RS_BYTES 8192ul
+#define RS_DENTS 4096ul
+#define RS_O_DIRECTORY 0x10000
+#define NR_STAT 4
+#define NR_LSEEK 8
+#define NR_GETDENTS64 217
+static const char rs_file[] = "/bin/smpprobe";
+static const char rs_dir[] = "/bin";
+struct rsh {
+    unsigned char buf[RS_BYTES]; /* the reader's bytes, shared with the parent */
+    unsigned char ref[RS_BYTES]; /* the file's first bytes, read by the parent before the rounds */
+    char dref[RS_DENTS]; /* the parent's listing of /bin from its start */
+    volatile L dref_n, fd, dfd, expect_fd;
+    volatile U ino, mode, size;
+    volatile U read_fail, stats, stat_bad, opens, open_bad, lists, list_bad;
+};
+static struct rsh *R;
+static void rs_count(volatile U *c) { __atomic_add_fetch(c, 1, __ATOMIC_SEQ_CST); }
+static int rs_stat_same(void) {
+    U st[18] = { 0 }; /* struct stat: st_ino at 8, st_mode at 24, st_size at 48 */
+    return sc(NR_STAT, rs_file, st, 0) == 0 && st[1] == R->ino && (st[3] & 0xffffffffu) == R->mode && st[6] == R->size;
+}
+/* the reader: the file a byte at a time into the shared pages at its own count (the offset it reads at: it alone reads
+   the descriptor), and a stat after each */
+static void rs_reader(void *arg) {
+    (void)arg;
+    U i = 0;
+    for (;;) {
+        if (i < RS_BYTES) {
+            if (sc(NR_READ, R->fd, &R->buf[i], 1) == 1) i++;
+            else rs_count(&R->read_fail);
+        }
+        if (!rs_stat_same()) rs_count(&R->stat_bad);
+        rs_count(&R->stats);
+    }
+}
+/* the lister: an open and a close (the next descriptor number each time, none left behind), then /bin from its start */
+static void rs_lister(void *arg) {
+    (void)arg;
+    char d[RS_DENTS];
+    for (;;) {
+        L fd = sc(NR_OPEN, rs_file, 0, 0);
+        int good = fd == R->expect_fd;
+        if (fd >= 0 && sc(NR_CLOSE, fd, 0, 0) != 0) good = 0;
+        if (!good) rs_count(&R->open_bad);
+        rs_count(&R->opens);
+        L n = sc(NR_LSEEK, R->dfd, 0, 0) == 0 ? sc(NR_GETDENTS64, R->dfd, d, RS_DENTS) : -1;
+        int same_list = n == R->dref_n;
+        for (L k = 0; same_list && k < n; k++) same_list = d[k] == R->dref[k];
+        if (!same_list) rs_count(&R->list_bad);
+        rs_count(&R->lists);
+    }
+}
+static void rs_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
+static void rs_exec(void *arg) {
+    (void)arg;
+    nap(30000000);
+    char *argv[] = { "/bin/smpprobe", "restart-child", 0 };
+    sc(NR_EXECVE, argv[0], argv, envp);
+    exit_group(66);
+}
+static void mem_restart(void) {
+    struct ln l;
+    U ended = 0, execs = 0, bytes = 0, read_bad = 0;
+    R = map((sizeof(struct rsh) + 4095) & ~4095ul, PROT_RW, MAP_SHARED_ANON);
+    if (failed_ret((L)R)) { say("SMP-MEM restart refused: no shared pages"); return; }
+    /* the references, before the rounds: the file's first bytes, its stat, /bin's listing from its start */
+    L fd = sc(NR_OPEN, rs_file, 0, 0);
+    U got = 0;
+    while (fd >= 0 && got < RS_BYTES) {
+        L k = sc(NR_READ, fd, R->ref + got, RS_BYTES - got);
+        if (k <= 0) break;
+        got += (U)k;
+    }
+    if (fd >= 0) sc(NR_CLOSE, fd, 0, 0);
+    U st[18] = { 0 };
+    L s = sc(NR_STAT, rs_file, st, 0);
+    R->ino = st[1]; R->mode = st[3] & 0xffffffffu; R->size = st[6];
+    L dfd = sc(NR_OPEN, rs_dir, RS_O_DIRECTORY, 0);
+    R->dref_n = dfd >= 0 ? sc(NR_GETDENTS64, dfd, R->dref, RS_DENTS) : -1;
+    if (dfd >= 0) sc(NR_CLOSE, dfd, 0, 0);
+    if (got != RS_BYTES) read_bad++;
+    if (s != 0) R->stat_bad++;
+    if (R->dref_n <= 0) R->list_bad++;
+    sc(NR_GETPPID, RS_ARM, 0, 0);
+    klock_dump("SMP-MEM klock 9 begin", "SMP-MEM klock 9 end");
+    for (U r = 0; r < RS_ROUNDS; r++) {
+        R->fd = sc(NR_OPEN, rs_file, 0, 0);
+        R->dfd = sc(NR_OPEN, rs_dir, RS_O_DIRECTORY, 0);
+        L x = sc(NR_OPEN, rs_file, 0, 0); /* the next descriptor number: each open the lister makes is given it */
+        R->expect_fd = x;
+        if (x >= 0) sc(NR_CLOSE, x, 0, 0);
+        R->read_fail = 0;
+        for (U i = 0; i < RS_BYTES; i++) R->buf[i] = (unsigned char)~R->ref[i];
+        L p = fork();
+        if (p == 0) {
+            struct thr th, ta, tb, te;
+            spawn(&th, gw_holder, 0);
+            spawn(&ta, rs_reader, 0);
+            spawn(&tb, rs_lister, 0);
+            spawn(&te, (r & 1) ? rs_exec : rs_ender, 0);
+            for (;;) nap(1000000); /* the leader sleeps: the end and the exec are a sibling's */
+        }
+        int ws = 0;
+        if (p > 0 && wait4(p, &ws, 0, 0) == p) {
+            if (!(r & 1) && ws == 0x500) ended++; /* exit_group(5) */
+            if ((r & 1) && ws == 0x900) execs++; /* the exec'd program's exit_group(9) */
+        }
+        nap(20000000); /* the round's threads off every processor before the offset is read */
+        L off = R->fd >= 0 ? sc(NR_LSEEK, R->fd, 0, 1) : -1; /* SEEK_CUR */
+        int good = off >= 0 && (U)off <= RS_BYTES && R->read_fail == 0;
+        for (U i = 0; good && i < RS_BYTES; i++) good = R->buf[i] == ((U)off > i ? R->ref[i] : (unsigned char)~R->ref[i]);
+        if (good) bytes += (U)off; else read_bad++;
+        if (R->fd >= 0) sc(NR_CLOSE, R->fd, 0, 0);
+        if (R->dfd >= 0) sc(NR_CLOSE, R->dfd, 0, 0);
+    }
+    sc(NR_GETPPID, RS_DISARM, 0, 0);
+    l.n = 0; ls(&l, "SMP-MEM restart rounds "); ld(&l, RS_ROUNDS); ls(&l, " ended "); ld(&l, ended);
+    ls(&l, " execs "); ld(&l, execs); ls(&l, " bytes "); ld(&l, bytes); ls(&l, " read-bad "); ld(&l, read_bad);
+    ls(&l, " stats "); ld(&l, R->stats); ls(&l, " stat-bad "); ld(&l, R->stat_bad);
+    ls(&l, " opens "); ld(&l, R->opens); ls(&l, " open-bad "); ld(&l, R->open_bad);
+    ls(&l, " lists "); ld(&l, R->lists); ls(&l, " list-bad "); ld(&l, R->list_bad); le(&l);
+    klock_dump("SMP-MEM klock 10 begin", "SMP-MEM klock 10 end");
+}
 static void me_thread(void *arg) {
     (void)arg;
     for (;;) {
@@ -2908,6 +3046,7 @@ static void row_memory(void) {
     mem_batch();
     mem_vforkwait();
     mem_execwait();
+    mem_restart();
     mem_end();
 }
 
@@ -2922,6 +3061,10 @@ __attribute__((used)) static void smp_main(U *sp) {
     struct ln l;
     if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
         l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
+        exit_group(9);
+    }
+    if (same(mode, "restart-child")) { /* stage 3a.3: MEM-RESTART's exec'd program */
+        l.n = 0; ls(&l, "SMP-MEM restart child pid "); lsd(&l, getpid()); le(&l);
         exit_group(9);
     }
     if (same(mode, "noop")) exit_group(0); /* pax#631: MEM-VFORK-EXEC's exec'd program */
