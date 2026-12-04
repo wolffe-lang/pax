@@ -2754,5 +2754,7 @@ document, and are run unmodified with them.
   run list's init status, the last parentless exit's) and the terminal record's probe `user/elf/sudotty.c`; for
   where sudo runs as init's child, `user/login/login.lu` (pid 1 execs the shell; the boot's hooks),
   `user/pax-boot.d/burrowd`, `user/elf/sid.c`'s sudo rows, `tests/mpx6-install.d/upgrade.py`,
-  `tests/mpx5-burrowd.d/rows.py` and `notes/px106/auth-ct.sh`.
+  `tests/mpx5-burrowd.d/rows.py` and `notes/px106/auth-ct.sh`; read again when the change was rebuilt on a later
+  trunk, `user/init/init.lu` (pid 1 on an installed system: the console's session, the boot's hooks) and
+  `tests/mpx5-burrowd.d/rows.py`'s B15, B16 and B32 (a command over ssh in a session of its own).
 - No sudo source, no kernel's source of any OS, no C library's source.
