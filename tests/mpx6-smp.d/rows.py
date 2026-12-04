@@ -307,6 +307,19 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends
                            it); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
+              MEM-RESTART  (stage 3a.3) six rounds of the shared pre-effect retry (kernel/sched's `mm_restart`): a
+                           regular file read a byte at a time into a shared buffer and stat'd, opened and closed, and a
+                           directory listed from its start, each call waiting off the kernel lock behind a sibling's brk
+                           while the group ends (even rounds) or a sibling execs (odd rounds). The test build's witness
+                           (`mmrestart waits W refused R stale S`): at each retake after a wait, a caller whose identity no
+                           longer holds (refused there, before any effect), and at each try after a wait, one made with
+                           an identity that no longer held (the check skipped). Red: any stale try in the boot; a byte
+                           consumed and not delivered or delivered twice, out of order; another descriptor number; a
+                           listing that differs; a failed call; a round that neither ended nor exec'd; a class of call
+                           not made; with `pax.entrygap` (the step's own arm), no caller refused after a wait (not
+                           forced), judged at 4 and 16, printed at 2 with its reason (the group's end and the exec each
+                           need a third processor while the holder holds the word and the caller waits); printed in
+                           memplain.
               MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
                            case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
                            frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
@@ -342,8 +355,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
-        'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
+        'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK']
 
 ap = argparse.ArgumentParser()
@@ -584,7 +597,12 @@ def lock_parse(body):
                  served=tuple(int(of[i]) for i in range(8, 12)) if of[8] else None,
                  lost=int(of[12]) if of[12] else None, deferred=int(of[13]) if of[13] else None,
                  healed=int(of[14]) if of[14] else None) if of else None
+    # stage 3a.3: the shared retry's witness (`mmrestart waits W refused R stale S`, since the boot): its waits off the
+    # lock, the callers refused after a wait and the tries made after a wait with an identity that no longer held
+    rs = re.search(r'^mmrestart waits (\d+) refused (\d+) stale (\d+)$', body, re.M)
+    mmrestart = dict(waits=int(rs[1]), refused=int(rs[2]), stale=int(rs[3])) if rs else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
+                mmrestart=mmrestart,
                 mmspin_count=len(re.findall(r'^mmspin\b', body, re.M)),
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
@@ -2693,6 +2711,62 @@ elif a.kind == 'memory':
         ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
                             f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
                             f'place by the exec), no fault' + (unforced if not gap else '' if exec_judged else exec_at_two))
+    # MEM-RESTART (stage 3a.3): the shared pre-effect retry, kernel/sched's `mm_restart`, for a regular file's read, a
+    # stat, an open and a directory's listing, each waiting off the kernel lock behind a sibling's brk while the group
+    # ends (even rounds) or a sibling execs (odd rounds). The test build's witness, since the boot: at each retake after
+    # a wait a caller whose identity no longer holds (`refused`: the retry's next check refuses it in that hold, before
+    # any effect), and at each try after a wait one made with an identity that no longer held (`stale`: that check
+    # skipped). A stale try anywhere in the boot is red, as is any duplicated or lost effect the probe reads back. The
+    # window, forced by `pax.entrygap` under the step's own arm, needs the group's end or the exec on a third processor
+    # while the holder holds and the caller waits: judged at 4 and 16, printed at 2 with that reason.
+    restart_judged = N > 2
+    restart_at_two = (' (printed at 2, not judged: the group\'s end and the sibling\'s exec each need a third processor '
+                      'while the holder holds the word and the caller waits off the lock; judged at 4 and 16)')
+    rre = (r'^SMP-MEM restart rounds (\d+) ended (\d+) execs (\d+) bytes (\d+) read-bad (\d+) stats (\d+) stat-bad (\d+) '
+           r'opens (\d+) open-bad (\d+) lists (\d+) list-bad (\d+)$')
+    rw = re.search(rre, text, re.M)
+    pan = panic_before(rre)
+    why = []
+    rc = None
+    stale = [p['mmrestart']['stale'] for p in (lock_parse(b) for b in kreads.values()) if p and p.get('mmrestart')]
+    if stale and max(stale) > 0:
+        why.append(f'{max(stale)} tries after a wait made with an identity that no longer held (the retry\'s check after '
+                   f'its wait skipped)')
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not rw:
+        why.append('no `SMP-MEM restart` line')
+    else:
+        rr, re_, rx, rb, rbad, rs, rsbad, ro, robad, rl, rlbad = (int(x) for x in rw.groups())
+        kids = len(re.findall(r'^SMP-MEM restart child pid \d+$', text, re.M))
+        if re_ != rr - rr // 2 or rx != rr // 2:
+            why.append(f'{re_} of {rr - rr // 2} groups ended (status 5), {rx} of {rr // 2} execs ran (status 9)')
+        if kids != rx:
+            why.append(f'{kids} child lines for {rx} execs')
+        for count, bad, what, wrong in ((rb, rbad, 'byte read', 'rounds\' file reads not each delivered once, in order'),
+                                        (rs, rsbad, 'stat made', 'stats failed or differed'),
+                                        (ro, robad, 'open made', 'opens failed or returned another descriptor'),
+                                        (rl, rlbad, 'listing made', 'listings failed or differed')):
+            if bad:
+                why.append(f'{bad} {wrong}')
+            if not count:
+                why.append(f'no {what}')
+        lb, le = (lock_parse(kreads[k]) if k in kreads else None for k in (9, 10))
+        if not lb or not le or not lb.get('mmrestart') or not le.get('mmrestart'):
+            why.append('no `mmrestart` line in the step\'s reads of /proc/pax-klock (klock 9 and 10)')
+        else:
+            rc = {k: le['mmrestart'][k] - lb['mmrestart'][k] for k in ('waits', 'refused')}
+            if gap and restart_judged and rc['refused'] == 0:
+                why.append(f'not forced: no caller of the shared retry was ended while it waited off the lock (refused 0, '
+                           f'{rc["waits"]} waits)')
+    if why:
+        fail('MEM-RESTART', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-RESTART', f'{rr} rounds ({re_} groups ended, {rx} execs): a file read a byte at a time ({rb} bytes, each '
+                          f'delivered once, in order), {rs} stats, {ro} opens (one descriptor number) and {rl} listings '
+                          f'(each the same), none failed; the shared retry waited {rc["waits"]} times off the lock, '
+                          f'{rc["refused"]} callers refused after a wait, no try after a wait with a stale identity'
+                          + (unforced if not gap else '' if restart_judged else restart_at_two))
     # MEM-PTY-RUNS (#589's pty runs): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
     # space's mm word a run (MM-CENSUS (d) keeps it so). The probe's cases at each run boundary, each `ok` or WRONG with
     # what it found; a missing case, a panic before the count, or any case not ok is red. No timing: 2 and 16 alike.
