@@ -1997,10 +1997,12 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
     t += (f'SMP-MEM brk rounds 3000 base 0x601000 final 0x629000 pages {b["pages"]} below-ok {b["below"]} '
           f'above-faulted {b["above"]}\n')
     t += f'SMP-MEM brk after free-kb {b["after"]} settle-ms 10 left 0\n'
-    tl = dict(rounds=64, faulted=64, stale=0, timeout=0, apart=60)
+    tl = dict(rounds=64, faulted=64, stale=0, timeout=0, apart=60, ranges=True, unmaps='6 6 6 6 5 5', protects='5 5 5 5 5 5')
     tl.update(tlb or {})
     t += ''.join(f'SMP-MEM tlb rounds {tl["rounds"]} faulted {tl["faulted"]} stale {tl["stale"]} timeout {tl["timeout"]} '
                  f'apart {tl["apart"]}\n' for _ in [0])
+    if tl['ranges']:
+        t += f'SMP-MEM tlb-ranges pages 1 32 33 256 257 1024 unmaps {tl["unmaps"]} protects {tl["protects"]}\n'
     if convoy:
         t += f'SMP-MEM klock 2 begin\n{win(mem_lines(n, 1, klw=klw[1]), window)}SMP-MEM klock 2 end\n'
         mu, bu = cv or (30000, 29700)
@@ -2054,6 +2056,13 @@ case('memory: the page above the final break mapped: MEM-BRK-ONE red', mem_text(
      MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'the page above the final break did not fault')
 case('memory: a frame lost to the brk race: MEM-BRK-ONE red (brkgap\'s shape)', mem_text(2, brk=dict(after=299996)),
      MM2, MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'free memory after the race 299996 kB, before it 300000 kB')
+for name, change in (
+        ('missing range coverage', dict(ranges=False)),
+        ('missing long tail unmap', dict(unmaps='6 6 6 6 5 0')),
+        ('missing reload protection', dict(protects='5 5 0 5 5 5')),
+        ('wrong unmap distribution', dict(unmaps='7 5 6 6 5 5'))):
+    case(f'memory: {name}: MEM-TLB red', mem_text(2, tlb=change), MM2,
+         MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'range coverage')
 case('memory: a stale read after the unmap: MEM-TLB red (noshoot\'s shape)', mem_text(2, tlb=dict(faulted=61, stale=3)),
      MM2, MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'3 of 64 rounds read the page after its unmap returned')
 case('memory: a round neither faulted nor read: MEM-TLB red', mem_text(2, tlb=dict(faulted=63, timeout=1)), MM2,
