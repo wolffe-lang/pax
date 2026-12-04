@@ -5695,7 +5695,7 @@ pub fn trace_inherit(s: u64) {
     put_field(s, offset_of(Thread, tracer), tracer_of(c))
     put_field(s, offset_of(Thread, trace_orig), trace_orig(c))
     trace_state.set_options(s, trace_state.options(c))
-    trace_state.set_control(s, trace_state.control(c) & trace_state.SEIZED)
+    trace_state.set_control(s, trace_state.control(c) & (trace_state.SEIZED | trace_state.PRIVILEGED))
     trace_state.set_initial(s, 1)
     trace_state.set_phase(s, 2)
 }
@@ -5769,12 +5769,23 @@ pub fn trace_exec_tid() {
     trace_state.set_exec_tid(cur(), self_tid())
 }
 
-pub fn trace_bind(s: u64, seized: bool, options: u64) {
+/// PTRACE_ATTACH or PTRACE_SEIZE of slot `s` by the running thread;
+/// `privileged`: the caller is (pax#436: a set-ID exec under this trace
+/// keeps its bits, trace_state's PRIVILEGED).
+pub fn trace_bind(s: u64, seized: bool, options: u64, privileged: bool) {
     put_field(s, offset_of(Thread, tracer), self_tid())
     trace_state.set_options(s, options)
     trace_state.set_mode(s, 0)
     // Keep any committed continuation/injection from an earlier detach.
-    trace_state.set_control(s, (trace_state.control(s) & trace_state.FAULT) | (if seized { trace_state.SEIZED } else { 0 }))
+    let how = (if seized { trace_state.SEIZED } else { 0 }) | (if privileged { trace_state.PRIVILEGED } else { 0 })
+    trace_state.set_control(s, (trace_state.control(s) & trace_state.FAULT) | how)
+}
+
+/// pax#436: whether slot `s` is traced by a trace that does not keep a
+/// set-ID exec's bits: one made by PTRACE_TRACEME, or by an attach from a
+/// caller without privilege (trace_state's PRIVILEGED).
+pub fn traced_without_privilege(s: u64) -> bool {
+    tracer_of(s) != 0 && trace_state.control(s) & trace_state.PRIVILEGED == 0
 }
 
 pub fn trace_interrupt(s: u64) {

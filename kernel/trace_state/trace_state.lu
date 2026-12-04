@@ -134,6 +134,12 @@ pub fn set_finish_pending(s: u64, v: u64) { put(s, offset_of(TraceState, finish_
 pub const SEIZED: u64 = 1
 pub const INTERRUPT: u64 = 2
 pub const FAULT: u64 = 4
+/// pax#436: the trace was made by PTRACE_ATTACH or PTRACE_SEIZE from a
+/// privileged caller (and so handed on to the children it follows): a
+/// set-ID exec under it keeps its bits. Under any other trace, a
+/// PTRACE_TRACEME's included, the bits are ignored (kernel/process's
+/// `run_file`), as a real Linux does (tests/mpx5-sudo.d/linux/sidtrace.txt).
+pub const PRIVILEGED: u64 = 8
 
 pub fn control(s: u64) -> u64 { get(s, offset_of(TraceState, control)) }
 pub fn set_control(s: u64, v: u64) { put(s, offset_of(TraceState, control), v) }
