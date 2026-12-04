@@ -90,6 +90,8 @@
 #   U13 --url, a 410: a refusal as before, exit 4, not retried.
 #   R12 a git fetch's unlisted status (`HTTP 618 curl 22`): tried again
 #       (server), fetched, the commit the pin.
+# U14 disktools fetches the pinned package from a dated snapshot when the
+# archive returns 404 and Launchpad fails; a bad snapshot is still refused.
 # Exit 0 when every row held; each failing row is named.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
