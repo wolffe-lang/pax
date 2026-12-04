@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Bounded range shootdowns.** Range unmaps and permission changes collect up to 256 consecutive pages per
+  request, retaining removed frames until every target answers. Small ranges invalidate each page; larger user
+  ranges reload CR3, while kernel mappings keep per-page invalidation for global entries. The fixed processor-local
+  lists reserve 256 KiB. Stack and process-area teardown use the same delayed-free rule without moving scheduler
+  metadata off the kernel lock. BATCH-LAYOUT checks storage, MEM-SHOOT-BATCH checks request counts, and MEM-TLB
+  checks the last page across range and chunk boundaries for both unmap and protection.
+
 - **An install from a dev or release stick boots to the console login** (pax#655). The installer wrote the installed
   `/etc/pax-run` (`/bin/login`) and `/etc/pax-login` only when the source tree carried `/etc/pax-live-login`, the live
   medium's adapter. The dev and release images carry none, so an install from either kept the image's own
