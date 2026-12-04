@@ -2911,6 +2911,8 @@ static void row_memory(void) {
     mem_end();
 }
 
+#include "exec-probe.h"
+
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
     int argc = (int)sp[0];
@@ -2985,6 +2987,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_stop_kind(1); /* pax#616 */
         } else if (same(mode, "memory")) {
             row_memory(); /* ends with the end (reboot(2) halt) */
+        } else if (same(mode, "execspace")) {
+            row_execspace();
         } else if (same(mode, "vforkexec")) {
             row_vforkexec(); /* pax#631 */
         } else if (same(mode, "rows")) {
