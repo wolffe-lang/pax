@@ -212,6 +212,39 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va >= USER_TOP || va % PAGE != 0 {
          return false
      }
+diff --git a/kernel/process/process.lu b/kernel/process/process.lu
+--- a/kernel/process/process.lu
++++ b/kernel/process/process.lu
+@@ -1453,12 +1453,15 @@
+     execctx.install_root(ctx, root)
+     if off {
+         execctx.require_island(ctx)
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+     }
+     let good = exec_memory(ctx)
+     execctx.release(ctx, saved)
+     if off {
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
+         sched.ambient_resume()
+     }
+     good
+@@ -1474,10 +1477,13 @@
+     if execctx.get(ctx, execctx.ROOT) != 0 || execctx.arg_count(ctx) != 0 {
+         let saved = execctx.hold(ctx)
+         execctx.require_island(ctx)
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+         free_exec_memory(ctx)
+         execctx.release(ctx, saved)
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
+         sched.ambient_resume()
+     }
+     drop_prepared_file(ctx)
 diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
 --- a/kernel/procfs/procfs.lu
 +++ b/kernel/procfs/procfs.lu

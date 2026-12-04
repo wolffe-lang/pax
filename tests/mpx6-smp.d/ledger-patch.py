@@ -30,7 +30,7 @@
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
 FILES = ('kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
-         'kernel/paging/paging.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
+         'kernel/paging/paging.lu', 'kernel/process/process.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
          'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
     r'',
