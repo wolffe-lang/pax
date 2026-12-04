@@ -514,6 +514,29 @@ def selftest():
         eh={**HOOKED,'kernel/execctx/execctx.lu':exec_h}
         run('private exec word registration and assertion: green',eb,eh,True,True)
         run('private exec registered through another word: red',eb,{**eh,'kernel/execctx/execctx.lu':exec_h.replace('build_for(ctx, rd(ctx, ROOT))','build_for(oldword, rd(ctx, ROOT))')},False,True)
+        # stage 3a.3 (the restart witness): the shared retry's try after a wait and its retake each count the caller's
+        # identity as the hook itself recomputes it (MEM-RESTART's stale and refused), never a value of its own
+        same = 'mm_same(s, tid, lead, owner, otid, cr3, epoch)'
+        rw_b = ('\npub fn mm_restart() -> (u64, u64) {\n    while round <= MM_RESTART_ROUNDS {\n        if !' + same + ' {\n'
+                '            return (0, 0)\n        }\n        let (w, saved, h, g, t) = mm_try(s)\n        if h == 0 {\n'
+                '            return (w, saved)\n        }\n        klock.give_for_call()\n        mm_wait_free(h, g, t)\n'
+                '        klock.take_after_call()\n        ambient_resume()\n        round += 1\n    }\n    mm_take_last(s)\n}\n')
+        rw_h = rw_b.replace('        let (w, saved, h, g, t) = mm_try(s)\n',
+                            '        let (w, saved, h, g, t) = mm_try(s)\n        lockled.restart_tried(round, ' + same + ')\n').replace(
+            '        ambient_resume()\n', '        ambient_resume()\n        lockled.restart_waited(' + same + ')\n')
+        wb = {**BASE, 'kernel/sched/sched.lu': BASE['kernel/sched/sched.lu'] + rw_b}
+        wh = {**HOOKED, 'kernel/sched/sched.lu': HOOKED['kernel/sched/sched.lu'] + rw_h}
+        run('the restart witness recomputes the identity at the try and at the retake: green', wb, wh, True, True)
+        for name, old, new in (
+                ('the restart try counted with a constant identity', 'restart_tried(round, ' + same + ')', 'restart_tried(round, true)'),
+                ('the restart try counted in a constant round', 'restart_tried(round, ' + same + ')', 'restart_tried(2, ' + same + ')'),
+                ('the restart retake counted with a constant identity', 'restart_waited(' + same + ')', 'restart_waited(true)'),
+                ('the restart retake checked against another space', 'restart_waited(' + same + ')',
+                 'restart_waited(mm_same(s, tid, lead, owner, otid, 0, epoch))'),
+                ('the restart hook refuses the caller itself', '        lockled.restart_tried(round, ' + same + ')\n',
+                 '        lockled.restart_tried(round, ' + same + ')\n        return (0, 0)\n')):
+            run(f'{name}: red', wb, {**wh, 'kernel/sched/sched.lu': wh['kernel/sched/sched.lu'].replace(old, new)}, False,
+                True, says=r"not of the ledger's forms")
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
