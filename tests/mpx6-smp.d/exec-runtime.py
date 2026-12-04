@@ -72,6 +72,8 @@ def fixture(cpus):
 def selftest():
  for cpus in (1,2,16):assert not any(evaluate(fixture(cpus),cpus).values())
  good=fixture(2)
+ start=good.index('SMP-EXEC pair begin');end=good.index('SMP-EXEC death begin');pair_b=good[:start]+good[start:end].replace('tag A ok 1','tag B ok 1').replace('status 0x4600','status 0x4700')+good[end:]
+ assert not any(evaluate(pair_b,2).values())
  for old,new,row in [('execprobe pair 3','execprobe pair 1','MEM-EXEC-OVERLAP'),('tag A ok 1','tag B ok 1','MEM-EXEC-SIGNATURE'),('alloc index 16 ret -12','alloc index 16 ret 0','MEM-EXEC-ARG-FAIL'),('failed 131071','failed 65535','MEM-EXEC-ARG-FAIL'),('free-after 100000','free-after 99999','MEM-EXEC-ARG-FAIL'),('death done pid 42 status 0x9','death done pid 42 status 0x4600','MEM-EXEC-DEATH'),('bad 0','bad 1','MEM-EXEC-SPACE'),('active 0','active 1','MEM-EXEC-SPACE'),('timeouts 0','timeouts 1','MEM-EXEC-SPACE'),('off 562','off 50','MM-EXEC-OFFLOCK'),('allocated 34 freed 34','allocated 33 freed 33','MEM-EXEC-SPACE')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert evaluate(good.replace('SMP-EXEC-PROC pair-after end','missing'),2)['MM-EXEC-OFFLOCK']
  assert any(evaluate('',2).values())
