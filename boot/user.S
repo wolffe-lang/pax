@@ -69,8 +69,9 @@
                          user RSP: each CPU's record's now), 2 the
                          timer ticks that landed in ring 3, 3 SMAP on,
                          4 SMEP on, 5 the last exit's status + 1 (px13),
-                         6 the wall clock at tick 0 (px26), 7 a page fault
-                         past a mapped file's end, for SIGBUS (px62).
+                         6 the wall clock at tick 0 (px26); 7 unused
+                         (px62's SIGBUS note, each processor's in
+                         kernel/scratch since).
      pax_kbuf            8192 bytes of scratch for a system call (px12)
                          for each of 64 processors (kernel/smp's MAX):
                          [0, 4096) a path copied in from the caller,
