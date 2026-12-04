@@ -96,3 +96,20 @@ Two plant branches, each one hunk of `ts_key`, pushed and never merged:
   plants (the native build, the container sides, native BIOS's boots). Their files, sizes and sha256 are in the
   pull request's body.
 - **The hosted run**: the pull request's run, and the full-matrix run its label starts.
+
+## 6. Rebuilt on trunk `6987dd3f`: the prediction
+
+`user/sudo/sudo.lu` has not changed on trunk since `3b6e4b64`, so the change, the probe and the rows are rebuilt as
+they were, in a new order: the probe, the image, the rows and the tiers map's line first, then the two `ts_key`
+commits, so each row is committed red before its fix. Predicted:
+
+1. At the rows' commit, before either `ts_key` commit (`short.manifest`): P10 red, session D's second caller not
+   asked and ran as uid 0, the record after D `ppid 0 start -1 sid <the session> time <ms>`; P12 red, session F's
+   second caller not asked, the record after F `ppid 1 start <init's start time> sid <the session> time <ms>`; P11,
+   P8, P9 and P4 green.
+2. After the first `ts_key` commit P10 is green and P12 still red; after the second, P12 is green too.
+3. At the final head (`gauntlet.manifest`): every step exits 0, native and release, BIOS and UEFI.
+4. A plant that drops the refusal for an unreadable start time is red by P10 alone; one that drops the refusal for
+   pid 1, by P12 alone.
+5. §2's list of the places sudo runs as init's child is read again on this trunk (pid 1 is now `/bin/init`, and the
+   burrow pin has moved) before the green take; a claim that changed is named here.
