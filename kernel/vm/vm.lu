@@ -513,7 +513,11 @@ fn drop_page_at(pml4: u64, pg: u64, batch: bool) {
         return
     }
     var pa: u64 = 0
-    if batch { pa = paging.unmap_batch(pml4, pg) else 0 } else { pa = paging.unmap(pml4, pg) else 0 }
+    if batch {
+        pa = paging.unmap_batch(pml4, pg) else 0
+    } else {
+        pa = paging.unmap(pml4, pg) else 0
+    }
     if pa != 0 && e & paging.BORROWED == 0 {
         if batch { tlb.batch_free(pml4, pa) } else { frames.free(pa) }
     }
@@ -818,7 +822,11 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         var q: u64 = 0
         while q < MAPS {
             let fw = mw(a, q, M_FL)
-            if mw(a, q, M_LO) != 0 && addr < mw(a, q, M_HI) && end > mw(a, q, M_LO) && fw & M_SHARED != 0 && fw & M_MAYWRITE == 0 {
+            if mw(a, q, M_LO) != 0 &&
+                addr < mw(a, q, M_HI) &&
+                end > mw(a, q, M_LO) &&
+                fw & M_SHARED != 0 &&
+                fw & M_MAYWRITE == 0 {
                 return NEG_EACCES
             }
             q += 1
@@ -834,7 +842,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     while r < MAPS {
         let lo = mw(a, r, M_LO)
         if lo != 0 && lo >= addr && mw(a, r, M_HI) <= end {
-            put_mw(a, r, M_FL, (mw(a, r, M_FL) & !PROT_KNOWN) | (prot & PROT_KNOWN))
+            put_mw(a, r, M_FL, mw(a, r, M_FL) & !PROT_KNOWN | prot & PROT_KNOWN)
         }
         r += 1
     }
