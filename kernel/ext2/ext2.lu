@@ -705,13 +705,12 @@ fn imark(v: u64, b: u64, a: u64) {
 
 // --- mounting ------------------------------------------------------------------
 
-/// px66: the device a mount is reading, for its refusals' lines.
-var mounting: u64 = 0
+// px66: the device a mount is reading, for its refusals' lines: this processor's word (kernel/scratch's MOUNT),
+// written by `mount_claimed`.
 
 fn refuse(what: str, x: u64) -> u64 {
     log.put("ext2: refused: ")
-    // # Safety: a scalar module var, written by `mount` with IF clear.
-    block.put_name(unsafe { mounting })
+    block.put_name(scratch.word(scratch.MOUNT))
     log.put(": ")
     log.put(what)
     log.put(" ")
@@ -767,8 +766,7 @@ pub fn mount_as(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
 }
 
 fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
-    // # Safety: a scalar module var, IF clear.
-    unsafe { mounting = dev }
+    scratch.put_word(scratch.MOUNT, dev)
     // The superblock, through a 1 KiB buffer, forgotten once read (every
     // later read is in the volume's own block size).
     let p = block.get(dev, 1, 1024)
@@ -1007,8 +1005,7 @@ fn ext4_admit(fc: u64, fi: u64, fr: u64, st: u64, orphans: u64, kind: u64) -> u6
 ///     ext2: refused: vda: <why>; this code reads only a clean extent volume and recovers none: check it offline (e2fsck -f) and mount it again
 fn refuse_offline(why: str) -> u64 {
     log.put("ext2: refused: ")
-    // # Safety: a scalar module var, written by `mount` on one CPU with IF clear.
-    block.put_name(unsafe { mounting })
+    block.put_name(scratch.word(scratch.MOUNT))
     log.put(": ")
     log.put(why)
     log.put("; this code reads only a clean extent volume and recovers none: check it offline (e2fsck -f) and mount it again")
@@ -1021,8 +1018,7 @@ fn refuse_offline(why: str) -> u64 {
 ///     ext2: refused: vda: <what> (<hex>): <field> <name>, …
 fn refuse_bits(what: str, field: str, bits: u64, word: u64) -> u64 {
     log.put("ext2: refused: ")
-    // # Safety: a scalar module var, written by `mount` on one CPU with IF clear.
-    block.put_name(unsafe { mounting })
+    block.put_name(scratch.word(scratch.MOUNT))
     log.put(": ")
     log.put(what)
     log.put(" (")
@@ -1453,8 +1449,7 @@ fn put_bits(bits: u64, ro: bool) {
 ///     ext2: refused: vda2: unsupported optional features (80000000): s_feature_incompat an unknown bit 0x80000000
 fn refuse_features(bits: u64) -> u64 {
     log.put("ext2: refused: ")
-    // # Safety: a scalar module var, written by `mount` with IF clear.
-    block.put_name(unsafe { mounting })
+    block.put_name(scratch.word(scratch.MOUNT))
     log.put(": unsupported optional features (")
     var nd: u64 = 1
     while nd < 16 && bits >> (nd * 4) != 0 {
