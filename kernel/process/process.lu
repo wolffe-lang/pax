@@ -168,12 +168,14 @@ use files
 use fpu
 use frames
 use initramfs
+use klock
 use log
 use paging
 use panic
 use procfs
 use random
 use sched
+use testwords
 use tree
 use tlb
 use trace
@@ -286,6 +288,7 @@ const SIGCONT: u64 = 18
 
 // -errno as %rax carries it (uapi asm-generic/errno-base.h).
 const NEG_ENOENT: u64 = 0xfffffffffffffffe // -2
+const NEG_EINTR: u64 = 0xfffffffffffffffc // -4
 const NEG_E2BIG: u64 = 0xfffffffffffffff9 // -7
 const NEG_ENOEXEC: u64 = 0xfffffffffffffff8 // -8
 const NEG_ECHILD: u64 = 0xfffffffffffffff6 // -10
@@ -1273,11 +1276,12 @@ fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: boo
 /// px166 (stage 3a, unit 2): an exec's new space given up before it was
 /// handed over (no thread has run in it; tests/mpx6-smp.d/mm-census.py
 /// names it).
-fn drop_unborn(space: u64) {
-    let _freed = paging.free_user(space)
-}
 
-fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> u64 {
+
+/// All old-space input and global scratch live only in this locked helper.
+/// Its returned state consists exclusively of pinned file ids, cached facts
+/// and private argument pages owned by the stable processor context.
+fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> u64 {
     let a = area()
     let pml4 = paging.live()
     let (o0, e0) = files.exec_open(a, pml4, dirfd, path, 0, flags)
@@ -1285,11 +1289,12 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         return e0
     }
     var o = o0
+    execctx.put(ctx, execctx.FILE, o)
     let av = argbuf()
     let pa = av + PATH_AT
     let (pl, fe, viafd, itself) = filename(pml4, dirfd, path, pa)
     if fe != 0 {
-        files.exec_drop(o)
+        drop_prepared_file(ctx)
         return fe
     }
     // a filename /dev/fd/<dirfd>… names a descriptor the new program
@@ -1298,12 +1303,12 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     let unreachable = viafd && files.is_cloexec(a, dirfd)
     let (argc0, ae0, r1) = copy_vector(pml4, argv, 0)
     if r1 != 0 {
-        files.exec_drop(o)
+        drop_prepared_file(ctx)
         return r1
     }
     let (envc, ee0, r2) = copy_vector(pml4, envp, ae0)
     if r2 != 0 {
-        files.exec_drop(o)
+        drop_prepared_file(ctx)
         return r2
     }
     var argc = argc0
@@ -1318,21 +1323,34 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         }
         scripts += 1
         if scripts > SCRIPTS {
-            files.exec_drop(o)
+            drop_prepared_file(ctx)
             return NEG_ELOOP
         }
         let (ip, il, ap, al, arg, se) = shebang(i, size)
         if se != 0 {
-            files.exec_drop(o)
+            drop_prepared_file(ctx)
             return se
         }
         if scripts == 1 && unreachable {
-            files.exec_drop(o)
+            drop_prepared_file(ctx)
             return NEG_ENOENT
         }
-        let (nc, nae, nee, ae2) = interp_args(i, ip, il, ap, al, arg, scripts == 1, pa, pl, argc, ae, ee)
+        let (nc, nae, nee, ae2) = interp_args(
+            i,
+            ip,
+            il,
+            ap,
+            al,
+            arg,
+            scripts == 1,
+            pa,
+            pl,
+            argc,
+            ae,
+            ee,
+        )
         if ae2 != 0 {
-            files.exec_drop(o)
+            drop_prepared_file(ctx)
             return ae2
         }
         argc = nc
@@ -1347,85 +1365,207 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
             j += 1
         }
         put_sb(kb, il, 0)
-        files.exec_drop(o)
-        let (o2, e2) = files.exec_open(a, pml4, AT_FDCWD, 0, il, if il == 0 { AT_EMPTY_PATH } else { 0 })
+        drop_prepared_file(ctx)
+        let (o2, e2) = files.exec_open(
+            a,
+            pml4,
+            AT_FDCWD,
+            0,
+            il,
+            if il == 0 { AT_EMPTY_PATH } else { 0 },
+        )
         if e2 != 0 {
             return e2
         }
         o = o2
+        execctx.put(ctx, execctx.FILE, o)
     }
     let file = files.exec_inode(o)
     let size = tree.bytes(file)
     let rc = elf.refusal(file, size)
     if rc != 0 {
         if rc == 1 || rc == 2 {
-            files.exec_drop(o)
+            drop_prepared_file(ctx)
             return NEG_ENOEXEC // shorter than an ELF header, or no ELF magic: Linux's own answer, no refusal
         }
         refuse_elf(pa, pl, file, size, rc) // px145: reads the file, so before the drop
-        files.exec_drop(o)
+        drop_prepared_file(ctx)
         return refuse_with(R_NOT_ELF, NEG_ENOEXEC)
     }
-    let space = paging.new_space(sched.pml4())
-    if space == 0 {
-        files.exec_drop(o)
-        return NEG_ENOMEM
-    }
-    let entry = elf.load(file, size, space)
-    if entry == 0 || !map_stack(space) {
-        drop_unborn(space)
-        files.exec_drop(o)
-        return NEG_ENOMEM
-    }
-    // px103: the file's set-ID bits (execve(2)): the effective ids the
-    // new program will have, read from the FINAL file (a script's own
-    // bits were passed over with the script), AT_SECURE and AT_EUID
-    // from them, the point of no return below applies them.
-    let (smode, suid, sgid, nosuid) = files.exec_setid(o)
-    let (eu, eg) = cred.exec_ids(a, smode, suid, sgid, nosuid)
-    let sp = build_stack(space, file, entry, av, argc, ae, av + ae, envc, ee - ae, pa, pl, a, eu, eg)
+    execctx.put(ctx, execctx.ARGC, argc)
+    execctx.put(ctx, execctx.ENVC, envc)
+    execctx.put(ctx, execctx.AE, ae)
+    execctx.put(ctx, execctx.EE, ee)
+    execctx.put(ctx, execctx.PL, pl)
+    execctx.put(ctx, execctx.STACK_PAGES, elf_stack_pages())
+    execctx.put(ctx, execctx.RANDOM0, random_word(1))
+    execctx.put(ctx, execctx.RANDOM1, random_word(2))
     let (w0, w1, nl) = if itself { files.exe_name(o) } else { comm_of(pa, pl) }
-    // The point of no return. px26: every other thread of the process
-    // ends first, and the caller is its leader from here (the area is
-    // then its own slot's: `a` is read again).
+    execctx.put(ctx, execctx.COMM0, w0)
+    execctx.put(ctx, execctx.COMM1, w1)
+    execctx.put(ctx, execctx.COMM_LEN, nl)
+    if !elf.snapshot_exec(ctx, file, size) { return NEG_ENOEXEC }
+    refresh_exec_credentials(ctx)
+    if !execctx.capture_args(ctx, av, ee, pl) { return NEG_ENOMEM }
+    0
+}
+
+fn drop_prepared_file(ctx: u64) {
+    if !klock.held_here() { panic.fail("execctx: file drop without kernel lock", ctx) }
+    let file = execctx.get(ctx, execctx.FILE)
+    if file != 0 {
+        files.exec_drop(file)
+        execctx.put(ctx, execctx.FILE, 0)
+    }
+}
+
+fn refresh_exec_credentials(ctx: u64) {
+    if !klock.held_here() { panic.fail("execctx: credential snapshot without kernel lock", ctx) }
+    let a = area()
+    let (mode, uid, gid, nosuid) = files.exec_setid(execctx.get(ctx, execctx.FILE))
+    let (eu, eg) = cred.exec_ids(a, mode, uid, gid, nosuid)
+    execctx.put(ctx, execctx.RUID, cred.uid(a, cred.REAL))
+    execctx.put(ctx, execctx.RGID, cred.gid(a, cred.REAL))
+    execctx.put(ctx, execctx.EUID, eu)
+    execctx.put(ctx, execctx.EGID, eg)
+    execctx.put(ctx, execctx.SECURE, cred.at_secure(a, eu, eg))
+}
+
+fn exec_memory(ctx: u64) -> bool {
+    execctx.require_island(ctx)
+    testwords.exec_pause(execctx.caller_tid(ctx), 1)
+    var good = execctx.get(ctx, execctx.ENTRY) != 0 && elf.alloc_exec(ctx) && map_stack_exec(ctx)
+    if good { execctx.put(ctx, execctx.SP, build_stack_exec(ctx)) }
+    execctx.args_release(ctx)
+    good
+}
+
+/// Root creation snapshots the kernel half while klock is still held.
+/// All expensive image/stack memory work then uses the distinct build word.
+fn build_exec(ctx: u64, off: bool) -> bool {
+    let saved = execctx.hold(ctx)
+    execctx.require_word(ctx)
+    let root = paging.new_space(execctx.get(ctx, execctx.KERNEL_ROOT))
+    if root == 0 {
+        execctx.release(ctx, saved)
+        return false
+    }
+    execctx.install_root(ctx, root)
+    if off {
+        execctx.require_island(ctx)
+        klock.give_for_call()
+    }
+    let good = exec_memory(ctx)
+    execctx.release(ctx, saved)
+    if off {
+        klock.take_after_call()
+        sched.ambient_resume()
+    }
+    good
+}
+
+fn free_exec_memory(ctx: u64) {
+    execctx.require_island(ctx)
+    if execctx.get(ctx, execctx.ROOT) != 0 { drop_exec_root(ctx) }
+    execctx.args_release(ctx)
+}
+
+fn free_exec(ctx: u64) {
+    if execctx.get(ctx, execctx.ROOT) != 0 || execctx.arg_count(ctx) != 0 {
+        let saved = execctx.hold(ctx)
+        execctx.require_island(ctx)
+        klock.give_for_call()
+        free_exec_memory(ctx)
+        execctx.release(ctx, saved)
+        klock.take_after_call()
+        sched.ambient_resume()
+    }
+    drop_prepared_file(ctx)
+    execctx.finish(ctx, false)
+}
+
+
+fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> u64 {
+    let (iw, isaved) = sched.mm_restart()
+    if iw == 0 { return NEG_EINTR }
+    let ctx = execctx.begin()
+    let prepared = prepare_exec(ctx, dirfd, path, argv, envp, flags)
+    sched.mm_give(iw, isaved)
+    if prepared != 0 {
+        free_exec(ctx)
+        return prepared
+    }
+    if !build_exec(ctx, true) {
+        free_exec(ctx)
+        return NEG_ENOMEM
+    }
+    if !execctx.same(ctx) {
+        free_exec(ctx)
+        return NEG_EINTR
+    }
+    let copied = execctx.hold(ctx)
+    elf.copy_exec(ctx)
+    execctx.release(ctx, copied)
+    // No private word is held while waiting for the old live-space word.
+    let (mw, ms) = sched.mm_restart()
+    if mw == 0 || !execctx.same(ctx) {
+        sched.mm_give(mw, ms)
+        free_exec(ctx)
+        return NEG_EINTR
+    }
+    let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
+    let publishing = execctx.hold(ctx)
+    refresh_exec_credentials(ctx)
+    patch_stack_credentials(ctx)
+    let space = execctx.get(ctx, execctx.ROOT)
+    let entry = execctx.get(ctx, execctx.ENTRY)
+    let sp = execctx.get(ctx, execctx.SP)
+    let argc = execctx.get(ctx, execctx.ARGC)
+    let envc = execctx.get(ctx, execctx.ENVC)
+    let ae = execctx.get(ctx, execctx.AE)
+    let ee = execctx.get(ctx, execctx.EE)
+    let pl = execctx.get(ctx, execctx.PL)
+    let file = execctx.get(ctx, execctx.INODE)
+    let w0 = execctx.get(ctx, execctx.COMM0)
+    let w1 = execctx.get(ctx, execctx.COMM1)
+    let nl = execctx.get(ctx, execctx.COMM_LEN)
+    let eu = execctx.get(ctx, execctx.EUID)
+    let eg = execctx.get(ctx, execctx.EGID)
     let others = sched.self_threads() - 1
     if others > 0 && !log.quiet() {
-        log.at(log.INFO) // px130
+        log.at(log.INFO)
         who()
         log.put(" execve: ")
         log.dec(others as int)
         log.put(" other thread(s) ended")
         log.end()
     }
-    sched.trace_exec_tid() // px102: GETEVENTMSG's former thread id at PTRACE_EVENT_EXEC
-    // px166 (stage 3a, unit 2): the area's mm word, taken before the others
-    // end (a call of theirs in flight off the kernel lock finishes first) and
-    // held across the area's move to this slot, the vm words' restart and the
-    // switch to the new space; given back where the area then lies. pax#631:
-    // a vfork child's take is its parent's word (the space it ran in), which
-    // the exec does not move: that one is given back by its address
-    let (mw, ms) = sched.mm_take(sched.self_slot())
-    let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
+    sched.trace_exec_tid()
     sched.exec_alone()
     let na = area()
-    cred.exec(na, eu, eg) // px39: the saved and file-system ids become the effective ids; px103: raised by the file's set-ID bits
-    files.exec_close(na)
-    reset_handlers(na)
+    cred.exec(na, eu, eg)
     set_args(na, ae, ee - ae, pl)
     var k: u64 = 0
     while k < 8 {
         aput(na, A_LOGGED + k, 0)
         k += 1
     }
-    vm.start(na, image_top(file))
-    files.set_exe(na, o) // px26: /proc/self/exe; px56: the program's open file
+    vm.start(na, execctx.get(ctx, execctx.TOP))
+    files.set_exe(na, execctx.get(ctx, execctx.FILE))
+    execctx.put(ctx, execctx.FILE, 0)
     sched.exec_current(space, entry, sp, 0, nl)
+    execctx.release(ctx, publishing)
     if moves {
         sched.mm_give_self(ms)
     } else if mw != 0 {
-        sched.mm_give(mw, ms) // pax#631: the vfork parent's word, where it was taken
+        sched.mm_give(mw, ms)
     }
-    sched.set_self_xname(w0, w1) // px56: its name, the record's own words
+    execctx.finish(ctx, true)
+    // Closing a socket may acquire a lower-ranked network word. Both mm
+    // words are gone, but klock still makes the complete publication atomic.
+    files.exec_close(na)
+    reset_handlers(na)
+    sched.set_self_xname(w0, w1)
     fpu.exec(sched.self_slot())
     k = 0
     while k < FRAME_WORDS {

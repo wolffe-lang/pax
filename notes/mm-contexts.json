@@ -453,13 +453,19 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "a83f60825ddae12715191a077b49b947ad53fd213d362f669d82d98f4f484ead"
+    "sha256": "8658f539aeea581c6e76ffff5e1c35d4d8e3e6aefb8d3838d1e0f45632d79f4c"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
     "class": "b",
     "path": "kernel/paging/paging.lu",
     "sha256": "1e451b2c57aaf813f6f1386e4c836e0e0c1e45be94facbe41356fb2ed01ed90d"
+  },
+  "process.build_exec": {
+    "boundary": "Create/register the root under klock and its build word, then give klock for the memory-only island. Release the build word before taking klock again and restore ambient state; caller validates its original identity afterwards.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "480ad132b35a8d26f235e7849df7dc549abacf36b4937931f2158e98c47847f6"
   },
   "process.build_stack_exec": {
     "boundary": "Build strings, vectors and aux values entirely from private argument bytes and cached scalar facts under the exact build word. No filesystem, random, credential or scheduler lookup.",
@@ -497,6 +503,18 @@
     "path": "kernel/process/process.lu",
     "sha256": "6121faf08053a6f4c6eb326244ecfd523c536eed28e96908e34eb44f12353564"
   },
+  "process.drop_prepared_file": {
+    "boundary": "Drop and clear the context's exactly-once executable pin under klock. Never reachable from the memory-only cleanup island.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "2fb4316b6202b877b370ea88094da7eedf320d4fa89b337c9f0044cf933d7a40"
+  },
+  "process.exec_memory": {
+    "boundary": "Assert the sole held word is the private build word; allocate/map the image and stack from cached metadata, copy private arguments and release argument frames. No filesystem, scheduler or credential lookup.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "e613f8134608e4b1cf99db2f45ce5ccaa1b0c0f79f073c1c12f029d15805ce07"
+  },
   "process.filename": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
@@ -508,6 +526,18 @@
     "class": "b",
     "path": "kernel/process/process.lu",
     "sha256": "2b8ec8ca3851732f8dff2bdec53b3319652d2dbae49967d7788ac3893ca45ed8"
+  },
+  "process.free_exec": {
+    "boundary": "Acquire the private word under klock, give klock only for memory cleanup, release the word before retake, then drop the executable pin and finish the context while locked. No old-space word or area pointer crosses this gap.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "cc55655a915f65c6cbdcc662c149887b95fd02bfef786fdb18ac6a5e7316ee73"
+  },
+  "process.free_exec_memory": {
+    "boundary": "Cleanup independent of caller liveness under the sole private build word. Retire and free only the unpublished root, then erase/free every counted argument page; no filesystem or caller-area access.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "3a17dacd431a3e63c8702b4ce29610817b81231d8ad533a82118f6a9962cb038"
   },
   "process.fresh_exec": {
     "boundary": "Assert the exact build word/root before allocating and zeroing a private frame. No process or file metadata is read.",
@@ -539,6 +569,12 @@
     "path": "kernel/process/process.lu",
     "sha256": "d1726f3ad8400d337d0f355a52a3bc456ab63d4793ff0a5254eb477931db3617"
   },
+  "process.prepare_exec": {
+    "boundary": "Nested locked preparation after the controller's pre-effect caller-word acquisition. Global argument, path and interpreter scratch die here; return only pinned file ids, scalar facts and counted private pages.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "f973c168b5fc210d719a090c1b1691367ff4fa0dd9a11c91f82a3d47621ff6d1"
+  },
   "process.put_rusage": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
@@ -551,11 +587,17 @@
     "path": "kernel/process/process.lu",
     "sha256": "add4cec94c7947845b869f320eae47c94c6848101512d762abccfa81cd28a2ec"
   },
-  "process.run_file": {
-    "boundary": "Exec has copied arguments and begun replacement; explicit build phases are still required.",
+  "process.refresh_exec_credentials": {
+    "boundary": "Read the final pinned executable's current set-ID metadata and the freshly resolved caller area only under klock. Cache scalar aux facts, then apply them at the validated publication point.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "01651f52a7715a9c213be57a2a38b9aa20ea497cde6e2cc4a4a5197071e887c5"
+    "sha256": "034c3e3ab73099088eac05acbe3b679b3eae56fb8f935190965a1283a418fb2c"
+  },
+  "process.run_file": {
+    "boundary": "Acquire/revalidate the live caller before any exec input or file effect; freeze private preparation, give the old word before the build island, validate original identity, copy pinned bytes while locked, reacquire the old word without holding the build word and validate again before atomic publication. Give both words before close-on-exec/reset and return.",
+    "class": "a",
+    "path": "kernel/process/process.lu",
+    "sha256": "083e74fe8873f7f5eb9bf19869776b30338bd66a350f9f0209a210acbce26e57"
   },
   "process.sched_setscheduler": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1119,7 +1161,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "be4876023e977ef35886bc79bbf2e79678402c554dfac08c44aa698347bbb5ee"
+    "sha256": "5ceb79148e1357ac8e25d587114ba464340518f63cbc66c29aa369784ae53968"
   },
   "user.prctl": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1155,7 +1197,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "1475b1a8e81238d8bb52cf76a1a1ada94a8106fbc4a832fa72c96d3108ae1bd5"
+    "sha256": "1aaa61eb4bbad8319555f9b5464f4387fb999e142982583509c2869bb200d5e5"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1179,7 +1221,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "af7e4e79a0a1cf7d164e6b86201f6eb1270fff0f2c5011e926df2585b96f481d"
+    "sha256": "a187428509edc8724a747051f2d97435841fed391815873676400145709eda73"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
