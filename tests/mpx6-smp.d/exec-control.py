@@ -11,7 +11,7 @@ def judge(test,shipped,context,user):
  if (128+10)*8>4096 or 13+2>128:why.append('directory overlap')
  for name in ('exec_mark','exec_load','exec_store','exec_or','exec_wait','exec_arg_fail','exec_pause'):
   if not re.search(r'^(?:pub )?fn '+name+r'\(',test,re.M):why.append('missing '+name)
- for token in MARKS+('tlb.answer()','per_ms() * 2000','atomic_cas','exec_quiet()','key == 59 || key == 322'):
+ for token in MARKS+('tlbmail.pending()','tlbmail.complete(r)','op(r)','per_ms() * 2000','atomic_cas','exec_quiet()','key == 59 || key == 322'):
   if token not in test:why.append('missing '+token)
  if re.search(r'^use sched\b|^var exec_',test,re.M):why.append('scheduler dependency or uncosted globals')
  if not re.search(r'pub fn exec_arg_fail\(_at: u64, _tid: u64\) -> bool\s*\{\s*false\s*\}',shipped):why.append('shipped allocation forcing not inert')
@@ -23,7 +23,7 @@ def judge(test,shipped,context,user):
 def selftest():
  test='\n'.join(f'const {k}: u64 = {v}' for k,v in {'EX_DIR':128,'EX_WORDS':10,**FIELDS}.items())+'\n'
  test+='\n'.join('pub fn '+k+'() {}' for k in ('exec_mark','exec_load','exec_store','exec_or','exec_wait','exec_arg_fail','exec_pause'))+'\n'
- tokens=MARKS+('tlb.answer()','per_ms() * 2000','atomic_cas','exec_quiet()','key == 59 || key == 322');test+='\n'.join(tokens)
+ tokens=MARKS+('tlbmail.pending()','tlbmail.complete(r)','op(r)','per_ms() * 2000','atomic_cas','exec_quiet()','key == 59 || key == 322');test+='\n'.join(tokens)
  shipped='pub fn exec_arg_fail(_at: u64, _tid: u64) -> bool { false }\npub fn exec_pause(_tid: u64, _phase: u64) {}'
  context='testwords.exec_arg_fail(i, rd(ctx, TID))';user='testwords.slow_ms(a0, sched.self_tid())'
  assert not judge(test,shipped,context,user)
