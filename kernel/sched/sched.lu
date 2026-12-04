@@ -538,6 +538,7 @@ const MM_NESTED: u64 = 0xffffffffffffffff
 // amendment 12: the bound on one wait off the kernel lock for a busy mm word (`mm_wait_free`), kernel/tlb's TSC_BOUND
 // (1 s at 4 GHz)
 const MM_WAIT_BOUND: u64 = 4000000000
+const MM_RESTART_ROUNDS: u64 = 4
 const RU_CPU: u64 = 0 // TSC cycles its threads have run
 const RU_SYS: u64 = 1 // the part of them in system calls
 const RU_PEAK: u64 = 2 // the highest count of its space's mapped pages seen
@@ -1745,6 +1746,33 @@ pub fn mm_same(s: u64, tid: u64, lead: u64, owner: u64, otid: u64, cr3: u64, epo
         return false
     }
     true
+}
+
+/// Shared pre-effect acquisition for syscall and fault contexts. Only
+/// scalar identities cross a bounded wait. No area pointer, user access,
+/// side effect or scheduler handoff belongs before this returns its word.
+pub fn mm_restart() -> (u64, u64) {
+    let s = self_slot()
+    let (tid, lead, owner, otid, cr3, epoch) = mm_snapshot(s)
+    var round: u64 = 1
+    while round <= MM_RESTART_ROUNDS {
+        if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+            return (0, 0)
+        }
+        let (w, saved, h, g, t) = mm_try(s)
+        if h == 0 {
+            return (w, saved)
+        }
+        klock.give_for_call()
+        mm_wait_free(h, g, t)
+        klock.take_after_call()
+        ambient_resume()
+        round += 1
+    }
+    if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+        return (0, 0)
+    }
+    mm_take_last(s)
 }
 
 /// px166 (stage 3a, unit 2): take the mm word of the space thread `s` runs

@@ -527,6 +527,12 @@
     "path": "kernel/ready/ready.lu",
     "sha256": "163fece563b5085d1bab860b3c5ab6649cd0f0d1cef1bf820b91f7e4082992e2"
   },
+  "sched.mm_restart": {
+    "boundary": "Shared pre-effect acquisition primitive: scalar caller/owner/space identity, bounded off-lock give-count wait and revalidation before every try and fallback. Never called after effects or while holding another object word; the existing entry key is restored in the test build.",
+    "class": "b",
+    "path": "kernel/sched/sched.lu",
+    "sha256": "6913d3571e0a072f3863638059a7496cb2608c7d096fea69dffd5357a9b385de"
+  },
   "sched.mm_same": {
     "boundary": "Entry/identity primitive called only at the selected pre-effect boundary; no user-derived pointer or area address survives a wait.",
     "class": "b",
@@ -927,7 +933,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "ef008b7c04e62407238d97adeb6521f47401a0aea403e6ed8512cab2827b0d2b"
+    "sha256": "0331459fbf384a4538aebdacb2ad3db894aeeeae0cc2ba1c1dc1e9191693c202"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -960,16 +966,16 @@
     "sha256": "78720c73f71b5f7b94b46417999f1eaa5e72abb40f5b04f228ea8379fe47af57"
   },
   "user.mm_take_restart": {
-    "boundary": "Entry/identity primitive called only at the selected pre-effect boundary; no user-derived pointer or area address survives a wait.",
+    "boundary": "Compatibility entry delegates to sched.mm_restart; selected syscall wrappers still establish the pre-effect boundary. The common test-only retake restores the previous syscall/fault/exec key without inventing a syscall number.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "e1bde649e62012c7124a3de7b96184d5f31da845ad451b088efce9518cadc968"
+    "sha256": "7fa27e73b81c1efe1457565226bd75704d5870badc38b4beaa181564bad51740"
   },
   "user.open_call": {
     "boundary": "Wait and revalidate before path input; resolve current area and copy/lookup path under caller mm. Return that word before completion, with no intervening kernel-lock gap, so foreign-space rendering, FIFO park and truncate retain their original locking.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "a2122eade4c35103854170f502d2f46d5df8d07c63a6714d4cead16f94dde750"
+    "sha256": "6f5ac133063f1c672624975fb8cceb620f6e442c6c04deb4a90422d36ae383e9"
   },
   "user.open_nr": {
     "boundary": "Pure open/openat selector; completion is deliberately separate from caller-memory input.",
@@ -1011,7 +1017,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "fbf90749ca2ce7db9103a2dcc1bf34fbc520f35adf6616d3087ffe39f3de099c"
+    "sha256": "aa4141d66492a5deba3fea4fe20ffa8c795a0210c8eade0a7ec6f2e0d9c42d7a"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1023,7 +1029,7 @@
     "boundary": "Selected stat/directory syscalls acquire before resolving caller, path or descriptor state; filesystem effects remain locked; release before returning to outer dispatch.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "2cb68b10d6669b724128c237f750e1a3b3c950b1a83514ccf662969d34cc5578"
+    "sha256": "9f151f94c7e5cab2de42f08306ebb2c18f29d547867a24465544bf0dbc0ffcbe"
   },
   "user.stat_nr": {
     "boundary": "Entry/identity primitive called only at the selected pre-effect boundary; no user-derived pointer or area address survives a wait.",
