@@ -313,7 +313,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            while the group ends (even rounds) or a sibling execs (odd rounds). The test build's witness
                            (`mmrestart waits W refused R stale S`): at each retake after a wait, a caller whose identity no
                            longer holds (refused there, before any effect), and at each try after a wait, one made with
-                           an identity that no longer held (the check skipped). Red: any stale try in the boot; a byte
+                           an identity that no longer held (the check skipped). In a correct kernel the retry's check
+                           after each wait refuses a lost identity before any try, so a stale try is 0 by construction;
+                           a try at round 2 or later with a lost identity is the skipped check's own signature, whether
+                           or not kernel/sched's try then refuses the caller (it does refuse one ended in place, so the
+                           count is of tries, not of words taken). Red: any stale try in the boot; a byte
                            consumed and not delivered or delivered twice, out of order; another descriptor number; a
                            listing that differs; a failed call; a round that neither ended nor exec'd; a class of call
                            not made; with `pax.entrygap` (the step's own arm), no caller refused after a wait (not
@@ -2716,7 +2720,10 @@ elif a.kind == 'memory':
     # ends (even rounds) or a sibling execs (odd rounds). The test build's witness, since the boot: at each retake after
     # a wait a caller whose identity no longer holds (`refused`: the retry's next check refuses it in that hold, before
     # any effect), and at each try after a wait one made with an identity that no longer held (`stale`: that check
-    # skipped). A stale try anywhere in the boot is red, as is any duplicated or lost effect the probe reads back. The
+    # skipped). The check after each wait refuses a lost identity before any try, so in a correct kernel no try after a
+    # wait is made with one: a stale try is the skipped check's signature whether or not the try then refuses the caller
+    # (kernel/sched's try refuses one ended in place by itself, so counting only the words taken would miss it). A stale
+    # try anywhere in the boot is red, as is any duplicated or lost effect the probe reads back. The
     # window, forced by `pax.entrygap` under the step's own arm, needs the group's end or the exec on a third processor
     # while the holder holds and the caller waits: judged at 4 and 16, printed at 2 with that reason.
     restart_judged = N > 2
