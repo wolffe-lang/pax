@@ -461,6 +461,12 @@
     "path": "kernel/paging/paging.lu",
     "sha256": "1e451b2c57aaf813f6f1386e4c836e0e0c1e45be94facbe41356fb2ed01ed90d"
   },
+  "process.build_stack_exec": {
+    "boundary": "Build strings, vectors and aux values entirely from private argument bytes and cached scalar facts under the exact build word. No filesystem, random, credential or scheduler lookup.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "0d7605017edfd201ab45915b50fb5cf6e582d0272e173ebf2e4567881e8037eb"
+  },
   "process.clone": {
     "boundary": "Shared pre-effect acquisition before clone input or child creation. Release once after locked preparation, before trace.created or vfork_wait can hand off a frame. Ended callers depart without touching old state.",
     "class": "a",
@@ -473,11 +479,23 @@
     "path": "kernel/process/process.lu",
     "sha256": "fc9c0938a51b22fd972fcd159752ce5f67550359f002e65ee8d9ffb8a83b7acd"
   },
+  "process.copy_args_exec": {
+    "boundary": "Copy only counted private argument frames into private stack pages, with both source and destination page bounds and mailbox service.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "6f1068097573b9a8f5bfafd11b07b2fc171ba6b6037ee0a237ad3d3be1e86ab2"
+  },
   "process.copy_vector": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/process/process.lu",
     "sha256": "0c8ad4653a7d604d45c5f4c583fe04a4b117e607ab123079c2950efa2755c2e7"
+  },
+  "process.drop_exec_root": {
+    "boundary": "Require the exact held build word/root, clear pending registration before physical reuse, then tear down only that unpublished root using the guarded memory-only primitive.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "6121faf08053a6f4c6eb326244ecfd523c536eed28e96908e34eb44f12353564"
   },
   "process.filename": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -491,11 +509,35 @@
     "path": "kernel/process/process.lu",
     "sha256": "2b8ec8ca3851732f8dff2bdec53b3319652d2dbae49967d7788ac3893ca45ed8"
   },
+  "process.fresh_exec": {
+    "boundary": "Assert the exact build word/root before allocating and zeroing a private frame. No process or file metadata is read.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "214b3ef0707273a642c9dfc8941662cb1d11a271e8862b9ac2bdf98f64fc783a"
+  },
   "process.getrusage": {
     "boundary": "Acquire/revalidate before user-output validation, resolve live PML4 afterwards, and hold the caller word across sched.usage and the complete rusage output. Release on invalid output and normal completion; no scheduler handoff.",
     "class": "a",
     "path": "kernel/process/process.lu",
     "sha256": "645deb01afc86db279292a1ce67285fbc12f50087cb675b46e25c59c1ba21023"
+  },
+  "process.kva_exec": {
+    "boundary": "Translate only the registered pending root after its held-word assertion. This private path has no unborn-space exemption.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "b873d2bb289609f30a198115bd504d17392f020505c54cd77c090e0d5535eb55"
+  },
+  "process.map_stack_exec": {
+    "boundary": "Map only the locked snapshot stack-page count under the exact build word; service mailboxes between pages and free failed unattached leaves.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "43bcb56fef28a4f55e5297977588522d53e6d5c367a498f5656b7fcfed3f0be9"
+  },
+  "process.patch_stack_credentials": {
+    "boundary": "Patch the five scalar credential aux values at fixed vector positions under the build word. Facts are refreshed separately while klock is held.",
+    "class": "b",
+    "path": "kernel/process/process.lu",
+    "sha256": "d1726f3ad8400d337d0f355a52a3bc456ab63d4793ff0a5254eb477931db3617"
   },
   "process.put_rusage": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
