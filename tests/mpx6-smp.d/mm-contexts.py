@@ -3,11 +3,11 @@
 import hashlib,json,pathlib,re,runpy,sys
 
 ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?)\(|tlb\.lock\()')
-ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user))\(')
+ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|(?:open_prepare|open_finish))\(')
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
@@ -52,6 +52,12 @@ def judge(fns,decl):
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
                 continue
+            if key=='user.open_call':
+                marks=[code.find(x) for x in ('mm_take_restart(nr)','let a = area()',
+                    'files.open_prepare(','sched.mm_give(w, saved)','files.open_finish(')]
+                if any(n<0 for n in marks) or marks!=sorted(marks) or code.count('sched.mm_give(w, saved)')!=1:
+                    why.append('changed open input/completion boundary '+key)
+                continue
             if key=='user.file_io_call':
                 marks=[code.find(x) for x in ('mm_take_restart(nr)','let a = area()',
                     'if !files.regular(a, fd)','sched.mm_give(w, saved)','return dispatch(')]
@@ -83,6 +89,8 @@ def selftest():
     indirect[('x','prepare')][2].insert(1,(6,'    side_effect()'))
     assert any('changed effect boundary' in w for w in judge(indirect,declared)[1])
     assert judge(fns,[])[1]==['malformed context declarations']
+    inline={('x','copy'):('kernel/x/x.lu',1,[(1,'fn copy() { uaccess.put(p,a,1,4) }')])}
+    assert set(collect(inline))=={'x.copy'}, 'inline checked access omitted'
     print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
 
 if __name__=='__main__':
