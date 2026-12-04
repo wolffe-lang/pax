@@ -543,6 +543,13 @@ def selftest():
                  '        lockled.restart_tried(round, ' + same + ')\n        return (0, 0)\n')):
             run(f'{name}: red', wb, {**wh, 'kernel/sched/sched.lu': wh['kernel/sched/sched.lu'].replace(old, new)}, False,
                 True, says=r"not of the ledger's forms")
+        # stage 3a.3: the step's own gap in the same wait (`pax.entrygap` under the restart mark), beside the guards'
+        GAP_R = TH['kernel/sched/sched.lu'].replace('            lockled.gap_entry()\n',
+                                                    '            lockled.gap_entry()\n            lockled.gap_restart()\n')
+        run('the wait\'s restart gap beside the guards\': green', TB, {**TH, 'kernel/sched/sched.lu': GAP_R}, True, True)
+        run('the wait\'s restart gap takes a word: red', TB, {**TH, 'kernel/sched/sched.lu': GAP_R.replace(
+            '            lockled.gap_restart()\n', '            lockled.gap_restart()\n            tlb.lock(w)\n')}, False,
+            True, says=r"not of the ledger's forms")
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
