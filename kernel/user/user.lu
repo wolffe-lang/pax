@@ -741,7 +741,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     // made present meanwhile runs again (kernel/vm's `fault_trap`).
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
-    let (w, saved) = sched.mm_take(sched.self_slot())
+    let (w, saved) = sched.mm_restart()
     if w == 0 {
         return false
     }
