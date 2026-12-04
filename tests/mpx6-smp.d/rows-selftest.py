@@ -1375,7 +1375,10 @@ def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, lo
     # amendment 11: the mm class's spin under the kernel lock by the waiter's call (`mmspin` = (memory calls, other) as
     # parts of the window, by the second read), and the memory calls' entries' waits off the lock (`mmoff`)
     if mmspin is not None:
-        t += f'mmspin mem {int(r * mmspin[0] * w)} fault 0 exec 0 other {int(r * mmspin[1] * w)}\n'
+        # Fixture order is memory-entry, other, fault, exec; the last two default to zero.
+        fe = (tuple(mmspin) + (0.0, 0.0))[2:4]
+        t += (f'mmspin mem {int(r * mmspin[0] * w)} fault {int(r * fe[0] * w)} exec {int(r * fe[1] * w)} '
+              f'other {int(r * mmspin[1] * w)}\n')
     if mmoff is not None:
         o = dict(waits=0, cycles=0, longest=0, rounds=0, fallbacks=0)
         o.update(mmoff)
@@ -2522,6 +2525,91 @@ case('vforkexec: quiet at one processor too: red (no word to meet there, so not 
 case('vforkexec: halted but no `done`: red', vforkexec_text(2, rounds=50, done=False) + block('end', proc(2)) + tail(),
      vx_args(2), set(), VXR, why=r'no `SMP-MEM vforkexec done`')
 
+
+
+# Strict midcall gate: fault + exec + other, excluding memory-call entry spin.
+MID = 'MM-MIDCALL-OFFLOCK'
+
+def mid_backwards(t, build=False):
+    start = 'BENCH KLOCK round=0 jobs=4 at=before begin' if build else 'SMP-MEM klock 0 begin'
+    stop = 'BENCH KLOCK round=0 jobs=4 at=before end' if build else 'SMP-MEM klock 0 end'
+    a, b = t.index(start), t.index(stop)
+    part = re.sub(r'(^mmspin mem \d+ fault \d+ exec \d+ other )\d+', r'\g<1>1000000000000000', t[a:b], flags=re.M)
+    return t[:a] + part + t[b:]
+
+def mid_duplicate(t):
+    return re.sub(r'^(mmspin .*)$', r'\1\n\1', t, flags=re.M)
+
+def mid_build_missing(t):
+    return re.sub(r'^BENCH KLOCK round=1 jobs=4 at=(before|after) begin\n.*?^BENCH KLOCK round=1 jobs=4 at=\1 end\n', '', t, flags=re.M | re.S)
+
+def mid_build_duplicate(t):
+    m = re.search(r'^BENCH KLOCK round=0 jobs=4 at=before begin\n.*?^BENCH KLOCK round=0 jobs=4 at=before end\n', t, re.M | re.S)
+    assert m
+    return t[:m.start()] + m[0] + t[m.start():]
+
+def mid_build_zero_window(t):
+    before = re.search(r'^BENCH KLOCK round=0 jobs=4 at=before begin\n(.*?)^BENCH KLOCK round=0 jobs=4 at=before end', t, re.M | re.S)
+    after = re.search(r'^BENCH KLOCK round=0 jobs=4 at=after begin\n(.*?)^BENCH KLOCK round=0 jobs=4 at=after end', t, re.M | re.S)
+    stamp = re.search(r'^klock-ledger tsc (\d+)$', before[1], re.M)[1]
+    changed = re.sub(r'(^klock-ledger tsc )\d+', r'\g<1>' + stamp, after[0], flags=re.M)
+    return t[:after.start()] + changed + t[after.end():]
+
+for n, args in ((2, MM2), (16, M16)):
+    case(f'midcall {n}: below one percent: green', mem_text(n, mmspin=(0, 0.005)), args, MEM | {MID}, set(),
+         says=r'^PASS MM-MIDCALL-OFFLOCK .*0\.500000%.*under 1%')
+    case(f'midcall {n}: exactly one percent: red', mem_text(n, mmspin=(0, 0.01)), args, MEM, {MID},
+         why=r'^FAIL MM-MIDCALL-OFFLOCK .*1\.000000%.*under 1%')
+case('midcall: just below one percent is not rounded into failure', mem_text(2, mmspin=(0, 0.0099995)), MM2,
+     MEM | {MID}, set(), says=r'0\.999950%')
+case('midcall: faults and exec count with other', mem_text(2, mmspin=(0, 0.004, 0.002, 0.006)), MM2,
+     MEM, {MID}, why=r'1\.200000%')
+case('midcall: memory-entry spin is excluded', mem_text(2, mmspin=(0.02, 0.002)), MM2, MEM | {MID},
+     {'MM-ENTRY-OFFLOCK'}, says=r'^PASS MM-MIDCALL-OFFLOCK .*0\.200000%')
+case('midcall: forcing prints a measurement, not a performance gate', mem_text(16, forced=True, mmspin=(0, 0.02)),
+     M16, MEM | {MID}, set(), says=r'^PASS MM-MIDCALL-OFFLOCK .*2\.000000%.*printed.*forcing')
+case('midcall: missing counters are red', mem_text(2, mmspin=None), MM2, MEM,
+     {'MM-ENTRY-OFFLOCK', MID}, why=r'^FAIL MM-MIDCALL-OFFLOCK .*unique.*mmspin')
+case('midcall: duplicate counters are red', mid_duplicate(mem_text(2)), MM2, MEM, {MID},
+     why=r'^FAIL MM-MIDCALL-OFFLOCK .*unique.*mmspin')
+case('midcall: a counter regression is red', mid_backwards(mem_text(2)), MM2, MEM, {MID},
+     why=r'^FAIL MM-MIDCALL-OFFLOCK .*backwards')
+case('midcall: oversubscription does not disable the share gate', mem_text(16, mmspin=(0, 0.02)),
+     M16 + ['--host-cpus', '6'], MEM, {MID}, why=r'^FAIL MM-MIDCALL-OFFLOCK .*2\.000000%')
+case('midcall: TCG does not disable the share gate', mem_text(2, mmspin=(0, 0.02)), MM2,
+     MEM, {MID}, meta=TCG, why=r'^FAIL MM-MIDCALL-OFFLOCK .*2\.000000%')
+
+MIBA = ba + ['--midcall', '--scaling', 'report']
+MIFILES = {'times': times(0.203, 0.386)}
+case('midcall build: below the bound over every window', build_klock_text(locks=True, mmspin=(0, 0.005)),
+     MIBA, BLOCKS | {MID}, set(), files=MIFILES, says=r'^PASS MM-MIDCALL-OFFLOCK .*four jobs.*0\.500000%')
+case('midcall build: exactly one percent is red', build_klock_text(locks=True, mmspin=(0, 0.01)),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*1\.000000%')
+case('midcall build: large locked spin is red', build_klock_text(locks=True, mmspin=(0, 0.1915)),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*19\.150000%')
+case('midcall build: fault and exec are included', build_klock_text(locks=True, mmspin=(0, 0.004, 0.002, 0.006)),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*1\.200000%')
+case('midcall build: entry spin is excluded', build_klock_text(locks=True, mmspin=(0.02, 0.002)),
+     MIBA, BLOCKS | {MID}, set(), files=MIFILES, says=r'^PASS MM-MIDCALL-OFFLOCK .*0\.200000%')
+case('midcall build: missing mmspin is not a shipped build', build_klock_text(locks=True, mmspin=None),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*unique.*mmspin')
+case('midcall build: missing all snapshots is red when requested', build_text(4), MIBA,
+     {'SMP-BUILD'}, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*three.*windows')
+case('midcall build: missing one round is red', mid_build_missing(build_klock_text(locks=True, mmspin=(0, 0.002))),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*three.*windows')
+case('midcall build: repeated round is red', mid_build_duplicate(build_klock_text(locks=True, mmspin=(0, 0.002))),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*three.*windows')
+case('midcall build: duplicate counters are red', mid_duplicate(build_klock_text(locks=True, mmspin=(0, 0.002))),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*unique.*mmspin')
+case('midcall build: backwards counter is red', mid_backwards(build_klock_text(locks=True, mmspin=(0, 0.002)), True),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*backwards')
+case('midcall build: zero-duration window is red', mid_build_zero_window(build_klock_text(locks=True, mmspin=(0, 0.002))),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*positive.*window')
+case('midcall build: one processor is explicitly not asked', build_klock_text(active=1, nocpu=True),
+     ['--kind', 'build', '--smp', '1', '--midcall', '--expected', 'expected.json'], {'SMP-BUILD'}, set(), files=MIFILES,
+     says=r'^NOT-ASKED MM-MIDCALL-OFFLOCK .*one processor')
+case('midcall build: shipped/unrequested is not asked', build_text(4), ba, {'SMP-BUILD'}, set(), files=MIFILES,
+     says=r'^NOT-ASKED MM-MIDCALL-OFFLOCK .*not requested')
 
 bad = 0
 with tempfile.TemporaryDirectory() as td:
