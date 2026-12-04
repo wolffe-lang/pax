@@ -7,6 +7,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A copy onto ext2 no longer writes zeros** (pax#647). `sendfile` and `copy_file_range` into a regular file copy
+  the source span by span, and a span of a file on a volume is an address in the block cache, good only until the next
+  block is asked for. The destination's write asks: its new block and the bitmaps it takes. Under write-back, ext2's
+  metadata waiting for its ordered write can fill the 512-buffer cache, as untarring into hundreds of directories
+  does. Then the clock hand had one or two buffers to give, and could give the source's own buffer to the destination's
+  new block, which zeroed it before the copy. Files came out zero throughout, or zero from offset 0 to the source's
+  4 KiB block boundary, in whole 512-byte units. The running system read the same zeros, and so did the disk after a
+  clean stop. BusyBox's `tar -x`, `cp` and `mv`, and boreutils' `cat` and `cp`, copy this way. ext3 was spared by
+  its commit at 128 blocks, which keeps the cache from filling. Each span of a volume's file is now copied to a page of
+  the processor's own (kernel/scratch's COPY, taken at its first use) before the write. Writes from a program's memory,
+  reads, and copies into a pipe, a pty or the console never held such an address. Rows: tests/mpx6-ext2-cache's
+  copy, tar and copy3 boots (6,000 files round-robin into 600 directories by `copy_file_range`, `sendfile`, BusyBox's
+  tar and, as a control, `read`/`write`, on ext2 and on ext3; each file read back in the guest, C6, and on the disk,
+  C7); tests/ci-plan's route from kernel/files to that suite. The tar boot runs when `--rows` names it.
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
