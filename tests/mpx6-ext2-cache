@@ -4,7 +4,7 @@
 # Every byte a copy writes (sendfile, copy_file_range, BusyBox's tar)
 # reaches it too (pax#647).
 #
-#   tests/mpx6-ext2-cache [--kernel ELF] [--rows scene,pressure,modes,copy,tar,copy3]
+#   tests/mpx6-ext2-cache [--kernel ELF] [--rows scene,pressure,modes,copy,copy3,tar]
 #                         [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The rows, the disks and the probe (user/elf/churn.c) are
@@ -12,9 +12,9 @@
 # reads the legs as the other suites do and runs it. KVM is not needed:
 # under TCG the boots are slower, the rows the same (the copy rows' red
 # needs a guest fast enough to fill the cache between two of the flusher's
-# turns: rows.py says why). The tar row fetches BusyBox by digest
-# (tools/fetch-busybox). Exit 0 when every row held, 1 otherwise, 2 on a
-# usage or tool error.
+# turns: rows.py says why). The tar row runs only when --rows names it: it
+# needs BusyBox, by digest (rows.py says how). Exit 0 when every row held,
+# 1 otherwise, 2 on a usage or tool error.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"
