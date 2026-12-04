@@ -122,6 +122,14 @@ var shootslow_us: u64 = 0 // pax.shootslow: kernel/tlb's request, between its se
 var entrygap_us: u64 = 0
 var entry_armed: bool = false
 var gap_hz: u64 = 0
+// stage 3a.3 (MEM-RESTART): the probe's other mark arms the same gap for the shared retry's waits in its step's calls
+// (the test words' class 0: a file's read, a stat, an open, a listing), and the retry's witness, since the boot: its
+// waits off the kernel lock, the callers refused after a wait, and the tries made after a wait with an identity that no
+// longer held. Written under the kernel lock alone (kernel/sched's two hooks hold it), so one processor at a time.
+var restart_armed: bool = false
+var restart_waits: u64 = 0
+var restart_refused: u64 = 0
+var restart_stale: u64 = 0
 
 /// The test words' `start`, at the boot before any other processor runs: the directory page (its first PAGES words
 /// the zeroed pages' addresses) and whether the ranks are checked. The directory is set last.
@@ -153,6 +161,13 @@ pub fn set_gaps(frames_us: u64, brk_us: u64, shoot_us: u64, entry_us: u64) {
 pub fn arm_entry(on: bool) {
     // # Safety: a flag read by the waits' gap alone; one writer at a time (the kernel lock's holder).
     unsafe { entry_armed = on }
+}
+
+/// Stage 3a.3: the probe's restart marks arm or disarm `pax.entrygap` for the shared retry's waits in calls of the test
+/// words' class 0 (MEM-RESTART's step), as `arm_entry` does for the memory calls' (the test words' `slow_ms`).
+pub fn arm_restart(on: bool) {
+    // # Safety: a flag read by the waits' gap alone; one writer at a time (the kernel lock's holder).
+    unsafe { restart_armed = on }
 }
 
 /// Stage 3a, unit 2: the TSC's rate, once the test words have measured it (CPU 0's tick); the gaps wait from then on.
@@ -217,6 +232,22 @@ pub fn gap_entry() {
     }
     // # Safety: written at the boot (`set_gaps`) and by the probe's mark (`arm_entry`).
     if unsafe { entry_armed } {
+        // # Safety: as above.
+        gap(unsafe { entrygap_us })
+    }
+}
+
+/// Stage 3a.3 (MEM-RESTART's forcing): the same gap in the same wait, for calls of the test words' class 0 alone (the
+/// step's file read, stat, open and listing, through kernel/sched's shared retry), while the probe has its restart mark
+/// armed, so a group's end or a sibling's exec lands inside the wait. The memory calls keep `gap_entry` and its mark;
+/// faults and exec are never gapped.
+pub fn gap_restart() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || rd(own(c, CLS)) != 0 {
+        return
+    }
+    // # Safety: written at the boot (`set_gaps`) and by the probe's restart mark (`arm_restart`).
+    if unsafe { restart_armed } {
         // # Safety: as above.
         gap(unsafe { entrygap_us })
     }
@@ -458,6 +489,46 @@ pub fn mm_fallback() {
         return
     }
     add(own(c, MMO + 4), 1)
+}
+
+/// Stage 3a.3 (MEM-RESTART): kernel/sched's shared retry (`mm_restart`), after each try in its `round` (1 first), with
+/// `same` the caller's identity as the hook itself recomputed it there: a try after a wait made with an identity that no
+/// longer held is stale (the retry's check after its wait skipped). Under the kernel lock.
+pub fn restart_tried(round: u64, same: bool) {
+    if d() == 0 {
+        return
+    }
+    if round > 1 && !same {
+        // # Safety: written under the kernel lock alone (both of kernel/sched's restart hooks hold it).
+        unsafe { restart_stale += 1 }
+    }
+}
+
+/// Stage 3a.3 (MEM-RESTART): kernel/sched's shared retry, as it takes the kernel lock again after a wait off it, with
+/// `same` the caller's identity as the hook itself recomputed it: a caller whose identity no longer holds is refused by
+/// the retry's next check, in this hold, before any effect. Under the kernel lock.
+pub fn restart_waited(same: bool) {
+    if d() == 0 {
+        return
+    }
+    // # Safety: as `restart_tried`'s.
+    unsafe { restart_waits += 1 }
+    if !same {
+        // # Safety: as above.
+        unsafe { restart_refused += 1 }
+    }
+}
+
+/// Stage 3a.3: the restart witness's count `i` since the boot (0 waits, 1 refused, 2 stale), read by the test words'
+/// text under the kernel lock, where the counts are written.
+pub fn restart_count(i: u64) -> u64 {
+    // # Safety: written and read under the kernel lock alone.
+    let w = unsafe { restart_waits }
+    // # Safety: as above.
+    let r = unsafe { restart_refused }
+    // # Safety: as above.
+    let s = unsafe { restart_stale }
+    if i == 0 { w } else if i == 1 { r } else { s }
 }
 
 /// Amendment 11: processor `c`'s mm spin in class `k` (0 other, 1 memory calls, 2 faults, 3 execve).
