@@ -30,8 +30,11 @@ def evaluate(text,cpus):
   if after[0]<=before[0]:bad('MEM-EXEC-SPACE','no ownership checks in '+case)
   if case in ('ordinary-a','ordinary-b','pair','death') and after[1]<=before[1]:bad('MM-EXEC-OFFLOCK','no actual off-lock PTE work in '+case)
   if case=='alloc' and after[1]!=before[1]:bad('MEM-EXEC-ARG-FAIL','failed captures reached PTE construction')
-  if case=='pair' and (control[0]!=3 or control[2]!=1):bad('MEM-EXEC-OVERLAP','two distinct builders did not meet')
-  if case=='death' and control[1:3]!=[1,1]:bad('MEM-EXEC-DEATH','death entry/release not witnessed')
+  # A waits at its island entry, bounded, until B's entry bit; B waits in its island until the parent's release, which the
+  # kernel grants only with entered 3 and one active context. No timeout in the case: A saw B inside B's island while A
+  # was still in its own, before A built its stack from its private bytes.
+  if case=='pair' and control!=[3,0,1,0,0]:bad('MEM-EXEC-OVERLAP','builders did not overlap inside their islands (want entered 3, released 1, no timeout or refused mark in the case)')
+  if case=='death' and control!=[0,1,1,0,0]:bad('MEM-EXEC-DEATH','kill not witnessed inside the island (want entered, released, no timeout or refused mark in the case)')
   if case=='alloc' and control[3]!=(1<<17)-1:bad('MEM-EXEC-ARG-FAIL','not all allocation failures fired')
  for case,row in (('ordinary-a','MEM-EXEC-SIGNATURE'),('ordinary-b','MEM-EXEC-SIGNATURE'),('pair','MEM-EXEC-OVERLAP'),('death','MEM-EXEC-DEATH')):
   if cpus==1 and case in ('pair','death'):
