@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **sudo with no terminal keeps no record when the parent cannot be read or is init**. With no terminal, sudo's
+  timestamp record is keyed by its parent's pid, that parent's start time and the session. When the parent's start
+  time could not be read, the key said `start -1`, which every caller in the session with the same parent pid shared:
+  on PAX, every caller with no parent at all (getppid 0). A caller handed to init when its own parent ended keyed
+  `ppid 1` and init's start time, which every such caller in the session shared while init lived. sudo now honours
+  no record and writes none in either case, so it asks every time, as it already does on a terminal whose session
+  leader cannot be read. Rows: tests/mpx5-sudo's `sudoppid` image, P10 (two parentless callers in one session, each
+  asked, no record left), P12 (two callers handed to a live init, the same) and P11 (two callers with a live parent,
+  the second not asked, as before); notes/px121-sudo-no-parent.md.
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
