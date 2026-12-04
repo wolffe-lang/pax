@@ -7,7 +7,7 @@ ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user))\(')
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
@@ -51,6 +51,12 @@ def judge(fns,decl):
             if key=='user.mem_call':
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
+                continue
+            if key=='user.file_io_call':
+                marks=[code.find(x) for x in ('mm_take_restart(nr)','let a = area()',
+                    'if !files.regular(a, fd)','sched.mm_give(w, saved)','return dispatch(')]
+                if any(n<0 for n in marks) or marks!=sorted(marks) or code.count('sched.mm_give(w, saved)')!=2:
+                    why.append('changed regular-file preflight/recheck boundary '+key)
                 continue
             if key!='user.stat_call' or not re.search(r'mm_take_restart\(nr\)',code):
                 why.append('restartable class still has no pre-effect retry '+key)
