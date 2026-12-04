@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Bounded range shootdowns.** Range unmaps and permission changes collect up to 256 consecutive pages per
+  request, retaining removed frames until every target answers. Small ranges invalidate each page; larger user
+  ranges reload CR3, while kernel mappings keep per-page invalidation for global entries. The fixed processor-local
+  lists reserve 256 KiB. Stack and process-area teardown use the same delayed-free rule without moving scheduler
+  metadata off the kernel lock. BATCH-LAYOUT checks storage, MEM-SHOOT-BATCH checks request counts, and MEM-TLB
+  checks the last page across range and chunk boundaries for both unmap and protection.
+
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
   the target check, the copy walk (which read each descriptor twice) and the apply. The end scan now keeps a map of
