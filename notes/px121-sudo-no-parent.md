@@ -113,3 +113,21 @@ commits, so each row is committed red before its fix. Predicted:
    pid 1, by P12 alone.
 5. §2's list of the places sudo runs as init's child is read again on this trunk (pid 1 is now `/bin/init`, and the
    burrow pin has moved) before the green take; a claim that changed is named here.
+
+### §2 read again on trunk `6987dd3f`
+
+One claim changed, and its conclusion holds; the rest stand as written.
+
+- **Changed: who pid 1 is.** An installed system's pid 1 is now `/bin/init` (`user/init/init.lu`; `/bin/login`
+  started as pid 1 execs it). init starts the console's program in a child that leads a new session with the console
+  as its controlling terminal, so a command typed at the console still has the terminal's key, and the change does
+  not reach it (`tests/mpx6-install`'s U13 holds it there).
+- **The boot's hooks** are run by init as root, standard input `/dev/null`, in pid 1's session, which leaves the
+  console before the first login; none runs sudo.
+- **A command over ssh with no pty** leads a session of its own with no terminal
+  (`tests/mpx5-burrowd.d/rows.py`, B15), and its parent is burrowd's process for the connection, not pid 1: its
+  key is unchanged. B16's plain `sudo -S`
+  and the second session's `sudo -n` are in two sessions, so they share no record before the change or after it;
+  B32's `sudo -k -S` keeps none.
+- `user/elf/sid.c`'s sudo rows and the container scripts (`notes/px103/sudo-ct.sh`, `notes/px106/auth-ct.sh`) give
+  no password where a parent is pid 1 or unreadable, as before; `sid.c` has not changed since `3b6e4b64`.
