@@ -9,9 +9,15 @@
  *                 1000:1000 with or without a supplementary group),
  *                 optionally sets no_new_privs, and execs a file; the
  *                 program run prints who it became (the `h:TAG` form
- *                 below). Cases that need a second system's help (a
- *                 traced exec, an attach after a set-ID exec) are not here yet
- *                 (the kernel's traced-exec hook is not done): tests/mpx5-sudo prints their SKIPs.
+ *                 below).
+ *   sid traced DIR  the traced cases, run as root: a set-ID file exec'd by
+ *                 a process that called PTRACE_TRACEME, its tracer a user
+ *                 (the same user, with and without no_new_privs) or root;
+ *                 the tracer reports the exec stop, its PTRACE_CONT and the
+ *                 end; then a user's PTRACE_ATTACH to its own child once
+ *                 that child has exec'd a set-ID file (the `w:TAG` form)
+ *   sid w:TAG GO READY  as `h:TAG`, then a byte to descriptor READY and a
+ *                 wait for one on descriptor GO
  *   sid sudo      the sudo rows (user/sudo): each runs /bin/sudo as an
  *                 actor with a small environment, and prints its command
  *                 line, what it wrote and its exit status; then the log
@@ -30,6 +36,7 @@
 #include "px38.h"
 #include <sys/auxv.h>
 #include <sys/mount.h>
+#include <sys/ptrace.h>
 #include <sys/reboot.h>
 
 #ifndef PR_SET_NO_NEW_PRIVS
@@ -214,6 +221,112 @@ static void sudo_rows(void)
     say("sid: done\n");
 }
 
+/* One traced case: a tracer (uid -1: root) forks a tracee, which becomes
+ * user 1000 (under a root tracer), optionally sets no_new_privs, calls
+ * PTRACE_TRACEME and execs FILE; the exec'd program says who it became
+ * (`h:TAG`); the tracer says the exec stop's wait status, what PTRACE_CONT
+ * answered and the tracee's end. */
+static void traced(const char *tag, int tracer, int nnp, const char *file)
+{
+    char path[300], htag[64];
+    snprintf(path, sizeof path, "%s/%s", DIR, file);
+    snprintf(htag, sizeof htag, "h:%s", tag);
+    pid_t a = fork();
+    if (a < 0) { say("! fork: %d\n", errno); return; }
+    if (a == 0) {
+        if (tracer >= 0) become(tracer, tracer, 0, NULL);
+        pid_t t = fork();
+        if (t < 0) { say("! fork: %d\n", errno); _exit(97); }
+        if (t == 0) {
+            if (tracer < 0) become(1000, 1000, 0, NULL);
+            if (nnp && rc(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) { say("! nnp: %d\n", errno); _exit(97); }
+            long r = rc(SYS_ptrace, PTRACE_TRACEME, 0, 0, 0, 0);
+            if (r != 0) { say("trace %s: traceme %ld\n", tag, r); _exit(97); }
+            char *av[] = { path, htag, NULL };
+            char *ev[] = { NULL };
+            execve(path, av, ev);
+            say("trace %s: execve %s: %d\n", tag, file, -errno);
+            _exit(98);
+        }
+        int stop = 0, end = 0;
+        if (waitpid(t, &stop, 0) != t) { say("! waitpid: %d\n", errno); _exit(97); }
+        long cont = rc(SYS_ptrace, PTRACE_CONT, t, 0, 0, 0);
+        if (waitpid(t, &end, 0) != t) { say("! waitpid: %d\n", errno); _exit(97); }
+        say("trace %s: stop %d cont %ld end %d\n", tag, stop, cont, end);
+        _exit(0);
+    }
+    int st = reap(a);
+    if (st != 0) say("trace %s: status %d\n", tag, st);
+}
+
+/* A user's PTRACE_ATTACH to its own child once the child has exec'd the
+ * set-ID FILE and said who it became (`w:TAG`, which then waits for a
+ * byte). */
+static void attach_after(const char *tag, const char *file)
+{
+    char path[300], wtag[64];
+    snprintf(path, sizeof path, "%s/%s", DIR, file);
+    snprintf(wtag, sizeof wtag, "w:%s", tag);
+    pid_t a = fork();
+    if (a < 0) { say("! fork: %d\n", errno); return; }
+    if (a == 0) {
+        become(1000, 1000, 0, NULL);
+        int go[2], ready[2];
+        if (pipe(go) != 0 || pipe(ready) != 0) { say("! pipe: %d\n", errno); _exit(97); }
+        pid_t t = fork();
+        if (t < 0) { say("! fork: %d\n", errno); _exit(97); }
+        if (t == 0) {
+            close(go[1]);
+            close(ready[0]);
+            char g[16], r[16];
+            snprintf(g, sizeof g, "%d", go[0]);
+            snprintf(r, sizeof r, "%d", ready[1]);
+            char *av[] = { path, wtag, g, r, NULL };
+            char *ev[] = { NULL };
+            execve(path, av, ev);
+            say("attach %s: execve %s: %d\n", tag, file, -errno);
+            _exit(98);
+        }
+        close(go[0]);
+        close(ready[1]);
+        char b = 0;
+        if (read(ready[0], &b, 1) != 1) { say("attach %s: the child said nothing\n", tag); _exit(97); }
+        long r = rc(SYS_ptrace, PTRACE_ATTACH, t, 0, 0, 0);
+        say("attach %s: %ld\n", tag, r);
+        if (r == 0) {
+            int st = 0;
+            waitpid(t, &st, 0);
+            rc(SYS_ptrace, PTRACE_DETACH, t, 0, 0, 0);
+        }
+        if (write(go[1], "x", 1) != 1) { say("! write: %d\n", errno); _exit(97); }
+        say("attach %s: end %d\n", tag, reap(t));
+        _exit(0);
+    }
+    int st = reap(a);
+    if (st != 0) say("attach %s: status %d\n", tag, st);
+}
+
+static int traced_cases(void)
+{
+    say("sid traced: start\n");
+    make("u0", 04755, 0, 0);
+    make("ug", 06755, 2000, 3000);
+    static const char *const NAMES[] = { "u0", "ug" };
+    for (unsigned i = 0; i < sizeof NAMES / sizeof *NAMES; i++) {
+        char q[300];
+        snprintf(q, sizeof q, "%s/%s", DIR, NAMES[i]);
+        say("file %s: %o %s\n", NAMES[i], mode_of(q), own_of(q));
+    }
+    traced("traced-user-u0", 1000, 0, "u0");
+    traced("traced-user-ug", 1000, 0, "ug");
+    traced("traced-user-nnp-u0", 1000, 1, "u0");
+    traced("traced-root-u0", -1, 0, "u0");
+    traced("traced-root-ug", -1, 0, "ug");
+    attach_after("attach-after-setid", "u0");
+    say("sid: done\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "sudo") == 0) { sudo_rows(); return 0; }
@@ -221,6 +334,12 @@ int main(int argc, char **argv)
         for (int i = 0; i < argc; i++) say("argv[%d]=%s\n", i, argv[i]);
         for (char **e = environ; *e; e++) say("env %s\n", *e);
         return helper("env");
+    }
+    if (argc == 4 && strncmp(argv[1], "w:", 2) == 0) {
+        helper(argv[1] + 2);
+        char b = 0;
+        if (write(atoi(argv[3]), "x", 1) != 1 || read(atoi(argv[2]), &b, 1) != 1) return 97;
+        return 0;
     }
     for (int i = 1; i < argc; i++)
         if (strncmp(argv[i], "h:", 2) == 0) return helper(argv[i] + 2);
@@ -246,7 +365,15 @@ int main(int argc, char **argv)
         reboot(RB_POWER_OFF);
         return 0;
     }
-    if (argc != 2) { say("usage: sid DIR | sid h:TAG\n"); return 2; }
+    if (argc == 3 && strcmp(argv[1], "traced") == 0) {
+        SELF = argv[0];
+        snprintf(DIR, sizeof DIR, "%s", argv[2]);
+        umask(022);
+        mkdir(DIR, 0755);
+        chmod(DIR, 0755);
+        return traced_cases();
+    }
+    if (argc != 2) { say("usage: sid DIR | sid traced DIR | sid h:TAG\n"); return 2; }
     SELF = argv[0];
     snprintf(DIR, sizeof DIR, "%s", argv[1]);
     umask(022);
