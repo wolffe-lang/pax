@@ -7,6 +7,19 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An ext4 mount recovers its journal** (pax#645). A volume whose journal needs recovery (needs_recovery set, or the
+  journal's s_start set, as Linux's jbd2 reads it) is no longer refused for an offline check. The ext4 mount lets it
+  go and runs the extent replay on it: the whole log checked before any write, the barrier, the apply, needs_recovery
+  cleared. It then mounts the volume again from fresh reads, read-only as before. A read-only ask recovers too, as
+  Linux does: a read-only mount may write the journal's recovery, and nothing else. A disk that reports itself
+  unwritable is refused by name before any write, -EROFS. A damaged log is refused by name with EUCLEAN, nothing
+  written and the log kept. Orphan lists, recorded errors and unclean volumes stay refused, and their offline line no
+  longer says the code recovers none. Rows:
+  - tests/mpx6-journal's XJ rows: the ext3 replay rows through the ext4 mount, a read-only disk, an orphan list;
+  - tests/mpx6-ext2's XR rows: J-needs_recovery and J-s_start recovered to the bytes predicted, and a root with a
+    committed log;
+  - notes/ext4-recovery.md.
+
 - **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
   `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
   (its `LAIR_GIT`, still refusing any commit but the pin); and it fetches the engine's wolf and lupin archives once,
