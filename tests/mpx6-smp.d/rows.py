@@ -302,9 +302,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
-                           else not forced, judged at 16 and at 2 under KVM, printed at 2 under TCG (two processors:
-                           whether the exec lands inside a wait is the scheduler's there; under KVM it is hit every
-                           time); printed in memplain. Red by a kernel fault under the pollarea plant
+                           else not forced, judged at 4 and 16, printed at 2 with its reason (the split exec gives its
+                           space's word back before it builds and takes it again only to publish, in the same kernel
+                           lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends
+                           it); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
               MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
                            case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
@@ -2600,10 +2601,15 @@ elif a.kind == 'memory':
     # scheduler's interleaving under TCG (a hosted run read refused 0 in both boots at 2). Under KVM (the boot's own accel
     # line) it is hit every time: 32 of 32 forced boots at 2 in the KVM records, refused 5-6. So judged at 16, and at 2
     # under KVM; printed at 2 under TCG with the reason. A missing exec, a panic or a fault is red at 2 under either.
-    exec_judged = N > 2 or KVM
-    exec_at_two = (' (the window printed at 2 under TCG, not judged: two processors hold the holder and the waiter, so the '
-                   'exec\'ing sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait '
-                   'off the lock is the scheduler\'s interleaving there; judged at 16, and at 2 under KVM)')
+    # Stage 3a.3's split exec: the exec gives its space's word back before it builds and takes it again only to
+    # publish, in the same kernel-lock hold, so a waiter can be ended in place inside a wait off the lock only while it
+    # waits on a third thread's word: the holder, the waiter and the exec on three processors at once. At 2 that never
+    # happens (a KVM take read refused 0 of 546 waits there, 6 refused at 16), so the count is printed at 2 with the
+    # reason, under KVM and TCG alike, and judged at 4 and 16.
+    exec_judged = N > 2
+    exec_at_two = (' (printed at 2, not judged: the exec gives its space\'s word back before it builds and takes it again '
+                   'only to publish, in the same kernel lock hold, so at two processors no waiter can be inside a wait off '
+                   'the lock when the exec ends it; judged at 4 and 16)')
     # MEM-VFORK-WAIT's the same way: the holder and the vfork child fill both processors, so whether the group's end (a
     # sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the child's wait off
     # the lock is the scheduler's interleaving under TCG (a hosted boot read moved 0 at 2); under KVM it is hit every
