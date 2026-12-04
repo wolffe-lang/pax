@@ -439,6 +439,10 @@ def selftest():
             True, True, want_d=True)
         run('(d) the same per-byte loop outside kernel/console: green (outside the clause\'s scope)',
             {**END, 'kernel/files/files.lu': OQ.replace('oq_take', 'kmsg_read')}, True, True, want_d=True)
+        run('a wrapped function signature cannot hide an unguarded table walk', {**END,
+            'kernel/procfs/procfs.lu': 'fn stat(\n    pml4: u64,\n) -> (\n    u64,\n    u64,\n) {\n'
+                                     '    paging.user_pages(pml4)\n    (0, 0)\n}\n'}, False, True,
+            says=r'^procfs\.stat -> paging\.user_pages')
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
