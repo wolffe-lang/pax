@@ -60,6 +60,32 @@ C1, C2 and C5 hold for each boot as for the suite's other boots. C2 also reports
 
 The red needs each fill cycle to complete within one of the flusher's 5-second turns, which takes a few hundred file creations a second. Under KVM that holds with a wide margin; under TCG it may not. The rows stay meaningful as a guard either way, since a loss can only be hidden by an early sync, never made by one.
 
+## What the rows showed before the fix
+
+One take of the copy, tar and copy3 boots at the rows' commit, native tier, BIOS, under KVM:
+
+| Phase (ext2) | Damaged of 6,000 | Shape | C6 (guest) | C7 (disk) |
+|---|---|---|---|---|
+| `copy_file_range` | 12 | zero throughout | red | red, the same 12 |
+| `sendfile` | 11 | zero throughout | red | red, the same 11 |
+| BusyBox `tar -xf` | 16 | 14 zero throughout; 2 zero from offset 0 to the source's 4 KiB block boundary | red | red, the same 16 |
+| `read`/`write` | 0 | — | green | green |
+
+Further results:
+- **ext3:** all three phases green.
+- **C2:** quoted `block: the cache is full of metadata awaiting its ordered write` on both ext2 boots, not on ext3, and no ext2 fault line appeared.
+- **The damage's period:** about every 450 files (f000448, f000897, f001345, f001795, f002244, …), one fill cycle of the cache. The `copy_file_range` and `sendfile` phases damaged many of the same files.
+
+Every prediction held, the second included: both partial files' zeros end exactly at the source's block boundary.
+
 ## The fix
 
-`file_put` copies a volume's span into a page of its own before it writes. The page is the processor's own, a word of kernel/scratch taken at its first use. The cache's policy is unchanged.
+- `file_put` copies each span of a volume's file to a page of its own before it calls the destination's write. The page is the processor's own, a word of kernel/scratch (`COPY`) whose frame is taken at its first use and kept, as kernel/block keeps its raw I/O bounce frame.
+- A span of the tree's own frames, of the initramfs archive or of zeros is stable and is written from where it is.
+- If no frame can be had for the page, the call answers -ENOMEM with nothing written. That can happen only before a processor's first such copy.
+- The cache's policy is unchanged. A cap on ext2's waiting metadata, as ext3's commit caps its transaction, is a separate question (pax#651).
+- The census of the file system's shared state (notes/fs-census.tsv) gains the page's line, guarded by the processor.
+
+A copy from a volume onto ext3 goes through the same page: one more 4 KiB copy per span, and no change on the disk.
+
+Copies into a pipe, a pty, the console or `/dev/null` consume each span before anything else is asked for, and were never exposed. Neither were reads and writes from a program's memory.
