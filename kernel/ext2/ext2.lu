@@ -1742,6 +1742,7 @@ fn open_journal(v: u64, dev: u64, jino: u64, fi: u64, kind: u64) -> u64 {
         return wx_replay(v, dev, jino, n, fi)
     }
     if vw(v, V_EXT) != 0 && (journal.start_found(v) != 0 || fi & INCOMPAT_RECOVER != 0) {
+        if fi & INCOMPAT_RECOVER == 0 { return 0 }
         // X1: the ext4 mount's journal needs recovery; the volume is let go unsaid and mount_as replays it
         // # Safety: a scalar module var, IF clear.
         unsafe { recover_asked = 1 }
