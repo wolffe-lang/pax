@@ -459,6 +459,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
             percpu.put(r, percpu.TLB_VA, va)
             percpu.put(r, percpu.TLB_PML4, pml4)
             percpu.put(r, percpu.TLB_REQ, g << 8 | op)
+            if op == RANGE && !all { percpu.put(r, percpu.TLB_ACK, g) }
             ipi.send(percpu.get(r, percpu.APIC), VECTOR)
             sent |= 1 << i
         }
