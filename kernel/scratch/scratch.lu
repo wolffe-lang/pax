@@ -13,7 +13,7 @@
 //! start, and a stopped call's continuation runs its system call again
 //! (kernel/user's `serve`).
 //!
-//! The words, by index (8 bytes each; 65 of 128 used):
+//! The words, by index (8 bytes each; 66 of 128 used):
 //!
 //!     0 FDL_AREA, 1 FDL_FD, 2 FDL_LAST   kernel/files: the fd/ entry the
 //!                                        last walk followed
@@ -25,6 +25,9 @@
 //!    18 PT_DISK, 19 PT_WB, 20 PT_WN, 21 PT_AELBA, 22 PT_AEND, 23 PT_AERR
 //!                  kernel/block: the partition table reader's disk and its
 //!                  entry array window (the sector frame is the disk's)
+//!    24 COPY       kernel/files: a copy's page (physical), which a span of
+//!                  a volume's file is copied into before it is written
+//!                  (pax#647), 0 until this processor asks
 //!    25 SK_POS, 26 SK_OFF, 27 SK_N, 28 SK_DST   kernel/block: the
 //!                  /proc/partitions renderer's sink
 //!    29 VBLK       kernel/vblk: the selected disk's state frame
@@ -72,6 +75,8 @@ pub const PT_AELBA: u64 = 21
 pub const PT_AEND: u64 = 22
 /// kernel/block: 1 when a read of the array failed.
 pub const PT_AERR: u64 = 23
+/// kernel/files: a copy's page (physical) for a span of a volume's file, 0 until this processor asks.
+pub const COPY: u64 = 24
 /// kernel/block: the /proc/partitions renderer's sink, the bytes counted.
 pub const SK_POS: u64 = 25
 /// kernel/block: the sink's first byte wanted.
