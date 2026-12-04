@@ -599,7 +599,7 @@ pub fn alloc_exec(ctx: u64) -> bool {
         if execctx.ph_get(ctx, i, 0, 4) == PT_LOAD {
             let fl = flags_of(execctx.ph_get(ctx, i, 4, 4))
             let va = execctx.ph_get(ctx, i, 16, 8)
-            let size = execctx.ph_get(ctx, i, 40, 8)
+            let size = ph(execctx.get(ctx, execctx.INODE), i, 40, 8)
             var pg = page_down(va)
             while pg < va + size {
                 tlb.answer()
