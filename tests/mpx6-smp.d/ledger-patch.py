@@ -15,7 +15,9 @@
 #                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
 #                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry()`; the memory call's
 #                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
-#                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`), and every
+#                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`; stage 3a.3's
+#                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
+#                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`), and every
 #                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
@@ -76,6 +78,10 @@ FORMS = [
     # after a wait), its waits off the kernel lock timed from a reading of its own and counted in their round, and its
     # fallback to the wait under the lock
     r'lockled\.mm_tried\(round, w, h\)',
+    # stage 3a.3 (the restart witness): kernel/sched's shared retry, its try in its round and its retake after each
+    # wait, each counted with the caller's identity as the hook itself recomputes it (MEM-RESTART's stale and refused)
+    r'lockled\.restart_tried\(round, mm_same\(s, tid, lead, owner, otid, cr3, epoch\)\)',
+    r'lockled\.restart_waited\(mm_same\(s, tid, lead, owner, otid, cr3, epoch\)\)',
     # amendment 13: kernel/sched's try, a deferral to another thread's reservation and a stale reservation healed
     r'lockled\.mm_(deferred|healed)\(\)( //.*)?',
     r'let tw = lockled\.now\(\)',
