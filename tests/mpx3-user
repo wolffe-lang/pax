@@ -97,6 +97,16 @@
 #      machine's registers, CPUID and a ring-3 witness for each protection a
 #      program can observe); not run with --images or --no-boot, which build
 #      no console kernel.
+#   U12 the syscall boundaries (pax#437, pax#438):
+#      tests/mpx3-user.d/boundaries/rows.py on the same tiers and firmware.
+#      kmain_console booted once a case, a static witness its run list:
+#      W0, W3-W6 and clone3's stack shapes (signals.c), W1 (socket.c), each
+#      held to the very line a real Linux gave
+#      (tests/mpx3-user.d/boundaries/linux.txt, from its record-linux.sh);
+#      and kmain_uaccess's own rows, UACCESS-positive, UACCESS-refusal and
+#      UACCESS-straddle (kernel/uaccess's put, zero, get and get64 called
+#      directly on pages it owns). Its judges' selftest (selftest.py) runs
+#      with --images too; its boots, like U11's, only when this script builds.
 #
 # --images DIR boots ISOs and ELFs built earlier by this script (DIR
 # holds <tier>/<kernel>.{iso,elf} and <tier>/kmain_user-quiet.iso): any
@@ -475,6 +485,23 @@ if [ -z "$given_images" ] && [ "$noboot" = 0 ]; then
         say "PASS U11 $st $sl: tests/mpx12-security's rows"
     else
         bad "U11 $st $sl: tests/mpx12-security exit $src (its FAIL lines above name the rows)"
+    fi
+fi
+
+# --- U12: the syscall boundaries (tests/mpx3-user.d/boundaries) ---------------
+mkdir -p "$PAX_BUILD"
+if python3 -I "$here/mpx3-user.d/boundaries/selftest.py" > "$PAX_BUILD/mpx3-user-u12-selftest.txt" 2>&1; then
+    say "PASS U12 selftest: the judges say no to every answer but the one wanted"
+else
+    bad "U12 selftest: $(tail -n 3 "$PAX_BUILD/mpx3-user-u12-selftest.txt" | tr '\n' '|')"
+fi
+if [ -z "$given_images" ] && [ "$noboot" = 0 ]; then
+    urc=0
+    PAX_BUILD=$PAX_BUILD python3 -I "$here/mpx3-user.d/boundaries/rows.py" --tiers $tiers --firmwares $legs || urc=$?
+    if [ "$urc" = 0 ]; then
+        say "PASS U12 $tiers $legs: the boundary rows, each held to Linux's answer or its own verdict"
+    else
+        bad "U12 $tiers $legs: rows.py exit $urc (its FAIL lines above name the rows)"
     fi
 fi
 cat "$runs"
