@@ -77,6 +77,9 @@ for kind, path, line, fn, code in rows:
                 'processor\'s give count (or a reserver leaving its processor), answering this processor\'s mailbox, to a bound')
         need = ('none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the '
                 'retake under the kernel lock runs every check again')
+    elif module == 'execctx' and fn == 'begin':
+        what = 'one processor-owned unpublished exec context, checked non-nested and interrupt-disabled for its whole non-scheduling lifetime'
+        need = 'kernel lock before preparation/publication; distinct build word before memory-only islands; release every mm word before kernel-lock retakes; no global scratch survives a gap'
     elif module == 'klock' and fn == 'halt_given_back':
         what = 'the end on CPU 0: the kernel lock given back before its last HLT, with no interrupt in between'
         need = 'none beyond it: IF stays clear for good (the halt); the others take the lock as it is given back'

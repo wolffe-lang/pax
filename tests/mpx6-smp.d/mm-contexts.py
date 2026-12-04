@@ -2,7 +2,7 @@
 """Closed classification of checked-access and mm acquisition contexts."""
 import hashlib,json,pathlib,re,runpy,sys
 
-ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?|restart)\(|tlb\.lock\()')
+ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?|restart)\(|tlb\.lock\(|execctx\.(?:hold|require_space)\()')
 ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|sched\.usage|(?:open_prepare|open_finish))\(')
 
 def executable(body):
@@ -13,7 +13,7 @@ def executable(body):
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return'),('execctx','begin'),('execctx','same'),('execctx','require_space'),('execctx','capture_args'),('execctx','args_release')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
