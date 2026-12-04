@@ -452,6 +452,9 @@ def selftest():
         run('shared pre-effect entry guards a fault classification', {**END,
             'kernel/signal/signal.lu': 'pub fn fault() {\n    let t = sched.mm_restart()\n    vm.reserved(a, addr)\n}\n'},
             True, True)
+        run('a checked private-build word guards its actual new space', {**END,
+            'kernel/elf/elf.lu': 'pub fn page_exec() {\n    execctx.require_space(ctx, pml4)\n    paging.map_user(pml4, va, pa, flags)\n}\n'},
+            True, True)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
