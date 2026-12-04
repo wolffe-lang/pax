@@ -55,9 +55,8 @@ diff --git a/kernel/execctx/execctx.lu b/kernel/execctx/execctx.lu
      }
      wr(ctx, ROOT, 0)
      wr(ctx, ACTIVE, 0)
--}
 +    lockled.build_register(ctx, 0, false)
-+}
+ }
 diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
 --- a/kernel/frames/frames.lu
 +++ b/kernel/frames/frames.lu
@@ -400,17 +399,17 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
 --- a/kernel/sync/sync.lu
 +++ b/kernel/sync/sync.lu
-@@ -39,6 +39,10 @@
+@@ -38,6 +38,10 @@
+ //! (bus locking: a LOCK-prefixed CMPXCHG is atomic against every other
  //! processor) and vol. 2 (CMPXCHG, PAUSE). No Linux source; no other
  //! kernel's source.
-
++
 +// px166 (stage 3a, the test build alone: tests/mpx6-smp.d/ledger.patch): each word's acquisitions, spin and holds per
 +// processor, and its rank under pax.smpdebug (tests/mpx6-smp.d/lockled.lu).
 +use lockled
-+
+
  extern "c" fn pax_irq_save() -> u64
  extern "c" fn pax_irq_restore(flags: u64)
- extern "c" fn pax_pause()
 @@ -162,6 +166,8 @@
  /// off. Returns the RFLAGS `release` restores.
  pub fn acquire(lock: u64) -> u64 {
