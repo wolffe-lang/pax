@@ -1,5 +1,17 @@
 # SOURCES — what each change was written from
 
+## Observational image ownership (2026-11-29)
+
+- PAX's own `tools/distribution-root`, `tools/mkdistribution`, installation
+  baselines and placement helpers at `6906a44d`: read for unchanged archive
+  serialization, placement-site provenance and carried support paths.
+- Paxage's public `docs/FORMAT.md` (F2 and F5), `docs/CLI.md` and
+  `src/literal_test.lu` at `e7703df9`: read for observational data literals,
+  field meanings and the distinction between data syntax and manifest validation.
+- The independent newc census was written from this project's existing writer's
+  framing and general knowledge of newc, without reading another archiver.
+  No kernel, firmware, driver or package-manager implementation was copied.
+
 ## pxg image integration (2026-11-13)
 
 - PAX's own `tools/mkden`, `tools/mkdistribution`, `tools/distribution-root`,

@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Check an observational TSV map against the actual newc bytes, independently."""
+import csv
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+FIELDS = ['path', 'package', 'input', 'type', 'mode', 'owner', 'group', 'length',
+          'sha256', 'target', 'ino', 'nlink', 'devmajor', 'devminor', 'rdevmajor', 'rdevminor']
+TYPES = {0o100000: 'file', 0o040000: 'dir', 0o120000: 'symlink', 0o020000: 'char',
+         0o060000: 'block', 0o010000: 'fifo', 0o140000: 'socket'}
+NUMBERS = ['mode', 'owner', 'group', 'length', 'ino', 'nlink', 'devmajor', 'devminor', 'rdevmajor', 'rdevminor']
+
+
+def read_exact(stream, size):
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError('newc-truncated')
+    return data
+
+
+def padding(stream):
+    data = read_exact(stream, -stream.tell() % 4)
+    if data.strip(b'\0'):
+        raise ValueError('newc-padding')
+
+
+def valid_path(name):
+    return (name == '.' or (name and all(part not in ('', '.', '..') for part in name.split('/')))) and not any(
+        ord(c) < 32 or ord(c) == 127 or c == '\\' for c in name)
+
+
+def inventory(path):
+    result = {}
+    with path.open('rb') as stream:
+        while True:
+            header = read_exact(stream, 110)
+            if header[:6] != b'070701' or not re.fullmatch(b'[0-9a-fA-F]{104}', header[6:]):
+                raise ValueError('newc-header')
+            fields = [int(header[i:i+8], 16) for i in range(6, 110, 8)]
+            ino, mode, uid, gid, nlink, mtime, size, dmaj, dmin, rmaj, rmin, namesize, checksum = fields
+            if not 1 <= namesize <= 4097 or checksum:
+                raise ValueError('newc-name-or-checksum')
+            encoded = read_exact(stream, namesize)
+            if encoded[-1:] != b'\0' or b'\0' in encoded[:-1]:
+                raise ValueError('newc-name')
+            name = encoded[:-1].decode('utf-8')
+            padding(stream)
+            if name == 'TRAILER!!!':
+                if size != 0:
+                    raise ValueError('newc-trailer')
+                while True:
+                    tail = stream.read(1024 * 1024)
+                    if not tail:
+                        return result
+                    if tail.strip(b'\0'):
+                        raise ValueError('newc-trailing-data')
+            if not valid_path(name):
+                raise ValueError('newc-bad-path ' + name)
+            if name in result:
+                raise ValueError('newc-duplicate ' + name)
+            kind = TYPES.get(mode & 0o170000)
+            if kind is None:
+                raise ValueError('newc-type ' + name)
+            digest = hashlib.sha256()
+            remaining = size
+            link = bytearray()
+            if kind == 'symlink' and size > 65536:
+                raise ValueError('newc-link-limit ' + name)
+            while remaining:
+                data = read_exact(stream, min(remaining, 1024 * 1024))
+                digest.update(data)
+                if kind == 'symlink':
+                    link.extend(data)
+                remaining -= len(data)
+            padding(stream)
+            target = link.decode('utf-8')
+            if kind == 'symlink' and (not target or '\x00' in target):
+                raise ValueError('newc-link ' + name)
+            result[name] = dict(zip(FIELDS[3:], (kind, mode & 0o7777, uid, gid, size, digest.hexdigest(),
+                                                 target, ino, nlink, dmaj, dmin, rmaj, rmin)))
+
+
+def check(archive, map_path):
+    entries = inventory(archive)
+    errors = []
+    if not map_path.is_file():
+        return ['map-missing ' + str(map_path)] + ['unmapped ' + name for name in sorted(entries)]
+    mapped = {}
+    with map_path.open(newline='') as stream:
+        if stream.readline().rstrip('\n') != '# observational-package-map-v1':
+            raise ValueError('map-schema')
+        reader = csv.DictReader(stream, delimiter='\t', strict=True)
+        if reader.fieldnames != FIELDS:
+            raise ValueError('map-fields')
+        for entry in reader:
+            if None in entry or any(value is None for value in entry.values()):
+                raise ValueError('map-row')
+            name = entry['path']
+            if not valid_path(name):
+                raise ValueError('map-bad-path ' + name)
+            if name in mapped:
+                errors.append('duplicate-owner ' + name)
+                continue
+            if not re.fullmatch(r'[a-z0-9][a-z0-9_+.-]{0,127}', entry['package']) or not entry['input'] or any(
+                    ord(c) < 32 or ord(c) == 127 for c in entry['input']):
+                raise ValueError('map-tag ' + name)
+            for field in NUMBERS:
+                if not re.fullmatch(r'0|[1-9][0-9]{0,19}', entry[field]):
+                    raise ValueError('map-number ' + name)
+                entry[field] = int(entry[field])
+            mapped[name] = {field: entry[field] for field in FIELDS[3:]}
+    for name in sorted(set(entries) | set(mapped)):
+        if name not in mapped:
+            errors.append('unmapped ' + name)
+        elif name not in entries:
+            errors.append('extra-map ' + name)
+        elif entries[name] != mapped[name]:
+            fields = ','.join(field for field in FIELDS[3:] if entries[name][field] != mapped[name][field])
+            errors.append('metadata ' + name + ' ' + fields)
+    if not errors:
+        print(f'PASS archive-coverage {archive.name} paths={len(entries)} observational')
+    return errors
+
+
+def main():
+    if len(sys.argv) != 3:
+        print('usage: check-package-map ARCHIVE.cpio MAP.tsv', file=sys.stderr)
+        return 2
+    try:
+        errors = check(Path(sys.argv[1]), Path(sys.argv[2]))
+    except (OSError, ValueError, UnicodeError, csv.Error) as error:
+        errors = [str(error)]
+    for error in errors:
+        print('FAIL ' + error)
+    return int(bool(errors))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

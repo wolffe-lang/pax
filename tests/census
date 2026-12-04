@@ -114,4 +114,10 @@ else
     echo 'C7 FAIL the --latest resolution'
     fail=1
 fi
+if python3 -I tests/distribution-package-map; then
+    echo 'C8 PASS observational package map and archive equality fixtures'
+else
+    echo 'C8 FAIL observational package map'
+    fail=1
+fi
 exit $fail
