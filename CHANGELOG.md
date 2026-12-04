@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Bounded range shootdowns.** Range unmaps and permission changes collect up to 256 consecutive pages per
+  request, retaining removed frames until every target answers. Small ranges invalidate each page; larger user
+  ranges reload CR3, while kernel mappings keep per-page invalidation for global entries. The fixed processor-local
+  lists reserve 256 KiB. Stack and process-area teardown use the same delayed-free rule without moving scheduler
+  metadata off the kernel lock. BATCH-LAYOUT checks storage, MEM-SHOOT-BATCH checks request counts, and MEM-TLB
+  checks the last page across range and chunk boundaries for both unmap and protection.
+
 - **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
   `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
   (its `LAIR_GIT`, still refusing any commit but the pin); and it fetches the engine's wolf and lupin archives once,
