@@ -798,61 +798,61 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:1841",
+    "site": "kernel/sched/sched.lu:1845",
     "function": "mm_wait_free",
     "protection": "a memory call's entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder processor's give count (or a reserver leaving its processor), answering this processor's mailbox, to a bound",
     "needed": "none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the retake under the kernel lock runs every check again"
   },
   {
-    "site": "kernel/sched/sched.lu:2062",
+    "site": "kernel/sched/sched.lu:2066",
     "function": "start",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2307",
+    "site": "kernel/sched/sched.lu:2311",
     "function": "create_process",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2319",
+    "site": "kernel/sched/sched.lu:2323",
     "function": "start_thread",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2381",
+    "site": "kernel/sched/sched.lu:2385",
     "function": "yield",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2395",
+    "site": "kernel/sched/sched.lu:2399",
     "function": "sleep",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2416",
+    "site": "kernel/sched/sched.lu:2420",
     "function": "wait_down_to",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2433",
+    "site": "kernel/sched/sched.lu:2437",
     "function": "wait_pid_or_down",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2463",
+    "site": "kernel/sched/sched.lu:2467",
     "function": "exit",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:3827",
+    "site": "kernel/sched/sched.lu:3831",
     "function": "block_net",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
@@ -1044,7 +1044,13 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tlb/tlb.lu:180",
+    "site": "kernel/tlb/tlb.lu:213",
+    "function": "batch_begin",
+    "protection": "one processor-local bounded batch: PTE invalidations and retained frames, through the final shootdown answer",
+    "needed": "kernel lock or space mm word first; disable local scheduling for the whole batch, answer mailboxes, free only after every target answers, and restore the original flags at the end"
+  },
+  {
+    "site": "kernel/tlb/tlb.lu:313",
     "function": "lock",
     "protection": "a space's mm word or the shootdown's word taken (a shootdown request takes the latter, its asker holding the kernel lock or the space's mm word, checked by name): interrupts off from the first try to the unlock, the spin answering this processor's mailbox on every turn",
     "needed": "none beyond it: no tick may switch this processor to another thread with a request out or a word held; a holder of either word may wait for this processor's answer, which the spin gives; unlock restores the saved RFLAGS"
