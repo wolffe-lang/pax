@@ -1,0 +1,27 @@
+security: W0 child status 0
+linux: run /bin/signals W0 status 0
+security: W3 child status 11
+linux: run /bin/signals W3 status 0
+security: W4 child status 11
+linux: run /bin/signals W4 status 0
+security: W5 child status 5632
+linux: run /bin/signals W5 status 0
+security: W5-nostack child status 5632
+linux: run /bin/signals W5-nostack status 0
+security: W5-nosize child status 5632
+linux: run /bin/signals W5-nosize status 0
+security: W5-control child status 25088
+linux: run /bin/signals W5-control status 0
+security: W6 child status 11
+linux: run /bin/signals W6 status 0
+security: W1 recvfrom cap 0 result -14 length 16 bounded 1
+security: W1 recvfrom cap 1 result 4 length 16 bounded 0
+security: W1 recvfrom cap 8 result 4 length 16 bounded 0
+security: W1 recvfrom cap 16 result 4 length 16 bounded 1
+security: W1 recvmsg cap 0 result -14 length 16 bounded 1
+security: W1 recvmsg cap 1 result 4 length 16 bounded 0
+security: W1 recvmsg cap 8 result 4 length 16 bounded 0
+security: W1 recvmsg cap 16 result 4 length 16 bounded 1
+linux: run /bin/socket status 0
+linux: run /bin/sid traced /t/sid status 0
+linux: done
