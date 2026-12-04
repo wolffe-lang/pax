@@ -1836,23 +1836,30 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    893,
+    897,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1273,
+    1277,
     "drop_unborn",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1595,
+    1599,
     "fork",
     "let _freed = paging.free_user(space)"
+  ],
+  [
+    "space-free",
+    "kernel/process/process.lu",
+    2422,
+    "drop_exec_root",
+    "let _freed = paging.free_user_private(owned, ctx)"
   ],
   [
     "global",

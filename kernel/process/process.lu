@@ -163,6 +163,7 @@
 
 use cred
 use elf
+use execctx
 use files
 use fpu
 use frames
@@ -174,12 +175,15 @@ use procfs
 use random
 use sched
 use tree
+use tlb
 use trace
 use uaccess
 use vm
 
 extern "c" let pax_execbuf: *u8
 extern "c" let pax_argbuf: *u8
+extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
+extern "c" fn pax_tree_zero(dst: u64, n: u64)
 
 const PAGE: u64 = 4096
 const STACK_TOP: u64 = 0x00007ffffffff000
@@ -2265,4 +2269,155 @@ pub fn root_call(nr: u64, a0: u64, a1: u64, a2: u64) -> u64 {
     }
     let _unused = a2
     root_only(R_MOUNT) // 165, mount
+}
+
+
+// --- private exec memory; no filesystem or scheduler lookup -------------------
+
+fn fresh_exec(ctx: u64) -> u64 {
+    execctx.require_space(ctx, execctx.get(ctx, execctx.ROOT))
+    let pa = frames.alloc() else 0
+    if pa == 0 { return 0 }
+    // # Safety: a fresh whole frame in the HHDM, while its private build word is held.
+    unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
+    pa
+}
+
+fn map_stack_exec(ctx: u64) -> bool {
+    let root = execctx.get(ctx, execctx.ROOT)
+    execctx.require_space(ctx, root)
+    var k: u64 = 0
+    while k < execctx.get(ctx, execctx.STACK_PAGES) {
+        tlb.answer()
+        let pa = fresh_exec(ctx)
+        if pa == 0 { return false }
+        let err = paging.map_user(
+            root,
+            STACK_TOP - (k + 1) * PAGE,
+            pa,
+            paging.RW | paging.NX,
+        ) else 99
+        if err == 99 {
+            frames.free(pa)
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+fn kva_exec(ctx: u64, va: u64) -> u64 {
+    let root = execctx.get(ctx, execctx.ROOT)
+    execctx.require_space(ctx, root)
+    let pa = paging.translate(root, va) else 0
+    if pa == 0 { panic.fail("execctx: private stack byte is not mapped", va) }
+    pa + frames.hhdm()
+}
+
+fn poke64_exec(ctx: u64, va: u64, value: u64) {
+    let dst = kva_exec(ctx, va)
+    // # Safety: a checked private stack word; all callers give eight-aligned addresses within one page.
+    unsafe { (dst as *u64).write_volatile(value) }
+}
+
+fn copy_args_exec(ctx: u64, va: u64, source: u64, bytes: u64) -> u64 {
+    execctx.require_space(ctx, execctx.get(ctx, execctx.ROOT))
+    var k: u64 = 0
+    while k < bytes {
+        tlb.answer()
+        let dst = kva_exec(ctx, va + k)
+        let src = execctx.arg_address(ctx, source + k)
+        var n = PAGE - (va + k) % PAGE
+        if n > PAGE - (source + k) % PAGE { n = PAGE - (source + k) % PAGE }
+        if n > bytes - k { n = bytes - k }
+        // # Safety: each checked source/destination has n bytes remaining in its own mapped frame.
+        unsafe { pax_tree_copy(dst, src, n) }
+        k += n
+    }
+    va + bytes
+}
+
+fn ptrs_exec(ctx: u64, va: u64, strings: u64, source: u64, count: u64) -> u64 {
+    var at = va
+    var offset: u64 = 0
+    var k: u64 = 0
+    while k < count {
+        poke64_exec(ctx, at, strings + offset)
+        at += 8
+        while execctx.arg_byte(ctx, source + offset) != 0 { offset += 1 }
+        offset += 1
+        k += 1
+    }
+    poke64_exec(ctx, at, 0)
+    at + 8
+}
+
+fn aux_exec(ctx: u64, at: u64, kind: u64, value: u64) -> u64 {
+    poke64_exec(ctx, at, kind)
+    poke64_exec(ctx, at + 8, value)
+    at + 16
+}
+
+/// All aux, ids, randomness, sizes and bytes came from locked preparation.
+fn build_stack_exec(ctx: u64) -> u64 {
+    execctx.require_space(ctx, execctx.get(ctx, execctx.ROOT))
+    let argc = execctx.get(ctx, execctx.ARGC)
+    let envc = execctx.get(ctx, execctx.ENVC)
+    let ae = execctx.get(ctx, execctx.AE)
+    let ee = execctx.get(ctx, execctx.EE)
+    let pl = execctx.get(ctx, execctx.PL)
+    let strings = STACK_TOP - 8 - ee - pl - 1
+    let rnd = strings - 16 & !15
+    let words = 1 + (argc + 1) + (envc + 1) + 2 * AUX_PAIRS
+    let sp = rnd - words * 8 & !15
+    if sp < STACK_TOP - execctx.get(ctx, execctx.STACK_PAGES) * PAGE {
+        panic.fail("execctx: private stack facts exceed the mapped range", sp)
+    }
+    let env_at = copy_args_exec(ctx, strings, 0, ae)
+    let path_at = copy_args_exec(ctx, env_at, ae, ee - ae)
+    let end = copy_args_exec(ctx, path_at, execctx.PATH_AT, pl + 1)
+    if end != STACK_TOP - 8 { panic.fail("execctx: private strings end at", end) }
+    poke64_exec(ctx, rnd, execctx.get(ctx, execctx.RANDOM0))
+    poke64_exec(ctx, rnd + 8, execctx.get(ctx, execctx.RANDOM1))
+    poke64_exec(ctx, sp, argc)
+    let after_argv = ptrs_exec(ctx, sp + 8, strings, 0, argc)
+    var at = ptrs_exec(ctx, after_argv, env_at, ae, envc)
+    at = aux_exec(ctx, at, AT_PHDR, execctx.get(ctx, execctx.PHDR))
+    at = aux_exec(ctx, at, AT_PHENT, execctx.get(ctx, execctx.PHENT))
+    at = aux_exec(ctx, at, AT_PHNUM, execctx.get(ctx, execctx.PHNUM))
+    at = aux_exec(ctx, at, AT_PAGESZ, PAGE)
+    at = aux_exec(ctx, at, AT_BASE, 0)
+    at = aux_exec(ctx, at, AT_FLAGS, 0)
+    at = aux_exec(ctx, at, AT_ENTRY, execctx.get(ctx, execctx.ENTRY))
+    at = aux_exec(ctx, at, AT_UID, execctx.get(ctx, execctx.RUID))
+    at = aux_exec(ctx, at, AT_EUID, execctx.get(ctx, execctx.EUID))
+    at = aux_exec(ctx, at, AT_GID, execctx.get(ctx, execctx.RGID))
+    at = aux_exec(ctx, at, AT_EGID, execctx.get(ctx, execctx.EGID))
+    at = aux_exec(ctx, at, AT_CLKTCK, 100)
+    at = aux_exec(ctx, at, AT_SECURE, execctx.get(ctx, execctx.SECURE))
+    at = aux_exec(ctx, at, AT_RANDOM, rnd)
+    at = aux_exec(ctx, at, AT_EXECFN, path_at)
+    at = aux_exec(ctx, at, AT_NULL, 0)
+    if at > rnd { panic.fail("execctx: private vector overlaps random bytes", at) }
+    sp
+}
+
+/// Refresh only credential values at the final locked publication point.
+/// The layout and pointers stay fixed and require no staged argument bytes.
+fn patch_stack_credentials(ctx: u64) {
+    execctx.require_space(ctx, execctx.get(ctx, execctx.ROOT))
+    let aux = execctx.get(ctx, execctx.SP) +
+        8 * (execctx.get(ctx, execctx.ARGC) + execctx.get(ctx, execctx.ENVC) + 3)
+    poke64_exec(ctx, aux + 7 * 16 + 8, execctx.get(ctx, execctx.RUID))
+    poke64_exec(ctx, aux + 8 * 16 + 8, execctx.get(ctx, execctx.EUID))
+    poke64_exec(ctx, aux + 9 * 16 + 8, execctx.get(ctx, execctx.RGID))
+    poke64_exec(ctx, aux + 10 * 16 + 8, execctx.get(ctx, execctx.EGID))
+    poke64_exec(ctx, aux + 12 * 16 + 8, execctx.get(ctx, execctx.SECURE))
+}
+
+fn drop_exec_root(ctx: u64) {
+    let root = execctx.get(ctx, execctx.ROOT)
+    execctx.require_space(ctx, root)
+    let owned = execctx.retire_root(ctx)
+    let _freed = paging.free_user_private(owned, ctx)
 }
