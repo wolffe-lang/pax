@@ -1087,6 +1087,19 @@ pub fn sigreturn(f: u64) -> u64 {
 /// on a mapping's page past its file's end (kernel/vm), is SIGBUS with
 /// BUS_ADRERR and the address, as Linux gives it (measured).
 pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
+    var mw: u64 = 0
+    var ms: u64 = 0
+    var fault_addr: u64 = 0
+    if v == 14 {
+        // # Safety: capture this fault's CR2 before any off-lock interval.
+        fault_addr = unsafe { pax_cr2() }
+        let (w, saved) = sched.mm_restart()
+        if w == 0 {
+            return if sched.ended_here() { sched.leave_ended(f) } else { 0 }
+        }
+        mw = w
+        ms = saved
+    }
     let sig = if bus { SIGBUS } else { process.fault_signal(v) }
     let a = area()
     let w = SIG_WORDS + (sig - 1) * 4
@@ -1095,13 +1108,11 @@ pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
     var addr: u64 = 0
     let err = word(f, W_ERROR)
     if v == 14 {
-        // # Safety: cpu.S's MOV from CR2; this page fault set it.
-        addr = unsafe { pax_cr2() }
+        addr = fault_addr
         // Nothing at the address is SEGV_MAPERR; a page that is there, or
         // reserved (PROT_NONE), and refuses the access is SEGV_ACCERR.
-        // px166 (stage 3a, unit 2): the reservations read under the space's mm word
-        let (mw, ms) = sched.mm_take(sched.self_slot())
-        let reserved = mw != 0 && vm.reserved(area(), addr)
+        // The entry owns this word; release it before tracing or signal-frame handoff.
+        let reserved = vm.reserved(area(), addr)
         sched.mm_give(mw, ms)
         code = if err & 1 != 0 || reserved { SEGV_ACCERR } else { SEGV_MAPERR }
         if bus {
