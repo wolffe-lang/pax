@@ -51,7 +51,6 @@ EXEMPT = {
     ('process', 'map_stack'): 'the exec\'s new space, still being built',
     ('process', 'kva'): 'the exec\'s new space, still being built',
     ('process', 'exec_span'): 'a spawn: the new space and the new area, still being built',
-    ('process', 'drop_unborn'): 'an exec\'s new space given up before it was handed over',
     # spaces no thread can be in, nor take a word for
     ('sched', 'reap'): 'a space whose threads have all left their processors (the departure rule): no call holds its word',
     ('sched', 'park'): 'an exec\'s old space, parked: no word guards it (mm_take refuses its threads, ended in place)',
