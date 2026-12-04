@@ -50,6 +50,7 @@ FORMS = [
     r'lockled\.took\(lock, t0, spun\)',
     # stage 3a, unit 2: kernel/user's memory call, its fresh retake of the kernel lock keyed by the call's number
     r'testwords\.ledger_took_sys\(nr, t0\)',
+    r'testwords\.ledger_retook\(t0\)',
     # stage 3a, unit 2 (KLOCK-LEDGER (c)): CPU 0's tick hands testwords kernel/clock's reading between two TSC reads
     r'use clock',
     r'testwords\.ledger_clock\(t2, clock\.now_ns\(\)\)',

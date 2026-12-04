@@ -1850,161 +1850,161 @@
   [
     "global",
     "kernel/sched/sched.lu",
-    639,
+    640,
     "<module>",
     "var sig_set: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    640,
+    641,
     "<module>",
     "var sig_merged: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    641,
+    642,
     "<module>",
     "var sig_taken: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    642,
+    643,
     "<module>",
     "var sleep_pending: u64 = 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1393,
+    1394,
     "make_stack",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1447,
+    1448,
     "free_stack",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1474,
+    1475,
     "make_area",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1509,
+    1510,
     "free_area",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1530,
+    1531,
     "move_area",
     "let pa = paging.unmap(pml4, a + k * PAGE) else 0"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    1899,
+    1927,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2120,
+    2148,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2195,
+    2223,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2238,
+    2266,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2258,
+    2286,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2329,
+    2357,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2365,
+    2393,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2377,
+    2405,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2439,
+    2467,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2453,
+    2481,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2474,
+    2502,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2491,
+    2519,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2521,
+    2549,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3885,
+    3913,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2599,49 +2599,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2275,
+    2255,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2276,
+    2256,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2277,
+    2257,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2278,
+    2258,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2356,
+    2336,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2470,
+    2450,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2507,
+    2487,
     "the_end",
     "let _off = sync.irq_save()"
   ],
