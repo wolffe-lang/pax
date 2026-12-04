@@ -297,6 +297,10 @@ BASE['kernel/execctx/execctx.lu'] = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n
 HOOKED['kernel/execctx/execctx.lu'] = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
 
 
+BASE['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    klock.give_for_call()\n    memory()\n    klock.take_after_call()\n    sched.ambient_resume()\n}\n'
+HOOKED['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    memory()\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n    sched.ambient_resume()\n}\n'
+
+
 def make(td, base, hooked, kernel=None):
     # ROOT with kernel/ as `kernel` (base unless given) and the patch from `base` to `hooked`
     root = pathlib.Path(td) / 'root'
@@ -333,6 +337,10 @@ def selftest():
             print(f'{"PASS" if ok else "FAIL"} LEDGER-PATCH-SELFTEST {name}: patch {"green" if not wp else "red"}, kernel '
                   f'{"green" if not wk else "red"}' + ('' if ok else f'; {wp[:2]} {wk[:2]}'))
         run('the ledger as a patch on a clean kernel: both green', BASE, HOOKED, True, True)
+        run('exec retake invents another class: red', BASE, {**HOOKED, 'kernel/process/process.lu': HOOKED['kernel/process/process.lu'].replace('ledger_retook(t0)', 'ledger_took_sys(59, t0)')}, False, True, says=r"not of the ledger's forms")
+        run('exec retake uses a constant time: red', BASE, {**HOOKED, 'kernel/process/process.lu': HOOKED['kernel/process/process.lu'].replace('ledger_retook(t0)', 'ledger_retook(0)')}, False, True, says=r"not of the ledger's forms")
+        run('exec hook removes memory work: red', BASE, {**HOOKED, 'kernel/process/process.lu': HOOKED['kernel/process/process.lu'].replace('    memory()\n','')}, False, True, says=r'a removed line not given back')
+        run('exec source changed under its hook: red', BASE, HOOKED, False, True, kernel={**BASE, 'kernel/process/process.lu': BASE['kernel/process/process.lu'].replace('memory()', 'other_memory()')}, says=r'does not apply')
         run('the patch reaches kernel/elf too: red', {**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read()\n}\n'},
             {**HOOKED, 'kernel/elf/elf.lu': 'pub fn load() {\n    testwords.ledger_gave()\n    read()\n}\n'}, False, True,
             says=r'it touches')
