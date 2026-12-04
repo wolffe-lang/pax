@@ -224,9 +224,11 @@ use console
 use cred
 use event
 use frames
+use klock
 use kmsg
 use log
 use mouse
+use panic
 use percpu
 use procfs
 use pty
@@ -4619,17 +4621,38 @@ fn opened_in(o: u64, src: u64, dir: u64) {
 /// them and PAX would not honour them. Nothing can be made in `/dev`
 /// (refused by name, -EROFS).
 pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> u64 {
+    let (err, n, par, ns, nl, trail) = open_prepare(a, pml4, dirfd, va, flags)
+    if err != 0 {
+        return err
+    }
+    open_finish(a, n, par, ns, nl, trail, flags, mode)
+}
+
+/// Locked path-input phase, before descriptor publication or truncation.
+/// The caller's mm word may be held here. All per-processor lookup scratch
+/// remains valid only while the caller continuously holds the kernel lock.
+pub fn open_prepare(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64) -> (
+    u64,
+    u64,
+    u64,
+    u64,
+    u64,
+    bool,
+) {
+    if !klock.held_here() {
+        panic.fail("files: open input without the kernel lock, cpu ", percpu.index())
+    }
     let acc = flags & O_ACCMODE
     if acc == 3 {
-        return neg(EINVAL)
+        return (neg(EINVAL), 0, 0, 0, 0, false)
     }
     if flags & O_TMPFILE_BIT != 0 {
         refuse(a, R_OFLAG)
-        return neg(EOPNOTSUPP)
+        return (neg(EOPNOTSUPP), 0, 0, 0, 0, false)
     }
     if flags & (O_NOATIME | O_PATH) != 0 {
         refuse(a, R_OFLAG)
-        return neg(EINVAL)
+        return (neg(EINVAL), 0, 0, 0, 0, false)
     }
     // px79: O_DIRECT, O_SYNC and O_DSYNC are taken on a block device's
     // node (its writes reach the device before they return: O_DIRECT's
@@ -4639,16 +4662,44 @@ pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> 
         let bn = resolve(a, pml4, dirfd, va, false, fol(flags & O_NOFOLLOW == 0))
         if is_err(bn) || ty(bn) != T_BLK {
             refuse(a, R_OFLAG)
-            return neg(EINVAL)
+            return (neg(EINVAL), 0, 0, 0, 0, false)
         }
     }
     if flags & O_NOFOLLOW != 0 && is_proc_exe(pml4, va) {
-        return neg(ELOOP)
+        return (neg(ELOOP), 0, 0, 0, 0, false)
     }
     // px36: a last symbolic link is followed but for O_NOFOLLOW (then
     // -ELOOP) and O_CREAT|O_EXCL (then -EEXIST, dangling or not).
     let excl = flags & O_CREAT != 0 && flags & O_EXCL != 0
-    let (n0, par, ns, nl, trail) = walk(a, pml4, dirfd, va, false, fol(flags & O_NOFOLLOW == 0 && !excl))
+    let (n0, par, ns, nl, trail) = walk(
+        a,
+        pml4,
+        dirfd,
+        va,
+        false,
+        fol(flags & O_NOFOLLOW == 0 && !excl),
+    )
+    (0, n0, par, ns, nl, trail)
+}
+
+/// Complete the same lookup without a kernel-lock gap, after returning the
+/// caller's mm word. No caller user pointer enters this phase. Synthetic
+/// cross-space rendering, FIFO waits and truncation retain their old locks.
+pub fn open_finish(
+    a: u64,
+    n0: u64,
+    par: u64,
+    ns: u64,
+    nl: u64,
+    trail: bool,
+    flags: u64,
+    mode: u64,
+) -> u64 {
+    if !klock.held_here() {
+        panic.fail("files: open completion without the kernel lock, cpu ", percpu.index())
+    }
+    let acc = flags & O_ACCMODE
+    let excl = flags & O_CREAT != 0 && flags & O_EXCL != 0
     // px50: the last component was an entry of fd/, followed: what it
     // names is reopened (a new open file, as Linux's does).
     let (via, src_area, src_fd) = fdl_read()
@@ -4685,7 +4736,14 @@ pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> 
             return neg(ENFILE)
         }
         let (su, sg, _dg) = stamp(a, rf(par))
-        let i = tree.create(rf(par), raw() + ns, nl, file_perm(a, mode & !mask_of(a) & 0xfff, sg), su, sg)
+        let i = tree.create(
+            rf(par),
+            raw() + ns,
+            nl,
+            file_perm(a, mode & !mask_of(a) & 0xfff, sg),
+            su,
+            sg,
+        )
         if tree.failed(i) {
             return i
         }
@@ -4775,7 +4833,7 @@ pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> 
         if r == 0 {
             return neg(EBUSY)
         }
-        let fd = open_new(a, 0, K_MOUSE, (T_MOUSE << T_SHIFT) | r, flags)
+        let fd = open_new(a, 0, K_MOUSE, T_MOUSE << T_SHIFT | r, flags)
         if fd >= 0x8000000000000000 {
             mouse.close(r)
         }
@@ -4846,7 +4904,10 @@ pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> 
     if k == K_FILE && acc != O_RDONLY && running(n) {
         return neg(ETXTBSY) // px56 (pax#95): a running program's file, after the class rule (measured)
     }
-    if k == K_FILE && (acc != O_RDONLY || flags & O_TRUNC != 0) && ty(n) == T_INO && tree.read_only(rf(n)) {
+    if k == K_FILE &&
+        (acc != O_RDONLY || flags & O_TRUNC != 0) &&
+        ty(n) == T_INO &&
+        tree.read_only(rf(n)) {
         return neg(EROFS) // px63: a file of a volume mounted read-only (open(2))
     }
     if k == K_CONSOLE && ty(n) == T_CONSOLE && rf(n) == TTY && !sched.self_tty() {
@@ -4854,18 +4915,30 @@ pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> 
         if c >= console.PTY0 {
             // px111: the caller's controlling terminal is a pty's slave:
             // /dev/tty opens it (its own node, 5:0 0666, link /dev/tty: measured)
-            return pty_slave_open(a, c - console.PTY0, (T_PTS << T_SHIFT) | PTS_TTY | (c - console.PTY0), flags | O_NOCTTY)
+            return pty_slave_open(
+                a,
+                c - console.PTY0,
+                T_PTS << T_SHIFT | PTS_TTY | c - console.PTY0,
+                flags | O_NOCTTY,
+            )
         }
         return neg(ENXIO) // px48: /dev/tty is the caller's controlling terminal, and it has none (measured)
     }
     // px17: a new open file (offset 0), also when an fd/ entry (px50)
     // or /dev/std* (px52, through one) reopens a file or a pipe's end.
     let fd = open_new(a, 0, k, n, flags)
-    if fd < 0x8000000000000000 && k == K_CONSOLE && !(ty(n) == T_CONSOLE && rf(n) == TTY) && flags & O_NOCTTY == 0 {
+    if fd < 0x8000000000000000 &&
+        k == K_CONSOLE &&
+        !(ty(n) == T_CONSOLE && rf(n) == TTY) &&
+        flags & O_NOCTTY == 0 {
         sched.open_tty() // px48: a session leader with no terminal that opens the console takes it, when no session holds it
     }
     if fd < 0x8000000000000000 && k == K_FILE && ty(n) == T_INO {
-        opened_in(of_of(a, fd), srcof, if !is_err(par) && ty(par) == T_INO { rf(par) + 1 } else { 0 })
+        opened_in(
+            of_of(a, fd),
+            srcof,
+            if !is_err(par) && ty(par) == T_INO { rf(par) + 1 } else { 0 },
+        )
     }
     if fd < 0x8000000000000000 && k == K_FILE && !made && flags & O_TRUNC != 0 && ty(n) == T_INO {
         if tree.bytes(rf(n)) != 0 {

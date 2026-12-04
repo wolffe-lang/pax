@@ -877,6 +877,36 @@ fn stat_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     r
 }
 
+/// Open path input only. Completion may inspect another space or park a
+/// FIFO opener, so the caller's mm word must not extend across that work.
+fn open_nr(nr: u64) -> bool {
+    nr == SYS_OPEN || nr == SYS_OPENAT
+}
+
+fn open_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    if !open_nr(nr) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    let dirfd = if nr == SYS_OPENAT { int32(r0) } else { AT_FDCWD }
+    let va = if nr == SYS_OPENAT { a1 } else { r0 }
+    let flags = int32(if nr == SYS_OPENAT { a2 } else { a1 })
+    let mode = int32(if nr == SYS_OPENAT { a3 } else { a2 })
+    let (err, n, par, ns, nl, trail) = files.open_prepare(a, pml4, dirfd, va, flags)
+    sched.mm_give(w, saved)
+    if err != 0 {
+        return err
+    }
+    // No lock release or scheduling here: lookup scratch and node identities
+    // stay protected by the kernel lock while the caller's word is returned.
+    files.open_finish(a, n, par, ns, nl, trail, flags, mode)
+}
+
 /// Copies on a regular file have no scheduler handoff or network lock.
 fn file_io_nr(nr: u64) -> bool {
     nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_WRITEV
@@ -2548,6 +2578,9 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if stat_nr(nr) {
         return stat_call(nr, r0, a1, a2, a3, a4)
     }
+    if open_nr(nr) {
+        return open_call(nr, r0, a1, a2, a3)
+    }
     if file_io_nr(nr) && files.regular(area(), int32(r0)) {
         return file_io_call(nr, r0, a1, a2, a3)
     }
@@ -2572,12 +2605,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_PREAD64 {
         return files.pread(a, pml4, a0, a1, a2, a3)
-    }
-    if nr == SYS_OPENAT {
-        return files.openat(a, pml4, a0, a1, int32(a2), int32(a3)) // px27: the mode
-    }
-    if nr == SYS_OPEN {
-        return files.openat(a, pml4, AT_FDCWD, a0, int32(a1), int32(a2))
     }
     if nr == SYS_CLOSE {
         // px30: the last blocking close of /dev/dsp plays out what is
