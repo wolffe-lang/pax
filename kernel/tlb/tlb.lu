@@ -269,6 +269,7 @@ pub fn batch_free(pml4: u64, pa: u64) {
     }
     batch_put(BATCH_FREE + n, pa)
     batch_put(4, n + 1)
+    batch_flush()
 }
 
 /// Complete the final partial range before returning or releasing file holds.
