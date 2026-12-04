@@ -463,9 +463,10 @@ for tier in $tiers; do
         conf "$b/limine.conf" ''
         # px166 (stage 3): SMP_BUILD_KERNEL=test boots the batches on the test build, whose lock ledger bench prints
         belf=$elf
+        midcall_args=()
         case ${SMP_BUILD_KERNEL:-shipped} in
             shipped) ;;
-            test) belf=$img/test/kmain_console.elf; say "SMP-BUILD on the test build's kernel (SMP_BUILD_KERNEL=test): its lock ledger printed" ;;
+            test) belf=$img/test/kmain_console.elf; midcall_args=(--midcall); say "SMP-BUILD on the test build's kernel (SMP_BUILD_KERNEL=test): its lock ledger printed" ;;
             *) die "SMP_BUILD_KERNEL is shipped or test, not $SMP_BUILD_KERNEL" ;;
         esac
         tools/mkimage --conf "$b/limine.conf" --add "$b/root.cpio" initramfs.cpio "$belf" "$b/build.iso"
@@ -476,7 +477,7 @@ for tier in $tiers; do
                 || { printf 'FAIL SMP-BOOT %s %s build-%s: no halt\n' "$tier" "$first_fw" "$n"; rc=1; }
             sargs=(); [ "$n" = 1 ] || sargs=(--scaling "$scaling")
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
-                ${sargs[@]+"${sargs[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1
+                ${sargs[@]+"${sargs[@]}"} ${midcall_args[@]+"${midcall_args[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1
         done
         # px166 (stage 3): SMP-BUILD-COST, two shipped kernels' build walls: this tier's shipped kernel and
         # SMP_BUILD_AGAINST's (trunk's, say) each boot the same fixture three times at -smp 4, in turn; printed, never
