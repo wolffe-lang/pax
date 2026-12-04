@@ -57,6 +57,10 @@ def judge(fns,decl):
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
                 continue
+            if key=='futex.call':
+                marks=[code.find(x) for x in ('sched.mm_restart()','prepare(f,','sched.mm_give(w, saved)','sched.futex_wait(f, key, bits, until)')]
+                if any(n<0 for n in marks) or marks!=sorted(marks):why.append('changed futex check-and-park boundary '+key)
+                continue
             if key in ('user.fault_in','signal.fault'):
                 effect='vm.fault_trap(' if key=='user.fault_in' else 'let a = area()'
                 if 'sched.mm_restart()' not in code or effect not in code or code.index('sched.mm_restart()')>code.index(effect):
