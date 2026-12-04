@@ -175,7 +175,8 @@ pub fn hold(ctx: u64) -> u64 {
     if !klock.held_here() || tlb.held_by(ctx) != 0 {
         panic.fail("execctx: build word not free under the kernel lock", ctx)
     }
-    tlb.lock(ctx)
+    let saved = tlb.lock(ctx)
+    saved
 }
 
 pub fn release(ctx: u64, saved: u64) {
@@ -200,6 +201,19 @@ pub fn require_space(ctx: u64, root: u64) {
     if root == 0 || rd(ctx, ROOT) != root {
         panic.fail("execctx: memory names another pending root", root)
     }
+}
+
+/// Before a memory island, no old-space or other mm word may be carried.
+pub fn require_island(ctx: u64) {
+    require_word(ctx)
+    if percpu.get(percpu.mine(), percpu.MM_HELD) != 1 {
+        panic.fail("execctx: memory island carries another mm word", ctx)
+    }
+}
+
+pub fn caller_tid(ctx: u64) -> u64 {
+    live(ctx)
+    rd(ctx, TID)
 }
 
 pub fn install_root(ctx: u64, root: u64) {

@@ -1,3 +1,63 @@
+diff --git a/kernel/execctx/execctx.lu b/kernel/execctx/execctx.lu
+--- a/kernel/execctx/execctx.lu
++++ b/kernel/execctx/execctx.lu
+@@ -4,6 +4,7 @@
+
+ use frames
+ use klock
++use lockled
+ use paging
+ use panic
+ use percpu
+@@ -130,6 +131,7 @@
+     wr(ctx, OLD_CR3, cr3)
+     wr(ctx, KERNEL_ROOT, sched.pml4())
+     wr(ctx, ACTIVE, 1)
++    lockled.build_register(ctx, 0, true)
+     ctx
+ }
+
+@@ -176,6 +178,7 @@
+         panic.fail("execctx: build word not free under the kernel lock", ctx)
+     }
+     let saved = tlb.lock(ctx)
++    lockled.build_for(ctx, rd(ctx, ROOT))
+     saved
+ }
+
+@@ -190,6 +193,7 @@
+ /// A new-space access must name its actual private word and actual root.
+ pub fn require_word(ctx: u64) {
+     live(ctx)
++    lockled.at_build(ctx, rd(ctx, ROOT))
+     if !tlb.holds(ctx) {
+         panic.fail("execctx: memory without the build word", ctx)
+     }
+@@ -230,6 +234,8 @@
+         panic.fail("execctx: invalid root registration", root)
+     }
+     wr(ctx, ROOT, root)
++    lockled.build_register(ctx, root, true)
++    lockled.build_for(ctx, root)
+ }
+
+ /// Stop advertising the root before its physical PML4 can be freed/reused.
+@@ -238,6 +244,8 @@
+     let root = rd(ctx, ROOT)
+     require_space(ctx, root)
+     wr(ctx, ROOT, 0)
++    lockled.build_register(ctx, 0, true)
++    lockled.build_for(ctx, 0)
+     root
+ }
+
+@@ -378,4 +386,5 @@
+     }
+     wr(ctx, ROOT, 0)
+     wr(ctx, ACTIVE, 0)
+-}
++    lockled.build_register(ctx, 0, false)
++}
 diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
 --- a/kernel/frames/frames.lu
 +++ b/kernel/frames/frames.lu

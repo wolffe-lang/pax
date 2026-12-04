@@ -108,13 +108,13 @@
     "sha256": "8d0900b390d6869708d4305bcdfa0071e1e9f0ffd12472862eeb168d92e5ffb9"
   },
   "execctx.hold": {
-    "boundary": "Distinct permanently mapped processor build word, acquired only under the kernel lock while free. It is not the running thread's old-space word; release it before any kernel-lock retake.",
+    "boundary": "Acquire the distinct permanently mapped processor build word only under klock while free. The test copy registers that exact word/root pair after acquisition; never substitute a running old-space word.",
     "class": "b",
     "path": "kernel/execctx/execctx.lu",
-    "sha256": "f64ed66ee91b74a552a729cbe5fea2ae782c86205f8a6a88f23948421688ab61"
+    "sha256": "84096c19b51eecd0f06a9843f7ece4c4a728c88dfe83aa989f3859e4f4f333b3"
   },
   "execctx.require_space": {
-    "boundary": "Production ownership assertion: the exact context word must be held and the exact pending PML4 must match. New memory paths call this before zero/map/stack/free work; not a blind unborn-space exemption.",
+    "boundary": "Require the exact context word and nonzero matching pending root. The test copy checks active pending-root registration and a real held owner before memory writes, including unloaded roots; the word-only constructor guard is separate.",
     "class": "b",
     "path": "kernel/execctx/execctx.lu",
     "sha256": "f7dcba8ee1950c743af43cfac1ed5017743d66d1ead780f75359dfd6d8660161"
