@@ -3,18 +3,19 @@
 import copy,os,pathlib,runpy,shutil,subprocess,sys,tempfile
 
 def judge(fns):
-    required=(('user','mm_take_restart'),('user','stat_call'),('user','stat_nr'),('sched','mm_snapshot'),('sched','mm_same'),('user','dispatch'))
+    required=(('user','mm_take_restart'),('user','stat_call'),('user','stat_nr'),('sched','mm_snapshot'),('sched','mm_same'),('user','dispatch'),('sched','mm_restart'))
     missing=['.'.join(k) for k in required if k not in fns]
     if missing:return ['missing '+', '.join(missing)]
     bodies={k:'\n'.join(c for _,c in fns[k][2][1:]) for k in required}
-    retry=bodies[('user','mm_take_restart')];same=bodies[('sched','mm_same')];snap=bodies[('sched','mm_snapshot')]
+    retry=bodies[('sched','mm_restart')];same=bodies[('sched','mm_same')];snap=bodies[('sched','mm_snapshot')]
     stat=bodies[('user','stat_call')];selector=bodies[('user','stat_nr')];why=[]
-    ordered=('sched.mm_snapshot(s)','sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)',
-             'sched.mm_try(s)','klock.give_for_call()','sched.mm_wait_free(h, g, t)',
-             'klock.take_after_call()','sched.ambient_resume()')
+    if 'sched.mm_restart()' not in bodies[('user','mm_take_restart')]:why.append('missing shared retry delegation')
+    ordered=('mm_snapshot(s)','mm_same(s, tid, lead, owner, otid, cr3, epoch)',
+             'mm_try(s)','klock.give_for_call()','mm_wait_free(h, g, t)',
+             'klock.take_after_call()','ambient_resume()')
     positions=[retry.find(x) for x in ordered]
     if any(p<0 for p in positions) or positions!=sorted(positions):why.append('retry order')
-    if retry.count('sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)')!=2:why.append('missing round/fallback revalidation')
+    if retry.count('mm_same(s, tid, lead, owner, otid, cr3, epoch)')!=2:why.append('missing round/fallback revalidation')
     for token in ('field(s, offset_of(Thread, pid)) != tid','field(s, offset_of(Thread, lead)) != lead',
                   'field(s, offset_of(Thread, state)) != RUNNING','slot_word(s, W_CPU) != percpu.index() + 1',
                   'mm_owner(s) != owner','field(owner, offset_of(Thread, pid)) != otid',
@@ -34,8 +35,8 @@ def judge(fns):
 
 def ledger_part(part):
     marks=[part.find(x) for x in ('testwords.ledger_gave_call()','klock.give_for_call()',
-          'sched.mm_wait_free(h, g, t)','let t0 = testwords.ledger_now()','klock.take_after_call()',
-          'testwords.ledger_took_sys(nr, t0)','sched.ambient_resume()')]
+          'mm_wait_free(h, g, t)','let t0 = testwords.ledger_now()','klock.take_after_call()',
+          'testwords.ledger_retook(t0)','ambient_resume()')]
     if any(n<0 for n in marks) or marks!=sorted(marks):return ['missing or misordered restart ledger retag']
     if 'lockled.mm_offwait' in part:return ['non-memory retries pollute memory-entry counters']
     return []
@@ -50,9 +51,9 @@ def ledger_shape(root):
         run=subprocess.run(['git','apply',str((root/'tests/mpx6-smp.d/ledger.patch').resolve())],cwd=stage,
                            env={**os.environ,'GIT_CEILING_DIRECTORIES':td},text=True,capture_output=True)
         if run.returncode:return ['restart ledger patch does not apply']
-        text=(stage/'kernel/user/user.lu').read_text()
-        if 'fn mm_take_restart(' not in text:return ['missing instrumented retry']
-        part=text[text.index('fn mm_take_restart('):];part=part[:part.index('\n}')]
+        text=(stage/'kernel/sched/sched.lu').read_text()
+        if 'pub fn mm_restart(' not in text:return ['missing instrumented retry']
+        part=text[text.index('pub fn mm_restart('):];part=part[:part.index('\n}')]
         return ledger_part(part)
 
 
@@ -62,14 +63,15 @@ def selftest():
     # These fixtures are independent of the checkout: a deliberately broken
     # plant must pass the checker's selftest and fail its named tree row.
     text={
-        ('user','mm_take_restart'): """sched.mm_snapshot(s)
-sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)
-sched.mm_try(s)
+        ('user','mm_take_restart'): 'sched.mm_restart()',
+        ('sched','mm_restart'): """mm_snapshot(s)
+mm_same(s, tid, lead, owner, otid, cr3, epoch)
+mm_try(s)
 klock.give_for_call()
-sched.mm_wait_free(h, g, t)
+mm_wait_free(h, g, t)
 klock.take_after_call()
-sched.ambient_resume()
-sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)""",
+ambient_resume()
+mm_same(s, tid, lead, owner, otid, cr3, epoch)""",
         ('user','stat_call'): """mm_take_restart(nr)
 let a = area()
 let pml4 = paging.live()
@@ -96,8 +98,9 @@ field(lead, offset_of(Thread, trace_epoch)) != epoch""",
     assert not judge(fns),judge(fns)
     cases=0
     for key,old,new in (
-        (('user','mm_take_restart'),'sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)','true'),
-        (('user','mm_take_restart'),'sched.mm_wait_free(h, g, t)','not_the_wait(h, g, t)'),
+        (('user','mm_take_restart'),'sched.mm_restart()','sched.mm_take(0)'),
+        (('sched','mm_restart'),'mm_same(s, tid, lead, owner, otid, cr3, epoch)','true'),
+        (('sched','mm_restart'),'mm_wait_free(h, g, t)','not_the_wait(h, g, t)'),
         (('user','stat_nr'),'nr == SYS_FSTAT','nr == SYS_WRITE'),
         (('user','stat_call'),'mm_take_restart(nr)','sched.mm_take(sched.self_slot())'),
         (('user','stat_call'),'let a = area()','let a = dispatch()'),
@@ -114,8 +117,8 @@ field(lead, offset_of(Thread, trace_epoch)) != epoch""",
         modified=copy.deepcopy(fns);rel,line,body=modified[key];text='\n'.join(c for _,c in body[1:]);assert old in text
         modified[key]=(rel,line,[body[0],(line+1,text.replace(old,new,1))])
         assert judge(modified),(key,old);cases+=1
-    hooks=('testwords.ledger_gave_call()','klock.give_for_call()','sched.mm_wait_free(h, g, t)',
-           'let t0 = testwords.ledger_now()','klock.take_after_call()','testwords.ledger_took_sys(nr, t0)','sched.ambient_resume()')
+    hooks=('testwords.ledger_gave_call()','klock.give_for_call()','mm_wait_free(h, g, t)',
+           'let t0 = testwords.ledger_now()','klock.take_after_call()','testwords.ledger_retook(t0)','ambient_resume()')
     part='\n'.join(hooks);assert not ledger_part(part)
     for hook in hooks:assert ledger_part(part.replace(hook,''))
     assert ledger_part(part+'\nlockled.mm_offwait(tw, round)')
