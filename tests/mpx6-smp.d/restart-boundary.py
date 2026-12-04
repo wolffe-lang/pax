@@ -3,7 +3,7 @@
 import copy,os,pathlib,runpy,shutil,subprocess,sys,tempfile
 
 def judge(fns):
-    required=(('user','mm_take_restart'),('user','stat_call'),('user','stat_nr'),('sched','mm_snapshot'),('sched','mm_same'))
+    required=(('user','mm_take_restart'),('user','stat_call'),('user','stat_nr'),('sched','mm_snapshot'),('sched','mm_same'),('user','dispatch'))
     missing=['.'.join(k) for k in required if k not in fns]
     if missing:return ['missing '+', '.join(missing)]
     bodies={k:'\n'.join(c for _,c in fns[k][2][1:]) for k in required}
@@ -27,7 +27,19 @@ def judge(fns):
     pos=[stat.find(x) for x in ('mm_take_restart(nr)','let a = area()','let pml4 = paging.live()','files.','sched.mm_give(w, saved)')]
     if any(p<0 for p in pos) or pos!=sorted(pos):why.append('stat acquisition/effect/release order')
     if 'dispatch(' in stat or 'klock.give_for_call()' in stat:why.append('broad dispatch or off-lock filesystem work')
+    route=bodies[('user','dispatch')]
+    marks=[route.find(x) for x in ('if stat_nr(nr)','return stat_call(nr, r0, a1, a2, a3, a4)','let a = area()')]
+    if any(n<0 for n in marks) or marks!=sorted(marks):why.append('missing pre-resolution dispatch binding')
     return why
+
+def ledger_part(part):
+    marks=[part.find(x) for x in ('testwords.ledger_gave_call()','klock.give_for_call()',
+          'sched.mm_wait_free(h, g, t)','let t0 = testwords.ledger_now()','klock.take_after_call()',
+          'testwords.ledger_took_sys(nr, t0)','sched.ambient_resume()')]
+    if any(n<0 for n in marks) or marks!=sorted(marks):return ['missing or misordered restart ledger retag']
+    if 'lockled.mm_offwait' in part:return ['non-memory retries pollute memory-entry counters']
+    return []
+
 
 def ledger_shape(root):
     lib=runpy.run_path(str(pathlib.Path(__file__).with_name('ledger-patch.py')))
@@ -41,18 +53,46 @@ def ledger_shape(root):
         text=(stage/'kernel/user/user.lu').read_text()
         if 'fn mm_take_restart(' not in text:return ['missing instrumented retry']
         part=text[text.index('fn mm_take_restart('):];part=part[:part.index('\n}')]
-        marks=[part.find(x) for x in ('testwords.ledger_gave_call()','klock.give_for_call()',
-              'sched.mm_wait_free(h, g, t)','let t0 = testwords.ledger_now()','klock.take_after_call()',
-              'testwords.ledger_took_sys(nr, t0)','sched.ambient_resume()')]
-        if any(n<0 for n in marks) or marks!=sorted(marks):return ['missing or misordered restart ledger retag']
-        if 'lockled.mm_offwait' in part:return ['non-memory retries pollute memory-entry counters']
-    return []
+        return ledger_part(part)
+
 
 
 def selftest():
     assert judge({})
-    root=pathlib.Path(__file__).resolve().parents[2]
-    lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')));fns=lib['functions'](root)
+    # These fixtures are independent of the checkout: a deliberately broken
+    # plant must pass the checker's selftest and fail its named tree row.
+    text={
+        ('user','mm_take_restart'): """sched.mm_snapshot(s)
+sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)
+sched.mm_try(s)
+klock.give_for_call()
+sched.mm_wait_free(h, g, t)
+klock.take_after_call()
+sched.ambient_resume()
+sched.mm_same(s, tid, lead, owner, otid, cr3, epoch)""",
+        ('user','stat_call'): """mm_take_restart(nr)
+let a = area()
+let pml4 = paging.live()
+files.fstat(a, pml4, a0, a1)
+sched.mm_give(w, saved)""",
+        ('user','stat_nr'): 'nr == SYS_FSTAT || nr == SYS_STAT || nr == SYS_LSTAT || nr == SYS_NEWFSTATAT || nr == SYS_STATX || nr == SYS_GETDENTS64',
+        ('user','dispatch'): """if stat_nr(nr) {
+return stat_call(nr, r0, a1, a2, a3, a4)
+}
+let a = area()""",
+        ('sched','mm_snapshot'): 'klock.held_here()',
+        ('sched','mm_same'): """klock.held_here()
+field(s, offset_of(Thread, pid)) != tid
+field(s, offset_of(Thread, lead)) != lead
+field(s, offset_of(Thread, state)) != RUNNING
+slot_word(s, W_CPU) != percpu.index() + 1
+mm_owner(s) != owner
+field(owner, offset_of(Thread, pid)) != otid
+field(s, offset_of(Thread, cr3)) != cr3
+paging.live() != cr3
+field(lead, offset_of(Thread, trace_epoch)) != epoch""",
+    }
+    fns={k:('kernel/'+k[0]+'/'+k[0]+'.lu',1,[(1,'fn '+k[1]+'() {'),(2,v),(3,'}')]) for k,v in text.items()}
     assert not judge(fns),judge(fns)
     cases=0
     for key,old,new in (
@@ -61,6 +101,7 @@ def selftest():
         (('user','stat_nr'),'nr == SYS_FSTAT','nr == SYS_WRITE'),
         (('user','stat_call'),'mm_take_restart(nr)','sched.mm_take(sched.self_slot())'),
         (('user','stat_call'),'let a = area()','let a = dispatch()'),
+        (('user','dispatch'),'return stat_call(nr, r0, a1, a2, a3, a4)','return 0'),
         (('sched','mm_same'),'field(s, offset_of(Thread, pid)) != tid','false'),
         (('sched','mm_same'),'field(s, offset_of(Thread, lead)) != lead','false'),
         (('sched','mm_same'),'field(s, offset_of(Thread, state)) != RUNNING','false'),
@@ -73,8 +114,12 @@ def selftest():
         modified=copy.deepcopy(fns);rel,line,body=modified[key];text='\n'.join(c for _,c in body[1:]);assert old in text
         modified[key]=(rel,line,[body[0],(line+1,text.replace(old,new,1))])
         assert judge(modified),(key,old);cases+=1
-    assert not ledger_shape(root),ledger_shape(root)
-    print(f'PASS MM-RESTART-BOUNDARY-SELFTEST: real green source, absent implementation, {cases} negative mutations and ledger retag')
+    hooks=('testwords.ledger_gave_call()','klock.give_for_call()','sched.mm_wait_free(h, g, t)',
+           'let t0 = testwords.ledger_now()','klock.take_after_call()','testwords.ledger_took_sys(nr, t0)','sched.ambient_resume()')
+    part='\n'.join(hooks);assert not ledger_part(part)
+    for hook in hooks:assert ledger_part(part.replace(hook,''))
+    assert ledger_part(part+'\nlockled.mm_offwait(tw, round)')
+    print(f'PASS MM-RESTART-BOUNDARY-SELFTEST: synthetic green, absent implementation, {cases} negative mutations and 8 ledger controls')
 
 if __name__=='__main__':
     if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
