@@ -2023,7 +2023,7 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
         var bytes_at = src
         if vol {
             block.copy_bytes(page, src, c)
-            bytes_at = page
+            bytes_at = src
         }
         let r = tree.write(0, j, q + done, bytes_at, c)
         if tree.failed(r) {
