@@ -1449,6 +1449,35 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
 /// (fork(2): the child on a copy of the caller's space, its own stack
 /// pointer the caller's, no tid words), so its registers are never read.
 pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    let (mw, ms) = sched.mm_restart()
+    if mw == 0 {
+        if sched.ended_here() {
+            return sched.leave_ended(f)
+        }
+        put_word(f, W_RAX, NEG_EAGAIN)
+        return f
+    }
+    let (frame, child, event, park) = clone_prepare(f, nr, a0, a1, a2, a3, a4)
+    sched.mm_give(mw, ms)
+    if event == 0 {
+        return frame
+    }
+    let stopped = trace.created(frame, child, event)
+    if stopped != 0 {
+        return stopped
+    }
+    if park { sched.vfork_wait(frame, child) } else { frame }
+}
+
+/// Input, copying and child publication stay under the kernel lock and the
+/// preacquired caller word. Return scalar creation metadata, never another
+/// thread's frame: tracing and a vfork park happen only after release.
+fn clone_prepare(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> (
+    u64,
+    u64,
+    u64,
+    bool,
+) {
     if nr == SYS_FORK {
         return fork(f, 0, 0, 0, 0)
     }
@@ -1464,12 +1493,12 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         let pml4 = paging.live()
         if a1 < CLONE_ARGS_VER0 || a1 > PAGE {
             put_word(f, W_RAX, NEG_EINVAL)
-            return f
+            return (f, 0, 0, false)
         }
         let n = if a1 < 88 { a1 } else { 88 }
         if !uaccess.readable(pml4, a0, n) {
             put_word(f, W_RAX, NEG_EFAULT)
-            return f
+            return (f, 0, 0, false)
         }
         flags = uaccess.get64(pml4, a0)
         ctid = uaccess.get64(pml4, a0 + 16)
@@ -1482,13 +1511,13 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         tls = uaccess.get64(pml4, a0 + 56)
         if n >= 80 && (uaccess.get64(pml4, a0 + 64) != 0 || uaccess.get64(pml4, a0 + 72) != 0) {
             put_word(f, W_RAX, refuse_with(R_FLAGS, NEG_EINVAL)) // set_tid
-            return f
+            return (f, 0, 0, false)
         }
     } else {
         ptid = 0
         ctid = 0
     }
-    if flags & CLONE_THREAD != 0 || (flags & CLONE_SIGHAND != 0 && flags & CLONE_VM == 0) {
+    if flags & CLONE_THREAD != 0 || flags & CLONE_SIGHAND != 0 && flags & CLONE_VM == 0 {
         return thread(f, flags, usp, ptid, ctid, tls) // px26
     }
     if flags & CLONE_VM == 0 {
@@ -1496,27 +1525,27 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
     }
     if flags & CLONE_VFORK == 0 {
         put_word(f, W_RAX, refuse_with(R_SHARED, NEG_ENOSYS))
-        return f
+        return (f, 0, 0, false)
     }
     if flags & !(CLONE_VM | CLONE_VFORK | CLONE_CLEAR_SIGHAND) != 0 {
         put_word(f, W_RAX, refuse_with(R_FLAGS, NEG_EINVAL))
-        return f
+        return (f, 0, 0, false)
     }
     if at_nproc() {
         put_word(f, W_RAX, refuse_nproc())
-        return f
+        return (f, 0, 0, false)
     }
     // px166 (stage 3a, unit 2): the area's vm words copied whole, under the space's mm word
     let (mw, ms) = sched.mm_take(sched.self_slot())
     if mw == 0 {
         put_word(f, W_RAX, NEG_EAGAIN)
-        return f
+        return (f, 0, 0, false)
     }
     let s = sched.clone_current(f, usp, 0)
     if refused_slot(s) {
         sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_clone(s))
-        return f
+        return (f, 0, 0, false)
     }
     files.inherit(sched.proc_area(s)) // px17: shared open files
     vm.inherit(sched.proc_area(s)) // px62: its copy of the mapping records holds their files too
@@ -1525,47 +1554,48 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         reset_handlers(sched.proc_area(s))
     }
     put_word(f, W_RAX, sched.slot_pid(s))
-    let event = trace.created(f, s, 2)
-    if event != 0 { return event }
-    sched.vfork_wait(f, s)
+    (f, s, 2, true)
 }
 
 /// px17: a fork (a clone without CLONE_VM) from the frame `f`: the child
 /// on a copy of the caller's space, both running; `f` with %rax the
 /// child's pid, or -errno.
-fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
-    let known = CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID | CLONE_PARENT_SETTID | CLONE_CLEAR_SIGHAND
+fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> (u64, u64, u64, bool) {
+    let known = CLONE_CHILD_SETTID |
+        CLONE_CHILD_CLEARTID |
+        CLONE_PARENT_SETTID |
+        CLONE_CLEAR_SIGHAND
     if flags & !known != 0 {
         put_word(f, W_RAX, refuse_with(R_FLAGS, NEG_EINVAL))
-        return f
+        return (f, 0, 0, false)
     }
     let pml4 = paging.live()
     if flags & CLONE_PARENT_SETTID != 0 && !uaccess.writable(pml4, ptid, 4) {
         put_word(f, W_RAX, NEG_EFAULT)
-        return f
+        return (f, 0, 0, false)
     }
     if at_nproc() {
         put_word(f, W_RAX, refuse_nproc())
-        return f
+        return (f, 0, 0, false)
     }
     // px166 (stage 3a, unit 2): the space and the area's vm words copied whole, under the space's mm word
     let (mw, ms) = sched.mm_take(sched.self_slot())
     if mw == 0 {
         put_word(f, W_RAX, NEG_EAGAIN)
-        return f
+        return (f, 0, 0, false)
     }
     let space = paging.copy_user(pml4, sched.pml4())
     if space == 0 {
         sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_with(R_NOMEM, NEG_ENOMEM))
-        return f
+        return (f, 0, 0, false)
     }
     let s = sched.clone_current(f, usp, space)
     if refused_slot(s) {
         let _freed = paging.free_user(space)
         sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_clone(s))
-        return f
+        return (f, 0, 0, false)
     }
     let a = sched.proc_area(s)
     files.inherit(a)
@@ -1582,44 +1612,56 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
         uaccess.put(pml4, ptid, pid, 4)
     }
     put_word(f, W_RAX, pid)
-    let event = trace.created(f, s, 1)
-    if event != 0 { event } else { f }
+    (f, s, 1, false)
 }
 
 /// px26: a thread (a clone with CLONE_THREAD) from the frame `f`: `f`
 /// with %rax the new thread's tid, or -errno.
-fn thread(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64, tls: u64) -> u64 {
-    if flags & CLONE_THREAD != 0 && flags & CLONE_SIGHAND == 0 || flags & CLONE_SIGHAND != 0 && flags & CLONE_VM == 0 {
+fn thread(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64, tls: u64) -> (u64, u64, u64, bool) {
+    if flags & CLONE_THREAD != 0 && flags & CLONE_SIGHAND == 0 ||
+        flags & CLONE_SIGHAND != 0 && flags & CLONE_VM == 0 {
         put_word(f, W_RAX, NEG_EINVAL) // clone(2)
-        return f
+        return (f, 0, 0, false)
     }
     let shape = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD
-    let extra = CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID | CLONE_DETACHED
+    let extra = CLONE_SYSVSEM |
+        CLONE_SETTLS |
+        CLONE_PARENT_SETTID |
+        CLONE_CHILD_SETTID |
+        CLONE_CHILD_CLEARTID |
+        CLONE_DETACHED
     if flags & !(shape | extra) != 0 {
         put_word(f, W_RAX, refuse_with(R_FLAGS, NEG_EINVAL))
-        return f
+        return (f, 0, 0, false)
     }
     if flags & shape != shape || usp == 0 {
         put_word(f, W_RAX, refuse_with(R_THREAD, NEG_EINVAL))
-        return f
+        return (f, 0, 0, false)
     }
     let pml4 = paging.live()
     if flags & CLONE_SETTLS != 0 && tls >= paging.USER_TOP {
         put_word(f, W_RAX, 0xffffffffffffffff) // -EPERM, as arch_prctl answers such a base
-        return f
+        return (f, 0, 0, false)
     }
-    if (flags & CLONE_PARENT_SETTID != 0 && !uaccess.writable(pml4, ptid, 4)) || (flags & CLONE_CHILD_SETTID != 0 && !uaccess.writable(pml4, ctid, 4)) {
+    if flags & CLONE_PARENT_SETTID != 0 && !uaccess.writable(pml4, ptid, 4) ||
+        flags & CLONE_CHILD_SETTID != 0 && !uaccess.writable(pml4, ctid, 4) {
         put_word(f, W_RAX, NEG_EFAULT)
-        return f
+        return (f, 0, 0, false)
     }
     if at_nproc() {
         put_word(f, W_RAX, refuse_nproc())
-        return f
+        return (f, 0, 0, false)
     }
-    let s = sched.clone_thread(f, usp, flags & CLONE_SETTLS != 0, tls, if flags & CLONE_CHILD_CLEARTID != 0 { ctid } else { 0 })
+    let s = sched.clone_thread(
+        f,
+        usp,
+        flags & CLONE_SETTLS != 0,
+        tls,
+        if flags & CLONE_CHILD_CLEARTID != 0 { ctid } else { 0 },
+    )
     if refused_slot(s) {
         put_word(f, W_RAX, refuse_clone(s))
-        return f
+        return (f, 0, 0, false)
     }
     let t = sched.slot_pid(s)
     if flags & CLONE_PARENT_SETTID != 0 {
@@ -1651,8 +1693,7 @@ fn thread(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64, tls: u64) -> u64 {
         log.end()
     }
     put_word(f, W_RAX, t)
-    let event = trace.created(f, s, 3)
-    if event != 0 { event } else { f }
+    (f, s, 3, false)
 }
 
 // --- wait4, waitid (px14; px48: groups, stops, continues) -------------------------
