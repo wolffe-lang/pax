@@ -6,13 +6,16 @@
 // (wxD) small extent volumes whose journals two rows end aborted. Each row prints one line of
 // facts, `WX <row> key=value ...`; wx.py judges them and checks A and B with pinned e2fsck after the
 // guest closed their journals. Nothing here is reachable from a production kernel: tests/mpx6-ext2's
-// seam row allows this file by name.
+// seam row allows this file by name. A disk labelled wxE makes the boot X2a's writer rows (WW,
+// notes/ext4-writer.md, tests/mpx6-journal.d/ww.py) alone.
 //
 // The adapter (the `ad_` functions) is the one place that names the operation calls: kernel/ext2's
 // test entry (`wx_open`, `wx_key`) and kernel/journal's plan, admission and token calls. Its rows-first
 // form (the first commit of this file) was written against the base, which had no reservation: an
 // admission that admitted everything, a change that was a plain cache read joined to the running
-// transaction, a free that was `protect` and `freed`, no pins or tokens to ask about (said `na`).
+// transaction, a free that was `protect` and `freed`, no pins or tokens to ask about (said `na`). X2a's
+// writer is named there too (`ad_xwrite`, `ad_xtrunc`), its rows-first form written against a base with
+// no extent writer.
 use block
 use clock
 use ext2
@@ -1183,6 +1186,153 @@ fn cut_mode(cx: u64, d: u64, kind: u64) {
     }
 }
 
+// --- the extent writer's rows (WW, notes/ext4-writer.md) ---------------------------------------------
+//
+// A disk labelled wxE is the writer's: eleven empty extent files (inodes 12 to 21) and one holding an
+// uninitialized range (22), made by ww.py with the pinned debugfs. The guest writes and truncates them
+// through the adapter, reads each back through the read path, prints a facts line a file (`WX ww-<file>
+// r=… size=… blocks=… flags=… readback=…`), closes the journal and lets the volume go; ww.py judges the
+// facts and the image.
+
+const EIO: u64 = 5
+const ENOSPC: u64 = 28
+
+/// X2a's writer: `n` whole blocks of inode `ino` from file block `fb`, each filled with `fill`, the size
+/// raised to their end; 0 or -errno. The rows-first form, against the base, which has no extent writer:
+/// each block asked of the read path's writer, `wspan`, whose answer for an extent inode is no block
+/// (-EIO, or -ENOSPC when the volume is full, as `full` says).
+fn ad_xwrite(cx: u64, v: u64, d: u64, ino: u64, fb: u64, n: u64, fill: u64) -> u64 {
+    var k: u64 = 0
+    while k < n {
+        let (a, got, blk) = ext2.wspan(v, ino, (fb + k) * BS, BS)
+        if a == 0 || got != BS {
+            return if ext2.full(v) { neg(ENOSPC) } else { neg(EIO) }
+        }
+        var y: u64 = 0
+        while y < BS {
+            w8(a + y, fill)
+            y += 1
+        }
+        let w = ext2.wrote(v, blk, a)
+        if w != 0 {
+            return w
+        }
+        k += 1
+    }
+    0
+}
+
+/// X2a's truncation: inode `ino` cut to `size` bytes; 0 or -errno. The rows-first form answers na: the
+/// base's `truncate` reads i_block as block pointers, so on an extent inode it would free the blocks the
+/// extent header's words name; it is not called.
+fn ad_xtrunc(cx: u64, v: u64, ino: u64, size: u64) -> u64 {
+    NA
+}
+
+/// `a` when it is an answer other than 0, else `b`: a file's first nonzero answer.
+fn firstnz(a: u64, b: u64) -> u64 {
+    if a != 0 { a } else { b }
+}
+
+/// One file's facts: its first nonzero answer `r` (0 when none), size, i_blocks and flags, and how many of
+/// its blocks [0, nb) read back through the read path as written: byte `w1` in [b1, e1), byte `w2` in
+/// [b2, e2), zeros elsewhere (each block's first, middle and last byte).
+fn ww_facts(cx: u64, v: u64, name: str, ino: u64, r: u64, nb: u64, b1: u64, e1: u64, b2: u64, e2: u64, w1: u64, w2: u64) {
+    var good: u64 = 0
+    var k: u64 = 0
+    while k < nb {
+        let want = if k >= b1 && k < e1 { w1 } else if k >= b2 && k < e2 { w2 } else { 0 }
+        let (a, n) = ext2.rspan(v, ino, k * BS, BS)
+        if a != 0 && n == BS && r8(a) == want && r8(a + BS / 2) == want && r8(a + BS - 1) == want {
+            good += 1
+        }
+        k += 1
+    }
+    row(name)
+    kv("ino", ino)
+    kv("r", r)
+    kv("size", ext2.size(v, ino))
+    kv("blocks", ext2.blocks512(v, ino))
+    kv("flags", ext2.flags(v, ino))
+    kv("readback", good)
+    kv("of", nb)
+    log.end()
+}
+
+/// Two files written a block at a time in turn, `n` blocks each (inodes `a` and `b`, bytes `wa` and `wb`):
+/// each gets one-block extents. The first nonzero answer of each, packed: a's in the context word 120,
+/// b's in 121.
+fn interleave(cx: u64, v: u64, d: u64, a: u64, b: u64, n: u64, wa: u64, wb: u64) {
+    var ra: u64 = 0
+    var rb: u64 = 0
+    var k: u64 = 0
+    while k < n {
+        ra = firstnz(ra, ad_xwrite(cx, v, d, a, k, 1, wa))
+        rb = firstnz(rb, ad_xwrite(cx, v, d, b, k, 1, wb))
+        k += 1
+    }
+    put_cw(cx, 120, ra)
+    put_cw(cx, 121, rb)
+}
+
+/// The writer's rows on disk d (wxE): extend, the uninitialized range, the truncations, the root's and the
+/// leaves' splits, in that order; then the journal closed and the volume let go.
+fn ww_mode(cx: u64, d: u64) {
+    let v = ext2.mount_as(d, false, NOW, 4)
+    if v >= ext2.VOLS {
+        panic.fail("ww: the writer's disk did not mount", v)
+    }
+    let o = ad_open(cx, v)
+    row("ww-open")
+    kv("open", o)
+    kv("ro", ext2.read_only(v))
+    log.end()
+    // extend (12): blocks 0 to 99, ten writes of ten
+    var r: u64 = 0
+    var k: u64 = 0
+    while k < 10 {
+        r = firstnz(r, ad_xwrite(cx, v, d, 12, k * 10, 10, 0x11))
+        k += 1
+    }
+    ww_facts(cx, v, "ww-extend", 12, r, 100, 0, 100, 0, 0, 0x11, 0)
+    // unw (22): blocks 5 and 6, inside the uninitialized 0 to 15
+    r = ad_xwrite(cx, v, d, 22, 5, 2, 0x55)
+    ww_facts(cx, v, "ww-unw", 22, r, 16, 5, 7, 0, 0, 0x55, 0)
+    // ta (17): 0 to 9 and 20 to 29, cut to 25 blocks
+    r = ad_xwrite(cx, v, d, 17, 0, 10, 0x17)
+    r = firstnz(r, ad_xwrite(cx, v, d, 17, 20, 10, 0x18))
+    r = firstnz(r, ad_xtrunc(cx, v, 17, 25 * BS))
+    ww_facts(cx, v, "ww-ta", 17, r, 30, 0, 10, 20, 25, 0x17, 0x18)
+    // tb (18): the same, cut to 5 blocks
+    r = ad_xwrite(cx, v, d, 18, 0, 10, 0x27)
+    r = firstnz(r, ad_xwrite(cx, v, d, 18, 20, 10, 0x28))
+    r = firstnz(r, ad_xtrunc(cx, v, 18, 5 * BS))
+    ww_facts(cx, v, "ww-tb", 18, r, 30, 0, 5, 0, 0, 0x27, 0)
+    // tc (19): 0 to 29 contiguous, cut to nothing
+    r = ad_xwrite(cx, v, d, 19, 0, 30, 0x19)
+    r = firstnz(r, ad_xtrunc(cx, v, 19, 0))
+    ww_facts(cx, v, "ww-tc", 19, r, 30, 0, 0, 0, 0, 0, 0)
+    // ra (13), rb (14): six blocks each in turn, the root full past four
+    interleave(cx, v, d, 13, 14, 6, 0x13, 0x14)
+    ww_facts(cx, v, "ww-ra", 13, cw(cx, 120), 6, 0, 6, 0, 0, 0x13, 0)
+    ww_facts(cx, v, "ww-rb", 14, cw(cx, 121), 6, 0, 6, 0, 0, 0x14, 0)
+    // td (20), tp (21): six each in turn (depth 1), td cut to nothing
+    interleave(cx, v, d, 20, 21, 6, 0x20, 0x21)
+    r = firstnz(cw(cx, 120), ad_xtrunc(cx, v, 20, 0))
+    ww_facts(cx, v, "ww-td", 20, r, 6, 0, 0, 0, 0, 0, 0)
+    ww_facts(cx, v, "ww-tp", 21, cw(cx, 121), 6, 0, 6, 0, 0, 0x21, 0)
+    // la (15), lb (16): 1,400 each in turn, the leaves full past 340 and the index past four
+    interleave(cx, v, d, 15, 16, 1400, 0x15, 0x16)
+    ww_facts(cx, v, "ww-la", 15, cw(cx, 120), 1400, 0, 1400, 0, 0, 0x15, 0)
+    ww_facts(cx, v, "ww-lb", 16, cw(cx, 121), 1400, 0, 1400, 0, 0, 0x16, 0)
+    let c = if o == 0 { journal.close(v, NOWNS) } else { NA }
+    let u = ext2.unmount(v, NOW)
+    row("ww-end")
+    kv("close", c)
+    kv("unmount", u)
+    log.end()
+}
+
 /// The disk whose label begins `pre` (three bytes), or NA.
 fn labelled(pre: u64) -> u64 {
     var k: u64 = 0
@@ -1223,6 +1373,13 @@ export fn kmain() {
     let dw = labelled(0x577877)
     if dw != NA {
         cut_mode(cx, dw, label(dw) >> 24)
+        log.line("WX DONE")
+        panic.halt()
+    }
+    // The writer's disk (wxE) makes this boot X2a's rows alone.
+    let de = labelled(0x457877)
+    if de != NA {
+        ww_mode(cx, de)
         log.line("WX DONE")
         panic.halt()
     }
