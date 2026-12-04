@@ -748,7 +748,6 @@ pub fn at_build(word: u64, pml4: u64) {
     let c = percpu.index()
     if d() == 0 || c >= MAXCPU || !checked() { return }
     add(own(c, BUILD_CHECKS), 1)
-    if !kernel_owned(c) { add(own(c, BUILD_OFF), 1) }
     if word != expected_build_word(c) ||
         rd(own(c, BUILD_ACTIVE)) == 0 ||
         rd(own(c, BUILD_WORD)) != word ||
@@ -843,7 +842,12 @@ pub fn at_table(pml4: u64, va: u64, other: u64) {
     }
     let (pending, word) = pending_word(pml4)
     if pending {
-        if !build_held(c, word, pml4) { build_error(c, word, pml4) }
+        add(own(c, BUILD_CHECKS), 1)
+        if !build_held(c, word, pml4) || !kernel_owned(c) && rd(own(c, MMN)) != 1 {
+            build_error(c, word, pml4)
+        } else if !kernel_owned(c) {
+            add(own(c, BUILD_OFF), 1)
+        }
         return
     }
     if other == 0 && percpu.get(percpu.mine(), percpu.LOADED_CR3) != pml4 {
