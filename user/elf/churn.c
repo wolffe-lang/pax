@@ -29,6 +29,37 @@
                         (octal), one call each, in getdents64's order: each a
                         change to one inode; then sync(2). Prints `modes: F
                         files to MODE in MS ms` and `modes: end`.
+     churn copy SRC OUT CALLS N DIRS BASE
+                        for each call of CALLS (a comma list of `copy`,
+                        `send` and `write`): OUT-CALL made with DIRS
+                        directories dDDD, then sync(2); then N files, file n
+                        as OUT-CALL/d<n mod DIRS>/f<n> (round-robin, so each
+                        names a different directory in turn), of 256 + (7n
+                        mod 16) x 256 bytes, its bytes SRC's from offset X_n,
+                        laid out as tar lays out members after a first header
+                        at BASE (X_0 = BASE + 512; X_n+1 = X_n + the size
+                        rounded up to 512 + 512). Each file is opened
+                        O_CREAT|O_EXCL and written by `copy`
+                        (copy_file_range(2) from SRC), `send` (sendfile(2)
+                        from SRC) or `write` (pread(2) into this program's
+                        memory, then write(2)); then every file is read back
+                        and compared (`check` below), and sync(2). SRC's
+                        bytes name their offsets: a 16-byte record
+                        `%015x\n` of each 16-byte unit's index, so no byte
+                        of it is zero. Prints `copy: end` after the last.
+     churn untar BUSYBOX ARCHIVE OUT N DIRS BASE
+                        OUT made, sync(2); `BUSYBOX tar -xf ARCHIVE -C OUT`
+                        run and waited for (exit 0 wanted); then the files
+                        `copy` would have made (ARCHIVE's members have
+                        SRC's bytes at their own offsets, the first header
+                        at BASE) read back and compared as call `tar`, and
+                        sync(2). Prints `copy: end`.
+   `check` prints `copy: CALL N files, D damaged, W whole-zero, P
+   leading-run, O other, T ms` (T the writing's time) and, for each of the
+   first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
+   x_mod4096=M`: SHAPE `whole` (every byte zero), `lead` (zero for Z bytes
+   from offset 0, a multiple of 512, the rest right) or `other`; M is X_n
+   mod 4096, where the source's block boundary falls (4096 - M bytes in).
 
    A line the program cannot finish is `churn: <what>: <errno name>` on
    stderr, and the exit status is 1. Built with the host's cc: `cc -static
@@ -43,6 +74,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -197,8 +229,177 @@ static int scene(const char *tree, const char *log, long secs, long hold) {
     return 0;
 }
 
+/* SRC's byte at offset x: digit k of `%015x\n` of x / 16 (k = x mod 16). */
+static unsigned char src_byte(unsigned long long x) {
+    static const char hex[] = "0123456789abcdef";
+    unsigned k = (unsigned)(x % 16);
+    if (k == 15) return '\n';
+    return (unsigned char)hex[((x / 16) >> ((14 - k) * 4)) & 0xf];
+}
+
+static long copy_size(long n) { return 256 + (7 * n) % 16 * 256; }
+
+/* X_n+1 from X_n (the caller walks n from 0). */
+static long long next_x(long long x, long n) { return x + (copy_size(n) + 511) / 512 * 512 + 512; }
+
+/* snprintf's count N for a CAP-byte buffer: 0 when it fit, else 1 and a line naming WHAT (a path is never cut). */
+static int fits(int n, size_t cap, const char *what) {
+    if (n >= 0 && (size_t)n < cap) return 0;
+    fprintf(stderr, "churn: %s: a name longer than %zu bytes\n", what, cap - 1);
+    return 1;
+}
+
+static int file_path(char *dst, size_t cap, const char *dir, long n, long dirs) {
+    return fits(snprintf(dst, cap, "%s/d%03ld/f%06ld", dir, n % dirs, n), cap, dir);
+}
+
+static int make_dirs(const char *dir, long dirs) {
+    if (mkdir(dir, 0755) != 0) return fail(dir);
+    for (long d = 0; d < dirs; d++) {
+        char sub[4096];
+        if (fits(snprintf(sub, sizeof sub, "%s/d%03ld", dir, d), sizeof sub, dir) != 0) return 1;
+        if (mkdir(sub, 0755) != 0) return fail(sub);
+    }
+    return 0;
+}
+
+/* Every file under DIR read back and compared with SRC's bytes; the summary and the first damaged printed. */
+static int check(const char *call, const char *dir, long n_files, long dirs, long long base, long long ms) {
+    long damaged = 0, whole = 0, lead = 0, other = 0;
+    long long x = base + 512;
+    for (long n = 0; n < n_files; x = next_x(x, n), n++) {
+        char path[4096];
+        if (file_path(path, sizeof path, dir, n, dirs) != 0) return 1;
+        long size = copy_size(n);
+        int f = open(path, O_RDONLY);
+        if (f < 0) return fail(path);
+        long got = 0;
+        for (;;) {
+            ssize_t r = read(f, buf + got, sizeof buf - (size_t)got);
+            if (r < 0) { close(f); return fail(path); }
+            if (r == 0) break;
+            got += r;
+        }
+        close(f);
+        long z = 0;
+        while (z < got && buf[z] == 0) z++;
+        long bad = got == size ? 0 : 1;
+        for (long k = 0; bad == 0 && k < size; k++) {
+            if ((unsigned char)buf[k] != src_byte((unsigned long long)(x + k))) bad++;
+        }
+        if (bad == 0) continue;
+        damaged++;
+        const char *shape = "other";
+        if (got == size && z == size) {
+            shape = "whole";
+            whole++;
+        } else if (got == size && z > 0 && z % 512 == 0) {
+            int rest = 1;
+            for (long k = z; k < size; k++) {
+                if ((unsigned char)buf[k] != src_byte((unsigned long long)(x + k))) { rest = 0; break; }
+            }
+            if (rest) { shape = "lead"; lead++; } else { other++; }
+        } else {
+            other++;
+        }
+        if (damaged <= 32) {
+            printf("copy: %s damaged d%03ld/f%06ld %s zero=%ld x_mod4096=%lld\n", call, n % dirs, n, shape, z, x % 4096);
+        }
+    }
+    printf("copy: %s %ld files, %ld damaged, %ld whole-zero, %ld leading-run, %ld other, %lld ms\n",
+           call, n_files, damaged, whole, lead, other, ms);
+    return 0;
+}
+
+/* One file's SIZE bytes from SRC (descriptor s) at x into f, by `call`. */
+static int put_file(const char *call, int s, int f, long long x, long size) {
+    off_t off = (off_t)x;
+    long left = size;
+    while (left > 0) {
+        ssize_t r;
+        if (strcmp(call, "copy") == 0) {
+            r = copy_file_range(s, &off, f, NULL, (size_t)left, 0);
+        } else if (strcmp(call, "send") == 0) {
+            r = sendfile(f, s, &off, (size_t)left);
+        } else {
+            r = pread(s, buf, (size_t)left, off);
+            if (r > 0) {
+                if (write(f, buf, (size_t)r) != r) return fail("write");
+                off += r;
+            }
+        }
+        if (r <= 0) {
+            if (r == 0) errno = EIO;
+            return fail(call);
+        }
+        left -= r;
+    }
+    return 0;
+}
+
+static int copies(const char *src, const char *out, const char *calls, long n_files, long dirs, long long base) {
+    int s = open(src, O_RDONLY);
+    if (s < 0) return fail(src);
+    char list[256];
+    if (fits(snprintf(list, sizeof list, "%s", calls), sizeof list, calls) != 0) return 2;
+    for (char *call = strtok(list, ","); call; call = strtok(NULL, ",")) {
+        if (strcmp(call, "copy") != 0 && strcmp(call, "send") != 0 && strcmp(call, "write") != 0) {
+            fprintf(stderr, "churn: no call %s\n", call);
+            return 2;
+        }
+        char dir[4096];
+        if (fits(snprintf(dir, sizeof dir, "%s-%s", out, call), sizeof dir, out) != 0) return 1;
+        if (make_dirs(dir, dirs) != 0) return 1;
+        sync();
+        long long t0 = now_ms();
+        long long x = base + 512;
+        for (long n = 0; n < n_files; x = next_x(x, n), n++) {
+            char path[4096];
+            if (file_path(path, sizeof path, dir, n, dirs) != 0) return 1;
+            int f = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+            if (f < 0) return fail(path);
+            if (put_file(call, s, f, x, copy_size(n)) != 0) { close(f); return 1; }
+            if (close(f) != 0) return fail(path);
+        }
+        if (check(call, dir, n_files, dirs, base, now_ms() - t0) != 0) return 1;
+        sync();
+    }
+    close(s);
+    printf("copy: end\n");
+    return 0;
+}
+
+static int untar(const char *busybox, const char *archive, const char *out, long n_files, long dirs, long long base) {
+    if (mkdir(out, 0755) != 0) return fail(out);
+    sync();
+    long long t0 = now_ms();
+    fflush(stdout);
+    pid_t kid = fork();
+    if (kid < 0) return fail("fork");
+    if (kid == 0) {
+        execl(busybox, "busybox", "tar", "-xf", archive, "-C", out, (char *)NULL);
+        _exit(127);
+    }
+    int st = 0;
+    if (waitpid(kid, &st, 0) != kid) return fail("waitpid");
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        fprintf(stderr, "churn: tar ended with status 0x%x\n", st);
+        return 1;
+    }
+    if (check("tar", out, n_files, dirs, base, now_ms() - t0) != 0) return 1;
+    sync();
+    printf("copy: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc == 8 && strcmp(argv[1], "copy") == 0) {
+        return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
+    }
+    if (argc == 8 && strcmp(argv[1], "untar") == 0) {
+        return untar(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
+    }
     if (argc >= 5 && strcmp(argv[1], "scene") == 0) {
         return scene(argv[2], argv[3], atol(argv[4]), argc >= 6 ? atol(argv[5]) : 0);
     }
@@ -212,6 +413,7 @@ int main(int argc, char **argv) {
         printf("modes: end\n");
         return 0;
     }
-    fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE\n");
+    fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
+                    "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE\n");
     return 2;
 }
