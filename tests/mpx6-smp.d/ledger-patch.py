@@ -29,7 +29,7 @@
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
+FILES = ('kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
          'kernel/paging/paging.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
          'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
@@ -65,6 +65,9 @@ FORMS = [
     # the space the word's area owns (owns is 1 or 0): a vfork child's own word, borrowing its parent's space, records 0
     r'lockled\.mm_for\(w, field\(o, offset_of\(Thread, owns\)\) \* field\(o, offset_of\(Thread, cr3\)\)\)',
     r'lockled\.at_table\(pml4, va, tlb\.user_of\(pml4\)\)( //.*)?',
+    r'lockled\.build_for\(ctx, (rd\(ctx, ROOT\)|root|0)\)',
+    r'lockled\.build_register\(ctx, (root|0), (true|false)\)',
+    r'lockled\.at_build\(ctx, rd\(ctx, ROOT\)\)',
     r'lockled\.at_alloc\(\)( //.*)?',
     # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
     # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe)
@@ -288,6 +291,10 @@ HOOKED = {
     'kernel/vm/vm.lu': 'use lockled\nuse paging\n\npub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {\n    check(a)\n'
                        '    lockled.gap_brk()\n    pg = have\n    map(pg)\n}\n',
 }
+
+
+BASE['kernel/execctx/execctx.lu'] = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    check(ctx)\n}\n'
+HOOKED['kernel/execctx/execctx.lu'] = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
 
 
 def make(td, base, hooked, kernel=None):
