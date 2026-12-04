@@ -2429,15 +2429,18 @@ elif a.kind == 'memory':
         if r_ != 64:
             why.append(f'{r_} of 64 rounds')
         if s_:
-            why.append(f'{s_} of {r_} rounds read the page after its unmap returned')
+            why.append(f'{s_} of {r_} rounds read the page after its mapping change returned')
         if t_:
             why.append(f'{t_} rounds neither faulted nor read in 5 s')
         if f_ + s_ + t_ != r_:
             why.append(f'{f_} faulted, {s_} stale and {t_} timed out of {r_} rounds')
+    ranges = re.findall(r'^SMP-MEM tlb-ranges pages 1 32 33 256 257 1024 unmaps ([0-9 ]+) protects ([0-9 ]+)$', text, re.M)
+    if len(ranges) != 1 or [list(map(int, v.split())) for v in ranges[0]] != [[6, 6, 6, 6, 5, 5], [5, 5, 5, 5, 5, 5]]:
+        why.append('range coverage missing or wrong: last pages of 1,32,33,256,257,1024 pages, unmapped and protected')
     if why:
         fail('MEM-TLB', '; '.join(why))
     else:
-        ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the unmap faulted; reader and unmapper seen on two '
+        ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the mapping change faulted; reader and unmapper seen on two '
                       f'processors in {tl[5]}')
     # Stage 3a, unit 2: the plants' forcing words on this boot's command line (the test words say each). A green head
     # must be green with them on; their gaps set the churn's waits and the convoy's time, so where they are on those are
