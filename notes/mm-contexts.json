@@ -393,13 +393,19 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "05051b324c1ae4d2d49f71f8db41fc3d4dc4d922c72ea4e7eb8e3cf6c96c0a1f"
+    "sha256": "ab692ebcb66dfd526a871621fbd9d9d9a66141b65932e203dc68c2f54bd870f9"
   },
   "process.clone": {
-    "boundary": "The creation boundary has not yet been moved; no retry after child publication.",
+    "boundary": "Shared pre-effect acquisition before clone input or child creation. Release once after locked preparation, before trace.created or vfork_wait can hand off a frame. Ended callers depart without touching old state.",
+    "class": "a",
+    "path": "kernel/process/process.lu",
+    "sha256": "8715124cabb70864a6bfe013c4838b775380c736ca0aaa883cefd584e19658c5"
+  },
+  "process.clone_prepare": {
+    "boundary": "Private creation preparation under clone's preacquired caller word. Parse clone3 input, validate and publish child/copies under the kernel lock; return only scalar event/park metadata, never trace or schedule here.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "78f948d8d9b6c9ad2147d061543c3dc84dd98486d0580eaaae78bc84c991c698"
+    "sha256": "e5e366973c0450c55b0f915bc6e7e07672479d28f35477a72c4f23c35264841f"
   },
   "process.copy_vector": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -414,10 +420,10 @@
     "sha256": "160e762e1a9a450060b4037b8bc270a68f0734ccf9dec37b6a40c5d79f676002"
   },
   "process.fork": {
-    "boundary": "Copy/child construction remains locked; acquire at the pre-creation boundary in its separate conversion.",
+    "boundary": "Private fork preparation under clone's caller word; existing inner take nests. Copy and child metadata stay locked, and errors unwind before returning scalar creation metadata to the outer release/handoff phase.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "f63adfbe91d6c8737117b2df914f9ed93d8c0389d84bf4a0b391eb88af7a681e"
+    "sha256": "9210257ed9caecdedfc0b2e08fb16a86485bad32a553c18c0d97f03fb50efe92"
   },
   "process.getrusage": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -450,10 +456,10 @@
     "sha256": "00806e9f626d958df0b3d8b9e671589a1cf288ed769335903fc7a7aec3fc76a8"
   },
   "process.thread": {
-    "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
+    "boundary": "Private thread preparation under clone's caller word, including tid validation/output and child metadata. Return event metadata only; tracing occurs after outer release.",
     "class": "b",
     "path": "kernel/process/process.lu",
-    "sha256": "ac1484ddc63cc8c42f221a04a19b1f0d0844326fb6f4dd55cd001626b1a61c25"
+    "sha256": "e4e6eeb80b0444386c750673cf2024e586ff1d60ce1ebbcf9eed53feb9da6eeb"
   },
   "process.wait4": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1029,7 +1035,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "1af5278068a0a71b01334f1c0d6d6670a0c95278ebd077b03060bdab83b1c4c7"
+    "sha256": "bd66258b5ceb8a7be9cc62a4ad9fe1eb6f70a6d1549d80f3cc0e4298ffc285d2"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
