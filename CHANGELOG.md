@@ -7,6 +7,20 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Syscall boundaries: a traced set-ID exec, an address that cannot be written, bounded values** (pax#436,
+  pax#437, pax#438). A set-user-ID or set-group-ID program exec'd under a trace keeps the caller's ids unless a
+  privileged tracer attached before the exec, as a real Linux does under PTRACE_TRACEME and PTRACE_SEIZE; the trace
+  and its exec stop go on, and AT_SECURE is reckoned from the ids the bits would have given. recvfrom, recvmsg,
+  getsockname, getpeername and accept answer -EFAULT when the bytes of the address they would write cannot be
+  written, the length read when it is written, as Linux's calls do. `put`, `zero`, `get` and `get64` check a range
+  whole under the space's lock and move all of it or none. A signal frame a process's own values cannot place (a
+  stack pointer too low for the red zone, an alternate stack past the top, a handler that is not a user address)
+  ends the process by SIGSEGV, and clone3 refuses a stack that does not fit with -EINVAL, where each halted the
+  kernel. Rows: tests/mpx3-user's U12 (W0, W1, W3 to W6, clone3's stack shapes, each held to the line a real Linux
+  gave; UACCESS-positive, -refusal and -straddle on a test kernel of their own); tests/mpx5-sudo's sidtrace session
+  (traced-exec-setid, its root, no_new_privs and seized controls, attach-after-setid, held to Linux's recording);
+  notes/syscall-boundaries.md.
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
