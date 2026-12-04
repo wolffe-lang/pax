@@ -2,39 +2,63 @@
 """Closed classification of checked-access and mm acquisition contexts."""
 import hashlib,json,pathlib,re,runpy,sys
 
-ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?)\()')
+ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?)\(|tlb\.lock\()')
 ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user))\(')
 
 def collect(fns):
     result={}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr')}
+    # Hash the known function-call closure too: changing a callee's effects
+    # invalidates the caller's declaration, not only the direct copy site.
+    calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
+    edges={}
+    for key,(_,_,body) in fns.items():
+        edges[key]={(m[1] or key[0],m[2]) for _,c in body[1:] for m in calls.finditer(c)
+                    if (m[1] or key[0],m[2]) in fns}
+    hashes={k:hashlib.sha256('\n'.join(c for _,c in v[2]).encode()).hexdigest() for k,v in fns.items()}
+    def fingerprint(key):
+        seen=set();todo=[key]
+        while todo:
+            k=todo.pop()
+            if k in seen:continue
+            seen.add(k);todo.extend(edges[k]-seen)
+        return hashlib.sha256('\n'.join('.'.join(k)+':'+hashes[k] for k in sorted(seen)).encode()).hexdigest()
     for (mod,name),(rel,line,body) in sorted(fns.items()):
         if not re.match(r'^kernel/[^/]+/[^/]+\.lu$',rel):continue
         lines=[code for _,code in body[1:]]
         calls=[c for c in lines if ACQUIRE.search(c) or ACCESS.search(c)]
-        if calls:
-            result[mod+'.'+name]=dict(path=rel,sha256=hashlib.sha256('\n'.join(lines).encode()).hexdigest())
+        if calls or (mod,name) in roots:
+            result[mod+'.'+name]=dict(path=rel,sha256=fingerprint((mod,name)))
     return result
 
 def judge(fns,decl):
     found=collect(fns);why=[]
+    if not isinstance(decl,dict):return found,['malformed context declarations']
     for key in sorted(set(found)-set(decl)):why.append('unclassified '+key)
     for key in sorted(set(decl)-set(found)):why.append('stale declaration '+key)
     for key in sorted(set(found)&set(decl)):
         d=decl[key]
+        if not isinstance(d,dict):
+            why.append('malformed declaration '+key);continue
         if d.get('class') not in ('a','b') or not d.get('boundary'):
             why.append('invalid classification '+key)
         if any(d.get(k)!=v for k,v in found[key].items()):why.append('changed effect boundary '+key)
         if d.get('class')=='a':
             mod,name=key.split('.')
             code='\n'.join(c for _,c in fns[(mod,name)][2][1:])
-            # The only implemented class is the selected stat/directory wrapper.
-            # New classes require a separately reviewed proof, not an exemption.
+            # Existing memory-entry policy is retained, including its bounded
+            # fallback. New classes need a separately reviewed pre-effect proof.
+            if key=='user.mem_call':
+                if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
+                    why.append('changed memory entry/effect order '+key)
+                continue
             if key!='user.stat_call' or not re.search(r'mm_take_restart\(nr\)',code):
                 why.append('restartable class still has no pre-effect retry '+key)
             elif re.search(r'sched\.mm_take\(',code):
                 why.append('restartable class waits under the kernel lock '+key)
-            elif not (code.index('mm_take_restart(nr)') < code.index('let a = area()') < code.index('files.') < code.index('sched.mm_give(')):
-                why.append('changed restart/effect order '+key)
+            else:
+                marks=[code.find(x) for x in ('mm_take_restart(nr)','let a = area()','files.','sched.mm_give(')]
+                if any(n<0 for n in marks) or marks!=sorted(marks):why.append('changed restart/effect order '+key)
     return found,why
 
 def selftest():
@@ -47,7 +71,13 @@ def selftest():
     bad={k:{**v,'class':'a'} for k,v in d.items()};assert any('pre-effect retry' in w for w in judge(fns,bad)[1])
     changed={('x','copy'):('kernel/x/x.lu',1,[(1,'fn copy() {'),(2,'    effect()'),(3,'    uaccess.put(p,a,1,4)'),(4,'}')])}
     assert any('changed effect boundary' in w for w in judge(changed,d)[1])
-    print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed effects, locked restartable class')
+    indirect={('x','copy'):('kernel/x/x.lu',1,[(1,'fn copy() {'),(2,'    prepare()'),(3,'    uaccess.put(p,a,1,4)'),(4,'}')]),
+              ('x','prepare'):('kernel/x/x.lu',5,[(5,'fn prepare() {'),(6,'}')])}
+    declared={k:{**v,'class':'b','boundary':'no late retry'} for k,v in collect(indirect).items()}
+    indirect[('x','prepare')][2].insert(1,(6,'    side_effect()'))
+    assert any('changed effect boundary' in w for w in judge(indirect,declared)[1])
+    assert judge(fns,[])[1]==['malformed context declarations']
+    print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
 
 if __name__=='__main__':
     if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
