@@ -2049,9 +2049,6 @@ fn ts_key() -> str {
     }
     let pp = os_ppid() else 0
     let ps = start_of(pp)
-    if ps < 0 {
-        return ""
-    }
     if pp == 1 {
         return ""
     }
