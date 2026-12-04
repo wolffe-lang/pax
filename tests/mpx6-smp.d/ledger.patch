@@ -366,7 +366,12 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      let from = cur()
      let real_from = from != percpu.IDLE_SLOT
      point(0, from) // px131: the scheduler chooses
-@@ -1763,9 +1766,12 @@
+@@ -1760,13 +1763,20 @@
+             return (0, 0)
+         }
+         let (w, saved, h, g, t) = mm_try(s)
++        // stage 3a.3 (the test build alone): a try after a wait made with a stale identity, MEM-RESTART's
++        lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))
          if h == 0 {
              return (w, saved)
          }
@@ -377,9 +382,12 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          klock.take_after_call()
 +        testwords.ledger_retook(t0)
          ambient_resume()
++        // and a caller refused after its wait, by the next check in this hold
++        lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))
          round += 1
      }
-@@ -1799,6 +1805,8 @@
+     if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+@@ -1799,6 +1809,8 @@
      if tlb.holds(w) {
          return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
      }
@@ -388,7 +396,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w))
  }
 
-@@ -1859,6 +1867,7 @@
+@@ -1859,6 +1871,7 @@
      // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
      var r = unsafe { na.read_volatile() }
      if r != 0 && r != me && !mm_next_live(r, s) {
@@ -396,7 +404,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
          r = 0
-@@ -1876,6 +1885,7 @@
+@@ -1876,6 +1889,7 @@
              }
          }
          if r != 0 && r != me {
@@ -404,7 +412,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              let t = (r & MMNEXT_SLOT) - 1
              let x = slot_word(t, W_CPU)
              return (w, 0, x, tlb.gives(x - 1), t + 1)
-@@ -1885,6 +1895,8 @@
+@@ -1885,6 +1899,8 @@
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
      }
@@ -413,15 +421,16 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w), 0, 0, 0)
  }
 
-@@ -1933,6 +1945,7 @@
+@@ -1933,6 +1949,8 @@
          if !done {
              tlb.answer()
              sync.relax()
 +            lockled.gap_entry() // amendment 12 (the test build alone): pax.entrygap, the guards' forcing word
++            lockled.gap_restart() // stage 3a.3 (the test build alone): the same gap, MEM-RESTART's step
              // # Safety: as above.
              done = unsafe { pax_rdtsc() } > until || (t != 0 && slot_word(t - 1, W_CPU) != h)
          }
-@@ -1959,6 +1972,7 @@
+@@ -1959,6 +1977,7 @@
      if tlb.holds(w) {
          return (w, MM_NESTED)
      }
