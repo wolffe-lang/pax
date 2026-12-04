@@ -282,6 +282,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and read back) while its parent's other thread maps and unmaps: every round read back, and the
                            sibling made calls meanwhile. The child takes its parent's word; a wrong word writes page
                            tables holding no word recorded for the space, kind 5, red at LOCK-RANK-CLEAN.
+              MM-MIDCALL-OFFLOCK  fault + exec + other mmspin under the kernel lock, strictly under 1% of the
+                           bracketed window in unforced memory and the explicitly requested instrumented build.
+                           Memory-call entry spin is excluded; forced memory prints the measurement. Missing,
+                           duplicate or regressed counters and incomplete build windows are red.
               MM-ENTRY-ROUNDS  (amendment 13) the round each memory call entry was served at over the churn (its
                            waiter reserves the word's next entry under the kernel lock): red without the forcing words
                            when 1% or more of the entries that waited reached round 4 (served there, or fell back), or at
@@ -338,7 +342,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
         'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
-        'MEM-SHOOT-BATCH']
+        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -349,6 +353,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'vforkexec'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
+ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
 ap.add_argument('--smp', required=True, type=int)
 ap.add_argument('--cap', type=int)
 ap.add_argument('--boot', type=int)
@@ -578,6 +583,7 @@ def lock_parse(body):
                  lost=int(of[12]) if of[12] else None, deferred=int(of[13]) if of[13] else None,
                  healed=int(of[14]) if of[14] else None) if of else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
+                mmspin_count=len(re.findall(r'^mmspin\b', body, re.M)),
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
                 cpus_out=re.search(r'^lock-cpus left out$', body, re.M) is not None)
@@ -644,6 +650,40 @@ def who(c):
 
 
 MM_CALLS = {'sys:9': 'mmap', 'sys:10': 'mprotect', 'sys:11': 'munmap', 'sys:12': 'brk'}
+
+
+def midcall_offlock(pairs, wall, label, expected, forced=False):
+    """Strict integer bound; missing/ambiguous/regressed counters cannot pass."""
+    count = 'three' if expected == 3 else 'one'
+    if len(pairs) != expected:
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: expected {count} complete unique windows')
+        return
+    if wall <= 0:
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: expected positive ordered window cycles')
+        return
+    if any(not b or not e or any(x.get('mmspin') is None or x.get('mmspin_count') != 1 for x in (b, e))
+           for b, e in pairs):
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: no unique mmspin counters in every before/after read')
+        return
+    total = 0
+    for b, e in pairs:
+        delta = {k: e['mmspin'][k] - b['mmspin'][k] for k in ('mem', 'fault', 'exec', 'other')}
+        if any(v < 0 for v in delta.values()):
+            fail('MM-MIDCALL-OFFLOCK', f'{label}: mmspin counters moved backwards')
+            return
+        total += sum(delta[k] for k in ('fault', 'exec', 'other'))
+    # Truncate the display rather than round a passing value up to 1%; raw
+    # cycle counts and the integer comparison remain authoritative.
+    scaled = total * 100000000 // wall
+    pct = f'{scaled // 1000000}.{scaled % 1000000:06d}'
+    message = (f'{label}: the calls other than memory calls spun {pct}% of the window under the kernel lock '
+               f'(spin-cycles {total}, window-cycles {wall}; under 1%)')
+    if forced:
+        ok('MM-MIDCALL-OFFLOCK', message + ' (printed, not gated: forcing words)')
+    elif total * 100 >= wall:
+        fail('MM-MIDCALL-OFFLOCK', message)
+    else:
+        ok('MM-MIDCALL-OFFLOCK', message)
 
 
 def entry_offlock(pairs, wall, hz):
@@ -2060,9 +2100,12 @@ elif a.kind == 'build':
         ok('SMP-BUILD', fig + ('' if a.scaling == 'gate' or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
     # px166 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
     # three windows summed, printed (KLOCK-WAIT, KLOCK-HOLDS), never gated here (KLOCK-LEDGER is the ledger kind's)
-    snaps, locks = {}, {}
+    snaps, locks, snap_counts, snap_order = {}, {}, {}, []
     for mm in re.finditer(r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) begin\n(.*?)^BENCH KLOCK round=\1 '
                           r'jobs=\2 at=\3 end$', text, re.M | re.S):
+        key = (int(mm[1]), int(mm[2]), mm[3])
+        snap_counts[key] = snap_counts.get(key, 0) + 1
+        snap_order.append(key)
         snaps[(int(mm[1]), int(mm[2]), mm[3])] = klock_parse(mm[4])
         locks[(int(mm[1]), int(mm[2]), mm[3])] = lock_parse(mm[4])  # stage 3a, unit 2: the lock ledger, where it is
     if snaps:
@@ -2133,6 +2176,29 @@ elif a.kind == 'build':
                 ok('MM-BUILD-USE', txt + '; printed, not gated)')
     else:
         not_asked(['MM-OFF-KLOCK', 'MM-BUILD-USE'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
+
+    # The test build explicitly requests the strict row. A missing ledger
+    # is then unread evidence, never a shipped/unrequested interpretation.
+    if N == 1:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'one processor: the bound is the four-processor build')
+    elif not a.midcall:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'strict row not requested for this build')
+    else:
+        mid_pairs, mid_walls = [], []
+        order = [(r, at) for r, jobs, at in snap_order if jobs == 4]
+        events = [(int(r), at, edge) for r, jobs, at, edge in re.findall(
+            r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) (begin|end)$', text, re.M) if int(jobs) == 4]
+        want = [(r, at, edge) for r in range(3) for at in ('before', 'after') for edge in ('begin', 'end')]
+        valid = events == want and order == [(r, at) for r in range(3) for at in ('before', 'after')]
+        for r in range(3):
+            bk, ek = (r, 4, 'before'), (r, 4, 'after')
+            if snap_counts.get(bk) == 1 and snap_counts.get(ek) == 1 and snaps.get(bk) and snaps.get(ek):
+                mid_pairs.append((locks.get(bk), locks.get(ek)))
+                mid_walls.append(klock_delta(snaps[bk], snaps[ek])['wall'])
+            else:
+                valid = False
+        wall = sum(mid_walls) if valid and len(mid_walls) == 3 and all(w > 0 for w in mid_walls) else 0
+        midcall_offlock(mid_pairs, wall, 'four jobs', 3)
 
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
@@ -2790,6 +2856,19 @@ elif a.kind == 'memory':
                 fail('LOCK-WAIT', 'no lock ledger in /proc/pax-klock around the churn (no `lock-ranks` line)')
     else:
         fail('KLOCK-WAIT', f'{len(kreads)} reads of /proc/pax-klock, want the churn\'s two (0 and 1)')
+
+    if N == 1:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'one processor: the memory share is not asked')
+    elif not a.lockled:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'instrumented memory row not requested')
+    else:
+        p0, p1 = (klock_parse(kreads.get(r, '')) for r in (0, 1))
+        begin = re.findall(r'^SMP-MEM klock ([01]) begin$', text, re.M)
+        end = re.findall(r'^SMP-MEM klock ([01]) end$', text, re.M)
+        valid = begin == ['0', '1'] and end == ['0', '1']
+        pairs = [(lock_parse(kreads.get(0, '')), lock_parse(kreads.get(1, '')))] if p0 and p1 and valid else []
+        wall = klock_delta(p0, p1)['wall'] if pairs else 0
+        midcall_offlock(pairs, wall, 'the churn', 1, bool(FORCING))
 
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
