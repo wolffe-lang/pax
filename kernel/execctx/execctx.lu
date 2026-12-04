@@ -1,0 +1,367 @@
+//! execctx — processor-owned unpublished exec state. The kernel lock
+//! protects preparation/publication; a distinct, permanently mapped word
+//! protects memory-only construction. No process-area pointer crosses a gap.
+
+use frames
+use klock
+use paging
+use panic
+use percpu
+use sched
+use sync
+use testwords
+use tlb
+
+extern "c" let pax_exec_builds: *u64
+extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
+extern "c" fn pax_tree_zero(dst: u64, n: u64)
+
+pub const CPUS: u64 = 64
+pub const BYTES: u64 = 4096
+pub const ARG_FRAMES: u64 = 17
+pub const ARG_FIRST: u64 = 8
+pub const ARG_BYTES: u64 = 65536
+pub const PATH_AT: u64 = 65536
+pub const PH_AT: u64 = 512
+pub const PH_COUNT: u64 = 64
+pub const PH_BYTES: u64 = 56
+const PAGE: u64 = 4096
+
+pub const ROOT: u64 = 1
+const CALLER: u64 = 2
+const TID: u64 = 3
+const EPOCH: u64 = 4
+const ACTIVE: u64 = 5
+const ARG_COUNT: u64 = 6
+const ARG_USED: u64 = 7
+pub const ARGC: u64 = 25
+pub const ENVC: u64 = 26
+pub const AE: u64 = 27
+pub const EE: u64 = 28
+pub const PL: u64 = 29
+pub const FILE: u64 = 30
+pub const ENTRY: u64 = 31
+const LEADER: u64 = 32
+const OWNER: u64 = 33
+const OWNER_TID: u64 = 34
+const OLD_CR3: u64 = 35
+pub const INODE: u64 = 36
+pub const SIZE: u64 = 37
+pub const STACK_PAGES: u64 = 38
+pub const SP: u64 = 39
+pub const TOP: u64 = 40
+pub const PHDR: u64 = 41
+pub const PHENT: u64 = 42
+pub const PHNUM: u64 = 43
+pub const RUID: u64 = 44
+pub const RGID: u64 = 45
+pub const EUID: u64 = 46
+pub const EGID: u64 = 47
+pub const SECURE: u64 = 48
+pub const RANDOM0: u64 = 49
+pub const RANDOM1: u64 = 50
+pub const COMM0: u64 = 51
+pub const COMM1: u64 = 52
+pub const COMM_LEN: u64 = 53
+pub const KERNEL_ROOT: u64 = 54
+
+fn base() -> u64 {
+    let c = percpu.index()
+    if c >= CPUS {
+        panic.fail("execctx: unsupported processor", c)
+    }
+    // # Safety: the page-aligned array has CPUS permanently mapped BYTES-byte entries.
+    unsafe { pax_exec_builds as u64 + c * BYTES }
+}
+
+fn guard(ctx: u64) {
+    if ctx != base() {
+        panic.fail("execctx: context belongs to another processor", ctx)
+    }
+}
+
+fn rd(ctx: u64, k: u64) -> u64 {
+    // # Safety: internal callers bound k within this processor's mapped context page.
+    unsafe { ((ctx + k * 8) as *u64).read_volatile() }
+}
+
+fn wr(ctx: u64, k: u64, v: u64) {
+    // # Safety: as rd; only this non-scheduling processor writes its context.
+    unsafe { ((ctx + k * 8) as *u64).write_volatile(v) }
+}
+
+fn live(ctx: u64) {
+    guard(ctx)
+    if rd(ctx, ACTIVE) == 0 {
+        panic.fail("execctx: inactive context", ctx)
+    }
+}
+
+/// Metadata preparation occurs under the kernel lock, before any gap.
+pub fn begin() -> u64 {
+    if !klock.held_here() {
+        panic.fail("execctx: begin without the kernel lock", percpu.index())
+    }
+    let irq = sync.irq_save()
+    if sync.was_enabled(irq) {
+        panic.fail("execctx: begin with interrupts enabled", percpu.index())
+    }
+    sync.irq_restore(irq)
+    let ctx = base()
+    if rd(ctx, ACTIVE) != 0 || rd(ctx, 0) != 0 {
+        panic.fail("execctx: nested context", ctx)
+    }
+    let s = sched.self_slot()
+    let (tid, lead, owner, otid, cr3, epoch) = sched.mm_snapshot(s)
+    if tid == 0 {
+        panic.fail("execctx: missing caller identity", s)
+    }
+    var k: u64 = 0
+    while k < BYTES / 8 {
+        wr(ctx, k, 0)
+        k += 1
+    }
+    wr(ctx, CALLER, s)
+    wr(ctx, TID, tid)
+    wr(ctx, EPOCH, epoch)
+    wr(ctx, LEADER, lead)
+    wr(ctx, OWNER, owner)
+    wr(ctx, OWNER_TID, otid)
+    wr(ctx, OLD_CR3, cr3)
+    wr(ctx, KERNEL_ROOT, sched.pml4())
+    wr(ctx, ACTIVE, 1)
+    ctx
+}
+
+pub fn get(ctx: u64, k: u64) -> u64 {
+    live(ctx)
+    if k >= 64 {
+        panic.fail("execctx: metadata read outside header", k)
+    }
+    rd(ctx, k)
+}
+
+/// Public facts cannot forge the word, identity, frame vector or lifetime.
+pub fn put(ctx: u64, k: u64, v: u64) {
+    live(ctx)
+    if !(k >= 25 && k <= 31 || k >= 36 && k < 64) || k == KERNEL_ROOT {
+        panic.fail("execctx: write to private header field", k)
+    }
+    if !klock.held_here() && !tlb.holds(ctx) {
+        panic.fail("execctx: metadata write without ownership", ctx)
+    }
+    wr(ctx, k, v)
+}
+
+/// Only under klock; no slot or area is inspected by a memory island.
+pub fn same(ctx: u64) -> bool {
+    live(ctx)
+    if !klock.held_here() {
+        panic.fail("execctx: identity check without the kernel lock", ctx)
+    }
+    sched.mm_same(
+        rd(ctx, CALLER),
+        rd(ctx, TID),
+        rd(ctx, LEADER),
+        rd(ctx, OWNER),
+        rd(ctx, OWNER_TID),
+        rd(ctx, OLD_CR3),
+        rd(ctx, EPOCH),
+    )
+}
+
+pub fn hold(ctx: u64) -> u64 {
+    live(ctx)
+    if !klock.held_here() || tlb.held_by(ctx) != 0 {
+        panic.fail("execctx: build word not free under the kernel lock", ctx)
+    }
+    tlb.lock(ctx)
+}
+
+pub fn release(ctx: u64, saved: u64) {
+    live(ctx)
+    if !tlb.holds(ctx) {
+        panic.fail("execctx: giving an unheld build word", ctx)
+    }
+    tlb.unlock(ctx, saved)
+}
+
+/// A new-space access must name its actual private word and actual root.
+pub fn require_word(ctx: u64) {
+    live(ctx)
+    if !tlb.holds(ctx) {
+        panic.fail("execctx: memory without the build word", ctx)
+    }
+}
+
+/// User-space accesses require a real, registered nonzero pending PML4.
+pub fn require_space(ctx: u64, root: u64) {
+    require_word(ctx)
+    if root == 0 || rd(ctx, ROOT) != root {
+        panic.fail("execctx: memory names another pending root", root)
+    }
+}
+
+pub fn install_root(ctx: u64, root: u64) {
+    require_word(ctx)
+    if rd(ctx, ROOT) != 0 {
+        panic.fail("execctx: replacing a pending root", ctx)
+    }
+    if !klock.held_here() ||
+        root == 0 ||
+        root % PAGE != 0 ||
+        root == paging.live() ||
+        root == rd(ctx, KERNEL_ROOT) ||
+        tlb.user_of(root) != 0 {
+        panic.fail("execctx: invalid root registration", root)
+    }
+    wr(ctx, ROOT, root)
+}
+
+/// Stop advertising the root before its physical PML4 can be freed/reused.
+pub fn retire_root(ctx: u64) -> u64 {
+    live(ctx)
+    let root = rd(ctx, ROOT)
+    require_space(ctx, root)
+    wr(ctx, ROOT, 0)
+    root
+}
+
+pub fn arg_count(ctx: u64) -> u64 {
+    live(ctx)
+    rd(ctx, ARG_COUNT)
+}
+
+pub fn arg_address(ctx: u64, off: u64) -> u64 {
+    live(ctx)
+    if !klock.held_here() && !tlb.holds(ctx) {
+        panic.fail("execctx: argument access without ownership", ctx)
+    }
+    let i = off / PAGE
+    if i >= ARG_FRAMES || i >= rd(ctx, ARG_COUNT) {
+        panic.fail("execctx: argument offset outside owned frames", off)
+    }
+    let pa = rd(ctx, ARG_FIRST + i)
+    if pa == 0 || pa % PAGE != 0 {
+        panic.fail("execctx: invalid owned argument frame", pa)
+    }
+    pa + frames.hhdm() + off % PAGE
+}
+
+pub fn arg_byte(ctx: u64, off: u64) -> u64 {
+    let addr = arg_address(ctx, off)
+    // # Safety: arg_address proved the offset belongs to an owned mapped frame.
+    unsafe { (addr as *u8).read_volatile() as u64 }
+}
+
+/// Capture only after validation, without ever returning klock while global
+/// staging is live. Every partial allocation remains counted for cleanup.
+pub fn capture_args(ctx: u64, src: u64, used: u64, path: u64) -> bool {
+    live(ctx)
+    if !klock.held_here() || rd(ctx, ARG_COUNT) != 0 || used > ARG_BYTES || path >= PAGE {
+        panic.fail("execctx: invalid argument capture", ctx)
+    }
+    var i: u64 = 0
+    while i < ARG_FRAMES {
+        if testwords.exec_arg_fail(i) {
+            return false
+        }
+        let pa = frames.alloc() else 0
+        if pa == 0 {
+            return false
+        }
+        wr(ctx, ARG_FIRST + i, pa)
+        wr(ctx, ARG_COUNT, i + 1)
+        // # Safety: the fresh private frame is mapped whole in the HHDM.
+        unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
+        testwords.exec_arg_took()
+        i += 1
+    }
+    var k: u64 = 0
+    while k < used {
+        let n = if used - k < PAGE - k % PAGE { used - k } else { PAGE - k % PAGE }
+        let dst = arg_address(ctx, k)
+        // # Safety: source is the locked ARG_BYTES-byte staging range; dst owns n bytes of one frame.
+        unsafe { pax_tree_copy(dst, src + k, n) }
+        k += n
+    }
+    let dst = arg_address(ctx, PATH_AT)
+    // # Safety: the locked path range and private last frame each contain path + 1 bytes, including NUL.
+    unsafe { pax_tree_copy(dst, src + PATH_AT, path + 1) }
+    wr(ctx, ARG_USED, used)
+    true
+}
+
+pub fn args_release(ctx: u64) {
+    live(ctx)
+    if !klock.held_here() && !tlb.holds(ctx) {
+        panic.fail("execctx: argument free without ownership", ctx)
+    }
+    let count = rd(ctx, ARG_COUNT)
+    if count > ARG_FRAMES {
+        panic.fail("execctx: invalid argument frame count", count)
+    }
+    var i: u64 = 0
+    while i < count {
+        let pa = rd(ctx, ARG_FIRST + i)
+        if pa == 0 || pa % PAGE != 0 {
+            panic.fail("execctx: invalid argument frame at release", pa)
+        }
+        // # Safety: the vector owns this whole frame until the free below; erase staged bytes first.
+        unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
+        frames.free(pa)
+        wr(ctx, ARG_FIRST + i, 0)
+        testwords.exec_arg_gave()
+        i += 1
+    }
+    wr(ctx, ARG_COUNT, 0)
+}
+
+pub fn ph_put(ctx: u64, i: u64, off: u64, v: u64) {
+    live(ctx)
+    if !klock.held_here() || i >= PH_COUNT || off > PH_BYTES - 8 || off % 8 != 0 {
+        panic.fail("execctx: invalid program-header snapshot", i)
+    }
+    // # Safety: 64 * 56 bytes at PH_AT ends exactly at this context page's end; off is aligned and bounded.
+    unsafe { ((ctx + PH_AT + i * PH_BYTES + off) as *u64).write_volatile(v) }
+}
+
+pub fn ph_get(ctx: u64, i: u64, off: u64, n: u64) -> u64 {
+    live(ctx)
+    if i >= PH_COUNT || n == 0 || n > 8 || off > PH_BYTES - n {
+        panic.fail("execctx: invalid cached program-header read", i)
+    }
+    let at = ctx + PH_AT + i * PH_BYTES + off
+    var value: u64 = 0
+    var j = n
+    while j > 0 {
+        j -= 1
+        // # Safety: the bounds above keep each byte inside this context's cached header.
+        let b = unsafe { ((at + j) as *u8).read_volatile() } as u64
+        value = value * 256 + b
+    }
+    value
+}
+
+pub fn finish(ctx: u64, published: bool) {
+    live(ctx)
+    if !klock.held_here() ||
+        tlb.held_by(ctx) != 0 ||
+        rd(ctx, ARG_COUNT) != 0 ||
+        rd(ctx, FILE) != 0 {
+        panic.fail("execctx: unfinished ownership at context release", ctx)
+    }
+    let root = rd(ctx, ROOT)
+    if published && (root == 0 || root != paging.live()) || !published && root != 0 {
+        panic.fail("execctx: unfinished pending root", root)
+    }
+    var i: u64 = 0
+    while i < ARG_FRAMES {
+        if rd(ctx, ARG_FIRST + i) != 0 {
+            panic.fail("execctx: argument frame survived release", i)
+        }
+        i += 1
+    }
+    wr(ctx, ROOT, 0)
+    wr(ctx, ACTIVE, 0)
+}

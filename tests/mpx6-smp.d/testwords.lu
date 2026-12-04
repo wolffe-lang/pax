@@ -1273,3 +1273,10 @@ pub fn stop_held(pid: u64) -> bool {
     let (ms, p, t) = unsafe { (stoplate, late_pid, late_tsc) }
     ms != 0 && p == pid && tsc() - t < per_ms() * ms
 }
+
+
+/// Private exec argument allocation controls; inert without the test build.
+pub fn exec_arg_fail(_at: u64) -> bool { false }
+pub fn exec_arg_took() {}
+pub fn exec_arg_gave() {}
+pub fn exec_pause(_tid: u64, _phase: u64) {}

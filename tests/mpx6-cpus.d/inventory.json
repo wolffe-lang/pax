@@ -672,6 +672,13 @@
     "let s = sync.acquire(sync.console())"
   ],
   [
+    "irq-save",
+    "kernel/execctx/execctx.lu",
+    105,
+    "begin",
+    "let irq = sync.irq_save()"
+  ],
+  [
     "global",
     "kernel/ext2/ext2.lu",
     402,
@@ -3630,6 +3637,13 @@
     "boot/sched.S",
     288,
     "pax_tlb_batches",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    294,
+    "pax_exec_builds",
     ".section .bss"
   ],
   [
