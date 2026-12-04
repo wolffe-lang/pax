@@ -808,6 +808,75 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
     sched.mm_take_last(sched.self_slot())
 }
 
+/// A selected pre-effect boundary. No area, descriptor, path scratch or
+/// user-derived pointer is resolved before this returns its word. Only scalar
+/// caller identity crosses a wait, which uses the existing reservation policy.
+fn mm_take_restart(nr: u64) -> (u64, u64) {
+    let s = sched.self_slot()
+    let (tid, lead, owner, otid, cr3, epoch) = sched.mm_snapshot(s)
+    var round: u64 = 1
+    while round <= ENTRY_ROUNDS {
+        if !sched.mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+            return (0, 0)
+        }
+        let (w, saved, h, g, t) = sched.mm_try(s)
+        if h == 0 {
+            return (w, saved)
+        }
+        klock.give_for_call()
+        sched.mm_wait_free(h, g, t)
+        klock.take_after_call()
+        sched.ambient_resume()
+        round += 1
+    }
+    if !sched.mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+        return (0, 0)
+    }
+    sched.mm_take_last(s)
+}
+
+/// Only bounded stat and directory copies, never a blanket dispatch take.
+fn stat_nr(nr: u64) -> bool {
+    nr == SYS_FSTAT ||
+        nr == SYS_STAT ||
+        nr == SYS_LSTAT ||
+        nr == SYS_NEWFSTATAT ||
+        nr == SYS_STATX ||
+        nr == SYS_GETDENTS64
+}
+
+/// Resolve the caller and path/descriptor state after the pre-effect wait.
+/// Filesystem work remains under the kernel lock; inner user copies nest.
+/// No branch here hands off a scheduler frame or acquires a network word.
+fn stat_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    if !stat_nr(nr) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    let a0 = if nr == SYS_STAT || nr == SYS_LSTAT { r0 } else { int32(r0) }
+    var r: u64 = 0
+    if nr == SYS_FSTAT {
+        r = files.fstat(a, pml4, a0, a1)
+    } else if nr == SYS_STAT {
+        r = files.fstatat(a, pml4, AT_FDCWD, a0, a1, 0)
+    } else if nr == SYS_LSTAT {
+        r = files.fstatat(a, pml4, AT_FDCWD, a0, a1, AT_SYMLINK_NOFOLLOW)
+    } else if nr == SYS_NEWFSTATAT {
+        r = files.fstatat(a, pml4, a0, a1, a2, int32(a3))
+    } else if nr == SYS_STATX {
+        r = files.statx(a, pml4, a0, a1, int32(a2), a4)
+    } else {
+        r = files.getdents(a, pml4, a0, a1, a2)
+    }
+    sched.mm_give(w, saved)
+    r
+}
+
 /// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
 /// `munmap` and `mprotect`, holding the space's mm word (`mm_take_entry`,
 /// under the kernel lock). The fallback rule, decided once under
@@ -2437,6 +2506,9 @@ pub fn end_reset() -> never {
 
 /// Every call that answers in place: the result for %rax.
 fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+    if stat_nr(nr) {
+        return stat_call(nr, r0, a1, a2, a3, a4)
+    }
     let a = area()
     let pml4 = paging.live()
     // The calls whose first argument is an int (a descriptor), read as
@@ -2475,24 +2547,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_LSEEK {
         return files.lseek(a, a0, a1, int32(a2))
-    }
-    if nr == SYS_FSTAT {
-        return files.fstat(a, pml4, a0, a1)
-    }
-    if nr == SYS_STAT {
-        return files.fstatat(a, pml4, AT_FDCWD, a0, a1, 0)
-    }
-    if nr == SYS_LSTAT {
-        return files.fstatat(a, pml4, AT_FDCWD, a0, a1, AT_SYMLINK_NOFOLLOW)
-    }
-    if nr == SYS_NEWFSTATAT {
-        return files.fstatat(a, pml4, a0, a1, a2, int32(a3))
-    }
-    if nr == SYS_STATX {
-        return files.statx(a, pml4, a0, a1, int32(a2), a4)
-    }
-    if nr == SYS_GETDENTS64 {
-        return files.getdents(a, pml4, a0, a1, a2)
     }
     if nr == SYS_IOCTL {
         // px13: the console answers the terminal ioctls; a request it
