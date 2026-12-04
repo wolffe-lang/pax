@@ -958,6 +958,13 @@ pub fn is_open(a: u64, fd: u64) -> bool {
     kind(a, fd) != K_CLOSED
 }
 
+/// A regular tree file only: excludes sockets, devices, synthetic snapshots
+/// and cross-space memory descriptors. Called under the kernel lock before
+/// an entry wait, then checked again after that wait before any file effect.
+pub fn regular(a: u64, fd: u64) -> bool {
+    kind(a, fd) == K_FILE
+}
+
 /// What a `write` to descriptor `fd` reaches (kernel/user's `write`):
 /// 1 the console (kernel/user sends the bytes), 0 a sink that swallows
 /// them (/dev/null), 2 nothing writable (-EBADF), 3 a pipe or a socket
