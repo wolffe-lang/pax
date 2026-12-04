@@ -13,7 +13,7 @@ def executable(body):
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return'),('execctx','begin'),('execctx','same'),('execctx','require_space'),('execctx','capture_args'),('execctx','args_release'),('elf','snapshot_exec'),('paging','free_user_private'),('process','prepare_exec'),('process','drop_prepared_file'),('process','refresh_exec_credentials')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return'),('execctx','begin'),('execctx','same'),('execctx','require_space'),('execctx','capture_args'),('execctx','args_release'),('elf','snapshot_exec'),('paging','free_user_private'),('process','prepare_exec'),('process','drop_prepared_file'),('process','refresh_exec_credentials'),('tlbmail','pending'),('tlbmail','complete')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')

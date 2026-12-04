@@ -56,7 +56,7 @@ use log
 use panic
 use percpu
 use sync
-use tlb
+use tlbmail
 
 extern "c" fn pax_rdtsc() -> u64
 /// Stage 3a, unit 2 (§13 (b)): kernel/klock's OWNER word (the holder's index + 1, 0 when free), read as a wait begins.
@@ -1435,7 +1435,11 @@ fn exec_mark(mark: u64, tid: u64) -> bool {
 fn exec_wait(which: u64, mask: u64) {
     let until = tsc() + per_ms() * 2000
     while exec_load(which) & mask != mask {
-        tlb.answer()
+        let r = tlbmail.pending()
+        if r != 0 {
+            let _test = op(r)
+            tlbmail.complete(r)
+        }
         if tsc() >= until {
             exec_timeout()
             return
