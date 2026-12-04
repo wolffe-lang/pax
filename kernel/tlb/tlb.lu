@@ -456,7 +456,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     while i < cnt {
         let r = record(i)
         if r != me && runs(i, r) && (all || percpu.get(r, percpu.LOADED_CR3) == pml4) {
-            percpu.put(r, percpu.TLB_VA, va)
+            percpu.put(r, percpu.TLB_VA, if op == RANGE && !all { va - PAGE } else { va })
             percpu.put(r, percpu.TLB_PML4, pml4)
             percpu.put(r, percpu.TLB_REQ, g << 8 | op)
             ipi.send(percpu.get(r, percpu.APIC), VECTOR)
