@@ -14,7 +14,9 @@
  *                 a process that called PTRACE_TRACEME, its tracer a user
  *                 (the same user, with and without no_new_privs) or root;
  *                 the tracer reports the exec stop, its PTRACE_CONT and the
- *                 end; then a user's PTRACE_ATTACH to its own child once
+ *                 end; the same with PTRACE_SEIZE (and PTRACE_O_TRACEEXEC)
+ *                 by a user and by root before the exec; then a user's
+ *                 PTRACE_ATTACH to its own child once
  *                 that child has exec'd a set-ID file (the `w:TAG` form)
  *   sid w:TAG GO READY  as `h:TAG`, then a byte to descriptor READY and a
  *                 wait for one on descriptor GO
@@ -259,6 +261,58 @@ static void traced(const char *tag, int tracer, int nnp, const char *file)
     if (st != 0) say("trace %s: status %d\n", tag, st);
 }
 
+/* One seized case: a tracer (uid -1: root) forks a tracee, which becomes
+ * user 1000 (under a root tracer) and says so on a pipe; the tracer then
+ * attaches with PTRACE_SEIZE and PTRACE_O_TRACEEXEC and lets it exec FILE;
+ * the exec'd program says who it became (`h:TAG`); the tracer says the exec
+ * event stop's wait status, what PTRACE_CONT answered and the end. */
+static void seized(const char *tag, int tracer, const char *file)
+{
+    char path[300], htag[64];
+    snprintf(path, sizeof path, "%s/%s", DIR, file);
+    snprintf(htag, sizeof htag, "h:%s", tag);
+    pid_t a = fork();
+    if (a < 0) { say("! fork: %d\n", errno); return; }
+    if (a == 0) {
+        if (tracer >= 0) become(tracer, tracer, 0, NULL);
+        int go[2], ready[2];
+        if (pipe(go) != 0 || pipe(ready) != 0) { say("! pipe: %d\n", errno); _exit(97); }
+        pid_t t = fork();
+        if (t < 0) { say("! fork: %d\n", errno); _exit(97); }
+        if (t == 0) {
+            close(go[1]);
+            close(ready[0]);
+            if (tracer < 0) become(1000, 1000, 0, NULL);
+            char b = 0;
+            if (write(ready[1], "x", 1) != 1 || read(go[0], &b, 1) != 1) _exit(97);
+            char *av[] = { path, htag, NULL };
+            char *ev[] = { NULL };
+            execve(path, av, ev);
+            say("seize %s: execve %s: %d\n", tag, file, -errno);
+            _exit(98);
+        }
+        close(go[0]);
+        close(ready[1]);
+        char b = 0;
+        if (read(ready[0], &b, 1) != 1) { say("seize %s: the child said nothing\n", tag); _exit(97); }
+        long r = rc(SYS_ptrace, PTRACE_SEIZE, t, 0, PTRACE_O_TRACEEXEC, 0);
+        if (write(go[1], "x", 1) != 1) { say("! write: %d\n", errno); _exit(97); }
+        if (r != 0) {
+            say("seize %s: %ld\n", tag, r);
+            say("seize %s: end %d\n", tag, reap(t));
+            _exit(0);
+        }
+        int stop = 0, end = 0;
+        if (waitpid(t, &stop, 0) != t) { say("! waitpid: %d\n", errno); _exit(97); }
+        long cont = rc(SYS_ptrace, PTRACE_CONT, t, 0, 0, 0);
+        if (waitpid(t, &end, 0) != t) { say("! waitpid: %d\n", errno); _exit(97); }
+        say("seize %s: stop %d cont %ld end %d\n", tag, stop, cont, end);
+        _exit(0);
+    }
+    int st = reap(a);
+    if (st != 0) say("seize %s: status %d\n", tag, st);
+}
+
 /* A user's PTRACE_ATTACH to its own child once the child has exec'd the
  * set-ID FILE and said who it became (`w:TAG`, which then waits for a
  * byte). */
@@ -322,6 +376,8 @@ static int traced_cases(void)
     traced("traced-user-nnp-u0", 1000, 1, "u0");
     traced("traced-root-u0", -1, 0, "u0");
     traced("traced-root-ug", -1, 0, "ug");
+    seized("seized-user-u0", 1000, "u0");
+    seized("seized-root-u0", -1, "u0");
     attach_after("attach-after-setid", "u0");
     say("sid: done\n");
     return 0;
