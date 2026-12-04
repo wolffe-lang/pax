@@ -208,6 +208,24 @@ static void ex_alloc_failures(void) {
     if (fd[1] >= 0) sc(NR_CLOSE,fd[1],0,0);
     if ((L)canary > 0) sc(NR_MUNMAP,canary,4096,0);
 }
+/* A reading, never a gate, after the thread-end one: a child whose main thread execs `/bin/smpprobe noop` while its
+   second thread spins, so the exec ends that sibling in place and builds nothing beside it; its free memory read as
+   the other cases' are. Against the thread-end reading it says whether the pair's 16 kB follows a sibling ended by an
+   exec. */
+static void ex_exec_end(void) {
+    ex_begin("execend"); EX->ready = 0;
+    L c = fork();
+    if (c == 0) {
+        struct thr t;
+        if (spawn(&t, ex_spin, 0) <= 0 || !await(&EX->ready, 1000)) exit_group(114);
+        char *argv[] = { "/bin/smpprobe", "noop", 0 };
+        sc(NR_EXECVE, argv[0], argv, envp);
+        exit_group(115);
+    }
+    int st = -1; L w = c > 0 ? wait4(c, &st, 0, 0) : -1;
+    int quiet = ex_quiet();
+    ex_dump("execend", "after"); ex_done("execend", w == c ? c : -1, st, quiet); ex_frames("execend");
+}
 static void row_execspace(void) {
     EX = shared_page();
     if ((L)EX <= 0) { say("FAIL execspace shared page"); return; }
@@ -218,5 +236,6 @@ static void row_execspace(void) {
     else { say("SMP-EXEC pair not-asked cpus 1"); say("SMP-EXEC death not-asked cpus 1"); }
     ex_alloc_failures();
     ex_thread_end(); /* last: whatever it leaves cannot reach the alloc case's exact reading */
+    ex_exec_end();
     say("SMP-EXEC done");
 }
