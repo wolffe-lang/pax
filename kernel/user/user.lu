@@ -1873,6 +1873,9 @@ pub fn syscall(f: u64) -> u64 {
     if stopped != 0 { return stopped }
     let g = serve(f)
     sched.syscall_ends(c)
+    if g == f && sched.self_slot() == c && sched.ended_here() {
+        return sched.leave_ended(g)
+    }
     if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
 }
 
@@ -3275,6 +3278,9 @@ export fn pax_trace_resume_syscall(f: u64) -> u64 {
     trace_state.set_phase(c, 2)
     let g = serve(f)
     sched.syscall_ends(c)
+    if g == f && sched.self_slot() == c && sched.ended_here() {
+        return hand_back(signal.on_return(sched.leave_ended(g)))
+    }
     let out = if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
     hand_back(signal.on_return(out)) // px166: the kernel lock, as `pax_interrupt` leaves it
 }
