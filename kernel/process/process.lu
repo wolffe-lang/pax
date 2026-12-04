@@ -1495,7 +1495,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         free_exec(ctx)
         return prepared
     }
-    if !build_exec(ctx, true) {
+    if !build_exec(ctx, false) {
         free_exec(ctx)
         return NEG_ENOMEM
     }
