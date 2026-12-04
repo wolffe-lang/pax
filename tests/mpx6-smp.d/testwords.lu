@@ -679,6 +679,14 @@ fn rank_report(c: u64) {
     log.put("testwords: LOCK-RANK cpu ")
     log.dec(c as int)
     // stage 3a, unit 2: kinds 5 (h: the space's PML4) and 6 (no word) name no held word
+    if k == 7 {
+        log.put(" violated pending exec ownership: context ")
+        log.hex(w)
+        log.put(" root ")
+        log.hex(h)
+        log.end()
+        panic.fail("exec build: memory without its registered build word, cpu ", c)
+    }
     if k == 5 {
         log.put(" wrote a user page table of the space at ")
         log.hex(h)
@@ -940,7 +948,11 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     if !lockled.active() {
         return at
     }
-    var n = put_b(base, put_s(base, at, if lockled.checked() { "lock-ranks checked" } else { "lock-ranks off" }), 10)
+    var n = put_b(
+        base,
+        put_s(base, at, if lockled.checked() { "lock-ranks checked" } else { "lock-ranks off" }),
+        10,
+    )
     // stage 3a, unit 2: the mm class's holds by the call that held them (mmap, mprotect, munmap, brk), summed over the
     // processors; amendment 11: first, before the words' lines, so the page always holds them (row 12 was unread in
     // the build when they came after)
@@ -1029,6 +1041,29 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " deferred "), odef)
     n = put_dec(base, put_s(base, n, " healed "), oheal)
     n = put_b(base, n, 10)
+    var bc: u64 = 0
+    var bb: u64 = 0
+    var ba: u64 = 0
+    var bf: u64 = 0
+    var live_builds: u64 = 0
+    var bo: u64 = 0
+    var cpu: u64 = 0
+    while cpu < MAXCPU && (cpu == 0 || cpu < ipi.count()) {
+        bc += lockled.build_stat(cpu, 0)
+        bb += lockled.build_stat(cpu, 1)
+        ba += lockled.build_stat(cpu, 2)
+        bf += lockled.build_stat(cpu, 3)
+        live_builds += lockled.build_stat(cpu, 4)
+        bo += lockled.build_stat(cpu, 5)
+        cpu += 1
+    }
+    n = put_dec(base, put_s(base, n, "execbuild checks "), bc)
+    n = put_dec(base, put_s(base, n, " off "), bo)
+    n = put_dec(base, put_s(base, n, " bad "), bb)
+    n = put_dec(base, put_s(base, n, " allocated "), ba)
+    n = put_dec(base, put_s(base, n, " freed "), bf)
+    n = put_dec(base, put_s(base, n, " active "), live_builds)
+    n = put_b(base, n, 10)
     // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
     // count; the longest hold and the longest wait the largest, with the processor of that wait
     var w: u64 = 0
@@ -1110,7 +1145,11 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
                 n = put_dec(base, put_s(base, n, " hold "), lockled.count(c, w, lockled.HOLD))
                 n = put_dec(base, put_s(base, n, " longest "), lockled.count(c, w, lockled.LONGEST))
                 n = put_dec(base, put_s(base, n, " slow "), lockled.count(c, w, lockled.SLOW))
-                n = put_dec(base, put_s(base, n, " longwait "), lockled.count(c, w, lockled.LONGWAIT))
+                n = put_dec(
+                    base,
+                    put_s(base, n, " longwait "),
+                    lockled.count(c, w, lockled.LONGWAIT),
+                )
                 n = put_b(base, n, 10)
             }
             c += 1
@@ -1277,6 +1316,6 @@ pub fn stop_held(pid: u64) -> bool {
 
 /// Private exec argument allocation controls; inert without the test build.
 pub fn exec_arg_fail(_at: u64) -> bool { false }
-pub fn exec_arg_took() {}
-pub fn exec_arg_gave() {}
+pub fn exec_arg_took() { lockled.build_arg(true) }
+pub fn exec_arg_gave() { lockled.build_arg(false) }
 pub fn exec_pause(_tid: u64, _phase: u64) {}

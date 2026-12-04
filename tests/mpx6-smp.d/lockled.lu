@@ -49,6 +49,7 @@ extern "c" fn pax_rdtsc() -> u64
 extern "c" let pax_sched_locks: *u64
 /// kernel/klock's OWNER (this processor's index + 1 while it holds the lock) and DEPTH, read for kind 6.
 extern "c" let pax_klock: *u64
+extern "c" let pax_exec_builds: *u64
 
 pub const WORDS: u64 = 11 // stage 3a, unit 2: kernel/sync's eight, shoot, frames and the mm class
 pub const SHOOT: u64 = 8
@@ -94,8 +95,17 @@ const MMO: u64 = 31 // fifteen words: the waits off the lock, their cycles, the 
 // read, the fallbacks to a wait under the lock; amendment 12: the tries refused after a wait, those that took a word
 // other than the one waited for, and the word of the last busy try; amendment 13: the entries served at rounds 1-4, the
 // tries after a wait not served, the deferrals to another thread's reservation and the stale reservations healed
-const CPU_WORDS: u64 = 156 // eleven rows of ten, then forty-six of its own: 1248 bytes
-const PER_PAGE: u64 = 3 // processors to a page (3744 bytes)
+const CPU_WORDS: u64 = 164 // eleven ten-word rows plus fifty-four private words: 1312 bytes
+// Private pending roots and counters use previously unused row padding.
+const BUILD_ROOT: u64 = 46
+const BUILD_WORD: u64 = 47
+const BUILD_ACTIVE: u64 = 48
+const BUILD_CHECKS: u64 = 49
+const BUILD_BAD: u64 = 50
+const BUILD_ARG_ALLOC: u64 = 51
+const BUILD_ARG_FREE: u64 = 52
+const BUILD_OFF: u64 = 53
+const PER_PAGE: u64 = 3 // processors to a page (3936 bytes)
 pub const PAGES: u64 = 22 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
@@ -223,7 +233,7 @@ fn tsc() -> u64 {
 }
 
 fn rd(a: u64) -> u64 {
-    // # Safety: a word of the ledger's pages (taken at the boot, through the HHDM).
+    // # Safety: a ledger-page word, or a validated permanently mapped private build word.
     unsafe { (a as *u64).read_volatile() }
 }
 
@@ -631,6 +641,160 @@ pub fn at_switch(c: u64) {
 /// parent's records no space, and its writes are kind 5): the pair recorded for kind 5 (dropped at the word's give,
 /// `gave_tlb`). A full table records nothing more: kind 5
 /// then names a write the record could not hold, which is red and read as red.
+fn kernel_owned(c: u64) -> bool {
+    // # Safety: permanently mapped kernel lock words; owner/depth are aligned scalar reads.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    // # Safety: the adjacent depth word of that same lock record.
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    owner == c + 1 && depth != 0
+}
+
+fn expected_build_word(c: u64) -> u64 {
+    // # Safety: c < MAXCPU; the fixed 4096-byte contexts are permanently mapped.
+    unsafe { pax_exec_builds as u64 + c * 4096 }
+}
+
+fn build_error(c: u64, word: u64, pml4: u64) {
+    add(own(c, BUILD_BAD), 1)
+    if rd(own(c, VKIND)) == 0 {
+        note(c, 7, word, pml4)
+    }
+}
+
+pub fn build_register(word: u64, pml4: u64, active: bool) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU { return }
+    if word != expected_build_word(c) {
+        build_error(c, word, pml4)
+        return
+    }
+    if !kernel_owned(c) && rd(word) != c + 1 ||
+        !active && (!kernel_owned(c) || rd(word) != 0) ||
+        pml4 != 0 &&
+            (
+                !active ||
+                    !kernel_owned(c) ||
+                    rd(word) != c + 1 ||
+                    percpu.get(percpu.mine(), percpu.LOADED_CR3) == pml4
+            ) {
+        build_error(c, word, pml4)
+        return
+    }
+    if active && pml4 != 0 {
+        var other: u64 = 0
+        while other < MAXCPU {
+            if other != c &&
+                rd(own(other, BUILD_ACTIVE)) != 0 &&
+                rd(own(other, BUILD_ROOT)) == pml4 {
+                build_error(c, word, pml4)
+                return
+            }
+            other += 1
+        }
+    }
+    if !active && rd(own(c, BUILD_ARG_ALLOC)) != rd(own(c, BUILD_ARG_FREE)) {
+        build_error(c, word, pml4)
+    }
+    wr(own(c, BUILD_WORD), word)
+    wr(own(c, BUILD_ROOT), pml4)
+    wr(own(c, BUILD_ACTIVE), if active { 1 } else { 0 })
+}
+
+/// Update the existing pair when root creation replaces the zero-root token.
+/// Never append a duplicate word that could survive its matching unlock.
+pub fn build_for(word: u64, pml4: u64) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU { return }
+    if word != expected_build_word(c) ||
+        rd(own(c, BUILD_WORD)) != word ||
+        rd(own(c, BUILD_ACTIVE)) == 0 ||
+        rd(own(c, BUILD_ROOT)) != pml4 ||
+        rd(word) != c + 1 {
+        build_error(c, word, pml4)
+        return
+    }
+    let n = rd(own(c, MPN))
+    var i: u64 = 0
+    while i < n {
+        if rd(own(c, MW + i)) == word {
+            wr(own(c, MP + i), pml4)
+            return
+        }
+        i += 1
+    }
+    if n >= SLOTS {
+        build_error(c, word, pml4)
+        return
+    }
+    mm_for(word, pml4)
+}
+
+fn build_held(c: u64, word: u64, pml4: u64) -> bool {
+    if word == 0 || rd(word) != c + 1 { return false }
+    let n = rd(own(c, MPN))
+    var i: u64 = 0
+    while i < n {
+        if rd(own(c, MW + i)) == word && rd(own(c, MP + i)) == pml4 { return true }
+        i += 1
+    }
+    false
+}
+
+pub fn at_build(word: u64, pml4: u64) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || !checked() { return }
+    add(own(c, BUILD_CHECKS), 1)
+    if !kernel_owned(c) { add(own(c, BUILD_OFF), 1) }
+    if word != expected_build_word(c) ||
+        rd(own(c, BUILD_ACTIVE)) == 0 ||
+        rd(own(c, BUILD_WORD)) != word ||
+        rd(own(c, BUILD_ROOT)) != pml4 ||
+        !build_held(c, word, pml4) ||
+        !kernel_owned(c) && rd(own(c, MMN)) != 1 {
+        build_error(c, word, pml4)
+    }
+}
+
+pub fn build_arg(took: bool) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU { return }
+    if rd(own(c, BUILD_ACTIVE)) == 0 {
+        build_error(c, expected_build_word(c), 0)
+        return
+    }
+    if took {
+        add(own(c, BUILD_ARG_ALLOC), 1)
+    } else {
+        if rd(own(c, BUILD_ARG_FREE)) >= rd(own(c, BUILD_ARG_ALLOC)) {
+            build_error(c, expected_build_word(c), 0)
+        }
+        add(own(c, BUILD_ARG_FREE), 1)
+    }
+}
+
+pub fn build_stat(c: u64, which: u64) -> u64 {
+    if d() == 0 || c >= MAXCPU { return 0 }
+    if which == 0 { return rd(own(c, BUILD_CHECKS)) }
+    if which == 1 { return rd(own(c, BUILD_BAD)) }
+    if which == 2 { return rd(own(c, BUILD_ARG_ALLOC)) }
+    if which == 3 { return rd(own(c, BUILD_ARG_FREE)) }
+    if which == 4 { return rd(own(c, BUILD_ACTIVE)) }
+    if which == 5 { return rd(own(c, BUILD_OFF)) }
+    0
+}
+
+fn pending_word(pml4: u64) -> (bool, u64) {
+    if pml4 == 0 { return (false, 0) }
+    var c: u64 = 0
+    while c < MAXCPU {
+        if rd(own(c, BUILD_ACTIVE)) != 0 && rd(own(c, BUILD_ROOT)) == pml4 {
+            return (true, rd(own(c, BUILD_WORD)))
+        }
+        c += 1
+    }
+    (false, 0)
+}
+
 pub fn mm_for(w: u64, pml4: u64) {
     let c = percpu.index()
     if d() == 0 || c >= MAXCPU {
@@ -661,15 +825,27 @@ fn drop_record(c: u64, w: u64) {
 
 /// Stage 3a, unit 2: kernel/paging's `map_user`, `unmap` and `protect_user`, before they write the space at `pml4` for
 /// `va`; `other` is kernel/tlb's `user_of(pml4)` (another processor running in it, its index + 1, or 0). A user-half
-/// address of a space some processor has loaded, written holding no mm word recorded for that space, is kind 5. The
-/// kernel half is the kernel lock's; a space no processor has loaded is still being built (an exec's, a fork's) or
-/// already torn down (a reap), and no one else can reach it.
+/// address of a live space without its recorded word is kind 5. A registered pending exec root must name its
+/// actual held build word even before a processor loads it; an unregistered unloaded root is exempt only under
+/// the kernel lock for legacy spawn/fork/reap. Off-lock unloaded writes without registration are kind 7.
 pub fn at_table(pml4: u64, va: u64, other: u64) {
     let c = percpu.index()
     if d() == 0 || c >= MAXCPU || !checked() || va >= KERNEL_HALF {
         return
     }
+    if pml4 == 0 {
+        build_error(c, 0, pml4)
+        return
+    }
+    let (pending, word) = pending_word(pml4)
+    if pending {
+        if !build_held(c, word, pml4) { build_error(c, word, pml4) }
+        return
+    }
     if other == 0 && percpu.get(percpu.mine(), percpu.LOADED_CR3) != pml4 {
+        // Only legacy spawn/fork/reap may use the unloaded-space exemption,
+        // continuously under klock. Off-lock pending roots must be registered.
+        if !kernel_owned(c) { build_error(c, 0, pml4) }
         return
     }
     let n = rd(own(c, MPN))
