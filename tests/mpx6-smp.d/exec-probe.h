@@ -54,15 +54,17 @@ static int ex_quiet(void) {
         nap(1000000);
     }
 }
-/* A builder waits off the kernel lock with interrupts off, so a waiter that shares its processor runs only after it:
-   the look after the deadline still counts, and only a reading that never came is a timeout. */
+/* A builder waits in its island off the kernel lock with interrupts off. The kernel ignores sched_setaffinity, so
+   nothing pins a thread; an observer that slept would wait for a timer tick the waiting builder's processor may be the
+   one to give. So an observer stays runnable, yielding between looks, and the scheduler runs it on a processor no
+   builder holds. The look after the deadline still counts; only a reading that never came is a timeout. */
 static int ex_wait_phase(U pair, U active, int death, U ms) {
     U end = rdtsc() + cycles_of_ms(ms);
     for (;;) {
         struct ex_stats s;
         if (ex_read(&s) && (death ? s.death == 1 : s.pair == pair && s.active == active)) return 1;
         if (rdtsc() >= end) return 0;
-        nap(1000000);
+        yield();
     }
 }
 static void ex_dump(const char *name, const char *phase) {
@@ -77,7 +79,6 @@ static void ex_begin(const char *name) {
     ex_dump(name, "before");
     ex_free0 = memfree_kb();
 }
-static int ex_pin(U cpu) { U mask = 1ul << cpu; return sc(NR_SETAFFINITY, 0, sizeof mask, &mask) == 0; }
 static void ex_run(int b) {
     char *path = b ? "/bin/smpexecb" : "/bin/smpexeca";
     char *argv[] = { path, "exec-signature", b ? "B" : "A", b ? "BBBBBBBBBBBBBBBB" : "AAAAAAAAAAAAAAAA", 0 };
@@ -89,11 +90,15 @@ static void ex_done(const char *name, L pid, int status, int quiet) {
     struct ln l; l.n = 0; ls(&l, "SMP-EXEC "); ls(&l, name); ls(&l, " done pid ");
     ld(&l, pid > 0 ? (U)pid : 0); ls(&l, " status "); lx(&l, (U)status); ls(&l, " quiet "); ld(&l, quiet); le(&l);
 }
-/* A reading, not a gate: free memory at the case's begin and after its wait4 and quiescence. */
+/* Free memory at the case's begin, after its wait4 and quiescence, and once more 300 ms on after another reap: an
+   ended thread's slot and stack go at a later reap, so the late reading is the one held to the begin's. */
 static void ex_frames(const char *name) {
     U after = memfree_kb();
+    nap(300000000);
+    int st; wait4(-1, &st, WNOHANG, 0);
+    U late = memfree_kb();
     struct ln l; l.n = 0; ls(&l, "SMP-EXEC "); ls(&l, name); ls(&l, " frames free-before "); ld(&l, ex_free0);
-    ls(&l, " free-after "); ld(&l, after); le(&l);
+    ls(&l, " free-after "); ld(&l, after); ls(&l, " free-late "); ld(&l, late); le(&l);
 }
 static void ex_ordinary(int b) {
     const char *name = b ? "ordinary-b" : "ordinary-a";
@@ -104,12 +109,10 @@ static void ex_ordinary(int b) {
     int quiet = ex_quiet();
     ex_dump(name, "after"); ex_done(name, w == c ? c : -1, st, quiet); ex_frames(name);
 }
-/* The later builder, B, on processor 1. A waits in its island with interrupts off on processor 0, which the parent
-   shares, so the parent cannot admit B: B admits itself once it reads A's island entry (entered 1) with A's context
-   the only one active, after A's private capture and before B's own staging. */
+/* The later builder, B. A waits in its island with interrupts off, so B admits itself: once it reads A's island entry
+   (entered 1) with A's context the only one active, after A's private capture and before B's own staging. */
 static void ex_late(void *unused) {
     (void)unused;
-    if (!ex_pin(1)) exit_group(112);
     sc(110, EX_ARM_B, 0, 0);
     EX->ready = 1;
     if (!ex_wait_phase(1, 1, 0, 3000)) exit_group(113);
@@ -124,7 +127,7 @@ static void ex_pair(void) {
     L c = fork();
     if (c == 0) {
         struct thr t;
-        if (!ex_pin(0) || spawn(&t, ex_late, 0) <= 0 || !await(&EX->ready, 1000)) exit_group(114);
+        if (spawn(&t, ex_late, 0) <= 0 || !await(&EX->ready, 1000)) exit_group(114);
         sc(110, EX_ARM_A, 0, 0);
         ex_run(0);
     }
@@ -137,12 +140,11 @@ static void ex_pair(void) {
     int quiet = ex_quiet();
     ex_dump("pair", "after"); ex_done("pair", w == c ? c : -1, st, quiet); ex_frames("pair");
 }
-/* MEM-EXEC-DEATH: the caller, on processor 1, waits in its island until the parent (processor 0) has killed it. */
+/* MEM-EXEC-DEATH: the caller waits in its island until the parent, runnable on another processor, has killed it. */
 static void ex_death(void) {
     ex_begin("death");
     L c = fork();
     if (c == 0) {
-        if (!ex_pin(1)) exit_group(115);
         sc(110, EX_ARM_DEATH, 0, 0);
         ex_run(0);
     }
@@ -190,7 +192,6 @@ static void ex_alloc_failures(void) {
     if ((L)canary > 0) sc(NR_MUNMAP,canary,4096,0);
 }
 static void row_execspace(void) {
-    if (!ex_pin(0)) { say("FAIL execspace parent affinity"); return; }
     EX = shared_page();
     if ((L)EX <= 0) { say("FAIL execspace shared page"); return; }
     nap(1500000000); /* the kernel's measured TSC rate must exist before bounded forcing */
