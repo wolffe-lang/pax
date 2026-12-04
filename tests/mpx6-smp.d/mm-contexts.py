@@ -57,6 +57,10 @@ def judge(fns,decl):
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
                 continue
+            if key=='process.clone':
+                marks=[code.find(x) for x in ('sched.mm_restart()','clone_prepare(f,','sched.mm_give(mw, ms)','trace.created(frame, child, event)','sched.vfork_wait(frame, child)')]
+                if any(n<0 for n in marks) or marks!=sorted(marks):why.append('changed clone preflight/handoff boundary '+key)
+                continue
             if key=='futex.call':
                 marks=[code.find(x) for x in ('sched.mm_restart()','prepare(f,','sched.mm_give(w, saved)','sched.futex_wait(f, key, bits, until)')]
                 if any(n<0 for n in marks) or marks!=sorted(marks):why.append('changed futex check-and-park boundary '+key)
