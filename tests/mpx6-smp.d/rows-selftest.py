@@ -1810,6 +1810,32 @@ def guard_lines(g, forced):
     return t
 
 
+# Stage 3a.3: MEM-RESTART's step, after the guards: its reads of /proc/pax-klock (klock 9 and 10), each with the
+# `mmrestart` line's counts (the shared retry's waits, the callers refused after a wait and the tries made after a wait
+# with an identity that no longer held, each since the boot), the exec'd programs' lines (odd rounds) and the step's own
+# line. `g`: the line's counts, the step's waits and refused, stale at each read, `kids` (the child lines, the execs by
+# default), `cut` ('line': no step line; 'old': no `mmrestart` line in the reads) and `fault`, a PANIC line written in
+# place of the step's lines and everything after them
+def restart_lines(g, forced):
+    d = dict(rounds=6, ended=3, execs=3, bytes=180, read_bad=0, stats=170, stat_bad=0, opens=150, open_bad=0, lists=140,
+             list_bad=0, waits=60, refused=4 if forced else 0, stale=(0, 0), kids=None, cut=(), fault=None)
+    d.update(g or {})
+
+    def read(k, waits, refused, stale):
+        tail = '' if 'old' in d['cut'] else f'mmrestart waits {waits} refused {refused} stale {stale}\n'
+        return f'SMP-MEM klock {k} begin\nlock-ranks checked\n{tail}SMP-MEM klock {k} end\n'
+    t = read(9, 20, 1, d['stale'][0])
+    if d['fault']:
+        return t + d['fault'] + '\n'
+    t += ''.join(f'SMP-MEM restart child pid {60 + i}\n' for i in range(d['execs'] if d['kids'] is None else d['kids']))
+    if 'line' not in d['cut']:
+        t += (f'SMP-MEM restart rounds {d["rounds"]} ended {d["ended"]} execs {d["execs"]} bytes {d["bytes"]} '
+              f'read-bad {d["read_bad"]} stats {d["stats"]} stat-bad {d["stat_bad"]} opens {d["opens"]} '
+              f'open-bad {d["open_bad"]} lists {d["lists"]} list-bad {d["list_bad"]}\n')
+    t += read(10, 20 + d['waits'], 1 + d['refused'], d['stale'][1])
+    return t
+
+
 
 PTY_CASES = ('wrap-oq', 'wrap-iq', 'wrap-ring', 'split-read', 'split-write', 'zero', 'onlcr-edge', 'onlcr-room',
              'isig-mid')
@@ -1962,7 +1988,7 @@ def batch_lines(b):
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None, batch=None):
+             guards=None, pty=None, batch=None, restart=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -2025,6 +2051,9 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         t += batch_lines(batch)
     if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
         t += guard_lines(guards, forced)
+    # stage 3a.3: the shared retry's step, after the guards (a fault in their step ends the boot before it)
+    if restart is not False and not (guards and guards.get('fault')):
+        t += restart_lines(restart, forced)
     t += bad
     t += 'SMP-MEM end workers 1 threads 2\nSMP-END asking reboot(2) halt\n'
     t += (f'cpus: {n - 1} application processors stopped for the end\n' if stop else '')
@@ -2451,7 +2480,61 @@ case('memory (forced): an mmoff line without refused and moved (a kernel before 
 PF = 'PANIC page fault: cpu 1, ring 0, address 0xffffd04000adbe38 (not present), rip 0xffffffff80123456'
 case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EXEC-WAIT red by the fault',
      mem_text(2, forced=True, guards=dict(fault=PF)), MM2, {'MEM-VFORK-WAIT', 'MEM-FRAMES-EXACT', 'MEM-TLB'},
-     {'MEM-EXEC-WAIT', 'MEM-END'}, why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
+     {'MEM-EXEC-WAIT', 'MEM-END', 'MEM-RESTART'}, why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
+# Stage 3a.3, MEM-RESTART: the shared pre-effect retry (kernel/sched's `mm_restart`) for a regular file's read, a stat,
+# an open and a directory's listing, each waiting off the kernel lock behind a sibling's brk while the group ends (even
+# rounds) or a sibling execs (odd rounds, the area moves). The test build counts, at each retake after a wait, a caller
+# whose identity no longer holds (refused there, before any effect) and, at each try after a wait, one made with an
+# identity that no longer held (stale: the check skipped). Red everywhere: any stale try, a byte consumed and not
+# delivered or delivered twice, a second descriptor, a listing that differs, a failed call, a round that neither ended
+# nor exec'd, a class of call not made. Forced (`pax.entrygap`, the step's own arm) and judged at 4 and 16: some caller
+# refused after a wait. At 2 the count is printed with the reason (the group's end and the exec each need a third
+# processor while the holder holds and the caller waits); in memplain it is printed, not forced.
+RESTART = {'MEM-RESTART'}
+RNOTE = (r"\(printed at 2, not judged: the group\'s end and the sibling\'s exec each need a third processor while the "
+         r"holder holds the word and the caller waits off the lock; judged at 4 and 16\)")
+RSAYS = (r'6 rounds \(3 groups ended, 3 execs\): a file read a byte at a time \(180 bytes, each delivered once, in order\), '
+         r'170 stats, 150 opens \(one descriptor number\) and 140 listings \(each the same\), none failed; the shared '
+         r'retry waited 60 times off the lock, 4 callers refused after a wait, no try after a wait with a stale identity')
+case('memory (forced) at 4: MEM-RESTART judged, callers refused after a wait, no stale try', mem_text(4, forced=True), M4,
+     MEM | GUARDS | RESTART, set(), says=r'^PASS MEM-RESTART smp=4 memory: ' + RSAYS + '$')
+case('memory (forced) at 16: MEM-RESTART judged and green', mem_text(16, forced=True), M16, MEM | GUARDS | RESTART, set(),
+     says=r'^PASS MEM-RESTART smp=16 memory: ' + RSAYS + '$')
+case('memory (forced) at 2: MEM-RESTART printed with its reason, not judged', mem_text(2, forced=True), MM2,
+     MEM | GUARDS | RESTART, set(), says=r'^PASS MEM-RESTART smp=2 memory: ' + RSAYS + ' ' + RNOTE + '$')
+case('memory (forced) at 2: no caller refused after a wait: printed with the reason, not judged',
+     mem_text(2, forced=True, restart=dict(refused=0)), MM2, MEM | GUARDS | RESTART, set(),
+     says=r'^PASS MEM-RESTART smp=2 memory: .*, 0 callers refused after a wait, .* ' + RNOTE + '$')
+case('memplain at 16: MEM-RESTART printed, not forced', mem_text(16), M16, MEM | RESTART, set(),
+     says=r'^PASS MEM-RESTART smp=16 memory: .*, 0 callers refused after a wait, no try after a wait with a stale identity '
+          r'\(printed: the boot has no `pax\.entrygap`, so the window is not forced\)$')
+for n, args in ((4, M4), (16, M16)):
+    case(f'memory (forced) at {n}: no caller refused after a wait: MEM-RESTART red, not forced',
+         mem_text(n, forced=True, restart=dict(refused=0)), args, MEM | GUARDS, RESTART,
+         why=rf'^FAIL MEM-RESTART smp={n} memory: not forced: no caller of the shared retry was ended while it waited off '
+             r'the lock \(refused 0, 60 waits\)')
+    case(f'memory (forced) at {n}: tries after a wait with a stale identity (the midstale shape): MEM-RESTART red',
+         mem_text(n, forced=True, restart=dict(stale=(0, 3))), args, MEM | GUARDS, RESTART,
+         why=rf'^FAIL MEM-RESTART smp={n} memory: 3 tries after a wait made with an identity that no longer held')
+case('memory (forced) at 2: a stale try is red at 2 as well', mem_text(2, forced=True, restart=dict(stale=(0, 1))), MM2,
+     MEM | GUARDS, RESTART, why=r'^FAIL MEM-RESTART smp=2 memory: 1 tries after a wait made with an identity that no longer held')
+case('memplain at 16: a stale try is red unforced as well', mem_text(16, restart=dict(stale=(2, 2))), M16, MEM, RESTART,
+     why=r'^FAIL MEM-RESTART smp=16 memory: 2 tries after a wait made with an identity that no longer held')
+for name, change, why in (
+        ('a byte consumed and not delivered, or delivered twice', dict(read_bad=1), r'1 rounds\' file reads not each delivered once'),
+        ('a stat that failed or differed', dict(stat_bad=2), r'2 stats failed or differed'),
+        ('a second descriptor (an open made twice)', dict(open_bad=1), r'1 opens failed or returned another descriptor'),
+        ('a listing that differed', dict(list_bad=3), r'3 listings failed or differed'),
+        ('a group that did not end', dict(ended=2), r'2 of 3 groups ended \(status 5\), 3 of 3 execs ran \(status 9\)'),
+        ('an exec that did not run', dict(execs=2, kids=2), r'3 of 3 groups ended \(status 5\), 2 of 3 execs ran'),
+        ('an exec\'s child line missing', dict(kids=2), r'2 child lines for 3 execs'),
+        ('no listing made', dict(lists=0), r'no listing made'),
+        ('no byte read', dict(bytes=0), r'no byte read'),
+        ('no step line', dict(cut=('line',)), r'no `SMP-MEM restart` line'),
+        ('no `mmrestart` line (a kernel before the witness)', dict(cut=('old',)), r'no `mmrestart` line in the step\'s reads'),
+        ('a fault in the step', dict(fault=PF), r'the kernel panicked: PANIC page fault: ')):
+    case(f'memory (forced) at 16: {name}: MEM-RESTART red', mem_text(16, forced=True, restart=change), M16,
+         MEM | GUARDS, RESTART, why=r'^FAIL MEM-RESTART smp=16 memory: .*' + why)
 # #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
 # space's mm word a run. The probe's cases, each `ok` or WRONG with what it found: OQ's, IQ's and the slave's ring's runs
 # across their frames' edges and their ends; a buffer one of whose pages is PROT_NONE refused whole (-EFAULT, nothing
