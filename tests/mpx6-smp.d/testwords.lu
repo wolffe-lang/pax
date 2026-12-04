@@ -1340,6 +1340,7 @@ const EX_ARM_A: u64 = 0x5105ce01
 const EX_ARM_B: u64 = 0x5105ce02
 const EX_ARM_DEATH: u64 = 0x5105ce03
 const EX_RELEASE_DEATH: u64 = 0x5105ce04
+const EX_RELEASE_PAIR: u64 = 0x5105ce05
 const EX_FAIL_BASE: u64 = 0x5105ce20
 
 fn exec_addr(k: u64) -> u64 { dir() + (EX_DIR + k) * 8 }
@@ -1393,6 +1394,7 @@ fn exec_mark(mark: u64, tid: u64) -> bool {
         mark != EX_ARM_B &&
         mark != EX_ARM_DEATH &&
         mark != EX_RELEASE_DEATH &&
+        mark != EX_RELEASE_PAIR &&
         !(mark >= EX_FAIL_BASE && mark < EX_FAIL_BASE + 17) {
         return false
     }
@@ -1420,6 +1422,21 @@ fn exec_mark(mark: u64, tid: u64) -> bool {
             exec_timeout()
         } else {
             exec_store(EX_DEATH_TID, tid)
+        }
+    } else if mark == EX_RELEASE_PAIR {
+        var active: u64 = 0
+        var c: u64 = 0
+        while c < MAXCPU {
+            active += lockled.build_stat(c, 4)
+            c += 1
+        }
+        if exec_load(EX_PAIR_A) == 0 ||
+            exec_load(EX_PAIR_B) == 0 ||
+            exec_load(EX_ENTERED) != 3 ||
+            active != 1 {
+            exec_timeout()
+        } else {
+            exec_store(EX_RELEASED, 1)
         }
     } else if mark == EX_RELEASE_DEATH {
         if exec_load(EX_DEATH_TID) == 0 { exec_timeout() } else { exec_store(EX_RELEASED, 1) }
@@ -1464,7 +1481,7 @@ pub fn exec_pause(tid: u64, phase: u64) {
         exec_wait(EX_ENTERED, 3)
     } else if exec_load(EX_PAIR_B) == tid {
         exec_or(EX_ENTERED, 2)
-        exec_wait(EX_ENTERED, 3)
+        exec_wait(EX_RELEASED, 1)
     } else if exec_load(EX_DEATH_TID) == tid {
         exec_store(EX_DEATH_ENTERED, 1)
         exec_wait(EX_RELEASED, 1)
