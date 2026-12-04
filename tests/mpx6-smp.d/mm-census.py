@@ -29,7 +29,7 @@
 # A call site added later without the word is red here before any build.
 #   mm-census.py ROOT        the row for a checkout (exit 1 when red)
 #   mm-census.py --selftest  each clause red and green on synthetic trees
-import pathlib, re, sys, tempfile
+import json, pathlib, re, runpy, sys, tempfile
 
 WATCHED = {
     'paging': {'map_user', 'unmap', 'unmap_batch', 'protect_user', 'protect_user_batch', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'copy_user',
@@ -289,7 +289,16 @@ def rows(root):
     ends, found = clause_b(fns)
     counts = clause_c(fns)
     per_byte = clause_d(fns)
+    policy = runpy.run_path(str(pathlib.Path(__file__).with_name('mm-contexts.py')))
+    path = pathlib.Path(root, 'notes/mm-contexts.json')
+    try:
+        declarations = json.loads(path.read_text())
+        contexts, context_errors = policy['judge'](fns, declarations)
+    except (OSError, ValueError, TypeError):
+        contexts, context_errors = {}, ['missing or malformed context declarations']
     why = []
+    if context_errors:
+        why.append('(f) ' + '; '.join(context_errors[:12]))
     if per_byte:
         why.append(f'(d) {len(per_byte)} width-1 user copies run once a byte in kernel/console\'s loops (a take and a give '
                    f'of the space\'s mm word a byte): ' + '; '.join(per_byte[:8]))
@@ -310,7 +319,8 @@ def rows(root):
           f'space\'s mm word first ({len(EXEMPT)} functions exempt by name, the test kernels apart); (b) after the end\'s '
           f'STOP ({ends} places) no such call and no mm_take is reached; (c) no module function measures its frames by '
           f'the free count\'s difference ({len(COUNT_EXEMPT)} boot-only functions exempt by name); (d) no width-1 user copy '
-          f'runs once a byte in kernel/console (that module alone)')
+          f'runs once a byte in kernel/console (that module alone); (f) {len(contexts)} acquisition/access contexts '
+          f'classified with their effect closures')
     return 0
 
 
