@@ -33,7 +33,7 @@ def inventory(root):
                         ('lock', r'\bsync\.acquire\s*\('),
                         ('tlb', r'\bpax_(?:invlpg|set_cr3)\s*\('),
                         ('space-free', r'\bpaging\.free_user\s*\('),
-                        ('mapping-change', r'\bpaging\.(?:unmap|protect_user)\s*\(')]
+                        ('mapping-change', r'\bpaging\.(?:unmap(?:_batch)?|protect_user(?:_batch)?)\s*\(')]
             for kind, pattern in patterns:
                 if re.search(pattern, line) and not line.lstrip().startswith('extern '):
                     rows.append([kind, str(path.relative_to(root)), no, fn, line.strip()])
