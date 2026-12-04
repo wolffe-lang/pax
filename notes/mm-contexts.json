@@ -372,22 +372,28 @@
     "sha256": "90302c0b6462f6f8583e97868562aa1232cf1a7cf8c319adc01bcbc9c49e2d15"
   },
   "futex.call": {
-    "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
-    "class": "b",
+    "boundary": "Shared pre-effect acquisition before refusal or user input. Release exactly once after preparation and before either returning a frame or entering futex_wait; the kernel lock remains held continuously from final key/value check through park.",
+    "class": "a",
     "path": "kernel/futex/futex.lu",
-    "sha256": "656b704c2e6f8df645fe0b79b0d0a5b75aabd87e2e700181a795588c7eaa6d36"
+    "sha256": "15107a36e4862753fa97aededfd7b80dd76cdd0c1f6d8567fec5e93bb5385c07"
   },
   "futex.key": {
-    "boundary": "Key/value preflight has not yet been converted; never unlock a generic key lookup before check-and-park.",
+    "boundary": "Checked key lookup nests under futex.call's preflight. The clear-child-tid wake remains an explicitly locked exit context; no generic key lookup drops the kernel lock.",
     "class": "b",
     "path": "kernel/futex/futex.lu",
     "sha256": "20d81864f9efe9b2a3d7dc3c2b4d73a0a9cd1d51d5207182da0f379e1417379b"
+  },
+  "futex.prepare": {
+    "boundary": "Private preparation under futex.call's already-held caller word. Validate timeout/key/value and perform wakes without scheduling; a zero frame returns only scalar park metadata. No local unlock or retry.",
+    "class": "b",
+    "path": "kernel/futex/futex.lu",
+    "sha256": "10fa98a29d40d360c3e2d10c38840b859b138d2bd71ddddcfda00d194c870dd4"
   },
   "interrupts.route": {
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "f864c4417f80d64ba0261c4a54318b1e44fc36c515589efa92487c7f07c00dbd"
+    "sha256": "05051b324c1ae4d2d49f71f8db41fc3d4dc4d922c72ea4e7eb8e3cf6c96c0a1f"
   },
   "process.clone": {
     "boundary": "The creation boundary has not yet been moved; no retry after child publication.",
@@ -1023,7 +1029,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "aa4141d66492a5deba3fea4fe20ffa8c795a0210c8eade0a7ec6f2e0d9c42d7a"
+    "sha256": "1af5278068a0a71b01334f1c0d6d6670a0c95278ebd077b03060bdab83b1c4c7"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
