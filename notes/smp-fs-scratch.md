@@ -60,8 +60,13 @@ notes/fs-census.tsv gives each its row and guard: `klock`, `call` or `cpu`.
 - (b) a `cpu` table is reached only through a function that indexes it by `percpu.index()`, and its reservation is
   for kernel/smp's MAX processors, as kernel/scratch's CPUS is;
 - (c) no `call` item is still global;
-- (d) no `klock` item is reached from the calls kernel/user's `mem_call` makes between `klock.give_for_call()` and
-  `klock.take_after_call()`, but through the three record paths its fallback keeps under the lock.
+- (d) no `klock` item is reached off the kernel lock, but through the three record paths `mem_call`'s fallback keeps
+  under the lock. The walk starts in every give/take island: each function's calls after a `klock.give_for_call()`
+  up to the next `klock.take_after_call()` in it. kernel/user's `mem_call` (the memory calls), kernel/process's
+  `build_exec` and `free_exec` (an exec's memory-only build, and the teardown of one never published) must each have
+  one; a give with no take after it in its function is red; each miss names its island. The two waits for a busy mm
+  word (kernel/sched's `mm_restart`, kernel/user's `mm_take_entry`) are islands too, and reach nothing of the file
+  system.
 
 It was red before the first move on exactly the 26 items, in (c) alone, and is green at the end. `--table .`
 regenerates the table, carrying each item's row, guard and note; a new item gets `?` and `klock` until someone gives
