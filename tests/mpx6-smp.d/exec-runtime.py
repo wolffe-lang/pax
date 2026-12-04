@@ -6,7 +6,7 @@ BUILD=re.compile(r'^execbuild checks (\d+) off (\d+) bad (\d+) allocated (\d+) f
 CONTROL=re.compile(r'^execprobe pair (\d+) death (\d+) released (\d+) failed (\d+) timeouts (\d+)$',re.M)
 
 def evaluate(text,cpus):
- out={name:[] for name in ROWS};cases=('ordinary','alloc') if cpus==1 else ('ordinary','pair','death','alloc');snapshots={}
+ out={name:[] for name in ROWS};cases=('ordinary-a','ordinary-b','alloc') if cpus==1 else ('ordinary-a','ordinary-b','pair','death','alloc');snapshots={}
  def bad(row,why):out[row].append(why)
  for case in cases:
   for phase in ('before','after'):
@@ -25,15 +25,15 @@ def evaluate(text,cpus):
   if case=='death' and initial[1:3]!=[0,0]:bad('MEM-EXEC-DEATH','stale death bits before case')
   if case=='alloc' and initial[3]!=0:bad('MEM-EXEC-ARG-FAIL','stale allocation failure mask')
   if any(after[i]<before[i] for i in range(5)):bad('MEM-EXEC-SPACE','counters decreased in '+case)
-  expected={'ordinary':17,'pair':34,'death':17,'alloc':136}[case]
+  expected={'ordinary-a':17,'ordinary-b':17,'pair':34,'death':17,'alloc':136}[case]
   if after[3]-before[3]!=expected or after[4]-before[4]!=expected:bad('MEM-EXEC-SPACE','wrong exact private argument lifetime in '+case)
   if after[0]<=before[0]:bad('MEM-EXEC-SPACE','no ownership checks in '+case)
-  if case in ('ordinary','pair','death') and after[1]<=before[1]:bad('MM-EXEC-OFFLOCK','no actual off-lock PTE work in '+case)
+  if case in ('ordinary-a','ordinary-b','pair','death') and after[1]<=before[1]:bad('MM-EXEC-OFFLOCK','no actual off-lock PTE work in '+case)
   if case=='alloc' and after[1]!=before[1]:bad('MEM-EXEC-ARG-FAIL','failed captures reached PTE construction')
-  if case=='pair' and control[0]!=3:bad('MEM-EXEC-OVERLAP','two distinct builders did not meet')
+  if case=='pair' and (control[0]!=3 or control[2]!=1):bad('MEM-EXEC-OVERLAP','two distinct builders did not meet')
   if case=='death' and control[1:3]!=[1,1]:bad('MEM-EXEC-DEATH','death entry/release not witnessed')
   if case=='alloc' and control[3]!=(1<<17)-1:bad('MEM-EXEC-ARG-FAIL','not all allocation failures fired')
- for case,row in (('ordinary','MEM-EXEC-SIGNATURE'),('pair','MEM-EXEC-OVERLAP'),('death','MEM-EXEC-DEATH')):
+ for case,row in (('ordinary-a','MEM-EXEC-SIGNATURE'),('ordinary-b','MEM-EXEC-SIGNATURE'),('pair','MEM-EXEC-OVERLAP'),('death','MEM-EXEC-DEATH')):
   if cpus==1 and case in ('pair','death'):
    if text.splitlines().count('SMP-EXEC '+case+' not-asked cpus 1')!=1:bad(row,'missing honest one-CPU not-asked marker')
    else:out[row]=None
@@ -43,8 +43,9 @@ def evaluate(text,cpus):
   block=re.search(r'^SMP-EXEC '+case+r' begin\n(.*?)^SMP-EXEC '+case+r' done pid (\d+) status (0x[0-9a-f]+) quiet (\d+)$',text,re.M|re.S)
   if not block or int(block[2])==0 or block[4]!='1':bad(row,'missing successful wait/quiescence in '+case);continue
   status=int(block[3],16);signatures=re.findall(r'^SMP-EXEC-SIG tag ([AB]) ok (\d+)$',block[1],re.M)
-  if case=='ordinary' and (status!=70<<8 or signatures!=[('A','1')]):bad(row,'ordinary immutable target signature or status differs')
-  if case=='pair' and (len(signatures)!=1 or signatures[0] not in (('A','1'),('B','1')) or status!=(70+(signatures[0][0]=='B'))<<8):bad(row,'competing argv/env/aux did not match the file-selected hard tag')
+  if case.startswith('ordinary-') and (status!=(70+(case=='ordinary-b'))<<8 or signatures!=[(case[-1].upper(),'1')]):bad(row,'ordinary immutable target signature or status differs')
+  if case=='pair' and (signatures!=[('A','1')] or status!=70<<8):bad(row,'early target A did not win with its own immutable argv/env/aux signature')
+  if case=='pair' and re.findall(r'^SMP-EXEC pair gate entered (\d+) active (\d+) release (\d+)$',block[1],re.M)!=[('3','1','1')]:bad(row,'parent did not hold later builder until early publication')
   if case=='death' and (status!=9 or signatures):bad(row,'killed island published a user target or wrong wait status')
  rounds=re.findall(r'^SMP-EXEC alloc index (\d+) ret (-?\d+) canary (\d+)$',text,re.M)
  if rounds!=[(str(i),'-12','1') for i in range(17)]:bad('MEM-EXEC-ARG-FAIL','allocation refusal order, errno or caller canary differs')
@@ -59,21 +60,22 @@ def fixture(cpus):
  lines=[];b=[100,50,0,17,17,0]
  def snap(case,phase,c):
   lines.extend(['SMP-EXEC-PROC '+case+'-'+phase+' begin',f'execbuild checks {b[0]} off {b[1]} bad {b[2]} allocated {b[3]} freed {b[4]} active {b[5]}',f'execprobe pair {c[0]} death {c[1]} released {c[2]} failed {c[3]} timeouts {c[4]}','SMP-EXEC-PROC '+case+'-'+phase+' end'])
- for case in ('ordinary','pair','death','alloc'):
+ for case in ('ordinary-a','ordinary-b','pair','death','alloc'):
   if cpus==1 and case in ('pair','death'):lines.append('SMP-EXEC '+case+' not-asked cpus 1');continue
-  lines.append('SMP-EXEC '+case+' begin');snap(case,'before',[0]*5);delta={'ordinary':17,'pair':34,'death':17,'alloc':136}[case];b[0]+=100;b[1]+=0 if case=='alloc' else 512;b[3]+=delta;b[4]+=delta
+  lines.append('SMP-EXEC '+case+' begin');snap(case,'before',[0]*5);delta={'ordinary-a':17,'ordinary-b':17,'pair':34,'death':17,'alloc':136}[case];b[0]+=100;b[1]+=0 if case=='alloc' else 512;b[3]+=delta;b[4]+=delta
   if case=='alloc':
    lines.extend('SMP-EXEC alloc index '+str(i)+' ret -12 canary 1' for i in range(17));snap(case,'after',[0,0,0,131071,0]);lines.append('SMP-EXEC alloc done rounds 17 good 17 quiet 1 free-before 100000 free-after 100000')
   else:
-   if case!='death':lines.append('SMP-EXEC-SIG tag A ok 1')
-   snap(case,'after',[3 if case=='pair' else 0,1 if case=='death' else 0,1 if case=='death' else 0,0,0]);lines.append('SMP-EXEC '+case+' done pid 42 status '+('0x9' if case=='death' else '0x4600')+' quiet 1')
+   if case!='death':lines.append('SMP-EXEC-SIG tag '+('B' if case=='ordinary-b' else 'A')+' ok 1')
+   if case=='pair':lines.append('SMP-EXEC pair gate entered 3 active 1 release 1')
+   snap(case,'after',[3 if case=='pair' else 0,1 if case=='death' else 0,1 if case in ('death','pair') else 0,0,0]);lines.append('SMP-EXEC '+case+' done pid 42 status '+('0x9' if case=='death' else '0x4700' if case=='ordinary-b' else '0x4600')+' quiet 1')
  lines.append('SMP-EXEC done');return '\n'.join(lines)+'\n'
 
 def selftest():
  for cpus in (1,2,16):assert not any(evaluate(fixture(cpus),cpus).values())
  good=fixture(2)
  start=good.index('SMP-EXEC pair begin');end=good.index('SMP-EXEC death begin');pair_b=good[:start]+good[start:end].replace('tag A ok 1','tag B ok 1').replace('status 0x4600','status 0x4700')+good[end:]
- assert not any(evaluate(pair_b,2).values())
+ assert evaluate(pair_b,2)['MEM-EXEC-OVERLAP']
  for old,new,row in [('execprobe pair 3','execprobe pair 1','MEM-EXEC-OVERLAP'),('tag A ok 1','tag B ok 1','MEM-EXEC-SIGNATURE'),('alloc index 16 ret -12','alloc index 16 ret 0','MEM-EXEC-ARG-FAIL'),('failed 131071','failed 65535','MEM-EXEC-ARG-FAIL'),('free-after 100000','free-after 99999','MEM-EXEC-ARG-FAIL'),('death done pid 42 status 0x9','death done pid 42 status 0x4600','MEM-EXEC-DEATH'),('bad 0','bad 1','MEM-EXEC-SPACE'),('active 0','active 1','MEM-EXEC-SPACE'),('timeouts 0','timeouts 1','MEM-EXEC-SPACE'),('off 562','off 50','MM-EXEC-OFFLOCK'),('allocated 34 freed 34','allocated 33 freed 33','MEM-EXEC-SPACE')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert evaluate(good.replace('SMP-EXEC-PROC pair-after end','missing'),2)['MM-EXEC-OFFLOCK']
  assert any(evaluate('',2).values())
