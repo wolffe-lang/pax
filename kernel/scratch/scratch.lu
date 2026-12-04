@@ -5,7 +5,8 @@
 //! The file system keeps a few words that belong to one call only: the
 //! request record a disk read is handed in, the partition reader's window,
 //! the renderer's sink, a driver's selected disk, a name copied out of a
-//! directory. Until these moved here they were module vars and fixed words
+//! directory, a mount's device; and kernel/user's note that a fault was past
+//! a mapped file's end. Until these moved here they were module vars and fixed words
 //! of a module's frame, one set every processor shared. Each processor now
 //! has its own SIZE bytes of boot/tree.S's `pax_scratch`, indexed by
 //! kernel/percpu's `index()`. A call uses its words from its first write to
@@ -13,7 +14,7 @@
 //! start, and a stopped call's continuation runs its system call again
 //! (kernel/user's `serve`).
 //!
-//! The words, by index (8 bytes each; 65 of 128 used):
+//! The words, by index (8 bytes each; 68 of 128 used):
 //!
 //!     0 FDL_AREA, 1 FDL_FD, 2 FDL_LAST   kernel/files: the fd/ entry the
 //!                                        last walk followed
@@ -33,6 +34,13 @@
 //!    31 NVME       kernel/nvme: the selected controller's state frame
 //!    32 NAME       kernel/ext2: a directory entry's name (256 bytes)
 //!    64 LABEL      kernel/ext2: the last `probe`'s label (16 bytes)
+//!    66 MOUSE      kernel/files: /dev/mouse0's read scratch, a frame
+//!                  (HHDM), 0 until this processor's first read
+//!    67 MOUNT      kernel/ext2: the device a mount names in its
+//!                  refusal lines
+//!    68 BUS        kernel/user: 1 when the fault `fault_in` just
+//!                  answered was a mapping's page past its file's end
+//!                  (SIGBUS), until `kill` takes it
 //!
 //! CPUS repeats kernel/smp's MAX (a module `const` cannot be initialised
 //! from another module's, wolf-lang#653); FS-CENSUS
@@ -90,6 +98,12 @@ pub const NVME: u64 = 31
 pub const NAME: u64 = 32
 /// kernel/ext2: the last `probe`'s label (16 bytes: words 64-65).
 pub const LABEL: u64 = 64
+/// kernel/files: /dev/mouse0's read scratch, a frame (HHDM), 0 until this processor's first read.
+pub const MOUSE: u64 = 66
+/// kernel/ext2: the device a mount names in its refusal lines.
+pub const MOUNT: u64 = 67
+/// kernel/user: 1 when the fault `fault_in` just answered was a mapping's page past its file's end (SIGBUS).
+pub const BUS: u64 = 68
 
 /// This processor's share of `pax_scratch`.
 fn mine() -> u64 {
