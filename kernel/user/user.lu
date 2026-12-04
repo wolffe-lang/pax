@@ -877,6 +877,45 @@ fn stat_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     r
 }
 
+/// Copies on a regular file have no scheduler handoff or network lock.
+fn file_io_nr(nr: u64) -> bool {
+    nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_WRITEV
+}
+
+/// Descriptor eligibility before the wait is only a hint. Another thread
+/// can replace it during the gap: give the word before redispatching any
+/// changed kind, which may need a network lock or scheduler handoff.
+fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    if !file_io_nr(nr) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    let fd = int32(r0)
+    if !files.regular(a, fd) {
+        sched.mm_give(w, saved)
+        return dispatch(nr, r0, a1, a2, a3, 0, 0)
+    }
+    var r: u64 = 0
+    if nr == SYS_READ {
+        r = files.read(a, pml4, fd, a1, a2)
+    } else if nr == SYS_WRITE {
+        r = files.file_write(a, pml4, fd, a1, a2)
+    } else if nr == SYS_PREAD64 {
+        r = files.pread(a, pml4, fd, a1, a2, a3)
+    } else if nr == SYS_PWRITE64 {
+        r = files.pwrite(a, pml4, fd, a1, a2, a3)
+    } else {
+        r = writev(fd, a1, int32(a2))
+    }
+    sched.mm_give(w, saved)
+    r
+}
+
 /// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
 /// `munmap` and `mprotect`, holding the space's mm word (`mm_take_entry`,
 /// under the kernel lock). The fallback rule, decided once under
@@ -2508,6 +2547,9 @@ pub fn end_reset() -> never {
 fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     if stat_nr(nr) {
         return stat_call(nr, r0, a1, a2, a3, a4)
+    }
+    if file_io_nr(nr) && files.regular(area(), int32(r0)) {
+        return file_io_call(nr, r0, a1, a2, a3)
     }
     let a = area()
     let pml4 = paging.live()

@@ -466,7 +466,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          sched.ambient_resume()
          round += 1
      }
-@@ -915,6 +927,7 @@
+@@ -954,6 +966,7 @@
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -474,7 +474,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -929,7 +942,9 @@
+@@ -968,7 +981,9 @@
      }
      sched.mm_give(w, saved)
      if off {
