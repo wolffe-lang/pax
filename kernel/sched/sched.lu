@@ -1756,7 +1756,7 @@ pub fn mm_restart() -> (u64, u64) {
     let (tid, lead, owner, otid, cr3, epoch) = mm_snapshot(s)
     var round: u64 = 1
     while round <= MM_RESTART_ROUNDS {
-        if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+        if round == 1 && !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
             return (0, 0)
         }
         let (w, saved, h, g, t) = mm_try(s)
