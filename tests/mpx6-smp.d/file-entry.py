@@ -38,5 +38,5 @@ if __name__=='__main__':
     if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
     root=pathlib.Path(sys.argv[1]);lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
     bodies={'.'.join(k):'\n'.join(c for _,c in v[2][1:]) for k,v in lib['functions'](root).items()}
-    why=judge(bodies);print(('FAIL' if why else 'PASS')+' MM-FILE-PREFLIGHT: '+('; '.join(why) if why else 'regular descriptors only, rechecked after wait; both exits release before effects or handoff'))
+    why=judge(bodies);print(('FAIL' if why else 'PASS')+' MM-FILE-PREFLIGHT: '+('; '.join(why) if why else 'pre-effect take, descriptor rechecked; word held through file effects and released before redispatch or return'))
     sys.exit(1 if why else 0)
