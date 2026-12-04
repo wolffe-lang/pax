@@ -2466,7 +2466,7 @@ fn copy_args_exec(ctx: u64, va: u64, source: u64, bytes: u64) -> u64 {
     while k < bytes {
         tlb.answer()
         let dst = kva_exec(ctx, va + k)
-        let src = execctx.arg_address(ctx, source + k)
+        let src = argbuf() + source + k
         var n = PAGE - (va + k) % PAGE
         if n > PAGE - (source + k) % PAGE { n = PAGE - (source + k) % PAGE }
         if n > bytes - k { n = bytes - k }
