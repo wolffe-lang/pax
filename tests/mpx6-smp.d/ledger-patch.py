@@ -493,6 +493,12 @@ def selftest():
         rh={**HOOKED,'kernel/sched/sched.lu':HOOKED['kernel/sched/sched.lu']+retry_h}
         run('generic retry restores the existing entry key: green',rb,rh,True,True)
         run('generic retry retimed from a constant: red',rb,{**rh,'kernel/sched/sched.lu':rh['kernel/sched/sched.lu'].replace('ledger_retook(t0)','ledger_retook(0)')},False,True)
+        exec_b = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    check(ctx)\n}\n'
+        exec_h = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
+        eb={**BASE,'kernel/execctx/execctx.lu':exec_b}
+        eh={**HOOKED,'kernel/execctx/execctx.lu':exec_h}
+        run('private exec word registration and assertion: green',eb,eh,True,True)
+        run('private exec registered through another word: red',eb,{**eh,'kernel/execctx/execctx.lu':exec_h.replace('build_for(ctx, rd(ctx, ROOT))','build_for(oldword, rd(ctx, ROOT))')},False,True)
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
