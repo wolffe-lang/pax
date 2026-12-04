@@ -3,7 +3,7 @@
 import hashlib,json,pathlib,re,runpy,sys
 
 ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?|restart)\(|tlb\.lock\()')
-ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|(?:open_prepare|open_finish))\(')
+ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|sched\.usage|(?:open_prepare|open_finish))\(')
 
 def executable(body):
     text='\n'.join(c for _,c in body)
@@ -56,6 +56,11 @@ def judge(fns,decl):
             if key=='user.mem_call':
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
+                continue
+            if key=='process.getrusage':
+                marks=[code.find(x) for x in ('sched.mm_restart()','let pml4 = paging.live()','uaccess.writable(','sched.usage(','put_rusage(')]
+                if any(n<0 for n in marks) or marks!=sorted(marks) or code.count('sched.mm_give(mw, ms)')!=2:
+                    why.append('changed usage snapshot/output boundary '+key)
                 continue
             if key=='process.clone':
                 marks=[code.find(x) for x in ('sched.mm_restart()','clone_prepare(f,','sched.mm_give(mw, ms)','trace.created(frame, child, event)','sched.vfork_wait(frame, child)')]
