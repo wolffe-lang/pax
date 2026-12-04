@@ -434,10 +434,19 @@ fn addr_room(pml4: u64, addr: u64, lenp: u64) -> u64 {
 }
 
 /// Write `ip4`:`port` as a `struct sockaddr_in` at user `addr`, cut to
-/// the length at `lenp`, and the whole length (16) there (checked by
-/// `addr_room`).
-fn addr_out(pml4: u64, addr: u64, lenp: u64, ip4: u64, port: u64) {
+/// the length at `lenp` as it reads now, and the whole length (16) there:
+/// 0, or -EFAULT, nothing written, when the bytes the address would take
+/// cannot be written (pax#437). The length is read when the address is
+/// written, after the call's other copies, as Linux reads it: a real
+/// Linux's recvfrom and recvmsg, measured, cut the address to the length
+/// a datagram just wrote there, and answer -EFAULT for an address on a
+/// read-only page (tests/mpx3-user.d/boundaries/linux.txt, W1).
+fn addr_out(pml4: u64, addr: u64, lenp: u64, ip4: u64, port: u64) -> u64 {
     let cap = uaccess.get(pml4, lenp, 4)
+    let n = if cap < ADDR { cap } else { ADDR }
+    if n > 0 && !uaccess.writable(pml4, addr, n) {
+        return neg(EFAULT)
+    }
     var i: u64 = 0
     while i < ADDR && i < cap {
         var b: u64 = 0
@@ -454,6 +463,7 @@ fn addr_out(pml4: u64, addr: u64, lenp: u64, ip4: u64, port: u64) {
         i += 1
     }
     uaccess.put(pml4, lenp, ADDR, 4)
+    0
 }
 
 fn errno_of(e: u64) -> u64 {
@@ -739,7 +749,10 @@ pub fn recvfrom(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, flags: u64, addr: 
         return got
     }
     if wants {
-        addr_out(pml4, addr, lenp, src, sport)
+        let ae = addr_out(pml4, addr, lenp, src, sport)
+        if ae != 0 {
+            return ae // pax#437: the datagram is taken, as on Linux
+        }
     }
     if flags & MSG_TRUNC != 0 { whole } else { got }
 }
@@ -816,7 +829,10 @@ pub fn recvmsg(a: u64, pml4: u64, fd: u64, msg: u64, flags: u64) -> u64 {
         return got
     }
     if name != 0 {
-        addr_out(pml4, name, msg + 8, src, sport)
+        let ae = addr_out(pml4, name, msg + 8, src, sport)
+        if ae != 0 {
+            return ae // pax#437: the datagram is taken, as on Linux
+        }
     }
     uaccess.put(pml4, msg + 40, 0, 8)
     uaccess.put(pml4, msg + 48, if whole > got { MSG_TRUNC } else { 0 }, 4)
@@ -878,8 +894,7 @@ pub fn getname(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, peer: bool) -> 
         if sr != 0 {
             return sr
         }
-        addr_out(pml4, addr, lenp, sip, sport)
-        return 0
+        return addr_out(pml4, addr, lenp, sip, sport)
     }
     let (e, s) = sock(a, fd, if peer { 52 } else { 51 })
     if e != 0 {
@@ -904,7 +919,6 @@ pub fn getname(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, peer: bool) -> 
         return ar
     }
     addr_out(pml4, addr, lenp, ip4, port)
-    0
 }
 
 /// `setsockopt(fd, level, option, value, len)`: SO_RCVTIMEO_OLD.
@@ -1109,7 +1123,11 @@ pub fn accept(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, flags: u64, nr: 
     }
     if wants {
         let (_connected, pa, pp) = tcp.peer(c)
-        addr_out(pml4, addr, lenp, pa, pp)
+        let ae = addr_out(pml4, addr, lenp, pa, pp)
+        if ae != 0 {
+            let _closed = files.close(a, nfd) // pax#437: no descriptor for a call that answers -EFAULT
+            return ae
+        }
     }
     nfd
 }
