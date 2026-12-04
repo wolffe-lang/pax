@@ -13,7 +13,7 @@ def executable(body):
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return'),('execctx','begin'),('execctx','same'),('execctx','require_space'),('execctx','capture_args'),('execctx','args_release'),('elf','snapshot_exec'),('paging','free_user_private')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return'),('execctx','begin'),('execctx','same'),('execctx','require_space'),('execctx','capture_args'),('execctx','args_release'),('elf','snapshot_exec'),('paging','free_user_private'),('process','prepare_exec'),('process','drop_prepared_file'),('process','refresh_exec_credentials')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
@@ -56,6 +56,17 @@ def judge(fns,decl):
             if key=='user.mem_call':
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
+                continue
+            if key=='process.run_file':
+                order=runpy.run_path(str(pathlib.Path(__file__).with_name('exec-offlock.py')))['MAIN_ORDER']
+                at=0
+                for marker in order:
+                    hit=code.find(marker,at)
+                    if hit<0:
+                        why.append('changed exec preflight/publication boundary '+key);break
+                    at=hit+len(marker)
+                if code.count('sched.mm_restart()')!=2 or code.count('execctx.same(ctx)')!=2 or 'else if mw != 0' not in code:
+                    why.append('changed exec caller revalidation or parent release '+key)
                 continue
             if key=='process.getrusage':
                 marks=[code.find(x) for x in ('sched.mm_restart()','let pml4 = paging.live()','uaccess.writable(','sched.usage(','put_rusage(')]
@@ -120,7 +131,7 @@ def selftest():
         fs={('process','run_file'):('kernel/process/process.lu',1,[(1,'fn run_file() {'),(2,text),(3,'}')])}
         ds={k:{**v,'class':'a','boundary':'two pre-effect takes, original caller validation, release before close'} for k,v in collect(fs).items()}
         return fs,ds
-    fs,ds=exec_decl(main);assert not judge(fs,ds)[1]
+    fs,ds=exec_decl(main);result=judge(fs,ds);assert not result[1] and result[0]==collect(fs)
     for marker in proof['MAIN_ORDER']+('else if mw != 0',):
         fs,ds=exec_decl(main.replace(marker,'missing',1));assert any('exec' in why for why in judge(fs,ds)[1]),marker
     print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
