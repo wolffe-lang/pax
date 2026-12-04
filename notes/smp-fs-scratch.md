@@ -84,8 +84,39 @@ Each is one hunk on the final head, on its own branch, red at its clause alone:
 4. A disk's queues, slots and rings, a device's transport words, the device table and the buffer cache stay shared.
    Two processors' requests to one disk still race on its queue once a path runs off the lock; the per-processor
    record only keeps them from sharing a record.
-5. Call-scoped state left for later: files' `mouse_buf`, ext2's `mounting` lines, the journal's scratch and escape
-   frames (one volume's, for that volume's lock), kernel/log's and kmsg's line, exec's `pax_execbuf` and
-   `pax_argbuf`, and kernel/user's `pax_syscall_state`. The first two are marked `klock` in the table with a note.
+5. Call-scoped state left for later: the journal's scratch and escape frames (one volume's, for that volume's lock)
+   and exec's `pax_argbuf`. files' `mouse_buf`, ext2's `mounting` and kernel/user's SIGBUS note moved after (below).
 6. The checker's blind spots: an address computed outside its patterns, a word index passed as a parameter, a call by
    address.
+
+## After: the rest of the one-call words (written before the change)
+Three more words belonged to one call and were one set every processor shared. Each is now the calling processor's,
+a word of kernel/scratch:
+
+| row | item | what it is | now |
+|---|---|---|---|
+| F12 | files' `mouse_buf` | /dev/mouse0's read scratch, a frame taken at the first read | scratch MOUSE: each processor's frame, taken at its first read there |
+| E6 | ext2's `mounting` | the device a mount names in its refusal lines, written by `mount_claimed` | scratch MOUNT |
+| U1 | kernel/user's `pax_syscall_state` word 7 | set by `fault_in` when the fault was a mapping's page past its file's end, read and cleared by `kill` in the same fault (SIGBUS, not SIGSEGV) | scratch BUS |
+
+FS-CENSUS names U1 by itself: a word of a module outside the file system can be an item one by one (`OUTSIDE`),
+and no other word of kernel/user becomes one. The row was red first on exactly these three, marked one call's.
+
+**What stays, and why:**
+- the journal's scratch and escape frames: one volume's, so the volume's word (later) guards them;
+- kernel/log's line and kmsg's staging: written with IF clear or under the console's lock word, which is their guard,
+  and written before the boot processor's GS base is set, where `percpu.index()` cannot be read;
+- `pax_execbuf`: kernel/user's `exec` from a kernel thread, and kernel threads run on CPU 0 alone;
+- `pax_argbuf`: one execve's, but 68 KiB a processor would be 4.25 MiB of `.bss`; it needs a stage of the thread's or
+  a mapped window once exec leaves the lock;
+- `pax_syscall_state`'s other words: a tick counter, boot facts, the last exit's status, the epoch; none is one call's.
+
+**Nothing a call does changed.** Each word is read where it was written, in the same call: on one processor exactly
+as before, and with every call whole on one processor under the kernel lock, at more than one too. Two paths already
+read a value that is not theirs, and still do, differently:
+- a refusal line from `remount`, `unmount` or `wx_recover` (none of which writes the device) names the last device this
+  processor mounted, where it named the last device any processor mounted;
+- the mouse read's frame, when `frames.alloc` fails, is still the HHDM's base (no frame): kept as it was.
+
+**Cost:** three words of each processor's scratch (68 of 128 used); a frame for the mouse read on each processor that
+reads /dev/mouse0, where there was one.
