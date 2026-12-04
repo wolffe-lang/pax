@@ -2,7 +2,8 @@
 # tests/mpx6-ext2-cache — every inode change ext2 makes reaches the disk
 # while the block cache turns over under a write-back mount (px164).
 # Every byte a copy writes (sendfile, copy_file_range, BusyBox's tar)
-# reaches it too (pax#647).
+# reaches it too (pax#647): the copy rows exercise kernel/files/files.lu's
+# copies out of a volume's buffers.
 #
 #   tests/mpx6-ext2-cache [--kernel ELF] [--rows scene,pressure,modes,copy,copy3,tar]
 #                         [--firmware bios|uefi|both] [--tier native|release|both]
