@@ -33,8 +33,8 @@ def evaluate(text,cpus):
   # A waits at its island entry, bounded, until B's entry bit; B waits in its island until the parent's release, which the
   # kernel grants only with entered 3 and one active context. No timeout in the case: A saw B inside B's island while A
   # was still in its own, before A built its stack from its private bytes.
-  if case=='pair' and control!=[3,0,1,0,0]:bad('MEM-EXEC-OVERLAP','builders did not overlap inside their islands (want entered 3, released 1, no timeout or refused mark in the case)')
-  if case=='death' and control!=[0,1,1,0,0]:bad('MEM-EXEC-DEATH','kill not witnessed inside the island (want entered, released, no timeout or refused mark in the case)')
+  if case=='pair' and (control[:4]!=[3,0,1,0] or control[4]!=initial[4]):bad('MEM-EXEC-OVERLAP','builders did not overlap inside their islands (want entered 3, released 1, no timeout or refused mark in the case)')
+  if case=='death' and (control[:4]!=[0,1,1,0] or control[4]!=initial[4]):bad('MEM-EXEC-DEATH','kill not witnessed inside the island (want entered, released, no timeout or refused mark in the case)')
   if case=='alloc' and control[3]!=(1<<17)-1:bad('MEM-EXEC-ARG-FAIL','not all allocation failures fired')
  for case,row in (('ordinary-a','MEM-EXEC-SIGNATURE'),('ordinary-b','MEM-EXEC-SIGNATURE'),('pair','MEM-EXEC-OVERLAP'),('death','MEM-EXEC-DEATH')):
   if cpus==1 and case in ('pair','death'):
