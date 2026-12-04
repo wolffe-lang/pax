@@ -41,4 +41,4 @@ def selftest():
 if __name__=='__main__':
  if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
  lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')));fns=lib['functions'](pathlib.Path(sys.argv[1]));b={name:'\n'.join(c for _,c in fns[('process',name)][2]) for name in NAMES if ('process',name) in fns}
- why=judge(b);print(('FAIL' if why else 'PASS')+' MEM-EXEC-STACK: '+('; '.join(why) if why else 'private page-bounded bytes, fixed aux shape and scalar credential patch')));sys.exit(1 if why else 0)
+ why=judge(b);print(('FAIL' if why else 'PASS')+' MEM-EXEC-STACK: '+('; '.join(why) if why else 'private page-bounded bytes, fixed aux shape and scalar credential patch'));sys.exit(1 if why else 0)
