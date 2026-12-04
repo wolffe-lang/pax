@@ -46,6 +46,8 @@
 use percpu
 
 extern "c" fn pax_rdtsc() -> u64
+/// cpu.S's MOV from CR3, read directly: kernel/paging calls this module, so it is not imported.
+extern "c" fn pax_cr3() -> u64
 extern "c" let pax_sched_locks: *u64
 /// kernel/klock's OWNER (this processor's index + 1 while it holds the lock) and DEPTH, read for kind 6.
 extern "c" let pax_klock: *u64
@@ -653,6 +655,13 @@ fn kernel_owned(c: u64) -> bool {
     owner == c + 1 && depth != 0
 }
 
+/// The PML4 this processor runs in: CR3's bits 51:12. kernel/tlb keeps its per-processor loaded root only once application
+/// processors exist, so with one processor that record never names the live space.
+fn loaded_root() -> u64 {
+    // # Safety: cpu.S's MOV from CR3; reads nothing else.
+    unsafe { pax_cr3() } & 0x000ffffffffff000
+}
+
 fn expected_build_word(c: u64) -> u64 {
     // # Safety: c < MAXCPU; the fixed 4096-byte contexts are permanently mapped.
     unsafe { pax_exec_builds as u64 + c * 4096 }
@@ -679,7 +688,7 @@ pub fn build_register(word: u64, pml4: u64, active: bool) {
                 !active ||
                     !kernel_owned(c) ||
                     rd(word) != c + 1 ||
-                    percpu.get(percpu.mine(), percpu.LOADED_CR3) == pml4
+                    loaded_root() == pml4
             ) {
         build_error(c, word, pml4)
         return
@@ -850,7 +859,7 @@ pub fn at_table(pml4: u64, va: u64, other: u64) {
         }
         return
     }
-    if other == 0 && percpu.get(percpu.mine(), percpu.LOADED_CR3) != pml4 {
+    if other == 0 && loaded_root() != pml4 {
         // Only legacy spawn/fork/reap may use the unloaded-space exemption,
         // continuously under klock. Off-lock pending roots must be registered.
         if !kernel_owned(c) { build_error(c, 0, pml4) }
