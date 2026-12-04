@@ -5,6 +5,12 @@ import hashlib,json,pathlib,re,runpy,sys
 ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?)\(|tlb\.lock\()')
 ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|(?:open_prepare|open_finish))\(')
 
+def executable(body):
+    text='\n'.join(c for _,c in body)
+    # Exclude the declaration, not an entire first line: inline bodies have
+    # real accesses on that line, and wrapped signatures span several lines.
+    return text[text.index('{')+1:] if '{' in text else ''
+
 def collect(fns):
     result={}
     roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish')}
@@ -13,7 +19,7 @@ def collect(fns):
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
     edges={}
     for key,(_,_,body) in fns.items():
-        edges[key]={(m[1] or key[0],m[2]) for _,c in body[1:] for m in calls.finditer(c)
+        edges[key]={(m[1] or key[0],m[2]) for m in calls.finditer(executable(body))
                     if (m[1] or key[0],m[2]) in fns}
     hashes={k:hashlib.sha256('\n'.join(c for _,c in v[2]).encode()).hexdigest() for k,v in fns.items()}
     def fingerprint(key):
@@ -25,9 +31,8 @@ def collect(fns):
         return hashlib.sha256('\n'.join('.'.join(k)+':'+hashes[k] for k in sorted(seen)).encode()).hexdigest()
     for (mod,name),(rel,line,body) in sorted(fns.items()):
         if not re.match(r'^kernel/[^/]+/[^/]+\.lu$',rel):continue
-        lines=[code for _,code in body[1:]]
-        calls=[c for c in lines if ACQUIRE.search(c) or ACCESS.search(c)]
-        if calls or (mod,name) in roots:
+        code=executable(body)
+        if ACQUIRE.search(code) or ACCESS.search(code) or (mod,name) in roots:
             result[mod+'.'+name]=dict(path=rel,sha256=fingerprint((mod,name)))
     return result
 
