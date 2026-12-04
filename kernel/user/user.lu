@@ -815,6 +815,11 @@ fn mm_take_restart(nr: u64) -> (u64, u64) {
     sched.mm_restart()
 }
 
+/// The caller's word for a stat or directory copy, under the kernel lock.
+fn stat_take(nr: u64) -> (u64, u64) {
+    sched.mm_take(sched.self_slot())
+}
+
 /// Only bounded stat and directory copies, never a blanket dispatch take.
 fn stat_nr(nr: u64) -> bool {
     nr == SYS_FSTAT ||
