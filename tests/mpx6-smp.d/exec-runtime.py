@@ -78,8 +78,11 @@ def selftest():
  assert evaluate(pair_b,2)['MEM-EXEC-OVERLAP']
  for old,new,row in [('execprobe pair 3','execprobe pair 1','MEM-EXEC-OVERLAP'),('tag A ok 1','tag B ok 1','MEM-EXEC-SIGNATURE'),('alloc index 16 ret -12','alloc index 16 ret 0','MEM-EXEC-ARG-FAIL'),('failed 131071','failed 65535','MEM-EXEC-ARG-FAIL'),('free-after 100000','free-after 99999','MEM-EXEC-ARG-FAIL'),('death done pid 42 status 0x9','death done pid 42 status 0x4600','MEM-EXEC-DEATH'),('bad 0','bad 1','MEM-EXEC-SPACE'),('active 0','active 1','MEM-EXEC-SPACE'),('timeouts 0','timeouts 1','MEM-EXEC-SPACE'),('off 562','off 50','MM-EXEC-OFFLOCK'),('allocated 34 freed 34','allocated 33 freed 33','MEM-EXEC-SPACE')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert evaluate(good.replace('SMP-EXEC-PROC pair-after end','missing'),2)['MM-EXEC-OFFLOCK']
+ # The overlap and the death are proved by their own case's bounded waits: a timeout or refused mark there is red in
+ # that row, not only in MEM-EXEC-SPACE (A saw B inside B's island while A was still paused in its own).
+ for old,new,row in [('execprobe pair 3 death 0 released 1 failed 0 timeouts 0','execprobe pair 3 death 0 released 1 failed 0 timeouts 1','MEM-EXEC-OVERLAP'),('execprobe pair 0 death 1 released 1 failed 0 timeouts 0','execprobe pair 0 death 1 released 1 failed 0 timeouts 1','MEM-EXEC-DEATH')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert any(evaluate('',2).values())
- print('PASS EXEC-RUNTIME-SELFTEST: 1/2/16 synthetic positives, missing evidence and thirteen targeted negative controls; not a guest run')
+ print('PASS EXEC-RUNTIME-SELFTEST: 1/2/16 synthetic positives, missing evidence and fifteen targeted negative controls; not a guest run')
 
 if __name__=='__main__':
  if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
