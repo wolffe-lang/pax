@@ -90,9 +90,14 @@ def selftest():
  short=good.replace('SMP-EXEC pair frames free-before 506588 free-after 506588 free-late 506588','SMP-EXEC pair frames free-before 506588 free-after 506572 free-late 506572',1)
  assert not any(evaluate(short,2).values())
  for old,new in [('SMP-EXEC pair frames free-before 506588 free-after 506588 free-late 506588','SMP-EXEC pair frames free-before 506588 free-after 506520 free-late 506520'),('SMP-EXEC death frames free-before 506588 free-after 506588 free-late 506588\n','')]:assert evaluate(good.replace(old,new,1),2)['MEM-EXEC-SPACE'],old
+ # The timeout word is cumulative over the boot: a pair's timeout carried into the death case's readings is the
+ # pair's red and MEM-EXEC-SPACE's (not reset), never the death row's own.
+ carried=good.replace('execprobe pair 3 death 0 released 1 failed 0 timeouts 0','execprobe pair 3 death 0 released 1 failed 0 timeouts 1',1)
+ start=carried.index('SMP-EXEC death begin');carried=carried[:start]+carried[start:].replace('failed 0 timeouts 0','failed 0 timeouts 1')
+ r=evaluate(carried,2);assert r['MEM-EXEC-OVERLAP'] and r['MEM-EXEC-SPACE'] and not r['MEM-EXEC-DEATH'],r
  for old,new,row in [('execprobe pair 3 death 0 released 1 failed 0 timeouts 0','execprobe pair 3 death 0 released 1 failed 0 timeouts 1','MEM-EXEC-OVERLAP'),('execprobe pair 0 death 1 released 1 failed 0 timeouts 0','execprobe pair 0 death 1 released 1 failed 0 timeouts 1','MEM-EXEC-DEATH')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert any(evaluate('',2).values())
- print('PASS EXEC-RUNTIME-SELFTEST: 1/2/16 synthetic positives, missing evidence, a 16 kB settled shortfall and seventeen targeted negative controls; not a guest run')
+ print('PASS EXEC-RUNTIME-SELFTEST: 1/2/16 synthetic positives, missing evidence, a 16 kB settled shortfall, a carried timeout and seventeen targeted negative controls; not a guest run')
 
 if __name__=='__main__':
  if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
