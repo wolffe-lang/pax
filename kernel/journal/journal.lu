@@ -2562,6 +2562,10 @@ fn rp_walk(v: u64, mode: u64, ntx: u64, vblocks: u64, part: u64) -> u64 {
                     r += 4
                 }
             }
+        } else if k == M_DESC && mode == W2_APPLY {
+            if io(v, vblk.T_IN, pos, scr) != 0 {
+                return rp_refuse(v, RP2_IO, pos, 0)
+            }
         } else if k == M_COMMIT {
             o += 1
         }
