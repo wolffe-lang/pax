@@ -2,7 +2,7 @@ diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
 --- a/kernel/frames/frames.lu
 +++ b/kernel/frames/frames.lu
 @@ -66,6 +66,7 @@
- 
+
  use boot_info
  use bootlog
 +use lockled
@@ -22,14 +22,14 @@ diff --git a/kernel/heap/heap.lu b/kernel/heap/heap.lu
 +++ b/kernel/heap/heap.lu
 @@ -97,6 +97,7 @@
  //! documentation. No Linux source; no other kernel's or libc's source.
- 
+
  use frames
 +use lockled
  use log
  use paging
  use panic
 @@ -797,6 +798,7 @@
- 
+
  /// The freestanding runtime's allocation: `size` bytes at `align`.
  export fn wolf_alloc(size: i64, align: i64) -> *u8 {
 +    lockled.at_alloc() // stage 3a, unit 2 (the test build alone): without the kernel lock, kind 6
@@ -48,7 +48,7 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
 --- a/kernel/interrupts/interrupts.lu
 +++ b/kernel/interrupts/interrupts.lu
 @@ -95,6 +95,7 @@
- 
+
  use console
  use apic
 +use clock
@@ -100,7 +100,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
  use ipi
 +use testwords
  use tlb
- 
+
  extern "c" let pax_klock: *u64
 @@ -236,6 +237,7 @@
          return
@@ -122,7 +122,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
 @@ -92,6 +92,7 @@
- 
+
  use boot_info
  use frames
 +use lockled
@@ -131,7 +131,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
  use tlb
 @@ -521,6 +522,7 @@
  }
- 
+
  fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4))
      if va % PAGE != 0 {
@@ -147,7 +147,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      }
 @@ -709,6 +712,7 @@
  }
- 
+
  fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4))
      if va >= USER_TOP || va % PAGE != 0 {
@@ -174,7 +174,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  use unix
 @@ -157,9 +159,9 @@
  const PAGE: u64 = 4096
- 
+
  /// How many entries there are; also `NONE`'s value.
 -pub const ENTRIES: u64 = 69
 +pub const ENTRIES: u64 = 71
@@ -204,7 +204,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
  const G_KCMDLINE: u64 = 38
 +const G_PAXKLOCK: u64 = 39 // px166 (stage 3)
 +const G_PAXFRAMES: u64 = 40 // px166 (stage 3a, unit 2)
- 
+
  // px55: the resource limits (uapi asm-generic/resource.h).
  const RLIMIT_STACK: u64 = 3
 @@ -447,7 +458,7 @@
@@ -214,7 +214,7 @@ diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
 -    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 +    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXKLOCK || e == PAXFRAMES || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
  }
- 
+
  /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
 @@ -741,6 +752,8 @@
      if e == PAXCPUS { return "pax-cpus" }
@@ -282,7 +282,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w))
  }
- 
+
 @@ -1777,6 +1782,7 @@
      // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
      var r = unsafe { na.read_volatile() }
@@ -307,7 +307,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w), 0, 0, 0)
  }
- 
+
 @@ -1851,6 +1860,7 @@
          if !done {
              tlb.answer()
@@ -323,14 +323,14 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w))
  }
- 
+
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
 --- a/kernel/sync/sync.lu
 +++ b/kernel/sync/sync.lu
 @@ -39,6 +39,10 @@
  //! processor) and vol. 2 (CMPXCHG, PAUSE). No Linux source; no other
  //! kernel's source.
- 
+
 +// px166 (stage 3a, the test build alone: tests/mpx6-smp.d/ledger.patch): each word's acquisitions, spin and holds per
 +// processor, and its rank under pax.smpdebug (tests/mpx6-smp.d/lockled.lu).
 +use lockled
@@ -358,7 +358,7 @@ diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
 +    lockled.took(lock, t0, spun)
      saved
  }
- 
+
  /// Give the lock at `lock` back and restore IF as `acquire` saved it.
  pub fn release(lock: u64, saved: u64) {
 +    lockled.gave(lock)
@@ -452,7 +452,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
 +    lockled.mm_fallback()
      sched.mm_take_last(sched.self_slot())
  }
- 
+
 @@ -846,6 +855,7 @@
          off = off && vm.plain_range(a, a0, a1)
      }
