@@ -7,7 +7,7 @@
 # guest booted with its root on an ext3 partition (tools/linux-root
 # --fstype ext3: the same probe as its init).
 #
-#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr]
+#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww]
 #                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
@@ -120,6 +120,14 @@
 #       every durable prefix replayed by PAX and by e2fsck -fy (WX-cut-
 #       commit, -checkpoint, -replay); after WX on every tier and firmware,
 #       or alone with --only wxr.
+#   WW  X2a's extent writer rows (notes/ext4-writer.md): ww.py boots the
+#       same test kernel on wxE, an extent volume with eleven empty extent
+#       files and an uninitialized range made by the pinned debugfs, writes
+#       and truncates them through the test entry, and holds each file to
+#       debugfs's stat, ex and cat and the volume to e2fsck -fn (WW-fixture,
+#       WW-boot, WW-extend, WW-split-root, WW-split-leaf, WW-trunc,
+#       WW-unwritten, WW-iblocks, WW-fsck); after WXR on every tier and
+#       firmware, or alone with --only ww.
 #       Late errors: a one-shot failure of an unmount's or remount's final
 #       superblock write or barrier fails that call even when the cache's
 #       retry succeeds, and the volume stays failed and claimed; a truncate
@@ -179,7 +187,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -194,7 +202,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp|jr|xj|wx|wxr) ;; *) die "--only takes build, linux, jp, jr, xj, wx or wxr" ;; esac
+case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr or ww" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -478,6 +486,14 @@ wx_rows() { # tier leg kernel
     [ "$wrc" = 0 ] && say "PASS WX $1 $2: the reservation rows" || bad "WX $1 $2: wx.py exit $wrc (its rows above)"
 }
 
+# X2a's extent writer rows (WW) for one tier and firmware: ww.py and the same kernel.
+ww_rows() { # tier leg kernel
+    local out=$PAX_BUILD/mpx6-journal-ww-$1-$2 wrc=0
+    rm -rf "$out"
+    python3 -I "$D/ww.py" --kernel "$3" --firmware "$2" "$out" || wrc=$?
+    [ "$wrc" = 0 ] && say "PASS WW $1 $2: the extent writer rows" || bad "WW $1 $2: ww.py exit $wrc (its rows above)"
+}
+
 # The extent journal's replay rows (WXR) for one tier and firmware: wxr.py and the same kernel.
 wxr_rows() { # tier leg kernel
     local out=$PAX_BUILD/mpx6-journal-wxr-$1-$2 wrc=0
@@ -486,7 +502,7 @@ wxr_rows() { # tier leg kernel
     [ "$wrc" = 0 ] && say "PASS WXR $1 $2: the replay rows" || bad "WXR $1 $2: wxr.py exit $wrc (its rows above)"
 }
 
-if [ "$only" = wx ] || [ "$only" = wxr ]; then
+if [ "$only" = wx ] || [ "$only" = wxr ] || [ "$only" = ww ]; then
     wolf=${PAX_WOLF:-wolf}
     need "$wolf"
     say "wolf: $("$wolf" --version | head -n 1)"
@@ -518,6 +534,8 @@ if [ "$only" = wx ] || [ "$only" = wxr ]; then
             ran=$((ran + 1))
             if [ "$only" = wx ]; then
                 wx_rows "$tier" "$leg" "$work/$tier/kmain_journal_wx.elf"
+            elif [ "$only" = ww ]; then
+                ww_rows "$tier" "$leg" "$work/$tier/kmain_journal_wx.elf"
             else
                 wxr_rows "$tier" "$leg" "$work/$tier/kmain_journal_wx.elf"
             fi
@@ -994,6 +1012,9 @@ if txs and "commit at" in txs[0]:
 
         # --- WXR: the extent journal's replay rows ------------------------------------------
         wxr_rows "$tier" "$leg" "$images/$tier/kmain_journal_wx.elf"
+
+        # --- WW: X2a's extent writer rows ------------------------------------------------------
+        ww_rows "$tier" "$leg" "$images/$tier/kmain_journal_wx.elf"
 
         # --- JR: the ext3 journal's replay through the mount (#604) ---------------------------
         # (the base kernel for JP-recover-time's paired take is built by --only jr alone)
