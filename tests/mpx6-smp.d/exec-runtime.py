@@ -72,6 +72,7 @@ def fixture(cpus):
    if case!='death':lines.append('SMP-EXEC-SIG tag '+('B' if case=='ordinary-b' else 'A')+' ok 1')
    if case=='pair':lines.append('SMP-EXEC pair gate entered 3 active 1 release 1')
    snap(case,'after',[3 if case=='pair' else 0,1 if case=='death' else 0,1 if case in ('death','pair') else 0,0,0]);lines.append('SMP-EXEC '+case+' done pid 42 status '+('0x9' if case=='death' else '0x4700' if case=='ordinary-b' else '0x4600')+' quiet 1')
+   lines.append('SMP-EXEC '+case+' frames free-before 506588 free-after 506588 free-late 506588')
  lines.append('SMP-EXEC done');return '\n'.join(lines)+'\n'
 
 def selftest():
@@ -83,9 +84,13 @@ def selftest():
  assert evaluate(good.replace('SMP-EXEC-PROC pair-after end','missing'),2)['MM-EXEC-OFFLOCK']
  # The overlap and the death are proved by their own case's bounded waits: a timeout or refused mark there is red in
  # that row, not only in MEM-EXEC-SPACE (A saw B inside B's island while A was still paused in its own).
+ # Settled frames: the late reading within 64 kB (16 pages) of the begin's; a 16 kB shortfall passes.
+ short=good.replace('SMP-EXEC pair frames free-before 506588 free-after 506588 free-late 506588','SMP-EXEC pair frames free-before 506588 free-after 506572 free-late 506572',1)
+ assert not any(evaluate(short,2).values())
+ for old,new in [('SMP-EXEC pair frames free-before 506588 free-after 506588 free-late 506588','SMP-EXEC pair frames free-before 506588 free-after 506520 free-late 506520'),('SMP-EXEC death frames free-before 506588 free-after 506588 free-late 506588\n','')]:assert evaluate(good.replace(old,new,1),2)['MEM-EXEC-SPACE'],old
  for old,new,row in [('execprobe pair 3 death 0 released 1 failed 0 timeouts 0','execprobe pair 3 death 0 released 1 failed 0 timeouts 1','MEM-EXEC-OVERLAP'),('execprobe pair 0 death 1 released 1 failed 0 timeouts 0','execprobe pair 0 death 1 released 1 failed 0 timeouts 1','MEM-EXEC-DEATH')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert any(evaluate('',2).values())
- print('PASS EXEC-RUNTIME-SELFTEST: 1/2/16 synthetic positives, missing evidence and fifteen targeted negative controls; not a guest run')
+ print('PASS EXEC-RUNTIME-SELFTEST: 1/2/16 synthetic positives, missing evidence, a 16 kB settled shortfall and seventeen targeted negative controls; not a guest run')
 
 if __name__=='__main__':
  if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
