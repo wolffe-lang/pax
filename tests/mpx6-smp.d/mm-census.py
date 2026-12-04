@@ -116,20 +116,26 @@ def clause_c(fns):
 
 
 def functions(root):
-    # (module, name) -> (file, first line number, [(line number, code)])
+    # Brace-delimited bodies, including formatter-wrapped signatures and
+    # complete one-line functions. A column-zero closing parameter/return
+    # list is not a new top-level declaration.
     fns = {}
     for f in sorted(pathlib.Path(root, 'kernel').rglob('*.lu')):
         rel = f.relative_to(root).as_posix()
-        mod, cur = module_of(rel), None
+        mod, cur, depth, entered = module_of(rel), None, 0, False
         for n, line in enumerate(f.read_text(errors='replace').splitlines(), 1):
-            m = FN.match(line)
+            c = code(line)
+            m = FN.match(c)
             if m:
                 cur = (mod, m[1])
                 fns[cur] = (rel, n, [])
-            elif line and not line[0].isspace() and not line.startswith(('//', '}')):
-                cur = None if not line.startswith(('#', '@')) else cur
+                depth, entered = 0, False
             if cur is not None:
-                fns[cur][2].append((n, code(line)))
+                fns[cur][2].append((n, c))
+                entered = entered or '{' in c
+                depth += c.count('{') - c.count('}')
+                if entered and depth == 0:
+                    cur = None
     return fns
 
 
