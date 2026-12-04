@@ -745,6 +745,19 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
 /// frames freed. px62: a BORROWED leaf's frame is a file's page and is
 /// left to the file (kernel/tree gives it back).
 pub fn free_user(pml4: u64) -> u64 {
+    free_user_at(pml4, false)
+}
+
+/// An unpublished root, under its caller-owned private word. Service
+/// mailboxes during the walk; no process or filesystem metadata is touched.
+pub fn free_user_private(pml4: u64, word: u64) -> u64 {
+    if word == 0 || pml4 == 0 || !tlb.holds(word) {
+        panic.fail("paging: private free without its word", pml4)
+    }
+    free_user_at(pml4, true)
+}
+
+fn free_user_at(pml4: u64, service: bool) -> u64 {
     if live() == pml4 {
         panic.fail("paging: free_user of the live PML4", pml4)
     }
@@ -767,6 +780,7 @@ pub fn free_user(pml4: u64) -> u64 {
                             let pt = e2 & ADDR
                             var i1: u64 = 0
                             while i1 < ENTRIES {
+                                if service { tlb.answer() }
                                 let e1 = entry(pt, i1)
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
                                     frames.free(e1 & ADDR) // px62: a borrowed frame is its file's
