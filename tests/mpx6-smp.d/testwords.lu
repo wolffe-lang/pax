@@ -134,6 +134,8 @@ const BRACKET: u64 = 100000 // a pair's TSC reads at most this far apart (a stal
 const SLOW_MARK: u64 = 0x5105ca11 // the probe's mark in getppid's first argument
 const ENTRY_ARM: u64 = 0x5105ca12 // amendment 12: the probe's marks that arm and disarm `pax.entrygap`
 const ENTRY_DISARM: u64 = 0x5105ca13
+const RESTART_ARM: u64 = 0x5105ca14 // stage 3a.3: MEM-RESTART's marks, `pax.entrygap` for the shared retry's waits
+const RESTART_DISARM: u64 = 0x5105ca15
 var next_hold: u64 = 0 // the tick at or after which the next known hold falls
 var rankflip: bool = false // px166 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
 var flipped: bool = false // the flip made
@@ -422,11 +424,16 @@ fn test_panic() -> never {
 /// given the probe's mark and `pax.slowcall=MS`, MS, which kernel/user waits by kernel/clock before it answers, so a
 /// sibling's shootdown off the kernel lock reaches a processor inside a long kernel-lock call. 0 otherwise.
 /// Amendment 12: the probe's marks ENTRY_ARM and ENTRY_DISARM arm and disarm `pax.entrygap` (lockled), so only the
-/// guards' steps wait its gaps; 0 for them.
+/// guards' steps wait its gaps; 0 for them. Stage 3a.3: RESTART_ARM and RESTART_DISARM, the same for the shared
+/// retry's waits in MEM-RESTART's step.
 pub fn slow_ms(a: u64, tid: u64) -> u64 {
     if exec_mark(a, tid) { return 0 }
     if a == ENTRY_ARM || a == ENTRY_DISARM {
         lockled.arm_entry(a == ENTRY_ARM)
+        return 0
+    }
+    if a == RESTART_ARM || a == RESTART_DISARM {
+        lockled.arm_restart(a == RESTART_ARM)
         return 0
     }
     // # Safety: written once at the boot (`start`).
@@ -1042,6 +1049,12 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " lost "), olost)
     n = put_dec(base, put_s(base, n, " deferred "), odef)
     n = put_dec(base, put_s(base, n, " healed "), oheal)
+    n = put_b(base, n, 10)
+    // stage 3a.3: the shared retry's witness, since the boot (MEM-RESTART): its waits off the lock, the callers refused
+    // after a wait, and the tries made after a wait with an identity that no longer held
+    n = put_dec(base, put_s(base, n, "mmrestart waits "), lockled.restart_count(0))
+    n = put_dec(base, put_s(base, n, " refused "), lockled.restart_count(1))
+    n = put_dec(base, put_s(base, n, " stale "), lockled.restart_count(2))
     n = put_b(base, n, 10)
     var bc: u64 = 0
     var bb: u64 = 0
