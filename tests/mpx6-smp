@@ -146,11 +146,13 @@ python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
 # SMP stage 3, the file system's census: every item of its shared state with its line and guard (fs-census.py:
 # FS-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
+python3 -I -B tests/mpx6-smp.d/batch-layout.py --selftest
 rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1 # red, and the boots still run: the memory rows show the cost
 python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
+python3 -I -B tests/mpx6-smp.d/batch-layout.py . || rc=1 # bounded delayed-free storage, checked before the boots
 if [ -n "${SMP_SHIPPED_AGAINST:-}" ] && [ ! -f "$SMP_SHIPPED_AGAINST" ]; then die "SMP_SHIPPED_AGAINST names no file: $SMP_SHIPPED_AGAINST"; fi
 hostcpus=$(nproc) # the CPUs this take may use (taskset's, in a container): timed bounds need the boot to fit them
 dump=(--cmd stop --cmd 'info registers -a' --cmd cont --cmd stop --cmd 'info registers -a' --cmd cont
