@@ -4,6 +4,12 @@ import copy,pathlib,re,runpy,sys
 
 REQUIRED=('process.prepare_exec','process.build_exec','process.exec_memory','process.free_exec','process.free_exec_memory',
           'process.build_stack_exec','elf.snapshot_exec','elf.alloc_exec','elf.page_exec','elf.copy_exec','process.run_file')
+MAIN_ORDER=('sched.mm_restart()','execctx.begin()','prepare_exec(ctx,','sched.mm_give(iw, isaved)',
+ 'build_exec(ctx, true)','execctx.same(ctx)','elf.copy_exec(ctx)','execctx.release(ctx, copied)',
+ 'sched.mm_restart()','execctx.same(ctx)','execctx.hold(ctx)','refresh_exec_credentials(ctx)',
+ 'patch_stack_credentials(ctx)','sched.exec_alone()','sched.exec_current(',
+ 'execctx.release(ctx, publishing)','sched.mm_give_self(ms)','sched.mm_give(mw, ms)',
+ 'execctx.finish(ctx, true)','files.exec_close(na)','reset_handlers(na)')
 
 MEMORY_ROOTS=(('process','exec_memory'),('process','free_exec_memory'),('process','build_stack_exec'),('elf','alloc_exec'),('elf','page_exec'))
 FORBIDDEN={'tree','files','procfs','cred','sched','random','heap','log'}
@@ -29,8 +35,21 @@ def judge(b):
     if any(k not in b for k in REQUIRED):return ['missing split exec phases']
     why=[]
     for name,work in (('process.build_exec','exec_memory(ctx)'),('process.free_exec','free_exec_memory(ctx)')):
-        text=b[name];marks=[text.find(x) for x in ('execctx.hold(ctx)','klock.give_for_call()',work,'execctx.release(ctx, saved)','klock.take_after_call()','sched.ambient_resume()')]
-        if any(n<0 for n in marks) or marks!=sorted(marks):why.append('bad word/kernel phase order '+name)
+        text=b[name];at=0
+        for marker in ('execctx.hold(ctx)','klock.give_for_call()',work,'execctx.release(ctx, saved)','klock.take_after_call()','sched.ambient_resume()'):
+            found=text.find(marker,at)
+            if found<0:
+                why.append('bad word/kernel phase order '+name);break
+            at=found+len(marker)
+    at=0
+    for marker in MAIN_ORDER:
+        found=b['process.run_file'].find(marker,at)
+        if found<0:
+            why.append('changed caller acquisition/publication order');break
+        at=found+len(marker)
+    if b['process.run_file'].count('sched.mm_restart()')!=2 or b['process.run_file'].count('execctx.same(ctx)')!=2:
+        why.append('missing original caller revalidation')
+    if 'else if mw != 0' not in b['process.run_file']:why.append('vfork parent word release changed')
     if 'build_exec(ctx, true)' not in b['process.run_file']:why.append('main exec memory phase left locked')
     if any(x in b['process.run_file'] for x in ('argbuf()','pax_argbuf')):why.append('global argument pointer escaped locked preparation')
     for name in ('process.exec_memory','process.free_exec_memory','process.build_stack_exec','elf.alloc_exec','elf.page_exec'):
@@ -44,7 +63,7 @@ def selftest():
     b={name:'' for name in REQUIRED}
     for name,work in (('process.build_exec','exec_memory(ctx)'),('process.free_exec','free_exec_memory(ctx)')):
         b[name]='\n'.join(('execctx.hold(ctx)','klock.give_for_call()',work,'execctx.release(ctx, saved)','klock.take_after_call()','sched.ambient_resume()'))
-    b['process.run_file']='build_exec(ctx, true)';b['process.prepare_exec']='execctx.capture_args(ctx,src,ee,pl)'
+    b['process.run_file']='\n'.join(MAIN_ORDER)+'\nelse if mw != 0';b['process.prepare_exec']='execctx.capture_args(ctx,src,ee,pl)'
     b['elf.snapshot_exec']=b['elf.copy_exec']='klock.held_here()'
     assert not judge(b);assert judge({})
     for name,old,new in (('process.build_exec','execctx.release(ctx, saved)','nothing()'),
@@ -52,6 +71,8 @@ def selftest():
        ('process.prepare_exec','execctx.capture_args(','argbuf('),
        ('elf.copy_exec','klock.held_here()','false')):
         bad=copy.deepcopy(b);bad[name]=bad[name].replace(old,new,1);assert judge(bad)
+    for marker in MAIN_ORDER+('else if mw != 0',):
+        bad=dict(b);bad['process.run_file']=bad['process.run_file'].replace(marker,'missing',1);assert judge(bad),marker
     for name in ('process.exec_memory','process.free_exec_memory','process.build_stack_exec','elf.alloc_exec','elf.page_exec'):
         bad=copy.deepcopy(b);bad[name]='tree.span(file,0,1)';assert judge(bad)
     fn={('process','exec_memory'):('kernel/process/process.lu',1,[(1,'fn exec_memory() {'),(2,'helper()'),(3,'}')]),

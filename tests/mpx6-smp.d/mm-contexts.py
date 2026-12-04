@@ -114,6 +114,15 @@ def selftest():
     assert judge(fns,[])[1]==['malformed context declarations']
     inline={('x','copy'):('kernel/x/x.lu',1,[(1,'fn copy() { uaccess.put(p,a,1,4) }')])}
     assert set(collect(inline))=={'x.copy'}, 'inline checked access omitted'
+    proof=runpy.run_path(str(pathlib.Path(__file__).with_name('exec-offlock.py')))
+    main='\n'.join(proof['MAIN_ORDER'])+'\nelse if mw != 0'
+    def exec_decl(text):
+        fs={('process','run_file'):('kernel/process/process.lu',1,[(1,'fn run_file() {'),(2,text),(3,'}')])}
+        ds={k:{**v,'class':'a','boundary':'two pre-effect takes, original caller validation, release before close'} for k,v in collect(fs).items()}
+        return fs,ds
+    fs,ds=exec_decl(main);assert not judge(fs,ds)[1]
+    for marker in proof['MAIN_ORDER']+('else if mw != 0',):
+        fs,ds=exec_decl(main.replace(marker,'missing',1));assert any('exec' in why for why in judge(fs,ds)[1]),marker
     print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
 
 if __name__=='__main__':
