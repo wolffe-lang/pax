@@ -1519,6 +1519,13 @@
     "let saved = sync.irq_save()"
   ],
   [
+    "mapping-change",
+    "kernel/kmain_uaccess.lu",
+    140,
+    "kmain",
+    "if !paging.protect_user(p, VA + 2 * PAGE, paging.NX) {"
+  ],
+  [
     "lock",
     "kernel/kmain_user.lu",
     64,
