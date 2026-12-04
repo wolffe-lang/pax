@@ -425,8 +425,17 @@ def selftest():
         TAB = ('row\tmodule\tkind\tname\tguard\tnote\nT1\ttree\tstate\tS_REFUSED\tklock\tbooks\n'
                'T1\ttree\tvar\tcount\tklock\tbooks\n')
         VM = 'pub fn brk(a: u64) -> u64 {\n    0\n}\n'
+        # an exec's memory-only build and its teardown, each a give/take island; a call after the take is locked again
+        PROC = ('fn build_exec(ctx: u64, off: bool) -> bool {\n    let saved = execctx.hold(ctx)\n    if off {\n'
+                '        klock.give_for_call()\n    }\n    let good = exec_memory(ctx)\n    execctx.release(ctx, saved)\n'
+                '    if off {\n        klock.take_after_call()\n        sched.ambient_resume()\n    }\n    good\n}\n\n'
+                'fn exec_memory(ctx: u64) -> bool {\n    true\n}\n\n'
+                'fn free_exec(ctx: u64) {\n    let saved = execctx.hold(ctx)\n    klock.give_for_call()\n'
+                '    free_exec_memory(ctx)\n    execctx.release(ctx, saved)\n    klock.take_after_call()\n'
+                '    drop_prepared_file(ctx)\n}\n\nfn free_exec_memory(ctx: u64) {\n}\n\n'
+                'fn drop_prepared_file(ctx: u64) {\n    tree.refuse()\n}\n')
         BASE = {'kernel/user/user.lu': USER, 'kernel/smp/smp.lu': SMP, 'kernel/tree/tree.lu': TREE,
-                'kernel/vm/vm.lu': VM, TABLE: TAB}
+                'kernel/vm/vm.lu': VM, 'kernel/process/process.lu': PROC, TABLE: TAB}
         run('every item with its line: green', BASE, GREEN)
         run('(a) a new var with no line: red, by name', {**BASE, 'kernel/tree/tree.lu': TREE + 'var extra: u64 = 0\n'},
             {**GREEN, 'a': False}, says=r'^tree var extra: no line')
@@ -475,6 +484,23 @@ def selftest():
             says=r'tree\.refuse <- tree\.release <- vm\.drop <- vm\.brk')
         run('(d) no give and take found: red', {**BASE, 'kernel/user/user.lu': 'fn mem_call() {\n}\n'},
             {**GREEN, 'd': False}, says=r'^user\.mem_call: no klock')
+        run('(d) a klock item reached in the exec build\'s island: red, with its island and path', {**BASE,
+            'kernel/process/process.lu': PROC.replace('fn exec_memory(ctx: u64) -> bool {\n    true', 'fn exec_memory(ctx: u64) -> bool {\n    tree.refuse()\n    true')},
+            {**GREEN, 'd': False}, says=r'^T1 tree state S_REFUSED: reached off the kernel lock from process\.build_exec: tree\.refuse <- process\.exec_memory$')
+        run('(d) a klock item reached in the exec teardown\'s island: red', {**BASE,
+            'kernel/process/process.lu': PROC.replace('fn free_exec_memory(ctx: u64) {\n', 'fn free_exec_memory(ctx: u64) {\n    tree.refuse()\n')},
+            {**GREEN, 'd': False}, says=r'reached off the kernel lock from process\.free_exec: tree\.refuse <- process\.free_exec_memory$')
+        run('(d) a new island in another module, walked: red', {**BASE, 'kernel/sched/sched.lu':
+            'fn wait() {\n    klock.give_for_call()\n    pause()\n    klock.take_after_call()\n}\n\nfn pause() {\n    tree.refuse()\n}\n'},
+            {**GREEN, 'd': False}, says=r'reached off the kernel lock from sched\.wait: tree\.refuse <- sched\.pause$')
+        run('(d) a give with no take after it in its function: red', {**BASE, 'kernel/sched/sched.lu':
+            'fn wait() {\n    klock.give_for_call()\n    pause()\n}\n\nfn pause() {\n}\n'},
+            {**GREEN, 'd': False}, says=r'^sched\.wait: a klock\.give_for_call\(\) with no klock\.take_after_call\(\) after it$')
+        run('(d) the exec build with no island: red', {**BASE,
+            'kernel/process/process.lu': PROC.replace('        klock.give_for_call()\n    }\n    let good', '    }\n    let good')},
+            {**GREEN, 'd': False}, says=r'^process\.build_exec: no klock')
+        run('(d) the same call after the island\'s take, and in a function with no island: green', {**BASE,
+            'kernel/sched/sched.lu': 'fn locked() {\n    tree.refuse()\n}\n'}, GREEN)
         run('a word in a comment or a string is not an item: green', {**BASE, 'kernel/tree/tree.lu': TREE +
             '\nfn quiet() {\n    // st(S_HIDDEN) once\n    log.put("st(S_HIDDEN)")\n}\n\nconst S_HIDDEN: u64 = 9\n'}, GREEN)
         run('a raw word of the module\'s frame is an item: (a) red without its line', {**BASE,
