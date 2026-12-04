@@ -13,7 +13,7 @@ def executable(body):
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
@@ -56,6 +56,11 @@ def judge(fns,decl):
             if key=='user.mem_call':
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
+                continue
+            if key in ('user.fault_in','signal.fault'):
+                effect='vm.fault_trap(' if key=='user.fault_in' else 'let a = area()'
+                if 'sched.mm_restart()' not in code or effect not in code or code.index('sched.mm_restart()')>code.index(effect):
+                    why.append('changed fault preflight boundary '+key)
                 continue
             if key=='user.open_call':
                 marks=[code.find(x) for x in ('mm_take_restart(nr)','let a = area()',

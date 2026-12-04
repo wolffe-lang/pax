@@ -383,6 +383,12 @@
     "path": "kernel/futex/futex.lu",
     "sha256": "20d81864f9efe9b2a3d7dc3c2b4d73a0a9cd1d51d5207182da0f379e1417379b"
   },
+  "interrupts.route": {
+    "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
+    "class": "b",
+    "path": "kernel/interrupts/interrupts.lu",
+    "sha256": "f864c4417f80d64ba0261c4a54318b1e44fc36c515589efa92487c7f07c00dbd"
+  },
   "process.clone": {
     "boundary": "The creation boundary has not yet been moved; no retry after child publication.",
     "class": "b",
@@ -594,10 +600,10 @@
     "sha256": "6a46025432017fd7f3a734aa97978112450ad881636f05468212ef3b04740302"
   },
   "signal.fault": {
-    "boundary": "Fault classification and signal state boundary has not yet been converted; no late generic retry.",
-    "class": "b",
+    "boundary": "For a page fault, capture CR2 as a scalar, acquire/revalidate before area and handler classification, and release before tracing or signal-frame handoff. Ended callers use the existing departure path. Other exception delivery retains its existing locked context.",
+    "class": "a",
     "path": "kernel/signal/signal.lu",
-    "sha256": "18018729d51b66416e195bf19623a9e1ec08d2e9a0e8c8f9a419dea8fae9ac55"
+    "sha256": "effe115d2f6a5bdc2760192a59d56e059c31ce64aae29da4353595229c9666ae"
   },
   "signal.put_siginfo": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -924,10 +930,10 @@
     "sha256": "e8fd26a3fe38ac9084ae67cc94debca43a119a71f4b6cc365a5d0431ad59a0ed"
   },
   "user.fault_in": {
-    "boundary": "Fault entry has not yet been converted; mapped-file work must remain under the kernel lock.",
-    "class": "b",
+    "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
+    "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "2da9ff30690a64170faf1d81ec6e6ebee436cafd1e38bf676cfda1664cf7757e"
+    "sha256": "024c353c4d80067953c849e5bc6645ad33b5ad7120d0954e244a0d353885e2d2"
   },
   "user.file_io_call": {
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",

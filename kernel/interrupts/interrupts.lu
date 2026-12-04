@@ -609,6 +609,10 @@ fn route(f: *Frame) -> *Frame {
         if user.fault_in(cr2, e) {
             return f
         }
+        if sched.ended_here() {
+            // # Safety: the same live trampoline frame; the ended caller never resumes.
+            return unsafe { sched.leave_ended(f as u64) as *Frame }
+        }
     }
     // # Safety: the frame's address; nothing is read here.
     if v < 32 && v != 8 && v != 18 && user.from_user(unsafe { f as u64 }) {
