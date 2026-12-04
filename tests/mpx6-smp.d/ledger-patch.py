@@ -13,7 +13,7 @@
 #                     `lockled.took_tlb(w, t0, spun, holder)`,
 #                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
 #                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
-#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry()`; the memory call's
+#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry|gap_restart()`; the memory call's
 #                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
 #                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`; stage 3a.3's
 #                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
@@ -72,8 +72,9 @@ FORMS = [
     r'lockled\.at_build\(ctx, rd\(ctx, ROOT\)\)',
     r'lockled\.at_alloc\(\)( //.*)?',
     # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
-    # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe)
-    r'lockled\.gap_(frames|brk|shoot|entry)\(\)( //.*)?',
+    # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe);
+    # stage 3a.3: and MEM-RESTART's step's, the same gap in the same wait under the probe's restart mark
+    r'lockled\.gap_(frames|brk|shoot|entry|restart)\(\)( //.*)?',
     # amendments 11 and 12: kernel/user's entry, each try counted in its round (`mm_tried`: a refusal or another word
     # after a wait), its waits off the kernel lock timed from a reading of its own and counted in their round, and its
     # fallback to the wait under the lock
