@@ -685,7 +685,7 @@ fn map_stack(pml4: u64) -> bool {
 /// caller's for `execve`; 0 for a program the kernel starts, which is
 /// root: every id 0, AT_SECURE 0).
 /// Returns the stack pointer (argc's address).
-fn build_stack(pml4: u64, file: u64, entry: u64, av: u64, argc: u64, ab: u64, ev: u64, envc: u64, eb: u64, pa: u64, pl: u64, ca: u64, eu: u64, eg: u64) -> u64 {
+fn build_stack(pml4: u64, file: u64, entry: u64, av: u64, argc: u64, ab: u64, ev: u64, envc: u64, eb: u64, pa: u64, pl: u64, ca: u64, eu: u64, eg: u64, su: u64, sg: u64) -> u64 {
     // The strings' block, under eight zero bytes at the top: argv's,
     // envp's, the path's.
     let sbytes = ab + eb + pl + 1
@@ -727,7 +727,10 @@ fn build_stack(pml4: u64, file: u64, entry: u64, av: u64, argc: u64, ab: u64, ev
     a = put_aux(pml4, a, AT_GID, if known { cred.gid(ca, cred.REAL) } else { 0 })
     a = put_aux(pml4, a, AT_EGID, if known { eg } else { 0 })
     a = put_aux(pml4, a, AT_CLKTCK, 100)
-    a = put_aux(pml4, a, AT_SECURE, if known { cred.at_secure(ca, eu, eg) } else { 0 })
+    // pax#436: AT_SECURE from the ids `su`:`sg` the file's set-ID bits
+    // would have given, even where a trace had them ignored (`eu`:`eg`),
+    // as a real Linux says (tests/mpx5-sudo.d/linux/sidtrace.txt)
+    a = put_aux(pml4, a, AT_SECURE, if known { cred.at_secure(ca, su, sg) } else { 0 })
     a = put_aux(pml4, a, AT_RANDOM, rnd)
     a = put_aux(pml4, a, AT_EXECFN, path_at)
     a = put_aux(pml4, a, AT_NULL, 0)
@@ -897,7 +900,7 @@ pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64
     let av = argbuf()
     let (argc, ab) = stage_words(av, aa, al)
     let (envc, eb) = stage_words(av + ab, ea, el)
-    let sp = build_stack(pml4, file, entry, av, argc, ab, av + ab, envc, eb, pa, pl, 0, 0, 0)
+    let sp = build_stack(pml4, file, entry, av, argc, ab, av + ab, envc, eb, pa, pl, 0, 0, 0, 0, 0)
     let (w0, w1, nl) = comm_of(pa, pl)
     let id = sched.create_process(body, sched.ELF_PROG - 1, pml4, entry, sp, 0, nl)
     sched.set_xname_of(id, w0, w1) // px56: the name is the record's own words
@@ -1378,8 +1381,21 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     // bits were passed over with the script), AT_SECURE and AT_EUID
     // from them, the point of no return below applies them.
     let (smode, suid, sgid, nosuid) = files.exec_setid(o)
-    let (eu, eg) = cred.exec_ids(a, smode, suid, sgid, nosuid)
-    let sp = build_stack(space, file, entry, av, argc, ae, av + ae, envc, ee - ae, pa, pl, a, eu, eg)
+    let (su, sg) = cred.exec_ids(a, smode, suid, sgid, nosuid)
+    // pax#436: execve(2) ignores the set-ID bits when "the calling process
+    // is being ptraced": a real Linux does under PTRACE_TRACEME whoever the
+    // tracer is, and under an attach unless the attacher was privileged
+    // (tests/mpx5-sudo.d/linux/sidtrace.txt). The trace and its exec stop go
+    // on; AT_SECURE is still reckoned from the ids the bits would give.
+    let ignored = nosuid || sched.traced_without_privilege(sched.self_slot())
+    var eu = su
+    var eg = sg
+    if ignored {
+        let (iu, ig) = cred.exec_ids(a, smode, suid, sgid, true)
+        eu = iu
+        eg = ig
+    }
+    let sp = build_stack(space, file, entry, av, argc, ae, av + ae, envc, ee - ae, pa, pl, a, eu, eg, su, sg)
     let (w0, w1, nl) = if itself { files.exe_name(o) } else { comm_of(pa, pl) }
     // The point of no return. px26: every other thread of the process
     // ends first, and the caller is its leader from here (the area is
