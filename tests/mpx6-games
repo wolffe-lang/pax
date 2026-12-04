@@ -51,7 +51,11 @@
 #      second read), wolf-std excepted and counted (the engine's own
 #      fetch-toolchain fetches it for each game: lair#44); and each game's
 #      fetch-lair and its engine's fetch-toolchain archives name a source
-#      in PAX_CACHE, none on the network.
+#      in PAX_CACHE, none on the network. G0 cub-scene window (pax#628):
+#      walk-north carried to 2400 frames on the Linux side; the first frame
+#      after 599 equal to none of frames 1-599 (G3 cub-scene's set) is the
+#      bound, and the keys' pause before `dump cub-scene` plus 20 s, at 30
+#      ticks a second, is held below it (compare.py window).
 #   G1 the glyph screen: after `cat glyphs.txt` every code point is one
 #      cell in the list's order, drawn as its own glyph, and the dump is
 #      tools/screen-ref's picture of the bytes.
@@ -59,7 +63,10 @@
 #      code point of its docs/GLYPHS.md measured one cell wide.
 #   G3 the frames: trail's title and its paused natural run, cub's
 #      opening (one of its frames 1-89: it animates every 6 ticks) and its
-#      walk to the water, pack's title and its death card, rich, each
+#      walk to the water (one of its frames 1-599: at cub 16c42302 the
+#      scene first draws a frame outside them at frame 1154, 38.5 s, and
+#      the keys take it 10 s in; G0 cub-scene window holds that), pack's
+#      title and its death card, rich, each
 #      equal to the Linux side's frame of the same run cell for cell,
 #      pixel for pixel (glyphs, and the 256 colours as a Linux VT maps
 #      them); every dump is screen-ref's picture of the serial bytes.
@@ -284,6 +291,16 @@ PY
     # authored 120-frame golden check above, and capture its later trajectory.
     HOME=$work/linux/home "$work/games/cub" --headless --tier rich --script "$work/src/cub/tests/cases/walk-north.pk" \
         --frames 600 --every 1 --dump "$G/cub-motion" > "$G/cub-motion.out" 2>&1 || why+=" headless cub animated scene;"
+    # G0 cub-scene window (pax#628): the same walk carried to 2400 frames,
+    # outside golden/ and removed after; the bound held against the keys
+    HOME=$work/linux/home "$work/games/cub" --headless --tier rich --script "$work/src/cub/tests/cases/walk-north.pk" \
+        --frames 2400 --every 1 --dump "$work/cub-reach" > "$work/cub-reach.out" 2>&1 || why+=" headless cub walk-north to 2400;"
+    if r=$(cmp_py window cub-scene "$work/cub-reach" 1 599 "$PAX_ROOT/user/console/games.keys" cub-scene 20 2>&1); then
+        say "  ${r/#PASS /PASS G0 }"
+    else
+        why+=" ${r/#FAIL /FAIL G0 };"
+    fi
+    rm -rf "$work/cub-reach"
 
     headless pack "$work/src/pack/tests/cases/death-card.pk" 1150 "$G/pack-death" || why+=" headless pack death-card;"
     for row in trail-title:trail:title-80-rich cub-scene:cub:walk-north-rich pack-death:pack:death-card-rich; do

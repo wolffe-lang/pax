@@ -45,6 +45,9 @@ prompt 9 $\x20
 type Games/cub/cub --replay cases/cub-walk-north.pk --ticks 100000
 enter
 pause 10
+# cub-scene is held to walk-north's frames 1-599. At cub 16c42302 the scene first draws a frame
+# outside them at frame 1154 (38.5 s); tests/mpx6-games' G0 cub-scene window holds this pause
+# plus 20 s below that bound, measured again at every build (pax#628).
 dump cub-scene 0.05
 type q
 prompt 10 $\x20
