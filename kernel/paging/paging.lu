@@ -511,6 +511,16 @@ fn past(va: u64, level: u64) -> u64 {
 /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
 /// page covers va; PAX never splits one). Tables left empty stay.
 pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
+    unmap_at(pml4, va, false)
+}
+
+/// Remove a PTE inside an explicit tlb batch. Its returned frame must be
+/// retained through batch_free, not freed before batch_end's answers.
+pub fn unmap_batch(pml4: u64, va: u64) -> u64 ! MapError {
+    unmap_at(pml4, va, true)
+}
+
+fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     if va % PAGE != 0 {
         return misaligned
     }
@@ -556,7 +566,7 @@ pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
     }
     // px166: and on every other processor that may cache it (kernel/tlb),
     // before the caller frees the frame this returns.
-    tlb.page(pml4, va)
+    if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     e1 & ADDR
 }
 
@@ -690,6 +700,15 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
 /// and US are the caller's; P is added), INVLPG when `pml4` is live.
 /// False when no page is mapped there.
 pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
+    protect_at(pml4, va, flags, false)
+}
+
+/// Change permissions inside an explicit tlb batch, complete before return.
+pub fn protect_user_batch(pml4: u64, va: u64, flags: u64) -> bool {
+    protect_at(pml4, va, flags, true)
+}
+
+fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     if va >= USER_TOP || va % PAGE != 0 {
         return false
     }
@@ -716,7 +735,7 @@ pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(va) }
     }
-    tlb.page(pml4, va) // px166: and on every other processor running in that space
+    if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     true
 }
 
