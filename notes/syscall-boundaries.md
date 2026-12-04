@@ -59,3 +59,33 @@ change), the rows, the decisions and the evidence index.
 3. Each fix turns only its own rows green; no other row of mpx3-user, mpx5-sudo or mpx5-trace changes.
 4. At the final head every step of the local gauntlet exits 0, native and release, BIOS and UEFI.
 5. Each plant (one hunk off the final head) is red by its own row alone.
+
+## 5. The Linux recording, and the prediction revised by it (before any fix)
+
+Linux 6.12.118 (Debian 13's build, the kernel image sha256 `ede9b39e…`), one processor under QEMU with KVM, the
+witnesses and sid as its programs (`tests/mpx3-user.d/boundaries/record-linux.sh`; `linux.txt` beside it and
+`tests/mpx5-sudo.d/linux/sidtrace.txt` are what it said). Where it differs from §4's item 1:
+
+- **W1:** Linux too reads the length again after the datagram has landed: at capacities 1 and 8 it writes the
+  sixteen bytes of the address past the capacity first given (`bounded 0`), as PAX does. Where the address cannot
+  be written (capacity 0, a read-only page) its call answers -EFAULT (`result -14`); PAX's answers 4, the bytes
+  dropped unseen. So change 2 of §2 becomes: the address calls read the length when they write, as Linux's do, and
+  answer -EFAULT when the bytes they would write are not writable.
+- **clone3:** Linux refuses with -EINVAL not only a stack whose end passes the top (W5) but a size with no stack
+  (W5-nostack) and a stack with no size (W5-nosize). PAX makes a child for both.
+- **A traced set-ID exec:** under PTRACE_TRACEME the bits are ignored whoever the tracer is, root included; under
+  PTRACE_SEIZE made before the exec they are ignored for a tracer without privilege (a user's seize of its own child
+  is refused there in the first place, the child not dumpable once its ids were set) and honoured for root's. Where
+  the bits were ignored for a trace, AT_SECURE is still 1 (with no_new_privs it is 0). So change 1 of §2 becomes:
+  the bits are ignored when the thread is traced, unless the trace was made by PTRACE_ATTACH or PTRACE_SEIZE from a
+  privileged caller; and AT_SECURE is reckoned from the ids the bits would have given.
+
+Revised prediction for the rows' take, before any fix:
+
+1. U12, both tiers and both firmwares: W1-recvfrom and W1-recvmsg red at capacity 0 alone (`result 4`, where Linux
+   says -14); W3, W4, W5 and W6 red, each boot ending in a kernel panic; W5-nostack and W5-nosize red (status
+   25088, a child made, where Linux says 5632); UACCESS-straddle red; W0, W5-control, UACCESS-positive and
+   UACCESS-refusal green; the judges' selftest and the census green.
+2. mpx5-sudo, native, both firmwares: S1 red on the sidtrace session; traced-exec-setid and traced-exec-setid-root
+   red (effective user 0, where Linux keeps 1000); traced-exec-setid-nnp, seized-exec-setid and attach-after-setid
+   green; every other row as before (P1 says SKIP by name: no container sides in this take).
