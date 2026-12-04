@@ -40,7 +40,8 @@ timeout 600 qemu-system-x86_64 -enable-kvm -cpu host -smp 1 -m 512 -kernel "$ker
     -append "console=ttyS0 panic=-1 rdinit=/init quiet loglevel=1" -nographic -no-reboot -serial stdio \
     -monitor none -net none > "$out/serial.raw" 2>&1 || qrc=$?
 echo "record-linux: qemu exit $qrc"
-tr -d '\r' < "$out/serial.raw" > "$out/serial.log"
+# carriage returns and the firmware's terminal controls (SeaBIOS clears the screen on the first line) removed
+tr -d '\r' < "$out/serial.raw" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\x1b[A-Za-z]//g' > "$out/serial.log"
 grep -E '^(linux|security): ' "$out/serial.log" > "$out/linux.txt"
 awk '/^sid traced: start$/ { on = 1 } on { print } /^sid: done$/ { exit }' "$out/serial.log" > "$out/sidtrace.txt"
 sed 's/^/  /' "$out/linux.txt"

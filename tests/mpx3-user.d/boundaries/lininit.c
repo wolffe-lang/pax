@@ -59,8 +59,8 @@ void wit_main(i64 *sp)
         sys(SYS_CLOSE, s, 0, 0);
     }
     char u[6 * 65];
-    out("linux: release ");
-    out(sys(SYS_UNAME, (i64)u, 0, 0) == 0 ? u + 65 : "?");
+    out("\nlinux: release "); /* a line of its own after the firmware's last words */
+    out(sys(SYS_UNAME, (i64)u, 0, 0) == 0 ? u + 2 * 65 : "?"); /* utsname: sysname, nodename, release, ... */
     out("\n");
     static char list[4096];
     i64 f = sys(SYS_OPEN, (i64)"/etc/pax-run", 0, 0);
