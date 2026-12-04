@@ -1476,6 +1476,14 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         ptid = uaccess.get64(pml4, a0 + 24)
         let stack = uaccess.get64(pml4, a0 + 40)
         let size = uaccess.get64(pml4, a0 + 48)
+        // pax#438: a stack with no size, a size with no stack, and a stack
+        // whose end leaves the user half are -EINVAL, as a real Linux's
+        // clone3 answers each (tests/mpx3-user.d/boundaries/linux.txt: W5,
+        // W5-nostack, W5-nosize); the sum is never formed past the top.
+        if (stack == 0) != (size == 0) || !uaccess.in_user(stack, size) {
+            put_word(f, W_RAX, NEG_EINVAL)
+            return f
+        }
         if stack != 0 {
             usp = stack + size
         }
