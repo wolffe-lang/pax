@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The rest of the one-call words are each processor's.** /dev/mouse0's read scratch, the device a mount names in
+  its refusal lines, and the note that a fault was a mapping's page past its file's end (SIGBUS) were one set every
+  processor shared; each is now the calling processor's, in kernel/scratch. Nothing a call does changes. FS-CENSUS
+  names the SIGBUS note, a word of kernel/user, by itself, and was red on exactly these three before they moved.
+  notes/smp-fs-scratch.md says what stays shared and why.
+
 - **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
   `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
   (its `LAIR_GIT`, still refusing any commit but the pin); and it fetches the engine's wolf and lupin archives once,
