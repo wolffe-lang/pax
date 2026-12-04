@@ -2025,17 +2025,23 @@ static void mem_tlb(int rounds) {
     if (p == 0) {
         struct ln l;
         U faulted = 0, stale = 0, timeout = 0, apart = 0;
+        U sizes[6] = {1, 32, 33, 256, 257, 1024}, unmaps[6] = {0}, protects[6] = {0};
         for (int r = 1; r <= rounds; r++) {
-            volatile U *pg = map(4096, PROT_RW, MAP_PRIVATE_ANON);
+            U k = (U)(r - 1) % 6, pages = sizes[k], len = pages * 4096ul;
+            int protect = ((r - 1) / 6) % 2;
+            volatile U *pg = map(len, PROT_RW, MAP_PRIVATE_ANON);
+            if (failed_ret((L)pg)) { timeout++; continue; }
+            volatile U *last = (volatile U *)((U)pg + (pages - 1) * 4096ul);
             struct thr t;
             struct snap z;
-            pg[0] = (U)r;
-            M->addr = (U)pg; M->warm = 0; M->flag = 0; M->tfault = 0; M->tstale = 0; M->rtid = 0; M->round = (U)r;
+            last[0] = (U)r;
+            M->addr = (U)last; M->warm = 0; M->flag = 0; M->tfault = 0; M->tstale = 0; M->rtid = 0; M->round = (U)r;
             spawn(&t, tl_reader, (void *)(U)r);
             U wend = rdtsc() + cycles_of_ms(5000);
             while (M->warm != (U)r && M->tfault != (U)r && rdtsc() < wend) {}
             if (take(&z)) { L a = cpu_of(&z, gettid()), b = cpu_of(&z, M->rtid); if (a >= 0 && b >= 0 && a != b) apart++; }
-            sc(NR_MUNMAP, pg, 4096, 0);
+            L rc = protect ? sc(NR_MPROTECT, pg, len, 0) : sc(NR_MUNMAP, pg, len, 0);
+            if (rc == 0) { if (protect) protects[k]++; else unmaps[k]++; }
             M->flag = (U)r;
             U end = rdtsc() + cycles_of_ms(5000);
             while (M->tfault != (U)r && M->tstale != (U)r && rdtsc() < end) {}
@@ -2043,9 +2049,15 @@ static void mem_tlb(int rounds) {
             else if (M->tfault == (U)r) faulted++;
             else timeout++;
             join(&t);
+            sc(NR_MUNMAP, pg, len, 0); /* protection cases still own their frames */
         }
         l.n = 0; ls(&l, "SMP-MEM tlb rounds "); ld(&l, (U)rounds); ls(&l, " faulted "); ld(&l, faulted);
         ls(&l, " stale "); ld(&l, stale); ls(&l, " timeout "); ld(&l, timeout); ls(&l, " apart "); ld(&l, apart); le(&l);
+        l.n = 0; ls(&l, "SMP-MEM tlb-ranges pages 1 32 33 256 257 1024 unmaps");
+        for (U k = 0; k < 6; k++) { ls(&l, " "); ld(&l, unmaps[k]); }
+        ls(&l, " protects");
+        for (U k = 0; k < 6; k++) { ls(&l, " "); ld(&l, protects[k]); }
+        le(&l);
         exit_group(0);
     }
     int st;

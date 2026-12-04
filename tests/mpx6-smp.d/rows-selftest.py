@@ -2064,11 +2064,11 @@ for name, change in (
     case(f'memory: {name}: MEM-TLB red', mem_text(2, tlb=change), MM2,
          MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'range coverage')
 case('memory: a stale read after the unmap: MEM-TLB red (noshoot\'s shape)', mem_text(2, tlb=dict(faulted=61, stale=3)),
-     MM2, MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'3 of 64 rounds read the page after its unmap returned')
+     MM2, MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'3 of 64 rounds read the page after its mapping change returned')
 case('memory: a round neither faulted nor read: MEM-TLB red', mem_text(2, tlb=dict(faulted=63, timeout=1)), MM2,
      MEM - {'MEM-TLB'}, {'MEM-TLB'}, why=r'1 rounds neither faulted nor read in 5 s')
 case('memory: TLB green, the rounds said', mem_text(2), MM2, MEM, set(),
-     says=r'^PASS MEM-TLB smp=2 memory: 64 rounds, each reader\'s load after the unmap faulted; reader and unmapper seen '
+     says=r'^PASS MEM-TLB smp=2 memory: 64 rounds, each reader\'s load after the mapping change faulted; reader and unmapper seen '
           r'on two processors in 60')
 case('memory: the convoy printed, the sibling\'s wait against the mmap', mem_text(2), MM2, MEM, set(),
      says=r'^PASS MEM-CONVOY smp=2 memory: the eager 64 MiB mmap took 30\.0 ms; its sibling\'s brk, 0\.2 ms after it '
