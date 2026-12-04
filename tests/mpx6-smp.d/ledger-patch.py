@@ -486,6 +486,12 @@ def selftest():
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
                 kernel={**BASE, 'kernel/elf/elf.lu': f'pub fn load() {{\n    read() // {word}\n}}\n'},
                 says=r'kernel/elf/elf\.lu:2')
+        retry_b = '\nfn mm_restart() {\n    klock.give_for_call()\n    wait()\n    klock.take_after_call()\n}\n'
+        retry_h = '\nfn mm_restart() {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    wait()\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n}\n'
+        rb={**BASE,'kernel/sched/sched.lu':BASE['kernel/sched/sched.lu']+retry_b}
+        rh={**HOOKED,'kernel/sched/sched.lu':HOOKED['kernel/sched/sched.lu']+retry_h}
+        run('generic retry restores the existing entry key: green',rb,rh,True,True)
+        run('generic retry retimed from a constant: red',rb,{**rh,'kernel/sched/sched.lu':rh['kernel/sched/sched.lu'].replace('ledger_retook(t0)','ledger_retook(0)')},False,True)
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
