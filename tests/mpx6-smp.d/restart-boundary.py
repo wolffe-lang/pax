@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Static pre-effect retry shape, complementary to runtime restart probes."""
-import copy,os,pathlib,runpy,shutil,subprocess,sys,tempfile
+import copy,os,pathlib,re,runpy,shutil,subprocess,sys,tempfile
 
 def judge(fns):
     required=(('user','mm_take_restart'),('user','stat_call'),('user','stat_nr'),('sched','mm_snapshot'),('sched','mm_same'),('user','dispatch'),('sched','mm_restart'))
@@ -54,7 +54,14 @@ def ledger_shape(root):
         text=(stage/'kernel/sched/sched.lu').read_text()
         if 'pub fn mm_restart(' not in text:return ['missing instrumented retry']
         part=text[text.index('pub fn mm_restart('):];part=part[:part.index('\n}')]
-        return ledger_part(part)
+        why=ledger_part(part)
+        helpers=(root/'tests/mpx6-smp.d/testwords.lu').read_text()
+        restore=re.search(r'^pub fn ledger_retook\(.*?^}',helpers,re.M|re.S)
+        keyed=re.search(r'^fn ledger_retake_key\(.*?^}',helpers,re.M|re.S)
+        if not restore or 'let key = cget(c, C_KEY)' not in restore[0] or 'ledger_retake_key(c, key, t0)' not in restore[0] or 'K_OTHER' in restore[0]:
+            why.append('retake lost the prior entry key')
+        if not keyed or 'open_hold(c, key, now)' not in keyed[0]:why.append('retake did not reopen the original class')
+        return why
 
 
 

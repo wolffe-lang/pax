@@ -812,27 +812,7 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
 /// user-derived pointer is resolved before this returns its word. Only scalar
 /// caller identity crosses a wait, which uses the existing reservation policy.
 fn mm_take_restart(nr: u64) -> (u64, u64) {
-    let s = sched.self_slot()
-    let (tid, lead, owner, otid, cr3, epoch) = sched.mm_snapshot(s)
-    var round: u64 = 1
-    while round <= ENTRY_ROUNDS {
-        if !sched.mm_same(s, tid, lead, owner, otid, cr3, epoch) {
-            return (0, 0)
-        }
-        let (w, saved, h, g, t) = sched.mm_try(s)
-        if h == 0 {
-            return (w, saved)
-        }
-        klock.give_for_call()
-        sched.mm_wait_free(h, g, t)
-        klock.take_after_call()
-        sched.ambient_resume()
-        round += 1
-    }
-    if !sched.mm_same(s, tid, lead, owner, otid, cr3, epoch) {
-        return (0, 0)
-    }
-    sched.mm_take_last(s)
+    sched.mm_restart()
 }
 
 /// Only bounded stat and directory copies, never a blanket dispatch take.

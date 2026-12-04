@@ -757,8 +757,25 @@ pub fn ledger_took_sys(nr: u64, t0: u64) {
     if dir() == 0 || c >= MAXCPU {
         return
     }
-    let now = tsc()
     let key = if nr < 512 { nr } else { K_OTHER }
+    ledger_retake_key(c, key, t0)
+}
+
+/// A non-scheduling retry keeps this processor's prior entry key across
+/// close_hold and the off-lock wait. Restore it exactly, including faults
+/// and exec, rather than relabelling every retry as an ordinary syscall.
+pub fn ledger_retook(t0: u64) {
+    let c = percpu.index()
+    rank_report(c)
+    if dir() == 0 || c >= MAXCPU {
+        return
+    }
+    let key = cget(c, C_KEY)
+    ledger_retake_key(c, key, t0)
+}
+
+fn ledger_retake_key(c: u64, key: u64, t0: u64) {
+    let now = tsc()
     let spin = if t0 != 0 && now > t0 { now - t0 } else { 0 }
     cadd(c, C_SPIN, spin)
     cadd(c, C_FRESH, 1)
