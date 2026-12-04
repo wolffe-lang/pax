@@ -155,6 +155,23 @@ static void ex_death(void) {
     int quiet = entered && ex_quiet();
     ex_dump("death", "after"); ex_done("death", w == c ? c : -1, st, quiet); ex_frames("death");
 }
+/* A reading, never a gate: a child whose second thread, spinning on another processor, is ended in place by its main
+   thread's exit_group, with no exec, its free memory read as the exec cases' are. The pair is the only exec case with a
+   second thread and settles 16 kB short; the same shortfall here puts it on an ended thread's slot (its kernel stack
+   kept with the slot until reuse), not on exec. */
+static void ex_spin(void *unused) { (void)unused; EX->ready = 1; for (;;) {} }
+static void ex_thread_end(void) {
+    ex_begin("threadend"); EX->ready = 0;
+    L c = fork();
+    if (c == 0) {
+        struct thr t;
+        if (spawn(&t, ex_spin, 0) <= 0 || !await(&EX->ready, 1000)) exit_group(114);
+        exit_group(72);
+    }
+    int st = -1; L w = c > 0 ? wait4(c, &st, 0, 0) : -1;
+    int quiet = ex_quiet();
+    ex_dump("threadend", "after"); ex_done("threadend", w == c ? c : -1, st, quiet); ex_frames("threadend");
+}
 /* MEM-EXEC-ARG-FAIL: the seventeen private argument allocations each refused once, in the caller itself; nothing of
    the caller changes (memory, a close-on-exec pipe, ids, working directory) and free memory returns exactly. */
 static void ex_alloc_failures(void) {
@@ -200,5 +217,6 @@ static void row_execspace(void) {
     if (started_cpus >= 2) { ex_pair(); ex_death(); }
     else { say("SMP-EXEC pair not-asked cpus 1"); say("SMP-EXEC death not-asked cpus 1"); }
     ex_alloc_failures();
+    ex_thread_end(); /* last: whatever it leaves cannot reach the alloc case's exact reading */
     say("SMP-EXEC done");
 }
