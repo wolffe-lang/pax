@@ -1546,3 +1546,26 @@ line and guard in notes/fs-census.tsv (notes/smp-fs-scratch.md says more).
 | `block/` | the request record, the bounce frames, the table reader's disk and window, and the partitions sink; the table reader's sector frame is each disk's, eight taken at `start` |
 | `vblk/`, `nvme/`, `virtio/` | the selected disk's, controller's and device's words |
 | `boot/tree.S`, `boot/user.S` | `pax_scratch` (1 KiB × 64) and `pax_kbuf` (8 KiB × 64): 576 KiB more `.bss`, 144 frames at boot (and block's seven more sector frames) |
+
+
+## Bounded range shootdowns
+
+`kernel/tlb` collects up to 256 consecutive PTE changes in one processor-local batch. The mailbox carries a
+page-aligned start and the page count minus one in its low twelve bits, under operation 5. A target invalidates
+up to 32 user pages individually; larger user ranges reload CR3. Kernel-half ranges always use per-page INVLPG,
+since their entries may be global. The old single-page operation and STOP keep their meanings.
+
+A caller starts the batch holding the kernel lock or its space's mm word and keeps local interrupts disabled
+through its end. The fixed frame list belongs to that processor, rejects nesting and allocates no runtime memory.
+Removed frames remain reserved until every target answers. Capacity, an address gap, the normal end and partial
+failure each finish the current range before any queued frame is returned. Borrowed file frames are never queued.
+
+`paging.unmap` and `protect_user` remain synchronous. Their explicit batched variants require a matching batch;
+VM range unmaps end before releasing mapping records or file holds. Mprotect also ends its batch on a partial
+allocation failure. Stack and process-area unmaps batch while the kernel lock still guards their metadata and
+shared page tables. Freeing an already departed, unloaded user space is unchanged.
+
+`pax_tlb_batches` reserves 4096 bytes for each of 64 supported processors: 256 KiB of payload, plus possible initial
+alignment. BATCH-LAYOUT holds the constants, processor indexing and assembly reservation together. MEM-SHOOT-BATCH
+bounds a fully present 1024-page unmap to four completed requests. MEM-TLB warms the last page of 1, 32, 33, 256,
+257 and 1024-page ranges before unmapping or removing access, and requires each later reader to fault.
