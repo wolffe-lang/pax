@@ -449,6 +449,9 @@ def selftest():
             'kernel/procfs/procfs.lu': 'fn stat(\n    pml4: u64,\n) -> (\n    u64,\n    u64,\n) {\n'
                                      '    paging.user_pages(pml4)\n    (0, 0)\n}\n'}, False, True,
             says=r'^procfs\.stat -> paging\.user_pages')
+        run('shared pre-effect entry guards a fault classification', {**END,
+            'kernel/signal/signal.lu': 'pub fn fault() {\n    let t = sched.mm_restart()\n    vm.reserved(a, addr)\n}\n'},
+            True, True)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
