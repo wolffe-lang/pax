@@ -730,7 +730,7 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     if e1 & P == 0 {
         return false
     }
-    set_entry(pt, i, (e1 & ADDR) | flags | P)
+    set_entry(pt, i, e1 & ADDR | flags | P)
     if cr3() & ADDR == pml4 {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(va) }
