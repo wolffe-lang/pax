@@ -56,6 +56,7 @@ use log
 use panic
 use percpu
 use sync
+use tlb
 
 extern "c" fn pax_rdtsc() -> u64
 /// Stage 3a, unit 2 (§13 (b)): kernel/klock's OWNER word (the holder's index + 1, 0 when free), read as a wait begins.
@@ -422,7 +423,8 @@ fn test_panic() -> never {
 /// sibling's shootdown off the kernel lock reaches a processor inside a long kernel-lock call. 0 otherwise.
 /// Amendment 12: the probe's marks ENTRY_ARM and ENTRY_DISARM arm and disarm `pax.entrygap` (lockled), so only the
 /// guards' steps wait its gaps; 0 for them.
-pub fn slow_ms(a: u64) -> u64 {
+pub fn slow_ms(a: u64, tid: u64) -> u64 {
+    if exec_mark(a, tid) { return 0 }
     if a == ENTRY_ARM || a == ENTRY_DISARM {
         lockled.arm_entry(a == ENTRY_ARM)
         return 0
@@ -611,7 +613,7 @@ fn open_hold(c: u64, key: u64, now: u64) {
         cls = 1
     } else if key == K_VEC + 14 {
         cls = 2
-    } else if key == 59 {
+    } else if key == 59 || key == 322 {
         cls = 3
     }
     lockled.set_call(c, key, cls)
@@ -1064,6 +1066,7 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " freed "), bf)
     n = put_dec(base, put_s(base, n, " active "), live_builds)
     n = put_b(base, n, 10)
+    n = exec_text(base, n)
     // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
     // count; the longest hold and the longest wait the largest, with the processor of that wait
     var w: u64 = 0
@@ -1315,7 +1318,160 @@ pub fn stop_held(pid: u64) -> bool {
 
 
 /// Private exec argument allocation controls; inert without the test build.
-pub fn exec_arg_fail(_at: u64) -> bool { false }
 pub fn exec_arg_took() { lockled.build_arg(true) }
 pub fn exec_arg_gave() { lockled.build_arg(false) }
-pub fn exec_pause(_tid: u64, _phase: u64) {}
+
+// Ten words inside the existing zeroed directory, after its fifteen page
+// pointers. No new allocation or shipped state; off-lock writers use atomics.
+const EX_DIR: u64 = 128
+const EX_WORDS: u64 = 10
+const EX_PAIR_A: u64 = 0
+const EX_PAIR_B: u64 = 1
+const EX_ENTERED: u64 = 2
+const EX_DEATH_TID: u64 = 3
+const EX_DEATH_ENTERED: u64 = 4
+const EX_RELEASED: u64 = 5
+const EX_FAIL_TID: u64 = 6
+const EX_FAIL_AT: u64 = 7
+const EX_FIRED: u64 = 8
+const EX_TIMEOUTS: u64 = 9
+const EX_RESET: u64 = 0x5105ce00
+const EX_ARM_A: u64 = 0x5105ce01
+const EX_ARM_B: u64 = 0x5105ce02
+const EX_ARM_DEATH: u64 = 0x5105ce03
+const EX_RELEASE_DEATH: u64 = 0x5105ce04
+const EX_FAIL_BASE: u64 = 0x5105ce20
+
+fn exec_addr(k: u64) -> u64 { dir() + (EX_DIR + k) * 8 }
+
+fn exec_load(k: u64) -> u64 {
+    // # Safety: a fixed aligned control word in the live directory page.
+    unsafe { (exec_addr(k) as *u64).atomic_load(Order.acquire) }
+}
+
+fn exec_store(k: u64, value: u64) {
+    // # Safety: as in exec_load; marks are serialized under klock.
+    unsafe { (exec_addr(k) as *u64).atomic_store(value, Order.release) }
+}
+
+fn exec_or(k: u64, bits: u64) {
+    let p = unsafe { exec_addr(k) as *u64 }
+    var seen = unsafe { p.atomic_load(Order.relaxed) }
+    while true {
+        // # Safety: either of two private builders may publish an entered bit.
+        let (old, ok) = unsafe { p.atomic_cas(seen, seen | bits, Order.release, Order.relaxed) }
+        if ok { return }
+        seen = old
+    }
+}
+
+fn exec_timeout() {
+    let p = unsafe { exec_addr(EX_TIMEOUTS) as *u64 }
+    var seen = unsafe { p.atomic_load(Order.relaxed) }
+    while true {
+        // # Safety: both off-lock builders may time out simultaneously.
+        let (old, ok) = unsafe { p.atomic_cas(seen, seen + 1, Order.release, Order.relaxed) }
+        if ok { return }
+        seen = old
+    }
+}
+
+fn exec_quiet() -> bool {
+    var c: u64 = 0
+    while c < MAXCPU {
+        if lockled.build_stat(c, 4) != 0 { return false }
+        c += 1
+    }
+    true
+}
+
+/// Only the mark handler, under klock. A cached caller tid avoids a
+/// scheduler dependency in this lower-level test module.
+fn exec_mark(mark: u64, tid: u64) -> bool {
+    if mark != EX_RESET &&
+        mark != EX_ARM_A &&
+        mark != EX_ARM_B &&
+        mark != EX_ARM_DEATH &&
+        mark != EX_RELEASE_DEATH &&
+        !(mark >= EX_FAIL_BASE && mark < EX_FAIL_BASE + 17) {
+        return false
+    }
+    if dir() == 0 { return true }
+    if mark == EX_RESET {
+        if !exec_quiet() {
+            exec_timeout()
+            return true
+        }
+        var k: u64 = 0
+        while k < EX_TIMEOUTS {
+            exec_store(k, 0)
+            k += 1
+        }
+    } else if mark == EX_ARM_A || mark == EX_ARM_B {
+        let slot = if mark == EX_ARM_A { EX_PAIR_A } else { EX_PAIR_B }
+        let other = if mark == EX_ARM_A { EX_PAIR_B } else { EX_PAIR_A }
+        if tid == 0 || exec_load(slot) != 0 || exec_load(other) == tid {
+            exec_timeout()
+        } else {
+            exec_store(slot, tid)
+        }
+    } else if mark == EX_ARM_DEATH {
+        if tid == 0 || exec_load(EX_DEATH_TID) != 0 {
+            exec_timeout()
+        } else {
+            exec_store(EX_DEATH_TID, tid)
+        }
+    } else if mark == EX_RELEASE_DEATH {
+        if exec_load(EX_DEATH_TID) == 0 { exec_timeout() } else { exec_store(EX_RELEASED, 1) }
+    } else if tid == 0 || exec_load(EX_FAIL_TID) != 0 {
+        exec_timeout()
+    } else {
+        exec_store(EX_FAIL_AT, mark - EX_FAIL_BASE + 1)
+        exec_store(EX_FAIL_TID, tid)
+    }
+    true
+}
+
+fn exec_wait(which: u64, mask: u64) {
+    let until = tsc() + per_ms() * 2000
+    while exec_load(which) & mask != mask {
+        tlb.answer()
+        if tsc() >= until {
+            exec_timeout()
+            return
+        }
+    }
+}
+
+pub fn exec_arg_fail(at: u64, tid: u64) -> bool {
+    if dir() == 0 || tid == 0 { return false }
+    if exec_load(EX_FAIL_TID) == tid && exec_load(EX_FAIL_AT) == at + 1 {
+        exec_store(EX_FAIL_TID, 0)
+        exec_or(EX_FIRED, 1 << at)
+        return true
+    }
+    false
+}
+
+pub fn exec_pause(tid: u64, phase: u64) {
+    if dir() == 0 || tid == 0 || phase != 1 { return }
+    if exec_load(EX_PAIR_A) == tid {
+        exec_or(EX_ENTERED, 1)
+        exec_wait(EX_ENTERED, 3)
+    } else if exec_load(EX_PAIR_B) == tid {
+        exec_or(EX_ENTERED, 2)
+        exec_wait(EX_ENTERED, 3)
+    } else if exec_load(EX_DEATH_TID) == tid {
+        exec_store(EX_DEATH_ENTERED, 1)
+        exec_wait(EX_RELEASED, 1)
+    }
+}
+
+fn exec_text(base: u64, start: u64) -> u64 {
+    var n = put_dec(base, put_s(base, start, "execprobe pair "), exec_load(EX_ENTERED))
+    n = put_dec(base, put_s(base, n, " death "), exec_load(EX_DEATH_ENTERED))
+    n = put_dec(base, put_s(base, n, " released "), exec_load(EX_RELEASED))
+    n = put_dec(base, put_s(base, n, " failed "), exec_load(EX_FIRED))
+    n = put_dec(base, put_s(base, n, " timeouts "), exec_load(EX_TIMEOUTS))
+    put_b(base, n, 10)
+}

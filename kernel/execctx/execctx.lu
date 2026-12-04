@@ -277,7 +277,7 @@ pub fn capture_args(ctx: u64, src: u64, used: u64, path: u64) -> bool {
     }
     var i: u64 = 0
     while i < ARG_FRAMES {
-        if testwords.exec_arg_fail(i) {
+        if testwords.exec_arg_fail(i, rd(ctx, TID)) {
             return false
         }
         let pa = frames.alloc() else 0
