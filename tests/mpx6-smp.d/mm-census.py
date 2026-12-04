@@ -455,6 +455,10 @@ def selftest():
         run('a checked private-build word guards its actual new space', {**END,
             'kernel/elf/elf.lu': 'pub fn page_exec() {\n    execctx.require_space(ctx, pml4)\n    paging.map_user(pml4, va, pa, flags)\n}\n'},
             True, True)
+        run('private root teardown without its build word: red', {**END,
+            'kernel/process/process.lu': 'fn drop_exec_root() {\n    paging.free_user_private(root, ctx)\n}\n'}, False, True)
+        run('private root teardown with its actual checked build word: green', {**END,
+            'kernel/process/process.lu': 'fn drop_exec_root() {\n    execctx.require_space(ctx, root)\n    paging.free_user_private(root, ctx)\n}\n'}, True, True)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
