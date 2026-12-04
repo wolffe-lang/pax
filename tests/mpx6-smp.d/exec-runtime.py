@@ -50,6 +50,8 @@ def evaluate(text,cpus):
   if case=='pair' and (signatures!=[('A','1')] or status!=70<<8):bad(row,'early target A did not win with its own immutable argv/env/aux signature')
   if case=='pair' and re.findall(r'^SMP-EXEC pair gate entered (\d+) active (\d+) release (\d+)$',block[1],re.M)!=[('3','1','1')]:bad(row,'parent did not hold later builder until early publication')
   if case=='death' and (status!=9 or signatures):bad(row,'killed island published a user target or wrong wait status')
+  frames=re.findall(r'^SMP-EXEC '+case+r' frames free-before (\d+) free-after (\d+) free-late (\d+)$',text,re.M)
+  if len(frames)!=1 or abs(int(frames[0][0])-int(frames[0][2]))>64:bad('MEM-EXEC-SPACE','settled frames not back within 64 kB in '+case)
  rounds=re.findall(r'^SMP-EXEC alloc index (\d+) ret (-?\d+) canary (\d+)$',text,re.M)
  if rounds!=[(str(i),'-12','1') for i in range(17)]:bad('MEM-EXEC-ARG-FAIL','allocation refusal order, errno or caller canary differs')
  done=re.findall(r'^SMP-EXEC alloc done rounds (\d+) good (\d+) quiet (\d+) free-before (\d+) free-after (\d+)$',text,re.M)
