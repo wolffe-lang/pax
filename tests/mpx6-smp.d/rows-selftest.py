@@ -2334,9 +2334,6 @@ GUARDS = {'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT'}
 VNOTE = (r"\(the window printed at 2 under TCG, not judged: two processors hold the holder and the vfork child, so "
          r"whether the group\'s end lands inside the child\'s wait off the lock is the scheduler\'s interleaving there; "
          r"judged at 16, and at 2 under KVM\)")
-ENOTE = (r"\(the window printed at 2 under TCG, not judged: two processors hold the holder and the waiter, so the "
-         r"exec\'ing sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait off "
-         r"the lock is the scheduler\'s interleaving there; judged at 16, and at 2 under KVM\)")
 case('memory (forced) at 16: both guards green, the window hit', mem_text(16, forced=True), M16, MEM | GUARDS, set(),
      says=r'^PASS MEM-VFORK-WAIT smp=16 memory: 6 rounds: each vfork child made its calls through its parent\'s group\'s '
           r'end \(2400 calls, none failed\); off the lock 40 waits, 4 ended at the child\'s own word$')
@@ -2371,23 +2368,40 @@ case('memory (forced) at 16: MEM-EXEC-WAIT said', mem_text(16, forced=True), M16
 # hit every time (32 of 32 forced boots at 2, refused 5-6). So at 2 the count is judged under KVM and printed under TCG
 # with that reason; at 16, where spare processors run the exec beside both, it is judged. A missing exec, a panic or a
 # fault stays red at 2 under either.
-case('memory (forced) at 2 under KVM: MEM-EXEC-WAIT judged, the window hit, no note', mem_text(2, forced=True),
-     MM2, MEM | GUARDS, set(),
+# The split exec (stage 3a.3): the exec gives its space's word back before it builds and takes it again only to publish,
+# in the same kernel-lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends it:
+# that needs the holder, the waiter and the exec on three processors at once (a KVM take at 2 read refused 0 of 546
+# waits; at 16, 6). So at 2 the count is printed with that reason under KVM and TCG alike, never skipped; at 4 and 16 it
+# is judged. A missing exec, a panic or a fault stays red at 2.
+XNOTE = (r"\(printed at 2, not judged: the exec gives its space\'s word back before it builds and takes it again only "
+         r"to publish, in the same kernel lock hold, so at two processors no waiter can be inside a wait off the lock when "
+         r"the exec ends it; judged at 4 and 16\)")
+M4 = ['--kind', 'memory', '--smp', '4', '--lockled']
+case('memory (forced) at 2 under KVM: MEM-EXEC-WAIT printed with the split exec\'s reason, not judged',
+     mem_text(2, forced=True), MM2, MEM | GUARDS, set(),
      says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
           r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
+          r'exec\), no fault ' + XNOTE + '$')
+case('memory (forced) at 2 under KVM: no waiter refused after a wait: printed with the reason, not judged',
+     mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: .*0 refused after a wait \(ended in place by the exec\), no fault ' + XNOTE
+          + '$')
+case('memory (forced) at 4: both guards judged, the window hit', mem_text(4, forced=True), M4, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=4 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
+          r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
           r'exec\), no fault$')
-case('memory (forced) at 2 under KVM: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
-     mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
-     why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: not forced: no waiter was ended in place while it waited off the lock '
+case('memory (forced) at 4: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
+     mem_text(4, forced=True, guards=dict(refused=0)), M4, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
+     why=r'^FAIL MEM-EXEC-WAIT smp=4 memory: not forced: no waiter was ended in place while it waited off the lock '
          r'\(refused 0, 30 waits\)')
 case('memory (forced) at 2 under TCG: MEM-EXEC-WAIT said, its window printed with the reason, not judged',
      mem_text(2, forced=True), MM2, MEM | GUARDS, set(), meta=TCG,
      says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
           r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
-          r'exec\), no fault ' + ENOTE + '$')
+          r'exec\), no fault ' + XNOTE + '$')
 case('memory (forced) at 2 under TCG: no waiter refused after a wait: printed with the reason, not judged',
      mem_text(2, forced=True, guards=dict(refused=0)), MM2, MEM | GUARDS, set(), meta=TCG,
-     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: .*0 refused after a wait \(ended in place by the exec\), no fault ' + ENOTE
+     says=r'^PASS MEM-EXEC-WAIT smp=2 memory: .*0 refused after a wait \(ended in place by the exec\), no fault ' + XNOTE
           + '$')
 case('memplain at 2 under KVM (no entrygap): the guards green at 0, printed unforced',
      mem_text(2, guards=dict(moved=0, refused=0)), ['--kind', 'memory', '--smp', '2', '--lockled'], MEM | GUARDS, set(),
