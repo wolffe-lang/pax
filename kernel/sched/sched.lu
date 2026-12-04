@@ -1441,15 +1441,17 @@ pub const NPROC: u64 = SLOTS / 2
 fn free_stack(s: u64) {
     let pml4 = sv(S_PML4)
     let lo = field(s, offset_of(Thread, stack_lo))
+    tlb.batch_begin(pml4)
     var k: u64 = 0
     while k < PAGES {
-        let pa = paging.unmap(pml4, lo + k * PAGE) else 0
+        let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0
         if pa == 0 {
             panic.fail("sched: a dead thread's stack page was not mapped", lo + k * PAGE)
         }
-        frames.free(pa)
+        tlb.batch_free(pml4, pa)
         k += 1
     }
+    tlb.batch_end(pml4)
     fpu.area_free(s) // px126: its FPU area goes with it
 }
 
@@ -1501,15 +1503,17 @@ fn free_area(s: u64) {
     }
     let pml4 = sv(S_PML4)
     let lo = AREAS + s * ASPAN
+    tlb.batch_begin(pml4)
     var k: u64 = 0
     while k < APAGES {
-        let pa = paging.unmap(pml4, lo + k * PAGE) else 0
+        let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0
         if pa == 0 {
             panic.fail("sched: an area page was not mapped", lo + k * PAGE)
         }
-        frames.free(pa)
+        tlb.batch_free(pml4, pa)
         k += 1
     }
+    tlb.batch_end(pml4)
     put_slot_word(s, W_AREA, 0)
 }
 

@@ -65,6 +65,7 @@
 //! Written from the Intel SDM vol. 3A §4.10, §8.2.2 and §11.6. No Linux
 //! source; no other kernel's source.
 
+use frames
 use log
 use panic
 use ipi
@@ -73,6 +74,9 @@ use sync
 use testwords
 
 extern "c" fn pax_invlpg(va: u64)
+extern "c" fn pax_cr3() -> u64
+extern "c" fn pax_set_cr3(v: u64)
+extern "c" let pax_tlb_batches: *u64
 extern "c" fn pax_rdtsc() -> u64
 extern "c" fn pax_ap_stop() -> never
 /// kernel/klock's two words (OWNER, this processor's index + 1 while it
@@ -84,6 +88,12 @@ pub const VECTOR: u64 = 49 // kernel/ipi's VECTOR (a constant cannot name anothe
 /// The ops: INVLPG va; kernel/ipi's STOP (the end, a panic: VA carries the
 /// cause); a test build's op 3 (kernel/testwords, absent as shipped).
 pub const INVLPG: u64 = 1
+const RANGE: u64 = 5
+const PAGE: u64 = 4096
+const BATCH_CPUS: u64 = 64
+const BATCH_BYTES: u64 = 4096
+const BATCH_CHUNK: u64 = 256
+const BATCH_FREE: u64 = 8
 
 const KERNEL_HALF: u64 = 0xffff800000000000
 /// The requester's bound on every target's answer: 1 s at 4 GHz.
@@ -142,9 +152,132 @@ pub fn answer() {
     if r & 0xff == INVLPG {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(percpu.get(me, percpu.TLB_VA)) }
+    } else if r & 0xff == RANGE {
+        drop_range(percpu.get(me, percpu.TLB_VA))
     }
     percpu.put(me, percpu.TLB, percpu.get(me, percpu.TLB) + 1)
     percpu.put(me, percpu.TLB_ACK, g)
+}
+
+/// A range word carries its page count minus one in the aligned address's
+/// low twelve bits. User entries are non-global; kernel entries may be global.
+fn drop_range(word: u64) {
+    let first = word & !(PAGE - 1)
+    let n = (word & (PAGE - 1)) + 1
+    if n > BATCH_CHUNK || first > 0xffffffffffffffff - (n - 1) * PAGE {
+        panic.fail("tlb: invalid range request ", word)
+    }
+    if n > 32 && first < KERNEL_HALF {
+        // # Safety: cpu.S, reload the current CR3, dropping non-global entries.
+        unsafe { pax_set_cr3(pax_cr3()) }
+    } else {
+        var k: u64 = 0
+        while k < n {
+            // # Safety: the checked range, one page's translation at a time.
+            unsafe { pax_invlpg(first + k * PAGE) }
+            k += 1
+        }
+    }
+}
+
+// One IF-clear, non-scheduling batch per processor. Header words: active,
+// PML4, first VA, pages, frame count, saved flags, two reserved; then 256 frames.
+fn batch_base() -> u64 {
+    if percpu.index() >= BATCH_CPUS {
+        panic.fail("tlb: batch processor outside the reservation ", percpu.index())
+    }
+    // # Safety: the address of this processor's reserved page only.
+    unsafe { pax_tlb_batches as u64 } + percpu.index() * BATCH_BYTES
+}
+
+fn batch_get(k: u64) -> u64 {
+    // # Safety: k < BATCH_BYTES / 8, this processor's non-scheduling batch.
+    unsafe { ((batch_base() + k * 8) as *u64).read_volatile() }
+}
+
+fn batch_put(k: u64, v: u64) {
+    // # Safety: as batch_get.
+    unsafe { ((batch_base() + k * 8) as *u64).write_volatile(v) }
+}
+
+fn batch_check(pml4: u64) {
+    if batch_get(0) != 1 || batch_get(1) != pml4 {
+        panic.fail("tlb: no batch for this space ", pml4)
+    }
+}
+
+/// Begin a bounded range batch under the kernel lock or a space's mm word.
+/// Before SMP there is no processor-local storage to read and no remote target.
+pub fn batch_begin(pml4: u64) {
+    if ipi.count() < 2 { return }
+    let saved = sync.irq_save()
+    if batch_get(0) != 0 {
+        panic.fail("tlb: nested batch, cpu ", percpu.index())
+    }
+    // # Safety: kernel/klock's owner and depth, as request reads them.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    if !(owner == percpu.index() + 1 && depth != 0) && percpu.get(percpu.mine(), percpu.MM_HELD) == 0 {
+        panic.fail("tlb: batch holds neither the kernel lock nor mm, cpu ", percpu.index())
+    }
+    batch_put(0, 1)
+    batch_put(1, pml4)
+    batch_put(3, 0)
+    batch_put(4, 0)
+    batch_put(5, saved)
+}
+
+fn batch_flush() {
+    let n = batch_get(3)
+    if n == 0 { return }
+    let first = batch_get(2)
+    request(RANGE, first | (n - 1), batch_get(1), first >= KERNEL_HALF)
+    // No retained frame is reusable until request has every target's answer.
+    let nf = batch_get(4)
+    var k: u64 = 0
+    while k < nf {
+        frames.free(batch_get(BATCH_FREE + k))
+        k += 1
+    }
+    batch_put(3, 0)
+    batch_put(4, 0)
+}
+
+/// Collect one changed PTE. The paging caller has already invalidated locally.
+pub fn batch_page(pml4: u64, va: u64) {
+    if ipi.count() < 2 { page(pml4, va); return }
+    batch_check(pml4)
+    if va % PAGE != 0 { panic.fail("tlb: unaligned batch page ", va) }
+    let n = batch_get(3)
+    let first = batch_get(2)
+    if n != 0 && (n == BATCH_CHUNK || va < first || va - first != n * PAGE) {
+        batch_flush()
+    }
+    if batch_get(3) == 0 { batch_put(2, va) }
+    batch_put(3, batch_get(3) + 1)
+}
+
+/// Queue the caller-owned frame of the page just collected; borrowed frames
+/// are never passed here. The fixed list cannot outgrow the range's 256 pages.
+pub fn batch_free(pml4: u64, pa: u64) {
+    if ipi.count() < 2 { frames.free(pa); return }
+    batch_check(pml4)
+    let n = batch_get(4)
+    if n >= BATCH_CHUNK || n >= batch_get(3) {
+        panic.fail("tlb: batch frame list overflow ", n)
+    }
+    batch_put(BATCH_FREE + n, pa)
+    batch_put(4, n + 1)
+}
+
+/// Complete the final partial range before returning or releasing file holds.
+pub fn batch_end(pml4: u64) {
+    if ipi.count() < 2 { return }
+    batch_check(pml4)
+    batch_flush()
+    let saved = batch_get(5)
+    batch_put(0, 0)
+    sync.irq_restore(saved)
 }
 
 /// STOP answered: this processor gives the kernel lock back if it holds it
