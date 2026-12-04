@@ -152,6 +152,7 @@ python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-return.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-layout.py --selftest
 # SMP stage 3, the file system's census: every item of its shared state with its line and guard (fs-census.py:
 # FS-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
@@ -168,7 +169,8 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
-python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1 # red, and the boots still run: the memory rows show the cost
+python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-layout.py . || rc=1 # red, and the boots still run: the memory rows show the cost
 python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
 python3 -I -B tests/mpx6-smp.d/batch-layout.py . || rc=1 # bounded delayed-free storage, checked before the boots
 python3 -I -B tests/mpx6-smp.d/midcall-driver.py . || rc=1 # instrumented build must request the gate

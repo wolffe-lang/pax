@@ -92,3 +92,10 @@ pub fn stop_decided(_pid: u64, _sig: u64, _elsewhere: u64, _sent: u64) {}
 pub fn stop_held(_pid: u64) -> bool {
     false
 }
+
+
+/// Private exec argument allocation controls; inert without the test build.
+pub fn exec_arg_fail(_at: u64) -> bool { false }
+pub fn exec_arg_took() {}
+pub fn exec_arg_gave() {}
+pub fn exec_pause(_tid: u64, _phase: u64) {}
