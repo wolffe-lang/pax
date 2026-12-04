@@ -2235,12 +2235,12 @@ case('memory without them: the convoy as predicted, every clause held', mem_text
 # waiter's call. The head before the change spins there most of the window at 16. KLOCK-WAIT is said to a tenth of a
 # percent (the build's 30.003% read `30` against `over 30`).
 MMO = dict(waits=900, cycles=int(0.0025 * HZ) * 300, longest=int(0.0025 * HZ), rounds=2, fallbacks=0)
-case('memory: the entries spun 30% of the window for an mm word under the kernel lock: MM-ENTRY-OFFLOCK red',
-     mem_text(2, mmspin=(0.30, 0.02)), MM2, MEM, {'MM-ENTRY-OFFLOCK'},
+case('memory: the entries spun 30% of the window for an mm word under the kernel lock: MM-ENTRY-OFFLOCK and midcall red',
+     mem_text(2, mmspin=(0.30, 0.02)), MM2, MEM, {'MM-ENTRY-OFFLOCK', 'MM-MIDCALL-OFFLOCK'},
      why=r'^FAIL MM-ENTRY-OFFLOCK smp=2 memory: the memory calls\' entries spun 30\.00% of the window for an mm word under '
          r'the kernel lock \(under 1%\)')
-case('memory: the entries spun 0.05% (the change in): green, the waits off the lock and the spin by call said',
-     mem_text(2, mmspin=(0.0005, 0.01), mmoff=MMO), MM2, MEM | {'MM-ENTRY-OFFLOCK'}, set(),
+case('memory: the entries spun 0.05%: entry green, midcall at one percent red',
+     mem_text(2, mmspin=(0.0005, 0.01), mmoff=MMO), MM2, MEM | {'MM-ENTRY-OFFLOCK'}, {'MM-MIDCALL-OFFLOCK'},
      says=r'^PASS MM-ENTRY-OFFLOCK smp=2 memory: the memory calls\' entries spun 0\.05% of the window for an mm word under '
           r'the kernel lock \(under 1%\); off the lock: 900 waits, the longest 2\.50 ms, at most 2 rounds, 0 fallbacks; the '
           r'mm spin under the lock by the waiter\'s call: the memory calls 0\.05%, faults 0\.00%, execve 0\.00%, other 1\.00%$')
@@ -2277,9 +2277,9 @@ case('memory: no round counts on the mmoff line (a kernel before them): MM-ENTRY
      mem_text(2, mmoff={'served': None}), MM2, MEM, {'MM-ENTRY-ROUNDS'},
      why=r'no `served` counts on the `mmoff` line around the churn')
 case('memory: no mmspin line in a test kernel: MM-ENTRY-OFFLOCK red, unread', mem_text(2, mmspin=None), MM2, MEM,
-     {'MM-ENTRY-OFFLOCK'}, why=r'MM-ENTRY-OFFLOCK smp=2 memory: no `mmspin` line in /proc/pax-klock around the churn')
+     {'MM-ENTRY-OFFLOCK', 'MM-MIDCALL-OFFLOCK'}, why=r'MM-ENTRY-OFFLOCK smp=2 memory: no `mmspin` line in /proc/pax-klock around the churn')
 case('memory at 16: the entries spun 60% (the convoy): MM-ENTRY-OFFLOCK red', mem_text(16, mmspin=(0.60, 0.05)),
-     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, {'MM-ENTRY-OFFLOCK'},
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM, {'MM-ENTRY-OFFLOCK', 'MM-MIDCALL-OFFLOCK'},
      why=r'the memory calls\' entries spun 60\.00% of the window')
 case('build at 4 on the test kernel: the entries\' mm spin 0.5% of the window: printed, the red take\'s prediction held',
      build_klock_text(locks=True, mmspin=(0.005, 0.11)), ba + ['--scaling', 'report'], BLOCKS | {'MM-ENTRY-OFFLOCK'}, set(),
@@ -2610,6 +2610,34 @@ case('midcall build: one processor is explicitly not asked', build_klock_text(ac
      says=r'^NOT-ASKED MM-MIDCALL-OFFLOCK .*one processor')
 case('midcall build: shipped/unrequested is not asked', build_text(4), ba, {'SMP-BUILD'}, set(), files=MIFILES,
      says=r'^NOT-ASKED MM-MIDCALL-OFFLOCK .*not requested')
+
+
+def mid_build_reversed(t):
+    b = re.search(r'^BENCH KLOCK round=0 jobs=4 at=before begin\n.*?^BENCH KLOCK round=0 jobs=4 at=before end\n', t, re.M | re.S)
+    e = re.search(r'^BENCH KLOCK round=0 jobs=4 at=after begin\n.*?^BENCH KLOCK round=0 jobs=4 at=after end\n', t, re.M | re.S)
+    assert b and e
+    return t[:b.start()] + e[0] + t[b.end():e.start()] + b[0] + t[e.end():]
+
+def mid_build_small_regression(t):
+    b = re.search(r'^BENCH KLOCK round=0 jobs=4 at=before begin\n.*?^BENCH KLOCK round=0 jobs=4 at=before end\n', t, re.M | re.S)
+    e = re.search(r'^BENCH KLOCK round=0 jobs=4 at=after begin\n.*?^BENCH KLOCK round=0 jobs=4 at=after end\n', t, re.M | re.S)
+    value = int(re.search(r'^mmspin mem \d+ fault \d+ exec \d+ other (\d+)$', e[0], re.M)[1]) + 1
+    changed = re.sub(r'(^mmspin mem \d+ fault \d+ exec \d+ other )\d+', r'\g<1>' + str(value), b[0], flags=re.M)
+    return t[:b.start()] + changed + t[b.end():]
+
+case('midcall build: out-of-order reads are red', mid_build_reversed(build_klock_text(locks=True, mmspin=(0, 0.002))),
+     MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*positive ordered window')
+case('midcall build: a regressed window cannot cancel into positive aggregate',
+     mid_build_small_regression(build_klock_text(locks=True, mmspin=(0, 0.002))), MIBA, BLOCKS, {MID}, files=MIFILES,
+     why=r'^FAIL MM-MIDCALL-OFFLOCK .*backwards')
+
+
+for edge in ('begin', 'end'):
+    case('midcall build: unmatched extra ' + edge + ' is red',
+         build_klock_text(locks=True, mmspin=(0, 0.002)) + f'BENCH KLOCK round=0 jobs=4 at=before {edge}\n',
+         MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*positive ordered window')
+case('midcall: forcing cannot excuse missing counters', mem_text(16, forced=True, mmspin=None), M16,
+     MEM, {'MM-ENTRY-OFFLOCK', MID}, why=r'^FAIL MM-MIDCALL-OFFLOCK .*unique.*mmspin')
 
 bad = 0
 with tempfile.TemporaryDirectory() as td:
