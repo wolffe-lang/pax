@@ -582,7 +582,10 @@ fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
         unsafe { ((v + i * 8) as *u64).write_volatile(0) }
         i += 1
     }
-    let r = paging.map_user(pml4, va, pa, fl) else 99
+    tlb.unlock(ctx, 0)
+    let mapped = paging.map_user(pml4, va, pa, fl) else 99
+    let _again = tlb.lock(ctx)
+    let r = mapped
     if r == 99 {
         frames.free(pa)
         return 0
