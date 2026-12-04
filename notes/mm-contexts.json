@@ -393,7 +393,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "ab692ebcb66dfd526a871621fbd9d9d9a66141b65932e203dc68c2f54bd870f9"
+    "sha256": "55a18e54fcd8ca8249cb9617b8e6a17ac7ed4326fbb1a396b5233c7746cd671a"
   },
   "process.clone": {
     "boundary": "Shared pre-effect acquisition before clone input or child creation. Release once after locked preparation, before trace.created or vfork_wait can hand off a frame. Ended callers depart without touching old state.",
@@ -426,10 +426,10 @@
     "sha256": "9210257ed9caecdedfc0b2e08fb16a86485bad32a553c18c0d97f03fb50efe92"
   },
   "process.getrusage": {
-    "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
-    "class": "b",
+    "boundary": "Acquire/revalidate before user-output validation, resolve live PML4 afterwards, and hold the caller word across sched.usage and the complete rusage output. Release on invalid output and normal completion; no scheduler handoff.",
+    "class": "a",
     "path": "kernel/process/process.lu",
-    "sha256": "59fe447af077bfaaebc8f30d108c0eb4208a7991f461f77a545bd1efde512652"
+    "sha256": "645deb01afc86db279292a1ce67285fbc12f50087cb675b46e25c59c1ba21023"
   },
   "process.put_rusage": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -600,7 +600,7 @@
     "sha256": "1bda133cdfe3c9ae4b1cdb1388f3ce2521fb640ceb55a1bde7788083de9b9108"
   },
   "sched.usage": {
-    "boundary": "Usage snapshot boundary has not yet been converted; resolve caller and snapshot again before any retry.",
+    "boundary": "Snapshot helper called only by the certified getrusage entry, which already holds the caller word before any state is captured. Existing inner take nests; other callers are rejected by the usage-boundary row. Exit/child snapshots retain their explicitly locked context.",
     "class": "b",
     "path": "kernel/sched/sched.lu",
     "sha256": "cd21d6bbc056c3e5a0affab9cbacf6609e94a1574f4ded61860f8f0a59f9a524"
@@ -951,7 +951,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "0331459fbf384a4538aebdacb2ad3db894aeeeae0cc2ba1c1dc1e9191693c202"
+    "sha256": "da739035f30266ec9e02d352953a89887395062793017868ea729fb07e53bc75"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1035,7 +1035,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "bd66258b5ceb8a7be9cc62a4ad9fe1eb6f70a6d1549d80f3cc0e4298ffc285d2"
+    "sha256": "7a659a30ec258e7fe385531f525e18ad871c44e2193170ae8afc167812a9e4f0"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
