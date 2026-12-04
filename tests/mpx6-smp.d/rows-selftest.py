@@ -2531,10 +2531,12 @@ for name, change, why in (
         ('no listing made', dict(lists=0), r'no listing made'),
         ('no byte read', dict(bytes=0), r'no byte read'),
         ('no step line', dict(cut=('line',)), r'no `SMP-MEM restart` line'),
-        ('no `mmrestart` line (a kernel before the witness)', dict(cut=('old',)), r'no `mmrestart` line in the step\'s reads'),
-        ('a fault in the step', dict(fault=PF), r'the kernel panicked: PANIC page fault: ')):
+        ('no `mmrestart` line (a kernel before the witness)', dict(cut=('old',)), r'no `mmrestart` line in the step\'s reads')):
     case(f'memory (forced) at 16: {name}: MEM-RESTART red', mem_text(16, forced=True, restart=change), M16,
          MEM | GUARDS, RESTART, why=r'^FAIL MEM-RESTART smp=16 memory: .*' + why)
+case('memory (forced) at 16: a fault in the step: MEM-RESTART red by it (and MEM-END)',
+     mem_text(16, forced=True, restart=dict(fault=PF)), M16, (MEM - {'MEM-END'}) | GUARDS, RESTART | {'MEM-END'},
+     why=r'^FAIL MEM-RESTART smp=16 memory: the kernel panicked: PANIC page fault: ')
 # #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
 # space's mm word a run. The probe's cases, each `ok` or WRONG with what it found: OQ's, IQ's and the slave's ring's runs
 # across their frames' edges and their ends; a buffer one of whose pages is PROT_NONE refused whole (-EFAULT, nothing
