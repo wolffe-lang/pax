@@ -17,7 +17,8 @@
 #       record paths EXEMPT names, which that function's fallback keeps under the lock (notes/smp-mm-lock.md).
 # An item is a module var, an extern "c" let, a word constant in the word position of a module's accessor family
 # (FAMILIES: `st(S_X)`, `ig(i, I_X)`, …), a constant added to a module's frame address (`base() + S_REQ * 8`), a whole
-# buffer reached through its own accessors (WHOLE), or a word of kernel/scratch (`scratch.word(scratch.X)`). What it
+# buffer reached through its own accessors (WHOLE), a word of kernel/scratch (`scratch.word(scratch.X)`), or a word
+# of a module outside the file system named one by one (OUTSIDE: kernel/user's `state(U_BUS)`). What it
 # cannot see: an address computed outside these shapes, a word index passed as a parameter, a call by address.
 #   fs-census.py ROOT          the row for a checkout (exit 1 when red)
 #   fs-census.py --table ROOT  the table for a checkout, carrying each found item's row, guard and note from the
@@ -50,6 +51,11 @@ WHOLE = {'tree': {'side': ('side', 'put_side')}, 'block': {'hash': ('bucket',)},
          'files': {'pipering': ('ring_byte', 'ring_set', 'ring_at'), 'kbuf': ('kb', 'put_kb', 'raw')},
          'console': {'ring': ('ring', 'put_ring'), 'queues': ('q_get', 'q_put')}}
 SCRATCH = ('scratch.word', 'scratch.put_word', 'scratch.addr')
+# Words outside the file system's modules named one by one (a call's scratch kept elsewhere): module -> [(family,
+# {accessor: word argument position}, the constants' exact names)]. Only these become items of that module; its vars,
+# tables and other words do not. kernel/user's U_BUS: the fault that was a mapping's page past its file's end, set by
+# `fault_in` and read by `kill` in the same fault.
+OUTSIDE = {'user': [('state', {'state': 0, 'put_state': 0}, r'U_BUS$')]}
 RAW = re.compile(r'\bbase\([^()]*\)\s*\+\s*([A-Z][A-Z0-9_]*)\b')
 # (d): the record paths `mem_call`'s fallback keeps under the kernel lock (an off-lock range overlaps no record and
 # is private: kernel/user's `mem_call`, `vm.plain_range`), each a caller and the file-system callees it may reach
@@ -148,27 +154,28 @@ def items(fns, decl):
     def touch(key, f):
         found.setdefault(key, set()).add(f)
 
-    for mod in SCOPE:
+    for mod in SCOPE + tuple(m for m in OUTSIDE if m not in SCOPE):
         d = decl.get(mod)
         if d is None:
             continue
+        outside = mod not in SCOPE
         own = [(k, v) for k, v in fns.items() if k[0] == mod and v[0] == d['rel']]
-        accessors = {a for fam in FAMILIES.get(mod, []) for a in fam[1]} | \
+        accessors = {a for fam in FAMILIES.get(mod, []) + OUTSIDE.get(mod, []) for a in fam[1]} | \
             {a for accs in WHOLE.get(mod, {}).values() for a in accs}
-        for v in d['vars']:
+        for v in ([] if outside else d['vars']):
             found.setdefault((mod, 'var', v), set())
-        for e in d['externs']:
+        for e in ([] if outside else d['externs']):
             found.setdefault((mod, 'extern', e), set())  # every extern "c" let is an item, data or entry alike
         for k, (_rel, _n, body) in own:
             text = '\n'.join(c for _n2, c in body[1:])
-            for v in d['vars']:
+            for v in ([] if outside else d['vars']):
                 if re.search(r'\b' + v + r'\b', text):
                     touch((mod, 'var', v), k)
-            for e in d['externs']:
+            for e in ([] if outside else d['externs']):
                 if re.search(r'\b' + e + r'\b', text):
                     touch((mod, 'extern', e), k)
             for _n2, c in body[1:]:
-                for m in RAW.finditer(c):
+                for m in ([] if outside else RAW.finditer(c)):
                     if m[1] in d['consts']:
                         touch((mod, 'raw', m[1]), k)
                 for acc in SCRATCH:
@@ -183,7 +190,7 @@ def items(fns, decl):
                                     touch(('scratch', 'cpu', x), k)
                 if k[1] in accessors:
                     continue
-                for fam, accs, pre in FAMILIES.get(mod, []):
+                for fam, accs, pre in FAMILIES.get(mod, []) + OUTSIDE.get(mod, []):
                     for acc, pos in accs.items():
                         for args in call_args(c, acc):
                             if len(args) < (pos + 1 if pos >= 0 else -pos):
@@ -191,7 +198,7 @@ def items(fns, decl):
                             w = args[pos]
                             cs = [x for x in re.findall(r'\b([A-Z][A-Z0-9_]*)\b', w)
                                   if x in d['consts'] and re.match(pre, x)]
-                            if not cs and re.fullmatch(r'\s*\d+\s*', w):
+                            if not cs and not outside and re.fullmatch(r'\s*\d+\s*', w):
                                 cs = ['#' + w.strip()]
                             for x in cs:
                                 touch((mod, fam, x), k)
@@ -480,6 +487,15 @@ def selftest():
         run('a raw word of the module\'s frame is an item: (a) red without its line', {**BASE,
             'kernel/block/block.lu': 'const S_REQ: u64 = 128\n\nfn base() -> u64 {\n    0\n}\n\nfn request() {\n'
             '    let r = base() + S_REQ * 8\n}\n'}, {**GREEN, 'a': False}, says=r'^block raw S_REQ: no line')
+        BUS = USER + ('\nfn fault_in() {\n    put_state(U_BUS, 1)\n    put_state(U_TICKS, 2)\n}\n\n'
+                      'const U_BUS: u64 = 7\nconst U_TICKS: u64 = 2\nvar other: u64 = 0\n')
+        run('an outside word is an item by name alone: (a) red without its line', {**BASE, 'kernel/user/user.lu': BUS},
+            {**GREEN, 'a': False}, says=r'^user state U_BUS: no line')
+        run('the outside word with its line, the same accessor\'s other word and the module\'s var no items: green',
+            {**BASE, 'kernel/user/user.lu': BUS, TABLE: TAB + 'U1\tuser\tstate\tU_BUS\tklock\tx\n'}, GREEN)
+        run('(c) the outside word marked one call\'s, still global: red', {**BASE, 'kernel/user/user.lu': BUS,
+            TABLE: TAB + 'U1\tuser\tstate\tU_BUS\tcall\tx\n'}, {**GREEN, 'c': False},
+            says=r'^U1 user state U_BUS: call-scoped')
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0

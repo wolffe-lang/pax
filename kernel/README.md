@@ -1545,4 +1545,5 @@ line and guard in notes/fs-census.tsv (notes/smp-fs-scratch.md says more).
 | `ext2/` | `wrote(v, blk, dst)` takes the address `wspan` gave; a name `entry_at` copies out and the probed label are scratch |
 | `block/` | the request record, the bounce frames, the table reader's disk and window, and the partitions sink; the table reader's sector frame is each disk's, eight taken at `start` |
 | `vblk/`, `nvme/`, `virtio/` | the selected disk's, controller's and device's words |
+| `files/`, `ext2/`, `user/` (after) | the mouse read's frame, the device a mount's refusals name, and a fault's SIGBUS note: scratch words too |
 | `boot/tree.S`, `boot/user.S` | `pax_scratch` (1 KiB × 64) and `pax_kbuf` (8 KiB × 64): 576 KiB more `.bss`, 144 frames at boot (and block's seven more sector frames) |

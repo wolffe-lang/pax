@@ -694,13 +694,6 @@
   ],
   [
     "global",
-    "kernel/ext2/ext2.lu",
-    709,
-    "<module>",
-    "var mounting: u64 = 0"
-  ],
-  [
-    "global",
     "kernel/fb/fb.lu",
     63,
     "<module>",
@@ -737,49 +730,42 @@
   [
     "global",
     "kernel/files/files.lu",
-    2494,
-    "<module>",
-    "var mouse_buf: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/files/files.lu",
-    7134,
+    7133,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7135,
+    7134,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7136,
+    7135,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7137,
+    7136,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7138,
+    7137,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7139,
+    7138,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -2571,56 +2557,56 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    616,
+    618,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2137,
+    2139,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2138,
+    2140,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2139,
+    2141,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2140,
+    2142,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2218,
+    2220,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2332,
+    2334,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2369,
+    2371,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -3747,49 +3733,49 @@
   [
     "cli",
     "boot/user.S",
-    138,
+    139,
     "pax_enter_user",
     "cli"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    196,
+    197,
     "pax_syscall_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    200,
+    201,
     "pax_kbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    203,
+    204,
     "pax_execbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    207,
+    208,
     "pax_argbuf",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    211,
+    212,
     "pax_ofiles",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/user.S",
-    214,
+    215,
     "pax_pipes",
     ".section .bss"
   ]

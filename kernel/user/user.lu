@@ -200,8 +200,8 @@
 //!   MREMAP_DONTUNMAP refused by name, -EINVAL), `msync` (26), `flock`
 //!   (73), `mknod` and `mknodat` of a FIFO or a regular file, and a
 //!   FIFO's open rules (`openat`). A page fault on a mapping's page past
-//!   its file's end is SIGBUS (`kill`, U_BUS), and a process that used
-//!   `mremap` says how at its end (`remap_line`).
+//!   its file's end is SIGBUS (`kill`, kernel/scratch's BUS), and a
+//!   process that used `mremap` says how at its end (`remap_line`).
 //! Every other number is -ENOSYS, logged once per program (`unknown`),
 //! among them `set_robust_list` (273) and `rseq` (334), which glibc
 //! tolerates (px09's hello asks `_sysctl` (156), which Linux answers
@@ -274,6 +274,7 @@ use random
 use ready
 use rtc
 use sched
+use scratch
 use screen
 use serial
 use signal
@@ -347,7 +348,8 @@ const U_SMAP: u64 = 3
 const U_SMEP: u64 = 4
 const U_LAST_EXIT: u64 = 5 // px13: the last exit's status + 1 (0: none yet)
 const U_EPOCH: u64 = 6 // px26: CLOCK_REALTIME at tick 0, in seconds (kernel/rtc)
-const U_BUS: u64 = 7 // px62: 1 when the page fault `fault_in` just answered was a mapping's page past its file's end (SIGBUS), until `kill` takes it
+// (7, px62's note that the fault `fault_in` just answered was a mapping's page past its file's end, is this
+// processor's: kernel/scratch's BUS, set by `fault_in` and taken by `kill` in the same fault)
 
 // boot/isr.S's frame, as word indices.
 const W_R10: u64 = 5
@@ -735,7 +737,7 @@ fn readable(buf: u64, len: u64) -> bool {
 /// program's to die of (kernel/interrupts). px62: or a page of a file's
 /// mapping filled, or a private one's page copied at its first write
 /// (kernel/vm's `fault`; error code bit 1 is a write); a page past its
-/// file's end is SIGBUS (U_BUS, for `kill`).
+/// file's end is SIGBUS (kernel/scratch's BUS, this processor's, for `kill`).
 pub fn fault_in(cr2: u64, err: u64) -> bool {
     // px166: with the error code whole: a fault on a page another processor
     // made present meanwhile runs again (kernel/vm's `fault_trap`).
@@ -748,7 +750,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     let r = vm.fault_trap(area(), paging.live(), cr2 & !(PAGE - 1), err)
     sched.mm_give(w, saved)
     if r == vm.F_BUS {
-        put_state(U_BUS, 1)
+        scratch.put_word(scratch.BUS, 1)
     }
     r == vm.F_OK
 }
@@ -3108,8 +3110,8 @@ fn syslog_all(pml4: u64, buf: u64, len: u64) -> u64 {
 /// program is killed by name and the next thread's frame returned.
 pub fn kill(f: u64, what: str) -> u64 {
     let v = word(f, W_VECTOR)
-    let bus = v == 14 && state(U_BUS) == 1 // px62: SIGBUS, not SIGSEGV
-    put_state(U_BUS, 0)
+    let bus = v == 14 && scratch.word(scratch.BUS) == 1 // px62: SIGBUS, not SIGSEGV
+    scratch.put_word(scratch.BUS, 0)
     // px26: a handler for the fault's signal runs instead (kernel/signal).
     let g = signal.fault(f, v, bus)
     if g != 0 {
