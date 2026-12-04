@@ -287,6 +287,12 @@
     "path": "kernel/files/files.lu",
     "sha256": "16d43644d263a087470127a70d40bcb1243c7a8b80433332342e5b262fe9913c"
   },
+  "files.regular": {
+    "boundary": "Pure descriptor-kind predicate under the kernel lock. The pre-wait hint must be checked again after acquiring the caller word; no descriptor or area pointer survives the wait.",
+    "class": "b",
+    "path": "kernel/files/files.lu",
+    "sha256": "5198b8ad71f661e3cdf07fff23ff2a33852ef5efc2d367a7372d17bcb6e71caa"
+  },
   "files.ring_in": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
@@ -899,6 +905,18 @@
     "path": "kernel/user/user.lu",
     "sha256": "a5e09ac5271b0b7f6d11522da81e0565e1c802a94dd4fe66e3bcc77d1a96b276"
   },
+  "user.file_io_call": {
+    "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
+    "class": "a",
+    "path": "kernel/user/user.lu",
+    "sha256": "d750e563bcf8a452349e8f05f389f0db85f5107c2534e031423b14427e5cd198"
+  },
+  "user.file_io_nr": {
+    "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
+    "class": "b",
+    "path": "kernel/user/user.lu",
+    "sha256": "d7bd1a684cd3e220072ee4f5b8457abb2830886bc6473f8a943b83c84b7f7f81"
+  },
   "user.getrandom": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
@@ -963,7 +981,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "e07e026ef53c5948613edcd2e9cad12090faa4cb3cb20df76217d33a52078210"
+    "sha256": "dc298af81c80caed03d7d2f63bc47c903af3f89b521c65004c4a9062c3a68768"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -975,7 +993,7 @@
     "boundary": "Selected stat/directory syscalls acquire before resolving caller, path or descriptor state; filesystem effects remain locked; release before returning to outer dispatch.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "1eb5b5b318886cb6ff91a191e42c2bc3c68df8f538379bcb34950662bc3eb38e"
+    "sha256": "dcf983c48bc3212b5eaa95d90fd767d3f80f40fe088725ce4ae2424549e12eb6"
   },
   "user.stat_nr": {
     "boundary": "Entry/identity primitive called only at the selected pre-effect boundary; no user-derived pointer or area address survives a wait.",
