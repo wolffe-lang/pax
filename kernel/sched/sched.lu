@@ -1693,6 +1693,60 @@ fn mm_owner(s: u64) -> u64 {
     0
 }
 
+/// Scalar identity for a pre-effect retry. Nothing here is a process-area
+/// pointer: the area may move or disappear while the kernel lock is returned.
+/// The caller retains its processor and never schedules in the wait.
+pub fn mm_snapshot(s: u64) -> (u64, u64, u64, u64, u64, u64) {
+    if !klock.held_here() {
+        panic.fail("sched: mm identity read without the kernel lock, cpu ", percpu.index())
+    }
+    if s >= SLOTS || field(s, offset_of(Thread, state)) != RUNNING {
+        return (0, 0, 0, 0, 0, 0)
+    }
+    let owner = mm_owner(s)
+    if owner == 0 ||
+        !has_area(owner) ||
+        field(owner, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
+        return (0, 0, 0, 0, 0, 0)
+    }
+    let lead = field(s, offset_of(Thread, lead))
+    (
+        field(s, offset_of(Thread, pid)),
+        lead,
+        owner,
+        field(owner, offset_of(Thread, pid)),
+        field(s, offset_of(Thread, cr3)),
+        field(lead, offset_of(Thread, trace_epoch)),
+    )
+}
+
+/// Revalidate only under the kernel lock, including the owner's generation.
+/// A reused slot or moved/ended space cannot resume the old operation.
+pub fn mm_same(s: u64, tid: u64, lead: u64, owner: u64, otid: u64, cr3: u64, epoch: u64) -> bool {
+    if !klock.held_here() {
+        panic.fail("sched: mm identity checked without the kernel lock, cpu ", percpu.index())
+    }
+    if tid == 0 || s >= SLOTS || owner >= SLOTS || lead >= SLOTS {
+        return false
+    }
+    if field(s, offset_of(Thread, pid)) != tid ||
+        field(s, offset_of(Thread, lead)) != lead ||
+        field(s, offset_of(Thread, state)) != RUNNING ||
+        slot_word(s, W_CPU) != percpu.index() + 1 {
+        return false
+    }
+    if mm_owner(s) != owner || !has_area(owner) || field(owner, offset_of(Thread, pid)) != otid {
+        return false
+    }
+    if field(s, offset_of(Thread, cr3)) != cr3 ||
+        field(owner, offset_of(Thread, cr3)) != cr3 ||
+        paging.live() != cr3 ||
+        field(lead, offset_of(Thread, trace_epoch)) != epoch {
+        return false
+    }
+    true
+}
+
 /// px166 (stage 3a, unit 2): take the mm word of the space thread `s` runs
 /// in, holding the kernel lock (refused by name otherwise: with every mm
 /// take under the kernel lock, at most one processor waits for any mm word
