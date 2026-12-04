@@ -9,6 +9,7 @@ kernel). No QEMU, no kernel: the parsing and the arithmetic only.
 import json
 import pathlib
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -2638,6 +2639,30 @@ for edge in ('begin', 'end'):
          MIBA, BLOCKS, {MID}, files=MIFILES, why=r'^FAIL MM-MIDCALL-OFFLOCK .*positive ordered window')
 case('midcall: forcing cannot excuse missing counters', mem_text(16, forced=True, mmspin=None), M16,
      MEM, {'MM-ENTRY-OFFLOCK', MID}, why=r'^FAIL MM-MIDCALL-OFFLOCK .*unique.*mmspin')
+
+# Exact exec-island evidence is exercised through the real rows.py CLI.
+EXLIB = runpy.run_path(str(HERE / 'exec-runtime.py'))
+EXROWS = set(EXLIB['ROWS'])
+def ex_case(label, n, body, why=None):
+    result = EXLIB['evaluate'](body, n)
+    failed = {k for k,v in result.items() if v}
+    passed = {k for k,v in result.items() if v == []} | {'SMP-ACTIVE','LOCK-RANK-CLEAN'}
+    text = head('execspace') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+    case('execspace: '+label, text, ['--kind','execspace','--smp',str(n),'--lockled'], passed, failed, why=why)
+for n in (1,2,16):
+    ex_case('synthetic complete evidence at '+str(n), n, EXLIB['fixture'](n))
+for old,new,label in (
+    ('execprobe pair 3','execprobe pair 1','missing overlap'),
+    ('tag A ok 1','tag B ok 1','file-selected tag mismatch'),
+    ('alloc index 16 ret -12','alloc index 16 ret 0','last allocation did not fail'),
+    ('failed 131071','failed 65535','incomplete failure mask'),
+    ('free-after 100000','free-after 99999','frame leak'),
+    ('death done pid 42 status 0x9','death done pid 42 status 0x4600','dead caller published'),
+    ('active 0','active 1','unquiescent snapshot'),
+    ('off 562','off 50','locked image work'),
+    ('timeouts 0','timeouts 1','forcing timed out'),
+    ('SMP-EXEC-PROC pair-after end','missing','missing raw snapshot')):
+    ex_case(label,2,EXLIB['fixture'](2).replace(old,new,1))
 
 bad = 0
 with tempfile.TemporaryDirectory() as td:
