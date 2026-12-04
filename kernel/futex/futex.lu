@@ -110,51 +110,83 @@ pub fn wake_tid(pml4: u64, uaddr: u64) {
 /// the frame to resume (the next thread's when the caller waits).
 /// `wall_ns`: the wall clock now, for FUTEX_CLOCK_REALTIME.
 pub fn call(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns: u64) -> u64 {
+    let (w, saved) = sched.mm_restart()
+    if w == 0 {
+        if sched.ended_here() {
+            return sched.leave_ended(f)
+        }
+        let cmd = op & 0x7f
+        let private_wake = op & FUTEX_PRIVATE_FLAG != 0 &&
+            (cmd == FUTEX_WAKE || cmd == FUTEX_WAKE_BITSET)
+        return answer(f, if private_wake { 0 } else { NEG_EFAULT })
+    }
+    let (frame, key, bits, until) = prepare(f, uaddr, op, val, utime, val3, wall_ns)
+    sched.mm_give(w, saved)
+    if frame != 0 {
+        return frame
+    }
+    // No kernel-lock gap from the final value/key check through this park.
+    // A waker cannot run between them, and the mm word is no longer held.
+    sched.futex_wait(f, key, bits, until)
+}
+
+/// Only the caller's current word and scalar arguments enter preparation.
+/// Errors and wakes return a frame; a zero frame requests the atomic park
+/// after the outer wrapper releases the word. This helper never schedules.
+fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns: u64) -> (
+    u64,
+    u64,
+    u64,
+    u64,
+) {
     let o = op & 0xffffffff
     let cmd = o & 0x7f
     let private = o & FUTEX_PRIVATE_FLAG != 0
     let realtime = o & FUTEX_CLOCK_REALTIME != 0
     if o & !(0x7f | FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME) != 0 || cmd > FUTEX_LAST {
-        return answer(f, NEG_ENOSYS)
+        return (answer(f, NEG_ENOSYS), 0, 0, 0)
     }
-    if cmd != FUTEX_WAIT && cmd != FUTEX_WAKE && cmd != FUTEX_WAIT_BITSET && cmd != FUTEX_WAKE_BITSET {
+    if cmd != FUTEX_WAIT &&
+        cmd != FUTEX_WAKE &&
+        cmd != FUTEX_WAIT_BITSET &&
+        cmd != FUTEX_WAKE_BITSET {
         let a = sched.proc_area(sched.self_slot())
         // # Safety: the area's refusal word.
         unsafe { ((a + A_REFUSAL * 8) as *u64).write_volatile(R_OPERATION) }
-        return answer(f, NEG_ENOSYS)
+        return (answer(f, NEG_ENOSYS), 0, 0, 0)
     }
     let wait = cmd == FUTEX_WAIT || cmd == FUTEX_WAIT_BITSET
     if realtime && !wait {
-        return answer(f, NEG_ENOSYS)
+        return (answer(f, NEG_ENOSYS), 0, 0, 0)
     }
     if uaddr % 4 != 0 {
-        return answer(f, NEG_EINVAL)
+        return (answer(f, NEG_EINVAL), 0, 0, 0)
     }
     let pml4 = paging.live()
     let bits = if cmd == FUTEX_WAIT || cmd == FUTEX_WAKE { MATCH_ANY } else { val3 & 0xffffffff }
     if !wait {
         if bits == 0 {
-            return answer(f, NEG_EINVAL)
+            return (answer(f, NEG_EINVAL), 0, 0, 0)
         }
         if !uaccess.readable(pml4, uaddr, 4) {
             // A private wake of an address nothing maps finds nobody.
-            return answer(f, if private { 0 } else { NEG_EFAULT })
+            return (answer(f, if private { 0 } else { NEG_EFAULT }), 0, 0, 0)
         }
         let n = val & 0xffffffff
         let count = if n >= 0x80000000 { 0 } else { n }
-        return answer(f, sched.futex_wake(key(pml4, uaddr, private), bits, count))
+        return (answer(f, sched.futex_wake(key(pml4, uaddr, private), bits, count)), 0, 0, 0)
     }
     // A wait: the timeout first (its errors come before the word's).
     var until: u64 = 0 // the tick the wait ends at; 0 none
     var passed = false
     if utime != 0 {
         if !uaccess.readable(pml4, utime, 16) {
-            return answer(f, NEG_EFAULT)
+            return (answer(f, NEG_EFAULT), 0, 0, 0)
         }
         let sec = uaccess.get64(pml4, utime)
         let nsec = uaccess.get64(pml4, utime + 8)
         if nsec >= NS_PER_SEC || sec >= 0x8000000000000000 {
-            return answer(f, NEG_EINVAL)
+            return (answer(f, NEG_EINVAL), 0, 0, 0)
         }
         let cap: u64 = 0x10000000000
         let t = (if sec < cap { sec } else { cap }) * NS_PER_SEC + nsec
@@ -175,16 +207,16 @@ pub fn call(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_n
         until = (now + rel + NS_PER_TICK - 1) / NS_PER_TICK + 1
     }
     if bits == 0 {
-        return answer(f, NEG_EINVAL)
+        return (answer(f, NEG_EINVAL), 0, 0, 0)
     }
     if !uaccess.readable(pml4, uaddr, 4) {
-        return answer(f, NEG_EFAULT)
+        return (answer(f, NEG_EFAULT), 0, 0, 0)
     }
     if uaccess.get(pml4, uaddr, 4) != val & 0xffffffff {
-        return answer(f, NEG_EAGAIN)
+        return (answer(f, NEG_EAGAIN), 0, 0, 0)
     }
     if passed {
-        return answer(f, NEG_ETIMEDOUT)
+        return (answer(f, NEG_ETIMEDOUT), 0, 0, 0)
     }
-    sched.futex_wait(f, key(pml4, uaddr, private), bits, until)
+    (0, key(pml4, uaddr, private), bits, until)
 }
