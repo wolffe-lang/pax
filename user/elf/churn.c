@@ -242,15 +242,22 @@ static long copy_size(long n) { return 256 + (7 * n) % 16 * 256; }
 /* X_n+1 from X_n (the caller walks n from 0). */
 static long long next_x(long long x, long n) { return x + (copy_size(n) + 511) / 512 * 512 + 512; }
 
-static void file_path(char *dst, size_t cap, const char *dir, long n, long dirs) {
-    snprintf(dst, cap, "%s/d%03ld/f%06ld", dir, n % dirs, n);
+/* snprintf's count N for a CAP-byte buffer: 0 when it fit, else 1 and a line naming WHAT (a path is never cut). */
+static int fits(int n, size_t cap, const char *what) {
+    if (n >= 0 && (size_t)n < cap) return 0;
+    fprintf(stderr, "churn: %s: a name longer than %zu bytes\n", what, cap - 1);
+    return 1;
+}
+
+static int file_path(char *dst, size_t cap, const char *dir, long n, long dirs) {
+    return fits(snprintf(dst, cap, "%s/d%03ld/f%06ld", dir, n % dirs, n), cap, dir);
 }
 
 static int make_dirs(const char *dir, long dirs) {
     if (mkdir(dir, 0755) != 0) return fail(dir);
     for (long d = 0; d < dirs; d++) {
         char sub[4096];
-        snprintf(sub, sizeof sub, "%s/d%03ld", dir, d);
+        if (fits(snprintf(sub, sizeof sub, "%s/d%03ld", dir, d), sizeof sub, dir) != 0) return 1;
         if (mkdir(sub, 0755) != 0) return fail(sub);
     }
     return 0;
@@ -262,7 +269,7 @@ static int check(const char *call, const char *dir, long n_files, long dirs, lon
     long long x = base + 512;
     for (long n = 0; n < n_files; x = next_x(x, n), n++) {
         char path[4096];
-        file_path(path, sizeof path, dir, n, dirs);
+        if (file_path(path, sizeof path, dir, n, dirs) != 0) return 1;
         long size = copy_size(n);
         int f = open(path, O_RDONLY);
         if (f < 0) return fail(path);
@@ -334,21 +341,21 @@ static int copies(const char *src, const char *out, const char *calls, long n_fi
     int s = open(src, O_RDONLY);
     if (s < 0) return fail(src);
     char list[256];
-    snprintf(list, sizeof list, "%s", calls);
+    if (fits(snprintf(list, sizeof list, "%s", calls), sizeof list, calls) != 0) return 2;
     for (char *call = strtok(list, ","); call; call = strtok(NULL, ",")) {
         if (strcmp(call, "copy") != 0 && strcmp(call, "send") != 0 && strcmp(call, "write") != 0) {
             fprintf(stderr, "churn: no call %s\n", call);
             return 2;
         }
         char dir[4096];
-        snprintf(dir, sizeof dir, "%s-%s", out, call);
+        if (fits(snprintf(dir, sizeof dir, "%s-%s", out, call), sizeof dir, out) != 0) return 1;
         if (make_dirs(dir, dirs) != 0) return 1;
         sync();
         long long t0 = now_ms();
         long long x = base + 512;
         for (long n = 0; n < n_files; x = next_x(x, n), n++) {
             char path[4096];
-            file_path(path, sizeof path, dir, n, dirs);
+            if (file_path(path, sizeof path, dir, n, dirs) != 0) return 1;
             int f = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
             if (f < 0) return fail(path);
             if (put_file(call, s, f, x, copy_size(n)) != 0) { close(f); return 1; }
