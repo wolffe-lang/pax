@@ -1513,7 +1513,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         free_exec(ctx)
         return NEG_EINTR
     }
-    let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
+    let moves = mw != 0
     let publishing = execctx.hold(ctx)
     refresh_exec_credentials(ctx)
     patch_stack_credentials(ctx)
