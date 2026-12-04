@@ -1901,11 +1901,18 @@ pub fn getrusage(who: u64, va: u64) -> u64 {
     if w != RUSAGE_SELF && w != RUSAGE_CHILDREN && w != RUSAGE_THREAD {
         return NEG_EINVAL
     }
-    let pml4 = paging.live()
-    if !uaccess.writable(pml4, va, RUSAGE_BYTES) {
+    let (mw, ms) = sched.mm_restart()
+    if mw == 0 {
         return NEG_EFAULT
     }
-    put_rusage(pml4, va, sched.usage(if w == RUSAGE_SELF { 0 } else if w == RUSAGE_CHILDREN { 1 } else { 2 }))
+    let pml4 = paging.live()
+    if !uaccess.writable(pml4, va, RUSAGE_BYTES) {
+        sched.mm_give(mw, ms)
+        return NEG_EFAULT
+    }
+    let sums = sched.usage(if w == RUSAGE_SELF { 0 } else if w == RUSAGE_CHILDREN { 1 } else { 2 })
+    put_rusage(pml4, va, sums)
+    sched.mm_give(mw, ms)
     0
 }
 
