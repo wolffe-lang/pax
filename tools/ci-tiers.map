@@ -164,6 +164,8 @@ kernel/klock/*                  FULL # SMP stage 2: the kernel lock, taken by ev
 kernel/scratch/*                FULL # SMP stage 3: the file system's call-scoped words; every path walk and disk request reads them
 kernel/ipi/*                    FULL # SMP stage 2: the processors' records and the fixed IPI; the end and a panic stop through it
 kernel/tlb/*                    FULL # SMP stage 2: the shootdown; paging calls it on every unmap and protect
+kernel/tlbmail/*                FULL # SMP stage 3: the mailbox below the shootdown and the test words; every answer reads it
+kernel/execctx/*                FULL # SMP stage 3: each processor's unpublished exec state; every execve builds through it
 kernel/testwords/*              FULL # SMP stage 2: the test words as shipped; every console boot and tick calls it
 kernel/fpu/*                    FULL
 # px131: kernel/latency, the interrupts-off instrument: off unless the
