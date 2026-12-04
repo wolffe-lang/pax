@@ -57,8 +57,7 @@ if [ ! -f "$store/.unpacked" ]; then
         deb=$store/debs/$f
         if [ ! -f "$deb" ] || [ "$(sha256_of "$deb")" != "$sum" ]; then
             enc=${f//+/%2b}
-            "$PAX_ROOT/tools/fetch-retry" --url "https://snapshot.ubuntu.com/ubuntu/20261023T000000Z/pool/$pool/$enc" "$deb" "$sum" \
-                || "$PAX_ROOT/tools/fetch-retry" --url "http://archive.ubuntu.com/ubuntu/pool/$pool/$enc" "$deb" "$sum" \
+            "$PAX_ROOT/tools/fetch-retry" --url "http://archive.ubuntu.com/ubuntu/pool/$pool/$enc" "$deb" "$sum" \
                 || "$PAX_ROOT/tools/fetch-retry" --url "https://launchpad.net/ubuntu/+archive/primary/+files/$enc" "$deb" "$sum" \
                 || die "cannot fetch $f"
         fi
