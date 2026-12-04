@@ -69,6 +69,9 @@ for kind, path, line, fn, code in rows:
                 'processor\'s mailbox on every turn')
         need = ('none beyond it: no tick may switch this processor to another thread with a request out or a word held; a holder of '
                 'either word may wait for this processor\'s answer, which the spin gives; unlock restores the saved RFLAGS')
+    elif module == 'tlb' and fn == 'batch_begin':
+        what = 'one processor-local bounded batch: PTE invalidations and retained frames, through the final shootdown answer'
+        need = 'kernel lock or space mm word first; disable local scheduling for the whole batch, answer mailboxes, free only after every target answers, and restore the original flags at the end'
     elif module == 'sched' and fn == 'mm_wait_free':
         what = ('a memory call\'s entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder '
                 'processor\'s give count (or a reserver leaving its processor), answering this processor\'s mailbox, to a bound')
