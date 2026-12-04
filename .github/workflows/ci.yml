@@ -5845,10 +5845,10 @@ jobs:
   # appender (scene), the same under memory pressure (pressure), and chmod of
   # every file (modes); then e2fsprogs reads every inode on the disk (no lost
   # time or mode, the appended log whole, `e2fsck -fn` clean) and the serial
-  # log holds no ext2 fault line. pax#647: three more boots copy 6,000 small
+  # log holds no ext2 fault line. pax#647: two more boots copy 6,000 small
   # files round-robin into 600 directories, by copy_file_range, sendfile and
-  # read/write (copy), by BusyBox's tar (tar, fetched by digest) and on ext3
-  # (copy3); the guest reads each back, then e2fsprogs reads each on the disk.
+  # read/write, on ext2 (copy) and on ext3 (copy3); the guest reads each
+  # back, then e2fsprogs reads each on the disk.
   mpx6-ext2-cache:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2-cache')
