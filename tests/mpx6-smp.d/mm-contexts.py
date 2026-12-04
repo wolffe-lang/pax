@@ -13,7 +13,7 @@ def executable(body):
 
 def collect(fns):
     result={}
-    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route')}
+    roots={('sched','mm_snapshot'),('sched','mm_same'),('user','stat_nr'),('user','file_io_nr'),('files','regular'),('user','open_nr'),('files','open_prepare'),('files','open_finish'),('interrupts','route'),('user','syscall'),('user','pax_trace_resume_syscall'),('signal','on_return')}
     # Hash the known function-call closure too: changing a callee's effects
     # invalidates the caller's declaration, not only the direct copy site.
     calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')

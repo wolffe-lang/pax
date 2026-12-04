@@ -393,7 +393,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "55a18e54fcd8ca8249cb9617b8e6a17ac7ed4326fbb1a396b5233c7746cd671a"
+    "sha256": "4e7f42e74cc7ceb400d78f5f10d0aa9543c5aebe0c762bb2b10a7d2531c31618"
   },
   "process.clone": {
     "boundary": "Shared pre-effect acquisition before clone input or child creation. Release once after locked preparation, before trace.created or vfork_wait can hand off a frame. Ended callers depart without touching old state.",
@@ -616,6 +616,12 @@
     "class": "a",
     "path": "kernel/signal/signal.lu",
     "sha256": "effe115d2f6a5bdc2760192a59d56e059c31ce64aae29da4353595229c9666ae"
+  },
+  "signal.on_return": {
+    "boundary": "A user return departs an ended/replaced current caller before pending tracer or signal delivery state is inspected. New frames are processed through the loop only after the old caller leaves.",
+    "class": "b",
+    "path": "kernel/signal/signal.lu",
+    "sha256": "b2430af3ae4c59d793a3f09a17c24f96cfaaed2c16e4c82b320c4a758735e37f"
   },
   "signal.put_siginfo": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1001,6 +1007,12 @@
     "path": "kernel/user/user.lu",
     "sha256": "86935f361bfba24ae788aad7a43c414ffef0fdc36400c4d5fb2840162e1f2b44"
   },
+  "user.pax_trace_resume_syscall": {
+    "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
+    "class": "b",
+    "path": "kernel/user/user.lu",
+    "sha256": "d003b1e837e10de68e352241c543f5d046de13be7949b14d79a18ec52cd3b51b"
+  },
   "user.prctl": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
@@ -1054,6 +1066,12 @@
     "class": "b",
     "path": "kernel/user/user.lu",
     "sha256": "d44d197917ca959788b2bc1e943fa8274ac79d3aee24167a97b75aa8d21b0abf"
+  },
+  "user.syscall": {
+    "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
+    "class": "b",
+    "path": "kernel/user/user.lu",
+    "sha256": "b787063943bcc91b93c818a51619ec04998b6fd208782d2745f47ef732de1032"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
