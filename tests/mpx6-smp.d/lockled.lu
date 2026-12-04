@@ -209,6 +209,10 @@ pub fn gap_shoot() {
 /// a busy mm word, while the probe has it armed: the wait looks at the holder's count only every US µs, as a poll of the
 /// word would look at the word, so a sibling's exec lands between two looks. Deaf, like the other gaps.
 pub fn gap_entry() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || rd(own(c, CLS)) != 1 {
+        return
+    }
     // # Safety: written at the boot (`set_gaps`) and by the probe's mark (`arm_entry`).
     if unsafe { entry_armed } {
         // # Safety: as above.
