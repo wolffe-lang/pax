@@ -1999,12 +1999,33 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
 /// px27: `k` bytes of file `i` from offset `off` written into file `j`
 /// at offset `q`: the count, less than `k` when the tree's frames ran
 /// out part-way, or -errno when none could be written.
+///
+/// pax#647: a span of a volume's file is an address in kernel/block's
+/// cache, good only until the next block is asked for, and the write asks
+/// (the destination's new block and the bitmaps it takes). When the cache
+/// is nearly all metadata waiting for its ordered write, the clock hand
+/// can give the source's own buffer to the destination's new block, which
+/// zeroes it before the copy. So each span of a volume's file is copied
+/// to this processor's copy page first, and written from there; a span of
+/// the tree's own frames, of the archive or of zeros stays put and is
+/// written from where it is. -ENOMEM, nothing written, when no frame can
+/// be had for the page (only before a processor's first such copy).
 fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
+    let vol = tree.on_volume(i)
+    let page = if vol { copy_page() } else { 0 }
+    if vol && page == 0 {
+        return neg(ENOMEM)
+    }
     var done: u64 = 0
     var e: u64 = 0
     while done < k && e == 0 {
         let (src, c) = tree.span(i, off + done, k - done)
-        let r = tree.write(0, j, q + done, src, c)
+        var bytes_at = src
+        if vol {
+            block.copy_bytes(page, src, c)
+            bytes_at = page
+        }
+        let r = tree.write(0, j, q + done, bytes_at, c)
         if tree.failed(r) {
             e = r
         } else {
@@ -2018,6 +2039,21 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
         return e
     }
     done
+}
+
+/// pax#647: this processor's copy page for `file_put` (a kernel address
+/// through the HHDM), its frame taken at the first use and kept, as
+/// kernel/block keeps its raw I/O bounce frame; 0 when no frame can be had.
+/// A span is never past a page, so one page holds it.
+fn copy_page() -> u64 {
+    if scratch.word(scratch.COPY) == 0 {
+        let pa = frames.alloc() else 0
+        if pa == 0 {
+            return 0
+        }
+        scratch.put_word(scratch.COPY, pa)
+    }
+    scratch.word(scratch.COPY) + frames.hhdm()
 }
 
 /// The frame-by-frame copy of `k` kernel bytes at `src` into pipe `p`'s
