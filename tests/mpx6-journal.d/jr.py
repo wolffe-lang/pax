@@ -47,6 +47,12 @@ the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr 
                             6.5% of its minimum and its other CPUs' busy share at most 10%; every boot's `kernel:`
                             lines carry its arm's digest. Each timed boot prints the host's load, the I/O on the
                             disk under the image and the other CPUs' share (`JR-HOST`)
+  JP-reads                  the replay's own device reads (#632, notes/replay-reads.md), on JP-copies' log and
+                            JP-recover-time's, each made again in its own group: the logged image's boot and
+                            e2fsck -fy's replayed copy's, each its `block: vdb: <n> reads` line; their difference at
+                            most the log walked once (its header blocks and the block that ends it, each revocation
+                            block once a part, each watched copy and each applied tag) and READS_SLACK; each boot's
+                            total printed beside the legacy replay's on the same log (ext3)
 
 With --fstype ext4 every row above is named XJ- for JP- and runs on extent volumes in PAX's profile (the pinned
 `mke2fs -t ext4` with wxr.py's feature list, 256-byte inodes): JX.img's /etc/pax-run runs `mounts replay /dev/vdb
@@ -143,6 +149,12 @@ RECOVER_ORDER = "BHHB"
 RECOVER_OTHERS = 10.0  # (after r604u1) an arm whose mean other-CPU busy share passes this is not usable
 RECOVER_TAGS = 23300
 RECOVER_PER_TX = 500
+# JP-reads (#632, notes/replay-reads.md): the recovery's reads outside the log's walks (the volume read again after the
+# replay's block.forget; on ext4, the mount made again after the recovery), and the legacy replay's boot totals on the
+# same logs (#632's measurement: JP-copies' and JP-recover-time's)
+READS_SLACK = 256
+READS_LEGACY = {"copies": 21076, "recover-time": 24378}
+RV_PART = 32768  # kernel/journal's records a revocation part holds
 
 
 class ToolError(Exception):
@@ -331,8 +343,28 @@ def parse(text, rc):
         "refused": [l for l in lines if l.startswith("ext2: refused: vdb")],
         "recovered": next((l for l in lines if l.startswith("ext2: vdb: recovering the journal")), None),
         "rodev": next((l for l in lines if re.match(r"block: vdb: .*\bread-only\b", l)), None),
+        "reads": next((int(m[1]) for m in (re.match(r"block: vdb: (\d+) reads \(", l) for l in lines) if m), None),
         "panic": next((l for l in lines if re.match(r".*PANIC ", l)), None),
     }
+
+
+def recover_spec(homes):
+    """JP-recover-time's log: RECOVER_TAGS writes, RECOVER_PER_TX a transaction."""
+    spec = ["start 1 1"]
+    for k in range(0, RECOVER_TAGS, RECOVER_PER_TX):
+        spec += ["tx", *[f"write {b} {0x30 + (k // RECOVER_PER_TX) % 64:02x}" for b in homes[k:k + RECOVER_PER_TX]],
+                 "commit"]
+    return spec + ["recover"]
+
+
+def copies_spec(img):
+    """JP-copies' log on img: 3,000 transactions each logging the group descriptor block as it is."""
+    cv = Vol(img)
+    free_lo = block(img, cv.first + 1, cv.bs)[12:14].hex()
+    spec = ["start 1 1"]
+    for _k in range(3000):
+        spec += ["tx", f"patch {cv.first + 1} 12 {free_lo}", "commit"]
+    return spec + ["recover"], cv.first + 1
 
 
 def figure(times):
@@ -400,6 +432,99 @@ def judge_pair(base, head, want_base, want_head):
     if hm <= bm * (1 + RECOVER_SLACK):
         return True, f"{told}, within {RECOVER_SLACK:.0%}"
     return False, f"{told}, past {RECOVER_SLACK:.0%}"
+
+
+# --- what a replay reads (#632) ------------------------------------------------------------------------------------
+
+def jblock(v, j):
+    """Journal block j of Vol v, through inode 8's runs."""
+    for rl, rp, rn in v.runs:
+        if rl <= j < rl + rn:
+            return block(v.path, rp + (j - rl), v.bs)
+    raise ToolError(f"journal block {j} is not mapped")
+
+
+def log_shape(path):
+    """The log as kernel/journal's end scan walks it from s_start (notes/replay-reads.md): `h_once` the blocks it reads
+    (every header up to the end, and the one that ends it), `h` the committed transactions' header blocks, `d` their
+    descriptors, `rb` their revocation blocks and `records` the records in them, `ntx` the transactions, `t` the
+    unrevoked tags, `w` those whose home kernel/ext2 watches (the superblock's block through the last group descriptor
+    block, and inode 8's table block)."""
+    v = Vol(path)
+    j = v.jsb()
+    shape = {"h_once": 0, "h": 0, "d": 0, "rb": 0, "records": 0, "ntx": 0, "t": 0, "w": 0}
+    if j["start"] == 0:
+        return shape
+    with open(path, "rb") as f:
+        f.seek(1024)
+        sb = f.read(1024)
+    bpg = struct.unpack_from("<I", sb, 0x20)[0]
+    groups = (v.blocks - v.first + bpg - 1) // bpg
+    lo, hi = 1024 // v.bs, v.first + 1 + (groups * 32 + v.bs - 1) // v.bs
+    jtb = v.itable + v.ino8 // v.bs
+    first, maxlen, span = j["first"], j["maxlen"], j["maxlen"] - j["first"]
+
+    def nxt(p):
+        return first if p + 1 >= maxlen else p + 1
+    pos, seq, steps = j["start"], j["seq"], 0
+    txs, tags, revs, h, d, rb, records = [], [], [], 0, 0, 0, 0
+    while steps < span:
+        b = jblock(v, pos)
+        shape["h_once"] += 1
+        m, t, sq = struct.unpack_from(">III", b, 0)
+        if m != 0xC03B3998 or sq != seq:
+            break
+        if t == 1:
+            o, n = 12, 0
+            while o + 8 <= v.bs:
+                bn, _ck, fl = struct.unpack_from(">IHH", b, o)
+                tags.append(bn)
+                n += 1
+                o += 8 if fl & 2 else 24
+                if fl & 8:
+                    break
+            for _k in range(n):
+                pos = nxt(pos)
+            steps += n
+            h, d = h + 1, d + 1
+        elif t == 5:
+            cnt = struct.unpack_from(">I", b, 12)[0]
+            revs += list(struct.unpack_from(f">{max(cnt - 16, 0) // 4}I", b, 16))
+            h, rb, records = h + 1, rb + 1, records + max(cnt - 16, 0) // 4
+        elif t == 2:
+            txs.append((tags, revs))
+            shape["h"] += h + 1
+            shape["d"] += d
+            shape["rb"] += rb
+            shape["records"] += records
+            tags, revs, h, d, rb, records = [], [], 0, 0, 0, 0
+            seq = (seq + 1) & 0xFFFFFFFF
+        else:
+            break
+        pos = nxt(pos)
+        steps += 1
+    last = {}
+    for o, (_tags, rv) in enumerate(txs):
+        for x in rv:
+            last[x] = o
+    for o, (tg, _rv) in enumerate(txs):
+        for x in tg:
+            if last.get(x, -1) < o:
+                shape["t"] += 1
+                shape["w"] += 1 if lo <= x < hi or x == jtb else 0
+    shape["ntx"] = len(txs)
+    return shape
+
+
+def walk_once(shape):
+    """The reads of a replay that walks the log once (notes/replay-reads.md): H + 1 + P·Rb + W + T."""
+    parts = max(1, (shape["records"] + RV_PART - 1) // RV_PART)
+    return shape["h_once"] + parts * shape["rb"] + shape["w"] + shape["t"]
+
+
+def walked_six(shape):
+    """The base's reads with one revocation part (notes/replay-reads.md): H + 1 + 5H + D + W + T."""
+    return shape["h_once"] + 5 * shape["h"] + shape["d"] + shape["w"] + shape["t"]
 
 
 # --- volumes ------------------------------------------------------------------------------------------------------
@@ -803,14 +928,9 @@ class Rows:
             start, "tx", f"write {k1} b1", f"write {k2} b2", "commit", "recover"], (k1, k2))],
             "a committed log on the 262144-block journal at 1 KiB")
         copies = self.copy(base, "copies")
-        cv = Vol(copies)
-        gd = block(copies, cv.first + 1, cv.bs)
         # each copy the block as it is (its free count unchanged), so e2fsck -fn stays clean after the replay
-        free_lo = gd[12:14].hex()
-        spec = [start]
-        for _k in range(3000):
-            spec += ["tx", f"patch {cv.first + 1} 12 {free_lo}", "commit"]
-        self.replay_row("JP-copies", [("copies", copies, spec + ["recover"], (cv.first + 1,))],
+        spec, gdb = copies_spec(copies)
+        self.replay_row("JP-copies", [("copies", copies, spec, (gdb,))],
                         "3,000 transactions each logging the group descriptor block")
         wide = self.volume("layout-wide", (2 << 40) + 512 * MIB, jmib=64, extra=("-N", "4096"))
         wv = Vol(wide)
@@ -963,11 +1083,7 @@ class Rows:
     def recover_time(self):
         big = self.copy(self.big_volume(), "recover-time")
         homes = self.free(big, RECOVER_TAGS, 100000)
-        spec = ["start 1 1"]
-        for k in range(0, RECOVER_TAGS, RECOVER_PER_TX):
-            spec += ["tx", *[f"write {b} {0x30 + (k // RECOVER_PER_TX) % 64:02x}" for b in homes[k:k + RECOVER_PER_TX]],
-                     "commit"]
-        self.mkjournal(big, spec + ["recover"], "recover-time")
+        self.mkjournal(big, recover_spec(homes), "recover-time")
         ref = self.reference(big, "recover-time")
         bs = Vol(big).bs
         probe = homes[::997]
@@ -1052,6 +1168,57 @@ class Rows:
 
     # --- the ext4 mount's own rows (notes/ext4-recovery.md) ---------------------------------------------------------
 
+    def reads(self):
+        """JP-reads (#632, notes/replay-reads.md): the replay's own device reads on JP-copies' and JP-recover-time's
+        logs, made again here on volumes made as theirs are. Each log walked in Python as the end scan walks it; the
+        logged image booted (it recovers) and e2fsck -fy's replayed copy booted in the same probe (nothing to
+        recover); the difference of their `block: vdb: <n> reads` lines at most the log walked once and
+        READS_SLACK."""
+        cases = []
+        tb = self.volume("reads-copies", 256 * MIB, jmib=64)
+        spec, _gdb = copies_spec(tb)
+        cases.append(("copies", tb, spec))
+        big = self.copy(self.big_volume(), "reads-recover-time")
+        cases.append(("recover-time", big, recover_spec(self.free(big, RECOVER_TAGS, 100000))))
+        why, notes = [], []
+        for name, img, spec in cases:
+            self.mkjournal(img, spec, "reads-" + name)
+            shape = log_shape(img)
+            ref = self.reference(img, "reads-" + name)
+            da, _ = self.boot("reads-" + name, img)
+            db, _ = self.boot("reads-" + name + "-replayed", ref)
+            bad = []
+            if da["mounts"].get("first", {}).get("ans") != "= 0" or not da["recovered"]:
+                bad.append(f"the logged image's first mount {da['mounts'].get('first', {}).get('ans', 'not made')}, "
+                           f"{da['recovered'] or 'no recovery line'}")
+            if db["mounts"].get("first", {}).get("ans") != "= 0" or db["recovered"]:
+                bad.append(f"the replayed copy's first mount {db['mounts'].get('first', {}).get('ans', 'not made')}"
+                           + (f", {db['recovered']}" if db["recovered"] else ""))
+            for k, dd in (("logged", da), ("replayed", db)):
+                if not dd["ended"] or dd["panic"]:
+                    bad.append(f"the {k} boot: " + (dd["panic"] or "the probe did not end"))
+                if dd["reads"] is None:
+                    bad.append(f"the {k} boot printed no `block: vdb: <n> reads` line")
+            once, six = walk_once(shape), walked_six(shape)
+            told = (f"{name}: {shape['ntx']} transactions, H {shape['h']} (+1 read {shape['h_once']}), D {shape['d']}, "
+                    f"Rb {shape['rb']}, W {shape['w']}, T {shape['t']}")
+            if not bad:
+                r = da["reads"] - db["reads"]
+                legacy = "" if self.ext4 else f", the legacy replay's {READS_LEGACY[name]}"
+                told += (f"; the replay read {r} ({da['reads']} in the boot{legacy}; {db['reads']} with nothing to "
+                         f"recover), {r / max(shape['ntx'], 1):.2f} a transaction; walked once {once}, "
+                         f"k {r - once}; the six walks {six}")
+                if r > once + READS_SLACK:
+                    bad.append(f"the replay read {r}, past the log walked once ({once}) and {READS_SLACK}")
+            self.witness("reads-" + name, told)
+            if bad:
+                why.append(f"{name}: " + ", ".join(bad))
+            else:
+                notes.append(told)
+        self.row("JP-reads", not why, "the replay reads its log's blocks once (headers, revocation blocks a part, "
+                 "watched copies, applied tags), the recovery's other reads inside the slack: " + "; ".join(notes)
+                 + ("" if not why else " -- wrong: " + "; ".join(why)))
+
     def rodev(self):
         """XJ-rodev: a committed log on a case disk attached read-only. The witness that the disk is read-only to the
         kernel is kernel/block's own line for vdb; then every mount EROFS, refused by name, the image as it was."""
@@ -1119,7 +1286,8 @@ class Rows:
                             "JP-late-bad-tag", "JP-range-low", "JP-self", "JP-revoke-count", "JP-layout-logged")),
               ("tables", ("JP-revoke-many", "JP-revoke-parts", "JP-big-journal-log", "JP-copies", "JP-layout-wide")),
               ("faults", ("JP-EIO", "JP-no-flush")), ("cut_replay", ("JP-cut-replay",)), ("errno", ("JP-errno",)),
-              ("recover_time", ("JP-recover-time",)), ("rodev", ("XJ-rodev",)), ("orphan", ("XJ-orphan",)))
+              ("recover_time", ("JP-recover-time",)), ("reads", ("JP-reads",)), ("rodev", ("XJ-rodev",)),
+              ("orphan", ("XJ-orphan",)))
     EXT4_ONLY = ("rodev", "orphan")
 
     def main(self):
@@ -1210,7 +1378,9 @@ def selftest(out):
               "replay: end\n", 0)
     say("parse-ext4", d["mounts"].get("first", {}).get("ans") == "= -1 EROFS" and d["rodev"]
         and reason_wrong(d["refused"], "ROFS") is None, f"{d['mounts']} rodev={d['rodev']} refused={d['refused']}")
-    d = parse("block: vdb: 131072 sectors (67108864 bytes), 254:16, rw, flush\n", 0)
+    d = parse("block: vdb: 131072 sectors (67108864 bytes), 254:16, rw, flush\n"
+              "block: vdb: 45074 reads (360592 sectors), 6002 writes (48016 sectors), 3 flushes, 0 errors, 0 refused\n", 0)
+    say("parse-reads", d["reads"] == 45074, f"reads={d['reads']}")
     say("parse-rw-disk", d["rodev"] is None, f"rodev={d['rodev']}")
     # every external command the rows use, on a small volume
     try:
@@ -1230,6 +1400,19 @@ def selftest(out):
         run(["python3", "-I", MK, img, spec])
         dump = run(["python3", "-I", MK, img, "--dump"])
         say("mkjournal", f"{v.inds[0]}" in dump and Vol(img).recovering(), dump.strip().splitlines()[-1][:160])
+        shape = log_shape(img)
+        say("log-shape", shape == {"h_once": 3, "h": 2, "d": 1, "rb": 0, "records": 0, "ntx": 1, "t": 3, "w": 0}
+            and walk_once(shape) == 6 and walked_six(shape) == 17, f"{shape}, once {walk_once(shape)}, "
+            f"six {walked_six(shape)}")
+        rv = out / "st-rv.img"
+        sparse_copy(img, rv)
+        gdb = Vol(rv).first + 1
+        (out / "st-rv.spec").write_text(f"start 1 1\nfeature revoke\ntx\nwrite {b1} a1\nwrite {gdb} 00\ncommit\ntx\n"
+                                        f"revoke {b1}\ncommit\nrecover\n")
+        run(["python3", "-I", MK, rv, out / "st-rv.spec"])
+        shape = log_shape(rv)
+        say("log-shape-revoked", shape == {"h_once": 5, "h": 4, "d": 1, "rb": 1, "records": 1, "ntx": 2, "t": 1, "w": 1},
+            f"{shape}: a tag revoked by the next transaction, the group descriptor block's watched")
         ref = sparse_copy(img, out / "st.ref.img")
         r = process(["e2fsck", "-fy", ref], capture_output=True, text=True)
         say("e2fsck", r.returncode in (0, 1, 2, 4, 8) and block(ref, b1, 4096)[:1] == b"\xa1",
