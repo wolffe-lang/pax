@@ -76,9 +76,11 @@
 #             /mnt/out-write by pread then write (a control: no kernel
 #             address is held), each phase read back in the guest, sync(2)
 #             between;
-#   tar       BusyBox's tar (user/busybox.pin, tools/fetch-busybox: the
-#             network once, then PAX_CACHE) extracting /mnt/src.tar into
-#             /mnt/out-tar, then the same read-back (`churn untar`);
+#   tar       BusyBox's tar (user/busybox.pin, by tools/fetch-busybox from
+#             PAX_CACHE or the network) extracting /mnt/src.tar into
+#             /mnt/out-tar, then the same read-back (`churn untar`): only
+#             when --rows names it (the default is every row but tar, since
+#             this suite's CI job provides no BusyBox);
 #   copy3     the copy boot on ext3 (a control: its commits keep the cache
 #             from filling).
 #   C0-copy   the disks clean (e2fsck -fn) before any boot, every archive
@@ -124,6 +126,8 @@ NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3")
+# tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
+DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3")
 COPY_ROWS = ("copy", "tar", "copy3")
 COPY_N, COPY_DIRS = 6000, 600
 CALLS = ("copy", "send", "write")
@@ -522,7 +526,7 @@ class Suite:
 def main():
     p = argparse.ArgumentParser(prog=NAME)
     p.add_argument("--kernel")
-    p.add_argument("--rows", default=",".join(ROWS))
+    p.add_argument("--rows", default=",".join(DEFAULT_ROWS))
     p.add_argument("--firmware", default="both", choices=("bios", "uefi", "both"))
     p.add_argument("--tier", default="both", choices=("native", "release", "both"))
     a = p.parse_args()
