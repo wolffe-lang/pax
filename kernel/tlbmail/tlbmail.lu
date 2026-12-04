@@ -1,0 +1,91 @@
+//! Mailbox mechanics shared below the shootdown and test-word layers.
+//! Interrupts stay clear; callers dispatch test operations between pending
+//! and complete, without a scheduling or lock gap. STOP never returns.
+use ipi
+use panic
+use percpu
+
+extern "c" fn pax_invlpg(va: u64)
+extern "c" fn pax_cr3() -> u64
+extern "c" fn pax_set_cr3(v: u64)
+extern "c" fn pax_ap_stop() -> never
+extern "c" let pax_klock: *u64
+
+const INVLPG: u64 = 1
+const RANGE: u64 = 5
+const PAGE: u64 = 4096
+const BATCH_CHUNK: u64 = 256
+const KERNEL_HALF: u64 = 0xffff800000000000
+
+/// The unanswered encoded request, or zero. STOP is handled before any
+/// optional test operation; all accesses refer only to this processor.
+pub fn pending() -> u64 {
+    if ipi.count() < 2 { return 0 }
+    let me = percpu.mine()
+    let r = percpu.get(me, percpu.TLB_REQ)
+    let g = r >> 8
+    if g == percpu.get(me, percpu.TLB_ACK) { return 0 }
+    if r & 0xff == ipi.STOP {
+        stopped(me, g, percpu.get(me, percpu.TLB_VA))
+    }
+    return r
+}
+
+/// Apply the same nonzero request just obtained by pending, after test
+/// dispatch. Invalidation precedes the TLB count and generation's ACK.
+pub fn complete(r: u64) {
+    if r == 0 { return }
+    let me = percpu.mine()
+    let g = r >> 8
+    if r & 0xff == INVLPG {
+        // # Safety: cpu.S's INVLPG; it only drops TLB entries.
+        unsafe { pax_invlpg(percpu.get(me, percpu.TLB_VA)) }
+    } else if r & 0xff == RANGE {
+        drop_range(percpu.get(me, percpu.TLB_VA))
+    }
+    percpu.put(me, percpu.TLB, percpu.get(me, percpu.TLB) + 1)
+    percpu.put(me, percpu.TLB_ACK, g)
+}
+
+/// A range word carries its page count minus one in the aligned address's
+/// low twelve bits. User entries are non-global; kernel entries may be global.
+fn drop_range(word: u64) {
+    let first = word & !(PAGE - 1)
+    let n = (word & PAGE - 1) + 1
+    if n > BATCH_CHUNK || first > 0xffffffffffffffff - (n - 1) * PAGE {
+        panic.fail("tlb: invalid range request ", word)
+    }
+    if n > 32 && first < KERNEL_HALF {
+        // # Safety: cpu.S, reload the current CR3, dropping non-global entries.
+        unsafe { pax_set_cr3(pax_cr3()) }
+    } else {
+        var k: u64 = 0
+        while k < n {
+            // # Safety: the checked range, one page's translation at a time.
+            unsafe { pax_invlpg(first + k * PAGE) }
+            k += 1
+        }
+    }
+}
+
+/// STOP answered: this processor gives the kernel lock back if it holds it
+/// (only a panic's STOP can find a holder: the end's requester holds the
+/// lock itself), says STOPPED with `cause` and the answer, then
+/// `pax_ap_stop`: interrupts off, HLT for ever. Its local APIC keeps any
+/// interrupt pending, never taken (vector 49's own is never acknowledged);
+/// an NMI is taken and returns into the HLT.
+fn stopped(me: u64, g: u64, cause: u64) -> never {
+    // # Safety: kernel/klock's OWNER and DEPTH words, as `request` reads them.
+    unsafe {
+        if (pax_klock as u64 as *u64).read_volatile() == percpu.index() + 1 {
+            ((pax_klock as u64 + 8) as *u64).write_volatile(0)
+            (pax_klock as u64 as *u64).write_volatile(0)
+        }
+    }
+    percpu.put(me, percpu.CAUSE, cause)
+    percpu.put(me, percpu.STATE, percpu.STOPPED)
+    percpu.put(me, percpu.TLB, percpu.get(me, percpu.TLB) + 1)
+    percpu.put(me, percpu.TLB_ACK, g)
+    // # Safety: isr.S's CLI; HLT loop; it never returns.
+    unsafe { pax_ap_stop() }
+}
