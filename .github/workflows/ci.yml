@@ -453,7 +453,7 @@ jobs:
   # union, milestone tables and docs/CENSUS.md are exactly what the
   # committed tallies generate (C2), and that every census call has a
   # number and a P3 lane (C3). No tracing here: the traces run in
-  # containers on kasumi (tools/census/census).
+  # containers on the reference desktop (tools/census/census).
   census:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'census')
@@ -2839,7 +2839,7 @@ jobs:
   # peer and user, the user way's address by DHCP) and the TCP rows
   # (tests/mpx4-tcp: peer and user) over it, then the UDP user way with
   # the controller polled every tick (`netpoll`, the I225's path on
-  # kasumi). Every row is the virtio suite's own; the Linux reference
+  # the reference desktop). Every row is the virtio suite's own; the Linux reference
   # sides are theirs (sudo, a tap in a network namespace).
   mpx4-igb:
     needs: plan
@@ -3783,7 +3783,7 @@ jobs:
   # as) are the first program on kmain_console, as root and again after
   # becoming 1000:1000, and every line they write is held to what the
   # same programs wrote under the real root of a Linux booted under QEMU
-  # (tests/mpx5-users.d/linux/, recorded on kasumi: no account is made
+  # (tests/mpx5-users.d/linux/, recorded on the reference desktop: no account is made
   # anywhere, and no rootless container's root is a reference for
   # root). tests/mpx5-users: the build and the recordings (U0), the
   # outputs byte-identical (U1: cred 2,683 of 2,684 lines as root, the
@@ -3916,7 +3916,7 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users-ahci')
     runs-on: ubuntu-24.04
     # R-px75b-6: CI's leg 3436 s (run 40818748481), the users virtio root
-    # floor 3422 s x hasu's TCG ratio 1733/1728 = 3432 s; floor 50 + 3436 + 180
+    # floor 3422 s x the KVM host's TCG ratio 1733/1728 = 3432 s; floor 50 + 3436 + 180
     # = 3666 s, 40% above it 5132 s: 90 min (tests/ci-budgets.py).
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 160 || needs.plan.outputs.tier == 'partial' && 160 || needs.plan.outputs.tier == 'pr' && 145 || 160 }}
     steps:
@@ -5750,7 +5750,7 @@ jobs:
   # and all tiers, the write session (its lines Linux's, `e2fsck -fn`
   # clean, its tree Linux's by tools/e2tree) and the reboot row (a note
   # written, the machine reset by reboot(2), the note read back). The
-  # Linux side is the record made on kasumi (tests/mpx6-ext2.d/linux/):
+  # Linux side is the record made on the reference desktop (tests/mpx6-ext2.d/linux/):
   # the runner's kernel is root's to read.
   mpx6-ext2:
     needs: plan
@@ -5911,7 +5911,7 @@ jobs:
   # stat, /proc/partitions and /sys's block files, the ioctls, raw I/O,
   # BLKRRPART and BLKPG, a pattern on every sector of a second disk, a
   # GPT written through a node and read again, mount(2) and /etc/fstab by
-  # node, held to the Linux guest's answers recorded on kasumi
+  # node, held to the Linux guest's answers recorded on the reference desktop
   # (tests/mpx6-nodes.d/linux/: the runner's kernel is root's to read).
   # The pr tier boots the nodes and gpt sessions; the full and all tiers
   # the numbers past 15 and the fstab boot too.
@@ -5990,7 +5990,7 @@ jobs:
   # with its throughput, /etc/fstab by PARTUUID= and `/` on an NVMe
   # partition booted from the controller; the boot lines held to
   # tests/mpx6-nvme.d/boot.golden; every row held to the Linux guest's
-  # answers recorded on hasu (tests/mpx6-nvme.d/linux/: the runner's kernel
+  # answers recorded on the KVM host (tests/mpx6-nvme.d/linux/: the runner's kernel
   # is root's to read). The pr tier boots names, four, error and depth;
   # the full and all tiers every session.
   mpx6-nvme:
@@ -6083,7 +6083,7 @@ jobs:
   # windows, through kmain_part on eleven fixture disks (tools/mkgpt, the
   # same bytes everywhere; the oracles sfdisk and sgdisk from
   # user/disktools.pin in the image tools/e2fs pins), held to the Linux
-  # guest's answers recorded on kasumi (tests/mpx6-part.d/linux/: the
+  # guest's answers recorded on the reference desktop (tests/mpx6-part.d/linux/: the
   # runner's kernel is root's to read); and, in the full and all tiers,
   # the fstab spellings, a GPT disk (tools/mkdisk --gpt) booted with no
   # CD-ROM under SeaBIOS and OVMF, the ISO with a bare disk, and the ext2
@@ -6357,7 +6357,7 @@ jobs:
   # disk, `..` at the root, mount(2) and umount2(2), the tree on the disk
   # against the archive's (tools/e2tree, debugfs), the end (SIGTERM, the
   # grace, SIGKILL) and the clean flag after it, held to the Linux guest
-  # recorded on kasumi (tests/mpx6-root.d/linux/: the runner's kernel is
+  # recorded on the reference desktop (tests/mpx6-root.d/linux/: the runner's kernel is
   # root's to read); and, in the full and all tiers, the other spellings,
   # /etc across a reboot, a power cut and the next boot, the ISO way.
   mpx6-root:
@@ -6434,7 +6434,7 @@ jobs:
   # e2fsck -fy's on journals tools/mkjournal writes and on a power cut's,
   # the refusals by name, and a crash row gated (4 kills of 600
   # operations in tier pr, 12 of 1,500 and the torn row in the full and
-  # all tiers); the Linux side is the record made on kasumi
+  # all tiers); the Linux side is the record made on the reference desktop
   # (tests/mpx6-journal.d/linux/, Linux 7.3.0 with an ext3 root).
   mpx6-journal:
     needs: plan
@@ -6658,7 +6658,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px78: the whole install path in QEMU shaped like kasumi: the live stick
+  # px78: the whole install path in QEMU shaped like the reference desktop: the live stick
   # (USB mass storage on xHCI) under OVMF with no serial port, the install
   # to the one disk the stick's allow-list names, the stick removed and the
   # disk booted alone; the NVMe and the other SATA disks byte-identical.
@@ -7099,13 +7099,13 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px76: the firmware's machine as kasumi has it. tests/mpx6-firmware:
+  # px76: the firmware's machine as the reference desktop has it. tests/mpx6-firmware:
   # the clocks with and without the HPET and the PIT (F1), COM1 present
   # and absent (F2), the FADT's reset and ACPI S5 (F3), a padded
   # framebuffer (F4), the serial-less early panic at 1280x800 and at
   # 3840x2160 read from the pixels (F5), MSI's 32- and 64-bit layouts
   # (F6), the USB suite on MSI only and on INTx only (F7; nec-usb-xhci,
-  # R-px76-5), kasumi's shape (F8: no COM1, no PIT, MSI, BAR0 above 4 GiB
+  # R-px76-5), the reference desktop's shape (F8: no COM1, no PIT, MSI, BAR0 above 4 GiB
   # by OVMF's 64-bit window, a 4K GOP; the transcript read from PAX's
   # memory) and the timer and scheduler suites without the HPET, the PIT
   # and both (F9, native). F5 and F8 are UEFI on every leg.
