@@ -2,7 +2,7 @@
 #define SM_GAP_CANARY 0x5105facebadc0001ul
 #define SM_BIT (1ul << (SIGUSR1 - 1))
 struct sm_shared {
-    volatile U ready, go, started, stop, returned;
+    volatile U ready, go, started, stop, returned, ending, end;
     volatile U old, mask;
     volatile L ret;
 };
@@ -40,6 +40,14 @@ static void sm_holder(void *unused) {
     while(!SM->stop) yield();
     brk_to(base);
 }
+/* The ended round's caller is ended in place by its own group, as MEM-RESTART's are: this sibling's exit_group once the
+   parent has seen the caller inside the gap. A kill from outside the group is acted on only at the caller's return to
+   user, after its copy, so it could never show a refusal. */
+static void sm_ender(void *unused) {
+    (void)unused;
+    while(!SM->end) yield();
+    exit_group(5);
+}
 /* rt_sigprocmask has FOUR arguments: always pass the kernel's eight-byte sigset size. */
 static L sm_call(U how,const U *set,volatile U *old,U size) {
     return sc6(NR_SIGPROCMASK,how,(L)set,(L)old,size,0,0);
@@ -60,8 +68,9 @@ static void sm_validation(void) {
     struct ln l;l.n=0;ls(&l,"SMP-SIGMASK validation checks 8 good ");ld(&l,good);ls(&l," restored ");ld(&l,restored);le(&l);
 }
 static void sm_child(void) {
-    struct thr h;U zero=0;
+    struct thr h,e;U zero=0;
     if(sm_call(2,&zero,0,8)!=0 || spawn(&h,sm_holder,0)<=0 || !await(&SM->ready,1000)) exit_group(123);
+    if(SM->ending && spawn(&e,sm_ender,0)<=0) exit_group(125);
     SM->go=1;
     if(!await(&SM->started,1000)) exit_group(124);
     sm_spin(20); /* let the holder enter its bounded 100 ms brk island; missing overlap fails, never skips */
@@ -71,7 +80,7 @@ static void sm_child(void) {
     sm_call(2,&zero,0,8);SM->stop=1;join(&h);exit_group(0);
 }
 static void sm_round(int ended) {
-    SM->ready=SM->go=SM->started=SM->stop=SM->returned=0;SM->old=SM_GAP_CANARY;SM->mask=~0ul;SM->ret=-999;
+    SM->ready=SM->go=SM->started=SM->stop=SM->returned=SM->end=0;SM->ending=(U)ended;SM->old=SM_GAP_CANARY;SM->mask=~0ul;SM->ret=-999;
     struct sm_stats before={0},after={0};sm_stats_read(&before);
     sm_dump(ended ? "ended-before" : "success-before");
     sc(NR_GETPPID,RS_ARM,0,0);
@@ -80,7 +89,7 @@ static void sm_round(int ended) {
     sm_dump(ended ? "ended-inwait" : "success-inwait");
     U pulses=0;
     if(seen) for(int i=0;i<8;i++) { if(sc(NR_GETPID,0,0,0)>0) pulses++; }
-    if(ended && child>0) sc(NR_KILL,child,SIGKILL,0);
+    if(ended && child>0) SM->end=1; /* its group ends in place while the caller waits: status 0x500 */
     int status=-1;if(child>0) wait4(child,&status,0,0);
     sc(NR_GETPPID,RS_DISARM,0,0);
     U deadline=rdtsc()+cycles_of_ms(1500);
