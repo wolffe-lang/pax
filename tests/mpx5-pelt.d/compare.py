@@ -1,5 +1,4 @@
-"""Compare every replay. pax#130: the FIFO row pax#125 named apart (R-px61-1,
-pax#108) is an ordinary parity row: 22 of 22."""
+"""Compare every replay. pax#130: the FIFO row pax#125 named apart (pax#108) is an ordinary parity row: 22 of 22."""
 from pathlib import Path
 import difflib
 import re

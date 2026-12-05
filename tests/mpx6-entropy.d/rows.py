@@ -27,7 +27,7 @@ ME = 'mpx6-entropy'
 STRICT = ['0', 'NONBLOCK', 'RANDOM', 'RANDOM|NONBLOCK']
 INSECURE = ['INSECURE', 'INSECURE|NONBLOCK']
 INVALID = ['RANDOM|INSECURE', '0x8']
-CAP = 16384  # px131: getrandom(2)'s bytes a call
+CAP = 16384  # pax#399: getrandom(2)'s bytes a call
 WOLF_TRAP = 134  # wolf's TRAP_EXIT_CODE
 
 GR = re.compile(r'entropy: (early|later) getrandom (first )?flags (\S+) n (\d+) ret (-?\d+) errno (\S+) words (\d+) hirep (\d+)$')

@@ -1,5 +1,5 @@
 //! member: false
-// kmain_trap.lu — M-KW's trap path (kw00 §3e step 5): kmain.lu with one
+// kmain_trap.lu — M-KW's trap path (its contract's §3e, step 5): kmain.lu with one
 // overflowing addition before the loop. The operand is io.S's `pax_big`
 // (i64::MAX), from outside the program, so no tier can fold the check
 // away: the addition traps `overflow` (kind 1) into io.S's `wolf_trap`,

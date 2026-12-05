@@ -5,7 +5,7 @@ fn main() -> int {
     assert(payload_location_ok("/source", "/payload"))
     assert(payload_location_ok("/source", "/source/usr/share/pax-install"))
     let a = env_args()
-    // pax#324 (R-px106-6 B3): `groups FILE NAME` prints sudo_member's answer for FILE's text, or
+    // pax#324: `groups FILE NAME` prints sudo_member's answer for FILE's text, or
     // `refused: TAG` and exits 3.
     if a.len == 3 && a[0] == "groups" {
         let text = fs_read_text(a[1]) else |_| { return 2 }

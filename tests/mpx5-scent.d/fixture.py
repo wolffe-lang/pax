@@ -24,11 +24,11 @@ FILES = {
     "nul.dat": b"text line\0binary\nmatch here\n",
     # the C locale: two bytes a line (U+00E9, U+00C9 in UTF-8).
     "utf8.txt": b"\xc3\xa9\n\xc3\x89\n",
-    # ruling #115: four spaces then ab.
+    # scent's first published difference: four spaces then ab.
     "w115.txt": b"    ab\n",
-    # ruling #116: the double star, on `a`.
+    # its second: the double star, on `a`.
     "a116.txt": b"a\n",
-    # ruling #117: a pattern file x NUL y newline; input x NUL y NUL.
+    # its third: a pattern file x NUL y newline; input x NUL y NUL.
     "p117.pat": b"x\0y\n",
     "i117.dat": b"x\0y\0",
     # the runtime's abort on an argument that is not UTF-8 (scent's

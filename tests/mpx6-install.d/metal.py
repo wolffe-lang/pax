@@ -46,13 +46,13 @@ Results: WORK/result.json (the wall times, the witnesses' sha256s).
 Exit 0 with PASS lines, 1 with a FAIL line naming the row.
 
 pax#263, the used disk: PAX_METAL_TARGET=860 makes the target the reference desktop's own
-SSD as the maintainer's inventory read it (ide-hd "Samsung SSD 860 EVO
+SSD as the inventory read it (ide-hd "Samsung SSD 860 EVO
 1TB", 1,000,204,886,016 bytes, which PAX and Linux show as "Samsung SSD
 860"); PAX_METAL_USED=fat32|ext4 lays an older install on it first
 (tools/used-disk: an old GPT, the first file system at sector 2048, where
 PAX's BIOS boot partition goes); M11-signatures holds every leg's target to
 no old signature (tools/used-disk check). For a stick that already carries
-its line (the maintainer's stick, qualified on a copy in run mode):
+its line (the stick, qualified on a copy in run mode):
 PAX_METAL_TARGET_SERIAL names the target's serial and PAX_METAL_LISTED=1
 appends nothing, asserting the line is on the stick once.
 """
@@ -544,7 +544,7 @@ def main():
     stick = work/'stick.img' if mode == 'run' else build_stick()
     esp, esp_bytes = esp_range(stick)
     paxfat = dt/'bin/paxfat'
-    # The maintainer's step, from CachyOS: the target's line on the stick.
+    # The operator's step, from CachyOS: the target's line on the stick.
     line = work/'allow-line'
     line.write_text(f'model={TARGET_MODEL} serial={TARGET["serial"]}\n')
     if not LISTED:

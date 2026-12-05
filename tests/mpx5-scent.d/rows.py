@@ -4,7 +4,7 @@ witness. Each row is a run of whole lines that must follow one another in
 the session's transcript (normalised), the rows in order (a row's first
 line after the last line of the row before). A line is compared exactly,
 but for three typed fields: `{pid}`, one or more ASCII digits (the
-runtime's thread id in a panic line, R-ct02-6's one typed field); `{n}`,
+runtime's thread id in a panic line, the one typed field); `{n}`,
 a number that is the build's or the session's (a binary's size, which
 the libc.a it links moves; pelt's line count); `{_}`, one or more spaces
 (ls -l's padding to the widest size). Prints the rows not held, `no
@@ -16,7 +16,7 @@ What a row holds, and from where (no row is read from scent's output):
     every option the contract names: what the pinned build prints, run as
     a black box on the same fixture (notes/px64/gnu-rows.sh records it),
     and what its manual says it prints;
-  - rulings #115-#117's published answers (scent's README, the table):
+  - scent's three published answers (its README, the table):
     scent's, which differ from GNU's by decision;
   - the eight upstream-blocked rows' shapes (scent's README): the argv0
     seam (`grep:` whatever the invocation's name), and the runtime's

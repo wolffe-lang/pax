@@ -163,7 +163,7 @@ with disk.open("rb") as f:
 fsck(OUT / "partition.img")
 passed("offset partition formatting and directory write preserve bytes outside window")
 
-# R-px69-4: Microsoft FAT §7 stores UTF-16, including surrogate pairs.
+# Microsoft FAT §7 stores UTF-16, including surrogate pairs.
 # mtools 4.0.49 instead truncates U+1F600 to U+F600: preserve the defect
 # as a named oracle observation, never as the formatter's expected answer.
 nonbmp = OUT / "nonbmp.img"

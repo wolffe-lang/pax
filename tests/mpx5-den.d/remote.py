@@ -119,7 +119,7 @@ def place_rows(p, root, url, tmp, port):
     p.quiet(r, 'den clone -q --bare %s/src hub.git' % url)
     if tmp:
         b = p.s('ls hub.git', 1, r)
-        # pax#302 (the stick's tree, whose den is vc25 c628c63 + vc24 28a3fc3): den cd73220 ("Pack a clone's refs,
+        # pax#302 (the stick's tree, whose den is den#77's c628c63 + den#74's 28a3fc3): den cd73220 ("Pack a clone's refs,
         # quote its URL and drop empty hooks on every transport") writes packed-refs and no empty hooks/ in a bare
         # clone, as on Linux (R1 holds the session byte-identical to the container's).
         if b is not None and (b.status, b.out) != (0, ['HEAD', 'config', 'objects', 'packed-refs', 'refs']):
@@ -238,7 +238,7 @@ def main():
     home = Place('home', parse(lines[h + 1:-1]), bad)
     d = '/tmp/den-%d' % uid
     port = 9418 if uid == 0 else 9428
-    # pax#313 (amending R-px100-1): /etc/shrc names no service
+    # pax#313 (amending pax#307): /etc/shrc names no service
     # program; the image installs den's two wrappers under git's own names
     # on PATH, the pair typed at the console the same bytes.
     out = head.raw('echo "upload=$DEN_UPLOAD_PACK receive=$DEN_RECEIVE_PACK"', 1, 'remote-shrc')

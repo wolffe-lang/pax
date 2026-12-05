@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     (p/'games/pack.engine.source.tar.gz').write_bytes(b'fixture engine source with its licence')
     (p/'games.txt').write_text('pack '+'a'*40+' '+h(p/'games/pack.source.tar.gz')+' pack 0755 '+'b'*40+' '+h(p/'games/pack.engine.source.tar.gz')+'\n')
     (p/'games.sha256').write_text(h(p/'games/pack')+'  pack\n')
-    # pax#324 (R-px106-6 B3): the installer's user in group sudo (gid 27), the rest of /etc/group byte for byte.
+    # pax#324: the installer's user in group sudo (gid 27), the rest of /etc/group byte for byte.
     def groups(text, name='wolf'):
         f=w/'group.case'; f.write_text(text)
         r=subprocess.run([program,'groups',f,name],capture_output=True,text=True)

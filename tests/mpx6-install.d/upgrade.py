@@ -50,7 +50,7 @@ name:
   U7 cut       on a copy of U2's target: QEMU killed after 100 steps, the
                stick booted again and the upgrade re-run: it completes, and
                U4's file checks hold
-  U13 sudo     (pax#311; pax#324, R-px106-6 B3 and R-px106-9) the installed disk booted, every account
+  U13 sudo     (pax#311; pax#324) the installed disk booted, every account
                locked: wolf (uid 1000) refused at the console, root let in with no password and
                the console says so; wolf in group sudo (27) and `sudo -n /bin/id` refused (a
                password is required); root sets wolf's and its own password with passwd; booted
@@ -947,7 +947,7 @@ def debugfs_cat(img, path, row):
 
 
 def sudo_boot(name, row):
-    """pax#311's U13, pax#324 (R-px106-6 B3): the installed disk booted alone, every account locked.
+    """pax#311's U13, pax#324: the installed disk booted alone, every account locked.
     Boot 1: the user (wolf, uid 1000) is refused at the console (`Login incorrect`); root comes in with no
     password and the console says so; the user is in group sudo (`27(sudo)`) and `sudo -n` refuses (`a
     password is required`); root sets the user's password and its own (made at run time) with passwd.
@@ -1474,7 +1474,7 @@ U12_LINE = b'# px93 U12: the user own line\n'
 
 
 def u12():
-    """R-px93-9: a generated file holding the text an earlier installer wrote
+    """A generated file holding the text an earlier installer wrote
     (its manifest's row says so) is the installer's: regenerated, nothing
     beside it. The same file edited by its user is kept, the new text beside
     it as .pax-new; and a third run changes nothing, so the manifest the

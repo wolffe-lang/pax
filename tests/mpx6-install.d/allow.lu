@@ -96,7 +96,7 @@ fn main() -> int {
     if !text.contains("not on the install allow-list: /dev/sdb model=Samsung SSD 870 serial=PX78-OTHER-0002") { fail("I-allow-text", text) }
     if !text.contains("model=Samsung SSD 870 serial=PX78-OTHER-0002)") { fail("I-allow-text", text) }
     print("PASS I-allow-text: a refusal names /dev/<disk> model=... serial=... and the line that would allow it")
-    // R-px78-4: the layout in words, from inventory's topology.
+    // The layout in words, from inventory's topology.
     var p = target("sda")
     p.identity = "8:0-seq2;sda1:8:1:1:4096:131072;sda2:8:2:2:135168:4000;sda3:8:3:3:2048:2048"
     let (p1, at, layout) = partitions_of(p)

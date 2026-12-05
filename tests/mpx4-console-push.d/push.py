@@ -78,7 +78,7 @@ Ways and rows (each printed `PASS <row> …` or `FAIL <row> …` at column 0):
   live   the fixture on GitHub (PAX_LIVE_*): skipped by name without them,
          and refused unless this run's https and ssh ways (their canaries)
          passed first. igb on QEMU's user network with its DHCP and DNS; the
-         remote made by pelt's printf in .git/config (R-px104-3 (ii): the
+         remote made by pelt's printf in .git/config (the
          URL on no argv), for https (rows L1-L8) and then for ssh through
          burrow (rows M1-M8, each as its L row), in the one session:
     L1 den fetch; L2 den switch -c onto the default branch; L3 a commit,
