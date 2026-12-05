@@ -177,16 +177,15 @@ fn zero_held(pml4: u64, va: u64, n: u64) {
 /// (checked by the caller with `writable`; the bytes may cross a page).
 /// Checked again whole under the mm word, as `zero`: all or nothing.
 fn put_held(pml4: u64, va: u64, v: u64, width: u64) {
-    if !writable_held(pml4, va, width) {
-        return
-    }
-    var i: u64 = 0
-    var x = v
-    while i < width {
-        // # Safety: a byte of a range just checked writable.
-        unsafe { (kaddr(pml4, va + i) as *u8).write_volatile((x & 0xff) as u8) }
-        x = x >> 8
-        i += 1
+    var k: u64 = 0
+    var w = v
+    while k < width {
+        if page_ok(pml4, (va + k) & !(PAGE - 1), true) {
+            // # Safety: a byte of a page just checked writable.
+            unsafe { (kaddr(pml4, va + k) as *u8).write_volatile((w & 0xff) as u8) }
+        }
+        w = w >> 8
+        k += 1
     }
 }
 
