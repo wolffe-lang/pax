@@ -1380,6 +1380,7 @@ def lock_lines2(n, r, secs=3.0, words=('console',), spin=0.0, cont=0, slow=0, lo
         fe = (tuple(mmspin) + (0.0, 0.0))[2:4]
         t += (f'mmspin mem {int(r * mmspin[0] * w)} fault {int(r * fe[0] * w)} exec {int(r * fe[1] * w)} '
               f'other {int(r * mmspin[1] * w)}\n')
+    t += 'mmobserver nonmem 0 active 0\n'
     if mmoff is not None:
         o = dict(waits=0, cycles=0, longest=0, rounds=0, fallbacks=0)
         o.update(mmoff)
@@ -2762,6 +2763,53 @@ for old,new,label in (
     ('timeouts 0','timeouts 1','forcing timed out'),
     ('SMP-EXEC-PROC pair-after end','missing','missing raw snapshot')):
     ex_case(label,2,EXLIB['fixture'](2).replace(old,new,1))
+
+# Observer accounting controls, committed before the implementation. Gross
+# counters are retained. The 88,204,650 credit below is a SYNTHETIC annotation
+# of the independently identified single audit wait, not an old measured total.
+def observer_credit(t, credit, before=0, active=0):
+    for index in (0,1):
+        start=t.index('SMP-MEM klock '+str(index)+' begin')
+        stop=t.index('SMP-MEM klock '+str(index)+' end',start)
+        part=t[start:stop]
+        value=before if index==0 else credit
+        part=re.sub(r'^mmobserver .*$', 'mmobserver nonmem '+str(value)+' active '+str(active),part,flags=re.M)
+        t=t[:start]+part+t[stop:]
+    return t
+
+def observer_hosted(credit):
+    t=mem_text(16, mmspin=(0,0))
+    stamps=(10090759646,18593161608)
+    counts=((2007946,662086,0,22977092),(13774044,662086,0,130217916))
+    for index in (0,1):
+        start=t.index('SMP-MEM klock '+str(index)+' begin');stop=t.index('SMP-MEM klock '+str(index)+' end',start)
+        part=t[start:stop];part=re.sub(r'^klock-ledger tsc \d+$','klock-ledger tsc '+str(stamps[index]),part,flags=re.M)
+        a,b,c,d=counts[index];part=re.sub(r'^mmspin .*$',f'mmspin mem {a} fault {b} exec {c} other {d}',part,flags=re.M)
+        t=t[:start]+part+t[stop:]
+    return observer_credit(t,credit)
+
+case('observer control: actual attempt-1 gross window remains red without observer credit', observer_hosted(0), M16,
+     MEM, {MID}, why=r'^FAIL MM-MIDCALL-OFFLOCK .*1\.261300%')
+case('observer control: only known audit wait leaves eligible production cycles', observer_hosted(88204650), M16,
+     MEM|{MID},set(),says=r'INFO MM-OBSERVER-WAIT .*gross-spin-cycles 107240824.*observer-cycles 88204650.*eligible-spin-cycles 19036174')
+for label,transform in (
+    ('missing',lambda t:re.sub(r'^mmobserver .*\n','',t,flags=re.M)),
+    ('duplicate',lambda t:re.sub(r'^(mmobserver .*)$',r'\1\n\1',t,flags=re.M)),
+    ('backwards',lambda t:observer_credit(t,0,before=1)),
+    ('active',lambda t:observer_credit(t,0,active=1)),
+    ('more than gross',lambda t:observer_credit(t,1))):
+    case('observer control: '+label+' evidence fails closed',transform(mem_text(2,mmspin=(0,0))),MM2,
+         MEM,{MID},why=r'^FAIL MM-MIDCALL-OFFLOCK .*observer')
+# The existing exactly-1% and missing-mmspin cases above stay untouched.
+# A separate non-observer wait must not be removed along with the audit.
+case('observer control: eligible production at exactly one percent is still red',
+     observer_credit(mem_text(2,mmspin=(0,0.02)),int(0.01*3*HZ)),MM2,MEM,{MID},
+     why=r'^FAIL MM-MIDCALL-OFFLOCK .*1\.000000%')
+# Prospective midlocked sensitivity: observer credit must never blind locked
+# stat acquisition. This is a parser control, not a native plant execution.
+case('observer midlocked control: locked stat wait remains red in build',
+     build_klock_text(locks=True,mmspin=(0,0.1338)),MIBA,BLOCKS,{MID},files=MIFILES,
+     why=r'^FAIL MM-MIDCALL-OFFLOCK .*13\.38')
 
 bad = 0
 with tempfile.TemporaryDirectory() as td:
