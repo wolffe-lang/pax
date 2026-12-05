@@ -498,7 +498,7 @@ def qemu_args(d, vars_fd, stick):
     serial = os.environ.get('PAX_METAL_SERIAL')
     com1 = f'file:{serial}/com1-{"stick" if stick else "disk"}.log' if serial else 'none'
     if serial:
-        log(f'PAX_METAL_SERIAL: COM1 to {com1[5:]} (not kasumi\'s shape: debugging only)')
+        log(f'PAX_METAL_SERIAL: COM1 to {com1[5:]} (not the reference desktop\'s shape: debugging only)')
     a = ['qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '2048M', '-accel', accel(),
          '-display', 'none', '-serial', com1,
          '-parallel', 'none', '-nic', 'none', '-no-reboot',

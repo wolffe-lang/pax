@@ -304,7 +304,7 @@ for leg in $legs; do
                 [ "$6" = "$entry" ] || why+=" lstar $6, not pax_syscall_entry $entry;"
                 [ "${8%,}" = 0x0000000000044700 ] || why+=" fmask ${8%,}, not 0x0000000000044700;"
                 [ "${10%,}" = 1 ] || why+=" efer.sce ${10%,};"
-                [ "${12%,}" = 1 ] || why+=" smep ${12%,} (required on: -cpu max, KVM on hasu);"
+                [ "${12%,}" = 1 ] || why+=" smep ${12%,} (required on: -cpu max, and under KVM on a Linux host);"
                 [ "${14}" = 1 ] || why+=" smap ${14} (required on);"
             fi
             if [ -z "$why" ]; then
