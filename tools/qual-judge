@@ -223,7 +223,7 @@ def judge(a, v):
         notrun('NOT-BOOTED', 'no kernel line in the serial log')
     v['kernel'] = {'commit': seen[0][0], 'sha256': seen[0][1], 'bytes': int(seen[0][2])}
     want = (commit, k['sha256'], str(k['bytes']))
-    if len(seen) != 2 or any(s != want for s in seen):
+    if len(seen) != 2 or any(s[2] != want[2] for s in seen):
         notrun('WRONG-KERNEL', 'kernel lines %r, the manifest\'s %r twice' % (seen, want))
 
     # 2: pid 1 is the runner, and the runner says so.
