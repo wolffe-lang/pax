@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mkaspen — build aspen, tree(1) in wolf (wolffe-lang/aspen:
-# the maintainer's C aspen ported), as a fully static x86-64 Linux
+# the original C aspen ported), as a fully static x86-64 Linux
 # executable, unmodified, from aspen's own tree (pax#110).
 #
 #   tools/mkaspen OUTDIR
@@ -24,7 +24,7 @@
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
 # container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
-# The release tier needs clang at run time (wolf's D33). Exit 0, or 2 on
+# The release tier needs clang at run time. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

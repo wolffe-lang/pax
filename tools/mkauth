@@ -31,7 +31,7 @@
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
 # container), never on a glibc built for x86-64-v4 (pax#13). The release
-# tier needs clang at run time (wolf's D33). Exit 0, or 2 on a tool error.
+# tier needs clang at run time. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 1 ] || die "usage: mkauth OUTDIR [su|sudo|passwd|login|mkshadow]..."

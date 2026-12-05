@@ -10,7 +10,7 @@
 # lupin's own release workflow built and checked for PAX's loader.
 #
 # The tree is user/lupin.pin's tag of wolffe-lang/wolf-interp, fetched
-# with the tag itself so build.rs sees it at HEAD and grants D57's stamp
+# with the tag itself so build.rs sees it at HEAD and grants the release stamp
 # (`--version` the release's line, never `+dev.<commit>`); the commit
 # the tag names is checked. The Rust is the one the tree pins
 # (rust-toolchain.toml): `cargo` and `rustc` must be that channel and
@@ -84,7 +84,7 @@ rm -rf "$w"
 mkdir -p "$w"
 trap 'rm -rf "$w"' EXIT
 
-# The tree at the tag, the tag kept (D57 reads `git tag --points-at HEAD`).
+# The tree at the tag, the tag kept (the stamp reads `git tag --points-at HEAD`).
 git -C "$w" init -q src
 "$PAX_ROOT/tools/fetch-retry" "$w/src" "$LUPIN_SRC_REPO" "refs/tags/$LUPIN_SRC_TAG:refs/tags/$LUPIN_SRC_TAG" "$LUPIN_SRC_REV" \
     || die "cannot fetch $LUPIN_SRC_REPO's tag $LUPIN_SRC_TAG"

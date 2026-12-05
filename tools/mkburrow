@@ -39,7 +39,7 @@
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu 24.04
 # container), never on a newer host glibc (pax#13). The release tier needs
-# clang at run time (wolf's D33). Exit 0, 1 when two builds differ, or 2
+# clang at run time. Exit 0, 1 when two builds differ, or 2
 # on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

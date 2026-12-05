@@ -13,7 +13,7 @@ DOC keeps its prose; only the text between `<!-- census:NAME -->` and
 import csv, io, json, os, re, sys
 from collections import Counter
 
-# The milestone order (sprints/pax/index.md) and the contract's seven
+# The milestone order (the plan's) and the contract's seven
 # workloads; boreutils and the shell are each traced two ways.
 WORKLOADS = ["boreutils-static", "boreutils-dynamic", "lobo", "dash", "bash",
              "pacman", "cc", "sshd", "curl"]

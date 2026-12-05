@@ -107,9 +107,9 @@
 # boots), and its
 # `module_path:` lines dropped (Limine loads no initramfs)
 # unless --initramfs is given too, which keeps the archive on the ESP as
-# the entry's module (R-px67-2's other way: the kernel falls back to it
-# when the root does not mount). --home-size SIZE (R-px67-3's other
-# way) puts /home on a partition 4 of its own, after the root (the
+# the entry's module (the other way: the kernel falls back to it
+# when the root does not mount). --home-size SIZE (the
+# other way) puts /home on a partition 4 of its own, after the root (the
 # --home volume), so the root is the rest less it.
 #
 #   tools/mkdisk --gpt --kernel ELF --root CPIO [--initramfs CPIO]
@@ -244,8 +244,8 @@ def cpio_entries(path):
     return out
 
 
-# pax#149: the directories the kernel mounts its own trees over (and /tmp,
-# R-px67-1's), added to a root volume where the archive has none.
+# pax#149: the directories the kernel mounts its own trees over (and /tmp),
+# added to a root volume where the archive has none.
 MOUNT_POINTS = (("dev", 0o755), ("proc", 0o555), ("sys", 0o555), ("tmp", 0o1777))
 
 

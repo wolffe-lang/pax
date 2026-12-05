@@ -23,8 +23,8 @@
 # .pax-cache/wolf-<version>/, and refuses a binary whose `--version`
 # does not name WOLF_PIN_COMMIT's first 7 hex. Never builds.
 #
-# The release tier also needs clang >= 15 at run time (system LLVM,
-# wolf's D33). Linux x86-64 hosts. Idempotent: a staged wolf whose stamp
+# The release tier also needs clang >= 15 at run time (system LLVM).
+# Linux x86-64 hosts. Idempotent: a staged wolf whose stamp
 # names the pin is reused.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

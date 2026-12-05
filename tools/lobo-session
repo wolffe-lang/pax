@@ -176,7 +176,7 @@ fwd = {}
 asked = a.forward.split(",")
 free = iter(free_ports(sum(1 for gp in asked if "=" not in gp)))
 for gp in asked:
-    if "=" in gp:  # G=H: a fixed host port (the maintainer's browser path)
+    if "=" in gp:  # G=H: a fixed host port (a browser's path)
         g_, h_ = gp.split("=")
         fwd[int(g_)] = int(h_)
     else:
