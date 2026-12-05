@@ -491,24 +491,35 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
 /// the pages that are there are visited (`paging.next_leaf`), so the
 /// range's length costs nothing where nothing is mapped.
 fn unmap_range(pml4: u64, lo: u64, hi: u64) {
+    tlb.batch_begin(pml4)
     var pg = paging.next_leaf(pml4, lo, hi)
     while pg < hi {
-        drop_page(pml4, pg)
+        drop_page_at(pml4, pg, true)
         pg = paging.next_leaf(pml4, pg + PAGE, hi)
     }
+    tlb.batch_end(pml4)
 }
 
 /// px62: unmap user page `pg`, freeing its frame unless it is borrowed
 /// (a file's page).
 fn drop_page(pml4: u64, pg: u64) {
+    drop_page_at(pml4, pg, false)
+}
+
+fn drop_page_at(pml4: u64, pg: u64, batch: bool) {
     tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
     let e = paging.leaf(pml4, pg)
     if e == 0 {
         return
     }
-    let pa = paging.unmap(pml4, pg) else 0
+    var pa: u64 = 0
+    if batch {
+        pa = paging.unmap_batch(pml4, pg) else 0
+    } else {
+        pa = paging.unmap(pml4, pg) else 0
+    }
     if pa != 0 && e & paging.BORROWED == 0 {
-        frames.free(pa)
+        if batch { tlb.batch_free(pml4, pa) } else { frames.free(pa) }
     }
 }
 
@@ -811,7 +822,11 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         var q: u64 = 0
         while q < MAPS {
             let fw = mw(a, q, M_FL)
-            if mw(a, q, M_LO) != 0 && addr < mw(a, q, M_HI) && end > mw(a, q, M_LO) && fw & M_SHARED != 0 && fw & M_MAYWRITE == 0 {
+            if mw(a, q, M_LO) != 0 &&
+                addr < mw(a, q, M_HI) &&
+                end > mw(a, q, M_LO) &&
+                fw & M_SHARED != 0 &&
+                fw & M_MAYWRITE == 0 {
                 return NEG_EACCES
             }
             q += 1
@@ -827,7 +842,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     while r < MAPS {
         let lo = mw(a, r, M_LO)
         if lo != 0 && lo >= addr && mw(a, r, M_HI) <= end {
-            put_mw(a, r, M_FL, (mw(a, r, M_FL) & !PROT_KNOWN) | (prot & PROT_KNOWN))
+            put_mw(a, r, M_FL, mw(a, r, M_FL) & !PROT_KNOWN | prot & PROT_KNOWN)
         }
         r += 1
     }
@@ -849,6 +864,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         let _r = reserve(a, addr, end)
     }
     let keep_lazy = any_lazy && prot & PROT_KNOWN == PROT_RW && prot & PROT_EXEC == 0
+    tlb.batch_begin(pml4)
     pg = addr
     while pg < end {
         tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
@@ -858,7 +874,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
             // takes the leaf its record's flags give it (`rec_leaf`).
             let e = paging.leaf(pml4, pg)
             if e != 0 {
-                let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))
+                let _ok = paging.protect_user_batch(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))
             }
             pg += PAGE
             continue
@@ -867,14 +883,16 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
             if prot & PROT_KNOWN != 0 && !(keep_lazy && lazy_at(a, pg)) {
                 if !map_zero(pml4, pg, leaf(prot)) {
                     put(a, A_REFUSAL, R_NO_FRAMES)
+                    tlb.batch_end(pml4)
                     return NEG_ENOMEM
                 }
             }
         } else {
-            let _ok = paging.protect_user(pml4, pg, fl)
+            let _ok = paging.protect_user_batch(pml4, pg, fl)
         }
         pg += PAGE
     }
+    tlb.batch_end(pml4)
     0
 }
 

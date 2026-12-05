@@ -23,12 +23,17 @@ pub fn work() {
     unsafe { pax_irq_save() }
     let l = sync.acquire(sync.heap())
     paging.unmap(0, 0)
+    paging.unmap_batch(0, 0)
+    paging.protect_user(0, 0, 0)
+    paging.protect_user_batch(0, 0, 0)
     paging.free_user(0)
+    paging.free_user_private(0, 0)
 }
 ''')
     (p / 'boot/test.S').write_text('.section .bss\npax_words:\n.zero 8\n.text\npax_entry:\ncli\n')
     rows = mod.inventory(p)
     got = [(r[0], r[3]) for r in rows]
     assert got == [('global','<module>'),('irq-save','work'),('irq-save','work'),('lock','work'),
-                   ('mapping-change','work'),('space-free','work'),('assembly-state','pax_words'),('cli','pax_entry')], got
+                   ('mapping-change','work'),('mapping-change','work'),('mapping-change','work'),('mapping-change','work'),
+                   ('space-free','work'),('space-free','work'),('assembly-state','pax_words'),('cli','pax_entry')], got
 print('PASS CPU-SCANNER comments, strings, direct masking, state and containing functions')

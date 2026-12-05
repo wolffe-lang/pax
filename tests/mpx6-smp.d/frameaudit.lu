@@ -19,6 +19,7 @@
 //! `frames-audit: refused: WHY`.
 
 use frames
+use lockled
 use paging
 use sched
 
@@ -29,6 +30,13 @@ const BITS: u64 = 32768 // frames a bitmap page marks
 
 /// `/proc/pax-frames`'s text at `base` (a page kernel/procfs took): the counts, or why the audit refused.
 pub fn text(base: u64) -> u64 {
+    lockled.observer_begin()
+    let n = text_observer(base)
+    lockled.observer_end()
+    n
+}
+
+fn text_observer(base: u64) -> u64 {
     let h = frames.hhdm()
     let st = frames.state_phys() + h
     if rd(st + 8) != h || rd(st + 16) != frames.span() {

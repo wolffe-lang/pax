@@ -1,23 +1,74 @@
-tests/mpx6-smp.d/ledger.patch: the kernel lock's ledger's hooks (px166, stage 3), and since stage 3a's first unit
-kernel/sync's (each word's acquisitions and ranks, tests/mpx6-smp.d/lockled.lu). tools/build-kernel --test-words applies
-it to its own copy of kernel/ beside tests/mpx6-smp.d/testwords.lu and lockled.lu; the shipped kernel is built from
-kernel/ as it is, which names no ledger. tests/mpx6-smp.d/ledger-patch.py (LEDGER-PATCH) holds it to the ledger's own
-lines and to exact context on kernel/ as it is; a kernel change under one of its hunks is red there before any build,
-and is fixed here.
+diff --git a/kernel/execctx/execctx.lu b/kernel/execctx/execctx.lu
+--- a/kernel/execctx/execctx.lu
++++ b/kernel/execctx/execctx.lu
+@@ -4,6 +4,7 @@
 
+ use frames
+ use klock
++use lockled
+ use paging
+ use panic
+ use percpu
+@@ -130,6 +131,7 @@
+     wr(ctx, OLD_CR3, cr3)
+     wr(ctx, KERNEL_ROOT, sched.pml4())
+     wr(ctx, ACTIVE, 1)
++    lockled.build_register(ctx, 0, true)
+     ctx
+ }
+
+@@ -176,6 +178,7 @@
+         panic.fail("execctx: build word not free under the kernel lock", ctx)
+     }
+     let saved = tlb.lock(ctx)
++    lockled.build_for(ctx, rd(ctx, ROOT))
+     saved
+ }
+
+@@ -190,6 +193,7 @@
+ /// A new-space access must name its actual private word and actual root.
+ pub fn require_word(ctx: u64) {
+     live(ctx)
++    lockled.at_build(ctx, rd(ctx, ROOT))
+     if !tlb.holds(ctx) {
+         panic.fail("execctx: memory without the build word", ctx)
+     }
+@@ -230,6 +234,8 @@
+         panic.fail("execctx: invalid root registration", root)
+     }
+     wr(ctx, ROOT, root)
++    lockled.build_register(ctx, root, true)
++    lockled.build_for(ctx, root)
+ }
+
+ /// Stop advertising the root before its physical PML4 can be freed/reused.
+@@ -238,6 +244,8 @@
+     let root = rd(ctx, ROOT)
+     require_space(ctx, root)
+     wr(ctx, ROOT, 0)
++    lockled.build_register(ctx, 0, true)
++    lockled.build_for(ctx, 0)
+     root
+ }
+
+@@ -378,4 +386,5 @@
+     }
+     wr(ctx, ROOT, 0)
+     wr(ctx, ACTIVE, 0)
++    lockled.build_register(ctx, 0, false)
+ }
 diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
-index 016ddb5..fc27715 100644
 --- a/kernel/frames/frames.lu
 +++ b/kernel/frames/frames.lu
 @@ -66,6 +66,7 @@
- 
+
  use boot_info
  use bootlog
 +use lockled
  use log
  use panic
  use sync
-@@ -361,6 +362,7 @@ fn claim_free() -> u64 ! {out_of_memory} {
+@@ -361,6 +362,7 @@
                  b += 1
              }
              let f = w * WORD_BITS + b
@@ -26,26 +77,25 @@ index 016ddb5..fc27715 100644
              // # Safety: as above.
              unsafe {
 diff --git a/kernel/heap/heap.lu b/kernel/heap/heap.lu
-index 5d14722..2b84197 100644
 --- a/kernel/heap/heap.lu
 +++ b/kernel/heap/heap.lu
 @@ -97,6 +97,7 @@
  //! documentation. No Linux source; no other kernel's or libc's source.
- 
+
  use frames
 +use lockled
  use log
  use paging
  use panic
-@@ -797,6 +798,7 @@ pub fn report() {
- 
+@@ -797,6 +798,7 @@
+
  /// The freestanding runtime's allocation: `size` bytes at `align`.
  export fn wolf_alloc(size: i64, align: i64) -> *u8 {
 +    lockled.at_alloc() // stage 3a, unit 2 (the test build alone): without the kernel lock, kind 6
      if size <= 0 || align <= 0 {
          panic.fail("heap: wolf_alloc of a size that is not positive", size as u64)
      }
-@@ -808,6 +810,7 @@ export fn wolf_alloc(size: i64, align: i64) -> *u8 {
+@@ -808,6 +810,7 @@
  /// The freestanding runtime's free: the block at `p`, with its own size
  /// and alignment.
  export fn wolf_free(p: *u8, size: i64, align: i64) {
@@ -54,18 +104,17 @@ index 5d14722..2b84197 100644
      let a = unsafe { p as u64 }
      free(a, size as u64, align as u64)
 diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
-index 98e2766..831f5ed 100644
 --- a/kernel/interrupts/interrupts.lu
 +++ b/kernel/interrupts/interrupts.lu
 @@ -95,6 +95,7 @@
- 
+
  use console
  use apic
 +use clock
  use gdt
  use idt
  use klock
-@@ -439,8 +440,13 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+@@ -439,8 +440,13 @@
      if user.from_user(unsafe { f as u64 }) && klock.held_here() {
          panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
      }
@@ -79,7 +128,7 @@ index 98e2766..831f5ed 100644
          sched.ambient_resume()
      }
      // px166: a test kernel's `pax.slowleave=MS` (kernel/testwords; no hold as
-@@ -461,7 +467,10 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+@@ -461,7 +467,10 @@
              tlb.answer()
              sync.relax()
          }
@@ -90,7 +139,7 @@ index 98e2766..831f5ed 100644
              sched.ambient_resume()
          }
          testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
-@@ -533,6 +542,10 @@ fn route(f: *Frame) -> *Frame {
+@@ -533,6 +542,10 @@
              return unsafe { sched.preempt(f as u64) as *Frame }
          }
          timer.tick()
@@ -102,18 +151,17 @@ index 98e2766..831f5ed 100644
          smp.report_stops() // px161: an application processor stopped since, named once
          speaker.tick(timer.ticks()) // px18: a KDMKTONE tone's end
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
-index 4cc184f..a1a486a 100644
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
-@@ -110,6 +110,7 @@ use panic
+@@ -110,6 +110,7 @@
  use percpu
  use sync
  use ipi
 +use testwords
  use tlb
- 
+
  extern "c" let pax_klock: *u64
-@@ -236,6 +237,7 @@ export fn pax_klock_resumed(v: u64) {
+@@ -236,6 +237,7 @@
          return
      }
      if held_here() && depth() == 0 {
@@ -121,7 +169,7 @@ index 4cc184f..a1a486a 100644
          // # Safety: the holder's release store; as `owner`.
          unsafe { at(OWNER).atomic_store(0, Order.release) }
      }
-@@ -248,6 +250,7 @@ pub fn leave() {
+@@ -248,6 +250,7 @@
          panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
      }
      put_depth(0)
@@ -130,27 +178,25 @@ index 4cc184f..a1a486a 100644
      unsafe { at(OWNER).atomic_store(0, Order.release) }
  }
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
-index 39f03ab..f9fd342 100644
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
 @@ -92,6 +92,7 @@
- 
+
  use boot_info
  use frames
 +use lockled
  use log
  use screen
  use tlb
-@@ -511,6 +512,8 @@ fn past(va: u64, level: u64) -> u64 {
- /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
- /// page covers va; PAX never splits one). Tables left empty stay.
- pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
-+    // stage 3a, unit 2 (the test build alone): a user page table written without its space's mm word is kind 5
+@@ -521,6 +522,7 @@
+ }
+
+ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4))
      if va % PAGE != 0 {
          return misaligned
      }
-@@ -607,6 +610,7 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
+@@ -617,6 +619,7 @@
  /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
  /// `not_canonical` for an address outside the user half.
  pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
@@ -158,19 +204,51 @@ index 39f03ab..f9fd342 100644
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned
      }
-@@ -690,6 +694,7 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
- /// and US are the caller's; P is added), INVLPG when `pml4` is live.
- /// False when no page is mapped there.
- pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
-+    lockled.at_table(pml4, va, tlb.user_of(pml4)) // stage 3a, unit 2 (the test build alone): kind 5
+@@ -709,6 +712,7 @@
+ }
+
+ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
++    lockled.at_table(pml4, va, tlb.user_of(pml4))
      if va >= USER_TOP || va % PAGE != 0 {
          return false
      }
+diff --git a/kernel/process/process.lu b/kernel/process/process.lu
+--- a/kernel/process/process.lu
++++ b/kernel/process/process.lu
+@@ -1453,12 +1453,15 @@
+     execctx.install_root(ctx, root)
+     if off {
+         execctx.require_island(ctx)
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+     }
+     let good = exec_memory(ctx)
+     execctx.release(ctx, saved)
+     if off {
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
+         sched.ambient_resume()
+     }
+     good
+@@ -1474,10 +1477,13 @@
+     if execctx.get(ctx, execctx.ROOT) != 0 || execctx.arg_count(ctx) != 0 {
+         let saved = execctx.hold(ctx)
+         execctx.require_island(ctx)
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+         free_exec_memory(ctx)
+         execctx.release(ctx, saved)
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
+         sched.ambient_resume()
+     }
+     drop_prepared_file(ctx)
 diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
-index 79410e3..fb5b9d7 100644
 --- a/kernel/procfs/procfs.lu
 +++ b/kernel/procfs/procfs.lu
-@@ -128,6 +128,7 @@ use bootlog
+@@ -128,6 +128,7 @@
  use bootmark
  use cred
  use cpus
@@ -178,7 +256,7 @@ index 79410e3..fb5b9d7 100644
  use frames
  use heap
  use kmsg
-@@ -140,6 +141,7 @@ use serial
+@@ -140,6 +141,7 @@
  use sched
  use smp
  use tcp
@@ -186,9 +264,9 @@ index 79410e3..fb5b9d7 100644
  use uaccess
  use udp
  use unix
-@@ -157,9 +159,9 @@ extern "c" let pax_ist4_stack: *u8
+@@ -157,9 +159,9 @@
  const PAGE: u64 = 4096
- 
+
  /// How many entries there are; also `NONE`'s value.
 -pub const ENTRIES: u64 = 69
 +pub const ENTRIES: u64 = 71
@@ -198,7 +276,7 @@ index 79410e3..fb5b9d7 100644
  /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
  /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
  const PROTECTED: u64 = 22
-@@ -267,6 +269,13 @@ const SYSDEV: u64 = 66
+@@ -267,6 +269,13 @@
  const SYSDEVBLOCK: u64 = 67
  /// `/proc/cmdline`: the kernel's command line and a newline, in `/proc`, read-only.
  pub const CMDLINE: u64 = 68
@@ -212,25 +290,25 @@ index 79410e3..fb5b9d7 100644
  const BDEV: u64 = 0x1800
  const CBDEV: u64 = 0x1801
  const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
-@@ -343,6 +352,8 @@ const G_PAXSEC: u64 = 35 // px146
+@@ -343,6 +352,8 @@
  const G_JBD2INFO: u64 = 36 // px162
  const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
  const G_KCMDLINE: u64 = 38
 +const G_PAXKLOCK: u64 = 39 // px166 (stage 3)
 +const G_PAXFRAMES: u64 = 40 // px166 (stage 3a, unit 2)
- 
+
  // px55: the resource limits (uapi asm-generic/resource.h).
  const RLIMIT_STACK: u64 = 3
-@@ -447,7 +458,7 @@ pub fn set(r: u64, v: u64) -> bool {
+@@ -447,7 +458,7 @@
  /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
  /// and its `core_pattern`.
  pub fn fixed(e: u64) -> bool {
 -    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 +    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXKLOCK || e == PAXFRAMES || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
  }
- 
+
  /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
-@@ -741,6 +752,8 @@ pub fn name(e: u64) -> str {
+@@ -741,6 +752,8 @@
      if e == PAXCPUS { return "pax-cpus" }
      if e == PAXSEC { return "pax-security" } // px146
      if e == CMDLINE { return "cmdline" }
@@ -239,7 +317,7 @@ index 79410e3..fb5b9d7 100644
      if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
      if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
-@@ -893,7 +906,7 @@ pub fn parent(r: u64) -> u64 {
+@@ -893,7 +906,7 @@
      }
      if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
      if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
@@ -248,7 +326,7 @@ index 79410e3..fb5b9d7 100644
      if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
      if e == KERNEL { return 4 } // px55
      if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
-@@ -947,6 +960,8 @@ fn gen(r: u64) -> u64 {
+@@ -947,6 +960,8 @@
      if e == PAXCPUS { return G_PAXCPUS }
      if e == PAXSEC { return G_PAXSEC } // px146
      if e == CMDLINE { return G_KCMDLINE }
@@ -257,7 +335,7 @@ index 79410e3..fb5b9d7 100644
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -2684,6 +2699,10 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
+@@ -2684,6 +2699,10 @@
          n = paxsec(base) // px146
      } else if g == G_KCMDLINE {
          n = cmdline(base)
@@ -269,10 +347,9 @@ index 79410e3..fb5b9d7 100644
          n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
      } else if g == G_PTYNR {
 diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
-index 213aa27..f1c4ce5 100644
 --- a/kernel/sched/sched.lu
 +++ b/kernel/sched/sched.lu
-@@ -275,6 +275,7 @@ use gdt
+@@ -275,6 +275,7 @@
  use heap
  use kmsg
  use latency
@@ -280,7 +357,7 @@ index 213aa27..f1c4ce5 100644
  use log
  use paging
  use panic
-@@ -1235,6 +1236,8 @@ fn take_next() -> u64 {
+@@ -1237,6 +1238,8 @@
  /// any processor that runs threads, under the kernel lock; the outgoing
  /// slot's W_CPU cleared first, the incoming one's set.
  fn run_next() -> u64 {
@@ -289,7 +366,28 @@ index 213aa27..f1c4ce5 100644
      let from = cur()
      let real_from = from != percpu.IDLE_SLOT
      point(0, from) // px131: the scheduler chooses
-@@ -1708,6 +1711,8 @@ pub fn mm_take(s: u64) -> (u64, u64) {
+@@ -1760,13 +1763,20 @@
+             return (0, 0)
+         }
+         let (w, saved, h, g, t) = mm_try(s)
++        // stage 3a.3 (the test build alone): a try after a wait made with a stale identity, MEM-RESTART's
++        lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))
+         if h == 0 {
+             return (w, saved)
+         }
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+         mm_wait_free(h, g, t)
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
+         ambient_resume()
++        // and a caller refused after its wait, by the next check in this hold
++        lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))
+         round += 1
+     }
+     if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
+@@ -1799,6 +1809,8 @@
      if tlb.holds(w) {
          return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
      }
@@ -297,8 +395,8 @@ index 213aa27..f1c4ce5 100644
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w))
  }
- 
-@@ -1768,6 +1773,7 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
+
+@@ -1859,6 +1871,7 @@
      // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
      var r = unsafe { na.read_volatile() }
      if r != 0 && r != me && !mm_next_live(r, s) {
@@ -306,7 +404,7 @@ index 213aa27..f1c4ce5 100644
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
          r = 0
-@@ -1785,6 +1791,7 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
+@@ -1876,6 +1889,7 @@
              }
          }
          if r != 0 && r != me {
@@ -314,7 +412,7 @@ index 213aa27..f1c4ce5 100644
              let t = (r & MMNEXT_SLOT) - 1
              let x = slot_word(t, W_CPU)
              return (w, 0, x, tlb.gives(x - 1), t + 1)
-@@ -1794,6 +1801,8 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
+@@ -1885,6 +1899,8 @@
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
      }
@@ -322,39 +420,39 @@ index 213aa27..f1c4ce5 100644
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w), 0, 0, 0)
  }
- 
-@@ -1842,6 +1851,7 @@ pub fn mm_wait_free(h: u64, g: u64, t: u64) {
+
+@@ -1933,6 +1949,8 @@
          if !done {
              tlb.answer()
              sync.relax()
 +            lockled.gap_entry() // amendment 12 (the test build alone): pax.entrygap, the guards' forcing word
++            lockled.gap_restart() // stage 3a.3 (the test build alone): the same gap, MEM-RESTART's step
              // # Safety: as above.
              done = unsafe { pax_rdtsc() } > until || (t != 0 && slot_word(t - 1, W_CPU) != h)
          }
-@@ -1868,6 +1878,7 @@ pub fn mm_take_end(s: u64) -> (u64, u64) {
+@@ -1959,6 +1977,7 @@
      if tlb.holds(w) {
          return (w, MM_NESTED)
      }
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
      (w, tlb.lock(w))
  }
- 
+
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
-index df2c3f0..10c1051 100644
 --- a/kernel/sync/sync.lu
 +++ b/kernel/sync/sync.lu
-@@ -39,6 +39,10 @@
+@@ -38,6 +38,10 @@
+ //! (bus locking: a LOCK-prefixed CMPXCHG is atomic against every other
  //! processor) and vol. 2 (CMPXCHG, PAUSE). No Linux source; no other
  //! kernel's source.
- 
++
 +// px166 (stage 3a, the test build alone: tests/mpx6-smp.d/ledger.patch): each word's acquisitions, spin and holds per
 +// processor, and its rank under pax.smpdebug (tests/mpx6-smp.d/lockled.lu).
 +use lockled
-+
+
  extern "c" fn pax_irq_save() -> u64
  extern "c" fn pax_irq_restore(flags: u64)
- extern "c" fn pax_pause()
-@@ -162,6 +166,8 @@ pub fn frames() -> u64 {
+@@ -162,6 +166,8 @@
  /// off. Returns the RFLAGS `release` restores.
  pub fn acquire(lock: u64) -> u64 {
      let saved = irq_save()
@@ -363,7 +461,7 @@ index df2c3f0..10c1051 100644
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { lock as *u64 }
      var held = false
-@@ -175,14 +181,17 @@ pub fn acquire(lock: u64) -> u64 {
+@@ -175,14 +181,17 @@
              held = ok && old == 0
          }
          if !held {
@@ -374,7 +472,7 @@ index df2c3f0..10c1051 100644
 +    lockled.took(lock, t0, spun)
      saved
  }
- 
+
  /// Give the lock at `lock` back and restore IF as `acquire` saved it.
  pub fn release(lock: u64, saved: u64) {
 +    lockled.gave(lock)
@@ -382,10 +480,9 @@ index df2c3f0..10c1051 100644
      unsafe { (lock as *u64).atomic_store(0, Order.release) }
      irq_restore(saved)
 diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
-index 3d7f825..3c169d3 100644
 --- a/kernel/tlb/tlb.lu
 +++ b/kernel/tlb/tlb.lu
-@@ -68,6 +68,7 @@
+@@ -69,6 +69,7 @@
  use log
  use panic
  use ipi
@@ -393,7 +490,7 @@ index 3d7f825..3c169d3 100644
  use percpu
  use sync
  use testwords
-@@ -178,6 +179,11 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
+@@ -253,6 +254,11 @@
  /// restores.
  pub fn lock(w: u64) -> u64 {
      let saved = sync.irq_save()
@@ -405,7 +502,7 @@ index 3d7f825..3c169d3 100644
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { w as *u64 }
      var held = false
-@@ -191,10 +197,13 @@ pub fn lock(w: u64) -> u64 {
+@@ -266,10 +272,13 @@
              held = ok && old == 0
          }
          if !held {
@@ -419,7 +516,7 @@ index 3d7f825..3c169d3 100644
      if w != sync.shoot() {
          percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
      }
-@@ -247,6 +256,7 @@ pub fn unlock(w: u64, saved: u64) {
+@@ -322,6 +331,7 @@
          }
          percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
      }
@@ -427,7 +524,7 @@ index 3d7f825..3c169d3 100644
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
      if w != sync.shoot() {
-@@ -331,6 +341,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
+@@ -409,6 +419,7 @@
          unlock(sync.shoot(), shoot)
          return
      }
@@ -436,10 +533,9 @@ index 3d7f825..3c169d3 100644
      let t0 = unsafe { pax_rdtsc() }
      var until = t0 + TSC_BOUND
 diff --git a/kernel/user/user.lu b/kernel/user/user.lu
-index 5c2ccf7..2b99be7 100644
 --- a/kernel/user/user.lu
 +++ b/kernel/user/user.lu
-@@ -263,6 +263,7 @@ use frames
+@@ -263,6 +263,7 @@
  use futex
  use klock
  use kmsg
@@ -447,7 +543,7 @@ index 5c2ccf7..2b99be7 100644
  use log
  use netd
  use paging
-@@ -796,15 +797,23 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
+@@ -796,15 +797,23 @@
      var round: u64 = 1
      while round <= ENTRY_ROUNDS {
          let (w, saved, h, g, t) = sched.mm_try(sched.self_slot())
@@ -470,8 +566,8 @@ index 5c2ccf7..2b99be7 100644
 +    lockled.mm_fallback()
      sched.mm_take_last(sched.self_slot())
  }
- 
-@@ -846,6 +855,7 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
+
+@@ -964,6 +973,7 @@
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -479,7 +575,7 @@ index 5c2ccf7..2b99be7 100644
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -860,7 +870,9 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4:
+@@ -978,7 +988,9 @@
      }
      sched.mm_give(w, saved)
      if off {
@@ -490,7 +586,6 @@ index 5c2ccf7..2b99be7 100644
          tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
      }
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
-index 0e2610f..8a35c8d 100644
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
 @@ -179,6 +179,7 @@
@@ -501,7 +596,7 @@ index 0e2610f..8a35c8d 100644
  use paging
  use sched
  use tlb
-@@ -529,6 +530,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
+@@ -540,6 +541,7 @@
              }
              pg += PAGE
          }

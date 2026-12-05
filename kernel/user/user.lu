@@ -741,7 +741,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     // made present meanwhile runs again (kernel/vm's `fault_trap`).
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
-    let (w, saved) = sched.mm_take(sched.self_slot())
+    let (w, saved) = sched.mm_restart()
     if w == 0 {
         return false
     }
@@ -806,6 +806,124 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
         round += 1
     }
     sched.mm_take_last(sched.self_slot())
+}
+
+/// A selected pre-effect boundary. No area, descriptor, path scratch or
+/// user-derived pointer is resolved before this returns its word. Only scalar
+/// caller identity crosses a wait, which uses the existing reservation policy.
+fn mm_take_restart(nr: u64) -> (u64, u64) {
+    sched.mm_restart()
+}
+
+/// Only bounded stat and directory copies, never a blanket dispatch take.
+fn stat_nr(nr: u64) -> bool {
+    nr == SYS_FSTAT ||
+        nr == SYS_STAT ||
+        nr == SYS_LSTAT ||
+        nr == SYS_NEWFSTATAT ||
+        nr == SYS_STATX ||
+        nr == SYS_GETDENTS64
+}
+
+/// Resolve the caller and path/descriptor state after the pre-effect wait.
+/// Filesystem work remains under the kernel lock; inner user copies nest.
+/// No branch here hands off a scheduler frame or acquires a network word.
+fn stat_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    if !stat_nr(nr) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    let a0 = if nr == SYS_STAT || nr == SYS_LSTAT { r0 } else { int32(r0) }
+    var r: u64 = 0
+    if nr == SYS_FSTAT {
+        r = files.fstat(a, pml4, a0, a1)
+    } else if nr == SYS_STAT {
+        r = files.fstatat(a, pml4, AT_FDCWD, a0, a1, 0)
+    } else if nr == SYS_LSTAT {
+        r = files.fstatat(a, pml4, AT_FDCWD, a0, a1, AT_SYMLINK_NOFOLLOW)
+    } else if nr == SYS_NEWFSTATAT {
+        r = files.fstatat(a, pml4, a0, a1, a2, int32(a3))
+    } else if nr == SYS_STATX {
+        r = files.statx(a, pml4, a0, a1, int32(a2), a4)
+    } else {
+        r = files.getdents(a, pml4, a0, a1, a2)
+    }
+    sched.mm_give(w, saved)
+    r
+}
+
+/// Open path input only. Completion may inspect another space or park a
+/// FIFO opener, so the caller's mm word must not extend across that work.
+fn open_nr(nr: u64) -> bool {
+    nr == SYS_OPEN || nr == SYS_OPENAT
+}
+
+fn open_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    if !open_nr(nr) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    let dirfd = if nr == SYS_OPENAT { int32(r0) } else { AT_FDCWD }
+    let va = if nr == SYS_OPENAT { a1 } else { r0 }
+    let flags = int32(if nr == SYS_OPENAT { a2 } else { a1 })
+    let mode = int32(if nr == SYS_OPENAT { a3 } else { a2 })
+    let (err, n, par, ns, nl, trail) = files.open_prepare(a, pml4, dirfd, va, flags)
+    sched.mm_give(w, saved)
+    if err != 0 {
+        return err
+    }
+    // No lock release or scheduling here: lookup scratch and node identities
+    // stay protected by the kernel lock while the caller's word is returned.
+    files.open_finish(a, n, par, ns, nl, trail, flags, mode)
+}
+
+/// Copies on a regular file have no scheduler handoff or network lock.
+fn file_io_nr(nr: u64) -> bool {
+    nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_WRITEV
+}
+
+/// Descriptor eligibility before the wait is only a hint. Another thread
+/// can replace it during the gap: give the word before redispatching any
+/// changed kind, which may need a network lock or scheduler handoff.
+fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    if !file_io_nr(nr) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    let fd = int32(r0)
+    if !files.regular(a, fd) {
+        sched.mm_give(w, saved)
+        return dispatch(nr, r0, a1, a2, a3, 0, 0)
+    }
+    var r: u64 = 0
+    if nr == SYS_READ {
+        r = files.read(a, pml4, fd, a1, a2)
+    } else if nr == SYS_WRITE {
+        r = write(fd, a1, a2)
+    } else if nr == SYS_PREAD64 {
+        r = files.pread(a, pml4, fd, a1, a2, a3)
+    } else if nr == SYS_PWRITE64 {
+        r = files.pwrite(a, pml4, fd, a1, a2, a3)
+    } else {
+        r = writev(fd, a1, int32(a2))
+    }
+    sched.mm_give(w, saved)
+    r
 }
 
 /// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
@@ -1755,6 +1873,9 @@ pub fn syscall(f: u64) -> u64 {
     if stopped != 0 { return stopped }
     let g = serve(f)
     sched.syscall_ends(c)
+    if g == f && sched.self_slot() == c && sched.ended_here() {
+        return sched.leave_ended(g)
+    }
     if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
 }
 
@@ -2437,6 +2558,15 @@ pub fn end_reset() -> never {
 
 /// Every call that answers in place: the result for %rax.
 fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+    if stat_nr(nr) {
+        return stat_call(nr, r0, a1, a2, a3, a4)
+    }
+    if open_nr(nr) {
+        return open_call(nr, r0, a1, a2, a3)
+    }
+    if file_io_nr(nr) && files.regular(area(), int32(r0)) {
+        return file_io_call(nr, r0, a1, a2, a3)
+    }
     let a = area()
     let pml4 = paging.live()
     // The calls whose first argument is an int (a descriptor), read as
@@ -2459,12 +2589,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_PREAD64 {
         return files.pread(a, pml4, a0, a1, a2, a3)
     }
-    if nr == SYS_OPENAT {
-        return files.openat(a, pml4, a0, a1, int32(a2), int32(a3)) // px27: the mode
-    }
-    if nr == SYS_OPEN {
-        return files.openat(a, pml4, AT_FDCWD, a0, int32(a1), int32(a2))
-    }
     if nr == SYS_CLOSE {
         // px30: the last blocking close of /dev/dsp plays out what is
         // queued first, as Linux's does: WAIT until the device is done.
@@ -2475,24 +2599,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_LSEEK {
         return files.lseek(a, a0, a1, int32(a2))
-    }
-    if nr == SYS_FSTAT {
-        return files.fstat(a, pml4, a0, a1)
-    }
-    if nr == SYS_STAT {
-        return files.fstatat(a, pml4, AT_FDCWD, a0, a1, 0)
-    }
-    if nr == SYS_LSTAT {
-        return files.fstatat(a, pml4, AT_FDCWD, a0, a1, AT_SYMLINK_NOFOLLOW)
-    }
-    if nr == SYS_NEWFSTATAT {
-        return files.fstatat(a, pml4, a0, a1, a2, int32(a3))
-    }
-    if nr == SYS_STATX {
-        return files.statx(a, pml4, a0, a1, int32(a2), a4)
-    }
-    if nr == SYS_GETDENTS64 {
-        return files.getdents(a, pml4, a0, a1, a2)
     }
     if nr == SYS_IOCTL {
         // px13: the console answers the terminal ioctls; a request it
@@ -2660,7 +2766,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         // stage 3a, unit 2 (amendment 2): a test kernel's `pax.slowcall=MS` (kernel/testwords; none as shipped) holds a
         // getppid with the probe's mark MS ms here, under the kernel lock with interrupts off, so a sibling's shootdown
         // off the kernel lock reaches a processor busy in a long call (tests/mpx6-smp's MEM-SHOOT-BUSY)
-        let ms = testwords.slow_ms(a0)
+        let ms = testwords.slow_ms(a0, sched.self_tid())
         if ms != 0 {
             let until = clock.now_ns() + ms * 1000000
             while clock.now_ns() < until {
@@ -3172,6 +3278,9 @@ export fn pax_trace_resume_syscall(f: u64) -> u64 {
     trace_state.set_phase(c, 2)
     let g = serve(f)
     sched.syscall_ends(c)
+    if g == f && sched.self_slot() == c && sched.ended_here() {
+        return hand_back(signal.on_return(sched.leave_ended(g)))
+    }
     let out = if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
     hand_back(signal.on_return(out)) // px166: the kernel lock, as `pax_interrupt` leaves it
 }

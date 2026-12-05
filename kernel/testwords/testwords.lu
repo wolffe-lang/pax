@@ -77,7 +77,7 @@ pub fn held(_cpu: u64, _slot: u64, _tgid: u64) {}
 /// kernel/user's getppid, given its first argument (stage 3a, unit 2): the
 /// ms to wait under the kernel lock before it answers. None as shipped, so
 /// the wait never runs.
-pub fn slow_ms(_a: u64) -> u64 {
+pub fn slow_ms(_a: u64, _tid: u64) -> u64 {
     0
 }
 
@@ -92,3 +92,10 @@ pub fn stop_decided(_pid: u64, _sig: u64, _elsewhere: u64, _sent: u64) {}
 pub fn stop_held(_pid: u64) -> bool {
     false
 }
+
+
+/// Private exec argument allocation controls; inert without the test build.
+pub fn exec_arg_fail(_at: u64, _tid: u64) -> bool { false }
+pub fn exec_arg_took() {}
+pub fn exec_arg_gave() {}
+pub fn exec_pause(_tid: u64, _phase: u64) {}

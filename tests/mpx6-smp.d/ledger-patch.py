@@ -13,9 +13,11 @@
 #                     `lockled.took_tlb(w, t0, spun, holder)`,
 #                     `lockled.gave_tlb(w)`, `lockled.at_switch(percpu.index())`, `lockled.mm_for(w, field(o,
 #                     offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))`, `lockled.at_table(pml4, va, tlb.user_of(pml4))`,
-#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry()`; the memory call's
+#                     `lockled.at_alloc()`, `lockled.gap_frames|gap_brk|gap_shoot|gap_entry|gap_restart()`; the memory call's
 #                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
-#                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`), and every
+#                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`; stage 3a.3's
+#                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
+#                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`), and every
 #                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
@@ -29,8 +31,8 @@
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
-         'kernel/paging/paging.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
+FILES = ('kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
+         'kernel/paging/paging.lu', 'kernel/process/process.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
          'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
     r'',
@@ -50,6 +52,7 @@ FORMS = [
     r'lockled\.took\(lock, t0, spun\)',
     # stage 3a, unit 2: kernel/user's memory call, its fresh retake of the kernel lock keyed by the call's number
     r'testwords\.ledger_took_sys\(nr, t0\)',
+    r'testwords\.ledger_retook\(t0\)',
     # stage 3a, unit 2 (KLOCK-LEDGER (c)): CPU 0's tick hands testwords kernel/clock's reading between two TSC reads
     r'use clock',
     r'testwords\.ledger_clock\(t2, clock\.now_ns\(\)\)',
@@ -64,14 +67,22 @@ FORMS = [
     # the space the word's area owns (owns is 1 or 0): a vfork child's own word, borrowing its parent's space, records 0
     r'lockled\.mm_for\(w, field\(o, offset_of\(Thread, owns\)\) \* field\(o, offset_of\(Thread, cr3\)\)\)',
     r'lockled\.at_table\(pml4, va, tlb\.user_of\(pml4\)\)( //.*)?',
+    r'lockled\.build_for\(ctx, (rd\(ctx, ROOT\)|root|0)\)',
+    r'lockled\.build_register\(ctx, (root|0), (true|false)\)',
+    r'lockled\.at_build\(ctx, rd\(ctx, ROOT\)\)',
     r'lockled\.at_alloc\(\)( //.*)?',
     # §8: the plants' forcing words, waited in lockled (kernel/frames' alloc, kernel/vm's brk, kernel/tlb's request)
-    # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe)
-    r'lockled\.gap_(frames|brk|shoot|entry)\(\)( //.*)?',
+    # amendment 12: and the guards', in kernel/sched's wait off the kernel lock (`pax.entrygap`, armed by the probe);
+    # stage 3a.3: and MEM-RESTART's step's, the same gap in the same wait under the probe's restart mark
+    r'lockled\.gap_(frames|brk|shoot|entry|restart)\(\)( //.*)?',
     # amendments 11 and 12: kernel/user's entry, each try counted in its round (`mm_tried`: a refusal or another word
     # after a wait), its waits off the kernel lock timed from a reading of its own and counted in their round, and its
     # fallback to the wait under the lock
     r'lockled\.mm_tried\(round, w, h\)',
+    # stage 3a.3 (the restart witness): kernel/sched's shared retry, its try in its round and its retake after each
+    # wait, each counted with the caller's identity as the hook itself recomputes it (MEM-RESTART's stale and refused)
+    r'lockled\.restart_tried\(round, mm_same\(s, tid, lead, owner, otid, cr3, epoch\)\)',
+    r'lockled\.restart_waited\(mm_same\(s, tid, lead, owner, otid, cr3, epoch\)\)',
     # amendment 13: kernel/sched's try, a deferral to another thread's reservation and a stale reservation healed
     r'lockled\.mm_(deferred|healed)\(\)( //.*)?',
     r'let tw = lockled\.now\(\)',
@@ -289,6 +300,14 @@ HOOKED = {
 }
 
 
+BASE['kernel/execctx/execctx.lu'] = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    check(ctx)\n}\n'
+HOOKED['kernel/execctx/execctx.lu'] = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
+
+
+BASE['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    klock.give_for_call()\n    memory()\n    klock.take_after_call()\n    sched.ambient_resume()\n}\n'
+HOOKED['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    memory()\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n    sched.ambient_resume()\n}\n'
+
+
 def make(td, base, hooked, kernel=None):
     # ROOT with kernel/ as `kernel` (base unless given) and the patch from `base` to `hooked`
     root = pathlib.Path(td) / 'root'
@@ -325,6 +344,10 @@ def selftest():
             print(f'{"PASS" if ok else "FAIL"} LEDGER-PATCH-SELFTEST {name}: patch {"green" if not wp else "red"}, kernel '
                   f'{"green" if not wk else "red"}' + ('' if ok else f'; {wp[:2]} {wk[:2]}'))
         run('the ledger as a patch on a clean kernel: both green', BASE, HOOKED, True, True)
+        run('exec retake invents another class: red', BASE, {**HOOKED, 'kernel/process/process.lu': HOOKED['kernel/process/process.lu'].replace('ledger_retook(t0)', 'ledger_took_sys(59, t0)')}, False, True, says=r"not of the ledger's forms")
+        run('exec retake uses a constant time: red', BASE, {**HOOKED, 'kernel/process/process.lu': HOOKED['kernel/process/process.lu'].replace('ledger_retook(t0)', 'ledger_retook(0)')}, False, True, says=r"not of the ledger's forms")
+        run('exec hook removes memory work: red', BASE, {**HOOKED, 'kernel/process/process.lu': HOOKED['kernel/process/process.lu'].replace('    memory()\n','')}, False, True, says=r'a removed line not given back')
+        run('exec source changed under its hook: red', BASE, HOOKED, False, True, kernel={**BASE, 'kernel/process/process.lu': BASE['kernel/process/process.lu'].replace('memory()', 'other_memory()')}, says=r'does not apply')
         run('the patch reaches kernel/elf too: red', {**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read()\n}\n'},
             {**HOOKED, 'kernel/elf/elf.lu': 'pub fn load() {\n    testwords.ledger_gave()\n    read()\n}\n'}, False, True,
             says=r'it touches')
@@ -486,6 +509,48 @@ def selftest():
             run(f'kernel/ names {word}: red', BASE, HOOKED, True, False,
                 kernel={**BASE, 'kernel/elf/elf.lu': f'pub fn load() {{\n    read() // {word}\n}}\n'},
                 says=r'kernel/elf/elf\.lu:2')
+        retry_b = '\nfn mm_restart() {\n    klock.give_for_call()\n    wait()\n    klock.take_after_call()\n}\n'
+        retry_h = '\nfn mm_restart() {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    wait()\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n}\n'
+        rb={**BASE,'kernel/sched/sched.lu':BASE['kernel/sched/sched.lu']+retry_b}
+        rh={**HOOKED,'kernel/sched/sched.lu':HOOKED['kernel/sched/sched.lu']+retry_h}
+        run('generic retry restores the existing entry key: green',rb,rh,True,True)
+        run('generic retry retimed from a constant: red',rb,{**rh,'kernel/sched/sched.lu':rh['kernel/sched/sched.lu'].replace('ledger_retook(t0)','ledger_retook(0)')},False,True)
+        exec_b = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    check(ctx)\n}\n'
+        exec_h = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
+        eb={**BASE,'kernel/execctx/execctx.lu':exec_b}
+        eh={**HOOKED,'kernel/execctx/execctx.lu':exec_h}
+        run('private exec word registration and assertion: green',eb,eh,True,True)
+        run('private exec registered through another word: red',eb,{**eh,'kernel/execctx/execctx.lu':exec_h.replace('build_for(ctx, rd(ctx, ROOT))','build_for(oldword, rd(ctx, ROOT))')},False,True)
+        # stage 3a.3 (the restart witness): the shared retry's try after a wait and its retake each count the caller's
+        # identity as the hook itself recomputes it (MEM-RESTART's stale and refused), never a value of its own
+        same = 'mm_same(s, tid, lead, owner, otid, cr3, epoch)'
+        rw_b = ('\npub fn mm_restart() -> (u64, u64) {\n    while round <= MM_RESTART_ROUNDS {\n        if !' + same + ' {\n'
+                '            return (0, 0)\n        }\n        let (w, saved, h, g, t) = mm_try(s)\n        if h == 0 {\n'
+                '            return (w, saved)\n        }\n        klock.give_for_call()\n        mm_wait_free(h, g, t)\n'
+                '        klock.take_after_call()\n        ambient_resume()\n        round += 1\n    }\n    mm_take_last(s)\n}\n')
+        rw_h = rw_b.replace('        let (w, saved, h, g, t) = mm_try(s)\n',
+                            '        let (w, saved, h, g, t) = mm_try(s)\n        lockled.restart_tried(round, ' + same + ')\n').replace(
+            '        ambient_resume()\n', '        ambient_resume()\n        lockled.restart_waited(' + same + ')\n')
+        wb = {**BASE, 'kernel/sched/sched.lu': BASE['kernel/sched/sched.lu'] + rw_b}
+        wh = {**HOOKED, 'kernel/sched/sched.lu': HOOKED['kernel/sched/sched.lu'] + rw_h}
+        run('the restart witness recomputes the identity at the try and at the retake: green', wb, wh, True, True)
+        for name, old, new in (
+                ('the restart try counted with a constant identity', 'restart_tried(round, ' + same + ')', 'restart_tried(round, true)'),
+                ('the restart try counted in a constant round', 'restart_tried(round, ' + same + ')', 'restart_tried(2, ' + same + ')'),
+                ('the restart retake counted with a constant identity', 'restart_waited(' + same + ')', 'restart_waited(true)'),
+                ('the restart retake checked against another space', 'restart_waited(' + same + ')',
+                 'restart_waited(mm_same(s, tid, lead, owner, otid, 0, epoch))'),
+                ('the restart hook refuses the caller itself', '        lockled.restart_tried(round, ' + same + ')\n',
+                 '        lockled.restart_tried(round, ' + same + ')\n        return (0, 0)\n')):
+            run(f'{name}: red', wb, {**wh, 'kernel/sched/sched.lu': wh['kernel/sched/sched.lu'].replace(old, new)}, False,
+                True, says=r"not of the ledger's forms")
+        # stage 3a.3: the step's own gap in the same wait (`pax.entrygap` under the restart mark), beside the guards'
+        GAP_R = TH['kernel/sched/sched.lu'].replace('            lockled.gap_entry()\n',
+                                                    '            lockled.gap_entry()\n            lockled.gap_restart()\n')
+        run('the wait\'s restart gap beside the guards\': green', TB, {**TH, 'kernel/sched/sched.lu': GAP_R}, True, True)
+        run('the wait\'s restart gap takes a word: red', TB, {**TH, 'kernel/sched/sched.lu': GAP_R.replace(
+            '            lockled.gap_restart()\n', '            lockled.gap_restart()\n            tlb.lock(w)\n')}, False,
+            True, says=r"not of the ledger's forms")
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0

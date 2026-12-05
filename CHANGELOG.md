@@ -7,6 +7,25 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Mid-call waits off the kernel lock, and exec's memory built off it.** A call that finds its space's mm word busy
+  partway through now waits for it off the kernel lock, from one shared retry in kernel/sched (`mm_restart`): only the
+  caller's identity (thread, leader, space owner, CR3, trace epoch) crosses the wait, and a caller whose identity
+  changed meanwhile is refused before any effect. Stat and directory calls, regular-file copies, open's path input,
+  page faults, futex, clone and the usage snapshot wait this way; file-system work itself stays under the kernel lock.
+  Exec runs in three phases: a locked prepare checks the ELF and copies its bytes and the arguments into the calling
+  processor's exec context (kernel/execctx, 4 KiB a processor, and up to 17 frames of arguments while an exec builds);
+  the new space is built off the kernel lock under that context's own word; a locked publish revalidates the caller
+  first. kernel/tlbmail holds the mailbox mechanics below the shootdown and the test words. notes/mm-contexts.json
+  declares every mm access context (MM-CENSUS (f)); MM-MIDCALL-OFFLOCK, MEM-RESTART and the new execspace kind check
+  the runtime, and FS-CENSUS (d) walks every place that gives the kernel lock for a call.
+
+- **Bounded range shootdowns.** Range unmaps and permission changes collect up to 256 consecutive pages per
+  request, retaining removed frames until every target answers. Small ranges invalidate each page; larger user
+  ranges reload CR3, while kernel mappings keep per-page invalidation for global entries. The fixed processor-local
+  lists reserve 256 KiB. Stack and process-area teardown use the same delayed-free rule without moving scheduler
+  metadata off the kernel lock. BATCH-LAYOUT checks storage, MEM-SHOOT-BATCH checks request counts, and MEM-TLB
+  checks the last page across range and chunk boundaries for both unmap and protection.
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
