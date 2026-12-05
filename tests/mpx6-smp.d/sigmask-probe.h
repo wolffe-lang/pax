@@ -22,14 +22,16 @@ static void sm_dump(const char *tag) {
     klock_dump(b.b,e.b);
 }
 static void sm_spin(U ms) { U end=rdtsc()+cycles_of_ms(ms);while(rdtsc()<end) {} }
+/* The kernel ignores sched_setaffinity, so nothing here is pinned; the scheduler runs the holder, the caller and this
+   observer on separate processors. The observer stays runnable and yields between looks: a sleeper waits for a timer
+   tick the waiting caller's processor may be the one to give (exec-probe.h's builders, the same). */
 static int sm_wait_active(void) {
     U end=rdtsc()+cycles_of_ms(1200);
-    do { struct sm_stats s;if(sm_stats_read(&s)&&s.active) return 1;nap(1000000); } while(rdtsc()<end);
+    do { struct sm_stats s;if(sm_stats_read(&s)&&s.active) return 1;yield(); } while(rdtsc()<end);
     return 0;
 }
 static void sm_holder(void *unused) {
     (void)unused;
-    if(!ex_pin(1)) exit_group(121);
     U base=page_up((U)brk_to(0)),top=base+16*4096ul;
     brk_to(base);SM->ready=1;
     while(!SM->go) yield();
@@ -59,7 +61,7 @@ static void sm_validation(void) {
 }
 static void sm_child(void) {
     struct thr h;U zero=0;
-    if(!ex_pin(2) || sm_call(2,&zero,0,8)!=0 || spawn(&h,sm_holder,0)<=0 || !await(&SM->ready,1000)) exit_group(123);
+    if(sm_call(2,&zero,0,8)!=0 || spawn(&h,sm_holder,0)<=0 || !await(&SM->ready,1000)) exit_group(123);
     SM->go=1;
     if(!await(&SM->started,1000)) exit_group(124);
     sm_spin(20); /* let the holder enter its bounded 100 ms brk island; missing overlap fails, never skips */
@@ -96,7 +98,6 @@ static void row_sigmask(void) {
     sm_validation();
     if(started_cpus<4) { struct ln l;l.n=0;ls(&l,"SMP-SIGMASK forced not-asked cpus ");ld(&l,started_cpus);le(&l); }
     else {
-        if(!ex_pin(0)) { say("FAIL sigmask parent affinity");return; }
         SM=shared_page();if(failed_ret((L)SM)) { say("FAIL sigmask shared page");return; }
         nap(1500000000);sm_round(0);sm_round(1);
     }
