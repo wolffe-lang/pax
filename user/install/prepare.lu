@@ -290,7 +290,7 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
     // /bin/init and its boot hooks never ran (burrowd among them). A tree
     // with neither (the install suite's synthetic roots) keeps its own
     // /etc/pax-run, the only program it has to boot to.
-    if fs_exists("{tree}/bin/login") || fs_exists("{tree}/etc/pax-live-login") {
+    if fs_exists("{tree}/etc/pax-live-login") {
         replace_config(tree, attrs, "/etc/pax-run", INSTALLED_RUN)?
         replace_config(tree, attrs, "/etc/pax-login", installed_login())?
     }
