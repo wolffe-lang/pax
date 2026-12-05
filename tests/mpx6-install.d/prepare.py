@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Account and payload policy, with independent expected bytes and metadata."""
 from pathlib import Path
+import ast
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -67,6 +69,37 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     (s/'etc/burrowd/burrowd_config').write_text(shipped)
     want_burrowd=''.join(('ListenAddress 0.0.0.0' if l.split()[:1]==['ListenAddress'] else l)+'\n' for l in shipped.splitlines())
     row('I-burrowd-stick',[l for l in shipped.splitlines() if l.split()[:1]==['ListenAddress']]==['ListenAddress 127.0.0.1'],'the shipped configuration has one ListenAddress line, loopback')
+    # pax#655: the source carries the dev and release images' own /etc/pax-run, the root shell
+    # tools/distribution-root writes, and no /etc/pax-live-login, as the dev stick an install was
+    # made from did. Every install's /etc/pax-run is /bin/login and its /etc/pax-login the installed
+    # login's text, root's, 0644, and its manifest records those texts (I-login-*).
+    found=re.findall(r"put\('etc/pax-run', (b'[^']*')\)",(repo/'tools/distribution-root').read_text())
+    assert len(found)==1,found
+    image_run=ast.literal_eval(found[0])
+    assert image_run.startswith(b'/bin/env ') and b'/bin/sh' in image_run,image_run
+    (s/'etc/pax-run').write_bytes(image_run)
+    installed_run=b'/bin/login\n'
+    installed_login=(b'#!/bin/pelt\n'
+        b'# The installed system\'s console login is /bin/login since px106; this\n'
+        b'# file, written by pax-install, is kept for an /etc/pax-run that names it.\n'
+        b'exec /bin/login\n')
+    def login_rows(out,tag):
+        attrs={r[0]:r[1:] for r in map(shlex.split,Path(str(out)+'.attrs').read_text().splitlines())}
+        rows={}
+        for l in (out/'etc/pax-install/manifest').read_text().splitlines()[6:]:
+            f=l.split(' ',6)
+            if f[0]=='g':rows[f[6]]=(f[4],f[5])
+        got={}
+        for path,want in (('/etc/pax-run',installed_run),('/etc/pax-login',installed_login)):
+            have=(out/path[1:]).read_bytes() if (out/path[1:]).exists() else None
+            got[path]=have
+            ok=(have==want and attrs.get(path,[])[:3]==['0644','0','0']
+                and rows.get(path)==(str(len(want)),hashlib.sha256(want).hexdigest()))
+            if not ok:
+                row('I-login-'+tag,False,f'the installed {path} is {have!r}, its attrs {attrs.get(path,[])[:3]}, its manifest row {rows.get(path)}; '
+                    f'want {want[:40]!r}…, root\'s, 0644, recorded in the manifest')
+        row('I-login-'+tag,True,'/etc/pax-run is /bin/login and /etc/pax-login the installed login\'s text, root\'s, 0644, '
+            'each recorded in the manifest by its digest')
     before={str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}
     for game in ['yes','no']:
         out=w/game
@@ -102,7 +135,17 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
         row('I-burrowd-setenv-'+game,len(setenv)==1 and 'WOLF_STD=/usr/share/wolf/compiler-std' in setenv[0].split()
             and [l for l in got.splitlines() if l.startswith('SetEnv ')]==setenv,
             'the installed burrowd_config keeps the stick\'s one SetEnv line, /etc/shrc\'s exports ('+repr(setenv)+')')
+        login_rows(out,'dev-'+game)
         print('PASS I-account-games-'+game+': named user, uid/gid 1000, in group sudo (27), root shell unchanged, payload omitted, complete game and engine source on yes')
+    # The live medium's tree (BOOT.md's live-only entry): /etc/pax-live-login, and the /etc/pax-run
+    # that runs it. The installed login is the same.
+    (s/'etc/pax-live-login').write_bytes((repo/'user/usb-login.sh').read_bytes())
+    (s/'etc/pax-run').write_bytes(b'/bin/pelt /etc/pax-live-login\n')
+    r=subprocess.run([program,s,p,w/'live-login','alice','no'],capture_output=True,text=True)
+    assert r.returncode==0,(r.stdout,r.stderr)
+    login_rows(w/'live-login','live')
+    (s/'etc/pax-live-login').unlink()
+    (s/'etc/pax-run').write_bytes(image_run)
     assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
     # px114 (pax#329): a source holding what a live system writes while it runs (the census,
     # notes/px114/census.txt): the prepared tree, its attrs and the manifest it is installed with
