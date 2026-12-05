@@ -254,9 +254,9 @@ fi
 # --- the rows ---------------------------------------------------------------
 # grep reads a serial log through a process substitution, `grep -q PAT < <(serial_norm LOG)`, never
 # `serial_norm LOG | grep -q PAT`. Under pipefail that pipe fails when grep -q stops at its match while
-# sed still writes: a line that is there reads as missing, and a PANIC as absent (px35's shape, in
-# tests/mpx4-net). A long log makes it certain; a loaded host can trip it on a short one. The
-# substitution's status is not the check's.
+# sed still writes: a line that is there reads as missing, and a PANIC as absent (the shape px35
+# found in the network suite). A long log makes it certain; a loaded host can trip it on a short one.
+# The substitution's status is not the check's.
 expect_class() { # REC CLASS REASON|- EXIT -> empty or why not
     local got
     got="$(vf "$1" class) $(vf "$1" reason) $(cat "$1.status" 2>/dev/null)"
