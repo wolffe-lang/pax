@@ -69,7 +69,7 @@ replay() { # NAME
     b=$(stat -c %s "$f")
     say file "$N" "$1" "$b" "$(sum "$f")"
     if [ "$b" -le 1048576 ]; then
-        base64 < "$f"
+        head -c 4096 "$f" | base64
     else
         say file-cut "$N" "$1"
     fi
