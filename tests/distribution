@@ -52,10 +52,10 @@ def check(blob):
             assert rows['usr/share/wolf/std/'+source.relative_to(inputs/'base-std/std').as_posix()][1] == source.read_bytes(), 'image-base-std'
     assert rows['bin/lupin'][1] == (inputs/'lupin/lupin').read_bytes(), 'image-published-lupin'
     assert rows['bin/lobo'][0][1] == 0o100755, 'image-lobo'
-    # sn04: sniff, the debugger, static, 0755, root's, built by tools/mksniff and stripped like pelt and yew.
+    # sniff#9: sniff, the debugger, static, 0755, root's, built by tools/mksniff and stripped like pelt and yew.
     assert rows['bin/sniff'][0][1] == 0o100755 and rows['bin/sniff'][0][2:4] == [0, 0], 'image-sniff-mode'
-    # px103: sudo, set-user-ID root (04755, the mode survives the archive), its policy 0440 root's, and
-    # /var/log for its log; the bytes are user/sudo/sudoers'. px106: sudo, su and passwd 04755, login
+    # pax#311: sudo, set-user-ID root (04755, the mode survives the archive), its policy 0440 root's, and
+    # /var/log for its log; the bytes are user/sudo/sudoers'. pax#324: sudo, su and passwd 04755, login
     # 0755, all root's, each the bytes tools/mkauth built into INPUTS/auth and held to its sums; no
     # image ships /etc/shadow (R1: no password in any image; R-px106-2: login's first-boot rule).
     sums = {l.split()[0]: l.split()[1:3] for l in (inputs/'auth'/'sums.txt').read_text().splitlines() if l.strip()}
@@ -100,7 +100,7 @@ def check(blob):
         alpha_identity = [next(l.split('=', 1)[1] for l in (ROOT/'user/alpha.pin').read_text().splitlines() if l.startswith('ALPHA_REV=')),
                           sha((ROOT/'user/alpha.pin').read_bytes())]
     assert release_rows.get('alpha') == alpha_identity, 'image-alpha-release-line'
-    # px90: den byte for byte as tools/mkden built it (never stripped), 0755,
+    # pax#279: den byte for byte as tools/mkden built it (never stripped), 0755,
     # and git a symbolic link to it, not a copy.
     den = inputs/'den'/'den'
     assert rows['bin/den'][1] == den.read_bytes(), 'image-den-bytes'
@@ -108,7 +108,7 @@ def check(blob):
         (inputs/'den'/'sums.txt').read_text().split()[1:3]), 'image-den-sums'
     assert rows['bin/den'][0][1] == 0o100755 and rows['bin/den'][0][2:4] == [0, 0], 'image-den-mode'
     assert rows['bin/git'][0][1] == 0o120777 and rows['bin/git'][1] == b'den', 'image-git-link'
-    # px104 (R-px104-5, amending px100's R-px100-1): den's service wrappers,
+    # pax#313 (R-px104-5, amending pax#307's R-px100-1): den's service wrappers,
     # user/den's bytes, 0755, root's, on PATH under git's names; /etc/shrc
     # names no service program, and nothing is left under /usr/libexec/den.
     for n in ('upload-pack', 'receive-pack'):
@@ -126,14 +126,14 @@ def check(blob):
     sourced = [i for i, l in enumerate(code) if l.startswith('. "$')]
     assert named and sourced and named[0] < sourced[-1] and sourced[-1] >= len(code) - 3, 'image-shrc-hook'
     assert not any(name.endswith(HOOK_PATH) for name in rows), 'image-no-user-shrc'
-    # px104: burrow as /bin/ssh and /bin/burrow-keygen, byte for byte as
+    # pax#313: burrow as /bin/ssh and /bin/burrow-keygen, byte for byte as
     # tools/mkburrow built them (never stripped), 0755, root's.
     for name, built in (('ssh', 'burrow'), ('burrow-keygen', 'burrow-keygen'), ('burrowd', 'burrowd')):
         data = (inputs/'burrow'/built).read_bytes()
         assert rows['bin/'+name][1] == data, 'image-burrow-'+name
         assert rows['bin/'+name][0][1] == 0o100755 and rows['bin/'+name][0][2:4] == [0, 0], 'image-burrow-'+name+'-mode'
         assert any(line.split()[:2] == [built, sha(data)] for line in (inputs/'burrow'/'sums.txt').read_text().splitlines()), 'image-burrow-sums-'+name
-    # tb03: trash's five commands, byte for byte as tools/mktrash built them
+    # pax#331: trash's five commands, byte for byte as tools/mktrash built them
     # (stripped by trash's own build, and not again), 0755, root's, each its
     # builder's sums and the digest and size user/trash.pin names.
     pinned = {}
@@ -148,14 +148,14 @@ def check(blob):
         assert fields[1] == 0o100755 and fields[2:4] == [0, 0], 'image-trash-mode-'+name
         assert any(line.split() == [name, sha(data), str(len(data))] for line in (inputs/'trash'/'sums.txt').read_text().splitlines()), 'image-trash-sums-'+name
         assert pinned.get(name) == [sha(data), str(len(data))], 'image-trash-pin-'+name
-    # px112: burrowd's configuration and boot hook, user/'s bytes, root's
+    # pax#340: burrowd's configuration and boot hook, user/'s bytes, root's
     # (the hook 0755, the configuration 0644), its worker's account in
     # passwd and group, and no host key: each machine makes its own.
     for path, user, mode in (('etc/burrowd/burrowd_config', 'burrowd/burrowd_config', 0o100644),
                              ('etc/pax-boot.d/burrowd', 'pax-boot.d/burrowd', 0o100755)):
         want = (ROOT/'user'/user).read_bytes()
         if user == 'burrowd/burrowd_config':
-            # px116 (pax#334): user/'s bytes and one SetEnv line, the variables this image's own
+            # pax#343 (pax#334): user/'s bytes and one SetEnv line, the variables this image's own
             # /etc/shrc exports, every one but PATH, so a command over ssh has the console's.
             exported = [l[len('export '):] for l in shrc if l.startswith('export ') and not l.startswith('export PATH=')]
             setenv = [l for l in rows[path][1].decode().splitlines() if l.startswith('SetEnv ')]
@@ -170,7 +170,7 @@ def check(blob):
     assert b'\nburrowd:x:989:\n' in b'\n' + rows['etc/group'][1], 'image-burrowd-group'
     assert not any(n.startswith('etc/burrowd/ssh_host_') for n in rows), 'image-burrowd-no-host-key'
     assert rows['var/run'][0][1] == 0o40755 and rows['var/run'][0][2:4] == [0, 0], 'image-var-run'
-    # px104 (R-px104-2): the root set den's TLS reads, tools/mkroots' bytes,
+    # pax#313 (R-px104-2): the root set den's TLS reads, tools/mkroots' bytes,
     # 0644, and /etc/shrc naming it; GitHub's published host key for ssh.
     assert rows['etc/ssl/certs/ca-roots.der'][1] == (inputs/'roots'/'ca-roots.der').read_bytes(), 'image-roots'
     assert rows['etc/ssl/certs/ca-roots.der'][0][1] == 0o100644, 'image-roots-mode'
@@ -178,26 +178,26 @@ def check(blob):
     for path, user in (('etc/ssh/ssh_known_hosts', 'ssh_known_hosts'),):
         assert rows[path][1] == (ROOT/'user'/user).read_bytes(), 'image-'+user
         assert rows[path][0][1] == 0o100644 and rows[path][0][2:4] == [0, 0], 'image-'+user+'-mode'
-    # px90 (R-px90-2): den's zone, the bytes of /etc/localtime.
+    # pax#279 (R-px90-2): den's zone, the bytes of /etc/localtime.
     assert rows['usr/share/zoneinfo/UTC'][1] == rows['etc/localtime'][1] and len(rows['etc/localtime'][1]) == 114, 'image-zoneinfo-utc'
     assert rows['usr/share/zoneinfo/UTC'][0][1] == 0o100644, 'image-zoneinfo-mode'
     assert rows['etc/pax-live'][1] == b'pax-live-games-v1\n', 'image-live-marker'
-    # px105: /etc/pax-net, user/pax-net's bytes, 0644, root's: the console takes a lease.
+    # pax#312: /etc/pax-net, user/pax-net's bytes, 0644, root's: the console takes a lease.
     assert 'etc/pax-net' in rows and rows['etc/pax-net'][1] == (ROOT/'user/pax-net').read_bytes(), 'image-pax-net'
     assert rows['etc/pax-net'][0][1] == 0o100644 and rows['etc/pax-net'][0][2:4] == [0, 0], 'image-pax-net-mode'
     for name in ('pax-install', 'paxgpt', 'paxfat', 'paxext2', 'limine', 'reboot', 'poweroff'):
         assert rows['bin/'+name][0][1] == 0o100755, 'image-installer-mode-'+name
-    assert rows['bin/poweroff'][1] == rows['bin/reboot'][1], 'image-poweroff-is-reboot'  # px87 (pax#243)
-    # px115: pax-upgrade (tools/mkinstall's, its builder's bytes), its boot hook and the archive's own
+    assert rows['bin/poweroff'][1] == rows['bin/reboot'][1], 'image-poweroff-is-reboot'  # pax#272 (pax#243)
+    # pax#337: pax-upgrade (tools/mkinstall's, its builder's bytes), its boot hook and the archive's own
     # boot entry for an upgrade sent over ssh, each user/install/pax-upgrade's.
     assert rows['bin/pax-upgrade'][0][1] == 0o100755, 'image-pax-upgrade-mode'
-    # px118: pax-boot-status, tools/mkbootstatus's bytes, root's 0755.
+    # pax#344: pax-boot-status, tools/mkbootstatus's bytes, root's 0755.
     assert rows['bin/pax-boot-status'][0][1] == 0o100755 and rows['bin/pax-boot-status'][0][2:4] == [0, 0], 'image-pax-boot-status-mode'
     assert rows['bin/pax-boot-status'][1] == (identity/'bootstatus/pax-boot-status').read_bytes(), 'image-pax-boot-status-bytes'
-    # px130: dmesg, tools/mkdmesg's bytes, root's 0755.
+    # pax#397: dmesg, tools/mkdmesg's bytes, root's 0755.
     assert rows['bin/dmesg'][0][1] == 0o100755 and rows['bin/dmesg'][0][2:4] == [0, 0], 'image-dmesg-mode'
     assert rows['bin/dmesg'][1] == (identity/'dmesg/dmesg').read_bytes(), 'image-dmesg-bytes'
-    # px133: logd and last, tools/mklogd's bytes, root's 0755; lastb a symbolic link to last; logd's
+    # pax#453: logd and last, tools/mklogd's bytes, root's 0755; lastb a symbolic link to last; logd's
     # boot hook, user/pax-boot.d/logd's bytes, 0755.
     for name in ('logd', 'last'):
         assert rows['bin/'+name][0][1] == 0o100755 and rows['bin/'+name][0][2:4] == [0, 0], 'image-'+name+'-mode'
@@ -205,7 +205,7 @@ def check(blob):
     assert rows['bin/lastb'][0][1] == 0o120777 and rows['bin/lastb'][1] == b'last', 'image-lastb-link'
     assert rows['etc/pax-boot.d/logd'][1] == (ROOT/'user/pax-boot.d/logd').read_bytes(), 'image-logd-hook'
     assert rows['etc/pax-boot.d/logd'][0][1] == 0o100755 and rows['etc/pax-boot.d/logd'][0][2:4] == [0, 0], 'image-logd-hook-mode'
-    # px124: /bin/init, tools/mkinit's bytes, root's 0755 (an installed system's pid 1; this image's
+    # pax#466: /bin/init, tools/mkinit's bytes, root's 0755 (an installed system's pid 1; this image's
     # own run list stays the root shell, above).
     assert rows['bin/init'][0][1] == 0o100755 and rows['bin/init'][0][2:4] == [0, 0], 'image-init-mode'
     assert rows['bin/init'][1] == (identity/'init/init').read_bytes(), 'image-init-bytes'
@@ -223,7 +223,7 @@ def check(blob):
     assert ('usr/bin/wolf' in rows) == (variant == 'dev'), 'image-variant'
     if variant == 'dev':
         assert 'usr/bin/ld.lld' in rows and 'usr/share/wolf/compiler-std/STD-REV' in rows, 'image-dev-stack'
-    # px128: ligature, the linker in wolf, in the dev image beside lld: /usr/bin/ligature, byte for byte as
+    # pax#378: ligature, the linker in wolf, in the dev image beside lld: /usr/bin/ligature, byte for byte as
     # tools/mkligature built it (the stripped copy), 0755, root's, its builder's sums and the digest and
     # size user/ligature.pin names, and a ligature line in /etc/pax-release; none in the release image.
     # lld stays the default: no image's /etc/shrc exports WOLF_LD.

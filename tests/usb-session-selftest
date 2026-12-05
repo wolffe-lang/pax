@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/usb-session-selftest — tools/usb-session's repeat row can say no,
-and says why (px85, pax#261). No QEMU: the verdict alone, on rows shaped
+and says why (pax#267, pax#261). No QEMU: the verdict alone, on rows shaped
 as the probe prints them.
 
   U1  24 reports of `a` in a 100-tick hold pass (the measured 24-25).
@@ -16,7 +16,7 @@ as the probe prints them.
   U9  the hold is the guest's: tools/usb-session's row 10 is held for
       HOLD_TICKS = 100 guest ticks read from pax_tick_count, with a
       wall-clock bound that fails by name (`repeat hold: …`).
-  U10 px131: the period from stamps the guest lost no ticks under: a
+  U10 pax#406: the period from stamps the guest lost no ticks under: a
       hosted run's 25 reports (250 ms, then 30 and 40 ms) pass.
   U11 the same hold with two stalls of the host's at its end (a hosted
       run of #395: 820, 960 and 1090 ms, mean 44 ms): the two intervals
@@ -87,7 +87,7 @@ if (session.HOLD_TICKS, session.MIN_REPORTS) != (100, 15):
     sys.exit(f'FAIL U9: HOLD_TICKS {session.HOLD_TICKS}, MIN_REPORTS {session.MIN_REPORTS}; 100 and 15 wanted')
 print('PASS U9: row 10 held for 100 guest ticks (pax_tick_count), bounded by the wall clock by name')
 
-# px131: the period, with the losses the hold's polls show left out
+# pax#406: the period, with the losses the hold's polls show left out
 NS = session.NS_PER_TICK
 clean = [0, 250003775, 290004379, 320004832, 350005285, 390005889, 420006342, 450006795, 490007399, 520007852,
          550008305, 580008758, 620009362, 650009815, 680010268, 720010872, 750011325, 780011778, 820012382,
@@ -129,7 +129,7 @@ for need, text, where in (('.globl pax_tick_delivered', isr, 'boot/isr.S'),
     if need not in text:
         sys.exit(f'FAIL U14: {where} lacks {need!r}')
 print("PASS U14: the hold counts boot/isr.S's pax_tick_delivered, written by kernel/timer at each tick")
-# px131: unmeasured, its own verdict; held again at most HOLDS times
+# pax#406: unmeasured, its own verdict; held again at most HOLDS times
 import argparse, contextlib, io, tempfile
 if not issubclass(getattr(session, 'Unmeasured', type(None)), RuntimeError) or getattr(session, 'UNMEASURED_EXIT', None) not in range(2, 126) \
         or getattr(session, 'HOLDS', None) != 3 or not hasattr(session, 'session'):

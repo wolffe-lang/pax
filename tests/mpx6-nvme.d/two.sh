@@ -1,5 +1,5 @@
-# tests/mpx6-nvme.d/two.sh — two controllers (px75): nvme0 with one
-# namespace (a copy of px79's A), nvme1 with namespaces 1 (another copy)
+# tests/mpx6-nvme.d/two.sh — two controllers (pax#215): nvme0 with one
+# namespace (a copy of pax#168's A), nvme1 with namespaces 1 (another copy)
 # and 3 (16 MiB blank). The guest numbers the devices on major 259 in the
 # order its probes finish (a race: measured three ways in three runs), so
 # the `~` sections are held to the guest's with the minors folded and the

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""px103: PAX's typed sudo session (upgrade.py's U14, captures in PAXDIR) against Linux's (sudo-linux.sh).
+"""pax#311: PAX's typed sudo session (upgrade.py's U14, captures in PAXDIR) against Linux's (sudo-linux.sh).
 
     sudo-compare.py PAXDIR LINUXDIR
 
 The same lines, the same sudoers (Linux's has one more line, Defaults logfile). Compared byte for byte:
-s-root.txt, s-wolf.txt and (px106) s-lobo.txt with NO normalisation. px106 retires px103's N1: PAX's sudo
+s-root.txt, s-wolf.txt and (pax#324) s-lobo.txt with NO normalisation. pax#324 retires pax#311's N1: PAX's sudo
 asks for the caller's password before it says no, as Linux's does, so lobo's two answers under -n are
 "sudo: a password is required" on both, and neither logs them. The one name left:
   N2 s-log.txt: each entry unwrapped first (sudo wraps at 80 columns, and the next mask moves the wrap); the
      time stamp is masked (Mon DD HH:MM:SS); PWD= is masked (/root on PAX's console, / in the container);
-     px106: `TTY=NAME ; ` is dropped (PAX's lines are typed at its console, ttyS0; the container's run with no
+     pax#324: `TTY=NAME ; ` is dropped (PAX's lines are typed at its console, ttyS0; the container's run with no
      terminal, so Linux's sudo writes none); PAX's first five entries are U13's own uses on this disk before
      the session (R-px106-6 B3: wolf's `sudo -n /bin/id` refused at boot 1; at boot 2 /bin/id after a wrong
      password, `-n` within the timestamp, `-k` then `-n` refused, /bin/poweroff) and are dropped, those five
      exactly and in that order, so a change in U13's own logging shows here too.
-     px106: PAX's two extra lines for lobo's refusals are gone; any entry left over is a difference.
+     pax#324: PAX's two extra lines for lobo's refusals are gone; any entry left over is a difference.
 Exits 0 and prints the verdict per file, 1 on a difference outside the name.
 """
 from pathlib import Path

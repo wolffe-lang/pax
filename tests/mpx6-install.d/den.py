@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px90: den's repository across a reboot of the installed system.
+"""pax#279: den's repository across a reboot of the installed system.
 
 Usage: den.py WORK FIRMWARE DISK.img
 

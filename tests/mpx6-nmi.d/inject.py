@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px77d: one injection of tests/mpx6-nmi. Boots IMAGE under tools/qemu-run frozen (-S) with
+"""pax#252: one injection of tests/mpx6-nmi. Boots IMAGE under tools/qemu-run frozen (-S) with
 QEMU's gdb stub and QMP, runs to a hardware breakpoint at the kernel function AT, injects an
 NMI or a machine check there, resumes, and records how the machine ends.
 
@@ -20,7 +20,7 @@ either accelerator. The outcomes:
             --kind nmi|mce --expect survive|panic|reset
 
 Prints PASS/FAIL by name. Written from QEMU's gdb remote protocol and monitor, run as black
-boxes (the client is px77b's), and the Intel SDM vol. 3A ch. 15 (the status bits)."""
+boxes (the client is pax#242's), and the Intel SDM vol. 3A ch. 15 (the status bits)."""
 import argparse, json, re, socket, subprocess, sys, time
 from pathlib import Path
 

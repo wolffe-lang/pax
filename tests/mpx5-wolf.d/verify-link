@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# px80: W0 link, the dev ISO's native link bundle against its record,
-# user/wolf-link.sums (px60's bundle; px80's ld.lld 18.1.8):
+# pax#183: W0 link, the dev ISO's native link bundle against its record,
+# user/wolf-link.sums (pax#126's bundle; pax#183's ld.lld 18.1.8):
 #
 #   verify-link --shape       the record itself: tools/mkdev's seven names, in
 #                             its order, each with a 64-digit sha256 and a size
@@ -44,7 +44,7 @@ case $1 in
         w=$(mktemp -d "${TMPDIR:-/tmp}/verify-link.XXXXXX")
         cp "$PAX_ROOT/notes/px60/cc.rs" "$w/cc.rs"
         # build-m2.sh's line, from the source's own directory (rustc keeps
-        # the path it is given in panic locations; px60 built `cc.rs`).
+        # the path it is given in panic locations; pax#126 built `cc.rs`).
         (cd "$w" && rustup run "$2" rustc --edition=2024 --target x86_64-unknown-linux-musl \
             -C relocation-model=static -C strip=symbols -C link-arg=-Wl,--build-id=none cc.rs -o cc) \
             || die "rustc could not build cc.rs"

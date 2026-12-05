@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx4-session — px28: the session image. One kernel,
+# tests/mpx4-session — pax#34: the session image. One kernel,
 # kmain_session, starts the console, the speaker and the network stack
 # together and runs pelt as pid 1, quiet (boot/limine-initramfs-quiet.conf),
 # so a shell at a terminal can use the network: the image built here,
@@ -11,10 +11,10 @@
 #
 # The programs, each unmodified: pelt (user/pelt.pin, tools/mkpelt);
 # boreutils' cat, echo, ls, mkdir, rm and sleep (user/boreutils.pin,
-# tools/mkboreutils: bu21's, px27's pin); play
+# tools/mkboreutils: boreutils#26's, pax#30's pin); play
 # (tools/mkplay) and the three tunes (user/tunes); and from user/net
-# (tools/mknet) the wolf programs tcpwolf and wolfecho (px28: a server
-# that waits, in wolf's runtime, on px24's epoll) and one C witness,
+# (tools/mknet) the wolf programs tcpwolf and wolfecho (pax#34: a server
+# that waits, in wolf's runtime, on pax#31's epoll) and one C witness,
 # resolve. One initramfs: those in /bin, /usr/share/tunes, and
 # /etc/motd, /etc/passwd, /etc/group, /etc/localtime (tools/mkzone),
 # /etc/pax-run `/bin/pelt +o friendly` (pelt b80d657 starts friendly at a
@@ -36,7 +36,7 @@
 #                  scale (the speaker to a WAV file), exit. wolfecho is
 #                  also run on this host's Linux with the same client
 #                  at 127.0.0.1:7070
-#   session-files  user/console/session-files.keys (px27's writable
+#   session-files  user/console/session-files.keys (pax#30's writable
 #                  tree; every line one of user/console/shell-tree.keys):
 #                  mkdir /t, cd /t, mkdir -p a/b/c, echo one > a/f1,
 #                  cat > a/b/note and a line typed at it and Ctrl-D,
@@ -157,7 +157,7 @@ fi
 free_port() { # a TCP port free on 127.0.0.1 now, outside this host's ephemeral range
     python3 -c '
 import os, socket, sys
-# px55 (pax#89): the picker of px52 (pax#86). Never a port of the ephemeral
+# pax#98 (pax#89): the picker of pax#87 (pax#86). Never a port of the ephemeral
 # range of this host (ip_local_port_range, ip(7)) nor of the dynamic
 # range of IANA (49152 and up): a socket bound to port 0 lands in the
 # first by construction (the picker here did just that), and one that
@@ -397,7 +397,7 @@ for leg in $legs; do
             q=(--qemu -m --qemu "$mem")
             pause=2 cpid=
             if [ "$s" = session-net ]; then
-                port=$(free_port) || die "free_port: no TCP port free outside this host's ephemeral range" # px55 (pax#89)
+                port=$(free_port) || die "free_port: no TCP port free outside this host's ephemeral range" # pax#98 (pax#89)
                 q+=(--qemu -netdev --qemu "user,id=n0,ipv6=off,hostfwd=tcp:127.0.0.1:$port-:$GUEST_PORT"
                     --qemu -device --qemu "virtio-net-pci,netdev=n0"
                     --qemu -audiodev --qemu "wav,id=snd0,path=$log.wav" --qemu -machine --qemu "q35,pcspk-audiodev=snd0")
@@ -482,9 +482,9 @@ for leg in $legs; do
                 ws="signals: 0 raised from the terminal" wn1="network: frames 0 in, 0 out; udp datagrams 0 in, 0 out" wn2="network: tcp connections 0 accepted, 0 made, 0 open"
                 ! grep -q '^speaker: ' "$norm" || why+=" a speaker line with no tone played;"
             elif [ "$s" = session-shell ]; then
-                # px46: one, not two. The ^C at `sleep 30` is the
+                # pax#65: one, not two. The ^C at `sleep 30` is the
                 # terminal's signal; the ^C at the prompt is a byte pelt's
-                # editor reads itself (ISIG off while it edits, sh11) and
+                # editor reads itself (ISIG off while it edits, pelt#22) and
                 # turns into the trap.
                 ws="signals: 1 raised from the terminal" wn1="network: frames 0 in, 0 out; udp datagrams 0 in, 0 out" wn2="network: tcp connections 1 accepted, 1 made, 0 open"
                 ! grep -q '^speaker: ' "$norm" || why+=" a speaker line with no tone played;"
@@ -499,7 +499,7 @@ for leg in $legs; do
             [ -z "$why" ] && say "PASS E4 $id: $typed bytes typed, all counted; $ws; $(grep -m1 '^network: tcp' "$norm")" || bad "E4 $id:$why"
 
             # E5: the end, with Linux's status (session-files ends on `cat`
-            # of what is gone: 1; px46: session-shell's `exit` follows the
+            # of what is gone: 1; pax#65: session-shell's `exit` follows the
             # Ctrl-C at the prompt, and pelt's `exit` with no number is the
             # last status, 130, on both).
             why=

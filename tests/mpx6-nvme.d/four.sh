@@ -1,5 +1,5 @@
 # tests/mpx6-nvme.d/four.sh — a namespace of 4096-byte logical blocks
-# (px75): a copy of px79's A behind `logical_block_size=4096`: its GPT,
+# (pax#215): a copy of pax#168's A behind `logical_block_size=4096`: its GPT,
 # made for 512-byte sectors, is no table there (the guest finds none
 # either); the size, the ioctls, raw reads and writes at odd offsets (the
 # read-modify-write in the namespace's own blocks), every byte put back.

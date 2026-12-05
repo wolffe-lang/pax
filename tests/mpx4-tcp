@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx4-tcp — TCP (px23; toward M-PX4): unmodified static x86-64
+# tests/mpx4-tcp — TCP (pax#27; toward M-PX4): unmodified static x86-64
 # Linux programs — and two built by wolf — listen, accept, connect,
 # read, write, shut down and close TCP connections on PAX (kernel/tcp,
 # kernel/socket), over the wire and over loopback, their output and
@@ -34,10 +34,10 @@
 #   none   no network device at all: the lines that put nothing on the
 #          wire (user/mpx4-tcp-none.run), a 16 MiB transfer and 10,000
 #          connections over loopback among them
-#   none-user  px47 (P5 U7): the `none` way AS A USER
-#          (user/mpx4-tcp-none-user.run: each line under px39's `as
+#   none-user  pax#69 (P5 U7): the `none` way AS A USER
+#          (user/mpx4-tcp-none-user.run: each line under pax#52's `as
 #          1000 1000`), then ports 7 and 1023 refused to the user
-#          (px45). Its Linux side is the same list as the same user in a
+#          (pax#64). Its Linux side is the same list as the same user in a
 #          throwaway container with no network (tools/linux-tree
 #          --runlist, which sets ip_unprivileged_port_start to Linux's
 #          1024 there, and addresses the container as PAX is addressed
@@ -111,7 +111,7 @@
 # started (--keep-going boots them all), and none is started once
 # --deadline seconds (2700) have passed since the first.
 #
-# --only build (px47) makes the programs and the images and stops
+# --only build (pax#69) makes the programs and the images and stops
 # before either Linux side; --only linux --images DIR then runs the
 # none-user way's Linux side (a container, from the host). --ways LIST
 # boots only those ways (default: peer user none none-user), and needs
@@ -162,7 +162,7 @@ case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier
 case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 for w in $ways; do case $w in peer|user|none|none-user) ;; *) die "--ways takes peer, user, none and none-user" ;; esac; done
-# px89: --nic igb runs the peer and user ways on QEMU's 82576 (kernel/gbe),
+# pax#298: --nic igb runs the peer and user ways on QEMU's 82576 (kernel/gbe),
 # every row as it is; the user way takes its address from QEMU's DHCP
 # server (/etc/pax-net `dhcp`) and T6 holds the client's frames to
 # tools/pcap-dhcp and the rest to tools/pcap-net --tcp --dhcp. --netpoll:
@@ -194,7 +194,7 @@ static_ok() { # file -> reason on failure
     ! readelf -lW "$1" | command grep -q INTERP || { echo "$1 has a PT_INTERP"; return 1; }
 }
 
-# px47: the none-user way's Linux side, the same list as the same user in
+# pax#69: the none-user way's Linux side, the same list as the same user in
 # a throwaway container with no network.
 linux_user_side() { # dir -> reasons on stdout
     rm -rf "$1/linux-none-user"
@@ -242,13 +242,13 @@ if [ -z "$images" ]; then
     sized "$PAX_ROOT/user/mpx4-tcp.run" > "$work/peer.run"
     sized "$PAX_ROOT/user/mpx4-tcp-user.run" > "$work/user.run"
     sized "$PAX_ROOT/user/mpx4-tcp-none.run" > "$work/none.run"
-    sized "$PAX_ROOT/user/mpx4-tcp-none-user.run" > "$work/none-user.run" # px47
+    sized "$PAX_ROOT/user/mpx4-tcp-none-user.run" > "$work/none-user.run" # pax#69
     "$PAX_ROOT/tools/mkas" "$work/cred" > "$work/cred.txt" || why+=" tools/mkas;"
     mkdir -p "$work/root-user"
     cp -R "$root/." "$work/root-user/"
     cp "$work/cred/as" "$work/root-user/bin/as" || why+=" no as;"
     say "  program: bin/as $(sha256_of "$work/cred/as") $(wc -c < "$work/cred/as" | tr -d ' ') bytes"
-    printf 'dhcp\n' > "$work/pax-net" # px89: the igb user way's
+    printf 'dhcp\n' > "$work/pax-net" # pax#298: the igb user way's
     for way in peer user none none-user; do
         pairs=()
         for p in $PROGS; do pairs+=("/bin/$p=$root/bin/$p"); done
@@ -265,7 +265,7 @@ if [ -z "$images" ]; then
             cat "$log" >&2
             conf=$PAX_ROOT/boot/limine-initramfs.conf
             if [ "$netpoll" = 1 ]; then
-                # px89: the same entry with `netpoll` on the command line.
+                # pax#298: the same entry with `netpoll` on the command line.
                 sed 's|^    module_path: |    cmdline: netpoll\n    module_path: |' "$conf" > "$work/limine-netpoll.conf"
                 conf=$work/limine-netpoll.conf
             fi
@@ -305,7 +305,7 @@ if [ -z "$images" ]; then
                 { head -n 150 "$s"; printf '… %s lines not kept …\n' "$(( $(wc -l < "$s") - 180 ))"; tail -n 30 "$s"; } > "$s.cut" && mv "$s.cut" "$s"
             fi
         done
-        # px89: the none-user way's side only when that way runs (--nic igb
+        # pax#298: the none-user way's side only when that way runs (--nic igb
         # has no none ways).
         case " $ways " in *" none-user "*) why+=$(linux_user_side "$work") ;; esac
     fi
@@ -331,7 +331,7 @@ read -r soak bulk lossy < "$images/sizes"
 pick_ports() {
     python3 -c '
 import os, socket, sys
-# px52 (pax#86): never a port of the ephemeral range of this host
+# pax#87 (pax#86): never a port of the ephemeral range of this host
 # (ip_local_port_range, ip(7)) nor of the dynamic range of IANA (49152
 # and up): a socket bound to port 0 lands there (the other end tools do
 # it, a resolver does), and one that takes the port between this probe
@@ -373,7 +373,7 @@ line_of() { grep -E -m1 -- "$2" "$1"; }
 linux_line() { # command
     awk -v c="$1" '/^#/ || /^$/ { next } { n++ } $0 == c { print n; exit }' "$images/peer.run"
 }
-# px47: the Linux output a way's k-th line is held to, without .out/.rc:
+# pax#69: the Linux output a way's k-th line is held to, without .out/.rc:
 # the peer's list's line for the root ways, the user side's k-th for
 # none-user (the same list).
 ref_of() { # way k line
@@ -510,8 +510,8 @@ one() { # tier leg way
 
     # --- T1: the stack up ---------------------------------------------------
     local netline="net: $MAC, line [0-9]+ \(vector [0-9]+, level; elcr [0-9a-f]+ -> [0-9a-f]+\), 66 frames held" netframes=66
-    [ "$netpoll" = 0 ] || netline="net: $MAC, polled every tick \(line [0-9]+, netpoll asked\), 66 frames held" # px89
-    [ "$nic" = virtio ] || [ "$netpoll" = 1 ] || netline="net: $MAC, MSI-X vector 83 to APIC [0-9]+, 66 frames held" # px89: the 82576's MSI-X
+    [ "$netpoll" = 0 ] || netline="net: $MAC, polled every tick \(line [0-9]+, netpoll asked\), 66 frames held" # pax#298
+    [ "$nic" = virtio ] || [ "$netpoll" = 1 ] || netline="net: $MAC, MSI-X vector 83 to APIC [0-9]+, 66 frames held" # pax#298: the 82576's MSI-X
     case $way in none*) netline='net: no virtio network device among [0-9]+ PCI functions; the network is off' netframes=0 ;; esac
     if has "$norm" "$netline" \
         && has "$norm" 'ip: 10\.0\.2\.15 netmask 255\.255\.255\.0 gateway 10\.0\.2\.2, MTU 1500, TTL 64, DF set, no fragments either way' \
@@ -553,7 +553,7 @@ one() { # tier leg way
         printf '%s\t%s\t%s\t%s\n' "$n" "$s" "$(sha256_of "$out/$n.out")" "$line" >> "$out/summary.tsv"
     done < "$list"
     [ "$n" = "$ncmd" ] || why+=" $n commands read, the list has $ncmd;"
-    # px47: none-user was a user's: ports 7 and 1023 refused, EACCES, on
+    # pax#69: none-user was a user's: ports 7 and 1023 refused, EACCES, on
     # both sides (T2 holds PAX to a Linux side that runs the same `as`).
     if [ "$way" = none-user ]; then
         local lo=0 kk ln
@@ -622,7 +622,7 @@ tcperr syscall 54: refused: a socket option PAX does not have: level and option 
     fi
 
     # --- T6: the capture ---------------------------------------------------------------
-    local dhcpw=() # px89: the igb user way's DHCP client
+    local dhcpw=() # pax#298: the igb user way's DHCP client
     [ "$nic" = virtio ] || [ "$way" != user ] || dhcpw=(--dhcp)
     if [ "$way" = none ] || [ "$way" = none-user ]; then
         :
@@ -666,7 +666,7 @@ PY
     if [ "$way" = peer ]; then
         # Two malformed headers are the script's; a segment of the loss
         # matrix's 2% corrupted whose flipped bit lands in the data
-        # offset is a third, counted before its checksum is (px24: run
+        # offset is a third, counted before its checksum is (pax#31: run
         # 38161130626, job 114534092292, `3 header` with T6's capture
         # agreeing). The other causes come after the checksum.
         has "$norm" 'tcp: rx [0-9]+ segments, dropped 1 short ([2-9]|[1-9][0-9]+) header [1-9][0-9]* checksum 1 broadcast 2 port-zero 3 option' || why+=" the malformed;"
@@ -715,7 +715,7 @@ PY
     has "$norm" "run: $ncmd commands" || why+=" no 'run: $ncmd commands' ($(grep -m1 '^run: ' "$norm"));"
     grep -q '^PANIC' "$norm" && why+=" $(grep -m1 '^PANIC' "$norm");"
     [ "$hrc" = 0 ] || why+=" not halted (qemu-halt $hrc): $(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict");"
-    # px52 (pax#86): a boot QEMU itself refused (its serial log empty) says what QEMU said.
+    # pax#87 (pax#86): a boot QEMU itself refused (its serial log empty) says what QEMU said.
     [ "$hrc" = 0 ] || [ -s "$log" ] || [ ! -s "$log.qemu.log" ] || why+=" QEMU refused to start, its log: $(head -n 1 "$log.qemu.log" | cut -c1-240);"
     "$PAX_ROOT/tools/expect-serial" --tail --regex "$log" 'netd: [0-9]+ turns, [0-9]+ clock turns' 'halt' >/dev/null \
         || why+=" the log does not end with netd's line and halt;"

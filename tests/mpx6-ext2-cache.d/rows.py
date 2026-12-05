@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # tests/mpx6-ext2-cache.d/rows.py — tests/mpx6-ext2-cache's rows: every change ext2 makes to an inode reaches the
-# disk while the block cache turns over under a write-back mount (px164).
+# disk while the block cache turns over under a write-back mount (pax#480).
 #
 #   tests/mpx6-ext2-cache.d/rows.py [--kernel ELF] [--rows LIST] [--firmware bios|uefi|both]
 #                                   [--tier native|release|both]

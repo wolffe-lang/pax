@@ -46,8 +46,8 @@ def send(s,enter=True):
         p.stdin.write(bytes([b]));p.stdin.flush();time.sleep(.01)
     if enter:p.stdin.write(b'\r');p.stdin.flush()
 try:
-    # px78: the running root is refused before the allow-list is read,
-    # even when the list names it (px78-plant-root lets the list win).
+    # pax#245: the running root is refused before the allow-list is read,
+    # even when the list names it (pax#245-plant-root lets the list win).
     commands=pxg_commands+["echo 'model= serial=PX71-ROOT' > /tmp/allow",
               'pax-install --dry-run --target vda --seed test --user pax --games no --allow-list /tmp/allow','echo hello > /etc/motd','lope add /usr/share/tunes','lope list','cd',
               'echo written on PAX, before the reboot > notes.txt','echo root wrote this in /root > /root/note','reboot']
@@ -69,7 +69,7 @@ finally:
 s=logpath.read_text(errors='replace').replace('\r','')
 s=re.sub(r'\x1b\[[0-9;?=<>]*[A-Za-z]','',s)
 boots=s.split('PAX: the console')[1:];assert len(boots)==2,s[-4000:]
-# px162: the root's profile (install.py's): an ext3 root is journalled, its one run 4096 blocks.
+# pax#481: the root's profile (install.py's): an ext3 root is journalled, its one run 4096 blocks.
 kind='ext3, read-write, data=ordered' if profile=='ext3' else 'ext2, read-write, write-back'
 for i,b in enumerate(boots,1):
     assert re.search(r'^root: PARTUUID=[0-9a-fA-F-]+ \(vda2\) on /: '+kind+'$',b,re.M),b

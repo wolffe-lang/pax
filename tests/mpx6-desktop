@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-desktop — px78: the whole install path in QEMU shaped
+# tests/mpx6-desktop — pax#245: the whole install path in QEMU shaped
 # like the reference desktop (contract item 5; the full and all tiers' merge evidence):
 # tests/mpx6-install's inputs built (--only inputs: the disk tools, pelt,
 # lope, the probes, the games, the installer), then its metal leg
@@ -22,7 +22,7 @@
 # result.json keeps them, with the witnesses' sha256s). A failure is a
 # FAIL line naming its row; nothing is skipped.
 #
-# px86: then the same leg again onto a used disk shaped like the reference desktop's own
+# pax#263: then the same leg again onto a used disk shaped like the reference desktop's own
 # target, the 860 (PAX_METAL_TARGET=860 PAX_METAL_USED=fat32: an old GPT,
 # an old ESP at sector 2048 where PAX's BIOS boot partition goes, an old
 # ext4 to the end), its work under WORK/metal/used-fat32/ (so CI's
@@ -31,7 +31,7 @@
 # Inputs: tools/mkgames, tools/mkinstall, tools/mkdisk, tools/check-usb,
 # tools/mkinitramfs, tools/mkgpt, tools/used-disk, user/install, user/disktools,
 # kernel/usb_storage, kernel/xhci, kernel/ahci, kernel/block; tools/mkauth with
-# user/su, user/sudo, user/passwd, user/login and user/auth (px106: the live tree's
+# user/su, user/sudo, user/passwd, user/login and user/auth (pax#324: the live tree's
 # account programs; the installed /etc/pax-run is /bin/login).
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"

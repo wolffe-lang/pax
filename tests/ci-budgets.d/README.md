@@ -70,7 +70,7 @@ with final conclusion `cancelled`. Last green all-tier run 40208110580 took
 **2 h 10 min 23 s**, 15:41:12Z–17:51:35Z on 2026-10-25. Neither is a prediction
 of the post-change workflow's total wall time, which includes queueing.
 
-## The AHCI-root job (px75b, R-px75b-6)
+## The AHCI-root job (pax#235, R-px75b-6)
 
 `mpx5-users-ahci` builds mpx5-users' native BIOS images (`tests/mpx5-users
 --only build`) and boots all 25 again with `/` on AHCI. It is a job of its
@@ -78,7 +78,7 @@ own because the users job could not hold a third root leg: its all-tier
 floor is 8920 s against 12600 s, and another 3436 s would need 289 minutes
 at the 40% rule; in the full tier it already holds its native BIOS
 sessions (1678 s in run 40620130831), the virtio leg (up to 3422 s) and
-the NVMe leg (28 to 53 minutes, px75), about 8460 s, and the AHCI leg
+the NVMe leg (28 to 53 minutes, pax#215), about 8460 s, and the AHCI leg
 would put it near 11900 s, past the 9000 s that 40% below 210 minutes
 allows. Its floor is the larger of
 its own CI leg and the users job's virtio root floor scaled by the two legs'
@@ -90,7 +90,7 @@ ratio, measured side by side on one host under TCG (`ahci-root.json`):
 
 One CI observation so far (run 40818748481, a plant's `tier pr` run:
 3510 s whole, the leg 3436 s); the next budget lane adds the rest. The
-workflow now has 58 suite jobs: px75b adds `mpx6-ahci` and this one, so
+workflow now has 58 suite jobs: pax#235 adds `mpx6-ahci` and this one, so
 one more of the org's 20 slots is held for about an hour in each full and
 all run, and in a pull request that changes kernel/ahci, its clock, the
 users suite's script or the root-disk tools.
@@ -111,7 +111,7 @@ continues. No split or fixture-transfer dependency is introduced here:
 the measured sums plus reserves fit the 210-minute envelope, subject to the
 final all-tier validation.
 
-## The installer (px84, R-px84-6)
+## The installer (pax#231, R-px84-6)
 
 `mpx6-install`'s limit is tiered: **60 min** in `tier pr`, **175 min** in
 `tier full` and any partial run, **250 min** in `tier all` (110 and 175
@@ -161,7 +161,7 @@ At the old limits (60 and 120 minutes) the check fails for both full and
 all. The full tier misses even without the 500 GB row: its floor would
 still be 4237 s against 3600 s. The inputs phase is mostly building the
 installed tree's programs, and yew's build alone has ranged from 99 s to
-1701 s on the runner. That build, not px84's rows, is what pushed run
+1701 s on the runner. That build, not pax#231's rows, is what pushed run
 40817980461 past 60 minutes before its full rows began. On 2026-11-17 it
 did the same to a full run (44050086473, cut at 110 minutes in its last
 guided installs, before the 500 GB row): yew alone took 3715 s there
@@ -192,7 +192,7 @@ plain limit is every tier's, so a stuck pr or full job holds its runner
 longer than its own floor needs; the floors are kept per tier so that a
 tiered limit can follow when either has more runs.
 
-## mpx5-trace (px102)
+## mpx5-trace (pax#309)
 
 Not a long job: `timeout-minutes: 60`. An estimate, not a runner
 observation: on a 2-CPU KVM slice the native BIOS leg ran its 43 modes as
@@ -201,7 +201,7 @@ under a minute). Four legs are about 13 minutes plus the apt and wolf
 fetches and `--only linux` (43 containers); the bound leaves more than four
 times that. The first runner observation replaces this paragraph.
 
-## yew at the keyboard: mpx5-yew and mpx5-screen (px113, pax#305)
+## yew at the keyboard: mpx5-yew and mpx5-screen (pax#328, pax#305)
 
 Both jobs build yew (`tools/mkyew`) and then boot it on four legs. Their
 limit was 75 minutes. Since yew's pin moved to `2eb9cb9b` (`aba55824`),
@@ -245,7 +245,7 @@ by the same rule one leg alone needs 94 to 112 minutes (mpx5-yew) and 92 to
 108 (mpx5-screen). What would shorten both jobs is building yew once per
 run and handing the binary on by digest; that is a later change.
 
-## The shell and pelt, step by step (px122)
+## The shell and pelt, step by step (pax#367)
 
 Trunk's runs after #344 (`a04eb7b5`) and #345 (`3b6e4b64`) were cut at
 these two jobs' limits: `mpx3-shell` at 120 minutes twice, `mpx5-pelt` at

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/distribution-ligature.d/session.sh — px128's session on the dev image, typed at its console as
+# tests/distribution-ligature.d/session.sh — pax#378's session on the dev image, typed at its console as
 # root (`sh /usr/share/distribution-ligature/session.sh`), so it runs with the console's own environment
 # (/etc/shrc's exports). Every line the judge reads starts `DLIG `; ldtime's lines go to /tmp/l/ldtime.log
 # and are printed at the end. Outputs are removed once read: the live image keeps its files in memory, so

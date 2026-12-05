@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rows.py's own proof (px161): synthetic transcripts and register dumps, each with the rows it must pass
+"""rows.py's own proof (pax#484): synthetic transcripts and register dumps, each with the rows it must pass
 and the rows it must fail by name. No QEMU, no kernel: the arithmetic and the parsing only.
 
   python3 -I tests/mpx6-cpus.d/rows-selftest.py

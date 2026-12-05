@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# tests/mpx5-pty — px111: pseudo-terminals. `/dev/ptmx` and a devpts-like
+# tests/mpx5-pty — pax#342: pseudo-terminals. `/dev/ptmx` and a devpts-like
 # `/dev/pts`, termios over a pty (the console's own line discipline), the
 # controlling terminal and job control on a pty, SIGWINCH and SIGHUP,
 # poll and O_NONBLOCK on both sides and their full buffers, many ptys at
 # once and none left after they close; and pelt driven on a pty from a
 # parent (Ctrl-C to a job, a resize reaching $COLUMNS, a hangup ending
-# the session); and (px141) sendfile and splice onto either end of a
+# the session); and (pax#424) sendfile and splice onto either end of a
 # pty, boreutils' cat onto a slave read back from its master byte for
 # byte, and the outputs those two calls refuse. One probe
 # (user/elf/ptyprobe.c, tools/mkpty) asks it all; its transcript is held
@@ -24,7 +24,7 @@
 #   session  `/bin/ptyprobe drive`, then `/bin/as 1000 1000 /bin/ptyprobe
 #            drive` (section S: pelt as /bin/sh with boreutils' stty, cut
 #            and sleep, user/pelt.pin and user/boreutils.pin);
-#   copy     px141: `/bin/ptyprobe copy`, then `/bin/as 1000 1000
+#   copy     pax#424: `/bin/ptyprobe copy`, then `/bin/as 1000 1000
 #            /bin/ptyprobe copy` (section K, with boreutils' cat).
 #   termios2 /bin/termios2probe as root and as 1000:1000, over a fresh
 #            pty: all four termios2 ioctls, numeric speeds, legacy

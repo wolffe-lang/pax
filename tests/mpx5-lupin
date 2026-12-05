@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-lupin — px57 (item 3; ruling #110: lupin in the base image,
+# tests/mpx5-lupin — pax#110 (item 3; ruling #110: lupin in the base image,
 # wolf in a dev image later): lupin, the reference interpreter for the
 # wolf language, built static for x86_64-unknown-linux-musl from its
 # release tag (user/lupin.pin, tools/mklupin), preinstalled on PAX as
@@ -214,7 +214,7 @@ run_part() { # norm k
 # session's home: root's host.lu record lists /usr/share/lupin (inside
 # its working directory `/`), `pax`'s is refused there by name.
 rows() { # kind home -> NAME<TAB>line<TAB>line…, one row a line
-    # px65: the record's identity is the pin's (user/lupin.pin): its tag's
+    # pax#145: the record's identity is the pin's (user/lupin.pin): its tag's
     # version and its commit's first seven, as lupin's D57 stamp says.
     local h=$2 rec v c
     v=$(. "$PAX_ROOT/user/lupin.pin"; echo "${LUPIN_SRC_TAG#v}")

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/mpx4-console-push — den pushes to a GitHub-shaped remote from PAX's
-# console, over https and over ssh through burrow (px104).
+# console, over https and over ssh through burrow (pax#313).
 #
 #   tests/mpx4-console-push [--images DIR | --no-boot] [--ways LIST]
 #                           [--firmware bios|uefi|both] [--tier native|release|both]
@@ -15,9 +15,9 @@
 # /etc/ssl/certs/ca-roots.der (tools/mkroots, user/roots.pin),
 # /etc/ssh/ssh_known_hosts and /etc/shrc's exports (the shipped files'
 # bytes, from user/), boreutils' cat env mkdir chmod cp rm ls,
-# user/net's dgramopts and gai, gai again linked against musl (px127),
+# user/net's dgramopts and gai, gai again linked against musl (pax#362),
 # /etc/hosts naming hosts.test, and an
-# /etc/fstab that mounts the carrier disk (label px104-live) read-only at
+# /etc/fstab that mounts the carrier disk (label pax#313-live) read-only at
 # /run/live, or nothing without it. A piece the tree cannot build is named
 # at P0 and left out, so the rows that need it fail by name.
 #
@@ -25,7 +25,7 @@
 #   names  N1 the resolver's datagram calls (dgramopts) byte-identical to
 #          Linux; N2 getaddrinfo through a DNS fixture of the suite's own
 #          (tools/dns-fixture) and /etc/hosts; N3 the same through musl's
-#          resolver (px127)
+#          resolver (pax#362)
 #   https  den against den's own smart-HTTP fixture posing as github.com:
 #          H8 the wrong root refused by name; H1-H7 clone, commit, push,
 #          the console's witness and this host's ls-remote, the deletion,
@@ -108,7 +108,7 @@ if [ -z "$images" ]; then
     for p in dgramopts gai; do
         if cp "$work/net/$p" "$r/bin/$p" 2>/dev/null; then cp "$work/net/$p" "$work/linux/$p"; else missing+=" user/net/$p (tools/mknet)"; fi
     done
-    # px127: gai linked static against musl (Ubuntu's musl-gcc), the C
+    # pax#362: gai linked static against musl (Ubuntu's musl-gcc), the C
     # library a program `wolf build` makes on the box carries: N3.
     if command -v musl-gcc > /dev/null 2>&1 \
         && musl-gcc -O1 -Wall -Wextra -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \

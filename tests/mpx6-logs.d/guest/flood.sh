@@ -1,6 +1,6 @@
 #!/bin/pelt
 # tests/mpx6-logs.d/guest/flood.sh N — N records of about 110 bytes each written to /dev/kmsg at
-# info, `px133-flood K` and padding, as root: past the ring's 128 KiB when N is 2000 (px133's G3).
+# info, `pax#453-flood K` and padding, as root: past the ring's 128 KiB when N is 2000 (pax#453's G3).
 n=$1 i=1
 pad=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
 while [ "$i" -le "$n" ]; do

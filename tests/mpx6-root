@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# tests/mpx6-root — `/` on the disk (px67): `root=` on Limine's command
+# tests/mpx6-root — `/` on the disk (pax#149): `root=` on Limine's command
 # line, the system installed onto the root partition, the kernel's own
 # trees mounted over it, mount(2) and umount2(2), and an end that
 # leaves it clean; held to the Linux guest booted with its root on a
 # partition of the same kind (tools/linux-root: the same probe as its
 # init) and to e2fsprogs' own `e2fsck -fn`, `dumpe2fs -h` and `debugfs`
-# (tools/e2fs). px68: the root is journalled (ext3, tools/mkdisk's
+# (tools/e2fs). pax#163: the root is journalled (ext3, tools/mkdisk's
 # default for --root, R-px68-3), so the guest's record is Linux 7.3.0's
 # with an ext3 root (`--fstype ext3`), and R8's power cut is the
 # journal's: `/` stays clean with needs_recovery and the next boot
-# recovers it; R8e keeps px67's ext2 power cut on a --no-journal disk.
+# recovers it; R8e keeps pax#149's ext2 power cut on a --no-journal disk.
 #
 #   tests/mpx6-root [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]]
 #                   [--rows pr|all] [--fstype ext2|ext3] [--firmware bios|uefi|both] [--tier native|release|both]
@@ -29,7 +29,7 @@
 #           written, reboot(2) to restart; the second boot reads them;
 #   linger  `linger`: two daemons left when init ends (one ignoring
 #           SIGTERM); and `linger restart`, the same with reboot(2);
-#   late    `linger restart late 5` (px160, pax#472): beside linger's
+#   late    `linger restart late 5` (pax#473, pax#472): beside linger's
 #           two, a daemon whose SIGTERM is five synced writes and then
 #           a synced line in /late.txt; booted with QEMU holding the
 #           disk to two writes a second (`-set
@@ -74,18 +74,18 @@
 #       partition 2 is clean, its mount count 3 (a boot and two remounts
 #       read-write, as the guest counts them), needs_recovery clear, and
 #       partition 4 clean.
-#   R8  a power cut (px68, the journal): QEMU killed after the table
+#   R8  a power cut (pax#163, the journal): QEMU killed after the table
 #       leaves `/` clean with needs_recovery (as the guest's power-off
 #       leaves its ext3 root); the next boot says it recovered the
 #       journal once, mounts it read-write, and its clean end leaves it
 #       clean, needs_recovery clear.
-#   R8e the same on an ext2 root (--no-journal, px67's): not clean; the
+#   R8e the same on an ext2 root (--no-journal, pax#149's): not clean; the
 #       next boot mounts it read-write saying `not cleanly unmounted`
 #       once (R-px67-5, as Linux does: measured), and its clean end
 #       leaves it not clean still.
 #   R9  the end: init ended, its daemons are sent SIGTERM, one ends, the
 #       other is sent SIGKILL after the grace (R-px67-4), named by the
-#       `PAX: SIGKILL at the end:` line (px160); halted, clean; and with
+#       `PAX: SIGKILL at the end:` line (pax#473); halted, clean; and with
 #       reboot(2) (`linger restart`): every process ended, the reboot(2)
 #       line, the reset, clean between.
 #   R10 the ISO way: the main archive on an ISO with no `root=` and the
@@ -93,7 +93,7 @@
 #       (`rootfs` in the table), the volume at /mnt by mount(2).
 #   R11 each boot: `block: vda: … 0 errors`, halted or reset as it
 #       should, no PANIC.
-#   R12 px160 (pax#472): the end waits out a daemon's writes on a slow
+#   R12 pax#473 (pax#472): the end waits out a daemon's writes on a slow
 #       disk. `late` boots with the disk held to two writes a second; at
 #       reboot(2) the late daemon's five synced writes take longer than
 #       the grace by the clock, in stretches with interrupts off (the
@@ -101,7 +101,7 @@
 #       partition 2 after the reset, its line says the writes took more
 #       than 2000 ms; only linger's SIGTERM-ignoring daemon is named by
 #       `PAX: SIGKILL at the end:`; one SIGKILL after the grace; clean.
-#   R13 px160: the end's bound. `latebound`'s 1000 writes outlast the
+#   R13 pax#473: the end's bound. `latebound`'s 1000 writes outlast the
 #       end's 30000 ms bound on any root and any host (at two writes a
 #       second they take 500 s at the least; 20 did not: on the ext2
 #       root, with no journal to write, they took 28.5 s and the line
@@ -110,7 +110,7 @@
 #       /late.txt is not on the disk, partition 2 clean and e2fsck -fn
 #       clean.
 #
-# --fstype ext2 is px69's explicit non-journalled root leg. It uses its
+# --fstype ext2 is pax#173's explicit non-journalled root leg. It uses its
 # own Linux recording, keeps R8e, and says SKIP for journal-only R8.
 # PAX_EXT2_WRITER selects the alternate writer only for PAX's disks.
 # The independent Linux side always unsets it. Default ext3 is unchanged.
@@ -164,10 +164,10 @@ static_ok() {
 }
 
 kernel_readable() {
-    # pax#241 (px78): PAX_LINUX=recorded takes the record, whatever kernel is readable
+    # pax#241 (pax#245): PAX_LINUX=recorded takes the record, whatever kernel is readable
     [ "${PAX_LINUX:-}" != recorded ] || return 1
     local k=${PAX_LINUX_KERNEL:-/usr/lib/modules/$(uname -r)/vmlinuz}
-    # px68: the installed image when the running kernel's is gone (an upgrade)
+    # pax#163: the installed image when the running kernel's is gone (an upgrade)
     [ -r "$k" ] || k=$(command ls -1 /usr/lib/modules/*/vmlinuz 2>/dev/null | command grep -v lts | tail -n 1)
     [ -n "$k" ] && [ -r "$k" ] && printf '%s\n' "$k"
 }
@@ -196,8 +196,8 @@ linux_side() { # dir -> reasons
     grep -E 'EXT4-fs \(vda2\)|VFS: (Mounted|Cannot)|Kernel panic' "$w/linux/g/serial.log" | sed 's/^.*\[ *[0-9.]*\] //' > "$w/linux/guest.kernel" # a message inside a probe line: from its stamp
     # A root the guest mounts unclean: a boot that powers off without
     # remounting `/` read-only, then a second boot on that disk.
-    # px68: the journalled root (ext3, as PAX's disks are) and, for R8e,
-    # px67's ext2 root: a boot that powers off without remounting `/`
+    # pax#163: the journalled root (ext3, as PAX's disks are) and, for R8e,
+    # pax#149's ext2 root: a boot that powers off without remounting `/`
     # read-only, then a second boot on that disk, each.
     local fs nc
     for fs in ext3 ext2; do
@@ -333,7 +333,7 @@ halt_boot() { # tier leg what disk [qemu-halt args]
 }
 
 # A boot that ends by the reset (qemu-run, -no-reboot: QEMU's status 0).
-# px160: further arguments are QEMU's (R12's throttle).
+# pax#473: further arguments are QEMU's (R12's throttle).
 reset_boot() { # tier leg what disk [qemu args]
     local rc=0 t=$1 l=$2 w=$3 dk=$4; shift 4
     log=$PAX_BUILD/mpx6-root-$t-$l-$w.serial.log
@@ -360,7 +360,7 @@ state_of() { # disk n -> "STATE COUNT" (dumpe2fs -h of partition n)
     rm -f "$p"
 }
 
-recovering() { # disk: whether partition 2 says needs_recovery (px68)
+recovering() { # disk: whether partition 2 says needs_recovery (pax#163)
     local p=$1.p2r
     part_of "$1" 2 "$p"
     "$PAX_ROOT/tools/e2fs" "$(dirname "$p")" dumpe2fs -h "$p" 2>/dev/null | command grep -q '^Filesystem features:.*needs_recovery'
@@ -579,7 +579,7 @@ for leg in $legs; do
         books "$id lingerboot"
         rm -f "$disk"
 
-        # --- R12: the end waits out a daemon's writes on a slow disk (px160) -----------
+        # --- R12: the end waits out a daemon's writes on a slow disk (pax#473) -----------
         disk=$PAX_BUILD/mpx6-root-$tier-$leg-late.img
         cp --sparse=always "$dk/late.img" "$disk"
         rrc=0; reset_boot "$tier" "$leg" late "$disk" -set drive.d0.throttling.iops-write=2 || rrc=$?
@@ -599,7 +599,7 @@ for leg in $legs; do
         books "$id late"
         rm -f "$disk"
 
-        # --- R13: the end's bound (px160) -----------------------------------------------
+        # --- R13: the end's bound (pax#473) -----------------------------------------------
         disk=$PAX_BUILD/mpx6-root-$tier-$leg-latebound.img
         cp --sparse=always "$dk/latebound.img" "$disk"
         rrc=0; reset_boot "$tier" "$leg" latebound "$disk" -set drive.d0.throttling.iops-write=2 || rrc=$?
@@ -683,7 +683,7 @@ for leg in $legs; do
             skipped=$((skipped + 1))
         fi
 
-        # --- R8e: px67's power cut on an ext2 root (--no-journal) ----------------------
+        # --- R8e: pax#149's power cut on an ext2 root (--no-journal) ----------------------
         vd=$dk/cut-ext2.img
         [ -f "$vd" ] || make_disk "$vd" "$images/cut.cpio" "$PAX_ROOT/boot/limine-initramfs.conf" px67-cut --no-journal
         disk=$PAX_BUILD/mpx6-root-$tier-$leg-cute.img

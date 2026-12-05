@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px77d: one leg of tests/mpx6-triage. Boots IMAGE under tools/qemu-run with QMP,
+"""pax#252: one leg of tests/mpx6-triage. Boots IMAGE under tools/qemu-run with QMP,
 waits until the guest halts (in boot/triage.S's t_halt or io.S's pax_halt) or QEMU
 ends by itself (a reset: qemu-run passes -no-reboot), then reads the registers,
 boot/triage.S's words by their symbols (`x` through the monitor, the halted CR3)

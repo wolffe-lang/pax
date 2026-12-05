@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/mpx6-triage — the metal triage (px77d): boot/triage.S and
+# tests/mpx6-triage — the metal triage (pax#252): boot/triage.S and
 # kernel/triage, behind the command-line word `triage`.
 #
 #   tests/mpx6-triage [--tier native|release] [--firmware bios|uefi|both]
 #
-# The reference desktop reset the moment Limine handed it the px77b stick's kernel; the
+# The reference desktop reset the moment Limine handed it the pax#242 stick's kernel; the
 # triage stick (pax-triage-fedb6f5f) booted it to `login:`. Each leg is
 # kernel/kmain_console with an initramfs whose /etc/pax-run holds no
 # command, so the boot runs every box (1 to 26) and halts; Limine's
@@ -14,15 +14,15 @@
 #   T0 boot/limine-triage.conf and boot/limine-bisect.conf (the two sticks):
 #      every entry's words are triage's own, one entry without `triage`.
 #   T1 plain (no `triage`): halts in pax_halt, tg_on 0, CR4.MCE set (by
-#      kernel/interrupts' `early`, px77d's fix), no box drawn, the console
+#      kernel/interrupts' `early`, pax#252's fix), no box drawn, the console
 #      the whole height.
 #   T2 `triage`: halts in t_halt (kernel/panic's halt marks its step),
 #      boxes 1-26 and no 27, CR4.MCE set (clear at the handover), the
 #      boxes drawn on Limine's CR3, the console above the band; and its
 #      serial transcript is T1's but for the `screen:` line and the
-#      clock's measured numbers (px87: and the boot line's, the boot's
+#      clock's measured numbers (pax#272: and the boot line's, the boot's
 #      time, the console's share and its scrolls, which the band's shorter
-#      console makes more; px105: and the console's measured wait for the
+#      console makes more; pax#312: and the console's measured wait for the
 #      network, its bound kept): triage changes no line PAX prints.
 #   T3 `triage stop=6`: the green banner, boxes 1-6, halted.
 #   T4 `triage fault=3`: #UD at step 3 drawn through the triage IDT

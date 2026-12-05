@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The den session's own witness (tests/mpx5-den, px90): rows that hold
+"""The den session's own witness (tests/mpx5-den, pax#279): rows that hold
 whatever both sides typed, so a den or a link broken the same way on PAX
 and in the Linux container (where the comparison alone stays green) is
 still red here, by name.
@@ -122,7 +122,7 @@ def main():
     for key, want in [('core.bare', 'false'), ('core.filemode', 'true'), ('user.name', 'Den Tester'),
                       ('init.defaultBranch', 'main'), ('core.autocrlf', 'false')]:
         ok('config', s('den config --get ' + key, row='config'), [want], [])
-    # px104: den writes config since its pin moved (user/den.pin, ac2332bf):
+    # pax#313: den writes config since its pin moved (user/den.pin, ac2332bf):
     # a key nothing after it reads, set, then read back.
     ok('config-write', s('den config px104.row written', row='config-write'), [], [])
     ok('config-write', s('den config --get px104.row', row='config-write'), ['written'], [])
@@ -263,7 +263,7 @@ def main():
         if len(ids) < 12:
             fail('final-log', 'den log from the pack: %d commits' % len(ids))
     # At the terminal: den draws its decorations as git does at a terminal
-    # (px104: since its pin moved; color.ui is never in the keys' config);
+    # (pax#313: since its pin moved; color.ui is never in the keys' config);
     # with --no-decorate the log is the one-line log.
     deco = find('den log --oneline -n 2', row='terminal') or []
     if len(deco) != 2 or not re.fullmatch(r'[0-9a-f]{7,} \(HEAD -> main\) after the stash', deco[0]):

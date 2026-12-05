@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-sound — px30: sampled sound. kmain_console with QEMU's
+# tests/mpx3-sound — pax#35: sampled sound. kmain_console with QEMU's
 # virtio sound device (`-device virtio-sound-pci`, its output to QEMU's
 # `wav` backend at 48 kHz) runs unmodified static Linux programs
 # (user/sound: dsptone, dspprobe; tools/mksound) and /bin/play (wolf,
@@ -23,7 +23,7 @@
 #   nonblock  dsptone -N (O_NONBLOCK): EAGAIN while the queue is full,
 #             every frame still played
 #   play      play -c (the mixed mode's cost: scale, mambo, entertainer)
-#             and play -m scale chords (mixed; px29's chord study, its
+#             and play -m scale chords (mixed; pax#33's chord study, its
 #             chords' pitches sounding together)
 #
 # Assertions:
@@ -327,10 +327,10 @@ PY
                 why=
                 grep -E '^cost ' "$norm" > "$base.cost.txt"
                 [ -s "$base.cost.txt" ] || why+=" no cost line;"
-                # px41: no `grep … | grep -qv` under pipefail. grep -q leaves
+                # pax#54: no `grep … | grep -qv` under pipefail. grep -q leaves
                 # at the first line it wants, the grep before it dies of
                 # SIGPIPE on its next write, the pipe is false, and the
-                # clamping this line exists to catch is passed over (px35
+                # clamping this line exists to catch is passed over (pax#41
                 # found the shape in mpx4-net; notes/px41, on the reference desktop: a
                 # cost file of 20,000 lines, the first one clamped, was
                 # called clean 50 times of 50, one of 200 lines once in
@@ -345,7 +345,7 @@ PY
                     echo "$((k * 500)) 480 $hz" >> "$base.spec"
                     k=$((k + 1))
                 done
-                # px29's chord study after it (play's one stream, one close):
+                # pax#33's chord study after it (play's one stream, one close):
                 # four chords and a note, each pitch of a chord at once
                 printf '%s\n' "4000 980 261.6 329.6 392.0" "5000 980 349.2 440.0 523.3" \
                     "6000 980 196.0 246.9 293.7" "7000 980 261.6 329.6 392.0 523.3" "8000 480 659.3" >> "$base.spec"

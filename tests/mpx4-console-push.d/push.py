@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx4-console-push.d/push.py — one boot of the console's push rows (px104).
+"""tests/mpx4-console-push.d/push.py — one boot of the console's push rows (pax#313).
 
     push.py --way names|https|ssh|live --images DIR --elf KERNEL.elf --tier T
             --leg L --accel A --out DIR
@@ -13,7 +13,7 @@ is typed by console.py, whose transcript is scrubbed before it is written.
 
 The secrets carrier (R-px104-3): a 0700 directory /dev/shm/px104-<nonce>/
 (the work directory when there is no /dev/shm) holding d/name, d/token and
-d/key (0600) and secrets.img, an ext2 volume labelled px104-live made from
+d/key (0600) and secrets.img, an ext2 volume labelled pax#313-live made from
 d/ by mke2fs -d, given to QEMU read-only as a virtio disk; the image's
 /etc/fstab mounts it at /run/live. The session reads it only by redirection.
 Hermetic ways make fake secrets (a name, a token, an ssh key from
@@ -32,7 +32,7 @@ Ways and rows (each printed `PASS <row> …` or `FAIL <row> …` at column 0):
        address, /etc/hosts' address, EAI_NONAME, the literal; the fixture
        saw the guest's A and AAAA questions for github.com and none for
        hosts.test.
-    N3 (px127) the same four names through musl's resolver (gai-musl,
+    N3 (pax#362) the same four names through musl's resolver (gai-musl,
        user/net/gai.c linked static against musl, as a program `wolf
        build` makes on the box is): the same four answers; musl reads
        its answers with recvmsg(2).
@@ -68,7 +68,7 @@ Ways and rows (each printed `PASS <row> …` or `FAIL <row> …` at column 0):
          its authorized key the carrier's (a forced command records the
          command den sends and runs it in the fixture's root with git's
          services); the guest's ~/.ssh: the carrier's key, a config naming
-         Port, HostKeyAlias px104-fixture and both known_hosts files:
+         Port, HostKeyAlias pax#313-fixture and both known_hosts files:
     S0 from a console shell (ENV=/etc/shrc), den push over ssh sends git's
        own command: `git-receive-pack 'wolffe-lang/NAME.git'`;
     S8 ssh -o HostKeyAlias=github.com: the fixture's key against the image's
@@ -385,7 +385,7 @@ def way_names(out, images, c):
         bad('N2', 'hosts.test was asked of DNS: /etc/hosts was not read first (%s)' % asked)
     else:
         ok('N2', 'github.com from the DNS fixture (%s), hosts.test from /etc/hosts alone, nosuch.test EAI_NONAME' % ', '.join(sorted(set(asked))))
-    # px127: musl's resolver, as an on-box build links it. Its questions go
+    # pax#362: musl's resolver, as an on-box build links it. Its questions go
     # to the same fixture after N2's, so N2's and N3's together ask
     # github.com's A at least twice, and neither asks hosts.test.
     got = (b.get('N3') or [None])[0]

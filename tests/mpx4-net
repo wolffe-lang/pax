@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx4-net — PAX on the network (px20, px21; toward M-PX4; px22's
+# tests/mpx4-net — PAX on the network (pax#23, pax#24; toward M-PX4; pax#25's
 # UDP and sockets are tests/mpx4-udp's): the
 # kernel finds QEMU's virtio network device on the PCI bus (kernel/pci),
 # drives it through the virtio 1.x interface (kernel/virtio,
@@ -68,15 +68,15 @@
 #   N6 soak (net, modern): `soak: 10000 echo requests, 10000 replies …`
 #      to the gateway, and the books the same before and after it: the
 #      frame allocator's free count, the heap's pages and live blocks,
-#      the driver's 66 frames, the protocols' 12 (px22: kernel/udp's
+#      the driver's 66 frames, the protocols' 12 (pax#25: kernel/udp's
 #      one more).
 #   N7 bursts (net, modern): 20000 frames of 60 bytes and 5000 of 1514
 #      sent, `64 of 64 buffers back` after each.
 #   N8 counters (net, modern, peer): the kernel's counters are the
 #      capture's, one by one (tools/pcap-net --serial: 66 values since
-#      px22's), and for net and modern: one ARP request answered, 6 +
+#      pax#25's), and for net and modern: one ARP request answered, 6 +
 #      10000 echo requests sent and as many replies matched, nothing
-#      dropped but this script's own datagrams (px22: UDP for port 7,
+#      dropped but this script's own datagrams (pax#25: UDP for port 7,
 #      which no socket holds in this kernel: kernel/udp's `no-port`, at
 #      least one, and a port unreachable for the first; no datagram of
 #      a protocol nothing speaks).
@@ -104,7 +104,7 @@
 #      10.0.2.99 unresolved after 3 requests in <t> ticks, 1 frames
 #      dropped`, t in 290..400; 10.0.2.100 aged out and asked for
 #      again; 8 and 1480 bytes answered; 1473 data bytes refused;
-#      (px35, pax#32) once that entry has aged again, four echo requests
+#      (pax#41, pax#32) once that entry has aged again, four echo requests
 #      made back to back while it is asked for again: `renew: … 0 pushed
 #      out, 1 requests` — the entry is used while it renews.
 #   P3 (peer) the soak and the books: `serve: told to stop after <t>
@@ -113,7 +113,7 @@
 #   P4 (peer) every drop by its name, exactly: kernel/ip's 2 short, 1
 #      version, 1 ihl, 1 checksum, 2 length, 1 ttl, 2 fragment, 7
 #      source, 3 option, 2 source-route, 2 other, 2 protocol (253 and
-#      6; px22: B7's seven UDP datagrams are kernel/udp's now, 7
+#      6; pax#25: B7's seven UDP datagrams are kernel/udp's now, 7
 #      `no-port`, of which 1 drew a port unreachable, 4 were held back
 #      and 2 were never due);
 #      kernel/icmp's 1 short, 1 checksum, 2 broadcast, 2 type, 2 stray;
@@ -190,7 +190,7 @@ fi
 pick_ports() {
     python3 -c '
 import os, socket, sys
-# px52 (pax#86): never a port of the ephemeral range of this host
+# pax#87 (pax#86): never a port of the ephemeral range of this host
 # (ip_local_port_range, ip(7)) nor of the dynamic range of IANA (49152
 # and up): a socket bound to port 0 lands there (the other end tools do
 # it, a resolver does), and one that takes the port between this probe
@@ -294,7 +294,7 @@ boot() { # tier leg way
 # The value of the last line of the normalised log matching sed BRE $2
 # with one group.
 grab() { serial_norm "$1" | sed -n "s/^$2\$/\\1/p" | tail -n 1; }
-# px35: never `grep -q` at the end of a pipe from serial_norm. Under
+# pax#41: never `grep -q` at the end of a pipe from serial_norm. Under
 # pipefail, grep -q leaves at its first match and sed's next write to
 # the pipe dies of SIGPIPE: the pipe fails though the line is there. A
 # log longer than one write makes that likely, a starved host turns it
@@ -446,7 +446,7 @@ with_gateway() { # tier leg way device-id
     fi
     # --- N8: the counters -----------------------------------------------
     local proto unr
-    # px22: this script's datagrams are UDP for a port no socket holds.
+    # pax#25: this script's datagrams are UDP for a port no socket holds.
     proto=$(grab "$log" 'udp: rx 0 datagrams queued (0 without a checksum), dropped 0 short 0 length 0 checksum 0 port-zero \([0-9]*\) no-port 0 full')
     unr=$(grab "$log" 'udp: unreachable \([0-9]*\) sent, [0-9]* limited, 0 silent; 0 not sent')
     if [ "$agree" = 1 ] && [ -n "$proto" ] && [ "$proto" -ge 1 ] && [ -n "$unr" ] && [ "$unr" -ge 1 ] \

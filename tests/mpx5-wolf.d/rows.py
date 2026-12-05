@@ -6,7 +6,7 @@ from pathlib import Path
 
 text = Path(sys.argv[1]).read_text()
 who = sys.argv[2]
-# px65: the compiler's identity is the pin's (user/wolf.pin's version
+# pax#145: the compiler's identity is the pin's (user/wolf.pin's version
 # line), so a pin move moves the witness with it, never a stale literal.
 pin = (Path(__file__).resolve().parent / "../../user/wolf.pin").read_text()
 VERSION_LINE = next(l.split("=", 1)[1].strip().strip('"') for l in pin.splitlines()

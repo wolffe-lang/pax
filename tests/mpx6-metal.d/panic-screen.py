@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px76: no UART, no heap; inspect real QEMU pixels and halted guest RIP."""
+"""pax#236: no UART, no heap; inspect real QEMU pixels and halted guest RIP."""
 import argparse, json, re, socket, subprocess, time
 from pathlib import Path
 p=argparse.ArgumentParser()

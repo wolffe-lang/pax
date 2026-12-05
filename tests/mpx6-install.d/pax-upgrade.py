@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px115: pax-upgrade's commands and refusals on Linux (tests/mpx6-install --only pax-upgrade).
+"""pax#337: pax-upgrade's commands and refusals on Linux (tests/mpx6-install --only pax-upgrade).
 
     pax-upgrade.py PAX_UPGRADE WORK DISKTOOLS PAX_INSTALL REPO
 
@@ -45,7 +45,7 @@ Rows, each PASS or FAIL by name:
   P26 boot-clean     the first boot after: the staged files removed, the ESP's kernel emptied
   P27 boot-verdict   the verdict cut: written at the first boot, then the files removed
   P28 install-armed  pax-install's --armed with a typed line, a seed, or without --upgrade: usage
-  P29 arm-ext3       (px162) an ext3 root (mke2fs -t ext3; the ESP holding the ext3 install's text): armed,
+  P29 arm-ext3       (pax#481) an ext3 root (mke2fs -t ext3; the ESP holding the ext3 install's text): armed,
                      its installed entry the ext3 one, exactly
   P30 disarm-ext3    the ext3 root's configuration byte for byte its installer's again
   P31 arm-ext3-text  an ext3 root whose ESP holds the ext2 text: refused as not the installer's text
@@ -131,7 +131,7 @@ def newc(rows):
 
 
 def config_text(uuid, profile='ext2'):
-    if profile == 'ext3':  # px162: the ext3 install's entry
+    if profile == 'ext3':  # pax#481: the ext3 install's entry
         return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n'
                 f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
     return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n    protocol: limine\n'
@@ -425,7 +425,7 @@ def rows():
         r = run([INSTALL] + argv)
         ok = ok and r.returncode == 2 and 'usage: pax-install' in r.stderr
     row('P28 install-armed', ok, 'a usage refusal was not exit 2')
-    # px162: an ext3 root, the installer's default since px162: its own texts, read from its superblock.
+    # pax#481: an ext3 root, the installer's default since pax#481: its own texts, read from its superblock.
     disk3 = T / 'disk3.img'
     make_disk(disk3, 64, 'px115-rows', 'ext3')  # the same seed: the same PARTUUID and fstab line
     wrong3 = T / 'wrong3.img'

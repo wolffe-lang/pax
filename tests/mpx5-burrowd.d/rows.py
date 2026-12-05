@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""rows.py — px112: burrowd on PAX, reached from the rig as from a LAN.
+"""rows.py — pax#340: burrowd on PAX, reached from the rig as from a LAN.
 
     rows.py --images DIR --elf KERNEL.elf --tier T --leg bios|uefi --accel A --out DIR
 
 DIR is tests/mpx5-burrowd's P0 (files.txt, tools/mkshadow). One leg is two
-boots of one image and one ext2 volume (label px112-keys, mounted on
+boots of one image and one ext2 volume (label pax#340-keys, mounted on
 /etc/burrowd by the image's fstab, write-through), the guest on a tap in
 the rig's network namespace, leased 192.168.89.20 by dnsmasq for its MAC.
 The volume holds the shipped /etc/burrowd/burrowd_config with its one
@@ -54,7 +54,7 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
   B10 boot 2, the same volume: the same fingerprint with no `made at this
       boot`, and the rig's known_hosts line from boot 1 still verifies
   B12 the sessions with no pty, the client at a terminal: `ssh -T host`
-      runs the account's login shell with no pty (px112's shell), a line
+      runs the account's login shell with no pty (pax#340's shell), a line
       typed into it once the session has answered runs and its `tty` is not
       a terminal (B9 finds its log line); `ssh host COMMAND` runs, no tty;
       what the client writes recorded. (Since burrow ab34042 `ssh host` and
@@ -64,13 +64,13 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
       PAX's sudo finds no terminal and says so at once (`a terminal is
       required`), instead of stopping on the console as before; burrowd
       answers the next connection
-  B16 sudo over ssh as the README has it (px112, beside px115's upgrade):
+  B16 sudo over ssh as the README has it (pax#340, beside pax#337's upgrade):
       `sudo -k -S -p ''` with pax's password on standard input runs as root
       and remembers nothing, so a second session's `sudo -n` is asked. A
       plain `sudo -S` with no terminal keeps its record by its parent
       (sudoers_timestamp(5)), so what a second session's `sudo -n` then does
       is recorded as measured, not held; `sudo -K` over ssh clears it after
-  B19 a terminal over ssh (burrow ab34042 on PAX's pty, px111): `ssh host`
+  B19 a terminal over ssh (burrow ab34042 on PAX's pty, pax#342): `ssh host`
       from a terminal gets a pty and the login shell's prompt (pelt's
       friendly `USER@HOST DIR> ` or a plain `$ `), and a line typed runs;
       B20-B25 type into that one session
@@ -110,7 +110,7 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
   B45 (warren W6) a command over ssh did not: `ssh host 'echo B45-CMD'`
       prints exactly B45-CMD (no ENV read, so no file of the account's); the
       file is removed after, and its removal checked, so no later row meets it
-  B40 (px130) a writer killed by SIGPIPE over ssh (`yes | head -n 1`,
+  B40 (pax#397) a writer killed by SIGPIPE over ssh (`yes | head -n 1`,
       the session's own command): the kernel's line for it on the serial
       port as it always was, byte for byte (`user: yes pid N killed:
       SIGPIPE, a write to a pipe with no reader after R runs`), and the
@@ -134,7 +134,7 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
       leaves SS at 0x18 in ring 3, and the next interrupt's IRETQ raises
       #GP. On a processor that forces them this row cannot go red; the
       hosted job, which boots under KVM on its runner's processor, can
-  B18 (px116, pax#334) a command over ssh has the console's variables with no
+  B18 (pax#343, pax#334) a command over ssh has the console's variables with no
       `. /etc/shrc;` before it: WOLF_STD, LUPIN_STD and DEN_TLS_ROOTS are the
       values the image's /etc/shrc exports (the image's burrowd_config's
       SetEnv line, tools/system-env's), byte for byte as the rig's sshd
@@ -150,17 +150,17 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
       connect (`Connection refused`); at the console burrow reaches
       burrowd on 127.0.0.1, which answers `Permission denied
       (publickey,password).` and logs it
-  B30 (px124) an ssh session open across the console's logout: a command
+  B30 (pax#466) an ssh session open across the console's logout: a command
       over ssh that prints, sleeps 12 s and prints again is running when root
       types `exit` at the console; the console asks `login:` again, the
       command ends with both lines and status 0, and burrowd's pid is the one
       it had before the logout (init hangs up the console's session alone)
-  B31 (px124) pax's runtime directory, /run/user/1000, is there over ssh, 0700
+  B31 (pax#466) pax's runtime directory, /run/user/1000, is there over ssh, 0700
       pax's (init made it at boot); XDG_RUNTIME_DIR over ssh is recorded, not
       held (burrowd's SetEnv line is one text for every account: unset)
-  B32 (px124) `sudo -k -S -p '' /bin/poweroff` over ssh, pax's password on its
+  B32 (pax#466) `sudo -k -S -p '' /bin/poweroff` over ssh, pax's password on its
       standard input, ends boot 2: the console's end line, QEMU's status 0
-B1-B10 are the installed shape: /bin/login as pid 1 (px124: it execs
+B1-B10 are the installed shape: /bin/login as pid 1 (pax#466: it execs
 /bin/init, which runs the hooks and starts the console's login) and the volume's
 configuration the installer's (the shipped file's ListenAddress line made
 `ListenAddress 0.0.0.0`, as user/install/prepare.lu writes it; the prepare
@@ -556,7 +556,7 @@ class Client:
 
 
     def ssh_start(self, where, args):
-        """px124: `ssh` with pax's key, started and not waited for: the Popen (its output piped)."""
+        """pax#466: `ssh` with pax's key, started and not waited for: the Popen (its output piped)."""
         host, port = where
         argv = ['ssh', '-F', 'none', '-o', 'UserKnownHostsFile=%s' % self.kh, '-o', 'StrictHostKeyChecking=yes',
                 '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=20', '-o', 'BatchMode=yes',
@@ -887,7 +887,7 @@ def host_rows(client):
     else:
         bad('B6', 'exit 3: %s; TERM through burrowd: %s; through sshd: %s' % (show(r3), show(rt), show(lt)))
     # B12 the sessions with no pty, the client at a terminal: `ssh -T host` (a shell request with no pty
-    # request before it: the account's login shell with no pty, px112's; B9 finds its log line) and `ssh host
+    # request before it: the account's login shell with no pty, pax#340's; B9 finds its log line) and `ssh host
     # COMMAND`. Into the shell, once the session has answered, one line: a printf whose output its own echo
     # cannot hold, its `tty`, then `exit 4`. `ssh host` and `ssh -t host` get a pty since burrow ab34042 (B19).
     line = b"printf 'shell %s %s\\n' ran \"$0\"; tty; exit 4\n"
@@ -1116,7 +1116,7 @@ def image_setenv():
 
 
 def env_rows(client):
-    """B18 (px116, pax#334): the console's variables over ssh, and wolf building with no prefix."""
+    """B18 (pax#343, pax#334): the console's variables over ssh, and wolf building with no prefix."""
     c = client
     want = dict(image_exports())
     names = ('WOLF_STD', 'LUPIN_STD', 'DEN_TLS_ROOTS')
@@ -1129,11 +1129,11 @@ def env_rows(client):
     prog = ('use std.fs\\nfn main() {\\n    fs.write_text(\"px116.txt\", \"px116\\\\n\") else {}\\n'
             '    print(\"px116: built over ssh\")\\n}\\n')
     # Held: wolf's own status, 0 (without WOLF_STD it is 2, E0301, as pax#334 found). Recorded: what
-    # the build left in pax's home (for a program that imports std, measured, no px116.o).
+    # the build left in pax's home (for a program that imports std, measured, no pax#343.o).
     build = ("cd && rm -f px116.o && printf '%s' > px116.lu && wolf build --no-cache --emit=obj px116.lu -o px116.o; "
              "s=$?; ls -la; echo wolf=$s" % prog)
     rbuild = c.ssh(GUEST_AT, [build], timeout=600)
-    # Recorded, not held: the same build with WOLF_STD taken away, as a command had it before px116.
+    # Recorded, not held: the same build with WOLF_STD taken away, as a command had it before pax#343.
     rbare = c.ssh(GUEST_AT, ['cd && rm -f px116.o && env -u WOLF_STD wolf build --no-cache --emit=obj px116.lu '
                              '-o px116.o; echo status=$?'], timeout=600)
     record = ('the image\'s /etc/shrc exports %r\nthe image\'s SetEnv line %r\nprintf over ssh, burrowd on PAX: %s\n'
@@ -1263,7 +1263,7 @@ def screen(con, name):
 
 
 def kmsg_rows(con, client):
-    """B40-B43 (px130): the kernel's log at an installed console, root logged in at its prompt."""
+    """B40-B43 (pax#397): the kernel's log at an installed console, root logged in at its prompt."""
     before = screen(con, 'b40-before')
     start = len(con.seen)
     con.cursor = start
@@ -1333,7 +1333,7 @@ def console_rows(con, client):
     if not con.wait(r'[$#] $', 60):
         bad('B8', 'root did not log in at the console: %r' % con.text()[-300:])
         return
-    kmsg_rows(con, client) # px130: B40-B43, root at its prompt
+    kmsg_rows(con, client) # pax#397: B40-B43, root at its prompt
     before = con.command('cat /var/run/burrowd.pid', 1)
     con.command('kill $(cat /var/run/burrowd.pid)', 2)
     t0 = time.monotonic()
@@ -1365,7 +1365,7 @@ def console_rows(con, client):
 
 
 def logout_rows(con, client):
-    """B30 and B31 (px124): the console's logout with an ssh command running, and the runtime
+    """B30 and B31 (pax#466): the console's logout with an ssh command running, and the runtime
     directory over ssh."""
     before = client.ssh(GUEST_AT, ['cat /var/run/burrowd.pid'], timeout=30)
     p = client.ssh_start(GUEST_AT, ['echo begun; sleep 12; echo still'])
@@ -1420,7 +1420,7 @@ def second_boot(con, client, fp):
 
 
 def poweroff_row(con, client):
-    """B32 (px124): `sudo -k -S poweroff` over ssh ends the machine."""
+    """B32 (pax#466): `sudo -k -S poweroff` over ssh ends the machine."""
     line = (PASSWORDS['pax'] + '\n').encode()
     try:
         r = client.ssh(GUEST_AT, ["sudo -k -S -p '' /bin/poweroff"], data=line, timeout=120)
@@ -1533,7 +1533,7 @@ def main():
                 git_rows(client, work)
                 console_rows(con, client)
         finally:
-            con.quit(5)  # px124: the console asks `login:` again after its logout; nothing halts
+            con.quit(5)  # pax#466: the console asks `login:` again after its logout; nothing halts
         if ARGS.rows == 'all':  # --rows hook: the first boot's B0, B1, B44 and B45 alone
             b2 = out / 'boot2'
             b2.mkdir()

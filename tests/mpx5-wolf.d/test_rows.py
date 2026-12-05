@@ -9,13 +9,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "tests/mpx5-wolf.d/rows.py"
 
-# px65: the sessions are the PAX side of the reference desktop's mpx5-wolf run at the
+# pax#145: the sessions are the PAX side of the reference desktop's mpx5-wolf run at the
 # 0.2.35 pin (the version line the witness reads from user/wolf.pin).
-# px92: the pin moved to 0.2.36, so the sessions are the PAX side of
+# pax#289: the pin moved to 0.2.36, so the sessions are the PAX side of
 # tests/mpx5-wolf at that pin (pax#289's recording script): a pin move
-# moves the witness and these recordings with it. px123: the pin moved to
+# moves the witness and these recordings with it. pax#377: the pin moved to
 # 0.2.39; the sessions are the PAX side of tests/mpx5-wolf at that pin, cut
-# as px92's rec.sh cuts them (notes/px123/wolf-pax-{root,user}.tty).
+# as pax#289's rec.sh cuts them (notes/px123/wolf-pax-{root,user}.tty).
 class Rows(unittest.TestCase):
     def run_case(self, text, user="root"):
         with tempfile.TemporaryDirectory(prefix="px60-rows-") as d:

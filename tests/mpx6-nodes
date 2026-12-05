@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/mpx6-nodes — block device nodes, the block ioctls and a second
-# disk (px79, P6; pax#144): /dev's nodes for every disk and partition
+# disk (pax#168, P6; pax#144): /dev's nodes for every disk and partition
 # kernel/block knows, raw I/O through them, the ioctls, BLKRRPART and
 # BLKPG, /proc/partitions and /sys's block files, mount(2) and
 # /etc/fstab by node, and up to three disks named vda, vdb, vdc in PCI
@@ -15,10 +15,10 @@
 # ls, and user/elf/nodes.c (tools/mknodes). The disks, made where the
 # boots run with SOURCE_DATE_EPOCH=1700000000 (the same bytes on every
 # host: tests/mpx6-nodes.d/disks.sha256):
-#   a.img      64 MiB, GPT (tools/mkgpt, label px79a): partition 1 LBA
+#   a.img      64 MiB, GPT (tools/mkgpt, label pax#168): partition 1 LBA
 #              2048-34815 (16 MiB, no file system), partition 2 LBA
 #              34816-100351 (32 MiB, `tools/mkdisk --home 32M`'s ext2);
-#   gpt.img    16 MiB, GPT (label px79b): an ESP at 2048-10239, a Linux
+#   gpt.img    16 MiB, GPT (label pax#168): an ESP at 2048-10239, a Linux
 #              partition at 10240-26623; its first 34 sectors and last
 #              33 (gpt-head.bin, gpt-tail.bin) are in the images, which
 #              write them to a blank disk through its node;
@@ -46,7 +46,7 @@
 # Where this host's kernel cannot be read (the CI runner's is root's) the
 # reference is the one recorded on the reference desktop (tests/mpx6-nodes.d/linux/,
 # `--record` writes it), said loudly; PAX_LINUX=live insists on a live
-# one. pax#241 (px78):
+# one. pax#241 (pax#245):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a
 # guest that left no log is a named failure.
 #
@@ -236,7 +236,7 @@ drives_of() { # session dir
 # --- the Linux side -------------------------------------------------------------
 
 kernel_readable() {
-    # pax#241 (px78): PAX_LINUX=recorded takes the record, whatever kernel is readable
+    # pax#241 (pax#245): PAX_LINUX=recorded takes the record, whatever kernel is readable
     [ "${PAX_LINUX:-}" != recorded ] || return 1
     local k=${PAX_LINUX_KERNEL:-}
     if [ -z "$k" ]; then

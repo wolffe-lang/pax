@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/distribution-net.d/names.py — px127: a program built on the dev image dials names.
+"""tests/distribution-net.d/names.py — pax#362: a program built on the dev image dials names.
 
     names.py SERIAL.LOG DNS.LOG LISTEN.LOG PORT TAG
 

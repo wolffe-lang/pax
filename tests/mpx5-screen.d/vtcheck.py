@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""tests/mpx5-screen's VT rows (px59): tools/screen-ref, the reference PAX's
+"""tests/mpx5-screen's VT rows (pax#117): tools/screen-ref, the reference PAX's
 screen is held to pixel for pixel, held in turn to a Linux VT, class by
-class. vtcases.py is what each of px59's two VT probes sent (notes/px59/
+class. vtcases.py is what each of pax#117's two VT probes sent (notes/px59/
 vtprobe.c, vtprobe2.c, one boot each); vt.rows and vt2.rows are what the
 VT showed (/dev/vcsa1: every cell and the cursor) and answered, measured
 twice each on the reference desktop's own kernel's VT under QEMU (notes/px59). Each

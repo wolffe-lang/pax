@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx4-console-net — the console's network (px105): kmain_console,
+# tests/mpx4-console-net — the console's network (pax#312): kmain_console,
 # the kernel every shipped image boots, starts the stack as kmain_session
 # does, takes its address as the image's /etc/pax-net says (a DHCP lease,
 # or a static address), and never lets a missing or silent network stop
@@ -19,7 +19,7 @@
 #            gateway 10.0.2.2 dns 10.0.2.3`
 #   none     no network device at all; /etc/pax-net `dhcp`
 #   nofile   no network device and no /etc/pax-net: every line but the
-#            network's is what the console printed before px105
+#            network's is what the console printed before pax#312
 #   nolink   igb on QEMU's user network with its link down before the
 #            kernel starts: the machine starts paused (-S) with a second
 #            monitor on a unix socket, which takes `cont` and, 0.3 s later,
@@ -38,7 +38,7 @@
 #            a 2-minute lease, T1 10 s), the kernel booted with `quiet`;
 #            /etc/pax-net `dhcp`; the list waits past T1
 #   https    igb on QEMU's user network; den at the images' pin
-#            (user/den.pin since px104, R-px104-8; R-px105-2 B's own pin
+#            (user/den.pin since pax#313, R-px104-8; R-px105-2 B's own pin
 #            retired into it, built by tools/mkden) clones over https
 #            from den's own smart-HTTP
 #            fixture on this host's loopback, reached at 10.0.2.2
@@ -160,7 +160,7 @@ if [ -z "$images" ]; then
     say "  program: bin/netstate $(sha256_of "$work/net/netstate") $(wc -c < "$work/net/netstate" | tr -d ' ') bytes"
     case " $ways " in
         *" https "*)
-            # R-px105-2 B, retired by px104 (R-px104-8): den at the images'
+            # R-px105-2 B, retired by pax#313 (R-px104-8): den at the images'
             # pin, its tree for den's own fixture, and the run list's indir.
             "$PAX_ROOT/tools/mkden" "$work/den-https" > "$work/den-https.txt" 2>&1 \
                 || { tail -n 20 "$work/den-https.txt" >&2; why+=" tools/mkden (user/den.pin);"; }

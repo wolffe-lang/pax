@@ -1,7 +1,7 @@
-# tests/mpx6-nvme.d/names.sh — the names session (px75): run by pelt
+# tests/mpx6-nvme.d/names.sh — the names session (pax#215): run by pelt
 # (/bin/sh) as PAX's pid 1 and as the Linux guest's command
 # (tools/linux-nodes), the same programs, on the same disks: vda a 64 MiB
-# GPT disk (px79's A: vda1 16 MiB with no file system, vda2 32 MiB of
+# GPT disk (pax#168's A: vda1 16 MiB with no file system, vda2 32 MiB of
 # ext2) on virtio, and a copy of it on QEMU's NVMe controller (nvme0n1).
 # Each `== <section>` line starts what tests/mpx6-nvme.d/compare holds to
 # the guest's.

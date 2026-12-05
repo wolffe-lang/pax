@@ -1,4 +1,4 @@
-# tests/mpx6-nvme.d/single.sh — a single queue pair granted (px75): QEMU's
+# tests/mpx6-nvme.d/single.sh — a single queue pair granted (pax#215): QEMU's
 # controller with `max_ioqpairs=1` (Set Features, Number of Queues,
 # answers one SQ and one CQ), the sizes session of names.sh on the same
 # disk: its every answer the guest's (names'). QEMU 8.2, CI's, has no

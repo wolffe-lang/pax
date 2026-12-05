@@ -10,7 +10,7 @@ disk=$out/installed.img
 [ ! -e "$disk" ] || die 'installed.img already exists; use a fresh image directory'
 truncate -s 1073741824 "$disk"
 blank=$(sha256_of "$disk")
-# px90: since px78 pax-install writes only to a disk on the install
+# pax#279: since pax#245 pax-install writes only to a disk on the install
 # allow-list; the live ISO has no stick's /pax/install-targets, so the
 # session names its one target by the serial QEMU gives it (a virtio disk
 # shows no model), as tests/mpx6-install.d/install.py does.
@@ -54,7 +54,7 @@ with source.open('rb') as f:
             out.write(chunk);remaining-=len(chunk)
 PY
 e2fsck -fn "$out/installed-root.img" > "$out/installed-root.fsck.log" 2>&1
-# px162: the image installs its default root, ext3: a journal Linux's tools read as mke2fs's.
+# pax#481: the image installs its default root, ext3: a journal Linux's tools read as mke2fs's.
 dumpe2fs -h "$out/installed-root.img" > "$out/installed-root.dumpe2fs" 2>&1
 grep -Eq '^Filesystem features:.*\bhas_journal\b' "$out/installed-root.dumpe2fs" || die 'the installed root has no journal (ext3 is the default)'
 grep -Eq '^Total journal blocks: +4096$' "$out/installed-root.dumpe2fs" || die 'the installed root journal is not 4096 blocks'

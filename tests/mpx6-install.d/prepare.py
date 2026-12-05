@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     (p/'games/pack.engine.source.tar.gz').write_bytes(b'fixture engine source with its licence')
     (p/'games.txt').write_text('pack '+'a'*40+' '+h(p/'games/pack.source.tar.gz')+' pack 0755 '+'b'*40+' '+h(p/'games/pack.engine.source.tar.gz')+'\n')
     (p/'games.sha256').write_text(h(p/'games/pack')+'  pack\n')
-    # px106 (R-px106-6 B3): the installer's user in group sudo (gid 27), the rest of /etc/group byte for byte.
+    # pax#324 (R-px106-6 B3): the installer's user in group sudo (gid 27), the rest of /etc/group byte for byte.
     def groups(text, name='wolf'):
         f=w/'group.case'; f.write_text(text)
         r=subprocess.run([program,'groups',f,name],capture_output=True,text=True)
@@ -55,8 +55,8 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     row('I-sudo-group-gid-taken',(rc,out)==(3,'refused: gid_taken\n'),'gid 27 held by a group not named sudo: refused by name, nothing merged ('+repr(out)+')')
     rc,out=groups('root:x:0:\nsudo:x:28:\nwolf:x:1000:\n')
     row('I-sudo-group-other-gid',(rc,out)==(3,'refused: sudo_gid\n'),'a sudo line at another gid: refused by name ('+repr(out)+')')
-    # px112 (R-px112-9, C): the stick's burrowd listens on loopback; an install writes the LAN's line.
-    # px116 (pax#334): the stick's text as the dev image has it, tools/system-env's, its SetEnv line
+    # pax#340 (R-px112-9, C): the stick's burrowd listens on loopback; an install writes the LAN's line.
+    # pax#343 (pax#334): the stick's text as the dev image has it, tools/system-env's, its SetEnv line
     # /etc/shrc's exports: an install keeps that line, so the installed system's commands over ssh
     # have the console's variables (I-burrowd-setenv-*).
     repo=Path(__file__).resolve().parents[2]
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     before={str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}
     for game in ['yes','no']:
         out=w/game
-        # px162: yes is the default root (ext3), no the named ext2 one
+        # pax#481: yes is the default root (ext3), no the named ext2 one
         profile='ext3' if game=='yes' else 'ext2'
         r=subprocess.run([program,s,p,out,'alice',game,profile],capture_output=True,text=True)
         assert r.returncode==0,(r.stdout,r.stderr)
@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
             'the installed burrowd_config keeps the stick\'s one SetEnv line, /etc/shrc\'s exports ('+repr(setenv)+')')
         print('PASS I-account-games-'+game+': named user, uid/gid 1000, in group sudo (27), root shell unchanged, payload omitted, complete game and engine source on yes')
     assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
-    # px114 (pax#329): a source holding what a live system writes while it runs (the census,
+    # pax#332 (pax#329): a source holding what a live system writes while it runs (the census,
     # notes/px114/census.txt): the prepared tree, its attrs and the manifest it is installed with
     # hold none of it; package state under /var/lib is carried.
     runtime=['/var/lib/dhcp/pax.lease','/etc/resolv.conf','/.sh_history','/.local/share/lope/store','/var/log/sudo.log','/Trash/files/x']
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
         x=s/rel
         shutil.rmtree(x) if x.is_dir() else x.unlink()
     assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
-    # gm01: the engine's source is held to its digest like the game's
+    # pax#209: the engine's source is held to its digest like the game's
     good=(p/'games/pack.engine.source.tar.gz').read_bytes()
     (p/'games/pack.engine.source.tar.gz').write_bytes(good+b'x')
     r=subprocess.run([program,s,p,w/'engine','alice','yes'],capture_output=True,text=True)

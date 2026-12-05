@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-yew — px58: yew, the modal terminal editor in wolf
+# tests/mpx5-yew — pax#111: yew, the modal terminal editor in wolf
 # (user/yew.pin, tools/mkyew), on PAX's console: what it asks of the
 # terminal, asked by a probe (user/termwolf), and the editor itself typed
 # a session as `pax`. Every row is held to the same static binaries on a
@@ -41,14 +41,14 @@
 #   Y1 the probe as root and as `pax`: every line the container's but the
 #      named rows (the gap table's divergent rows), and those PAX's
 #      recorded answer; its status 0.
-#   Y2 the escape classes on the halted screen: (px59) the screendump
+#   Y2 the escape classes on the halted screen: (pax#117) the screendump
 #      equals tools/screen-ref's picture of the boot's serial bytes, pixel
 #      for pixel and cell for cell — screen-ref draws each class as a
 #      Linux VT does, held to the VT's own cells by tests/mpx5-screen
-#      (px58's row read every class but CR, LF and SGR 1 7 31 91 41 39 49
-#      as dropped: px59 serves them).
+#      (pax#111's row read every class but CR, LF and SGR 1 7 31 91 41 39 49
+#      as dropped: pax#117 serves them).
 #   Y3 the keyboard's keys (`termwolf ps2`): the arrows, Home, End, PgUp,
-#      PgDn, Insert and Delete, (px59) the function keys, the modified
+#      PgDn, Insert and Delete, (pax#117) the function keys, the modified
 #      arrows and editing keys, Shift's and Ctrl's function keys, left
 #      Alt as ESC, right Alt, and the keys the VT gives nothing for. The
 #      measured VT's bytes (notes/px59/vt2.rows) are used except for bare
@@ -58,12 +58,12 @@
 #      all; notes.txt reads alpha, beta, gamma, delta on both.
 #   Y5 per boot: -ENOSYS only for set_robust_list (273) and rseq (334);
 #      no `refused:` line; init ended, status 0; halted.
-#   Y6 (px59) yew suspended and continued: user/console/yew-tstp.keys
+#   Y6 (pax#117) yew suspended and continued: user/console/yew-tstp.keys
 #      (`G`, C-z — yew restores the terminal and stops itself with
 #      SIGTSTP —, `jobs`, `fg` — SIGCONT: yew takes raw mode and the
 #      alternate screen again and redraws —, `:q`) over COM1, the bytes
 #      byte-identical to the container's; the shell's `Stopped` on both.
-#   Y7 (px59) yew from the keyboard: user/console/yew.keys typed at the
+#   Y7 (pax#117) yew from the keyboard: user/console/yew.keys typed at the
 #      PS/2 keyboard (tools/ps2-session through a second monitor), so the
 #      window is the screen's 50 by 160 (kernel/console's `typed_at`) and
 #      yew's DA1 is answered by the screen; the bytes byte-identical to
@@ -72,7 +72,7 @@
 #      A resize under yew is not a VT's: a VT's grid changes only with
 #      its font or mode, which no program here asks; TIOCSWINSZ and
 #      SIGWINCH are Y1's (served).
-#   Y9 (px117) the mouse under yew: the session typed at the USB keyboard
+#   Y9 (pax#346) the mouse under yew: the session typed at the USB keyboard
 #      (so the window is the screen's grid), a right press and release on
 #      QEMU's usb-tablet over yew's document (tools/pointer-session --yew):
 #      yew asks for button-event tracking in the SGR encoding (1002, 1006),
@@ -159,7 +159,7 @@ fi
 
 PKEYS=$PAX_ROOT/user/console/termwolf.keys
 YKEYS=$PAX_ROOT/user/console/yew.keys
-TKEYS=$PAX_ROOT/user/console/yew-tstp.keys # px59
+TKEYS=$PAX_ROOT/user/console/yew-tstp.keys # pax#117
 BORE="env cat" # boreutils in the session image (user/boreutils.pin)
 PRUNS=("/bin/termwolf" "/bin/as 1000 1000 /bin/termwolf" "/bin/termwolf ps2" "/bin/termwolf screen")
 SRUN="/bin/as 1000 1000 /bin/env HOME=/home/pax /bin/sh -i -m"
@@ -201,7 +201,7 @@ linux_side() { # dir -> reasons on stdout
     else
         printf ' tools/linux-tree session;'
     fi
-    # px59: Y6's keys, and Y4's at the screen's 50 by 160 (Y7)
+    # pax#117: Y6's keys, and Y4's at the screen's 50 by 160 (Y7)
     if "$PAX_ROOT/tools/linux-tree" --root "$1/session" --keys "$TKEYS" --prompt '$ ' --argv0 "$2" --size 128m --rdev --nsproc \
         --owners "$1/owners" "$1/linux/session-tstp.tty" -- "${@:2}"; then
         say "  linux session-tstp: $(wc -c < "$1/linux/session-tstp.tty" | tr -d ' ') bytes, status $(cat "$1/linux/session-tstp.tty.rc")"
@@ -295,7 +295,7 @@ if [ -z "$images" ]; then
         exit "$fail"
     fi
 fi
-# px117: Y9, a right click on the tablet opens yew's document menu.
+# pax#346: Y9, a right click on the tablet opens yew's document menu.
 pointer_row() { # tier leg
     local id="$1 $2 session-pointer" iso=$images/$1/session.iso o=$PAX_BUILD/mpx5-yew-$1-$2-pointer
     if [ ! -f "$iso" ]; then
@@ -380,7 +380,7 @@ named = {
     b"O: OLCUC set:": b"O: OLCUC set: ab\r\ncd\r|\r",
 }
 if who == "root":
-    # Before any key, PAX's console is its screen's grid (px19, pax#68).
+    # Before any key, PAX's console is its screen's grid (pax#21, pax#68).
     named[b"W: before anything is typed:"] = b"W: before anything is typed: TIOCGWINSZ 0, 50 rows 160 columns; os_term_size 50 160\r"
     named[b"W: set back:"] = b"W: set back: 0; reads back 50 by 160; SIGWINCH: true\r"
 def tag(recs):
@@ -408,7 +408,7 @@ PY
 
 # The keyboard's keys (Y3): this suite's second monitor sends them once
 # `ps2> ` is on the serial log: the arrows, Home, End, PgUp, PgDn,
-# Insert, Delete (px58), then (px59) F1-F12, modified arrows and editing
+# Insert, Delete (pax#111), then (pax#117) F1-F12, modified arrows and editing
 # keys, Shift's and Ctrl's function keys, left Alt with a key, right Alt
 # with an arrow, three keys that remain silent (Shift+PgUp, Alt+F1 and
 # Shift+Ctrl+F1), then Alt+Shift+a and `.`. Bytes are the measured VT's,
@@ -643,7 +643,7 @@ for leg in $legs; do
         fi
         hrc=0
         # The halted screen is kept (no row reads it: yew's frames on PAX's
-        # screen, CUP and the alternate screen dropped; px59's to serve).
+        # screen, CUP and the alternate screen dropped; pax#117's to serve).
         PAX_TYPE_PAUSE=${PAX_YEW_PAUSE:-6} "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 1200 --qemu -m --qemu 512M \
             --elf "$elf" --marker 'halt|PANIC .*' --type "$YKEYS" --prompt '$ ' \
             --cmd "screendump $PAX_BUILD/mpx5-yew-$tier-$leg-session.ppm" "$iso" >"$log.verdict" 2>&1 || hrc=$?
@@ -673,7 +673,7 @@ sys.exit(0 if want in d else 1)' "$f" || why+=" ${f##*/}: cat notes.txt is not a
         [ "$hrc" = 0 ] || why+=" not halted ($(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict"));"
         [ -z "$why" ] && say "PASS Y5 $id: -ENOSYS only for 273 and 334; nothing refused by name; init ended, status 0; $(tail -n 1 "$log.verdict")" || bad "Y5 $id:$why"
 
-        # px59: Y6, yew suspended and continued, over COM1.
+        # pax#117: Y6, yew suspended and continued, over COM1.
         id="$tier $leg session-tstp"
         log=$PAX_BUILD/mpx5-yew-$tier-$leg-session-tstp.serial.log
         rm -f "$log" "$log.verdict"
@@ -693,7 +693,7 @@ sys.exit(0 if want in d else 1)' "$f" || why+=" ${f##*/}: cat notes.txt is not a
         [ "$hrc" = 0 ] || why+=" not halted ($(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict"));"
         [ -z "$why" ] && say "PASS Y6 $id: C-z stops yew, fg continues it; $(wc -c < "$out" | tr -d ' ') bytes byte-identical to the container's ($(sha256_of "$out" | cut -c1-12)…), 'Stopped' on both; Y5's ends" || bad "Y6 $id:$why"
 
-        # px59: Y7, the session typed at the keyboard, the screen's 50 by 160.
+        # pax#117: Y7, the session typed at the keyboard, the screen's 50 by 160.
         id="$tier $leg session-kbd"
         log=$PAX_BUILD/mpx5-yew-$tier-$leg-session-kbd.serial.log
         sock=$PAX_BUILD/mpx5-yew-$tier-$leg-kbd.mon2

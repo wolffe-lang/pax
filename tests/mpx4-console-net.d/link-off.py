@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/mpx4-console-net.d/link-off.py SOCKET LOG — the no-link way's
-second QEMU monitor (px105).
+second QEMU monitor (pax#312).
 
 The machine was started paused (-S) with a human monitor on the unix
 socket SOCKET (`-chardev socket,…,server=on,wait=off -mon

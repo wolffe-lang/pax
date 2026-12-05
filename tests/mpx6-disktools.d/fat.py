@@ -96,7 +96,7 @@ assert listing(own) == listing(ref), (listing(own), listing(ref))
 fsck(own)
 passed("ESP tree: exact mdir recursive listing and all file bytes both directions")
 
-# px93: `replace` gives an existing file new bytes (pax-install --upgrade's
+# pax#296: `replace` gives an existing file new bytes (pax-install --upgrade's
 # kernel, Limine and limine.conf): a new chain written first, the entry
 # moved in its one sector, the old chain freed last. Larger, smaller and
 # empty in turn; no lost cluster for fsck.fat; the other files' bytes kept.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# session — a session's own lines from a serial log (px75,
+# session — a session's own lines from a serial log (pax#215,
 # tests/mpx6-nvme; tests/mpx6-nodes.d/session's rule, with kernel/nvme's
 # lines among the kernel's own):
 #
@@ -25,7 +25,7 @@ import sys
 
 # kernel/nvme's lines are known by their shapes (a controller's line, a
 # command's failure, a refusal), never by the `nvme0n1: ` a program's own
-# line may start with (px79's probe prints `nvme0n1: dev 259:0 …`); the
+# line may start with (pax#168's probe prints `nvme0n1: dev 259:0 …`); the
 # other modules' by their prefixes, at the start of a line or inside one
 # (a kernel line that landed while a process had not finished its line).
 NVME = r"nvme[0-9]+: [0-9a-f]{4}:[0-9a-f]{4} at |nvme[0-9]+n[0-9]+: (READ|WRITE|FLUSH|refused|a request) |nvme: refused"
@@ -37,7 +37,7 @@ def lines(path):
     try:
         raw = open(path, "rb").read()
     except OSError as e:
-        # pax#241 (px78): a guest that left no log is a named failure, not a traceback
+        # pax#241 (pax#245): a guest that left no log is a named failure, not a traceback
         sys.exit("FAIL the guest left no log: %s (%s)" % (path, e.strerror))
     b = raw.replace(b"\r", b"")
     b = re.sub(rb"\x1b\[[0-9;?=<>]*[A-Za-z]", b"", b)

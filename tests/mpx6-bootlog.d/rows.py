@@ -1,4 +1,4 @@
-"""tests/mpx6-bootlog.d/rows.py — px118's rows (tests/mpx6-bootlog's header has each).
+"""tests/mpx6-bootlog.d/rows.py — pax#344's rows (tests/mpx6-bootlog's header has each).
 
     rows.py WORK KERNEL.elf FIRMWARE...
 

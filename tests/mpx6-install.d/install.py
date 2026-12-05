@@ -12,20 +12,20 @@ import subprocess
 import sys
 import time
 
-# px162: the guided summary's second line for the default (ext3) root, and ext2's, named
+# pax#481: the guided summary's second line for the default (ext3) root, and ext2's, named
 EXT3_NOTICE='The root file system is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2 without a journal.'
 EXT2_NOTICE='The root file system is ext2 without a journal.'
 
 repo,lane,work=map(Path,sys.argv[1:4]);games,name=sys.argv[4:6]
 fault=os.environ.get('PAX_INSTALL_FAULT','')
-# px162: the root's profile. ext3 is pax-install's default (no flag, a token ending ` ext3`); ext2 is
+# pax#481: the root's profile. ext3 is pax-install's default (no flag, a token ending ` ext3`); ext2 is
 # named (--ext2-preview, the token every earlier installer took). The fault rows keep ext2's path but
 # the guided cancel-words row (the default's summary) and the ext3-small ones: an ext3 root under
 # 64 MiB, refused by name in each mode before any write.
 small_ext3=fault in ('ext3-small-dryrun','ext3-small-install','ext3-small-guided')
 profile=os.environ.get('PAX_INSTALL_PROFILE','') or ('ext2' if fault and not small_ext3 and fault!='cancel-words' else 'ext3')
 assert profile in ('ext2','ext3')
-used=os.environ.get('PAX_INSTALL_USED','') # px86: a used target (tools/used-disk)
+used=os.environ.get('PAX_INSTALL_USED','') # pax#263: a used target (tools/used-disk)
 guided=os.environ.get('PAX_INSTALL_GUIDED','')=='1' or fault in ('cancel-words','ext3-small-guided')
 full_tree=len(sys.argv)>6 and sys.argv[6]=='full'
 assert games in ['yes','no'] and name in ['vdb','vdc']
@@ -84,7 +84,7 @@ os.symlink('../proc/self/mounts',source/'etc/mtab')
 (source/'usr/share/tunes/readme').write_text('persistent lope test directory\n')
 payload=work/'payload';(payload/'games').mkdir(parents=True)
 shutil.copyfile(repo/'user/install/games.txt',payload/'games.txt')
-# gm01: every game tools/mkgames built, with its source and its engine's
+# pax#209: every game tools/mkgames built, with its source and its engine's
 for row in (repo/'user/install/games.txt').read_text().splitlines():
     if row.strip() and not row.startswith('#'):
         g=row.split()[0]
@@ -115,7 +115,7 @@ if fault=='wrong-token':token+='-WRONG'
 flag=' --ext2-preview' if profile=='ext2' else ''
 (work/'profile').write_text(profile+'\n')
 script=work/'install.sh'
-# px78: the target is named on an install allow-list by its serial (the
+# pax#245: the target is named on an install allow-list by its serial (the
 # virtio disk's GET_ID string, QEMU's serial=; a virtio disk shows no model).
 serial='PX71-'+name.upper()
 (work/'allow-list').write_text(f'# px71 rig: the target alone\nmodel= serial={serial}\n')
@@ -127,12 +127,12 @@ if fault=='ext3-small-dryrun':
                       'echo INSTALL-EXIT-$?\n')
 if guided:
     script.write_text(f'/bin/pax-install{flag} --seed {seed} --source /source --payload /payload {allow}\necho INSTALL-EXIT-$?\n')
-    # px106: after the word, the password questions for root and pax, each n (both left locked)
+    # pax#324: after the word, the password questions for root and pax, each n (both left locked)
     (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\nyes\nn\nn\nno\n')
     if fault=='ext3-small-guided':
         # The plan is made after the user and games answers: refused there, nothing asked after.
         (work/'keys').write_text(('2' if name=='vdb' else '3')+'\npax\n'+('y' if games=='yes' else 'n')+'\n')
-# px78b (R-P6-confirm): every answer but yes cancels at the one
+# pax#255 (R-P6-confirm): every answer but yes cancels at the one
 # confirmation, the target byte-identical: one boot, one guided run each.
 words=['y','YES','q','',token]
 if fault=='cancel-words':
@@ -141,7 +141,7 @@ if fault=='cancel-words':
 if fault=='cancel':script.write_text(f"printf 'q\\n' | /bin/pax-install --seed test {allow}\necho INSTALL-EXIT-$?\n")
 if fault=='missing-tool':script.write_text(script.read_text().replace('--payload /payload','--payload /payload --tool-dir /missing'))
 if used:
-    # px86: a used disk's identity names its old partitions (inventory.lu's
+    # pax#263: a used disk's identity names its old partitions (inventory.lu's
     # topology), so the scripted path takes the token from --dry-run, as
     # docs/BOOT.md's scripted invocation does; the host checks it below.
     common=f'--target {name} --seed {seed} --user pax --games {games} --source /source --payload /payload {allow}'
@@ -168,7 +168,7 @@ run([repo/'tools/mkinitramfs',work/'init.cpio',*args])
 run([repo/'tools/mkimage','--conf',repo/'boot/limine-initramfs.conf','--add',work/'init.cpio','initramfs.cpio',kernel,work/'boot.iso'])
 with (work/'source-guard.img').open('wb') as f:f.truncate(8*1024*1024)
 with (work/'target.img').open('wb') as f:f.truncate(capacity)
-# px86: a used target (tools/used-disk): an old GPT and old file systems
+# pax#263: a used target (tools/used-disk): an old GPT and old file systems
 # where PAX's partitions go, the first at sector 2048, as the 860 was.
 if used:
     assert not fault and not guided,'a used target is the unattended install'
@@ -179,7 +179,7 @@ cmd=[repo/'tools/qemu-halt','--accel','tcg','--firmware',os.environ.get('PAX_INS
      '--serial',work/'install.serial','--marker','halt','--qemu','-m','--qemu','1536M','--drive',str(work/'source-guard.img')+',ro']
 if name=='vdc':cmd+=['--drive',str(work/'source-guard.img')+',ro']
 if guided:cmd+=['--type',work/'keys','--prompt','pax-install> ']
-# px76: no COM1 (the reference desktop has none); the transcript is PAX's own, from memory.
+# pax#236: no COM1 (the reference desktop has none); the transcript is PAX's own, from memory.
 if os.environ.get('PAX_INSTALL_NOSERIAL','')=='1':
     assert not guided,'the serial-less row is the unattended install'
     cmd.insert(1,'--no-serial')
@@ -188,7 +188,7 @@ if sparse_zeroes:
     cmd+=['--qemu','-drive','--qemu',f'file={work/"target.img"},if=none,id=bigroot,format=raw,detect-zeroes=unmap,discard=unmap',
           '--qemu','-device','--qemu',f'virtio-blk-pci,drive=bigroot,serial={serial}']
 else:
-    # px84 (R-px84-1 A): a 4Kn target, 4096-byte logical sectors, refused by name.
+    # pax#231 (R-px84-1 A): a 4Kn target, 4096-byte logical sectors, refused by name.
     cmd+=['--drive',str(work/'target.img')+(',ro' if fault=='readonly' else '')+';serial='+serial+(',logical_block_size=4096,physical_block_size=4096' if fault=='4kn' else '')]
 cmd+=[work/'boot.iso']
 t=time.monotonic();p=run(cmd,False);install_seconds=time.monotonic()-t
@@ -218,7 +218,7 @@ if fault:
     assert sha(work/'source-guard.img')==guard
     if fault in ['missing-boot','corrupt-boot','readonly','cancel','cancel-words','wrong-token','4kn']:
         assert sha(work/'target.img')==blank,'prewrite refusal changed target'
-        # px78: a read-only disk is refused before the allow-list is read, by name.
+        # pax#245: a read-only disk is refused before the allow-list is read, by name.
         expected={'missing-boot':'stopped: io','corrupt-boot':'corrupt_asset','readonly':'refused: read-only: /dev/vdb','cancel':'cancelled','cancel-words':'cancelled','wrong-token':'unconfirmed','4kn':'pax-install: refused: sector_size'}[fault]
         assert expected in s,s[-8000:]
         if fault=='cancel-words':
@@ -258,7 +258,7 @@ if used and 'INSTALL-EXIT-0' not in s:
     print(f'FAIL I-used-{used}: the install onto the used disk stopped: '+' | '.join(why)[-3000:],flush=True)
     sys.exit(1)
 if 'INSTALL-EXIT-0' not in s:
-    # px162: the failed install's row at column 0, with the installer's own words (a plant's red names it)
+    # pax#481: the failed install's row at column 0, with the installer's own words (a plant's red names it)
     flat=s.replace('\r','')
     said=[l.strip() for l in flat.splitlines() if 'pax-install:' in l or ('phase ' in l and 'failed' in l)]
     # I-boot-files only when a boot file's own check failed (`phase verify-boot-N: failed`); the earlier rule, any
@@ -268,7 +268,7 @@ if 'INSTALL-EXIT-0' not in s:
     print(flat[-18000:],flush=True)
     sys.exit(1)
 assert sha(work/'source-guard.img')==guard
-# px88 (pax#248): the two peak lines read getrusage's ru_maxrss, RUSAGE_SELF
+# pax#275 (pax#248): the two peak lines read getrusage's ru_maxrss, RUSAGE_SELF
 # and RUSAGE_CHILDREN, in KiB: more than 1 MiB and less than the guest's
 # 1536 MiB, never `unavailable`.
 peaks={}
@@ -313,7 +313,7 @@ with (work/'root.img').open('rb') as f:
     expected_ipg=((root_bytes//ratio+groups-1)//groups+15)//16*16
     assert ipg==expected_ipg and struct.unpack_from('<I',sb,0)[0]==groups*expected_ipg,'I-density'
 print(f'PASS I-density: root {root_bytes} bytes; {groups*ipg} inodes; ratio {ratio}',flush=True)
-# px162: the installed root is the profile the plan named, as Linux's own tools read it.
+# pax#481: the installed root is the profile the plan named, as Linux's own tools read it.
 geometry=(work/'root.geometry').read_text(errors='replace')
 compat=struct.unpack_from('<I',sb,92)[0]
 why=[]

@@ -1,4 +1,4 @@
-//! mkshadow (px106, a test helper; never in an image): /etc/shadow lines
+//! mkshadow (pax#324, a test helper; never in an image): /etc/shadow lines
 //! for the password sessions of tests/mpx5-sudo, from passwords the suite
 //! makes at run time. Reads `NAME PASSWORD` lines on standard input and
 //! prints `NAME:HASH:DAY:0:99999:7:::` for each, the hash made by
@@ -18,7 +18,7 @@
 //! neither saturated (log2 N and N swapped in scrypt.memory) nor short of
 //! it; `check ok`, else exit 1.
 //!
-//! `mkshadow --time NLOG2 R P` (the cost row, px106 R-px106-5): makes a
+//! `mkshadow --time NLOG2 R P` (the cost row, pax#324 R-px106-5): makes a
 //! `$7$` string at N = 2^NLOG2, r = R, p = P three times and prints the
 //! wall milliseconds of each by the monotonic clock, as
 //! `cost NLOG2 R P ms A B C`.

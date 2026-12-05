@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# echo-host — the host's end of tests/mpx6-latency's network leg (px131).
+# echo-host — the host's end of tests/mpx6-latency's network leg (pax#399).
 #
 #   echo-host.py PORT FWD REPORT
 #
@@ -16,14 +16,14 @@
 #   hostnet LOAD: n N p50 U p99 U max U lost K
 #
 # (U in microseconds; lost: no answer within 10 s, 1 s in a flood; one still in flight at
-# the window's end is neither). In the window of a load named `flood` (and of `ctl`, px131e: a
+# the window's end is neither). In the window of a load named `flood` (and of `ctl`, pax#434: a
 # command over a unix socket beside the same stream) it
 # pings as fast as the guest answers, FLIGHT datagrams in flight at once
 # (the CPU-bound process's share under a stream of device wake-ups is the
 # row's; each round trip is counted from when it was sent): the saturating
 # flood, whose rate this host's CPUs set. In the window of `flood:R` it
 # offers R datagrams a second, each on its own schedule whatever the
-# answers (px131: the offered flood); one this host could not send within
+# answers (pax#406: the offered flood); one this host could not send within
 # LATE of when it was due is not sent at all, so a stalled host offers less
 # rather than a burst. After either flood's window the line also says
 # `sent S secs D` (the datagrams sent in the window and its seconds), so

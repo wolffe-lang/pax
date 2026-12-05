@@ -1,4 +1,4 @@
-/* sysret-ss.c - B17 (px112, pax#340): the stack segment ring 3 holds after
+/* sysret-ss.c - B17 (pax#340): the stack segment ring 3 holds after
    a system call, and after interrupts taken in ring 3.
 
    PAX returns from a system call by SYSRETQ, which loads SS from STAR's

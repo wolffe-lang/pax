@@ -8,7 +8,7 @@
 # Steps, per tier (native, release):
 #   1.   inputs: tests/mkw.d/kernel/{kmain.lu,kmain_trap.lu,wolf.pkg} and
 #        tests/mkw.d/boot/io.S (M-KW's kernels, frozen at 7840d79 when
-#        px01 grew kernel/; tests/mkw.d/README.md), boot/{start.S,
+#        pax#3 grew kernel/; tests/mkw.d/README.md), boot/{start.S,
 #        kernel.ld};
 #   2,3. tools/build-kernel: the object for x86_64-unknown-none, its
 #        assertions, the link (pax.elf), then tools/mkimage (the ISO);
@@ -104,7 +104,7 @@ if [ -z "$images" ]; then
     m6 wolf-checked-target '"verdict":"unsupported"' '"x-unsupported-construct":"the freestanding target x86_64-unknown-none"' \
         -- "$wolf" conform-run --json --checked --target x86_64-unknown-none kmain.lu
     # lupin 0.1.48 (kernel/wolf.pin): no `main` by name; `--target`
-    # names the freestanding target as unsupported (px10: 0.1.44 gave
+    # names the freestanding target as unsupported (pax#13: 0.1.44 gave
     # clap's "unexpected argument '--target'" until wolf-interp#182,
     # fixed in 0.1.46).
     m6 lupin '"verdict":"unsupported"' '"x-unsupported":"the program has no `main` in its root module' \

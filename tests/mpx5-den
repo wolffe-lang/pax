@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-den — px90: den, version control in wolf (user/den.pin,
+# tests/mpx5-den — pax#279: den, version control in wolf (user/den.pin,
 # tools/mkden; Track 16, M0-M4 at den 13bc2caa), preinstalled on PAX as
 # /bin/den with /bin/git a symbolic link to it (tools/install-den), typed
 # at the console's shell in a repository on the writable ext2 /home, held
@@ -71,13 +71,13 @@
 # (or a link) broken on both sides leaves D1 green and turns D2; a kernel
 # break of PAX's alone turns D1.
 #
-# px98, the console user: a second image, the same archive with su
+# pax#294, the console user: a second image, the same archive with su
 # (tools/mksu), boreutils' chmod, chown and stat, accounts root and `pax`
 # (1000:1000), and four logins as its /etc/pax-run: the installed system's
 # console login three times (the text pax-install writes as /etc/pax-login,
 # user/install/prepare.lu's `installed_login`, extracted by
 # tests/mpx5-den.d/login.py, never copied) and the live medium's
-# (user/usb-login.sh) once. px106: the installed login execs /bin/login,
+# (user/usb-login.sh) once. pax#324: the installed login execs /bin/login,
 # so the image carries it and an /etc/shadow with root's and pax's passwords
 # made at run time. tests/mpx5-den.d/login.py types at each
 # `login:` (pax, root, pax, root), each password, and at each prompt, with nothing
@@ -98,15 +98,15 @@
 # side: a Linux console login gives its terminal to the user, which no
 # container here reproduces.
 #
-# px100, den's remotes: a third image, den's archive with chmod, /etc/shrc
-# the exports of user/shrc (px104, R-px104-5: none names a service program
+# pax#307, den's remotes: a third image, den's archive with chmod, /etc/shrc
+# the exports of user/shrc (pax#313, R-px104-5: none names a service program
 # any more; tools/install-den puts den's two wrappers on PATH as
 # /bin/git-upload-pack and /bin/git-receive-pack, the names den's
 # transport runs when DEN_UPLOAD_PACK and DEN_RECEIVE_PACK are unset, as
 # the distribution's roots carry them) and its own run list, the console's
 # shell with ENV=/etc/shrc as root and then as `pax` (through `as`), each
 # typed user/console/den-remote.keys. Its kernel is REMOTE_KERNEL,
-# kmain_console since px105 (the console starts the stack; before it,
+# kmain_console since pax#312 (the console starts the stack; before it,
 # kmain_session, R-px100-2). In two
 # places, /tmp (the in-memory tree; a wrapper pair typed at the console,
 # written since boot) and the ext2 /home (the installed pair, as /etc/shrc
@@ -202,12 +202,12 @@ fi
 KEYS=$PAX_ROOT/user/console/den.keys
 DD=$here/mpx5-den.d
 BORE="cat env id ls mkdir readlink sha256sum" # boreutils in the image (user/boreutils.pin)
-LOGIN_BORE="chmod chown stat" # px98: and in the login image beside them
+LOGIN_BORE="chmod chown stat" # pax#294: and in the login image beside them
 RUNS=("/bin/sh -i -m" "/bin/as 1000 1000 /bin/env HOME=/home/pax /bin/sh -i -m")
 NAMES=(den-root den-user)
 WORKDIRS=(/home/den-root /home/pax)
 EPOCH=1700000000
-# px100: the remote session's keys, runs and kernel.
+# pax#307: the remote session's keys, runs and kernel.
 REMOTE_KEYS=$PAX_ROOT/user/console/den-remote.keys
 REMOTE_RUNS=("/bin/env ENV=/etc/shrc /bin/sh -i -m" "/bin/as 1000 1000 /bin/env HOME=/home/pax ENV=/etc/shrc /bin/sh -i -m")
 REMOTE_NAMES=(remote-root remote-user)
@@ -216,7 +216,7 @@ REMOTE_UIDS=(0 1000)
 # the network stack: kmain_console, the kernel of den's other images and of
 # every shipped image, started no kernel/ip, kernel/tcp or kernel/netd, so
 # `den daemon`'s loopback answered nothing there and the git:// clone at
-# prompt 73 never returned. px105: kmain_console starts the stack (loopback
+# prompt 73 never returned. pax#312: kmain_console starts the stack (loopback
 # only, with no device), so the remote session is the shipped kernel's.
 REMOTE_KERNEL=kmain_console
 
@@ -274,7 +274,7 @@ linux_side() { # dir -> reasons on stdout
             printf ' tools/linux-tree %s;' "${NAMES[$k]}"
         fi
     done
-    # px100: the remote sessions, from the remote image's tree (the
+    # pax#307: the remote sessions, from the remote image's tree (the
     # container's network namespace has its loopback, as PAX's does).
     for k in 0 1; do
         # shellcheck disable=SC2086 # the run line's words, as the kernel splits them
@@ -333,7 +333,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE $LOGIN_BORE cp > "$work/bore.txt" || why+=" tools/mkboreutils;"
     "$PAX_ROOT/tools/mkas" "$work/bin" > "$work/as.txt" || why+=" tools/mkas;"
     "$PAX_ROOT/tools/mksu" "$work/su" > "$work/su.txt" || why+=" tools/mksu;"
-    # px106: the installed login is /bin/login, asking a password: login and the test helper
+    # pax#324: the installed login is /bin/login, asking a password: login and the test helper
     # mkshadow (tools/mkauth), and root's and pax's passwords made now (never in the tree).
     "$PAX_ROOT/tools/mkauth" "$work/auth" login mkshadow > "$work/auth.txt" || why+=" tools/mkauth login mkshadow;"
     python3 -I -c 'import secrets; print("root", secrets.token_hex(6)); print("pax", secrets.token_hex(6))' > "$work/login.passwords"
@@ -350,7 +350,7 @@ if [ -z "$images" ]; then
     cp "$r/etc/localtime" "$r/usr/share/zoneinfo/UTC" 2>/dev/null || why+=" no zone;"
     for f in "$r"/bin/*; do
         [ -L "$f" ] && { say "  program: ${f#"$r"/} -> $(readlink "$f")"; continue; }
-        # px104: den's two service wrappers are scripts (#!/bin/sh).
+        # pax#313: den's two service wrappers are scripts (#!/bin/sh).
         case ${f##*/} in git-upload-pack|git-receive-pack) say "  script: ${f#"$r"/} $(sha256_of "$f")"; continue ;; esac
         x=$(static_ok "$f") || why+=" $x;"
         say "  program: ${f#"$r"/} $(sha256_of "$f") $(wc -c < "$f" | tr -d ' ') bytes"
@@ -367,12 +367,12 @@ if [ -z "$images" ]; then
     for f in "$r"/bin/*; do
         if [ -L "$f" ]; then args+=("/bin/${f##*/}->$(readlink "$f")"); else args+=("/bin/${f##*/}=$f:755"); fi
     done
-    # px100: den's service wrappers, where tools/install-den puts them.
+    # pax#307: den's service wrappers, where tools/install-den puts them.
     for f in "$r"/usr/libexec/den/*; do
         [ -f "$f" ] && args+=("/usr/libexec/den/${f##*/}=$f:755")
     done
     "$PAX_ROOT/tools/mkinitramfs" "$work/den.cpio" "${args[@]}" > "$work/den.initramfs.txt" || why+=" tools/mkinitramfs;"
-    # px100: the remote image's archive: den's, chmod, /etc/shrc the den
+    # pax#307: the remote image's archive: den's, chmod, /etc/shrc the den
     # lines of user/shrc (read from the shipped file, never copied) and its
     # own run list. Its staging tree is the Linux side's root as well.
     rr=$work/remote-root rwhy=
@@ -392,7 +392,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkinitramfs" "$work/remote.cpio" "${rargs[@]}" > "$work/remote.initramfs.txt" || why+=" tools/mkinitramfs (remote);"
     e=$(cpio_entry "$work/den.cpio" bin/git)
     [ "$e" = "120777 1 3 den" ] || why+=" the archive's bin/git is '$e', not a link to den (120777 1 3 den);"
-    # px98: the login image's archive: den's, its own runs, the accounts,
+    # pax#294: the login image's archive: den's, its own runs, the accounts,
     # su, the three utilities a login and its rows use, the installed
     # login as pax-install writes it and the live medium's.
     for f in "$work/su/su" "$work/bore/chmod" "$work/bore/chown" "$work/bore/stat"; do
@@ -435,7 +435,7 @@ if [ -z "$images" ]; then
             cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
-        # px100: the remote image, on REMOTE_KERNEL.
+        # pax#307: the remote image, on REMOTE_KERNEL.
         relf=$elf
         if [ "$REMOTE_KERNEL" != kmain_console ]; then
             log=$work/$tier/$REMOTE_KERNEL.build-kernel.log
@@ -565,7 +565,7 @@ PY
     [ -z "$why" ] && say "PASS D3 $id: the disk clean (e2fsck -fn); both repositories read back, the pack the session's bytes, git fsck --full clean and git's commits den's ($(git --version))" || bad "D3 $id:$why"
 }
 
-d4_rows() { # id halt-status [row: D4, or px100's R4]
+d4_rows() { # id halt-status [row: D4, or pax#307's R4]
     local why= ns rf pn row=${3:-D4}
     ns=$(sed -n -E 's/^user: (den|git) pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\2/p' "$norm" | sort -un | paste -sd' ' -)
     for x in $ns; do case $x in 273|334) ;; *) why+=" -ENOSYS for $x;" ;; esac; done
@@ -579,7 +579,7 @@ d4_rows() { # id halt-status [row: D4, or px100's R4]
     [ -z "$why" ] && say "PASS $row $1: -ENOSYS from den only for '${ns:-none}' (of 273 334); nothing refused by name; init ended, status 0; $(tail -n 1 "$log.verdict")" || bad "$row $1:$why"
 }
 
-# px98: L1-L5, the login image (tests/mpx5-den.d/login.py), on a fresh
+# pax#294: L1-L5, the login image (tests/mpx5-den.d/login.py), on a fresh
 # copy of the home disk.
 login_rows() { # tier leg
     local id="$1 $2" lhome llog limg=$images/$1/den-login.iso ovmf= line lrc=0 lfail=0
@@ -605,7 +605,7 @@ login_rows() { # tier leg
     [ "$lrc" = 0 ] || [ "$lfail" = 1 ] || bad "L5 $id: tests/mpx5-den.d/login.py exited $lrc"
 }
 
-# px100: R3, the home disk after the remote image's boot: each session's
+# pax#307: R3, the home disk after the remote image's boot: each session's
 # four repositories under WORKDIR/r, read back and held whole by Linux's
 # own git, the bare hub's main the id the session printed last.
 remote_disk_rows() { # id image session0 session1
@@ -637,7 +637,7 @@ PY
     [ -z "$why" ] && say "PASS R3 $id: the disk clean (e2fsck -fn); each session's src, hub.git, c2 and c3 read back, git fsck --full clean on each, the hub's main the session's ($(git --version))" || bad "R3 $id:$why"
 }
 
-# px100: R1-R4, the remote image (user/console/den-remote.keys as root,
+# pax#307: R1-R4, the remote image (user/console/den-remote.keys as root,
 # then as `pax`), on a fresh copy of the home disk.
 remote_rows() { # tier leg
     local tier=$1 leg=$2 id="$1 $2" rimg=$images/$1/den-remote.iso relf=$images/$1/$REMOTE_KERNEL.elf

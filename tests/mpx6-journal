@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-journal — the journal for `/` (px68, pax#150): an ext3 root
+# tests/mpx6-journal — the journal for `/` (pax#163, pax#150): an ext3 root
 # (tools/mkdisk --gpt --root --journal, the pinned mke2fs's format) that
 # kernel/journal writes through and replays, held to e2fsprogs' own
 # e2fsck, dumpe2fs and debugfs (tools/e2fs), to QEMU's own trace of the
@@ -214,7 +214,7 @@ static_ok() {
 }
 
 kernel_readable() {
-    # pax#241 (px78): PAX_LINUX=recorded takes the record, whatever kernel is readable
+    # pax#241 (pax#245): PAX_LINUX=recorded takes the record, whatever kernel is readable
     [ "${PAX_LINUX:-}" != recorded ] || return 1
     local k=${PAX_LINUX_KERNEL:-/usr/lib/modules/$(uname -r)/vmlinuz}
     [ -r "$k" ] || k=$(command ls -1 /usr/lib/modules/*/vmlinuz 2>/dev/null | command grep -v lts | tail -n 1)

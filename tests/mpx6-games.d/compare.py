@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx6-games' comparisons (gm01): PAX's screen, taken by QEMU's
+"""tests/mpx6-games' comparisons (pax#209): PAX's screen, taken by QEMU's
 `screendump`, held to the container's frame of the same game, cell by
 cell.
 
@@ -31,7 +31,7 @@ glyph with no pixel or every pixel lit).
       the glyph screen (G1): LOG's bytes from FROM to OFFSET through
       screen-ref's terminal hold each code point LIST names (font/
       games-glyphs.txt) one cell, in order, every other column, after a
-      line `gm01 glyphs`; the dump equals that picture pixel for pixel.
+      line `pax#209 glyphs`; the dump equals that picture pixel for pixel.
   compare.py probe LOG GAME LIST
       the game's `--probe-glyphs` table in LOG (its last run): every code
       point LIST names for GAME measured, each width 1.

@@ -46,14 +46,14 @@ output=io.StringIO()
 with contextlib.redirect_stdout(output): assert mod.main(['e2tree',str(root)])==0
 listing=output.getvalue();(work/'target.tree').write_text(listing)
 actual={x.split('\t')[0]:x.split('\t') for x in listing.splitlines()}
-# px162: the root's profile (install.py's), ext3 by default: its entry and its type in both texts.
+# pax#481: the root's profile (install.py's), ext3 by default: its entry and its type in both texts.
 profile=(work/'profile').read_text().strip() if (work/'profile').exists() else 'ext2'
 if profile=='ext3':
     config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype=ext3 rw\n'
 else:
     config=f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext2 developer preview\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={guid} rootfstype=ext2 rw\n'
 changes={'/boot/limine/limine.conf':config.encode(),'/etc/fstab':f'PARTUUID={guid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'.encode()}
-# px106: the installer makes its user (pax) a member of group sudo, gid 27, appended to the source's lines
+# pax#324: the installer makes its user (pax) a member of group sudo, gid 27, appended to the source's lines
 changes['/etc/group']=(source/'etc/group').read_bytes()+b'sudo:x:27:pax\n'
 changed_meta=set(changes)|{'/etc/passwd','/etc/group','/home/pax'}
 expected=set()
@@ -72,7 +72,7 @@ for p in sorted(source.rglob('*')):
         assert row[-1]==hashlib.sha256(content).hexdigest(),(path,row)
     for i in [8,9,10]:assert row[i]==('1700000000.000000000' if path in changed_meta else '0.000000000'),(path,row)
 allowed=expected|{'/lost+found'}
-# px93 (the contract's item 1): every fresh install writes its own manifest, an installer-generated file
+# pax#296 (the contract's item 1): every fresh install writes its own manifest, an installer-generated file
 # (user/install/manifest.lu): the image's identity and one row a listed path, each row held here to the
 # installed root (tools/e2tree's sha256), so the install can be upgraded with no baseline.
 listed=SourceFileLoader('px93_manifest',str(repo/'tools/install-manifest')).load_module().listed
@@ -97,7 +97,7 @@ for path,(k,mode,uid,gid,size,digest) in mrows.items():
     if k=='l':assert hashlib.sha256(row[-1][3:].encode()).hexdigest()==digest,(path,row,digest)
 assert {x for x in actual if listed(x)}<=set(mrows),{x for x in actual if listed(x)}-set(mrows)
 allowed|={'/etc/pax-install',mpath}
-# px106: /etc/shadow, root's, mode 0600, every account locked (a scripted install sets no password: root `*`,
+# pax#324: /etc/shadow, root's, mode 0600, every account locked (a scripted install sets no password: root `*`,
 # the others `!`), each line the day of the install and Ubuntu's ages
 allowed.add('/etc/shadow');row=actual['/etc/shadow']
 assert int(row[2],8)==0o600 and row[3:5]==['0','0'],('/etc/shadow',row)
@@ -105,7 +105,7 @@ stext,_e=run('debugfs','-R','cat /etc/shadow',root)
 assert re.fullmatch(r'root:\*:\d+:0:99999:7:::\npax:!:\d+:0:99999:7:::\n',stext.decode()),stext
 print('PASS I-shadow: /etc/shadow 0600 root\'s, root and pax locked; /etc/group\'s sudo line names pax')
 print(f'PASS I-manifest: /etc/pax-install/manifest, {len(mrows)} rows, every listed path of the root with its kind, mode, owner and bytes')
-# gm01: every game of games.txt, its binary, its source and its engine's
+# pax#209: every game of games.txt, its binary, its source and its engine's
 catalog=[r.split() for r in (repo/'user/install/games.txt').read_text().splitlines() if r.strip() and not r.startswith('#')]
 sums={w[1]:w[0] for w in (l.split() for l in (work/'payload/games.sha256').read_text().splitlines())}
 if games=='yes':

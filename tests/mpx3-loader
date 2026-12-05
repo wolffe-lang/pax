@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-loader — the ELF loader and the initramfs (px10, toward
+# tests/mpx3-loader — the ELF loader and the initramfs (pax#13, toward
 # M-PX3): static x86-64 Linux executables, read from a `newc` initramfs
 # Limine hands over as a module, run unmodified in ring 3 with the
 # psABI's initial stack, and print what they print on Linux.
@@ -35,7 +35,7 @@
 #      r--, rw-), none both w and x, and the entry readelf names.
 #   L4 refusals: hello-pie `dynamic program, not yet supported: none
 #      (ET_DYN with no PT_INTERP)`, hello-dyn `dynamic program, not yet
-#      supported: /lib64/ld-linux-x86-64.so.2` (px145: the interpreter
+#      supported: /lib64/ld-linux-x86-64.so.2` (pax#441: the interpreter
 #      named), hello32 `not ELFCLASS64 (a 32-bit file)`, hello-arm `not
 #      for x86-64 (e_machine)`, /etc/motd `not an ELF file`, /bin/nothing
 #      `no such file`: each `user: exec <path>: refused: <why>`, then
@@ -58,7 +58,7 @@
 #      (the system calls it made that PAX lacks, in order) are written
 #      to build/mpx3-loader-<tier>-<leg>.census.
 #
-#   L10 (px145) Arch's own dynamic programs, fetched by digest from the
+#   L10 (pax#441) Arch's own dynamic programs, fetched by digest from the
 #      Arch Linux Archive (tools/fetch-arch, mpx3-loader.d/arch.pins) and
 #      put in the initramfs at Arch's paths: the kernel refuses its
 #      loader, /usr/lib/ld-linux-x86-64.so.2 (ET_DYN, no PT_INTERP),
@@ -153,7 +153,7 @@ if [ -z "$images" ]; then
     # Not an ELF, and longer than an ELF header, so the magic is what
     # refuses it.
     printf 'PAX: this is /etc/motd, a text file in the initramfs, and not an ELF executable.\n' > "$work/user/motd"
-    # px145: Arch's own loader and bash, by digest (L10).
+    # pax#441: Arch's own loader and bash, by digest (L10).
     if "$PAX_ROOT/tools/fetch-arch" "$pins" "$work/user/arch" > "$work/user/arch.txt"; then
         sed 's/^/  arch: /' "$work/user/arch.txt" >&2
     else
@@ -377,7 +377,7 @@ ELF
         done
         [ -z "$why" ] && say "PASS L4 $id: six refusals by name (ET_DYN, PT_INTERP, ELFCLASS32, e_machine, not an ELF, no such file), nothing taken" || bad "L4 $id:$why"
 
-        # L10 (px145)
+        # L10 (pax#441)
         why=
         none='dynamic program, not yet supported: none (ET_DYN with no PT_INTERP)'
         lib64='dynamic program, not yet supported: /lib64/ld-linux-x86-64.so.2'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-scent.d/fixture.py DIR — px64: the text fixture the scent
+"""tests/mpx5-scent.d/fixture.py DIR — pax#137: the text fixture the scent
 session greps, generated (the same bytes every run): written into DIR,
 which the image carries as /usr/share/scent and the container's root as
 the same path. Each file is small enough to read on a console; big.txt
@@ -34,7 +34,7 @@ FILES = {
     # the runtime's abort on an argument that is not UTF-8 (scent's
     # not-yet-argv-bytes rows, wolf-lang#406/#904): pelt, a wolf program,
     # refuses byte FF in ANSI-C quoting (pelt#65), so the kernel passes it from
-    # this script's `#!` line (px56): scent is run with `-F<FF>`.
+    # this script's `#!` line (pax#105): scent is run with `-F<FF>`.
     "ff-arg": b"#!/bin/scent -F\xff\n",
     # a generated file: 5,000 rows, every third alpha.
     "big.txt": b"".join(b"row %04d %s\n" % (k, b"alpha" if k % 3 == 0 else b"beta") for k in range(1, 5001)),

@@ -1,4 +1,4 @@
-# tests/mpx6-nodes.d/nodes.sh — the block nodes' session (px79): run by
+# tests/mpx6-nodes.d/nodes.sh — the block nodes' session (pax#168): run by
 # pelt (/bin/sh) as PAX's pid 1 and as the Linux guest's command
 # (tools/linux-nodes), the same programs, on the same three disks: vda a
 # 64 MiB GPT disk (vda1 16 MiB with no file system, vda2 32 MiB of

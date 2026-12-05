@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""readwatch.py - count the guest's reads of its framebuffer (px87, pax#253).
+"""readwatch.py - count the guest's reads of its framebuffer (pax#272, pax#253).
 
     readwatch.py --elf KERNEL.elf --firmware bios|uefi --serial LOG --port N
                  [--cap N] [--timeout SECS] [--qemu-run PATH] IMAGE

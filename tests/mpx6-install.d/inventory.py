@@ -19,12 +19,12 @@ def digest(path):
         for b in iter(lambda: f.read(1024 * 1024), b''): h.update(b)
     return h.hexdigest()
 
-# px162: vda 256 MiB, so the default profile's dry-run (ext3: a root of 64 MiB at least) plans it.
+# pax#481: vda 256 MiB, so the default profile's dry-run (ext3: a root of 64 MiB at least) plans it.
 for n, mib in [('a', 256), ('b', 128)]:
     p = work / (n + '.img')
     with p.open('wb') as f: f.truncate(mib * 1024 * 1024)
 before = [digest(work / (n + '.img')) for n in ['a', 'b']]
-# px78: vda is named on the allow-list by its serial (GET_ID); vdb is
+# pax#245: vda is named on the allow-list by its serial (GET_ID); vdb is
 # read-only (refused before the list); vdc is not there.
 (work / 'allow').write_text('model= serial=PX71-INV-A\nmodel= serial=PX71-INV-B\n')
 a = '--allow-list /etc/pax-install-targets'

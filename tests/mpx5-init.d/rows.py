@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-init.d/rows.py — px124 (pax#352): the rows of tests/mpx5-init on
+"""tests/mpx5-init.d/rows.py — pax#466 (pax#352): the rows of tests/mpx5-init on
 one tier and firmware. The image's tree is tests/mpx5-init's (its files.txt);
 this program adds /etc/shadow (passwords made now, hashed by mkshadow on its
 standard input), makes the ISO and, for I13, a disk whose ext2 volume is `/`,

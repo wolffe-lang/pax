@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx7-mux — px125: what PAX already does for a terminal multiplexer
+# tests/mpx7-mux — pax#464: what PAX already does for a terminal multiplexer
 # (one server per user holding every pty, its clients over a Unix-domain
 # socket), and what its console draws for the multiplexer's client.
 #
@@ -24,7 +24,7 @@
 # in a throwaway container, tools/linux-tree), each difference named in
 # tests/mpx7-mux.d/ruled-IMAGE.txt; a `~` line is a measurement, held to
 # that file's bounds.
-#   screen user/elf/vtcases.c (px59's player) with tests/mpx7-mux.d/
+#   screen user/elf/vtcases.c (pax#117's player) with tests/mpx7-mux.d/
 #          cases.py's screens and queries, then `muxprobe keys` and
 #          `muxprobe paint`: typed at the PS/2 keyboard by tools/ps2-session,
 #          which takes each screen; tests/mpx7-mux.d/screen.py reads them
@@ -194,7 +194,7 @@ if [ -z "$images" ]; then
         x=$(static_ok "$f") || why+=" $x;"
         say "  program: ${f#"$work"/} $(sha256_of "$f") $(wc -c < "$f" | tr -d ' ') bytes"
     done
-    # The screen image (section B): px59's player with cases.py's records,
+    # The screen image (section B): pax#117's player with cases.py's records,
     # then `muxprobe keys` and `muxprobe paint`.
     python3 -I "$D/cases.py" "$work/screen.rec" "$work/screen.keys" || why+=" cases.py;"
     printf '%s\n' /bin/vtcases "/bin/muxprobe keys" "/bin/muxprobe paint $PAINT" > "$work/screen.run"

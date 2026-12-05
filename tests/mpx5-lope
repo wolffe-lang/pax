@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# tests/mpx5-lope — px54 (ruling #91 R4): lope, the directory jumper in
+# tests/mpx5-lope — pax#99 (ruling #91 R4): lope, the directory jumper in
 # wolf (user/lope.pin, tools/mklope), preinstalled on PAX, and its
 # no-prefix jump at the console through pelt's command_not_found_handle
-# (sh21, user/pelt.pin). The console shell runs lope's hook before its
+# (pelt#43, user/pelt.pin). The console shell runs lope's hook before its
 # first prompt: /etc/pax-run's `/bin/env ENV=/etc/shrc /bin/sh -i -m`,
 # /etc/shrc's `eval "$(lope init pelt)"` (user/shrc; pelt runs $ENV's
 # file, POSIX XCU 2.5.3), with the kernel's HOME=/ and no XDG variable,

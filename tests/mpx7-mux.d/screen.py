@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx7-mux.d/screen.py — px125: read back what the console drew for
+"""tests/mpx7-mux.d/screen.py — pax#464: read back what the console drew for
 cases.py's screens, and what it answered and sent.
 
     screen.py judge LOG DIR EXPECT     every case: what PAX did, against

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-bootlog — px118: a boot that goes black leaves evidence
+# tests/mpx6-bootlog — pax#344: a boot that goes black leaves evidence
 # (notes/px118-boot-diagnosis.md).
 #
 # The console kernel (kmain_console) on ISOs (tools/mkimage) and
@@ -90,7 +90,7 @@ need python3 cc xorriso qemu-system-x86_64 mcopy mtype debugfs
 "$PAX_ROOT/tools/fetch-limine" >&2 || exit 2
 
 worst=0
-# px118: pax-boot-status for the K and F rows (one build: a hosted program, the same for both kernel tiers).
+# pax#344: pax-boot-status for the K and F rows (one build: a hosted program, the same for both kernel tiers).
 if "$PAX_ROOT/tools/mkbootstatus" "$PAX_BUILD/mpx6-bootlog/bootstatus" >&2; then
     export PX118_BOOTSTATUS=$PAX_BUILD/mpx6-bootlog/bootstatus/pax-boot-status
 else

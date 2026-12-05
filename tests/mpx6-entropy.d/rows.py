@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx6-entropy.d/rows.py — dw02: the rows of tests/mpx6-entropy.
+"""tests/mpx6-entropy.d/rows.py — pax#407: the rows of tests/mpx6-entropy.
 
     rows.py --images DIR NAME...
 

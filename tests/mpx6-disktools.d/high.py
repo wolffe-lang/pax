@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PAX file I/O above 2 TiB through virtio, NVMe and AHCI (px75b); Linux round trip optional.
+"""PAX file I/O above 2 TiB through virtio, NVMe and AHCI (pax#235); Linux round trip optional.
 The local lane requires a live Linux kernel. CI uses the same deterministic
 byte oracle and real e2fsck, never a checksum of terabytes of holes.
 """

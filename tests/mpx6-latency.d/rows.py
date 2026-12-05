@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# rows.py — tests/mpx6-latency's rows (px131), from each boot's report
+# rows.py — tests/mpx6-latency's rows (pax#399), from each boot's report
 # (the probe's lines as the host's echo collected them, else the serial
 # log).
 #
 #   rows.py --guard-loads MIB            the guard's run list for a boot of MIB MiB
-#   rows.py --hop-loads                  L9's loads (px159), for the full table's list
+#   rows.py --hop-loads                  L9's loads (pax#475), for the full table's list
 #   rows.py --l6-again --images DIR BOOT...   the boots whose every L6 hold so far is unmeasured
 #   rows.py --accel A --images DIR --com1 0|1 BOOT...   the rows (BOOT is tier-firmware-mib)
 #
@@ -39,22 +39,22 @@
 #    flight): its answered rate, the hog's share and the sleeper's worst,
 #    bounded by nothing (the rate is the host's: its CPUs set it), so every
 #    record carries the curve, on both tiers.
-# L7 px131e: under the saturating flood (`flood`), the 1 ms sleeper's worst
+# L7 pax#434: under the saturating flood (`flood`), the 1 ms sleeper's worst
 #    wake at most STARVE_BOUND_US: a thread that the timer, not a device,
 #    makes ready must not wait behind device wake-ups for as long as the
 #    stream lasts. Under TCG SKIPPED by name.
-# L8 px131e: under the same flood (`ctl`, echo-host.py floods its window
+# L8 pax#434: under the same flood (`ctl`, echo-host.py floods its window
 #    too), a command's round trip over a unix socket to a process that
 #    answers it at most STARVE_BOUND_US: a control socket's command to a
 #    server under its load (lobo's reload under mpx4-lobo's load). Under TCG
 #    SKIPPED by name.
-# L9 px159: a hop between two processes beside a CPU-bound one: for each of
+# L9 pax#475: a hop between two processes beside a CPU-bound one: for each of
 #    a pipe, a unix socketpair and a pty, the paced one-byte round trip's p99
 #    beside a hog (`hop:KIND+spin`) within the larger of HOP_BOUND times its
 #    p99 with no hog (`hop:KIND`) and that p99 plus HOP_SLACK_US: the woken
 #    reader of the object that changed runs at once, not after the hog's
 #    quantum. Under TCG SKIPPED by name.
-# L10 px159: a terminal multiplexer's frame (FRAME bytes) crosses an AF_UNIX
+# L10 pax#475: a terminal multiplexer's frame (FRAME bytes) crosses an AF_UNIX
 #    stream socket in one round trip: a non-blocking write of it on a fresh
 #    socketpair and on a fresh connection to a path is taken whole, and one
 #    read at the other end takes it whole (`latprobe-frame:`). Both tiers,
@@ -103,19 +103,19 @@ FLOOD_SHARE = 0.5  # L6: the paced flood's ops over `spin`'s
 FLOOD_RATE = 4000
 OFFER_MIN = 0.9  # L6: below this share of FLOOD_RATE offered, the rig did not deliver it: unmeasured
 HOLDS = 3        # L6: holds at most, while unmeasured
-# L7, L8 (px131e): the worst a thread that is not a device's may wait beside
+# L7, L8 (pax#434): the worst a thread that is not a device's may wait beside
 # the saturating flood. A thread the tick or another process makes ready waits
 # at most a quantum (20 ms) before urgent wake-ups stop going ahead of it, then
 # its turn among those ready: a few quanta; 100 ms is five.
 STARVE_BOUND_US = 100000
-# L9 (px159): the hop's p99 beside a hog over its p99 with none, or that p99
+# L9 (pax#475): the hop's p99 beside a hog over its p99 with none, or that p99
 # plus a slack for anything (a host's stall, an interrupts-off stretch of the
 # probes beside it), whichever is larger. Before the fix a hop waits most of
 # the hog's 20 ms quantum each way.
 HOP_KINDS = ('pipe', 'unix', 'pty')
 HOP_BOUND = 3.0
 HOP_SLACK_US = 2000
-# L10 (px159): a terminal multiplexer's frame, 19 KiB (warren's at 160x50)
+# L10 (pax#475): a terminal multiplexer's frame, 19 KiB (warren's at 160x50)
 FRAME = 19456
 
 
@@ -126,7 +126,7 @@ def hop_loads():
 
 def guard_loads(mib):
     """The guard's run list: idle, spin, the paced and the saturating
-    floods, the guarded and the pending loads, then the hops (px159)."""
+    floods, the guarded and the pending loads, then the hops (pax#475)."""
     return ['idle', 'spin', 'flood:%d' % FLOOD_RATE, 'flood', 'ctl'] + guard(mib) + [p for p, _ in pending(mib)] + hop_loads()
 
 LINE = re.compile(r'^latprobe (\S+): wake n (\d+) p50 (\d+) p99 (\d+) max (\d+); lo n (\d+) p50 (\d+) max (\d+) lost (\d+); '
@@ -483,7 +483,7 @@ def main(argv):
             for line in lines:
                 say(line)
             fail |= f
-        # px159: L9 and L10; the Linux column's are printed, held to nothing
+        # pax#475: L9 and L10; the Linux column's are printed, held to nothing
         f, lines = hop_rows(boot, accel, rows, want)
         f10, line10 = frame_row(boot, parse_frame(rep) or parse_frame(ser))
         for line in lines + [line10]:

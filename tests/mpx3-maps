@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# tests/mpx3-maps — px62: mremap (pax#127), mappings of files and shared
+# tests/mpx3-maps — pax#130: mremap (pax#127), mappings of files and shared
 # memory (pax#128), FIFOs and flock (pax#108). Two static glibc probes run
 # on PAX and on Linux and are compared byte for byte:
 #
 #   - maps (user/elf/maps.c, tools/mkmaps): mremap grown in place into a
 #     hole, shrunk, refused over a neighbour without MREMAP_MAYMOVE,
 #     moved with it, the allocator's own 151552-to-299008 shape (what
-#     px60's census saw wolf's musl ask), a MAP_NORESERVE and a
+#     pax#126's census saw wolf's musl ask), a MAP_NORESERVE and a
 #     PROT_NONE range moved, a file mapping grown, the errnos; MAP_PRIVATE
 #     of a file as a linker reads its inputs (sections read, a private
 #     patch written, the file untouched, a later write(2) seen by the
@@ -28,7 +28,7 @@
 #     ending it, a conversion LOCK_NB refuses, and FIFOs, directories
 #     and pipes locked.
 #
-# Each runs as root and again as 1000:1000 through px39's `as` (px47: every
+# Each runs as root and again as 1000:1000 through pax#52's `as` (pax#69: every
 # suite as a user), in /t, which the image gives the user. The Linux side
 # of each is the same binaries as the same user in a throwaway container
 # (tools/linux-tree), so nothing under test runs on the host.
@@ -64,7 +64,7 @@
 # its first failure. The UEFI leg needs OVMF: SKIPPED LOUDLY without it
 # unless PAX_REQUIRE_UEFI=1 (CI sets it), when it is a failure. Exit 0
 # when every assertion held, 1 otherwise, 2 on a usage or tool error.
-# px67: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
+# pax#149: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
 # again with / on a disk) T4, the memory tree's frames census, says SKIP
 # by name: the block layer's cache keeps the frames a session read.
 set -uo pipefail
@@ -283,7 +283,7 @@ for leg in $legs; do
             [ "$kl" = 0 ] || why+=" $kl killed: $(grep -m2 ' killed: ' "$norm" | tr '\n' '|');"
             [ -z "$why" ] && say "PASS T3 $id: -ENOSYS only for 273 and 334; refused: ${rf:-nothing}; nobody killed" || bad "T3 $id:$why"
 
-            # T4: every frame back, and the tree as it was made (px67: the
+            # T4: every frame back, and the tree as it was made (pax#149: the
             # root-on-disk leg skips it by name: the memory tree's census).
             why=
             fl=$(grep -m1 '^user: frames free ' "$norm")

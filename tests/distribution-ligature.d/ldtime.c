@@ -1,4 +1,4 @@
-/* ldtime — px128's measuring linker for tests/distribution-ligature: a cc-shaped
+/* ldtime — pax#378's measuring linker for tests/distribution-ligature: a cc-shaped
  * WOLF_LD that runs LDTIME_REAL (an absolute path: /usr/bin/ligature, or
  * the image's link-only /usr/bin/cc, which execs /usr/bin/ld.lld in the
  * same process) with its own argv as its one child, then appends one line

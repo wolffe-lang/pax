@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bound-rows.py — the push suite's bounds and its stuck-fixture probe, on
-stubs (px104, R-px104-16).
+stubs (pax#313, R-px104-16).
 
     bound-rows.py WORKDIR
 

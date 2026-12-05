@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scan-rows.py — tools/secret-scan's own rows, on a throwaway key (px104,
+"""scan-rows.py — tools/secret-scan's own rows, on a throwaway key (pax#313,
 R-px104-15).
 
     scan-rows.py WORKDIR

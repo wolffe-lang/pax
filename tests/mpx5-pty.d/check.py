@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-pty.d/check.py — px111: hold a PAX transcript of the pty
+"""tests/mpx5-pty.d/check.py — pax#342: hold a PAX transcript of the pty
 probe to the Linux reference, row by row.
 
     check.py NAME LINUX.txt RULED.txt PAX.txt     every row; exit 1 on any FAIL

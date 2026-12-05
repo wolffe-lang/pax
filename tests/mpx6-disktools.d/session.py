@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""px69, the reference desktop: the maintainer's session on the playground disk, typed
-at COM1 on the maintainer's own QEMU line (px66's, unchanged: the disk
+"""pax#173, the reference desktop: the maintainer's session on the playground disk, typed
+at COM1 on the maintainer's own QEMU line (pax#138's, unchanged: the disk
 alone, no -cdrom), CPUs 8-11, TCG, allowed to reset (reboot(2) restarts
 the machine and the same disk boots again):
 

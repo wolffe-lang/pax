@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px93: `pax-install --upgrade` on an 860-shaped disk under QEMU (contract item 5).
+"""pax#296: `pax-install --upgrade` on an 860-shaped disk under QEMU (contract item 5).
 
     upgrade.py REPO WORK OLD_STICK NEW_STICK [ROWS]
 
@@ -35,9 +35,9 @@ name:
                the user's with /etc/shrc.pax-new the new image's, every
                shipped path the new image's, the dropped ones gone, the
                manifest the host tool's, e2fsck -fn clean; the installed
-               system boots with `kernel: <new commit>`; U4d also (px112)
+               system boots with `kernel: <new commit>`; U4d also (pax#340)
                burrowd: /etc/burrowd/burrowd_config the new image's with
-               `ListenAddress 0.0.0.0` (root's, 0644; px116: its SetEnv line,
+               `ListenAddress 0.0.0.0` (root's, 0644; pax#343: its SetEnv line,
                the dev /etc/shrc's exports, kept), its account appended
                to /etc/passwd and /etc/group once, and at the first boot the
                host key made (the console's line, root's 0600 on the disk,
@@ -50,7 +50,7 @@ name:
   U7 cut       on a copy of U2's target: QEMU killed after 100 steps, the
                stick booted again and the upgrade re-run: it completes, and
                U4's file checks hold
-  U13 sudo     (px103; px106, R-px106-6 B3 and R-px106-9) the installed disk booted, every account
+  U13 sudo     (pax#311; pax#324, R-px106-6 B3 and R-px106-9) the installed disk booted, every account
                locked: wolf (uid 1000) refused at the console, root let in with no password and
                the console says so; wolf in group sudo (27) and `sudo -n /bin/id` refused (a
                password is required); root sets wolf's and its own password with passwd; booted
@@ -62,11 +62,11 @@ name:
                refusal and the run, /etc/shadow 0600 root:root (wolf's and root's lines $7$, every
                other locked). U13f after a fresh install from the new stick, U13d after the
                upgrade of the 8b4e98ae dev install (the 860's), U13a after the upgrade of the
-               9c88ec8a install (both made before px106: the upgrade creates /etc/shadow, every
+               9c88ec8a install (both made before pax#324: the upgrade creates /etc/shadow, every
                account locked, and adds wolf to sudo).
-  U14 session  (px103) the typed sudo session at the installed console (root, uid 1000, lobo),
-               captured for sudo-compare.py; px106: root logs in with the password U13f set.
-  U15 passwords (px106) a fresh install from the new stick that sets root's
+  U14 session  (pax#311) the typed sudo session at the installed console (root, uid 1000, lobo),
+               captured for sudo-compare.py; pax#324: root logs in with the password U13f set.
+  U15 passwords (pax#324) a fresh install from the new stick that sets root's
                and wolf's passwords (made at run time) at the installer's
                questions: on the disk their lines are $7$ and lobo's locked;
                booted, login asks root's password (a wrong one: Login
@@ -183,7 +183,7 @@ def symbols(elf):
     return {p[2]: int(p[0], 16) for p in (l.split() for l in out.splitlines()) if len(p) == 3}
 
 
-# --- the disks (metal.py's reference desktop, px86's 860) ---------------------------------
+# --- the disks (metal.py's reference desktop, pax#263's 860) ---------------------------------
 
 TARGET = {'model': 'Samsung SSD 860 EVO 1TB', 'serial': SERIAL, 'bytes': 1000204886016, 'size': '1.0 TB'}
 TARGET_MODEL = TARGET['model'][:16].rstrip()
@@ -434,7 +434,7 @@ class Machine:
         return self.wait(PROMPT, row, timeout, last=True)
 
     def vcommand(self, line, row, timeout=300, prompt=None):
-        """px103: type the line, read it back from the screen, and only then press Enter: a key the
+        """pax#311: type the line, read it back from the screen, and only then press Enter: a key the
         keyboard dropped (seen under host load: 'su wof') fails the row by name before anything runs.
         Its echo is found by the line's own text, as run()'s and command()'s: the prompt may be pelt's friendly one."""
         self.mark(line)
@@ -450,7 +450,7 @@ class Machine:
 
     def upgrade_entry(self, row):
         """Limine's menu (its green countdown line at the screen's foot,
-        px77c's sign), then Down and Enter: the second entry."""
+        pax#249's sign), then Down and Enter: the second entry."""
         end = time.monotonic() + 300
         while time.monotonic() < end:
             if self.p.poll() is not None:
@@ -499,7 +499,7 @@ def need(text, needle, row):
 
 
 def login(m, row, timeout=900, password=None, first_boot=None, user='root', prompt=None):
-    """root's login (or `user`'s): the stick's live entry (`login: `) or, px106, the installed
+    """root's login (or `user`'s): the stick's live entry (`login: `) or, pax#324, the installed
     /bin/login (`pax login: `), with the password when one is set; first_boot True needs /bin/login's
     first-boot line (no account that can reach root has a password), False its absence."""
     s = m.wait(r'^(\S+ )?login: *$', row, timeout)
@@ -592,7 +592,7 @@ def tree(name, row):
             rows[rel] = ('d', p.stat().st_mode & 0o7777, '-')
         else:
             rows[rel] = ('f', p.stat().st_mode & 0o7777, sha(p))
-    # rdump (run as the host's user) drops the set-ID bits: those paths' modes are debugfs's stat (px103).
+    # rdump (run as the host's user) drops the set-ID bits: those paths' modes are debugfs's stat (pax#311).
     for rel, (k, mode, _d) in C.get('new_rows', {}).items():
         if k == 'f' and mode & 0o7000 and rel in rows:
             rows[rel] = (rows[rel][0], debugfs_stat(img, rel, row)[1], rows[rel][2])
@@ -611,7 +611,7 @@ def manifest_rows(text):
 
 def user_paths(rows):
     return {p: v for p, v in rows.items() if p == '/home' or p.startswith('/home/') or p.startswith('/usr/local') or p == '/etc/mine.conf'
-            or p == '/var/log/boot.log'}  # px118
+            or p == '/var/log/boot.log'}  # pax#344
 
 
 # --- the leg ---------------------------------------------------------------------
@@ -652,7 +652,7 @@ def disks(size=None, used=None):
 
 
 def install_from(stick, sym, name, row, passwords=None):
-    """The stick's guided install onto /dev/sdc: user wolf, no games, yes; px106: a stick that asks
+    """The stick's guided install onto /dev/sdc: user wolf, no games, yes; pax#324: a stick that asks
     for root's and wolf's passwords is answered n (both locked), or y with `passwords` (made at run time)."""
     m = Machine(name, sym, stick)
     try:
@@ -704,7 +704,7 @@ STATE = ['mkdir -p /home/wolf/notes /usr/local/bin',
          "printf '#!/bin/sh\\necho hello from /usr/local\\n' > /usr/local/bin/hello",
          'chmod 755 /usr/local/bin/hello',
          'rm /etc/motd',
-         # px118: the boot log (user/bootlog) is the machine's own: an upgrade keeps it byte for byte
+         # pax#344: the boot log (user/bootlog) is the machine's own: an upgrade keeps it byte for byte
          'mkdir -p /var/log',
          "printf '== boot 7, {nonce}\\nprevious: boot 6 completed\\n' >> /var/log/boot.log",
          'cd /home/wolf',
@@ -886,7 +886,7 @@ BURROWD_GROUP = 'burrowd:x:989:'
 
 
 def burrowd_after(upgraded, booted, screen, row):
-    """px112 (R-px112-9, C; R-px112-10; R-px112-8): what an upgrade leaves for burrowd, the ssh
+    """pax#340 (R-px112-9, C; R-px112-10; R-px112-8): what an upgrade leaves for burrowd, the ssh
     server. On the upgraded root (tree `upgraded`): /etc/burrowd/burrowd_config the new image's with
     its ListenAddress line `ListenAddress 0.0.0.0` (the installer's text: an installed system listens
     on the LAN), root's 0644; the worker's account appended to /etc/passwd and /etc/group, once
@@ -894,7 +894,7 @@ def burrowd_after(upgraded, booted, screen, row):
     the host key (`burrowd: host key 256 SHA256:… (made at this boot)`) and started burrowd; on the
     disk after that boot (tree `booted`): the key root's 0600 beside its .pub, whose fingerprint is
     the console's, and burrowd's log (0600) names the key and `listening on 0.0.0.0:22`."""
-    # px116 (pax#334): the new dev image's text is tools/system-env's, its SetEnv line the dev
+    # pax#343 (pax#334): the new dev image's text is tools/system-env's, its SetEnv line the dev
     # /etc/shrc's exports; the upgrade keeps that line with the LAN's ListenAddress.
     shrc = subprocess.run([sys.executable, '-I', str(repo/'tools/system-env'), 'shrc', 'dev'], check=True,
                           capture_output=True, text=True).stdout
@@ -931,7 +931,7 @@ def burrowd_after(upgraded, booted, screen, row):
     return fp
 
 
-# --- px103: sudo on the installed disk -------------------------------------------
+# --- pax#311: sudo on the installed disk -------------------------------------------
 
 def debugfs_stat(img, path, row):
     """(type, mode, uid, gid) of a path on an ext2 image, by debugfs's stat (a black box)."""
@@ -947,7 +947,7 @@ def debugfs_cat(img, path, row):
 
 
 def sudo_boot(name, row):
-    """px103's U13, px106 (R-px106-6 B3, R-px106-9): the installed disk booted alone, every account locked.
+    """pax#311's U13, pax#324 (R-px106-6 B3, R-px106-9): the installed disk booted alone, every account locked.
     Boot 1: the user (wolf, uid 1000) is refused at the console (`Login incorrect`); root comes in with no
     password and the console says so; the user is in group sudo (`27(sudo)`) and `sudo -n` refuses (`a
     password is required`); root sets the user's password and its own (made at run time) with passwd.
@@ -1085,12 +1085,12 @@ def typed(line, out):
 
 
 def sudo_session(name, row):
-    """px103 item 5: the typed sessions of tests/mpx6-install.d/sudo-session.txt at the installed console,
+    """pax#311 item 5: the typed sessions of tests/mpx6-install.d/sudo-session.txt at the installed console,
     as root, as uid 1000 (su wolf) and as lobo (sudo -u lobo /bin/sudo); the captures read from the disk."""
     lines = session_lines()
     m = Machine(name, C['sym_new'], None)
     try:
-        login(m, row, password=C.get('root_pw'))  # px106: U13f set root's password on this disk
+        login(m, row, password=C.get('root_pw'))  # pax#324: U13f set root's password on this disk
         # pelt's friendly mode shows a history line's rest after the typed text (U13f typed `/bin/su wolf -c
         # ...` on this disk), which vcommand's read-back would take for dropped keys: off in each shell first.
         m.vcommand('set +o friendly', row, 60)
@@ -1125,7 +1125,7 @@ def sudo_session(name, row):
 
 
 def track_a():
-    """The 860 as px92's 9c88ec8a stick left it, upgraded (U1-U8)."""
+    """The 860 as pax#289's 9c88ec8a stick left it, upgraded (U1-U8)."""
     old, new, new_rows, new_commit = C['old'], C['new'], C['new_rows'], C['new_commit']
     sym_old, sym_new = C['sym_old'], C['sym_new']
     disks()
@@ -1311,7 +1311,7 @@ def track_a():
 
 
 def track_d():
-    """The 860 as it is now: px92's dev stick 8b4e98ae's install, a user's state and
+    """The 860 as it is now: pax#289's dev stick 8b4e98ae's install, a user's state and
     a wolf program built on it, upgraded (U1d-U6d)."""
     if not DEV_SRC:
         fail('U1d-install', 'PAX_UPGRADE_DEV_STICK names no stick')
@@ -1378,7 +1378,7 @@ def u9():
 
 
 def u15():
-    """px106: a fresh install with root's and wolf's passwords; login asks; an upgrade keeps shadow."""
+    """pax#324: a fresh install with root's and wolf's passwords; login asks; an upgrade keeps shadow."""
     row = 'U15-passwords'
     disks()
     secs = install_from(C['new'], C['sym_new'], 'u15-install', row, passwords={'root': PW['root'], 'wolf': PW['wolf']})
@@ -1508,7 +1508,7 @@ def u12():
     rows, rc, text = tree('u12-regenerated', row)
     if rows.get('/etc/pax-login', ('', 0, ''))[2] != want or '/etc/pax-login.pax-new' in rows:
         fail(row, f'after the first upgrade /etc/pax-login is {rows.get("/etc/pax-login")}, not the installer\'s {want}, or a .pax-new is beside it')
-    # The upgraded disk alone, root logged in at its console (px106: by /bin/login).
+    # The upgraded disk alone, root logged in at its console (pax#324: by /bin/login).
     b = Machine('u12-boot', C['sym_new'], None)
     try:
         login(b, row)

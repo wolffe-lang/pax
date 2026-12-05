@@ -31,7 +31,7 @@ def check(source, assembly):
         errors.append("a slot is shifted directly into one word")
     if source.count("clear_masks()") < 2:
         errors.append("bitmap reset is missing from scheduler start")
-    # px166 (step 5b): every slot word inside its slot's share of pax_slot_words, none aliased
+    # pax#548 (step 5b): every slot word inside its slot's share of pax_slot_words, none aliased
     per = values.get("SLOT_WORDS", 0)
     slot_words = [int(v) for v in re.findall(r"^const W_\w+: u64 = (\d+) // [^\n]*slot word", source, re.M)]
     if not slot_words or len(slot_words) != len(set(slot_words)) or any(w >= per for w in slot_words):
@@ -44,7 +44,7 @@ def check(source, assembly):
             reserved *= int(factor)
     if reserved < values.get("SLOTS", 1) * per * 8 or reserved == 0:
         errors.append("assembly does not reserve SLOT_WORDS words for every slot")
-    # px166 (step 5b): one parked space per processor at most (kernel/smp's MAX, 64), each a word
+    # pax#548 (step 5b): one parked space per processor at most (kernel/smp's MAX, 64), each a word
     old = values.get("OLD_MAX", 0)
     match = re.search(r"^pax_old_spaces:\s*\n\s*\.zero ([0-9 *]+)$", assembly, re.M)
     reserved = 0

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""px87: what a user is told, and the power-off by name (pax#243, #265, #266).
+"""pax#272: what a user is told, and the power-off by name (pax#243, #265, #266).
 
     asuser.py REPO WORK PROGRAMS FULL SU KERNEL
 
 One QEMU boot (native BIOS, a UART, one 64 MiB virtio disk) of a small
 initramfs whose run list is, in order:
   1. `/bin/su pax /check-user.sh`: root dropping to the account pax, uid
-     1000 (su(1), px46), whose shell runs the script:
+     1000 (su(1), pax#65), whose shell runs the script:
        - `pax-install --check` (PROGRAMS' pax-install): the user may not
          open the disk's node (root's alone, `brw-------`), so I-user-check
          wants `pax-install: inventory: /dev/vda: Permission denied; …, so
@@ -20,7 +20,7 @@ initramfs whose run list is, in order:
          (pax#265: reboot said nothing);
   2. `/bin/poweroff`, as root: I-poweroff wants QEMU to end with status 0
      and the kernel's last line `poweroff: ACPI S5 types a/b` (kernel/power,
-     px76): power-off by the program's name, no argument and no debugger
+     pax#236): power-off by the program's name, no argument and no debugger
      (pax#243: the image had no poweroff, and `reboot` with no argument
      restarts).
 The disk's bytes are unchanged. SU is a directory holding tools/mksu's su.

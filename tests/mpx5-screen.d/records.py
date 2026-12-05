@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-screen's VT image (px59): vtcases.py's two probes as the
+"""tests/mpx5-screen's VT image (pax#117): vtcases.py's two probes as the
 records user/elf/vtcases.c plays, and the keys tools/ps2-session types
 while it plays them: the start key, then after each screen's name (its
 OSC string on the serial log) the dump and the key that goes on. A

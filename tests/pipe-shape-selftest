@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """tests/pipe-shape-selftest — no tool or test pipes a writer into an awk
-that exits before its input ends (px85, pax#256).
+that exits before its input ends (pax#267, pax#256).
 
-The shape px78b fixed in tools/qemu-halt (44fb33ea, pax#254): in
+The shape pax#255 fixed in tools/qemu-halt (44fb33ea, pax#254): in
 `nm ELF | awk '$3 == s { print; exit }'` awk stops reading at its match,
 and a writer with more to write dies of SIGPIPE; under `set -o pipefail`
 the pipeline's status is then 141, and under `set -e` the script ends

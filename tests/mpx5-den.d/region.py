@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Nth den session of a transcript (tests/mpx5-den, px90).
+"""The Nth den session of a transcript (tests/mpx5-den, pax#279).
 
 Usage: region.py TRANSCRIPT N
 

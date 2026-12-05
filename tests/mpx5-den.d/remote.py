@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The remote session's own witness (tests/mpx5-den, px100): rows that
+"""The remote session's own witness (tests/mpx5-den, pax#307): rows that
 hold whatever both sides typed, so a wrapper, a variable or a transport
 broken the same way on PAX and in the Linux container (where the
 comparison alone stays green) is still red here, by name.
@@ -16,12 +16,12 @@ way (the caller counts the lines), 2 on a malformed session.
 The session has two places, each opened by its marker line: `den-place-tmp`
 (the in-memory /tmp, the wrappers typed at the console) and `den-place-home`
 (the ext2 disk, the wrappers the image installs on PATH as
-/bin/git-upload-pack and /bin/git-receive-pack, px104). The
+/bin/git-upload-pack and /bin/git-receive-pack, pax#313). The
 rows hold den's answers at its pin where they are fixed by Git's documented
 words and den's README (the push and fetch reports, `branch ... set up to
 track`, the fast-forward), the session's own ids (each commit's short id as
 `commit` printed it, carried through every later report), and den's named
-refusal of a fetch with no daemon, and (px104) `status` with an upstream,
+refusal of a fetch with no daemon, and (pax#313) `status` with an upstream,
 which den answers with Git's words since ac2332bf (at 584b18a3 it said
 `not yet implemented: status upstream tracking`), and the command den's
 ssh transport asks for from a console shell, git's own
@@ -38,7 +38,7 @@ ROWS = ['remote-shrc', 'remote-wrappers', 'remote-path', 'remote-ssh-command', '
         'daemon-push', 'one-session', 'final-pull', 'refs', 'fsck')]
 WRAP = {'upload-pack': ['#!/bin/sh', 'exec /bin/den upload-pack "$1"'],
         'receive-pack': ['#!/bin/sh', 'exec /bin/den receive-pack "$1"']}
-WRAPPERS = '/bin/git-upload-pack /bin/git-receive-pack'  # px104 (R-px104-5): den's PATH names
+WRAPPERS = '/bin/git-upload-pack /bin/git-receive-pack'  # pax#313 (R-px104-5): den's PATH names
 
 
 def parse(lines):
@@ -119,7 +119,7 @@ def place_rows(p, root, url, tmp, port):
     p.quiet(r, 'den clone -q --bare %s/src hub.git' % url)
     if tmp:
         b = p.s('ls hub.git', 1, r)
-        # px97e (the stick's tree, whose den is vc25 c628c63 + vc24 28a3fc3): den cd73220 ("Pack a clone's refs,
+        # pax#302 (the stick's tree, whose den is vc25 c628c63 + vc24 28a3fc3): den cd73220 ("Pack a clone's refs,
         # quote its URL and drop empty hooks on every transport") writes packed-refs and no empty hooks/ in a bare
         # clone, as on Linux (R1 holds the session byte-identical to the container's).
         if b is not None and (b.status, b.out) != (0, ['HEAD', 'config', 'objects', 'packed-refs', 'refs']):
@@ -238,7 +238,7 @@ def main():
     home = Place('home', parse(lines[h + 1:-1]), bad)
     d = '/tmp/den-%d' % uid
     port = 9418 if uid == 0 else 9428
-    # px104 (R-px104-5, amending R-px100-1): /etc/shrc names no service
+    # pax#313 (R-px104-5, amending R-px100-1): /etc/shrc names no service
     # program; the image installs den's two wrappers under git's own names
     # on PATH, the pair typed at the console the same bytes.
     out = head.raw('echo "upload=$DEN_UPLOAD_PACK receive=$DEN_RECEIVE_PACK"', 1, 'remote-shrc')

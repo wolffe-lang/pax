@@ -12,9 +12,9 @@ import time
 
 program=sys.argv[1]
 token='ERASE /dev/vdb 254:16-seq2 536870912 test ext3'
-# px78b (R-P6-confirm): after the plan, one summary naming the disk by
+# pax#255 (R-P6-confirm): after the plan, one summary naming the disk by
 # model, serial, size and node, the root's notice folded in, and one word.
-# px162: ext3 is the default; --ext2-preview names ext2 (the witness's argument).
+# pax#481: ext3 is the default; --ext2-preview names ext2 (the witness's argument).
 summary=('Erase Samsung SSD 860, serial PX71-VDB (0.5 GB, /dev/vdb), and install PAX?\n'
          'The root file system is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2 without a journal.\n'
          'Type yes to install; anything else cancels: pax-install> ')

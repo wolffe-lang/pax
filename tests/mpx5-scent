@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-scent — px64: scent, grep in wolf (user/scent.pin,
+# tests/mpx5-scent — pax#137: scent, grep in wolf (user/scent.pin,
 # tools/mkscent; Track 15, M1 at scent b6f63a4), preinstalled on PAX as
 # /bin/scent with /bin/grep a symbolic link to it and its two wrappers as
 # /bin/egrep and /bin/fgrep (shell scripts run by /bin/sh, pelt, through
@@ -12,7 +12,7 @@
 #
 # One image, kmain_console with the archive: pelt as /bin/pelt and
 # /bin/sh, /bin/scent (unmodified), /bin/grep -> scent (an archive link:
-# tools/mkinitramfs' `/PATH->TARGET`, kernel/tree's adoption of it, px64),
+# tools/mkinitramfs' `/PATH->TARGET`, kernel/tree's adoption of it, pax#137),
 # /bin/egrep and /bin/fgrep (scent's wrappers, byte for byte, 0755),
 # boreutils' cat env head id ls mkdir readlink tr (user/boreutils.pin),
 # /bin/as; /etc (hostname, motd, pax-run), /tmp (1777), /home/pax (0755,

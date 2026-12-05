@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""tests/mpx5-kmsg.d/check.py — px130: hold a PAX transcript of the
-kernel-log probe to the Linux reference, row by row (px111's
+"""tests/mpx5-kmsg.d/check.py — pax#397: hold a PAX transcript of the
+kernel-log probe to the Linux reference, row by row (pax#342's
 tests/mpx5-pty.d/check.py, the same rules; a refusal line is never
 ruled here: tests/mpx5-kmsg asks for none).
 

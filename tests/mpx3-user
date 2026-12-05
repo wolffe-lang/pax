@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-user — user mode (px09, M-PX3's first step): programs run in
+# tests/mpx3-user — user mode (pax#12, M-PX3's first step): programs run in
 # ring 3 in address spaces of their own, call the kernel through
 # `syscall` with Linux's x86-64 numbering (write 1, exit 60; anything
 # else -ENOSYS), print through the serial console and exit; a fault in
@@ -11,7 +11,7 @@
 # Three kernels, from kernel/: kmain_user (U1-U6), kmain_user_smap (U7),
 # kmain_user_smep (U8); and kmain_user again in a fourth image, with
 # `quiet` on the kernel command line (tests/mpx3-user.d/limine-quiet.conf,
-# px96: U9, U10). Assertions, per tier (native, release) and firmware
+# pax#295: U9, U10). Assertions, per tier (native, release) and firmware
 # (bios, uefi):
 #   U0 build: tools/build-kernel's object assertions for all three; the
 #      ELF defines pax_syscall_entry, pax_enter_user, pax_peek_user,
@@ -51,7 +51,7 @@
 #   U4 badptr: `write(1, p, 16)` with a kernel-half pointer, an unmapped
 #      user pointer and a stack pointer whose 16 bytes run off the top of
 #      the stack: three `user: badptr pid <p> write fd 1 buf 0x<b> len
-#      16: -EFAULT` lines with those three bufs; px96: then `close(2)` and
+#      16: -EFAULT` lines with those three bufs; pax#295: then `close(2)` and
 #      a write to fd 2, `user: badptr pid <p> write fd 2: -EBADF`; then
 #      the program's own line, once, `badptr: -EFAULT three times, -EBADF
 #      on a closed fd 2`, and nothing else written by it, and `exit 14`
@@ -71,7 +71,7 @@
 #      line and exits 0 after every fault above: the kernel survived.
 #      Every batch's `user: frames free <A> before, <B> with <n>
 #      processes, <C> after` has B = A - 28n (twelve frames for the
-#      address space, four for the kernel stack, and px126: twelve for
+#      address space, four for the kernel stack, and pax#361: twelve for
 #      the process area, static .bss before) and C = A; the log
 #      ends `halt` and qemu-halt holds the machine halted.
 #   U7 smap: kmain_user_smap reads a user byte in ring 0 without STAC:
@@ -82,16 +82,16 @@
 #      `smep: ring 0 jumps to user 0x0000000000400000` then `PANIC page
 #      fault vector 14 error 0x0000000000000011 rip 0x0000000000400000 …
 #      cr2 0x0000000000400000`, halted.
-#   U9 quiet, a program's errno (px96): on the quiet image badptr's own
+#   U9 quiet, a program's errno (pax#295): on the quiet image badptr's own
 #      line is there once (all five answers came back as Linux's) and no
 #      `write fd` line is, neither -EFAULT nor -EBADF: a program's
 #      ordinary errno is its own business, as its exec and exit are
-#      (px15).
+#      (pax#18).
 #   U10 quiet keeps the rest: one `user: quiet` line; the five faults'
 #      `killed:` lines, as U3 has them (a fault that ends a process still
-#      prints); no -ENOSYS line and no exit line (px15's); the log ends
+#      prints); no -ENOSYS line and no exit line (pax#18's); the log ends
 #      `halt` and qemu-halt holds the machine halted.
-#   U11 the protections (px146): tests/mpx12-security on the same tiers and
+#   U11 the protections (pax#439): tests/mpx12-security on the same tiers and
 #      firmware, its rows S1-S9 (tests/mpx12-security.d/rows.py, its probe
 #      tests/mpx12-security.d/probe.c: /proc/pax-security held to the halted
 #      machine's registers, CPUID and a ring-3 witness for each protection a
@@ -113,7 +113,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 # Every grep here reads a serial log as text, whatever bytes a program
 # (or a broken kernel) wrote to the console: GNU grep answers "binary
 # file matches" instead of the line once a log holds a NUL, which would
-# fail an assertion for a reason it does not name (px09's plant A, CI run
+# fail an assertion for a reason it does not name (pax#12's plant A, CI run
 # 37686356366: U1-U3 red that way while U4 was red for its own reason).
 grep() { command grep -a "$@"; }
 
@@ -130,7 +130,7 @@ done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 need nm objdump
-given_images=$images # px146: U11 runs only when this script builds (the build below sets images)
+given_images=$images # pax#439: U11 runs only when this script builds (the build below sets images)
 
 kernels="kmain_user kmain_user_smap kmain_user_smep"
 work=$PAX_BUILD/mpx3-user
@@ -187,7 +187,7 @@ if [ -z "$images" ]; then
                 fi
                 "$PAX_ROOT/tools/mkimage" "$elf" "$work/$tier/$k.iso" >/dev/null || bad "$tier $k: mkimage"
                 say "built $tier $k: elf $(sha256_of "$elf"), iso $(sha256_of "$work/$tier/$k.iso")"
-                if [ "$k" = kmain_user ]; then # px96: the same kernel, quiet (U9, U10)
+                if [ "$k" = kmain_user ]; then # pax#295: the same kernel, quiet (U9, U10)
                     "$PAX_ROOT/tools/mkimage" --conf "$here/mpx3-user.d/limine-quiet.conf" "$elf" "$work/$tier/$k-quiet.iso" >/dev/null \
                         || bad "$tier $k: mkimage (quiet)"
                     say "built $tier $k-quiet: iso $(sha256_of "$work/$tier/$k-quiet.iso")"
@@ -211,7 +211,7 @@ record() { # tier image leg status
         "$(sed -n 's/^accel: //p' "$log.meta" 2>/dev/null)" "$(sha256_of "$log")" \
         "$(sha256_of "$images/$1/$2.iso")" >> "$runs"
 }
-halt_boot() { # tier kernel leg marker [image: <kernel>.iso unless named; px96's kmain_user-quiet]
+halt_boot() { # tier kernel leg marker [image: <kernel>.iso unless named; pax#295's kmain_user-quiet]
     local tier=$1 k=$2 leg=$3 marker=$4 img=${5:-$2} hrc=0
     log=$PAX_BUILD/mpx3-user-$tier-$img-$leg.serial.log
     elf=$images/$tier/$k.elf
@@ -399,7 +399,7 @@ for leg in $legs; do
             fi
         fi
 
-        # --- U9, U10: kmain_user, quiet (px96) -------------------------------
+        # --- U9, U10: kmain_user, quiet (pax#295) -------------------------------
         hrc=0; halt_boot "$tier" kmain_user "$leg" 'halt' kmain_user-quiet || hrc=$?
         if [ "$hrc" = 3 ]; then
             for s in U9 U10; do bad "$s $tier kmain_user-quiet $leg: no image"; done
@@ -465,7 +465,7 @@ for leg in $legs; do
     done
 done
 
-# --- U11: the protections (px146, tests/mpx12-security) ----------------------
+# --- U11: the protections (pax#439, tests/mpx12-security) ----------------------
 if [ -z "$given_images" ] && [ "$noboot" = 0 ]; then
     st=$tiers; [ "$st" != "native release" ] || st=both
     sl=$legs; [ "$sl" != "bios uefi" ] || sl=both

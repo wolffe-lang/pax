@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# px74: USB keyboards through real rings, hubs, hotplug and read(0).
-# px109: and USB mice: a session of QEMU's usb-mouse (twice) and
+# pax#219: USB keyboards through real rings, hubs, hotplug and read(0).
+# pax#325: and USB mice: a session of QEMU's usb-mouse (twice) and
 # usb-tablet beside the keyboard, read through /dev/mouse0
 # (tools/mouse-session over user/elf/mouseprobe.c). `--topology mouse`
 # runs the mouse session alone; `all` runs the keyboard's three and it.
-# px120: and hot-plug after boot (pax#348): tools/hotplug-session over
+# pax#349: and hot-plug after boot (pax#348): tools/hotplug-session over
 # user/elf/hotplugprobe.c, two controllers of its own (INTx and MSI),
 # memory above 4 GiB, mice, keyboards and composite devices plugged and
 # unplugged once the probe has churned. `--topology hotplug` runs it
 # alone; `all` runs it last. Under PAX_USB_IRQ (the firmware suite's
 # MSI and INTx legs) it is not run again: it sets its own controllers.
-# px148: quiet-refusal also hotplugs an endpointless HID interface at a
+# pax#443: quiet-refusal also hotplugs an endpointless HID interface at a
 # real login prompt, compares framebuffer pixels, and reads sudo dmesg.
 # `--topology refusal` runs it alone; `all` includes it. Its programs are
 # built by tools/mkauth (login and sudo) and tools/mkdmesg; these references
@@ -72,12 +72,12 @@ if [ -z "$images" ]; then
     printf '/bin/typematic\n' > "$work/typematic-run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/typematic.cpio" "/bin/typematic=$work/typematic" "/etc/pax-run=$work/typematic-run"
     "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/typematic.cpio" initramfs.cpio "$work/kmain_console.elf" "$work/typematic.iso"
-    # px109: the mouse probe's image, the same kernel.
+    # pax#325: the mouse probe's image, the same kernel.
     cc -static -O1 -Wall -Wextra -o "$work/mouseprobe" "$PAX_ROOT/user/elf/mouseprobe.c"
     printf '/bin/mouseprobe\n' > "$work/mouse-run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/mouse.cpio" "/bin/mouseprobe=$work/mouseprobe" "/etc/pax-run=$work/mouse-run"
     "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/mouse.cpio" initramfs.cpio "$work/kmain_console.elf" "$work/mouse.iso"
-    # px120: the hot-plug probe's image, the same kernel; it churns 800 MiB.
+    # pax#349: the hot-plug probe's image, the same kernel; it churns 800 MiB.
     cc -static -O1 -Wall -Wextra -o "$work/hotplugprobe" "$PAX_ROOT/user/elf/hotplugprobe.c"
     printf '/bin/hotplugprobe 800\n' > "$work/hotplug-run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/hotplug.cpio" "/bin/hotplugprobe=$work/hotplugprobe" "/etc/pax-run=$work/hotplug-run"
@@ -108,7 +108,7 @@ for topology in $topologies; do
         continue
     fi
     if [ "$topology" = mouse ]; then
-        # px109: the judge can say no first (synthetic transcripts), then
+        # pax#325: the judge can say no first (synthetic transcripts), then
         # the session's rows, each PASS or FAIL by name.
         python3 -I "$PAX_ROOT/tests/mpx6-usb.d/mouse-judge-selftest"
         python3 -I "$PAX_ROOT/tools/mouse-session" --image "$images/mouse.iso" \
@@ -120,7 +120,7 @@ for topology in $topologies; do
             echo "mpx6-usb: NOTE hotplug not run under PAX_USB_IRQ=$PAX_USB_IRQ: its session sets its own controllers (INTx and MSI)"
             continue
         fi
-        # px120: the judge can say no first, then the session's rows.
+        # pax#349: the judge can say no first, then the session's rows.
         python3 -I "$PAX_ROOT/tests/mpx6-usb.d/hotplug-judge-selftest"
         python3 -I "$PAX_ROOT/tools/hotplug-session" --image "$images/hotplug.iso" \
             --output "$work/$firmware-hotplug-$accel" --firmware "$firmware" --accel "$accel"
