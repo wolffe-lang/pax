@@ -95,7 +95,7 @@ printf 'root:x:0:\n' > "$r/etc/group"
 printf '127.0.0.1 localhost\n' > "$r/etc/hosts"
 cp "$in/UTC" "$r/etc/localtime"
 cp "$in/UTC" "$r/usr/share/zoneinfo/UTC"
-cp "$in/disktools/paxext2" "$out/host/paxext2"
+strip -o "$out/host/paxext2" "$in/disktools/paxext2" # its debug sections name the build's paths
 
 args=(/seed/:755 /out/:755 /work/:755 /root/:700 /tmp/:1777)
 while IFS= read -r f; do
