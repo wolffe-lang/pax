@@ -9,7 +9,7 @@ and `tests/census` (CI job `census`) fails if any of them is stale.
 
 ## How it was measured
 
-Every workload ran in a throwaway rootless podman container on kasumi
+Every workload ran in a throwaway rootless podman container on the reference desktop
 (host kernel 7.2.3-1-cachyos), from `archlinux:base-devel` pinned by
 digest (`sha256:8185e444…`) and brought to Arch of 2026-10-04 by
 `pacman -Syu` (image `out/image-id.txt`; every package version in
@@ -88,7 +88,7 @@ installing need); sshd counts sshd, `sshd-session`, `sshd-auth` and
 
 The raw traces (`tools/census/out/<workload>/o/raw/` where they were
 made) are archived, one `.tar.xz` per workload plus the injection logs,
-in kasumi's `~/lanes/px04/evidence/` (8.8 MB; digests in
+in the reference desktop's `~/lanes/px04/evidence/` (8.8 MB; digests in
 `tools/census/out/raw-archives.sha256`); the manifest digest above is
 the sha256 of the sorted list of `<file> <sha256>` lines inside each.
 
@@ -797,7 +797,7 @@ sfdisk, lsblk and blkid as a distribution's installer runs them): a node
 in `/dev` for every disk and partition kernel/block knows (up to four
 virtio disks, `vda` to `vdd`, in PCI slot order; R-px79-1, R-px79-2), raw
 I/O through it, the block ioctls and the files lsblk and blkid read.
-Each row is held to Linux 7.3.0 (kasumi's installed image on QEMU, one
+Each row is held to Linux 7.3.0 (the reference desktop's installed image on QEMU, one
 to three disks) by `tests/mpx6-nodes`' probe, `user/elf/nodes.c`, and
 boreutils' `ls`.
 
@@ -933,7 +933,7 @@ so they do not need `BLKRRPART` between writing GPT and the filesystems.
 
 ## Reproduce
 
-On a Linux host with rootless podman (kasumi, 2026-10-04; podman's
+On a Linux host with rootless podman (the reference desktop, 2026-10-04; podman's
 shared store there answered EIO on every overlay mount, so the census
 used a lane-private store):
 
@@ -1003,7 +1003,7 @@ refused. No new kernel syscall handler is required.
 
 pack, cub and trail (static glibc, Ubuntu 24.04 baseline, built by
 `tools/mkgames`) were traced once on a Linux pseudo-terminal of 50 by
-160 (`strace -f`, the title drawn, then `q`; kasumi's px80-ubuntu
+160 (`strace -f`, the title drawn, then `q`; the reference desktop's px80-ubuntu
 container, 2026-10-25; `notes/gm01/census/`). Their union is 34 calls:
 `arch_prctl`, `brk`, `clone3`, `close`, `execve`, `exit_group`, `fcntl`,
 `fstat`, `futex`, `getpid`, `getrandom`, `ioctl` (the terminal's modes

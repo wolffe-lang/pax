@@ -1021,12 +1021,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   runs out; without the file the fixed 10.0.2.15 stays, every existing
   row as it was. Intel's gigabit controllers (`kernel/gbe`): QEMU's 82576
   and the I225/I226 on the one ring model the 82576 and I210 datasheets
-  share; the 82576 interrupts by MSI-X, the I225 (kasumi's I225-V, whose
+  share; the 82576 interrupts by MSI-X, the I225 (the reference desktop's I225-V, whose
   firmware gives it no interrupt line) is polled every tick. `tests/mpx4-dhcp` holds the client to
   QEMU's server and to dnsmasq on a tap (backoff, renewal, rebinding,
   expiry, a NAK), every client frame byte for byte (`tools/pcap-dhcp`);
   `tests/mpx4-igb` runs the DHCP, UDP and TCP rows again over the 82576,
-  and polled. `tools/mkwire` makes the metal stick for kasumi: DHCP on the
+  and polled. `tools/mkwire` makes the metal stick for the reference desktop: DHCP on the
   I225-V, the router's answer, a TCP connection, the record on the stick.
 
 - **The console's terminal is the user's (px98).** A user logged in at the
@@ -1110,7 +1110,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   it GNU as 2.42 and clef give one kernel byte for byte (native
   `ca5d0e25…`, release `76f6e210…`), which wolf 0.2.35 builds too through
   as01's shims. clef is packaged static for the image (`user/clef.pin`,
-  `tools/mkclef`: 15,370,648 bytes, `a90a4ca8…` on kasumi and on CI's
+  `tools/mkclef`: 15,370,648 bytes, `a90a4ca8…` on the reference desktop and on CI's
   runner, ET_EXEC with no interpreter and no shared library, built from the
   image's wolf archive and linked against its runtime) and qualified on PAX
   (`tests/mpx5-clef`): over a copy of clef's 43-source census corpus, the
@@ -1354,7 +1354,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the VT's answers to DA1, DECID and the cursor-position report typed
   into the input once the keyboard is typed at. The keyboard gives the
   function keys, the modified arrows and left Alt as ESC, as the VT
-  does. Each class measured black-box on kasumi's kernel's VT under QEMU
+  does. Each class measured black-box on the reference desktop's kernel's VT under QEMU
   and held there case by case; yew typed at the keyboard draws on the
   screen exactly as `tools/screen-ref` draws its bytes, and yew suspends
   and continues byte-identical to Linux. A new suite, `tests/mpx5-screen`;
@@ -1374,7 +1374,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the timed reads, the output processing, the window and SIGWINCH served;
   the gap table in `notes/px58-yew-on-pax.md` §D. One gap closed:
   the keyboard's arrows, Home, End, PgUp, PgDn, Insert and Delete give the
-  sequences a Linux virtual terminal gives (measured on kasumi's kernel's
+  sequences a Linux virtual terminal gives (measured on the reference desktop's kernel's
   VT). The framebuffer's escape interpretation (cursor addressing, the
   alternate screen, cursor visibility, SGR 22 and 27) is px59's. A new
   suite, `tests/mpx5-yew`.
@@ -1465,7 +1465,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   own pin (`tools/mksigwolf`), each held byte-identical to real Linux
   under QEMU as root and as `pax`. `tools/linux-tree` runs its container
   with `RLIMIT_CORE` 0, so no core reaches the host; where the host's
-  `core_pattern` pipes (kasumi, CI's runner) its core line and the
+  `core_pattern` pipes (the reference desktop, CI's runner) its core line and the
   probe's core rows are named the host's in the container's comparisons.
 
 - **The small fixes (px52).** `eventfd2` serves EFD_SEMAPHORE (pax#82):
