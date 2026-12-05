@@ -327,7 +327,7 @@ fn check_raid() {
     let ok = raid_kind(0x8086, 0x010400) == 1 && raid_kind(0x1000, 0x010400) == 2 &&
         raid_kind(0x8086, 0x010601) == 0 && raid_kind(0x1b21, 0x010601) == 0 &&
         raid_kind(0x8086, 0x010700) == 0 && raid_kind(0x8086, 0x010000) == 0
-    log.put("ahci-check: kasumi's 00:17.0 in RAID mode reads: ")
+    log.put("ahci-check: the reference desktop's 00:17.0 in RAID mode reads: ")
     raid_line(0x17 << 8, 0x8086, 0x43d2, raid_kind(0x8086, 0x010400))
     log.line(if ok { "PASS ahci-check: class 01.04 refused by name (Intel RST and other RAID), 01.06.01 driven" } else { "FAIL ahci-check: RAID class" })
 }

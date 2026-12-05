@@ -125,7 +125,7 @@ echo 'PASS A10-HBA-reset: optional HR and the default per-port initialization bo
 # ahci-check unit row over synthetic configuration bytes and the line
 # kasumi's 00:17.0 would print; the scan itself meets a RAID bus
 # controller QEMU does have (LSI's MegaRAID, class 01.04) beside a SATA disk.
-grep -x "ahci-check: kasumi's 00:17.0 in RAID mode reads: AHCI: Intel RST/RAID mode at 00:17.0: switch the firmware to AHCI" "$E/reset.norm" \
+grep -x "ahci-check: the reference desktop's 00:17.0 in RAID mode reads: AHCI: Intel RST/RAID mode at 00:17.0: switch the firmware to AHCI" "$E/reset.norm" \
     || { echo 'FAIL A15-RST: the RST line over synthetic configuration bytes'; exit 1; }
 grep -x 'PASS ahci-check: class 01.04 refused by name (Intel RST and other RAID), 01.06.01 driven' "$E/reset.norm" \
     || { echo 'FAIL A15-RST: the class check'; exit 1; }
