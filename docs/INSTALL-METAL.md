@@ -31,7 +31,7 @@ writing the new partition table and before anything else, the installer zeroes t
 still be read: all of the BIOS boot partition (partition 3, bytes 1 MiB to 2 MiB), the first and last MiB of the EFI
 partition and of the root, the first MiB outside the partition table and the phase log, and the few sectors before
 the backup table. The install log names these phases `zero-bios`, `zero-esp`, `zero-root` and `zero-gap`. (Before
-px86 nothing cleared partition 3, and on the CachyOS host's 860, whose old first partition began at sector 2048, Limine found
+pax#263 nothing cleared partition 3, and on the CachyOS host's 860, whose old first partition began at sector 2048, Limine found
 the old file system there and refused; see the end of this page.)
 
 ## What you need
@@ -78,7 +78,7 @@ The file's last line should read like `model=Samsung SSD 870 serial=S6PXNM0T6123
 comments. A line that is not exactly `model=… serial=…` makes the installer refuse every disk and name the line, so
 nothing is written by mistake. Leave `/pax/logs/` alone: the installer writes its logs there.
 
-### From macOS (px77c)
+### From macOS (pax#249)
 
 macOS never mounts an EFI system partition by itself (after flashing, Finder shows nothing; if macOS calls the disk
 unreadable, choose Ignore, never Initialize). Mount it by hand; no `sudo` is needed. `diskutil list external` names
@@ -92,9 +92,9 @@ diskutil eject /Volumes/PAX-ESP
 ```
 
 The `grep` must print one line, yours. macOS leaves `.fseventsd/` and `pax/._install-targets` on the stick; PAX
-ignores both (px77c's leg B installed from a copy written this way, its ESP `fsck.fat -n` clean).
+ignores both (pax#249's leg B installed from a copy written this way, its ESP `fsck.fat -n` clean).
 
-### Without CachyOS: the line from an inventory (px77c)
+### Without CachyOS: the line from an inventory (pax#249)
 
 Linux is not the only place to read the line. The install stick's own `pax-install --inventory`, booted with its list
 still empty (it writes nothing then), prints under each disk the indented line `model=… serial=…`: that is the line,
@@ -118,7 +118,7 @@ AHCI: Intel RST/RAID mode at 00:17.0: switch the firmware to AHCI
 
 In that case set it back to AHCI. CachyOS itself needs AHCI to see `sda` and `sdb`.
 
-**Secure Boot.** px76's notes record nothing about Secure Boot on the CachyOS host, and nothing in PAX is signed for it: the
+**Secure Boot.** pax#236's notes record nothing about Secure Boot on the CachyOS host, and nothing in PAX is signed for it: the
 pinned Limine EFI program on the stick is not a Secure Boot signing or key-enrolment solution (`docs/BOOT.md`). If the
 firmware enforces Secure Boot, it refuses the stick, usually by skipping it in the boot menu or showing a security
 violation. If px77's first boot already worked, leave the setting as it was. If not, turn enforcement off (on ASUS
@@ -132,7 +132,7 @@ the removable-media path `\EFI\BOOT\BOOTX64.EFI`, which the firmware offers from
 ## 4. Boot the stick and check the list
 
 With the target SSD and the stick both plugged in, power on, press F8, and pick the stick's UEFI entry. Limine shows
-its menu (px77a's `01-limine-menu.png`); let the default boot. At `login:` type `root` (the live medium has no
+its menu (pax#226's `01-limine-menu.png`); let the default boot. At `login:` type `root` (the live medium has no
 password). Then:
 
 ```sh
@@ -228,7 +228,7 @@ PAX: no password is set for root or for group sudo, so root logs in without one;
 and lets root in. Run `passwd NAME` with your user's name, `exit`, and log in as that user: `sudo` asks for your
 password. Run `ls /home` and `cat /etc/pax-release`.
 To check the safety rule from the installed system, `pax-install --check` refuses its own disk as `the running root`.
-Power off with `poweroff` (px87: the reboot program under its second name; `reboot -p` is the same).
+Power off with `poweroff` (pax#272: the reboot program under its second name; `reboot -p` is the same).
 
 ## 8. Back to CachyOS
 
@@ -254,8 +254,8 @@ order by itself, set Boot Option #1 back to CachyOS in setup (Boot, Boot Option 
   Install failed, undoing work...
   ```
 
-  That is a stick from before px86 (197330ad and older) on a used disk: nothing cleared partition 3, and the old
-  disk's first file system began there. A stick from px86 on zeroes it first (`phase zero-bios: durable` in the log),
+  That is a stick from before pax#263 (197330ad and older) on a used disk: nothing cleared partition 3, and the old
+  disk's first file system began there. A stick from pax#263 on zeroes it first (`phase zero-bios: durable` in the log),
   so the message cannot come from the old disk. `pax-install` has no `--force`, and Limine's is never the answer: its
-  other checks stay on. Write a px86 stick (or later) and install again; the partly written target is simply erased
+  other checks stay on. Write a pax#263 stick (or later) and install again; the partly written target is simply erased
   again.

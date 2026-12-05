@@ -354,8 +354,8 @@ Name a remote by a `file:///absolute/path` URL (den refuses a plain path), and p
 `tests/mpx5-den` types all of this at PAX as root and as `pax`, under `/tmp` and on the ext2 `/home`, and holds
 every answer, object id and ref to the same keys typed on Linux.
 
-Until px104 the wrappers lived in `/usr/libexec/den` and `/etc/shrc` exported the two variables naming them, as px100
-decided; px104 changed that decision. den's ssh transport sends the same program word to the far side, so a console
+Until pax#313 the wrappers lived in `/usr/libexec/den` and `/etc/shrc` exported the two variables naming them, as pax#307
+decided; pax#313 changed that decision. den's ssh transport sends the same program word to the far side, so a console
 shell asked the server to run `/usr/libexec/den/receive-pack '…'` where a Git server expects `git-receive-pack '…'`.
 An upgrade replaces an `/etc/shrc` you never changed; if you
 changed yours, the upgrade keeps it and writes the new one beside it as `/etc/shrc.pax-new`: delete these two lines
@@ -611,18 +611,18 @@ PAX_WOLF=$(tools/fetch-wolf) tests/usb-stick --tier native     # BIOS and UEFI, 
 Physical writes and real-machine boots are not tested here. See
 [The live USB stick](docs/BOOT.md#the-live-usb-stick).
 
-For a machine that resets with nothing on the screen, `boot/limine-triage.conf` builds a triage stick (px77d): with
+For a machine that resets with nothing on the screen, `boot/limine-triage.conf` builds a triage stick (pax#252): with
 the command-line word `triage` the kernel installs its own exception table on an interrupt stack and turns machine
 checks on as its first act, draws a numbered box at each early step and the firmware's handover in a band under the
 console, and draws any fault in large hex and halts instead of resetting; further words turn one suspect off at a
 time (`nofb`, `fxsave`, `low4g`, `keeplint0`, `noxhci`, `noblock`, `nosound`) or one of triage's own effects
 (`noidt`, `nomce`, `nodraw`, `fullh`, `boot/limine-bisect.conf`). Without the word nothing of it runs.
-`tests/mpx6-triage` (the firmware suite's F10) boots every word under QEMU. Since px77d the live kernel loads its own
+`tests/mpx6-triage` (the firmware suite's F10) boots every word under QEMU. Since pax#252 the live kernel loads its own
 exception table, with the NMI and the machine check on stacks of their own, and turns machine checks on as its first
 act, so an NMI arriving during the boot is logged and survived and a machine check is a named panic with its banks,
 never a silent reset (`tests/mpx6-nmi`, F11; `boot/limine-fix.conf` builds the stick that carries it).
 
-**When a boot goes black** (px118, `notes/px118-boot-diagnosis.md`, its last section the page for a person at the
+**When a boot goes black** (pax#344, `notes/px118-boot-diagnosis.md`, its last section the page for a person at the
 machine). Limine's menu shows for five seconds on the stick and on an installed disk, with its verbose loading lines
 (and on a serial port where there is one), so a screen black before the menu is told from one black after it. The
 console kernel beeps twice: high at its entry, before it touches the framebuffer, and low when its console has drawn
@@ -876,7 +876,7 @@ would see), a scroll redraws only the cells that changed and never reads it; whe
 framebuffer is host memory) it copies the framebuffer onto itself. The screen times framebuffer reads against writes
 once, when it attaches, to choose, and the boot line names the way and why.
 
-The screen draws only what changes, and a program's write once (px129). It keeps a second grid of what each cell of
+The screen draws only what changes, and a program's write once (pax#379). It keeps a second grid of what each cell of
 the framebuffer shows; a write updates the cell grid in RAM, and when the write ends each cell that now differs from
 what it shows is drawn, a run of neighbouring cells a pixel row at a time. So a program that rewrites its whole screen
 for one keypress draws only the cells that changed, a clear followed by a repaint draws the screen once, ten lines
@@ -888,17 +888,17 @@ The console supports:
 
 - the Linux VT's colour renditions (dim, italic, underline, RGB mapped to its small palette), `OSC P` and `OSC R` for
   the palette, sixteen CSI parameters, scroll margins, character and line insertion and deletion;
-- 690 glyphs: every braille pattern, the block elements, the code points the wolf games use and (px125) the whole
+- 690 glyphs: every braille pattern, the block elements, the code points the wolf games use and (pax#464) the whole
   box-drawing block, the four arrows U+2190-U+2193 and the powerline separators U+E0A0-U+E0A2 and U+E0B0-U+E0B3
   (`font/extent.txt`); anything else above U+00FF is `?`. Every code point takes one cell, a wide or combining
   character too;
 - the keypad's navigation with NumLock off and digits with it on, decimal entry with Alt and hexadecimal with AltGr;
-- Ctrl with a letter or one of `@[\]^_` types its control character, and (px125) Ctrl-Space NUL, as xterm sends it:
+- Ctrl with a letter or one of `@[\]^_` types its control character, and (pax#464) Ctrl-Space NUL, as xterm sends it:
   a terminal multiplexer's usual prefix key;
 - USB keyboards over xHCI, directly or behind hubs, sharing the PS/2 keyboard's mapping; unplugging one releases its
   held keys, and a replacement can be attached while the system runs. Held keys begin repeating after 500 ms,
   matching the usual PS/2 initial delay, then repeat every 33 ms (about 30 times a second); a brief press acts once.
-- (px120) Devices plugged in after boot on any controller, however long the system has run on memory above 4 GiB:
+- (pax#349) Devices plugged in after boot on any controller, however long the system has run on memory above 4 GiB:
   mice, keyboards and composite devices (a mouse with keyboard and vendor interfaces, say); each unplug gives its
   device record and slot back, so plugging and unplugging never runs out; a device that cannot be taken (no slot
   left) is named on one `xhci N:` line a plug, never again until its port changes.
@@ -906,7 +906,7 @@ The console supports:
   to 5 and the wheel, relative or absolute, read by the device's report descriptor (or the boot protocol's three
   bytes when it cannot be read); unplugging one releases its buttons. Their events go into a bounded queue for each
   reader, which never drops a button press or release while it can merge motion instead; `/dev/mouse0` shows it
-  as fixed 32-byte records (`notes/px109-the-mouse.md`, "The record"). (px117) The console draws a pointer, an
+  as fixed 32-byte records (`notes/px109-the-mouse.md`, "The record"). (pax#346) The console draws a pointer, an
   arrow over a cell, from the first motion, and types xterm's SGR reports (`CSI ? 1006 h`) with normal tracking
   (`1000`: clicks and the wheel), button-event tracking (`1002`: held-button motion too), or all-motion tracking
   (`1003`: buttonless motion too), including Shift, Alt and Ctrl, for the program that set the modes,
@@ -969,7 +969,7 @@ wolf build hello.lu
 ./hello
 ```
 
-Three things px65 measured at 0.2.35 (not measured again since): there is no `wolf check` command; `wolf run --checked` is a native build, not the
+Three things pax#145 measured at 0.2.35 (not measured again since): there is no `wolf check` command; `wolf run --checked` is a native build, not the
 checked machine, and needs the native link step; and `--release` still needs an external clang, which the image does
 not carry. `wolf build --no-cache --emit=obj hello.lu -o hello.o` emits a native object with no linker. The dev ISO is
 tested with 2 GiB of RAM. `tests/mpx5-wolf` holds root and `pax` sessions byte for byte to the same binaries on Linux
@@ -1062,8 +1062,8 @@ and `--tier native --firmware bios` picks one leg.
 | The network | `mpx4-net`, `mpx4-udp`, `mpx4-tcp`, `mpx4-ready`, `mpx4-unix`, `mpx4-session`, `mpx4-lobo`, `mpx4-dhcp`, `mpx4-igb`, `mpx4-console-net`, `mpx4-console-push`, `mpx5-burrowd` | captures rebuilt byte by byte, the witnesses against `tools/net-peer` and QEMU's user network (root for the Linux side), `poll` and `epoll`, Unix sockets, lobo serving; the DHCP client against QEMU's server and dnsmasq on a tap (root, dnsmasq), the tick clock held to the clock over the lease, and the UDP and TCP rows again on QEMU's 82576; the console's network: a lease on igb and virtio-net, a static address, no device, no link, a server that never answers, a quiet renewal, and den's clone over https from den's own fixture (git and OpenSSL as black boxes); den pushing from the console over https and through burrow over ssh to fixtures that answer as github.com, names through a DNS server of the suite's own, the resolver's datagram calls against Linux, a scrubbed transcript proven on fake secrets (root, sshd, mke2fs); burrowd started at boot and reached from a LAN on a tap, held to OpenSSH's sshd on Linux: commands by key and by password, the refusals, git through den, a restart, the host key kept across a reboot, the stick's shape on loopback alone (root, dnsmasq, sshd) |
 | Users and the shipped programs | `mpx5-users`, `mpx5-accounts`, `mpx5-jobs`, `mpx5-pty`, `mpx5-kmsg`, `mpx5-forks`, `mpx5-rates`, `mpx5-pelt`, `mpx5-bore`, `mpx5-scent`, `mpx5-den`, `mpx5-lope`, `mpx5-aspen`, `mpx5-lupin`, `mpx5-yew`, `mpx5-wolf`, `mpx5-lsp`, `mpx5-clef`, `mpx5-screen` | every rule as root and as `pax`, job control typed byte for byte, the kernel's log through `/dev/kmsg` and `syslog(2)` against Linux's, static musl programs that fork and ask `getrusage`, the rates a clone leans on against the host's Linux, each program's typed session against the same binary in a container, the language server's frames both ways |
 | Disks | `mpx6-blk`, `mpx6-ext2`, `mpx6-part`, `mpx6-root`, `mpx6-journal`, `mpx6-nodes`, `mpx6-nvme`, `mpx6-ahci`, `mpx6-disktools`, `mpx6-fsck`, `mpx6-install`, `mpx6-games` | Linux 7.3.0 on QEMU with the same disks, e2fsprogs, the formatters' differentials, a power cut repaired, the installer (and what it tells a user who is not root), the games' frames cell for cell |
-| USB | `mpx6-usb`, `mpx6-usbcheck`, `mpx6-pointer`, `usb-tools`, `usb-stick`, `usb-linux-fetch` | xHCI, hubs, keyboard bytes and hotplug; two mice and a tablet through `/dev/mouse0`'s records (moves, each button, a drag, the wheel, a burst that fills the queue with no edge lost, unplug and replug, typing during motion), under KVM and TCG; (px117) the pointer drawn and erased cell-exact and never copied by a scroll, SGR reports of each button, drags, the wheel and the modifiers from the tablet and the mouse, none without a mode or for a mode not served, the modes' owner ending or in the background, reports and keys in order, a pty's program served by its master; (px120) hot-plug after the probe has churned memory past 4 GiB, on two controllers (INTx and MSI): mice, a keyboard and two composite HID devices played over usb-redir, 40 plugs and unplugs past the 32 records a controller keeps, two devices past them said once each; the stick's boot files, both firmwares, Linux mounting the ESP; the oracle's two pinned Ubuntu packages |
-| A terminal multiplexer's needs | `mpx7-mux` | (px125) a server's plumbing held to Ubuntu 24.04 running the same static C and wolf-std programs as pid 1 on a pseudo-terminal: 32 ptys in one epoll loop, a 50 MB flood in order with the other panes answering, back-pressure, SIGWINCH through a pty inside a pty, the signal keys, a setsid daemon, Unix sockets (mode, owner, 16 clients, peer credentials, a stale file, descriptor passing), non-blocking I/O and the loop's timers, termios raw and after SIGKILL; what the console draws, answers and types for a client, read back cell by cell (the screen's operations, SGR, glyphs and widths, the cursor and the queries, keys, OSC and DCS), and a full repaint timed at 2560 x 1440 |
+| USB | `mpx6-usb`, `mpx6-usbcheck`, `mpx6-pointer`, `usb-tools`, `usb-stick`, `usb-linux-fetch` | xHCI, hubs, keyboard bytes and hotplug; two mice and a tablet through `/dev/mouse0`'s records (moves, each button, a drag, the wheel, a burst that fills the queue with no edge lost, unplug and replug, typing during motion), under KVM and TCG; (pax#346) the pointer drawn and erased cell-exact and never copied by a scroll, SGR reports of each button, drags, the wheel and the modifiers from the tablet and the mouse, none without a mode or for a mode not served, the modes' owner ending or in the background, reports and keys in order, a pty's program served by its master; (pax#349) hot-plug after the probe has churned memory past 4 GiB, on two controllers (INTx and MSI): mice, a keyboard and two composite HID devices played over usb-redir, 40 plugs and unplugs past the 32 records a controller keeps, two devices past them said once each; the stick's boot files, both firmwares, Linux mounting the ESP; the oracle's two pinned Ubuntu packages |
+| A terminal multiplexer's needs | `mpx7-mux` | (pax#464) a server's plumbing held to Ubuntu 24.04 running the same static C and wolf-std programs as pid 1 on a pseudo-terminal: 32 ptys in one epoll loop, a 50 MB flood in order with the other panes answering, back-pressure, SIGWINCH through a pty inside a pty, the signal keys, a setsid daemon, Unix sockets (mode, owner, 16 clients, peer credentials, a stale file, descriptor passing), non-blocking I/O and the loop's timers, termios raw and after SIGKILL; what the console draws, answers and types for a client, read back cell by cell (the screen's operations, SGR, glyphs and widths, the cursor and the queries, keys, OSC and DCS), and a full repaint timed at 2560 x 1440 |
 | Firmware and display | `mpx6-firmware` | independent tick-rate checks with and without the HPET and the PIT, the clock's answers to a reading behind the last, a torn read of the HPET and the rollovers of a 32-bit HPET and of the PM timer, the tick timed by the PM timer after a stall inside its calibration (with the PM timer beside the clock, without it, and standing still with it), the timer and scheduler suites on those machines, MSI and INTx keyboard sessions, both MSI layouts, BARs above 4 GiB, reset and S5, a padded pitch, serial-less early panic pixels at 1280×800 and 4K, a serial-less 4K session shaped like the target machine, the metal triage's boxes, fault screens and words, an NMI survived and a machine check named anywhere in the boot (`tests/mpx6-nmi`) |
 
 Suites that need something of the host say so and stop: root for the Linux network side (`tools/linux-net`), docker or
@@ -1187,7 +1187,7 @@ without it `tests/proof` skips that leg loudly, unless `PAX_REQUIRE_UEFI=1` (CI)
 |---|---|
 | `kernel/` | the wolf kernel, one module per subsystem (`kernel/README.md`), its `wolf.pkg` and the wolf and lupin pins |
 | `boot/` | the Limine pin and configs, the kernel's entry and requests, port I/O, the control registers, the interrupt trampolines and the descriptor tables' storage (`start.S`, `io.S`, `cpu.S`, `isr.S`, `kernel.ld`), and the harness's assembly proof under `boot/stub/` |
-| `user/` | what the images carry: the pins of every shipped program (`*.pin`), the typed sessions (`console/`), `su`, the probes (`elf/`, `net/`, and `muxwolf/`, px125's wolf-std probe with its own toolchain pin), `play/` and `tunes/`, `disktools/` (paxgpt, paxfat, paxext2), `install/` (the guided installer), the fstabs and the shell's `$ENV` file |
+| `user/` | what the images carry: the pins of every shipped program (`*.pin`), the typed sessions (`console/`), `su`, the probes (`elf/`, `net/`, and `muxwolf/`, pax#464's wolf-std probe with its own toolchain pin), `play/` and `tunes/`, `disktools/` (paxgpt, paxfat, paxext2), `install/` (the guided installer), the fstabs and the shell's `$ENV` file |
 | `tools/` | the harness: the fetchers by digest (`fetch-limine`, `fetch-wolf`, `fetch-lupin`, `fetch-usb-linux`) and the source fetches' one retry (`fetch-retry`), the builders (`build-kernel`, `mkimage`, `mkdisk`, `mkdistribution`, `mkinstall`, `mkgames`, `mkfsck`, `mk*` for each program), the QEMU drivers (`qemu-run`, `qemu-halt`, `qemu-fault`, `qemu-gdb`, `expect-serial`), the Linux sides (`linux-run`, `linux-net`, `linux-tree`, `linux-blk`, `linux-part`), the network tools (`net-peer`, `pcap-net`, `pcap-dhcp`, `dhcp-wire`, `gateway-probe`, `paxnet.py`, `paxtcp.py`), the metal stick for the network (`mkwire`), the font tools (`mkfont`, `screen-ref`), the USB tools (`check-usb`, `usb-write`, `usb-typing`), the installer tests' used disks (`used-disk`) and CI's planner (`ci-plan`, `ci-tiers.map`, `ci-retry`) |
 | `font/` | the screen's font: Spleen 8×16 (BSD-2-Clause, with its licence), `extent.txt` (the code points drawn above U+00FF), `pax-extra.bdf` (PAX's own rows for the glyphs Spleen lacks) and `games-glyphs.txt` |
 | `tests/` | the suites above, each with its fixtures in `NAME.d/`; `ci-budgets.d/` |

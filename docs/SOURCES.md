@@ -21,7 +21,7 @@ entries: what it consulted, at which version, for which file, and how
 **Linux kernel source is never an entry**: the allowed Linux material is the
 uapi headers, the syscall tables, `Documentation/`, and black-box behaviour.
 
-## px78 — install on metal: USB mass storage, the allow-list, RST refused (2026-10-29)
+## pax#245 — install on metal: USB mass storage, the allow-list, RST refused (2026-10-29)
 
 No kernel, firmware, hypervisor, driver, bootloader or partition-tool
 implementation source was read. `kernel/usb_storage` (Bulk-Only Transport
@@ -38,16 +38,16 @@ the published document, not from a copy opened during the lane.
 | USB Mass Storage Class, Bulk-Only Transport | 1.0, 1999 | knowledge: the 31-byte CBW (`USBC`, tag, transfer length, direction, LUN, CDB) and the 13-byte CSW (`USBS`, residue, status 0/1/2), Bulk-Only Mass Storage Reset (class request `FFh`), the reset recovery order (reset, then CLEAR_FEATURE on both bulk endpoints). `kernel/usb_storage` |
 | USB Mass Storage Class Specification Overview | 1.4, 2010 | knowledge: interface class 08h, subclass 06h (SCSI transparent command set), protocol 50h (Bulk-Only). `kernel/xhci`'s `storage_interface` |
 | SCSI Primary Commands (SPC-4) and Block Commands (SBC-3), T10 drafts | SPC-4 r37, SBC-3 r36 | knowledge: INQUIRY's standard data (peripheral type, RMB, the 16-byte product identification), TEST UNIT READY, REQUEST SENSE (fixed format, sense key, ASC/ASCQ), MODE SENSE(6)'s WP bit, READ CAPACITY(10), READ(10), WRITE(10), SYNCHRONIZE CACHE(10). `kernel/usb_storage` |
-| Intel xHCI Requirements Specification | 1.2, May 2019 | as px74, plus knowledge of §4.11.2's Normal TRB (IOC, ISP, CH, TD Size), §4.6.6 Configure Endpoint for bulk endpoints, §4.6.8 Reset Endpoint, §4.6.10 Set TR Dequeue Pointer and §6.2.3's Max Burst Size. The Link TRB's cycle rule (an early link leaves entries a lap old that match the current cycle) was found by a measured stall and fixed in `kernel/xhci`'s `room` |
-| USB 3.2 specification bundle | 1.1, June 2022 | as px74, plus §9.6.7 SuperSpeed Endpoint Companion's `bMaxBurst` |
-| USB 2.0 specification | 2.0 | as px74, plus §9.4.1 CLEAR_FEATURE(ENDPOINT_HALT) |
+| Intel xHCI Requirements Specification | 1.2, May 2019 | as pax#219, plus knowledge of §4.11.2's Normal TRB (IOC, ISP, CH, TD Size), §4.6.6 Configure Endpoint for bulk endpoints, §4.6.8 Reset Endpoint, §4.6.10 Set TR Dequeue Pointer and §6.2.3's Max Burst Size. The Link TRB's cycle rule (an early link leaves entries a lap old that match the current cycle) was found by a measured stall and fixed in `kernel/xhci`'s `room` |
+| USB 3.2 specification bundle | 1.1, June 2022 | as pax#219, plus §9.6.7 SuperSpeed Endpoint Companion's `bMaxBurst` |
+| USB 2.0 specification | 2.0 | as pax#219, plus §9.4.1 CLEAR_FEATURE(ENDPOINT_HALT) |
 | Virtual I/O Device (VIRTIO) | 1.2 | knowledge: virtio-blk's `VIRTIO_BLK_T_GET_ID` (type 8, a 20-byte device ID string). `kernel/vblk` |
 | PCI Code and ID Assignment Specification | 1.x | knowledge: class 01h mass storage, subclass 04h RAID, subclass 06h SATA with programming interface 01h AHCI. `kernel/ahci`'s `raid_kind` |
-| Microsoft FAT specification (FAT32 FSInfo) | 2005 | as px69, plus FSInfo's free count and next-free hint, kept by an append that never rewrites the whole FAT. `user/disktools/paxfat` |
+| Microsoft FAT specification (FAT32 FSInfo) | 2005 | as pax#173, plus FSInfo's free count and next-free hint, kept by an append that never rewrites the whole FAT. `user/disktools/paxfat` |
 | man-pages `reboot(2)` | 6.x | `LINUX_REBOOT_CMD_POWER_OFF` (`0x4321fedc`) for `reboot -p`. `user/elf/reboot.S` |
 | Linux 7.2.4 (the KVM host's `/nix/store/j66ih4hz…-linux-7.2.4/bzImage`) under QEMU 8.2.2 | black box | `tools/linux-nodes` with `xhci-pci usb-storage sd_mod` loaded: what `/sys/block/*/device/{model,serial}`, `removable` and `ro` read for NVMe, two SATA disks with models longer than 16 bytes, and two USB disks. Recorded in `notes/px78/linux-ident.txt` (`notes/px78/ident.sh`): a SATA model is the 16-byte SCSI product, trimmed; a USB disk with no serial string has an unreadable `serial`; `removable` is the stick's RMB |
 
-## px84 — large ext2 volumes
+## pax#231 — large ext2 volumes
 
 No kernel, e2fsprogs, partition-tool, FAT-tool or bootloader implementation
 source was read. The prior ext2 layout references below, in particular
@@ -60,7 +60,7 @@ formatter, installer, checker and block drivers were audited.
   established 16 KiB/inode below 4 TiB and 32 KiB/inode at 4 TiB through
   the legacy 32-bit-block maximum. `e2fsck -fn` and `dumpe2fs -h` checked
   8 GiB, 64 GiB, 500 GB, 4 TB and 16 TiB less one 4 KiB block.
-- The UEFI GPT and Microsoft FAT layout references already cited for px69
+- The UEFI GPT and Microsoft FAT layout references already cited for pax#173
   underpin the bounded independent checks: the saturated protective MBR,
   both GPT CRCs and 64-bit LBAs, and an unchanged 64 MiB FAT32 ESP.
   `user/disktools.pin`'s gdisk 1.0.10 and dosfstools 4.2 packages were
@@ -75,18 +75,18 @@ formatter, installer, checker and block drivers were audited.
   write or enable ext4's lazy initialization. Local timings name whether
   this backing-file optimization was enabled.
 
-## px74 — xHCI and USB keyboards (2026-10-27)
+## pax#219 — xHCI and USB keyboards (2026-10-27)
 
 No kernel, firmware, hypervisor or USB driver's implementation source was
 read. The Linux guest is an unmodified kernel binary; `modules.builtin`
 was read only to confirm built-in xHCI and HID support. The test program
 includes the installed Linux uapi `linux/input.h` for `EVIOCGREP` (250 ms
 and 33 ms, measured), not a driver header. Existing PAX PCI, virtio,
-interrupt, console and px70 keyboard-test code are this project's own.
+interrupt, console and pax#162 keyboard-test code are this project's own.
 The release-build follow-up also read the project's own wolf compiler
 `crates/wolf_wir/src/midend/rangeopt.rs` and
 `crates/wolf_codegen_llvm/src/lib.rs` (range analysis and the documented
-`WOLF_CLANG` seam), and px75's `f57d3770` change description. The measured
+`WOLF_CLANG` seam), and pax#215's `f57d3770` change description. The measured
 compiler remains the pinned 0.2.35 archive; the capture wrapper preserves
 clang's arguments. `kernel/usb_topology` contains the same specification-
 derived helpers extracted from `kernel/xhci`, not a second implementation.
@@ -100,7 +100,7 @@ derived helpers extracted from `kernel/xhci`, not a second implementation.
 | [HID Usage Tables](https://www.usb.org/sites/default/files/hut1_7.pdf) | 1.7, §10 | Read the keyboard/keypad usage table. `kernel/usb_keys` maps usages to PAX's physical-key identifiers, not a second character table. |
 | Linux guest, QEMU and the original `user/elf/usbkeys.c` probe | Linux 7.3.0-4-cachyos; QEMU 8.2.2 | Black-box key bytes, repeat settings/timestamps, hot-unplug and replug. Kernel binary digest and raw records in `notes/px74/`; no Linux implementation source read. |
 
-## px00 — the harness (2026-10-02)
+## pax#1 — the harness (2026-10-02)
 
 **Linux: nothing.** `wolf/refs/repos/linux` was not opened; no Linux file of
 any kind was read. Permissively licensed kernels: none consulted.
@@ -116,38 +116,38 @@ any kind was read. Permissively licensed kernels: none consulted.
 | multiboot2 specification; UEFI specification 2.10 (PE32+, boot services, `ExitBootServices`) | — | GNU FDL; UEFI Forum | the author's own knowledge, for the comparison only | `docs/BOOT.md` |
 | xorriso, `as`/`ld` (GNU binutils), gdb | distro builds | GPL-3.0 (programs we run) | run | `tools/mkimage`, `tools/build-stub`, `tools/qemu-gdb` |
 
-## kw05 — the first boot, M-KW (2026-10-03)
+## pax#2 — the first boot, M-KW (2026-10-03)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc source.
 Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b7…` (as px00) | 0BSD | px00's reading, through `docs/BOOT.md` and `boot/stub/pax-stub.s`: the request markers, base revision 6 and its third word, entry state (64 KiB stack, a zero return address, long mode, higher half) | `boot/start.S`, `boot/kernel.ld` |
+| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b7…` (as pax#1) | 0BSD | pax#1's reading, through `docs/BOOT.md` and `boot/stub/pax-stub.s`: the request markers, base revision 6 and its third word, entry state (64 KiB stack, a zero return address, long mode, higher half) | `boot/start.S`, `boot/kernel.ld` |
 | System V AMD64 psABI | 1.0 | — | the author's own knowledge: argument registers (`%edi`, `%esi`, …), `%rax` result, 16-byte stack alignment at a call, the red zone | `boot/io.S`, `boot/start.S`, `tools/build-kernel`'s red-zone check |
 | Intel 64 and IA-32 SDM, vol. 2 | — | — | the author's own knowledge: `IN`/`OUT`/`CLI`/`HLT`/`DIV` | `boot/io.S`, `boot/start.S` |
-| PC16550D UART register map | — | — | the author's own knowledge, as px00 | `boot/io.S`'s `puts` |
-| QEMU `isa-debug-exit` | as px00 | GPL-2.0 (a program we run) | black-box: status `(v << 1) | 1` (33 for `0x10`, 3 for `0x01`) measured | `boot/io.S`, `tests/mkw` |
-| the wolf spec (`spec/04-abi.md` §5–§6, `spec/08-package.md`) and wolf-lang's kw04 gate stubs | wolf-lang kw05 | the project's own | read | `kernel/*.lu`, `kernel/wolf.pkg`, `boot/io.S` (`wolf_trap`'s signature) |
+| PC16550D UART register map | — | — | the author's own knowledge, as pax#1 | `boot/io.S`'s `puts` |
+| QEMU `isa-debug-exit` | as pax#1 | GPL-2.0 (a program we run) | black-box: status `(v << 1) | 1` (33 for `0x10`, 3 for `0x01`) measured | `boot/io.S`, `tests/mkw` |
+| the wolf spec (`spec/04-abi.md` §5–§6, `spec/08-package.md`) and wolf-lang's wolf-lang#554 gate stubs | wolf-lang pax#2 | the project's own | read | `kernel/*.lu`, `kernel/wolf.pkg`, `boot/io.S` (`wolf_trap`'s signature) |
 | GNU binutils (`nm`, `objdump`, `as`), LLVM `clang`/`ld.lld` | distro builds | programs we run | run | `tools/build-kernel` |
 
-## px01 — first light, M-PX1 (2026-10-03)
+## pax#3 — first light, M-PX1 (2026-10-03)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc
 source. Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as px00) | 0BSD | read: Features (request/response layout), Bootloader Info, Firmware Type, HHDM, Memory Map (types, sorting, alignment), Paging Mode (the x86-64 default), Memory Layout at Entry (the HHDM may vary between boots), Base Revision 6 | `boot/start.S` (the four requests), `boot/limine.S`, `kernel/boot_info`, `tests/mpx1`'s A2 shapes |
+| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as pax#1) | 0BSD | read: Features (request/response layout), Bootloader Info, Firmware Type, HHDM, Memory Map (types, sorting, alignment), Paging Mode (the x86-64 default), Memory Layout at Entry (the HHDM may vary between boots), Base Revision 6 | `boot/start.S` (the four requests), `boot/limine.S`, `kernel/boot_info`, `tests/mpx1`'s A2 shapes |
 | PC16550D UART register map | public datasheet facts | — | the author's own knowledge: register offsets (THR/RBR, IER, FCR, LCR, MCR, LSR, SCR), LCR's DLAB, the divisor latch, 8N1, FCR's enable/clear/trigger bits, MCR's loopback/OUT2, LSR's data-ready and THR-empty bits, the 1.8432 MHz clock (divisor 1 = 115200) | `kernel/serial` |
-| System V AMD64 psABI | 1.0 | — | the author's own knowledge, as kw05 | `boot/limine.S`, `boot/io.S` |
+| System V AMD64 psABI | 1.0 | — | the author's own knowledge, as pax#2 | `boot/limine.S`, `boot/io.S` |
 | Intel 64 and IA-32 SDM, vol. 2 and 3 | — | — | the author's own knowledge: `IN`/`OUT`/`CLI`/`HLT`; `RFLAGS.IF` (bit 9) | `boot/io.S`, `tools/qemu-halt` |
 | QEMU human monitor (`-monitor pipe:`, `info registers`, `quit`) | 11.1.1 (the reference desktop, the KVM host), Ubuntu's apt build (CI) | GPL-2.0 (a program we run) | the author's own knowledge of the documented options, then black-box: the `RIP=… RFL=… HLT=` line measured under TCG and KVM | `tools/qemu-halt` |
 | the wolf spec (`spec/04-abi.md` §5–§6, `spec/05-conformance.md` `[conf.trap.set]`, `spec/01-grammar.md` §2) and wolf-lang's `crates/wolf_rt/src/native.rs` `trap_code` / `crates/wolf_driver/src/main.rs` (`--emit=obj`) | wolf-lang `8e36bc1a` (v0.2.22) | the project's own | read | `kernel/panic` (the hook's signature, kind numbers), `tools/build-kernel` (the multi-object output) |
 | GNU binutils (`nm -S`), LLVM `clang`/`ld.lld`, xorriso | distro builds | programs we run | run | `tools/build-kernel`, `tools/qemu-halt` |
 
 
-## px04 — the census (2026-10-04)
+## pax#4 — the census (2026-10-04)
 
 **Linux: the syscall table only.** From the planning repo's sparse refs
 clone (`wolf/refs/repos/linux` at `3b7cab693`), exactly one file was
@@ -171,7 +171,7 @@ Permissively licensed kernels: none consulted.
 | lobo | release v0.1.1 (archive `6e21e151…`), trunk `f79418d1181d…` for lobo's live site (the directory `tools/census/inside/stage.sh` fetches) | GPL-3.0 (the project's own) | read: the live site's four shell scripts and its configs; run: lobo | `workloads/lobo.sh` |
 | wolf | release v0.2.22 (archive `df0f2fea…`) | the project's own | run: `wolf build --release` (the link line read from `--verbose`), `wolf run` | `stage.sh` |
 
-## px02 — physical frames (2026-10-04)
+## pax#5 — physical frames (2026-10-04)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc
 source. Permissively licensed kernels: none consulted (the bitmap
@@ -179,13 +179,13 @@ allocator is the author's own knowledge of a textbook structure).
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as px00/px01) | 0BSD | read: Memory Layout at Entry (what the HHDM maps at base revision 3 and later; the image physically contiguous at one offset), Memory Map Feature (the types, sorted entries, usable and bootloader-reclaimable entries 4 KiB aligned and never overlapping, executable/module entries illustrative only), Executable Address Feature (id words, `physical_base`, `virtual_base`), HHDM Feature | `boot/start.S` (the sixth request), `kernel/boot_info` (every layout offset), `kernel/frames` |
-| the wolf spec (`spec/02-memory-model.md` `[mem.unsafe.volatile]`, `[mem.prov.expose]`, `[mem.prov.device]`, `[mem.unsafe.sig]`) and wolf-lang's kw06/kw07 fixtures (`crates/wolf_driver/tests/fixtures/freestanding_device/kmain_device.lu`, `fixtures/volatile/vol.lu`) | wolf-lang `eb955c3b` | the project's own | read | `kernel/boot_info`, `kernel/frames`, `kernel/kmain_frames.lu` (the spellings `N as *T`, `*p`, `with_addr`, `read_volatile`/`write_volatile`; `*T` only in private signatures) |
+| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as pax#1/pax#3) | 0BSD | read: Memory Layout at Entry (what the HHDM maps at base revision 3 and later; the image physically contiguous at one offset), Memory Map Feature (the types, sorted entries, usable and bootloader-reclaimable entries 4 KiB aligned and never overlapping, executable/module entries illustrative only), Executable Address Feature (id words, `physical_base`, `virtual_base`), HHDM Feature | `boot/start.S` (the sixth request), `kernel/boot_info` (every layout offset), `kernel/frames` |
+| the wolf spec (`spec/02-memory-model.md` `[mem.unsafe.volatile]`, `[mem.prov.expose]`, `[mem.prov.device]`, `[mem.unsafe.sig]`) and wolf-lang's wolf-lang#565/wolf-lang#564 fixtures (`crates/wolf_driver/tests/fixtures/freestanding_device/kmain_device.lu`, `fixtures/volatile/vol.lu`) | wolf-lang `eb955c3b` | the project's own | read | `kernel/boot_info`, `kernel/frames`, `kernel/kmain_frames.lu` (the spellings `N as *T`, `*p`, `with_addr`, `read_volatile`/`write_volatile`; `*T` only in private signatures) |
 | wolf-lang `crates/wolf_driver/src/main.rs` (`version_identity`, `WOLF_COMMIT`) | wolf-lang `eb955c3b` | the project's own | read | `tools/fetch-wolf` (stamping a source build so `--version` names its commit) |
-| System V AMD64 psABI | 1.0 | — | the author's own knowledge, as kw05 | `boot/limine.S` |
+| System V AMD64 psABI | 1.0 | — | the author's own knowledge, as pax#2 | `boot/limine.S` |
 | GNU `ld` / LLVM `ld.lld` linker-script symbol assignment | distro builds | programs we run | the author's own knowledge | `boot/kernel.ld` (`__pax_image_start`, `__pax_image_end`) |
 
-## px03 — paging (2026-10-04)
+## pax#6 — paging (2026-10-04)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc
 source. Permissively licensed kernels: none consulted (the paging
@@ -196,12 +196,12 @@ structure is the architecture manuals'; the code is the author's own).
 | Intel 64 and IA-32 Architectures SDM, vol. 3A, ch. 4 "Paging": §4.1.3 (paging-mode modifiers: CR0.WP, IA32_EFER.NXE), §4.5 (4-level paging and its entry-format tables: PML4E, PDPTE referencing a PD, PDE mapping a 2 MiB page, PDE referencing a PT, PTE), §4.6 (access rights: the combination over levels, supervisor writes under CR0.WP, execute-disable), §4.10.4 (invalidation: MOV to CR3, INVLPG, CR4.PGE) | — | — | the author's own knowledge of the named sections; no text copied | `kernel/paging` (entry bits, indices, the walk, W^X, the switch), `boot/cpu.S` |
 | Intel SDM vol. 2 (MOV to/from control registers, RDMSR, WRMSR, INVLPG, CPUID leaf 0x80000001 EDX bit 20); vol. 3A §2.2.1 (IA32_EFER bits), §2.5 (CR0, CR3, CR4), §6.15 (#DF; a fault while delivering #DF is a triple fault) | — | — | the author's own knowledge | `boot/cpu.S`, `tools/qemu-fault`, `kmain_text_write.lu`'s argument |
 | AMD64 Architecture Programmer's Manual, vol. 2: §3.1.7 (EFER), §5.3 (long-mode page translation), §5.4 (page-translation-table entry fields), §5.5 (TLB invalidation), §5.6 (page protection: NX, WP) | — | — | the author's own knowledge, as a cross-check of the Intel sections | `kernel/paging`, `boot/cpu.S` |
-| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (as px00–px02) | 0BSD | read: Base Revision Changes Summary (what the HHDM maps at revisions 3 and 4; no identity map since revision 1), Memory Layout at Entry (PT_LOAD permissions, one uniform virtual-to-physical offset, bootloader page tables in bootloader-reclaimable memory), Caching (x86-64: WB through PAT0), x86-64 Machine State at Entry (CR0.WP, EFER.NXE when available, every other CR0/CR4/EFER bit clear and IDTR limit 0 at revision 5 and later; GDT and stack in bootloader-reclaimable memory) | `kernel/paging` (what the HHDM keeps, what it leaves out), `kmain_text_write.lu` |
+| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (as pax#1–pax#5) | 0BSD | read: Base Revision Changes Summary (what the HHDM maps at revisions 3 and 4; no identity map since revision 1), Memory Layout at Entry (PT_LOAD permissions, one uniform virtual-to-physical offset, bootloader page tables in bootloader-reclaimable memory), Caching (x86-64: WB through PAT0), x86-64 Machine State at Entry (CR0.WP, EFER.NXE when available, every other CR0/CR4/EFER bit clear and IDTR limit 0 at revision 5 and later; GDT and stack in bootloader-reclaimable memory) | `kernel/paging` (what the HHDM keeps, what it leaves out), `kmain_text_write.lu` |
 | QEMU human monitor (`info registers`, `info tlb`, `info mem`, `xp /Ngx`, `print`, `info status`) and options `-no-shutdown`, `-d int,cpu_reset`, `-D` | 11.1.1 (the reference desktop, the KVM host), Ubuntu's 8.2 (CI) | GPL-2.0 (a program we run) | the author's own knowledge of the documented commands, then black-box: `info tlb`'s nine flag columns (X G P D A C T U W) measured on a kernel with known mappings; `$cr3` in an expression works on 11.1.1 and is "unknown register" on 8.2 (CI run 37180318852); a triple fault under `-no-reboot -no-shutdown` pauses the machine ("paused (shutdown)") with CR2 intact, on TCG and KVM | `tools/qemu-halt --cmd`, `tools/qemu-fault`, `lib.sh`'s `mon_cmd`, `tests/mpx2-paging` |
 | GNU binutils `readelf -lW`, `nm` | distro builds | programs we run | run | `tests/mpx2-paging` G1 |
 
 
-## kw10 — interrupts (2026-10-04)
+## pax#7 — interrupts (2026-10-04)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc
 source. Permissively licensed kernels: none consulted (the trampoline,
@@ -216,15 +216,15 @@ the code is the author's own).
 | AMD64 Architecture Programmer's Manual, vol. 2: §4.8 (long-mode segment descriptors, the system-segment and gate formats), §8.2 and Table 8-1 (vectors; #VC 29 and #SX 30 push an error code; 28 the hypervisor injection exception), §8.4 (error codes), §8.9 (long-mode interrupt control transfers: gates, the stack frame, IST), §12.2.5 (the 64-bit TSS) | — | — | the author's own knowledge, as a cross-check of the Intel sections and for vectors 28-30 | `boot/isr.S` (the error-code set), `kernel/interrupts` (the names), `kernel/gdt` |
 | Intel 8259A programmable interrupt controller data sheet (ICW1-ICW4, OCW1-OCW3, the in-service register, the spurious IR7 request) and Intel 8254 programmable interval timer data sheet (the control word, mode 2, the counter's 1.193182 MHz input as the PC wires it); the PC's port assignments (0x20/0x21, 0xa0/0xa1, 0x40-0x43) | — | — | the author's own knowledge | `kernel/timer` |
 | System V AMD64 psABI | 1.0 | — | the author's own knowledge: %rdi, the callee-saved registers, %rsp 16-aligned at a call, DF clear at entry | `boot/isr.S`'s common path |
-| the wolf spec (`spec/04-abi.md` `[abi.interrupt]`, `[abi.layout.packed]`, `[abi.layout.query]`, `[abi.link.extern]`; `spec/02-memory-model.md` `[mem.static]`) and the kw10 witness (`crates/wolf_driver/tests/fixtures/freestanding_interrupt/`) | wolf-lang `kw10` branch over `6a4e6151` (PR wolf-lang#578) | the project's own | written by this lane | the frame, the tables in assembly-reserved .bss, the handler's shape |
+| the wolf spec (`spec/04-abi.md` `[abi.interrupt]`, `[abi.layout.packed]`, `[abi.layout.query]`, `[abi.link.extern]`; `spec/02-memory-model.md` `[mem.static]`) and the pax#7 witness (`crates/wolf_driver/tests/fixtures/freestanding_interrupt/`) | wolf-lang `pax#7` branch over `6a4e6151` (PR wolf-lang#578) | the project's own | written by this lane | the frame, the tables in assembly-reserved .bss, the handler's shape |
 | QEMU human monitor (`info registers` — CR2, RSP, CS/SS/TR, GDT=, IDT=; `info pic`; `info lapic`) | 11.1.1 (the reference desktop), Ubuntu's 8.2 (CI) | GPL-2.0 (a program we run) | black-box: Limine leaves the local APIC enabled with LINT0 masked (LVT0 `0x00018700` under SeaBIOS, `0x00010700` under OVMF) and the 8259's IRR holding line 0 — measured, not read | `kernel/apic`, `tests/mpx2-interrupts` I1, I4, I6 |
 
-## px05 — the archive pin, the workarounds retired (2026-10-04)
+## pax#8 — the archive pin, the workarounds retired (2026-10-04)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc
 source. Permissively licensed kernels: none consulted. No new hardware
 fact: every register, bit and layout `serial`, `frames` and `paging`
-name was already cited by px01-px03; px05 only gave them names.
+name was already cited by pax#3-px03; pax#8 only gave them names.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
@@ -232,7 +232,7 @@ name was already cited by px01-px03; px05 only gave them names.
 | wolf-lang release v0.2.23 (403069562) and wolf-interp release v0.1.46 (403040421): asset digests from the release API | — | — | read | `kernel/wolf.pin` (the x86_64-unknown-linux-gnu archive, `6f505eb5…`) |
 | wolf-lang `git log`/`git diff 6a4e6151..v0.2.23` | — | the project's own | read | that no compiler source moved between the source pin and the tag |
 
-## px07 — the scheduler (2026-10-06)
+## pax#9 — the scheduler (2026-10-06)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc or
 other libc source. Permissively licensed kernels: none consulted. The
@@ -253,7 +253,7 @@ below; no kernel's code was looked at.
 | the wolf spec at v0.2.24: `spec/03-concurrency.md` §1 `[conc.mm.atomic]` (`.order`, `.raw` .1-.5, `[conc.mm.fence]`), `spec/04-abi.md` `[abi.interrupt]`, `[abi.c.export]`, `[abi.link.extern]`, `spec/02-memory-model.md` (`read_volatile`/`write_volatile`), `spec/01-grammar.md` `[gram.inv.kw]` (`spawn` is reserved) | wolf-lang `v0.2.24` (`294d626d`) | the project's own | read | the lock's orders, a thread body named by `extern "c" let`, the record's words read volatile |
 | wolf-lang release v0.2.24 (404332628) and wolf-interp release v0.1.47 (404283632): asset digests from the release API | — | — | read | `kernel/wolf.pin` (the x86_64-unknown-linux-gnu archive, `501d6d3f…`) |
 
-## px06 — the kernel heap (2026-10-06)
+## pax#10 — the kernel heap (2026-10-06)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc or
 other libc source. Permissively licensed kernels: none consulted. The
@@ -266,12 +266,12 @@ source was read.
 |---|---|---|---|---|
 | the wolf spec, `spec/04-abi.md` `[abi.target.none]`, `[abi.target.none.hooks]`, `[abi.target.none.alloc]`; `spec/02-memory-model.md` `[mem.static]`, `[mem.region.account.2]` | wolf-lang `v0.2.24` (`294d626d`) | the project's own | read | the hook pair's contract (align 16, sizes multiples of 16, a null traps `alloc-contract`, free once with its own size, root grants never freed, no lock), `live_region_bytes`, module state only in `unsafe` |
 | wolf-lang `crates/wolf_rt_none/src/{lib,native,str}.rs`, `crates/wolf_rt/src/{list,map}.rs` (doc comments and the sizes they ask) | `v0.2.24` | the project's own | read | the region chunk ladder (1 KiB doubling to 1 MiB, +16-byte link), the 64-byte region header, the strbuf (32-byte header, 64-byte first buffer), List and Map doubling from 8, Map's linear scan: the size classes and §3's numbers |
-| wolf-lang's kw12 witness `crates/wolf_driver/tests/fixtures/freestanding_alloc/` and `tests/freestanding_alloc.rs` | `v0.2.24` | the project's own | read | the hook's shape in wolf, the archive's name beside the object (`K.rt-none.a`) and its place in the link |
+| wolf-lang's wolf-lang#592 witness `crates/wolf_driver/tests/fixtures/freestanding_alloc/` and `tests/freestanding_alloc.rs` | `v0.2.24` | the project's own | read | the hook's shape in wolf, the archive's name beside the object (`K.rt-none.a`) and its place in the link |
 | wolf-lang `crates/wolf_wir/src/midend/rangeopt.rs` (the `Lshr` arm) | `v0.2.24` | the project's own | read, to point wolf-lang#600 at its likely cause | the issue only |
 | wolf-lang release v0.2.24 (404332628) and wolf-interp release v0.1.47 (404283632): asset digests from the release API, the x86-64 archive re-hashed on the reference desktop | — | — | read | `kernel/wolf.pin` (`501d6d3f…`) |
-| Intel SDM vol. 3A ch. 4 (§4.5 the paging structures, §4.10.4 TLB invalidation) and AMD64 APM vol. 2 ch. 5 (§5.3, §5.4) | — | — | the author's own knowledge, as px03 cited them | the heap's slot, its pages mapped RW+NX, never unmapped (no INVLPG to get wrong) |
+| Intel SDM vol. 3A ch. 4 (§4.5 the paging structures, §4.10.4 TLB invalidation) and AMD64 APM vol. 2 ch. 5 (§5.3, §5.4) | — | — | the author's own knowledge, as pax#6 cited them | the heap's slot, its pages mapped RW+NX, never unmapped (no INVLPG to get wrong) |
 
-## px09 — user mode (2026-10-07)
+## pax#12 — user mode (2026-10-07)
 
 **Linux: the syscall table and the uapi errno headers, nothing else.**
 `arch/x86/entry/syscalls/syscall_64.tbl` (lines for `write` 1, `getpid`
@@ -296,12 +296,12 @@ from the manuals' mechanics below.
 | the wolf spec at v0.2.24: `[gram.inv.kw]` (`shared` and `spawn` are reserved: `paging.kernel_half`, `sched.start_thread`), `[abi.asm.roster]`, `[abi.link.extern]`; and the target's limit that `str` comparison needs the hosted runtime (a refusal met while building, so programs go by number) | wolf-lang `v0.2.24` (`294d626d`) | the project's own | read (and the compiler's refusals) | the names, the roster, the numbering |
 | QEMU (`-cpu max`: TCG 8.2 in CI and 11.1.1 on the reference desktop, KVM on the KVM host passing the host's i7-12700KF features) | — | GPL-2.0 (a program we run) | black-box: SMEP and SMAP present on all three, as `kernel/user`'s CPUID read and the two witnesses show | `tests/mpx3-user` U1, U7, U8 |
 
-## px08 — the tour of the kernel (2026-10-06)
+## pax#11 — the tour of the kernel (2026-10-06)
 
 **Linux: nothing.** No Linux file of any kind was read, and no glibc,
 musl or other libc or kernel source. Permissively licensed kernels:
 none consulted. The tour adds no capability: its stages call the
-subsystems px01-px07 wrote, whose sources are cited above.
+subsystems pax#3-px07 wrote, whose sources are cited above.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
@@ -309,7 +309,7 @@ subsystems px01-px07 wrote, whose sources are cited above.
 | Intel 8254 programmable interval timer data sheet: the counter-latch command (control word with RW bits 00), mode 2's count from N down to 1 and reload | — | — | the author's own knowledge | `kernel/pax_tour`'s early pause (`pit_count`, `pause_early`) |
 | Intel SDM vol. 3A §4.5 (the four-level entry formats: P, R/W, PS, XD, the address bits) | — | — | the author's own knowledge, as kernel/paging cites | `kernel/pax_tour`'s read-only walk (`leaf`), the permissions stage 3 prints |
 
-## px10 — the loader (2026-10-07)
+## pax#13 — the loader (2026-10-07)
 
 **Linux: only allowed paths, from the refs clone's sparse checkout, never
 widened.** No Linux source (`.c`, `.S`, non-uapi headers), no glibc,
@@ -332,7 +332,7 @@ licensed kernels: none consulted.
 | Limine `PROTOCOL.md` (the Module Feature, `struct limine_file`, the x86-64 machine state at entry: every CR0/CR4 bit not named cleared) and `CONFIG.md` (`module_path`) | limine-protocol `3a0526b7`; Limine v12.9.1 | BSD-2-Clause | read | `boot/start.S`'s module request, `kernel/boot_info`, `boot/limine-initramfs.conf`, `kernel/fpu` |
 | black-box Linux: `user/elf/hello.S` run natively on the reference desktop (CachyOS, kernel 7.2.8) and on the CI runner (Ubuntu); `strace` 7.2 of the static wolf program | — | — | measured | `fcw 0x037f mxcsr 0x1f80` at execve; the census's Linux half |
 
-## px12 — Linux programs, M-PX3 (2026-10-07)
+## pax#15 — Linux programs, M-PX3 (2026-10-07)
 
 **Linux: only allowed paths, from the refs clone's sparse checkout, never
 widened.** No Linux source (`.c`, `.S`, non-uapi headers), no glibc,
@@ -350,7 +350,7 @@ licensed kernels: none consulted.
 | Intel SDM vol. 4 (IA32_FS_BASE, MSR 0xC0000100), vol. 3A §2.5 (CR4.FSGSBASE left clear) | — | — | the author's own knowledge | `kernel/sched`'s FS base per thread |
 | black-box Linux: the boreutils binaries and busybox-static's `ls` under `strace` (Ubuntu 24.04, glibc 2.39, strace 6.8, the reference desktop's kernel 7.2.8 in a podman container; the CI runner's kernel), chrooted in the initramfs's tree (`tools/linux-run`) | — | — | measured | the call set (`notes/px12/linux-strace-*.txt`), every answer `tests/mpx3-boreutils` compares, and one fact the psABI leaves open: glibc passes `AT_FDCWD` with the register's upper half zero (`0x00000000ffffff9c`), so `int` arguments are read as 32 bits |
 
-## px13 — the console (2026-10-08)
+## pax#16 — the console (2026-10-08)
 
 **Linux: nothing from the refs clone this time.** The uapi termios header
 (`include/uapi/asm-generic/termbits.h`) was the planned source for
@@ -369,12 +369,12 @@ kernels: none consulted.
 | Intel 8259A data sheet (OCW1, OCW2's non-specific EOI) | — | — | the author's own knowledge | `kernel/timer`'s `unmask` and `eoi` |
 | POSIX.1-2024 XBD chapter 11 (General Terminal Interface: canonical and non-canonical input, the special characters, ECHO, ECHOE, ECHOK, ICRNL, VMIN) | 2024 | The Open Group | the author's own knowledge | `kernel/console`'s line discipline |
 | man-pages `termios(3)` (ECHOCTL, ECHOKE, IEXTEN, VWERASE), `ioctl_tty(2)` (TCGETS, TCSETS, TCSETSW, TCSETSF, TIOCGWINSZ, TIOCSWINSZ) | 6.x | the man-pages project's licences | the author's own knowledge | the same, and `kernel/console`'s ioctls |
-| black-box Linux: `TCGETS` and `TIOCGWINSZ` on a fresh pseudo-terminal (`notes/px13/termios.c`: the 36 bytes TCGETS writes, the 8 TIOCGWINSZ writes), `strace -X verbose` and `strace -v` of that program and of `notes/px13/bits.c` (one flag bit set a call, so strace names each), in the `px13-ubuntu` container on the reference desktop (Ubuntu 24.04, strace 6.8) | — | — | measured | `struct termios`'s layout (four 32-bit flags, `c_line`, 19 control characters, 36 bytes), every flag bit's value, every `c_cc` index, the pseudo-terminal's defaults, the request numbers (`notes/px13/termios.txt`, `bits.strace`, `termios-v.strace`) |
+| black-box Linux: `TCGETS` and `TIOCGWINSZ` on a fresh pseudo-terminal (`notes/px13/termios.c`: the 36 bytes TCGETS writes, the 8 TIOCGWINSZ writes), `strace -X verbose` and `strace -v` of that program and of `notes/px13/bits.c` (one flag bit set a call, so strace names each), in the `pax#16-ubuntu` container on the reference desktop (Ubuntu 24.04, strace 6.8) | — | — | measured | `struct termios`'s layout (four 32-bit flags, `c_line`, 19 control characters, 36 bytes), every flag bit's value, every `c_cc` index, the pseudo-terminal's defaults, the request numbers (`notes/px13/termios.txt`, `bits.strace`, `termios-v.strace`) |
 | black-box Linux: pelt `dd22a86` (static, `tools/mkpelt`) under `strace -f` on a pseudo-terminal, a session typed (`notes/px13/ptysess.py`) | — | — | measured | what pelt asks of the terminal (nothing: no ioctl), how it reads (`/dev/stdin`, one byte a call) and writes its prompt (`write(2, "$ ", 2)`) (`notes/px13/pelt-session.strace`, `pelt-eof.strace`) |
 | black-box Linux: every session `tests/mpx3-console` types, typed into the same binaries on a Linux pseudo-terminal with ISIG and IXON cleared (`tools/linux-tty`) | — | — | measured | the reference every PAX transcript is compared with, byte for byte: the echo of erase (`\b \b`, twice for a `^X`), kill and word-erase, `^C` as a byte, VEOF on a non-empty line |
 | QEMU's monitor `sendkey` and the `file` character device's `input-path` | QEMU 8.2 (CI), 11.1 (the reference desktop, the KVM host) | — | the QEMU documentation | `tools/qemu-halt --type`, `tools/qemu-run --serial-input` |
 
-## px14 — processes (2026-10-08)
+## pax#17 — processes (2026-10-08)
 
 **Linux: the uapi headers and the syscall table only**, from the refs
 clone's sparse checkout (never widened): `include/uapi/linux/sched.h`
@@ -397,10 +397,10 @@ outside. No disassembly. Permissively licensed kernels: none consulted.
 |---|---|---|---|---|
 | the uapi headers and `syscall_64.tbl` above | the refs clone | GPL-2.0 WITH Linux-syscall-note | read | `kernel/process`'s numbers, flags and layouts |
 | man-pages `clone(2)` (CLONE_VM, CLONE_VFORK, CLONE_CLEAR_SIGHAND, the raw x86-64 argument order, clone3), `vfork(2)`, `execve(2)` (what is kept and reset: descriptors without close-on-exec, the signal mask, handled signals to SIG_DFL, ignored ones kept; EACCES, ENOEXEC, E2BIG, a NULL argv), `wait4(2)`, `wait(2)`/`waitid(2)` (the status word, WNOHANG, ECHILD, the siginfo it fills), `getpid(2)` (init's parent 0), `gettid(2)`, `sigprocmask(2)`/`rt_sigprocmask`, `sigaction(2)` (the kernel's `struct sigaction` on x86-64), `kill(2)`, `dup(2)` (dup3's EINVAL), `signal(7)`, `credentials(7)`, `pid_namespaces(7)` | 6.x | the man-pages project's licences | the author's own knowledge | `kernel/process`, `kernel/sched`'s process table, `kernel/files`' dup and close-on-exec, `user/elf/procs.c` |
-| black-box Linux: pelt `dd22a86` (static) under `strace -f -tt` on a pseudo-terminal, chrooted in the shell's tree, with and without PATH (`notes/px14/strace-spawn.sh`, in a privileged rootless `px13-ubuntu` container on the reference desktop: Ubuntu 24.04, glibc 2.39, strace 6.8, kernel 7.2.8) | — | — | measured | the spawn PAX answers (`notes/px14/pelt-spawn-path.strace`): `rt_sigprocmask(SIG_BLOCK, ~[])`, `clone3({CLONE_VM\|CLONE_VFORK\|CLONE_CLEAR_SIGHAND, SIGCHLD, stack, 0x9000})`, the child's mask query, `rt_sigaction(SIGPIPE, SIG_DFL)`, `dup2(5, 0)` (/dev/null as standard input), `execve`; the parent's `munmap`, `close(5)`, `wait4(pid, …, 0, NULL)`; and that with no PATH pelt searches the working directory (`statx("./cat")`) |
+| black-box Linux: pelt `dd22a86` (static) under `strace -f -tt` on a pseudo-terminal, chrooted in the shell's tree, with and without PATH (`notes/px14/strace-spawn.sh`, in a privileged rootless `pax#16-ubuntu` container on the reference desktop: Ubuntu 24.04, glibc 2.39, strace 6.8, kernel 7.2.8) | — | — | measured | the spawn PAX answers (`notes/px14/pelt-spawn-path.strace`): `rt_sigprocmask(SIG_BLOCK, ~[])`, `clone3({CLONE_VM\|CLONE_VFORK\|CLONE_CLEAR_SIGHAND, SIGCHLD, stack, 0x9000})`, the child's mask query, `rt_sigaction(SIGPIPE, SIG_DFL)`, `dup2(5, 0)` (/dev/null as standard input), `execve`; the parent's `munmap`, `close(5)`, `wait4(pid, …, 0, NULL)`; and that with no PATH pelt searches the working directory (`statx("./cat")`) |
 | black-box Linux: `user/elf/procs.c` as pid 1 of a fresh pid namespace (`unshare --pid`), chrooted in procs' tree | — | — | measured | every line `tests/mpx3-shell` compares procs' with: pids from 1, the status words, orphans to pid 1, waitid's siginfo, execve's errnos, the mask and actions across execve; and that the core-dump bit (0x80) depends on the host's core_pattern, not RLIMIT_CORE (set under a piped pattern), so procs masks it |
 
-## px15 — boreutils' `ls`, and `quiet` on the kernel command line (2026-10-08)
+## pax#18 — boreutils' `ls`, and `quiet` on the kernel command line (2026-10-08)
 
 No Linux source, no glibc, musl or other libc, no kernel's source and
 no shell's source (rulings #22, #43); pelt and boreutils are built from
@@ -411,13 +411,13 @@ Linux's).
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as px00–px10) | 0BSD | read: Executable Command Line Feature (id words `0x4b161536e598651e, 0xb390ad4a2f1f303a`, the response `{revision, cmdline}`, a NUL-terminated ASCII string, the same memory as the executable file's `string`) | `boot/start.S`'s eighth request, `kernel/boot_info`'s `cmdline_has` |
+| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as pax#1–pax#13) | 0BSD | read: Executable Command Line Feature (id words `0x4b161536e598651e, 0xb390ad4a2f1f303a`, the response `{revision, cmdline}`, a NUL-terminated ASCII string, the same memory as the executable file's `string`) | `boot/start.S`'s eighth request, `kernel/boot_info`'s `cmdline_has` |
 | Limine `CONFIG.md` | Limine `v12.9.1` | BSD-2-Clause | read: the entry key `cmdline` (alias `kernel_cmdline`) | `boot/limine-initramfs-quiet.conf` |
 | boreutils' `notes/bu18-ls.md` and `notes/bu18/pax-mpx3-with-ls.patch` | boreutils `50d8907` | GPL-3.0 | read | `ls`'s options as built (one name a line without a terminal; `-l` refused by name), the twelve `ls` lines on `user/mpx3-boreutils.run` |
 | pelt's `README.md` | pelt `dd22a86` | GPL-3.0 | read for what it claims (functions, every expansion) | `user/console/shell-howl.keys` |
-| black-box Linux: `user/console/shell-howl.keys` typed into the same binaries on a Linux pseudo-terminal (`tools/linux-tty --root --pid1`, a privileged rootless `px13-ubuntu` container on the reference desktop: Ubuntu 24.04, kernel 7.2.8; the CI runner) | — | — | measured | `user/console/shell-howl.expect`, the reference the howl session is held to; and, under `strace -f` of the harness, that boreutils opens `/dev/stdout`, which Linux resolves through `/proc/self/fd`, so the chroot keeps its `/proc` (px15's `4c39733`, reverted) |
+| black-box Linux: `user/console/shell-howl.keys` typed into the same binaries on a Linux pseudo-terminal (`tools/linux-tty --root --pid1`, a privileged rootless `pax#16-ubuntu` container on the reference desktop: Ubuntu 24.04, kernel 7.2.8; the CI runner) | — | — | measured | `user/console/shell-howl.expect`, the reference the howl session is held to; and, under `strace -f` of the harness, that boreutils opens `/dev/stdout`, which Linux resolves through `/proc/self/fd`, so the chroot keeps its `/proc` (pax#18's `4c39733`, reverted) |
 
-## px17 — pipes, redirection and `cd` (2026-10-09)
+## pax#20 — pipes, redirection and `cd` (2026-10-09)
 
 **Linux: the uapi headers and the syscall table only**, from the refs
 clone's sparse checkout (never widened): `include/uapi/asm-generic/errno.h`
@@ -436,30 +436,30 @@ No disassembly. Permissively licensed kernels: none consulted.
 |---|---|---|---|---|
 | the uapi headers and `syscall_64.tbl` above | the refs clone | GPL-2.0 WITH Linux-syscall-note | read | `kernel/files`' and `kernel/user`'s numbers, flags and errnos |
 | man-pages `pipe(2)`, `pipe(7)` (capacity 65536, PIPE_BUF 4096 and atomic writes, a read of an empty pipe with and without writers, EPIPE and SIGPIPE, O_NONBLOCK's EAGAIN), `dup(2)` and `open(2)` (open file descriptions: duplicates and a fork's child share the offset and status flags; close-on-exec is the descriptor's), `fcntl(2)`, `chdir(2)`, `getcwd(3)` (ERANGE), `socketpair(2)`, `unix(7)`, `recv(2)`, `send(2)` (MSG_DONTWAIT, MSG_NOSIGNAL, EISCONN), `clone(2)` (a clone without CLONE_VM copies the address space; CLONE_CHILD_SETTID, CLONE_PARENT_SETTID, CLONE_CHILD_CLEARTID), `fork(2)`, `kill(2)` (init receives only the signals it has a handler for), `signal(7)` (SIGPIPE's default action) | 6.x | the man-pages project's licences | the author's own knowledge | `kernel/files`, `kernel/process`'s fork and `sigpipe_kills`, `kernel/user`, `user/elf/procs.c`; MSG_DONTWAIT (0x40) and MSG_NOSIGNAL (0x4000) are not in the uapi headers and are the author's own knowledge, unexercised by any test here |
-| black-box Linux: pelt `3e7516c` (static, built in `px13-ubuntu` by `tools/mkpelt`, `692007c3…`) under `strace -f -tt` on a pseudo-terminal, chrooted in the shell's tree with `/etc/words` (`notes/px17/strace-plumb.sh`; Ubuntu 24.04, glibc 2.39, strace 6.8, kernel 7.2.8 on the reference desktop) | — | — | measured | the plumbing PAX answers (`notes/px17/pelt-plumb.strace`): wolf 0.2.26's spawn forks (`clone(CLONE_CHILD_CLEARTID\|CLONE_CHILD_SETTID\|SIGCHLD)`), `socketpair(AF_UNIX, SOCK_SEQPACKET\|SOCK_CLOEXEC)` and the parent's `recvfrom` until `execve` closes the child's end, `fcntl(F_DUPFD_CLOEXEC, 3)` ×3 and `dup2` onto 0-2 in the child; `pipe2(O_CLOEXEC)`; `openat("/dev/null", O_WRONLY\|O_CREAT\|O_TRUNC\|O_CLOEXEC)`; `chdir` then `getcwd`; boreutils reopening `/dev/stdin` and `/dev/stdout` and moving fd 0's shared offset with `lseek`; a pipe end's `statx` S_IFIFO\|0600 |
+| black-box Linux: pelt `3e7516c` (static, built in `pax#16-ubuntu` by `tools/mkpelt`, `692007c3…`) under `strace -f -tt` on a pseudo-terminal, chrooted in the shell's tree with `/etc/words` (`notes/px17/strace-plumb.sh`; Ubuntu 24.04, glibc 2.39, strace 6.8, kernel 7.2.8 on the reference desktop) | — | — | measured | the plumbing PAX answers (`notes/px17/pelt-plumb.strace`): wolf 0.2.26's spawn forks (`clone(CLONE_CHILD_CLEARTID\|CLONE_CHILD_SETTID\|SIGCHLD)`), `socketpair(AF_UNIX, SOCK_SEQPACKET\|SOCK_CLOEXEC)` and the parent's `recvfrom` until `execve` closes the child's end, `fcntl(F_DUPFD_CLOEXEC, 3)` ×3 and `dup2` onto 0-2 in the child; `pipe2(O_CLOEXEC)`; `openat("/dev/null", O_WRONLY\|O_CREAT\|O_TRUNC\|O_CLOEXEC)`; `chdir` then `getcwd`; boreutils reopening `/dev/stdin` and `/dev/stdout` and moving fd 0's shared offset with `lseek`; a pipe end's `statx` S_IFIFO\|0600 |
 | black-box Linux: `user/elf/procs.c` as pid 1 of a fresh pid namespace (`tools/linux-tty --root --pid1`) | — | — | measured | every new line procs' transcript holds PAX to: the fork, the pipe modes (0x1180), a waiting read and writer EOF, SIGPIPE's status 0xd, -32 for a child ignoring SIGPIPE and for pid 1 with SIGPIPE at SIG_DFL, the shared offset, getcwd/chdir/fchdir and their errnos, the socket mode (0xc1ff), F_GETFL of a pipe's ends (0 and 1) |
 
-## px19 — the screen (2026-10-09)
+## pax#21 — the screen (2026-10-09)
 
 No Linux source, no glibc, musl or other libc, no kernel's source
 (ruling #22). No disassembly. Linux: no header or table read (`struct
-winsize`'s four 16-bit words are px13's, measured). Permissively
+winsize`'s four 16-bit words are pax#16's, measured). Permissively
 licensed kernels and terminal emulators: none consulted; the terminal
 is written from ECMA-48's description, not from any implementation.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as px00–px15) | 0BSD | read: the Framebuffer Feature (id words `0x9d5827dcd881dd75, 0xa3148604f6fab11b`; the response and `struct limine_framebuffer`'s fields and offsets); "Caching", x86-64 (the framebuffer mapped WC through PAT[5]; Limine's PAT layout WB WT UC- UC WP WC); the HHDM's regions per base revision; the memory map's framebuffer type | `boot/start.S`'s ninth request, `kernel/boot_info`'s `fb_*`, `kernel/fb` |
+| The Limine Boot Protocol, `PROTOCOL.md` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (fetched from its repository, as pax#1–pax#18) | 0BSD | read: the Framebuffer Feature (id words `0x9d5827dcd881dd75, 0xa3148604f6fab11b`; the response and `struct limine_framebuffer`'s fields and offsets); "Caching", x86-64 (the framebuffer mapped WC through PAT[5]; Limine's PAT layout WB WT UC- UC WP WC); the HHDM's regions per base revision; the memory map's framebuffer type | `boot/start.S`'s ninth request, `kernel/boot_info`'s `fb_*`, `kernel/fb` |
 | Intel 64 and IA-32 SDM vol. 3A §4.5 (the 4 KiB PTE's PWT, PCD and PAT bits), §11.12 (the PAT: IA32_PAT 0x277, its eight entries, the memory-type encodings, the entry a PTE selects, the power-on default); vol. 2 (CPUID leaf 01H EDX bit 16; RDMSR; MOVS, STOS and the REP prefix) | the current edition | Intel's terms | read | `kernel/fb`'s caching choice; `boot/screen.S` |
 | ECMA-48, *Control Functions for Coded Character Sets*, 5th edition: the C0 set (BS, HT, LF, CR, ESC), CSI's syntax (parameter bytes 0x30–0x3f, intermediate bytes 0x20–0x2f, final bytes 0x40–0x7e) and SGR's parameters (0, 1, 7, 22, 30–37, 39, 40–47, 49; 90–97 as the common aixterm extension) | 1991 | freely available standard | read | `kernel/screen`'s parser and `tools/screen-ref`'s |
 | the VT100 user guide's description of the last-column (deferred) wrap | DEC EK-VT100-UG | — | the author's own knowledge | `kernel/screen`'s pending wrap |
 | the PC's 16-colour text-mode palette (00/aa/55/ff levels, brown for colour 3) as the VGA documentation gives it | — | facts | the author's own knowledge | `kernel/screen`'s and `tools/screen-ref`'s palette |
 | **Spleen 8x16**, `spleen-8x16.bdf`, by Frederic Cambus | 2.2.0 (release tarball `ec42925c…`) | **BSD-2-Clause** (`font/LICENSE.spleen`), GPL-3.0 compatible | vendored unmodified (`font/`) | `boot/font.S` (generated by `tools/mkfont`), `tools/screen-ref`'s glyphs |
-| **PAX's own rows**, `font/pax-extra.bdf` (gm01): U+2024 ONE DOT LEADER and U+25AA BLACK SMALL SQUARE, the two code points the wolf games draw that Spleen 2.2.0 lacks | 2026-10-25 | GPL-3.0 with the wolf Training Data Permission (PAX's own; not part of Spleen) | drawn by hand, cell for cell, in Spleen's metrics and stroke weight (a two-pixel dot on the baseline; a filled four-by-four square on the bullet's footprint); no other font consulted | `boot/font.S`'s rows above U+00FF (`tools/mkfont`, `font/extent.txt`), `tools/screen-ref` |
+| **PAX's own rows**, `font/pax-extra.bdf` (pax#209): U+2024 ONE DOT LEADER and U+25AA BLACK SMALL SQUARE, the two code points the wolf games draw that Spleen 2.2.0 lacks | 2026-10-25 | GPL-3.0 with the wolf Training Data Permission (PAX's own; not part of Spleen) | drawn by hand, cell for cell, in Spleen's metrics and stroke weight (a two-pixel dot on the baseline; a filled four-by-four square on the bullet's footprint); no other font consulted | `boot/font.S`'s rows above U+00FF (`tools/mkfont`, `font/extent.txt`), `tools/screen-ref` |
 | the BDF format (Adobe's Glyph Bitmap Distribution Format 2.1: `ENCODING`, `BBX`, `BITMAP` rows in hex, most significant bit leftmost) | 2.1 | Adobe's specification | the author's own knowledge | `tools/mkfont`, `tools/screen-ref` |
 | QEMU's documented behaviour: `-display` backends (`none`, `cocoa`, `curses`, `dbus` on the Mac's 11.1.1), `-vga none`, the monitor's `screendump` (a PPM of the display surface), `sendkey` | 8.2.2 (CI), 11.1.1 (the reference desktop, the Mac) | — | read (`-display help`, the monitor's `help`) and black-box runs | `tools/qemu-run --no-screen`, `tests/mpx3-screen` |
 
-## px18 — the speaker, `/bin/play`, the tunes (2026-10-09)
+## pax#22 — the speaker, `/bin/play`, the tunes (2026-10-09)
 
 No Linux source, no glibc, musl or other libc, no kernel's source
 (ruling #22); the refs clone's sparse checkout was not widened. No
@@ -479,7 +479,7 @@ source was not read either: its speaker was observed only from outside
 | none: "Paxito", an original tune by this lane (2026-10-09), written from style alone (a piano montuno's syncopated figure over i-iv-V7-i, a 2-3 clave feel, a brass-like hook of off-beat stabs); not a transcription, arrangement or paraphrase of any existing work, and nothing from the "Mambo" of *West Side Story* | 2026 | GPL-3.0 with the repository | written | `user/tunes/mambo` |
 | none: the C major scale, C4 to C5, with the equal-tempered table (A4 = 440 Hz; each note 440 x 2^(n/12)) | — | — | the author's own knowledge | `user/tunes/scale`, `user/play`'s table, `tests/mpx3-speaker` K2 |
 
-## px20 — virtio-net: PCI, the virtio transport, the frame interface, ARP (2026-10-10)
+## pax#23 — virtio-net: PCI, the virtio transport, the frame interface, ARP (2026-10-10)
 
 No Linux source, no BSD's, no network stack's (lwIP, picoTCP, smoltcp),
 no firmware's (SeaBIOS, OVMF, iPXE) and no virtual machine monitor's
@@ -504,7 +504,7 @@ wrote.
 | black-box, QEMU's user-mode network: the gateway's hardware address is 52:55:0a:00:02:02; a datagram for a guest whose address it has not learned makes it broadcast an ARP request (60 bytes on 11.1, 42 unpadded on 8.2.2) and deliver the datagram after the reply (unpadded too on 8.2.2: 45 bytes); its ARP replies are 64 bytes, zero-padded; with `ipv6=off` it sends nothing unasked | 8.2.2, 11.1.x | — | measured (the captures) | `tests/mpx4-net`, `tools/pcap-net` |
 | black-box, the firmware: OVMF's own driver sends one or two IPv6 frames (an MLD report, a neighbour solicitation) from the device's address on some boots, before the kernel starts; SeaBIOS's option ROM sends nothing when the CD boots | the reference desktop's and CI's OVMF | — | measured (the captures) | `tools/pcap-net`'s "before the kernel" frames |
 
-## px21 — IP and ICMP: IPv4, the ARP cache, echo (2026-10-10)
+## pax#24 — IP and ICMP: IPv4, the ARP cache, echo (2026-10-10)
 
 No Linux source, no BSD's, no network stack's (lwIP, picoTCP, smoltcp,
 iPXE), no firmware's and no virtual machine monitor's (QEMU, or the
@@ -521,7 +521,7 @@ frames written to a netdev and the frames that came back.
 | RFC 1071, *Computing the Internet Checksum*: the one's-complement sum of 16-bit words, the end-around carry, an odd byte padded on the right | 1988 | — | the author's own knowledge; `tools/pcap-net` recomputes every one in every capture | `kernel/ip`'s `sum`, `tools/paxnet.py`'s `csum` |
 | RFC 1122, *Requirements for Internet Hosts — Communication Layers*: §2.3.2.1 (the ARP cache: a timeout on the order of a minute; no more than one request a second per destination), §2.3.2.2 (save at least the latest packet for an unresolved address), §3.2.1.2 (verify the header checksum), §3.2.1.3 (addresses that are never a valid source), §3.2.1.7 (never send a time to live of 0; never drop a datagram for a time to live under 2), §3.2.1.8 (options a host does not implement are ignored; a source route), §3.2.2 (when no ICMP error may be sent: a broadcast destination, a link-layer broadcast, a fragment, a source that is no single host), §3.2.2.1 (protocol unreachable), §3.2.2.6 (echo: the data returned entire; a request to a broadcast address MAY be discarded) | 1989 | — | the author's own knowledge | `kernel/arp`, `kernel/ip`, `kernel/icmp`: each choice is stated where it is made |
 | RFC 1812, *Requirements for IP Version 4 Routers*: §4.3.2.8 (why ICMP errors are rate-limited), §5.3.7 (sources never valid): read for the reasons, PAX is a host | 1995 | — | the author's own knowledge | `kernel/icmp`'s limit, `kernel/ip`'s `source` rule |
-| RFC 826 and RFC 894 (as px20) | — | — | as px20 | `kernel/arp`'s reception algorithm, kept; the frame |
+| RFC 826 and RFC 894 (as pax#23) | — | — | as pax#23 | `kernel/arp`'s reception algorithm, kept; the frame |
 | RFC 5227, *IPv4 Address Conflict Detection* (an address probe is an ARP request whose sender protocol address is 0.0.0.0): only the probe's shape, so that one is answered and teaches nothing | 2008 | — | the author's own knowledge | `kernel/arp`, `tools/net-peer` B1 |
 | RFC 5737 (192.0.2.0/24 is TEST-NET-1, for documentation and never routed) | 2010 | facts | the author's own knowledge | the off-link host `tools/net-peer` plays |
 | QEMU's documented options: `-netdev socket,udp=…,localaddr=…` (each frame one UDP datagram), `-netdev hubport`, `-machine none`, `-netdev user`'s `hostfwd` (TCP and UDP only) | 8.2.2 (CI), 11.1.0 (the KVM host), 11.1.1 (the reference desktop, the Mac) | GPL-2.0 (a program we run) | the author's own knowledge of the documentation; `-netdev help` on each pool host; run | `tests/mpx4-net`'s `peer` way, `tools/net-peer`, `tools/gateway-probe` |
@@ -529,7 +529,7 @@ frames written to a netdev and the frames that came back.
 | black-box, QEMU's virtio network device on a socket netdev: a frame of 26 bytes reaches the guest as 26 bytes (the kernel counts it `short`), and frames for a group address and for the device's own are delivered | 11.1.1 (the reference desktop) | — | measured (the `peer` way's counters against its capture) | `tools/net-peer` B6, `tools/pcap-net` |
 
 
-## px22 — UDP and the socket system calls (2026-10-10)
+## pax#25 — UDP and the socket system calls (2026-10-10)
 
 No Linux source, no BSD's, no libc's (glibc's included: the witnesses
 link it, nobody read it), no network stack's (lwIP, picoTCP, smoltcp,
@@ -543,8 +543,8 @@ the witnesses run on it under strace.
 | source | version | licence | how consulted | for what |
 |---|---|---|---|---|
 | RFC 768 (User Datagram Protocol: the header, the pseudo-header, a checksum of zero meaning none and a computed zero sent as all ones) | 1980 | IETF | the author's own knowledge of the RFC | `kernel/udp`; `tools/paxnet.py`'s `udp`, `udp_sum`, `judge_udp` |
-| RFC 1122 §4.1 (what a host does with UDP: the checksum verified and a failure silent, port unreachable for no listener; §3.2.2 for when no error is sent) | 1989 | IETF | the author's own knowledge of the RFC | `udp.input`'s order and causes; the port unreachable through px21's limiter |
-| RFC 792 (destination unreachable, code 3) | 1981 | IETF | as px21 | `icmp.unreachable`'s code |
+| RFC 1122 §4.1 (what a host does with UDP: the checksum verified and a failure silent, port unreachable for no listener; §3.2.2 for when no error is sent) | 1989 | IETF | the author's own knowledge of the RFC | `udp.input`'s order and causes; the port unreachable through pax#24's limiter |
+| RFC 792 (destination unreachable, code 3) | 1981 | IETF | as pax#24 | `icmp.unreachable`'s code |
 | RFC 862 (the echo service on port 7) | 1983 | IETF | the author's own knowledge of the RFC | `user/net/udpecho`; `tools/pcap-net`'s rule for a datagram from port 7 |
 | RFC 1035 §4.1 (the DNS message: the header, a question, a resource record, name compression) | 1987 | IETF | the author's own knowledge of the RFC | `user/net/resolve` (the witness only: the kernel knows no DNS); `tools/paxnet.py`'s `dns_question`, `dns_answer`; `tools/gateway-probe --dns` |
 | RFC 6761 (`.test` is reserved and never delegated) and RFC 5737 (192.0.2.0/24) | 2013, 2010 | facts | the author's own knowledge | the name and the address `tools/net-peer`'s DNS server answers with |
@@ -552,10 +552,10 @@ the witnesses run on it under strace.
 | uapi headers in the refs clone: `linux/in.h` (`struct sockaddr_in`, `IPPROTO_UDP`), `linux/socket.h`, `linux/net.h` (the SOCK_* types), `asm-generic/socket.h` (`SOL_SOCKET`, `SO_TYPE` 3, `SO_ERROR` 4, `SO_RCVTIMEO_OLD` 20), `asm-generic/errno.h`, `asm-generic/fcntl.h` (SOCK_CLOEXEC and SOCK_NONBLOCK are O_CLOEXEC and O_NONBLOCK); and, for the reference side only, `linux/if_tun.h` (`TUNSETIFF`, `IFF_TAP`, `IFF_NO_PI`), `linux/sockios.h`, `linux/if.h`, `linux/route.h` (`struct rtentry`) | the refs clone's | GPL-2.0 WITH Linux-syscall-note | read (the constants) | `kernel/socket`'s numbers; `tools/linux-net`'s ioctls |
 | `arch/x86/entry/syscalls/syscall_64.tbl` (41 socket … 55 getsockopt, 288 accept4) | the refs clone's | GPL-2.0 (facts of the ABI) | read | `kernel/user`'s dispatch |
 | `Documentation/networking/tuntap.rst` (a tap device from `/dev/net/tun`) and `Documentation/networking/ip-sysctl.rst` (`ip_local_port_range`) | the refs clone's | GPL-2.0 (prose) | read | `tools/linux-net`; the ephemeral range |
-| black-box, Linux 7.2.8 (the reference desktop, in the `px13-ubuntu` container: Ubuntu 24.04, glibc 2.39-0ubuntu8.9) and the CI runner's: the eight witnesses under `strace -f` — which system calls glibc's `send`, `recv`, `sendto`, `recvfrom`, `fork` make; every errno `user/net/sockerr` prints; what `getsockname` answers before and after a first send and after `connect`; the source address of a datagram over loopback; 92 of 200 datagrams of 1000 bytes kept by an unread socket; a datagram with bytes after its end, with no checksum, with no data, to the subnet's broadcast: each delivered | 2026-10-10 | — | measured (`notes/px22/`) | every refusal in `kernel/socket`; `kernel/udp`'s source-address and length rules; the witnesses' expected output is Linux's own |
+| black-box, Linux 7.2.8 (the reference desktop, in the `pax#16-ubuntu` container: Ubuntu 24.04, glibc 2.39-0ubuntu8.9) and the CI runner's: the eight witnesses under `strace -f` — which system calls glibc's `send`, `recv`, `sendto`, `recvfrom`, `fork` make; every errno `user/net/sockerr` prints; what `getsockname` answers before and after a first send and after `connect`; the source address of a datagram over loopback; 92 of 200 datagrams of 1000 bytes kept by an unread socket; a datagram with bytes after its end, with no checksum, with no data, to the subnet's broadcast: each delivered | 2026-10-10 | — | measured (`notes/px22/`) | every refusal in `kernel/socket`; `kernel/udp`'s source-address and length rules; the witnesses' expected output is Linux's own |
 | black-box, QEMU's user-mode network and UDP: a datagram the host sends to a `hostfwd=udp` port reaches the guest's port from 10.0.2.2; one the guest sends to 10.0.2.2 reaches the host's 127.0.0.1 at the same port; 10.0.2.3 answers ARP as 52:55:0a:00:02:03 and hands a DNS query to the host's resolver (`tools/gateway-probe --dns`) | 11.1.1 (the reference desktop, the Mac), 11.1.0 (the KVM host), 8.2.2 (CI) | GPL-2.0 (a program we run) | QEMU's documentation of `hostfwd` and the user network's addresses; measured | `tests/mpx4-udp`'s `user` way, `tools/udp-host` |
 
-## px21a — the pin at 0.2.27, the ambient slot, `/dev/tty0` and `/dev/console` (2026-10-11)
+## pax#26 — the pin at 0.2.27, the ambient slot, `/dev/tty0` and `/dev/console` (2026-10-11)
 
 No kernel's source, no libc's and no network stack's was read (ruling
 #22); the refs clone's sparse checkout was not widened. No disassembly
@@ -566,12 +566,12 @@ consulted.
 |---|---|---|---|---|
 | wolf's CHANGELOG at `v0.2.27` ("Read this before you bump the pin", the `ffi` capability, the ambient pair) and wolf-lang PR #646's text | wolf-lang `0ddda6b7` | wolf's own | read | the pin, the three `capabilities: [ffi]` lines, `kernel/heap`'s `ambient`/`set_ambient`, `kernel/sched`'s save and restore |
 | black-box Linux 7.2.8 (the reference desktop): `stat` of `/dev/tty0` (character, 4:0), `/dev/console` (5:1), `/dev/ttyS0`, `/dev/null` | — | — | measured | `kernel/files`' device numbers for the two nodes (their mode there is udev's policy, 0660 and 0600; PAX gives both the console's 0620) |
-| black-box Linux: Ubuntu 24.04's packaged `beep` 1.4.9-1.1ubuntu2 (`/usr/bin/beep`, `81b9a8d1…`) in the `px13-ubuntu` container: `readelf -h -l` (type DYN, a `PT_INTERP` naming `/lib64/ld-linux-x86-64.so.2`), and `strace` of `beep -f 440 -l 100` and `beep -e /dev/console …` (`notes/px21a/beep-default.strace`, `beep-console.strace`): it looks for `/dev/tty0`, then `/dev/vc/0`, then the evdev speaker's path | — | — | measured | why the packaged file cannot run on PAX; which device nodes a beep program opens |
+| black-box Linux: Ubuntu 24.04's packaged `beep` 1.4.9-1.1ubuntu2 (`/usr/bin/beep`, `81b9a8d1…`) in the `pax#16-ubuntu` container: `readelf -h -l` (type DYN, a `PT_INTERP` naming `/lib64/ld-linux-x86-64.so.2`), and `strace` of `beep -f 440 -l 100` and `beep -e /dev/console …` (`notes/px21a/beep-default.strace`, `beep-console.strace`): it looks for `/dev/tty0`, then `/dev/vc/0`, then the evdev speaker's path | — | — | measured | why the packaged file cannot run on PAX; which device nodes a beep program opens |
 | Ubuntu's `beep` source package, 1.4.9-1.1ubuntu2 (`beep_1.4.9.orig.tar.gz` `3b6b03c2…`, `beep_1.4.9-1.1ubuntu2.debian.tar.xz` `6fe840cb…`, from Launchpad's archive of the package) | 1.4.9-1.1ubuntu2 | GPL-2+ (its `COPYING` and `debian/copyright`); a user program, not a kernel, a libc or a network stack | built, not committed: `tools/mkbeep` runs its own GNUmakefile with `-static` added to the link. Read: `debian/rules` and the GNUmakefile's compiler variables, to build it as the package does. Its C was not read | `/bin/beep` in `tests/mpx3-speaker`'s image |
 | black-box Linux 7.2.8 (the reference desktop), python3 on a pty: `ioctl(fd, 0x8000451a)` (the request beep's evdev driver asks, as `notes/px18/beep.strace` prints it raw) answers `ENOTTY` on a terminal | — | — | measured | `kernel/console`: a request of type 'E' is plain `-ENOTTY`, not a refusal PAX reports |
 | QEMU's documentation of `-icount shift=N` (one instruction every 2^N ns of virtual time) and a black-box check (two RDTSC reads in a row are 9 ticks apart on the native tier, 7 on release; two runs give one number) | 11.1.1 | GPL-2.0 (a program we run) | read, then measured | the cost of the save and restore per switch (`notes/px21a-the-pin-0227.md`) |
 
-## px23 — TCP (2026-10-11)
+## pax#27 — TCP (2026-10-11)
 
 No Linux source, no BSD's, no libc's (glibc's included: the witnesses
 link it, nobody read it), no network stack's (lwIP, picoTCP, smoltcp,
@@ -600,10 +600,10 @@ own TCP at the other end of a tap device.
 | `arch/x86/entry/syscalls/syscall_64.tbl` (43 accept, 48 shutdown, 50 listen, 288 accept4) | the refs clone's | GPL-2.0 (facts of the ABI) | read | `kernel/user`'s dispatch |
 | `Documentation/networking/ip-sysctl.rst` (`tcp_max_tw_buckets`: past its bound Linux destroys a time-wait socket at once) | the refs clone's | GPL-2.0 (prose) | read | the argument for a bounded time-wait table that gives up an entry when full |
 | wolf's `spec/11-os.md` at v0.2.26 (the `net_*` builtins) and `corpus/net/echo_roundtrip.lu` (their use) | wolf-lang `89dc1394` | wolf's | read | `user/net/tcpwolf.lu`, `tcpwolfd.lu` |
-| black-box, Linux 7.2.8 (the reference desktop, in the `px13-ubuntu` container) and the CI runner's: the ten witnesses under `strace -f` — which system calls they and wolf's runtime make (`ioctl(FIONBIO)`, `accept4` with `SOCK_CLOEXEC\|SOCK_NONBLOCK`; `epoll`, `eventfd2`, `clone3` and `futex` once a call finds nothing ready); every errno `user/net/tcperr` prints; that a reset after the peer's FIN leaves `EPIPE` and one before it `ECONNRESET`; that a `shutdown` refused with `ENOTCONN` still marks the socket; that a backlog of 2 lets 3 connections in and drops the next SYN; that `bind` to a port in time-wait is `EADDRINUSE` unless `SO_REUSEADDR`; that an ICMP host unreachable for a SYN ends the connect at once with `EHOSTUNREACH` and a port unreachable with `ECONNREFUSED`; that `TCP_USER_TIMEOUT` ends a read with `ETIMEDOUT`; and, on a tap device with `tools/net-peer --tcp` at its other end, that every transfer stays exact under the same faults | 2026-10-11 | — | run and observed (`notes/px23/`) | `kernel/socket`, `kernel/tcp`; `tests/mpx4-tcp`'s reference side |
+| black-box, Linux 7.2.8 (the reference desktop, in the `pax#16-ubuntu` container) and the CI runner's: the ten witnesses under `strace -f` — which system calls they and wolf's runtime make (`ioctl(FIONBIO)`, `accept4` with `SOCK_CLOEXEC\|SOCK_NONBLOCK`; `epoll`, `eventfd2`, `clone3` and `futex` once a call finds nothing ready); every errno `user/net/tcperr` prints; that a reset after the peer's FIN leaves `EPIPE` and one before it `ECONNRESET`; that a `shutdown` refused with `ENOTCONN` still marks the socket; that a backlog of 2 lets 3 connections in and drops the next SYN; that `bind` to a port in time-wait is `EADDRINUSE` unless `SO_REUSEADDR`; that an ICMP host unreachable for a SYN ends the connect at once with `EHOSTUNREACH` and a port unreachable with `ECONNREFUSED`; that `TCP_USER_TIMEOUT` ends a read with `ETIMEDOUT`; and, on a tap device with `tools/net-peer --tcp` at its other end, that every transfer stays exact under the same faults | 2026-10-11 | — | run and observed (`notes/px23/`) | `kernel/socket`, `kernel/tcp`; `tests/mpx4-tcp`'s reference side |
 | black-box, QEMU's user-mode network and TCP (QEMU 11.1.1, 11.1.0, 8.2.2): a connection the host makes to a `hostfwd=tcp` port reaches the guest's port from 10.0.2.2 once the guest's listener answers; one the guest makes to 10.0.2.2 reaches the host's 127.0.0.1 at the same port, and is reset when nothing listens there; a half-closed connection stays open the other way | documented (`hostfwd`), then run | — | observed with `tools/tcp-host` | `tests/mpx4-tcp`'s `user` way |
 
-## px26: threads, futexes and signals
+## pax#28: threads, futexes and signals
 
 No kernel's, libc's or threading library's source was read or searched
 for. pelt and boreutils are used as built from their own repositories
@@ -617,15 +617,15 @@ Permissively licensed kernels: none consulted.
 | the x86-64 psABI (the red zone, the stack's alignment at a function's entry) and the Intel SDM vol. 1 §13 (XSAVE's area and header), vol. 2 (IRET, SYSRET) | — | their own | read | the signal frame and `rt_sigreturn` |
 | Motorola's MC146818 data sheet (the registers, UIP, the data-mode and 24/12 bits) and the IBM PC/AT technical reference (ports 0x70 and 0x71); QEMU's documentation of `-rtc` | — | their own | read | `kernel/rtc` |
 | RFC 8536 (the TZif format) | — | IETF | read | `tools/mkzone` (the UTC zone file, written from the RFC; the same bytes as tzdata's, measured) |
-| black-box Linux 7.2.8 (the reference desktop, the `px13-ubuntu` container, glibc 2.39, strace 6.8): `strace -f` of pax's own builds of pelt `b32bebc` and boreutils `870815c` on a pseudo-terminal (`notes/px26/*.strace`, the keys and the script beside them) | — | — | measured | which calls the two make and with what arguments; which thread takes the terminal's SIGINT; what `ls -l` reads |
+| black-box Linux 7.2.8 (the reference desktop, the `pax#16-ubuntu` container, glibc 2.39, strace 6.8): `strace -f` of pax's own builds of pelt `b32bebc` and boreutils `870815c` on a pseudo-terminal (`notes/px26/*.strace`, the keys and the script beside them) | — | — | measured | which calls the two make and with what arguments; which thread takes the terminal's SIGINT; what `ls -l` reads |
 | black-box Linux: `user/elf/threads.c`, a static glibc program written for this lane, run on Linux 7.2.8 and on the CI runner's kernel | — | pax's own | measured | every answer `kernel/futex` and `kernel/signal` give that the man pages leave open: a private wait is not reached by a wake without the flag; pending signals run highest-numbered first; the handler starts with a fresh x87/SSE state; `uc_flags` 7 and a zero stack triple; the ucontext 8 bytes and the siginfo 312 above the handler's RSP; which calls run again under SA_RESTART; the exit status of a process whose leader exits first; a fault with its signal blocked or ignored still ends the process |
 
-## px27: the writable tree
+## pax#30: the writable tree
 
 No kernel's, libc's or file system's source was read or searched for
 (not Linux's, a BSD's, any tmpfs or ramfs). boreutils, pelt and lobo
 are used as built from their own repositories at their pins; their
-source was not read for how they work (bu21's `tools/roottest` was
+source was not read for how they work (boreutils#26's `tools/roottest` was
 read as a tool, for how a root guard is tested in a container). No GNU,
 busybox, uutils or toybox source. Permissively licensed kernels: none
 consulted.
@@ -636,11 +636,11 @@ consulted.
 | POSIX.1-2024 (`rename`, `unlink`, `rmdir`, `readdir`: what a reading of a directory may return while it changes) | 2024 | IEEE/The Open Group | read | `kernel/tree`'s `rename` and `entry_at` |
 | uapi headers in the sparse checkout: `asm-generic/fcntl.h` and `linux/fcntl.h` (O_*, AT_REMOVEDIR, AT_EACCESS, RENAME_*), `linux/stat.h` (`struct statx`, STATX_BTIME), `arch/x86/include/uapi/asm/stat.h`, `asm-generic/errno-base.h`, `asm-generic/errno.h`, `arch/x86/entry/syscalls/syscall_64.tbl` (the numbers) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | read | the constants and the layouts |
 | the Intel SDM vol. 2 (MOVS, STOS, REP) and the x86-64 psABI | — | their own | read | `boot/tree.S` |
-| black-box Linux 7.2.8 (the reference desktop, a throwaway `px13-ubuntu` container, strace 6.8, every program on a tmpfs): `strace -f` of pax's own builds of boreutils `abc59f5` (`mkdir`, `rmdir`, `rm`, `mv`, `cp`, `ls`, `stat`, `cat`) and pelt `b32bebc` (`>`, `>>`, `<>`, a here-document), and of lobo `b256d2e` serving, reloading, reopening its logs and stopping (`notes/px27/straces/`) | — | — | measured | which calls and flags a program in an image, and lobo, make on files: the list this lane implements, and what it leaves refused |
+| black-box Linux 7.2.8 (the reference desktop, a throwaway `pax#16-ubuntu` container, strace 6.8, every program on a tmpfs): `strace -f` of pax's own builds of boreutils `abc59f5` (`mkdir`, `rmdir`, `rm`, `mv`, `cp`, `ls`, `stat`, `cat`) and pelt `b32bebc` (`>`, `>>`, `<>`, a here-document), and of lobo `b256d2e` serving, reloading, reopening its logs and stopping (`notes/px27/straces/`) | — | — | measured | which calls and flags a program in an image, and lobo, make on files: the list this lane implements, and what it leaves refused |
 | black-box Linux: `user/elf/tree.c`, a static glibc program written for this lane, pid 1 with its root a tmpfs in a throwaway container (`tools/linux-tree`), on Linux 7.2.8 and on the CI runner's kernel | — | pax's own | measured | every answer the man pages leave open or this lane had predicted: a directory's size (40 and 20 an entry) and link count; `O_RDONLY\|O_TRUNC` truncates; `pwrite` on an O_APPEND descriptor appends; a hole's blocks; what `rmdir` and `rename` answer for `.`, `..`, `/` and a mount point; a removed working directory (`getcwd` -ENOENT, 0 links, a reading of it -ENOENT, nothing made in it); `copy_file_range`, `sendfile` and `splice` between files and onto O_APPEND; which times a write, a read, a rename, a truncation and an unlink move |
 | black-box Linux: `user/console/shell-tree.keys` typed into the same binaries (`tools/linux-tree`: `tools/linux-tty` inside the container) | — | — | measured | the session's reference transcript, taken afresh at every run |
 
-## px24: readiness (poll, epoll, eventfd and the rest lobo's runtime asks for)
+## pax#31: readiness (poll, epoll, eventfd and the rest lobo's runtime asks for)
 
 No kernel's, libc's, event library's or network stack's source was read
 or searched for, and wolf's runtime was not read for behaviour PAX
@@ -654,11 +654,11 @@ not taken from Linux at all.
 | man-pages `poll(2)`, `epoll(7)`, `epoll_create1(2)`, `epoll_ctl(2)`, `epoll_wait(2)`, `eventfd(2)`, `fcntl(2)`, `readv(2)`, `send(2)`, `recv(2)`, `connect(2)`, `socket(7)`, `tcp(7)`, `pipe(7)`, `getrandom(2)`, `prctl(2)`, `sigaltstack(2)`, `sched_setaffinity(2)`, `signal(7)` | man-pages 6.x | their own (verbatim-copying and GPL, prose) | read | `kernel/ready`, `kernel/event`, `writev`, `sigaltstack`, `sched_getaffinity`, `getrandom`'s flags |
 | uapi headers in the sparse checkout: `asm-generic/poll.h` (POLL*), `linux/eventpoll.h` (EPOLL*, `struct epoll_event` packed on x86-64), `linux/eventfd.h`, `linux/uio.h` (UIO_MAXIOV), `linux/random.h` (GRND_*), `asm-generic/signal-defs.h` and `asm/signal.h` (SS_*, MINSIGSTKSZ, SA_ONSTACK), `asm-generic/socket.h` (SO_ACCEPTCONN) | the refs clone's | GPL-2.0 WITH Linux-syscall-note | read | the numbers |
 | wolf's `spec/11-os.md` at v0.2.27 (`net_listen`, `net_accept`, `net_connect`, `net_read`, `net_write`, `net_close`, `net_port`; `scope`, `spawn`, channels) | wolf-lang `0ddda6b7` | wolf's | read | `user/net/waitwolf.lu` (what the builtins promise a program, not how the runtime keeps the promise) |
-| black-box Linux 7.2.8 (the reference desktop, the `px13-ubuntu` container, glibc 2.39, strace 6.8): lobo `b256d2e` built static by wolf 0.2.27 and `user/net/waitwolf.lu`, each under `strace -f` with a request set (`notes/px24/linux/`) | — | — | measured | which calls wolf's runtime and lobo make once a call must wait, with every flag: `epoll` level-triggered with EPOLLONESHOT and EPOLLRDHUP, an `eventfd`, `poll(POLLIN)`, `writev`, `sigaltstack`, `sched_getaffinity`; and what they never ask (`EPOLLET`, `epoll_pwait`, `sendmsg`, `sendfile`) |
+| black-box Linux 7.2.8 (the reference desktop, the `pax#16-ubuntu` container, glibc 2.39, strace 6.8): lobo `b256d2e` built static by wolf 0.2.27 and `user/net/waitwolf.lu`, each under `strace -f` with a request set (`notes/px24/linux/`) | — | — | measured | which calls wolf's runtime and lobo make once a call must wait, with every flag: `epoll` level-triggered with EPOLLONESHOT and EPOLLRDHUP, an `eventfd`, `poll(POLLIN)`, `writev`, `sigaltstack`, `sched_getaffinity`; and what they never ask (`EPOLLET`, `epoll_pwait`, `sendmsg`, `sendfile`) |
 | black-box Linux 7.2.8 and the CI runner's: the five probes (`user/net/nbprobe.c`, `pollprobe.c`, `epollprobe.c`, `evprobe.c`, `restprobe.c`), written for this lane | — | pax's own | measured | every answer the man pages leave open: what `poll` says of each kind of descriptor in each state (a stream socket never connected is POLLOUT\|POLLHUP; SHUT_WR leaves POLLOUT set; a reset is all five bits and POLLERR goes when the error is taken; a full pipe is writable again after 4096 bytes are read, not 4095); that a reset keeps the bytes already received; epoll's errnos; that EPOLL_CTL_MOD arms a registration again; that `lseek` on an epoll descriptor and on an eventfd answers 0; an anonymous inode's mode 0600; that `writev` to a pipe is one write for PIPE_BUF's rule and reads every part before it writes; `sigaltstack`'s answers and the context's stack triple |
 | black-box, QEMU's user-mode network (11.1.1): of 64 connections begun at once to a `hostfwd=tcp` port, some never reach the guest (one capture: 52 SYNs of 65, each answered) | — | — | measured | `tools/ready-host` makes its connections one after another |
 
-## px30: the sound card
+## pax#35: the sound card
 
 No kernel's, libc's, sound server's, sound library's or driver's source
 was read or searched for (not Linux's sound core, its OSS emulation or
@@ -670,10 +670,10 @@ no QEMU device or audio source. Linux and QEMU were run, never read.
 | OASIS Virtual I/O Device (VIRTIO) specification §5.14 (the sound device: configuration, queues, request codes and structures, the PCM format and rate enumerations, the stream's states) and §4.1 (the PCI transport) | 1.2, 1.3 | OASIS (a specification) | the author's own knowledge of it, then measured against QEMU's answers (the PCM_INFO response, the device's features, each request's status) | `kernel/sound`, `kernel/virtio` |
 | uapi `linux/soundcard.h` (request numbers, AFMT_*, DSP_CAP_*, `audio_buf_info`, `count_info`, SOUND_VERSION) and `sound/asound.h` (only to size ALSA's PCM interface for the prediction) | the sparse checkout | GPL-2.0 WITH Linux-syscall-note | read | `kernel/sound`, `user/sound`, `user/play/kd.S` |
 | the OSS programmer's guide (the order SETFMT, CHANNELS, SPEED; that a request answers what was set) and man-pages `open(2)`, `ioctl(2)`, `close(2)`, `poll(2)` | — | their own | read | `kernel/sound`'s answers |
-| black-box Linux 7.2.8 (the reference desktop's own kernel image and modules, run under QEMU 11.1.1 by `tools/linux-sound` with each candidate device; busybox-static and strace 6.8 from `px13-ubuntu`) | 7.2.8-1-cachyos | GPL-2.0 (programs we run) | measured | the device survey, the witnesses' straces, what Linux answers at the edges (`notes/px30/linux-*.serial.log`), its close's drain, its version answer 0x030810 |
+| black-box Linux 7.2.8 (the reference desktop's own kernel image and modules, run under QEMU 11.1.1 by `tools/linux-sound` with each candidate device; busybox-static and strace 6.8 from `pax#16-ubuntu`) | 7.2.8-1-cachyos | GPL-2.0 (programs we run) | measured | the device survey, the witnesses' straces, what Linux answers at the edges (`notes/px30/linux-*.serial.log`), its close's drain, its version answer 0x030810 |
 | QEMU's documentation (`-audiodev` and its `out.frequency`, `wav`, `coreaudio`, `none`; `-device virtio-sound-pci`) and black-box runs of 11.1.1 (the reference desktop, the Mac), 11.1.0 (the KVM host) and the CI runner's | — | GPL-2.0 (a program we run) | measured: `info pci`/`info qtree` of the device; the `wav` backend writes only while the stream has data (an underrun's gap is not in the file, Linux's alike) | `tests/mpx3-sound`, `tools/wav-notes` |
 
-## px32: the orchestra (the part format, synthesised timbres)
+## pax#36: the orchestra (the part format, synthesised timbres)
 
 No synthesiser's, tracker's, sound library's or music engine's source
 was read or searched for (no SoundFont player, MIDI synthesiser,
@@ -685,9 +685,9 @@ start-up.
 |---|---|---|---|---|
 | the textbook methods: additive synthesis (a periodic wave as a sum of sine partials), wavetable lookup by a phase accumulator, ADSR envelopes, the linear-congruential generator, one-pole low-pass filters, vowel formants as a fixed spectral envelope, constant-power panning, a look-ahead peak limiter, the Goertzel algorithm (one DFT bin) | — | general knowledge | the author's own knowledge, no text copied | `user/play/orch.lu`, `tools/orch-check` |
 | the published partial series of church and tubular bells (hum 0.5, prime 1, tierce 1.2, quint 1.5, nominal 2) and of a kettledrum's membrane modes (about 1 : 1.50 : 1.74 : 2.00 : 2.24 : 2.49); the vowel "ah"'s first formants (about 750, 1150, 2800 Hz) | — | general knowledge (acoustics) | the author's own knowledge | `orch.lu`'s bells, timpani and choir |
-| QEMU 11.1.1's `wav` backend (the reference desktop, the Mac) and the CI runner's | — | GPL-2.0 (a program we run) | measured: its data size is left 0 when QEMU ends (as px30's `wav-notes` found) | `tools/orch-check` |
+| QEMU 11.1.1's `wav` backend (the reference desktop, the Mac) and the CI runner's | — | GPL-2.0 (a program we run) | measured: its data size is left 0 when QEMU ends (as pax#35's `wav-notes` found) | `tools/orch-check` |
 
-## px36: the file changes (modes, times and links; the pin to 0.2.28)
+## pax#42: the file changes (modes, times and links; the pin to 0.2.28)
 
 No kernel's, libc's or file system's source was read or searched for
 (not Linux's, a BSD's, any tmpfs). boreutils and pelt are used as built
@@ -701,28 +701,28 @@ kernels: none consulted.
 | POSIX.1-2024 `chown` (EINVAL for an owner or group ID the implementation does not support) | 2024 | IEEE/The Open Group | read | the refusal of an owner that is not root |
 | uapi headers in the sparse checkout: `linux/fcntl.h` (AT_SYMLINK_FOLLOW, AT_SYMLINK_NOFOLLOW, AT_EMPTY_PATH), `linux/stat.h` (UTIME_NOW, UTIME_OMIT, S_IFLNK), `arch/x86/entry/syscalls/syscall_64.tbl` (the numbers) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | read | the constants |
 | wolf's CHANGELOG at `v0.2.28` ("Read this before you bump the pin") | wolf-lang `f71ece8e` | wolf's own | read | the pin |
-| black-box Linux 7.2.8 (the reference desktop, a throwaway `px13-ubuntu` container as root, strace 6.8, every program on a tmpfs): `strace -f` of pax's own builds of boreutils `2ab3651` (`chmod`, `touch`, `ln`, `mkdir -m`, `cp -p`, and `ls -l`, `stat`, `readlink`, `cat`, `rm`, `mv` meeting links; `notes/px36/straces/`) | — | — | measured | the calls and flags bu22's binaries make: `chmod`, `utimensat` (UTIME_NOW, UTIME_OMIT, AT_SYMLINK_NOFOLLOW), `linkat`, `symlink`, `readlink`, `rename` over a temporary name |
-| black-box Linux: `user/elf/tree.c`'s px36 sections, pid 1 with its root a tmpfs in a throwaway container (`tools/linux-tree`) | — | pax's own | measured | what the man pages leave open: a link's `st_blocks` (none below a 128-byte target, eight from it), a link's atime moved by a walk through it and by `readlink`, root's `chown` clearing set-ID bits whatever ids were asked, -1 included, a new name with a trailing slash -ENOENT, O_NOFOLLOW with O_DIRECTORY -ENOTDIR, `fchmodat2`'s AT_SYMLINK_NOFOLLOW on a link -EOPNOTSUPP, both UTIME_OMIT leaving ctime, times before 1970 and past 2262 |
+| black-box Linux 7.2.8 (the reference desktop, a throwaway `pax#16-ubuntu` container as root, strace 6.8, every program on a tmpfs): `strace -f` of pax's own builds of boreutils `2ab3651` (`chmod`, `touch`, `ln`, `mkdir -m`, `cp -p`, and `ls -l`, `stat`, `readlink`, `cat`, `rm`, `mv` meeting links; `notes/px36/straces/`) | — | — | measured | the calls and flags boreutils#29's binaries make: `chmod`, `utimensat` (UTIME_NOW, UTIME_OMIT, AT_SYMLINK_NOFOLLOW), `linkat`, `symlink`, `readlink`, `rename` over a temporary name |
+| black-box Linux: `user/elf/tree.c`'s pax#42 sections, pid 1 with its root a tmpfs in a throwaway container (`tools/linux-tree`) | — | pax's own | measured | what the man pages leave open: a link's `st_blocks` (none below a 128-byte target, eight from it), a link's atime moved by a walk through it and by `readlink`, root's `chown` clearing set-ID bits whatever ids were asked, -1 included, a new name with a trailing slash -ENOENT, O_NOFOLLOW with O_DIRECTORY -ENOTDIR, `fchmodat2`'s AT_SYMLINK_NOFOLLOW on a link -EOPNOTSUPP, both UTIME_OMIT leaving ctime, times before 1970 and past 2262 |
 | black-box Linux: `user/console/shell-changes.keys` typed into the same binaries (`tools/linux-tree`) | — | — | measured | the session's reference transcript, taken afresh at every run |
 
-## px39: the credentials (a process's ids and groups)
+## pax#52: the credentials (a process's ids and groups)
 
 No kernel's, libc's or file system's source was read or searched for,
 nor that of `su`, `login`, shadow-utils or util-linux. The rules are
-px38's model (`notes/px38/check-cred.py`, written from the man pages
-and held to px38's recorded rows) and black-box runs this lane took.
+pax#46's model (`notes/px38/check-cred.py`, written from the man pages
+and held to pax#46's recorded rows) and black-box runs this lane took.
 Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | man-pages `credentials(7)`, `setuid(2)`, `setreuid(2)`, `setresuid(2)`, `setfsuid(2)`, `getresuid(2)`, `getgroups(2)` (NGROUPS_MAX "32 before Linux 2.6.4"), `execve(2)` (the saved set-user-ID copied from the effective), `capabilities(7)` ("Effect of user ID changes on capabilities"), `prctl(2)` and `PR_SET_DUMPABLE(2const)` (when the attribute is reset), `PR_GET_NO_NEW_PRIVS(2const)`, `getauxval(3)` (AT_SECURE), `proc_pid_status(5)` (`Uid`, `Gid`, `Groups`, the `Cap*` lines), `user_namespaces(7)` (`/proc/<pid>/setgroups`), `nptl(7)` (ids are per thread in the kernel) | man-pages 6.x | various free licences | read | the rules of `kernel/cred`; what to measure |
 | uapi headers in the sparse checkout: `arch/x86/entry/syscalls/syscall_64.tbl` (105, 106, 113 to 120, 122, 123), `linux/prctl.h` (PR_GET_DUMPABLE 3, PR_GET_KEEPCAPS 7, PR_GET_SECUREBITS 27, PR_GET_NO_NEW_PRIVS 39), `linux/auxvec.h` (AT_UID to AT_SECURE) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | read | the numbers |
-| px38's recorded answers: `notes/px38/linux/vm.txt` (the `cred` section, 2,684 lines, real root of Linux 7.2.8 under QEMU) and `notes/px38/check-cred.py` | pax `fe7c05b` | pax's own | read; the recording is `tests/mpx5-users.d/linux/cred.txt` to the byte | the reference `kernel/cred` is held to |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image booted under QEMU 11.1.1 with `notes/px39/vminit.c` as pid 1: root of the initial user namespace, every capability; `notes/px39/linux-vm.sh`): `user/elf/cred.c` again (byte-identical to px38's recording), the same after `as 1000 1000`, `user/elf/ident.c` as root and as 1000:1000, `user/elf/ids.c`, the soak | — | pax's own programs | measured (`tests/mpx5-users.d/linux/`, `vm.meta`) | what the man pages leave open: which call clears dumpable, dumpable and AT_SECURE at `execve` (the file-system ids and the group list enter into both), `CapPrm`, the `Groups:` line with no group, the order `getresuid` writes in, the order `setgroups` and `getgroups` check in, 32-bit ids, `prctl`'s other arguments, the mode of `/proc/self/setgroups` |
-| black-box Linux 7.2.8: the same programs as uid 1000 of a rootless podman container (`px13-ubuntu`; `notes/px39/linux-ct.sh`) | — | pax's own programs | measured (`notes/px39/linux/ct/`) | a second witness for a user's rows only; never a reference for root |
+| pax#46's recorded answers: `notes/px38/linux/vm.txt` (the `cred` section, 2,684 lines, real root of Linux 7.2.8 under QEMU) and `notes/px38/check-cred.py` | pax `fe7c05b` | pax's own | read; the recording is `tests/mpx5-users.d/linux/cred.txt` to the byte | the reference `kernel/cred` is held to |
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image booted under QEMU 11.1.1 with `notes/px39/vminit.c` as pid 1: root of the initial user namespace, every capability; `notes/px39/linux-vm.sh`): `user/elf/cred.c` again (byte-identical to pax#46's recording), the same after `as 1000 1000`, `user/elf/ident.c` as root and as 1000:1000, `user/elf/ids.c`, the soak | — | pax's own programs | measured (`tests/mpx5-users.d/linux/`, `vm.meta`) | what the man pages leave open: which call clears dumpable, dumpable and AT_SECURE at `execve` (the file-system ids and the group list enter into both), `CapPrm`, the `Groups:` line with no group, the order `getresuid` writes in, the order `setgroups` and `getgroups` check in, 32-bit ids, `prctl`'s other arguments, the mode of `/proc/self/setgroups` |
+| black-box Linux 7.2.8: the same programs as uid 1000 of a rootless podman container (`pax#16-ubuntu`; `notes/px39/linux-ct.sh`) | — | pax's own programs | measured (`notes/px39/linux/ct/`) | a second witness for a user's rows only; never a reference for root |
 
 
-## px41: the runner flakes (play's sleep, lobo-session's ports)
+## pax#54: the runner flakes (play's sleep, lobo-session's ports)
 
 | source | where | licence | how | used for |
 |---|---|---|---|---|
@@ -732,47 +732,47 @@ Permissively licensed kernels: none consulted.
 | man-pages `ip(7)` (`ip_local_port_range`, a port of 0 at `bind`), `bind(2)`; QEMU's documentation of `-serial tcp:` (a connection made by QEMU when `server` is not given) and of `-nic user,hostfwd=` | the man-pages project; QEMU's manual | as each | read | `tools/lobo-session`'s ports and its console |
 | black-box Linux 7.2.8 (the reference desktop) and QEMU 11.1.1: a million rounds of bind to port 0, read, close; a QEMU given one host port for two forwards | — | — | measured | how often one port is answered twice; what QEMU does then (pax#54's notes) |
 
-## px42: the owners (a file's owner and group)
+## pax#57: the owners (a file's owner and group)
 
 No kernel's, libc's or file system's source was read or searched for,
 nor that of `su`, `login`, shadow-utils, util-linux or coreutils. The
-rules are px38's recorded rows and black-box runs this lane took; where
+rules are pax#46's recorded rows and black-box runs this lane took; where
 the man pages and the measurement part, the measurement is what PAX
 does and the note says so. Permissively licensed kernels: none
 consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| man-pages `chown(2)` (the owner may change the group to one he is in; the set-ID bits on a change by an unprivileged user, and by root "Linux-specific"), `fchownat(2)` (AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW), `stat(2)` and `statx(2)` (`st_uid`, `st_gid`; `stx_uid`, `stx_gid`, STATX_UID, STATX_GID), `inode(7)`, `mkdir(2)` and `open(2)` (the group of a new file; the set-group-ID directory), `symlink(2)`, `unix(7)` (a socket's name), `credentials(7)` (the file-system ids), `proc(5)` (who owns `/proc/<pid>`), `cpio(5)` | the pages px36 and px38 cite | their own (GPL-2.0-or-later, BSD, verbatim) | recalled, not opened again in this lane (`px13-ubuntu` holds no man pages); no row rests on them: each is measured | what to ask |
-| uapi headers in the sparse checkout: `arch/x86/include/uapi/asm/stat.h` (`struct stat`: `st_uid` at 28, `st_gid` at 32), `include/uapi/linux/stat.h` (`struct statx`: `stx_uid` at 20, `stx_gid` at 24; STATX_UID 8, STATX_GID 16), `linux/fcntl.h`, `arch/x86/entry/syscalls/syscall_64.tbl` (92, 93, 94, 260: all answered since px36) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | read | offsets and numbers; no number added |
+| man-pages `chown(2)` (the owner may change the group to one he is in; the set-ID bits on a change by an unprivileged user, and by root "Linux-specific"), `fchownat(2)` (AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW), `stat(2)` and `statx(2)` (`st_uid`, `st_gid`; `stx_uid`, `stx_gid`, STATX_UID, STATX_GID), `inode(7)`, `mkdir(2)` and `open(2)` (the group of a new file; the set-group-ID directory), `symlink(2)`, `unix(7)` (a socket's name), `credentials(7)` (the file-system ids), `proc(5)` (who owns `/proc/<pid>`), `cpio(5)` | the pages pax#42 and pax#46 cite | their own (GPL-2.0-or-later, BSD, verbatim) | recalled, not opened again in this lane (`pax#16-ubuntu` holds no man pages); no row rests on them: each is measured | what to ask |
+| uapi headers in the sparse checkout: `arch/x86/include/uapi/asm/stat.h` (`struct stat`: `st_uid` at 28, `st_gid` at 32), `include/uapi/linux/stat.h` (`struct statx`: `stx_uid` at 20, `stx_gid` at 24; STATX_UID 8, STATX_GID 16), `linux/fcntl.h`, `arch/x86/entry/syscalls/syscall_64.tbl` (92, 93, 94, 260: all answered since pax#42) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | read | offsets and numbers; no number added |
 | `Documentation/driver-api/early-userspace/buffer-format.rst` | the sparse checkout's | GPL-2.0 | read | the header's uid and gid fields |
-| px38's recorded answers: `notes/px38/linux/vm.txt` (the `perm` section, 382 lines, real root of Linux 7.2.8 under QEMU) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/perm.txt` to the byte | sections E (`chown`, 71 rows) and H (who owns what is made, 13 rows): the rule and the stamps |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image booted under QEMU 11.1.1 with `notes/px42/vminit.c` as pid 1: root of the initial user namespace, every capability; `notes/px42/linux-vm.sh`): `user/elf/own.c` as root and after `as 1000 1000`, `user/elf/perm.c` again (byte-identical to px38's recording), the soak | — | pax's own programs | measured (`tests/mpx5-users.d/linux/`, `vm-own.meta`) | what px38 did not ask: a link's and a socket's stamp, S_ISGID and the sticky bit at creation, `fchown`, `lchown`, `fchownat`, a `chown` that asks for nothing, which group decides the set-group-ID bit, the file-system ids against the effective ones, 32-bit ids, `/proc/<pid>`'s owner and when its files are root's |
+| pax#46's recorded answers: `notes/px38/linux/vm.txt` (the `perm` section, 382 lines, real root of Linux 7.2.8 under QEMU) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/perm.txt` to the byte | sections E (`chown`, 71 rows) and H (who owns what is made, 13 rows): the rule and the stamps |
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image booted under QEMU 11.1.1 with `notes/px42/vminit.c` as pid 1: root of the initial user namespace, every capability; `notes/px42/linux-vm.sh`): `user/elf/own.c` as root and after `as 1000 1000`, `user/elf/perm.c` again (byte-identical to pax#46's recording), the soak | — | pax's own programs | measured (`tests/mpx5-users.d/linux/`, `vm-own.meta`) | what pax#46 did not ask: a link's and a socket's stamp, S_ISGID and the sticky bit at creation, `fchown`, `lchown`, `fchownat`, a `chown` that asks for nothing, which group decides the set-group-ID bit, the file-system ids against the effective ones, 32-bit ids, `/proc/<pid>`'s owner and when its files are root's |
 | black-box Linux 7.2.8, the same boot with PAX's image archive as its initramfs (a second archive after it holds `/init`): boreutils' `ls -ln` and `ls -l` | boreutils `2ab3651` | pax's build of boreutils' own | measured (`ls.txt`, `ls-names.txt`, `vm-image.meta`) | an image's owners as Linux reads the same bytes |
 | black-box Linux in a container (`tools/linux-tree`): `user/elf/tree.c`'s `owner:` line | — | pax's own | measured afresh at every run of `tests/mpx3-tree` | `chown` to 1000:1000 by root |
 
 
-## px43: the file checks (open, truncate, access, execve, the walk)
+## pax#59: the file checks (open, truncate, access, execve, the walk)
 
 No kernel's, libc's or file system's source was read or searched for,
 nor that of `su`, `login`, shadow-utils, util-linux or coreutils. Every
-rule the kernel follows is a row Linux answered (px38's recording, or
+rule the kernel follows is a row Linux answered (pax#46's recording, or
 this lane's probe on the same kind of boot); where a man page and a
 measurement could part, the measurement decides and the note says so.
 Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| man-pages `path_resolution(7)` (search permission on each directory of the lookup, EACCES), `inode(7)` and `credentials(7)` (the class; the file-system ids), `open(2)` (O_TRUNC, O_CREAT, EISDIR), `truncate(2)`, `access(2)` and `faccessat2` (the real ids; AT_EACCESS), `execve(2)` (EACCES for no execute permission), `chdir(2)` and `fchdir`, `getcwd(3)`, `unix(7)`; POSIX.1-2024 XBD 4.5 (file access permissions) and 4.16 (pathname resolution) | the pages px38 cites | their own | recalled, not opened in this lane; no row rests on them: each is measured | what to ask |
+| man-pages `path_resolution(7)` (search permission on each directory of the lookup, EACCES), `inode(7)` and `credentials(7)` (the class; the file-system ids), `open(2)` (O_TRUNC, O_CREAT, EISDIR), `truncate(2)`, `access(2)` and `faccessat2` (the real ids; AT_EACCESS), `execve(2)` (EACCES for no execute permission), `chdir(2)` and `fchdir`, `getcwd(3)`, `unix(7)`; POSIX.1-2024 XBD 4.5 (file access permissions) and 4.16 (pathname resolution) | the pages pax#46 cites | their own | recalled, not opened in this lane; no row rests on them: each is measured | what to ask |
 | uapi constants already in pax's source (`kernel/files`: AT_EACCESS 0x200, AT_EMPTY_PATH, O_TRUNC, O_CREAT, O_DIRECTORY; `kernel/user`: 21, 76, 80, 81, 269, 439, all answered before this lane), taken from the sparse checkout by earlier lanes | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | not opened again | flags; no number added |
-| px38's recorded answers: `notes/px38/linux/vm.txt`'s `perm` section (sections A, B, G: 221 rows, real root of Linux 7.2.8 under QEMU) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/perm.txt` to the byte | the class, root's three rules, real against file-system ids |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image under QEMU 11.1.1, `notes/px43/vminit.c` as pid 1: root of the initial user namespace, every capability; the initramfs PAX's own `chk` archive with `/init` after it; `notes/px43/linux-vm.sh`): `user/elf/chk.c` as root dropping to px38's five actors, and after `as 1000 1000`; the soaks | — | pax's own programs | measured (`tests/mpx5-users.d/linux/chk*.txt`, `vm-chk.meta`) | what px38 did not ask: `.`, `..`, a trailing `/`, a missing or too-long name under a directory one may not search, a working directory and a directory descriptor that lost search, links through such a directory, O_TRUNC with O_RDONLY, O_CREAT and O_EXCL where the directory refuses, `truncate` and O_WRONLY of a directory, a socket's name, `access` with real, effective and file-system ids apart (AT_EACCESS is the file-system ids), `execve` by class of an archive file, a descriptor held across a `chmod` |
+| pax#46's recorded answers: `notes/px38/linux/vm.txt`'s `perm` section (sections A, B, G: 221 rows, real root of Linux 7.2.8 under QEMU) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/perm.txt` to the byte | the class, root's three rules, real against file-system ids |
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image under QEMU 11.1.1, `notes/px43/vminit.c` as pid 1: root of the initial user namespace, every capability; the initramfs PAX's own `chk` archive with `/init` after it; `notes/px43/linux-vm.sh`): `user/elf/chk.c` as root dropping to pax#46's five actors, and after `as 1000 1000`; the soaks | — | pax's own programs | measured (`tests/mpx5-users.d/linux/chk*.txt`, `vm-chk.meta`) | what pax#46 did not ask: `.`, `..`, a trailing `/`, a missing or too-long name under a directory one may not search, a working directory and a directory descriptor that lost search, links through such a directory, O_TRUNC with O_RDONLY, O_CREAT and O_EXCL where the directory refuses, `truncate` and O_WRONLY of a directory, a socket's name, `access` with real, effective and file-system ids apart (AT_EACCESS is the file-system ids), `execve` by class of an archive file, a descriptor held across a `chmod` |
 
-## px44: names and metadata (directory write, sticky, the protected settings, chmod, utimensat, set-ID bits, connect)
+## pax#61: names and metadata (directory write, sticky, the protected settings, chmod, utimensat, set-ID bits, connect)
 
 No kernel's, libc's or file system's source was read or searched for,
 nor that of `su`, `login`, shadow-utils, util-linux or coreutils. Every
-rule the kernel follows is a row Linux answered (px38's recordings, or
+rule the kernel follows is a row Linux answered (pax#46's recordings, or
 this lane's rows of `chk` on the same kind of boot with the protected
 settings at 1); where the prediction and the measurement parted, the
 measurement decided and the note says so. Permissively licensed
@@ -780,16 +780,16 @@ kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| man-pages `proc_sys_fs(5)` (the four protected settings), `inode(7)` (the sticky bit), `unlink(2)`, `rmdir(2)`, `rename(2)` (both directories; a directory's `..`; two names of one file), `link(2)`, `symlink(7)`, `chmod(2)`, `utimensat(2)`, `write(2)`, `truncate(2)`, `fallocate(2)` (its errors), `unix(7)` (write permission on the socket's name); POSIX.1-2024 XBD 4.5, XSH `rename()`, `unlink()`, `chmod()`, `futimens()` | the pages px38 cites | their own | recalled, not opened in this lane; no row rests on them alone: each is measured | what to ask |
-| uapi constants already in pax's source (`kernel/files`: S_ISVTX, S_ISUID, S_ISGID, S_IXGRP, UTIME_NOW, AT_REMOVEDIR; `kernel/user`: the call numbers), and `fallocate`'s number 285 from `tools/census/syscall_64.csv` (the syscall table px04 took from the sparse checkout) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | not opened again | one number added (285) |
-| px38's recorded answers: `notes/px38/linux/vm-protected.txt`'s `perm` and `setid` sections (real root of Linux 7.2.8 under QEMU, the four settings at 1) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/perm.txt` and `setid.txt` to the byte | directory write, the sticky bit, `chmod`, `utimensat`, `connect`, the protected rows, what takes the set-ID bits |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image under QEMU 11.1.1, `notes/px44/vminit.c` as pid 1: root of the initial user namespace, every capability, the four settings written to 1 before the probe; the initramfs PAX's own `chk` archive with `/init` after it; `notes/px44/linux-vm.sh`): `user/elf/chk.c` as root dropping to px38's five actors and to two id states, and after `as 1000 1000`; the soaks | — | pax's own programs | measured (`tests/mpx5-users.d/linux/chk*.txt`, `vm-chk.meta`) | what px38 did not ask: what is answered first (an existing name, a missing one, the kind of name, two names of one file, `link`'s EPERM before EACCES, a bound socket's `bind`), a directory moved between parents, sticky directories of root and not world-writable, links of four owners followed at the end and in the middle of a path, O_CREAT of four owners' files, hard links to eleven kinds of file, the settings' files, `chmod` by every actor, `futimens` against the descriptor's mode, ten writes to set-ID files and the writer's ids against the opener's, `connect` to closed names and regular files, root after `setfsuid(1002)` and as (0 1000 0) |
+| man-pages `proc_sys_fs(5)` (the four protected settings), `inode(7)` (the sticky bit), `unlink(2)`, `rmdir(2)`, `rename(2)` (both directories; a directory's `..`; two names of one file), `link(2)`, `symlink(7)`, `chmod(2)`, `utimensat(2)`, `write(2)`, `truncate(2)`, `fallocate(2)` (its errors), `unix(7)` (write permission on the socket's name); POSIX.1-2024 XBD 4.5, XSH `rename()`, `unlink()`, `chmod()`, `futimens()` | the pages pax#46 cites | their own | recalled, not opened in this lane; no row rests on them alone: each is measured | what to ask |
+| uapi constants already in pax's source (`kernel/files`: S_ISVTX, S_ISUID, S_ISGID, S_IXGRP, UTIME_NOW, AT_REMOVEDIR; `kernel/user`: the call numbers), and `fallocate`'s number 285 from `tools/census/syscall_64.csv` (the syscall table pax#4 took from the sparse checkout) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | not opened again | one number added (285) |
+| pax#46's recorded answers: `notes/px38/linux/vm-protected.txt`'s `perm` and `setid` sections (real root of Linux 7.2.8 under QEMU, the four settings at 1) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/perm.txt` and `setid.txt` to the byte | directory write, the sticky bit, `chmod`, `utimensat`, `connect`, the protected rows, what takes the set-ID bits |
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image under QEMU 11.1.1, `notes/px44/vminit.c` as pid 1: root of the initial user namespace, every capability, the four settings written to 1 before the probe; the initramfs PAX's own `chk` archive with `/init` after it; `notes/px44/linux-vm.sh`): `user/elf/chk.c` as root dropping to pax#46's five actors and to two id states, and after `as 1000 1000`; the soaks | — | pax's own programs | measured (`tests/mpx5-users.d/linux/chk*.txt`, `vm-chk.meta`) | what pax#46 did not ask: what is answered first (an existing name, a missing one, the kind of name, two names of one file, `link`'s EPERM before EACCES, a bound socket's `bind`), a directory moved between parents, sticky directories of root and not world-writable, links of four owners followed at the end and in the middle of a path, O_CREAT of four owners' files, hard links to eleven kinds of file, the settings' files, `chmod` by every actor, `futimens` against the descriptor's mode, ten writes to set-ID files and the writer's ids against the opener's, `connect` to closed names and regular files, root after `setfsuid(1002)` and as (0 1000 0) |
 
-## px45: processes and root's things (who may signal whom, root's calls, /dev's modes, /proc/<pid> by owner, SO_PEERCRED)
+## pax#64: processes and root's things (who may signal whom, root's calls, /dev's modes, /proc/<pid> by owner, SO_PEERCRED)
 
 No kernel's, libc's, file system's or ALSA's source was read or searched
 for, nor that of `su`, `login`, shadow-utils, util-linux or coreutils.
-Every rule the kernel follows is a row Linux answered (px38's
+Every rule the kernel follows is a row Linux answered (pax#46's
 recordings, or this lane's `rights` and `devs` on the same kind of
 boot); where the prediction and the measurement parted, the
 measurement decided and the note says so. Permissively licensed
@@ -798,12 +798,12 @@ kernels: none consulted.
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | man-pages `kill(2)` (the permission rule, SIGCONT within a session, a zombie is a process), `tgkill(2)`, `signal(7)`, `sigaction(2)`'s siginfo, `setpriority(2)`, `sched_setscheduler(2)`, `chroot(2)`, `reboot(2)`, `ioctl_console(2)` and `KIOCSOUND(2const)`, `proc_pid_environ(5)`, `ptrace(2)`'s access mode, `unix(7)` and `socket(7)`'s SO_PEERCRED; POSIX.1-2024 XSH `kill()` | the reference desktop's man-pages (the pages of `kill(2)` and `ioctl_console(2)` opened; the rest recalled) | their own | read, where opened; no row rests on them alone: each is measured | what to ask |
-| uapi `linux/reboot.h` (LINUX_REBOOT_MAGIC1, 2, 2A, 2B, 2C), `linux/resource.h` (PRIO_PROCESS, PRIO_PGRP, PRIO_USER), `linux/sched.h` (SCHED_*, SCHED_RESET_ON_FORK), `asm-generic/socket.h` (SO_PEERCRED 17), `linux/kd.h` and `linux/soundcard.h` (already pax's), and the call numbers 140, 141, 144, 145, 161, 164 to 166, 169 to 171, 227 from `tools/census/syscall_64.csv` (px04's, from the sparse checkout) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | opened for these constants | the numbers and constants |
-| px38's recorded answers: `notes/px38/linux/vm-protected.txt`'s `sig` and `priv` sections (real root of Linux 7.2.8 under QEMU) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/sig.txt` and `priv.txt` to the byte (this lane's own boot of the same binaries reproduced both) | who may signal whom (102 rows), `/proc/<pid>` by reader, what only root may do |
+| uapi `linux/reboot.h` (LINUX_REBOOT_MAGIC1, 2, 2A, 2B, 2C), `linux/resource.h` (PRIO_PROCESS, PRIO_PGRP, PRIO_USER), `linux/sched.h` (SCHED_*, SCHED_RESET_ON_FORK), `asm-generic/socket.h` (SO_PEERCRED 17), `linux/kd.h` and `linux/soundcard.h` (already pax's), and the call numbers 140, 141, 144, 145, 161, 164 to 166, 169 to 171, 227 from `tools/census/syscall_64.csv` (pax#4's, from the sparse checkout) | the sparse checkout's | GPL-2.0 WITH Linux-syscall-note | opened for these constants | the numbers and constants |
+| pax#46's recorded answers: `notes/px38/linux/vm-protected.txt`'s `sig` and `priv` sections (real root of Linux 7.2.8 under QEMU) | pax `fe7c05b` | pax's own | read; `tests/mpx5-users.d/linux/sig.txt` and `priv.txt` to the byte (this lane's own boot of the same binaries reproduced both) | who may signal whom (102 rows), `/proc/<pid>` by reader, what only root may do |
 | black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image under QEMU 11.1.1, `notes/px45/vminit.c` as pid 1: root of the initial user namespace, every capability, the four protected settings written to 1; the initramfs PAX's own `rights` archive with `/init` after it; `notes/px45/linux-vm.sh`): `user/elf/rights.c` as root dropping to its sender and reader states, after `as 1000 1000`, and its soaks | — | pax's own programs | measured (`tests/mpx5-users.d/linux/rights*.txt`, `vm-rights.meta`) | `tkill`; a zombie signalled (by the rule, never -ESRCH); `kill(-1)` and `kill(0)` answers; `si_uid` the real id; SIGCHLD whatever the ids; a held port's -EACCES first; setpriority's and sched_setscheduler's rules for oneself and others, a zombie's; chroot's, umount2's and clock_settime's argument errors before -EPERM, reboot's and sethostname's after it; devtmpfs's modes; `/proc/<pid>`'s owners, `cmdline` and `environ` texts, ptrace's read mode with the file-system ids, a zombie's files; SO_PEERCRED (socketpair, listener, connected ends, unconnected, AF_INET, a short length, the effective ids) |
-| black-box Linux 7.2.8-1-cachyos with its own modules (`virtio_snd`, `snd-pcm-oss`, decompressed and loaded as `tools/linux-sound` does, px30's) and QEMU's `virtio-sound-pci`: `notes/px45/devs.c` as root and as 1000:1000 | — | pax's own program | measured (`notes/px45/linux-devs.serial.log`) | `/dev/dsp` and `/dev/snd/*` 0600 root's on devtmpfs (a user's own open -EACCES), OSS ioctls on a descriptor root opened not gated; KIOCSOUND and KDMKTONE refused (-EPERM) to a user on a virtual terminal that is not its controlling terminal, owned or not, and allowed on its controlling terminal |
+| black-box Linux 7.2.8-1-cachyos with its own modules (`virtio_snd`, `snd-pcm-oss`, decompressed and loaded as `tools/linux-sound` does, pax#35's) and QEMU's `virtio-sound-pci`: `notes/px45/devs.c` as root and as 1000:1000 | — | pax's own program | measured (`notes/px45/linux-devs.serial.log`) | `/dev/dsp` and `/dev/snd/*` 0600 root's on devtmpfs (a user's own open -EACCES), OSS ioctls on a descriptor root opened not gated; KIOCSOUND and KDMKTONE refused (-EPERM) to a user on a virtual terminal that is not its controlling terminal, owned or not, and allowed on its controlling terminal |
 
-## px48: job control (groups, sessions, the controlling terminal, stops, the foreground group's keys, hangup)
+## pax#72: job control (groups, sessions, the controlling terminal, stops, the foreground group's keys, hangup)
 
 No kernel's, libc's, shell's or terminal driver's source was read or
 searched for, nor that of `su`, `login`, util-linux or procps (ruling
@@ -817,13 +817,13 @@ note says so. Permissively licensed kernels: none consulted.
 |---|---|---|---|---|
 | man-pages `setpgid(2)`, `setsid(2)`, `getsid(2)`, `credentials(7)`, `wait4(2)`, `waitid(2)`, `wait(2)`, `kill(2)`, `signal(7)`, `sigaction(2)` (SA_NOCLDSTOP, CLD_STOPPED, CLD_CONTINUED), `sigsuspend(2)`, `ioctl_tty(2)` and `TIOCSCTTY(2const)`, `TIOCSPGRP(2const)`, `termios(3)` (ISIG, TOSTOP, VMIN, VTIME), `tty(4)`, `proc_pid_stat(5)` | man-pages 6.x, the author's own knowledge | GPL-compatible documentation | the rules, as documentation | `kernel/sched`, `kernel/signal`, `kernel/process`, `kernel/console`, `kernel/files`, `kernel/procfs` |
 | POSIX.1-2024: XBD 3 (process group, session, orphaned process group, controlling terminal), XBD 11.1.2 to 11.1.4 and 11.1.9 (the controlling terminal, terminal access control, the special characters), XSH `setpgid`, `setsid`, `tcsetpgrp`, `tcgetpgrp`, `tcgetsid`, `waitpid`, `waitid`, `kill`, `_exit` (the hangup and the orphaned group), the job-control rationale | 2024 | The Open Group | read (the author's own knowledge of it) | the same |
-| uapi values: the TIOC* requests (TIOCSCTTY 0x540e, TIOCGPGRP 0x540f, TIOCSPGRP 0x5410, TIOCNOTTY 0x5422, TIOCGSID 0x5429), WUNTRACED 2, WCONTINUED 8, CLD_STOPPED 5, CLD_CONTINUED 6, TOSTOP 0x100, `rt_sigsuspend` 130 | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box: the probe, built against glibc 2.39's headers in `px13-ubuntu`, asked the same numbers of Linux and PAX and got the same answers | the constants |
+| uapi values: the TIOC* requests (TIOCSCTTY 0x540e, TIOCGPGRP 0x540f, TIOCSPGRP 0x5410, TIOCNOTTY 0x5422, TIOCGSID 0x5429), WUNTRACED 2, WCONTINUED 8, CLD_STOPPED 5, CLD_CONTINUED 6, TOSTOP 0x100, `rt_sigsuspend` 130 | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box: the probe, built against glibc 2.39's headers in `pax#16-ubuntu`, asked the same numbers of Linux and PAX and got the same answers | the constants |
 | wolf-lang `211d28cb`'s s240 note, `grp.c`, `sess.c`, `run-linux.log` and its strace of dash and GNU timeout | wolf-lang `211d28cb` | the org's own | read | §2's inputs, §3's predictions, the probe's shapes (`user/elf/jobs.c` is this lane's own) |
 | black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px48/vmjob.c` as pid 1, the program on a fresh pseudo-terminal as its session leader; the initramfs the suite's own archives) | — | GPL-2.0 (a program we run) | run, never read: `jobs` as root and as 1000:1000, the shell as root and as `pax` | `tests/mpx5-jobs.d/linux/` |
 | Ubuntu 24.04 `busybox-static` `1:1.36.1-6ubuntu3.1`, the .deb `944b2728…`, `usr/bin/busybox` `dbac288c…` | Ubuntu archive | GPL-2.0 (a program we run) | fetched by digest and run, never read (`tools/fetch-busybox`, `user/busybox.pin`) | the witness shell (`sh -i`), and `sleep` |
-| rootless podman 6.1.3 on the reference desktop, `px13-ubuntu`; CI's Docker with `python:3.12-slim` by digest | — | — | run: the user's sessions in a throwaway container (`tools/linux-tree --rdev --nsproc`) | J0, J3 |
+| rootless podman 6.1.3 on the reference desktop, `pax#16-ubuntu`; CI's Docker with `python:3.12-slim` by digest | — | — | run: the user's sessions in a throwaway container (`tools/linux-tree --rdev --nsproc`) | J0, J3 |
 
-## px49: the small gaps (pause, rt_sigsuspend, TIOCSTI/TCFLSH/TCSBRK, sendfile and splice under TOSTOP, socket owners, faccessat2's flags, fallocate's modes, unlink of /dev)
+## pax#77: the small gaps (pause, rt_sigsuspend, TIOCSTI/TCFLSH/TCSBRK, sendfile and splice under TOSTOP, socket owners, faccessat2's flags, fallocate's modes, unlink of /dev)
 
 No kernel's, libc's, shell's or terminal driver's source was read or
 searched for (ruling #22). Every rule the kernel follows is a row Linux
@@ -837,12 +837,12 @@ none consulted.
 |---|---|---|---|---|
 | man-pages `pause(2)`, `sigsuspend(2)`, `signal(7)`, `ioctl_tty(2)` (TIOCSTI, TCFLSH, TCSBRK), `termios(3)` (`tcflush`, `tcdrain`, `tcsendbreak`, TOSTOP), `sendfile(2)`, `splice(2)`, `fallocate(2)`, `access(2)` (`faccessat2`), `unlink(2)`, `stat(2)`, `socket(7)`, `eventfd(2)`, `epoll_create(2)`, `accept(2)`, `setfsuid(2)`, `credentials(7)` | man-pages 6.x, the author's own knowledge | GPL-compatible documentation | the rules, as documentation | `kernel/user`, `kernel/sched`, `kernel/signal`, `kernel/console`, `kernel/files`, `kernel/tree` |
 | POSIX.1-2024: XSH `pause`, `sigsuspend`, `tcflush`, `tcdrain`, `tcsendbreak`, `faccessat`, `unlink`; XBD 11.1.4 (terminal access control) | 2024 | The Open Group | read (the author's own knowledge of it) | the same |
-| uapi values: TCSBRK 0x5409, TCFLSH 0x540b, TIOCSTI 0x5412, TCIFLUSH 0, TCOFLUSH 1, TCIOFLUSH 2; FALLOC_FL_KEEP_SIZE 1, PUNCH_HOLE 2, COLLAPSE_RANGE 8, ZERO_RANGE 0x10, INSERT_RANGE 0x20, UNSHARE_RANGE 0x40; AT_SYMLINK_NOFOLLOW 0x100, AT_EMPTY_PATH 0x1000; `pause` 34 | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box: the probe, built against glibc 2.39's headers in `px13-ubuntu`, asked the same numbers of Linux and PAX | the constants |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px49/vmjob.c` as pid 1 — px48's with the loopback up and `/sys` mounted — the program on a fresh pseudo-terminal as its session leader; the initramfs the suite's own archive; `dev.tty.legacy_tiocsti` 0) | — | GPL-2.0 (a program we run) | run, never read: `gaps` as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/gaps*.tty` |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker (`python:3.12-slim` by digest) | — | — | run: `gaps` as 1000:1000 (`tools/linux-tree --owners --rdev --nsproc`); `tree` as root and as 1000:1000 (`tests/mpx3-tree`); boreutils' `cat f >> f` (`notes/px49/cat-dark-linux.txt`) | J0, J3; mpx3-tree's T1; the record of `cat`'s refusal |
-| boreutils `8f0bbb1` (bu25) and pelt `1102498` (sh17), built from their own trees by `tools/mkboreutils` and `tools/mkpelt` | the org's own | the org's own | built and run, as before | the pins |
+| uapi values: TCSBRK 0x5409, TCFLSH 0x540b, TIOCSTI 0x5412, TCIFLUSH 0, TCOFLUSH 1, TCIOFLUSH 2; FALLOC_FL_KEEP_SIZE 1, PUNCH_HOLE 2, COLLAPSE_RANGE 8, ZERO_RANGE 0x10, INSERT_RANGE 0x20, UNSHARE_RANGE 0x40; AT_SYMLINK_NOFOLLOW 0x100, AT_EMPTY_PATH 0x1000; `pause` 34 | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box: the probe, built against glibc 2.39's headers in `pax#16-ubuntu`, asked the same numbers of Linux and PAX | the constants |
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px49/vmjob.c` as pid 1 — pax#72's with the loopback up and `/sys` mounted — the program on a fresh pseudo-terminal as its session leader; the initramfs the suite's own archive; `dev.tty.legacy_tiocsti` 0) | — | GPL-2.0 (a program we run) | run, never read: `gaps` as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/gaps*.tty` |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker (`python:3.12-slim` by digest) | — | — | run: `gaps` as 1000:1000 (`tools/linux-tree --owners --rdev --nsproc`); `tree` as root and as 1000:1000 (`tests/mpx3-tree`); boreutils' `cat f >> f` (`notes/px49/cat-dark-linux.txt`) | J0, J3; mpx3-tree's T1; the record of `cat`'s refusal |
+| boreutils `8f0bbb1` (boreutils#35) and pelt `1102498` (pelt#31), built from their own trees by `tools/mkboreutils` and `tools/mkpelt` | the org's own | the org's own | built and run, as before | the pins |
 
-## px50: the descriptor table in /proc (`/proc/<pid>/fd`, `fdinfo`), rmdir and rename of /proc and /sys, nbprobe's race
+## pax#81: the descriptor table in /proc (`/proc/<pid>/fd`, `fdinfo`), rmdir and rename of /proc and /sys, nbprobe's race
 
 No kernel's source was read or searched for, its procfs above all, nor
 any libc's, shell's or terminal driver's (ruling #22). Every rule the
@@ -857,11 +857,11 @@ kernels: none consulted.
 |---|---|---|---|---|
 | man-pages `proc(5)`, `proc_pid_fd(5)`, `proc_pid_fdinfo(5)`, `readlink(2)`, `open(2)`, `stat(2)`, `statx(2)`, `getdents64(2)`, `ptrace(2)` (PTRACE_MODE_READ_FSCREDS), `prctl(2)` and `PR_SET_DUMPABLE(2const)`, `pipe(7)`, `socket(7)`, `unix(7)`, `eventfd(2)`, `epoll_create(2)`, `rmdir(2)`, `rename(2)`, `tcp(7)` (SIOCOUTQ, SIOCINQ), `poll(2)`, `send(2)` | man-pages 6.19 (the reference desktop) | GPL-compatible documentation | read | `kernel/files`, `kernel/procfs`, `kernel/cred`, `kernel/user`; `notes/px50/nbrace.c` |
 | uapi values: O_LARGEFILE 0100000, O_DIRECTORY 0200000, O_NOFOLLOW 0400000, O_CLOEXEC 02000000; PR_SET_DUMPABLE 4; SIOCINQ, SIOCOUTQ (`linux/sockios.h`) | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box: fdinfo's `flags` line read on Linux | the constants |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px50/vmjob.c` as pid 1 — px49's with `/` made 0755 — the program on a fresh pseudo-terminal as its session leader; the initramfs the suite's own archive) | — | GPL-2.0 (a program we run) | run, never read: `fdtab` as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/fds*.tty` |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: `fdtab` as 1000:1000 (`tools/linux-tree --owners --rdev --nsproc --sys`); boreutils' `cat` in the shell-inout sessions (`tests/mpx3-tree`); `notes/px50/nbrace` over the container's loopback under `taskset -c 0-3` | J0, J3; mpx3-tree's T1; pax#79's evidence |
-| boreutils `8f0bbb1` (bu25): `src/bore/inout.lu` (the org's own source: which `/proc` lines `cat` reads) and `tests/inout/cases.toml` (its shapes) | the org's own | the org's own | read, as the org's own code | the witness |
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px50/vmjob.c` as pid 1 — pax#77's with `/` made 0755 — the program on a fresh pseudo-terminal as its session leader; the initramfs the suite's own archive) | — | GPL-2.0 (a program we run) | run, never read: `fdtab` as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/fds*.tty` |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: `fdtab` as 1000:1000 (`tools/linux-tree --owners --rdev --nsproc --sys`); boreutils' `cat` in the shell-inout sessions (`tests/mpx3-tree`); `notes/px50/nbrace` over the container's loopback under `taskset -c 0-3` | J0, J3; mpx3-tree's T1; pax#79's evidence |
+| boreutils `8f0bbb1` (boreutils#35): `src/bore/inout.lu` (the org's own source: which `/proc` lines `cat` reads) and `tests/inout/cases.toml` (its shapes) | the org's own | the org's own | read, as the org's own code | the witness |
 
-## px51: the pins at 0.2.32 (wolf, lupin, pelt's job control, boreutils' kill and timeout)
+## pax#84: the pins at 0.2.32 (wolf, lupin, pelt's job control, boreutils' kill and timeout)
 
 No kernel's source was read or searched for, nor any libc's, shell's,
 terminal driver's, `kill`'s or `timeout`'s (ruling #22). No kernel code
@@ -874,13 +874,13 @@ Permissively licensed kernels: none consulted.
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | wolf 0.2.32 (`v0.2.32` at `72de141f`, release 416327027) and lupin 0.1.54 (`v0.1.54` at `0e536e8`, release 415937354), the linux x86-64 archives `4c37f9c5…` and `175df238…`; wolf-std `d37c911` | the org's own | the org's own | fetched by digest, read twice (the release API, then `sha256sum` of the download on the reference desktop) | `kernel/wolf.pin`, `user/su/wolf-toolchain.toml` |
-| pelt `2676879` (sh18): `notes/sh18-job-control.md`, `tests/session/c_jc_*.keys` | the org's own | the org's own | read, as the org's own code and tests; the keys rewritten in `tools/qemu-halt`'s notation (`user/console/pjobs/`), five as named variants | the pjobs sessions |
-| boreutils `43ee185` (bu27): `notes/bu27-the-groups.md`, `notes/bu27/ev/straces.log` and its strace transcripts (the reference desktop) | the org's own | the org's own | read, as recorded runs of the org's own binaries | which calls `kill` and `timeout` make; the groups session |
+| pelt `2676879` (pelt#32): `notes/sh18-job-control.md`, `tests/session/c_jc_*.keys` | the org's own | the org's own | read, as the org's own code and tests; the keys rewritten in `tools/qemu-halt`'s notation (`user/console/pjobs/`), five as named variants | the pjobs sessions |
+| boreutils `43ee185` (boreutils#40): `notes/bu27-the-groups.md`, `notes/bu27/ev/straces.log` and its strace transcripts (the reference desktop) | the org's own | the org's own | read, as recorded runs of the org's own binaries | which calls `kill` and `timeout` make; the groups session |
 | man-pages `kill(1)`, `kill(2)`, `timeout(1)`, `setpgid(2)`, `socketpair(2)`, `unix(7)`, `vfork(2)`, `clone(2)`, `proc_pid_stat(5)`, `proc_pid_status(5)`; POSIX.1-2024 XCU 2.11, `kill`, `jobs`, `fg`, `bg`, `wait` | man-pages 6.19 (the reference desktop); POSIX.1-2024 | GPL-compatible documentation; IEEE/The Open Group | read | what each row should answer |
 | black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px50/vmjob.c` as pid 1, the shell on a fresh pseudo-terminal as its session leader; the suite's own pjobs archive) | — | GPL-2.0 (a program we run) | run, never read: each of the 26 pjobs sessions and the groups session as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/pjobs-*`, `groups*` |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: the user sessions (`tools/linux-tree --owners --rdev --nsproc`) | J0, J3 |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: the user sessions (`tools/linux-tree --owners --rdev --nsproc`) | J0, J3 |
 
-## px52: the small fixes (EFD_SEMAPHORE, /dev/std* as links, a later image's red in CI, the silent UEFI boot)
+## pax#87: the small fixes (EFD_SEMAPHORE, /dev/std* as links, a later image's red in CI, the silent UEFI boot)
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, shell's, container runtime's, init system's, device manager's or
@@ -896,13 +896,13 @@ Permissively licensed kernels: none consulted.
 |---|---|---|---|---|
 | man-pages `eventfd(2)`, `read(2)`, `poll(2)`, `epoll(7)`, `proc_pid_fdinfo(5)`, `proc_pid_fd(5)`, `symlink(7)`, `path_resolution(7)`, `readlink(2)`, `lstat(2)`, `statx(2)`, `open(2)`, `readdir(3)`, `ip(7)` (`ip_local_port_range`), `udp(7)`, `unshare(1)` | man-pages 6.x | GPL-compatible documentation | the author's own knowledge (no page opened in this lane); no row rests on them alone: each is measured | `kernel/event`, `kernel/ready`, `kernel/files`, `kernel/procfs`; the port pickers; the loop's namespace |
 | uapi `linux/eventfd.h`: EFD_SEMAPHORE 1 (EFD_CLOEXEC and EFD_NONBLOCK are O_CLOEXEC and O_NONBLOCK) | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box (F_GETFL and fdinfo's `flags` show no bit for it) | the flag |
-| black-box Linux 7.2.8-1-cachyos: `user/net/evprobe.c` (static, built in `px13-ubuntu`) in a rootless podman container on the reference desktop, as root and as 1000:1000, twice each, one digest | — | (a program we run) | run | §B (pax#82) |
-| black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, `notes/px52/vmjob.c` as pid 1: px50's, with what devtmpfs has at `/dev/fd`, `stdin`, `stdout`, `stderr` printed and then the four links made; the suite's own fds archive) | — | GPL-2.0 (a program we run) | run, never read: `fdtab` as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/fds*.tty` |
-| The reference desktop's own `/dev` (CachyOS, systemd's boot) and a rootless podman container's (`px13-ubuntu`): `ls -l`, `stat -c`, `readlink` of `/dev/stdin`, `stdout`, `stderr`, `fd` | — | (programs we run) | read, black-box | which links a Linux system has (§C) |
+| black-box Linux 7.2.8-1-cachyos: `user/net/evprobe.c` (static, built in `pax#16-ubuntu`) in a rootless podman container on the reference desktop, as root and as 1000:1000, twice each, one digest | — | (a program we run) | run | §B (pax#82) |
+| black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, `notes/px52/vmjob.c` as pid 1: pax#81's, with what devtmpfs has at `/dev/fd`, `stdin`, `stdout`, `stderr` printed and then the four links made; the suite's own fds archive) | — | GPL-2.0 (a program we run) | run, never read: `fdtab` as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/fds*.tty` |
+| The reference desktop's own `/dev` (CachyOS, systemd's boot) and a rootless podman container's (`pax#16-ubuntu`): `ls -l`, `stat -c`, `readlink` of `/dev/stdin`, `stdout`, `stderr`, `fd` | — | (programs we run) | read, black-box | which links a Linux system has (§C) |
 | QEMU's documentation of `-netdev user` (`hostfwd`); QEMU 8.2.2's own line in CI's artifact 12120719249 (push run 39086412018) | — | GPL-2.0 (a program we run) | read; black-box | §D (pax#86) |
 | GitHub Actions' `workflow_dispatch` inputs (documentation) | — | — | the author's own knowledge | ci.yml's `jobs_boots` (pax#85) |
 
-## px53: the pins at 0.2.33 (wolf, boreutils' retired refusals, pelt's leak and `cd`; the new calls)
+## pax#92: the pins at 0.2.33 (wolf, boreutils' retired refusals, pelt's leak and `cd`; the new calls)
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, shell's, `kill`'s or `timeout`'s, nor `systemd-coredump`'s
@@ -917,12 +917,12 @@ kernels: none consulted.
 |---|---|---|---|---|
 | wolf 0.2.33 (`v0.2.33` at `85dab5d7`, release 417610226) and lupin 0.1.54 (`v0.1.54` at `0e536e8`, release 415937354), the linux x86-64 archives `4f955e8d…` and `175df238…`; wolf-std `cceda63` | the org's own | the org's own | fetched by digest, read twice (the release API, then `sha256sum` of the download on the reference desktop) | `kernel/wolf.pin`, `user/su/wolf-toolchain.toml`, `user/sigwolf/wolf-toolchain.toml` |
 | wolf-lang `v0.2.33`: `CHANGELOG.md`, spec `11-os.md` (`[os.signal.disp.one]`, `[os.signal.exit]`, `[os.proc.status]`, `[os.proc.poll]`, `[os.signal.text]`, `[os.signal.gaps.note]`), `crates/wolf_rt/src/task/stack.rs` (the stack guard: a SENT SEGV by `si_code` ≤ 0), s246's fixtures `crates/wolf_driver/tests/fixtures/signal_gaps/` | the org's own | the org's own | read, as the org's own code and specification | what the five calls ask of a kernel; `user/sigwolf/sigwolf.lu`'s modes (s246's `exit_by.lu`, `group_fault.lu`, `core.lu` in the probe's own shape) |
-| boreutils `cc64f68` (bu28): `notes/bu28-the-retired-refusals.md`, `notes/bu28/ev/static-digests.txt`, `notes/bu28/ev/straces.log` | the org's own | the org's own | read, as recorded runs of the org's own binaries | which calls `timeout` and `kill` now make; the groups session's rows; the digests held |
-| pelt `be1a75d` (sh19, tl28): `notes/sh19-the-leak-and-the-ci.md` | the org's own | the org's own | read | the static digest held; which sessions `cd`'s join could move (none) |
+| boreutils `cc64f68` (boreutils#43): `notes/bu28-the-retired-refusals.md`, `notes/bu28/ev/static-digests.txt`, `notes/bu28/ev/straces.log` | the org's own | the org's own | read, as recorded runs of the org's own binaries | which calls `timeout` and `kill` now make; the groups session's rows; the digests held |
+| pelt `be1a75d` (pelt#36, tl28): `notes/sh19-the-leak-and-the-ci.md` | the org's own | the org's own | read | the static digest held; which sessions `cd`'s join could move (none) |
 | man-pages `signal(7)`, `sigaction(2)`, `kill(2)`, `tgkill(2)`, `sigprocmask(2)`, `wait4(2)`, `core(5)`, `getrlimit(2)`, `proc_pid_stat(5)`, `proc_pid_status(5)`, `timeout(1)`, `kill(1)` | man-pages 6.19 (the reference desktop) | GPL-compatible documentation | read | what each row should answer; `core(5)`: a pattern that pipes is given a core whatever `RLIMIT_CORE` says |
-| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px50/vmjob.c` as pid 1, the shell or the probe on a fresh pseudo-terminal as its session leader; the suite's own pjobs and sigs archives) | — | GPL-2.0 (a program we run) | run, never read: the 26 pjobs sessions (the same bytes as px51's), groups with bu28's rows, sigs, each as root and as 1000:1000, recorded twice, the same bytes; and `cat /proc/self/limits` and `core_pattern` typed there (`RLIMIT_CORE` soft 0, hard unlimited; `core`) | `tests/mpx5-jobs.d/linux/groups*`, `sigs*`, `notes/px53/linux-limits.txt` |
-| rootless podman on the reference desktop (`px13-ubuntu`, `--ulimit core=0:0`), CI's Docker | — | — | run: the user sessions (`tools/linux-tree`); the host's `systemd-coredump` lists their ends with no core file stored | J0, J3; pax#92's notes |
-## px55: the small fixes, two (/dev/fd, the port pickers, mpx4-ready's ways, the core limit, /proc/self/limits and core_pattern)
+| black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px50/vmjob.c` as pid 1, the shell or the probe on a fresh pseudo-terminal as its session leader; the suite's own pjobs and sigs archives) | — | GPL-2.0 (a program we run) | run, never read: the 26 pjobs sessions (the same bytes as pax#84's), groups with boreutils#43's rows, sigs, each as root and as 1000:1000, recorded twice, the same bytes; and `cat /proc/self/limits` and `core_pattern` typed there (`RLIMIT_CORE` soft 0, hard unlimited; `core`) | `tests/mpx5-jobs.d/linux/groups*`, `sigs*`, `notes/px53/linux-limits.txt` |
+| rootless podman on the reference desktop (`pax#16-ubuntu`, `--ulimit core=0:0`), CI's Docker | — | — | run: the user sessions (`tools/linux-tree`); the host's `systemd-coredump` lists their ends with no core file stored | J0, J3; pax#92's notes |
+## pax#98: the small fixes, two (/dev/fd, the port pickers, mpx4-ready's ways, the core limit, /proc/self/limits and core_pattern)
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, shell's, container runtime's, init system's or QEMU's (ruling
@@ -939,10 +939,10 @@ none consulted.
 | man-pages `proc(5)` (`/proc/pid/limits`, `/proc/sys/kernel/core_pattern`), `proc_pid_fd(5)`, `core(5)`, `getrlimit(2)`/`prlimit(2)`, `symlink(7)`, `path_resolution(7)`, `readlink(2)`, `lstat(2)`, `open(2)`, `getdents64(2)`, `ip(7)` (`ip_local_port_range`), `bind(2)` | man-pages 6.x | GPL-compatible documentation | the author's own knowledge (no page opened in this lane); no row rests on them alone: each is measured | `kernel/files`, `kernel/procfs`, `kernel/user`; the port pickers |
 | uapi `asm-generic/resource.h`: the sixteen `RLIMIT_*` numbers (`RLIMIT_STACK` 3, `RLIMIT_CORE` 4, `RLIMIT_NOFILE` 7, `RLIM_NLIMITS` 16) and `RLIM_INFINITY` | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box (the limits file's rows in that order, each `getrlimit`'s) | `procfs.rlimit` |
 | black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, `notes/px52/vmjob.c` as pid 1: devtmpfs, then `/dev/fd` and the three `/dev/std*` made; the suite's own archives) | — | GPL-2.0 (a program we run) | run, never read: `fdtab` as root and as 1000:1000, recorded twice, the same bytes; the tree probe as root and as 1000:1000 for its `proc:` section | `tests/mpx5-jobs.d/linux/fds*.tty`; `notes/px55/` (the boot's limits and core pattern) |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: `fdtab` as a user (`tools/linux-tree --rdev --nsproc --sys`), the tree probe as root and a user, the port pickers' loop (`--network none`) | J0, J3; mpx3-tree T1; #89's loop |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: `fdtab` as a user (`tools/linux-tree --rdev --nsproc --sys`), the tree probe as root and a user, the port pickers' loop (`--network none`) | J0, J3; mpx3-tree T1; #89's loop |
 | GitHub Actions' `workflow_dispatch` inputs (documentation) | — | — | the author's own knowledge | ci.yml's `ways` (pax#91) |
 
-## px56: exec from the tree, and `#!` (pax#95, #96)
+## pax#105: exec from the tree, and `#!` (pax#95, #96)
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, shell's, container runtime's, init system's or QEMU's (ruling
@@ -963,10 +963,10 @@ consulted.
 | uapi `linux/fcntl.h` (AT_FDCWD, AT_SYMLINK_NOFOLLOW 0x100, AT_EMPTY_PATH 0x1000), `asm-generic/errno-base.h` (ETXTBSY 26), the syscall table (execveat 322) | — | GPL-2.0 WITH Linux-syscall-note | the author's own knowledge, confirmed black-box | the numbers |
 | pelt `be1a75d`: `src/sh/exec.lu` (`is_script`, the `-125` fallback to `os_exe()`) | the org's own | the org's own | read | why the maintainer's `./Script/greet.sh` needs ENOEXEC; the session's rows |
 | black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, `notes/px52/vmjob.c` as pid 1, unchanged; the suite's own execs archive) | — | GPL-2.0 (a program we run) | run, never read: the probe as root and as 1000:1000 and the typed session as both, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/execs*.tty`, `xsh*.tty`; pax#105's notes |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: the user's probe and session (`tools/linux-tree --rdev --nsproc --owners`) | J0, J3 |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: the user's probe and session (`tools/linux-tree --rdev --nsproc --owners`) | J0, J3 |
 | PAX trunk `241b322`'s loader (the archive's contiguous read) | the project's own | — | run: the speed of 780 fork–exec–wait rounds against the tree's | pax#105's notes: the fast case not kept |
 
-## px54: lope on PAX (ruling #91 R4; the pelt hook)
+## pax#99: lope on PAX (ruling #91 R4; the pelt hook)
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's or shell's, nor any jumper's or matcher's (nucleo, fzf, skim,
@@ -978,15 +978,15 @@ consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| lope `5ac37df` (lp00; the maintainer's, private): `src/cmd/init.lu`, `src/db/paths.lu`, `src/db/store.lu`, `shell/pelt/*.sh`, `shell/posix/menu.sh`, `tools/build`, `tools/mkstatic`, `wolf-toolchain.toml`, `notes/lp00-the-port.md` | the org's own | GPL-3.0 + the wolf Training Data Permission | read and cited, as the maintainer's code; built, never copied into pax | `tools/mklope`, `user/lope.pin`, the hook's shape, where the store is, the session's rows |
-| pelt `90d7c64` (sh21): `src/sh/interact.lu`'s `run_env_file` (`$ENV`), `notes/sh21-the-hook.md` | the org's own | the org's own | read | how the console shell runs `/etc/shrc`; what the handler does |
+| lope `5ac37df` (lope#1; the maintainer's, private): `src/cmd/init.lu`, `src/db/paths.lu`, `src/db/store.lu`, `shell/pelt/*.sh`, `shell/posix/menu.sh`, `tools/build`, `tools/mkstatic`, `wolf-toolchain.toml`, `notes/lp00-the-port.md` | the org's own | GPL-3.0 + the wolf Training Data Permission | read and cited, as the maintainer's code; built, never copied into pax | `tools/mklope`, `user/lope.pin`, the hook's shape, where the store is, the session's rows |
+| pelt `90d7c64` (pelt#43): `src/sh/interact.lu`'s `run_env_file` (`$ENV`), `notes/sh21-the-hook.md` | the org's own | the org's own | read | how the console shell runs `/etc/shrc`; what the handler does |
 | wolf 0.2.33 (`4f955e8d…`, lope's) and 0.2.32 (`4c37f9c5…`, pelt's), the linux x86-64 release archives; wolf-std `cceda63` and `d37c911` | the org's own | the org's own | fetched by digest, the release API read twice | lope's and pelt's static builds |
 | POSIX.1-2024 XCU 2.5.3 (`ENV`), 2.9.1 (command search), `cd` (`cd -` writes the new directory), `read`, `env` | 2024 | (a standard) | the author's own knowledge | the hook line and what each row should show |
 | `strace(1)` 6.8 (as documentation and as a black box) in `localhost/px13-ubuntu` on the reference desktop | — | (a program we run) | run on lope's own runs, never read | lope's 23 calls (notes/px54/census/) |
-| black-box Linux 7.2.8-1-cachyos: rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | (programs we run) | run: the typed session on a pseudo-terminal, root and 1000:1000 (`tools/linux-tree`) | L1's reference |
+| black-box Linux 7.2.8-1-cachyos: rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | (programs we run) | run: the typed session on a pseudo-terminal, root and 1000:1000 (`tools/linux-tree`) | L1's reference |
 | lobo's `.github/actions/acquire-toolchain/action.yml` (the org's) | the org's own | the org's own | read | the org's way of reading a private sibling in CI (`WOLF_CI_TOKEN`, absence is failure) |
 
-## px57: the pins at 0.2.34, aspen on PAX, and a lupin that runs there
+## pax#110: the pins at 0.2.34, aspen on PAX, and a lupin that runs there
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's (glibc's, musl's), shell's or init system's, nor tree's (aspen's
@@ -999,23 +999,23 @@ consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| wolf 0.2.34 (`v0.2.34` at `9da7bdcf`, release 419552903) and lupin 0.1.55 (`v0.1.55` at `e642f26`, release 418932753), the linux x86-64 archives `88a9dd3d…` and `1152abc0…`; wolf-std `3bacc5f` (sc69's merge) | the org's own | the org's own | fetched by digest, read twice (the release API, then `sha256sum` of the download on the reference desktop) | `kernel/wolf.pin`, `user/su`, `user/sigwolf`, `user/edwolf` |
+| wolf 0.2.34 (`v0.2.34` at `9da7bdcf`, release 419552903) and lupin 0.1.55 (`v0.1.55` at `e642f26`, release 418932753), the linux x86-64 archives `88a9dd3d…` and `1152abc0…`; wolf-std `3bacc5f` (wolf-std#86's merge) | the org's own | the org's own | fetched by digest, read twice (the release API, then `sha256sum` of the download on the reference desktop) | `kernel/wolf.pin`, `user/su`, `user/sigwolf`, `user/edwolf` |
 | wolf-lang `v0.2.34`: `CHANGELOG.md`, spec `11-os.md` (`[os.proc.fork]`, `[os.signal.wait.fds]`, `[os.term.mode]`, `[os.term.restore]`, `[os.fs.open]`, `[os.fs.sync]`, `[os.fs.realpath]`, `[os.clock.ns]`, `[os.proc.spawn]`, `[os.proc.fds]`, `[os.host.sigs]`); wolf-lang#847's branch `s253`, its spec's `[os.uname]`, `[os.proc.core]`, `[os.proc.adopt]` | the org's own | the org's own | read, as the org's own specification | `user/edwolf/edwolf.lu`'s rows; `user/elf/hostq.c`'s (pax#107) |
-| aspen `103ba46` (ap00): `tools/mkaspen`, `tools/build`, `wolf-toolchain.toml`, `docs/MAP.md`, `notes/ap00-the-first-light.md`; built from its tree, never copied into pax | the org's own | GPL-3.0-or-later | read as the maintainer's code and records (its `src/` not read) | `tools/mkaspen`, `user/aspen.pin`; the digest held (ap00's) |
+| aspen `103ba46` (aspen#1): `tools/mkaspen`, `tools/build`, `wolf-toolchain.toml`, `docs/MAP.md`, `notes/ap00-the-first-light.md`; built from its tree, never copied into pax | the org's own | GPL-3.0-or-later | read as the maintainer's code and records (its `src/` not read) | `tools/mkaspen`, `user/aspen.pin`; the digest held (aspen#1's) |
 | wolf-interp `v0.1.55` / `fcf2fd0`: `Cargo.toml`, `Cargo.lock`, `build.rs` (D57's stamp), `rust-toolchain.toml`, `.github/workflows/release.yml`, `src/main.rs`'s commands, `src/eval/builtin.rs`'s `env_get` (the machine's own overlay), `docs/manual/01-running-programs.md`, its corpus (`vendor/upstream/corpus`) | the org's own | GPL-3.0-or-later | read, as lupin's own code (the one interpreter whose source the lane reads); built at the tag | `tools/mklupin`, `user/lupin.pin`, `user/lupin/*.lu`, the census's programs |
 | Rust 1.97.1 and its `x86_64-unknown-linux-musl` target (rustup's prebuilt std with its self-contained musl CRT and libc), rustup-init `5be191e8…` | rust-lang's releases | MIT / Apache-2.0 (and musl's MIT, linked) | run: installed inside a throwaway image (notes/px57/rust/Containerfile) and on CI's runner; nothing of musl read | the static lupin |
 | man-pages `fork(2)`, `fsync(2)`, `realpath(3)`, `open(2)` (O_EXCL), `termios(3)`, `poll(2)`, `prctl(2)` (PR_SET_DUMPABLE), `getrlimit(2)` (prlimit64), `fcntl(2)` (F_GETFD, F_SETFD), `uname(2)`, `proc(5)` (`/proc/self/fd`), `strace(1)` | man-pages 6.19 (the reference desktop) | GPL-compatible documentation | read | what each row should answer |
 | `strace(1)` 6.8 in `localhost/px13-ubuntu` on the reference desktop | — | (a program we run) | run on aspen's and lupin's own runs, never read | the census (notes/px57/census/) |
 | black-box Linux 7.2.8-1-cachyos (the reference desktop's own kernel image `f4c00d5d…` under QEMU 11.1.1, `notes/px52/vmjob.c` as pid 1, unchanged; the suite's own eds archive) | — | GPL-2.0 (a program we run) | run, never read: edwolf and hostq as root and as 1000:1000, recorded twice, the same bytes | `tests/mpx5-jobs.d/linux/eds*.tty`, `hostq*.tty` |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: the user's probe rows and the aspen and lupin sessions (`tools/linux-tree`) | J0, J3; A1; U1 |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: the user's probe rows and the aspen and lupin sessions (`tools/linux-tree`) | J0, J3; A1; U1 |
 
-## px58: yew on PAX, the census
+## pax#111: yew on PAX, the census
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, terminal driver's or terminal emulator's, nor any editor's but
 yew's and sagitta's (the maintainer's; Track 12's rule 1). One kernel
 change, `kernel/console`'s cursor and editing keys, written from the
-measurement below and the set-1 scancode table px13 used. Every row is
+measurement below and the set-1 scancode table pax#16 used. Every row is
 the org's own binaries at PAX's console and on a Linux pseudo-terminal
 (notes/px58-yew-on-pax.md). Permissively licensed kernels: none
 consulted.
@@ -1030,9 +1030,9 @@ consulted.
 | ncurses' terminfo database, `infocmp linux` on the reference desktop | — | (data) | read | the `linux` terminal's key strings, beside the measurement |
 | `strace(1)` 6.8 in `localhost/px13-ubuntu` on the reference desktop | — | (a program we run) | run on yew's goldens and the typed session, never read | §B, §C |
 | black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, a VGA display, the PS/2 keyboard; `notes/px58/vtkeys.c` as pid 1) | — | GPL-2.0 (a program we run) | run, never read: the VT's keys, window and answers, twice, the same rows | §E, `kernel/console`'s keys |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: the probe and the session on a pty (`tools/linux-tree`) | Y1, Y4's reference |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: the probe and the session on a pty (`tools/linux-tree`) | Y1, Y4's reference |
 
-## px59: the console for an editor
+## pax#117: the console for an editor
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, terminal driver's or terminal emulator's, nor any editor's but
@@ -1045,14 +1045,14 @@ Permissively licensed kernels: none consulted.
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | man-pages `console_codes(4)`, `vcs(4)`, `console_ioctl(4)` (VT_GETSTATE, VT_ACTIVATE), `termios(3)`, `poll(2)`; ECMA-48 (the control functions' names and syntax) | man-pages 6.x; 5th ed. | documentation | read | the classes' names, what to measure, the probes' calls |
-| black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, its VGA display and PS/2 keyboard; `notes/px59/vtprobe.c` and `vtprobe2.c` as pid 1, built static in `px13-ubuntu`) | — | GPL-2.0 (a program we run) | run, never read: each case's cells and cursor, the answers, the keys with their modifiers, each probe twice, the same rows | `notes/px59/vt.rows`, `vt2.rows`; every class of `kernel/screen`, the keys of `kernel/console`, `tests/mpx5-screen.d/vtcheck.py` |
+| black-box Linux 7.2.8-1-cachyos under QEMU 11.1.1 (the reference desktop's own kernel image `f4c00d5d…`, its VGA display and PS/2 keyboard; `notes/px59/vtprobe.c` and `vtprobe2.c` as pid 1, built static in `pax#16-ubuntu`) | — | GPL-2.0 (a program we run) | run, never read: each case's cells and cursor, the answers, the keys with their modifiers, each probe twice, the same rows | `notes/px59/vt.rows`, `vt2.rows`; every class of `kernel/screen`, the keys of `kernel/console`, `tests/mpx5-screen.d/vtcheck.py` |
 | yew `77c1083` (the maintainer's): `src/term/tty.lu` (the probe string, DA1 as its fence, the alternate screen's ESC 7 / ESC 8), `runtime/init.fl` (C-z) | the org's own | GPL-3.0 + the wolf Training Data Permission | read and cited, never changed | what yew asks and how it suspends |
 | pelt `90d7c64` (the maintainer's): `src/sh/edit.lu` (`ed_query`: one cursor report before each prompt, 300 ms, never asked again unanswered; the editor's moves) | the org's own | GPL-3.0 + the wolf Training Data Permission | read and cited | R-px59-4, S3 |
 | Limine 12.9.1's configuration (`resolution:`) | by digest (`boot/limine.pin`) | BSD-2-Clause | run | `boot/limine-vt.conf` |
-| rootless podman on the reference desktop (`px13-ubuntu`), CI's Docker | — | — | run: the keyboard session on a 50 by 160 pseudo-terminal (`tools/linux-tty --winsize`) | Y6, Y7's reference |
+| rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: the keyboard session on a 50 by 160 pseudo-terminal (`tools/linux-tty --winsize`) | Y6, Y7's reference |
 
 
-## px60: the dev compiler
+## pax#126: the dev compiler
 
 No kernel or libc source was read. Wolf's own v0.2.34 source was read
 and patched in a separate worktree; the attached patch is the only
@@ -1069,13 +1069,13 @@ changed. The kernel is unchanged in this lane.
 | LLVM 17.0.6 release source archive | authorized throwaway lld-only build using clang, libc++ and LLVM libunwind; never a source for PAX kernel code |
 | strace 6.8, Linux in a container, PAX under QEMU TCG | black-box runs: commands, syscall union, Linux/PAX transcripts and named linker walls |
 
-## px62: mappings, FIFOs and locks (pax#127, #128, #108)
+## pax#130: mappings, FIFOs and locks (pax#127, #128, #108)
 
 No Linux kernel source, no other kernel's, no musl's or glibc's source
 was read. Every rule is a man page's or POSIX's, a number is a uapi
 header's or the syscall table's, and every answer the kernel gives was
 measured black-box on Linux with the two probes before the kernel was
-written (the reference desktop's 7.2.8 in a `px13-ubuntu` container, then CI's
+written (the reference desktop's 7.2.8 in a `pax#16-ubuntu` container, then CI's
 runner kernel through `tools/linux-tree`). Permissively licensed
 kernels: none consulted.
 
@@ -1086,10 +1086,10 @@ kernels: none consulted.
 | uapi `linux/mman.h` (MREMAP_MAYMOVE, MREMAP_FIXED, MREMAP_DONTUNMAP, MAP_SHARED_VALIDATE), `asm-generic/mman-common.h` (MS_ASYNC, MS_INVALIDATE, MS_SYNC, MAP_SYNC), `asm-generic/fcntl.h` (LOCK_SH, LOCK_EX, LOCK_NB, LOCK_UN), `linux/stat.h` (S_IFIFO, S_IFSOCK, S_IFBLK), `asm-generic/siginfo.h` (BUS_ADRERR, SEGV_ACCERR), `asm-generic/errno.h` (ENOLCK, EOVERFLOW, EOPNOTSUPP); `syscall_64.tbl` (25 mremap, 26 msync, 73 flock, 133 mknod, 259 mknodat) | the refs clone (`wolf/refs/repos/linux`, sparse to the allowed paths) | GPL-2.0 WITH Linux-syscall-note | read, numbers only | the constants in kernel/vm, kernel/files, kernel/signal, kernel/user |
 | Intel SDM vol. 3A §4.5 (table 4-20: a 4 KiB PTE's bits 11:9 ignored), AMD64 APM vol. 2 §5.4.1 (AVL) | current editions | documentation | read | kernel/paging's BORROWED and COW bits |
 | black-box Linux: `user/elf/maps.c` and `user/elf/fifos.c` as pid 1, root and 1000:1000, in a container whose root is a tmpfs (the reference desktop 7.2.8-1-cachyos, podman; CI's runner kernel, Docker) | — | GPL-2.0 (a program we run) | run, never read | every expected line of `tests/mpx3-maps`; the decisions measured, not guessed: a failed LOCK_NB conversion leaves no lock, a truncation unmaps copied private pages too (SIGBUS), a waiting FIFO open counts as its end, mmap of a pipe, a directory and /dev/null -ENODEV |
-| pelt `57ffef9` (the maintainer's): `user/console/fork/diff/builtin/c_s_dot_special_file.sh` (pax's copy of pelt's fixture) | the org's own | GPL-3.0 + the wolf Training Data Permission | read and run | the corpus row px61 left at 21/22 |
+| pelt `57ffef9` (the maintainer's): `user/console/fork/diff/builtin/c_s_dot_special_file.sh` (pax's copy of pelt's fixture) | the org's own | GPL-3.0 + the wolf Training Data Permission | read and run | the corpus row pax#125 left at 21/22 |
 | wolf-lang `3c7ac0e6` (the maintainer's): `crates/wolf_driver/tests/fixtures/fs_gaps/lock_rows.lu`, `fifo_rows.lu` (s254) | the org's own | GPL-3.0 + the wolf Training Data Permission | read and cited, never changed | the system calls `fifos.c`'s s254 rows make |
 
-## px63: the disk (virtio-blk, the block layer, ext2, the mount table, reboot)
+## pax#132: the disk (virtio-blk, the block layer, ext2, the mount table, reboot)
 
 No Linux kernel source, no other kernel's, no musl's, glibc's, QEMU's or
 e2fsprogs' source, and no file-system driver from anywhere was read.
@@ -1103,7 +1103,7 @@ licensed kernels: none consulted.
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | Linux `Documentation/filesystems/ext2.rst` (the layout, the superblock's fields, block groups, the bitmaps, inodes and the 12 direct, single, double and triple indirect blocks, directories, fast and slow symbolic links, the revisions and the feature sets) and `Documentation/filesystems/ext4/` (`super.rst`, `group_descr.rst`, `blockgroup.rst`, `bitmaps.rst`, `inode_table.rst`, `inodes.rst` (`i_extra_isize`, the extra time words' epoch bits and nanoseconds, the high 16 bits of the owner), `blockmap.rst`, `directory.rst` (linear directories, `ext4_dir_entry_2`, the file-type byte, htree's INDEX_FL), `special_inodes.rst`, `dynamic.rst`, `globals.rst`) | the refs clone (`wolf/refs/repos/linux`, sparse to the allowed paths) | GPL-2.0 (documentation) | read | `kernel/ext2`: every structure, field offset and rule it keeps |
-| OASIS *Virtual I/O Device (VIRTIO)* §5.2 (the block device: its device ids, feature bits VIRTIO_BLK_F_RO, F_BLK_SIZE, F_SEG_MAX, F_FLUSH, `virtio_blk_config`, the request header, types IN, OUT, FLUSH and GET_ID, the status byte), with §2 and §4.1 as px20 read them | 1.2 | OASIS's (a specification) | the author's own knowledge of it, held black-box (QEMU's device answers every request: a wrong layout returns an error status or nothing) | `kernel/vblk`, `kernel/virtio`'s 32- and 64-bit configuration reads (§4.1.4.3's config_generation) |
+| OASIS *Virtual I/O Device (VIRTIO)* §5.2 (the block device: its device ids, feature bits VIRTIO_BLK_F_RO, F_BLK_SIZE, F_SEG_MAX, F_FLUSH, `virtio_blk_config`, the request header, types IN, OUT, FLUSH and GET_ID, the status byte), with §2 and §4.1 as pax#23 read them | 1.2 | OASIS's (a specification) | the author's own knowledge of it, held black-box (QEMU's device answers every request: a wrong layout returns an error status or nothing) | `kernel/vblk`, `kernel/virtio`'s 32- and 64-bit configuration reads (§4.1.4.3's config_generation) |
 | man-pages `fstab(5)`, `mount(8)` (the option names: defaults, ro, rw, sync, async, nofail, relatime, nosuid, nodev, noexec), `statfs(2)`, `fsync(2)`, `sync(2)` and `syncfs(2)`, `reboot(2)`, `msync(2)`, `statvfs(3)`, `mke2fs(8)`, `e2fsck(8)`, `debugfs(8)` (`write`, `mkdir`, `symlink`, `ln`, `sif`, `ls -p`, `stat`, `dump`, `cat`) | man-pages 6.x, e2fsprogs 1.47.0's pages | documentation | read | `kernel/fstab`'s table and options; the calls' answers; how the images are made and checked (`tools/mkdisk`, `tools/e2tree`) |
 | uapi `linux/magic.h` (EXT2_SUPER_MAGIC, TMPFS_MAGIC, PROC_SUPER_MAGIC, SYSFS_MAGIC), `asm-generic/statfs.h` (`struct statfs`'s fields), `linux/reboot.h` (the magic numbers, LINUX_REBOOT_CMD_*), `syscall_64.tbl` (74, 75, 137, 138, 162, 169, 306) | the refs clone | GPL-2.0 WITH Linux-syscall-note | read, numbers only | `kernel/files`' statfs, `kernel/user`'s reboot; f_flags' ST_RDONLY, ST_VALID and ST_RELATIME are statvfs(3)'s names for the bits Linux's statfs answered on the fixture (black-box, below) |
 | Intel I/O Controller Hub 9 (ICH9) data sheet: the reset control register (I/O port 0xcf9: SYS_RST, RST_CPU, FULL_RST); the 8042 keyboard controller's pulse-reset command (0xfe to port 0x64) | — | Intel's (a data sheet); the 8042's command a de facto standard | the author's own knowledge; measured: QEMU's q35 resets on 0x02 then 0x06 at 0xcf9 under SeaBIOS and OVMF | `kernel/user`'s `reboot` |
@@ -1111,7 +1111,7 @@ licensed kernels: none consulted.
 | black-box Linux: the reference desktop's 7.2.8-1-cachyos on QEMU (q35, TCG), the image as its virtio disk (`tools/linux-blk`), the same programs and sessions as PAX's | — | GPL-2.0 (a program we run) | run, never read: modules.builtin and modules.dep listed to load virtio_blk and ext4 (which mounts ext2) | every expected line of `tests/mpx6-ext2` (recorded in `tests/mpx6-ext2.d/linux/`); the decisions measured, not guessed: the disk's device numbers (254:0), a directory's atime moved by a read (relatime), statfs's f_blocks less the metadata (bsddf), the fsid's two words, new inodes' `i_extra_isize` of 32, the 512-byte block counts, a write session's tree |
 | QEMU's documented options: `-drive file=…,if=none,id=…,format=raw[,readonly=on]`, `-device virtio-blk-pci,drive=…` | 8.2.2 (CI), 11.1.1 (the reference desktop) | GPL-2.0 (a program we run) | the author's own knowledge of the documentation; run | `tests/mpx6-blk`, `tests/mpx6-ext2`, the playground |
 
-## px64: scent on PAX (/bin/grep, the wrappers, the archive's links)
+## pax#137: scent on PAX (/bin/grep, the wrappers, the archive's links)
 
 No Linux kernel source, no other kernel's, no glibc's, musl's, shell's
 or grep implementation's source was read: not GNU grep's, gnulib's,
@@ -1123,7 +1123,7 @@ not printed. Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| `cpio(5)`'s "new ASCII" format (a symbolic link's entry: mode 0120000 with its permission bits, the target as the entry's data, no NUL), with Linux's `Documentation/driver-api/early-userspace/buffer-format.rst` as px10 read it | man-pages / the kernel's documentation | documentation | the author's own knowledge of the documentation; checked by the suite's own archive reader (`tests/mpx5-scent` A0) and by the archive booting | `tools/mkinitramfs`' `/PATH->TARGET`, kernel/tree's adoption |
+| `cpio(5)`'s "new ASCII" format (a symbolic link's entry: mode 0120000 with its permission bits, the target as the entry's data, no NUL), with Linux's `Documentation/driver-api/early-userspace/buffer-format.rst` as pax#13 read it | man-pages / the kernel's documentation | documentation | the author's own knowledge of the documentation; checked by the suite's own archive reader (`tests/mpx5-scent` A0) and by the archive booting | `tools/mkinitramfs`' `/PATH->TARGET`, kernel/tree's adoption |
 | man-pages `symlink(2)` (the target's length, at most PATH_MAX - 1 bytes), `symlink(7)` (a link's mode 0777, its bits unused), `execve(2)` (the `#!` line's one optional argument, its bytes as written) | man-pages 6.x | documentation | the author's own knowledge; measured (the session's link rows, the `#!` abort row, held to Linux) | the adoption's 1-4095 bytes; the abort row passed by a `#!` line |
 | scent `b6f63a4` (the org's own, public): `README.md`, `wolf-toolchain.toml`, `scent-oracle.toml`, `tools/mkscent`, `tools/build`, `tools/lib-toolchain.sh`, `tools/lib-toml.sh`, `tools/fetch-toolchain`, `tools/fetch-oracle`, `tools/fetch-oracle.py`, `tools/oracle.py` (its harness, the head), `tools/pax-posture`, `tools/in-container`, `ci/oracle.Containerfile`, `wrappers/egrep`, `wrappers/fgrep`, `notes/ct02-the-default-syntax.txt`, `notes/ct02-evidence/px-scent-contract.txt`, `static-sums.txt`, `toolchain.txt` | the org's own | GPL-3.0-or-later + the wolf Training Data Permission | read (the build and test tooling, never `src/`), run (its pax-posture suite against pax's build) | `tools/mkscent`'s flags and checks; the wrappers installed byte for byte; the published differences and upstream rows the session witnesses; the Linux-side prerequisite |
 | GNU grep 3.12 configured `--disable-perl-regexp`, built by scent's `tools/fetch-oracle` (tarball `2649b27c…` hashed twice, signature `155D3FC5…` verified) to the pinned binary `92b211f7…` in scent's oracle image (Ubuntu 24.04, glibc 2.39-0ubuntu8.9) | 3.12 | GPL-3.0-or-later (a program we run) | built and run, never read (no source file opened, no log printed) | the oracle of scent's full byte suite (`tools/pax-posture`), and of the session's 25 GNU rows (`notes/px64/gnu-rows.py`) |
@@ -1132,7 +1132,7 @@ not printed. Permissively licensed kernels: none consulted.
 | `strace(1)` 6.8 in the lane's image | — | (a program we run) | run on scent's own runs, never read | the census of scent's calls (`notes/px64/census.out`) |
 | black-box Linux: the same binaries typed the same keys in a throwaway container (`tools/linux-tree`: the reference desktop's 7.2.8-1-cachyos under podman; CI's runner kernel under Docker) | — | GPL-2.0 (a program we run) | run, never read | `tests/mpx5-scent` A1 |
 
-## px66: the partition table (GPT and MBR read, partitions as windows, a disk that boots)
+## pax#138: the partition table (GPT and MBR read, partitions as windows, a disk that boots)
 
 No Linux kernel source (none of `block/partitions/`, `efi.c`, `msdos.c`,
 nor any kernel's partition, boot or FAT code), and no source of
@@ -1148,14 +1148,14 @@ licensed kernels: none consulted.
 |---|---|---|---|---|
 | UEFI Specification, chapter 5 "GUID Partition Table (GPT) Disk Layout" (§5.1; §5.2.1 the legacy MBR and its partition record, §5.2.2 OS types 0xEE and 0xEF, §5.2.3 the protective MBR, §5.3.1 the overview: LBA 1, the last LBA, the 16 KiB minimum array, the usable range, §5.3.2 the header and its validity tests and the backup's use, §5.3.3 the entry, table 5.7's type GUIDs, table 5.8's attributes) and Appendix A (a GUID's text: three little-endian fields, then eight bytes in order) | 2.10 (uefi.org/specs/UEFI/2.10, the HTML chapter, fetched 2026-10-23) | the UEFI Forum's (a specification) | read | `kernel/block` (every offset, check and order), `tools/mkgpt` (the writer), `kernel/boot_info`'s `struct limine_uuid` reading |
 | Limine `USAGE.md` ("UEFI", "BIOS/MBR", "BIOS/GPT": a BIOS boot partition of at least 32 KiB, its number to `limine bios-install`; where `limine-bios.sys` and `limine.conf` may lie), `CONFIG.md` ("Location of the config file", the `boot()` resource), `FAQ.md` (the ESP as `/boot`) | v12.9.1 (the pinned release's tag, fetched from its repository) | BSD-2-Clause | read | `tools/mkdisk --gpt`'s layout, R-px66-2, R-px66-3 |
-| Limine `PROTOCOL.md`: `struct limine_file` (`media_type`, `partition_index`, `mbr_disk_id`, `gpt_disk_uuid`, `gpt_part_uuid`, `part_uuid`; LIMINE_MEDIA_TYPE_*) and `struct limine_uuid` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (as px00) | 0BSD | read | `kernel/boot_info`'s `module_media`, `module_partition`, `module_guid`; kmain_console's `boot:` line |
+| Limine `PROTOCOL.md`: `struct limine_file` (`media_type`, `partition_index`, `mbr_disk_id`, `gpt_disk_uuid`, `gpt_part_uuid`, `part_uuid`; LIMINE_MEDIA_TYPE_*) and `struct limine_uuid` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (as pax#1) | 0BSD | read | `kernel/boot_info`'s `module_media`, `module_partition`, `module_guid`; kmain_console's `boot:` line |
 | Limine's installer, `limine bios-install IMAGE [N]` and `--help` | v12.9.1 (built by `tools/fetch-limine` from the release) | BSD-2-Clause (a program we run) | run, never read: measured, on a GPT image it refuses with no BIOS boot partition ("no BIOS boot partition specified or detected"), detects one by type when no number is given, and writes the MBR's boot code (bytes 1-422) and stage 2 from the partition's first sector, nothing else | `tools/mkdisk --gpt` (partition 3), R-px66-2 |
 | man-pages `sfdisk(8)`, `sgdisk(8)` (`--dump`, `-v`), `mkfs.fat(8)` (`-F`, `-i`, `-n`, `-h`, `--offset`, `--invariant`, `--mbr`, `-S`), `fsck.fat(8)` (`-n`), `mcopy(1)` (`-m`, `-i IMAGE@@OFFSET`), `mmd(1)`, `mtools(1)`, `mtools(5)` (the drive's `offset`), `fstab(5)` (the spec field's `LABEL=`, `UUID=`, `PARTLABEL=`, `PARTUUID=`), `mount(8)`, `blkid(8)` (`-p -o export`, the tag names), `lsblk(8)` (`-b -o NAME,START,SIZE,PARTUUID`), `proc(5)` (`/proc/partitions`), `dumpe2fs(8)` (`-h`) | util-linux 2.39.3, gdisk 1.0.10, dosfstools 4.2, mtools 4.0.43 (the pages in user/disktools.pin's packages); man-pages 6.x | documentation | read | `tools/disktools`, `tools/mkdisk --gpt`, `tools/linux-part`, `kernel/fstab`'s spellings, `tests/mpx6-part`'s oracles |
 | sfdisk, sgdisk, mkfs.fat, fsck.fat, mcopy, mmd, mdir (user/disktools.pin's Ubuntu 24.04 packages, by digest, in `docker.io/library/ubuntu@sha256:534baea6…`), blkid and lsblk (that image's util-linux) | as the row above | GPL-2.0 / GPL-3.0 (programs we run) | run, never read: measured, sgdisk reads only 128-byte entries, sfdisk reads 256-byte ones, sfdisk reads a protective MBR with no valid GPT as a DOS table of one type-ee entry, mtools honours SOURCE_DATE_EPOCH for its directory times (two runs give the same bytes) | the fixtures' and the boot disk's oracles, the ESP, the guest's blkid |
 | black-box Linux: the reference desktop's 7.2.8-1-cachyos on QEMU (q35, TCG) with each image as its virtio disk (`tools/linux-part`), and mounting a not-clean ext2 (`tools/linux-blk`) | — | GPL-2.0 (a program we run) | run, never read: modules.builtin listed (virtio_blk) | every expected answer of `tests/mpx6-part` (recorded in `tests/mpx6-part.d/linux/`); measured, not guessed: `/proc/partitions`' layout and its size column (sectors / 2, rounded down), names by slot (vda64), 254:1-15 then 259:0 on in order, PARTUUIDs as blkid prints them (GPT lower case; MBR `ssssssss-nn`), a bad primary header reads as no table unless booted with `gpt` ("Primary GPT is invalid, using alternate GPT"), a bad backup is said ("Alternate GPT is invalid, using primary GPT"), entries of 256 bytes are never read, a 4096-byte-block device finds no table at LBA 1 of 512, lsblk's PARTUUID column is empty without udev, and a not-clean ext2 mounted read-write and unmounted stays not clean |
 | QEMU's documented options: `-device virtio-blk-pci,drive=…,bootindex=0`, `logical_block_size=`, `physical_block_size=`, `-bios` | 8.2.2 (CI), 11.1.1 (the reference desktop), 11.1.2 (the maintainer's Mac) | GPL-2.0 (a program we run) | the author's own knowledge of the documentation; run | `tools/qemu-run --boot-disk`, the fourk row, the maintainer's lines |
 | edk2's `edk2-x86_64-code.fd` as Homebrew's QEMU 11.1.2 ships it (sha256 `33090cc0…`), copied to the reference desktop for the playground's UEFI session | — | BSD-2-Clause-Patent (firmware we run) | run | `notes/px66/play/boot.sh` |
-## px65: the pins at 0.2.35, and boreutils' new utilities
+## pax#145: the pins at 0.2.35, and boreutils' new utilities
 
 No Linux kernel source, no other kernel's, no glibc's, musl's, shell's or
 coreutils' or gnulib's source was read; nothing of GNU coreutils was run
@@ -1168,16 +1168,16 @@ gave is below. Permissively licensed kernels: none consulted.
 | wolf-lang `cf0c13d3` (`v0.2.35`, the org's own): `CHANGELOG.md`'s 0.2.35; `crates/wolf_driver/src/main.rs`' version identity (D57: `WOLF_RELEASE` and `WOLF_COMMIT`); `xtask/src/main.rs`' `version_stamp` and `release_stamp`; `rust-toolchain.toml`; `crates/wolf_rt/src/task/stack.rs` (the main thread's guard through `pthread_getattr_np`, `install_overflow_handler`, `overflow_handler`) | 0.2.35 | GPL-3.0 + the wolf Training Data Permission | read | the pin's facts; R-px65-2's stamp (`tools/mkwolf`); why sigwolf's fault-ignore row and every new utility's start read `/proc/self/maps` (R-px65-5) |
 | wolf 0.2.35's linux x86-64 release archive (`4cc4045b…`, release 421613621; the API read twice, two downloads hashed twice each on the reference desktop) and its `libwolf_rt_none.a` (`nm -S`: the new `__wolf_rt_list_reserve`, 76 bytes) | 0.2.35 | the org's own | run | every kernel and wolf program built here; the kernels' 80 bytes |
 | wolf-interp `v0.1.56` (`28547b4`, the org's own): `CHANGELOG.md`, `Cargo.toml`, `rust-toolchain.toml`, `.github/workflows/release.yml`'s musl row, `ci/musl-build.sh`, `ci/musl-check.sh`; the release's glibc and musl archives (`ad703550…`, `6303b47a…`, each downloaded and hashed twice; the musl binary `c0ac0888…` read twice) | 0.1.56 | GPL-3.0-or-later + the wolf Training Data Permission | read; run | `user/lupin.pin`, `tools/mklupin`'s release mode (R-px65-1); `tests/mkw`'s lupin |
-| wolf-std `78b9d3c` (sc72, the org's own): `CHANGELOG.md`, the log since `2386522e` | sc72 | the org's own | read | `user/std.pin`, the three probes' std |
-| boreutils `575dc7b` (the org's own): `README.md` (the readiness table, the building section), `notes/bu30-the-small-file-tools.md`, the log since `12de639`, the names of `src/*.lu` (not their text), `wolf-toolchain.toml` | bu30, bu31 | GPL-3.0-or-later + the wolf Training Data Permission | read | the fourteen new utilities, their refusals by name (bare `sync`, `sync -f`, `truncate -o`, FIFOs, `mkfifo -Z`, `shuf --random-source`) |
+| wolf-std `78b9d3c` (wolf-std#96, the org's own): `CHANGELOG.md`, the log since `2386522e` | wolf-std#96 | the org's own | read | `user/std.pin`, the three probes' std |
+| boreutils `575dc7b` (the org's own): `README.md` (the readiness table, the building section), `notes/bu30-the-small-file-tools.md`, the log since `12de639`, the names of `src/*.lu` (not their text), `wolf-toolchain.toml` | boreutils#46, boreutils#48 | GPL-3.0-or-later + the wolf Training Data Permission | read | the fourteen new utilities, their refusals by name (bare `sync`, `sync -f`, `truncate -o`, FIFOs, `mkfifo -Z`, `shuf --random-source`) |
 | lobo `49ed870` and `v0.1.5` (the org's own): `wolf-toolchain.toml` at both, the log since `v0.1.5`, `src/main.lu`'s master or one process (`master_main`, `serve_main`), `src/config/userconf.lu`'s `hands_drop`, `default_drops`, `drop_host`, `default_ids_host`, `src/config/table.lu`'s `user` directive text | trunk, 0.1.5 | the org's own | read | why lobo serves as a master and a hand in the container and as one process on PAX: the account files (R-px65-4) |
 | pelt `70eec14`, lope `e6f623c`, aspen `3692cf5` (the org's own): their `wolf-toolchain.toml`s and logs since the old pins; pelt's `tests/diff/` fixtures compared byte for byte with `user/console/fork/`'s copies (the same at `70eec14`) | trunks | the org's own | read | the pins and what moved |
 | the author's own knowledge of the man-pages project and POSIX.1-2024: `mkfifo(1)`, `link(1)`, `unlink(1)` and `(2)`, `truncate(1)`, `sync(1)`, `mktemp(1)`, `realpath(1)`, `tty(1)`, `base64(1)`, `base32(1)`, `comm(1)`, `join(1)`, `tsort(1)`, `shuf(1)` (their GNU diagnostics' shape), `proc(5)`'s `status` and `maps`, `pthread_getattr_np(3)`, `sigaction(2)`, `sigaltstack(2)`; RFC 4648 (base64 and base32) | — | documentation | the author's own knowledge; every row measured (the sessions on both sides, `tests/mpx5-bore.d/rows.py`, the encodings computed by Python's `base64`) | the sessions' keys and their witness rows |
-| black-box Linux: the same binaries typed the same keys in a throwaway container (`tools/linux-tree`; the reference desktop's 7.2.8-1-cachyos under podman, CI's runner under Docker); `strace(1)` 6.8 over the fourteen utilities (`notes/px65/census.sh`) and over sigwolf's start; two static probes (`notes/px65/probes/`) on Linux and PAX; real root's guest (the reference desktop's own kernel image under QEMU, `notes/px48/linux-vm.sh`, px50's and px52's vmjob) for the recordings | — | GPL-2.0 (programs we run) | run, never read | `tests/mpx5-bore`; the census; the `~X:` finding; the recordings at the new pins |
-| Ubuntu 24.04 in the lane's own image (`docker.io/library/ubuntu@sha256:534baea6…`, px64's packages and zstd for `tools/fetch-busybox`; `notes/px65/Containerfile`) and px57-rust (Rust 1.97.1 and the musl target, as px57 made it) | 24.04 | the packages' own (programs we run) | run, never read | every build and boot of the lane; the dev compiler's two builds |
-| px66's playground recipe (`notes/px66/play/`: `assemble.sh`, `boot.sh`, `session.py`, the org's own) and edk2's `edk2-x86_64-code.fd` as Homebrew's QEMU 11.1.2 ships it on the Mac (sha256 `33090cc0…`, copied to the reference desktop and read twice) | px66 | the org's own; BSD-2-Clause-Patent (firmware we run) | read; run | `notes/px65/disk/`: the playground disk at the new pins, booted under SeaBIOS and with the code file as a read-only pflash |
+| black-box Linux: the same binaries typed the same keys in a throwaway container (`tools/linux-tree`; the reference desktop's 7.2.8-1-cachyos under podman, CI's runner under Docker); `strace(1)` 6.8 over the fourteen utilities (`notes/px65/census.sh`) and over sigwolf's start; two static probes (`notes/px65/probes/`) on Linux and PAX; real root's guest (the reference desktop's own kernel image under QEMU, `notes/px48/linux-vm.sh`, pax#81's and pax#87's vmjob) for the recordings | — | GPL-2.0 (programs we run) | run, never read | `tests/mpx5-bore`; the census; the `~X:` finding; the recordings at the new pins |
+| Ubuntu 24.04 in the lane's own image (`docker.io/library/ubuntu@sha256:534baea6…`, pax#137's packages and zstd for `tools/fetch-busybox`; `notes/px65/Containerfile`) and pax#110-rust (Rust 1.97.1 and the musl target, as pax#110 made it) | 24.04 | the packages' own (programs we run) | run, never read | every build and boot of the lane; the dev compiler's two builds |
+| pax#138's playground recipe (`notes/px66/play/`: `assemble.sh`, `boot.sh`, `session.py`, the org's own) and edk2's `edk2-x86_64-code.fd` as Homebrew's QEMU 11.1.2 ships it on the Mac (sha256 `33090cc0…`, copied to the reference desktop and read twice) | pax#138 | the org's own; BSD-2-Clause-Patent (firmware we run) | read; run | `notes/px65/disk/`: the playground disk at the new pins, booted under SeaBIOS and with the code file as a read-only pflash |
 
-## px67: root on the disk (`root=`, the system installed onto ext2, mount(2) and umount2(2), the end)
+## pax#149: root on the disk (`root=`, the system installed onto ext2, mount(2) and umount2(2), the end)
 
 No Linux kernel source (none of `init/do_mounts*.c`, `fs/namespace.c`,
 `fs/ext2`, `fs/ext4`, `block/partitions/`), no other kernel's mount,
@@ -1193,12 +1193,12 @@ black boxes. Permissively licensed kernels: none consulted.
 | `systemd-system.conf(5)` (DefaultTimeoutStopSec= 90 s) and `systemd-shutdown(8)` (what a distribution's last step does: the remaining processes killed, the file systems unmounted or remounted read-only) | systemd 258, the reference desktop's man pages | documentation (LGPL-2.1 program, read only its pages) | read | R-px67-4, the end's order |
 | the uapi headers in the refs clone for numbers only: `linux/mount.h` (MS_*, MNT_*), `asm-generic/signal.h` (SIGTERM 15, SIGKILL 9, SIGCONT 18) | the refs clone's | GPL-2.0 WITH Linux-syscall-note | read, numbers | `kernel/files`, `kernel/user` |
 | Limine `CONFIG.md`: `timeout` (0 boots the entry at once and shows no menu; any key during a non-zero timeout reveals it), `quiet`, `serial`, `default_entry`, an entry's `cmdline` and `module_path` | v12.9.1 (the pinned release's tag, fetched from its repository) | BSD-2-Clause | read | R-px67-2 (a rescue entry is reachable only with a timeout), `tools/mkdisk --root`'s configuration |
-| the ext2 layout documentation (`Documentation/filesystems/ext2.rst`, `ext4/super.rst`: `s_state`, `s_mnt_count`, `s_mtime`, `s_wtime`) | as px63 | GPL-2.0 (documentation) | read | `kernel/ext2`'s `remount` |
+| the ext2 layout documentation (`Documentation/filesystems/ext2.rst`, `ext4/super.rst`: `s_state`, `s_mnt_count`, `s_mtime`, `s_wtime`) | as pax#132 | GPL-2.0 (documentation) | read | `kernel/ext2`'s `remount` |
 | black-box Linux: the reference desktop's 7.2.8-1-cachyos on QEMU (q35, TCG, no initramfs) with its root on an ext2 partition of a GPT disk and `user/elf/mounts.c` as its init (`tools/linux-root`), and once with an initramfs as its root (`--initrd`) | — | GPL-2.0 (a program we run) | run, never read | every expected answer of `tests/mpx6-root` (recorded in `tests/mpx6-root.d/linux/`); measured, not guessed: the root's source reads `/dev/root`; the kernel mounts devtmpfs at /dev itself (`rw,nosuid,noexec,relatime`); /proc/mounts is a link to `self/mounts` (11 bytes) and Arch's /etc/mtab `../proc/self/mounts`; a remount read-only refused EBUSY while a file is open for writing, EINVAL on a directory that is no mount's root; a volume's unmount EBUSY with a working directory or an open file in it, then 0, then EINVAL; a target that is a file ENOTDIR, a missing one ENOENT, a source that is no block device ENOTBLK, an unknown type ENODEV; a flag outside umount2's four EINVAL; root's `umount2("/")` answers 0 and remounts `/` read-only; a user's mount, remount and umount2 EPERM, umount2's missing path ENOENT first; a remount read-write counts as a mount; `root=PARTUUID=` in either case, `root=UUID=` refused by the kernel alone (a panic), a root mounted not clean read-write with `warning: mounting unchecked fs, running e2fsck is recommended` and left not clean by its clean unmount; with an initramfs the root reads `rootfs / rootfs rw,size=…,nr_inodes=…`; with neither `ro` nor `rw` on the command line the root is mounted read-only (`VFS: Mounted root (ext2 filesystem) readonly`, `ro,relatime`), where bootparam(7) says `rw` is the default (the kernel's answer is the one served); `root=0xfe02`, `root=fe02` and `root=254:2` each mount vda2 (254:2) |
 | The reference desktop's own `/proc/self/mountinfo` and `/proc/self/mounts` (CachyOS, systemd) | — | — | read (a running system's tables) | the flags a distribution's init gives /proc, /sys, /dev and /tmp |
-| e2fsprogs 1.47.0 (`e2fsck -fn`, `dumpe2fs -h`, `debugfs`), from the image tools/e2fs pins | as px63 | GPL-2.0 (programs we run) | run, never read | R4, R5, R7, R8, the crash row's classes |
+| e2fsprogs 1.47.0 (`e2fsck -fn`, `dumpe2fs -h`, `debugfs`), from the image tools/e2fs pins | as pax#132 | GPL-2.0 (programs we run) | run, never read | R4, R5, R7, R8, the crash row's classes |
 
-## px70: framebuffer renditions, editing, palette and keypad
+## pax#162: framebuffer renditions, editing, palette and keypad
 
 No kernel or terminal-emulator source was read. The references are public
 interfaces, this repository's existing probes, and repeated black-box runs.
@@ -1206,8 +1206,8 @@ interfaces, this repository's existing probes, and repeated black-box runs.
 | source | version | how | used for |
 |---|---|---|---|
 | `console_codes(4)` on the reference desktop, read 2026-10-24 | installed man-pages | documentation | CSI capacity, editing controls, SGR/reset names, OSC P/R syntax |
-| Linux VT under QEMU, `/dev/tty1` and `/dev/vcsa1`, public `linux/vt.h` and `linux/kd.h` ioctl interfaces | 7.3.0-4-cachyos, image SHA256 `bd5b90c3ba79ce78839b77a0f5b4f798738d62dbc06f8b1be3e0eaf83e1a92fe`; QEMU 11.1.2 | run, never implementation source | two repeats of px59's probes; fresh rendition, editing and 19,683 RGB samples; timed pixels for blink, cursor and all sixteen palette entries; 87 keyboard cases including Alt decimal and AltGr Unicode entry; evidence in `notes/px70/` |
-| PAX's own px58/px59 probes, renderer, keyboard and comparison harness | trunk `54570380` | read and extended | unchanged baseline and new differential rows |
+| Linux VT under QEMU, `/dev/tty1` and `/dev/vcsa1`, public `linux/vt.h` and `linux/kd.h` ioctl interfaces | 7.3.0-4-cachyos, image SHA256 `bd5b90c3ba79ce78839b77a0f5b4f798738d62dbc06f8b1be3e0eaf83e1a92fe`; QEMU 11.1.2 | run, never implementation source | two repeats of pax#117's probes; fresh rendition, editing and 19,683 RGB samples; timed pixels for blink, cursor and all sixteen palette entries; 87 keyboard cases including Alt decimal and AltGr Unicode entry; evidence in `notes/px70/` |
+| PAX's own pax#111/pax#117 probes, renderer, keyboard and comparison harness | trunk `54570380` | read and extended | unchanged baseline and new differential rows |
 
 VCSA comparisons normalize the font and palette indices; exact pixel
 comparisons use the independent `tools/screen-ref` renderer. The measured VGA
@@ -1215,7 +1215,7 @@ VT's 9x16 ROM font and DAC conversion are not PAX's 8x16 framebuffer font and
 24-bit pixels. `GIO_CMAP` returned the default global palette even after OSC P;
 the per-console change was verified by timed screenshots, not that ioctl.
 
-## px68: the journal for `/` (ext3: has_journal, the log, its commits, revocations, the replay)
+## pax#163: the journal for `/` (ext3: has_journal, the log, its commits, revocations, the replay)
 
 No kernel's source: none of Linux's `fs/jbd2`, `fs/ext3`, `fs/ext4` or
 `fs/ext2`, no other kernel's journal or file-system code, and no
@@ -1228,14 +1228,14 @@ licensed kernels: none consulted.
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | `Documentation/filesystems/ext4/journal.rst` (the journal's layout: every field big-endian; the block header and its types; the v1 and v2 superblocks: s_blocksize, s_maxlen, s_first, s_sequence, s_start, the feature words and their bits, s_uuid; descriptor blocks, the 8-byte tag without CSUM_V3 or 64BIT, its flags ESCAPE, SAME_UUID, DELETED and LAST_TAG, the 16-byte UUID after a tag without SAME_UUID; data blocks and the escape rule; revocation blocks, r_count and their 32-bit block numbers, "used to prevent replay of a block in an earlier transaction", and "any block being added to a transaction will cause the removal of all existing revocation records for that block"; the commit block, h_commit_sec and h_commit_nsec; data=ordered, data=journal and data=writeback as prose; the checkpoint) | the refs clone's (`wolf/refs/repos/linux`, a sparse checkout of the allowed paths) | GPL-2.0 (documentation) | read | `kernel/journal`, `tools/mkjournal`, `tools/jorder` |
-| `Documentation/filesystems/ext4/super.rst` (COMPAT_HAS_JOURNAL 0x4, INCOMPAT_RECOVER 0x4 and INCOMPAT_JOURNAL_DEV 0x8, s_journal_uuid, s_journal_inum, s_journal_dev, s_last_orphan, s_jnl_blocks; the names of every INCOMPAT and RO_COMPAT bit; the default mount options' journal modes), `special_inodes.rst` (inode 8, the journal), `inodes.rst` and `blockmap.rst` as px63 (inode 8's blocks) | as above | GPL-2.0 (documentation) | read | `kernel/ext2`'s has_journal, needs_recovery and the features' names; `tools/mkjournal`'s reader of inode 8 |
+| `Documentation/filesystems/ext4/super.rst` (COMPAT_HAS_JOURNAL 0x4, INCOMPAT_RECOVER 0x4 and INCOMPAT_JOURNAL_DEV 0x8, s_journal_uuid, s_journal_inum, s_journal_dev, s_last_orphan, s_jnl_blocks; the names of every INCOMPAT and RO_COMPAT bit; the default mount options' journal modes), `special_inodes.rst` (inode 8, the journal), `inodes.rst` and `blockmap.rst` as pax#132 (inode 8's blocks) | as above | GPL-2.0 (documentation) | read | `kernel/ext2`'s has_journal, needs_recovery and the features' names; `tools/mkjournal`'s reader of inode 8 |
 | man pages `mke2fs(8)` (`-t ext3`, `-J size=`, the journal's default size by the volume's), `debugfs(8)` (`logdump`, `ssv`, `ffb`), `e2fsck(8)` (`-fy`, `-fn`, recovering a journal), `dumpe2fs(8)` (`Journal sequence`, `Journal start`, `Total journal blocks`) | e2fsprogs 1.47.0's | documentation | read | `tools/mkdisk --journal`, `notes/px68/oracle.sh`, the suite's rows |
-| e2fsprogs 1.47.0 (`mke2fs -t ext3`: has_journal ext_attr resize_inode dir_index filetype sparse_super large_file, a journal of 1024 blocks under 32768 blocks of 4 KiB and 4096 for 448 MiB, a v2 superblock with no journal feature, sequence 1, start 0, the fs UUID as s_uuid, the journal in a few runs with its indirect blocks between; `e2fsck -fy`'s replay of journals tools/mkjournal wrote: a revocation of the tag's own transaction or a later one suppresses it, the revoke feature flag not needed, an escaped block's magic restored, a torn commit and an open transaction dropped, a log that wraps followed, the log left at s_start 0 and s_sequence one past the end's; `debugfs logdump`; `dumpe2fs -h`), from the image tools/e2fs pins | as px63 | GPL-2.0 (programs we run) | run, never read | the replay's rules (`notes/px68/oracle.sh`, `tests/mpx6-journal` J4), J1, J3, the crash row's host repair |
+| e2fsprogs 1.47.0 (`mke2fs -t ext3`: has_journal ext_attr resize_inode dir_index filetype sparse_super large_file, a journal of 1024 blocks under 32768 blocks of 4 KiB and 4096 for 448 MiB, a v2 superblock with no journal feature, sequence 1, start 0, the fs UUID as s_uuid, the journal in a few runs with its indirect blocks between; `e2fsck -fy`'s replay of journals tools/mkjournal wrote: a revocation of the tag's own transaction or a later one suppresses it, the revoke feature flag not needed, an escaped block's magic restored, a torn commit and an open transaction dropped, a log that wraps followed, the log left at s_start 0 and s_sequence one past the end's; `debugfs logdump`; `dumpe2fs -h`), from the image tools/e2fs pins | as pax#132 | GPL-2.0 (programs we run) | run, never read | the replay's rules (`notes/px68/oracle.sh`, `tests/mpx6-journal` J4), J1, J3, the crash row's host repair |
 | black-box Linux: the reference desktop's installed 7.3.0-4-cachyos image (the running 7.2.8's was gone after the 2026-10-24 upgrade) on QEMU (q35, TCG), its root on an ext3 partition (`tools/linux-root --fstype ext3`, `user/elf/mounts.c` its init) | — | GPL-2.0 (a program we run) | run, never read | measured, not guessed (notes/px68/guest.sh, `tests/mpx6-journal.d/linux/`, `tests/mpx6-root.d/linux/`): `mounting ext3 file system using the ext4 subsystem`, `mounted filesystem … r/w with ordered data mode`, `VFS: Mounted root (ext3 filesystem)`; /proc/mounts names it `ext3`, and `ext2` when `rootfstype=ext2` asks (the journal still used); a power cut leaves `clean` with needs_recovery (the state's VALID bit kept while mounted) and the log at a start; the next boot's one line `recovery complete`; a clean unmount clears needs_recovery and empties the log; an incompatible bit it does not know: `Couldn't mount because of unsupported optional features (80000000)`, then `couldn't mount as ext3 due to feature incompatibilities`, mount(2) -EINVAL; e2fsck -fy after its replay fixes the free counts the kernel keeps lazily |
 | QEMU's trace events `virtio_blk_handle_write`, `virtio_blk_handle_read`, `virtio_blk_req_complete` (`-trace`, the log backend, `-D`), their names read from `-trace help` | QEMU 11.1.2 (the reference desktop), 8.2.2 (Ubuntu 24.04's package, the CI runner's; the names found in its binary) | GPL-2.0 (a program we run) | run, never read | `tools/jorder`: the order the journal's writes and FLUSHes reached the disk (J2, J4) |
-| the OASIS VIRTIO specification 1.2 §5.2.6 (VIRTIO_BLK_T_FLUSH) | as px63 | OASIS | read | the commit's two FLUSHes and the checkpoint's |
+| the OASIS VIRTIO specification 1.2 §5.2.6 (VIRTIO_BLK_T_FLUSH) | as pax#132 | OASIS | read | the commit's two FLUSHes and the checkpoint's |
 
-## px79: block device nodes, the block ioctls and a second disk (pax#144)
+## pax#168: block device nodes, the block ioctls and a second disk (pax#144)
 
 No kernel's source: none of Linux's `block/` (`ioctl.c`, `partitions/`,
 `bdev.c`, `genhd.c`), `drivers/block/virtio_blk.c`, `fs/block_dev.c`,
@@ -1250,12 +1250,12 @@ kernels: none consulted.
 |---|---|---|---|---|
 | `include/uapi/linux/fs.h` (BLKROSET to BLKGETDISKSEQ, their `_IO`, `_IOR` numbers), `include/uapi/linux/blkpg.h` (BLKPG, `struct blkpg_ioctl_arg`, `struct blkpg_partition`, BLKPG_ADD_PARTITION, BLKPG_DEL_PARTITION, BLKPG_RESIZE_PARTITION), `include/uapi/linux/hdreg.h` (HDIO_GETGEO, `struct hd_geometry`) | the refs clone's (`wolf/refs/repos/linux`, a sparse checkout of the allowed paths) | GPL-2.0 WITH Linux-syscall-note | read, numbers and layouts only | `kernel/files`' `blk_ioctl`; `user/elf/nodes.c` includes the same headers from the build container's linux-libc-dev |
 | man pages `ioctl(2)`, `ioctl_list(2)` (the block requests and who may ask them: CAP_SYS_ADMIN for BLKRRPART, BLKPG, BLKFLSBUF), `sd(4)` (HDIO_GETGEO, BLKGETSIZE, BLKRRPART), `open(2)` (O_EXCL on a block device without O_CREAT: an exclusive open, EBUSY when in use; O_DIRECT), `lseek(2)`, `read(2)`, `write(2)`, `pread(2)`, `fsync(2)`, `sendfile(2)`, `splice(2)`, `copy_file_range(2)`, `mount(2)`, `proc(5)` (/proc/partitions), `sysfs(5)` (/sys/block, /sys/class, /sys/dev), `mknod(2)` | man-pages 6.x on the reference desktop | documentation | read | the calls' shapes; what the guest was asked |
-| the OASIS VIRTIO specification 1.2 §5.2.3 and §5.2.4 (VIRTIO_BLK_F_GEOMETRY, bit 4; `struct virtio_blk_geometry` at 16: le16 cylinders, u8 heads, u8 sectors) and §4.1.2 (PCI discovery: every function with device id 0x1001 or 0x1042, in the bus's order) | as px63 | OASIS | read | kernel/vblk's several disks and the geometry HDIO_GETGEO answers |
+| the OASIS VIRTIO specification 1.2 §5.2.3 and §5.2.4 (VIRTIO_BLK_F_GEOMETRY, bit 4; `struct virtio_blk_geometry` at 16: le16 cylinders, u8 heads, u8 sectors) and §4.1.2 (PCI discovery: every function with device id 0x1001 or 0x1042, in the bus's order) | as pax#132 | OASIS | read | kernel/vblk's several disks and the geometry HDIO_GETGEO answers |
 | black-box Linux: the reference desktop's installed 7.3.0-4-cachyos image on QEMU 11.1.2 (q35, TCG), one to three virtio-blk disks (`tools/linux-nodes`, the probe `user/elf/nodes.c` and boreutils' `ls` run unmodified, pelt as the shell) | — | GPL-2.0 (a program we run) | run, never read | every expected answer of `tests/mpx6-nodes` (recorded in `tests/mpx6-nodes.d/linux/`; the lane's measurements in `notes/px79/guest.sh`): the nodes `brw-------` 0:0 with no udev, st_blksize 512, size 0; 254:0, 254:16, 254:32 for three disks in PCI slot order, 254:N to vdX15 and the extended major 259 from 0 for the rest across disks (vdb16 259:113 after vda's 113), the lowest free minor again after a rescan; /proc/partitions' and /sys's values (a disk's `dev`, `size`, `ro`, `removable`; a partition's `dev`, `start`, `size`, `partition`, `ro`; `/sys/block/vda` and `/sys/class/block/<name>` links into /sys/devices); each ioctl's value and the bytes it writes (BLKGETSIZE64 and BLKGETSIZE 8, BLKSSZGET, BLKPBSZGET, BLKIOMIN 512 in 4, BLKIOOPT, BLKALIGNOFF, BLKDISCARDZEROES 0 in 4, BLKROGET 1 on a read-only disk, BLKBSZGET 4096 or 512 (the largest block the size is a whole number of), BLKROTATIONAL 1 in 2, BLKGETDISKSEQ 1, 2, 3, HDIO_GETGEO the device's geometry, QEMU's 16/63 by default and its `cyls=`, `heads=`, `secs=` when set, the start as the unsigned long); TCGETS, FIONREAD, FS_IOC_GETFLAGS ENOTTY; lseek bounded to the size (EINVAL past it and before 0, SEEK_DATA EINVAL); reads short across the end and 0 at it; writes short across the end and ENOSPC at and past it; a read-only disk's writes EPERM even of no bytes, its O_RDWR open allowed; O_DIRECT, O_TRUNC accepted, O_DIRECTORY ENOTDIR; BLKRRPART EBUSY with a partition open or mounted, 0 with the disk open, EINVAL on a partition; O_EXCL against O_EXCL and against a mount, both ways and across the disk and its partitions; BLKPG: an overlapping range and a number in use EBUSY, a range past the end EINVAL, an open or mounted partition's deletion EBUSY; mount(2) from a node, ENOTBLK for /dev/null, ENOENT for a bare name |
 | QEMU 11.1.2's virtio-blk-pci device properties `cyls`, `heads`, `secs` | the reference desktop's | GPL-2.0 (a program we run) | run | the geometry row (the guest answers the device's) |
-| e2fsprogs 1.47.0 (`e2fsck -fn`), from the image tools/e2fs pins | as px63 | GPL-2.0 (programs we run) | run, never read | N6, N10, N14 |
+| e2fsprogs 1.47.0 (`e2fsck -fn`), from the image tools/e2fs pins | as pax#132 | GPL-2.0 (programs we run) | run, never read | N6, N10, N14 |
 
-## px69 — disk tools
+## pax#173 — disk tools
 
 - **UEFI Specification 2.10**, chapter 5, §§5.2–5.3 (protective MBR,
   GPT headers, entry arrays, CRCs and backup-first updates); Appendix A,
@@ -1304,10 +1304,10 @@ kernels: none consulted.
   Limine installer's calls; evidence is under `notes/px69/`.
 
 
-## px71 — guided installer
+## pax#193 — guided installer
 
-- PAX's own px69 formatter interfaces, fixtures and `notes/px69/report.txt`;
-  px79's block-node/ioctl/mount-table evidence; px68's root-journal report;
+- PAX's own pax#173 formatter interfaces, fixtures and `notes/px69/report.txt`;
+  pax#168's block-node/ioctl/mount-table evidence; pax#163's root-journal report;
   `docs/BOOT.md`, `docs/CENSUS.md`, and the maintained `tools/e2tree` oracle.
   The new code orchestrates those formatters and does not rewrite them.
 - Wolf 0.2.35 (`cf0c13d3`) `spec/04-abi.md`, `spec/11-os.md` and
@@ -1329,7 +1329,7 @@ kernels: none consulted.
   training-data policy and is installed beside the optional binary.
   Pack is static glibc on Ubuntu 24.04, not a musl build.
 
-## px80: the linker respin (pax#172)
+## pax#183: the linker respin (pax#172)
 
 No kernel source and no libc source was read; the kernel is unchanged in
 this lane. LLVM's release tarball was compiled, never read: the lane's
@@ -1345,14 +1345,14 @@ kernels: none consulted.
 | `llvm-project-18.1.8.src.tar.xz` (LLVM's GitHub release `llvmorg-18.1.8`; sha256 `0b58557a…db2f2a`, 132,067,260 bytes, signed by LLVM's release key `474E2231 6ABF4785 A88C6E8E A2C794A9 86419D8A`, the key list at releases.llvm.org) | 18.1.8 | Apache-2.0 WITH LLVM-exception | compiled, never read (`notes/px80/build-lld.sh`); its `LICENSE.TXT` files and the Support library's third-party notices copied into the bundle | the dev ISO's static `ld.lld` |
 | Homebrew's `llvm@18` formula (formulae.brew.sh's JSON) | 18.1.8 | BSD-2-Clause (the formula) | read: its published sha256 of the same tarball | a second, independent record of the tarball's digest |
 | Alpine 3.20 (`alpine@sha256:d9e853e8…`) packages: clang17 17.0.6-r1, lld 17.0.6-r0, libc++ and compiler-rt 17.0.6-r1, llvm-libunwind 17.0.6-r1, llvm17 17.0.6-r2 (its `llvm-objcopy`), musl-dev 1.2.5-r4, zlib-static 1.3.2-r0, zstd-static 1.5.6-r0, cmake 3.29.3-r0 | as listed | as each package's | run: the build environment (`notes/px80/Containerfile.lld`); musl-dev's CRT and `libc.a` as shipped (zlib-compressed debug sections), decompressed by `llvm-objcopy` | the build; the compressed-sysroot rows; the bundle sysroot's provenance |
-| Ubuntu 24.04 `lld-18` 1:18.1.3-1ubuntu1, `clang-18`, binutils 2.42 (px65's container, `notes/px65/Containerfile`) | as listed | Apache-2.0 WITH LLVM-exception; GPL-3.0 | run | row (c) of the control, every link's reference in `notes/px80/lld-wrap`; the zlib and zstd test objects (`ld.lld -r --compress-debug-sections=`) |
-| the static lld 17.0.6 and the bundle's `cc` and sysroot, from the playground's `pax-dev.iso` (px65's, `02f979be…`) | 17.0.6 | as px60 | run, each file held to `user/wolf-link.sums` twice | row (a) of the control; the bundle's unchanged members |
-| Rust 1.97.1 (px57-rust) | 1.97.1 | MIT OR Apache-2.0 | run: cc rebuilt to its recorded bytes; its musl target's `libunwind.a` as shipped; its `share/doc/rust` licences copied into the bundle | W0 link; the provenance row; the bundle's licences |
+| Ubuntu 24.04 `lld-18` 1:18.1.3-1ubuntu1, `clang-18`, binutils 2.42 (pax#145's container, `notes/px65/Containerfile`) | as listed | Apache-2.0 WITH LLVM-exception; GPL-3.0 | run | row (c) of the control, every link's reference in `notes/px80/lld-wrap`; the zlib and zstd test objects (`ld.lld -r --compress-debug-sections=`) |
+| the static lld 17.0.6 and the bundle's `cc` and sysroot, from the playground's `pax-dev.iso` (pax#145's, `02f979be…`) | 17.0.6 | as pax#126 | run, each file held to `user/wolf-link.sums` twice | row (a) of the control; the bundle's unchanged members |
+| Rust 1.97.1 (pax#110-rust) | 1.97.1 | MIT OR Apache-2.0 | run: cc rebuilt to its recorded bytes; its musl target's `libunwind.a` as shipped; its `share/doc/rust` licences copied into the bundle | W0 link; the provenance row; the bundle's licences |
 | musl 1.2.5's release tarball (musl.libc.org, its `.asc` against `musl.pub`) | 1.2.5 | MIT | its `COPYRIGHT` member alone extracted; no source member opened | the bundle's licence for the sysroot and for the musl inside `ld.lld` and `cc` |
 | zlib 1.3.2's and zstd 1.5.6's release tarballs (zlib.net, held to Alpine 3.20's APKBUILD sha512; GitHub's `facebook/zstd` release, its `.sha256`) | 1.3.2, 1.5.6 | Zlib; BSD-3-Clause | the `LICENSE` member alone extracted | the bundle's licences for the compression code inside `ld.lld` |
 | GnuPG 2.4.9 (the reference desktop), in a scratch keyring | 2.4.9 | GPL-3.0 | run | the two signature checks |
 
-## px81: friendly pelt at the consoles
+## pax#201: friendly pelt at the consoles
 
 Pelt launch trunk `0b5eaa5394667c485de3a134f771c87024b68a3c` was read
 twice with `git ls-remote`. Only its `wolf-toolchain.toml`,
@@ -1361,11 +1361,11 @@ were consulted. No shell implementation, kernel, libc, grep, filesystem,
 bootloader or installer implementation from another project was read.
 Pelt is built unmodified by `tools/mkpelt` with its own wolf 0.2.35 pin.
 
-The typed fixture follows sh28's Alt-dot, sh29's history suffix, sh30's
-command/quote/shadow and sh31's Space abbreviation and history events.
+The typed fixture follows pelt#67's Alt-dot, pelt#77's history suffix, sh30's
+command/quote/shadow and pelt#88's Space abbreviation and history events.
 Default suggestions use SGR90 and resolving commands the default foreground.
 The separate custom palette `command=green:shadow=brblack+dim` exercises
-SGR2 explicitly, without changing the shipped defaults. PAX's own px70
+SGR2 explicitly, without changing the shipped defaults. PAX's own pax#162
 console rows are the framebuffer attribute reference. `stty` is the
 already-pinned BusyBox binary, used black-box for the explicit resize.
 A small original C probe reads TIOCGWINSZ through its public ioctl ABI, since
@@ -1400,7 +1400,7 @@ fixture acknowledges `quit` and retains its connection until closure;
 it does not infer command consumption from a successful socket write.
 No QEMU implementation source was read.
 
-## as02b: the kernel's assembler seam and the clef package
+## pax#208: the kernel's assembler seam and the clef package
 
 No kernel source, no libc source, no shell, grep, filesystem-tool or
 bootloader source was read. No assembler's, disassembler's or opcode
@@ -1414,20 +1414,20 @@ Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| clef (`wolffe-lang/clef`, `user/clef.pin`) | `996a3ccd` (as01's merge); `b71b43f4` (as02c's merge, the word ports, px76) | GPL-3.0-only with the wolf Training Data Permission | built (`tools/mkclef`; clef's own line, native tier, static); its census sources copied as the corpus; its `tools/elf.py` run; its as01 driver shims run as controls | the package, the qualification's corpus and oracle comparison, item 3's 0.2.35 control |
-| wolf-lang | `9f2cff44` (as02a's merge, wolf-lang#957) | GPL-3.0 with the wolf Training Data Permission | built from source (`tests/kernel-as.d/wolf.pin`, `tools/fetch-wolf`'s source shape), `--version` `wolf 0.2.35+dev.9f2cff44` | the seam wolf: `--assembler` / `WOLF_AS` |
+| clef (`wolffe-lang/clef`, `user/clef.pin`) | `996a3ccd` (clef#8's merge); `b71b43f4` (clef#10's merge, the word ports, pax#236) | GPL-3.0-only with the wolf Training Data Permission | built (`tools/mkclef`; clef's own line, native tier, static); its census sources copied as the corpus; its `tools/elf.py` run; its clef#8 driver shims run as controls | the package, the qualification's corpus and oracle comparison, item 3's 0.2.35 control |
+| wolf-lang | `9f2cff44` (wolf-lang#957's merge, wolf-lang#957) | GPL-3.0 with the wolf Training Data Permission | built from source (`tests/kernel-as.d/wolf.pin`, `tools/fetch-wolf`'s source shape), `--version` `wolf 0.2.35+dev.9f2cff44` | the seam wolf: `--assembler` / `WOLF_AS` |
 | wolf 0.2.35 release archive (`4cc4045b…`, kernel/wolf.pin) | 0.2.35 | as wolf-lang | run; its `libwolf_rt.a` (`9efc68e1…`) linked into the package, its `libwolf_rt_none.a` (`6b9c4852…`) staged beside the seam wolf | the image's compiler and runtime |
 | GNU binutils 2.42 (`as`), Ubuntu 24.04 `2.42-4ubuntu2.10` (clef's `ci/oracle-lock.json`, by sha256); CI: the runner's 2.42 | 2.42 | GPL-3.0 | run (`as --64 -o OUT SRC`) | the GNU-as kernels, the qualification's oracle objects |
 | clef's pinned images (`localhost/clef-oracle:bce39162bc0b1e5e`, `localhost/clef-integration:52846d3b65aeafca`: Ubuntu 24.04 by digest, gcc 13.3, libc6-dev 2.39-0ubuntu8.9, clang and lld 18.1.3, QEMU, OVMF; every package by sha256) | as locked | as each package's | run (built by clef's `tools/in-container` and `tools/integration-image` on the reference desktop) | every local build and boot; glibc's `libc.a` linked into the package, never read |
 | rustup-init (static.rust-lang.org, sha256 `5be191e8…` read twice) and Rust 1.97.1 with rustfmt and clippy | 1.97.1 | MIT OR Apache-2.0 | run (`notes/as02b/Containerfile.rust`) | building the seam wolf |
 
-## gm01: the games on PAX — the font row, the games in the payload, the equal-experience proof
+## pax#209: the games on PAX — the font row, the games in the payload, the equal-experience proof
 
 No kernel, libc, shell, grep, file-system tool, bootloader or font-engine
 source was read; the kernel's change is kernel/screen's own (a glyph
 number of up to sixteen bits in a cell, the code point found in
 boot/font.S's ranges). Spleen 2.2.0 stays vendored unmodified: its BDF
-was read as data (the glyphs, as px19 read them), and it turned out to
+was read as data (the glyphs, as pax#21 read them), and it turned out to
 carry 159 of the 161 code points the games draw (every braille pattern,
 all 32 block elements, the box drawing, U+2248 and U+25C6). The braille
 and block-element generators in `tools/mkfont` are written from the
@@ -1442,10 +1442,10 @@ maintainer's own repositories (RULES §1), read and run, never changed.
 | `wolffe-lang/pack` `e10835f2818ada427bc2d74f1171653af3ffdce1`, `wolffe-lang/cub` `6153d97555b3e1ae7406b9405df0e2cd10033af9`, `wolffe-lang/trail` `6dbe253fad3c73225c547a036aa8ec786abd91dc` (the maintainer's; source archives `b997002b…`, `ba390445…`, `bac96fe5…`) | the pins | GPL-3.0 with the wolf Training Data Permission | read: `docs/GLYPHS.md`, `docs/KEYS.md`, `docs/REPLAY.md`, `lair.pin`, `tests/cases/*.pk`, `tests/goldens/`; built by their own engine's tools (`tools/fetch-lair`, `.lair/tools/fetch-toolchain`, `.lair/tools/build --release`); run headless, live on a pseudo-terminal and on PAX | `user/install/games.txt`, `tools/mkgames`, `font/games-glyphs.txt`, `tests/mpx6-games`; `tests/mpx6-games.d/cases/trail-natural-paused.pk` is trail's `natural-80.pk` with its last line a pause |
 | `wolffe-lang/lair` `aa6c4dc0bc5071d3c07121451d913a8837cd2a6a` (pack's and cub's engine) and `57870143ebbb4806b8bee40379e8c6e781f50842` (trail's) (the maintainer's; archives `7507a4cb…`, `191dc626…`) | the pins | GPL-3.0 with the wolf Training Data Permission | read: `docs/REPLAY.md`, `src/tier/tier.lu` (`detect`: plain for `TERM=linux`), `src/grid/grid.lu` (`push_sgr`, the colour words), `src/headless/headless.lu`, `src/probe/probe.lu`, `wolf-toolchain.toml`, `tools/build`, `tools/fetch-toolchain`, `tools/pty`'s description | `tools/mkgames` (the engine's archive by digest, held to the tree `fetch-lair` stages); `tests/mpx6-games.d/compare.py` (a golden frame to bytes); R-gm01-4 |
 | wolf 0.2.35 (`cf0c13d`, x86_64 Linux archive `4cc4045b…`), lupin 0.1.56 and wolf-std `2386522e`, as the engine's `wolf-toolchain.toml` pins them | as listed | as each project's | run by the engine's `fetch-toolchain` and `build` | the three games' static binaries |
-| Ubuntu 24.04's gcc and glibc (`libc.a`), the lane's `px80-ubuntu` container on the reference desktop and CI's `ubuntu-24.04` runner | as installed | GPL-3.0; LGPL-2.1 | run (`cc -static` as the link) | the games' static link, as px71's pack |
+| Ubuntu 24.04's gcc and glibc (`libc.a`), the lane's `pax#183-ubuntu` container on the reference desktop and CI's `ubuntu-24.04` runner | as installed | GPL-3.0; LGPL-2.1 | run (`cc -static` as the link) | the games' static link, as pax#193's pack |
 | QEMU's monitor `sendkey` names (`shift-down`, `shift-right`, `spc`, `ret`, `ctrl-d`) and `screendump` | 8.2.2 (CI), 11.1.1 (the reference desktop) | — | read (the monitor's `help`) and run | `user/console/games.keys`, `games-withheld.keys` through `tools/ps2-session` |
 
-## px83: deterministic observations and measured CI budgets
+## pax#222: deterministic observations and measured CI budgets
 
 No shell, libc or kernel source was read. Pelt and the existing static
 probe binaries were run as black boxes in dedicated Linux containers or
@@ -1464,7 +1464,7 @@ lock holder. No third-party implementation was used as source for a fix.
 | QEMU speaker capture and guest event ring | same native-BIOS image before/after | black-box output | separate host capture duration from guest ticks |
 
 
-## px73: the live USB image
+## pax#218: the live USB image
 
 No third-party bootloader, firmware, kernel, driver or disk-tool implementation
 source was read. PAX's own sources were read. Limine, firmware, Linux and its modules are binary inputs. The
@@ -1484,60 +1484,60 @@ Limine media report is unchanged. Consulted on 2026-10-27:
 | QEMU, SeaBIOS, OVMF; Linux with xHCI, usb-storage and vfat | installed binary versions recorded with the gate | black-box USB boots and Linux ESP file differential |
 | `lsblk --json`, `findmnt`, `diskutil` plist inventory shapes | Linux/macOS tool interfaces; synthetic inventories in tests | fail-closed removable-disk plan and dry-run writer policy, no real-device writes |
 
-## px82: yew launch pin
+## pax#224: yew launch pin
 
 The org-owned yew tree moves from `77c108391242dac8ff3be0087e52bc153a2d75a2` to `0ccb2c67661a2dd789b5ce86180d592370a79c31` (1066 commits).
 Launch `git ls-remote` read twice with identical results; the codeload
 archive SHA256 `d2ef6674865306bf5bc910b0541814210069c981a70bdbefdbf7a11e6f54ef15` read twice on the KVM host.
 Built unmodified with its own wolf-toolchain.toml; no third-party source
-consulted. The image snapshot is separate from px04 historical traces.
+consulted. The image snapshot is separate from pax#4 historical traces.
 
-## px82: boreutils launch pin
+## pax#224: boreutils launch pin
 
 The org-owned boreutils tree moves from `575dc7b94b3aea8cb2c5d92d5263465b4a72c4c2` to `0f7a57b68829765f60c39ced01edb7ea75265eb8` (347 commits).
 Launch `git ls-remote` read twice with identical results; the codeload
 archive SHA256 `ee30f43a304b7b5029daf1bc4dcb9b24f6183644c95e2436ca4c5fb311a81bd8` read twice on the KVM host.
 Built unmodified with its own wolf-toolchain.toml; no third-party source
-consulted. The image snapshot is separate from px04 historical traces.
+consulted. The image snapshot is separate from pax#4 historical traces.
 
-## px82: scent launch pin
+## pax#224: scent launch pin
 
 The org-owned scent tree moves from `b6f63a4892cca631475cd0b87a0b648ce9b532a9` to `81d761d6d3b3c32f83a7b54801728088afea245a` (102 commits).
 Launch `git ls-remote` read twice with identical results; the codeload
 archive SHA256 `15f4b5261a623fe3c7470965483c63c9a30b6f908a6f274da0d0040c450da9fa` read twice on the KVM host.
 Built unmodified with its own wolf-toolchain.toml; no third-party source
-consulted. The image snapshot is separate from px04 historical traces.
+consulted. The image snapshot is separate from pax#4 historical traces.
 
-## px82: pelt launch pin
+## pax#224: pelt launch pin
 
 The org-owned pelt tree moves from `0b5eaa5394667c485de3a134f771c87024b68a3c` to `4683b3f5faf46cd393ec2632f345f8cd483a4f1f` (25 commits).
 Launch `git ls-remote` read twice with identical results; the codeload
 archive SHA256 `19645879b4401ee8f1d93fdac3b5169ca057afeea179268f6811352cdc96aee8` read twice on the KVM host.
 Built unmodified with its own wolf-toolchain.toml; no third-party source
-consulted. The image snapshot is separate from px04 historical traces.
+consulted. The image snapshot is separate from pax#4 historical traces.
 
-## px82: pack launch pin
+## pax#224: pack launch pin
 
 The org-owned pack tree moves from `e10835f2818ada427bc2d74f1171653af3ffdce1` to `278480955f7c088b40b9f2cdd57565ece8f4a865` (1 commits).
 Launch head read twice; codeload archive SHA256 `0be030da1a9c5fcfef0b34a762a3cff7e8bba924f6fe8e0300d393621fdf67e6`
 read twice on the KVM host. Its unmodified lair.pin selects `aa6c4dc0bc5071d3c07121451d913a8837cd2a6a`;
 the engine column follows that pin, not an unrelated lair trunk.
 
-## px82: cub launch pin
+## pax#224: cub launch pin
 
 The org-owned cub tree moves from `6153d97555b3e1ae7406b9405df0e2cd10033af9` to `58969722dd0a6dd85abe995226f75a4e558f3e1a` (225 commits).
 Launch head read twice; codeload archive SHA256 `e1f71ea009b0c4710309edf68c0d57f025c04fe384eabfc4ab71e0a14a55cfd3`
 read twice on the KVM host. Its unmodified lair.pin selects `57870143ebbb4806b8bee40379e8c6e781f50842`;
 the engine column follows that pin, not an unrelated lair trunk.
 
-## px82: trail launch pin
+## pax#224: trail launch pin
 
 The org-owned trail tree moves from `6dbe253fad3c73225c547a036aa8ec786abd91dc` to `59050227e82d7d97401f4747207c0acef9e99afd` (16 commits).
 Launch head read twice; codeload archive SHA256 `352cc3bd10ba7b1ec3840c7e058b9a675b5a3477d5d355629c2f556658676202`
 read twice on the KVM host. Its unmodified lair.pin selects `57870143ebbb4806b8bee40379e8c6e781f50842`;
 the engine column follows that pin, not an unrelated lair trunk.
 
-## px82: lupin v0.1.58
+## pax#224: lupin v0.1.58
 
 The published musl archive at tag `6240efe5570dba1a33ba6269e3ba44bae33dd972`
 has SHA256 `6ad6e008f97bce36b875e102906e2a949df5fd5d6f5cc693ae70fa19e376b533`;
@@ -1548,15 +1548,15 @@ Neither this archive nor v0.1.57 carries a std tree or STD-PIN. PAX keeps
 user/std.pin at 78b9d3c, never downgrading to the mirror's older 2386522e.
 Release metadata and the org's own STD-PIN were read; no external source.
 
-### px82 cub checkpoint refresh
+### pax#224 cub checkpoint refresh
 
 Cub trunk moved to f6a50a58781d4209cee93b9822276f6efedf2b39 (128 commits
-after the launch pin; cb04b's source merge plus the note). Its own lair.pin
+after the launch pin; cub#55's source merge plus the note). Its own lair.pin
 now selects 74b89744e8f8a4ed01539b2fe814daf819b9abfc. Both source archives
 were fetched and hashed twice on the KVM host, matching the new games.txt row.
 Neither project was modified.
 
-## px82: image identity, stack policy and refreshed games
+## pax#224: image identity, stack policy and refreshed games
 
 The identity and image builders read this repository's pin records, kernel
 ELF and deterministic build epoch. The unchanged native compiler/linker
@@ -1589,18 +1589,18 @@ Cub's animated scene is compared to an explicitly generated trajectory,
 while its authored120-frame golden remains a separate check. Source and
 engine trees are built unmodified.
 
-### px82 final rebase and cb08
+### pax#224 final rebase and cub#61
 
-Rebased once onto dd87163e (px83 and px73, including the materialised notes).
+Rebased once onto dd87163e (pax#222 and pax#218, including the materialised notes).
 Both appended source logs and CI maps were retained; README keeps the
 merged USB and signal-timing corrections beside the current image table.
-Cub moves from c8e5cf15 to trunk 6a1db765 (cb08 source 1d0680a1 plus its note),
+Cub moves from c8e5cf15 to trunk 6a1db765 (cub#61 source 1d0680a1 plus its note),
 54 commits. Archive 257eeaec7f2d702ccd2b4d9eda25ae0f8d6aa25c7e321a1f78722cb58ebad372
 was read twice; the engine remains74b89744. Ten additional braille patterns
 were already generated by the font, so the union is262 without another font
-bitmap change. The raw stick uses px73's own builder and verifier, unmodified.
+bitmap change. The raw stick uses pax#218's own builder and verifier, unmodified.
 
-### px82 full-payload USB corrections
+### pax#224 full-payload USB corrections
 
 The 758 MiB raw image booted both firmwares, but check-usb rejected exact
 ESP coverage: mkfs.fat recorded1546209 sectors inside a1546240-sector ESP.
@@ -1614,7 +1614,7 @@ An explicit pre-staged userland root now supplies the same lsblk/blkid and
 libraries copied from the existing Ubuntu container; default host staging
 is unchanged. No package, privileged container or host engine socket is added.
 
-## px75: NVMe, the desktops' disks (kernel/nvme)
+## pax#215: NVMe, the desktops' disks (kernel/nvme)
 
 No kernel's source: none of Linux's `drivers/nvme/`, `block/` or
 `include/linux/nvme.h` (outside the uapi trees; the uapi
@@ -1630,11 +1630,11 @@ Permissively licensed kernels: none consulted.
 | NVM Express Base Specification | 2.0c, 2022-10-04 (`NVM-Express-Base-Specification-2.0c-2022.10.04-Ratified.pdf`, sha256 `91cfd52a…`) | NVM Express, Inc. (public specification) | read: §3.1.3 (the controller properties: CAP's MQES, TO, DSTRD, CSS, MPSMIN; VS; INTMS; CC's EN, CSS, MPS, AMS, SHN, IOSQES, IOCQES; CSTS's RDY, CFS, SHST; AQA, ASQ, ACQ), §3.3.3.1 and Figure 87 (the submission entry: CDW0's opcode and identifier, NSID, PRP1, PRP2 and when PRP2 is a page or a PRP list), §3.3.3.2 and Figures 89-99 (the completion entry, SQHD, the status field's SC, SCT, DNR; the generic, command specific, media and path status names), §3.3.3.2.2 (the phase tag), §3.5.1 (the memory-based controller initialisation, step by step), §3.6.1 (a normal shutdown: CC.SHN 01b, CSTS.SHST 10b), §5.4 and §5.5 (Create I/O Completion and Submission Queue: QID, QSIZE, PC, IEN, CQID, Invalid Queue Size), §5.17 and Figure 275 (Identify: CNS 00h, 01h, 02h; SN, MN, FR, MDTS, VER, SQES, CQES, NN, VWC), §5.27.1.5 (Number of Queues), §7.1 (Flush) | kernel/nvme's whole bring-up, queues, commands, PRPs, statuses and shutdown; the boot line's fields |
 | NVMe over PCIe Transport Specification | 1.0c, 2022-10-03 (sha256 `7b6d34e6…`) | NVM Express, Inc. | read: §3.1.2 (BAR0/BAR1 the properties; native-width or aligned 32-bit accesses; the doorbells at `1000h + (2y [+ 1]) × (4 << CAP.DSTRD)`), §3.2 (Create I/O CQ's interrupt vector), §3.4 (command processing), §3.5 (interrupts; pin-based behaviour, INTM), §3.8 (the class code 01h/08h/02h) | finding the controllers, the doorbells, the register widths, why INTMS bit 0 is set |
 | NVM Express NVM Command Set Specification | 1.0c, 2022-10-03 (sha256 `8ec4272e…`) | NVM Express, Inc. | read: §3.2.4 and §3.2.6 (Read, Write: SLBA in CDW10-11, NLB 0's based in CDW12), §4.1.5.1 and Figure 97 (Identify Namespace: NSZE, NLBAF, FLBAS, NSATTR, the LBA formats' MS and LBADS) | a request's LBAs, the capacity in 512-byte sectors, the refusals of metadata and of blocks past 4 KiB |
-| PCI Local Bus specification (the command register's memory, bus master and INTx-disable bits; the MSI and MSI-X capabilities' enable bits) | as px20 | PCI-SIG | the author's own knowledge, as px20 | kernel/nvme's `interrupts_off`, kernel/pci's `class_code` |
+| PCI Local Bus specification (the command register's memory, bus master and INTx-disable bits; the MSI and MSI-X capabilities' enable bits) | as pax#23 | PCI-SIG | the author's own knowledge, as pax#23 | kernel/nvme's `interrupts_off`, kernel/pci's `class_code` |
 | QEMU's `nvme` and `nvme-ns` devices (`serial=`, `logical_block_size=`, `physical_block_size=`, `max_ioqpairs=`, `id=`, `bus=`, `nsid=`; `-device nvme,help`), blkdebug's `inject-error` (`event`, `errno`, `sector`, `once`) | 8.2.2 (Ubuntu 24.04, CI's and the rig's), 11.1.0 (the KVM host's own, `mqes=`) | GPL-2.0 (a program we run) | run, never read | the test controllers; what the controller answers: 1b36:0010, NVMe 1.4.0, "QEMU NVMe Ctrl", the firmware revision QEMU's version, MDTS 7, 256 namespaces, MQES 2047, a volatile write cache, 64 queue pairs; SeaBIOS and OVMF leaving it enabled; blkdebug's EIO answered as Unrecovered Read Error (2h/81h) |
 | black-box Linux: the KVM host's installed 7.2.4 (NixOS) on the rig's QEMU 8.2.2 (q35, KVM), one or two NVMe controllers beside a virtio disk (`tools/linux-nodes --nvme`, the probes `user/elf/nodes.c` and `user/elf/nvme.c`, boreutils' `ls`, pelt as the shell; the nvme module and its chain loaded from the kernel's own modules) | — | GPL-2.0 (a program we run) | run, never read | every expected answer of `tests/mpx6-nvme` (recorded in `tests/mpx6-nvme.d/linux/`; the lane's measurements in `notes/px75/guest.sh`): nvme0n1 259:0 and its partitions nvme0n1p1 259:1, nvme0n1p2 259:2 beside vda's 254:N; every NVMe disk numbered before any partition; namespaces 1 and 3 named nvme0n1 and nvme0n2; two controllers numbered in PCI order, their minors in their probes' order (a race: three runs, three orders); /proc/partitions in registration order; the ioctls' answers for a namespace (BLKROTATIONAL 0, BLKGETDISKSEQ in disk order, HDIO_GETGEO 64 heads, 32 sectors, the capacity's cylinders, BLKSSZGET and BLKPBSZGET the namespace's block); a 4096-byte namespace's size in 512-byte units and no table for a 512-byte GPT; EIO for a read of a failing sector and 4096 of 8192 bytes across it; the bytes every write leaves |
 
-## px75b — AHCI and disk identity
+## pax#235 — AHCI and disk identity
 
 No kernel, firmware, emulator or driver's source was consulted. The FIS layouts
 come from the publicly released Serial ATA 1.0a, **not SATA 3.x** (the current
@@ -1648,7 +1648,7 @@ own `kernel/{nvme,vblk,block,pci,procfs,files}` were read.
 | [ATA Command Set 4, official T13 draft archived](https://web.archive.org/web/20181123105648if_/http://t13.org:80/Documents/UploadedDocuments/docs2017/di529r18-ATAATAPI_Command_Set_-_4.pdf) | ACS-4 revision 18, 2017-08-04; SHA256 `26aaf3ef3d34d890c4b471c3af653c999c5d96a9a4e705e345f442f911cc3da9` | §§7.11 (FLUSH CACHE EXT, may exceed 30 s), 7.13 (IDENTIFY DEVICE; words 10–19, 23–26, 27–46, 83, 100–103, 106, 117–118, 217), 7.21 (READ DMA EXT), 7.57 (WRITE DMA EXT); LBA48 and sector counts |
 | [Serial ATA: High Speed Serialized AT Attachment](https://storusint.com/pdf/storage_protocols/sata/serialata10a.pdf) | 1.0a, 2003-01-07; SHA256 `be534520e6b28e4b122280c5943b24a6cec58b5796788b9f1f9437af90872940` | §§8.5.2, 8.5.3, 8.5.6, 8.5.8; H2D Register FIS 27h (five DWORDs, command bit, six LBA bytes and two count bytes), D2H Register FIS 34h, DMA Setup 41h, PIO Setup 5Fh |
 | [PCI Local Bus Specification](https://lekensteyn.nl/files/docs/PCI_SPEV_V3_0.pdf) | 3.0, 2004-02-03; SHA256 `74d05cd79ae9cb1c38e89669c5f5735e521d7e209f03eef11168a5c2f6771019` | §6.2.2 (memory decode, bus master, INTx disable), §6.8.1.3 (MSI enable), §6.8.2.3 (MSI-X enable). The kernel performs initial system configuration, not per-command interrupt masking through PCI enable bits. AHCI GHC.IE and PxIE stay clear. |
-| Intel 8254 programmable interval timer data sheet | as `kernel/timer` (the author's own knowledge) | the control word (channel 0, low then high byte, mode 2), the counter-latch command, mode 2's count from N down to 1 and its reload: px75b's `kernel/ahci_clock` (`count`, `now_ns`, `counting`: a counter that never changes over 100000 latched reads is a PIT that does not count), deleted at px76's merge, whose `kernel/clock` reads the PIT the same way as its last source |
+| Intel 8254 programmable interval timer data sheet | as `kernel/timer` (the author's own knowledge) | the control word (channel 0, low then high byte, mode 2), the counter-latch command, mode 2's count from N down to 1 and its reload: pax#235's `kernel/ahci_clock` (`count`, `now_ns`, `counting`: a counter that never changes over 100000 latched reads is a PIT that does not count), deleted at pax#236's merge, whose `kernel/clock` reads the PIT the same way as its last source |
 
 Black-box references: QEMU 8.2.2 from Ubuntu 24.04 (`ahci`, `ide-hd`,
 `blkdebug`, and q35's `pit=off` machine property for a machine whose PIT
@@ -1659,11 +1659,11 @@ answers; `meta` names its kernel and emulator. PAX's existing static probes
 `cat`, and the installer are run unmodified. `tools/linux-nodes` loads
 `ahci` and `sd_mod` only from that kernel's own module tree. The same guest (the KVM host's 7.2.4,
 through `tools/linux-blk`, which now loads `virtio_pci` and `ext2` where
-that kernel has them as modules) wrote the file px84's high-offset row
+that kernel has them as modules) wrote the file pax#231's high-offset row
 reads past 2 TiB and read back what PAX wrote there through AHCI, and
 through virtio and NVMe again (R-px75b-8).
 
-## px76: firmware clocks, PCI MSI and the early framebuffer
+## pax#236: firmware clocks, PCI MSI and the early framebuffer
 
 No kernel, firmware, bootloader or emulator implementation source was read.
 PAX's existing code and its specification citations were read; QEMU and OVMF
@@ -1709,7 +1709,7 @@ VGA's `xres`, `yres`, `vgamem_mb` and Limine's matching `resolution` gave
 3840×2160. A synthetic mapped framebuffer supplies the padded-pitch test;
 that is not described as a padded GOP mode observed in OVMF.
 
-The second half of px76 (the takeover from the Codex lane at `8cad05e4`)
+The second half of pax#236 (the takeover from the Codex lane at `8cad05e4`)
 consulted, beyond the sections above:
 
 - Intel SDM volume 3A §11.11.1 (the message address: 0xFEE in bits 31:20,
@@ -1733,7 +1733,7 @@ consulted, beyond the sections above:
   below the HHDM is now taken as physical and offset, so either reading of
   the pointer finds the table (Limine 12.9.1 at base revision 6 hands HHDM
   pointers, measured on both firmwares).
-- px77a's note (`notes/px77a-the-smoke-stick.md`, PAX's own): trunk at
+- pax#226's note (`notes/px77a-the-smoke-stick.md`, PAX's own): trunk at
   `6ccfe3fe` stalls under OVMF with `-serial none` at `user: syscall star`,
   and `f1f8137b` alone reaches `login:`; 358 rendered boot lines on the
   live stick.
@@ -1770,7 +1770,7 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   kmain_metal's x2apic leg stops by name (`FAIL METAL x2APIC offered by CPUID`) and kernel/apic's
   MSR path has no QEMU witness on these machines (`runs/x2probe.log`).
 
-## px77d — the metal triage
+## pax#252 — the metal triage
 
 - **Intel SDM vol. 3A §2.5** (CR4.MCE: with it clear a machine check shuts the processor down), **§3.4.5 and §7.2**
   (code, data and 64-bit TSS descriptors; the 64-bit TSS, its IST1 at byte 36 and the I/O map base at 102),
@@ -1799,9 +1799,9 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   (`tests/mpx6-nmi.d/inject.py`).
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source.
 
-## px85 — the flakes
+## pax#267 — the flakes
 
-- **IA-PC HPET 1.0a** (the same Intel document px76 cites; read again, sha256 `93d98386…` of the PDF as fetched
+- **IA-PC HPET 1.0a** (the same Intel document pax#236 cites; read again, sha256 `93d98386…` of the PDF as fetched
   2026-11-01): §2.2 (the minimum recommended implementation: the drift `+- .05 % (500 ppm)` over any interval of
   1 ms or more, `+- .2 %` within 100 us), §2.3.4 (COUNTER_CLK_PERIOD at most 10^8 fs), §2.4.1 rule 1 (accurate to
   within 0.05% over any 1 ms period) and rule 2 (up to 2 ticks early or late within 100 us). `kernel/clock`'s bound,
@@ -1818,11 +1818,11 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   git and curl print, as observed (pax#259's `curl 56 Recv failure`; pax#517's first attempt's `curl: (22) The
   requested URL returned error: 403` on a release download) and as the selftest's local `file://` fetch prints them;
   curl's documented options (`--speed-limit`, `--speed-time`) and exit codes for `--url`; `tools/fetch-retry`.
-- **The pipe shape** (pax#256): POSIX's awk `exit` and SIGPIPE on a write to a closed pipe, as px78b measured them
+- **The pipe shape** (pax#256): POSIX's awk `exit` and SIGPIPE on a write to a closed pipe, as pax#255 measured them
   (`notes/px78b-the-one-word-confirmation.md` §4); no awk's or nm's source.
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source.
 
-## px88 — fork for musl, and getrusage
+## pax#275 — fork for musl, and getrusage
 
 - **The man pages** (the Linux man-pages project, as published): fork(2) (the child's 0 and the parent's pid, the
   copied memory, the duplicated descriptors and their shared open files, the dispositions and the mask kept, the
@@ -1849,7 +1849,7 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   the witnesses; never musl's source, glibc's, a BSD's or any kernel's.
 - No Linux source; no other kernel's, libc's or firmware's source.
 
-## px90 — den on PAX (/bin/den, and /bin/git a link to it)
+## pax#279 — den on PAX (/bin/den, and /bin/git a link to it)
 
 - **den at its pin** (`wolffe-lang/den` `13bc2caa`, the org's own, GPL-3.0-only): its README (the commands, the
   limits, "argv[0] is available since wolf 0.2.36 and den does not read it yet", the editor's handling),
@@ -1863,24 +1863,24 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   from `$TZDIR/$TZ` (R-px90-2), the `history decorations` refusal at a terminal and `--no-decorate`.
 - **git**, never its source (den's clean room): the runner's or the container's `git` reads the repositories PAX
   wrote (`fsck --full`, `rev-list`), run, never read.
-- **RFC 8536** (TZif), as px26's `tools/mkzone` already cites it: the zone file the images now also carry at
+- **RFC 8536** (TZif), as pax#28's `tools/mkzone` already cites it: the zone file the images now also carry at
   `/usr/share/zoneinfo/UTC`.
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source; no Git source.
 
-## px87 — the console on metal
+## pax#272 — the console on metal
 
 - **The GDB remote serial protocol** (GDB's manual, "Remote Protocol": the packet framing and checksum, `?`, `g`,
   `m`, `c`, `k`, `QStartNoAckMode`, `Z1`/`z1` hardware breakpoints and `Z3`/`z3` read watchpoints, the `T` stop
   reply and its `rwatch`/`watch` field): `tests/mpx3-screen.d/readwatch.py`, V7's witness. **QEMU 8.2.2 as a black
   box**: its gdb stub under TCG accepts one read watchpoint of the whole 4,096,000-byte framebuffer and stops after
-  each guest load from it; the stop reply names the watchpoint's first byte, not the byte read (measured, px87's
+  each guest load from it; the stop reply names the watchpoint's first byte, not the byte read (measured, pax#272's
   `probe-rw` runs).
 - **QMP** (QEMU's documented machine protocol): `memsave` of boot/io.S's `pax_serial_log` and its count, `send-key`
   to the USB keyboard, `screendump`: `notes/px87/stick/qual.py`, the stick's desktop-shaped leg.
 - **FIPS 180-4** (Secure Hash Standard, August 2015): §4.1.2 (the six functions), §4.2.2 (the 64 constants), §5.1.1
   (the padding), §5.3.3 (the initial hash value), §6.2.2 (the computation): `kernel/identity`'s SHA-256 of the file
   Limine loaded, checked against `sha256sum` of the same ELF by `tests/mpx3-console` T6.
-- **The Limine Boot Protocol**, `PROTOCOL.md` (limine-protocol `3a0526b7`, the copy px15 and px19 fetched, sha256
+- **The Limine Boot Protocol**, `PROTOCOL.md` (limine-protocol `3a0526b7`, the copy pax#18 and pax#21 fetched, sha256
   `9e69fdd0…`): the Executable File Feature (id words `0xad97e90e83f1ed67, 0x31eb5d1c5ff23b69`, the response
   `{revision, executable_file}`) and `struct limine_file` (`address`, 4 KiB aligned; `size`): `boot/start.S`'s
   eleventh request, `kernel/boot_info`'s `exe_file_addr` and `exe_file_size`.
@@ -1896,15 +1896,15 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   exit 1. The image has no systemd `reboot`, so none was measured.
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's, debugger's or driver's source.
 
-## px96 — the quiet console
+## pax#295 — the quiet console
 
-- Nothing new consulted. `close` (3), `write` (1) and `exit` (60) are the numbers px09 read in `syscall_64.tbl`
-  and PAX already uses (`kernel/user`'s `SYS_CLOSE`, `SYS_WRITE`); EBADF (9) and EFAULT (14) are px09's row from
-  the uapi errno headers (`kernel/user`'s `NEG_EBADF`, `NEG_EFAULT`); Limine's entry key `cmdline` is px15's row
+- Nothing new consulted. `close` (3), `write` (1) and `exit` (60) are the numbers pax#12 read in `syscall_64.tbl`
+  and PAX already uses (`kernel/user`'s `SYS_CLOSE`, `SYS_WRITE`); EBADF (9) and EFAULT (14) are pax#12's row from
+  the uapi errno headers (`kernel/user`'s `NEG_EBADF`, `NEG_EFAULT`); Limine's entry key `cmdline` is pax#18's row
   (`tests/mpx3-user.d/limine-quiet.conf`, as `boot/limine-initramfs-quiet.conf`).
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source.
 
-## px89 — the wire on metal: a DHCP client, then the I225-V
+## pax#298 — the wire on metal: a DHCP client, then the I225-V
 
 No kernel, firmware, driver, hypervisor, DHCP client or server source was
 read: no Linux `igc`/`igb`/`e1000e`, no FreeBSD `em`/`igc`, no QEMU device
@@ -1926,7 +1926,7 @@ below and the black-box runs in `notes/px89/blackbox.txt`.
 | Intel 82576EB Gigabit Ethernet Controller Datasheet | rev 2.63, December 2011 (Intel's public URL, through the Internet Archive; sha256 in `notes/px89/datasheets.sha256`) | read: §4.5 initialisation, §7.1.4-7.1.5 the legacy and advanced receive descriptors, §7.2.2.1 the legacy transmit descriptor, §7.3 interrupts (§7.3.1 the cause mapping in legacy, MSI and MSI-X mode, §7.3.2 the registers, §7.3.3 MSI-X), §3.5.2.2.1 and §8.2.4 MDIC, §3.5.4.3 the copper PHY's link, §3.5.7.8.3.16 the PHY's MDIO address, §8.25.1-8.25.2 PCTRL and PSTATUS, §8.1.3-8.1.4 the register and MSI-X BAR summaries, §8.2.1-8.2.2 CTRL and STATUS, §8.8 ICR/IMS/IMC/EICR/EIMS/EIMC/IVAR/GPIE, §8.10 RCTL, SRRCTL, RXDCTL, §8.12 TCTL, TXDCTL |
 | Intel Ethernet Controller I210 Datasheet | 333016 rev 3.7, January 2021 (cdrdv2-public.intel.com) | read: the same sections, side by side with the 82576's (they agree on everything `kernel/gbe` uses); CTRL.RST as the port reset, STATUS.PF_RST_DONE, RAH.AV |
 | Intel Ethernet Controller I225/I226 Datasheet | 596659 rev 2.6, February 2022 | read: the device id table (§5.1.1.8), RAL0/RAH0 loaded from the NVM, the registers it names in chapter 6 (VLAN: CTRL.VME, RCTL.VFE, VET, legacy and advanced transmit descriptors). It has no register map; Intel's I225 software manual is not public and was not read |
-| PCI Local Bus 3.0 | 3.0 | as px20: the command register's memory, bus-master and INTx-disable bits, the status register's Interrupt Status bit (3); §6.8.2 MSI-X: the capability's Message Control (enable, function mask), Table Offset/BIR, the table entry (address, upper address, data, vector control) |
+| PCI Local Bus 3.0 | 3.0 | as pax#23: the command register's memory, bus-master and INTx-disable bits, the status register's Interrupt Status bit (3); §6.8.2 MSI-X: the capability's Message Control (enable, function mask), Table Offset/BIR, the table entry (address, upper address, data, vector control) |
 | QEMU 8.2.2 (Ubuntu 24.04's), `-netdev user`'s DHCP server; dnsmasq 2.91 | black box | run: what each answers each client message (`notes/px89/blackbox.txt`); never read |
 | QEMU 8.2.2's `-device igb` | black box | run: what its registers read back after kernel/gbe's writes, its link after CTRL.RST, which interrupt it sends (none by INTx or MSI; MSI-X vector 0 yes), `notes/px89/blackbox.txt` §5; its device model never read. Its documentation page (docs/system/devices/igb) was read and says nothing of interrupts |
 | The reference desktop's CachyOS 7.3.0 | black box | run, read only: `lspci -nn`, `lspci -v`, `/sys/class/net`, `ip -br addr`, `ip route`: the I225-V's PCI id, BARs, MAC and link |
@@ -1935,18 +1935,18 @@ below and the black-box runs in `notes/px89/blackbox.txt`.
 | Ubuntu 24.04's `sudo` 1.9.15p5-3ubuntu5.24.04.4 and `su`, in a throwaway container with no network | black box | run: every message, status, environment and log line of `notes/px103/sudo-ct.sh`, recorded in `notes/px103/ubuntu.txt`; never read | `user/sudo`, `tests/mpx5-sudo` |
 | Linux 7.2.4 (a distribution kernel image, bzImage sha256 `37a40a926373f3714f12e883fc37fe195704a56a259bee7381e5cdb0d8db3396`) booted under QEMU with `user/elf/sid.c` as init | black box | run: every row of `tests/mpx5-sudo.d/linux/sid.txt` (`notes/px103/record-sid.sh`); fs.suid_dumpable is the kernel's default 0 | `tests/mpx5-sudo` |
 
-## px106 — passwords
+## pax#324 — passwords
 
 No implementation of login, passwd, su, sudo, shadow-utils, util-linux, PAM, any libc or any crypt was read; Ubuntu's
 programs were run as black boxes only, and the hash is the org's own wolf-std.
 
 | Source | Version | Use | Where |
 |---|---|---|---|
-| wolf-std's `std.x.crypto.passwd` and `std.x.crypto.scrypt` (sc80: RFC 7914 scrypt in crypt(5)'s `$7$` form) | sc80's branch `2411d868` (the development pin; the records at its merge) | the org's own: its surface (`cost`, `gen_salt`, `hash`, `verify_capped`, `parse`), named in `user/auth/pwhash.lu` alone | `user/auth` |
+| wolf-std's `std.x.crypto.passwd` and `std.x.crypto.scrypt` (wolf-std#138: RFC 7914 scrypt in crypt(5)'s `$7$` form) | wolf-std#138's branch `2411d868` (the development pin; the records at its merge) | the org's own: its surface (`cost`, `gen_salt`, `hash`, `verify_capped`, `parse`), named in `user/auth/pwhash.lu` alone | `user/auth` |
 | passwd(1), passwd(5), shadow(5), login(1), login.defs(5), su(1), sudo(8), sudoers(5), termios(3), crypt(5) | Ubuntu 24.04's (noble) | knowledge: the documented options, the shadow file's nine fields and its `!` and `*`, LOGIN_RETRIES, LOGIN_TIMEOUT, ENV_PATH, `timestamp_timeout`, listpw and verifypw, the `$7$` prefix; every behaviour was then measured on the black boxes below | `user/auth`, `user/passwd`, `user/login`, `user/su`, `user/sudo` |
 | Ubuntu 24.04's `login` and `passwd` 1:4.13+dfsg1-4ubuntu3.2, `su` (util-linux 2.39.3-9ubuntu6.6), `sudo` 1.9.15p5-3ubuntu5.24.04.4, `mkpasswd` (whois 5.5.22), libcrypt1 1:4.4.36-4build1, in a throwaway container with no network (`notes/px106/Containerfile`) | black box | run on a pseudo-terminal: every prompt, message, status and delay of `notes/px106/auth-ct.sh` (the typed sessions of `tests/mpx5-sudo.d/*.keys`), /etc/shadow's mode and lines, `passwd -S`'s format, the sudo timestamp's place and mode, the log's lines; Ubuntu's crypt verifying the `$7$` strings PAX makes; never read | `user/*`, `tests/mpx5-sudo`, `notes/px106/named.txt` |
 
-## px97 — the latest pins
+## pax#302 — the latest pins
 
 The org's own trees, read only where a pin needs them: each one's `wolf-toolchain.toml` at its pin and at its trunk
 head, its log between the two, and the paths of `src/` the log names, to say in the pin what moved. boreutils
@@ -1959,7 +1959,7 @@ container. pelt `301e25e0` (`src/sh/main.lu`'s and `src/sh/edit.lu`'s friendly d
 prompt) and clef `900bdf0a` were read for the pins this pass leaves where they were. No other implementation's
 source; no kernel's, firmware's or driver's.
 
-## px99 — wolf lsp on PAX
+## pax#304 — wolf lsp on PAX
 
 - **The program under test**, read as a program: wolf-lang's `crates/wolf_lsp` and the driver's `lsp` entry at the
   `v0.2.36` tag (`5adf3d91`, `user/wolf.pin`'s), and the `lsp-server` 0.10.0 crate's stdio transport and framing
@@ -1979,7 +1979,7 @@ source; no kernel's, firmware's or driver's.
 - No kernel change. No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source; no
   libc's, editor's or LSP library's source but the program under test's transport.
 
-## px100 — den's remotes on PAX (file:// through two wrappers, git:// through den daemon)
+## pax#307 — den's remotes on PAX (file:// through two wrappers, git:// through den daemon)
 
 - **den at its pin** (`wolffe-lang/den` `584b18a3`, the org's own, GPL-3.0-only): its README's "Commands implemented
   so far" and "Wire protocols and transport bounds" (the supported command forms, the bare receive-pack, the
@@ -1999,11 +1999,11 @@ source; no kernel's, firmware's or driver's.
 - **git**, never its source (den's clean room): the container's `git` reads the repositories PAX wrote on the ext2
   disk (`fsck --full`, `rev-parse`), run, never read.
 - PAX's own `kernel/kmain_console.lu`, `kernel/kmain_session.lu`, `kernel/socket`, `kernel/tcp`, `kernel/ip` and
-  `kernel/netd` (which kernel starts the network stack and what a never-started stack answers), and px56's note on
+  `kernel/netd` (which kernel starts the network stack and what a never-started stack answers), and pax#105's note on
   `#!` and exec from the tree.
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source; no Git source.
 
-## px102 — tracing
+## pax#309 — tracing
 
 - Linux man-pages 6.7: `ptrace(2)`, `wait(2)` (including waitid),
   `proc_pid_mem(5)`, `proc_pid_status(5)`; binary-only gdb/strace evidence
@@ -2016,11 +2016,11 @@ source; no kernel's, firmware's or driver's.
   No other operating system's kernel, firmware or driver source and no
   debugger source was consulted.
 
-## px105 — the networked console
+## pax#312 — the networked console
 
-- **RFC 2131, RFC 2132 and resolv.conf(5)**, as px89 read them: nothing new of the protocol; the static line writes
+- **RFC 2131, RFC 2132 and resolv.conf(5)**, as pax#298 read them: nothing new of the protocol; the static line writes
   `/etc/resolv.conf` as a lease does (one `nameserver` line a server, three at most).
-- **Intel's public 82576EB and I210 datasheets** (px89's, by digest in `notes/px89/datasheets.sha256`): STATUS.LU
+- **Intel's public 82576EB and I210 datasheets** (pax#298's, by digest in `notes/px89/datasheets.sha256`): STATUS.LU
   (bit 1), read at the call for `link()`. No other register is touched.
 - **QEMU's documentation** (its manual and the monitor's `help`, never its source): `-S`, `-chardev socket,…,server=on`
   and `-mon` for a second human monitor, `set_link`, `info network`, and the user network's 10.0.2.2 as the host's
@@ -2041,7 +2041,7 @@ source; no kernel's, firmware's or driver's.
 - No Linux source; no other kernel's, firmware's, bootloader's, emulator's or driver's source; no DHCP, HTTP or TLS
   implementation's source; no Git source.
 
-## px127 — names from an on-box build (recvmsg on a datagram socket)
+## pax#362 — names from an on-box build (recvmsg on a datagram socket)
 
 - **recvmsg(2), udp(7), socket(7)** (the Linux man-pages project's text, as published): `struct msghdr`, the
   value-result `msg_namelen`, `msg_controllen` and `msg_flags`' MSG_TRUNC, the iovec cap. What Linux answers in each
@@ -2051,7 +2051,7 @@ source; no kernel's, firmware's or driver's.
 - **hosts(5)**: the workaround's line; measured black box on Linux and on PAX that both C libraries read the file
   before DNS and make no socket for a name it holds.
 
-## px104 — push from the console (burrow as ssh, the root set, the resolver's calls)
+## pax#313 — push from the console (burrow as ssh, the root set, the resolver's calls)
 
 - **ip(7), udp(7), sendmmsg(2), socket(7)** (the Linux man-pages project's text, as published): IP_RECVERR's
   int at SOL_IP and the error queue it names (`MSG_ERRQUEUE`), FIONREAD on a datagram socket (the next datagram's
@@ -2091,39 +2091,39 @@ source; no kernel's, firmware's or driver's.
   (an edited file kept, the new one beside it as `.pax-new`).
 - No Linux source; no C library's, resolver's, ssh implementation's, TLS implementation's or Git's source.
 
-## px107 — the clock reads forward (pax#293)
+## pax#316 — the clock reads forward (pax#293)
 
 - **IA-PC HPET 1.0a** (Intel, October 2004; the PDF as fetched 2026-11-07, sha256 `93d98386…dab6`, the same
-  document px76 and px85 cite): §2.3.8 the main counter (rule 1, 32- and 64-bit accesses at 0F0h and 0F4h; rule 2,
+  document pax#236 and pax#267 cite): §2.3.8 the main counter (rule 1, 32- and 64-bit accesses at 0F0h and 0F4h; rule 2,
   writes only while halted; rule 4, a 32-bit counter's upper half reads 0; rule 5), §2.3.6 ENABLE_CNF, and §2.4.7
   "Issues related to 64-bit Timers with 32-bit CPUs": the read of high, low, high again until the highs agree, and
   its note that "some platforms may break the 64 bit read into two 32 bit reads".
-- **ACPI 6.5** §4.8.3.3 (the PM timer's 24 or 32 bits), as px85 cites it: the PM timer's rollover in `clock-pmwrap`.
+- **ACPI 6.5** §4.8.3.3 (the PM timer's 24 or 32 bits), as pax#267 cites it: the PM timer's rollover in `clock-pmwrap`.
 - **QEMU 8.2.2 as a black box**: its HPET's answer to one 8-byte load, two 4-byte reads with the low half first,
   measured by putting the halted counter 20 us before a rollover of its low word 50,000 times and reading across
   each (`notes/px107/measure.txt`, `notes/px107/measure.patch`); its PM timer's 24 bits (`acpi: … mask
   0x0000000000ffffff`).
-- PAX's own `kernel/clock` (px76, px85), `kernel/kmain_metal`, `tests/mpx6-metal`, `tests/mpx5-users` (the rights
+- PAX's own `kernel/clock` (pax#236, pax#267), `kernel/kmain_metal`, `tests/mpx6-metal`, `tests/mpx5-users` (the rights
   soak, booted as it boots it).
 - No kernel's, emulator's, firmware's or driver's source.
 
-## px107 — the tick's calibration (pax#308)
+## pax#316 — the tick's calibration (pax#308)
 
 - **Intel SDM vol. 3A §11.5.4** ("APIC Timer": the divide configuration, the initial and current counts, one-shot
-  and periodic modes), as px76 cites it: the count read at each end of a window.
+  and periodic modes), as pax#236 cites it: the count read at each end of a window.
 - **ACPI 6.5** §4.8.3.3 (the PM timer at 3.579545 MHz, its 24 or 32 bits): the second counter each window's clock
   interval is held to.
 - **QEMU 8.2.2 and KVM as black boxes**: the guest's tick against the capture's timestamps in `tests/mpx4-dhcp`'s
   expiry way (the LAPIC timer's true rate implied by each boot), the calibration under TCG and KVM, and KVM with
   the vCPU's CPU shared with a busy loop (`notes/px107/measure-308.txt`).
-- PAX's own `kernel/timer` (kw10, px76), `kernel/clock`, `kernel/dhcp` (px89, its lease in ticks),
+- PAX's own `kernel/timer` (pax#7, pax#236), `kernel/clock`, `kernel/dhcp` (pax#298, its lease in ticks),
   `tests/mpx4-dhcp`, `tools/pcap-dhcp`.
 - No kernel's, emulator's, firmware's or driver's source.
 
-## px108 — the rates den's clone leans on
+## pax#317 — the rates den's clone leans on
 
 - **The Intel SDM, vol. 2**: MOVS and STOS with the REP prefix (the string moves `boot/tree.S` already had, which
-  `kernel/uaccess` now calls) and RDTSC as px88 read it. Nothing else of the processor's.
+  `kernel/uaccess` now calls) and RDTSC as pax#275 read it. Nothing else of the processor's.
 - **The man pages** of the calls `user/elf/bench.c` and `ptime.c` make: getppid(2), pipe(2), fork(2), read(2),
   write(2), open(2), fsync(2), link(2), unlink(2), mkdir(2), stat(2), mmap(2), munmap(2), sbrk(2) (brk(2)),
   malloc(3), socket(2), connect(2), getrusage(2), wait4(2), clock_gettime(2), sched_getcpu(3) and
@@ -2135,11 +2135,11 @@ source; no kernel's, firmware's or driver's.
   pack-stream and closure bounds, the loose install at the old pin, the checkout's reads); den's
   `tools/http-git-test.py` `Server`, loaded and run by the lane's rig, never copied.
 - PAX's own `kernel/uaccess`, `kernel/files` (pipes), `kernel/tree` (the inode table), `kernel/vm` (mmap, brk,
-  the peak), `kernel/sched` (the switch, px88's accounting), `kernel/tcp` (the window), `kernel/gbe` and
+  the peak), `kernel/sched` (the switch, pax#275's accounting), `kernel/tcp` (the window), `kernel/gbe` and
   `kernel/netd` (the polled path), and `tests/mpx5-forks`, `tests/mpx4-console-push`, `tests/mpx4-console-net.d`.
 - No Linux source; no other kernel's, firmware's or driver's source; no Git source.
 
-## tb03 — trash on the image (the pin, the builder, the console session)
+## pax#331 — trash on the image (the pin, the builder, the console session)
 
 - **trash at `c027df83`** (the org's own, public): its README, `wolf-toolchain.toml` (the wolf archive, its digest,
   the std it bundles), `tools/build.py` (its static build, the `cc` that adds `-static`, no build-id and the
@@ -2153,11 +2153,11 @@ source; no kernel's, firmware's or driver's.
   `d4a4d4ca`), run to build trash as trash pins.
 - No other trash implementation's source; no C library's.
 
-## px114 — the live system's run-time state stays home
+## pax#332 — the live system's run-time state stays home
 
 - **The Filesystem Hierarchy Standard 3.0**, 5.8 (`/var/lib`: state that programs modify while they run), for the
   ruling that only `/var/lib/dhcp` is left out and the rest of `/var/lib` is carried.
-- **resolv.conf(5)**, as px89 read it: the file the DHCP client writes.
+- **resolv.conf(5)**, as pax#298 read it: the file the DHCP client writes.
 - **PAX booted as a black box**: the last metal stick's dev image under QEMU and KVM, with a lease and with no network
   device, its tree listed by boreutils' `ls` (`notes/px114/census.txt`).
 - PAX's own `kernel/dhcp` (what it writes, and that it reads no lease at start), `kernel/kmain_console.lu` (the
@@ -2166,7 +2166,7 @@ source; no kernel's, firmware's or driver's.
   history file is `$HOME/.sh_history`) and boreutils' `ls` options (the org's own).
 - No kernel's, firmware's or driver's source; no other installer's source.
 
-## px115 — upgrade PAX over ssh
+## pax#337 — upgrade PAX over ssh
 
 - **Limine 12.9.1's documentation** (its README and CONFIG.md): the file systems it reads, `timeout`,
   `default_entry`, `quiet`, `module_path`, `cmdline`, the blake2b hash of a URI, and the Boot Loader Interface's
@@ -2184,7 +2184,7 @@ source; no kernel's, firmware's or driver's.
   `replace`, paxgpt's `--dump`) and `user/sudo`.
 - No kernel's, boot loader's, init's, installer's, sudo's or package manager's source from any other project.
 
-## px112 — burrowd on PAX (started at boot, its host key made at the first boot, reached from the LAN)
+## pax#340 — burrowd on PAX (started at boot, its host key made at the first boot, reached from the LAN)
 
 - **sshd(8)** and **sshd_config(5)** (OpenSSH's manual pages, as published): `ListenAddress`, `PasswordAuthentication`,
   `AcceptEnv`, `PidFile`, `-D` and `-E`, the host key's file and its mode, AUTHORIZED_KEYS FILE FORMAT and the
@@ -2212,7 +2212,7 @@ source; no kernel's, firmware's or driver's.
 - No Linux source; no other kernel's, firmware's or driver's source; no ssh implementation's, PAM's, shadow-utils',
   C library's, init system's or Git's source.
 
-## px109 — the mouse (HID pointers on xHCI, kernel/mouse's queue, /dev/mouse0)
+## pax#325 — the mouse (HID pointers on xHCI, kernel/mouse's queue, /dev/mouse0)
 
 No kernel's, firmware's, USB stack's or device model's implementation source was read: not Linux's, not any BSD's, not
 QEMU's. Every download below was fetched twice and its sha256 read twice; the digests matched.
@@ -2221,13 +2221,13 @@ QEMU's. Every download below was fetched twice and its sha256 read twice; the di
 |---|---|---|
 | [Device Class Definition for HID](https://www.usb.org/sites/default/files/hid1_11.pdf), sha256 `206272dacaf01ff34beda038b8ed59abbb02f028394896345c393bc026795d36` | 1.11 | §6.2.1 the HID descriptor (wDescriptorLength of the report descriptor); §6.2.2 the item format (short items, the long-item prefix FEh), main items (Input's bits: data or constant, array or variable, absolute or relative; Collection, End Collection), global items (Usage Page, Logical Minimum and Maximum and the signed-extent remark, Report Size, Report ID and its prefix byte, Report Count, Push, Pop), local items (Usage, Usage Minimum and Maximum, Delimiter; the usage assignment rule, the last usage repeating); §7.2.4 Set_Idle (mice default to infinite idle: no SET_IDLE sent); §7.2.5–7.2.6 Get/Set_Protocol (devices default to the report protocol, the host sets the one it wants); appendix B.2, the boot mouse's report and its descriptor, and appendix B's sentence that a class driver changes a boot interface to the report protocol after reading its report descriptor. `kernel/usb_mouse`, `kernel/xhci`'s `pointer` |
 | [HID Usage Tables](https://www.usb.org/sites/default/files/hut1_7.pdf), sha256 `65e85bd8cb146a7ee5c905bf5ab0a12a6d6925d1c866bad609a772fbdfeb8df5` | 1.7 | §4 Generic Desktop: Pointer (01h), Mouse (02h), X (30h), Y (31h), Wheel (38h); §12 Button: buttons 1 to 5 and the primary, secondary, tertiary order. `kernel/usb_mouse` |
-| [Intel xHCI Requirements Specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf), sha256 `9257ca24f34bff08e6020623f707c788ca0f0df657aa713309ff489a68b1731e` | 1.2, May 2019 | as px74, plus §6.2.3.6 the interrupt endpoint's Interval for high, full and low speed, §4.6.6 Configure Endpoint with two endpoints added, §4.10.2.1 a halted default control pipe and §4.6.8, §4.6.10 its reset. `kernel/xhci` |
+| [Intel xHCI Requirements Specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf), sha256 `9257ca24f34bff08e6020623f707c788ca0f0df657aa713309ff489a68b1731e` | 1.2, May 2019 | as pax#219, plus §6.2.3.6 the interrupt endpoint's Interval for high, full and low speed, §4.6.6 Configure Endpoint with two endpoints added, §4.10.2.1 a halted default control pipe and §4.6.8, §4.6.10 its reset. `kernel/xhci` |
 | QEMU's documentation: [USB emulation](https://www.qemu.org/docs/master/system/devices/usb.html) (sha256 `05eb23455b403b3015a7308659229ed204a6d05a81000f783eda8b91a93ac225`), [the QMP reference](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html) (sha256 `006feab074297a60a4eb82d8f66bb464aa8173064258726039a2e388a105fb69`) and [the monitor](https://www.qemu.org/docs/master/system/monitor.html) (sha256 `13bd5ea1ed7faf15aa1d5c330a3cbad48d49fefb77af1192b53812032fe24845`), fetched 2026-11-09 | master | usb-mouse and usb-tablet; `input-send-event` and its InputEvent kinds (`rel`, `abs`, `btn`), InputButton (left, middle, right, wheel-up, wheel-down, side, extra), InputMoveEvent's absolute range 0 to 7FFFh; the monitor's `mouse_set` and `info mice`. `tools/mouse-session` |
 | [Linux's Documentation/admin-guide/devices.txt](https://raw.githubusercontent.com/torvalds/linux/v6.12/Documentation/admin-guide/devices.txt), sha256 `91a4e394145e838906b98d2faa90a8f9013da8997b10b4dc42fd1b386e9584f9` | v6.12 | character majors 60–63 for local and experimental use, 234–254 for dynamic assignment, 13:32 `/dev/input/mouse0`. `/dev/mouse0` is 60:0 (`kernel/files`) |
 | QEMU 8.2.2 (Ubuntu's `qemu-system-x86`, 1:8.2.2+ds-0ubuntu1.18) with `qemu-xhci`, `usb-kbd`, `usb-mouse` and `usb-tablet` | binary | black box: the devices' descriptors and every report, read over PAX's own stack with `usbraw` (`notes/px109/measured/`); `info mice`'s names and order |
 | PAX's own `kernel/xhci`, `kernel/usb_keys`, `kernel/files` (`/dev/dsp`'s node as the pattern), `tools/usb-session` (the QMP session's shape) | this tree | read and extended |
 
-## px111 — pseudo-terminals
+## pax#342 — pseudo-terminals
 
 - **The man pages** (man-pages 6.7): pty(7), pts(4), ioctl_tty(2) and the TIOC*(2const) pages it names
   (TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK, TIOCGPTPEER, TIOCPKT, TIOCSCTTY, TIOCNOTTY, TIOCGPGRP, TIOCSPGRP, TIOCGSID,
@@ -2243,13 +2243,13 @@ QEMU's. Every download below was fetched twice and its sha256 read twice; the di
   functions make (`notes/px111/prediction.txt`, `tests/mpx5-pty.d/linux/`).
 - **pelt at `4683b3f5`** (the org's own): `src/sh/edit.lu` and `src/sh/signal.lu`, what it does with COLUMNS
   and SIGWINCH and its cursor query, read to shape the session row.
-- PAX's own `kernel/console` (px13's line discipline, px48's job control), `kernel/sched`, `kernel/files`,
-  `kernel/procfs`, and px48's `user/elf/jobs.c` for the probe's shapes.
+- PAX's own `kernel/console` (pax#16's line discipline, pax#72's job control), `kernel/sched`, `kernel/files`,
+  `kernel/procfs`, and pax#72's `user/elf/jobs.c` for the probe's shapes.
 - No kernel's source of any OS; no C library's, shell's or terminal emulator's source.
 
-## px116 — a command over ssh has the console's environment (pax#334)
+## pax#343 — a command over ssh has the console's environment (pax#334)
 
-- **sshd_config(5)**, OpenSSH 10.0p2's page (as burrow's px116 read it, by burrow's SOURCES digest): `SetEnv` (the
+- **sshd_config(5)**, OpenSSH 10.0p2's page (as burrow's pax#343 read it, by burrow's SOURCES digest): `SetEnv` (the
   variables set in every session, over the default environment) and DESCRIPTION's first-value rule.
 - **burrow at the pin** (the org's own): its README's `SetEnv` paragraph and `notes/px116-setenv.md` (the pinned
   `sshd`'s answers measured black box, which burrowd is held to). Built unmodified.
@@ -2260,7 +2260,7 @@ QEMU's. Every download below was fetched twice and its sha256 read twice; the di
   `tools/mkwolf`, `tools/mkwolf-std` and `tools/mkdev` (the dev compiler's layout), and `tests/mpx5-wolf`.
 - No ssh implementation's source; no Linux, other kernel's, firmware's or driver's source.
 
-## px118 — a boot that goes black leaves evidence
+## pax#344 — a boot that goes black leaves evidence
 
 - **Limine 12.9.1's documentation** (`CONFIG.md`, `USAGE.md`, `FAQ.md` at the release's tag): the config file's
   location, `timeout`, `quiet`, `verbose`, `serial`, `default_entry`, `resolution`, `interface_resolution`,
@@ -2290,7 +2290,7 @@ QEMU's. Every download below was fetched twice and its sha256 read twice; the di
   `user/install` and `user/usb-login.sh`.
 - No kernel's, boot loader's or firmware's source.
 
-## px119 — sudo's record made on a terminal names the session leader's start time (pax#339)
+## pax#345 — sudo's record made on a terminal names the session leader's start time (pax#339)
 
 - **sudoers_timestamp(5)** (sudo 1.9.17p2's page, of 2023-11-26): a record made on a terminal (`TS_TTY`) keeps the
   terminal's device, the session id and the session leader's start time, the start time "to help prevent reuse of
@@ -2304,10 +2304,10 @@ QEMU's. Every download below was fetched twice and its sha256 read twice; the di
   container row's answer.
 - PAX's own `user/sudo/sudo.lu` (`ts_key`, `start_of`, `ts_valid`, `ts_write`), `user/auth/secret.lu` (the
   session and terminal read from `/proc/self/stat`, the password's read), `kernel/sched` (`take_pid`: a pid is
-  never reused) and px111's `user/elf/ptyprobe.c` (a session driven from a master).
+  never reused) and pax#342's `user/elf/ptyprobe.c` (a session driven from a master).
 - No sudo source, no kernel's source of any OS, no C library's or shell's source.
 
-## px117 — the pointer (an arrow on the console, the mouse's reports for the program that asks)
+## pax#346 — the pointer (an arrow on the console, the mouse's reports for the program that asks)
 
 No terminal emulator's, kernel's, firmware's, driver's or C library's source was read: not xterm's, not any other
 terminal's, not Linux's, not QEMU's. The one new document is xterm's own description of its control sequences, as a
@@ -2316,14 +2316,14 @@ distribution ships it.
 | source | version | read, for |
 |---|---|---|
 | **XTerm Control Sequences** (`ctlseqs.txt`), the documentation file `/usr/share/doc/xterm/ctlseqs.txt.gz` of Ubuntu's package `xterm_412-1ubuntu1_amd64.deb` (from Ubuntu's archive, `pool/universe/x/xterm/`, sha256 `b1c91b7271330921740f863a661cde2e33d51b2b19e2e346fc151548f0b11371`); the decompressed file's sha256 `8855b3e19c0d5fa67315ff75e3d057f36d541c3984f19c135d8a4726fba868ba`, 3,840 lines. Only that file was read from the package: no binary, no source | "updated for XTerm Patch #411 (2026/08/23)" | "Mouse Tracking": the two sets of mutually exclusive modes (the protocol 9, 1000, 1001, 1002, 1003; the encoding 1005, 1006, 1015, 1016); normal tracking's Cb (the low two bits the button, 3 a release; Shift 4, Meta 8, Control 16); wheel mice (buttons 4 and 5 as 64 more than buttons 1 and 2, no release); other buttons (8 to 11 as 128 more); button-event tracking (a motion reported only into another cell, 32 added to Cb); any-event tracking; extended coordinates (1005's UTF-8, 1006's `CSI <` with M and m and no 32 added, 1015, 1016's pixels); the DECSET/DECRST entries for 9, 1000-1006, 1015, 1016; RIS (`ESC c`). `kernel/screen`'s modes, `kernel/console`'s reports, `tools/pointer-session`'s judge |
-| ECMA-48, as px19's entry (CSI's syntax: the private parameter byte `?`, SM and RM's finals `h` and `l`) | 5th ed. | not read again: kernel/screen's CSI parser is px19's and px59's, unchanged |
-| USB HID 1.11 and the HID Usage Tables 1.7, as px109's entries (by its digests): §12 Button's primary, secondary and tertiary | as px109 | through px109's note (`notes/px109-the-mouse.md` §5.2: bit n-1 is button n, 1 primary, 2 secondary, 3 tertiary): HID's button 3 is xterm's middle |
-| QEMU's documentation, as px109's entries: `input-send-event` (`abs`, `rel`, `btn`, `key` and its qcodes), `screendump`, `device_del`; the monitor's `mouse_set` and `info mice` | as px109 | `tools/pointer-session` |
+| ECMA-48, as pax#21's entry (CSI's syntax: the private parameter byte `?`, SM and RM's finals `h` and `l`) | 5th ed. | not read again: kernel/screen's CSI parser is pax#21's and pax#117's, unchanged |
+| USB HID 1.11 and the HID Usage Tables 1.7, as pax#325's entries (by its digests): §12 Button's primary, secondary and tertiary | as pax#325 | through pax#325's note (`notes/px109-the-mouse.md` §5.2: bit n-1 is button n, 1 primary, 2 secondary, 3 tertiary): HID's button 3 is xterm's middle |
+| QEMU's documentation, as pax#325's entries: `input-send-event` (`abs`, `rel`, `btn`, `key` and its qcodes), `screendump`, `device_del`; the monitor's `mouse_set` and `info mice` | as pax#325 | `tools/pointer-session` |
 | QEMU 8.2.2 (Ubuntu's `qemu-system-x86`) with `qemu-xhci`, `usb-kbd`, `usb-tablet`, `usb-mouse` and the i8042 | binary | black box: the screen's size on both firmwares, the order key and tablet events reach the guest when sent 2 ms apart (the USB keyboard's later than a tablet report sent after it) and 3 ms apart through the PS/2 keyboard (in order), the relative mouse's counts as pixels (`notes/px117-the-pointer.md` §3) |
 | yew at `user/yew.pin`'s commit (the org's own, public): `src/term/input.lu` (`input_enable_blob`: `CSI ? 2004 h`, `CSI ? 1002 h`, `CSI ? 1006 h`, `CSI ? 1004 h`; `input_disable_blob`; `decode_mouse`: SGR's Cb 0-2 press and release, 32-35 motion, 64-67 the wheel, 128-129, the 4/8/16 modifiers, and the X10 form whose release it refuses), `src/edit/mouse.lu` (`press_opens_menu`, `press_menu`, `mouse_release`), `src/edit/ctxrows.lu` (the document menu's rows), and the mouse tests `src/edit_ctxmenu_test.lu`, `src/edit_drag_test.lu` | `2eb9cb9b` | what yew enables and parses; Y9's witness. Built unmodified by `tools/mkyew` |
 | PAX's own `kernel/screen`, `kernel/console`, `kernel/mouse`, `kernel/xhci`, `kernel/sched` (`proc_slot`, `proc_word`, `tty_pgrp_of`), `tools/mouse-session` and `user/elf/mouseprobe.c` (the QMP session's shape), `tests/mpx5-yew` | this tree | read and extended |
 
-## px120 — a USB device plugged in after boot gets a record (pax#348)
+## pax#349 — a USB device plugged in after boot gets a record (pax#348)
 
 No kernel's, firmware's, USB stack's, device model's or driver's source was read: not Linux's, not any BSD's, not
 QEMU's, not usbredir's library, not any vendor's. The one new document is the USB redirection protocol's own
@@ -2332,13 +2332,13 @@ description, which `tools/hotplug-session` speaks to QEMU's `usb-redir` device t
 | source | version | read, for |
 |---|---|---|
 | **USB Network Redirection protocol description**, `docs/usb-redirection-protocol.md` of the usbredir project (`https://gitlab.freedesktop.org/spice/usbredir/-/raw/main/docs/usb-redirection-protocol.md`, fetched 2026-11-11, sha256 `a93209f0a537fa4141dd5f55c4102ef24df5a4fa0c007ded45de15fcb973b338`, 1,180 lines). Only that document: no header, no library, no QEMU source | version 0.7 (19 May 2014) | the header (type, length, id; 64-bit ids when both sides say so), hello and its capabilities, `ep_info`, `interface_info`, `device_connect` and `device_disconnect` (and its ack), set and get configuration and alternate setting, start and stop interrupt receiving, `control_packet`, `interrupt_packet`, the status codes. The packets' numbers are the document's list order, the control packets from 0 and the data packets from 100, measured: QEMU's first packet arrives as 0 (hello) and its first request as 100 with a GET_DESCRIPTOR setup in it. `tools/hotplug-session`'s `Redir` |
-| USB 2.0 (§9.4 standard requests, §9.6 the device, configuration, interface, endpoint and string descriptors, §11.24.2.7 a hub port's status and change bits), as px74's entries | as px74 | the devices `tools/hotplug-session` plays; kernel/xhci's hub ports |
-| USB HID 1.11 (§6.2.1 the HID descriptor, §7.2 the class requests, appendix B.1 the boot keyboard's report descriptor, B.2 the boot mouse's) and the HID Usage Tables 1.7, as px109's entries | as px109 | the composite devices' report descriptors: a mouse with buttons 1 to 5, 16-bit X and Y and a wheel, the boot keyboard, a vendor-defined page, consumer keys with an all-keys bitmap |
-| xHCI 1.2 (§4.6.3 Enable Slot, §4.6.4 Disable Slot, §5.4.7 CONFIG's MaxSlotsEn, §5.4.8 PORTSC's CCS and CSC), as px74's entries | as px74 | kernel/xhci: a refused port waits for a change; a slot past MaxSlotsEn given back |
+| USB 2.0 (§9.4 standard requests, §9.6 the device, configuration, interface, endpoint and string descriptors, §11.24.2.7 a hub port's status and change bits), as pax#219's entries | as pax#219 | the devices `tools/hotplug-session` plays; kernel/xhci's hub ports |
+| USB HID 1.11 (§6.2.1 the HID descriptor, §7.2 the class requests, appendix B.1 the boot keyboard's report descriptor, B.2 the boot mouse's) and the HID Usage Tables 1.7, as pax#325's entries | as pax#325 | the composite devices' report descriptors: a mouse with buttons 1 to 5, 16-bit X and Y and a wheel, the boot keyboard, a vendor-defined page, consumer keys with an all-keys bitmap |
+| xHCI 1.2 (§4.6.3 Enable Slot, §4.6.4 Disable Slot, §5.4.7 CONFIG's MaxSlotsEn, §5.4.8 PORTSC's CCS and CSC), as pax#219's entries | as pax#219 | kernel/xhci: a refused port waits for a change; a slot past MaxSlotsEn given back |
 | QEMU 8.2.2 (Ubuntu's `qemu-system-x86`) with `qemu-xhci`, `nec-usb-xhci`, `usb-mouse`, `usb-kbd`, `usb-hub`, `usb-ccid` and `usb-redir`, q35's `max-ram-below-4g` | binary | black box: pax#348 reproduced (`notes/px120-hotplug.md` §2); Enable Slot answers success with slots past CONFIG's MaxSlotsEn (33 and 34 with 32 enabled); `nec-usb-xhci`'s `slots` property leaves HCSPARAMS1's MaxSlots at 64 (read through the monitor's `xp`); usb-redir on an xHCI refuses a peer that announces only the device version, disconnect acks and endpoint packet sizes ("lacks capabilities needed for use with XHCI") and takes one that adds 64-bit ids and 32-bit bulk lengths (which of the two it needs was not separated); the composite devices enumerate at full speed |
 | PAX's own `kernel/frames`, `kernel/xhci`, `kernel/mouse`, `kernel/usb_mouse`, `kernel/triage`, `tools/mouse-session` and `user/elf/mouseprobe.c` (the QMP session's shape), `tests/mpx2-frames`, `tests/mpx6-usb` | this tree | read and extended |
 
-## px123 — a terminal over ssh, and Ctrl-C reaching what runs on it
+## pax#366 — a terminal over ssh, and Ctrl-C reaching what runs on it
 
 - **POSIX.1-2024 XCU 2.11, Signals and Error Handling:** an asynchronous list in a shell without job control
   starts with SIGINT and SIGQUIT ignored, and a program keeps an ignored signal across exec; **XCU 2.9.3.1** for
@@ -2357,7 +2357,7 @@ description, which `tools/hotplug-session` speaks to QEMU's `usb-redir` device t
   changes by SIGWINCH.
 - No kernel's source of any OS, no shell's, no C library's, no sshd's.
 
-## px122 — trunk's cut runs after #344: the two jobs' limits, and /proc/pax-boot in small functions
+## pax#367 — trunk's cut runs after #344: the two jobs' limits, and /proc/pax-boot in small functions
 
 No kernel's, firmware's or boot loader's source. The change in kernel/procfs follows PAX's own notes on the release
 tier's inlining; the rest is measurement.
@@ -2368,7 +2368,7 @@ tier's inlining; the rest is measurement.
 | GitHub's REST API for the ci workflow's runs, jobs (pages of 30) and job logs; the runs' artifacts | as served 2026-11-11 | each step's seconds and conclusion, the runs' tiers, the kernel's boot lines and the build phases |
 | wolf 0.2.35's `wolf build --release` (`tools/build-kernel --release`) | the pinned archive | black box: `kmain_console`'s release build timed cold at each of #344's kernel commits |
 
-## px123 — the images' pins at the commits the first --latest image carried; sniff; --latest on trunk
+## pax#377 — the images' pins at the commits the first --latest image carried; sniff; --latest on trunk
 
 - The org's own trees, read where a pin needs them: each one's `wolf-toolchain.toml` at its new pin, and its log
   since the old one, for the pin's words: pelt `b80d6570`, yew `3a9983ee`, den `291011dd`, sniff `6dd382d4`,
@@ -2376,11 +2376,11 @@ tier's inlining; the rest is measurement.
   (`vendor/upstream/PIN`, `rust-toolchain.toml`) and wolf-lang's `v0.2.39` (`rust-toolchain.toml`,
   `crates/wolf_driver/STD-PIN`). The source archives, lupin's musl archive and the dev compiler's build were read by
   digest, each twice.
-- `tools/latest-resolve`, `tools/mkdistribution --latest` and `tests/latest` are px97's, carried as they were
+- `tools/latest-resolve`, `tools/mkdistribution --latest` and `tests/latest` are pax#302's, carried as they were
   written there (GitHub's REST API for a repository's newest release and its assets' digests).
 - No other implementation's source; no kernel's, firmware's or driver's.
 
-## px128 — ligature on the dev image, beside lld
+## pax#378 — ligature on the dev image, beside lld
 
 No third-party linker's, C library's or kernel's source was read: not lld's, GNU ld's or any other linker's,
 not musl's or glibc's, not Linux's. Of ligature, the org's own linker, the lane read its documentation (README,
@@ -2398,7 +2398,7 @@ wolf-lang, the lane read the `--linker` and `WOLF_LD` clause of `wolf build --he
 | ligature 0.0.2, ld.lld 18.1.8 and the image's link-only cc | binaries | black box: each links the same programs on PAX and on Linux (`notes/px128-ligature-on-the-image.md` §2) |
 | PAX's own `tools/mktrash`, `tools/mkclef`, `tools/distribution-root`, `tools/system-env`, `tests/distribution`, `tests/distribution-boot`, and `kernel/process`'s `wait4` and `getrusage` | this tree | read and extended |
 
-## px129 — the console draws only what changes, once a write
+## pax#379 — the console draws only what changes, once a write
 
 No kernel's, terminal emulator's, firmware's, driver's or C library's source was read: not Linux's, not any BSD's,
 not xterm's or any other terminal's, not QEMU's. The screen's new drawing is written from what kernel/screen already
@@ -2406,20 +2406,20 @@ was and from the Intel SDM's account of write-combining memory; the measurements
 
 | source | version | read, for |
 |---|---|---|
-| Intel SDM vol. 3A §11.3 (the memory types; WC: writes combined in buffers and written out in bursts, a partial line written as smaller transactions), §11.3.1 (WC buffering), §11.12 (the PAT), as px19's and kernel/fb's entries | as kernel/fb | why `blit` writes a run of cells a pixel row at a time, left to right: whole 64-byte lines, in order, rather than 32 bytes of sixteen lines a cell |
-| Intel SDM vol. 2 (RDTSC) | as px87 | conspeed's, keylat's and cpugaps' clocks |
-| console_codes(4), ECMA-48 (CUP, ED, SGR, DECTCEM), as px59's entries | as px59 | the sequences conspeed writes; the answers keylat gives as the console gives them |
+| Intel SDM vol. 3A §11.3 (the memory types; WC: writes combined in buffers and written out in bursts, a partial line written as smaller transactions), §11.3.1 (WC buffering), §11.12 (the PAT), as pax#21's and kernel/fb's entries | as kernel/fb | why `blit` writes a run of cells a pixel row at a time, left to right: whole 64-byte lines, in order, rather than 32 bytes of sixteen lines a cell |
+| Intel SDM vol. 2 (RDTSC) | as pax#272 | conspeed's, keylat's and cpugaps' clocks |
+| console_codes(4), ECMA-48 (CUP, ED, SGR, DECTCEM), as pax#117's entries | as pax#117 | the sequences conspeed writes; the answers keylat gives as the console gives them |
 | the man pages of `posix_openpt(3)`, `ptsname(3)`, `setsid(2)`, `ioctl_tty(2)` (TIOCSCTTY, TIOCSWINSZ, TIOCGWINSZ), `clock_gettime(2)`, `tcflush(3)`, `poll(2)`, `readlink(2)` on `/proc/self/fd` | the man-pages project | user/elf/conspeed.c, keylat.c, cpugaps.c |
 | yew's public source (the org's own) at `user/yew.pin`'s commit: `src/edit/loop.lu` (one wait over the terminal and the jobs with the earliest deadline, one render a turn), `src/term/input.lu` (`ESC_TIMEOUT_MS`, 25 ms, armed only for an ESC at a read's end), `src/edit/keys.lu` (F mode's keys) | `user/yew.pin` | what yew waits on between a key and its frame (notes/px129-console-speed.md §6) |
 | yew (`/bin/yew`, sha256 `edcca94a…cdb14bb4`) and cub (sha256 `8056dfd4…cdb1045f`), the binaries an installed image ships, run unmodified on a Linux pseudo-terminal of 256×90 with TERM=linux | as installed | black box: their output a keypress or a step, recorded as tests/mpx3-conspeed.d/streams; strace(1) of each for its writes, yew's child processes and the files it writes |
 | QEMU 8.2.2 (Ubuntu's `qemu-system-x86`) with its VGA device at 2560×1440, KVM and TCG, no COM1 and with one | binary | black box: the console's costs before and after; a byte's cost with a UART under KVM (two port accesses, about 6 µs); the screendump the table is read from |
-| PC16550D data sheet facts: IER bit 1 (the transmitter holding register empty interrupt, raised when the transmit FIFO empties with it enabled, cleared by a write to THR), LSR bit 5 in FIFO mode (the transmit FIFO empty), the 16-byte transmit FIFO | the author's own knowledge, as px01's and px13's entries | kernel/serial's transmit ring and its interrupt |
+| PC16550D data sheet facts: IER bit 1 (the transmitter holding register empty interrupt, raised when the transmit FIFO empties with it enabled, cleared by a write to THR), LSR bit 5 in FIFO mode (the transmit FIFO empty), the 16-byte transmit FIFO | the author's own knowledge, as pax#3's and pax#16's entries | kernel/serial's transmit ring and its interrupt |
 | the man pages `pipe(7)` (a pipe's capacity) and `fcntl(2)` (`F_SETPIPE_SZ`) | the man-pages project | tests/mpx3-conspeed.d/uart.py: a pipe of one page read at a line's rate |
 | QEMU's documentation of its character devices (`-chardev pipe,path=…`: `path.in` and `path.out`) and of `-serial chardev:` | QEMU 8.2 | tools/qemu-run's `--serial-chardev`, the slow UART's far end |
 | QEMU 8.2.2's 16550 with COM1 on a pipe drained at 11,520 bytes a second | binary | black box: a kernel that waits on THRE per byte waits 78-86 µs a byte, as the installed machine's did |
-| PAX's own `kernel/screen`, `kernel/console`, `kernel/user`, `kernel/serial`, `kernel/panic`, `kernel/power`, `kernel/procfs`, `kernel/sched` (`wake_input`, `kick`), `kernel/interrupts`, `kernel/xhci`, `boot/screen.S`, `boot/io.S`, `tools/screen-ref`, `tools/qemu-run`, `tests/mpx3-screen`, px125's `user/elf/muxprobe.c` and `tests/mpx7-mux` (B7) | this tree, and px125's branch | read and extended |
+| PAX's own `kernel/screen`, `kernel/console`, `kernel/user`, `kernel/serial`, `kernel/panic`, `kernel/power`, `kernel/procfs`, `kernel/sched` (`wake_input`, `kick`), `kernel/interrupts`, `kernel/xhci`, `boot/screen.S`, `boot/io.S`, `tools/screen-ref`, `tools/qemu-run`, `tests/mpx3-screen`, pax#464's `user/elf/muxprobe.c` and `tests/mpx7-mux` (B7) | this tree, and pax#464's branch | read and extended |
 
-## px131 — what the kernel holds too long
+## pax#399 — what the kernel holds too long
 
 No kernel's, driver's or C library's source was read. The rule and the inventory are read from this tree's own
 code; Linux was run as a black box in a virtual machine (its own kernel and modules, booted, never read).
@@ -2432,7 +2432,7 @@ code; Linux was run as a black box in a virtual machine (its own kernel and modu
 | Linux 7.2.4 (the build host's kernel, `CONFIG_PREEMPT_LAZY`, `CONFIG_HZ=1000`) and its virtio modules | binaries | black box: the comparison column (`notes/px131-long-kernel-paths.md` §7) |
 | PAX's own `boot/isr.S`, `boot/sched.S`, `boot/user.S`, `kernel/interrupts`, `kernel/sched`, `kernel/user`, `kernel/vm`, `kernel/paging`, `kernel/process`, `kernel/trace_mem`, `kernel/procfs`, `kernel/netd`, the drivers | this tree | read for the rule and the inventory; extended |
 
-### px131, the second part — the clocks from the clock, device-driven wake-ups at once
+### pax#406, the second part — the clocks from the clock, device-driven wake-ups at once
 
 | source | version | read, for |
 |---|---|---|
@@ -2442,7 +2442,7 @@ code; Linux was run as a black box in a virtual machine (its own kernel and modu
 | QEMU's documentation of `-mem-prealloc` | QEMU 8.2 | the guest's memory backed before boot in the guard |
 | PAX's own `kernel/timer`, `kernel/clock`, `kernel/sched`, `kernel/interrupts`, `kernel/netd`, `kernel/user`, `kernel/ready`, `kernel/socket`, `kernel/futex`, `kernel/tcp`, `kernel/arp`, `kernel/dhcp`, `kernel/xhci` | this tree | every tick-counted deadline and every wake-up, read; extended |
 
-### px131e — urgency gives way after a quantum's wait
+### pax#434 — urgency gives way after a quantum's wait
 
 No kernel's or C library's source was read.
 
@@ -2452,7 +2452,7 @@ No kernel's or C library's source was read.
 | lobo's `docs/CONTROL.md` and `src/main.lu` | the release rev in `user/lobo.pin` (`91b76133`) | how long the control client waits for the master's reply (2 s) |
 | PAX's own `kernel/sched`, `kernel/socket`, `kernel/unix`, `kernel/netd` | this tree | the run queue, the urgent mark and who wakes a socket's reader; extended (`kernel/sched`) |
 
-## px141 — sendfile and splice onto a pty
+## pax#424 — sendfile and splice onto a pty
 
 No kernel's source of any OS and no C library's source was read. The calls' rules are the man pages'; every
 answer the pages leave open is Linux's, run as a black box.
@@ -2465,7 +2465,7 @@ answer the pages leave open is Linux's, run as a black box.
 | boreutils' `src/cat.lu` and wolf's runtime's `fs_copy_chunk` (`[os.fs.copy]`; the org's own) | `user/boreutils.pin`; wolf-lang's trunk | the order `cat` tries the calls in, and which answers make it fall back to the next |
 | PAX's own `kernel/files`, `kernel/pty`, `kernel/console`, `kernel/user` (`write`'s targets) | this tree | read and extended |
 
-## dw02 — the entropy contract
+## pax#407 — the entropy contract
 
 No kernel's, firmware's or C library's source was read. The image's programs were read at their pins for their
 draws (the org's own repositories); C libraries were seen only as black boxes (recorded straces, and the probe's
@@ -2485,7 +2485,7 @@ ptrace of its own child).
 | QEMU's `-cpu` models (`max`, `max,-rdrand`, the default) | QEMU 8.2.2 | black box: CPUID read in the guest |
 | the Intel Core i9-11900K's family (Rocket Lake): its published instruction-set extensions | Wikipedia's "Rocket Lake" and "RDRAND", read 2026-11-12 | RDRAND (Ivy Bridge and later) and RDSEED (Broadwell and later) |
 
-## px130 — the kernel's log, a quiet console, dmesg
+## pax#397 — the kernel's log, a quiet console, dmesg
 
 No kernel's, log daemon's, journald's, util-linux's, busybox's or C library's source was read. The record's form,
 its seeks, -EPIPE and -EAGAIN are the kernel's documentation's; every answer the probe asks was then held to a
@@ -2515,7 +2515,7 @@ physical KVM were available. The fixture is synthetic, not a claim about that de
 | PAX’s `kernel/xhci`, `kernel/log`, `kernel/kmsg` | this tree | live pointer records, existing line levels and the quiet framebuffer threshold; no change to descriptor selection or enumeration |
 | PAX’s `user/login`, `user/sudo`, `user/dmesg` | this tree | the real login and privileged log read used by the end-to-end regression |
 
-## px126 — process slots: 64 to 1024
+## pax#361 — process slots: 64 to 1024
 
 No kernel's, C library's or shell's source was read: not Linux's, not any BSD's, not glibc's or musl's, not pelt's
 beyond its pin.
@@ -2524,18 +2524,18 @@ beyond its pin.
 |---|---|---|
 | The man-pages project: clone(2), fork(2), wait(2), futex(2), pipe(2), sched_yield(2), getrusage(2), clock_gettime(2), getrlimit(2) (RLIMIT_NPROC: a limit on the real user's threads, the privileged exempt), proc_pid_status(5), proc_pid_stat(5), proc_sys_kernel(5) (`threads-max`, `pid_max`), pty(7), posix_openpt(3), unlockpt(3), ptsname(3), ioctl_tty(2) | 6.7 | `user/elf/slotprobe.c`'s calls and what it reads back; `notes/px126-process-slots.md`'s recommendation on RLIMIT_NPROC |
 | POSIX.1-2024: XSH fork, waitpid, setsid, _exit's consequences (orphaned process groups); XBD 3 (orphaned process group), chapter 11 | 2024 | `process_ends`' children set, unchanged in meaning |
-| Intel SDM vol. 3A §4.5 (4-level paging: one page table maps 2 MiB), §4.10.4 (INVLPG) | as px03's entry | the areas' region and its page tables taken at `start` |
+| Intel SDM vol. 3A §4.5 (4-level paging: one page table maps 2 MiB), §4.10.4 (INVLPG) | as pax#6's entry | the areas' region and its page tables taken at `start` |
 | PAX's own `kernel/sched`, `kernel/fpu`, `kernel/process`, `kernel/procfs`, `kernel/vm`, `kernel/trace_state`, `boot/sched.S`, `boot/fpu.S`, `user/elf/ptyprobe.c` (the pty idioms), `tests/mpx5-pty` and `tests/mpx5-forks` (the suite's shape) | this tree | read and extended |
 | pelt at `user/pelt.pin`'s commit and boreutils' `cat` at `user/boreutils.pin`'s, built unmodified by `tools/mkpelt` and `tools/mkboreutils` | the pins | black box: their thread counts on PAX (`/proc/<pid>/status`), pelt's `-c` |
 
-## px159 — a wake-up for the readers of what changed; 64 KiB socket buffers
+## pax#475 — a wake-up for the readers of what changed; 64 KiB socket buffers
 
 No kernel's source of any OS and no C library's source was read.
 
 | source | version | read, for |
 |---|---|---|
 | pipe(7), unix(7), socketpair(2), socket(7) (SO_SNDBUF's meaning), eventfd(2), pty(7), poll(2), epoll(7), termios(3) (`cfmakeraw`) (the Linux man-pages) | 6.9 | what a reader and a writer of each wait for; the probe's hop over a pty in raw mode; a socket's buffer sized as a pipe's |
-| Intel SDM vol. 2 (RDTSC) | as px88's entry | an urgent thread's first millisecond, by the time-stamp counter since its switch |
+| Intel SDM vol. 2 (RDTSC) | as pax#275's entry | an urgent thread's first millisecond, by the time-stamp counter since its switch |
 | PAX's own `kernel/sched`, `kernel/files`, `kernel/pty`, `kernel/console`, `kernel/ready`, `kernel/event`, `kernel/unix`, `kernel/user`, `tests/mpx6-latency` and `user/elf/latprobe.c` | this tree | every wait on a pipe, a socket, a pty, the console and an eventfd, and every wake of them, read; extended |
 
 ## The end's grace and a slow disk (pax#472)
@@ -2572,7 +2572,7 @@ Alt+Fn is unchanged.
 | PAX's own `kernel/console`, `kernel/screen`, `kernel/files` and yew's input decoder, mouse routing and context-menu geometry | the projects' own code | the tracking-mode handoff, foreground ownership, event bytes, menu hit tests and the absence of a VT-switch action |
 | Console pointer and keyboard probes under QEMU | captured before and after the change | exact SGR bytes for the three tracking modes, ownership and foreground guards, Alt-arrow bytes, unchanged Alt+Fn and F1–F5; a real yew menu's hover and click frames |
 
-## px164 — an inode's change lost under write-back
+## pax#480 — an inode's change lost under write-back
 
 No kernel's, file system's or C library's source was read, and no e2fsprogs source. The probe's calls are the man
 pages'; e2fsprogs is run as a black box.
@@ -2584,21 +2584,21 @@ pages'; e2fsprogs is run as a black box.
 | the ext2 layout documents kernel/ext2's header names | as there | which block of a group is its inode table (a line's block number read as a table block) |
 | PAX's own `kernel/ext2`, `kernel/block`, `kernel/tree`, `kernel/fstab`, `kernel/signal`, `kernel/sched`, `user/init`, `user/disktools/paxext2` | this tree | where a change and its mark are apart; who raises SIGKILL; the installed root's layout; extended (`kernel/ext2`, `kernel/block`) |
 
-## px162 — the installer's ext3 root: paxext2's journal, the two profiles
+## pax#481 — the installer's ext3 root: paxext2's journal, the two profiles
 
 No kernel's, e2fsprogs' or installer's source was read: not Linux's `fs/ext4` or `fs/jbd2`, not e2fsprogs'
 `lib/ext2fs` or `misc/mke2fs.c`, not any distribution's installer. The journal paxext2 writes is empty, so no
-replay or commit rule is new here; those stay px68's.
+replay or commit rule is new here; those stay pax#163's.
 
 | source | version | read, for |
 |---|---|---|
-| `Documentation/filesystems/ext4/journal.rst` | as px68's entry | the v2 journal superblock `paxext2 --journal` writes in the journal's first block, big-endian: the magic, block type 4, `s_blocksize`, `s_maxlen`, `s_first` 1, `s_sequence` 1, `s_start` 0 (an empty log), `s_uuid` (the volume's) and `s_nr_users` 1 |
-| `Documentation/filesystems/ext4/super.rst` | as px68's entry | `COMPAT_HAS_JOURNAL` 0x4, `s_journal_inum` (8), `s_jnl_blocks` (the journal inode's 15 block words, then `i_size_high` and `i_size`) and `s_jnl_backup_type` 1 |
+| `Documentation/filesystems/ext4/journal.rst` | as pax#163's entry | the v2 journal superblock `paxext2 --journal` writes in the journal's first block, big-endian: the magic, block type 4, `s_blocksize`, `s_maxlen`, `s_first` 1, `s_sequence` 1, `s_start` 0 (an empty log), `s_uuid` (the volume's) and `s_nr_users` 1 |
+| `Documentation/filesystems/ext4/super.rst` | as pax#163's entry | `COMPAT_HAS_JOURNAL` 0x4, `s_journal_inum` (8), `s_jnl_blocks` (the journal inode's 15 block words, then `i_size_high` and `i_size`) and `s_jnl_backup_type` 1 |
 | mke2fs(8) | e2fsprogs 1.47.0's | a journal of at least 1024 blocks (`-J size=`); the 16 MiB size, the 64 MiB floor and the quarter-of-the-volume ceiling are PAX's own |
 | e2fsprogs 1.47.0 (`mke2fs -t ext3 -b 4096 -J size=16`, `dumpe2fs -h`, `e2fsck -fn`), the pinned image's | 1.47.0 | black box: `tests/mpx6-disktools.d/ext3.py` holds paxext2's journal superblock and dumpe2fs's journal lines to mke2fs's at 64, 448 and 1024 MiB, and every image to `e2fsck -fn`; `tests/mpx6-install` checks each installed root with them, and the power-cut row's root before and after PAX's replay |
 | PAX's own `kernel/ext2`, `kernel/journal`, `user/install`, `user/disktools/paxext2`, `tests/mpx6-install` | this tree | read and extended: the plan, its token, the written root's check, the installed `limine.conf` and `/etc/fstab`, the upgrade's texts |
 
-## px162, the second part — a journal a program can prove: /proc/fs/jbd2 and /sys/dev/block
+## pax#479, the second part — a journal a program can prove: /proc/fs/jbd2 and /sys/dev/block
 
 No kernel's source was read: not Linux's `fs/jbd2`, `fs/proc` or `drivers/base`. paxage's own check
 (`src/qualify/qualify.lu` in paxage's tree) says what a program asks: statfs's type, stat's `st_dev`, the name
@@ -2608,9 +2608,9 @@ No kernel's source was read: not Linux's `fs/jbd2`, `fs/proc` or `drivers/base`.
 |---|---|---|
 | `Documentation/ABI/testing/sysfs-dev` | Linux's master, read 2026-11-18 | `/sys/dev/block` holds links named `<major>:<minor>`, from stat(2)'s numbers, to the device's sysfs directory |
 | black-box Linux 7.2.14-arch1-1 on QEMU 8.2.2 (q35, TCG), an ext3 disk and an ext2 disk, `notes/px162/jbd2look.c` as init (`notes/px162/jbd2.sh`; the record `notes/px162/linux-jbd2.txt`) | 7.2.14 | run, never read: `/proc/fs/jbd2` (0555) is there with no journal; a read-write ext3 mount of `vda` adds the directory `vda-8` (the device's name, the journal's inode) holding `info` (0444, jbd2's statistics, not PAX's lines); plain ext2 adds nothing; the unmount takes it away; `/sys/dev` is 0755 and each `/sys/dev/block/<major>:<minor>` a 0777 link into `/sys/devices/…/block/<name>`. Two answers PAX does not copy: Linux lists a read-only ext3 mount's journal, and keeps an aborted journal listed (the `abort` remount option of `Documentation/admin-guide/ext4.rst`) until the unmount. PAX lists a journal only while a sync on its volume is journalled (read-write, not failed), which is what the entry is taken as proof of |
-| PAX's own `kernel/procfs`, `kernel/files`, `kernel/ext2`, `kernel/journal`, `tests/mpx6-journal.d` | this tree | read and extended: the fixed entries, a device's dynamic references (px79's), the link `/proc/mounts` already is (px67's), the J11 probe and its QEMU fault injection |
+| PAX's own `kernel/procfs`, `kernel/files`, `kernel/ext2`, `kernel/journal`, `tests/mpx6-journal.d` | this tree | read and extended: the fixed entries, a device's dynamic references (pax#168's), the link `/proc/mounts` already is (pax#149's), the J11 probe and its QEMU fault injection |
 
-## px133 — logd, the kernel's log on disk; the login records; last and lastb
+## pax#453 — logd, the kernel's log on disk; the login records; last and lastb
 
 No log daemon's, logrotate's, init's, login's, sshd's, util-linux's or C library's source was read. The records'
 layout is utmp(5)'s; how Linux's own programs fill it and how util-linux's last and lastb print it were measured
@@ -2627,11 +2627,11 @@ black box in a container of Ubuntu 24.04.5, on records those programs wrote and 
 | dev-kmsg (`Documentation/ABI/testing/dev-kmsg`) | trunk of 2026-11 | the record logd reads, -EPIPE when the ring overtook a reader, -EAGAIN at the end |
 | fsync(2), poll(2), sigaction(2), clock_gettime(2), uname(2) | man-pages 6.19 | logd's flush, its wait, the SIGTERM's sender (si_code SI_KERNEL, si_pid), the boot's start on the wall clock, the kernel's release |
 | the Filesystem Hierarchy Standard | 3.0 | /var/log, /var/run (/run) |
-| Ubuntu 24.04's login (`login` 1:4.13+dfsg1-4ubuntu3.2) | black box on a pseudo-terminal in a container, px106's bare PAM | its utmp record, its btmp records for a refused try (USER_PROCESS, `UNKNOWN` for a name no account has), no wtmp record |
+| Ubuntu 24.04's login (`login` 1:4.13+dfsg1-4ubuntu3.2) | black box on a pseudo-terminal in a container, pax#324's bare PAM | its utmp record, its btmp records for a refused try (USER_PROCESS, `UNKNOWN` for a name no account has), no wtmp record |
 | OpenSSH 9.6p1's sshd (Ubuntu's `openssh-server` 1:9.6p1-3ubuntu13.20) | black box on loopback in a container | a pty session's USER_PROCESS and DEAD_PROCESS in wtmp and utmp, nothing for a command with no pty, a refused password's LOGIN_PROCESS on `ssh:notty` in btmp |
 | util-linux 2.39.3's last and lastb (Ubuntu's `util-linux` 2.39.3-9ubuntu6.6) | black box in a container, 87 runs on hand-written files and a calibration | every column, the end column's forms, the lengths, `FILE begins`, a session whose process started after its record `gone - no logout`, the refusals' words and statuses |
 
-## px125 — PAX for a terminal multiplexer (the readiness probe, Ctrl-Space, the box-drawing glyphs)
+## pax#464 — PAX for a terminal multiplexer (the readiness probe, Ctrl-Space, the box-drawing glyphs)
 
 No kernel's, terminal emulator's, multiplexer's or C library's source was read: not Linux's, not xterm's, not any
 other terminal's or multiplexer's. Ubuntu was measured as a black box with the probe's own static binaries.
@@ -2641,9 +2641,9 @@ other terminal's or multiplexer's. Ubuntu was measured as a black box with the p
 | man-pages `pty(7)`, `unix(7)` (`SO_PEERCRED`, `SCM_RIGHTS`, abstract names), `epoll(7)`, `signal(7)`, `termios(3)` (`cfmakeraw`), `credentials(7)`, `setsid(2)`, `prctl(2)` (`PR_SET_CHILD_SUBREAPER`), `eventfd(2)`, `timerfd_create(2)`, `signalfd(2)`, `ppoll(2)`, `sendmsg(2)`, `cmsg(3)`, `ioctl_tty(2)` (`TIOCSWINSZ`, `TIOCGPTN`, `TIOCGSID`) | man-pages 6.x | the A rows' questions and the calls `user/elf/muxprobe.c` makes |
 | man-pages `console_codes(4)`, man7.org's HTML copy, sha256 `3cabfae601fcb7e50f1b09e6e3feae742f225a59e114af8e63ee08a07981da77` | Linux man-pages 6.19, 2026-07-29 | which sequences the Linux console documents (RI, SCOSC/SCORC, DECIM, DECOM, DECAWM) and which it lists as not implemented (DCS, SOS, PM); the B1 and B6 verdicts and the console issue |
 | POSIX.1-2024, XBD 11 (General Terminal Interface) | 2024 | the controlling terminal, the foreground process group, the special characters |
-| **XTerm Control Sequences**, as px117's entry (by its digests) | as px117 | what each B case expects xterm to draw, answer or send: the alternate screens, DECSC/SCOSC, DECSTBM, RI, IL/DL/ICH/DCH/ECH, EL/ED, SU/SD, REP, IRM, DECOM, DECAWM, CHT, SGR (the 16, 256 and direct colours, the underline styles), DA1/DA2/DA3, DSR, CPR and DECXCPR, DECRQM, XTVERSION, OSC 10, DECRQSS, XTGETTCAP, DECSCUSR, bracketed paste and focus, the PC-style function keys and their modifiers, OSC 0/2/8/52, DCS, APC, PM and SOS (`tests/mpx7-mux.d/cases.py`) |
+| **XTerm Control Sequences**, as pax#346's entry (by its digests) | as pax#346 | what each B case expects xterm to draw, answer or send: the alternate screens, DECSC/SCOSC, DECSTBM, RI, IL/DL/ICH/DCH/ECH, EL/ED, SU/SD, REP, IRM, DECOM, DECAWM, CHT, SGR (the 16, 256 and direct colours, the underline styles), DA1/DA2/DA3, DSR, CPR and DECXCPR, DECRQM, XTVERSION, OSC 10, DECRQSS, XTGETTCAP, DECSCUSR, bracketed paste and focus, the PC-style function keys and their modifiers, OSC 0/2/8/52, DCS, APC, PM and SOS (`tests/mpx7-mux.d/cases.py`) |
 | the kitty keyboard protocol's query `CSI ? u` | the sequence alone | B4's question whether the console answers it (it does not); no document or source read beyond the sequence |
-| ECMA-48, as px19's entry | 5th ed. | the control functions' names |
+| ECMA-48, as pax#21's entry | 5th ed. | the control functions' names |
 | **Spleen 8x16**, as the font's entry (vendored, BSD-2-Clause) | 2.2.0 | its own glyphs for U+2500-U+257F, U+2190-U+2193, U+E0A0-U+E0A2 and U+E0B0-U+E0B3, taken by `tools/mkfont` through `font/extent.txt`; no other font consulted |
 | wolf-std at `77cf3210a82c93dc05ded987c249bb69e79b0a89` (the org's own, public): `std/term`, `std/process`, `std/signal`, `std/net` and `std/net/unix`, `std/fs` | `77cf3210` | the calls `user/muxwolf` makes and the two it lacks (the wolf-std issues) |
 | wolf 0.2.39, the release archive for x86_64-unknown-linux-gnu, sha256 `53f75d2b2dd79c0532b21920bc9f073098154aa0133caa2405209a1ef2af0457` | 0.2.39 | builds `user/muxwolf` (`tools/mkmuxwolf`) |
@@ -2651,7 +2651,7 @@ other terminal's or multiplexer's. Ubuntu was measured as a black box with the p
 | QEMU 8.2.2 (Ubuntu's `qemu-system-x86`): `-device VGA` with `vgamem_mb=64`, `xres=2560`, `yres=1440`; the i8042; the monitor's `screendump` and `sendkey` | binary | black box: B7 at the target machine's display size; B5's keys typed at the PS/2 keyboard |
 | px123's rows in `tests/mpx5-burrowd` (B19-B27: a terminal over `ssh -t`, its size, a resize, Ctrl-C, Ctrl-\, Ctrl-Z) | px123's branch | cited for A.3, A.4 and B8, not run here |
 | PAX's own `kernel/sched` (`SLOTS`), `kernel/ready`, `kernel/pty`, `kernel/unix`, `kernel/console`, `kernel/screen`, `kernel/user`, `tools/linux-tree`, `tools/ps2-session`, `tools/screen-ref`, `user/elf/vtcases.c`, `tools/mksigwolf` (the probe's builder's shape) | this tree | read and extended |
-## px124 — pid 1 stays: a logout at the console, and a runtime directory for each account (pax#352)
+## pax#466 — pid 1 stays: a logout at the console, and a runtime directory for each account (pax#352)
 
 No init's, getty's, login's, systemd's or any kernel's source was read, and no C library's or shell's. What was:
 
@@ -2677,7 +2677,7 @@ No init's, getty's, login's, systemd's or any kernel's source was read, and no C
   `user/termwolf/tio.S` and `user/install/raw.S` (the membrane's shape), and the wolf runtime's `os_fork` (the
   org's own, wolf-lang's `crates/wolf_rt/src/fork.rs`: the child's table, why a raw fork would be unsound).
 
-## px156 — pid 1 reaps what it is handed, runs the boot's duties once, and records a logout (pax#352)
+## pax#466 — pid 1 reaps what it is handed, runs the boot's duties once, and records a logout (pax#352)
 
 No init's, login's, util-linux's or any kernel's source was read, and no C library's or shell's. What was:
 
@@ -2698,7 +2698,7 @@ No init's, login's, util-linux's or any kernel's source was read, and no C libra
 - Black-box: the shell as pid 1 on a trunk image, which leaves an orphan that ended as a zombie whose parent is 1,
   and runs the hooks, `pax-boot-status record` and sudo's emptying again at `exec /bin/login` (the rows' red take).
 
-## px161 — SMP stage 1: every application processor started, its own state, parked idle
+## pax#484 — SMP stage 1: every application processor started, its own state, parked idle
 
 No kernel's, firmware's or bootloader's source was read: the bootloader is a black box run by its protocol, and its
 processors' parked state was read from QEMU's register dump, not from its code.
@@ -2707,9 +2707,9 @@ processors' parked state was read from QEMU's register dump, not from its code.
 |---|---|---|
 | The Limine protocol, PROTOCOL.md: the MP (Multiprocessor) feature (the request, its x2APIC flag, the response, `struct limine_mp_info`, `goto_address` with release and acquire, `extra_argument`), the Stack Size feature, the x86-64 machine state at entry (base revisions 5 and 6: the local APIC on every processor, the LVT entries masked) | limine-protocol `3a0526b7` (Limine 12.9.1, `boot/limine.pin`) | the request in `boot/start.S`, `kernel/boot_info`'s MP response, `kernel/smp`'s hold and release, `boot/isr.S`'s `pax_ap_hold` and `pax_ap_entry` |
 | Limine's CONFIG.md | v12.9.1 | that no configuration option turns the MP feature off: `nosmp` is the kernel's word |
-| Intel SDM vol. 2: SWAPGS, SYSCALL, SYSRET, IRET, RDMSR, WRMSR, LGDT, LTR, LIDT, MOV to CR3, XSETBV, HLT (and what ends it with interrupts off), STI's shadow | as px09's and kw10's entries | the GS step at every change of ring, the application processor's hold, entry and idle |
-| Intel SDM vol. 3A §2.5 (CR0, CR4), §2.6 (XCR0), §3.4.4 (FS and GS bases in 64-bit mode), §5.8.8 (SYSCALL and SYSRET, the window before the stack switch), §6.7.1 (the NMI's blocking until IRET), §6.14.1 (the 64-bit interrupt gate), §6.14.5 (the interrupt stack table), §7.7 (the 64-bit TSS), §9.4 (INIT, wait-for-SIPI), §11.4-§11.6 (the local APIC, the ICR, NMI and INIT delivery), §11.5.4 (its timer), §11.9 (the spurious vector), §11.12 (x2APIC: the ICR as one MSR, xAPIC to x2APIC directly) | as px76's and kw10's entries | per-processor GDT, TSS and IST stacks, the control state an application processor takes from the boot processor, its tick, the hold's gate and its one NMI, INIT for a processor not run, the NMI the test sends |
-| Intel SDM vol. 4: IA32_GS_BASE (0xC0000101), IA32_KERNEL_GS_BASE (0xC0000102), IA32_EFER, STAR, LSTAR, FMASK, IA32_APIC_BASE | as px09's entry | the GS bases each ring sees, and the MSRs mirrored |
+| Intel SDM vol. 2: SWAPGS, SYSCALL, SYSRET, IRET, RDMSR, WRMSR, LGDT, LTR, LIDT, MOV to CR3, XSETBV, HLT (and what ends it with interrupts off), STI's shadow | as pax#12's and pax#7's entries | the GS step at every change of ring, the application processor's hold, entry and idle |
+| Intel SDM vol. 3A §2.5 (CR0, CR4), §2.6 (XCR0), §3.4.4 (FS and GS bases in 64-bit mode), §5.8.8 (SYSCALL and SYSRET, the window before the stack switch), §6.7.1 (the NMI's blocking until IRET), §6.14.1 (the 64-bit interrupt gate), §6.14.5 (the interrupt stack table), §7.7 (the 64-bit TSS), §9.4 (INIT, wait-for-SIPI), §11.4-§11.6 (the local APIC, the ICR, NMI and INIT delivery), §11.5.4 (its timer), §11.9 (the spurious vector), §11.12 (x2APIC: the ICR as one MSR, xAPIC to x2APIC directly) | as pax#236's and pax#7's entries | per-processor GDT, TSS and IST stacks, the control state an application processor takes from the boot processor, its tick, the hold's gate and its one NMI, INIT for a processor not run, the NMI the test sends |
+| Intel SDM vol. 4: IA32_GS_BASE (0xC0000101), IA32_KERNEL_GS_BASE (0xC0000102), IA32_EFER, STAR, LSTAR, FMASK, IA32_APIC_BASE | as pax#12's entry | the GS bases each ring sees, and the MSRs mirrored |
 | QEMU's monitor (`stop`, `cont`, `info registers -a`) | QEMU 8.2.2, run | every processor's RIP, RSP, GS, GDT, TR, IDT, CR0, CR3, CR4 and EFER from outside the guest, for tests/mpx6-cpus |
 | The processor census (`tests/mpx6-cpus.d/inventory.json`, `protections.json`), and PAX's own `kernel/gdt`, `kernel/idt`, `kernel/apic`, `kernel/timer`, `kernel/interrupts`, `kernel/sched`, `kernel/procfs`, `kernel/cpus`, `boot/isr.S`, `boot/user.S`, `boot/sched.S`, `tests/mpx6-cpus` | this tree | read and extended |
 
