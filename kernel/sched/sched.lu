@@ -5785,7 +5785,7 @@ pub fn trace_bind(s: u64, seized: bool, options: u64, privileged: bool) {
 /// set-ID exec's bits: one made by PTRACE_TRACEME, or by an attach from a
 /// caller without privilege (trace_state's PRIVILEGED).
 pub fn traced_without_privilege(s: u64) -> bool {
-    tracer_of(s) != 0 && trace_state.control(s) & trace_state.PRIVILEGED == 0
+    tracer_of(s) != 0
 }
 
 pub fn trace_interrupt(s: u64) {
