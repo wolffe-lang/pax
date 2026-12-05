@@ -1,0 +1,12 @@
+# notes/syscall-boundaries/rig/red.manifest — the rows' take before any fix (take.sh): U12's judges and the census,
+# U12 on both tiers and both firmwares, and mpx5-sudo's native build and native boots on both firmwares (the
+# sidtrace session among them; no container sides, so P1 says SKIP by name). A row's FAIL line reaches the record
+# at column 0.
+floor 35
+rig lib.sh committed=../../..:HEAD:notes/syscall-boundaries/rig/lib.sh
+rig red.manifest committed=../../..:HEAD:notes/syscall-boundaries/rig/red.manifest
+step selftest image=localhost/px75-ubuntu:2 tools=python3 script=step.sh -- selftest
+step u12-native image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3,cc,clang,curl script=step.sh -- u12 --tiers native --firmwares bios uefi
+step u12-release image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3,cc,clang,curl script=step.sh -- u12 --tiers release --firmwares bios uefi
+step sudo-build image=localhost/px75-ubuntu:2 tools=cc,clang,readelf,python3,git,curl script=step.sh -- sudo-build --tier native
+step sudo-boot needs=sudo-build image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3 script=step.sh -- sudo-boot --tier native --firmware both

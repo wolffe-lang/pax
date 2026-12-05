@@ -939,11 +939,19 @@ at fixed addresses.
 | `user/` | `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)`; any other argument is -EINVAL; `PR_GET_NO_NEW_PRIVS` answers it |
 | `procfs/` | `NoNewPrivs` in `status` |
 
-- A traced exec of a set-ID file (the tracer without privilege leaves the
-  bits ignored) and an owner's `ptrace` attach to a process that ran one
-  (refused: not dumpable) wait for px102's ptrace: `tests/mpx5-sudo` says
-  `SKIP` by name until the base carries it. `cred.exec_ids`' `ignored` is
-  where the first plugs in.
+- A traced exec of a set-ID file (pax#436): `run_file` passes `ignored` when
+  the thread is traced by a trace made with PTRACE_TRACEME, or by
+  PTRACE_ATTACH or PTRACE_SEIZE from a caller without privilege
+  (`sched.traced_without_privilege`; the trace's PRIVILEGED bit,
+  kernel/trace_state, set at the attach and handed on to the children it
+  follows); the trace and its exec stop go on, and AT_SECURE is reckoned from
+  the ids the bits would have given, as a real Linux says
+  (`tests/mpx5-sudo.d/linux/sidtrace.txt`, the `sidtrace` session). An
+  owner's `ptrace` attach to a process that ran a set-ID file is refused (not
+  dumpable), the same session's attach-after-setid. PTRACE_TRACEME asks
+  `files.may_trace_me`: the attach rule without its dumpable test, since a
+  real Linux takes TRACEME from a child that is not dumpable (the same
+  recording's traced-user cases).
 - Capabilities are not modelled: root is the effective user id 0 (R9), so a
   process whose saved set-user-ID is 0 reads Linux's full masks in `status`.
 

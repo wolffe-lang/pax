@@ -33,6 +33,17 @@
 #   Linux 7.2.4 booted under QEMU with the same program as init, so
 #   fs.suid_dumpable is the kernel's default 0), every line.
 #
+#   sidtrace (user/elf/sid.c's `traced` mode, pax#436): the same program,
+#   run as root, makes a set-user-ID root copy and a set-user-ID and
+#   set-group-ID one, and execs each under a tracer: PTRACE_TRACEME with a
+#   user's tracer (with and without no_new_privs) and with root's, then
+#   PTRACE_SEIZE by a user and by root before the exec; the tracer says the
+#   exec stop, its PTRACE_CONT and the end; then a user's PTRACE_ATTACH to
+#   its own child after that child exec'd a set-ID file. Held to a real
+#   Linux's recording (tests/mpx5-sudo.d/linux/sidtrace.txt: Linux
+#   6.12.118, Debian 13's build, booted under QEMU as a black box by the
+#   boundary rows' record-linux.sh), every line.
+#
 #   The typed sessions (px106): pw, login, login-max, login-first, each an
 #   image whose /etc/shadow holds passwords the suite makes at run time
 #   (root's, pax's and bob's; lobo locked; login-first has no shadow at
@@ -108,10 +119,20 @@
 #     P9 the second sudo in session A, inside the timeout, is not asked;
 #        with T1, T2 (the first one asked) and T4.
 #
-# Two rows are not run yet and say SKIP by name, at column 0, with their
-# reason: a traced exec of a set-ID file, and a ptrace attach after a
-# set-ID exec. The kernel's traced-exec hook is not done: the exec path
-# (process.lu) consults no tracer when it asks which ids a program gets.
+# The sidtrace session's rows, each its cases' lines (`h TAG:` and the
+# tracer's) held to the same lines of Linux's recording:
+#   traced-exec-setid       a user's PTRACE_TRACEME tracer: the set-ID bits
+#                           ignored (the ids stay the user's, AT_SECURE 1),
+#                           the exec stop and the trace kept (traced-user-u0,
+#                           traced-user-ug)
+#   traced-exec-setid-root  the same under root's PTRACE_TRACEME
+#                           (traced-root-u0, traced-root-ug)
+#   traced-exec-setid-nnp   with no_new_privs too (traced-user-nnp-u0)
+#   seized-exec-setid       PTRACE_SEIZE before the exec: a user's refused,
+#                           root's kept, its exec event stop, the bits
+#                           honoured (seized-user-u0, seized-root-u0)
+#   attach-after-setid      a user's attach to its child once the child ran
+#                           a set-ID file: refused (attach-after-setid)
 #
 # Assertions, per tier, firmware and session:
 #   S0 build: kmain_console built, the programs static, the images made.
@@ -150,7 +171,7 @@ case $only in ''|build|linux|auth) ;; *) die "--only takes build, linux or auth"
 [ "$only" != auth ] || [ -n "$images" ] || die "--only auth needs --images DIR (a build's: its bin/ and pw/)"
 need readelf python3
 
-SESSIONS="sid sudo"
+SESSIONS="sid sudo sidtrace"
 TYPED="pw login login-max login-first admin login-trap"
 PROBED="sudotty"
 ref=$here/mpx5-sudo.d/linux
@@ -172,7 +193,7 @@ enc = lambda x: ''.join(a[(x >> (6 * i)) & 63] for i in range(5))
 print('$7$' + a[v['N_LOG2']] + enc(v['R']) + enc(v['P']))
 PY
 }
-run_of() { case $1 in sid) echo "/bin/sid /t/sid" ;; sudo) echo "/bin/sid sudo" ;; esac; }
+run_of() { case $1 in sid) echo "/bin/sid /t/sid" ;; sudo) echo "/bin/sid sudo" ;; sidtrace) echo "/bin/sid traced /t/sid" ;; esac; }
 init_of() { echo sid; }
 
 static_ok() {
@@ -385,7 +406,7 @@ if [ -z "$images" ]; then
     fi
     for s in $SESSIONS; do
         run_of "$s" > "$work/$s.run"
-        if [ "$s" = sid ]; then
+        if [ "$s" = sid ] || [ "$s" = sidtrace ]; then
             [ -f "$ref/$s.txt" ] || why+=" no recording $s.txt;"
             files=("/bin/sid=$work/bin/sid:755" "/t/:777")
         else
@@ -441,10 +462,6 @@ if [ "$only" = auth ]; then
     exit "$fail"
 fi
 
-# Not run yet: the kernel's traced-exec hook, a tracer driver in user/elf/sid.c and a Linux re-record of sid.txt.
-say "SKIP traced-exec-setid reason=the kernel's traced-exec hook is not done (the exec path consults no tracer): a traced exec of a set-ID file stays unprivileged"
-say "SKIP attach-after-setid reason=the kernel's traced-exec hook is not done (the exec path consults no tracer): an owner's attach to a process that ran a set-ID file is refused"
-
 mkdir -p "$PAX_BUILD"
 : > "$runs"
 for leg in $legs; do
@@ -476,9 +493,28 @@ for leg in $legs; do
                  on { i = match($0, /user: [^ ]+ pid [0-9]+ /); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
             why=
             want=$ref/$s.txt what="a real Linux's recording"
-            if [ "$s" != sid ]; then want=$here/mpx5-sudo.d/$s.pax what="tests/mpx5-sudo.d/$s.pax (PAX's own)"; fi
+            if [ "$s" != sid ] && [ "$s" != sidtrace ]; then want=$here/mpx5-sudo.d/$s.pax what="tests/mpx5-sudo.d/$s.pax (PAX's own)"; fi
             cmp -s "$want" "$out" || why+=" the session differs from $what ($(diff "$want" "$out" | grep -c '^>') lines): $(diff "$want" "$out" | head -n 12 | cut -c1-300 | tr '\n' '|');"
             [ -z "$why" ] && say "PASS S1 $id: $(wc -l < "$out" | tr -d ' ') lines byte-identical to $what" || bad "S1 $id:$why"
+            # pax#436: the sidtrace session's rows, each its cases' lines held to the same lines of Linux's recording
+            if [ "$s" = sidtrace ]; then
+                for row in traced-exec-setid traced-exec-setid-root traced-exec-setid-nnp seized-exec-setid attach-after-setid; do
+                    case $row in
+                        traced-exec-setid) tags="traced-user-u0 traced-user-ug" ;;
+                        traced-exec-setid-root) tags="traced-root-u0 traced-root-ug" ;;
+                        traced-exec-setid-nnp) tags="traced-user-nnp-u0" ;;
+                        seized-exec-setid) tags="seized-user-u0 seized-root-u0" ;;
+                        attach-after-setid) tags="attach-after-setid" ;;
+                    esac
+                    w=$(awk -v tags=" $tags " '{ t = $2; sub(/:$/, "", t) } index(tags, " " t " ")' "$want")
+                    g=$(awk -v tags=" $tags " '{ t = $2; sub(/:$/, "", t) } index(tags, " " t " ")' "$out")
+                    if [ -n "$w" ] && [ "$w" = "$g" ]; then
+                        say "PASS $row $id: $(printf '%s\n' "$g" | wc -l | tr -d ' ') lines as Linux's ($tags)"
+                    else
+                        bad "$row $id: $(diff <(printf '%s\n' "$w") <(printf '%s\n' "$g") | grep '^[<>]' | head -n 6 | cut -c1-240 | tr '\n' '|')"
+                    fi
+                done
+            fi
             why=
             grep -qx "PAX: init /bin/$(init_of "$s") ended with status 0; nothing left to run" "$norm" \
                 || why+=" no 'PAX: init /bin/$(init_of "$s") ended with status 0' ($(grep -m1 '^PAX: init ' "$norm"));"

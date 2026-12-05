@@ -1,0 +1,10 @@
+# notes/syscall-boundaries/rig/green-b.manifest — the final head, second take (take.sh): tests/mpx5-sudo whole, its
+# build on both tiers, its container sides, its boots native and release, BIOS and UEFI (the sidtrace session among them).
+floor 35
+rig lib.sh committed=../../..:HEAD:notes/syscall-boundaries/rig/lib.sh
+rig green-b.manifest committed=../../..:HEAD:notes/syscall-boundaries/rig/green-b.manifest
+rig ../../px106/rig/docker-like committed=../../..:HEAD:notes/px106/rig/docker-like
+step sudo-build image=localhost/px75-ubuntu:2 tools=cc,clang,readelf,python3,git,curl script=step.sh -- sudo-build --tier both
+step sudo-auth needs=sudo-build tools=python3,taskset,readelf script=step.sh -- sudo-auth
+step sudo-boot-native needs=sudo-build image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3 script=step.sh -- sudo-boot --tier native --firmware both
+step sudo-boot-release needs=sudo-build image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3 script=step.sh -- sudo-boot --tier release --firmware both

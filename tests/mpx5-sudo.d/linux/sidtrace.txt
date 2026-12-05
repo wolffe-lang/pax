@@ -1,0 +1,22 @@
+sid traced: start
+file u0: 4755 0:0
+file ug: 6755 2000:3000
+h traced-user-u0: uid 0 1000 1000 1000 fs 1000 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 1 | nnp 0 (0) | CapPrm 0000000000000000 CapEff 0000000000000000 | /proc/self 1000:1000 status 1000:1000
+trace traced-user-u0: stop 1407 cont 0 end 0
+h traced-user-ug: uid 0 1000 1000 1000 fs 1000 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 1 | nnp 0 (0) | CapPrm 0000000000000000 CapEff 0000000000000000 | /proc/self 1000:1000 status 1000:1000
+trace traced-user-ug: stop 1407 cont 0 end 0
+h traced-user-nnp-u0: uid 0 1000 1000 1000 fs 1000 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 0 | dumpable 1 | nnp 1 (1) | CapPrm 0000000000000000 CapEff 0000000000000000 | /proc/self 1000:1000 status 1000:1000
+trace traced-user-nnp-u0: stop 1407 cont 0 end 0
+h traced-root-u0: uid 0 1000 1000 1000 fs 1000 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 1 | nnp 0 (0) | CapPrm 0000000000000000 CapEff 0000000000000000 | /proc/self 1000:1000 status 1000:1000
+trace traced-root-u0: stop 1407 cont 0 end 0
+h traced-root-ug: uid 0 1000 1000 1000 fs 1000 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 1 | nnp 0 (0) | CapPrm 0000000000000000 CapEff 0000000000000000 | /proc/self 1000:1000 status 1000:1000
+trace traced-root-ug: stop 1407 cont 0 end 0
+seize seized-user-u0: -1
+h seized-user-u0: uid 0 1000 0 0 fs 0 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 0 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:1000 status 0:0
+seize seized-user-u0: end 0
+h seized-root-u0: uid 0 1000 0 0 fs 0 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 0 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:1000 status 0:0
+seize seized-root-u0: stop 263551 cont 0 end 0
+h attach-after-setid: uid 0 1000 0 0 fs 0 | gid 0 1000 1000 1000 fs 1000 | groups 0 [] | secure 1 | dumpable 0 | nnp 0 (0) | CapPrm 000001ffffffffff CapEff 000001ffffffffff | /proc/self 0:1000 status 0:0
+attach attach-after-setid: -1
+attach attach-after-setid: end 0
+sid: done

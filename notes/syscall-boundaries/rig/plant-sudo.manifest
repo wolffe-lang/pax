@@ -1,0 +1,7 @@
+# notes/syscall-boundaries/rig/plant-sudo.manifest — a plant of a sidtrace row (take.sh, --base FINAL --plant ROW):
+# tests/mpx5-sudo's native build and native boots, BIOS and UEFI (no container sides: P1 says SKIP by name).
+floor 35
+rig lib.sh committed=../../..:HEAD:notes/syscall-boundaries/rig/lib.sh
+rig plant-sudo.manifest committed=../../..:HEAD:notes/syscall-boundaries/rig/plant-sudo.manifest
+step sudo-build image=localhost/px75-ubuntu:2 tools=cc,clang,readelf,python3,git,curl script=step.sh -- sudo-build --tier native
+step sudo-boot needs=sudo-build image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3 script=step.sh -- sudo-boot --tier native --firmware both

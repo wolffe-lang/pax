@@ -1,0 +1,6 @@
+# notes/syscall-boundaries/rig/plant-w.manifest — a plant of a W row (take.sh, --base FINAL --plant ROW): U12's W
+# rows, native, BIOS and UEFI.
+floor 35
+rig lib.sh committed=../../..:HEAD:notes/syscall-boundaries/rig/lib.sh
+rig plant-w.manifest committed=../../..:HEAD:notes/syscall-boundaries/rig/plant-w.manifest
+step u12-w image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3,cc,clang,curl script=step.sh -- u12 --rows W --tiers native --firmwares bios uefi

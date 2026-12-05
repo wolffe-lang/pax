@@ -704,14 +704,33 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
     // Top down: the extended state (and its closing word), 64-aligned;
     // then siginfo, ucontext and the return address, with (rsp + 8) % 16
     // == 0 at the handler's first instruction.
-    var sp = word(f, W_RSP) - RED_ZONE
+    // pax#438: a frame the process's own values cannot place ends it by
+    // SIGSEGV (the caller's `die`), as a real Linux's delivery does
+    // (tests/mpx3-user.d/boundaries/linux.txt: W3, W4, W6), never a trap
+    // in the kernel: a handler that is not a user address (its IRETQ would
+    // fault in ring 0), a stack pointer with no room for the red zone below
+    // it or outside the user half, an alternate stack not in the user half
+    // (`sigaltstack` takes any range, as Linux's does).
+    if handler >= paging.USER_TOP {
+        return false
+    }
+    let rsp = word(f, W_RSP)
+    var sp: u64 = 0
     // px24: a handler installed with SA_ONSTACK runs on the thread's
     // alternate stack, from its top, unless the thread is on it already
     // (sigaltstack(2)).
     let (asp, asz) = sched.self_altstack()
-    let on_alt = asz != 0 && word(f, W_RSP) > asp && word(f, W_RSP) - asp <= asz
+    let on_alt = asz != 0 && rsp > asp && rsp - asp <= asz
     if flags & SA_ONSTACK != 0 && asz != 0 && !on_alt {
+        if !uaccess.in_user(asp, asz) {
+            return false
+        }
         sp = asp + asz
+    } else {
+        if rsp < RED_ZONE || rsp >= paging.USER_TOP {
+            return false
+        }
+        sp = rsp - RED_ZONE
     }
     var fp: u64 = 0
     if fb != 0 {

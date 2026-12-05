@@ -1,0 +1,9 @@
+# notes/syscall-boundaries/rig/green-a.manifest — the final head, first take (take.sh): the planner, the judges and
+# the census, tests/mpx3-user whole (U0-U12) and tests/mpx5-trace, native and release, BIOS and UEFI.
+floor 35
+rig lib.sh committed=../../..:HEAD:notes/syscall-boundaries/rig/lib.sh
+rig green-a.manifest committed=../../..:HEAD:notes/syscall-boundaries/rig/green-a.manifest
+step ci-plan image=localhost/px75-ubuntu:2 tools=python3 script=step.sh -- ci-plan
+step selftest image=localhost/px75-ubuntu:2 tools=python3 script=step.sh -- selftest
+step mpx3-user image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3,cc,clang,nm,objdump,curl script=step.sh -- mpx3-user --tier both --firmware both
+step mpx5-trace image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3,cc,clang,curl script=step.sh -- mpx5-trace --tier both --firmware both

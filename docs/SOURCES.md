@@ -2737,3 +2737,18 @@ document, and are run unmodified with them.
 | `wolffe-lang/lair` `a3d39ae29854f8ae970fe28bb7b9a9ab3c20a3f8`: `tools/fetch-toolchain`, `tools/lib-toml.sh`, `wolf-toolchain.toml` | the pin | `LAIR_ARCHIVE_DIR` and the archive names it looks for there (`<name>-<version>-<target>.tar.gz`), its digest check either way, `host_target` and `toml_value` (which tools/mkgames calls to name and hold the archives as the engine does), and its std fetch, which has no local source (lair#44) |
 | PAX's own `tools/fetch-retry`, `tests/fetch-retry-selftest` (R9, R11, U9) and the games build's log in the head record of the games' move | this tree | where a source fetch and a download must go, and what a games build fetched before this change (lair 3 times, each archive 3 times, wolf-std 3 times) |
 | git's own documentation of `uploadpack.allowAnySHA1InWant` (`git help config`) | git 2.50 | a fetch by commit from the cache's bare repository, which a ref there also allows |
+
+## Syscall boundaries: a traced set-ID exec, an address that cannot be written, all-or-nothing user copies, bounded values
+
+No kernel's or C library's source was read. The rules come from the manual pages below and, where they leave the
+answer open, from a real Linux run as a black box: the same witnesses booted on it under QEMU, their lines recorded
+and the rows held to them.
+
+| source | version | read, for |
+|---|---|---|
+| execve(2), ptrace(2) (PTRACE_TRACEME, PTRACE_ATTACH, PTRACE_SEIZE, PTRACE_O_TRACEEXEC), credentials(7), getauxval(3) | Linux man-pages 6.x | the set-ID bits under a trace, the exec stop, AT_SECURE; the attach rule's tests (ptrace(2)'s access-mode section), of which PTRACE_TRACEME keeps the privilege and ids ones; sid's traced cases |
+| recvfrom(2), recvmsg(2), ip(7), udp(7), accept(2), getsockname(2) | Linux man-pages 6.x | the address cut to the length, the full length reported, EFAULT for an address that cannot be written |
+| sigaction(2), sigaltstack(2), signal(7), clone(2) (clone3), syscall(2), the x86-64 System V ABI | Linux man-pages 6.x; the ABI | the red zone, the alternate stack, the handler, clone3's stack and size; the witnesses' raw calls |
+| mount(2), netdevice(7) (SIOCGIFFLAGS, SIOCSIFFLAGS), uname(2), wait4(2), reboot(2) | Linux man-pages 6.x | the recording's own init (`tests/mpx3-user.d/boundaries/lininit.c`) |
+| Linux 6.12.118, Debian 13's build (`vmlinuz-6.12.118+deb13-amd64`, sha256 `ede9b39e4d23c1e27b2e26540f6eecdeec1715e088edf3d499b41b0109bdeda4`), one processor under QEMU with KVM | binary | black box: `tests/mpx3-user.d/boundaries/linux.txt` (W1, W3 to W6, clone3's shapes) and `tests/mpx5-sudo.d/linux/sidtrace.txt` (sid's traced cases), by `record-linux.sh` |
+| PAX's own `kernel/uaccess`, `kernel/socket`, `kernel/signal`, `kernel/process`, `kernel/cred`, `kernel/files` (the attach rule), `kernel/trace`, `kernel/trace_state`, `kernel/sched` (the trace's binding), `kernel/paging`, `user/elf/sid.c`, `tests/mpx3-user`, `tests/mpx5-sudo`, `tests/mpx6-smp.d/mm-census.py` | this tree | read and extended |

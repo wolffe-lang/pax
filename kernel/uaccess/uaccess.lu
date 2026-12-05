@@ -153,68 +153,64 @@ fn copy_in_held(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
 }
 
 /// Write `n` zero bytes at user address `va` (checked by the caller with
-/// `writable`).
+/// `writable`). px166 (stage 3a, unit 2): checked again under the mm word,
+/// since a sibling's unmap may have come between the caller's check and
+/// now; pax#437: the whole range, before any byte moves, so a range that
+/// is no longer writable throughout is left as it is (all or nothing, as
+/// `copy_out`).
 fn zero_held(pml4: u64, va: u64, n: u64) {
+    if !writable_held(pml4, va, n) {
+        return
+    }
     var i: u64 = 0
     while i < n {
         let room = PAGE - (va + i) % PAGE
         let k = if n - i < room { n - i } else { room }
-        // px166 (stage 3a, unit 2): checked again under the mm word (a
-        // sibling's unmap may have come between the caller's check and now)
-        if page_ok(pml4, (va + i) & !(PAGE - 1), true) {
-            // # Safety: [kaddr, kaddr + k) is the part of a page just checked
-            // writable, through the HHDM.
-            unsafe { pax_tree_zero(kaddr(pml4, va + i), k) }
-        }
+        // # Safety: [kaddr, kaddr + k) is the part of a page just checked
+        // writable, through the HHDM.
+        unsafe { pax_tree_zero(kaddr(pml4, va + i), k) }
         i += k
     }
 }
 
 /// Write the low `width` bytes of `v` little-endian at user address `va`
 /// (checked by the caller with `writable`; the bytes may cross a page).
+/// Checked again whole under the mm word, as `zero`: all or nothing.
 fn put_held(pml4: u64, va: u64, v: u64, width: u64) {
+    if !writable_held(pml4, va, width) {
+        return
+    }
     var i: u64 = 0
     var x = v
     while i < width {
-        if page_ok(pml4, (va + i) & !(PAGE - 1), true) { // px166: as `zero`
-            // # Safety: as `zero`.
-            unsafe { (kaddr(pml4, va + i) as *u8).write_volatile((x & 0xff) as u8) }
-        }
+        // # Safety: a byte of a range just checked writable.
+        unsafe { (kaddr(pml4, va + i) as *u8).write_volatile((x & 0xff) as u8) }
         x = x >> 8
         i += 1
     }
 }
 
 /// The 8-byte little-endian word at user address `va` (checked by the
-/// caller with `readable`).
+/// caller with `readable`). Checked again whole under the mm word, as
+/// `zero`: 0 unless every byte is readable.
 fn get64_held(pml4: u64, va: u64) -> u64 {
-    var v: u64 = 0
-    var i: u64 = 8
-    while i > 0 {
-        i -= 1
-        var b: u8 = 0
-        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // px166: as `zero`; read as 0 when gone
-            // # Safety: a byte of a page just checked readable.
-            b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
-        }
-        v = (v << 8) | b as u64
-    }
-    v
+    get_held(pml4, va, 8)
 }
 
 /// The `width` bytes (1-8) at user address `va`, little-endian (checked
 /// by the caller with `readable`; the bytes may cross a page). px13's
-/// TCSETS reads `struct termios` this way.
+/// TCSETS reads `struct termios` this way. Checked again whole under the
+/// mm word, as `zero`: 0 unless every byte is readable.
 fn get_held(pml4: u64, va: u64, width: u64) -> u64 {
+    if !readable_held(pml4, va, width) {
+        return 0
+    }
     var v: u64 = 0
     var i: u64 = width
     while i > 0 {
         i -= 1
-        var b: u8 = 0
-        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // px166: as `zero`; read as 0 when gone
-            // # Safety: a byte of a page just checked readable.
-            b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
-        }
+        // # Safety: a byte of a range just checked readable.
+        let b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
         v = (v << 8) | b as u64
     }
     v

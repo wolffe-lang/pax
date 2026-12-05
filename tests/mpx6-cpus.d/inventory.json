@@ -751,42 +751,42 @@
   [
     "global",
     "kernel/files/files.lu",
-    7134,
+    7150,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7135,
+    7151,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7136,
+    7152,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7137,
+    7153,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7138,
+    7154,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7139,
+    7155,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -1519,6 +1519,13 @@
     "let saved = sync.irq_save()"
   ],
   [
+    "mapping-change",
+    "kernel/kmain_uaccess.lu",
+    140,
+    "kmain",
+    "if !paging.protect_user(p, VA + 2 * PAGE, paging.NX) {"
+  ],
+  [
     "lock",
     "kernel/kmain_user.lu",
     64,
@@ -1836,21 +1843,21 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    893,
+    896,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1273,
+    1276,
     "drop_unborn",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1565,
+    1589,
     "fork",
     "let _freed = paging.free_user(space)"
   ],

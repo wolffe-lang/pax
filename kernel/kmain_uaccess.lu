@@ -1,0 +1,154 @@
+//! member: false
+// kmain_uaccess.lu — the user-copy helpers' own rows (tests/mpx3-user's U12, through
+// tests/mpx3-user.d/boundaries/rows.py): kernel/uaccess's `put`, `zero`, `get` and `get64` called directly on
+// pages this kernel owns, in a space of its own that is never the live one (so no lock is taken and no page is
+// backed on touch). Two frames, every byte 0xa5 before each case: frame A mapped read-write at VA, frame B mapped
+// at VA + 2 pages, read-only for user mode and then supervisor-only; nothing at VA + 1 page.
+//
+//   UACCESS-positive  each helper on frame A moves its bytes; `get` and `get64` read frame B while it is read-only
+//   UACCESS-refusal   each helper on the kernel half (frame A's own HHDM address), a non-canonical address, the
+//                     unmapped page, frame B read-only (`put` and `zero`) and frame B supervisor-only: no byte of
+//                     either frame changes, and a refused read gives 0
+//   UACCESS-straddle  each helper on a range from frame A's last bytes into the unmapped page: nothing moves, and
+//                     the read gives 0 (the helpers check a range whole, as `copy_in` and `copy_out` do)
+// Each row is one line, `PASS ROW` or `FAIL ROW` with what differed, then `halt`.
+//
+// Written from PAX's own kernel/uaccess and kernel/paging; no other kernel's source.
+use frames
+use interrupts
+use log
+use paging
+use panic
+use serial
+use uaccess
+
+const VA: u64 = 0x400000
+const PAGE: u64 = 4096
+const FILL: u64 = 0xa5
+
+fn fill(pa: u64) {
+    let base = pa + frames.hhdm()
+    var i: u64 = 0
+    while i < PAGE {
+        // # Safety: a frame this kernel took from the allocator, through the HHDM.
+        unsafe { ((base + i) as *u8).write_volatile(FILL as u8) }
+        i += 1
+    }
+}
+
+/// The offset of the first byte of frame `pa` that is not 0xa5, or PAGE.
+fn changed(pa: u64) -> u64 {
+    let base = pa + frames.hhdm()
+    var i: u64 = 0
+    while i < PAGE {
+        // # Safety: as `fill`.
+        let b = unsafe { ((base + i) as *u8).read_volatile() }
+        if b as u64 != FILL {
+            return i
+        }
+        i += 1
+    }
+    PAGE
+}
+
+fn verdict(row: str, ok: bool, why: str, at: u64) {
+    if ok {
+        log.put("PASS ")
+        log.line(row)
+    } else {
+        log.put("FAIL ")
+        log.put(row)
+        log.put(": ")
+        log.put(why)
+        log.put(" ")
+        log.hex(at)
+        log.end()
+    }
+}
+
+/// Each helper at `va` (8 bytes; a read must give 0), frames A and B refilled first and checked after: the
+/// first failure's reason, or "".
+fn refused(p: u64, a: u64, b: u64, va: u64, writes: bool, reads: bool) -> str {
+    if writes {
+        fill(a)
+        fill(b)
+        uaccess.put(p, va, 0x1122334455667788, 8)
+        if changed(a) != PAGE || changed(b) != PAGE {
+            return "put moved bytes at"
+        }
+        uaccess.zero(p, va, 8)
+        if changed(a) != PAGE || changed(b) != PAGE {
+            return "zero moved bytes at"
+        }
+    }
+    if reads {
+        fill(a)
+        fill(b)
+        if uaccess.get(p, va, 8) != 0 {
+            return "get read bytes at"
+        }
+        if uaccess.get64(p, va) != 0 {
+            return "get64 read bytes at"
+        }
+    }
+    ""
+}
+
+export fn kmain() {
+    serial.init()
+    interrupts.start()
+    frames.start()
+    let live = paging.start()
+    let p = paging.new_space(live)
+    if p == 0 {
+        panic.fail("uaccess test: no space", 0)
+    }
+    let a = frames.alloc() else |_| { panic.fail("uaccess test: no frame", 0) }
+    let b = frames.alloc() else |_| { panic.fail("uaccess test: no frame", 1) }
+    let _ma = paging.map_user(p, VA, a, paging.RW | paging.NX) else |_| { panic.fail("uaccess test: map A", 0) }
+    let _mb = paging.map_user(p, VA + 2 * PAGE, b, paging.NX) else |_| { panic.fail("uaccess test: map B", 0) }
+    log.line("uaccess test: two frames in a space of its own")
+
+    // UACCESS-positive: frame A's bytes moved, frame B read while read-only.
+    fill(a)
+    fill(b)
+    uaccess.put(p, VA + 8, 0x1122334455667788, 8)
+    uaccess.zero(p, VA + 16, 8)
+    let g = uaccess.get(p, VA + 8, 8)
+    let g64 = uaccess.get64(p, VA + 16)
+    let gb = uaccess.get64(p, VA + 2 * PAGE)
+    let pos = g == 0x1122334455667788 && g64 == 0 && gb == 0xa5a5a5a5a5a5a5a5 && changed(a) == 8 && changed(b) == PAGE
+    verdict("UACCESS-positive", pos, "got", g)
+
+    // UACCESS-refusal: the kernel half, a non-canonical address, the unmapped page, B read-only (writes),
+    // then B supervisor-only (every helper).
+    var why = refused(p, a, b, a + frames.hhdm(), true, true)
+    var at = a + frames.hhdm()
+    if why.len == 0 {
+        why = refused(p, a, b, 0x8000000000000000, true, true)
+        at = 0x8000000000000000
+    }
+    if why.len == 0 {
+        why = refused(p, a, b, VA + PAGE, true, true)
+        at = VA + PAGE
+    }
+    if why.len == 0 {
+        why = refused(p, a, b, VA + 2 * PAGE, true, false)
+        at = VA + 2 * PAGE
+    }
+    if why.len == 0 {
+        if !paging.protect_user(p, VA + 2 * PAGE, paging.NX) {
+            panic.fail("uaccess test: protect B", 0)
+        }
+        why = refused(p, a, b, VA + 2 * PAGE, true, true)
+        at = VA + 2 * PAGE
+    }
+    verdict("UACCESS-refusal", why.len == 0, why, at)
+
+    // UACCESS-straddle: frame A's last 4 bytes and the unmapped page's first 4.
+    let s = refused(p, a, b, VA + PAGE - 4, true, true)
+    verdict("UACCESS-straddle", s.len == 0, s, VA + PAGE - 4)
+
+    log.line("halt")
+    panic.halt()
+}

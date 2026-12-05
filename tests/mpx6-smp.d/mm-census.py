@@ -66,7 +66,7 @@ HELD = {
     ('uaccess', 'page_ok'): 'kernel/uaccess\'s public functions take the word around their checks and copies',
     ('uaccess', 'kaddr'): 'as page_ok',
 }
-TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched)\.lu$')
+TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched|uaccess)\.lu$')  # kmain_uaccess: a space of its own, never live
 # amendment 11: the memory call's entry (kernel/user's `mm_take_entry`) and `sched.mm_try`, which takes the word or
 # says it is busy, are takes too
 TAKE = re.compile(r'(?<![\w.])(?:sched\.)?(?:mm_take(?:_end|_live|_entry)?|mm_try)\(')

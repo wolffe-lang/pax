@@ -226,7 +226,9 @@ fn pokeuser(s: u64, addr: u64, data: u64) -> u64 {
 pub fn call(req: u64, pid: u64, addr: u64, data: u64) -> u64 {
     if req == 0 {
         let parent = sched.proc_slot(sched.self_ppid())
-        if parent == sched.SLOTS || !files.may_trace_mode(sched.proc_area(parent), sched.proc_area(sched.self_slot()), true) { return EPERM }
+        // pax#436: the attach rule without its dumpable test (`files.may_trace_me`);
+        // the set-ID bits of a later exec are still ignored (never a privileged attach).
+        if parent == sched.SLOTS || !files.may_trace_me(sched.proc_area(parent), sched.proc_area(sched.self_slot())) { return EPERM }
         return if sched.trace_me() { 0 } else { EPERM }
     }
     let tid = pid & 0xffffffff
@@ -245,7 +247,7 @@ pub fn call(req: u64, pid: u64, addr: u64, data: u64) -> u64 {
             return EIO
         }
         if !files.may_trace_mode(sched.proc_area(sched.self_slot()), sched.proc_area(target), true) { return EPERM }
-        sched.trace_bind(target, seized, if seized { data } else { 0 })
+        sched.trace_bind(target, seized, if seized { data } else { 0 }, cred.privileged(sched.proc_area(sched.self_slot())))
         if !seized {
             // Measured ATTACH stop: SI_KERNEL, zero pid/uid union.
             sched.raise_thread(target, 19, sched.sig_info(sched.I_KERNEL, 0, 0, 0))

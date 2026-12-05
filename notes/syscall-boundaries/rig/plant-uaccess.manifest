@@ -1,0 +1,6 @@
+# notes/syscall-boundaries/rig/plant-uaccess.manifest — a plant of a UACCESS row (take.sh, --base FINAL --plant
+# ROW): U12's UACCESS rows, native, BIOS and UEFI.
+floor 35
+rig lib.sh committed=../../..:HEAD:notes/syscall-boundaries/rig/lib.sh
+rig plant-uaccess.manifest committed=../../..:HEAD:notes/syscall-boundaries/rig/plant-uaccess.manifest
+step u12-uaccess image=localhost/px75-ubuntu:2 tools=qemu-system-x86_64,python3,curl script=step.sh -- u12 --rows UACCESS --tiers native --firmwares bios uefi
