@@ -303,8 +303,9 @@ grep -qx "PAXQ v1 refused $n seed-manifest" < <(serial_norm "$T/tamper/serial.lo
 
 # QG-seed-readonly
 why=$(expect_class "$T/writeseed" TASK-PASSED - 0)$(stdout_is "$T/writeseed" "$work/writeseed.expected")
-# The seed's own drive, not the CD-ROM's (whose drive is readonly=on as well).
-grep -Eq "writeseed\.img,if=none,id=d[0-9]+,format=raw,readonly=on( |$)" "$T/writeseed/serial.log.meta" 2>/dev/null \
+# The seed's own drive, not the CD-ROM's (whose drive is readonly=on as well), and only that one. The line's
+# words are %q-quoted (a comma reads \,), so seed-readonly.py reads it as words rather than matching text.
+python3 -I "$D/seed-readonly.py" "$T/writeseed/serial.log.meta" writeseed.img 2>/dev/null \
     || why+=" the seed's drive is not readonly=on in QEMU's line;"
 [ "$(vf "$T/writeseed" disks.seed.mode)" = ro ] || why+=" the guest's disk line for the seed is not ro;"
 [ -z "$why" ] && pass QG-seed-readonly "the seed is readonly=on and mounted ro; a write and a touch under /seed fail" \
