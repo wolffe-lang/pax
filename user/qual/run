@@ -27,7 +27,7 @@ O=/out/paxq
 
 finish() { # never returns
     sync
-    /bin/poweroff
+    exit 0
     say refused "$N" poweroff-returned
     exit 1
 }
