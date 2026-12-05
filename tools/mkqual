@@ -57,7 +57,7 @@ done < "$PAX_ROOT/user/qual/boreutils.list"
 "$PAX_ROOT/tools/mkpxg" "$in/pxg" >&2
 "$PAX_ROOT/tools/mkdiskprobe" "$in/probe" >&2
 "$PAX_ROOT/tools/mkroots" "$in/roots" >&2
-"$PAX_ROOT/tools/mkdisktools" "$in/disktools" paxext2 >&2
+"$PAX_ROOT/tools/mkdisktools" --relative "$in/disktools" paxext2 >&2
 "$PAX_ROOT/tools/mkzone" "$in/UTC" >&2
 [ "$(git -C "$PAX_ROOT" rev-parse HEAD)" = "$head" ] || die 'the checkout moved while building'
 
