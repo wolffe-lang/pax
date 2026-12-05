@@ -68,6 +68,16 @@ def judge(fns,decl):
                 if code.count('sched.mm_restart()')!=2 or code.count('execctx.same(ctx)')!=2 or 'else if mw != 0' not in code:
                     why.append('changed exec caller revalidation or parent release '+key)
                 continue
+            if key=='signal.sigprocmask':
+                order=runpy.run_path(str(pathlib.Path(__file__).with_name('sigmask-entry.py')))['ORDER']
+                at=0
+                for token in order:
+                    hit=code.find(token,at)
+                    if hit<0:
+                        why.append('changed sigmask preflight/release boundary '+key);break
+                    at=hit+len(token)
+                if code.count('sched.mm_give(w, saved)')!=1:why.append('changed sigmask outer release '+key)
+                continue
             if key=='process.getrusage':
                 marks=[code.find(x) for x in ('sched.mm_restart()','let pml4 = paging.live()','uaccess.writable(','sched.usage(','put_rusage(')]
                 if any(n<0 for n in marks) or marks!=sorted(marks) or code.count('sched.mm_give(mw, ms)')!=2:

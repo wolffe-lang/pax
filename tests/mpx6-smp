@@ -160,6 +160,7 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-return.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-ownership.py --selftest
@@ -189,6 +190,7 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/sigmask-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-ownership.py . || rc=1 # red, and the boots still run: the memory rows show the cost
