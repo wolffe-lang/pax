@@ -100,7 +100,7 @@ opts=(--firmware "$firmware" --accel "$accel" --timeout "$deadline" --serial "$r
 python3 -I -c 'import json,sys,time; json.dump({"launch_utc": time.time(), "control": sys.argv[2] or None, "work_disk": sys.argv[3], "deadline": int(sys.argv[4]), "iso": sys.argv[5]}, open(sys.argv[1], "w"), indent=1)' \
     "$rec/launch.json" "$control" "$workdisk" "$deadline" "$iso"
 s=0
-"$PAX_ROOT/tools/qemu-run" "${opts[@]}" "${drives[@]}" "$iso" -- -m "$memory" -rtc base=utc || s=$?
+"$PAX_ROOT/tools/qemu-run" "${opts[@]}" "${drives[@]}" "$iso" -- -m "$memory" -rtc base=2001-01-01T00:00:00 || s=$?
 say "QEMU ended with status $s"
 
 # The verdict.
