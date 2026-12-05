@@ -380,5 +380,5 @@ why+=$(expect_class "$T/work-ext2" NOT-RUN PROFILE-BREACH 3)
 [ -z "$why" ] && pass QG-work-ext3 "the ext3 work disk mounts journalled and ends without needs_recovery; an ext2 one is refused" \
     || fail QG-work-ext3 "${why% ;}"
 
-[ "$red" = 0 ] && say 'qualguest: every row green' || say 'qualguest: red rows above'
+[ "$red" = 0 ] && say 'every row green' || say 'red rows above'
 exit "$red"
