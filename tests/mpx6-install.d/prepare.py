@@ -70,14 +70,20 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     want_burrowd=''.join(('ListenAddress 0.0.0.0' if l.split()[:1]==['ListenAddress'] else l)+'\n' for l in shipped.splitlines())
     row('I-burrowd-stick',[l for l in shipped.splitlines() if l.split()[:1]==['ListenAddress']]==['ListenAddress 127.0.0.1'],'the shipped configuration has one ListenAddress line, loopback')
     # pax#655: the source carries the dev and release images' own /etc/pax-run, the root shell
-    # tools/distribution-root writes, and no /etc/pax-live-login, as the dev stick an install was
-    # made from did. Every install's /etc/pax-run is /bin/login and its /etc/pax-login the installed
-    # login's text, root's, 0644, and its manifest records those texts (I-login-*).
+    # tools/distribution-root writes, their /bin/login, and no /etc/pax-live-login, as the dev stick
+    # an install was made from did. An install from a tree that can run the login (it carries
+    # /bin/login, or the live entry) gets /bin/login as its /etc/pax-run and the installed login's
+    # text as /etc/pax-login, root's, 0644, its manifest recording those texts (I-login-dev-*,
+    # I-login-live). A tree with neither keeps its own /etc/pax-run, the only program it has to
+    # boot to, as the install suite's synthetic roots do (I-login-nologin).
     found=re.findall(r"put\('etc/pax-run', (b'[^']*')\)",(repo/'tools/distribution-root').read_text())
     assert len(found)==1,found
     image_run=ast.literal_eval(found[0])
     assert image_run.startswith(b'/bin/env ') and b'/bin/sh' in image_run,image_run
     (s/'etc/pax-run').write_bytes(image_run)
+    (s/'bin').mkdir(exist_ok=True)
+    (s/'bin/login').write_bytes(b'\x7fELF fixture: the image\'s /bin/login\n')
+    (s/'bin/login').chmod(0o755)
     installed_run=b'/bin/login\n'
     installed_login=(b'#!/bin/pelt\n'
         b'# The installed system\'s console login is /bin/login since px106; this\n'
@@ -146,6 +152,21 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     login_rows(w/'live-login','live')
     (s/'etc/pax-live-login').unlink()
     (s/'etc/pax-run').write_bytes(image_run)
+    # A tree with neither /bin/login nor the live entry, as the install suite's synthetic roots: its
+    # own /etc/pax-run is kept (/bin/login would name a program the root does not have), no
+    # /etc/pax-login is written, and the manifest records the kept text and the absent file.
+    (s/'bin/login').unlink()
+    r=subprocess.run([program,s,p,w/'no-login','alice','no'],capture_output=True,text=True)
+    assert r.returncode==0,(r.stdout,r.stderr)
+    out=w/'no-login'
+    mrows={f[6]:(f[4],f[5]) for f in (l.split(' ',6) for l in (out/'etc/pax-install/manifest').read_text().splitlines()[6:]) if f[0]=='g'}
+    kept=(out/'etc/pax-run').read_bytes()
+    row('I-login-nologin',kept==image_run and not (out/'etc/pax-login').exists()
+        and mrows.get('/etc/pax-run')==(str(len(image_run)),hashlib.sha256(image_run).hexdigest()) and mrows.get('/etc/pax-login')==('0','-'),
+        f'a tree with no /bin/login and no live entry keeps its own /etc/pax-run ({kept!r}) and gets no /etc/pax-login; '
+        f'the manifest records them ({mrows.get("/etc/pax-run")}, {mrows.get("/etc/pax-login")})')
+    (s/'bin/login').write_bytes(b'\x7fELF fixture: the image\'s /bin/login\n')
+    (s/'bin/login').chmod(0o755)
     assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
     # px114 (pax#329): a source holding what a live system writes while it runs (the census,
     # notes/px114/census.txt): the prepared tree, its attrs and the manifest it is installed with

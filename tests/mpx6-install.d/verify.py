@@ -55,6 +55,17 @@ else:
 changes={'/boot/limine/limine.conf':config.encode(),'/etc/fstab':f'PARTUUID={guid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'.encode()}
 # px106: the installer makes its user (pax) a member of group sudo, gid 27, appended to the source's lines
 changes['/etc/group']=(source/'etc/group').read_bytes()+b'sudo:x:27:pax\n'
+# pax#655: the installed login (/etc/pax-run `/bin/login`, and /etc/pax-login's text, root's, 0644, at the install's
+# time) is written for a source that can run it: one carrying /bin/login, or the live entry (/etc/pax-live-login).
+# A source with neither, as install.py's synthetic roots, keeps its own /etc/pax-run, the one program it has to boot
+# to, and gets no /etc/pax-login. The texts here are independent bytes (user/install/prepare.lu's INSTALLED_RUN and
+# installed_login()).
+installed_login=(b'#!/bin/pelt\n'
+    b"# The installed system's console login is /bin/login since px106; this\n"
+    b'# file, written by pax-install, is kept for an /etc/pax-run that names it.\n'
+    b'exec /bin/login\n')
+login=(source/'bin/login').exists() or (source/'etc/pax-live-login').exists()
+if login:changes.update({'/etc/pax-run':b'/bin/login\n','/etc/pax-login':installed_login})
 changed_meta=set(changes)|{'/etc/passwd','/etc/group','/home/pax'}
 expected=set()
 for p in sorted(source.rglob('*')):
@@ -72,6 +83,13 @@ for p in sorted(source.rglob('*')):
         assert row[-1]==hashlib.sha256(content).hexdigest(),(path,row)
     for i in [8,9,10]:assert row[i]==('1700000000.000000000' if path in changed_meta else '0.000000000'),(path,row)
 allowed=expected|{'/lost+found'}
+if login and '/etc/pax-login' not in expected:
+    allowed.add('/etc/pax-login');row=actual['/etc/pax-login']
+    assert int(row[2],8)==0o644 and row[3:5]==['0','0'] and row[-1]==hashlib.sha256(installed_login).hexdigest(),('/etc/pax-login',row)
+    for i in [8,9,10]:assert row[i]=='1700000000.000000000',('/etc/pax-login',row)
+if not login:assert '/etc/pax-login' not in actual,('/etc/pax-login',actual['/etc/pax-login'])
+print('PASS I-login-installed: /etc/pax-run is /bin/login and /etc/pax-login the installed login\'s text, root\'s, 0644' if login else
+      'PASS I-login-kept: a source with no /bin/login and no live entry keeps its own /etc/pax-run byte for byte; no /etc/pax-login')
 # px93 (the contract's item 1): every fresh install writes its own manifest, an installer-generated file
 # (user/install/manifest.lu): the image's identity and one row a listed path, each row held here to the
 # installed root (tools/e2tree's sha256), so the install can be upgraded with no baseline.
