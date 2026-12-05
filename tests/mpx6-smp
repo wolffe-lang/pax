@@ -164,6 +164,7 @@ python3 -I -B tests/mpx6-smp.d/sigmask-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/sigmask-wait.py --selftest
 python3 -I -B tests/mpx6-smp.d/sigmask-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py --selftest
+python3 -I -B tests/mpx6-smp.d/guest-link.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-return.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-ownership.py --selftest
@@ -196,6 +197,7 @@ python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/sigmask-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/sigmask-wait.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/guest-link.py . || rc=1 # every freestanding guest program compiles and links before any kernel is built
 python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-ownership.py . || rc=1 # red, and the boots still run: the memory rows show the cost
