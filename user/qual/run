@@ -132,7 +132,7 @@ say start "$N"
 hb=$!
 t0=$(date +%s)
 cd "$H" || refuse profile
-/bin/env -i PATH=/bin HOME="$H" SHELL=/bin/sh TZ=UTC LC_ALL=C \
+/bin/env -i PATH=/bin HOME=/nonexistent SHELL=/bin/sh TZ=UTC LC_ALL=C \
     /bin/timeout -k 5 "$B" /bin/sh /seed/paxq/task < /dev/null > "$O/stdout" 2> "$O/stderr"
 code=$?
 t1=$(date +%s)
