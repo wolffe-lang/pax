@@ -273,8 +273,9 @@ serial_norm "$T/tamper/serial.log" 2>/dev/null | grep -qx "PAXQ v1 refused $n se
 
 # QG-seed-readonly
 why=$(expect_class "$T/writeseed" TASK-PASSED - 0)$(stdout_is "$T/writeseed" "$work/writeseed.expected")
-grep -q 'readonly=on' "$T/writeseed/serial.log.meta" 2>/dev/null && grep -q 'seed.img,if=none' "$T/writeseed/serial.log.meta" \
-    || why+=" the seed is not readonly=on in QEMU's line;"
+# The seed's own drive, not the CD-ROM's (whose drive is readonly=on as well).
+grep -Eq "writeseed\.img,if=none,id=d[0-9]+,format=raw,readonly=on( |$)" "$T/writeseed/serial.log.meta" 2>/dev/null \
+    || why+=" the seed's drive is not readonly=on in QEMU's line;"
 [ "$(vf "$T/writeseed" disks.seed.mode)" = ro ] || why+=" the guest's disk line for the seed is not ro;"
 [ -z "$why" ] && pass QG-seed-readonly "the seed is readonly=on and mounted ro; a write and a touch under /seed fail" \
     || fail QG-seed-readonly "${why% ;}"
