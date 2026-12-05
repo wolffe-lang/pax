@@ -1,5 +1,5 @@
 #!/bin/bash
-# pelt#50: where a shell says that a signal ended a child, when the child is
+# sh20: where a shell says that a signal ended a child, when the child is
 # under a redirection of descriptor 2. Each shape runs as `SH -c`; its
 # stdout, then what reached the shell's own stderr ("err:"), then what
 # the redirection's file got ("file:"). usage: notice.sh SH

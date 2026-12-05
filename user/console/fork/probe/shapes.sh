@@ -1,4 +1,4 @@
-# pelt#36 #34: what each shape pelt runs in-process does, asked from inside.
+# sh19 #34: what each shape pelt runs in-process does, asked from inside.
 # Run as `SHELL shapes.sh` with TMPDIR set; every line is "row: answer".
 t=${TMPDIR:-/tmp}/shapes.$$
 mkdir -p "$t"

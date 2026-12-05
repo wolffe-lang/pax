@@ -1,4 +1,4 @@
-# pelt#50: corners of the forked shapes, each line's answer compared with dash's
+# sh20: corners of the forked shapes, each line's answer compared with dash's
 ( set -e; false; echo no ); echo "1 set-e: $?"
 trap 'echo t-exit' EXIT; ( exit 3 ); echo "2 exit: $?"; trap - EXIT
 ( trap 'echo sub-exit' EXIT; echo in ); echo "3 sub-exit-trap"

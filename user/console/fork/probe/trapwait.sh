@@ -1,5 +1,5 @@
 #!/bin/bash
-# pelt#50: when a trap the shell's signal set off runs, against the command
+# sh20: when a trap the shell's signal set off runs, against the command
 # it came during (a forked subshell, a substitution, a stage, a program).
 # usage: trapwait.sh SH
 SH=$1
