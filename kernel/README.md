@@ -948,7 +948,10 @@ at fixed addresses.
   the ids the bits would have given, as a real Linux says
   (`tests/mpx5-sudo.d/linux/sidtrace.txt`, the `sidtrace` session). An
   owner's `ptrace` attach to a process that ran a set-ID file is refused (not
-  dumpable), the same session's attach-after-setid.
+  dumpable), the same session's attach-after-setid. PTRACE_TRACEME asks
+  `files.may_trace_me`: the attach rule without its dumpable test, since a
+  real Linux takes TRACEME from a child that is not dumpable (the same
+  recording's traced-user cases).
 - Capabilities are not modelled: root is the effective user id 0 (R9), so a
   process whose saved set-user-ID is 0 reads Linux's full masks in `status`.
 
