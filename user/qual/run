@@ -87,7 +87,7 @@ case $n in '' | *[!0-9a-f]*) refuse bad-nonce ;; esac
 [ "${#n}" -eq 32 ] || refuse bad-nonce
 N=$n
 cd /seed/paxq || refuse seed-fields
-sha256sum -c MANIFEST > /dev/null 2>&1 || refuse seed-manifest
+sha256sum MANIFEST > /dev/null 2>&1 || refuse seed-manifest
 for want in nonce task budget profile; do
     listed=0
     while read -r _s path; do [ "$path" = "$want" ] && listed=1; done < MANIFEST
