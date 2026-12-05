@@ -288,8 +288,10 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
     // pid 1. Writing these only for a tree with /etc/pax-live-login left an
     // install from a dev or release stick in the image's root shell, so
     // /bin/init and its boot hooks never ran (burrowd among them).
-    replace_config(tree, attrs, "/etc/pax-run", INSTALLED_RUN)?
-    replace_config(tree, attrs, "/etc/pax-login", installed_login())?
+    if fs_exists("{tree}/etc/pax-live-login") {
+        replace_config(tree, attrs, "/etc/pax-run", INSTALLED_RUN)?
+        replace_config(tree, attrs, "/etc/pax-login", installed_login())?
+    }
     let accounts = account_table(passwd, p.user, false)?
     replace_config(tree, attrs, "/etc/passwd", accounts)?
     // px112: the installed system's burrowd listens on the LAN.
