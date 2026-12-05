@@ -238,11 +238,15 @@ include `/bin/pelt` and `/root`, and set `/etc/pax-run` to
 `/bin/pelt /etc/pax-live-login`. This presents `login:` and accepts only
 `root`, without a password, before starting interactive pelt. It is not an
 authentication boundary. **Do not use this live entry in the installed
-system:** installed accounts remain unchanged, and an install made from a
-tree that carries `/etc/pax-live-login` gets a console login instead
-(px78, R-px78-6): its `/etc/pax-run` becomes `/bin/pelt /etc/pax-login`,
-which accepts `root` or an account `/etc/passwd` names (by `su`), still
-with no passwords in this preview.
+system:** installed accounts remain unchanged, and every install gets a
+console login instead (px78, R-px78-6), whatever the medium's own
+`/etc/pax-run` (this live entry, or the dev and release images' root
+shell): its `/etc/pax-run` becomes `/bin/login`, which as pid 1 execs
+`/bin/init` (the boot's hooks in `/etc/pax-boot.d`, then the console
+login). Until pax#655 only an install from a tree carrying
+`/etc/pax-live-login` got it, and one from a dev or release stick kept the
+image's root shell; `pax-install --upgrade` replaces that text, which the
+install's manifest records as its own.
 
 The existing `boot:` line reports Limine's generic-disk media type,
 partition index and GPT disk/partition UUIDs. Limine does not distinguish
