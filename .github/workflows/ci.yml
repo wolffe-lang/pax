@@ -24,7 +24,7 @@
 #
 # THE TIERS (pax#44, pax#97). A run of every suite on every leg is 34 jobs
 # and about 450 job-minutes (the last ten before 2026-10-20's plan
-# change: notes/tl29-the-second-diet.md), and before pax#44 every push of
+# change: pax#97's notes), and before pax#44 every push of
 # every lane paid all of it. So the `plan` job (tools/ci-plan, proven by
 # tests/ci-plan) decides which suites a run runs and on which legs (a
 # leg: one compiler tier on one firmware), and every other job reads its
@@ -41,7 +41,7 @@
 #         `--tier native --firmware bios`: a pull request labelled
 #         `full-matrix`, and `-f tier=full`. In the last 60 full runs no
 #         leg caught a red native BIOS missed but for a harness race
-#         (notes/tl29-the-second-diet.md §4), so native UEFI and release
+#         (pax#97's notes §4), so native UEFI and release
 #         BIOS and UEFI run after the merge: on the trunk push, within the
 #         hour, and every night.
 #   pr    any other pull-request run: the suites the change can affect
