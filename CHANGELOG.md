@@ -10,7 +10,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 - **Syscall boundaries: a traced set-ID exec, an address that cannot be written, bounded values** (pax#436,
   pax#437, pax#438). A set-user-ID or set-group-ID program exec'd under a trace keeps the caller's ids unless a
   privileged tracer attached before the exec, as a real Linux does under PTRACE_TRACEME and PTRACE_SEIZE; the trace
-  and its exec stop go on, and AT_SECURE is reckoned from the ids the bits would have given. recvfrom, recvmsg,
+  and its exec stop go on, and AT_SECURE is reckoned from the ids the bits would have given. PTRACE_TRACEME is no
+  longer refused for a child that is not dumpable (one whose parent changed its ids before the fork), as Linux
+  takes it; the parent's privilege or its ids still decide. recvfrom, recvmsg,
   getsockname, getpeername and accept answer -EFAULT when the bytes of the address they would write cannot be
   written, the length read when it is written, as Linux's calls do. `put`, `zero`, `get` and `get64` check a range
   whole under the space's lock and move all of it or none. A signal frame a process's own values cannot place (a
