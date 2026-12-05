@@ -462,7 +462,7 @@ pub fn leaf(pml4: u64, va: u64) -> u64 {
 /// stepped over whole (512 GiB, 1 GiB or 2 MiB at a time), so a range of
 /// address space with nothing in it costs a few reads, not one walk a
 /// page: munmap of a terabyte of nothing took seconds with interrupts off
-/// when every page was asked (notes/px131-long-kernel-paths.md). Only
+/// when every page was asked (pax#399's notes). Only
 /// read, through the HHDM.
 pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
     let top = if hi > USER_TOP { USER_TOP } else { hi }
@@ -549,7 +549,7 @@ pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
     // live, must still be invalidated, or the next owner of that stack
     // slot writes through the stale entry into the freed frame (measured:
     // the release tier's procs panicked at rip 0 after `execve`'s MOV to
-    // CR3 dropped the stale entry; notes/px14).
+    // CR3 dropped the stale entry; pax#17's notes).
     if cr3() & ADDR == pml4 || va >= KERNEL_HALF {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(va) }

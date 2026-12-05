@@ -25,7 +25,7 @@
 //! the address big-endian, eight bytes of zero.
 //!
 //! **What is refused, and with what** (each as Linux answered the
-//! witness user/net/sockerr.c, `notes/px22/`): a family that is not
+//! witness user/net/sockerr.c, pax#25's notes): a family that is not
 //! AF_INET -EAFNOSUPPORT; a type AF_INET has no sockets of here
 //! (`SOCK_STREAM`, `SOCK_RAW`, `SOCK_RDM`, `SOCK_SEQPACKET`,
 //! `SOCK_DCCP`, `SOCK_PACKET`) -ESOCKTNOSUPPORT, any other type
@@ -67,7 +67,7 @@
 //! -EINVAL), `connect`, `sendto`/`write`, `recvfrom`/`read`, `shutdown`
 //! (48), `getsockname`, `getpeername`, `setsockopt` and `getsockopt`.
 //! Each errno is the one Linux answered user/net/tcperr.c
-//! (`notes/px23-tcp.md`): a protocol that is not TCP's
+//! (pax#27's notes): a protocol that is not TCP's
 //! -EPROTONOSUPPORT, one over 255 -EINVAL; `accept` on a socket that
 //! does not listen, `listen` and `bind` on one that is connected
 //! -EINVAL; `connect` on one that is connected or listens -EISCONN;
@@ -776,7 +776,7 @@ fn nothing_yet(a: u64, fd: u64, s: u64, flags: u64) -> u64 {
 /// datagram was longer than the iovecs, else 0. The bytes copied, or the
 /// datagram's whole length under MSG_TRUNC. `flags` and the waits are
 /// recvfrom's. Before anything is taken, as Linux answered
-/// user/net/dgramopts.c (notes/px127/): a header the caller cannot read
+/// user/net/dgramopts.c (pax#362's notes): a header the caller cannot read
 /// and write -EFAULT, more than UIO_MAXIOV iovecs -EMSGSIZE, an iovec
 /// array it cannot read -EFAULT, a length past the signed range -EINVAL,
 /// a negative `msg_namelen` -EINVAL. A stream socket's recvmsg is refused

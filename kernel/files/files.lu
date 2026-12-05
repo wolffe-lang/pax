@@ -13,7 +13,7 @@
 //! (`struct stat`, 144 bytes), `linux/stat.h` (`struct statx`, 256
 //! bytes, STATX_*), `asm-generic/errno-base.h`/`errno.h`,
 //! `linux/socket.h` and `linux/net.h` (AF_UNIX, SOCK_*); and black-box
-//! strace of the binaries under test on Linux (`notes/px17/`). No Linux
+//! strace of the binaries under test on Linux (pax#20's notes). No Linux
 //! source; no other kernel's source.
 //!
 //! **The tree** (pax#30) is kernel/tree's: inodes in memory, every file
@@ -142,7 +142,7 @@
 //! one each way, so a connection reads, writes, waits and is polled as a
 //! socketpair's end; `accept` gives the queue's head a descriptor. The
 //! answers are what Linux answered user/unix/unixprobe.c
-//! (`notes/px34/linux/witness/`): a name that exists -EADDRINUSE; a name
+//! (pax#37's notes): a name that exists -EADDRINUSE; a name
 //! that is no socket, a socket that does not listen and the name a
 //! closed socket left -ECONNREFUSED; a queue of backlog + 1; a queued
 //! connection whose listener closes, and a connection closed with bytes
@@ -2178,7 +2178,7 @@ pub fn splice(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout: u64, le
 /// up to `len` bytes copied from one regular file to another, each at
 /// its own offset (which moves) or at the one its pointer names (which
 /// is moved instead): the count, 0 at the end of `in`. As measured on
-/// Linux (`notes/px27/straces/`): -EBADF for a descriptor that is not
+/// Linux (pax#30's notes): -EBADF for a descriptor that is not
 /// open the right way, and for an `out` opened with O_APPEND; -EISDIR
 /// for a directory; -EINVAL when either is no regular file (a pipe, the
 /// console: boreutils' `cat` and `cp` ask this first and go on to
@@ -5610,7 +5610,7 @@ fn resize(i: u64, size: u64) -> u64 {
 /// writing; -EINVAL for a negative offset or a length not above 0;
 /// -ESPIPE for a pipe; -ENODEV for what is no file; -EFBIG past the
 /// largest file. pax#77 (pax#63): the modes as Linux serves them on tmpfs
-/// (measured, notes/px49-the-small-gaps.md §G): FALLOC_FL_KEEP_SIZE
+/// (measured, pax#77's notes §G): FALLOC_FL_KEEP_SIZE
 /// (1), the size kept (and nothing set aside); FALLOC_FL_PUNCH_HOLE with
 /// it (3), the range inside the size reads as zero; each takes the
 /// set-ID bits as a write does, past the end too. Every other mode,
@@ -7061,7 +7061,7 @@ pub fn faccessat(a: u64, pml4: u64, dirfd: u64, va: u64, mode: u64, flags: u64) 
     // 0777 mode: every mode 0 for anyone, a dangling link's F_OK 0), and
     // AT_EMPTY_PATH of the descriptor's own file when the path is empty
     // (without it "" is -ENOENT), as measured on Linux
-    // (notes/px49-the-small-gaps.md §F).
+    // (pax#77's notes §F).
     let n = resolve_who(a, who, pml4, dirfd, va, flags & AT_EMPTY_PATH != 0, fol(flags & AT_SYMLINK_NOFOLLOW == 0))
     if is_err(n) {
         return neg(rf(n))

@@ -24,9 +24,9 @@
 //! cursor and editing block (the E0-prefixed arrows, Home, End, PgUp,
 //! PgDn, Insert, Delete) gives the sequences a Linux virtual terminal
 //! gives (`ESC [ A` to `ESC [ D`, `ESC [ 1 ~` to `ESC [ 6 ~`, measured on
-//! the reference desktop's kernel's VT: notes/px58-yew-on-pax.md §E), each byte through
+//! the reference desktop's kernel's VT: pax#111's notes §E), each byte through
 //! the line discipline as if typed; (pax#117, measured the same way:
-//! notes/px59/vt2.rows) an arrow with Shift, left Alt or Ctrl gives `ESC
+//! pax#117's notes) an arrow with Shift, left Alt or Ctrl gives `ESC
 //! [ 1 ; m X`, m = 1 + Shift 1 + Alt 2 + Ctrl 4. Bare left Alt with
 //! Left/Right is delivered to applications, not reserved for an
 //! unimplemented VT switch. The editing block
@@ -46,7 +46,7 @@
 //! input processing as termios(3) describes it, the flags and control
 //! characters a program reads with TCGETS and sets with TCSETS. The
 //! settings at `start` are a Linux pseudo-terminal's, measured
-//! (`notes/px13/`), with one difference named: IXON is clear, because
+//! (pax#16's notes), with one difference named: IXON is clear, because
 //! PAX has no output flow control, so Ctrl-S and Ctrl-Q are characters
 //! like any other. ISIG is set since pax#28 (pax#16 left it clear and
 //! delivered Ctrl-C as the byte 0x03):
@@ -176,7 +176,7 @@
 //! scancode set 1 table for the US layout as published in the PS/2
 //! hardware documentation, POSIX.1-2024's General Terminal Interface
 //! (XBD chapter 11), man-pages termios(3) and ioctl_tty(2), and
-//! black-box runs on Linux (`notes/px13/`). The uapi termios header was
+//! black-box runs on Linux (pax#16's notes). The uapi termios header was
 //! not read (§2 of the note). No Linux source; no other kernel's source.
 
 use cred
@@ -274,7 +274,7 @@ const PDEVS: u64 = 16
 const RING: u64 = 4096
 const LINE_MAX: u64 = 4095 // bytes before the newline
 
-// termios bits (black-box: strace's names, notes/px13/bits.strace).
+// termios bits (black-box: strace's names, pax#16's notes).
 const IGNCR: u64 = 0x80
 const ICRNL: u64 = 0x100
 const IXON: u64 = 0x400 // pax#342: a pty's output flow control (the console keeps it clear)
@@ -313,7 +313,7 @@ const TERMIOS_BYTES: u64 = 36
 const TERMIOS2_BYTES: u64 = 44
 const CBAUD: u64 = 0x100f
 
-// ioctl requests (black-box: strace's names, notes/px13/termios.strace).
+// ioctl requests (black-box: strace's names, pax#16's notes).
 const TCGETS: u64 = 0x5401
 const TCSETS: u64 = 0x5402
 const TCSETSW: u64 = 0x5403
@@ -769,7 +769,7 @@ pub fn hung(t: u64) -> bool {
 
 /// A new pty's slave: its state words zeroed, the frames kernel/pty
 /// took for it (its record's PT_F0 + 1 to PT_F0 + 10) noted, and a Linux
-/// pty's settings (measured: notes/px111/prediction.txt §A, T1): iflag
+/// pty's settings (measured: pax#342's notes §A, T1): iflag
 /// 0x500 (ICRNL|IXON), oflag 0x5, cflag 0xbf, lflag 0x8a3b, the
 /// console's c_cc, 0 by 0.
 pub fn pty_start(t: u64) {
@@ -1120,7 +1120,7 @@ pub fn answers() -> (u64, u64) {
 /// Whether there is something for a `read` to take: data, or a pending
 /// end of file. pax#65: not "a read would not wait": with VMIN 0 a read
 /// answers 0 at once, but `poll` and `select` still wait for a byte, as
-/// Linux's terminal does (measured: notes/px46-the-accounts.md §B), and
+/// Linux's terminal does (measured: pax#65's notes §B), and
 /// pelt's editor polls before it reads.
 /// pax#342: in non-canonical mode with VMIN above 0 and VTIME 0, VMIN
 /// bytes (measured: two bytes with VMIN 3 are not readable under poll,
@@ -1209,7 +1209,7 @@ pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> 
         // pax#72 (pax#66): VMIN m above 0 waits for min(m, n) bytes; with
         // VTIME t above 0, a read that has some answers them once t
         // tenths of a second pass after the last byte came (termios(3),
-        // measured: notes/px48-job-control.md §F).
+        // measured: pax#72's notes §F).
         let m = cc(t, VMIN)
         let want = if m < n { m } else { n }
         if m > 0 && k < want && !nonblock {
@@ -1352,7 +1352,7 @@ pub fn termios_in(t: u64, pml4: u64, arg: u64, flush: bool, extended: bool) -> u
 /// terminal; pax#72: kernel/sched's sessions (`self_tty`). kernel/user
 /// asks it before the speaker's ioctls, which Linux gives only to the
 /// privileged and to a terminal's own session (measured,
-/// notes/px45/devs.c under tools/linux-sound: a user on its controlling
+/// pax#64's notes under tools/linux-sound: a user on its controlling
 /// terminal 0, on a virtual terminal that is not its controlling
 /// terminal -EPERM, whether or not it owns it).
 pub fn controlling() -> bool {
@@ -1361,7 +1361,7 @@ pub fn controlling() -> bool {
 
 /// pax#72: what the console's background rules say to the running
 /// process (XBD 11.1.4, termios(3)'s TOSTOP, measured on Linux:
-/// notes/px48-job-control.md §D). Nothing to a process whose
+/// pax#72's notes §D). Nothing to a process whose
 /// controlling terminal the console is not, or that is in the
 /// foreground group. `kind` J_READ: SIGTTIN for the caller's group
 /// (`JOB_STOP`), or -EIO when the caller blocks or ignores it or its
@@ -1731,7 +1731,7 @@ fn is_lower(c: u64) -> bool {
 }
 
 /// pax#111: an E0-prefixed set-1 make code's CSI sequence, as a Linux
-/// virtual terminal sends it (measured black-box, notes/px58 §E): the
+/// virtual terminal sends it (measured black-box, pax#111's notes §E): the
 /// arrows `ESC [ A` to `ESC [ D` (the final byte), Home, Insert, Delete,
 /// End, PgUp and PgDn `ESC [ 1 ~` to `ESC [ 6 ~` (the digit, with 0x100
 /// for the `~`); 0 for any other key, which gives nothing. Modifiers
@@ -1754,7 +1754,7 @@ fn cursor_key(k: u64) -> u64 {
 }
 
 /// pax#117: function key `n` (1-20)'s sequence after `ESC [`, as a Linux
-/// VT gives it (notes/px59/vt.rows, vt2.rows; console_codes(4) and
+/// VT gives it (pax#117's notes, vt2.rows; console_codes(4) and
 /// terminfo's `linux` entry agree): F1-F5 `[ A` to `[ E` (0x100 marks the
 /// second `[`), F6-F20 the number then `~`; 0 for none.
 fn fkey(n: u64) -> u64 {

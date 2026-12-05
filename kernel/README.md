@@ -27,7 +27,7 @@ change) from ring 0's ordinary state; an interrupt reads its frame's CS. The
 running thread's slot and SYSCALL's stack words are each processor's record's.
 
 
-The wolf kernel: first light (pax#3, M-PX1), physical frames (pax#5), paging (pax#6), interrupts (pax#7), preemptive kernel threads (pax#9), the heap (pax#10) and user mode (pax#12, below), on the wolf 0.2.35 release archive (pax#8 moved pax to the archive at 0.2.23; pax#9 to 0.2.24 for wolf-lang#593's atomics; pax#13 to 0.2.25; pax#19 to 0.2.26; pax#26 to 0.2.27 for the ambient pair; pax#42 to 0.2.28; pax#84 to 0.2.32; pax#92 to 0.2.33 and pax#110 to 0.2.34, each with no source change and no section's size moved: notes/px53-the-pins-0233.md §J, notes/px57-the-pins-0234.md §J; pax#145 to 0.2.35, no source change, every kernel's `.text` 80 bytes longer and no other section moved, all of it the freestanding runtime's new `__wolf_rt_list_reserve`: notes/px65-the-pins-0235.md). `kmain.lu` brings up COM1,
+The wolf kernel: first light (pax#3, M-PX1), physical frames (pax#5), paging (pax#6), interrupts (pax#7), preemptive kernel threads (pax#9), the heap (pax#10) and user mode (pax#12, below), on the wolf 0.2.35 release archive (pax#8 moved pax to the archive at 0.2.23; pax#9 to 0.2.24 for wolf-lang#593's atomics; pax#13 to 0.2.25; pax#19 to 0.2.26; pax#26 to 0.2.27 for the ambient pair; pax#42 to 0.2.28; pax#84 to 0.2.32; pax#92 to 0.2.33 and pax#110 to 0.2.34, each with no source change and no section's size moved: pax#92's notes §J, pax#110's notes §J; pax#145 to 0.2.35, no source change, every kernel's `.text` 80 bytes longer and no other section moved, all of it the freestanding runtime's new `__wolf_rt_list_reserve`: pax#145's notes). `kmain.lu` brings up COM1,
 reads what Limine handed it and prints one line each — the banner, the
 UART, the bootloader and base revision, the firmware, a memory-map
 summary, the HHDM offset, the frame allocator's totals — switches to its own
@@ -259,7 +259,7 @@ witnesses (`tests/mpx3-user`).
 - No `region`, no heap: the archive is read in place, a process's pages
   and stack are frames written through the HHDM before its space is
   live, and the FPU areas are frames.
-- Not yet (the gap to M-PX3, `notes/px10-the-loader.md` §4): `brk`,
+- Not yet (the gap to M-PX3, pax#13's notes §4): `brk`,
   `arch_prctl(ARCH_SET_FS)` and FS per thread, `mprotect`, anonymous
   `mmap`, `getrandom`, `readlinkat` of `/proc/self/exe`, the files
   lane's calls; PIE (a load bias); `PT_INTERP` (M-PX4); AVX-512 state
@@ -359,7 +359,7 @@ Linux pseudo-terminal (`tests/mpx3-shell`).
 ## Pipes, redirection and `cd` (pax#20)
 
 pelt `3e7516c` (H2) runs pipelines, redirections and `cd` on PAX as on
-Linux. Its spawn (wolf 0.2.26's, measured: `notes/px17/pelt-plumb.strace`)
+Linux. Its spawn (wolf 0.2.26's, measured: pax#20's notes)
 is not pax#17's: a **fork** (`clone(CLONE_CHILD_SETTID|CLONE_CHILD_CLEARTID|
 SIGCHLD)`), a `socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC)` whose
 close at `execve` tells the parent's `recvfrom` the child ran, three
@@ -436,7 +436,7 @@ without it, U9 and U10 with it).
 
 `kmain_console`'s programs can sound the PC speaker: Linux's console
 ioctls on a console descriptor, which a Linux beep program asks
-(`notes/px18/beep.strace`). `/bin/play` (`../user/play`, wolf) sounds
+(pax#22's notes). `/bin/play` (`../user/play`, wolf) sounds
 note files with them; `tests/mpx3-speaker` captures QEMU's speaker to
 a WAV file (`-audiodev wav,id=snd0,path=… -machine
 pcspk-audiodev=snd0`) and measures it.
@@ -472,7 +472,7 @@ pcspk-audiodev=snd0`) and measures it.
 
 `kmain_console` starts QEMU's virtio sound device when the machine has
 one (silently when it has none) and programs reach it through Linux's
-OSS interface, `/dev/dsp` (`notes/px30-the-sound-card.md`).
+OSS interface, `/dev/dsp` (pax#35's notes).
 
 | module or file | what |
 |---|---|
@@ -691,7 +691,7 @@ carried anything.
   device (the PCI table searched and one line), none with `nonet`; the
   lease wait the file's `wait=`; the echo 3 s. QEMU's igb shows
   no link when the monitor sets its link down once the firmware runs
-  (`notes/px105/probe2.txt`).
+  (pax#312's notes).
 - Not yet: the I225's own interrupt, a resolver (wolf-lang#831), DHCPRELEASE
   at the halt.
 ## Who a process is (pax#52)
@@ -719,7 +719,7 @@ the id calls to a real Linux's recorded answers, as root and as a user.
 
 ## Who a file belongs to (pax#57)
 
-The second lane of the users campaign (`notes/px42-the-owners.md`).
+The second lane of the users campaign (pax#57's notes).
 A file has an owner and a group, stored, stamped, changed, reported
 and carried by an image. **Still nothing checks them** on `open`,
 `execve`, a path walk, a signal or a device: the one rule about who
@@ -743,7 +743,7 @@ attacker"; this lane enforces nothing but that one rule.
 
 ## Who may signal whom, and what only root may do (pax#64)
 
-The fifth lane of the users campaign (`notes/px45-the-processes.md`):
+The fifth lane of the users campaign (pax#64's notes):
 the rules on **processes and root's things**. Root for signals and
 privilege is effective user id 0 (`cred.privileged`);
 root for files stays file-system user id 0 (`files.may`). The ruled
@@ -779,7 +779,7 @@ an attacker**.
 ## Job control (pax#72)
 
 Process groups, sessions and the controlling terminal, as Linux keeps
-them, measured black-box (`notes/px48-job-control.md`): by pax#72's probe
+them, measured black-box (pax#72's notes): by pax#72's probe
 (`user/elf/jobs.c`) and a typed job-control session in Ubuntu's static
 busybox `sh -i`, each as root and as a user, against real root's
 recordings (the reference desktop's kernel under QEMU, the program on a pseudo-terminal
@@ -808,7 +808,7 @@ as its session leader) and a container's for the user's.
 ## The small gaps (pax#77)
 
 Nine small gaps, each measured black-box against Linux as root and as a
-user (`notes/px49-the-small-gaps.md`), by pax#77's probe
+user (pax#77's notes), by pax#77's probe
 (`user/elf/gaps.c`, `tests/mpx5-jobs`' gaps image on kmain_session)
 against real root's recordings and a container's, and by a row each in
 `user/elf/tree.c` (`tests/mpx3-tree`) and `user/elf/procs.c`
@@ -827,12 +827,12 @@ against real root's recordings and a container's, and by a row each in
   a signal raises it at the next interrupt; `/proc/self/fd` links (a
   lookup of an entry is -ENOENT, so boreutils' `cat` cannot tell an
   input that is its output on PAX and `cat f >> f` copies without end:
-  `notes/px49/cat-dark-*.txt`; pax#81 serves them, below).
+  pax#77's notes; pax#81 serves them, below).
 
 ## The descriptor table in /proc (pax#81)
 
 pax#78, #80 and #79, measured black-box against Linux as root and as a
-user (`notes/px50-the-fd-table.md`) by pax#81's probe (`user/elf/fdtab.c`,
+user (pax#81's notes) by pax#81's probe (`user/elf/fdtab.c`,
 `tests/mpx5-jobs`' fds image on kmain_session) against real root's
 recordings and a container's, and by boreutils' `cat` with its input
 its output in two typed sessions (`tests/mpx3-tree`'s shell-inout and
@@ -853,7 +853,7 @@ shell-inout-user).
 ## The small fixes (pax#87)
 
 pax#82 and #83, measured black-box against Linux as root and as a user
-(`notes/px52-the-small-fixes.md`): `user/net/evprobe.c`'s EFD_SEMAPHORE
+(pax#87's notes): `user/net/evprobe.c`'s EFD_SEMAPHORE
 rows (`tests/mpx4-ready`, held to the same binary on Linux), and
 `user/elf/fdtab.c`'s semaphore fdinfo and N rows (`tests/mpx5-jobs`'
 fds image, held to real root's guest and a container), and the
@@ -874,7 +874,7 @@ shell-inout sessions' `/dev/std*` lines (`tests/mpx3-tree`).
 ## The small fixes, two (pax#98)
 
 pax#88, #93 and #94, measured black-box against Linux as root and as a
-user (`notes/px55-the-small-fixes-two.md`): `user/elf/fdtab.c`'s
+user (pax#98's notes): `user/elf/fdtab.c`'s
 `/dev/fd` rows (`tests/mpx5-jobs`' fds image, held to real root's guest
 and a container), and `user/elf/tree.c`'s `proc:` section
 (`tests/mpx3-tree`: the layout held to a container, PAX's values to
@@ -896,7 +896,7 @@ guest).
 ## Exec from the tree, and `#!` (pax#105)
 
 pax#95 and #96, measured black-box against Linux 7.2.8 as root and as a
-user (`notes/px56-exec-from-the-tree.md`): `user/elf/execs.c`'s rows and
+user (pax#105's notes): `user/elf/execs.c`'s rows and
 a typed pelt session with a typed `./Script/greet.sh`
 (`tests/mpx5-jobs`' execs image, J12, held to real root's guest and a
 container). pax#30's limit is gone: **a program written, copied,
@@ -952,7 +952,7 @@ at fixed addresses.
 What yew, the modal editor in wolf (`user/yew.pin`, `tools/mkyew`),
 asks of a terminal, measured black-box on Linux under `strace -f` and
 asked of PAX's console by a probe (`user/termwolf`), with the gap table
-in `notes/px58-yew-on-pax.md` §D; `tests/mpx5-yew` holds each row (the
+in pax#111's notes §D; `tests/mpx5-yew` holds each row (the
 probe as root and as `pax`, the escape classes on the halted screen,
 the keyboard's keys, yew's typed session) to the same binaries in a
 container. yew draws, edits and saves on PAX's console as on Linux, byte
@@ -978,7 +978,7 @@ PAX's screen draws what an editor writes as a Linux VT draws it, and
 its keyboard follows the VT for the keys below except shifted printable
 Meta chords: each class was measured black-box on
 the reference desktop's own kernel's VT under QEMU (`/dev/vcsa1` read after each case;
-`notes/px59-the-console-for-an-editor.md`, `notes/px59/vt.rows` and
+pax#117's notes and
 `vt2.rows`, two probes, each run twice), `tools/screen-ref` held to those
 rows case by case and PAX's screen held to `tools/screen-ref` pixel for
 pixel and, on the VT's own 80×25 grid, to the VT's cells directly
@@ -1004,8 +1004,8 @@ pixel and, on the VT's own 80×25 grid, to the VT's cells directly
 
 scent, grep in wolf (`user/scent.pin`, `tools/mkscent`), runs as
 `/bin/grep`, a symbolic link the image's archive carries
-(`notes/px64-scent-on-pax.md`, `tests/mpx5-scent`). The 27 calls it makes
-by name on Linux (`notes/px64/census.out`, strace) are all served, but
+(pax#137's notes, `tests/mpx5-scent`). The 27 calls it makes
+by name on Linux (pax#137's notes, strace) are all served, but
 `set_robust_list` and `rseq` (-ENOSYS, as for every glibc program); the
 one kernel change is the link.
 
@@ -1019,7 +1019,7 @@ one kernel change is the link.
 
 ## Who may name, change and keep (pax#61)
 
-The fourth lane of the users campaign (`notes/px44-the-names.md`). The
+The fourth lane of the users campaign (pax#61's notes). The
 rules on **names and metadata**, each by pax#59's one class rule (`may`)
 and pax#57's group test (`member`), with two ownership tests beside them.
 The ruled claim stands: **enforced for honest programs; not a boundary
@@ -1039,7 +1039,7 @@ against an attacker**.
 
 ## Who may open, run and walk (pax#59)
 
-The third lane of the users campaign (`notes/px43-the-file-checks.md`).
+The third lane of the users campaign (pax#59's notes).
 **The class rule now decides** `open`, `truncate`, the `access` family,
 `execve`, `chdir`, `fchdir` and the search of every directory a path
 walk passes. The campaign's ruled claim: these checks are **enforced
@@ -1089,7 +1089,7 @@ programs. `tests/mpx3-tree` holds it to Linux's tmpfs.
 - Layering: `user` → `files` → `tree` → `frames`, `initramfs`, `paging`.
   `tree` knows no descriptor, path or process; `files` keeps those and
   holds inodes by number.
-- pax#42 (`notes/px36-the-file-changes.md`): `tree`'s `link`, `symlink`
+- pax#42 (pax#42's notes): `tree`'s `link`, `symlink`
   (S_IFLNK|0777, the target held as a file's bytes; `target`),
   `set_mode`, `set_times` (signed nanoseconds), `owned` (root's chown; pax#57: `chown`);
   `files`' `walk` follows a symbolic link before the last component and,
@@ -1107,7 +1107,7 @@ programs. `tests/mpx3-tree` holds it to Linux's tmpfs.
 ## Readiness (pax#31)
 
 `poll`, `epoll` and `eventfd`: what wolf's hosted runtime and lobo ask
-of Linux the moment a call must wait (`notes/px24-readiness.md`).
+of Linux the moment a call must wait (pax#31's notes).
 
 | module | what |
 |---|---|
@@ -1162,7 +1162,7 @@ The kernel reads what the firmware gives instead of assuming QEMU's
 habits: the reference desktop has no serial port, may gate its 8254, gives its xHCI MSI
 x8 with no legacy line and BAR0 above 4 GiB, and hands over whatever GOP
 mode its monitor takes. `tests/mpx6-firmware` holds each piece (rows F1
-to F9); `notes/px76-uefi-on-metal.md` has the measurements.
+to F9); pax#236's notes has the measurements.
 
 | module | what |
 |---|---|
@@ -1188,7 +1188,7 @@ is set to the report protocol and read by it (HID 1.11 appendix B says a
 class driver does), so a real mouse's wheel and buttons 4 and 5 arrive;
 the boot protocol's three bytes are the fallback, and every boot mouse's
 under `hidboot` on the command line. QEMU's usb-mouse sends the same
-bytes under both protocols (`notes/px109/measured/`), so a real mouse is
+bytes under both protocols (pax#325's notes), so a real mouse is
 the first witness of the difference. `usbraw` logs each pointer's
 descriptors and every report's bytes.
 
@@ -1386,7 +1386,7 @@ as uid 1000, byte-identical.
 
 ## pax#399 — what the kernel holds too long
 
-Every system call and handler runs with IF clear until it returns (`notes/px131-long-kernel-paths.md` §3), so this
+Every system call and handler runs with IF clear until it returns (pax#399's notes §3), so this
 pass measures how long, ranks the paths, and makes three of them short.
 
 | module | change |
@@ -1426,7 +1426,7 @@ pass measures how long, ranks the paths, and makes three of them short.
 ## pax#407 — the entropy contract
 
 getrandom's strict calls and the random devices answer RDRAND words or a refusal by name; the insecure path keeps
-the old answer (`notes/dw02-the-entropy-contract.md`).
+the old answer (pax#407's notes).
 
 | module or file | change |
 |---|---|
@@ -1536,7 +1536,7 @@ processor's: `kernel/scratch` gives every processor 1 KiB of `boot/tree.S`'s `pa
 `percpu.index()`, and `pax_kbuf` is 8 KiB for each processor. ext2's write-span memo became a parameter of `wrote`.
 Nothing leaves the kernel lock, and nothing a call does changed: on one processor a call finds its words where it
 left them, as before. tests/mpx6-smp's FS-CENSUS row holds every item of the file system's shared state to its
-line and guard in notes/fs-census.tsv (notes/smp-fs-scratch.md says more).
+line and guard in notes/fs-census.tsv (pax#625's notes says more).
 
 | module or file | what |
 |---|---|

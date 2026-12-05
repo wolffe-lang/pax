@@ -67,7 +67,7 @@
 //!   has one): `user: <name> pid <id> exit_group <code> after <r> runs`.
 //!
 //! **The Linux calls** (pax#15, M-PX3: what static glibc programs and
-//! boreutils make, measured by strace on Linux, `notes/px12/`):
+//! boreutils make, measured by strace on Linux, pax#15's notes):
 //! - memory (kernel/vm): `brk` (12), `mmap` (9, anonymous private
 //!   only until pax#130), `munmap` (11), `mprotect` (10);
 //! - TLS: `arch_prctl` (158) ARCH_SET_FS / ARCH_GET_FS, the FS base
@@ -101,7 +101,7 @@
 //!   signal's number (kernel/process's `fault_signal`). A `who` line's
 //!   `pid` is the Linux pid: 1 for the first process, then 2, 3, …
 //! - plumbing (pax#20, kernel/files, what pelt `3e7516c`'s pipelines,
-//!   redirections and `cd` make on Linux, `notes/px17/`): `pipe` (22),
+//!   redirections and `cd` make on Linux, pax#20's notes): `pipe` (22),
 //!   `pipe2` (293), `socketpair` (53), `sendto` (44), `recvfrom` (45),
 //!   `fcntl` (72), `chdir` (80), `fchdir` (81); `getcwd` (79) answers
 //!   the working directory; `clone` without CLONE_VM is a fork
@@ -112,7 +112,7 @@
 //!   not blocked and the writer is not pid 1, else answers -EPIPE. A
 //!   process's end closes its descriptors.
 //! - sockets (pax#25, kernel/socket and kernel/udp: what the UDP witnesses
-//!   make on Linux, `notes/px22/`): `socket` (41), `bind` (49), `connect`
+//!   make on Linux, pax#25's notes): `socket` (41), `bind` (49), `connect`
 //!   (42), `sendto` (44), `recvfrom` (45), `getsockname` (51),
 //!   `getpeername` (52), `setsockopt` (54), `getsockopt` (55) for
 //!   AF_INET datagram sockets, `listen` (50), `accept` (43) and `accept4`
@@ -128,7 +128,7 @@
 //!   musl's resolver asks (a program `wolf build` makes on PAX finds a
 //!   host through it): `recvmsg` (47) on an AF_INET datagram socket.
 //! - threads, futexes and signals (pax#28, what pelt `b32bebc` and a
-//!   static glibc with pthreads make, `notes/px26/`): `clone`/`clone3`
+//!   static glibc with pthreads make, pax#28's notes): `clone`/`clone3`
 //!   with CLONE_THREAD (kernel/process); `exit` (60) ends the calling
 //!   thread alone while its process has others — its clear-child-tid
 //!   word zeroed and that futex woken — and `exit_group` every thread;
@@ -150,7 +150,7 @@
 //! - the writable tree (pax#30, kernel/tree and kernel/files: what
 //!   boreutils' `mkdir`, `rmdir`, `rm`, `mv` and `cp`, pelt's
 //!   redirections and lobo's logs and pid file make, and a probe of the
-//!   rest, `notes/px27/`): `mkdir` (83), `mkdirat` (258), `rmdir` (84),
+//!   rest, pax#30's notes): `mkdir` (83), `mkdirat` (258), `rmdir` (84),
 //!   `unlink` (87), `unlinkat` (263), `rename` (82), `renameat` (264),
 //!   `renameat2` (316, no flag), `pwrite64` (18), `truncate` (76),
 //!   `ftruncate` (77), `fsync` (74), `fdatasync` (75), `umask` (95),
@@ -808,7 +808,7 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
     sched.mm_take_last(sched.self_slot())
 }
 
-/// pax#589 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
+/// pax#589 (stage 3a, unit 2; pax#589's notes): `brk`, anonymous `mmap`,
 /// `munmap` and `mprotect`, holding the space's mm word (`mm_take_entry`,
 /// under the kernel lock). The fallback rule, decided once under
 /// both: the call leaves the kernel lock when the caller owns its space (a

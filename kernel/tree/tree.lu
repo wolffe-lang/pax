@@ -4,7 +4,7 @@
 //! `mkdir(2)`, `rmdir(2)`, `unlink(2)`, `rename(2)`, `stat(2)`,
 //! `getdents64(2)`, `inode(7)`, `path_resolution(7)` and `tmpfs(5)`,
 //! POSIX.1-2024, and black-box runs on Linux's tmpfs: strace of
-//! boreutils' file changers, pelt and lobo (`notes/px27/straces/`) and a
+//! boreutils' file changers, pelt and lobo (pax#30's notes) and a
 //! static C probe that prints what Linux answers (user/elf/tree.c). No
 //! Linux source; no other kernel's or file system's source.
 //!
@@ -82,7 +82,7 @@
 //! root to root; pax#57: any id) are the changes after a file is made;
 //! each moves ctime. Written
 //! from `link(2)`, `symlink(2)`, `symlink(7)`, `chmod(2)`, `chown(2)`,
-//! `utimensat(2)` and black-box runs on tmpfs (`notes/px36/`).
+//! `utimensat(2)` and black-box runs on tmpfs (pax#42's notes).
 //!
 //! **FIFOs, shared memory and the page cache (pax#130).** A FIFO is an
 //! inode of its own (`mkfifo`) holding no bytes: kernel/files' pipe

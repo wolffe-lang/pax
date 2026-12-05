@@ -9,7 +9,7 @@
 //! and the size `stat` answers. Two file systems, as on Linux: `/proc`
 //! (procfs: every file's size 0) and `/sys` (sysfs, where a regular
 //! attribute's size is 4096, and cgroupfs at `/sys/fs/cgroup`, where it
-//! is 0): measured in `pax#16-ubuntu`, `notes/px34/linux/witness/`.
+//! is 0): measured in `pax#16-ubuntu`, pax#37's notes.
 //!
 //! **The text** is made when a file is opened (`make`), into a frame the
 //! open file holds and gives back at its last close (kernel/files), so
@@ -95,7 +95,7 @@
 //!   `fd/` is root's while the process is not dumpable, its ids again
 //!   once it is a zombie; a descriptor's link has its access mode's read
 //!   and write bits (kernel/files). Measured on Linux 7.2.8
-//!   (`user/elf/fdtab.c`, `notes/px50-the-fd-table.md`).
+//!   (`user/elf/fdtab.c`, pax#81's notes).
 //!
 //! - pax#98 (pax#94): `/proc/self/limits` and `/proc/<pid>/limits`
 //!   (`proc(5)`): Linux 7.2.8's layout, measured on its boot (real

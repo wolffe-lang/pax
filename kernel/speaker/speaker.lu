@@ -24,7 +24,7 @@
 //!   vector 32) ends the tone at the first tick at or past its
 //!   duration, rounded up to whole ticks (10.0002 ms each).
 //! A Linux beep program asks exactly KIOCSOUND of a console descriptor
-//! (strace of Ubuntu's `beep`, `notes/px18/beep.strace`).
+//! (strace of Ubuntu's `beep`, pax#22's notes).
 //!
 //! **Where PAX differs from Linux, on purpose.** A tone stops when the
 //! process that started it ends (`ended`, from kernel/sched's
@@ -53,7 +53,7 @@
 //! (the control word, mode 3, the counter's load), the PC's port 0x61
 //! as the IBM PC/AT technical reference describes it (bits 0 and 1),
 //! man-pages `ioctl_kd(2)` and the uapi `linux/kd.h`, and black-box
-//! runs (`notes/px18/`). No Linux source; no other kernel's source.
+//! runs (pax#22's notes). No Linux source; no other kernel's source.
 
 use log
 

@@ -1308,7 +1308,7 @@ s_stop2:        .asciz "STOP=N REACHED. HALTED."
 s_halted:       .asciz "HALT AT STEP "
 
 /* The triage font: 5x7 glyphs for ASCII 0x20-0x5f, a byte a row (bit 4
-   the left column), seven rows a glyph (generated: notes/px77d/font.py). */
+   the left column), seven rows a glyph (generated: pax#252's notes). */
         .globl pax_triage_font
 pax_triage_font:
         .byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00    /* ' ' */

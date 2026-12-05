@@ -82,7 +82,7 @@
 //! INTx nor MSI is used: QEMU's igb raises neither for a cause in EICR
 //! that EIMS unmasks (PCI status bit 3 stays clear; no MSI arrives; IMS
 //! reads 0 whatever is written and ICR's RXDW is never set: black box,
-//! notes/px89/blackbox.txt). An 82576 with no MSI-X capability or whose
+//! pax#298's notes). An 82576 with no MSI-X capability or whose
 //! MSI-X does not enable, every I225, and `poll` asked for: polled, every
 //! mask clear, kernel/netd's clock asking `due` every tick.
 //!

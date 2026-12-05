@@ -33,7 +33,7 @@
 //! STOSB, Intel SDM vol. 2), kernel addresses on both sides as before.
 //! Until pax#317 they moved one volatile byte at a time: a pipe's 64 KiB
 //! round trip took 0.64 ms under KVM, where the copy is a few
-//! microseconds (`notes/px108-den-on-one-cpu.md`). A user page and the
+//! microseconds (pax#317's notes). A user page and the
 //! kernel buffer never overlap (the buffer is the kernel's: a pipe's or
 //! socket's ring, a frame, `pax_kbuf`).
 
@@ -254,7 +254,7 @@ fn string_in_held(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
     max + 1
 }
 
-// --- pax#589 (stage 3a, unit 2; notes/smp-mm-lock.md): the space's mm word around every check and copy -------------
+// --- pax#589 (stage 3a, unit 2; pax#589's notes): the space's mm word around every check and copy -------------
 // A memory call of a sibling thread may run off the kernel lock, holding the space's mm word, and unmap or protect
 // pages; so each function below takes that word (kernel/sched's `mm_take`, nested takes giving back nothing) for its
 // whole check and copy, and `page_ok` and `kaddr` run only under it (tests/mpx6-smp.d/mm-census.py's held helpers).

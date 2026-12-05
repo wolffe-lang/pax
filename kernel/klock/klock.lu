@@ -253,7 +253,7 @@ pub fn leave() {
 }
 
 /// pax#589 (stage 3a, unit 2): a memory call's way off the lock (kernel/user's
-/// wrapper, notes/smp-mm-lock.md): given back whole from DEPTH 1, a system
+/// wrapper, pax#589's notes): given back whole from DEPTH 1, a system
 /// call's own fresh take with nothing nested, while the call runs under its
 /// space's mm word alone, interrupts still off (a system call's). Refused by
 /// name at any other depth. The caller holds the space's mm word, taken

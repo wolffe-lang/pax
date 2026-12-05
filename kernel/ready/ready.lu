@@ -2,7 +2,7 @@
 //! `epoll_create1` (291), `epoll_ctl` (233), `epoll_wait` (232),
 //! `eventfd2` (290) and `sched_getaffinity` (204): what wolf's hosted
 //! runtime and lobo ask of Linux the moment a call must wait
-//! (`notes/px24/linux/`, straces of both on Linux).
+//! (pax#31's notes, straces of both on Linux).
 //!
 //! **Readiness is computed at the wait.** kernel/files answers, for a
 //! descriptor or an open file, which of POLLIN, POLLOUT, POLLERR,

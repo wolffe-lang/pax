@@ -11,7 +11,7 @@
 //! special_inodes.rst, dynamic.rst), allowed as documentation, and
 //! black-box runs of e2fsprogs 1.47.0 (`mkfs.ext2`, `e2fsck -fn`,
 //! `debugfs`) and of Linux 7.2.8's ext4 driver mounting ext2 on QEMU
-//! (`notes/px63/`). Clean-room: no e2fsprogs source, no
+//! (pax#132's notes). Clean-room: no e2fsprogs source, no
 //! kernel's `fs/ext2` or `fs/ext4`, no other file system's source.
 //!
 //! **The volume** (`mount`): the superblock at byte 1024 (block 1 of a
@@ -37,7 +37,7 @@
 //! pax#138). An INCOMPAT or RO_COMPAT feature this code does not serve is
 //! named in its line (super.rst's names; Linux 7.3.0's shape,
 //! `Couldn't mount because of unsupported optional features (80000000)`,
-//! measured with a bit set by debugfs: notes/px68/guest.sh g6, g7).
+//! measured with a bit set by debugfs: pax#163's notes g6, g7).
 //!
 //! **The journal (pax#163, ext3).** A volume with has_journal (COMPAT 0x4)
 //! and its journal in an inode (s_journal_inum, 8 by mke2fs) is ext3's:
@@ -70,7 +70,7 @@
 //! orphan list, records errors or was not cleanly unmounted is refused
 //! unchanged with the instruction to check it offline. A volume whose
 //! journal needs recovery (needs_recovery, or the journal's s_start) is
-//! recovered first by the extent replay (`mount_as`; notes/ext4-recovery.md),
+//! recovered first by the extent replay (`mount_as`; pax#645's notes),
 //! a read-only ask too, as Linux does: the log checked whole before any
 //! write, refused by name with it kept, and -EROFS by name when the disk
 //! cannot be written. The mount is read-only whatever it asked (a
@@ -1163,7 +1163,7 @@ fn meta(v: u64, p: u64, n: u64) -> bool {
     false
 }
 
-// --- W1: the extent profile's operations, a test entry (notes/w1-reservation.md) ----------------
+// --- W1: the extent profile's operations, a test entry (pax#603's notes) ----------------
 //
 // Only the white-box test kernel kmain_journal_wx calls these (tests/mpx6-ext2's seam row allows it by
 // name; kernel/volume forwards none of them), so no production path reaches them and an `ext4` mount
@@ -3735,7 +3735,7 @@ pub fn report(v: u64) {
     log.end()
 }
 
-// --- W1B: the extent profile's recovery, a test entry (notes/w1-replay.md) -------------------------
+// --- W1B: the extent profile's recovery, a test entry (pax#618's notes) -------------------------
 
 /// `mount_as`'s kind for the test entry's recovery: the extent profile, read-only, its journal
 /// replayed through kernel/journal's preflight. `wx_recover` passes it, and `mount_as` for an

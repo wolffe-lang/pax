@@ -167,7 +167,7 @@
 //! Appendix A (a GUID's text), `fsync(2)`, `sync(2)`, `syncfs(2)`,
 //! `proc(5)` (/proc/partitions) and black-box runs of Linux 7.2.8 on
 //! QEMU (the device numbers, the names, /proc/partitions' layout, what a
-//! damaged table reads as: `notes/px63/`, `notes/px66/`,
+//! damaged table reads as: pax#132's notes, pax#138's notes,
 //! tests/mpx6-part.d/linux/). No Linux source (none of its block layer or
 //! partition code); no other kernel's source; no partitioner's source.
 
@@ -793,7 +793,7 @@ fn digits(v: u64) -> u64 {
 // kernel/ext2's mount lines, …), and the release tier's range pass
 // re-seeds a function's every branch once for each loop it might
 // version: decimal loops at every one of those sites doubled a
-// release kernel build (pax#215's CI; notes/px75-nvme.md).
+// release kernel build (pax#215's CI; pax#215's notes).
 
 /// Byte `i` of disk record `d`'s name set to `b` (16 bytes at most).
 fn stem_set(d: u64, i: u64, b: u64) {
@@ -2720,7 +2720,7 @@ pub fn buffers() -> u64 {
     if base() == 0 { 0 } else { st(S_MADE) }
 }
 
-// --- W1: reservation pins (notes/w1-reservation.md) -------------------------------------------
+// --- W1: reservation pins (pax#603's notes) -------------------------------------------
 
 /// A buffer an admitted operation of kernel/journal reserved (`pin`): the clock hand passes it as it
 /// passes B_JRUN, `fresh` keeps it, `stray` treats it as held. Nothing before W1 sets it.

@@ -387,7 +387,7 @@ pub fn mount_root() -> u64 {
 // the root at /mnt/target as from the stick. Past two attempts, or on any problem (no such file,
 // a short read, too little memory, a digest that differs), one line says why and `/` is the
 // installed root, as `root=` says: the installed system's own boot hook then puts its
-// configuration back (the one-shot's way back, decision 2B in notes/px115-upgrade-over-ssh.md).
+// configuration back (the one-shot's way back, decision 2B in pax#337's notes).
 // A refusal once the attempts file is found also writes its letter in the file's last byte, in
 // place (T two attempts began already, M no archive, E empty, N too little memory, P its range
 // unmapped, R a read failed, D the digest, A no archive PAX reads), so the hook can say why.

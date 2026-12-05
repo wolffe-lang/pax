@@ -222,7 +222,7 @@
 //! through `pax_pid_hint` before any walk. When no slot is free a
 //! `clone` answers SLOTS, as before; the first of a run of such answers
 //! is the one kernel/process says (`first_refusal`). Measured in
-//! notes/px126-process-slots.md.
+//! pax#361's notes.
 //!
 //! **Every processor** (pax#548, SMP stage 2): one run queue and one table
 //! of records, read and written under the kernel lock (kernel/klock);
@@ -525,7 +525,7 @@ const A_RU: u64 = 6084
 // takes the tick of its fork (`clone_current`), a process the kernel
 // starts the tick of its start (`start_thread`); exec keeps it.
 const A_BORN: u64 = 6094
-// pax#589 (stage 3a, unit 2): the mm word of the space this area's process owns, word 6095 (notes/smp-mm-lock.md):
+// pax#589 (stage 3a, unit 2): the mm word of the space this area's process owns, word 6095 (pax#589's notes):
 // its page tables and the vm words of every area whose calls use that space are written holding it
 const A_MM: u64 = 6095
 // pax#589 (stage 3a, unit 2, amendment 13): the reservation of that word's next memory call entry, word 6096: the
@@ -1010,7 +1010,7 @@ fn starved() -> bool {
 /// it at once where the tick could preempt. Before, it went to the tail and
 /// waited out every thread ahead of it, a quantum each: beside one process
 /// that only computes, a ping's round trip was 27 ms in the median, a
-/// quantum a hop (notes/px131-long-kernel-paths.md). IF clear.
+/// quantum a hop (pax#399's notes). IF clear.
 fn wake_urgent(s: u64) {
     put_field(s, offset_of(Thread, state), READY)
     if starved() {
@@ -1375,7 +1375,7 @@ pub fn switched(f: u64) -> u64 {
 /// thread's life; under TCG a frame that held a program's code kept that
 /// code's translations, and every push and call into it went through
 /// QEMU's write check for code (measured on the reference desktop: one slot's every
-/// system call about sixty times slower, `notes/px62-mremap-and-file-mmap.md`).
+/// system call about sixty times slower, pax#130's notes).
 fn make_stack(s: u64) -> bool {
     let pml4 = sv(S_PML4)
     let lo = base_of(s) + GUARD
@@ -3515,7 +3515,7 @@ pub fn exec_current(cr3: u64, entry: u64, usp: u64, name: u64, len: u64) {
         // pax#275: a vfork child's exec. The space it leaves is its parent's,
         // and Linux counts that space's peak in the child (measured: a
         // vfork child's new image read its parent's peak,
-        // notes/px88/linux/): the parent's peak, or the space's pages now
+        // pax#275's notes): the parent's peak, or the space's pages now
         // when they are more.
         let vp = field(c, offset_of(Thread, vparent))
         let pk = if vp != 0 { ru_get(proc_area(vp - 1), RU_PEAK) } else { 0 }
@@ -4420,7 +4420,7 @@ pub fn raise_tid(tgid: u64, tid: u64, sig: u64, info: u64) -> bool {
 // Written from POSIX.1-2024 (XBD 3's process group, session and
 // orphaned process group; XBD 11.1.2-11.1.4; XSH setpgid, setsid,
 // tcsetpgrp, waitpid, _exit's consequences) and the man pages, against
-// black-box runs on Linux (notes/px48-job-control.md); no kernel's source.
+// black-box runs on Linux (pax#72's notes); no kernel's source.
 
 const SA_NOCLDSTOP: u64 = 1
 const SA_NOCLDWAIT: u64 = 2 // pax#275
@@ -5131,7 +5131,7 @@ pub fn self_suspended() -> (bool, u64) {
 /// stop at its default and was continued, or it was woken for a process
 /// signal another thread took first — and its process is not ending: it
 /// waits again with the same mask and the same mask to put back, as
-/// Linux keeps it waiting (measured: notes/px49-the-small-gaps.md §B).
+/// Linux keeps it waiting (measured: pax#77's notes §B).
 /// pax#72 let it go with -EINTR. The next thread's frame. IF clear.
 pub fn resuspend(f: u64) -> u64 {
     let c = cur()

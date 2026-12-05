@@ -50,7 +50,7 @@
 //!   ignored, but for the ones below. A C0 byte inside a sequence ends it
 //!   and is acted on; a byte at or above 0x80 ends it and is dropped.
 //! - (pax#117) what an editor writes, as a Linux VT draws it (measured
-//!   black-box: notes/px59-the-console-for-an-editor.md, notes/px59/
+//!   black-box: pax#117's notes
 //!   vt.rows and vt2.rows): CUP and HVP (`H`, `f`), CUU CUD CUF CUB
 //!   (`A`-`D`), CNL CPL (`E`, `F`), CHA and HPA (`G`, `` ` ``), VPA
 //!   (`d`), each clamped to the grid and clearing a pending wrap; ED and
@@ -145,7 +145,7 @@
 //! wrap, the Intel SDM vol. 2 (MOVS, STOS), and the PC's 16-colour text
 //! palette as the VGA documentation gives it; pax#117 from console_codes(4)
 //! and a Linux VT run black-box under QEMU (the reference desktop's own kernel image,
-//! its /dev/vcsa1 read after each case: notes/px59). No Linux source; no
+//! its /dev/vcsa1 read after each case: pax#117's notes). No Linux source; no
 //! other kernel's source.
 
 use boot_info
@@ -199,7 +199,7 @@ const S_CURX: u64 = 49
 const S_CURY: u64 = 50
 const S_REPLAYED: u64 = 51 // bytes replayed at attach
 
-// pax#117: the classes an editor writes (notes/px59-the-console-for-an-editor.md).
+// pax#117: the classes an editor writes (pax#117's notes).
 const S_VISIBLE: u64 = 52 // DECTCEM: 1 while the cursor is shown
 const S_SHAPE: u64 = 53 // DECSCUSR's last parameter (0-6), recorded, not drawn
 const S_SAVE: u64 = 54 // DECSC: the cursor, x | y << 16
@@ -286,7 +286,7 @@ fn answer_dec(v: u64) {
     answer_byte(48 + v % 10)
 }
 
-/// DA1's answer, a Linux VT's: `ESC [ ? 6 c` (notes/px59/vt.rows).
+/// DA1's answer, a Linux VT's: `ESC [ ? 6 c` (pax#117's notes).
 fn answer_da1() {
     answer_byte(27)
     answer_byte(91)
@@ -900,7 +900,7 @@ fn scroll() {
     let cols = sv(S_COLS)
     let bottom = sv(S_END) - 1
     // pax#117: the new row is blank in the current rendition, as the
-    // measured VT's (notes/px59/vt2.rows, scroll-background): a space is
+    // measured VT's (pax#117's notes, scroll-background): a space is
     // its background colour alone.
     let c = blank()
     let g = cells_base()
@@ -1026,7 +1026,7 @@ fn control(b: u64) {
         put_sv(S_CX, 0)
     } else if b == 8 {
         // pax#117: one column left, a pending wrap cleared too,
-        // as the measured VT does (notes/px59/vt2.rows, wrap-BS); pax#21
+        // as the measured VT does (pax#117's notes, wrap-BS); pax#21
         // only cleared the wrap.
         hide()
         put_sv(S_WRAP, 0)
@@ -1044,7 +1044,7 @@ fn control(b: u64) {
     }
 }
 
-// Indexed colours measured through /dev/vcsa1, notes/px59/vt.rows.
+// Indexed colours measured through /dev/vcsa1, pax#117's notes.
 // Packed nibbles are PAX palette indices, not VGA attribute ordering.
 fn indexed(n: u64, bg: bool) -> u64 {
     let group = n / 16
@@ -1102,7 +1102,7 @@ fn put_ps(i: u64, v: u64) {
     put_sv(w, (sv(w) & !(0xffffffff << shift)) | (v << shift))
 }
 
-/// Black-box RGB cube: 19683 samples, repeated twice (notes/px70/detail.rows).
+/// Black-box RGB cube: 19683 samples, repeated twice (pax#162's notes).
 /// Channels above half the maximum contribute; intensity boundaries 85/170.
 /// Background uses the three high channel bits. Components wrap to a byte.
 fn truecolour(red: u64, green: u64, blue: u64, background: bool) -> u64 {
@@ -1218,7 +1218,7 @@ fn erase(first: u64, end: u64) {
     }
 }
 
-/// Cursor controls measured on the Linux VT (notes/px59/vt-first.rows).
+/// Cursor controls measured on the Linux VT (pax#117's notes).
 fn move_to(x: u64, y: u64) {
     hide()
     put_sv(S_WRAP, 0)
@@ -1257,7 +1257,7 @@ fn edit_chars(insert: bool, requested: u64) {
 }
 
 /// The measured VT ignores the top margin for IL/DL, but stops before
-/// the bottom row and limits n to bottom-y-1 (notes/px70/measure.rows).
+/// the bottom row and limits n to bottom-y-1 (pax#162's notes).
 fn edit_lines(insert: bool, requested: u64) {
     let y = sv(S_CY)
     let end = sv(S_END)

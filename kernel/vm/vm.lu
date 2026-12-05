@@ -173,7 +173,7 @@
 //! is left in the area's REFUSAL word for kernel/user to log. No region,
 //! no heap.
 
-// pax#589 (stage 3a, unit 2; notes/smp-mm-lock.md): every caller holds the mm word of the space it passes
+// pax#589 (stage 3a, unit 2; pax#589's notes): every caller holds the mm word of the space it passes
 // (kernel/sched's `mm_take`, tests/mpx6-smp.d/mm-census.py's MM-CENSUS); kernel/user's wrapper runs `brk`, private
 // anonymous `mmap`, `munmap` and `mprotect` holding that word alone, off the kernel lock, so these four touch nothing
 // but the area and the space they are handed (no scheduler state, no runtime allocation) and answer shootdowns page
