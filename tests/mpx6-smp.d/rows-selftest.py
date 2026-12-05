@@ -2833,6 +2833,22 @@ for name,windows,pct in SIGMASK_SPIKES:
     case('sigmask production spike: '+name+' remains strict red, no observer credit',sigmask_replay(windows),MIBA,
          BLOCKS,{MID},files=MIFILES,why=r'^FAIL MM-MIDCALL-OFFLOCK .*'+pct)
 
+# The sigmask contention witness is checked through the real CLI, not only
+# its pure parser; no compiler or guest is executed by these fixtures.
+SMLIB=runpy.run_path(str(HERE/'sigmask-runtime.py'))
+def sm_case(label,n,body):
+    result=SMLIB['evaluate'](body,n);passed={k for k,v in result.items() if v==[]}|{'SMP-ACTIVE','LOCK-RANK-CLEAN'};failed={k for k,v in result.items() if v}
+    serial=head('sigmask')+SMPDEBUG+block('start',proc(n))+active_line(n)+body+block('end',proc(n))+tail()
+    case('sigmask: '+label,serial,['--kind','sigmask','--smp',str(n),'--lockled'],passed,failed)
+for n in (1,4,16):sm_case('synthetic complete evidence '+str(n),n,SMLIB['fixture'](n))
+for old,new,label in (
+ ('good 8','good 7','ordinary semantics'),('seen 1','seen 0','forcing absent'),('before-copy 1','before-copy 0','early output'),
+ ('pulses 8','pulses 0','no independent service'),('ret 0 old 0x0','ret 0 old 0x200','duplicate mask effect'),
+ ('waits 1','waits 0','no offlock wait'),('returned 0','returned 1','dead caller resumed'),
+ ('refused 1','refused 0','no stale caller refusal'),('old 0x5105facebadc0001','old 0x0','dead output modified'),
+ ('SMP-SIGMASK-PROC success-inwait end','missing','raw marker absent')):
+    sm_case(label,4,SMLIB['fixture'](4).replace(old,new,1))
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
