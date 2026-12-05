@@ -1,5 +1,5 @@
-/* ctl — lobo's control channel, both ends (px34, item 5): a server
-   shaped as lobo's (`notes/px34/linux/`: a socket bound to
+/* ctl — lobo's control channel, both ends (pax#37, item 5): a server
+   shaped as lobo's (pax#37's notes: a socket bound to
    logs/control.sock relative to the working directory, `listen(fd, -1)`,
    FIONBIO, its name written into logs/lobo.pid, a poll loop of 250 ms,
    accept4 with SOCK_CLOEXEC|SOCK_NONBLOCK, a verb of at most 512 bytes,

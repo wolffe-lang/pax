@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkmux — build px125's multiplexer probe (user/elf/muxprobe.c), a static
+# mkmux — build pax#464's multiplexer probe (user/elf/muxprobe.c), a static
 # x86-64 Linux executable (tests/mpx7-mux).
 #
 #   tools/mkmux OUTDIR
@@ -7,7 +7,7 @@
 # The pty probe's compiler line (`cc -static -no-pie -O1`, ET_EXEC with no
 # PT_INTERP, checked). Build on a baseline x86-64 glibc (the CI runner's
 # Ubuntu; an Ubuntu container on a lane host), never on a host whose
-# glibc's start-up needs a newer CPU (px10). Prints `<name> <sha256>
+# glibc's start-up needs a newer CPU (pax#13). Prints `<name> <sha256>
 # <bytes>`. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

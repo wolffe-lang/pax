@@ -1,4 +1,4 @@
-/* fifos.c — px62's probe of named pipes and advisory locks (pax#108):
+/* fifos.c — pax#130's probe of named pipes and advisory locks (pax#108):
    one static glibc program that prints what it sees, run unmodified as
    the first program on Linux (its root a tmpfs, inside a throwaway
    container) and on PAX (tests/mpx3-maps), the two outputs compared
@@ -15,9 +15,9 @@
             O_RDWR at once), a signal ending a waiting open, 70,000 bytes
             through one (more than it holds), end of file, SIGPIPE's
             EPIPE, the bytes gone when every end has closed, a name
-            removed while it is open, and s254's `[os.fs.mkfifo]` rows as
+            removed while it is open, and wolf-lang#848's `[os.fs.mkfifo]` rows as
             the system calls they make;
-     flock: s254's `[os.fs.lock]` rows as the system calls they make (an
+     flock: wolf-lang#848's `[os.fs.lock]` rows as the system calls they make (an
             exclusive lock refused to a second open of the file, shared
             locks together, a close releasing), the errnos, dup and fork
             sharing one lock, a lock that waits for an unlock, a signal
@@ -249,7 +249,7 @@ static void fifo_rows(void) {
     close(wr);
     signal(SIGPIPE, SIG_DFL);
 
-    /* s254's [os.fs.mkfifo] rows, as their system calls */
+    /* wolf-lang#848's [os.fs.mkfifo] rows, as their system calls */
     x1 = r(mkfifo("/t/q/ff", 0600));
     x2 = r(mkfifo("/t/q/ff", 0600));
     x3 = r(mkfifo("/t/q/ff-none/x", 0600));
@@ -276,7 +276,7 @@ static void flock_rows(void) {
     say("flock: the file: %ld\n", r(write(fd, "journal\n", 8)));
     close(fd);
     int a = open("/t/q/lk", O_RDWR), b = open("/t/q/lk", O_RDWR), c = open("/t/q/lk", O_RDWR);
-    /* s254's [os.fs.lock] rows, as their system calls */
+    /* wolf-lang#848's [os.fs.lock] rows, as their system calls */
     say("flock: a exclusive %ld\n", r(flock(a, LOCK_EX | LOCK_NB)));
     x1 = r(flock(b, LOCK_EX | LOCK_NB));
     x2 = r(flock(b, LOCK_SH | LOCK_NB));

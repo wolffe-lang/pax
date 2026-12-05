@@ -1,13 +1,13 @@
 //! Line-key navigation works with the served console, without cursor-control
 //! sequences. n/p and a number select, q/EOF cancel. Non-terminals get the
 //! same numbered plain-text flow. Geometry is sampled afresh on each page.
-//! px78: every disk is on the page with its identity, the refused ones with
+//! pax#245: every disk is on the page with its identity, the refused ones with
 //! their reason; only a disk on the install allow-list can be chosen. What
 //! is printed and what is typed go to the install log (allow.lu).
-//! px78b (R-P6-confirm): after the plan, one summary names the disk by
+//! pax#255 (R-P6-confirm): after the plan, one summary names the disk by
 //! model, serial, size and node with the root's notice, and the word `yes`,
 //! exactly, installs; anything else cancels with nothing written.
-//! px162: the root is ext3 unless `pax-install --ext2-preview` names ext2;
+//! pax#481: the root is ext3 unless `pax-install --ext2-preview` names ext2;
 //! the notice says which, and how to have the other. No question is added.
 
 /// The one confirmation's summary (no model: a virtio disk shows none).
@@ -117,7 +117,7 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, profile: str) -> Plan 
     p
 }
 
-/// px106: after the confirmation and before any write, the guided install
+/// pax#324: after the confirmation and before any write, the guided install
 /// asks whether to set root's password and the new user's. Each yes runs
 /// the image's /bin/passwd -R on a scratch copy of the accounts the
 /// install will write, made from the source tree's /etc/passwd as

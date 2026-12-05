@@ -1,4 +1,4 @@
-/* udphold — a receive queue filled from the wire (px22): bind PORT, tell
+/* udphold — a receive queue filled from the wire (pax#25): bind PORT, tell
    READY-IP:READY-PORT so, sleep a second and a half while the other end
    sends 60 datagrams of 1472 bytes, then read until the socket is
    empty. How many waited is the receiving kernel's bound (PAX: 65536

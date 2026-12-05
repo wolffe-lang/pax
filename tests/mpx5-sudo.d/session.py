@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""session.py — px106: the typed password sessions' run-time data and their delays.
+"""session.py — pax#324: the typed password sessions' run-time data and their delays.
 
     session.py make KEYSDIR OUTDIR     passwords made now, the keys with them put in
     session.py delays TEMPLATE TTY TIMES SPEC

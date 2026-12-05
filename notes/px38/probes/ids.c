@@ -1,9 +1,9 @@
-/* ids.c — px38, item 1: what a kernel answers about identity TODAY,
+/* ids.c — pax#46, item 1: what a kernel answers about identity TODAY,
  * number by number, and whether anything checks a mode or an owner.
  * One static program, the first program on PAX and pid 1 (or a child of
  * it) on Linux, run as root on both. Every line is one question.
  *
- *   ids [WORKDIR]      WORKDIR (default /px38w) is made and removed
+ *   ids [WORKDIR]      WORKDIR (default /pax#46) is made and removed
  *   ids hello          (what the probe execs of itself: exit 7)
  */
 #include "px38.h"

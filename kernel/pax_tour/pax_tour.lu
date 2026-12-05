@@ -1,4 +1,4 @@
-//! pax_tour — the stages of a tour of the kernel (px08; kmain_tour.lu).
+//! pax_tour — the stages of a tour of the kernel (pax#11; kmain_tour.lu).
 //!
 //! `kmain_tour` and `kmain_tour_text` walk through what PAX does today,
 //! one stage at a time, each under a heading, with a pause between
@@ -85,7 +85,7 @@ fn pit_count() -> u64 {
 /// nanoseconds. Before it (stages 1-3: no frames, no paging, no IDT, so
 /// no firmware clock can be mapped yet), the tour programs the PIT's
 /// channel 0 itself (mode 2, divisor 11932, 100 Hz) and counts its
-/// reloads, bounded (px76): where a board gates the 8254 the pause ends
+/// reloads, bounded (pax#236): where a board gates the 8254 the pause ends
 /// at the bound, CPU-speed long, instead of hanging the tour.
 pub fn pause_early(cs: u64) {
     if clock.started() {
@@ -260,7 +260,7 @@ pub fn stage_boot() {
     log.dec((boot_info.image_bytes() / 1024) as int)
     log.put(" KiB")
     log.end()
-    // px76: no timer.start here any more. It programmed the PIT for the
+    // pax#236: no timer.start here any more. It programmed the PIT for the
     // pauses; it now calibrates the local APIC against a firmware clock,
     // which needs paging and the APIC (stage 4). pause_early paces the
     // stages before it on the PIT by itself.
@@ -348,14 +348,14 @@ pub fn stage_paging(pa: u64) -> u64 {
 }
 
 /// Stage 4: the descriptor tables, the local APIC, its calibrated tick
-/// (px76) counted live for three seconds.
+/// (pax#236) counted live for three seconds.
 pub fn stage_interrupts(pml4: u64) {
     heading(4, "interrupts: the kernel's GDT, TSS and IDT; the timer on vector 32")
     interrupts.start()
     interrupts.report()
     apic.start(pml4)
     apic.report()
-    timer.start() // px76: its own line, the clock and the calibrated rate
+    timer.start() // pax#236: its own line, the clock and the calibrated rate
     var next: u64 = 50
     while next <= 300 {
         while timer.ticks() < next {

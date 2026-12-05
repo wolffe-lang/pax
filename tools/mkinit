@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkinit — build /bin/init (user/init, px124), an installed PAX's pid 1, as a
+# mkinit — build /bin/init (user/init, pax#466), an installed PAX's pid 1, as a
 # fully static x86-64 Linux executable, with kernel/wolf.pin's wolf.
 #
 #   tools/mkinit OUTDIR
@@ -9,7 +9,7 @@
 # $PAX_WOLF when set) with the std its archive bundles, the package directory
 # user/init (init.lu, and init.S, the system calls wolf has no builtin for,
 # listed under `asm` in its wolf.pkg) with user/auth/utmp.lu beside init.lu
-# (px133's login records: wolf compiles a directory's files together, as
+# (pax#453's login records: wolf compiles a directory's files together, as
 # tools/mklogd builds logd), the release tier (`wolf build --release
 # --deny-warnings`), linked through a `cc` that adds `-static`, checked with
 # readelf (ET_EXEC, no PT_INTERP), stripped as the distribution's other user

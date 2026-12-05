@@ -1,4 +1,4 @@
-//! pci — the PCI bus through configuration mechanism #1 (px20).
+//! pci — the PCI bus through configuration mechanism #1 (pax#23).
 //!
 //! **Configuration access.** Mechanism #1 is two 32-bit I/O ports: the
 //! address port 0xCF8 takes `1 << 31 | bus << 16 | device << 11 |
@@ -38,7 +38,7 @@
 //! address registers, the capability list) and the PCI-to-PCI bridge
 //! architecture specification (the secondary bus number), as the
 //! author knows them, each fact confirmed against QEMU's monitor
-//! (`info pci`, notes/px20). No Linux source; no other kernel's or
+//! (`info pci`, pax#23's notes). No Linux source; no other kernel's or
 //! firmware's source.
 
 use log
@@ -248,13 +248,13 @@ pub fn pin(i: u64) -> u64 {
     (rec(i, R_IRQ) >> 8) & 0xff
 }
 
-/// px75: function `i`'s class code, `class << 16 | subclass << 8 |
+/// pax#215: function `i`'s class code, `class << 16 | subclass << 8 |
 /// programming interface` (01.08.02: an NVM Express I/O controller).
 pub fn class_code(i: u64) -> u64 {
     (rec(i, R_CLASS) >> 8) & 0xffffff
 }
 
-/// px75: the first function from `from` on whose class code is `cc`
+/// pax#215: the first function from `from` on whose class code is `cc`
 /// (`class_code`'s form); `MAX` when there is none.
 pub fn find_class(cc: u64, from: u64) -> u64 {
     var i = from

@@ -1,30 +1,30 @@
-/* chk.c — px43: the file checks. What a process may open, truncate,
+/* chk.c — pax#59: the file checks. What a process may open, truncate,
  * ask `access` about, run and walk through, by the class rule (owner,
  * group, other, chosen by the file-system ids; the access family by
  * the real ids, or with AT_EACCESS by the file-system ones), and what
  * a descriptor already open keeps. Static; every call under test is a
- * raw `syscall(2)` (px38.h's `rc`) or a plain wrapper whose answer is
+ * raw `syscall(2)` (pax#46.h's `rc`) or a plain wrapper whose answer is
  * the kernel's.
  *
  *   chk          as root: the image's cases (/k, built with owners and
  *                modes into the archive, the same archive on PAX and as
- *                Linux's root), each row by px38's five actors (a child
+ *                Linux's root), each row by pax#46's five actors (a child
  *                that has become that user for good) or by a state of
  *                ids root sets up first
  *   chk user     the rows a user can make alone, as whoever runs it
  *                (tests/mpx5-users: `as 1000 1000 /bin/chk user`)
  *   chk soak N   N rounds of opens, refusals, walks, access, truncation,
  *                a file made and removed; every 1,000th round two execs;
- *                px44: names made and moved where the directory refuses,
+ *                pax#61: names made and moved where the directory refuses,
  *                a rename in a sticky directory, a hard link and an
  *                O_CREAT open the protected settings refuse, a chmod and
  *                a time set on root's file, a set-ID file written
  *
- * px44 adds the rules on names and metadata (sections N, K, P, M, T, B, U
- * and R, after px43's; notes/px44-the-names.md).
+ * pax#61 adds the rules on names and metadata (sections N, K, P, M, T, B, U
+ * and R, after pax#59's; pax#61's notes).
  *
- * Written from the man pages named in notes/px43-the-file-checks.md and
- * notes/px44-the-names.md; no kernel's or libc's source. */
+ * Written from the man pages named in pax#59's notes and
+ * pax#61's notes; no kernel's or libc's source. */
 #include "px38.h"
 #include <dirent.h>
 #include <sys/socket.h>
@@ -375,7 +375,7 @@ static void sock_row(long unused)
         st("/t/chk/sock"));
 }
 
-/* ===== px44 (U4): names and metadata ============================================
+/* ===== pax#61 (U4): names and metadata ============================================
  * Each actor works on cases of its own (/k/n/<tag>, /k/s/<tag>, /k/m/<tag>,
  * /k/t/<tag>, /k/b/<tag>; <tag> own, grp, sup, oth, root, or self for
  * `chk user`), built into the archive with owners and modes; what the
@@ -942,7 +942,7 @@ static int soak(long n)
         wrong += unlink(mk) != 0;
         wrong += rc(SYS_truncate, (long)"/k/o/ro", 7, 0, 0, 0) != no;
         wrong += cd("/k/w/n") != no;
-        /* px44: names, sticky, the protected settings, chmod, times, set-ID bits */
+        /* pax#61: names, sticky, the protected settings, chmod, times, set-ID bits */
         long r = md("/k/soak/r/x");
         wrong += r != no;
         if (r == 0) rd("/k/soak/r/x");

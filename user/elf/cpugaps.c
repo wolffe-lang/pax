@@ -1,4 +1,4 @@
-/* px129: cpugaps -- how much of the CPU a busy program gets, and the gaps
+/* pax#379: cpugaps -- how much of the CPU a busy program gets, and the gaps
  * when something else ran.
  *
  *   cpugaps [SECONDS]

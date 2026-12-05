@@ -1,4 +1,4 @@
-/* px102: fixed-address, no-libc tracee for trace.c. mktrace checks the
+/* pax#309: fixed-address, no-libc tracee for trace.c. mktrace checks the
  * symbols and the segment permissions after linking. No ASLR-dependent
  * address enters the transcript. Intel SDM: INT3, TF and debug traps;
  * x86-64 psABI A.2.1: Linux's syscall convention. */

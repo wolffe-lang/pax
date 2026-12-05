@@ -1,4 +1,4 @@
-"""tests/mpx6-staged.d/rows.py — px115's staged-boot rows (tests/mpx6-staged's header has each).
+"""tests/mpx6-staged.d/rows.py — pax#337's staged-boot rows (tests/mpx6-staged's header has each).
 
     rows.py WORK KERNEL.elf FIRMWARE...
 

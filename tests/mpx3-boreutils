@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-boreutils — M-PX3 (px12): unmodified static x86-64 Linux
+# tests/mpx3-boreutils — M-PX3 (pax#15): unmodified static x86-64 Linux
 # programs, boreutils' own built from boreutils' own tree, run on PAX
 # from the initramfs, their output and exit status byte-identical to the
 # same binaries on Linux.
@@ -10,7 +10,7 @@
 #
 # The programs: boreutils (user/boreutils.pin's tree, tools/mkboreutils:
 # echo cat head wc tail pwd sleep ls, linked static against this host's
-# glibc; px15: `ls` is boreutils' own, bu18's, where px12 ran
+# glibc; pax#18: `ls` is boreutils' own, boreutils#23's, where pax#15 ran
 # busybox-static's), each unmodified. The tree ROOT holds them under bin/, two text
 # files under etc/ and the run list user/mpx3-boreutils.run as
 # etc/pax-run; the initramfs is ROOT (tools/mkinitramfs); the kernel is
@@ -44,10 +44,10 @@
 #   B5 the end: `run: <n> commands` (n the list's), `user: ticks in ring
 #      3 <t>`, `halt`, and qemu-halt holds the machine halted. t is
 #      reported, not asserted: under KVM these programs can finish
-#      between two ticks (hasu, px12: one boot of 32 counted 0).
+#      between two ticks (the KVM host, pax#15: one boot of 32 counted 0).
 #
-# **As a user (px47, P5 U7).** A second image runs
-# user/mpx3-boreutils-user.run: every line above under px39's `as 1000
+# **As a user (pax#69, P5 U7).** A second image runs
+# user/mpx3-boreutils-user.run: every line above under pax#52's `as 1000
 # 1000` (the ids made whole, then the program), then root's 0600
 # /etc/secret and 0700 /etc/private (owners and modes by
 # tools/mkinitramfs) refused to the user, and read by root once. Its
@@ -100,12 +100,12 @@ runs=$PAX_BUILD/mpx3-boreutils-runs.txt
 fail=0 ran=0
 bad() { say "FAIL $*"; fail=1; }
 HEX='0x[0-9a-f]{16}'
-# px47: the user's image: root's tree, `as`, and what only root may read.
+# pax#69: the user's image: root's tree, `as`, and what only root may read.
 USER_OWNERS='/etc/secret 600 0 0
 /etc/private 700 0 0
 /etc/private/note 600 0 0'
 
-# px47: the user's run list on Linux, in a throwaway container.
+# pax#69: the user's run list on Linux, in a throwaway container.
 linux_user_side() { # dir -> reasons on stdout
     rm -rf "$1/linux-user"
     printf '%s\n' "$USER_OWNERS" > "$1/user.owners"
@@ -153,7 +153,7 @@ if [ -z "$images" ]; then
     done
     printf 'PAX: this is /etc/motd, a text file in the initramfs, and not an ELF executable.\n' > "$root/etc/motd"
     printf 'alpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\n' > "$root/etc/words"
-    # px47: the user's tree, made before root's list goes in.
+    # pax#69: the user's tree, made before root's list goes in.
     ru=$work/root-user
     mkdir -p "$ru"
     cp -R "$root/." "$ru/"
@@ -211,8 +211,8 @@ if [ -z "$images" ]; then
     else
         sudo=(); [ "$(id -u)" = 0 ] || sudo=(sudo -n)
         st=(); command -v strace >/dev/null 2>&1 && st=(--strace)
-        # px26: the tree as the initramfs describes it (tools/mkinitramfs:
-        # owner and group 0, every time 0), so bu20's `ls -l` prints the
+        # pax#28: the tree as the initramfs describes it (tools/mkinitramfs:
+        # owner and group 0, every time 0), so boreutils#25's `ls -l` prints the
         # same owner and date on both sides; given back afterwards.
         "${sudo[@]}" chown -R 0:0 "$root" || why+=" chown 0:0;"
         find "$root" -exec "${sudo[@]}" touch -h -d @0 {} + || why+=" touch;"
@@ -255,7 +255,7 @@ for leg in $legs; do
         continue
     fi
     for tier in $tiers; do
-      for sfx in '' -user; do # px47: root's run, then the user's
+      for sfx in '' -user; do # pax#69: root's run, then the user's
         root=$images/root$sfx lx=$images/linux$sfx
         ncmd=$(command grep -cv -e '^#' -e '^$' "$root/etc/pax-run")
         id="$tier kmain_boreutils$sfx $leg"
@@ -294,7 +294,7 @@ for leg in $legs; do
             # The block: from `run k: line` to the next `run ` line.
             awk -v h="run $k: $line" '$0 == h { on = 1; next } on && /^run [0-9]+: |^run: [0-9]+ commands$/ { exit } on { print }' "$norm" > "$out/$k.block"
             m=$(printf '%s\n' "$line" | awk -F ' & ' '{ print NF }')
-            # px47: `as` and the program it runs are one pid (two exec lines, not
+            # pax#69: `as` and the program it runs are one pid (two exec lines, not
             # always next to each other when two commands run at once).
             pids=$(sed -n -E 's/^user: exec pid ([0-9]+) cr3 .*/\1/p' "$out/$k.block" | awk '!seen[$0]++' | paste -sd' ' -)
             if [ "$(printf '%s\n' $pids | grep -c .)" != "$m" ]; then
@@ -326,7 +326,7 @@ for leg in $legs; do
         [ "$k" = "$ncmd" ] || why+=" $k commands read, the list has $ncmd;"
         [ -z "$why" ] && say "PASS B2 $id: $k commands, each one's output and exit status byte-identical to Linux's ($(cut -f2 "$out/summary.tsv" | paste -sd, -))" || bad "B2 $id:$why"
 
-        # B6 (px47, the user run): it was a user's. B2 holds PAX to a
+        # B6 (pax#69, the user run): it was a user's. B2 holds PAX to a
         # Linux side that runs the same `as`, so a broken `as` would agree
         # with itself there; this asks each side's own answer: every
         # command of the user's that reads root's 0600 file or what is

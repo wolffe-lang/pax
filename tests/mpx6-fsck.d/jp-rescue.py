@@ -5,7 +5,7 @@
 
 The disk is tools/mkdisk's GPT disk with an ext3 root (its default) whose log tools/mkjournal writes on partition 2:
 one committed transaction whose descriptor has no LAST_TAG, its one tag on /etc/motd's first block
-(notes/ext3-replay.md, C7). The rescue entry (rescue.py's: `root=/dev/vda9`, the fsck.ext2 archive kept in memory,
+(pax#626's notes, C7). The rescue entry (rescue.py's: `root=/dev/vda9`, the fsck.ext2 archive kept in memory,
 its /etc/pax-run `/bin/fsck.ext2 -fy /dev/vda2`) must leave partition 2 byte for byte as it was, fsck.ext2 exiting 4:
 today's fsck.ext2 refuses such a log, with no line (pax#606), and has no way to clear it. Then the normal entry
 (`root=/dev/vda2 rw`, no initramfs) must still be refused: an `ext2: refused: vda2` line and the named root panic,

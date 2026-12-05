@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""tests/mpx7-mux.d/cases.py — px125: what the console draws for a
+"""tests/mpx7-mux.d/cases.py — pax#464: what the console draws for a
 multiplexer's client (section B of the probe). The screen image plays
-these with user/elf/vtcases.c (px59's player: a screen is cleared, its
+these with user/elf/vtcases.c (pax#117's player: a screen is cleared, its
 bytes written, its name sent as an OSC string the serial log keeps, and
 one key read once the suite has taken the screen), then runs
 `muxprobe keys` (B5) and `muxprobe paint` (B7).

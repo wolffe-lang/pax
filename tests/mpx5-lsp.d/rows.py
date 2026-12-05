@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-lsp.d/rows.py — px99's witness of one lspc transcript.
+"""tests/mpx5-lsp.d/rows.py — pax#304's witness of one lspc transcript.
 
     rows.py SESSION REGION
 

@@ -65,7 +65,7 @@ if linux:
     # A group of five that stays: a shell (`; wait` keeps it from running its last command in its own place), its
     # background child, a second shell, and that shell's two children, one in the background. Every one of them is
     # listed, by its command line, and every word about the cut (the plain line and its annotation) follows the
-    # listing (a take on hasu, 2026-11-22 07:08Z, found the annotation printed first).
+    # listing (a take on the KVM host, 2026-11-22 07:08Z, found the annotation printed first).
     out, rc, secs = run(['--seconds', '2', '--', 'bash', '-c',
                          'echo start; sleep 622 & bash -c "sleep 623 & sleep 624; wait"; wait'])
     tree = re.findall(r'^silence-cap: pid \d+ elapsed \d+:\d\d:\d\d (.*)$', out, re.M)

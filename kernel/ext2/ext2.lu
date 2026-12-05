@@ -1,5 +1,5 @@
 //! ext2 — the second extended file system on a disk of kernel/block's
-//! (px63, M-PX4's storage half): a volume, its inodes by number, their
+//! (pax#132, M-PX4's storage half): a volume, its inodes by number, their
 //! bytes and their directories, read and written. kernel/volume is the
 //! only caller (kernel/tree, fstab, files and procfs ask through it; the
 //! tree keeps a record for each inode in use: the tree over two stores).
@@ -11,7 +11,7 @@
 //! special_inodes.rst, dynamic.rst), allowed as documentation, and
 //! black-box runs of e2fsprogs 1.47.0 (`mkfs.ext2`, `e2fsck -fn`,
 //! `debugfs`) and of Linux 7.2.8's ext4 driver mounting ext2 on QEMU
-//! (`notes/px63/`). Clean-room (ruling #22): no e2fsprogs source, no
+//! (pax#132's notes). Clean-room: no e2fsprogs source, no
 //! kernel's `fs/ext2` or `fs/ext4`, no other file system's source.
 //!
 //! **The volume** (`mount`): the superblock at byte 1024 (block 1 of a
@@ -29,17 +29,17 @@
 //! the reserved descriptor blocks are already marked used), dir_index
 //! (see directories). A read-write mount marks the superblock in use
 //! (s_state's VALID bit cleared, the mount count and time moved) and
-//! writes it to the disk at once, flushed (px66), and `unmount` writes
+//! writes it to the disk at once, flushed (pax#138), and `unmount` writes
 //! and flushes every other block first and then marks it clean again
 //! when it was clean at the mount, as ext2's own tools expect of a clean
 //! volume. A volume mounted not clean stays not clean through a clean
 //! unmount (no fsck has looked at it), as Linux leaves it (measured,
-//! px66). An INCOMPAT or RO_COMPAT feature this code does not serve is
+//! pax#138). An INCOMPAT or RO_COMPAT feature this code does not serve is
 //! named in its line (super.rst's names; Linux 7.3.0's shape,
 //! `Couldn't mount because of unsupported optional features (80000000)`,
-//! measured with a bit set by debugfs: notes/px68/guest.sh g6, g7).
+//! measured with a bit set by debugfs: pax#163's notes g6, g7).
 //!
-//! **The journal (px68, ext3).** A volume with has_journal (COMPAT 0x4)
+//! **The journal (pax#163, ext3).** A volume with has_journal (COMPAT 0x4)
 //! and its journal in an inode (s_journal_inum, 8 by mke2fs) is ext3's:
 //! its inode's blocks are handed to kernel/journal as runs, the journal's
 //! superblock checked, and a log with transactions in it (s_start not 0)
@@ -49,7 +49,7 @@
 //! a journalled volume `clean` while it is mounted and after a power cut,
 //! measured), and from then on every change to metadata goes through the
 //! running transaction (`dirty`; file data, `wrote`, does not: data=
-//! ordered, R-px68-1); `sync` commits, and `boundary` commits at a call's
+//! ordered); `sync` commits, and `boundary` commits at a call's
 //! start when the transaction is large; the unmount commits, checkpoints,
 //! empties the log and clears needs_recovery. A block freed by the
 //! running transaction is revoked when it was logged since the last
@@ -70,7 +70,7 @@
 //! orphan list, records errors or was not cleanly unmounted is refused
 //! unchanged with the instruction to check it offline. A volume whose
 //! journal needs recovery (needs_recovery, or the journal's s_start) is
-//! recovered first by the extent replay (`mount_as`; notes/ext4-recovery.md),
+//! recovered first by the extent replay (`mount_as`; pax#645's notes),
 //! a read-only ask too, as Linux does: the log checked whole before any
 //! write, refused by name with it kept, and -EROFS by name when the disk
 //! cannot be written. The mount is read-only whatever it asked (a
@@ -148,7 +148,7 @@
 //! buffer cache, whose rule this code keeps throughout: an address it
 //! returns is good until the next `get` or `fresh`, so each function
 //! reads what it needs, or writes and marks the buffer dirty, before it
-//! asks for another block. px164: an inode's writers keep the block
+//! asks for another block. pax#480: an inode's writers keep the block
 //! `inode_w` read and mark it with `imark`, asking for nothing in between
 //! (`idirty` found the block again through the group's descriptor, a `get`
 //! between the change and its mark: under write-back the clock hand could
@@ -160,7 +160,7 @@
 //!     ext2: vda: a kernel bug: ext2 dirtied an uncached block <n>; the change is lost (not a disk error)
 //!     ext2: vda: a kernel bug: ext2 wrote block <n>'s change through a stale buffer, block <m>'s now, forgotten: read again from the disk; the change is lost (not a disk error)
 //!
-//! **Order (px151, pax#442).** ext2 has no journal, so a power cut leaves
+//! **Order (pax#455, pax#442).** ext2 has no journal, so a power cut leaves
 //! whatever writes reached the disk; the order of the writes is all that
 //! keeps it sound. A plain volume marks each metadata block with its order
 //! class (kernel/block's `dirty_meta`): the bitmaps, group descriptors and
@@ -192,7 +192,7 @@
 //! the middle of a sync can leave a file's `i_blocks` or size behind the
 //! blocks its indirect blocks hold, and a rename between two directories,
 //! two names or none for a moment; `e2fsck -fy` mends both. A volume with a
-//! journal (px68) and a write-through mount are as before.
+//! journal (pax#163) and a write-through mount are as before.
 //!
 //! One CPU, IF clear for the whole of every call (a system call), no
 //! region, no heap: the volume table is one frame's words, its address
@@ -229,7 +229,7 @@ const EMLINK: u64 = 31
 const ENAMETOOLONG: u64 = 36
 const EBUSY: u64 = 16
 const ENODEV: u64 = 19
-const ESTALE: u64 = 116 // px164: kernel/block's `written`
+const ESTALE: u64 = 116 // pax#480: kernel/block's `written`
 
 // Superblock (super.rst).
 const SB_INODES: u64 = 0x00
@@ -256,16 +256,16 @@ const SB_UUID: u64 = 0x68
 const SB_LABEL: u64 = 0x78
 const SB_RESERVED_GDT: u64 = 0xce
 const COMPAT_RESIZE_INODE: u64 = 0x10
-const COMPAT_HAS_JOURNAL: u64 = 0x4 // px68
-const SB_JNL_INUM: u64 = 0xe0 // px68: s_journal_inum
+const COMPAT_HAS_JOURNAL: u64 = 0x4 // pax#163
+const SB_JNL_INUM: u64 = 0xe0 // pax#163: s_journal_inum
 const SB_LAST_ORPHAN: u64 = 0xe8
 const MAGIC: u64 = 0xef53
 const STATE_VALID: u64 = 1
 const STATE_ERROR: u64 = 2
 // Features.
 const INCOMPAT_FILETYPE: u64 = 0x2
-const INCOMPAT_RECOVER: u64 = 0x4 // px68: needs_recovery
-const INCOMPAT_JOURNAL_DEV: u64 = 0x8 // px68: the volume is an external journal
+const INCOMPAT_RECOVER: u64 = 0x4 // pax#163: needs_recovery
+const INCOMPAT_JOURNAL_DEV: u64 = 0x8 // pax#163: the volume is an external journal
 const RO_SPARSE_SUPER: u64 = 0x1
 const RO_LARGE_FILE: u64 = 0x2
 const INCOMPAT_EXTENT: u64 = 0x40 // the extent profile (super.rst)
@@ -363,45 +363,45 @@ const V_STATE: u64 = 28 // s_state as found
 const V_MNT: u64 = 29 // s_mnt_count after this mount
 const V_SAID: u64 = 30 // an error said (one line a volume)
 const V_OVERHEAD: u64 = 31 // the blocks no file can have (statfs's: Linux's bsddf, measured)
-const V_JNL: u64 = 32 // px68: 1 the volume has a journal kernel/journal loaded
-const V_ASKED: u64 = 33 // px68: the type the mount asked for (0 none, 2 ext2, 3 ext3)
-const V_REC: u64 = 34 // px68: 1 + the transactions the mount replayed (0: no recovery)
-const V_NOSPACE: u64 = 35 // px68: the last allocation found only blocks the running transaction freed
-const V_SETTLES: u64 = 36 // px151: ordered writes before a name went or a directory block was made
-const V_HELD: u64 = 37 // px151: frees held for an ordered write (blocks and inodes)
-// px164: changes lost before their mark (`landed`: kernel bugs, each counted
+const V_JNL: u64 = 32 // pax#163: 1 the volume has a journal kernel/journal loaded
+const V_ASKED: u64 = 33 // pax#163: the type the mount asked for (0 none, 2 ext2, 3 ext3)
+const V_REC: u64 = 34 // pax#163: 1 + the transactions the mount replayed (0: no recovery)
+const V_NOSPACE: u64 = 35 // pax#163: the last allocation found only blocks the running transaction freed
+const V_SETTLES: u64 = 36 // pax#455: ordered writes before a name went or a directory block was made
+const V_HELD: u64 = 37 // pax#455: frees held for an ordered write (blocks and inodes)
+// pax#480: changes lost before their mark (`landed`: kernel bugs, each counted
 // in V_ERRS too), and the last `wspan`'s block and address (`wrote` checks
 // the change went there)
 const V_BUGS: u64 = 40
-/// px164: the lost changes a volume says by name; the rest are counted.
+/// pax#480: the lost changes a volume says by name; the rest are counted.
 const SAY_BUGS: u64 = 8
 
-// px151 (pax#442): the order classes of kernel/block's `dirty_meta` (its
+// pax#455 (pax#442): the order classes of kernel/block's `dirty_meta` (its
 // header and this one's **Order**). An indirect block of level L (1 the
 // single, 2 the double, 3 the triple) is class L.
 const C_MAP: u64 = 0 // the bitmaps, the group descriptors, the superblock
 const C_LINK: u64 = 1 // a symbolic link's block
 const C_INODE: u64 = 4 // the inode tables
 const C_DIR: u64 = 5 // the directory blocks
-// px151: a volume's held frees, in the `held_frame` frame (PEND_W words a volume,
+// pax#455: a volume's held frees, in the `held_frame` frame (PEND_W words a volume,
 // its count first): a block run's first block in the low 32 bits and its
 // length above; an inode's number with P_INODE (and P_DIR for a directory).
 const PEND_W: u64 = 128
 const P_INODE: u64 = 0x8000000000000000
 const P_DIR: u64 = 0x4000000000000000
-const V_JINO: u64 = 43 // px162: the journal's inode (s_journal_inum), set with V_JNL (43: 36-42 are taken in flight)
+const V_JINO: u64 = 43 // pax#479: the journal's inode (s_journal_inum), set with V_JNL (43: 36-42 are taken in flight)
 const V_EXT: u64 = 44 // 1: an `ext4` mount of the extent profile (read-only, V_RO 5)
 const V_XSAID: u64 = 45 // damage lines naming an inode (an extent volume's, an ext4 flag's on ext2/ext3; XSAY at most)
 const XSAY: u64 = 16
 
 // The module's frame: VOLS records; and a second frame of zeros for
 // holes. A directory entry's name (256 bytes) and the last `probe`'s label
-// (px66, 16 bytes) are the calling processor's (kernel/scratch's NAME and
+// (pax#138, 16 bytes) are the calling processor's (kernel/scratch's NAME and
 // LABEL).
 
 var state: u64 = 0
 var zeros: u64 = 0
-/// px151: the held frees' frame (through the HHDM), PEND_W words a volume.
+/// pax#455: the held frees' frame (through the HHDM), PEND_W words a volume.
 var held_frame: u64 = 0
 
 fn base() -> u64 {
@@ -529,9 +529,9 @@ fn get(v: u64, blk: u64) -> u64 {
 }
 
 /// Metadata block `blk` of volume `v` changed in its buffer, through the
-/// address `a` (px164; 0 when the caller has none): the running
-/// transaction's when the volume writes through its journal (px68), else
-/// written or marked as kernel/block's policy says. px151: a plain volume's
+/// address `a` (pax#480; 0 when the caller has none): the running
+/// transaction's when the volume writes through its journal (pax#163), else
+/// written or marked as kernel/block's policy says. pax#455: a plain volume's
 /// in its order class `c` (C_*, or an indirect block's level); a volume
 /// with a journal, its journal not open (read-only, or not yet begun), as
 /// before, of no class.
@@ -545,10 +545,10 @@ fn dirty(v: u64, blk: u64, c: u64, a: u64) {
     }
 }
 
-/// px68: a file's data block changed in its buffer, through `a` (px164; 0
+/// pax#163: a file's data block changed in its buffer, through `a` (pax#480; 0
 /// when the caller has none): never journalled (data=ordered: written
 /// before the commit that names it). 0, or the error of its write-through;
-/// px164: -EIO when the change was lost before its mark (`landed`).
+/// pax#480: -EIO when the change was lost before its mark (`landed`).
 fn ddirty(v: u64, blk: u64, a: u64) -> u64 {
     if !landed(v, blk, a) {
         return neg(EIO)
@@ -560,7 +560,7 @@ fn ddirty(v: u64, blk: u64, a: u64) -> u64 {
     r
 }
 
-/// px164: whether the change just written through `a` is in block `blk`'s
+/// pax#480: whether the change just written through `a` is in block `blk`'s
 /// buffer (kernel/block's `written`), asked before it is marked. When it is
 /// not, the change is lost: the cache took the buffer back between the
 /// change and its mark, which means this module asked for another block in
@@ -684,7 +684,7 @@ fn inode(v: u64, ino: u64) -> u64 {
     a
 }
 
-/// px164: inode `ino`'s bytes, to be changed: (their address, valid until
+/// pax#480: inode `ino`'s bytes, to be changed: (their address, valid until
 /// the next block is asked for; the inode table's block that holds them,
 /// for `imark`), (0, 0) on an I/O error or a number out of range.
 fn inode_w(v: u64, ino: u64) -> (u64, u64) {
@@ -698,7 +698,7 @@ fn inode_w(v: u64, ino: u64) -> (u64, u64) {
 }
 
 /// The inode at `a` changed in its buffer, of block `b` (`inode_w`'s): marked
-/// with nothing asked for in between. px164: this was `idirty(v, ino)`, which
+/// with nothing asked for in between. pax#480: this was `idirty(v, ino)`, which
 /// found the block again through `iloc`, a `get` of the group's descriptor
 /// block between the change and its mark; under write-back the clock hand
 /// could take the inode's clean buffer back for it, and the change was lost
@@ -709,7 +709,7 @@ fn imark(v: u64, b: u64, a: u64) {
 
 // --- mounting ------------------------------------------------------------------
 
-/// px66: the device a mount is reading, for its refusals' lines.
+/// pax#138: the device a mount is reading, for its refusals' lines.
 var mounting: u64 = 0
 
 /// X1: set by an ext4 mount (kind 4) that found its journal needing
@@ -800,8 +800,8 @@ fn mount_one(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if v == VOLS {
         return neg(EBUSY)
     }
-    put_held(v, 0, 0) // px151: nothing held from an earlier mount
-    // px66: a disk and its partitions never mount at once (kernel/block
+    put_held(v, 0, 0) // pax#455: nothing held from an earlier mount
+    // pax#138: a disk and its partitions never mount at once (kernel/block
     // says which, by name); the claim is let go on every refusal below.
     let c = block.claim(dev)
     if c != 0 {
@@ -851,7 +851,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if lbs > 2 {
         return refuse("a block size larger than a page (s_log_block_size):", lbs)
     }
-    // px68: FILETYPE is served, and needs_recovery when the journal is the
+    // pax#163: FILETYPE is served, and needs_recovery when the journal is the
     // volume's own (kernel/journal replays it); anything else is named.
     let has_j = fc & COMPAT_HAS_JOURNAL != 0
     if ext4k(kind) {
@@ -899,7 +899,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_IFREE, 0)
     put_vw(v, V_ERRS, 0)
     put_vw(v, V_SAID, 0)
-    put_vw(v, V_BUGS, 0) // px164
+    put_vw(v, V_BUGS, 0) // pax#480
     put_vw(v, V_EXT, if ext4k(kind) { 1 } else { 0 })
     put_vw(v, V_XSAID, 0)
     put_vw(v, V_JNL, 0)
@@ -938,7 +938,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
         block.put_name(dev)
         log.put(": read-only: read-only-compatible features this code does not write (s_feature_ro_compat), bits ")
         log.hex(fr & !(RO_SPARSE_SUPER | RO_LARGE_FILE))
-        log.put(": ") // px68: by name
+        log.put(": ") // pax#163: by name
         put_bits(fr & !(RO_SPARSE_SUPER | RO_LARGE_FILE), true)
         log.end()
     } else if block.flags(dev) & block.F_RO != 0 {
@@ -969,7 +969,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
         return refuse_flag(dev, ROOT_INO, " (the root)", rff, rfl)
     }
     if has_j {
-        // px68: the journal found, checked and replayed before the volume
+        // pax#163: the journal found, checked and replayed before the volume
         // is used (a refusal said by name).
         let jr = open_journal(v, dev, jino, fi, kind)
         if failed(jr) {
@@ -981,7 +981,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
         let s = sb(v)
         if s != 0 {
             if vw(v, V_JNL) != 0 {
-                // px68: a journalled volume is in use by needs_recovery,
+                // pax#163: a journalled volume is in use by needs_recovery,
                 // its state left as it is (Linux 7.3.0 keeps it clean).
                 w32(s + SB_FINCOMPAT, r32(s + SB_FINCOMPAT) | INCOMPAT_RECOVER)
                 put_vw(v, V_FI, r32(s + SB_FINCOMPAT))
@@ -993,11 +993,11 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
             put_vw(v, V_MNT, r16(s + SB_MNT_COUNT))
             sb_dirty(v, s)
             if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
-            // px66: the mounted state on the disk now, and flushed, before
+            // pax#138: the mounted state on the disk now, and flushed, before
             // any other block of the volume is written (write-back would
             // keep it in the cache until the flusher's first turn, and a
             // machine switched off before then left `clean` on a volume
-            // that was mounted: tests/mpx6-part P10, seen red). px68: the
+            // that was mounted: tests/mpx6-part P10, seen red). pax#163: the
             // journal's log is empty here (replayed, or clean), so the
             // superblock goes home directly, and the journal begins after.
             let w = block.sync(dev)
@@ -1163,7 +1163,7 @@ fn meta(v: u64, p: u64, n: u64) -> bool {
     false
 }
 
-// --- W1: the extent profile's operations, a test entry (notes/w1-reservation.md) ----------------
+// --- W1: the extent profile's operations, a test entry (pax#603's notes) ----------------
 //
 // Only the white-box test kernel kmain_journal_wx calls these (tests/mpx6-ext2's seam row allows it by
 // name; kernel/volume forwards none of them), so no production path reaches them and an `ext4` mount
@@ -1455,7 +1455,7 @@ fn xmap(v: u64, ino: u64, fb: u64) -> u64 {
     xbad(v, ino, "an extent tree deeper than 5, logical block", fb)
 }
 
-/// px68: names of s_feature_incompat's bits (super.rst), one or the hex
+/// pax#163: names of s_feature_incompat's bits (super.rst), one or the hex
 /// of a bit it does not name.
 fn put_incompat(b: u64) {
     log.put(if b == 0x1 { "compression" } else if b == 0x2 { "filetype" } else if b == 0x4 { "needs_recovery" } else if b == 0x8 { "journal_dev" } else if b == 0x10 { "meta_bg" } else if b == 0x40 { "extent" } else if b == 0x80 { "64bit" } else if b == 0x100 { "mmp" } else if b == 0x200 { "flex_bg" } else if b == 0x400 { "ea_inode" } else if b == 0x1000 { "dirdata" } else if b == 0x2000 { "metadata_csum_seed" } else if b == 0x4000 { "large_dir" } else if b == 0x8000 { "inline_data" } else if b == 0x10000 { "encrypt" } else if b == 0x20000 { "casefold" } else { "" })
@@ -1466,7 +1466,7 @@ fn put_incompat(b: u64) {
     }
 }
 
-/// px68: s_feature_ro_compat's (super.rst).
+/// pax#163: s_feature_ro_compat's (super.rst).
 fn put_rocompat(b: u64) {
     log.put(if b == 0x1 { "sparse_super" } else if b == 0x2 { "large_file" } else if b == 0x4 { "btree_dir" } else if b == 0x8 { "huge_file" } else if b == 0x10 { "gdt_csum" } else if b == 0x20 { "dir_nlink" } else if b == 0x40 { "extra_isize" } else if b == 0x100 { "quota" } else if b == 0x200 { "bigalloc" } else if b == 0x400 { "metadata_csum" } else if b == 0x1000 { "readonly" } else if b == 0x2000 { "project" } else if b == 0x8000 { "verity" } else if b == 0x10000 { "orphan_present" } else { "" })
     let named = b <= 0x40 || b == 0x100 || b == 0x200 || b == 0x400 || b == 0x1000 || b == 0x2000 || b == 0x8000 || b == 0x10000
@@ -1492,7 +1492,7 @@ fn put_bits(bits: u64, ro: bool) {
     }
 }
 
-/// px68: an incompatible feature refused, in Linux's words (`Couldn't
+/// pax#163: an incompatible feature refused, in Linux's words (`Couldn't
 /// mount because of unsupported optional features (80000000)`, measured)
 /// and by name:
 ///
@@ -1575,7 +1575,7 @@ fn jchain(v: u64, ino: u64, fb: u64) -> (u64, u64, u64) {
     (t1, t2, r32(b2 + i2 * 4))
 }
 
-/// px68: volume `v`'s journal (inode `jino`) mapped, its superblock
+/// pax#163: volume `v`'s journal (inode `jino`) mapped, its superblock
 /// checked and its log replayed when it has transactions (`fi`, the
 /// incompatible features found, says whether needs_recovery was set): 0,
 /// or a refusal (-EINVAL, -EROFS, -EIO) said by name.
@@ -1863,9 +1863,9 @@ pub fn unmount(v: u64, now: u64) -> u64 {
         if rj != 0 { return rj }
     }
     if vw(v, V_RO) == 0 {
-        // px66: every other block written and flushed first; only then the
+        // pax#138: every other block written and flushed first; only then the
         // clean state, so no moment leaves `clean` on a volume whose
-        // blocks are not all on the disk. px68: a journalled volume's
+        // blocks are not all on the disk. pax#163: a journalled volume's
         // last commit, its checkpoint and the log emptied first, then
         // needs_recovery cleared.
         r0 = close_journal(v, now)
@@ -1896,7 +1896,7 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     r
 }
 
-/// px68: what the unmount and a remount read-only do first: a journalled
+/// pax#163: what the unmount and a remount read-only do first: a journalled
 /// volume's journal closed (the last commit, its checkpoint, the log
 /// emptied on the disk) and its line; else every dirty block written and
 /// flushed. 0 or -EIO.
@@ -1904,7 +1904,7 @@ fn close_journal(v: u64, now: u64) -> u64 {
     let dev = vw(v, V_DEV)
     if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     if !journal.active(v) {
-        return plain_sync(v) // px151: and the frees it held
+        return plain_sync(v) // pax#455: and the frees it held
     }
     let r = journal.close(v, now * NS)
     log.put("journal: ")
@@ -1915,7 +1915,7 @@ fn close_journal(v: u64, now: u64) -> u64 {
     r
 }
 
-/// px67: mount(2)'s MS_REMOUNT of volume `v` (kernel/tree's `remount`),
+/// pax#149: mount(2)'s MS_REMOUNT of volume `v` (kernel/tree's `remount`),
 /// `now` the time written. Read-only: every other block written and
 /// flushed first, then the clean state (when the volume was clean at the
 /// mount and nothing was found wrong since) and the write time, flushed:
@@ -1980,7 +1980,7 @@ pub fn remount(v: u64, ro: bool, now: u64) -> u64 {
         return neg(EIO)
     }
     if vw(v, V_JNL) != 0 {
-        w32(s + SB_FINCOMPAT, r32(s + SB_FINCOMPAT) | INCOMPAT_RECOVER) // px68
+        w32(s + SB_FINCOMPAT, r32(s + SB_FINCOMPAT) | INCOMPAT_RECOVER) // pax#163
         put_vw(v, V_FI, r32(s + SB_FINCOMPAT))
     } else {
         w16(s + SB_STATE, r16(s + SB_STATE) & !STATE_VALID)
@@ -2001,7 +2001,7 @@ pub fn remount(v: u64, ro: bool, now: u64) -> u64 {
 }
 
 /// Write every dirty block of volume `v`'s disk and FLUSH it (fsync,
-/// syncfs, sync, the flusher): 0 or -EIO. px68: a journalled volume's
+/// syncfs, sync, the flusher): 0 or -EIO. pax#163: a journalled volume's
 /// running transaction committed instead (its data first: ordered), `now`
 /// the wall clock in nanoseconds, the commit block's time.
 pub fn sync(v: u64, now: u64) -> u64 {
@@ -2015,7 +2015,7 @@ pub fn sync(v: u64, now: u64) -> u64 {
     plain_sync(v)
 }
 
-/// px68: whether a journalled volume's running transaction is large
+/// pax#163: whether a journalled volume's running transaction is large
 /// enough that the next call's start should commit it (`boundary`).
 pub fn wants_boundary() -> bool {
     if base() == 0 {
@@ -2031,7 +2031,7 @@ pub fn wants_boundary() -> bool {
     false
 }
 
-/// px68: a call's start (kernel/tree's `tick`): each journalled volume's
+/// pax#163: a call's start (kernel/tree's `tick`): each journalled volume's
 /// large running transaction committed, between two calls, so it never
 /// holds the whole cache.
 pub fn boundary(now: u64) {
@@ -2044,12 +2044,12 @@ pub fn boundary(now: u64) {
     }
 }
 
-/// px68: whether volume `v` has a journal (ext3), and writes through it.
+/// pax#163: whether volume `v` has a journal (ext3), and writes through it.
 pub fn journalled(v: u64) -> bool {
     mounted(v) && vw(v, V_JNL) != 0
 }
 
-/// px68: the type a mount names volume `v` by (/proc/self/mounts, the
+/// pax#163: the type a mount names volume `v` by (/proc/self/mounts, the
 /// mount lines): 3 for a journalled volume unless the mount asked for
 /// ext2 (Linux 7.3.0 names an ext3 root `ext2` when `rootfstype=ext2`
 /// asked for it, its journal still used: measured), else 2.
@@ -2057,19 +2057,19 @@ pub fn fstype(v: u64) -> u64 {
     if vw(v, V_EXT) != 0 { 4 } else if vw(v, V_JNL) != 0 && vw(v, V_ASKED) != 2 { 3 } else { 2 }
 }
 
-/// px68: the type the mount asked for (2 ext2, 3 ext3, 0 neither).
+/// pax#163: the type the mount asked for (2 ext2, 3 ext3, 0 neither).
 pub fn ask_type(v: u64, t: u64) {
     if v < VOLS {
         put_vw(v, V_ASKED, t)
     }
 }
 
-/// px68: the transactions the mount replayed, + 1 (0: no recovery).
+/// pax#163: the transactions the mount replayed, + 1 (0: no recovery).
 pub fn recovered(v: u64) -> u64 {
     vw(v, V_REC)
 }
 
-/// px66: whether device `dev` holds an ext2 superblock (its magic), and
+/// pax#138: whether device `dev` holds an ext2 superblock (its magic), and
 /// then its UUID (s_uuid, 16 bytes at 0x68, as two big-endian words in
 /// the order mkfs and blkid print it) and its label (s_volume_name, 16
 /// bytes at 0x78), kept for `probed_label` (this processor's, for the same
@@ -2105,7 +2105,7 @@ pub fn probe(dev: u64) -> (bool, u64, u64) {
     (true, hi, lo)
 }
 
-/// px68: whether device `dev` holds an ext2 superblock with has_journal
+/// pax#163: whether device `dev` holds an ext2 superblock with has_journal
 /// (an ext3 volume): the buffer forgotten again.
 pub fn has_journal(dev: u64) -> bool {
     if !block.present(dev) || block.sectors(dev) < 4 || !ready() {
@@ -2120,7 +2120,7 @@ pub fn has_journal(dev: u64) -> bool {
     j
 }
 
-/// px66: byte `i` (below 16) of the label the last `probe` on this
+/// pax#138: byte `i` (below 16) of the label the last `probe` on this
 /// processor found: 0 past its end (the field is NUL-padded).
 pub fn probed_label(i: u64) -> u64 {
     if i >= 16 { 0 } else { r8(scratch.addr(scratch.LABEL) + i) }
@@ -2147,7 +2147,7 @@ pub fn dev_of(v: u64) -> u64 {
     vw(v, V_DEV)
 }
 
-/// px162: whether volume `v`'s journal is live: mounted read-write and
+/// pax#479: whether volume `v`'s journal is live: mounted read-write and
 /// writing through its journal, which has not failed. What a program may
 /// take as proof that a sync on the volume is journalled (kernel/procfs's
 /// `/proc/fs/jbd2/<device>-<inode>`, paxage's check); a read-only mount, a
@@ -2156,7 +2156,7 @@ pub fn journal_live(v: u64) -> bool {
     mounted(v) && vw(v, V_JNL) != 0 && vw(v, V_RO) == 0 && journal.active(v) && !journal.failed(v)
 }
 
-/// px162: the kernel/block device of the `k`th volume (in volume order)
+/// pax#479: the kernel/block device of the `k`th volume (in volume order)
 /// whose journal is live, or block.DEVS past the last.
 pub fn live_journal_dev(k: u64) -> u64 {
     var seen: u64 = 0
@@ -2171,7 +2171,7 @@ pub fn live_journal_dev(k: u64) -> u64 {
     block.DEVS
 }
 
-/// px162: the volume on kernel/block device `d` whose journal is live, or VOLS.
+/// pax#479: the volume on kernel/block device `d` whose journal is live, or VOLS.
 pub fn live_journal_on(d: u64) -> u64 {
     var v: u64 = 0
     while v < VOLS {
@@ -2181,7 +2181,7 @@ pub fn live_journal_on(d: u64) -> u64 {
     VOLS
 }
 
-/// px162: volume `v`'s journal inode (s_journal_inum), 0 with no journal.
+/// pax#479: volume `v`'s journal inode (s_journal_inum), 0 with no journal.
 pub fn journal_inode(v: u64) -> u64 {
     if vw(v, V_JNL) == 0 { 0 } else { vw(v, V_JINO) }
 }
@@ -2547,7 +2547,7 @@ fn group_blocks(v: u64, g: u64) -> u64 {
 }
 
 /// The first clear bit of the `n` bits of bitmap block `bm`, from bit
-/// `from`, set: its index, or n. px68: `guard` (0 none) is kernel/journal's
+/// `from`, set: its index, or n. pax#163: `guard` (0 none) is kernel/journal's
 /// copy of the group's bitmap from before the running transaction's first
 /// free there; a bit set in it is not taken either (a block freed by the
 /// transaction is not reused before it commits).
@@ -2592,7 +2592,7 @@ fn balloc(v: u64, ino: u64) -> u64 {
         if a != 0 && r16(a + GD_FREE_BLOCKS) > 0 {
             let bm = r32(a + GD_BBITMAP)
             let n = group_blocks(v, g)
-            let gu = journal.guard(v, g) // px68
+            let gu = journal.guard(v, g) // pax#163
             var k = take_bit(v, bm, from, n, gu)
             if k == n && from > 0 {
                 k = take_bit(v, bm, 0, from, gu)
@@ -2613,12 +2613,12 @@ fn balloc(v: u64, ino: u64) -> u64 {
         from = 0
         tried += 1
     }
-    // px151: what is held is free once an ordered write puts its
+    // pax#455: what is held is free once an ordered write puts its
     // pointers' clearing on the disk: written now, and looked for again.
     if held_at(v, 0) != 0 && settle(v) == 0 {
         return balloc(v, ino)
     }
-    put_vw(v, V_NOSPACE, 1) // px68: full, or what is free was freed by the running transaction
+    put_vw(v, V_NOSPACE, 1) // pax#163: full, or what is free was freed by the running transaction
     0
 }
 
@@ -2642,13 +2642,13 @@ fn bfree(v: u64, b: u64) {
         return
     }
     if journal.active(v) {
-        // px68: the group's bitmap as it was, kept until the commit (no
+        // pax#163: the group's bitmap as it was, kept until the commit (no
         // reuse before it), and the block out of the running transaction
         // and revoked when it was logged since the last checkpoint.
         if !journal.protect(v, g, a) { return }
         journal.freed(v, b)
     } else if holds(v) {
-        // px151: the bit stays set until an ordered write has put every
+        // pax#455: the bit stays set until an ordered write has put every
         // pointer to the block's clearing on the disk (`settle`).
         hold(v, b | (1 << 32))
         return
@@ -2659,7 +2659,7 @@ fn bfree(v: u64, b: u64) {
     bump(v, V_BFREE)
 }
 
-/// px151: a held block's bit cleared and the counts moved (`settle`, after
+/// pax#455: a held block's bit cleared and the counts moved (`settle`, after
 /// the ordered write); one found free already is counted and left alone.
 fn release_block(v: u64, b: u64) {
     if b < vw(v, V_FIRST) || b >= vw(v, V_BLOCKS) {
@@ -2735,7 +2735,7 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
         g = (g + 1) % groups
         tried += 1
     }
-    // px151: as `balloc`: an inode held is free after an ordered write.
+    // pax#455: as `balloc`: an inode held is free after an ordered write.
     if held_at(v, 0) != 0 && settle(v) == 0 {
         return ialloc(v, dir, m, uid, gid, t)
     }
@@ -2772,7 +2772,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
         return
     }
     if !journal.active(v) && holds(v) {
-        // px151: its bit stays set until an ordered write has put its last
+        // pax#455: its bit stays set until an ordered write has put its last
         // name's removal and its links of 0 on the disk (`settle`).
         hold(v, ino | P_INODE | (if m & S_IFMT == S_IFDIR { P_DIR } else { 0 }))
         return
@@ -2780,7 +2780,7 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     release_inode(v, ino, m & S_IFMT == S_IFDIR)
 }
 
-/// px151: an inode's bit cleared and the counts moved (`ifree`'s last
+/// pax#455: an inode's bit cleared and the counts moved (`ifree`'s last
 /// step, or `settle`'s for a held one).
 fn release_inode(v: u64, ino: u64, dir: bool) {
     let g = (ino - 1) / vw(v, V_IPG)
@@ -2804,7 +2804,7 @@ fn release_inode(v: u64, ino: u64, dir: bool) {
     bump(v, V_IFREE)
 }
 
-// --- px151 (pax#442): the order of a plain volume's writes ---------------------
+// --- pax#455 (pax#442): the order of a plain volume's writes ---------------------
 
 /// Whether volume `v` holds its frees for an ordered write: a plain
 /// (unjournalled) volume, read-write, under write-back. Write-through
@@ -2876,7 +2876,7 @@ fn release_held(v: u64) {
     }
 }
 
-/// px151 (pax#442): the ordered write. Every dirty metadata block of
+/// pax#455 (pax#442): the ordered write. Every dirty metadata block of
 /// volume `v` written in its order class, each class FLUSHed before the
 /// next (kernel/block's `order`); then the frees it held are given back,
 /// since nothing on the disk points at them any more. `remove` asks it
@@ -3083,20 +3083,20 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64, u64) {
     if a == 0 {
         return (0, 0, 0)
     }
-    (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
+    (a + o, n, blk) // pax#480: `wrote` is given the address back and checks the bytes went there
 }
 
 /// The bytes `wspan` gave the address `dst` of, in block `blk`, are
-/// written: the block dirty (a file's data: px68, never journalled). 0,
+/// written: the block dirty (a file's data: pax#163, never journalled). 0,
 /// or -EIO when writing it through failed; when that failed the volume
-/// (`read_only` 4), the caller writes nothing after it. px164: -EIO too
+/// (`read_only` 4), the caller writes nothing after it. pax#480: -EIO too
 /// when the bytes were lost before this mark (`landed`, through `dst`).
 pub fn wrote(v: u64, blk: u64, dst: u64) -> u64 {
     ddirty(v, blk, dst)
 }
 
 /// Whether volume `v` has no free block left (why `wspan` answered
-/// nothing). px68: or none but what the running transaction freed.
+/// nothing). pax#163: or none but what the running transaction freed.
 pub fn full(v: u64) -> bool {
     statfs(v, 2) == 0 || vw(v, V_NOSPACE) != 0
 }
@@ -3106,7 +3106,7 @@ pub fn full(v: u64) -> bool {
 /// points to; the indirect block itself goes when `from` is 0.
 fn free_tree(v: u64, ino: u64, blk: u64, lvl: u64, from: u64) {
     let p = vw(v, V_PTRS)
-    // px68: an indirect block freed whole keeps its pointers on a
+    // pax#163: an indirect block freed whole keeps its pointers on a
     // journalled volume (it is free: nothing reads them), so freeing a
     // large file does not hold each of its indirect blocks in the running
     // transaction.
@@ -3210,7 +3210,7 @@ pub fn truncate(v: u64, ino: u64, n: u64) -> u64 {
         let top = r32(a + I_BLOCK + (11 + lvl) * 4)
         let covers = span * p
         if top != 0 && keep < first + covers {
-            // px151: a tree lost whole is let go by the inode before its
+            // pax#455: a tree lost whole is let go by the inode before its
             // blocks are freed, so no free is of a block something still
             // points at (a plain volume holds its frees: `hold`).
             if keep <= first {
@@ -3233,7 +3233,7 @@ pub fn truncate(v: u64, ino: u64, n: u64) -> u64 {
             let a = get(v, blk)
             if a != 0 {
                 zero_bytes(a + n % b, b - n % b)
-                let _d = ddirty(v, blk, a) // px68: a regular file's last block: data
+                let _d = ddirty(v, blk, a) // pax#163: a regular file's last block: data
             }
         }
     }
@@ -3269,7 +3269,7 @@ pub fn zero_range(v: u64, ino: u64, off: u64, n: u64) -> (u64, u64) {
             let a = get(v, blk)
             if a != 0 {
                 zero_bytes(a + o, c)
-                let _d = ddirty(v, blk, a) // px68: data; its failure is read_only's
+                let _d = ddirty(v, blk, a) // pax#163: data; its failure is read_only's
             }
         }
         p += c
@@ -3338,7 +3338,7 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64) -> u64 {
         return neg(ENOSPC)
     }
     copy_bytes(dst, src, c)
-    dirty(v, blk, C_LINK, dst) // px68: a link's block is metadata (journalled)
+    dirty(v, blk, C_LINK, dst) // pax#163: a link's block is metadata (journalled)
     set_size(v, ino, n)
     0
 }
@@ -3532,7 +3532,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
                     w8(a + at + 6, len)
                     w8(a + at + 7, ft)
                     copy_bytes(a + at + 8, name, len)
-                    dirty(v, blk, C_DIR, a) // px151: after the inode it names
+                    dirty(v, blk, C_DIR, a) // pax#455: after the inode it names
                     return 0
                 }
                 o += rl
@@ -3540,7 +3540,7 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
         }
         fb += 1
     }
-    // px151: a new block names `ino` and becomes reachable with the
+    // pax#455: a new block names `ino` and becomes reachable with the
     // directory's pointer to it: `ino` goes to the disk first, then the
     // block's bytes, both before that pointer (`made_dir_block`).
     let sr = settle(v)
@@ -3557,13 +3557,13 @@ pub fn add(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> u64 {
     w8(dst + 6, len)
     w8(dst + 7, ft)
     copy_bytes(dst + 8, name, len)
-    dirty(v, blk, C_DIR, dst) // px68: a directory's block is metadata (journalled)
+    dirty(v, blk, C_DIR, dst) // pax#163: a directory's block is metadata (journalled)
     made_dir_block(v, blk)
     set_size(v, d, (nb + 1) * b)
     0
 }
 
-/// px151: a directory block just made (`add`'s new block, `make_dir`'s
+/// pax#455: a directory block just made (`add`'s new block, `make_dir`'s
 /// first), on the disk now and FLUSHed, so the inode's pointer to it, written
 /// later in its order class, never reaches the disk ahead of its bytes. A
 /// plain write-back volume's only: write-through wrote it already, a journal
@@ -3596,7 +3596,7 @@ pub fn remove(v: u64, d: u64, name: u64, len: u64) -> u64 {
         w16(a + prev + 4, r16(a + prev + 4) + r16(a + o + 4))
     }
     dirty(v, blk, C_DIR, a)
-    // px151 (pax#442): the name's removal on the disk before the caller
+    // pax#455 (pax#442): the name's removal on the disk before the caller
     // lowers the inode's links or gives it back: written in order now.
     let _s = settle(v)
     ino
@@ -3617,7 +3617,7 @@ pub fn relink(v: u64, d: u64, name: u64, len: u64, ino: u64, ft: u64) -> bool {
     }
     w32(a + o, ino)
     w8(a + o + 7, ft)
-    // px151: the caller (a rename) removes the old name next, and `remove`
+    // pax#455: the caller (a rename) removes the old name next, and `remove`
     // writes both in order before any inode loses a link.
     dirty(v, blk, C_DIR, a)
     true
@@ -3660,7 +3660,7 @@ pub fn make_dir(v: u64, d: u64, parent: u64) -> u64 {
     w8(dst + 19, 2)
     w8(dst + 20, 46)
     w8(dst + 21, 46)
-    dirty(v, blk, C_DIR, dst) // px68: metadata
+    dirty(v, blk, C_DIR, dst) // pax#163: metadata
     made_dir_block(v, blk)
     set_size(v, d, b)
     0
@@ -3725,7 +3725,7 @@ pub fn report(v: u64) {
     let ro = vw(v, V_RO)
     log.put(if ro == 0 { "read-write" } else if ro == 1 { "read-only (asked)" } else if ro == 2 { "read-only (a feature)" } else if ro == 5 { "read-only (an extent volume)" } else { "read-only (the disk is)" })
     if vw(v, V_JNL) != 0 {
-        // px68: Linux's `with ordered data mode`
+        // pax#163: Linux's `with ordered data mode`
         log.put("; journal of ")
         log.dec(journal.size(v) as int)
         log.put(" blocks in ")
@@ -3735,7 +3735,7 @@ pub fn report(v: u64) {
     log.end()
 }
 
-// --- W1B: the extent profile's recovery, a test entry (notes/w1-replay.md) -------------------------
+// --- W1B: the extent profile's recovery, a test entry (pax#618's notes) -------------------------
 
 /// `mount_as`'s kind for the test entry's recovery: the extent profile, read-only, its journal
 /// replayed through kernel/journal's preflight. `wx_recover` passes it, and `mount_as` for an

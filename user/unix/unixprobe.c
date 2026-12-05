@@ -1,5 +1,5 @@
 /* unixprobe — AF_UNIX path sockets and the rest lobo asks of a kernel
-   beside them (px34; `notes/px34/linux/`): socket, bind, listen, accept4,
+   beside them (pax#37; pax#37's notes): socket, bind, listen, accept4,
    connect and their errnos; a name that is unlinked while its socket
    listens, and a name left behind by a socket that closed; reads,
    writes, the end of a stream, EPIPE, shutdown; getsockname,
@@ -693,7 +693,7 @@ static void ready(void)
         cl_say("  client: epoll_wait %d, %s, data %llu\n", m, m > 0 ? ebits(got_ev[0].events, e, sizeof e) : "none",
             m > 0 ? (unsigned long long)got_ev[0].data.u64 : 0ULL);
         epoll_ctl(ep, EPOLL_CTL_DEL, c, 0);
-        /* px25: the server closes only once told the wait is over, so
+        /* pax#40: the server closes only once told the wait is over, so
            what epoll_wait reports does not hang on which of the two runs
            first (it raced: IN on Linux, IN HUP RDHUP on PAX's one CPU,
            and the other way now and then); then wait for that close. */
@@ -723,7 +723,7 @@ static void ready(void)
     say("server: verb %ld bytes \"%.*s\"\n", n, n > 0 ? (int)n - 1 : 0, v);
     nap(100);
     sent("server: answer", s, "lobo status\nquitting: false\n", 0);
-    /* px25: the client's word that its epoll_wait is done (see above). */
+    /* pax#40: the client's word that its epoll_wait is done (see above). */
     char k1;
     while (recv(s, &k1, 1, 0) < 0 && errno == EAGAIN) {
         struct pollfd q = { s, POLLIN, 0 };
@@ -791,7 +791,7 @@ static void seqpacket(void)
     got("recv after the writer's end closed, one message left", sv[1], 100, 0);
     got("recv at the end", sv[1], 100, 0);
     close(sv[1]);
-    /* A large message: Linux takes it whole; PAX too since px159 (its buffer was one frame). */
+    /* A large message: Linux takes it whole; PAX too since pax#475 (its buffer was one frame). */
     socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv);
     char *big = calloc(1, 8000);
     r = send(sv[0], big, 8000, MSG_DONTWAIT);
@@ -1067,7 +1067,7 @@ static void stacks(void)
     munmap(st, 4 * sz);
 }
 
-/* --- section L: a socket's frames (px159) ------------------------------ */
+/* --- section L: a socket's frames (pax#475) ------------------------------ */
 /* PAX's own answers (`~` lines; Linux's MemFree moves with the rest of its
    machine): a socket's buffer takes its frames as bytes are written to it
    and gives them back with its last end, so an idle pair costs none. A

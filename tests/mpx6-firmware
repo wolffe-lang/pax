@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/mpx6-firmware — the firmware's machine as it is, not as QEMU draws
-# it (px76: kasumi has no serial port, may gate its 8254, gives its xHCI
+# it (pax#236: the reference desktop has no serial port, may gate its 8254, gives its xHCI
 # MSI x8 and no legacy line with BAR0 above 4 GiB, and a GOP mode Limine
 # hands over as it finds it).
 #
@@ -25,7 +25,7 @@
 #      a short pitch and overlapping masks refused.
 #   F5 the early panic with no UART, on the screen alone (UEFI, OVMF's GOP
 #      at the mode Limine's `resolution:` asks): 1280x800 at 1x and
-#      3840x2160 at 2x (R-px76-3 B), every glyph pixel read back from
+#      3840x2160 at 2x, every glyph pixel read back from
 #      QEMU's screendump (tests/mpx6-metal.d/panic-screen.py).
 #   F6 MSI's two address layouts (kernel/kmain_metal_msi.lu): ioh3420's
 #      32-bit capability and nec-usb-xhci's 64-bit one, each enabled,
@@ -33,9 +33,9 @@
 #   F7 the USB suite with its xHCI on MSI only, then on INTx only
 #      (tests/mpx6-usb under PAX_USB_IRQ; nec-usb-xhci by R-px76-5): its
 #      18 rows on root, hub and nested, each boot's line `xhci 1: ports 8
-#      MSI vector 80 …` or `… INTx <line> …`; px109: and its mouse
+#      MSI vector 80 …` or `… INTx <line> …`; pax#325: and its mouse
 #      session's rows (two mice and a tablet beside the keyboard).
-#   F8 kasumi's shape (UEFI, R-px76-6): no COM1, no PIT, the xHCI on MSI
+#   F8 the reference desktop's shape (UEFI): no COM1, no PIT, the xHCI on MSI
 #      only with BAR0 above 4 GiB (--high-bar), a 3840x2160 GOP: the
 #      console's 18 USB rows, the transcript read from PAX's memory
 #      (tools/usb-session --no-serial), the clock the HPET, BAR0 >= 4 GiB,
@@ -47,20 +47,20 @@
 #      without both (PAX_NO_HPET, PAX_NO_PIT), native tier, on UEFI; on
 #      BIOS without the HPET only (SeaBIOS needs the 8254: on a PIT-less
 #      q35 its boot line is left unfinished, glued to the kernel's first).
-#   F10 the metal triage (tests/mpx6-triage, px77d): `triage`'s boxes,
+#   F10 the metal triage (tests/mpx6-triage, pax#252): `triage`'s boxes,
 #      stop and fault screens, its IDT (a fault drawn, not a reset), its
-#      CR4.MCE, the bisection words and a kasumi-shaped boot, per firmware;
+#      CR4.MCE, the bisection words and a desktop-shaped boot, per firmware;
 #      without `triage` the boot unchanged, line for line.
 #   F11 an NMI or a machine check anywhere in the boot (tests/mpx6-nmi,
-#      px77d): kmain_console's first act loads PAX's IDT and sets CR4.MCE,
+#      pax#252): kmain_console's first act loads PAX's IDT and sets CR4.MCE,
 #      so an NMI injected at seven points from the first step to the PCI
 #      scan is survived and a machine check at three is a named panic with
 #      its bank, never a reset (TCG: QEMU's gdb stub and QMP).
 #   F12 the processors (tests/mpx6-cpus): 1, 2, 4 and 16 CPUs in the MADT,
 #      disabled entries and missing ACPI kept distinct, boot and /proc agreeing
-#      (px138); every application processor started with its own record, GS,
-#      GDT, TSS and stacks (px161, SMP stage 1), each running threads beside
-#      the boot processor and stopped at the end (px166, stage 2), `nosmp`
+#      (pax#414); every application processor started with its own record, GS,
+#      GDT, TSS and stacks (pax#484, SMP stage 1), each running threads beside
+#      the boot processor and stopped at the end (pax#548, stage 2), `nosmp`
 #      leaving them in the bootloader.
 # F5 and F8 are UEFI whatever --firmware says (the mode is OVMF's GOP,
 # the window OVMF's), once per tier. Exit 0 when every row held.
@@ -140,10 +140,10 @@ for t in $tiers; do
         reuse=(--images "$images")
     done
 
-    # F8: kasumi's shape. First where OVMF puts the BARs (F6's witness,
+    # F8: the reference desktop's shape. First where OVMF puts the BARs (F6's witness,
     # an NVMe controller beside the NEC xHCI), then the probe's image
     # again, at 3840x2160.
-    k=$PAX_BUILD/kasumi
+    k=$PAX_BUILD/desktop
     mkdir -p "$k"
     truncate -s 1M "$k/nvme.img"
     rc=0
@@ -161,8 +161,8 @@ for name, pid in (('nec-usb-xhci', '1033:0194'), ('nvme', '1b36:0010')):
 PY
     cp "$PAX_ROOT/boot/limine-initramfs.conf" "$k/limine.conf"
     printf '\n    resolution: 3840x2160\n' >> "$k/limine.conf"
-    "$PAX_ROOT/tools/mkimage" --conf "$k/limine.conf" --add "$images/probe.cpio" initramfs.cpio "$images/kmain_console.elf" "$k/kasumi.iso"
-    python3 -I "$PAX_ROOT/tools/usb-session" --image "$k/kasumi.iso" --elf "$images/kmain_console.elf" \
+    "$PAX_ROOT/tools/mkimage" --conf "$k/limine.conf" --add "$images/probe.cpio" initramfs.cpio "$images/kmain_console.elf" "$k/desktop.iso"
+    python3 -I "$PAX_ROOT/tools/usb-session" --image "$k/desktop.iso" --elf "$images/kmain_console.elf" \
         --output "$k/session" --firmware uefi --topology root --reference "$PAX_ROOT/notes/px74/linux.rows" --no-serial \
         --flag=--no-pit --flag=--usb-irq=msi --flag=--high-bar --flag=--display-mode=3840x2160 \
         || die "FAIL F8 $t: the serial-less session"
@@ -183,7 +183,7 @@ for line in s.splitlines():
         print('  ' + line)
 print('PASS F8: no COM1, no PIT, the xHCI on MSI at BAR0 %s, 3840x2160 at 2x' % bar[1])
 PY
-    row "F8 $t: kasumi's shape, the session's 18 rows with no serial port"
+    row "F8 $t: the reference desktop's shape, the session's 18 rows with no serial port"
 
     # F9: the timer and scheduler suites on machines without the HPET,
     # without the PIT, and without both (tools/qemu-run's environment
@@ -197,7 +197,7 @@ PY
                 # SeaBIOS leaves its boot line unfinished on a PIT-less q35
                 # (`Booting from DVD/CD..` and no newline), gluing the
                 # kernel's first line to it: a PIT-less PC is a UEFI one
-                # (kasumi is), so BIOS takes the HPET-less machine alone.
+                # (the reference desktop is), so BIOS takes the HPET-less machine alone.
                 variants='hpet pit both'
                 [ "$f" = uefi ] || variants=hpet
                 for clocks in $variants; do

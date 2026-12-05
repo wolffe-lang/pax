@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tests/mpx4-unix — px34: AF_UNIX path sockets and the rest lobo asks of
-# PAX before px25. Three sessions run on PAX and on Linux and are
+# tests/mpx4-unix — pax#37: AF_UNIX path sockets and the rest lobo asks of
+# PAX before pax#40. Three sessions run on PAX and on Linux and are
 # compared byte for byte:
 #
 #   - probes (user/unix/unixprobe.c, tools/mkunix), one static glibc
@@ -22,9 +22,9 @@
 #     status`, lobo at user/lobo.pin built by tools/mklobo — which
 #     prints what the server answered; then `status`, `reload` and
 #     `stop` from ctl's own client, and the name unlinked.
-#   - px47 (P5 U7): the three again AS A USER (probes-user, soak-user,
+#   - pax#69 (P5 U7): the three again AS A USER (probes-user, soak-user,
 #     ctl-user): pid 1 is `/bin/as 1000 1000 /bin/unixprobe` (or ctl),
-#     px39's `as`; the image holds the directories the programs make
+#     pax#52's `as`; the image holds the directories the programs make
 #     their names in (/u, /logs) as the user's own, 0755, by
 #     tools/mkinitramfs's owners, since a user may not make them in
 #     root's /. The Linux side is the same binaries as the same user in a
@@ -58,12 +58,12 @@
 #      SOCK_DGRAM Unix socket -ESOCKTNOSUPPORT, an option set on one
 #      -ENOPROTOOPT, an abstract name and autobind -EINVAL), each with
 #      its `refused:` line from the kernel; a seqpacket message of 8,000
-#      bytes taken whole (px159: a socket's buffer holds 64 KiB, as Linux
+#      bytes taken whole (pax#475: a socket's buffer holds 64 KiB, as Linux
 #      takes it; -EMSGSIZE when it held one frame); the `/proc` and `/sys` lines PAX makes
 #      (one CPU, the one controller, 1024 descriptors); and the
 #      MAP_NORESERVE region: nothing backed at the mmap, three pages and
 #      the read's page after the touches (12 kB), all of them back
-#      after MADV_DONTNEED and MADV_FREE; and a socket's frames (px159):
+#      after MADV_DONTNEED and MADV_FREE; and a socket's frames (pax#475):
 #      32 idle socketpairs take none, 16 pairs with 20,000 bytes each
 #      way take 640 kB and give it back within a frame when closed, and
 #      with every frame taken a stream write is short and a seqpacket
@@ -124,21 +124,21 @@ need readelf python3
 
 SESSIONS="probes soak ctl probes-user soak-user ctl-user"
 prog_of() { case $1 in ctl*) echo ctl ;; *) echo unixprobe ;; esac; }
-init_of() { case $1 in *-user) echo as ;; *) prog_of "$1" ;; esac; } # px47: pid 1's file
+init_of() { case $1 in *-user) echo as ;; *) prog_of "$1" ;; esac; } # pax#69: pid 1's file
 args_of() { case $1 in soak) echo soak ;; *-user) echo "1000 1000 /bin/$(prog_of "$1")$(a=$(args_of "${1%-user}"); echo "${a:+ $a}")" ;; *) echo ;; esac; }
 base_of() { echo "${1%-user}"; }
 owners_of() { case $1 in probes-user|soak-user) echo '/u 755 1000 1000' ;; ctl-user) echo '/logs 755 1000 1000' ;; esac; }
 mem_of() { case $1 in ctl*) echo 512M ;; *) echo 256M ;; esac; }
 REFUSED='~refused: socket SOCK_RAW ESOCKTNOSUPPORT, socket SOCK_SEQPACKET ESOCKTNOSUPPORT, socket SOCK_DGRAM ESOCKTNOSUPPORT, setsockopt SO_REUSEADDR ENOPROTOOPT, bind abstract EINVAL, bind autobind EINVAL'
-REFUSALS='syscall 41: refused: an AF_UNIX socket of a type PAX has on a path neither (SOCK_STREAM only), -94|syscall 41: refused: an AF_UNIX socket of a type PAX has on a path neither (SOCK_STREAM only), -94|syscall 41: refused: an AF_UNIX socket of a type PAX has on a path neither (SOCK_STREAM only), -94|syscall 49: refused: an abstract name or autobind (PAX names Unix sockets by path only), -22|syscall 49: refused: an abstract name or autobind (PAX names Unix sockets by path only), -22|syscall 54: refused: an option set on a Unix socket (PAX has none to set), -92|syscall 9: refused: out of frames, -12|syscall 9: refused: out of frames, -12' # px159: the last two, the mmaps section L's frames ran out on
-SEQ_LINE='~seqpacket: a message of 8000 bytes: 8000' # px159: taken whole, as Linux takes it (-EMSGSIZE when a socket's buffer was one frame)
-# px166: the processors that run threads, which `Cpus_allowed_list` and the online file name: one, or as many as
+REFUSALS='syscall 41: refused: an AF_UNIX socket of a type PAX has on a path neither (SOCK_STREAM only), -94|syscall 41: refused: an AF_UNIX socket of a type PAX has on a path neither (SOCK_STREAM only), -94|syscall 41: refused: an AF_UNIX socket of a type PAX has on a path neither (SOCK_STREAM only), -94|syscall 49: refused: an abstract name or autobind (PAX names Unix sockets by path only), -22|syscall 49: refused: an abstract name or autobind (PAX names Unix sockets by path only), -22|syscall 54: refused: an option set on a Unix socket (PAX has none to set), -92|syscall 9: refused: out of frames, -12|syscall 9: refused: out of frames, -12' # pax#475: the last two, the mmaps section L's frames ran out on
+SEQ_LINE='~seqpacket: a message of 8000 bytes: 8000' # pax#475: taken whole, as Linux takes it (-EMSGSIZE when a socket's buffer was one frame)
+# pax#548: the processors that run threads, which `Cpus_allowed_list` and the online file name: one, or as many as
 # PAX_SMP boots (tools/qemu-run, which refuses anything but a count): `0`, or `0-(N-1)`
 cpuset=0; case ${PAX_SMP:-1} in 1) ;; *) cpuset=0-$((PAX_SMP - 1)) ;; esac
 PAX_LINES="~  FDSize:	1024|~  VmRSS:	*|~  Cpus_allowed_list:	$cpuset|~  * lines|~  \"cpu\"|~  \"$cpuset\"|~rlimit: RLIMIT_NOFILE 1024 1024"
 STACK_REFUSAL="syscall 56: refused: no frame for a thread's kernel stack, -11|syscall 9: refused: out of frames, -12|syscall 9: refused: out of frames, -12"
 NORESERVE='~noreserve: VmRSS * kB before, 0 kB more after the mmap|~noreserve: 12 kB more after three pages and a read|~noreserve: -12 kB after MADV_FREE than before it'
-# px159: a socket's buffer takes its frames as bytes are written to it: an idle
+# pax#475: a socket's buffer takes its frames as bytes are written to it: an idle
 # pair holds none; 20,000 bytes each way take five frames each way, all given
 # back with the last end (within one frame); with the frames gone, a stream
 # takes what has frames and a message goes in whole or not at all.
@@ -160,7 +160,7 @@ linux_side() { # dir -> reasons on stdout
     mkdir -p "$1/linux"
     for s in $SESSIONS; do
         i=$(init_of "$s") a=$(args_of "$s")
-        own=(); [ -f "$1/$s.owners" ] && own=(--owners "$1/$s.owners") # px47
+        own=(); [ -f "$1/$s.owners" ] && own=(--owners "$1/$s.owners") # pax#69
         # shellcheck disable=SC2086
         if "$PAX_ROOT/tools/linux-tree" --root "$1/$s/root" --keys "$1/none.keys" --prompt '$ ' --argv0 "/bin/$i" --size 64m --sys \
             ${own[@]+"${own[@]}"} "$1/linux/$s.tty" -- "/bin/$i" $a; then
@@ -187,7 +187,7 @@ if [ -z "$images" ]; then
     why=
     "$PAX_ROOT/tools/mkunix" "$work/bin" > "$work/unix.txt" || why+=" tools/mkunix;"
     sed 's/^/  program: /' "$work/unix.txt" >&2
-    "$PAX_ROOT/tools/mkas" "$work/cred" > "$work/cred.txt" && cp "$work/cred/as" "$work/bin/as" || why+=" tools/mkas;" # px47
+    "$PAX_ROOT/tools/mkas" "$work/cred" > "$work/cred.txt" && cp "$work/cred/as" "$work/bin/as" || why+=" tools/mkas;" # pax#69
     if [ -n "$lobodir" ]; then
         cp "$lobodir/lobo" "$work/bin/lobo" || why+=" no $lobodir/lobo;"
         say "lobo from $lobodir"
@@ -202,7 +202,7 @@ if [ -z "$images" ]; then
         mkdir -p "$r/bin" "$r/etc"
         i=$(init_of "$s") a=$(args_of "$s") pg=$(prog_of "$s")
         cp "$work/bin/$pg" "$r/bin/$pg" || why+=" no $pg;"
-        if [ "$i" = as ]; then # px47: the user's image
+        if [ "$i" = as ]; then # pax#69: the user's image
             cp "$work/bin/as" "$r/bin/as" || why+=" no as;"
             owners_of "$s" > "$work/$s.owners"
             while read -r d _; do mkdir -p "$r$d"; done < "$work/$s.owners"
@@ -226,7 +226,7 @@ if [ -z "$images" ]; then
             mode=644; [ -x "$r/$f" ] && mode=755
             pairs+=("/$f=$r/$f:$mode")
         done
-        if [ -f "$work/$s.owners" ]; then # px47: the user's directories
+        if [ -f "$work/$s.owners" ]; then # pax#69: the user's directories
             while read -r d m u g; do pairs+=("$d/:$m:$u:$g"); done < "$work/$s.owners"
         fi
         if "$PAX_ROOT/tools/mkinitramfs" "$work/$s.cpio" "${pairs[@]}" > "$work/$s.initramfs.txt"; then
@@ -344,7 +344,7 @@ for leg in $legs; do
 
             # U2: what PAX answers by design.
             rf=$(grep ': refused: ' "$norm" | sed -E 's/^.*user: [^ ]+ pid [0-9]+ //' | LC_ALL=C sort | paste -sd'|' -)
-            if [ "$b" = probes ]; then # px47: probes-user answers as root's does
+            if [ "$b" = probes ]; then # pax#69: probes-user answers as root's does
                 why=
                 g=$(grep -m1 '^~refused' "$out")
                 [ "$g" = "$REFUSED" ] || why+=" '$g';"
@@ -362,7 +362,7 @@ for leg in $legs; do
                 [ -z "$why" ] && say "PASS U2 $id: $g; $q; $(printf '%s' "$pl" | tr '\t' ' '); $nr; $fr (Linux here: $(grep -m1 '^~refused' "$out.linux"); $(grep '^~noreserve' "$out.linux" | paste -sd'|' -))" || bad "U2 $id:$why"
             fi
 
-            # px47: probes-user was a user's: its own answer to opening its
+            # pax#69: probes-user was a user's: its own answer to opening its
             # 0444 /proc/self/cgroup to write (U1 holds it to a Linux side
             # that runs the same `as`, which would agree with a broken one).
             if [ "$s" = probes-user ]; then

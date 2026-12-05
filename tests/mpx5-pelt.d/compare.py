@@ -1,5 +1,4 @@
-"""Compare every replay. px62: the FIFO row px61 named apart (R-px61-1,
-pax#108) is an ordinary parity row: 22 of 22."""
+"""Compare every replay. pax#130: the FIFO row pax#125 named apart (pax#108) is an ordinary parity row: 22 of 22."""
 from pathlib import Path
 import difflib
 import re
@@ -61,7 +60,7 @@ for k, name in enumerate(names, 1):
                 print('FAIL F1 missing corpus row: ' + name + ' ' + case); failed = True; continue
             diff(name + ' ' + case, b[case], a[case])
             if case == 'builtin/c_s_dot_special_file' and 'from the fifo\nfifo: 0' not in a[case]:
-                # px62: the row the FIFO served; equal failures are not parity.
+                # pax#130: the row the FIFO served; equal failures are not parity.
                 print('FAIL F1 the FIFO row did not read its FIFO: ' + name); failed = True
         for witness in ('subshell: another process', 'substitution: another process', 'stage: another process',
                         'background subshell: a process', 'background group: a process', 'kept: 0 0', 'replaced'):

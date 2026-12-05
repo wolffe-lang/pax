@@ -1,4 +1,4 @@
-/* tcpsoak — N connections opened and closed, one at a time (px23): each
+/* tcpsoak — N connections opened and closed, one at a time (pax#27): each
    is a connect, 16 bytes out (the first four its number), the same 16
    back, and a close. One line at the end.
 

@@ -1,4 +1,4 @@
-/* px61 test helper, not a ps implementation. The upstream childstate
+/* pax#125 test helper, not a ps implementation. The upstream childstate
  * probe asks exactly `ps -o pgid= -p PID`; Busybox's ps lacks -p.
  * References: POSIX getpgid(2), ps(1)'s documented -o/-p interface.
  * No ps, libc or kernel implementation source was consulted. */

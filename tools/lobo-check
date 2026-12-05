@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lobo-check — px25: tests/mpx4-lobo's comparisons of one session run
+"""lobo-check — pax#40: tests/mpx4-lobo's comparisons of one session run
 on PAX (tools/lobo-session's DIR) against the same session on Linux.
 
   tools/lobo-check SESSION PAXDIR LINUXDIR [--page FILE] [--release]
@@ -172,7 +172,7 @@ if session == "load":
     # frame of text while `cat` runs), the open files less two a thread
     # exactly, and the TCP blocks in use, their buffers and lobo's
     # processes exactly.
-    # px41 (pax#47): "exactly" holds because the steps have the shell
+    # pax#54 (pax#47): "exactly" holds because the steps have the shell
     # itself read file-nr. Read by `cat`, the count sometimes took in
     # the shell's own close-on-exec socket to the `cat` it had just
     # started (user/lobo/steps/load.steps says how; under KVM, where
@@ -198,9 +198,9 @@ if session == "load":
     else:
         say(False, "R10 flat", "the census lines are missing")
     # R13: the census files' shape against Linux's (the probe for
-    # px25's /proc additions): a /proc/<pid>/status block names the same
+    # pax#40's /proc additions): a /proc/<pid>/status block names the same
     # fields in the same order as Linux's (this host's kernel: reported,
-    # and held only where the kernel is the one px34 measured, 7.2.8);
+    # and held only where the kernel is the one pax#37 measured, 7.2.8);
     # /proc/meminfo's three lines are Linux's first three; file-nr is
     # three numbers; sockstat's lines are Linux's lines for those
     # families, fields in Linux's order.
@@ -267,7 +267,7 @@ if session == "control":
         say(False, "signal row", "the blocks are missing (control %s, signal %s)" % (bool(x), bool(y)))
 
 if session == "serve-user":
-    # px47 (P5 U7): lobo as a user. R3 and R4 as serve's, from lobo's
+    # pax#69 (P5 U7): lobo as a user. R3 and R4 as serve's, from lobo's
     # own home; R9 the lines that say who lobo is and what it was
     # refused: the `user` directive refused to root and warned of to
     # lobo (lobo#52), the port below 1024 refused, the shell's echoes of

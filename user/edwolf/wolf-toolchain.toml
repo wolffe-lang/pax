@@ -1,15 +1,15 @@
-# edwolf's toolchain (px57): sigwolf's shape (px53), read by
+# edwolf's toolchain (pax#110): sigwolf's shape (pax#92), read by
 # tools/mkedwolf as mksigwolf reads sigwolf's. The probe is of what wolf
-# 0.2.34 asks of PAX (s247's os_fork, s248's six calls and the mode
+# 0.2.34 asks of PAX (wolf-lang#803's os_fork, wolf-lang#804's six calls and the mode
 # bits), so it is built by 0.2.34 whatever the kernel's own pin
 # (kernel/wolf.pin) says: a kernel built at another pin is held to the
 # same probe. wolf 0.2.34 from its release archive BY DIGEST (release
 # 419552903, wolf-lang 9da7bdcf; the digest read twice from the release
-# API and again by sha256sum of the download on kasumi), and wolf-std
-# 3bacc5f (sc69's merge, the next STD-PIN; the probe uses none of it).
-# px65 (2026-10-23) moves it to wolf 0.2.35 (release 421613621, wolf-lang
+# API and again by sha256sum of the download on the reference desktop), and wolf-std
+# 3bacc5f (wolf-std#86's merge, the next STD-PIN; the probe uses none of it).
+# pax#145 (2026-10-23) moves it to wolf 0.2.35 (release 421613621, wolf-lang
 # cf0c13d3; the digest read twice from the release API and again by
-# sha256sum of the download on kasumi) and wolf-std 78b9d3c: the probe
+# sha256sum of the download on the reference desktop) and wolf-std 78b9d3c: the probe
 # still asks 0.2.34's calls, held to the same recordings.
 [wolf]
 version = "0.2.35"

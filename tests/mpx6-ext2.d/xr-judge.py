@@ -21,7 +21,7 @@ short listing or other bytes; every unsupported feature bit and every
 unclean state is refused by name; no disk is written but by a journal's
 recovery. A journal that needs recovery (xr-fixture.py's J-needs_recovery and
 J-s_start, and RL, a root with a committed log) is recovered by the ext4
-mount and then read as made (notes/ext4-recovery.md): each recovered image is
+mount and then read as made (pax#645's notes): each recovered image is
 byte for byte the one the fixture predicts and held to pinned e2fsck -fn,
 and RL's root reads /small as its log wrote it. A journal in 65
 pieces (xr-fixture.py's J-journal_runs) is a clean volume's journal since
@@ -343,7 +343,7 @@ def plan_damage(m):
 # pax#609 keeps the runs. The rows mount it read-only, read it, ask read-write (mounted read-only, as every extent
 # volume is), and hold pinned e2fsck's verdict on the copy, which the fixture saved, to clean.
 J_MOUNTS = ("journal_runs",)
-# J states the ext4 mount recovers (notes/ext4-recovery.md): mounted read-only after the recovery, read, asked
+# J states the ext4 mount recovers (pax#645's notes): mounted read-only after the recovery, read, asked
 # read-write; the image after the boot is the one xr-fixture.py predicts, which pinned e2fsck -fn holds clean.
 J_RECOVERS = ("needs_recovery", "s_start")
 

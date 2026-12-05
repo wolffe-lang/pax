@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-threads — px26: threads, futexes and signals. One static
+# tests/mpx3-threads — pax#28: threads, futexes and signals. One static
 # glibc program, user/elf/threads.c (tools/mkprobes), runs as the first
 # program on PAX and, the same file, as pid 1 of a fresh pid namespace
 # on Linux; it prints what a kernel decides — a thread's ids and
@@ -39,9 +39,9 @@
 #      (273) and rseq (334), which glibc tolerates; refused by name in
 #      probes exactly the one thing the program asks that Linux does
 #      and PAX does not (its `~futex` line): FUTEX_REQUEUE (202, -38),
-#      and in soak nothing (px48: its `~stop` line's SIGTSTP is
+#      and in soak nothing (pax#72: its `~stop` line's SIGTSTP is
 #      discarded on both, the child's group being orphaned: the probe is
-#      pid 1, alone in its group, on both sides; before px48 PAX dropped
+#      pid 1, alone in its group, on both sides; before pax#72 PAX dropped
 #      every stop by name); `killed:` lines only for the processes the
 #      program has killed (probes: by SIGTERM, SIGKILL, SIGUSR1,
 #      SIGPIPE, and page faults; soak: none).
@@ -69,7 +69,7 @@
 # side needs root for chroot and the pid namespace: sudo -n when not
 # root); --no-boot stops after T0.
 #
-# px67: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
+# pax#149: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
 # again with / on a disk) T4, the memory tree's frames census, says SKIP by name: the
 # block layer's cache keeps the frames a session read from the disk.
 #
@@ -255,7 +255,7 @@ for leg in $legs; do
             fa=$(printf '%s\n' "$fl" | sed -n -E 's/^user: frames free ([0-9]+) before, [0-9]+ with 1 processes, ([0-9]+) after$/\1 \2/p')
             set -- $fa
             if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                say "SKIP T4 $id: the memory tree's census; / is on a disk, whose cache keeps frames (rootdisk): $fl" # px67: the root-on-disk leg
+                say "SKIP T4 $id: the memory tree's census; / is on a disk, whose cache keeps frames (rootdisk): $fl" # pax#149: the root-on-disk leg
             else
             [ -n "$fa" ] && [ "$1" = "$2" ] && say "PASS T4 $id: $fl" || bad "T4 $id: frames not all back ('$fl')"
             fi

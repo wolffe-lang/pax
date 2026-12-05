@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-screen's comparisons (px59).
+"""tests/mpx5-screen's comparisons (pax#117).
 
   compare.py ref LOG FROM DIR
       every screen DIR/dumps.txt names (tools/ps2-session's `NAME OFFSET`

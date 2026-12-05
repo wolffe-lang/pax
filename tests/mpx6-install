@@ -37,7 +37,7 @@ unit() {
     if [ "$mode" = planner ] || [ "$mode" = allow ]; then "$work/bin/pax-$mode"
     else python3 -I "$PAX_ROOT/tests/mpx6-install.d/$mode.py" "$work/bin/pax-$mode" "$work/$mode"; fi
 }
-# px115: pax-upgrade's commands and refusals on Linux, an image for the installed disk
+# pax#337: pax-upgrade's commands and refusals on Linux, an image for the installed disk
 # (tests/mpx6-install.d/pax-upgrade.py, rows P1-P28).
 pax_upgrade_unit() {
     "$PAX_ROOT/tools/mkinstall" "$work/bin" upgrade
@@ -55,7 +55,7 @@ case $only in
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/inventory.py" "$PAX_ROOT" "$work/inventory" "$work/bin" "$kernel"
         exit ;;
     noserial)
-        # px76: the installer's flow with no serial port, as on kasumi: the
+        # pax#236: the installer's flow with no serial port, as on the reference desktop: the
         # unattended install (the `no` games case onto vdb) on UEFI with
         # QEMU's -serial none, its transcript PAX's own, read from its
         # memory (tools/qemu-halt --no-serial); the target verified, its gap
@@ -75,7 +75,7 @@ case $only in
         say 'mpx6-install: PASS I-noserial: the unattended install with no serial port, its transcript from PAX memory, the target verified and booted'
         exit ;;
     metal)
-        # px78: the whole path in QEMU shaped like kasumi (the full and all
+        # pax#245: the whole path in QEMU shaped like the reference desktop (the full and all
         # tiers): the live stick built and booted under OVMF with no serial
         # port, the install through the USB keyboard to the one disk on the
         # stick's allow-list, the stick removed, the disk booted alone; the
@@ -90,7 +90,7 @@ case $only in
         [ "$mode" = run ] || rm -rf "$work/metal"
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/metal.py" "$PAX_ROOT" "$inputs" "$work/metal" "$mode"
         exit ;;
-    ci|inputs) ;; # px78: inputs builds the --inputs directory (to --inputs DIR, else WORK/inputs) and stops
+    ci|inputs) ;; # pax#245: inputs builds the --inputs directory (to --inputs DIR, else WORK/inputs) and stops
     *) die 'unknown suite selection' ;;
 esac
 [ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare; do unit "$mode"; done
@@ -99,16 +99,16 @@ export PAX_WOLF
 PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
 export SOURCE_DATE_EPOCH=1700000000
 build_inputs() { # the inputs directory: disk tools, programs, games, the installer
-    rm -rf "$inputs/build/full" # px78: --only inputs may rebuild a finished directory
+    rm -rf "$inputs/build/full" # pax#245: --only inputs may rebuild a finished directory
     mkdir -p "$inputs/build/full"
     "$PAX_ROOT/tests/mpx6-disktools" --only build --work "$inputs/build/disktools" --tier "$tier" --firmware "$firmware"
     for n in pelt lope probe; do cp -R "$inputs/build/disktools/$n" "$inputs/build/full/$n"; done
     "$PAX_ROOT/tools/mkgames" "$inputs/build/full/games"
-    # px106: the account programs (su, sudo, passwd, login): an installed system's /etc/pax-run is
+    # pax#324: the account programs (su, sudo, passwd, login): an installed system's /etc/pax-run is
     # /bin/login, so the metal leg's live tree (metal.py) carries them as the distribution does.
     "$PAX_ROOT/tools/mkauth" "$inputs/build/auth"
     "$PAX_ROOT/tools/mkpxg" "$inputs/build/pxg"
-    # px124: /bin/init beside them: login as pid 1 (the installed run list) execs it, so the metal
+    # pax#466: /bin/init beside them: login as pid 1 (the installed run list) execs it, so the metal
     # leg's installed disk boots the shape the distribution's installs do.
     "$PAX_ROOT/tools/mkinit" "$inputs/build/init"
     if [ "$rows" = full ]; then
@@ -137,13 +137,13 @@ D=$PAX_ROOT/tests/mpx6-install.d
 first=$tier; [ "$tier" != both ] || first=native
 export PAX_INSTALL_TIER=$first
 python3 -I "$D/inventory.py" "$PAX_ROOT" "$work/inventory" "$inputs/build/install-gate/bin" "$(cat "$inputs/build/disktools/$first.elf.path")"
-# px87 (pax#243, #265, #266): --check, reboot and poweroff as uid 1000 (su),
+# pax#272 (pax#243, #265, #266): --check, reboot and poweroff as uid 1000 (su),
 # each refusal named; then poweroff by name as root, ending by ACPI S5.
 rm -rf "$work/asuser" "$work/asuser-su"
 "$PAX_ROOT/tools/mksu" "$work/asuser-su" > "$work/asuser-su.log"
 python3 -I "$D/asuser.py" "$PAX_ROOT" "$work/asuser" "$inputs/build/install-gate/bin" "$inputs/build/full" "$work/asuser-su" "$(cat "$inputs/build/disktools/$first.elf.path")"
 # Both decisions and a different target name are unconditional smoke rows.
-# px162: `no` onto vdb is ext2, named (--ext2-preview, the token every earlier
+# pax#481: `no` onto vdb is ext2, named (--ext2-preview, the token every earlier
 # installer took: the root-nvme and upgrade rows stay on it); `yes` onto vdc is
 # the default, ext3, cut by power mid-write and replayed (powercut.py):
 # by PAX and by Linux's e2fsck; then (--flushcut) every durable point of a
@@ -159,18 +159,18 @@ for game in no yes; do
     python3 -I "$D/session.py" "$casework" bios "$casework/log-last.img"
     [ "$profile" != ext3 ] || python3 -I "$D/powercut.py" "$casework" bios "$casework/log-last.img" --flushcut
 done
-# px78: the running root refused when the allow-list names it, on NVMe.
+# pax#245: the running root refused when the allow-list names it, on NVMe.
 python3 -I "$D/root-nvme.py" "$work/no" "$work/no/log-last.img"
 for fault in cancel cancel-words wrong-token readonly 4kn missing-boot corrupt-boot missing-tool gpt fat root limine invalid-manifest enospc \
         ext3-small-dryrun ext3-small-install ext3-small-guided; do
     PAX_INSTALL_FAULT=$fault python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$work/fault-$fault" no vdb
 done
-# px86: a used target, as the 860 came to it (tools/used-disk): an old GPT
+# pax#263: a used target, as the 860 came to it (tools/used-disk): an old GPT
 # and old file systems where PAX's partitions go, the first at sector 2048
 # (bytes [1 MiB, 2 MiB) are PAX's BIOS boot partition, where Limine's
 # bios-install refused the old file system), and an old live image written
 # at byte 0. Each installs, verifies as a blank target does, and leaves no
-# old signature (tools/used-disk check: wipefs and blkid -p). px162: the
+# old signature (tools/used-disk check: wipefs and blkid -p). pax#481: the
 # default profile, so the root is ext3 and its signature ext3's alone.
 for used in fat32 ext4 iso; do
     casework=$work/used-$used
@@ -194,7 +194,7 @@ if [ "$rows" = full ]; then
         done
     done
 fi
-# px84: the 500 GB row is the full merge gate's; 4 TB is all-tier only.
+# pax#231: the 500 GB row is the full merge gate's; 4 TB is all-tier only.
 # CI sets the selection explicitly. The existing smoke rows never grow.
 case ${PAX_INSTALL_BIG_ROWS:-none} in
     none) ;;

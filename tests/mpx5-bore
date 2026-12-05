@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tests/mpx5-bore — px65: boreutils' new utilities (user/boreutils.pin at
-# 575dc7b: bu30's small file tools, bu31's text tools), preinstalled on
+# tests/mpx5-bore — pax#145: boreutils' new utilities (user/boreutils.pin at
+# 575dc7b: boreutils#46's small file tools, boreutils#48's text tools), preinstalled on
 # PAX in /bin, typed at the console's shell, held byte for byte to the
 # same binaries on Linux, as root and as `pax`, a typed session per
 # utility group.
@@ -13,10 +13,10 @@
 # session reads its answers with, all unmodified and static
 # (user/boreutils.pin); /etc (hostname, motd, pax-run), /tmp (1777),
 # /home/pax (0755, 1000:1000):
-#   files  bu30: mkfifo link unlink truncate sync mktemp realpath tty,
+#   files  boreutils#46: mkfifo link unlink truncate sync mktemp realpath tty,
 #          with cat env id ln mkdir rm stat;
 #          user/console/bore-files.keys;
-#   text   bu31: base64 base32 comm join tsort shuf, with cat env id
+#   text   boreutils#48: base64 base32 comm join tsort shuf, with cat env id
 #          mkdir rm sort wc, and the generated fixture at /usr/share/bore
 #          (tests/mpx5-bore.d/fixture.py); user/console/bore-text.keys.
 # Each image's run list, its group's keys typed twice, prompt `$ `:
@@ -88,8 +88,8 @@ case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 need readelf python3
 
 GROUPS_=(files text)
-NEW_files="mkfifo link unlink truncate sync mktemp realpath tty" # bu30
-NEW_text="base64 base32 comm join tsort shuf"                     # bu31
+NEW_files="mkfifo link unlink truncate sync mktemp realpath tty" # boreutils#46
+NEW_text="base64 base32 comm join tsort shuf"                     # boreutils#48
 HELP_files="cat env id ln mkdir rm stat"
 HELP_text="cat env id mkdir rm sort wc"
 RUNS=("/bin/env HOME=/ /bin/sh -i -m" "/bin/as 1000 1000 /bin/env HOME=/home/pax /bin/sh -i -m")

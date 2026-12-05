@@ -1,4 +1,4 @@
-//! screen — the console drawn on the framebuffer (px19): a text grid in
+//! screen — the console drawn on the framebuffer (pax#21): a text grid in
 //! a bitmap font, colours, a cursor and scrolling, fed the same bytes as
 //! the serial console.
 //!
@@ -18,7 +18,7 @@
 //!   point; a code point below 256 is drawn from the font's table
 //!   (boot/font.S, Spleen 8x16; one the font lacks is drawn as `?`), one
 //!   at or above 256 from the table's rows above U+00FF where its ranges
-//!   hold it (gm01: font/extent.txt — the braille block, the block
+//!   hold it (pax#209: font/extent.txt — the braille block, the block
 //!   elements and the other code points the wolf games draw), any other
 //!   and a malformed sequence's byte as `?`;
 //! - wrapping is deferred: a character written in the last column
@@ -26,10 +26,10 @@
 //!   character first moves to the start of the next line (CR, LF, BS and
 //!   TAB clear a pending wrap);
 //! - LF (0x0a) moves down one row, scrolling only the selected region
-//!   when on its last row (the new row blank in the current rendition, px59: the
+//!   when on its last row (the new row blank in the current rendition, pax#117: the
 //!   measured VT's); CR
 //!   (0x0d) to column 0; BS (0x08) one column left, clearing a pending
-//!   wrap too (px59, R-px59-5: the measured VT's; px19 only cleared the
+//!   wrap too (pax#117: the measured VT's; pax#21 only cleared the
 //!   wrap); TAB (0x09) to the next multiple of
 //!   8, at most the last column; every other C0 byte and DEL do nothing.
 //!   The serial console's CR LF (ONLCR) is what a line end looks like
@@ -37,20 +37,20 @@
 //! - ESC `[` parameters final: a CSI sequence; with final `m` it is SGR,
 //!   of which 0 (reset), 1 (bold, drawn as the bright colour), 7
 //!   (inverse), 22 and 27 (bold off, inverse off), 30-37 and 90-97
-//!   (foreground), 40-47 and 100-107 (background; 100-107 bright,
-//!   R-px59-1), 39 and 49 (default foreground, background), `38;5;n`
+//!   (foreground), 40-47 and 100-107 (background; 100-107 bright),
+//!   39 and 49 (default foreground, background), `38;5;n`
 //!   and `48;5;n` (the 256 colours, mapped to the 16 as a Linux VT maps
 //!   them, measured: `indexed`) are honoured; `38;2` and `48;2` map RGB to the VT colours.
 //!   SGR 2/3/4/21 select dim/italic/underline colour substitutions; 5
-//!   records blink but draws steady (needs the timer hook, px71).
+//!   records blink but draws steady (needs the timer hook, pax#193).
 //!   Colon is a parameter separator exactly like semicolon on this VT; an empty parameter is
 //!   0; at most 16 parameters, each at most 9999. A seventeenth rejects
 //!   the whole sequence, not just its trailing parameters. A sequence with a
 //!   private or intermediate byte, or another final, is read and
 //!   ignored, but for the ones below. A C0 byte inside a sequence ends it
 //!   and is acted on; a byte at or above 0x80 ends it and is dropped.
-//! - (px59) what an editor writes, as a Linux VT draws it (measured
-//!   black-box: notes/px59-the-console-for-an-editor.md, notes/px59/
+//! - (pax#117) what an editor writes, as a Linux VT draws it (measured
+//!   black-box: pax#117's notes
 //!   vt.rows and vt2.rows): CUP and HVP (`H`, `f`), CUU CUD CUF CUB
 //!   (`A`-`D`), CNL CPL (`E`, `F`), CHA and HPA (`G`, `` ` ``), VPA
 //!   (`d`), each clamped to the grid and clearing a pending wrap; ED and
@@ -76,7 +76,7 @@
 //! - the cursor is the cell under it drawn inverse (its colours
 //!   swapped), steady (no blink: a picture of the screen is the same
 //!   whenever it is taken), unless hidden (DECTCEM).
-//! - (px117) the mouse modes, as the XTerm Control Sequences document's
+//! - (pax#346) the mouse modes, as the XTerm Control Sequences document's
 //!   "Mouse Tracking" gives them: its two sets of mutually exclusive
 //!   modes, the protocol (DECSET 9, 1000, 1001, 1002, 1003) and the
 //!   encoding (1005, 1006, 1015, 1016). A DECSET of a member selects it
@@ -84,9 +84,9 @@
 //!   its set, of another changes nothing; RIS (`ESC c`) clears both
 //!   (the rest of RIS is still ignored). kernel/console reads them and
 //!   types the reports; it serves 1002 with 1006 alone.
-//! - (px117) the pointer: an arrow over the cell kernel/console puts it
+//! - (pax#346) the pointer: an arrow over the cell kernel/console puts it
 //!   on (`pointer`), its outline black and its fill white (ARROW_*), the
-//!   cell's own pixels elsewhere, drawn whenever that cell is (px129: the
+//!   cell's own pixels elsewhere, drawn whenever that cell is (pax#379: the
 //!   arrow's bit is part of what the front grid says the cell shows),
 //!   so a write under it keeps it. Moving it draws two cells, the old
 //!   one plainly and the new one with the arrow, and no cell of the grid
@@ -94,12 +94,12 @@
 //!   way) takes it off first and puts it back after, so it is never
 //!   copied.
 //!
-//! **The two screens** (px70): two independent 32-bit-cell grids,
-//! each MAX_COLS * MAX_ROWS cells (px129: 320 x 128). A cell has glyph bits 0-7, foreground
-//! 8-11, background 12-15, recorded blink bit 16 and (gm01) the glyph
+//! **The two screens** (pax#162): two independent 32-bit-cell grids,
+//! each MAX_COLS * MAX_ROWS cells (pax#379: 320 x 128). A cell has glyph bits 0-7, foreground
+//! 8-11, background 12-15, recorded blink bit 16 and (pax#209) the glyph
 //! number's high byte in bits 20-27, for the font's rows above U+00FF
 //! (glyph numbers 256 and up). Together 320 KiB
-//! (80 frames; 256 KiB at px70's 256 columns), the same as the
+//! (80 frames; 256 KiB at pax#162's 256 columns), the same as the
 //! packed32+32 layout required by blink.
 //! The alternate grid follows the main grid; scrolling uses a bulk copy
 //! confined to the active grid. Paired TCG measurements decide item 7.
@@ -112,10 +112,10 @@
 //!
 //! **Drawing.** A cell is 8x16 pixels; a glyph row is four 64-bit
 //! stores of two pixels each. The framebuffer is written, never read
-//! (px87, pax#253: reads through a GPU's write-combining mapping cost
-//! about 23 MB of uncached loads a scrolled line on kasumi's 4090): the
+//! (pax#272, pax#253: reads through a GPU's write-combining mapping cost
+//! about 23 MB of uncached loads a scrolled line on the reference desktop's 4090): the
 //! cell grid is its shadow in RAM, and a scroll moves the cells up and
-//! touches only the cells whose value changed (`scroll`). (px129) No cell
+//! touches only the cells whose value changed (`scroll`). (pax#379) No cell
 //! is drawn when it is written: a writer `touch`es it, and `flush` draws
 //! each touched cell whose word differs from what boot/screen.S's front
 //! grid says the framebuffer shows, a run of neighbouring cells a pixel
@@ -124,14 +124,14 @@
 //! `put` flushes after each byte, except inside a console write
 //! (kernel/user's, `batch_begin`/`batch_end`), whose end draws what the
 //! write left once: a clear and a repaint, ten scrolled lines, a cursor
-//! moved through a whole frame, each draw only the screen they leave. px19's scroll,
+//! moved through a whole frame, each draw only the screen they leave. pax#21's scroll,
 //! which moved the pixel rows up with boot/screen.S's `pax_fb_copy`
 //! (REP MOVSQ of the framebuffer onto itself), runs only under the
 //! command-line word `fbread`, for measurements. The framebuffer is
 //! mapped by kernel/fb (write-combining where the PAT allows). The grid
-//! is at most 320 columns by 128 rows (px129: 256 before, which left the
+//! is at most 320 columns by 128 rows (pax#379: 256 before, which left the
 //! right 512 pixels of a 2560-pixel display blank, pax#357); pixels right
-//! of and below it stay background (px87: a scroll no longer moves them).
+//! of and below it stay background (pax#272: a scroll no longer moves them).
 //!
 //! **Interrupts.** `put` runs with IF clear (sched.S's `pax_irq_save`
 //! and `pax_irq_restore`), so a timer switch cannot interleave two
@@ -143,9 +143,9 @@
 //! Written from the ECMA-48 standard (C0 controls, CSI's syntax, SGR's
 //! parameters), the VT100 user guide's description of the last-column
 //! wrap, the Intel SDM vol. 2 (MOVS, STOS), and the PC's 16-colour text
-//! palette as the VGA documentation gives it; px59 from console_codes(4)
-//! and a Linux VT run black-box under QEMU (kasumi's own kernel image,
-//! its /dev/vcsa1 read after each case: notes/px59). No Linux source; no
+//! palette as the VGA documentation gives it; pax#117 from console_codes(4)
+//! and a Linux VT run black-box under QEMU (the reference desktop's own kernel image,
+//! its /dev/vcsa1 read after each case: pax#117's notes). No Linux source; no
 //! other kernel's source.
 
 use boot_info
@@ -199,7 +199,7 @@ const S_CURX: u64 = 49
 const S_CURY: u64 = 50
 const S_REPLAYED: u64 = 51 // bytes replayed at attach
 
-// px59: the classes an editor writes (notes/px59-the-console-for-an-editor.md).
+// pax#117: the classes an editor writes (pax#117's notes).
 const S_VISIBLE: u64 = 52 // DECTCEM: 1 while the cursor is shown
 const S_SHAPE: u64 = 53 // DECSCUSR's last parameter (0-6), recorded, not drawn
 const S_SAVE: u64 = 54 // DECSC: the cursor, x | y << 16
@@ -214,7 +214,7 @@ const S_END: u64 = 65 // exclusive scroll-region last row
 const S_FORMAT: u64 = 66 // framebuffer channel shifts: red | green<<8 | blue<<16
 const S_SCALE: u64 = 67
 const S_BOOT: u64 = 68 // draw and retain until PAX paging takes over
-// px117: the mouse modes (Mouse Tracking's two sets) and the pointer.
+// pax#346: the mouse modes (Mouse Tracking's two sets) and the pointer.
 const S_MPROTO: u64 = 69 // the protocol DECSET selected: 0, 9, 1000, 1001, 1002 or 1003
 const S_MENC: u64 = 70 // the encoding: 0 (X10's bytes), 1005, 1006, 1015 or 1016
 const S_MSETS: u64 = 71 // DECSETs of either set since boot (kernel/console's owner)
@@ -224,14 +224,14 @@ const S_PTRY: u64 = 74
 const S_PMOVES: u64 = 75 // the pointer's moves drawn
 const S_PCYCLES: u64 = 76 // the TSC cycles they took
 const S_PLEAST: u64 = 77 // the cheapest one
-// px129: the drawing deferred to one pass (`flush`).
+// pax#379: the drawing deferred to one pass (`flush`).
 const S_BATCH: u64 = 78 // writes holding the drawing back (`batch_begin`)
 const S_DLO: u64 = 79 // the first and last rows touched since the last pass
 const S_DHI: u64 = 80 // (none: S_DLO above S_DHI)
 const S_BT0: u64 = 81 // the TSC when the outermost hold began (its cycles go to `cycles`)
 const RQ_BYTES: u64 = 32
 
-const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
+const MAX_COLS: u64 = 320 // pax#379: 2560 pixels at scale 1 (pax#357); was 256
 const MAX_ROWS: u64 = 128
 const EARLY: u64 = 16384
 const GW: u64 = 8 // a cell's width in pixels
@@ -286,7 +286,7 @@ fn answer_dec(v: u64) {
     answer_byte(48 + v % 10)
 }
 
-/// DA1's answer, a Linux VT's: `ESC [ ? 6 c` (notes/px59/vt.rows).
+/// DA1's answer, a Linux VT's: `ESC [ ? 6 c` (pax#117's notes).
 fn answer_da1() {
     answer_byte(27)
     answer_byte(91)
@@ -307,7 +307,7 @@ fn answer_cpr() {
 }
 
 /// Two independent 32-bit-cell buffers, main then alternate. Bit 16
-/// records blink; it remains steady until the timer hook (px71) exists.
+/// records blink; it remains steady until the timer hook (pax#193) exists.
 fn cells_base() -> u64 {
     // # Safety: assembly-owned storage for two MAX_COLS * MAX_ROWS grids.
     unsafe { pax_screen_cells as u64 + sv(S_ALT) * MAX_COLS * MAX_ROWS * 4 }
@@ -331,7 +331,7 @@ fn font_row(g: u64, r: u64) -> u64 {
     unsafe { ((pax_font as u64 + g * GH + r) as *u8).read_volatile() as u64 }
 }
 
-/// The glyph code point `cp` is drawn with (gm01): itself below 256; at
+/// The glyph code point `cp` is drawn with (pax#209): itself below 256; at
 /// or above, its glyph in boot/font.S's ranges (pairs of 32-bit words:
 /// a run's first code point, then `count | first glyph << 16`, ended by
 /// a zero second word), or `?` when no range holds it. A glyph number
@@ -401,7 +401,7 @@ fn pixel(c: u64) -> u64 {
 }
 
 /// Palette changes also recolour cells written before the OSC, as on the VT.
-/// px129: every cell is drawn again at the next pass (its front word
+/// pax#379: every cell is drawn again at the next pass (its front word
 /// unknown); the fill recolours the pixels outside the grid.
 fn repaint_palette() {
     hide()
@@ -437,7 +437,7 @@ fn hex_digit(b: u64) -> u64 {
 
 // --- drawing ---------------------------------------------------------------
 
-/// px117: the pointer's arrow, a byte a pixel row (bit 7 the leftmost
+/// pax#346: the pointer's arrow, a byte a pixel row (bit 7 the leftmost
 /// pixel, row r's byte at bits 8 * (r % 8)): its outline (black) and its
 /// fill (white), rows 0-7 and 8-15 of a cell (scaled with it).
 ///
@@ -453,7 +453,7 @@ fn arrow_row(lo: u64, hi: u64, r: u64) -> u64 {
     if r < 8 { (lo >> (r * 8)) & 0xff } else { (hi >> ((r - 8) * 8)) & 0xff }
 }
 
-/// px117: cell (x, y) drawn with the arrow over it: the outline's pixels
+/// pax#346: cell (x, y) drawn with the arrow over it: the outline's pixels
 /// black, the fill's white, the rest the cell's own (`cursor` swaps its
 /// colours, as the run's cells do in `prepare`).
 fn draw_arrow(x: u64, y: u64, cursor: bool) {
@@ -493,7 +493,7 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
     }
 }
 
-// --- what the framebuffer shows (px129) -----------------------------------
+// --- what the framebuffer shows (pax#379) -----------------------------------
 //
 // A cell is no longer drawn when it is written. Every writer of a cell,
 // of the cursor or of the arrow `touch`es it; `flush` then draws, in one
@@ -504,7 +504,7 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
 // (`batch_begin`, kernel/user's `write`): then the write's last byte
 // flushes, so a scroll of ten lines, a clear and a repaint, or a cursor
 // moved a thousand times in one write draw the screen it leaves once.
-// What a person sees after a write is the same picture as before px129;
+// What a person sees after a write is the same picture as before pax#379;
 // what it passed through on the way is never drawn.
 
 const CUR_BIT: u64 = 0x40000000 // the front word's cursor (cells use bits 0-27)
@@ -652,7 +652,7 @@ fn draw_span(y: u64, lo: u64, hi: u64, cur: u64, ptr: u64) {
 /// glyph row, by those two bits (left pixel the high one: 00, 01, 10,
 /// 11); at scale 2 the store for one pixel doubled (unset, set).
 fn prepare(n: u64, w: u64, scale: u64) {
-    let g = (w & 0xff) | ((w >> 12) & 0xff00) // bits 0-7 and 20-27 (gm01)
+    let g = (w & 0xff) | ((w >> 12) & 0xff00) // bits 0-7 and 20-27 (pax#209)
     var f = (w >> 8) & 15
     var b = (w >> 12) & 15
     if w & CUR_BIT != 0 {
@@ -758,39 +758,39 @@ fn show() {
     }
 }
 
-/// px87 (pax#253): whether a scroll copies the framebuffer onto itself, as
-/// px19's did (reading it back), or redraws the cells that change from the
+/// pax#272 (pax#253): whether a scroll copies the framebuffer onto itself, as
+/// pax#21's did (reading it back), or redraws the cells that change from the
 /// cell grid (never reading it). Decided once, at attach, with IF clear;
 /// only read after. `fbread` on the command line copies and `fbwrite`
 /// redraws (tests/mpx3-screen V7 and V8, the metal A/B); otherwise
 /// `attach` times a read of the framebuffer against a write of the same
 /// bytes (`probe_copy`) and copies only when a read costs at most COPY_MAX
 /// writes. Through a GPU's write-combining mapping a read is uncached and
-/// costs many writes (kasumi's 4090: about 23 MB of reads a scrolled line,
+/// costs many writes (the reference desktop's 4090: about 23 MB of reads a scrolled line,
 /// pax#253), so the scroll redraws; an emulator's framebuffer is host
 /// memory, where the copy is the cheap way (CI's mpx5-pelt under TCG was
 /// 23 % slower redrawing).
 var readback: bool = false
 
-/// px87: the probe's measure: a framebuffer read may cost this many writes
+/// pax#272: the probe's measure: a framebuffer read may cost this many writes
 /// of the same bytes before the scroll stops copying.
 const COPY_MAX: u64 = 4
 
-/// px87: the bytes the probe reads and writes (four pages; at most the
+/// pax#272: the bytes the probe reads and writes (four pages; at most the
 /// framebuffer's and the active grid's).
 const PROBE_BYTES: u64 = 16384
 
-/// px87: the probe's samples of each, after one of each to warm them (the
+/// pax#272: the probe's samples of each, after one of each to warm them (the
 /// first read of a framebuffer page pays for its mapping: record9 saw a
 /// single cold sample under TCG choose redraw where copy was 4.4 times
 /// cheaper); the cheapest of each is compared. Still one decision a boot.
 const PROBE_SAMPLES: u64 = 5
 
-/// px87: what the probe measured (TSC cycles), 0 when it did not run.
+/// pax#272: what the probe measured (TSC cycles), 0 when it did not run.
 var probe_read: u64 = 0
 var probe_write: u64 = 0
 
-/// px87: how the way was decided: 0 the probe, 1 `fbread`, 2 `fbwrite`;
+/// pax#272: how the way was decided: 0 the probe, 1 `fbread`, 2 `fbwrite`;
 /// and whether it was (once, at the first attach: no retry, no second
 /// probe, the way kept for the boot).
 var forced: u64 = 0
@@ -809,7 +809,7 @@ fn set_forced(f: u64) {
     }
 }
 
-/// px87: time PROBE_BYTES of the framebuffer at `va` read (into the active
+/// pax#272: time PROBE_BYTES of the framebuffer at `va` read (into the active
 /// cell grid's storage, `room` bytes, which `attach` blanks after) against
 /// the same bytes written with `v` (the colour the clear just gave them:
 /// the screen does not change): one read and one write to warm both, then
@@ -871,7 +871,7 @@ fn set_readback(on: bool) {
     unsafe { readback = on }
 }
 
-/// px87: the TSC cycles spent drawing (inside `put` and `attach`), for
+/// pax#272: the TSC cycles spent drawing (inside `put` and `attach`), for
 /// kernel/identity's boot line: what the console cost the boot. Written
 /// with IF clear (`put`, `attach`), read by `cycles`.
 var spent: u64 = 0
@@ -883,13 +883,13 @@ fn add_spent(c: u64) {
 
 /// The grid up one row; the last row blank.
 ///
-/// px87 (pax#253): the framebuffer is never read. The cell grid is the
+/// pax#272 (pax#253): the framebuffer is never read. The cell grid is the
 /// screen's shadow in RAM; the scroll moves the cells up in RAM and
-/// touches only the cells whose value changed, and the next pass (px129:
+/// touches only the cells whose value changed, and the next pass (pax#379:
 /// `flush`, against the front grid) draws those whose pixels differ: a
 /// cell that already shows what moves into it is left alone.
-/// px19's pixel copy (REP MOVSQ of the framebuffer onto itself, about
-/// 23 MB of reads a line through the write-combining mapping of kasumi's
+/// pax#21's pixel copy (REP MOVSQ of the framebuffer onto itself, about
+/// 23 MB of reads a line through the write-combining mapping of the reference desktop's
 /// GPU) runs only under the `fbread` word.
 fn scroll() {
     if get_readback() {
@@ -899,8 +899,8 @@ fn scroll() {
     hide()
     let cols = sv(S_COLS)
     let bottom = sv(S_END) - 1
-    // px59: the new row is blank in the current rendition, as the
-    // measured VT's (notes/px59/vt2.rows, scroll-background): a space is
+    // pax#117: the new row is blank in the current rendition, as the
+    // measured VT's (pax#117's notes, scroll-background): a space is
     // its background colour alone.
     let c = blank()
     let g = cells_base()
@@ -924,8 +924,8 @@ fn scroll() {
     bump(S_SCROLLS)
 }
 
-/// px19's scroll, kept behind `fbread` (see `readback`): pixels, then
-/// cells; it reads the framebuffer back. px117: the pointer's cell is
+/// pax#21's scroll, kept behind `fbread` (see `readback`): pixels, then
+/// cells; it reads the framebuffer back. pax#346: the pointer's cell is
 /// drawn plainly first, so the copy never carries the arrow up a row, and
 /// with the arrow again after.
 fn scroll_readback() {
@@ -934,7 +934,7 @@ fn scroll_readback() {
         put_sv(S_PTR, 0)
         touch(sv(S_PTRX), sv(S_PTRY))
     }
-    // px129: the pixels about to move show the grid first (the caller hid
+    // pax#379: the pixels about to move show the grid first (the caller hid
     // the cursor; the arrow is off), so the front grid can move with them.
     flush()
     let cols = sv(S_COLS)
@@ -1025,8 +1025,8 @@ fn control(b: u64) {
         put_sv(S_WRAP, 0)
         put_sv(S_CX, 0)
     } else if b == 8 {
-        // px59 (R-px59-5): one column left, a pending wrap cleared too,
-        // as the measured VT does (notes/px59/vt2.rows, wrap-BS); px19
+        // pax#117: one column left, a pending wrap cleared too,
+        // as the measured VT does (pax#117's notes, wrap-BS); pax#21
         // only cleared the wrap.
         hide()
         put_sv(S_WRAP, 0)
@@ -1044,7 +1044,7 @@ fn control(b: u64) {
     }
 }
 
-// Indexed colours measured through /dev/vcsa1, notes/px59/vt.rows.
+// Indexed colours measured through /dev/vcsa1, pax#117's notes.
 // Packed nibbles are PAX palette indices, not VGA attribute ordering.
 fn indexed(n: u64, bg: bool) -> u64 {
     let group = n / 16
@@ -1102,7 +1102,7 @@ fn put_ps(i: u64, v: u64) {
     put_sv(w, (sv(w) & !(0xffffffff << shift)) | (v << shift))
 }
 
-/// Black-box RGB cube: 19683 samples, repeated twice (notes/px70/detail.rows).
+/// Black-box RGB cube: 19683 samples, repeated twice (pax#162's notes).
 /// Channels above half the maximum contribute; intensity boundaries 85/170.
 /// Background uses the three high channel bits. Components wrap to a byte.
 fn truecolour(red: u64, green: u64, blue: u64, background: bool) -> u64 {
@@ -1171,7 +1171,7 @@ fn sgr(n: u64) {
                 k = n // incomplete or unsupported colour group
             }
         } else if p >= 100 && p <= 107 {
-            put_sv(S_BG, p - 100 + 8) // R-px59-1: bright, unlike the VGA VT
+            put_sv(S_BG, p - 100 + 8) // bright, unlike the VGA VT
         } else if p >= 30 && p <= 37 {
             put_sv(S_FG, p - 30)
         } else if p == 39 {
@@ -1218,7 +1218,7 @@ fn erase(first: u64, end: u64) {
     }
 }
 
-/// Cursor controls measured on the Linux VT (notes/px59/vt-first.rows).
+/// Cursor controls measured on the Linux VT (pax#117's notes).
 fn move_to(x: u64, y: u64) {
     hide()
     put_sv(S_WRAP, 0)
@@ -1257,7 +1257,7 @@ fn edit_chars(insert: bool, requested: u64) {
 }
 
 /// The measured VT ignores the top margin for IL/DL, but stops before
-/// the bottom row and limits n to bottom-y-1 (notes/px70/measure.rows).
+/// the bottom row and limits n to bottom-y-1 (pax#162's notes).
 fn edit_lines(insert: bool, requested: u64) {
     let y = sv(S_CY)
     let end = sv(S_END)
@@ -1356,7 +1356,7 @@ fn alternate(on: bool) {
     }
 }
 
-/// px117: DECSET (`on`) or DECRST of member `m` of the mouse modes' set
+/// pax#346: DECSET (`on`) or DECRST of member `m` of the mouse modes' set
 /// kept in word `w` (S_MPROTO, S_MENC): a DECSET selects it, a DECRST
 /// clears the set only when `m` is the member selected ("two sets of
 /// mutually exclusive modes", the document's Mouse Tracking).
@@ -1370,7 +1370,7 @@ fn mouse_mode(w: u64, m: u64, on: bool) {
 }
 
 /// `CSI ? Pm h` and `CSI ? Pm l`: 1049 (the alternate screen) and 25
-/// (DECTCEM, the cursor shown or not); (px117) the mouse modes, kept for
+/// (DECTCEM, the cursor shown or not); (pax#346) the mouse modes, kept for
 /// kernel/console (`mouse_mode`); every other mode is read and ignored,
 /// as the measured VT ignores paste, focus and sync.
 fn private_mode(b: u64) {
@@ -1539,7 +1539,7 @@ fn feed(b: u64) {
             answer_da1() // DECID, `ESC Z`: DA1's answer (measured)
         } else if b == 99 {
             put_sv(S_ESC, 0)
-            put_sv(S_MPROTO, 0) // px117: RIS ends the mouse modes (the rest of RIS is not served)
+            put_sv(S_MPROTO, 0) // pax#346: RIS ends the mouse modes (the rest of RIS is not served)
             put_sv(S_MENC, 0)
         } else {
             put_sv(S_ESC, 0)
@@ -1596,7 +1596,7 @@ pub fn put(b: u8) {
         if sv(S_ON) == 0 { return }
     }
     if sv(S_BATCH) != 0 {
-        // px129: inside a held write (kernel/user's, which runs with IF
+        // pax#379: inside a held write (kernel/user's, which runs with IF
         // clear): fed with no pass, no clock read and no IF to save;
         // `batch_end` counts the write's cycles and draws what it left.
         if sv(S_BUSY) == 0 {
@@ -1611,11 +1611,11 @@ pub fn put(b: u8) {
     let flags = unsafe { pax_irq_save() }
     if sv(S_BUSY) == 0 {
         put_sv(S_BUSY, 1)
-        // # Safety: fpu.S's RDTSC (px87: the console's cost, `cycles`).
+        // # Safety: fpu.S's RDTSC (pax#272: the console's cost, `cycles`).
         let t0 = unsafe { pax_rdtsc() }
         feed(b as u64)
         show()
-        flush() // px129: the byte's pass (a held write's is at its end)
+        flush() // pax#379: the byte's pass (a held write's is at its end)
         add_spent(unsafe { pax_rdtsc() } - t0)
         put_sv(S_BUSY, 0)
     }
@@ -1623,14 +1623,14 @@ pub fn put(b: u8) {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// px129: hold the drawing back until `batch_end` (kernel/user's `write`
+/// pax#379: hold the drawing back until `batch_end` (kernel/user's `write`
 /// and kernel/console's `put_kernel`, around their bytes): what the bytes
 /// leave on the screen is drawn once, at the end. Nested holds count.
 pub fn batch_begin() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
     if sv(S_BATCH) == 0 {
-        // # Safety: fpu.S's RDTSC (px87's `cycles`).
+        // # Safety: fpu.S's RDTSC (pax#272's `cycles`).
         put_sv(S_BT0, unsafe { pax_rdtsc() })
     }
     put_sv(S_BATCH, sv(S_BATCH) + 1)
@@ -1638,7 +1638,7 @@ pub fn batch_begin() {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// px129: the hold's end; the last one draws what the bytes left.
+/// pax#379: the hold's end; the last one draws what the bytes left.
 pub fn batch_end() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
@@ -1654,7 +1654,7 @@ pub fn batch_end() {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// px129: from the panic path before it halts: every hold dropped and what
+/// pax#379: from the panic path before it halts: every hold dropped and what
 /// the screen's grid holds drawn, so a panic inside a held write is seen.
 /// Nothing when the panic came from inside the screen (`put` busy).
 pub fn release() {
@@ -1681,7 +1681,7 @@ fn drain() {
 /// background, replays the early buffer, draws the cursor. False (and
 /// nothing drawn) when not even one cell fits.
 pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u64) -> bool {
-    // px77d: in triage mode the console stops above kernel/triage's band.
+    // pax#252: in triage mode the console stops above kernel/triage's band.
     let h = triage.console_height(full_h)
     let scale: u64 = if w > 2560 { 2 } else { 1 }
     var cols = w / (GW * scale)
@@ -1699,7 +1699,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     }
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
-    // # Safety: fpu.S's RDTSC (px87: the console's cost, `cycles`).
+    // # Safety: fpu.S's RDTSC (pax#272: the console's cost, `cycles`).
     let t0 = unsafe { pax_rdtsc() }
     put_sv(S_BUSY, 1)
     put_sv(S_SCALE, scale)
@@ -1733,7 +1733,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     put_sv(S_VISIBLE, 1)
     put_sv(S_SHAPE, 0)
     put_sv(S_REPLY, 0)
-    put_sv(S_PTR, 0) // px117: the clear takes the pointer off; a new terminal has no mouse mode
+    put_sv(S_PTR, 0) // pax#346: the clear takes the pointer off; a new terminal has no mouse mode
     put_sv(S_MPROTO, 0)
     put_sv(S_MENC, 0)
     save_cursor()
@@ -1743,7 +1743,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     // mapped by kernel/fb.
     unsafe { pax_fb_fill(va, p0 | (p0 << 32), pitch * h / 8) }
     if (pitch * h) % 8 != 0 { unsafe { ((va + pitch * h - 4) as *u32).write_volatile(p0 as u32) } }
-    // px87: the scroll's way (see `readback`), before the grid is blanked
+    // pax#272: the scroll's way (see `readback`), before the grid is blanked
     // (the probe reads into the grid's storage).
     if get_decided() {
         // decided at the first attach: kept for the boot
@@ -1762,7 +1762,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
         put_cell(i, BLANK)
         i += 1
     }
-    // px87, px129: the cleared framebuffer shows every BLANK cell when the
+    // pax#272, pax#379: the cleared framebuffer shows every BLANK cell when the
     // font's space is empty (Spleen's is); otherwise every cell is drawn.
     put_sv(S_BATCH, 0)
     put_sv(S_DLO, CLEAN)
@@ -1790,7 +1790,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     true
 }
 
-/// px59: the next byte of what the screen answers a program's query
+/// pax#117: the next byte of what the screen answers a program's query
 /// (DA1, the cursor-position report), as a Linux VT puts its answers in
 /// its input; 256 when there is none. kernel/console takes these after
 /// a write and decides whether they are typed (`answered`).
@@ -1808,7 +1808,7 @@ pub fn answer() -> u64 {
     b
 }
 
-/// px117: the mouse protocol DECSET selected (0 none, 9, 1000, 1001,
+/// pax#346: the mouse protocol DECSET selected (0 none, 9, 1000, 1001,
 /// 1002, 1003), the encoding (0 X10's bytes, 1005, 1006, 1015, 1016), and
 /// how many DECSETs of either set there have been (kernel/console takes
 /// the writing process as the modes' owner when this moves in a write).
@@ -1824,7 +1824,7 @@ pub fn mouse_sets() -> u64 {
     sv(S_MSETS)
 }
 
-/// px117: both sets cleared (kernel/console, when the modes' owner ends).
+/// pax#346: both sets cleared (kernel/console, when the modes' owner ends).
 pub fn mouse_reset() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
@@ -1834,7 +1834,7 @@ pub fn mouse_reset() {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// px117: the pointer over cell (x, y) (held to the grid): its old cell
+/// pax#346: the pointer over cell (x, y) (held to the grid): its old cell
 /// drawn plainly, the new one with the arrow; nothing when it is already
 /// there, before the screen is attached or while it draws. Each move's
 /// TSC cycles are counted (`pointer_cost`).
@@ -1858,7 +1858,7 @@ pub fn pointer(x0: u64, y0: u64) {
                 touch(ox, oy)
             }
             touch(x, y)
-            flush() // px129: the two cells, and whatever a write left
+            flush() // pax#379: the two cells, and whatever a write left
 
             // # Safety: as above.
             let dt = unsafe { pax_rdtsc() } - t0
@@ -1874,13 +1874,13 @@ pub fn pointer(x0: u64, y0: u64) {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// px117: the pointer's moves drawn, the TSC cycles they took, and the
+/// pax#346: the pointer's moves drawn, the TSC cycles they took, and the
 /// cheapest one.
 pub fn pointer_cost() -> (u64, u64, u64) {
     (sv(S_PMOVES), sv(S_PCYCLES), sv(S_PLEAST))
 }
 
-/// px59: whether the cursor is shown (DECTCEM) and DECSCUSR's last
+/// pax#117: whether the cursor is shown (DECTCEM) and DECSCUSR's last
 /// shape, `visible | shape << 1`, for kernel/screen's report.
 pub fn cursor_state() -> u64 {
     sv(S_VISIBLE) | (sv(S_SHAPE) << 1)
@@ -1916,25 +1916,25 @@ pub fn lost() -> u64 {
     sv(S_LOST)
 }
 
-/// px87: whether a scroll copies the framebuffer onto itself (px19's way)
+/// pax#272: whether a scroll copies the framebuffer onto itself (pax#21's way)
 /// rather than redrawing the cells that change: what `attach` chose.
 pub fn copy_scroll() -> bool {
     get_readback()
 }
 
-/// px87: whether a screen attached and chose its way (a machine with no
+/// pax#272: whether a screen attached and chose its way (a machine with no
 /// framebuffer never does).
 pub fn scroll_decided() -> bool {
     get_decided()
 }
 
-/// px87: how the way was chosen: 0 the probe, 1 `fbread`, 2 `fbwrite`.
+/// pax#272: how the way was chosen: 0 the probe, 1 `fbread`, 2 `fbwrite`.
 pub fn scroll_forced() -> u64 {
     // # Safety: a scalar read after `attach`'s one write.
     unsafe { forced }
 }
 
-/// px87: the probe's read and write of PROBE_BYTES (TSC cycles; 0 when the
+/// pax#272: the probe's read and write of PROBE_BYTES (TSC cycles; 0 when the
 /// way was forced), and the measure it held them to (COPY_MAX).
 pub fn probe_read_cycles() -> u64 {
     // # Safety: as `scroll_forced`.
@@ -1950,7 +1950,7 @@ pub fn copy_max() -> u64 {
     COPY_MAX
 }
 
-/// px87: the TSC cycles the screen has spent drawing (`spent`).
+/// pax#272: the TSC cycles the screen has spent drawing (`spent`).
 pub fn cycles() -> u64 {
     // # Safety: a scalar read; `put` and `attach` write it with IF clear.
     unsafe { spent }
@@ -1967,7 +1967,7 @@ pub fn bytes() -> u64 {
 /// serial.init() draws nothing here (mpx1 A6 calls it in a loop).
 pub fn early_start() {
     if sv(S_ON) != 0 || sv(S_BOOT) != 0 { return }
-    if triage.off("nofb") { return } // px77d: the console serial only
+    if triage.off("nofb") { return } // pax#252: the console serial only
     if boot_info.fb_count() == 0 || boot_info.fb_bpp() != 32 || boot_info.fb_model() != 1 { return }
     if boot_info.fb_mask(0, false) != 8 || boot_info.fb_mask(1, false) != 8 || boot_info.fb_mask(2, false) != 8 { return }
     if attach(boot_info.fb_address(), boot_info.fb_width(), boot_info.fb_height(), boot_info.fb_pitch(),

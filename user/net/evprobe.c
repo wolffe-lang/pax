@@ -1,14 +1,14 @@
-/* evprobe — eventfd(2), call by call (px24): the flags eventfd2 takes,
+/* evprobe — eventfd(2), call by call (pax#31): the flags eventfd2 takes,
    what a read and a write of the counter answer (eight bytes or
    -EINVAL, -EAGAIN at zero and at the top), what poll says at zero, in
    between and at the top, a blocking read ended by another process's
    write, the counter shared by a duplicate and across fork, and the
    counter in an epoll object: level-triggered, as wolf's runtime keeps
-   one to stir its waiting thread, and edge-triggered. px52 (pax#82):
+   one to stir its waiting thread, and edge-triggered. pax#87 (pax#82):
    EFD_SEMAPHORE, a read taking 1 and leaving the rest — at the top and
    at zero, a blocking read ended by a child's write, two readers waiting
    and one write of 2, in an epoll object. Everything stays on this
-   machine. Its output on PAX must be its output on Linux (before px52
+   machine. Its output on PAX must be its output on Linux (before pax#87
    the semaphore was a `~` line, PAX's -EINVAL). */
 #define _GNU_SOURCE
 #include "say.h"
@@ -64,7 +64,7 @@ static void twice(const char *label, int ep)
     say("%s: %d; asked again: %d\n", label, first, again);
 }
 
-/* px52 (pax#82): EFD_SEMAPHORE (eventfd(2)): a read takes 1 and leaves
+/* pax#87 (pax#82): EFD_SEMAPHORE (eventfd(2)): a read takes 1 and leaves
    the rest; everything else as a counter's. */
 static void semaphore(void)
 {

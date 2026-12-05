@@ -1,5 +1,5 @@
 /* isr.S — interrupt and exception entry, the descriptor tables' storage
-   and the routines that load them (kw10).
+   and the routines that load them (pax#7).
 
    Listed under `asm` in kernel/wolf.pkg, so the routines below whose
    `.globl` is written out are on wolf's roster ([abi.asm.roster]) and
@@ -10,17 +10,17 @@
    storage is reserved here, in .bss, and every byte in it is computed
    and written by wolf (kernel/gdt, kernel/idt).
 
-   ENTRY ([abi.interrupt], wolf-lang kw10). Wolf has no interrupt calling
+   ENTRY ([abi.interrupt], wolf-lang pax#7). Wolf has no interrupt calling
    convention. Each vector 0-49 has a trampoline made by one macro: a
    vector whose exception pushes no error code pushes a zero in its
    place, so every frame has one shape; then the vector. The common path
    saves the fifteen general registers (%rax first, %r15 last), passes
    the frame's address in %rdi to wolf's `export fn pax_interrupt(f:
    *Frame) -> *Frame` (kernel/interrupts) with %rsp 16-aligned and DF
-   clear, moves the frame it RETURNS into %rsp (px07), restores the
+   clear, moves the frame it RETURNS into %rsp (pax#9), restores the
    registers from it, drops the vector and the error code and returns
-   with `iretq` (or, for a system call's frame, px09, `sysretq`:
-   pax_sysret below). px161: between the pushes and the call, and again
+   with `iretq` (or, for a system call's frame, pax#12, `sysretq`:
+   pax_sysret below). pax#484: between the pushes and the call, and again
    before the pops, the GS step: SWAPGS on every change of ring, so ring 0
    always finds its CPU's record at %gs:0 (the comment at the step says
    how an exception that lands in a window is told apart). A handler that returns its argument resumes the
@@ -38,7 +38,7 @@
    10 #TS, 11 #NP, 12 #SS, 13 #GP, 14 #PF, 17 #AC, 21 #CP (Intel SDM
    vol. 3A §6.13 and Table 6-1), 29 #VC and 30 #SX (AMD64 APM vol. 2
    §8.2, Table 8-1). 32-47 are the 8259's sixteen lines, remapped there
-   by kernel/timer (no error code); px166: 48 is RESCHED, the interrupt
+   by kernel/timer (no error code); pax#548: 48 is RESCHED, the interrupt
    one processor sends another (kernel/smp); 49 is the shootdown, which
    kernel/interrupts answers before the kernel lock (kernel/tlb). No x87/SSE state is saved: the
    kernel is built with none ([abi.target.none.codegen]); and it keeps
@@ -54,18 +54,18 @@
      pax_idtr       LIDT's 10-byte operand
      pax_ist1_stack 16 KiB; pax_ist1_top is its first byte past the end,
                     the TSS's IST1: #DF runs there whatever %rsp was
-     pax_tick_count kernel/timer's tick count (px07): written by the
+     pax_tick_count kernel/timer's tick count (pax#9): written by the
                     handler, polled by threads, so it is a word read
                     volatile, not a module `var` (wolf-lang#598)
      pax_tick_delivered
-                    kernel/timer's count of tick interrupts taken (px131):
+                    kernel/timer's count of tick interrupts taken (pax#406):
                     the same kind of word; pax_tick_count follows the
                     clock, so a host reads this one for the ticks lost
-     pax_cpu0       px161: CPU 0's record (kernel/percpu), GS's base in
+     pax_cpu0       pax#484: CPU 0's record (kernel/percpu), GS's base in
                     ring 0 on the boot processor
-     pax_ap_boot    px161: sixteen words kernel/smp publishes for the
+     pax_ap_boot    pax#484: sixteen words kernel/smp publishes for the
                     application processors and the processors share
-     pax_ap_holds   px161: two words for each application processor
+     pax_ap_holds   pax#484: two words for each application processor
                     held at the entry (pax_ap_hold): 0 HELD, which it
                     sets, 1 its record, which kernel/smp sets
 
@@ -95,7 +95,7 @@
    (LGDT, LIDT, LTR, IRETQ, STI's interrupt shadow, HLT); the AMD64 APM
    vol. 2 §4.8 (long-mode segment descriptors), §8.2 (vectors), §8.9
    (long-mode interrupt control transfers: gates, the stack frame, IST;
-   §8.9.3 and §8.9.5 for px07's resumed frame),
+   §8.9.3 and §8.9.5 for pax#9's resumed frame),
    §12.2.5 (the 64-bit TSS); the x86-64 psABI. No Linux source; no other
    kernel's source. */
 
@@ -116,7 +116,7 @@ pax_isr\v:
         .size pax_isr\v, . - pax_isr\v
         .endm
 
-/* px161: SWAPGS and the GS-relative accesses are written as their bytes:
+/* pax#484: SWAPGS and the GS-relative accesses are written as their bytes:
    clef, the assembler in wolf (tests/kernel-as's K5, which holds every
    object to GNU as's), has neither the mnemonic nor a %gs: memory operand
    yet. The bytes are what GNU as and clang emit for the instruction in
@@ -175,11 +175,11 @@ pax_isr\v:
         ISR_NOERR 45
         ISR_NOERR 46
         ISR_NOERR 47
-        /* px166: RESCHED, from another processor (kernel/smp). */
+        /* pax#548: RESCHED, from another processor (kernel/smp). */
         ISR_NOERR 48
-        /* px166: the shootdown, from the kernel lock's holder (kernel/tlb). */
+        /* pax#548: the shootdown, from the kernel lock's holder (kernel/tlb). */
         ISR_NOERR 49
-        /* px76: four independently routed PCI MSI vectors. */
+        /* pax#236: four independently routed PCI MSI vectors. */
         ISR_NOERR 80
         ISR_NOERR 81
         ISR_NOERR 82
@@ -203,7 +203,7 @@ pax_isr_common:
         pushq   %r13
         pushq   %r14
         pushq   %r15
-        /* px161: GS. In ring 0 IA32_GS_BASE is this CPU's record (kernel/
+        /* pax#484: GS. In ring 0 IA32_GS_BASE is this CPU's record (kernel/
            percpu); in ring 3 it is the program's (0: PAX gives ring 3 no GS
            base of its own), the record waiting in IA32_KERNEL_GS_BASE. Every
            register is in the frame now, so any may be used. %r12 (callee-
@@ -237,10 +237,10 @@ pax_isr_common:
         jnz     .Lpax_gs_ready          /* from ring 3: the way out decides by CS */
         movl    $1, %r12d               /* a window: swap back on the way out */
 .Lpax_gs_ready:
-        /* px131: kernel/latency's instrument, on with `latency` on the
+        /* pax#399: kernel/latency's instrument, on with `latency` on the
            command line: an entry from a context with IF set opens an
            interrupts-off interval, begun at the interrupted RIP, for the
-           vector, with %rax (a system call's number). px161: on CPU 0 only
+           vector, with %rax (a system call's number). pax#484: on CPU 0 only
            (%gs:8, the record's index): one CPU's instrument. */
         testq   $1, pax_lat(%rip)
         jz      1f
@@ -259,13 +259,13 @@ pax_isr_common:
         cld
         call    pax_interrupt
 .Lpax_resume_frame:
-        movq    %rax, %rsp              /* the frame to resume (px07) */
-        /* px131: a frame resumed with IF set closes the interval (its
+        movq    %rax, %rsp              /* the frame to resume (pax#9) */
+        /* pax#399: a frame resumed with IF set closes the interval (its
            registers are all restored from the frame below, so the call
            may clobber any; %rbx keeps %rsp across it). */
         testq   $1, pax_lat(%rip)
         jz      2f
-        .byte   0x65, 0x48, 0x83, 0x3c, 0x25, 0x08, 0x00, 0x00, 0x00, 0x00 /* cmpq    $0, %gs:8: px161: CPU 0's instrument */
+        .byte   0x65, 0x48, 0x83, 0x3c, 0x25, 0x08, 0x00, 0x00, 0x00, 0x00 /* cmpq    $0, %gs:8: pax#484: CPU 0's instrument */
         jne     2f
         testq   $0x200, 152(%rsp)
         jz      2f
@@ -276,7 +276,7 @@ pax_isr_common:
         callq   *%rax
         movq    %rbx, %rsp
 2:
-        /* px166: the kernel lock's release store (kernel/klock's
+        /* pax#548: the kernel lock's release store (kernel/klock's
            `pax_klock_resumed`), made here, on the frame to resume, for a
            frame kernel/user's `hand_back` gave the lock up for: this
            processor has left the stack it was handed the frame on (the
@@ -292,11 +292,11 @@ pax_isr_common:
         cld
         call    pax_klock_resumed
         movq    %rbx, %rsp
-        cmpq    $0x102, 120(%rsp)       /* px102: stopped syscall's kernel continuation */
+        cmpq    $0x102, 120(%rsp)       /* pax#309: stopped syscall's kernel continuation */
         je      .Lpax_trace_syscall
-        cmpq    $0x103, 120(%rsp)       /* px102: finish a completed clone/vfork/exec call */
+        cmpq    $0x103, 120(%rsp)       /* pax#309: finish a completed clone/vfork/exec call */
         je      .Lpax_trace_finished
-        cmpq    $0x100, 120(%rsp)       /* PAX_SYSCALL's frame (px09) */
+        cmpq    $0x100, 120(%rsp)       /* PAX_SYSCALL's frame (pax#12) */
         je      pax_sysret
         jmp     .Lpax_iret
 .Lpax_trace_syscall:
@@ -310,7 +310,7 @@ pax_isr_common:
         call    pax_trace_finish_syscall
         jmp     .Lpax_resume_frame
 .Lpax_iret:
-        /* px161: back to ring 3, or into a window an exception interrupted
+        /* pax#484: back to ring 3, or into a window an exception interrupted
            (%r12, set on the way in): ring 3's GS. */
         testb   $3, 144(%rsp)
         jnz     3f
@@ -337,7 +337,7 @@ pax_isr_common:
         iretq
         .size pax_isr_common, . - pax_isr_common
 
-/* pax_sysret (px09): the return from a system call. A frame
+/* pax_sysret (pax#12): the return from a system call. A frame
    boot/user.S's pax_syscall_entry built (vector 0x100) is resumed by
    SYSRETQ: RIP from %rcx, RFLAGS from %r11, CS 0x23 and SS 0x1b from
    STAR[63:48] (Intel SDM vol. 2 SYSRET; AMD64 APM vol. 2 §6.1.1), so a
@@ -352,7 +352,7 @@ pax_isr_common:
    maps; the check costs one compare. Interrupts are off from here to
    SYSRETQ (every path into pax_isr_common clears IF), which loads IF
    from %r11 with the rest of RFLAGS. An NMI between the stack load
-   and SYSRETQ would run on the user's stack in ring 0: px77d puts the
+   and SYSRETQ would run on the user's stack in ring 0: pax#252 puts the
    NMI's gate on IST2 (kernel/idt), so it lands on its own stack. */
         .globl pax_sysret
         .type pax_sysret, @function
@@ -382,7 +382,7 @@ pax_sysret:
         movq    16(%rsp), %rcx          /* rip (the vector is at 0, error 8) */
         movq    32(%rsp), %r11          /* rflags */
         movq    40(%rsp), %rsp          /* the user's rsp */
-        SWAPGS                          /* px161: ring 3's GS, last */
+        SWAPGS                          /* pax#484: ring 3's GS, last */
         sysretq
         .size pax_sysret, . - pax_sysret
 
@@ -419,7 +419,7 @@ pax_lidt:
         .globl pax_wait
         .type pax_wait, @function
 pax_wait:
-        testq   $1, pax_lat(%rip)       /* px131: IF set for the HLT closes */
+        testq   $1, pax_lat(%rip)       /* pax#399: IF set for the HLT closes */
         jz      1f
         pushq   %rbx                    /* %rsp 16-aligned for the call */
         movq    pax_lat+248(%rip), %rax /* kernel/latency's close (word 31) */
@@ -437,7 +437,7 @@ pax_wait:
 2:      ret
         .size pax_wait, . - pax_wait
 
-/* px131: pax_lat_open(rip, tag, nr): the TSC now, as the start of an
+/* pax#399: pax_lat_open(rip, tag, nr): the TSC now, as the start of an
    interrupts-off interval, with where it began (%rdi), its vector or tag
    (%rsi: a vector, 0x200 an irq_save, 0x201 pax_wait) and %rdx (a system
    call's number, or the running thread's slot); kernel/latency reads
@@ -457,7 +457,7 @@ pax_lat_open:
         ret
         .size pax_lat_open, . - pax_lat_open
 
-/* px161: the processors (SMP stage 1). kernel/percpu names a CPU's record
+/* pax#484: the processors (SMP stage 1). kernel/percpu names a CPU's record
    by these offsets, and the code below and in boot/user.S and boot/sched.S
    reads them as %gs:N: 0 the record's own address, 8 its index (0 the boot
    processor), 16 the running thread's kernel stack top (SYSCALL's stack),
@@ -614,17 +614,17 @@ pax_ap_park:
         jmp     1b
         .size pax_ap_park, . - pax_ap_park
 
-/* px166 (SMP stage 2, the STOP step): a processor stopped for the end or
+/* pax#548 (SMP stage 2, the STOP step): a processor stopped for the end or
    a panic (kernel/tlb's STOP): interrupts off, then HLT for ever. An NMI
    wakes it and returns here; nothing else is taken. Never returns. */
-/* px166: the first panic's processor index + 1 (kernel/panic's
+/* pax#548: the first panic's processor index + 1 (kernel/panic's
    compare-exchange from 0); 0 while no panic has begun. */
         .section .bss
         .p2align 3
         .globl pax_panicking
 pax_panicking:
         .zero 8
-/* px166: the panicking processors' print token (0 until the first panic's
+/* pax#548: the panicking processors' print token (0 until the first panic's
    own line is written, then 1 free and 2 held: their lines' bytes do not
    interleave); and how many times the first panic's processor has entered
    `panic.fail` again inside it. */
@@ -644,7 +644,7 @@ pax_ap_stop:
         jmp     1b
         .size pax_ap_stop, . - pax_ap_stop
 
-/* px166: interrupts off and nothing else (kernel/panic's first instruction:
+/* pax#548: interrupts off and nothing else (kernel/panic's first instruction:
    a panic is neither preempted nor stopped before its line is out). */
         .globl pax_cli
         .type pax_cli, @function
@@ -722,7 +722,7 @@ pax_tick_count:
         .globl pax_tick_delivered
 pax_tick_delivered:
         .zero 8
-        /* px161: CPU 0's record (kernel/percpu: 512 bytes, the offsets
+        /* pax#484: CPU 0's record (kernel/percpu: 512 bytes, the offsets
            above; its GDT and TSS stay pax_gdt and pax_tss), and the words
            kernel/smp publishes before it releases an application processor
            and the words the processors share after (kernel/smp's header
@@ -730,14 +730,14 @@ pax_tick_delivered:
         .p2align 6
         .globl pax_cpu0
 pax_cpu0:
-        .zero 576       /* px166 (stage 3a, unit 2): kernel/percpu's SIZE, 512 before MM_HELD */
+        .zero 576       /* pax#589 (stage 3a, unit 2): kernel/percpu's SIZE, 512 before MM_HELD */
         .globl pax_ap_boot
 pax_ap_boot:
         .zero 128
         .globl pax_ap_holds
 pax_ap_holds:
         .zero 1024
-        /* px131: kernel/latency's words (32): 0 on, 1 the open interval's
+        /* pax#399: kernel/latency's words (32): 0 on, 1 the open interval's
            TSC (0 none), 2 its RIP, 3 its vector or tag, 4 its number or
            slot, then kernel/latency's own, and 31 the address of its
            pax_lat_close, written before word 0 turns on: the paths here
@@ -769,7 +769,7 @@ pax_ist1_stack:
         .zero 16384
         .globl pax_ist1_top
 pax_ist1_top:
-        /* px77d: IST2 for the NMI and IST3 for the machine check (kernel/idt),
+        /* pax#252: IST2 for the NMI and IST3 for the machine check (kernel/idt),
            so either lands on a known stack whatever the interrupted code's
            (a bad stack, the window before a thread's, SYSRETQ's user stack). */
         .globl pax_ist2_stack
@@ -782,7 +782,7 @@ pax_ist3_stack:
         .zero 16384
         .globl pax_ist3_top
 pax_ist3_top:
-        /* px102: #DB can arrive after SYSCALL, before RSP has switched. */
+        /* pax#309: #DB can arrive after SYSCALL, before RSP has switched. */
         .globl pax_ist4_stack
 pax_ist4_stack:
         .zero 16384

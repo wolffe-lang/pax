@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""tests/mpx5-kmsg.d/check.py — px130: hold a PAX transcript of the
-kernel-log probe to the Linux reference, row by row (px111's
+"""tests/mpx5-kmsg.d/check.py — pax#397: hold a PAX transcript of the
+kernel-log probe to the Linux reference, row by row (pax#342's
 tests/mpx5-pty.d/check.py, the same rules; a refusal line is never
 ruled here: tests/mpx5-kmsg asks for none).
 
@@ -14,7 +14,7 @@ A row's id is its first word (`K8:`, `K10:`), and
 (`S|1`, `S|2`, …). Each Linux row is expected on PAX exactly, unless RULED.txt names
 PAX's own line for that run and row:
 
-    # R-px130-N: why (comment lines and blank lines are skipped)
+    # a ruling and why (comment lines and blank lines are skipped)
     row NAME|* ID <TAB> PAX'S LINE           the line PAX prints instead
     row NAME|* ID <TAB> -                    a row PAX does not print
     refusal IMAGE|* <TAB> refused: …         a refusal the kernel names, once a run

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/mpx5-init — px124 (pax#352): an installed PAX's pid 1 stays. /bin/init
+# tests/mpx5-init — pax#466 (pax#352): an installed PAX's pid 1 stays. /bin/init
 # (user/init) runs the boot's duties once, then starts /bin/login in a session
 # of its own on the console, again after each session ends: `exit` is a
 # logout, the session's leftovers are hung up, a process that left the
 # session outlives it, and each account has a runtime directory on /run's
-# tmpfs (notes/px124-pid-1.md).
+# tmpfs (pax#466's notes).
 #
 #   tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both]
 #                   [--tier native|release|both] [--accel auto|kvm|tcg]
@@ -94,7 +94,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkauth" "$work/auth" login sudo su mkshadow > "$work/auth.txt" 2>&1 || why+=" tools/mkauth;"
     for p in login sudo su; do cp "$work/auth/$p" "$r/bin/$p" 2>/dev/null || why+=" no $p;"; done
     cp "$work/auth/mkshadow" "$work/tools/mkshadow" 2>/dev/null || why+=" no mkshadow;"
-    # /bin/init, as the images carry it; a tree from before px124 has no tools/mkinit, and then
+    # /bin/init, as the images carry it; a tree from before pax#466 has no tools/mkinit, and then
     # the image boots login as pid 1 (the rows say so by name).
     if [ -x "$PAX_ROOT/tools/mkinit" ]; then
         "$PAX_ROOT/tools/mkinit" "$work/init" > "$work/init.txt" 2>&1 && cp "$work/init/init" "$r/bin/init" || why+=" tools/mkinit;"

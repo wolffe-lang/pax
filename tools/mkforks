@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkforks — build px88's two probes, static x86-64 Linux executables
+# mkforks — build pax#275's two probes, static x86-64 Linux executables
 # linked against MUSL: `forks` (user/elf/forks.c: fork, exec after fork,
 # vfork, posix_spawn, wait; pax#175) and `usage` (user/elf/usage.c:
 # getrusage and wait4's rusage; pax#185, #248), for tests/mpx5-forks.
@@ -9,7 +9,7 @@
 # musl's fork() asks system call 57, which glibc's and wolf's never do, so
 # these two are built with musl: the distribution's packaged musl and its
 # musl-gcc wrapper (Ubuntu 24.04's musl-tools, on CI's runner and in
-# px88's container), never musl built from its source (MUSL_CC names
+# pax#275's container), never musl built from its source (MUSL_CC names
 # another wrapper). `-static -no-pie -O1`, ET_EXEC with no PT_INTERP, and
 # no glibc in it (neither glibc's banner nor a GLIBC_ version string),
 # each checked. Prints the compiler's and musl's versions, then `<name>

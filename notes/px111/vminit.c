@@ -1,9 +1,9 @@
-/* notes/px111/vminit.c — px111: the first program of a real Linux under
+/* notes/px111/vminit.c — pax#342: the first program of a real Linux under
  * QEMU (the host's installed kernel image, booted as a guest and never
  * read), the reference tests/mpx5-pty's transcripts are held to. It
  * mounts /proc, a devtmpfs at /dev and a devpts at /dev/pts with no
  * options (the defaults: slaves 0600 and the opener's group,
- * /dev/pts/ptmx 0000; R-px111-1), makes /dev/console its descriptors 0,
+ * /dev/pts/ptmx 0000), makes /dev/console its descriptors 0,
  * 1 and 2, runs each line of /px111/run (words separated by single
  * spaces, the first the program's path) as a child with HOME=/
  * TERM=linux PAX=1 PATH=/bin, PAX's console's environment, and reports

@@ -2,7 +2,7 @@
 # disktools — run one of the partition and FAT tools (sfdisk, sgdisk,
 # mkfs.fat, fsck.fat, mcopy, mmd, mdir, mtype, blkid) on an image, from the
 # container image tools/e2fs pins, with user/disktools.pin's packages
-# (px66): the host's own tools are never used, so every host (kasumi,
+# (pax#138): the host's own tools are never used, so every host (the reference desktop,
 # the CI runner) runs the same builds and an image's bytes and a dump's
 # text do not move with the host.
 #
@@ -26,7 +26,7 @@
 # prints the image, each package's version and its programs' sha256.
 #
 # PAX_ENGINE, PAX_E2FS_IMAGE: as tools/e2fs. Black-box: the programs are
-# run, never read (ruling #22). Exit: the program's; 2 on a usage,
+# run, never read. Exit: the program's; 2 on a usage,
 # fetch or engine error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

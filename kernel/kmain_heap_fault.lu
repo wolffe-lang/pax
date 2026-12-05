@@ -1,9 +1,9 @@
 //! member: false
-// kmain_heap_fault.lu — a page fault in the heap names the heap (px06,
+// kmain_heap_fault.lu — a page fault in the heap names the heap (pax#10,
 // tests/mpx2-heap H9). Brings up frames, paging and the heap, takes one
 // page-sized block, then reads the word just past the heap's last
-// mapped page: kw10's handler panics `page fault` with CR2, and since
-// px06 marks an address in the heap's PML4 slot,
+// mapped page: pax#7's handler panics `page fault` with CR2, and since
+// pax#10 marks an address in the heap's PML4 slot,
 //
 //     PANIC page fault vector 14 error 0x… rip 0x… rsp 0x… frame 0x… cr2 0x<a> (heap)
 //

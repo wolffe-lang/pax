@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# tests/mpx3-orchestra — px32: play's part format (notes/px32-format.md):
+# tests/mpx3-orchestra — pax#36: play's part format (pax#36's notes):
 # independent parts, dynamics and hairpins, articulation, synthesised
-# timbres, through px30's sound device. /bin/play is a static Linux
+# timbres, through pax#35's sound device. /bin/play is a static Linux
 # program, so its parser and its synthesis are judged twice: on this host
 # (play -o writes the frames to standard output) and under QEMU
 # (kmain_console with virtio sound, its output to QEMU's `wav` backend),
@@ -15,10 +15,10 @@
 #      each tier; one image per scenario.
 #   O1 refusals: every user/play/parts-test/refused/NAME exits 2 with
 #      `play: PATH: line N: ...` holding its `# expect:` text (`no bars`
-#      has no line); px29's user/play/refused/* are still refused.
+#      has no line); pax#33's user/play/refused/* are still refused.
 #   O2 the old formats unchanged: play -c of scale, mambo, entertainer
-#      and chords gives user/play/parts-test/old-cost.expect (px30 and
-#      px29's play, before px32, less the timings); play -s refuses a
+#      and chords gives user/play/parts-test/old-cost.expect (pax#35 and
+#      pax#33's play, before pax#36, less the timings); play -s refuses a
 #      part-format tune with status 1, by name.
 #   O3 timing: each accepted case in user/play/parts-test (a `# written:`
 #      line) has that written length (the cost line's `ms written`)
@@ -36,7 +36,7 @@
 #      (user/scores/orchestra), each by its NAME.spec; the study sounds at
 #      least 16 voices at once, reaches the limiter, 0 clamped, 0 stolen;
 #      parts-test/voices asks 72 voices at fff: all sound, 0 clamped;
-#      parts-test/replay (px33b): a harp string plucked sixteen times and
+#      parts-test/replay (pax#43): a harp string plucked sixteen times and
 #      a bell struck four times while they ring sound 2 voices at most;
 #      parts-test/dense asks more than 128 (92 held, tied, under short
 #      chords): the ceiling binds (tails cut, new notes dropped, counted)
@@ -172,7 +172,7 @@ vo=$("$play" -c "$pt/voices" 2>&1)
 case $vo in *" 72 voices at most) "*" 0 clamped, 0 stolen, "*) ;; *) why+=" voices: '$vo';" ;; esac
 st=$(printf '%s' "$vo" | sed -n 's/.* clamped, \([0-9]*\) stolen,.*/\1/p')
 printf 'host voices %s\n' "$vo" >> "$runs"
-# a harp string plucked again while it rings sounds in place (px33b), as a bell struck again does
+# a harp string plucked again while it rings sounds in place (pax#43), as a bell struck again does
 rp=$("$play" -c "$pt/replay" 2>&1)
 case $rp in *" 2 voices at most) "*" 0 clamped, 0 stolen, "*) ;; *) why+=" replay: '$rp';" ;; esac
 printf 'host replay %s\n' "$rp" >> "$runs"
@@ -298,7 +298,7 @@ for leg in $legs; do
                 # runner's load can only move by breaking real time. The
                 # cost is wall time under TCG (the guest's clock is the
                 # host's), so it moves with the runner's load: 9.5-11.3%
-                # (long) and 26.8-30.7% (wide) on kasumi, 52% (wide) on
+                # (long) and 26.8-30.7% (wide) on the reference desktop, 52% (wide) on
                 # a loaded CI runner (38208203649); it is recorded and
                 # bounded only by real time itself, 100%, twice the worst
                 # seen.
@@ -323,7 +323,7 @@ for leg in $legs; do
                 pct=$(printf '%s' "$cost" | sed -n 's/.*, \([0-9]*\)\.[0-9]% of real time.*/\1/p')
                 [ "${v:-0}" -ge 16 ] || why+=" ${v:-0} voices;"
                 # as long/wide: the gate is 0 underruns; the wall-time cost
-                # (5.1-7.0% kasumi, 8.6% CI) is bounded by real time only
+                # (5.1-7.0% the reference desktop, 8.6% CI) is bounded by real time only
                 [ -n "$pct" ] && [ "$pct" -lt 100 ] || why+=" ${pct:-?}% of real time;"
                 un=$(grep -m1 -E '^sound: [0-9]+ opens' "$norm" | sed -n 's/.*, \([0-9]*\) underruns,.*/\1/p')
                 [ "${un:-x}" = 0 ] || why+=" ${un:-no} underruns;"

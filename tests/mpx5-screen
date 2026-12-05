@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/mpx5-screen — px59: PAX's screen draws what an editor writes as
+# tests/mpx5-screen — pax#117: PAX's screen draws what an editor writes as
 # a Linux VT draws it. tests/mpx3-screen's shape: the screen taken from
 # the machine through QEMU's monitor and held, pixel for pixel and cell
 # for cell, to tools/screen-ref's picture of the same serial bytes; and
 # screen-ref itself, and PAX's screen directly, held to a Linux VT's own
-# cells, measured black-box (notes/px59: kasumi's own kernel's VT under
+# cells, measured black-box (pax#117's notes: the reference desktop's own kernel's VT under
 # QEMU, /dev/vcsa1 read after each case, twice).
 #
 #   tests/mpx5-screen [--images DIR | --no-boot | --only build]
@@ -39,7 +39,7 @@
 #      the VT's own (the named classes PAX's by name), and the answers
 #      vtcases read back (DA1, DECID, DSR 5 and 6 and ? 6, the ones the
 #      VT leaves unanswered, yew's probe) are the VT's, typed into the
-#      input because the keyboard was typed at first (R-px59-4); the
+#      input because the keyboard was typed at first; the
 #      echo rows (a query in canonical mode: `^[[?6c` echoed) the VT's.
 #   S2 yew from the keyboard at the screen's 160 x 50: each screen taken
 #      while it runs (opened, edited, saved, its message expired,

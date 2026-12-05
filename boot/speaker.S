@@ -1,4 +1,4 @@
-/* speaker.S — the PC speaker's storage (px18): no routines, only the
+/* speaker.S — the PC speaker's storage (pax#22): no routines, only the
    .bss kernel/speaker keeps its state in.
 
    Listed under `asm` in kernel/wolf.pkg like every file here. Module

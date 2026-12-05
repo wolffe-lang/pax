@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # tests/mpx6-root.d/session — the probe's own lines out of a serial log
-# (px67): `session pax LOG` or `session linux LOG` prints the lines
+# (pax#149): `session pax LOG` or `session linux LOG` prints the lines
 # user/elf/mounts.c wrote, carriage returns removed, every line of the
 # kernel's (PAX's `user:`, `run`, `root:` …; Linux's `[    1.23] …`)
 # left out, and a Linux console message that came in the middle of one of
 # the probe's lines (`mount(…) = 0[    2.42] EXT4-fs (vda2): re-mounted …`,
-# the probe's own newline after it: px68's ext3 guest) taken out of it.
+# the probe's own newline after it: pax#163's ext3 guest) taken out of it.
 # `session norm FILE` prints FILE with the named drifts
 # folded (tests/mpx6-root's R3), so PAX's and the guest's compare:
 #   - a devtmpfs, tmpfs or rootfs line's sizes and kernel defaults
@@ -32,7 +32,7 @@ def probe_lines(path):
     try:
         raw = open(path, "rb").read()
     except OSError as e:
-        # pax#241 (px78): a guest that left no log is a named failure, not a traceback
+        # pax#241 (pax#245): a guest that left no log is a named failure, not a traceback
         sys.exit("FAIL the guest left no log: %s (%s)" % (path, e.strerror))
     text = raw.decode("utf-8", "replace").replace("\r", "")
     for raw in MIDLINE.sub("", text).split("\n"):

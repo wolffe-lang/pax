@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-latency — px131: how late PAX lets a process run while another
+# tests/mpx6-latency — pax#399: how late PAX lets a process run while another
 # makes long system calls, and how long it keeps interrupts off doing so.
 # One probe, user/elf/latprobe.c (tools/mklatprobe, static glibc), runs as
 # kmain_console's one program with `latency` on the command line (kernel/
@@ -22,7 +22,7 @@
 # --loads guard (the default) runs the rows' loads: idle, spin and the
 # guarded loads (tests/mpx6-latency.d/rows.py's GUARD); all runs every load
 # latprobe has, at sizes for the boot's memory (the measurement table,
-# notes/px131-long-kernel-paths.md); or a list of latprobe's LOAD[:ARG].
+# pax#399's notes); or a list of latprobe's LOAD[:ARG].
 # --screen boots at that framebuffer mode, and --no-com1 with no serial port
 # (the installed machine's shape: every console byte drawn, none sent).
 # --linux also boots Linux at each memory size, the same probe and loads,
@@ -59,20 +59,20 @@
 #      final at once; three unmeasured holds are FAIL L6-unmeasured.
 #  ~L6 the saturating flood (`flood`), bounded by nothing: its rate, the
 #      hog's share and the sleeper's worst, the curve in every record.
-#   L7 px131e: under the saturating flood, the 1 ms sleeper's worst wake at
+#   L7 pax#434: under the saturating flood, the 1 ms sleeper's worst wake at
 #      most 100 ms (rows.py's STARVE_BOUND_US; KVM only): device wake-ups
 #      that run at once must not keep a thread the tick makes ready waiting
 #      for as long as the stream lasts.
-#   L8 px131e: under the same flood (`ctl`), a command's round trip over a
+#   L8 pax#434: under the same flood (`ctl`), a command's round trip over a
 #      unix socket at most 100 ms (KVM only): a control socket's command to
 #      a server under its load.
-#   L9 px159: a byte's round trip between two processes over a pipe, a unix
+#   L9 pax#475: a byte's round trip between two processes over a pipe, a unix
 #      socketpair and a pty, one every 5 ms, beside a process that only
 #      computes (`hop:KIND+spin`): its p99 within the larger of three times
 #      the same with no hog (`hop:KIND`) and that plus 2 ms (KVM only): the
 #      reader woken by the object that changed runs at once, not after the
 #      hog's quantum.
-#  L10 px159: a 19,456-byte write without waiting on a fresh unix
+#  L10 pax#475: a 19,456-byte write without waiting on a fresh unix
 #      socketpair and on a fresh path connection is taken whole, and one
 #      read takes it whole: a terminal multiplexer's frame crosses in one
 #      round trip.

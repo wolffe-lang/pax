@@ -2,17 +2,17 @@
 # mkden — build den, version control in wolf (wolffe-lang/den, Track 16:
 # Git's repository formats byte for byte), as a fully static x86-64 Linux
 # executable, unmodified, from den's own tree, through den's own
-# tools/mkden (px90).
+# tools/mkden (pax#279).
 #
 #   tools/mkden OUTDIR
 #
-# The scent builder's twin (px64's mkscent), with den's own builder
+# The scent builder's twin (pax#137's mkscent), with den's own builder
 # in the middle. The tree is user/den.pin's commit of wolffe-lang/den
 # (public), fetched from PAX_DEN_REPO when it is set (a local clone or
 # cache that holds the commit) and from DEN_REPO otherwise, through
 # tools/fetch-retry; HEAD is refused unless it is DEN_REV. Nothing of
 # den's tree is kept: the build directory is removed at the end.
-# px105: PAX_DEN_PIN names another pin file of the same two lines (a
+# pax#312: PAX_DEN_PIN names another pin file of the same two lines (a
 # test row's own den, never what an image ships); unset, user/den.pin.
 #
 # The toolchain is the one THAT tree pins in its wolf-toolchain.toml, not
@@ -41,8 +41,8 @@
 # Nothing here makes /bin/git: tools/install-den does, as a link.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# 24.04 container on hasu or kasumi), never on kasumi's CachyOS x86-64-v4
-# glibc (px10). The release tier needs clang at run time (wolf's D33).
+# 24.04 container on the KVM host or the reference desktop), never on the reference desktop's CachyOS x86-64-v4
+# glibc (pax#13). The release tier needs clang at run time.
 # Exit 0, 1 when two builds differ, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

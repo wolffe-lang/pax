@@ -1,12 +1,12 @@
 //! usb_storage — USB mass-storage disks: SCSI over the Bulk-Only
-//! Transport (px78). Written from the USB Mass Storage Class Bulk-Only
+//! Transport (pax#245). Written from the USB Mass Storage Class Bulk-Only
 //! Transport 1.0 (§§5.1-5.3, 6.2-6.7: the CBW, the CSW, the thirteen
 //! cases' host side and reset recovery), the USB Mass Storage Class
 //! Specification Overview 1.4 (subclass 06h, SCSI transparent), SPC-4
 //! (INQUIRY, REQUEST SENSE, TEST UNIT READY, MODE SENSE(6), the sense
 //! keys) and SBC-3 (READ CAPACITY(10), READ(10), WRITE(10), SYNCHRONIZE
 //! CACHE(10)); Linux 7.2.4 as a black box for what its sysfs shows of
-//! such a disk (`notes/px78/linux-ident.txt`). No driver source read.
+//! such a disk (pax#245's notes). No driver source read.
 //!
 //! The pipes are kernel/xhci's (`bulk`, `clear_halt`, `bot_reset`): each
 //! command is one CBW out, its data in or out, one CSW in, polled with IF
@@ -15,14 +15,14 @@
 //! asked: many one-LUN devices stall it). 512-byte logical blocks only,
 //! at most 2^32 of them (READ CAPACITY(16) is not sent; a larger disk is
 //! refused by name), 240 blocks a command (Linux's usb-storage's
-//! `max_sectors`, measured: `notes/px78/linux-ident.txt`).
+//! `max_sectors`, measured: pax#245's notes).
 //!
 //! What the disk shows (kernel/block, kernel/procfs): `device/model` is
 //! INQUIRY's product field, its padding trimmed, as Linux's `model` is
 //! (16 bytes, padded); `device/serial` is empty: Linux answers its read
 //! with ENXIO for a USB disk (no VPD page 80h), so no serial is invented;
 //! `removable` is INQUIRY's RMB bit. A disk with no serial cannot be put
-//! on pax-install's allow-list (px78, R-px78-1), so the stick never can.
+//! on pax-install's allow-list (pax#245), so the stick never can.
 use clock
 use frames
 use log

@@ -40,8 +40,8 @@ elif name=='qemu-run':
     for name in ('build-kernel','mkimage','mkinitramfs','fetch-limine','qemu-run','usb-session','mouse-session',
                  'hotplug-session','refusal-session'):
         p=tree/'tools'/name; p.write_text(helper); p.chmod(0o755)
-    # px109: the mouse judge's selftest runs before each mouse session;
-    # px120: the hot-plug judge's before each hot-plug session.
+    # pax#325: the mouse judge's selftest runs before each mouse session;
+    # pax#349: the hot-plug judge's before each hot-plug session.
     for name in ('mouse-judge-selftest','hotplug-judge-selftest','typematic-judge-selftest','typematic-session'):
         p=tree/'tests/mpx6-usb.d'/name; p.write_text(helper); p.chmod(0o755)
     (tree/'tests/mpx6-usb.d/quiet-refusal').write_text(
@@ -64,14 +64,14 @@ elif name=='qemu-run':
         a[a.index('--firmware')+1],a[a.index('--topology')+1]) for n,a in records if n=='usb-session')
     assert sessions==collections.Counter({(t,f,p):1 for t in ('native','release')
         for f in ('bios','uefi') for p in ('root','hub','nested')}), 'matrix legs were duplicated or dropped'
-    # px109: one mouse session a tier and firmware, on that tier's image.
+    # pax#325: one mouse session a tier and firmware, on that tier's image.
     mice=collections.Counter((Path(a[a.index('--image')+1]).parent.name,a[a.index('--firmware')+1])
         for n,a in records if n=='mouse-session')
     assert mice==collections.Counter({(t,f):1 for t in ('native','release') for f in ('bios','uefi')}), \
         f'mouse sessions {dict(mice)}, expected one a tier and firmware'
     assert all(Path(a[a.index('--image')+1]).name=='mouse.iso' for n,a in records if n=='mouse-session'), 'mouse session image'
     assert sum(n=='mouse-judge-selftest' for n,a in records)==4, 'the mouse judge selftest was dropped'
-    # px120: one hot-plug session a tier and firmware, on that tier's image.
+    # pax#349: one hot-plug session a tier and firmware, on that tier's image.
     hot=collections.Counter((Path(a[a.index('--image')+1]).parent.name,a[a.index('--firmware')+1])
         for n,a in records if n=='hotplug-session')
     assert hot==collections.Counter({(t,f):1 for t in ('native','release') for f in ('bios','uefi')}), \

@@ -1,4 +1,4 @@
-/* px129: conspeed -- how fast the terminal this runs on draws.
+/* pax#379: conspeed -- how fast the terminal this runs on draws.
  *
  *   conspeed [-q] [-n REPS] [-t SECONDS] [-T SECONDS] [-g MS] [-r FILE] [-o TTY] [DIR...]
  *
@@ -478,7 +478,7 @@ static int test_line(char *o, size_t cap, struct test *t, double per_ms) {
                     t->ms_min, t->mbps, uc);
 }
 
-/* px129: the largest write a test makes: its setup or a frame. */
+/* pax#416: the largest write a test makes: its setup or a frame. */
 static size_t largest_write(const struct test *t) {
     size_t m = t->setup.n;
     for (int i = 0; i < t->nframes; i++)
@@ -541,7 +541,7 @@ static void caching_line(char *out, size_t cap) {
  * least frame less its bytes at `bytes`' rate is the drawing of every cell
  * once (8x16 pixels of 4 bytes, doubled each way when the framebuffer is
  * wider than 2560). The CPU's share of a cell is well under a microsecond
- * (px129: 0.11-0.5 us under KVM); a write-combined mapping adds little to
+ * (pax#416: 0.11-0.5 us under KVM); a write-combined mapping adds little to
  * it, while an uncached one makes every 8-byte store a bus round trip, a
  * cell several microseconds: about 10 ms a full screen means
  * write-combined, 100 ms or more uncached. */
@@ -658,7 +658,7 @@ int main(int argc, char **argv) {
     uint64_t run0 = stamp();
     g_entered = 1;
     write_all("\033[?1049h\033[?25l\033[0m", 18);
-    /* px129: a byte's cost, from three writes of a 512-byte probe that
+    /* pax#416: a byte's cost, from three writes of a 512-byte probe that
      * draws nothing: the bound by bytes below. */
     double byte_s = 0;
     {

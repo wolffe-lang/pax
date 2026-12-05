@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx2-frames — physical frames (px02, M-PX2's first piece): the
+# tests/mpx2-frames — physical frames (pax#5, M-PX2's first piece): the
 # frame allocator (kernel/frames), built from Limine's memory map, hands
 # out every usable frame above 1 MiB exactly once, never the first MiB,
 # the kernel image or its own state, takes frames back, and panics by
@@ -12,7 +12,7 @@
 # kmain_frames (the exercise), kmain_double_free, kmain_free_unusable.
 # Assertions, per tier (native, release) and firmware (bios, uefi):
 #   F1 build: tools/build-kernel's object assertions for all four.
-#   F1b entries (px102): every kernel/kmain*.lu builds and links, native tier
+#   F1b entries (pax#309): every kernel/kmain*.lu builds and links, native tier
 #      (boot/isr.S is in each, so a hook only some define breaks the rest).
 #   F2 totals: kmain's transcript carries, right before `halt`,
 #        frames: T usable, L below 1 MiB, S allocator, F free
@@ -20,11 +20,11 @@
 #      independently by kernel/boot_info), F = T - L - S, L <= 256 (the
 #      first MiB's frames), 1 <= S <= 8; kmain_frames' line obeys the
 #      same F = T - L - S.
-#      Since px03 both kernels then switch to PAX's own paging
+#      Since pax#6 both kernels then switch to PAX's own paging
 #      structures (kernel/paging), which take P frames from the allocator:
 #        paging: limine cr3 0x<A>, pax cr3 0x<B>, P table frames
 #      follows the frames line (P >= 6, A != B), and every count below is
-#      F - P; the exercise runs on PAX's structures (px03's G5).
+#      F - P; the exercise runs on PAX's structures (pax#6's G5).
 #   F3 exhaust: kmain_frames allocates exactly F - P frames, then
 #      `out_of_memory` by name; every frame checked against the map read
 #      independently: `checks: misaligned 0, outside usable 0, below
@@ -40,7 +40,7 @@
 #      frame (`reuse: freed 0x<a>, alloc returned 0x<a>`); freeing all
 #      F - P restores `F - P free`; a second exhaust gets F - P again,
 #      then `out_of_memory`.
-#   F9 below (px120): with every frame free and alloc's next-fit hint at
+#   F9 below (pax#349): with every frame free and alloc's next-fit hint at
 #      the top, `alloc_below(h)` under alloc's frame h gives the lowest
 #      free frame l (h > l >= 1 MiB), none is free below l nor below
 #      1 MiB, and alloc's next frame is the one it gave before the call
@@ -114,7 +114,7 @@ if [ -z "$images" ]; then
             fi
         done
     done
-    # F1b (px102): every kernel entry links. boot/isr.S is in each one, so a
+    # F1b (pax#309): every kernel entry links. boot/isr.S is in each one, so a
     # symbol it calls that only some entries define breaks the rest, silently
     # until that entry is built (pax_trace_resume_syscall broke mpx6-usb and
     # mpx6-firmware). Native tier: the link is the same on both.

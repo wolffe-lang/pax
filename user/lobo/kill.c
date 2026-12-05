@@ -1,4 +1,4 @@
-/* user/lobo/kill.c — px25: kill(1)'s POSIX shape, for typing a signal at
+/* user/lobo/kill.c — pax#40: kill(1)'s POSIX shape, for typing a signal at
  * lobo's processes from pelt (pelt has no `kill` builtin, boreutils no
  * `kill`): `kill -s NAME pid…`, `kill -NAME pid…`, `kill -N pid…`,
  * `kill pid…` (TERM). Each pid gets kill(2); a failure prints

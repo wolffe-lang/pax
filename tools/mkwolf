@@ -23,9 +23,9 @@ if [ -n "${WOLF_SRC_PATCH:-}" ]; then
     # The modified tree never gets WOLF_RELEASE.
     unset WOLF_RELEASE
 else
-    # px65 (R-px65-2): no patch, so the tree is the tag's, unmodified; it
+    # pax#145: no patch, so the tree is the tag's, unmodified; it
     # gets the stamp wolf-lang's own builder gives a build at the tag
-    # (xtask's tag probe, D57): WOLF_RELEASE=v{version} when that tag
+    # (xtask's tag probe): WOLF_RELEASE=v{version} when that tag
     # points at HEAD and the tree is clean.
     [ -z "$(git -C "$w/src" status --porcelain)" ] || die "wolf source tree is not the tag's"
     git -C "$w/src" tag --points-at HEAD | grep -qx "$WOLF_SRC_TAG" || die "$WOLF_SRC_TAG does not point at HEAD"

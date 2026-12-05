@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/mpx6-part — the partition table, partitions as disks, and a disk
-# that boots (px66, P4 toward P6): kernel/block's GPT and MBR reading
-# and its windows, held to the Linux guest (Linux 7.2.8 on QEMU, kasumi's:
+# that boots (pax#138, P4 toward P6): kernel/block's GPT and MBR reading
+# and its windows, held to the Linux guest (Linux 7.2.8 on QEMU, the reference desktop's:
 # tools/linux-part) on the same images; kernel/fstab's spellings; the
 # ext2 clean flag; and one GPT disk (tools/mkdisk --gpt) booted with no
 # CD-ROM under SeaBIOS and OVMF.
@@ -59,9 +59,9 @@
 #      written; halted.
 #   P8 UEFI: the same disk under OVMF.
 #   P9 the ISO with a bare ext2 disk (tools/mkdisk --home): mounted at
-#      /home from /dev/vda as px63 has it, no table line, no boot medium
+#      /home from /dev/vda as pax#132 has it, no table line, no boot medium
 #      line (`boot: /boot/initramfs.cpio from a disk: ...`; the kernel's
-#      own `boot: <n> ms from the kernel's entry ...` line, px87, is
+#      own `boot: <n> ms from the kernel's entry ...` line, pax#272, is
 #      printed on every boot and is not the medium's).
 #   P10 the clean flag: after P7's `exit` the host's `dumpe2fs -h` of
 #      partition 2 says `clean`; after `reboot(2)` too, and the second
@@ -74,9 +74,9 @@
 # The Linux side (`--only linux`, or with the build): tools/linux-part on
 # each fixture (badprimary also with `gpt`, fourk with 4096-byte blocks)
 # and on the boot disk. Where this host's kernel cannot be read (the CI
-# runner's is root's) the reference is the record made on kasumi
+# runner's is root's) the reference is the record made on the reference desktop
 # (tests/mpx6-part.d/linux/, `--record` writes it), said loudly;
-# PAX_LINUX=live insists on a live one. pax#241 (px78):
+# PAX_LINUX=live insists on a live one. pax#241 (pax#245):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a
 # guest that left no log is a named failure.
 #
@@ -246,7 +246,7 @@ disk_of() { # tier name cpio -> reasons
 # --- the Linux side ----------------------------------------------------------------
 
 kernel_readable() {
-    # pax#241 (px78): PAX_LINUX=recorded takes the record, whatever kernel is readable
+    # pax#241 (pax#245): PAX_LINUX=recorded takes the record, whatever kernel is readable
     [ "${PAX_LINUX:-}" != recorded ] || return 1
     local k=${PAX_LINUX_KERNEL:-/usr/lib/modules/$(uname -r)/vmlinuz}
     [ -r "$k" ] && printf '%s\n' "$k"
@@ -257,7 +257,7 @@ linux_side() { # dir -> reasons
     mkdir -p "$w/linux"
     k=$(kernel_readable || true)
     if [ -z "$k" ] && [ "${PAX_LINUX:-}" != live ]; then
-        say "LOUD: $([ "${PAX_LINUX:-}" = recorded ] && echo PAX_LINUX=recorded || echo no readable Linux kernel on this host): the Linux side is the record made on kasumi ($(head -n 1 "$REC/meta"))"
+        say "LOUD: $([ "${PAX_LINUX:-}" = recorded ] && echo PAX_LINUX=recorded || echo no readable Linux kernel on this host): the Linux side is the record made on a Linux host ($(head -n 1 "$REC/meta"))"
         cp "$REC"/*.txt "$w/linux/" || printf ' no record in %s;' "$REC"
         echo recorded > "$w/linux/how"
         return

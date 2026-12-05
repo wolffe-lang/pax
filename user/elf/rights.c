@@ -1,12 +1,12 @@
-/* rights.c — px45: who may signal whom, and what only root may do. The
- * rules px38's `sig` and `priv` probes hold whole, asked again where PAX
+/* rights.c — pax#64: who may signal whom, and what only root may do. The
+ * rules pax#46's `sig` and `priv` probes hold whole, asked again where PAX
  * can show them (a target in the state a set-ID run leaves, made by
  * `setresuid` and `execve` without a bit; a zombie; `tkill`), and the
  * rest of U5's: what a signal's handler is told of its sender, a child's
  * end, ports, priority and the scheduler, root's calls, the speaker's
  * ioctls, /dev's modes as `open` meets them, /proc/<pid>'s `status`,
  * `cmdline`, `environ` and `fd/` by owner and dumpable, and SO_PEERCRED.
- * Static; every call under test is a raw `syscall(2)` (px38.h's `rc`).
+ * Static; every call under test is a raw `syscall(2)` (pax#46.h's `rc`).
  *
  *   rights           as root: each row by a child that took a state of
  *                    ids for good (the actors), against targets root
@@ -66,7 +66,7 @@ static struct target T[] = {
 enum { NT = sizeof T / sizeof *T };
 
 /* Start target t: root forks; the child takes its ids (groups none, gids
- * 2999) and execs `rights wait FD` (environment SECRET=px45), sleeps, or
+ * 2999) and execs `rights wait FD` (environment SECRET=pax#64), sleeps, or
  * ends. Returns once it is settled. */
 static pid_t start(struct target *t)
 {
@@ -427,10 +427,10 @@ static void priv_rows(const struct pstate *P, int others)
     }
     if (tty0 >= 0) {
         /* The speaker's ioctls are the privileged's and the controlling
-         * terminal's (measured, notes/px45/devs.c): a user's on a terminal
+         * terminal's (measured, pax#64's notes): a user's on a terminal
          * root opened is -EPERM on Linux, where this probe has no
          * controlling terminal, and 0 on PAX, whose console is every
-         * process's. So only root's answer is a row here (px38's priv
+         * process's. So only root's answer is a row here (pax#46's priv
          * holds the user's, by name). */
         if (P->e == 0) {
             long a = rc(SYS_ioctl, tty0, KIOCSOUND, 0, 0, 0);
@@ -651,7 +651,7 @@ static void cred_rows(void)
             close(go[1]); close(ready[0]);
             rc(SYS_setgroups, 0, 0, 0, 0, 0);
             rc(SYS_setresgid, 2001, 2001, 2001, 0, 0);
-            umask(0); /* the name 0777: anyone may connect (px44) */
+            umask(0); /* the name 0777: anyone may connect (pax#61) */
             int s = socket(AF_UNIX, SOCK_STREAM, 0);
             struct sockaddr_un a;
             memset(&a, 0, sizeof a);

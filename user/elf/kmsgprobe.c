@@ -1,4 +1,4 @@
-/* px130: the kernel's log, asked of the kernel: /dev/kmsg (its node, its
+/* pax#397: the kernel's log, asked of the kernel: /dev/kmsg (its node, its
  * records, a reader's place, a write's level and facility, a reader that
  * waits, poll, the seek rules, a reader the ring overtakes) and syslog(2)
  * (READ_ALL, SIZE_BUFFER, SIZE_UNREAD, CLEAR, the console level), with

@@ -1,4 +1,4 @@
-# tests/mpx6-nvme.d/root.sh — `/` on an NVMe partition (px75): the disk
+# tests/mpx6-nvme.d/root.sh — `/` on an NVMe partition (pax#215): the disk
 # booted from QEMU's NVMe controller, `root=PARTUUID=` its partition 2.
 echo "== mounts"
 /bin/nodes mounts

@@ -1,4 +1,4 @@
-/* raw.S — dmesg's membrane (px130): open(2) of /dev/kmsg, read(2) into an
+/* raw.S — dmesg's membrane (pax#397): open(2) of /dev/kmsg, read(2) into an
    8 KiB buffer, lseek(2), close(2) and syslog(2) (klogctl) into the same
    buffer, each the system call with nothing around it; the answer is the
    call's, a count or -errno. No policy and no formatting here: dmesg.lu

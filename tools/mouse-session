@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive a black-box USB mouse session; no driver internals consulted (px109).
+"""Drive a black-box USB mouse session; no driver internals consulted (pax#325).
 
 Boots a probe image (user/elf/mouseprobe.c as its one program) on an xHCI
 controller with a USB keyboard on port 1, QEMU's usb-mouse on port 2, its
@@ -9,7 +9,7 @@ the wheel, keys), the monitor's `mouse_set` (which pointer the events
 reach), and device_del/device_add (an unplug and a replug).
 
 The probe prints every record /dev/mouse0 gives as hex; this tool decodes
-them by the documented record (notes/px109-the-mouse.md, "The record") and
+them by the documented record (pax#325's notes, "The record") and
 judges each row by name: `PASS <row> ...` or `FAIL <row> <why>`, at column
 0. The exit status is 0 only when every row passed.
 """

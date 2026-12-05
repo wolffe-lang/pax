@@ -1,15 +1,15 @@
 //! Ordered argv-only executor. A 64 KiB JSON-lines log lives in the unused
 //! pre-partition gap at byte 65536; GPT and BIOS installation do not own it.
 //! Logs report completed phases, never authorize resume or assert rollback.
-//! px78: each phase's verdict also goes to the install log on the stick
+//! pax#245: each phase's verdict also goes to the install log on the stick
 //! (allow.lu), appended and fsynced at every step, and the end names the
 //! sha256 of each written partition's first MiB.
-//! px86: after the table, the zero phases (plan.lu's wipes): a used disk's
+//! pax#263: after the table, the zero phases (plan.lu's wipes): a used disk's
 //! old bytes where PAX puts a file system or a tool looks for a signature,
 //! partition 3 first of all, which Limine refuses to hold a file system.
-//! px93: the staged tree gets its own /etc/pax-install/manifest (manifest.lu)
+//! pax#296: the staged tree gets its own /etc/pax-install/manifest (manifest.lu)
 //! before the root is written, so every install can be upgraded.
-//! px162: an ext3 plan's root is written with paxext2 --journal (plan.lu's
+//! pax#481: an ext3 plan's root is written with paxext2 --journal (plan.lu's
 //! JOURNAL_BLOCKS), and the written superblock is held to the plan's profile:
 //! has_journal and inode 8 for ext3, neither for ext2.
 
@@ -62,7 +62,7 @@ fn read_window(fd: int, offset: int, count: int) -> List[byte] ! {io} {
     out
 }
 
-/// px86: one zero phase (plan.lu's wipes) by the installer itself, through
+/// pax#263: one zero phase (plan.lu's wipes) by the installer itself, through
 /// the target's own descriptor: logged like the others, each range written
 /// with zeros, the target fsynced, every range read back as zeros before
 /// the phase is durable.
@@ -287,7 +287,7 @@ fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
     out
 }
 
-/// px162: "" when the written root's superblock (1024 bytes) is the plan's
+/// pax#481: "" when the written root's superblock (1024 bytes) is the plan's
 /// profile: ext2's magic, and has_journal with the journal in inode 8 for
 /// ext3, no has_journal for ext2; else why not, for the phase log.
 fn root_as_planned(super: List[byte], profile: str) -> str {
@@ -301,7 +301,7 @@ fn root_as_planned(super: List[byte], profile: str) -> str {
     "the root's superblock is not the plan's {profile} (has_journal {journalled}, journal inode {inode})"
 }
 
-/// px78: the sha256 of the first MiB of each partition the install wrote:
+/// pax#245: the sha256 of the first MiB of each partition the install wrote:
 /// the ESP (1), the root (2) and the BIOS boot partition (3), read back
 /// from the target after the last phase.
 fn first_mib_sums(fd: int, name: str) -> str ! {io} {
@@ -330,7 +330,7 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     if (os_euid() else |_| -1) != 0 { return invalid }
     let canonical_payload = fs_realpath(payload) else |_| { return io }
     if !payload_location_ok(source, canonical_payload) { return invalid }
-    // Scratch is reserved before the snapshot (px78: by main, before the
+    // Scratch is reserved before the snapshot (pax#245: by main, before the
     // inventory): on a live source "/", creating this child changes /tmp's
     // retained metadata even though its contents are excluded. Subsequent
     // staging, and the install log's chunks, change only descendants of work.
@@ -345,7 +345,7 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     let after = source_snapshot(source)?
     if !same_snapshot(rows, after) { return source_changed }
     configure_tree(p, tree, attrs, games, shadow)?
-    install_manifest(source, tree, attrs, rows)? // px93: every install can be upgraded
+    install_manifest(source, tree, attrs, rows)? // pax#296: every install can be upgraded
     let commands = actions(p, tree, attrs, tools)?
     durable_text("{work}/plan.txt", plan_text(p))?
     say(mut lg, "Source staged and rechecked in {(os_clock_ns() - start) / 1000000} ms")
@@ -372,7 +372,7 @@ fn execute_plan(mut lg: Log, p: Plan, source: str, payload: str, tools: str, wor
     disk_log(mut lg, fd, mut used, "plan", "confirmed", plan_text(p))?
     for action in commands {
         run_action(mut lg, action, work, fd, mut used)?
-        // px86: the new table first, then the zero phases, before any
+        // pax#263: the new table first, then the zero phases, before any
         // formatter or Limine writes (a used disk's old bytes, plan.lu).
         if action.phase == "gpt" { for w in wipes(p) { zero_ranges(mut lg, fd, mut used, w)? } }
     }

@@ -1,4 +1,4 @@
-/* event.S — storage for eventfd counters and epoll objects (px24): no
+/* event.S — storage for eventfd counters and epoll objects (pax#31): no
    routines, only the .bss kernel/event keeps its state in.
 
    Listed under `asm` in kernel/wolf.pkg like every file here. Module

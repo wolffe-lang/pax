@@ -1,5 +1,5 @@
 //! netd — the network's two thread bodies and the one place a datagram
-//! goes to its protocol (px20, px21, px22, px23).
+//! goes to its protocol (pax#23, pax#24, pax#25, pax#27).
 //!
 //! `pax_netd` is the kernel thread the device's interrupt wakes
 //! (kernel/net's `wait`, kernel/sched's `block_net`/`wake_net`): it
@@ -11,22 +11,22 @@
 //!     0x0806  kernel/arp's `input`
 //!     0x0800  kernel/ip's `input`, which judges the header and says
 //!             whose the datagram is: kernel/icmp's `input` for
-//!             protocol 1 (and, px23, kernel/tcp's `unreached` for a
+//!             protocol 1 (and, pax#27, kernel/tcp's `unreached` for a
 //!             destination unreachable that quotes a TCP segment of
 //!             this station's); kernel/tcp's `input` for protocol 6
-//!             (px23); kernel/udp's `input` for protocol 17, and
+//!             (pax#27); kernel/udp's `input` for protocol 17, and
 //!             kernel/icmp's `unreachable` (code 3) when it says no
-//!             socket takes the datagram (px22) — but from port 67 to
+//!             socket takes the datagram (pax#25) — but from port 67 to
 //!             port 68, while kernel/dhcp runs, kernel/dhcp's `input`
-//!             (px89); kernel/icmp's
+//!             (pax#298); kernel/icmp's
 //!             `unreachable` (code 2) for a protocol nothing speaks;
-//!             nothing more for one it dropped (px21)
+//!             nothing more for one it dropped (pax#24)
 //!     others  counted and dropped (kernel/net's `drop_type`)
 //!
 //! A protocol may write in the frame while it has it (an echo reply is
 //! made in place) and must copy what it keeps.
 //!
-//! **`deliver`** (px23) is that table's 0x0800 row as a function, for a
+//! **`deliver`** (pax#27) is that table's 0x0800 row as a function, for a
 //! frame from the wire or one off kernel/ip's loopback queue.
 //! **`drain`** empties that queue: each datagram a protocol sent to
 //! this machine is delivered, with IF clear from the moment it is
@@ -38,8 +38,8 @@
 //! the call returns; the clock runs it every tick, for what nothing
 //! else would deliver. No device is needed for any of it.
 //!
-//! `pax_net_clock` (px21) is the network's clock: a second thread that
-//! turns every tick (px23; every ten before), (px89) asks a polled Intel
+//! `pax_net_clock` (pax#24) is the network's clock: a second thread that
+//! turns every tick (pax#27; every ten before), (pax#298) asks a polled Intel
 //! controller whether a frame came and wakes the network thread if so
 //! (kernel/net's `poll`), runs kernel/tcp's `tick`
 //! (its timers) on every turn and kernel/arp's `tick` on every tenth — the retries, the giving up, the ageing
@@ -48,7 +48,7 @@
 //!
 //! The bodies live here and a kernel names them with `extern "c" let
 //! pax_netd: *u8` (wolf-lang#520; E0302 in the export's own module,
-//! as px07's schedtest); `turns` keeps this module imported.
+//! as pax#9's schedtest); `turns` keeps this module imported.
 //!
 //! No Linux source; no other kernel's or network stack's source.
 
@@ -85,7 +85,7 @@ pub fn deliver(frame: u64, len: u64, looped: bool) {
     let (what, ihl, total) = ip.input(frame, len, looped)
     if what == ip.TO_ICMP {
         if icmp.input(frame, ihl, total, looped) == icmp.ERROR {
-            // px23: a destination unreachable goes to the protocol whose
+            // pax#27: a destination unreachable goes to the protocol whose
             // datagram it quotes, when that datagram was this station's.
             let (code, proto, src, dst, a, b) = icmp.quoted(frame, ihl)
             if proto == ip.TCP && ip.local(src) {
@@ -95,13 +95,13 @@ pub fn deliver(frame: u64, len: u64, looped: bool) {
     } else if what == ip.TO_TCP {
         tcp.input(frame, ihl, total, looped)
     } else if what == ip.TO_UDP {
-        // px89: a server's answer to the DHCP client is the client's,
+        // pax#298: a server's answer to the DHCP client is the client's,
         // before any socket's.
         if !looped && dhcp.claims(frame, ihl, total) {
             dhcp.input(frame, ihl, total)
             return
         }
-        // px22: a datagram no socket takes draws a port unreachable,
+        // pax#25: a datagram no socket takes draws a port unreachable,
         // and kernel/udp counts what became of the wire's.
         if udp.input(frame, ihl, total, looped) == udp.NO_PORT {
             let r = icmp.unreachable(frame, ihl, total, icmp.CODE_PORT, looped)
@@ -169,7 +169,7 @@ export fn pax_net_clock(_arg: u64) {
     while true {
         let _s = sched.sleep(1)
         turn += 1
-        // px89: a polled controller's frames wake the network thread as
+        // pax#298: a polled controller's frames wake the network thread as
         // an interrupt would.
         if net.poll() {
             let _w = sched.wake_net()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px78: the whole install path in QEMU shaped like kasumi (contract item 5).
+"""pax#245: the whole install path in QEMU shaped like the reference desktop (contract item 5).
 
     metal.py REPO INPUTS WORK [build | run]
 
@@ -10,9 +10,9 @@ a container engine); `run` takes WORK/stick.img as built and runs the rest,
 for a host where the engine and QEMU live apart (a lane's container);
 neither (CI) does both in one run.
 
-The machine: q35, OVMF with a fresh variable store, -serial none (kasumi has
+The machine: q35, OVMF with a fresh variable store, -serial none (the reference desktop has
 no COM port), one xHCI controller with the boot stick (usb-storage,
-removable) and the keyboard (usb-kbd) on it, as kasumi's 00:14.0 carries
+removable) and the keyboard (usb-kbd) on it, as the reference desktop's 00:14.0 carries
 both; an NVMe disk standing in for the CachyOS root (a foreign GPT and
 data); q35's AHCI controller with three SATA disks: the "870 EVO 4TB"
 Steam library, the "SanDisk 512G", and the install target, a sparse
@@ -27,11 +27,11 @@ the stick's /pax/install-targets from the host by paxfat (as the
 maintainer would add it from CachyOS); boot the stick, log in as root
 through the USB keyboard, write a witness file, `pax-install --check`,
 then the guided install to the listed disk, the summary naming it by
-model, serial, size and node read off the screen and `yes` typed (px78b,
+model, serial, size and node read off the screen and `yes` typed (pax#255,
 R-P6-confirm: no token, no separate ext2-preview prompt); power off (ACPI S5); remove the stick; boot the
 disk, chosen as from the firmware boot menu, with no boot entry of its own; log in; read the witness file written
 before the reboot; ask --check of the running root; power off. The screens
-are read from PAX's own exported terminal cells (px77a's way: QMP memsave
+are read from PAX's own exported terminal cells (pax#226's way: QMP memsave
 at the kernel's symbols, the machine stopped), never from a UART.
 
 Witnesses: the NVMe image and the two other SATA images are hashed over
@@ -45,14 +45,14 @@ table by sgdisk -v and its ESP by fsck.fat -n.
 Results: WORK/result.json (the wall times, the witnesses' sha256s).
 Exit 0 with PASS lines, 1 with a FAIL line naming the row.
 
-px86, the used disk: PAX_METAL_TARGET=860 makes the target kasumi's own
-SSD as the maintainer's inventory read it (ide-hd "Samsung SSD 860 EVO
+pax#263, the used disk: PAX_METAL_TARGET=860 makes the target the reference desktop's own
+SSD as the inventory read it (ide-hd "Samsung SSD 860 EVO
 1TB", 1,000,204,886,016 bytes, which PAX and Linux show as "Samsung SSD
 860"); PAX_METAL_USED=fat32|ext4 lays an older install on it first
 (tools/used-disk: an old GPT, the first file system at sector 2048, where
 PAX's BIOS boot partition goes); M11-signatures holds every leg's target to
 no old signature (tools/used-disk check). For a stick that already carries
-its line (the maintainer's stick, qualified on a copy in run mode):
+its line (the stick, qualified on a copy in run mode):
 PAX_METAL_TARGET_SERIAL names the target's serial and PAX_METAL_LISTED=1
 appends nothing, asserting the line is on the stick once.
 """
@@ -151,10 +151,10 @@ def build_stick():
     progs.update(sh=full/'pelt/pelt', pelt=full/'pelt/pelt', lope=full/'lope/lope', reboot=full/'probe/reboot')
     progs.update({n: dt/'bin'/n for n in ['paxgpt', 'paxfat', 'paxext2']})
     progs.update(limine=dt/'limine/limine', **{'pax-install': inputs/'build/install-gate/bin/pax-install'})
-    # px106: the account programs, as the distribution has them: the installed system's /etc/pax-run is
+    # pax#324: the account programs, as the distribution has them: the installed system's /etc/pax-run is
     # /bin/login (pax-install writes it), and su, sudo and passwd are set-user-ID root (below).
     progs.update({n: inputs/'build/auth'/n for n in ['su', 'sudo', 'passwd', 'login']})
-    # px124: /bin/init, which login as pid 1 execs: the installed disk's console logs out to `login:`.
+    # pax#466: /bin/init, which login as pid 1 execs: the installed disk's console logs out to `login:`.
     progs['init'] = inputs/'build/init/init'
     for n, p in progs.items():
         if p.read_bytes()[:4] == b'\x7fELF':
@@ -230,7 +230,7 @@ def esp_range(img):
 # --- the disks --------------------------------------------------------------
 
 TARGET = {'model': 'Samsung SSD 870 EVO 500GB', 'serial': 'PX78-TARGET-0001', 'bytes': 500107862016, 'size': '500.1 GB'}
-# px86: kasumi's own target, the 860 (pax-install --inventory on metal, 2026-10-31: 1 TB, two old partitions).
+# pax#263: the reference desktop's own target, the 860 (pax-install --inventory on metal, 2026-10-31: 1 TB, two old partitions).
 SHAPES = {'870': TARGET, '860': {'model': 'Samsung SSD 860 EVO 1TB', 'serial': 'PX86-USED-0001', 'bytes': 1000204886016, 'size': '1.0 TB'}}
 TARGET = dict(SHAPES[os.environ.get('PAX_METAL_TARGET', '870')])
 TARGET['serial'] = os.environ.get('PAX_METAL_TARGET_SERIAL', TARGET['serial'])
@@ -241,8 +241,8 @@ STEAM = {'model': 'Samsung SSD 870 EVO 4TB', 'serial': 'S6PXNM0T700001', 'bytes'
 SANDISK = {'model': 'SanDisk SDSSDH3 512G', 'serial': '2104AB401234', 'bytes': 512110190592}
 NVME = {'serial': 'S6Z1NJ0W000001', 'bytes': 1000204886016}
 LINUX_MODEL = 'Samsung SSD 870'  # what CachyOS's /sys/block/sdX/device/model shows (16 bytes, trimmed)
-TARGET_MODEL = TARGET['model'][:16].rstrip()  # the target's, the same rule (px86: the 860's "Samsung SSD 860")
-# px78b: the one confirmation's summary, as PAX names the target.
+TARGET_MODEL = TARGET['model'][:16].rstrip()  # the target's, the same rule (pax#263: the 860's "Samsung SSD 860")
+# pax#255: the one confirmation's summary, as PAX names the target.
 SUMMARY = f'Erase {TARGET_MODEL}, serial {TARGET["serial"]} ({TARGET["size"]}, /dev/sdc), and install PAX?'
 
 
@@ -413,7 +413,7 @@ class Machine:
             if bad and re.search(bad, self.unwrapped(text), re.M):
                 self.shot('bad')
                 flat = self.unwrapped(text)
-                # px86: the 860's stop, Limine's bios-install refusing partition 3, named first.
+                # pax#263: the 860's stop, Limine's bios-install refusing partition 3, named first.
                 lim = [l.strip() for l in flat.split('\n') if 'pax-install: limine:' in l or 'error: ' in l
                        or 'recognised filesystem' in l or 'Install failed' in l]
                 if lim:
@@ -493,12 +493,12 @@ def accel():
 def qemu_args(d, vars_fd, stick):
     code = os.environ.get('PAX_OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd')
     # PAX_METAL_SERIAL=DIR gives the machine a COM1 logging to DIR/com1-
-    # stick.log or com1-disk.log: a debugging aid that changes kasumi's
+    # stick.log or com1-disk.log: a debugging aid that changes the reference desktop's
     # shape (it has no COM port), so the leg says so; CI never sets it.
     serial = os.environ.get('PAX_METAL_SERIAL')
     com1 = f'file:{serial}/com1-{"stick" if stick else "disk"}.log' if serial else 'none'
     if serial:
-        log(f'PAX_METAL_SERIAL: COM1 to {com1[5:]} (not kasumi\'s shape: debugging only)')
+        log(f'PAX_METAL_SERIAL: COM1 to {com1[5:]} (not the reference desktop\'s shape: debugging only)')
     a = ['qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '2048M', '-accel', accel(),
          '-display', 'none', '-serial', com1,
          '-parallel', 'none', '-nic', 'none', '-no-reboot',
@@ -517,11 +517,11 @@ def qemu_args(d, vars_fd, stick):
           '-drive', f'file={d/"target.img"},if=none,id=sc,format=raw,discard=unmap,detect-zeroes=unmap',
           '-device', f'ide-hd,bus=ide.2,drive=sc,model={TARGET["model"]},serial={TARGET["serial"]}'
           # With the stick gone, the target is the firmware boot menu's
-          # choice (F8 on kasumi; QEMU's boot order here, bootindex 0): the
+          # choice (F8 on the reference desktop; QEMU's boot order here, bootindex 0): the
           # firmware makes the option for the device and boots its
           # removable-media path; PAX writes no boot entry. Left to itself
           # with boot 1's variable store, OVMF went to its UEFI shell
-          # (notes/px78/seen-red/boot2-no-bootorder-uefi-shell.png).
+          # (pax#245's notes).
           + ('' if stick else ',bootindex=0')]
     return a
 
@@ -544,7 +544,7 @@ def main():
     stick = work/'stick.img' if mode == 'run' else build_stick()
     esp, esp_bytes = esp_range(stick)
     paxfat = dt/'bin/paxfat'
-    # The maintainer's step, from CachyOS: the target's line on the stick.
+    # The operator's step, from CachyOS: the target's line on the stick.
     line = work/'allow-line'
     line.write_text(f'model={TARGET_MODEL} serial={TARGET["serial"]}\n')
     if not LISTED:
@@ -605,10 +605,10 @@ def main():
         m.type('n\n')
         plan = m.wait(r'Type yes to install; anything else cancels: pax-install> *$', 'M3-guided', 300, bad=STOPPED)
         m.shot('plan')
-        # px78b: one summary names the allow-listed disk; one word installs.
+        # pax#255: one summary names the allow-listed disk; one word installs.
         flat = m.unwrapped(plan)
         need(flat, SUMMARY, 'M3-summary')
-        # px162: the guided default is ext3; the summary names it and the flag that installs ext2.
+        # pax#481: the guided default is ext3; the summary names it and the flag that installs ext2.
         need(flat, 'The root file system is ext3, journalled (data=ordered); pax-install --ext2-preview installs ext2 without a journal.', 'M3-summary')
         for gone in ('confirmation ERASE', 'Type ext2-preview', 'Type the complete confirmation'):
             if gone in flat:
@@ -616,7 +616,7 @@ def main():
         print(f'PASS M3-summary: {SUMMARY!r}, the ext3 notice, one word asked; no token on the screen', flush=True)
         m.type('yes\n')
         t_confirm = time.monotonic()
-        # px106: the installer asks for root's and wolf's passwords after the word; n leaves both locked.
+        # pax#324: the installer asks for root's and wolf's passwords after the word; n leaves both locked.
         for who in ('root', 'wolf'):
             m.wait(rf'Set a password for {who} now\? .*pax-install> *$', 'M4-install', 300, last=True, bad=STOPPED)
             m.type('n\n')
@@ -673,7 +673,7 @@ def main():
         s = m.wait(r'^\S+ login: *$', 'M7-disk-boot', 900)
         m.shot('disk-login')
         m.type('root\n')
-        # px106: /bin/login; every account locked, so root comes in with no password and the console says so.
+        # pax#324: /bin/login; every account locked, so root comes in with no password and the console says so.
         t = m.wait(r'^.*[$#] *$', 'M7-disk-login', 120, last=True)
         need(m.unwrapped(t), 'PAX: no password is set for root or for group sudo, so root logs in without one; set one with passwd.', 'M7-disk-login')
         s = m.command('cat /root/px78-witness', 'M8-witness-read')
@@ -743,7 +743,7 @@ def main():
     if r.returncode != 0 or b'arning' in r.stdout + r.stderr:
         fail('M10-target-fsck', 'fsck.fat -n of the target ESP: ' + (r.stdout + r.stderr).decode(errors='replace'))
     print('PASS M10-target-fsck: the installed root e2fsck -fn clean; its GPT sgdisk -v clean; its ESP fsck.fat -n clean', flush=True)
-    # px86: the target carries PAX's signatures alone, whatever it held before.
+    # pax#263: the target carries PAX's signatures alone, whatever it held before.
     r = run([repo/'tools/used-disk', 'check', d/'target.img', 'M11-signatures'], ok=False)
     (work/'target-signatures.log').write_bytes(r.stdout + r.stderr)
     if r.returncode != 0:

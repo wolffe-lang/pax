@@ -3,7 +3,7 @@
 # THIS IS NOT WOLF, AND IT IS THE ONLY NON-WOLF CODE IN PAX. It exists
 # so the harness (tools/qemu-run, tools/expect-serial, tests/proof) has
 # something to boot before wolf can write a kernel (campaign KWC). It
-# is retired when px01's wolf kernel prints its own first light.
+# is retired when pax#3's wolf kernel prints its own first light.
 #
 # What it does, and nothing more: Limine (base revision 6) enters it in
 # 64-bit long mode, in the higher half, on a bootloader stack. It checks

@@ -1,4 +1,4 @@
-/* sig.c — px38, item 2(d): who may signal whom, and what /proc/<pid>
+/* sig.c — pax#46, item 2(d): who may signal whom, and what /proc/<pid>
  * shows to whom. Root starts target processes in chosen states; senders
  * and readers are fresh children that became someone for good.
  *

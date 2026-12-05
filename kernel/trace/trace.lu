@@ -1,4 +1,4 @@
-//! trace — Linux ptrace(2) stops and x86-64 register access (px102).
+//! trace — Linux ptrace(2) stops and x86-64 register access (pax#309).
 //! Clean room: ptrace(2), wait(2), Intel SDM vol. 3A interrupt gates,
 //! vol. 3B chapter 20, and the committed binary-only Linux witnesses.
 use cred
@@ -85,7 +85,7 @@ fn canonical(v: u64) -> bool {
     v < 0x0000800000000000 || v >= 0xffff800000000000
 }
 
-/// Whether user_regs_struct word `i` may hold `v` (R-px102-3: what PAX can
+/// Whether user_regs_struct word `i` may hold `v` (what PAX can
 /// hand back to ring 3). Selectors are Linux's 0x33 and 0x2b; the data
 /// selectors and GS base stay zero; a non-canonical rip or rsp would
 /// fault in the kernel at IRETQ, and fs_base is a user address.
@@ -239,7 +239,7 @@ pub fn call(req: u64, pid: u64, addr: u64, data: u64) -> u64 {
         if sched.trace_tgid(target) == sched.self_pid() || sched.tracer_of(target) != 0 { return EPERM }
         let leader = sched.proc_slot(sched.trace_tgid(target))
         if leader != sched.SLOTS && sched.proc_word(leader, 11) == 1 {
-            // R-px102-4: a job-control stop is not reported to a tracer yet.
+            // A job-control stop is not reported to a tracer yet.
             log.put("ptrace: refused attach of a job-control-stopped process")
             log.end()
             return EIO

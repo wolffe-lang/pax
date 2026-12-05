@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # e2fs — run one of e2fsprogs' programs (mkfs.ext2, e2fsck, debugfs,
-# dumpe2fs) on an image, from a container image pinned by digest (px63):
-# the host's own e2fsprogs is never used, so every host (kasumi, the CI
+# dumpe2fs) on an image, from a container image pinned by digest (pax#132):
+# the host's own e2fsprogs is never used, so every host (the reference desktop, the CI
 # runner) runs the same build, and an image's bytes and a listing's text
 # do not move with the host's distribution.
 #
@@ -20,7 +20,7 @@
 # PAX_ENGINE: podman (default when present) or docker. PAX_E2FS_IMAGE:
 # the image (default docker.io/library/ubuntu@sha256:534baea6…, Ubuntu
 # 24.04, e2fsprogs 1.47.0-2.4~exp1ubuntu4.1, the CI runner's release).
-# Black-box: the programs are run, never read (ruling #22). Exit: the
+# Black-box: the programs are run, never read. Exit: the
 # program's; 2 on a usage or engine error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

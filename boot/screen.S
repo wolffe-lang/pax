@@ -1,4 +1,4 @@
-/* screen.S — the screen's storage and its two block moves (px19).
+/* screen.S — the screen's storage and its two block moves (pax#21).
 
    Listed under `asm` in kernel/wolf.pkg. Module state holds scalars
    only ([mem.static.3]), and kernel/screen is written from interrupt
@@ -10,9 +10,9 @@
                        and geometry, the grid's size, the cursor, the
                        pending wrap, the colours, the escape parser,
                        the UTF-8 decoder, the palette's 16 pixel values,
-                       the counters kernel/screen reports; (px117) the
+                       the counters kernel/screen reports; (pax#346) the
                        mouse modes DECSET chose and the pointer's cell;
-                       (px129) the batch depth and the dirty rows' range
+                       (pax#379) the batch depth and the dirty rows' range
      pax_screen_cells  two 320 x 128 four-byte grids, main then alternate (the
                        glyph's code point in bits 0-7, the foreground
                        colour in bits 8-11, the background in 12-15),
@@ -20,15 +20,15 @@
                        `cols` cells a row
      pax_screen_early  16384 bytes: what the kernel wrote before the
                        screen was attached, replayed onto it at attach
-     pax_screen_front  (px129) one 320 x 128 four-byte grid: what each
+     pax_screen_front  (pax#379) one 320 x 128 four-byte grid: what each
                        cell of the framebuffer shows, the cell's word as
                        drawn with the cursor's bit (30) and the arrow's
                        (31), or all ones when nothing is known
-     pax_screen_dirty  (px129) 128 eight-byte words, one a row: the
+     pax_screen_dirty  (pax#379) 128 eight-byte words, one a row: the
                        first and last column touched since the row was
                        last drawn (first | last << 32; none: first above
                        last)
-     pax_screen_run    (px129) 320 five-word records: a run of cells
+     pax_screen_run    (pax#379) 320 five-word records: a run of cells
                        being drawn, each its glyph's address in the font
                        and its four pixel pairs (or two doubled pixels)
 

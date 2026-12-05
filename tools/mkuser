@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mkuser — build px10's user programs (user/elf/hello.S), px13's
-# (user/elf/ask.S), px14's (user/elf/procs.c) and px18's (user/elf/hold.S)
+# mkuser — build pax#13's user programs (user/elf/hello.S), pax#16's
+# (user/elf/ask.S), pax#17's (user/elf/procs.c) and pax#22's (user/elf/hold.S)
 # into OUTDIR.
 #
 #   tools/mkuser OUTDIR
@@ -17,16 +17,16 @@
 #              whatever -dynamic-linker says); it calls nothing in it
 #   hello32    hello with EI_CLASS (byte 4) set to 1, ELFCLASS32
 #   hello-arm  hello with e_machine (bytes 18-19) set to 183, EM_AARCH64
-#   ask        user/elf/ask.S (px13), -static -no-pie: the console's test
+#   ask        user/elf/ask.S (pax#16), -static -no-pie: the console's test
 #              program (prompts, reads, says what it read)
-#   procs      user/elf/procs.c (px14), C without a libc (-ffreestanding,
+#   procs      user/elf/procs.c (pax#17), C without a libc (-ffreestanding,
 #              no stack protector: nothing sets up its canary), -O1,
 #              -static -no-pie: the process calls' witness
-#   hold       user/elf/hold.S (px18), -static -no-pie: starts a tone on
+#   hold       user/elf/hold.S (pax#22), -static -no-pie: starts a tone on
 #              the console's speaker (KIOCSOUND) and exits with it on
 #   stack-probe user/elf/stack.c, static with the host's libc: touches
 #              256 KiB of its stack and reads RLIMIT_STACK
-#   execdyn    user/elf/execdyn.c (px145), static with the host's libc:
+#   execdyn    user/elf/execdyn.c (pax#441), static with the host's libc:
 #              execve of each path it is given, each errno printed
 # and prints one line per file: `<name> <sha256> <bytes>`. Every link
 # passes --build-id=none, so two builds by one toolchain give one digest.

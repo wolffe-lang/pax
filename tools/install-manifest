@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px93: an install manifest from a stick's archive (user/install/manifest.lu's lines).
+"""pax#296: an install manifest from a stick's archive (user/install/manifest.lu's lines).
 
     tools/install-manifest STICK.img NAME      the baseline for installs made from STICK
     tools/install-manifest --cpio ARCHIVE KERNEL NAME   the same from an archive and its kernel
@@ -8,8 +8,8 @@ The stick's ESP is read with mtools (`mcopy`, a black box): /boot/pax and
 /boot/initramfs.cpio. The archive is the live tree the stick's installer
 copied to the root; its rows are the ones pax-install --upgrade's own walk
 lists (manifest.lu's `listed`): never /home, /root, /dev, /proc, /sys,
-/tmp, /mnt, /lost+found, /usr/share/pax-install, /etc/pax-install or (px106) /etc/shadow; the
-installer-written paths (manifest.lu's `generated_paths`, seven since px112's
+/tmp, /mnt, /lost+found, /usr/share/pax-install, /etc/pax-install or (pax#324) /etc/shadow; the
+installer-written paths (manifest.lu's `generated_paths`, seven since pax#340's
 /etc/burrowd/burrowd_config) marked `g` with digest `-` (their text is the
 install's, not the archive's). The header names the image: the commit in
 /etc/pax-release's kernel row, the kernel's sha256, /etc/pax-release's and
@@ -25,7 +25,7 @@ import tempfile
 
 SKIP = ['/dev', '/proc', '/sys', '/tmp', '/mnt', '/home', '/root', '/lost+found', '/usr/share/pax-install', '/etc/pax-install']
 GENERATED = {'/boot/limine/limine.conf', '/etc/burrowd/burrowd_config', '/etc/fstab', '/etc/group', '/etc/passwd',
-             '/etc/pax-login', '/etc/pax-run'}  # px112: burrowd's, the LAN's on an install
+             '/etc/pax-login', '/etc/pax-run'}  # pax#340: burrowd's, the LAN's on an install
 
 
 def sha(b):
@@ -33,7 +33,7 @@ def sha(b):
 
 
 def listed(path):
-    # px106: /etc/shadow and its writers' files are never an image's (manifest.lu's listed)
+    # pax#324: /etc/shadow and its writers' files are never an image's (manifest.lu's listed)
     if path == '/etc/shadow' or path.startswith('/etc/shadow.pax-'):
         return False
     return path != '/' and not any(path == t or path.startswith(t + '/') for t in SKIP)

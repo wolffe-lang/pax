@@ -1,5 +1,5 @@
 //! panic — the trap hook, the kernel's named faults and the halt
-//! (px01, M-PX1; `fail`, px02).
+//! (pax#3, M-PX1; `fail`, pax#5).
 //!
 //! `wolf_trap` is the freestanding target's one trap hook
 //! ([abi.target.none.hooks]): every trap on either tier calls it with
@@ -13,7 +13,7 @@
 //! A trap inside the hook would re-enter it: the hook's own arithmetic
 //! is bounded by `file_len` and the line, so it cannot overflow, and
 //! there is no recursion guard because the target has no module-level
-//! state to keep one in (KWC kw09).
+//! state to keep one in (KWC wolf-lang#576).
 
 use ipi
 use log
@@ -23,12 +23,12 @@ use serial
 use triage
 
 extern "c" fn pax_halt() -> never
-extern "c" fn pax_ap_stop() -> never // px166: boot/isr.S
-extern "c" fn pax_cli() // px166: boot/isr.S, interrupts off
+extern "c" fn pax_ap_stop() -> never // pax#548: boot/isr.S
+extern "c" fn pax_cli() // pax#548: boot/isr.S, interrupts off
 extern "c" fn pax_rdtsc() -> u64
-extern "c" let pax_panicking: *u64 // px166: boot/isr.S, the first panic's processor + 1
-extern "c" let pax_panic_said: *u64 // px166: boot/isr.S, the print token: 0 before the first's line, 1 free, 2 held
-extern "c" let pax_panic_again: *u64 // px166: boot/isr.S, the first panic's processor's entries again
+extern "c" let pax_panicking: *u64 // pax#548: boot/isr.S, the first panic's processor + 1
+extern "c" let pax_panic_said: *u64 // pax#548: boot/isr.S, the print token: 0 before the first's line, 1 free, 2 held
+extern "c" let pax_panic_again: *u64 // pax#548: boot/isr.S, the first panic's processor's entries again
 
 /// The trap kind's name in `[conf.trap.set]`'s vocabulary.
 pub fn kind_name(kind: int) -> str {
@@ -49,19 +49,19 @@ pub fn kind_name(kind: int) -> str {
 
 /// Halt the CPU for good: interrupts off, `hlt`, forever (io.S).
 pub fn halt() -> never {
-    screen.release() // px129: a write's held drawing, the panic's lines with it
-    serial.drain() // px129: what COM1's transmit ring holds, before the halt
-    triage.halted() // px77d: in triage mode the band says where, then it halts
+    screen.release() // pax#379: a write's held drawing, the panic's lines with it
+    serial.drain() // pax#416: what COM1's transmit ring holds, before the halt
+    triage.halted() // pax#252: in triage mode the band says where, then it halts
     // # Safety: io.S's `cli; hlt` loop; it never returns.
     unsafe { pax_halt() }
 }
 
-/// A fault the kernel itself detects, by name (px02: the frame
+/// A fault the kernel itself detects, by name (pax#5: the frame
 /// allocator's double free and its free of a frame never usable).
 /// Writes `PANIC <what> 0x<v>` (sixteen hex digits) and halts. `-> never`
 /// (wolf 0.2.26, wolf-lang#572): a call needs no value after it.
 pub fn fail(what: str, v: u64) -> never {
-    // px166 (the STOP step): one panic owns the machine. The first to set
+    // pax#548 (the STOP step): one panic owns the machine. The first to set
     // pax_panicking (boot/isr.S) from 0 prints, stops every other processor
     // (kernel/ipi's STOP, without the kernel lock, 100 ms at most, best
     // effort: each one late is named) and halts. A second, on another

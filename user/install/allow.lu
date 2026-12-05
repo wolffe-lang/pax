@@ -1,26 +1,26 @@
-//! The install allow-list, the boot stick and its install log (px78).
+//! The install allow-list, the boot stick and its install log (pax#245).
 //!
 //! pax-install writes only to a disk whose model and serial, as sysfs
 //! gives them (`/sys/block/<disk>/device/{model,serial}`, a virtio disk's
 //! serial at `/sys/block/<disk>/serial`, each trimmed), match a line of
 //! the allow-list: `/pax/install-targets` on the boot stick's ESP
-//! (R-px78-2 A: written from any OS before the boot), or a file named by
+//! (written from any OS before the boot), or a file named by
 //! `--allow-list`. A line is `model=<model> serial=<serial>`; blank lines
 //! and lines that start with `#` say nothing; any other line refuses the
 //! whole list, named by its number. An empty, missing or refused list
 //! refuses every disk and says how to add one. A disk with no serial can
-//! never be listed (a USB disk shows none: Linux's answer, R-px78-1).
+//! never be listed (a USB disk shows none: Linux's answer).
 //!
 //! Refused before the list is read, in this order: the running root, a
 //! mounted disk, a read-only disk and a PAX live medium (a disk whose
 //! partition 1 is a FAT32 volume holding /boot/initramfs.cpio: the stick
-//! this runs from, or a copy of it). R-px78-4: a disk holding partitions
+//! this runs from, or a copy of it). A disk holding partitions
 //! PAX did not write is refused unless listed, and when it is listed the
 //! plan names the partitions the install erases; the stick's default list
-//! names no disk, so kasumi's NVMe (CachyOS) is never a target unless its
+//! names no disk, so the reference desktop's NVMe (CachyOS) is never a target unless its
 //! serial is typed into the file by hand.
 //!
-//! The install log (R-px78-3 A): with no serial console on metal, every
+//! The install log: with no serial console on metal, every
 //! line the installer prints, its answers, the plan, each phase's verdict
 //! and the sha256 of each written partition's first MiB go to the stick's
 //! ESP as `/pax/logs/install-<n>.txt` (n one more than the highest there),
@@ -112,7 +112,7 @@ fn parse_allow_list(text: str, source: str) -> AllowList {
 }
 
 /// Whether model and serial are a line of the list (each exact, the
-/// serial never empty): the model alone never is (px78's first plant).
+/// serial never empty): the model alone never is (pax#245's first plant).
 fn on_list(list: AllowList, model: str, serial: str) -> bool {
     if list.refusal.len != 0 || serial.len == 0 { return false }
     for e in list.entries {

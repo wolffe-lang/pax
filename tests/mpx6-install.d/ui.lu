@@ -19,8 +19,8 @@ fn main() -> int {
             running_root: false,
         },
     ]
-    // px78: the page judges each disk; vda (the running root) is refused
-    // before the list is read, vdb is on it. px78b: vdb has a model, so
+    // pax#245: the page judges each disk; vda (the running root) is refused
+    // before the list is read, vdb is on it. pax#255: vdb has a model, so
     // the one confirmation names it with its serial.
     let list = parse_allow_list("model=Samsung SSD 860 serial=PX71-VDB\n", "ui witness")
     var disks = List[Disk]()
@@ -40,7 +40,7 @@ fn main() -> int {
         })
     }
     var lg = no_log("ui witness: no stick")
-    // px162: ext3 unless the witness is given --ext2-preview, as pax-install
+    // pax#481: ext3 unless the witness is given --ext2-preview, as pax-install
     let a = env_args()
     let profile = if a.len == 1 && a[0] == "--ext2-preview" then PROFILE_EXT2 else PROFILE_EXT3
     let p = guided_plan(mut lg, disks, "test", profile) else |e| { print("UI result {e}"); return 1 }

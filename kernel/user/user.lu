@@ -1,4 +1,4 @@
-//! user — ring 3 (px09, M-PX3's first step): the SYSCALL MSRs, SMEP and
+//! user — ring 3 (pax#12, M-PX3's first step): the SYSCALL MSRs, SMEP and
 //! SMAP, a process's address space, the way in, the system calls and
 //! the faults that kill.
 //!
@@ -7,7 +7,7 @@
 //! SYSCALL; STAR = 0x0013_0008 << 32, so SYSCALL loads CS 0x08 and SS
 //! 0x10 (kernel/gdt's kernel code and data) and SYSRETQ loads CS 0x13 +
 //! 16 = 0x23 and SS 0x13 + 8 = 0x1b (kernel/gdt's user code and data,
-//! kw10 put them in SYSRET's order). The SYSRET base carries the
+//! pax#7 put them in SYSRET's order). The SYSRET base carries the
 //! privilege bits, 3, itself: Intel's SDM (vol. 2, SYSRET) ORs 3 into
 //! both selectors whatever the base holds, but some processors do not
 //! force the privilege bits on SYSRET, and with a base of 0x10 such a
@@ -63,34 +63,34 @@
 //! - anything else: -ENOSYS (38), logged `user: <name> pid <id> syscall
 //!   <n>: -ENOSYS`.
 //!
-//! - `exit_group` (231, px10): ends the process, all of its threads (it
+//! - `exit_group` (231, pax#13): ends the process, all of its threads (it
 //!   has one): `user: <name> pid <id> exit_group <code> after <r> runs`.
 //!
-//! **The Linux calls** (px12, M-PX3: what static glibc programs and
-//! boreutils make, measured by strace on Linux, `notes/px12/`):
+//! **The Linux calls** (pax#15, M-PX3: what static glibc programs and
+//! boreutils make, measured by strace on Linux, pax#15's notes):
 //! - memory (kernel/vm): `brk` (12), `mmap` (9, anonymous private
-//!   only until px62), `munmap` (11), `mprotect` (10);
+//!   only until pax#130), `munmap` (11), `mprotect` (10);
 //! - TLS: `arch_prctl` (158) ARCH_SET_FS / ARCH_GET_FS, the FS base
 //!   kept per thread (kernel/sched, IA32_FS_BASE at every switch);
 //! - files (kernel/files): `read` (0), `pread64` (17), `open` (2),
 //!   `openat` (257), `close` (3), `lseek` (8), `fstat` (5), `stat` (4),
 //!   `lstat` (6), `newfstatat` (262), `statx` (332), `getdents64`
-//!   (217), `ioctl` (16; -ENOTTY but on the console, px13),
+//!   (217), `ioctl` (16; -ENOTTY but on the console, pax#16),
 //!   `getcwd` (79, "/"), `readlinkat`
 //!   (267, nothing is a link); `write` (1) goes to the console for the
 //!   console's descriptors, nowhere for `/dev/null`, -EBADF otherwise;
-//! - the rest: `getrandom` (318; dw02: RDRAND or a named refusal,
+//! - the rest: `getrandom` (318; pax#407: RDRAND or a named refusal,
 //!   GRND_INSECURE RDRAND else the TSC's fold: kernel/random), `clock_
 //!   gettime` (228), `time` (201), `gettimeofday` (96) (the PIT's tick
 //!   count: PAX has no wall clock and no vDSO), `clock_nanosleep` (230)
 //!   and `nanosleep` (35) (the thread sleeps until the tick after the
 //!   deadline, kernel/sched's `sleep_current`), `uname` (63, "PAX"),
 //!   `prctl` (157) PR_GET_NAME, `prlimit64` (302, read-only: the stack
-//!   PAX gives, kernel/files' descriptors, the rest unlimited; px55: the
+//!   PAX gives, kernel/files' descriptors, the rest unlimited; pax#98: the
 //!   core file's soft limit 0, its hard one unlimited, kernel/procfs's
 //!   `rlimit`, the table `/proc/<pid>/limits` reads), `getuid`, `getgid`,
-//!   `geteuid`, `getegid` (0 until px39).
-//! - processes (px14, kernel/process and kernel/sched): `clone` (56),
+//!   `geteuid`, `getegid` (0 until pax#52).
+//! - processes (pax#17, kernel/process and kernel/sched): `clone` (56),
 //!   `clone3` (435) and `vfork` (58) with CLONE_VM|CLONE_VFORK, `execve`
 //!   (59), `wait4` (61), `waitid` (247), `getpid` (39), `getppid` (110),
 //!   `gettid` (186) and `set_tid_address` (218) the pid; `dup` (32),
@@ -100,8 +100,8 @@
 //!   `exit_group` leave `code << 8` for the parent, a fault the
 //!   signal's number (kernel/process's `fault_signal`). A `who` line's
 //!   `pid` is the Linux pid: 1 for the first process, then 2, 3, …
-//! - plumbing (px17, kernel/files, what pelt `3e7516c`'s pipelines,
-//!   redirections and `cd` make on Linux, `notes/px17/`): `pipe` (22),
+//! - plumbing (pax#20, kernel/files, what pelt `3e7516c`'s pipelines,
+//!   redirections and `cd` make on Linux, pax#20's notes): `pipe` (22),
 //!   `pipe2` (293), `socketpair` (53), `sendto` (44), `recvfrom` (45),
 //!   `fcntl` (72), `chdir` (80), `fchdir` (81); `getcwd` (79) answers
 //!   the working directory; `clone` without CLONE_VM is a fork
@@ -111,24 +111,24 @@
 //!   `killed: SIGPIPE` line) when its action is the default and it is
 //!   not blocked and the writer is not pid 1, else answers -EPIPE. A
 //!   process's end closes its descriptors.
-//! - sockets (px22, kernel/socket and kernel/udp: what the UDP witnesses
-//!   make on Linux, `notes/px22/`): `socket` (41), `bind` (49), `connect`
+//! - sockets (pax#25, kernel/socket and kernel/udp: what the UDP witnesses
+//!   make on Linux, pax#25's notes): `socket` (41), `bind` (49), `connect`
 //!   (42), `sendto` (44), `recvfrom` (45), `getsockname` (51),
 //!   `getpeername` (52), `setsockopt` (54), `getsockopt` (55) for
 //!   AF_INET datagram sockets, `listen` (50), `accept` (43) and `accept4`
 //!   (288) answered -EOPNOTSUPP on one; `read` and `write` on a socket
 //!   are `recvfrom` and `sendto` with no address. A receive that must
 //!   wait parks the thread as a pipe's read does, until a datagram or
-//!   the socket's receive timeout. `sendmsg` (46) is not here (px23
-//!   serves `shutdown`, 48). px104, what a C library's resolver
+//!   the socket's receive timeout. `sendmsg` (46) is not here (pax#27
+//!   serves `shutdown`, 48). pax#313, what a C library's resolver
 //!   asks (den and burrow find a host through it): `sendmmsg` (307) on
 //!   an AF_INET datagram socket, `setsockopt`/`getsockopt` of SOL_IP's
 //!   IP_RECVERR, `ioctl` FIONREAD on a datagram socket, and a receive
-//!   with MSG_ERRQUEUE (-EAGAIN: no ICMP error is queued). px127, what
+//!   with MSG_ERRQUEUE (-EAGAIN: no ICMP error is queued). pax#362, what
 //!   musl's resolver asks (a program `wolf build` makes on PAX finds a
 //!   host through it): `recvmsg` (47) on an AF_INET datagram socket.
-//! - threads, futexes and signals (px26, what pelt `b32bebc` and a
-//!   static glibc with pthreads make, `notes/px26/`): `clone`/`clone3`
+//! - threads, futexes and signals (pax#28, what pelt `b32bebc` and a
+//!   static glibc with pthreads make, pax#28's notes): `clone`/`clone3`
 //!   with CLONE_THREAD (kernel/process); `exit` (60) ends the calling
 //!   thread alone while its process has others — its clear-child-tid
 //!   word zeroed and that futex woken — and `exit_group` every thread;
@@ -142,15 +142,15 @@
 //!   write to a pipe with no reader raises SIGPIPE for the writer and
 //!   answers -EPIPE; an exception in ring 3 goes to a handler for its
 //!   signal when the thread has one.
-//! - bu20's boreutils (px26): `readlink` (89) and `readlinkat` answer
+//! - boreutils#25's boreutils (pax#28): `readlink` (89) and `readlinkat` answer
 //!   `/proc/self/exe`; `sendfile` (40), `splice` (275) and
 //!   `copy_file_range` (326) (kernel/files); CLOCK_REALTIME, `time` and
 //!   `gettimeofday` answer the date (kernel/rtc's reading at `start`
 //!   plus the ticks since), the other clocks the ticks.
-//! - the writable tree (px27, kernel/tree and kernel/files: what
+//! - the writable tree (pax#30, kernel/tree and kernel/files: what
 //!   boreutils' `mkdir`, `rmdir`, `rm`, `mv` and `cp`, pelt's
 //!   redirections and lobo's logs and pid file make, and a probe of the
-//!   rest, `notes/px27/`): `mkdir` (83), `mkdirat` (258), `rmdir` (84),
+//!   rest, pax#30's notes): `mkdir` (83), `mkdirat` (258), `rmdir` (84),
 //!   `unlink` (87), `unlinkat` (263), `rename` (82), `renameat` (264),
 //!   `renameat2` (316, no flag), `pwrite64` (18), `truncate` (76),
 //!   `ftruncate` (77), `fsync` (74), `fdatasync` (75), `umask` (95),
@@ -158,11 +158,11 @@
 //!   `openat` create, truncate and open for writing; `write` writes a
 //!   file; `copy_file_range` and `sendfile` copy between files. Refused
 //!   by name: `link`, `linkat`, `symlink`, `symlinkat`, `mknod`,
-//!   `mknodat` (-EPERM; px62 makes FIFOs and files) and `chmod`, `fchmod`, `fchmodat`, `fchmodat2`,
+//!   `mknodat` (-EPERM; pax#130 makes FIFOs and files) and `chmod`, `fchmod`, `fchmodat`, `fchmodat2`,
 //!   `chown`, `fchown`, `lchown`, `fchownat`, `utimensat`, `utimes`,
 //!   `utime` (-EOPNOTSUPP). After a call, kernel/tree's lines: the
 //!   books at every 2500th file removed, and the tree at its cap.
-//! - who the process is (px39, kernel/cred: the first lane of the users
+//! - who the process is (pax#52, kernel/cred: the first lane of the users
 //!   campaign): `getuid` (102), `getgid` (104), `geteuid` (107),
 //!   `getegid` (108) answer the process's own ids, and `setuid` (105),
 //!   `setgid` (106), `setreuid` (113), `setregid` (114), `getgroups`
@@ -171,28 +171,28 @@
 //!   (123) follow Linux's rules for root and for a user; `prctl` answers
 //!   PR_GET_DUMPABLE, PR_GET_KEEPCAPS, PR_GET_SECUREBITS and
 //!   PR_GET_NO_NEW_PRIVS. `capget` and `capset` stay -ENOSYS.
-//! - who a file belongs to (px42, the second lane): a new name is
+//! - who a file belongs to (pax#57, the second lane): a new name is
 //!   stamped with its maker's file-system ids, `chown` (92), `fchown`
 //!   (93), `lchown` (94) and `fchownat` (260) keep any id and follow
 //!   Linux's rule for who may ask (kernel/files' `fchownat`), `stat`
 //!   and `statx` report owners. **No other call asks who the caller
 //!   is**: no file, signal, port or device is refused to anyone on
 //!   that ground yet.
-//! - who may open, run and walk (px43) and who may name, change and
-//!   keep (px44, the fourth lane): kernel/files' class rule decides the
-//!   path calls; px44 adds directory write, the sticky bit, the four
+//! - who may open, run and walk (pax#59) and who may name, change and
+//!   keep (pax#61, the fourth lane): kernel/files' class rule decides the
+//!   path calls; pax#61 adds directory write, the sticky bit, the four
 //!   protected settings, `chmod` and `utimensat` ownership, set-ID bits
 //!   taken by a write, AF_UNIX `connect`, and `fallocate` (285, mode
 //!   0: a file made at least so long). Signals, ports and devices still
 //!   ask nobody (U5).
-//! - job control (px48, kernel/process, kernel/sched, kernel/console):
+//! - job control (pax#72, kernel/process, kernel/sched, kernel/console):
 //!   `setpgid` (109), `getpgrp` (111), `setsid` (112), `getpgid` (121),
 //!   `getsid` (124); the console as a controlling terminal (TIOCSCTTY,
 //!   TIOCNOTTY, TIOCGPGRP, TIOCSPGRP, TIOCGSID) and its background rules
 //!   (a read or write of it the console refuses with `console.JOB_STOP`
 //!   runs again once the caller's group, which it has just signalled, is
 //!   continued); stops and continues; waits by group.
-//! - mappings, FIFOs and locks (px62, pax#127, #128, #108; kernel/vm,
+//! - mappings, FIFOs and locks (pax#130, pax#127, #128, #108; kernel/vm,
 //!   kernel/files, kernel/tree): `mmap` of a regular file (private,
 //!   copied at the first write, or shared with the file and every other
 //!   mapping of it) and of shared memory (MAP_SHARED|MAP_ANONYMOUS,
@@ -204,17 +204,17 @@
 //!   `mremap` says how at its end (`remap_line`).
 //! Every other number is -ENOSYS, logged once per program (`unknown`),
 //! among them `set_robust_list` (273) and `rseq` (334), which glibc
-//! tolerates (px09's hello asks `_sysctl` (156), which Linux answers
+//! tolerates (pax#12's hello asks `_sysctl` (156), which Linux answers
 //! -ENOSYS too). A refusal by name (an mremap flag, a device node, a
 //! fork, a signal sent) is a line
 //! `user: <name> pid <pid> syscall <n>: refused: <why>, -<errno>`. User memory is reached through
 //! kernel/uaccess (the process's own tables walked, then the HHDM).
 //!
-//! **ELF processes** (px10, `exec`; the code is kernel/process's since
-//! px14, which also builds an `execve`'s image the same way): a static
+//! **ELF processes** (pax#13, `exec`; the code is kernel/process's since
+//! pax#17, which also builds an `execve`'s image the same way): a static
 //! x86-64 executable read from the initramfs (kernel/initramfs) and
 //! loaded by kernel/elf into a fresh address space, with a stack of
-//! kernel/process's elf_stack_pages() pages (256; px82: kernel/procfs's
+//! kernel/process's elf_stack_pages() pages (256; pax#224: kernel/procfs's
 //! STACK_LIMIT, its RLIMIT_STACK) below
 //! STACK_TOP (the page below them the guard) holding what the x86-64
 //! psABI §3.4.1 puts on a process's initial stack, from the top down:
@@ -230,7 +230,7 @@
 //! points at argc; every general register is zero (so %rdx, the psABI's
 //! function for atexit, is none); the x87/SSE state is kernel/fpu's
 //! template (FCW 0x037f, MXCSR 0x1f80), Linux's at execve. argv and
-//! envp come from the kernel as space-separated strings, or (px14)
+//! envp come from the kernel as space-separated strings, or (pax#17)
 //! from an `execve` caller's vectors. A refusal
 //! (no such file, not a static x86-64 ELF: kernel/elf's names) is a
 //! line `user: exec <path>: refused: <why>`, and nothing of the space
@@ -240,11 +240,11 @@
 //! frame's CS has RPL 3, except #DF and #MC, which stay kernel panics):
 //! `user: <name> pid <id> killed: <exception> vector <v> error 0x<e> rip
 //! 0x<r>[ cr2 0x<a>] after <r> runs`, and the thread ends as `exit` ends
-//! it (px14: its parent's wait reads the signal); the kernel resumes the
+//! it (pax#17: its parent's wait reads the signal); the kernel resumes the
 //! next thread.
 //!
 //! Every word of the frame is read and written at its index (boot/isr.S's
-//! 22 words), volatile, the scheduler's rule since px07 (wolf 0.2.26's
+//! 22 words), volatile, the scheduler's rule since pax#9 (wolf 0.2.26's
 //! `f[0].rax = v`, wolf-lang#577, is an ordinary access, which the
 //! compiler may merge or move). State the handlers write is in boot/user.S's
 //! `pax_syscall_state`, read volatile, not in module `var`s
@@ -345,13 +345,13 @@ const NEG_ENOSYS: u64 = 0xffffffffffffffda // -38
 const U_TICKS: u64 = 2
 const U_SMAP: u64 = 3
 const U_SMEP: u64 = 4
-const U_LAST_EXIT: u64 = 5 // px13: the last exit's status + 1 (0: none yet)
-const U_EPOCH: u64 = 6 // px26: CLOCK_REALTIME at tick 0, in seconds (kernel/rtc)
-const U_BUS: u64 = 7 // px62: 1 when the page fault `fault_in` just answered was a mapping's page past its file's end (SIGBUS), until `kill` takes it
+const U_LAST_EXIT: u64 = 5 // pax#16: the last exit's status + 1 (0: none yet)
+const U_EPOCH: u64 = 6 // pax#28: CLOCK_REALTIME at tick 0, in seconds (kernel/rtc)
+const U_BUS: u64 = 7 // pax#130: 1 when the page fault `fault_in` just answered was a mapping's page past its file's end (SIGBUS), until `kill` takes it
 
 // boot/isr.S's frame, as word indices.
 const W_R10: u64 = 5
-const W_R9: u64 = 6 // px17: recvfrom's and sendto's sixth argument
+const W_R9: u64 = 6 // pax#20: recvfrom's and sendto's sixth argument
 const W_R8: u64 = 7
 const W_RDI: u64 = 9
 const W_RSI: u64 = 10
@@ -421,10 +421,10 @@ fn code_pages(p: u64) -> u64 {
 
 /// Turn on SYSCALL (EFER.SCE, STAR, LSTAR, FMASK) and, when the CPU has
 /// them, SMEP and SMAP; and read `quiet` from the kernel command line
-/// (px15, kernel/log).
+/// (pax#18, kernel/log).
 pub fn start() {
     log.set_quiet(boot_info.cmdline_has("quiet"))
-    // px130: `loglevel=N` (bootparam(7)): the console level from the start,
+    // pax#397: `loglevel=N` (bootparam(7)): the console level from the start,
     // one digit, which `quiet` then leaves as it is.
     let (lv, ll) = boot_info.cmdline_value("loglevel")
     if ll == 1 {
@@ -461,11 +461,11 @@ pub fn start() {
         put_state(U_SMAP, smap)
         put_state(U_TICKS, 0)
     }
-    // px26: the wall clock, read once: the date now less the ticks so far.
+    // pax#28: the wall clock, read once: the date now less the ticks so far.
     let wall = rtc.read()
     let up = timer.ticks() * NS_PER_TICK / NS_PER_SEC
     put_state(U_EPOCH, if wall > up { wall - up } else { 0 })
-    tree.start() // px27: the file tree, before the first program and the first frame count
+    tree.start() // pax#30: the file tree, before the first program and the first frame count
 }
 
 fn bit(v: u64, b: u64) -> int {
@@ -568,11 +568,11 @@ pub fn load(p: u64) -> u64 {
 /// `user: <name> pid <id> cr3 0x<c> code 0x<CODE> <n> pages r-x, stack 0x<lo> to 0x<TOP> rw- nx, guard 0x<g>, kernel half <s> of <k> entries shared`.
 pub fn describe(p: u64, id: u64, cr3: u64) {
     let lo = STACK_TOP - STACK_PAGES * PAGE
-    log.at(log.INFO) // px130: a program's ordinary life: kept, off a quiet screen
+    log.at(log.INFO) // pax#397: a program's ordinary life: kept, off a quiet screen
     log.put("user: ")
     log.put(name(p))
     log.put(" pid ")
-    log.dec(sched.pid_of(id) as int) // px14: the Linux pid
+    log.dec(sched.pid_of(id) as int) // pax#17: the Linux pid
     log.put(" cr3 ")
     log.hex(cr3)
     log.put(" code ")
@@ -603,7 +603,7 @@ export fn pax_user_thread(p: u64) {
     let elf = sched.self_prog() == sched.ELF_PROG
     let rip = if elf { sched.self_exec(0) } else { CODE }
     let rsp = if elf { sched.self_exec(1) } else { STACK_TOP }
-    // px166: IF clear first, so no interrupt finds the lock half given
+    // pax#548: IF clear first, so no interrupt finds the lock half given
     // back; an idle processor sent RESCHED while threads wait (as at every
     // release, kernel/sched's `share`); the ambient slot parked in this
     // thread; then the lock given back (at once: this is the new thread's
@@ -626,16 +626,16 @@ export fn pax_user_thread(p: u64) {
     panic.fail("user: pax_enter_user returned, slot ", p)
 }
 
-/// px166: whether the frame at `f` is one boot/isr.S's common path hands
+/// pax#548: whether the frame at `f` is one boot/isr.S's common path hands
 /// to kernel code after `pax_interrupt` returns it (vector 0x102, a
 /// stopped system call's continuation; 0x103, a creation or exec event's
-/// finish, px102): the kernel lock stays held for that code.
+/// finish, pax#309): the kernel lock stays held for that code.
 pub fn continues(f: u64) -> bool {
     let v = word(f, W_VECTOR)
     v == 0x102 || v == 0x103
 }
 
-/// px166: a continuation (vector 0x102 or 0x103) runs only with the kernel
+/// pax#548: a continuation (vector 0x102 or 0x103) runs only with the kernel
 /// lock `hand_back` kept for it: `continues` tests exactly the two vectors
 /// boot/isr.S's common path sends to a continuation. A continuation reached
 /// without the lock (the two tests disagreeing) is named, not run unlocked.
@@ -645,7 +645,7 @@ fn held_for_continuation(f: u64) {
     }
 }
 
-/// px166: the kernel lock on the way out (kernel/klock), for the frame
+/// pax#548: the kernel lock on the way out (kernel/klock), for the frame
 /// `h` about to be resumed, which is returned. A continuation (above) or
 /// any other ring-0 frame that is not the idle loop keeps it, one level
 /// up; a frame that resumes ring 3, by IRETQ or by SYSRETQ (vector 0x100),
@@ -672,7 +672,7 @@ pub fn from_user(f: u64) -> bool {
 }
 
 /// The status the last program to exit gave `exit` or `exit_group`
-/// plus one; 0 when none has (px13: kmain_console says how init ended).
+/// plus one; 0 when none has (pax#16: kmain_console says how init ended).
 pub fn last_exit() -> u64 {
     state(U_LAST_EXIT)
 }
@@ -699,16 +699,16 @@ fn num(n: u64) {
 }
 
 /// `user: <name> pid <id>`, for the running thread (kernel/process's,
-/// since px26: kernel/signal writes it too).
+/// since pax#28: kernel/signal writes it too).
 fn who() {
     process.who()
 }
 
-/// px96: whether a program's ordinary errno gets a console line, the
+/// pax#295: whether a program's ordinary errno gets a console line, the
 /// `write`'s `write fd <F>: -EBADF` (a closed descriptor, or one opened
 /// to read) and `write fd <F> buf 0x<b> len <L>: -EFAULT` (a buffer it
 /// cannot read): not when the console is quiet, as its exec and exit
-/// get none (px15). The program has its errno; a quiet console is the
+/// get none (pax#18). The program has its errno; a quiet console is the
 /// user's. A refusal by name, a fault that kills, a panic still print.
 fn errno_lines() -> bool {
     !log.quiet()
@@ -722,24 +722,24 @@ fn runs_tail() {
 }
 
 /// Whether every page of [buf, buf + len) (len > 0) is user-readable in
-/// the live tables, the whole range below 0x800000000000 (px34:
+/// the live tables, the whole range below 0x800000000000 (pax#37:
 /// kernel/uaccess's answer, which backs a page of a MAP_NORESERVE range
 /// the program has not touched yet).
 fn readable(buf: u64, len: u64) -> bool {
     uaccess.readable(paging.live(), buf, len)
 }
 
-/// px34: a page fault in ring 3 at `cr2` with error code `err`: true
+/// pax#37: a page fault in ring 3 at `cr2` with error code `err`: true
 /// when it was a page of a MAP_NORESERVE range not yet backed, now
 /// backed (the faulting instruction runs again), false when it is the
-/// program's to die of (kernel/interrupts). px62: or a page of a file's
+/// program's to die of (kernel/interrupts). pax#130: or a page of a file's
 /// mapping filled, or a private one's page copied at its first write
 /// (kernel/vm's `fault`; error code bit 1 is a write); a page past its
 /// file's end is SIGBUS (U_BUS, for `kill`).
 pub fn fault_in(cr2: u64, err: u64) -> bool {
-    // px166: with the error code whole: a fault on a page another processor
+    // pax#548: with the error code whole: a fault on a page another processor
     // made present meanwhile runs again (kernel/vm's `fault_trap`).
-    // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
+    // pax#589 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
     let (w, saved) = sched.mm_take(sched.self_slot())
     if w == 0 {
@@ -753,7 +753,7 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     r == vm.F_OK
 }
 
-/// px62: `mmap(addr, len, prot, flags, fd, off)`: anonymous memory, or
+/// pax#130: `mmap(addr, len, prot, flags, fd, off)`: anonymous memory, or
 /// what descriptor `fd` names (kernel/files' `map_target`): a file of
 /// the tree (kernel/vm's `mmap_file`), /dev/zero (anonymous memory), or
 /// -errno (-EBADF, -ENODEV for what cannot be mapped). An offset off a
@@ -775,12 +775,12 @@ fn mmap_call_held(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64,
     vm.mmap_file(a, pml4, addr, len, prot, flags, ino, off, acc)
 }
 
-/// px166 (stage 3a, unit 2, amendments 11 and 12): the most times a memory
+/// pax#589 (stage 3a, unit 2, amendments 11 and 12): the most times a memory
 /// call's entry gives the kernel lock back to wait for its busy mm word
 /// before it waits under the lock instead (`mm_take_entry`).
 const ENTRY_ROUNDS: u64 = 4
 
-/// px166 (stage 3a, unit 2, amendments 11-13): a memory call's mm word,
+/// pax#589 (stage 3a, unit 2, amendments 11-13): a memory call's mm word,
 /// taken with no wait for it under the kernel lock: tried (kernel/sched's
 /// `mm_try`); while another processor holds it, or it is reserved for
 /// another thread's entry (amendment 13: a busy word is reserved for its
@@ -808,7 +808,7 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
     sched.mm_take_last(sched.self_slot())
 }
 
-/// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
+/// pax#589 (stage 3a, unit 2; pax#589's notes): `brk`, anonymous `mmap`,
 /// `munmap` and `mprotect`, holding the space's mm word (`mm_take_entry`,
 /// under the kernel lock). The fallback rule, decided once under
 /// both: the call leaves the kernel lock when the caller owns its space (a
@@ -824,17 +824,17 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
     if w == 0 {
         return NEG_EINTR
     }
-    // mremap, msync, madvise and a file's or /dev/zero's mmap (px62) stay under the kernel lock, holding the word
+    // mremap, msync, madvise and a file's or /dev/zero's mmap (pax#130) stay under the kernel lock, holding the word
     if nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE || (nr == SYS_MMAP && a3 & MAP_ANON_BIT == 0) {
         var k: u64 = 0
         if nr == SYS_MREMAP {
-            k = vm.mremap(a, pml4, a0, a1, a2, a3) // px62
+            k = vm.mremap(a, pml4, a0, a1, a2, a3) // pax#130
         } else if nr == SYS_MSYNC {
-            k = vm.msync(a, pml4, a0, a1, a2) // px62
+            k = vm.msync(a, pml4, a0, a1, a2) // pax#130
         } else if nr == SYS_MADVISE {
-            k = vm.madvise(a, pml4, a0, a1, a2) // px26
+            k = vm.madvise(a, pml4, a0, a1, a2) // pax#28
         } else {
-            k = mmap_call_held(a, pml4, a0, a1, a2, a3, a4, a5) // px62: files and shared memory too
+            k = mmap_call_held(a, pml4, a0, a1, a2, a3, a4, a5) // pax#130: files and shared memory too
         }
         sched.mm_give(w, saved)
         return k
@@ -867,17 +867,17 @@ fn mem_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: 
     r
 }
 
-/// px62: a process's mremap census, said once at its end when it made
+/// pax#130: a process's mremap census, said once at its end when it made
 /// any: `user: <name> pid <n> mremap: <c> served, <g> grown in place,
 /// <m> moved` (kernel/vm's counts; nothing when the console is quiet).
 fn remap_line() {
-    let (w, saved) = sched.mm_take_end(sched.self_slot()) // px166 (stage 3a, unit 2): the area's vm words
+    let (w, saved) = sched.mm_take_end(sched.self_slot()) // pax#589 (stage 3a, unit 2): the area's vm words
     let (c, g, m) = vm.remap_census(area())
     sched.mm_give(w, saved)
     if c == 0 || log.quiet() {
         return
     }
-    log.at(log.INFO) // px130: a program's ordinary life: kept, off a quiet screen
+    log.at(log.INFO) // pax#397: a program's ordinary life: kept, off a quiet screen
     who()
     log.put(" mremap: ")
     log.dec(c as int)
@@ -892,17 +892,17 @@ fn remap_line() {
 /// `write(fd, buf, len)`: the result for %rax. The console's descriptors
 /// (0-2 and any opened on `/dev/stdout`, `/dev/stderr`, `/dev/stdin`)
 /// send the bytes to the serial console; `/dev/null` swallows them; a
-/// pipe, a socket, (px27) a file of the tree and (px79) a block device's
+/// pipe, a socket, (pax#30) a file of the tree and (pax#168) a block device's
 /// node take them; anything else (closed, opened to read) is -EBADF.
 /// -EBADF and a console write's -EFAULT say so on the console unless it
-/// is quiet (px96, `errno_lines`).
+/// is quiet (pax#295, `errno_lines`).
 fn write(fd: u64, buf: u64, len: u64) -> u64 {
     if socket.is_inet(area(), fd) {
-        return socket.sendto(area(), paging.live(), fd, buf, len, 0, 0, 0) // px22
+        return socket.sendto(area(), paging.live(), fd, buf, len, 0, 0, 0) // pax#25
     }
     let t = files.write_target(area(), fd)
     if t == 1 {
-        // px48: a background writer of its controlling terminal under
+        // pax#72: a background writer of its controlling terminal under
         // TOSTOP is sent SIGTTOU (or told -EIO): kernel/console's `job`.
         let j = console.job(console.CON, console.J_WRITE)
         if j != 0 {
@@ -911,7 +911,7 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
     }
     if t == 2 {
         if errno_lines() {
-            log.at(log.INFO) // px130
+            log.at(log.INFO) // pax#397
             who()
             log.put(" write fd ")
             num(fd)
@@ -921,43 +921,43 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
         return NEG_EBADF
     }
     if t == 3 {
-        return files.pipe_write(area(), paging.live(), fd, buf, len, false) // px17
+        return files.pipe_write(area(), paging.live(), fd, buf, len, false) // pax#20
     }
     if t == 4 {
-        return files.file_write(area(), paging.live(), fd, buf, len) // px27
+        return files.file_write(area(), paging.live(), fd, buf, len) // pax#30
     }
     if t == 5 {
-        return files.event_write(area(), paging.live(), fd, buf, len) // px24: an eventfd
+        return files.event_write(area(), paging.live(), fd, buf, len) // pax#31: an eventfd
     }
     if t == 6 {
-        return NEG_EINVAL // px24: an epoll descriptor is not written
+        return NEG_EINVAL // pax#31: an epoll descriptor is not written
     }
     if t == 7 {
-        // px30: /dev/dsp; a full queue answers WAIT (the call waits like
+        // pax#35: /dev/dsp; a full queue answers WAIT (the call waits like
         // a full pipe's writer and runs again) or -EAGAIN.
         return sound.write(paging.live(), buf, len, files.nonblocking(area(), fd))
     }
     if t == 8 {
-        return NEG_ENOSPC // px45: /dev/full
+        return NEG_ENOSPC // pax#64: /dev/full
     }
     if t == 9 {
-        return files.blk_write(area(), paging.live(), fd, buf, len) // px79: a block device's node
+        return files.blk_write(area(), paging.live(), fd, buf, len) // pax#168: a block device's node
     }
     if t == 10 {
-        return files.pty_write(area(), paging.live(), fd, buf, len) // px111: a pty's master or slave
+        return files.pty_write(area(), paging.live(), fd, buf, len) // pax#342: a pty's master or slave
     }
     if t == 11 {
-        return files.kmsg_write(paging.live(), buf, len) // px130: /dev/kmsg, a record
+        return files.kmsg_write(paging.live(), buf, len) // pax#397: /dev/kmsg, a record
     }
     if t == 12 {
-        return files.setting_write(area(), paging.live(), fd, buf, len) // px130: dmesg_restrict, printk
+        return files.setting_write(area(), paging.live(), fd, buf, len) // pax#397: dmesg_restrict, printk
     }
     if t == 0 || len == 0 {
         return len
     }
     if !readable(buf, len) {
         if errno_lines() {
-            log.at(log.INFO) // px130
+            log.at(log.INFO) // pax#397
             who()
             log.put(" write fd ")
             num(fd)
@@ -971,7 +971,7 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
         return NEG_EFAULT
     }
     let smap = state(U_SMAP)
-    // px129: the screen draws what the write leaves once, at its end; the
+    // pax#379: the screen draws what the write leaves once, at its end; the
     // output processing is read once (nothing changes it inside the write).
     screen.batch_begin()
     let nl = console.onlcr(console.CON)
@@ -985,12 +985,12 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
         if b == 10 && nl {
             serial.put_tty(13)
         }
-        serial.put_tty((b & 0xff) as u8) // px129: never waits on COM1, which gets it only while mirrored
+        serial.put_tty((b & 0xff) as u8) // pax#416: never waits on COM1, which gets it only while mirrored
         i += 1
     }
     screen.batch_end()
-    console.after_write() // px117: a mouse mode set here is this process's
-    // px59: a query among the bytes (DA1, the cursor's position) has
+    console.after_write() // pax#346: a mouse mode set here is this process's
+    // pax#117: a query among the bytes (DA1, the cursor's position) has
     // the screen's answer typed now, as a Linux VT answers inside the
     // write; a reader already waiting is woken.
     if console.answered() {
@@ -999,7 +999,7 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
     len
 }
 
-/// px24: `writev(fd, iov, iovcnt)` (`readv(2)`): the parts written one
+/// pax#31: `writev(fd, iov, iovcnt)` (`readv(2)`): the parts written one
 /// after another as `write` writes each, and the bytes taken in all.
 /// lobo sends a response's head and its body this way. A part that
 /// must wait ends the call with what the earlier parts and that part
@@ -1030,11 +1030,11 @@ fn writev(fd: u64, iov: u64, cnt: u64) -> u64 {
         sum += l
         i += 1
     }
-    // px34: to a SOCK_SEQPACKET socket the parts are one message.
+    // pax#37: to a SOCK_SEQPACKET socket the parts are one message.
     if files.is_msg(area(), fd) {
         return files.msg_writev(area(), pml4, fd, iov, cnt, sum)
     }
-    // px130: to /dev/kmsg the parts are one record.
+    // pax#397: to /dev/kmsg the parts are one record.
     if files.write_target(area(), fd) == 11 {
         return files.kmsg_writev(pml4, iov, cnt, sum)
     }
@@ -1046,7 +1046,7 @@ fn writev(fd: u64, iov: u64, cnt: u64) -> u64 {
         if files.nonblocking(area(), fd) {
             return NEG_EAGAIN
         }
-        files.wait_room(area(), fd) // px159: it waits for that buffer's room
+        files.wait_room(area(), fd) // pax#475: it waits for that buffer's room
         return files.WAIT
     }
     var total: u64 = 0
@@ -1077,9 +1077,9 @@ fn writev(fd: u64, iov: u64, cnt: u64) -> u64 {
     total
 }
 
-// --- the Linux calls (px12) --------------------------------------------------
+// --- the Linux calls (pax#15) --------------------------------------------------
 
-// Linux's numbers (syscall_64.tbl), px12's.
+// Linux's numbers (syscall_64.tbl), pax#15's.
 const SYS_READ: u64 = 0
 const SYS_OPEN: u64 = 2
 const SYS_CLOSE: u64 = 3
@@ -1089,10 +1089,10 @@ const SYS_LSTAT: u64 = 6
 const SYS_LSEEK: u64 = 8
 const SYS_MMAP: u64 = 9
 const SYS_MPROTECT: u64 = 10
-const SYS_MREMAP: u64 = 25 // px62
-const SYS_MSYNC: u64 = 26 // px62
-const MAP_ANON_BIT: u64 = 0x20 // px62: MAP_ANONYMOUS (uapi asm-generic/mman-common.h)
-// px166 (stage 3a, unit 2): the fallback rule's flags (uapi asm-generic/mman-common.h and linux/mman.h): the type
+const SYS_MREMAP: u64 = 25 // pax#130
+const SYS_MSYNC: u64 = 26 // pax#130
+const MAP_ANON_BIT: u64 = 0x20 // pax#130: MAP_ANONYMOUS (uapi asm-generic/mman-common.h)
+// pax#589 (stage 3a, unit 2): the fallback rule's flags (uapi asm-generic/mman-common.h and linux/mman.h): the type
 // (MAP_SHARED 1, MAP_PRIVATE 2, MAP_SHARED_VALIDATE 3), MAP_FIXED and MAP_FIXED_NOREPLACE
 const MAP_TYPE_BITS: u64 = 0x0f
 const MAP_PRIVATE_TYPE: u64 = 0x02
@@ -1102,14 +1102,14 @@ const SYS_BRK: u64 = 12
 const SYS_IOCTL: u64 = 16
 const SYS_PREAD64: u64 = 17
 const SYS_NANOSLEEP: u64 = 35
-const SYS_RESTART_SYSCALL: u64 = 219 // px102
+const SYS_RESTART_SYSCALL: u64 = 219 // pax#309
 const NEG_EINTR: u64 = 0xfffffffffffffffc // -4
 const NEG_ETIMEDOUT: u64 = 0xffffffffffffff92 // -110
 const SYS_UNAME: u64 = 63
 const SYS_GETCWD: u64 = 79
 const SYS_GETTIMEOFDAY: u64 = 96
 const SYS_GETUID: u64 = 102
-const SYS_SYSLOG: u64 = 103 // px130
+const SYS_SYSLOG: u64 = 103 // pax#397
 const SYS_GETGID: u64 = 104
 const SYS_GETEUID: u64 = 107
 const SYS_GETEGID: u64 = 108
@@ -1127,21 +1127,21 @@ const SYS_READLINKAT: u64 = 267
 const SYS_PRLIMIT64: u64 = 302
 const SYS_GETRANDOM: u64 = 318
 const SYS_STATX: u64 = 332
-// px14: processes.
+// pax#17: processes.
 const SYS_RT_SIGACTION: u64 = 13
 const SYS_RT_SIGPROCMASK: u64 = 14
 const SYS_DUP: u64 = 32
 const SYS_DUP2: u64 = 33
 const SYS_GETPID: u64 = 39
 const SYS_CLONE: u64 = 56
-const SYS_FORK: u64 = 57 // px88: musl's fork()
+const SYS_FORK: u64 = 57 // pax#275: musl's fork()
 const SYS_VFORK: u64 = 58
 const SYS_EXECVE: u64 = 59
-const SYS_EXECVEAT: u64 = 322 // px56
+const SYS_EXECVEAT: u64 = 322 // pax#105
 const SYS_WAIT4: u64 = 61
 const SYS_KILL: u64 = 62
 const SYS_GETPPID: u64 = 110
-const SYS_SETPGID: u64 = 109 // px48
+const SYS_SETPGID: u64 = 109 // pax#72
 const SYS_GETPGRP: u64 = 111
 const SYS_SETSID: u64 = 112
 const SYS_GETPGID: u64 = 121
@@ -1152,7 +1152,7 @@ const SYS_WAITID: u64 = 247
 const SYS_DUP3: u64 = 292
 const SYS_CLONE3: u64 = 435
 const O_CLOEXEC: u64 = 0x80000
-// px17: plumbing.
+// pax#20: plumbing.
 const SYS_PIPE: u64 = 22
 const SYS_SENDTO: u64 = 44
 const SYS_RECVFROM: u64 = 45
@@ -1162,42 +1162,42 @@ const SYS_CHDIR: u64 = 80
 const SYS_FCHDIR: u64 = 81
 const SYS_PIPE2: u64 = 293
 const MSG_NOSIGNAL: u64 = 0x4000
-// px22: AF_INET datagram sockets (kernel/socket).
+// pax#25: AF_INET datagram sockets (kernel/socket).
 const SYS_SOCKET: u64 = 41
 const SYS_CONNECT: u64 = 42
 const SYS_ACCEPT: u64 = 43
 const SYS_BIND: u64 = 49
-const SYS_SHUTDOWN: u64 = 48 // px23
+const SYS_SHUTDOWN: u64 = 48 // pax#27
 const SYS_LISTEN: u64 = 50
 const SYS_GETSOCKNAME: u64 = 51
 const SYS_GETPEERNAME: u64 = 52
 const SYS_SETSOCKOPT: u64 = 54
 const SYS_GETSOCKOPT: u64 = 55
 const SYS_ACCEPT4: u64 = 288
-const SYS_SENDMMSG: u64 = 307 // px104: a C library resolver's questions
-const SYS_RECVMSG: u64 = 47 // px127: musl's resolver's answers
-const FIONREAD: u64 = 0x541b // px104: on a datagram socket (udp(7))
-// px26: threads, futexes and signals.
+const SYS_SENDMMSG: u64 = 307 // pax#313: a C library resolver's questions
+const SYS_RECVMSG: u64 = 47 // pax#362: musl's resolver's answers
+const FIONREAD: u64 = 0x541b // pax#313: on a datagram socket (udp(7))
+// pax#28: threads, futexes and signals.
 const SYS_RT_SIGRETURN: u64 = 15
 const SYS_SCHED_YIELD: u64 = 24
 const SYS_MADVISE: u64 = 28
 const SYS_RT_SIGPENDING: u64 = 127
 const SYS_FUTEX: u64 = 202
 const PR_SET_NAME: u64 = 15
-// px26: what bu20's boreutils ask.
+// pax#28: what boreutils#25's boreutils ask.
 const SYS_SENDFILE: u64 = 40
 const SYS_READLINK: u64 = 89
 const SYS_SPLICE: u64 = 275
 const SYS_COPY_FILE_RANGE: u64 = 326
-// px27: the writable tree.
+// pax#30: the writable tree.
 const SYS_PWRITE64: u64 = 18
 const SYS_ACCESS: u64 = 21
 const SYS_FSYNC: u64 = 74
-const SYS_FLOCK: u64 = 73 // px62
+const SYS_FLOCK: u64 = 73 // pax#130
 const SYS_FDATASYNC: u64 = 75
 const SYS_TRUNCATE: u64 = 76
 const SYS_FTRUNCATE: u64 = 77
-const SYS_FALLOCATE: u64 = 285 // px44
+const SYS_FALLOCATE: u64 = 285 // pax#61
 const SYS_RENAME: u64 = 82
 const SYS_MKDIR: u64 = 83
 const SYS_RMDIR: u64 = 84
@@ -1226,9 +1226,9 @@ const SYS_UTIMENSAT: u64 = 280
 const SYS_RENAMEAT2: u64 = 316
 const SYS_FACCESSAT2: u64 = 439
 const SYS_FCHMODAT2: u64 = 452
-// px45: priority, the scheduler, and root's calls.
+// pax#64: priority, the scheduler, and root's calls.
 const SYS_GETPRIORITY: u64 = 140
-const SYS_GETRUSAGE: u64 = 98 // px88
+const SYS_GETRUSAGE: u64 = 98 // pax#275
 const SYS_SETPRIORITY: u64 = 141
 const SYS_SCHED_SETSCHEDULER: u64 = 144
 const SYS_SCHED_GETSCHEDULER: u64 = 145
@@ -1237,12 +1237,12 @@ const SYS_SETTIMEOFDAY: u64 = 164
 const SYS_MOUNT: u64 = 165
 const SYS_UMOUNT2: u64 = 166
 const SYS_REBOOT: u64 = 169
-// px63: the disk's calls.
+// pax#132: the disk's calls.
 const SYS_STATFS: u64 = 137
 const SYS_FSTATFS: u64 = 138
 const SYS_SYNC: u64 = 162
 const SYS_SYNCFS: u64 = 306
-// px63: reboot(2)'s magic and commands (uapi linux/reboot.h).
+// pax#132: reboot(2)'s magic and commands (uapi linux/reboot.h).
 const REBOOT_MAGIC1: u64 = 0xfee1dead
 const REBOOT_MAGIC2: u64 = 672274793
 const REBOOT_MAGIC2A: u64 = 85072278
@@ -1257,7 +1257,7 @@ const SYS_SETHOSTNAME: u64 = 170
 const SYS_SETDOMAINNAME: u64 = 171
 const SYS_CLOCK_SETTIME: u64 = 227
 const AT_REMOVEDIR: u64 = 0x200
-// px39: the credentials (kernel/cred): the twelve numbers px38's traces
+// pax#52: the credentials (kernel/cred): the twelve numbers pax#46's traces
 // and probes hold.
 const SYS_SETUID: u64 = 105
 const SYS_SETGID: u64 = 106
@@ -1272,18 +1272,18 @@ const SYS_GETRESGID: u64 = 120
 const SYS_SETFSUID: u64 = 122
 const SYS_SETFSGID: u64 = 123
 const PR_GET_DUMPABLE: u64 = 3 // uapi linux/prctl.h
-const PR_SET_DUMPABLE: u64 = 4 // px50
+const PR_SET_DUMPABLE: u64 = 4 // pax#81
 const PR_GET_KEEPCAPS: u64 = 7
 const PR_GET_SECUREBITS: u64 = 27
-const PR_SET_NO_NEW_PRIVS: u64 = 38 // px103
+const PR_SET_NO_NEW_PRIVS: u64 = 38 // pax#311
 const PR_GET_NO_NEW_PRIVS: u64 = 39
-// px24: readiness, and the rest wolf's hosted runtime and lobo ask.
+// pax#31: readiness, and the rest wolf's hosted runtime and lobo ask.
 const SYS_POLL: u64 = 7
 const SYS_WRITEV: u64 = 20
 const SYS_SIGALTSTACK: u64 = 131
-const SYS_RT_SIGSUSPEND: u64 = 130 // px48: an Almquist shell's `wait`
-const SYS_PAUSE: u64 = 34 // px49 (pax#73)
-const SYS_SCHED_SETAFFINITY: u64 = 203 // px166: accepted and ignored (kernel/ready)
+const SYS_RT_SIGSUSPEND: u64 = 130 // pax#72: an Almquist shell's `wait`
+const SYS_PAUSE: u64 = 34 // pax#77 (pax#73)
+const SYS_SCHED_SETAFFINITY: u64 = 203 // pax#548: accepted and ignored (kernel/ready)
 const SYS_SCHED_GETAFFINITY: u64 = 204
 const SYS_EPOLL_WAIT: u64 = 232
 const SYS_EPOLL_CTL: u64 = 233
@@ -1295,10 +1295,10 @@ const NEG_EAGAIN: u64 = 0xfffffffffffffff5 // -11
 const GRND_NONBLOCK: u64 = 1 // uapi linux/random.h
 const GRND_RANDOM: u64 = 2
 const GRND_INSECURE: u64 = 4
-const NEG_EIO: u64 = 0xfffffffffffffffb // -5 (dw02: RDRAND failed)
+const NEG_EIO: u64 = 0xfffffffffffffffb // -5 (pax#407: RDRAND failed)
 
 const NEG_EPERM: u64 = 0xffffffffffffffff // -1
-const NEG_ENOSPC: u64 = 0xffffffffffffffe4 // -28 (px45: /dev/full)
+const NEG_ENOSPC: u64 = 0xffffffffffffffe4 // -28 (pax#64: /dev/full)
 const NEG_ESRCH: u64 = 0xfffffffffffffffd // -3
 const NEG_EINVAL: u64 = 0xffffffffffffffea // -22
 const AT_FDCWD: u64 = 0xffffff9c // -100, as an int (`int32`)
@@ -1312,7 +1312,7 @@ const NS_PER_SEC: u64 = 1000000000
 // tick; CLOCK_* read the tick count, so they advance 10 ms at a time.
 const NS_PER_TICK: u64 = 10000151
 const GETRANDOM_MAX: u64 = 0x1ffffff // Linux's per-call cap, 33554431
-const GETRANDOM_CHUNK: u64 = 16384 // px131: getrandom(2)'s bytes a call
+const GETRANDOM_CHUNK: u64 = 16384 // pax#399: getrandom(2)'s bytes a call
 
 // The area's words kernel/user keeps: the calls already logged (one bit
 // each for 0-511), and the refusal word kernel/vm and kernel/files set.
@@ -1336,7 +1336,7 @@ fn put_aword(i: u64, v: u64) {
 
 /// `user: <name> pid <id> syscall <n>: -ENOSYS`, once per process and
 /// number (numbers past 511 every time); nothing when the console is
-/// quiet (px15).
+/// quiet (pax#18).
 fn unknown(nr: u64) {
     if nr < 512 {
         let w = A_LOGGED + nr / 64
@@ -1349,7 +1349,7 @@ fn unknown(nr: u64) {
     if log.quiet() {
         return
     }
-    log.at(log.INFO) // px130: a program's ordinary life: kept, off a quiet screen
+    log.at(log.INFO) // pax#397: a program's ordinary life: kept, off a quiet screen
     who()
     log.put(" syscall ")
     num(nr)
@@ -1371,9 +1371,9 @@ fn refusal_line(nr: u64, r: u64) {
     num(nr)
     log.put(": refused: ")
     if c >= ready.REFUSALS {
-        log.put(ready.why(c)) // px24
+        log.put(ready.why(c)) // pax#31
     } else if c >= socket.REFUSALS {
-        log.put(socket.why(c)) // px22
+        log.put(socket.why(c)) // pax#25
         socket.detail(area(), c)
     } else {
         log.put(if c < 16 { vm.why(c) } else if c < 32 { files.why(c) } else if c == cred.R_GROUPS { cred.why() } else { process.why(c) })
@@ -1432,10 +1432,10 @@ fn arch_prctl(code: u64, addr: u64) -> u64 {
 
 /// `prctl(option, arg2, …)`: PR_GET_NAME (the thread's name, at most 15
 /// bytes and a NUL, as Linux's 16-byte comm: the program's name until
-/// the thread sets one) and, px26, PR_SET_NAME (the thread's own, cut
-/// at 15 bytes); px39: PR_GET_DUMPABLE, PR_GET_KEEPCAPS,
-/// PR_GET_SECUREBITS and PR_GET_NO_NEW_PRIVS; px50: PR_SET_DUMPABLE;
-/// px103: PR_SET_NO_NEW_PRIVS;
+/// the thread sets one) and, pax#28, PR_SET_NAME (the thread's own, cut
+/// at 15 bytes); pax#52: PR_GET_DUMPABLE, PR_GET_KEEPCAPS,
+/// PR_GET_SECUREBITS and PR_GET_NO_NEW_PRIVS; pax#81: PR_SET_DUMPABLE;
+/// pax#311: PR_SET_NO_NEW_PRIVS;
 /// anything else -EINVAL.
 fn prctl(option: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> u64 {
     let pml4 = paging.live()
@@ -1464,14 +1464,14 @@ fn prctl(option: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> u64 {
         sched.set_self_name(w0, w1)
         return 0
     }
-    // px39: what a process may ask about its own privilege. PAX keeps
+    // pax#52: what a process may ask about its own privilege. PAX keeps
     // no securebits, no no_new_privs and no keep-capabilities flag, and
     // says so with Linux's answer for a process that set none (0;
     // pax#49); dumpable is kernel/cred's.
     if option == PR_GET_DUMPABLE {
         return cred.dumpable(area())
     }
-    // px50: PR_SET_DUMPABLE, 0 or 1 (`PR_SET_DUMPABLE(2const)`; 2, a
+    // pax#81: PR_SET_DUMPABLE, 0 or 1 (`PR_SET_DUMPABLE(2const)`; 2, a
     // core dump only root may read, is for the kernel's own setting:
     // -EINVAL).
     if option == PR_SET_DUMPABLE {
@@ -1488,7 +1488,7 @@ fn prctl(option: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> u64 {
         // Linux wants every other argument 0 here, and only here (measured).
         return if arg2 != 0 || arg3 != 0 || arg4 != 0 || arg5 != 0 { NEG_EINVAL } else { cred.no_new_privs(area()) }
     }
-    // px103: PR_SET_NO_NEW_PRIVS(2const): only 1, and every other argument
+    // pax#311: PR_SET_NO_NEW_PRIVS(2const): only 1, and every other argument
     // 0 (measured on Linux 7.2.4); once set it is set for good.
     if option == PR_SET_NO_NEW_PRIVS {
         if arg2 != 1 || arg3 != 0 || arg4 != 0 || arg5 != 0 {
@@ -1523,7 +1523,7 @@ fn prctl(option: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> u64 {
 /// `prlimit64(pid, resource, new, old)`: the stack's limit is the
 /// stack PAX gives (elf_stack_pages() pages, fixed), the descriptors' the
 /// table's (`files.FDS`), every other unlimited; setting one is -EPERM.
-/// px55 (pax#93): the core file's soft limit is 0 (hard unlimited), as
+/// pax#98 (pax#93): the core file's soft limit is 0 (hard unlimited), as
 /// Linux boots: PAX writes no core and never sets a wait status's core
 /// bit. The values are kernel/procfs's `rlimit`, which
 /// `/proc/<pid>/limits` prints (pax#94), so the two never part.
@@ -1542,7 +1542,7 @@ fn prlimit(pid: u64, res: u64, new: u64, old: u64) -> u64 {
         if !uaccess.writable(pml4, old, 16) {
             return NEG_EFAULT
         }
-        let (soft, hard) = procfs.rlimit(res, files.FDS) // px24: 128 descriptors; px34: 1024
+        let (soft, hard) = procfs.rlimit(res, files.FDS) // pax#31: 128 descriptors; pax#37: 1024
         uaccess.put(pml4, old, soft, 8)
         uaccess.put(pml4, old + 8, hard, 8)
     }
@@ -1550,7 +1550,7 @@ fn prlimit(pid: u64, res: u64, new: u64, old: u64) -> u64 {
 }
 
 /// `getrandom(buf, len, flags)`: len bytes (at most Linux's cap).
-/// dw02: flags 0, GRND_RANDOM and GRND_NONBLOCK (and /dev/random and
+/// pax#407: flags 0, GRND_RANDOM and GRND_NONBLOCK (and /dev/random and
 /// /dev/urandom, through `read`) are kernel/random's strict path: RDRAND
 /// words, or -EAGAIN when the machine has no qualified source and -EIO when
 /// RDRAND failed (-EAGAIN for GRND_NONBLOCK either way, the one errno
@@ -1561,7 +1561,7 @@ fn prlimit(pid: u64, res: u64, new: u64, old: u64) -> u64 {
 /// time-stamp counter's fold. A request whose draw fails part way fails
 /// whole. A request for no bytes answers 0.
 fn getrandom(buf: u64, len: u64, flags: u64) -> u64 {
-    // px24: the flags are read (getrandom(2)): an unknown bit, or
+    // pax#31: the flags are read (getrandom(2)): an unknown bit, or
     // GRND_RANDOM with GRND_INSECURE, is -EINVAL.
     if flags & !(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE) != 0 || flags & (GRND_RANDOM | GRND_INSECURE) == (GRND_RANDOM | GRND_INSECURE) {
         return NEG_EINVAL
@@ -1582,7 +1582,7 @@ fn getrandom(buf: u64, len: u64, flags: u64) -> u64 {
             return random_refusal(e, nonblock)
         }
     }
-    // px131: a page at a time, filled in a frame of the kernel's and copied
+    // pax#399: a page at a time, filled in a frame of the kernel's and copied
     // out whole; a word at a time it was a VM exit every 8 bytes and a page
     // walk every byte.
     let stage = frames.alloc() else 0
@@ -1619,7 +1619,7 @@ fn getrandom(buf: u64, len: u64, flags: u64) -> u64 {
             i += k
         }
     }
-    // dw02: the words leave no copy in a frame the kernel hands out again.
+    // pax#407: the words leave no copy in a frame the kernel hands out again.
     var z: u64 = 0
     while z < PAGE {
         // # Safety: the stage frame, through the HHDM.
@@ -1633,7 +1633,7 @@ fn getrandom(buf: u64, len: u64, flags: u64) -> u64 {
     n
 }
 
-/// dw02: a strict request's refusal: -EAGAIN when it may not wait or when
+/// pax#407: a strict request's refusal: -EAGAIN when it may not wait or when
 /// there is no qualified source (kernel/random's EAGAIN), else -EIO.
 fn random_refusal(e: u64, nonblock: bool) -> u64 {
     if nonblock || e == random.EAGAIN { NEG_EAGAIN } else { NEG_EIO }
@@ -1645,7 +1645,7 @@ fn now_ns() -> u64 {
     timer.ticks() * NS_PER_TICK
 }
 
-/// px26: nanoseconds since the epoch (CLOCK_REALTIME): the real-time
+/// pax#28: nanoseconds since the epoch (CLOCK_REALTIME): the real-time
 /// clock's reading at boot (kernel/rtc, `start`) plus the ticks since.
 /// On a machine whose clock cannot be read it counts from the epoch.
 fn wall_ns() -> u64 {
@@ -1660,7 +1660,7 @@ fn is_wall(clk: u64) -> bool {
 }
 
 /// `clock_gettime(clock, tp)`: clocks 0-11; the wall clocks answer the
-/// date (px26), the others the tick count.
+/// date (pax#28), the others the tick count.
 fn clock_gettime(clk: u64, tp: u64) -> u64 {
     if clk > 11 {
         return NEG_EINVAL
@@ -1675,9 +1675,9 @@ fn clock_gettime(clk: u64, tp: u64) -> u64 {
     0
 }
 
-/// `time(tloc)` and `gettimeofday(tv, tz)` (px12: PAX has no vDSO, so
+/// `time(tloc)` and `gettimeofday(tv, tz)` (pax#15: PAX has no vDSO, so
 /// glibc makes the calls Linux answers in user space; busybox's `ls`
-/// asks for the time): the wall clock's seconds (px26).
+/// asks for the time): the wall clock's seconds (pax#28).
 fn time(tloc: u64) -> u64 {
     let sec = wall_ns() / NS_PER_SEC
     if tloc != 0 {
@@ -1710,7 +1710,7 @@ fn gettimeofday(tv: u64, tz: u64) -> u64 {
 }
 
 /// The tick a sleep of `req` (a user timespec) ends at, absolute when
-/// `abs` (px26: on the wall clock when `wall`); 0 for a bad request
+/// `abs` (pax#28: on the wall clock when `wall`); 0 for a bad request
 /// (-EINVAL or -EFAULT's case, in `bad`).
 /// Returns (wake tick, errno result or 0).
 fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
@@ -1731,7 +1731,7 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
     if !abs {
         target = target + now
     } else if wall {
-        // px26: a date on the wall clock, as a count of ticks' worth.
+        // pax#28: a date on the wall clock, as a count of ticks' worth.
         let w = wall_ns()
         target = if target > w { target - w + now } else { 0 }
     }
@@ -1744,7 +1744,7 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
 
 /// A system call (kernel/interrupts, vector PAX_SYSCALL): the frame to
 /// resume — `f` with %rax set, or, after `exit`, `exit_group` or a
-/// sleep, the next thread's. px88: bracketed for its caller's system
+/// sleep, the next thread's. pax#275: bracketed for its caller's system
 /// time (kernel/sched's `syscall_begins`, which `serve` opens with, and
 /// `syscall_ends`), the caller's slot taken first: a call that waits or
 /// ends its caller hands back another thread's frame.
@@ -1766,8 +1766,8 @@ fn serve(f: u64) -> u64 {
     let a2 = word(f, W_RDX)
     let a3 = word(f, W_R10)
     let a4 = word(f, W_R8)
-    sched.syscall_begins() // px26: whatever wait the last call was in is over
-    tree.tick() // px63: a volume's record looked up before this call may be given back
+    sched.syscall_begins() // pax#28: whatever wait the last call was in is over
+    tree.tick() // pax#132: a volume's record looked up before this call may be given back
     if nr == 101 { // ptrace(2)
         put_word(f, W_RAX, trace.call(a0, a1, a2, a3))
         return f
@@ -1777,11 +1777,11 @@ fn serve(f: u64) -> u64 {
         if stopped != 0 { return stopped }
     }
     if nr == SYS_EXIT && sched.self_threads() > 1 {
-        // px26: `exit` ends the calling thread alone while its process
+        // pax#28: `exit` ends the calling thread alone while its process
         // has others: the clear-child-tid word zeroed and its futex
         // woken (`set_tid_address(2)`), which is what a join waits for.
         if !log.quiet() && sched.threads_made() <= 4 {
-            log.at(log.INFO) // px130
+            log.at(log.INFO) // pax#397
             who()
             log.put(" thread ")
             log.dec(sched.self_tid() as int)
@@ -1799,8 +1799,8 @@ fn serve(f: u64) -> u64 {
         return sched.end_thread(f, (a0 & 0xff) << 8)
     }
     if nr == SYS_EXIT || nr == SYS_EXIT_GROUP {
-        if !log.quiet() { // px15
-            log.at(log.INFO) // px130: a program's ordinary life: kept, off a quiet screen
+        if !log.quiet() { // pax#18
+            log.at(log.INFO) // pax#397: a program's ordinary life: kept, off a quiet screen
             who()
             log.put(if nr == SYS_EXIT { " exit " } else { " exit_group " })
             log.dec((a0 & 0xff) as int)
@@ -1808,16 +1808,16 @@ fn serve(f: u64) -> u64 {
             log.end()
         }
         if sched.self_ppid() == 0 {
-            put_state(U_LAST_EXIT, (a0 & 0xff) + 1) // px14: a program the kernel started
+            put_state(U_LAST_EXIT, (a0 & 0xff) + 1) // pax#17: a program the kernel started
         }
-        remap_line() // px62
-        files.close_all(area()) // px17: its pipes' ends close now
-        let _n = netd.drain() // px23: what its sockets' ends sent to this machine
+        remap_line() // pax#130
+        files.close_all(area()) // pax#20: its pipes' ends close now
+        let _n = netd.drain() // pax#27: what its sockets' ends sent to this machine
         // The process ends (`exit` from its last thread ends it too);
-        // the parent reads `code << 8` (px14).
+        // the parent reads `code << 8` (pax#17).
         return sched.end_with(f, (a0 & 0xff) << 8)
     }
-    // px26: the calls that hand back another frame.
+    // pax#28: the calls that hand back another frame.
     if nr == SYS_RT_SIGRETURN {
         return signal.sigreturn(f)
     }
@@ -1833,7 +1833,7 @@ fn serve(f: u64) -> u64 {
         return sched.yield_current(f)
     }
     if nr == SYS_REBOOT && cred.privileged(area()) {
-        // px67: root's end (a restart, a halt): asked of kmain_console,
+        // pax#149: root's end (a restart, a halt): asked of kmain_console,
         // which ends every process, this caller with them (it waits here,
         // as in pause(2), until a signal ends it), then the volumes.
         let m2 = a1 & 0xffffffff
@@ -1844,12 +1844,12 @@ fn serve(f: u64) -> u64 {
         }
     }
     if nr == SYS_PAUSE {
-        // px49 (pax#73): pause(2) is a wait with the caller's own mask
+        // pax#77 (pax#73): pause(2) is a wait with the caller's own mask
         // until a signal runs a handler (-EINTR) or ends the process.
         return sched.suspend_current(f, sched.self_sigmask())
     }
     if nr == SYS_RT_SIGSUSPEND {
-        // px48: sigsuspend(2), the mask for the wait (kernel/sched).
+        // pax#72: sigsuspend(2), the mask for the wait (kernel/sched).
         if a1 != 8 {
             put_word(f, W_RAX, NEG_EINVAL)
             return f
@@ -1862,13 +1862,13 @@ fn serve(f: u64) -> u64 {
         return sched.suspend_current(f, uaccess.get64(pml4, a0))
     }
     if nr == SYS_SIGALTSTACK {
-        // px24: it reads the caller's stack pointer from the frame.
+        // pax#31: it reads the caller's stack pointer from the frame.
         let r = signal.sigaltstack(f, a0, a1)
         put_word(f, W_RAX, r)
         refusal_line(nr, r)
         return f
     }
-    // px14: the calls that make, replace and wait for processes. px88:
+    // pax#17: the calls that make, replace and wait for processes. pax#275:
     // fork (57), which musl's fork() asks where x86-64 has it (pax#175),
     // is clone(SIGCHLD, 0) there.
     if nr == SYS_CLONE || nr == SYS_CLONE3 || nr == SYS_VFORK || nr == SYS_FORK {
@@ -1879,13 +1879,13 @@ fn serve(f: u64) -> u64 {
         return g
     }
     if nr == SYS_EXECVE || nr == SYS_EXECVEAT {
-        // px56: execveat(dirfd, path, argv, envp, flags) too.
+        // pax#105: execveat(dirfd, path, argv, envp, flags) too.
         let r = if nr == SYS_EXECVE { process.execve(f, a0, a1, a2) } else { process.execveat(f, a0, a1, a2, a3, a4) }
         if r != 0 {
             put_word(f, W_RAX, r)
             refusal_line(nr, r)
         }
-        let _n = netd.drain() // px23: a close-on-exec socket's last words
+        let _n = netd.drain() // pax#27: a close-on-exec socket's last words
         return if r == 0 { trace.exec_stop(f) } else { f }
     }
     if nr == SYS_WAIT4 {
@@ -1895,7 +1895,7 @@ fn serve(f: u64) -> u64 {
         return process.waitid(f, nr, a0, a1, a2, a3, a4)
     }
     if nr == SYS_RESTART_SYSCALL {
-        // px102: restart_syscall(2) after a tracing stop cut a relative
+        // pax#309: restart_syscall(2) after a tracing stop cut a relative
         // sleep short (-516): sleep out the rest from the saved block.
         let s = sched.self_slot()
         let wake = trace_state.restart_wake(s)
@@ -1919,7 +1919,7 @@ fn serve(f: u64) -> u64 {
     if nr == SYS_CLOCK_NANOSLEEP || nr == SYS_NANOSLEEP {
         var req = a0
         var abs = false
-        var rem = a1 // px26: where the time left goes when a signal ends the sleep
+        var rem = a1 // pax#28: where the time left goes when a signal ends the sleep
         if nr == SYS_CLOCK_NANOSLEEP {
             req = a2
             abs = a1 & TIMER_ABSTIME != 0
@@ -1938,8 +1938,8 @@ fn serve(f: u64) -> u64 {
     }
     let a5 = word(f, W_R9)
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
-    // px23: what the call sent to this machine (kernel/ip's loopback
-    // queue) is delivered before it returns, as a datagram over px22's
+    // pax#27: what the call sent to this machine (kernel/ip's loopback
+    // queue) is delivered before it returns, as a datagram over pax#25's
     // loopback was. A call that said "wait" while its answer was still
     // on that queue runs again now: the delivery's wake-up came before
     // the thread was parked.
@@ -1949,14 +1949,14 @@ fn serve(f: u64) -> u64 {
         looped = netd.drain()
     }
     if r == files.WAIT {
-        // px17: a pipe or socket that cannot answer yet. As the console's
+        // pax#20: a pipe or socket that cannot answer yet. As the console's
         // wait: the call runs again, in its own space, when a pipe changes.
         put_word(f, W_RIP, word(f, W_RIP) - 2)
         put_word(f, W_RAX, nr)
-        // px22: a receive with a timeout waits until its deadline at most.
+        // pax#25: a receive with a timeout waits until its deadline at most.
         let until = socket.deadline(area())
         if nr == SYS_POLL || nr == SYS_EPOLL_WAIT {
-            // px24: a handled signal ends these with -EINTR, SA_RESTART
+            // pax#31: a handled signal ends these with -EINTR, SA_RESTART
             // or not; a wait for good keeps `ready.FOREVER` as its mark.
             return sched.block_pipe_eintr(f, if until == ready.FOREVER { 0 } else { until })
         }
@@ -1966,15 +1966,15 @@ fn serve(f: u64) -> u64 {
         return sched.block_pipe(f)
     }
     if r == files.EPIPE_R && (nr == SYS_WRITE || nr == SYS_WRITEV || nr == SYS_SENDFILE || nr == SYS_SPLICE || (nr == SYS_SENDTO && a3 & MSG_NOSIGNAL == 0)) {
-        // px17, px26: SIGPIPE for the writer, taken as this call returns:
+        // pax#20, pax#28: SIGPIPE for the writer, taken as this call returns:
         // the default ends the process (kernel/signal's line), a handler
         // runs and the write answers -EPIPE, an ignored one just answers.
-        // px23: a stream socket whose connection is over is the other
+        // pax#27: a stream socket whose connection is over is the other
         // thing a write can find broken; the line says which.
         signal.pipe(socket.is_inet(area(), int32(a0)))
     }
     if r == console.JOB_STOP {
-        // px48: the console sent the caller's group SIGTTIN or SIGTTOU:
+        // pax#72: the console sent the caller's group SIGTTIN or SIGTTOU:
         // the call runs again when the group is continued (the thread is
         // parked on its way out, `signal.on_return`), or a handler runs
         // and it is a waiting call's (SA_RESTART's, kernel/sched's
@@ -1984,7 +1984,7 @@ fn serve(f: u64) -> u64 {
         return f
     }
     if r == console.RESTART {
-        // px13: a read of the console with nothing ready. The thread
+        // pax#16: a read of the console with nothing ready. The thread
         // waits for input; the frame is rewound to the `syscall`
         // instruction (0f 05, two bytes) with %rax the call's number
         // again, so when the console's interrupt wakes it the read runs
@@ -2000,7 +2000,7 @@ fn serve(f: u64) -> u64 {
     f
 }
 
-/// px34: kernel/unix's census after a call, in the caller's name: every
+/// pax#37: kernel/unix's census after a call, in the caller's name: every
 /// 2500th connection (`user: <name> pid <pid> unix: <n> connections
 /// since boot; sockets <s>, buffers <b>, frames free <f>`), which a soak
 /// holds flat. Nothing when the console is quiet.
@@ -2009,7 +2009,7 @@ fn unix_lines() {
     if n == 0 || log.quiet() {
         return
     }
-    log.at(log.INFO) // px130: a program's ordinary life: kept, off a quiet screen
+    log.at(log.INFO) // pax#397: a program's ordinary life: kept, off a quiet screen
     who()
     log.put(" unix: ")
     log.dec(n as int)
@@ -2022,14 +2022,14 @@ fn unix_lines() {
     log.end()
 }
 
-/// px34: kernel/unix's books after a kernel's frames line (`unix:
+/// pax#37: kernel/unix's books after a kernel's frames line (`unix:
 /// sockets <s>, buffers <b>; made <m>, connections <c>, refused <r>`),
 /// when a Unix socket was ever made.
 pub fn unix_report() {
     unix.report(files.pipes_held())
 }
 
-/// px27: what kernel/tree has to say after a call, in the caller's
+/// pax#30: what kernel/tree has to say after a call, in the caller's
 /// name: every 2500th file removed, the books (`user: <name> pid <pid>
 /// tree: <n> files removed since boot; frames held <h>, inodes <i>,
 /// frames free <f>`), which a soak holds flat; and, once each time it
@@ -2044,7 +2044,7 @@ fn tree_lines() {
         return
     }
     if !full {
-        log.at(log.INFO) // px130: the census alone; a full tree stays a warning
+        log.at(log.INFO) // pax#397: the census alone; a full tree stays a warning
     }
     who()
     if n != 0 {
@@ -2069,7 +2069,7 @@ fn tree_lines() {
     log.end()
 }
 
-/// px27: the tree's line after a kernel's frames line: `tree: frames
+/// pax#30: the tree's line after a kernel's frames line: `tree: frames
 /// <h> (<b> when made), <t> (<b>) of them the inode table's, inodes <i>
 /// (<b>), cap <c>, refusals <n>`: what it holds now and held when the
 /// initramfs was in. The inode table's frames grow with the most
@@ -2099,7 +2099,7 @@ pub fn tree_report() {
 /// The low 32 bits of a register: an `int` argument (a descriptor, a
 /// directory descriptor such as AT_FDCWD, flags, whence). The psABI
 /// leaves a 32-bit argument's upper half undefined, and glibc passes
-/// AT_FDCWD as 0x00000000ffffff9c (measured, px12): Linux reads the int.
+/// AT_FDCWD as 0x00000000ffffff9c (measured, pax#15): Linux reads the int.
 fn int32(x: u64) -> u64 {
     x & 0xffffffff
 }
@@ -2109,19 +2109,19 @@ fn outb(port: u64, v: u64) {
     unsafe { pax_outb(port as u16, (v & 0xff) as u8) }
 }
 
-/// px63: `reboot(2)` for root, the magic checked (`reboot(2)`; uapi
-/// linux/reboot.h). px67: LINUX_REBOOT_CMD_RESTART, CMD_HALT and
+/// pax#132: `reboot(2)` for root, the magic checked (`reboot(2)`; uapi
+/// linux/reboot.h). pax#149: LINUX_REBOOT_CMD_RESTART, CMD_HALT and
 /// CMD_POWER_OFF are the end, asked here (`syscall`'s `ask_end`) and
 /// made by kmain_console: every process ended (SIGTERM, a grace,
-/// SIGKILL: R-px67-4), the volumes written, marked clean and flushed in
+/// SIGKILL), the volumes written, marked clean and flushed in
 /// the reverse of the order they were mounted, `/` last (kernel/tree's
 /// `halt_volumes`), this module's `end_line`, and the reset
 /// (`end_reset`: kernel/power's FADT reset register, then port 0xCF9,
-/// then a triple fault; px76), ACPI S5 for CMD_POWER_OFF (kernel/power,
-/// px76: the machine powers off) or the halt for CMD_HALT. CAD_ON and
+/// then a triple fault; pax#236), ACPI S5 for CMD_POWER_OFF (kernel/power,
+/// pax#236: the machine powers off) or the halt for CMD_HALT. CAD_ON and
 /// CAD_OFF answer 0 and change nothing (no
 /// Ctrl-Alt-Del is seen); any other command -EINVAL. A user is -EPERM
-/// and a bad magic -EINVAL first (kernel/process's `root_call`, px45's
+/// and a bad magic -EINVAL first (kernel/process's `root_call`, pax#64's
 /// rows).
 fn reboot(cmd: u64) -> u64 {
     if cmd == CMD_CAD_ON || cmd == CMD_CAD_OFF {
@@ -2130,7 +2130,7 @@ fn reboot(cmd: u64) -> u64 {
     NEG_EINVAL
 }
 
-/// px67: the end root's reboot(2) asked for (CMD_RESTART, CMD_HALT or
+/// pax#149: the end root's reboot(2) asked for (CMD_RESTART, CMD_HALT or
 /// CMD_POWER_OFF; 0 none yet), and who asked: the caller's pid and its
 /// name, copied at the call into a frame (the caller is ended with the
 /// rest before the line is said).
@@ -2139,7 +2139,7 @@ var end_pid: u64 = 0
 var end_name: u64 = 0
 var end_len: u64 = 0
 
-/// px67: the first reboot(2) of root's with a good magic and an end
+/// pax#149: the first reboot(2) of root's with a good magic and an end
 /// command: recorded, and kmain_console's thread woken (it waits for
 /// its run list's command, `sched.wait_pid_or_down`). IF clear.
 fn ask_end(cmd: u64) {
@@ -2172,31 +2172,31 @@ fn ask_end(cmd: u64) {
     sched.wake_kmain()
 }
 
-/// px67 (R-px67-4, recommended, not decided): the end's grace, in the
+/// pax#149 (recommended, not decided): the end's grace, in the
 /// timer's ticks (10 ms): how long the processes left at the end have
 /// after SIGTERM before SIGKILL. The wait ends as soon as none is left.
-/// px160 (pax#472): ticks the timer delivered (`timer.delivered`), not
-/// the clock's (`timer.ticks`, px131's): a stretch with interrupts off
+/// pax#473 (pax#472): ticks the timer delivered (`timer.delivered`), not
+/// the clock's (`timer.ticks`, pax#406's): a stretch with interrupts off
 /// delivers one tick however long it is, and a disk is waited for with
 /// interrupts off (kernel/vblk's polled requests), so a process whose
 /// last writes wait on a slow disk is not ended for the disk's time,
 /// in which nothing else could run.
 const GRACE_TICKS: u64 = 200
-/// px160: the end's bound by kernel/clock (30 s, in nanoseconds; the
+/// pax#473: the end's bound by kernel/clock (30 s, in nanoseconds; the
 /// clock, not `timer.ticks`, which follows it only in kmain_console):
 /// however much of the grace is left, SIGKILL then, and the line says so.
 const END_NS: u64 = 30000000000
 /// How long the end waits for SIGKILL's work before it goes on and says so.
 const KILL_TICKS: u64 = 500
-/// px67: at init's end, how long the end first waits for what is left
+/// pax#149: at init's end, how long the end first waits for what is left
 /// to end of itself (a stopped job hung up when its shell exits: an
-/// orphaned group's SIGHUP and SIGCONT, px48) before it signals anything.
+/// orphaned group's SIGHUP and SIGCONT, pax#72) before it signals anything.
 const SETTLE_TICKS: u64 = 100
 const SIGKILL: u64 = 9
 const SIGTERM: u64 = 15
 const SIGCONT: u64 = 18
 
-/// px67: processes not yet ended (a zombie is not counted).
+/// pax#149: processes not yet ended (a zombie is not counted).
 fn procs_left() -> u64 {
     var n: u64 = 0
     var q = sched.proc_after(0)
@@ -2210,7 +2210,7 @@ fn procs_left() -> u64 {
     n
 }
 
-/// px160 (pax#472): the line naming each process the end is about to
+/// pax#473 (pax#472): the line naming each process the end is about to
 /// send SIGKILL (a zombie is not one), with how much of the grace ran
 /// (`ran` delivered ticks) in how long (`wall_ms`, by the clock), or
 /// that the end's bound sent it (`bound`).
@@ -2272,17 +2272,17 @@ fn signal_all(sig: u64) {
     }
 }
 
-/// px67: the end ends every process left (kmain_console's and
+/// pax#149: the end ends every process left (kmain_console's and
 /// kmain_session's halt, once init has ended; root's reboot(2)), as a distribution's init does before it
 /// unmounts: SIGTERM and SIGCONT to each (a stopped one too), then up to
-/// GRACE_TICKS for them to end (R-px67-4), then SIGKILL to those left,
+/// GRACE_TICKS for them to end, then SIGKILL to those left,
 /// up to KILL_TICKS. With `settle` (init's end, not reboot(2)), first up
 /// to SETTLE_TICKS for them to end of themselves, so what was ending
 /// anyway is not signalled. One line when any was signalled:
 ///
 ///     PAX: the end: SIGTERM to 3 processes, 2 ended within 40 ms; SIGKILL to 1 after the 2000 ms grace
 ///
-/// px160 (pax#472): the grace is GRACE_TICKS the timer delivered, so a
+/// pax#473 (pax#472): the grace is GRACE_TICKS the timer delivered, so a
 /// stretch with interrupts off (a disk's writes) does not spend it, and
 /// END_NS by the clock bound the whole wait; when that bound, not the
 /// grace, sends SIGKILL, the line says `at the end's 30000 ms bound`. The
@@ -2302,7 +2302,7 @@ pub fn end_processes(settle: bool) {
     if n == 0 {
         return
     }
-    sched.ending() // px67: pid 1 is ended too
+    sched.ending() // pax#149: pid 1 is ended too
     let t0 = timer.ticks()
     let d0 = timer.delivered()
     let ns0 = clock.now_ns()
@@ -2359,15 +2359,15 @@ pub fn end_processes(settle: bool) {
     sync.release(sync.console(), s)
 }
 
-/// px67: the end root's reboot(2) asked (kmain_console's and
+/// pax#149: the end root's reboot(2) asked (kmain_console's and
 /// kmain_session's, when `end_asked` says so): every process ended, the
 /// volumes written in the reverse of their mounting (`/` last) and
-/// marked clean, px63's line, the disk's books, then the reset or the
+/// marked clean, pax#132's line, the disk's books, then the reset or the
 /// halt.
 pub fn the_end() -> never {
     end_processes(false)
     let _off = sync.irq_save()
-    smp.stop_for_end() // px166 (the STOP step): every other processor stopped before the volumes are written
+    smp.stop_for_end() // pax#548 (the STOP step): every other processor stopped before the volumes are written
     var e: u64 = 0
     if block.count() != 0 {
         e = tree.halt_volumes()
@@ -2380,15 +2380,15 @@ pub fn the_end() -> never {
         end_reset()
     }
     if unsafe { end_cmd } == CMD_POWER_OFF {
-        // px166 (the STOP step): a test build's `pax.nopoweroff` (kernel/testwords) skips it: the end halts
+        // pax#548 (the STOP step): a test build's `pax.nopoweroff` (kernel/testwords) skips it: the end halts
         if testwords.nopoweroff() { log.line("poweroff: not done (pax.nopoweroff, a test kernel)") } else { power.power_off() }
     }
     timer.stop()
     log.line("halt")
-    klock.halt_given_back() // px166: the others rest in HLT, not in the lock's spin
+    klock.halt_given_back() // pax#548: the others rest in HLT, not in the lock's spin
 }
 
-/// px67: which end root's reboot(2) asked for: 0 none, 1 a restart, 2 a
+/// pax#149: which end root's reboot(2) asked for: 0 none, 1 a restart, 2 a
 /// halt (CMD_HALT or CMD_POWER_OFF).
 pub fn end_asked() -> u64 {
     // # Safety: a scalar module var.
@@ -2396,7 +2396,7 @@ pub fn end_asked() -> u64 {
     if c == 0 { 0 } else if c == CMD_RESTART { 1 } else { 2 }
 }
 
-/// px67: px63's line for the end reboot(2) asked, once the volumes are
+/// pax#149: pax#132's line for the end reboot(2) asked, once the volumes are
 /// written (`e` the first error, 0 none):
 ///
 ///     user: reboot pid 7 reboot(2): the volumes written and marked clean; restarting
@@ -2425,11 +2425,11 @@ pub fn end_line(e: u64) {
     log.end()
 }
 
-/// px63: the reset reboot(2) asks (px67: kmain_console's, at the end).
-/// px76: kernel/power's, each step logged: the FADT's reset register
+/// pax#132: the reset reboot(2) asks (pax#149: kmain_console's, at the end).
+/// pax#236: kernel/power's, each step logged: the FADT's reset register
 /// (ACPI 6.5 §4.8.3.6), then the reset control register (port 0xcf9:
 /// 0x02 then 0x06, Intel's ICH9 datasheet §13.7.5, q35's), then a triple
-/// fault. The keyboard controller's reset line is gone: kasumi has no
+/// fault. The keyboard controller's reset line is gone: the reference desktop has no
 /// 8042 to pulse.
 pub fn end_reset() -> never {
     power.reboot()
@@ -2447,10 +2447,10 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_READ {
         if socket.is_inet(a, a0) {
-            return socket.recvfrom(a, pml4, a0, a1, a2, 0, 0, 0) // px22
+            return socket.recvfrom(a, pml4, a0, a1, a2, 0, 0, 0) // pax#25
         }
         if files.is_random(a, a0) {
-            // px45: /dev/random, /dev/urandom; dw02: the strict path, an
+            // pax#64: /dev/random, /dev/urandom; pax#407: the strict path, an
             // O_NONBLOCK descriptor as GRND_NONBLOCK
             return getrandom(a1, a2, if files.nonblocking(a, a0) { GRND_NONBLOCK } else { 0 })
         }
@@ -2460,13 +2460,13 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.pread(a, pml4, a0, a1, a2, a3)
     }
     if nr == SYS_OPENAT {
-        return files.openat(a, pml4, a0, a1, int32(a2), int32(a3)) // px27: the mode
+        return files.openat(a, pml4, a0, a1, int32(a2), int32(a3)) // pax#30: the mode
     }
     if nr == SYS_OPEN {
         return files.openat(a, pml4, AT_FDCWD, a0, int32(a1), int32(a2))
     }
     if nr == SYS_CLOSE {
-        // px30: the last blocking close of /dev/dsp plays out what is
+        // pax#35: the last blocking close of /dev/dsp plays out what is
         // queued first, as Linux's does: WAIT until the device is done.
         if files.closes_dsp(a, a0) && sound.drain() == sound.WAIT {
             return files.WAIT
@@ -2495,21 +2495,21 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.getdents(a, pml4, a0, a1, a2)
     }
     if nr == SYS_IOCTL {
-        // px13: the console answers the terminal ioctls; a request it
+        // pax#16: the console answers the terminal ioctls; a request it
         // refuses is named here and answered -ENOTTY.
         let req = int32(a1)
-        // px45: the speaker is the privileged's and the controlling
+        // pax#64: the speaker is the privileged's and the controlling
         // terminal's (kernel/console's `controlling`: every process's on
         // PAX), measured; -EPERM to anyone else.
         if speaker.request(req) && files.is_console(a, a0) && !cred.privileged(a) && !console.controlling() {
             return NEG_EPERM
         }
         if req == FIONREAD && socket.is_datagram(a, a0) {
-            return socket.fionread(a, pml4, a0, a2) // px104
+            return socket.fionread(a, pml4, a0, a2) // pax#313
         }
         let r = files.ioctl(a, pml4, a0, req, a2)
         if r == 0 && speaker.request(req) {
-            speaker.own(sched.self_pid()) // px18: the tone stops when this process ends
+            speaker.own(sched.self_pid()) // pax#22: the tone stops when this process ends
         }
         if r == console.REFUSED {
             who()
@@ -2524,7 +2524,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_GETCWD {
         return files.getcwd(a, pml4, a0, a1)
     }
-    // px17: plumbing.
+    // pax#20: plumbing.
     if nr == SYS_PIPE {
         return files.pipe2(a, pml4, a0, 0)
     }
@@ -2536,17 +2536,17 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_SENDTO {
         if socket.is_inet(a, a0) {
-            return socket.sendto(a, pml4, a0, a1, a2, int32(a3), a4, int32(a5)) // px22
+            return socket.sendto(a, pml4, a0, a1, a2, int32(a3), a4, int32(a5)) // pax#25
         }
         return files.sendto(a, pml4, a0, a1, a2, int32(a3), a4)
     }
     if nr == SYS_SENDMMSG {
-        // px104: AF_INET datagram sockets (kernel/socket's sendmmsg); any
+        // pax#313: AF_INET datagram sockets (kernel/socket's sendmmsg); any
         // other descriptor its -EBADF, -ENOTSOCK or refusal.
         return socket.sendmmsg(a, pml4, a0, a1, int32(a2), int32(a3))
     }
     if nr == SYS_RECVMSG {
-        // px127: AF_INET datagram sockets (kernel/socket's recvmsg), what
+        // pax#362: AF_INET datagram sockets (kernel/socket's recvmsg), what
         // musl's resolver reads its answers with; a stream socket's is
         // refused by name, any other descriptor its -EBADF, -ENOTSOCK or
         // refusal.
@@ -2554,11 +2554,11 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_RECVFROM {
         if socket.is_inet(a, a0) {
-            return socket.recvfrom(a, pml4, a0, a1, a2, int32(a3), a4, a5) // px22
+            return socket.recvfrom(a, pml4, a0, a1, a2, int32(a3), a4, a5) // pax#25
         }
         return files.recvfrom(a, pml4, a0, a1, a2, int32(a3), a4, a5)
     }
-    // px22: AF_INET datagram sockets.
+    // pax#25: AF_INET datagram sockets.
     if nr == SYS_SOCKET {
         return socket.socket(a, a0, int32(a1), int32(a2))
     }
@@ -2584,10 +2584,10 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return socket.listen(a, a0, int32(a1))
     }
     if nr == SYS_ACCEPT || nr == SYS_ACCEPT4 {
-        return socket.accept(a, pml4, a0, a1, a2, if nr == SYS_ACCEPT4 { int32(a3) } else { 0 }, nr) // px23
+        return socket.accept(a, pml4, a0, a1, a2, if nr == SYS_ACCEPT4 { int32(a3) } else { 0 }, nr) // pax#27
     }
     if nr == SYS_SHUTDOWN {
-        return socket.shutdown(a, int32(r0), int32(a1)) // px23
+        return socket.shutdown(a, int32(r0), int32(a1)) // pax#27
     }
     if nr == SYS_FCNTL {
         return files.fcntl(a, a0, int32(a1), a2)
@@ -2602,22 +2602,22 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.readlinkat(a, pml4, a0, a1, a2, a3)
     }
     if nr == SYS_READLINK {
-        return files.readlinkat(a, pml4, AT_FDCWD, a0, a1, a2) // px26
+        return files.readlinkat(a, pml4, AT_FDCWD, a0, a1, a2) // pax#28
     }
     if nr == SYS_SENDFILE {
-        return files.sendfile(a, pml4, a0, int32(a1), a2, a3) // px26
+        return files.sendfile(a, pml4, a0, int32(a1), a2, a3) // pax#28
     }
     if nr == SYS_SPLICE {
-        return files.splice(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26
+        return files.splice(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // pax#28
     }
     if nr == SYS_COPY_FILE_RANGE {
-        return files.copy_file_range(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26, px27
+        return files.copy_file_range(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // pax#28, pax#30
     }
     if nr == SYS_BRK || nr == SYS_MUNMAP || nr == SYS_MPROTECT || nr == SYS_MMAP || nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE {
-        return mem_call(nr, a, pml4, a0, a1, a2, a3, a4, a5) // px166 (stage 3a, unit 2): the space's mm word; off the kernel lock where it may
+        return mem_call(nr, a, pml4, a0, a1, a2, a3, a4, a5) // pax#589 (stage 3a, unit 2): the space's mm word; off the kernel lock where it may
     }
     if nr == SYS_FLOCK {
-        return files.flock(a, int32(r0), int32(a1)) // px62
+        return files.flock(a, int32(r0), int32(a1)) // pax#130
     }
     if nr == SYS_ARCH_PRCTL {
         return arch_prctl(a0, a1)
@@ -2629,7 +2629,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return prlimit(a0, a1, a2, a3)
     }
     if nr == SYS_GETRANDOM {
-        // px131: getrandom(2) returns at most GETRANDOM_CHUNK a call, as the
+        // pax#399: getrandom(2) returns at most GETRANDOM_CHUNK a call, as the
         // call may above 256 bytes (getrandom(2)), so one call's interrupts-off
         // stretch stays near a millisecond; /dev/urandom's reads stay whole.
         return getrandom(a0, if a1 > GETRANDOM_CHUNK { GETRANDOM_CHUNK } else { a1 }, int32(a2))
@@ -2650,10 +2650,10 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return sched.self_pid()
     }
     if nr == SYS_GETTID {
-        return sched.self_tid() // px26: the thread's own
+        return sched.self_tid() // pax#28: the thread's own
     }
     if nr == SYS_SET_TID_ADDRESS {
-        sched.set_self_ctid(a0) // px26: zeroed, and its futex woken, when the thread ends
+        sched.set_self_ctid(a0) // pax#28: zeroed, and its futex woken, when the thread ends
         return sched.self_tid()
     }
     if nr == SYS_GETPPID {
@@ -2669,7 +2669,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         }
         return sched.self_ppid()
     }
-    // px48: process groups and sessions (kernel/process, kernel/sched).
+    // pax#72: process groups and sessions (kernel/process, kernel/sched).
     if nr == SYS_SETPGID {
         return process.setpgid(r0, a1)
     }
@@ -2718,11 +2718,11 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_TKILL {
         return signal.tgkill(0, a0, a1, true)
     }
-    // px39: who the process is (kernel/cred), in a function of its own.
+    // pax#52: who the process is (kernel/cred), in a function of its own.
     if nr == SYS_GETUID || nr == SYS_GETGID || nr == SYS_GETEUID || nr == SYS_GETEGID || nr == SYS_SETUID || nr == SYS_SETGID || nr == SYS_SETREUID || nr == SYS_SETREGID || nr == SYS_GETGROUPS || nr == SYS_SETGROUPS || nr == SYS_SETRESUID || nr == SYS_GETRESUID || nr == SYS_SETRESGID || nr == SYS_GETRESGID || nr == SYS_SETFSUID || nr == SYS_SETFSGID {
         return id_calls(nr, a, pml4, r0, a1, a2)
     }
-    // px27: the writable tree (kernel/files, kernel/tree).
+    // pax#30: the writable tree (kernel/files, kernel/tree).
     if nr == SYS_MKDIR {
         return files.mkdirat(a, pml4, AT_FDCWD, r0, int32(a1))
     }
@@ -2754,7 +2754,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.ftruncate(a, int32(r0), a1)
     }
     if nr == SYS_FALLOCATE {
-        return files.fallocate(a, int32(r0), int32(a1), a2, a3) // px44
+        return files.fallocate(a, int32(r0), int32(a1), a2, a3) // pax#61
     }
     if nr == SYS_TRUNCATE {
         return files.truncate(a, pml4, r0, a1)
@@ -2763,14 +2763,14 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.fsync(a, int32(r0))
     }
     if nr == SYS_SYNCFS {
-        return files.syncfs(a, int32(r0)) // px63
+        return files.syncfs(a, int32(r0)) // pax#132
     }
     if nr == SYS_SYNC {
-        let _e = tree.sync_all() // px63: sync(2) answers nothing
+        let _e = tree.sync_all() // pax#132: sync(2) answers nothing
         return 0
     }
     if nr == SYS_STATFS {
-        return files.statfs(a, pml4, r0, a1) // px63
+        return files.statfs(a, pml4, r0, a1) // pax#132
     }
     if nr == SYS_FSTATFS {
         return files.fstatfs(a, pml4, int32(r0), a1)
@@ -2788,24 +2788,24 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.faccessat(a, pml4, int32(r0), a1, int32(a2), int32(a3))
     }
     if nr == SYS_MKNOD || nr == SYS_MKNODAT {
-        // px45: a device node is root's to make (`mknod(2)`, measured:
+        // pax#64: a device node is root's to make (`mknod(2)`, measured:
         // -EPERM to a user); PAX makes none for anyone (refused by name).
-        // px62: a FIFO and a regular file are made (kernel/files).
+        // pax#130: a FIFO and a regular file are made (kernel/files).
         if nr == SYS_MKNOD {
             return files.mknodat(a, pml4, AT_FDCWD, r0, int32(a1))
         }
         return files.mknodat(a, pml4, int32(r0), a1, int32(a2))
     }
-    // px45: priority and the scheduler (kernel/process), and the calls
+    // pax#64: priority and the scheduler (kernel/process), and the calls
     // only root may make.
     if nr == SYS_GETPRIORITY {
         return process.getpriority(r0, a1)
     }
     if nr == SYS_GETRUSAGE {
-        return process.getrusage(r0, a1) // px88 (pax#185, #248)
+        return process.getrusage(r0, a1) // pax#275 (pax#185, #248)
     }
     if nr == SYS_SYSLOG {
-        return syslog(int32(r0), a1, int32(a2)) // px130
+        return syslog(int32(r0), a1, int32(a2)) // pax#397
     }
     if nr == SYS_SETPRIORITY {
         return process.setpriority(r0, a1, a2)
@@ -2819,10 +2819,10 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_REBOOT && cred.privileged(a) {
         let m2 = a1 & 0xffffffff
         if r0 & 0xffffffff == REBOOT_MAGIC1 && (m2 == REBOOT_MAGIC2 || m2 == REBOOT_MAGIC2A || m2 == REBOOT_MAGIC2B || m2 == REBOOT_MAGIC2C) {
-            return reboot(a2 & 0xffffffff) // px63: served for root
+            return reboot(a2 & 0xffffffff) // pax#132: served for root
         }
     }
-    // px67: mount(2) and umount2(2) served for root (kernel/files); a
+    // pax#149: mount(2) and umount2(2) served for root (kernel/files); a
     // user's still kernel/process's (-EPERM, umount2's path first).
     if nr == SYS_MOUNT && cred.privileged(a) {
         return files.mount_call(a, pml4, r0, a1, a2, a3, a4)
@@ -2836,16 +2836,16 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_UTIMES || nr == SYS_UTIME {
         return files.refused(a, 1)
     }
-    // px36: the changes after a file is made, in a function of their own.
+    // pax#42: the changes after a file is made, in a function of their own.
     if nr == SYS_LINK || nr == SYS_SYMLINK || nr == SYS_LINKAT || nr == SYS_SYMLINKAT || nr == SYS_CHMOD || nr == SYS_FCHMOD || nr == SYS_FCHMODAT || nr == SYS_FCHMODAT2 || nr == SYS_CHOWN || nr == SYS_FCHOWN || nr == SYS_LCHOWN || nr == SYS_FCHOWNAT || nr == SYS_UTIMENSAT {
         return change_calls(nr, a, pml4, r0, a1, a2, a3, a4)
     }
-    // px24: readiness (kernel/ready) and the gathered write, in a
+    // pax#31: readiness (kernel/ready) and the gathered write, in a
     // function of their own (this one is long enough: wolf-lang#711).
     ready_calls(nr, a, pml4, a0, a1, a2, a3)
 }
 
-/// px39: the sixteen calls that read and change who the process is
+/// pax#52: the sixteen calls that read and change who the process is
 /// (kernel/cred, which holds the rules). No call here, and none
 /// anywhere yet, asks these ids whether something is allowed.
 fn id_calls(nr: u64, a: u64, pml4: u64, r0: u64, a1: u64, a2: u64) -> u64 {
@@ -2882,7 +2882,7 @@ fn id_calls(nr: u64, a: u64, pml4: u64, r0: u64, a1: u64, a2: u64) -> u64 {
     cred.setgroups(a, pml4, r0, a1)
 }
 
-/// px36: link, symlink, the modes, the owners and the times
+/// pax#42: link, symlink, the modes, the owners and the times
 /// (kernel/files, kernel/tree).
 fn change_calls(nr: u64, a: u64, pml4: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     if nr == SYS_LINK {
@@ -2924,8 +2924,8 @@ fn change_calls(nr: u64, a: u64, pml4: u64, r0: u64, a1: u64, a2: u64, a3: u64, 
     files.utimensat(a, pml4, int32(r0), a1, a2, int32(a3))
 }
 
-/// px24's calls that answer in place: `poll`, the three epoll calls,
-/// `eventfd2`, `sched_getaffinity` (px166: and `sched_setaffinity`),
+/// pax#31's calls that answer in place: `poll`, the three epoll calls,
+/// `eventfd2`, `sched_getaffinity` (pax#548: and `sched_setaffinity`),
 /// `writev`; anything else is -ENOSYS, logged once a process.
 fn ready_calls(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     if nr == SYS_POLL {
@@ -2956,7 +2956,7 @@ fn ready_calls(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -
     NEG_ENOSYS
 }
 
-// --- syslog(2) (px130) -----------------------------------------------------------------
+// --- syslog(2) (pax#397) -----------------------------------------------------------------
 
 /// `syslog(type, buf, len)` (103), as syslog(2) has it, over kernel/kmsg's
 /// records: 0 and 1 nothing; 2 READ waits for a record and gives the
@@ -3108,14 +3108,14 @@ fn syslog_all(pml4: u64, buf: u64, len: u64) -> u64 {
 /// program is killed by name and the next thread's frame returned.
 pub fn kill(f: u64, what: str) -> u64 {
     let v = word(f, W_VECTOR)
-    let bus = v == 14 && state(U_BUS) == 1 // px62: SIGBUS, not SIGSEGV
+    let bus = v == 14 && state(U_BUS) == 1 // pax#130: SIGBUS, not SIGSEGV
     put_state(U_BUS, 0)
-    // px26: a handler for the fault's signal runs instead (kernel/signal).
+    // pax#28: a handler for the fault's signal runs instead (kernel/signal).
     let g = signal.fault(f, v, bus)
     if g != 0 {
         return g
     }
-    log.at(log.INFO) // px130: a program's fault ends it, as Linux's segfault line, at info
+    log.at(log.INFO) // pax#397: a program's fault ends it, as Linux's segfault line, at info
     who()
     log.put(" killed: ")
     log.put(if bus { "bus error (a mapping's page past its file's end)" } else { what })
@@ -3132,12 +3132,12 @@ pub fn kill(f: u64, what: str) -> u64 {
     }
     runs_tail()
     log.end()
-    files.close_all(area()) // px17
-    let _n = netd.drain() // px23
-    sched.end_with(f, if bus { 7 } else { process.fault_signal(v) }) // px14: the parent reads the signal
+    files.close_all(area()) // pax#20
+    let _n = netd.drain() // pax#27
+    sched.end_with(f, if bus { 7 } else { process.fault_signal(v) }) // pax#17: the parent reads the signal
 }
 
-// --- ELF processes (px10; the image moved to kernel/process in px14) ------------
+// --- ELF processes (pax#13; the image moved to kernel/process in pax#17) ------------
 
 /// Load `path` from the initramfs as an ELF process with `argv` and
 /// `envp` (space-separated words) and start its thread (kernel/process's
@@ -3146,12 +3146,12 @@ pub fn exec(body: u64, path: str, argv: str, envp: str) -> u64 {
     process.exec(body, path, argv, envp)
 }
 
-/// kernel/process's `exec_line` (px12).
+/// kernel/process's `exec_line` (pax#15).
 pub fn exec_line(body: u64, pa: u64, pl: u64, aa: u64, al: u64, envp: str) -> u64 {
     process.exec_line(body, pa, pl, aa, al, envp)
 }
 
-/// kernel/process's `exec_span` (px12).
+/// kernel/process's `exec_span` (pax#15).
 pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64) -> u64 {
     process.exec_span(body, pa, pl, aa, al, ea, el)
 }
@@ -3173,7 +3173,7 @@ export fn pax_trace_resume_syscall(f: u64) -> u64 {
     let g = serve(f)
     sched.syscall_ends(c)
     let out = if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
-    hand_back(signal.on_return(out)) // px166: the kernel lock, as `pax_interrupt` leaves it
+    hand_back(signal.on_return(out)) // pax#548: the kernel lock, as `pax_interrupt` leaves it
 }
 
 
@@ -3183,5 +3183,5 @@ export fn pax_trace_finish_syscall(f: u64) -> u64 {
     held_for_continuation(f)
     trace_state.set_finish_pending(sched.self_slot(), 0)
     put_word(f, W_VECTOR, 0x101)
-    hand_back(signal.on_return(trace.syscall_return(f))) // px166: as above
+    hand_back(signal.on_return(trace.syscall_return(f))) // pax#548: as above
 }

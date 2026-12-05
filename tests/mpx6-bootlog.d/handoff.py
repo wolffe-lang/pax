@@ -1,4 +1,4 @@
-"""tests/mpx6-bootlog.d/handoff.py — px118 item 9: try to make QEMU show a black hand-off in the kernel's
+"""tests/mpx6-bootlog.d/handoff.py — pax#344 item 9: try to make QEMU show a black hand-off in the kernel's
 early window, and say what each display shape gives.
 
     handoff.py WORK KERNEL.elf

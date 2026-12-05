@@ -1,5 +1,5 @@
 //! member: false
-// kmain_loader.lu — the ELF loader and the initramfs (px10, tests/
+// kmain_loader.lu — the ELF loader and the initramfs (pax#13, tests/
 // mpx3-loader L1-L7). The kernel switches to PAX's paging structures
 // (the initramfs module mapped read-only), lists the initramfs, loads
 // its tables, starts the timer, the FPU state (kernel/fpu), the
@@ -17,9 +17,9 @@
 //   /bin/hello-pie, /bin/hello-dyn, /bin/hello32, /bin/hello-arm,
 //   /etc/motd, /bin/nothing refused by name, nothing kept
 //   /usr/lib/ld-linux-x86-64.so.2 --version, /usr/bin/bash -c true
-//                           (px145) Arch's own, when the initramfs holds
+//                           (pax#441) Arch's own, when the initramfs holds
 //                           them: refused by name, the interpreter named
-//   /bin/execdyn …          (px145) the same refusals through execve:
+//   /bin/execdyn …          (pax#441) the same refusals through execve:
 //                           bash, the loader, hello-dyn, hello-pie
 //   /bin/wolf-hello         when the initramfs holds it: a wolf program
 //                           linked static (glibc), run until PAX lacks
@@ -147,7 +147,7 @@ export fn kmain() {
     run("/bin/hello-arm", "/bin/hello-arm")
     run("/etc/motd", "/etc/motd")
     run("/bin/nothing", "/bin/nothing")
-    // px145: Arch's own dynamic programs, when the initramfs holds them
+    // pax#441: Arch's own dynamic programs, when the initramfs holds them
     // (tests/mpx3-loader fetches them by digest): its loader (ET_DYN, no
     // PT_INTERP) and bash (ET_DYN with PT_INTERP), each refused by name
     // with its interpreter named; then the same refusals through execve.

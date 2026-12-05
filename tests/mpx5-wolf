@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# px60: the dev compiler checked machine, root and pax, byte-for-byte
+# pax#126: the dev compiler checked machine, root and pax, byte-for-byte
 # against the same binaries/keys in an isolated Linux container.
 # W0 build/static/pinned bytes; W1 differential; W2 named session rows;
-# W3 only the named robust-list/rseq fallbacks (px62: mremap served, and
+# W3 only the named robust-list/rseq fallbacks (pax#130: mremap served, and
 # the kernel's census line counts wolf's calls), clean init exit and halt. No native build is
 # called the checked machine: only conform-run --json --checked is one.
 set -uo pipefail
@@ -11,7 +11,7 @@ set -uo pipefail
 # terminal shows it, gone, before serial_norm, as tests/distribution-boot reads it: on PAX's serial log and on
 # the Linux reference alike (how many progress frames each printed is timing, not the session). A frame wolf
 # left unerased before an error (`Building [..] N/M · … (N reused)` and the error on the same line: PAX's
-# slower build drew one where Linux's drew none) is progress too, and goes the same way. px129: so is a frame
+# slower build drew one where Linux's drew none) is progress too, and goes the same way. pax#416: so is a frame
 # the kernel's own line (`user: …`, a child's exit) ended before wolf erased it, whatever its width: wolf cuts
 # a frame at 77 columns, and which phase the last frame names (`midend/simplify` and `midend/rangeopt` make
 # 79 and are cut, `(0 reuse`) is timing, so the same commit drew a whole frame on one run and a cut one on the
@@ -93,7 +93,7 @@ if [ -z "$images" ]; then
         "$PAX_ROOT/tools/mkwolf-std" "$std" > "$work/std.txt" || exit 2
     fi
     "$PAX_ROOT/tools/mkdev" "$r" "$bins" "$std" || exit 2
-    # Keep px57 host.lu unchanged, including its directory witness.
+    # Keep pax#110 host.lu unchanged, including its directory witness.
     mkdir -p "$r/usr/share/lupin"
     cp "$PAX_ROOT"/user/lupin/*.lu "$r/usr/share/lupin/"
     for f in "$r/bin/"* "$r/usr/bin/wolf" "$r/usr/bin/wolf-cimport-worker"; do
@@ -183,8 +183,8 @@ for leg in $legs; do
         done
         ns=$(sed -n -E 's/^user: [^ ]+ pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1/p' "$log.norm" | sort -un | paste -sd" " -)
         [ "$ns" = "273 334" ] || bad "W3 $tier $leg: unserved calls: $ns"
-        # px62 (pax#127): mremap is served, and wolf's allocator asks it
-        # (px60's census: 151552 to 299008 bytes, MREMAP_MAYMOVE, in the
+        # pax#130 (pax#127): mremap is served, and wolf's allocator asks it
+        # (pax#126's census: 151552 to 299008 bytes, MREMAP_MAYMOVE, in the
         # spawn and std typechecks and checked runs).
         mr=$(sed -n -E 's/^user: wolf pid [0-9]+ mremap: ([0-9]+) served, [0-9]+ grown in place, ([0-9]+) moved$/\1 \2/p' "$log.norm")
         mn=$(printf '%s\n' "$mr" | grep -c .)

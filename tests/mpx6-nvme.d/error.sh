@@ -1,4 +1,4 @@
-# tests/mpx6-nvme.d/error.sh — a media error (px75): QEMU's blkdebug
+# tests/mpx6-nvme.d/error.sh — a media error (pax#215): QEMU's blkdebug
 # fails every read of sector 4096 of the disk (byte 2 MiB) with EIO, which
 # QEMU's controller answers with a status; the reads before, at, across
 # and after it.

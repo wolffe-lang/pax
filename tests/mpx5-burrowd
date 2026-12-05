@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/mpx5-burrowd — burrowd, burrow's ssh server, on PAX, started at boot
-# (px112, burrow's B6), reached from another machine on a LAN: the rig's
+# (pax#340, burrow's B6), reached from another machine on a LAN: the rig's
 # own network namespace, a tap the guest leases its address on from
 # dnsmasq, and the rig's OpenSSH ssh and git (the image's packages, pinned
 # by its package list), as a machine on the LAN would.
@@ -11,15 +11,15 @@
 # P0 builds the image's tree (build/mpx5-burrowd/root, files.txt as
 # tools/mkinitramfs' arguments): kmain_console, the kernel every shipped
 # image boots, with `quiet`; the installed system's run list (/bin/login as
-# pid 1, user/login built by tools/mkauth with /bin/passwd; px124: login
+# pid 1, user/login built by tools/mkauth with /bin/passwd; pax#466: login
 # execs /bin/init, tools/mkinit's, which runs the hooks and starts login in
 # a session of its own); /bin/poweroff (tools/mkdiskprobe); pelt as /bin/sh;
 # boreutils' cat chmod env head id kill ls mkdir rm sleep stty tty yes (head
-# and yes for px130's B40); den as the images
+# and yes for pax#397's B40); den as the images
 # install it (tools/install-den: /bin/git, /bin/git-upload-pack,
 # /bin/git-receive-pack); burrow's three programs (tools/mkburrow,
 # tools/install-burrow: /bin/ssh, /bin/burrow-keygen, /bin/burrowd);
-# /etc/pax-boot.d/burrowd as the images ship it (user/pax-boot.d); (px116)
+# /etc/pax-boot.d/burrowd as the images ship it (user/pax-boot.d); (pax#343)
 # /etc/shrc and /etc/burrowd/burrowd_config as the dev image has them,
 # tools/system-env's (the configuration's SetEnv line /etc/shrc's exports),
 # and the dev compiler, /usr/bin/wolf and
@@ -29,7 +29,7 @@
 # user/std.pin); an /etc/passwd with root, pax, lobo
 # and the worker's account burrowd; /etc/pax-net `dhcp wait=10`; an
 # /etc/fstab that mounts the run's own small ext2 volume (label
-# px112-keys) on /etc/burrowd, write-through, so a second boot of the same
+# pax#340-keys) on /etc/burrowd, write-through, so a second boot of the same
 # volume finds the first boot's host key. A piece the tree cannot build is
 # named at P0 and left out, so the rows that need it fail by name.
 #
@@ -46,14 +46,14 @@
 # clone, push and clone again through burrowd and den, held to the same
 # through sshd and git; B8 the listener killed at the console and a login
 # working again; B9 the log at the console; B10 a second boot keeps the
-# host key; B18 (px116, pax#334) a command over ssh has the variables
+# host key; B18 (pax#343, pax#334) a command over ssh has the variables
 # /etc/shrc exports for the console, held to the rig's sshd given the same
 # SetEnv line, and `wolf build` of a program that calls std.fs succeeds
-# with no `. /etc/shrc;` before it; B19-B27 (px123) a terminal over ssh:
+# with no `. /etc/shrc;` before it; B19-B27 (pax#366) a terminal over ssh:
 # `ssh host` at a terminal gets a pty and the prompt, `tty` a /dev/pts/N, the
 # window size and a resize, Ctrl-C, Ctrl-\ and Ctrl-Z reaching a foreground
 # program, a bare sudo asking on that session, the pty given back after, and
-# burrowd itself with SIGINT and SIGQUIT at their defaults; B40-B43 (px130)
+# burrowd itself with SIGINT and SIGQUIT at their defaults; B40-B43 (pax#397)
 # the kernel's log at an installed console: a writer killed by SIGPIPE over
 # ssh leaves the console's screen as it was and its line on the serial port
 # and in the ring, root's dmesg shows it with its time, pax's is refused,
@@ -65,7 +65,7 @@
 # file that /etc/shrc sources, and a command over ssh did not (--rows hook: the
 # first boot's B0 and B1, then these two alone); B11 the live stick's shape (the live
 # entry as pid 1, the shipped configuration's loopback): a connection from
-# the LAN refused, one on loopback answered; (px124) B30 an ssh command
+# the LAN refused, one on loopback answered; (pax#466) B30 an ssh command
 # running across a console logout ends with its own output and status, and
 # burrowd keeps its pid; B31 the account's runtime directory is there over
 # ssh; B32 `sudo -k -S poweroff` over ssh ends the machine. B1-B10 boot the installed shape (/bin/login,
@@ -135,7 +135,7 @@ if [ -z "$images" ]; then
     # login and passwd as the installed system has them; mkshadow, the
     # test helper, beside the tree (never in the image).
     "$PAX_ROOT/tools/mkauth" "$work/auth" login passwd sudo mkshadow > "$work/auth.txt" 2>&1 || why+=" tools/mkauth;"
-    # px130: dmesg as the images ship it (tools/mkdmesg; B41, B42). A tree without it names it
+    # pax#397: dmesg as the images ship it (tools/mkdmesg; B41, B42). A tree without it names it
     # missing, and the rows that read the log fail by name.
     if [ -x "$PAX_ROOT/tools/mkdmesg" ] && "$PAX_ROOT/tools/mkdmesg" "$work/dmesg" > "$work/dmesg.txt" 2>&1; then
         cp "$work/dmesg/dmesg" "$r/bin/dmesg" || why+=" no dmesg;"
@@ -143,7 +143,7 @@ if [ -z "$images" ]; then
         missing+=" /bin/dmesg (tools/mkdmesg)"
     fi
     for p in login passwd sudo; do cp "$work/auth/$p" "$r/bin/$p" 2>/dev/null || why+=" no $p;"; done
-    # px124: /bin/init, which login as pid 1 execs (the installed shape since px124: init runs the
+    # pax#466: /bin/init, which login as pid 1 execs (the installed shape since pax#466: init runs the
     # boot hooks and starts login in a session of its own); /bin/poweroff (B32, over ssh).
     "$PAX_ROOT/tools/mkinit" "$work/init" > "$work/init.txt" 2>&1 && cp "$work/init/init" "$r/bin/init" || why+=" tools/mkinit;"
     "$PAX_ROOT/tools/mkdiskprobe" "$work/diskprobe" > "$work/diskprobe.txt" 2>&1 || why+=" tools/mkdiskprobe;"
@@ -155,7 +155,7 @@ if [ -z "$images" ]; then
     # after interrupts taken in ring 3, a static program of the suite's own.
     gcc -static -no-pie -O2 -Wall -Wextra -D_GNU_SOURCE -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$r/bin/sysret-ss" "$PAX_ROOT/tests/mpx5-burrowd.d/sysret-ss.c" > "$work/sysret-ss.txt" 2>&1 || why+=" gcc: sysret-ss;"
-    # burrow: /bin/ssh, /bin/burrow-keygen and, since px112, /bin/burrowd.
+    # burrow: /bin/ssh, /bin/burrow-keygen and, since pax#340, /bin/burrowd.
     "$PAX_ROOT/tools/mkburrow" "$work/burrow" > "$work/burrow.txt" 2>&1 || why+=" tools/mkburrow;"
     "$PAX_ROOT/tools/install-burrow" "$work/burrow" "$r" >> "$work/burrow.txt" 2>&1 || why+=" tools/install-burrow;"
     [ -x "$r/bin/burrowd" ] || missing+=" /bin/burrowd (tools/mkburrow and tools/install-burrow carry no server)"
@@ -163,13 +163,13 @@ if [ -z "$images" ]; then
     for f in pax-boot.d/burrowd:etc/pax-boot.d/burrowd; do
         if [ -f "$PAX_ROOT/user/${f%%:*}" ]; then cp -p "$PAX_ROOT/user/${f%%:*}" "$r/${f#*:}"; else missing+=" /${f#*:} (no user/${f%%:*})"; fi
     done
-    # px116 (pax#334): /etc/shrc and burrowd_config as the dev image has them, from the one list
+    # pax#343 (pax#334): /etc/shrc and burrowd_config as the dev image has them, from the one list
     # the distribution's root is written from too (tools/system-env): the configuration's SetEnv
     # line is the variables /etc/shrc exports for the console, every one but PATH (B18).
     python3 -I "$PAX_ROOT/tools/system-env" shrc dev > "$r/etc/shrc" || why+=" tools/system-env shrc;"
     python3 -I "$PAX_ROOT/tools/system-env" burrowd-config "$r/etc/shrc" > "$r/etc/burrowd/burrowd_config" \
         || why+=" tools/system-env burrowd-config;"
-    # px116: the dev image's compiler and its own std where the distribution's root has them
+    # pax#343: the dev image's compiler and its own std where the distribution's root has them
     # (/usr/bin/wolf and wolf-cimport-worker, held to user/wolf.sums; /usr/share/wolf/compiler-std,
     # its STD-REV user/wolf.pin's), so B18 builds over ssh what the console builds. No native link
     # stack (the base payload's; the wolf suite's fast root has none either): B18 builds an object.

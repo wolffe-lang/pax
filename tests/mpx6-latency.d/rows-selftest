@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/mpx6-latency.d/rows-selftest — rows.py's arithmetic can say no, and
-says why (px131). No boot: the verdicts alone, on rows shaped as parse()
+says why (pax#406). No boot: the verdicts alone, on rows shaped as parse()
 gives them. tests/mpx6-latency runs it first (S0).
 
   S1 L2's host ping holds within max(3 x spin's worst, spin's worst +
@@ -19,19 +19,19 @@ gives them. tests/mpx6-latency runs it first (S0).
   S5 the guard's run list has the paced flood (`flood:R`) and the
      saturating one (`flood`), and `~L6` prints the saturating flood's
      rate, the hog's share and the sleeper's worst, bounded by nothing.
-  S6 px131e: what a device's urgent wake-ups may cost a thread that a
+  S6 pax#434: what a device's urgent wake-ups may cost a thread that a
      process, not a device, wakes. L7: under the saturating flood the 1 ms
      sleeper's worst wake at most STARVE_BOUND_US (100 ms) passes, one
      microsecond more fails; L8: under the same flood a command's round
      trip over a unix socket (`ctl`) the same; under TCG both SKIPPED by
      name; no `ctl` line where the run list has it fails; the guard's run
      list has `ctl` after the saturating flood.
-  S7 px159, L9: a hop beside the hog within max(3 x its p99 with none, that
+  S7 pax#475, L9: a hop beside the hog within max(3 x its p99 with none, that
      plus 2 ms): 2600 us over 600 us passes, 2601 fails; over 1500 us the
      limit is three times it, 4500 us; under TCG SKIPPED by name; a kind
      with no round trips fails; the run list has each kind with and
      without the hog; parse() reads a `latprobe-ops` line into its load.
-  S8 px159, L10: the frame line parsed; 19456 four times passes; a write
+  S8 pax#475, L10: the frame line parsed; 19456 four times passes; a write
      cut to 4096 (one 4 KiB buffer) fails; no line fails.
 Exit 0 when every row held; the first failing row is named.
 """
@@ -150,7 +150,7 @@ if 'ctl' not in loads or loads.index('ctl') != loads.index('flood') + 1:
     bad('S6', f'the run list {loads}')
 print(f'rows-selftest: PASS S6 L7 and L8 at {B} us pass, {B + 1} us fails, SKIPPED under TCG, no ctl line fails; the run list has ctl after flood')
 
-# S7: L9, a hop beside a CPU-bound process (px159)
+# S7: L9, a hop beside a CPU-bound process (pax#475)
 for name in ('hop_rows', 'hop_limit', 'hop_loads', 'HOP_BOUND', 'HOP_SLACK_US', 'HOP_KINDS'):
     if not hasattr(rows, name):
         bad('S7', f'rows.py has no {name}')
@@ -193,7 +193,7 @@ if (got.get('on'), got.get('o50'), got.get('o99'), got.get('omax')) != (595, 180
 print('rows-selftest: PASS S7 L9 within max(3 x, + 2 ms): 2600/600 passes, 2601 fails, 4500/1500 passes; '
       'SKIPPED under TCG; no round trips fails; the run list has every kind; parse() reads latprobe-ops')
 
-# S8: L10, a frame in one round trip (px159)
+# S8: L10, a frame in one round trip (pax#475)
 for name in ('frame_row', 'parse_frame', 'FRAME'):
     if not hasattr(rows, name):
         bad('S8', f'rows.py has no {name}')

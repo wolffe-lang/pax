@@ -1,4 +1,4 @@
-/* cred.c — px38, item 2(a): Linux's credential rules, measured.
+/* cred.c — pax#46, item 2(a): Linux's credential rules, measured.
  *
  * Every row is one raw call made by a fresh child that root first put
  * in a state (real, effective, saved); the row prints the answer and

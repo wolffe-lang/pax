@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-metal — the clocks a firmware may or may not give (px76, run
+# tests/mpx6-metal — the clocks a firmware may or may not give (pax#236, run
 # by tests/mpx6-firmware as its F1).
 #
 # kernel/kmain_metal.lu on five machines per firmware: q35 as it is (the
@@ -17,14 +17,14 @@
 # HPET|PM|PIT …`, the same name), and 20 of its ticks take 150-300 ms by
 # a reference read independently (`PASS METAL LAPIC tick rate …`).
 #
-# PAX_METAL_X2APIC=1 adds the x2apic leg (R-px76-7): the kernel switches
+# PAX_METAL_X2APIC=1 adds the x2apic leg: the kernel switches
 # the local APIC to x2APIC mode before starting it (`metal_x2apic`, as a
 # firmware may hand it over), under `-cpu max,+x2apic`. It is a hand leg:
 # QEMU 8.2.2's TCG (CI's) refuses the CPUID bit (`TCG doesn't support
 # requested feature: CPUID.01H:ECX.x2apic`), and the kernel then stops by
 # name (`FAIL METAL x2APIC offered by CPUID`).
 #
-# px85 (pax#260): five more legs on q35 as it is, each a word on the
+# pax#267 (pax#260): five more legs on q35 as it is, each a word on the
 # kernel's command line (kernel/clock's test words). The HPET's check
 # against the PM timer must survive a stall, as of a vCPU or an SMI,
 # since both clocks count on through it: 30 ms inside the measured window
@@ -40,7 +40,7 @@
 # (hpet-fast: read 1.25 times, hpet-slow: 0.8 times), which the old
 # 5-20 ms band let through: `clock: HPET … refused`, then the PM timer.
 #
-# px107 (pax#293): three legs of kernel/clock's own (more test words). A
+# pax#316 (pax#293): three legs of kernel/clock's own (more test words). A
 # reading of a 64-bit counter below the one before is no time passing,
 # never a wrap: clock-behind (q35 as it is, the HPET's readings 5 * 2^32
 # up) feeds now_ns a reading one high word behind (the shape of a torn
@@ -63,7 +63,7 @@
 # nanoseconds are held here to its ticks times the source's period
 # (exact, or one more for the carried fraction).
 #
-# px107 (pax#308): the tick's calibration under a stall. A boot under KVM
+# pax#316 (pax#308): the tick's calibration under a stall. A boot under KVM
 # calibrated the LAPIC at 89527688 Hz, 1.433 times the rate, and its
 # clock, sleeps and timeouts ran at 0.70 of real time. timer-stall makes
 # the clock stand still 8.6 ms inside the calibration (one reading 8.6 ms
@@ -84,7 +84,7 @@
 #
 # PAX_METAL_TIER (native, release) and PAX_METAL_FIRMWARE ("bios uefi")
 # choose the build and the firmwares (tests/mpx6-firmware sets both);
-# PAX_METAL_LEGS (px107), when set, the legs, by name (a plant's run, or
+# PAX_METAL_LEGS (pax#316), when set, the legs, by name (a plant's run, or
 # one leg's witness).
 # A failing machine prints its `FAIL METAL`/`PANIC` lines by name.
 set -euo pipefail

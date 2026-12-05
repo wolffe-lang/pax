@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx3-conspeed.d/rows.py (px129): hold conspeed's table, read off the screen of one boot, to
+"""tests/mpx3-conspeed.d/rows.py (pax#379): hold conspeed's table, read off the screen of one boot, to
 its rows.
 
     rows.py TABLE.txt GRID ACCEL [uart UART.txt]
@@ -30,7 +30,7 @@ against 2.8), so a bound on the raw figure held on one host and not the next.
   C7 (e) yew's F mode opening, as a frame:                    fussopen's drawing <= 2.3 units
          cub's step (about 81 KB, 14,000 cells):              cub's drawing      <= 2.3 units
          yew's Down or Up in F mode (about 170 bytes):        fuss's drawing     <= 0.05 units
-  C9 (f) a slow UART (px129, R-px129-15: COM1's far end drained at 115200 baud, tests/mpx3-conspeed.d/uart.py):
+  C9 (f) a slow UART (pax#416: COM1's far end drained at 115200 baud, tests/mpx3-conspeed.d/uart.py):
          a write of 28,800 bytes that draw nothing:            bytes             <= 3 units
      a console write never waits on the UART (with a UART that sends one byte at a time and a kernel that
      waits for it, a byte costs about 87 us: bytes about 2.5 s, some 1,400 units). Only that leg holds it;
@@ -48,7 +48,7 @@ against 2.8), so a bound on the raw figure held on one host and not the next.
      C9, C10 and C11 are stated under KVM and SKIPPED by name under TCG.
 
 The bounds sit between the trunk the rows were written at and the fix they hold, on both hosts'
-tables (selftest/, notes/px129-console-speed.md): each about 1.3 times or more from both under KVM.
+tables (selftest/, pax#379's notes): each about 1.3 times or more from both under KVM.
 The KVM figures are the CPU's alone (QEMU's framebuffer is host memory); a slower framebuffer only
 adds to what each cell drawn costs, which is what the rows hold down. Under TCG the CPU's unit is
 the host's own speed (a chain of multiplies translates to one) while the kernel's memory accesses go

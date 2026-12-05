@@ -1,4 +1,4 @@
-/* tree.c — px27's probe of a writable file tree: one static glibc
+/* tree.c — pax#30's probe of a writable file tree: one static glibc
    program that prints what it sees, run unmodified as the first program
    on Linux (its root a tmpfs, inside a throwaway container) and on PAX
    (tests/mpx3-tree), the two outputs compared byte for byte. Every line
@@ -8,12 +8,12 @@
    while it is open, what `rename` replaces and refuses, a directory's
    size and link count, what a reading of a directory returns while the
    directory changes, a working directory that has been removed, which
-   times move and when, and the errnos. px36 adds the changes after a
+   times move and when, and the errnos. pax#42 adds the changes after a
    file is made: hard links (counts, a name removed, a rename between
    two names of one file), symbolic links (what follows them and what
    does not, ELOOP, O_NOFOLLOW, what a target costs), modes, times set
    to the nanosecond, owners as root sees them, and what PAX keeps
-   fixed. px55 (pax#93, #94): /proc/self/limits and
+   fixed. pax#98 (pax#93, #94): /proc/self/limits and
    /proc/sys/kernel/core_pattern, their layout held to Linux and their
    values (the host's on Linux: a container's limits are its engine's,
    its core pattern the host's) as `~proc:` lines.
@@ -21,7 +21,7 @@
      tree             every probe, in order (it works in /t, which it
                       makes and removes)
      tree soak        10,000 rounds of create, write, rename, unlink
-                      (and mkdir, rmdir; px36: link, symlink, chmod,
+                      (and mkdir, rmdir; pax#42: link, symlink, chmod,
                       utimensat and two renames over names), then a
                       fill to ENOSPC and
                       back, twice: the second time with 120 MiB of the
@@ -378,7 +378,7 @@ static void unlinked(void) {
     long g = r(rmdir("/t/d/..")), h = r(rmdir("/")), i = r(rmdir("/dev"));
     say("remove: rmdir of a file %ld, of a directory with an entry %ld, of a missing name %ld, of d/. %ld, of d/.. %ld, of / %ld, of /dev %ld\n",
         a, c, e, f, g, h, i);
-    /* px49 (pax#70): /dev and /proc are names in `/`: a user who may not
+    /* pax#77 (pax#70): /dev and /proc are names in `/`: a user who may not
      * write `/` is told -EACCES before what they are (root -EISDIR). */
     a = r(unlink("/dev")); c = r(unlink("/proc"));
     say("remove: unlink of /dev %ld, of /proc %ld\n", a, c);
@@ -959,7 +959,7 @@ static void copies(void) {
     unlink("/t/src"); unlink("/t/dst");
 }
 
-/* ==== px36: the changes after a file is made ====================================== */
+/* ==== pax#42: the changes after a file is made ====================================== */
 
 /* lstat's "mode 120777 links 1 size 1 blocks 0", or "-2" */
 static const char *lst(const char *path) {
@@ -1417,7 +1417,7 @@ static void stamps(void) {
     say("time: gone: rmdir %ld\n", r(rmdir("/t/u")));
 }
 
-/* ---- owners (every process here is root; px42's user/elf/own.c asks as a user) ----------------------------------------------- */
+/* ---- owners (every process here is root; pax#57's user/elf/own.c asks as a user) ----------------------------------------------- */
 static void owners(void) {
     struct stat a, b;
     mkdir("/t/o", 0777);
@@ -1462,7 +1462,7 @@ static void owners(void) {
         w9, w10, w11, w12, w13);
     long w14 = r(chown("/t/o/f", 1000, 1000));
     stat("/t/o/f", &a);
-    say("owner: chown 1000 1000 %ld: uid %d\n", w14, (int)a.st_uid); /* px42: PAX keeps any id */
+    say("owner: chown 1000 1000 %ld: uid %d\n", w14, (int)a.st_uid); /* pax#57: PAX keeps any id */
     chown("/t/o/f", 0, 0);
     unlink("/t/o/s");
     unlink("/t/o/f");
@@ -1563,7 +1563,7 @@ static int soak(void) {
             close(fd);
         }
         if (mkdir("/t/s/d", 0777) != 0 || rmdir("/t/s/d") != 0) bad++;
-        /* px36: a second name, a symbolic link, a mode and the times;
+        /* pax#42: a second name, a symbolic link, a mode and the times;
            then the link renamed over the first name and that over the
            second, so one unlink a round removes the last name */
         snprintf(h, sizeof h, "/t/s/h%d", i % 3);
@@ -1651,7 +1651,7 @@ static int speed(void) {
     return 0;
 }
 
-/* ---- px55 (pax#93, #94): /proc/self/limits, /proc/sys/kernel/core_pattern
+/* ---- pax#98 (pax#93, #94): /proc/self/limits, /proc/sys/kernel/core_pattern
    (proc(5), getrlimit(2), core(5)). What every Linux answers is
    compared: each file's mode, size and owner, its directory's listing,
    the limits file's header and each row's name, units, length and

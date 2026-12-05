@@ -1,4 +1,4 @@
-# The recorded streams px129's console timing replays
+# The recorded streams pax#379's console timing replays
 
 Each directory is one stream for `user/elf/conspeed.c`: `setup` written once untimed, then `1`, `2`, …
 replayed in rotation, one write each. All were recorded on a Linux pseudo-terminal of 256 x 90 cells

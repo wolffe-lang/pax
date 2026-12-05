@@ -1,4 +1,4 @@
-/* udploop — a client and a server on one machine, over loopback (px22):
+/* udploop — a client and a server on one machine, over loopback (pax#25):
    the parent binds PORT on every address and answers each datagram with
    "re: " and its text; its child, made by fork, asks it through
    127.0.0.1 and then through the machine's own address, and says what

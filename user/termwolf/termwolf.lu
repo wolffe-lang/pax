@@ -1,4 +1,4 @@
-// termwolf — the terminal yew asks for, asked of the console (px58): the
+// termwolf — the terminal yew asks for, asked of the console (pax#111): the
 // termios state bit by bit (TCGETS, TCSETS), the five bits and the timer
 // wolf 0.2.33's `os_term_set_mode` reaches (yew's raw, poll and drain
 // modes, `[os.term.mode]`), the timed reads, the output processing, the
@@ -496,7 +496,7 @@ fn esc_row(name: str, s: str) {
     fs_write(1, "E: " + name + " <" + s + ">\n") else |_| {}
 }
 
-/// The escape classes yew writes (the census, notes/px58 §C), each
+/// The escape classes yew writes (the census, pax#111's notes §C), each
 /// between `<` and `>` on a line of its own; an SGR class marks the cell
 /// after it with an `X` whose colours the screen keeps or not.
 fn screen() {

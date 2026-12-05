@@ -1,4 +1,4 @@
-# paxtcp.py — a TCP for the other end of PAX's cable (px23): what
+# paxtcp.py — a TCP for the other end of PAX's cable (pax#27): what
 # tools/net-peer --tcp speaks to kernel/tcp over a socket netdev, and to
 # Linux over a tap device (tools/linux-net, the reference side).
 #

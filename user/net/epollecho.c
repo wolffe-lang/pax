@@ -1,4 +1,4 @@
-/* epollecho — a TCP echo server on epoll (px24), and what drives it.
+/* epollecho — a TCP echo server on epoll (pax#31), and what drives it.
 
      epollecho PORT READY-IP READY-PORT   the server: listen on PORT on
                                           every address, say "ready" to

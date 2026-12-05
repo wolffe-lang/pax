@@ -1,10 +1,10 @@
-//! futex — the `futex` system call (px26): wait and wake, with and
+//! futex — the `futex` system call (pax#28): wait and wake, with and
 //! without a bitset, private or not, with a timeout.
 //!
 //! Written from man-pages `futex(2)` and `futex(7)`, the uapi
 //! `linux/futex.h` (the operations' numbers, FUTEX_PRIVATE_FLAG,
 //! FUTEX_CLOCK_REALTIME, FUTEX_BITSET_MATCH_ANY), and black-box runs on
-//! Linux of user/elf/threads.c and of pelt (`notes/px26/`). No Linux
+//! Linux of user/elf/threads.c and of pelt (pax#28's notes). No Linux
 //! source; no other kernel's source; no threading library's.
 //!
 //! **The key** of a futex is the physical address of its 32-bit word
@@ -83,7 +83,7 @@ fn answer(f: u64, v: u64) -> u64 {
 /// The key of the word at user `uaddr` in the space at `pml4`; 0 when
 /// nothing is mapped there.
 fn key(pml4: u64, uaddr: u64, private: bool) -> u64 {
-    // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory call may run off the kernel lock)
+    // pax#589 (stage 3a, unit 2): under the space's mm word (a sibling's memory call may run off the kernel lock)
     let (w, saved, go) = sched.mm_take_live(pml4)
     if !go {
         return 0

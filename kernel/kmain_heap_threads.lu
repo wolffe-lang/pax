@@ -1,5 +1,5 @@
 //! member: false
-// kmain_heap_threads.lu — the heap under px07's scheduler (px06, px21a;
+// kmain_heap_threads.lu — the heap under pax#9's scheduler (pax#10, pax#26;
 // tests/mpx2-heap H11 to H13). Brings up frames, paging, the
 // interrupts, the timer, the scheduler and the heap, runs
 // kernel/heapthreads' bodies — each holds a `region` open across a
@@ -16,7 +16,7 @@
 //
 // Every allocation goes through kernel/heap's lock (sync.heap()). The
 // scheduler carries each thread's ambient region across its switches
-// (px21a), so every region holds exactly what a single thread with no
+// (pax#26), so every region holds exactly what a single thread with no
 // switch puts in one (`control`).
 use apic
 use frames

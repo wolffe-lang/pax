@@ -1,4 +1,4 @@
-/* tree.S — the file tree's storage and its two block moves (px27).
+/* tree.S — the file tree's storage and its two block moves (pax#30).
 
    Listed under `asm` in kernel/wolf.pkg like every file here. Module
    state holds scalars only ([mem.static.3]) and a system call that

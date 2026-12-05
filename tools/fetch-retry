@@ -1,6 +1,6 @@
 #!/bin/sh
 # tools/fetch-retry — fetch one pinned source revision with git, trying
-# again a bounded number of times when the network drops it (px85,
+# again a bounded number of times when the network drops it (pax#267,
 # pax#259). Every source fetch of the harness goes through it: those of
 # tools/mk{alpha,aspen,auth,boreutils,burrow,clef,den,edwolf,games,ligature,
 # lobo,lope,lupin,muxwolf,pelt,pxg,scent,sigwolf,sniff,trash,wolf,wolf-std,
@@ -38,7 +38,7 @@
 #            or (pax#610) an HTTP status no list here names, outside
 #            4xx: GitHub's release download answered 618 for Limine's
 #            archive, which answered 200 minutes before and after (run
-#            46482858790's mpx6-kasumi and mpx6-firmware, run 46587193025's
+#            46482858790's mpx6-desktop and mpx6-firmware, run 46587193025's
 #            mpx6-disktools). Each 4xx refusal below stays a refusal.
 # A curl number is read in git's form (`curl 56`) and in curl's own
 # (`curl: (56)`), so --url's downloads are classed the same way.

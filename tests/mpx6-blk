@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-blk — the disk (px63, M-PX4's storage half): kernel/vblk's
+# tests/mpx6-blk — the disk (pax#132, M-PX4's storage half): kernel/vblk's
 # virtio block device and kernel/block's requests, through kmain_blk's
 # self-test, held to the bytes the host reads back from the image.
 #
@@ -38,7 +38,7 @@
 #   K6 no disk (none): `disk: no virtio block device among <n> PCI
 #      functions`, n > 0.
 #   K7 the books: the summary line's `0 errors`; rw: R + 1 writes, R + 2
-#      reads (N + 2 sectors: px66's partition table read of LBA 0 at
+#      reads (N + 2 sectors: pax#138's partition table read of LBA 0 at
 #      start, which finds no 0x55aa on the blank disk, then the pattern's
 #      R and the edge's one), 1 flush; ro: no write, R + 1 reads.
 #   K8 halted: every boot ends `halt`, held by tools/qemu-halt.

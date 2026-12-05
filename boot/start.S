@@ -1,4 +1,4 @@
-/* start.S — the Limine entry of the wolf kernel (M-KW; requests, px01).
+/* start.S — the Limine entry of the wolf kernel (M-KW; requests, pax#3).
 
    Limine (base revision 6, docs/BOOT.md) enters `_start` in 64-bit long
    mode, in the higher half, on a bootloader stack of at least 64 KiB
@@ -11,37 +11,37 @@
    image is built (docs/BOOT.md clause 5). The only one M-KW needs — the
    base revision's third word — is read here, in assembly, so no wolf
    code has to read a bootloader-written word before wolf has volatile
-   access (KWC kw07).
+   access (KWC wolf-lang#564).
 
-   px01 adds four requests between the markers: bootloader info,
+   pax#3 adds four requests between the markers: bootloader info,
    firmware type, memory map and HHDM. Their response pointers are
    bootloader-written too, so wolf never reads them: boot/limine.S (on
    wolf's roster) reads them, a fresh load per call, and hands wolf
-   plain integers until wolf has volatile access (kw07) and
-   integer-to-pointer lowering (kw06). Each request is global so
+   plain integers until wolf has volatile access (wolf-lang#564) and
+   integer-to-pointer lowering (wolf-lang#565). Each request is global so
    limine.S can name it; the layout is PROTOCOL.md's: four id words, a
    revision (0), a response pointer (0 until Limine writes it).
 
-   px02 adds a sixth, the executable address (the kernel image's
+   pax#5 adds a sixth, the executable address (the kernel image's
    physical and virtual base), and moves the reading into wolf: since
    wolf-lang eb955c3b, kernel/boot_info follows each response pointer
-   with `read_volatile` (kw07) through `N as *T` (kw06); limine.S only
-   handed wolf each request's address (wolf-lang#529). kw10 retires
+   with `read_volatile` (wolf-lang#564) through `N as *T` (wolf-lang#565); limine.S only
+   handed wolf each request's address (wolf-lang#529). pax#7 retires
    limine.S: kernel/boot_info names each request with `extern "c" let`
-   (wolf-lang kw09), which is why each is global.
-   px10 adds a seventh, the module request (revision 0: the modules a
-   Limine configuration names with `module_path`, px10's initramfs;
-   PROTOCOL.md's Module Feature). px15 adds an eighth, the executable
+   (wolf-lang wolf-lang#576), which is why each is global.
+   pax#13 adds a seventh, the module request (revision 0: the modules a
+   Limine configuration names with `module_path`, pax#13's initramfs;
+   PROTOCOL.md's Module Feature). pax#18 adds an eighth, the executable
    command line request (revision 0: the configuration's `cmdline`;
-   PROTOCOL.md's Executable Command Line Feature), for `quiet`. px19
+   PROTOCOL.md's Executable Command Line Feature), for `quiet`. pax#21
    adds a ninth, the framebuffer request (revision 0; PROTOCOL.md's
    Framebuffer Feature), for the screen.
-   px87 adds an eleventh, the executable file request (revision 0;
+   pax#272 adds an eleventh, the executable file request (revision 0;
    PROTOCOL.md's Executable File Feature: the kernel's own file as Limine
    loaded it), whose SHA-256 kernel/identity prints under the banner
    (pax#176), and `pax_kernel_commit`, 48 bytes of .rodata that
    tools/build-kernel writes after the link (the commit it built).
-   px161 adds the MP request (revision 0; PROTOCOL.md's MP feature),
+   pax#484 adds the MP request (revision 0; PROTOCOL.md's MP feature),
    three words longer than the rest: its `flags`.
 
    Not listed in kernel/wolf.pkg: the boot code is the consumer's, and
@@ -90,22 +90,22 @@ limine_hhdm_request:
         .quad 0, 0
 
         .globl limine_executable_address_request
-limine_executable_address_request:      /* px02: the image's physical base */
+limine_executable_address_request:      /* pax#5: the image's physical base */
         .quad LIMINE_MAGIC_0, LIMINE_MAGIC_1, 0x71ba76863cc55f63, 0xb2644a48c516a487
         .quad 0, 0
 
         .globl limine_module_request
-limine_module_request:                  /* px10: the initramfs, a module */
+limine_module_request:                  /* pax#13: the initramfs, a module */
         .quad LIMINE_MAGIC_0, LIMINE_MAGIC_1, 0x3e7e279702be32af, 0xca1c4f3bd1280cee
         .quad 0, 0
 
         .globl limine_executable_cmdline_request
-limine_executable_cmdline_request:      /* px15: the kernel command line */
+limine_executable_cmdline_request:      /* pax#18: the kernel command line */
         .quad LIMINE_MAGIC_0, LIMINE_MAGIC_1, 0x4b161536e598651e, 0xb390ad4a2f1f303a
         .quad 0, 0
 
         .globl limine_framebuffer_request
-limine_framebuffer_request:             /* px19: the screen */
+limine_framebuffer_request:             /* pax#21: the screen */
         .quad LIMINE_MAGIC_0, LIMINE_MAGIC_1, 0x9d5827dcd881dd75, 0xa3148604f6fab11b
         .quad 0, 0
 
@@ -120,11 +120,11 @@ limine_efi_system_table_request:
         .quad 0, 0
 
         .globl limine_executable_file_request
-limine_executable_file_request:         /* px87: the kernel's own file (pax#176) */
+limine_executable_file_request:         /* pax#272: the kernel's own file (pax#176) */
         .quad LIMINE_MAGIC_0, LIMINE_MAGIC_1, 0xad97e90e83f1ed67, 0x31eb5d1c5ff23b69
         .quad 0, 0
 
-        /* px161: the MP feature (PROTOCOL.md's MP (Multiprocessor) Feature,
+        /* pax#484: the MP feature (PROTOCOL.md's MP (Multiprocessor) Feature,
            revision 0, flags 0: no x2APIC asked, so a firmware's x2APIC is
            turned off where Limine can, and every machine PAX has met hands
            over in xAPIC mode). With it Limine starts every application
@@ -143,7 +143,7 @@ limine_mp_request:
 requests_end:
         .quad 0xadc0e0531bb10d03, 0x9572709f31764c62
 
-/* --- px87: the commit, written into the ELF by tools/build-kernel ------ */
+/* --- pax#272: the commit, written into the ELF by tools/build-kernel ------ */
         .section .rodata.pax_identity, "a"
         .globl pax_kernel_commit
 pax_kernel_commit:                      /* NUL-padded ASCII; all zeros: unknown */

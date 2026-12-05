@@ -1,10 +1,10 @@
 //! gbe — Intel's gigabit Ethernet controllers on one programming model:
-//! QEMU's 82576 (`-device igb`) and the I225/I226 (px89).
+//! QEMU's 82576 (`-device igb`) and the I225/I226 (pax#298).
 //!
 //! kernel/net's frame interface reaches this module when the machine has
 //! no virtio network device and has one of these (kernel/net's `start`).
 //!
-//! **One model, two sources (R-px89-1).** Everything here but the paths
+//! **One model, two sources.** Everything here but the paths
 //! marked I225 is written from Intel's public 82576EB datasheet (rev
 //! 2.63) and its public I210 datasheet (333016 rev 3.7), which agree, word
 //! for word, on every register, bit and descriptor this module touches:
@@ -36,15 +36,15 @@
 //!   - the ids (the public datasheet's table): I225-V 15f3, I225-LM 15f2,
 //!     I225-IT 0d9f, I225-LMvP 5502, I226-LM 125b, I226-V 125c, I226-IT
 //!     125d; an empty NVM's 15fd and 125f are refused by name;
-//!   - the BAR: 1 MiB on kasumi (black box), of which 64 KiB is mapped;
+//!   - the BAR: 1 MiB on the reference desktop (black box), of which 64 KiB is mapped;
 //!   - the link: no PHY register is read or written (its PHY is not the
 //!     I210's and its manual is not public): CTRL.SLU set, the NVM's
 //!     defaults auto-negotiate, STATUS.LU waited for up to 10 s;
 //!   - the speed: STATUS bits 7:6 as the I210 reads them (10, 100, 1000)
 //!     and, since the I210's table has 1000 twice and no 2500, the raw
 //!     value beside it;
-//!   - the interrupt: the I225 gets no INTx on kasumi (its line is the
-//!     firmware's 255, as the xHCI's was, px76), so it is polled every
+//!   - the interrupt: the I225 gets no INTx on the reference desktop (its line is the
+//!     firmware's 255, as the xHCI's was, pax#236), so it is polled every
 //!     tick by the network's clock (kernel/netd); MSI-X is not
 //!     programmed for it (one interrupt path fewer to confirm on metal).
 //!
@@ -82,7 +82,7 @@
 //! INTx nor MSI is used: QEMU's igb raises neither for a cause in EICR
 //! that EIMS unmasks (PCI status bit 3 stays clear; no MSI arrives; IMS
 //! reads 0 whatever is written and ICR's RXDW is never set: black box,
-//! notes/px89/blackbox.txt). An 82576 with no MSI-X capability or whose
+//! pax#298's notes). An 82576 with no MSI-X capability or whose
 //! MSI-X does not enable, every I225, and `poll` asked for: polled, every
 //! mask clear, kernel/netd's clock asking `due` every tick.
 //!
@@ -328,7 +328,7 @@ pub fn up() -> bool {
     gw(G_UP) == 1
 }
 
-/// px105: whether the device has a link now: STATUS.LU read at the
+/// pax#312: whether the device has a link now: STATUS.LU read at the
 /// call, the bit `start` waited up to 10 s for (the I225 and the 82576
 /// alike; no PHY register is read). False when the device is not up.
 pub fn link() -> bool {

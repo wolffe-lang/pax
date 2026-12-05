@@ -1,4 +1,4 @@
-# paxnet.py — what the network tools share (px21, px22, px23): the Internet checksum,
+# paxnet.py — what the network tools share (pax#24, pax#25, pax#27): the Internet checksum,
 # frame builders, and a model of what PAX must do with a frame, written
 # from the RFCs and not from the kernel, for tools/net-peer (the other
 # end of a socket netdev), tools/pcap-net (the capture's checker) and
@@ -12,7 +12,7 @@
 # (one whose sender may not). The order of the checks is RFC 791's
 # header order as kernel/ip's header states it.
 #
-# px22 adds UDP: `judge_ip` names a UDP datagram's drop cause
+# pax#25 adds UDP: `judge_ip` names a UDP datagram's drop cause
 # (`udp.short`, `udp.length`, `udp.checksum`, `udp.port-zero`) or calls
 # it `udp` — a datagram a socket may take; whether one does is the
 # sockets' state, which the model does not hold and the tools give or
@@ -20,7 +20,7 @@
 # play their other end agree on: the ports, the echo battery, the
 # client's datagrams, the soak's, the DNS answer.
 #
-# px23 adds TCP: the segment's builder and parser, and — when the
+# pax#27 adds TCP: the segment's builder and parser, and — when the
 # kernel under test speaks it (`TCP_SPOKEN`, which the TCP tools set;
 # kernel/kmain_net does not start kernel/tcp, and a datagram of
 # protocol 6 is to it one of an unknown protocol) — `judge_ip` names a
@@ -211,7 +211,7 @@ def judge_ip(f):
     if m[0] == 0 and m[1] == 0:
         return "reply", ihl, total
     if m[0] == 3 and len(m) >= 36 and m[8] == 0x45:
-        # px23: a destination unreachable that quotes a whole header and
+        # pax#27: a destination unreachable that quotes a whole header and
         # 8 bytes: counted `errors received`, and its protocol's to use.
         return "icmp.error", ihl, total
     return "icmp.type", ihl, total
@@ -264,7 +264,7 @@ def pax_arp_reply(to_mac, to_ip):
     return pad60(arp(to_mac, PAX_MAC, 2, PAX_MAC, PAX_IP, to_mac, to_ip))
 
 
-# --- UDP (px22) ----------------------------------------------------------------
+# --- UDP (pax#25) ----------------------------------------------------------------
 
 ECHO_PORT = 7          # RFC 862: user/net/udpecho's
 SERVICE_PORT = 9099    # where udpecho says "ready", and the reversing server
@@ -405,11 +405,11 @@ def dns_answer(q):
     return q[:2] + struct.pack(">HHHHH", 0x8183, 1, 0, 0, 0) + q[12:]
 
 
-# --- TCP (px23) ----------------------------------------------------------------
+# --- TCP (pax#27) ----------------------------------------------------------------
 
 TCP_SPOKEN = False     # set by the tools whose kernel starts kernel/tcp
 
-# px24 (tests/mpx4-ready): the echo server on epoll and the wolf witness.
+# pax#31 (tests/mpx4-ready): the echo server on epoll and the wolf witness.
 READY_ECHO = 7             # user/net/epollecho's port
 READY_UDP = 9711           # where epollecho says "ready" (a UDP datagram)
 READY_WOLF = 7101          # user/net/waitwolf's `serve`

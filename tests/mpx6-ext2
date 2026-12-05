@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# tests/mpx6-ext2 — the file system on the disk (px63, M-PX4's storage
+# tests/mpx6-ext2 — the file system on the disk (pax#132, M-PX4's storage
 # half): kernel/ext2 read and written through kernel/tree's second store,
 # mounted by kernel/fstab, held to Linux's ext2 (the ext4 driver of
-# Linux 7.2.8, kasumi's, on QEMU: tools/linux-blk) and to e2fsprogs'
+# Linux 7.2.8, the reference desktop's, on QEMU: tools/linux-blk) and to e2fsprogs'
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
 #   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only linux --images DIR [--record]]
@@ -36,8 +36,8 @@
 # copy of the write disk, with the same programs; its session lines and
 # the write disk's tree (tools/e2tree) are the reference. Where this
 # host's kernel cannot be read (the CI runner's is root's) the reference
-# is the one recorded on kasumi (tests/mpx6-ext2.d/linux/, `--record`
-# writes it), said loudly; PAX_LINUX=live insists on a live one. pax#241 (px78):
+# is the one recorded on the reference desktop (tests/mpx6-ext2.d/linux/, `--record`
+# writes it), said loudly; PAX_LINUX=live insists on a live one. pax#241 (pax#245):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a
 # guest that left no log is a named failure.
 #
@@ -104,7 +104,7 @@
 #      too); a volume whose journal needs recovery (needs_recovery, or s_start
 #      on a log with no transaction) recovered at the mount and read as made,
 #      its image after the boot byte for byte the one the fixture predicts,
-#      held to pinned e2fsck -fn (notes/ext4-recovery.md); every other disk
+#      held to pinned e2fsck -fn (pax#645's notes); every other disk
 #      byte-identical after its boot. Also: `ext4` in fstab and as
 #      `rootfstype=` (the image is `/`, read-only; and a root with a committed
 #      log, recovered at the root's mount, /small read as the log wrote it),
@@ -225,7 +225,7 @@ check_disks() { # dir -> reasons
 }
 
 kernel_readable() {
-    # pax#241 (px78): PAX_LINUX=recorded takes the record, whatever kernel is readable
+    # pax#241 (pax#245): PAX_LINUX=recorded takes the record, whatever kernel is readable
     [ "${PAX_LINUX:-}" != recorded ] || return 1
     local k=${PAX_LINUX_KERNEL:-/usr/lib/modules/$(uname -r)/vmlinuz}
     [ -r "$k" ] && printf '%s\n' "$k"
@@ -237,7 +237,7 @@ linux_side() { # dir -> reasons
     mkdir -p "$w/linux"
     k=$(kernel_readable || true)
     if [ -z "$k" ] && [ "${PAX_LINUX:-}" != live ]; then
-        say "LOUD: $([ "${PAX_LINUX:-}" = recorded ] && echo PAX_LINUX=recorded || echo no readable Linux kernel on this host): the Linux side is the record made on kasumi ($(head -n 1 "$REC/meta"))"
+        say "LOUD: $([ "${PAX_LINUX:-}" = recorded ] && echo PAX_LINUX=recorded || echo no readable Linux kernel on this host): the Linux side is the record made on a Linux host ($(head -n 1 "$REC/meta"))"
         cp "$REC/read.session" "$REC/write.session" "$REC/write.tree" "$w/linux/" || printf ' no record in %s;' "$REC"
         echo recorded > "$w/linux/how"
         return

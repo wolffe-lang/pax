@@ -1,4 +1,4 @@
-/* user.S — the way into ring 3 and back (px09, user mode).
+/* user.S — the way into ring 3 and back (pax#12, user mode).
 
    Listed under `asm` in kernel/wolf.pkg, so every routine whose `.globl`
    is written out is on wolf's roster ([abi.asm.roster]) and reached
@@ -15,7 +15,7 @@
                          — and %rsp still the USER's: SYSCALL switches no
                          stack (Intel SDM vol. 3A §5.8.8; vol. 2 SYSCALL;
                          AMD64 APM vol. 2 §6.1.1). It parks the user %rsp
-                         in its CPU's record (px161), loads the record's
+                         in its CPU's record (pax#484), loads the record's
                          kernel stack top (the running thread's, which
                          kernel/sched writes beside the TSS's RSP0 at
                          every switch), and builds there the frame an
@@ -31,13 +31,13 @@
                          %r9, the result written back to the frame's
                          %rax: the psABI's A.2.1 kernel convention, which
                          is Linux's), and the frame leaves by SYSRETQ
-                         (boot/isr.S's pax_sysret). px161: SWAPGS first,
+                         (boot/isr.S's pax_sysret). pax#484: SWAPGS first,
                          and the two words are this CPU's record's
                          (kernel/percpu, %gs:24 and %gs:16), words 1 and 0
                          of pax_syscall_state before.
    pax_enter_user(rip, rsp)
                          a kernel thread's way into ring 3, never
-                         returning: CLI (px131: and kernel/latency's
+                         returning: CLI (pax#399: and kernel/latency's
                          interval closed, when it is on), then on the
                          current stack the
                          frame IRETQ pops for a change to CPL 3 — SS 0x1b,
@@ -64,14 +64,14 @@
                          witness jumps to a user page in ring 0).
 
    Storage (.bss, kernel/sched and kernel/user write it, read volatile):
-     pax_syscall_state   eight 8-byte words: 0 and 1 unused since px161
+     pax_syscall_state   eight 8-byte words: 0 and 1 unused since pax#484
                          (the running thread's kernel stack top and the
                          user RSP: each CPU's record's now), 2 the
                          timer ticks that landed in ring 3, 3 SMAP on,
-                         4 SMEP on, 5 the last exit's status + 1 (px13),
-                         6 the wall clock at tick 0 (px26), 7 a page fault
-                         past a mapped file's end, for SIGBUS (px62).
-     pax_kbuf            8192 bytes of scratch for a system call (px12)
+                         4 SMEP on, 5 the last exit's status + 1 (pax#16),
+                         6 the wall clock at tick 0 (pax#28), 7 a page fault
+                         past a mapped file's end, for SIGBUS (pax#130).
+     pax_kbuf            8192 bytes of scratch for a system call (pax#15)
                          for each of 64 processors (kernel/smp's MAX):
                          [0, 4096) a path copied in from the caller,
                          [4096, 8192) the path made canonical. IF clear
@@ -79,19 +79,19 @@
                          every call on its processor (kernel/files).
      pax_execbuf         4096 bytes where kernel/user's `exec` lays out
                          a path, argv and envp given as strings before
-                         `exec_span` reads them (px12); kernel thread
+                         `exec_span` reads them (pax#15); kernel thread
                          context, IF clear.
      pax_argbuf          69632 bytes where kernel/process stages a new
-                         program's strings (px14): [0, 65536) argv's and
+                         program's strings (pax#17): [0, 65536) argv's and
                          envp's, NUL-terminated one after another (the
                          kernel's words, or an execve caller's vectors
                          copied out of its memory), [65536, 69632) the
                          path; IF clear for the whole call.
-     pax_ofiles          2048 open files (px34; 512 since px24, 64 before), 64 bytes each (px17): what a
+     pax_ofiles          2048 open files (pax#37; 512 since pax#31, 64 before), 64 bytes each (pax#20): what a
                          descriptor names and every descriptor duplicated
                          from it shares (kernel/files): a reference count,
                          the kind, the node, the offset, the open flags.
-     pax_pipes           512 pipe buffers' records (px34; 64 since px24, 16 before), 256 bytes each (px17):
+     pax_pipes           512 pipe buffers' records (pax#37; 64 since pax#31, 16 before), 256 bytes each (pax#20):
                          the frames holding the bytes (kernel/files), the
                          readers and writers open, the bytes read and
                          written so far. A socketpair is two of them.
@@ -105,7 +105,7 @@
    %r11 destroyed, the result in %rax, -4095..-1 an error). No Linux
    source; no other kernel's source. */
 
-/* px161: SWAPGS and the GS-relative accesses are written as their bytes:
+/* pax#484: SWAPGS and the GS-relative accesses are written as their bytes:
    clef, the assembler in wolf (tests/kernel-as's K5, which holds every
    object to GNU as's), has neither the mnemonic nor a %gs: memory operand
    yet. The bytes are what GNU as and clang emit for the instruction in
@@ -119,7 +119,7 @@
         .globl pax_syscall_entry
         .type pax_syscall_entry, @function
 pax_syscall_entry:
-        SWAPGS                          /* px161: this CPU's record at %gs */
+        SWAPGS                          /* pax#484: this CPU's record at %gs */
         .byte   0x65, 0x48, 0x89, 0x24, 0x25, 0x18, 0x00, 0x00, 0x00 /* movq    %rsp, %gs:24: the user's rsp, in the record */
         .byte   0x65, 0x48, 0x8b, 0x24, 0x25, 0x10, 0x00, 0x00, 0x00 /* movq    %gs:16, %rsp: the running thread's kernel stack */
         pushq   $0x1b                   /* SS */
@@ -136,7 +136,7 @@ pax_syscall_entry:
         .type pax_enter_user, @function
 pax_enter_user:
         cli
-        testq   $1, pax_lat(%rip)       /* px131: ring 3 runs with IF set: */
+        testq   $1, pax_lat(%rip)       /* pax#399: ring 3 runs with IF set: */
         jz      1f                      /* kernel/latency's interval closes */
         pushq   %rdi
         pushq   %rsi
@@ -167,7 +167,7 @@ pax_enter_user:
         xorl    %r13d, %r13d
         xorl    %r14d, %r14d
         xorl    %r15d, %r15d
-        SWAPGS                          /* px161: ring 3's GS, last */
+        SWAPGS                          /* pax#484: ring 3's GS, last */
         iretq
         .size pax_enter_user, . - pax_enter_user
 

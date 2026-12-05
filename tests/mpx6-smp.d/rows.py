@@ -208,7 +208,7 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               SMP-PARK     kmain_console's own check of exec's parked-space table: `sched: parked spaces: 2 held
                            parked at once, 0 left once let go`; red on another count or the table's PANIC.
 
-  px166 (stage 3a, unit 1): the test build's lockled counts every kernel/sync word's acquisitions per processor and,
+  pax#570 (stage 3a, unit 1): the test build's lockled counts every kernel/sync word's acquisitions per processor and,
   with `pax.smpdebug`, checks their ranks (tests/mpx6-smp.d/lockled.lu; kernel/sync's hooks by
   tests/mpx6-smp.d/ledger.patch). /proc/pax-klock gains `lock-ranks checked|off` and a line per word and processor
   that took it: `lock WORD cpu C took N gave G contended K spin S hold H longest L`. --lockled (the suite's, for the
@@ -321,7 +321,7 @@ import sys
 sys.dont_write_bytecode = True
 KERNEL = 0xffffffff80000000
 STOP_LINE = 'cpus: {n} application processors stopped for the end'
-SMPDEBUG_LINE = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked'  # px166 (stage 3a, unit 1)
+SMPDEBUG_LINE = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked'  # pax#570 (stage 3a, unit 1)
 BAD = re.compile(r'^(PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                  r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
 ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT', 'SMP-LOCK', 'SMP-END', 'SMP-NOSMP',
@@ -441,7 +441,7 @@ def cpu(v):
     return v if isinstance(v, int) and v >= 0 else None
 
 
-# --- px166 (stage 3): the kernel lock's ledger, /proc/pax-klock as the test kernel writes it ------------------------
+# --- pax#567 (stage 3): the kernel lock's ledger, /proc/pax-klock as the test kernel writes it ------------------------
 # `klock-ledger tsc T`, then per processor `cpu I spin S fresh F contended C hold H closed K longest L key K`, then per
 # key `key NAME hold C N spin C N longest L` and, where either is not 0, ` switched C kthread C` (its holds' cycles and
 # count, its entries' spin cycles and takes, its longest hold since the boot, the cycles of the holds in which the
@@ -525,7 +525,7 @@ def klock_delta(b, e):
     return dict(wall=e['tsc'] - b['tsc'], cpus=cpus, keys=keys, more=max(b['more'], e['more']), window=e.get('window'))
 
 
-# px166 (stage 3a, unit 1): the lock ledger's lines in /proc/pax-klock, as the test build's lockled writes them:
+# pax#570 (stage 3a, unit 1): the lock ledger's lines in /proc/pax-klock, as the test build's lockled writes them:
 # `lock-ranks checked|off`, then `lock WORD cpu C took N gave G contended K spin S hold H longest L` per word and
 # processor that took it (every counter monotonic). None when the read has no `lock-ranks` line.
 # Stage 3a, unit 2: each per-processor line gains ` slow S longwait W` (takes over 10,000 cycles whose first look found
@@ -1561,7 +1561,7 @@ elif a.kind == 'stop-late':
     # its kill, with the counted fact; SMP-STOP-SEAM, /proc's state letter and wait4(WNOHANG|WUNTRACED) inside the
     # window (`T` and 0: decided, not yet told; Linux shows the same pair, 883 of 2000 in the pool's reading); and
     # SMP-STOP-CONT, a SIGCONT inside the window telling the parent nothing (no SIGCHLD, nothing for waitid), as Linux
-    # told nothing in 2000 of 2000 back-to-back rounds (from-hasu/p616/stopcont.out, variant A)
+    # told nothing in 2000 of 2000 back-to-back rounds (a take's stopcont.out on the KVM host, variant A)
     word = re.search(r'^testwords: pax\.stoplate=(\d+) ms', text, re.M)
     late = int(word[1]) * 1000 if word else 20000
     sig = lines('SMP-SIGNAL')
@@ -1644,7 +1644,7 @@ elif a.kind == 'testwords':
             why.append(f'no `testwords: {w} ignored (not a test kernel)` line')
     if a.qemu_status != 0:
         why.append(f'QEMU ended with status {a.qemu_status} (0: the machine powered off)')
-    # px166 (stage 3): the lock's ledger and its /proc/pax-klock live in the test build alone; the shipped kernel has
+    # pax#567 (stage 3): the lock's ledger and its /proc/pax-klock live in the test build alone; the shipped kernel has
     # no such file, the probe's open failing with ENOENT. Any content there is the instrument shipped.
     kf = re.search(r'^SMP-KLOCKFILE begin\n(.*?)^SMP-KLOCKFILE end$', text, re.M | re.S)
     if not kf:
@@ -2051,7 +2051,7 @@ elif a.kind == 'build':
         fail('SMP-BUILD', why[0], why[1:] + [fig])
     else:
         ok('SMP-BUILD', fig + ('' if a.scaling == 'gate' or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
-    # px166 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
+    # pax#567 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
     # three windows summed, printed (KLOCK-WAIT, KLOCK-HOLDS), never gated here (KLOCK-LEDGER is the ledger kind's)
     snaps, locks = {}, {}
     for mm in re.finditer(r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) begin\n(.*?)^BENCH KLOCK round=\1 '
@@ -2128,7 +2128,7 @@ elif a.kind == 'build':
         not_asked(['MM-OFF-KLOCK', 'MM-BUILD-USE'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
 
 elif a.kind == 'ledger':
-    # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
+    # pax#567 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
     # a load on every processor (system calls, a pipe's writes and reads, page faults) and reads it again; the boot's
     # command line has `pax.klockhold=20` (CPU 0's tick holds the lock 20 ms once a second under the key `test`).
     # (a) closure: at each read every processor's holds closed equal its fresh acquisitions but for the reader's own
@@ -2212,7 +2212,7 @@ elif a.kind == 'ledger':
                 hold_txt += f' (printed: {accel() or "no accelerator said"})'
         said.append(f'(a) every hold closed but the reader\'s own; (b) the processors held the lock {use:.2f} of the '
                     f'{d["wall"] / hz * 1000:.0f} ms window; (c) {hold_txt}')
-        # px166 (stage 3a, unit 1): (d) the lock ledger, where the test build has it (--lockled): at each read the
+        # pax#570 (stage 3a, unit 1): (d) the lock ledger, where the test build has it (--lockled): at each read the
         # ranks checked and every word given back as often as taken on every processor; LOCK-WAIT printed
         if a.lockled:
             lp = {r: lock_parse(reads[r]) for r in (0, 1)}
@@ -2262,7 +2262,7 @@ elif a.kind == 'ledger':
     else:
         ok('KLOCK-LEDGER', said[0])
 elif a.kind == 'rank':
-    # px166 (stage 3a, unit 1): LOCK-RANK, the rank check's own truth. The test build given `pax.smpdebug pax.rankflip`:
+    # pax#570 (stage 3a, unit 1): LOCK-RANK, the rank check's own truth. The test build given `pax.smpdebug pax.rankflip`:
     # a second after CPU 0's ticks begin its tick takes console and then net, out of order, once (both free under the
     # kernel lock, so it cannot hang); the next fresh take of the kernel lock names it and panics
     why = []
@@ -2286,7 +2286,7 @@ elif a.kind == 'rank':
     else:
         ok('LOCK-RANK', f'`pax.rankflip` named: {want}, then the panic')
 elif a.kind == 'build-cost':
-    # px166 (stage 3): the shipped stub calls' cost. The build image booted with the head's shipped kernel and with
+    # pax#567 (stage 3): the shipped stub calls' cost. The build image booted with the head's shipped kernel and with
     # trunk's in turn, three boots each at four processors (tests/mpx6-smp's SMP_BUILD_AGAINST); the serial is a list,
     # `head LOG` / `trunk LOG`, each LOG's host times beside it (LOG.times). Per kernel, the least of its boots' one-job
     # and four-job walls (each boot's own least of three); the noise, each kernel's spread over its boots (the largest
@@ -2795,7 +2795,7 @@ elif heap_off:
 elif heap_reads:
     ok('SMP-NOHEAP', f'the heap not started (`heap-started 0` in each of {len(heap_reads)} reads of /proc/pax-cpus), no heap panic')
 
-# px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
+# pax#570 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy'):
     why = []

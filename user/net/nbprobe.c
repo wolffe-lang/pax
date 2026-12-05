@@ -1,4 +1,4 @@
-/* nbprobe — descriptors that do not block (px24): what fcntl's status
+/* nbprobe — descriptors that do not block (pax#31): what fcntl's status
    and descriptor flags answer on each kind of descriptor a process can
    make here (a pipe's two ends, a stream socket, a datagram socket, a
    socketpair's end, a regular file, a directory), and what each call
@@ -195,12 +195,12 @@ int main(void)
     while ((w = send(s, buf, sizeof buf, MSG_NOSIGNAL)) > 0)
         put += w;
     say("sends until both buffers are full: %s, then -%s\n", put >= 65536 ? "65536 bytes or more" : "under 65536 bytes", ename(errno));
-    /* px50 (pax#79): on Linux the peer's delayed acknowledgement frees
+    /* pax#81 (pax#79): on Linux the peer's delayed acknowledgement frees
      * send buffer 30 to 49 ms after the -EAGAIN (POLLOUT stays clear),
      * so a write a runner is that slow to make found room. Settle: wait
      * past it and send again, until a send after the wait takes
      * nothing (one more on Linux, none on PAX:
-     * notes/px50-the-fd-table.md, notes/px50/nbrace.c). */
+     * pax#81's notes). */
     for (;;) {
         struct timespec ts = { 0, 100000000L };
         nanosleep(&ts, 0);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/mpx6-smp.d/elf-same.py — two kernel ELFs compared where the machine sees them (px166, stage 3): every allocated
+# tests/mpx6-smp.d/elf-same.py — two kernel ELFs compared where the machine sees them (pax#567, stage 3): every allocated
 # section (the ones loaded: .text, .rodata, .data, .bss) of one against the other's, by name, address, size and bytes.
 # .text must be byte for byte the same; the other loaded sections the same but for `pax_kernel_commit`'s bytes, which
 # tools/build-kernel writes per commit. Sections the machine never loads (debug, symbols) are not compared: they name

@@ -1,4 +1,4 @@
-//! elf — the ELF64 loader for a static x86-64 executable (px10, M-PX3's
+//! elf — the ELF64 loader for a static x86-64 executable (pax#13, M-PX3's
 //! third piece).
 //!
 //! Written from the System V gABI's "Object Files" and "Program Loading"
@@ -24,7 +24,7 @@
 //! big-endian file, a version other than 1, a machine other than
 //! x86-64, a type other than `ET_EXEC` and `ET_DYN`, a program-header
 //! size other than 56 or a table outside the file (or more than 64
-//! entries); then **a dynamic program** (px145), each `dynamic program,
+//! entries); then **a dynamic program** (pax#441), each `dynamic program,
 //! not yet supported: <interp>`: one with a `PT_INTERP` (`interp`; the
 //! line names the interpreter, the segment's string, `interp_span`) or
 //! an `ET_DYN` without one (`pie`, `<interp>` `none (ET_DYN with no
@@ -43,12 +43,12 @@
 //! HHDM); the process's pages are written through the HHDM too, before
 //! its address space is ever live. No region, no heap.
 //!
-//! **px56 (pax#95): the file is the tree's.** Every function takes the
+//! **pax#105 (pax#95): the file is the tree's.** Every function takes the
 //! file as its inode in kernel/tree (`f`), and every byte is read
 //! through `tree.span`, the path `read` takes: a page still the
 //! archive's in place, a page written since boot from its frame, a hole
 //! as the page of zeros. So a program copied, rewritten, downloaded or
-//! unlinked while open loads as the archive's own did (px27's limit,
+//! unlinked while open loads as the archive's own did (pax#30's limit,
 //! "the archive's whole bytes", is gone); the size is `tree.bytes`. The
 //! tree is not changed while a file loads (one CPU, IF clear for the
 //! whole `execve`). The archive's contiguous read was not kept as a
@@ -56,7 +56,7 @@
 //! TCG, 600 fork–exec–wait rounds of a 0.8 MB program and 180 of
 //! boreutils' `true`, interleaved), the tree's read took 26.75 and
 //! 26.78 ms a round where the archive's took 26.90 and 27.17
-//! (`notes/px56/kasumi-speed.txt`): nothing a run can see.
+//! (pax#105's notes): nothing a run can see.
 
 use frames
 use paging
@@ -161,7 +161,7 @@ pub fn check(f: u64, size: u64) -> u64 ! ElfError {
     if phentsize != PHENT || phnum == 0 || phnum > MAX_PHNUM || phoff > size || phnum * PHENT > size - phoff {
         return bad_phdrs
     }
-    // px145: a dynamic program is refused before its segments are
+    // pax#441: a dynamic program is refused before its segments are
     // judged (a PIE's first PT_LOAD is at 0, below 64 KiB), so the line
     // can name what it needs: the interpreter, else ET_DYN alone.
     var d: u64 = 0
@@ -361,7 +361,7 @@ pub fn aux(f: u64, which: int) -> u64 {
     0
 }
 
-/// px145: the interpreter a dynamic program names, for its refusal
+/// pax#441: the interpreter a dynamic program names, for its refusal
 /// line: the first `PT_INTERP`'s string as (file offset, length), its
 /// NUL and anything after it left out, at most INTERP_MAX bytes, cut at
 /// the file's end; (0, 0) when there is none. File `f` (`size` bytes)
@@ -489,7 +489,7 @@ pub fn why(c: u64) -> str {
         return "dynamic program, not yet supported: none (ET_DYN with no PT_INTERP)"
     }
     if c == 8 {
-        return "neither ET_EXEC nor ET_DYN" // px145: ET_DYN is judged as a dynamic program
+        return "neither ET_EXEC nor ET_DYN" // pax#441: ET_DYN is judged as a dynamic program
     }
     if c == 9 {
         return "bad program headers"

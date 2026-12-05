@@ -1,17 +1,17 @@
-//! user/auth/pwhash.lu — the binding to wolf-std's password hash (px106).
+//! user/auth/pwhash.lu — the binding to wolf-std's password hash (pax#324).
 //!
 //! The ONE place in PAX that names wolf-std's crypt layer
-//! (`std.x.crypto.passwd`, sc80: scrypt, RFC 7914, in crypt(5)'s `$7$`
+//! (`std.x.crypto.passwd`, wolf-std#138: scrypt, RFC 7914, in crypt(5)'s `$7$`
 //! form, which Ubuntu 24.04's crypt reads; and `std.x.crypto.scrypt` for
 //! its account of a cost's memory). passwd, su, sudo and login reach the
 //! hash only through the functions below, so a change of wolf-std's
 //! surface is a change of this file.
 //!
-//! **The cost** (R-px106-5): N = 2^17, r = 8, p = 1, 128 MiB a hash,
+//! **The cost**: N = 2^17, r = 8, p = 1, 128 MiB a hash,
 //! chosen by tests/mpx5-sudo's P7 on PAX under KVM, aimed at 0.5-1 s on
 //! the class of CPU the 860's machine has: 620-740 ms on a laptop i7 of
 //! that era (2^16 took 370-380 ms, 2^14 90-100 ms; the table is in
-//! notes/px106-passwords.md). Memory over time: N grows before p, so a
+//! pax#324's notes). Memory over time: N grows before p, so a
 //! guess costs the memory as well as the time; the test machines that
 //! hash a password have 512 MiB or more (tests/mpx5-sudo's typed sessions;
 //! the installer's and the upgrade's 2-4 GiB). A stored string
@@ -32,8 +32,8 @@
 //! **One named difference**, wolf-std's: crypt(3) stops at a zero byte,
 //! this hashes every byte of the password. A terminal line holds none.
 //!
-//! Enforced for honest programs; not a boundary against an attacker
-//! (ruling #75 R6).
+//! Enforced for honest programs; not a boundary against an attacker.
+//!
 
 use std.x.crypto.passwd
 use std.x.crypto.scrypt

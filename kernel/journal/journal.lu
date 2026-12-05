@@ -1,4 +1,4 @@
-//! journal — ext3's journal for a volume of kernel/ext2's (px68,
+//! journal — ext3's journal for a volume of kernel/ext2's (pax#163,
 //! pax#150): what a power cut leaves is replayed to the last commit, so
 //! the tree is always one a commit wrote, whole.
 //!
@@ -9,9 +9,9 @@
 //! blocks, commit blocks) and super.rst (has_journal, needs_recovery,
 //! s_journal_inum), and black-box runs of e2fsprogs 1.47.0 (`mke2fs -t
 //! ext3`, `debugfs logdump`, `e2fsck -fy`'s replay of journals
-//! tools/mkjournal wrote: notes/px68/oracle.sh) and of Linux 7.3.0's ext4
-//! driver mounting ext3 on QEMU (notes/px68/guest.sh). Clean-room
-//! (ruling #22): no jbd2, ext3, ext4 or e2fsprogs source, no other
+//! tools/mkjournal wrote: pax#163's notes) and of Linux 7.3.0's ext4
+//! driver mounting ext3 on QEMU (pax#163's notes). Clean-room:
+//! no jbd2, ext3, ext4 or e2fsprogs source, no other
 //! kernel's or file system's.
 //!
 //! **The format** (what `mke2fs -t ext3` of the pinned e2fsprogs makes,
@@ -34,7 +34,7 @@
 //! commit block (type 2; h_commit_sec and h_commit_nsec, the moment the
 //! transaction closed). The log wraps from s_maxlen to s_first.
 //!
-//! **Writing (data=ordered, R-px68-1).** Every change kernel/ext2 makes
+//! **Writing (data=ordered).** Every change kernel/ext2 makes
 //! to metadata (the superblock, the group descriptors, both bitmaps, the
 //! inode tables, indirect blocks, directory blocks, a slow link's block)
 //! joins the running transaction (`meta`: kernel/block's `jdirty`, the
@@ -46,7 +46,7 @@
 //! every dirty data block of the disk written home (ordered: before the
 //! commit that names it); when the log is empty, the superblock written
 //! with s_start at the transaction's first block; the descriptors, the
-//! logged blocks and the revocation blocks; a FLUSH (px63's
+//! logged blocks and the revocation blocks; a FLUSH (pax#132's
 //! VIRTIO_BLK_T_FLUSH: everything before it on the medium); the commit
 //! block; a FLUSH. Then the blocks are committed, awaiting their
 //! checkpoint (kernel/block's B_JMETA), and may go home at any time. The
@@ -70,7 +70,7 @@
 //!
 //! **Replay** (`rp_scan`, then kernel/ext2's layout check of the watched
 //! blocks' logged copies, then `rp_apply`; before the volume is used, when
-//! s_start is not 0; notes/ext3-replay.md, #604): the committed prefix
+//! s_start is not 0; pax#626's notes, #604): the committed prefix
 //! walked whole before any write, each walk expecting s_sequence (counted
 //! as ordinals mod 2^32) and stopping at the first block whose header is
 //! not the magic and the expected sequence. The scan finds the end (the
@@ -865,7 +865,7 @@ pub fn size(v: u64) -> u64 {
     jw(v, J_MAXLEN)
 }
 
-/// px162: the running transaction's sequence (the next commit's).
+/// pax#479: the running transaction's sequence (the next commit's).
 pub fn sequence(v: u64) -> u64 {
     jw(v, J_SEQ)
 }
@@ -1412,7 +1412,7 @@ pub fn report(v: u64) {
     log.dec(jw(v, J_SEQ) as int)
 }
 
-// --- W1: bounded operation admission (notes/w1-reservation.md) -----------------------------------
+// --- W1: bounded operation admission (pax#603's notes) -----------------------------------
 //
 // An extent volume's journal (kernel/ext2's `wx_open`, which only the test kernel kmain_journal_wx calls)
 // changes metadata one admitted operation at a time. The caller plans the operation (`x_plan_*`: its
@@ -2049,7 +2049,7 @@ pub fn x_book(v: u64, w: u64) -> u64 {
     jw(v, J_XSTATE)
 }
 
-// --- the replay: a preflight before any write (notes/w1-replay.md, notes/ext3-replay.md) ---------
+// --- the replay: a preflight before any write (pax#618's notes, pax#626's notes) ---------
 //
 // kernel/ext2 loads the journal as a mount does and names the layout blocks it checks (`rp_watch_ranges`;
 // the extent test entry also names inode 8's tree blocks, `rp_exclude`), then asks for `rp_scan`: the
@@ -2215,7 +2215,7 @@ fn rp_listed(v: u64, at: u64, n: u64, p: u64) -> bool {
 /// same blocks). Under #609 the runs past the first frame's 85 are kept through an index, and the walk
 /// builds the footprint: for an extent-mapped journal (the only kind the test entry's replay reaches here;
 /// it refuses any other first) the footprint is exactly the runs' physical ranges, sorted and merged, so
-/// its total falls short of the runs' total exactly when two runs share a block (notes/w1-replay.md has
+/// its total falls short of the runs' total exactly when two runs share a block (pax#618's notes has
 /// the proof). O(pieces); a footprint frame missing reads as an overlap, refused.
 pub fn rp_overlap(v: u64) -> bool {
     if !ready() || v >= JVOLS {

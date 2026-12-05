@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mkauth — build PAX's account programs in wolf (px106): su (user/su,
-# px46), sudo (user/sudo, px103), passwd (user/passwd) and login
+# mkauth — build PAX's account programs in wolf (pax#324): su (user/su,
+# pax#65), sudo (user/sudo, pax#311), passwd (user/passwd) and login
 # (user/login), each with the shared modules of user/auth (the shadow
 # file, the terminal's password read, and the one binding to wolf-std's
 # `$7$` hash), as fully static x86-64 Linux executables.
@@ -30,8 +30,8 @@
 # record is never taken from such a build.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container), never on a glibc built for x86-64-v4 (px10). The release
-# tier needs clang at run time (wolf's D33). Exit 0, or 2 on a tool error.
+# container), never on a glibc built for x86-64-v4 (pax#13). The release
+# tier needs clang at run time. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 1 ] || die "usage: mkauth OUTDIR [su|sudo|passwd|login|mkshadow]..."

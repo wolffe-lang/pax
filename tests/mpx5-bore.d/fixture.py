@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-bore.d/fixture.py DIR — px65: the files bu31's text tools
+"""tests/mpx5-bore.d/fixture.py DIR — pax#145: the files boreutils#48's text tools
 read in tests/mpx5-bore's text session, generated (the same bytes every
 run): written into DIR, which the image carries as /usr/share/bore and
 the container's root as the same path. Prints one line per file: name,

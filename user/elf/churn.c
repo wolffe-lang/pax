@@ -1,4 +1,4 @@
-/* churn.c — px164's probe of the block cache under a write-back ext2 mount:
+/* churn.c — pax#480's probe of the block cache under a write-back ext2 mount:
    one static glibc program that keeps the cache turning over while inodes
    change, the way a large `status` beside a log writer does, so that a
    change ext2 makes to an inode's buffer can be checked on the disk

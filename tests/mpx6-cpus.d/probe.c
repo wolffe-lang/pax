@@ -1,4 +1,4 @@
-/* The census probe (px138), and px161's: ring 3's GS, the probe's pid, and
+/* The census probe (pax#414), and pax#484's: ring 3's GS, the probe's pid, and
    /proc/pax-cpus read twice, 300 ms apart, in small pieces. No libc.
 
    CPU-USER-GS: a page mapped at 0x200000 holds a word; a read of
@@ -60,7 +60,7 @@ static void census(const char *tag) {
     call(3, fd, 0, 0);
 }
 /* The kernel enters _start with %rsp 16-aligned, not 8 mod 16 as after a call, and gcc's
-   SSE stores to the stack (movaps) assume the latter: the attribute realigns it (px161's red
+   SSE stores to the stack (movaps) assume the latter: the attribute realigns it (pax#484's red
    take at 82947b46: `killed: general protection vector 13` at a movaps). */
 __attribute__((force_align_arg_pointer)) void _start(void) {
     const U magic = 0x50415847535f3136ul;

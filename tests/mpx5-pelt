@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# px61: pelt#50's replay, the same static shell and keys on Linux and
-# PAX, root and pax. px62: the FIFO row px61 measured and named apart
-# (R-px61-1, pax#108) is parity now, 22 of 22: PAX makes the FIFO
+# pax#125: pelt#50's replay, the same static shell and keys on Linux and
+# PAX, root and pax. pax#130: the FIFO row pax#125 measured and named apart
+# (pax#108) is parity now, 22 of 22: PAX makes the FIFO
 # (mknodat) and keeps fifo(7)'s open rules (kernel/files).
-# Builds only on baseline Linux, not kasumi's host libc.
+# Builds only on baseline Linux, not the reference desktop's host libc.
 set -uo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 images= only= tiers=both legs=both noboot=0

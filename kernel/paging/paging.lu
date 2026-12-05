@@ -1,15 +1,15 @@
-//! paging — the kernel's own x86-64 four-level paging structures (px03,
+//! paging — the kernel's own x86-64 four-level paging structures (pax#6,
 //! M-PX2's second piece).
 //!
 //! Limine enters the kernel on its own tables (in bootloader-reclaimable
-//! memory). `start` builds PAX's from frames px02's allocator hands out,
+//! memory). `start` builds PAX's from frames pax#5's allocator hands out,
 //! and switches CR3 to them:
 //!
 //! - the kernel image, one permission per section, 4 KiB pages: text
 //!   read-execute, rodata read-only no-execute, data and bss read-write
 //!   no-execute (W^X: no page is both writable and executable); the
 //!   bounds are boot/kernel.ld's symbols, named with `extern "c" let`
-//!   (kw10; limine.S returned them until wolf-lang kw09);
+//!   (pax#7; limine.S returned them until wolf-lang wolf-lang#576);
 //! - the HHDM (Limine's offset, kept, because the frame allocator's
 //!   state, every frame it hands out, Limine's responses and the stack
 //!   are reached through it), read-write no-execute, over the memory
@@ -20,12 +20,12 @@
 //!   image (executable and modules: an alias of text through the HHDM
 //!   would be writable, which defeats W^X) and the framebuffer (it wants
 //!   write-combining, a PAT choice for the lane that draws).
-//! - px10: each Limine module's own pages (the initramfs), read-only
+//! - pax#13: each Limine module's own pages (the initramfs), read-only
 //!   no-execute at their HHDM addresses: type 6 holds modules as well
 //!   as the image, and a module is data the kernel only reads.
 //!
 //! Nothing is mapped in the lower half and nothing is user-accessible
-//! in the kernel's own structures. px09 adds the user half: a process's
+//! in the kernel's own structures. pax#12 adds the user half: a process's
 //! PML4 (`new_space`) is a fresh table whose entries 256-511 are copied
 //! from the kernel's, so the kernel half's tables are shared and every
 //! kernel mapping made in an existing slot shows in every process (a
@@ -65,22 +65,22 @@
 //! live structures needs INVLPG for its page (SDM vol. 3A §4.10.4.1,
 //! APM vol. 2 §5.5), which `unmap` issues.
 //!
-//! Page tables come from px02's frame allocator (each zeroed here:
+//! Page tables come from pax#5's frame allocator (each zeroed here:
 //! frames come back unzeroed) and are reached through its HHDM offset;
-//! the allocator finds its own state (a module `var`, px05), so no
-//! function here takes it (px03 threaded the allocator's `st` through
+//! the allocator finds its own state (a module `var`, pax#8), so no
+//! function here takes it (pax#6 threaded the allocator's `st` through
 //! every call, because wolf had no module state, wolf-lang#529). The
 //! PML4's physical address is still an argument: `build` fills
 //! structures that are not live yet. Table entries are read and written
 //! with `read_volatile`/`write_volatile`: the processor's page walker
 //! reads them behind the compiler's back.
 //!
-//! Flag values, masks and sizes are module `const`s (px05; px03 wrote
+//! Flag values, masks and sizes are module `const`s (pax#8; pax#6 wrote
 //! them as literals, wolf-lang#560). The flags other modules use are
 //! `pub const`s, read as `paging.RW`, `paging.NX` and so on (wolf
-//! 0.2.26, wolf-lang#579; until px16 they were `pub fn`s). Alignment
+//! 0.2.26, wolf-lang#579; until pax#19 they were `pub fn`s). Alignment
 //! is `x & !(PAGE - 1)` (`!` on an integer, wolf 0.2.26, wolf-lang#575;
-//! until px16 `x - x % PAGE`); the address masks stay spelled whole, the
+//! until pax#19 `x - x % PAGE`); the address masks stay spelled whole, the
 //! bit ranges the SDM names.
 //!
 //! Written from the Intel 64 and IA-32 SDM vol. 3A ch. 4 (§4.1.3, §4.5,
@@ -129,23 +129,23 @@ pub const NX: u64 = 0x8000000000000000
 const ADDR: u64 = 0x000ffffffffff000 // bits 51:12: the next table's or a 4 KiB page's address
 const ADDR_2M: u64 = 0x000fffffffe00000 // bits 51:21: a 2 MiB page's address
 const TABLE: u64 = P | RW // an upper-level entry: present, writable, supervisor; the leaf decides
-/// U/S: user-accessible (bit 2, px09).
+/// U/S: user-accessible (bit 2, pax#12).
 pub const US: u64 = 0x4
-/// px62: a user leaf's frame is not its space's own but a file's page
+/// pax#130: a user leaf's frame is not its space's own but a file's page
 /// (kernel/tree's: a mapping of a file, or of shared memory, kernel/vm):
 /// `free_user` leaves it, `copy_user` maps the same frame in the copy.
 /// Bit 9, one of the three a 4 KiB leaf leaves to software (SDM vol. 3A
 /// §4.5, table 4-20: bits 11:9 ignored; APM vol. 2 §5.4.1, AVL).
 pub const BORROWED: u64 = 0x200
-/// px62: a borrowed leaf of a private mapping that may be written: the
+/// pax#130: a borrowed leaf of a private mapping that may be written: the
 /// leaf is read-only, and the first write copies the page (kernel/vm).
 /// Bit 10, the second of the three.
 pub const COW: u64 = 0x400
 const USER_TABLE: u64 = P | RW | US // an upper-level entry in the user half
-/// The first address past the user half (PML4 slots 0-255, px09).
+/// The first address past the user half (PML4 slots 0-255, pax#12).
 pub const USER_TOP: u64 = 0x0000800000000000
 const KERNEL_FIRST: u64 = 256 // the kernel half's first PML4 slot
-const KERNEL_HALF: u64 = 0xffff800000000000 // px14: the kernel half's first address
+const KERNEL_HALF: u64 = 0xffff800000000000 // pax#17: the kernel half's first address
 
 const PAGE: u64 = 4096
 const LARGE: u64 = 2097152 // 2 MiB
@@ -175,20 +175,20 @@ pub fn cr3() -> u64 {
     unsafe { pax_cr3() }
 }
 
-/// The live PML4's physical address (CR3's bits 51:12, px09).
+/// The live PML4's physical address (CR3's bits 51:12, pax#12).
 pub fn live() -> u64 {
     cr3() & ADDR
 }
 
 /// Make the structures at `pml4` live: MOV to CR3, which flushes every
-/// non-global TLB entry (px09: kernel/sched, at a switch to a thread in
+/// non-global TLB entry (pax#12: kernel/sched, at a switch to a thread in
 /// another address space). Every structure `new_space` makes maps the
 /// kernel half, so the code making the switch stays mapped.
 pub fn load(pml4: u64) {
     // # Safety: cpu.S's MOV to CR3; `pml4` is the kernel's PML4 or one
     // `new_space` made from it.
     unsafe { pax_set_cr3(pml4) }
-    tlb.loaded(pml4) // px166: the shootdown's targets read it
+    tlb.loaded(pml4) // pax#548: the shootdown's targets read it
 }
 
 /// CR0 now.
@@ -210,7 +210,7 @@ pub fn efer() -> u64 {
 }
 
 /// The image's bounds, boot/kernel.ld's symbols named with `extern "c"
-/// let` (kw10; boot/limine.S returned them before wolf-lang kw09): 0/1
+/// let` (pax#7; boot/limine.S returned them before wolf-lang wolf-lang#576): 0/1
 /// the image's first and one-past-last address, 2/3 text, 4/5 rodata,
 /// 6/7 data and bss, each a page boundary; 0 otherwise.
 pub fn bound(which: int) -> u64 {
@@ -257,7 +257,7 @@ fn set_entry(t: u64, i: u64, v: u64) {
 }
 
 /// A fresh frame, zeroed, for a table; 0 when the allocator is empty
-/// (frame 0 is never handed out: px02 withholds the first MiB).
+/// (frame 0 is never handed out: pax#5 withholds the first MiB).
 fn table_frame() -> u64 {
     let t = frames.alloc() else 0
     if t == 0 {
@@ -289,7 +289,7 @@ fn descend(t: u64, i: u64) -> u64 {
     descend_as(t, i, TABLE)
 }
 
-/// px166 (stage 3a, unit 2): 1 when entry `i` of the table at `t` is
+/// pax#589 (stage 3a, unit 2): 1 when entry `i` of the table at `t` is
 /// absent, so a `descend` of it that succeeds made a table frame; else 0.
 /// The maps below count their own table frames this way: kernel/frames'
 /// free count is moved by other processors' allocations and frees off the
@@ -301,7 +301,7 @@ fn fresh(t: u64, i: u64) -> u64 {
 }
 
 /// `descend`, an absent entry made with `flags` (TABLE, or USER_TABLE in
-/// the user half, px09).
+/// the user half, pax#12).
 fn descend_as(t: u64, i: u64, flags: u64) -> u64 {
     let e = entry(t, i)
     if e & P == 0 {
@@ -331,7 +331,7 @@ pub fn map(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if !canonical(va) {
         return not_canonical
     }
-    // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference
+    // pax#589 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference
     let n4 = fresh(pml4, index(va, 4))
     let pdpt = descend(pml4, index(va, 4))
     if pdpt == 0 {
@@ -374,7 +374,7 @@ pub fn map_large(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if !canonical(va) {
         return not_canonical
     }
-    // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`)
+    // pax#589 (stage 3a, unit 2): the table frames made counted here (`fresh`)
     let n4 = fresh(pml4, index(va, 4))
     let pdpt = descend(pml4, index(va, 4))
     if pdpt == 0 {
@@ -430,7 +430,7 @@ pub fn translate(pml4: u64, va: u64) -> u64 ! MapError {
     (e1 & ADDR) + va % PAGE
 }
 
-/// px62: the leaf entry of the 4 KiB user page at `va` in the structures
+/// pax#130: the leaf entry of the 4 KiB user page at `va` in the structures
 /// at `pml4` (its frame, its flags and its software bits), or 0 when no
 /// page is mapped there. Only read, through the HHDM.
 pub fn leaf(pml4: u64, va: u64) -> u64 {
@@ -456,13 +456,13 @@ pub fn leaf(pml4: u64, va: u64) -> u64 {
     e1
 }
 
-/// px131: the first page at or above `from` (page-aligned) and below `hi`
+/// pax#399: the first page at or above `from` (page-aligned) and below `hi`
 /// whose 4 KiB leaf is present in the structures at `pml4` (as `leaf`
 /// finds one), or `hi` when there is none. A table that is not there is
 /// stepped over whole (512 GiB, 1 GiB or 2 MiB at a time), so a range of
 /// address space with nothing in it costs a few reads, not one walk a
 /// page: munmap of a terabyte of nothing took seconds with interrupts off
-/// when every page was asked (notes/px131-long-kernel-paths.md). Only
+/// when every page was asked (pax#399's notes). Only
 /// read, through the HHDM.
 pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
     let top = if hi > USER_TOP { USER_TOP } else { hi }
@@ -497,7 +497,7 @@ pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
     hi
 }
 
-/// px131: the first address past the level-`level` table entry's span
+/// pax#399: the first address past the level-`level` table entry's span
 /// that `va` lies in (4: 512 GiB, 3: 1 GiB, 2: 2 MiB).
 fn past(va: u64, level: u64) -> u64 {
     let span: u64 = 1 << (PAGE_SHIFT + INDEX_BITS * (level - 1))
@@ -506,7 +506,7 @@ fn past(va: u64, level: u64) -> u64 {
 
 /// Unmap the 4 KiB page at `va`: clear its entry and, when `pml4` is
 /// the live structure or `va` is in the kernel half (whose tables every
-/// space shares, px14), INVLPG it, so no stale translation survives.
+/// space shares, pax#17), INVLPG it, so no stale translation survives.
 /// Returns the frame it mapped (the caller's to free). Rows:
 /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
 /// page covers va; PAX never splits one). Tables left empty stay.
@@ -542,25 +542,25 @@ pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
         return not_mapped
     }
     set_entry(pt, i, 0)
-    // px14: a kernel-half page's tables are shared by every address
+    // pax#17: a kernel-half page's tables are shared by every address
     // space (`new_space` copies the PML4's entries 256-511), so its
     // translation may be cached whichever PML4 is live: a thread's stack
     // freed by a reap in a system call (wait4's), with a process's space
     // live, must still be invalidated, or the next owner of that stack
     // slot writes through the stale entry into the freed frame (measured:
     // the release tier's procs panicked at rip 0 after `execve`'s MOV to
-    // CR3 dropped the stale entry; notes/px14).
+    // CR3 dropped the stale entry; pax#17's notes).
     if cr3() & ADDR == pml4 || va >= KERNEL_HALF {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(va) }
     }
-    // px166: and on every other processor that may cache it (kernel/tlb),
+    // pax#548: and on every other processor that may cache it (kernel/tlb),
     // before the caller frees the frame this returns.
     tlb.page(pml4, va)
     e1 & ADDR
 }
 
-// --- the user half (px09) ---------------------------------------------------
+// --- the user half (pax#12) ---------------------------------------------------
 
 /// A process's PML4: a fresh zeroed table with the kernel half (entries
 /// 256-511) copied from the kernel's PML4 at `kernel`. Returns its
@@ -613,7 +613,7 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if va >= USER_TOP {
         return not_canonical
     }
-    // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference,
+    // pax#589 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference,
     // which another processor's frees off the kernel lock can raise inside this call (an overflow panic)
     let n4 = fresh(pml4, index(va, 4))
     let pdpt = descend_as(pml4, index(va, 4), USER_TABLE)
@@ -672,7 +672,7 @@ pub fn user_ok(pml4: u64, va: u64) -> bool {
 }
 
 /// Whether a user-mode WRITE of `va` in the structures at `pml4` would
-/// succeed (px12): `user_ok`, and the leaf writable (every upper level
+/// succeed (pax#15): `user_ok`, and the leaf writable (every upper level
 /// in the user half is made writable, USER_TABLE).
 pub fn user_ok_write(pml4: u64, va: u64) -> bool {
     if !user_ok(pml4, va) {
@@ -686,7 +686,7 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
 }
 
 /// Rewrite the leaf of the 4 KiB user page at `va` in the structures at
-/// `pml4` (px12, `mprotect`): its frame kept, its flags `flags` (RW, NX
+/// `pml4` (pax#15, `mprotect`): its frame kept, its flags `flags` (RW, NX
 /// and US are the caller's; P is added), INVLPG when `pml4` is live.
 /// False when no page is mapped there.
 pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
@@ -716,20 +716,20 @@ pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(va) }
     }
-    tlb.page(pml4, va) // px166: and on every other processor running in that space
+    tlb.page(pml4, va) // pax#548: and on every other processor running in that space
     true
 }
 
 /// Give back everything in the user half of the structures at `pml4`
 /// (every page's frame, every table) and the PML4 itself. The kernel
 /// half is shared and left alone. `pml4` must not be live. Returns the
-/// frames freed. px62: a BORROWED leaf's frame is a file's page and is
+/// frames freed. pax#130: a BORROWED leaf's frame is a file's page and is
 /// left to the file (kernel/tree gives it back).
 pub fn free_user(pml4: u64) -> u64 {
     if live() == pml4 {
         panic.fail("paging: free_user of the live PML4", pml4)
     }
-    tlb.space(pml4) // px166: no other processor's CR3 holds it either
+    tlb.space(pml4) // pax#548: no other processor's CR3 holds it either
     var n: u64 = 0
     var i4: u64 = 0
     while i4 < KERNEL_FIRST {
@@ -750,7 +750,7 @@ pub fn free_user(pml4: u64) -> u64 {
                             while i1 < ENTRIES {
                                 let e1 = entry(pt, i1)
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
-                                    frames.free(e1 & ADDR) // px62: a borrowed frame is its file's
+                                    frames.free(e1 & ADDR) // pax#130: a borrowed frame is its file's
                                     n += 1
                                 }
                                 i1 += 1
@@ -774,7 +774,7 @@ pub fn free_user(pml4: u64) -> u64 {
     n + 1
 }
 
-/// px34: how many user pages the structures at `pml4` map (every present
+/// pax#37: how many user pages the structures at `pml4` map (every present
 /// leaf of the user half: a process's resident set, as
 /// `/proc/self/status` counts it). Only read, through the HHDM.
 pub fn user_pages(pml4: u64) -> u64 {
@@ -790,7 +790,7 @@ pub fn user_pages(pml4: u64) -> u64 {
     n
 }
 
-/// px25: how many page-table frames the user half of the structures at
+/// pax#40: how many page-table frames the user half of the structures at
 /// `pml4` uses — the PML4 itself and every PDPT, PD and PT under its
 /// user slots (a process's `VmPTE`, as /proc/<pid>/status counts it).
 /// Only read, through the HHDM.
@@ -853,10 +853,10 @@ fn pdpt_pages(pdpt: u64) -> u64 {
     n
 }
 
-/// A copy of the user half of the structures at `src` (px17, a fork's
+/// A copy of the user half of the structures at `src` (pax#20, a fork's
 /// child): a new PML4 (`new_space(kernel)`) and, for every present user
 /// page, a fresh frame holding the same 4096 bytes, mapped at the same
-/// address with the same leaf permissions (RW, U/S, NX); px62: a
+/// address with the same leaf permissions (RW, U/S, NX); pax#130: a
 /// BORROWED leaf (a file's page) maps the same frame, with the same
 /// leaf (BORROWED and COW kept). Returns the new
 /// PML4's physical address; 0 when the frames ran out, everything built
@@ -884,7 +884,7 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                             while i1 < ENTRIES {
                                 let e1 = entry(e2 & ADDR, i1)
                                 if e1 & P != 0 && e1 & BORROWED != 0 {
-                                    // px62: a file's page, mapped again (shared with
+                                    // pax#130: a file's page, mapped again (shared with
                                     // the file and the parent, copy-on-write or not
                                     // as the leaf says).
                                     let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
@@ -1039,7 +1039,7 @@ pub fn build() -> u64 {
     pml4
 }
 
-/// px10: each Limine module's pages, at their HHDM addresses, read-only
+/// pax#13: each Limine module's pages, at their HHDM addresses, read-only
 /// no-execute, 4 KiB pages. A module lies in memory-map type 6
 /// (executable and modules), which the HHDM leaves out with the image,
 /// and every 4 KiB it covers is its own (PROTOCOL.md, `struct

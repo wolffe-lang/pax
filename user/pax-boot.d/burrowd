@@ -1,18 +1,18 @@
 #!/bin/pelt
-# /etc/pax-boot.d/burrowd — burrowd, the ssh server, started at boot (px112).
+# /etc/pax-boot.d/burrowd — burrowd, the ssh server, started at boot (pax#340).
 #
 # pid 1 runs each file of /etc/pax-boot.d before its first prompt, after the
 # kernel's wait for the network (/bin/init on an installed system, which
-# /bin/login as pid 1 execs; the live entry on the stick; R-px112-7). This
-# one makes the host key at the first boot, when there is none (R-px112-8:
+# /bin/login as pid 1 execs; the live entry on the stick). This
+# one makes the host key at the first boot, when there is none (with
 # burrow-keygen, from /dev/urandom), shows its fingerprint on the console at
 # every boot, and starts burrowd in a loop that starts it again when it
 # ends: a second later, or, while it refuses to start (exit 1: its reason is
 # the log's last line), after a wait that doubles to five minutes. The log
-# is /var/log/burrowd.log, root's, 0600 (R-px112-11): `sudo cat
+# is /var/log/burrowd.log, root's, 0600: `sudo cat
 # /var/log/burrowd.log`.
 #
-# px123: the loop is an asynchronous list in a shell without job control, so
+# pax#366: the loop is an asynchronous list in a shell without job control, so
 # its programs start with SIGINT and SIGQUIT ignored (POSIX XCU 2.11), and
 # burrowd's sessions inherited that: Ctrl-C and Ctrl-\ over `ssh -t` reached
 # nothing. burrowd starts with both at their defaults (env --default-signal).

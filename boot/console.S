@@ -1,4 +1,4 @@
-/* console.S — the console's storage (px13): no routines, only the .bss
+/* console.S — the console's storage (pax#16): no routines, only the .bss
    kernel/console keeps its state in.
 
    Listed under `asm` in kernel/wolf.pkg like every file here. Module
@@ -13,30 +13,30 @@
                     committed, edited), the pending end of file, the
                     termios flags and control characters, the window
                     size, the keyboard's shift state, the counters
-                    kernel/console reports; (px117, words 64 on) the
+                    kernel/console reports; (pax#346, words 64 on) the
                     pointer: the mouse reader, the position, the buttons
                     held, the modes' owner, the record being read
      pax_con_ring   4096 bytes: the input queue, a ring indexed by the
                     counters modulo 4096
-     pax_log_quiet  one eight-byte word (px15): 1 when the kernel command
+     pax_log_quiet  one eight-byte word (pax#18): 1 when the kernel command
                     line says `quiet` (kernel/log's `quiet`, set once by
                     kernel/user's `start`), 0 otherwise
-     pax_pty_table  px111: 256 records of 32 eight-byte words, kernel/pty's
+     pax_pty_table  pax#342: 256 records of 32 eight-byte words, kernel/pty's
                     ptys (word 0 the physical address of the frame that
                     holds a pty's state, read by kernel/console too)
-     pax_tty_table  px111: 258 pairs of eight-byte words, each terminal's
+     pax_tty_table  pax#342: 258 pairs of eight-byte words, each terminal's
                     session and foreground group by its id (1 the
                     console, 2 + n pty n): kernel/sched's
-     pax_log_line   px130: two eight-byte words, kernel/log's line being
+     pax_log_line   pax#397: two eight-byte words, kernel/log's line being
                     written (its level + 1, 0 for none given; whether its
                     bytes reach the screen, decided at its first byte)
-     pax_kmsg_state px130: 32 eight-byte words, kernel/kmsg's ring (the
+     pax_kmsg_state pax#397: 32 eight-byte words, kernel/kmsg's ring (the
                     oldest record, the next, the readers' marks, the
                     console level, dmesg_restrict)
-     pax_kmsg_buf   px130: 131072 bytes, the ring of records
-     pax_kmsg_line  px130: 1024 bytes, the kernel line being staged
-     pax_kmsg_user  px130: 1024 bytes, a write to /dev/kmsg being staged
-     pax_kmsg_out   px130: 4160 bytes, one record formatted for a reader
+     pax_kmsg_buf   pax#397: 131072 bytes, the ring of records
+     pax_kmsg_line  pax#397: 1024 bytes, the kernel line being staged
+     pax_kmsg_user  pax#397: 1024 bytes, a write to /dev/kmsg being staged
+     pax_kmsg_out   pax#397: 4160 bytes, one record formatted for a reader
 
    No Linux source; no other kernel's source. */
 

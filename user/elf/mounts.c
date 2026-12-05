@@ -1,4 +1,4 @@
-/* mounts.c — px67's probe of the mount table and the mount calls: one
+/* mounts.c — pax#149's probe of the mount table and the mount calls: one
    static glibc program run unmodified on Linux (the Linux guest booted
    with `root=` on an ext2 partition, this program its init:
    tools/linux-root) and on PAX (the root on the disk that boots), the
@@ -6,7 +6,7 @@
 
      mounts init        (the guest's pid 1 only) mount /proc, /sys, /dev
                         and /tmp as a distribution's init does (the
-                        flags kasumi's systemd gives them, measured in
+                        flags the reference desktop's systemd gives them, measured in
                         its mountinfo: proc and sysfs
                         nosuid,nodev,noexec,relatime; devtmpfs nosuid,
                         mode=755; a tmpfs nosuid,nodev, as its /run and
@@ -46,15 +46,15 @@
                         make a file of 1 to 16 KiB, append 4 KiB, rename,
                         unlink, make a directory with a file in it, cut a
                         file to half; `churn: K S.N` after operation K
-                        is done (px68: S.N the realtime clock read when
+                        is done (pax#163: S.N the realtime clock read when
                         it returned, which the journal's commit blocks
                         are held to), 10 ms apart, no fsync (the
                         flusher's 5 s are what reaches the disk);
                         tools/root-crash replays the same operations to
-                        know what the disk should hold; px68: with S,
+                        know what the disk should hold; pax#163: with S,
                         sync(2) after every S-th operation (`churn:
                         synced K`: a commit each, the journal suite's J2)
-     mounts revoke      px68: a block logged and then freed: /r/big
+     mounts revoke      pax#163: a block logged and then freed: /r/big
                         (200 KiB: twelve direct blocks and an indirect
                         one) written and sync(2)'d, then unlinked and
                         sync(2)'d (`revoke: synced N` after each), then
@@ -89,7 +89,7 @@
                         rate first measured against CLOCK_MONOTONIC
                         over half a second (`volcost: tsc T per S us`)
      mounts term WAIT PROG [ARG...]
-                        R-px67-4's measurement: PROG started as a child
+                        the end's measurement: PROG started as a child
                         (the console its descriptors), WAIT seconds later
                         sent SIGTERM, its end waited for up to 10 s
                         (waitpid WNOHANG every millisecond, the
@@ -104,7 +104,7 @@
                         SIGKILL ends it); each says it has started;
                         with `halt` or `restart` it then asks reboot(2)
                         for that itself (sync(2) first, as reboot(8) does).
-                        px160: with `late N`, a third, whose SIGTERM is
+                        pax#473: with `late N`, a third, whose SIGTERM is
                         a daemon's last writes: N times 1 KiB appended
                         to /late.data and fsync(2)'d, a pause of 100 ms
                         (its next step), then one line appended to
@@ -384,7 +384,7 @@ static void on_term(int sig) {
     termed = 1;
 }
 
-/* px160: linger's third child: at SIGTERM, a daemon's last writes, each
+/* pax#473: linger's third child: at SIGTERM, a daemon's last writes, each
    synced (on a slow disk each fsync(2) is a stretch the end's grace must
    not count), then its record. */
 static void late(int n) {

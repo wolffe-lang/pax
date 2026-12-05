@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""rows.py — px133: the system's logs on PAX, the kernel's log on disk and the login records.
+"""rows.py — pax#453: the system's logs on PAX, the kernel's log on disk and the login records.
 
     rows.py --images DIR --elf KERNEL.elf --tier T --leg bios|uefi --accel A --out DIR
 
 DIR is tests/mpx6-logs' G0 (files.txt, tools/mkshadow, tools/last). One leg is eight boots of one
-image and one ext3 volume (label px133-log) that the image's fstab mounts on /var/log, write-back:
+image and one ext3 volume (label pax#453-log) that the image's fstab mounts on /var/log, write-back:
 what logd and the login records wrote is on it at the next boot, and the rig reads it with debugfs
 after each clean end. The guest is on a tap in the rig's network namespace, leased 192.168.89.20 by
 dnsmasq (tests/mpx5-burrowd.d/rows.py's rig: its Console, Client and Net, imported), so the rig's

@@ -1,4 +1,4 @@
-/* px56: what `execve` loads and how it refuses (pax#95), and `#!`
+/* pax#105: what `execve` loads and how it refuses (pax#95), and `#!`
  * interpreter lines (pax#96). A program written since boot (a copy, an
  * archive file with one page rewritten in place, an archive text file
  * overwritten with a program, a copy unlinked while open and run by its
@@ -12,7 +12,7 @@
  * script); `execveat` (a directory descriptor, AT_EMPTY_PATH, a
  * close-on-exec descriptor and a script, its refusals). Run as the
  * first program on a terminal (PAX's console; a Linux pseudo-terminal
- * as its session leader: notes/px52's guest and tools/linux-tree), as
+ * as its session leader: pax#87's notes' guest and tools/linux-tree), as
  * root and as a user (through `as`), with the archive's /g/m cases
  * (tests/mpx5-jobs' execs image: their modes and owners) and /g (1777).
  *

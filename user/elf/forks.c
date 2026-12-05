@@ -1,6 +1,6 @@
-/* px88: a static musl program that forks (pax#175), asked of the kernel
+/* pax#275: a static musl program that forks (pax#175), asked of the kernel
  * and of Linux: musl's fork() asks system call 57 where x86-64 has it,
- * glibc and wolf ask clone (56), so before px88 every static musl program
+ * glibc and wolf ask clone (56), so before pax#275 every static musl program
  * that forked got -ENOSYS on PAX. What fork(2) promises a forking caller,
  * row by row: the child's 0 and the parent's pid, the parent's pid as the
  * child's parent, the address space copied (static data, the heap, the

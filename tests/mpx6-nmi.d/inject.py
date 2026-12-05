@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px77d: one injection of tests/mpx6-nmi. Boots IMAGE under tools/qemu-run frozen (-S) with
+"""pax#252: one injection of tests/mpx6-nmi. Boots IMAGE under tools/qemu-run frozen (-S) with
 QEMU's gdb stub and QMP, runs to a hardware breakpoint at the kernel function AT, injects an
 NMI or a machine check there, resumes, and records how the machine ends.
 
@@ -7,7 +7,7 @@ The NMI is a message, as a device's or the chipset's is: the stub, in its physic
 (`Qqemu.PhyMemMode:1`), writes 0x00000400 at 0xFEE00000, an MSI to APIC 0 whose delivery mode
 (bits 10:8 of the data) is NMI. QMP's `inject-nmi` cannot be used: QEMU delivers it through the
 local APIC's LINT1, which Limine hands over masked (`info lapic`: `LVT1 0x00010400 … masked NMI`)
-and PAX never unmasks. Measured on hasu's QEMU 8.2.2: the MSI reaches the guest under KVM; under
+and PAX never unmasks. Measured on the KVM host's QEMU 8.2.2: the MSI reaches the guest under KVM; under
 TCG the write is lost, so an NMI row needs KVM (the caller skips it, loudly, without).
 The machine check is the monitor's `mce` (bank 1, VAL|UC|EN|PCC, MCG status RIPV|MCIP), under
 either accelerator. The outcomes:
@@ -20,7 +20,7 @@ either accelerator. The outcomes:
             --kind nmi|mce --expect survive|panic|reset
 
 Prints PASS/FAIL by name. Written from QEMU's gdb remote protocol and monitor, run as black
-boxes (the client is px77b's), and the Intel SDM vol. 3A ch. 15 (the status bits)."""
+boxes (the client is pax#242's), and the Intel SDM vol. 3A ch. 15 (the status bits)."""
 import argparse, json, re, socket, subprocess, sys, time
 from pathlib import Path
 

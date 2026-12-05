@@ -1,4 +1,4 @@
-/* pollprobe — poll(2), state by state (px24): what POLLIN, POLLOUT,
+/* pollprobe — poll(2), state by state (pax#31): what POLLIN, POLLOUT,
    POLLRDHUP, POLLHUP, POLLERR and POLLNVAL say for a pipe (empty, with
    bytes, full, with no writer, with no reader), a regular file, a
    datagram socket, a stream socket in each state it can be in (new,

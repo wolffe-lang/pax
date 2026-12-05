@@ -1,6 +1,6 @@
 # BOOT — how PAX is loaded, and why Limine
 
-**Ruled by px00 (2026-10-02): PAX boots through the Limine boot protocol,
+**Ruled by pax#1 (2026-10-02): PAX boots through the Limine boot protocol,
 base revision 6, from one hybrid ISO that boots under BIOS and UEFI alike.**
 The bootloader is Limine's own release binary, fetched by digest
 (`boot/limine.pin`, `tools/fetch-limine`); it is not PAX code and nothing of
@@ -35,7 +35,7 @@ standard (its text is 0BSD, so a second loader could implement it); and the
 P6 installer must run Limine's `bios-install` step or copy
 `BOOTX64.EFI`, as it would GRUB's.
 
-## What the kernel must do under it (the clauses for kw00)
+## What the kernel must do under it (the clauses for the M-KW kernel)
 
 From PROTOCOL.md (limine-protocol `3a0526b7`), base revision 6, x86-64. Each
 is a requirement on wolf's freestanding output, so each is a clause for the
@@ -64,13 +64,13 @@ KWC design note to rule on:
 7. Interrupts are off, the IDT is empty, the PICs and I/O APIC entries are
    masked, the local APIC is in a defined state: the kernel loads its own IDT
    before enabling anything. Kernel code that takes interrupts must not use
-   the SysV red zone (a P2 clause, named here so kw00 sees it).
+   the SysV red zone (a P2 clause, named here so the M-KW kernel sees it).
 
 The stub `boot/stub/pax-stub.s` exercises 1, 2, 4, 6 and the firmware-type
-request, in assembly, so the harness has something to boot. px01 replaces it
+request, in assembly, so the harness has something to boot. pax#3 replaces it
 with wolf.
 
-**The wolf kernel's boot path (kw05, M-KW).** `boot/start.S` holds the
+**The wolf kernel's boot path (pax#2, M-KW).** `boot/start.S` holds the
 request markers and the base-revision tag, checks the tag's third word and
 calls wolf's `kmain` (an `export fn`) with the stack aligned to 16 bytes:
 clauses 1, 2, 4 and 6. Clause 3 is the compiler's: `wolf build --target
@@ -78,21 +78,21 @@ x86_64-unknown-none` emits no SSE and no red zone on either tier, and
 `tools/build-kernel` checks every object for it. Clause 5 is met by not
 needing it yet: the one bootloader-written word M-KW reads (the base
 revision) is read in assembly, so no wolf code reads a response pointer
-before wolf has volatile access (KWC kw07). `boot/io.S` holds the port I/O,
+before wolf has volatile access (KWC wolf-lang#564). `boot/io.S` holds the port I/O,
 the exit and the trap hook (`wolf_trap`), listed under `asm` in
 `kernel/wolf.pkg` so wolf assembles it for the kernel's target.
 `boot/kernel.ld` is the stub's layout plus what a compiled object brings
 (`.rodata.*`, `.data.rel.ro`, the small-PIC GOT, `.bss`).
 
-**First light (px01, M-PX1).** `boot/start.S` carries four more requests
+**First light (pax#3, M-PX1).** `boot/start.S` carries four more requests
 between the markers — bootloader info, firmware type, memory map and
 HHDM — each with its PROTOCOL.md id words, revision 0 and a null response
 pointer. Clause 5 is still met by not needing it in wolf: `boot/limine.S`
 (listed under `asm`, so on wolf's roster) loads each response pointer
 afresh on every call, follows it, and returns plain integers (a string
 byte by byte; a memory-map field by entry and index), so wolf code never
-holds a pointer the bootloader wrote. When wolf has volatile access (kw07)
-and integer-to-pointer lowering (kw06) the readers can move into wolf;
+holds a pointer the bootloader wrote. When wolf has volatile access (wolf-lang#564)
+and integer-to-pointer lowering (wolf-lang#565) the readers can move into wolf;
 the requests stay in `start.S`. Measured on QEMU (q35, 256 MiB, Limine
 12.9.1): SeaBIOS gives 18 memory-map entries and ~254.5 MiB usable, OVMF
 30–33 entries and ~210–214 MiB usable (boot-services memory is reported
@@ -102,18 +102,18 @@ the protocol lets it vary. The kernel ends in `cli; hlt` (`boot/io.S`'s
 `pax_halt`), not `isa-debug-exit`; `tools/qemu-halt` proves the halt
 through QEMU's monitor.
 
-**Physical frames (px02).** `boot/start.S` carries a sixth request,
+**Physical frames (pax#5).** `boot/start.S` carries a sixth request,
 the executable address (id `0x71ba76863cc55f63, 0xb2644a48c516a487`):
 Limine answers with the image's physical and virtual base, which the
 frame allocator's test needs, because executable-and-modules entries in
 the memory map are "illustrative only" (PROTOCOL.md). With wolf-lang
-`eb955c3b` (kw06's `N as *T`, kw07's `read_volatile`) the readers moved
+`eb955c3b` (wolf-lang#565's `N as *T`, wolf-lang#564's `read_volatile`) the readers moved
 into wolf: `kernel/boot_info` follows each response pointer with one
 volatile load per word, afresh per call, which is clause 5 met in wolf
 itself. `boot/limine.S` keeps only what wolf cannot spell: a symbol's
 address (each request's, and `boot/kernel.ld`'s `__pax_image_start` /
-`__pax_image_end`; wolf-lang#529) — until kw10, which retired it:
-with wolf-lang kw09's `extern "c" let`, `kernel/boot_info` and
+`__pax_image_end`; wolf-lang#529) — until pax#7, which retired it:
+with wolf-lang wolf-lang#576's `extern "c" let`, `kernel/boot_info` and
 `kernel/paging` name those symbols themselves. Measured on QEMU (q35, 256 MiB,
 Limine 12.9.1): SeaBIOS 65147–65157 usable frames, 44 of them below
 1 MiB, the highest usable byte below `0x10000000`; OVMF 53784–54863
@@ -124,7 +124,7 @@ OVMF, by build). Usable memory is mapped in the
 HHDM at this base revision, so the allocator reaches every frame it
 hands out through it.
 
-**Every processor (px161, SMP stage 1).** `boot/start.S` carries the MP
+**Every processor (pax#484, SMP stage 1).** `boot/start.S` carries the MP
 request (id `0x95a67b819a1b857e, 0xa0b61b723b6a73e0`, revision 0, flags 0:
 no x2APIC asked, so a firmware's x2APIC mode is turned off where Limine
 can; every machine PAX has met handed over in xAPIC mode). With it Limine
@@ -203,7 +203,7 @@ GPT, and two partitions:
 | slot | location | contents |
 |---|---|---|
 | 3 | sectors 2048–4095 | Limine BIOS stage 2, in a reserved BIOS boot partition |
-| 1 | from sector 4096 | one FAT32 ESP: `/EFI/BOOT/BOOTX64.EFI`, `/boot/pax`, `/boot/initramfs.cpio`, `/boot/limine/limine.conf`, `/boot/limine/limine-bios.sys`; px78: `/pax/install-targets` (the install allow-list, `boot/install-targets`: comments only, naming no disk) and an empty `/pax/logs/` |
+| 1 | from sector 4096 | one FAT32 ESP: `/EFI/BOOT/BOOTX64.EFI`, `/boot/pax`, `/boot/initramfs.cpio`, `/boot/limine/limine.conf`, `/boot/limine/limine-bios.sys`; pax#245: `/pax/install-targets` (the install allow-list, `boot/install-targets`: comments only, naming no disk) and an empty `/pax/logs/` |
 
 There is no disk root or home partition. Limine's BIOS installer writes
 its boot code into the protective MBR and its second stage into partition
@@ -223,7 +223,7 @@ configuration, label and epoch produce the same image bytes.
 The **entire live system remains in the initramfs**, including any offline
 installer and games payload. Firmware reads USB storage before entering
 PAX; running the live system requires no PAX USB-storage driver. The
-installer needs one (px78): it reads the allow-list from the stick and
+installer needs one (pax#245): it reads the allow-list from the stick and
 writes its log there, and it must see the stick to refuse it as a target.
 `kernel/usb_storage` drives a USB mass-storage device on the xHCI
 controller (Bulk-Only Transport, SCSI transparent; READ(10) and WRITE(10)
@@ -240,7 +240,7 @@ include `/bin/pelt` and `/root`, and set `/etc/pax-run` to
 authentication boundary. **Do not use this live entry in the installed
 system:** installed accounts remain unchanged, and an install made from a
 tree that carries `/etc/pax-live-login` gets a console login instead
-(px78, R-px78-6): its `/etc/pax-run` becomes `/bin/pelt /etc/pax-login`,
+(pax#245): its `/etc/pax-run` becomes `/bin/pelt /etc/pax-login`,
 which accepts `root` or an account `/etc/passwd` names (by `su`), still
 with no passwords in this preview.
 
@@ -248,15 +248,15 @@ The existing `boot:` line reports Limine's generic-disk media type,
 partition index and GPT disk/partition UUIDs. Limine does not distinguish
 USB from other generic storage, so PAX does not invent that information.
 The image's banner and `/etc/pax-release` are separate archive contents
-(px82); this builder preserves them byte for byte and leaves their kernel
+(pax#224); this builder preserves them byte for byte and leaves their kernel
 printing separate from the medium line.
 
-**The live entry is `quiet`** (px87, pax#246): `boot/limine-usb.conf`'s
-`cmdline: quiet` (px15's word) keeps a program's ordinary life (its exec,
-its exit, the first system call PAX lacks, and since px96 a write's -EBADF
+**The live entry is `quiet`** (pax#272, pax#246): `boot/limine-usb.conf`'s
+`cmdline: quiet` (pax#18's word) keeps a program's ordinary life (its exec,
+its exit, the first system call PAX lacks, and since pax#295 a write's -EBADF
 or -EFAULT) off the live screen, where the installer draws its pages;
 refusals and faults still print.
-The kernel names itself under its banner whatever the medium (px87,
+The kernel names itself under its banner whatever the medium (pax#272,
 pax#176): `kernel: <commit> sha256 <digest>, <n> bytes`, the commit
 `tools/build-kernel` wrote into the ELF and the SHA-256 of the file Limine
 loaded (Limine's Executable File response), the bytes `sha256sum
@@ -267,7 +267,7 @@ copy|redraw (<why>), <b> bytes)` (the TSC, its rate measured against 10 ms
 of the HPET or the PM timer), <why> being the word that forced the way or
 the probe's `read <r>, write <w> cycles; copy when read <= 4 x write`. A scroll either redraws, from the cell grid (the
 screen's shadow in RAM), only the cells that changed, never reading the
-framebuffer, or copies the framebuffer onto itself as px19's scroll did.
+framebuffer, or copies the framebuffer onto itself as pax#21's scroll did.
 When the screen first attaches it times a 16 KiB read of the framebuffer
 against a write of the same bytes (one of each to warm them, then the
 cheapest of five of each), once, and copies for the rest of the boot only
@@ -320,7 +320,7 @@ and dry runs only; no physical device has been written or booted by this
 gate. A larger physical stick retains an image-sized GPT; extending it to
 consume spare capacity is not part of the live-image builder.
 
-## The disk beside the image (px63)
+## The disk beside the image (pax#132)
 
 The ISO is read-only and its initramfs lives in memory, so nothing
 written survives a boot. A second file, a raw disk image, does: QEMU
@@ -336,13 +336,13 @@ steps added in `kernel/kmain_console`:
    one queue, polled requests, and the block layer names it `vda`
    (device 254:0, as Linux numbers it).
 2. `kernel/fstab` reads the initramfs's `/etc/fstab` (the repository's
-   `user/fstab`: `/dev/vda /home ext2 defaults 0 2`, R-px63-1) and
+   `user/fstab`: `/dev/vda /home ext2 defaults 0 2`) and
    mounts each line through `kernel/volume` (kernel/ext2 behind it) onto a directory of the
    in-memory tree, the tree's second store (`fstab: /dev/vda on /home:
    ext2, read-write, write-back`). A disk that is not there leaves the
    directory the tree's, said once. Root stays the in-memory tree
-   (R-px63-2 reports what a disk at `/` would take).
-3. When a volume is write-back (the default, R-px63-3), a kernel thread
+   (a report says what a disk at `/` would take).
+3. When a volume is write-back (the default), a kernel thread
    writes its changed blocks every 5 seconds.
 
 At the end (init's last program ends, or root's `reboot(2)`), every
@@ -353,7 +353,7 @@ it with e2fsprogs (`e2fsck -fn`, `debugfs`) and Linux mounts it as
 it is. An image booted with no disk boots as before: no `blk:` line,
 and `/home` the tree's.
 
-## A disk that boots (px66)
+## A disk that boots (pax#138)
 
 The ISO is read-only and needs a disk beside it for anything to last.
 `tools/mkdisk --gpt` makes one disk that is both: QEMU boots it with no
@@ -397,11 +397,11 @@ initramfs came from when it was not an optical disc (Limine's
 kernel/block reads the same table (the next section's), the image's
 `/etc/fstab` (`user/fstab-disk`: `/dev/vda2 /home ext2 defaults 0 2`)
 mounts partition 2 at `/home`, and `/` is the initramfs in memory, as
-it is from the ISO (px67 moves `/` onto partition 2: the next section). The disk is
+it is from the ISO (pax#149 moves `/` onto partition 2: the next section). The disk is
 written in place: `reboot` restarts the machine on it, and `exit` writes
 `/home` and marks it clean.
 
-**R-px66-2 (recommended, implemented, not decided): the BIOS layout on
+**The BIOS layout on
 GPT.** Limine documents one (USAGE.md "BIOS/GPT": a partition "usually of
 BIOS boot type", at least 32 KiB, its number given to `bios-install`),
 and its installer allows no other: measured, on a GPT image with no such
@@ -413,7 +413,7 @@ recommendation, partition 3 at 1 MiB, 1 MiB long, first on the disk
 alignment leaves anyway), numbered after the ESP and `/home` so that
 `/home` is `vda2`.
 
-**R-px66-3 (a report): where the ESP is mounted.** Nowhere, now: PAX
+**Where the ESP is mounted.** Nowhere, now: PAX
 reads no FAT (FAQ.md argues for the ESP as `/boot`, which is what an
 installer that updates the kernel would want). Reading FAT is a lane of
 its own (a FAT32 reader in kernel/, the ESP at `/boot` by fstab with
@@ -427,29 +427,29 @@ LBA 0's 0x55aa or no table (a bare file system, the ISO's
 primary header and its array checked (signature, revision, size, CRC32,
 MyLBA, the usable range, the entry size, the array's place and CRC32),
 the backup at the last LBA checked the same way; else the MBR's four
-primary records (R-px66-1). Each partition is a device whose requests
+primary records. Each partition is a device whose requests
 are offset by its first sector and refused past its last: the
 specification's rules, the Linux guest's answers on eleven fixture disks
-(`tests/mpx6-part`; `notes/px66-the-partition-table.md`).
+(`tests/mpx6-part`; pax#138's notes).
 
-## `/` on the disk (px67)
+## `/` on the disk (pax#149)
 
 `tools/mkdisk --gpt --root ARCHIVE` makes the disk whose partition 2 is
 `/`: the archive an ISO would carry as its initramfs (tools/mkinitramfs'
 newc) is unpacked and installed onto the ext2 partition at build time by
-`mkdisk --from` (px63's sorted, reproducible debugfs path), with an
+`mkdisk --from` (pax#132's sorted, reproducible debugfs path), with an
 `--attrs` file generated from the archive's own headers (every entry's
 mode, owner and modification time; kept beside the image as
 `OUT.root-attrs`), and the kernel's mount points added as empty
 directories (`/dev` 755, `/proc` and `/sys` 555, `/tmp` 1777). The ESP
-holds Limine and the kernel and no initramfs (R-px67-2), and every
+holds Limine and the kernel and no initramfs, and every
 entry's `cmdline` gains `root=PARTUUID=<partition 2's GUID> rw`.
 
 The kernel reads `root=` from Limine's command line (kernel/boot_info)
 in Linux's spellings (bootparam(7), each measured on Linux 7.2.8 under
 QEMU): `/dev/vda2` or `vda2`, the device's numbers (`0xfe02`, `fe02`,
 `254:2`), `PARTUUID=` in either case, `UUID=` (a named drift: Linux's
-kernel alone refuses it), `rootfstype=ext2` (px68: or `ext3`), and `ro` or `rw`, read-only
+kernel alone refuses it), `rootfstype=ext2` (pax#163: or `ext3`), and `ro` or `rw`, read-only
 when neither is given (Linux's answer, where bootparam(7) says `rw`).
 Before the first program, kernel/fstab mounts that partition as `/`:
 
@@ -461,11 +461,11 @@ resolve on the volume, and programs are exec'd from it. The kernel's
 own trees are mounted over the disk's directories: /dev (devtmpfs, the
 kernel's), /proc and /sys, as Linux's tables show them, and the
 image's `/etc/fstab` (`user/fstab-root`) names `/` on its first line
-and mounts a tmpfs at /tmp, the memory's (R-px67-1). `/home` is a
-directory of `/` (R-px67-3); `/etc/mtab` is a link to
+and mounts a tmpfs at /tmp, the memory's. `/home` is a
+directory of `/`; `/etc/mtab` is a link to
 `../proc/self/mounts`. A `root=` that names no partition panics by
 name, unless the entry also loads the initramfs (`mkdisk --initramfs`,
-R-px67-2's other way), which stays `/`. Without `root=` the ISO boots
+the other way), which stays `/`. Without `root=` the ISO boots
 as before, `/` the initramfs in memory (`rootfs` in the table).
 
 **The end.** When init's last program ends (after up to a second for
@@ -487,20 +487,20 @@ bounds the whole wait at 30 s: a program still there then is sent
 SIGKILL, and the lines say so (`at the end's 30000 ms bound`). Each
 program sent SIGKILL is named first, by name and pid.
 
-On an ext2 root (px67's; since px68 `--no-journal`, the journal's
+On an ext2 root (pax#149's; since pax#163 `--no-journal`, the journal's
 section below says what a journalled root does) a power cut (QEMU
 closed without `exit` or `reboot`) leaves `/` not clean; the next boot
 mounts it read-write, says `not cleanly unmounted` once, and leaves it
-not clean through its own clean end, as Linux's ext2 does (R-px67-5).
+not clean through its own clean end, as Linux's ext2 does.
 Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive described below, or with the host's `e2fsck -fy`. Never repair the mounted root.
 
-## The journal (px68)
+## The journal (pax#163)
 
-The root is ext3 since px68: `tools/mkdisk --gpt --root` makes partition
+The root is ext3 since pax#163: `tools/mkdisk --gpt --root` makes partition
 2 with the pinned `mke2fs -t ext3` (has_journal beside ext2's features,
 the journal inode 8, mke2fs's default size: 1024 blocks of 4 KiB for a
-root under 128 MiB, 4096 for 448 MiB; `--no-journal` keeps px67's ext2,
-R-px68-3). kernel/ext2 finds the journal's blocks through inode 8 and
+root under 128 MiB, 4096 for 448 MiB; `--no-journal` keeps pax#149's ext2).
+kernel/ext2 finds the journal's blocks through inode 8 and
 hands them to kernel/journal, which checks the journal's superblock
 (jbd2's v2 layout, big-endian; no journal feature but revocation is
 served, anything else refused by name) and, when its log holds
@@ -539,11 +539,11 @@ From then on every change to metadata (the superblock, the group
 descriptors, both bitmaps, the inode tables, indirect blocks, directory
 blocks, a slow link's block) goes into the running transaction and
 never reaches its home before that transaction's commit block is on the
-disk; a file's data is not journalled (data=ordered, R-px68-1: written
+disk; a file's data is not journalled (data=ordered: written
 before the commit that names it). A commit (at the flusher's 5 s turn,
 at `sync`, `fsync`, `fdatasync`, `syncfs`, `msync`, a remount read-only,
 the unmount and the halt, and at a call's start when the transaction
-holds 128 blocks: R-px68-2) writes the data, the descriptors, the logged
+holds 128 blocks) writes the data, the descriptors, the logged
 blocks and any revocation blocks, a FLUSH, the commit block, a FLUSH.
 The log wraps; a checkpoint writes the committed blocks home when the
 log could not hold the largest transaction the cache can, and at the
@@ -560,7 +560,7 @@ commit: nothing a commit wrote is lost, and what the last 5 seconds
 wrote before it is (`sync` first keeps it). `init=PATH` on Limine's
 command line runs PATH alone as init (bootparam(7)'s), which the crash
 row uses to boot a killed disk once for its replay. An ext2 root
-(`--no-journal`) behaves as px67 measured: not clean after a cut, said
+(`--no-journal`) behaves as pax#149 measured: not clean after a cut, said
 once by the next boot, left for an offline check, from the rescue archive or the host.
 
 A program can prove a volume's sync is journalled as it would on Linux
@@ -575,7 +575,7 @@ read-write, writing through its journal, and not failed. It goes when the
 journal aborts (a write, barrier or checkpoint the disk fails) and at the
 unmount, and plain ext2 and a read-only ext3 mount never have one (Linux
 lists a read-only mount's journal, and an aborted one until the unmount,
-measured: notes/px162/linux-jbd2.txt). Its `info` is
+measured: pax#478's notes). Its `info` is
 PAX's own lines, not jbd2's statistics; J11's guest, its ext3 disk whole
 as `vda`, just mounted:
 
@@ -588,14 +588,14 @@ as `vda`, just mounted:
 in C in the guest.) pxg does not read these yet: it refuses an ext2-family
 root on PAX outright until paxage takes them up.
 
-## The disks' nodes and a second disk (px79)
+## The disks' nodes and a second disk (pax#168)
 
 kernel/vblk brings up every virtio block device on the bus, up to four,
 in kernel/pci's order (bus, device, function: QEMU's slot order, the
 order of its `-device` options), and kernel/block names them `vda`,
 `vdb`, `vdc`, `vdd` as the Linux guest does (254:0, 254:16, 254:32,
 254:48; each disk's partitions 254:N to 15 and the extended major 259
-past it, the lowest free minor across every disk: R-px79-1). Each disk
+past it, the lowest free minor across every disk). Each disk
 says its lines in turn at boot, and its partition table's:
 
     block: vda: 131072 sectors (67108864 bytes), 254:0, read-write, flush
@@ -603,7 +603,7 @@ says its lines in turn at boot, and its partition table's:
 
 `/dev` holds a node for every disk and partition the block layer knows,
 made at boot and as a table is read again (BLKRRPART) or changed (BLKPG),
-in memory, as devtmpfs makes them (R-px79-2: never written into an
+in memory, as devtmpfs makes them (never written into an
 image); `brw-------` and root's, as the guest's with no udev:
 
     /dev/vda  /dev/vda1  /dev/vda2  /dev/vdb  /dev/vdc
@@ -623,7 +623,7 @@ second, blank disk is `vdb`:
     qemu-system-x86_64 … -drive file=pax-disk.img,if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0,bootindex=0 \
         -drive file=blank.img,if=none,id=d1,format=raw -device virtio-blk-pci,drive=d1
 
-## NVMe disks (px75)
+## NVMe disks (pax#215)
 
 kernel/nvme drives every NVM Express controller on the bus (PCI class
 01.08.02, in kernel/pci's order, up to four), each with one I/O queue
@@ -633,7 +633,7 @@ not numbered by NSID), `nvme1n1` for the next controller, and the
 partitions `nvme0n1p1` …, every one on major 259 (`nvme0n1` 259:0 when it
 is the first; every NVMe disk takes its minor before any partition does).
 Virtio disks come first in kernel/block's table and keep their names;
-eight disks in all since px78 (four before), every driver together. At boot each controller says, in one line, what a
+eight disks in all since pax#245 (four before), every driver together. At boot each controller says, in one line, what a
 photograph of a real machine's screen should show:
 
     nvme0: 1b36:0010 at 00:03.0, NVMe 1.4.0 "QEMU NVMe Ctrl" serial "paxnvme0" firmware "8.2.2"; MDTS 512 KiB, 256 namespaces, 1 active, a volatile write cache; nvme0n1 (namespace 1): 131072 blocks of 512 bytes; the I/O queue pair: 64 entries (asked 64, MQES 2048), 64 SQ and 64 CQ granted, a single pair, polled; the firmware left it enabled
@@ -664,7 +664,7 @@ SeaBIOS and OVMF boot, and its `root=PARTUUID=` finds `/` on
 `tools/rootdisk-leg` with `PAX_ROOTDISK_BUS=nvme` boots a whole suite's
 images that way (CI: mpx5-users, in the full tier, the merge gate).
 
-## SATA disks (px75b)
+## SATA disks (pax#235)
 
 kernel/ahci drives every AHCI controller on the bus (PCI class 01.06.01,
 in kernel/pci's order, up to four), one command slot a disk, completion
@@ -692,10 +692,10 @@ two controllers, ports 1 and 4 of the first and port 2 of the second:
 renames every disk after it, on Linux and on PAX. The identity is
 `/sys/block/<disk>/device/model` and `…/serial` (an NVMe disk's from
 Identify Controller): the serial byte for byte, inner spaces kept; an NVMe
-model without its padding, and a SATA model as Linux shows it (px78,
-R-px78-5): its first 16 bytes, the SCSI product field libata reports,
+model without its padding, and a SATA model as Linux shows it (pax#245):
+its first 16 bytes, the SCSI product field libata reports,
 trimmed (`Samsung SSD 870 EVO 500GB` reads `Samsung SSD 870`; measured on
-Linux 7.2.4, `notes/px78/linux-ident.txt`), so an allow-list line copied
+Linux 7.2.4, pax#245's notes), so an allow-list line copied
 from Linux matches PAX. The boot line keeps the whole IDENTIFY model. At boot, one line a controller and one a disk,
 which a photograph of a real machine's screen should show:
 
@@ -708,7 +708,7 @@ which a photograph of a real machine's screen should show:
 CAP.NCS are the register's fields as the specification writes them, one
 less than the count: 5 is six ports, 31 is 32 slots; PI the implemented
 ports; BOH=1 when the firmware offers the BIOS/OS handoff, which the
-driver then takes, §10.6; "ports idled" is R-px75b-2's default, "HBA
+driver then takes, §10.6; "ports idled" is the default, "HBA
 reset" the test-only `ahci-reset` word of the command line; a GB is 10^9
 bytes). A refusal says why on the same kind of line and the boot goes
 on: for a controller `refused: BAR5 is not 32-bit memory`, `BIOS/OS
@@ -725,16 +725,16 @@ and one that does not finish says `command timeout; -EIO`. No command
 the driver sends writes the medium unless a program or a volume asked for
 the write or the flush; discovery and IDENTIFY only read. Every wait above
 (BOH's 25 ms and 2 s, CR and FR's 500 ms, COMRESET's 1 ms, a command's
-30 s, a flush's 120 s) is a deadline on kernel/clock (px76: the HPET, else
+30 s, a flush's 120 s) is a deadline on kernel/clock (pax#236: the HPET, else
 the ACPI PM timer, else the 8254 read back), so under QEMU's `pit=off` the
 disks are driven on the HPET (tests/mpx6-ahci A13); only on a machine
 where none of the three advances does each controller get the refusal
-above instead of a hang (R-px75b-7 as narrowed at px76's merge; A14: OVMF
-under `acpi=off,pit=off`). px75b's PIT shim, kernel/ahci_clock, is gone.
+above instead of a hang (as narrowed at pax#236's merge; A14: OVMF
+under `acpi=off,pit=off`). pax#235's PIT shim, kernel/ahci_clock, is gone.
 
 A SATA controller in RAID mode (PCI class 01.04, an Intel controller set
 to RST in the firmware) is attached by nothing and named at boot, with the
-fix (px78, pax#240):
+fix (pax#245, pax#240):
 
     AHCI: Intel RST/RAID mode at 00:17.0: switch the firmware to AHCI
 
@@ -758,9 +758,9 @@ on `sda2`:
     qemu-system-x86_64 … -device ahci,id=paxbootahci -drive file=pax-disk.img,if=none,id=d0,format=raw -device ide-hd,bus=paxbootahci.0,drive=d0,serial=paxboot,bootindex=0
 
 `tools/rootdisk-leg` with `PAX_ROOTDISK_BUS=ahci` boots a whole suite's
-images that way (CI: the `mpx5-users-ahci` job, R-px75b-6).
+images that way (CI: the `mpx5-users-ahci` job).
 
-## The firmware's machine (px76)
+## The firmware's machine (pax#236)
 
 Every kernel that starts the tick (and every device kernel, before its PCI
 scan) reads what the firmware handed over and says so, a line each, so a
@@ -794,16 +794,16 @@ F8) the lines are:
     xhci 1: BAR0 0x0000001000000000
     xhci 1: ports 8 MSI vector 80 context 32 legacy absent speeds 3=4 5=3
 
-(four more `acpi: ISO` lines, WAET and BGRT omitted here; `notes/px76/f8/` has the whole
+(four more `acpi: ISO` lines, WAET and BGRT omitted here; pax#236's notes has the whole
 transcript). `memory:` totals every map entry (QEMU's map has a 12 GiB reserved range near
 1012 GiB, counted too) and names the largest gap between entries (here the one below that range);
-`usable` is what the frame allocator may take (R-px76-4: what Limine marks USABLE, never its own
+`usable` is what the frame allocator may take (what Limine marks USABLE, never its own
 reclaimable memory). On a machine with a serial port the console's line says `com1 irq 4 vector
 36`, without one `com1 absent`.
 
 `clock:` names the HPET only after it agrees with the ACPI PM timer within 1%
 across one interval both clocks measured, at least 10 ms of the PM timer, each
-end pinned between two PM reads (px85, R-px85-1: a stall inside the interval,
+end pinned between two PM reads (pax#267: a stall inside the interval,
 a vCPU's or an SMI's, lengthens both and refuses neither); else `…; refused`
 and `clock: PM 3579545 Hz`; with neither, `clock: PIT 1193182 Hz`. `timer:` is the local APIC timer's rate at divide 16, measured
 over 20 ms of that clock, ticking at 100 Hz on vector 32. A local APIC handed
@@ -821,16 +821,16 @@ DSDT's `\_S5` package (`poweroff: ACPI S5 types a/b`).
 ## Measured
 
 The proof's runs, both firmwares, the same ISO on linux and macOS: see
-`notes/px00-the-harness.md` §4. Exit status 33 is the stub's `0x10` through
+pax#1's notes §4. Exit status 33 is the stub's `0x10` through
 `isa-debug-exit` (QEMU reports `(value << 1) | 1`).
 
-## Writing a disk on PAX (px69)
+## Writing a disk on PAX (pax#173)
 
 `tools/mkdisktools OUTDIR` builds three static Linux programs from
 `user/disktools`, using the pinned Wolf compiler and standard library.
 `tools/mklimine-static OUTDIR` builds the pinned Limine installer with
 `-static -no-pie`, without changing its source. These same executables run
-on Linux and PAX. Block nodes and the second disk are provided by px79.
+on Linux and PAX. Block nodes and the second disk are provided by pax#168.
 
 **These are offline formatters, not a guided installer. Formatting destroys
 the selected disk's partition table or filesystem. Never use a mounted
@@ -862,7 +862,7 @@ the whole disk's windows without needing a partition-table rescan. For the
 
 The running system supplies `/boot/pax`, `/boot/EFI/BOOT/BOOTX64.EFI`,
 `/boot/limine/limine-bios.sys` and `/boot/limine/limine.conf`; these are copied
-to the ESP. The root-only boot has no initramfs module, as in px67. A rescue
+to the ESP. The root-only boot has no initramfs module, as in pax#149. A rescue
 initramfs, if wanted, must be supplied separately and the ESP sized for it.
 The root configuration must name the **new** root partition. Tests fix the
 seed for reproducibility; a real installation should use a fresh seed and
@@ -923,7 +923,7 @@ alone, and checks the playground's reboot persistence under each requested
 firmware. CI uses a compact installed tree with pelt, lope and the commands
 that session needs; the lane also tested the complete installed playground
 (239 final tree rows). Every missing prerequisite is a failure; the suite
-has no skip mode (its raw-node prerequisite, pax#144, is px79's, served).
+has no skip mode (its raw-node prerequisite, pax#144, is pax#168's, served).
 
 
 ## Guided installation
@@ -955,7 +955,7 @@ tools/mkinstall-payload /path/to/source/boot build/games build/install-payload
 
 The boot directory supplies `pax`, `limine/limine-bios.sys` and
 `EFI/BOOT/BOOTX64.EFI`. The stager records their SHA256 digests, the pinned
-games table (`user/install/games.txt`: pack, cub and trail since gm01) and
+games table (`user/install/games.txt`: pack, cub and trail since pax#209) and
 each game's binary digest. `tools/mkgames` builds every row the same way:
 the game's source archive and its engine's (wolffe-lang/lair at the commit
 the game's `lair.pin` names) by digest, the engine staged by the game's own
@@ -1060,7 +1060,7 @@ install's texts are the earlier installers', byte for byte. The root is capped a
 capacity is listed separately as `unused_bytes`, not hidden in GPT's
 tail reservation. No rescue initramfs is added.
 
-### A used disk (px86)
+### A used disk (pax#263)
 
 A target that held an older install is erased like a blank one, but the
 formatters write only what they own, so the old disk's bytes survive
@@ -1096,7 +1096,7 @@ and `blkid -p` find the protective MBR and the two GPT headers on the whole
 disk, `vfat` alone in partition 1, `ext2` alone in partition 2 and nothing
 in partition 3.
 
-### The install allow-list and the stick's log (px78)
+### The install allow-list and the stick's log (pax#245)
 
 The installer writes only to a disk named, by its model and serial, in an
 allow-list: `/pax/install-targets` on the boot stick's ESP (found as the
@@ -1157,19 +1157,19 @@ of motd, home/root notes and lope entries over a real reboot. The game's
 step is verified both ways, including bytes, mode 0755 and uid/gid 1000;
 each game's `source.tar.gz` and `engine.source.tar.gz` are 0644 and owned
 by the same user. That the games play on PAX's console, the same frames
-as on Linux, is `tests/mpx6-games` (gm01, the next section).
+as on Linux, is `tests/mpx6-games` (pax#209, the next section).
 
 `tests/mpx6-install` runs policy/UI/executor tests, compact installs and
 fault rows in the PR tier. `--rows full` adds the complete installed tree
 and both firmware sessions; the measured staged-input run on four assigned
 host CPUs took 5m52s, so these rows are in `tier full`, not nightly-only.
-`PAX_INSTALL_BIG_ROWS` (px84) adds a full-density install onto a sparse
+`PAX_INSTALL_BIG_ROWS` (pax#231) adds a full-density install onto a sparse
 500 GB target in `tier full` and onto 4 TB in `tier all`
 (`tests/mpx6-install.d/big-run`; 232 s and 1,626 s under TCG on the CachyOS host),
 each target then booted alone under BIOS and UEFI. One fault row gives
 the installer a 4Kn target (virtio `logical_block_size=4096`): it is
 refused as `sector_size` before any write, the target byte-identical.
-Since px88 PAX serves `getrusage`, so the installer prints its own peak RSS
+Since pax#275 PAX serves `getrusage`, so the installer prints its own peak RSS
 (RUSAGE_SELF through the copy's verification) and its formatter children's
 (RUSAGE_CHILDREN): 5904 KiB and 28264 KiB on the unattended install row,
 held by `tests/mpx6-install`'s I-peak to a number of KiB, never
@@ -1177,7 +1177,7 @@ held by `tests/mpx6-install`'s I-peak to a number of KiB, never
 reference measured 11884 KiB peak RSS. The journalled formatter and
 timer-driven cursor blink remain separate prerequisites.
 
-`tests/mpx6-kasumi` (px78, `tier full`) runs the whole path on a QEMU
+`tests/mpx6-desktop` (pax#245, `tier full`) runs the whole path on a QEMU
 machine shaped like the CachyOS host: OVMF with a fresh variable store, no serial
 port, the stick and the USB keyboard on one xHCI controller, an NVMe disk
 with a foreign GPT standing in for CachyOS, and three SATA disks on the
@@ -1185,14 +1185,14 @@ AHCI controller (two of one model, told apart by serial; the target a
 sparse 500 GB disk). It boots the stick, logs in through the keyboard,
 writes a file, checks the list, installs through the guided flow (the
 summary naming the target read off PAX's own screen cells, then `yes`;
-px78b), powers off, boots the disk
+pax#255), powers off, boots the disk
 with the stick removed (the disk first in QEMU's boot order, as the
 firmware boot menu's choice; PAX writes no boot entry, and OVMF left to
 boot 1's variable store with no order went to its UEFI shell), logs in at
 the installed console login and reads the file back. The NVMe and the other SATA images are hashed over
 their allocated extents before and after: identical, or the row fails.
 
-### The staged upgrade's boot (px115)
+### The staged upgrade's boot (pax#337)
 
 `pax-upgrade arm` (README, "Upgrading over ssh") makes the archive's own entry Limine's default on the installed
 EFI partition: the archive's kernel at `/pax-upgrade/pax`, the disk's own allow-list line at `/pax/install-targets`
@@ -1218,9 +1218,9 @@ configuration back, writes the reason to `/var/log/pax-upgrade.log`, and reboots
 says the staged kernel is the one running. `tests/mpx6-staged` holds the kernel's half (T1-T6), and
 `tests/mpx6-install.d/ssh-upgrade.py` the whole path on an 860-shaped disk.
 
-## What a boot leaves behind (px118)
+## What a boot leaves behind (pax#344)
 
-A boot that goes black should still say how far it got (`notes/px118-boot-diagnosis.md`). Since px118:
+A boot that goes black should still say how far it got (pax#344's notes). Since pax#344:
 
 - **Limine** shows its menu for five seconds on the stick (`boot/limine-usb.conf`) and the installed disk
   (`user/install/prepare.lu`'s `config_text`), with `verbose: yes` and `serial: yes` (Limine's `CONFIG.md`,
@@ -1325,17 +1325,17 @@ root entry and verifies persistence across reboot. Both BIOS and UEFI are
 covered. This does not add a rescue menu to existing disks or alter any
 installed playground image; distributing that entry remains separate work.
 
-## The kernel's assembler (as02b)
+## The kernel's assembler (pax#208)
 
 Every kernel has eighteen assembly objects per tier: the seventeen sources
 `kernel/wolf.pkg` lists under `asm` (`boot/io.S` … `boot/unix.S`,
-`boot/triage.S` since px77d, `user/programs.S`), which wolf assembles for the
+`boot/triage.S` since pax#252, `user/programs.S`), which wolf assembles for the
 kernel's target, and `boot/start.S`, which `tools/build-kernel` assembles
 itself for the link. By default nothing names the assembler: wolf's legacy
 driver runs `clang --target=x86_64-unknown-none-elf -c` for the seventeen and
 `build-kernel` runs `cc -c` for the entry. **`WOLF_AS`** is one explicit
-choice for all eighteen (R-as02-2 A, one variable rather than a PAX-only one): wolf-lang
-#957 (as02a) made it wolf's own (`wolf build --assembler PATH` over
+choice for all eighteen (one variable rather than a PAX-only one): wolf-lang
+#957 (wolf-lang#957) made it wolf's own (`wolf build --assembler PATH` over
 `WOLF_AS` over the legacy driver, a selected assembler's failure final), and
 `build-kernel` resolves it once to an absolute path, hands it to wolf as
 `--assembler PATH`, and assembles `boot/start.S` with it the way wolf calls
@@ -1354,19 +1354,19 @@ from source (`tests/kernel-as.d/wolf.pin`); `kernel/wolf.pin` moves to the
 first release that carries #957. Through the seam, GNU as and clef (the
 static package, `tools/mkclef`) give the same kernel, byte for byte, on both
 tiers, and the release kernel the seam's compiler builds by default is the
-0.2.35 kernel CI boots (notes/as02b-the-image-seam.md).
+0.2.35 kernel CI boots (pax#208's notes).
 
 What this does not mean: clef assembling the kernel's `.S` files does not
 take the C toolchain out of the kernel's build or off the image. The link is
 still `ld.lld` (Ubuntu's lld 18.1.3 in CI, the dev image's 18.1.8, the same
-bytes: px80), the release tier's code generation is still wolf's `clang -x
+bytes: pax#183), the release tier's code generation is still wolf's `clang -x
 ir` through LLVM, and a hosted wolf program still links through `cc`. The
-linker's own package is ligature's milestone (ld02), not this one.
+linker's own package is ligature's milestone (ligature#14, wolf-lang#961), not this one.
 
-## The console's font and the wolf games (gm01)
+## The console's font and the wolf games (pax#209)
 
 PAX's screen draws Spleen 8x16 (`font/`, vendored unmodified) and,
-since gm01, the code points above U+00FF that `font/extent.txt` names:
+since pax#209, the code points above U+00FF that `font/extent.txt` names:
 all 256 braille patterns and all 32 block elements (generated by
 `tools/mkfont` from the code points' definitions and held to Spleen's
 own glyphs bit for bit), the box drawing and symbols the wolf games use
@@ -1386,7 +1386,7 @@ The games run unmodified on the console as the user the installer makes:
 
 `--tier rich` is the games' own flag. A bare start picks the plain tier on
 PAX, because the games' engine reads `TERM=linux` (what PAX's console
-says, and is) as a terminal whose font lacks the rich glyphs (R-gm01-4);
+says, and is) as a terminal whose font lacks the rich glyphs;
 that rule is the engine's to change, not PAX's. The keys the runs type
 reach the games through the PS/2 driver, as each game's `--record` file
 names them: the arrows, Shift+arrows (pack's parry, cub's sneak: `ESC [ 1

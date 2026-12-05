@@ -1,4 +1,4 @@
-/* px117: an original black-box probe of the console's pointer and of the
+/* pax#346: an original black-box probe of the console's pointer and of the
  * mouse reports it types. No terminal emulator's, kernel's or C library's
  * source was consulted. The modes and the report encoding are read only as
  * the XTerm Control Sequences document gives them ("Mouse Tracking":

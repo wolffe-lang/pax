@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-tree — px27: the writable file tree. Two things run on PAX
+# tests/mpx3-tree — pax#30: the writable file tree. Two things run on PAX
 # and on Linux and are compared byte for byte:
 #
 #   - tree (user/elf/tree.c, tools/mkprobes), one static glibc program,
@@ -15,16 +15,16 @@
 #     written and read back, then 1 GiB each way over the same file;
 #   - a typed session (user/console/shell-tree.keys) in pelt with
 #     boreutils' `mkdir`, `rmdir`, `rm`, `mv`, `cp`, `cat >`, `>>`, `ls
-#     -l` and `stat` at user/boreutils.pin (bu21): a tree made, files
+#     -l` and `stat` at user/boreutils.pin (boreutils#26): a tree made, files
 #     written from the keyboard, copied, moved, listed, a file of the
 #     initramfs appended to, the tree removed, and `rm -rf /` refused;
-#   - px36: a second typed session (user/console/shell-changes.keys)
-#     with bu22's `chmod`, `touch` and `ln`, `mkdir -m` and `cp -p`:
+#   - pax#42: a second typed session (user/console/shell-changes.keys)
+#     with boreutils#29's `chmod`, `touch` and `ln`, `mkdir -m` and `cp -p`:
 #     modes set and listed, times set with `touch -t`, `-a`, `-m`, `-r`
 #     and read back with `stat`, hard and symbolic links made, followed,
 #     replaced and removed, `readlink`, `cp -P`.
-#   - px50 (pax#78): a third typed session (user/console/shell-inout.keys)
-#     of boreutils' `cat` with its input its output (bu25's shapes,
+#   - pax#81 (pax#78): a third typed session (user/console/shell-inout.keys)
+#     of boreutils' `cat` with its input its output (boreutils#35's shapes,
 #     boreutils' tests/inout/cases.toml, rewritten for pelt: `read` and
 #     `echo -n` move the offsets where those use `dd`): `f >> f`, `<`,
 #     `-`, `/dev/stdin`, a hard and a symbolic link, `>`, `1<>` behind,
@@ -33,22 +33,22 @@
 #     in /proc/self/fdinfo/1, so PAX refuses as Linux does; and again
 #     after `su pax` (shell-inout-user.keys, without the three shapes
 #     that name /dev/null: the container's is not the user's to open).
-#     px52 (pax#83): both end with `readlink` of /dev/stdin, stdout and
+#     pax#87 (pax#83): both end with `readlink` of /dev/stdin, stdout and
 #     stderr (links to /proc/self/fd/N), pelt's `> /dev/stderr` while
 #     descriptor 2 is `2>> f` (the reopen truncates f), and `cat
 #     /dev/stdin < f > /dev/stdout` into a pipe.
-#   - px55 (pax#93, #94): the probe reads /proc/self/limits and
+#   - pax#98 (pax#93, #94): the probe reads /proc/self/limits and
 #     /proc/sys/kernel/core_pattern: each file's mode, size and owner, the
 #     listing of its directory, the limits file's header and each row's
 #     name, units, length and columns, and every row's values against
 #     getrlimit, compared with Linux (T1); the values themselves, the
 #     host's on Linux, are `~proc:` lines held to PAX's own text (T2).
-#   - px47 (P5 U7): every one of them again AS A USER, beside root's.
-#     `tree` and `tree soak` as 1000:1000 through px39's `as` (pid 1
+#   - pax#69 (P5 U7): every one of them again AS A USER, beside root's.
+#     `tree` and `tree soak` as 1000:1000 through pax#52's `as` (pid 1
 #     is `/bin/as 1000 1000 /bin/tree`; the image holds `/t` as the
 #     user's own, 0755, made by tools/mkinitramfs's owners, since a
 #     user may not make it in root's `/`); shell-tree and
-#     shell-changes typed after `su pax` (px46) in the user's home
+#     shell-changes typed after `su pax` (pax#65) in the user's home
 #     (user/console/shell-tree-user.keys, shell-changes-user.keys),
 #     with what only root may do refused: a write to /etc/motd, a name
 #     made in /etc or /bin, `rm` of /etc/motd, `rmdir /bin`, `chmod`,
@@ -90,14 +90,14 @@
 #      a date from 1970, the initramfs's, or one `touch -t` set, is
 #      compared as it stands, so a clock that is wrong on PAX shows.
 #   T2 probes: what PAX refuses by name is exactly its `~refused` line
-#      (px36: link, symlink, chmod, chown to root and utimensat answer
+#      (pax#42: link, symlink, chmod, chown to root and utimensat answer
 #      0 now; O_SYNC -EINVAL; O_TMPFILE -EOPNOTSUPP; RENAME_NOREPLACE
 #      -EINVAL), a file and a directory made in `/dev` (`~limits`:
-#      -EROFS), and px36's: a mode, times and a symbolic link in `/dev`
+#      -EROFS), and pax#42's: a mode, times and a symbolic link in `/dev`
 #      (`~fixed`: -EROFS), each with its `refused:` line, and the kernel
-#      counted them: eight (px56: the `execve` of a program copied since
+#      counted them: eight (pax#105: the `execve` of a program copied since
 #      boot, `~exec`, was the ninth, -EACCES; it runs now, status 7, as
-#      on Linux, and its line is held at that; px42: an owner that is not root was the
+#      on Linux, and its line is held at that; pax#57: an owner that is not root was the
 #      tenth, -EINVAL; PAX keeps any id now, and the line `owner: chown
 #      1000 1000 0: uid 1000` is compared with Linux's like the rest:
 #      T1). And what PAX answers where Linux's answer depends on
@@ -105,7 +105,7 @@
 #      grown to 2 GiB are -EFBIG, `~limits`; tmpfs takes both), a time
 #      past 2262 held at PAX's last nanosecond (`~time`), and a write by
 #      root that keeps a set-user-ID bit (`~mode`: root has CAP_FSETID
-#      on PAX; a container's root may not). px55: the `~proc:` lines are
+#      on PAX; a container's root may not). pax#98: the `~proc:` lines are
 #      tests/mpx3-tree.d/proc.pax, PAX's /proc/self/limits as Linux lays
 #      it out with PAX's values (prlimit64's: the stack's 1048576, the
 #      descriptors' 1024, the core file's soft 0 and hard unlimited,
@@ -132,8 +132,8 @@
 #      program's break did not move (T1's line).
 #   T6 each shell session, on Linux: when it was over the root held
 #      exactly the names it started with (the session removed what it
-#      made; `rm -rf /` removed nothing) and, since px46's pin of pelt
-#      (sh12), pelt's history file /.sh_history (root's HOME is /). T1
+#      made; `rm -rf /` removed nothing) and, since pax#65's pin of pelt
+#      (pelt#24), pelt's history file /.sh_history (root's HOME is /). T1
 #      holds PAX to the same transcript, and T4 to the same inodes (one
 #      more than at the start: the history file, and its page).
 #   T7 speed: 16 MiB written and read back and 64 more passes over it,
@@ -141,7 +141,7 @@
 #      steps on PAX).
 #   T8 the end: `PAX: init … ended with status <s>; nothing left to
 #      run`, `halt`, and qemu-halt holds the machine halted.
-# The user sessions (px47) are held to the same T1, T3, T4, T5 (soak-
+# The user sessions (pax#69) are held to the same T1, T3, T4, T5 (soak-
 # user), T6 (the two typed ones) and T8; T2 for probes-user holds its
 # `~` lines and refusal lines to PAX's own recorded text,
 # tests/mpx3-tree.d/probes-user.pax (a user's answers where Linux's
@@ -186,8 +186,8 @@ case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
 
-BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm mv cp chmod touch ln" # px36: bu22's three
-USER_BORE="chown chgrp" # px47: the user's image also has bu24's two owner tools
+BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm mv cp chmod touch ln" # pax#42: boreutils#29's three
+USER_BORE="chown chgrp" # pax#69: the user's image also has boreutils#33's two owner tools
 SESSIONS="probes soak speed shell-tree shell-tree-ps2 shell-changes shell-changes-ps2 probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
 LINUX_SESSIONS="probes soak speed shell-tree shell-changes probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
 image_of() { case $1 in shell-*-user) echo shell-user ;; shell-*) echo shell ;; *) echo "$1" ;; esac; }
@@ -208,9 +208,9 @@ REFUSED='~refused: link 0, symlink 0, chmod 0, chown 0, utimensat 0, O_SYNC -22,
 FIXED='~fixed: chmod of /dev -30, its times -30, a symbolic link made in /dev -30'
 SETID='~mode: 06755 and a write by root: mode 106755 links 1 size 2 blocks 8'
 FAR='~time: the year 3000 as atime: atime 9223372036.854775807 mtime 4102444800.000000002'
-PROC=$here/mpx3-tree.d/proc.pax # px55: PAX's /proc/self/limits and core_pattern, its `~proc:` lines
+PROC=$here/mpx3-tree.d/proc.pax # pax#98: PAX's /proc/self/limits and core_pattern, its `~proc:` lines
 LIMITS='~limits: a file made in /dev -30, a directory -30; a byte written at 1 GiB -27, a file grown to 2 GiB -27'
-EXEC_LINE='~exec: a program copied since boot, run: status 7 (7: it ran; 113: -EACCES)' # px56: Linux's answer (113 before: px27's limit)
+EXEC_LINE='~exec: a program copied since boot, run: status 7 (7: it ran; 113: -EACCES)' # pax#105: Linux's answer (113 before: pax#30's limit)
 REFUSALS='syscall 257: refused: an open flag PAX does not honour (O_DIRECT, O_SYNC, O_DSYNC, O_NOATIME, O_PATH, O_TMPFILE), -22|syscall 257: refused: an open flag PAX does not honour (O_DIRECT, O_SYNC, O_DSYNC, O_NOATIME, O_PATH, O_TMPFILE), -95|syscall 257: refused: making or removing a name in /dev (PAX'"'"'s /dev is fixed), -30|syscall 280: refused: a mode, an owner, times or a link of what PAX keeps fixed (/dev, /proc, /sys, a pipe, a socket), -30|syscall 316: refused: a renameat2 flag (RENAME_NOREPLACE, RENAME_EXCHANGE, RENAME_WHITEOUT), -22|syscall 83: refused: making or removing a name in /dev (PAX'"'"'s /dev is fixed), -30|syscall 88: refused: a mode, an owner, times or a link of what PAX keeps fixed (/dev, /proc, /sys, a pipe, a socket), -30|syscall 90: refused: a mode, an owner, times or a link of what PAX keeps fixed (/dev, /proc, /sys, a pipe, a socket), -30'
 NREF=$(printf '%s' "$REFUSALS" | tr '|' '\n' | grep -c .)
 
@@ -221,7 +221,7 @@ bad() { say "FAIL $*"; fail=1; }
 
 # A transcript with the date of every file made in the session masked
 # (`ls -l`'s `Mon DD HH:MM`; a date with a year is left as it is).
-# px47: whoever owns it (the user's sessions list `pax pax` files).
+# pax#69: whoever owns it (the user's sessions list `pax pax` files).
 mask() {
     sed -E 's/^([-dl][-rwxsStT]{9} +[0-9]+ [^ ]+ +[^ ]+ +[0-9]+) [A-Z][a-z]{2} +[0-9]+ +[0-9]{2}:[0-9]{2} /\1 DATE /' "$1"
 }
@@ -239,7 +239,7 @@ linux_side() { # dir -> reasons on stdout
         p=$(image_of "$s") i=$(init_of "$s") a=$(args_of "$s") ip=$(initpath_of "$s")
         keys=$1/none.keys; [ "$i" = pelt ] && keys=$(keys_of "$s")
         size=64m; [ "$i" = pelt ] && size=512m
-        own=(); [ -f "$1/$p.owners" ] && own=(--owners "$1/$p.owners") # px47: the user's images
+        own=(); [ -f "$1/$p.owners" ] && own=(--owners "$1/$p.owners") # pax#69: the user's images
         # shellcheck disable=SC2086
         if "$PAX_ROOT/tools/linux-tree" --root "$1/$p/root" --keys "$keys" --prompt "$PROMPT" --argv0 "/bin/$ip" --size "$size" \
             ${own[@]+"${own[@]}"} "$1/linux/$s.tty" -- "/bin/$ip" $a; then
@@ -267,7 +267,7 @@ if [ -z "$images" ]; then
     sh=$work/shell/root
     "$PAX_ROOT/tools/mkprobes" "$work/bin" > "$work/probes.txt" || why+=" tools/mkprobes;"
     sed 's/^/  program: /' "$work/probes.txt" >&2
-    "$PAX_ROOT/tools/mkas" "$work/cred" > "$work/cred.txt" || why+=" tools/mkas;" # px47: `as`
+    "$PAX_ROOT/tools/mkas" "$work/cred" > "$work/cred.txt" || why+=" tools/mkas;" # pax#69: `as`
     if [ -n "$sudir" ]; then
         mkdir -p "$work/subin" && cp "$sudir/su" "$work/subin/su" || why+=" no $sudir/su;"
         say "su from $sudir"
@@ -305,9 +305,9 @@ if [ -z "$images" ]; then
         a=$(args_of "$s")
         echo "/bin/tree${a:+ $a}" > "$r/etc/pax-run"
     done
-    # px47: the user's images. `tree` as 1000:1000 through `as`, with
+    # pax#69: the user's images. `tree` as 1000:1000 through `as`, with
     # /t the user's own (a user may not make it in root's /); the
-    # shell's tree with su, the accounts (px46's lines, R3), the
+    # shell's tree with su, the accounts (pax#65's lines, R3), the
     # user's home and chown/chgrp.
     for s in probes-user soak-user; do
         r=$work/$s/root
@@ -339,7 +339,7 @@ if [ -z "$images" ]; then
         pairs=()
         r=$work/$p/root
         if [ -f "$work/$p.owners" ]; then
-            # px47: every name, with the owners and modes of $p.owners (a
+            # pax#69: every name, with the owners and modes of $p.owners (a
             # directory with no line is implied, root's 0755)
             while read -r f; do
                 f=${f#.}
@@ -446,7 +446,7 @@ for leg in $legs; do
             out=$PAX_BUILD/mpx3-tree-$tier-$leg-$s.session
             awk '/^user: exec pid 1 / { if (!on) { on = 1; next } } on && /^user: [^ ]+ pid 1 (exit_group|exit) [0-9]+ after / { exit }
                  on { i = index($0, "user: "); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
-            serial_norm "$lx/$ls.tty" > "$out.linux" # px46: as the serial log is (pelt's ESC [ 6 n)
+            serial_norm "$lx/$ls.tty" > "$out.linux" # pax#65: as the serial log is (pelt's ESC [ 6 n)
             [ -z "$(tail -c 1 "$out.linux")" ] || printf '\n' >> "$out.linux"
             grep -v '^~' "$out" | mask /dev/stdin > "$out.cmp"
             grep -v '^~' "$out.linux" | mask /dev/stdin > "$out.linux.cmp"
@@ -476,13 +476,13 @@ for leg in $legs; do
                     grep -qxF -- "$v" "$out" || why+=" no '$v' ('$(grep -m1 -- "^${v%%:*}" "$out")');"
                 done
                 [ "$rn" = "$NREF" ] || why+=" the kernel counted '$rn' refusals, not $NREF ('$tl');"
-                # px55: the limits and the core pattern, PAX's own text.
+                # pax#98: the limits and the core pattern, PAX's own text.
                 grep '^~proc' "$out" > "$out.proc"
                 cmp -s "$PROC" "$out.proc" || why+=" the ~proc lines are not $PROC's: $(diff "$PROC" "$out.proc" | head -n 8 | cut -c1-300 | tr '\n' '|');"
                 [ -z "$why" ] && say "PASS T2 $id: $g; $x; $lm; $FIXED; $SETID; $FAR; $(wc -l < "$out.proc" | tr -d ' ') ~proc lines PAX's own ($(sha256_of "$out.proc" | cut -c1-12)…); $NREF refusal lines, $NREF counted (Linux here: $(grep -m1 '^~refused' "$out.linux"); $(grep -m1 '^~exec' "$out.linux"); $(grep -m1 '^~limits' "$out.linux"); $(grep -m1 '^~fixed' "$out.linux"); $(grep -m1 '^~mode' "$out.linux"); $(grep -m1 '^~time' "$out.linux"))" || bad "T2 $id:$why"
             fi
 
-            # T2 for a user (px47): the `~` lines and the refusal lines are
+            # T2 for a user (pax#69): the `~` lines and the refusal lines are
             # PAX's own recorded answers for 1000:1000.
             if [ "$s" = probes-user ]; then
                 why=
@@ -517,11 +517,11 @@ for leg in $legs; do
             left=0 hist=0
             [ "$p" != shell ] || [ "$(linux_of "$s")" != shell-tree ] || left=1 # the page of /etc/motd the session appended to
             [ "$s" != probes ] || left=1 # the page of /etc/pax-run, which the probe removed and made again
-            # px46: pelt keeps its history in $HOME/.sh_history since sh12,
+            # pax#65: pelt keeps its history in $HOME/.sh_history since pelt#24,
             # and root's HOME is /: a typed session leaves that file, one
             # inode and its one page, on PAX and on Linux (T6).
             [ "$p" != shell ] || { left=$((left + 1)); hist=1; }
-            # px47: a user's typed session leaves two, root's and the
+            # pax#69: a user's typed session leaves two, root's and the
             # user's (/home/pax/.sh_history), the second in a home that
             # had no entry, so the home's first page of entries too; a
             # user changes nothing of root's.
@@ -559,7 +559,7 @@ for leg in $legs; do
 
             # T6: the tree intact, on Linux.
             if [ "$s" = shell-tree ] || [ "$s" = shell-changes ] || [ "$s" = shell-tree-user ] || [ "$s" = shell-changes-user ] || [ "$s" = shell-inout ] || [ "$s" = shell-inout-user ]; then
-                want=$( (cd "$images/$p/root" 2>/dev/null && { find . -mindepth 1; echo ./.sh_history; [ "$p" != shell-user ] || echo ./home/pax/.sh_history; } | LC_ALL=C sort) ) # px46: pelt's history file (sh12); px47: and the user's
+                want=$( (cd "$images/$p/root" 2>/dev/null && { find . -mindepth 1; echo ./.sh_history; [ "$p" != shell-user ] || echo ./home/pax/.sh_history; } | LC_ALL=C sort) ) # pax#65: pelt's history file (pelt#24); pax#69: and the user's
                 if [ -z "$want" ]; then
                     say "PASS T6 $id: (the shell's tree is not on this host; the build host compared it)"
                 elif [ "$(cat "$lx/$s.tty.after")" = "$want" ]; then

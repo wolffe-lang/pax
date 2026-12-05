@@ -96,7 +96,7 @@ assert listing(own) == listing(ref), (listing(own), listing(ref))
 fsck(own)
 passed("ESP tree: exact mdir recursive listing and all file bytes both directions")
 
-# px93: `replace` gives an existing file new bytes (pax-install --upgrade's
+# pax#296: `replace` gives an existing file new bytes (pax-install --upgrade's
 # kernel, Limine and limine.conf): a new chain written first, the entry
 # moved in its one sector, the old chain freed last. Larger, smaller and
 # empty in turn; no lost cluster for fsck.fat; the other files' bytes kept.
@@ -163,7 +163,7 @@ with disk.open("rb") as f:
 fsck(OUT / "partition.img")
 passed("offset partition formatting and directory write preserve bytes outside window")
 
-# R-px69-4: Microsoft FAT §7 stores UTF-16, including surrogate pairs.
+# Microsoft FAT §7 stores UTF-16, including surrogate pairs.
 # mtools 4.0.49 instead truncates U+1F600 to U+F600: preserve the defect
 # as a named oracle observation, never as the formatter's expected answer.
 nonbmp = OUT / "nonbmp.img"

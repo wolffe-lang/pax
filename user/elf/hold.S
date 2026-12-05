@@ -1,4 +1,4 @@
-/* hold.S — px18's test program for the speaker's end: a static x86-64
+/* hold.S — pax#22's test program for the speaker's end: a static x86-64
    Linux ELF with no libc that starts a tone and exits without stopping
    it.
 
@@ -30,7 +30,7 @@ _start:
         movl    $SYS_IOCTL, %eax
         movl    $1, %edi                /* descriptor 1, the console: pelt
                                            gives a child /dev/null as its
-                                           standard input (px14) */
+                                           standard input (pax#17) */
         movl    $KIOCSOUND, %esi
         movl    $COUNT, %edx
         syscall

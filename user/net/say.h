@@ -1,6 +1,6 @@
-/* say.h — what the network witnesses share (px22, px23, px24): one line to
+/* say.h — what the network witnesses share (pax#25, pax#27, pax#31): one line to
    descriptor 1 with write(2) and no stdio buffer (a fork must not copy
-   unwritten text), errno by its name, sockaddr_in helpers, and (px23)
+   unwritten text), errno by its name, sockaddr_in helpers, and (pax#27)
    the stream witnesses' byte pattern and its CRC-32. */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -124,7 +124,7 @@ __attribute__((unused)) static const char *aname(const struct sockaddr_in *a, ch
     return buf;
 }
 
-/* px23: the CRC-32 of ISO 3309 (the reflected polynomial 0xedb88320, as
+/* pax#27: the CRC-32 of ISO 3309 (the reflected polynomial 0xedb88320, as
    zlib's crc32 computes it), a byte at a time: `crc` is the running
    value, 0 to begin. */
 __attribute__((unused)) static unsigned long crc32_of(unsigned long crc, const unsigned char *p, size_t n)
@@ -143,7 +143,7 @@ __attribute__((unused)) static unsigned long crc32_of(unsigned long crc, const u
     return (crc ^ 0xffffffffUL) & 0xffffffffUL;
 }
 
-/* px23: the stream every bulk transfer carries, so both ends can make
+/* pax#27: the stream every bulk transfer carries, so both ends can make
    it and neither needs a file: 1024-byte records, record r its number
    in 8 bytes (least significant first) and then byte j = r * 31 + j * 7
    (mod 256) for j from 8. Fills `buf` with the `n` bytes from offset
@@ -157,7 +157,7 @@ __attribute__((unused)) static void pattern_fill(unsigned char *buf, unsigned lo
     }
 }
 
-/* px23: send all `n` bytes (a blocking socket takes them all or fails);
+/* pax#27: send all `n` bytes (a blocking socket takes them all or fails);
    MSG_NOSIGNAL, so a reset is an errno and not a signal. */
 __attribute__((unused)) static ssize_t send_all(int fd, const void *p, size_t n)
 {
@@ -171,7 +171,7 @@ __attribute__((unused)) static ssize_t send_all(int fd, const void *p, size_t n)
     return (ssize_t)off;
 }
 
-/* px23: read exactly `n` bytes unless the stream ends first: the bytes
+/* pax#27: read exactly `n` bytes unless the stream ends first: the bytes
    read, or -1. */
 __attribute__((unused)) static ssize_t recv_all(int fd, void *p, size_t n)
 {

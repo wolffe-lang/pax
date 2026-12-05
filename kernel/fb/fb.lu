@@ -1,9 +1,9 @@
 //! fb — the framebuffer Limine hands over, mapped and given to the
-//! screen (px19).
+//! screen (pax#21).
 //!
 //! Limine's framebuffer response (kernel/boot_info, request 8) gives the
 //! first framebuffer's address in the HHDM, its size, pitch and pixel
-//! format. PAX's own paging (px03) leaves the memory map's framebuffer
+//! format. PAX's own paging (pax#6) leaves the memory map's framebuffer
 //! regions out of its HHDM, for the caching choice made here: `start`
 //! maps the framebuffer's pages, 4 KiB each, at the same HHDM addresses
 //! (read-write, no-execute, supervisor), so the address Limine gave is
@@ -172,7 +172,7 @@ pub fn start(pml4: u64) -> bool {
     true
 }
 
-/// px118: what `start` makes of the framebuffer Limine handed, judged
+/// pax#344: what `start` makes of the framebuffer Limine handed, judged
 /// from its description alone (nothing mapped, nothing written), so the
 /// kernel's entry can say at once that it will not draw: W_NONE without
 /// one, W_FORMAT when it is not 32-bit RGB 8:8:8 or its geometry is out
@@ -194,12 +194,12 @@ pub fn judge() -> u64 {
     W_OK
 }
 
-/// px118: whether a reason (`judge`'s, `why_code`'s) is the screen on.
+/// pax#344: whether a reason (`judge`'s, `why_code`'s) is the screen on.
 pub fn accepted(w: u64) -> bool {
     w == W_OK
 }
 
-/// px118: the reason `start` gave (W_NOT_RUN before it ran).
+/// pax#344: the reason `start` gave (W_NOT_RUN before it ran).
 pub fn why_code() -> u64 {
     get_why()
 }
@@ -209,7 +209,7 @@ fn why_name() -> str {
     word(get_why())
 }
 
-/// px118: a reason (`judge`'s, `why_code`'s) as a word.
+/// pax#344: a reason (`judge`'s, `why_code`'s) as a word.
 pub fn word(w: u64) -> str {
     if w == W_OK {
         return "on"

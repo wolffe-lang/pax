@@ -1,5 +1,5 @@
 //! member: false
-// kmain_part.lu — the partition table's self-test kernel (px66,
+// kmain_part.lu — the partition table's self-test kernel (pax#138,
 // tests/mpx6-part). It brings up frames, paging and the interrupts (so
 // a fault panics by name), scans the PCI bus and starts kernel/block,
 // which brings up kernel/vblk's virtio block device and reads its
@@ -161,7 +161,7 @@ export fn kmain() {
     show_partitions(a)
     let ro = block.flags(0) & block.F_RO != 0
     let hh = frames.hhdm()
-    // px79: disk vda's partitions by number (block.DPD records a disk,
+    // pax#168: disk vda's partitions by number (block.DPD records a disk,
     // free ones among them)
     var d = block.next_part(0, 0)
     while d != block.DEVS {

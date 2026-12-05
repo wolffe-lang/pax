@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # linux-net — run a PAX run list of network programs on this host's
-# Linux, the reference side of tests/mpx4-udp (px22) and tests/mpx4-tcp
-# (px23).
+# Linux, the reference side of tests/mpx4-udp (pax#25) and tests/mpx4-tcp
+# (pax#27).
 #
 #   sudo tools/linux-net [--strace] [--soak N] [--tcp [--bulk BYTES] [--lossy BYTES] | --ready]
 #                        ROOT RUNLIST OUTDIR
@@ -27,13 +27,13 @@
 # `ip` program is needed, and nothing outside the namespace changes; it
 # goes when this process ends.
 #
-# --tcp (px23) puts tools/net-peer's TCP script at the tap's other end
+# --tcp (pax#27) puts tools/net-peer's TCP script at the tap's other end
 # instead (its own TCP, tools/paxtcp.py, faults and all), and keeps what
 # crossed the tap: OUTDIR/tap.pcap holds the first 4000 frames, both
 # ways (the classic pcap format, as QEMU's filter-dump writes it), and
 # OUTDIR/tap.txt the count and the SHA-256 of every frame in order.
 #
-# --ready (px24) puts tools/net-peer's readiness script there
+# --ready (pax#31) puts tools/net-peer's readiness script there
 # (tests/mpx4-ready): the echo server on epoll driven, the wolf witness
 # asked and answered; the tap is kept as for --tcp.
 #
@@ -190,7 +190,7 @@ def run(root, argv, trace, peer_pid):
                 if fd > 2:
                     os.close(fd)
             # A process PAX starts has every signal at its default; Python
-            # ignores SIGPIPE and an exec would hand that on (px23: a
+            # ignores SIGPIPE and an exec would hand that on (pax#27: a
             # write to a reset connection must be able to end its writer).
             signal.signal(signal.SIGPIPE, signal.SIG_DFL)
             if trace:

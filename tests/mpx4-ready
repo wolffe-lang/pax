@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx4-ready — readiness (px24; toward M-PX4): unmodified static
+# tests/mpx4-ready — readiness (pax#31; toward M-PX4): unmodified static
 # x86-64 Linux programs — five probes, an echo server on epoll, and a
 # server and a client built by wolf that wait through its hosted
 # runtime — run on PAX (kernel/ready, kernel/event: `poll`, `epoll`,
@@ -12,7 +12,7 @@
 #                    [--firmware bios|uefi|both] [--tier native|release|both]
 #                    [--accel auto|kvm|tcg] [--ways "none peer user"]
 #
-# The programs: user/net's eight for px24 (tools/mknet: seven C files
+# The programs: user/net's eight for pax#31 (tools/mknet: seven C files
 # linked static against this host's glibc, one wolf program built by
 # the pinned wolf), unmodified, in the initramfs under /bin with a run
 # list as /etc/pax-run; the kernel is kmain_sockets, which runs the
@@ -58,13 +58,13 @@
 #      ended PASS; the reference's pipe held Linux's default 65536 bytes
 #      (else it is refused by name and nothing is compared with it).
 #   T1 the stack up: the device's address (none: the network is off),
-#      kernel/ip's and kernel/tcp's lines (1024 blocks since px34; 256 before).
+#      kernel/ip's and kernel/tcp's lines (1024 blocks since pax#37; 256 before).
 #   T2 the programs, differential: for each line k, `run k: <line>`, its
 #      end `user: <name> pid <p> exit_group <s>` (never `killed`), and
 #      the lines that are not the kernel's (`user: …`) byte-identical
 #      to Linux's output for that command, s Linux's exit status; and
 #      the `~` lines: epollprobe's two refusals -EINVAL, restprobe's
-#      one CPU and its clock (px52: evprobe's EFD_SEMAPHORE is no longer
+#      one CPU and its clock (pax#87: evprobe's EFD_SEMAPHORE is no longer
 #      one: PAX serves it, pax#82, and its lines are held to Linux's).
 #   T3 frames and books: every line's `user: frames free <A> before, <B>
 #      with 1 processes, <A> after`, its books — nothing on the heap,
@@ -76,7 +76,7 @@
 #   T4 what PAX lacks and what it refuses: -ENOSYS only for
 #      set_robust_list (273) and rseq (334); refused by name exactly the
 #      two things the probes ask that Linux takes and PAX does not (an
-#      epoll object in another, EPOLLEXCLUSIVE; px52: EFD_SEMAPHORE, the
+#      epoll object in another, EPOLLEXCLUSIVE; pax#87: EFD_SEMAPHORE, the
 #      third until then, is served), counted on the `user: ready:` line;
 #      nobody killed.
 #   T5 the other end's verdict: net-peer's steps R1 to R3 ok and PASS
@@ -104,16 +104,16 @@
 # as it grows); when its serial log has not grown for --stall seconds
 # (240, and four times that through QEMU's user-mode network, whose
 # soak is slow and silent: a command that waits for something that will
-# never come). px55 (pax#91): every boot is started whatever an earlier
-# one did (px52's plant B, run 39302273238, was red at its first way and
+# never come). pax#98 (pax#91): every boot is started whatever an earlier
+# one did (pax#87's plant B, run 39302273238, was red at its first way and
 # hid the rest), and each ends with its own verdict, `mpx4-ready: <tier>
 # <leg> <way>: PASS` or `FAIL (<the assertions that failed>)`, again
 # together before the suite's own; none is started once --deadline
 # seconds (2400) have passed since the first. --fail-fast starts no boot
-# after one that failed (the rule before px55, for a quick run by hand);
+# after one that failed (the rule before pax#98, for a quick run by hand);
 # --keep-going is the default.
 #
-# **A subset.** PAX_READY_WAYS names the ways to boot (px55, pax#91: CI's
+# **A subset.** PAX_READY_WAYS names the ways to boot (pax#98, pax#91: CI's
 # `workflow_dispatch` passes its `ways` input, empty on every other event
 # and there every way), as --ways does: a way that is not none, peer or
 # user is refused (exit 2), and the run says it is a subset.
@@ -146,7 +146,7 @@ while [ $# -gt 0 ]; do
         --soak)     soak=$2; shift 2 ;;
         --deadline) deadline=$2; shift 2 ;;
         --stall)    stall=$2; shift 2 ;;
-        --keep-going) keep=1; shift ;; # px55: the default
+        --keep-going) keep=1; shift ;; # pax#98: the default
         --fail-fast) keep=0; shift ;;
         --firmware) legs=$2; shift 2 ;;
         --tier)     tiers=$2; shift 2 ;;
@@ -157,7 +157,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-# px55 (pax#91): the ways, by --ways or a dispatch's PAX_READY_WAYS.
+# pax#98 (pax#91): the ways, by --ways or a dispatch's PAX_READY_WAYS.
 subset=
 if [ -n "${PAX_READY_WAYS:-}" ]; then
     ways=$(echo $PAX_READY_WAYS)
@@ -186,7 +186,7 @@ reference_refusal() { # DIR
 
 # T0r, the reference guard's own row: the fixture is a reference whose
 # pipe the host capped at 8192 bytes (tests/mpx4-ready.d/capped-reference,
-# px89's g4); it must be refused, by name.
+# pax#297's g4); it must be refused, by name.
 guard_row() {
     local why
     why=$(reference_refusal "$here/mpx4-ready.d/capped-reference")
@@ -203,7 +203,7 @@ work=$PAX_BUILD/mpx4-ready
 runs=$PAX_BUILD/mpx4-ready-runs.txt
 MAC=52:54:00:12:34:56
 fail=0 ran=0 bfail=
-# px55: a boot's failed assertions (bfail), for its own verdict.
+# pax#98: a boot's failed assertions (bfail), for its own verdict.
 bad() { say "FAIL $*"; fail=1; bfail+=" ${1%% *}"; }
 guard_row
 if [ "$guardonly" = 1 ]; then
@@ -323,7 +323,7 @@ fi
 pick_ports() {
     python3 -c '
 import os, socket, sys
-# px52 (pax#86): never a port of the ephemeral range of this host
+# pax#87 (pax#86): never a port of the ephemeral range of this host
 # (ip_local_port_range, ip(7)) nor of the dynamic range of IANA (49152
 # and up): a socket bound to port 0 lands there (the other end tools do
 # it, a resolver does), and one that takes the port between this probe
@@ -686,7 +686,7 @@ PY
     has "$norm" "run: $ncmd commands" || why+=" no 'run: $ncmd commands' ($(grep -m1 '^run: ' "$norm"));"
     grep -q '^PANIC' "$norm" && why+=" $(grep -m1 '^PANIC' "$norm");"
     [ "$hrc" = 0 ] || why+=" not halted (qemu-halt $hrc): $(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict");"
-    # px52 (pax#86): a boot QEMU itself refused (its serial log empty) says what QEMU said.
+    # pax#87 (pax#86): a boot QEMU itself refused (its serial log empty) says what QEMU said.
     [ "$hrc" = 0 ] || [ -s "$log" ] || [ ! -s "$log.qemu.log" ] || why+=" QEMU refused to start, its log: $(head -n 1 "$log.qemu.log" | cut -c1-240);"
     "$PAX_ROOT/tools/expect-serial" --tail --regex "$log" 'netd: [0-9]+ turns, [0-9]+ clock turns' 'halt' >/dev/null \
         || why+=" the log does not end with netd's line and halt;"
@@ -710,7 +710,7 @@ for leg in $legs; do
         for way in $ways; do
             bfail=
             one "$tier" "$leg" "$way"
-            # px55 (pax#91): each boot its own verdict.
+            # pax#98 (pax#91): each boot its own verdict.
             if [ -z "$bfail" ]; then v="$tier $leg $way: PASS"
             else v="$tier $leg $way: FAIL ($(printf '%s\n' $bfail | awk '!seen[$0]++' | paste -sd' ' -))"; fi
             verdicts+=("$v")

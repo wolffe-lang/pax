@@ -1,14 +1,14 @@
-/* vtcases — px59's VT cases played on PAX's console (tests/mpx5-screen S1).
+/* vtcases — pax#117's VT cases played on PAX's console (tests/mpx5-screen S1).
  *
  *   vtcases [FILE]          (default /etc/vtcases)
  *
  * FILE is tests/mpx5-screen.d/vtcases.py's two probes, the bytes each of
- * px59's VT probes (notes/px59/vtprobe.c, vtprobe2.c) sent a Linux VT, as
+ * pax#117's VT probes (pax#117's notes, vtprobe2.c) sent a Linux VT, as
  * records: a kind byte, a NUL-terminated name, a four-byte little-endian
  * length, the bytes. In the VT probes' order, on descriptor 0 put in raw
  * mode as they put the VT (cfmakeraw), each record is what the probe did:
  *   s  a screen: ESC[0m ESC[2J ESC[H, the bytes, then an OSC string that
- *      names it (`ESC ] px59;NAME BEL`, which the screen consumes and the
+ *      names it (`ESC ] pax#117;NAME BEL`, which the screen consumes and the
  *      serial log keeps), and one byte read: the suite's keyboard key,
  *      sent once it has taken the screen
  *   e  the bytes alone

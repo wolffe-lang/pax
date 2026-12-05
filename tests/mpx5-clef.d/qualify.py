@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-clef.d/qualify.py — the qualification's one list of cases (as02b).
+"""tests/mpx5-clef.d/qualify.py — the qualification's one list of cases (pax#208).
 
     qualify.py gen ROOT              ROOT/usr/share/clef/qualify.sh from ROOT's corpus.list
     qualify.py split TRANSCRIPT OUT  the transcript's blocks, decoded, as OUT/<case>.{rc,out,obj}

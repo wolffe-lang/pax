@@ -1,9 +1,9 @@
 #!/bin/bash
-# px103: Linux's sudo(8), black-box, inside a THROWAWAY container
+# pax#311: Linux's sudo(8), black-box, inside a THROWAWAY container
 # (localhost/px103-sudo:1: Ubuntu 24.04, sudo 1.9.15p5-3ubuntu5.24.04.4) as
 # the container's root, with the accounts made in that container only.
 # Nothing of sudo is read but what it shows: its messages, its exit
-# status, and what the command it runs is given (px46's /show probe:
+# status, and what the command it runs is given (pax#65's /show probe:
 # argv, the working directory, the ids, the groups, the environment).
 #
 #   sudo-ct.sh SHOWBIN [SUDO]      (run inside the container, as its root)
@@ -157,7 +157,7 @@ sudoers_subset
 echo "== /etc/sudoers"; cat /etc/sudoers; echo "== /etc/sudoers.d/bob"; cat /etc/sudoers.d/bob
 runall_basic
 
-# PAX has no PAM: the rest runs with what PAM adds taken away (px46's
+# PAX has no PAM: the rest runs with what PAM adds taken away (pax#65's
 # "bare" configuration: the lines naming pam_env, pam_umask, pam_limits
 # and pam_mail removed from /etc/pam.d, /etc/environment emptied, a
 # configuration change measured by its effect; no module is read).

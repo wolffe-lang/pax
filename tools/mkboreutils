@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mkboreutils — build boreutils utilities as fully static x86-64 Linux
-# executables, unmodified, from boreutils' own tree (px12, M-PX3).
+# executables, unmodified, from boreutils' own tree (pax#15, M-PX3).
 #
 #   tools/mkboreutils OUTDIR UTIL...
 #
@@ -14,15 +14,15 @@
 # --deny-warnings src/<name>.lu`), with one difference: wolf links
 # through the `cc` first on PATH (wolf has no `--static`), and a `cc`
 # that adds `-static` is put there, so the binary is a static glibc
-# executable: ET_EXEC, no PT_INTERP (px04's census shape, px10's
+# executable: ET_EXEC, no PT_INTERP (pax#4's census shape, pax#13's
 # mkwolf-hello's). Each is checked to be exactly that (readelf), and
 # `OUTDIR/sums.txt` gets `<name> <sha256> <bytes>` per utility.
 #
 # The host's glibc decides what the static start-up does: build on a
 # baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu container on
-# kasumi), never on kasumi's CachyOS x86-64-v4 glibc, whose start-up
-# uses AVX-512 (px10). The release tier needs clang at run time (wolf's
-# D33). Exit 0, or 2 on a tool error.
+# the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc, whose start-up
+# uses AVX-512 (pax#13). The release tier needs clang at run time.
+# Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 2 ] || die "usage: mkboreutils OUTDIR UTIL..."

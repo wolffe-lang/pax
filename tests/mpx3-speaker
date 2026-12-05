@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-speaker — px18: the PC speaker. pelt, as pid 1 on PAX's
+# tests/mpx3-speaker — pax#22: the PC speaker. pelt, as pid 1 on PAX's
 # console, runs /bin/play (user/play, wolf), which reads a note file and
 # sounds it through Linux's console ioctl KIOCSOUND; the kernel drives
 # the 8254's channel 2 and port 0x61 (kernel/speaker). QEMU's speaker
@@ -13,7 +13,7 @@
 #
 # The image: kmain_console (both tiers), an initramfs of /bin/pelt
 # (user/pelt.pin, tools/mkpelt), /bin/play (tools/mkplay), /bin/hold
-# (user/elf/hold.S, tools/mkuser), /bin/beep (px21a: Ubuntu's beep
+# (user/elf/hold.S, tools/mkuser), /bin/beep (pax#26: Ubuntu's beep
 # 1.4.9 from its source package, linked static, tools/mkbeep; not
 # committed), /usr/share/tunes/{scale,mambo,
 # entertainer} (user/tunes), /etc/refused/{bad-note,bad-length,no-tempo}
@@ -24,36 +24,36 @@
 #            `echo $?`, `exit` (every tier and firmware)
 #   tunes    user/console/speaker-tunes.keys: `play mambo`, `play
 #            entertainer`, `exit` (native, BIOS only: 95 s of music)
-#   beep     user/console/speaker-beep.keys (px21a): `beep -f 440 -l
+#   beep     user/console/speaker-beep.keys (pax#26): `beep -f 440 -l
 #            300` (its default device, `/dev/tty0`), `echo $?`, `beep -e
 #            /dev/console -f 880 -l 300`, `echo $?`, then pelt's own
 #            `echo … > /dev/tty0` and `> /dev/console` (a write through
 #            each node reaches the console: K1), `exit` (every tier and
 #            firmware)
-#   chord    user/console/speaker-chord.keys (px29): two refused files
+#   chord    user/console/speaker-chord.keys (pax#33): two refused files
 #            (a dynamic, a chord of five pitches), `play chords` (the
 #            chord study, user/tunes/chords), `echo $?`, `exit` (every
 #            tier and firmware)
-#   speaker-user  px47 (P5 U7): user/console/speaker-user.keys, AS A
-#            USER: `su pax` (px46) at root's prompt, `id`, then the
+#   speaker-user  pax#69 (P5 U7): user/console/speaker-user.keys, AS A
+#            USER: `su pax` (pax#65) at root's prompt, `id`, then the
 #            speaker session's `play`, a refused file, `hold`, `play
 #            scale`; `exit` twice. Held to user/console/speaker-user.expect
 #            and to K2 to K4 as `speaker` is: a user sounds the speaker
-#            as root does. Linux's row is px45's measurement (KIOCSOUND
+#            as root does. Linux's row is pax#64's measurement (KIOCSOUND
 #            and KDMKTONE answer 0 on the caller's controlling virtual
 #            terminal, whoever it is; PAX's console is every process's,
 #            `console.controlling`); a pseudo-terminal has no speaker, so
 #            no container can be its reference (every tier and firmware)
-#   beep-user  px47: user/console/beep-user.keys, AS A USER: `beep`
+#   beep-user  pax#69: user/console/beep-user.keys, AS A USER: `beep`
 #            through /dev/tty0 and through /dev/console, and pelt's `>`
 #            to each, all refused (devtmpfs's modes: tty0 0620 root:tty,
-#            console 0600; px45). Held to real root's Linux, recorded:
-#            kasumi's kernel under QEMU, the same archive as its root,
-#            the session typed on a pseudo-terminal by notes/px46/vmtty.c
-#            (notes/px47/linux-vm.sh; tests/mpx3-speaker.d/linux/
+#            console 0600; pax#64). Held to real root's Linux, recorded:
+#            the reference desktop's kernel under QEMU, the same archive as its root,
+#            the session typed on a pseudo-terminal by pax#65's notes
+#            (pax#69's notes; tests/mpx3-speaker.d/linux/
 #            beep-user.tty, vm-beep-user.meta), both sides normalised as
 #            the serial log is; no tone (every tier and firmware)
-# The image also holds px46's accounts (/etc/passwd, /etc/group,
+# The image also holds pax#65's accounts (/etc/passwd, /etc/group,
 # /etc/login.defs), `su`, boreutils' `id` and the user's home
 # /home/pax (1000:1000, by tools/mkinitramfs's owners) for the two user
 # sessions; root's sessions do not read them.
@@ -97,18 +97,18 @@
 #      2% (each hold is quantised to the 10 ms tick; measured +1.1%);
 #      and the capture sounds it within 5% (QEMU 11.1's `wav` backend
 #      renders about 3% less than the guest's ticks count, measured
-#      under TCG on kasumi and under KVM on hasu alike).
-#   K7 beep (beep; px21a): Ubuntu's beep, unmodified source, opens
+#      under TCG on the reference desktop and under KVM on the KVM host alike).
+#   K7 beep (beep; pax#26): Ubuntu's beep, unmodified source, opens
 #      `/dev/tty0` and then `/dev/console` write-only and asks
 #      KIOCSOUND: the kernel's timeline holds exactly two tones, counts
 #      2711 and 1355 (beep's 1193180 / 440 and / 880, truncated), each
 #      held 30 ticks within 3; and the capture's two tones are 440 Hz
 #      and 880 Hz within 1% (as K2), each sounding 300 ms within 20%.
-#   K8 the chord study (chord; px29), by tools/arp-check: in the
+#   K8 the chord study (chord; pax#33), by tools/arp-check: in the
 #      kernel's timeline the tones started are the file's, step by step
 #      (every pitch of each chord, low to high, ceil(sounding / 20 ms)
 #      steps), 90% of the steps held exactly 2 ticks, every tone within
-#      one tick of its place (px41: one late tick reads as steps of 3,
+#      one tick of its place (pax#54: one late tick reads as steps of 3,
 #      0 and 3, which "no step off by more than one" refused though it
 #      was written to allow it; tools/arp-check has the arithmetic and
 #      the run that showed it), each slot sounding its time within a
@@ -116,7 +116,7 @@
 #      chord heard, 85% of the changes in order, each pitch's median
 #      step within 30% of 20 ms, each slot heard for its time within
 #      10%. K4's tones are tools/arp-check --tones of the file (197).
-#   K9 play's sleeps (px41, pax#45), on the host that built it, with
+#   K9 play's sleeps (pax#54, pax#45), on the host that built it, with
 #      no boot: /bin/play plays the chord study under strace with its
 #      KIOCSOUND answered 0 (`-e inject=ioctl:retval=0`: no console
 #      speaker is needed), and every sleep it makes is
@@ -126,8 +126,8 @@
 #      difference: a tick between the two made the sleep a tick longer,
 #      and on PAX, where a sleep ends the tick after its target, that
 #      put a tone on the next tone's time and the next was held 0
-#      ticks (K8 on three CI runs; 9 of 600 plays on kasumi, 45 of 600
-#      under load, against 1 and 1 with the sleep absolute: notes/px41).
+#      ticks (K8 on three CI runs; 9 of 600 plays on the reference desktop, 45 of 600
+#      under load, against 1 and 1 with the sleep absolute: pax#54's notes).
 #      Needs Linux and strace: SKIPPED LOUDLY without them unless
 #      PAX_REQUIRE_STRACE=1 (CI sets it), when it is a failure.
 #
@@ -252,7 +252,7 @@ if [ -z "$images" ]; then
     # /etc/pelt-plain, `set +o friendly`, before their first prompt.
     printf 'set +o friendly\n' > "$r/etc/pelt-plain"
     echo /bin/env ENV=/etc/pelt-plain /bin/pelt > "$r/etc/pax-run"
-    # px47: the user sessions' accounts, `su` and `id`.
+    # pax#69: the user sessions' accounts, `su` and `id`.
     if [ -n "$sudir" ]; then
         cp "$sudir/su" "$r/bin/su" || why+=" no $sudir/su;"
         say "su from $sudir"
@@ -281,13 +281,13 @@ if [ -z "$images" ]; then
         mode=644; [ -x "$r/$f" ] && mode=755
         pairs+=("/$f=$r/$f:$mode")
     done
-    pairs+=("/home/:755:0:0" "/home/pax/:755:1000:1000") # px47: the user's home
+    pairs+=("/home/:755:0:0" "/home/pax/:755:1000:1000") # pax#69: the user's home
     if "$PAX_ROOT/tools/mkinitramfs" "$work/speaker.cpio" "${pairs[@]}" > "$work/initramfs.txt"; then
         sed "s/^/  initramfs: /" "$work/initramfs.txt" >&2
     else
         why+=" tools/mkinitramfs;"
     fi
-    # px118: the boot's own two beeps silenced (`pax.nobeep`), so each capture holds the
+    # pax#344: the boot's own two beeps silenced (`pax.nobeep`), so each capture holds the
     # programs' tones alone; tests/mpx6-bootlog holds the boot's beeps.
     conf=$work/limine-nobeep.conf
     { cat "$PAX_ROOT/boot/limine-initramfs.conf"; printf '    cmdline: pax.nobeep\n'; } > "$conf"
@@ -380,7 +380,7 @@ for leg in $legs; do
             [ "$s" = tunes ] && keys=$PAX_ROOT/user/console/speaker-tunes.keys
             [ "$s" = beep ] && keys=$PAX_ROOT/user/console/speaker-beep.keys
             [ "$s" = chord ] && keys=$PAX_ROOT/user/console/speaker-chord.keys
-            # px47: speaker-user.keys, beep-user.keys are $s.keys
+            # pax#69: speaker-user.keys, beep-user.keys are $s.keys
             rm -f "$log" "$log.verdict" "$log.typed" "$wav"
             if [ ! -f "$iso" ] || [ ! -f "$elf" ]; then
                 bad "K1 $id: no image"
@@ -426,7 +426,7 @@ PY
             # K1: the session against its expect file.
             why=
             out=$PAX_BUILD/mpx3-speaker-$tier-$leg-$s.session
-            # px47: a kernel line that lands after a byte with no newline
+            # pax#69: a kernel line that lands after a byte with no newline
             # (beep's BEL, beep-user) is cut out with its newline, and the
             # line goes on (as tests/mpx3-shell's).
             awk '/^user: exec pid 1 / { on = 1; next } on && /^user: pelt pid 1 (exit_group|exit) [0-9]+ after / { exit }
@@ -436,7 +436,7 @@ PY
             [ "$s" = beep ] && want=$PAX_ROOT/user/console/speaker-beep.expect
             [ "$s" = chord ] && want=$PAX_ROOT/user/console/speaker-chord.expect
             if [ "$s" = beep-user ]; then
-                # px47: real root's Linux, recorded, normalised as the serial log is.
+                # pax#69: real root's Linux, recorded, normalised as the serial log is.
                 [ -s "$here/mpx3-speaker.d/linux/beep-user.tty" ] || why+=" no recording tests/mpx3-speaker.d/linux/beep-user.tty;"
                 serial_norm "$here/mpx3-speaker.d/linux/beep-user.tty" > "$out.linux"
                 [ -z "$(tail -c 1 "$out.linux")" ] || printf '\n' >> "$out.linux"
@@ -477,7 +477,7 @@ PY
                 fi
                 case $k8 in PASS*) say "PASS K8 $id: ${k8#PASS }" ;; *) bad "K8 $id: ${k8#FAIL }" ;; esac
             elif [ "$s" = beep-user ]; then
-                : # px47: refused before any tone: K1, K4 and K5 hold it
+                : # pax#69: refused before any tone: K1, K4 and K5 hold it
             elif [ "$s" = beep ]; then
                 # K7: Ubuntu's beep through /dev/tty0 and /dev/console.
                 k7=$(python3 - "$notes" "$timeline" <<'PY'
@@ -589,7 +589,7 @@ PY
             elif [ "$s" = chord ]; then wt="$(python3 "$PAX_ROOT/tools/arp-check" --tones "$PAX_ROOT/user/tunes/chords") 0 0"
             else wt="$((mn + en)) 0 0"; fi
             if [ "$s" = beep-user ]; then
-                # px47: nothing sounded, so the kernel prints no summary.
+                # pax#69: nothing sounded, so the kernel prints no summary.
                 [ -z "$sl" ] || why+=" '$sl': a tone sounded for a user refused the device;"
                 [ -z "$why" ] && sl="no tone started: no speaker line"
             else

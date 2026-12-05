@@ -79,13 +79,13 @@ find_ovmf() {
 
 # Load kernel/wolf.pin. Two shapes (tools/fetch-wolf):
 #   a SOURCE pin: WOLF_LANG_COMMIT (a full wolf-lang sha), built from
-#     source, for a compiler feature no release carries yet (kw05, px02);
+#     source, for a compiler feature no release carries yet (pax#2, pax#5);
 #   a RELEASE pin: WOLF_VERSION / WOLF_URL / WOLF_SHA256 /
-#     WOLF_PIN_COMMIT, the archive by digest (px01).
+#     WOLF_PIN_COMMIT, the archive by digest (pax#3).
 # Exactly one shape, never both. Both set LUPIN_VERSION / LUPIN_SHA256.
 # Sets WOLF_PIN_KIND (source | release) and the staged paths WOLF_DIR
 # and LUPIN_DIR (tools/fetch-wolf, tools/fetch-lupin).
-# PAX_WOLF_PIN (as02b) names another pin file of the same shapes: the
+# PAX_WOLF_PIN (pax#208) names another pin file of the same shapes: the
 # kernel-as suite's seam wolf (tests/kernel-as.d/wolf.pin), a source pin
 # of the wolf-lang commit that carries `--assembler` / WOLF_AS, while
 # kernel/wolf.pin stays the release every kernel is built with.
@@ -113,7 +113,7 @@ load_wolf_pin() {
     LUPIN_DIR=$PAX_CACHE/lupin-$LUPIN_VERSION
 }
 
-# --- QEMU's human monitor on a pipe (px03) ----------------------------------
+# --- QEMU's human monitor on a pipe (pax#6) ----------------------------------
 # tools/qemu-halt and tools/qemu-fault open the monitor's input on fd 3
 # and its output on fd 4 (`-monitor pipe:BASE`, BASE.in / BASE.out).
 # QEMU's readline echoes each command with cursor escapes and a

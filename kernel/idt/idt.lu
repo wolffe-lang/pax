@@ -1,24 +1,24 @@
-//! idt — the kernel's interrupt descriptor table (kw10, M-PX2's
+//! idt — the kernel's interrupt descriptor table (pax#7, M-PX2's
 //! interrupt piece).
 //!
 //! Limine leaves IDTR's limit at 0, so until `start` runs every
-//! exception escalates to a triple fault (px03's G7). `start` fills the
+//! exception escalates to a triple fault (pax#6's G7). `start` fills the
 //! 256-gate table boot/isr.S reserves in .bss (wolf's module state
 //! holds scalars only, [mem.static.3]) and loads it with LIDT:
 //!
 //! - vectors 0-31, the exceptions, and 32-47, the 8259's sixteen lines
-//!   once kernel/timer remaps them there, and px166's 48, RESCHED, the
+//!   once kernel/timer remaps them there, and pax#548's 48, RESCHED, the
 //!   interrupt one processor sends another (kernel/smp), and 49, the
 //!   shootdown (kernel/tlb): a 64-bit interrupt gate each
 //!   (type 0xE: IF is cleared on entry, so a handler is never
-//!   interrupted), present, DPL 0 except vector 3 (DPL 3, px102),
+//!   interrupted), present, DPL 0 except vector 3 (DPL 3, pax#309),
 //!   selector 0x08 (kernel/gdt's kernel
 //!   code), its offset the vector's trampoline in boot/isr.S
 //!   (pax_isr_table), which calls kernel/interrupts' `pax_interrupt`;
 //! - vector 8, the double fault, with IST 1: the CPU switches to the
 //!   TSS's IST1 stack (kernel/gdt) before it pushes the frame, whatever
 //!   %rsp was — a #DF on a broken stack still runs;
-//! - vectors 80-83 (px76), the PCI MSI messages kernel/pci programs
+//! - vectors 80-83 (pax#236), the PCI MSI messages kernel/pci programs
 //!   (kernel/xhci takes 79 + its controller's number): the same gate,
 //!   their trampolines boot/isr.S's pax_msi_isr_table, acknowledged at
 //!   the local APIC (kernel/timer's `eoi`);
@@ -63,10 +63,10 @@ struct Idtr {
 }
 
 /// Vectors with a trampoline: the 32 exceptions, the 8259's 16 lines and
-/// px166's RESCHED (48) and shootdown (49).
+/// pax#548's RESCHED (48) and shootdown (49).
 const ROUTED: int = 50
 
-/// px76: the PCI MSI vectors, one per xHCI controller (four at most),
+/// pax#236: the PCI MSI vectors, one per xHCI controller (four at most),
 /// disjoint from the 8259's 32-47 and the scheduler's software 0x81.
 const MSI_BASE: int = 80
 const MSI_ROUTED: int = 4
@@ -88,7 +88,7 @@ fn set(v: int, at: u64, ist: u8) {
             offset_lo: (at & 0xffff) as u16,
             selector: KERNEL_CODE,
             ist: ist,
-            attr: if v == 3 { 0xee } else { INTERRUPT_GATE }, // px102: INT3 may be called from CPL 3
+            attr: if v == 3 { 0xee } else { INTERRUPT_GATE }, // pax#309: INT3 may be called from CPL 3
             offset_mid: ((at >> 16) & 0xffff) as u16,
             offset_hi: ((at >> 32) & 0xffffffff) as u32,
             reserved: 0,
@@ -103,7 +103,7 @@ pub fn start() {
     while v < ROUTED {
         // # Safety: pax_isr_table holds the 50 trampolines' addresses.
         let at = unsafe { pax_isr_table[v] }
-        // px77d: the NMI on IST2 and the machine check on IST3 (kernel/gdt):
+        // pax#252: the NMI on IST2 and the machine check on IST3 (kernel/gdt):
         // either can arrive anywhere, on any stack, even with IF clear.
         set(v, at, if v == 8 { 1 } else if v == 2 { 2 } else if v == 18 { 3 } else if v == 1 { 4 } else { 0 })
         v += 1

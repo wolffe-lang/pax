@@ -1,4 +1,4 @@
-/* tcpprobe — one TCP connection to IP:PORT and what came back (px89, the
+/* tcpprobe — one TCP connection to IP:PORT and what came back (pax#298, the
    metal leg): connect(2) with a 10 s limit, then, for port 80, an HTTP
    HEAD request (RFC 9110 9.3.2, HTTP/1.0 so the server closes), and the
    first line the server sent; for any other port, the first bytes it

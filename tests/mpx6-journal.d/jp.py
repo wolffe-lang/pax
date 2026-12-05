@@ -62,7 +62,7 @@ GIB = 1 << 30
 MIB = 1 << 20
 COST_MOUNTS = 25
 RUN_FIRST, RUN_PER = 85, 170  # kernel/journal's run storage: runs in the first frame, then in each index-held frame
-CEILING = 87040  # the pieces kernel/journal keeps (notes/ext3-runs.md)
+CEILING = 87040  # the pieces kernel/journal keeps (pax#613's notes)
 FRAGMENT = Path(__file__).resolve().parent / "fragment.py"
 # JP-runs-cost's baseline: trunk's frames held while mounted, and its warm mount(2) times (µs, by the TSC) as
 # (median, spread), by firmware, committed before the change. The frames: 10 on each leg and every mount, in three

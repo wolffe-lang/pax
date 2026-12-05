@@ -1,7 +1,7 @@
 //! Pure whole-disk planner. No path opens, clocks or environment reads.
 //! GPT uses 512-byte sectors; ext2 uses 4096-byte blocks. Every otherwise
 //! unused byte is named in the plan, never hidden by a rounded capacity.
-//! px162: the root's profile is ext3 (a journal of JOURNAL_BLOCKS, the
+//! pax#481: the root's profile is ext3 (a journal of JOURNAL_BLOCKS, the
 //! default) or ext2 (`--ext2-preview`, named). An ext2 plan, its text and
 //! its token are the ones every earlier installer made, byte for byte; an
 //! ext3 plan is v2 and its token ends in ` ext3`, so no token of one
@@ -21,10 +21,10 @@ const ROOT_MIN: int = 8388608
 
 const ROOT_MAX: int = 17592186040320 // (2^32 - 1) ext2 blocks of 4096 bytes
 
-/// px162: the ext3 root's journal, 16 MiB of 4 KiB blocks (paxext2 --journal).
+/// pax#481: the ext3 root's journal, 16 MiB of 4 KiB blocks (paxext2 --journal).
 const JOURNAL_BLOCKS: int = 4096
 
-/// px162: an ext3 root holds its journal in at most a quarter of its blocks.
+/// pax#481: an ext3 root holds its journal in at most a quarter of its blocks.
 const ROOT_MIN_EXT3: int = 67108864
 
 const PROFILE_EXT3: str = "ext3"
@@ -50,7 +50,7 @@ struct Plan {
     tail_bytes: int,
     unused_bytes: int,
     token: str,
-    // px162: PROFILE_EXT3 or PROFILE_EXT2
+    // pax#481: PROFILE_EXT3 or PROFILE_EXT2
     profile: str,
 }
 
@@ -125,7 +125,7 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
     }
 }
 
-/// px162: what a refusal adds after its name: an ext3 root too small for
+/// pax#481: what a refusal adds after its name: an ext3 root too small for
 /// its journal says so, and names the choice that installs one without.
 fn small_ext3_hint(why: str) -> str {
     if why != "too_small_for_ext3" { return "" }
@@ -145,7 +145,7 @@ fn confirm_plan(p: Plan, current: Target, answer: str) -> () ! {unconfirmed, cha
     }
 }
 
-/// A disk's size for the guided install's one confirmation (px78b):
+/// A disk's size for the guided install's one confirmation (pax#255):
 /// decimal gigabytes, terabytes from 1000.0 GB, one decimal, the nearest
 /// tenth, as a disk's label counts. Divide before rounding: no overflow.
 fn size_text(bytes: int) -> str {
@@ -157,7 +157,7 @@ fn size_text(bytes: int) -> str {
     "{tenths / 10}.{tenths % 10} TB"
 }
 
-/// px86: bytes the installer zeroes itself, after the new table and before
+/// pax#263: bytes the installer zeroes itself, after the new table and before
 /// any formatter or Limine writes: what a used disk left where PAX's layout
 /// puts a file system or where a tool looks for a signature. A range is
 /// [offset, length].
@@ -167,7 +167,7 @@ struct Wipe { phase: str, ranges: List[List[int]], why: str }
 /// old partition 1 began at sector 2048, so its file system's first
 /// sectors lay exactly there, and Limine's bios-install refused a BIOS
 /// boot partition holding a recognised file system (2026-10-31).
-/// R-px86-1: also the first and last MiB of partitions 1 and 2 (an old
+/// Also the first and last MiB of partitions 1 and 2 (an old
 /// signature at either end of a partition is what a probe reads), the
 /// first MiB outside the primary table and the log (an old ISO 9660
 /// descriptor at byte 32768 made Limine take the disk for an isohybrid
@@ -205,7 +205,7 @@ fn wipe_text(w: Wipe) -> str {
 }
 
 /// The plan as the guided install shows it: no confirmation line, since
-/// one word confirms (px78b, R-P6-confirm).
+/// one word confirms (pax#255, R-P6-confirm).
 fn plan_body(p: Plan) -> str {
     var zero = ""
     for w in wipes(p) { zero += "{wipe_text(w)} ({w.why})\n" }

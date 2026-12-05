@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # linux-part — ask this host's Linux kernel, booted under QEMU with a
 # disk image on a virtio block device, what partitions it finds there
-# (px66): the reference side of tests/mpx6-part, black-box.
+# (pax#138): the reference side of tests/mpx6-part, black-box.
 #
 #   tools/linux-part [--kernel VMLINUZ] [--modules DIR] [--busybox FILE]
 #                    [--accel tcg|kvm] [--device-opts OPTS] [--append ARGS]
 #                    OUTDIR IMAGE
 #
 # --userland DIR uses a pre-staged lsblk/blkid/library root, without an engine.
-# --usb-stick (px73) uses xHCI plus USB bulk-only mass storage instead
+# --usb-stick (pax#218) uses xHCI plus USB bulk-only mass storage instead
 # of virtio. Give all five --expect /ESP/PATH=HOSTFILE boot files: the
 # Linux guest mounts sda1 read-only and compares their SHA256 digests.
 # This is a real Linux guest; linux-run is a host chroot, not one.
 #
-# Builds an initramfs in OUTDIR from a static busybox (the px13-ubuntu
+# Builds an initramfs in OUTDIR from a static busybox (the pax#16-ubuntu
 # container's by default), util-linux's lsblk and blkid with the
 # libraries they link (from tools/e2fs's pinned image, the CI runner's
 # release: `ldd` there names them), and the disk's module when the

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# tests/mpx2-heap — the kernel heap (px06, M-PX2's third piece): kernel
+# tests/mpx2-heap — the kernel heap (pax#10, M-PX2's third piece): kernel
 # code uses wolf's `List`, `Map`, string interpolation, a capturing
 # closure and `region` on PAX, through wolf's freestanding runtime
-# (libwolf_rt_none.a, wolf-lang kw12) and the allocator hook PAX writes
-# in wolf (kernel/heap) over px02's frames and px03's paging; every
+# (libwolf_rt_none.a, wolf-lang wolf-lang#592) and the allocator hook PAX writes
+# in wolf (kernel/heap) over pax#5's frames and pax#6's paging; every
 # block comes back, the heap does not grow round over round, and its
 # faults panic by name.
 #
@@ -60,7 +60,7 @@
 #      and its books read before and after a 64 KiB alloc and its free:
 #      a compiled tier that forwards a read across a call that writes
 #      the state (wolf-lang#598) prints a stale value here.
-#   H11 a region across a yield (px07's scheduler, px21a's ambient
+#   H11 a region across a yield (pax#9's scheduler, pax#26's ambient
 #      slot): kmain_heap_threads runs two kernel threads that each hold
 #      a `region` open across yields, every allocation under the heap's
 #      lock (sync.heap()); its log ends
@@ -73,7 +73,7 @@
 #        halt
 #      — A's List is in A's region (x >= 512, y = 0: kernel/sched moves
 #      the runtime's ambient slot with the thread at every switch; until
-#      px21a it stayed where the last thread left it and the List landed
+#      pax#26 it stayed where the last thread left it and the List landed
 #      in rb, wolf-lang#611), both threads ran to their exit, and the
 #      heap's ledger is exact: 0 live blocks, 0 live bytes, allocs =
 #      frees.
@@ -94,7 +94,7 @@
 #   H9 heap fault: kmain_heap_fault's log ends
 #        block 0x<p>, read past the heap: 0x<a>
 #        PANIC page fault vector 14 error 0x0000000000000000 rip … cr2 0x<a> (heap)
-#      (kw10's handler names the heap for an address in slot 384, the
+#      (pax#7's handler names the heap for an address in slot 384, the
 #      slot H2's line reports), and the kernel halted.
 #
 # --images DIR boots ISOs and ELFs built earlier by this script (DIR

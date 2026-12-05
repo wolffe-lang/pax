@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkbench — build px108's two probes, static x86-64 Linux executables
+# mkbench — build pax#317's two probes, static x86-64 Linux executables
 # linked against the baseline glibc's libc.a (as den, burrow and the other
 # static programs PAX ships are): `bench` (user/elf/bench.c: the
 # microbenchmarks of den's clone, a second of each) and `ptime`
@@ -12,7 +12,7 @@
 # Prints the compiler's version, then `<name> <sha256> <bytes>` for each.
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
 # 24.04 container), never on a host whose glibc assumes a newer CPU
-# (px10). Exit 0, or 2 on a tool error.
+# (pax#13). Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -eq 1 ] || die "usage: mkbench OUTDIR"

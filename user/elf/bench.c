@@ -1,4 +1,4 @@
-/* px108: bench -- the microbenchmarks of den's clone, on PAX and on Linux.
+/* pax#317: bench -- the microbenchmarks of den's clone, on PAX and on Linux.
  *
  *   bench syscall            getppid(2), the bare system call
  *   bench pingpong SIZE      a round trip of SIZE bytes between two processes
@@ -21,7 +21,7 @@
  * Every row first pins itself (and so pingpong's child) to the CPU it is
  * on (sched_getcpu(3), sched_setaffinity(2)): PAX has one CPU, and a
  * Linux reference on one CPU is the fair comparison. A kernel that answers
- * neither (PAX at px108: sched_setaffinity is not served) runs unpinned;
+ * neither (PAX at pax#317: sched_setaffinity is not served) runs unpinned;
  * the row's line says `cpu <n>` or `cpu -`.
  *
  * Each row repeats its step in batches until at least a second has passed

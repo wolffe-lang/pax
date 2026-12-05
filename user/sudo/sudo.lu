@@ -1,10 +1,10 @@
-//! sudo — run a command as another user (px103, P5 lane U8's first half;
-//! px106, its second: passwords; ruling #75 R6 and R8's place, beside `su`).
+//! sudo — run a command as another user (pax#311, the first half of the users
+//! campaign's U8; pax#324, its second: passwords; beside `su`).
 //!
 //! PAX's `sudo` is installed set-user-ID root (set-ID execution is honoured
-//! since px103: kernel/process, kernel/cred) and reads `/etc/sudoers`, a
-//! subset of `sudoers(5)`. **Since px106 it asks for the caller's
-//! password** (ruling #75 R1: scrypt in crypt(5)'s `$7$` form, from
+//! since pax#311: kernel/process, kernel/cred) and reads `/etc/sudoers`, a
+//! subset of `sudoers(5)`. **Since pax#324 it asks for the caller's
+//! password** (scrypt in crypt(5)'s `$7$` form, from
 //! /etc/shadow, through user/auth): a rule that does not say `NOPASSWD:`,
 //! and every refusal, asks first, as Linux's does, for anyone but root and
 //! anyone running a command as themself. The policy file is trusted whole, so what protects it is
@@ -34,7 +34,7 @@
 //!   `-c` and the words with every character but letters, digits, `_`, `-`
 //!   and `$` escaped; `-i` also enters the target's home directory.
 //! - `-l [-U USER] [COMMAND]`: what the caller may run (`-ll` is the same).
-//! - **The password** (px106): `[sudo] password for NAME: ` on /dev/tty
+//! - **The password** (pax#324): `[sudo] password for NAME: ` on /dev/tty
 //!   with the echo off (user/auth/secret.lu), or `-p PROMPT` (`%p` `%u`
 //!   `%U` `%h` `%H` `%%`); three tries, each wrong one followed by 2 s and
 //!   `Sorry, try again.` where the prompt went (the terminal, or standard
@@ -45,21 +45,21 @@
 //!   password is required`); with no terminal and no `-S`, Linux's two
 //!   lines. `-l` asks unless one of the caller's rules says NOPASSWD, `-v`
 //!   unless every one does (sudoers(5)'s listpw=any and verifypw=all).
-//! - **The timestamp** (px106): `/var/run/sudo/ts/UID` (Ubuntu's names the
+//! - **The timestamp** (pax#324): `/var/run/sudo/ts/UID` (Ubuntu's names the
 //!   file by uid too), root's with the caller's group, mode 0600, in PAX's
 //!   own format: one line a terminal and session, `tty NR sid SID start
 //!   TICKS time MS` (with no terminal, `ppid PPID start TICKS sid SID time
-//!   MS`), MS the wall clock's. px115: with no terminal TICKS is the
+//!   MS`), MS the wall clock's. pax#337: with no terminal TICKS is the
 //!   parent's start time (proc_pid_stat(5)'s starttime), as
 //!   sudoers_timestamp(5) keeps a record made with no terminal by its
 //!   parent's pid and that parent's start time, so a later process given
-//!   the same pid matches no record (a record of the form before px115,
-//!   with no `start`, matches nothing). px119: with a terminal TICKS is the
+//!   the same pid matches no record (a record of the form before pax#337,
+//!   with no `start`, matches nothing). pax#345: with a terminal TICKS is the
 //!   session leader's start time, as sudoers_timestamp(5) keeps it in a
 //!   terminal's record, so a later session on the same terminal number (a
 //!   pseudo-terminal's comes back once its pair is closed) whose leader has
 //!   an earlier leader's pid matches no record; a record of the form before
-//!   px119 matches nothing. When the leader's start time cannot be read,
+//!   pax#345 matches nothing. When the leader's start time cannot be read,
 //!   sudo asks and remembers nothing.
 //!   A reboot voids every record: Linux's /run is a new tmpfs at each boot,
 //!   and an installed PAX keeps /var on ext2, so the installed system's pid
@@ -386,7 +386,7 @@ fn main() -> int {
         }
     }
     let shown_log = if a.login || a.shell then shown.replace("\\", "\\\\") else shown_log_cmd
-    // px106: the caller's password first, as Linux's sudo asks it before it says no: for anyone but
+    // pax#324: the caller's password first, as Linux's sudo asks it before it says no: for anyone but
     // root, unless the rule that allows the command says NOPASSWD or the target is the caller with
     // no -g or with one of the caller's own groups (measured: `-u pax -g pack` as pax, a PASSWD
     // rule, ran with -n), or the caller's timestamp for this terminal is still good.
@@ -1246,7 +1246,7 @@ fn str_join(sep: str, xs: List[str]) -> str {
 fn list_mode(pol: Policy, a: Args, me: users.User, passwd: str, group_text: str, my_groups: List[int], host: str) -> int {
     var who = copy me
     var gs = copy my_groups
-    // px106: the caller's password, unless one of its rules says NOPASSWD (sudoers(5)'s listpw=any)
+    // pax#324: the caller's password, unless one of its rules says NOPASSWD (sudoers(5)'s listpw=any)
     // Linux's names the words as typed after `list` (measured: `list id`, `list /usr/bin/id a b`)
     let listed = if a.words.len > 0 then "list {str_join(" ", a.words)}" else "list"
     if (os_uid() else 1) != 0 && !any_nopasswd(pol, me, my_groups, group_text) {
@@ -1853,7 +1853,7 @@ fn help() -> str {
     """
 }
 
-// ---- the password and the timestamp (px106) --------------------------------
+// ---- the password and the timestamp (pax#324) --------------------------------
 
 /// `timestamp_timeout`'s minutes (a decimal fraction allowed) in ms; a
 /// negative number is -1 (never expires); -2 when it is not a number.
@@ -2019,7 +2019,7 @@ fn close_tty(fd: int) {
 
 /// This terminal and session (proc_pid_stat(5)'s tty_nr and session) and
 /// the session leader's start time, or, with no terminal, the parent and
-/// the session: a timestamp record's key. px119: "" when the leader's
+/// the session: a timestamp record's key. pax#345: "" when the leader's
 /// start time cannot be read (its /proc/SID/stat gone or unreadable),
 /// which matches no record and is never written: a key with `start -1`
 /// would match a later session whose leader is unreadable too.
@@ -2037,7 +2037,7 @@ fn ts_key() -> str {
     "ppid {pp} start {start_of(pp)} sid {sid}"
 }
 
-/// px115: process `pid`'s start time, proc_pid_stat(5)'s field 22 (clock
+/// pax#337: process `pid`'s start time, proc_pid_stat(5)'s field 22 (clock
 /// ticks since the boot), or -1 when its /proc/PID/stat cannot be read.
 /// The fields after the name's `)` are counted, the state being field 3.
 fn start_of(pid: int) -> int {

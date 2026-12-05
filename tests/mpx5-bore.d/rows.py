@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""tests/mpx5-bore.d/rows.py SESSION GROUP WHO — px65's A2: a boreutils
-session's own witness (GROUP `files`: bu30's small file tools; `text`:
-bu31's text tools; WHO `root` or `pax`). Each row is a run of whole lines
+"""tests/mpx5-bore.d/rows.py SESSION GROUP WHO — pax#145's A2: a boreutils
+session's own witness (GROUP `files`: boreutils#46's small file tools; `text`:
+boreutils#48's text tools; WHO `root` or `pax`). Each row is a run of whole lines
 that must follow one another in the session's transcript (normalised),
 the rows in order (a row's first line after the last line of the row
 before). A line is compared exactly, but for typed fields: `{W}`, the
@@ -97,7 +97,7 @@ FILES_ROWS = [
     ("truncate -s 0", s("truncate -s 0 a", 0) + s("stat -c %s a", 0, ["0"])),
     ("truncate of a FIFO: refused by name", ["$ s truncate -s 4 f1", "{msg}", "[stderr]", "truncate: {msg}"]),
     ("truncate -o: refused by name", ["$ s truncate -o -s 1 a", "{msg}", "[stderr]", "truncate: {msg}"]),
-    # px65: Q is a suffix since GNU 9.1 (quetta: 1Q is 2^100), so the row
+    # pax#145: Q is a suffix since GNU 9.1 (quetta: 1Q is 2^100), so the row
     # is the overflow's, the reason the C library's strerror(EOVERFLOW).
     ("a size past 2^63 (1Q, 2^100)",
      s("truncate -s 1Q a", 1, err=["truncate: Invalid number: '1Q': Value too large for defined data type"])),

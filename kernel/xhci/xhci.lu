@@ -1,4 +1,4 @@
-//! xHCI 1.2 host controller, USB 2 hubs and HID boot keyboards (px74).
+//! xHCI 1.2 host controller, USB 2 hubs and HID boot keyboards (pax#219).
 //! Written from xHCI 1.2 §§4.2–4.3, 4.9, 4.17, 4.20, 5–7; USB 2.0
 //! §§9,11; USB 3.2 §8.9; HID 1.11 §§7.2 and appendices B/C. No driver
 //! source consulted. One event ring/interrupter per controller, INTx.
@@ -7,7 +7,7 @@
 //! a TRB's cycle word last. A timeout quarantines DMA memory, never frees
 //! a buffer the controller might still own. Bounds: four controllers,
 //! 32 slots each, five hub hops, one boot keyboard interface per device.
-//! px78: USB mass storage's transport, the Bulk-Only Transport's pipes
+//! pax#245: USB mass storage's transport, the Bulk-Only Transport's pipes
 //! (USB Mass Storage Class Bulk-Only Transport 1.0 §§3, 5, 6; xHCI 1.2
 //! §§4.6.6, 4.6.8, 4.6.10, 4.11.2.1, 4.11.5.1, 6.2.3 and 6.4.1.1; USB 3.2
 //! §9.6.7): an interface of class 08h, subclass 06h (SCSI transparent),
@@ -17,7 +17,7 @@
 //! kernel/ahci's commands are; the SCSI commands are kernel/usb_storage's.
 //! At most four storage devices, found at enumeration; a halted pipe is
 //! reset (Reset Endpoint, Set TR Dequeue Pointer, CLEAR_FEATURE).
-//! px109: HID pointers (USB HID 1.11 §§6.2.1, 7.2.5-7.2.6, appendix B.2;
+//! pax#325: HID pointers (USB HID 1.11 §§6.2.1, 7.2.5-7.2.6, appendix B.2;
 //! xHCI 1.2 §§4.14, 6.2.3.6): a device's first boot mouse interface
 //! (class 3, subclass 1, protocol 2), else its first class-3 interface of
 //! subclass 0, gets a second interrupt IN pipe beside a keyboard's (one
@@ -55,7 +55,7 @@ extern "c" fn pax_inb(port: u16) -> u8
 var first: u64 = 0
 var initialized: u64 = 0
 var held: u64 = 0
-// px109: the command line's `usbraw` and `hidboot`; the raw reports'
+// pax#325: the command line's `usbraw` and `hidboot`; the raw reports'
 // ring (a page: write count, read count, dropped, then RAWS entries of
 // RAWSIZE bytes: the device's path word, the report's length, its bytes).
 var raw: u64 = 0
@@ -110,7 +110,7 @@ const BUFFER: u64 = 16
 const ENDPOINT: u64 = 17
 const PACKET: u64 = 18
 const INTERVAL: u64 = 19
-const KIND: u64 = 20 // 1 keyboard, 2 USB2 hub, 3 not driven, 4 failed, 5 mass storage (px78), 6 storage gone, 7 pointer (px109)
+const KIND: u64 = 20 // 1 keyboard, 2 USB2 hub, 3 not driven, 4 failed, 5 mass storage (pax#245), 6 storage gone, 7 pointer (pax#325)
 const PREVIOUS: u64 = 21
 const REPEAT: u64 = 22
 const DEADLINE: u64 = 23
@@ -122,7 +122,7 @@ const TT: u64 = 28
 const ACTIVE: u64 = 29
 const RESIDUE: u64 = 30
 const ACTUAL: u64 = 31
-// px78: a mass-storage device's words (KIND 5). The bulk IN pipe's DCI,
+// pax#245: a mass-storage device's words (KIND 5). The bulk IN pipe's DCI,
 // ring, enqueue index and cycle, max packet; the OUT pipe's; the TD in
 // flight: its pipe's DCI, the physical TRB its event names, done, the
 // event's completion code and residue; the interface; the endpoint
@@ -147,7 +147,7 @@ const IFACE: u64 = 48
 const BIADDR: u64 = 49
 const BOADDR: u64 = 50
 const BBURST: u64 = 51 // bulk IN burst << 8 | bulk OUT burst
-// px109: a pointer interface's words. POINTER 0 none, 1 read by the boot
+// pax#325: a pointer interface's words. POINTER 0 none, 1 read by the boot
 // report, 2 by its report descriptor; its interrupt IN pipe (DCI, ring,
 // enqueue index and cycle, the TRB its next event names, max packet);
 // the interface; kernel/mouse's number for it; reports read; the
@@ -168,14 +168,14 @@ const PSUB: u64 = 62
 const PRLEN: u64 = 63
 const PLAYOUT: u64 = 64
 const PREPORT: u64 = 3072
-// px120: every DMA page lies below this (`page`).
+// pax#349: every DMA page lies below this (`page`).
 const LOW_DMA: u64 = 0x100000000
-// px120: a hub's ports whose device was refused (bit p for port p), each
+// pax#349: a hub's ports whose device was refused (bit p for port p), each
 // tried again only after its port changes. A root port's mark is a byte
 // of the controller's page from RREFUSED (port p at RREFUSED + p).
 const REFUSED: u64 = 368
 const RREFUSED: u64 = 2048
-// px78: the storage devices found (at most four), a page: count at 0,
+// pax#245: the storage devices found (at most four), a page: count at 0,
 // device records from 1.
 var storage: u64 = 0
 const STORAGE_MAX: u64 = 4
@@ -196,7 +196,7 @@ fn zero(a: u64, n: u64) {
 fn page() -> u64 {
     let saved = sync.irq_save()
     // A common low-DMA allocation policy also covers AC64=0 controllers;
-    // never truncate. px120 (pax#348): the lowest free frame below 4 GiB,
+    // never truncate. pax#349 (pax#348): the lowest free frame below 4 GiB,
     // asked for as such. Taking `alloc`'s next frame and refusing it when
     // high failed every page once the allocator's hint had passed 4 GiB
     // (a system that has run a while, with memory above 4 GiB), so a
@@ -312,7 +312,7 @@ fn arm(d: u64) {
     w32(get(c, DB) + get(d, SLOT) * 4, get(d, ENDPOINT))
 }
 
-/// px109: one TD on the pointer's interrupt IN pipe, its report into
+/// pax#325: one TD on the pointer's interrupt IN pipe, its report into
 /// BUFFER + PREPORT.
 fn parm(d: u64) {
     let c = get(d, HOST)
@@ -321,7 +321,7 @@ fn parm(d: u64) {
     w32(get(c, DB) + get(d, SLOT) * 4, get(d, PEP))
 }
 
-/// px109: a device's path as one word (controller, root port, depth,
+/// pax#325: a device's path as one word (controller, root port, depth,
 /// route), so a report kept for the log names it after the device left.
 fn path_word(d: u64) -> u64 {
     get(get(d, HOST), NUMBER) | (get(d, ROOT) << 8) | (get(d, DEPTH) << 16) | (get(d, ROUTE) << 24)
@@ -336,13 +336,13 @@ fn put_path(w: u64) {
     }
 }
 
-/// px109: `n` bytes at `a` as hex pairs after a space each.
+/// pax#325: `n` bytes at `a` as hex pairs after a space each.
 fn put_bytes(a: u64, n: u64) {
     var i: u64 = 0
     while i < n { log.put(" "); log.hex_n(r8(a + i), 2); i += 1 }
 }
 
-/// px109: a pointer's report of `n` bytes, in the interrupt (IF clear):
+/// pax#325: a pointer's report of `n` bytes, in the interrupt (IF clear):
 /// decoded, handed to kernel/mouse (its readers woken), kept for the log
 /// under `usbraw`.
 fn pointer_report(d: u64, n: u64) {
@@ -376,7 +376,7 @@ fn pointer_report(d: u64, n: u64) {
     if ok && mouse.report(get(d, PDEV), x, y, b, w, timer.ticks() * 10000000) { sched.wake_pipes() }
 }
 
-/// px109: the raw reports kept since the last pass, logged (the
+/// pax#325: the raw reports kept since the last pass, logged (the
 /// enumeration thread's, never the interrupt's).
 fn raw_flush() {
     let ring = unsafe { raw }
@@ -403,7 +403,7 @@ fn raw_flush() {
     }
 }
 
-/// px109: the raw ring's own scratch entry (the page's last RAWSIZE bytes).
+/// pax#325: the raw ring's own scratch entry (the page's last RAWSIZE bytes).
 fn page_scratch() -> u64 { unsafe { raw } + 4096 - RAWSIZE }
 
 /// Drain events with IF clear, both from IRQ and command waiter. The ERDP
@@ -437,7 +437,7 @@ fn drain(c: u64) {
                 } else if get(d, KIND) == 5 && ep == get(d, BEP) && get(d, BDONE) == 0 {
                     bulk_event(d, param & !15, code, status & 0xffffff)
                 } else if get(d, POINTER) != 0 && ep == get(d, PEP) && param & !15 == get(d, PEXPECT) {
-                    // px109: the pointer's report; a halted pipe ends it
+                    // pax#325: the pointer's report; a halted pipe ends it
                     // (its GONE record and released buttons at detach).
                     if code == 1 || code == 13 {
                         let left = status & 0xffffff
@@ -529,7 +529,7 @@ fn command(c: u64, parameter: u64, control: u64) -> u64 {
         let result = get(c, RESULT)
         sync.irq_restore(s)
         if done != 0 { return result }
-        // px131: the deadline after the look, never before it: the tick
+        // pax#406: the deadline after the look, never before it: the tick
         // count follows the clock (kernel/timer), so a stretch with
         // interrupts off can carry it past `until` in one tick, and a
         // completion that came during the stretch is still seen
@@ -576,7 +576,7 @@ fn control(d: u64, request_type: u64, request: u64, value: u64, index: u64, leng
             completion = code
             break
         }
-        if timer.ticks() >= until { break } // px131: after the look, as `command`
+        if timer.ticks() >= until { break } // pax#406: after the look, as `command`
         let _n = sched.sleep(1)
     }
     if completed {
@@ -621,7 +621,7 @@ fn path(d: u64) {
     }
 }
 
-/// px109: a descriptor's bytes on the log, sixteen to a line (`usbraw`).
+/// pax#325: a descriptor's bytes on the log, sixteen to a line (`usbraw`).
 fn log_bytes(d: u64, what: str, a: u64, n: u64) {
     var at: u64 = 0
     while at < n {
@@ -635,7 +635,7 @@ fn log_bytes(d: u64, what: str, a: u64, n: u64) {
     }
 }
 
-/// px109: what a pointer interface's descriptors lack (`configure`'s codes).
+/// pax#325: what a pointer interface's descriptors lack (`configure`'s codes).
 fn pointer_why(code: u64) -> str {
     match code {
         1 => "no interrupt IN endpoint",
@@ -677,7 +677,7 @@ fn refuse_pointer(d: u64, why: str, routine: bool) {
     sync.release(sync.console(), saved)
 }
 
-/// px109: an interrupt endpoint's Interval field (xHCI 1.2 §6.2.3.6):
+/// pax#325: an interrupt endpoint's Interval field (xHCI 1.2 §6.2.3.6):
 /// high speed's bInterval is 2^(n-1) microframes (n 1 to 16); full and
 /// low speed's are frames, the largest power of two in 125 µs units.
 fn interval_exponent(speed: u64, interval: u64) -> (bool, u64) {
@@ -691,7 +691,7 @@ fn interval_exponent(speed: u64, interval: u64) -> (bool, u64) {
     (true, exponent)
 }
 
-/// px109: the default control pipe after a STALL (xHCI 1.2 §4.10.2.1:
+/// pax#325: the default control pipe after a STALL (xHCI 1.2 §4.10.2.1:
 /// the endpoint halts): Reset Endpoint, then its dequeue at the ring's
 /// enqueue position (§4.6.8, §4.6.10), so the next request runs.
 fn ep0_reset(d: u64) -> bool {
@@ -703,7 +703,7 @@ fn ep0_reset(d: u64) -> bool {
     command(c, pa(ring + get(d, TI) * 16) | get(d, TC), (16 << 10) | (1 << 16) | (slot << 24)) & 255 == 1
 }
 
-/// px109: a class request to the pointer's interface; after a STALL the
+/// pax#325: a class request to the pointer's interface; after a STALL the
 /// default pipe is reset, so a refusal costs nothing else.
 fn pointer_request(d: u64, request_type: u64, request: u64, value: u64, length: u64) -> bool {
     if control(d, request_type, request, value, get(d, PIFACE), length) { return true }
@@ -711,7 +711,7 @@ fn pointer_request(d: u64, request_type: u64, request: u64, value: u64, length: 
     false
 }
 
-/// px109: the pointer interface whose pipe Configure Endpoint added: its
+/// pax#325: the pointer interface whose pipe Configure Endpoint added: its
 /// report descriptor read and parsed (kernel/usb_mouse), its protocol
 /// set when it is a boot mouse, kernel/mouse told, its pipe armed, and a
 /// line on the log. Whether it is driven.
@@ -741,7 +741,7 @@ fn pointer(d: u64, boot: bool) -> bool {
     let rel = mode == 1 || get(d, PLAYOUT + usb_mouse.L_KIND) == usb_mouse.REL
     let dev = mouse.attach(if rel { mouse.REL } else { mouse.ABS }, timer.ticks() * 10000000)
     if dev == 0 { refuse_pointer(d, "kernel/mouse has no room", false); return false }
-    console.pointer_arrived() // px117: the console's reader, opened with the first pointer
+    console.pointer_arrived() // pax#346: the console's reader, opened with the first pointer
     let s = sync.irq_save()
     put(d, PDEV, dev)
     put(d, POINTER, mode)
@@ -787,7 +787,7 @@ fn configure(d: u64) -> bool {
         if command(c, pa(input), (13 << 10) | (get(d, SLOT) << 24)) & 255 != 1 { return false }
     }
     if !control(d, 128, 6, 0x100, 0, 18) || get(d, ACTUAL) < 18 { return false }
-    if unsafe { rawon } != 0 { log_bytes(d, "device descriptor", buf, 18) } // px109
+    if unsafe { rawon } != 0 { log_bytes(d, "device descriptor", buf, 18) } // pax#325
     let device_class = r8(buf + 4)
     let product = r8(buf + 15)
     // String 0 supplies a language, then iProduct is fetched in that
@@ -805,9 +805,9 @@ fn configure(d: u64) -> bool {
     let total = r8(buf + 2) | (r8(buf + 3) << 8)
     if total < 9 || total > 1024 { return false }
     if !control(d, 128, 6, 0x200, 0, total) || get(d, ACTUAL) != total { return false }
-    if unsafe { rawon } != 0 { log_bytes(d, "configuration", buf, total) } // px109
+    if unsafe { rawon } != 0 { log_bytes(d, "configuration", buf, total) } // pax#325
     let config = r8(buf + 5)
-    // px78: a mass-storage interface is driven at every speed.
+    // pax#245: a mass-storage interface is driven at every speed.
     let (is_storage, iface, ia, im, oa, om, bursts) = storage_interface(buf, total)
     if is_storage { return drive_storage(d, config, iface, ia, im, oa, om, bursts) }
     if get(d, SPEED) >= 4 {
@@ -824,7 +824,7 @@ fn configure(d: u64) -> bool {
     var ep: u64 = 0
     var packet: u64 = 0
     var interval: u64 = 0
-    // px109: the pointer interface (a boot mouse first, else the first of
+    // pax#325: the pointer interface (a boot mouse first, else the first of
     // subclass 0), its interrupt IN endpoint and its report descriptor's
     // length; `inside` 1 within a boot mouse's interface, 2 within a
     // subclass-0 HID interface.
@@ -883,7 +883,7 @@ fn configure(d: u64) -> bool {
         }
         at += length
     }
-    // px109: a pointer is driven beside a keyboard, never beside a hub.
+    // pax#325: a pointer is driven beside a keyboard, never beside a hub.
     var pointing = pfound && kind != 2
     if pointing {
         let why: u64 = if pep == 0 { 1 }
@@ -911,7 +911,7 @@ fn configure(d: u64) -> bool {
     }
     let input = get(d, INPUT)
     zero(input, 4096)
-    // px109: the keyboard's or hub's endpoint and the pointer's, together.
+    // pax#325: the keyboard's or hub's endpoint and the pointer's, together.
     let adds: u64 = (if kind != 0 { 1 << ep } else { 0 }) | (if pointing { 1 << pep } else { 0 })
     w32(input + 4, 1 | adds)
     input_slot(d, if pointing && pep > ep { pep } else { ep })
@@ -953,7 +953,7 @@ fn configure(d: u64) -> bool {
         log.put("xhci: keyboard "); path(d); log.put(" speed ")
         log.dec(get(d, SPEED) as int); log.line(" boot report 8")
         sync.release(sync.console(), saved)
-        // px109: a pointer interface of the same device, after the keyboard.
+        // pax#325: a pointer interface of the same device, after the keyboard.
         if pointing { let _p = pointer(d, pboot != 0) }
     } else {
         put(d, KIND, 2)
@@ -970,7 +970,7 @@ fn configure(d: u64) -> bool {
     true
 }
 
-// --- px78: mass storage's pipes ------------------------------------------
+// --- pax#245: mass storage's pipes ------------------------------------------
 
 /// The TD in flight on a storage device's pipe ends at its last TRB's
 /// event (success, or a short packet there) or at an error event on any
@@ -1233,7 +1233,7 @@ fn drive_storage(d: u64, config: u64, iface: u64, inaddr: u64, inmps: u64, outad
     true
 }
 
-/// px78: the configuration descriptor at `buf` (`total` bytes) as a
+/// pax#245: the configuration descriptor at `buf` (`total` bytes) as a
 /// storage device's: the first interface (alternate setting 0) of class
 /// 08h, subclass 06h, protocol 50h, its bulk IN and OUT endpoints and
 /// each one's SuperSpeed companion's bMaxBurst. (found, interface, in
@@ -1278,7 +1278,7 @@ fn storage_interface(buf: u64, total: u64) -> (bool, u64, u64, u64, u64, u64, u6
     (found && ia != 0 && oa != 0 && im != 0 && om != 0, iface, ia, im, oa, om, bursts)
 }
 
-// px78: kernel/usb_storage's way in, called by address through boot/io.S's
+// pax#245: kernel/usb_storage's way in, called by address through boot/io.S's
 // pax_call5: kernel/block, which kernel/usb_storage serves, sits below
 // kernel/console, which this module uses, so kernel/usb_storage cannot
 // import this one (wolf refuses the cycle). Each takes and gives words:
@@ -1323,19 +1323,19 @@ fn discard_allocations(d: u64) {
         }
         word += 1
     }
-    if get(d, PRING) != 0 { frames.free(pa(get(d, PRING))) } // px109
+    if get(d, PRING) != 0 { frames.free(pa(get(d, PRING))) } // pax#325
     frames.free(pa(d))
     sync.irq_restore(saved)
 }
 
-/// px120: whether the device on `port` (a root port when `parent` is 0,
+/// pax#349: whether the device on `port` (a root port when `parent` is 0,
 /// else a port of hub `parent`) was refused since the port last changed.
 fn refused(c: u64, parent: u64, port: u64) -> bool {
     if parent == 0 { return port < 256 && r8(c + RREFUSED + port) != 0 }
     port < 64 && (get(parent, REFUSED) >> port) & 1 != 0
 }
 
-/// px120: mark `port` refused (`on`) or clear its mark.
+/// pax#349: mark `port` refused (`on`) or clear its mark.
 fn mark(c: u64, parent: u64, port: u64, on: bool) {
     if parent == 0 {
         if port < 256 { w8(c + RREFUSED + port, if on { 1 } else { 0 }) }
@@ -1353,7 +1353,7 @@ fn mark(c: u64, parent: u64, port: u64, on: bool) {
 fn attach(c: u64, parent: u64, port: u64, speed: u64) {
     let (why, detail) = try_attach(c, parent, port, speed)
     if why == 0 { return }
-    // px120 (pax#348): a device that cannot be taken is not tried again
+    // pax#349 (pax#348): a device that cannot be taken is not tried again
     // until its port changes (a connect change, or nothing on it), so it
     // costs one line a port change; before, every pass of the scan tried
     // it and said so again (about four a second under QEMU, measured).
@@ -1382,7 +1382,7 @@ fn try_attach(c: u64, parent: u64, port: u64, speed: u64) -> (u64, u64) {
     }
     let result = command(c, 0, 9 << 10)
     let slot = result >> 24
-    // px120: a slot past the ones enabled (CONFIG's MaxSlotsEn, which
+    // pax#349: a slot past the ones enabled (CONFIG's MaxSlotsEn, which
     // QEMU's controllers do not hold Enable Slot to, measured) is given
     // back, not kept by a refused device until the controller has none.
     if result & 255 == 1 && slot > get(c, NSLOT) { let _back = command(c, 0, (10 << 10) | (slot << 24)) }
@@ -1445,7 +1445,7 @@ fn detach(d: u64) {
     let saved = sync.irq_save()
     let was_storage = get(d, KIND) == 5
     report(d, 0)
-    // px109: a pointer's departure (its held buttons released).
+    // pax#325: a pointer's departure (its held buttons released).
     let pointed = get(d, POINTER)
     if pointed != 0 {
         let _g = mouse.detach(get(d, PDEV), timer.ticks() * 10000000)
@@ -1460,7 +1460,7 @@ fn detach(d: u64) {
         sync.release(sync.console(), s)
     }
     if was_storage {
-        // px78: kernel/usb_storage keeps this record; it refuses I/O now.
+        // pax#245: kernel/usb_storage keeps this record; it refuses I/O now.
         let s = sync.acquire(sync.console())
         log.put("xhci: storage "); path(d); log.line(" removed; its disk refuses I/O")
         sync.release(sync.console(), s)
@@ -1473,7 +1473,7 @@ fn detach(d: u64) {
     w64(c + 512 + get(d, SLOT) * 8, 0)
     w64(get(c, DCBAA) + get(d, SLOT) * 8, 0)
     // Disable Slot completion proves these DMA buffers are no longer owned.
-    // px78: a storage device's record is kept (named by kernel/usb_storage).
+    // pax#245: a storage device's record is kept (named by kernel/usb_storage).
     if !was_storage { discard_allocations(d) }
     sync.irq_restore(s)
 }
@@ -1486,7 +1486,7 @@ fn root_scan(c: u64) {
         let existing = child(c, 0, port)
         let changed = status & 1 == 0 || status & 0x20000 != 0
         if existing != 0 && changed { detach(existing) }
-        if changed { mark(c, 0, port, false) } // px120: CCS clear or CSC set
+        if changed { mark(c, 0, port, false) } // pax#349: CCS clear or CSC set
         // PORTSC has mixed RW/RW1C semantics. Preserve PP only; never
         // echo PED=1 (write-one-disable) or a link-state strobe.
         w32(address, (status & 0x200) | (status & 0xfe0000))
@@ -1520,7 +1520,7 @@ fn hub_scan(d: u64) {
         let existing = child(c, d, port)
         let changed = status & 1 == 0 || status & 0x10000 != 0
         if existing != 0 && changed { detach(existing) }
-        if changed { mark(c, d, port, false) } // px120: no connection, or C_PORT_CONNECTION
+        if changed { mark(c, d, port, false) } // pax#349: no connection, or C_PORT_CONNECTION
         var bit: u64 = 0
         while bit < 5 {
             if status & (1 << (bit + 16)) != 0 {
@@ -1571,7 +1571,7 @@ export fn pax_usbd(_arg: u64) {
             c = get(c, NEXT)
         }
         unsafe { initialized = 1 }
-        raw_flush() // px109
+        raw_flush() // pax#325
         let _n = sched.sleep(10)
     }
 }
@@ -1713,7 +1713,7 @@ pub fn start(pml4: u64, entry: u64) -> u64 {
         index += 1
     }
     if head() == 0 { unsafe { initialized = 1 }; return 0 }
-    // px109: `usbraw` logs pointers' descriptors and reports; `hidboot`
+    // pax#325: `usbraw` logs pointers' descriptors and reports; `hidboot`
     // reads every boot mouse by the boot protocol.
     if boot_info.cmdline_has("usbraw") {
         let ring = page()

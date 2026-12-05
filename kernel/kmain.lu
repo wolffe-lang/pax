@@ -1,5 +1,5 @@
 //! member: false
-// kmain.lu — first light (px01, M-PX1). Limine enters boot/start.S,
+// kmain.lu — first light (pax#3, M-PX1). Limine enters boot/start.S,
 // which checks the base revision and calls `kmain`. The kernel brings
 // up COM1 (kernel/serial), then writes, one line each:
 //
@@ -17,8 +17,8 @@
 //
 // and halts (kernel/panic, io.S's `cli; hlt`). tests/mpx1 asserts the
 // transcript and proves the halt through QEMU's monitor; the frames line
-// (px02, kernel/frames) is checked against the mem line by
-// tests/mpx2-frames. Since px03 the kernel then switches to its own
+// (pax#5, kernel/frames) is checked against the mem line by
+// tests/mpx2-frames. Since pax#6 the kernel then switches to its own
 // paging structures (kernel/paging, tests/mpx2-paging) and halts on
 // them. Built `--target x86_64-unknown-none` on both
 // tiers (tools/build-kernel). `member: false`: kmain_panic.lu,

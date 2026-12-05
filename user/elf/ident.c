@@ -1,4 +1,4 @@
-/* ident.c — px39: what px38's cred does not ask of a kernel's
+/* ident.c — pax#52: what pax#46's cred does not ask of a kernel's
  * credentials. One static program, run on Linux and on PAX, as root and
  * again by a process that first became 1000:1000 (user/elf/as.c); every
  * line is the answer to one raw call or what one file reads.
@@ -558,7 +558,7 @@ int main(int argc, char **argv)
     SETID = argc > 1 && strcmp(argv[1], "-") != 0 ? argv[1] : NULL;
     show("start");
     say("/proc/self/setgroups: mode %o\n", mode_of("/proc/self/setgroups"));
-    say("owner: /proc/self/setgroups is owned %s\n", own_of("/proc/self/setgroups")); /* px42: a /proc file has its process's owner */
+    say("owner: /proc/self/setgroups is owned %s\n", own_of("/proc/self/setgroups")); /* pax#57: a /proc file has its process's owner */
     section_states();
     section_faults();
     section_width();

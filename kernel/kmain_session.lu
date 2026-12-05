@@ -1,5 +1,5 @@
 //! member: false
-// kmain_session.lu — the session image's kernel (px28, tests/mpx4-session):
+// kmain_session.lu — the session image's kernel (pax#34, tests/mpx4-session):
 // a shell at a terminal on a machine with a network. It starts as
 // kmain_console does (PAX's paging with the initramfs mapped, the
 // screen when there is one, the timer, the FPU state, the scheduler,
@@ -13,7 +13,7 @@
 // terminal, the environment HOME=/ TERM=linux PAX=1 PATH=/bin. The
 // first command is init, pid 1. With `quiet` on the kernel command
 // line (boot/limine-initramfs-quiet.conf) no line is printed for a
-// program's ordinary life, as on the shell image (px15). When the list
+// program's ordinary life, as on the shell image (pax#18). When the list
 // is done the kernel says what the session did and halts:
 //
 //     PAX: the session
@@ -31,16 +31,16 @@
 //     PAX: init /bin/pelt ended with status 0; nothing left to run
 //     halt
 //
-// px89: when the image's /etc/pax-net says `dhcp` (read after the disk
+// pax#298: when the image's /etc/pax-net says `dhcp` (read after the disk
 // is mounted, so an installed system's own file decides), kernel/dhcp
 // takes the station's address from a DHCP server: its thread starts with
 // the disk's, the list waits for the first lease (one `dhcp:` line
 // either way) and the kernel's echo goes to the lease's router. Without
-// the file every line is what it was. px105: a `static …` line instead
+// the file every line is what it was. pax#312: a `static …` line instead
 // gives the station that address (kernel/dhcp's `take_static`, its line
 // and kernel/ip's), and the kernel's echo goes to its gateway.
 //
-// px67: with a disk, as kmain_console has it (px63, px66, px67): the
+// pax#149: with a disk, as kmain_console has it (pax#132, pax#138, pax#149): the
 // disk after the network, `/` on it when the command line says `root=`
 // (kernel/fstab's `mount_root`), what /etc/fstab lists, the run list
 // read from the tree, the flusher for a write-back volume; the last
@@ -83,10 +83,10 @@ use xhci
 
 extern "c" let pax_user_thread: *u8
 extern "c" let pax_usbd: *u8
-extern "c" let pax_flushd: *u8 // px67: kernel/fstab's flusher
+extern "c" let pax_flushd: *u8 // pax#149: kernel/fstab's flusher
 extern "c" let pax_netd: *u8
 extern "c" let pax_net_clock: *u8
-extern "c" let pax_dhcpd: *u8 // px89: kernel/dhcp's thread
+extern "c" let pax_dhcpd: *u8 // pax#298: kernel/dhcp's thread
 
 const OWN_IP: u64 = 0x0a00020f // 10.0.2.15
 const NETMASK: u64 = 0xffffff00 // 255.255.255.0
@@ -102,7 +102,7 @@ fn body() -> u64 {
 
 fn byte_at(a: u64) -> u64 {
     // # Safety: a byte of the run list, inside the frame kernel/tree's
-    // `small_file` read it into (px67; the initramfs's pages before),
+    // `small_file` read it into (pax#149; the initramfs's pages before),
     // never given back.
     unsafe { (a as *u8).read_volatile() as u64 }
 }
@@ -123,7 +123,7 @@ fn ping_self(dst: u64, seq: u64) -> bool {
 
 /// Run line number `k`, the `n` bytes at `a`: one command, waited for
 /// with every process it makes (`floor`: the threads live before it,
-/// the network's own); then, unless quiet, the frames line. px67: the
+/// the network's own); then, unless quiet, the frames line. pax#149: the
 /// last command (`last`) waited for itself, then what it left ended
 /// (kernel/user's `end_processes`); root's reboot(2) ends any wait.
 fn run(k: u64, a: u64, n: u64, floor: u64, last: bool) {
@@ -150,14 +150,14 @@ fn run(k: u64, a: u64, n: u64, floor: u64, last: bool) {
     if last && id != 0 && user.end_asked() == 0 {
         sched.wait_pid_or_down(sched.pid_of(id), floor)
         if user.end_asked() == 0 {
-            user.end_processes(true) // px67: the halt: init has ended; what it left ends too
+            user.end_processes(true) // pax#149: the halt: init has ended; what it left ends too
         }
     }
     if user.end_asked() == 0 {
         sched.wait_down_to(floor)
     }
     if user.end_asked() != 0 {
-        return // px67: reboot(2): the end is the kernel's
+        return // pax#149: reboot(2): the end is the kernel's
     }
     // A connection its process closed may still be saying goodbye (a
     // FIN to be acknowledged): up to thirty seconds for that, so the
@@ -181,7 +181,7 @@ fn run(k: u64, a: u64, n: u64, floor: u64, last: bool) {
     log.dec(after as int)
     log.put(" after")
     log.end()
-    user.tree_report() // px27: what the file tree holds, as kmain_console says it
+    user.tree_report() // pax#30: what the file tree holds, as kmain_console says it
     sync.release(sync.console(), s2)
 }
 
@@ -217,13 +217,13 @@ export fn kmain() {
     let pml4 = paging.start()
     paging.report(limine, before)
     let _screen = fb.start(pml4) // the screen, when there is one
-    // px76: its mode on a line (`screen: WxH …` or `screen: off, <why>`), for a photo
+    // pax#236: its mode on a line (`screen: WxH …` or `screen: off, <why>`), for a photo
     fb.report()
     if initramfs.bytes() != 0 || !fstab.root_asked() {
-        initramfs.report() // px67: with `root=` and no module, nothing to say
+        initramfs.report() // pax#149: with `root=` and no module, nothing to say
     }
     if !fstab.root_asked() {
-        initramfs.require() // px67: with `root=` the programs may all be on the disk
+        initramfs.require() // pax#149: with `root=` the programs may all be on the disk
     }
     interrupts.start()
     apic.start(pml4)
@@ -260,19 +260,19 @@ export fn kmain() {
         floor = 2
     }
     sched.create(nc, 0)
-    // px67: the disk, when the machine has one, `/` on it when `root=`
+    // pax#149: the disk, when the machine has one, `/` on it when `root=`
     // says so, and what /etc/fstab mounts; a write-back volume's flusher.
     if block.start(pml4) != 0 {
         block.report()
     }
     let _root = fstab.mount_root()
     let _mounted = fstab.mount_all()
-    // px89: the image's /etc/pax-net (on the disk when `/` is there) may
+    // pax#298: the image's /etc/pax-net (on the disk when `/` is there) may
     // ask for DHCP: kernel/dhcp then takes the address the fixed one held
     // until now.
     let want = dhcp.from_file()
     if dhcp.static_asked() {
-        dhcp.take_static() // px105
+        dhcp.take_static() // pax#312
     } else if want && dhcp.start(process.random_word(1)) {
         // # Safety: the address of kernel/dhcp's export; nothing is read.
         let dt = unsafe { pax_dhcpd as u64 }
@@ -290,26 +290,26 @@ export fn kmain() {
     floor += xhci.start(pml4, unsafe { pax_usbd as u64 })
     sync.enable()
     xhci.wait_ready()
-    // px89: the USB disks (the metal leg's stick, which its script writes
+    // pax#298: the USB disks (the metal leg's stick, which its script writes
     // its record to) once xHCI's first pass is done, as kmain_console has
-    // them (px78): kernel/usb_storage probes each, kernel/block names it.
+    // them (pax#245): kernel/usb_storage probes each, kernel/block names it.
     // With no USB storage device nothing is printed.
     let usb_saved = sync.irq_save()
     let _usb = block.attach_usb()
     sync.irq_restore(usb_saved)
-    timer.mark() // px107: the boot's work done; the tick clock's drift from here
+    timer.mark() // pax#316: the boot's work done; the tick clock's drift from here
     if dhcp.on() && dhcp.wait_bound() {
-        dhcp.echo_router() // px89: init's list runs over the lease
+        dhcp.echo_router() // pax#298: init's list runs over the lease
     }
-    dhcp.echo_gateway() // px105: only with a static address
-    let wire0 = net.count(net.C_TX_FRAMES) // px89: a lease's frames went before
+    dhcp.echo_gateway() // pax#312: only with a static address
+    let wire0 = net.count(net.C_TX_FRAMES) // pax#298: a lease's frames went before
     let l1 = ping_self(ip.LOOPBACK, 1)
     let l2 = ping_self(ip.address(), 2)
     let sl = sync.acquire(sync.console())
     log.put("loopback: 127.0.0.1 ")
     log.put(if l1 { "answers" } else { "does NOT answer" })
     log.put(" the kernel's echo, ")
-    arp.put_ip(ip.address()) // px89: the address held (10.0.2.15 when fixed)
+    arp.put_ip(ip.address()) // pax#298: the address held (10.0.2.15 when fixed)
     log.put(" ")
     log.put(if l2 { "answers" } else { "does NOT answer" })
     log.put(", ")
@@ -318,13 +318,13 @@ export fn kmain() {
     log.end()
     sync.release(sync.console(), sl)
 
-    // px67: the run list is the tree's (`/` on the disk when it is there,
+    // pax#149: the run list is the tree's (`/` on the disk when it is there,
     // else the initramfs's), read whole into a frame of its own.
     let (d, size, why) = tree.small_file(RUN_LIST)
     if why != 0 {
         panic.fail("session: no /etc/pax-run under / (a regular file of a page at most), why", why)
     }
-    var total: u64 = 0 // px67: the commands, so the last is known
+    var total: u64 = 0 // pax#149: the commands, so the last is known
     var c: u64 = 0
     while c < size {
         var j = c
@@ -358,7 +358,7 @@ export fn kmain() {
         i = j + 1
     }
     if user.end_asked() != 0 {
-        user.the_end() // px67: root's reboot(2)
+        user.the_end() // pax#149: root's reboot(2)
     }
 
     let s = sync.acquire(sync.console())
@@ -373,13 +373,13 @@ export fn kmain() {
     log.end()
     speaker.summary() // only when a tone was started
     network_lines()
-    dhcp.counters() // px89: only when the client ran
-    clock.report() // px107: only when a reading was taken as no time passing
-    timer.drift() // px107: the tick clock against kernel/clock over the run
+    dhcp.counters() // pax#298: only when the client ran
+    clock.report() // pax#316: only when a reading was taken as no time passing
+    timer.drift() // pax#316: the tick clock against kernel/clock over the run
     sync.release(sync.console(), s)
 
     let _off = sync.irq_save()
-    // px67: every volume written, marked clean and flushed; the disk's books.
+    // pax#149: every volume written, marked clean and flushed; the disk's books.
     if block.count() != 0 {
         let e = tree.halt_volumes()
         if e != 0 {
@@ -389,7 +389,7 @@ export fn kmain() {
         }
         block.summary()
     }
-    // px67: init's line the last before `halt`, a disk or none, so a
+    // pax#149: init's line the last before `halt`, a disk or none, so a
     // log ends the same way from the ISO and from a disk (the volumes
     // and their books above it).
     log.put("PAX: init ")
