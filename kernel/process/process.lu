@@ -109,7 +109,7 @@
 //! (a thread's its process's); ru_nvcsw and ru_nivcsw the switches. The
 //! rest are 0: the seven getrusage(2) calls unmaintained (ru_ixrss,
 //! ru_idrss, ru_isrss, ru_nswap, ru_msgsnd, ru_msgrcv, ru_nsignals: 0 on
-//! Linux too), and four PAX does not count (R-px88-4): ru_minflt (PAX maps
+//! Linux too), and four PAX does not count: ru_minflt (PAX maps
 //! anonymous memory at the call and takes no fault where Linux takes one
 //! a first touch), ru_majflt, ru_inblock and ru_oublock (no block I/O
 //! for a fault or a read is counted; 0 on Linux too for programs and

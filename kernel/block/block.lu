@@ -44,7 +44,7 @@
 //!   is neither 0 nor 0x80 means the sector is not a partition table (a
 //!   FAT boot sector, say), and nothing is read. One record of OS type
 //!   0xEE starting at LBA 1 is the protective MBR (§5.2.3): the disk is
-//!   GPT. Otherwise it is an MBR-only disk (R-px66-1, recommended and
+//!   GPT. Otherwise it is an MBR-only disk (recommended and
 //!   implemented, not decided: read as the Linux guest reads it, its
 //!   primary records only): each record with a type and a size is
 //!   partition 1-4, its PARTUUID the disk signature (byte 440) and its
@@ -117,7 +117,7 @@
 //! whose buffer it is instead: kernel/ext2 says such a change as a kernel
 //! bug by name, never as the disk's I/O error.
 //!
-//! **Writing (R-px63-3).** The policy is a word: write-through (the
+//! **Writing.** The policy is a word: write-through (the
 //! default) writes a buffer the moment it is marked dirty, so the disk
 //! holds every change a system call made before the call returns;
 //! write-back marks it and writes it at `sync` (fsync, syncfs, sync,
@@ -394,7 +394,7 @@ pub const K_FRESH: u64 = 7 // buffers made without a read (a new block)
 pub const T_IN: u64 = 0
 pub const T_OUT: u64 = 1
 
-/// Policies (R-px63-3).
+/// Policies.
 pub const WRITE_THROUGH: u64 = 0
 pub const WRITE_BACK: u64 = 1
 
@@ -2092,7 +2092,7 @@ pub fn partitions_len() -> u64 {
 
 // --- the buffer cache -------------------------------------------------------------
 
-/// The write policy (R-px63-3): WRITE_THROUGH or WRITE_BACK.
+/// The write policy: WRITE_THROUGH or WRITE_BACK.
 pub fn policy() -> u64 {
     if base() == 0 { WRITE_THROUGH } else { st(S_POLICY) }
 }
@@ -3367,7 +3367,7 @@ fn drop_part(d: u64) {
 /// `d`: 0, its table read again (pax#138's reading) and its partitions made
 /// again from it, the old ones taken away; -EINVAL for a partition's
 /// node; -EBUSY while one of its partitions is open, mounted or held
-/// exclusively, or the disk itself is mounted (R-px79-3, recommended and
+/// exclusively, or the disk itself is mounted (recommended and
 /// implemented, not decided: Linux 7.3.0's answer, measured: -EBUSY with
 /// vda2 mounted and with vda1 merely open; 0 with vda itself open); one
 /// line names the partition. Then the disk's table lines again, as at

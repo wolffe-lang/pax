@@ -191,7 +191,7 @@ pub fn tss_stack(t: u64, i: u64) -> u64 {
 /// Set the TSS's RSP0, the stack an interrupt or exception from ring 3
 /// switches to (pax#12). RSP0 sits at byte 4 of the packed TSS, so it is
 /// written as two aligned 32-bit halves (bytes 4 and 8): an 8-byte
-/// store at offset 4 is misaligned, a UB row (ruling #36). (wolf 0.2.26
+/// store at offset 4 is misaligned, a UB row. (wolf 0.2.26
 /// stores a packed field in place, wolf-lang#577, but as one ordinary
 /// 8-byte access; the CPU reads this word behind the compiler's back,
 /// so the halves stay volatile.) Only the CPU

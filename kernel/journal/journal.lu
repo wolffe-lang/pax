@@ -10,8 +10,8 @@
 //! s_journal_inum), and black-box runs of e2fsprogs 1.47.0 (`mke2fs -t
 //! ext3`, `debugfs logdump`, `e2fsck -fy`'s replay of journals
 //! tools/mkjournal wrote: notes/px68/oracle.sh) and of Linux 7.3.0's ext4
-//! driver mounting ext3 on QEMU (notes/px68/guest.sh). Clean-room
-//! (ruling #22): no jbd2, ext3, ext4 or e2fsprogs source, no other
+//! driver mounting ext3 on QEMU (notes/px68/guest.sh). Clean-room:
+//! no jbd2, ext3, ext4 or e2fsprogs source, no other
 //! kernel's or file system's.
 //!
 //! **The format** (what `mke2fs -t ext3` of the pinned e2fsprogs makes,
@@ -34,7 +34,7 @@
 //! commit block (type 2; h_commit_sec and h_commit_nsec, the moment the
 //! transaction closed). The log wraps from s_maxlen to s_first.
 //!
-//! **Writing (data=ordered, R-px68-1).** Every change kernel/ext2 makes
+//! **Writing (data=ordered).** Every change kernel/ext2 makes
 //! to metadata (the superblock, the group descriptors, both bitmaps, the
 //! inode tables, indirect blocks, directory blocks, a slow link's block)
 //! joins the running transaction (`meta`: kernel/block's `jdirty`, the

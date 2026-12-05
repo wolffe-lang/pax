@@ -1,5 +1,5 @@
 //! fstab — the volumes the kernel mounts before the first program
-//! (pax#132; R-px63-1, recommended and implemented, not decided).
+//! (pax#132, recommended and implemented, not decided).
 //!
 //! **The table** is the initramfs's `/etc/fstab` (the repository's
 //! `user/fstab`), read once by kmain_console after the tree is made and
@@ -29,7 +29,7 @@
 //! else is named as ignored. `freq` and `passno` are read and ignored
 //! (PAX runs no fsck: the host's `e2fsck` is the check).
 //!
-//! **Write-back (R-px63-3).** A volume mounted `async` (or by default)
+//! **Write-back.** A volume mounted `async` (or by default)
 //! keeps its changed blocks in kernel/block's cache until fsync, sync,
 //! syncfs, the halt or a reboot writes them; and every FLUSH_TICKS (5 s,
 //! Linux's default writeback interval) the flusher thread (`pax_flushd`,
@@ -65,7 +65,7 @@
 //! is then the disk's `/etc/fstab`. Without `root=`, `/` is the
 //! initramfs in memory, as before. A `root=` that names no volume, or
 //! one that does not mount, leaves `/` the initramfs's when Limine loaded
-//! one (R-px67-2: the rescue), said once; with none it is the end, as
+//! one (the rescue), said once; with none it is the end, as
 //! Linux's `Unable to mount root fs` is (a panic by name):
 //!
 //!     root: PARTUUID=<guid> (vda2) on /: ext2, read-write, write-back
@@ -75,13 +75,13 @@
 //! the disk when `/` is). A line for `/` is the root's: it names the
 //! root's volume or is said not to (`/` stays as `root=` mounted it), and
 //! its `ro` or `rw` remounts the root when it differs. A `tmpfs` line
-//! (R-px67-1) mounts a directory of the memory over its `file` (`/tmp`:
+//! mounts a directory of the memory over its `file` (`/tmp`:
 //! its files gone at the next boot, as a distribution's tmpfs), mode 1777
 //! or its `mode=`; `nosuid`, `nodev` and `noexec` are kept for
 //! /proc/self/mounts' line. A line's `file` may now be a directory of
 //! the disk's.
 //!
-//! **The upgrade entry (pax#296, R-px93-1).** The install stick's second
+//! **The upgrade entry (pax#296).** The install stick's second
 //! Limine entry says `pax.upgrade` on the command line and loads the
 //! stick's `/pax/install-targets` as a second module: the very file
 //! pax-install reads its allow-list from. Under that word alone, after
@@ -686,7 +686,7 @@ fn by_numbers(a: u64, n: u64) -> u64 {
 }
 
 /// pax#149: a root asked and not had: the initramfs stays `/` when Limine
-/// loaded one (R-px67-2, the rescue), said once; else a panic by name.
+/// loaded one (the rescue), said once; else a panic by name.
 fn no_root(ra: u64, rl: u64, why: str) -> u64 {
     if initramfs.bytes() != 0 && initramfs.problem() == 0 {
         log.put("root: ")
@@ -1002,7 +1002,7 @@ fn root_line(fa: u64, fl: u64, opts: u64) -> bool {
     false
 }
 
-/// pax#149 (R-px67-1): a `tmpfs` line: a directory of the memory mounted
+/// pax#149: a `tmpfs` line: a directory of the memory mounted
 /// over its `file` (kernel/tree's `mount_mem`), mode `mode`.
 fn tmpfs_line(fa: u64, fl: u64, ga: u64, gl: u64, opts: u64, mode: u64) -> bool {
     let point = walk(ga, gl)
@@ -1152,7 +1152,7 @@ fn no_upgrade_on(d: u64, why: str) -> u64 {
     0
 }
 
-/// pax#296 (R-px93-1): under the upgrade entry (`pax.upgrade`), the PAX root
+/// pax#296: under the upgrade entry (`pax.upgrade`), the PAX root
 /// of the one disk the stick's /pax/install-targets names, mounted
 /// read-write at /mnt/target (the header's rule): 1 when it is, 0 when
 /// the word is absent or nothing was mounted (said once, with why).

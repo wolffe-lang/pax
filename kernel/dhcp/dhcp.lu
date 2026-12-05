@@ -3,8 +3,8 @@
 //! A client of RFC 2131 (DHCP), RFC 2132's options and RFC 951's BOOTP
 //! message, in the kernel, as Linux's `ip=dhcp` is: PAX has no interface
 //! configuration a program could reach (no SIOCSIFADDR, no rtnetlink, no
-//! packet socket) and a client in a program would need all three
-//! (R-px89-2). It runs only when the image's `/etc/pax-net` says `dhcp`
+//! packet socket) and a client in a program would need all three.
+//! It runs only when the image's `/etc/pax-net` says `dhcp`
 //! (`from_file`); otherwise the fixed address a kmain gives kernel/ip is
 //! the station's, as it always was. pax#312: the file may name a static
 //! address instead (`static <a.b.c.d>/<prefix> [gateway <a.b.c.d>] [dns

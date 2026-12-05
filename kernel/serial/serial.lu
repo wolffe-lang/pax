@@ -15,7 +15,7 @@
 //! pax#344: and to kernel/bootlog, which keeps the boot's bytes in memory
 //! a warm reset may leave alone (until the first program starts).
 //!
-//! pax#416 (R-px129-15): a writer never waits on the UART. Once kernel/console
+//! pax#416: a writer never waits on the UART. Once kernel/console
 //! has started (`tx_irq_on`), `put` adds the byte to a transmit ring
 //! (boot/io.S's pax_serial_tx, 64 KiB, about 5.7 s of a 115200 line).
 //! When the ring was idle it moves what the transmit FIFO takes (LSR bit

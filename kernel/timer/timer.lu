@@ -1,7 +1,7 @@
 //! timer — the 8259 interrupt controllers and the 8254 interval timer
 //! (pax#7, M-PX2's timer).
 //!
-//! **The tick is the local APIC timer (pax#236, R-px76-1 A).** pax#7 ticked
+//! **The tick is the local APIC timer (pax#236).** pax#7 ticked
 //! the 8254 PIT through the 8259, which needs no calibration; a real
 //! board may gate the 8254's clock in S0 (the Intel 500-series PCH can),
 //! so the tick no longer depends on it. `start` calibrates the local

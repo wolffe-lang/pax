@@ -62,7 +62,7 @@
 //! whether a shared one may be made writable (its descriptor was open
 //! for writing and not for appending). There is no page cache to write:
 //! kernel/tree keeps a file's bytes in frames of its own and nowhere
-//! else, so those frames are the cache (R-px62-1). A page of a record is
+//! else, so those frames are the cache. A page of a record is
 //! filled at its first touch (`fault`, from kernel/user's page-fault path
 //! and kernel/uaccess before it checks a buffer), never at the call:
 //! - a shared mapping maps the file's frame itself (`tree.page`: a page

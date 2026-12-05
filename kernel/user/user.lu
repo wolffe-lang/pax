@@ -2172,7 +2172,7 @@ fn ask_end(cmd: u64) {
     sched.wake_kmain()
 }
 
-/// pax#149 (R-px67-4, recommended, not decided): the end's grace, in the
+/// pax#149 (recommended, not decided): the end's grace, in the
 /// timer's ticks (10 ms): how long the processes left at the end have
 /// after SIGTERM before SIGKILL. The wait ends as soon as none is left.
 /// pax#473 (pax#472): ticks the timer delivered (`timer.delivered`), not
@@ -2275,7 +2275,7 @@ fn signal_all(sig: u64) {
 /// pax#149: the end ends every process left (kmain_console's and
 /// kmain_session's halt, once init has ended; root's reboot(2)), as a distribution's init does before it
 /// unmounts: SIGTERM and SIGCONT to each (a stopped one too), then up to
-/// GRACE_TICKS for them to end (R-px67-4), then SIGKILL to those left,
+/// GRACE_TICKS for them to end, then SIGKILL to those left,
 /// up to KILL_TICKS. With `settle` (init's end, not reboot(2)), first up
 /// to SETTLE_TICKS for them to end of themselves, so what was ending
 /// anyway is not signalled. One line when any was signalled:

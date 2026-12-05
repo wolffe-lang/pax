@@ -29,7 +29,7 @@
 //!   when on its last row (the new row blank in the current rendition, pax#117: the
 //!   measured VT's); CR
 //!   (0x0d) to column 0; BS (0x08) one column left, clearing a pending
-//!   wrap too (pax#117, R-px59-5: the measured VT's; pax#21 only cleared the
+//!   wrap too (pax#117: the measured VT's; pax#21 only cleared the
 //!   wrap); TAB (0x09) to the next multiple of
 //!   8, at most the last column; every other C0 byte and DEL do nothing.
 //!   The serial console's CR LF (ONLCR) is what a line end looks like
@@ -1025,7 +1025,7 @@ fn control(b: u64) {
         put_sv(S_WRAP, 0)
         put_sv(S_CX, 0)
     } else if b == 8 {
-        // pax#117 (R-px59-5): one column left, a pending wrap cleared too,
+        // pax#117: one column left, a pending wrap cleared too,
         // as the measured VT does (notes/px59/vt2.rows, wrap-BS); pax#21
         // only cleared the wrap.
         hide()

@@ -4676,7 +4676,7 @@ pub fn take_tty(steal: bool) -> u64 {
 /// it, or (`steal`) from the session that does, which loses it; its own
 /// group is `t`'s foreground group. Its own terminal: 0. A process that
 /// leads no session, or has another terminal: EPERM (measured on a pty).
-/// pax#342 (R-px111-9): a steal signals nobody (measured: the old
+/// pax#342: a steal signals nobody (measured: the old
 /// session's foreground group and the thief hear nothing; pax#72 sent the
 /// old group SIGHUP and SIGCONT here, from a recording whose `R:CONT,R:HUP`
 /// was the thief's own TIOCNOTTY, heard under R's inherited tag).

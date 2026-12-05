@@ -170,7 +170,7 @@ pax_serial_log_count:
 pax_serial_log:
         .zero 65536
 
-/* pax#416 (R-px129-15): COM1's transmit ring, kernel/serial's: `put` adds a
+/* pax#416: COM1's transmit ring, kernel/serial's: `put` adds a
    byte and moves what the UART's FIFO takes; the THRE interrupt moves the
    rest; a full ring drops (counted). Its head and tail are kernel/serial's
    module words. 64 KiB: about 5.7 s of a 115200 line. */

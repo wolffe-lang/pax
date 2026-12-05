@@ -13,7 +13,7 @@
 //! lowest free number is taken at the open of `/dev/ptmx` (or
 //! `/dev/pts/ptmx`); the slave is locked until TIOCSPTLCK 0 (unlockpt),
 //! owned by the opener's file-system ids, 0600 (devpts' defaults with
-//! no options, R-px111-1: PAX has no tty group). The slave's name goes
+//! no options: PAX has no tty group). The slave's name goes
 //! with the master's last close; the record and its frames when both
 //! ends are closed (`/proc/sys/kernel/pty/nr` counts the records).
 //!
@@ -22,10 +22,10 @@
 //! empty, and answers -EIO once every slave descriptor that was opened
 //! is closed (what is left first; a slave never opened: it waits); the
 //! master's write takes what fits in IQ (20480 bytes with the line
-//! discipline's ring, R-px111-6) and waits or answers -EAGAIN when full;
+//! discipline's ring) and waits or answers -EAGAIN when full;
 //! keys that signal are raised for the slave's foreground group at once.
 //! The slave's write goes through OPOST/ONLCR into OQ, waiting while it
-//! is full or IXON holds it (R-px111-2). The master's last close hangs
+//! is full or IXON holds it. The master's last close hangs
 //! the slave up: the controlling process hears SIGHUP and SIGCONT, the
 //! session loses the terminal, the slave reads end of file and every
 //! other call is -EIO (kernel/console's `hang`, kernel/sched's
@@ -42,7 +42,7 @@
 //! -ENOTTY when no session holds it), FIONREAD (OQ's bytes), TIOCOUTQ
 //! (0), TCFLSH (TCIFLUSH discards OQ, TCOFLUSH nothing), TCSBRK (0),
 //! TIOCNOTTY and TIOCSCTTY -ENOTTY; everything else refused by name,
-//! packet mode (TIOCPKT) among them (R-px111-3, -8).
+//! packet mode (TIOCPKT) among them.
 //!
 //! Written from pty(7), pts(4), ioctl_tty(2) and its TIOC*(2const)
 //! pages, termios(3), posix_openpt(3), grantpt(3), unlockpt(3),

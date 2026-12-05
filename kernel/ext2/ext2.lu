@@ -11,7 +11,7 @@
 //! special_inodes.rst, dynamic.rst), allowed as documentation, and
 //! black-box runs of e2fsprogs 1.47.0 (`mkfs.ext2`, `e2fsck -fn`,
 //! `debugfs`) and of Linux 7.2.8's ext4 driver mounting ext2 on QEMU
-//! (`notes/px63/`). Clean-room (ruling #22): no e2fsprogs source, no
+//! (`notes/px63/`). Clean-room: no e2fsprogs source, no
 //! kernel's `fs/ext2` or `fs/ext4`, no other file system's source.
 //!
 //! **The volume** (`mount`): the superblock at byte 1024 (block 1 of a
@@ -49,7 +49,7 @@
 //! a journalled volume `clean` while it is mounted and after a power cut,
 //! measured), and from then on every change to metadata goes through the
 //! running transaction (`dirty`; file data, `wrote`, does not: data=
-//! ordered, R-px68-1); `sync` commits, and `boundary` commits at a call's
+//! ordered); `sync` commits, and `boundary` commits at a call's
 //! start when the transaction is large; the unmount commits, checkpoints,
 //! empties the log and clears needs_recovery. A block freed by the
 //! running transaction is revoked when it was logged since the last

@@ -85,7 +85,7 @@ fn canonical(v: u64) -> bool {
     v < 0x0000800000000000 || v >= 0xffff800000000000
 }
 
-/// Whether user_regs_struct word `i` may hold `v` (R-px102-3: what PAX can
+/// Whether user_regs_struct word `i` may hold `v` (what PAX can
 /// hand back to ring 3). Selectors are Linux's 0x33 and 0x2b; the data
 /// selectors and GS base stay zero; a non-canonical rip or rsp would
 /// fault in the kernel at IRETQ, and fs_base is a user address.

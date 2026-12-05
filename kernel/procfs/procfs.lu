@@ -34,7 +34,7 @@
 //!   mask in hex, as wide as the started processors need and in groups of
 //!   eight digits from the right, `Cpus_allowed_list` as `online`; `1` and
 //!   `0` with one processor) and one memory node.
-//!   The capability sets (pax#52, ruling #75 R9): PAX keeps none — a
+//!   The capability sets (pax#52): PAX keeps none — a
 //!   process is root by its ids, not by capability — and prints what
 //!   Linux prints for a process with the same ids (kernel/cred's `cap`).
 //! - pax#52: `/proc/self/setgroups` and `/proc/<pid>/setgroups`: `allow`
@@ -45,7 +45,7 @@
 //!   default; glibc's malloc reads it).
 //! - pax#61: `/proc/sys/fs/protected_hardlinks`, `protected_symlinks`,
 //!   `protected_regular`, `protected_fifos`: `1` each, root's, mode 0644 (measured)
-//!   (`proc_sys_fs(5)`; ruling #75 R7: on and fixed; kernel/files acts
+//!   (`proc_sys_fs(5)`: on and fixed; kernel/files acts
 //!   on the first three, and PAX makes no FIFO for the fourth).
 //! - `/sys/fs/cgroup/cgroup.controllers`: `cpu` — fixed: the one
 //!   controller whose file lobo reads (Linux's lists every controller
@@ -161,7 +161,7 @@ pub const ENTRIES: u64 = 69
 /// No entry.
 pub const NONE: u64 = 69
 /// pax#61: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
-/// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
+/// `_symlinks`, `_regular` and `_fifos` (on, fixed).
 const PROTECTED: u64 = 22
 /// pax#64: `/proc/sys/net`, `/proc/sys/net/ipv4` and its
 /// `ip_unprivileged_port_start`; `/proc/self/cmdline` and `environ`.
@@ -221,7 +221,7 @@ const SYSCLASS: u64 = 51
 const SYSCLASSBLOCK: u64 = 52
 /// pax#342: `/proc/sys/kernel/pty` and its `nr` (the ptys open, kernel/pty's
 /// count) and `max` (256, PAX's bound: R-px111-4; Linux's is 4096 and
-/// root's to change), fixed entries (R-px111-5).
+/// root's to change), fixed entries.
 const PTYDIR: u64 = 53
 const PTYNR: u64 = 54
 const PTYMAX: u64 = 55

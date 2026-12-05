@@ -35,7 +35,7 @@
 //! `ESC [ 24 ~`, Shift+F1-F10 the VT's F11-F20 (`ESC [ 23 ~` to `ESC [ 34
 //! ~`), Ctrl the same as none, any Alt or Shift with Ctrl nothing; left
 //! Alt with a printable key sends ESC before it, including with Shift;
-//! right Alt is tracked and adds nothing (R-px59-2: the VT's
+//! right Alt is tracked and adds nothing (the VT's
 //! AltGr enters a character by its code, not served); the keypad's
 //! digits and point give nothing. `irq` takes
 //! both vectors and acknowledges the 8259 (kernel/timer's `eoi`); both
@@ -122,7 +122,7 @@
 //! a slave's echo and output go into its pty's OQ for the master, and the
 //! master's bytes wait in IQ until the line discipline takes them
 //! (`feed`). A pty starts with Linux's pty's settings, IXON included, and
-//! honours it (R-px111-2); the console keeps IXON clear. Its
+//! honours it; the console keeps IXON clear. Its
 //! foreground group's signals are raised in the master's write
 //! (`pty_signals`); a hung-up slave reads end of file and answers -EIO.
 //!
@@ -1092,7 +1092,7 @@ pub fn signal_keys() -> u64 {
 /// they are dropped and counted: a serial terminal answers for itself
 /// (two answers would reach the program), and pelt, once answered,
 /// asks before every prompt, so an answer at boot would change every
-/// session typed over COM1 (R-px59-4). kernel/user calls this after
+/// session typed over COM1. kernel/user calls this after
 /// every write to the console; `readable` and `read` too. True when
 /// bytes were typed (a waiting reader to wake).
 pub fn answered() -> bool {

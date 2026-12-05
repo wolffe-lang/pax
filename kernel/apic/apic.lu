@@ -31,7 +31,7 @@
 //! register (bit 8: software enable), 0x350 LVT LINT0; pax#236's tick
 //! (kernel/timer) 0x320, 0x380, 0x390, 0x3e0 and the EOI 0xb0.
 //!
-//! **x2APIC at the handover (pax#236, R-px76-7 A).** A firmware may hand
+//! **x2APIC at the handover (pax#236).** A firmware may hand
 //! over with IA32_APIC_BASE's EXTD (bit 10) set beside EN (bit 11): x2APIC
 //! mode, where the MMIO page is not decoded and the same registers are
 //! MSRs 0x800 + offset / 16 (SDM vol. 3A §11.12.1, Table 11-6), the ID

@@ -1066,7 +1066,7 @@ pub fn close(a: u64, fd: u64) -> u64 {
 
 /// pax#342: a descriptor of pty `m`'s slave, its node `n` (/dev/pts/N or
 /// /dev/tty's), opened with `flags`: -ENOENT once the name is gone, -EIO
-/// while locked (measured; R-px111-7: a refused open changes nothing),
+/// while locked (measured: a refused open changes nothing),
 /// and without O_NOCTTY the caller's controlling terminal when it leads
 /// a session that has none (kernel/sched's `open_tty_of`).
 fn pty_slave_open(a: u64, m: u64, n: u64, flags: u64) -> u64 {
@@ -3897,7 +3897,7 @@ fn child_named(d: u64, s: u64, n: u64) -> u64 {
             return T_DSP << T_SHIFT // pax#35: only with the device, as Linux without a card
         }
         if comp_is(s, n, "mouse0") && mouse.started() {
-            return T_MOUSE << T_SHIFT // pax#325: from the first pointer's arrival on (R-px109-3)
+            return T_MOUSE << T_SHIFT // pax#325: from the first pointer's arrival on
         }
         if comp_is(s, n, "ptmx") {
             return (T_PTS << T_SHIFT) | PTS_DEVPTMX // pax#342: devtmpfs' 5:2
@@ -4334,7 +4334,7 @@ const MAY_R: u64 = 4
 /// `faccessat` and `faccessat2` without AT_EACCESS — have all of `want`
 /// (MAY_R, MAY_W, MAY_X) of node `n`?
 ///
-/// Privileged is that user id 0 (ruling #75 R9: file-system user id 0
+/// Privileged is that user id 0 (file-system user id 0
 /// for files): it reads and writes anything and searches every
 /// directory, and executes what is not a directory only where some
 /// execute bit is set. Anyone else is given exactly ONE class, chosen
@@ -4363,7 +4363,7 @@ fn may(a: u64, who: u64, n: u64, want: u64) -> bool {
 
 /// pax#61: the owner-or-privileged test (`chmod(2)`, `utimensat(2)`'s
 /// explicit times): the process's file-system user id is node `n`'s
-/// owner, or 0 (ruling #75 R9). Not a class rule: no mode bit is read.
+/// owner, or 0. Not a class rule: no mode bit is read.
 fn owns(a: u64, n: u64) -> bool {
     let u = cred.uid(a, cred.FS)
     u == 0 || u == n_owner(a, n, 0)
@@ -4704,7 +4704,7 @@ pub fn openat(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64, mode: u64) -> 
         }
         let m = pty.create(a)
         if m >= pty.PTYS {
-            return neg(ENOSPC) // as Linux past /proc/sys/kernel/pty/max (measured), R-px111-4
+            return neg(ENOSPC) // as Linux past /proc/sys/kernel/pty/max (measured)
         }
         let fd = open_new(a, 0, K_PTM, n | PTS_MASTER | m, flags)
         if fd >= 0x8000000000000000 {
@@ -5889,7 +5889,7 @@ fn running(n: u64) -> bool {
 /// last link not followed; -EACCES for what is no regular file of the
 /// tree (a directory, a device, a file of /proc, a socket's name); the
 /// class's execute bit (pax#59: root's is any of the three; set-ID bits
-/// are not honoured, ruling #75 R5); -ETXTBSY while it is open for
+/// are not honoured); -ETXTBSY while it is open for
 /// writing; then an open file of it (-ENFILE when the table is full),
 /// O_RDONLY and O_EXE, the directory it was found in recorded (pax#81's
 /// rules: the descriptor's own when it was reached through an fd/ entry
@@ -6294,7 +6294,7 @@ fn bytes_are(p: u64, n: u64, s: str) -> bool {
 /// MS_REMOUNT then remounts it (`remount_at`); a bind, a move or a
 /// propagation change is refused by name, -EINVAL; a target that is no
 /// directory -ENOTDIR; the type `ext2` (a volume) or `tmpfs` (a
-/// directory of the memory's, R-px67-1), any other -ENODEV (`proc`,
+/// directory of the memory's), any other -ENODEV (`proc`,
 /// `sysfs` and `devtmpfs`, mounted once at boot here, refused by name,
 /// -EINVAL); the source of an ext2 mount is walked (pax#168: a block
 /// device's node, by any path to it, is its disk or partition, as Linux
@@ -7546,7 +7546,7 @@ fn n_mode(n: u64) -> u64 {
     }
     if t == T_PTS {
         // pax#342 (measured): /dev/ptmx 0666, devpts' ptmx 0000, its
-        // directory 0755, a slave 0600 (devpts' defaults, R-px111-1),
+        // directory 0755, a slave 0600 (devpts' defaults),
         // /dev/tty naming a pty /dev/tty's
         let w = pts_what(n)
         return if w == PTS_DIR { MODE_DIR } else if w == PTS_PTMX { MODE_NULL & S_IFMT } else if w == PTS_SLAVE { (MODE_NULL & S_IFMT) | 0x180 } else { MODE_NULL }
@@ -8364,7 +8364,7 @@ pub fn getdents(a: u64, pml4: u64, fd: u64, buf: u64, count: u64) -> u64 {
 // is K_BLK, an open file with an offset like a file's. Its I/O is raw: a
 // read or a write goes to the device in whole sectors through kernel/block's
 // bounce frame (up to eight at a time: a 4 KiB piece of the device), any
-// length at any offset (R-px79-4, recommended and implemented, not decided:
+// length at any offset (recommended and implemented, not decided:
 // the guest's answers, measured on Linux 7.3.0: a 100-byte read at offset 3
 // answers 100; a read across the end is short and one at the end 0; a write
 // across the end is short, one at or past it -ENOSPC; lseek outside 0 to the
