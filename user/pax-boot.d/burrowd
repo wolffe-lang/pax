@@ -4,7 +4,7 @@
 # pid 1 runs each file of /etc/pax-boot.d before its first prompt, after the
 # kernel's wait for the network (/bin/init on an installed system, which
 # /bin/login as pid 1 execs; the live entry on the stick). This
-# one makes the host key at the first boot, when there is none (R-px112-8:
+# one makes the host key at the first boot, when there is none (with
 # burrow-keygen, from /dev/urandom), shows its fingerprint on the console at
 # every boot, and starts burrowd in a loop that starts it again when it
 # ends: a second later, or, while it refuses to start (exit 1: its reason is

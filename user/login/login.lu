@@ -1,5 +1,5 @@
-//! login — the console's login (pax#324, P5 lane U8's second half; ruling #75
-//! R8's place, beside `su`).
+//! login — the console's login (pax#324, the second half of the users
+//! campaign's U8, beside `su`).
 //!
 //! pax#466: the installed system's pid 1 is /bin/init (user/init), which
 //! starts this program in a session of its own, the console its
@@ -7,7 +7,7 @@
 //! itself with the account's shell, so the shell leads that session and
 //! its `exit` is a logout. From pax#324 to pax#466 `/etc/pax-run` named
 //! `/bin/login` and the shell was pid 1. The dev and release
-//! images keep ruling #75 R2's root shell, and the live stick its root
+//! images keep their root shell, and the live stick its root
 //! entry (user/usb-login.sh). Run as root, from init, /etc/pax-run or a
 //! shell.
 //! **Enforced for honest programs; not a boundary against an attacker**
@@ -29,7 +29,7 @@
 //!   console never says which accounts exist. The fifth failure: `Maximum
 //!   number of tries exceeded (5)`; 60 s from the start: `Login timed out
 //!   after 60 seconds.`. An empty name asks the name again.
-//! - **The first-boot rule** (as R-px106-9 has it): while no
+//! - **The first-boot rule**: while no
 //!   account that can reach root has a password PAX can check (root itself
 //!   and every member of group `sudo`; every line locked, or no file at
 //!   all), the name `root` is let in with no password, and one line says

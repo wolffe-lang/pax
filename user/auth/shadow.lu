@@ -114,7 +114,7 @@ fn shadow_root_reachers(ptext: str, gtext: str) -> List[str] {
 }
 
 /// Whether an account that can reach root (shadow_root_reachers) has a password PAX can check: the
-/// first-boot rule (as R-px106-9 has it): while none has, login admits root with no
+/// first-boot rule: while none has, login admits root with no
 /// password and says so. A password on any other account (lobo's, say) leaves the door open.
 fn shadow_root_door_shut(stext: str, ptext: str, gtext: str) -> bool {
     for name in shadow_root_reachers(ptext, gtext) {

@@ -22,7 +22,7 @@
 //!   when it is as shipped, kept when the user changed it;
 //! - every other path, and /home and /root whole, never touched;
 //! - /etc/passwd and /etc/group stay the user's, with any system account
-//!   the new image adds that they lack appended, and (pax#324, R-px106-6 B3)
+//!   the new image adds that they lack appended, and (pax#324)
 //!   the installer's user (uid 1000) made a member of group sudo (gid 27):
 //!   the line appended, or the name added to its members, or nothing;
 //! - /etc/shadow (pax#324) is never touched once it is there; an install that
@@ -79,7 +79,7 @@ struct UpPlan {
     bytes: int,
     largest: int,
     paths: int,
-    // R-px93-9: [path, sha256, size] of each generated file's installer text, for the new manifest.
+    // [path, sha256, size] of each generated file's installer text, for the new manifest.
     gen: List[List[str]],
 }
 
@@ -234,7 +234,7 @@ fn has(xs: List[str], x: str) -> bool {
     false
 }
 
-/// R-px93-9: the manifest source line of an upgrade that records each
+/// The manifest source line of an upgrade that records each
 /// generated file's installer text (a fresh install's rows are its texts).
 const GEN_RECORDED: str = " (generated rows: the installer's texts)"
 
@@ -544,7 +544,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         for u in users { t += "{u}\n" }
         (mut p.texts).push(["/etc/passwd", t, "accounts appended"])
     }
-    // pax#324 (R-px106-6 B3): the installer's user, uid 1000 by /etc/passwd, in group sudo (gid 27):
+    // pax#324: the installer's user, uid 1000 by /etc/passwd, in group sudo (gid 27):
     // the line appended, or the user added to its members, or nothing when they are one; every other
     // line as it was. gid 27 held by another group, or a sudo line at another gid, refuses the upgrade
     // by name (the file is the user's).
@@ -573,9 +573,9 @@ fn upgrade_main(o: Options, work: str) -> int {
     }
     // pax#324: /etc/shadow is never touched once it is there (never read, written or listed: no
     // manifest names it). An install that has none, every install made before pax#324, gets one,
-    // one locked line for each account of its /etc/passwd as the upgrade leaves it (R-px106-1:
-    // root's, 0600), so its console login admits root with no password until one is set
-    // (R-px106-2's first-boot rule).
+    // one locked line for each account of its /etc/passwd as the upgrade leaves it (root's,
+    // 0600), so its console login admits root with no password until one is set
+    // (the first-boot rule).
     var shadow_new = ""
     if !fs_exists("{TARGET_ROOT}/etc/shadow") {
         var t = have_passwd

@@ -1,9 +1,9 @@
-//! su — run a shell as another user (pax#65, P5 lane U6; pax#324, passwords;
-//! ruling #75 R8).
+//! su — run a shell as another user (pax#65, the users campaign's U6; pax#324,
+//! passwords).
 //!
 //! Run by root, PAX's `su` becomes the user it names with no question;
-//! run by anyone else it asks for THAT user's password (pax#324: ruling #75
-//! R1's scrypt, from /etc/shadow, through user/auth), one try, as Linux's
+//! run by anyone else it asks for THAT user's password (pax#324: scrypt,
+//! from /etc/shadow, through user/auth), one try, as Linux's
 //! does. Since pax#324 it is installed set-user-ID root (04755, Ubuntu's
 //! mode: set-ID execution is honoured since pax#311), so after the right
 //! password it can become the user: the groups, then the group ids, then
@@ -68,7 +68,7 @@
 //! **What this one does not do, by name:** no PAM, so none of what
 //! Ubuntu's PAM adds (`MAIL`, `LANG`, `/etc/environment`'s `PATH`, the
 //! umask from `pam_umask`; the delay is this program's own); no `setsid` with `-c` (PAX has
-//! one session; job control is ruling #79's track); no parent left
+//! one session; job control is a later change's); no parent left
 //! waiting: Linux's `su` stays as the shell's parent to close its PAM
 //! session and passes the shell's status on (`Terminated` and 143 for a
 //! shell killed by SIGTERM), where this one REPLACES itself with the

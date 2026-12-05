@@ -89,7 +89,7 @@
                         rate first measured against CLOCK_MONOTONIC
                         over half a second (`volcost: tsc T per S us`)
      mounts term WAIT PROG [ARG...]
-                        R-px67-4's measurement: PROG started as a child
+                        the end's measurement: PROG started as a child
                         (the console its descriptors), WAIT seconds later
                         sent SIGTERM, its end waited for up to 10 s
                         (waitpid WNOHANG every millisecond, the

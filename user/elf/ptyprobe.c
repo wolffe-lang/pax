@@ -2422,7 +2422,7 @@ static int drive(void) {
 }
 
 /* Linux only (root): the errno past /proc/sys/kernel/pty/max. Not part of
- * the compared transcript (PAX's bound is its own: R-px111-4). */
+ * the compared transcript (PAX's bound is its own). */
 static int max_mode(void) {
     char old[32] = "";
     int fd = open("/proc/sys/kernel/pty/max", O_RDWR);

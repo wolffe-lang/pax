@@ -1599,7 +1599,7 @@ static void regs2_rows(void) {
 }
 /* A debugger restores what it read: a live tracee that set fs_base through
    arch_prctl, GETREGS then SETREGS of the same image must succeed and
-   change nothing (R-px102-3's condition). */
+   change nothing (the named limits' condition). */
 static void regs2_roundtrip(void) {
     getregs();
     r.rip = SYSCALL; r.rax = 158; r.rdi = 0x1002; r.rsi = 0x402000; r.orig_rax = ~0UL;

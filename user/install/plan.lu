@@ -167,7 +167,7 @@ struct Wipe { phase: str, ranges: List[List[int]], why: str }
 /// old partition 1 began at sector 2048, so its file system's first
 /// sectors lay exactly there, and Limine's bios-install refused a BIOS
 /// boot partition holding a recognised file system (2026-10-31).
-/// R-px86-1: also the first and last MiB of partitions 1 and 2 (an old
+/// Also the first and last MiB of partitions 1 and 2 (an old
 /// signature at either end of a partition is what a probe reads), the
 /// first MiB outside the primary table and the log (an old ISO 9660
 /// descriptor at byte 32768 made Limine take the disk for an isohybrid

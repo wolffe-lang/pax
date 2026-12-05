@@ -293,7 +293,7 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
     if burrowd.len > 0 {
         replace_config(tree, attrs, BURROWD_CONFIG, installed_burrowd_config(burrowd))?
     }
-    // pax#324 (R-px106-6 B3): the user in group sudo (gid 27), as Ubuntu's installer makes its first user.
+    // pax#324: the user in group sudo (gid 27), as Ubuntu's installer makes its first user.
     let groups = sudo_member(account_table(group, p.user, true)?, p.user) else |_| { return invalid }
     replace_config(tree, attrs, "/etc/group", groups)?
     let shadow_text = if shadow.len > 0 then shadow else locked_shadow(accounts, today())
