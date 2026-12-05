@@ -345,7 +345,8 @@ pub fn sigprocmask(how: u64, set: u64, oldset: u64, size: u64) -> u64 {
     if size != 8 { return NEG_EINVAL }
     let (w, saved) = sched.mm_restart()
     if w == 0 { return NEG_EINTR }
-    let (result, changed) = sigprocmask_held(how, set, oldset)
+    let (result, mask, changed) = sigprocmask_held(how, set, oldset)
+    if changed { sched.set_self_sigmask(mask) }
     sched.mm_give(w, saved)
     // Klock has not been given: publish the changed mask to peers only
     // after releasing the caller word, without a notification gap.
@@ -355,13 +356,13 @@ pub fn sigprocmask(how: u64, set: u64, oldset: u64, size: u64) -> u64 {
 
 /// The caller word is already held; every pointer and mask fact is fresh
 /// after the entry wait. Return notification intent, never perform a handoff.
-fn sigprocmask_held(how: u64, set: u64, oldset: u64) -> (u64, bool) {
+fn sigprocmask_held(how: u64, set: u64, oldset: u64) -> (u64, u64, bool) {
     let pml4 = paging.live()
     let old = sched.self_sigmask()
     var m = old
     if set != 0 {
         if !uaccess.readable(pml4, set, 8) {
-            return (NEG_EFAULT, false)
+            return (NEG_EFAULT, 0, false)
         }
         let v = uaccess.get64(pml4, set)
         let h = how & 0xffffffff
@@ -372,20 +373,17 @@ fn sigprocmask_held(how: u64, set: u64, oldset: u64) -> (u64, bool) {
         } else if h == SIG_SETMASK {
             m = v
         } else {
-            return (NEG_EINVAL, false)
+            return (NEG_EINVAL, 0, false)
         }
         m = m & !UNBLOCKABLE
     }
     if oldset != 0 {
         if !uaccess.writable(pml4, oldset, 8) {
-            return (NEG_EFAULT, false)
+            return (NEG_EFAULT, 0, false)
         }
         uaccess.put(pml4, oldset, old, 8)
     }
-    if m != old {
-        sched.set_self_sigmask(m)
-    }
-    (0, m != old)
+    (0, m, m != old)
 }
 
 /// `rt_sigaction(sig, act, oldact, sigsetsize)`: the kernel's `struct
