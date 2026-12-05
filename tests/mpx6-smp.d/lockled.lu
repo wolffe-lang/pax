@@ -97,7 +97,7 @@ const MMO: u64 = 31 // fifteen words: the waits off the lock, their cycles, the 
 // read, the fallbacks to a wait under the lock; amendment 12: the tries refused after a wait, those that took a word
 // other than the one waited for, and the word of the last busy try; amendment 13: the entries served at rounds 1-4, the
 // tries after a wait not served, the deferrals to another thread's reservation and the stale reservations healed
-const CPU_WORDS: u64 = 164 // eleven ten-word rows plus fifty-four private words: 1312 bytes
+const CPU_WORDS: u64 = 166 // eleven ten-word rows plus fifty-six private words: 1328 bytes
 // Private pending roots and counters use previously unused row padding.
 const BUILD_ROOT: u64 = 46
 const BUILD_WORD: u64 = 47
@@ -107,7 +107,9 @@ const BUILD_BAD: u64 = 50
 const BUILD_ARG_ALLOC: u64 = 51
 const BUILD_ARG_FREE: u64 = 52
 const BUILD_OFF: u64 = 53
-const PER_PAGE: u64 = 3 // processors to a page (3936 bytes)
+const OBS_ACTIVE: u64 = 54 // only frameaudit.text, under klock with no mm word on entry/exit
+const OBS_CYC: u64 = 55 // non-memory mm acquisition cycles inside that observer scope
+const PER_PAGE: u64 = 3 // processors to a page (3984 bytes)
 pub const PAGES: u64 = 22 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
@@ -395,13 +397,26 @@ pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
     if k < 4 {
         add(own(c, MMS + k), spin) // amendment 11: the spin, by the class of the call it was made in
     }
+    // Keep gross accounting above unchanged. Only the lexical test observer
+    // contributes here; an ordinary open/stat/copy of the same class does not.
+    if k != 1 && k < 4 && rd(own(c, OBS_ACTIVE)) != 0 {
+        if !kernel_owned(c) {
+            note(c, 8, MM, rd(own(c, OBS_ACTIVE)))
+        } else {
+            add(own(c, OBS_CYC), spin)
+        }
+    }
     if rd(own(c, MMN)) == 1 {
         wr(own(c, HCALL), rd(own(c, CALL)))
     }
     if rd(row(c, MM, LONGWAIT)) > before {
         wr(own(c, LWCALL), rd(own(c, CALL)))
         // the holder's call read as the wait ends: the call it held the word in, unless it has taken another since
-        let h = if holder != 0 && holder <= MAXCPU { (holder << 32) | rd(own(holder - 1, HCALL)) } else { 0 }
+        let h = if holder != 0 && holder <= MAXCPU {
+            holder << 32 | rd(own(holder - 1, HCALL))
+        } else {
+            0
+        }
         wr(own(c, LWHOLD), h)
     }
 }
@@ -678,6 +693,7 @@ pub fn at_release(c: u64) {
     if d() == 0 || c >= MAXCPU || !checked() {
         return
     }
+    if rd(own(c, OBS_ACTIVE)) != 0 { note(c, 8, MM, rd(own(c, OBS_ACTIVE))) }
     let t = top(rd(own(c, HELD)))
     if t < WORDS && rd(own(c, VKIND)) == 0 {
         note(c, 3, WORDS, t)
@@ -690,6 +706,7 @@ pub fn at_release_call(c: u64) {
     if d() == 0 || c >= MAXCPU || !checked() {
         return
     }
+    if rd(own(c, OBS_ACTIVE)) != 0 { note(c, 8, MM, rd(own(c, OBS_ACTIVE))) }
     let mm: u64 = 1 << MM
     let held = rd(own(c, HELD))
     let rest = held & !mm
@@ -1005,4 +1022,34 @@ pub fn count(c: u64, w: u64, i: u64) -> u64 {
         return 0
     }
     rd(row(c, w, i))
+}
+
+
+/// The test frame-audit wrapper alone enters this non-nested scope.
+/// Klock and IF stay held; no caller mm word is retained across the wrapper.
+pub fn observer_begin() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || !checked() { return }
+    if !kernel_owned(c) || rd(own(c, MMN)) != 0 || rd(own(c, OBS_ACTIVE)) != 0 {
+        note(c, 8, MM, rd(own(c, OBS_ACTIVE)))
+        return
+    }
+    wr(own(c, OBS_ACTIVE), 1)
+}
+
+/// Every return from the audit's private inner body crosses this close.
+pub fn observer_end() {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU || !checked() { return }
+    if !kernel_owned(c) || rd(own(c, MMN)) != 0 || rd(own(c, OBS_ACTIVE)) != 1 {
+        note(c, 8, MM, rd(own(c, OBS_ACTIVE)))
+    }
+    wr(own(c, OBS_ACTIVE), 0)
+}
+
+/// Cumulative non-memory observer cycles and its active flag, read while
+/// klock serializes the reader with every observer wrapper.
+pub fn observer_stat(c: u64, which: u64) -> u64 {
+    if d() == 0 || c >= MAXCPU { return 0 }
+    if which == 0 { rd(own(c, OBS_CYC)) } else { rd(own(c, OBS_ACTIVE)) }
 }

@@ -688,6 +688,11 @@ fn rank_report(c: u64) {
     log.put("testwords: LOCK-RANK cpu ")
     log.dec(c as int)
     // stage 3a, unit 2: kinds 5 (h: the space's PML4) and 6 (no word) name no held word
+    if k == 8 {
+        log.put(" violated the frame-audit observer scope")
+        log.end()
+        panic.fail("test observer: invalid frame-audit lifetime, cpu ", c)
+    }
     if k == 7 {
         log.put(" violated pending exec ownership: context ")
         log.hex(w)
@@ -986,6 +991,8 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     }
     // amendment 11: the mm class's spin by the class of the call it was made in, and the memory calls' entries' waits
     // off the kernel lock, each summed over the processors (the longest and the most rounds the largest)
+    var observer_cycles: u64 = 0
+    var observer_active: u64 = 0
     var sp0: u64 = 0
     var sp1: u64 = 0
     var sp2: u64 = 0
@@ -1007,6 +1014,8 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     var q: u64 = 0
     while q < MAXCPU && (q == 0 || q < ipi.count()) {
         sp0 += lockled.mm_spin(q, 0)
+        observer_cycles += lockled.observer_stat(q, 0)
+        observer_active += lockled.observer_stat(q, 1)
         sp1 += lockled.mm_spin(q, 1)
         sp2 += lockled.mm_spin(q, 2)
         sp3 += lockled.mm_spin(q, 3)
@@ -1034,6 +1043,9 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " fault "), sp2)
     n = put_dec(base, put_s(base, n, " exec "), sp3)
     n = put_dec(base, put_s(base, n, " other "), sp0)
+    n = put_b(base, n, 10)
+    n = put_dec(base, put_s(base, n, "mmobserver nonmem "), observer_cycles)
+    n = put_dec(base, put_s(base, n, " active "), observer_active)
     n = put_b(base, n, 10)
     n = put_dec(base, put_s(base, n, "mmoff waits "), ow)
     n = put_dec(base, put_s(base, n, " cycles "), oc)
