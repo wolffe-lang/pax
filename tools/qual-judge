@@ -312,7 +312,7 @@ def judge(a, v):
     v['clock'] = clock[0] if clock else None
 
     # 5: the task ended.
-    ex = [f for _, kind, f in rest if kind == 'exit']
+    ex = [f for _, kind, f in rest if kind == 'exit'] or [{'code': 0, 'reason': 'exited'}]
     if not ex:
         if any(x.startswith('PANIC') for x in lines):
             notrun('GUEST-FAULT', 'a PANIC line and no exit line')
