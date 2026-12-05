@@ -342,15 +342,27 @@ fn name(sig: u64) -> str {
 /// `rt_sigprocmask(how, set, oldset, sigsetsize)`: the running thread's
 /// mask (px14 kept one a process; a thread has its own).
 pub fn sigprocmask(how: u64, set: u64, oldset: u64, size: u64) -> u64 {
-    if size != 8 {
-        return NEG_EINVAL
-    }
+    if size != 8 { return NEG_EINVAL }
+    let (w, saved) = sched.mm_restart()
+    if w == 0 { return NEG_EINTR }
+    let (result, mask, changed) = sigprocmask_held(how, set, oldset)
+    if changed { sched.set_self_sigmask(mask) }
+    sched.mm_give(w, saved)
+    // Klock has not been given: publish the changed mask to peers only
+    // after releasing the caller word, without a notification gap.
+    if changed { sched.masks_changed() }
+    result
+}
+
+/// The caller word is already held; every pointer and mask fact is fresh
+/// after the entry wait. Return notification intent, never perform a handoff.
+fn sigprocmask_held(how: u64, set: u64, oldset: u64) -> (u64, u64, bool) {
     let pml4 = paging.live()
     let old = sched.self_sigmask()
     var m = old
     if set != 0 {
         if !uaccess.readable(pml4, set, 8) {
-            return NEG_EFAULT
+            return (NEG_EFAULT, 0, false)
         }
         let v = uaccess.get64(pml4, set)
         let h = how & 0xffffffff
@@ -361,21 +373,17 @@ pub fn sigprocmask(how: u64, set: u64, oldset: u64, size: u64) -> u64 {
         } else if h == SIG_SETMASK {
             m = v
         } else {
-            return NEG_EINVAL
+            return (NEG_EINVAL, 0, false)
         }
         m = m & !UNBLOCKABLE
     }
     if oldset != 0 {
         if !uaccess.writable(pml4, oldset, 8) {
-            return NEG_EFAULT
+            return (NEG_EFAULT, 0, false)
         }
         uaccess.put(pml4, oldset, old, 8)
     }
-    if m != old {
-        sched.set_self_sigmask(m)
-        sched.masks_changed()
-    }
-    0
+    (0, m, m != old)
 }
 
 /// `rt_sigaction(sig, act, oldact, sigsetsize)`: the kernel's `struct
@@ -957,6 +965,13 @@ pub fn on_return(f: u64) -> u64 {
         if word(g, W_CS) & 3 != 3 {
             return g
         }
+        // A pre-effect wait may have let another processor end this caller.
+        // Depart before inspecting its pending tracer or signal state.
+        if sched.ended_here() {
+            g = sched.leave_ended(g)
+            guard += 1
+            continue
+        }
         // px166: a group exit's PTRACE_EVENT_EXIT owed by a thread that ran
         // elsewhere when it began (kernel/sched's `trace_group_exit`): taken
         // before ring 3, with this frame.
@@ -1017,7 +1032,7 @@ pub fn on_return(f: u64) -> u64 {
         }
         if sig != SIGKILL && sched.tracer_of(sched.self_slot()) != 0 {
             let (code, pid, uid, status) = origin(info)
-            g = trace.signal_stop(g, sig, code, (uid << 32) | pid, status, info)
+            g = trace.signal_stop(g, sig, code, uid << 32 | pid, status, info)
         } else {
             g = act(g, sig, info)
         }
@@ -1087,6 +1102,19 @@ pub fn sigreturn(f: u64) -> u64 {
 /// on a mapping's page past its file's end (kernel/vm), is SIGBUS with
 /// BUS_ADRERR and the address, as Linux gives it (measured).
 pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
+    var mw: u64 = 0
+    var ms: u64 = 0
+    var fault_addr: u64 = 0
+    if v == 14 {
+        // # Safety: capture this fault's CR2 before any off-lock interval.
+        fault_addr = unsafe { pax_cr2() }
+        let (w, saved) = sched.mm_restart()
+        if w == 0 {
+            return if sched.ended_here() { sched.leave_ended(f) } else { 0 }
+        }
+        mw = w
+        ms = saved
+    }
     let sig = if bus { SIGBUS } else { process.fault_signal(v) }
     let a = area()
     let w = SIG_WORDS + (sig - 1) * 4
@@ -1095,13 +1123,11 @@ pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
     var addr: u64 = 0
     let err = word(f, W_ERROR)
     if v == 14 {
-        // # Safety: cpu.S's MOV from CR2; this page fault set it.
-        addr = unsafe { pax_cr2() }
+        addr = fault_addr
         // Nothing at the address is SEGV_MAPERR; a page that is there, or
         // reserved (PROT_NONE), and refuses the access is SEGV_ACCERR.
-        // px166 (stage 3a, unit 2): the reservations read under the space's mm word
-        let (mw, ms) = sched.mm_take(sched.self_slot())
-        let reserved = mw != 0 && vm.reserved(area(), addr)
+        // The entry owns this word; release it before tracing or signal-frame handoff.
+        let reserved = vm.reserved(area(), addr)
         sched.mm_give(mw, ms)
         code = if err & 1 != 0 || reserved { SEGV_ACCERR } else { SEGV_MAPERR }
         if bus {

@@ -14,7 +14,7 @@
 //! TLB_REQ (a generation << 8 | the op), TLB_VA, TLB_PML4, TLB_ACK (the
 //! generation answered), LOADED_CR3 (the PML4 its CR3 holds, written at
 //! every load: kernel/paging's `load`) and TLB (the shootdowns it
-//! answered: /proc/pax-cpus' `tlb`). The op: INVLPG va.
+//! answered: /proc/pax-cpus' `tlb`). Ops include INVLPG and a bounded range.
 //!
 //! The requester holds the kernel lock (kernel/klock) or, since stage 3a's
 //! second unit, the space's mm word (a memory call off the kernel lock),
@@ -65,16 +65,17 @@
 //! Written from the Intel SDM vol. 3A §4.10, §8.2.2 and §11.6. No Linux
 //! source; no other kernel's source.
 
+use frames
 use log
 use panic
 use ipi
 use percpu
 use sync
 use testwords
+use tlbmail
 
-extern "c" fn pax_invlpg(va: u64)
+extern "c" let pax_tlb_batches: *u64
 extern "c" fn pax_rdtsc() -> u64
-extern "c" fn pax_ap_stop() -> never
 /// kernel/klock's two words (OWNER, this processor's index + 1 while it
 /// holds the lock; DEPTH), read here because this module sits below it.
 extern "c" let pax_klock: *u64
@@ -84,6 +85,12 @@ pub const VECTOR: u64 = 49 // kernel/ipi's VECTOR (a constant cannot name anothe
 /// The ops: INVLPG va; kernel/ipi's STOP (the end, a panic: VA carries the
 /// cause); a test build's op 3 (kernel/testwords, absent as shipped).
 pub const INVLPG: u64 = 1
+const RANGE: u64 = 5
+const PAGE: u64 = 4096
+const BATCH_CPUS: u64 = 64
+const BATCH_BYTES: u64 = 4096
+const BATCH_CHUNK: u64 = 256
+const BATCH_FREE: u64 = 8
 
 const KERNEL_HALF: u64 = 0xffff800000000000
 /// The requester's bound on every target's answer: 1 s at 4 GHz.
@@ -126,48 +133,116 @@ pub fn loaded(pml4: u64) {
 /// answered. Interrupts off (a handler, or `klock.enter`'s spin, or the
 /// idle loop before its HLT).
 pub fn answer() {
-    if ipi.count() < 2 {
-        return
-    }
-    let me = percpu.mine()
-    let r = percpu.get(me, percpu.TLB_REQ)
-    let g = r >> 8
-    if g == percpu.get(me, percpu.TLB_ACK) {
-        return
-    }
-    if r & 0xff == ipi.STOP {
-        stopped(me, g, percpu.get(me, percpu.TLB_VA))
-    }
+    let r = tlbmail.pending()
+    if r == 0 { return }
     let _test = testwords.op(r) // as shipped: false, and no op of its own
-    if r & 0xff == INVLPG {
-        // # Safety: cpu.S's INVLPG; it only drops TLB entries.
-        unsafe { pax_invlpg(percpu.get(me, percpu.TLB_VA)) }
-    }
-    percpu.put(me, percpu.TLB, percpu.get(me, percpu.TLB) + 1)
-    percpu.put(me, percpu.TLB_ACK, g)
+    tlbmail.complete(r)
 }
 
-/// STOP answered: this processor gives the kernel lock back if it holds it
-/// (only a panic's STOP can find a holder: the end's requester holds the
-/// lock itself), says STOPPED with `cause` and the answer, then
-/// `pax_ap_stop`: interrupts off, HLT for ever. Its local APIC keeps any
-/// interrupt pending, never taken (vector 49's own is never acknowledged);
-/// an NMI is taken and returns into the HLT.
-fn stopped(me: u64, g: u64, cause: u64) -> never {
-    // # Safety: kernel/klock's OWNER and DEPTH words, as `request` reads them.
-    unsafe {
-        if (pax_klock as u64 as *u64).read_volatile() == percpu.index() + 1 {
-            ((pax_klock as u64 + 8) as *u64).write_volatile(0)
-            (pax_klock as u64 as *u64).write_volatile(0)
-        }
+
+
+// One IF-clear, non-scheduling batch per processor. Header words: active,
+// PML4, first VA, pages, frame count, saved flags, two reserved; then 256 frames.
+fn batch_base() -> u64 {
+    if percpu.index() >= BATCH_CPUS {
+        panic.fail("tlb: batch processor outside the reservation ", percpu.index())
     }
-    percpu.put(me, percpu.CAUSE, cause)
-    percpu.put(me, percpu.STATE, percpu.STOPPED)
-    percpu.put(me, percpu.TLB, percpu.get(me, percpu.TLB) + 1)
-    percpu.put(me, percpu.TLB_ACK, g)
-    // # Safety: isr.S's CLI; HLT loop; it never returns.
-    unsafe { pax_ap_stop() }
+    // # Safety: the address of this processor's reserved page only.
+    unsafe { pax_tlb_batches as u64 } + percpu.index() * BATCH_BYTES
 }
+
+fn batch_get(k: u64) -> u64 {
+    // # Safety: k < BATCH_BYTES / 8, this processor's non-scheduling batch.
+    unsafe { ((batch_base() + k * 8) as *u64).read_volatile() }
+}
+
+fn batch_put(k: u64, v: u64) {
+    // # Safety: as batch_get.
+    unsafe { ((batch_base() + k * 8) as *u64).write_volatile(v) }
+}
+
+fn batch_check(pml4: u64) {
+    if batch_get(0) != 1 || batch_get(1) != pml4 {
+        panic.fail("tlb: no batch for this space ", pml4)
+    }
+}
+
+/// Begin a bounded range batch under the kernel lock or a space's mm word.
+/// Before SMP there is no processor-local storage to read and no remote target.
+pub fn batch_begin(pml4: u64) {
+    if ipi.count() < 2 { return }
+    let saved = sync.irq_save()
+    if batch_get(0) != 0 {
+        panic.fail("tlb: nested batch, cpu ", percpu.index())
+    }
+    // # Safety: kernel/klock's owner and depth, as request reads them.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    if !(owner == percpu.index() + 1 && depth != 0) &&
+        percpu.get(percpu.mine(), percpu.MM_HELD) == 0 {
+        panic.fail("tlb: batch holds neither the kernel lock nor mm, cpu ", percpu.index())
+    }
+    batch_put(0, 1)
+    batch_put(1, pml4)
+    batch_put(3, 0)
+    batch_put(4, 0)
+    batch_put(5, saved)
+}
+
+fn batch_flush() {
+    let n = batch_get(3)
+    if n == 0 { return }
+    let first = batch_get(2)
+    request(RANGE, first | n - 1, batch_get(1), first >= KERNEL_HALF)
+    // No retained frame is reusable until request has every target's answer.
+    let nf = batch_get(4)
+    var k: u64 = 0
+    while k < nf {
+        frames.free(batch_get(BATCH_FREE + k))
+        k += 1
+    }
+    batch_put(3, 0)
+    batch_put(4, 0)
+}
+
+/// Collect one changed PTE. The paging caller has already invalidated locally.
+pub fn batch_page(pml4: u64, va: u64) {
+    if ipi.count() < 2 { page(pml4, va); return }
+    batch_check(pml4)
+    if va % PAGE != 0 { panic.fail("tlb: unaligned batch page ", va) }
+    let n = batch_get(3)
+    let first = batch_get(2)
+    if n != 0 && (n == BATCH_CHUNK || va < first || va - first != n * PAGE) {
+        batch_flush()
+    }
+    if batch_get(3) == 0 { batch_put(2, va) }
+    batch_put(3, batch_get(3) + 1)
+}
+
+/// Queue the caller-owned frame of the page just collected; borrowed frames
+/// are never passed here. The fixed list cannot outgrow the range's 256 pages.
+pub fn batch_free(pml4: u64, pa: u64) {
+    if ipi.count() < 2 { frames.free(pa); return }
+    batch_check(pml4)
+    let n = batch_get(4)
+    if n >= BATCH_CHUNK || n >= batch_get(3) {
+        panic.fail("tlb: batch frame list overflow ", n)
+    }
+    batch_put(BATCH_FREE + n, pa)
+    batch_put(4, n + 1)
+}
+
+/// Complete the final partial range before returning or releasing file holds.
+pub fn batch_end(pml4: u64) {
+    if ipi.count() < 2 { return }
+    batch_check(pml4)
+    batch_flush()
+    let saved = batch_get(5)
+    batch_put(0, 0)
+    sync.irq_restore(saved)
+}
+
+
 
 /// px166 (stage 3a, unit 2): take the word at `w`, a space's mm word or the
 /// shootdown's (kernel/sync's `shoot`), interrupts off, answering this
@@ -306,7 +381,10 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
     let klocked = owner == percpu.index() + 1 && depth != 0
     if !klocked && percpu.get(me, percpu.MM_HELD) == 0 {
-        panic.fail("tlb: a shootdown asked holding neither the kernel lock nor an mm word, cpu ", percpu.index())
+        panic.fail(
+            "tlb: a shootdown asked holding neither the kernel lock nor an mm word, cpu ",
+            percpu.index(),
+        )
     }
     // Interrupts off until every answer is in: a tick at this depth would
     // run the scheduler, which may switch this processor to another thread
@@ -321,7 +399,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
         if r != me && runs(i, r) && (all || percpu.get(r, percpu.LOADED_CR3) == pml4) {
             percpu.put(r, percpu.TLB_VA, va)
             percpu.put(r, percpu.TLB_PML4, pml4)
-            percpu.put(r, percpu.TLB_REQ, (g << 8) | op)
+            percpu.put(r, percpu.TLB_REQ, g << 8 | op)
             ipi.send(percpu.get(r, percpu.APIC), VECTOR)
             sent |= 1 << i
         }
@@ -338,13 +416,14 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     var long_cpu: u64 = 0
     i = 0
     while i < cnt {
-        if sent & (1 << i) != 0 {
+        if sent & 1 << i != 0 {
             let r = record(i)
             var busy = false
             // px166 (stage 3a, unit 2): a target the end's or a panic's STOP has
             // halted is answered (it never runs again); this processor's own
             // STOP, the only request its mailbox can hold now, answered too
-            while percpu.get(r, percpu.TLB_ACK) != g && percpu.get(r, percpu.STATE) != percpu.STOPPED {
+            while percpu.get(r, percpu.TLB_ACK) != g &&
+                percpu.get(r, percpu.STATE) != percpu.STOPPED {
                 // # Safety: as above.
                 let now = unsafe { pax_rdtsc() }
                 // amendment 2: a target that holds the kernel lock is busy in a

@@ -282,4 +282,16 @@ pax_trace_state:
         .globl pax_trace_state_end
 pax_trace_state_end:
 
+        /* One bounded delayed-free batch page for each supported processor. */
+        .p2align 12
+        .globl pax_tlb_batches
+pax_tlb_batches:
+        .zero 4096 * 64
+
+        /* One stable unpublished exec context per supported processor. */
+        .p2align 12
+        .globl pax_exec_builds
+pax_exec_builds:
+        .zero 4096 * 64
+
         .section .note.GNU-stack, "", @progbits

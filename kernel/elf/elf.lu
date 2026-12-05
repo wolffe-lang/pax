@@ -58,9 +58,13 @@
 //! 26.78 ms a round where the archive's took 26.90 and 27.17
 //! (`notes/px56/kasumi-speed.txt`): nothing a run can see.
 
+use execctx
 use frames
+use klock
 use paging
+use panic
 use tree
+use tlb
 
 /// Why a file was refused.
 pub error ElfError = {too_small, not_elf, not_64, not_le, bad_version, not_x86_64, pie, not_exec, bad_phdrs, no_load, interp, misaligned, past_file, filesz, too_low, too_high, perm_conflict, overlap, out_of_memory}
@@ -525,4 +529,121 @@ pub fn why(c: u64) -> str {
         return "out of frames"
     }
     ""
+}
+
+
+/// Snapshot checked file metadata while its exec-open run reference pins
+/// immutable contents. Only fixed-size cached bytes enter memory islands.
+pub fn snapshot_exec(ctx: u64, file: u64, size: u64) -> bool {
+    if !klock.held_here() {
+        panic.fail("elf: metadata snapshot without the kernel lock", file)
+    }
+    let count = check(file, size) else 0
+    if count == 0 { return false }
+    execctx.put(ctx, execctx.INODE, file)
+    execctx.put(ctx, execctx.SIZE, size)
+    execctx.put(ctx, execctx.ENTRY, le(file, 24, 8))
+    execctx.put(ctx, execctx.PHNUM, count)
+    execctx.put(ctx, execctx.PHENT, PHENT)
+    execctx.put(ctx, execctx.PHDR, aux(file, 0))
+    var top: u64 = 0
+    var i: u64 = 0
+    while i < count {
+        var off: u64 = 0
+        while off < PHENT {
+            execctx.ph_put(ctx, i, off, ph(file, i, off, 8))
+            off += 8
+        }
+        if ph(file, i, 0, 4) == PT_LOAD {
+            let hi = ph(file, i, 16, 8) + ph(file, i, 40, 8)
+            if hi > top { top = hi }
+        }
+        i += 1
+    }
+    execctx.put(ctx, execctx.TOP, top)
+    true
+}
+
+fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
+    let pml4 = execctx.get(ctx, execctx.ROOT)
+    execctx.require_space(ctx, pml4)
+    let have = paging.translate(pml4, va) else 0
+    if have != 0 {
+        return have & !(PAGE - 1)
+    }
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return 0
+    }
+    let v = pa + frames.hhdm()
+    var i: u64 = 0
+    while i < PAGE / 8 {
+        // # Safety: the frame just taken, through the HHDM.
+        unsafe { ((v + i * 8) as *u64).write_volatile(0) }
+        i += 1
+    }
+    let r = paging.map_user(pml4, va, pa, fl) else 99
+    if r == 99 {
+        frames.free(pa)
+        return 0
+    }
+    pa
+}
+
+/// Only allocation, zeroing and user mapping from cached program headers.
+pub fn alloc_exec(ctx: u64) -> bool {
+    let pml4 = execctx.get(ctx, execctx.ROOT)
+    execctx.require_space(ctx, pml4)
+    var i: u64 = 0
+    while i < execctx.get(ctx, execctx.PHNUM) {
+        if execctx.ph_get(ctx, i, 0, 4) == PT_LOAD {
+            let fl = flags_of(execctx.ph_get(ctx, i, 4, 4))
+            let va = execctx.ph_get(ctx, i, 16, 8)
+            let size = execctx.ph_get(ctx, i, 40, 8)
+            var pg = page_down(va)
+            while pg < va + size {
+                tlb.answer()
+                if page_exec(ctx, pg, fl) == 0 { return false }
+                pg += PAGE
+            }
+        }
+        i += 1
+    }
+    true
+}
+
+/// File spans and copies remain locked. No span or filesystem scratch is
+/// retained across a gap; the private destination is also word-guarded.
+pub fn copy_exec(ctx: u64) {
+    if !klock.held_here() {
+        panic.fail("elf: file copy without the kernel lock", ctx)
+    }
+    let pml4 = execctx.get(ctx, execctx.ROOT)
+    execctx.require_space(ctx, pml4)
+    let file = execctx.get(ctx, execctx.INODE)
+    let hhdm = frames.hhdm()
+    var i: u64 = 0
+    while i < execctx.get(ctx, execctx.PHNUM) {
+        if execctx.ph_get(ctx, i, 0, 4) == PT_LOAD {
+            let off = execctx.ph_get(ctx, i, 8, 8)
+            let va = execctx.ph_get(ctx, i, 16, 8)
+            let size = execctx.ph_get(ctx, i, 32, 8)
+            var pg = page_down(va)
+            while pg < va + size {
+                let pa = paging.translate(pml4, pg) else 0
+                if pa == 0 { panic.fail("elf: private page missing during copy", pg) }
+                let lo = if pg > va { pg } else { va }
+                let hi = if pg + PAGE < va + size { pg + PAGE } else { va + size }
+                var k = lo
+                while k < hi {
+                    let (src, count) = tree.span(file, off + (k - va), hi - k)
+                    if count == 0 { panic.fail("elf: short pinned file span", k) }
+                    copy_bytes(pa + hhdm + (k - pg), src, count)
+                    k += count
+                }
+                pg += PAGE
+            }
+        }
+        i += 1
+    }
 }

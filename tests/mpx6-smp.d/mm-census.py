@@ -29,11 +29,11 @@
 # A call site added later without the word is red here before any build.
 #   mm-census.py ROOT        the row for a checkout (exit 1 when red)
 #   mm-census.py --selftest  each clause red and green on synthetic trees
-import pathlib, re, sys, tempfile
+import json, pathlib, re, runpy, sys, tempfile
 
 WATCHED = {
-    'paging': {'map_user', 'unmap', 'protect_user', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'copy_user',
-               'free_user', 'translate', 'user_ok', 'user_ok_write'},
+    'paging': {'map_user', 'unmap', 'unmap_batch', 'protect_user', 'protect_user_batch', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'copy_user',
+               'free_user', 'free_user_private', 'translate', 'user_ok', 'user_ok_write'},
     'vm': {'brk', 'mmap', 'mmap_file', 'munmap', 'mprotect', 'madvise', 'mremap', 'msync', 'fault', 'fault_trap',
            'inherit', 'drop_all', 'cut_maps', 'start', 'reserved', 'trace_address', 'remap_census'},
 }
@@ -51,7 +51,6 @@ EXEMPT = {
     ('process', 'map_stack'): 'the exec\'s new space, still being built',
     ('process', 'kva'): 'the exec\'s new space, still being built',
     ('process', 'exec_span'): 'a spawn: the new space and the new area, still being built',
-    ('process', 'drop_unborn'): 'an exec\'s new space given up before it was handed over',
     # spaces no thread can be in, nor take a word for
     ('sched', 'reap'): 'a space whose threads have all left their processors (the departure rule): no call holds its word',
     ('sched', 'park'): 'an exec\'s old space, parked: no word guards it (mm_take refuses its threads, ended in place)',
@@ -69,7 +68,7 @@ HELD = {
 TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched)\.lu$')
 # amendment 11: the memory call's entry (kernel/user's `mm_take_entry`) and `sched.mm_try`, which takes the word or
 # says it is busy, are takes too
-TAKE = re.compile(r'(?<![\w.])(?:sched\.)?(?:mm_take(?:_end|_live|_entry)?|mm_try)\(')
+TAKE = re.compile(r'(?<![\w.])(?:(?:sched\.)?(?:mm_take(?:_end|_live|_entry)?|mm_try|mm_restart)|execctx\.require_space)\(')
 FN = re.compile(r'^(?:pub |export )?fn (\w+)')
 CALL = re.compile(r'(?<![\w.])(\w+)\.(\w+)\(')
 BARE = re.compile(r'(?<![\w.])(\w+)\(')
@@ -116,20 +115,26 @@ def clause_c(fns):
 
 
 def functions(root):
-    # (module, name) -> (file, first line number, [(line number, code)])
+    # Brace-delimited bodies, including formatter-wrapped signatures and
+    # complete one-line functions. A column-zero closing parameter/return
+    # list is not a new top-level declaration.
     fns = {}
     for f in sorted(pathlib.Path(root, 'kernel').rglob('*.lu')):
         rel = f.relative_to(root).as_posix()
-        mod, cur = module_of(rel), None
+        mod, cur, depth, entered = module_of(rel), None, 0, False
         for n, line in enumerate(f.read_text(errors='replace').splitlines(), 1):
-            m = FN.match(line)
+            c = code(line)
+            m = FN.match(c)
             if m:
                 cur = (mod, m[1])
                 fns[cur] = (rel, n, [])
-            elif line and not line[0].isspace() and not line.startswith(('//', '}')):
-                cur = None if not line.startswith(('#', '@')) else cur
+                depth, entered = 0, False
             if cur is not None:
-                fns[cur][2].append((n, code(line)))
+                fns[cur][2].append((n, c))
+                entered = entered or '{' in c
+                depth += c.count('{') - c.count('}')
+                if entered and depth == 0:
+                    cur = None
     return fns
 
 
@@ -289,7 +294,16 @@ def rows(root):
     ends, found = clause_b(fns)
     counts = clause_c(fns)
     per_byte = clause_d(fns)
+    policy = runpy.run_path(str(pathlib.Path(__file__).with_name('mm-contexts.py')))
+    path = pathlib.Path(root, 'notes/mm-contexts.json')
+    try:
+        declarations = json.loads(path.read_text())
+        contexts, context_errors = policy['judge'](fns, declarations)
+    except (OSError, ValueError, TypeError):
+        contexts, context_errors = {}, ['missing or malformed context declarations']
     why = []
+    if context_errors:
+        why.append('(f) ' + '; '.join(context_errors[:12]))
     if per_byte:
         why.append(f'(d) {len(per_byte)} width-1 user copies run once a byte in kernel/console\'s loops (a take and a give '
                    f'of the space\'s mm word a byte): ' + '; '.join(per_byte[:8]))
@@ -310,7 +324,8 @@ def rows(root):
           f'space\'s mm word first ({len(EXEMPT)} functions exempt by name, the test kernels apart); (b) after the end\'s '
           f'STOP ({ends} places) no such call and no mm_take is reached; (c) no module function measures its frames by '
           f'the free count\'s difference ({len(COUNT_EXEMPT)} boot-only functions exempt by name); (d) no width-1 user copy '
-          f'runs once a byte in kernel/console (that module alone)')
+          f'runs once a byte in kernel/console (that module alone); (f) {len(contexts)} acquisition/access contexts '
+          f'classified with their effect closures')
     return 0
 
 
@@ -429,6 +444,20 @@ def selftest():
             True, True, want_d=True)
         run('(d) the same per-byte loop outside kernel/console: green (outside the clause\'s scope)',
             {**END, 'kernel/files/files.lu': OQ.replace('oq_take', 'kmsg_read')}, True, True, want_d=True)
+        run('a wrapped function signature cannot hide an unguarded table walk', {**END,
+            'kernel/procfs/procfs.lu': 'fn stat(\n    pml4: u64,\n) -> (\n    u64,\n    u64,\n) {\n'
+                                     '    paging.user_pages(pml4)\n    (0, 0)\n}\n'}, False, True,
+            says=r'^procfs\.stat -> paging\.user_pages')
+        run('shared pre-effect entry guards a fault classification', {**END,
+            'kernel/signal/signal.lu': 'pub fn fault() {\n    let t = sched.mm_restart()\n    vm.reserved(a, addr)\n}\n'},
+            True, True)
+        run('a checked private-build word guards its actual new space', {**END,
+            'kernel/elf/elf.lu': 'pub fn page_exec() {\n    execctx.require_space(ctx, pml4)\n    paging.map_user(pml4, va, pa, flags)\n}\n'},
+            True, True)
+        run('private root teardown without its build word: red', {**END,
+            'kernel/process/process.lu': 'fn drop_exec_root() {\n    paging.free_user_private(root, ctx)\n}\n'}, False, True)
+        run('private root teardown with its actual checked build word: green', {**END,
+            'kernel/process/process.lu': 'fn drop_exec_root() {\n    execctx.require_space(ctx, root)\n    paging.free_user_private(root, ctx)\n}\n'}, True, True)
     bad = ok.count(False)
     print(f'mm-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0

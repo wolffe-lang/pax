@@ -511,6 +511,16 @@ fn past(va: u64, level: u64) -> u64 {
 /// `misaligned`, `not_canonical`, `not_mapped`, `large_page` (a 2 MiB
 /// page covers va; PAX never splits one). Tables left empty stay.
 pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
+    unmap_at(pml4, va, false)
+}
+
+/// Remove a PTE inside an explicit tlb batch. Its returned frame must be
+/// retained through batch_free, not freed before batch_end's answers.
+pub fn unmap_batch(pml4: u64, va: u64) -> u64 ! MapError {
+    unmap_at(pml4, va, true)
+}
+
+fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     if va % PAGE != 0 {
         return misaligned
     }
@@ -556,7 +566,7 @@ pub fn unmap(pml4: u64, va: u64) -> u64 ! MapError {
     }
     // px166: and on every other processor that may cache it (kernel/tlb),
     // before the caller frees the frame this returns.
-    tlb.page(pml4, va)
+    if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     e1 & ADDR
 }
 
@@ -690,6 +700,15 @@ pub fn user_ok_write(pml4: u64, va: u64) -> bool {
 /// and US are the caller's; P is added), INVLPG when `pml4` is live.
 /// False when no page is mapped there.
 pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
+    protect_at(pml4, va, flags, false)
+}
+
+/// Change permissions inside an explicit tlb batch, complete before return.
+pub fn protect_user_batch(pml4: u64, va: u64, flags: u64) -> bool {
+    protect_at(pml4, va, flags, true)
+}
+
+fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     if va >= USER_TOP || va % PAGE != 0 {
         return false
     }
@@ -711,12 +730,12 @@ pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
     if e1 & P == 0 {
         return false
     }
-    set_entry(pt, i, (e1 & ADDR) | flags | P)
+    set_entry(pt, i, e1 & ADDR | flags | P)
     if cr3() & ADDR == pml4 {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(va) }
     }
-    tlb.page(pml4, va) // px166: and on every other processor running in that space
+    if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     true
 }
 
@@ -726,6 +745,19 @@ pub fn protect_user(pml4: u64, va: u64, flags: u64) -> bool {
 /// frames freed. px62: a BORROWED leaf's frame is a file's page and is
 /// left to the file (kernel/tree gives it back).
 pub fn free_user(pml4: u64) -> u64 {
+    free_user_at(pml4, false)
+}
+
+/// An unpublished root, under its caller-owned private word. Service
+/// mailboxes during the walk; no process or filesystem metadata is touched.
+pub fn free_user_private(pml4: u64, word: u64) -> u64 {
+    if word == 0 || pml4 == 0 || !tlb.holds(word) {
+        panic.fail("paging: private free without its word", pml4)
+    }
+    free_user_at(pml4, true)
+}
+
+fn free_user_at(pml4: u64, service: bool) -> u64 {
     if live() == pml4 {
         panic.fail("paging: free_user of the live PML4", pml4)
     }
@@ -748,6 +780,7 @@ pub fn free_user(pml4: u64) -> u64 {
                             let pt = e2 & ADDR
                             var i1: u64 = 0
                             while i1 < ENTRIES {
+                                if service { tlb.answer() }
                                 let e1 = entry(pt, i1)
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
                                     frames.free(e1 & ADDR) // px62: a borrowed frame is its file's

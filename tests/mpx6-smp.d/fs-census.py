@@ -12,9 +12,12 @@
 #       table's reservation in boot/*.S is for kernel/smp's MAX processors, as kernel/scratch's CPUS says;
 #   (c) no item the table marks `call` is still a module var, an extern "c" let table or a fixed word of a module's
 #       state: a call's scratch is the call's own or its processor's;
-#   (d) no item the table guards with `klock` is reached from the calls kernel/user's `mem_call` makes between
-#       `klock.give_for_call()` and `klock.take_after_call()` (the memory calls off the kernel lock), but through the
-#       record paths EXEMPT names, which that function's fallback keeps under the lock (notes/smp-mm-lock.md).
+#   (d) no item the table guards with `klock` is reached off the kernel lock: from the calls each give/take island
+#       makes, the lines after a `klock.give_for_call()` up to the next `klock.take_after_call()` in its function, but
+#       through the record paths EXEMPT names, which kernel/user's `mem_call` keeps under the lock in its fallback
+#       (notes/smp-mm-lock.md). Every function with such a give is an island, and a give with no take after it in its
+#       function is red; ISLANDS must each have one (`mem_call`'s memory calls; kernel/process's `build_exec` and
+#       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island.
 # An item is a module var, an extern "c" let, a word constant in the word position of a module's accessor family
 # (FAMILIES: `st(S_X)`, `ig(i, I_X)`, …), a constant added to a module's frame address (`base() + S_REQ * 8`), a whole
 # buffer reached through its own accessors (WHOLE), or a word of kernel/scratch (`scratch.word(scratch.X)`). What it
@@ -307,52 +310,67 @@ def row_key(r):
     return (m[1], int(m[2] or 0), m[3]) if m else (r, 0, '')
 
 
-def off_lock_starts(fns):
-    body = fns.get(('user', 'mem_call'), (None, 0, []))[2]
-    lines = [c for _n, c in body]
-    try:
-        i = next(k for k, c in enumerate(lines) if 'klock.give_for_call()' in c)
-        j = next(k for k, c in enumerate(lines) if 'klock.take_after_call()' in c and k > i)
-    except StopIteration:
-        return None
-    starts = set()
-    for c in lines[i + 1:j]:
-        for m in CALL.finditer(c):
-            if (m[1], m[2]) in fns:
-                starts.add((m[1], m[2]))
-        for m in BARE.finditer(c):
-            if ('user', m[1]) in fns and m[1] not in KW:
-                starts.add(('user', m[1]))
-    return starts
+# the islands that must exist: the memory calls off the kernel lock, an exec's memory-only build and the teardown of an
+# unpublished one
+ISLANDS = (('user', 'mem_call'), ('process', 'build_exec'), ('process', 'free_exec'))
+
+
+def off_lock_islands(fns):
+    # {island: the functions it calls off the kernel lock}, and what is wrong with the islands' shape: every function
+    # with a `klock.give_for_call()` line is an island, from the lines after each give up to the next
+    # `klock.take_after_call()` in that function
+    islands, misses = {}, []
+    for key in sorted(fns):
+        lines = [c for _n, c in fns[key][2]]
+        gives = [k for k, c in enumerate(lines) if 'klock.give_for_call()' in c]
+        if not gives:
+            continue
+        starts = set()
+        for i in gives:
+            j = next((k for k in range(i + 1, len(lines)) if 'klock.take_after_call()' in lines[k]), None)
+            if j is None:
+                misses.append(f'{key[0]}.{key[1]}: a klock.give_for_call() with no klock.take_after_call() after it')
+                continue
+            for c in lines[i + 1:j]:
+                for m in CALL.finditer(c):
+                    if (m[1], m[2]) in fns:
+                        starts.add((m[1], m[2]))
+                for m in BARE.finditer(c):
+                    if (key[0], m[1]) in fns and m[1] not in KW:
+                        starts.add((key[0], m[1]))
+        islands[key] = starts
+    for key in ISLANDS:
+        if key not in islands:
+            misses.append(f'{key[0]}.{key[1]}: no klock.give_for_call() … klock.take_after_call() found')
+    return islands, misses
 
 
 def clause_d(fns, found, table):
-    starts = off_lock_starts(fns)
-    if starts is None:
-        return ['user.mem_call: no klock.give_for_call() … klock.take_after_call() found']
+    islands, misses = off_lock_islands(fns)
     g = graph_of(fns)
-    prev = {s: None for s in starts}
-    todo = list(sorted(starts))
-    while todo:
-        x = todo.pop(0)
-        for y in sorted(g.get(x, ())):
-            if y in prev or y in EXEMPT.get(x, (set(), ''))[0]:
+    for island in sorted(islands):
+        starts = islands[island]
+        prev = {s: None for s in starts}
+        todo = list(sorted(starts))
+        while todo:
+            x = todo.pop(0)
+            for y in sorted(g.get(x, ())):
+                if y in prev or y in EXEMPT.get(x, (set(), ''))[0]:
+                    continue
+                prev[y] = x
+                todo.append(y)
+        for key in sorted(found):
+            if table.get(key, ('', 'klock'))[1] != 'klock':
                 continue
-            prev[y] = x
-            todo.append(y)
-    misses = []
-    for key in sorted(found):
-        if table.get(key, ('', 'klock'))[1] != 'klock':
-            continue
-        hit = sorted(f for f in found[key] if f in prev)
-        if hit:
-            path, x = [], hit[0]
-            while x:
-                path.append(f'{x[0]}.{x[1]}')
-                x = prev[x]
-            row = table.get(key, ('?',))[0]
-            misses.append(f'{row} {" ".join(key)}: reached off the kernel lock from user.mem_call: '
-                          + ' <- '.join(path))
+            hit = sorted(f for f in found[key] if f in prev)
+            if hit:
+                path, x = [], hit[0]
+                while x:
+                    path.append(f'{x[0]}.{x[1]}')
+                    x = prev[x]
+                row = table.get(key, ('?',))[0]
+                misses.append(f'{row} {" ".join(key)}: reached off the kernel lock from {island[0]}.{island[1]}: '
+                              + ' <- '.join(path))
     return misses
 
 
@@ -382,9 +400,11 @@ def rows(root):
               + (f'; (c) {len(c)} call-scoped items in {len(crow)} rows still global ({" ".join(crow)})' if c else ''))
         return 1
     guards = {g: sum(1 for k in found if table[k][1] == g) for g in GUARDS}
+    islands = sorted(f'{m}.{n}' for m, n in off_lock_islands(parse(root)[0])[0])
     print(f'PASS FS-CENSUS: (a) {len(found)} items, each with its line ({guards["klock"]} klock, {guards["call"]} call, '
           f'{guards["cpu"]} cpu); (b) every cpu item indexed by the processor; (c) no call-scoped item global; '
-          f'(d) nothing guarded by the kernel lock reached off it ({len(EXEMPT)} record paths exempt by name)')
+          f'(d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take islands '
+          f'({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name)')
     return 0
 
 
@@ -425,8 +445,17 @@ def selftest():
         TAB = ('row\tmodule\tkind\tname\tguard\tnote\nT1\ttree\tstate\tS_REFUSED\tklock\tbooks\n'
                'T1\ttree\tvar\tcount\tklock\tbooks\n')
         VM = 'pub fn brk(a: u64) -> u64 {\n    0\n}\n'
+        # an exec's memory-only build and its teardown, each a give/take island; a call after the take is locked again
+        PROC = ('fn build_exec(ctx: u64, off: bool) -> bool {\n    let saved = execctx.hold(ctx)\n    if off {\n'
+                '        klock.give_for_call()\n    }\n    let good = exec_memory(ctx)\n    execctx.release(ctx, saved)\n'
+                '    if off {\n        klock.take_after_call()\n        sched.ambient_resume()\n    }\n    good\n}\n\n'
+                'fn exec_memory(ctx: u64) -> bool {\n    true\n}\n\n'
+                'fn free_exec(ctx: u64) {\n    let saved = execctx.hold(ctx)\n    klock.give_for_call()\n'
+                '    free_exec_memory(ctx)\n    execctx.release(ctx, saved)\n    klock.take_after_call()\n'
+                '    drop_prepared_file(ctx)\n}\n\nfn free_exec_memory(ctx: u64) {\n}\n\n'
+                'fn drop_prepared_file(ctx: u64) {\n    tree.refuse()\n}\n')
         BASE = {'kernel/user/user.lu': USER, 'kernel/smp/smp.lu': SMP, 'kernel/tree/tree.lu': TREE,
-                'kernel/vm/vm.lu': VM, TABLE: TAB}
+                'kernel/vm/vm.lu': VM, 'kernel/process/process.lu': PROC, TABLE: TAB}
         run('every item with its line: green', BASE, GREEN)
         run('(a) a new var with no line: red, by name', {**BASE, 'kernel/tree/tree.lu': TREE + 'var extra: u64 = 0\n'},
             {**GREEN, 'a': False}, says=r'^tree var extra: no line')
@@ -475,6 +504,23 @@ def selftest():
             says=r'tree\.refuse <- tree\.release <- vm\.drop <- vm\.brk')
         run('(d) no give and take found: red', {**BASE, 'kernel/user/user.lu': 'fn mem_call() {\n}\n'},
             {**GREEN, 'd': False}, says=r'^user\.mem_call: no klock')
+        run('(d) a klock item reached in the exec build\'s island: red, with its island and path', {**BASE,
+            'kernel/process/process.lu': PROC.replace('fn exec_memory(ctx: u64) -> bool {\n    true', 'fn exec_memory(ctx: u64) -> bool {\n    tree.refuse()\n    true')},
+            {**GREEN, 'd': False}, says=r'^T1 tree state S_REFUSED: reached off the kernel lock from process\.build_exec: tree\.refuse <- process\.exec_memory$')
+        run('(d) a klock item reached in the exec teardown\'s island: red', {**BASE,
+            'kernel/process/process.lu': PROC.replace('fn free_exec_memory(ctx: u64) {\n', 'fn free_exec_memory(ctx: u64) {\n    tree.refuse()\n')},
+            {**GREEN, 'd': False}, says=r'reached off the kernel lock from process\.free_exec: tree\.refuse <- process\.free_exec_memory$')
+        run('(d) a new island in another module, walked: red', {**BASE, 'kernel/sched/sched.lu':
+            'fn wait() {\n    klock.give_for_call()\n    pause()\n    klock.take_after_call()\n}\n\nfn pause() {\n    tree.refuse()\n}\n'},
+            {**GREEN, 'd': False}, says=r'reached off the kernel lock from sched\.wait: tree\.refuse <- sched\.pause$')
+        run('(d) a give with no take after it in its function: red', {**BASE, 'kernel/sched/sched.lu':
+            'fn wait() {\n    klock.give_for_call()\n    pause()\n}\n\nfn pause() {\n}\n'},
+            {**GREEN, 'd': False}, says=r'^sched\.wait: a klock\.give_for_call\(\) with no klock\.take_after_call\(\) after it$')
+        run('(d) the exec build with no island: red', {**BASE,
+            'kernel/process/process.lu': PROC.replace('        klock.give_for_call()\n    }\n    let good', '    }\n    let good')},
+            {**GREEN, 'd': False}, says=r'^process\.build_exec: no klock')
+        run('(d) the same call after the island\'s take, and in a function with no island: green', {**BASE,
+            'kernel/sched/sched.lu': 'fn locked() {\n    tree.refuse()\n}\n'}, GREEN)
         run('a word in a comment or a string is not an item: green', {**BASE, 'kernel/tree/tree.lu': TREE +
             '\nfn quiet() {\n    // st(S_HIDDEN) once\n    log.put("st(S_HIDDEN)")\n}\n\nconst S_HIDDEN: u64 = 9\n'}, GREEN)
         run('a raw word of the module\'s frame is an item: (a) red without its line', {**BASE,

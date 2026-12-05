@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace sigmask' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -59,7 +59,7 @@
 #     word taken out of rank; in the ledger kind KLOCK-LEDGER (d), every word given back as often as taken, and LOCK-WAIT
 #     printed; LOCK-RANK (`rank`, at 2, the test build given `pax.smpdebug pax.rankflip`): CPU 0's tick takes console
 #     and then net once, out of order, and the next fresh take of the kernel lock names it and panics;
-#   - stage 3a, unit 2: the memory kind (`memory`, at 2 and 16, the test build given `pax.smpdebug pax.slowcall=2500`):
+#   - stage 3a, unit 2: the memory kind (`memory`, at 2, 4 and 16, the test build given `pax.smpdebug pax.slowcall=2500`):
 #     churners for 2 s with stamps in every page (MEM-FRAMES-EXACT), a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB),
 #     one thread's eager 64 MiB mmap while its sibling calls brk (MEM-CONVOY, printed), a sibling held 2500 ms in a
 #     kernel-lock call while another unmaps (MEM-SHOOT-BUSY), and the end asked while another process unmaps (MEM-END);
@@ -72,7 +72,12 @@
 #     their gaps set the churn's waits and the convoy's time, which are printed there and judged in `memplain`, the
 #     same kind at 2 and 16 without them. Amendment 12: the memory image also carries `pax.entrygap=500`, armed by the
 #     probe around MEM-VFORK-WAIT and MEM-EXEC-WAIT alone (the entry's wait off the kernel lock while its space passes
-#     to a vfork child and while a sibling's exec moves its area), whose windows it forces;
+#     to a vfork child and while a sibling's exec moves its area), whose windows it forces (MEM-EXEC-WAIT judged at 4
+#     and 16: from stage 3a.3 its window needs three processors at once, so at 2 it is printed with that reason); and
+#     stage 3a.3's MEM-RESTART, the shared pre-effect retry's file read, stat, open and listing waiting off the lock
+#     behind a brk while their group ends or a sibling execs, the same gap armed by the probe's restart mark for those
+#     calls alone (the test build's witness: no try after a wait with a stale identity, callers refused after a wait,
+#     judged at 4 and 16);
 #   - amendment 15: the panicbusy kind (`panicbusy`, at 4, the test build given `pax.slowcall=500 pax.panicbusy=20`):
 #     the busy round, and 20 ms before the busy call ends the test kernel panics a third processor, whose STOP reaches
 #     the munmap's wait for the busy processor (MEM-PANIC-STOP: that requester stopped, no second panic);
@@ -100,7 +105,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec}
+kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace sigmask}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -112,12 +117,16 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec, not $k" ;; esac
+    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|sigmask) ;;
+        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace sigmask, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
     printf 'NOT-RUN %s %s: SMP_KINDS=%s\n' "$1" "$tier $fw" "$kinds"
+    return 1
+}
+wants() { # KIND: 0 when SMP_KINDS asks it, else 1, silently: for the build, before the boot loop names a firmware
+    case " $kinds " in *" $1 "*) return 0 ;; esac
     return 1
 }
 while [ $# -gt 0 ]; do
@@ -143,14 +152,65 @@ python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
 # reaches one (mm-census.py: MM-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/mm-census.py --selftest
+python3 -I -B tests/mpx6-smp.d/mm-contexts.py --selftest
+python3 -I -B tests/mpx6-smp.d/restart-boundary.py --selftest
+python3 -I -B tests/mpx6-smp.d/file-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/open-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/fault-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-entry.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-wait.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py --selftest
+python3 -I -B tests/mpx6-smp.d/restart-return.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-layout.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-ownership.py --selftest
+python3 -I -B tests/mpx6-smp.d/observer-scope.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-stack.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-offlock.py --selftest
+python3 -I -B tests/mpx6-smp.d/entry-scope.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-pte-witness.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-control.py --selftest
+python3 -I -B tests/mpx6-smp.d/import-dag.py --selftest
+python3 -I -B tests/mpx6-smp.d/mailbox-layer.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py --selftest
 # SMP stage 3, the file system's census: every item of its shared state with its line and guard (fs-census.py:
 # FS-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
+python3 -I -B tests/mpx6-smp.d/batch-layout.py --selftest
+python3 -I -B tests/mpx6-smp.d/midcall-driver.py --selftest
 rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
-python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1 # red, and the boots still run: the memory rows show the cost
+python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/sigmask-entry.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/sigmask-wait.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-layout.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-ownership.py . || rc=1 # red, and the boots still run: the memory rows show the cost
+python3 -I -B tests/mpx6-smp.d/observer-scope.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-stack.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-offlock.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/entry-scope.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-pte-witness.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-control.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/import-dag.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/mailbox-layer.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
+python3 -I -B tests/mpx6-smp.d/batch-layout.py . || rc=1 # bounded delayed-free storage, checked before the boots
+python3 -I -B tests/mpx6-smp.d/midcall-driver.py . || rc=1 # instrumented build must request the gate
 if [ -n "${SMP_SHIPPED_AGAINST:-}" ] && [ ! -f "$SMP_SHIPPED_AGAINST" ]; then die "SMP_SHIPPED_AGAINST names no file: $SMP_SHIPPED_AGAINST"; fi
 hostcpus=$(nproc) # the CPUs this take may use (taskset's, in a container): timed bounds need the boot to fit them
 dump=(--cmd stop --cmd 'info registers -a' --cmd cont --cmd stop --cmd 'info registers -a' --cmd cont
@@ -171,11 +231,11 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "memplain: pax.smpdebug pax.slowcall=2500:/bin/smpprobe memory"
         "panicbusy: pax.cpus=4 pax.smpdebug pax.slowcall=500 pax.panicbusy=20:/bin/smpprobe panicbusy"
         "stop-plain: pax.smpdebug:/bin/smpprobe stopplain" "stop-late: pax.smpdebug pax.stoplate=20:/bin/smpprobe stoplate"
-        "vforkexec::/bin/smpprobe vforkexec")
+        "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace" "sigmask: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000:/bin/smpprobe sigmask")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|sigmask) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -275,11 +335,22 @@ for tier in $tiers; do
         fi
         gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
             -o "$work/smpprobe" tests/mpx6-smp.d/probe.c
+        if wants execspace; then
+            gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
+                -DEX_TAG=65 -o "$work/smpexeca" tests/mpx6-smp.d/execsig.c
+            gcc -nostdlib -static -ffreestanding -fno-stack-protector -fno-pie -no-pie -O2 -mgeneral-regs-only -Wall \
+                -DEX_TAG=66 -o "$work/smpexecb" tests/mpx6-smp.d/execsig.c
+        fi
         for spec in "${images[@]}"; do
             name=${spec%%:*} rest=${spec#*:}
             words=${rest%%:*} line=${rest#*:}
+            extras=()
+            if [ "$name" = execspace ]; then
+                wants execspace || continue
+                extras=(/bin/smpexeca="$work/smpexeca":0755 /bin/smpexecb="$work/smpexecb":0755)
+            fi
             printf '%s\n' "$line" > "$work/run-$name"
-            tools/mkinitramfs "$work/root-$name.cpio" /bin/smpprobe="$work/smpprobe":0755 /etc/pax-run="$work/run-$name" \
+            tools/mkinitramfs "$work/root-$name.cpio" /bin/smpprobe="$work/smpprobe":0755 /etc/pax-run="$work/run-$name" ${extras[@]+"${extras[@]}"} \
                 > "$work/root-$name.txt"
             conf "$work/limine-$name.conf" "$words"
             kern=$work/kmain_console.elf
@@ -376,10 +447,11 @@ for tier in $tiers; do
         if asked rank; then
             BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-rank.log" "$fw" "$img/rank.iso" 120 0 --kind rank --smp 2 -- -smp 2 -m 512
         fi
-        # stage 3a, unit 2: the memory kind, the test build given `pax.smpdebug pax.slowcall=2500`, at 2 and 16; the probe ends the boot
-        # with the end (reboot(2) halt), asked while another process unmaps; a kernel panic ends it at its line
+        # stage 3a, unit 2: the memory kind, the test build given `pax.smpdebug pax.slowcall=2500`, at 2, 4 and 16; the probe ends the
+        # boot with the end (reboot(2) halt), asked while another process unmaps; a kernel panic ends it at its line. Stage 3a.3:
+        # at 4, three processors hold MEM-EXEC-WAIT's holder, waiter and exec at once without oversubscribing six host CPUs
         if asked memory; then
-            for n in 2 16; do
+            for n in 2 4 16; do
                 BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-memory-$n.log" "$fw" "$img/memory.iso" 300 0 --kind memory --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
@@ -409,6 +481,16 @@ for tier in $tiers; do
         fi
         # pax#631: the shipped kernel at 1, 2 and 16: MEM-VFORK-EXEC, 50 vfork children's execs beside the parent's
         # mapping sibling; the boot's bound, 180 s, is the row's deadline (BOOT_ROW)
+        if asked sigmask; then
+            for n in 1 4 16; do
+                BOOT_ROW=MEM-SIGMASK-COPY elf=$img/test/kmain_console.elf boot "$work/smp-$fw-sigmask-$n.log" "$fw" "$img/sigmask.iso" 180 0 --kind sigmask --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
+        if asked execspace; then
+            for n in 1 2 16; do
+                BOOT_ROW=MEM-EXEC-SPACE BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-execspace-$n.log" "$fw" "$img/execspace.iso" 180 0 --kind execspace --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
         if asked vforkexec; then
             for n in 1 2 16; do
                 BOOT_ROW=MEM-VFORK-EXEC boot "$work/smp-$fw-vforkexec-$n.log" "$fw" "$img/vforkexec.iso" 180 0 --kind vforkexec --smp "$n" -- -smp "$n" -m 512
@@ -459,9 +541,10 @@ for tier in $tiers; do
         conf "$b/limine.conf" ''
         # px166 (stage 3): SMP_BUILD_KERNEL=test boots the batches on the test build, whose lock ledger bench prints
         belf=$elf
+        midcall_args=()
         case ${SMP_BUILD_KERNEL:-shipped} in
             shipped) ;;
-            test) belf=$img/test/kmain_console.elf; say "SMP-BUILD on the test build's kernel (SMP_BUILD_KERNEL=test): its lock ledger printed" ;;
+            test) belf=$img/test/kmain_console.elf; midcall_args=(--midcall); say "SMP-BUILD on the test build's kernel (SMP_BUILD_KERNEL=test): its lock ledger printed" ;;
             *) die "SMP_BUILD_KERNEL is shipped or test, not $SMP_BUILD_KERNEL" ;;
         esac
         tools/mkimage --conf "$b/limine.conf" --add "$b/root.cpio" initramfs.cpio "$belf" "$b/build.iso"
@@ -472,7 +555,7 @@ for tier in $tiers; do
                 || { printf 'FAIL SMP-BOOT %s %s build-%s: no halt\n' "$tier" "$first_fw" "$n"; rc=1; }
             sargs=(); [ "$n" = 1 ] || sargs=(--scaling "$scaling")
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
-                ${sargs[@]+"${sargs[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1
+                ${sargs[@]+"${sargs[@]}"} ${midcall_args[@]+"${midcall_args[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1
         done
         # px166 (stage 3): SMP-BUILD-COST, two shipped kernels' build walls: this tier's shipped kernel and
         # SMP_BUILD_AGAINST's (trunk's, say) each boot the same fixture three times at -smp 4, in turn; printed, never

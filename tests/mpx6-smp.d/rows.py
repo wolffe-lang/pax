@@ -264,6 +264,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            wait against it, and the longest kernel lock wait in the convoy's window (since the boot on a
                            kernel without `longest since-read`) (printed; red only when its line is missing or the mmap
                            failed).
+              MEM-SHOOT-BATCH  one munmap of 1024 present pages with a sibling on another processor: at most four
+                           shootdown requests, one per 256-page chunk. Reads 7 and 8 must bracket the call, with positive
+                           matching request/release deltas. Missing, repeated or malformed evidence is red.
               MEM-END      the end asked while another process's two threads unmap pages: every application processor
                            stopped for the end and no bad line.
               LOCK-WAIT, KLOCK-WAIT  the churn's window, printed, with the longest single wait against the prediction for
@@ -279,6 +282,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and read back) while its parent's other thread maps and unmaps: every round read back, and the
                            sibling made calls meanwhile. The child takes its parent's word; a wrong word writes page
                            tables holding no word recorded for the space, kind 5, red at LOCK-RANK-CLEAN.
+              MM-MIDCALL-OFFLOCK  fault + exec + other mmspin under the kernel lock, strictly under 1% of the
+                           bracketed window in unforced memory and the explicitly requested instrumented build.
+                           Memory-call entry spin is excluded; forced memory prints the measurement. Missing,
+                           duplicate or regressed counters and incomplete build windows are red.
               MM-ENTRY-ROUNDS  (amendment 13) the round each memory call entry was served at over the churn (its
                            waiter reserves the word's next entry under the kernel lock): red without the forcing words
                            when 1% or more of the entries that waited reached round 4 (served there, or fell back), or at
@@ -295,10 +302,28 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
-                           else not forced, judged at 16 and at 2 under KVM, printed at 2 under TCG (two processors:
-                           whether the exec lands inside a wait is the scheduler's there; under KVM it is hit every
-                           time); printed in memplain. Red by a kernel fault under the pollarea plant
+                           else not forced, judged at 4 and 16, printed at 2 with its reason (the split exec gives its
+                           space's word back before it builds and takes it again only to publish, in the same kernel
+                           lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends
+                           it); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
+              MEM-RESTART  (stage 3a.3) six rounds of the shared pre-effect retry (kernel/sched's `mm_restart`): a
+                           regular file read a byte at a time into a shared buffer and stat'd, opened and closed, and a
+                           directory listed from its start, each call waiting off the kernel lock behind a sibling's brk
+                           while the group ends (even rounds) or a sibling execs (odd rounds). The test build's witness
+                           (`mmrestart waits W refused R stale S`): at each retake after a wait, a caller whose identity no
+                           longer holds (refused there, before any effect), and at each try after a wait, one made with
+                           an identity that no longer held (the check skipped). In a correct kernel the retry's check
+                           after each wait refuses a lost identity before any try, so a stale try is 0 by construction;
+                           a try at round 2 or later with a lost identity is the skipped check's own signature, whether
+                           or not kernel/sched's try then refuses the caller (it does refuse one ended in place, so the
+                           count is of tries, not of words taken). Red: any stale try in the boot; a byte
+                           consumed and not delivered or delivered twice, out of order; another descriptor number; a
+                           listing that differs; a failed call; a round that neither ended nor exec'd; a class of call
+                           not made; with `pax.entrygap` (the step's own arm), no caller refused after a wait (not
+                           forced), judged at 4 and 16, printed at 2 with its reason (the group's end and the exec each
+                           need a third processor while the holder holds the word and the caller waits); printed in
+                           memplain.
               MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
                            case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
                            frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
@@ -315,12 +340,16 @@ import argparse
 import json
 import pathlib
 import re
+import runpy
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 KERNEL = 0xffffffff80000000
 STOP_LINE = 'cpus: {n} application processors stopped for the end'
+BATCH_PAGES = 1024
+BATCH_CHUNK = 256
+BATCH_LIMIT = (BATCH_PAGES + BATCH_CHUNK - 1) // BATCH_CHUNK
 SMPDEBUG_LINE = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked'  # px166 (stage 3a, unit 1)
 BAD = re.compile(r'^(PANIC .*|cpus: cpu \d+ stopped.*|.*running on two processors.*|.*did not answer a shootdown.*|'
                  r'user: \S+ pid \d+ killed: (?!SIGKILL|SIGTERM).*)$', re.M)
@@ -330,8 +359,9 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MM-ENTRY-ROUNDS',
-        'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY']
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
+        'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
+        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-SIGMASK-COPY', 'MM-SIGMASK-OFFLOCK', 'MEM-SIGMASK-ENDED']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -339,9 +369,10 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec'))
+                                                  'vforkexec', 'execspace', 'sigmask'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
+ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
 ap.add_argument('--smp', required=True, type=int)
 ap.add_argument('--cap', type=int)
 ap.add_argument('--boot', type=int)
@@ -558,6 +589,8 @@ def lock_parse(body):
     # lock (`mmoff waits N cycles C longest L rounds R fallbacks F`), each summed over the processors
     sp = re.search(r'^mmspin mem (\d+) fault (\d+) exec (\d+) other (\d+)$', body, re.M)
     mmspin = dict(mem=int(sp[1]), fault=int(sp[2]), exec=int(sp[3]), other=int(sp[4])) if sp else None
+    observer = re.search(r'^mmobserver nonmem (\d+) active (\d+)$', body, re.M)
+    mmobserver = dict(cycles=int(observer[1]), active=int(observer[2])) if observer else None
     # amendment 12: ` refused R moved M`, the entries refused after a wait (ended in place while they waited) and those
     # that took a word other than the one they waited for (their area moved, or their space passed to them)
     # amendment 13: ` served A B C D lost L deferred D healed H`, the entries served at rounds 1-4, the tries after a wait
@@ -570,7 +603,14 @@ def lock_parse(body):
                  served=tuple(int(of[i]) for i in range(8, 12)) if of[8] else None,
                  lost=int(of[12]) if of[12] else None, deferred=int(of[13]) if of[13] else None,
                  healed=int(of[14]) if of[14] else None) if of else None
+    # stage 3a.3: the shared retry's witness (`mmrestart waits W refused R stale S`, since the boot): its waits off the
+    # lock, the callers refused after a wait and the tries made after a wait with an identity that no longer held
+    rs = re.search(r'^mmrestart waits (\d+) refused (\d+) stale (\d+)$', body, re.M)
+    mmrestart = dict(waits=int(rs[1]), refused=int(rs[2]), stale=int(rs[3])) if rs else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
+                mmrestart=mmrestart,
+                mmobserver=mmobserver, mmobserver_count=len(re.findall(r'^mmobserver\b', body, re.M)),
+                mmspin_count=len(re.findall(r'^mmspin\b', body, re.M)),
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
                 cpus_out=re.search(r'^lock-cpus left out$', body, re.M) is not None)
@@ -637,6 +677,54 @@ def who(c):
 
 
 MM_CALLS = {'sys:9': 'mmap', 'sys:10': 'mprotect', 'sys:11': 'munmap', 'sys:12': 'brk'}
+
+
+def midcall_offlock(pairs, wall, label, expected, forced=False):
+    """Strict integer bound; missing/ambiguous/regressed counters cannot pass."""
+    count = 'three' if expected == 3 else 'one'
+    if len(pairs) != expected:
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: expected {count} complete unique windows')
+        return
+    if wall <= 0:
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: expected positive ordered window cycles')
+        return
+    if any(not b or not e or any(x.get('mmspin') is None or x.get('mmspin_count') != 1 for x in (b, e))
+           for b, e in pairs):
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: no unique mmspin counters in every before/after read')
+        return
+    if any(x.get('mmobserver') is None or x.get('mmobserver_count') != 1 for pair in pairs for x in pair):
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: missing or ambiguous observer counters')
+        return
+    total = 0
+    gross = 0
+    observer = 0
+    for b, e in pairs:
+        delta = {k: e['mmspin'][k] - b['mmspin'][k] for k in ('mem', 'fault', 'exec', 'other')}
+        if any(v < 0 for v in delta.values()):
+            fail('MM-MIDCALL-OFFLOCK', f'{label}: mmspin counters moved backwards')
+            return
+        raw = sum(delta[k] for k in ('fault', 'exec', 'other'))
+        excluded = e['mmobserver']['cycles'] - b['mmobserver']['cycles']
+        if excluded < 0 or excluded > raw or b['mmobserver']['active'] != 0 or e['mmobserver']['active'] != 0:
+            fail('MM-MIDCALL-OFFLOCK', f'{label}: backwards, active or oversized observer evidence')
+            return
+        gross += raw
+        observer += excluded
+        total += raw - excluded
+    print(f'INFO MM-OBSERVER-WAIT {tag}: {label}: gross-spin-cycles {gross}, observer-cycles {observer}, '
+          f'eligible-spin-cycles {total}, window-cycles {wall}')
+    # Truncate the display rather than round a passing value up to 1%; raw
+    # cycle counts and the integer comparison remain authoritative.
+    scaled = total * 100000000 // wall
+    pct = f'{scaled // 1000000}.{scaled % 1000000:06d}'
+    message = (f'{label}: the calls other than memory calls spun {pct}% of the window under the kernel lock '
+               f'(spin-cycles {total}, window-cycles {wall}; under 1%; gross-spin-cycles {gross}, observer-cycles {observer})')
+    if forced:
+        ok('MM-MIDCALL-OFFLOCK', message + ' (printed, not gated: forcing words)')
+    elif total * 100 >= wall:
+        fail('MM-MIDCALL-OFFLOCK', message)
+    else:
+        ok('MM-MIDCALL-OFFLOCK', message)
 
 
 def entry_offlock(pairs, wall, hz):
@@ -1601,6 +1689,23 @@ elif a.kind == 'stop-late':
                        f' (Linux tells nothing): {s}')
     info.append('; '.join(cont))
     say('SMP-STOP-CONT', why, info)
+elif a.kind == 'sigmask':
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    evidence=runpy.run_path(str(pathlib.Path(__file__).with_name('sigmask-runtime.py')))['evaluate'](text,N)
+    if a.halted==0:evidence['MEM-SIGMASK-COPY'].append('guest boot exceeded its bound')
+    for row,why in evidence.items():
+        if why is None:not_asked([row], 'small CPU count: no forced shared-mm sigmask claim')
+        else:say(row,why,['fresh mask semantics, actual pre-effect wait, raw restart counters and killed-caller canary'])
+elif a.kind == 'execspace':
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    evidence = runpy.run_path(str(pathlib.Path(__file__).with_name('exec-runtime.py')))['evaluate'](text, N)
+    if a.halted == 0:
+        evidence['MEM-EXEC-SPACE'].append('guest boot exceeded its bound')
+    for row, why in evidence.items():
+        if why is None:
+            not_asked([row], 'one processor: no concurrent builder or island-death claim')
+        else:
+            say(row, why, ['raw exec snapshots, file-selected immutable signatures and exact private page lifetimes'])
 elif a.kind == 'vforkexec':
     # pax#631: a vfork child's exec beside a sibling of its parent that takes the space's mm word. An exec that took the
     # parent's word (the space it ran in) and gave back its own area's left the parent's held by the exec's processor:
@@ -2053,9 +2158,12 @@ elif a.kind == 'build':
         ok('SMP-BUILD', fig + ('' if a.scaling == 'gate' or N == 1 else '; the 1.6 bound is the scaling hold\'s (reported)'))
     # px166 (stage 3): on the test kernel, bench reads /proc/pax-klock before and after each batch; each job count's
     # three windows summed, printed (KLOCK-WAIT, KLOCK-HOLDS), never gated here (KLOCK-LEDGER is the ledger kind's)
-    snaps, locks = {}, {}
+    snaps, locks, snap_counts, snap_order = {}, {}, {}, []
     for mm in re.finditer(r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) begin\n(.*?)^BENCH KLOCK round=\1 '
                           r'jobs=\2 at=\3 end$', text, re.M | re.S):
+        key = (int(mm[1]), int(mm[2]), mm[3])
+        snap_counts[key] = snap_counts.get(key, 0) + 1
+        snap_order.append(key)
         snaps[(int(mm[1]), int(mm[2]), mm[3])] = klock_parse(mm[4])
         locks[(int(mm[1]), int(mm[2]), mm[3])] = lock_parse(mm[4])  # stage 3a, unit 2: the lock ledger, where it is
     if snaps:
@@ -2126,6 +2234,29 @@ elif a.kind == 'build':
                 ok('MM-BUILD-USE', txt + '; printed, not gated)')
     else:
         not_asked(['MM-OFF-KLOCK', 'MM-BUILD-USE'], 'the shipped kernel has no ledger (SMP_BUILD_KERNEL=test asks it)')
+
+    # The test build explicitly requests the strict row. A missing ledger
+    # is then unread evidence, never a shipped/unrequested interpretation.
+    if N == 1:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'one processor: the bound is the four-processor build')
+    elif not a.midcall:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'strict row not requested for this build')
+    else:
+        mid_pairs, mid_walls = [], []
+        order = [(r, at) for r, jobs, at in snap_order if jobs == 4]
+        events = [(int(r), at, edge) for r, jobs, at, edge in re.findall(
+            r'^BENCH KLOCK round=(\d+) jobs=(\d+) at=(before|after) (begin|end)$', text, re.M) if int(jobs) == 4]
+        want = [(r, at, edge) for r in range(3) for at in ('before', 'after') for edge in ('begin', 'end')]
+        valid = events == want and order == [(r, at) for r in range(3) for at in ('before', 'after')]
+        for r in range(3):
+            bk, ek = (r, 4, 'before'), (r, 4, 'after')
+            if snap_counts.get(bk) == 1 and snap_counts.get(ek) == 1 and snaps.get(bk) and snaps.get(ek):
+                mid_pairs.append((locks.get(bk), locks.get(ek)))
+                mid_walls.append(klock_delta(snaps[bk], snaps[ek])['wall'])
+            else:
+                valid = False
+        wall = sum(mid_walls) if valid and len(mid_walls) == 3 and all(w > 0 for w in mid_walls) else 0
+        midcall_offlock(mid_pairs, wall, 'four jobs', 3)
 
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
@@ -2422,15 +2553,18 @@ elif a.kind == 'memory':
         if r_ != 64:
             why.append(f'{r_} of 64 rounds')
         if s_:
-            why.append(f'{s_} of {r_} rounds read the page after its unmap returned')
+            why.append(f'{s_} of {r_} rounds read the page after its mapping change returned')
         if t_:
             why.append(f'{t_} rounds neither faulted nor read in 5 s')
         if f_ + s_ + t_ != r_:
             why.append(f'{f_} faulted, {s_} stale and {t_} timed out of {r_} rounds')
+    ranges = re.findall(r'^SMP-MEM tlb-ranges pages 1 32 33 256 257 1024 unmaps ([0-9 ]+) protects ([0-9 ]+)$', text, re.M)
+    if len(ranges) != 1 or [list(map(int, v.split())) for v in ranges[0]] != [[6, 6, 6, 6, 5, 5], [5, 5, 5, 5, 5, 5]]:
+        why.append('range coverage missing or wrong: last pages of 1,32,33,256,257,1024 pages, unmapped and protected')
     if why:
         fail('MEM-TLB', '; '.join(why))
     else:
-        ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the unmap faulted; reader and unmapper seen on two '
+        ok('MEM-TLB', f'{tl[1]} rounds, each reader\'s load after the mapping change faulted; reader and unmapper seen on two '
                       f'processors in {tl[5]}')
     # Stage 3a, unit 2: the plants' forcing words on this boot's command line (the test words say each). A green head
     # must be green with them on; their gaps set the churn's waits and the convoy's time, so where they are on those are
@@ -2513,10 +2647,15 @@ elif a.kind == 'memory':
     # scheduler's interleaving under TCG (a hosted run read refused 0 in both boots at 2). Under KVM (the boot's own accel
     # line) it is hit every time: 32 of 32 forced boots at 2 in the KVM records, refused 5-6. So judged at 16, and at 2
     # under KVM; printed at 2 under TCG with the reason. A missing exec, a panic or a fault is red at 2 under either.
-    exec_judged = N > 2 or KVM
-    exec_at_two = (' (the window printed at 2 under TCG, not judged: two processors hold the holder and the waiter, so the '
-                   'exec\'ing sibling runs only on a processor one of them gives up, and whether its exec lands inside a wait '
-                   'off the lock is the scheduler\'s interleaving there; judged at 16, and at 2 under KVM)')
+    # Stage 3a.3's split exec: the exec gives its space's word back before it builds and takes it again only to
+    # publish, in the same kernel-lock hold, so a waiter can be ended in place inside a wait off the lock only while it
+    # waits on a third thread's word: the holder, the waiter and the exec on three processors at once. At 2 that never
+    # happens (a KVM take read refused 0 of 546 waits there, 6 refused at 16), so the count is printed at 2 with the
+    # reason, under KVM and TCG alike, and judged at 4 and 16.
+    exec_judged = N > 2
+    exec_at_two = (' (printed at 2, not judged: the exec gives its space\'s word back before it builds and takes it again '
+                   'only to publish, in the same kernel lock hold, so at two processors no waiter can be inside a wait off '
+                   'the lock when the exec ends it; judged at 4 and 16)')
     # MEM-VFORK-WAIT's the same way: the holder and the vfork child fill both processors, so whether the group's end (a
     # sibling's exit_group, or in odd rounds the holder's own straight after a grow) lands inside the child's wait off
     # the lock is the scheduler's interleaving under TCG (a hosted boot read moved 0 at 2); under KVM it is hit every
@@ -2600,6 +2739,65 @@ elif a.kind == 'memory':
         ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
                             f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
                             f'place by the exec), no fault' + (unforced if not gap else '' if exec_judged else exec_at_two))
+    # MEM-RESTART (stage 3a.3): the shared pre-effect retry, kernel/sched's `mm_restart`, for a regular file's read, a
+    # stat, an open and a directory's listing, each waiting off the kernel lock behind a sibling's brk while the group
+    # ends (even rounds) or a sibling execs (odd rounds). The test build's witness, since the boot: at each retake after
+    # a wait a caller whose identity no longer holds (`refused`: the retry's next check refuses it in that hold, before
+    # any effect), and at each try after a wait one made with an identity that no longer held (`stale`: that check
+    # skipped). The check after each wait refuses a lost identity before any try, so in a correct kernel no try after a
+    # wait is made with one: a stale try is the skipped check's signature whether or not the try then refuses the caller
+    # (kernel/sched's try refuses one ended in place by itself, so counting only the words taken would miss it). A stale
+    # try anywhere in the boot is red, as is any duplicated or lost effect the probe reads back. The
+    # window, forced by `pax.entrygap` under the step's own arm, needs the group's end or the exec on a third processor
+    # while the holder holds and the caller waits: judged at 4 and 16, printed at 2 with that reason.
+    restart_judged = N > 2
+    restart_at_two = (' (printed at 2, not judged: the group\'s end and the sibling\'s exec each need a third processor '
+                      'while the holder holds the word and the caller waits off the lock; judged at 4 and 16)')
+    rre = (r'^SMP-MEM restart rounds (\d+) ended (\d+) execs (\d+) bytes (\d+) read-bad (\d+) stats (\d+) stat-bad (\d+) '
+           r'opens (\d+) open-bad (\d+) lists (\d+) list-bad (\d+)$')
+    rw = re.search(rre, text, re.M)
+    pan = panic_before(rre)
+    why = []
+    rc = None
+    stale = [p['mmrestart']['stale'] for p in (lock_parse(b) for b in kreads.values()) if p and p.get('mmrestart')]
+    if stale and max(stale) > 0:
+        why.append(f'{max(stale)} tries after a wait made with an identity that no longer held (the retry\'s check after '
+                   f'its wait skipped)')
+    if pan:
+        why.append(f'the kernel panicked: {pan[0]}')
+    elif not rw:
+        why.append('no `SMP-MEM restart` line')
+    else:
+        rr, re_, rx, rb, rbad, rs, rsbad, ro, robad, rl, rlbad = (int(x) for x in rw.groups())
+        kids = len(re.findall(r'^SMP-MEM restart child pid \d+$', text, re.M))
+        if re_ != rr - rr // 2 or rx != rr // 2:
+            why.append(f'{re_} of {rr - rr // 2} groups ended (status 5), {rx} of {rr // 2} execs ran (status 9)')
+        if kids != rx:
+            why.append(f'{kids} child lines for {rx} execs')
+        for count, bad, what, wrong in ((rb, rbad, 'byte read', 'rounds\' file reads not each delivered once, in order'),
+                                        (rs, rsbad, 'stat made', 'stats failed or differed'),
+                                        (ro, robad, 'open made', 'opens failed or returned another descriptor'),
+                                        (rl, rlbad, 'listing made', 'listings failed or differed')):
+            if bad:
+                why.append(f'{bad} {wrong}')
+            if not count:
+                why.append(f'no {what}')
+        lb, le = (lock_parse(kreads[k]) if k in kreads else None for k in (9, 10))
+        if not lb or not le or not lb.get('mmrestart') or not le.get('mmrestart'):
+            why.append('no `mmrestart` line in the step\'s reads of /proc/pax-klock (klock 9 and 10)')
+        else:
+            rc = {k: le['mmrestart'][k] - lb['mmrestart'][k] for k in ('waits', 'refused')}
+            if gap and restart_judged and rc['refused'] == 0:
+                why.append(f'not forced: no caller of the shared retry was ended while it waited off the lock (refused 0, '
+                           f'{rc["waits"]} waits)')
+    if why:
+        fail('MEM-RESTART', '; '.join(why[:4]), why[4:])
+    else:
+        ok('MEM-RESTART', f'{rr} rounds ({re_} groups ended, {rx} execs): a file read a byte at a time ({rb} bytes, each '
+                          f'delivered once, in order), {rs} stats, {ro} opens (one descriptor number) and {rl} listings '
+                          f'(each the same), none failed; the shared retry waited {rc["waits"]} times off the lock, '
+                          f'{rc["refused"]} callers refused after a wait, no try after a wait with a stale identity'
+                          + (unforced if not gap else '' if restart_judged else restart_at_two))
     # MEM-PTY-RUNS (#589's pty runs): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
     # space's mm word a run (MM-CENSUS (d) keeps it so). The probe's cases at each run boundary, each `ok` or WRONG with
     # what it found; a missing case, a panic before the count, or any case not ok is red. No timing: 2 and 16 alike.
@@ -2660,6 +2858,48 @@ elif a.kind == 'memory':
         ok('MEM-SHOOT-BUSY', f'B\'s munmap of {bz[1]} pages returned after {us / 1000:.1f} ms while A (cpu {ac}) was '
                              f'{slow / 1000:.1f} ms in a kernel-lock call; the kernel waited {wt} for cpu {ac}, busy under '
                              f'the kernel lock, and did not panic')
+    # One present range, a real remote target, and a bounded number of completed requests.
+    why = []
+    batches = list(re.finditer(r'^SMP-MEM batch pages (\d+) munmap-us (\d+) munmap-ret (\S+) a-cpu (\S+) b-cpu (\S+)$',
+                               text, re.M))
+    reads = list(re.finditer(r'^SMP-MEM klock ([78]) begin\n(.*?)^SMP-MEM klock \1 end$', text, re.M | re.S))
+    starts = re.findall(r'^SMP-MEM klock [78] begin$', text, re.M)
+    ends = re.findall(r'^SMP-MEM klock [78] end$', text, re.M)
+    if len(batches) != 1:
+        why.append('want exactly one `SMP-MEM batch` line')
+    elif (len(reads) != 2 or len(starts) != 2 or len(ends) != 2 or [r[1] for r in reads] != ['7', '8']
+          or reads[0].end() >= reads[1].start() or reads[1].end() >= batches[0].start()):
+        why.append('want exactly one ordered pair of klock reads 7 and 8 before the batch result')
+    else:
+        bm = batches[0]
+        pages = int(bm[1])
+        cpus = (bm[4], bm[5])
+        if pages != BATCH_PAGES:
+            why.append(f'{pages} pages, want {BATCH_PAGES}')
+        if bm[3] != 'ok':
+            why.append(f'the munmap failed: {bm[3]}')
+        if not all(c.isdecimal() and 0 <= int(c) < N for c in cpus) or cpus[0] == cpus[1]:
+            why.append(f'not forced: the sibling and caller must be on distinct processors in [0, {N}): {cpus}')
+        parsed = [lock_parse(r[2]) for r in reads]
+        sums = [(lock_sums(r) or {}).get('shoot') if r else None for r in parsed]
+        if not all(sums):
+            why.append('no shoot word counts in klock reads 7 and 8')
+        else:
+            asked = sums[1]['took'] - sums[0]['took']
+            gave = sums[1]['gave'] - sums[0]['gave']
+            if asked < 0 or gave < 0:
+                why.append('the shoot counters moved backwards')
+            elif asked == 0:
+                why.append(f'not forced: {pages} pages unmapped asked no shootdown request')
+            elif gave != asked:
+                why.append(f'the shoot request/release deltas differ: {asked}/{gave}')
+            elif asked > BATCH_LIMIT:
+                why.append(f'{pages} pages unmapped asked {asked} shootdown requests (at most {BATCH_LIMIT})')
+    if why:
+        fail('MEM-SHOOT-BATCH', '; '.join(why))
+    else:
+        ok('MEM-SHOOT-BATCH', f'{pages} pages unmapped in {int(bm[2]) / 1000:.1f} ms asked {asked} shootdown requests '
+                              f'(at most {BATCH_LIMIT}), the sibling on cpu {bm[4]}')
     # SHOOT-EXPOSURE (amendment 2, printed): over the churn's window and the convoy's
     segs = []
     for name, (r0, r1) in (('the churn', (0, 1)), ('the convoy', (2, 3))):
@@ -2739,6 +2979,19 @@ elif a.kind == 'memory':
     else:
         fail('KLOCK-WAIT', f'{len(kreads)} reads of /proc/pax-klock, want the churn\'s two (0 and 1)')
 
+    if N == 1:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'one processor: the memory share is not asked')
+    elif not a.lockled:
+        not_asked(['MM-MIDCALL-OFFLOCK'], 'instrumented memory row not requested')
+    else:
+        p0, p1 = (klock_parse(kreads.get(r, '')) for r in (0, 1))
+        begin = re.findall(r'^SMP-MEM klock ([01]) begin$', text, re.M)
+        end = re.findall(r'^SMP-MEM klock ([01]) end$', text, re.M)
+        valid = begin == ['0', '1'] and end == ['0', '1']
+        pairs = [(lock_parse(kreads.get(0, '')), lock_parse(kreads.get(1, '')))] if p0 and p1 and valid else []
+        wall = klock_delta(p0, p1)['wall'] if pairs else 0
+        midcall_offlock(pairs, wall, 'the churn', 1, bool(FORCING))
+
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
 # SMP-PARK (every kind): the boot's own check that exec's parked-space table holds two held spaces at once and
@@ -2797,7 +3050,7 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'sigmask'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
