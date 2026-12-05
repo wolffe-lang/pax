@@ -2746,9 +2746,9 @@ and the rows held to them.
 
 | source | version | read, for |
 |---|---|---|
-| execve(2), ptrace(2) (PTRACE_TRACEME, PTRACE_ATTACH, PTRACE_SEIZE, PTRACE_O_TRACEEXEC), credentials(7), getauxval(3) | Linux man-pages 6.x | the set-ID bits under a trace, the exec stop, AT_SECURE; sid's traced cases |
+| execve(2), ptrace(2) (PTRACE_TRACEME, PTRACE_ATTACH, PTRACE_SEIZE, PTRACE_O_TRACEEXEC), credentials(7), getauxval(3) | Linux man-pages 6.x | the set-ID bits under a trace, the exec stop, AT_SECURE; the attach rule's tests (ptrace(2)'s access-mode section), of which PTRACE_TRACEME keeps the privilege and ids ones; sid's traced cases |
 | recvfrom(2), recvmsg(2), ip(7), udp(7), accept(2), getsockname(2) | Linux man-pages 6.x | the address cut to the length, the full length reported, EFAULT for an address that cannot be written |
 | sigaction(2), sigaltstack(2), signal(7), clone(2) (clone3), syscall(2), the x86-64 System V ABI | Linux man-pages 6.x; the ABI | the red zone, the alternate stack, the handler, clone3's stack and size; the witnesses' raw calls |
 | mount(2), netdevice(7) (SIOCGIFFLAGS, SIOCSIFFLAGS), uname(2), wait4(2), reboot(2) | Linux man-pages 6.x | the recording's own init (`tests/mpx3-user.d/boundaries/lininit.c`) |
 | Linux 6.12.118, Debian 13's build (`vmlinuz-6.12.118+deb13-amd64`, sha256 `ede9b39e4d23c1e27b2e26540f6eecdeec1715e088edf3d499b41b0109bdeda4`), one processor under QEMU with KVM | binary | black box: `tests/mpx3-user.d/boundaries/linux.txt` (W1, W3 to W6, clone3's shapes) and `tests/mpx5-sudo.d/linux/sidtrace.txt` (sid's traced cases), by `record-linux.sh` |
-| PAX's own `kernel/uaccess`, `kernel/socket`, `kernel/signal`, `kernel/process`, `kernel/cred`, `kernel/trace`, `kernel/trace_state`, `kernel/sched` (the trace's binding), `kernel/paging`, `user/elf/sid.c`, `tests/mpx3-user`, `tests/mpx5-sudo`, `tests/mpx6-smp.d/mm-census.py` | this tree | read and extended |
+| PAX's own `kernel/uaccess`, `kernel/socket`, `kernel/signal`, `kernel/process`, `kernel/cred`, `kernel/files` (the attach rule), `kernel/trace`, `kernel/trace_state`, `kernel/sched` (the trace's binding), `kernel/paging`, `user/elf/sid.c`, `tests/mpx3-user`, `tests/mpx5-sudo`, `tests/mpx6-smp.d/mm-census.py` | this tree | read and extended |
