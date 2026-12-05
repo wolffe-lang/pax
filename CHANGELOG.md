@@ -2,8 +2,7 @@
 
 pax has no release yet; this file starts with pax#20, whose contract asks
 for a paragraph under an Unreleased heading. Earlier work is told in
-`notes/` (one note per lane) and the planning repository's
-`sprints/pax/index.md`.
+`docs/HISTORY.md` and in its pull requests.
 
 ## Unreleased
 
@@ -961,7 +960,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   agree within 0.1%, and one whose clock interval is not the PM timer's within
   0.5% is set aside, by name on the console, so a clock that stands still or a
   count that jumps inside one window (a boot under KVM once calibrated at 1.433
-  times the rate) no longer sets the tick. `mpx4-dhcp`'s D11 holds the tick clock
+  times the rate) no longer sets the tick. `mpx4-dhcp`'s tick-clock row holds the tick clock
   to the clock over the run, and `tests/mpx6-metal`'s `timer-stall`,
   `timer-stall-nopm` and `timer-stall-shared` the tick to the PM timer after a stall in the calibration (one the
   PM timer shares too),
@@ -1284,7 +1283,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 - **grep is scent (pax#137).** `/bin/scent` is scent at `b6f63a4` (grep in
   wolf, M1: byte-identical to GNU grep 3.12 in the C locale on its M1
-  options but for rulings #115 to #117 and eight rows blocked upstream),
+  options but for scent's three published differences and eight rows blocked upstream),
   the unmodified static binary `tools/mkscent` builds twice to one digest
   by scent's own toolchain (`user/scent.pin`); `/bin/grep` is a symbolic
   link to it and `/bin/egrep` and `/bin/fgrep` its wrappers, run by
@@ -1429,7 +1428,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   argv[0] dropped, five scripts deep, the line's 256-byte bound, blanks,
   tabs, carriage returns and NULs where Linux puts them; a file with no
   ELF magic and no `#!` answers ENOEXEC with no `refused:` line, so a
-  shell runs it itself (the maintainer's `./Script/greet.sh` prints
+  shell runs it itself (a typed `./Script/greet.sh` prints
   `hi`). `execveat` (322) with AT_EMPTY_PATH and AT_SYMLINK_NOFOLLOW;
   `/proc/self/exe` reads the program's path as an fd/ entry does
   (`(deleted)` included); a program's name is the path's last

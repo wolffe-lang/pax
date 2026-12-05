@@ -1,6 +1,6 @@
 # Installing PAX on the CachyOS host
 
-This is the runbook for installing PAX from the USB stick onto a SATA SSD in the CachyOS host, after the first boot (px77) has
+This is the runbook for installing PAX from the USB stick onto a SATA SSD in the CachyOS host, after the first boot (pax#226) has
 shown that the stick boots and the keyboard works. Every step below was rehearsed in QEMU on a machine shaped like
 the CachyOS host (`tests/mpx6-desktop`: OVMF, no serial port, the stick and the keyboard on one xHCI controller, an NVMe disk
 standing in for CachyOS, three SATA disks on the AHCI controller). The reference screens it took are in
@@ -36,7 +36,7 @@ the old file system there and refused; see the end of this page.)
 
 ## What you need
 
-- The stick, written from the PAX image with balenaEtcher (or `tools/usb-write`), as for px77.
+- The stick, written from the PAX image with balenaEtcher (or `tools/usb-write`), as for the first boot.
 - The target SATA SSD, plugged into a free SATA port on the board.
 - A phone camera. There is no serial port: the photos and the log the installer writes to the stick are the record.
 
@@ -98,7 +98,7 @@ ignores both (pax#249's leg B installed from a copy written this way, its ESP `f
 
 Linux is not the only place to read the line. The install stick's own `pax-install --inventory`, booted with its list
 still empty (it writes nothing then), prints under each disk the indented line `model=… serial=…`: that is the line,
-in this spelling. An older stick (101e7761, before R-px78-5) prints the whole ATA model instead; its line becomes this
+in this spelling. An older stick (101e7761, before pax#245) prints the whole ATA model instead; its line becomes this
 one by keeping the model's first 16 characters (spaces count, case unchanged) and dropping the spaces at the end of
 those 16, with the serial copied whole. Measured on one QEMU disk under both sticks and Linux 7.2.4: `Samsung SSD 870
 EVO 500GB` becomes `Samsung SSD 870`; `WDC WDS500G2B0A-00SM50` becomes `WDC WDS500G2B0A-`; `CT500MX500SSD1` stays.
@@ -121,7 +121,7 @@ In that case set it back to AHCI. CachyOS itself needs AHCI to see `sda` and `sd
 **Secure Boot.** pax#236's notes record nothing about Secure Boot on the CachyOS host, and nothing in PAX is signed for it: the
 pinned Limine EFI program on the stick is not a Secure Boot signing or key-enrolment solution (`docs/BOOT.md`). If the
 firmware enforces Secure Boot, it refuses the stick, usually by skipping it in the boot menu or showing a security
-violation. If px77's first boot already worked, leave the setting as it was. If not, turn enforcement off (on ASUS
+violation. If the first boot already worked, leave the setting as it was. If not, turn enforcement off (on ASUS
 boards: Boot, Secure Boot, OS Type: Other OS). If CachyOS unlocks an encrypted disk through the TPM, changing Secure
 Boot changes what the TPM measures, and CachyOS will ask for the passphrase or recovery key on its next boot: have it
 to hand.

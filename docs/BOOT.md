@@ -35,7 +35,7 @@ standard (its text is 0BSD, so a second loader could implement it); and the
 P6 installer must run Limine's `bios-install` step or copy
 `BOOTX64.EFI`, as it would GRUB's.
 
-## What the kernel must do under it (the clauses for kw00)
+## What the kernel must do under it (the clauses for the M-KW kernel)
 
 From PROTOCOL.md (limine-protocol `3a0526b7`), base revision 6, x86-64. Each
 is a requirement on wolf's freestanding output, so each is a clause for the
@@ -64,7 +64,7 @@ KWC design note to rule on:
 7. Interrupts are off, the IDT is empty, the PICs and I/O APIC entries are
    masked, the local APIC is in a defined state: the kernel loads its own IDT
    before enabling anything. Kernel code that takes interrupts must not use
-   the SysV red zone (a P2 clause, named here so kw00 sees it).
+   the SysV red zone (a P2 clause, named here so the M-KW kernel sees it).
 
 The stub `boot/stub/pax-stub.s` exercises 1, 2, 4, 6 and the firmware-type
 request, in assembly, so the harness has something to boot. pax#3 replaces it
@@ -341,7 +341,7 @@ steps added in `kernel/kmain_console`:
    in-memory tree, the tree's second store (`fstab: /dev/vda on /home:
    ext2, read-write, write-back`). A disk that is not there leaves the
    directory the tree's, said once. Root stays the in-memory tree
-   (R-px63-2 reports what a disk at `/` would take).
+   (a report says what a disk at `/` would take).
 3. When a volume is write-back (the default), a kernel thread
    writes its changed blocks every 5 seconds.
 
@@ -401,7 +401,7 @@ it is from the ISO (pax#149 moves `/` onto partition 2: the next section). The d
 written in place: `reboot` restarts the machine on it, and `exit` writes
 `/home` and marks it clean.
 
-**R-px66-2 (recommended, implemented, not decided): the BIOS layout on
+**The BIOS layout on
 GPT.** Limine documents one (USAGE.md "BIOS/GPT": a partition "usually of
 BIOS boot type", at least 32 KiB, its number given to `bios-install`),
 and its installer allows no other: measured, on a GPT image with no such
@@ -413,7 +413,7 @@ recommendation, partition 3 at 1 MiB, 1 MiB long, first on the disk
 alignment leaves anyway), numbered after the ESP and `/home` so that
 `/home` is `vda2`.
 
-**R-px66-3 (a report): where the ESP is mounted.** Nowhere, now: PAX
+**Where the ESP is mounted.** Nowhere, now: PAX
 reads no FAT (FAQ.md argues for the ESP as `/boot`, which is what an
 installer that updates the kernel would want). Reading FAT is a lane of
 its own (a FAT32 reader in kernel/, the ESP at `/boot` by fstab with
@@ -465,7 +465,7 @@ and mounts a tmpfs at /tmp, the memory's. `/home` is a
 directory of `/`; `/etc/mtab` is a link to
 `../proc/self/mounts`. A `root=` that names no partition panics by
 name, unless the entry also loads the initramfs (`mkdisk --initramfs`,
-R-px67-2's other way), which stays `/`. Without `root=` the ISO boots
+the other way), which stays `/`. Without `root=` the ISO boots
 as before, `/` the initramfs in memory (`rootfs` in the table).
 
 **The end.** When init's last program ends (after up to a second for
@@ -499,8 +499,8 @@ Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive describe
 The root is ext3 since pax#163: `tools/mkdisk --gpt --root` makes partition
 2 with the pinned `mke2fs -t ext3` (has_journal beside ext2's features,
 the journal inode 8, mke2fs's default size: 1024 blocks of 4 KiB for a
-root under 128 MiB, 4096 for 448 MiB; `--no-journal` keeps pax#149's ext2,
-R-px68-3). kernel/ext2 finds the journal's blocks through inode 8 and
+root under 128 MiB, 4096 for 448 MiB; `--no-journal` keeps pax#149's ext2).
+kernel/ext2 finds the journal's blocks through inode 8 and
 hands them to kernel/journal, which checks the journal's superblock
 (jbd2's v2 layout, big-endian; no journal feature but revocation is
 served, anything else refused by name) and, when its log holds
@@ -543,7 +543,7 @@ disk; a file's data is not journalled (data=ordered: written
 before the commit that names it). A commit (at the flusher's 5 s turn,
 at `sync`, `fsync`, `fdatasync`, `syncfs`, `msync`, a remount read-only,
 the unmount and the halt, and at a call's start when the transaction
-holds 128 blocks: R-px68-2) writes the data, the descriptors, the logged
+holds 128 blocks) writes the data, the descriptors, the logged
 blocks and any revocation blocks, a FLUSH, the commit block, a FLUSH.
 The log wraps; a checkpoint writes the committed blocks home when the
 log could not hold the largest transaction the cache can, and at the
@@ -595,7 +595,7 @@ in kernel/pci's order (bus, device, function: QEMU's slot order, the
 order of its `-device` options), and kernel/block names them `vda`,
 `vdb`, `vdc`, `vdd` as the Linux guest does (254:0, 254:16, 254:32,
 254:48; each disk's partitions 254:N to 15 and the extended major 259
-past it, the lowest free minor across every disk: R-px79-1). Each disk
+past it, the lowest free minor across every disk). Each disk
 says its lines in turn at boot, and its partition table's:
 
     block: vda: 131072 sectors (67108864 bytes), 254:0, read-write, flush
@@ -692,8 +692,8 @@ two controllers, ports 1 and 4 of the first and port 2 of the second:
 renames every disk after it, on Linux and on PAX. The identity is
 `/sys/block/<disk>/device/model` and `…/serial` (an NVMe disk's from
 Identify Controller): the serial byte for byte, inner spaces kept; an NVMe
-model without its padding, and a SATA model as Linux shows it (pax#245,
-R-px78-5): its first 16 bytes, the SCSI product field libata reports,
+model without its padding, and a SATA model as Linux shows it (pax#245):
+its first 16 bytes, the SCSI product field libata reports,
 trimmed (`Samsung SSD 870 EVO 500GB` reads `Samsung SSD 870`; measured on
 Linux 7.2.4, `notes/px78/linux-ident.txt`), so an allow-list line copied
 from Linux matches PAX. The boot line keeps the whole IDENTIFY model. At boot, one line a controller and one a disk,
@@ -708,7 +708,7 @@ which a photograph of a real machine's screen should show:
 CAP.NCS are the register's fields as the specification writes them, one
 less than the count: 5 is six ports, 31 is 32 slots; PI the implemented
 ports; BOH=1 when the firmware offers the BIOS/OS handoff, which the
-driver then takes, §10.6; "ports idled" is R-px75b-2's default, "HBA
+driver then takes, §10.6; "ports idled" is the default, "HBA
 reset" the test-only `ahci-reset` word of the command line; a GB is 10^9
 bytes). A refusal says why on the same kind of line and the boot goes
 on: for a controller `refused: BAR5 is not 32-bit memory`, `BIOS/OS
@@ -729,7 +729,7 @@ the write or the flush; discovery and IDENTIFY only read. Every wait above
 the ACPI PM timer, else the 8254 read back), so under QEMU's `pit=off` the
 disks are driven on the HPET (tests/mpx6-ahci A13); only on a machine
 where none of the three advances does each controller get the refusal
-above instead of a hang (R-px75b-7 as narrowed at pax#236's merge; A14: OVMF
+above instead of a hang (as narrowed at pax#236's merge; A14: OVMF
 under `acpi=off,pit=off`). pax#235's PIT shim, kernel/ahci_clock, is gone.
 
 A SATA controller in RAID mode (PCI class 01.04, an Intel controller set
@@ -1361,7 +1361,7 @@ take the C toolchain out of the kernel's build or off the image. The link is
 still `ld.lld` (Ubuntu's lld 18.1.3 in CI, the dev image's 18.1.8, the same
 bytes: pax#183), the release tier's code generation is still wolf's `clang -x
 ir` through LLVM, and a hosted wolf program still links through `cc`. The
-linker's own package is ligature's milestone (ld02), not this one.
+linker's own package is ligature's milestone (ligature#14, wolf-lang#961), not this one.
 
 ## The console's font and the wolf games (pax#209)
 

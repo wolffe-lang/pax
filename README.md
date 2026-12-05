@@ -1194,5 +1194,5 @@ without it `tests/proof` skips that leg loudly, unless `PAX_REQUIRE_UEFI=1` (CI)
 | `docs/` | `BOOT.md` (the boot protocol, the disks, the installer and rescue, argued), `SOURCES.md` (the consulted-sources log), `CENSUS.md` (every system call PAX serves, by name), `HISTORY.md` (how PAX got here, lane by lane) |
 | `notes/` | one note per lane: its contract and evidence |
 
-The plan lives in the wolf planning repository under `sprints/pax/`. How PAX came to be, in the order it was built, is
+The plan is kept outside this repository. How PAX came to be, in the order it was built, is
 [docs/HISTORY.md](docs/HISTORY.md).
