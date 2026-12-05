@@ -5,5 +5,6 @@
 # say WORD...: one `PAXQ v1 WORD...` line, the words joined by single spaces,
 # written by one printf (tests/qualguest's QG-one-write counts its write(2) calls).
 say() {
-    printf 'PAXQ v1 %s\n' "$*"
+    printf 'PAXQ v1 '
+    printf '%s\n' "$*"
 }
