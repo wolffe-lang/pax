@@ -589,6 +589,8 @@ def lock_parse(body):
     # lock (`mmoff waits N cycles C longest L rounds R fallbacks F`), each summed over the processors
     sp = re.search(r'^mmspin mem (\d+) fault (\d+) exec (\d+) other (\d+)$', body, re.M)
     mmspin = dict(mem=int(sp[1]), fault=int(sp[2]), exec=int(sp[3]), other=int(sp[4])) if sp else None
+    observer = re.search(r'^mmobserver nonmem (\d+) active (\d+)$', body, re.M)
+    mmobserver = dict(cycles=int(observer[1]), active=int(observer[2])) if observer else None
     # amendment 12: ` refused R moved M`, the entries refused after a wait (ended in place while they waited) and those
     # that took a word other than the one they waited for (their area moved, or their space passed to them)
     # amendment 13: ` served A B C D lost L deferred D healed H`, the entries served at rounds 1-4, the tries after a wait
@@ -607,6 +609,7 @@ def lock_parse(body):
     mmrestart = dict(waits=int(rs[1]), refused=int(rs[2]), stale=int(rs[3])) if rs else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
                 mmrestart=mmrestart,
+                mmobserver=mmobserver, mmobserver_count=len(re.findall(r'^mmobserver\b', body, re.M)),
                 mmspin_count=len(re.findall(r'^mmspin\b', body, re.M)),
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
                 # stage 3a, unit 2: the per-processor lines left out so the page holds every key
@@ -689,19 +692,33 @@ def midcall_offlock(pairs, wall, label, expected, forced=False):
            for b, e in pairs):
         fail('MM-MIDCALL-OFFLOCK', f'{label}: no unique mmspin counters in every before/after read')
         return
+    if any(x.get('mmobserver') is None or x.get('mmobserver_count') != 1 for pair in pairs for x in pair):
+        fail('MM-MIDCALL-OFFLOCK', f'{label}: missing or ambiguous observer counters')
+        return
     total = 0
+    gross = 0
+    observer = 0
     for b, e in pairs:
         delta = {k: e['mmspin'][k] - b['mmspin'][k] for k in ('mem', 'fault', 'exec', 'other')}
         if any(v < 0 for v in delta.values()):
             fail('MM-MIDCALL-OFFLOCK', f'{label}: mmspin counters moved backwards')
             return
-        total += sum(delta[k] for k in ('fault', 'exec', 'other'))
+        raw = sum(delta[k] for k in ('fault', 'exec', 'other'))
+        excluded = e['mmobserver']['cycles'] - b['mmobserver']['cycles']
+        if excluded < 0 or excluded > raw or b['mmobserver']['active'] != 0 or e['mmobserver']['active'] != 0:
+            fail('MM-MIDCALL-OFFLOCK', f'{label}: backwards, active or oversized observer evidence')
+            return
+        gross += raw
+        observer += excluded
+        total += raw - excluded
+    print(f'INFO MM-OBSERVER-WAIT {tag}: {label}: gross-spin-cycles {gross}, observer-cycles {observer}, '
+          f'eligible-spin-cycles {total}, window-cycles {wall}')
     # Truncate the display rather than round a passing value up to 1%; raw
     # cycle counts and the integer comparison remain authoritative.
     scaled = total * 100000000 // wall
     pct = f'{scaled // 1000000}.{scaled % 1000000:06d}'
     message = (f'{label}: the calls other than memory calls spun {pct}% of the window under the kernel lock '
-               f'(spin-cycles {total}, window-cycles {wall}; under 1%)')
+               f'(spin-cycles {total}, window-cycles {wall}; under 1%; gross-spin-cycles {gross}, observer-cycles {observer})')
     if forced:
         ok('MM-MIDCALL-OFFLOCK', message + ' (printed, not gated: forcing words)')
     elif total * 100 >= wall:
