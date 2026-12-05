@@ -80,7 +80,7 @@ fi
 
 # The disks: a fresh results disk always, a work disk when asked.
 drives=()
-[ "$control" = no-seed-disk ] || drives+=(--drive "$seed,ro")
+[ "$control" = no-seed-disk ] || drives+=(--drive "$seed")
 python3 -I "$PAX_ROOT/tools/qual-disk" out --paxext2 "$paxext2" "$rec/out.img" > "$rec/disks.log" 2>&1 \
     || refuse "the results disk was not made (disks.log)"
 drives+=(--drive "$rec/out.img")
