@@ -282,14 +282,18 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
 } {
     let passwd = fs_read_text("{tree}/etc/passwd") else |_| { return io }
     let group = fs_read_text("{tree}/etc/group") else |_| { return io }
-    // pax#655: every install, whatever the source's own /etc/pax-run. The
-    // dev and release images' is a root shell (tools/distribution-root),
-    // the live medium's its live login; neither is an installed system's
-    // pid 1. Writing these only for a tree with /etc/pax-live-login left an
-    // install from a dev or release stick in the image's root shell, so
-    // /bin/init and its boot hooks never ran (burrowd among them).
-    replace_config(tree, attrs, "/etc/pax-run", INSTALLED_RUN)?
-    replace_config(tree, attrs, "/etc/pax-login", installed_login())?
+    // pax#655: the installed login for every tree that can run it: one
+    // carrying /bin/login (the dev and release images, whose own
+    // /etc/pax-run is a root shell, tools/distribution-root) or the live
+    // entry. Only the live entry's tree got it before, so an install from
+    // a dev or release stick kept the image's root shell as pid 1, and
+    // /bin/init and its boot hooks never ran (burrowd among them). A tree
+    // with neither (the install suite's synthetic roots) keeps its own
+    // /etc/pax-run, the only program it has to boot to.
+    if fs_exists("{tree}/bin/login") || fs_exists("{tree}/etc/pax-live-login") {
+        replace_config(tree, attrs, "/etc/pax-run", INSTALLED_RUN)?
+        replace_config(tree, attrs, "/etc/pax-login", installed_login())?
+    }
     let accounts = account_table(passwd, p.user, false)?
     replace_config(tree, attrs, "/etc/passwd", accounts)?
     // px112: the installed system's burrowd listens on the LAN.
