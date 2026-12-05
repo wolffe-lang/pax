@@ -11,9 +11,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `/etc/pax-run` (`/bin/login`) and `/etc/pax-login` only when the source tree carried `/etc/pax-live-login`, the live
   medium's adapter. The dev and release images carry none, so an install from either kept the image's own
   `/etc/pax-run`, a root shell: every boot came up as root with no login, and `/bin/init` never ran, nor its boot
-  hooks, so burrowd made no host key and never started. Every install now writes both. An install already made this
+  hooks, so burrowd made no host key and never started. An install now writes both for any tree carrying `/bin/login`
+  (every image) or the live entry; a tree with neither keeps its own `/etc/pax-run`. An install already made this
   way is put right by `pax-install --upgrade`, whose manifest names that text as the installer's, or by writing
-  `/bin/login` and a newline into `/etc/pax-run`. `tests/mpx6-install`'s prepare rows hold both trees, dev and live.
+  `/bin/login` and a newline into `/etc/pax-run`. `tests/mpx6-install`'s prepare rows hold the dev, live and no-login
+  trees, and its readback holds the rule.
 
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
