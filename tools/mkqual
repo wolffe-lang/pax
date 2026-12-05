@@ -111,7 +111,7 @@ rm -f "$out/$name.iso.xorriso.log" "$out/$name.iso.bios-install.log"
 
 # The manifest: every value from the files themselves, no path and no time but the commit's.
 load_limine_pin
-python3 -I -"$out" "$name" "$head" "$PAX_ROOT" "$LIMINE_DIR" "${utils[*]}" <<'PY'
+python3 -I - "$out" "$name" "$head" "$PAX_ROOT" "$LIMINE_DIR" "${utils[*]}" <<'PY'
 import hashlib, json, os, shutil, subprocess, sys
 from pathlib import Path
 out, name, head, root, limine, utils = Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5]), sys.argv[6].split()
