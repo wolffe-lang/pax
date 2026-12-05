@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mkjobs — build px48's job-control probe (user/elf/jobs.c), px49's
-# probe of the small gaps (user/elf/gaps.c) and px50's of the
+# mkjobs — build pax#72's job-control probe (user/elf/jobs.c), pax#77's
+# probe of the small gaps (user/elf/gaps.c) and pax#81's of the
 # descriptor table in /proc (user/elf/fdtab.c), static x86-64 Linux
 # executables.
 #
@@ -9,7 +9,7 @@
 # The compiler line of tools/mkas (`cc -static -no-pie -O1`, ET_EXEC
 # with no PT_INTERP, checked), with -pthread (the probe asks a thread's
 # ids; gaps starts one too). Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an
-# Ubuntu container on the reference desktop), never on the reference desktop's own (px10). Prints
+# Ubuntu container on the reference desktop), never on the reference desktop's own (pax#13). Prints
 # `<name> <sha256> <bytes>` for each. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

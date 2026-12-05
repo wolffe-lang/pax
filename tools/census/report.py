@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""report.py — px04's census: tallies -> the ranked union, the milestone
+"""report.py — pax#4's census: tallies -> the ranked union, the milestone
 sets, the P3 lane lists, and the generated tables in docs/CENSUS.md.
 
     python3 report.py OUT DOC            write OUT/union.csv, OUT/milestones.csv

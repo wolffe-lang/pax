@@ -2,7 +2,7 @@
 # mkligature — build ligature, the linker in wolf (wolffe-lang/ligature: static
 # x86-64 ELF for Linux and PAX, refusal-first, a byte-and-patch provenance
 # manifest in every output), as one fully static x86-64 Linux executable,
-# unmodified, from ligature's own tree (px128).
+# unmodified, from ligature's own tree (pax#378).
 #
 #   tools/mkligature OUTDIR
 #
@@ -40,7 +40,7 @@
 # here; tests/distribution holds the image to the pin's).
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu 24.04
-# container), never on a newer host glibc (px10). Exit 0, 1 when the two
+# container), never on a newer host glibc (pax#13). Exit 0, 1 when the two
 # builds differ, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

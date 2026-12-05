@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mksound — build px30's PCM witnesses (user/sound/dsptone.c, the
+# mksound — build pax#35's PCM witnesses (user/sound/dsptone.c, the
 # known-signal writer; user/sound/dspprobe.c, the edge probe) as static
 # x86-64 Linux executables.
 #
@@ -8,8 +8,8 @@
 # The host's cc and its static glibc, `cc -static -no-pie -O1`, ET_EXEC
 # with no PT_INTERP (checked): the same files run on Linux (under QEMU,
 # tools/linux-sound) and on PAX (tests/mpx3-sound). Build on a baseline
-# x86-64 glibc (the CI runner's Ubuntu; the px13-ubuntu container on
-# the reference desktop), never on the reference desktop's own (px10). Prints `<name> <sha256>
+# x86-64 glibc (the CI runner's Ubuntu; the pax#16-ubuntu container on
+# the reference desktop), never on the reference desktop's own (pax#13). Prints `<name> <sha256>
 # <bytes>` a line. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

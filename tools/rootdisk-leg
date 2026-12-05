@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# rootdisk-leg — a suite's root-on-disk leg (px67): the ISOs the suite's
+# rootdisk-leg — a suite's root-on-disk leg (pax#149): the ISOs the suite's
 # own run built into $PAX_BUILD/SUITE booted again, each from a disk
 # with `/` on its partition 2 (tools/qemu-rootdisk as PAX_QEMU: the
 # ISO's kernel and initramfs made into a disk by tools/mkdisk --gpt
@@ -20,7 +20,7 @@
 # ISO with no initramfs), as tools/qemu-rootdisk books them in the
 # cache's boots.log; a leg in which no boot went through a disk
 # fails, so a suite cannot pass it by booting nothing from one.
-# PAX_ROOTDISK_BUS=nvme (px75) puts the disk on QEMU's NVMe controller
+# PAX_ROOTDISK_BUS=nvme (pax#215) puts the disk on QEMU's NVMe controller
 # (tools/qemu-rootdisk): `/` is nvme0n1p2, the leg's logs go to
 # $PAX_BUILD/disk-nvme (the disks themselves are the same bytes and the
 # same cache). PAX_ROOTDISK_BUS=ahci uses an AHCI controller instead,

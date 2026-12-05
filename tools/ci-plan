@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/ci-plan — which suites a CI run runs, and on which legs (px37, px40, tl29).
+"""tools/ci-plan — which suites a CI run runs, and on which legs (pax#44, pax#51, pax#97).
 
     tools/ci-plan [--event E] [--action A] [--label L] [--labels L1,L2]
                   [--base SHA --head SHA | --paths-from FILE]
@@ -32,7 +32,7 @@ release) on one firmware (BIOS, UEFI); every leg is four.
         (NATIVE_LEG). A push whose head has a green `tier all` repeats
         nothing: noop, and neither does the nightly at such a head,
         except the weekly schedule (WEEKLY), which runs every leg.
-  full  THE MERGE GATE (tl29): every suite, on MERGE_LEGS,
+  full  THE MERGE GATE (pax#97): every suite, on MERGE_LEGS,
         `--tier native --firmware bios`. A pull request carrying the
         `full-matrix` label (and no FULL path), and a dispatch with
         `-f tier=full`. Native BIOS is the leg that caught every red of
@@ -48,7 +48,7 @@ release) on one firmware (BIOS, UEFI); every leg is four.
         the merge gate's shape, so that run is named `full` and runs
         what `full` runs. The kernel's core is FULL (an all run): a
         merge gated on full buys an all push after it, so a pull request
-        that takes one gate run is cheaper gated on all (px40, ruling
+        that takes one gate run is cheaper gated on all (pax#51, ruling
         #76; tools/ci-tiers.map gives the figures). Native is
         the tier whose build is cheap (the release tier's LLVM build is
         about half of every all run's job-minutes); BIOS is the leg on
@@ -121,7 +121,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = ".github/workflows/ci.yml"
 MAP = "tools/ci-tiers.map"
 PR_LEGS = "--tier native --firmware bios"
-# tl29: the merge gate's legs. Every leg is the empty string (each test's
+# pax#97: the merge gate's legs. Every leg is the empty string (each test's
 # default, `both` and `both`).
 MERGE_LEGS = "--tier native --firmware bios"
 LEGS = {"all": "", "full": MERGE_LEGS, "pr": PR_LEGS}
@@ -411,7 +411,7 @@ def plan(a):
     added = a.action == "labeled" and a.label == FULL_LABEL
 
     # A pull request's paths are read with the label too: a FULL path
-    # makes the run an all run, labelled or not (tl29: the label alone
+    # makes the run an all run, labelled or not (pax#97: the label alone
     # buys the merge legs, never fewer suites than every one).
     if a.paths_from:
         f = sys.stdin if a.paths_from == "-" else open(a.paths_from)
@@ -476,7 +476,7 @@ def verdict(needs):
     every = set(needs) - {"plan"}
     print("tier %s, legs '%s', %d of %d suites" % (tier, legs, len(chosen), len(every)))
     bad = 0
-    # tl29: the name says the shape. A `full` or an `all` that chose fewer
+    # pax#97: the name says the shape. A `full` or an `all` that chose fewer
     # suites, or ran other legs than its tier's, is not that tier.
     if tier not in TIERS:
         print("tier: the plan named no tier this file knows (%r)" % tier)

@@ -14,8 +14,8 @@
 # asserts on the wolf objects:
 #   - every undefined symbol is the freestanding hook list {wolf_trap,
 #     memcpy, memmove, memset, memcmp}, a symbol the asm objects define
-#     (their roster: routines, and since kw10 the tables boot/isr.S
-#     reserves), a symbol another wolf object defines, or (kw10, wolf's
+#     (their roster: routines, and since pax#7 the tables boot/isr.S
+#     reserves), a symbol another wolf object defines, or (pax#7, wolf's
 #     `extern "c" let`) a global boot/start.S defines (the Limine
 #     requests) or a symbol boot/kernel.ld assigns (`__pax_*`);
 #   - `kmain` is a defined global (T), and nothing defines `main`;
@@ -24,14 +24,14 @@
 #   - release only: `--emit=llvm-ir` puts `noredzone` and the no-SSE
 #     "target-features" on every defined function.
 # It reports whether the wolf objects define `wolf_trap` (a kernel whose
-# trap hook is wolf, px01) or import it (M-KW's, from assembly).
-# A kernel that allocates (px06: `List`, `Map`, interpolation, closures,
-# `region`; wolf-lang kw12, spec/04 [abi.target.none.alloc]) calls into
+# trap hook is wolf, pax#3) or import it (M-KW's, from assembly).
+# A kernel that allocates (pax#10: `List`, `Map`, interpolation, closures,
+# `region`; wolf-lang wolf-lang#592, spec/04 [abi.target.none.alloc]) calls into
 # wolf's freestanding runtime, which wolf writes beside the object as
 # OUTDIR/NAME.rt-none.a. Then also:
 #   - the wolf objects may import the archive's `__wolf_rt_*` symbols
 #     and its ambient pair, `wolf_rt_ambient_get` and
-#     `wolf_rt_ambient_set` (px21a: the scheduler's, through
+#     `wolf_rt_ambient_set` (pax#26: the scheduler's, through
 #     kernel/heap; each one the archive defines), and must define
 #     `wolf_alloc` and `wolf_free` (the hook pair, kernel/heap);
 #   - the archive, taken whole, imports nothing but wolf_alloc,
@@ -40,13 +40,13 @@
 #   - the linked ELF, archive included, names no xmm/ymm register.
 # Step 3: assembles boot/start.S (the Limine entry) and links
 #   ld.lld -T boot/kernel.ld start.o NAME.asm-*.o <wolf objects> [NAME.rt-none.a] -> OUTDIR/NAME.elf
-# (the archive after every kernel object, as kw12 asks).
-# Step 4 (px87, pax#176): the tree's commit (`git rev-parse HEAD`, with
+# (the archive after every kernel object, as wolf-lang#592 asks).
+# Step 4 (pax#272, pax#176): the tree's commit (`git rev-parse HEAD`, with
 # `-dirty` when a tracked file differs; PAX_KERNEL_COMMIT instead when
 # set) is written into boot/start.S's 48 zeroed bytes `pax_kernel_commit`
 # in the linked ELF, which kernel/identity prints under the banner.
 #
-# The assembler (as02b, R-as02-2 A): WOLF_AS, set and not empty, is ONE
+# The assembler (pax#208, R-as02-2 A): WOLF_AS, set and not empty, is ONE
 # explicit choice for every assembly source of the kernel, the same
 # variable wolf's manifest seam reads (wolf-lang#957: `--assembler` over
 # WOLF_AS over the legacy C driver; a selected assembler's failure is
@@ -99,15 +99,15 @@ need "$wolf" nm objdump
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 srcdir=$(cd "$(dirname "$src")" && pwd)
-# px166: --test-words (tests/mpx6-smp's test kinds alone): the kernel's tree copied under OUTDIR with
+# pax#548: --test-words (tests/mpx6-smp's test kinds alone): the kernel's tree copied under OUTDIR with
 # tests/mpx6-smp.d/testwords.lu in kernel/testwords/testwords.lu's place; never a shipped kernel. The copy is
 # OUTDIR/test-words/kernel, beside links to the checkout's boot/ and user/: kernel/wolf.pkg names its assembly
-# as ../boot/*.S and ../user/*, which must resolve from the copy as from kernel/. px166 (stage 3): the copy also
+# as ../boot/*.S and ../user/*, which must resolve from the copy as from kernel/. pax#567 (stage 3): the copy also
 # takes tests/mpx6-smp.d/ledger.patch, the kernel lock's ledger's hooks (kernel/interrupts, kernel/klock and
 # kernel/procfs), by `git apply` with its context exact and no repository above the copy in sight; the shipped
-# kernel is built from kernel/ as it is (tests/mpx6-smp's LEDGER-PATCH and KERNEL-NO-LEDGER). px166 (stage 3a): the
+# kernel is built from kernel/ as it is (tests/mpx6-smp's LEDGER-PATCH and KERNEL-NO-LEDGER). pax#570 (stage 3a): the
 # copy also takes tests/mpx6-smp.d/lockled.lu as kernel/lockled/lockled.lu (each kernel/sync word's acquisitions and
-# ranks), which the patch's kernel/sync hooks call; kernel/ has no such module. px166 (stage 3a, unit 2): and
+# ranks), which the patch's kernel/sync hooks call; kernel/ has no such module. pax#589 (stage 3a, unit 2): and
 # tests/mpx6-smp.d/frameaudit.lu as kernel/frameaudit/frameaudit.lu (/proc/pax-frames, the frames audit).
 if [ "$testwords" = 1 ]; then
     [ "$(basename "$srcdir")" = kernel ] || die "--test-words builds a kernel/ source"
@@ -132,7 +132,7 @@ fail() { printf 'build-kernel: FAIL %s (%s, %s)\n' "$*" "$name" "$tier" >&2; exi
 tierflag=()
 [ "$tier" = release ] && tierflag=(--release)
 
-# The explicit assembler (as02b; the header's paragraph).
+# The explicit assembler (pax#208; the header's paragraph).
 asm_sel= asflag=()
 if [ -n "${WOLF_AS:-}" ]; then
     case $WOLF_AS in
@@ -195,7 +195,7 @@ fi
 roster=" $(nm -g --defined-only "${asmobjs[@]}" | awk 'NF == 3 { print $3 }' | sort -u | paste -sd' ' -) "
 defined=" $(nm -g --defined-only "${wobjs[@]}" | awk 'NF == 3 { print $3 }' | sort -u | paste -sd' ' -) "
 hooks=" wolf_trap memcpy memmove memset memcmp "
-# The link's own symbols wolf may name with `extern "c" let` (kw10):
+# The link's own symbols wolf may name with `extern "c" let` (pax#7):
 # start.S's globals and the linker script's assignments.
 start=$out/start.o
 if [ -n "$asm_sel" ]; then
@@ -218,7 +218,7 @@ else
     as --64 -o "$start" "$PAX_ROOT/boot/start.S"
 fi
 linksyms=" $(nm -g --defined-only "$start" | awk 'NF == 3 { print $3 }' | sort -u | paste -sd' ' -) $(sed -n 's/^[[:space:]]*\(__pax_[A-Za-z0-9_]*\)[[:space:]]*=.*/\1/p' "$PAX_ROOT/boot/kernel.ld" | sort -u | paste -sd' ' -) "
-# wolf's freestanding runtime (kw12), when the kernel allocates.
+# wolf's freestanding runtime (wolf-lang#592), when the kernel allocates.
 rt=$out/$name.rt-none.a rtsyms=" " rtn=0
 if [ -f "$rt" ]; then
     rtsyms=" $(nm -g --defined-only "$rt" 2>/dev/null | awk 'NF == 3 { print $3 }' | sort -u | paste -sd' ' -) "
@@ -296,7 +296,7 @@ if [ -f "$rt" ]; then
     printf 'build-kernel: ok: step 3 (%s, %s): linked with %s.rt-none.a; the whole ELF names no xmm/ymm\n' "$name" "$tier" "$name" >&2
 fi
 
-# --- px87 (pax#176): the commit, into boot/start.S's pax_kernel_commit -----
+# --- pax#272 (pax#176): the commit, into boot/start.S's pax_kernel_commit -----
 # kernel/identity prints it under the banner. The tree's `git rev-parse
 # HEAD`, `-dirty` after it when a tracked file differs from it; outside a
 # checkout nothing is written (all zeros: the kernel says `unknown`).

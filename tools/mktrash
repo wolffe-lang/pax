@@ -2,7 +2,7 @@
 # mktrash — build trash, a reversible rm in wolf (wolffe-lang/trash), as
 # five fully static x86-64 Linux executables, `trash`, `trash-list`,
 # `trash-restore`, `trash-rm` and `trash-empty`, unmodified, from trash's
-# own tree, through trash's own tools/build.py --static (tb03).
+# own tree, through trash's own tools/build.py --static (pax#331).
 #
 #   tools/mktrash OUTDIR
 #
@@ -39,7 +39,7 @@
 # image to the pin's).
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu 24.04
-# container), never on a newer host glibc (px10). trash's builder needs
+# container), never on a newer host glibc (pax#13). trash's builder needs
 # python3 (3.11 or later), cc, readelf and strip. Exit 0, 1 when two builds
 # differ, or 2 on a tool error.
 set -euo pipefail

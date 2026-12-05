@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qemu-rootdisk — a stand-in for qemu-system-x86_64 that boots a suite's
-# ISO with `/` on a disk instead (px67): the root-on-disk leg of any suite
+# ISO with `/` on a disk instead (pax#149): the root-on-disk leg of any suite
 # that boots through tools/qemu-run (and so tools/qemu-halt), unchanged:
 #
 #   PAX_QEMU=tools/qemu-rootdisk tests/SUITE --images DIR ...
@@ -25,9 +25,9 @@
 # Left as they are (the real QEMU on the same arguments, one line on
 # stderr, which qemu-run keeps in FILE.qemu.log): a run with no CD-ROM,
 # one that gives QEMU a virtio disk of its own (mpx6-blk, mpx6-ext2,
-# mpx6-part, mpx6-nodes bring theirs, by `--qemu -drive …` or px79's
+# mpx6-part, mpx6-nodes bring theirs, by `--qemu -drive …` or pax#168's
 # `--drive FILE`: their rows name those disks vda, vdb, … in the order
-# given, and a root disk put first would take vda's name; px79: PAX
+# given, and a root disk put first would take vda's name; pax#168: PAX
 # drives up to four now, so a root disk after theirs is possible, a
 # leg no suite asks for yet), and an ISO whose entry loads no module. --version and every other call that boots nothing pass
 # straight through.
@@ -39,13 +39,13 @@
 # containers) inside tools/qemu-run's timeout. Exit 0 when every ISO
 # has a disk or is one this leaves as it is, 1 when tools/mkdisk failed.
 #
-# PAX_ROOTDISK_BUS=nvme (px75): the copy goes on QEMU's NVMe controller
+# PAX_ROOTDISK_BUS=nvme (pax#215): the copy goes on QEMU's NVMe controller
 # instead (`-device nvme,serial=paxroot,drive=rd0,bootindex=0`), so the
 # firmware boots NVMe and `/` is nvme0n1p2 (`root=PARTUUID=` finds it by
 # its partition's GUID, whatever the bus); a run that gives QEMU an NVMe
 # controller of its own is then left as it is (its rows name it nvme0),
 # and one that brings only virtio disks is not (their names do not
-# move). The default, `virtio`, is px67's.
+# move). The default, `virtio`, is pax#149's.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 real=${PAX_QEMU_REAL:-qemu-system-x86_64}

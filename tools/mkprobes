@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mkprobes — build px26's probe of threads, futexes and signals
-# (user/elf/threads.c) and px27's probe of the writable file tree
+# mkprobes — build pax#28's probe of threads, futexes and signals
+# (user/elf/threads.c) and pax#30's probe of the writable file tree
 # (user/elf/tree.c), each a static x86-64 Linux executable.
 #
 #   tools/mkprobes OUTDIR
@@ -9,7 +9,7 @@
 # `cc -static -no-pie -O1 -pthread`, ET_EXEC with no PT_INTERP (checked),
 # the same file run on Linux and on PAX (tests/mpx3-threads). Build on a
 # baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu container on
-# the reference desktop), never on the reference desktop's own, whose start-up uses AVX-512 (px10).
+# the reference desktop), never on the reference desktop's own, whose start-up uses AVX-512 (pax#13).
 # Prints `threads <sha256> <bytes>` and `tree <sha256> <bytes>`. Exit 0,
 # or 2 on a tool error.
 set -euo pipefail
@@ -25,7 +25,7 @@ need "$cc" readelf
 readelf -hW "$out/threads" | grep -Eq 'Type: +EXEC' || die "threads is not ET_EXEC"
 ! readelf -lW "$out/threads" | grep -q INTERP || die "threads has a PT_INTERP (not static)"
 printf '%s %s %s\n' threads "$(sha256_of "$out/threads")" "$(wc -c < "$out/threads" | tr -d ' ')"
-# px27: the probe of the writable file tree (user/elf/tree.c), the same way.
+# pax#30: the probe of the writable file tree (user/elf/tree.c), the same way.
 "$cc" -static -no-pie -O1 -Wall -Wextra -Wno-unused-result -Wl,--build-id=none -Wl,-z,noexecstack \
     -o "$out/tree" "$PAX_ROOT/user/elf/tree.c" || die "cc: tree"
 readelf -hW "$out/tree" | grep -Eq 'Type: +EXEC' || die "tree is not ET_EXEC"

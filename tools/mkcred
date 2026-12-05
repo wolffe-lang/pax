@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# mkcred — build px39's programs of the credentials suite
-# (tests/mpx5-users), each a static x86-64 Linux executable: px38's
+# mkcred — build pax#52's programs of the credentials suite
+# (tests/mpx5-users), each a static x86-64 Linux executable: pax#46's
 # `cred` and `ids` (user/elf/cred.c, user/elf/ids.c, with
 # user/elf/px38.h: the files of notes/px38/probes, byte for byte), and
-# px39's `ident` (user/elf/ident.c) and `as` (user/elf/as.c); px42:
-# px38's `perm` (user/elf/perm.c, byte for byte) and `own`
-# (user/elf/own.c); px43: `chk` (user/elf/chk.c) and `seven`
-# (user/elf/seven.S, no libc: `cc -nostdlib`, exits 7); px44: px38's
-# `setid` (user/elf/setid.c, byte for byte); px45: px38's `sig` and
+# pax#52's `ident` (user/elf/ident.c) and `as` (user/elf/as.c); pax#57:
+# pax#46's `perm` (user/elf/perm.c, byte for byte) and `own`
+# (user/elf/own.c); pax#59: `chk` (user/elf/chk.c) and `seven`
+# (user/elf/seven.S, no libc: `cc -nostdlib`, exits 7); pax#61: pax#46's
+# `setid` (user/elf/setid.c, byte for byte); pax#64: pax#46's `sig` and
 # `priv` (user/elf/sig.c, user/elf/priv.c, byte for byte) and `rights`
 # (user/elf/rights.c).
 #
@@ -18,7 +18,7 @@
 # PT_INTERP (checked); `ident` with -pthread. The same files run on
 # Linux and on PAX. Build on a baseline x86-64 glibc (the CI runner's
 # Ubuntu; an Ubuntu container on the reference desktop), never on the reference desktop's own, whose
-# start-up uses AVX-512 (px10). Prints `<name> <sha256> <bytes>` for
+# start-up uses AVX-512 (pax#13). Prints `<name> <sha256> <bytes>` for
 # each. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

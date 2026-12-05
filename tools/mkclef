@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # mkclef — build clef, the assembler in wolf (wolffe-lang/clef: GNU-as
-# AT&T x86-64 source to ELF relocatable objects; as01 held the kernel's
+# AT&T x86-64 source to ELF relocatable objects; clef#8 held the kernel's
 # seventeen assembly objects per tier to GNU as's), as a fully static
-# x86-64 Linux executable, unmodified, from clef's own tree (as02b).
+# x86-64 Linux executable, unmodified, from clef's own tree (pax#208).
 #
 #   tools/mkclef OUTDIR
 #
-# The aspen and scent builders' twin (px57's, px64's). The tree is
+# The aspen and scent builders' twin (pax#110's, pax#137's). The tree is
 # user/clef.pin's commit of wolffe-lang/clef (public), fetched from
 # PAX_CLEF_REPO when it is set (a local clone or cache that holds the
 # commit) and from CLEF_REPO otherwise; HEAD is refused unless it is
@@ -38,7 +38,7 @@
 # one: unmodified).
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (px10).
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
 # Exit 0, 1 when the two builds differ, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# qemu-halt — boot a PAX image and prove the kernel HALTED (px01, M-PX1).
+# qemu-halt — boot a PAX image and prove the kernel HALTED (pax#3, M-PX1).
 #
 #   tools/qemu-halt [--firmware bios|uefi] [--serial FILE] [--timeout SECS]
 #                   [--accel auto|kvm|tcg] --elf KERNEL.elf [--symbol NAME]
@@ -36,27 +36,27 @@
 # `accel`; still not halted, one NOT HALTED line names both probes. A
 # probe 1 that passes changes nothing. tests/qemu-halt-selftest holds it
 # without QEMU.
-# Then each --cmd (px03: `info tlb`, `xp /256gx {cr3}`) goes to the
+# Then each --cmd (pax#6: `info tlb`, `xp /256gx {cr3}`) goes to the
 # monitor of the halted machine, its answer saved in FILE.cmd1,
 # FILE.cmd2, … in order (lib.sh's mon_cmd: echo, prompt and escapes
 # removed), and then `quit`. `{cr3}` in a command is replaced by CR3 as
 # the monitor's `info registers` reads it just before (QEMU 8.2's
 # monitor has no `$cr3`). FILE.halt records both register dumps and the verdict.
 #
-# --type KEYS (px13) types a session into the machine before the wait
+# --type KEYS (pax#16) types a session into the machine before the wait
 # for the marker: before step k (the KEYS file's k-th line) it waits
 # until TEXT, the program's prompt, has appeared k times in the serial
-# log after its first `user: exec pid` line (or `run 1:`, px15), then types the step: its
+# log after its first `user: exec pid` line (or `run 1:`, pax#18), then types the step: its
 # characters, then Enter (CR, what a terminal sends), unless the step
 # ends with `^D` (Ctrl-D, which hands over what is typed, or ends the
 # input at an empty prompt) or with `^.` (nothing more: `^.` is
-# dropped). In a step, `^C` `^D` `^U` `^W`, (px26) `^\` and (px48) `^Z`
+# dropped). In a step, `^C` `^D` `^U` `^W`, (pax#28) `^\` and (pax#72) `^Z`
 # are those control characters, `^?` is DEL (the erase character, what Backspace sends)
-# and `^^` a `^`. A step that starts with `^~` (px26) waits for no
+# and `^^` a `^`. A step that starts with `^~` (pax#28) waits for no
 # prompt: it is typed PAX_TYPE_PAUSE seconds (default 2) after the
 # step before it, at whatever program is running (Ctrl-C on a `sleep`);
 # prompts are counted over the other steps only. A step that starts with
-# `^{TEXT}` (px106) waits for its own TEXT instead of the prompt: the n-th
+# `^{TEXT}` (pax#324) waits for its own TEXT instead of the prompt: the n-th
 # such step naming TEXT waits until TEXT has appeared n times (counted as
 # the prompt is), then types what follows the `}`; a password is typed
 # only after its prompt has turned the echo off, and FILE.typed records
@@ -69,40 +69,40 @@
 # what was typed, step by step. Each prompt is waited for at most the
 # timeout; a missing one is NOT HALTED (the reason names the step).
 #
-# --no-serial (px76) passes tools/qemu-run's --no-serial: no COM1 at
+# --no-serial (pax#236) passes tools/qemu-run's --no-serial: no COM1 at
 # all. FILE is then the kernel's own transcript, kept in its memory when
 # it finds no UART (boot/io.S's pax_serial_log, 64 KiB) and read through
 # the monitor (`memsave` at the ELF's symbols) before each look at FILE:
 # the marker, a typed step's prompt (--keyboard ps2), the size after the
 # probes. Every check below holds as it does with a UART.
 #
-# --no-screen (px19) passes tools/qemu-run's --no-screen: no display
+# --no-screen (pax#21) passes tools/qemu-run's --no-screen: no display
 # device, so no framebuffer and a serial-only console. A --cmd of
-# `screendump FILE` (px19) saves the halted machine's screen.
+# `screendump FILE` (pax#21) saves the halted machine's screen.
 #
-# --boot-disk (px66) passes tools/qemu-run's --boot-disk: IMAGE is a
+# --boot-disk (pax#138) passes tools/qemu-run's --boot-disk: IMAGE is a
 # disk the firmware boots (a virtio block device, the kernel's vda), not
 # a CD-ROM.
 #
 # --usb-stick passes tools/qemu-run's USB-only live-stick topology.
 #
-# --drive FILE[,ro][;DEVOPTS] (px79), repeatable, passes tools/qemu-run's --drive:
+# --drive FILE[,ro][;DEVOPTS] (pax#168), repeatable, passes tools/qemu-run's --drive:
 # a further disk on a virtio block device of its own, in the order given
 # (vdb after a --boot-disk's vda; vda first without one).
 #
 # --ahci FILE[,serial=S,model=M] and --boot-ahci pass qemu-run's SATA
-# options unchanged (px75b).
+# options unchanged (pax#235).
 #
-# --nvme FILE[,ro][;DEVOPTS] (px75), repeatable, and --boot-nvme pass
+# --nvme FILE[,ro][;DEVOPTS] (pax#215), repeatable, and --boot-nvme pass
 # tools/qemu-run's --nvme and --boot-nvme, in the order given among the
 # --drive options.
 #
-# --qemu ARG (px18) passes ARG to QEMU itself, after tools/qemu-run's
+# --qemu ARG (pax#22) passes ARG to QEMU itself, after tools/qemu-run's
 # own arguments, in order (the speaker's `-audiodev wav,id=snd0,path=…`
 # and `-machine pcspk-audiodev=snd0`; QEMU merges a second `-machine`
 # into the first).
 #
-# Fail fast (px26): when the FIRST prompt of a typed session never
+# Fail fast (pax#28): when the FIRST prompt of a typed session never
 # comes, the program that reads the keys never started, and every later
 # typed boot of the same run would wait out its deadline too. That boot
 # leaves a note in the build directory named for the calling script's
@@ -158,7 +158,7 @@ case $keyboard in serial|ps2) ;; *) die "--keyboard takes serial or ps2" ;; esac
 case $timeout in ''|*[!0-9]*) die "--timeout takes whole seconds" ;; esac
 need nm mkfifo
 
-# px26: fail fast. When a typed session's first prompt never comes (the
+# pax#28: fail fast. When a typed session's first prompt never comes (the
 # shell never started: a kernel that cannot wake a futex leaves pelt
 # waiting forever), every later typed boot of the same run would wait
 # out its whole deadline the same way. The first such boot leaves a
@@ -187,7 +187,7 @@ mkdir -p "$(dirname "$serial")"
 # Empty the log before QEMU starts: a previous run's log at the same
 # path must never satisfy the marker.
 : > "$serial"
-# px76: --no-serial. The kernel keeps its transcript in memory when it
+# pax#236: --no-serial. The kernel keeps its transcript in memory when it
 # finds no UART (boot/io.S's pax_serial_log and pax_serial_log_count,
 # 64 KiB); FILE is rebuilt from it through the monitor (`memsave` of the
 # two symbols' addresses) before each look at FILE below.
@@ -239,9 +239,9 @@ mirror() { # --no-serial: FILE := the kernel's in-memory transcript
     return 0
 }
 
-# --type: the session (px13).
+# --type: the session (pax#16).
 prompts() { # how many times the prompt (or TEXT) has appeared since the first exec line
-    # (or kmain_console's `run 1:` line, px15: a quiet kernel prints no exec line)
+    # (or kmain_console's `run 1:` line, pax#18: a quiet kernel prints no exec line)
     serial_norm "$serial" | awk 'on { print } /^user: exec pid |^run 1: / { on = 1 }' \
         | LC_ALL=C grep -aoF -- "${1:-$prompt}" | wc -l | tr -d ' '
 }
@@ -255,7 +255,7 @@ key_of() { # byte (decimal) -> a sendkey name
     if [ "$b" -ge 1 ] && [ "$b" -le 26 ] && [ "$b" != 9 ] && [ "$b" != 13 ]; then
         printf 'ctrl-'; printf "\\$(printf %o $((b + 96)))"; return
     fi
-    if [ "$b" = 28 ]; then printf 'ctrl-backslash'; return; fi # px26: Ctrl-\, VQUIT
+    if [ "$b" = 28 ]; then printf 'ctrl-backslash'; return; fi # pax#28: Ctrl-\, VQUIT
     c=$(printf "\\$(printf %o "$b")")
     case $b in
         32) printf spc ;; 13) printf ret ;; 9) printf tab ;; 127) printf backspace ;;
@@ -283,7 +283,7 @@ step_bytes() { # a KEYS line -> the bytes it types, as decimal numbers
             d=${l:$((i + 1)):1}
             case $d in
                 C) out+=(3) ;; D) out+=(4) ;; U) out+=(21) ;; W) out+=(23) ;; '\') out+=(28) ;;
-                Z) out+=(26) ;; # px48: Ctrl-Z, VSUSP
+                Z) out+=(26) ;; # pax#72: Ctrl-Z, VSUSP
                 '?') out+=(127) ;; '^') out+=(94) ;; .) ;;
                 *) out+=(94); i=$((i + 1)); continue ;;
             esac
@@ -303,11 +303,11 @@ if [ -n "$keys" ]; then
         k=$((k + 1))
         shown=$line secret=0
         case $line in
-            '^~'*)  # px26: typed at a running program, a pause after the step before
+            '^~'*)  # pax#28: typed at a running program, a pause after the step before
                 line=${line#'^~'} shown=${line#'^~'}
                 kill -0 "$qpid" 2>/dev/null || no "QEMU ended before step $k: $line"
                 sleep "$pause" ;;
-            '^{'*'}'*)  # px106: a step that waits for its own text
+            '^{'*'}'*)  # pax#324: a step that waits for its own text
                 line=${line#'^{'}
                 gtext=${line%%'}'*}
                 line=${line#*'}'}
@@ -357,7 +357,7 @@ while :; do
     mirror
     # The marker's line must be whole: a log that ends `halt` + CR, its LF
     # still to come, would be measured one byte short and then seen to
-    # "grow" (px22: once in a gauntlet's 240 boots, mpx3-shell S5).
+    # "grow" (pax#25: once in a gauntlet's 240 boots, mpx3-shell S5).
     if [ -f "$serial" ] && serial_norm "$serial" | LC_ALL=C grep -Eqx -- "$marker" \
         && [ "$(tail -c 1 "$serial" | od -An -tx1 | tr -d ' \n')" = 0a ]; then break; fi
     if ! kill -0 "$qpid" 2>/dev/null; then

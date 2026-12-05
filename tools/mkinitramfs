@@ -5,18 +5,18 @@
 #
 #   tools/mkinitramfs OUT.cpio ARG...
 #       ARG: /PATH=FILE[:MODE[:UID:GID]]   a file
-#            /PATH/[:MODE[:UID:GID]]       a directory (px42)
-#            /PATH->TARGET[:UID:GID]       a symbolic link (px64)
+#            /PATH/[:MODE[:UID:GID]]       a directory (pax#57)
+#            /PATH->TARGET[:UID:GID]       a symbolic link (pax#137)
 #
 # A file argument puts FILE's bytes at PATH (a leading `/` is dropped,
 # as cpio writes names); MODE is octal permission bits (default 755
 # when FILE is executable, else 644). Every directory a PATH passes
 # through gets its own entry first (mode 040755, root's), unless a
 # directory argument names it: then it has that MODE (default 755).
-# UID and GID are decimal, the entry's owner and group (px42, pax#48:
+# UID and GID are decimal, the entry's owner and group (pax#57, pax#48:
 # an image can hold a file that is not root's); without them 0 and 0,
-# and the archive is then the bytes it was before px42. A link argument
-# (px64: /bin/grep -> scent) writes cpio(5)'s symbolic link, mode
+# and the archive is then the bytes it was before pax#57. A link argument
+# (pax#137: /bin/grep -> scent) writes cpio(5)'s symbolic link, mode
 # 0120777, nlink 1, its data the TARGET's bytes (no NUL; 1 to 4095 of
 # them, as symlink(2) takes, and no `:` in this argument's form), owned
 # root's unless UID and GID are given; the TARGET is never read or

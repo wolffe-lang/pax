@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # pcap-net — hold a capture of the network test kernel's exchange to the
-# frames it must contain, byte by byte (px20, px21, px22, px23;
+# frames it must contain, byte by byte (pax#23, pax#24, pax#25, pax#27;
 # tests/mpx4-net, tests/mpx4-udp, tests/mpx4-tcp).
 #
 #   tools/pcap-net [--small N] [--large N] [--list K] [--serial LOG] [--tcp] [--dhcp] FILE.pcap
@@ -33,10 +33,10 @@
 #   unreachable        protocol not yet answered, quoting its header and
 #                      up to 8 data bytes; the ones passed over were
 #                      held back by the limit and are counted so
-#   a port             (type 3, code 3; px22) for a UDP datagram that
+#   a port             (type 3, code 3; pax#25) for a UDP datagram that
 #   unreachable        reached PAX whole and has not drawn one, quoting
 #                      its header and 8 bytes
-#   a UDP datagram     (px22) rebuilt from its ports and data, its
+#   a UDP datagram     (pax#25) rebuilt from its ports and data, its
 #                      checksum made (never zero) and right; from port 7
 #                      (RFC 862's echo, user/net/udpecho) it carries the
 #                      data of a datagram that reached port 7 from where
@@ -46,7 +46,7 @@
 #                      an ephemeral one (32768-60999); and never
 #                      for 10.0.2.15 itself or 127/8: what loops back
 #                      does not touch the wire
-#   a TCP segment      (px23, with --tcp: the kernel speaks TCP) rebuilt
+#   a TCP segment      (pax#27, with --tcp: the kernel speaks TCP) rebuilt
 #                      from its fields — a 20-byte header, the MSS
 #                      option (1460) on a SYN and no option on anything
 #                      else, the checksum made — and held to its
@@ -90,7 +90,7 @@
 # packets and conflicts; every one of kernel/ip's drop causes, what it
 # delivered and what it sent; kernel/icmp's echoes each way, its
 # matched and stray replies, its drops, and the destination
-# unreachables sent, held back and never due; and (px22) kernel/udp's:
+# unreachables sent, held back and never due; and (pax#25) kernel/udp's:
 # its drop causes; every whole UDP datagram that reached PAX either
 # queued for a socket, dropped for a full queue or found no socket;
 # every one with no socket either answered with a port unreachable (as
@@ -98,7 +98,7 @@
 # the capture holds; and its own books: every queued datagram read,
 # dropped at its socket's close or still waiting, every looped one
 # queued or dropped by name, every socket made freed or still open. A
-# And (px23) kernel/tcp's: its six drop causes; the segments it took
+# And (pax#27) kernel/tcp's: its six drop causes; the segments it took
 # and the segments it sent, less those it says went over loopback, are
 # the capture's; and **its retransmissions, less loopback's, are the
 # capture's count of segments that carried a sequence number again**.
@@ -108,7 +108,7 @@
 # books are closed too: every transmit buffer reclaimed, every received
 # one restocked, every queued frame sent, pushed out or given up.
 #
-# --dhcp (px89): PAX's DHCP client ran (its address from QEMU's server):
+# --dhcp (pax#298): PAX's DHCP client ran (its address from QEMU's server):
 # a datagram from PAX's port 68 to port 67 and one to PAX from port 67 to
 # port 68 are the client's and the server's. They are not modelled here
 # (tools/pcap-dhcp holds the client's to its bytes); they count as what
@@ -261,7 +261,7 @@ def against(path, c, tcp=False):
     hold("destination unreachables sent (protocol + port)", k["unreachable.sent"], c["unreachable.sent"] + c["port-unreachable.sent"])
     hold("destination unreachables held back (protocol + port)", k["unreachable.limited"], c["unreachable.limited"] + k["u-limited"])
     hold("destination unreachables never due (protocol + port)", k["unreachable.silent"], c["unreachable.silent"] + k["u-silent"])
-    # kernel/udp (px22).
+    # kernel/udp (pax#25).
     hold("UDP datagrams that reached PAX whole (queued + no-port + full)", k["u-rx"] + k["u-no-port"] + k["u-full"], c["udp.in"])
     hold("port unreachables sent", k["u-sent"], c["port-unreachable.sent"])
     hold("no-port datagrams accounted for (sent + limited + silent + not sent)", k["u-no-port"],
@@ -297,14 +297,14 @@ def against(path, c, tcp=False):
     for name in ("runt", "long", "down", "size", "full", "idle", "not-sent", "ip-dropped", "table-full"):
         hold(name, k[name], 0)
     hold("frames for another station", k["other"], c["net.other"])
-    # px23: destination unreachables that reached PAX whole.
+    # pax#27: destination unreachables that reached PAX whole.
     hold("ICMP errors received from the wire", k["icmp.error"], c["icmp.error"])
     if tcp:
-        # kernel/tcp (px23): the wire's share of what it counts.
+        # kernel/tcp (pax#27): the wire's share of what it counts.
         for name in ("tcp.short", "tcp.header", "tcp.checksum", "tcp.broadcast", "tcp.port-zero", "tcp.option"):
             hold(name, k[name], c[name])
         hold("TCP segments taken (all less loopback's)", k["t-rx"] - k["tl-rx"], c["tcp.in"])
-        # px24: a datagram pushed out of kernel/arp's queue (an entry
+        # pax#31: a datagram pushed out of kernel/arp's queue (an entry
         # that aged while several connections were sending) was counted
         # as sent and never reached the wire. Each is an echo request
         # or a segment, the two together are the gaps in the
@@ -476,7 +476,7 @@ def tcp_out(conns, last_in, key, seg, c):
         else:
             data, at = seg.data, (seg.seq - k.base) & px.M32
         if at > len(k.buf):
-            # px24: segments PAX counted as sent and kernel/arp pushed
+            # pax#31: segments PAX counted as sent and kernel/arp pushed
             # out of its queue (an entry that aged while a window was
             # going out) never reached the wire: the bytes between are
             # unknown until PAX retransmits them. Allowed only where the
@@ -631,7 +631,7 @@ def main(argv):
             dst = h[16:20]
             if 14 + total > len(f) or total < 28:
                 fail(n, "a datagram from PAX whose total length (%d) is not its frame's" % total)
-            # A 16-bit counter: after 65535 comes 0 (px23).
+            # A 16-bit counter: after 65535 comes 0 (pax#27).
             ahead = ident + 1 if last_ident is None else (ident - last_ident) & 0xffff
             if ahead == 0 or ahead > 0x4000:
                 fail(n, "PAX's identification went from %d to %d" % (last_ident, ident))
@@ -640,7 +640,7 @@ def main(argv):
             c["ip.out"] += 1
             c["checksums"] += 2
             if dhcp and h[9] == 17 and px.be16(h, 20) == 68 and px.be16(h, 22) == 67:
-                # px89: the DHCP client's (tools/pcap-dhcp holds its bytes).
+                # pax#298: the DHCP client's (tools/pcap-dhcp holds its bytes).
                 c["dhcp.out"] += 1
                 continue
             if px.is_broadcast(dst):
@@ -651,7 +651,7 @@ def main(argv):
                     fail(n, "a datagram for %s, whose next hop %s announced no hardware address" % (px.dotted(dst), px.dotted(px.next_hop(dst))))
             m = h[20:total]
             if h[9] == 6:
-                # px23: a TCP segment, rebuilt from its fields and held to
+                # pax#27: a TCP segment, rebuilt from its fields and held to
                 # its connection.
                 if dst == px.PAX_IP or dst[0] == 127:
                     fail(n, "a TCP segment for %s on the wire: what loops back must not touch it" % px.dotted(dst))
@@ -670,7 +670,7 @@ def main(argv):
                 c["checksums"] += 1
                 continue
             if h[9] == 17:
-                # px22: a UDP datagram, rebuilt from its ports and data.
+                # pax#25: a UDP datagram, rebuilt from its ports and data.
                 sport, dport, data = px.be16(m, 0), px.be16(m, 2), m[8:]
                 if dst == px.PAX_IP or dst[0] == 127:
                     fail(n, "a UDP datagram for %s on the wire: what loops back must not touch it" % px.dotted(dst))
@@ -714,7 +714,7 @@ def main(argv):
                     fail(n, "not PAX's reply to the oldest unanswered echo request (from %s), byte for byte" % px.dotted(rf[26:30]), want)
                 c["icmp.replies-out"] += 1
             elif m[0] == 3 and m[1] == 3:
-                # px22: a port unreachable quotes a whole UDP datagram
+                # pax#25: a port unreachable quotes a whole UDP datagram
                 # that reached PAX's own address in a frame for it alone.
                 hit = None
                 for k, (ef, eihl, etotal) in enumerate(udp_seen):
@@ -795,7 +795,7 @@ def main(argv):
         elif verdict in ("udp", "udp.port-zero"):
             sport, dport, data, summed = px.udp_fields(f)
             if dhcp and sport == 67 and dport == 68:
-                # px89: the server's answer is kernel/dhcp's, never a socket's.
+                # pax#298: the server's answer is kernel/dhcp's, never a socket's.
                 c["dhcp.in"] += 1
                 continue
             if not summed:

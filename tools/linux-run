@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # linux-run — run a PAX run list on this host's Linux, the reference side
-# of tests/mpx3-boreutils (px12, M-PX3).
+# of tests/mpx3-boreutils (pax#15, M-PX3).
 #
 #   sudo tools/linux-run [--strace] ROOT RUNLIST OUTDIR
 #
@@ -63,9 +63,9 @@ def run(root, argv):
     if pid == 0:
         try:
             os.close(r)
-            # px47: Python starts with SIGPIPE and SIGXFSZ ignored, and an
-            # ignored signal stays ignored across execve (px46 found it in
-            # tools/linux-tty, px23 in linux-net); PAX starts every program
+            # pax#69: Python starts with SIGPIPE and SIGXFSZ ignored, and an
+            # ignored signal stays ignored across execve (pax#65 found it in
+            # tools/linux-tty, pax#27 in linux-net); PAX starts every program
             # with each signal at its default, so the program here does
             # too (tcperr's child, in the TCP suite's none-user list,
             # wrote "EPIPE: not killed" here where PAX's dies of SIGPIPE).

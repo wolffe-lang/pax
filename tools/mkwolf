@@ -23,7 +23,7 @@ if [ -n "${WOLF_SRC_PATCH:-}" ]; then
     # The modified tree never gets WOLF_RELEASE.
     unset WOLF_RELEASE
 else
-    # px65 (R-px65-2): no patch, so the tree is the tag's, unmodified; it
+    # pax#145 (R-px65-2): no patch, so the tree is the tag's, unmodified; it
     # gets the stamp wolf-lang's own builder gives a build at the tag
     # (xtask's tag probe, D57): WOLF_RELEASE=v{version} when that tag
     # points at HEAD and the tree is clean.

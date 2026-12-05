@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# linux-tree — the Linux side of a session that changes files (px27):
+# linux-tree — the Linux side of a session that changes files (pax#30):
 # tools/linux-tty's session, typed into the same binaries, with their
 # whole root a tmpfs inside a THROWAWAY CONTAINER.
 #
@@ -22,7 +22,7 @@
 #     writes an archive), umask 022;
 #   - tools/linux-tty types the session: PROG chrooted in /r, pid 1 of a
 #     fresh pid namespace, on a pseudo-terminal, with PAX's environment;
-#     px47: --rdev passes linux-tty's --rdev, the container's /dev bound
+#     pax#69: --rdev passes linux-tty's --rdev, the container's /dev bound
 #     with its submounts: a rootless engine's /dev/null is the host's
 #     node bound onto a file, which a plain bind leaves out (a user is
 #     refused the file under it, where Linux gives anyone /dev/null),
@@ -34,26 +34,26 @@
 # OUT gets what the terminal showed, OUT.rc the program's exit status,
 # OUT.after the names in the root when the session was over (sorted,
 # `/dev` and `/proc` left out). The staging directory is removed.
-# --winsize RxC (px59): tools/linux-tty's --winsize, the pseudo-terminal's
+# --winsize RxC (pax#117): tools/linux-tty's --winsize, the pseudo-terminal's
 # window R rows by C columns.
-# --end-wait SECS (px125): tools/linux-tty's --end-wait, how long the
+# --end-wait SECS (pax#464): tools/linux-tty's --end-wait, how long the
 # program may run on after the last key (30 s without it).
-# --nsproc (px48): tools/linux-tty's --nsproc, the root's /proc the
+# --nsproc (pax#72): tools/linux-tty's --nsproc, the root's /proc the
 # program's own pid namespace's (/proc/<pid> by the pids it sees).
-# --sys (px34): tools/linux-tty's --sys, a sysfs and a cgroup2 mount in
+# --sys (pax#37): tools/linux-tty's --sys, a sysfs and a cgroup2 mount in
 # the root (`/sys` is then left out of OUT.after as well).
-# --owners FILE (px46): after the copy is made root's, each line
+# --owners FILE (pax#65): after the copy is made root's, each line
 # `PATH MODE UID GID` of FILE (PATH from the root, MODE octal) is given
 # that owner, group and mode, as tools/mkinitramfs's `:MODE:UID:GID`
 # gives them in PAX's archive (an account's home, a 0600 file of root's).
-# --runlist LIST (px47): instead of a typed session, tools/linux-run
+# --runlist LIST (pax#69): instead of a typed session, tools/linux-run
 # runs LIST (kmain_boreutils' and kmain_sockets' format) chrooted in the
 # same tmpfs, as root in the container; OUTDIR gets its <k>.out and
 # <k>.rc, OUTDIR/runs.txt its summary and OUTDIR/after the names left.
-# A line `/bin/as UID GID PROG …` runs PROG as that user (px39's `as`).
+# A line `/bin/as UID GID PROG …` runs PROG as that user (pax#52's `as`).
 # So a user's run of a run list needs no root on the host. --net
 # IP/PREFIX,GATEWAY addresses the container as PAX is addressed when it
-# has no network device (px23: the address, its subnet and a default
+# has no network device (pax#27: the address, its subnet and a default
 # route through the gateway configured, loopback answering the address):
 # a tap `eth0` held by a process that drops what reaches it (TUNSETIFF),
 # given the address and netmask (SIOCSIFADDR,
@@ -65,12 +65,12 @@
 # **A user's port.** Docker and podman give a container's own network
 # namespace net.ipv4.ip_unprivileged_port_start 0, so a container's
 # user could bind any port; Linux's default is 1024 and PAX's is fixed
-# at 1024 (px45). The script writes 1024 there (the container's network
+# at 1024 (pax#64). The script writes 1024 there (the container's network
 # namespace only: --network none makes one) before anything runs, and
 # prints what it found and what it left. Nothing else of the host's
 # /proc/sys is written: fs.protected_* are the host's, read and printed.
 #
-# **No core reaches the host** (px53). A container shares its host's
+# **No core reaches the host** (pax#92). A container shares its host's
 # kernel.core_pattern; the reference desktop's and CI's runner's pipe cores to a
 # program on the host, and an engine's default RLIMIT_CORE is unlimited,
 # so a program under test that dies of SEGV (sigwolf's children,
@@ -154,7 +154,7 @@ cat > "$stage/run.sh" <<'EOF'
 # Inside the container. /x is the staging directory, the one thing of
 # the host's that is mounted.
 umask 022
-# px47: Linux's default for who may bind a port below 1024, in this
+# pax#69: Linux's default for who may bind a port below 1024, in this
 # container's own network namespace (the engines set 0).
 pf=/proc/sys/net/ipv4/ip_unprivileged_port_start
 was=$(cat $pf)

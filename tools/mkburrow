@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # mkburrow — build burrow, the ssh client and server in wolf
 # (wolffe-lang/burrow), as three fully static x86-64 Linux executables,
-# `burrow`, `burrow-keygen` and (px112) the server `burrowd`, unmodified,
-# from burrow's own tree, through burrow's own tools/build --static (px104).
+# `burrow`, `burrow-keygen` and (pax#340) the server `burrowd`, unmodified,
+# from burrow's own tree, through burrow's own tools/build --static (pax#313).
 #
 #   tools/mkburrow OUTDIR
 #
@@ -38,7 +38,7 @@
 # here makes /bin/ssh: tools/install-burrow does.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu 24.04
-# container), never on a newer host glibc (px10). The release tier needs
+# container), never on a newer host glibc (pax#13). The release tier needs
 # clang at run time (wolf's D33). Exit 0, 1 when two builds differ, or 2
 # on a tool error.
 set -euo pipefail

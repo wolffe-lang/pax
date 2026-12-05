@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mkkmsg — build px130's kernel-log probe (user/elf/kmsgprobe.c) and the Linux
-# guest's first program that records it (px111's notes/px111/vminit.c:
+# mkkmsg — build pax#397's kernel-log probe (user/elf/kmsgprobe.c) and the Linux
+# guest's first program that records it (pax#342's notes/px111/vminit.c:
 # /proc and a devtmpfs at /dev mounted), static x86-64 Linux executables.
 #
 #   tools/mkkmsg OUTDIR
@@ -8,7 +8,7 @@
 # The compiler line the other probes' builders use (`cc -static -no-pie
 # -O1`, ET_EXEC with no PT_INTERP, checked). Build on a baseline x86-64 glibc (the CI
 # runner's Ubuntu; an Ubuntu container on a lane host), never on a
-# host whose glibc's start-up needs a newer CPU (px10). Prints `<name>
+# host whose glibc's start-up needs a newer CPU (pax#13). Prints `<name>
 # <sha256> <bytes>` for each. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

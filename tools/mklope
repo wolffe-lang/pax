@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # mklope — build lope, the directory jumper in wolf (wolffe-lang/lope,
 # ruling #91: gump ported; R4: preinstalled on PAX), as a fully static
-# x86-64 Linux executable, unmodified, from lope's own tree (px54).
+# x86-64 Linux executable, unmodified, from lope's own tree (pax#99).
 #
 #   tools/mklope OUTDIR
 #
@@ -23,7 +23,7 @@
 # gets `lope <sha256> <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (px10).
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
 # The release tier needs clang at run time (wolf's D33). Exit 0, or 2 on
 # a tool error.
 set -euo pipefail

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # linux-root — this host's Linux kernel booted under QEMU with its root
-# file system on an ext2 partition of a GPT disk and px67's probe as its
-# init (px67): the reference side of the root suite's rows (mpx6-root;
-# px68: the journal suite's too, mpx6-journal), black-box.
+# file system on an ext2 partition of a GPT disk and pax#149's probe as its
+# init (pax#149): the reference side of the root suite's rows (mpx6-root;
+# pax#163: the journal suite's too, mpx6-journal), black-box.
 #
 #   tools/linux-root [--kernel VMLINUZ] [--accel tcg|kvm] [--root SPEC]
 #                    [--opts "rw|ro ..."] [--init-args "ARGS"] [--disk IMAGE]
@@ -16,7 +16,7 @@
 # /sbin/init is PROBE, /etc/motd, /etc/mtab a link to ../proc/self/mounts,
 # the reference desktop's own spelling, and the empty directories /proc, /sys, /dev,
 # /tmp and /mnt a distribution's init mounts over), 3 a BIOS boot
-# partition (empty), 4 a second ext2 volume of 8 MiB (`px67-vol`). The
+# partition (empty), 4 a second ext2 volume of 8 MiB (`pax#149-vol`). The
 # guest boots `root=SPEC` (default /dev/vda2) `rootfstype=ext2`, OPTS
 # (default `rw`), `init=/sbin/init`, and everything after `--` is PROBE's
 # arguments (default `init /dev/vda4 /mnt`). With --disk IMAGE the
@@ -28,7 +28,7 @@
 # OUTDIR/host.txt. The serial log is OUTDIR/serial.log (carriage returns
 # removed); --append ARGS adds to the kernel's command line (e.g.
 # `loglevel=7`, so the root mount's own lines reach the console).
-# --fstype (px68): the root's type, `rootfstype=` on the command line
+# --fstype (pax#163): the root's type, `rootfstype=` on the command line
 # (default ext2; `none` leaves the word out, so the kernel tries its own
 # list); ext3 makes the stage's root volume with a journal (tools/mkdisk
 # --journal), and the host's lines then name the journal's state too

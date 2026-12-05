@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# net-peer — the other end of PAX's network cable (px21, tests/mpx4-net's
+# net-peer — the other end of PAX's network cable (pax#24, tests/mpx4-net's
 # `peer` way).
 #
 #   tools/net-peer --listen PORT --qemu PORT [--soak N] [--boot SECONDS] [--udp]
@@ -34,7 +34,7 @@
 #   A5 aged        another ARP request for 10.0.2.100 (the entry aged
 #                  out in 2 s), then echo request 12
 #   A6 sizes       echo requests 13 (no data) and 14 (1472 data bytes)
-#   A6r renew      (px35) once 10.0.2.100's entry has aged again, an ARP
+#   A6r renew      (pax#41) once 10.0.2.100's entry has aged again, an ARP
 #                  request for it and echo requests 16-19, back to back,
 #                  identifications 14-17: none pushed out while the entry
 #                  is asked for again; this script leaves them unanswered
@@ -68,7 +68,7 @@
 #       echo with code 1; echo requests to both broadcast addresses; an
 #       echo reply nobody asked for; a 26-byte frame
 #   B7  nobody to take it: of five UDP datagrams at once for a port no
-#       socket holds (px22; this kernel makes no socket) the first alone
+#       socket holds (pax#25; this kernel makes no socket) the first alone
 #       draws a destination unreachable, code 3, quoting its header and
 #       8 bytes; a second later a datagram of protocol 253 with options
 #       and 3 data bytes draws one of code 2 quoting 24 + 3 bytes and
@@ -82,7 +82,7 @@
 #   B10 --soak N echo requests (10000), each answered before the next
 #   B11 a frame of type 0x88b5: the kernel stops serving
 #
-# **--udp** (px22, tests/mpx4-udp) plays the other end of the UDP
+# **--udp** (pax#25, tests/mpx4-udp) plays the other end of the UDP
 # witnesses instead (user/net/, run by kernel/kmain_sockets.lu from its
 # run list), as the gateway 10.0.2.2, the DNS server 10.0.2.3
 # (52:55:0a:00:02:03), the on-link host and the host behind the gateway.
@@ -125,7 +125,7 @@
 # (the reference side): there it only plays — what Linux puts in its
 # own headers is Linux's — and checks each datagram's ports and data.
 #
-# **--ready** (px24, tests/mpx4-ready) plays the other end of the
+# **--ready** (pax#31, tests/mpx4-ready) plays the other end of the
 # readiness witnesses, with the same TCP of its own:
 #   R1  waits for user/net/epollecho's "ready" (a UDP datagram at port
 #       9711), then drives it as its own driver does: a control
@@ -142,7 +142,7 @@
 #   R3  user/net/waitwolf's `call`: its 12 connections at once to port
 #       9713, three requests on each answered, each its farewell
 #
-# **--tcp** (px23, tests/mpx4-tcp) plays the other end of the TCP
+# **--tcp** (pax#27, tests/mpx4-tcp) plays the other end of the TCP
 # witnesses (user/net/tcp*, run from user/mpx4-tcp.run) with a TCP of
 # its own (tools/paxtcp.py), as the gateway 10.0.2.2, the on-link host
 # and the host behind the gateway. Every frame PAX sends is rebuilt from
@@ -321,7 +321,7 @@ class Peer:
     def note_ident(self, f):
         ident = px.be16(f, 18)
         if self.last_ident is not None:
-            # A counter of 16 bits: after 65535 comes 0 (px23: a TCP
+            # A counter of 16 bits: after 65535 comes 0 (pax#27: a TCP
             # transfer sends more datagrams than that).
             ahead = (ident - self.last_ident) & 0xffff
             if ahead == 0 or ahead > 0x4000:
@@ -634,7 +634,7 @@ class Peer:
 
 
 
-    # --- UDP (px22): the other end of user/net's witnesses -------------------
+    # --- UDP (pax#25): the other end of user/net's witnesses -------------------
     def udp_in(self, timeout, what):
         """The next UDP datagram from PAX: (source port, destination
         address, destination port, data). ARP requests are answered on
@@ -818,7 +818,7 @@ class Peer:
         self.tally("udp")
         print("net-peer: ok U8 a %d-byte query for %s (A, IN) from port %d to 10.0.2.3, answered %s" % (len(q), px.DNS_NAME, p, px.dotted(px.DNS_ANSWER)))
 
-    # --- TCP (px23): the other end of user/net's stream witnesses --------------
+    # --- TCP (pax#27): the other end of user/net's stream witnesses --------------
     def tcp_ready(self, st, port, timeout, what):
         """Wait for a witness's "ready" datagram to 10.0.2.2 port `port`."""
         d = st.udp_from(timeout, "%s's \"ready\" to port %d" % (what, port))
@@ -1312,7 +1312,7 @@ class Peer:
         return c
 
     def ready_script(self, soak):
-        """tests/mpx4-ready's (px24): user/net/epollecho driven as its
+        """tests/mpx4-ready's (pax#31): user/net/epollecho driven as its
         own driver drives it — a control connection, 64 held at once,
         two storms, a soak — then user/net/waitwolf's server asked by
         twelve connections at once, then its client answered."""

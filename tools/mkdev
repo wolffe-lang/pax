@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Add the dev variant to a staging root. Never change the base image.
 # Inputs are tools/mkwolf output and tools/mkwolf-std output.
-# --clef CLEF-DIR (as02b, R-as02-3 A: opt-in, never the default) adds
+# --clef CLEF-DIR (pax#208, R-as02-3 A: opt-in, never the default) adds
 # the clef package (mkclef's OUTDIR) as /usr/bin/clef: refused unless the
 # file is its sums.txt's `clef` line, static (ET_EXEC, no PT_INTERP, no
 # dynamic section), and built from the image's archive (the
@@ -29,7 +29,7 @@ cp "$PAX_ROOT"/user/wolf/*.lu "$r/usr/share/wolf/"
 # test root, where lope is absent. The playground supplies its base shrc.
 [ -f "$r/etc/shrc" ] || : > "$r/etc/shrc"
 cat >> "$r/etc/shrc" <<"SHRC"
-# PAX dev variant (px60).
+# PAX dev variant (pax#126).
 export PATH=/usr/bin:/bin
 export WOLF_STD=/usr/share/wolf/std
 export LUPIN_STD=/usr/share/wolf/std

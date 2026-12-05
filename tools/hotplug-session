@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plug USB devices into a running PAX, on two xHCI controllers (px120,
+"""Plug USB devices into a running PAX, on two xHCI controllers (pax#349,
 pax#348); no driver internals consulted.
 
 The machine (tools/qemu-run): q35 with 1536 MiB of memory, 512 MiB of it
@@ -21,7 +21,7 @@ Every plug below is made after that, through QMP.
 
 Devices: QEMU's usb-mouse and usb-kbd, and two composite HID devices this
 tool plays itself over QEMU's usb-redir (the USB redirection protocol,
-docs/SOURCES.md px120), both at full speed: COMPOSITE_MOUSE, whose first
+docs/SOURCES.md pax#349), both at full speed: COMPOSITE_MOUSE, whose first
 interface is a boot mouse (5 buttons, 16-bit X and Y, a wheel), its
 second a boot keyboard and its third vendor-defined (the gaming mouse of
 pax#348); and COMPOSITE_KEYBOARD, whose first interface is a boot

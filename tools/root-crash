@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# root-crash — the crash row (px67, gated since px68): a write session on
+# root-crash — the crash row (pax#149, gated since pax#163): a write session on
 # `/` on the disk, QEMU killed at N seeded points in it, and each disk read
-# on the host; px68: the root journalled (ext3), each killed disk booted
+# on the host; pax#163: the root journalled (ext3), each killed disk booted
 # again by PAX (its journal replayed, then halted clean) before the host
 # reads it, and repaired by the host's e2fsck instead for the comparison.
 #
@@ -13,7 +13,7 @@
 # The archive: the probe (user/elf/mounts.c) as /bin/mounts, its run list
 # `/bin/mounts churn K` (default 1500 operations, 10 ms apart), installed
 # as partition 2 by tools/mkdisk --gpt --root (96 MiB: the ESP, the root,
-# Limine's BIOS stage), journalled unless --no-journal (px67's ext2),
+# Limine's BIOS stage), journalled unless --no-journal (pax#149's ext2),
 # SOURCE_DATE_EPOCH 1700000000. One boot uncut first, to the halt, times
 # the session (`churn: begin` to `churn: end`, the host's clock) and the
 # halt (`churn: end` to `halt`); --times R boots it R times (the cost
@@ -22,12 +22,12 @@
 # the disk boots (tools/qemu-run, QEMU's own -pidfile) and QEMU is killed
 # (SIGKILL, by that pid) that long after `churn: begin` appears.
 #
-# Each killed disk, without a journal (px67's row): partition 2 on the
+# Each killed disk, without a journal (pax#149's row): partition 2 on the
 # host, `e2fsck -fn` and tools/e2tree's /churn held to the tree the
 # operations up to the last `churn: K` printed leave (this tool replays
 # the probe's generator: the same xorshift64, the same choices).
 #
-# With a journal (px68):
+# With a journal (pax#163):
 #   - the last commit on the disk: the highest sequence among the
 #     journal's commit blocks (tools/mkjournal --commits, read before
 #     anything replays it), and its time T (h_commit_sec, h_commit_nsec:
@@ -189,7 +189,7 @@ def classify(rc, out, want, got):
 
 
 def judge(ops, last, kstate, b, span, rc, fo, got, hlst, lst, hfix, recl, halted):
-    """A journalled kill's class and first finding (px68), from what the host read: `ops` the session's operations,
+    """A journalled kill's class and first finding (pax#163), from what the host read: `ops` the session's operations,
     `last` the last `churn: K` the killed boot printed, `kstate` the killed disk's state (dumpe2fs, before anything
     replays it), `b` and `span` the last commit's bound and its text, `rc` and `fo` e2fsck -fn of PAX's replayed disk,
     `got` its /churn, `hlst` and `lst` tools/e2tree of the host's repair and of PAX's replay, `hfix` what the host's
@@ -217,7 +217,7 @@ def judge(ops, last, kstate, b, span, rc, fo, got, hlst, lst, hfix, recl, halted
         ok_bound = got == replay(-1)
     else:
         ok_bound = any(got == replay(m) for m in range(b[0], b[1] + 1))
-    # The class against what the operations did (px67's), the bound apart.
+    # The class against what the operations did (pax#149's), the bound apart.
     cls, why = classify(rc, fo, replay(last), got)
     if cls in ("none", "lost writes") and not ok_bound:
         cls, why = "worse", "the tree is outside the last commit's bound (%s)" % span

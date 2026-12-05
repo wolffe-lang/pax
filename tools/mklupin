@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # mklupin — build lupin, wolf-interp's reference interpreter for the wolf
 # language, as a fully static x86-64 Linux executable PAX can load, from
-# its release tag (user/lupin.pin; px57, ruling #110).
+# its release tag (user/lupin.pin; pax#110, ruling #110).
 #
 #   tools/mklupin OUTDIR
 #
-# px65 (R-px65-1): with user/lupin.pin's LUPIN_FROM=release it takes the
+# pax#145 (R-px65-1): with user/lupin.pin's LUPIN_FROM=release it takes the
 # release's static musl archive by digest instead (below), the binary
 # lupin's own release workflow built and checked for PAX's loader.
 #
@@ -49,7 +49,7 @@ check_bin() { # the binary PAX's loader takes, its version line, its sums
     printf '%s %s %s\n' lupin "$(sha256_of "$out/lupin")" "$(wc -c < "$out/lupin" | tr -d ' ')" | tee -a "$out/sums.txt"
 }
 
-# px65 (R-px65-1): LUPIN_FROM=release takes the release's own static musl
+# pax#145 (R-px65-1): LUPIN_FROM=release takes the release's own static musl
 # archive BY DIGEST (refused on a mismatch of the archive or of the
 # binary in it) and builds nothing; LUPIN_FROM=tag (or unset) builds it
 # from the tag, below.

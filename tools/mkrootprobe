@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# mkrootprobe — build px67's probe of the mount table and the mount
+# mkrootprobe — build pax#149's probe of the mount table and the mount
 # calls, `mounts` (user/elf/mounts.c), a static x86-64 Linux executable,
-# for the root suite (mpx6-root; px68: and the journal suite's) and its
+# for the root suite (mpx6-root; pax#163: and the journal suite's) and its
 # Linux side (tools/linux-root, where it is
 # the guest's init).
 #
@@ -11,7 +11,7 @@
 # PT_INTERP, checked), its own tool so that a change to the probe
 # reaches only the suite that runs it. Build on a baseline x86-64 glibc
 # (the CI runner's Ubuntu; an Ubuntu container on the reference desktop), never on
-# the reference desktop's own (px10). Prints `mounts <sha256> <bytes>`. Exit 0, or 2 on
+# the reference desktop's own (pax#13). Prints `mounts <sha256> <bytes>`. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

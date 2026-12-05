@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mklatprobe — build px131's probe, static x86-64 Linux executables linked
+# mklatprobe — build pax#399's probe, static x86-64 Linux executables linked
 # against the baseline glibc's libc.a (as mkbench's are): `latprobe`
 # (user/elf/latprobe.c: how late a process runs beside a load of long
 # system calls, on PAX and on Linux) and `latbig` (the same source with a
@@ -13,7 +13,7 @@
 # latbig's largest PT_LOAD holds at least LATBIG_MIB MiB of file bytes.
 # Prints the compiler's version, then `<name> <sha256> <bytes>` for each.
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu 24.04
-# container), never on a host whose glibc assumes a newer CPU (px10). Exit
+# container), never on a host whose glibc assumes a newer CPU (pax#13). Exit
 # 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

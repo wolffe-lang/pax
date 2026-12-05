@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # mkfont — turn the console's font into boot/font.S, the screen's glyph
-# table (px19; the rows above U+00FF, gm01).
+# table (pax#21; the rows above U+00FF, pax#209).
 #
 #   tools/mkfont [--check | --test | --latin1] [OUT.S]
 #
@@ -44,7 +44,7 @@
 # its name says, the shades 25/50/75 % of the cell) and prints one line
 # each, exit 1 on any failure. --latin1 writes the table without the
 # extent (glyphs 0-255 alone, no ranges): the font row withheld, the
-# screen as px19 drew it, for tests/mpx6-games' plain-tier row. Exit 2 on
+# screen as pax#21 drew it, for tests/mpx6-games' plain-tier row. Exit 2 on
 # a usage error or a malformed font.
 import os
 import sys

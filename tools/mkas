@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# mkas — build px39's `as` (user/elf/as.c, with user/elf/px38.h) alone,
-# a static x86-64 Linux executable, for the suites' user runs (px47, P5
+# mkas — build pax#52's `as` (user/elf/as.c, with user/elf/px38.h) alone,
+# a static x86-64 Linux executable, for the suites' user runs (pax#69, P5
 # U7): `as UID GID PROG [ARG...]` drops to those ids and runs PROG, on
 # PAX and in a Linux container alike, with no account anywhere.
 #
@@ -12,7 +12,7 @@
 # credential probes does not reach every suite with a user run (the CI
 # map follows the tools a test names). Build on a baseline x86-64 glibc
 # (the CI runner's Ubuntu; an Ubuntu container on the reference desktop), never on
-# the reference desktop's own (px10). Prints `as <sha256> <bytes>`. Exit 0, or 2 on a
+# the reference desktop's own (pax#13). Prints `as <sha256> <bytes>`. Exit 0, or 2 on a
 # tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

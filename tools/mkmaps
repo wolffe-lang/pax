@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkmaps — build px62's two probes, each a static x86-64 Linux
+# mkmaps — build pax#130's two probes, each a static x86-64 Linux
 # executable: `maps` (user/elf/maps.c: mremap, file-backed private and
 # shared mappings, shared memory, msync, a file cut under its mappings)
 # and `fifos` (user/elf/fifos.c: mkfifo and mknodat, the FIFO's open
@@ -11,7 +11,7 @@
 # PT_INTERP, checked), its own tool so that a change to these probes
 # reaches only the suite that runs them (the CI map follows the tools a
 # test names). Build on a baseline x86-64 glibc (the CI runner's Ubuntu;
-# an Ubuntu container on the reference desktop), never on the reference desktop's own (px10). Prints
+# an Ubuntu container on the reference desktop), never on the reference desktop's own (pax#13). Prints
 # `<name> <sha256> <bytes>` for each. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

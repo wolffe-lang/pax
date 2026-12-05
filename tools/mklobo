@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # mklobo — build lobo, the web server in wolf, as a fully static x86-64
-# Linux executable, unmodified, from lobo's own tree (px34: its control
-# client is tests/mpx4-unix's witness; lobo serving on PAX is px25's).
+# Linux executable, unmodified, from lobo's own tree (pax#37: its control
+# client is tests/mpx4-unix's witness; lobo serving on PAX is pax#40's).
 #
 #   tools/mklobo OUTDIR [REV]
 #
 # The tree is user/lobo.pin's commit of wolffe-lang/lobo (public), or
-# REV (px25: `release`, the pin's LOBO_RELEASE_REV, a lobo release's
+# REV (pax#40: `release`, the pin's LOBO_RELEASE_REV, a lobo release's
 # tree; any other REV is refused). OUTDIR/differential gets that tree's
 # tests/differential (lobo's case files, its www and NORMALIZE: data
-# tests/mpx4-lobo sends, px25). The
+# tests/mpx4-lobo sends, pax#40). The
 # toolchain is the one THAT tree pins in its wolf-toolchain.toml: the
 # wolf release named by its `[wolf] version_line`, whose archive for
 # x86_64-unknown-linux-gnu is taken by the digest user/lobo.pin records
 # for that tree (LOBO_WOLF_SHA256 for the trunk commit,
-# LOBO_RELEASE_WOLF_SHA256 for the release, px65: the two pin different
+# LOBO_RELEASE_WOLF_SHA256 for the release, pax#145: the two pin different
 # wolf releases now; refused on a mismatch), and wolf-std at the commit `[std] rev` names
 # (`WOLF_STD`). lobo is built as its release builds (`wolf build
 # --release src/main.lu`), with tools/mkpelt's one difference: wolf
@@ -23,7 +23,7 @@
 # PT_INTERP, checked. `OUTDIR/sums.txt` gets `lobo <sha256> <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on the reference desktop), never on the reference desktop's CachyOS glibc (px10). The
+# container on the reference desktop), never on the reference desktop's CachyOS glibc (pax#13). The
 # release tier needs clang at run time. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

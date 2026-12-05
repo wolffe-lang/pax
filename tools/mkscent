@@ -2,11 +2,11 @@
 # mkscent — build scent, grep in wolf (wolffe-lang/scent, Track 15:
 # byte-identical to GNU grep 3.12 in the C locale on its M1 options), as
 # a fully static x86-64 Linux executable, unmodified, from scent's own
-# tree, with its two obsolescent-name wrappers (px64).
+# tree, with its two obsolescent-name wrappers (pax#137).
 #
 #   tools/mkscent OUTDIR
 #
-# The aspen builder's twin (px57's), with what scent's own
+# The aspen builder's twin (pax#110's), with what scent's own
 # tools/mkscent adds: two builds. The tree is user/scent.pin's commit of
 # wolffe-lang/scent (public), fetched from PAX_SCENT_REPO when it is set
 # (a local clone or cache that holds the commit) and from SCENT_REPO
@@ -35,7 +35,7 @@
 # binary installed is the unstripped one: unmodified).
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (px10).
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
 # The release tier needs clang at run time (wolf's D33). Exit 0, 1 when
 # the two builds differ, or 2 on a tool error.
 set -euo pipefail
