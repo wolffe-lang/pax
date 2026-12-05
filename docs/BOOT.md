@@ -471,7 +471,7 @@ as before, `/` the initramfs in memory (`rootfs` in the table).
 **The end.** When init's last program ends (after up to a second for
 what it left to end of itself: a shell's stopped jobs, hung up when it
 exits), or root calls `reboot(2)`, every process left is sent SIGTERM;
-those still there after a grace of 2 s are sent SIGKILL; then each volume is written and unmounted
+those still there after a grace of 2 s (R-px67-4) are sent SIGKILL; then each volume is written and unmounted
 in the reverse of its mount order, `/` last: flushed, its clean flag
 written; the disk's books, then init's line, then `halt`:
 
