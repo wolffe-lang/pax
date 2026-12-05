@@ -166,6 +166,10 @@ m = {
     'iso': {'path': name + '.iso', **digest(out / (name + '.iso'))},
     'host_tools': {'paxext2': digest(out / 'host/paxext2')},
 }
+# xorriso's -boot-info-table writes bytes 8 to 63 of the CD boot image inside the ISO. The pinned bytes there are
+# kept, so a verifier can put them back and hold the ISO's copy to the pinned file's digest.
+cd_bin = (limine / 'limine-bios-cd.bin').read_bytes()
+m['limine']['limine-bios-cd.bin']['boot_info_table'] = {'offset': 8, 'bytes': 56, 'pinned': cd_bin[8:64].hex()}
 text = json.dumps(m, indent=1, sort_keys=True) + '\n'
 (out / (name + '.manifest.json')).write_text(text)
 (out / (name + '.manifest.json.sha256')).write_text('%s  %s\n' % (hashlib.sha256(text.encode()).hexdigest(), name + '.manifest.json'))
