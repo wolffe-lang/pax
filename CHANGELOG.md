@@ -1135,7 +1135,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   cell for cell, types a short run of each at the PS/2 keyboard (pack's
   parry on Shift+Down), and withholds the font row to show the plain tier
   and the `?`s. The rich tier is the games' `--tier rich`; a bare start
-  reads `TERM=linux` as a plain console (R-gm01-4).
+  reads `TERM=linux` as a plain console.
 
 - **The linker respin (pax#183, pax#172).** The dev ISO's static `ld.lld`
   is lld 18.1.8, built from LLVM's release tarball (sha256 `0b58557a…`,
@@ -1209,7 +1209,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   image's archive onto partition 2 at build time (`mkdisk --from` with
   an `--attrs` file generated from the archive's own headers, the
   kernel's mount points added), leaves the initramfs off the ESP
-  (R-px67-2) and puts `root=PARTUUID=<partition 2> rw` on Limine's
+  and puts `root=PARTUUID=<partition 2> rw` on Limine's
   command line. The kernel reads `root=` in Linux's spellings
   (`/dev/vda2`, `vda2`, `0xfe02`, `fe02`, `254:2`, `PARTUUID=` in either
   case, `UUID=`, `rootfstype=ext2`, `ro`, `rw`; read-only when neither
@@ -1218,19 +1218,19 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the root is the root, getcwd, chroot and absolute paths resolve on
   it, and programs are exec'd from it; /dev, /proc and /sys are the
   kernel's over the disk's directories; `/etc/fstab`
-  (`user/fstab-root`) names `/` first and mounts a tmpfs at /tmp
-  (R-px67-1). `/proc/self/mounts`, `/proc/<pid>/mountinfo`,
+  (`user/fstab-root`) names `/` first and mounts a tmpfs at /tmp.
+  `/proc/self/mounts`, `/proc/<pid>/mountinfo`,
   `/proc/mounts` (a link) and `/etc/mtab` (the image's link) read as
   Linux's do. `mount(2)` and `umount2(2)` are served for root: `/`
   remounted read-only and read-write, a volume or a tmpfs mounted at a
   directory and unmounted, Linux's errors, EPERM for users, MNT_DETACH
   refused by name (no program asks: the census). The end now ends
   every process left (at init's end, after a second for what ends of
-  itself): SIGTERM, a grace of 2 s, SIGKILL (R-px67-4), init included,
+  itself): SIGTERM, a grace of 2 s, SIGKILL, init included,
   then every volume unmounted in reverse mount order, `/` last and
   marked clean, and the disk's books before init's line; kmain_session gains the disk and the end as
   kmain_console has them. A power cut leaves `/` not clean and the next
-  boot mounts it read-write saying so once (R-px67-5). `tests/mpx6-root`
+  boot mounts it read-write saying so once. `tests/mpx6-root`
   holds it to Linux booted the same way under QEMU and to e2fsprogs;
   `tools/qemu-rootdisk` boots any suite's ISO again from a disk with `/`
   on it; `tools/root-crash` counts what a power cut at random points
@@ -1242,24 +1242,24 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   runtime's new `__wolf_rt_list_reserve`, and no other section moved.
   pelt, lope, aspen, lobo and boreutils at their 0.2.35 trunks (lobo's
   release image at v0.1.5, which pins its own wolf: `user/lobo.pin`
-  names two digests, R-px65-3; its Linux side reads the image's account
-  files, R-px65-4); `su`, `sigwolf` and `edwolf` at 0.2.35 and wolf-std
+  names two digests; its Linux side reads the image's account
+  files); `su`, `sigwolf` and `edwolf` at 0.2.35 and wolf-std
   `78b9d3c`, the base image's std at `78b9d3c`; lupin from the v0.1.56
-  release's own static musl archive by digest (R-px65-1); the dev
+  release's own static musl archive by digest; the dev
   compiler the v0.2.35 tag built for musl with no patch, its release
-  line (R-px65-2). boreutils' fourteen new utilities (boreutils#46's small file
+  line. boreutils' fourteen new utilities (boreutils#46's small file
   tools, boreutils#48's text tools) are in `/bin`, every call they make served
   but glibc's 273 and 334, and a typed session per group as root and as
   `pax` is byte-identical to the container's but for the console's name
   (`tests/mpx5-bore`). Found: PAX serves no `/proc/<pid>/maps`, which
   0.2.35's runtime reads at start through glibc for the main thread's
-  stack guard (sigwolf's `~X:` row, R-px65-5).
+  stack guard (sigwolf's `~X:` row).
 
 - **The partition table, and a disk that boots (pax#138).** `kernel/block`
   reads a GUID partition table as the UEFI specification 2.10 lays it
   out (the protective MBR, both headers with their CRC32s and the
   entry array's, entries of 128 bytes or a larger multiple of 8), and
-  an MBR-only disk's four primary records (R-px66-1), every check a
+  an MBR-only disk's four primary records, every check a
   named refusal said once; a primary that fails is replaced by a good
   backup, said once. Each partition is a device of its own (`vda1` …,
   Linux's names and numbers: 254:N to 15, then 259 from 0), a window of
@@ -1290,7 +1290,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   link to it and `/bin/egrep` and `/bin/fgrep` its wrappers, run by
   `/bin/sh` (pelt) through `#!`. An image's archive can carry a symbolic
   link now: `tools/mkinitramfs` writes cpio's link entry for
-  `/PATH->TARGET` and the kernel's tree adopts it at boot (R-px64-1). A
+  `/PATH->TARGET` and the kernel's tree adopts it at boot. A
   typed session as root and as `pax` is byte-identical to the same
   binaries in a Linux container and holds 49 rows to GNU 3.12's answers
   (`tests/mpx5-scent`); no kernel change but the archive's links. The dev ISO carries
@@ -1304,8 +1304,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   tree's second store: a volume's inodes behind the same operations,
   mounted on a directory of the memory. The kernel mounts what the
   image's `/etc/fstab` lists before the first program (`user/fstab`: the
-  disk at `/home`, R-px63-1), write-back with a flusher every 5 seconds
-  (R-px63-3), and writes every volume clean at the halt and at root's
+  disk at `/home`), write-back with a flusher every 5 seconds,
+  and writes every volume clean at the halt and at root's
   `reboot(2)`, which resets the machine. `fsync`, `fdatasync`,
   `syncfs`, `sync`, `statfs` and `fstatfs` serve it. A host-made image
   reads on PAX as on Linux 7.2.8 line for line, a write session leaves
@@ -1394,13 +1394,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   aspen (`user/aspen.pin`, `tools/mkaspen`: tree(1) in wolf) is
   preinstalled as `/bin/aspen`, and lupin (`user/lupin.pin`,
   `tools/mklupin`: wolf-interp's release tag built static for
-  x86_64-unknown-linux-musl, ET_EXEC; ruling #110, lupin in the base
+  x86_64-unknown-linux-musl, ET_EXEC; lupin in the base
   image) as `/bin/lupin` with four programs in `/usr/share/lupin`; two
   new suites, `tests/mpx5-aspen` and `tests/mpx5-lupin`, type each at
   pelt as root and as `pax`, byte-identical to the same binaries in a
   Linux container. Every call either makes is one PAX serves.
 
-- **lope on PAX (pax#99, ruling #91 R4).** lope (`user/lope.pin`: lope
+- **lope on PAX (pax#99).** lope (`user/lope.pin`: lope
   `5ac37df`, lope#1; `tools/mklope`, `tools/mkpelt`'s shape, from
   `PAX_LOPE_REPO` since lope is private) is preinstalled as `/bin/lope`,
   and pelt moves to `90d7c64` (pelt#43: `command_not_found_handle` in the
@@ -1609,7 +1609,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and write on a directory that changes parent) by pax#59's one class
   rule; the sticky bit keeps a name for its owner, the directory's
   owner and root; the four `fs.protected_*` settings are on and fixed
-  (ruling #75 R7: links followed in sticky world-writable directories,
+  (links followed in sticky world-writable directories,
   O_CREAT opens there, hard links to what one may not read and write);
   only the owner or root may `chmod` or set explicit times (a writer may
   set them to now), and S_ISGID asked by one outside the group is

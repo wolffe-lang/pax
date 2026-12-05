@@ -240,7 +240,7 @@ include `/bin/pelt` and `/root`, and set `/etc/pax-run` to
 authentication boundary. **Do not use this live entry in the installed
 system:** installed accounts remain unchanged, and an install made from a
 tree that carries `/etc/pax-live-login` gets a console login instead
-(pax#245, R-px78-6): its `/etc/pax-run` becomes `/bin/pelt /etc/pax-login`,
+(pax#245): its `/etc/pax-run` becomes `/bin/pelt /etc/pax-login`,
 which accepts `root` or an account `/etc/passwd` names (by `su`), still
 with no passwords in this preview.
 
@@ -336,13 +336,13 @@ steps added in `kernel/kmain_console`:
    one queue, polled requests, and the block layer names it `vda`
    (device 254:0, as Linux numbers it).
 2. `kernel/fstab` reads the initramfs's `/etc/fstab` (the repository's
-   `user/fstab`: `/dev/vda /home ext2 defaults 0 2`, R-px63-1) and
+   `user/fstab`: `/dev/vda /home ext2 defaults 0 2`) and
    mounts each line through `kernel/volume` (kernel/ext2 behind it) onto a directory of the
    in-memory tree, the tree's second store (`fstab: /dev/vda on /home:
    ext2, read-write, write-back`). A disk that is not there leaves the
    directory the tree's, said once. Root stays the in-memory tree
    (R-px63-2 reports what a disk at `/` would take).
-3. When a volume is write-back (the default, R-px63-3), a kernel thread
+3. When a volume is write-back (the default), a kernel thread
    writes its changed blocks every 5 seconds.
 
 At the end (init's last program ends, or root's `reboot(2)`), every
@@ -427,7 +427,7 @@ LBA 0's 0x55aa or no table (a bare file system, the ISO's
 primary header and its array checked (signature, revision, size, CRC32,
 MyLBA, the usable range, the entry size, the array's place and CRC32),
 the backup at the last LBA checked the same way; else the MBR's four
-primary records (R-px66-1). Each partition is a device whose requests
+primary records. Each partition is a device whose requests
 are offset by its first sector and refused past its last: the
 specification's rules, the Linux guest's answers on eleven fixture disks
 (`tests/mpx6-part`; `notes/px66-the-partition-table.md`).
@@ -442,7 +442,7 @@ newc) is unpacked and installed onto the ext2 partition at build time by
 mode, owner and modification time; kept beside the image as
 `OUT.root-attrs`), and the kernel's mount points added as empty
 directories (`/dev` 755, `/proc` and `/sys` 555, `/tmp` 1777). The ESP
-holds Limine and the kernel and no initramfs (R-px67-2), and every
+holds Limine and the kernel and no initramfs, and every
 entry's `cmdline` gains `root=PARTUUID=<partition 2's GUID> rw`.
 
 The kernel reads `root=` from Limine's command line (kernel/boot_info)
@@ -461,8 +461,8 @@ resolve on the volume, and programs are exec'd from it. The kernel's
 own trees are mounted over the disk's directories: /dev (devtmpfs, the
 kernel's), /proc and /sys, as Linux's tables show them, and the
 image's `/etc/fstab` (`user/fstab-root`) names `/` on its first line
-and mounts a tmpfs at /tmp, the memory's (R-px67-1). `/home` is a
-directory of `/` (R-px67-3); `/etc/mtab` is a link to
+and mounts a tmpfs at /tmp, the memory's. `/home` is a
+directory of `/`; `/etc/mtab` is a link to
 `../proc/self/mounts`. A `root=` that names no partition panics by
 name, unless the entry also loads the initramfs (`mkdisk --initramfs`,
 R-px67-2's other way), which stays `/`. Without `root=` the ISO boots
@@ -471,7 +471,7 @@ as before, `/` the initramfs in memory (`rootfs` in the table).
 **The end.** When init's last program ends (after up to a second for
 what it left to end of itself: a shell's stopped jobs, hung up when it
 exits), or root calls `reboot(2)`, every process left is sent SIGTERM;
-those still there after a grace of 2 s (R-px67-4) are sent SIGKILL; then each volume is written and unmounted
+those still there after a grace of 2 s are sent SIGKILL; then each volume is written and unmounted
 in the reverse of its mount order, `/` last: flushed, its clean flag
 written; the disk's books, then init's line, then `halt`:
 
@@ -491,7 +491,7 @@ On an ext2 root (pax#149's; since pax#163 `--no-journal`, the journal's
 section below says what a journalled root does) a power cut (QEMU
 closed without `exit` or `reboot`) leaves `/` not clean; the next boot
 mounts it read-write, says `not cleanly unmounted` once, and leaves it
-not clean through its own clean end, as Linux's ext2 does (R-px67-5).
+not clean through its own clean end, as Linux's ext2 does.
 Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive described below, or with the host's `e2fsck -fy`. Never repair the mounted root.
 
 ## The journal (pax#163)
@@ -539,7 +539,7 @@ From then on every change to metadata (the superblock, the group
 descriptors, both bitmaps, the inode tables, indirect blocks, directory
 blocks, a slow link's block) goes into the running transaction and
 never reaches its home before that transaction's commit block is on the
-disk; a file's data is not journalled (data=ordered, R-px68-1: written
+disk; a file's data is not journalled (data=ordered: written
 before the commit that names it). A commit (at the flusher's 5 s turn,
 at `sync`, `fsync`, `fdatasync`, `syncfs`, `msync`, a remount read-only,
 the unmount and the halt, and at a call's start when the transaction
@@ -603,7 +603,7 @@ says its lines in turn at boot, and its partition table's:
 
 `/dev` holds a node for every disk and partition the block layer knows,
 made at boot and as a table is read again (BLKRRPART) or changed (BLKPG),
-in memory, as devtmpfs makes them (R-px79-2: never written into an
+in memory, as devtmpfs makes them (never written into an
 image); `brw-------` and root's, as the guest's with no udev:
 
     /dev/vda  /dev/vda1  /dev/vda2  /dev/vdb  /dev/vdc
@@ -758,7 +758,7 @@ on `sda2`:
     qemu-system-x86_64 … -device ahci,id=paxbootahci -drive file=pax-disk.img,if=none,id=d0,format=raw -device ide-hd,bus=paxbootahci.0,drive=d0,serial=paxboot,bootindex=0
 
 `tools/rootdisk-leg` with `PAX_ROOTDISK_BUS=ahci` boots a whole suite's
-images that way (CI: the `mpx5-users-ahci` job, R-px75b-6).
+images that way (CI: the `mpx5-users-ahci` job).
 
 ## The firmware's machine (pax#236)
 
@@ -797,13 +797,13 @@ F8) the lines are:
 (four more `acpi: ISO` lines, WAET and BGRT omitted here; `notes/px76/f8/` has the whole
 transcript). `memory:` totals every map entry (QEMU's map has a 12 GiB reserved range near
 1012 GiB, counted too) and names the largest gap between entries (here the one below that range);
-`usable` is what the frame allocator may take (R-px76-4: what Limine marks USABLE, never its own
+`usable` is what the frame allocator may take (what Limine marks USABLE, never its own
 reclaimable memory). On a machine with a serial port the console's line says `com1 irq 4 vector
 36`, without one `com1 absent`.
 
 `clock:` names the HPET only after it agrees with the ACPI PM timer within 1%
 across one interval both clocks measured, at least 10 ms of the PM timer, each
-end pinned between two PM reads (pax#267, R-px85-1: a stall inside the interval,
+end pinned between two PM reads (pax#267: a stall inside the interval,
 a vCPU's or an SMI's, lengthens both and refuses neither); else `…; refused`
 and `clock: PM 3579545 Hz`; with neither, `clock: PIT 1193182 Hz`. `timer:` is the local APIC timer's rate at divide 16, measured
 over 20 ms of that clock, ticking at 100 Hz on vector 32. A local APIC handed
@@ -1334,7 +1334,7 @@ kernel's target, and `boot/start.S`, which `tools/build-kernel` assembles
 itself for the link. By default nothing names the assembler: wolf's legacy
 driver runs `clang --target=x86_64-unknown-none-elf -c` for the seventeen and
 `build-kernel` runs `cc -c` for the entry. **`WOLF_AS`** is one explicit
-choice for all eighteen (R-as02-2 A, one variable rather than a PAX-only one): wolf-lang
+choice for all eighteen (one variable rather than a PAX-only one): wolf-lang
 #957 (wolf-lang#957) made it wolf's own (`wolf build --assembler PATH` over
 `WOLF_AS` over the legacy driver, a selected assembler's failure final), and
 `build-kernel` resolves it once to an absolute path, hands it to wolf as
@@ -1386,7 +1386,7 @@ The games run unmodified on the console as the user the installer makes:
 
 `--tier rich` is the games' own flag. A bare start picks the plain tier on
 PAX, because the games' engine reads `TERM=linux` (what PAX's console
-says, and is) as a terminal whose font lacks the rich glyphs (R-gm01-4);
+says, and is) as a terminal whose font lacks the rich glyphs;
 that rule is the engine's to change, not PAX's. The keys the runs type
 reach the games through the PS/2 driver, as each game's `--record` file
 names them: the arrows, Shift+arrows (pack's parry, cub's sneak: `ESC [ 1

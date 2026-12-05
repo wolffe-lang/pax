@@ -357,7 +357,7 @@ licensed kernels: none consulted.
 `struct termios` and its bits; its read was refused by this lane's tool
 permissions, so every number came black-box instead (below). No Linux
 source (`.c`, `.S`, non-uapi headers), no glibc, musl or other libc, no
-kernel's source and **no shell's source** (ruling #43) was read: pelt is
+kernel's source and **no shell's source** was read: pelt is
 built from its own tree at its pin and observed only from outside
 (`strace`, a pseudo-terminal). No disassembly. Permissively licensed
 kernels: none consulted.
@@ -389,7 +389,7 @@ rt_sigprocmask 14, dup 32, dup2 33, getpid 39, clone 56, fork 57, vfork
 58, execve 59, wait4 61, kill 62, getppid 110, _sysctl 156 =
 sys_ni_syscall, tkill 200, tgkill 234, waitid 247, dup3 292, clone3
 435). No Linux source (`.c`, `.S`, non-uapi headers), no glibc, musl or
-other libc, no kernel's source and **no shell's source** (ruling #43):
+other libc, no kernel's source and **no shell's source**:
 pelt is built from its own tree at its pin and observed only from
 outside. No disassembly. Permissively licensed kernels: none consulted.
 
@@ -403,7 +403,7 @@ outside. No disassembly. Permissively licensed kernels: none consulted.
 ## pax#18 — boreutils' `ls`, and `quiet` on the kernel command line (2026-10-08)
 
 No Linux source, no glibc, musl or other libc, no kernel's source and
-no shell's source (rulings #22, #43); pelt and boreutils are built from
+no shell's source; pelt and boreutils are built from
 their own trees at their pins and observed only from outside. No
 disassembly. Permissively licensed kernels: none consulted. Linux: no
 header or table read (nothing here needed a number or a layout of
@@ -428,7 +428,7 @@ F_LINUX_SPECIFIC_BASE 1024, O_APPEND, O_NONBLOCK, O_DIRECT),
 base + 8), and `arch/x86/entry/syscalls/syscall_64.tbl` (pipe 22, sendto
 44, recvfrom 45, socketpair 53, fcntl 72, getcwd 79, chdir 80, fchdir 81,
 pipe2 293). No Linux source, no glibc, musl or other libc, no kernel's
-source and no shell's source (rulings #22, #43): pelt and boreutils are
+source and no shell's source: pelt and boreutils are
 built from their own trees at their pins and observed only from outside.
 No disassembly. Permissively licensed kernels: none consulted.
 
@@ -483,7 +483,7 @@ source was not read either: its speaker was observed only from outside
 
 No Linux source, no BSD's, no network stack's (lwIP, picoTCP, smoltcp),
 no firmware's (SeaBIOS, OVMF, iPXE) and no virtual machine monitor's
-(QEMU) source; **no virtio or PCI driver from anywhere** (ruling #22);
+(QEMU) source; **no virtio or PCI driver from anywhere**;
 the refs clone's sparse checkout was not widened; no web search for
 code. No disassembly. Permissively licensed kernels: none consulted.
 The device was learned from its specification and from outside: QEMU's
@@ -826,7 +826,7 @@ note says so. Permissively licensed kernels: none consulted.
 ## pax#77: the small gaps (pause, rt_sigsuspend, TIOCSTI/TCFLSH/TCSBRK, sendfile and splice under TOSTOP, socket owners, faccessat2's flags, fallocate's modes, unlink of /dev)
 
 No kernel's, libc's, shell's or terminal driver's source was read or
-searched for (ruling #22). Every rule the kernel follows is a row Linux
+searched for. Every rule the kernel follows is a row Linux
 answered on real root's guest (this lane's `gaps` probe, as root and as
 1000:1000) or in a container (a user's `unlink` of `/dev` and `/proc`,
 `tests/mpx3-tree`); where the prediction and the measurement parted, the
@@ -845,7 +845,7 @@ none consulted.
 ## pax#81: the descriptor table in /proc (`/proc/<pid>/fd`, `fdinfo`), rmdir and rename of /proc and /sys, nbprobe's race
 
 No kernel's source was read or searched for, its procfs above all, nor
-any libc's, shell's or terminal driver's (ruling #22). Every rule the
+any libc's, shell's or terminal driver's. Every rule the
 kernel follows is a row Linux answered on real root's guest (this lane's
 `fdtab` probe, as root and as 1000:1000) or in a container (the same
 probe as 1000:1000; boreutils' `cat` with its input its output, as root
@@ -864,7 +864,7 @@ kernels: none consulted.
 ## pax#84: the pins at 0.2.32 (wolf, lupin, pelt's job control, boreutils' kill and timeout)
 
 No kernel's source was read or searched for, nor any libc's, shell's,
-terminal driver's, `kill`'s or `timeout`'s (ruling #22). No kernel code
+terminal driver's, `kill`'s or `timeout`'s. No kernel code
 changed: the lane moves pins and measures. Every session is the org's
 own binaries typed at PAX's console and at real Linux under QEMU (and,
 for `pax`'s rows, in a container); where a session raced on the Linux
@@ -884,7 +884,7 @@ Permissively licensed kernels: none consulted.
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's, shell's, container runtime's, init system's, device manager's or
-QEMU's (ruling #22). Every rule the kernel follows is a row Linux
+QEMU's. Every rule the kernel follows is a row Linux
 answered: `evprobe` in a rootless container on the reference desktop's 7.2.8 and on CI's
 runner (`tests/mpx4-ready`'s live Linux side); `fdtab` on real root's
 guest and in a container (`tests/mpx5-jobs` J8); the shell-inout
@@ -966,11 +966,11 @@ consulted.
 | rootless podman on the reference desktop (`pax#16-ubuntu`), CI's Docker | — | — | run: the user's probe and session (`tools/linux-tree --rdev --nsproc --owners`) | J0, J3 |
 | PAX trunk `241b322`'s loader (the archive's contiguous read) | the project's own | — | run: the speed of 780 fork–exec–wait rounds against the tree's | pax#105's notes: the fast case not kept |
 
-## pax#99: lope on PAX (ruling #91 R4; the pelt hook)
+## pax#99: lope on PAX (the pelt hook)
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's or shell's, nor any jumper's or matcher's (nucleo, fzf, skim,
-zoxide, autojump, z, fasd; ruling #91 R3). No kernel code changed: the
+zoxide, autojump, z, fasd). No kernel code changed: the
 lane adds a program, a start-up file and a suite, and measures. Every
 row is the org's own binaries at PAX's console and in a Linux container
 (notes/px54-lope-on-pax.md). Permissively licensed kernels: none
@@ -990,7 +990,7 @@ consulted.
 
 No kernel's source was read or searched for, Linux's above all, nor any
 libc's (glibc's, musl's), shell's or init system's, nor tree's (aspen's
-rule 1, ruling #103), nor any interpreter's but lupin's own. No kernel
+rule 1), nor any interpreter's but lupin's own. No kernel
 code changed: the lane moves pins, adds two programs, two probes and two
 suites, and measures. Every row is the org's own binaries at PAX's
 console against real Linux under QEMU or a Linux container
@@ -1147,7 +1147,7 @@ licensed kernels: none consulted.
 | source | version | licence | how | used for |
 |---|---|---|---|---|
 | UEFI Specification, chapter 5 "GUID Partition Table (GPT) Disk Layout" (§5.1; §5.2.1 the legacy MBR and its partition record, §5.2.2 OS types 0xEE and 0xEF, §5.2.3 the protective MBR, §5.3.1 the overview: LBA 1, the last LBA, the 16 KiB minimum array, the usable range, §5.3.2 the header and its validity tests and the backup's use, §5.3.3 the entry, table 5.7's type GUIDs, table 5.8's attributes) and Appendix A (a GUID's text: three little-endian fields, then eight bytes in order) | 2.10 (uefi.org/specs/UEFI/2.10, the HTML chapter, fetched 2026-10-23) | the UEFI Forum's (a specification) | read | `kernel/block` (every offset, check and order), `tools/mkgpt` (the writer), `kernel/boot_info`'s `struct limine_uuid` reading |
-| Limine `USAGE.md` ("UEFI", "BIOS/MBR", "BIOS/GPT": a BIOS boot partition of at least 32 KiB, its number to `limine bios-install`; where `limine-bios.sys` and `limine.conf` may lie), `CONFIG.md` ("Location of the config file", the `boot()` resource), `FAQ.md` (the ESP as `/boot`) | v12.9.1 (the pinned release's tag, fetched from its repository) | BSD-2-Clause | read | `tools/mkdisk --gpt`'s layout, R-px66-2, R-px66-3 |
+| Limine `USAGE.md` ("UEFI", "BIOS/MBR", "BIOS/GPT": a BIOS boot partition of at least 32 KiB, its number to `limine bios-install`; where `limine-bios.sys` and `limine.conf` may lie), `CONFIG.md` ("Location of the config file", the `boot()` resource), `FAQ.md` (the ESP as `/boot`) | v12.9.1 (the pinned release's tag, fetched from its repository) | BSD-2-Clause | read | `tools/mkdisk --gpt`'s layout, R-px66-3 |
 | Limine `PROTOCOL.md`: `struct limine_file` (`media_type`, `partition_index`, `mbr_disk_id`, `gpt_disk_uuid`, `gpt_part_uuid`, `part_uuid`; LIMINE_MEDIA_TYPE_*) and `struct limine_uuid` | limine-protocol `3a0526b700e356f0eac1b71a77697b3fd1c707a3` (as pax#1) | 0BSD | read | `kernel/boot_info`'s `module_media`, `module_partition`, `module_guid`; kmain_console's `boot:` line |
 | Limine's installer, `limine bios-install IMAGE [N]` and `--help` | v12.9.1 (built by `tools/fetch-limine` from the release) | BSD-2-Clause (a program we run) | run, never read: measured, on a GPT image it refuses with no BIOS boot partition ("no BIOS boot partition specified or detected"), detects one by type when no number is given, and writes the MBR's boot code (bytes 1-422) and stage 2 from the partition's first sector, nothing else | `tools/mkdisk --gpt` (partition 3), R-px66-2 |
 | man-pages `sfdisk(8)`, `sgdisk(8)` (`--dump`, `-v`), `mkfs.fat(8)` (`-F`, `-i`, `-n`, `-h`, `--offset`, `--invariant`, `--mbr`, `-S`), `fsck.fat(8)` (`-n`), `mcopy(1)` (`-m`, `-i IMAGE@@OFFSET`), `mmd(1)`, `mtools(1)`, `mtools(5)` (the drive's `offset`), `fstab(5)` (the spec field's `LABEL=`, `UUID=`, `PARTLABEL=`, `PARTUUID=`), `mount(8)`, `blkid(8)` (`-p -o export`, the tag names), `lsblk(8)` (`-b -o NAME,START,SIZE,PARTUUID`), `proc(5)` (`/proc/partitions`), `dumpe2fs(8)` (`-h`) | util-linux 2.39.3, gdisk 1.0.10, dosfstools 4.2, mtools 4.0.43 (the pages in user/disktools.pin's packages); man-pages 6.x | documentation | read | `tools/disktools`, `tools/mkdisk --gpt`, `tools/linux-part`, `kernel/fstab`'s spellings, `tests/mpx6-part`'s oracles |
@@ -1165,12 +1165,12 @@ gave is below. Permissively licensed kernels: none consulted.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
-| wolf-lang `cf0c13d3` (`v0.2.35`, the org's own): `CHANGELOG.md`'s 0.2.35; `crates/wolf_driver/src/main.rs`' version identity (D57: `WOLF_RELEASE` and `WOLF_COMMIT`); `xtask/src/main.rs`' `version_stamp` and `release_stamp`; `rust-toolchain.toml`; `crates/wolf_rt/src/task/stack.rs` (the main thread's guard through `pthread_getattr_np`, `install_overflow_handler`, `overflow_handler`) | 0.2.35 | GPL-3.0 + the wolf Training Data Permission | read | the pin's facts; R-px65-2's stamp (`tools/mkwolf`); why sigwolf's fault-ignore row and every new utility's start read `/proc/self/maps` (R-px65-5) |
+| wolf-lang `cf0c13d3` (`v0.2.35`, the org's own): `CHANGELOG.md`'s 0.2.35; `crates/wolf_driver/src/main.rs`' version identity (`WOLF_RELEASE` and `WOLF_COMMIT`); `xtask/src/main.rs`' `version_stamp` and `release_stamp`; `rust-toolchain.toml`; `crates/wolf_rt/src/task/stack.rs` (the main thread's guard through `pthread_getattr_np`, `install_overflow_handler`, `overflow_handler`) | 0.2.35 | GPL-3.0 + the wolf Training Data Permission | read | the pin's facts; R-px65-2's stamp (`tools/mkwolf`); why sigwolf's fault-ignore row and every new utility's start read `/proc/self/maps` |
 | wolf 0.2.35's linux x86-64 release archive (`4cc4045b…`, release 421613621; the API read twice, two downloads hashed twice each on the reference desktop) and its `libwolf_rt_none.a` (`nm -S`: the new `__wolf_rt_list_reserve`, 76 bytes) | 0.2.35 | the org's own | run | every kernel and wolf program built here; the kernels' 80 bytes |
-| wolf-interp `v0.1.56` (`28547b4`, the org's own): `CHANGELOG.md`, `Cargo.toml`, `rust-toolchain.toml`, `.github/workflows/release.yml`'s musl row, `ci/musl-build.sh`, `ci/musl-check.sh`; the release's glibc and musl archives (`ad703550…`, `6303b47a…`, each downloaded and hashed twice; the musl binary `c0ac0888…` read twice) | 0.1.56 | GPL-3.0-or-later + the wolf Training Data Permission | read; run | `user/lupin.pin`, `tools/mklupin`'s release mode (R-px65-1); `tests/mkw`'s lupin |
+| wolf-interp `v0.1.56` (`28547b4`, the org's own): `CHANGELOG.md`, `Cargo.toml`, `rust-toolchain.toml`, `.github/workflows/release.yml`'s musl row, `ci/musl-build.sh`, `ci/musl-check.sh`; the release's glibc and musl archives (`ad703550…`, `6303b47a…`, each downloaded and hashed twice; the musl binary `c0ac0888…` read twice) | 0.1.56 | GPL-3.0-or-later + the wolf Training Data Permission | read; run | `user/lupin.pin`, `tools/mklupin`'s release mode; `tests/mkw`'s lupin |
 | wolf-std `78b9d3c` (wolf-std#96, the org's own): `CHANGELOG.md`, the log since `2386522e` | wolf-std#96 | the org's own | read | `user/std.pin`, the three probes' std |
 | boreutils `575dc7b` (the org's own): `README.md` (the readiness table, the building section), `notes/bu30-the-small-file-tools.md`, the log since `12de639`, the names of `src/*.lu` (not their text), `wolf-toolchain.toml` | boreutils#46, boreutils#48 | GPL-3.0-or-later + the wolf Training Data Permission | read | the fourteen new utilities, their refusals by name (bare `sync`, `sync -f`, `truncate -o`, FIFOs, `mkfifo -Z`, `shuf --random-source`) |
-| lobo `49ed870` and `v0.1.5` (the org's own): `wolf-toolchain.toml` at both, the log since `v0.1.5`, `src/main.lu`'s master or one process (`master_main`, `serve_main`), `src/config/userconf.lu`'s `hands_drop`, `default_drops`, `drop_host`, `default_ids_host`, `src/config/table.lu`'s `user` directive text | trunk, 0.1.5 | the org's own | read | why lobo serves as a master and a hand in the container and as one process on PAX: the account files (R-px65-4) |
+| lobo `49ed870` and `v0.1.5` (the org's own): `wolf-toolchain.toml` at both, the log since `v0.1.5`, `src/main.lu`'s master or one process (`master_main`, `serve_main`), `src/config/userconf.lu`'s `hands_drop`, `default_drops`, `drop_host`, `default_ids_host`, `src/config/table.lu`'s `user` directive text | trunk, 0.1.5 | the org's own | read | why lobo serves as a master and a hand in the container and as one process on PAX: the account files |
 | pelt `70eec14`, lope `e6f623c`, aspen `3692cf5` (the org's own): their `wolf-toolchain.toml`s and logs since the old pins; pelt's `tests/diff/` fixtures compared byte for byte with `user/console/fork/`'s copies (the same at `70eec14`) | trunks | the org's own | read | the pins and what moved |
 | the author's own knowledge of the man-pages project and POSIX.1-2024: `mkfifo(1)`, `link(1)`, `unlink(1)` and `(2)`, `truncate(1)`, `sync(1)`, `mktemp(1)`, `realpath(1)`, `tty(1)`, `base64(1)`, `base32(1)`, `comm(1)`, `join(1)`, `tsort(1)`, `shuf(1)` (their GNU diagnostics' shape), `proc(5)`'s `status` and `maps`, `pthread_getattr_np(3)`, `sigaction(2)`, `sigaltstack(2)`; RFC 4648 (base64 and base32) | — | documentation | the author's own knowledge; every row measured (the sessions on both sides, `tests/mpx5-bore.d/rows.py`, the encodings computed by Python's `base64`) | the sessions' keys and their witness rows |
 | black-box Linux: the same binaries typed the same keys in a throwaway container (`tools/linux-tree`; the reference desktop's 7.2.8-1-cachyos under podman, CI's runner under Docker); `strace(1)` 6.8 over the fourteen utilities (`notes/px65/census.sh`) and over sigwolf's start; two static probes (`notes/px65/probes/`) on Linux and PAX; real root's guest (the reference desktop's own kernel image under QEMU, `notes/px48/linux-vm.sh`, pax#81's and pax#87's vmjob) for the recordings | — | GPL-2.0 (programs we run) | run, never read | `tests/mpx5-bore`; the census; the `~X:` finding; the recordings at the new pins |
@@ -1661,7 +1661,7 @@ answers; `meta` names its kernel and emulator. PAX's existing static probes
 through `tools/linux-blk`, which now loads `virtio_pci` and `ext2` where
 that kernel has them as modules) wrote the file pax#231's high-offset row
 reads past 2 TiB and read back what PAX wrote there through AHCI, and
-through virtio and NVMe again (R-px75b-8).
+through virtio and NVMe again.
 
 ## pax#236: firmware clocks, PCI MSI and the early framebuffer
 
@@ -1720,7 +1720,7 @@ consulted, beyond the sections above:
 - Intel SDM volume 3A §11.12.1 (IA32_APIC_BASE's EN and EXTD: x2APIC
   mode, where the MMIO page is not decoded), Table 11-6 (the x2APIC
   registers' MSR addresses, 0x800 + the xAPIC offset / 16) and §11.12.5.1
-  (the 32-bit x2APIC ID in MSR 0x802): `kernel/apic`'s MSR path (R-px76-7),
+  (the 32-bit x2APIC ID in MSR 0x802): `kernel/apic`'s MSR path,
   and §11.5.4 with CPUID.06H:EAX bit 2 (ARAT: the timer runs in every
   C-state; without it it may stop in deep C-states, which PAX's HLT does
   not enter). The reference desktop's CPU lists `x2apic` and `arat` (its /proc/cpuinfo).
@@ -1860,7 +1860,7 @@ Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASU
   `std.process`: den runs no editor, pager or hook). No other part of den's source was read for this lane.
 - **den as a black box**: its answers on Linux (the dry run of `user/console/den.keys`, the session's Linux side,
   `tests/mpx6-install.d/den.py`'s Linux steps) and at a pseudo-terminal (`script(1)`): the zone it reads only
-  from `$TZDIR/$TZ` (R-px90-2), the `history decorations` refusal at a terminal and `--no-decorate`.
+  from `$TZDIR/$TZ`, the `history decorations` refusal at a terminal and `--no-decorate`.
 - **git**, never its source (den's clean room): the runner's or the container's `git` reads the repositories PAX
   wrote (`fsck --full`, `rev-list`), run, never read.
 - **RFC 8536** (TZif), as pax#28's `tools/mkzone` already cites it: the zone file the images now also carry at
