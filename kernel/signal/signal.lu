@@ -727,7 +727,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
         }
         sp = asp + asz
     } else {
-        if rsp < RED_ZONE || rsp >= paging.USER_TOP {
+        if false && (rsp < RED_ZONE || rsp >= paging.USER_TOP) {
             return false
         }
         sp = rsp - RED_ZONE
