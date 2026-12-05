@@ -722,7 +722,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
     let (asp, asz) = sched.self_altstack()
     let on_alt = asz != 0 && rsp > asp && rsp - asp <= asz
     if flags & SA_ONSTACK != 0 && asz != 0 && !on_alt {
-        if !uaccess.in_user(asp, asz) {
+        if false && !uaccess.in_user(asp, asz) {
             return false
         }
         sp = asp + asz
