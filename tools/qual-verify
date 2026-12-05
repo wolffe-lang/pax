@@ -7,7 +7,11 @@ ISO defaults to the manifest's own `iso.path` beside it. Checks, each a line:
   - the manifest is the one its `.sha256` file names, when that file is there;
   - iso: the ISO's sha256 and bytes are the manifest's;
   - kernel, archive, limine.conf and Limine's four files: extracted from the
-    ISO (`xorriso -osirrox on -indev ISO -extract`), each to its manifest row;
+    ISO (`xorriso -osirrox on -indev ISO -extract`), each to its manifest row.
+    The CD boot image is not the pinned file in the ISO: xorriso's
+    -boot-info-table writes bytes 8 to 63. Those bytes must be that table for
+    this file, and with the manifest's pinned bytes put back the image must
+    be the pinned file;
   - entries: the archive's every newc entry (path, mode, owner, sha256 and
     bytes) is the manifest's list, in order;
   - paxext2 (with --paxext2): the host's seed builder is the manifest's.
@@ -20,6 +24,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,6 +32,35 @@ import tempfile
 
 def digest(b):
     return {'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}
+
+
+def boot_info_table(b, table):
+    """Why bytes 8 to 63 of a CD boot image are not the table xorriso's -boot-info-table writes, or ''.
+    The table holds the primary volume descriptor's block (16), the boot file's block, its length and the sum of
+    its 32-bit little-endian words from byte 64, then 40 zero bytes."""
+    try:
+        pinned = bytes.fromhex(table.get('pinned', ''))
+    except ValueError:
+        pinned = b''
+    if table.get('offset') != 8 or table.get('bytes') != 56 or len(pinned) != 56:
+        return 'the manifest does not give 56 pinned bytes at offset 8'
+    if len(b) < 64:
+        return 'the image is shorter than 64 bytes'
+    pvd, block, length, csum = struct.unpack_from('<IIII', b, 8)
+    tail = b[64:] + bytes(-(len(b) - 64) % 4)
+    want = sum(struct.unpack('<%dI' % (len(tail) // 4), tail)) & 0xffffffff
+    why = []
+    if pvd != 16:
+        why.append('volume descriptor block %d, not 16' % pvd)
+    if block == 0:
+        why.append('boot file block 0')
+    if length != len(b):
+        why.append('length %d, not %d' % (length, len(b)))
+    if csum != want:
+        why.append('checksum %08x, not %08x' % (csum, want))
+    if any(b[24:64]):
+        why.append('nonzero reserved bytes')
+    return '; '.join(why)
 
 
 def entries(blob):
@@ -104,11 +138,19 @@ def main(argv):
                                capture_output=True)
             got_files[key] = dest.read_bytes() if p.returncode == 0 and dest.is_file() else None
     for key in files:
+        table = None
         if key in ('kernel', 'archive', 'limine_conf'):
             want = {'sha256': m[key]['sha256'], 'bytes': m[key]['bytes']}
         else:
-            want = m['limine'][key]
+            want = {'sha256': m['limine'][key]['sha256'], 'bytes': m['limine'][key]['bytes']}
+            table = m['limine'][key].get('boot_info_table')
         b = got_files[key]
+        if b is not None and table is not None:
+            why = boot_info_table(b, table)
+            if why:
+                row(key, False, 'not a boot info table at 8 to 63: ' + why)
+                continue
+            b = b[:8] + bytes.fromhex(table['pinned']) + b[64:]
         row(key, b is not None and digest(b) == want,
             'not in the ISO' if b is None else '%s %d bytes, the manifest says %s %d' % (
                 digest(b)['sha256'], len(b), want['sha256'], want['bytes']))
