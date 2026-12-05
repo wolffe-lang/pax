@@ -222,7 +222,7 @@ pub fn start() {
 /// hands over with an empty IDT and CR4.MCE clear (docs/BOOT.md clause
 /// 7, base revision 5 and later), so until `start` ran an NMI or any
 /// exception was a triple fault and a machine check a shutdown: a reset
-/// with nothing on the screen (kasumi, px77/px77d, once in two plain
+/// with nothing on the screen (the reference desktop, px77/px77d, once in two plain
 /// boots, with the window 337 console lines long). From here an NMI is
 /// logged and survived (`nmi`), a machine check is a named panic with
 /// its banks, and every exception is named. `start` later does nothing.

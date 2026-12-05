@@ -25,7 +25,7 @@
 //! `start` takes the template's and slot 0's (the kernel's own first
 //! context, which has no stack of its own). Before px126 every slot's
 //! was taken at `start`, 64 frames whether a slot was ever used or not. The template is the state a new
-//! thread starts in — Linux's at execve, measured on kasumi by
+//! thread starts in — Linux's at execve, measured on the reference desktop by
 //! user/elf/hello.S (`fcw 0x037f mxcsr 0x1f80`) and the SDM's FNINIT
 //! values: FCW 0x037f, every tag empty, MXCSR 0x1f80 (every exception
 //! masked, round to nearest), every register zero; with XSAVE, the

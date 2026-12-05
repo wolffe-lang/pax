@@ -1374,7 +1374,7 @@ pub fn switched(f: u64) -> u64 {
 /// top of its pages, so a frame's old bytes stayed below it for the
 /// thread's life; under TCG a frame that held a program's code kept that
 /// code's translations, and every push and call into it went through
-/// QEMU's write check for code (measured on kasumi: one slot's every
+/// QEMU's write check for code (measured on the reference desktop: one slot's every
 /// system call about sixty times slower, `notes/px62-mremap-and-file-mmap.md`).
 fn make_stack(s: u64) -> bool {
     let pml4 = sv(S_PML4)

@@ -2,7 +2,7 @@
 //! `triage`: boot/triage.S's stripes, fault screen and halts, and the
 //! words that turn one suspect off at a time.
 //!
-//! kasumi rebooted the moment Limine handed it the stick's kernel
+//! The reference desktop rebooted the moment Limine handed it the stick's kernel
 //! (px77): PAX's panic path halts, so the reboot was a triple fault or a
 //! machine check with CR4.MCE clear, and nothing reached the screen.
 //! With `triage` on the command line, `start` (kmain_console's first
@@ -32,7 +32,7 @@
 //!   own witness: before step 9 through boot/triage.S's IDT, from step 9
 //!   through PAX's (kernel/interrupts' `fatal`).
 //!
-//! The bisection words (px77d, after kasumi booted to `login:` under
+//! The bisection words (px77d, after the reference desktop booted to `login:` under
 //! `triage` where the plain boot had reset): each turns one of triage's
 //! own effects off, so a machine that boots under `triage` says which
 //! effect it needs (boot/triage.S reads them):

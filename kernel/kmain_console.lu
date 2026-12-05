@@ -573,7 +573,7 @@ export fn kmain() {
     if !triage.on() {
         // px77d: PAX's GDT, TSS and IDT (the NMI and the machine check each
         // on a stack of its own) and CR4.MCE before anything else: until
-        // they are loaded an NMI or an exception is a reset, and on kasumi
+        // they are loaded an NMI or an exception is a reset, and on the reference desktop
         // that window held 337 console lines scrolled through the GPU's
         // BAR. Under `triage` its own tables cover the window instead.
         interrupts.early()

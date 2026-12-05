@@ -300,7 +300,7 @@ pub fn raid_kind(vendor: u64, class: u64) -> u64 {
 fn put_bdf(b: u64) {
     log.hex_n(b >> 16, 2); log.put(":"); log.hex_n((b >> 8) & 31, 2); log.put("."); log.hex_n(b & 7, 1)
 }
-/// The line a RAID-mode controller gets: kasumi's would read
+/// The line a RAID-mode controller gets: the reference desktop's would read
 /// `AHCI: Intel RST/RAID mode at 00:17.0: switch the firmware to AHCI`.
 fn raid_line(b: u64, vendor: u64, device: u64, kind: u64) {
     if kind == 1 {
@@ -322,7 +322,7 @@ fn raid_report() {
     }
 }
 /// px78: the class check over synthetic configuration bytes (a QEMU leg
-/// cannot present Intel's RST) and the line kasumi's 00:17.0 would get.
+/// cannot present Intel's RST) and the line the reference desktop's 00:17.0 would get.
 fn check_raid() {
     let ok = raid_kind(0x8086, 0x010400) == 1 && raid_kind(0x1000, 0x010400) == 2 &&
         raid_kind(0x8086, 0x010601) == 0 && raid_kind(0x1b21, 0x010601) == 0 &&

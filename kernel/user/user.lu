@@ -2429,7 +2429,7 @@ pub fn end_line(e: u64) {
 /// px76: kernel/power's, each step logged: the FADT's reset register
 /// (ACPI 6.5 §4.8.3.6), then the reset control register (port 0xcf9:
 /// 0x02 then 0x06, Intel's ICH9 datasheet §13.7.5, q35's), then a triple
-/// fault. The keyboard controller's reset line is gone: kasumi has no
+/// fault. The keyboard controller's reset line is gone: the reference desktop has no
 /// 8042 to pulse.
 pub fn end_reset() -> never {
     power.reboot()

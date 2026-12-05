@@ -69,7 +69,7 @@
                          for the few instructions between this STI and
                          the next CLI — the run hung after S3 on both
                          tiers and firmwares, while QEMU 11.1's TCG
-                         (kasumi) and KVM (hasu) took every tick. That
+                         (the reference desktop) and KVM (the KVM host) took every tick. That
                          emulator recognizes the pending request only when
                          it next returns to its main loop with IF set,
                          and PAUSE is an instruction it executes by

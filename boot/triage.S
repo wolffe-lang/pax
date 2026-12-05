@@ -2,7 +2,7 @@
    and a halt that never reboots, all behind the command-line word
    `triage`.
 
-   kasumi rebooted the moment Limine handed it PAX (px77). PAX's panic
+   The reference desktop rebooted the moment Limine handed it PAX (px77). PAX's panic
    path halts, so a reboot is a triple fault (an exception before PAX's
    IDT is live, or one inside a handler) or a machine check with
    CR4.MCE clear (the SDM's shutdown). With `triage` on Limine's
@@ -41,7 +41,7 @@
      `stop=N`) halts the same way at step N, by design.
 
    The bisection words `noidt`, `nomce`, `nodraw` and `fullh` (after
-   kasumi booted under `triage` where the plain boot reset) each turn one
+   the reference desktop booted under `triage` where the plain boot reset) each turn one
    of these effects off: the triage tables, CR4.MCE, the per-step drawing
    (and its CR3 switches), the console's shorter height (kernel/triage).
 

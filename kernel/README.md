@@ -782,7 +782,7 @@ Process groups, sessions and the controlling terminal, as Linux keeps
 them, measured black-box (`notes/px48-job-control.md`): by px48's probe
 (`user/elf/jobs.c`) and a typed job-control session in Ubuntu's static
 busybox `sh -i`, each as root and as a user, against real root's
-recordings (kasumi's kernel under QEMU, the program on a pseudo-terminal
+recordings (the reference desktop's kernel under QEMU, the program on a pseudo-terminal
 as its session leader) and a container's for the user's.
 
 | module or file | what |
@@ -960,7 +960,7 @@ for byte over COM1.
 
 | module | what |
 |---|---|
-| `console/` | the keyboard's cursor and editing block (the E0-prefixed set-1 arrows, Home, End, PgUp, PgDn, Insert, Delete) gives the sequences a Linux virtual terminal gives (`ESC [ A` to `ESC [ D`; `ESC [ 1 ~` Home, `2 ~` Insert, `3 ~` Delete, `4 ~` End, `5 ~` PgUp, `6 ~` PgDn), measured on kasumi's kernel's VT with the same keys sent through QEMU's monitor, each byte through the line discipline as if typed (`cursor_key`) |
+| `console/` | the keyboard's cursor and editing block (the E0-prefixed set-1 arrows, Home, End, PgUp, PgDn, Insert, Delete) gives the sequences a Linux virtual terminal gives (`ESC [ A` to `ESC [ D`; `ESC [ 1 ~` Home, `2 ~` Insert, `3 ~` Delete, `4 ~` End, `5 ~` PgUp, `6 ~` PgDn), measured on the reference desktop's kernel's VT with the same keys sent through QEMU's monitor, each byte through the line discipline as if typed (`cursor_key`) |
 
 - What is not there (px59's, "yew on PAX: the console"): the screen
   draws text, CR, LF and SGR 0 1 7 30–37 39 40–47 49 90–97 and nothing
@@ -977,7 +977,7 @@ for byte over COM1.
 PAX's screen draws what an editor writes as a Linux VT draws it, and
 its keyboard follows the VT for the keys below except shifted printable
 Meta chords: each class was measured black-box on
-kasumi's own kernel's VT under QEMU (`/dev/vcsa1` read after each case;
+the reference desktop's own kernel's VT under QEMU (`/dev/vcsa1` read after each case;
 `notes/px59-the-console-for-an-editor.md`, `notes/px59/vt.rows` and
 `vt2.rows`, two probes, each run twice), `tools/screen-ref` held to those
 rows case by case and PAX's screen held to `tools/screen-ref` pixel for
@@ -1159,7 +1159,7 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
 ## The firmware's machine (px76)
 
 The kernel reads what the firmware gives instead of assuming QEMU's
-habits: kasumi has no serial port, may gate its 8254, gives its xHCI MSI
+habits: the reference desktop has no serial port, may gate its 8254, gives its xHCI MSI
 x8 with no legacy line and BAR0 above 4 GiB, and hands over whatever GOP
 mode its monitor takes. `tests/mpx6-firmware` holds each piece (rows F1
 to F9); `notes/px76-uefi-on-metal.md` has the measurements.

@@ -113,7 +113,7 @@
 //! **Drawing.** A cell is 8x16 pixels; a glyph row is four 64-bit
 //! stores of two pixels each. The framebuffer is written, never read
 //! (px87, pax#253: reads through a GPU's write-combining mapping cost
-//! about 23 MB of uncached loads a scrolled line on kasumi's 4090): the
+//! about 23 MB of uncached loads a scrolled line on the reference desktop's 4090): the
 //! cell grid is its shadow in RAM, and a scroll moves the cells up and
 //! touches only the cells whose value changed (`scroll`). (px129) No cell
 //! is drawn when it is written: a writer `touch`es it, and `flush` draws
@@ -144,7 +144,7 @@
 //! parameters), the VT100 user guide's description of the last-column
 //! wrap, the Intel SDM vol. 2 (MOVS, STOS), and the PC's 16-colour text
 //! palette as the VGA documentation gives it; px59 from console_codes(4)
-//! and a Linux VT run black-box under QEMU (kasumi's own kernel image,
+//! and a Linux VT run black-box under QEMU (the reference desktop's own kernel image,
 //! its /dev/vcsa1 read after each case: notes/px59). No Linux source; no
 //! other kernel's source.
 
@@ -766,7 +766,7 @@ fn show() {
 /// `attach` times a read of the framebuffer against a write of the same
 /// bytes (`probe_copy`) and copies only when a read costs at most COPY_MAX
 /// writes. Through a GPU's write-combining mapping a read is uncached and
-/// costs many writes (kasumi's 4090: about 23 MB of reads a scrolled line,
+/// costs many writes (the reference desktop's 4090: about 23 MB of reads a scrolled line,
 /// pax#253), so the scroll redraws; an emulator's framebuffer is host
 /// memory, where the copy is the cheap way (CI's mpx5-pelt under TCG was
 /// 23 % slower redrawing).
@@ -889,7 +889,7 @@ fn add_spent(c: u64) {
 /// `flush`, against the front grid) draws those whose pixels differ: a
 /// cell that already shows what moves into it is left alone.
 /// px19's pixel copy (REP MOVSQ of the framebuffer onto itself, about
-/// 23 MB of reads a line through the write-combining mapping of kasumi's
+/// 23 MB of reads a line through the write-combining mapping of the reference desktop's
 /// GPU) runs only under the `fbread` word.
 fn scroll() {
     if get_readback() {

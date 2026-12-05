@@ -36,14 +36,14 @@
 //!   - the ids (the public datasheet's table): I225-V 15f3, I225-LM 15f2,
 //!     I225-IT 0d9f, I225-LMvP 5502, I226-LM 125b, I226-V 125c, I226-IT
 //!     125d; an empty NVM's 15fd and 125f are refused by name;
-//!   - the BAR: 1 MiB on kasumi (black box), of which 64 KiB is mapped;
+//!   - the BAR: 1 MiB on the reference desktop (black box), of which 64 KiB is mapped;
 //!   - the link: no PHY register is read or written (its PHY is not the
 //!     I210's and its manual is not public): CTRL.SLU set, the NVM's
 //!     defaults auto-negotiate, STATUS.LU waited for up to 10 s;
 //!   - the speed: STATUS bits 7:6 as the I210 reads them (10, 100, 1000)
 //!     and, since the I210's table has 1000 twice and no 2500, the raw
 //!     value beside it;
-//!   - the interrupt: the I225 gets no INTx on kasumi (its line is the
+//!   - the interrupt: the I225 gets no INTx on the reference desktop (its line is the
 //!     firmware's 255, as the xHCI's was, px76), so it is polled every
 //!     tick by the network's clock (kernel/netd); MSI-X is not
 //!     programmed for it (one interrupt path fewer to confirm on metal).

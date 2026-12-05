@@ -1,7 +1,7 @@
 //! apic — the local APIC, mapped and set to pass the 8259 through
 //! (kw10, M-PX2's timer).
 //!
-//! Measured (QEMU's monitor, `info lapic` and `info pic`, kasumi,
+//! Measured (QEMU's monitor, `info lapic` and `info pic`, the reference desktop,
 //! kw10): Limine hands over with the local APIC enabled (SVR 0x1ff) and
 //! its LINT0 entry masked (LVT0 0x00018700: ExtINT, level, masked). An
 //! 8259 request then never reaches the CPU: the master's IRR holds line
