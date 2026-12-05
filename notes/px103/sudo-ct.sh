@@ -59,7 +59,7 @@ row() { # name, who (root|pax|lobo|bob), then the command line (run by bash -c)
 }
 sudoers_subset() {
     cat > /etc/sudoers <<'EOF'
-# PAX's /etc/sudoers (pax#311): a subset of sudoers(5). No passwords exist
+# PAX's /etc/sudoers (px103): a subset of sudoers(5). No passwords exist
 # yet (R1), so only NOPASSWD rules are honoured for anyone but root.
 Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 root ALL=(ALL:ALL) ALL
