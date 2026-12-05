@@ -3822,7 +3822,7 @@ pub fn may_trace_mode(a: u64, ta: u64, real: bool) -> bool {
 /// not dumpable (measured: `tests/mpx5-sudo.d/linux/sidtrace.txt`'s
 /// traced-user and seized-user cases).
 pub fn may_trace_me(a: u64, ta: u64) -> bool {
-    ta == a || cred.privileged(a) || same_ids(a, ta, true)
+    ta == a || cred.privileged(a) || (cred.dumpable(ta) == 1 && same_ids(a, ta, true))
 }
 
 /// Whether the user and group ids of `a` (real ones when `real`, else
