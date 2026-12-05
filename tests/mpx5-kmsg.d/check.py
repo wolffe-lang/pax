@@ -14,7 +14,7 @@ A row's id is its first word (`K8:`, `K10:`), and
 (`S|1`, `S|2`, …). Each Linux row is expected on PAX exactly, unless RULED.txt names
 PAX's own line for that run and row:
 
-    # R-px130-N: why (comment lines and blank lines are skipped)
+    # a ruling and why (comment lines and blank lines are skipped)
     row NAME|* ID <TAB> PAX'S LINE           the line PAX prints instead
     row NAME|* ID <TAB> -                    a row PAX does not print
     refusal IMAGE|* <TAB> refused: …         a refusal the kernel names, once a run

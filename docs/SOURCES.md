@@ -224,7 +224,7 @@ the code is the author's own).
 **Linux: nothing.** No Linux file of any kind was read, and no glibc
 source. Permissively licensed kernels: none consulted. No new hardware
 fact: every register, bit and layout `serial`, `frames` and `paging`
-name was already cited by pax#3-px03; pax#8 only gave them names.
+name was already cited by pax#3 to pax#6; pax#8 only gave them names.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|
@@ -301,7 +301,7 @@ from the manuals' mechanics below.
 **Linux: nothing.** No Linux file of any kind was read, and no glibc,
 musl or other libc or kernel source. Permissively licensed kernels:
 none consulted. The tour adds no capability: its stages call the
-subsystems pax#3-px07 wrote, whose sources are cited above.
+subsystems pax#3 to pax#9 wrote, whose sources are cited above.
 
 | source | version | licence | how | used for |
 |---|---|---|---|---|

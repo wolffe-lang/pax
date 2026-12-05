@@ -49,7 +49,7 @@ scheduler and runs rounds of threads (three that only spin and are
 switched by the timer alone, three sleepers, two counting under the
 spinlock and two without it), and `kmain_sched_overflow.lu` runs a
 thread off its stack into its guard (`tests/mpx2-sched`). Since pax#11
-`kmain_tour.lu` and `kmain_tour_text.lu` are a tour of the kernel: pax#3-px07's
+`kmain_tour.lu` and `kmain_tour_text.lu` are a tour of the kernel: pax#3 to pax#9's
 stages in one boot (not the heap or user mode), each under a heading with a pause
 between them so it can be read (`kernel/pax_tour`), ending in a stack overflow or a write to
 text (`tests/tour`, `tools/tour`).
@@ -122,7 +122,7 @@ text (`tests/tour`, `tools/tour`).
   whole (`paging`'s `ADDR`, `ADDR_2M`). A 32-bit flags test keeps
   `0xffffffff ^ KNOWN` (a 64-bit `!` would test the high half too).
 - Constants are module `const`s in every module (pax#8 retired
-  pax#3-px03's commented literals in `serial`, `frames` and `paging`;
+  pax#3 to pax#6's commented literals in `serial`, `frames` and `paging`;
   wolf 0.2.22 refused a module-level `const`, wolf-lang#560, closed by
   wolf-lang#576). Another module reads a `pub const` as `timer.MASTER_BASE`,
   `paging.RW` (wolf 0.2.26, wolf-lang#579; until pax#19 the constants
@@ -149,7 +149,7 @@ text (`tests/tour`, `tools/tour`).
   0.2.34 from pax#110, 0.2.33 from pax#92, 0.2.32 from pax#84, 0.2.28 from pax#42, 0.2.27 from pax#26, 0.2.26 from pax#19, 0.2.25 from pax#13, 0.2.24 from pax#9, 0.2.23 from pax#8;
   `tools/fetch-wolf` stages it and never builds; pax#5 and pax#7 built
   wolf-lang `eb955c3b` and `6a4e6151` from source while no release
-  carried wolf-lang#565-kw09), and lupin's release and digest
+  carried wolf-lang#565 to wolf-lang#576), and lupin's release and digest
   (`tools/fetch-lupin`; 0.1.56, 0.2.35's pairing, since pax#145; 0.1.55, 0.2.34's, from pax#110; 0.1.54, 0.2.32's and 0.2.33's, from pax#84; 0.1.51 from pax#42; 0.1.50 from pax#26; 0.1.49 from pax#19; 0.1.48
   from pax#13: it had
   been held at 0.1.44 for `tests/mkw` step 6's recorded clap error,

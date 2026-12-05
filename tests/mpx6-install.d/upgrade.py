@@ -5,7 +5,7 @@
 
 OLD_STICK is a staged install stick (the 9c88ec8a install image, its
 line naming the target already); NEW_STICK the upgrade stick built from
-the head (the dev variant, R-px93-D; its line written the same). Both are
+the head (the dev variant; its line written the same). Both are
 copied into WORK first and never written. PAX_UPGRADE_SERIAL is the
 target's serial (the one both lists name). The machine is metal.py's
 the reference desktop: q35, OVMF, no serial port, the stick and the USB keyboard on one
@@ -44,7 +44,7 @@ name:
                the same fingerprint) and burrowd listening on 0.0.0.0:22
   U5 compiler  on the upgraded system, /usr/bin/wolf builds a program that
                prints env_args() and it prints what the same program built
-               by wolf on Linux prints (R-px93-D; given as PAX_UPGRADE_LINUX)
+               by wolf on Linux prints (given as PAX_UPGRADE_LINUX)
   U6 again     a second upgrade with the same stick: nothing to change, no
                file changed
   U7 cut       on a copy of U2's target: QEMU killed after 100 steps, the

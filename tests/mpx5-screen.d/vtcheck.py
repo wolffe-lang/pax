@@ -20,7 +20,7 @@ here = pathlib.Path(__file__).resolve().parent
 Term = runpy.run_path(str(here.parents[1] / 'tools/screen-ref'))['Term']
 cases = runpy.run_path(str(here / 'vtcases.py'))
 
-# Why a class is PAX's own (R-px59-N, rulings; `dropped`: read and not
+# Why a class is PAX's own (by a ruling; `dropped`: read and not
 # drawn as the VT draws it; `divergent`: drawn otherwise, by choice).
 NAMED = {
     'bright-background': 'divergent (R-px59-1): 100-107 drawn bright; the VGA VT draws them without brightness',
