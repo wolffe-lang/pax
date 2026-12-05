@@ -18,7 +18,7 @@ release; Cb 0 left, 1 middle, 2 right, 32 + the button for a motion into
 another cell with it held, 64 and 65 the wheel, Shift 4, Meta (Alt) 8,
 Control 16 added; Cx and Cy the 1-based cell. The pointer's rows read the
 screen: the pointer is an arrow over one cell (ARROW below, as
-notes/px117-the-pointer.md draws it), black on its outline and white in its
+pax#346's notes draws it), black on its outline and white in its
 fill, the cell's own pixels elsewhere. Each row prints `PASS <row> ...` or
 `FAIL <row> <why>` at column 0; the exit status is 0 only when every row
 passed.
@@ -463,7 +463,7 @@ def run(args):
                 elif label == 'keys-interleaved':
                     # Step 0 on the USB keyboard, 20 ms apart (QEMU polls it,
                     # so closer keys may reach the guest after a later
-                    # tablet report: measured, notes/px117-the-pointer.md);
+                    # tablet report: measured, pax#346's notes);
                     # step 1 on the PS/2 keyboard, whose bytes interrupt at
                     # once, 3 ms apart (the tablet is polled every 1 ms), so
                     # a report and the key after it usually share a tick.

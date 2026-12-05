@@ -31,7 +31,7 @@
 # has nothing to sleep and starts that tone in the same tick, so one
 # late tick reads 3, 0, 3: a step two ticks off, though no tone is more
 # than one tick from its place. Reproduced on the reference desktop with play's sleep
-# already absolute and the host loaded (notes/px41: the suite's native
+# already absolute and the host loaded (pax#54's notes: the suite's native
 # UEFI chord, steps 195 to 197 held 3, 0, 3; one start of 600 so under
 # 12 busy loops on four CPUs). Held to its place, a tone two ticks late
 # still fails (the same run's release UEFI chord: steps of 4 and 0), as
@@ -40,7 +40,7 @@
 # The capture: QEMU 11.1's `wav` backend writes only while the speaker
 # sounds and renders in steps of about 1.9 ms, so a 20 ms step comes out
 # 16-22 ms long and a few are merged into a neighbour (measured,
-# notes/px29). Every rising crossing's period is named for the nearest
+# pax#33's notes). Every rising crossing's period is named for the nearest
 # pitch the tune asks for (within 3%), and runs of one name of three
 # periods or more are the steps heard (shorter runs are the seams where
 # QEMU changes count, and are dropped). Per chord, in play order: every pitch of the chord is heard;

@@ -100,7 +100,7 @@ img=$out/pax-wire.img sums=$out/stick.sha256 conf=$PAX_ROOT/boot/limine-usb.conf
 if [ "${WIRE_NETPOLL:-0}" = 1 ]; then
     img=$out/pax-wire-netpoll.img sums=$out/stick-netpoll.sha256 conf=$out/limine-netpoll.conf
     # A second `cmdline:` line in an entry does not reach the kernel
-    # (notes/px89/logs/w4.rows: the twin's Q0 red with the word on its own
+    # (pax#298's notes: the twin's Q0 red with the word on its own
     # line after pax#272's `cmdline: quiet`), so the word joins the entry's own
     # line, or is the line when the entry has none.
     awk 'FNR == 1 { n = 0 } /^\// { n++ }

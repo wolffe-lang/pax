@@ -28,7 +28,7 @@
 # `--no-cache`. TWICE, each from a fresh checkout of its own at ONE fixed
 # path, /tmp/pax-clef-<the pin's first 12 hex> (the native tier's DWARF
 # names the directory it was built in, so two paths differ in
-# .debug_info, .debug_aranges and the build-id note alone, notes/as02b,
+# .debug_info, .debug_aranges and the build-id note alone, pax#208's notes,
 # and a path of mktemp's would make every run a new digest); the two
 # digests must agree, and one host builds one digest. The binary is checked static (readelf: ET_EXEC, no
 # PT_INTERP, no dynamic section) and run once (`--version`).
