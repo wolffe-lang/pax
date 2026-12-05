@@ -89,3 +89,61 @@ Revised prediction for the rows' take, before any fix:
 2. mpx5-sudo, native, both firmwares: S1 red on the sidtrace session; traced-exec-setid and traced-exec-setid-root
    red (effective user 0, where Linux keeps 1000); traced-exec-setid-nnp, seized-exec-setid and attach-after-setid
    green; every other row as before (P1 says SKIP by name: no container sides in this take).
+
+### 5.1 Read after the rows' take and the first final take: PTRACE_TRACEME's check
+
+At the rows' commit (`f1d5883a`) U12 was as item 1 says, on all four boots. In the sidtrace session S1 and
+traced-exec-setid-root were red as item 2 says, and seized-exec-setid and attach-after-setid green; but
+traced-exec-setid was red for another reason than the one predicted, and traced-exec-setid-nnp, predicted green,
+was red too. Under a user's tracer the child's PTRACE_TRACEME answered -EPERM (`traceme -1`), so its exec never
+ran. At the head with the changes of §2 those three lines were still red, the same way, and every other row green.
+
+Why: PAX held TRACEME to the attach rule, `files.may_trace_mode(parent, child, real)`, whose first refusal is a
+target that is not dumpable. A process whose effective id changes stops being dumpable (`kernel/cred`), and its
+child is not dumpable either: here the tracer left root for user 1000 before it forked the child. In that same
+shape the Linux recording answers the two requests differently: the user's PTRACE_SEIZE of the child is refused
+(`seize seized-user-u0: -1`, the child not dumpable, its ids the tracer's), while the child's own PTRACE_TRACEME
+is taken (`stop 1407`, the exec stop). Linux does not hold TRACEME to the child's dumpability.
+
+So §2 gains a fifth change: TRACEME keeps two of the attach rule's tests and drops the dumpable one
+(`files.may_trace_me`).
+
+- The parent may trace when it is privileged. This is Linux's answer for a root tracer, measured: the
+  traced-root cases take TRACEME and stop at the exec.
+- Otherwise the parent's real user and group ids must be the child's real, effective and saved ids. This is the
+  ids comparison of the attach rule as ptrace(2)'s access-mode section gives it. No recording has TRACEME between
+  differing ids, so PAX keeps the stricter answer there.
+- The dumpable test, the attach rule's third, is the one Linux was measured not to apply to TRACEME.
+
+A trace made by TRACEME is never a privileged attach, so change 1 still ignores the set-ID bits at the exec that
+follows, whoever the tracer is (traced-exec-setid, traced-exec-setid-root); the change only lets the trace be made.
+
+Prediction for the new head, before its takes:
+
+1. mpx5-sudo, native and release, BIOS and UEFI: every step exits 0. The sidtrace session is the recording's line
+   for line (S1 green). traced-exec-setid and traced-exec-setid-nnp are green with the recording's lines: effective
+   user 1000, AT_SECURE 1 (0 with no_new_privs), dumpable 1, the exec stop and an end of 0. Every other row is as in
+   the first final take.
+2. mpx3-user (U12) and mpx5-trace: every step exits 0, as in the first final take.
+3. Each plant is one hunk off the new head, taken native on BIOS and UEFI. Its FAIL lines are exactly these rows,
+   on both firmwares unless the row says otherwise:
+
+| Plant | Hunk | FAIL rows, exactly |
+|---|---|---|
+| traced | the exec ignores the bits for no_new_privs and `nosuid` alone | S1, traced-exec-setid, traced-exec-setid-root |
+| seized | any trace ignores the bits, a privileged attach's too | S1, seized-exec-setid |
+| attach | an attach is not asked whether it may trace | S1, seized-exec-setid, attach-after-setid |
+| traceme | TRACEME held to the child's dumpability again | S1, traced-exec-setid, traced-exec-setid-nnp |
+| efault | an address that cannot be written is not refused | W1-recvfrom, W1-recvmsg |
+| redzone | no room for the red zone is not refused | W3 |
+| altstack | an alternate stack past the user half is not refused | W4 |
+| handler | a handler that is not a user address is not refused | W6 |
+| clone3 | clone3's stack is not bounded | W5, W5-nostack, W5-nosize |
+| straddle | `put` checks each byte's page and moves those that pass | UACCESS-straddle |
+| refusal | `put` checks nothing | UEFI: UACCESS-refusal, UACCESS-straddle; BIOS: UACCESS-positive, UACCESS-refusal, UACCESS-straddle |
+
+S1 compares the whole sidtrace session with the recording, so it is red with any of that session's rows. Under the
+refusal plant an unchecked write reaches an address the kernel cannot translate, and the kernel writes at the base
+of its direct map instead. On BIOS that page is not mapped: the boot ends in a page fault (`cr2` the direct map's
+base), and the judge credits no row of a boot that panicked. On UEFI it is mapped, the boot goes on, and the rows report the bytes that
+moved.
