@@ -40,7 +40,7 @@ if __name__=='__main__':
  r=pathlib.Path(sys.argv[1]);why=judge((r/'tests/mpx6-smp.d/testwords.lu').read_text(),(r/'kernel/testwords/testwords.lu').read_text(),(r/'kernel/execctx/execctx.lu').read_text(),(r/'kernel/user/user.lu').read_text())
  lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')));proof=runpy.run_path(str(pathlib.Path(__file__).with_name('exec-offlock.py')))
  fns=lib['functions'](r)
- with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as td:
+ with tempfile.TemporaryDirectory() as td:
   t=pathlib.Path(td)
   for module in ('testwords','lockled'):
    p=t/'kernel'/module/(module+'.lu');p.parent.mkdir(parents=True);shutil.copyfile(r/'tests/mpx6-smp.d'/(module+'.lu'),p)
