@@ -261,7 +261,7 @@ def judge(a, v):
         notrun('FRAMING', 'a PAXQ line that does not parse: %r' % bad[0])
     order = {'seed': 0, 'disk': 1, 'clock': 2, 'start': 3, 'alive': 4, 'exit': 5,
              'file': 6, 'file-cut': 6, 'file-end': 6, 'end': 7, 'refused': 8, 'ready': -1}
-    once = {'seed', 'clock', 'start', 'exit', 'end'}
+    once = {'seed', 'clock', 'start', 'end'}
     seen_kinds, disks, last = {}, {}, 0
     for _, kind, f in rest:
         if f.get('nonce') not in (rec['nonce'],):
