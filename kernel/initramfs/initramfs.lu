@@ -2,7 +2,7 @@
 //! kernel as its first module (pax#13, M-PX3's second piece).
 //!
 //! The format is the initramfs buffer format (Documentation/driver-api/
-//! early-userspace/buffer-format.rst, allowed by ruling #22) and
+//! early-userspace/buffer-format.rst, allowed by the clean-room rule) and
 //! `cpio(5)`'s "new ASCII" format: an archive is a run of entries, each
 //! a 110-byte header — the magic `070701` (or `070702`, whose data sum
 //! is not checked here), then thirteen fields of eight ASCII hex digits:

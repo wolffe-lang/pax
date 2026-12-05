@@ -4,8 +4,8 @@
    Listed under `asm` in kernel/wolf.pkg, so these routines are on
    wolf's roster ([abi.asm.roster]) and the kernel reaches them through
    bodyless `extern "c" fn` declarations (x86-64 SysV: arguments in
-   %rdi, %rsi; the result in %rax). wolf has no inline assembly (KWC
-   kw13), and a move to or from a control register, RDMSR/WRMSR and
+   %rdi, %rsi; the result in %rax). wolf has no inline assembly (the
+   M-KW contract), and a move to or from a control register, RDMSR/WRMSR and
    INVLPG have no other spelling.
 
      pax_cr0() -> u64          MOV from CR0

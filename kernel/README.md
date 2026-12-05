@@ -696,8 +696,8 @@ carried anything.
   at the halt.
 ## Who a process is (pax#52)
 
-The first lane of the users campaign (`notes/px39-the-credentials.md`,
-ruling #75 in the planning repository). A process has an identity;
+The first lane of the users campaign (pax#52).
+A process has an identity;
 **nothing yet checks it** — no `open`, path walk, `kill`, `bind` or
 `ioctl` asks who the caller is. `tests/mpx5-users` holds the ids and
 the id calls to a real Linux's recorded answers, as root and as a user.
@@ -897,7 +897,7 @@ guest).
 
 pax#95 and #96, measured black-box against Linux 7.2.8 as root and as a
 user (`notes/px56-exec-from-the-tree.md`): `user/elf/execs.c`'s rows and
-a typed pelt session with the maintainer's `./Script/greet.sh`
+a typed pelt session with a typed `./Script/greet.sh`
 (`tests/mpx5-jobs`' execs image, J12, held to real root's guest and a
 container). pax#30's limit is gone: **a program written, copied,
 rewritten or unlinked while open since boot runs**, and a script runs
@@ -920,8 +920,8 @@ by its `#!` line or, with none, by the shell that gets ENOEXEC.
 
 ## Set-ID execution (pax#311)
 
-The first half of the users campaign's U8 (`notes/px103-set-id-and-sudo.md`;
-ruling #75 R5, which kept the bits and honoured none, is amended): `execve`
+The first half of the users campaign's U8 (pax#311;
+the earlier rule, which kept the bits and honoured none, is amended): `execve`
 honours the set-user-ID and set-group-ID bits as `execve(2)` and
 `credentials(7)` say, and `PR_SET_NO_NEW_PRIVS` is real. Held to a real
 Linux 7.2.4's recording of `user/elf/sid.c` (49 lines, every one), and to
@@ -1182,7 +1182,7 @@ to F9); `notes/px76-uefi-on-metal.md` has the measurements.
 ## The mouse (pax#325)
 
 USB HID pointers beside pax#219's keyboard, on the same xHCI stack, and one
-bounded queue of their events for each reader: the console (px110) and
+bounded queue of their events for each reader: the console and
 each open of `/dev/mouse0`. A boot mouse whose report descriptor parses
 is set to the report protocol and read by it (HID 1.11 appendix B says a
 class driver does), so a real mouse's wheel and buttons 4 and 5 arrive;
@@ -1195,7 +1195,7 @@ descriptors and every report's bytes.
 | module or file | what |
 |---|---|
 | `usb_mouse/` (new) | pure: the boot report (appendix B.2: buttons 1 to 3, signed dx and dy); a report descriptor read as far as a pointer needs, the first top-level Mouse or Pointer collection's X, Y, Wheel and Buttons 1 to 5 with their bit offsets, sizes, signs, kinds and extents, Report IDs honoured; refusals named (`refusal`: a long item, Push or Pop, a Delimiter, no pointer collection, no X or Y, a field over 32 bits, a report over 64 bytes, X and Y split or of different kinds, nesting, truncation, an empty extent); `decode` (absolute positions scaled to 0..32767) |
-| `mouse/` (new) | the queue: `attach` (a pointer's number, never reused in a boot; a NEW record), `report` (a record unless nothing changed), `detach` (GONE, a held button released with EDGE); per reader a frame of 126 records of 32 bytes (the table in the module's comment): every report its own record under half full, motion merged into the tail above it, the oldest two adjacent motion records compacted when full, an edge never merged, lost only when nothing can be compacted (counted, the next record LOST); `open`, `pull`, `pending`, `changes`, `lost`, `close` for a reader (px110's console API); `summary`, the `mouse:` line |
+| `mouse/` (new) | the queue: `attach` (a pointer's number, never reused in a boot; a NEW record), `report` (a record unless nothing changed), `detach` (GONE, a held button released with EDGE); per reader a frame of 126 records of 32 bytes (the table in the module's comment): every report its own record under half full, motion merged into the tail above it, the oldest two adjacent motion records compacted when full, an edge never merged, lost only when nothing can be compacted (counted, the next record LOST); `open`, `pull`, `pending`, `changes`, `lost`, `close` for a reader (the console's API); `summary`, the `mouse:` line |
 | `xhci/` (pax#325 change) | a device's first boot mouse interface (3/1/2), else its first class-3 subclass-0 interface, gets a second interrupt IN pipe beside a keyboard's; its report descriptor read and parsed, its protocol set, `mouse.attach`; each report decoded in the interrupt into `mouse.report` (readers woken); an unplug or a halted pipe sends GONE; a STALLed class request resets the default pipe (Reset Endpoint, Set TR Dequeue Pointer); a refused pointer named on the log (`xhci: mouse usb1-6 refused: …`); `usbraw`'s ring printed by the enumeration thread, never in the interrupt |
 | `files/` (pax#325 change) | `/dev/mouse0` (char 60:0, root's 0600, listed after `dsp` from the first pointer's arrival): read only, each open its own reader; `read` takes whole records (a shorter buffer -EINVAL), waits when empty (O_NONBLOCK -EAGAIN); `poll` and epoll POLLIN, edge-triggered on `changes`; `lseek` -ESPIPE; the last close gives the reader back |
 | `kmain_console.lu` | `mouse: <p> pointers, <r> reports, <k> records, <m> merged, <c> compacted, <e> edges lost, <l> motion lost` at the end, only when a pointer came |
@@ -1245,7 +1245,7 @@ refused by name: -EIO and a `ptrace: refused request 0x…` line, never -ENOSYS)
 | TRACEME 0, ATTACH 16, SEIZE 0x4206, INTERRUPT 0x4207, DETACH 17, KILL 8 | supported; ATTACH and SEIZE of a job-control-stopped process refused by name |
 | CONT 7, SINGLESTEP 9, SYSCALL 24 | supported |
 | PEEKTEXT 1, PEEKDATA 2, POKETEXT 4, POKEDATA 5 | supported; a word running off a mapping is -EIO after its lower bytes are written |
-| PEEKUSER 3, POKEUSER 6 | the 27 general words (the limits of R-px102-3), DR0-DR7 (DR4 and DR5 -EIO); other offsets read 0 |
+| PEEKUSER 3, POKEUSER 6 | the 27 general words (the named limits), DR0-DR7 (DR4 and DR5 -EIO); other offsets read 0 |
 | GETREGS 12, SETREGS 13, GETFPREGS 14 | supported |
 | GETREGSET 0x4204 | NT_PRSTATUS and NT_PRFPREG; others -EINVAL, named |
 | SETOPTIONS 0x4200, GETEVENTMSG 0x4201, GETSIGINFO 0x4202 | supported (the options TRACESYSGOOD, FORK, VFORK, CLONE, EXEC, VFORKDONE, EXIT, EXITKILL) |
@@ -1443,7 +1443,7 @@ the old answer (`notes/dw02-the-entropy-contract.md`).
 |---|---|
 | `kmsg/` (pax#397) | every kernel line as a record in a ring of 128 KiB (`../boot/console.S`'s `pax_kmsg_buf`): its sequence number, its time in microseconds (the tick count, CLOCK_MONOTONIC's clock: 0 until the tick starts), its level and facility, up to 992 bytes of text; a record that needs room drops the oldest whole; a line staged byte by byte (`stage`, `commit`) and a write to /dev/kmsg apart (`user_byte`, `inject`); a reader by sequence number (`first`, `next`, `at` with an offset hint, `next_at`) and one record formatted into `pax_kmsg_out` as /dev/kmsg reads it (`format_kmsg`) or as syslog(2) does (`format_syslog`, `syslog_len`); syslog(2)'s CLEAR mark and READ position; a waiting reader's `want` and the tick's `take_due`; dmesg_restrict (1 at boot); the console level (8 at boot; `quiet_at_first_program` and `past_boot` lower it to 5 under `quiet`; `set_console_level`, `console_off`, `console_on`). Imports nothing |
 | `log/` (pax#397 change) | `at(level)` before a line's first byte (syslog's levels, `EMERG` to `DEBUG`; a line with none is at 4, warning); every byte staged in kmsg; the line's bytes to the screen and the wire (`serial.put`) when its level is below the console level, to the wire alone (`serial.put_wire`) otherwise, decided at its first byte; `end` commits the record; `inject` (a write to /dev/kmsg, on the console as a kernel line at its level), `past_boot`, `set_console_level`; `set_quiet` arms the drop at the first program |
-| `serial/` (pax#397 change) | `put_wire`: `put` without the screen (the boot's record, then COM1's transmit ring or its wait, or the transcript kept without a UART); its body is `put`'s after the screen, written out again rather than shared, so `put` keeps its whole body (px129) |
+| `serial/` (pax#397 change) | `put_wire`: `put` without the screen (the boot's record, then COM1's transmit ring or its wait, or the transcript kept without a UART); its body is `put`'s after the screen, written out again rather than shared, so `put` keeps its whole body (pax#416) |
 | `signal/`, `user/`, `process/` (pax#397 change) | a program's ordinary life at `log.INFO`: a death by a signal's default action, a death by a fault, an exec, an exit and a thread's, an `execve` that ended threads, the -ENOSYS, -EBADF and -EFAULT lines, the census lines (a full tree stays a warning) |
 | `user/` (pax#397 change) | `syslog(2)` (103): actions 0-10 as syslog(2) gives them, every one but READ_ALL and SIZE_BUFFER root's and those two too while dmesg_restrict is 1 (asked first); READ waits as a pipe's reader does; `loglevel=N` read at `start`; a write to /dev/kmsg (target 11) and to a setting of /proc/sys/kernel (target 12); a writev to /dev/kmsg is one record |
 | `files/` (pax#397 change) | `/dev/kmsg` (mem's 1:11, 0644, inode 0x15): kind K_KMSG, its open file's offset word the reader's record number and ring offset; a reader held to dmesg_restrict at open (-EPERM), a user's write to the mode (-EACCES); one record a read (-EINVAL for a buffer it does not fit), -EAGAIN or a wait at the end, -EPIPE once for a reader the ring overtook; SEEK_SET, SEEK_END and SEEK_DATA with offset 0 (-ESPIPE for another offset, -EINVAL for another whence); poll; a write a record at its `<N>`'s level and facility (LOG_USER for none or for the kernel's); `setting_write` |

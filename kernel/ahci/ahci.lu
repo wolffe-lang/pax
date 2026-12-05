@@ -1,10 +1,10 @@
-//! AHCI 1.3.1, §§3.1,3.3,4.2,6.2,10.1–10.6; ACS-4 rev18
+//! AHCI 1.3.1, §§3.1,3.3,4.2,6.2,10.1–10.6; ACS-4 revision 18
 //! §§3.4.9,7.11,7.13,7.21,7.57; SATA 1.0a §§8.5.2/3/6/8. Clean-room: no driver or emulator source.
 //! One slot per SATA disk, non-NCQ DMA EXT, synchronous polled completion.
 //! 32 page PRDT entries, DBC = bytes - 1, at most 128 KiB per command.
 //! Commands never write a disk except a block request for WRITE or FLUSH.
 //! IDENTIFY is read-only. No automatic mount, TRIM, standby or sanitize.
-//! R-px75b-2: §10.1.2 makes HR optional; idle each port instead. A test
+//! §10.1.2 makes HR optional; idle each port instead. A test
 //! command-line flag ahci-reset exercises the optional whole-HBA reset.
 //! All entry points run with IF clear on the kernel's single CPU.
 //! pax#245 (pax#240): a SATA controller the firmware set to RAID mode (PCI

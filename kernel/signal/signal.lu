@@ -115,7 +115,7 @@
 //! **Who may signal whom** (pax#64; `kill(2)`, measured on Linux 7.2.8 as
 //! real root: pax#46's `sig`, 102 rows, and pax#64's `rights`): `may_signal`,
 //! the one rule. A sender may signal a target when it is privileged
-//! (effective user id 0, kernel/cred's `privileged`: ruling #75 R9), or
+//! (effective user id 0, kernel/cred's `privileged`), or
 //! its real or effective user id is the target's real or saved user id
 //! — a target's effective id is never asked, and a sender whose only
 //! match is its own saved id is refused — or the signal is SIGCONT and

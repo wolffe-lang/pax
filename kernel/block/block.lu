@@ -2986,8 +2986,7 @@ fn put_why(w: u64, val: u64) {
 // function's branches. As one function the report took 14 of 83 gdb
 // samples of a release kernel's mid-end at trunk, and 42 of 107 once
 // pax#215's code moved kernel/serial's put into its codegen cluster and the
-// cross-cluster phase inlined it 114 times (pax#215; notes/px75-nvme.md,
-// R-px75-10).
+// cross-cluster phase inlined it 114 times (pax#215 and its notes).
 
 fn table_report() {
     let k = pt(S_PT_KIND)

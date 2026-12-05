@@ -3907,7 +3907,7 @@ fn child_named(d: u64, s: u64, n: u64) -> u64 {
         }
         // pax#168: a disk or a partition kernel/block has, by its name (the
         // nodes devtmpfs would have: made at boot and as a table is read
-        // again, never written into an image: R-px79-2)
+        // again, never written into an image)
         let bd = block.by_name(raw() + s, n)
         if bd != block.DEVS {
             return blk_node(bd)
@@ -4412,8 +4412,8 @@ fn may_make(a: u64, d: u64) -> bool {
     (ty(d) != T_INO && ty(d) != T_DEV) || may(a, cred.FS, d, MAY_W | MAY_X)
 }
 
-/// pax#61: `fs.protected_symlinks` = 1, fixed (ruling #75 R7;
-/// `proc_sys_fs(5)`): a symbolic link `c` that is a path's last
+/// pax#61: `fs.protected_symlinks` = 1, fixed
+/// (`proc_sys_fs(5)`): a symbolic link `c` that is a path's last
 /// component, whose name is in directory node `d`, may be followed
 /// unless `d` is sticky and world-writable and neither the follower
 /// (its user id `who`: the file-system one, or the real one for the

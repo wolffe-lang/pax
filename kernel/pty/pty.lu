@@ -5,8 +5,8 @@
 //! writes is typed at the slave, what the slave writes (and its echo)
 //! the master reads.
 //!
-//! **A pty** is a record in boot/console.S's pax_pty_table (256 of them,
-//! R-px111-4) and, while it lives, eleven frames: the slave's state
+//! **A pty** is a record in boot/console.S's pax_pty_table (256 of them)
+//! and, while it lives, eleven frames: the slave's state
 //! words, its line discipline's 4096-byte ring, IQ (the master's
 //! writes waiting for the line discipline, 16384 bytes) and OQ (the
 //! slave's output for the master, 20480 bytes): kernel/console's. The

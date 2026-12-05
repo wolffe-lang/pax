@@ -1,7 +1,7 @@
 //! member: false
 // pax#236: real ACPI discovery and an independently timed scheduler tick.
-// With `metal_x2apic` on its command line (tests/mpx6-metal's x2apic leg,
-// R-px76-7) the kernel first switches the local APIC to x2APIC mode
+// With `metal_x2apic` on its command line (tests/mpx6-metal's x2apic leg)
+// the kernel first switches the local APIC to x2APIC mode
 // itself, as a firmware may hand it over (IA32_APIC_BASE EXTD, SDM vol.
 // 3A §11.12.1; only where CPUID.1:ECX bit 21 says the CPU has it), so the
 // tick and the rate row run through kernel/apic's MSR path.

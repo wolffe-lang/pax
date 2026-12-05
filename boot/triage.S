@@ -9,7 +9,7 @@
    command line, boot/start.S calls `pax_triage_entry` before kmain:
 
    - it keeps Limine's CR3 (Limine's page tables are bootloader-
-     reclaimable memory, which PAX never hands out: R-px76-4) and the
+     reclaimable memory, which PAX never hands out) and the
      first framebuffer Limine describes; every drawing below switches
      to Limine's CR3 and to a stack of its own in this image's .bss
      (mapped by Limine's tables and PAX's alike), so it draws the same

@@ -6,7 +6,7 @@
 //! port or a device**: kernel/files' `may` decides a file (pax#59, pax#61),
 //! and the rules on processes and root's things (pax#64) ask `privileged`
 //! here and the ids it keeps. Set-ID execution is honoured as Linux
-//! honours it (pax#311; ruling #75 R5 amended): `exec_ids` and `exec`.
+//! honours it (pax#311, which amended the earlier rule): `exec_ids` and `exec`.
 //!
 //! **The record** is forty-two words of the process area (kernel/sched's
 //! `proc_area`; words 160 to 201, which nothing else names): the user
@@ -167,8 +167,8 @@ pub fn group(a: u64, i: u64) -> u64 {
     get(a, C_GROUPS + i)
 }
 
-/// Whether the process is privileged: effective user id 0 (ruling #75
-/// R9: root for everything but files, for which kernel/files asks the
+/// Whether the process is privileged: effective user id 0 (root
+/// for everything but files, for which kernel/files asks the
 /// file-system user id). The id calls ask it, and pax#64's rules on
 /// processes and on what only root may do: who may signal whom
 /// (kernel/signal), a port below 1024 and a raw socket (kernel/socket),

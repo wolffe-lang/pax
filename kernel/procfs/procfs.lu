@@ -220,7 +220,7 @@ const SYSBLOCK: u64 = 50
 const SYSCLASS: u64 = 51
 const SYSCLASSBLOCK: u64 = 52
 /// pax#342: `/proc/sys/kernel/pty` and its `nr` (the ptys open, kernel/pty's
-/// count) and `max` (256, PAX's bound: R-px111-4; Linux's is 4096 and
+/// count) and `max` (256, PAX's bound; Linux's is 4096 and
 /// root's to change), fixed entries.
 const PTYDIR: u64 = 53
 const PTYNR: u64 = 54
@@ -2399,7 +2399,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     }
     k = put_mask(base, k, "SigIgn", ign)
     k = put_mask(base, k, "SigCgt", cgt)
-    // pax#52: ruling #75 R9, in Linux's words (kernel/cred's `cap`).
+    // pax#52: no capabilities, in Linux's words (kernel/cred's `cap`).
     k = put_mask(base, k, "CapInh", cred.cap(area, 0))
     k = put_mask(base, k, "CapPrm", cred.cap(area, 1))
     k = put_mask(base, k, "CapEff", cred.cap(area, 2))

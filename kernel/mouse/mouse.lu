@@ -3,7 +3,7 @@
 //! **The producer** is a pointer driver (kernel/xhci): `attach` gives a
 //! pointer its number (1, 2, … in attach order, never reused in a boot),
 //! `report` hands over one decoded device report, `detach` says it left.
-//! **A reader** (`open`: the console's for px110, each open of
+//! **A reader** (`open`: the console's, each open of
 //! /dev/mouse0 its own) takes the records in order (`pull`), sees how
 //! many wait (`pending`) and how many were lost (`lost`), and gives its
 //! queue back (`close`). Every record goes to every open reader.

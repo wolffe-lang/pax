@@ -37,8 +37,8 @@
 //! - ESC `[` parameters final: a CSI sequence; with final `m` it is SGR,
 //!   of which 0 (reset), 1 (bold, drawn as the bright colour), 7
 //!   (inverse), 22 and 27 (bold off, inverse off), 30-37 and 90-97
-//!   (foreground), 40-47 and 100-107 (background; 100-107 bright,
-//!   R-px59-1), 39 and 49 (default foreground, background), `38;5;n`
+//!   (foreground), 40-47 and 100-107 (background; 100-107 bright),
+//!   39 and 49 (default foreground, background), `38;5;n`
 //!   and `48;5;n` (the 256 colours, mapped to the 16 as a Linux VT maps
 //!   them, measured: `indexed`) are honoured; `38;2` and `48;2` map RGB to the VT colours.
 //!   SGR 2/3/4/21 select dim/italic/underline colour substitutions; 5
@@ -1171,7 +1171,7 @@ fn sgr(n: u64) {
                 k = n // incomplete or unsupported colour group
             }
         } else if p >= 100 && p <= 107 {
-            put_sv(S_BG, p - 100 + 8) // R-px59-1: bright, unlike the VGA VT
+            put_sv(S_BG, p - 100 + 8) // bright, unlike the VGA VT
         } else if p >= 30 && p <= 37 {
             put_sv(S_FG, p - 30)
         } else if p == 39 {

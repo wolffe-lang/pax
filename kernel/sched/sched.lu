@@ -824,7 +824,7 @@ fn put_in_tsc(t: u64) {
     percpu.put(percpu.mine(), percpu.IN_TSC, t)
 }
 
-/// px131: kernel/latency's scheduler point for `c`, the running slot.
+/// pax#399: kernel/latency's scheduler point for `c`, the running slot.
 /// pax#548: CPU 0's instrument alone, as boot/isr.S's open and close are
 /// (on CPU 0, `c` is a slot, never IDLE_SLOT).
 fn point(f: u64, c: u64) {
@@ -1238,7 +1238,7 @@ fn take_next() -> u64 {
 fn run_next() -> u64 {
     let from = cur()
     let real_from = from != percpu.IDLE_SLOT
-    point(0, from) // px131: the scheduler chooses
+    point(0, from) // pax#399: the scheduler chooses
     if real_from {
         put_slot_word(from, W_CPU, 0)
         tell_if_last(from) // pax#616
@@ -1313,7 +1313,7 @@ pub fn preempt(f: u64) -> u64 {
         return f
     }
     let c = cur()
-    point(f, c) // px131: a chance to choose
+    point(f, c) // pax#399: a chance to choose
     if percpu.index() == 0 {
         if sv(S_MULT) == 0 {
             calibrate() // pax#275: once, a second of ticks after `start`
@@ -2020,7 +2020,7 @@ pub fn kick(f: u64) -> u64 {
         return f
     }
     let c = cur()
-    point(f, c) // px131: a chance to choose
+    point(f, c) // pax#399: a chance to choose
     let h = eligible() // #598; pax#548: what this processor may take
     // pax#548: a thread that must leave (`must_leave`), ended in place, is
     // switched off below even with nothing to take.
@@ -5076,7 +5076,7 @@ fn stop_holds(c: u64) -> bool {
 pub fn park_current(f: u64) -> u64 {
     let c = cur()
     if tracer_of(c) != 0 {
-        // R-px102-4: a job-control stop is not reported to a tracer; say so.
+        // A job-control stop is not reported to a tracer; say so.
         log.put("ptrace: group-stop of a traced task not reported to its tracer")
         log.end()
     }

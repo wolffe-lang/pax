@@ -6,7 +6,7 @@
 //! mode, and leaves it in normal mode; `put` waits for the transmit
 //! holding register to be empty (LSR bit 5) before each byte. All port
 //! I/O goes through boot/io.S (`pax_outb`, `pax_inb`): wolf has no
-//! inline assembly yet (KWC kw13).
+//! inline assembly yet (the M-KW contract).
 //!
 //! pax#21: every byte `put` writes is handed to kernel/screen first, which
 //! draws it once the screen is attached (and keeps it for the replay
@@ -354,12 +354,12 @@ pub fn put(b: u8) {
 /// sends a line below the console level here, so the serial port keeps
 /// every line and the screen only those at the console level or above.
 /// Its body is `put`'s after the screen, written out again rather than
-/// shared, for px129's reason above: a `put` that only called a helper
+/// shared, for pax#416's reason above: a `put` that only called a helper
 /// would be small enough to inline into kernel/log's writers.
 pub fn put_wire(b: u8) {
     bootlog.put(b)
     if !available() {
-        // px129: the transcript keeps its first 64 KiB; past them a byte
+        // pax#416: the transcript keeps its first 64 KiB; past them a byte
         // costs nothing more here (the count stops at 65537).
         // # Safety: io.S's eight-byte count, read alone (a stale read only
         // sends this byte on to the locked path below).

@@ -1582,7 +1582,7 @@ fn getrandom(buf: u64, len: u64, flags: u64) -> u64 {
             return random_refusal(e, nonblock)
         }
     }
-    // px131: a page at a time, filled in a frame of the kernel's and copied
+    // pax#399: a page at a time, filled in a frame of the kernel's and copied
     // out whole; a word at a time it was a VM exit every 8 bytes and a page
     // walk every byte.
     let stage = frames.alloc() else 0
@@ -2113,7 +2113,7 @@ fn outb(port: u64, v: u64) {
 /// linux/reboot.h). pax#149: LINUX_REBOOT_CMD_RESTART, CMD_HALT and
 /// CMD_POWER_OFF are the end, asked here (`syscall`'s `ask_end`) and
 /// made by kmain_console: every process ended (SIGTERM, a grace,
-/// SIGKILL: R-px67-4), the volumes written, marked clean and flushed in
+/// SIGKILL), the volumes written, marked clean and flushed in
 /// the reverse of the order they were mounted, `/` last (kernel/tree's
 /// `halt_volumes`), this module's `end_line`, and the reset
 /// (`end_reset`: kernel/power's FADT reset register, then port 0xCF9,
@@ -2176,7 +2176,7 @@ fn ask_end(cmd: u64) {
 /// timer's ticks (10 ms): how long the processes left at the end have
 /// after SIGTERM before SIGKILL. The wait ends as soon as none is left.
 /// pax#473 (pax#472): ticks the timer delivered (`timer.delivered`), not
-/// the clock's (`timer.ticks`, px131's): a stretch with interrupts off
+/// the clock's (`timer.ticks`, pax#406's): a stretch with interrupts off
 /// delivers one tick however long it is, and a disk is waited for with
 /// interrupts off (kernel/vblk's polled requests), so a process whose
 /// last writes wait on a slow disk is not ended for the disk's time,

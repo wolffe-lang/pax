@@ -112,7 +112,7 @@
 //! and what was the old range is unmapped; without it -ENOMEM. A flag
 //! that is none, an address off a page, a new size of 0, MREMAP_FIXED or
 //! MREMAP_DONTUNMAP without MREMAP_MAYMOVE, and an old size of 0 are
-//! -EINVAL, Linux's own answers. Refused by name with -EINVAL (R-px62-2,
+//! -EINVAL, Linux's own answers. Refused by name with -EINVAL (as
 //! the answer of a kernel that has `mremap` but not the flag; -ENOSYS
 //! would say there is no `mremap` at all): MREMAP_FIXED with
 //! MREMAP_MAYMOVE, MREMAP_DONTUNMAP with it, and an old size of 0 of a
@@ -1530,7 +1530,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
         return NEG_EINVAL
     }
     if flags & MREMAP_FIXED != 0 {
-        put(a, A_REFUSAL, R_REMAP_FIXED) // R-px62-2
+        put(a, A_REFUSAL, R_REMAP_FIXED) // refused by name
         return NEG_EINVAL
     }
     if flags & MREMAP_DONTUNMAP != 0 {
