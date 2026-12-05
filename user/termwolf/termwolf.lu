@@ -496,7 +496,7 @@ fn esc_row(name: str, s: str) {
     fs_write(1, "E: " + name + " <" + s + ">\n") else |_| {}
 }
 
-/// The escape classes yew writes (the census, notes/px58 §C), each
+/// The escape classes yew writes (the census, pax#111's notes §C), each
 /// between `<` and `>` on a line of its own; an SGR class marks the cell
 /// after it with an `X` whose colours the screen keeps or not.
 fn screen() {

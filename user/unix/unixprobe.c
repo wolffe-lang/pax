@@ -1,5 +1,5 @@
 /* unixprobe — AF_UNIX path sockets and the rest lobo asks of a kernel
-   beside them (pax#37; `notes/px34/linux/`): socket, bind, listen, accept4,
+   beside them (pax#37; pax#37's notes): socket, bind, listen, accept4,
    connect and their errnos; a name that is unlinked while its socket
    listens, and a name left behind by a socket that closed; reads,
    writes, the end of a stream, EPIPE, shutdown; getsockname,

@@ -3,7 +3,7 @@
 # The contract asked for "a static dash (the Debian/Ubuntu package's
 # binary)"; no distribution packages one (Ubuntu 24.04's, Debian's and
 # Alpine's dash are dynamic PIE, which PAX's loader refuses by name:
-# notes/px48-job-control.md §2). Ubuntu 24.04's busybox-static is a
+# pax#72's notes §2). Ubuntu 24.04's busybox-static is a
 # distribution package's static binary (ET_EXEC, no PT_INTERP), and its
 # `sh` is BusyBox's ash, the Almquist shell dash also descends from. It
 # is run, never read: the .deb from Ubuntu's archive BY DIGEST, the one

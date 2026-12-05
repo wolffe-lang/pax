@@ -30,7 +30,7 @@
 
    Written from: the x86-64 psABI (§3.4.1, A.2.1), syscall_64.tbl
    (read 0, write 1, ioctl 16, exit_group 231), and the termios layout
-   and request numbers measured black-box on Linux (notes/px13/: what
+   and request numbers measured black-box on Linux (pax#16's notes: what
    TCGETS writes, strace's names for each bit). No libc; no Linux
    source. */
 

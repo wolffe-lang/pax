@@ -200,7 +200,7 @@ int main(void)
      * so a write a runner is that slow to make found room. Settle: wait
      * past it and send again, until a send after the wait takes
      * nothing (one more on Linux, none on PAX:
-     * notes/px50-the-fd-table.md, notes/px50/nbrace.c). */
+     * pax#81's notes). */
     for (;;) {
         struct timespec ts = { 0, 100000000L };
         nanosleep(&ts, 0);

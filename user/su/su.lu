@@ -14,14 +14,14 @@
 //!
 //! References consulted: `su(1)` and `login.defs(5)` (util-linux 2.39,
 //! shadow 4.13), `passwd(5)`, `group(5)`, `credentials(7)`; pax
-//! `notes/px38-the-users.md` (Ubuntu 24.04's `su` traced) and
-//! `notes/px46-the-accounts.md` §A, which holds every row below as
+//! pax#46's notes (Ubuntu 24.04's `su` traced) and
+//! pax#65's notes §A, which holds every row below as
 //! measured: Ubuntu 24.04's own `su` (util-linux 2.39.3) run black-box as
 //! a throwaway container's root with accounts made in that container,
 //! once as installed and once with nothing configuring it (no
 //! `pam_env`, `pam_mail` or `pam_umask`; `ENV_PATH` and `ENV_SUPATH`
-//! given and taken away) — `notes/px46/su-ct.sh`, its output
-//! `notes/px46/linux/su-ct.txt`. Never the source of `su`, `login`,
+//! given and taken away) — pax#65's notes, its output
+//! pax#65's notes. Never the source of `su`, `login`,
 //! util-linux, shadow-utils, PAM or any libc.
 //!
 //! What Linux's `su` does, measured, and what this one does:

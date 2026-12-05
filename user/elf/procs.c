@@ -12,7 +12,7 @@
    -nostdlib -ffreestanding, static, no PIE.
 
    A child is started the way pelt's spawn starts one (measured,
-   notes/px14/): a vfork-style clone (CLONE_VM | CLONE_VFORK, a stack of
+   pax#17's notes): a vfork-style clone (CLONE_VM | CLONE_VFORK, a stack of
    its own) whose child does nothing but execve this program again with
    a role in argv[1]; the parent resumes once the child has exec'd. Run
    with no argument it is the parent and walks the cases in order:
@@ -42,7 +42,7 @@
                ignored (execve's rule); SIGKILL's action -22
      dup       dup2 to 7, dup3 with O_CLOEXEC to 8, dup3 onto itself
                -22; a child finds 7 open and 8 closed
-   and pax#20's, the plumbing pelt's H2 uses (measured, notes/px17/):
+   and pax#20's, the plumbing pelt's H2 uses (measured, pax#20's notes):
      fork      a clone with no CLONE_VM (SIGCHLD and the child-tid
                flags, as glibc's fork makes it): the child changes a
                global and exits 4; the parent's copy is unchanged

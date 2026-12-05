@@ -3,7 +3,7 @@
  * continues and the waits that report them, the terminal's signals to
  * the foreground group and the background rules, and hangup and the
  * orphaned group. Run as the first program on a terminal (PAX's console
- * as pid 1; a Linux pseudo-terminal as its session leader, notes/px48's
+ * as pid 1; a Linux pseudo-terminal as its session leader, pax#72's notes'
  * guest and tools/linux-tty), as root and as a user (through `as`).
  *
  * The program as started (`main`) gives its terminal up (TIOCNOTTY) and
@@ -13,7 +13,7 @@
  * R's children's groups are not. Every line is `case: answer`; no pid,
  * time or address is printed, and what several processes heard is
  * printed sorted, each once. Where it wants a key typed, R writes the prompt `$ `
- * and waits (tools/qemu-halt --type, tools/linux-tty, notes/px48's
+ * and waits (tools/qemu-halt --type, tools/linux-tty, pax#72's notes'
  * vmjob): five keys, ^C ^\ ^Z ^Z ^C, then the keys of V (VMIN and VTIME,
  * pax#66): x, y 1.5 s later, ab, q 1.5 s later (user/console/jobs.keys).
  *

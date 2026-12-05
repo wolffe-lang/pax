@@ -8,7 +8,7 @@
    address; and since .rodata is mapped no-execute in the kernel's
    tables, none of this can run in ring 0 where it is linked.
 
-   Why assembly and not wolf (argued in notes/px09-user-mode.md): wolf
+   Why assembly and not wolf (argued in pax#12's notes): wolf
    has no inline assembly (wolf-lang#526), so a wolf program still needs
    an assembly `syscall` shim; the fault cases need the exact faulting
    instruction (a `hlt`, a read of address 0); and the general ELF loader

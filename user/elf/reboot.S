@@ -14,7 +14,7 @@
 
    pax#272 (pax#265): reboot(2) is root's alone. A refused call is said on
    standard error as Linux's tools say it, measured black-box as uid 1000
-   (notes/px87/linux/reboot-as-user.log: Ubuntu 24.04's busybox-static
+   (pax#272's notes: Ubuntu 24.04's busybox-static
    1.36.1, `reboot -f` -> `reboot: Operation not permitted`, `poweroff -f`
    -> `poweroff: Operation not permitted`, each exit 1): the program's
    base name, `: `, strerror's text of the errno (EPERM, EINVAL and EFAULT

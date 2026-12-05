@@ -17,7 +17,7 @@
  * names followed, `ls -l /dev/fd/`'s listing, `cat /dev/fd/0`, and the
  * names that are no open descriptor's.
  * Run as the first program on a terminal (PAX's
- * console; a Linux pseudo-terminal as its session leader, notes/px50's
+ * console; a Linux pseudo-terminal as its session leader, pax#81's notes'
  * guest and tools/linux-tree), as root and as a user (through `as`),
  * with /g a 1777 directory and /g/r644 root's 0644 file in the archive.
  *

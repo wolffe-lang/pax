@@ -29,7 +29,7 @@
    clobbered, the fourth argument in %r10), the syscall table's numbers,
    setsid(2), ioctl_tty(2) (TIOCSCTTY 0x540E, TIOCNOTTY 0x5422, TCGETS
    0x5401, TCSETSW 0x5403), termios(3) (the kernel's structure, 36 bytes,
-   as pax#16 measured it: notes/px13), wait4(2), kill(2), mount(2) and
+   as pax#16 measured it: pax#16's notes), wait4(2), kill(2), mount(2) and
    uname(2) (struct utsname: six fields of 65 bytes, the release the
    third, as user/logd/raw.S reads it). No libc source; no kernel source. */
 

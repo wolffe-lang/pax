@@ -35,7 +35,7 @@ play_kd:
    makes the sleep one tick longer than the schedule asked. On PAX,
    whose sleep ends the tick after its target, that one tick puts a tone
    on the next tone's target, which is then started in the same tick: a
-   pitch of an arpeggio held 0 ticks (pax#45; notes/px41). A sleep to
+   pitch of an arpeggio held 0 ticks (pax#45; pax#54's notes). A sleep to
    an absolute time has no such window.
 
      play_now_ms()              clock_gettime(CLOCK_MONOTONIC): the

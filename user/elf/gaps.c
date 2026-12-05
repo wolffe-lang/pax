@@ -9,7 +9,7 @@
  * /proc and /sys (pax#70: root's rows; a user's are tests/mpx3-tree's,
  * where `/` is root's 0755 on both sides). Run as the first program on
  * a terminal (PAX's console; a Linux pseudo-terminal as its session
- * leader, notes/px49's guest and tools/linux-tree), as root and as a
+ * leader, pax#77's notes' guest and tools/linux-tree), as root and as a
  * user (through `as`), with /g a 1777 directory and /g/r644 and
  * /g/r600 root's files of those modes in the archive.
  *

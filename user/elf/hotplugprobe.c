@@ -3,7 +3,7 @@
  * argv[1] MiB of anonymous memory (the kernel's frame allocator moves on
  * past it, as a system that has run for a while has), then prints, until
  * a byte 0x04 arrives, every record /dev/mouse0 gives (`HOTREC <64 hex>`,
- * whole, as notes/px109-the-mouse.md documents it: tools/hotplug-session
+ * whole, as pax#325's notes documents it: tools/hotplug-session
  * decodes it) and every byte the console gives (`HOTKEY <hex>`, raw).
  * /dev/mouse0 is opened again while it is missing (it appears with the
  * first pointer). Results go to stdout (COM1).

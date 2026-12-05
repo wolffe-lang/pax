@@ -3,7 +3,7 @@
  * kernel's, not a wrapper's (glibc's set*id wrappers signal every thread;
  * its faccessat emulates a flag).
  *
- * Written from the man pages named in notes/px38-the-users.md and the
+ * Written from the man pages named in pax#46's notes and the
  * uapi headers; no kernel's or libc's source. */
 #define _GNU_SOURCE
 #include <errno.h>

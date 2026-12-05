@@ -21,7 +21,7 @@
    argument registers, the `syscall` convention: %rcx and %r11
    clobbered), the syscall table's number for ioctl, ioctl_tty(2) and
    termios(3) (the structure's layout as TCGETS writes it, measured by
-   pax#16: notes/px13). No libc source; no kernel source. */
+   pax#16: pax#16's notes). No libc source; no kernel source. */
 
         .text
         .globl tw_ioctl

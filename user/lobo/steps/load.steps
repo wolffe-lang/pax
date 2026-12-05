@@ -12,7 +12,7 @@
 # (pax#54, pax#47). A shell that starts a program keeps one end of a
 # close-on-exec socket pair open until it has seen the program's
 # `execve` succeed (pelt: `socketpair(AF_UNIX, SOCK_SEQPACKET |
-# SOCK_CLOEXEC)`, closed after the child's exec; strace, notes/px41),
+# SOCK_CLOEXEC)`, closed after the child's exec; strace, pax#54's notes),
 # and whether it has run again to close it before the program opens its
 # second file is a race inside the guest, settled by where the timer
 # tick falls. When `cat` won, file-nr counted the shell's socket: one

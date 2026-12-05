@@ -17,7 +17,7 @@
 //! independent parts with dynamics, hairpins, articulation and
 //! instrument timbres, read by parts.lu and synthesised by orch.lu; it
 //! sounds only through the device. Its spec is
-//! `notes/px32-format.md`. Everything below is the note file's.
+//! pax#36's notes. Everything below is the note file's.
 //!
 //! **The note file** is plain text, one item a line; `#` starts a
 //! comment that runs to the end of its line; blank lines are skipped:
@@ -49,7 +49,7 @@
 //! them; the `gap` comes at the slot's end, as for a note. A chord
 //! carries at most four pitches, each once. The time is a whole number of
 //! the kernel's 10 ms ticks because a step that is not one lands a tick
-//! early or late (measured, notes/px29-the-chord.md); 20 ms, fifty
+//! early or late (measured, pax#33's notes); 20 ms, fifty
 //! pitches a second, is heard as one chord.
 //!
 //! **Dynamics** (`p`, `mf`, `ff`, `cresc`, ...) are refused by name: the

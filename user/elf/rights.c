@@ -427,7 +427,7 @@ static void priv_rows(const struct pstate *P, int others)
     }
     if (tty0 >= 0) {
         /* The speaker's ioctls are the privileged's and the controlling
-         * terminal's (measured, notes/px45/devs.c): a user's on a terminal
+         * terminal's (measured, pax#64's notes): a user's on a terminal
          * root opened is -EPERM on Linux, where this probe has no
          * controlling terminal, and 0 on PAX, whose console is every
          * process's. So only root's answer is a row here (pax#46's priv

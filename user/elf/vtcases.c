@@ -3,7 +3,7 @@
  *   vtcases [FILE]          (default /etc/vtcases)
  *
  * FILE is tests/mpx5-screen.d/vtcases.py's two probes, the bytes each of
- * pax#117's VT probes (notes/px59/vtprobe.c, vtprobe2.c) sent a Linux VT, as
+ * pax#117's VT probes (pax#117's notes, vtprobe2.c) sent a Linux VT, as
  * records: a kind byte, a NUL-terminated name, a four-byte little-endian
  * length, the bytes. In the VT probes' order, on descriptor 0 put in raw
  * mode as they put the VT (cfmakeraw), each record is what the probe did:

@@ -1,7 +1,7 @@
 /* pax#309: Linux ABI measurement and PAX's red-first tracing witness.
  * No libc, headers or debugger implementation. Sources: ptrace(2),
  * wait(2), proc_pid_mem(5), proc_pid_status(5), x86-64 psABI A.2.1;
- * register layout/offsets already measured by notes/px102/gdb/.
+ * register layout/offsets already measured by pax#309's notes.
  *
  * Usage: trace /absolute/path/to/tracee [core|syscall|exec|errors|stops|regs|step|notify|notify-syscall|exitkill|detach-exit|fork-event|vfork-event|vfork-order|clone-event|attach|seize|replace-signal|seize-fork|fault-handler|untraced-db|fault-segv|fault-ill|fault-fpe|fault-pass|group-exit|group-exit-event|exec-thread|tracer-thread|traceme-thread|blocked-read|blocked-sleep|blocked-futex|blocked-restart|blocked-eintr|memory|perm|conc|tasks|regs2|regs2-limits|blocked-timed-futex|blocked-timed-recv|blocked-sigsuspend|blocked-order|consume-stop|exit-untraced|tgkill-ended|tgkill-traced|group-stop|attach-stopped]
  * Each invocation owns exactly one child. The tracee is ET_EXEC at fixed
@@ -662,7 +662,7 @@ static void fault_rows(const char *mode) {
         exit_tracee();
     }
 }
-/* pax#309 lifecycle witnesses (notes/px102/lifecycle.txt). A thread body
+/* pax#309 lifecycle witnesses (pax#309's notes). A thread body
  * runs C on its own stack; its return is a thread exit(0). Threads print
  * only in turn (phase), so the transcript has one order on both kernels. */
 extern i64 trace_spawn_body(void *stack, volatile unsigned *ctid, void (*body)(void));
@@ -978,7 +978,7 @@ static void thread_tracers(const char *mode) {
     dec("tthread.echild", call(61, -1, (i64)&s, WALL | 1, 0, 0));
     call(3, fds[1], 0, 0, 0, 0);
 }
-/* pax#309 blocked-call witnesses (notes/px102/restart.txt): the target
+/* pax#309 blocked-call witnesses (pax#309's notes): the target
  * blocks, the tracer attaches; the registers shown and how the call ends. */
 static volatile u64 blocked_word;
 static volatile int blocked_seen;
@@ -1152,7 +1152,7 @@ static void tracer_exit(const char *self, int exitkill) {
     if (wait_child("tracee.after-tracer.status") != (exitkill ? 9 : (23 << 8))) fail("tracee.after-tracer.status");
 }
 
-/* pax#309 memory witnesses (notes/px102/memory.txt). The target maps
+/* pax#309 memory witnesses (pax#309's notes). The target maps
  * fixed regions, stops at int3, and later reports what it sees in r15
  * at a second stop. Sources: ptrace(2) PEEK/POKE, proc_pid_mem(5). */
 #define MA 0x500000UL   /* two private anonymous pages */
@@ -1286,7 +1286,7 @@ static void memory_rows(void) {
     if (fin != (23 << 8)) fail("mem.final.code");
 }
 
-/* pax#309 permission witnesses (notes/px102/perm.txt). Root-started: it
+/* pax#309 permission witnesses (pax#309's notes). Root-started: it
  * forks targets with different credentials and dumpable states, drops to
  * uid/gid 1000, then asks to attach and to open the target's mem and
  * environ. Every target is a descendant (no Yama scope in play). */
@@ -1362,7 +1362,7 @@ static void perm_rows(void) {
     }
 }
 
-/* pax#309 concurrency and task-alias witnesses (notes/px102/concurrent.txt). */
+/* pax#309 concurrency and task-alias witnesses (pax#309's notes). */
 static int conc_mode(const char *mode) { return equal(mode, "conc"); }
 static int tasks_mode(const char *mode) { return equal(mode, "tasks"); }
 static i64 pt(i64 pid, i64 req, u64 addr, u64 data) { return call(101, req, pid, addr, data, 0); }
@@ -1493,7 +1493,7 @@ static void tasks_rows(void) {
     if (fd >= 0) { u64 got = 0; dec("tasks.held.pread", call(17, fd, (i64)&got, 8, (u64)&task_mark, 0)); call(3, fd, 0, 0, 0, 0); }
 }
 
-/* pax#309 register-word witnesses (notes/px102/registers.txt): PEEKUSER and
+/* pax#309 register-word witnesses (pax#309's notes): PEEKUSER and
  * POKEUSER of general-register words, SETREGS validation, user-area
  * offsets past the registers. Sources: ptrace(2), the psABI A.2.1 and
  * the Intel SDM (RFLAGS). */
@@ -1615,7 +1615,7 @@ static void regs2_roundtrip(void) {
     dec("regs2.rt.same", same);
     hex("regs2.rt.fs_base.after", r.fs_base);
 }
-/* Named limits (notes/px102/registers.txt): what Linux accepts
+/* Named limits (pax#309's notes): what Linux accepts
    and PAX refuses by design. Compared with PAX's own reference. */
 static void regs2_limits(void) {
     regs2_prefix();
@@ -1665,7 +1665,7 @@ static void tgkill_rows(const char *mode, const char *self) {
     dec("tgkill.traced.tgkill", ((st >> 8) - 40) & 3); dec("tgkill.traced.tkill", (((st >> 8) - 40) >> 2) & 3);
 }
 
-/* pax#309 job-control witnesses (notes/px102/jobstop.txt): a group-stop seen
+/* pax#309 job-control witnesses (pax#309's notes): a group-stop seen
  * by a SEIZEd tracee and PTRACE_LISTEN; ATTACH to a stopped process.
  * Waits are bounded polls (WNOHANG), so a missing report prints "none". */
 static int jobstop_mode(const char *mode) { return equal(mode, "group-stop") || equal(mode, "attach-stopped"); }

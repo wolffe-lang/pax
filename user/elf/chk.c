@@ -21,10 +21,10 @@
  *                a time set on root's file, a set-ID file written
  *
  * pax#61 adds the rules on names and metadata (sections N, K, P, M, T, B, U
- * and R, after pax#59's; notes/px44-the-names.md).
+ * and R, after pax#59's; pax#61's notes).
  *
- * Written from the man pages named in notes/px43-the-file-checks.md and
- * notes/px44-the-names.md; no kernel's or libc's source. */
+ * Written from the man pages named in pax#59's notes and
+ * pax#61's notes; no kernel's or libc's source. */
 #include "px38.h"
 #include <dirent.h>
 #include <sys/socket.h>
