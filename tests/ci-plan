@@ -124,6 +124,10 @@
       for a live Linux side alone (tests/mpx6-ext2, mpx6-nvme) restore it
       and fetch nothing that could stop them. Every suite that runs
       tools/fetch-busybox is on one of those lists.
+  P17 the public-text check runs in the plan job, on every event: its
+      self-test, then the check, held to the event's baseline on a pull
+      request or a push (`--against-event`) and alone otherwise. pax keeps
+      one workflow (tests/ci-runners.py), so the check is a step of ci.yml.
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -1694,6 +1698,33 @@ say(all('build/mpx5-yew-*-'+role+'/*.'+suffix in editor_job
         for role,suffixes in [('ownership',('log','txt','ppm','json','exit')),('nogit',('log','txt','ppm','json'))]
         for suffix in suffixes),
     "P4 ownership raw verdicts and NoGit receipts are retained")
+
+# --- P17 the public-text check runs in the plan job -------------------------------------------
+def pt_lacks(text):
+    """What the plan job's steps lack of the public-text check: the self-test, the check held to the event's
+    baseline on a pull request or a push, and the check alone on any other event; each in that order."""
+    steps = bb_steps(bb_jobs(text).get("plan", []))
+    want = [("its self-test", "python3 -I tools/check-public-text --self-test"),
+            ("the check held to the event's baseline", "pull_request|push) python3 -I tools/check-public-text --against-event ;;"),
+            ("the check alone on any other event", "*) python3 -I tools/check-public-text ;;")]
+    at, lacks = -1, []
+    for name, cmd in want:
+        where = [i for i, st in enumerate(steps) if cmd in st]
+        if not where:
+            lacks.append(name)
+        elif where[0] < at:
+            lacks.append(name + " in its place")
+        else:
+            at = where[0]
+    return lacks
+
+
+pt_text = open(os.path.join(ROOT, ".github/workflows/ci.yml")).read()
+pt_missing = pt_lacks(pt_text)
+pt_says_no = pt_lacks(pt_text.replace("tools/check-public-text --against-event", "tools/check-public-text")) != []
+say(not pt_missing and pt_says_no,
+    "P17 the plan job runs the public-text check on every event: its self-test, then the check held to the event's "
+    "baseline on a pull request or a push and alone otherwise%s" % (": it lacks " + ", ".join(pt_missing) if pt_missing else ""))
 
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)

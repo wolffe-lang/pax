@@ -591,9 +591,8 @@ notes/*                         NONE
 LICENSE*                        NONE
 font/LICENSE.spleen             NONE
 .gitignore                      NONE
-# The public-text check, its conf and its baseline: their own workflow
-# (.github/workflows/public-text.yml) runs them on every pull request and
-# push; no suite of ci.yml reads them.
+# The public-text check, its conf and its baseline: the plan job runs them
+# on every event (P17 in tests/ci-plan); no suite reads them.
 tools/check-public-text         NONE
 tools/public-text.conf          NONE
 tools/public-text.baseline      NONE

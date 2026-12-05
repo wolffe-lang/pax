@@ -174,6 +174,24 @@ jobs:
           python3 -I tests/ci-runners.py --selftest
           python3 -I tests/ci-runners.py --runner
 
+      # The organization's public-text check (tools/check-public-text, the
+      # organization's copy, pinned by digest in tools/public-text.conf):
+      # pax keeps one workflow, so it runs here, on every event. A pull
+      # request's baseline is held to its base tip and a push's to the
+      # push's previous tip (`--against-event`; this checkout has the whole
+      # history); a nightly or a dispatch runs the check alone.
+      - name: public text self-test
+        run: python3 -I tools/check-public-text --self-test
+
+      - name: public text
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          case "$EVENT" in
+            pull_request|push) python3 -I tools/check-public-text --against-event ;;
+            *) python3 -I tools/check-public-text ;;
+          esac
+
       - name: the planner can say no (tests/ci-plan)
         run: |
           tests/ci-plan
