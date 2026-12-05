@@ -3812,6 +3812,22 @@ pub fn may_trace_mode(a: u64, ta: u64, real: bool) -> bool {
     if cred.dumpable(ta) != 1 {
         return false
     }
+    same_ids(a, ta, real)
+}
+
+/// pax#436: may the parent (area `a`) become the tracer of the process
+/// `ta` by `ta`'s own PTRACE_TRACEME? `may_trace_mode` with real
+/// credentials, without its dumpable test: a real Linux takes TRACEME
+/// from a child the same parent may not attach to because the child is
+/// not dumpable (measured: `tests/mpx5-sudo.d/linux/sidtrace.txt`'s
+/// traced-user and seized-user cases).
+pub fn may_trace_me(a: u64, ta: u64) -> bool {
+    ta == a || cred.privileged(a) || same_ids(a, ta, true)
+}
+
+/// Whether the user and group ids of `a` (real ones when `real`, else
+/// its file-system ones) are each of `ta`'s real, effective and saved.
+fn same_ids(a: u64, ta: u64, real: bool) -> bool {
     let who = if real { cred.REAL } else { cred.FS }
     let u = cred.uid(a, who)
     let g = cred.gid(a, who)
