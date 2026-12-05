@@ -209,10 +209,10 @@ fn prepared_dir(tree: str, attrs: str, path: str, uid: int) -> () ! {io, invalid
 }
 
 // px78 (R-px78-6, recommended and implemented, not decided): an install
-// made from the live medium (its tree has /etc/pax-live-login) must not
-// boot into the live medium's passwordless-root entry (BOOT.md: "Do not
-// use this live entry in the installed system"). Its /etc/pax-run becomes
-// the console login instead. px106 (R-px106-2): that login is /bin/login
+// must not boot into the medium's passwordless-root entry (BOOT.md: "Do not
+// use this live entry in the installed system"), the live login or, on a
+// dev or release stick, the image's root shell (pax#655). Its /etc/pax-run
+// becomes the console login instead. px106 (R-px106-2): that login is /bin/login
 // (user/login, in wolf), pid 1 and the console's session leader, asking
 // for a password from /etc/shadow; while no account has one, it lets root
 // in with no password and says so (the first-boot rule).
@@ -282,7 +282,15 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
 } {
     let passwd = fs_read_text("{tree}/etc/passwd") else |_| { return io }
     let group = fs_read_text("{tree}/etc/group") else |_| { return io }
-    if fs_exists("{tree}/etc/pax-live-login") {
+    // pax#655: the installed login for every tree that can run it: one
+    // carrying /bin/login (the dev and release images, whose own
+    // /etc/pax-run is a root shell, tools/distribution-root) or the live
+    // entry. Only the live entry's tree got it before, so an install from
+    // a dev or release stick kept the image's root shell as pid 1, and
+    // /bin/init and its boot hooks never ran (burrowd among them). A tree
+    // with neither (the install suite's synthetic roots) keeps its own
+    // /etc/pax-run, the only program it has to boot to.
+    if fs_exists("{tree}/bin/login") || fs_exists("{tree}/etc/pax-live-login") {
         replace_config(tree, attrs, "/etc/pax-run", INSTALLED_RUN)?
         replace_config(tree, attrs, "/etc/pax-login", installed_login())?
     }

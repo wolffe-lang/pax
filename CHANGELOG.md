@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An install from a dev or release stick boots to the console login** (pax#655). The installer wrote the installed
+  `/etc/pax-run` (`/bin/login`) and `/etc/pax-login` only when the source tree carried `/etc/pax-live-login`, the live
+  medium's adapter. The dev and release images carry none, so an install from either kept the image's own
+  `/etc/pax-run`, a root shell: every boot came up as root with no login, and `/bin/init` never ran, nor its boot
+  hooks, so burrowd made no host key and never started. An install now writes both for any tree carrying `/bin/login`
+  (every image) or the live entry; a tree with neither keeps its own `/etc/pax-run`. An install already made this
+  way is put right by `pax-install --upgrade`, whose manifest names that text as the installer's, or by writing
+  `/bin/login` and a newline into `/etc/pax-run`. `tests/mpx6-install`'s prepare rows hold the dev, live and no-login
+  trees, and its readback holds the rule.
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`
