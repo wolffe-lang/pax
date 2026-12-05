@@ -6,11 +6,11 @@
 # stop it under gdb at _start. Then a macOS job boots the SAME ISO with
 # Homebrew's QEMU, so the harness's macOS claim is measured, not stated.
 #
-# The `mkw` job is M-KW (kw05): the first wolf kernel, built by the wolf
+# The `mkw` job is M-KW (pax#2): the first wolf kernel, built by the wolf
 # kernel/wolf.pin names, booted the same way. The pin is the wolf
 # release archive, fetched and checked by digest on every run, never
-# cached and never built (px05: 0.2.23; px02 and kw10 built wolf-lang
-# from source, and cached the build, while no release carried kw06-kw09).
+# cached and never built (pax#8: 0.2.23; pax#5 and pax#7 built wolf-lang
+# from source, and cached the build, while no release carried wolf-lang#565-kw09).
 #
 # Every Linux job runs on `ubuntu-24.04`, never `ubuntu-latest`: the
 # label moved to Ubuntu 26.04 under the workflow, and with it glibc, gcc
@@ -22,9 +22,9 @@
 # refuses on a mismatch). Every step runs bare and its exit code is read
 # directly: no pipes, so nothing masks a failure.
 #
-# THE TIERS (px37, tl29). A run of every suite on every leg is 34 jobs
+# THE TIERS (pax#44, pax#97). A run of every suite on every leg is 34 jobs
 # and about 450 job-minutes (the last ten before 2026-10-20's plan
-# change: notes/tl29-the-second-diet.md), and before px37 every push of
+# change: notes/tl29-the-second-diet.md), and before pax#44 every push of
 # every lane paid all of it. So the `plan` job (tools/ci-plan, proven by
 # tests/ci-plan) decides which suites a run runs and on which legs (a
 # leg: one compiler tier on one firmware), and every other job reads its
@@ -37,7 +37,7 @@
 #         goes through or the kernel's entry, link script or Limine
 #         configuration (the FULL rules of tools/ci-tiers.map), labelled
 #         or not.
-#   full  THE MERGE GATE (tl29): every suite on the merge legs,
+#   full  THE MERGE GATE (pax#97): every suite on the merge legs,
 #         `--tier native --firmware bios`: a pull request labelled
 #         `full-matrix`, and `-f tier=full`. In the last 60 full runs no
 #         leg caught a red native BIOS missed but for a harness race
@@ -48,7 +48,7 @@
 #         (tools/ci-tiers.map and the tests' own text), each on ONE leg,
 #         `--tier native --firmware bios`. A change to the kernel's core
 #         or to CI itself can affect every suite: it runs all of them, on
-#         that one leg (px40, ruling #76), and every suite on that leg is
+#         that one leg (pax#51, ruling #76), and every suite on that leg is
 #         the merge gate's shape, so that run is named `full`. Nothing changed: no suite
 #         dropped, none narrowed — a suite is left out of a PR run, or
 #         run on fewer legs there, and runs in full after the merge.
@@ -105,11 +105,11 @@ on:
         type: string
         default: ""
       jobs_boots:
-        description: "mpx5-jobs only (px52, pax#85): its boots, as PAX_JOBS_BOOTS (e.g. 'pjobs:serial groups:serial'); empty: every boot"
+        description: "mpx5-jobs only (pax#87, pax#85): its boots, as PAX_JOBS_BOOTS (e.g. 'pjobs:serial groups:serial'); empty: every boot"
         type: string
         default: ""
       ways:
-        description: "mpx4-ready only (px55, pax#91): its ways, as PAX_READY_WAYS (e.g. 'peer user'); empty: every way"
+        description: "mpx4-ready only (pax#98, pax#91): its ways, as PAX_READY_WAYS (e.g. 'peer user'); empty: every way"
         type: string
         default: ""
       wolf_plant:
@@ -314,7 +314,7 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/proof --image build/pax-stub.iso
 
-  # M-KW (kw05, kw00 §3e): a freestanding wolf kernel, built by the wolf
+  # M-KW (pax#2, kw00 §3e): a freestanding wolf kernel, built by the wolf
   # kernel/wolf.pin names on both tiers, linked with the Limine boot
   # path, booted under SeaBIOS and OVMF: serial ends `KWC`, status 33;
   # the trap kernel ends `TRAP 1`, status 3; the machines' refusals as
@@ -384,7 +384,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # M-PX1 (px01): first light. The wolf kernel (kernel/), built by the
+  # M-PX1 (pax#3): first light. The wolf kernel (kernel/), built by the
   # pinned wolf on both tiers, booted under SeaBIOS and OVMF:
   # its transcript (A2), its halt proven through QEMU's monitor (A3), the
   # panic kernel's `PANIC <kind> <file>:<line>` and halt (A4, A5), and a
@@ -448,7 +448,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px04: the syscall census's own tools. tests/census proves tally.py's
+  # pax#4: the syscall census's own tools. tests/census proves tally.py's
   # attribution on a hand-written strace fixture (C1), that the committed
   # union, milestone tables and docs/CENSUS.md are exactly what the
   # committed tallies generate (C2), and that every census call has a
@@ -470,7 +470,7 @@ jobs:
       - name: the census tools and pelt pin identity, C1-C4
         run: tests/census
 
-  # px02: physical frames. kernel/frames, built from Limine's memory map
+  # pax#5: physical frames. kernel/frames, built from Limine's memory map
   # by the pinned wolf on both tiers, booted under SeaBIOS and OVMF: the
   # totals against the map (F2), every frame handed out exactly once,
   # aligned, usable, above 1 MiB, outside the image and the allocator's
@@ -533,13 +533,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px03: paging. kernel/paging builds PAX's own four-level structures
-  # from px02's frames and switches CR3 to them; tests/mpx2-paging reads
+  # pax#6: paging. kernel/paging builds PAX's own four-level structures
+  # from pax#5's frames and switches CR3 to them; tests/mpx2-paging reads
   # them back through QEMU's monitor on the halted machine (`info
   # registers`, `info tlb`, `xp /256gx $cr3`): the switch (G2), the
   # image's W^X per section (G3), the HHDM kept and nothing in the lower
   # half (G4), a map/unmap round trip (G6), the halt (G8). G7, the write
-  # to text, moved to mpx2-interrupts I1 at kw10 (it now panics by name). px02's frame exercise on the new structures is the
+  # to text, moved to mpx2-interrupts I1 at pax#7 (it now panics by name). pax#5's frame exercise on the new structures is the
   # mpx2-frames job's (G5).
   mpx2-paging:
     needs: plan
@@ -602,7 +602,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # kw10: interrupts. The kernel's own GDT, TSS (IST1) and IDT; all 32
+  # pax#7: interrupts. The kernel's own GDT, TSS (IST1) and IDT; all 32
   # exceptions and the 8259's 16 lines through boot/isr.S's trampolines
   # to wolf (kernel/gdt, kernel/idt, kernel/interrupts); the timer
   # (kernel/apic, kernel/timer). tests/mpx2-interrupts: the trampolines'
@@ -617,7 +617,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    # px83: completed peak 2885 s across 21 observations; see ci-budgets.
+    # pax#222: completed peak 2885 s across 21 observations; see ci-budgets.
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 145 || needs.plan.outputs.tier == 'partial' && 145 || 75 }}
     steps:
       - uses: actions/checkout@v4
@@ -670,7 +670,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px07: the scheduler. Kernel threads on one CPU, switched by the timer
+  # pax#9: the scheduler. Kernel threads on one CPU, switched by the timer
   # (boot/isr.S's trampoline resumes the frame pax_interrupt returns),
   # each on a stack from frames with an unmapped guard (kernel/sched),
   # a spinlock on wolf's atomics (kernel/sync). tests/mpx2-sched: the
@@ -737,9 +737,9 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px06: the kernel heap. kernel/heap is wolf's allocator hook
-  # (wolf_alloc, wolf_free; wolf-lang kw12) written in wolf over px02's
-  # frames and px03's paging; kernel code allocates through wolf's
+  # pax#10: the kernel heap. kernel/heap is wolf's allocator hook
+  # (wolf_alloc, wolf_free; wolf-lang wolf-lang#592) written in wolf over pax#5's
+  # frames and pax#6's paging; kernel code allocates through wolf's
   # freestanding runtime (libwolf_rt_none.a, from the pinned archive).
   # tests/mpx2-heap: the archive linked (H1); the empty heap (H2); eight
   # rounds of a List, a Map with str keys, interpolation, a closure and
@@ -754,7 +754,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    # px83: 20 all-tier samples peak at 55.6 min; 60 left only 4.4.
+    # pax#222: 20 all-tier samples peak at 55.6 min; 60 left only 4.4.
     # Keep all six kernels and every leg; 90 leaves 34.4 min at that peak.
     timeout-minutes: 175
     steps:
@@ -809,7 +809,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px09: user mode (M-PX3's first step). Programs in ring 3, each in an
+  # pax#12: user mode (M-PX3's first step). Programs in ring 3, each in an
   # address space of its own (the user half private, the kernel half
   # shared), calling the kernel through `syscall` with Linux's x86-64
   # numbers (write 1, exit 60; anything else -ENOSYS) and returning by
@@ -879,7 +879,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px10: the ELF loader and the initramfs (M-PX3's next step). The
+  # pax#13: the ELF loader and the initramfs (M-PX3's next step). The
   # programs are user/elf/hello.S built here with the runner's gcc and
   # binutils (no libc), packed by tools/mkinitramfs, handed to
   # kmain_loader as a Limine module; hello's output on PAX is compared
@@ -888,7 +888,7 @@ jobs:
   # (L2), the segments (L3), six refusals by name (L4), the FPU state per
   # thread (L5), the frames (L6), the halt (L7), and a wolf program
   # linked static against the runner's glibc run until PAX lacks what it
-  # asks for (L8, the gap census); px145: Arch's own loader and bash,
+  # asks for (L8, the gap census); pax#441: Arch's own loader and bash,
   # fetched by digest from the Arch Linux Archive (zstd unpacks them),
   # refused naming the interpreter (L10); both tiers, BIOS and UEFI.
   mpx3-loader:
@@ -960,10 +960,10 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px12: M-PX3. Unmodified static x86-64 Linux programs on PAX:
+  # pax#15: M-PX3. Unmodified static x86-64 Linux programs on PAX:
   # boreutils (user/boreutils.pin's tree, built here by tools/mkboreutils
   # with the toolchain that tree pins, linked static against this
-  # runner's glibc; px15: boreutils' own `ls`, where px12 ran
+  # runner's glibc; pax#18: boreutils' own `ls`, where pax#15 ran
   # busybox-static's), in the initramfs with a run list kmain_boreutils runs; the same
   # binaries run on this runner's Linux, chrooted in the same tree (sudo,
   # tools/linux-run), under strace too. tests/mpx3-boreutils: the build
@@ -1014,7 +1014,7 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx3-boreutils $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; every tier it runs in)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; every tier it runs in)
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -1047,7 +1047,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px13: the console. kmain_console starts COM1's receiver and the
+  # pax#16: the console. kmain_console starts COM1's receiver and the
   # i8042's keyboard into one line discipline and runs init from the
   # initramfs with descriptors 0-2 a terminal: ask (user/elf/ask.S,
   # tools/mkuser), and pelt, the POSIX shell in wolf (user/pelt.pin's
@@ -1166,13 +1166,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: the same typing rows with the xHCI on MSI only, then INTx only (px76, nec-usb-xhci; the all tier)
+      - name: the same typing rows with the xHCI on MSI only, then INTx only (pax#236, nec-usb-xhci; the all tier)
         if: needs.plan.outputs.tier == 'all'
         env:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx6-firmware.d/typing-irq mpx3-console $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; every tier it runs in)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; every tier it runs in)
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -1215,7 +1215,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px19: the screen. kmain_screen and kmain_console (with the screen
+  # pax#21: the screen. kmain_screen and kmain_console (with the screen
   # attached after paging) boot headless with QEMU's display device;
   # the halted machine's screen, taken through the monitor's
   # `screendump`, must equal tools/screen-ref's picture of the same
@@ -1289,11 +1289,11 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px14: processes. pelt runs as pid 1 on kmain_console and runs the
+  # pax#17: processes. pelt runs as pid 1 on kmain_console and runs the
   # programs in the initramfs (boreutils' cat, echo, env, false, head,
   # ls, readlink, sleep, stat, tail, true and wc, built here by
-  # tools/mkboreutils; px15: no busybox; px26: bu20's, and sh05's pelt
-  # with its second thread): a fork, execve, wait4, and px26's sessions:
+  # tools/mkboreutils; pax#18: no busybox; pax#28: boreutils#25's, and pelt#7's pelt
+  # with its second thread): a fork, execve, wait4, and pax#28's sessions:
   # the long listing, a `trap`, Ctrl-C at the prompt and on a child.
   # Each session (user/console/shell*.keys) is typed into PAX by
   # tools/qemu-halt --type and into the same binaries on this runner's
@@ -1311,7 +1311,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    # px122: step by step, floors all and partial 8125 s, pr 1704 s, full 2446 s, 40%
+    # pax#367: step by step, floors all and partial 8125 s, pr 1704 s, full 2446 s, 40%
     # headroom (tests/ci-budgets.py, shell-pelt.json).
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 260 || needs.plan.outputs.tier == 'partial' && 260 || 120 }}
     steps:
@@ -1365,13 +1365,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: the same typing rows with the xHCI on MSI only, then INTx only (px76, nec-usb-xhci; the all tier)
+      - name: the same typing rows with the xHCI on MSI only, then INTx only (pax#236, nec-usb-xhci; the all tier)
         if: needs.plan.outputs.tier == 'all'
         env:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx6-firmware.d/typing-irq mpx3-shell $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; every tier it runs in)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; every tier it runs in)
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -1408,7 +1408,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px26: threads, futexes and signals. user/elf/threads.c
+  # pax#28: threads, futexes and signals. user/elf/threads.c
   # (tools/mkprobes: this runner's cc and static glibc with pthreads) is
   # the first program on kmain_console and, the same file, pid 1 of a
   # fresh pid namespace on this runner's Linux; it prints what a kernel
@@ -1466,7 +1466,7 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx3-threads $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; every tier it runs in)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; every tier it runs in)
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -1498,10 +1498,10 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px27: the writable file tree. user/elf/tree.c (tools/mkprobes) is
+  # pax#30: the writable file tree. user/elf/tree.c (tools/mkprobes) is
   # the first program on kmain_console and, the same file, pid 1 on
   # Linux with its root a tmpfs; and a session is typed into pelt with
-  # boreutils' mkdir, rmdir, rm, mv and cp at user/boreutils.pin (bu21).
+  # boreutils' mkdir, rmdir, rm, mv and cp at user/boreutils.pin (boreutils#26).
   # The programs under test remove files, and one session types `rm -rf
   # /`: nothing under test runs on this runner itself. The Linux side of
   # every session is tools/linux-tree, a throwaway container (docker,
@@ -1598,7 +1598,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px62: mappings, FIFOs and locks (pax#127, #128, #108). Two static
+  # pax#130: mappings, FIFOs and locks (pax#127, #128, #108). Two static
   # glibc probes (user/elf/maps.c, fifos.c; tools/mkmaps) as pid 1 on PAX
   # and in a throwaway container on Linux, root and 1000:1000:
   # tests/mpx3-maps: the build (T0), the outputs byte-identical (T1),
@@ -1658,7 +1658,7 @@ jobs:
           PAX_TREE_IMAGE: docker.io/library/python@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
         run: tests/mpx3-maps $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; every tier it runs in)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; every tier it runs in)
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -1692,7 +1692,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px88: static musl programs that fork (pax#175) and getrusage (pax#185,
+  # pax#275: static musl programs that fork (pax#175) and getrusage (pax#185,
   # #248). Two probes built with the distribution's musl-gcc (Ubuntu's
   # musl-tools, never musl from its source: user/elf/forks.c, usage.c;
   # tools/mkforks) as pid 1 on PAX and in a throwaway container on Linux,
@@ -1777,7 +1777,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px108: the rates den's clone leans on, PAX against this runner's Linux,
+  # pax#317: the rates den's clone leans on, PAX against this runner's Linux,
   # each on one CPU: one static probe (user/elf/bench.c, tools/mkbench), a
   # second a row, on the console kernel and natively here: tests/mpx5-rates:
   # the build (B0), every row on both (B1, B2), a pipe's 64 KiB round trip
@@ -1845,7 +1845,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px102: ptrace(2), Linux-compatible. Two no-libc programs (user/elf/trace.c
+  # pax#309: ptrace(2), Linux-compatible. Two no-libc programs (user/elf/trace.c
   # and tracee.S, tools/mktrace) run forty-odd fixed scripts of tracing
   # requests as pid 1 on PAX, as root and as 1000:1000, each held to the
   # transcript Linux printed for the same binaries (tests/mpx5-trace.d);
@@ -1929,7 +1929,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px130: the kernel's log. One probe (user/elf/kmsgprobe.c, tools/mkkmsg)
+  # pax#397: the kernel's log. One probe (user/elf/kmsgprobe.c, tools/mkkmsg)
   # asks /dev/kmsg (the records, a reader's place, a waiting reader, poll,
   # the seeks, a write's level and facility, a reader the ring overtakes)
   # and syslog(2) (READ_ALL, the sizes, CLEAR, the console level), printk
@@ -1996,7 +1996,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px125: what PAX already does for a terminal multiplexer. Two probes,
+  # pax#464: what PAX already does for a terminal multiplexer. Two probes,
   # each the first program of a console image: user/elf/muxprobe.c (32
   # ptys under one epoll loop with a shell on each, a flood, back-pressure,
   # the window's size and a pty in a pty, the keys' signals, a setsid
@@ -2069,7 +2069,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px111: pseudo-terminals. One probe (user/elf/ptyprobe.c, tools/mkpty)
+  # pax#342: pseudo-terminals. One probe (user/elf/ptyprobe.c, tools/mkpty)
   # asks /dev/ptmx and /dev/pts, termios over a pty, the controlling
   # terminal and job control, SIGWINCH, the hangup, poll and the full
   # buffers, many ptys and none left; and drives pelt (/bin/sh) on a pty
@@ -2078,7 +2078,7 @@ jobs:
   # Linux kernel under QEMU), every difference named in
   # tests/mpx5-pty.d/ruled.txt. The build (Y0), the probe as root and as
   # 1000:1000 (Y1, Y2), the session (Y3), the refusals (Y4), the machine (Y5);
-  # px141's copy image (Y6): sendfile and splice onto a pty, boreutils' cat
+  # pax#424's copy image (Y6): sendfile and splice onto a pty, boreutils' cat
   # onto a slave read back from the master, and the outputs the calls refuse.
   mpx5-pty:
     needs: plan
@@ -2141,7 +2141,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px126: process slots. One probe (user/elf/slotprobe.c, tools/mkslots)
+  # pax#361: process slots. One probe (user/elf/slotprobe.c, tools/mkslots)
   # as kmain_console's first program, an image a session, each with the
   # guest memory its row needs: threads to the table's limit and the
   # refusal said once, forks well past the old table and until a 256 MiB
@@ -2212,7 +2212,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px124 (pax#352): an installed PAX's pid 1 is /bin/init. Login, `exit`,
+  # pax#466 (pax#352): an installed PAX's pid 1 is /bin/init. Login, `exit`,
   # `logout` and Ctrl-D back to `login:`; the session's leftovers hung up,
   # a process that called setsid outlives it; a second account; sudo's
   # record void across a logout; the runtime directory on /run's tmpfs,
@@ -2275,7 +2275,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px18: the speaker. pelt as pid 1 runs /bin/play (user/play, wolf),
+  # pax#22: the speaker. pelt as pid 1 runs /bin/play (user/play, wolf),
   # which sounds note files through the console's KIOCSOUND; the kernel
   # drives the 8254's channel 2 and port 0x61 (kernel/speaker). QEMU's
   # speaker goes to its `wav` backend. tests/mpx3-speaker: the build
@@ -2283,7 +2283,7 @@ jobs:
   # frequencies within 1% and the kernel's timeline at the tick (K2),
   # hold's tone stopped at its end (K3), the summary (K4), the end (K5),
   # the two tunes against their files (K6, native BIOS), and Ubuntu's
-  # beep through /dev/tty0 and /dev/console (K7, px21a: tools/mkbeep
+  # beep through /dev/tty0 and /dev/console (K7, pax#26: tools/mkbeep
   # builds it static from its source package, by digest).
   mpx3-speaker:
     needs: plan
@@ -2328,7 +2328,7 @@ jobs:
       - name: the speaker plays, the plan's legs (all four in the all tier)
         env:
           PAX_REQUIRE_UEFI: "1"
-          PAX_REQUIRE_STRACE: "1" # px41: K9, play's sleeps
+          PAX_REQUIRE_STRACE: "1" # pax#54: K9, play's sleeps
         run: tests/mpx3-speaker $PAX_LEGS
 
       - name: keep the programs' sums, the captures' tones, the timelines, the transcripts
@@ -2360,7 +2360,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px30: sampled sound. QEMU's virtio sound device under kmain_console,
+  # pax#35: sampled sound. QEMU's virtio sound device under kmain_console,
   # its output to the `wav` backend at 48 kHz; unmodified static Linux
   # programs (user/sound: dsptone, dspprobe) and /bin/play's mixed mode
   # through OSS's /dev/dsp. tests/mpx3-sound: the device (S1), the
@@ -2431,7 +2431,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px32: play's part format, the orchestra. tests/mpx3-orchestra: the
+  # pax#36: play's part format, the orchestra. tests/mpx3-orchestra: the
   # refusals (O1), the old formats unchanged (O2), the written lengths
   # (O3), the frames judged on the runner itself (O4: each part's onsets,
   # presence, pp < ff, tremolo, the struck instruments; the study, 16+
@@ -2495,7 +2495,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px08: the tour of the kernel. kmain_tour and kmain_tour_text
+  # pax#11: the tour of the kernel. kmain_tour and kmain_tour_text
   # (kernel/pax_tour's stages over the test kernels' paths), two ISOs behind
   # Limine's menu (tools/tour build), both tiers, BIOS and UEFI.
   # tests/tour: the build (R0), the stages in order (R1), the frame round
@@ -2562,7 +2562,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px20, px21: the network, toward M-PX4. kernel/kmain_net finds
+  # pax#23, pax#24: the network, toward M-PX4. kernel/kmain_net finds
   # QEMU's virtio network device on the PCI bus (kernel/pci), drives it
   # through the virtio 1.x interface (kernel/virtio, kernel/net),
   # resolves addresses through an ARP cache (kernel/arp), speaks IPv4
@@ -2579,7 +2579,7 @@ jobs:
   # QEMU's filter-dump capture rebuilt byte by byte with every checksum
   # recomputed (N5), the kernel's counters against it (N8) and the halt
   # (N9); no device (N10) and a legacy-only device (N11), each one
-  # named line and no panic. Since px22 a UDP datagram for a port no
+  # named line and no panic. Since pax#25 a UDP datagram for a port no
   # socket holds draws a port unreachable (this kernel makes no
   # socket); the sockets themselves are the mpx4-udp job's.
   mpx4-net:
@@ -2653,7 +2653,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px22: UDP and the socket system calls. Eight static Linux programs
+  # pax#25: UDP and the socket system calls. Eight static Linux programs
   # (user/net, built here by tools/mknet against this runner's glibc)
   # run unmodified on kernel/kmain_sockets from the initramfs: what
   # AF_INET datagram sockets answer with nothing on the wire, a client
@@ -2753,7 +2753,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px89: the DHCP client. kernel/dhcp, started when the image's
+  # pax#298: the DHCP client. kernel/dhcp, started when the image's
   # /etc/pax-net says `dhcp`, on kmain_sockets (and kmain_session: init's
   # list over the lease): QEMU's user-mode DHCP server, and dnsmasq on a
   # tap device (tools/dhcp-wire, a black box) started late, stopped and
@@ -2833,7 +2833,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px89: QEMU's Intel 82576 (`-device igb`), the ring model kernel/gbe
+  # pax#298: QEMU's Intel 82576 (`-device igb`), the ring model kernel/gbe
   # shares with the I225: tests/mpx4-igb runs the DHCP client
   # (tests/mpx4-dhcp: slirp, renew, nak), the UDP rows (tests/mpx4-udp:
   # peer and user, the user way's address by DHCP) and the TCP rows
@@ -2909,7 +2909,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px105: the console's network. kmain_console, the kernel every shipped
+  # pax#312: the console's network. kmain_console, the kernel every shipped
   # image boots, starts the stack and takes its address as /etc/pax-net
   # says: a lease over igb and over virtio-net from QEMU's server, a
   # static address, no device, no link, a network where nothing answers,
@@ -2991,14 +2991,14 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px104: den pushes from the console over https and through burrow
+  # pax#313: den pushes from the console over https and through burrow
   # (/bin/ssh) over ssh, to fixtures that answer as github.com: den's own
   # https fixture (OpenSSL's s_server and git's http-backend, the
   # runner's), OpenSSH's sshd (the runner's, as the runner's user) and a
   # DNS server of the suite's own on 127.0.0.1:53 (sudo -n binds it);
   # the resolver's datagram calls held to this runner's Linux; every
   # transcript scrubbed in memory and scanned, proven on fake secrets.
-  # The live way (the GitHub fixture) never runs here. px127: musl-tools
+  # The live way (the GitHub fixture) never runs here. pax#362: musl-tools
   # links gai against musl (N3), the C library of a program `wolf build`
   # makes on the box.
   mpx4-console-push:
@@ -3064,7 +3064,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px112: burrowd, burrow's ssh server, on PAX: started at boot by
+  # pax#340: burrowd, burrow's ssh server, on PAX: started at boot by
   # /etc/pax-boot.d (pid 1's /bin/login), its host key made at the first
   # boot and kept on a second boot of the same volume, reached from the
   # runner as from a LAN (a tap the guest leases its address on from
@@ -3112,7 +3112,7 @@ jobs:
           echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
           "$bin" --version
 
-      - name: wolf's Rust (user/wolf.pin's channel, the tree's) and the musl target (rustup), for the image's dev compiler (B18, px116)
+      - name: wolf's Rust (user/wolf.pin's channel, the tree's) and the musl target (rustup), for the image's dev compiler (B18, pax#343)
         run: |
           . user/wolf.pin
           rustup --version
@@ -3158,7 +3158,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px133: the system's logs. logd keeps the kernel's log on disk
+  # pax#453: the system's logs. logd keeps the kernel's log on disk
   # (/var/log/kern.log on an ext3 volume the image mounts, across reboots,
   # a restart, a wrapped ring and five power cuts), login, burrowd, pid 1 and
   # logd write the login records, and last, lastb and who read them; every
@@ -3242,7 +3242,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px23: TCP. Ten static Linux programs (user/net: eight C files built
+  # pax#27: TCP. Ten static Linux programs (user/net: eight C files built
   # here by tools/mknet against this runner's glibc, and two wolf
   # programs built by the pinned wolf) run unmodified on
   # kernel/kmain_sockets from the initramfs: what AF_INET stream
@@ -3322,7 +3322,7 @@ jobs:
           sudo modprobe tun
           ls -l /dev/net/tun
 
-      # px35: tools/net-peer's own TCP held to RFC 5681 where pax#29
+      # pax#41: tools/net-peer's own TCP held to RFC 5681 where pax#29
       # caught it out (a fast retransmission past SND.MAX), no QEMU.
       - name: net-peer's TCP, its own witness
         run: tests/paxtcp-selftest
@@ -3360,7 +3360,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px24: readiness. Eight static Linux programs (user/net: seven C
+  # pax#31: readiness. Eight static Linux programs (user/net: seven C
   # files built here by tools/mknet against this runner's glibc, and one
   # wolf program built by the pinned wolf) run unmodified on
   # kernel/kmain_sockets from the initramfs: five probes held line for
@@ -3378,7 +3378,7 @@ jobs:
   # tools/linux-net --ready on a tap device. After every command the
   # kernel's books: no epoll object, registration, eventfd, descriptor,
   # control block or frame left. A boot that stalls is stopped after 240
-  # seconds, and none starts 40 minutes after the first. px55 (pax#91):
+  # seconds, and none starts 40 minutes after the first. pax#98 (pax#91):
   # every way boots whatever an earlier one did, each its own verdict, so
   # a later way's or leg's red is seen; a dispatch's `ways` names a subset.
   mpx4-ready:
@@ -3433,7 +3433,7 @@ jobs:
       - name: readiness, the plan's legs (all four in the all tier)
         env:
           PAX_REQUIRE_UEFI: "1"
-          # px55 (pax#91): a dispatch's `ways` (empty on every other event:
+          # pax#98 (pax#91): a dispatch's `ways` (empty on every other event:
           # every way).
           PAX_READY_WAYS: ${{ inputs.ways }}
         run: tests/mpx4-ready $PAX_LEGS
@@ -3465,13 +3465,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px28: the session image. kmain_session starts the console, the
+  # pax#34: the session image. kmain_session starts the console, the
   # speaker and the network stack together and runs pelt as pid 1,
-  # quiet; its one initramfs holds pelt, bu21's cat, echo, ls, mkdir, rm
+  # quiet; its one initramfs holds pelt, boreutils#26's cat, echo, ls, mkdir, rm
   # and sleep, play and its tunes, tcpwolf, resolve and tcpecho. Three
   # sessions are typed into it on COM1 (user/console/session-*.keys):
   # the shell's (a long listing, Ctrl-C on a child, tcpwolf over
-  # loopback, a trap) and the files' (px27's tree, `rm -rf /` refused),
+  # loopback, a trap) and the files' (pax#30's tree, `rm -rf /` refused),
   # each byte-identical to the same keys typed into the same binaries on
   # this runner's Linux (the files' in a throwaway container); and the
   # network's, with QEMU's user-mode network and a forwarded port:
@@ -3565,7 +3565,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px34: AF_UNIX path sockets and the rest lobo asks before px25. The
+  # pax#37: AF_UNIX path sockets and the rest lobo asks before pax#40. The
   # programs are static C (user/unix, tools/mkunix) and lobo itself at
   # user/lobo.pin (tools/mklobo: lobo's own tree and the toolchain it
   # pins, the wolf archive by digest), whose control client talks to a
@@ -3661,8 +3661,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # tests/mpx4-lobo (px25, M-PX4): lobo, unmodified, built from its own
-  # tree at the pin (trunk) and at a release (v0.1.5 since px65), as PAX processes
+  # tests/mpx4-lobo (pax#40, M-PX4): lobo, unmodified, built from its own
+  # tree at the pin (trunk) and at a release (v0.1.5 since pax#145), as PAX processes
   # serving this runner through QEMU's hostfwd: every session typed at
   # pelt's prompt on PAX and the same steps run on Linux in a container,
   # reply for reply (serve, serve-release, hands — four workers, SIGHUP,
@@ -3695,7 +3695,7 @@ jobs:
           uname -sr
           docker --version
 
-      # px41: tools/lobo-session's own start held to what pax#53 caught
+      # pax#54: tools/lobo-session's own start held to what pax#53 caught
       # (one host port given to two forwards, QEMU's end not looked at),
       # with no guest booted.
       - name: lobo-session's start, its own witness
@@ -3732,7 +3732,7 @@ jobs:
           PAX_TREE_IMAGE: docker.io/library/python@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
         run: tests/mpx4-lobo --round 30 $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; the full and all tiers, a long suite)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; the full and all tiers, a long suite)
         if: needs.plan.outputs.tier != 'pr'
         env:
           PAX_REQUIRE_UEFI: "1"
@@ -3769,7 +3769,7 @@ jobs:
 
   # The run's verdict and its name: `tier all`, `tier full`, `tier pr`,
   # `tier partial` or `tier noop`. It needs every job, runs whatever they
-  # did, and fails unless the plan succeeded, the tier's shape held (tl29:
+  # did, and fails unless the plan succeeded, the tier's shape held (pax#97:
   # `all` and `full` chose every suite, on their own legs), every suite
   # the plan chose succeeded, and every suite it did not choose was
   # skipped (a job that ran unasked, or one skipped although chosen, is a
@@ -3778,8 +3778,8 @@ jobs:
   # `!cancelled()`, not `always()`: a run superseded by a newer push must
   # end, not hold its concurrency group (and the newer run) until a
   # runner is free to judge a run nobody needs (seen on 38275354849).
-  # px39: the credentials, the first lane of the users campaign. Static
-  # Linux programs (tools/mkcred: px38's cred and ids, px39's ident and
+  # pax#52: the credentials, the first lane of the users campaign. Static
+  # Linux programs (tools/mkcred: pax#46's cred and ids, pax#52's ident and
   # as) are the first program on kmain_console, as root and again after
   # becoming 1000:1000, and every line they write is held to what the
   # same programs wrote under the real root of a Linux booted under QEMU
@@ -3798,7 +3798,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    # px83: all ISO legs plus rootdisk, measured stage peaks and 40% margin. On KVM (the plan's kvm=yes) it
+    # pax#222: all ISO legs plus rootdisk, measured stage peaks and 40% margin. On KVM (the plan's kvm=yes) it
     # takes 18 minutes at most, so 210 holds; on TCG (the Sunday run) its slowest green all run took 174, so
     # 360, which is also GitHub's limit for a hosted job.
     timeout-minutes: ${{ needs.plan.outputs.kvm == 'yes' && 210 || 360 }}
@@ -3845,7 +3845,7 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/mpx5-users $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; every tier it runs in)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; every tier it runs in)
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -3855,7 +3855,7 @@ jobs:
           tools/disktools --version
           tools/rootdisk-leg mpx5-users --tier native --firmware bios
 
-      - name: the same suite with / on an NVMe disk, native BIOS (px75, tools/rootdisk-leg with PAX_ROOTDISK_BUS=nvme; the full tier, the merge gate, alone)
+      - name: the same suite with / on an NVMe disk, native BIOS (pax#215, tools/rootdisk-leg with PAX_ROOTDISK_BUS=nvme; the full tier, the merge gate, alone)
         if: needs.plan.outputs.tier == 'full'
         env:
           PAX_REQUIRE_UEFI: "1"
@@ -3900,13 +3900,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px75b (R-px75b-6): mpx5-users once more with / on a SATA disk
+  # pax#235 (R-px75b-6): mpx5-users once more with / on a SATA disk
   # (tools/rootdisk-leg with PAX_ROOTDISK_BUS=ahci: sda2 on an `ahci`
   # controller of its own, through tools/qemu-rootdisk), every row of
   # the suite with its root read and written through kernel/ahci. A job
   # of its own beside mpx5-users, not a third root step in it: that job's
   # 210 minutes hold its sessions, the virtio root leg and (the full
-  # tier) the NVMe one, and a third leg would leave px83's margin. It
+  # tier) the NVMe one, and a third leg would leave pax#222's margin. It
   # builds mpx5-users' native BIOS images itself (tests/mpx5-users
   # --only build) and boots them from the disk. Planned as every suite:
   # the full and all tiers, and a pull request for kernel/ahci, its
@@ -3982,14 +3982,14 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px103: set-ID execution and sudo (P5 U8's first half). user/elf/sid.c's
+  # pax#311: set-ID execution and sudo (P5 U8's first half). user/elf/sid.c's
   # witness against a real Linux's recording; PAX's sudo (user/sudo,
   # tools/mksudo: wolf 0.2.35 by digest) as pax, lobo and root in an image
   # of its own; and the same sudo, built for Linux, run through
   # notes/px103/sudo-ct.sh in a throwaway Ubuntu 24.04 container with no
   # network, every row held to Ubuntu's recorded output, the differences
   # by name (notes/px103/ctnamed.txt). The ptrace rows say SKIP by name
-  # until px102 is on the base. px106: passwords. tools/mkauth builds su,
+  # until pax#309 is on the base. pax#324: passwords. tools/mkauth builds su,
   # sudo, passwd and login (user/auth: wolf 0.2.36 and wolf-std's `$7$`
   # hash, by digest and commit); four typed sessions with passwords made at
   # run time (pw, login, login-max, login-first) on PAX, held to the same
@@ -4058,9 +4058,9 @@ jobs:
             build/mpx5-sudo-*.verdict
             build/mpx5-sudo-runs.txt
 
-  # px46: the accounts (P5 U6). An image with root, pax and lobo, pelt
+  # pax#65: the accounts (P5 U6). An image with root, pax and lobo, pelt
   # as pid 1, boreutils' identity tools and PAX's own su (user/su,
-  # tools/mksu: wolf 0.2.35 by digest, px65); one typed session against the
+  # tools/mksu: wolf 0.2.35 by digest, pax#145); one typed session against the
   # same binaries in a throwaway container (tools/linux-tree --owners)
   # and against real root's committed recording
   # (tests/mpx5-accounts.d/linux/).
@@ -4144,18 +4144,18 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px48: job control. Process groups, sessions, the console as a
+  # pax#72: job control. Process groups, sessions, the console as a
   # controlling terminal, stops and continues, the foreground group's
-  # keys, the background rules, hangup and the orphaned group: px48's
+  # keys, the background rules, hangup and the orphaned group: pax#72's
   # probe (user/elf/jobs.c, tools/mkjobs) and a typed job-control session
   # in Ubuntu 24.04's static busybox (tools/fetch-busybox, by digest), as
   # root and as a user, against real root's committed recordings
   # (tests/mpx5-jobs.d/linux/) and, for the user's, a throwaway container
-  # (tools/linux-tree). px51: pelt's own job control (sh18's sessions,
+  # (tools/linux-tree). pax#84: pelt's own job control (pelt#32's sessions,
   # tools/mkpelt) and boreutils' kill and timeout (tools/mkboreutils),
-  # typed at pelt, against the same recordings and container. px53:
-  # bu28's timeout rows in that session, and sigwolf (user/sigwolf,
-  # tools/mksigwolf: wolf 0.2.35 by digest, px65), a probe of 0.2.33's five
+  # typed at pelt, against the same recordings and container. pax#92:
+  # boreutils#43's timeout rows in that session, and sigwolf (user/sigwolf,
+  # tools/mksigwolf: wolf 0.2.35 by digest, pax#145), a probe of 0.2.33's five
   # signal calls, against the same.
   mpx5-jobs:
     needs: plan
@@ -4231,7 +4231,7 @@ jobs:
       - name: job control against real root's recordings and the container, as root and as a user; the plan's legs (all four in the all tier)
         env:
           PAX_REQUIRE_UEFI: "1"
-          # px52 (pax#85): a dispatch's `jobs_boots` (empty on every other
+          # pax#87 (pax#85): a dispatch's `jobs_boots` (empty on every other
           # event: every boot), so a plant's red at a later image is seen
           # here and not hidden behind the probe's.
           PAX_JOBS_BOOTS: ${{ inputs.jobs_boots }}
@@ -4239,11 +4239,11 @@ jobs:
           PAX_TREE_IMAGE: docker.io/library/python@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
         run: tests/mpx5-jobs $PAX_LEGS
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; the full and all tiers, a long suite)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; the full and all tiers, a long suite)
         if: needs.plan.outputs.tier != 'pr'
         env:
           PAX_REQUIRE_UEFI: "1"
-          # px52 (pax#85): a dispatch's `jobs_boots` (empty on every other
+          # pax#87 (pax#85): a dispatch's `jobs_boots` (empty on every other
           # event: every boot), so a plant's red at a later image is seen
           # here and not hidden behind the probe's.
           PAX_JOBS_BOOTS: ${{ inputs.jobs_boots }}
@@ -4282,9 +4282,9 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px54 (ruling #91 R4): lope (user/lope.pin, tools/mklope), the
+  # pax#99 (ruling #91 R4): lope (user/lope.pin, tools/mklope), the
   # directory jumper in wolf, preinstalled on PAX, and its no-prefix jump
-  # at the console through pelt's command_not_found_handle (sh21,
+  # at the console through pelt's command_not_found_handle (pelt#43,
   # user/pelt.pin): a typed session as root and as a user against the
   # same binaries in a throwaway container (tools/linux-tree). lope is
   # PRIVATE and this repository public, so lope is checked out with the
@@ -4397,7 +4397,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px61: pelt's 22 corpus rows (one named FIFO blocker), nine sessions,
+  # pax#125: pelt's 22 corpus rows (one named FIFO blocker), nine sessions,
   # eleven fork shapes, nine probes and static table checks, root and pax.
   mpx5-pelt:
     needs: plan
@@ -4406,8 +4406,8 @@ jobs:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_PELT_CASES: ${{ inputs.pelt_cases }}
     runs-on: ubuntu-24.04
-    # px83: replay + rootdisk + one Linux retry, measured with 40% margin.
-    # px122: step by step, the USB typing step counted, floors all and partial
+    # pax#222: replay + rootdisk + one Linux retry, measured with 40% margin.
+    # pax#367: step by step, the USB typing step counted, floors all and partial
     # 14904 s, pr 4232 s, full 6532 s, 40% headroom (tests/ci-budgets.py, shell-pelt.json).
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 360 || needs.plan.outputs.tier == 'partial' && 360 || 210 }}
     steps:
@@ -4493,7 +4493,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: the same suite with / on a disk, native BIOS (px67, tools/rootdisk-leg; the full and all tiers, a long suite)
+      - name: the same suite with / on a disk, native BIOS (pax#149, tools/rootdisk-leg; the full and all tiers, a long suite)
         if: needs.plan.outputs.tier != 'pr'
         env:
           PAX_REQUIRE_UEFI: "1"
@@ -4521,7 +4521,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px57 (item 2): aspen (user/aspen.pin, tools/mkaspen), tree(1) in wolf,
+  # pax#110 (item 2): aspen (user/aspen.pin, tools/mkaspen), tree(1) in wolf,
   # preinstalled on PAX as /bin/aspen and typed at pelt: a session as root
   # and as a user against the same binaries in a throwaway container
   # (tools/linux-tree). aspen is public: tools/mkaspen fetches it.
@@ -4603,7 +4603,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px90: den (user/den.pin, tools/mkden), version control in wolf,
+  # pax#279: den (user/den.pin, tools/mkden), version control in wolf,
   # preinstalled on PAX as /bin/den with /bin/git an archive link to it
   # (tools/install-den), typed at pelt in repositories on the writable
   # ext2 /home (tools/mkdisk --home, e2fsprogs from the image pinned by
@@ -4710,7 +4710,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px64: scent (user/scent.pin, tools/mkscent), grep in wolf, preinstalled
+  # pax#137: scent (user/scent.pin, tools/mkscent), grep in wolf, preinstalled
   # on PAX as /bin/scent with /bin/grep an archive link to it and its
   # egrep/fgrep wrappers run by /bin/sh (pelt), typed at pelt: a session as
   # root and as a user against the same binaries in a throwaway container
@@ -4794,7 +4794,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # tb03: trash (user/trash.pin, tools/mktrash), a reversible rm in wolf,
+  # pax#331: trash (user/trash.pin, tools/mktrash), a reversible rm in wolf,
   # preinstalled on PAX as /bin/trash and its four companions, typed at
   # pelt: a session as root and as a user against the same binaries in a
   # throwaway container (tools/linux-tree). trash is public: tools/mktrash
@@ -4948,8 +4948,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px65: boreutils' new utilities (user/boreutils.pin at 575dc7b: bu30's
-  # small file tools, bu31's text tools) in /bin, a typed session per
+  # pax#145: boreutils' new utilities (user/boreutils.pin at 575dc7b: boreutils#46's
+  # small file tools, boreutils#48's text tools) in /bin, a typed session per
   # group as root and as a user, against the same binaries in a throwaway
   # container (tests/mpx5-bore).
   mpx5-bore:
@@ -5029,7 +5029,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px57 (item 3; ruling #110): lupin (user/lupin.pin, tools/mklupin),
+  # pax#110 (item 3; ruling #110): lupin (user/lupin.pin, tools/mklupin),
   # the reference interpreter, built static for x86_64-unknown-linux-musl
   # from its release tag and preinstalled on PAX as /bin/lupin with four
   # programs (user/lupin/): a session as root and as a user against the
@@ -5067,7 +5067,7 @@ jobs:
       - name: lupin's Rust (user/lupin.pin's channel, the tree's) and the musl target (rustup)
         run: |
           . user/lupin.pin
-          # px65 (R-px65-1): a pin that takes the release's musl archive
+          # pax#145 (R-px65-1): a pin that takes the release's musl archive
           # builds nothing, so it needs no Rust.
           if [ "${LUPIN_FROM:-tag}" = release ]; then echo "lupin from the $LUPIN_SRC_TAG release's musl archive: no Rust needed"; exit 0; fi
           rustup --version
@@ -5129,7 +5129,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px60: the patched musl compiler and its checked-machine sessions.
+  # pax#126: the patched musl compiler and its checked-machine sessions.
   mpx5-wolf:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-wolf')
@@ -5194,7 +5194,7 @@ jobs:
           rustup run "$WOLF_SRC_RUST" rustc --test --edition=2024 --target "$WOLF_SRC_TARGET" -C relocation-model=static notes/px60/cc.rs -o build/px60-cc-test
           build/px60-cc-test --nocapture
 
-      - name: the native link bundle's record, its shape and the cc front end it names rebuilt to its bytes (W0 link, px80)
+      - name: the native link bundle's record, its shape and the cc front end it names rebuilt to its bytes (W0 link, pax#183)
         run: |
           . user/wolf.pin
           tests/mpx5-wolf.d/verify-link --shape
@@ -5234,7 +5234,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px99: wolf lsp, the dev compiler's language server, on PAX: a client
+  # pax#304: wolf lsp, the dev compiler's language server, on PAX: a client
   # with no libc (user/elf/lspc.c) types two sessions at /usr/bin/wolf's
   # `lsp` (tools/mkwolf's build, held to user/wolf.sums), as root and as a
   # user, and each transcript is held frame for frame to the same client
@@ -5327,13 +5327,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # as02b: the kernel's assembler seam (tools/build-kernel's boot/start.S
+  # pax#208: the kernel's assembler seam (tools/build-kernel's boot/start.S
   # branch and wolf's manifest seam honour ONE explicit WOLF_AS, R-as02-2
   # A). tests/kernel-as builds kmain_console with every C-driver and
   # assembler call traced: absent and empty move no call (trunk's calls,
   # recorded), the release wolf (0.2.35, no --assembler) refuses a set
   # WOLF_AS by name, GNU as and the clef package each take all 18
-  # assembly calls a tier makes (boot/triage.S the 18th since px77d)
+  # assembly calls a tier makes (boot/triage.S the 18th since pax#252)
   # and give one kernel byte for byte, and a
   # failing, missing or wrong assembler is final. The seam wolf is
   # wolf-lang 9f2cff44 built from source (tests/kernel-as.d/wolf.pin,
@@ -5406,7 +5406,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # as02b (R-as02-3 A): the static clef package (user/clef.pin,
+  # pax#208 (R-as02-3 A): the static clef package (user/clef.pin,
   # tools/mkclef: clef's own build line with the user tools' static cc,
   # held to the image's wolf archive and runtime) qualified ON PAX: the
   # packaged command over the copied census corpus (43 x86-64 sources),
@@ -5488,7 +5488,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px58: yew (user/yew.pin, tools/mkyew), the modal terminal editor in
+  # pax#111: yew (user/yew.pin, tools/mkyew), the modal terminal editor in
   # wolf, on PAX's console: termwolf's rows (user/termwolf: the termios
   # bits, yew's three modes, the timed reads, the output processing, the
   # window's size and SIGWINCH, /dev/tty, the queries, the keys typed) as
@@ -5502,10 +5502,10 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    # px113 (pax#305): sizing floors, every leg 5860 s and native BIOS alone
+    # pax#328 (pax#305): sizing floors, every leg 5860 s and native BIOS alone
     # 4044 s (the phase peaks of 91 attempts, yew's build up to 2947 s with
     # the other programs), 40% headroom; see ci-budgets. all and partial
-    # 140 min, pr and full 95. px117: Y9 boots the session once more a leg
+    # 140 min, pr and full 95. pax#346: Y9 boots the session once more a leg
     # (a right click under yew); the limits take five minutes more: all
     # and partial 145, pr and full 100, until CI's own phases are read.
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 205 || needs.plan.outputs.tier == 'partial' && 205 || 135 }}
@@ -5608,7 +5608,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px59: the screen for an editor: the two VT probes' cases played on
+  # pax#117: the screen for an editor: the two VT probes' cases played on
   # PAX's console (user/elf/vtcases) and each screen held to
   # tools/screen-ref's picture of the same bytes and, on the 80 x 25 grid
   # Limine gives under the BIOS (boot/limine-vt.conf), to the Linux VT's
@@ -5621,7 +5621,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    # px113 (pax#305): sizing floors, every leg 5568 s and native BIOS alone
+    # pax#328 (pax#305): sizing floors, every leg 5568 s and native BIOS alone
     # 3951 s (the phase peaks of 94 attempts), 40% headroom; see
     # ci-budgets. all and partial 130 min, pr and full 95.
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 200 || needs.plan.outputs.tier == 'partial' && 200 || needs.plan.outputs.tier == 'pr' && 130 || 140 }}
@@ -5683,7 +5683,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px63: the disk. kernel/vblk's virtio block device and kernel/block's
+  # pax#132: the disk. kernel/vblk's virtio block device and kernel/block's
   # requests through kmain_blk's self-test: a pattern written across a
   # raw image the test makes (16 MiB and three sectors), flushed, read
   # back, and checked from the host's side; the same image read-only
@@ -5742,7 +5742,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px63: the file system on the disk. kernel/ext2 through kernel/tree's
+  # pax#132: the file system on the disk. kernel/ext2 through kernel/tree's
   # second store, mounted by kernel/fstab: tests/mpx6-ext2's read rows (a
   # fixture image made by tools/mkdisk with e2fsprogs from a container
   # pinned by digest, mounted read-only, every line of the session Linux's,
@@ -5838,7 +5838,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px164: every inode change reaches the disk while the block cache turns
+  # pax#480: every inode change reaches the disk while the block cache turns
   # over under write-back: tests/mpx6-ext2-cache boots kmain_console with a
   # 20 GiB sparse ext2 volume of 12,000 files mounted at /mnt and runs
   # user/elf/churn.c: a walk that moves every access time beside an
@@ -5906,7 +5906,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px79: block device nodes, the block ioctls and a second disk
+  # pax#168: block device nodes, the block ioctls and a second disk
   # (pax#144). kmain_console with up to three virtio disks: /dev's nodes,
   # stat, /proc/partitions and /sys's block files, the ioctls, raw I/O,
   # BLKRRPART and BLKPG, a pattern on every sector of a second disk, a
@@ -5981,7 +5981,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px75: NVMe, the desktops' disks. kernel/nvme behind kernel/block with
+  # pax#215: NVMe, the desktops' disks. kernel/nvme behind kernel/block with
   # QEMU's `nvme` device beside a virtio disk: names and numbers (nvme0n1
   # 259:0 …), /proc and /sys, the ioctls, raw reads, 22 writes of 512
   # bytes to 1 MiB (PRP1, PRP2, PRP lists) read back and the image the
@@ -6054,7 +6054,7 @@ jobs:
           PAX_ENGINE: docker
         run: tests/mpx6-nvme $PAX_LEGS
 
-      - name: the pr rows with the controller's BAR above 4 GiB, native UEFI (px76, tools/qemu-run --high-bar; the all tier)
+      - name: the pr rows with the controller's BAR above 4 GiB, native UEFI (pax#236, tools/qemu-run --high-bar; the all tier)
         if: needs.plan.outputs.tier == 'all'
         env:
           PAX_REQUIRE_UEFI: "1"
@@ -6079,7 +6079,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px66: the partition table. kernel/block's GPT and MBR reading and its
+  # pax#138: the partition table. kernel/block's GPT and MBR reading and its
   # windows, through kmain_part on eleven fixture disks (tools/mkgpt, the
   # same bytes everywhere; the oracles sfdisk and sgdisk from
   # user/disktools.pin in the image tools/e2fs pins), held to the Linux
@@ -6151,7 +6151,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px115: the staged upgrade's boot (kernel/fstab's load_staged): an
+  # pax#337: the staged upgrade's boot (kernel/fstab's load_staged): an
   # installed-shape disk whose root holds a staged archive boots it as `/`
   # under pax.staged=, its attempts counted in a file on the root; a third
   # attempt, another digest and a missing archive are refused by name into
@@ -6216,7 +6216,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px118: a boot that goes black leaves evidence: the console kernel's two
+  # pax#344: a boot that goes black leaves evidence: the console kernel's two
   # beeps in QEMU's speaker capture, its stage marks (CMOS 0x78-0x7f, port
   # 0x80, its console kept in memory) read back by the next boot after a
   # reset, a stop at each stage, another's CMOS bytes refused, a changed log
@@ -6351,7 +6351,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px67: `/` on the disk. kmain_console booted from GPT disks made by
+  # pax#149: `/` on the disk. kmain_console booted from GPT disks made by
   # tools/mkdisk --gpt --root (the system installed onto partition 2, no
   # initramfs), `root=` in Linux's spellings: the mount table over the
   # disk, `..` at the root, mount(2) and umount2(2), the tree on the disk
@@ -6429,7 +6429,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # px68: the journal for `/` (ext3): kernel/journal's commits in the
+  # pax#163: the journal for `/` (ext3): kernel/journal's commits in the
   # order QEMU's own trace of the disk records, its replay held to
   # e2fsck -fy's on journals tools/mkjournal writes and on a power cut's,
   # the refusals by name, and a crash row gated (4 kills of 600
@@ -6503,7 +6503,7 @@ jobs:
             build/mpx6-journal-*.verdict
             build/mpx6-journal-runs.txt
 
-  # px69: three filesystem-format differentials and a disk built on PAX.
+  # pax#173: three filesystem-format differentials and a disk built on PAX.
   mpx6-disktools:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-disktools')
@@ -6585,15 +6585,15 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px71: smallest policy/executor rows plus real second-disk installs.
+  # pax#193: smallest policy/executor rows plus real second-disk installs.
   mpx6-install:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
     runs-on: ubuntu-24.04
-    # px84 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
+    # pax#231 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
     # row), all 10636 s (with 4 TB and the serial-less step), 40% headroom;
     # see ci-budgets. Measured again 2026-11-17 over fourteen runs: yew's
-    # build alone ranged from 2501 s to 3715 s on the runners. px76's
+    # build alone ranged from 2501 s to 3715 s on the runners. pax#236's
     # serial-less install (all tier only) is a step of its own, bounded at
     # 15 minutes, inside the all tier's 250.
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 360 || needs.plan.outputs.tier == 'partial' && 360 || needs.plan.outputs.tier == 'pr' && 60 || 240 }}
@@ -6634,7 +6634,7 @@ jobs:
           persist-credentials: false
       - name: guided installer, independent readback and persistent target sessions
         run: tests/mpx6-install $PAX_LEGS
-      - name: the unattended install with no serial port, native UEFI (px76, tools/qemu-halt --no-serial; the all tier)
+      - name: the unattended install with no serial port, native UEFI (pax#236, tools/qemu-halt --no-serial; the all tier)
         if: needs.plan.outputs.tier == 'all'
         timeout-minutes: 15
         run: tests/mpx6-install --only noserial --inputs "$PWD/build/mpx6-install/inputs"
@@ -6658,7 +6658,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px78: the whole install path in QEMU shaped like the reference desktop: the live stick
+  # pax#245: the whole install path in QEMU shaped like the reference desktop: the live stick
   # (USB mass storage on xHCI) under OVMF with no serial port, the install
   # to the one disk the stick's allow-list names, the stick removed and the
   # disk booted alone; the NVMe and the other SATA disks byte-identical.
@@ -6790,7 +6790,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # gm01: the wolf games on PAX's console. The font row (font/extent.txt,
+  # pax#209: the wolf games on PAX's console. The font row (font/extent.txt,
   # tools/mkfont: braille and the block elements generated and held to
   # Spleen's, PAX's own rows for what Spleen lacks), the three games the
   # installer stages (tools/mkgames, user/install/games.txt), typed as
@@ -6903,7 +6903,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px117: the console's pointer and the mouse reports it types for the
+  # pax#346: the console's pointer and the mouse reports it types for the
   # foreground program (button-event tracking, 1002, in the SGR encoding,
   # 1006). tests/mpx6-pointer: kmain_console with user/elf/pointerprobe.c,
   # QEMU's usb-tablet and usb-mouse beside the USB keyboard, driven by
@@ -6944,7 +6944,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px129: what the console costs to draw at the installed machine's mode.
+  # pax#379: what the console costs to draw at the installed machine's mode.
   # tests/mpx3-conspeed: kmain_console at 2560x1440 with `fbwrite`, no
   # COM1, user/elf/conspeed.c as init over yew's and cub's recorded
   # streams; its table read off the screen; each row a ratio of two
@@ -6996,7 +6996,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px131: what the kernel holds too long. tests/mpx6-latency:
+  # pax#399: what the kernel holds too long. tests/mpx6-latency:
   # kmain_console with `latency` on its command line (/proc/pax-latency),
   # user/elf/latprobe.c beside each guarded load (a 1 ms sleeper, a
   # loopback echo, this runner's pings through virtio-net), each row a
@@ -7048,7 +7048,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # dw02: the entropy contract. tests/mpx6-entropy: kmain_console runs
+  # pax#407: the entropy contract. tests/mpx6-entropy: kmain_console runs
   # user/elf/entropy.c (getrandom with every flag and size, the two random
   # devices, AT_RANDOM, /proc/pax-random) and user/elf/wolf_entropy.lu (wolf's
   # os_random) with RDRAND present, masked, QEMU's default model, and the
@@ -7099,7 +7099,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px76: the firmware's machine as the reference desktop has it. tests/mpx6-firmware:
+  # pax#236: the firmware's machine as the reference desktop has it. tests/mpx6-firmware:
   # the clocks with and without the HPET and the PIT (F1), COM1 present
   # and absent (F2), the FADT's reset and ACPI S5 (F3), a padded
   # framebuffer (F4), the serial-less early panic at 1280x800 and at
@@ -7325,7 +7325,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: tools/ci-plan --verdict
 
-  # A red nightly opens an issue (tl29): a scheduled run has nobody
+  # A red nightly opens an issue (pax#97): a scheduled run has nobody
   # watching it, and three of the four legs run nowhere else before the
   # next merge. One open issue per workflow, its title the dedupe key; a
   # further red night comments on it. The schedule's runs alone reach this
