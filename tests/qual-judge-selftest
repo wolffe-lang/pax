@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# tests/qual-judge-selftest — prove tools/qual-judge can say no (QJ-selftest).
+#
+# No QEMU: fixed serial logs and QEMU records, each with the class and the
+# exit status the judge must give (tests/qual-judge-selftest.d/rows.py).
+# A judge that cannot fail measures nothing, so every NOT-RUN shape and
+# every framing fault is here beside the two task verdicts.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d "${TMPDIR:-/tmp}/pax-qj.XXXXXX")
+trap 'rm -rf "$t"' EXIT
+python3 -I "$here/qual-judge-selftest.d/rows.py" "$t"

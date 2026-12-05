@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""qual-disk — the qualification guest's disks, made on the host by the pinned paxext2 (px191).
+
+    tools/qual-disk seed --paxext2 PAXEXT2 --task FILE [--in DIR] [--budget SECONDS]
+                         [--profile 'net=none|granted work=none|ext3'] [--nonce HEX32] OUT.img
+    tools/qual-disk out  --paxext2 PAXEXT2 [--size 64M] OUT.img
+    tools/qual-disk work --paxext2 PAXEXT2 [--size 256M] [--ext2] OUT.img
+
+seed: a whole-disk ext2 volume labelled PAXQSEED that the guest mounts
+read-only at /seed (user/qual/fstab):
+
+    /paxq/nonce     32 lowercase hex digits and a newline, fresh unless --nonce
+    /paxq/task      FILE, the task: a script the guest's /bin/sh reads
+    /paxq/budget    SECONDS (1 to 86400, default 600) and a newline
+    /paxq/profile   the profile and a newline (default `net=none work=none`)
+    /paxq/in/...    DIR's files and directories, the task's data
+    /paxq/MANIFEST  `<sha256>  <path>` for every file above, sorted, as sha256sum -c reads it
+
+The seed carries data, never programs: an ELF task or an ELF anywhere in
+DIR is refused (exit 2, nothing written), every file is 0644 and every
+directory 0755, root's, so nothing on the seed can be executed, and a link
+or any other kind of file is refused too. Beside the image, OUT.img.seed.json
+records the nonce, the image's sha256 and bytes, MANIFEST's and the task's
+sha256, the budget, the profile, every file's sha256 and bytes and the
+paxext2 used: the record tools/qual-run and tools/qual-judge hold the take to.
+
+out: an empty ext2 volume labelled PAXQOUT, the results disk (64 MiB).
+work: an ext3 volume labelled PAXQWORK with a 16 MiB journal (paxext2
+--journal 4096), the work disk (256 MiB); --ext2 makes it ext2, which the
+guest refuses (tests/qualguest's QG-work-ext3). Each writes OUT.img.json.
+
+Test controls, for tests/qualguest's negative rows only, each named in the
+record: `--control tamper` writes a MANIFEST whose task digest is wrong;
+`--control elf-task` lets an ELF task through (the guest must refuse it).
+
+Every volume is made with SOURCE_DATE_EPOCH (default 1700000000) as its
+times, so the same inputs and nonce give the same bytes. Exit 0, or 2 with
+the reason.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+
+NAME = re.compile(r'[A-Za-z0-9._-]+')
+ELF = b'\x7fELF'
+
+
+def die(msg):
+    print('qual-disk: %s' % msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def digest(b):
+    return {'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}
+
+
+def paxext2(a, args):
+    env = dict(os.environ)
+    env.setdefault('SOURCE_DATE_EPOCH', '1700000000')
+    p = subprocess.run([a.paxext2, *args], capture_output=True, text=True, env=env)
+    if p.returncode != 0:
+        die('paxext2 %s: exit %d: %s' % (' '.join(args), p.returncode, p.stderr.strip()[:400]))
+
+
+def record(path, data):
+    Path(str(path) + data.pop('_suffix')).write_text(json.dumps(data, indent=1, sort_keys=True) + '\n')
+
+
+def seed(a, out):
+    task = Path(a.task).read_bytes()
+    if task.startswith(ELF) and a.control != 'elf-task':
+        die('the task is an ELF: the seed carries data, never programs (%s)' % a.task)
+    nonce = a.nonce or secrets.token_hex(16)
+    if not re.fullmatch(r'[0-9a-f]{32}', nonce):
+        die('--nonce takes 32 lowercase hex digits')
+    if not 1 <= a.budget <= 86400:
+        die('--budget takes 1 to 86400 seconds')
+    prof = a.profile.split()
+    keys = dict(x.split('=', 1) for x in prof if '=' in x)
+    if len(prof) != 2 or keys.get('net') not in ('none', 'granted') or keys.get('work') not in ('none', 'ext3'):
+        die("--profile takes 'net=none|granted work=none|ext3'")
+    files = {'nonce': (nonce + '\n').encode(), 'task': task, 'budget': b'%d\n' % a.budget,
+             'profile': (a.profile + '\n').encode()}
+    dirs = []
+    if a.inputs:
+        base = Path(a.inputs)
+        for p in sorted(base.rglob('*')):
+            rel = p.relative_to(base)
+            if not all(NAME.fullmatch(part) for part in rel.parts):
+                die('an input name outside [A-Za-z0-9._-]: %s' % rel)
+            if p.is_symlink() or not (p.is_file() or p.is_dir()):
+                die('an input that is not a plain file or directory: %s' % rel)
+            if p.is_dir():
+                dirs.append('in/' + rel.as_posix())
+                continue
+            b = p.read_bytes()
+            if b.startswith(ELF):
+                die('an input is an ELF: the seed carries data, never programs (%s)' % rel)
+            files['in/' + rel.as_posix()] = b
+    lines = []
+    for name in sorted(files):
+        d = hashlib.sha256(files[name]).hexdigest()
+        if name == 'task' and a.control == 'tamper':
+            d = hashlib.sha256(b'not the task').hexdigest()
+        lines.append('%s  %s\n' % (d, name))
+    manifest = ''.join(lines).encode()
+    total = sum(len(b) for b in files.values()) + len(manifest)
+    size = max(8, (2 * total + (4 << 20) + (1 << 20) - 1) >> 20)
+    epoch = int(os.environ.get('SOURCE_DATE_EPOCH', '1700000000'))
+    with tempfile.TemporaryDirectory(prefix='qual-seed.') as t:
+        root = Path(t) / 'tree'
+        attrs = ['/ 755 0 0 %d' % epoch, '/paxq 755 0 0 %d' % epoch]
+        (root / 'paxq').mkdir(parents=True)
+        if a.inputs:
+            (root / 'paxq/in').mkdir()
+            attrs.append('/paxq/in 755 0 0 %d' % epoch)
+        for d in dirs:
+            (root / 'paxq' / d).mkdir(parents=True, exist_ok=True)
+            attrs.append('/paxq/%s 755 0 0 %d' % (d, epoch))
+        for name, b in list(files.items()) + [('MANIFEST', manifest)]:
+            (root / 'paxq' / name).write_bytes(b)
+            attrs.append('/paxq/%s 644 0 0 %d' % (name, epoch))
+        (Path(t) / 'attrs').write_text('\n'.join(sorted(attrs)) + '\n')
+        paxext2(a, ['--from', str(root), '--attrs', str(Path(t) / 'attrs'), '--label', 'PAXQSEED',
+                    '--seed', nonce, '%dM' % size, str(out)])
+    rec = {'_suffix': '.seed.json', 'schema': 'pax-qual-seed/1', 'nonce': nonce, 'image': digest(out.read_bytes()),
+           'manifest_sha256': hashlib.sha256(manifest).hexdigest(), 'task_sha256': hashlib.sha256(task).hexdigest(),
+           'budget': a.budget, 'profile': a.profile, 'label': 'PAXQSEED',
+           'files': {k: digest(v) for k, v in sorted(files.items())},
+           'paxext2': digest(Path(a.paxext2).read_bytes())}
+    if a.control:
+        rec['control'] = a.control
+    record(out, rec)
+    print('qual-disk: seed %s nonce %s sha256 %s' % (out, nonce, rec['image']['sha256']))
+
+
+def blank(a, out, label, size, journal):
+    args = (['--journal', '4096'] if journal else []) + ['--label', label, '--seed', label.lower(), size, str(out)]
+    paxext2(a, args)
+    record(out, {'_suffix': '.json', 'schema': 'pax-qual-disk/1', 'label': label, 'journal': journal,
+                 'image': digest(out.read_bytes()), 'paxext2': digest(Path(a.paxext2).read_bytes())})
+    print('qual-disk: %s %s %s' % (label, out, 'ext3' if journal else 'ext2'))
+
+
+def main():
+    p = argparse.ArgumentParser(description='The qualification guest\'s disks.')
+    p.add_argument('kind', choices=('seed', 'out', 'work'))
+    p.add_argument('--paxext2', required=True)
+    p.add_argument('--task')
+    p.add_argument('--in', dest='inputs')
+    p.add_argument('--budget', type=int, default=600)
+    p.add_argument('--profile', default='net=none work=none')
+    p.add_argument('--nonce')
+    p.add_argument('--size')
+    p.add_argument('--ext2', action='store_true')
+    p.add_argument('--control', choices=('tamper', 'elf-task'))
+    p.add_argument('out')
+    a = p.parse_args()
+    out = Path(a.out)
+    if out.exists():
+        die('%s exists: a disk is made once, fresh' % out)
+    if not Path(a.paxext2).is_file():
+        die('no paxext2 at %s' % a.paxext2)
+    if a.kind == 'seed':
+        if not a.task:
+            die('seed needs --task')
+        seed(a, out)
+    elif a.kind == 'out':
+        blank(a, out, 'PAXQOUT', a.size or '64M', False)
+    else:
+        blank(a, out, 'PAXQWORK', a.size or '256M', not a.ext2)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

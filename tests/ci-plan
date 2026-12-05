@@ -301,7 +301,7 @@ expect("P2 the shipped /etc/pax-net and the images' den reach the console's netw
        has=["mpx4-console-net", "mpx5-den", "census", "mpx6-install"], lacks=["mpx2-heap", "mpx4-tcp"])
 expect("P2 burrow, the root set and the host key reach the push suite and the distribution's checks (px104)",
        plan(["user/burrow.pin", "tools/install-burrow", "user/roots.pin", "user/ssh_known_hosts"], **pr), "pr",
-       ["mpx4-console-push", "census", "mpx6-install", "mpx5-burrowd", "mpx6-logs"])  # px112: burrowd from the same pin; px133: the logs suite's burrowd
+       ["mpx4-console-push", "census", "mpx6-install", "mpx5-burrowd", "mpx6-logs", "qualguest"])  # px112: burrowd from the same pin; px133: the logs suite's burrowd; px191: qualguest, the guest carries the root set
 expect("P2 burrowd's configuration and boot hook reach its suite and the distribution's checks (px112)",
        plan(["user/burrowd/burrowd_config", "user/pax-boot.d/burrowd"], **pr), "pr", ["mpx5-burrowd", "census", "mpx6-install", "mpx6-logs"])  # px133: the logs suite boots both hooks
 expect("P2 burrowd's suite and its driver are its own, and burrow's builder reaches it (px112)",
@@ -494,7 +494,7 @@ expect("P2 the Linux block guest also reaches high-offset disk tools rows (px63,
 expect("P2 the tree lister is the file-system suites' (px63; px67: mpx6-root's tree diff; px68: the journal's crash row)",
        plan(["tools/e2tree"], **pr), "pr", ["mpx6-ext2", "mpx6-root", "mpx6-journal", "mpx6-disktools", "mpx6-install", "mpx6-fsck"])
 expect("P2 the disk's probes reach mpx6-ext2 (and mpx5-users, which reads user/elf; px66: mpx6-part, which builds /bin/reboot; px67: mpx6-root, likewise) (px63)",
-       plan(["user/elf/disk.c", "user/elf/reboot.S"], **pr), "pr", ["mpx5-users", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-kasumi", "mpx6-logs", "mpx5-init", "mpx5-burrowd"])  # px133: the logs suite's reboot and poweroff, through tools/mkdiskprobe; px124: mpx5-init and mpx5-burrowd build /bin/reboot and /bin/poweroff
+       plan(["user/elf/disk.c", "user/elf/reboot.S"], **pr), "pr", ["mpx5-users", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-kasumi", "mpx6-logs", "mpx5-init", "mpx5-burrowd", "qualguest"])  # px133: the logs suite's reboot and poweroff, through tools/mkdiskprobe; px124: mpx5-init and mpx5-burrowd build /bin/reboot and /bin/poweroff; px191: qualguest, the guest's /bin/poweroff is mkdiskprobe's reboot
 # px66: the partition table. Its self-test kernel, the guest's questions,
 # its fixtures, recordings and the boot disk's table are mpx6-part's; the
 # GPT writer and the disk tools are mkdisk's, so mpx6-ext2's as well;
@@ -539,7 +539,7 @@ expect("P2 kernel/acpi and kernel/clock reach every suite: every leg, as the cor
 expect("P2 kernel/msi reaches the firmware and USB suites alone (px76)",
        plan(["kernel/msi/msi.lu"], **pr), "pr", ["mpx6-usb", "mpx6-firmware"])
 expect("P2 kernel/power reaches the suites whose sessions reboot and the firmware suite (px76)",
-       plan(["kernel/power/power.lu"], **pr), "pr", ["mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-firmware"])
+       plan(["kernel/power/power.lu"], **pr), "pr", ["mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-firmware", "qualguest"])  # px191: qualguest, the guest's runner ends in a power-off
 expect("P2 the metal scripts and kernels are the firmware suite's alone (px76)",
        plan(["tests/mpx6-metal", "tests/mpx6-metal-power", "tests/mpx6-metal-serial", "tests/mpx6-metal.d/panic-screen.py",
              "kernel/kmain_metal.lu", "kernel/kmain_metal_msi.lu", "tests/mpx6-firmware"], **pr), "pr", ["mpx6-firmware"])
@@ -611,10 +611,10 @@ expect("P2 the mouse's probe reaches the USB suite (px109; user/elf is mpx5-user
 expect("P2 kernel/files and kernel/user reach mpx6-nodes beside the user suites (px79)",
        plan(["kernel/files/files.lu", "kernel/user/user.lu"], **pr), "pr", has=["mpx6-nodes", "mpx3-tree", "mpx5-users"], lacks=["mpx6-blk", "mpx2-heap"])
 expect("P2 the GPT writer and the disk tools reach the file-system suites, through tools/mkdisk (px66, px67; px79: mpx6-nodes, which makes its disks with both; px69: mpx6-disktools; px75: mpx6-nvme likewise; px90: mpx5-den's home disk; px115: mpx6-staged's installed-shape disks; px118: mpx6-bootlog's)",
-       plan(["tools/mkgpt", "tools/disktools", "user/disktools.pin"], **pr), "pr", ["mpx5-den", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-journal", "mpx6-nodes", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-nvme", "mpx6-ahci", "mpx6-kasumi", "mpx6-staged", "mpx6-bootlog"] + ROOTDISK)
+       plan(["tools/mkgpt", "tools/disktools", "user/disktools.pin"], **pr), "pr", ["mpx5-den", "mpx6-ext2", "mpx6-part", "mpx6-root", "mpx6-journal", "mpx6-nodes", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-nvme", "mpx6-ahci", "mpx6-kasumi", "mpx6-staged", "mpx6-bootlog", "qualguest"] + ROOTDISK)  # px191: qualguest, the guest's disks are paxext2's
 expect("P2 disk formatters and their own fixture select disktools (px69)",
        plan(["user/disktools/common/diskio.lu", "user/disktools/paxfat/main.lu", "tools/mkdisktools",
-             "tools/mklimine-static", "tests/mpx6-disktools.d/fixture.py"], **pr), "pr", ["mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-kasumi", "mpx6-journal"])  # #609: JP-runs-cost makes PAX's own volume with tools/mkdisktools' paxext2
+             "tools/mklimine-static", "tests/mpx6-disktools.d/fixture.py"], **pr), "pr", ["mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx6-kasumi", "mpx6-journal", "qualguest"])  # #609: JP-runs-cost makes PAX's own volume with tools/mkdisktools' paxext2; px191: qualguest, the guest's disks are paxext2's
 # px67: the suites with a root-on-disk leg (tools/rootdisk-leg in their
 # jobs): a change to it, to tools/qemu-rootdisk or to the disk tools they
 # make the disks with reaches them, and nothing else.
@@ -821,7 +821,7 @@ expect("P2 the console, signals and processes reach mpx5-jobs (px48)",
        plan(["kernel/console/console.lu", "kernel/signal/signal.lu", "kernel/process/process.lu"], **pr), "pr",
        has=["mpx5-jobs", "mpx3-shell", "mpx5-users"], lacks=["mpx2-heap", "census"])
 expect("P2 compiler pin and dev root reach both shared-stager readers (px60/px61)",
-       plan(["user/wolf.pin", "user/wolf-musl.patch", "tools/mkdev"], **pr), "pr", ["mpx5-lupin", "mpx5-wolf", "mpx5-lsp", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx5-burrowd", "mpx6-journal"])  # px99: mpx5-lsp; px116: mpx5-burrowd's image carries the dev compiler (B17); #609: mpx6-journal builds paxext2 (tools/mkdisktools)
+       plan(["user/wolf.pin", "user/wolf-musl.patch", "tools/mkdev"], **pr), "pr", ["mpx5-lupin", "mpx5-wolf", "mpx5-lsp", "mpx6-disktools", "mpx6-install", "mpx6-fsck", "mpx5-burrowd", "mpx6-journal", "qualguest"])  # px99: mpx5-lsp; px116: mpx5-burrowd's image carries the dev compiler (B17); #609: mpx6-journal builds paxext2 (tools/mkdisktools); px191: qualguest, the guest builds paxext2 (tools/mkdisktools), as mpx6-journal does
 expect("P2 compiler patch alone stays the dev suite's", plan(["user/wolf-musl.patch"], **pr), "pr", ["mpx5-wolf"])
 # px116 (pax#334): the one list /etc/shrc and burrowd_config's SetEnv line are written from.
 expect("P2 the system's environment reaches burrowd's suite and the distribution's roots (px116)",

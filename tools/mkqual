@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# mkqual — build the qualification guest from this clean commit (px191,
+# notes/px191-the-qualification-guest.md).
+#
+#   tools/mkqual OUT
+#
+# OUT, a new directory, gets:
+#   pax-qual-<commit:8>.iso            the boot medium: the kernel, boot/limine-initramfs-quiet.conf
+#                                      byte for byte, and qual.cpio as /boot/initramfs.cpio (tools/mkimage)
+#   pax-qual-<commit:8>.manifest.json  every pin, fetched archive, program, archive entry, Limine
+#                                      file, the kernel and the ISO by sha256, bytes (and mode)
+#   pax-qual-<commit:8>.manifest.json.sha256
+#   kernel.elf                         the release kmain_console, the distribution's own build line
+#   qual.cpio                          the archive (tools/mkinitramfs), and root/, its tree
+#   host/paxext2                       the seed and disk builder tools/qual-disk runs on the host
+#   inputs/                            each builder's output as it built it
+#
+# The archive: pelt as /bin/sh and /bin/pelt and user/qual/boreutils.list's
+# utilities (each stripped as the distribution images strip them), the
+# pinned pxg as tools/mkpxg built it, /bin/poweroff and /bin/reboot
+# (tools/mkdiskprobe's reboot), the CA roots user/roots.pin names,
+# user/qual's runner, fstab and address, and /etc/pax-run naming the runner.
+# Nothing in it differs with the host, the directory, the time zone, the
+# locale or the umask it is built under (tests/qualguest's QG-reproducible).
+# Needs Linux x86-64 with what the builders need (git, curl, cc, clang,
+# readelf, strip, python3) and xorriso. Exit 0, or 2 naming what failed.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die 'usage: mkqual OUT'
+[ ! -e "$1" ] || die "use a new output directory: $1 exists"
+[ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || die 'mkqual needs Linux x86-64 (the programs are static Linux executables)'
+need git python3 strip readelf xorriso
+[ -z "$(git -C "$PAX_ROOT" status --porcelain --untracked-files=no)" ] || die 'tracked build inputs are dirty'
+head=$(git -C "$PAX_ROOT" rev-parse HEAD)
+umask 022
+export TZ=UTC LC_ALL=C
+SOURCE_DATE_EPOCH=$(git -C "$PAX_ROOT" log -1 --format=%ct "$head")
+export SOURCE_DATE_EPOCH
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+in=$out/inputs
+mkdir -p "$in" "$out/host"
+say "the qualification guest at $head (SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH)"
+
+# The builders, each by its own pin.
+"$PAX_ROOT/tools/fetch-limine" >&2
+export PAX_WOLF
+PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+elf=$("$PAX_ROOT/tools/build-kernel" --release --src "$PAX_ROOT/kernel/kmain_console.lu" "$in/kernel")
+cp "$elf" "$out/kernel.elf"
+utils=()
+while IFS= read -r u; do
+    case $u in '' | '#'*) ;; *) utils+=("$u") ;; esac
+done < "$PAX_ROOT/user/qual/boreutils.list"
+"$PAX_ROOT/tools/mkpelt" "$in/pelt" >&2
+"$PAX_ROOT/tools/mkboreutils" "$in/bore" "${utils[@]}" >&2
+"$PAX_ROOT/tools/mkpxg" "$in/pxg" >&2
+"$PAX_ROOT/tools/mkdiskprobe" "$in/probe" >&2
+"$PAX_ROOT/tools/mkroots" "$in/roots" >&2
+"$PAX_ROOT/tools/mkdisktools" --relative "$in/disktools" paxext2 >&2
+"$PAX_ROOT/tools/mkzone" "$in/UTC" >&2
+[ "$(git -C "$PAX_ROOT" rev-parse HEAD)" = "$head" ] || die 'the checkout moved while building'
+
+# Each input held to its builder's sums, the roots to their pin.
+held() { # DIR NAME
+    local line
+    line=$(awk -v n="$2" '$1 == n { print $2, $3 }' "$1/sums.txt")
+    [ "$line" = "$(sha256_of "$1/$2") $(wc -c < "$1/$2" | tr -d ' ')" ] || die "$1/$2 is not its sums.txt's"
+}
+held "$in/pelt" pelt
+for u in "${utils[@]}"; do held "$in/bore" "$u"; done
+held "$in/pxg" pxg
+held "$in/roots" ca-roots.der
+pinned_roots=$(sed -n 's/^ROOTS_DER_SHA256=//p' "$PAX_ROOT/user/roots.pin")
+[ "$(sha256_of "$in/roots/ca-roots.der")" = "$pinned_roots" ] || die "the CA roots are not user/roots.pin's"
+
+# The archive's tree.
+r=$out/root
+mkdir -p "$r/bin" "$r/etc/paxq" "$r/etc/ssl/certs" "$r/usr/share/zoneinfo"
+strip -o "$r/bin/pelt" "$in/pelt/pelt"
+cp "$r/bin/pelt" "$r/bin/sh"
+for u in "${utils[@]}"; do strip -o "$r/bin/$u" "$in/bore/$u"; done
+cp "$in/pxg/pxg" "$r/bin/pxg"
+strip -o "$r/bin/reboot" "$in/probe/reboot" # as built, two builds differ in its symbol table
+cp "$r/bin/reboot" "$r/bin/poweroff"
+cp "$PAX_ROOT/user/qual/run" "$r/etc/paxq/run"
+cp "$PAX_ROOT/user/qual/lib" "$r/etc/paxq/lib"
+printf 'pax %s protocol PAXQ v1\n' "$head" > "$r/etc/paxq/identity"
+printf '/bin/sh /etc/paxq/run\n' > "$r/etc/pax-run"
+cp "$PAX_ROOT/user/qual/fstab" "$r/etc/fstab"
+cp "$PAX_ROOT/user/qual/pax-net" "$r/etc/pax-net"
+cp "$in/roots/ca-roots.der" "$r/etc/ssl/certs/ca-roots.der"
+printf 'root:x:0:0:root:/root:/bin/sh\n' > "$r/etc/passwd"
+printf 'root:x:0:\n' > "$r/etc/group"
+printf '127.0.0.1 localhost\n' > "$r/etc/hosts"
+cp "$in/UTC" "$r/etc/localtime"
+cp "$in/UTC" "$r/usr/share/zoneinfo/UTC"
+strip -o "$out/host/paxext2" "$in/disktools/paxext2" # its debug sections name the build's paths
+
+args=(/seed/:755 /out/:755 /work/:755 /root/:700 /tmp/:1777)
+while IFS= read -r f; do
+    f=${f#./}
+    case $f in bin/*) m=755 ;; *) m=644 ;; esac
+    args+=("/$f=$r/$f:$m")
+done < <(cd "$r" && find . -type f | LC_ALL=C sort)
+python3 -I "$PAX_ROOT/tools/mkinitramfs" "$out/qual.cpio" "${args[@]}" > "$out/qual.cpio.list"
+name=pax-qual-${head:0:8}
+"$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs-quiet.conf" \
+    --add "$out/qual.cpio" initramfs.cpio "$out/kernel.elf" "$out/$name.iso" > /dev/null
+rm -f "$out/$name.iso.xorriso.log" "$out/$name.iso.bios-install.log"
+
+# The manifest: every value from the files themselves, no path and no time but the commit's.
+load_limine_pin
+python3 -I - "$out" "$name" "$head" "$PAX_ROOT" "$LIMINE_DIR" "${utils[*]}" <<'PY'
+import hashlib, json, os, shutil, subprocess, sys
+from pathlib import Path
+out, name, head, root, limine, utils = Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5]), sys.argv[6].split()
+
+def digest(p):
+    b = Path(p).read_bytes()
+    return {'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}
+
+def entries(blob):
+    rows, at = [], 0
+    while True:
+        h = blob[at:at + 110]
+        f = [int(h[i:i + 8], 16) for i in range(6, 110, 8)]
+        nm = blob[at + 110:at + 110 + f[11] - 1].decode()
+        start = (at + 110 + f[11] + 3) & ~3
+        data = blob[start:start + f[6]]
+        at = (start + f[6] + 3) & ~3
+        if nm == 'TRAILER!!!':
+            return rows
+        row = {'path': '/' + nm, 'mode': '%o' % f[1], 'uid': f[2], 'gid': f[3]}
+        if f[1] & 0o170000 == 0o100000:
+            row.update(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+        rows.append(row)
+
+def tool(t):
+    p = shutil.which(t)
+    if not p:
+        return None
+    line = subprocess.run([p, '--version'], capture_output=True, text=True).stdout.splitlines()[:1]
+    return {'version': line[0] if line else '', **digest(os.path.realpath(p))}
+
+pins = ['kernel/wolf.pin', 'boot/limine.pin', 'user/pelt.pin', 'user/boreutils.pin', 'user/pxg.pin', 'user/roots.pin',
+        'user/disktools.pin', 'user/std.pin', 'boot/limine-initramfs-quiet.conf', 'user/qual/run', 'user/qual/lib',
+        'user/qual/fstab', 'user/qual/pax-net', 'user/qual/boreutils.list']
+cpio = (out / 'qual.cpio').read_bytes()
+m = {
+    'schema': 'pax-qual-guest/1',
+    'protocol': 'PAXQ v1',
+    'pax_commit': head,
+    'source_date_epoch': int(os.environ['SOURCE_DATE_EPOCH']),
+    'builder': {t: tool(t) for t in ('cc', 'clang', 'ld.lld', 'strip', 'readelf', 'xorriso', 'python3')},
+    'pins': {p: digest(root / p)['sha256'] for p in pins if (root / p).exists()},
+    'kernel': {**digest(out / 'kernel.elf'), 'commit': head, 'tier': 'release', 'source': 'kernel/kmain_console.lu'},
+    'limine': {f: digest(limine / f) for f in ('limine-bios.sys', 'limine-bios-cd.bin', 'limine-uefi-cd.bin', 'BOOTX64.EFI')},
+    'limine_conf': digest(root / 'boot/limine-initramfs-quiet.conf'),
+    'programs': {
+        'pelt': digest(out / 'inputs/pelt/pelt'), 'pxg': digest(out / 'inputs/pxg/pxg'),
+        'reboot': digest(out / 'root/bin/reboot'), 'ca-roots.der': digest(out / 'inputs/roots/ca-roots.der'),
+        **{'boreutils/' + u: digest(out / 'inputs/bore' / u) for u in utils},
+    },
+    'archive': {**digest(out / 'qual.cpio'), 'entries': entries(cpio)},
+    'iso': {'path': name + '.iso', **digest(out / (name + '.iso'))},
+    'host_tools': {'paxext2': digest(out / 'host/paxext2')},
+}
+# xorriso's -boot-info-table writes bytes 8 to 63 of the CD boot image inside the ISO. The pinned bytes there are
+# kept, so a verifier can put them back and hold the ISO's copy to the pinned file's digest.
+cd_bin = (limine / 'limine-bios-cd.bin').read_bytes()
+m['limine']['limine-bios-cd.bin']['boot_info_table'] = {'offset': 8, 'bytes': 56, 'pinned': cd_bin[8:64].hex()}
+text = json.dumps(m, indent=1, sort_keys=True) + '\n'
+(out / (name + '.manifest.json')).write_text(text)
+(out / (name + '.manifest.json.sha256')).write_text('%s  %s\n' % (hashlib.sha256(text.encode()).hexdigest(), name + '.manifest.json'))
+PY
+say "kernel $(sha256_of "$out/kernel.elf"), archive $(sha256_of "$out/qual.cpio"), iso $(sha256_of "$out/$name.iso")"
+say "manifest $(cut -d' ' -f1 "$out/$name.manifest.json.sha256")"
+printf '%s\n' "$out/$name.manifest.json"

@@ -1,0 +1,9 @@
+# /etc/paxq/lib — the qualification guest's line writer (user/qual/lib), sourced by
+# /etc/paxq/run and by tests/qualguest's one-write probe, so both print through the
+# same function.
+#
+# say WORD...: one `PAXQ v1 WORD...` line, the words joined by single spaces,
+# written by one printf (tests/qualguest's QG-one-write counts its write(2) calls).
+say() {
+    printf 'PAXQ v1 %s\n' "$*"
+}
