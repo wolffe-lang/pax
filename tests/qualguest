@@ -11,6 +11,11 @@
 # boots a probe image of its own: the runner's `say` under a ptrace tracer.
 # --tcg-leg adds the end row's take under TCG beside the --accel ones.
 #
+# For plant records only, never a green take: QG_ROWS names the rows to run
+# (only those print, and only their takes boot), and QG_GUEST names a guest
+# tools/mkqual built at an earlier commit, reused only when no build input has
+# changed since that commit (its manifest names it) and it still verifies.
+#
 # Every row prints `PASS <row>: …` or `FAIL <row>: …` at column 0 and the
 # suite goes on after a red row; it exits 1 when any row is red, 2 on a
 # usage error. A row whose inputs could not be made is red, never skipped.
@@ -36,8 +41,13 @@ ROWS='QG-manifest QG-identity QG-reproducible QG-seed-bound QG-seed-refused QG-s
 QG-one-write QG-verdict-notrun QG-verdict-pass QG-verdict-fail QG-verdict-budget QG-results-bytes QG-end-clean
 QG-clock QG-work-ext3'
 red=0
-pass() { printf 'PASS %s: %s\n' "$1" "$2"; }
-fail() { printf 'FAIL %s: %s\n' "$1" "$2"; red=1; }
+sel=" $(printf '%s ' ${QG_ROWS:-$ROWS})"
+want() { case $sel in *" $1 "*) return 0 ;; esac; return 1; }
+need() { local r; for r in "$@"; do want "$r" && return 0; done; return 1; }
+for r in ${QG_ROWS:-}; do case " $(printf '%s ' $ROWS)" in *" $r "*) ;; *) die "QG_ROWS names no row $r" ;; esac; done
+[ -z "${QG_ROWS:-}" ] || say "QG_ROWS: only$sel"
+pass() { want "$1" || return 0; printf 'PASS %s: %s\n' "$1" "$2"; }
+fail() { want "$1" || return 0; printf 'FAIL %s: %s\n' "$1" "$2"; red=1; }
 
 missing=
 for t in mkqual qual-verify qual-disk qual-run qual-judge; do
@@ -67,16 +77,29 @@ verdict() { printf '%s %s exit=%s' "$(vf "$1" class)" "$(vf "$1" reason)" "$(cat
 
 # --- the build (QG-manifest, QG-reproducible) ---------------------------
 head=$(git -C "$PAX_ROOT" rev-parse HEAD)
-built=0
-if "$PAX_ROOT/tools/mkqual" "$work/a" > "$work/mkqual-a.log" 2>&1; then
+built=0 A=$work/a M=
+if [ -n "${QG_GUEST:-}" ]; then
+    A=$(cd "$QG_GUEST" && pwd)
+    M=$(ls "$A"/pax-qual-*.manifest.json 2>/dev/null | head -n 1)
+    c0=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pax_commit"])' "$M" 2>/dev/null)
+    if [ -n "$c0" ] && git -C "$PAX_ROOT" diff --quiet "$c0" HEAD -- kernel boot user tools/lib.sh tools/mkqual \
+            tools/mkimage tools/mkinitramfs tools/build-kernel tools/fetch-wolf tools/fetch-limine tools/fetch-std \
+            tools/mkpelt tools/mkboreutils tools/mkpxg tools/mkdiskprobe tools/mkroots tools/mkdisktools tools/mkzone \
+        && "$PAX_ROOT/tools/qual-verify" "$M" > "$work/verify-reused.log" 2>&1; then
+        built=1
+        say "QG_GUEST: the guest built at $c0 (no build input changed since), verified"
+    else
+        say "QG_GUEST: $QG_GUEST is not this checkout's build, or does not verify"
+    fi
+elif "$PAX_ROOT/tools/mkqual" "$A" > "$work/mkqual-a.log" 2>&1; then
     built=1
+    M=$(ls "$A"/pax-qual-*.manifest.json 2>/dev/null | head -n 1)
 else
     tail -n 40 "$work/mkqual-a.log" | sed 's/^/  /'
 fi
-M=$(ls "$work"/a/pax-qual-*.manifest.json 2>/dev/null | head -n 1)
 [ -n "$M" ] || built=0
 ISO=${M%.manifest.json}.iso
-PAXEXT2=$work/a/host/paxext2
+PAXEXT2=$A/host/paxext2
 if [ "$built" = 0 ]; then
     for r in $ROWS; do fail "$r" "tools/mkqual did not build the guest (mkqual-a.log)"; done
     exit 1
@@ -96,14 +119,16 @@ grep -q '^qual-verify: FAIL iso' "$work/verify-longer.log" || why+=" no 'FAIL is
 
 # QG-reproducible: a clone of this commit, built elsewhere under another TZ, umask and locale.
 why=
-if git clone -q --no-hardlinks "$PAX_ROOT" "$work/tree-b" 2>"$work/clone-b.log" \
+if ! want QG-reproducible; then
+    :
+elif git clone -q --no-hardlinks "$PAX_ROOT" "$work/tree-b" 2>"$work/clone-b.log" \
     && git -C "$work/tree-b" checkout -q --detach "$head"; then
     # The fetched inputs are shared (each is held to its pin's digest); every build output is the clone's own.
     if ( cd "$work/tree-b" && umask 077 && TZ=Pacific/Kiritimati LC_ALL=C.UTF-8 PAX_BUILD="$work/build-b" \
             PAX_CACHE="$PAX_CACHE" tools/mkqual "$work/b" ) > "$work/mkqual-b.log" 2>&1; then
         for f in kernel.elf qual.cpio "$(basename "$ISO")" "$(basename "$M")"; do
             if [ ! -f "$work/b/$f" ]; then why+=" no second $f;"
-            elif ! cmp -s "$work/a/$f" "$work/b/$f"; then why+=" $f differs ($(sha256_of "$work/a/$f" | cut -c1-12) vs $(sha256_of "$work/b/$f" | cut -c1-12));"
+            elif ! cmp -s "$A/$f" "$work/b/$f"; then why+=" $f differs ($(sha256_of "$A/$f" | cut -c1-12) vs $(sha256_of "$work/b/$f" | cut -c1-12));"
             fi
         done
     else
@@ -154,48 +179,48 @@ take() {
     echo $? > "$rec.status"
 }
 T=$work/takes
-for fw in $fws; do take "hello-$fw" "$S/hello.img" --firmware "$fw"; done
-if [ "$tcgleg" = 1 ]; then
+for fw in $fws; do need QG-identity QG-seed-bound QG-verdict-pass QG-end-clean QG-clock QG-verdict-notrun && take "hello-$fw" "$S/hello.img" --firmware "$fw"; done
+if [ "$tcgleg" = 1 ] && need QG-end-clean; then
     "$PAX_ROOT/tools/qual-run" --manifest "$M" --seed "$S/hello2.img" --accel tcg --firmware bios \
         --deadline 300 "$T/hello-tcg" > "$T/hello-tcg.out" 2>&1
     echo $? > "$T/hello-tcg.status"
 fi
 fw1=${fws%% *}
-take exit3 "$S/exit3.img" --firmware "$fw1"
-take budget "$S/budget.img" --firmware "$fw1"
-take pattern "$S/pattern.img" --firmware "$fw1"
-take writeseed "$S/writeseed.img" --firmware "$fw1"
-take execseed "$S/execseed.img" --firmware "$fw1"
-take tools "$S/tools.img" --firmware "$fw1"
-take tamper "$S/tamper.img" --firmware "$fw1"
-take elftask "$S/elftask.img" --firmware "$fw1"
-take work "$S/work.img" --firmware "$fw1"
-take work-ext2 "$S/work.img" --firmware "$fw1" --work-disk ext2
-take noseed "$S/hello2.img" --firmware "$fw1" --control no-seed-disk
-take deadline "$S/hello2.img" --firmware "$fw1" --deadline 2
-take long "$S/long.img" --firmware "$fw1" --deadline 60
+need QG-verdict-fail && take exit3 "$S/exit3.img" --firmware "$fw1"
+need QG-verdict-budget && take budget "$S/budget.img" --firmware "$fw1"
+need QG-results-bytes && take pattern "$S/pattern.img" --firmware "$fw1"
+need QG-seed-readonly && take writeseed "$S/writeseed.img" --firmware "$fw1"
+need QG-seed-script && take execseed "$S/execseed.img" --firmware "$fw1"
+need QG-tools && take tools "$S/tools.img" --firmware "$fw1"
+need QG-seed-refused && take tamper "$S/tamper.img" --firmware "$fw1"
+need QG-seed-script && take elftask "$S/elftask.img" --firmware "$fw1"
+need QG-work-ext3 && take work "$S/work.img" --firmware "$fw1"
+need QG-work-ext3 && take work-ext2 "$S/work.img" --firmware "$fw1" --work-disk ext2
+need QG-verdict-notrun && take noseed "$S/hello2.img" --firmware "$fw1" --control no-seed-disk
+need QG-verdict-notrun && take deadline "$S/hello2.img" --firmware "$fw1" --deadline 2
+need QG-verdict-notrun && take long "$S/long.img" --firmware "$fw1" --deadline 60
 
 # --- QG-one-write's probe image -------------------------------------------
 P=$work/probe
 probe_ok=0
-if cc -O1 -static -no-pie -Wl,--build-id=none -o "$P/writes" "$D/writes.c" > "$P/cc.log" 2>&1 \
+if need QG-one-write QG-verdict-notrun && cc -O1 -static -no-pie -Wl,--build-id=none -o "$P/writes" "$D/writes.c" > "$P/cc.log" 2>&1 \
     && printf '/bin/writes /bin/sh /etc/say-probe\n' > "$P/pax-run" \
-    && python3 -I "$PAX_ROOT/tools/mkinitramfs" "$P/probe.cpio" "/bin/sh=$work/a/root/bin/sh:755" \
-        "/bin/writes=$P/writes:755" "/etc/paxq/lib=$work/a/root/etc/paxq/lib:644" "/etc/say-probe=$D/say-probe:644" \
+    && python3 -I "$PAX_ROOT/tools/mkinitramfs" "$P/probe.cpio" "/bin/sh=$A/root/bin/sh:755" \
+        "/bin/writes=$P/writes:755" "/etc/paxq/lib=$A/root/etc/paxq/lib:644" "/etc/say-probe=$D/say-probe:644" \
         "/etc/pax-run=$P/pax-run:644" /tmp/:1777 > "$P/cpio.log" 2>&1 \
     && "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs-quiet.conf" \
-        --add "$P/probe.cpio" initramfs.cpio "$work/a/kernel.elf" "$P/probe.iso" > "$P/iso.log" 2>&1; then
+        --add "$P/probe.cpio" initramfs.cpio "$A/kernel.elf" "$P/probe.iso" > "$P/iso.log" 2>&1; then
     probe_ok=1
     "$PAX_ROOT/tools/qemu-run" --accel "$accel" --timeout 120 --serial "$P/serial.log" "$P/probe.iso" -- -m 1G
     echo $? > "$P/status"
 fi
-take norunner "$S/hello2.img" --firmware "$fw1" --control unverified-iso --iso "$P/probe.iso"
+need QG-verdict-notrun && take norunner "$S/hello2.img" --firmware "$fw1" --control unverified-iso --iso "$P/probe.iso"
 
 # --- QG-identity's other kernel: this kernel with another commit in its slot ---
 other_ok=0
-if python3 -I - "$work/a/kernel.elf" "$work/other-kernel.elf" <<'PY' > "$work/other-kernel.log" 2>&1 \
+if need QG-identity && python3 -I - "$A/kernel.elf" "$work/other-kernel.elf" <<'PY' > "$work/other-kernel.log" 2>&1 \
     && "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs-quiet.conf" \
-        --add "$work/a/qual.cpio" initramfs.cpio "$work/other-kernel.elf" "$work/other.iso" >> "$work/other-kernel.log" 2>&1
+        --add "$A/qual.cpio" initramfs.cpio "$work/other-kernel.elf" "$work/other.iso" >> "$work/other-kernel.log" 2>&1
 import struct, sys
 blob = bytearray(open(sys.argv[1], 'rb').read())
 shoff, = struct.unpack_from('<Q', blob, 0x28)
