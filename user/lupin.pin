@@ -20,7 +20,7 @@
 #
 # The Rust is the tree's own (rust-toolchain.toml, 1.97.1); tools/mklupin
 # refuses another, and a missing musl target, and never installs one.
-# On kasumi it is built in a throwaway image made FROM px13-ubuntu with
+# On the reference desktop it is built in a throwaway image made FROM px13-ubuntu with
 # rustup inside it (notes/px57/rust/Containerfile); in CI the workflow
 # installs the channel and the target on the runner before the build.
 # px65 (2026-10-23) moves it to v0.1.56 (28547b4, release 421458363),
@@ -35,8 +35,8 @@
 # ET_EXEC, no PT_INTERP, no PT_DYNAMIC, no .interp or .dynamic), so PAX
 # takes THAT binary by digest, as it takes wolf (LUPIN_FROM=release):
 # the archive's sha256 and the binary's, each read twice (the API, two
-# downloads on kasumi). The tag build below stays for LUPIN_FROM=tag:
-# on kasumi it gave 804773f5… (7,584,968 bytes), the same size as the
+# downloads on the reference desktop). The tag build below stays for LUPIN_FROM=tag:
+# on the reference desktop it gave 804773f5… (7,584,968 bytes), the same size as the
 # release's c0ac0888… but not its bytes (1,177,061 differ), so the two
 # recipes are not one binary and the pin names the published one.
 # px123 (2026-11-11): v0.1.61 (a10cbe57), the release's musl archive and binary, their

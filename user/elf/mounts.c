@@ -6,7 +6,7 @@
 
      mounts init        (the guest's pid 1 only) mount /proc, /sys, /dev
                         and /tmp as a distribution's init does (the
-                        flags kasumi's systemd gives them, measured in
+                        flags the reference desktop's systemd gives them, measured in
                         its mountinfo: proc and sysfs
                         nosuid,nodev,noexec,relatime; devtmpfs nosuid,
                         mode=755; a tmpfs nosuid,nodev, as its /run and

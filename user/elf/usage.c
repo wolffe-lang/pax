@@ -21,7 +21,7 @@
  * largest resident set, the SIGCHLD rule), wait4(2), fork(2) (a child's
  * usage starts at zero), execve(2), POSIX.1-2024 (XSH getrusage,
  * sys/resource.h, sched_yield) and black-box Linux (notes/px88/linux/:
- * the exploration probe's numbers on hasu's kernel). No C library's or
+ * the exploration probe's numbers on the KVM host's kernel). No C library's or
  * kernel's source was read. Written for this lane. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -137,7 +137,7 @@ static void maxrss_rows(void) {
     touch(p, 64 << 20);
     long b1 = get(RUSAGE_SELF).ru_maxrss;
     /* Linux counts resident pages approximately (64 MiB touched read as
-     * 64700 KiB more on hasu's 7.2.4, notes/px88/linux/): 4 MiB each way */
+     * 64700 KiB more on the KVM host's 7.2.4, notes/px88/linux/): 4 MiB each way */
     say("maxrss: 64 MiB touched: at least 60 MiB %s, at most 68 MiB above the start %s\n", yes(b1 >= 61440),
         yes(b1 <= b0 + 69632));
     free(p);
