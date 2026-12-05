@@ -1,5 +1,5 @@
 #!/bin/bash
-# px106: Ubuntu 24.04's login, su, sudo and passwd, black-box, inside a
+# pax#324: Ubuntu 24.04's login, su, sudo and passwd, black-box, inside a
 # THROWAWAY container (localhost/px106-auth:1, notes/px106/Containerfile:
 # the stock packages, no network) as the container's root, with the
 # accounts made in that container only. Nothing of them is read but what
@@ -20,7 +20,7 @@
 # terminal showed), .tty.rc, .times (linux-tty --times), .shadow (the file
 # after), sudo.log, and stdin.txt (sudo -S and su with no terminal).
 #
-# The PAM configuration is px103's "bare" one: the lines naming pam_env,
+# The PAM configuration is pax#311's "bare" one: the lines naming pam_env,
 # pam_umask, pam_limits, pam_mail, pam_motd, pam_lastlog, pam_loginuid and
 # pam_keyinit removed (a configuration change measured by its effect; no
 # module is read) and /etc/environment emptied, since PAX has no PAM.
@@ -40,8 +40,8 @@ trap 'chmod -R a+rX "$out" 2>/dev/null' EXIT
 for u in $(awk -F: '$3 == 1000 || $3 == 990 || $3 == 1001 { print $1 }' /etc/passwd); do userdel -r "$u" >/dev/null 2>&1; done
 for g in $(awk -F: '$3 == 1000 || $3 == 990 || $3 == 1001 || $3 == 2000 { print $1 }' /etc/group); do groupdel "$g" >/dev/null 2>&1; done
 cp "$in/pelt" /usr/bin/pelt; chmod 755 /usr/bin/pelt
-# px97e (the stick's tree, whose pelt is pelt's trunk): pelt's trunk starts friendly (pelt ruling #126 R-F-1),
-# drawing `root@pax ~# ` where these sessions wait for `$ `, the prompt px106's recordings hold, and login and su
+# pax#302 (the stick's tree, whose pelt is pelt's trunk): pelt's trunk starts friendly,
+# drawing `root@pax ~# ` where these sessions wait for `$ `, the prompt pax#324's recordings hold, and login and su
 # hand the shell no ENV. Invoked under the name sh it starts plain (pelt's friendly_by_default), so every
 # account's shell here, and the pw and admin sessions' program, is pelt as /opt/pelt/sh, the path the PAX
 # images use too (P1 holds the two byte-identical, and the login session prints $SHELL).
@@ -55,7 +55,7 @@ mkdir -p /srv/lobo; chown 990:990 /srv/lobo
 while IFS=: read -r n f _; do [ "$f" = '!' ] || usermod -p "$f" "$n"; done < "$in/shadow.txt"
 for f in /etc/pam.d/*; do sed -i -E '/pam_(env|umask|limits|mail|motd|lastlog|loginuid|keyinit)\.so/d' "$f"; done
 : > /etc/environment
-# R-px106-6 (B3): the admin session runs on each side's own shipped policy, Ubuntu's stock
+# The admin session runs on each side's own shipped policy, Ubuntu's stock
 # /etc/sudoers (kept here before the sessions' policy replaces it) and PAX's user/sudo/sudoers.
 cp /etc/sudoers /root/sudoers.stock
 cp "$in/sudoers" /etc/sudoers; chown 0:0 /etc/sudoers; chmod 0440 /etc/sudoers
@@ -71,8 +71,8 @@ cp /etc/shadow /root/shadow.start
   grep -E '^(root|pax|lobo|bob):' /etc/passwd; } > "$out/setup.txt"
 session() { # name program
     local s=$1 prog=$2
-    # admin (R-px106-6, B3): pax in group sudo, the side's own shipped policy; login-trap
-    # (R-px106-9): pax in sudo too, locked, so only root and sudo's members open the door.
+    # admin: pax in group sudo, the side's own shipped policy; login-trap
+    # pax in sudo too, locked, so only root and sudo's members open the door.
     [ "$s" != login-trap ] || usermod -aG sudo pax
     if [ "$s" = admin ]; then
         usermod -aG sudo pax
@@ -125,10 +125,10 @@ IN=/root/in-empty row sudo-S-eof 'sudo -S -k id -u'
 IN=/root/in-empty row sudo-no-tty 'sudo -k id -u'
 IN=/root/in-empty row sudo-n 'sudo -n -k id -u'
 IN=/root/in-right row sudo-S-prompt "sudo -S -k -p 'pw for %p as %U on %h: ' id -u"
-# px115: a record another holder of the parent's pid left. sudoers_timestamp(5): a record made with no
+# pax#337: a record another holder of the parent's pid left. sudoers_timestamp(5): a record made with no
 # terminal names its parent by pid and by start time. Planted as root in PAX's record format
 # (/var/run/sudo/ts/UID, root's with the caller's group, 0600) for the very parent that then runs
-# `sudo -n` as bob: once with no start time (the kind PAX's sudo wrote before px115), once with a start
+# `sudo -n` as bob: once with no start time (the kind PAX's sudo wrote before pax#337), once with a start
 # time a tick before the parent's own. Neither is this parent's, so sudo asks. Ubuntu's sudo keeps its
 # records in a file named for the user, finds none, and asks the same. The line after the sudo makes
 # bash fork it (a last command is exec'd in bash's place), so the planted parent is sudo's parent.
@@ -142,10 +142,10 @@ echo "=== ROW sudo-n-pid-reused"
     st=$?; exit $st' < /root/in-empty > /root/o 2> /root/e); echo "--- rc $?"
 echo "--- stdout"; cat /root/o; echo "--- stderr"; cat /root/e
 rm -f /var/run/sudo/ts/1001
-# px119: a record an earlier session on the same terminal left. sudoers_timestamp(5): a record made on
+# pax#345: a record an earlier session on the same terminal left. sudoers_timestamp(5): a record made on
 # a terminal keeps the session leader's start time. Inside script(1)'s pseudo-terminal (a session of its
 # own, the terminal its controlling one), root plants two records for bob in PAX's format for this very
-# terminal and session: one in the form before px119 (no start time), one with a start time a tick before
+# terminal and session: one in the form before pax#345 (no start time), one with a start time a tick before
 # the leader's own (a reused pid's). Then `sudo -n` runs as bob in that session. Neither record is this
 # session's leader's, so sudo asks; Ubuntu's sudo keeps its records in a file named for the user, finds
 # none, and asks the same. The line after the sudo makes bash fork it, so the leader is not sudo.
@@ -162,7 +162,7 @@ echo "=== ROW sudo-n-tty-reused"
 (sleep 2) | (cd / && env -i TERM=linux PATH=/usr/bin:/bin script -qfec '/bin/bash /root/tty-reused.sh' /dev/null) > /root/o 2>&1; echo "--- rc $?"
 echo "--- the terminal"; tr -d '\r' < /root/o
 rm -f /var/run/sudo/ts/1001
-# px115: `sudo -k -S` with a record fresh for the same parent and session still reads the password's
+# pax#337: `sudo -k -S` with a record fresh for the same parent and session still reads the password's
 # line from standard input, and the command gets what follows it byte for byte (the form an ssh
 # client's `printf PASSWORD | ssh HOST "sudo -k -S ..."` relies on).
 printf '%s\n%s\n%s\n' "$bobpw" "$bobpw" 'px115-data-line' > /root/in-twice

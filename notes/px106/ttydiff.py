@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ttydiff.py — px106: hold one typed session's transcript to another.
+"""ttydiff.py — pax#324: hold one typed session's transcript to another.
 
     ttydiff.py A B [--named NAMED SESSION] [--cut TEXT] [--mask-tty]
 

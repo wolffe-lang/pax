@@ -1,4 +1,4 @@
-/* px46: a probe shell. su(1) runs it as the target's shell (or by -s);
+/* pax#65: a probe shell. su(1) runs it as the target's shell (or by -s);
  * it prints what it was given and who it is, one fact a line, and exits
  * with the status named by PX46_STATUS (default 0). Written for this lane. */
 #define _GNU_SOURCE
