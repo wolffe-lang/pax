@@ -521,7 +521,7 @@ def qemu_args(d, vars_fd, stick):
           # firmware makes the option for the device and boots its
           # removable-media path; PAX writes no boot entry. Left to itself
           # with boot 1's variable store, OVMF went to its UEFI shell
-          # (notes/px78/seen-red/boot2-no-bootorder-uefi-shell.png).
+          # (pax#245's notes).
           + ('' if stick else ',bootindex=0')]
     return a
 

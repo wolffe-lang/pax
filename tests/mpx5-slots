@@ -113,7 +113,7 @@ memory_of() {
 }
 quiet_of() { case $1 in switch|herd) echo 1 ;; *) echo 0 ;; esac; }
 # A yield among 16 processes, at most this many lone yields (measured,
-# notes/px126-process-slots.md §6), in the native tier.
+# pax#361's notes §6), in the native tier.
 SWITCH_ALONE=10
 # From native to release the lone yield (the call alone) shrinks far more than
 # a yield among 16 (one host: 213 to 83 ns alone, 1,179 to 846 ns among 16),

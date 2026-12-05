@@ -141,7 +141,7 @@ def job_steps(job):
 
 def step_floors(job):
     """pax#367 (trunk's cancelled runs of 2026-11-11): mpx3-shell and mpx5-pelt, step by step, per
-    tier, from their attempts in shell-pelt.json (notes/px122/measure/runs.py). Each named step's
+    tier, from their attempts in shell-pelt.json (pax#367's notes). Each named step's
     floor is its peak over the tier's attempts where it completed or was cut at the limit (a cut
     step is a lower bound, which can only raise the floor); a step that failed is a red of its own,
     never a sample; a step the tier skips costs nothing. The job's floor is its named steps' sum and

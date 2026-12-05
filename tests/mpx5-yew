@@ -4,7 +4,7 @@
 # terminal, asked by a probe (user/termwolf), and the editor itself typed
 # a session as `pax`. Every row is held to the same static binaries on a
 # Linux pseudo-terminal in a throwaway container (tools/linux-tree), run
-# live, except where the gap table (notes/px58-yew-on-pax.md §D) names
+# live, except where the gap table (pax#111's notes §D) names
 # PAX's answer: those rows hold PAX to that answer.
 #
 #   tests/mpx5-yew [--images DIR | --no-boot | --only build | --only linux --images DIR | --only pointer --images DIR]
@@ -51,7 +51,7 @@
 #      PgDn, Insert and Delete, (pax#117) the function keys, the modified
 #      arrows and editing keys, Shift's and Ctrl's function keys, left
 #      Alt as ESC, right Alt, and the keys the VT gives nothing for. The
-#      measured VT's bytes (notes/px59/vt2.rows) are used except for bare
+#      measured VT's bytes (pax#117's notes) are used except for bare
 #      Alt+Left/Right (xterm's application chords) and Alt+Shift+a, which
 #      sends ESC A.
 #   Y4 the session byte-identical to the container's, yew's frames and
@@ -83,7 +83,7 @@
 #
 # The session's keys inside yew are `^~` steps (no prompt to wait for):
 # PAX_YEW_PAUSE seconds apart on PAX (default 6: yew's start under TCG,
-# measured in notes/px58), tools/linux-tty's 1.5 s in the container.
+# measured in pax#111's notes), tools/linux-tty's 1.5 s in the container.
 #
 # --only colours --images DIR runs the keyword SGR, default foreground and
 # keyboard guards; --only ssh --images DIR uses the existing SSH network rig.
@@ -371,7 +371,7 @@ def records(path):
         out.append(cur)
     return out
 pax, lin, who = records(sys.argv[1]), records(sys.argv[2]), sys.argv[3]
-# The gap table's divergent rows (notes/px58-yew-on-pax.md §D): a record
+# The gap table's divergent rows (pax#111's notes §D): a record
 # that starts so is PAX's own answer, not Linux's pseudo-terminal's.
 named = {
     b"B: cflag kept:": b"B: cflag kept: CS6 CS7 CSTOPB CREAD PARENB PARODD HUPCL CLOCAL CMSPAR CRTSCTS\r",

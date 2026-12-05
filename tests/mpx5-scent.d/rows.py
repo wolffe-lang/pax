@@ -14,7 +14,7 @@ caller reads the output), 2 on a usage error.
 What a row holds, and from where (no row is read from scent's output):
   - GNU grep 3.12's answer (`--disable-perl-regexp`, the C locale) for
     every option the contract names: what the pinned build prints, run as
-    a black box on the same fixture (notes/px64/gnu-rows.sh records it),
+    a black box on the same fixture (pax#137's notes records it),
     and what its manual says it prints;
   - scent's three published answers (its README, the table):
     scent's, which differ from GNU's by decision;

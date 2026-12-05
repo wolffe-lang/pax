@@ -5,7 +5,7 @@
 
 Each NAME is a boot, TIER-LEG-ACCEL-CONFIG, under DIR/boots/NAME (serial.log,
 rc). The probes' lines are read from the serial log and held to the contract
-(notes/dw02-the-entropy-contract.md, section 3):
+(pax#407's notes, section 3):
 
   ready   the source is RDRAND and healthy: every valid flag set and both
           devices answer what was asked;

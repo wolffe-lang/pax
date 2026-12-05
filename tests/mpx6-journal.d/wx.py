@@ -3,7 +3,7 @@
 
     wx.py --kernel KMAIN_JOURNAL_WX.elf [--firmware bios|uefi] OUT
 
-notes/w1-reservation.md says what each row holds. The disks, made here by
+pax#603's notes says what each row holds. The disks, made here by
 pinned mke2fs through tools/e2fs (as fail-closed.py makes its own): A
 (label wxA), the 4 KiB extent profile kernel/ext2 reads (filetype and extent,
 sparse_super and large_file, has_journal, 256-byte inodes, no flex_bg) in 66
@@ -13,7 +13,7 @@ rows end aborted. The guest prints one line of facts a row (`WX <row>
 key=value ...`); this script judges them, then holds A and B, which the guest
 closed and let go, to pinned e2fsck -fn. WX-closed also reads the source:
 no kernel file but the test kernel and the modules that define them names the
-reservation's calls or the replay preflight's (notes/w1-replay.md).
+reservation's calls or the replay preflight's (pax#618's notes).
 
 Prints `PASS <row> ...` or `FAIL <row> ...` at column 0, one a row. Exit 0
 when every row held, 1 otherwise.

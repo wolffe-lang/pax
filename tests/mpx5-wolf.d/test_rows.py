@@ -15,7 +15,7 @@ CHECK = ROOT / "tests/mpx5-wolf.d/rows.py"
 # tests/mpx5-wolf at that pin (pax#289's recording script): a pin move
 # moves the witness and these recordings with it. pax#377: the pin moved to
 # 0.2.39; the sessions are the PAX side of tests/mpx5-wolf at that pin, cut
-# as pax#289's rec.sh cuts them (notes/px123/wolf-pax-{root,user}.tty).
+# as pax#289's rec.sh cuts them (pax#366's notes).
 class Rows(unittest.TestCase):
     def run_case(self, text, user="root"):
         with tempfile.TemporaryDirectory(prefix="px60-rows-") as d:

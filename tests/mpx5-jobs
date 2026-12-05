@@ -7,7 +7,7 @@
 # a user, by this lane's probe (user/elf/jobs.c, tools/mkjobs) and by a
 # typed job-control session in a distribution's static Almquist shell
 # (Ubuntu 24.04's busybox-static, `sh -i`: tools/fetch-busybox; the
-# contract's static dash is packaged nowhere: notes/px48-job-control.md).
+# contract's static dash is packaged nowhere: pax#72's notes).
 #
 #   tests/mpx5-jobs [--images DIR | --no-boot | --only build | --only linux --images DIR]
 #                   [--firmware bios|uefi|both] [--tier native|release|both]
@@ -97,8 +97,8 @@
 # a pseudo-terminal.
 #
 # **The Linux sides.** Real root: the reference desktop's own kernel image under QEMU
-# with notes/px48/vmjob.c as pid 1 running each program on a fresh
-# pseudo-terminal as its session leader (notes/px48/linux-vm.sh),
+# with pax#72's notes as pid 1 running each program on a fresh
+# pseudo-terminal as its session leader (pax#72's notes),
 # recorded and committed (tests/mpx5-jobs.d/linux/*.tty, vm-*.meta):
 # the root rows' only reference (a rootless container is no reference
 # for what root may do). A user's rows also in a throwaway container,
@@ -148,7 +148,7 @@
 #      nothing left to run`, `halt`, held halted.
 #   J8 pax#81: fds as root and as 1000:1000, byte-identical to real root's
 #      recordings (tests/mpx5-jobs.d/linux/fds.tty, fds-user.tty: the
-#      guest's notes/px50/vmjob.c, pax#77's with `/` made root's 0755 as
+#      guest's pax#81's notes, pax#77's with `/` made root's 0755 as
 #      PAX's is), the user's to the container's too (J3, its /sys
 #      mounted); its J4 witness asks rows root's run and a user's answer
 #      differently (root's 0644 file reopened for writing through its
@@ -156,7 +156,7 @@
 #      link, an entry followed, fdinfo's append flag). pax#87: an
 #      EFD_SEMAPHORE eventfd's fdinfo (pax#82) and fdtab's N section,
 #      /dev/stdin, stdout and stderr as links to /proc/self/fd/N (pax#83;
-#      the guest's links made at its start, notes/px52/vmjob.c, as a
+#      the guest's links made at its start, pax#87's notes, as a
 #      distribution's boot makes them: devtmpfs has none); its witness
 #      the semaphore's read, the stdin link, the truncating reopen, and
 #      the reopen of root's file by /dev/stdin, 0 to root, EACCES to a
@@ -221,7 +221,7 @@
 #      replace it: this row observes the latter, not exec entry.
 #   J12 pax#105 (pax#95, #96): execs and execs-user, xsh and xsh-user (the
 #      typed sessions) byte-identical to real root's recordings
-#      (tests/mpx5-jobs.d/linux/execs*.tty, xsh*.tty: notes/px52/vmjob.c's
+#      (tests/mpx5-jobs.d/linux/execs*.tty, xsh*.tty: pax#87's notes'
 #      guest, the image's own archive), the user's to the container's too
 #      (J3); its J4 witness: who it runs as, a copy written since boot
 #      run, the page rewritten in place run, the unlinked copy run by its
@@ -231,7 +231,7 @@
 #      numbered line.
 #   J13 pax#110: eds and eds-user, hostq and hostq-user byte-identical to
 #      real root's recordings (tests/mpx5-jobs.d/linux/eds*.tty,
-#      hostq*.tty: notes/px52/vmjob.c's guest, the image's own archive),
+#      hostq*.tty: pax#87's notes' guest, the image's own archive),
 #      the user's to the container's too (J3), but for the lines that
 #      start with `~`, which are PAX's own and left out of both
 #      comparisons by name: the monotonic clock's grain (`~N:`: PAX's
@@ -252,7 +252,7 @@
 #      descriptor's F_GETFD 0 then 1.
 #   J7 pax#77: gaps as root and as 1000:1000, byte-identical to real root's
 #      recordings (tests/mpx5-jobs.d/linux/gaps.tty, gaps-user.tty: the
-#      guest's notes/px49/vmjob.c, which brings the loopback up and
+#      guest's pax#77's notes, which brings the loopback up and
 #      mounts /sys first), the user's to the container's too (J3); its
 #      J4 witness asks rows a user's run and root's answer differently
 #      (TIOCSTI on its own terminal, the accepted end's owner under

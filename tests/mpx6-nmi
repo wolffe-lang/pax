@@ -46,7 +46,7 @@
 # /dev/kvm its rows are skipped, each by name, and counted. N2 runs under
 # either. On the tree before pax#252's fix every N1 row before apic.start
 # resets, every later one is a `PANIC nmi`, and every N2 row resets
-# (notes/px77d, the rows seen red).
+# (pax#252's notes, the rows seen red).
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 tier=${PAX_NMI_TIER:-native} firmware=${PAX_NMI_FIRMWARE:-both}

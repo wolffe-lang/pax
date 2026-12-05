@@ -57,7 +57,7 @@
 #      on a closed fd 2`, and nothing else written by it, and `exit 14`
 #      (it says so and exits 14 only when all three came back -14,
 #      Linux's EFAULT, the close 0 and the closed fd's write -9, EBADF;
-#      drift from the contract, argued in notes/px09-user-mode.md §2).
+#      drift from the contract, argued in pax#12's notes §2).
 #   U5 two at once: spin1 and spin2 run together, each writing `spinN:
 #      begin` and `spinN: end` around a busy loop with no system call in
 #      it, and keeping a mark of its own in %r12 and on its own stack

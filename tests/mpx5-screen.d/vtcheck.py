@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """tests/mpx5-screen's VT rows (pax#117): tools/screen-ref, the reference PAX's
 screen is held to pixel for pixel, held in turn to a Linux VT, class by
-class. vtcases.py is what each of pax#117's two VT probes sent (notes/px59/
+class. vtcases.py is what each of pax#117's two VT probes sent (pax#117's notes
 vtprobe.c, vtprobe2.c, one boot each); vt.rows and vt2.rows are what the
 VT showed (/dev/vcsa1: every cell and the cursor) and answered, measured
-twice each on the reference desktop's own kernel's VT under QEMU (notes/px59). Each
+twice each on the reference desktop's own kernel's VT under QEMU (pax#117's notes). Each
 probe is replayed through screen-ref's terminal at the VT's 80 x 25 and
 every snapshot compared with the VT's: all 2,000 cells (the VT's VGA
 attribute translated to the PC palette's order), the cursor, each
 query's answer. A case listed in NAMED is PAX's own answer by name (the
-gap table, notes/px59-the-console-for-an-editor.md); it must still
+gap table, pax#117's notes); it must still
 differ from the VT's, so a class that comes to be served is seen.
 Prints one line a case and a count; exit 0 when every case held."""
 import pathlib

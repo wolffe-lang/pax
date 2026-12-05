@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
         print('PASS I-account-games-'+game+': named user, uid/gid 1000, in group sudo (27), root shell unchanged, payload omitted, complete game and engine source on yes')
     assert {str(x):x.read_bytes() for x in s.rglob('*') if x.is_file()}==before
     # pax#332 (pax#329): a source holding what a live system writes while it runs (the census,
-    # notes/px114/census.txt): the prepared tree, its attrs and the manifest it is installed with
+    # pax#332's notes): the prepared tree, its attrs and the manifest it is installed with
     # hold none of it; package state under /var/lib is carried.
     runtime=['/var/lib/dhcp/pax.lease','/etc/resolv.conf','/.sh_history','/.local/share/lope/store','/var/log/sudo.log','/Trash/files/x']
     for rel in runtime+['/var/lib/pkg/db']:

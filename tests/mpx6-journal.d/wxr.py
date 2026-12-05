@@ -3,7 +3,7 @@
 
     wxr.py --kernel KMAIN_JOURNAL_WX.elf [--firmware bios|uefi] OUT
 
-notes/w1-replay.md says what each row holds. Every case is a volume of the 4 KiB
+pax#618's notes says what each row holds. Every case is a volume of the 4 KiB
 extent profile made by pinned mke2fs through tools/e2fs (wx.py's options), whose
 journal tools/mkjournal writes: a copy recovered by pinned `e2fsck -fy` is the
 reference. The test kernel boots on the case's disk alone (labelled wxR?),
@@ -424,7 +424,7 @@ class Rows:
                                                      "commit", "recover"], LAYOUT),
             # a journal past the preflight's bound: kernel/ext2's size check, before the scan
             ("layout-big", big, [start, "tx", f"write {gb1} a1", "commit", "recover"], BIG)])
-        # #604 (notes/ext3-replay.md): a DELETED tag is replayed like any other, as e2fsck -fy and fsck.ext2 both
+        # #604 (pax#626's notes): a DELETED tag is replayed like any other, as e2fsck -fy and fsck.ext2 both
         # replay it, on both profiles; this row's witness changed from a refusal.
         deleted = img("deleted")
         self.mkjournal(deleted, [start, "tx", f"write {b1} a1", "tagflags 4", f"write {b2} a2", "commit", "recover"],

@@ -48,7 +48,7 @@ against 2.8), so a bound on the raw figure held on one host and not the next.
      C9, C10 and C11 are stated under KVM and SKIPPED by name under TCG.
 
 The bounds sit between the trunk the rows were written at and the fix they hold, on both hosts'
-tables (selftest/, notes/px129-console-speed.md): each about 1.3 times or more from both under KVM.
+tables (selftest/, pax#379's notes): each about 1.3 times or more from both under KVM.
 The KVM figures are the CPU's alone (QEMU's framebuffer is host memory); a slower framebuffer only
 adds to what each cell drawn costs, which is what the rows hold down. Under TCG the CPU's unit is
 the host's own speed (a chain of multiplies translates to one) while the kernel's memory accesses go

@@ -14,7 +14,7 @@ initramfs whose run list is, in order:
          `pax-install: inventory: io`);
        - `reboot`, then `poweroff` (FULL's probe/reboot under both names):
          I-user-reboot wants each refusal as Linux's tools say it, measured
-         black-box as uid 1000 (notes/px87/linux/reboot-as-user.log:
+         black-box as uid 1000 (pax#272's notes:
          `reboot: Operation not permitted`, `poweroff: Operation not
          permitted`), each status 1, and the machine still up after both
          (pax#265: reboot said nothing);

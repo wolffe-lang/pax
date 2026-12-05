@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     assert not (w/'bad-copy').exists()
     print('PASS I-lost-found: recovered files refused before staging')
     # pax#332 (pax#329): what a live system writes while it runs is never an install's. The census
-    # (notes/px114/census.txt): kernel/dhcp's lease in /var/lib/dhcp and /etc/resolv.conf; root's
+    # (pax#332's notes): kernel/dhcp's lease in /var/lib/dhcp and /etc/resolv.conf; root's
     # files at the top of the tree (its home is /: pelt's history, lope's store); sudo's log.
     # Beside them, the neighbours each rule must leave alone. Each row prints PASS or FAIL by name.
     rt=w/'runtime'; failed=[]

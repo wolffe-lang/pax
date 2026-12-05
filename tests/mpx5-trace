@@ -55,7 +55,7 @@ case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 need python3
 
 # (tgkill-ended and tgkill-traced are not here: Linux's own answer for a thread
-# just joined is a race, notes/px102/stops.txt.)
+# just joined is a race, pax#309's notes.)
 MODES="stops regs step core exec syscall notify notify-syscall errors detach-exit exitkill fork-event vfork-event vfork-order clone-event attach seize replace-signal seize-fork fault-handler untraced-db fault-segv fault-ill fault-fpe fault-pass group-exit group-exit-event exec-thread tracer-thread traceme-thread blocked-read blocked-sleep blocked-futex blocked-restart blocked-eintr blocked-timed-futex blocked-timed-recv blocked-sigsuspend blocked-order memory conc tasks regs2 regs2-limits perm"
 work=$PAX_BUILD/mpx5-trace
 runs=$PAX_BUILD/mpx5-trace-runs.txt

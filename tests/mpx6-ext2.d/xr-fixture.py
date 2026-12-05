@@ -54,7 +54,7 @@ EPOCH = "1700000000"
 BS = 4096
 MAGIC = 0xF30A
 MKJOURNAL = Path(__file__).resolve().parents[2] / "tools/mkjournal"
-# The J cases an ext4 mount recovers (notes/ext4-recovery.md) rather than refuses.
+# The J cases an ext4 mount recovers (pax#645's notes) rather than refuses.
 J_RECOVERS = ("needs_recovery", "s_start")
 # XR-rootlog's /small as RL's log writes it: the length of R's own /small.
 LOGGED_SMALL = b"read from the journal.\n"
@@ -652,7 +652,7 @@ def make(args):
         mode = re.search(r"\bMode:\s*(\d+)", tools.debugfs(image, "stat /bin/xr-probe", "R-probe-mode").stdout.decode())
         need(mode and int(mode[1], 8) & 0o111, f"R: the probe is not executable on the image (mode {mode and mode[1]})")
         manifest["R"] = rec
-        # RL: R with a committed log (notes/ext4-recovery.md's XR-rootlog): one transaction holding /small's one
+        # RL: R with a committed log (pax#645's notes' XR-rootlog): one transaction holding /small's one
         # block as it is with LOGGED_SMALL at its start; tools/mkjournal sets needs_recovery
         small = rec["files"]["small"]
         need(small["bytes"] == len(LOGGED_SMALL), f"R: /small is {small['bytes']} bytes, not {len(LOGGED_SMALL)}")

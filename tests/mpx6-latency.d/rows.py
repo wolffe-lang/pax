@@ -67,7 +67,7 @@ import sys
 from pathlib import Path
 
 # The guarded loads: the worst of the measurement table that a user can
-# cause at will whose fix has landed (notes/px131-long-kernel-paths.md):
+# cause at will whose fix has landed (pax#399's notes):
 # munmap of a terabyte where nothing is mapped, getrandom of 8 MiB and a
 # read of 8 MiB of /proc/self/mem.
 def guard(mib):

@@ -85,7 +85,7 @@
 # cannot carry, a symbolic link or a socket's name, is made at run time
 # by the user who is to own it); the reference is real root's Linux
 # booted with the same archive and the four protected settings written
-# to 1 first (notes/px44/linux-vm.sh: "vm-protected"):
+# to 1 first (pax#61's notes: "vm-protected"):
 #
 #   - chk: 339 lines (264 before; its first 263 the same bytes): write
 #     and search of the directory for mkdir, symlink, link, bind,
@@ -114,7 +114,7 @@
 # pax#64, the fifth lane: processes and root's things. Six sessions in an
 # image of their own (/bin/rights, /bin/sig, /bin/priv, /bin/as, /t/,
 # /t/sig/ and /t/priv/ 0777); the reference is real root's Linux booted
-# with the same archive, the protected settings on (notes/px45/linux-vm.sh,
+# with the same archive, the protected settings on (pax#64's notes,
 # vm-protected), and for sig and priv pax#46's own vm-protected recording,
 # which that boot reproduced to the byte:
 #
@@ -150,12 +150,12 @@
 # **The reference is a recording, and each row says which.** Root's
 # rows are compared with the real root of a Linux kernel booted under
 # QEMU with the program a child of pid 1 (the `vm` root of
-# notes/px38-the-users.md: every capability, the initial user
+# pax#46's notes: every capability, the initial user
 # namespace); a rootless container's root is not a reference for what
 # root may do, and is not used. The user's rows are compared with the
 # same boot after `as 1000 1000` (a rootless container as uid 1000
-# agrees, notes/px39-the-credentials.md). The recordings were taken on
-# the reference desktop (Linux 7.2.8, notes/px39/linux-vm.sh, and notes/px42/linux-vm.sh for
+# agrees, pax#52's notes). The recordings were taken on
+# the reference desktop (Linux 7.2.8, pax#52's notes, and pax#57's notes for
 # pax#57's sessions: vm-own.meta, vm-image.meta; tests/mpx5-users.d/linux/
 # vm.meta holds the digests) and `linux/cred.txt` is, to the byte, the
 # `cred` section of pax#46's notes/px38/linux/vm.txt (U0 checks it).
@@ -172,7 +172,7 @@
 #
 # `--bin DIR`: the programs already built (tools/mkcred's nine) — for a
 # host whose own libc they must not be built with: build them in a
-# container (notes/px42/build.sh) and pass the directory. `--bore DIR`:
+# container (pax#57's notes) and pass the directory. `--bore DIR`:
 # boreutils' `ls` already built (tools/mkboreutils), the same way.
 #
 # Images, per tier: one a session (the five programs, /etc/pax-run),

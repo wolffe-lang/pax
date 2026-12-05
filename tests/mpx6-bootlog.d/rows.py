@@ -661,7 +661,7 @@ def rows_record(fw, cpio_rec):
     img.unlink()
 
 
-# The display shapes that gave a black hand-off in QEMU (notes/px118-boot-diagnosis.md
+# The display shapes that gave a black hand-off in QEMU (pax#344's notes
 # section 8), and one control: (row, what, Limine's resolution line or '', QEMU's display options,
 # what the marks line's framebuffer part must be (a regular expression), refused or not).
 SHAPES = {

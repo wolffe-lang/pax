@@ -44,7 +44,7 @@
 #       and e2fsck -fn clean; the tree (tools/e2tree, every field) is the
 #       one e2fsck -fy's own replay of a copy gives.
 #   J4  the replay is e2fsck's, on journals tools/mkjournal writes (the
-#       cases of notes/px68/oracle.sh: committed; revoked, with and
+#       cases of pax#163's notes: committed; revoked, with and
 #       without the revoke feature; revoked in its own transaction;
 #       revoked and logged again; escaped; a torn commit; never committed;
 #       a log that wraps; two committed and one open; empty): the blocks
@@ -98,7 +98,7 @@
 #       Large-volume cuts run both before and after committed block reuse.
 #       Plain ext2 keeps its existing no-flush answers with an explicit warning.
 #
-#   WX  W1's reservation rows (notes/w1-reservation.md): wx.py boots
+#   WX  W1's reservation rows (pax#603's notes): wx.py boots
 #       kmain_journal_wx, a white-box test kernel, on four disks it makes
 #       with pinned mke2fs (the 4 KiB extent profile in 66 groups, a plain
 #       ext3, two small extent volumes) and judges each operation's
@@ -108,7 +108,7 @@
 #       WX-guard-newfree, WX-global-cache, WX-peak, WX-legacy, WX-token,
 #       WX-incomplete-commit, WX-unplanned); after J11 on every tier and
 #       firmware, or alone with --only wx.
-#   WXR the extent journal's replay rows (notes/w1-replay.md): wxr.py boots
+#   WXR the extent journal's replay rows (pax#618's notes): wxr.py boots
 #       the same test kernel on one disk at a time, volumes of the extent
 #       profile whose journals tools/mkjournal writes, each held to pinned
 #       e2fsck -fy's recovery of a copy and to QEMU's request trace (WX-rp-
@@ -153,7 +153,7 @@
 #       volume as vdb through a disk that counts its writes and FLUSHes.
 #       Each case is the pinned mke2fs's ext3 volume with a log
 #       tools/mkjournal writes; a copy replayed by the pinned e2fsck -fy is
-#       the reference (notes/ext3-replay.md, row by row). JP-recover-time's
+#       the reference (pax#626's notes, row by row). JP-recover-time's
 #       time is judged only with PAX_JR_TIME=1, on a timed block, in a
 #       paired take: the base kernel against this tree's. With --only jr,
 #       PAX_JR_BASE_SRC names a checkout of the base commit; its own
@@ -162,7 +162,7 @@
 #       (PAX_JR_RECOVER=aa boots the base kernel in both arms). After the
 #       WXR rows in a full run, and alone with --only jr.
 #   XJ  the same rows through the ext4 mount's recovery
-#       (notes/ext4-recovery.md): jr.py --fstype ext4 boots the `jx` disk
+#       (pax#645's notes): jr.py --fstype ext4 boots the `jx` disk
 #       (`mounts replay /dev/vdb /mnt ext4`) and the `jx1` disk (`... once`);
 #       each case is an extent volume in PAX's profile, and two rows are the
 #       ext4 mount's own: a committed log on a disk attached read-only

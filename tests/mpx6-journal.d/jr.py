@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The ext3 journal's replay rows through the real mount (JP-*, #604): kmain_console on the `jr` root disk; with
---fstype ext4, the same rows through the ext4 mount's recovery (XJ-*, notes/ext4-recovery.md) on the `jx` disk.
+--fstype ext4, the same rows through the ext4 mount's recovery (XJ-*, pax#645's notes) on the `jx` disk.
 
     jr.py --kernel KMAIN_CONSOLE.elf --disk JR.img --disk-once JR1.img [--base-kernel BASE.elf --base-disk BASE_JR.img]
           [--firmware bios|uefi] OUT
     jr.py --fstype ext4 --kernel KMAIN_CONSOLE.elf --disk JX.img --disk-once JX1.img [--firmware bios|uefi] OUT
     jr.py --selftest OUT
 
-notes/ext3-replay.md says what each row holds. JR.img is tests/mpx6-journal's `jr` disk: its /etc/pax-run runs
+pax#626's notes says what each row holds. JR.img is tests/mpx6-journal's `jr` disk: its /etc/pax-run runs
 `mounts replay /dev/vdb /mnt ext3` (three mounts of the case volume, nothing written: the first, the one that replays
 a log, timed by the TSC; a second; a read-only ask). JR1.img's runs `... once`, the first mount alone, for the faults
 injected once. Each case is an ext3 volume made by the pinned `mke2fs -t ext3` through tools/e2fs, its log written by
@@ -37,7 +37,7 @@ the faults, through QEMU's blkdebug on the image. Both disks are copies; the jr 
                             a log read error 5, each as mount(2) says it
   JP-recover-time           about 23,300 tags on the 4 KiB 262144-block journal: the recovery mount's time. One
                             boot, printed and not judged, unless PAX_JR_TIME=1 or PAX_JR_RECOVER=aa: then a paired
-                            take (notes/ext3-replay.md, after r604v1). Two arms, the base kernel (--base-kernel on
+                            take (pax#626's notes, after r604v1). Two arms, the base kernel (--base-kernel on
                             --base-disk, the legacy replay) and the head (--kernel on --disk; with
                             PAX_JR_RECOVER=aa, an A/A take, the base kernel again): a warm-up boot of each,
                             discarded, then fifteen boots of each in the order base, head, head, base, each on a
@@ -134,7 +134,7 @@ def reason_wrong(refused, reason):
     if REASONS[reason] not in refused[0]:
         return f"refused for {reason_of(refused[0]) or 'an unnamed reason'}, not {reason}: {refused[0][:120]}"
     return None
-# JP-recover-time's paired take (notes/ext3-replay.md, after r604v1): the head's median over the base's, red past
+# JP-recover-time's paired take (pax#626's notes, after r604v1): the head's median over the base's, red past
 # RECOVER_SLACK; RECOVER_BOOTS boots an arm in the order RECOVER_ORDER (B the base, H the head).
 RECOVER_SLACK = 0.10
 RECOVER_USABLE = 0.065  # (after r604t1) an arm is usable when its median is within this of its minimum
@@ -622,7 +622,7 @@ class Rows:
         leaves them, e2fsck -fn clean, the log empty, needs_recovery cleared, every mount answering 0. Where the
         log held a transaction, the journal's next sequence as e2fsck's; where it was empty (s_start 0), the
         journal superblock byte for byte as it was: an empty log writes nothing to the journal, where e2fsck -fy
-        moves s_sequence one past (notes/ext3-replay.md's amendment after the first red take)."""
+        moves s_sequence one past (pax#626's notes' amendment after the first red take)."""
         if spec is not None:
             self.mkjournal(img, spec, name)
         ref = self.reference(img, name)
@@ -723,7 +723,7 @@ class Rows:
             start, "tx", *[f"write {x} c1" for x in pad], f"write {b1} c2", "crossing", "commit", "recover"], "CROSS")])
         # One tag and no LAST_TAG: the walk runs through the zero tail to the block's end, and only the end refuses it.
         # Two tags (the second SAME_UUID) leave the tail where a zero tag's UUID would run past the block: the UUID
-        # bound refuses that log before its end does (notes/ext3-replay.md).
+        # bound refuses that log before its end does (pax#626's notes).
         self.refusal("JP-flags-no-last", [
             ("no-last-1", img("no-last-1"), [start, "tx", f"write {b1} a1", "nolast", "commit", "recover"], "NOLAST"),
             ("no-last-2", img("no-last-2"), [start, "tx", f"write {b1} a1", f"write {b2} a2", "nolast", "commit",
@@ -986,7 +986,7 @@ class Rows:
             self.row("JP-recover-time", not wrong and d["mounts"].get("first", {}).get("ans") == "= 0",
                      f"{RECOVER_TAGS} tags replayed; {why}")
             return
-        # The paired take (notes/ext3-replay.md, after r604v1): the base kernel and the head's, a warm-up boot of
+        # The paired take (pax#626's notes, after r604v1): the base kernel and the head's, a warm-up boot of
         # each, then RECOVER_BOOTS of each in RECOVER_ORDER, each on a fresh copy of the logged image fsynced before
         # QEMU starts. With PAX_JR_RECOVER=aa both arms are the base kernel (an A/A take).
         if not (self.a.base_kernel and self.a.base_disk):
@@ -1050,7 +1050,7 @@ class Rows:
         self.row("JP-recover-time", ok, ("an A/A take, the base kernel in both arms: " if aa else "")
                  + f"{RECOVER_TAGS} tags replayed in each of {2 + 2 * RECOVER_BOOTS} boots; {why}")
 
-    # --- the ext4 mount's own rows (notes/ext4-recovery.md) ---------------------------------------------------------
+    # --- the ext4 mount's own rows (pax#645's notes) ---------------------------------------------------------
 
     def rodev(self):
         """XJ-rodev: a committed log on a case disk attached read-only. The witness that the disk is read-only to the

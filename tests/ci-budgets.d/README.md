@@ -218,7 +218,7 @@ job log's own timestamps: setup, the programs (yew's build is about 95% of
 it), the native and release kernels, Y0/S0, each leg in boot order, and the
 artifact upload. A cancelled attempt's last phase is a lower bound (`cut`);
 an attempt with a FAIL row (`red`) is never a sample. The scripts that read
-the logs are in `notes/px113/measure/`.
+the logs are in pax#328's notes.
 
 The limit is tiered, as mpx6-install's is. The all tier, and a partial
 dispatch (it may name every leg), runs every phase; pr and full run native
@@ -260,7 +260,7 @@ sizes its main step and its root disk leg from runs before the USB typing
 step was added, so that step (up to 2592 s) was never in its floor. #344
 then made the release kernel's build slower, by about a quarter on one
 host and by half again on the slower runners, and that put mpx3-shell's
-slow attempts past 120 minutes (`notes/px122-the-cut-runs.md`).
+slow attempts past 120 minutes (pax#367's notes).
 
 `shell-pelt.json` holds every completed attempt of the two jobs in the
 runs created from 2026-11-01 to 2026-11-11 (181 runs, 397 attempts), each
@@ -268,7 +268,7 @@ named step's seconds and conclusion as GitHub's API gives them, and the
 run's tier from its verdict job's name (`tier all`, `tier pr`, …); a run
 cancelled before its verdict job was named (a pull request's run that a
 later push replaced) has no tier and is no sample. The reader is
-`notes/px122/measure/runs.py`. A step's floor is its peak over the
+pax#367's notes. A step's floor is its peak over the
 tier's attempts where it completed or was cut at a limit (a cut step a
 lower bound, which can only raise the floor); a step that failed is a red
 of its own and never a sample; a step the tier skips costs nothing. The

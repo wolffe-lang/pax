@@ -6,7 +6,7 @@
 #                             its order, each with a 64-digit sha256 and a size
 #   verify-link --cc RUST     the one member CI can rebuild: the link-only cc
 #                             front end, compiled from notes/px60/cc.rs by
-#                             notes/px60/build-m2.sh's line with the pinned Rust
+#                             pax#126's notes' line with the pinned Rust
 #                             (rustup's RUST toolchain, musl target, Ubuntu
 #                             24.04's gcc and GNU ld as the linker), its bytes
 #                             held to the record's cc line
@@ -14,7 +14,7 @@
 #                             DIR/sysroot/*): every file's sha256 and size
 #                             held to its line, as tools/mkdev holds them
 #
-# ld.lld (a 50-minute LLVM build, notes/px80/build-lld.sh) and the musl
+# ld.lld (a 50-minute LLVM build, pax#183's notes) and the musl
 # sysroot are held by DIR, where the bundle is (the reference desktop, the dev ISO's
 # build); CI holds the record's shape and the cc line. Exit 0 on PASS, 1 on
 # a FAIL naming the line, 2 on a usage or tool error.
