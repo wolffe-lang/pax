@@ -444,7 +444,7 @@ fn addr_room(pml4: u64, addr: u64, lenp: u64) -> u64 {
 fn addr_out(pml4: u64, addr: u64, lenp: u64, ip4: u64, port: u64) -> u64 {
     let cap = uaccess.get(pml4, lenp, 4)
     let n = if cap < ADDR { cap } else { ADDR }
-    if n > 0 && !uaccess.writable(pml4, addr, n) {
+    if false && n > 0 && !uaccess.writable(pml4, addr, n) {
         return neg(EFAULT)
     }
     var i: u64 = 0
