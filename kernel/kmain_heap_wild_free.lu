@@ -1,6 +1,6 @@
 //! member: false
 // kmain_heap_wild_free.lu — a free of an address outside the heap,
-// caught (px06, tests/mpx2-heap H7). Brings up frames, paging and the
+// caught (pax#10, tests/mpx2-heap H7). Brings up frames, paging and the
 // heap, takes one block so the heap is not empty, then frees an address
 // in the HHDM (a frame's direct-map address, never a heap block):
 // kernel/heap must panic by name,

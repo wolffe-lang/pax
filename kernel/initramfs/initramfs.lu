@@ -1,5 +1,5 @@
 //! initramfs — a read-only view of the `newc` archive Limine hands the
-//! kernel as its first module (px10, M-PX3's second piece).
+//! kernel as its first module (pax#13, M-PX3's second piece).
 //!
 //! The format is the initramfs buffer format (Documentation/driver-api/
 //! early-userspace/buffer-format.rst, allowed by ruling #22) and
@@ -16,7 +16,7 @@
 //! is refused by name: PAX has no decompressor.
 //!
 //! **The view.** Nothing is copied and nothing allocated: the module's
-//! pages are mapped read-only in the HHDM (kernel/paging, px10) and
+//! pages are mapped read-only in the HHDM (kernel/paging, pax#13) and
 //! every read here is a byte of them. An entry is named by the offset of
 //! its header from the module's start, and `find` answers a path with
 //! one; `data` and `size` give its bytes. Paths are compared byte for
@@ -28,7 +28,7 @@
 //! Every read is checked against the module's size first, so a
 //! malformed archive is refused by name (`check`'s rows), never read
 //! past. No region, no heap: the module's address and size are Limine's
-//! response, read afresh (kernel/boot_info), save px115's staged archive,
+//! response, read afresh (kernel/boot_info), save pax#337's staged archive,
 //! two scalars kernel/fstab sets once (`use_staged`). No Linux
 //! source; no other kernel's source.
 
@@ -50,14 +50,14 @@ const S_IFLNK: u64 = 0xa000 // 0o120000
 // Field indices, each eight hex digits after the six-byte magic.
 const F_INO: u64 = 0
 const F_MODE: u64 = 1
-const F_UID: u64 = 2 // px42
+const F_UID: u64 = 2 // pax#57
 const F_GID: u64 = 3
 const F_NLINK: u64 = 4
 const F_MTIME: u64 = 5
 const F_FILESIZE: u64 = 6
 const F_NAMESIZE: u64 = 11
 
-// px115: the staged archive kernel/fstab read from the installed root
+// pax#337: the staged archive kernel/fstab read from the installed root
 // and mapped at one range (`use_staged`): its address and size, scalars
 // written once at boot with interrupts off. Under `pax.staged=` the
 // archive is that range or none (Limine's first module is then the
@@ -65,7 +65,7 @@ const F_NAMESIZE: u64 = 11
 var staged_at: u64 = 0
 var staged_len: u64 = 0
 
-/// px115: serve the archive at [a, a + n) (mapped, read-only to every
+/// pax#337: serve the archive at [a, a + n) (mapped, read-only to every
 /// reader here) in place of Limine's module.
 pub fn use_staged(a: u64, n: u64) {
     // # Safety: two scalar module vars, written once at boot, IF clear.
@@ -80,7 +80,7 @@ fn staged_word() -> bool {
     n != 0
 }
 
-/// The archive's first byte (a virtual address in the HHDM, or px115's
+/// The archive's first byte (a virtual address in the HHDM, or pax#337's
 /// staged range); 0 without a module.
 fn base() -> u64 {
     // # Safety: a scalar module var, written at boot.
@@ -298,39 +298,39 @@ pub fn mode(e: u64) -> u64 {
     field(e, F_MODE) else 0
 }
 
-/// px42: entry `e`'s owner (the header's `uid`), which kernel/tree
+/// pax#57: entry `e`'s owner (the header's `uid`), which kernel/tree
 /// gives the inode.
 pub fn uid(e: u64) -> u64 {
     field(e, F_UID) else 0
 }
 
-/// px42: entry `e`'s group (the header's `gid`).
+/// pax#57: entry `e`'s group (the header's `gid`).
 pub fn gid(e: u64) -> u64 {
     field(e, F_GID) else 0
 }
 
-/// Entry `e`'s inode number (the header's `ino`; px12, `stat`).
+/// Entry `e`'s inode number (the header's `ino`; pax#15, `stat`).
 pub fn ino(e: u64) -> u64 {
     field(e, F_INO) else 0
 }
 
-/// Entry `e`'s link count (the header's `nlink`; px12, `stat`).
+/// Entry `e`'s link count (the header's `nlink`; pax#15, `stat`).
 pub fn nlink(e: u64) -> u64 {
     field(e, F_NLINK) else 0
 }
 
 /// Entry `e`'s modification time, seconds since the epoch (the header's
-/// `mtime`; px27: kernel/tree dates the inode with it).
+/// `mtime`; pax#30: kernel/tree dates the inode with it).
 pub fn mtime(e: u64) -> u64 {
     field(e, F_MTIME) else 0
 }
 
-/// Whether entry `e` is a directory (px12).
+/// Whether entry `e` is a directory (pax#15).
 pub fn is_dir(e: u64) -> bool {
     mode(e) & S_IFMT == S_IFDIR
 }
 
-/// Whether entry `e` is a regular file (px12).
+/// Whether entry `e` is a regular file (pax#15).
 pub fn is_file(e: u64) -> bool {
     mode(e) & S_IFMT == S_IFREG
 }
@@ -388,7 +388,7 @@ pub fn find(path: str) -> u64 ! ArchiveError {
     not_found
 }
 
-/// `find` for the `n` bytes at kernel address `p` (px12: a path read
+/// `find` for the `n` bytes at kernel address `p` (pax#15: a path read
 /// from the initramfs itself, kmain_boreutils's run list).
 pub fn find_span(p: u64, n: u64) -> u64 ! ArchiveError {
     var e = first()?

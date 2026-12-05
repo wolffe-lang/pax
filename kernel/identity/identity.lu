@@ -1,4 +1,4 @@
-//! identity — the kernel names itself under its banner (px87, pax#176):
+//! identity — the kernel names itself under its banner (pax#272, pax#176):
 //! the commit it was built from and the SHA-256 of the file it was loaded
 //! from, one line, so a transcript or a photo says which kernel ran.
 //!
@@ -10,7 +10,7 @@
 //!   Limine loaded it (PROTOCOL.md's Executable File Feature: the
 //!   response's `struct limine_file`, its address and size; boot/start.S's
 //!   eleventh request), computed here, at boot: the bytes `sha256sum
-//!   /boot/pax` reads, and /etc/pax-release's kernel row (px82). A kernel
+//!   /boot/pax` reads, and /etc/pax-release's kernel row (pax#224). A kernel
 //!   cannot hold its own digest, so it is measured, never stored.
 //!
 //! The line: `kernel: <commit> sha256 <64 hex digits>, <n> bytes`, or
@@ -19,7 +19,7 @@
 //! before the boot line (`repeat`), so the screen at the login prompt
 //! still shows it once the boot's lines have scrolled the banner away.
 //!
-//! **The boot's time** (px87, pax#253: the console's cost on metal, read
+//! **The boot's time** (pax#272, pax#253: the console's cost on metal, read
 //! off the screen): the TSC at kmain's first statement (`mark_entry`),
 //! its rate measured once against the firmware's clock (kernel/clock:
 //! 10 ms of the HPET or the PM timer, `calibrate`), and before the first
@@ -261,7 +261,7 @@ fn digest(f: u64, addr: u64, n: u64) {
     }
 }
 
-/// px115: whether the SHA-256 of the `n` bytes at `addr` (4 KiB aligned)
+/// pax#337: whether the SHA-256 of the `n` bytes at `addr` (4 KiB aligned)
 /// is the 64 lowercase hex digits at [hex, hex + hn): kernel/fstab's
 /// staged archive against its `pax.staged=` word. `f` is a scratch frame
 /// (through the HHDM) the hash is worked in.
@@ -357,7 +357,7 @@ pub fn report_boot() {
     log.dec((screen.cycles() * 1000 / hz) as int)
     log.put(" ms of it (")
     log.dec(screen.scrolls() as int)
-    // px87: the way kernel/screen's attach chose (copy where a framebuffer
+    // pax#272: the way kernel/screen's attach chose (copy where a framebuffer
     // read is cheap, redraw where it is not): the metal A/B's other half.
     if !screen.scroll_decided() {
         log.put(" scrolls by none (no screen")
@@ -457,7 +457,7 @@ pub fn report() {
     put_line()
 }
 
-/// The same line again, just before the boot line (px87: on a machine
+/// The same line again, just before the boot line (pax#272: on a machine
 /// with no serial port the banner has scrolled off the screen by the
 /// login prompt, so the screen at the prompt names the kernel too).
 pub fn repeat() {

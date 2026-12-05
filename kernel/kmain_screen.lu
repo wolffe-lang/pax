@@ -1,5 +1,5 @@
 //! member: false
-// kmain_screen.lu — the screen (px19, tests/mpx3-screen). The kernel
+// kmain_screen.lu — the screen (pax#21, tests/mpx3-screen). The kernel
 // switches to PAX's paging, maps the framebuffer Limine handed over and
 // attaches the screen (kernel/fb, kernel/screen), which replays what
 // was written before; then it starts the timer and measures what a
@@ -7,7 +7,7 @@
 // then 400 ended by CR LF (a scroll each once the grid is full), the
 // PIT's ticks around each; then it writes the terminal's test pattern
 // (every SGR it honours, TAB, BS, CR, the deferred wrap, UTF-8, the
-// sequences it ignores, px59's served classes) and halts:
+// sequences it ignores, pax#117's served classes) and halts:
 //
 //     PAX: the screen
 //     paging: limine cr3 0x<A>, pax cr3 0x<B>, <P> table frames
@@ -56,7 +56,7 @@ fn colour(n: int, label: str) {
 }
 
 /// `line NNN` (k zero-padded to three digits).
-// px87: varied text, every cell of a scrolled row new (V3's numbered
+// pax#272: varied text, every cell of a scrolled row new (V3's numbered
 // lines change a few cells a row): line k is the printable ASCII from
 // 33 + k, wrapping at 126, VW cells long.
 const VARIED: u64 = 200
@@ -205,7 +205,7 @@ fn pattern() {
     log.put_byte(127)
     log.put(" del")
     log.end()
-    // px59: the classes an editor writes, as a Linux VT draws them
+    // pax#117: the classes an editor writes, as a Linux VT draws them
     // (kernel/screen's header): a save, a move up and back, the
     // alternate screen entered, written and left, an OSC string, SGR
     // 22 27 100-107 and the 256 colours, an erase in a background.
@@ -283,7 +283,7 @@ export fn kmain() {
     }
     let t3 = timer.ticks()
     let s2 = screen.scrolls()
-    // px87 (pax#253; CI's mpx5-pelt, whose sessions scroll varied text):
+    // pax#272 (pax#253; CI's mpx5-pelt, whose sessions scroll varied text):
     // the same on lines whose every cell changes, by the way `attach`
     // chose (tests/mpx3-screen V8 boots each way and the default).
     let t4 = timer.ticks()

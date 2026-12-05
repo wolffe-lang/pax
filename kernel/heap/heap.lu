@@ -1,19 +1,19 @@
-//! heap — the kernel heap and wolf's allocator hook (px06, M-PX2's
+//! heap — the kernel heap and wolf's allocator hook (pax#10, M-PX2's
 //! third piece).
 //!
 //! On `x86_64-unknown-none` wolf's `List`, `Map`, string interpolation,
 //! capturing closures and `region` allocate through two functions the
-//! program supplies (wolf-lang kw12, spec/04 `[abi.target.none.alloc]`):
+//! program supplies (wolf-lang wolf-lang#592, spec/04 `[abi.target.none.alloc]`):
 //! `wolf_alloc(size, align) -> *u8` and `wolf_free(p, size, align)`.
-//! This module is that pair, written in wolf, over px02's frames and
-//! px03's paging. The runtime (`libwolf_rt_none.a`) asks for align 16
+//! This module is that pair, written in wolf, over pax#5's frames and
+//! pax#6's paging. The runtime (`libwolf_rt_none.a`) asks for align 16
 //! and sizes that are positive multiples of 16; it frees each block
 //! exactly once, with its own size; a block it allocated outside every
 //! `region` (the process root) it never frees. A null answer is
 //! `alloc-contract` in the runtime, so this hook never returns one: out
-//! of memory is a named panic here (the policy kw12 leaves to the hook).
+//! of memory is a named panic here (the policy wolf-lang#592 leaves to the hook).
 //!
-//! **Where.** PML4 slot 384, 0xffffc00000000000 (px03 and kw10 left
+//! **Where.** PML4 slot 384, 0xffffc00000000000 (pax#6 and pax#7 left
 //! slots 256, 320, 352 and 511 taken). The slot's first 1 GiB holds the
 //! heap's own books: one state page (the size classes' list heads) at
 //! `META`, then a table of 64-byte page descriptors at `DESC`, one per
@@ -61,15 +61,15 @@
 //! `start`. A page fault at a heap address names the heap
 //! (kernel/interrupts).
 //!
-//! **The lock.** Since px07 kernel threads are preempted by the timer,
+//! **The lock.** Since pax#9 kernel threads are preempted by the timer,
 //! so two threads can both be inside the allocator: `alloc` and `free`
 //! run under kernel/sync's heap lock (`sync.heap()`, a spinlock on
-//! kw11's atomics that also clears IF, so on one CPU the holder is
+//! wolf-lang#593's atomics that also clears IF, so on one CPU the holder is
 //! never preempted and the lock never spins). wolf's freestanding
-//! runtime takes no lock of its own (kw12); its region bump is each
+//! runtime takes no lock of its own (wolf-lang#592); its region bump is each
 //! region's own, and its one ambient-region slot is kernel/sched's to
 //! carry: saved and restored per thread at every switch through
-//! `ambient` and `set_ambient` below (px21a). No interrupt handler allocates:
+//! `ambient` and `set_ambient` below (pax#26). No interrupt handler allocates:
 //! one that did would spin forever on the lock its own CPU holds.
 //!
 //! State: the books are a `#[repr(c)] struct HeapState` at the start of
@@ -78,20 +78,20 @@
 //! `unsafe`, E1301, so one unsafe site serves all of them); the one
 //! module `var` is `up`. wolf 0.2.26 stores a field of a raw element in
 //! place (`p[0].live_n += 1`, wolf-lang#577), which kernel/frames uses
-//! for its header since px16; here it would put an `unsafe` block at
+//! for its header since pax#19; here it would put an `unsafe` block at
 //! each of the books' forty-odd accesses, so the heap keeps the one.
 //!
 //! wolf-lang#598 (native and release forward a module `var`'s value
 //! across a call that writes it): audited 2026-10-06. The books are
 //! reached through int-cast raw pointers, which both tiers reload after
-//! a call that writes them (px06's probe: store or load, a call to a
+//! a call that writes them (pax#10's probe: store or load, a call to a
 //! writer, load again, all 99 on both tiers; only the module-`var`
 //! shape answers stale). `up` is written only by `start` and no
 //! function reads it, calls something that writes it, and reads it
 //! again, so no site needs a reload. tests/mpx2-heap H10 is the
 //! witness: `up` and the books read on either side of a writing call.
 //!
-//! The author's own design. The paging facts are px03's (Intel SDM
+//! The author's own design. The paging facts are pax#6's (Intel SDM
 //! vol. 3A ch. 4, AMD64 APM vol. 2 ch. 5); the hook's contract is
 //! wolf-lang spec/04 `[abi.target.none.alloc]` and wolf_rt_none's own
 //! documentation. No Linux source; no other kernel's or libc's source.
@@ -102,7 +102,7 @@ use paging
 use panic
 use sync
 
-// The runtime's ambient-region slot (px21a; wolf 0.2.27,
+// The runtime's ambient-region slot (pax#26; wolf 0.2.27,
 // [abi.target.none.ambient]). A call to either links the runtime
 // archive, which imports the hooks this module supplies, so the pair is
 // declared here and kernel/sched reaches it through `ambient` and
@@ -324,7 +324,7 @@ fn grow(k: u64, size: u64) {
 /// (the list is kept sorted by head, so first-fit takes the lowest run
 /// that fits and the same sequence of asks lands in the same places
 /// every time the heap is empty again; a LIFO list grew the heap by a
-/// page in round 2, px06's measurement).
+/// page in round 2, pax#10's measurement).
 fn push_run(h: u64, n: u64) {
     wr(desc(h) + D_KIND, FREE_HEAD)
     wr(desc(h) + D_LEN, n)
@@ -460,7 +460,7 @@ fn take_pages(n: u64, size: u64) -> u64 {
 /// returned. Class pages live apart from the run layer so they never
 /// split a run: with no large block live, the run layer is one free
 /// run again, and the next round's asks land where the last round's
-/// did (px06: class pages taken from the run layer grew the heap by a
+/// did (pax#10: class pages taken from the run layer grew the heap by a
 /// page in round 2).
 fn take_class_page(size: u64) -> u64 {
     let ct = get(offset_of(HeapState, class_top))
@@ -793,7 +793,7 @@ pub fn report() {
     log.end()
 }
 
-// --- wolf's allocator hook (kw12, [abi.target.none.hooks] (d)) -------------
+// --- wolf's allocator hook (wolf-lang#592, [abi.target.none.hooks] (d)) -------------
 
 /// The freestanding runtime's allocation: `size` bytes at `align`.
 export fn wolf_alloc(size: i64, align: i64) -> *u8 {

@@ -1,4 +1,4 @@
-//! speaker — the PC speaker (px18): the 8254's channel 2 as a tone
+//! speaker — the PC speaker (pax#22): the 8254's channel 2 as a tone
 //! generator, gated to the speaker through port 0x61, behind Linux's
 //! console ioctls.
 //!
@@ -34,7 +34,7 @@
 //! boot/io.S's `pax_halt` clears the two bits before its `hlt` loop, so
 //! a panic never leaves a note hanging.
 //!
-//! **The boot's beeps** (px118, `boot_tone`): kmain_console sounds one
+//! **The boot's beeps** (pax#344, `boot_tone`): kmain_console sounds one
 //! at the kernel's entry and one when the console has drawn its first
 //! line, each timed by channel 2's own edges, outside the books below.
 //!
@@ -121,13 +121,13 @@ pub fn port_b() -> u64 {
     inp(PORT_B)
 }
 
-// px118: the boot's beeps, for a person at a machine whose screen stays
+// pax#344: the boot's beeps, for a person at a machine whose screen stays
 // black.
 const OUT2: u64 = 0x20 // port 0x61 bit 5: channel 2's output, read back
 const BEEP_IDLE: u64 = 65536 // reads of port 0x61 with no edge before a beep gives up
 const GATE: u64 = 1 // port 0x61 bit 0 alone: channel 2 counts, the speaker silent
 
-/// px118: sound count `n` (1-65535) for `halves` half-periods of channel
+/// pax#344: sound count `n` (1-65535) for `halves` half-periods of channel
 /// 2's square wave, then silence; returns the edges of OUT2 seen. The
 /// wait is the tone itself: in mode 3 OUT2 turns over every n/2 counts
 /// of the 1193182 Hz clock, and port 0x61 bit 5 reads OUT2 back (the
@@ -143,7 +143,7 @@ pub fn boot_tone(n: u64, halves: u64) -> u64 {
     timed(n, halves, GATE_AND_DATA)
 }
 
-/// px118: a rest between boot tones, timed as `boot_tone` times a tone:
+/// pax#344: a rest between boot tones, timed as `boot_tone` times a tone:
 /// channel 2 counts `n` with its gate on (port 0x61 bit 0) and the
 /// speaker's data off (bit 1 clear), so OUT2 still turns over and is
 /// read back at bit 5 while nothing sounds (Intel's PCH data sheets,

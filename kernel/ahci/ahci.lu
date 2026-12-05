@@ -7,7 +7,7 @@
 //! R-px75b-2: §10.1.2 makes HR optional; idle each port instead. A test
 //! command-line flag ahci-reset exercises the optional whole-HBA reset.
 //! All entry points run with IF clear on the kernel's single CPU.
-//! px78 (pax#240): a SATA controller the firmware set to RAID mode (PCI
+//! pax#245 (pax#240): a SATA controller the firmware set to RAID mode (PCI
 //! class 01.04, a RAID bus controller: PCI Local Bus 3.0 Appendix D), as
 //! Intel's RST is, is named on the boot log and attached by nothing; the
 //! line says what to change. Only class 01.06.01 (AHCI 1.0) is driven.
@@ -170,7 +170,7 @@ fn refused(p: u64, why: str) -> bool {
     log.end()
     false
 }
-// Kept local per coordination: px76 owns the future PCI helper.
+// Kept local per coordination: pax#236 owns the future PCI helper.
 fn interrupts_off(b: u64) {
     var cap = pci.next_cap(b, 0)
     var guard: u64 = 0
@@ -291,7 +291,7 @@ fn sector_sizes(w106: u64, w117: u64, w118: u64) -> (u64, u64) {
     (logical, physical)
 }
 fn supported_logical(logical: u64) -> bool { logical == 512 }
-/// px78: what a function's vendor and 24-bit class code (`pci.class_code`)
+/// pax#245: what a function's vendor and 24-bit class code (`pci.class_code`)
 /// say of its storage mode: 1 an Intel controller in RST/RAID mode (class
 /// 01.04), 2 another vendor's RAID controller, 0 neither.
 pub fn raid_kind(vendor: u64, class: u64) -> u64 {
@@ -312,7 +312,7 @@ fn raid_line(b: u64, vendor: u64, device: u64, kind: u64) {
     }
     log.end()
 }
-/// px78: every RAID-mode function on the bus named (once, at start).
+/// pax#245: every RAID-mode function on the bus named (once, at start).
 fn raid_report() {
     var i: u64 = 0
     while i < pci.count() {
@@ -321,7 +321,7 @@ fn raid_report() {
         i += 1
     }
 }
-/// px78: the class check over synthetic configuration bytes (a QEMU leg
+/// pax#245: the class check over synthetic configuration bytes (a QEMU leg
 /// cannot present Intel's RST) and the line the reference desktop's 00:17.0 would get.
 fn check_raid() {
     let ok = raid_kind(0x8086, 0x010400) == 1 && raid_kind(0x1000, 0x010400) == 2 &&
@@ -500,7 +500,7 @@ fn controller(pml4: u64, i: u64, number: u64) -> u64 {
     put(c, C_PCI, i); put(c, C_ID, number)
     // Every wait below is a deadline on kernel/clock (the HPET, else the
     // ACPI PM timer, else the PIT). Refuse by name only where none of them
-    // advances (R-px75b-7, narrowed at px76's merge): a gated 8254 alone
+    // advances (R-px75b-7, narrowed at pax#236's merge): a gated 8254 alone
     // no longer stops a controller.
     if !clock.started() { tag(c); log.put(": refused: no clock advances (HPET, PM timer or PIT), so no AHCI wait could end"); log.end(); return 0 }
     let b = pci.bdf(i)
@@ -586,7 +586,7 @@ pub fn sectors(u: u64) -> u64 { let p = disk(u); if p == 0 { 0 } else { word(p, 
 pub fn physical_size(u: u64) -> u64 { let p = disk(u); if p == 0 { 512 } else { word(p, P_PHYSICAL) } }
 /// Linux BLKROTATIONAL: zero for IDENTIFY word 217 equal to one.
 pub fn rotational(u: u64) -> u64 { let p = disk(u); if p == 0 { 1 } else { word(p, P_ROT) } }
-/// Trimmed ATA serial or model length, preserving internal spaces. px78
+/// Trimmed ATA serial or model length, preserving internal spaces. pax#245
 /// (R-px78-5): the model is Linux's spelling, SCSI INQUIRY's 16-byte
 /// product field that libata makes of the ATA model's first 16 bytes
 /// (measured on Linux 7.2.4: "Samsung SSD 870 EVO 500GB" reads

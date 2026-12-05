@@ -1,6 +1,6 @@
 //! member: false
 // kmain_double_fault.lu — a double fault on a known-bad stack lands on
-// IST1 and panics by name (kw10, tests/mpx2-interrupts I4). The kernel
+// IST1 and panics by name (pax#7, tests/mpx2-interrupts I4). The kernel
 // switches to PAX's paging structures (nothing in the lower half,
 // tests/mpx2-paging G4), loads its GDT, TSS and IDT, and calls
 // boot/isr.S's pax_bad_stack: %rsp = 0x1000, then a push. The push

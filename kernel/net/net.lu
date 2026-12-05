@@ -1,5 +1,5 @@
 //! net — the virtio network device and the kernel's frame interface
-//! (px20).
+//! (pax#23).
 //!
 //! **The device.** `start` looks in kernel/pci's table for a virtio
 //! network device (vendor 0x1af4; device 0x1000, the transitional id,
@@ -56,7 +56,7 @@
 //!
 //!     send(src, len)      copy and queue one frame; rows `down`,
 //!                         `size` (under 14 or over 1514 bytes) and
-//!                         `full` (no buffer free after a short wait: px24), each counted
+//!                         `full` (no buffer free after a short wait: pax#31), each counted
 //!     rx_take()           the next received frame for this station
 //!                         or for everyone: its address, length and
 //!                         buffer; length 0 when there is none
@@ -68,12 +68,12 @@
 //! Counters, in boot/net.S's `pax_net_stats`: frames and bytes each
 //! way; drops by cause — received: shorter than a header (`runt`),
 //! longer than 1514 (`long`), for another station (`other`), a type
-//! nothing here speaks (`type`: anything but ARP and, since px21,
+//! nothing here speaks (`type`: anything but ARP and, since pax#24,
 //! IPv4); transmitted: `down`, `size`, `full` — and interrupts,
 //! buffers reclaimed and restocked. Everything is changed under
 //! `sync.net()` (IF clear), by whichever thread sends or receives.
 //!
-//! **px89: Intel's controllers.** With no virtio network device, `start`
+//! **pax#298: Intel's controllers.** With no virtio network device, `start`
 //! looks for one kernel/gbe drives (QEMU's 82576, the I225/I226) and
 //! brings it up through that module; every function below then reaches
 //! its rings instead of the virtqueues, with the same rows, counters and
@@ -112,14 +112,14 @@ extern "c" let pax_net_stats: *u64
 /// Why `send` did not send.
 pub error SendError = {down, size, full}
 
-/// px24: how many times `send` looks again (a PAUSE between looks) for
+/// pax#31: how many times `send` looks again (a PAUSE between looks) for
 /// a transmit buffer the device has returned before it answers `full`.
 const TX_SPINS: u64 = 200000
 
 /// The feature bits the driver takes: VIRTIO_NET_F_MAC (bit 5) and
 /// VIRTIO_F_VERSION_1 (bit 32, kernel/virtio's F_VERSION_1, spelled out
 /// here: a module `const` cannot be initialised from another module's
-/// on wolf 0.2.26 or, re-tested by px21a, 0.2.27: "an unresolved name
+/// on wolf 0.2.26 or, re-tested by pax#26, 0.2.27: "an unresolved name
 /// at comptime", wolf-lang#653, still open).
 const F_MAC: u64 = 0x20
 const WANT: u64 = 0x100000020
@@ -153,8 +153,8 @@ const N_TX_HEAD: u64 = 32 // the free list: a descriptor index + 1, 0 empty
 const N_TX_FREE: u64 = 33 // how many are on it
 const N_ELCR: u64 = 34 // ELCR as the firmware left it
 const N_STATE: u64 = 35 // what `start` answered
-const N_KIND: u64 = 36 // px89: KIND_VIRTIO or KIND_GBE
-const N_POLLS: u64 = 37 // px89: the polled controller's frames found by `poll`
+const N_KIND: u64 = 36 // pax#298: KIND_VIRTIO or KIND_GBE
+const N_POLLS: u64 = 37 // pax#298: the polled controller's frames found by `poll`
 
 const KIND_VIRTIO: u64 = 0
 const KIND_GBE: u64 = 1
@@ -184,7 +184,7 @@ pub const C_RX_RUNT: u64 = 6
 pub const C_RX_LONG: u64 = 7
 /// Received and dropped: for another station.
 pub const C_RX_OTHER: u64 = 8
-// Word 9 was px20's count of IPv4 frames dropped by name; px21's
+// Word 9 was pax#23's count of IPv4 frames dropped by name; pax#24's
 // kernel/ip takes them, and the word is unused.
 /// Received and dropped: a type nothing here speaks.
 pub const C_RX_TYPE: u64 = 10
@@ -235,7 +235,7 @@ pub fn up() -> bool {
     nw(N_UP) == 1
 }
 
-/// px105: whether the device has a link now. virtio-net negotiates no
+/// pax#312: whether the device has a link now. virtio-net negotiates no
 /// link status here (VIRTIO_NET_F_STATUS is declined), so an up virtio
 /// device always has one; an Intel controller answers kernel/gbe's
 /// STATUS.LU, read at the call. False when no device is up.
@@ -246,7 +246,7 @@ pub fn link() -> bool {
     if gbe_kind() { gbe.link() } else { true }
 }
 
-/// px105: whether the device is one of kernel/gbe's (whose `start` may
+/// pax#312: whether the device is one of kernel/gbe's (whose `start` may
 /// wait up to 10 s for a link), for a kmain's bound on its wait.
 pub fn intel() -> bool {
     gbe_kind()
@@ -276,13 +276,13 @@ fn gbe_kind() -> bool {
     nw(N_KIND) == KIND_GBE
 }
 
-/// px89: whether the device is an Intel controller kernel/netd's clock
+/// pax#298: whether the device is an Intel controller kernel/netd's clock
 /// must poll.
 pub fn polled() -> bool {
     up() && gbe_kind() && gbe.polled()
 }
 
-/// px89: the network's clock, every tick: a polled controller that has
+/// pax#298: the network's clock, every tick: a polled controller that has
 /// a frame is as an interrupt would make it, pending. Whether it was.
 pub fn poll() -> bool {
     if !polled() {
@@ -298,12 +298,12 @@ pub fn poll() -> bool {
     due
 }
 
-/// px89: the Intel controller's MSI-X vector: the last of the four
+/// pax#298: the Intel controller's MSI-X vector: the last of the four
 /// kernel/idt routes to MSI trampolines (80-83; kernel/xhci takes 79 +
 /// its controller's number from the bottom).
 const GBE_VECTOR: u64 = 83
 
-/// px89: bring up the Intel controller at kernel/pci's index `g`.
+/// pax#298: bring up the Intel controller at kernel/pci's index `g`.
 fn start_gbe(pml4: u64, g: u64) -> u64 {
     put_nw(N_KIND, KIND_GBE)
     put_nw(N_PCI, g)
@@ -382,7 +382,7 @@ pub fn start(pml4: u64) -> u64 {
         i = pci.find(virtio.VENDOR, 0x1041, 0x1041, 0)
     }
     if i == pci.MAX {
-        // px89: Intel's controllers, when there is no virtio device.
+        // pax#298: Intel's controllers, when there is no virtio device.
         let g = gbe.find()
         if g != pci.MAX {
             return start_gbe(pml4, g)
@@ -555,7 +555,7 @@ pub fn rx_take() -> (u64, u64, u64) {
     (0, 0, 0)
 }
 
-/// px89: `rx_take` for an Intel controller: its rows, the same causes.
+/// pax#298: `rx_take` for an Intel controller: its rows, the same causes.
 fn gbe_take() -> (u64, u64, u64) {
     let saved = sync.acquire(sync.net())
     var more = nw(N_UP) == 1
@@ -651,7 +651,7 @@ fn stage(src: u64, len: u64, k: u64) -> (u64, u64) {
     }
     reclaim()
     var head = nw(N_TX_HEAD)
-    // px24: every buffer with the device is a matter of microseconds (it
+    // pax#31: every buffer with the device is a matter of microseconds (it
     // returns them as it sends), and 64 connections answered together
     // fill the queue faster than a fast host empties it: wait a little
     // for one to come back before calling the queue full.
@@ -686,7 +686,7 @@ fn stage(src: u64, len: u64, k: u64) -> (u64, u64) {
     (wire, 0)
 }
 
-/// px89: `stage` for an Intel controller: the same wait for a buffer.
+/// pax#298: `stage` for an Intel controller: the same wait for a buffer.
 fn gbe_stage(src: u64, len: u64) -> (u64, u64) {
     reclaim()
     var wire = gbe.stage(src, len)
@@ -707,7 +707,7 @@ fn gbe_stage(src: u64, len: u64) -> (u64, u64) {
 }
 
 /// The staged frames to the device: virtio's ring index and its
-/// notification, or (px89) the controller's TDT.
+/// notification, or (pax#298) the controller's TDT.
 fn give(n: u64) {
     if gbe_kind() {
         gbe.publish()
@@ -743,7 +743,7 @@ pub fn send(src: u64, len: u64) -> u64 ! SendError {
     wire
 }
 
-/// px35 (pax#29, N8): the frames kernel/arp's answer lets go — `n` of
+/// pax#41 (pax#29, N8): the frames kernel/arp's answer lets go — `n` of
 /// them, 1 or 2, the first `alen` bytes at `a`, the second `blen` at
 /// `b` — staged together, handed to the device with one write of the
 /// ring's index and told once: the device never holds the first without
@@ -812,7 +812,7 @@ fn put_queue(name: str, q: u64) {
 ///     net: transmit queue 1: 64 entries, descriptors 0x<pa> avail 0x<pa> used 0x<pa>
 ///     net: <aa:bb:cc:dd:ee:ff>, line <l> (vector <v>, level; elcr 0x<before> -> 0x<after>), <n> frames held
 ///
-/// or, for an Intel controller (px89), kernel/gbe's lines and then
+/// or, for an Intel controller (pax#298), kernel/gbe's lines and then
 ///
 ///     net: <aa:bb:cc:dd:ee:ff>, MSI-X vector <v> to APIC <id>, <n> frames held
 ///     net: <aa:bb:cc:dd:ee:ff>, polled every tick (line <l>, <why>), <n> frames held
@@ -822,7 +822,7 @@ pub fn report() {
     }
     if gbe_kind() {
         gbe.report()
-        gbe.dump() // px89: what the controller holds, read back (the metal leg's record)
+        gbe.dump() // pax#298: what the controller holds, read back (the metal leg's record)
         log.put("net: ")
         put_mac()
         if gbe.polled() {

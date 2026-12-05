@@ -1,5 +1,5 @@
 //! member: false
-// kmain_metal_power.lu — reboot and power-off (px76, tests/mpx6-metal-power,
+// kmain_metal_power.lu — reboot and power-off (pax#236, tests/mpx6-metal-power,
 // F3): kernel/power's reboot from its first way, or entered at port 0xCF9
 // (`metal_reboot_cf9`) or at the triple fault (`metal_reboot_triple`), or
 // ACPI S5 (`metal_poweroff`). QEMU's -no-reboot ends the run on a reset.
@@ -12,10 +12,10 @@ use panic
 use power
 use serial
 export fn pax_interrupt(_frame: u64) -> u64 { panic.halt() }
-export fn pax_trace_resume_syscall(_frame: u64) -> u64 { panic.halt() } // px102: boot/isr.S calls both; nothing here traces
+export fn pax_trace_resume_syscall(_frame: u64) -> u64 { panic.halt() } // pax#309: boot/isr.S calls both; nothing here traces
 export fn pax_trace_finish_syscall(_frame: u64) -> u64 { panic.halt() }
 export fn pax_thread_exit() { panic.halt() }
-// px166: boot/isr.S's release of the kernel lock on a resumed frame; this kernel has no kernel lock
+// pax#548: boot/isr.S's release of the kernel lock on a resumed frame; this kernel has no kernel lock
 export fn pax_klock_resumed(_v: u64) {}
 export fn kmain() {
     serial.init()

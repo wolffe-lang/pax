@@ -1,4 +1,4 @@
-//! console — what a person types reaches a program (px13): COM1's
+//! console — what a person types reaches a program (pax#16): COM1's
 //! receiver and the i8042's keyboard feed one input queue through one
 //! line discipline, and `read(0, …)` on the console takes from it.
 //!
@@ -17,15 +17,15 @@
 //! codes below 0x80, the same with bit 7 set on release, 0xe0 before an
 //! extended key; both shifts, both controls and Caps Lock are tracked;
 //! Ctrl with a letter or one of `@[\]^_` gives the control character,
-//! and (px125) Ctrl with Space NUL (0x00), as Ctrl-@ does and as xterm
+//! and (pax#464) Ctrl with Space NUL (0x00), as Ctrl-@ does and as xterm
 //! sends it (a terminal multiplexer's usual prefix key);
 //! Backspace gives DEL (0x7f, the erase character), Enter CR (0x0d),
-//! keypad Enter CR and keypad `/ * - +` their characters; (px58) the
+//! keypad Enter CR and keypad `/ * - +` their characters; (pax#111) the
 //! cursor and editing block (the E0-prefixed arrows, Home, End, PgUp,
 //! PgDn, Insert, Delete) gives the sequences a Linux virtual terminal
 //! gives (`ESC [ A` to `ESC [ D`, `ESC [ 1 ~` to `ESC [ 6 ~`, measured on
 //! the reference desktop's kernel's VT: notes/px58-yew-on-pax.md §E), each byte through
-//! the line discipline as if typed; (px59, measured the same way:
+//! the line discipline as if typed; (pax#117, measured the same way:
 //! notes/px59/vt2.rows) an arrow with Shift, left Alt or Ctrl gives `ESC
 //! [ 1 ; m X`, m = 1 + Shift 1 + Alt 2 + Ctrl 4. Bare left Alt with
 //! Left/Right is delivered to applications, not reserved for an
@@ -48,7 +48,7 @@
 //! settings at `start` are a Linux pseudo-terminal's, measured
 //! (`notes/px13/`), with one difference named: IXON is clear, because
 //! PAX has no output flow control, so Ctrl-S and Ctrl-Q are characters
-//! like any other. ISIG is set since px26 (px13 left it clear and
+//! like any other. ISIG is set since pax#28 (pax#16 left it clear and
 //! delivered Ctrl-C as the byte 0x03):
 //!
 //!     c_iflag 0x100 ICRNL           (Linux's pty: 0x500, ICRNL|IXON)
@@ -57,7 +57,7 @@
 //!     c_lflag 0x8a3b ISIG|ICANON|ECHO|ECHOE|ECHOK|ECHOCTL|ECHOKE|IEXTEN
 //!     c_cc    ^C ^\ DEL ^U ^D 0 1 0 ^Q ^S ^Z 0 ^R ^O ^W ^V 0 0 0
 //!
-//! **The terminal's signals** (px26, ISIG): VINTR (Ctrl-C) is SIGINT,
+//! **The terminal's signals** (pax#28, ISIG): VINTR (Ctrl-C) is SIGINT,
 //! VQUIT (Ctrl-\) SIGQUIT and VSUSP (Ctrl-Z) SIGTSTP. Such a byte is
 //! not queued: it is echoed (`^C`, by ECHO and ECHOCTL, with no newline:
 //! measured on Linux), the line being edited and every byte not yet
@@ -67,15 +67,15 @@
 //! controlling terminal (kernel/signal's `tty`). Linux raises it for
 //! the terminal's foreground process group only; a shell that makes no
 //! process groups, as pelt makes none, sees the same on both.
-//! Every such key is also counted (px28, `signal_keys`), for
+//! Every such key is also counted (pax#34, `signal_keys`), for
 //! kmain_session's closing lines.
 //!
 //! Honoured: ICRNL, INLCR and IGNCR on input; ICANON; ECHO, ECHOE,
 //! ECHOK, ECHOKE, ECHOCTL and ECHONL; VERASE, VKILL, VEOF, VEOL and
 //! (with IEXTEN) VWERASE; VMIN 0 against at least 1 in non-canonical
-//! mode, and with VMIN 0 a VTIME above 0 (px46: a read with nothing
+//! mode, and with VMIN 0 a VTIME above 0 (pax#65: a read with nothing
 //! ready waits that many tenths of a second for a byte, then answers 0;
-//! pelt's editor reads so since sh11); OPOST|ONLCR for the echo and for
+//! pelt's editor reads so since pelt#22); OPOST|ONLCR for the echo and for
 //! every `write` to the console (kernel/user). Stored and answered but
 //! not acted on: every other bit, VTIME with VMIN above 0 (Linux's
 //! timer between bytes), VREPRINT, VLNEXT, VDISCARD, the speed. In canonical mode
@@ -103,12 +103,12 @@
 //! the output baud. Both layouts share the settings and flush rules.
 //! The speed is reported, not a change to the console's physical UART.
 //! TIOCGWINSZ (0x5413; 0 rows and 0 columns, what a Linux serial line
-//! and pseudo-terminal answer until someone sets them — or, px19, when
+//! and pseudo-terminal answer until someone sets them — or, pax#21, when
 //! the screen is the console (kernel/screen attached before `start`),
-//! the screen's rows and columns, its pixel fields 0; px48, pax#68: the
+//! the screen's rows and columns, its pixel fields 0; pax#72, pax#68: the
 //! size of the device input last came from, `typed_at`) and TIOCSWINSZ
-//! (0x5414); and (px18) the speaker's KIOCSOUND (0x4B2F) and KDMKTONE
-//! (0x4B30), kernel/speaker's; px48's controlling-terminal five; px49
+//! (0x5414); and (pax#22) the speaker's KIOCSOUND (0x4B2F) and KDMKTONE
+//! (0x4B30), kernel/speaker's; pax#72's controlling-terminal five; pax#77
 //! (pax#74): TCFLSH (0x540b), TCSBRK (0x5409) and TIOCSTI (0x5412),
 //! measured on Linux. Every other request is refused by name (kernel/user
 //! writes `refused: tty ioctl 0x<req>`, -ENOTTY). `struct termios` is
@@ -116,7 +116,7 @@
 //! control characters (measured: what TCGETS writes on Linux, and the
 //! names strace gives each bit and index).
 //!
-//! **Terminals** (px111): the line discipline is the console's and every
+//! **Terminals** (pax#342): the line discipline is the console's and every
 //! pty slave's (kernel/pty), each routine taking the terminal's id (`CON`,
 //! or `PTY0` + the pty's number), each terminal's state and ring its own;
 //! a slave's echo and output go into its pty's OQ for the master, and the
@@ -126,7 +126,7 @@
 //! foreground group's signals are raised in the master's write
 //! (`pty_signals`); a hung-up slave reads end of file and answers -EIO.
 //!
-//! **The pointer and the mouse's reports** (px117): the console reads a
+//! **The pointer and the mouse's reports** (pax#346): the console reads a
 //! kernel/mouse queue of its own, opened when the first pointer attaches
 //! (`pointer_arrived`, from kernel/xhci's enumeration: /dev/mouse0 still
 //! appears only once a pointer came), and takes what it holds on every
@@ -159,7 +159,7 @@
 //! (`reporting`). A pty's program is its master's: its DECSET never
 //! reaches this screen.
 //!
-//! Before `start` the console is px12's: `read` answers end of file and
+//! Before `start` the console is pax#15's: `read` answers end of file and
 //! every ioctl -ENOTTY (kmain_boreutils and every earlier kernel never
 //! start it, so a batch program's descriptors are not a terminal there,
 //! as Linux's pipe is not).
@@ -198,7 +198,7 @@ extern "c" let pax_con_state: *u64
 extern "c" let pax_con_ring: *u8
 extern "c" let pax_pty_table: *u64
 
-/// px111: the terminals, by the ids kernel/sched's sessions use too: the
+/// pax#342: the terminals, by the ids kernel/sched's sessions use too: the
 /// console 1, pty n's slave PTY0 + n (n < PTYS; kernel/pty's).
 pub const CON: u64 = 1
 pub const PTY0: u64 = 2
@@ -233,17 +233,17 @@ const C_KBD_AFTER: u64 = 19
 const C_DROPPED: u64 = 20 // bytes dropped on a full line
 const C_READS: u64 = 21 // reads answered
 const C_WAITS: u64 = 22 // reads that waited
-const C_SIGNALS: u64 = 23 // px26: the signals keys have raised and nobody has taken (bit n - 1)
-const C_SIG_KEYS: u64 = 24 // px28: keys that raised a signal, since boot
-const C_LAST: u64 = 25 // px48: the tick the last byte was queued at (VTIME's timer between bytes, pax#66)
-const C_SRC: u64 = 26 // px48: the device the last input came from: 0 none yet, 1 COM1, 2 the keyboard (pax#68)
-const C_ANSWERS: u64 = 27 // px59: bytes of the screen's answers typed into the input
-const C_UNANSWERED: u64 = 28 // px59: bytes of the screen's answers dropped (input last from COM1, or none yet)
+const C_SIGNALS: u64 = 23 // pax#28: the signals keys have raised and nobody has taken (bit n - 1)
+const C_SIG_KEYS: u64 = 24 // pax#34: keys that raised a signal, since boot
+const C_LAST: u64 = 25 // pax#72: the tick the last byte was queued at (VTIME's timer between bytes, pax#66)
+const C_SRC: u64 = 26 // pax#72: the device the last input came from: 0 none yet, 1 COM1, 2 the keyboard (pax#68)
+const C_ANSWERS: u64 = 27 // pax#117: bytes of the screen's answers typed into the input
+const C_UNANSWERED: u64 = 28 // pax#117: bytes of the screen's answers dropped (input last from COM1, or none yet)
 
 const C_ENTRY: u64 = 29 // Alt decimal/AltGr hex: bit32 pending, low32 accumulator
 const C_ISPEED: u64 = 38 // termios2's numeric input baud
 const C_OSPEED: u64 = 39 // termios2's numeric output baud
-// px111: a pty slave's own words (the console's stay 0)
+// pax#342: a pty slave's own words (the console's stay 0)
 const C_IQ_R: u64 = 40 // bytes of IQ the line discipline has taken
 const C_IQ_W: u64 = 41 // bytes the master has written into IQ
 const C_OQ_R: u64 = 42 // bytes of OQ the master has read
@@ -255,7 +255,7 @@ const C_OQ_BASE: u64 = 47 // OQ's read count when it last went from empty to not
 pub const C_RINGF: u64 = 48 // the ring's frame (physical)
 pub const C_IQF: u64 = 49 // IQ's four frames, 49 to 52
 pub const C_OQF: u64 = 53 // OQ's five frames, 53 to 57
-// px117: the console's own words, 64 on (a pty's stay 0): the pointer.
+// pax#346: the console's own words, 64 on (a pty's stay 0): the pointer.
 const C_MREADER: u64 = 64 // the console's kernel/mouse reader (0: none opened yet)
 const C_PXY: u64 = 65 // the pointer's pixel, x | y << 32
 const C_PSEEN: u64 = 66 // 1 once a pointer moved (the pointer is drawn from then)
@@ -277,7 +277,7 @@ const LINE_MAX: u64 = 4095 // bytes before the newline
 // termios bits (black-box: strace's names, notes/px13/bits.strace).
 const IGNCR: u64 = 0x80
 const ICRNL: u64 = 0x100
-const IXON: u64 = 0x400 // px111: a pty's output flow control (the console keeps it clear)
+const IXON: u64 = 0x400 // pax#342: a pty's output flow control (the console keeps it clear)
 const INLCR: u64 = 0x40
 const OPOST: u64 = 0x1
 const ONLCR: u64 = 0x4
@@ -289,13 +289,13 @@ const ECHONL: u64 = 0x40
 const ECHOCTL: u64 = 0x200
 const ECHOKE: u64 = 0x800
 const IEXTEN: u64 = 0x8000
-const ISIG: u64 = 0x1 // px26
+const ISIG: u64 = 0x1 // pax#28
 const NOFLSH: u64 = 0x80
-const TOSTOP: u64 = 0x100 // px48: a background write is SIGTTOU's
+const TOSTOP: u64 = 0x100 // pax#72: a background write is SIGTTOU's
 const VINTR: u64 = 0
 const VQUIT: u64 = 1
 const VSUSP: u64 = 10
-const VSTART: u64 = 8 // px111
+const VSTART: u64 = 8 // pax#342
 const VSTOP: u64 = 9
 const SIGINT: u64 = 2
 const SIGQUIT: u64 = 3
@@ -324,17 +324,17 @@ pub const TCSETSW2: u64 = 0x402c542c
 pub const TCSETSF2: u64 = 0x402c542d
 const TIOCGWINSZ: u64 = 0x5413
 const TIOCSWINSZ: u64 = 0x5414
-// px48: the controlling terminal's (uapi asm-generic/ioctls.h, ioctl_tty(2)).
+// pax#72: the controlling terminal's (uapi asm-generic/ioctls.h, ioctl_tty(2)).
 const TIOCSCTTY: u64 = 0x540e
 const TIOCGPGRP: u64 = 0x540f
 const TIOCSPGRP: u64 = 0x5410
 const TIOCNOTTY: u64 = 0x5422
 const TIOCGSID: u64 = 0x5429
-const TCSBRK: u64 = 0x5409 // px49 (pax#74): tcdrain (arg not 0), tcsendbreak (0)
-const TCFLSH: u64 = 0x540b // px49: tcflush
-const TIOCSTI: u64 = 0x5412 // px49: a byte put in the input as if typed
-pub const FIONREAD: u64 = 0x541b // px111
-pub const TIOCOUTQ: u64 = 0x5411 // px111
+const TCSBRK: u64 = 0x5409 // pax#77 (pax#74): tcdrain (arg not 0), tcsendbreak (0)
+const TCFLSH: u64 = 0x540b // pax#77: tcflush
+const TIOCSTI: u64 = 0x5412 // pax#77: a byte put in the input as if typed
+pub const FIONREAD: u64 = 0x541b // pax#342
+pub const TIOCOUTQ: u64 = 0x5411 // pax#342
 const TCIFLUSH: u64 = 0
 const TCIOFLUSH: u64 = 2
 const SIGHUP: u64 = 1
@@ -346,7 +346,7 @@ const SIGWINCH: u64 = 28
 /// What `read` answers when the thread must wait (kernel/user rewinds
 /// the system call and sleeps the thread on input).
 pub const RESTART: u64 = 0xfffffffffffffe00 // -512: never seen by ring 3
-/// px46: what `read` answers when nothing is ready, VMIN is 0 and VTIME
+/// pax#65: what `read` answers when nothing is ready, VMIN is 0 and VTIME
 /// is not, and the wait's deadline has not come: kernel/files answers
 /// its `WAIT`, and the thread waits as a pipe's reader does, until a
 /// key or the deadline (the thread's own word, `sched.self_until`).
@@ -362,7 +362,7 @@ const NEG_EPERM: u64 = 0xffffffffffffffff // -1
 const NEG_ESRCH: u64 = 0xfffffffffffffffd // -3
 const NEG_EIO: u64 = 0xfffffffffffffffb // -5
 const NEG_EINVAL: u64 = 0xffffffffffffffea // -22
-/// px48: what a read, a write or a setting of the console answers when
+/// pax#72: what a read, a write or a setting of the console answers when
 /// the caller is in the background and the console has just sent its
 /// group SIGTTIN or SIGTTOU (`job`): kernel/user rewinds the call to run
 /// again once the group is continued (or a handler has run: then as a
@@ -388,11 +388,11 @@ const K_LCTRL: u64 = 4
 const K_RCTRL: u64 = 8
 const K_CAPS: u64 = 16
 const K_E0: u64 = 32
-const K_LALT: u64 = 64 // px59
+const K_LALT: u64 = 64 // pax#117
 const K_RALT: u64 = 128 // AltGr: hexadecimal entry and measured symbol keys
 const K_NUM: u64 = 256 // NumLock, initially off as on the measured VT
 
-/// px111: where terminal `t`'s state words are: boot/console.S's
+/// pax#342: where terminal `t`'s state words are: boot/console.S's
 /// pax_con_state for the console, the first frame pty `t - PTY0` holds
 /// (kernel/pty's record's word PT_STATE, a physical address) for a slave.
 fn base(t: u64) -> u64 {
@@ -403,7 +403,7 @@ fn base(t: u64) -> u64 {
     frames.hhdm() + pty_word(t - PTY0, PT_STATE)
 }
 
-/// px111: word `w` of pty `n`'s record in boot/console.S's
+/// pax#342: word `w` of pty `n`'s record in boot/console.S's
 /// pax_pty_table (kernel/pty's; the state frame is the word this
 /// module reads).
 pub fn pty_word(n: u64, w: u64) -> u64 {
@@ -451,7 +451,7 @@ fn put_ring(t: u64, p: u64, b: u64) {
     unsafe { (ring_at(t, p) as *u8).write_volatile((b & 0xff) as u8) }
 }
 
-// --- px111: a pty's two queues ---------------------------------------------
+// --- pax#342: a pty's two queues ---------------------------------------------
 //
 // The master's writes wait in IQ (16384 bytes, four frames) until the line
 // discipline takes them (`feed`); the slave's output, echo included, waits
@@ -498,7 +498,7 @@ fn q_out(t: u64, fw: u64, cap: u64, p: u64, pml4: u64, dst: u64, n: u64) -> u64 
     n
 }
 
-/// #589: `n` bytes of user `src` (or with `kernel` the kernel's own, px141's
+/// #589: `n` bytes of user `src` (or with `kernel` the kernel's own, pax#424's
 /// sendfile and splice) copied into queue `fw` from counter `p` in runs, as
 /// `q_out`; the caller counts them. The count copied, short as `q_out`'s.
 fn q_in(t: u64, fw: u64, cap: u64, p: u64, pml4: u64, src: u64, n: u64, kernel: bool) -> u64 {
@@ -653,7 +653,7 @@ pub fn master_write(t: u64, pml4: u64, buf: u64, n: u64) -> u64 {
     master_in(t, pml4, buf, n, false)
 }
 
-/// px141: `master_write` of `n` bytes of kernel memory at `src`
+/// pax#424: `master_write` of `n` bytes of kernel memory at `src`
 /// (kernel/files' `sendfile` and `splice`): the count taken.
 pub fn master_put_kernel(t: u64, src: u64, n: u64) -> u64 {
     master_in(t, 0, src, n, true)
@@ -685,7 +685,7 @@ pub fn slave_write(t: u64, pml4: u64, buf: u64, n: u64) -> u64 {
     slave_out(t, pml4, buf, n, false)
 }
 
-/// px141: `slave_write` of `n` bytes of kernel memory at `src`
+/// pax#424: `slave_write` of `n` bytes of kernel memory at `src`
 /// (kernel/files' `sendfile` and `splice`): the count taken.
 pub fn slave_put_kernel(t: u64, src: u64, n: u64) -> u64 {
     slave_out(t, 0, src, n, true)
@@ -796,7 +796,7 @@ pub fn pty_start(t: u64) {
 }
 
 /// The settings both the console and a pty start with (the console
-/// clears IXON's bit: px13).
+/// clears IXON's bit: pax#16).
 fn defaults(t: u64) {
     put_sv(t, C_IFLAG, ICRNL)
     put_sv(t, C_OFLAG, OPOST | ONLCR)
@@ -841,7 +841,7 @@ fn inp(port: u16) -> u64 {
 // --- output --------------------------------------------------------------
 
 /// Whether a `write` to terminal `t` turns NL into CR NL (OPOST and
-/// ONLCR; for the console always before `start`, px09's behaviour).
+/// ONLCR; for the console always before `start`, pax#12's behaviour).
 pub fn onlcr(t: u64) -> bool {
     if t == CON && sv(t, C_STARTED) == 0 {
         return true
@@ -850,11 +850,11 @@ pub fn onlcr(t: u64) -> bool {
     o & OPOST != 0 && o & ONLCR != 0
 }
 
-/// px111: one byte out of terminal `t` as it is: to COM1 (and the
+/// pax#342: one byte out of terminal `t` as it is: to COM1 (and the
 /// screen) for the console, into OQ for a pty's slave.
 fn raw_out(t: u64, b: u64) {
     if t == CON {
-        serial.put_tty((b & 0xff) as u8) // px129: a program's output, COM1 only while mirrored
+        serial.put_tty((b & 0xff) as u8) // pax#416: a program's output, COM1 only while mirrored
     } else {
         oq_put(t, b)
     }
@@ -868,11 +868,11 @@ fn emit(t: u64, b: u64) {
     raw_out(t, b)
 }
 
-/// px26: the `n` bytes of kernel memory at `src` written to the console
+/// pax#28: the `n` bytes of kernel memory at `src` written to the console
 /// with a `write`'s output processing (kernel/files' `sendfile`).
 pub fn put_kernel(src: u64, n: u64) {
     let nl = onlcr(CON)
-    screen.batch_begin() // px129: drawn once, at the end (as kernel/user's `write`)
+    screen.batch_begin() // pax#379: drawn once, at the end (as kernel/user's `write`)
     var i: u64 = 0
     while i < n {
         // # Safety: [src, src + n) is the caller's kernel memory (a
@@ -881,7 +881,7 @@ pub fn put_kernel(src: u64, n: u64) {
         if b as u64 == 10 && nl {
             serial.put_tty(13)
         }
-        serial.put_tty(b) // px129: a program's output (sendfile), COM1 only while mirrored
+        serial.put_tty(b) // pax#416: a program's output (sendfile), COM1 only while mirrored
         i += 1
     }
     screen.batch_end()
@@ -932,7 +932,7 @@ fn queue(t: u64, b: u64, nl: bool) -> bool {
     }
     put_ring(t, e, b)
     put_sv(t, C_E, e + 1)
-    put_sv(t, C_LAST, timer.ticks()) // px48: VTIME's timer runs from the last byte
+    put_sv(t, C_LAST, timer.ticks()) // pax#72: VTIME's timer runs from the last byte
     true
 }
 
@@ -970,14 +970,14 @@ fn input(t: u64, b0: u64) {
         b = 13
     }
     if t != CON && ifl & IXON != 0 && b != 0 && (b == cc(t, VSTOP) || b == cc(t, VSTART)) {
-        // px111: a pty's output flow control (measured: ^S and ^Q are
+        // pax#342: a pty's output flow control (measured: ^S and ^Q are
         // taken out of the input, VSTOP holds the slave's writes, VSTART
-        // lets them go; the console keeps IXON clear, px13).
+        // lets them go; the console keeps IXON clear, pax#16).
         put_sv(t, C_STOP, if b == cc(t, VSTOP) { 1 } else { 0 })
         return
     }
     if lflag(t, ISIG) && b != 0 {
-        // px26: the terminal's signals, in either mode.
+        // pax#28: the terminal's signals, in either mode.
         var sig: u64 = 0
         if b == cc(t, VINTR) {
             sig = SIGINT
@@ -992,7 +992,7 @@ fn input(t: u64, b0: u64) {
                 put_sv(t, C_C, sv(t, C_E))
                 put_sv(t, C_EOF, 0)
                 if t != CON && sv(t, C_BATCH) >= sv(t, C_OQ_R) {
-                    // px111: and the echo of what the same write typed, not yet
+                    // pax#342: and the echo of what the same write typed, not yet
                     // the master's (measured: `ab^C` in one write echoes `^C`,
                     // `ab^C` with NOFLSH `ab^C`; a program's output stays)
                     put_sv(t, C_OQ_W, sv(t, C_BATCH))
@@ -1066,7 +1066,7 @@ fn input(t: u64, b0: u64) {
     }
 }
 
-/// px26: the signals keys have raised since this was last asked (bit
+/// pax#28: the signals keys have raised since this was last asked (bit
 /// n - 1 for signal n), for kernel/interrupts to hand to kernel/signal.
 pub fn take_signals(t: u64) -> u64 {
     let m = sv(t, C_SIGNALS)
@@ -1076,14 +1076,14 @@ pub fn take_signals(t: u64) -> u64 {
     m
 }
 
-/// px28: how many keys have raised a signal since boot (Ctrl-C,
+/// pax#34: how many keys have raised a signal since boot (Ctrl-C,
 /// Ctrl-\ and Ctrl-Z, through COM1 or the keyboard), whether or not
 /// a process was there to receive it.
 pub fn signal_keys() -> u64 {
     sv(CON, C_SIG_KEYS)
 }
 
-/// px59: the screen's answers to a program's queries (kernel/screen's
+/// pax#117: the screen's answers to a program's queries (kernel/screen's
 /// `answer`: DA1's `ESC [ ? 6 c`, the cursor-position report), typed
 /// into the input through the line discipline as a Linux VT types its
 /// own (so canonical mode echoes `^[[?6c` there as here) — when the
@@ -1111,18 +1111,18 @@ pub fn answered() -> bool {
     any
 }
 
-/// px59: the bytes of the screen's answers typed, and dropped, since
+/// pax#117: the bytes of the screen's answers typed, and dropped, since
 /// boot (`answers <typed> typed, <dropped> dropped`).
 pub fn answers() -> (u64, u64) {
     (sv(CON, C_ANSWERS), sv(CON, C_UNANSWERED))
 }
 
 /// Whether there is something for a `read` to take: data, or a pending
-/// end of file. px46: not "a read would not wait": with VMIN 0 a read
+/// end of file. pax#65: not "a read would not wait": with VMIN 0 a read
 /// answers 0 at once, but `poll` and `select` still wait for a byte, as
 /// Linux's terminal does (measured: notes/px46-the-accounts.md §B), and
 /// pelt's editor polls before it reads.
-/// px111: in non-canonical mode with VMIN above 0 and VTIME 0, VMIN
+/// pax#342: in non-canonical mode with VMIN above 0 and VTIME 0, VMIN
 /// bytes (measured: two bytes with VMIN 3 are not readable under poll,
 /// with VTIME 5 they are); a hung-up slave always (its reads answer end
 /// of file).
@@ -1149,17 +1149,17 @@ pub fn readable(t: u64) -> bool {
 
 /// `read(fd, buf, n)` on terminal `t`: the count, 0 at end of file,
 /// `RESTART` to wait, -EAGAIN for a non-blocking descriptor with
-/// nothing ready, -EFAULT. px46: `until` is the calling thread's
+/// nothing ready, -EFAULT. pax#65: `until` is the calling thread's
 /// deadline word (0: this read has not waited yet); the second value is
 /// what that word must hold after the call. With VMIN 0 and VTIME above
 /// 0 and nothing ready, the first run sets a deadline VTIME tenths of a
 /// second away and answers `TIMED`, and a run past it answers 0.
 pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> (u64, u64) {
     if t == CON && sv(t, C_STARTED) == 0 {
-        return (0, 0) // px12: end of file until the console is started
+        return (0, 0) // pax#15: end of file until the console is started
     }
     if hung(t) {
-        return (0, 0) // px111: a hung-up slave reads end of file (measured, again and again)
+        return (0, 0) // pax#342: a hung-up slave reads end of file (measured, again and again)
     }
     if t == CON {
         let _a = answered()
@@ -1206,7 +1206,7 @@ pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> 
             k = i + 1
         }
     } else {
-        // px48 (pax#66): VMIN m above 0 waits for min(m, n) bytes; with
+        // pax#72 (pax#66): VMIN m above 0 waits for min(m, n) bytes; with
         // VTIME t above 0, a read that has some answers them once t
         // tenths of a second pass after the last byte came (termios(3),
         // measured: notes/px48-job-control.md §F).
@@ -1334,22 +1334,22 @@ pub fn termios_in(t: u64, pml4: u64, arg: u64, flush: bool, extended: bool) -> u
         put_sv(t, C_C, sv(t, C_E))
         put_sv(t, C_EOF, 0)
         if t != CON {
-            put_sv(t, C_IQ_R, sv(t, C_IQ_W)) // px111: and what waits for the line discipline
+            put_sv(t, C_IQ_R, sv(t, C_IQ_W)) // pax#342: and what waits for the line discipline
         }
     } else if was_canon && !lflag(t, ICANON) {
         commit(t) // the line being edited becomes readable bytes
     }
     if t != CON {
         if sv(t, C_IFLAG) & IXON == 0 {
-            put_sv(t, C_STOP, 0) // px111: IXON cleared lets held output go
+            put_sv(t, C_STOP, 0) // pax#342: IXON cleared lets held output go
         }
         let _m = feed(t)
     }
     0
 }
 
-/// px45: whether the console is the calling process's controlling
-/// terminal; px48: kernel/sched's sessions (`self_tty`). kernel/user
+/// pax#64: whether the console is the calling process's controlling
+/// terminal; pax#72: kernel/sched's sessions (`self_tty`). kernel/user
 /// asks it before the speaker's ioctls, which Linux gives only to the
 /// privileged and to a terminal's own session (measured,
 /// notes/px45/devs.c under tools/linux-sound: a user on its controlling
@@ -1359,7 +1359,7 @@ pub fn controlling() -> bool {
     sched.self_tty()
 }
 
-/// px48: what the console's background rules say to the running
+/// pax#72: what the console's background rules say to the running
 /// process (XBD 11.1.4, termios(3)'s TOSTOP, measured on Linux:
 /// notes/px48-job-control.md §D). Nothing to a process whose
 /// controlling terminal the console is not, or that is in the
@@ -1396,7 +1396,7 @@ pub fn job(t: u64, kind: u64) -> u64 {
     JOB_STOP
 }
 
-/// px48: an int the caller gives (TIOCSPGRP's), or None-ish: (ok, v).
+/// pax#72: an int the caller gives (TIOCSPGRP's), or None-ish: (ok, v).
 fn int_in(pml4: u64, arg: u64) -> (bool, u64) {
     if !uaccess.readable(pml4, arg, 4) {
         return (false, 0)
@@ -1404,7 +1404,7 @@ fn int_in(pml4: u64, arg: u64) -> (bool, u64) {
     (true, uaccess.get(pml4, arg, 4))
 }
 
-/// px111: TIOCSPGRP on terminal `t` by the running process (through
+/// pax#342: TIOCSPGRP on terminal `t` by the running process (through
 /// the slave or the master: measured, the same), `arg` its user int:
 /// the result for %rax.
 pub fn set_pgrp(t: u64, pml4: u64, arg: u64) -> u64 {
@@ -1435,9 +1435,9 @@ pub fn set_pgrp(t: u64, pml4: u64, arg: u64) -> u64 {
     0
 }
 
-/// px111: TIOCSWINSZ on terminal `t` (its slave or its master): the
+/// pax#342: TIOCSWINSZ on terminal `t` (its slave or its master): the
 /// size from user `arg`; a new one is SIGWINCH for the foreground group
-/// of the session that holds the terminal (px48, measured on a pty: a
+/// of the session that holds the terminal (pax#72, measured on a pty: a
 /// change of the pixel fields alone counts, the same size again sends
 /// nothing, a terminal no session holds signals nobody).
 pub fn set_winsz(t: u64, pml4: u64, arg: u64) -> u64 {
@@ -1454,7 +1454,7 @@ pub fn set_winsz(t: u64, pml4: u64, arg: u64) -> u64 {
     0
 }
 
-/// px111: the signals the keys written into pty slave `t` raised, raised
+/// pax#342: the signals the keys written into pty slave `t` raised, raised
 /// now for its foreground group (a system call's, where the console's
 /// wait for kernel/interrupts' tick: kernel/signal's `tty`).
 pub fn pty_signals(t: u64) {
@@ -1475,8 +1475,8 @@ pub fn pty_signals(t: u64) {
 /// A terminal ioctl on terminal `t` (the console, or a pty's slave) by
 /// the process whose area is `a`: the result for %rax, or `REFUSED` for
 /// a request PAX does not answer. -ENOTTY for everything before `start`
-/// (px12's console); px111: -EIO for everything on a hung-up slave
-/// (measured). px48: the controlling terminal's requests (TIOCSCTTY,
+/// (pax#15's console); pax#342: -EIO for everything on a hung-up slave
+/// (measured). pax#72: the controlling terminal's requests (TIOCSCTTY,
 /// TIOCNOTTY, TIOCGPGRP, TIOCSPGRP, TIOCGSID: -ENOTTY to a process whose
 /// controlling terminal `t` is not, but TIOCSCTTY), and the background
 /// rule for a setting (`job`).
@@ -1503,9 +1503,9 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return r
     }
     if req == TCFLSH {
-        // px49 (pax#74): tcflush(3). The background rule first (measured:
+        // pax#77 (pax#74): tcflush(3). The background rule first (measured:
         // SIGTTOU, as TCSETS); TCIFLUSH and TCIOFLUSH discard what was
-        // typed and not read, the line being edited too (px111: and on a
+        // typed and not read, the line being edited too (pax#342: and on a
         // pty what waits for the line discipline); TCOFLUSH has nothing
         // to discard (the console's output is written as it is asked
         // for; a slave's is the master's once written, measured); any
@@ -1530,7 +1530,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return 0
     }
     if req == TCSBRK {
-        // px49: tcdrain (arg not 0) and tcsendbreak (arg 0), after the
+        // pax#77: tcdrain (arg not 0) and tcsendbreak (arg 0), after the
         // background rule (measured: SIGTTOU for both). Nothing waits to
         // be drained (writes are synchronous) and no break is put on
         // COM1 (named: Linux's pseudo-terminal, the reference, answers 0
@@ -1542,7 +1542,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return 0
     }
     if req == FIONREAD {
-        // px111: the bytes a read would find (in canonical mode the
+        // pax#342: the bytes a read would find (in canonical mode the
         // whole lines: a line being edited is not counted, measured).
         if !uaccess.writable(pml4, arg, 4) {
             return NEG_EFAULT
@@ -1551,7 +1551,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return 0
     }
     if req == TIOCOUTQ {
-        // px111: nothing waits to be sent (measured on a pty: 0 with the
+        // pax#342: nothing waits to be sent (measured on a pty: 0 with the
         // master's bytes unread too).
         if !uaccess.writable(pml4, arg, 4) {
             return NEG_EFAULT
@@ -1560,13 +1560,13 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return 0
     }
     if req == TIOCSTI {
-        // px49: a byte put in the input as if it had been typed (echoed,
+        // pax#77: a byte put in the input as if it had been typed (echoed,
         // edited, a line committed, by the line discipline). Measured on
         // Linux with dev.tty.legacy_tiocsti 0, PAX's fixed setting: -EIO
         // to anyone not privileged, before anything else; the privileged
         // may put a byte in a terminal that is not their own; a bad
         // pointer -EFAULT. A key that raises a signal is raised at the
-        // next interrupt (named; px111: on a pty at once).
+        // next interrupt (named; pax#342: on a pty at once).
         if !cred.privileged(a) {
             return NEG_EIO
         }
@@ -1583,7 +1583,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return 0
     }
     if req == 0x80045430 || req == 0x40045431 || req == 0x80045439 {
-        // px111: TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK are a master's: -ENOTTY
+        // pax#342: TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK are a master's: -ENOTTY
         // on a terminal (measured on a slave), as Linux answers
         return NEG_ENOTTY
     }
@@ -1619,11 +1619,11 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
         return set_winsz(t, pml4, arg)
     }
     if t == CON && speaker.request(req) {
-        // px18: KIOCSOUND and KDMKTONE, the console's speaker (kernel/speaker).
+        // pax#22: KIOCSOUND and KDMKTONE, the console's speaker (kernel/speaker).
         return speaker.ioctl(req, arg, timer.ticks())
     }
     if (req >> 8) & 0xff == 0x45 {
-        // px21a: an input-device request (the uapi's EVIOC*, type 'E';
+        // pax#26: an input-device request (the uapi's EVIOC*, type 'E';
         // a Linux beep program asks EVIOCGSND of the device it was
         // given) is not a terminal's: plain -ENOTTY, as a Linux tty
         // answers (measured on a pty), with nothing to report.
@@ -1730,7 +1730,7 @@ fn is_lower(c: u64) -> bool {
     c >= 97 && c <= 122
 }
 
-/// px58: an E0-prefixed set-1 make code's CSI sequence, as a Linux
+/// pax#111: an E0-prefixed set-1 make code's CSI sequence, as a Linux
 /// virtual terminal sends it (measured black-box, notes/px58 §E): the
 /// arrows `ESC [ A` to `ESC [ D` (the final byte), Home, Insert, Delete,
 /// End, PgUp and PgDn `ESC [ 1 ~` to `ESC [ 6 ~` (the digit, with 0x100
@@ -1753,7 +1753,7 @@ fn cursor_key(k: u64) -> u64 {
     }
 }
 
-/// px59: function key `n` (1-20)'s sequence after `ESC [`, as a Linux
+/// pax#117: function key `n` (1-20)'s sequence after `ESC [`, as a Linux
 /// VT gives it (notes/px59/vt.rows, vt2.rows; console_codes(4) and
 /// terminfo's `linux` entry agree): F1-F5 `[ A` to `[ E` (0x100 marks the
 /// second `[`), F6-F20 the number then `~`; 0 for none.
@@ -1805,7 +1805,7 @@ fn input_dec(v: u64) {
     input(CON, 48 + v % 10)
 }
 
-/// px59: function key `k` (its make code) with the modifiers held, as
+/// pax#117: function key `k` (its make code) with the modifiers held, as
 /// the measured VT gives it: Shift makes F1-F10 the VT's F11-F20 (F11
 /// and F12 stay themselves), Ctrl changes nothing, and any Alt (a VT's
 /// console switch) or Shift with Ctrl gives nothing.
@@ -1908,7 +1908,7 @@ fn scancode(b: u64) {
 /// a Shift still held on PS/2. Caller holds IF clear.
 pub fn key_event(code: u64, pressed: bool, usb: bool) {
     if sv(CON, C_STARTED) == 0 || code == 0 { return }
-    pointer_drain() // px117: the reports the pointers sent before this key go first
+    pointer_drain() // pax#346: the reports the pointers sent before this key go first
     typed_at(2)
     if usb && pressed && sv(CON, 31) == 0 { put_sv(CON, 31, timer.ticks() + 1) }
     let state = if usb { 30 } else { C_KEYS }
@@ -1924,7 +1924,7 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
     } else if k == 0x1d {
         bit = if ext { K_RCTRL } else { K_LCTRL }
     } else if k == 0x38 {
-        bit = if ext { K_RALT } else { K_LALT } // px59
+        bit = if ext { K_RALT } else { K_LALT } // pax#117
     }
     if bit != 0 {
         if brk {
@@ -2026,7 +2026,7 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
         } else if c == 63 {
             c = 127
         } else if c == 32 {
-            c = 0 // px125: Ctrl-Space is NUL, as Ctrl-@
+            c = 0 // pax#464: Ctrl-Space is NUL, as Ctrl-@
         }
     }
     bump(CON, C_RX_KBD)
@@ -2120,7 +2120,7 @@ fn kbd_start() {
 
 /// Start the console's input: the terminal's settings (a Linux
 /// pseudo-terminal's, less IXON; the window size the screen's
-/// grid when the screen is attached, px19), COM1's receiver, the i8042,
+/// grid when the screen is attached, pax#21), COM1's receiver, the i8042,
 /// and their two 8259 lines. After kernel/timer's `start` (the 8259s
 /// remapped) and before interrupts are enabled.
 pub fn start() {
@@ -2131,17 +2131,17 @@ pub fn start() {
     }
     defaults(CON)
     if screen.on() {
-        // px19: struct winsize {ws_row, ws_col, ws_xpixel, ws_ypixel},
+        // pax#21: struct winsize {ws_row, ws_col, ws_xpixel, ws_ypixel},
         // four little-endian 16-bit words.
         put_sv(CON, C_WINSZ, screen.rows() | (screen.cols() << 16))
     }
     serial.receive_on()
     kbd_start()
     put_sv(CON, C_STARTED, 1)
-    sched.tty_on() // px48: the next process the kernel starts takes it as its controlling terminal
+    sched.tty_on() // pax#72: the next process the kernel starts takes it as its controlling terminal
     if serial.available() {
         timer.unmask(COM1_LINE)
-        serial.tx_irq_on() // px129: from here a write queues for COM1, never waits
+        serial.tx_irq_on() // pax#416: from here a write queues for COM1, never waits
     }
     if sv(CON, C_KBD_AFTER) < 256 { timer.unmask(KBD_LINE) }
 }
@@ -2166,7 +2166,7 @@ pub fn kbd_vector() -> u64 {
 /// discipline, then acknowledge the 8259. kernel/interrupts wakes a
 /// waiting reader when `readable` says so.
 pub fn irq(v: u64) {
-    pointer_drain() // px117: the pointers' reports before these bytes
+    pointer_drain() // pax#346: the pointers' reports before these bytes
     if v == com1_vector() {
         var n: u64 = 0
         while serial.ready() && n < 4096 {
@@ -2178,7 +2178,7 @@ pub fn irq(v: u64) {
             }
             n += 1
         }
-        serial.tx_irq() // px129: the transmit FIFO refilled from the ring
+        serial.tx_irq() // pax#416: the transmit FIFO refilled from the ring
     } else {
         var n: u64 = 0
         while inp(KBD_CMD) & KBD_OBF != 0 && n < 64 {
@@ -2194,7 +2194,7 @@ pub fn irq(v: u64) {
     timer.eoi(v)
 }
 
-/// px48 (pax#68): the window's size follows the device a person types
+/// pax#72 (pax#68): the window's size follows the device a person types
 /// at. PAX's one console is a serial line and, when there is a screen,
 /// a screen at once, where Linux has two terminals (ttyS0, answered 0
 /// rows 0 columns until someone sets it, and a virtual terminal, its
@@ -2202,7 +2202,7 @@ pub fn irq(v: u64) {
 /// last input did (`src` 1 COM1, 2 the keyboard), the size becomes that
 /// device's: a serial line's 0 by 0 for COM1, the screen's grid for the
 /// keyboard; before any input it is the screen's grid when there is a
-/// screen (px19). A size a program sets (TIOCSWINSZ) holds until the
+/// screen (pax#21). A size a program sets (TIOCSWINSZ) holds until the
 /// person moves to the other device. No SIGWINCH is sent for the move
 /// (named: no program here redraws for it).
 fn typed_at(src: u64) {
@@ -2217,7 +2217,7 @@ fn typed_at(src: u64) {
 
 /// `console: com1 irq 4 vector 36, i8042 0x<cfg> -> 0x<cfg> irq 1 vector
 /// 33, 8259 master mask 0x<m>; ICANON ECHO, iflag … lflag …`; with no
-/// UART (px76: kernel/serial's probe found none, so line 4 stays masked)
+/// UART (pax#236: kernel/serial's probe found none, so line 4 stays masked)
 /// `console: com1 absent, i8042 …`.
 pub fn report() {
     if serial.available() {
@@ -2270,19 +2270,19 @@ pub fn summary() {
     }
 }
 
-// --- px117: the pointer and the mouse's reports ---------------------------
+// --- pax#346: the pointer and the mouse's reports ---------------------------
 
-/// px117: the console's reader of kernel/mouse, opened when the first
+/// pax#346: the console's reader of kernel/mouse, opened when the first
 /// pointer attaches (kernel/xhci, from its enumeration thread: `open`
 /// takes a frame, which no tick may), so /dev/mouse0 still appears only
-/// once a pointer came (px109's R-3). Later pointers find it open.
+/// once a pointer came (pax#325's R-3). Later pointers find it open.
 pub fn pointer_arrived() {
     if sv(CON, C_MREADER) == 0 {
         put_sv(CON, C_MREADER, mouse.open())
     }
 }
 
-/// px117: after a write to the console (kernel/user's `write`, and
+/// pax#346: after a write to the console (kernel/user's `write`, and
 /// `put_kernel`): a DECSET of a mouse mode among its bytes makes the
 /// writing process the modes' owner.
 pub fn after_write() {
@@ -2293,7 +2293,7 @@ pub fn after_write() {
     }
 }
 
-/// px117: what a report does now: 0 nothing (no mode served), 1 typed, 2
+/// pax#346: what a report does now: 0 nothing (no mode served), 1 typed, 2
 /// withheld (the owner is not in the console's foreground process group).
 /// Modes set outside a console write (an echo) have no owner; modes whose
 /// owner has ended (its pid gone or a zombie) end here, counted.
@@ -2521,7 +2521,7 @@ fn pointer_record() {
     }
 }
 
-/// px117: what the console's reader holds, in order (`pointer_record`),
+/// pax#346: what the console's reader holds, in order (`pointer_record`),
 /// then the pointer drawn at its cell. kernel/interrupts' tick, and the
 /// start of `key_event` and `irq`: a report before any key that came
 /// after it. With nothing waiting, the modes' owner is still looked at
@@ -2544,7 +2544,7 @@ pub fn pointer_drain() {
     }
 }
 
-/// px117: `console: pointer <m> moves, <c> cycles a move (least <l>),
+/// pax#346: `console: pointer <m> moves, <c> cycles a move (least <l>),
 /// reports <t> typed, <w> withheld, <d> dropped, modes ended <e>` — once
 /// the console's reader is open (a pointer came).
 fn pointer_summary() {

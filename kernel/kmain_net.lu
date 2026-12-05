@@ -1,6 +1,6 @@
 //! member: false
-// kmain_net.lu — the network's test kernel (px20, px21;
-// tests/mpx4-net; px22: kernel/udp is under it too, so a datagram for
+// kmain_net.lu — the network's test kernel (pax#23, pax#24;
+// tests/mpx4-net; pax#25: kernel/udp is under it too, so a datagram for
 // a port no socket holds draws a port unreachable, and this kernel
 // makes no socket). It brings up frames, paging, the interrupts, the
 // timer, the scheduler and the heap, scans the PCI bus (the census is
@@ -476,7 +476,7 @@ fn with_peer(scratch: u64, per20: u64) {
     log.put(if big == ip.SIZE { " refused: 1481 bytes is over the 1480 a datagram carries" } else { " NOT refused" })
     log.end()
 
-    // renew (px35, pax#32): an entry past its age is still used while
+    // renew (pax#41, pax#32): an entry past its age is still used while
     // it is asked for again. Wait for 10.0.2.100's to age, then make four
     // echo requests back to back (tools/net-peer leaves them unanswered):
     // every one leaves, none is pushed out of a queue.

@@ -1,8 +1,8 @@
-//! sync — the spinlock and the interrupt flag (px07, M-PX2's locking).
+//! sync — the spinlock and the interrupt flag (pax#9, M-PX2's locking).
 //!
 //! A lock is the address of one 8-byte word, 0 free and 1 held, in any
 //! memory the kernel owns (boot/sched.S reserves eight in .bss,
-//! `pax_sched_locks`; word 0 is the console's, word 1 the heap's, px06; words 2 and 3 the network's and ARP's, px20; words 4 and 5 IP's and ICMP's, px21; word 6 UDP's, px22; word 7 TCP's, px23). wolf's module state
+//! `pax_sched_locks`; word 0 is the console's, word 1 the heap's, pax#10; words 2 and 3 the network's and ARP's, pax#23; words 4 and 5 IP's and ICMP's, pax#24; word 6 UDP's, pax#25; word 7 TCP's, pax#27). wolf's module state
 //! holds scalars only ([mem.static.3]) and wolf names no module `var`'s
 //! address, so a lock is a word in storage, reached as a `*u64`.
 //!
@@ -14,7 +14,7 @@
 //! `release(lock, saved)` is `atomic_store(0, Order.release)` and then
 //! IF as it was saved (STI only if it was set): the release store makes
 //! every write of the critical section visible to the next acquirer's
-//! acquire exchange (wolf spec/03 [conc.mm.atomic.order]; kw11's
+//! acquire exchange (wolf spec/03 [conc.mm.atomic.order]; wolf-lang#593's
 //! shapes: CAS acquire/relaxed to lock, a release store to unlock).
 //!
 //! Why interrupts are off while a lock is held: on one CPU a holder
@@ -91,47 +91,47 @@ pub fn console() -> u64 {
     word(0)
 }
 
-/// The heap's lock (px06): kernel/heap's `alloc` and `free` run under
+/// The heap's lock (pax#10): kernel/heap's `alloc` and `free` run under
 /// it, so a thread preempted inside the allocator cannot be overtaken
 /// by another thread's allocation.
 pub fn heap() -> u64 {
     word(1)
 }
 
-/// The network's lock (px20): kernel/net's queues and counters are
+/// The network's lock (pax#23): kernel/net's queues and counters are
 /// changed under it, by the thread that sends and the one that
 /// receives.
 pub fn net() -> u64 {
     word(2)
 }
 
-/// kernel/arp's lock (px20): its table and the frame it composes in.
+/// kernel/arp's lock (pax#23): its table and the frame it composes in.
 /// Taken before `net()`, never after.
 pub fn arp() -> u64 {
     word(3)
 }
 
-/// kernel/ip's lock (px21): the frame a datagram is composed in and
+/// kernel/ip's lock (pax#24): the frame a datagram is composed in and
 /// the identification counter. Taken before `arp()` and `net()`, never
 /// after either.
 pub fn ip() -> u64 {
     word(4)
 }
 
-/// kernel/icmp's lock (px21): the echo the kernel waits for and the
+/// kernel/icmp's lock (pax#24): the echo the kernel waits for and the
 /// error limiter's clock. Never held across a call into kernel/ip.
 pub fn icmp() -> u64 {
     word(5)
 }
 
-/// kernel/udp's lock (px22): the sockets, their queues and the frame a
+/// kernel/udp's lock (pax#25): the sockets, their queues and the frame a
 /// datagram is composed in. Taken before `ip()`, `arp()` and `net()`,
 /// never after any of them.
 pub fn udp() -> u64 {
     word(6)
 }
 
-/// kernel/tcp's lock (px23), the last of the eight words: every
+/// kernel/tcp's lock (pax#27), the last of the eight words: every
 /// control block, the listen queues, the time-wait table and the frame
 /// a segment is composed in. Taken before `ip()`, `arp()` and `net()`,
 /// never after any of them and never with `udp()`.
@@ -139,7 +139,7 @@ pub fn tcp() -> u64 {
     word(7)
 }
 
-/// px166 (stage 3a, unit 2): the shootdown's lock, word 8, alone in its
+/// pax#589 (stage 3a, unit 2): the shootdown's lock, word 8, alone in its
 /// 64-byte line after the eight: one request at a time (kernel/tlb's
 /// `request`), its holder also holding the kernel lock or the space's mm
 /// word. Rank 17: after mm, before console. Taken by kernel/tlb's `lock`,
@@ -149,7 +149,7 @@ pub fn shoot() -> u64 {
     word(8)
 }
 
-/// px166 (stage 3a, unit 2): kernel/frames' lock, word 16, alone in its
+/// pax#589 (stage 3a, unit 2): kernel/frames' lock, word 16, alone in its
 /// 64-byte line: its bitmaps, hint and counts, inside `alloc` and `free`
 /// only. Rank 22, the innermost: the heap grows by `frames.alloc` while
 /// holding its own word, and a frames holder takes nothing and waits for

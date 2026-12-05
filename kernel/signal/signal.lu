@@ -1,4 +1,4 @@
-//! signal — signals delivered (px26): the calls that set actions and
+//! signal — signals delivered (pax#28): the calls that set actions and
 //! masks and send signals, the frame a handler runs on, `rt_sigreturn`,
 //! the default actions, and what a signal does to a system call that
 //! was waiting.
@@ -34,7 +34,7 @@
 //! **What a taken signal does** (`act`):
 //! - SIG_IGN, or the default for SIGCHLD, SIGURG, SIGWINCH and SIGCONT:
 //!   nothing.
-//! - the default for SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU (px48): the
+//! - the default for SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU (pax#72): the
 //!   process stops — one that is sent while some thread takes it stops
 //!   the process when it is sent (kernel/sched's `job_signal`), one that
 //!   was blocked when it is taken here — every thread parked until a
@@ -53,7 +53,7 @@
 //! **The frame**, on the thread's own stack below the 128-byte red
 //! zone — or, for a handler installed with SA_ONSTACK by a thread that
 //! has an alternate stack and is not on it, from that stack's top
-//! (px24: `sigaltstack`) — from the top down:
+//! (pax#31: `sigaltstack`) — from the top down:
 //! - the extended state, 64-aligned: what XSAVE writes for the features
 //!   XCR0 enables (the FXSAVE image, the header, AVX's part), with the
 //!   software bytes at 464 (magic 0x46505853, the size with its closing
@@ -61,7 +61,7 @@
 //!   on a CPU without XSAVE, FXSAVE's 512 bytes and no magic;
 //! - the siginfo, 128 bytes: si_signo, si_errno 0, si_code, then by
 //!   kind the sender's pid and real user id (`kill`, `tgkill`, a pipe;
-//!   px45, measured: the real id, not the effective one), the child's
+//!   pax#64, measured: the real id, not the effective one), the child's
 //!   pid, real user id and status (SIGCHLD), or the address (a fault);
 //! - the ucontext, 304 bytes: uc_flags (7 with XSAVE: the three UC_*
 //!   bits; 6 without), uc_link 0, a zero stack triple, the sigcontext
@@ -103,23 +103,23 @@
 //! needs no answer.
 //!
 //! **Sending**: `kill` (62) — a pid is that process; 0 the caller's
-//! process group, a negative pid the group it names (px48: every
+//! process group, a negative pid the group it names (pax#72: every
 //! process of it not yet reaped, a zombie included, -ESRCH when it has
 //! none); -1 is every process but pid 1 and the caller; signal 0 only
 //! asks; -ESRCH, -EINVAL. `tgkill` (234) and `tkill` (200): that thread,
 //! -ESRCH when it has ended. The terminal's signals (`tty`): the
-//! console's foreground process group (px48; every process before).
+//! console's foreground process group (pax#72; every process before).
 //! Real-time signals (32-64) are signals like the rest: one instance
 //! pending, not a queue (named).
 //!
-//! **Who may signal whom** (px45; `kill(2)`, measured on Linux 7.2.8 as
-//! real root: px38's `sig`, 102 rows, and px45's `rights`): `may_signal`,
+//! **Who may signal whom** (pax#64; `kill(2)`, measured on Linux 7.2.8 as
+//! real root: pax#46's `sig`, 102 rows, and pax#64's `rights`): `may_signal`,
 //! the one rule. A sender may signal a target when it is privileged
 //! (effective user id 0, kernel/cred's `privileged`: ruling #75 R9), or
 //! its real or effective user id is the target's real or saved user id
 //! — a target's effective id is never asked, and a sender whose only
 //! match is its own saved id is refused — or the signal is SIGCONT and
-//! both are in one session (px48: their sessions, measured: SIGCONT to
+//! both are in one session (pax#72: their sessions, measured: SIGCONT to
 //! root's process in another session is -EPERM to a user). Else -EPERM.
 //! Asked by `kill` of a pid, by `tgkill` and `tkill` of the thread's
 //! process, and of each process `kill(-1)`, `kill(0)` and a negative
@@ -129,7 +129,7 @@
 //! permitted, a zombie too, measured). A zombie is a
 //! process until it is reaped: `kill`, `tgkill` and `tkill` of one
 //! answer by the rule, against the ids it ended with, and signal
-//! nothing (measured; -ESRCH before px45). Signal 0 asks the same. What
+//! nothing (measured; -ESRCH before pax#64). Signal 0 asks the same. What
 //! the kernel raises asks nothing: a child's end (its parent gets
 //! SIGCHLD whatever either's ids, measured), the terminal's keys, a
 //! write to a pipe with no reader, a fault. Validity is answered first
@@ -197,12 +197,12 @@ const UNBLOCKABLE: u64 = 0x40100 // SIGKILL's bit (8) and SIGSTOP's (18)
 // uapi asm/signal.h.
 const SA_SIGINFO: u64 = 0x4
 const SA_RESTORER: u64 = 0x04000000
-const SA_ONSTACK: u64 = 0x08000000 // px24
-const SS_ONSTACK: u64 = 1 // px24: uapi asm-generic/signal-defs.h
+const SA_ONSTACK: u64 = 0x08000000 // pax#31
+const SS_ONSTACK: u64 = 1 // pax#31: uapi asm-generic/signal-defs.h
 const SS_DISABLE: u64 = 2
-const MINSIGSTKSZ: u64 = 2048 // px24: uapi asm/signal.h
-const A_REFUSAL: u64 = 3 // px24: the area's refusal word
-/// px24: the refusal code kernel/ready names: a `sigaltstack` flag PAX
+const MINSIGSTKSZ: u64 = 2048 // pax#31: uapi asm/signal.h
+const A_REFUSAL: u64 = 3 // pax#31: the area's refusal word
+/// pax#31: the refusal code kernel/ready names: a `sigaltstack` flag PAX
 /// does not take (its range, 96 and up).
 pub const R_ALTSTACK: u64 = 104
 const NEG_ENOMEM: u64 = 0xfffffffffffffff4 // -12
@@ -234,11 +234,11 @@ const SI_KERNEL: u64 = 0x80
 const SI_TKILL: u64 = 0xfffffffa // -6 as an int
 const CLD_EXITED: u64 = 1
 const CLD_KILLED: u64 = 2
-const CLD_STOPPED: u64 = 5 // px48
+const CLD_STOPPED: u64 = 5 // pax#72
 const CLD_CONTINUED: u64 = 6
 const SEGV_MAPERR: u64 = 1
 const SEGV_ACCERR: u64 = 2
-const BUS_ADRERR: u64 = 2 // px62: a mapping's page past its file's end (siginfo.h)
+const BUS_ADRERR: u64 = 2 // pax#130: a mapping's page past its file's end (siginfo.h)
 const ILL_ILLOPN: u64 = 2
 const FPE_INTDIV: u64 = 1
 const FPE_FLTINV: u64 = 7
@@ -340,7 +340,7 @@ fn name(sig: u64) -> str {
 // --- the calls ------------------------------------------------------------------
 
 /// `rt_sigprocmask(how, set, oldset, sigsetsize)`: the running thread's
-/// mask (px14 kept one a process; a thread has its own).
+/// mask (pax#17 kept one a process; a thread has its own).
 pub fn sigprocmask(how: u64, set: u64, oldset: u64, size: u64) -> u64 {
     if size != 8 {
         return NEG_EINVAL
@@ -437,7 +437,7 @@ fn int_of(x: u64) -> (bool, u64) {
     (false, v)
 }
 
-/// px45: THE rule of who may signal whom (`kill(2)`; the module's
+/// pax#64: THE rule of who may signal whom (`kill(2)`; the module's
 /// comment): may the process whose area is `me` send `sig` to the
 /// process whose area is `t`?
 pub fn may_signal(me: u64, t: u64, sig: u64) -> bool {
@@ -445,7 +445,7 @@ pub fn may_signal(me: u64, t: u64, sig: u64) -> bool {
         return true
     }
     if sig == SIGCONT && sched.sid_of_area(me) == sched.sid_of_area(t) {
-        return true // px48: within a session, anyone's
+        return true // pax#72: within a session, anyone's
     }
     let r = cred.uid(me, cred.REAL)
     let e = cred.uid(me, cred.EFFECTIVE)
@@ -454,7 +454,7 @@ pub fn may_signal(me: u64, t: u64, sig: u64) -> bool {
     r == tr || r == ts || e == tr || e == ts
 }
 
-/// px45: the area of process `pid` (a zombie's too: its ids are kept
+/// pax#64: the area of process `pid` (a zombie's too: its ids are kept
 /// until it is reaped), or 0 when there is no such process.
 fn area_of_pid(pid: u64) -> u64 {
     let sl = sched.proc_slot(pid)
@@ -464,7 +464,7 @@ fn area_of_pid(pid: u64) -> u64 {
     sched.proc_area_of_leader(sl)
 }
 
-/// px45: whether process `pid` has ended and is not yet reaped.
+/// pax#64: whether process `pid` has ended and is not yet reaped.
 fn is_zombie(pid: u64) -> bool {
     let sl = sched.proc_slot(pid)
     sl != sched.SLOTS && sched.proc_word(sl, 8) == 1
@@ -508,7 +508,7 @@ pub fn kill(pid: u64, sig: u64) -> u64 {
         }
         return if seen > 0 { 0 } else { NEG_ESRCH } // measured: 0 with none permitted
     }
-    // px48: 0 is the caller's process group, -g group g: every member not
+    // pax#72: 0 is the caller's process group, -g group g: every member not
     // yet reaped (a zombie is one, and is signalled nothing), each by the
     // rule; -ESRCH with no member, 0 when some member was permitted,
     // else -EPERM (measured, s240's grp and this lane's jobs).
@@ -539,7 +539,7 @@ pub fn tgkill(tgid: u64, tid: u64, sig: u64, any_group: bool) -> u64 {
     if s > NSIG || tneg || t == 0 || (!any_group && (gneg || g == 0)) {
         return NEG_EINVAL
     }
-    // px45: the process the thread is in (for `tkill`, whichever holds
+    // pax#64: the process the thread is in (for `tkill`, whichever holds
     // it); a zombie's leader is its own thread until it is reaped.
     var owner: u64 = 0
     if any_group {
@@ -567,7 +567,7 @@ pub fn tgkill(tgid: u64, tid: u64, sig: u64, any_group: bool) -> u64 {
     0
 }
 
-/// A write met a pipe with no reader, or (`conn`, px23) a stream socket
+/// A write met a pipe with no reader, or (`conn`, pax#27) a stream socket
 /// whose connection is over (kernel/user, before it answers -EPIPE):
 /// SIGPIPE for the writing thread, from itself (`pipe(7)`; siginfo's
 /// SI_USER with its own pid, measured).
@@ -576,7 +576,7 @@ pub fn pipe(conn: bool) {
 }
 
 /// The terminal's signals (kernel/console's ISIG; `mask` has bit n - 1
-/// for each signal a key raised): px48: for the console's foreground
+/// for each signal a key raised): pax#72: for the console's foreground
 /// process group only (XBD 11.1.9), nobody when no session holds the
 /// console. Called from the console's interrupt, IF clear.
 pub fn tty(mask: u64) {
@@ -603,7 +603,7 @@ fn who() {
 /// The running thread's process ends by signal `sig`: the line, its
 /// descriptors closed, every thread ended; the next thread's frame.
 fn die(f: u64, sig: u64, why: str) -> u64 {
-    log.at(log.INFO) // px130: a program's ordinary end, kept; off a quiet screen
+    log.at(log.INFO) // pax#397: a program's ordinary end, kept; off a quiet screen
     who()
     log.put(" killed: ")
     log.put(name(sig))
@@ -613,12 +613,12 @@ fn die(f: u64, sig: u64, why: str) -> u64 {
     log.put(" runs")
     log.end()
     files.close_all(area())
-    let _n = netd.drain() // px23: what its sockets' ends sent to this machine
+    let _n = netd.drain() // pax#27: what its sockets' ends sent to this machine
     sched.end_with(f, sig)
 }
 
 /// The siginfo at user `si` for signal `sig` with origin word `info`
-/// (kernel/sched's `sig_info`); `addr` is a fault's address. px45:
+/// (kernel/sched's `sig_info`); `addr` is a fault's address. pax#64:
 /// `si_uid` (at 20) the sender's, or the child's, real user id.
 fn put_siginfo(pml4: u64, si: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, addr: u64, fault: bool) {
     uaccess.zero(pml4, si, SIGINFO_BYTES)
@@ -637,11 +637,11 @@ fn put_siginfo(pml4: u64, si: u64, sig: u64, code: u64, pid: u64, uid: u64, stat
 /// `self_wait`), make the frame `f` the context a handler returns to:
 /// the call again, or its -EINTR. `restart`: the action has SA_RESTART.
 fn settle_wait(f: u64, restart: bool) {
-    files.fifo_abandon() // px62: a FIFO's waiting open gives its count back (run again, it counts afresh)
+    files.fifo_abandon() // pax#130: a FIFO's waiting open gives its count back (run again, it counts afresh)
     if restart_handler(f, restart) { return }
     let (w, arg) = sched.self_wait()
     if w == sched.W_NONE || w == sched.W_SUSPEND {
-        return // px48: rt_sigsuspend's -EINTR is in the frame already
+        return // pax#72: rt_sigsuspend's -EINTR is in the frame already
     }
     if w == sched.W_REWOUND {
         // The frame is rewound to the `syscall` (two bytes), %rax its number.
@@ -705,7 +705,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
     // then siginfo, ucontext and the return address, with (rsp + 8) % 16
     // == 0 at the handler's first instruction.
     var sp = word(f, W_RSP) - RED_ZONE
-    // px24: a handler installed with SA_ONSTACK runs on the thread's
+    // pax#31: a handler installed with SA_ONSTACK runs on the thread's
     // alternate stack, from its top, unless the thread is on it already
     // (sigaltstack(2)).
     let (asp, asz) = sched.self_altstack()
@@ -745,7 +745,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
         }
     }
     put_siginfo(pml4, si, sig, code, pid, uid, status, addr, fault)
-    // px48: `saved` is the mask the frame gives back at `rt_sigreturn`
+    // pax#72: `saved` is the mask the frame gives back at `rt_sigreturn`
     // (the thread's own, or the one `rt_sigsuspend` replaced); the
     // handler runs with the thread's mask now and the action's.
     let old = saved
@@ -753,7 +753,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
     uaccess.zero(pml4, uc, UC_BYTES)
     uaccess.put(pml4, uc, if xs { UC_FLAGS_XSTATE } else { UC_FLAGS_PLAIN }, 8)
     if asz != 0 {
-        // px24: uc_stack, the alternate stack as the interrupted code had it.
+        // pax#31: uc_stack, the alternate stack as the interrupted code had it.
         uaccess.put(pml4, uc + 16, asp, 8)
         uaccess.put(pml4, uc + 24, if on_alt { SS_ONSTACK } else { 0 }, 4)
         uaccess.put(pml4, uc + 32, asz, 8)
@@ -810,7 +810,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
     let n = sched.count_signal()
     if n % 2500 == 0 && !log.quiet() {
         // The census line (tests/mpx3-threads' soak reads four of them).
-        log.at(log.INFO) // px130
+        log.at(log.INFO) // pax#397
         who()
         log.put(" signals: ")
         log.dec(n as int)
@@ -826,7 +826,7 @@ fn enter(f: u64, sig: u64, code: u64, pid: u64, uid: u64, status: u64, fault: bo
     true
 }
 
-/// px24: `sigaltstack(ss, old_ss)` from the frame `f` (`sigaltstack(2)`;
+/// pax#31: `sigaltstack(ss, old_ss)` from the frame `f` (`sigaltstack(2)`;
 /// wolf's hosted runtime gives every thread one, for a handler that
 /// must run when the thread's own stack has overflowed): the thread's
 /// alternate signal stack read into `old_ss` (`ss_flags` SS_DISABLE
@@ -897,13 +897,13 @@ fn origin(info: u64) -> (u64, u64, u64, u64) {
         return (CLD_KILLED, pid, uid, status)
     }
     if kind == sched.I_CHLD_TRAPPED {
-        return (4, pid, uid, status) // px102: CLD_TRAPPED
+        return (4, pid, uid, status) // pax#309: CLD_TRAPPED
     }
     if kind == sched.I_CHLD_STOPPED {
-        return (CLD_STOPPED, pid, uid, status) // px48: si_status the stop's signal
+        return (CLD_STOPPED, pid, uid, status) // pax#72: si_status the stop's signal
     }
     if kind == sched.I_CHLD_CONTINUED {
-        return (CLD_CONTINUED, pid, uid, status) // px48: si_status SIGCONT
+        return (CLD_CONTINUED, pid, uid, status) // pax#72: si_status SIGCONT
     }
     (SI_USER, pid, uid, 0)
 }
@@ -922,13 +922,13 @@ fn act(f: u64, sig: u64, info: u64) -> u64 {
     }
     if h == SIG_DFL {
         if sched.self_pid() == 1 && !sched.is_ending() {
-            return f // pid 1 is spared (px67: until the end, kmain's)
+            return f // pid 1 is spared (pax#149: until the end, kmain's)
         }
         if sig == SIGCHLD || sig == SIGURG || sig == SIGWINCH || sig == SIGCONT {
             return f
         }
         if sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU {
-            // px48: a stop that was blocked when it was sent, taken now: the
+            // pax#72: a stop that was blocked when it was sent, taken now: the
             // process stops (or, orphaned, does not), and `on_return`
             // parks this thread before it takes anything more.
             sched.stop_self(sig)
@@ -937,7 +937,7 @@ fn act(f: u64, sig: u64, info: u64) -> u64 {
         let (k, _p, _s, _u) = sched.info_parts(info)
         return die(f, sig, if k == sched.I_PIPE { ", a write to a pipe with no reader" } else if k == sched.I_CONN { ", a write to a connection that is over" } else { "" })
     }
-    let (susp, was) = sched.self_suspended() // px48: rt_sigsuspend's mask goes back at the handler's end
+    let (susp, was) = sched.self_suspended() // pax#72: rt_sigsuspend's mask goes back at the handler's end
     settle_wait(f, aget(a, w + 1) & SA_RESTART != 0)
     let (code, pid, uid, status) = origin(info)
     if !enter(f, sig, code, pid, uid, status, false, 0, 0, 0, if susp { was } else { sched.self_sigmask() }) {
@@ -957,7 +957,7 @@ pub fn on_return(f: u64) -> u64 {
         if word(g, W_CS) & 3 != 3 {
             return g
         }
-        // px166: a group exit's PTRACE_EVENT_EXIT owed by a thread that ran
+        // pax#548: a group exit's PTRACE_EVENT_EXIT owed by a thread that ran
         // elsewhere when it began (kernel/sched's `trace_group_exit`): taken
         // before ring 3, with this frame.
         if sched.owes_exit_stop() {
@@ -988,21 +988,21 @@ pub fn on_return(f: u64) -> u64 {
             }
         }
         if sched.self_parks() {
-            // px48: its process is stopped: it runs nothing, and takes
+            // pax#72: its process is stopped: it runs nothing, and takes
             // nothing, until continued (or killed: SIGKILL readies it).
             g = sched.park_current(g)
             guard += 1
             continue
         }
         if trace_state.pend_sig(sched.self_slot()) != 0 {
-            g = trace.pending_stop(g) // px102: the signal stop that follows a syscall-exit stop
+            g = trace.pending_stop(g) // pax#309: the signal stop that follows a syscall-exit stop
             guard += 1
             continue
         }
         if !sched.signal_waits() {
             let (susp, _was) = sched.self_suspended()
             if susp {
-                // px49 (pax#75): out of rt_sigsuspend with no handler run
+                // pax#77 (pax#75): out of rt_sigsuspend with no handler run
                 // (a stop and a continue, or another thread took the
                 // signal): it waits again.
                 g = sched.resuspend(g)
@@ -1082,8 +1082,8 @@ pub fn sigreturn(f: u64) -> u64 {
 /// `f`): when the thread has a handler for its signal and does not
 /// block it, the handler runs with the fault's siginfo and `f` is
 /// returned pointing at it; otherwise 0, and kernel/user ends the
-/// process as before px26 (Linux too ends a process whose fault's
-/// signal is blocked or ignored: measured). px62: `bus`, a page fault
+/// process as before pax#28 (Linux too ends a process whose fault's
+/// signal is blocked or ignored: measured). pax#130: `bus`, a page fault
 /// on a mapping's page past its file's end (kernel/vm), is SIGBUS with
 /// BUS_ADRERR and the address, as Linux gives it (measured).
 pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
@@ -1099,7 +1099,7 @@ pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
         addr = unsafe { pax_cr2() }
         // Nothing at the address is SEGV_MAPERR; a page that is there, or
         // reserved (PROT_NONE), and refuses the access is SEGV_ACCERR.
-        // px166 (stage 3a, unit 2): the reservations read under the space's mm word
+        // pax#589 (stage 3a, unit 2): the reservations read under the space's mm word
         let (mw, ms) = sched.mm_take(sched.self_slot())
         let reserved = mw != 0 && vm.reserved(area(), addr)
         sched.mm_give(mw, ms)
@@ -1165,7 +1165,7 @@ const ERESTARTSYS: u64 = 0xfffffffffffffe00 // -512
 const ERESTART_RESTARTBLOCK: u64 = 0xfffffffffffffdfc // -516
 const ERESTARTNOHAND: u64 = 0xfffffffffffffdfe // -514
 
-/// px102: back to ring 3 with no handler run after a tracing stop out of
+/// pax#309: back to ring 3 with no handler run after a tracing stop out of
 /// a waiting call (kernel/trace's blocked_view): a -ERESTART* code still
 /// in rax (the tracer may have changed it) restarts the call, rip back
 /// over the SYSCALL; -516 as restart_syscall (219). signal(7), ptrace(2).
@@ -1180,7 +1180,7 @@ fn restart_fixup(f: u64) -> u64 {
     f
 }
 
-/// px102: a handler runs after such a stop: -512 restarts under
+/// pax#309: a handler runs after such a stop: -512 restarts under
 /// SA_RESTART, else (and -514, -516 always) the call answers -EINTR; a
 /// relative sleep writes its time left. True when a recorded code decided.
 fn restart_handler(f: u64, restart: bool) -> bool {
@@ -1190,7 +1190,7 @@ fn restart_handler(f: u64, restart: bool) -> bool {
     trace_state.set_restart(s, 0)
     let (susp, _was) = sched.self_suspended()
     if code == ERESTARTNOHAND && susp {
-        // sigsuspend: its own -EINTR and mask restore settle it (px48)
+        // sigsuspend: its own -EINTR and mask restore settle it (pax#72)
         put_word(f, W_RAX, NEG_EINTR)
         return false
     }

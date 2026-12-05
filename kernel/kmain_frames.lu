@@ -1,7 +1,7 @@
 //! member: false
-// kmain_frames.lu — the frame allocator's exercise kernel (px02,
+// kmain_frames.lu — the frame allocator's exercise kernel (pax#5,
 // tests/mpx2-frames F2–F5). It builds the allocator, switches to PAX's
-// own paging structures (px03, kernel/paging: they take P frames, so
+// own paging structures (pax#6, kernel/paging: they take P frames, so
 // every count below is F - P), then:
 //
 //   1. allocates until `out_of_memory`, checking every frame against
@@ -17,7 +17,7 @@
 //      but for that frame, must hand that frame back;
 //   4. frees every frame along the chain: the free count returns to
 //      what `init` left;
-//   6. (px120) with every frame free and `alloc`'s next-fit hint high
+//   6. (pax#349) with every frame free and `alloc`'s next-fit hint high
 //      (step 3's, at the top word; walked up past the middle when the
 //      top word holds the one frame `alloc` gives), `alloc_below` under
 //      the frame `alloc` gives: the lowest free frame, none free below it,
@@ -117,7 +117,7 @@ fn is_oom() -> bool {
     r == 1
 }
 
-/// px120: whether `alloc_below(limit)` answers `out_of_memory`, by name
+/// pax#349: whether `alloc_below(limit)` answers `out_of_memory`, by name
 /// (a frame it gives is given back).
 fn below_oom(limit: u64) -> bool {
     let r = frames.alloc_below(limit) else |e| match e {
@@ -245,7 +245,7 @@ export fn kmain() {
     log.put(" free")
     log.end()
 
-    // 6. px120: alloc_below under a high hint (step 3 left it at the top word).
+    // 6. pax#349: alloc_below under a high hint (step 3 left it at the top word).
     // That word may hold one usable frame alone, h, as where Limine
     // lands the image decides (and that moves between boots of one image):
     // then alloc's next frame after h wraps to the lowest free frame, the

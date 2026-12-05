@@ -1,5 +1,5 @@
 //! tcp — the Transmission Control Protocol: the connections, their
-//! segments each way, their timers and the ports they hold (px23).
+//! segments each way, their timers and the ports they hold (pax#27).
 //!
 //! A TCP segment is an IPv4 datagram's payload, protocol 6 (RFC 9293
 //! §3.1), every field big-endian:
@@ -16,7 +16,7 @@
 //! segment. It is made on every segment sent and verified on every one
 //! received, over the wire and over loopback alike.
 //!
-//! **A control block** (`CONNS`, 256 of them since px24, 128 words each, in
+//! **A control block** (`CONNS`, 256 of them since pax#31, 128 words each, in
 //! boot/net.S's `pax_tcp_conns`) is everything that has TCP state: a
 //! socket a descriptor names (not yet connected, bound, listening,
 //! connecting, connected), a connection a listener has not handed to
@@ -105,7 +105,7 @@
 //! its four values hash to): the addresses and ports, SND.NXT, RCV.NXT
 //! and the tick it ends at. A segment for an entry is
 //! acknowledged (a FIN starts the wait again), a reset at RCV.NXT ends
-//! it (px25: Linux's way, `tools/tw-probe`; any other reset is ignored,
+//! it (pax#40: Linux's way, `tools/tw-probe`; any other reset is ignored,
 //! RFC 1337), and a SYN above RCV.NXT with a listener there ends the entry
 //! and is taken (RFC 1122 §4.2.2.13). Sixteen live entries where a new
 //! one belongs give up the one that ends soonest (`time-wait-evicted`). A block whose descriptor is still open
@@ -160,7 +160,7 @@ extern "c" let pax_tcp_tw: *u64
 pub const PROTOCOL: u64 = 6
 /// How many control blocks there are; also `open`'s answer when none
 /// is free.
-pub const CONNS: u64 = 1024 // px34: lobo's worker_connections 1024 (256 since px24, 64 before)
+pub const CONNS: u64 = 1024 // pax#37: lobo's worker_connections 1024 (256 since pax#31, 64 before)
 /// A connection's send buffer, and its receive buffer, in bytes.
 pub const BUF: u64 = 65536
 /// The MSS announced: 1500 less 20 and 20.
@@ -186,7 +186,7 @@ pub const SYNACK_RETRIES: u64 = 5
 /// Retransmissions of data before the connection gives up (tcp(7)).
 pub const DATA_RETRIES: u64 = 15
 /// The most a listen queue holds is this, or the backlog, plus one.
-pub const BACKLOG_MAX: u64 = 128 // px24: 32 before
+pub const BACKLOG_MAX: u64 = 128 // pax#31: 32 before
 /// Out-of-order intervals kept a connection.
 pub const OOO: u64 = 4
 /// Time-wait entries.
@@ -368,7 +368,7 @@ pub const C_PERSIST: u64 = 78
 pub const C_DUP_ACKS: u64 = 79
 /// Connections that could not have their buffers.
 pub const C_NO_FRAMES: u64 = 80
-/// Resets ignored in time-wait (px25: those not at RCV.NXT).
+/// Resets ignored in time-wait (pax#40: those not at RCV.NXT).
 pub const C_TW_RST: u64 = 81
 /// Of the segments received, those that came over loopback.
 pub const C_LOOP_IN: u64 = 82
@@ -376,7 +376,7 @@ pub const C_LOOP_IN: u64 = 82
 pub const C_LOOP_OUT: u64 = 83
 /// Of the retransmissions, those for this machine itself.
 pub const C_LOOP_REXMT: u64 = 84
-/// px25: time-wait entries ended by a reset at RCV.NXT (Linux's way,
+/// pax#40: time-wait entries ended by a reset at RCV.NXT (Linux's way,
 /// `tools/tw-probe`).
 pub const C_TW_RST_ENDED: u64 = 85
 
@@ -432,9 +432,9 @@ const K_DEAD_AT: u64 = 53 // the tick a closed block is freed or its wait ends; 
 const K_QSEQ: u64 = 54 // its place in the listener's queue
 const K_UTO_MS: u64 = 55 // TCP_USER_TIMEOUT as it was set
 const K_PROBE: u64 = 56 // 1 while a zero-window probe's byte is out, past SND.MAX
-const K_EV_IN: u64 = 57 // px24: a listener's count of connections that became ready to accept
-const K_EV_OUT: u64 = 58 // px24: times room came back after a send had found none
-const K_READY: u64 = 59 // px24: a listener's established connections not yet accepted
+const K_EV_IN: u64 = 57 // pax#31: a listener's count of connections that became ready to accept
+const K_EV_OUT: u64 = 58 // pax#31: times room came back after a send had found none
+const K_READY: u64 = 59 // pax#31: a listener's established connections not yet accepted
 const K_TXF: u64 = 64 // sixteen: the send ring's frames (physical)
 const K_RXF: u64 = 80 // sixteen: the receive ring's
 
@@ -451,7 +451,7 @@ const F_BUFS: u64 = 0x100 // it holds its 32 frames
 const F_NAMED: u64 = 0x200 // `bind` gave the address
 const F_QUEUED: u64 = 0x400 // established, waiting for `accept`
 const F_WAS: u64 = 0x800 // it was connected once (what -ENOTCONN and 0 turn on)
-const F_NOSPACE: u64 = 0x1000 // px24: a send found the ring full; the next room is an event
+const F_NOSPACE: u64 = 0x1000 // pax#31: a send found the ring full; the next room is an event
 
 /// `recv`'s and `accept`'s answer when nothing is there yet.
 pub const EMPTY: u64 = 0xfffffffffffffdfd
@@ -959,7 +959,7 @@ fn free_block(c: u64) {
         put_cw(p - 1, K_PENDING, cw(p - 1, K_PENDING) - 1)
     }
     if p != 0 && flag(c, F_QUEUED) && cw(p - 1, K_USE) == 1 && cw(p - 1, K_READY) > 0 {
-        put_cw(p - 1, K_READY, cw(p - 1, K_READY) - 1) // px24: it ended before anyone accepted it
+        put_cw(p - 1, K_READY, cw(p - 1, K_READY) - 1) // pax#31: it ended before anyone accepted it
     }
     var k: u64 = 0
     while k < CONN_WORDS {
@@ -1274,8 +1274,8 @@ fn output(c: u64, force: bool) -> u64 {
 fn finish(c: u64, error: u64) {
     if flag(c, F_ATTACHED) {
         // What was received in order stays readable, after a reset or
-        // a timeout too (px24: Linux hands a reader those bytes first
-        // and the error after them; user/net/pollprobe.c. px23 threw
+        // a timeout too (pax#31: Linux hands a reader those bytes first
+        // and the error after them; user/net/pollprobe.c. pax#27 threw
         // them away).
         put_cw(c, K_OOO_N, 0)
         put_cw(c, K_TX_LEN, 0)
@@ -1624,7 +1624,7 @@ fn ack_in(c: u64, seq: u64, ack: u64, wnd: u64, len: u64, flags: u64) -> bool {
         put_cw(c, K_DUPACKS, 0)
         put_cw(c, K_REXMT_AT, if ack == cw(c, K_SND_MAX) { 0 } else { now + cw(c, K_RTO) })
         if flag(c, F_NOSPACE) {
-            // px24: room again after a send found none: an event for
+            // pax#31: room again after a send found none: an event for
             // whoever waits to write.
             clear_flag(c, F_NOSPACE)
             put_cw(c, K_EV_OUT, cw(c, K_EV_OUT) + 1)
@@ -1661,7 +1661,7 @@ fn time_wait_in(e: u64, la: u64, lp: u64, ra: u64, rp: u64, flags: u64, seq: u64
     let snd_nxt = tw_word(e, 2) >> 32
     let rcv_nxt = tw_word(e, 2) & M32
     if flags & RST != 0 {
-        // px25: a reset at RCV.NXT ends the entry, as Linux does
+        // pax#40: a reset at RCV.NXT ends the entry, as Linux does
         // (tools/tw-probe: its TIME-WAIT answers a SYN below RCV.NXT
         // with the old ACK, the peer's reset at that number ends the
         // wait, and the SYN sent again is taken). QEMU's user network
@@ -1873,7 +1873,7 @@ fn input_locked(frame: u64, ihl: u64, total: u64, looped: bool) {
         if cw(c, K_PARENT) != 0 {
             set_flag(c, F_QUEUED)
             bump(C_PASSIVE)
-            // px24: the listener has one more to accept, and an arrival.
+            // pax#31: the listener has one more to accept, and an arrival.
             let par = cw(c, K_PARENT) - 1
             put_cw(par, K_READY, cw(par, K_READY) + 1)
             put_cw(par, K_EV_IN, cw(par, K_EV_IN) + 1)
@@ -2338,7 +2338,7 @@ pub fn accept(l: u64) -> u64 {
         set_flag(best, F_ATTACHED)
         put_cw(best, K_PARENT, 0)
         if cw(l, K_READY) > 0 {
-            put_cw(l, K_READY, cw(l, K_READY) - 1) // px24
+            put_cw(l, K_READY, cw(l, K_READY) - 1) // pax#31
         }
         if cw(l, K_PENDING) > 0 {
             put_cw(l, K_PENDING, cw(l, K_PENDING) - 1)
@@ -2470,7 +2470,7 @@ pub fn send(c: u64, pml4: u64, buf: u64, n: u64) -> (u64, u64) {
         let room = BUF - cw(c, K_TX_LEN)
         taken = lo(n, room)
         if taken < n {
-            set_flag(c, F_NOSPACE) // px24
+            set_flag(c, F_NOSPACE) // pax#31
         }
         if taken > 0 {
             let at = cw(c, K_TX_BASE) + cw(c, K_TX_LEN)
@@ -2673,7 +2673,7 @@ pub fn take_error(c: u64) -> u64 {
     e
 }
 
-/// px24: `poll`'s and `epoll`'s bits (uapi asm-generic/poll.h), as
+/// pax#31: `poll`'s and `epoll`'s bits (uapi asm-generic/poll.h), as
 /// `poll` answers them: there is something to read (or to accept, or
 /// the end of the stream).
 pub const POLLIN: u64 = 0x1
@@ -2686,14 +2686,14 @@ pub const POLLHUP: u64 = 0x10
 /// The peer will send no more.
 pub const POLLRDHUP: u64 = 0x2000
 
-/// px24: whether a `connect` on block `c` is still under way (a second
+/// pax#31: whether a `connect` on block `c` is still under way (a second
 /// call meanwhile is -EALREADY).
 pub fn connecting(c: u64) -> bool {
     let s = cw(c, K_STATE)
     flag(c, F_CONNECTING) && (s == SYN_SENT || s == SYN_RCVD)
 }
 
-/// px24: what `poll` says of block `c` now, each line as Linux answered
+/// pax#31: what `poll` says of block `c` now, each line as Linux answered
 /// user/net/pollprobe.c, and two counts an edge-triggered registration
 /// compares: one that moves whenever something new came to read (a
 /// byte in order, the peer's FIN, a connection to accept, the
@@ -2826,7 +2826,7 @@ pub fn report() {
     first_line(true)
 }
 
-/// px105: the first line with `from a random start` for `<p>`, for a
+/// pax#312: the first line with `from a random start` for `<p>`, for a
 /// transcript that reads the same every boot (the console's: a person
 /// reads it, and mpx6-triage's T2 holds two boots' line for line). The
 /// start is as random as ever; the socket kernels' suites read it.

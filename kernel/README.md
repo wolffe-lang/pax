@@ -2,7 +2,7 @@
 
 PAX runs its threads on one logical processor, the boot processor. At boot it
 counts the enabled processors in the ACPI MADT and reports how many are
-available and that one is active. Since SMP stage 1 (px161) it also starts
+available and that one is active. Since SMP stage 1 (pax#484) it also starts
 every application processor the bootloader lists (Limine's MP feature): each
 gets its own record (`percpu/`, GS's base in ring 0), GDT, TSS and five
 guarded stacks, takes the boot processor's control registers and SYSCALL MSRs,
@@ -27,7 +27,7 @@ change) from ring 0's ordinary state; an interrupt reads its frame's CS. The
 running thread's slot and SYSCALL's stack words are each processor's record's.
 
 
-The wolf kernel: first light (px01, M-PX1), physical frames (px02), paging (px03), interrupts (kw10), preemptive kernel threads (px07), the heap (px06) and user mode (px09, below), on the wolf 0.2.35 release archive (px05 moved pax to the archive at 0.2.23; px07 to 0.2.24 for kw11's atomics; px10 to 0.2.25; px16 to 0.2.26; px21a to 0.2.27 for the ambient pair; px36 to 0.2.28; px51 to 0.2.32; px53 to 0.2.33 and px57 to 0.2.34, each with no source change and no section's size moved: notes/px53-the-pins-0233.md §J, notes/px57-the-pins-0234.md §J; px65 to 0.2.35, no source change, every kernel's `.text` 80 bytes longer and no other section moved, all of it the freestanding runtime's new `__wolf_rt_list_reserve`: notes/px65-the-pins-0235.md). `kmain.lu` brings up COM1,
+The wolf kernel: first light (pax#3, M-PX1), physical frames (pax#5), paging (pax#6), interrupts (pax#7), preemptive kernel threads (pax#9), the heap (pax#10) and user mode (pax#12, below), on the wolf 0.2.35 release archive (pax#8 moved pax to the archive at 0.2.23; pax#9 to 0.2.24 for wolf-lang#593's atomics; pax#13 to 0.2.25; pax#19 to 0.2.26; pax#26 to 0.2.27 for the ambient pair; pax#42 to 0.2.28; pax#84 to 0.2.32; pax#92 to 0.2.33 and pax#110 to 0.2.34, each with no source change and no section's size moved: notes/px53-the-pins-0233.md §J, notes/px57-the-pins-0234.md §J; pax#145 to 0.2.35, no source change, every kernel's `.text` 80 bytes longer and no other section moved, all of it the freestanding runtime's new `__wolf_rt_list_reserve`: notes/px65-the-pins-0235.md). `kmain.lu` brings up COM1,
 reads what Limine handed it and prints one line each — the banner, the
 UART, the bootloader and base revision, the firmware, a memory-map
 summary, the HHDM offset, the frame allocator's totals — switches to its own
@@ -35,55 +35,55 @@ paging structures (one `paging:` line), then prints `halt` and halts. `kmain_pan
 second kernel whose overflow reaches the trap hook, which prints
 `PANIC <kind> <file>:<line>` and halts. `kmain_frames.lu` exercises the
 frame allocator; `kmain_double_free.lu` and `kmain_free_unusable.lu`
-end in its named panics (`tests/mpx2-frames`); since px03 `kmain_frames`
+end in its named panics (`tests/mpx2-frames`); since pax#6 `kmain_frames`
 runs its exercise on PAX's paging structures. `kmain_paging.lu` switches
 and makes a map/unmap round trip; `kmain_text_write.lu` writes to its
-own text after the switch, which must fault and, since kw10, panics
-`page fault` with CR2 (`tests/mpx2-interrupts` I1). Since kw10 every
+own text after the switch, which must fault and, since pax#7, panics
+`page fault` with CR2 (`tests/mpx2-interrupts` I1). Since pax#7 every
 kernel loads its own GDT, TSS and IDT first (`interrupts.start()`), so
 any exception panics by name; `kmain_int3.lu` takes a breakpoint and
 goes on, `kmain_ud2.lu` panics `invalid opcode`, `kmain_double_fault.lu`
 double-faults onto IST1, and `kmain_timer.lu` counts 20 ticks (the PIT's
-until px76, the local APIC timer's since) (`tests/mpx2-interrupts`). Since px07 `kmain_sched.lu` starts the
+until pax#236, the local APIC timer's since) (`tests/mpx2-interrupts`). Since pax#9 `kmain_sched.lu` starts the
 scheduler and runs rounds of threads (three that only spin and are
 switched by the timer alone, three sleepers, two counting under the
 spinlock and two without it), and `kmain_sched_overflow.lu` runs a
-thread off its stack into its guard (`tests/mpx2-sched`). Since px08
-`kmain_tour.lu` and `kmain_tour_text.lu` are a tour of the kernel: px01-px07's
+thread off its stack into its guard (`tests/mpx2-sched`). Since pax#11
+`kmain_tour.lu` and `kmain_tour_text.lu` are a tour of the kernel: pax#3-px07's
 stages in one boot (not the heap or user mode), each under a heading with a pause
 between them so it can be read (`kernel/pax_tour`), ending in a stack overflow or a write to
 text (`tests/tour`, `tools/tour`).
 
 | module | what |
 |---|---|
-| `serial/` | the 16550 driver on COM1: `init` (no interrupts, 115200 8N1, FIFOs; scratch and loopback checks), `put` (LSR-polled); px13: `receive_on` (a one-byte receive trigger, IER's received-data interrupt), `ready`, `receive` |
+| `serial/` | the 16550 driver on COM1: `init` (no interrupts, 115200 8N1, FIFOs; scratch and loopback checks), `put` (LSR-polled); pax#16: `receive_on` (a one-byte receive trigger, IER's received-data interrupt), `ready`, `receive` |
 | `log/` | a line writer over `serial`: `put`, `line`, `end` (CR LF), `put_byte`, `dec`, `hex`, all without allocation |
-| `boot_info/` | Limine's responses (bootloader name and version, firmware type, memory map, HHDM, the image's physical base) read in wolf with `read_volatile` through `N as *T`; each request named with `extern "c" let` (kw10; `boot/limine.S` supplied the addresses before) |
-| `frames/` | the physical page-frame allocator (px02): two bitmaps (free, ever-usable) over the memory map, its state in frames it takes for itself above 1 MiB, reached through the HHDM; `init`/`start`, `alloc` (row `out_of_memory`), `free` (named panics), the totals |
-| `paging/` | x86-64 four-level paging (px03): `build` (a zeroed PML4; the image W^X per section from `boot/kernel.ld`'s bounds; the HHDM over usable, bootloader-reclaimable, ACPI and reserved-mapped memory, 2 MiB pages where they fit, without the image or the framebuffer), `switch_to` (EFER.NXE, CR0.WP and CR4.PGE checked, the stack mapped, MOV to CR3), `start` (both), `map`/`map_large`/`unmap` (INVLPG on the live structures)/`translate` (rows: `out_of_memory`, `misaligned`, `not_canonical`, `already_mapped`, `large_page`, `not_mapped`), `report` |
-| `gdt/` | the kernel's GDT (null, kernel code 0x08 and data 0x10, user data 0x18 and code 0x20, the TSS at 0x28) and the 64-bit TSS with IST1 (a 16 KiB .bss stack), built in wolf in storage `boot/isr.S` reserves, loaded (LGDT, the segment reloads, LTR) (kw10) |
-| `idt/` | 256 gates: 0-31 and 32-47 interrupt gates through `boot/isr.S`'s trampolines, #DF on IST1, the rest not present; LIDT (kw10) |
-| `interrupts/` | `pax_interrupt`, the `export fn` every trampoline calls with its frame (`[abi.interrupt]`): a breakpoint prints and returns, vector 32 ticks the timer, a spurious 8259 request returns, every other vector panics `PANIC <name> vector <v> error … rip … rsp … frame …[ cr2 …[ (heap)]]` (` (heap)` for an address in the heap's slot, px06); `start`/`report` for the tables (kw10) |
-| `apic/` | the local APIC's page mapped uncached at PML4 slot 352 (`0xffffb00000000000`) and LINT0 set to ExtINT, unmasked: Limine leaves it masked, and an 8259 request would never arrive (kw10) |
-| `timer/` | the 8259s remapped to 32/40 and masked; the PIT's channel 0 at divisor 11932 (99.998 Hz) with line 0 alone unmasked; `tick` (EOI), `ticks`, `wait` (STI; HLT; CLI), `spurious`, `stop` (kw10; the PIT argued against the local APIC timer in the module's header) |
-| `heap/` | the kernel heap and wolf's allocator hook (px06): `wolf_alloc`/`wolf_free` as `export fn`s over `alloc`/`free`; PML4 slot 384 (`0xffffc00000000000`): a state page and 64-byte page descriptors, then the heap's pages from `0xffffc04000000000`, each a `frames.alloc()` frame mapped RW+NX by `paging.map` as the heap grows, never unmapped; address-ordered first-fit page runs with boundary tags for sizes above 2048, eight power-of-two size classes (16-2048) in their own zone (`0xffffc05000000000`) with a per-page allocated map; limit 32768 pages (128 MiB); named panics (`PANIC heap: double free …`, `free outside the heap`, `free with the wrong size`, `out of memory`, …); `report`, `pages`, `live_blocks`, `frames_taken`, …; `alloc`/`free` under `sync.heap()` (px07's threads are preempted); `ambient`/`set_ambient`, the runtime's ambient-region slot, which `sched` saves and restores per thread at every switch (px21a): a `region` may stay open across a yield, a preemption or a wait |
+| `boot_info/` | Limine's responses (bootloader name and version, firmware type, memory map, HHDM, the image's physical base) read in wolf with `read_volatile` through `N as *T`; each request named with `extern "c" let` (pax#7; `boot/limine.S` supplied the addresses before) |
+| `frames/` | the physical page-frame allocator (pax#5): two bitmaps (free, ever-usable) over the memory map, its state in frames it takes for itself above 1 MiB, reached through the HHDM; `init`/`start`, `alloc` (row `out_of_memory`), `free` (named panics), the totals |
+| `paging/` | x86-64 four-level paging (pax#6): `build` (a zeroed PML4; the image W^X per section from `boot/kernel.ld`'s bounds; the HHDM over usable, bootloader-reclaimable, ACPI and reserved-mapped memory, 2 MiB pages where they fit, without the image or the framebuffer), `switch_to` (EFER.NXE, CR0.WP and CR4.PGE checked, the stack mapped, MOV to CR3), `start` (both), `map`/`map_large`/`unmap` (INVLPG on the live structures)/`translate` (rows: `out_of_memory`, `misaligned`, `not_canonical`, `already_mapped`, `large_page`, `not_mapped`), `report` |
+| `gdt/` | the kernel's GDT (null, kernel code 0x08 and data 0x10, user data 0x18 and code 0x20, the TSS at 0x28) and the 64-bit TSS with IST1 (a 16 KiB .bss stack), built in wolf in storage `boot/isr.S` reserves, loaded (LGDT, the segment reloads, LTR) (pax#7) |
+| `idt/` | 256 gates: 0-31 and 32-47 interrupt gates through `boot/isr.S`'s trampolines, #DF on IST1, the rest not present; LIDT (pax#7) |
+| `interrupts/` | `pax_interrupt`, the `export fn` every trampoline calls with its frame (`[abi.interrupt]`): a breakpoint prints and returns, vector 32 ticks the timer, a spurious 8259 request returns, every other vector panics `PANIC <name> vector <v> error … rip … rsp … frame …[ cr2 …[ (heap)]]` (` (heap)` for an address in the heap's slot, pax#10); `start`/`report` for the tables (pax#7) |
+| `apic/` | the local APIC's page mapped uncached at PML4 slot 352 (`0xffffb00000000000`) and LINT0 set to ExtINT, unmasked: Limine leaves it masked, and an 8259 request would never arrive (pax#7) |
+| `timer/` | the 8259s remapped to 32/40 and masked; the PIT's channel 0 at divisor 11932 (99.998 Hz) with line 0 alone unmasked; `tick` (EOI), `ticks`, `wait` (STI; HLT; CLI), `spurious`, `stop` (pax#7; the PIT argued against the local APIC timer in the module's header) |
+| `heap/` | the kernel heap and wolf's allocator hook (pax#10): `wolf_alloc`/`wolf_free` as `export fn`s over `alloc`/`free`; PML4 slot 384 (`0xffffc00000000000`): a state page and 64-byte page descriptors, then the heap's pages from `0xffffc04000000000`, each a `frames.alloc()` frame mapped RW+NX by `paging.map` as the heap grows, never unmapped; address-ordered first-fit page runs with boundary tags for sizes above 2048, eight power-of-two size classes (16-2048) in their own zone (`0xffffc05000000000`) with a per-page allocated map; limit 32768 pages (128 MiB); named panics (`PANIC heap: double free …`, `free outside the heap`, `free with the wrong size`, `out of memory`, …); `report`, `pages`, `live_blocks`, `frames_taken`, …; `alloc`/`free` under `sync.heap()` (pax#9's threads are preempted); `ambient`/`set_ambient`, the runtime's ambient-region slot, which `sched` saves and restores per thread at every switch (pax#26): a `region` may stay open across a yield, a preemption or a wait |
 | `panic/` | `wolf_trap`, the freestanding trap hook, in wolf; `fail(what, v)`, a fault the kernel detects, by name; `halt` |
-| `sync/` | the spinlock (px07): a lock is an 8-byte word's address; `acquire` saves RFLAGS and clears IF, then test-and-test-and-set (`atomic_load` relaxed, `atomic_cas` acquire/relaxed, kw11), `release` is a release store and IF as saved; `irq_save`/`irq_restore`/`enable`, `relax` (PAUSE), `console()` (the lock threads write whole lines under) |
-| `sched/` | (px88: usage — each thread's and process's TSC cycles run, the part in system calls (kernel/user brackets each call: `syscall_begins`, `syscall_ends`), voluntary and involuntary switches, counted in `run_next`'s `account`; the process's peak of mapped pages (`note_rss`, before every lowering); a reaped child's sums folded into its waiter's children's at `zombie`, a fork's child at zero; `usage`, `child_usage`, `cycles_ns` against kernel/clock; a parent ignoring SIGCHLD, or with SA_NOCLDWAIT, keeps no zombie) (px26: a process is a group of slots sharing a leader's area and address space — `clone_thread`, `end_thread`, `end_with` for the whole group, a leader held while its threads live, `exec_alone`; futex waiters (`futex_wait`, `futex_wake`); the pending signal sets, the thread that takes a process's signal, and `poke`, which readies a waiting thread a signal will reach) kernel threads on one CPU (px07): 16 records in `boot/sched.S`'s `.bss` (`#[repr(c)] Thread`, its words at `offset_of`), slot 0 the kernel's own context, slot 1 the idle thread (`pax_idle`, HLT with IF set); each stack four frames mapped RW NX at the top of its slot's 64 KiB in PML4 slot 416 (`0xffffd00000000000`), the 48 KiB below never mapped (the guard); a FIFO run queue; `preempt` (the tick: wake sleepers, rotate after a two-tick quantum, idle gives way at once), `switched` (after `pax_switch`), `create(body, arg)`, `yield`, `sleep(n) -> (from, woke)`, `wait_all`, `exit` (the stack reaped by the next `create` or `wait_all`), `guard_of` (for the overflow panic), `report` |
-| `process/` | processes (px14): a program's image and psABI stack (moved from `user/`), `clone`/`clone3`/`vfork` (CLONE_VM\|CLONE_VFORK: the child borrows the parent's space, the parent waits until it execs or ends), px88: `fork` (57, musl's) as `clone(SIGCHLD, 0)` and `getrusage` (98: RUSAGE_SELF, RUSAGE_CHILDREN, RUSAGE_THREAD from `sched`'s counts; wait4's and waitid's rusage the reaped child's, `put_rusage`), `execve` (path, argv, envp copied out first; close-on-exec, handled signals reset, the old space given back or handed back to the vfork parent), `wait4`/`waitid` (zombies reaped, Linux's status words, WNOHANG, a blocked wait re-runs when a child ends), px26: a thread by `clone`/`clone3` with CLONE_THREAD (`sched.clone_thread`), a census line every 2500th; `execve` ends a process's other threads first; `who`, the `user: <name> pid <n>` prefix; the signal calls moved to `signal/` |
-| `signal/` | signals delivered (px26): `rt_sigaction`, `rt_sigprocmask` (a mask a thread), `rt_sigpending`, `kill`, `tgkill`, `tkill`; `on_return`, which every frame about to resume in ring 3 passes through (`interrupts`) and which takes the thread's pending signals — ignore, terminate (the process ends, its wait status the signal), stop refused by name, or a handler on a frame laid on the thread's stack: the extended state as XSAVE wrote it with its two magics, siginfo, ucontext with every register, the restorer's address; `rt_sigreturn` puts it all back and leaves by IRETQ; a waiting system call is run again or answers -EINTR by what it was (`sched`'s `W_*`) and SA_RESTART; `fault` gives an exception in ring 3 to a handler; `tty` raises the console's signals for every process |
-| `futex/` | the `futex` call (px26): wait, wake, their bitset forms, FUTEX_PRIVATE_FLAG (a key bit: a private wait is not reached by a wake without it), relative and absolute timeouts; the key is the word's physical address; waiters are threads in `sched`'s FUTEX state, woken longest-waiting first; other operations refused by name |
-| `rtc/` | the CMOS real-time clock read once at `user.start` (px26): seconds since the epoch for CLOCK_REALTIME, `time` and `gettimeofday` |
-| `tree/` | the writable file tree, in memory (px27): inodes, files in frames, directories of records, the initramfs as its first contents, a cap and `ENOSPC` (below, "The writable tree") |
-| `schedtest/` | the thread bodies `tests/mpx2-sched` runs, as `export fn`s the kernels name with `extern "c" let` (px07) |
-| `pax_tour/` | the tour's stages (px08): each calls the subsystems above as their test kernels do and prints their reports under a heading; `leaf`, a read-only walk of the live page tables for the permissions stage 3 prints; `pax_tour_worker`, stage 5's named thread body; the pauses between stages (the PIT's count polled before the timer interrupt is live, `timer.wait`, then `sched.sleep`) |
+| `sync/` | the spinlock (pax#9): a lock is an 8-byte word's address; `acquire` saves RFLAGS and clears IF, then test-and-test-and-set (`atomic_load` relaxed, `atomic_cas` acquire/relaxed, wolf-lang#593), `release` is a release store and IF as saved; `irq_save`/`irq_restore`/`enable`, `relax` (PAUSE), `console()` (the lock threads write whole lines under) |
+| `sched/` | (pax#275: usage — each thread's and process's TSC cycles run, the part in system calls (kernel/user brackets each call: `syscall_begins`, `syscall_ends`), voluntary and involuntary switches, counted in `run_next`'s `account`; the process's peak of mapped pages (`note_rss`, before every lowering); a reaped child's sums folded into its waiter's children's at `zombie`, a fork's child at zero; `usage`, `child_usage`, `cycles_ns` against kernel/clock; a parent ignoring SIGCHLD, or with SA_NOCLDWAIT, keeps no zombie) (pax#28: a process is a group of slots sharing a leader's area and address space — `clone_thread`, `end_thread`, `end_with` for the whole group, a leader held while its threads live, `exec_alone`; futex waiters (`futex_wait`, `futex_wake`); the pending signal sets, the thread that takes a process's signal, and `poke`, which readies a waiting thread a signal will reach) kernel threads on one CPU (pax#9): 16 records in `boot/sched.S`'s `.bss` (`#[repr(c)] Thread`, its words at `offset_of`), slot 0 the kernel's own context, slot 1 the idle thread (`pax_idle`, HLT with IF set); each stack four frames mapped RW NX at the top of its slot's 64 KiB in PML4 slot 416 (`0xffffd00000000000`), the 48 KiB below never mapped (the guard); a FIFO run queue; `preempt` (the tick: wake sleepers, rotate after a two-tick quantum, idle gives way at once), `switched` (after `pax_switch`), `create(body, arg)`, `yield`, `sleep(n) -> (from, woke)`, `wait_all`, `exit` (the stack reaped by the next `create` or `wait_all`), `guard_of` (for the overflow panic), `report` |
+| `process/` | processes (pax#17): a program's image and psABI stack (moved from `user/`), `clone`/`clone3`/`vfork` (CLONE_VM\|CLONE_VFORK: the child borrows the parent's space, the parent waits until it execs or ends), pax#275: `fork` (57, musl's) as `clone(SIGCHLD, 0)` and `getrusage` (98: RUSAGE_SELF, RUSAGE_CHILDREN, RUSAGE_THREAD from `sched`'s counts; wait4's and waitid's rusage the reaped child's, `put_rusage`), `execve` (path, argv, envp copied out first; close-on-exec, handled signals reset, the old space given back or handed back to the vfork parent), `wait4`/`waitid` (zombies reaped, Linux's status words, WNOHANG, a blocked wait re-runs when a child ends), pax#28: a thread by `clone`/`clone3` with CLONE_THREAD (`sched.clone_thread`), a census line every 2500th; `execve` ends a process's other threads first; `who`, the `user: <name> pid <n>` prefix; the signal calls moved to `signal/` |
+| `signal/` | signals delivered (pax#28): `rt_sigaction`, `rt_sigprocmask` (a mask a thread), `rt_sigpending`, `kill`, `tgkill`, `tkill`; `on_return`, which every frame about to resume in ring 3 passes through (`interrupts`) and which takes the thread's pending signals — ignore, terminate (the process ends, its wait status the signal), stop refused by name, or a handler on a frame laid on the thread's stack: the extended state as XSAVE wrote it with its two magics, siginfo, ucontext with every register, the restorer's address; `rt_sigreturn` puts it all back and leaves by IRETQ; a waiting system call is run again or answers -EINTR by what it was (`sched`'s `W_*`) and SA_RESTART; `fault` gives an exception in ring 3 to a handler; `tty` raises the console's signals for every process |
+| `futex/` | the `futex` call (pax#28): wait, wake, their bitset forms, FUTEX_PRIVATE_FLAG (a key bit: a private wait is not reached by a wake without it), relative and absolute timeouts; the key is the word's physical address; waiters are threads in `sched`'s FUTEX state, woken longest-waiting first; other operations refused by name |
+| `rtc/` | the CMOS real-time clock read once at `user.start` (pax#28): seconds since the epoch for CLOCK_REALTIME, `time` and `gettimeofday` |
+| `tree/` | the writable file tree, in memory (pax#30): inodes, files in frames, directories of records, the initramfs as its first contents, a cap and `ENOSPC` (below, "The writable tree") |
+| `schedtest/` | the thread bodies `tests/mpx2-sched` runs, as `export fn`s the kernels name with `extern "c" let` (pax#9) |
+| `pax_tour/` | the tour's stages (pax#11): each calls the subsystems above as their test kernels do and prints their reports under a heading; `leaf`, a read-only walk of the live page tables for the permissions stage 3 prints; `pax_tour_worker`, stage 5's named thread body; the pauses between stages (the PIT's count polled before the timer interrupt is live, `timer.wait`, then `sched.sleep`) |
 
 - `wolf.pkg` lists `../boot/io.S` (port I/O, the halt),
-  `../boot/cpu.S` (px03: CR0, CR3, CR4, EFER, INVLPG, CPUID's NX bit;
-  kw10: CR2, IA32_APIC_BASE), `../boot/isr.S` (kw10: the 48
+  `../boot/cpu.S` (pax#6: CR0, CR3, CR4, EFER, INVLPG, CPUID's NX bit;
+  pax#7: CR2, IA32_APIC_BASE), `../boot/isr.S` (pax#7: the 48
   trampolines, the GDT/TSS/IDT/IST1 storage, LGDT/LTR/LIDT, STI-HLT-CLI;
-  px07: the common path resumes the frame `pax_interrupt` returns) and
-  `../boot/sched.S` (px07: `pax_switch`, `pax_thread_entry`, `pax_idle`,
+  pax#9: the common path resumes the frame `pax_interrupt` returns) and
+  `../boot/sched.S` (pax#9: `pax_switch`, `pax_thread_entry`, `pax_idle`,
   PAUSE, the IF routines, the thread table and lock words)
   under `asm`: wolf
   assembles them for the kernel's target and refuses a call into anything
@@ -96,45 +96,45 @@ text (`tests/tour`, `tools/tour`).
   names `panic` (for `panic.halt()`) even though the link would want
   only its `wolf_trap`.
 - Limine's response pointers are bootloader-written, so every read of
-  one is a `read_volatile` (KWC kw07, wolf-lang `eb955c3b`), afresh per
-  call, through an address cast to a pointer (kw06). Limine's struct
+  one is a `read_volatile` (KWC wolf-lang#564, wolf-lang `eb955c3b`), afresh per
+  call, through an address cast to a pointer (wolf-lang#565). Limine's struct
   layouts are still read word by word at fixed offsets (`boot_info`;
-  kw08's `offset_of` on `#[repr(c)]` mirrors is open to a later lane). A
+  wolf-lang#573's `offset_of` on `#[repr(c)]` mirrors is open to a later lane). A
   symbol's address (each request in `boot/start.S`, `boot/kernel.ld`'s
   bounds, `boot/isr.S`'s tables) is named with `extern "c" let` since
-  kw10 (wolf-lang kw09); `boot/limine.S`, which returned those
+  pax#7 (wolf-lang wolf-lang#576); `boot/limine.S`, which returned those
   addresses while wolf could not spell them (wolf-lang#529), is
   retired.
 - The frame allocator keeps its state in memory it owns (module state
   holds scalars only, `[mem.static.3]`), and that memory's HHDM address
-  in a module `var`, read through one unsafe accessor (`st()`, px05;
-  px02 and px03 threaded it through every call of `frames` and `paging`
+  in a module `var`, read through one unsafe accessor (`st()`, pax#8;
+  pax#5 and pax#6 threaded it through every call of `frames` and `paging`
   while wolf had no module state, wolf-lang#529). Its header is a
   `#[repr(c)] struct FrameState` whose fields are read and written in
   place through a `*FrameState` (`hdr()[0].free -= 1`, wolf 0.2.26,
-  wolf-lang#577; px05 to px15 wrote them as `u64`s at their
+  wolf-lang#577; pax#8 to pax#18 wrote them as `u64`s at their
   `offset_of`), the bitmaps at `size_of(FrameState)`. `heap`'s books
   keep the `offset_of` words through one unsafe site, `rd`/`wr`. `paging` asks `frames` for table frames and the
   HHDM offset and takes only the PML4's physical address.
 - Alignment is `x & !(PAGE - 1)` and a bit is cleared with `x & !BIT`
-  (`!` on an integer, wolf 0.2.26, wolf-lang#575; until px16 `x - x %
+  (`!` on an integer, wolf 0.2.26, wolf-lang#575; until pax#19 `x - x %
   PAGE` and `0xffffffffffffffff ^ BIT`); the address masks stay spelled
   whole (`paging`'s `ADDR`, `ADDR_2M`). A 32-bit flags test keeps
   `0xffffffff ^ KNOWN` (a 64-bit `!` would test the high half too).
-- Constants are module `const`s in every module (px05 retired
-  px01-px03's commented literals in `serial`, `frames` and `paging`;
+- Constants are module `const`s in every module (pax#8 retired
+  pax#3-px03's commented literals in `serial`, `frames` and `paging`;
   wolf 0.2.22 refused a module-level `const`, wolf-lang#560, closed by
-  kw09). Another module reads a `pub const` as `timer.MASTER_BASE`,
-  `paging.RW` (wolf 0.2.26, wolf-lang#579; until px16 the constants
+  wolf-lang#576). Another module reads a `pub const` as `timer.MASTER_BASE`,
+  `paging.RW` (wolf 0.2.26, wolf-lang#579; until pax#19 the constants
   were exported as `pub fn`s).
-- Module state: kw10's modules keep scalars in module `var`s (the tick
-  and breakpoint counters, kw09); tables live in `.bss` that
+- Module state: pax#7's modules keep scalars in module `var`s (the tick
+  and breakpoint counters, wolf-lang#576); tables live in `.bss` that
   `boot/isr.S` reserves, because module state holds scalars only
   (`[mem.static.3]`). A handler resuming past a fault would write the
   frame's RIP as `f[0].rip = v` (wolf 0.2.26, wolf-lang#577). A kernel
   that cannot go on calls `panic.fail` or `panic.halt`, both `-> never`
   (wolf 0.2.26, wolf-lang#572): no value follows the call.
-- A context switch (px07) is the trampoline returning another
+- A context switch (pax#9) is the trampoline returning another
   thread's frame: `pax_interrupt` returns `*Frame`, the common path
   moves it into %rsp before the pops, and since a kernel thread is
   interrupted at CPL 0 its frame is on its own stack, so `iretq`
@@ -145,18 +145,18 @@ text (`tests/tour`, `tools/tour`).
   function-pointer value (wolf-lang#520) and the `extern` in the
   export's own module is E0302. A lock word lives in assembly-reserved
   `.bss` because a module `var` has no address (wolf-lang#597).
-- `wolf.pin` names wolf: the 0.2.35 release archive by digest (px65;
-  0.2.34 from px57, 0.2.33 from px53, 0.2.32 from px51, 0.2.28 from px36, 0.2.27 from px21a, 0.2.26 from px16, 0.2.25 from px10, 0.2.24 from px07, 0.2.23 from px05;
-  `tools/fetch-wolf` stages it and never builds; px02 and kw10 built
+- `wolf.pin` names wolf: the 0.2.35 release archive by digest (pax#145;
+  0.2.34 from pax#110, 0.2.33 from pax#92, 0.2.32 from pax#84, 0.2.28 from pax#42, 0.2.27 from pax#26, 0.2.26 from pax#19, 0.2.25 from pax#13, 0.2.24 from pax#9, 0.2.23 from pax#8;
+  `tools/fetch-wolf` stages it and never builds; pax#5 and pax#7 built
   wolf-lang `eb955c3b` and `6a4e6151` from source while no release
-  carried kw06-kw09), and lupin's release and digest
-  (`tools/fetch-lupin`; 0.1.56, 0.2.35's pairing, since px65; 0.1.55, 0.2.34's, from px57; 0.1.54, 0.2.32's and 0.2.33's, from px51; 0.1.51 from px36; 0.1.50 from px21a; 0.1.49 from px16; 0.1.48
-  from px10: it had
+  carried wolf-lang#565-kw09), and lupin's release and digest
+  (`tools/fetch-lupin`; 0.1.56, 0.2.35's pairing, since pax#145; 0.1.55, 0.2.34's, from pax#110; 0.1.54, 0.2.32's and 0.2.33's, from pax#84; 0.1.51 from pax#42; 0.1.50 from pax#26; 0.1.49 from pax#19; 0.1.48
+  from pax#13: it had
   been held at 0.1.44 for `tests/mkw` step 6's recorded clap error,
   which 0.1.48 replaces with an `unsupported` verdict naming the
   target).
 
-`tests/mpx2-sched` (px07) builds kmain_sched and
+`tests/mpx2-sched` (pax#9) builds kmain_sched and
 kmain_sched_overflow on both tiers, boots them under SeaBIOS and OVMF,
 and checks the trampoline's shape (S0), three threads alternating by
 preemption alone (S1), sleep waking on the tick (S2), exit reclaiming
@@ -165,13 +165,13 @@ loses updates (S4), the overflow into the guard panicking by name (S5)
 and the halt (S6).
 
 - A kernel that uses `List`, `Map`, interpolation, a capturing closure
-  or `region` calls into wolf's freestanding runtime (wolf-lang kw12):
+  or `region` calls into wolf's freestanding runtime (wolf-lang wolf-lang#592):
   wolf writes `libwolf_rt_none.a` beside the object as
   `NAME.rt-none.a`, `tools/build-kernel` links it after the kernel's
   objects, and the kernel supplies `wolf_alloc`/`wolf_free` by `use
   heap` (and calls `heap.start()` after `paging.start()`). A block made
   outside every `region` is never freed (the runtime's process root),
-  so long-running kernel code allocates inside a `region` (px06's
+  so long-running kernel code allocates inside a `region` (pax#10's
   `kmain_heap` runs each round in one). Module `var`s are read only
   inside `unsafe` (E1301), so the heap's books are a `#[repr(c)] struct
   HeapState` in its own state page at `offset_of`, as `frames` keeps
@@ -194,7 +194,7 @@ through QEMU's monitor (`tools/qemu-halt`). M-KW's kernels (`KWC`,
 `TRAP 1`) are frozen in `tests/mkw.d` and still booted by `tests/mkw`.
 `docs/BOOT.md` says what the boot protocol asks of the object.
 
-## User mode (px09)
+## User mode (pax#12)
 
 `kmain_user.lu` runs programs in ring 3, each in an address space of
 its own, on a kernel thread of its own that enters ring 3 by `iretq`;
@@ -204,11 +204,11 @@ witnesses (`tests/mpx3-user`).
 | module or file | what |
 |---|---|
 | `user/` | the SYSCALL MSRs (EFER.SCE, STAR `0x0013_0008 << 32`, the SYSRET base carrying RPL 3, LSTAR, FMASK `0x44700`), SMEP and SMAP when CPUID has them; `load(prog)` (a process's PML4 from `paging.new_space`, its program's bytes at `0x400000` read-execute user, a 16 KiB stack below `0x7ffffffff000` read-write no-execute user, the page below it never mapped), `describe`, `pax_user_thread` (the thread body that enters ring 3); `syscall` (Linux's numbers: `write` 1 to the serial console with every page of the buffer checked present and user first, else `-EFAULT`; `exit` 60; anything else `-ENOSYS`), `kill` (an exception in ring 3 ends the program by name), `from_user`, the ring-3 tick count |
-| `paging/` (px09 additions) | `new_space` (entries 256-511 copied from the kernel's PML4: the kernel half's tables shared), `map_user` (U/S at every level), `user_ok` (the walk a user read takes), `free_user` (the user half's pages, tables and the PML4 back to `frames`), `live`, `load` (MOV to CR3), `kernel_half` |
-| `gdt/` (px09 additions) | `set_rsp0`/`rsp0`: the TSS's RSP0 as two aligned 32-bit halves (offset 4; a misaligned 8-byte store is a UB row, ruling #36) |
-| `sched/` (px09 additions) | a thread's `cr3` and `prog` (the record is 88 bytes); `run_next` makes the switched-in thread's space live and points RSP0 and SYSCALL's stack word at its kernel stack's top; `create_user(body, prog, cr3)`; `end_current(f)` ends the running thread from a handler and returns the next thread's frame; `reap` frees a dead thread's address space with its stack |
+| `paging/` (pax#12 additions) | `new_space` (entries 256-511 copied from the kernel's PML4: the kernel half's tables shared), `map_user` (U/S at every level), `user_ok` (the walk a user read takes), `free_user` (the user half's pages, tables and the PML4 back to `frames`), `live`, `load` (MOV to CR3), `kernel_half` |
+| `gdt/` (pax#12 additions) | `set_rsp0`/`rsp0`: the TSS's RSP0 as two aligned 32-bit halves (offset 4; a misaligned 8-byte store is a UB row, ruling #36) |
+| `sched/` (pax#12 additions) | a thread's `cr3` and `prog` (the record is 88 bytes); `run_next` makes the switched-in thread's space live and points RSP0 and SYSCALL's stack word at its kernel stack's top; `create_user(body, prog, cr3)`; `end_current(f)` ends the running thread from a handler and returns the next thread's frame; `reap` frees a dead thread's address space with its stack |
 | `../boot/user.S` | `pax_syscall_entry` (LSTAR: onto the thread's kernel stack, the interrupt-shaped frame, vector 0x100, into `pax_isr_common`), `pax_enter_user` (`iretq` to CPL 3, registers zeroed), `pax_peek_user` (a user byte, STAC/CLAC under SMAP), `pax_jump`, `pax_syscall_state` |
-| `../boot/isr.S` (px09 addition) | `pax_sysret`: a resumed frame with vector 0x100, CS 0x23 and a RIP below `0x7ffffffff000` leaves by `sysretq`; every other by `iretq` |
+| `../boot/isr.S` (pax#12 addition) | `pax_sysret`: a resumed frame with vector 0x100, CS 0x23 and a RIP below `0x7ffffffff000` leaves by `sysretq`; every other by `iretq` |
 | `../user/programs.S` | the first user programs, flat position-independent blobs in the kernel's `.rodata` (never executable in ring 0): hello, the five fault cases, badptr, spin1 and spin2 (each checking a mark of its own in a register and on its stack); `pax_uprogs` their bounds |
 
 - The way in: `user.load` and `sched.create_user` (thread context, IF
@@ -220,7 +220,7 @@ witnesses (`tests/mpx3-user`).
 - The way out: `exit` and a fault both end the thread in the handler
   (`sched.end_current`): `sched.exit` switches by `pax_switch`, which
   is for thread context. The address space is freed by `reap`, in
-  thread context, as stacks are (px07).
+  thread context, as stacks are (pax#9).
 - Every word of a frame is read and written at its index, volatile
   (wolf 0.2.26's `f[0].rax = v`, wolf-lang#577, is an ordinary access the
   compiler may merge or move); the state handlers
@@ -231,23 +231,23 @@ witnesses (`tests/mpx3-user`).
   after it never runs (`sched`'s "Regions"; a return to ring 3 itself
   switches no thread and needs nothing saved).
 - Not yet: FXSAVE/XSAVE per thread (no program here touches x87 or
-  SSE, and the kernel uses neither; px10's static binaries will),
-  `exit_group` (231), an ELF loader, argv/envp/auxv on the stack (px10),
+  SSE, and the kernel uses neither; pax#13's static binaries will),
+  `exit_group` (231), an ELF loader, argv/envp/auxv on the stack (pax#13),
   SWAPGS and per-CPU state (SMP), an IST for NMI (the window between
   `pax_sysret`'s stack load and `sysretq`).
 
-## The loader (px10)
+## The loader (pax#13)
 
 | module or file | what |
 |---|---|
 | `initramfs/` | a read-only view of the `newc` archive Limine hands over as the first module (Documentation's initramfs buffer format, `cpio(5)`): `check`/`problem` walk it once (NUL padding between archives skipped, `TRAILER!!!` ends one; a compressed archive, a bad magic, a field that is not hex or a size past the end refused by name), `lookup(path)` finds a regular file (one leading `/` dropped from the query, `./` or `/` from the entry), `data`/`size`/`name_*` read it in place, `report` lists it |
 | `elf/` | the ELF64 loader for a static `ET_EXEC` x86-64 file: `refusal` checks the header and every `PT_LOAD` before anything is mapped (`ET_DYN`, `PT_INTERP`, a 32-bit, big-endian or non-x86-64 file, segments misaligned, past the file, below 64 KiB, past `0x7f0000000000`, overlapping or sharing a page with different permissions, each refused by name), `load` maps each segment's pages with its permissions (W → RW, no X → NX) in a fresh user half and copies `p_filesz` bytes, the rest zero; `aux` gives AT_PHDR (`PT_PHDR`, else where the headers land), AT_PHNUM, AT_PHENT, AT_ENTRY |
-| `elf/` (px145) | a dynamic program is refused before its segments are judged, by one name: `dynamic program, not yet supported: <interp>`, the first `PT_INTERP`'s string (`interp_span`, at most 255 bytes, `?` for a byte outside printable ASCII), or `none (ET_DYN with no PT_INTERP)` for a static PIE or a loader run as a program; the same line at a kernel-started exec and through `execve` (still -ENOEXEC) |
+| `elf/` (pax#441) | a dynamic program is refused before its segments are judged, by one name: `dynamic program, not yet supported: <interp>`, the first `PT_INTERP`'s string (`interp_span`, at most 255 bytes, `?` for a byte outside printable ASCII), or `none (ET_DYN with no PT_INTERP)` for a static PIE or a loader run as a program; the same line at a kernel-started exec and through `execve` (still -ENOEXEC) |
 | `fpu/` and `../boot/fpu.S` | CR0 (EM and TS clear, MP set), CR4 (OSFXSR, OSXMMEXCPT, and OSXSAVE with XCR0 = x87 \| SSE \| AVX when CPUID has XSAVE and AVX), one area per thread slot from a frame each, a template (FCW 0x037f, MXCSR 0x1f80: Linux's state at execve) copied into a new thread's area, and at every switch XSAVE64 (or FXSAVE64) of the outgoing thread, XRSTOR64 (or FXRSTOR64) of the incoming one; nothing before `fpu.start` |
-| `user/` (px10 additions) | `exec(body, path, argv, envp)`: the file from the initramfs, `elf.refusal`, a fresh space, `elf.load`, a 32-page stack below `0x7ffffffff000` holding the psABI's initial block (argc, argv, envp, the auxiliary vector AT_PHDR … AT_EXECFN, AT_RANDOM's 16 bytes, the strings), and a process thread; `exit_group` (231) |
-| `sched/` (px10 additions) | the record grows to 120 bytes (an ELF process's entry, user stack pointer and name); `create_process`; `run_next` calls `fpu.switch` when the slot changes; a new thread's area is reset to the template |
-| `paging/` (px10 addition) | `map_modules`: each Limine module's own pages, read-only no-execute in the HHDM (memory-map type 6 is left out of the HHDM with the image) |
-| `boot_info/`, `../boot/start.S` (px10) | the module request; `module_count`, `module_addr`, `module_size`, `module_path_byte` |
+| `user/` (pax#13 additions) | `exec(body, path, argv, envp)`: the file from the initramfs, `elf.refusal`, a fresh space, `elf.load`, a 32-page stack below `0x7ffffffff000` holding the psABI's initial block (argc, argv, envp, the auxiliary vector AT_PHDR … AT_EXECFN, AT_RANDOM's 16 bytes, the strings), and a process thread; `exit_group` (231) |
+| `sched/` (pax#13 additions) | the record grows to 120 bytes (an ELF process's entry, user stack pointer and name); `create_process`; `run_next` calls `fpu.switch` when the slot changes; a new thread's area is reset to the template |
+| `paging/` (pax#13 addition) | `map_modules`: each Limine module's own pages, read-only no-execute in the HHDM (memory-map type 6 is left out of the HHDM with the image) |
+| `boot_info/`, `../boot/start.S` (pax#13) | the module request; `module_count`, `module_addr`, `module_size`, `module_path_byte` |
 | `kmain_loader.lu` | lists the initramfs, runs `/bin/hello one two`, two `hello spin` at once, six refusals and `/bin/wolf-hello` when present, checks every frame came back, halts (`tests/mpx3-loader`) |
 | `../user/elf/hello.S`, `../user/elf/wolf_hello.lu` | the test program (no libc; checks what execve hands it and prints it the same way on Linux) and the gap census's wolf program |
 
@@ -266,35 +266,35 @@ witnesses (`tests/mpx3-user`).
   (XCR0 bits 5–7: no PAX host offers it, and a glibc built for
   x86-64-v4 needs it before its first system call).
 
-## Linux programs (px12, M-PX3)
+## Linux programs (pax#15, M-PX3)
 
 | module or file | what |
 |---|---|
-| `vm/` | a process's memory past its image: `brk` (from the page above the image's highest byte, up to 64 MiB, zeroed frames; the old break answered on a refusal, as Linux does), `mmap` (anonymous private only, top-down from `0x7f0000000000`, frames zeroed at the call, `MAP_FIXED` replaces, `MAP_FIXED_NOREPLACE` -EEXIST; a file mapping -ENODEV and `MAP_SHARED` -EINVAL, each a `refused:` line), `munmap`, `mprotect` (leaves rewritten, INVLPG; `PROT_NONE` takes U/S away); px88: before a call lowers the space's mapped pages (`munmap`, `brk` down, MADV_DONTNEED and MADV_FREE, `mremap` smaller, MAP_FIXED over pages, a truncate's cut), their count into the process's peak (`sched.note_rss`, getrusage's ru_maxrss) |
+| `vm/` | a process's memory past its image: `brk` (from the page above the image's highest byte, up to 64 MiB, zeroed frames; the old break answered on a refusal, as Linux does), `mmap` (anonymous private only, top-down from `0x7f0000000000`, frames zeroed at the call, `MAP_FIXED` replaces, `MAP_FIXED_NOREPLACE` -EEXIST; a file mapping -ENODEV and `MAP_SHARED` -EINVAL, each a `refused:` line), `munmap`, `mprotect` (leaves rewritten, INVLPG; `PROT_NONE` takes U/S away); pax#275: before a call lowers the space's mapped pages (`munmap`, `brk` down, MADV_DONTNEED and MADV_FREE, `mremap` smaller, MAP_FIXED over pages, a truncate's cut), their count into the process's peak (`sched.note_rss`, getrusage's ru_maxrss) |
 | `files/` | 32 descriptors a process in its area (zero is a fresh process: 0-2 the console); the read-only tree is the initramfs plus a synthetic `/dev` (`stdin`, `stdout`, `stderr` reopen descriptor 0, 1, 2 as Linux's links do; `null`); paths made canonical as strings, then looked up whole (-ENOENT, -ENOTDIR, -EISDIR, -EROFS for any write, `refused:` named); `openat`, `read`, `pread64`, `lseek`, `close`, `fstat`/`newfstatat` (`struct stat`, 144 bytes), `statx` (256 bytes), `getdents64` (`.` and `..` first, then the archive's order), `ioctl` (-ENOTTY), `getcwd` (`/`), `readlinkat` (nothing is a link) |
-| `uaccess/` | every user buffer of the new calls: the process's own tables walked first (`paging.user_ok`, `user_ok_write`), then the frame through the HHDM (SMAP never relaxed); checked whole, so all or nothing; `string_in` for paths; px108: the bytes move a page's part at a time by `../boot/tree.S`'s REP MOVS and STOS (one volatile byte at a time before: a pipe's 64 KiB round trip 0.04 of Linux's rate, 0.55 since, `tests/mpx5-rates`) |
-| `user/` (px12 additions) | the dispatch (`dispatch`): the calls above, `arch_prctl` SET_FS/GET_FS, `getrandom`, `clock_gettime`/`time`/`gettimeofday` (the PIT's ticks; no vDSO, no wall clock), `clock_nanosleep`/`nanosleep` (the thread sleeps to the tick after the deadline), `uname`, `prctl(PR_GET_NAME)`, `prlimit64` (read only), `set_tid_address`/`gettid`, the four ids (0); `int` arguments read as 32 bits; every other call -ENOSYS, logged once per process; `exec_span`/`exec_line` take a path and words as kernel bytes |
-| `sched/` (px12 additions) | the record grows to 128 bytes (`fs`, written to IA32_FS_BASE at every switch in); a 2048-byte process area per slot in `../boot/sched.S`'s `pax_procs`, zeroed with the slot; `sleep_current` for a system call that sleeps |
-| `paging/` (px12 additions) | `user_ok_write`; `protect_user` (a user leaf's flags rewritten, its frame kept) |
-| `initramfs/` (px12 additions) | `ino`, `nlink`, `is_dir`, `is_file`; `find_span`/`lookup_span` for a path given as kernel bytes |
+| `uaccess/` | every user buffer of the new calls: the process's own tables walked first (`paging.user_ok`, `user_ok_write`), then the frame through the HHDM (SMAP never relaxed); checked whole, so all or nothing; `string_in` for paths; pax#317: the bytes move a page's part at a time by `../boot/tree.S`'s REP MOVS and STOS (one volatile byte at a time before: a pipe's 64 KiB round trip 0.04 of Linux's rate, 0.55 since, `tests/mpx5-rates`) |
+| `user/` (pax#15 additions) | the dispatch (`dispatch`): the calls above, `arch_prctl` SET_FS/GET_FS, `getrandom`, `clock_gettime`/`time`/`gettimeofday` (the PIT's ticks; no vDSO, no wall clock), `clock_nanosleep`/`nanosleep` (the thread sleeps to the tick after the deadline), `uname`, `prctl(PR_GET_NAME)`, `prlimit64` (read only), `set_tid_address`/`gettid`, the four ids (0); `int` arguments read as 32 bits; every other call -ENOSYS, logged once per process; `exec_span`/`exec_line` take a path and words as kernel bytes |
+| `sched/` (pax#15 additions) | the record grows to 128 bytes (`fs`, written to IA32_FS_BASE at every switch in); a 2048-byte process area per slot in `../boot/sched.S`'s `pax_procs`, zeroed with the slot; `sleep_current` for a system call that sleeps |
+| `paging/` (pax#15 additions) | `user_ok_write`; `protect_user` (a user leaf's flags rewritten, its frame kept) |
+| `initramfs/` (pax#15 additions) | `ino`, `nlink`, `is_dir`, `is_file`; `find_span`/`lookup_span` for a path given as kernel bytes |
 | `kmain_boreutils.lu` | runs the initramfs's `/etc/pax-run` (`../user/mpx3-boreutils.run`), one command at a time, each waited for, every frame checked back (`tests/mpx3-boreutils`) |
 
 - The programs are boreutils' own (`../user/boreutils.pin`, built by
   `tools/mkboreutils` with the toolchain boreutils pins, `-static`
   through a `cc` wrapper: wolf has no `--static`), `ls` among them since
-  px15 (px12 ran busybox-static's), unmodified; `tools/linux-run` runs
+  pax#18 (pax#15 ran busybox-static's), unmodified; `tools/linux-run` runs
   the same list chrooted on Linux, the reference side.
 - No `region`, no heap: a process's state is words in its area and
   frames; a path goes through `../boot/user.S`'s `pax_kbuf` (one CPU,
   IF clear for the whole call).
-- Not yet: `fork`/`execve`/`wait4` (px14), console input (px13, below:
+- Not yet: `fork`/`execve`/`wait4` (pax#17), console input (pax#16, below:
   kmain_boreutils never starts it, so `read` on its console is
   end-of-file), signals, threads (`clone`, futexes,
   `set_robust_list` and `rseq` -ENOSYS), a writable file system, a wall
   clock, the vDSO, demand paging, PIE and `PT_INTERP`.
 
 
-## The console (px13)
+## The console (pax#16)
 
 `kmain_console.lu` starts the console's input and runs the
 initramfs's `/etc/pax-run` as kmain_boreutils does, one command at a
@@ -306,12 +306,12 @@ halts (`tests/mpx3-console`).
 
 | module or file | what |
 |---|---|
-| `console/` | COM1's receiver (vector 36, the 8259 master's line 4) and the i8042's keyboard (vector 33, line 1; the configuration byte set to interrupt and translate to scancode set 1; set 1 decoded for a US layout: shifts, controls, Caps Lock, Ctrl with a letter) into one input queue and one line discipline: canonical mode (echo, erase, kill, word erase, Enter, Ctrl-D at an empty line for end of file, Ctrl-D on a non-empty one to hand it over) and non-canonical (VMIN 0 or at least 1); the settings a Linux pseudo-terminal starts with, measured, less ISIG and IXON (no signals yet: Ctrl-C is the byte 0x03); `read` (one line a call in canonical mode, `RESTART` when nothing is ready), the terminal ioctls (TCGETS, TCSETS, TCSETSW, TCSETSF, TIOCGWINSZ 0x0, TIOCSWINSZ; anything else refused by name), `report`, `summary`. Before `start` it is px12's console: reads end of file, every ioctl -ENOTTY |
+| `console/` | COM1's receiver (vector 36, the 8259 master's line 4) and the i8042's keyboard (vector 33, line 1; the configuration byte set to interrupt and translate to scancode set 1; set 1 decoded for a US layout: shifts, controls, Caps Lock, Ctrl with a letter) into one input queue and one line discipline: canonical mode (echo, erase, kill, word erase, Enter, Ctrl-D at an empty line for end of file, Ctrl-D on a non-empty one to hand it over) and non-canonical (VMIN 0 or at least 1); the settings a Linux pseudo-terminal starts with, measured, less ISIG and IXON (no signals yet: Ctrl-C is the byte 0x03); `read` (one line a call in canonical mode, `RESTART` when nothing is ready), the terminal ioctls (TCGETS, TCSETS, TCSETSW, TCSETSF, TIOCGWINSZ 0x0, TIOCSWINSZ; anything else refused by name), `report`, `summary`. Before `start` it is pax#15's console: reads end of file, every ioctl -ENOTTY |
 | `../boot/console.S` | the console's storage: 64 state words and a 4096-byte input ring in `.bss` |
-| `sched/` (px13 additions) | a wait state for console input: `block_input` (from a system call), `wake_input` (from the console's interrupt), `kick` (switch to a woken thread at once when the CPU was idle) |
-| `user/` (px13 additions) | a console `read` with nothing ready rewinds its frame to the `syscall` instruction (RIP − 2, RAX the call's number) and waits for input, so the read runs afresh in its own address space when woken; a refused tty ioctl is a `refused: tty ioctl 0x…` line and -ENOTTY; a `write` to the console turns NL into CR NL only under OPOST and ONLCR; `last_exit` |
-| `timer/` (px13 additions) | `unmask` (a master line), `master_mask`, `eoi` (any 8259 vector) |
-| `files/` (px13 change) | a console descriptor's `read` and `ioctl` go to `console/` |
+| `sched/` (pax#16 additions) | a wait state for console input: `block_input` (from a system call), `wake_input` (from the console's interrupt), `kick` (switch to a woken thread at once when the CPU was idle) |
+| `user/` (pax#16 additions) | a console `read` with nothing ready rewinds its frame to the `syscall` instruction (RIP − 2, RAX the call's number) and waits for input, so the read runs afresh in its own address space when woken; a refused tty ioctl is a `refused: tty ioctl 0x…` line and -ENOTTY; a `write` to the console turns NL into CR NL only under OPOST and ONLCR; `last_exit` |
+| `timer/` (pax#16 additions) | `unmask` (a master line), `master_mask`, `eoi` (any 8259 vector) |
+| `files/` (pax#16 change) | a console descriptor's `read` and `ioctl` go to `console/` |
 | `../user/elf/ask.S` | the console's test program: prompts, makes one read, says what it read; `ask tty` asks the terminal first, reads a line with echo off and bytes in non-canonical mode |
 
 - Both lines stay masked until `console.start()`, so every earlier
@@ -327,9 +327,9 @@ halts (`tests/mpx3-console`).
   editing beyond the discipline's, more than one reader's fairness, a
   framebuffer console (the echo and every write go to COM1), process
   groups and a controlling terminal (TIOCGPGRP and friends are refused
-  by name), process creation (`clone`/`execve`/`wait4`, px14).
+  by name), process creation (`clone`/`execve`/`wait4`, pax#17).
 
-## Processes (px14)
+## Processes (pax#17)
 
 pelt, as pid 1 on kmain_console, runs the programs in the initramfs:
 it starts each child as it does on Linux (measured: `clone3` with
@@ -341,26 +341,26 @@ Linux pseudo-terminal (`tests/mpx3-shell`).
 | module or file | what |
 |---|---|
 | `process/` | see the table above: the image builder and the process calls |
-| `sched/` (px14 additions) | the record grows to 184 bytes in a 256-byte slot (`pid`, `ppid`, `status`, `owns`, `vparent`, `zombie`, `sigmask`); the process area to 4096 bytes (the signal records); states ZOMBIE, VFORK, WAITING; `clone_current`, `vfork_wait`, `exec_current`, `child_ended`, `zombie`, `wait_child`, `end_with` (the status word), `self_pid`, `self_ppid`, `pid_of`; `finish` resumes a vfork parent, reparents to pid 1, keeps a zombie for a parent and wakes it; `reap` keeps a zombie's slot and never frees a borrowed space |
-| `files/` (px14 additions) | `dup` (dup, dup2, dup3: the copy without close-on-exec unless asked; a position per descriptor, not per open file, named), `exec_close` (O_CLOEXEC), `exec_lookup` (execve's file: -ENOENT, -EACCES for a directory, a device or no execute bit; px56: `exec_open`) |
-| `fpu/` (px14 additions) | `fork` (a child's x87/SSE state is its parent's), `exec` (the template, loaded at once) |
-| `user/` (px14 changes) | a `who` line's `pid` is the Linux pid; `exit`/`exit_group` leave `code << 8`, a fault the signal (`process.fault_signal`); `getpid`, `getppid`, `gettid`, `set_tid_address` the pid; the process calls routed to `process/`; `last_exit` only for a program the kernel started |
-| `kmain_console.lu` (px14 change) | init's environment gains `PATH=/bin` |
-| `../boot/user.S` (px14 addition) | `pax_argbuf`, 69632 bytes where a new program's strings are staged |
+| `sched/` (pax#17 additions) | the record grows to 184 bytes in a 256-byte slot (`pid`, `ppid`, `status`, `owns`, `vparent`, `zombie`, `sigmask`); the process area to 4096 bytes (the signal records); states ZOMBIE, VFORK, WAITING; `clone_current`, `vfork_wait`, `exec_current`, `child_ended`, `zombie`, `wait_child`, `end_with` (the status word), `self_pid`, `self_ppid`, `pid_of`; `finish` resumes a vfork parent, reparents to pid 1, keeps a zombie for a parent and wakes it; `reap` keeps a zombie's slot and never frees a borrowed space |
+| `files/` (pax#17 additions) | `dup` (dup, dup2, dup3: the copy without close-on-exec unless asked; a position per descriptor, not per open file, named), `exec_close` (O_CLOEXEC), `exec_lookup` (execve's file: -ENOENT, -EACCES for a directory, a device or no execute bit; pax#105: `exec_open`) |
+| `fpu/` (pax#17 additions) | `fork` (a child's x87/SSE state is its parent's), `exec` (the template, loaded at once) |
+| `user/` (pax#17 changes) | a `who` line's `pid` is the Linux pid; `exit`/`exit_group` leave `code << 8`, a fault the signal (`process.fault_signal`); `getpid`, `getppid`, `gettid`, `set_tid_address` the pid; the process calls routed to `process/`; `last_exit` only for a program the kernel started |
+| `kmain_console.lu` (pax#17 change) | init's environment gains `PATH=/bin` |
+| `../boot/user.S` (pax#17 addition) | `pax_argbuf`, 69632 bytes where a new program's strings are staged |
 | `../user/elf/procs.c` | the process calls' witness, C with no libc: run as pid 1 on PAX and as pid 1 of a fresh pid namespace on Linux, the same lines on both |
 
 - Not yet: threads (CLONE_VM without CLONE_VFORK, CLONE_THREAD),
   signal delivery (masks and actions are recorded; `kill` is refused by
-  name; px17 adds SIGPIPE's default only), process groups and sessions
+  name; pax#20 adds SIGPIPE's default only), process groups and sessions
   (wait4's 0 and -pgid mean any child), rusage (zeroed), `execveat`,
-  `#!` scripts (-ENOEXEC). px17 did `fork` and the shared offset; px56
+  `#!` scripts (-ENOEXEC). pax#20 did `fork` and the shared offset; pax#105
   `execveat` and `#!`.
 
-## Pipes, redirection and `cd` (px17)
+## Pipes, redirection and `cd` (pax#20)
 
 pelt `3e7516c` (H2) runs pipelines, redirections and `cd` on PAX as on
 Linux. Its spawn (wolf 0.2.26's, measured: `notes/px17/pelt-plumb.strace`)
-is not px14's: a **fork** (`clone(CLONE_CHILD_SETTID|CLONE_CHILD_CLEARTID|
+is not pax#17's: a **fork** (`clone(CLONE_CHILD_SETTID|CLONE_CHILD_CLEARTID|
 SIGCHLD)`), a `socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC)` whose
 close at `execve` tells the parent's `recvfrom` the child ran, three
 `fcntl(F_DUPFD_CLOEXEC, 3)` and `dup2`s onto 0-2 in the child; pipelines
@@ -370,21 +370,21 @@ close at `execve` tells the parent's `recvfrom` the child ran, three
 
 | module or file | what |
 |---|---|
-| `files/` (px17) | **open files** (`pax_ofiles`, 64): what a descriptor and its duplicates (dup, dup2, dup3, F_DUPFD, a child's copy of the table) share, an offset among them; freed with the last reference. **pipes** (`pax_pipes`, 16 records; 65536 bytes in 16 frames, freed with the last end): a read waits while empty with a writer open (`WAIT`), 0 with none; a write waits while full, a write of at most 4096 bytes whole; -EPIPE with no reader. **socketpairs** (AF_UNIX stream and seqpacket): two one-frame buffers. `fcntl` (F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_GETPIPE_SZ), `pipe2`, `socketpair`, `recvfrom`, `sendto`, `chdir`, `fchdir`, `getcwd` the real directory; relative paths from the process's working directory (area word 12, inherited, kept across `execve`); `inherit` (a child's references), `close_all` (a process's end) |
-| `process/` (px17) | `fork`: a clone without CLONE_VM on a copy of the caller's space (`paging.copy_user`), both running; CLONE_CHILD_SETTID, CLONE_PARENT_SETTID; `sigpipe_kills` (SIG_DFL, not blocked, not pid 1) |
-| `paging/` (px17) | `copy_user`: every present user page copied into a fresh frame, mapped with the same permissions |
-| `sched/` (px17) | state PIPE, `block_pipe`, `wake_pipes`; `clone_current` takes a fork's own space |
-| `user/` (px17) | the eight numbers routed; a `WAIT` rewinds the call and parks the thread; `killed: SIGPIPE …` and status 13; every end of a process closes its descriptors |
-| `pax_tour/` (px17) | the closing line: "All in wolf. Linux programs run on it unmodified: a shell, its pipes, its tools." |
-| `../boot/user.S` (px17) | `pax_ofiles`, `pax_pipes` |
-| `../user/elf/procs.c` (px17) | fork, pipes (a waiting reader, writer EOF, SIGPIPE, -EPIPE), a shared offset, the working directory, a socketpair, fcntl |
+| `files/` (pax#20) | **open files** (`pax_ofiles`, 64): what a descriptor and its duplicates (dup, dup2, dup3, F_DUPFD, a child's copy of the table) share, an offset among them; freed with the last reference. **pipes** (`pax_pipes`, 16 records; 65536 bytes in 16 frames, freed with the last end): a read waits while empty with a writer open (`WAIT`), 0 with none; a write waits while full, a write of at most 4096 bytes whole; -EPIPE with no reader. **socketpairs** (AF_UNIX stream and seqpacket): two one-frame buffers. `fcntl` (F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_GETPIPE_SZ), `pipe2`, `socketpair`, `recvfrom`, `sendto`, `chdir`, `fchdir`, `getcwd` the real directory; relative paths from the process's working directory (area word 12, inherited, kept across `execve`); `inherit` (a child's references), `close_all` (a process's end) |
+| `process/` (pax#20) | `fork`: a clone without CLONE_VM on a copy of the caller's space (`paging.copy_user`), both running; CLONE_CHILD_SETTID, CLONE_PARENT_SETTID; `sigpipe_kills` (SIG_DFL, not blocked, not pid 1) |
+| `paging/` (pax#20) | `copy_user`: every present user page copied into a fresh frame, mapped with the same permissions |
+| `sched/` (pax#20) | state PIPE, `block_pipe`, `wake_pipes`; `clone_current` takes a fork's own space |
+| `user/` (pax#20) | the eight numbers routed; a `WAIT` rewinds the call and parks the thread; `killed: SIGPIPE …` and status 13; every end of a process closes its descriptors |
+| `pax_tour/` (pax#20) | the closing line: "All in wolf. Linux programs run on it unmodified: a shell, its pipes, its tools." |
+| `../boot/user.S` (pax#20) | `pax_ofiles`, `pax_pipes` |
+| `../user/elf/procs.c` (pax#20) | fork, pipes (a waiting reader, writer EOF, SIGPIPE, -EPIPE), a shared offset, the working directory, a socketpair, fcntl |
 
 - Named drift: a SOCK_SEQPACKET's record boundaries are not kept; O_NONBLOCK
   on the console's never-opened 0-2 is the descriptor's; a SIGPIPE handler
   is not run (the write answers -EPIPE); CLONE_CHILD_CLEARTID is not kept
   (no futex, no threads); a fork copies every page (no copy-on-write).
 
-## The command line, and `quiet` (px15)
+## The command line, and `quiet` (pax#18)
 
 `../boot/start.S` asks Limine for the executable command line (the
 configuration's `cmdline`); `boot_info.cmdline_has(w)` says whether it
@@ -394,34 +394,34 @@ holds `w` as a word. `user.start` reads `quiet` there once into
 | line | with `quiet` |
 |---|---|
 | `user: exec pid …` (`process/`), `user: <name> pid <n> exit_group <s> after <r> runs` and `… syscall <n>: -ENOSYS` (`user/`), `user: frames free …` (`kmain_console.lu`) | not printed |
-| px96: `… write fd <F>: -EBADF` and `… write fd <F> buf 0x<b> len <L>: -EFAULT` (`user/`'s `write`, and `writev` through it: a program's own errno, `errno_lines`) | not printed |
+| pax#295: `… write fd <F>: -EBADF` and `… write fd <F> buf 0x<b> len <L>: -EFAULT` (`user/`'s `write`, and `writev` through it: a program's own errno, `errno_lines`) | not printed |
 | `user: quiet (the kernel command line): …` (`user.report`) | printed once, at start-up |
 | refusals (`refused:`), `killed:`, the tty ioctl refusal, panics, every boot line | printed |
 
 Every test kernel boots without it; `tests/mpx3-shell` boots the shell's
 initramfs with `../boot/limine-initramfs-quiet.conf` beside the
 narrating legs and holds both to the same Linux transcript, and
-`tests/mpx3-user` boots kmain_user both ways (px96: U4 the write lines
+`tests/mpx3-user` boots kmain_user both ways (pax#295: U4 the write lines
 without it, U9 and U10 with it).
 
-## The screen (px19)
+## The screen (pax#21)
 
 | module or file | what |
 |---|---|
-| `screen/` | the console drawn on the framebuffer: `put` (every byte `serial.put` writes; before `attach`, kept in a 16 KiB early buffer), `attach(va, w, h, pitch, rs, gs, bs)` (clears the screen, replays the early buffer, draws the cursor), `on`, `cols`, `rows`, `scrolls`, `replayed`, `lost`, `bytes`. A grid of 8×16 cells (at most 256×128; px129: 320×128); ASCII and UTF-8 drawn from `../boot/font.S` (a code point the font lacks, or at or above 256, as `?`); deferred wrap; LF, CR, BS (a pending wrap only cleared), TAB; CSI read whole, SGR 0 1 7 30–37 39 40–47 49 90–97 honoured, everything else ignored; the PC's 16-colour palette; a steady inverse cursor; scrolling by `pax_fb_copy`/`pax_fb_fill`. IF clear while it draws, and a re-entered `put` (a fault while drawing) does nothing |
+| `screen/` | the console drawn on the framebuffer: `put` (every byte `serial.put` writes; before `attach`, kept in a 16 KiB early buffer), `attach(va, w, h, pitch, rs, gs, bs)` (clears the screen, replays the early buffer, draws the cursor), `on`, `cols`, `rows`, `scrolls`, `replayed`, `lost`, `bytes`. A grid of 8×16 cells (at most 256×128; pax#379: 320×128); ASCII and UTF-8 drawn from `../boot/font.S` (a code point the font lacks, or at or above 256, as `?`); deferred wrap; LF, CR, BS (a pending wrap only cleared), TAB; CSI read whole, SGR 0 1 7 30–37 39 40–47 49 90–97 honoured, everything else ignored; the PC's 16-colour palette; a steady inverse cursor; scrolling by `pax_fb_copy`/`pax_fb_fill`. IF clear while it draws, and a re-entered `put` (a fault while drawing) does nothing |
 | `fb/` | Limine's first framebuffer mapped in PAX's HHDM at the address Limine gave, 4 KiB pages RW NX, write-combining through PAT entry 5 (PWT and PAT on the leaf) when CPUID has the PAT and IA32_PAT's entry 5 is WC, else uncached (PCD and PWT, entry 3); a 32-bit RGB 8:8:8 framebuffer only, anything else refused by name; `start(pml4)` (after `paging.start`, before any process), `report` (`screen: …`, kmain_screen only), `write_combining` |
-| `serial/` (px19 change) | `put` hands each byte to `screen.put` after the UART |
-| `console/` (px19 change) | `start` sets the window size (`TIOCGWINSZ`) to the screen's rows and columns when the screen is attached; 0 by 0 otherwise, as px13 |
-| `boot_info/`, `../boot/start.S` (px19) | the framebuffer request; `fb_count`, `fb_address`, `fb_width`, `fb_height`, `fb_pitch`, `fb_bpp`, `fb_model`, `fb_mask` |
+| `serial/` (pax#21 change) | `put` hands each byte to `screen.put` after the UART |
+| `console/` (pax#21 change) | `start` sets the window size (`TIOCGWINSZ`) to the screen's rows and columns when the screen is attached; 0 by 0 otherwise, as pax#16 |
+| `boot_info/`, `../boot/start.S` (pax#21) | the framebuffer request; `fb_count`, `fb_address`, `fb_width`, `fb_height`, `fb_pitch`, `fb_bpp`, `fb_model`, `fb_mask` |
 | `../boot/screen.S` | `pax_screen_state` (64 words), `pax_screen_cells` (256×128 cells), `pax_screen_early` (16 KiB); `pax_fb_copy` (REP MOVSQ, then MOVSB), `pax_fb_fill` (REP STOSQ) |
 | `../boot/font.S` | `pax_font`: 256 glyphs of 16 bytes, generated by `../tools/mkfont` from `../font/spleen-8x16.bdf` (Spleen 2.2.0, BSD-2-Clause) |
 | `kmain_screen.lu` | the screen's test kernel: the scroll's cost by the PIT, the terminal's pattern, halt |
-| `kmain_console.lu`, `kmain_tour.lu`, `kmain_tour_text.lu` (px19 change) | `fb.start(pml4)` after paging, with no line of their own: the serial console is what it was |
+| `kmain_console.lu`, `kmain_tour.lu`, `kmain_tour_text.lu` (pax#21 change) | `fb.start(pml4)` after paging, with no line of their own: the serial console is what it was |
 
 - The screen is the console when Limine hands over a framebuffer; a
   machine with no display device (`tools/qemu-run --no-screen`, QEMU's
   `-vga none`) gets no framebuffer response, and the console is serial
-  only, with px13's window size of 0 by 0.
+  only, with pax#16's window size of 0 by 0.
 - The serial log is the screen's source of truth: `../tools/screen-ref`
   draws the screen's picture from it (from the kernel's first line on;
   the firmware's own serial output never reached the screen), and
@@ -429,10 +429,10 @@ without it, U9 and U10 with it).
   halted machine, pixel for pixel.
 - Not yet: a back buffer (a scroll reads the framebuffer, which is slow
   through WC on real hardware), the cursor's blink, more than one
-  framebuffer. (px59 served the cursor movement, erase, the alternate
+  framebuffer. (pax#117 served the cursor movement, erase, the alternate
   screen and the 256 colours: "The console for an editor" below.)
 
-## The speaker (px18)
+## The speaker (pax#22)
 
 `kmain_console`'s programs can sound the PC speaker: Linux's console
 ioctls on a console descriptor, which a Linux beep program asks
@@ -444,17 +444,17 @@ pcspk-audiodev=snd0`) and measures it.
 | module or file | what |
 |---|---|
 | `speaker/` | the 8254's channel 2 in mode 3 (control word 0xB6 to 0x43, the count to 0x42) gated to the speaker by port 0x61 bits 0 and 1 (read-modify-write, bits 2-3 kept); KIOCSOUND (0x4B2F: the count, 0 silence) and KDMKTONE (0x4B30: the count and a duration in ms, ended by the tick); `own` (the process that started the tone), `ended` (that process's end stops it: `user: speaker off at the end of pid <n>, port 0x61 0x<v>`, unless quiet), `tick`, `summary` (`speaker: <t> tones, <e> stopped at their process's end, sounding <c>, port 0x61 0x<v>`, when a tone was started); every change logged with its tick in a 1024-word ring a test reads through QEMU's monitor |
-| `console/` (px18) | KIOCSOUND and KDMKTONE answered (kernel/speaker) once the console is started |
-| `interrupts/` (px18) | vector 32 also calls `speaker.tick` |
-| `sched/` (px18) | `end_with` calls `speaker.ended` with the ending process's pid: exit, `exit_group`, a fault's kill |
-| `user/` (px18) | a speaker request answered 0 makes the caller the tone's owner (`speaker.own`) |
+| `console/` (pax#22) | KIOCSOUND and KDMKTONE answered (kernel/speaker) once the console is started |
+| `interrupts/` (pax#22) | vector 32 also calls `speaker.tick` |
+| `sched/` (pax#22) | `end_with` calls `speaker.ended` with the ending process's pid: exit, `exit_group`, a fault's kill |
+| `user/` (pax#22) | a speaker request answered 0 makes the caller the tone's owner (`speaker.own`) |
 | `../boot/speaker.S` | `pax_spk_state` (8 words) and `pax_spk_ring` (1024 words), storage only |
-| `../boot/io.S` (px18) | `pax_halt` clears port 0x61 bits 0 and 1 before its `hlt` loop: no halt, a panic's included, leaves a tone sounding |
+| `../boot/io.S` (pax#22) | `pax_halt` clears port 0x61 bits 0 and 1 before its `hlt` loop: no halt, a panic's included, leaves a tone sounding |
 
 - Where PAX differs from Linux, on purpose: a tone stops when the
   process that started it ends (Linux leaves it sounding), and a halt
   silences it.
-- `/dev/tty0` and `/dev/console` (px21a, `files/`) open the console
+- `/dev/tty0` and `/dev/console` (pax#26, `files/`) open the console
   whatever descriptors 0-2 have become, and answer its ioctls, these
   two among them. Ubuntu's `beep` (1.4.9, its source package built
   with `-static` by `../tools/mkbeep`, nothing of it committed) runs
@@ -468,7 +468,7 @@ pcspk-audiodev=snd0`) and measures it.
 - Not yet: the evdev speaker; a dynamic loader (so the packaged
   `beep` itself).
 
-## Sampled sound (px30)
+## Sampled sound (pax#35)
 
 `kmain_console` starts QEMU's virtio sound device when the machine has
 one (silently when it has none) and programs reach it through Linux's
@@ -477,11 +477,11 @@ OSS interface, `/dev/dsp` (`notes/px30-the-sound-card.md`).
 | module or file | what |
 |---|---|
 | `sound/` | the device (`1af4:1059`): VERSION_1 only; queues 0 control (synchronous), 1 event, 2 transmit; `PCM_INFO`, the first output stream; eight periods of 4096 bytes (frames taken once), a transmit message being the stream id, the period, the status; `SET_PARAMS`/`PREPARE` before the first period, `START` at two, `STOP` after a drain, `RELEASE` at the last close; an underrun counted; OSS's open, write (WAIT when full), ioctl, drain and release; `summary` (`sound: <counters>`, when /dev/dsp was opened) |
-| `virtio/` (px30) | `use_words`: a transport record per device (net keeps px20's in `pax_net_state`); `attach_at`: the device slot's windows from a given one (sound 4-7) |
-| `files/` (px30) | `/dev/dsp` (14:3, mode 020666, listed in `/dev` only while the device is up): a descriptor kind whose writes, ioctls and last close go to `sound/`; `lseek` ESPIPE, `read` EBADF |
-| `user/` (px30) | `write` to /dev/dsp, and its last `close`, which drains first (WAIT until the device is done) |
-| `interrupts/` (px30) | the sound vector: `sound.irq`, net's handler too when the line is shared, one EOI, every pipe-waiter woken |
-| `kmain_console.lu` (px30) | `pci.scan` and `sound.start` after the console |
+| `virtio/` (pax#35) | `use_words`: a transport record per device (net keeps pax#23's in `pax_net_state`); `attach_at`: the device slot's windows from a given one (sound 4-7) |
+| `files/` (pax#35) | `/dev/dsp` (14:3, mode 020666, listed in `/dev` only while the device is up): a descriptor kind whose writes, ioctls and last close go to `sound/`; `lseek` ESPIPE, `read` EBADF |
+| `user/` (pax#35) | `write` to /dev/dsp, and its last `close`, which drains first (WAIT until the device is done) |
+| `interrupts/` (pax#35) | the sound vector: `sound.irq`, net's handler too when the line is shared, one EOI, every pipe-waiter woken |
+| `kmain_console.lu` (pax#35) | `pci.scan` and `sound.start` after the console |
 | `../boot/sound.S` | `pax_snd_state` (128 words) and `pax_snd_stats` (64), storage only |
 
 - Where PAX differs from Linux, on purpose or for now: no capture
@@ -490,9 +490,9 @@ OSS interface, `/dev/dsp` (`notes/px30-the-sound-card.md`).
   listed (Linux converts and resamples); a process that ends with the
   device open is silenced at once (Linux plays the queue out); the
   period stays 4096 bytes whatever SETFRAGMENT asks; no `mmap`, no
-  TRIGGER; `poll` waits for px24.
+  TRIGGER; `poll` waits for pax#31.
 
-## The network (px20, px21)
+## The network (pax#23, pax#24)
 
 `kmain_net.lu` finds QEMU's virtio network device, brings it up and
 speaks ARP, IPv4 and ICMP echo with the user-mode gateway or, with
@@ -506,17 +506,17 @@ user-visible: the surface is kernel-internal (`net.send`, `ip.send`,
 | `pci/` | configuration mechanism #1 (ports 0xCF8/0xCFC, `../boot/io.S`'s `pax_outl`/`pax_inl`): `scan` (bus 0, every function, and the bus behind any bridge) into `pax_pci_table`; `find`, `bar` (I/O, 32-bit or 64-bit memory), `next_cap` (the capability list), `command`/`set_command`, `line`, `pin`; `report`, the census (one line a function, its BARs, its capabilities), printed by kmain_net when the kernel command line holds `pci` (`../boot/limine-net.conf`) |
 | `virtio/` | the virtio 1.x PCI transport: `attach` finds the vendor capabilities (common configuration, notification, ISR status, device configuration) and maps each in a window of the device slot (PML4 slot 352, above the local APIC's page), uncached; `reset`, `add_status`, `device_features`/`set_features` (64 bits through the select registers), `isr`, `device8`. The split virtqueue: `layout` (descriptors, avail, used in one frame), `aligned` (the specification's 16/2/4), `queue_setup`, `set_desc`, `offer`, `notify` (honouring the device's NO_NOTIFY), `returned`, `collect`, `quiet` (the driver's NO_INTERRUPT) |
 | `net/` | the network device and the frame interface: `start` (the device found, reset, VERSION_1 and MAC taken and required, two 64-entry queues with a 2048-byte buffer a descriptor, its 8259 line made level-triggered and unmasked; one `net:` line and no network when there is no device or it is refused by name), `irq` (the cause read, the 8259 acknowledged), `wait`, `rx_take`/`rx_give`, `send` (rows `down`, `size`, `full`; padded to 60 bytes), `tx_free`, `mac_byte`, `count` (frames and bytes each way; drops by cause: runt, long, other station, a type nothing speaks, down, size, full), `report`, `counters` |
-| `arp/` | RFC 826 for IPv4 over Ethernet and the cache `ip` sends through (px21): `input` (the reception algorithm: validate, merge, add, answer a request for this station; a sender of 0.0.0.0 or the broadcast teaches nothing, one claiming this station's address is a `conflict`), `send` (the next hop's hardware address written into the frame, or the frame queued and a request sent), `query`, `lookup`, `tick`; eight entries, each free, incomplete, resolved or stale; a resolved one is good for a minute from the last ARP packet from its address (`start`'s `age`), then stale: still used, and asked for again by the first frame sent to it, three times a second apart, then freed (px35, pax#32); an incomplete one is asked for three times a second apart and then given up (`unresolved`), two frames wait per address and a third pushes out the oldest (`pushed out`), a new address evicts the resolved or stale entry stamped longest ago and never an incomplete one (`table full`); `report`, counters |
-| `ip/` (px21) | IPv4: `start` (address, netmask, gateway, given once at boot), `input` (the one place a header is judged, in order: `short`, `version`, `ihl`, `checksum`, `length`, `ttl`, `fragment`, `source`, `option`, `source-route`, `other`, `protocol`, each a counter; it answers what the datagram is and `netd` makes the call), `send` (version 4, IHL 5, DF, TTL 64, an identification counted from boot; on-link or by way of the gateway; the broadcasts to ff:ff:ff:ff:ff:ff; a payload over 1480 bytes refused, `size`), `sum` (RFC 1071), `next_hop`, `is_broadcast`; the MTU is 1500 and nothing is fragmented or reassembled |
-| `icmp/` (px21) | `input` (an echo request answered in place: type 0, the checksum made again, to the request's source; an echo reply matched to the one echo the kernel waits for, else `stray`; `short`, `checksum`, `broadcast`, `type`), `ping` and `answer` (the kernel's own echo request, identifier 0x5058, and its round trip by the time-stamp counter), `unreachable` (type 3 code 2 for a protocol nothing speaks, quoting the header and 8 bytes; one a second, the rest `limited`; none for a broadcast, `silent`) |
-| `netd/` | `pax_netd`, the network thread's body: waits for the device's interrupt, takes each frame, hands 0x0806 to `arp` and 0x0800 to `ip` and then `icmp` (px21), counts and drops anything else, gives the buffer back; `pax_net_clock` (px21), a second thread: `arp.tick` every ten ticks |
-| `sched/` (px20) | state NET, `block_net`, `wake_net` |
-| `timer/` (px20) | `unmask_line` (a slave line and the cascade), `elcr`, `level` |
-| `sync/` (px20, px21) | lock words 2 (`net`), 3 (`arp`, taken before it), 4 (`ip`, taken before both) and 5 (`icmp`, never held across a call into `ip`) |
-| `interrupts/` (px20) | the device's vector: `net.irq`, `sched.wake_net`, `sched.kick` |
-| `log/` (px20) | `hex_n` |
+| `arp/` | RFC 826 for IPv4 over Ethernet and the cache `ip` sends through (pax#24): `input` (the reception algorithm: validate, merge, add, answer a request for this station; a sender of 0.0.0.0 or the broadcast teaches nothing, one claiming this station's address is a `conflict`), `send` (the next hop's hardware address written into the frame, or the frame queued and a request sent), `query`, `lookup`, `tick`; eight entries, each free, incomplete, resolved or stale; a resolved one is good for a minute from the last ARP packet from its address (`start`'s `age`), then stale: still used, and asked for again by the first frame sent to it, three times a second apart, then freed (pax#41, pax#32); an incomplete one is asked for three times a second apart and then given up (`unresolved`), two frames wait per address and a third pushes out the oldest (`pushed out`), a new address evicts the resolved or stale entry stamped longest ago and never an incomplete one (`table full`); `report`, counters |
+| `ip/` (pax#24) | IPv4: `start` (address, netmask, gateway, given once at boot), `input` (the one place a header is judged, in order: `short`, `version`, `ihl`, `checksum`, `length`, `ttl`, `fragment`, `source`, `option`, `source-route`, `other`, `protocol`, each a counter; it answers what the datagram is and `netd` makes the call), `send` (version 4, IHL 5, DF, TTL 64, an identification counted from boot; on-link or by way of the gateway; the broadcasts to ff:ff:ff:ff:ff:ff; a payload over 1480 bytes refused, `size`), `sum` (RFC 1071), `next_hop`, `is_broadcast`; the MTU is 1500 and nothing is fragmented or reassembled |
+| `icmp/` (pax#24) | `input` (an echo request answered in place: type 0, the checksum made again, to the request's source; an echo reply matched to the one echo the kernel waits for, else `stray`; `short`, `checksum`, `broadcast`, `type`), `ping` and `answer` (the kernel's own echo request, identifier 0x5058, and its round trip by the time-stamp counter), `unreachable` (type 3 code 2 for a protocol nothing speaks, quoting the header and 8 bytes; one a second, the rest `limited`; none for a broadcast, `silent`) |
+| `netd/` | `pax_netd`, the network thread's body: waits for the device's interrupt, takes each frame, hands 0x0806 to `arp` and 0x0800 to `ip` and then `icmp` (pax#24), counts and drops anything else, gives the buffer back; `pax_net_clock` (pax#24), a second thread: `arp.tick` every ten ticks |
+| `sched/` (pax#23) | state NET, `block_net`, `wake_net` |
+| `timer/` (pax#23) | `unmask_line` (a slave line and the cascade), `elcr`, `level` |
+| `sync/` (pax#23, pax#24) | lock words 2 (`net`), 3 (`arp`, taken before it), 4 (`ip`, taken before both) and 5 (`icmp`, never held across a call into `ip`) |
+| `interrupts/` (pax#23) | the device's vector: `net.irq`, `sched.wake_net`, `sched.kick` |
+| `log/` (pax#23) | `hex_n` |
 | `../boot/net.S` | `pax_pci_table`, `pax_pci_count`, `pax_net_state`, `pax_net_stats`, `pax_arp_state`, `pax_ip_state`, `pax_icmp_state`: storage only |
-| `../boot/io.S` (px20) | `pax_outl`, `pax_inl` |
+| `../boot/io.S` (pax#23) | `pax_outl`, `pax_inl` |
 
 - The interface is the 1.x one only: a transitional device's legacy
   I/O BAR is never touched, and a legacy-only device is refused by
@@ -528,13 +528,13 @@ user-visible: the surface is kernel-internal (`net.send`, `ip.send`,
   once, the state words in `.bss` read and written volatile under
   `sync.net()` (no `region`: the device's interrupt allocates nothing).
 - A module `const` cannot be initialised from another module's on
-  wolf 0.2.26 or 0.2.27 (wolf-lang#653, re-tested at px21a's pin): `net`'s feature mask spells
+  wolf 0.2.26 or 0.2.27 (wolf-lang#653, re-tested at pax#26's pin): `net`'s feature mask spells
   `virtio.F_VERSION_1` out.
 - Every kernel links `net`, `virtio` and `pci` (kernel/interrupts
   names the vector), as every kernel links the console and the
   speaker; none but kmain_net starts them, and the vector is 0 until
   then.
-- The protocols allocate nothing either (px21): `arp`, `ip` and `icmp`
+- The protocols allocate nothing either (pax#24): `arp`, `ip` and `icmp`
   take eleven frames once (one to compose in each, eight for the
   cache's queues) and keep words in `.bss`; an echo reply is made in
   the receive buffer and copied once into `ip`'s frame.
@@ -542,7 +542,7 @@ user-visible: the surface is kernel-internal (`net.send`, `ip.send`,
   a fragment that arrives is dropped by name (`fragment`), and IP
   options are skipped on the way in (a source route is refused,
   `source-route`) and never sent.
-- Not yet: TCP (px23); fragmentation and reassembly; ICMP errors
+- Not yet: TCP (pax#27); fragmentation and reassembly; ICMP errors
   other than protocol and port unreachable, and any use of the ones
   received; an address from anywhere but a kernel's constants
   (no DHCP); more than one echo waited for at a time; MSI-X; merged
@@ -551,7 +551,7 @@ user-visible: the surface is kernel-internal (`net.send`, `ip.send`,
   `net` drops frames for other stations itself); link status; more
   than one device; a device removed.
 
-## UDP and sockets (px22)
+## UDP and sockets (pax#25)
 
 `kmain_sockets.lu` starts what `kmain_boreutils` and `kmain_net` start
 between them and runs a run list of static Linux programs that open
@@ -561,15 +561,15 @@ step toward M-PX4.
 | module or file | what |
 |---|---|
 | `udp/` | RFC 768: `input` (from `netd`, for protocol 17: `short`, `length`, `checksum` — zero is "none made" — `port-zero`, then the socket that takes the datagram or `no-port`, or `full` when its queue has no room), the pseudo-header checksum, `send` (the caller's bytes behind a header in the module's frame, then `ip.send`), loopback (a datagram for the station's own address or 127/8 goes to the receiving side in the same call), 16 sockets in `boot/net.S`'s `pax_udp_socks` — local address and port, peer, receive timeout, a 65,536-byte ring in 16 frames taken at `open` and freed at `close` — which are the port table too (`bind`: `EADDRINUSE` for the same port on the same address or on every address; ephemeral ports 32768-60999, sequential from a start the time-stamp counter picks), counters by cause |
-| `socket/` | the calls: `socket`, `bind`, `connect` (and AF_UNSPEC), `sendto`, `recvfrom` (`MSG_DONTWAIT`, `MSG_PEEK`, `MSG_TRUNC`; px104: `MSG_ERRQUEUE`, -EAGAIN, the error queue always empty), `getname` (both), `setsockopt` and `getsockopt` (`SO_RCVTIMEO_OLD`; `SO_TYPE`, `SO_ERROR`; px104: SOL_IP's `IP_RECVERR`, kept and read back), px104's `sendmmsg` (a vector of datagrams, each its iovecs gathered and sent as `sendto` sends one, its `msg_len` written; ancillary data refused by name) and FIONREAD on a datagram socket (`fionread`: the next datagram's length), what a C library's resolver asks; px127's `recvmsg` on a datagram socket (the datagram scattered over the iovecs, the sender cut to `msg_namelen`, which then says 16, `msg_controllen` 0, `msg_flags` MSG_TRUNC for a short buffer; recvfrom's flags and waits; a stream socket's refused by name), what musl's resolver reads its answers with, so a program `wolf build` makes on PAX finds a host; `no_connections` (`listen`, `accept`, `accept4`: -EOPNOTSUPP); `struct sockaddr_in` read and written through `uaccess`; each refusal's errno as Linux gave the witness, and the ones PAX names logged once a process (`why`, `detail`) |
+| `socket/` | the calls: `socket`, `bind`, `connect` (and AF_UNSPEC), `sendto`, `recvfrom` (`MSG_DONTWAIT`, `MSG_PEEK`, `MSG_TRUNC`; pax#313: `MSG_ERRQUEUE`, -EAGAIN, the error queue always empty), `getname` (both), `setsockopt` and `getsockopt` (`SO_RCVTIMEO_OLD`; `SO_TYPE`, `SO_ERROR`; pax#313: SOL_IP's `IP_RECVERR`, kept and read back), pax#313's `sendmmsg` (a vector of datagrams, each its iovecs gathered and sent as `sendto` sends one, its `msg_len` written; ancillary data refused by name) and FIONREAD on a datagram socket (`fionread`: the next datagram's length), what a C library's resolver asks; pax#362's `recvmsg` on a datagram socket (the datagram scattered over the iovecs, the sender cut to `msg_namelen`, which then says 16, `msg_controllen` 0, `msg_flags` MSG_TRUNC for a short buffer; recvfrom's flags and waits; a stream socket's refused by name), what musl's resolver reads its answers with, so a program `wolf build` makes on PAX finds a host; `no_connections` (`listen`, `accept`, `accept4`: -EOPNOTSUPP); `struct sockaddr_in` read and written through `uaccess`; each refusal's errno as Linux gave the witness, and the ones PAX names logged once a process (`why`, `detail`) |
 | `files/` | kind `K_INET`: a descriptor on an open file whose node is `udp`'s socket number; the last close calls `udp.close`; `sock_kind`, `inet_open`, `inet_sock`, `nonblocking`; `open_files`, `pipes_held` for the books |
-| `user/` | the dispatch (41-45, 49-52, 54, 55, 288; px104: 307, and `ioctl` FIONREAD on a datagram socket); `read` and `write` on a socket; a waiting receive parks through `sched.block_pipe_until` when the socket has a timeout |
+| `user/` | the dispatch (41-45, 49-52, 54, 55, 288; pax#313: 307, and `ioctl` FIONREAD on a datagram socket); `read` and `write` on a socket; a waiting receive parks through `sched.block_pipe_until` when the socket has a timeout |
 | `sched/` | `block_pipe_until(f, tick)`: a pipe wait the timer ends too; `wait_down_to(n)`: `wait_all` for a kernel whose own threads never exit |
 | `icmp/`, `ip/`, `netd/` | `unreachable` takes the code and says what it did; `TO_UDP`; protocol 17 to `udp.input`, and a port unreachable when it answers `NO_PORT` |
 | `kmain_sockets.lu` | the run list, each command waited for with the processes it made, then its frames, its time by the time-stamp counter and the books (heap, frames, open files, pipes, sockets, datagrams waiting); the counters; halt |
 
 - The layering is one-way because wolf refuses an import cycle (E0303,
-  tested by px22): `socket` → `files` → `udp` → `ip` → `arp` → `net`,
+  tested by pax#25): `socket` → `files` → `udp` → `ip` → `arp` → `net`,
   and `netd` above them all makes the calls between siblings (`udp`'s
   answer, then `icmp`).
 - Locks: `sync.udp()` before `sync.ip()` before `sync.arp()` before
@@ -593,7 +593,7 @@ step toward M-PX4.
   UDP (`icmp.ping` to the station's own address, and TCP's); a socket
   of any other family or type.
 
-## TCP (px23)
+## TCP (pax#27)
 
 `kmain_sockets.lu` also starts `kernel/tcp` and runs static Linux
 programs that open AF_INET stream sockets (`tests/mpx4-tcp`,
@@ -626,21 +626,21 @@ programs that open AF_INET stream sockets (`tests/mpx4-tcp`,
   when a block a descriptor still names has nothing left to read).
   Out-of-order bytes go straight into the receive ring where they
   belong; four intervals say which are there.
-- Waiting is px17's: a call answers `files.WAIT`, `kernel/tcp` calls
+- Waiting is pax#20's: a call answers `files.WAIT`, `kernel/tcp` calls
   `sched.wake_pipes` on every change, and the call runs again. A
   `connect` in flight is marked on its block (`F_CONNECTING`) so the
   call run again finds its handshake and not a second one.
-- Not yet (px23; `poll`, `epoll` and `eventfd` are px24's, below, and
-  threads and `futex` px26's): `select`; `sendmsg`,
-  `recvmsg` (refused by name on a stream socket; px127 serves it on a
+- Not yet (pax#27; `poll`, `epoll` and `eventfd` are pax#31's, below, and
+  threads and `futex` pax#28's): `select`; `sendmsg`,
+  `recvmsg` (refused by name on a stream socket; pax#362 serves it on a
   datagram socket); `SO_LINGER`, `SO_KEEPALIVE`, `SO_RCVBUF`/`SO_SNDBUF`,
   `SO_RCVTIMEO` on a stream, `TCP_CORK`, `MSG_WAITALL`, `MSG_OOB`;
   window scaling, SACK, timestamps and PAWS, NewReno's partial-ACK
   rule, a delayed ACK, path MTU discovery, keep-alives; an ICMP error
   delivered to a UDP socket; more than 256 control blocks or a listen
-  queue past 129 (64 and 33 before px24); a closed connection whose peer acknowledges and never
+  queue past 129 (64 and 33 before pax#31); a closed connection whose peer acknowledges and never
   opens its window stays until the peer goes.
-## The DHCP client and Intel's controllers (px89)
+## The DHCP client and Intel's controllers (pax#298)
 
 With `/etc/pax-net` saying `dhcp` (optionally ` wait=<s>`), kmain_sockets
 and kmain_session take the station's address from a DHCP server instead
@@ -652,12 +652,12 @@ Intel I225/I226 through kernel/gbe (`tests/mpx4-dhcp`, `tests/mpx4-igb`).
 |---|---|
 | `dhcp/` | RFC 2131's client in the kernel (R-px89-2: PAX has no interface-configuration ABI a program could use): INIT, SELECTING, REQUESTING, BOUND, RENEWING, REBINDING; retransmission at 4 s doubled to 64 s, ±1 s; T1 renewal unicast to the server, T2 rebinding broadcast, half the time left and never under 60 s between tries; a NAK or the lease's end back to INIT with the address, the route and the servers withdrawn. One 300-byte message shape (`tools/pcap-dhcp` holds it byte for byte). Its thread, `pax_dhcpd`, turns every tick; every state change is a `dhcp:` line stamped from its start. Writes `/etc/resolv.conf` (a `nameserver` line per server, three at most) and `/var/lib/dhcp/pax.lease` (the lease as a program reads it, and whether the router answered the kernel's echo). `from_file`, `start`, `claims`/`input` (kernel/netd's), `wait_bound`, `echo_router`, `counters` |
 | `gbe/` | Intel's gigabit controllers on the 82576/I210 programming model (R-px89-1): CTRL.RST, RAL0/RAH0 with AV, CTRL.SLU, one receive ring of 64 advanced one-buffer descriptors and one transmit ring of 64 legacy descriptors, 2048-byte buffers, 66 frames. The 82576 (QEMU's igb): its PHY told to auto-negotiate again through MDIC when the link has not come in 1 s, and its receive interrupt as MSI-X vector 0 (GPIE.Multiple_MSIX, IVAR0, EIMS; the table entry in BAR3) to kernel/net's vector 83: QEMU's igb raises no INTx and sends no MSI (black box). The I225: no PHY register, polled every tick by the network's clock (`netpoll` on the command line polls the 82576 too). The I225-only paths (the ids, the reset's wait, the link wait, the speed's raw bits, the polled path) are named in the module. `dump` prints the registers it programmed, read back |
-| `net/` | (px89) the frame interface dispatched to kernel/gbe when there is no virtio device; `poll`, `polled`; the last `report` line names the 82576's MSI-X vector or why the controller is polled |
-| `netd/` | (px89) UDP from 67 to 68 to kernel/dhcp while it runs; the clock asks a polled controller every tick |
-| `ip/`, `arp/` | (px89) `configure` and `set_ip`: the address, netmask and gateway changed at run time (0.0.0.0 while no lease is held) |
-| `udp/` | (px89) `checksum` public |
-| `../boot/net.S` | (px89) `pax_gbe_state` (256 words), `pax_dhcp_state` (128) |
-| `kmain_sockets.lu`, `kmain_session.lu` | (px89) `/etc/pax-net` read, the client started, the list run after the first lease (or the wait); the loopback line counts its own pings' frames; kmain_session attaches the USB disks after xHCI's first pass as kmain_console does (the metal stick writes its record to itself) |
+| `net/` | (pax#298) the frame interface dispatched to kernel/gbe when there is no virtio device; `poll`, `polled`; the last `report` line names the 82576's MSI-X vector or why the controller is polled |
+| `netd/` | (pax#298) UDP from 67 to 68 to kernel/dhcp while it runs; the clock asks a polled controller every tick |
+| `ip/`, `arp/` | (pax#298) `configure` and `set_ip`: the address, netmask and gateway changed at run time (0.0.0.0 while no lease is held) |
+| `udp/` | (pax#298) `checksum` public |
+| `../boot/net.S` | (pax#298) `pax_gbe_state` (256 words), `pax_dhcp_state` (128) |
+| `kmain_sockets.lu`, `kmain_session.lu` | (pax#298) `/etc/pax-net` read, the client started, the list run after the first lease (or the wait); the loopback line counts its own pings' frames; kmain_session attaches the USB disks after xHCI's first pass as kmain_console does (the metal stick writes its record to itself) |
 
 - Locks: kernel/dhcp has no lock word of its own (the eight are taken); its
   words change with IF clear, and it calls kernel/ip, kernel/arp and
@@ -670,7 +670,7 @@ Intel I225/I226 through kernel/gbe (`tests/mpx4-dhcp`, `tests/mpx4-igb`).
   (wolf-lang#831).
 
 
-## The console's network (px105)
+## The console's network (pax#312)
 
 `kmain_console`, the kernel every shipped image boots, starts the network as
 kmain_session does, with bounds of its own (`tests/mpx4-console-net`), and
@@ -694,7 +694,7 @@ carried anything.
   (`notes/px105/probe2.txt`).
 - Not yet: the I225's own interrupt, a resolver (wolf-lang#831), DHCPRELEASE
   at the halt.
-## Who a process is (px39)
+## Who a process is (pax#52)
 
 The first lane of the users campaign (`notes/px39-the-credentials.md`,
 ruling #75 in the planning repository). A process has an identity;
@@ -715,9 +715,9 @@ the id calls to a real Linux's recorded answers, as root and as a user.
   PAX; Linux keeps them per thread (a named difference).
 - What is not there: any permission check; `capget` and `capset`
   (-ENOSYS, R9); more than 32 groups; per-thread ids. (Set-ID execution
-  and `PR_SET_NO_NEW_PRIVS` came with px103, below; `PR_SET_DUMPABLE` with px50.)
+  and `PR_SET_NO_NEW_PRIVS` came with pax#311, below; `PR_SET_DUMPABLE` with pax#81.)
 
-## Who a file belongs to (px42)
+## Who a file belongs to (pax#57)
 
 The second lane of the users campaign (`notes/px42-the-owners.md`).
 A file has an owner and a group, stored, stamped, changed, reported
@@ -729,19 +729,19 @@ attacker"; this lane enforces nothing but that one rule.
 
 | module or file | what |
 |---|---|
-| `tree/` | an inode's sixteenth word is its owner's user id (low 32 bits) and its group's id (high 32): `uid`, `gid`. The inode is the 128 bytes it was (32 a frame, 16,384 at most): the free list's link, the only use the sixteenth word had, lives in a free record's birth-time word. `create`, `mkdir`, `symlink`, `mksock` take the ids to stamp; `chown` (px36's `owned`) sets them, moves ctime and takes a regular file's set-user-ID bit, and its set-group-ID bit when the file is group-executable or the caller is outside its group; `adopt` gives an inode the archive entry's uid and gid |
+| `tree/` | an inode's sixteenth word is its owner's user id (low 32 bits) and its group's id (high 32): `uid`, `gid`. The inode is the 128 bytes it was (32 a frame, 16,384 at most): the free list's link, the only use the sixteenth word had, lives in a free record's birth-time word. `create`, `mkdir`, `symlink`, `mksock` take the ids to stamp; `chown` (pax#42's `owned`) sets them, moves ctime and takes a regular file's set-user-ID bit, and its set-group-ID bit when the file is group-executable or the caller is outside its group; `adopt` gives an inode the archive entry's uid and gid |
 | `files/` | `stamp`: a new name is its maker's **file-system** user id and group id, or the directory's group under a set-group-ID directory (which a new directory there inherits; `file_perm`: a file made group-executable with S_ISGID there by one outside the group loses the bit). `mkdirat` keeps a sticky bit and never takes S_ISGID from its caller. `fchownat` (92, 93, 94, 260): any id for file-system user id 0; for anyone else Linux's rule, measured (its doc comment). `put_stat`/`put_statx` write uid and gid (`n_owner`): an inode's own, a `/proc` node's by `procfs.owner`, 0 for `/dev`, a pipe and a socket |
 | `procfs/` | `owner`: `/proc/<pid>` is its process's effective ids; its files too while the process is dumpable, root's once it is not |
 | `cred/` | `in_list` is public |
 | `initramfs/` | `uid`, `gid` (the header's third and fourth fields) |
 | `tools/mkinitramfs` | `/PATH=FILE:MODE:UID:GID` and a directory entry `/PATH/:MODE:UID:GID`; without an owner the archive is the bytes it was |
 
-- What is not there: every check but `chown`'s (px43 adds the file
+- What is not there: every check but `chown`'s (pax#59 adds the file
   checks); an owner for a pipe or a socket (`fstat` says 0:0; Linux says the
-  maker's ids; px43 gives pipes, socketpairs and AF_UNIX sockets theirs); a `chown` of `/dev` or `/proc` (refused by name,
+  maker's ids; pax#59 gives pipes, socketpairs and AF_UNIX sockets theirs); a `chown` of `/dev` or `/proc` (refused by name,
   -EROFS); `O_TMPFILE`.
 
-## Who may signal whom, and what only root may do (px45)
+## Who may signal whom, and what only root may do (pax#64)
 
 The fifth lane of the users campaign (`notes/px45-the-processes.md`):
 the rules on **processes and root's things**. Root for signals and
@@ -752,7 +752,7 @@ an attacker**.
 
 | module or file | what |
 |---|---|
-| `signal/` | `may_signal`, the one rule: privileged, or the sender's real or effective user id is the target's real or saved one, or SIGCONT (PAX's one session held every process; px48: within the sender's session); else -EPERM. `kill` of a pid, `tgkill` and `tkill` of the thread's process, and each process `kill(-1)`, `kill(0)` and a group reach ask it (`kill(-1)` answers 0 when any other process exists, a group 0 when one was signalled). A zombie answers by the rule and takes nothing. siginfo's `si_uid` is the sender's real user id (a child's for SIGCHLD); what the kernel raises asks nothing |
+| `signal/` | `may_signal`, the one rule: privileged, or the sender's real or effective user id is the target's real or saved one, or SIGCONT (PAX's one session held every process; pax#72: within the sender's session); else -EPERM. `kill` of a pid, `tgkill` and `tkill` of the thread's process, and each process `kill(-1)`, `kill(0)` and a group reach ask it (`kill(-1)` answers 0 when any other process exists, a group 0 when one was signalled). A zombie answers by the rule and takes nothing. siginfo's `si_uid` is the sender's real user id (a child's for SIGCHLD); what the kernel raises asks nothing |
 | `sched/` | an origin word carries the real user id (`sig_info`, `info_parts`; the pid in 21 bits); a process that has ended for its parent is a zombie from its end (`ended`), not from the next `reap` |
 | `cred/` | `privileged` is public: the one test for root's things |
 | `socket/` | `bind` of a port from 1 to 1023 by the unprivileged: -EACCES, before whether it is taken; a raw socket -EPERM to a user; SO_PEERCRED on every socket (`files.peercred`) |
@@ -760,12 +760,12 @@ an attacker**.
 | `unix/` | 34 words a socket (32 before): SO_PEERCRED's pid and ids (`cred`, `set_cred`, `copy_cred`) |
 | `procfs/` | `/proc/<pid>/cmdline` and `environ` (the program's strings as they are now in its memory, at most a page), `fd/`; `/proc/self/cmdline`, `environ`; `/proc/sys/net/ipv4/ip_unprivileged_port_start` `1024`; a zombie's files root's, its `cmdline` empty, its `environ` -ESRCH to read |
 | `process/` | `setpriority`, `getpriority` (PRIO_PROCESS; a nice value lowered only by the privileged, another's changed by its real or effective user id); `sched_setscheduler`, `sched_getscheduler` (real-time policies the privileged's); both kept and reported, the scheduler unchanged (named drift); `root_call`: `chroot`, `reboot`, `sethostname`, `setdomainname`, `settimeofday`, `clock_settime`, `mount`, `umount2` refused to a user as Linux refuses (-EPERM, after the path where Linux asks it first), refused by name for root (PAX keeps no such state), `chroot("/")` 0 |
-| `console/` | `controlling`: the console is every process's controlling terminal (one session), so the speaker's ioctls, Linux's for the privileged and a terminal's own session, are anyone's on a console descriptor (px48: the caller's own controlling terminal, by sessions) |
+| `console/` | `controlling`: the console is every process's controlling terminal (one session), so the speaker's ioctls, Linux's for the privileged and a terminal's own session, are anyone's on a console descriptor (pax#72: the caller's own controlling terminal, by sessions) |
 | `user/` | the dispatch of 140, 141, 144, 145, 161, 164 to 166, 169 to 171, 227; `mknod` of a device -EPERM to a user (root's still refused by name) |
 
 - What is not there: job control, sessions and process groups (every
   process is in PAX's one session and one group: `kill(0)` and a
-  negative group are every process, each by the rule; px48 adds them);
+  negative group are every process, each by the rule; pax#72 adds them);
   a raw socket,
   `mknod` of any node, a FIFO; limits (`prlimit64` as before);
   capabilities (root is effective user id 0 and nothing finer); a root
@@ -776,10 +776,10 @@ an attacker**.
   reopens keeps its answer; a priority or a policy that changes how
   PAX schedules.
 
-## Job control (px48)
+## Job control (pax#72)
 
 Process groups, sessions and the controlling terminal, as Linux keeps
-them, measured black-box (`notes/px48-job-control.md`): by px48's probe
+them, measured black-box (`notes/px48-job-control.md`): by pax#72's probe
 (`user/elf/jobs.c`) and a typed job-control session in Ubuntu's static
 busybox `sh -i`, each as root and as a user, against real root's
 recordings (the reference desktop's kernel under QEMU, the program on a pseudo-terminal
@@ -801,14 +801,14 @@ as its session leader) and a container's for the user's.
   (Linux's own `vhangup`; a controlling process's end only frees the
   terminal and sends SIGHUP, which is what Linux was measured to do
   there); TIOCCONS, TIOCEXCL, TIOCOUTQ; PRIO_PGRP and PRIO_USER
-  (refused by name, as before). px49 adds `pause`, TIOCSTI, `tcflush`,
+  (refused by name, as before). pax#77 adds `pause`, TIOCSTI, `tcflush`,
   `tcdrain` and `tcsendbreak`, and the background rule for `sendfile`
   and `splice` (below).
 
-## The small gaps (px49)
+## The small gaps (pax#77)
 
 Nine small gaps, each measured black-box against Linux as root and as a
-user (`notes/px49-the-small-gaps.md`), by px49's probe
+user (`notes/px49-the-small-gaps.md`), by pax#77's probe
 (`user/elf/gaps.c`, `tests/mpx5-jobs`' gaps image on kmain_session)
 against real root's recordings and a container's, and by a row each in
 `user/elf/tree.c` (`tests/mpx3-tree`) and `user/elf/procs.c`
@@ -827,12 +827,12 @@ against real root's recordings and a container's, and by a row each in
   a signal raises it at the next interrupt; `/proc/self/fd` links (a
   lookup of an entry is -ENOENT, so boreutils' `cat` cannot tell an
   input that is its output on PAX and `cat f >> f` copies without end:
-  `notes/px49/cat-dark-*.txt`; px50 serves them, below).
+  `notes/px49/cat-dark-*.txt`; pax#81 serves them, below).
 
-## The descriptor table in /proc (px50)
+## The descriptor table in /proc (pax#81)
 
 pax#78, #80 and #79, measured black-box against Linux as root and as a
-user (`notes/px50-the-fd-table.md`) by px50's probe (`user/elf/fdtab.c`,
+user (`notes/px50-the-fd-table.md`) by pax#81's probe (`user/elf/fdtab.c`,
 `tests/mpx5-jobs`' fds image on kmain_session) against real root's
 recordings and a container's, and by boreutils' `cat` with its input
 its output in two typed sessions (`tests/mpx3-tree`'s shell-inout and
@@ -841,7 +841,7 @@ shell-inout-user).
 | module | what |
 |---|---|
 | `procfs/` | `/proc/<pid>/fdinfo` (0555, the process's effective ids whatever its dumpable state) and an entry per open descriptor (0444, the files' owner rule); `/proc/self/fd` and `/proc/self/fdinfo` are the reader's own, and `/proc/self` lists them; `fd/` is root's while the process is not dumpable and its ids again as a zombie; fdinfo's text (`fdinfo`: `pos`, `flags` in octal, `mnt_id`, `ino`; an eventfd's `eventfd-count` sixteen wide, `eventfd-id`, `eventfd-semaphore`; an AF_UNIX socket's `scm_fds`) |
-| `files/` | a lookup in `fd/` and `fdinfo/` finds an open descriptor's entry (no sign, no leading zero); **an `fd/` entry is a magic link**: a walk follows it where it would follow a link, to the descriptor's own node, after `ptrace(2)`'s read mode (`may_trace`, px45's rule now shared), so `stat`, `statx`, `chdir` and a walk through a directory's entry reach the target; `open` through it reopens (a pipe's end as the end asked, by its owner and 0600; a socket -ENXIO; an eventfd or epoll object -EACCES or -ENXIO); `lstat` of an entry is a link of its access mode's bits (0500, 0300, 0700), 64 bytes, and `fd/` is as large as the descriptors open; `readlink` reads `fd_text` (a file's path from the directory it was opened in, held by the open file's words 5 and 6, renames followed; a removed name's `<path> (deleted)` kept by `mark_gone`; `pipe:[N]`, `socket:[N]`, `anon_inode:[eventfd]`, `anon_inode:[eventpoll]`; the console as `/dev/ttyS0`; `/proc/self/…` as `/proc/<pid>/…`); a process enters its own `fd/` and `fdinfo/` whatever their owner, and a lookup in another's asks the read mode; `stat` of `/dev/stdin`, `stdout`, `stderr` answers the descriptor's node; `rmdir` and `rename` of `/proc` and `/sys` as of `/dev` (pax#80: -EACCES to a user, -EBUSY to root; `rename("/proc", "/proc")` 0), and nothing is removed in them (-EPERM) |
+| `files/` | a lookup in `fd/` and `fdinfo/` finds an open descriptor's entry (no sign, no leading zero); **an `fd/` entry is a magic link**: a walk follows it where it would follow a link, to the descriptor's own node, after `ptrace(2)`'s read mode (`may_trace`, pax#64's rule now shared), so `stat`, `statx`, `chdir` and a walk through a directory's entry reach the target; `open` through it reopens (a pipe's end as the end asked, by its owner and 0600; a socket -ENXIO; an eventfd or epoll object -EACCES or -ENXIO); `lstat` of an entry is a link of its access mode's bits (0500, 0300, 0700), 64 bytes, and `fd/` is as large as the descriptors open; `readlink` reads `fd_text` (a file's path from the directory it was opened in, held by the open file's words 5 and 6, renames followed; a removed name's `<path> (deleted)` kept by `mark_gone`; `pipe:[N]`, `socket:[N]`, `anon_inode:[eventfd]`, `anon_inode:[eventpoll]`; the console as `/dev/ttyS0`; `/proc/self/…` as `/proc/<pid>/…`); a process enters its own `fd/` and `fdinfo/` whatever their owner, and a lookup in another's asks the read mode; `stat` of `/dev/stdin`, `stdout`, `stderr` answers the descriptor's node; `rmdir` and `rename` of `/proc` and `/sys` as of `/dev` (pax#80: -EACCES to a user, -EBUSY to root; `rename("/proc", "/proc")` 0), and nothing is removed in them (-EPERM) |
 | `cred/`, `user/` | `prctl(PR_SET_DUMPABLE, 0 or 1)` |
 
 - What is not there: the name a file was opened by when the directory
@@ -850,7 +850,7 @@ shell-inout-user).
   timerfd); a TCP socket's fdinfo past the four lines (not asked of
   Linux).
 
-## The small fixes (px52)
+## The small fixes (pax#87)
 
 pax#82 and #83, measured black-box against Linux as root and as a user
 (`notes/px52-the-small-fixes.md`): `user/net/evprobe.c`'s EFD_SEMAPHORE
@@ -864,14 +864,14 @@ shell-inout sessions' `/dev/std*` lines (`tests/mpx3-tree`).
 | `event/` | a counter may be a semaphore (`ev_new`'s `sem`, the use word 2; `ev_semaphore`): `ev_take` takes 1 of it and leaves the rest |
 | `ready/` | `eventfd2` takes EFD_SEMAPHORE (refusal 103 retired); the descriptor's status flags are O_RDWR and O_NONBLOCK alone, never EFD_SEMAPHORE's bit (it is O_WRONLY's number) |
 | `procfs/` | fdinfo's `eventfd-semaphore: 1` for a semaphore |
-| `files/` | `/dev/stdin`, `/dev/stdout`, `/dev/stderr` are symbolic links to `/proc/self/fd/0`, `1`, `2` (`is_link_node`, `link_bytes`, `link_target`: 0777, root's, 15 bytes, `DT_LNK`, inodes 0x1a to 0x1c): a walk rewrites the path to the target as for the tree's links (one link against the 40, then px50's magic link), so `stat`, `open` and a walk through one are `/proc/self/fd/N`'s with its rules (a file by its mode, a socket -ENXIO, a closed descriptor -ENOENT); `readlink` reads the target, `lstat` and `statx` with AT_SYMLINK_NOFOLLOW the link, O_NOFOLLOW -ELOOP. px17's reopen of descriptor N and px50's `std_target` are gone |
+| `files/` | `/dev/stdin`, `/dev/stdout`, `/dev/stderr` are symbolic links to `/proc/self/fd/0`, `1`, `2` (`is_link_node`, `link_bytes`, `link_target`: 0777, root's, 15 bytes, `DT_LNK`, inodes 0x1a to 0x1c): a walk rewrites the path to the target as for the tree's links (one link against the 40, then pax#81's magic link), so `stat`, `open` and a walk through one are `/proc/self/fd/N`'s with its rules (a file by its mode, a socket -ENXIO, a closed descriptor -ENOENT); `readlink` reads the target, `lstat` and `statx` with AT_SYMLINK_NOFOLLOW the link, O_NOFOLLOW -ELOOP. pax#20's reopen of descriptor N and pax#81's `std_target` are gone |
 
 - What is not there: `/dev/fd` (a link to `/proc/self/fd` on Linux
-  beside the three; not asked for; px55 serves it, below); root removing or renaming one (Linux's
+  beside the three; not asked for; pax#98 serves it, below); root removing or renaming one (Linux's
   root may; on PAX nothing in `/dev` is made, removed or renamed, and
   this lane did not ask).
 
-## The small fixes, two (px55)
+## The small fixes, two (pax#98)
 
 pax#88, #93 and #94, measured black-box against Linux as root and as a
 user (`notes/px55-the-small-fixes-two.md`): `user/elf/fdtab.c`'s
@@ -883,7 +883,7 @@ guest).
 
 | module | what |
 |---|---|
-| `files/` | `/dev/fd` is a symbolic link to `/proc/self/fd` (`T_STD`'s fourth node, `FD_LINK`: 0777, root's, 13 bytes, `DT_LNK`, inode 0x1d, listed after `stderr`), so `/dev/fd/N` is the caller's descriptor N by the walk and px50's magic link; `/proc/self/limits`, `/proc/<pid>/limits` and `/proc/sys/kernel` are found by name (the fixed entries are `procfs.fixed`'s) |
+| `files/` | `/dev/fd` is a symbolic link to `/proc/self/fd` (`T_STD`'s fourth node, `FD_LINK`: 0777, root's, 13 bytes, `DT_LNK`, inode 0x1d, listed after `stderr`), so `/dev/fd/N` is the caller's descriptor N by the walk and pax#81's magic link; `/proc/self/limits`, `/proc/<pid>/limits` and `/proc/sys/kernel` are found by name (the fixed entries are `procfs.fixed`'s) |
 | `procfs/` | `rlimit`, PAX's one table of resource limits (the stack's 131072 both, the descriptors' 1024 both, the core file's soft 0 and hard unlimited, every other unlimited); `/proc/self/limits` and `/proc/<pid>/limits` print it in Linux's layout (a header, each name in 25 columns and a blank, each value in 20 and a blank, the units in 10, none for the two priorities; 0444, the process's); `/proc/sys/kernel` (0555) holds `core_pattern` alone: `core`, root's 0644 |
 | `user/` | `prlimit64` answers from `procfs.rlimit` (pax#93: `RLIMIT_CORE` soft 0, hard unlimited, as Linux boots: PAX writes no core and sets no wait status's core bit); a set is still -EPERM |
 
@@ -891,22 +891,22 @@ guest).
   `core_pattern` (not asked); any limit set (`prlimit64`'s set and
   `setrlimit` stay -EPERM); `RLIMIT_NICE` and `RLIMIT_RTPRIO` answer
   unlimited while `setpriority` and `sched_setscheduler` act as Linux's
-  boot limit of 0 does (px45: named, to file).
+  boot limit of 0 does (pax#64: named, to file).
 
-## Exec from the tree, and `#!` (px56)
+## Exec from the tree, and `#!` (pax#105)
 
 pax#95 and #96, measured black-box against Linux 7.2.8 as root and as a
 user (`notes/px56-exec-from-the-tree.md`): `user/elf/execs.c`'s rows and
 a typed pelt session with the maintainer's `./Script/greet.sh`
 (`tests/mpx5-jobs`' execs image, J12, held to real root's guest and a
-container). px27's limit is gone: **a program written, copied,
+container). pax#30's limit is gone: **a program written, copied,
 rewritten or unlinked while open since boot runs**, and a script runs
 by its `#!` line or, with none, by the shell that gets ENOEXEC.
 
 | module | what |
 |---|---|
 | `elf/` | every byte read through the tree (`tree.span`: an archive page in place, a written page's frame, a hole's zeros); the file an inode, its size `tree.bytes`. The archive's contiguous read is not kept as a fast case: measured against it (trunk's loader, 780 rounds), the tree's was no slower |
-| `files/` | `exec_open` (execve's and execveat's file, and a `#!` line's interpreter from the working directory): the walk's answers, -ELOOP for a last link under AT_SYMLINK_NOFOLLOW, -EACCES for what is no regular file of the tree or has no execute bit for the caller's class, **-ETXTBSY while any open file has it for writing**, then an open file of its own (O_RDONLY and a private O_EXE bit, the directory it was found in recorded by px50's rules: the descriptor's own through an fd/ entry or AT_EMPTY_PATH); `exec_kernel` (a program the kernel starts: the path from the root, no mode asked); the process's program is that open file (`A_EXE`, `set_exe`): a fork shares it, a process's end lets it go, `/proc/self/exe` reads its path as an fd/ entry does (a rename followed, `<path> (deleted)`); while one runs, `open` for writing and `truncate` of its file are **-ETXTBSY** (after the class rule); `is_cloexec`, `exe_name` |
+| `files/` | `exec_open` (execve's and execveat's file, and a `#!` line's interpreter from the working directory): the walk's answers, -ELOOP for a last link under AT_SYMLINK_NOFOLLOW, -EACCES for what is no regular file of the tree or has no execute bit for the caller's class, **-ETXTBSY while any open file has it for writing**, then an open file of its own (O_RDONLY and a private O_EXE bit, the directory it was found in recorded by pax#81's rules: the descriptor's own through an fd/ entry or AT_EMPTY_PATH); `exec_kernel` (a program the kernel starts: the path from the root, no mode asked); the process's program is that open file (`A_EXE`, `set_exe`): a fork shares it, a process's end lets it go, `/proc/self/exe` reads its path as an fd/ entry does (a rename followed, `<path> (deleted)`); while one runs, `open` for writing and `truncate` of its file are **-ETXTBSY** (after the class rule); `is_cloexec`, `exe_name` |
 | `tree/` | a regular file's twelfth word (a directory's parent's, a socket's record's: no file used it) counts the programs running from it (`running`, `run_hold`, `run_release`); `is_regular`; `archive_entry` is gone |
 | `process/` | `execve` (59) and **`execveat` (322)**: the file, then the filename (AT_EXECFN; `/dev/fd/<dirfd>/<path>` or `/dev/fd/<fd>` for execveat), then the vectors; **`#!`**: the first 256 bytes, the line ending at the first newline, else at the file's end, else cut at byte 255; blanks and tabs after `#!` skipped, the interpreter to the next blank, tab or NUL, the rest stripped at both ends ONE argument (its text to a NUL in it); `interp [arg] <path> argv[1]…`, argv[0] dropped; five scripts deep, a sixth -ELOOP; -ENOEXEC for no interpreter (but a short file with no newline, whose empty name is the working directory: -EACCES) and for an interpreter the cut ends; a script named by a close-on-exec descriptor -ENOENT. **-ENOEXEC with no `refused:` line** for a file with no ELF magic or shorter than an ELF header (Linux's own answer); the `refused:` lines stay for an ELF PAX does not run. The name is the filename's last component, 15 bytes (AT_EMPTY_PATH: the file's own name) |
 | `sched/` | two words of the record hold a program's name when no archive memory does (`xname0`, `xname1`; `name` 0): copied by a fork and a thread; `set_self_xname`, `set_xname_of` |
@@ -918,7 +918,7 @@ by its `#!` line or, with none, by the shell that gets ENOEXEC.
   E2BIG past the vectors' 64 KiB (PAX's bound is its staging buffer's):
   not asked of Linux.
 
-## Set-ID execution (px103)
+## Set-ID execution (pax#311)
 
 The first half of the users campaign's U8 (`notes/px103-set-id-and-sudo.md`;
 ruling #75 R5, which kept the bits and honoured none, is amended): `execve`
@@ -941,13 +941,13 @@ at fixed addresses.
 
 - A traced exec of a set-ID file (the tracer without privilege leaves the
   bits ignored) and an owner's `ptrace` attach to a process that ran one
-  (refused: not dumpable) wait for px102's ptrace: `tests/mpx5-sudo` says
+  (refused: not dumpable) wait for pax#309's ptrace: `tests/mpx5-sudo` says
   `SKIP` by name until the base carries it. `cred.exec_ids`' `ignored` is
   where the first plugs in.
 - Capabilities are not modelled: root is the effective user id 0 (R9), so a
   process whose saved set-user-ID is 0 reads Linux's full masks in `status`.
 
-## yew on PAX: the census (px58)
+## yew on PAX: the census (pax#111)
 
 What yew, the modal editor in wolf (`user/yew.pin`, `tools/mkyew`),
 asks of a terminal, measured black-box on Linux under `strace -f` and
@@ -962,17 +962,17 @@ for byte over COM1.
 |---|---|
 | `console/` | the keyboard's cursor and editing block (the E0-prefixed set-1 arrows, Home, End, PgUp, PgDn, Insert, Delete) gives the sequences a Linux virtual terminal gives (`ESC [ A` to `ESC [ D`; `ESC [ 1 ~` Home, `2 ~` Insert, `3 ~` Delete, `4 ~` End, `5 ~` PgUp, `6 ~` PgDn), measured on the reference desktop's kernel's VT with the same keys sent through QEMU's monitor, each byte through the line discipline as if typed (`cursor_key`) |
 
-- What is not there (px59's, "yew on PAX: the console"): the screen
+- What is not there (pax#117's, "yew on PAX: the console"): the screen
   draws text, CR, LF and SGR 0 1 7 30–37 39 40–47 49 90–97 and nothing
   else yew writes
   (cursor position, the alternate screen, cursor visibility and shape,
   SGR 22 and 27, the bright backgrounds), so yew's frames are a smear on
   the framebuffer while the serial line carries every byte; no answer to
   DA1 or a cursor-position report (a Linux VT answers both); the
-  modifiers on the cursor keys, the function keys, Alt. (px59 serves
+  modifiers on the cursor keys, the function keys, Alt. (pax#117 serves
   these: "The console for an editor", below.)
 
-## The console for an editor (px59)
+## The console for an editor (pax#117)
 
 PAX's screen draws what an editor writes as a Linux VT draws it, and
 its keyboard follows the VT for the keys below except shifted printable
@@ -996,11 +996,11 @@ pixel and, on the VT's own 80×25 grid, to the VT's cells directly
   (the VT's nearest of 16), the SGR colon form, ICH DCH ECH IL DL
   DECSTBM, a CSI of 9 to 16 parameters (the VT acts; PAX ignores more
   than 8), OSC P's palette, the keypad without NumLock, Alt with the
-  keypad, AltGr's hex entry. None is yew's or pelt's (px58's census).
+  keypad, AltGr's hex entry. None is yew's or pelt's (pax#111's census).
 - The answers are not typed before anyone types, nor after COM1 input:
   a serial terminal answers for itself (R-px59-4).
 
-## grep is scent: the archive's links (px64)
+## grep is scent: the archive's links (pax#137)
 
 scent, grep in wolf (`user/scent.pin`, `tools/mkscent`), runs as
 `/bin/grep`, a symbolic link the image's archive carries
@@ -1017,11 +1017,11 @@ one kernel change is the link.
   count over one is still a file of its own, as before); its devices and
   FIFOs.
 
-## Who may name, change and keep (px44)
+## Who may name, change and keep (pax#61)
 
 The fourth lane of the users campaign (`notes/px44-the-names.md`). The
-rules on **names and metadata**, each by px43's one class rule (`may`)
-and px42's group test (`member`), with two ownership tests beside them.
+rules on **names and metadata**, each by pax#59's one class rule (`may`)
+and pax#57's group test (`member`), with two ownership tests beside them.
 The ruled claim stands: **enforced for honest programs; not a boundary
 against an attacker**.
 
@@ -1030,14 +1030,14 @@ against an attacker**.
 | `files/` | **Directory write**: `may_make` (write and search of the directory: `mkdirat`, `symlinkat`, `linkat`'s new directory, `unix_bind`) and `unname` (the same, then the sticky rule: `unlinkat` for a file and AT_REMOVEDIR, `renameat` for the name moved and a name replaced); `renameat` asks both directories, and write on a directory that changes parent; an existing name answers -EEXIST (-EADDRINUSE for `bind`) first, a missing one -ENOENT, and the permission comes before what the name is (-EISDIR, -ENOTDIR, -ENOTEMPTY); two names of one file are renamed with nothing asked. **Sticky** (`sticky_ok`): in an S_ISVTX directory a name goes only for its owner, the directory's owner or file-system user id 0 (-EPERM). **The protected settings** (R7, on, fixed): `may_follow` (a path's last component that is a link in a sticky world-writable directory is followed only by its owner or when the directory's owner owns it, root included; one in the middle of a path by anyone), `may_creat_open` (O_CREAT of an existing regular file there: the opener's or the directory owner's, else -EACCES, root included), `may_hardlink` (a non-owner links only a regular file without S_ISUID or S_ISGID with group execute that it may read and write, else -EPERM, before the directory's -EACCES). **`chmod`** (`chmod_as`, `owns`): the owner or file-system user id 0, else -EPERM; S_ISGID asked by one outside the group is dropped. **`utimensat`**: the owner or file-system user id 0 sets any times; anyone else both to now when the class gives write (of the file, not the descriptor), else -EACCES; other times -EPERM. **Set-ID bits** (`wrote`): a write of a byte or more (`write`, `writev`, `pwrite`, `sendfile`, `splice`, `copy_file_range`), O_TRUNC, `ftruncate`, `truncate` and `fallocate` by one whose file-system user id is not 0 take S_ISUID, and S_ISGID when the file is group-executable or the writer is outside its group — the writer's ids at the call. **`connect`** asks write of an AF_UNIX name before whether anything listens. `fallocate` (285), mode 0: the file grows by a hole; other modes refused by name |
 | `procfs/` | `/proc/sys/fs/protected_hardlinks`, `_symlinks`, `_regular`, `_fifos`: `1`, mode 0644, root's |
 
-- What is not there: signals, ports, the speaker, `/dev` modes (U5, px45: above); a
+- What is not there: signals, ports, the speaker, `/dev` modes (U5, pax#64: above); a
   FIFO (`mknod` is refused by name, so `protected_fifos` has nothing
   to act on); `/dev`'s and `/proc`'s directories keep their answers to
   making and removing names (-EROFS, -ENOENT); `fallocate`'s other
-  modes (px49: served or answered as Linux does); space set aside by
+  modes (pax#77: served or answered as Linux does); space set aside by
   `fallocate` (a hole, like `ftruncate`).
 
-## Who may open, run and walk (px43)
+## Who may open, run and walk (pax#59)
 
 The third lane of the users campaign (`notes/px43-the-file-checks.md`).
 **The class rule now decides** `open`, `truncate`, the `access` family,
@@ -1054,7 +1054,7 @@ addresses.
 - pax#58: a pipe, a socketpair and an AF_UNIX socket are their maker's
   file-system ids to `fstat` (`files`' `P_OWNER`, `unix`'s `owned`),
   as on Linux; an AF_INET socket, an eventfd, an epoll object and an
-  end `accept` made still say 0:0 (not measured; px49: the sockets are
+  end `accept` made still say 0:0 (not measured; pax#77: the sockets are
   their maker's now, the other two 0:0 as on Linux).
 - A descriptor keeps what it was opened with: no check runs on `read`,
   `write`, `ftruncate` (which asks only that the descriptor was opened
@@ -1065,12 +1065,12 @@ addresses.
   rule like any other (0755 and 0555: anyone may).
 - What is not there: write on a directory to remove or rename a name,
   the sticky rule, the protected settings, `chmod` and `utimensat`
-  ownership, set-ID clearing on a write (U4, px44: above); signals,
-  ports, the speaker, `/dev` (U5); set-ID execution (R5). (px56: `execve`
-  runs any file of the tree its mode allows; px27's archive-only limit
+  ownership, set-ID clearing on a write (U4, pax#61: above); signals,
+  ports, the speaker, `/dev` (U5); set-ID execution (R5). (pax#105: `execve`
+  runs any file of the tree its mode allows; pax#30's archive-only limit
   is gone.)
 
-## The writable tree (px27)
+## The writable tree (pax#30)
 
 Every kernel that links `kernel/user` makes the file tree at
 `user.start` (`tree.start`): the initramfs's entries are its first
@@ -1079,32 +1079,32 @@ programs. `tests/mpx3-tree` holds it to Linux's tmpfs.
 
 | module or file | what |
 |---|---|
-| `tree/` | **inodes** (16 words; a table that grows a frame at a time, 32 a frame, at most 16,384; a freed inode is the next one made): mode, link count, size, holders (`hold`, `release`: open files, working directories, a removed directory's hold on its parent), four times, where the bytes are. **a file's bytes**: frames under an index of depth 0 (the frame alone), 1 (512 pointers) or 2 (1 GiB, the largest file); a page never written has no frame (`span` answers the page of zeros); `cut` gives back every frame past a size. **the initramfs under it** (`start`, `adopt`): an archive file's inode reads the archive in place (`I_BACK`, `I_BACKLEN`) until a page is written, which copies that page; `archive_entry` said whether a file was still the archive's whole (what `execve` could load; px56: gone, every file loads). **directories**: records (inode + 1, lengths, name), none across a page, a removed one free again and joined to the free ones after it; `lookup`, `entry_at` (the first live record at or after a position, found from its page's start), `name_of`; a directory with no entry holds no frame. **the changes**: `create`, `mkdir`, `unlink`, `rmdir`, `rename` (every refusal and the room for the new name before the first change), `truncate`, `read`, `write` (from a user buffer or kernel bytes). **the cap**: half the frames free at `start`, and never below `RESERVE` (2,048) free in the machine (`grab`); `held`, `live`, `table_frames`, `base` for the books; `census_due`, `full_news` for kernel/user's lines; `refuse` counts a refusal by name |
+| `tree/` | **inodes** (16 words; a table that grows a frame at a time, 32 a frame, at most 16,384; a freed inode is the next one made): mode, link count, size, holders (`hold`, `release`: open files, working directories, a removed directory's hold on its parent), four times, where the bytes are. **a file's bytes**: frames under an index of depth 0 (the frame alone), 1 (512 pointers) or 2 (1 GiB, the largest file); a page never written has no frame (`span` answers the page of zeros); `cut` gives back every frame past a size. **the initramfs under it** (`start`, `adopt`): an archive file's inode reads the archive in place (`I_BACK`, `I_BACKLEN`) until a page is written, which copies that page; `archive_entry` said whether a file was still the archive's whole (what `execve` could load; pax#105: gone, every file loads). **directories**: records (inode + 1, lengths, name), none across a page, a removed one free again and joined to the free ones after it; `lookup`, `entry_at` (the first live record at or after a position, found from its page's start), `name_of`; a directory with no entry holds no frame. **the changes**: `create`, `mkdir`, `unlink`, `rmdir`, `rename` (every refusal and the room for the new name before the first change), `truncate`, `read`, `write` (from a user buffer or kernel bytes). **the cap**: half the frames free at `start`, and never below `RESERVE` (2,048) free in the machine (`grab`); `held`, `live`, `table_frames`, `base` for the books; `census_due`, `full_news` for kernel/user's lines; `refuse` counts a refusal by name |
 | `../boot/tree.S` | `pax_tree_state` (32 words), `pax_tree_copy` and `pax_tree_zero` (REP MOVS, REP STOS on kernel addresses) |
-| `files/` | a node may be an inode (`T_INO`); `walk` resolves a path a directory at a time (`.`, `..`, -ENOTDIR, -ENOENT, -ENAMETOOLONG for a component past 255 bytes; the directory and name of the last component for the calls that make or remove one); `openat` with `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_WRONLY`/`O_RDWR`, `O_NOFOLLOW`, the mode and `umask`; `file_write`, `pwrite`, `ftruncate`, `truncate`, `fsync`, `mkdirat`, `unlinkat`, `renameat`, `faccessat`, `umask`, `refused`; `copy_file_range` and `sendfile` between files, `splice` from a pipe into one; an open file and a working directory hold their inode (`of_new`, `of_drop`, `set_cwd`, `inherit`, `close_all`); `getcwd` walks up; `put_stat`/`put_statx` with times, blocks and two device numbers (the tree 0:1, `/dev` 0:5; px36: signed times, `tsec`/`tnsec`); `getdents` from the records (px36: `DT_LNK`), `dev` last in the root; `exec_lookup` asked `tree.archive_entry` (px56: `exec_open`, any file) |
+| `files/` | a node may be an inode (`T_INO`); `walk` resolves a path a directory at a time (`.`, `..`, -ENOTDIR, -ENOENT, -ENAMETOOLONG for a component past 255 bytes; the directory and name of the last component for the calls that make or remove one); `openat` with `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_WRONLY`/`O_RDWR`, `O_NOFOLLOW`, the mode and `umask`; `file_write`, `pwrite`, `ftruncate`, `truncate`, `fsync`, `mkdirat`, `unlinkat`, `renameat`, `faccessat`, `umask`, `refused`; `copy_file_range` and `sendfile` between files, `splice` from a pipe into one; an open file and a working directory hold their inode (`of_new`, `of_drop`, `set_cwd`, `inherit`, `close_all`); `getcwd` walks up; `put_stat`/`put_statx` with times, blocks and two device numbers (the tree 0:1, `/dev` 0:5; pax#42: signed times, `tsec`/`tnsec`); `getdents` from the records (pax#42: `DT_LNK`), `dev` last in the root; `exec_lookup` asked `tree.archive_entry` (pax#105: `exec_open`, any file) |
 | `initramfs/` | `mtime` |
-| `user/` | `tree.start` in `start`; the dispatch (18, 21, 74-77, 82-84, 87, 95, 258, 263, 264, 269, 316, 439; px36's `change_calls`: 86, 88, 90-94, 260, 265, 266, 268, 280, 452; refused by name 132, 133, 235, 259); `write` to a file; `tree_lines` (every 2500th file removed: the books; the tree at its cap) and `tree_report` (after a kernel's frames line) |
+| `user/` | `tree.start` in `start`; the dispatch (18, 21, 74-77, 82-84, 87, 95, 258, 263, 264, 269, 316, 439; pax#42's `change_calls`: 86, 88, 90-94, 260, 265, 266, 268, 280, 452; refused by name 132, 133, 235, 259); `write` to a file; `tree_lines` (every 2500th file removed: the books; the tree at its cap) and `tree_report` (after a kernel's frames line) |
 | `kmain_console.lu` | `user.tree_report()` after the frames line |
 
 - Layering: `user` → `files` → `tree` → `frames`, `initramfs`, `paging`.
   `tree` knows no descriptor, path or process; `files` keeps those and
   holds inodes by number.
-- px36 (`notes/px36-the-file-changes.md`): `tree`'s `link`, `symlink`
+- pax#42 (`notes/px36-the-file-changes.md`): `tree`'s `link`, `symlink`
   (S_IFLNK|0777, the target held as a file's bytes; `target`),
-  `set_mode`, `set_times` (signed nanoseconds), `owned` (root's chown; px42: `chown`);
+  `set_mode`, `set_times` (signed nanoseconds), `owned` (root's chown; pax#57: `chown`);
   `files`' `walk` follows a symbolic link before the last component and,
   as the call says, at it (the path rewritten in pax_kbuf, 40 at most),
   and `linkat`, `symlinkat`, `readlinkat`, `fchmodat`, `fchmod`,
   `fchownat`, `utimensat`; `changeable` refuses a change to what PAX
-  keeps fixed (-EROFS). (px42: `owned` is `chown` and keeps any id;
+  keeps fixed (-EROFS). (pax#57: `owned` is `chown` and keeps any id;
   `root_or_none` and its -EINVAL are gone.)
 - What is not there: `utime` and `utimes`
   (refused by name), `mmap` of a file, a second writable file system (`/dev` is
   fixed), `/proc` and `/sys` beyond `/proc/self/exe`, file locks,
-  `fallocate`, `statfs`. (px56: `execve` runs a file written since
+  `fallocate`, `statfs`. (pax#105: `execve` runs a file written since
   boot too; until then only one still the archive's own bytes.)
 
-## Readiness (px24)
+## Readiness (pax#31)
 
 `poll`, `epoll` and `eventfd`: what wolf's hosted runtime and lobo ask
 of Linux the moment a call must wait (`notes/px24-readiness.md`).
@@ -1133,7 +1133,7 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
   is needed for it (a system call runs with IF clear on one CPU; the
   eight lock words are all taken), and the one wake that could fall
   between a look and a wait — the call's own traffic still on the
-  loopback queue — is px23's drain, after which the call runs again.
+  loopback queue — is pax#27's drain, after which the call runs again.
   The cost is a call run for nothing: the books count them (`user:
   ready: … waits <w>, empty <m> …`).
 - Level-triggered: an event is answered while it holds. Edge-triggered:
@@ -1156,7 +1156,7 @@ of Linux the moment a call must wait (`notes/px24-readiness.md`).
   taken when a page is first touched (a wolf task's 8 MiB stack costs
   2,072 frames at its `mmap`); AF_UNIX path sockets.
 
-## The firmware's machine (px76)
+## The firmware's machine (pax#236)
 
 The kernel reads what the firmware gives instead of assuming QEMU's
 habits: the reference desktop has no serial port, may gate its 8254, gives its xHCI MSI
@@ -1167,21 +1167,21 @@ to F9); `notes/px76-uefi-on-metal.md` has the measurements.
 | module | what |
 |---|---|
 | `acpi/` | read-only ACPI 6.5: the RSDP from Limine's request, the XSDT (the RSDT without one), every table checksummed inside the memory map's ACPI and reserved ranges before it is read, one line a table (`acpi: <sig> OEM <id> length <n>`); the MADT's local APICs, I/O APICs, overrides and NMI entries, the HPET table's address, the FADT's PM timer, PM1a/PM1b, SCI and reset register, the MCFG logged (kernel/pci keeps mechanism #1); first the firmware's line (UEFI's vendor and revision from the system table) and the memory map's (entries, total, usable, the largest hole) |
-| `clock/` | monotonic nanoseconds with IF clear: `start`, `now_ns`, `wait_us`, `deadline_us`, `expired` (the API agreed with px75b). The HPET's main counter, refused unless it agrees with the ACPI PM timer within 1% over one interval both measured (at least 10 ms of the PM timer, each end bracketed by two PM reads, so a stall refuses neither: px85, R-px85-1); else the PM timer; else the PIT read back; else `clock: none: …` and `started()` false (kernel/timer then stops by name, kernel/ahci refuses its controllers by name). A read with no source panics by name. kernel/ahci's waits are its deadlines since px75b's PIT shim was deleted. px107 (pax#293): a 64-bit HPET is read high, low, high until the highs agree (IA-PC HPET 1.0a §2.4.7; one 8-byte load is torn when the low word rolls over between QEMU's two halves), the check's brackets read the low word alone; a reading of a 64-bit counter below the last is no time passing (counted, `previous` kept), on a narrower counter it is still a rollover, and a step `elapsed` cannot hold is no time either, so `now_ns` has no overflow left to trap; `report` (the session kernels' end) prints one line only when a reading was refused; test words for tests/mpx6-metal's clock legs |
+| `clock/` | monotonic nanoseconds with IF clear: `start`, `now_ns`, `wait_us`, `deadline_us`, `expired` (the API agreed with pax#235). The HPET's main counter, refused unless it agrees with the ACPI PM timer within 1% over one interval both measured (at least 10 ms of the PM timer, each end bracketed by two PM reads, so a stall refuses neither: pax#267, R-px85-1); else the PM timer; else the PIT read back; else `clock: none: …` and `started()` false (kernel/timer then stops by name, kernel/ahci refuses its controllers by name). A read with no source panics by name. kernel/ahci's waits are its deadlines since pax#235's PIT shim was deleted. pax#316 (pax#293): a 64-bit HPET is read high, low, high until the highs agree (IA-PC HPET 1.0a §2.4.7; one 8-byte load is torn when the low word rolls over between QEMU's two halves), the check's brackets read the low word alone; a reading of a 64-bit counter below the last is no time passing (counted, `previous` kept), on a narrower counter it is still a rollover, and a step `elapsed` cannot hold is no time either, so `now_ns` has no overflow left to trap; `report` (the session kernels' end) prints one line only when a reading was refused; test words for tests/mpx6-metal's clock legs |
 | `msi/` | the message an MSI writes (Intel SDM vol. 3A §11.11): `address(apic_id)` and `data(vector)`, fixed delivery, edge; `edge_fixed`, the read-back check |
 | `power/` | `reboot`: the FADT's reset register, then port 0xCF9, then a triple fault, each logged; `power_off`: ACPI S5, its SLP_TYP values from the DSDT's one literal `\_S5` package (found by its AML encoding; no interpreter), with SLP_EN to PM1a and PM1b |
-| `timer/` (px76 change) | the tick is the local APIC timer, periodic at 100 Hz on vector 32, its count calibrated against `clock` over 20 ms (divide by 16); one line names the clock and the rate; the PIT's line stays masked; `eoi` acknowledges vectors 80-83 at the local APIC |
-| `timer/` (px107 change) | the calibration (pax#308): each end of a 20 ms window reads the LAPIC count, the clock and the PM timer back to back (`triple`), after one read to warm the path, so the reads' own time cancels; windows until two in a row agree within 0.1%, a window whose clock interval is not the PM timer's within 0.5% set aside, each such window and disagreement a `timer: LAPIC calibration: …` line, the median of the last three kept after six; a boot line when no PM timer stands beside the HPET it calibrates against. `mark` and `drift`: the tick clock against `clock` since the mark (else the arming), one `timer: <n> ticks of 10 ms in <us> us …` line |
-| `apic/` (px76 change) | `id`; a local APIC the firmware hands over in x2APIC mode (IA32_APIC_BASE's EXTD) is reached by MSR (0x800 + offset / 16), its line then followed by `apic: x2APIC mode …` (R-px76-7) |
-| `idt/` (px76 change) | vectors 80-83 routed (the MSI vectors): 52 gates |
-| `pci/` (px76 change) | `capability` (the list walked, bounded), `interrupts_off` (MSI, MSI-X and INTx off), `enable_msi` (one message of either layout, INTx off first, read back enabled), `write8` |
-| `xhci/` (px76 change) | a controller with an MSI capability is put on it (vector 79 + its number; `xhci N: ports P MSI vector V …`), else on its INTx line as before; its bootstrap waits are `clock` deadlines; its BAR0 on a line |
-| `screen/`, `fb/` (px76 change) | any width, height, pitch and channel shifts Limine reports (an invalid pitch or overlapping masks refused); glyphs doubled above 2560 pixels wide (R-px76-3 B: 240x67 cells at 3840x2160); drawn from `serial.init`'s first line through Limine's own mapping until PAX's paging takes over, then replayed; `fb.report`'s mode line in the console and session kernels |
-| `serial/` (px76 change) | an absent UART (its registers read all ones) is never polled; the lines go to the screen and to a 64 KiB transcript in memory (`boot/io.S`'s `pax_serial_log`) |
+| `timer/` (pax#236 change) | the tick is the local APIC timer, periodic at 100 Hz on vector 32, its count calibrated against `clock` over 20 ms (divide by 16); one line names the clock and the rate; the PIT's line stays masked; `eoi` acknowledges vectors 80-83 at the local APIC |
+| `timer/` (pax#316 change) | the calibration (pax#308): each end of a 20 ms window reads the LAPIC count, the clock and the PM timer back to back (`triple`), after one read to warm the path, so the reads' own time cancels; windows until two in a row agree within 0.1%, a window whose clock interval is not the PM timer's within 0.5% set aside, each such window and disagreement a `timer: LAPIC calibration: …` line, the median of the last three kept after six; a boot line when no PM timer stands beside the HPET it calibrates against. `mark` and `drift`: the tick clock against `clock` since the mark (else the arming), one `timer: <n> ticks of 10 ms in <us> us …` line |
+| `apic/` (pax#236 change) | `id`; a local APIC the firmware hands over in x2APIC mode (IA32_APIC_BASE's EXTD) is reached by MSR (0x800 + offset / 16), its line then followed by `apic: x2APIC mode …` (R-px76-7) |
+| `idt/` (pax#236 change) | vectors 80-83 routed (the MSI vectors): 52 gates |
+| `pci/` (pax#236 change) | `capability` (the list walked, bounded), `interrupts_off` (MSI, MSI-X and INTx off), `enable_msi` (one message of either layout, INTx off first, read back enabled), `write8` |
+| `xhci/` (pax#236 change) | a controller with an MSI capability is put on it (vector 79 + its number; `xhci N: ports P MSI vector V …`), else on its INTx line as before; its bootstrap waits are `clock` deadlines; its BAR0 on a line |
+| `screen/`, `fb/` (pax#236 change) | any width, height, pitch and channel shifts Limine reports (an invalid pitch or overlapping masks refused); glyphs doubled above 2560 pixels wide (R-px76-3 B: 240x67 cells at 3840x2160); drawn from `serial.init`'s first line through Limine's own mapping until PAX's paging takes over, then replayed; `fb.report`'s mode line in the console and session kernels |
+| `serial/` (pax#236 change) | an absent UART (its registers read all ones) is never polled; the lines go to the screen and to a 64 KiB transcript in memory (`boot/io.S`'s `pax_serial_log`) |
 
-## The mouse (px109)
+## The mouse (pax#325)
 
-USB HID pointers beside px74's keyboard, on the same xHCI stack, and one
+USB HID pointers beside pax#219's keyboard, on the same xHCI stack, and one
 bounded queue of their events for each reader: the console (px110) and
 each open of `/dev/mouse0`. A boot mouse whose report descriptor parses
 is set to the report protocol and read by it (HID 1.11 appendix B says a
@@ -1196,12 +1196,12 @@ descriptors and every report's bytes.
 |---|---|
 | `usb_mouse/` (new) | pure: the boot report (appendix B.2: buttons 1 to 3, signed dx and dy); a report descriptor read as far as a pointer needs, the first top-level Mouse or Pointer collection's X, Y, Wheel and Buttons 1 to 5 with their bit offsets, sizes, signs, kinds and extents, Report IDs honoured; refusals named (`refusal`: a long item, Push or Pop, a Delimiter, no pointer collection, no X or Y, a field over 32 bits, a report over 64 bytes, X and Y split or of different kinds, nesting, truncation, an empty extent); `decode` (absolute positions scaled to 0..32767) |
 | `mouse/` (new) | the queue: `attach` (a pointer's number, never reused in a boot; a NEW record), `report` (a record unless nothing changed), `detach` (GONE, a held button released with EDGE); per reader a frame of 126 records of 32 bytes (the table in the module's comment): every report its own record under half full, motion merged into the tail above it, the oldest two adjacent motion records compacted when full, an edge never merged, lost only when nothing can be compacted (counted, the next record LOST); `open`, `pull`, `pending`, `changes`, `lost`, `close` for a reader (px110's console API); `summary`, the `mouse:` line |
-| `xhci/` (px109 change) | a device's first boot mouse interface (3/1/2), else its first class-3 subclass-0 interface, gets a second interrupt IN pipe beside a keyboard's; its report descriptor read and parsed, its protocol set, `mouse.attach`; each report decoded in the interrupt into `mouse.report` (readers woken); an unplug or a halted pipe sends GONE; a STALLed class request resets the default pipe (Reset Endpoint, Set TR Dequeue Pointer); a refused pointer named on the log (`xhci: mouse usb1-6 refused: …`); `usbraw`'s ring printed by the enumeration thread, never in the interrupt |
-| `files/` (px109 change) | `/dev/mouse0` (char 60:0, root's 0600, listed after `dsp` from the first pointer's arrival): read only, each open its own reader; `read` takes whole records (a shorter buffer -EINVAL), waits when empty (O_NONBLOCK -EAGAIN); `poll` and epoll POLLIN, edge-triggered on `changes`; `lseek` -ESPIPE; the last close gives the reader back |
+| `xhci/` (pax#325 change) | a device's first boot mouse interface (3/1/2), else its first class-3 subclass-0 interface, gets a second interrupt IN pipe beside a keyboard's; its report descriptor read and parsed, its protocol set, `mouse.attach`; each report decoded in the interrupt into `mouse.report` (readers woken); an unplug or a halted pipe sends GONE; a STALLed class request resets the default pipe (Reset Endpoint, Set TR Dequeue Pointer); a refused pointer named on the log (`xhci: mouse usb1-6 refused: …`); `usbraw`'s ring printed by the enumeration thread, never in the interrupt |
+| `files/` (pax#325 change) | `/dev/mouse0` (char 60:0, root's 0600, listed after `dsp` from the first pointer's arrival): read only, each open its own reader; `read` takes whole records (a shorter buffer -EINVAL), waits when empty (O_NONBLOCK -EAGAIN); `poll` and epoll POLLIN, edge-triggered on `changes`; `lseek` -ESPIPE; the last close gives the reader back |
 | `kmain_console.lu` | `mouse: <p> pointers, <r> reports, <k> records, <m> merged, <c> compacted, <e> edges lost, <l> motion lost` at the end, only when a pointer came |
 | `kmain_usbcheck.lu` | 39 more invariants: the parser on appendix B.2's descriptor and five real-mouse shapes, its refusals, and the queue's records, merges, compaction, a lost edge said LOST, and a full queue inside its frame |
 
-## Tracing stops (px102, in progress)
+## Tracing stops (pax#309, in progress)
 
 `ptrace(2)` is being added against the no-libc Linux transcripts in
 `tests/mpx5-trace.d/` (suite: `tests/mpx5-trace`). It supports a child's `TRACEME`, the
@@ -1330,61 +1330,61 @@ The lifecycle rows (`T-group-exit`, `T-group-exit-event`, `T-group-exit-order`,
 `T-handler-eintr`) each have a Linux reference measured ten times as root and
 as uid 1000, byte-identical.
 
-## px111 — pseudo-terminals
+## pax#342 — pseudo-terminals
 
 | module | what it does |
 |---|---|
 | `pty/` | 256 ptys (boot/console.S's `pax_pty_table`, 32 words each): `create` at the open of `/dev/ptmx` (the lowest free number, eleven frames, locked, the slave owned by the opener's file-system ids), `slave_check` (ENOENT once the master has closed, EIO while locked), `slave_opened`/`slave_closed`, `master_closed` (the name goes, the slave is hung up: kernel/console's `hang`, kernel/sched's `hangup_tty`; the record goes when both ends are closed); the master's `read` (OQ, -EIO once every slave descriptor opened has closed), `write` (IQ, then fed; a key's signal raised at once), the slave's `write` (through OPOST/ONLCR into OQ, held by IXON), `slave_took`, both ends' `poll` masks, the master's ioctls (TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK, the slave's termios, size, foreground group and session, FIONREAD, TIOCOUTQ, TCFLSH, TCSBRK; everything else refused by name, TIOCPKT among them); `count`, `named_from`, `owner` |
-| `console/` (px111 change) | the line discipline keeps its state per terminal: every routine takes a terminal id (`CON` 1 the console, `PTY0` + n pty n's slave), its state words and its ring in boot/console.S for the console and in the pty's frames for a slave; output by id (`raw_out`: COM1 or the pty's OQ); a pty's two queues (IQ, the master's bytes waiting for the line discipline, 16384; OQ, the slave's output for the master, 20480) and `feed`; IXON on a pty (VSTOP holds the slave's output, VSTART lets it go, both taken out of the input); a signal key without NOFLSH discards the echo its own write made; VMIN under poll with VTIME 0; `hang` (reads answer end of file, every other call -EIO); FIONREAD and TIOCOUTQ answered on every terminal, the master's requests (TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK) -ENOTTY on a terminal; `set_pgrp`, `set_winsz`, `pty_signals` |
-| `sched/` (px111 change) | each terminal's session and foreground group in boot/console.S's `pax_tty_table` by its id (the console's moved there from `pax_sched_state`'s words 15 and 16); a leader's `ctty` is the id; `ctty_of`, `self_ctty`, `tty_session_of`, `tty_pgrp_of`, `set_tty_pgrp_of`, `take_tty_of` (a process that has another terminal is refused; a steal signals nobody, as on Linux), `open_tty_of`, `drop_tty_of`, `hangup_tty` (the controlling process hears SIGHUP and SIGCONT, the session loses the terminal); a controlling process's end hangs up whichever terminal it holds |
-| `files/` (px111 change) | `/dev/ptmx` and `/dev/pts` (devpts: its own device 0:8, inode 1, `ptmx` inode 2 mode 0000, each live pty's number inode N + 3, 0600, 136:N); kinds K_PTM and K_PTS (an open file each, so the last close is known); `/dev/tty` naming a pty when that is the caller's controlling terminal; TIOCGPTPEER; `pty_write` |
-| `procfs/` (px111 change) | `/proc/sys/kernel/pty/nr` and `max` (256); a process's `stat` names its controlling terminal by id (the console 4:64, pty N 136:N) and that terminal's foreground group |
+| `console/` (pax#342 change) | the line discipline keeps its state per terminal: every routine takes a terminal id (`CON` 1 the console, `PTY0` + n pty n's slave), its state words and its ring in boot/console.S for the console and in the pty's frames for a slave; output by id (`raw_out`: COM1 or the pty's OQ); a pty's two queues (IQ, the master's bytes waiting for the line discipline, 16384; OQ, the slave's output for the master, 20480) and `feed`; IXON on a pty (VSTOP holds the slave's output, VSTART lets it go, both taken out of the input); a signal key without NOFLSH discards the echo its own write made; VMIN under poll with VTIME 0; `hang` (reads answer end of file, every other call -EIO); FIONREAD and TIOCOUTQ answered on every terminal, the master's requests (TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK) -ENOTTY on a terminal; `set_pgrp`, `set_winsz`, `pty_signals` |
+| `sched/` (pax#342 change) | each terminal's session and foreground group in boot/console.S's `pax_tty_table` by its id (the console's moved there from `pax_sched_state`'s words 15 and 16); a leader's `ctty` is the id; `ctty_of`, `self_ctty`, `tty_session_of`, `tty_pgrp_of`, `set_tty_pgrp_of`, `take_tty_of` (a process that has another terminal is refused; a steal signals nobody, as on Linux), `open_tty_of`, `drop_tty_of`, `hangup_tty` (the controlling process hears SIGHUP and SIGCONT, the session loses the terminal); a controlling process's end hangs up whichever terminal it holds |
+| `files/` (pax#342 change) | `/dev/ptmx` and `/dev/pts` (devpts: its own device 0:8, inode 1, `ptmx` inode 2 mode 0000, each live pty's number inode N + 3, 0600, 136:N); kinds K_PTM and K_PTS (an open file each, so the last close is known); `/dev/tty` naming a pty when that is the caller's controlling terminal; TIOCGPTPEER; `pty_write` |
+| `procfs/` (pax#342 change) | `/proc/sys/kernel/pty/nr` and `max` (256); a process's `stat` names its controlling terminal by id (the console 4:64, pty N 136:N) and that terminal's foreground group |
 
-## px117 — the pointer, and the mouse's reports for the program that asks
+## pax#346 — the pointer, and the mouse's reports for the program that asks
 
 | module or file | what |
 |---|---|
-| `screen/` (px117 change) | the mouse modes DECSET selects, as xterm's ctlseqs gives them: the protocol (9, 1000, 1001, 1002, 1003) and the encoding (1005, 1006, 1015, 1016), two sets of mutually exclusive members (a DECRST clears its set only when it names the member selected), RIS (`ESC c`) clearing both; `mouse_protocol`, `mouse_encoding`, `mouse_sets`, `mouse_reset`. The pointer: `pointer(x, y)` puts an arrow (8×16, its outline black, its fill white, the cell's own pixels elsewhere) over a cell, drawing the old cell plainly and the new one with the arrow, counted in `pointer_cost`; `draw` draws the pointer's cell with it whenever it draws that cell; the framebuffer-copy scroll takes it off first and puts it back after |
-| `console/` (px117 change) | a kernel/mouse reader of its own, opened by the first pointer's attach (`pointer_arrived`); `pointer_drain` on every tick and before every key (`key_event`, `irq`): each record moves the one pointer (relative a pixel a count, absolute scaled to the grid's pixels, held to the grid) and, under 1002 with 1006 and while the modes' owner lives and is in the foreground group (`reporting`), types SGR reports through the line discipline whole (a drag into another cell, each button's press or release, a wheel detent, Shift 4, Alt 8, Ctrl 16); `after_write` makes a console write that set a mode its process's; `console: pointer …` at the end of a run once a pointer came |
-| `mouse/` (px117 change) | a merge and a compaction add motion and the wheel of either sign without a checked wrap (`sadd`) |
-| `xhci/` (px117 change) | a pointer's attach opens the console's reader |
-| `interrupts/` (px117 change) | the tick calls `console.pointer_drain` |
-| `user/` (px117 change) | a write to the console calls `console.after_write` |
+| `screen/` (pax#346 change) | the mouse modes DECSET selects, as xterm's ctlseqs gives them: the protocol (9, 1000, 1001, 1002, 1003) and the encoding (1005, 1006, 1015, 1016), two sets of mutually exclusive members (a DECRST clears its set only when it names the member selected), RIS (`ESC c`) clearing both; `mouse_protocol`, `mouse_encoding`, `mouse_sets`, `mouse_reset`. The pointer: `pointer(x, y)` puts an arrow (8×16, its outline black, its fill white, the cell's own pixels elsewhere) over a cell, drawing the old cell plainly and the new one with the arrow, counted in `pointer_cost`; `draw` draws the pointer's cell with it whenever it draws that cell; the framebuffer-copy scroll takes it off first and puts it back after |
+| `console/` (pax#346 change) | a kernel/mouse reader of its own, opened by the first pointer's attach (`pointer_arrived`); `pointer_drain` on every tick and before every key (`key_event`, `irq`): each record moves the one pointer (relative a pixel a count, absolute scaled to the grid's pixels, held to the grid) and, under 1002 with 1006 and while the modes' owner lives and is in the foreground group (`reporting`), types SGR reports through the line discipline whole (a drag into another cell, each button's press or release, a wheel detent, Shift 4, Alt 8, Ctrl 16); `after_write` makes a console write that set a mode its process's; `console: pointer …` at the end of a run once a pointer came |
+| `mouse/` (pax#346 change) | a merge and a compaction add motion and the wheel of either sign without a checked wrap (`sadd`) |
+| `xhci/` (pax#346 change) | a pointer's attach opens the console's reader |
+| `interrupts/` (pax#346 change) | the tick calls `console.pointer_drain` |
+| `user/` (pax#346 change) | a write to the console calls `console.after_write` |
 | `../boot/screen.S`, `../boot/console.S` | `pax_screen_state` 80 words, `pax_con_state` 128 words |
 | `kmain_usbcheck.lu` | two more invariants: the queue merges and compacts motion of either sign |
 
-## px120 — a USB device plugged in after boot gets a record (pax#348)
+## pax#349 — a USB device plugged in after boot gets a record (pax#348)
 
 | module or file | what |
 |---|---|
-| `frames/` (px120 change) | `alloc_below(limit)`: the lowest free frame below a physical address, scanned from frame 0, `alloc`'s next-fit hint left where it is (row `out_of_memory`) |
-| `xhci/` (px120 change) | `page` asks `frames.alloc_below(4 GiB)` (it took `alloc`'s next frame and refused it when high, so once the hint had passed 4 GiB no device plugged in after boot got a record); a device that cannot be taken marks its port (a byte a root port in the controller's page from 2048, a bit a hub port in the hub's record, word 368), and a marked port is not tried again until it reads empty or its connect change bit is set (CSC, C_PORT_CONNECTION): one line a port change; a slot Enable Slot gives past MaxSlotsEn is disabled again |
+| `frames/` (pax#349 change) | `alloc_below(limit)`: the lowest free frame below a physical address, scanned from frame 0, `alloc`'s next-fit hint left where it is (row `out_of_memory`) |
+| `xhci/` (pax#349 change) | `page` asks `frames.alloc_below(4 GiB)` (it took `alloc`'s next frame and refused it when high, so once the hint had passed 4 GiB no device plugged in after boot got a record); a device that cannot be taken marks its port (a byte a root port in the controller's page from 2048, a bit a hub port in the hub's record, word 368), and a marked port is not tried again until it reads empty or its connect change bit is set (CSC, C_PORT_CONNECTION): one line a port change; a slot Enable Slot gives past MaxSlotsEn is disabled again |
 | `kmain_frames.lu` | step 6: `alloc_below` under a high hint (`below: …`, `tests/mpx2-frames` F9) |
 
-## px122 — /proc/pax-boot's text in small functions (the release tier's build time)
+## pax#367 — /proc/pax-boot's text in small functions (the release tier's build time)
 
 | module or file | what |
 |---|---|
-| `procfs/` (px122 change) | `paxboot` writes `/proc/pax-boot`'s text through four functions, one a group of lines (`paxboot_this`, `paxboot_previous`, `paxboot_log`, `paxboot_screen`), and `put_fb` through three (`put_fb_size`, `put_fb_masks`, `put_fb_tail`): the same calls in the same order, the text the same byte for byte. As one function, px118's last lines put the release tier's range pass over a loop and thirteen formatter calls more, and `kmain_console`'s release build grew by about a quarter |
+| `procfs/` (pax#367 change) | `paxboot` writes `/proc/pax-boot`'s text through four functions, one a group of lines (`paxboot_this`, `paxboot_previous`, `paxboot_log`, `paxboot_screen`), and `put_fb` through three (`put_fb_size`, `put_fb_masks`, `put_fb_tail`): the same calls in the same order, the text the same byte for byte. As one function, pax#344's last lines put the release tier's range pass over a loop and thirteen formatter calls more, and `kmain_console`'s release build grew by about a quarter |
 
-## px129 — the screen draws only what changes, once a write
+## pax#379 — the screen draws only what changes, once a write
 
 | module or file | what |
 |---|---|
-| `screen/` (px129 change) | no cell is drawn when it is written: every writer of a cell, of the cursor or of the arrow `touch`es it (a row's first and last touched column, the first and last touched row); `flush` draws each touched cell whose word, with the cursor's bit (30) and the arrow's (31), differs from the front grid's record of what the framebuffer shows, a run of neighbouring cells a pixel row at a time (`prepare` decodes a cell once into its glyph's address and its four pixel pairs, `blit` stores each glyph row's four 64-bit words by a shift and a mask: no division, no branch a pixel), the arrow's cell alone (`draw_arrow`). `put` flushes after each byte, but between `batch_begin` and `batch_end` (kernel/user's console write, kernel/console's `put_kernel`) a byte is only fed (no pass, no clock read, no IF dance) and the end draws what the write left; `release` (the panic's halt) drops every hold and draws. A palette change marks every cell unknown; `attach` resets the front grid to the cleared framebuffer (BLANK, or unknown when the space has pixels); the framebuffer-copy scroll (`fbread`) draws first and moves the front grid's rows with the pixels. The grid is at most 320 columns (was 256: a 2560-pixel display's right 512 pixels stayed blank, pax#357) |
-| `user/` (px129 change) | a console write holds the screen's drawing to its end (`screen.batch_begin`, `batch_end`); ONLCR read once a write |
-| `console/` (px129 change) | `put_kernel` (sendfile to the console) holds the drawing as a write does |
-| `panic/` (px129 change) | `halt` calls `screen.release` first, so a panic inside a held write is drawn |
-| `serial/` (px129 change) | with no UART, a byte past the transcript's 64 KiB returns after one read of its count. A writer never waits on the UART (R-px129-15): from kernel/console's start (`tx_irq_on`) `put` adds a byte to a 64 KiB transmit ring, moves what the FIFO takes when the ring was idle (LSR bit 5: up to 16 bytes) and arms the THRE interrupt (IER bit 1) while bytes wait; while it is armed a byte is a store; `tx_irq` (COM1's vector) refills the FIFO and disarms it when the ring empties; a full ring drops and counts (`dropped`) and tries the FIFO at its first drop and every 256th after; `drain` sends what the ring holds, waiting. `put_tty` (a program's terminal output) goes to COM1 only while `tty_mirrored`: not with `pax.serial=log` on the command line. Before the console starts, and in kernels that never start it, `put` waits per byte as before; `receive_on` keeps the transmit interrupt armed |
-| `console/` (px129 change, the UART) | `start` calls `serial.tx_irq_on` once COM1's line is unmasked; COM1's interrupt calls `serial.tx_irq` after the receiver's drain; its output, echo and `put_kernel` go through `serial.put_tty` |
-| `user/` (px129 change, the UART) | a console `write`'s bytes go through `serial.put_tty` |
-| `panic/` (px129 change, the UART) | `halt` drains COM1's ring after `screen.release` |
-| `power/` (px129) | `reboot_from` drains COM1's ring before each way it tries, `power_off` before the S5 write |
-| `procfs/` (px129) | `/proc/pax-boot`'s `serial <present\|absent> tty <mirrored\|log> dropped <n>` line |
-| `../boot/io.S` (px129) | `pax_serial_tx`, COM1's 64 KiB transmit ring |
+| `screen/` (pax#379 change) | no cell is drawn when it is written: every writer of a cell, of the cursor or of the arrow `touch`es it (a row's first and last touched column, the first and last touched row); `flush` draws each touched cell whose word, with the cursor's bit (30) and the arrow's (31), differs from the front grid's record of what the framebuffer shows, a run of neighbouring cells a pixel row at a time (`prepare` decodes a cell once into its glyph's address and its four pixel pairs, `blit` stores each glyph row's four 64-bit words by a shift and a mask: no division, no branch a pixel), the arrow's cell alone (`draw_arrow`). `put` flushes after each byte, but between `batch_begin` and `batch_end` (kernel/user's console write, kernel/console's `put_kernel`) a byte is only fed (no pass, no clock read, no IF dance) and the end draws what the write left; `release` (the panic's halt) drops every hold and draws. A palette change marks every cell unknown; `attach` resets the front grid to the cleared framebuffer (BLANK, or unknown when the space has pixels); the framebuffer-copy scroll (`fbread`) draws first and moves the front grid's rows with the pixels. The grid is at most 320 columns (was 256: a 2560-pixel display's right 512 pixels stayed blank, pax#357) |
+| `user/` (pax#379 change) | a console write holds the screen's drawing to its end (`screen.batch_begin`, `batch_end`); ONLCR read once a write |
+| `console/` (pax#379 change) | `put_kernel` (sendfile to the console) holds the drawing as a write does |
+| `panic/` (pax#379 change) | `halt` calls `screen.release` first, so a panic inside a held write is drawn |
+| `serial/` (pax#416 change) | with no UART, a byte past the transcript's 64 KiB returns after one read of its count. A writer never waits on the UART (R-px129-15): from kernel/console's start (`tx_irq_on`) `put` adds a byte to a 64 KiB transmit ring, moves what the FIFO takes when the ring was idle (LSR bit 5: up to 16 bytes) and arms the THRE interrupt (IER bit 1) while bytes wait; while it is armed a byte is a store; `tx_irq` (COM1's vector) refills the FIFO and disarms it when the ring empties; a full ring drops and counts (`dropped`) and tries the FIFO at its first drop and every 256th after; `drain` sends what the ring holds, waiting. `put_tty` (a program's terminal output) goes to COM1 only while `tty_mirrored`: not with `pax.serial=log` on the command line. Before the console starts, and in kernels that never start it, `put` waits per byte as before; `receive_on` keeps the transmit interrupt armed |
+| `console/` (pax#416 change, the UART) | `start` calls `serial.tx_irq_on` once COM1's line is unmasked; COM1's interrupt calls `serial.tx_irq` after the receiver's drain; its output, echo and `put_kernel` go through `serial.put_tty` |
+| `user/` (pax#416 change, the UART) | a console `write`'s bytes go through `serial.put_tty` |
+| `panic/` (pax#416 change, the UART) | `halt` drains COM1's ring after `screen.release` |
+| `power/` (pax#416) | `reboot_from` drains COM1's ring before each way it tries, `power_off` before the S5 write |
+| `procfs/` (pax#416) | `/proc/pax-boot`'s `serial <present\|absent> tty <mirrored\|log> dropped <n>` line |
+| `../boot/io.S` (pax#416) | `pax_serial_tx`, COM1's 64 KiB transmit ring |
 | `../boot/screen.S` | `pax_screen_state` 96 words; `pax_screen_cells` two 320×128 grids; `pax_screen_front` one 320×128 grid; `pax_screen_dirty` 128 words; `pax_screen_run` 320 five-word records |
 
-## px131 — what the kernel holds too long
+## pax#399 — what the kernel holds too long
 
 Every system call and handler runs with IF clear until it returns (`notes/px131-long-kernel-paths.md` §3), so this
 pass measures how long, ranks the paths, and makes three of them short.
@@ -1400,7 +1400,7 @@ pass measures how long, ranks the paths, and makes three of them short.
 | `user/` | `getrandom` a page at a time through a kernel frame and `uaccess.copy_out`; getrandom(2) gives at most 16 KiB a call (`GETRANDOM_CHUNK`; /dev/urandom's reads stay whole) |
 | `trace_mem/` | `transfer` copies each piece with `uaccess.copy_in`/`copy_out`, not a byte at a time |
 
-### px131, the second part — the clocks from the clock, device-driven wake-ups at once
+### pax#406, the second part — the clocks from the clock, device-driven wake-ups at once
 
 | module | change |
 |---|---|
@@ -1409,21 +1409,21 @@ pass measures how long, ranks the paths, and makes three of them short.
 | `latency/` | lost ticks from `timer.delivered` |
 | `xhci/` | `command` and `control` look at their completion before their deadline, so a stretch that carries the tick count past it does not quarantine a controller that answered during it |
 
-### px131e — urgency gives way after a quantum's wait
+### pax#434 — urgency gives way after a quantum's wait
 
 | module | change |
 |---|---|
 | `sched/` | `B_QUEUED` (a bit a slot: in the run queue) and `S_STARVE` (the tick since which the queue's threads that are not urgent have waited with none of them run), kept by `enqueue`, `enqueue_front`, `dequeue`, `unqueue`, `run_next` and `start`. `starved` is true once that wait reaches `QUANTUM`; then `wake_urgent` puts the thread at the tail without its mark, and `urgent_waits` (what `kick` and `preempt` ask) answers no. `unqueue` also clears an ended thread's urgent mark, which would otherwise pass to the slot's next thread |
 
-## px141 — sendfile and splice onto a pty (pax#422)
+## pax#424 — sendfile and splice onto a pty (pax#422)
 
 | module | change |
 |---|---|
-| `files/` | `sendfile` and `splice` have a branch for every `write_target` value. A pty's master or slave (10) is written by its own `write`'s rules (`pty_put_kernel`): each span of the file's frames or the pipe's ring goes to `pty.master_put` or `pty.slave_put`, what the other end's queue takes is counted, a short count once it fills, WAIT or -EAGAIN (the pty descriptor's O_NONBLOCK; SPLICE_F_NONBLOCK does not reach a pty, measured) when nothing fits; a slave asks the background rule first (`copy_job`, the console's px49 rule). `copies_to` names what the calls write: /dev/null, the console, a pipe or socket, a file, a block device's node, a pty; an eventfd, an epoll object, a file of /proc or /sys, /dev/dsp, /dev/full and a hung-up slave answer -EINVAL with the input's offset and the pipe's bytes untouched (a count of 0 and the end of the file answer 0 first; `splice` of 0 bytes answers 0), as Linux 7.2.4 answered each. /dev/full's `sendfile` was -ENOSPC and its `splice` a counted copy; the other refused targets, and a pty, fell through to a loop that counted the bytes, moved the input and wrote nothing. `splice` with an output offset onto a pty or a refused target is -EINVAL (Linux's; it was -ESPIPE) |
+| `files/` | `sendfile` and `splice` have a branch for every `write_target` value. A pty's master or slave (10) is written by its own `write`'s rules (`pty_put_kernel`): each span of the file's frames or the pipe's ring goes to `pty.master_put` or `pty.slave_put`, what the other end's queue takes is counted, a short count once it fills, WAIT or -EAGAIN (the pty descriptor's O_NONBLOCK; SPLICE_F_NONBLOCK does not reach a pty, measured) when nothing fits; a slave asks the background rule first (`copy_job`, the console's pax#77 rule). `copies_to` names what the calls write: /dev/null, the console, a pipe or socket, a file, a block device's node, a pty; an eventfd, an epoll object, a file of /proc or /sys, /dev/dsp, /dev/full and a hung-up slave answer -EINVAL with the input's offset and the pipe's bytes untouched (a count of 0 and the end of the file answer 0 first; `splice` of 0 bytes answers 0), as Linux 7.2.4 answered each. /dev/full's `sendfile` was -ENOSPC and its `splice` a counted copy; the other refused targets, and a pty, fell through to a loop that counted the bytes, moved the input and wrote nothing. `splice` with an output offset onto a pty or a refused target is -EINVAL (Linux's; it was -ESPIPE) |
 | `pty/` | `master_put` and `slave_put`: the master's and the slave's `write` with the bytes in kernel memory, by the same rules (`master_in`, `slave_in`) |
 | `console/` | `master_put_kernel` and `slave_put_kernel`: IQ's and OQ's writes from kernel memory (`master_in`, `slave_out`; `byte_in` reads a byte of either memory) |
 
-## dw02 — the entropy contract
+## pax#407 — the entropy contract
 
 getrandom's strict calls and the random devices answer RDRAND words or a refusal by name; the insecure path keeps
 the old answer (`notes/dw02-the-entropy-contract.md`).
@@ -1434,26 +1434,26 @@ the old answer (`notes/dw02-the-entropy-contract.md`).
 | `../boot/fpu.S` | `pax_rdrand_step`: one RDRAND, the value into `pax_rand`'s word 0, the carry flag returned; `pax_rand`, kernel/random's sixteen words; `pax_rdrand` goes |
 | `process/` | `random_word` and `random_fill` are kernel/random's insecure path (AT_RANDOM, TCP's and DHCP's words, `GRND_INSECURE`) |
 | `user/` | `getrandom`: flags 0, `GRND_RANDOM` and `GRND_NONBLOCK` from the strict path (`-EAGAIN`, `-EIO`; `-EAGAIN` for `GRND_NONBLOCK`), `GRND_INSECURE` from the insecure path, 0 bytes answers 0, the staging frame zeroed; a random device's read is getrandom with `GRND_NONBLOCK` when its descriptor has `O_NONBLOCK` |
-| `files/` | `is_random`'s contract restated; a random device's read takes `nonblocking` (px23's) for its `O_NONBLOCK` |
+| `files/` | `is_random`'s contract restated; a random device's read takes `nonblocking` (pax#27's) for its `O_NONBLOCK` |
 | `procfs/` | `/proc/pax-random` (entry 59; `ENTRIES` and `NONE` 64): `ready`, `source`, `reason`, `errno`, `rdrand`, `rdseed`, `tries`, `draws`, `retried`, `rejected`, `failed`, `folded`, `test` |
 
-## px130 — the kernel's lines kept, read back, and spared the screen
+## pax#397 — the kernel's lines kept, read back, and spared the screen
 
 | module or file | what |
 |---|---|
-| `kmsg/` (px130) | every kernel line as a record in a ring of 128 KiB (`../boot/console.S`'s `pax_kmsg_buf`): its sequence number, its time in microseconds (the tick count, CLOCK_MONOTONIC's clock: 0 until the tick starts), its level and facility, up to 992 bytes of text; a record that needs room drops the oldest whole; a line staged byte by byte (`stage`, `commit`) and a write to /dev/kmsg apart (`user_byte`, `inject`); a reader by sequence number (`first`, `next`, `at` with an offset hint, `next_at`) and one record formatted into `pax_kmsg_out` as /dev/kmsg reads it (`format_kmsg`) or as syslog(2) does (`format_syslog`, `syslog_len`); syslog(2)'s CLEAR mark and READ position; a waiting reader's `want` and the tick's `take_due`; dmesg_restrict (1 at boot); the console level (8 at boot; `quiet_at_first_program` and `past_boot` lower it to 5 under `quiet`; `set_console_level`, `console_off`, `console_on`). Imports nothing |
-| `log/` (px130 change) | `at(level)` before a line's first byte (syslog's levels, `EMERG` to `DEBUG`; a line with none is at 4, warning); every byte staged in kmsg; the line's bytes to the screen and the wire (`serial.put`) when its level is below the console level, to the wire alone (`serial.put_wire`) otherwise, decided at its first byte; `end` commits the record; `inject` (a write to /dev/kmsg, on the console as a kernel line at its level), `past_boot`, `set_console_level`; `set_quiet` arms the drop at the first program |
-| `serial/` (px130 change) | `put_wire`: `put` without the screen (the boot's record, then COM1's transmit ring or its wait, or the transcript kept without a UART); its body is `put`'s after the screen, written out again rather than shared, so `put` keeps its whole body (px129) |
-| `signal/`, `user/`, `process/` (px130 change) | a program's ordinary life at `log.INFO`: a death by a signal's default action, a death by a fault, an exec, an exit and a thread's, an `execve` that ended threads, the -ENOSYS, -EBADF and -EFAULT lines, the census lines (a full tree stays a warning) |
-| `user/` (px130 change) | `syslog(2)` (103): actions 0-10 as syslog(2) gives them, every one but READ_ALL and SIZE_BUFFER root's and those two too while dmesg_restrict is 1 (asked first); READ waits as a pipe's reader does; `loglevel=N` read at `start`; a write to /dev/kmsg (target 11) and to a setting of /proc/sys/kernel (target 12); a writev to /dev/kmsg is one record |
-| `files/` (px130 change) | `/dev/kmsg` (mem's 1:11, 0644, inode 0x15): kind K_KMSG, its open file's offset word the reader's record number and ring offset; a reader held to dmesg_restrict at open (-EPERM), a user's write to the mode (-EACCES); one record a read (-EINVAL for a buffer it does not fit), -EAGAIN or a wait at the end, -EPIPE once for a reader the ring overtook; SEEK_SET, SEEK_END and SEEK_DATA with offset 0 (-ESPIPE for another offset, -EINVAL for another whence); poll; a write a record at its `<N>`'s level and facility (LOG_USER for none or for the kernel's); `setting_write` |
-| `procfs/` (px130 change) | `/proc/sys/kernel/dmesg_restrict` and `/proc/sys/kernel/printk` (four tab-separated numbers), both 0644 and root's to write (entries 60 and 61; `ENTRIES` and `NONE` 64) |
-| `sched/` (px130 change) | `wake_sleepers` makes every pipe waiter ready when a record came while a log reader waited |
-| `console/`, `ahci/` (px130 change) | the bytes they wrote to COM1 inside a kernel line go through `log.put_byte` |
-| `kmain_console.lu` (px130 change) | `log.past_boot()` as the first program starts |
-| `../boot/console.S` (px130 change) | `pax_log_line` (2 words), `pax_kmsg_state` (32 words), `pax_kmsg_buf` (128 KiB), `pax_kmsg_line`, `pax_kmsg_user`, `pax_kmsg_out` |
+| `kmsg/` (pax#397) | every kernel line as a record in a ring of 128 KiB (`../boot/console.S`'s `pax_kmsg_buf`): its sequence number, its time in microseconds (the tick count, CLOCK_MONOTONIC's clock: 0 until the tick starts), its level and facility, up to 992 bytes of text; a record that needs room drops the oldest whole; a line staged byte by byte (`stage`, `commit`) and a write to /dev/kmsg apart (`user_byte`, `inject`); a reader by sequence number (`first`, `next`, `at` with an offset hint, `next_at`) and one record formatted into `pax_kmsg_out` as /dev/kmsg reads it (`format_kmsg`) or as syslog(2) does (`format_syslog`, `syslog_len`); syslog(2)'s CLEAR mark and READ position; a waiting reader's `want` and the tick's `take_due`; dmesg_restrict (1 at boot); the console level (8 at boot; `quiet_at_first_program` and `past_boot` lower it to 5 under `quiet`; `set_console_level`, `console_off`, `console_on`). Imports nothing |
+| `log/` (pax#397 change) | `at(level)` before a line's first byte (syslog's levels, `EMERG` to `DEBUG`; a line with none is at 4, warning); every byte staged in kmsg; the line's bytes to the screen and the wire (`serial.put`) when its level is below the console level, to the wire alone (`serial.put_wire`) otherwise, decided at its first byte; `end` commits the record; `inject` (a write to /dev/kmsg, on the console as a kernel line at its level), `past_boot`, `set_console_level`; `set_quiet` arms the drop at the first program |
+| `serial/` (pax#397 change) | `put_wire`: `put` without the screen (the boot's record, then COM1's transmit ring or its wait, or the transcript kept without a UART); its body is `put`'s after the screen, written out again rather than shared, so `put` keeps its whole body (px129) |
+| `signal/`, `user/`, `process/` (pax#397 change) | a program's ordinary life at `log.INFO`: a death by a signal's default action, a death by a fault, an exec, an exit and a thread's, an `execve` that ended threads, the -ENOSYS, -EBADF and -EFAULT lines, the census lines (a full tree stays a warning) |
+| `user/` (pax#397 change) | `syslog(2)` (103): actions 0-10 as syslog(2) gives them, every one but READ_ALL and SIZE_BUFFER root's and those two too while dmesg_restrict is 1 (asked first); READ waits as a pipe's reader does; `loglevel=N` read at `start`; a write to /dev/kmsg (target 11) and to a setting of /proc/sys/kernel (target 12); a writev to /dev/kmsg is one record |
+| `files/` (pax#397 change) | `/dev/kmsg` (mem's 1:11, 0644, inode 0x15): kind K_KMSG, its open file's offset word the reader's record number and ring offset; a reader held to dmesg_restrict at open (-EPERM), a user's write to the mode (-EACCES); one record a read (-EINVAL for a buffer it does not fit), -EAGAIN or a wait at the end, -EPIPE once for a reader the ring overtook; SEEK_SET, SEEK_END and SEEK_DATA with offset 0 (-ESPIPE for another offset, -EINVAL for another whence); poll; a write a record at its `<N>`'s level and facility (LOG_USER for none or for the kernel's); `setting_write` |
+| `procfs/` (pax#397 change) | `/proc/sys/kernel/dmesg_restrict` and `/proc/sys/kernel/printk` (four tab-separated numbers), both 0644 and root's to write (entries 60 and 61; `ENTRIES` and `NONE` 64) |
+| `sched/` (pax#397 change) | `wake_sleepers` makes every pipe waiter ready when a record came while a log reader waited |
+| `console/`, `ahci/` (pax#397 change) | the bytes they wrote to COM1 inside a kernel line go through `log.put_byte` |
+| `kmain_console.lu` (pax#397 change) | `log.past_boot()` as the first program starts |
+| `../boot/console.S` (pax#397 change) | `pax_log_line` (2 words), `pax_kmsg_state` (32 words), `pax_kmsg_buf` (128 KiB), `pax_kmsg_line`, `pax_kmsg_user`, `pax_kmsg_out` |
 
-## px126 — process slots: 64 to 1024
+## pax#361 — process slots: 64 to 1024
 
 The urgent and queued flags each occupy sixteen 64-bit words, separate from the scalar state.
 A slot selects its word and bit independently, so slots above 63 do not alias lower slots.
@@ -1462,16 +1462,16 @@ after a quantum when a non-urgent thread is waiting.
 
 | module or file | what |
 |---|---|
-| `sched/` (px126 change) | 1024 slots (64 before); a slot costs what it holds while it lives: a thread its kernel stack (four frames) and its FPU area (one), a process its area too (twelve frames, mapped at `0xffffd04000000000 + s * 64 KiB` in PML4 slot 416 while the slot leads a process, the span's top 16 KiB never mapped; MAIN's at `start`; a thread of a group and a kernel thread have none, and asking one's is a named panic; `exec_alone` moves the leader's frames to the caller's span instead of copying 48 KiB); every page table both regions need taken at `start` (32 each, so the frames line stays balanced); every walk of the slots stops at `top` (one past the highest slot not free); the tick and every switch walk only when a deadline has come (`S_WAKE_AT`, lowered by each wait that gets one); `pax_pid_hint` (`pid mod 4096` to the slot) before any walk in `live_slot`, `proc_slot`, `tid_slot`, `trace_live`; `process_ends` marks the children whose groups it may orphan in a slot word (the 64-bit mask it kept was wrong past slot 63); `first_refusal`: the first of a run of clones refused for want of a slot; `NO_AREA` |
-| `fpu/` (px126 change) | an area per live slot, taken with the slot's kernel stack and given back with it (`area_new`, `area_free`); `start` takes the template's and slot 0's (64 frames, every slot's, before); a slot switched or asked with no area is a named panic; `slots` for sched's check |
-| `process/` (px126 change) | a fork whose area finds no frames is refused by name (`no frames for a process's area`, -EAGAIN); `no free process slot` is written for the first refused clone of a run and not for the ones after it until a slot is free again (each still -EAGAIN) |
-| `procfs/` (px126 change) | a task reference's slot in sixteen bits (seven before); the task walks stop at `sched.top()` |
-| `vm/` (px126 change) | `cut_maps` walks to `sched.top()` |
-| `trace_state/` (px126 change) | 1024 slots |
+| `sched/` (pax#361 change) | 1024 slots (64 before); a slot costs what it holds while it lives: a thread its kernel stack (four frames) and its FPU area (one), a process its area too (twelve frames, mapped at `0xffffd04000000000 + s * 64 KiB` in PML4 slot 416 while the slot leads a process, the span's top 16 KiB never mapped; MAIN's at `start`; a thread of a group and a kernel thread have none, and asking one's is a named panic; `exec_alone` moves the leader's frames to the caller's span instead of copying 48 KiB); every page table both regions need taken at `start` (32 each, so the frames line stays balanced); every walk of the slots stops at `top` (one past the highest slot not free); the tick and every switch walk only when a deadline has come (`S_WAKE_AT`, lowered by each wait that gets one); `pax_pid_hint` (`pid mod 4096` to the slot) before any walk in `live_slot`, `proc_slot`, `tid_slot`, `trace_live`; `process_ends` marks the children whose groups it may orphan in a slot word (the 64-bit mask it kept was wrong past slot 63); `first_refusal`: the first of a run of clones refused for want of a slot; `NO_AREA` |
+| `fpu/` (pax#361 change) | an area per live slot, taken with the slot's kernel stack and given back with it (`area_new`, `area_free`); `start` takes the template's and slot 0's (64 frames, every slot's, before); a slot switched or asked with no area is a named panic; `slots` for sched's check |
+| `process/` (pax#361 change) | a fork whose area finds no frames is refused by name (`no frames for a process's area`, -EAGAIN); `no free process slot` is written for the first refused clone of a run and not for the ones after it until a slot is free again (each still -EAGAIN) |
+| `procfs/` (pax#361 change) | a task reference's slot in sixteen bits (seven before); the task walks stop at `sched.top()` |
+| `vm/` (pax#361 change) | `cut_maps` walks to `sched.top()` |
+| `trace_state/` (pax#361 change) | 1024 slots |
 | `../boot/sched.S` | `pax_threads`, `pax_siginfo`, `pax_debugregs` and `pax_trace_state` for 1024 slots; `pax_procs` gone (3 MiB at 64 slots); `pax_slot_words` (two a slot) and `pax_pid_hint` (4096 words): 1.9 MiB of `.bss` in all where 64 slots took 3.1 MiB |
 | `../boot/fpu.S` | `pax_fpu_state` 1032 words |
 
-## px146 — /proc/pax-security: each protection and its state
+## pax#439 — /proc/pax-security: each protection and its state
 
 What stands between PAX's kernel and a security boundary, read at each open
 from the registers and the live page tables where it can be measured, and from
@@ -1490,10 +1490,10 @@ ring-3 witness for each protection a program can observe (a call into a
 read-write page and onto the stack, SGDT, an RWX mapping, a mapping at address
 0, two runs' addresses).
 
-## px159 — a wake-up for the readers of what changed; 64 KiB socket buffers
+## pax#475 — a wake-up for the readers of what changed; 64 KiB socket buffers
 
 A change to a pipe's buffer, a socket's, a pty or an eventfd wakes only the threads whose calls looked at it, at the
-head of the run queue and marked urgent, under px131e's bound; every other change still wakes every waiter at the tail.
+head of the run queue and marked urgent, under pax#434's bound; every other change still wakes every waiter at the tail.
 Beside a process that only computes, a byte's round trip between two processes over a pipe, a socketpair or a pty
 took about 10 ms (the hog's turn ahead of it); it now takes what it does with no hog, tens of microseconds. A socket's buffer holds
 64 KiB each way, as a pipe's does, so a 19 KiB frame crosses in one write and one read. It takes its frames as bytes are written
@@ -1502,11 +1502,11 @@ When no frame is free, a stream write takes the bytes that have frames and a mes
 
 | module or file | what |
 |---|---|
-| `sched/` (px159) | `wait_key(class, i)` and `wait_other`: what the running call looked at, into its slot's third word (`W_KEYS`; `KEY_BUF` a pipe or socket buffer, `KEY_PTY` a pty, `KEY_CON` the console's input, `KEY_EVT` an eventfd's counter; 62 buckets of a hash, bit 62 an object whose changes wake everyone); cleared by `syscall_begins`; `settle_keys` at `block_pipe_until` and `block_pipe_eintr` makes a wait that named nothing, or more than 16 buckets, a wait on every change; `wake_obj(class, i)`: the waiters whose word has the object's bucket made ready by `wake_urgent`, a waiter on every change as `wake_pipes` would, the rest left waiting; `wake_input` wakes a PIPE waiter only when its call looked at the console's input (or waits on every change); `shielded`: an urgent thread holds off other urgent ones for its first millisecond of run only (`URGENT_RUN_NS`, by the TSC since its switch; by the tick before the TSC's rate is known) |
-| `files/` (px159) | the WAIT returns of a pipe's and a socket's read and write (`pipe_recv`, `msg_writev`, `pipe_put`), an eventfd's (`event_read`, `event_write`), the console's timed read and a pty slave's read name what they wait on; `node_poll` names each descriptor `poll` and `epoll_wait` ask of (`wait_on`); a read's room and a write's bytes wake that buffer's waiters (`wake_obj`), and so does an eventfd's counter; `wait_room` for kernel/user's whole `writev`; `SOCK_PAGES` 16 (65536 bytes a direction, one frame before), `sock_new` marks a socket's buffer (`P_SOCK`), which `room_wanted` reads (one byte of room for a socket, PIPE_BUF for a pipe); a socket's buffer is made with no frames (`pipe_make`), takes them as bytes are written (`ring_frames`: a stream what has frames, a message whole or -ENOBUFS) and `pipe_settle` frees those it took |
-| `pty/` (px159) | `master_read`, `master_in`, `slave_in` and `slave_took` wake the pty's own waiters (`wake_obj`); their WAITs name the pty (`waits`) |
-| `user/` (px159) | a `writev` to a pipe or socket that must wait for room for its whole sum names that buffer |
-| `../boot/sched.S` (px159) | `pax_slot_words` three words a slot (two before) |
+| `sched/` (pax#475) | `wait_key(class, i)` and `wait_other`: what the running call looked at, into its slot's third word (`W_KEYS`; `KEY_BUF` a pipe or socket buffer, `KEY_PTY` a pty, `KEY_CON` the console's input, `KEY_EVT` an eventfd's counter; 62 buckets of a hash, bit 62 an object whose changes wake everyone); cleared by `syscall_begins`; `settle_keys` at `block_pipe_until` and `block_pipe_eintr` makes a wait that named nothing, or more than 16 buckets, a wait on every change; `wake_obj(class, i)`: the waiters whose word has the object's bucket made ready by `wake_urgent`, a waiter on every change as `wake_pipes` would, the rest left waiting; `wake_input` wakes a PIPE waiter only when its call looked at the console's input (or waits on every change); `shielded`: an urgent thread holds off other urgent ones for its first millisecond of run only (`URGENT_RUN_NS`, by the TSC since its switch; by the tick before the TSC's rate is known) |
+| `files/` (pax#475) | the WAIT returns of a pipe's and a socket's read and write (`pipe_recv`, `msg_writev`, `pipe_put`), an eventfd's (`event_read`, `event_write`), the console's timed read and a pty slave's read name what they wait on; `node_poll` names each descriptor `poll` and `epoll_wait` ask of (`wait_on`); a read's room and a write's bytes wake that buffer's waiters (`wake_obj`), and so does an eventfd's counter; `wait_room` for kernel/user's whole `writev`; `SOCK_PAGES` 16 (65536 bytes a direction, one frame before), `sock_new` marks a socket's buffer (`P_SOCK`), which `room_wanted` reads (one byte of room for a socket, PIPE_BUF for a pipe); a socket's buffer is made with no frames (`pipe_make`), takes them as bytes are written (`ring_frames`: a stream what has frames, a message whole or -ENOBUFS) and `pipe_settle` frees those it took |
+| `pty/` (pax#475) | `master_read`, `master_in`, `slave_in` and `slave_took` wake the pty's own waiters (`wake_obj`); their WAITs name the pty (`waits`) |
+| `user/` (pax#475) | a `writev` to a pipe or socket that must wait for room for its whole sum names that buffer |
+| `../boot/sched.S` (pax#475) | `pax_slot_words` three words a slot (two before) |
 
 ## One way into the file systems: kernel/volume
 

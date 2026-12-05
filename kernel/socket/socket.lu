@@ -1,5 +1,5 @@
 //! socket — the socket system calls for AF_INET sockets: datagram
-//! (px22) and stream (px23).
+//! (pax#25) and stream (pax#27).
 //!
 //! What a static Linux program's UDP calls reach: `socket` (41),
 //! `connect` (42), `accept` (43), `sendto` (44), `recvfrom` (45),
@@ -7,7 +7,7 @@
 //! `setsockopt` (54), `getsockopt` (55), `accept4` (288), and `read`
 //! and `write` on a socket. glibc 2.39's `send` and `recv` are `sendto`
 //! and `recvfrom` with no address; nothing the witnesses link calls
-//! `sendmsg`, which stays -ENOSYS. px127: musl's resolver (the C library
+//! `sendmsg`, which stays -ENOSYS. pax#362: musl's resolver (the C library
 //! of a program `wolf build` makes on PAX) reads its answers with
 //! `recvmsg` (47), served on a datagram socket and refused by name on a
 //! stream socket.
@@ -45,7 +45,7 @@
 //!
 //! **Options** (level 1, SOL_SOCKET; uapi `asm-generic/socket.h`):
 //! `SO_RCVTIMEO_OLD` (20) set and read, a 16-byte `timeval`; `SO_TYPE`
-//! (3) and `SO_ERROR` (4) read (2 and 0); `SO_ACCEPTCONN` (30, px24)
+//! (3) and `SO_ERROR` (4) read (2 and 0); `SO_ACCEPTCONN` (30, pax#31)
 //! read: 1 for a stream socket that listens, else 0. Nothing else: no
 //! witness asks.
 //!
@@ -61,7 +61,7 @@
 //! process has one thread, and its own reference keeps the socket), so
 //! these are the only ends a receive has.
 //!
-//! **Stream sockets** (px23; kernel/tcp's): `socket(AF_INET,
+//! **Stream sockets** (pax#27; kernel/tcp's): `socket(AF_INET,
 //! SOCK_STREAM, 0 or 6)`, `bind`, `listen` (50), `accept` (43) and
 //! `accept4` (288; `SOCK_CLOEXEC` and `SOCK_NONBLOCK`, any other flag
 //! -EINVAL), `connect`, `sendto`/`write`, `recvfrom`/`read`, `shutdown`
@@ -75,7 +75,7 @@
 //! `shutdown` -ENOTCONN (a `how` over 2 -EINVAL first); after the
 //! connection ended, the error it ended with once, then `send` -EPIPE
 //! and `recv` 0. A write that answers -EPIPE is kernel/user's to turn
-//! into SIGPIPE, as a pipe's (px17), unless `MSG_NOSIGNAL` is set.
+//! into SIGPIPE, as a pipe's (pax#20), unless `MSG_NOSIGNAL` is set.
 //!
 //! A stream call that cannot answer yet waits as a datagram receive
 //! does (`files.WAIT`; kernel/tcp wakes every waiter on every change):
@@ -94,13 +94,13 @@
 //! `TCP_USER_TIMEOUT` (18, milliseconds). Every other -ENOPROTOOPT, by
 //! name.
 //!
-//! **AF_UNIX path sockets** (px34): `socket(AF_UNIX, …)` and every call
+//! **AF_UNIX path sockets** (pax#37): `socket(AF_UNIX, …)` and every call
 //! here on a descriptor that names one go to kernel/files' `unix_*`,
 //! which resolve its name in the tree; `sendto`, `recvfrom`, `read` and
 //! `write` on one are kernel/files' as a socketpair's are.
 //!
-//! **What only root may do** (px45; `ip(7)`, `raw(7)`, measured on
-//! Linux 7.2.8 as real root and as a user, px38's `priv` and px45's
+//! **What only root may do** (pax#64; `ip(7)`, `raw(7)`, measured on
+//! Linux 7.2.8 as real root and as a user, pax#46's `priv` and pax#64's
 //! `rights`): `bind` of a TCP or UDP port from 1 to 1023 by a process
 //! that is not privileged (kernel/cred's `privileged`: effective user
 //! id 0) is -EACCES, asked after the address is read and before
@@ -131,7 +131,7 @@ use uaccess
 use udp
 
 const AF_UNSPEC: u64 = 0
-const AF_UNIX: u64 = 1 // px34
+const AF_UNIX: u64 = 1 // pax#37
 const AF_INET: u64 = 2
 const SOCK_STREAM: u64 = 1
 const SOCK_DGRAM: u64 = 2
@@ -147,13 +147,13 @@ const MSG_TRUNC: u64 = 0x20
 const MSG_DONTWAIT: u64 = 0x40
 
 const MSG_OOB: u64 = 0x1
-const MSG_ERRQUEUE: u64 = 0x2000 // px104
+const MSG_ERRQUEUE: u64 = 0x2000 // pax#313
 const SOL_SOCKET: u64 = 1
-const SOL_IP: u64 = 0 // px104: ip(7)'s level
-const IP_RECVERR: u64 = 11 // px104: uapi linux/in.h
-const UIO_MAXIOV: u64 = 1024 // px104: sendmmsg's vector, and a message's iovecs, at most
-const MMSG: u64 = 64 // px104: sizeof(struct mmsghdr) (a 56-byte msghdr, msg_len, padding)
-const MSGHDR: u64 = 56 // px127: sizeof(struct msghdr) on x86-64
+const SOL_IP: u64 = 0 // pax#313: ip(7)'s level
+const IP_RECVERR: u64 = 11 // pax#313: uapi linux/in.h
+const UIO_MAXIOV: u64 = 1024 // pax#313: sendmmsg's vector, and a message's iovecs, at most
+const MMSG: u64 = 64 // pax#313: sizeof(struct mmsghdr) (a 56-byte msghdr, msg_len, padding)
+const MSGHDR: u64 = 56 // pax#362: sizeof(struct msghdr) on x86-64
 const SO_REUSEADDR: u64 = 2
 const TCP_NODELAY: u64 = 1 // uapi linux/tcp.h
 const TCP_SYNCNT: u64 = 7
@@ -161,11 +161,11 @@ const TCP_USER_TIMEOUT: u64 = 18
 const SO_TYPE: u64 = 3
 const SO_ERROR: u64 = 4
 const SO_RCVTIMEO_OLD: u64 = 20
-const SO_ACCEPTCONN: u64 = 30 // px24: whether the socket listens (lobo asks its inherited listeners)
-const SO_PEERCRED: u64 = 17 // px45: uapi asm-generic/socket.h
-const SOCK_RAW: u64 = 3 // px45
-const EPERM: u64 = 1 // px45
-/// px45: the first port anyone may bind (`ip(7)`'s
+const SO_ACCEPTCONN: u64 = 30 // pax#31: whether the socket listens (lobo asks its inherited listeners)
+const SO_PEERCRED: u64 = 17 // pax#64: uapi asm-generic/socket.h
+const SOCK_RAW: u64 = 3 // pax#64
+const EPERM: u64 = 1 // pax#64
+/// pax#64: the first port anyone may bind (`ip(7)`'s
 /// net.ipv4.ip_unprivileged_port_start, 1024 on Linux, measured; fixed
 /// on PAX and reported by /proc/sys/net/ipv4/ip_unprivileged_port_start).
 pub const UNPRIVILEGED_PORT_START: u64 = 1024
@@ -194,8 +194,8 @@ const EINPROGRESS: u64 = 115
 // `proc_area`; 3 is the refusal word kernel/vm, kernel/files and
 // kernel/process share).
 const A_REFUSAL: u64 = 3
-// words 13 and 14 were px23's count of bytes a waiting stream send has
-// queued and px22's tick a waiting receive gives up at: px24 keeps both
+// words 13 and 14 were pax#27's count of bytes a waiting stream send has
+// queued and pax#25's tick a waiting receive gives up at: pax#31 keeps both
 // per thread (kernel/sched's `self_done` and `self_until`), since two
 // threads of one process may each wait.
 const A_NAMED: u64 = 15 // the refusals already logged, a bit each
@@ -213,9 +213,9 @@ const R_UNIX: u64 = 70
 const R_STREAM_PROTOCOL: u64 = 71
 const R_SHUTDOWN: u64 = 72
 const R_OOB: u64 = 73
-const R_CONTROL: u64 = 74 // px104
-const R_MMSG: u64 = 75 // px104
-const R_MSG: u64 = 76 // px127
+const R_CONTROL: u64 = 74 // pax#313
+const R_MMSG: u64 = 75 // pax#313
+const R_MSG: u64 = 76 // pax#362
 
 /// The first refusal code that is this module's.
 pub const REFUSALS: u64 = 64
@@ -319,7 +319,7 @@ fn is_stream(a: u64, fd: u64) -> bool {
     files.sock_kind(a, fd) == files.TCP
 }
 
-/// px104: whether descriptor `fd` is an AF_INET datagram socket.
+/// pax#313: whether descriptor `fd` is an AF_INET datagram socket.
 pub fn is_datagram(a: u64, fd: u64) -> bool {
     files.sock_kind(a, fd) == files.INET
 }
@@ -350,7 +350,7 @@ fn sock(a: u64, fd: u64, nr: u64) -> (u64, u64) {
 /// `socket(domain, type, protocol)`: the descriptor or -errno.
 pub fn socket(a: u64, domain: u64, ty: u64, proto: u64) -> u64 {
     if domain == AF_UNIX {
-        return files.unix_socket(a, ty, proto) // px34
+        return files.unix_socket(a, ty, proto) // pax#37
     }
     if domain != AF_INET {
         return refuse(a, R_FAMILY, EAFNOSUPPORT, domain, 0)
@@ -361,10 +361,10 @@ pub fn socket(a: u64, domain: u64, ty: u64, proto: u64) -> u64 {
         return refuse(a, R_TYPE, EINVAL, ty, 0)
     }
     if base == SOCK_RAW && !cred.privileged(a) {
-        return neg(EPERM) // px45: `raw(7)`, measured: a user is told -EPERM before PAX refuses the type by name
+        return neg(EPERM) // pax#64: `raw(7)`, measured: a user is told -EPERM before PAX refuses the type by name
     }
     if base == SOCK_STREAM {
-        // px23: a stream socket is one of kernel/tcp's blocks.
+        // pax#27: a stream socket is one of kernel/tcp's blocks.
         if proto > 255 {
             return refuse(a, R_STREAM_PROTOCOL, EINVAL, proto, 0)
         }
@@ -460,12 +460,12 @@ fn errno_of(e: u64) -> u64 {
     if e == 0 { 0 } else { neg(e) }
 }
 
-/// px34: whether descriptor `fd` is an AF_UNIX path socket.
+/// pax#37: whether descriptor `fd` is an AF_UNIX path socket.
 fn is_path(a: u64, fd: u64) -> bool {
     files.sock_kind(a, fd) == files.PATH
 }
 
-/// px45: whether the process may bind `port` (`ip(7)`; measured: a
+/// pax#64: whether the process may bind `port` (`ip(7)`; measured: a
 /// port below 1024 is the privileged's, -EACCES to anyone else, asked
 /// before whether it is taken; port 0 asks for any free one).
 fn may_bind(a: u64, port: u64) -> bool {
@@ -475,7 +475,7 @@ fn may_bind(a: u64, port: u64) -> bool {
 /// `bind(fd, addr, len)`.
 pub fn bind(a: u64, pml4: u64, fd: u64, addr: u64, len: u64) -> u64 {
     if is_path(a, fd) {
-        return files.unix_bind(a, pml4, fd, addr, len) // px34
+        return files.unix_bind(a, pml4, fd, addr, len) // pax#37
     }
     if is_stream(a, fd) {
         let (se, sip, sport) = addr_in(pml4, addr, len)
@@ -505,7 +505,7 @@ pub fn bind(a: u64, pml4: u64, fd: u64, addr: u64, len: u64) -> u64 {
 /// a stream socket: the handshake, waited for.
 pub fn connect(a: u64, pml4: u64, fd: u64, addr: u64, len: u64) -> u64 {
     if is_path(a, fd) {
-        return files.unix_connect(a, pml4, fd, addr, len) // px34
+        return files.unix_connect(a, pml4, fd, addr, len) // pax#37
     }
     if is_stream(a, fd) {
         let (se, sip, sport) = addr_in(pml4, addr, len)
@@ -513,7 +513,7 @@ pub fn connect(a: u64, pml4: u64, fd: u64, addr: u64, len: u64) -> u64 {
             return se
         }
         if files.nonblocking(a, fd) && tcp.connecting(files.inet_sock(a, fd)) {
-            return neg(EALREADY) // px24: connect(2), a non-blocking socket whose connect is under way
+            return neg(EALREADY) // pax#31: connect(2), a non-blocking socket whose connect is under way
         }
         let r = tcp.connect(files.inet_sock(a, fd), sip, sport)
         if r == tcp.PENDING {
@@ -603,7 +603,7 @@ fn destination(a: u64, pml4: u64, s: u64, addr: u64, len: u64, n: u64) -> (u64, 
     (0, ip4, port)
 }
 
-/// px104: `sendmmsg(fd, vec, vlen, flags)` (sendmmsg(2)) on an AF_INET
+/// pax#313: `sendmmsg(fd, vec, vlen, flags)` (sendmmsg(2)) on an AF_INET
 /// datagram socket, what a C library's resolver sends its A and AAAA
 /// questions with: each of the first `vlen` (at most 1024) mmsghdrs at
 /// `vec` is one datagram, its iovecs gathered, to its msg_name or the
@@ -674,7 +674,7 @@ fn one_message(a: u64, pml4: u64, s: u64, m: u64) -> u64 {
     0
 }
 
-/// px104: FIONREAD on an AF_INET datagram socket: the next datagram's
+/// pax#313: FIONREAD on an AF_INET datagram socket: the next datagram's
 /// length at `arg` (an int), 0 when none waits (udp(7)); -ENOTTY for a
 /// stream socket, which kernel/files answers as before.
 pub fn fionread(a: u64, pml4: u64, fd: u64, arg: u64) -> u64 {
@@ -717,7 +717,7 @@ pub fn recvfrom(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, flags: u64, addr: 
         return e
     }
     if flags & MSG_ERRQUEUE != 0 {
-        // px104: the error queue (ip(7), IP_RECVERR): PAX queues no ICMP
+        // pax#313: the error queue (ip(7), IP_RECVERR): PAX queues no ICMP
         // error for a socket, so it is always empty, as Linux's is with
         // no error.
         return neg(EAGAIN)
@@ -767,7 +767,7 @@ fn nothing_yet(a: u64, fd: u64, s: u64, flags: u64) -> u64 {
     files.WAIT
 }
 
-/// px127: `recvmsg(fd, msg, flags)` (recvmsg(2), udp(7)) on an AF_INET
+/// pax#362: `recvmsg(fd, msg, flags)` (recvmsg(2), udp(7)) on an AF_INET
 /// datagram socket, what musl's resolver reads its answers with: the
 /// oldest datagram scattered over `msg_iov`'s iovecs in order; its
 /// sender at `msg_name`, cut to `msg_namelen`, which then says 16 (a
@@ -795,7 +795,7 @@ pub fn recvmsg(a: u64, pml4: u64, fd: u64, msg: u64, flags: u64) -> u64 {
         return r
     }
     if flags & MSG_ERRQUEUE != 0 {
-        return neg(EAGAIN) // px104's error queue, always empty
+        return neg(EAGAIN) // pax#313's error queue, always empty
     }
     let name = uaccess.get64(pml4, msg)
     if name != 0 {
@@ -823,7 +823,7 @@ pub fn recvmsg(a: u64, pml4: u64, fd: u64, msg: u64, flags: u64) -> u64 {
     if flags & MSG_TRUNC != 0 { whole } else { got }
 }
 
-/// px127: recvmsg's header at user `msg`: `(0, the iovecs' total)`, or
+/// pax#362: recvmsg's header at user `msg`: `(0, the iovecs' total)`, or
 /// `(-errno, 0)` before anything is taken: -EFAULT when its 56 bytes
 /// cannot be read and written or its iovec array cannot be read,
 /// -EMSGSIZE for more than UIO_MAXIOV iovecs, -EINVAL for a length or a
@@ -856,7 +856,7 @@ fn header_ok(pml4: u64, msg: u64) -> (u64, u64) {
 /// `getsockname(fd, addr, lenp)` (`peer` false) and `getpeername`.
 pub fn getname(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, peer: bool) -> u64 {
     if is_path(a, fd) {
-        return files.unix_getname(a, pml4, fd, addr, lenp, peer) // px34
+        return files.unix_getname(a, pml4, fd, addr, lenp, peer) // pax#37
     }
     if is_stream(a, fd) {
         let c = files.inet_sock(a, fd)
@@ -910,7 +910,7 @@ pub fn getname(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, peer: bool) -> 
 /// `setsockopt(fd, level, option, value, len)`: SO_RCVTIMEO_OLD.
 pub fn setsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u64, len: u64) -> u64 {
     if is_path(a, fd) {
-        return files.unix_setsockopt(a) // px34
+        return files.unix_setsockopt(a) // pax#37
     }
     if is_stream(a, fd) {
         let o = stream_option(level, option)
@@ -938,7 +938,7 @@ pub fn setsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u6
         return e
     }
     if level == SOL_IP && option == IP_RECVERR {
-        // px104: ip(7)'s int, kept as 0 or 1 (udp.set_recverr).
+        // pax#313: ip(7)'s int, kept as 0 or 1 (udp.set_recverr).
         if len < 4 || len >= 0x80000000 {
             return neg(EINVAL)
         }
@@ -975,10 +975,10 @@ pub fn setsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u6
 /// SO_RCVTIMEO_OLD.
 pub fn getsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u64, lenp: u64) -> u64 {
     if level == SOL_SOCKET && option == SO_PEERCRED {
-        return files.peercred(a, pml4, fd, value, lenp) // px45: every kind of socket
+        return files.peercred(a, pml4, fd, value, lenp) // pax#64: every kind of socket
     }
     if is_path(a, fd) {
-        return files.unix_getsockopt(a, pml4, fd, level, option, value, lenp) // px34
+        return files.unix_getsockopt(a, pml4, fd, level, option, value, lenp) // pax#37
     }
     if is_stream(a, fd) {
         let c = files.inet_sock(a, fd)
@@ -1016,7 +1016,7 @@ pub fn getsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u6
     if e != 0 {
         return e
     }
-    let recverr = level == SOL_IP && option == IP_RECVERR // px104
+    let recverr = level == SOL_IP && option == IP_RECVERR // pax#313
     if !recverr && (level != SOL_SOCKET || (option != SO_TYPE && option != SO_ERROR && option != SO_RCVTIMEO_OLD && option != SO_ACCEPTCONN)) {
         return refuse(a, R_OPTION, ENOPROTOOPT, level, option)
     }
@@ -1053,7 +1053,7 @@ pub fn getsockopt(a: u64, pml4: u64, fd: u64, level: u64, option: u64, value: u6
 /// on; a datagram socket has none to take.
 pub fn listen(a: u64, fd: u64, backlog: u64) -> u64 {
     if is_path(a, fd) {
-        return files.unix_listen(a, fd, backlog) // px34
+        return files.unix_listen(a, fd, backlog) // pax#37
     }
     if is_stream(a, fd) {
         // A negative backlog is as large as one can be (listen(2)).
@@ -1072,7 +1072,7 @@ pub fn listen(a: u64, fd: u64, backlog: u64) -> u64 {
 /// asked for; `files.WAIT` (or -EAGAIN) while there is none.
 pub fn accept(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, flags: u64, nr: u64) -> u64 {
     if is_path(a, fd) {
-        return files.unix_accept(a, pml4, fd, addr, lenp, flags) // px34
+        return files.unix_accept(a, pml4, fd, addr, lenp, flags) // pax#37
     }
     if !is_stream(a, fd) {
         let (e, _s) = sock(a, fd, nr)
@@ -1117,7 +1117,7 @@ pub fn accept(a: u64, pml4: u64, fd: u64, addr: u64, lenp: u64, flags: u64, nr: 
 /// `shutdown(fd, how)` on a stream socket.
 pub fn shutdown(a: u64, fd: u64, how: u64) -> u64 {
     if is_path(a, fd) {
-        return files.unix_shutdown(a, fd, how) // px34
+        return files.unix_shutdown(a, fd, how) // pax#37
     }
     if !is_stream(a, fd) {
         let (e, _s) = sock(a, fd, 48)

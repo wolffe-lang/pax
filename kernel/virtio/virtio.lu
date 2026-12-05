@@ -1,4 +1,4 @@
-//! virtio — the virtio 1.x PCI transport and the split virtqueue (px20).
+//! virtio — the virtio 1.x PCI transport and the split virtqueue (pax#23).
 //!
 //! **The transport.** A virtio PCI device (vendor 0x1af4) describes its
 //! registers with vendor-specific capabilities (id 0x09) in its
@@ -164,8 +164,8 @@ pub const Q_NUMBER: u64 = 7
 /// The alignment `layout` gives the used ring. The specification's is 4.
 const USED_ALIGN: u64 = 4
 
-// px30: which device's transport words the calls below use: 0 is the
-// network device's (`pax_net_state`, px20's, the default), anything
+// pax#35: which device's transport words the calls below use: 0 is the
+// network device's (`pax_net_state`, pax#23's, the default), anything
 // else the address of another device's eight words (kernel/sound's,
 // in boot/sound.S). Each processor's (kernel/scratch's VIRTIO), and a
 // caller that selects another device's words puts the old selection back
@@ -272,7 +272,7 @@ pub fn attach(pml4: u64, i: u64) -> u64 {
 }
 
 /// `attach`, with the four windows from window `first` of the device
-/// slot on (px30: the network device takes windows 0-3, the sound
+/// slot on (pax#35: the network device takes windows 0-3, the sound
 /// device 4-7), into the selected transport words.
 pub fn attach_at(pml4: u64, i: u64, first: u64) -> u64 {
     let b = pci.bdf(i)
@@ -390,20 +390,20 @@ pub fn device8(off: u64) -> u64 {
     r8(tw(T_DEVICE) + off)
 }
 
-/// px79: the le16 at `off` (2-aligned) of the device-specific
+/// pax#168: the le16 at `off` (2-aligned) of the device-specific
 /// configuration, read as one 16-bit access (§4.1.3.1).
 pub fn device16(off: u64) -> u64 {
     r16(tw(T_DEVICE) + off)
 }
 
-/// px63: the le32 at `off` (4-aligned) of the device-specific
+/// pax#132: the le32 at `off` (4-aligned) of the device-specific
 /// configuration, read as one 32-bit access (§4.1.3.1: a 32-bit field
 /// is read at its own width).
 pub fn device32(off: u64) -> u64 {
     r32(tw(T_DEVICE) + off)
 }
 
-/// px63: the le64 at `off` (8-aligned) of the device-specific
+/// pax#132: the le64 at `off` (8-aligned) of the device-specific
 /// configuration: two 32-bit reads, taken again while the device's
 /// `config_generation` (common configuration 0x15) moves between them
 /// (§2.5.1, §4.1.3.1: a 64-bit field is read 32 bits at a time and the
@@ -528,7 +528,7 @@ pub fn offer(q: u64, id: u64) {
     publish(q, 1)
 }
 
-/// px35: write head descriptor `id` into the available ring `k` places
+/// pax#41: write head descriptor `id` into the available ring `k` places
 /// past its index, not yet the device's: `publish` hands over every
 /// placed one at once (the split virtqueue of the virtio
 /// specification: the device reads no entry past the index the driver

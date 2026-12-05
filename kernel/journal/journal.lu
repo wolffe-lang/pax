@@ -1,4 +1,4 @@
-//! journal — ext3's journal for a volume of kernel/ext2's (px68,
+//! journal — ext3's journal for a volume of kernel/ext2's (pax#163,
 //! pax#150): what a power cut leaves is replayed to the last commit, so
 //! the tree is always one a commit wrote, whole.
 //!
@@ -46,7 +46,7 @@
 //! every dirty data block of the disk written home (ordered: before the
 //! commit that names it); when the log is empty, the superblock written
 //! with s_start at the transaction's first block; the descriptors, the
-//! logged blocks and the revocation blocks; a FLUSH (px63's
+//! logged blocks and the revocation blocks; a FLUSH (pax#132's
 //! VIRTIO_BLK_T_FLUSH: everything before it on the medium); the commit
 //! block; a FLUSH. Then the blocks are committed, awaiting their
 //! checkpoint (kernel/block's B_JMETA), and may go home at any time. The
@@ -865,7 +865,7 @@ pub fn size(v: u64) -> u64 {
     jw(v, J_MAXLEN)
 }
 
-/// px162: the running transaction's sequence (the next commit's).
+/// pax#479: the running transaction's sequence (the next commit's).
 pub fn sequence(v: u64) -> u64 {
     jw(v, J_SEQ)
 }

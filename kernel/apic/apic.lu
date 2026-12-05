@@ -1,8 +1,8 @@
 //! apic — the local APIC, mapped and set to pass the 8259 through
-//! (kw10, M-PX2's timer).
+//! (pax#7, M-PX2's timer).
 //!
 //! Measured (QEMU's monitor, `info lapic` and `info pic`, the reference desktop,
-//! kw10): Limine hands over with the local APIC enabled (SVR 0x1ff) and
+//! pax#7): Limine hands over with the local APIC enabled (SVR 0x1ff) and
 //! its LINT0 entry masked (LVT0 0x00018700: ExtINT, level, masked). An
 //! 8259 request then never reaches the CPU: the master's IRR holds line
 //! 0 forever and the kernel sleeps in HLT. A processor with an enabled
@@ -23,15 +23,15 @@
 //! writable, no-execute, with PCD and PWT set: uncached (PAT entry 3 at
 //! its power-on value; SDM vol. 3A §11.12.3, §4.9.2). Each register is
 //! one aligned 32-bit access (`read_volatile`/`write_volatile` of a
-//! `u32`, kw07; SDM vol. 3A §11.4.1: 128-bit aligned registers,
+//! `u32`, wolf-lang#564; SDM vol. 3A §11.4.1: 128-bit aligned registers,
 //! accessed with 32-bit loads and stores).
 //!
 //! Registers used (offsets from the base, SDM vol. 3A Table 11-1): 0x20
 //! the local APIC ID (bits 31:24), 0xf0 the spurious-interrupt vector
-//! register (bit 8: software enable), 0x350 LVT LINT0; px76's tick
+//! register (bit 8: software enable), 0x350 LVT LINT0; pax#236's tick
 //! (kernel/timer) 0x320, 0x380, 0x390, 0x3e0 and the EOI 0xb0.
 //!
-//! **x2APIC at the handover (px76, R-px76-7 A).** A firmware may hand
+//! **x2APIC at the handover (pax#236, R-px76-7 A).** A firmware may hand
 //! over with IA32_APIC_BASE's EXTD (bit 10) set beside EN (bit 11): x2APIC
 //! mode, where the MMIO page is not decoded and the same registers are
 //! MSRs 0x800 + offset / 16 (SDM vol. 3A §11.12.1, Table 11-6), the ID
@@ -60,7 +60,7 @@ const LINT0_EXTINT: u32 = 0x8700
 /// LINT0's value as Limine left it (`start` records it).
 var lint0_before: u64 = 0
 
-/// px76: x2APIC mode, as `start` found it (IA32_APIC_BASE bits 10 and 11).
+/// pax#236: x2APIC mode, as `start` found it (IA32_APIC_BASE bits 10 and 11).
 var x2mode: bool = false
 
 /// The local APIC's physical base (IA32_APIC_BASE bits 51:12).
@@ -133,12 +133,12 @@ pub fn start(pml4: u64) {
         lint0_before = read(0x350)
     }
     if triage.off("keeplint0") {
-        return // px77d: LINT0 as the firmware left it
+        return // pax#252: LINT0 as the firmware left it
     }
     write(0x350, LINT0_EXTINT)
 }
 
-/// px161: whether `start` found x2APIC mode (the boot processor's mode,
+/// pax#484: whether `start` found x2APIC mode (the boot processor's mode,
 /// which an application processor takes too: `ap_start`).
 pub fn x2() -> bool {
     // # Safety: a scalar written once by `start`, before any application
@@ -146,13 +146,13 @@ pub fn x2() -> bool {
     unsafe { x2mode }
 }
 
-/// px166: the address the local APIC's page is mapped at (kernel/tlb sends
+/// pax#548: the address the local APIC's page is mapped at (kernel/tlb sends
 /// its vector through it, as `send_fixed` does).
 pub fn device_va() -> u64 {
     DEVICE_VA
 }
 
-/// px161: an application processor's local APIC, set as the boot
+/// pax#484: an application processor's local APIC, set as the boot
 /// processor's is: x2APIC when the boot processor's is (IA32_APIC_BASE's
 /// EXTD set beside EN: xAPIC to x2APIC is a direct change, SDM vol. 3A
 /// §11.12.5), then the spurious-interrupt vector `spurious` with the
@@ -169,13 +169,13 @@ pub fn ap_start(spurious: u64) -> u64 {
     id()
 }
 
-/// px161: end of interrupt at this processor's local APIC (0xb0, SDM vol.
+/// pax#484: end of interrupt at this processor's local APIC (0xb0, SDM vol.
 /// 3A §11.8.5).
 pub fn eoi() {
     write(0xb0, 0)
 }
 
-/// px161: an interprocessor interrupt to the processor whose APIC ID is
+/// pax#484: an interprocessor interrupt to the processor whose APIC ID is
 /// `dest`: the interrupt command register's low word `low` (the delivery
 /// mode in bits 10:8, level assert in bit 14), physical destination, no
 /// shorthand (SDM vol. 3A §11.6.1; in x2APIC mode the one 64-bit MSR
@@ -197,13 +197,13 @@ fn send_ipi(dest: u64, low: u64) {
     }
 }
 
-/// px161: an NMI to the processor whose APIC ID is `dest` (delivery mode
+/// pax#484: an NMI to the processor whose APIC ID is `dest` (delivery mode
 /// NMI, 0b100).
 pub fn send_nmi(dest: u64) {
     send_ipi(dest, 0x4400)
 }
 
-/// px166: interrupt `vector` (32-255) to the processor whose APIC ID is
+/// pax#548: interrupt `vector` (32-255) to the processor whose APIC ID is
 /// `dest`: delivery mode fixed (0b000), edge, assert (SDM vol. 3A
 /// §11.6.1). It is taken as any interrupt is, when that processor's IF is
 /// set, and acknowledged at its local APIC (`eoi`).
@@ -211,7 +211,7 @@ pub fn send_fixed(dest: u64, vector: u64) {
     send_ipi(dest, 0x4000 | (vector & 0xff))
 }
 
-/// px161: INIT to the processor whose APIC ID is `dest` (delivery mode
+/// pax#484: INIT to the processor whose APIC ID is `dest` (delivery mode
 /// INIT, 0b101, edge, assert): it stops whatever it ran and waits for a
 /// startup IPI (SDM vol. 3A §9.4, §11.6.1), as before any bootloader
 /// started it. The de-assert form older processors needed is not sent:

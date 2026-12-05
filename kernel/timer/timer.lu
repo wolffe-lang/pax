@@ -1,7 +1,7 @@
 //! timer — the 8259 interrupt controllers and the 8254 interval timer
-//! (kw10, M-PX2's timer).
+//! (pax#7, M-PX2's timer).
 //!
-//! **The tick is the local APIC timer (px76, R-px76-1 A).** kw10 ticked
+//! **The tick is the local APIC timer (pax#236, R-px76-1 A).** pax#7 ticked
 //! the 8254 PIT through the 8259, which needs no calibration; a real
 //! board may gate the 8254's clock in S0 (the Intel 500-series PCH can),
 //! so the tick no longer depends on it. `start` calibrates the local
@@ -22,7 +22,7 @@
 //!   and an initial count of 0xffffffff, counted down across 20 ms of
 //!   the clock, and the rate (counts per second) is that difference over
 //!   the elapsed nanoseconds; each end reads the count and then the clock
-//!   back to back (`triple`, px107), after one read to warm the path, so
+//!   back to back (`triple`, pax#316), after one read to warm the path, so
 //!   the reads' own time cancels; windows are measured until two in a row
 //!   agree within 0.1%, a window whose clock interval is not the PM
 //!   timer's within 0.5% is set aside, each such window and disagreement
@@ -34,7 +34,7 @@
 //! - one line names the clock and the rate: `timer: LAPIC calibrated by
 //!   HPET|PM|PIT divide16 <rate> Hz, tick 100 Hz vector 32; PIT IRQ
 //!   masked`.
-//! `drift` (px107, pax#308) prints the tick clock against the clock
+//! `drift` (pax#316, pax#308) prints the tick clock against the clock
 //! since `mark` (else since the tick was armed): what every timeout counted
 //! in ticks is off by.
 //! `tick` (kernel/interrupts, vector 32) counts, samples the clock (so a
@@ -57,10 +57,10 @@
 //! it), and the I/O ports the PC assigns them (master 0x20/0x21, slave
 //! 0xa0/0xa1, PIT 0x40-0x43); the edge/level control registers are
 //! Intel's ICH9 data sheet's (ELCR1 and ELCR2, I/O ports 0x4d0 and
-//! 0x4d1; px20); the local APIC timer's description is
+//! 0x4d1; pax#23); the local APIC timer's description is
 //! the Intel SDM vol. 3A §11.5.4 ("APIC Timer": the divide
 //! configuration, the initial and current counts, one-shot and periodic
-//! modes) and §11.4.1, and its EOI register §11.8.5 (px76). No Linux
+//! modes) and §11.4.1, and its EOI register §11.8.5 (pax#236). No Linux
 //! source; no other kernel's source.
 
 use apic
@@ -73,20 +73,20 @@ extern "c" fn pax_inb(port: u16) -> u8
 extern "c" fn pax_wait()
 
 extern "c" let pax_tick_count: *u64
-extern "c" let pax_tick_delivered: *u64 // px131: the interrupts taken, a word a host can read by name
+extern "c" let pax_tick_delivered: *u64 // pax#406: the interrupts taken, a word a host can read by name
 
 const MASTER_CMD: u16 = 0x20
 const MASTER_DATA: u16 = 0x21
 const SLAVE_CMD: u16 = 0xa0
 const SLAVE_DATA: u16 = 0xa1
-const ELCR_MASTER: u16 = 0x4d0 // px20
+const ELCR_MASTER: u16 = 0x4d0 // pax#23
 const ELCR_SLAVE: u16 = 0x4d1
 
 // The master 8259's vector base after `start` (its line 0, the PIT's,
 // is 32, which the local APIC timer's tick also takes while line 0
-// stays masked; px76) and the slave's. Other modules read them as
-// `timer.MASTER_BASE` and so on (wolf 0.2.26, wolf-lang#579; px16
-// retired the `pub fn`s that returned them; px76 retired the PIT's
+// stays masked; pax#236) and the slave's. Other modules read them as
+// `timer.MASTER_BASE` and so on (wolf 0.2.26, wolf-lang#579; pax#19
+// retired the `pub fn`s that returned them; pax#236 retired the PIT's
 // divisor with the PIT's tick).
 /// The master 8259's vector base after `start`: 32, the tick's vector.
 pub const MASTER_BASE: u64 = 32
@@ -94,7 +94,7 @@ pub const MASTER_BASE: u64 = 32
 pub const SLAVE_BASE: u64 = 40
 
 // Timer interrupts handled since `start`: boot/isr.S's `pax_tick_count`,
-// read and written volatile (px07, #598). It was a module `var`; wolf
+// read and written volatile (pax#9, #598). It was a module `var`; wolf
 // 0.2.24's compiled tiers forward a module var's value across a call
 // that writes it (wolf-lang#598), and the handler writes this one
 // behind every call a polling loop makes (`wait`, a switch).
@@ -108,7 +108,7 @@ fn set_count(v: u64) {
     unsafe { pax_tick_count.write_volatile(v) }
 }
 
-// px131: tick interrupts taken since `start`: boot/isr.S's
+// pax#406: tick interrupts taken since `start`: boot/isr.S's
 // `pax_tick_delivered`, read and written as `count` is, so a host (the USB
 // session's hold) reads it by that name.
 fn delivered_word() -> u64 {
@@ -125,12 +125,12 @@ fn set_delivered(v: u64) {
 var spurious_seen: u64 = 0
 var lapic_started: bool = false
 var measured_hz: u64 = 0
-var armed_ns: u64 = 0 // px107: the clock when the periodic tick was armed (`drift`)
-var mark_ns: u64 = 0 // px107: the clock at `mark`, and the ticks then
+var armed_ns: u64 = 0 // pax#316: the clock when the periodic tick was armed (`drift`)
+var mark_ns: u64 = 0 // pax#316: the clock at `mark`, and the ticks then
 var mark_ticks: u64 = 0
 var marked: bool = false
-var follow: bool = false // px131: the count follows kernel/clock (`follow_clock`)
-const PERIOD_NS: u64 = 10000000 // px131: the tick's period, as `start` arms it (100 Hz)
+var follow: bool = false // pax#406: the count follows kernel/clock (`follow_clock`)
+const PERIOD_NS: u64 = 10000000 // pax#406: the tick's period, as `start` arms it (100 Hz)
 
 fn out(port: u16, v: u64) {
     // # Safety: io.S's OUT to an 8259 or 8254 port; v < 256.
@@ -177,7 +177,7 @@ pub fn start() {
     report()
 }
 
-/// px161: this processor's local APIC timer as the boot processor's tick:
+/// pax#484: this processor's local APIC timer as the boot processor's tick:
 /// divide by 16, periodic on vector 32, the initial count `start`
 /// calibrated (its accepted rate, #447's) over 100. Every local APIC timer
 /// counts the same clock (SDM vol. 3A §11.5.4), so an application
@@ -191,7 +191,7 @@ pub fn ap_arm() {
     apic.write(0x380, (unsafe { measured_hz } / 100) as u32)
 }
 
-/// px107 (pax#308): the local APIC timer's current count, kernel/clock's
+/// pax#316 (pax#308): the local APIC timer's current count, kernel/clock's
 /// nanoseconds and the PM timer read directly (0 when there is none),
 /// back to back by the same code. Both ends of a calibration window are
 /// one, so the time between its reads is in both intervals and cancels.
@@ -226,7 +226,7 @@ fn median(a: u64, b: u64, c: u64) -> u64 {
     c
 }
 
-/// px107 (pax#308): the LAPIC timer's counts a second, from 20 ms windows
+/// pax#316 (pax#308): the LAPIC timer's counts a second, from 20 ms windows
 /// until two in a row agree within 0.1% (their mean). A window whose clock
 /// interval is not the PM timer's within 0.5% is set aside: one counter
 /// stood still or jumped inside it (a boot under KVM once calibrated at
@@ -240,7 +240,7 @@ fn median(a: u64, b: u64, c: u64) -> u64 {
 /// own `clock:` line names.
 fn calibrate() -> u64 {
     if clock.reads_hpet() && !clock.pm_beside() {
-        // px107: the agreement rule alone, where the PM timer would have
+        // pax#316: the agreement rule alone, where the PM timer would have
         // held each window. A clock that stands still, or a count that
         // jumps, in one window is caught by the next; alike in two windows
         // in a row it would pass. With the PM timer or the PIT as the clock
@@ -300,7 +300,7 @@ pub fn report() {
     log.line(" Hz, tick 100 Hz vector 32; PIT IRQ masked")
 }
 
-/// px107 (pax#308): where `drift` measures from, instead of the tick's
+/// pax#316 (pax#308): where `drift` measures from, instead of the tick's
 /// arming: a kernel marks the end of its boot's work. A tick that comes
 /// while interrupts are off waits, and two that come in one such stretch
 /// are one: a boot that keeps them off for more than 10 ms at a time loses
@@ -311,7 +311,7 @@ pub fn mark() {
     unsafe { mark_ticks = t; mark_ns = ns; marked = true }
 }
 
-/// px107 (pax#308): the tick clock against kernel/clock since the mark
+/// pax#316 (pax#308): the tick clock against kernel/clock since the mark
 /// (else since the tick was armed), one line: `timer: <n> ticks of 10 ms
 /// in <us> us by HPET|PM|PIT since the mark|since the tick was armed: the
 /// tick clock ahead|behind by <ppm> ppm`. Every timeout counted in ticks
@@ -337,7 +337,7 @@ pub fn drift() {
     log.line(" ppm")
 }
 
-/// Unmask master line `line` (px13: kernel/console's 1 and 4): a
+/// Unmask master line `line` (pax#16: kernel/console's 1 and 4): a
 /// read-modify-write of OCW1, IF clear.
 pub fn unmask(line: u64) {
     let m = inp(MASTER_DATA)
@@ -347,7 +347,7 @@ pub fn unmask(line: u64) {
     }
 }
 
-/// Unmask line `line` (0-15) on either controller (px20: a PCI
+/// Unmask line `line` (0-15) on either controller (pax#23: a PCI
 /// function's line, kernel/net): a slave line also needs the master's
 /// line 2, the cascade, unmasked. IF clear.
 pub fn unmask_line(line: u64) {
@@ -369,7 +369,7 @@ pub fn elcr() -> u64 {
     inp(ELCR_SLAVE) << 8 | inp(ELCR_MASTER)
 }
 
-/// Make line `line` (3-15, not 8 or 13) level-triggered (px20): a PCI
+/// Make line `line` (3-15, not 8 or 13) level-triggered (pax#23): a PCI
 /// interrupt is a level, held until the device's cause is read.
 pub fn level(line: u64) {
     if line < 8 {
@@ -384,7 +384,7 @@ pub fn master_mask() -> u64 {
     inp(MASTER_DATA)
 }
 
-/// Acknowledge vector `v` (px13): a non-specific EOI to the master, and
+/// Acknowledge vector `v` (pax#16): a non-specific EOI to the master, and
 /// to the slave first for one of its lines (40-47).
 pub fn eoi(v: u64) {
     if v >= 80 && v < 84 { apic.write(0xb0, 0); return }
@@ -402,7 +402,7 @@ pub fn stop() {
 }
 
 /// Vector 32: count the tick and acknowledge it (non-specific EOI).
-/// px131: with `follow_clock`, the count is the larger of itself plus one
+/// pax#406: with `follow_clock`, the count is the larger of itself plus one
 /// and the ticks kernel/clock says are due since the tick was armed, so a
 /// stretch with interrupts off longer than a tick (whose further ticks the
 /// APIC drops) costs every deadline counted in ticks its timeliness only,
@@ -425,7 +425,7 @@ pub fn tick() {
     apic.write(0xb0, 0)
 }
 
-/// px131: the count follows kernel/clock from now on (`tick`). The shipped
+/// pax#406: the count follows kernel/clock from now on (`tick`). The shipped
 /// kernel asks for it (kmain_console); the timer's and the scheduler's own
 /// test kernels count interrupts, as their rows do, and so does a kernel
 /// that fakes its clock's readings for its rows (kmain_metal).
@@ -433,13 +433,13 @@ pub fn follow_clock() {
     unsafe { follow = true }
 }
 
-/// Timer interrupts handled since `start` (px131: with `follow_clock`,
+/// Timer interrupts handled since `start` (pax#406: with `follow_clock`,
 /// the ticks kernel/clock says have passed, at least).
 pub fn ticks() -> u64 {
     count() // #598: a volatile read, never a value from before a call
 }
 
-/// px131: tick interrupts delivered since `start`, whatever `ticks` says:
+/// pax#406: tick interrupts delivered since `start`, whatever `ticks` says:
 /// a stretch with interrupts off longer than a tick delivers one.
 pub fn delivered() -> u64 {
     delivered_word()

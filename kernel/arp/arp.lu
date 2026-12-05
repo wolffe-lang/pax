@@ -1,5 +1,5 @@
 //! arp — the Address Resolution Protocol for IPv4 over Ethernet, and
-//! the cache kernel/ip sends through (px20; the cache is px21's).
+//! the cache kernel/ip sends through (pax#23; the cache is pax#24's).
 //!
 //! An ARP packet rides in an Ethernet frame of type 0x0806 (RFC 826;
 //! RFC 894 for the frame), every field big-endian:
@@ -25,9 +25,9 @@
 //!   (`tick`, or the first `send` that finds it so, counts it `aged`):
 //!   `lookup` no longer answers it, but a frame for it still goes to
 //!   the address it holds, and the first such frame asks for the
-//!   address again, as an incomplete entry is asked for (px35, pax#32:
+//!   address again, as an incomplete entry is asked for (pax#41, pax#32:
 //!   RFC 1122 §2.3.2.1 lets a cache refresh an entry in use, and Linux,
-//!   black-box, keeps sending while it asks; until px35 the entry was
+//!   black-box, keeps sending while it asks; until pax#41 the entry was
 //!   made incomplete and every frame after the first two was pushed out
 //!   of its queue while the answer was out). An answer makes it
 //!   resolved again; `TRIES` requests unanswered and it is freed,
@@ -281,7 +281,7 @@ pub fn start(ip: u64, age: u64) {
     }
 }
 
-/// px89: this station's protocol address changed at run time
+/// pax#298: this station's protocol address changed at run time
 /// (kernel/dhcp's lease, or 0.0.0.0 while none is held: a request for
 /// 0.0.0.0 is never answered, since a sender of 0.0.0.0 teaches nothing
 /// and the station claims no address). The cache is kept.
@@ -399,7 +399,7 @@ fn begin(e: u64, ip: u64, now: u64) {
 }
 
 /// Send what waits on entry `e`, oldest first, to its hardware
-/// address, as one batch (px35: kernel/net hands the device both at
+/// address, as one batch (pax#41: kernel/net hands the device both at
 /// once; both were made before the answer was taken in). The ARP lock
 /// held.
 fn flush(e: u64) {

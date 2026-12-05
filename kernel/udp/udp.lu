@@ -1,5 +1,5 @@
 //! udp — the User Datagram Protocol, the sockets that speak it and the
-//! ports they hold (px22).
+//! ports they hold (pax#25).
 //!
 //! A UDP datagram is an IPv4 datagram's payload, protocol 17 (RFC 768),
 //! every field big-endian:
@@ -28,7 +28,7 @@
 //!     no-port     no socket takes it. `input` says so and kernel/netd
 //!                 asks kernel/icmp for a destination unreachable,
 //!                 code 3 (RFC 1122 §4.1.3.1: a host SHOULD), which
-//!                 goes through px21's limiter and its silence for a
+//!                 goes through pax#24's limiter and its silence for a
 //!                 broadcast; what became of it comes back to
 //!                 `unreached` and is counted here
 //!     full        the socket's queue has no room: dropped whole,
@@ -68,7 +68,7 @@
 //! as it has on Linux). The most a datagram carries is `DATA_MAX`
 //! (1472) bytes: 1500 less the two headers; nothing is fragmented.
 //!
-//! **Loopback** is kernel/ip's (px23; px22 kept one of its own here). A
+//! **Loopback** is kernel/ip's (pax#27; pax#25 kept one of its own here). A
 //! datagram for this station's own address or for 127/8 is sent like
 //! any other, with its source the sender's bound address or, when it
 //! has none, the address it was sent to reach (127.0.0.1 for 127/8,
@@ -184,7 +184,7 @@ const S_RD: u64 = 8 // bytes taken from the ring since it was made
 const S_WR: u64 = 9 // bytes put
 const S_COUNT: u64 = 10 // datagrams waiting
 const S_TIMEVAL: u64 = 11 // two words: the timeout as it was set
-const S_RECVERR: u64 = 13 // px104: IP_RECVERR as set (ip(7)), 0 or 1
+const S_RECVERR: u64 = 13 // pax#313: IP_RECVERR as set (ip(7)), 0 or 1
 const S_FRAMES: u64 = 16 // sixteen: the ring's frames (physical)
 
 /// `recv`'s answer when nothing is queued.
@@ -288,7 +288,7 @@ pub fn open_count() -> u64 {
     n
 }
 
-/// px24: whether a datagram waits on socket `s`'s queue (`poll`'s
+/// pax#31: whether a datagram waits on socket `s`'s queue (`poll`'s
 /// POLLIN; a datagram socket can always be written), and how many
 /// bytes its queue has ever taken: a count that moves with every
 /// arrival, for an edge-triggered registration.
@@ -330,7 +330,7 @@ fn add_words(a: u64, len: u64, s0: u64) -> u64 {
 /// What goes in the checksum field (zero while this is computed) of the
 /// `len`-byte UDP datagram at `a` from `src` to `dst`: the complement
 /// of the folded sum over the pseudo-header and the datagram. Over a
-/// datagram that holds a right checksum it is 0. Public since px89:
+/// datagram that holds a right checksum it is 0. Public since pax#298:
 /// kernel/dhcp's datagrams are made and judged by it too.
 pub fn checksum(src: u64, dst: u64, a: u64, len: u64) -> u64 {
     // The pseudo-header: both addresses, zero and the protocol, the UDP
@@ -557,7 +557,7 @@ pub fn timeval(s: u64) -> (u64, u64) {
     (sw(s, S_TIMEVAL), sw(s, S_TIMEVAL + 1))
 }
 
-/// px104: socket `s`'s IP_RECVERR (ip(7)) as set: kept and read back,
+/// pax#313: socket `s`'s IP_RECVERR (ip(7)) as set: kept and read back,
 /// and nothing else changes with it, since PAX queues no ICMP error for a
 /// socket (its error queue is always empty).
 pub fn set_recverr(s: u64, on: bool) {
@@ -568,7 +568,7 @@ pub fn recverr(s: u64) -> u64 {
     sw(s, S_RECVERR)
 }
 
-/// px104: the length of the oldest datagram on socket `s`'s queue, 0
+/// pax#313: the length of the oldest datagram on socket `s`'s queue, 0
 /// when none waits (FIONREAD on a datagram socket, udp(7)).
 pub fn next_len(s: u64) -> u64 {
     let saved = sync.acquire(sync.udp())
@@ -647,7 +647,7 @@ pub fn recv(s: u64, pml4: u64, buf: u64, cap: u64, peek: bool) -> (u64, u64, u64
     dequeue(s, pml4, buf, cap, 0, peek)
 }
 
-/// px127: `recv` scattered over `parts` user iovecs (an array at `iov`
+/// pax#362: `recv` scattered over `parts` user iovecs (an array at `iov`
 /// of {base, len} pairs, `cap` bytes in all: the caller's sum, of an
 /// array it checked readable), each filled in order up to its length:
 /// recvmsg's datagrams (kernel/socket). -EFAULT's value, the datagram
@@ -697,7 +697,7 @@ fn dequeue(s: u64, pml4: u64, buf: u64, cap: u64, parts: u64, peek: bool) -> (u6
     (n, src, sport, len)
 }
 
-/// px127: whether the first `n` bytes of a datagram can be written where
+/// pax#362: whether the first `n` bytes of a datagram can be written where
 /// they go: user `buf`'s `n` bytes, or with `parts` iovecs at `buf`,
 /// each iovec's share of them, in order.
 fn room_for(pml4: u64, buf: u64, n: u64, parts: u64) -> bool {
@@ -816,7 +816,7 @@ pub fn send(s: u64, pml4: u64, buf: u64, len: u64, named: bool, daddr: u64, dpor
     r
 }
 
-/// px104: `send` of one datagram gathered from `parts` user iovecs (an
+/// pax#313: `send` of one datagram gathered from `parts` user iovecs (an
 /// array at `iov` of {base, len} pairs, `len` bytes in all, the caller's
 /// sum): sendmmsg's messages (kernel/socket).
 pub fn send_vec(s: u64, pml4: u64, iov: u64, parts: u64, len: u64, named: bool, daddr: u64, dport: u64) -> u64 {
@@ -866,7 +866,7 @@ fn send_locked(s: u64, pml4: u64, buf: u64, len: u64, parts: u64, named: bool, d
             return EFAULT
         }
     } else {
-        // px104: the iovecs in order, each part's bytes after the last's.
+        // pax#313: the iovecs in order, each part's bytes after the last's.
         var at: u64 = 0
         var i: u64 = 0
         while i < parts {
@@ -914,7 +914,7 @@ pub fn report() {
     first_line(true)
 }
 
-/// px105: the first line with `from a random start` for `<p>`, for a
+/// pax#312: the first line with `from a random start` for `<p>`, for a
 /// transcript that reads the same every boot (the console's: a person
 /// reads it, and mpx6-triage's T2 holds two boots' line for line). The
 /// start is as random as ever; the socket kernels' suites read it.

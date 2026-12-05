@@ -1,4 +1,4 @@
-//! random — dw02: PAX's random source, and what it promises a program.
+//! random — pax#407: PAX's random source, and what it promises a program.
 //!
 //! **The source.** RDRAND (CPUID.1:ECX bit 30), one 64-bit word an
 //! execution, its carry flag the only sign a value came (the Intel DRNG
@@ -27,7 +27,7 @@
 //! from it. The insecure path (`insecure_word`, `insecure_fill`): a draw
 //! when the state is `READY`, else, or when that draw fails, the time-stamp
 //! counter folded on itself (`fold`: named, never cryptographic), which is
-//! what every word was before dw02. GRND_INSECURE, AT_RANDOM and the
+//! what every word was before pax#407. GRND_INSECURE, AT_RANDOM and the
 //! kernel's own words (TCP's initial sequence numbers, DHCP's transaction
 //! id) take it.
 //!
@@ -254,7 +254,7 @@ pub fn strict_fill(kva: u64, n: u64) -> u64 {
 }
 
 /// The time-stamp counter folded on itself, plus `k`: what every word was
-/// before dw02 on a CPU without RDRAND. Named, never cryptographic: its
+/// before pax#407 on a CPU without RDRAND. Named, never cryptographic: its
 /// top half is the counter's, so a word repeats it from the word before.
 pub fn fold(k: u64) -> u64 {
     // # Safety: RDTSC reads the time-stamp counter, nothing else.

@@ -1,4 +1,4 @@
-//! pty — pseudo-terminals (px111): `/dev/ptmx` makes a pair, a master
+//! pty — pseudo-terminals (pax#342): `/dev/ptmx` makes a pair, a master
 //! and a slave (`/dev/pts/N`), the slave a terminal like the console
 //! over the console's own line discipline (kernel/console, by terminal
 //! id PTY0 + N), the master the other end of the wire: what the master
@@ -293,11 +293,11 @@ pub fn master_read(n: u64, pml4: u64, buf: u64, len: u64, nonblock: bool) -> u64
         return 0
     }
     let r = console.oq_take(t, pml4, buf, len)
-    sched.wake_obj(sched.KEY_PTY, n) // a slave writer waiting for room (px159: this pty's alone)
+    sched.wake_obj(sched.KEY_PTY, n) // a slave writer waiting for room (pax#475: this pty's alone)
     r
 }
 
-/// px159: -EAGAIN, or WAIT on pty `n` (kernel/sched's `wait_key`: woken
+/// pax#475: -EAGAIN, or WAIT on pty `n` (kernel/sched's `wait_key`: woken
 /// when this pty changes, not by every pipe's change).
 fn waits(n: u64, nonblock: bool) -> u64 {
     if nonblock {
@@ -314,7 +314,7 @@ pub fn master_write(n: u64, pml4: u64, buf: u64, len: u64, nonblock: bool) -> u6
     master_in(n, pml4, buf, len, nonblock, false)
 }
 
-/// px141: `master_write` of `len` bytes of kernel memory at `src`
+/// pax#424: `master_write` of `len` bytes of kernel memory at `src`
 /// (kernel/files' `sendfile` and `splice`), by the same rules.
 pub fn master_put(n: u64, src: u64, len: u64, nonblock: bool) -> u64 {
     master_in(n, 0, src, len, nonblock, true)
@@ -330,7 +330,7 @@ fn master_in(n: u64, pml4: u64, buf: u64, len: u64, nonblock: bool, kernel: bool
     }
     let r = if kernel { console.master_put_kernel(t, buf, len) } else { console.master_write(t, pml4, buf, len) }
     console.pty_signals(t)
-    sched.wake_obj(sched.KEY_PTY, n) // px159: the slave's readers (and the echo's for the master's)
+    sched.wake_obj(sched.KEY_PTY, n) // pax#475: the slave's readers (and the echo's for the master's)
     r
 }
 
@@ -341,7 +341,7 @@ pub fn slave_write(n: u64, pml4: u64, buf: u64, len: u64, nonblock: bool) -> u64
     slave_in(n, pml4, buf, len, nonblock, false)
 }
 
-/// px141: `slave_write` of `len` bytes of kernel memory at `src`
+/// pax#424: `slave_write` of `len` bytes of kernel memory at `src`
 /// (kernel/files' `sendfile` and `splice`), by the same rules; the
 /// caller has asked the background rule, and answers a slave hung up
 /// itself (those calls' -EINVAL, measured).
@@ -361,7 +361,7 @@ fn slave_in(n: u64, pml4: u64, buf: u64, len: u64, nonblock: bool, kernel: bool)
     if r == 0 {
         return waits(n, nonblock)
     }
-    sched.wake_obj(sched.KEY_PTY, n) // px159: the master's readers
+    sched.wake_obj(sched.KEY_PTY, n) // pax#475: the master's readers
     r
 }
 
@@ -369,7 +369,7 @@ fn slave_in(n: u64, pml4: u64, buf: u64, len: u64, nonblock: bool, kernel: bool)
 /// writer waiting for room runs again.
 pub fn slave_took(n: u64) {
     let _m = console.feed(tty(n))
-    sched.wake_obj(sched.KEY_PTY, n) // px159: this pty's waiters alone
+    sched.wake_obj(sched.KEY_PTY, n) // pax#475: this pty's waiters alone
 }
 
 /// poll's mask for pty `n`'s master.

@@ -1,19 +1,19 @@
-//! cred — who a process is (px39, the first lane of the users campaign):
+//! cred — who a process is (pax#52, the first lane of the users campaign):
 //! its eight ids and its supplementary groups, the twelve calls that
 //! read and change them, and what `execve` does to them.
 //!
 //! **Nothing here decides what a process may do to a file, a signal, a
-//! port or a device**: kernel/files' `may` decides a file (px43, px44),
-//! and the rules on processes and root's things (px45) ask `privileged`
+//! port or a device**: kernel/files' `may` decides a file (pax#59, pax#61),
+//! and the rules on processes and root's things (pax#64) ask `privileged`
 //! here and the ids it keeps. Set-ID execution is honoured as Linux
-//! honours it (px103; ruling #75 R5 amended): `exec_ids` and `exec`.
+//! honours it (pax#311; ruling #75 R5 amended): `exec_ids` and `exec`.
 //!
 //! **The record** is forty-two words of the process area (kernel/sched's
 //! `proc_area`; words 160 to 201, which nothing else names): the user
 //! ids real, effective, saved and file-system; the same four group ids;
 //! the count of supplementary groups and the list, kept sorted, at most
 //! GROUPS_MAX of them (R4); and one word whose bit 0 is 1 when the
-//! process is not dumpable and bit 1 when it has no_new_privs (px103). All zero for a fresh process, which is therefore root
+//! process is not dumpable and bit 1 when it has no_new_privs (pax#311). All zero for a fresh process, which is therefore root
 //! (every id 0) with no group and dumpable: the kernel's own programs
 //! start that way with no code here run. kernel/sched copies the area
 //! whole for a fork's child and a vfork's (each then has its own
@@ -22,9 +22,9 @@
 //! them per thread and leaves it to the C library to make them one
 //! (`nptl(7)`): a named difference, one line of user/elf/ident.c.
 //!
-//! **The rules** are Linux's, measured: px38's model
+//! **The rules** are Linux's, measured: pax#46's model
 //! (`notes/px38/check-cred.py`, held to 2,640 recorded rows a reference)
-//! and px39's rows beside it (`notes/px39-the-credentials.md`). A caller
+//! and pax#52's rows beside it (`notes/px39-the-credentials.md`). A caller
 //! is PRIVILEGED when its effective USER id is 0 — for the group calls
 //! too. An id argument is 32 bits of its register; 0xffffffff (-1)
 //! means "leave it".
@@ -58,7 +58,7 @@
 //! - `execve` (`exec_ids`, `exec`): the file's set-user-ID bit makes the
 //!   file's owner the effective user id, and its set-group-ID bit, when
 //!   the file is also group-executable, its group the effective group id
-//!   (px103; `execve(2)`), unless the program is on a `nosuid` mount or
+//!   (pax#311; `execve(2)`), unless the program is on a `nosuid` mount or
 //!   the caller has no_new_privs; then the saved ids and the file-system
 //!   ids become the effective ids; the real ids and the groups are kept.
 //!
@@ -102,10 +102,10 @@ pub const GROUPS_MAX: u64 = 32
 const LINUX_GROUPS_MAX: u64 = 65536 // what Linux takes (measured): above it Linux says -EINVAL too
 
 // The record's words in the process area.
-const C_UID: u64 = 160 // four words: real, effective, saved, file-system (px45: kernel/sched reads the real one here by its place, for SIGCHLD)
+const C_UID: u64 = 160 // four words: real, effective, saved, file-system (pax#64: kernel/sched reads the real one here by its place, for SIGCHLD)
 const C_GID: u64 = 164 // the same four
 const C_NGROUPS: u64 = 168
-const C_UNDUMP: u64 = 169 // bit 0: not dumpable; bit 1 (px103): no_new_privs
+const C_UNDUMP: u64 = 169 // bit 0: not dumpable; bit 1 (pax#311): no_new_privs
 const U_NNP: u64 = 2
 const MODE_ISUID: u64 = 0x800
 const MODE_ISGID: u64 = 0x400
@@ -169,7 +169,7 @@ pub fn group(a: u64, i: u64) -> u64 {
 
 /// Whether the process is privileged: effective user id 0 (ruling #75
 /// R9: root for everything but files, for which kernel/files asks the
-/// file-system user id). The id calls ask it, and px45's rules on
+/// file-system user id). The id calls ask it, and pax#64's rules on
 /// processes and on what only root may do: who may signal whom
 /// (kernel/signal), a port below 1024 and a raw socket (kernel/socket),
 /// a priority raised or another's changed (kernel/process), the
@@ -185,20 +185,20 @@ pub fn dumpable(a: u64) -> u64 {
     1 - (get(a, C_UNDUMP) & 1)
 }
 
-/// px103: `prctl(PR_GET_NO_NEW_PRIVS)`: 1 or 0.
+/// pax#311: `prctl(PR_GET_NO_NEW_PRIVS)`: 1 or 0.
 pub fn no_new_privs(a: u64) -> u64 {
     (get(a, C_UNDUMP) >> 1) & 1
 }
 
-/// px103: `prctl(PR_SET_NO_NEW_PRIVS, 1)`: set for good; a fork's child and
+/// pax#311: `prctl(PR_SET_NO_NEW_PRIVS, 1)`: set for good; a fork's child and
 /// an `execve` keep it (the word is copied whole and `exec` leaves bit 1).
 pub fn set_no_new_privs(a: u64) {
     put(a, C_UNDUMP, get(a, C_UNDUMP) | U_NNP)
 }
 
-/// px50: `prctl(PR_SET_DUMPABLE, v)` (`PR_SET_DUMPABLE(2const)`): 1 makes
+/// pax#81: `prctl(PR_SET_DUMPABLE, v)` (`PR_SET_DUMPABLE(2const)`): 1 makes
 /// the process dumpable again, 0 not (its /proc files root's, others'
-/// reads of them refused: measured, px50's `fdtab` P).
+/// reads of them refused: measured, pax#81's `fdtab` P).
 pub fn set_dumpable(a: u64, v: u64) {
     put(a, C_UNDUMP, (get(a, C_UNDUMP) & U_NNP) | (if v == 1 { 0 } else { 1 }))
 }
@@ -388,7 +388,7 @@ pub fn setgroups(a: u64, pml4: u64, n0: u64, list: u64) -> u64 {
 }
 
 /// Whether the group `g` is in the process's supplementary list
-/// (px42: public, for kernel/files' `chown` rule and the stamp of a
+/// (pax#57: public, for kernel/files' `chown` rule and the stamp of a
 /// file made with S_ISGID).
 pub fn in_list(a: u64, g: u64) -> bool {
     let n = get(a, C_NGROUPS)
@@ -402,7 +402,7 @@ pub fn in_list(a: u64, g: u64) -> bool {
     false
 }
 
-/// px103: the effective user id and group id a program of mode `mode`
+/// pax#311: the effective user id and group id a program of mode `mode`
 /// (type and permission bits), owned by `fuid`:`fgid`, would give the
 /// caller when run by `execve(2)`: the file's owner when it is
 /// set-user-ID, its group when it is set-group-ID and group-executable

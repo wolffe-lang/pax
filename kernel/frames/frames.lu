@@ -1,4 +1,4 @@
-//! frames — the physical page-frame allocator (px02, M-PX2's first
+//! frames — the physical page-frame allocator (pax#5, M-PX2's first
 //! piece).
 //!
 //! A frame is 4 KiB of physical memory, named by its physical address
@@ -29,12 +29,12 @@
 //! this module takes for itself: the first usable run at or above 1 MiB
 //! long enough for it, reached through the HHDM. Its virtual address is
 //! the module `var` `state`, set once by `init` and read through one
-//! unsafe accessor, `st()` (px05; px02 returned it from `init` and
+//! unsafe accessor, `st()` (pax#8; pax#5 returned it from `init` and
 //! threaded it through every call, because wolf had no module state
-//! until kw09, wolf-lang#529). Layout: a `#[repr(c)]` header,
+//! until wolf-lang#576, wolf-lang#529). Layout: a `#[repr(c)]` header,
 //! `FrameState`, its fields read and written in place through a
-//! `*FrameState` (px16; px05 read and wrote them as `u64`s at their
-//! `offset_of`, px02 at literal offsets before kw08), then the bitmaps:
+//! `*FrameState` (pax#19; pax#8 read and wrote them as `u64`s at their
+//! `offset_of`, pax#5 at literal offsets before wolf-lang#573), then the bitmaps:
 //!
 //!     FrameState (64 bytes)
 //!       magic   0x50415846524d4553 ("PAXFRMES")
@@ -121,7 +121,7 @@ fn wr(a: u64, v: u64) {
 
 /// The header, at the state's first byte. Its fields are read and
 /// written in place, `hdr()[0].free -= 1` (wolf 0.2.26's field store,
-/// wolf-lang#577; px05 to px15 went through `offset_of` and a `*u64`).
+/// wolf-lang#577; pax#8 to pax#18 went through `offset_of` and a `*u64`).
 fn hdr() -> *FrameState {
     // # Safety: a cast only; `st()` is the state `init` placed.
     unsafe { st() as *FrameState }
@@ -160,7 +160,7 @@ fn clear_bit(map: u64, f: u64) {
     wr(a, rd(a) ^ (one << (f % WORD_BITS)))
 }
 
-/// px77d: under `triage low4g` no frame at or above 4 GiB is handed out.
+/// pax#252: under `triage low4g` no frame at or above 4 GiB is handed out.
 const LOW_4G: u64 = 0x100000000
 
 /// The end of memory-map entry `i`, clipped at 4 GiB when `clip` (an
@@ -213,7 +213,7 @@ pub fn init() -> u64 ! InitError {
     // The state's place: the first usable run at or above 1 MiB that
     // holds `own` frames (the map is sorted; usable entries are 4 KiB
     // aligned, so the run's start is a frame).
-    // px118: never the boot log's area (kernel/bootlog), which every
+    // pax#344: never the boot log's area (kernel/bootlog), which every
     // frame here withholds too; (0, 0) in a kernel that keeps none.
     let (apa, alen) = bootlog.area()
     var spa: u64 = 0
@@ -271,7 +271,7 @@ pub fn init() -> u64 ! InitError {
                 } else if f >= s0 && f < s1 {
                     held += 1
                 } else if alen != 0 && f >= apa / FRAME && f < (apa + alen) / FRAME {
-                    // px118: kernel/bootlog's area, never handed out
+                    // pax#344: kernel/bootlog's area, never handed out
                 } else {
                     set_bit(fmap, f)
                     free_n += 1
@@ -327,7 +327,7 @@ pub fn report() {
 /// Hand out one free frame: its physical address, a multiple of 4096,
 /// at or above 1 MiB, inside a usable entry, never one already handed
 /// out and not freed since. Row `out_of_memory` when no frame is free.
-/// px166 (stage 3a, unit 2): a frame, under kernel/sync's frames word (the
+/// pax#589 (stage 3a, unit 2): a frame, under kernel/sync's frames word (the
 /// innermost rank: its holder takes nothing and waits for nothing), so a
 /// memory call off the kernel lock and the lock's holder never claim the
 /// same bit. Frame 0 is never handed out (below LOW_END), so 0 carries the
@@ -375,7 +375,7 @@ fn claim_free() -> u64 ! {out_of_memory} {
     return out_of_memory
 }
 
-/// px120: hand out the lowest free frame below the physical address
+/// pax#349: hand out the lowest free frame below the physical address
 /// `limit`, for a device that reaches only low memory (kernel/xhci's
 /// controllers take their DMA pages below 4 GiB). `alloc` cannot serve
 /// such a caller: its next-fit hint passes 4 GiB once the kernel has
@@ -485,7 +485,7 @@ pub fn state_phys() -> u64 {
 }
 
 /// The HHDM offset the allocator reaches its state and frames through
-/// (px03: kernel/paging reaches page tables the same way).
+/// (pax#6: kernel/paging reaches page tables the same way).
 pub fn hhdm() -> u64 {
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
     unsafe { hdr()[0].hhdm }

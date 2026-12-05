@@ -1,7 +1,7 @@
-//! sched — preemptive kernel threads on one CPU (px07, M-PX2's
+//! sched — preemptive kernel threads on one CPU (pax#9, M-PX2's
 //! scheduler).
 //!
-//! **A thread** is a record in boot/sched.S's `pax_threads` (1024 slots since px126, 64 since px24, 16 before;
+//! **A thread** is a record in boot/sched.S's `pax_threads` (1024 slots since pax#361, 64 since pax#31, 16 before;
 //! module state holds scalars only, [mem.static.3]), a stack, and, while
 //! it is not running, the frame it resumes from. Slot 0 is the kernel's
 //! own first context (kmain on Limine's stack), adopted by `start` as
@@ -12,7 +12,7 @@
 //!
 //! **A stack** (slots 1-1023): slot s owns the 64 KiB of virtual space at
 //! `STACKS + s * SPAN`, PML4 slot 416 (0xffffd00000000000, free since
-//! px03: PAX maps 256, 320, 352 and 511). Its low 48 KiB are never
+//! pax#6: PAX maps 256, 320, 352 and 511). Its low 48 KiB are never
 //! mapped — the guard — and its high 16 KiB are four frames from
 //! `frames.alloc`, mapped read-write no-execute by `paging.map`. A
 //! thread that runs off its stack writes into the guard and faults;
@@ -59,13 +59,13 @@
 //! never done in a handler, so `frames` and `paging` are only ever
 //! entered from thread context with IF clear.
 //!
-//! **User threads** (px09): a thread may own an address space, a PML4
+//! **User threads** (pax#12): a thread may own an address space, a PML4
 //! from `paging.new_space` (its `cr3` field; 0 for a kernel thread,
 //! which runs on the kernel's PML4) and a user program (`prog`,
 //! kernel/user's number plus one). `run_next` makes the switched-in
 //! thread's space live (MOV to CR3 only when it differs from the live
 //! one) and points the TSS's RSP0 (kernel/gdt) and SYSCALL's stack word
-//! (px161: its processor's record, kernel/percpu) at the top of its kernel
+//! (pax#484: its processor's record, kernel/percpu) at the top of its kernel
 //! stack, so an interrupt, exception or system call from ring 3 lands
 //! on the stack of the thread that was running. A thread ended from a
 //! handler (a system call's exit, a fault in ring 3: `end_current`)
@@ -73,7 +73,7 @@
 //! `reap` gives back its address space with its stack, in thread
 //! context, as every reap is.
 //!
-//! **ELF processes** (px10): a user thread may also carry a program
+//! **ELF processes** (pax#13): a user thread may also carry a program
 //! loaded from the initramfs (kernel/user's `exec`): its entry point,
 //! its initial stack pointer (the psABI's argc/argv/envp/auxv block) and
 //! its name (a pointer into the initramfs and a length), so `who` lines
@@ -82,12 +82,12 @@
 //! (`fpu.switch` in `run_next`; a new thread's area starts as the
 //! template, `fpu.reset`), once kernel/fpu has started.
 //!
-//! **Linux processes** (px12): a thread also carries its FS base
+//! **Linux processes** (pax#15): a thread also carries its FS base
 //! (`arch_prctl(ARCH_SET_FS)`, glibc's thread pointer), written to
 //! IA32_FS_BASE (MSR 0xC0000100) at every switch in (`enter_space`),
 //! so each thread finds its own; CR4.FSGSBASE stays clear, so ring 3
 //! cannot change FS behind the kernel (WRFSBASE is #UD). And each slot
-//! owns a process area (boot/sched.S's `pax_procs` until px126, which maps it from frames; 2048 bytes, the
+//! owns a process area (boot/sched.S's `pax_procs` until pax#361, which maps it from frames; 2048 bytes, the
 //! words kernel/vm, kernel/files and kernel/user keep for the process
 //! in it), zeroed whenever the slot is cleared: a zeroed area is a fresh
 //! process (no break yet, the console on descriptors 0-2). A system
@@ -95,14 +95,14 @@
 //! `clock_nanosleep`): its frame is saved with the result already in
 //! %rax, and the timer wakes it as it wakes `sleep`.
 //!
-//! **Console input** (px13): a system call may also wait for what a
+//! **Console input** (pax#16): a system call may also wait for what a
 //! person types (`block_input`, for `read` on the console with nothing
 //! ready): its frame is saved, rewound by kernel/user to re-run the
 //! `syscall`, and the console's interrupt makes it ready
 //! (`wake_input`) when a read would answer; `kick` switches to it at
 //! once when the CPU was idle.
 //!
-//! **Processes** (px14): a user thread is a process with a Linux pid of
+//! **Processes** (pax#17): a user thread is a process with a Linux pid of
 //! its own (1 for the first, then 2, 3, … never reused in a boot; kernel
 //! threads have none) and its parent's (0 when the kernel started it).
 //! `clone_current` makes a child that borrows the caller's address space
@@ -118,27 +118,27 @@
 //! Reaping may run in a system call too (wait4): never on the dead
 //! thread's own stack, always with IF clear.
 //!
-//! **Pipes** (px17): a system call may also wait for a pipe or a socket
+//! **Pipes** (pax#20): a system call may also wait for a pipe or a socket
 //! (`block_pipe`, for a read of an empty one or a write to a full one):
 //! its frame is saved, rewound by kernel/user to re-run the `syscall`,
 //! and every change to any pipe (bytes in or out, an end closed) makes
 //! every such thread ready (`wake_pipes`), each to run its call again
 //! and wait again if its pipe still cannot answer. And `clone_current`
-//! also makes a fork's child (px17): a copy of the caller's address
+//! also makes a fork's child (pax#20): a copy of the caller's address
 //! space (kernel/paging's `copy_user`), its own, which it frees when it
 //! execs or ends.
 //!
-//! **The network thread** (px20): a kernel thread may also wait for the
+//! **The network thread** (pax#23): a kernel thread may also wait for the
 //! network device (`block_net`, in thread context like `sleep`); the
 //! device's interrupt makes it ready (`wake_net`) and `kick` runs it
-//! at once when the CPU was idle. px131: and at once whatever ran, where the
+//! at once when the CPU was idle. pax#406: and at once whatever ran, where the
 //! tick could have preempted it: the network thread, the readers its
 //! deliveries wake (`wake_pipes` from it) and the console's readers
 //! (`wake_input`) go to the queue's head marked urgent (`wake_urgent`), and
 //! `kick` switches to an urgent head. A flood of frames can then take the
 //! CPU from a process that only computes for as long as it lasts; the
 //! flood row of tests/mpx6-latency holds a hog to half its share.
-//! px131e: and urgency is bounded. Once a thread that is not urgent has
+//! pax#434: and urgency is bounded. Once a thread that is not urgent has
 //! waited in the queue a quantum with none of its kind run (`starved`), an
 //! urgent wake joins the tail like any other and the tick and `kick` switch
 //! to no urgent head, until one of them runs. Without that, a stream of
@@ -146,7 +146,7 @@
 //! waiting for as long as the stream lasted (lobo's reload under its load:
 //! 20 s; tests/mpx6-latency's L7 and L8).
 //!
-//! **Threads** (px26): a process is a GROUP of slots with one leader.
+//! **Threads** (pax#28): a process is a GROUP of slots with one leader.
 //! A thread's `lead` names its leader's slot, whose process area and
 //! address space the whole group uses (`proc_area` follows it), and its
 //! `tgid` is the process's pid; its own `pid` is its tid. `clone_thread`
@@ -158,12 +158,12 @@
 //! others before an `execve` and makes the caller the leader. A parent
 //! is a process: any of its threads may wait for a child.
 //!
-//! **Futexes** (px26): a thread may wait on a futex (`futex_wait`, state
+//! **Futexes** (pax#28): a thread may wait on a futex (`futex_wait`, state
 //! FUTEX): its slot holds the key, the bitset and its place in line;
 //! `futex_wake` readies the longest-waiting matches with 0 as their
 //! call's result; a deadline leaves -ETIMEDOUT (`wake_sleepers`).
 //!
-//! **Signals** (px26): each slot holds the signals pending for its
+//! **Signals** (pax#28): each slot holds the signals pending for its
 //! thread and, a leader's, for its process (`raise_thread`,
 //! `raise_group`), with a word per signal for where it came from.
 //! `take_signal` hands kernel/signal the running thread's next one;
@@ -171,7 +171,7 @@
 //! arrives that will run a handler or end its process, and each wait
 //! says how it is to be ended (`W_*`, read through `self_wait`).
 //!
-//! **Regions** (px21a): wolf's freestanding runtime keeps one
+//! **Regions** (pax#26): wolf's freestanding runtime keeps one
 //! ambient-region slot, and every switch moves it with the thread:
 //! `run_next` stores `heap.ambient()` in the outgoing thread's record
 //! and hands the incoming thread's saved value (0, the root, for a
@@ -186,7 +186,7 @@
 //! code after such a wait never runs, so the region would never be
 //! left), and no interrupt handler allocates.
 //!
-//! **Usage** (px88, getrusage(2)): each thread's record counts the TSC
+//! **Usage** (pax#275, getrusage(2)): each thread's record counts the TSC
 //! cycles it has run (`cpu`, added at every switch out: `account`, from
 //! `run_next`), the part of them spent in its system calls (`sys`:
 //! kernel/user's `syscall` brackets every call with `syscall_begins` and
@@ -207,7 +207,7 @@
 //! RDTSC and vol. 3B §18.17 (the time-stamp counter), and black-box
 //! Linux; no kernel's source.
 //!
-//! **How many** (px126): 1024 slots, from 64. What a slot costs is paid
+//! **How many** (pax#361): 1024 slots, from 64. What a slot costs is paid
 //! while it lives, not by the table: a thread's kernel stack (four
 //! frames) and its FPU area (one, kernel/fpu's `area_new` and `area_free`), and
 //! a process's area (`own_area`: 48 KiB, twelve frames mapped while the
@@ -224,7 +224,7 @@
 //! is the one kernel/process says (`first_refusal`). Measured in
 //! notes/px126-process-slots.md.
 //!
-//! **Every processor** (px166, SMP stage 2): one run queue and one table
+//! **Every processor** (pax#548, SMP stage 2): one run queue and one table
 //! of records, read and written under the kernel lock (kernel/klock);
 //! what is a processor's own is in its record (kernel/percpu): the slot
 //! it runs (CURRENT, `cur`), the tick and the TSC that slot was switched
@@ -293,7 +293,7 @@ extern "c" fn pax_debug_load(a: u64)
 
 extern "c" fn pax_switch()
 extern "c" fn pax_wrmsr(msr: u64, v: u64)
-extern "c" fn pax_rdtsc() -> u64 // px88: boot/fpu.S's RDTSC
+extern "c" fn pax_rdtsc() -> u64 // pax#275: boot/fpu.S's RDTSC
 
 extern "c" let pax_threads: *u64
 extern "c" let pax_threads_end: *u8
@@ -301,15 +301,15 @@ extern "c" let pax_sched_state: *u64
 extern "c" let pax_sched_bits: *u64
 extern "c" let pax_thread_entry: *u8
 extern "c" let pax_idle: *u8
-extern "c" let pax_slot_words: *u64 // px126: two words a slot (W_AREA, W_MARK); px159: three (W_KEYS)
-extern "c" let pax_old_spaces: *u64 // px166 (step 5b): the parked spaces, OLD_MAX words
-extern "c" let pax_pid_hint: *u64 // px126: pid mod HINTS to slot + 1
+extern "c" let pax_slot_words: *u64 // pax#361: two words a slot (W_AREA, W_MARK); pax#475: three (W_KEYS)
+extern "c" let pax_old_spaces: *u64 // pax#548 (step 5b): the parked spaces, OLD_MAX words
+extern "c" let pax_pid_hint: *u64 // pax#361: pid mod HINTS to slot + 1
 extern "c" let pax_siginfo: *u64
 extern "c" let pax_tty_table: *u64
 
 /// One thread's record (boot/sched.S: 1024 of them, 512 bytes each; 72
-/// before px09 added `cr3` and `prog`, 88 before px10's four, 120
-/// before px12's `fs`, 128 bytes a slot before px14's seven; px21a's
+/// before pax#12 added `cr3` and `prog`, 88 before pax#13's four, 120
+/// before pax#15's `fs`, 128 bytes a slot before pax#17's seven; pax#26's
 /// `amb` is the 24th word).
 #[repr(c)]
 struct Thread {
@@ -322,66 +322,66 @@ struct Thread {
     stack_hi: u64, // the first byte past the stack
     runs: u64, // times switched in
     yields: u64, // calls of `yield`
-    cr3: u64, // px09: the thread's PML4 (physical); 0 the kernel's
-    prog: u64, // px09: kernel/user's program number + 1; 0 a kernel thread
-    entry: u64, // px10: an ELF process's entry point (0 otherwise)
-    usp: u64, // px10: its initial user stack pointer
-    name: u64, // px10: its name's first byte (in the initramfs)
-    name_len: u64, // px10: its name's length
-    fs: u64, // px12: its FS base (IA32_FS_BASE while it runs)
-    pid: u64, // px14: its Linux process id (0 for a kernel thread)
-    ppid: u64, // px14: its parent's pid (0: started by the kernel)
-    status: u64, // px14: its wait status word, once it has ended
-    owns: u64, // px14: 1 when `cr3` is its own (0: borrowed by a vfork child)
-    vparent: u64, // px14: slot + 1 of the vfork parent it holds suspended; 0 none
-    zombie: u64, // px14: 1 when a parent will wait for it (the slot outlives the reap)
-    sigmask: u64, // px14: its blocked signals (rt_sigprocmask)
-    amb: u64, // px21a: its ambient region while it is switched out; 0 the root
-    tgid: u64, // px26: its process's pid (`pid` is the thread's own id, the tid)
-    lead: u64, // px26: the slot of its group's leader, whose area and space the group shares
-    threads: u64, // px26: a leader's count of its group's threads that have not ended
-    gone: u64, // px26: 1 for a leader that has ended as a thread while its group lives
-    ctid: u64, // px26: where 0 is written and a futex woken when it ends (set_tid_address)
-    pend: u64, // px26: the signals pending for this thread (bit n - 1 for signal n)
-    gpend: u64, // px26: a leader's: the signals pending for the process
-    fkey: u64, // px26: the futex it waits on (the word's physical address)
-    fbits: u64, // px26: that wait's bitset
-    fseq: u64, // px26: that wait's place in line
-    rst: u64, // px26: how its system call is waiting (W_*), for a signal that ends the wait
-    rarg: u64, // px26: that wait's argument (a sleep's `rem` pointer)
-    done: u64, // px26: bytes a waiting pipe write has written (the area's word before threads)
-    name0: u64, // px26: PR_SET_NAME's sixteen bytes
+    cr3: u64, // pax#12: the thread's PML4 (physical); 0 the kernel's
+    prog: u64, // pax#12: kernel/user's program number + 1; 0 a kernel thread
+    entry: u64, // pax#13: an ELF process's entry point (0 otherwise)
+    usp: u64, // pax#13: its initial user stack pointer
+    name: u64, // pax#13: its name's first byte (in the initramfs)
+    name_len: u64, // pax#13: its name's length
+    fs: u64, // pax#15: its FS base (IA32_FS_BASE while it runs)
+    pid: u64, // pax#17: its Linux process id (0 for a kernel thread)
+    ppid: u64, // pax#17: its parent's pid (0: started by the kernel)
+    status: u64, // pax#17: its wait status word, once it has ended
+    owns: u64, // pax#17: 1 when `cr3` is its own (0: borrowed by a vfork child)
+    vparent: u64, // pax#17: slot + 1 of the vfork parent it holds suspended; 0 none
+    zombie: u64, // pax#17: 1 when a parent will wait for it (the slot outlives the reap)
+    sigmask: u64, // pax#17: its blocked signals (rt_sigprocmask)
+    amb: u64, // pax#26: its ambient region while it is switched out; 0 the root
+    tgid: u64, // pax#28: its process's pid (`pid` is the thread's own id, the tid)
+    lead: u64, // pax#28: the slot of its group's leader, whose area and space the group shares
+    threads: u64, // pax#28: a leader's count of its group's threads that have not ended
+    gone: u64, // pax#28: 1 for a leader that has ended as a thread while its group lives
+    ctid: u64, // pax#28: where 0 is written and a futex woken when it ends (set_tid_address)
+    pend: u64, // pax#28: the signals pending for this thread (bit n - 1 for signal n)
+    gpend: u64, // pax#28: a leader's: the signals pending for the process
+    fkey: u64, // pax#28: the futex it waits on (the word's physical address)
+    fbits: u64, // pax#28: that wait's bitset
+    fseq: u64, // pax#28: that wait's place in line
+    rst: u64, // pax#28: how its system call is waiting (W_*), for a signal that ends the wait
+    rarg: u64, // pax#28: that wait's argument (a sleep's `rem` pointer)
+    done: u64, // pax#28: bytes a waiting pipe write has written (the area's word before threads)
+    name0: u64, // pax#28: PR_SET_NAME's sixteen bytes
     name1: u64,
-    until: u64, // px24: the tick its waiting call gives up at (poll, epoll_wait, a receive with a timeout); 0 none
-    ss_sp: u64, // px24: sigaltstack: the alternate signal stack's lowest byte
-    ss_size: u64, // px24: its size; 0 none (SS_DISABLE)
-    pgid: u64, // px48: a leader's: its process's group
-    sid: u64, // px48: a leader's: its process's session
-    ctty: u64, // px48: a leader's: 1 when the console is its process's controlling terminal (while its session holds the console); px111: the terminal's id (1 the console, 2 + n pty n's slave)
-    execd: u64, // px48: a leader's: 1 once its process has called execve since its fork (setpgid's EACCES)
-    stopped: u64, // px48: a leader's: 1 while its process is stopped
-    wstop: u64, // px48: a leader's: a stop no wait has reported yet: the signal (0 none)
-    wcont: u64, // px48: a leader's: 1 while a continue no wait has reported yet
-    ssold: u64, // px48: the mask `rt_sigsuspend` replaced, while the thread is suspended in it
-    xname0: u64, // px56: the program's name when `name` is 0: the last component of the path it was run by, 15 bytes at most (Linux's comm), NUL-padded
+    until: u64, // pax#31: the tick its waiting call gives up at (poll, epoll_wait, a receive with a timeout); 0 none
+    ss_sp: u64, // pax#31: sigaltstack: the alternate signal stack's lowest byte
+    ss_size: u64, // pax#31: its size; 0 none (SS_DISABLE)
+    pgid: u64, // pax#72: a leader's: its process's group
+    sid: u64, // pax#72: a leader's: its process's session
+    ctty: u64, // pax#72: a leader's: 1 when the console is its process's controlling terminal (while its session holds the console); pax#342: the terminal's id (1 the console, 2 + n pty n's slave)
+    execd: u64, // pax#72: a leader's: 1 once its process has called execve since its fork (setpgid's EACCES)
+    stopped: u64, // pax#72: a leader's: 1 while its process is stopped
+    wstop: u64, // pax#72: a leader's: a stop no wait has reported yet: the signal (0 none)
+    wcont: u64, // pax#72: a leader's: 1 while a continue no wait has reported yet
+    ssold: u64, // pax#72: the mask `rt_sigsuspend` replaced, while the thread is suspended in it
+    xname0: u64, // pax#105: the program's name when `name` is 0: the last component of the path it was run by, 15 bytes at most (Linux's comm), NUL-padded
     xname1: u64,
-    fifo: u64, // px62: an open of a FIFO that waits for the other end (kernel/files' word: the inode + 1, the end, the other end's count seen); 0 none
-    cpu: u64, // px88: TSC cycles it has run (getrusage's RUSAGE_THREAD)
-    sys: u64, // px88: the part of them in its system calls
-    sysin: u64, // px88: in a system call: the TSC its bracket opened at, 1 while it is switched out; 0 not in one
-    vcs: u64, // px88: switches away while it waited (ru_nvcsw)
-    ics: u64, // px88: switches away while it was ready (ru_nivcsw)
-    tracer: u64, // px102: tracer's tid, 0 when untraced
+    fifo: u64, // pax#130: an open of a FIFO that waits for the other end (kernel/files' word: the inode + 1, the end, the other end's count seen); 0 none
+    cpu: u64, // pax#275: TSC cycles it has run (getrusage's RUSAGE_THREAD)
+    sys: u64, // pax#275: the part of them in its system calls
+    sysin: u64, // pax#275: in a system call: the TSC its bracket opened at, 1 while it is switched out; 0 not in one
+    vcs: u64, // pax#275: switches away while it waited (ru_nvcsw)
+    ics: u64, // pax#275: switches away while it was ready (ru_nivcsw)
+    tracer: u64, // pax#309: tracer's tid, 0 when untraced
     trace_status: u64, // low 32 bits: wait status; bit 32: not reported yet
     trace_code: u64, // GETSIGINFO's si_code at the current trace stop
     trace_addr: u64, // GETSIGINFO's fault address at that stop
     trace_orig: u64, // Linux orig_rax: syscall number, or -1 at a trap
-    trace_epoch: u64, // px102: successful exec generation for held proc-mem descriptors
+    trace_epoch: u64, // pax#309: successful exec generation for held proc-mem descriptors
 }
 
-/// How many slots there are (px14: `clone_current` and `child_ended`
+/// How many slots there are (pax#17: `clone_current` and `child_ended`
 /// answer SLOTS for none).
-pub const SLOTS: u64 = 1024 // px126: 64 before (px24: sixteen before that; wolf's hosted runtime runs a thread a parked task)
+pub const SLOTS: u64 = 1024 // pax#361: 64 before (pax#31: sixteen before that; wolf's hosted runtime runs a thread a parked task)
 const MAIN: u64 = 0
 const IDLE: u64 = 1
 const FIRST: u64 = 2 // the first spawnable slot
@@ -392,19 +392,19 @@ const RUNNING: u64 = 2
 const SLEEPING: u64 = 3
 const BLOCKED: u64 = 4
 const DEAD: u64 = 5
-const INPUT: u64 = 6 // px13: waiting for console input (kernel/console)
-const ZOMBIE: u64 = 7 // px14: ended, its stack and space given back, its status kept for its parent
-const VFORK: u64 = 8 // px14: a parent suspended until its vfork child execs or ends
-const WAITING: u64 = 9 // px14: in wait4/waitid until a child ends
-const PIPE: u64 = 10 // px17: in a read or write of a pipe or socket that must wait
-const NET: u64 = 11 // px20: the network thread, until the device's interrupt
-const FUTEX: u64 = 12 // px26: in a futex wait
-const HELD: u64 = 13 // px26: a leader that has ended while its group's threads live on: no stack, never run, its slot the group's
-const STOPPED: u64 = 14 // px48: a thread of a stopped process, parked with its frame until the process is continued (or killed)
-const SUSPEND: u64 = 15 // px48: in rt_sigsuspend until a signal that runs a handler or ends the process
-const TRACED: u64 = 16 // px102: stopped until the tracer resumes, or SIGKILL
+const INPUT: u64 = 6 // pax#16: waiting for console input (kernel/console)
+const ZOMBIE: u64 = 7 // pax#17: ended, its stack and space given back, its status kept for its parent
+const VFORK: u64 = 8 // pax#17: a parent suspended until its vfork child execs or ends
+const WAITING: u64 = 9 // pax#17: in wait4/waitid until a child ends
+const PIPE: u64 = 10 // pax#20: in a read or write of a pipe or socket that must wait
+const NET: u64 = 11 // pax#23: the network thread, until the device's interrupt
+const FUTEX: u64 = 12 // pax#28: in a futex wait
+const HELD: u64 = 13 // pax#28: a leader that has ended while its group's threads live on: no stack, never run, its slot the group's
+const STOPPED: u64 = 14 // pax#72: a thread of a stopped process, parked with its frame until the process is continued (or killed)
+const SUSPEND: u64 = 15 // pax#72: in rt_sigsuspend until a signal that runs a handler or ends the process
+const TRACED: u64 = 16 // pax#309: stopped until the tracer resumes, or SIGKILL
 
-/// px26: how a thread's system call is waiting, read when a signal ends
+/// pax#28: how a thread's system call is waiting, read when a signal ends
 /// the wait (kernel/signal): `W_REWOUND` the frame is rewound to run the
 /// call again (a read of the console or a pipe, a pipe write, wait4,
 /// waitid: run again under SA_RESTART, else -EINTR); `W_SLEEP` a sleep,
@@ -419,8 +419,8 @@ pub const W_SLEEP: u64 = 2
 pub const W_FUTEX: u64 = 3
 pub const W_TIMED: u64 = 4
 pub const W_TIMED_REWOUND: u64 = 5
-/// px48: `rt_sigsuspend`: -EINTR in the frame, and the mask it replaced
-/// put back by the handler's frame (px49: a thread out of it with no
+/// pax#72: `rt_sigsuspend`: -EINTR in the frame, and the mask it replaced
+/// put back by the handler's frame (pax#77: a thread out of it with no
 /// handler run waits again, `resuspend`).
 pub const W_SUSPEND: u64 = 6
 
@@ -430,28 +430,28 @@ const GUARD: u64 = 49152 // its low part, never mapped
 const STACK: u64 = 16384 // its high part, mapped
 const PAGE: u64 = 4096
 const PAGES: u64 = 4
-const PROC_AREA: u64 = 49152 // px12: a process area's bytes (px62: 192 mapping records and mremap's census after px34's words; 40960 since px34's 1024 descriptors and 256 reservations, 8192 before, 4096 before px24, 2048 before px14); px126: mapped from frames, no longer boot/sched.S's pax_procs
-const AREAS: u64 = 0xffffd04000000000 // px126: PML4 slot 416's second region, the process areas
-const ASPAN: u64 = 65536 // px126: each slot's span there: the area's 48 KiB, then 16 KiB never mapped
+const PROC_AREA: u64 = 49152 // pax#15: a process area's bytes (pax#130: 192 mapping records and mremap's census after pax#37's words; 40960 since pax#37's 1024 descriptors and 256 reservations, 8192 before, 4096 before pax#31, 2048 before pax#17); pax#361: mapped from frames, no longer boot/sched.S's pax_procs
+const AREAS: u64 = 0xffffd04000000000 // pax#361: PML4 slot 416's second region, the process areas
+const ASPAN: u64 = 65536 // pax#361: each slot's span there: the area's 48 KiB, then 16 KiB never mapped
 const APAGES: u64 = 12 // PROC_AREA / PAGE
-const CHUNK: u64 = 2097152 // px126: what one page table maps
-const HINTS: u64 = 4096 // px126: pax_pid_hint's words
-const W_AREA: u64 = 0 // px126: slot word: 1 while the slot has its process area mapped
-const W_MARK: u64 = 1 // px126: slot word: process_ends' mark on a child whose group it may orphan
-const W_KEYS: u64 = 2 // px159: slot word: the key buckets its system call looked at (`wait_key`), what it waits on in PIPE
-const W_CPU: u64 = 3 // px166: slot word: the processor running it, its index + 1; 0 while it runs nowhere (`run_next`)
-const SLOT_WORDS: u64 = 4 // px166: boot/sched.S's pax_slot_words a slot (three since px159, two before)
-const OLD_MAX: u64 = 64 // px166 (step 5b): boot/sched.S's pax_old_spaces: spaces execs left while another CR3 held them (kernel/smp's MAX)
+const CHUNK: u64 = 2097152 // pax#361: what one page table maps
+const HINTS: u64 = 4096 // pax#361: pax_pid_hint's words
+const W_AREA: u64 = 0 // pax#361: slot word: 1 while the slot has its process area mapped
+const W_MARK: u64 = 1 // pax#361: slot word: process_ends' mark on a child whose group it may orphan
+const W_KEYS: u64 = 2 // pax#475: slot word: the key buckets its system call looked at (`wait_key`), what it waits on in PIPE
+const W_CPU: u64 = 3 // pax#548: slot word: the processor running it, its index + 1; 0 while it runs nowhere (`run_next`)
+const SLOT_WORDS: u64 = 4 // pax#548: boot/sched.S's pax_slot_words a slot (three since pax#475, two before)
+const OLD_MAX: u64 = 64 // pax#548 (step 5b): boot/sched.S's pax_old_spaces: spaces execs left while another CR3 held them (kernel/smp's MAX)
 const NEVER: u64 = 0xffffffffffffffff
-const FS_BASE: u64 = 0xc0000100 // px12: IA32_FS_BASE (Intel SDM vol. 4)
+const FS_BASE: u64 = 0xc0000100 // pax#15: IA32_FS_BASE (Intel SDM vol. 4)
 
 const QUANTUM: u64 = 2 // ticks
-// px159: an urgent thread keeps the processor from other urgent threads for
+// pax#475: an urgent thread keeps the processor from other urgent threads for
 // this much of its run at most (`shielded`), then is preempted as any thread
 // is: a thread a pipe woke may go on to compute for a quantum.
 const URGENT_RUN_NS: u64 = 1000000
 
-/// The `prog` an ELF process carries (px10): past every kernel/user
+/// The `prog` an ELF process carries (pax#13): past every kernel/user
 /// blob's number + 1.
 pub const ELF_PROG: u64 = 0x100
 
@@ -460,7 +460,7 @@ pub const ELF_PROG: u64 = 0x100
 const FRAME_WORDS: u64 = 22
 const W_R13: u64 = 2
 const W_R12: u64 = 3
-const W_RAX: u64 = 14 // px14: a system call's result
+const W_RAX: u64 = 14 // pax#17: a system call's result
 const W_RIP: u64 = 17
 const W_CS: u64 = 18
 const W_RFLAGS: u64 = 19
@@ -480,55 +480,55 @@ const RFLAGS_IF: u64 = 0x202 // IF and the always-one bit 1
 // never forwarded or merged ([mem.unsafe.volatile]), so each read here
 // is the word as it is now.
 const S_STARTED: u64 = 0
-// px161: word 1, the running thread's slot, is each processor's record's
+// pax#484: word 1, the running thread's slot, is each processor's record's
 // (kernel/percpu's CURRENT, read through GS): `cur`, `run_next`, `start`.
 const S_HEAD: u64 = 2 // slot + 1; 0 when the queue is empty
 const S_TAIL: u64 = 3
-// px166: words 4 and 19, the tick and the TSC the running thread was
+// pax#548: words 4 and 19, the tick and the TSC the running thread was
 // switched in at, are each processor's record's (kernel/percpu's SLICE and
 // IN_TSC): `slice`, `in_tsc`.
 const S_NEXT_ID: u64 = 5
 const S_LIVE: u64 = 6 // created threads not yet exited
 const S_WAITER: u64 = 7 // slot + 1 of the thread in wait_all; 0 none
 const S_PML4: u64 = 8
-const S_NEXT_PID: u64 = 9 // px14: the next Linux pid (1 first)
-const S_FLOOR: u64 = 10 // px22: the live count the waiter waits for (0: `wait_all`'s)
-const S_FSEQ: u64 = 11 // px26: the next futex waiter's place in line
-const S_THREADS: u64 = 12 // px26: threads made by clone since boot
-const S_SIGNALS: u64 = 13 // px26: signals delivered to a handler since boot
-const S_TTY_ON: u64 = 14 // px48: 1 once the console is a terminal (kernel/console's `start`)
-// words 15 and 16 were px48's console session and foreground group; px111
+const S_NEXT_PID: u64 = 9 // pax#17: the next Linux pid (1 first)
+const S_FLOOR: u64 = 10 // pax#25: the live count the waiter waits for (0: `wait_all`'s)
+const S_FSEQ: u64 = 11 // pax#28: the next futex waiter's place in line
+const S_THREADS: u64 = 12 // pax#28: threads made by clone since boot
+const S_SIGNALS: u64 = 13 // pax#28: signals delivered to a handler since boot
+const S_TTY_ON: u64 = 14 // pax#72: 1 once the console is a terminal (kernel/console's `start`)
+// words 15 and 16 were pax#72's console session and foreground group; pax#342
 // keeps every terminal's in boot/console.S's pax_tty_table (`tsid`, `tpgrp`).
-const S_WAITPID: u64 = 17 // px67: the pid whose end also readies the waiter (`wait_pid_or_down`); 0 none
-const S_ENDING: u64 = 18 // px67: 1 once the end has begun (kmain_console): pid 1 takes signals as any process does
-const S_TSC0: u64 = 20 // px88: the TSC at `start` (0: not taken)
-const S_NS0: u64 = 21 // px88: kernel/clock's nanoseconds at `start`
-const S_TICK0: u64 = 22 // px88: the tick at `start`
-const S_MULT: u64 = 23 // px88: nanoseconds per TSC cycle, times 2^24, once calibrated (0: not yet)
+const S_WAITPID: u64 = 17 // pax#149: the pid whose end also readies the waiter (`wait_pid_or_down`); 0 none
+const S_ENDING: u64 = 18 // pax#149: 1 once the end has begun (kmain_console): pid 1 takes signals as any process does
+const S_TSC0: u64 = 20 // pax#275: the TSC at `start` (0: not taken)
+const S_NS0: u64 = 21 // pax#275: kernel/clock's nanoseconds at `start`
+const S_TICK0: u64 = 22 // pax#275: the tick at `start`
+const S_MULT: u64 = 23 // pax#275: nanoseconds per TSC cycle, times 2^24, once calibrated (0: not yet)
 const BITMAP_WORDS: u64 = 16 // one bit per slot, across all 1024 slots
 const B_URGENT: u64 = 0 // first complete bitmap
 const B_QUEUED: u64 = 16 // second complete bitmap
-const S_NETD: u64 = 25 // px131: slot + 1 of the network thread (the one that waits in `block_net`); 0 none yet
-const S_STARVE: u64 = 27 // px131e: the tick since which the queue's threads that are not urgent have waited with none of them run
-const S_TOP: u64 = 28 // px126: one past the highest slot that is not free; every walk stops there
-const S_WAKE_AT: u64 = 29 // px126: no waiting thread's deadline falls before this tick (NEVER: none has one)
-const S_REFUSED: u64 = 30 // px126: clones refused for want of a slot since one was last found free
-const S_NPROC_REFUSED: u64 = 31 // px126: clones refused at a user's RLIMIT_NPROC since a slot was last taken
+const S_NETD: u64 = 25 // pax#406: slot + 1 of the network thread (the one that waits in `block_net`); 0 none yet
+const S_STARVE: u64 = 27 // pax#434: the tick since which the queue's threads that are not urgent have waited with none of them run
+const S_TOP: u64 = 28 // pax#361: one past the highest slot that is not free; every walk stops there
+const S_WAKE_AT: u64 = 29 // pax#361: no waiting thread's deadline falls before this tick (NEVER: none has one)
+const S_REFUSED: u64 = 30 // pax#361: clones refused for want of a slot since one was last found free
+const S_NPROC_REFUSED: u64 = 31 // pax#361: clones refused at a user's RLIMIT_NPROC since a slot was last taken
 
-// px88: the process area's usage words (kernel/sched's; words 6084-6093
+// pax#275: the process area's usage words (kernel/sched's; words 6084-6093
 // of the 6144, past kernel/vm's last, 6083): the process's own sums,
 // then those of its children reaped by a wait.
 const A_RU: u64 = 6084
-// px115: the process's start, proc_pid_stat(5)'s starttime: the tick
+// pax#337: the process's start, proc_pid_stat(5)'s starttime: the tick
 // (100 Hz, the clock ticks of sysconf(_SC_CLK_TCK); CLOCK_MONOTONIC's
 // base) it was made at, word 6094, past the usage words. A fork's child
 // takes the tick of its fork (`clone_current`), a process the kernel
 // starts the tick of its start (`start_thread`); exec keeps it.
 const A_BORN: u64 = 6094
-// px166 (stage 3a, unit 2): the mm word of the space this area's process owns, word 6095 (notes/smp-mm-lock.md):
+// pax#589 (stage 3a, unit 2): the mm word of the space this area's process owns, word 6095 (notes/smp-mm-lock.md):
 // its page tables and the vm words of every area whose calls use that space are written holding it
 const A_MM: u64 = 6095
-// px166 (stage 3a, unit 2, amendment 13): the reservation of that word's next memory call entry, word 6096: the
+// pax#589 (stage 3a, unit 2, amendment 13): the reservation of that word's next memory call entry, word 6096: the
 // reserving thread's (tid << 12) | (slot + 1), 0 for none. `mm_try` alone reads and writes it, under the kernel lock;
 // every other take ignores it
 const A_MMNEXT: u64 = 6096
@@ -575,7 +575,7 @@ fn put_field(s: u64, off: int, v: u64) {
 }
 
 /// Scheduler word `i` (S_*), read volatile (#598).
-/// px166: whether the running thread `c` was ended in place, while it ran,
+/// pax#548: whether the running thread `c` was ended in place, while it ran,
 /// by another processor's exit_group or exec (`end_others` marks it DEAD):
 /// `preempt` and `kick` switch it off and never queue it again
 /// (tests/mpx6-smp's SMP-DEAD).
@@ -583,7 +583,7 @@ fn ended_in_place(c: u64) -> bool {
     field(c, offset_of(Thread, state)) == DEAD
 }
 
-/// px166: whether the running thread `c` holds a state other than RUNNING
+/// pax#548: whether the running thread `c` holds a state other than RUNNING
 /// and DEAD, which only another processor could have written while it ran.
 /// None does: every write of another thread's state is to one that runs
 /// nowhere, DEAD's (`end_others`, `exec_alone`) excepted, and a group
@@ -600,7 +600,7 @@ fn written_from_afar(c: u64) -> bool {
     st != RUNNING && st != DEAD
 }
 
-/// px166: whether the running `c` must leave this processor at this tick or
+/// pax#548: whether the running `c` must leave this processor at this tick or
 /// RESCHED whatever the queue holds: ended in place (DEAD). `preempt` and
 /// `kick` test it before their returns for an empty queue and an unspent
 /// quantum: on a processor with nothing it may take, those returns resumed
@@ -615,14 +615,14 @@ fn must_leave(c: u64) -> bool {
     !idle(c) && (ended_in_place(c) || written_from_afar(c))
 }
 
-/// px166 (step 5a): kernel/interrupts' door, before a system call or a
+/// pax#548 (step 5a): kernel/interrupts' door, before a system call or a
 /// ring-3 fault is routed: the running thread was ended in place.
 pub fn ended_here() -> bool {
     let c = cur()
     !idle(c) && (ended_in_place(c) || written_from_afar(c))
 }
 
-/// px166 (step 5a): the running thread, ended in place, switched off at
+/// pax#548 (step 5a): the running thread, ended in place, switched off at
 /// once (its frame `f` kept for nothing: it never runs again); the frame of
 /// what this processor runs next.
 pub fn leave_ended(f: u64) -> u64 {
@@ -630,7 +630,7 @@ pub fn leave_ended(f: u64) -> u64 {
     run_next()
 }
 
-/// px166: the signal counts /proc/pax-cpus prints (`signals …`), for
+/// pax#548: the signal counts /proc/pax-cpus prints (`signals …`), for
 /// tests/mpx6-smp's sleeper: a raise that set its signal's pending bit
 /// (`sig_set`), one that found the bit set already and so merged into the
 /// signal pending (`sig_merged`), a signal taken (`sig_taken`), and a
@@ -641,13 +641,13 @@ var sig_merged: u64 = 0
 var sig_taken: u64 = 0
 var sleep_pending: u64 = 0
 
-/// px166: the four signal counts: (set, merged, taken, sleeps with one pending).
+/// pax#548: the four signal counts: (set, merged, taken, sleeps with one pending).
 pub fn signal_counts() -> (u64, u64, u64, u64) {
     // # Safety: the module's own `var`s, written under the kernel lock; a report.
     unsafe { (sig_set, sig_merged, sig_taken, sleep_pending) }
 }
 
-/// px166: count a raise of `sig` into the pending word `w` (`signal_counts`).
+/// pax#548: count a raise of `sig` into the pending word `w` (`signal_counts`).
 fn count_raise(w: u64, sig: u64) {
     // # Safety: as `signal_counts`; the caller holds the kernel lock.
     unsafe {
@@ -655,7 +655,7 @@ fn count_raise(w: u64, sig: u64) {
     }
 }
 
-/// px166: the departure rule. Slot `s`, DEAD, is still another processor's
+/// pax#548: the departure rule. Slot `s`, DEAD, is still another processor's
 /// to run on (its W_CPU), or its space (a process's, `owns`) is still in
 /// another processor's CR3 (a thread of it running there: kernel/tlb's
 /// LOADED_CR3), or a thread that leads from it is (`follower_on`): that
@@ -684,7 +684,7 @@ fn departure(s: u64) -> u64 {
     k
 }
 
-/// px166: a DEAD thread that leads from slot `l` and is still current on
+/// pax#548: a DEAD thread that leads from slot `l` and is still current on
 /// another processor: that processor's index + 1, else 0. Its switch-off
 /// there charges its last slice to `l`'s area (`account`, `proc_area`), so
 /// `l` is not collected, and its area and slot not let go, until it has
@@ -709,7 +709,7 @@ fn follower_on(l: u64) -> u64 {
 }
 
 fn sv(i: u64) -> u64 {
-    // # Safety: i < 32, inside boot/sched.S's 256-byte pax_sched_state (px48; 128 before).
+    // # Safety: i < 32, inside boot/sched.S's 256-byte pax_sched_state (pax#72; 128 before).
     unsafe { ((pax_sched_state as u64 + i * 8) as *u64).read_volatile() }
 }
 
@@ -764,35 +764,35 @@ fn clear_masks() {
 }
 
 fn cur() -> u64 {
-    percpu.current() // #598: reread after every switch; px161: this processor's
+    percpu.current() // #598: reread after every switch; pax#484: this processor's
 }
 
-/// px166: whether `c` is an idle context: CPU 0's idle thread (slot 1) or
+/// pax#548: whether `c` is an idle context: CPU 0's idle thread (slot 1) or
 /// an application processor's idle loop (no slot: kernel/percpu's
 /// IDLE_SLOT, never a field's index).
 fn idle(c: u64) -> bool {
     c == IDLE || c == percpu.IDLE_SLOT
 }
 
-/// px166: this processor's idle context: slot 1 on CPU 0, its idle loop
+/// pax#548: this processor's idle context: slot 1 on CPU 0, its idle loop
 /// on another.
 fn idle_slot() -> u64 {
     if percpu.index() == 0 { IDLE } else { percpu.IDLE_SLOT }
 }
 
-/// px166: whether this processor runs its idle context (a frame returned
+/// pax#548: whether this processor runs its idle context (a frame returned
 /// to it gives the kernel lock back, kernel/user's `hand_back`).
 pub fn idle_now() -> bool {
     idle(cur())
 }
 
-/// px166: whether a processor's CURRENT `c` is an idle context, which
+/// pax#548: whether a processor's CURRENT `c` is an idle context, which
 /// names no thread (kernel/procfs's /proc/pax-cpus, under the lock).
 pub fn idle_context(c: u64) -> bool {
     idle(c)
 }
 
-/// px166: this processor's tick count, the quantum's clock: CPU 0's is
+/// pax#548: this processor's tick count, the quantum's clock: CPU 0's is
 /// kernel/timer's, the count the kernel keeps time by; an application
 /// processor's is its record's TICKS, its own timer's. A kernel thread
 /// holds the kernel lock while it runs, so while one runs on an
@@ -803,7 +803,7 @@ fn my_ticks() -> u64 {
     if percpu.index() == 0 { timer.ticks() } else { percpu.get(percpu.mine(), percpu.TICKS) }
 }
 
-/// px166: the tick (`my_ticks`) this processor's running thread was
+/// pax#548: the tick (`my_ticks`) this processor's running thread was
 /// switched in at (its record's SLICE: the quantum's start).
 fn slice() -> u64 {
     percpu.get(percpu.mine(), percpu.SLICE)
@@ -813,8 +813,8 @@ fn put_slice(t: u64) {
     percpu.put(percpu.mine(), percpu.SLICE, t)
 }
 
-/// px166: the TSC this processor's running thread was switched in at (its
-/// record's IN_TSC; px88's S_IN_TSC before): `account` subtracts reads of
+/// pax#548: the TSC this processor's running thread was switched in at (its
+/// record's IN_TSC; pax#275's S_IN_TSC before): `account` subtracts reads of
 /// one processor's TSC only.
 fn in_tsc() -> u64 {
     percpu.get(percpu.mine(), percpu.IN_TSC)
@@ -825,7 +825,7 @@ fn put_in_tsc(t: u64) {
 }
 
 /// px131: kernel/latency's scheduler point for `c`, the running slot.
-/// px166: CPU 0's instrument alone, as boot/isr.S's open and close are
+/// pax#548: CPU 0's instrument alone, as boot/isr.S's open and close are
 /// (on CPU 0, `c` is a slot, never IDLE_SLOT).
 fn point(f: u64, c: u64) {
     if percpu.index() == 0 {
@@ -833,7 +833,7 @@ fn point(f: u64, c: u64) {
     }
 }
 
-/// px166: `c` switched out at frame `f`: its record's frame, or, for an
+/// pax#548: `c` switched out at frame `f`: its record's frame, or, for an
 /// application processor's idle loop, this processor's IDLE_FRAME.
 fn save_frame(c: u64, f: u64) {
     if c == percpu.IDLE_SLOT {
@@ -843,7 +843,7 @@ fn save_frame(c: u64, f: u64) {
     }
 }
 
-/// px166: the frame `s` resumes from, taken (0 left in its place).
+/// pax#548: the frame `s` resumes from, taken (0 left in its place).
 fn take_frame(s: u64) -> u64 {
     if s == percpu.IDLE_SLOT {
         let r = percpu.mine()
@@ -859,7 +859,7 @@ fn take_frame(s: u64) -> u64 {
     f
 }
 
-/// px166: the runtime's ambient slot into the running thread's record,
+/// pax#548: the runtime's ambient slot into the running thread's record,
 /// before kernel/klock's `leave`: another processor may take the lock and
 /// move the one slot before this one comes back. IF is clear. An
 /// application processor's idle loop has none (it allocates nothing).
@@ -870,7 +870,7 @@ pub fn ambient_park() {
     }
 }
 
-/// px166: the running thread's ambient region back into the runtime's
+/// pax#548: the running thread's ambient region back into the runtime's
 /// slot, after a fresh kernel/klock `enter` (the root, 0, for an
 /// application processor's idle loop). IF is clear.
 pub fn ambient_resume() {
@@ -878,7 +878,7 @@ pub fn ambient_resume() {
     heap.set_ambient(if c == percpu.IDLE_SLOT { 0 } else { field(c, offset_of(Thread, amb)) })
 }
 
-/// px166: on the way out of the kernel with the lock about to be given
+/// pax#548: on the way out of the kernel with the lock about to be given
 /// back (kernel/user's `hand_back`): while the queue holds a thread it may
 /// take (`eligible`'s rule), the lowest-numbered other processor that runs threads, is idle and has no
 /// RESCHED in flight (its record's POKED) is sent one (kernel/smp's
@@ -892,7 +892,7 @@ pub fn share() {
     }
     let me = percpu.index()
     let bound = smp.bound()
-    // px166: an application processor is sent one only for a thread of a
+    // pax#548: an application processor is sent one only for a thread of a
     // process (kernel threads are CPU 0's).
     let process = first_process_thread() != 0
     var i: u64 = 0
@@ -908,20 +908,20 @@ pub fn share() {
     }
 }
 
-/// px126: one past the highest slot that is not free: every slot from
+/// pax#361: one past the highest slot that is not free: every slot from
 /// here on is free, so a walk stops here.
 pub fn top() -> u64 {
     sv(S_TOP)
 }
 
-/// px126: slot `s` is being taken: the high water covers it.
+/// pax#361: slot `s` is being taken: the high water covers it.
 fn raise_top(s: u64) {
     if s + 1 > sv(S_TOP) {
         put_sv(S_TOP, s + 1)
     }
 }
 
-/// px126: the high water lowered past the free slots at its top.
+/// pax#361: the high water lowered past the free slots at its top.
 fn lower_top() {
     var t = sv(S_TOP)
     while t > FIRST && field(t - 1, offset_of(Thread, state)) == FREE {
@@ -930,7 +930,7 @@ fn lower_top() {
     put_sv(S_TOP, t)
 }
 
-/// px126: slot `s`'s scheduler word `i` (W_AREA, W_MARK; px159: W_KEYS).
+/// pax#361: slot `s`'s scheduler word `i` (W_AREA, W_MARK; pax#475: W_KEYS).
 fn slot_word(s: u64, i: u64) -> u64 {
     // # Safety: s < SLOTS, i < SLOT_WORDS: inside boot/sched.S's pax_slot_words.
     unsafe { ((pax_slot_words as u64 + (s * SLOT_WORDS + i) * 8) as *u64).read_volatile() }
@@ -941,7 +941,7 @@ fn put_slot_word(s: u64, i: u64, v: u64) {
     unsafe { ((pax_slot_words as u64 + (s * SLOT_WORDS + i) * 8) as *u64).write_volatile(v) }
 }
 
-/// px126: pid (or tid) `p` now names slot `s`.
+/// pax#361: pid (or tid) `p` now names slot `s`.
 fn hint_put(p: u64, s: u64) {
     if p != 0 {
         // # Safety: p % HINTS < HINTS, inside boot/sched.S's pax_pid_hint.
@@ -949,7 +949,7 @@ fn hint_put(p: u64, s: u64) {
     }
 }
 
-/// px126: the slot pid (or tid) `p` named when it was last given, if
+/// pax#361: the slot pid (or tid) `p` named when it was last given, if
 /// that slot still holds it (a pid is in one slot's `pid` at a time);
 /// SLOTS when the hint has nothing to say and a walk must decide.
 fn hinted(p: u64) -> u64 {
@@ -978,7 +978,7 @@ fn enqueue(s: u64) {
         put_field(t - 1, offset_of(Thread, next), s + 1)
     }
     put_sv(S_TAIL, s + 1)
-    // px131e: the first thread that is not urgent to wait starts the wait
+    // pax#434: the first thread that is not urgent to wait starts the wait
     // that bounds urgency (`starved`)
     if !normal_waits() {
         put_sv(S_STARVE, timer.ticks())
@@ -986,7 +986,7 @@ fn enqueue(s: u64) {
     mask_set(B_QUEUED, s)
 }
 
-/// px131: put slot `s` at the queue's head.
+/// pax#406: put slot `s` at the queue's head.
 fn enqueue_front(s: u64) {
     let h = sv(S_HEAD) // #598
     put_field(s, offset_of(Thread, next), h)
@@ -994,17 +994,17 @@ fn enqueue_front(s: u64) {
     if h == 0 {
         put_sv(S_TAIL, s + 1)
     }
-    mask_set(B_QUEUED, s) // px131e
+    mask_set(B_QUEUED, s) // pax#434
 }
 
-/// px131e: a thread that is not urgent has waited in the queue a quantum
+/// pax#434: a thread that is not urgent has waited in the queue a quantum
 /// with none of its kind run: urgency yields to it (`wake_urgent` joins the
 /// tail, `urgent_waits` is false) until one of them runs.
 fn starved() -> bool {
     normal_waits() && timer.ticks() - sv(S_STARVE) >= QUANTUM
 }
 
-/// px131: make slot `s` ready at the queue's head, marked urgent: woken by
+/// pax#406: make slot `s` ready at the queue's head, marked urgent: woken by
 /// a device's work (the network thread by its device's interrupt, what the
 /// network thread delivers to, a console reader by a key), so `kick` runs
 /// it at once where the tick could preempt. Before, it went to the tail and
@@ -1014,23 +1014,23 @@ fn starved() -> bool {
 fn wake_urgent(s: u64) {
     put_field(s, offset_of(Thread, state), READY)
     if starved() {
-        enqueue(s) // px131e: a thread that is not urgent has waited a quantum; this one waits its turn
+        enqueue(s) // pax#434: a thread that is not urgent has waited a quantum; this one waits its turn
         return
     }
     enqueue_front(s)
     mask_set(B_URGENT, s)
 }
 
-/// px131: the queue's head is a thread a device's work woke and `c`, the
+/// pax#406: the queue's head is a thread a device's work woke and `c`, the
 /// running thread, is not one (`kick` and `preempt` switch to it at once).
-/// px159: or `c` is one that has run past its shield (`shielded`).
+/// pax#475: or `c` is one that has run past its shield (`shielded`).
 fn urgent_waits(c: u64) -> bool {
-    let h = eligible() // #598; px166: the thread this processor would take
-    h != 0 && mask_has(B_URGENT, h - 1) && !(mask_has(B_URGENT, c) && shielded()) && !starved() // px131e
+    let h = eligible() // #598; pax#548: the thread this processor would take
+    h != 0 && mask_has(B_URGENT, h - 1) && !(mask_has(B_URGENT, c) && shielded()) && !starved() // pax#434
 }
 
-/// px159: the running thread, urgent, has run less than URGENT_RUN_NS since
-/// it was switched in (px88's TSC at the switch, `in_tsc`); before the
+/// pax#475: the running thread, urgent, has run less than URGENT_RUN_NS since
+/// it was switched in (pax#275's TSC at the switch, `in_tsc`); before the
 /// TSC's rate is known, while the tick it started in lasts. Since a pipe's,
 /// a socket's and a pty's readers are woken urgent (`wake_obj`), a thread
 /// that then computes (a language server woken by an edit) would otherwise
@@ -1057,15 +1057,15 @@ fn dequeue() -> u64 {
     if n == 0 {
         put_sv(S_TAIL, 0)
     }
-    mask_clear(B_QUEUED, s) // px131e
+    mask_clear(B_QUEUED, s) // pax#434
     s + 1
 }
 
-/// Make every sleeper whose tick has come ready, in slot order. px130:
+/// Make every sleeper whose tick has come ready, in slot order. pax#397:
 /// and, when a kernel line came while a reader of the log waited
 /// (kernel/kmsg's `take_due`), every thread waiting on a pipe, which
 /// runs its call again (a reader of /dev/kmsg or syslog(2) among them).
-/// Make every sleeper whose tick has come ready, in slot order. px126:
+/// Make every sleeper whose tick has come ready, in slot order. pax#361:
 /// nothing to do, and no walk, before `S_WAKE_AT`'s tick; a walk sets it
 /// to the earliest deadline still to come.
 fn wake_sleepers() {
@@ -1081,9 +1081,9 @@ fn wake_sleepers() {
     while s < top() {
         let st = field(s, offset_of(Thread, state))
         let at = field(s, offset_of(Thread, wake))
-        // px22: a pipe or socket wait with a deadline (`at` not 0) ends
+        // pax#25: a pipe or socket wait with a deadline (`at` not 0) ends
         // at its tick too.
-        // px26: and a futex wait with one (its -ETIMEDOUT is in its frame).
+        // pax#28: and a futex wait with one (its -ETIMEDOUT is in its frame).
         if st == SLEEPING || ((st == PIPE || st == FUTEX) && at != 0) {
             if at <= now {
                 if st != PIPE {
@@ -1110,7 +1110,7 @@ fn wake_sleepers() {
     put_sv(S_WAKE_AT, next)
 }
 
-/// px126: thread `c` waits until tick `at` (`sleeps`: a sleep, which
+/// pax#361: thread `c` waits until tick `at` (`sleeps`: a sleep, which
 /// `at` 0 ends at once; otherwise a pipe's or a futex's wait, which `at`
 /// 0 leaves with no deadline): its word, and `S_WAKE_AT` no later.
 fn set_wake(c: u64, at: u64, sleeps: bool) {
@@ -1121,10 +1121,10 @@ fn set_wake(c: u64, at: u64, sleeps: bool) {
 }
 
 /// Slot `s`'s address space made live, and its kernel stack's top made
-/// the stack ring 3 enters on (px09): the TSS's RSP0 and SYSCALL's stack
+/// the stack ring 3 enters on (pax#12): the TSS's RSP0 and SYSCALL's stack
 /// word. IF clear (a handler, or `pax_switch`'s path).
 fn enter_space(s: u64) {
-    // px166: an application processor's idle loop runs on the kernel's
+    // pax#548: an application processor's idle loop runs on the kernel's
     // PML4: a process whose thread it ran may end and its tables be freed
     // while it sleeps.
     if s == percpu.IDLE_SLOT {
@@ -1147,24 +1147,24 @@ fn enter_space(s: u64) {
     let hi = field(s, offset_of(Thread, stack_hi))
     if hi != 0 {
         gdt.set_rsp0(hi)
-        percpu.set_kstack(hi) // px161: this processor's record (pax_syscall_state word 0 before)
+        percpu.set_kstack(hi) // pax#484: this processor's record (pax_syscall_state word 0 before)
     }
 }
 
-/// px131: slot `s` as kernel/latency names a thread: its pid, or its
+/// pax#399: slot `s` as kernel/latency names a thread: its pid, or its
 /// slot with bit 32 set for a kernel thread.
 fn who(s: u64) -> u64 {
     let p = field(s, offset_of(Thread, pid))
     if p != 0 { p } else { s | 0x100000000 }
 }
 
-/// px166: whether slot `s` is a kernel thread (no program: `prog` 0;
+/// pax#548: whether slot `s` is a kernel thread (no program: `prog` 0;
 /// kmain's slot 0, the network's, the flusher's, xHCI's).
 fn kernel_thread(s: u64) -> bool {
     field(s, offset_of(Thread, prog)) == 0
 }
 
-/// px166: the first thread of a process in the queue (slot + 1; 0 none).
+/// pax#548: the first thread of a process in the queue (slot + 1; 0 none).
 fn first_process_thread() -> u64 {
     var n = sv(S_HEAD) // #598
     while n != 0 && kernel_thread(n - 1) {
@@ -1173,14 +1173,14 @@ fn first_process_thread() -> u64 {
     n
 }
 
-/// px166: the queued thread this processor would take next (slot + 1; 0
+/// pax#548: the queued thread this processor would take next (slot + 1; 0
 /// none): the head on CPU 0; on another, the first thread of a process,
 /// kernel threads left in the queue for CPU 0.
 fn eligible() -> u64 {
     if percpu.index() == 0 { sv(S_HEAD) } else { first_process_thread() }
 }
 
-/// px166: queued slot + 1 `n` removed, wherever it stands: `dequeue` for
+/// pax#548: queued slot + 1 `n` removed, wherever it stands: `dequeue` for
 /// the head; behind it, unlinked from the thread before it (its urgent
 /// mark kept: it is about to run, as a head's is).
 fn take_out(n: u64) {
@@ -1200,10 +1200,10 @@ fn take_out(n: u64) {
     if after == 0 {
         put_sv(S_TAIL, p)
     }
-    mask_clear(B_QUEUED, n - 1) // px131e
+    mask_clear(B_QUEUED, n - 1) // pax#434
 }
 
-/// px166: the thread this processor takes from the queue (`eligible`),
+/// pax#548: the thread this processor takes from the queue (`eligible`),
 /// removed (slot + 1; 0 none); a slot that a processor still runs is named
 /// and the kernel stops: RUNNING, or its W_CPU not 0 (`run_next` cleared
 /// the outgoing slot's before it asked, so a thread the same processor
@@ -1232,7 +1232,7 @@ fn take_next() -> u64 {
 
 /// Switch in the queue's head (the idle context if it is empty: CPU 0's
 /// idle thread, an application processor's idle loop): count its run,
-/// start its quantum, make its space live, return its frame. px166: on
+/// start its quantum, make its space live, return its frame. pax#548: on
 /// any processor that runs threads, under the kernel lock; the outgoing
 /// slot's W_CPU cleared first, the incoming one's set.
 fn run_next() -> u64 {
@@ -1242,7 +1242,7 @@ fn run_next() -> u64 {
     if real_from {
         put_slot_word(from, W_CPU, 0)
         tell_if_last(from) // pax#616
-        // px166: a DEAD slot the departure rule may have put off (its own,
+        // pax#548: a DEAD slot the departure rule may have put off (its own,
         // its space's or its leader's) is free to go now this processor has
         // left it: its process's parent, if it waits, looks again. Every such
         // switch-off wakes it, not only one marked by a flag: one word for the
@@ -1258,7 +1258,7 @@ fn run_next() -> u64 {
         }
     }
     var n = take_next()
-    // px48: a thread of a stopped process runs nothing: it is parked
+    // pax#72: a thread of a stopped process runs nothing: it is parked
     // (STOPPED), its frame kept, until the process is continued.
     while n != 0 && parks(n - 1) {
         put_field(n - 1, offset_of(Thread, state), STOPPED)
@@ -1266,22 +1266,22 @@ fn run_next() -> u64 {
     }
     let s = if n == 0 { idle_slot() } else { n - 1 }
     let real_s = s != percpu.IDLE_SLOT
-    // px131: the thread leaving has had its urgent turn; the one starting
+    // pax#406: the thread leaving has had its urgent turn; the one starting
     // keeps its mark while it runs, so `kick` gives the CPU to no other
     // urgent thread before it blocks or the tick preempts it
     if real_from {
         mask_clear(B_URGENT, from)
     }
-    // px131e: a thread that is not urgent runs: the wait that bounds urgency
+    // pax#434: a thread that is not urgent runs: the wait that bounds urgency
     // starts again
     if !idle(s) && !mask_has(B_URGENT, s) {
         put_sv(S_STARVE, timer.ticks())
     }
-    account(from, s) // px88
+    account(from, s) // pax#275
     if s != from {
-        fpu.switch(from, s) // px10: a no-op before fpu.start; px166: one side alone for an idle loop
-        // px21a: the ambient region goes with its thread. IF is clear.
-        // px166: an application processor's idle loop has none (the root).
+        fpu.switch(from, s) // pax#13: a no-op before fpu.start; pax#548: one side alone for an idle loop
+        // pax#26: the ambient region goes with its thread. IF is clear.
+        // pax#548: an application processor's idle loop has none (the root).
         if real_from {
             put_field(from, offset_of(Thread, amb), heap.ambient())
         }
@@ -1292,7 +1292,7 @@ fn run_next() -> u64 {
         put_field(s, offset_of(Thread, runs), field(s, offset_of(Thread, runs)) + 1)
         put_slot_word(s, W_CPU, percpu.index() + 1)
         if s != from && !idle(s) && kernel_thread(s) {
-            percpu.count(percpu.KTHREADS) // px166: SMP-PIN's count
+            percpu.count(percpu.KTHREADS) // pax#548: SMP-PIN's count
         }
     }
     percpu.set_current(s)
@@ -1304,7 +1304,7 @@ fn run_next() -> u64 {
 /// The timer's half of a switch (kernel/interrupts, vector 32, after
 /// the tick). Returns the frame to resume: `f` itself, or another
 /// thread's.
-/// px166: on any processor's tick. CPU 0's alone fixes the TSC's rate and
+/// pax#548: on any processor's tick. CPU 0's alone fixes the TSC's rate and
 /// wakes the sleepers; a processor past the cap (kernel/smp's `runs`)
 /// switches nothing; an idle one takes the queue's head at once, its idle
 /// context's frame kept.
@@ -1316,18 +1316,18 @@ pub fn preempt(f: u64) -> u64 {
     point(f, c) // px131: a chance to choose
     if percpu.index() == 0 {
         if sv(S_MULT) == 0 {
-            calibrate() // px88: once, a second of ticks after `start`
+            calibrate() // pax#275: once, a second of ticks after `start`
         }
         wake_sleepers()
     }
     if !smp.runs_here() {
         return f
     }
-    // px166: a thread that must leave (`must_leave`) is not kept by either
+    // pax#548: a thread that must leave (`must_leave`) is not kept by either
     // return below.
     let go = must_leave(c)
     // #598: the queue's head is read after wake_sleepers wrote it.
-    // px166: on an application processor, a thread of a process.
+    // pax#548: on an application processor, a thread of a process.
     if !go && eligible() == 0 {
         return f
     }
@@ -1338,7 +1338,7 @@ pub fn preempt(f: u64) -> u64 {
         return f
     }
     save_frame(c, f)
-    // px166: a thread ended in place by another processor (DEAD: exit_group,
+    // pax#548: a thread ended in place by another processor (DEAD: exit_group,
     // exec) is switched off at its tick, never queued again.
     if !idle(c) && !ended_in_place(c) && !written_from_afar(c) {
         put_field(c, offset_of(Thread, state), READY)
@@ -1349,7 +1349,7 @@ pub fn preempt(f: u64) -> u64 {
 
 /// The voluntary half (kernel/interrupts, vector 0x81 from
 /// `pax_switch`): the current thread has set its own state.
-/// px166: on any processor that runs threads (only a thread calls
+/// pax#548: on any processor that runs threads (only a thread calls
 /// `pax_switch`, so `c` is a slot); CPU 0's alone wakes the sleepers.
 pub fn switched(f: u64) -> u64 {
     let c = cur()
@@ -1367,9 +1367,9 @@ pub fn switched(f: u64) -> u64 {
     run_next()
 }
 
-/// Map four fresh frames as slot `s`'s stack; record its bounds. px34:
+/// Map four fresh frames as slot `s`'s stack; record its bounds. pax#37:
 /// false when the frames are not to be had (none kept), so a `clone`
-/// answers -EAGAIN instead of the kernel panicking. px62: each frame is
+/// answers -EAGAIN instead of the kernel panicking. pax#130: each frame is
 /// zeroed first. Frames come back unzeroed, and a stack writes only the
 /// top of its pages, so a frame's old bytes stayed below it for the
 /// thread's life; under TCG a frame that held a program's code kept that
@@ -1379,7 +1379,7 @@ pub fn switched(f: u64) -> u64 {
 fn make_stack(s: u64) -> bool {
     let pml4 = sv(S_PML4)
     let lo = base_of(s) + GUARD
-    // px126: the slot's FPU area comes with its stack (none before
+    // pax#361: the slot's FPU area comes with its stack (none before
     // kernel/fpu's start, or in a kernel that never starts it).
     if !fpu.area_new(s) {
         return false
@@ -1424,14 +1424,14 @@ fn make_stack_or_die(s: u64) {
     }
 }
 
-/// px34: `clone_current`'s and `clone_thread`'s answer when no frame is
+/// pax#37: `clone_current`'s and `clone_thread`'s answer when no frame is
 /// left for the new thread's kernel stack (kernel/process: -EAGAIN).
 pub const NO_STACK: u64 = SLOTS + 1
-/// px126: `clone_current`'s answer when no frame is left for the new
+/// pax#361: `clone_current`'s answer when no frame is left for the new
 /// process's area (kernel/process: -EAGAIN, by name).
 pub const NO_AREA: u64 = SLOTS + 2
 
-/// px126: RLIMIT_NPROC, soft and hard: the threads a real user other
+/// pax#361: RLIMIT_NPROC, soft and hard: the threads a real user other
 /// than root may hold at once (getrlimit(2): Linux's default is half of
 /// threads-max, proc_sys_kernel(5)), half the table, so no user takes
 /// the slots root needs to log in and end what a user started.
@@ -1450,10 +1450,10 @@ fn free_stack(s: u64) {
         frames.free(pa)
         k += 1
     }
-    fpu.area_free(s) // px126: its FPU area goes with it
+    fpu.area_free(s) // pax#361: its FPU area goes with it
 }
 
-/// px126: slot `s`'s process area, twelve zeroed frames mapped at
+/// pax#361: slot `s`'s process area, twelve zeroed frames mapped at
 /// `AREAS + s * ASPAN` (the span's top 16 KiB stays unmapped: an overrun
 /// faults instead of writing the next slot's area). False, nothing kept,
 /// when the frames are not to be had. Thread context, IF clear.
@@ -1493,7 +1493,7 @@ fn make_area(s: u64) -> bool {
     true
 }
 
-/// px126: slot `s`'s process area unmapped and its frames given back,
+/// pax#361: slot `s`'s process area unmapped and its frames given back,
 /// if it has one.
 fn free_area(s: u64) {
     if slot_word(s, W_AREA) == 0 {
@@ -1513,7 +1513,7 @@ fn free_area(s: u64) {
     put_slot_word(s, W_AREA, 0)
 }
 
-/// px126: slot `from`'s process area becomes slot `to`'s, its twelve
+/// pax#361: slot `from`'s process area becomes slot `to`'s, its twelve
 /// frames moved, not copied (`exec_alone`): nothing taken, so nothing
 /// can fail. `to` has none. IF clear.
 fn move_area(from: u64, to: u64) {
@@ -1537,7 +1537,7 @@ fn move_area(from: u64, to: u64) {
     put_slot_word(to, W_AREA, 1)
 }
 
-/// px126: whether slot `s` has a process area (MAIN and a process's
+/// pax#361: whether slot `s` has a process area (MAIN and a process's
 /// leader do; a thread of a group and a kernel thread do not).
 fn has_area(s: u64) -> bool {
     s < SLOTS && slot_word(s, W_AREA) != 0
@@ -1619,8 +1619,8 @@ fn clear(s: u64) {
     put_field(s, offset_of(Thread, wstop), 0)
     put_field(s, offset_of(Thread, wcont), 0)
     put_field(s, offset_of(Thread, ssold), 0)
-    put_field(s, offset_of(Thread, fifo), 0) // px62
-    put_field(s, offset_of(Thread, cpu), 0) // px88
+    put_field(s, offset_of(Thread, fifo), 0) // pax#130
+    put_field(s, offset_of(Thread, cpu), 0) // pax#275
     put_field(s, offset_of(Thread, sys), 0)
     put_field(s, offset_of(Thread, sysin), 0)
     put_field(s, offset_of(Thread, vcs), 0)
@@ -1636,7 +1636,7 @@ fn clear(s: u64) {
         trace_set_dr(s, dr, if dr == 6 { 0xffff0ff0 } else { 0 })
         dr += 1
     }
-    // px126: the area goes (a new process's is mapped zeroed), and the
+    // pax#361: the area goes (a new process's is mapped zeroed), and the
     // high water falls past the free slots at its top.
     free_area(s)
     put_slot_word(s, W_MARK, 0)
@@ -1645,7 +1645,7 @@ fn clear(s: u64) {
     }
 }
 
-/// Slot `s`'s own area, whichever group it is in (px26). px126: mapped
+/// Slot `s`'s own area, whichever group it is in (pax#28). pax#361: mapped
 /// while the slot leads a process (and for MAIN); asked of a slot that
 /// has none, a named panic.
 fn own_area(s: u64) -> u64 {
@@ -1655,8 +1655,8 @@ fn own_area(s: u64) -> u64 {
     AREAS + s * ASPAN
 }
 
-/// Slot `s`'s process area (px12): PROC_AREA bytes, zero for a fresh
-/// process (px126: mapped from frames, `own_area`). px26: the area of the thread's
+/// Slot `s`'s process area (pax#15): PROC_AREA bytes, zero for a fresh
+/// process (pax#361: mapped from frames, `own_area`). pax#28: the area of the thread's
 /// process, which is its leader's slot's — every thread of a group
 /// reads and writes the same descriptors, working directory, break and
 /// signal actions.
@@ -1667,7 +1667,7 @@ pub fn proc_area(s: u64) -> u64 {
     own_area(field(s, offset_of(Thread, lead)))
 }
 
-/// px166 (stage 3a, unit 2): the slot whose area holds the mm word of the
+/// pax#589 (stage 3a, unit 2): the slot whose area holds the mm word of the
 /// space thread `s` runs in: its leader when that leader owns its space
 /// (`owns` 1), else its vparent's leader, followed up the chain (a vfork
 /// child runs in its suspended parent's space and may vfork in turn); 0
@@ -1689,7 +1689,7 @@ fn mm_owner(s: u64) -> u64 {
     0
 }
 
-/// px166 (stage 3a, unit 2): take the mm word of the space thread `s` runs
+/// pax#589 (stage 3a, unit 2): take the mm word of the space thread `s` runs
 /// in, holding the kernel lock (refused by name otherwise: with every mm
 /// take under the kernel lock, at most one processor waits for any mm word
 /// at a time, and no mm holder ever waits for the kernel lock). The word and
@@ -1716,7 +1716,7 @@ pub fn mm_take(s: u64) -> (u64, u64) {
     (w, tlb.lock(w))
 }
 
-/// px166 (stage 3a, unit 2, amendment 13): whether the reservation `r`
+/// pax#589 (stage 3a, unit 2, amendment 13): whether the reservation `r`
 /// names a live thread of the space thread `s` runs in, on a processor: its
 /// slot still holds its thread id, it is neither DEAD nor FREE, it runs in
 /// `s`'s space and it runs somewhere (W_CPU). A thread keeps a reservation
@@ -1736,7 +1736,7 @@ fn mm_next_live(r: u64, s: u64) -> bool {
     field(t, offset_of(Thread, cr3)) == field(s, offset_of(Thread, cr3)) && slot_word(t, W_CPU) != 0
 }
 
-/// px166 (stage 3a, unit 2, amendments 11-13): `mm_take`'s checks for
+/// pax#589 (stage 3a, unit 2, amendments 11-13): `mm_take`'s checks for
 /// kernel/user's memory call entry, with no wait under the kernel lock:
 /// (word, saved, 0, 0, 0) as `mm_take` gives them (taken, nested, or
 /// refused); (word, 0, h, g, 0) when processor h - 1 holds the word, nothing
@@ -1802,13 +1802,13 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
     (w, tlb.lock(w), 0, 0, 0)
 }
 
-/// px166 (stage 3a, unit 2, amendments 11-13): `mm_try_at` for a memory
+/// pax#589 (stage 3a, unit 2, amendments 11-13): `mm_try_at` for a memory
 /// call's entry's tries (kernel/user's `mm_take_entry`).
 pub fn mm_try(s: u64) -> (u64, u64, u64, u64, u64) {
     mm_try_at(s, false)
 }
 
-/// px166 (stage 3a, unit 2, amendment 13): the entry's last take, its
+/// pax#589 (stage 3a, unit 2, amendment 13): the entry's last take, its
 /// rounds spent: the word taken under the kernel lock whatever the
 /// reservation, waiting there if it is busy (the bounded convoy), and its
 /// own reservation cleared.
@@ -1817,7 +1817,7 @@ pub fn mm_take_last(s: u64) -> (u64, u64) {
     (w, saved)
 }
 
-/// px166 (stage 3a, unit 2, amendments 11-13): kernel/user's memory call
+/// pax#589 (stage 3a, unit 2, amendments 11-13): kernel/user's memory call
 /// entry, off the kernel lock and holding no mm word (both refused by name:
 /// a wait under the lock is the convoy this replaces, and a wait holding a
 /// word could close a cycle): wait until processor h - 1, which held the
@@ -1854,7 +1854,7 @@ pub fn mm_wait_free(h: u64, g: u64, t: u64) {
     sync.irq_restore(saved)
 }
 
-/// px166 (stage 3a, unit 2): `mm_take` for the teardowns (an exit's drops,
+/// pax#589 (stage 3a, unit 2): `mm_take` for the teardowns (an exit's drops,
 /// a file's cut of every space): the word taken even when `s` was ended in
 /// place, so the teardown waits for any call still in flight off the kernel
 /// lock; (0, 0) only when no owner's word guards the space.
@@ -1876,7 +1876,7 @@ pub fn mm_take_end(s: u64) -> (u64, u64) {
     (w, tlb.lock(w))
 }
 
-/// px166 (stage 3a, unit 2): the running thread's word for a copy to or
+/// pax#589 (stage 3a, unit 2): the running thread's word for a copy to or
 /// from user memory in the space at `pml4`: (word, saved, go on). A space
 /// other than the live one (an exec's or a fork's, still being built, which
 /// no other thread can reach) needs none; a thread refused the word copies
@@ -1889,7 +1889,7 @@ pub fn mm_take_live(pml4: u64) -> (u64, u64, bool) {
     (w, saved, w != 0)
 }
 
-/// px166 (stage 3a, unit 2): the running thread's area's word given back
+/// pax#589 (stage 3a, unit 2): the running thread's area's word given back
 /// where the area now lies: an exec by a sibling moves the area to the
 /// caller's slot (`move_area`), the word's owner value with it, while the
 /// caller holds it (taken at the old place before the exec ended the
@@ -1912,7 +1912,7 @@ pub fn mm_word_is_leaders(s: u64, w: u64) -> bool {
     has_area(l) && w == own_area(l) + A_MM * 8
 }
 
-/// px166 (stage 3a, unit 2): `mm_take`'s word given back (nothing for a
+/// pax#589 (stage 3a, unit 2): `mm_take`'s word given back (nothing for a
 /// nested take, nor for a refusal).
 pub fn mm_give(w: u64, saved: u64) {
     if w != 0 && saved != MM_NESTED {
@@ -1920,22 +1920,22 @@ pub fn mm_give(w: u64, saved: u64) {
     }
 }
 
-/// Thread `id`'s process area (px12; the id from `create_process`).
+/// Thread `id`'s process area (pax#15; the id from `create_process`).
 pub fn area_of(id: u64) -> u64 {
     proc_area(slot_of(id))
 }
 
-/// The running thread's slot (px12).
+/// The running thread's slot (pax#15).
 pub fn self_slot() -> u64 {
     cur()
 }
 
-/// The running thread's FS base (px12, `arch_prctl(ARCH_GET_FS)`).
+/// The running thread's FS base (pax#15, `arch_prctl(ARCH_GET_FS)`).
 pub fn self_fs() -> u64 {
     field(cur(), offset_of(Thread, fs))
 }
 
-/// Set the running thread's FS base (px12, `arch_prctl(ARCH_SET_FS)`):
+/// Set the running thread's FS base (pax#15, `arch_prctl(ARCH_SET_FS)`):
 /// the record keeps it for every later switch in, and IA32_FS_BASE takes
 /// it now. IF clear (a system call).
 pub fn set_self_fs(v: u64) {
@@ -1945,26 +1945,26 @@ pub fn set_self_fs(v: u64) {
 }
 
 /// Put the running thread to sleep from a system call until tick `wake`
-/// (px12, `clock_nanosleep`): its frame `f` (the result already in its
+/// (pax#15, `clock_nanosleep`): its frame `f` (the result already in its
 /// %rax) is saved, the thread sleeps as `sleep`'s do, and the frame
 /// returned is the next thread's, for the handler to resume. IF clear.
 pub fn sleep_current(f: u64, wake: u64) -> u64 {
     let c = cur()
     if signal_waits() {
         // # Safety: as `signal_counts`; a system call, under the kernel lock.
-        unsafe { sleep_pending += 1 } // px166: the sleeper's instrument
+        unsafe { sleep_pending += 1 } // pax#548: the sleeper's instrument
     }
     put_field(c, offset_of(Thread, frame), f)
     set_wake(c, wake, true)
     put_field(c, offset_of(Thread, state), SLEEPING)
-    put_field(c, offset_of(Thread, rst), W_SLEEP) // px26: a signal ends it with -EINTR
-    trace_finish_frame(c) // px102: a traced call's wait returns directly: its exit stop on resume
+    put_field(c, offset_of(Thread, rst), W_SLEEP) // pax#28: a signal ends it with -EINTR
+    trace_finish_frame(c) // pax#309: a traced call's wait returns directly: its exit stop on resume
     wake_sleepers()
-    wake_if_signalled(c) // px166: a signal raised on its way here ends the wait now
+    wake_if_signalled(c) // pax#548: a signal raised on its way here ends the wait now
     run_next()
 }
 
-/// px26: `sleep_current` for a relative sleep that reports the time left
+/// pax#28: `sleep_current` for a relative sleep that reports the time left
 /// when a signal ends it: `rem` is the user address of the timespec to
 /// write (0 none), kept for kernel/signal (`self_wait`).
 pub fn sleep_current_rem(f: u64, wake: u64, rem: u64) -> u64 {
@@ -1973,7 +1973,7 @@ pub fn sleep_current_rem(f: u64, wake: u64, rem: u64) -> u64 {
 }
 
 /// Put the running thread to wait for console input from a system call
-/// (px13, `read` on the console with nothing ready): its frame `f` is
+/// (pax#16, `read` on the console with nothing ready): its frame `f` is
 /// saved as the caller left it (kernel/user has rewound it to re-run
 /// the `syscall`), the thread waits until `wake_input`, and the frame
 /// returned is the next thread's, for the handler to resume. IF clear.
@@ -1981,27 +1981,27 @@ pub fn block_input(f: u64) -> u64 {
     let c = cur()
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, state), INPUT)
-    put_field(c, offset_of(Thread, rst), W_REWOUND) // px26
+    put_field(c, offset_of(Thread, rst), W_REWOUND) // pax#28
     wake_sleepers()
-    wake_if_signalled(c) // px166: a signal raised on its way here ends the wait now
+    wake_if_signalled(c) // pax#548: a signal raised on its way here ends the wait now
     run_next()
 }
 
-/// Make every thread waiting for console input ready (px13: from the
+/// Make every thread waiting for console input ready (pax#16: from the
 /// console's interrupt, when a read would answer). Returns how many.
 /// IF clear.
 pub fn wake_input() -> u64 {
     var n: u64 = 0
     var s: u64 = FIRST
     while s < top() {
-        // px24: a thread in `poll` or `epoll_wait` may be watching the
-        // console too; it waits as a pipe's reader does (PIPE). px159: one
+        // pax#31: a thread in `poll` or `epoll_wait` may be watching the
+        // console too; it waits as a pipe's reader does (PIPE). pax#475: one
         // whose call looked at the console's input (`wait_key`, KEY_CON),
         // or that waits on every change; the rest are not the console's.
         let st = field(s, offset_of(Thread, state))
         let w = if st == PIPE { slot_word(s, W_KEYS) } else { 0 }
         if st == INPUT || (st == PIPE && (w == KEYS_ALL || w & key_bit(KEY_CON, 0) != 0)) {
-            wake_urgent(s) // px131: a key's reader runs at once
+            wake_urgent(s) // pax#406: a key's reader runs at once
             n += 1
         }
         s += 1
@@ -2009,11 +2009,11 @@ pub fn wake_input() -> u64 {
     n
 }
 
-/// After a device's interrupt (px13): when the idle thread was running
+/// After a device's interrupt (pax#16): when the idle thread was running
 /// and a thread is now ready, switch to it at once rather than at the
-/// next tick; px131: and so when the queue's head is a thread the device's
+/// next tick; pax#406: and so when the queue's head is a thread the device's
 /// work woke (`wake_urgent`) and the running one is not; otherwise resume
-/// `f`. IF clear. px166: and after RESCHED, on any processor that runs
+/// `f`. IF clear. pax#548: and after RESCHED, on any processor that runs
 /// threads (kernel/interrupts): an idle one takes the queue's head.
 pub fn kick(f: u64) -> u64 {
     if sv(S_STARTED) == 0 || !smp.runs_here() {
@@ -2021,8 +2021,8 @@ pub fn kick(f: u64) -> u64 {
     }
     let c = cur()
     point(f, c) // px131: a chance to choose
-    let h = eligible() // #598; px166: what this processor may take
-    // px166: a thread that must leave (`must_leave`), ended in place, is
+    let h = eligible() // #598; pax#548: what this processor may take
+    // pax#548: a thread that must leave (`must_leave`), ended in place, is
     // switched off below even with nothing to take.
     if h == 0 && !must_leave(c) {
         return f
@@ -2031,17 +2031,17 @@ pub fn kick(f: u64) -> u64 {
         save_frame(c, f)
         return run_next()
     }
-    // px131: a thread a device's work woke (`wake_urgent`) runs now: the
+    // pax#406: a thread a device's work woke (`wake_urgent`) runs now: the
     // interrupt landed where the tick could have preempted (it was taken,
     // so IF was set: ring 3, a kernel thread outside its locks), and the
     // running thread goes to the tail as `preempt` would send it.
-    // px166: a thread another processor ended in place (DEAD) is switched
+    // pax#548: a thread another processor ended in place (DEAD) is switched
     // off here, the RESCHED the departure rule sends, never resumed or queued.
     if ended_in_place(c) || written_from_afar(c) {
         save_frame(c, f)
         return run_next()
     }
-    // px166 (step 5a): a thread whose process was stopped while it ran here
+    // pax#548 (step 5a): a thread whose process was stopped while it ran here
     // (`stop_proc`'s RESCHED) goes through `run_next`, which parks it.
     // pax#616: a test kernel's `pax.stoplate` holds such a thread in ring 3 a while, an urgent waiter notwithstanding
     // (never as shipped)
@@ -2071,7 +2071,7 @@ pub fn start(pml4: u64) {
         clear(s)
         s += 1
     }
-    put_sv(S_TOP, FIRST) // px126: MAIN and IDLE sit below every walk's start
+    put_sv(S_TOP, FIRST) // pax#361: MAIN and IDLE sit below every walk's start
     put_sv(S_WAKE_AT, NEVER)
     put_sv(S_REFUSED, 0)
     put_sv(S_STARTED, 0)
@@ -2087,23 +2087,23 @@ pub fn start(pml4: u64) {
     clear_masks()
     put_sv(S_NETD, 0)
     put_sv(S_STARVE, 0)
-    put_slice(timer.ticks()) // px166: CPU 0's record's
-    // px88: the bases the TSC's cycles are converted against.
+    put_slice(timer.ticks()) // pax#548: CPU 0's record's
+    // pax#275: the bases the TSC's cycles are converted against.
     // # Safety: boot/fpu.S's RDTSC, which every x86-64 CPU has.
     let t0 = unsafe { pax_rdtsc() }
     put_sv(S_TSC0, if clock.started() { t0 } else { 0 })
     put_sv(S_NS0, if clock.started() { clock.now_ns() } else { 0 })
     put_sv(S_TICK0, timer.ticks())
     put_sv(S_MULT, 0)
-    put_in_tsc(t0) // px166: CPU 0's record's
+    put_in_tsc(t0) // pax#548: CPU 0's record's
     put_field(MAIN, offset_of(Thread, state), RUNNING)
-    put_slot_word(MAIN, W_CPU, 1) // px166: CPU 0 runs it
+    put_slot_word(MAIN, W_CPU, 1) // pax#548: CPU 0 runs it
     put_field(MAIN, offset_of(Thread, id), 0)
     put_field(MAIN, offset_of(Thread, runs), 1)
-    // px126: every page table the stacks and the areas will need (32
+    // pax#361: every page table the stacks and the areas will need (32
     // each: 1024 slots of 64 KiB), taken now, by mapping a frame at each
     // 2 MiB of both regions and unmapping it, so the first use of a high
-    // slot never takes a table frame nobody gives back (px24 took its
+    // slot never takes a table frame nobody gives back (pax#31 took its
     // second table so, by the last slot's stack).
     tables(pml4, STACKS, SLOTS * SPAN)
     tables(pml4, AREAS, SLOTS * ASPAN)
@@ -2120,7 +2120,7 @@ pub fn start(pml4: u64) {
     sync.irq_restore(saved)
 }
 
-/// px126: the page tables that map [`base`, `base + n`), made now (the
+/// pax#361: the page tables that map [`base`, `base + n`), made now (the
 /// region's every 2 MiB mapped with one frame, then unmapped; the frame
 /// given back, the tables kept).
 fn tables(pml4: u64, base: u64, n: u64) {
@@ -2145,7 +2145,7 @@ fn tables(pml4: u64, base: u64, n: u64) {
 
 /// Reap every dead thread but the running one: its stack unmapped, its
 /// frames freed, its slot free — or, for a process a parent will wait
-/// for (px14), its slot kept as a ZOMBIE holding its pid and status.
+/// for (pax#17), its slot kept as a ZOMBIE holding its pid and status.
 /// IF clear, in thread context or a system call (never on the dead
 /// thread's own stack: it is not the running one).
 fn old_at(i: u64) -> u64 {
@@ -2158,14 +2158,14 @@ fn put_old(i: u64, v: u64) {
     unsafe { ((pax_old_spaces as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
-/// px166 (step 5b): whether space `o` is in another processor's CR3; `all`
+/// pax#548 (step 5b): whether space `o` is in another processor's CR3; `all`
 /// (the boot check's argument alone) answers every space held. An argument,
 /// not a switch: nothing of it outlives the call that passes it.
 fn held(o: u64, all: bool) -> bool {
     all || tlb.user_of(o) != 0
 }
 
-/// px166 (step 5b): every parked space no other processor's CR3 holds any
+/// pax#548 (step 5b): every parked space no other processor's CR3 holds any
 /// more, freed. Every `reap`, and before every park.
 fn reap_olds() {
     reap_olds_as(false)
@@ -2183,7 +2183,7 @@ fn reap_olds_as(all: bool) {
     }
 }
 
-/// px166 (step 5b): exec's rendezvous. The space `old` an exec left is freed
+/// pax#548 (step 5b): exec's rendezvous. The space `old` an exec left is freed
 /// now if no other processor's CR3 holds it; otherwise (a sibling
 /// `end_others` ended in place still runs in it elsewhere, sent a RESCHED by
 /// `reach`) it is parked in pax_old_spaces for `reap`. Nothing waits, and
@@ -2212,7 +2212,7 @@ fn park(c: u64, old: u64, all: bool) {
     panic.fail("sched: more parked spaces than other processors (a kernel bug), slot ", c)
 }
 
-/// px166 (step 5b): the boot's own check that the table parks more than one
+/// pax#548 (step 5b): the boot's own check that the table parks more than one
 /// space at a time (one word a slot, the first form, could not): two fresh
 /// spaces parked as if another processor's CR3 held each (`park`'s `all`,
 /// passed here alone), then both freed by the real test once let go. One
@@ -2248,17 +2248,17 @@ pub fn park_selftest() {
 }
 
 fn reap() {
-    reap_olds() // px166 (step 5b)
+    reap_olds() // pax#548 (step 5b)
     var s: u64 = FIRST
     while s < top() {
         if s != cur() && field(s, offset_of(Thread, state)) == DEAD && departure(s) == 0 {
-            if field(s, offset_of(Thread, stack_lo)) != 0 { // px26: a held leader's went at its own end
+            if field(s, offset_of(Thread, stack_lo)) != 0 { // pax#28: a held leader's went at its own end
                 free_stack(s)
                 put_field(s, offset_of(Thread, stack_lo), 0)
                 put_field(s, offset_of(Thread, stack_hi), 0)
             }
             if field(s, offset_of(Thread, gone)) == 1 && field(s, offset_of(Thread, threads)) > 0 {
-                // px26: a leader whose threads live on keeps its slot
+                // pax#28: a leader whose threads live on keeps its slot
                 // (the pid, the area, the space) until the last has ended.
                 put_field(s, offset_of(Thread, state), HELD)
                 put_field(s, offset_of(Thread, frame), 0)
@@ -2267,8 +2267,8 @@ fn reap() {
             }
             let c = field(s, offset_of(Thread, cr3))
             if c != 0 && field(s, offset_of(Thread, owns)) == 1 {
-                note_rss(own_area(s), paging.user_pages(c)) // px88: its last count, before it goes
-                let _freed = paging.free_user(c) // px09: the user half, its tables, its PML4
+                note_rss(own_area(s), paging.user_pages(c)) // pax#275: its last count, before it goes
+                let _freed = paging.free_user(c) // pax#12: the user half, its tables, its PML4
             }
             if field(s, offset_of(Thread, zombie)) == 1 {
                 put_field(s, offset_of(Thread, state), ZOMBIE)
@@ -2291,7 +2291,7 @@ pub fn create(body: u64, arg: u64) -> u64 {
     start_thread(body, arg, 0, 0)
 }
 
-/// Start a thread in the address space whose PML4 is at `cr3` (px09):
+/// Start a thread in the address space whose PML4 is at `cr3` (pax#12):
 /// `body(prog)` runs in that space from its first instruction (kernel/
 /// user's `pax_user_thread`, which enters ring 3). The space becomes the
 /// thread's: `reap` frees it with the stack. Returns its id.
@@ -2299,7 +2299,7 @@ pub fn create_user(body: u64, prog: u64, cr3: u64) -> u64 {
     start_thread(body, prog, cr3, prog + 1)
 }
 
-/// Start an ELF process (px10): a user thread in the address space at
+/// Start an ELF process (pax#13): a user thread in the address space at
 /// `cr3`, whose body (kernel/user's `pax_user_thread`, given `arg`)
 /// enters ring 3 at `entry` with RSP `usp`, named by the `len` bytes at
 /// `name`. Its `prog` is `ELF_PROG`. Returns its id.
@@ -2325,9 +2325,9 @@ fn start_thread(body: u64, arg: u64, cr3: u64, prog: u64) -> u64 {
     if s == SLOTS {
         panic.fail("sched: no free thread slot, live", live_count())
     }
-    raise_top(s) // px126
+    raise_top(s) // pax#361
     make_stack_or_die(s)
-    // px126: a process the kernel starts has an area of its own; a
+    // pax#361: a process the kernel starts has an area of its own; a
     // kernel thread has none.
     if prog != 0 && !make_area(s) {
         panic.fail("sched: no frame for a process area, slot", s)
@@ -2344,18 +2344,18 @@ fn start_thread(body: u64, arg: u64, cr3: u64, prog: u64) -> u64 {
     put_field(s, offset_of(Thread, prog), prog)
     if prog != 0 {
         let pid = take_pid()
-        put_field(s, offset_of(Thread, pid), pid) // px14: a process, started by the kernel (ppid 0)
-        hint_put(pid, s) // px126
-        put_field(s, offset_of(Thread, tgid), pid) // px26: a group of one, its own leader
+        put_field(s, offset_of(Thread, pid), pid) // pax#17: a process, started by the kernel (ppid 0)
+        hint_put(pid, s) // pax#361
+        put_field(s, offset_of(Thread, tgid), pid) // pax#28: a group of one, its own leader
         put_field(s, offset_of(Thread, threads), 1)
-        // px48: it leads a session and a process group of its own, and
+        // pax#72: it leads a session and a process group of its own, and
         // takes the console as its controlling terminal, its group in the
         // foreground, when the console is a terminal and no session holds
         // it (named: Linux's init is in session 0 with no terminal; this
         // is what a getty or `setsid -c` gives a shell there).
         put_field(s, offset_of(Thread, pgid), pid)
         put_field(s, offset_of(Thread, sid), pid)
-        born_put(own_area(s), timer.ticks()) // px115: its start
+        born_put(own_area(s), timer.ticks()) // pax#337: its start
         if sv(S_TTY_ON) == 1 && tsid(CONSOLE) == 0 {
             set_tsid(CONSOLE, pid)
             set_tpgrp(CONSOLE, pid)
@@ -2369,7 +2369,7 @@ fn start_thread(body: u64, arg: u64, cr3: u64, prog: u64) -> u64 {
     id
 }
 
-/// The next Linux pid (px14): 1 for the first process, never reused.
+/// The next Linux pid (pax#17): 1 for the first process, never reused.
 fn take_pid() -> u64 {
     let p = sv(S_NEXT_PID)
     put_sv(S_NEXT_PID, p + 1)
@@ -2410,7 +2410,7 @@ pub fn wait_all() {
 }
 
 /// Block until at most `n` spawned threads are live, then reap the dead
-/// (px22: a kernel whose own threads never exit — the network's two —
+/// (pax#25: a kernel whose own threads never exit — the network's two —
 /// waits for the processes it started with `n` the count before them).
 pub fn wait_down_to(n: u64) {
     let saved = sync.irq_save()
@@ -2426,7 +2426,7 @@ pub fn wait_down_to(n: u64) {
     sync.irq_restore(saved)
 }
 
-/// px67: `wait_down_to`, ended also by the end of process `pid` (the
+/// pax#149: `wait_down_to`, ended also by the end of process `pid` (the
 /// run list's last command, init: kmain_console's halt then ends the
 /// processes it left) or by `wake_kmain` (root's reboot(2)).
 pub fn wait_pid_or_down(pid: u64, n: u64) {
@@ -2445,7 +2445,7 @@ pub fn wait_pid_or_down(pid: u64, n: u64) {
     sync.irq_restore(saved)
 }
 
-/// px67: the thread in `wait_down_to` or `wait_pid_or_down` (kmain's)
+/// pax#149: the thread in `wait_down_to` or `wait_pid_or_down` (kmain's)
 /// readied now, whatever it waits for (kernel/user, root's reboot(2):
 /// the end is asked). IF clear.
 pub fn wake_kmain() {
@@ -2482,11 +2482,11 @@ fn thread_gone() {
 }
 
 /// The process whose leader is slot `l` has ended with wait status `st`
-/// (px14's `finish`, a process's half): a vfork parent it held is
+/// (pax#17's `finish`, a process's half): a vfork parent it held is
 /// resumed; its children go to pid 1 (or, when it is pid 1 or pid 1 is
 /// gone, to nobody, and a zombie nobody will wait for is let go); it
 /// stays a zombie for a parent, which is woken if it is waiting and
-/// (px26) sent SIGCHLD. IF clear.
+/// (pax#28) sent SIGCHLD. IF clear.
 fn process_ends(l: u64, st: u64) {
     trace_state.set_exit_uid(l, real_uid(l))
     put_field(l, offset_of(Thread, status), st)
@@ -2494,26 +2494,26 @@ fn process_ends(l: u64, st: u64) {
     put_field(l, offset_of(Thread, gpend), 0)
     release_vfork(l)
     let me = field(l, offset_of(Thread, tgid))
-    trace_release_owned(me) // px102: a dead tracer cannot strand its tracees
+    trace_release_owned(me) // pax#309: a dead tracer cannot strand its tracees
     if me != 0 && sv(S_WAITPID) == me {
-        wake_kmain() // px67: the run list's last command (init) has ended
+        wake_kmain() // pax#149: the run list's last command (init) has ended
     }
     if me != 0 {
-        // px48: a controlling process's end hangs its terminal up: the
+        // pax#72: a controlling process's end hangs its terminal up: the
         // foreground group is sent SIGHUP (measured: not SIGCONT) and the
         // console belongs to no session (XSH _exit, XBD 11.1.3).
         let ct = field(l, offset_of(Thread, ctty))
         if field(l, offset_of(Thread, sid)) == me && ct != 0 && tsid(ct) == me {
             let fg = tpgrp(ct)
             tty_leaves(ct)
-            hangup_group(fg, false) // px111: a pty's too (measured: F:HUP, the tty then no session's)
+            hangup_group(fg, false) // pax#342: a pty's too (measured: F:HUP, the tty then no session's)
         }
-        // px48: the groups this end may orphan — its own, and each
+        // pax#72: the groups this end may orphan — its own, and each
         // child's — as they stand before it: `kids` has bit t for a child
         // in slot t whose group is not orphaned yet.
         let own = field(l, offset_of(Thread, pgid))
         let own_was = own != 0 && !orphaned_but(own, SLOTS)
-        // px126: each such child marked (W_MARK; px48's 64-bit mask, bit
+        // pax#361: each such child marked (W_MARK; pax#72's 64-bit mask, bit
         // t for slot t, was wrong past slot 63), `kids` counting them.
         var kids: u64 = 0
         var t: u64 = FIRST
@@ -2555,7 +2555,7 @@ fn process_ends(l: u64, st: u64) {
         let ps = if pp != 0 { live_slot(pp) } else { SLOTS }
         let traced = trace_death(l)
         if ps != SLOTS && !traced {
-            // px88: a parent whose SIGCHLD is ignored, or whose action for
+            // pax#275: a parent whose SIGCHLD is ignored, or whose action for
             // it has SA_NOCLDWAIT, keeps no zombie: the child's slot is let
             // go at its reap, uncounted in the parent's children, and a
             // wait in the parent runs again and answers -ECHILD once no
@@ -2568,17 +2568,17 @@ fn process_ends(l: u64, st: u64) {
                 put_field(l, offset_of(Thread, zombie), 1)
             }
             wake_waiter(pp)
-            // px26: SIGCHLD for the parent (`signal(7)`; siginfo's
+            // pax#28: SIGCHLD for the parent (`signal(7)`; siginfo's
             // CLD_EXITED with the exit code, CLD_KILLED with the signal).
             let killed = st & 0x7f != 0
-            // px45: and the child's real user id, si_uid (measured).
+            // pax#64: and the child's real user id, si_uid (measured).
             raise_group(ps, SIGCHLD, sig_info(if killed { I_CHLD_KILLED } else { I_CHLD_EXITED }, me, if killed { st & 0x7f } else { (st >> 8) & 0xff }, real_uid(l)))
         }
     }
 }
 
 /// Mark slot `c`, a kernel thread or the one thread of its process, dead
-/// (px14's `finish`): one live thread fewer, and its process's end.
+/// (pax#17's `finish`): one live thread fewer, and its process's end.
 /// IF clear.
 fn finish(c: u64) {
     thread_gone()
@@ -2586,7 +2586,7 @@ fn finish(c: u64) {
     put_field(c, offset_of(Thread, state), DEAD)
 }
 
-/// Whether slot `s` holds a process that has not ended (px26: a leader
+/// Whether slot `s` holds a process that has not ended (pax#28: a leader
 /// held for its threads has not).
 fn running_state(s: u64) -> bool {
     let st = field(s, offset_of(Thread, state))
@@ -2596,7 +2596,7 @@ fn running_state(s: u64) -> bool {
 /// The leader's slot of the process `pid` that has not ended; SLOTS if
 /// none.
 fn live_slot(pid: u64) -> u64 {
-    let h = hinted(pid) // px126: the slot that holds `pid`, when the hint knows it
+    let h = hinted(pid) // pax#361: the slot that holds `pid`, when the hint knows it
     if h != SLOTS {
         return if field(h, offset_of(Thread, tgid)) == pid && running_state(h) { h } else { SLOTS }
     }
@@ -2611,7 +2611,7 @@ fn live_slot(pid: u64) -> u64 {
 }
 
 /// The process `pid`: every thread of it in wait4/waitid made ready
-/// (px26: any thread of a parent may be the one waiting); its call runs
+/// (pax#28: any thread of a parent may be the one waiting); its call runs
 /// again and finds what changed.
 fn wake_waiter(pid: u64) {
     var p: u64 = FIRST
@@ -2624,7 +2624,7 @@ fn wake_waiter(pid: u64) {
     }
 }
 
-/// px26: slot `s` taken out of the run queue, if it is in it (a thread
+/// pax#28: slot `s` taken out of the run queue, if it is in it (a thread
 /// ended by another's `exit_group` while it was ready). IF clear.
 fn unqueue(s: u64) {
     var prev: u64 = 0
@@ -2641,7 +2641,7 @@ fn unqueue(s: u64) {
                 put_sv(S_TAIL, prev)
             }
             put_field(s, offset_of(Thread, next), 0)
-            // px131e: out of the queue, and no longer urgent (the mark
+            // pax#434: out of the queue, and no longer urgent (the mark
             // would pass to the slot's next thread)
             mask_clear(B_QUEUED, s)
             mask_clear(B_URGENT, s)
@@ -2652,7 +2652,7 @@ fn unqueue(s: u64) {
     }
 }
 
-/// px26: every thread of the group led by slot `l` but slot `keep` ended
+/// pax#28: every thread of the group led by slot `l` but slot `keep` ended
 /// at once, wherever it was waiting or queued (`exit_group`, a fatal
 /// signal, `execve`): none of them is running (one CPU, and `keep` is),
 /// so each is simply dead, its stack reaped later like any other. A
@@ -2662,7 +2662,7 @@ fn end_others(l: u64, keep: u64, status: u64) {
     var t: u64 = FIRST
     while t < top() {
         let st = field(t, offset_of(Thread, state))
-        let held = (trace_state.exit_pending(t) == 3 || trace_state.exit_pending(t) == 4) && tracer_of(keep) == 0 // px102: parked in EVENT_EXIT for its tracer (px166: or owed it, running elsewhere)
+        let held = (trace_state.exit_pending(t) == 3 || trace_state.exit_pending(t) == 4) && tracer_of(keep) == 0 // pax#309: parked in EVENT_EXIT for its tracer (pax#548: or owed it, running elsewhere)
         if t != keep && !held && st != FREE && st != DEAD && st != ZOMBIE && st != HELD && field(t, offset_of(Thread, lead)) == l && field(t, offset_of(Thread, tgid)) != 0 {
             if st == READY {
                 unqueue(t)
@@ -2673,8 +2673,8 @@ fn end_others(l: u64, keep: u64, status: u64) {
             thread_gone()
             put_field(t, offset_of(Thread, state), DEAD)
             put_field(t, offset_of(Thread, rst), W_NONE)
-            reach(t) // px166 (step 5a): running on another processor, it is switched off now (`kick`)
-            // px102: a traced non-leader reports its own death (ptrace(2):
+            reach(t) // pax#548 (step 5a): running on another processor, it is switched off now (`kick`)
+            // pax#309: a traced non-leader reports its own death (ptrace(2):
             // "every tracee in its thread group reports its death"; at an
             // exec, "as if they exited via _exit(2) with exit code 0").
             // The leader's is its process's, reported by process_ends.
@@ -2689,7 +2689,7 @@ fn end_others(l: u64, keep: u64, status: u64) {
     }
 }
 
-/// px26: the group led by `l` is ending while a vfork child still runs
+/// pax#28: the group led by `l` is ending while a vfork child still runs
 /// in its address space (a thread of it was suspended for that child,
 /// and another thread ended the process): the space becomes the
 /// child's, which frees it when it execs or ends; the group's slots no
@@ -2763,7 +2763,7 @@ fn reparent(c: u64, me: u64) {
     }
 }
 
-/// End the running thread from a handler (px09: a system call's `exit`,
+/// End the running thread from a handler (pax#12: a system call's `exit`,
 /// a fault in ring 3), where `exit`'s `pax_switch` cannot be used: the
 /// thread is dead at once, its frame `_f` is dropped, and the frame
 /// returned is the next thread's, for the handler to resume. Its stack
@@ -2773,15 +2773,15 @@ pub fn end_current(_f: u64) -> u64 {
 }
 
 /// `end_current` with the wait status word `st` kept for the parent
-/// (px14: `code << 8` for an exit, the signal's number for a kill).
-/// px26: this ends the PROCESS — every thread of the caller's group
+/// (pax#17: `code << 8` for an exit, the signal's number for a kill).
+/// pax#28: this ends the PROCESS — every thread of the caller's group
 /// (`exit_group`, a fatal signal, a fault, the last thread's `exit`).
 pub fn end_with(_f: u64, st: u64) -> u64 {
     let c = cur()
     let l = field(c, offset_of(Thread, lead))
-    speaker.ended(field(l, offset_of(Thread, tgid))) // px18: its tone stops with it
+    speaker.ended(field(l, offset_of(Thread, tgid))) // pax#22: its tone stops with it
     end_others(l, c, st)
-    trace_release_owned(field(c, offset_of(Thread, pid))) // px102: the caller's own tracees
+    trace_release_owned(field(c, offset_of(Thread, pid))) // pax#309: the caller's own tracees
     let _taken = own_borrowed(l)
     process_ends(l, st)
     if l != c {
@@ -2798,7 +2798,7 @@ pub fn end_with(_f: u64, st: u64) -> u64 {
     run_next()
 }
 
-/// px26: `exit` (60) from a thread whose group lives on: this thread
+/// pax#28: `exit` (60) from a thread whose group lives on: this thread
 /// alone ends. Its frame is dropped; a leader's slot is kept (`gone`)
 /// for the group, any other's is free at the next reap. The caller
 /// (kernel/process) has cleared and woken the clear-child-tid word.
@@ -2810,7 +2810,7 @@ pub fn end_thread(_f: u64, status: u64) -> u64 {
     put_field(c, offset_of(Thread, status), status)
     trace_state.set_exit_uid(c, real_uid(l))
     if c != l { let _traced = trace_death(c) }
-    trace_release_owned(field(c, offset_of(Thread, pid))) // px102: a tracer thread's end detaches
+    trace_release_owned(field(c, offset_of(Thread, pid))) // pax#309: a tracer thread's end detaches
     put_field(l, offset_of(Thread, threads), field(l, offset_of(Thread, threads)) - 1)
     if c == l {
         put_field(c, offset_of(Thread, gone), 1)
@@ -2823,7 +2823,7 @@ pub fn end_thread(_f: u64, status: u64) -> u64 {
     run_next()
 }
 
-/// px26: how many threads of the running thread's process have not
+/// pax#28: how many threads of the running thread's process have not
 /// ended.
 pub fn self_threads() -> u64 {
     field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, threads))
@@ -2846,14 +2846,14 @@ pub fn self_runs() -> u64 {
 }
 
 /// The running thread's program (kernel/user's number + 1; 0 for a
-/// kernel thread, px09).
+/// kernel thread, pax#12).
 pub fn self_prog() -> u64 {
     field(cur(), offset_of(Thread, prog))
 }
 
 /// The running thread's entry point and initial user stack pointer
 /// (`which` 0 and 1), and its name's first byte and length (2 and 3):
-/// an ELF process's (px10), 0 for any other thread.
+/// an ELF process's (pax#13), 0 for any other thread.
 pub fn self_exec(which: int) -> u64 {
     let c = cur()
     if which == 0 {
@@ -2868,7 +2868,7 @@ pub fn self_exec(which: int) -> u64 {
     field(c, offset_of(Thread, name_len))
 }
 
-/// px56: where slot `s`'s program name's bytes are: `name` (px10: the
+/// pax#105: where slot `s`'s program name's bytes are: `name` (pax#13: the
 /// initramfs entry's), or, when that is 0, the record's own `xname0`
 /// words (the name `execve` and the kernel's starts give a program run
 /// from the tree, which no other memory holds for it).
@@ -2882,14 +2882,14 @@ fn name_at(s: u64) -> u64 {
     unsafe { pax_threads as u64 + s * size_of(Thread) as u64 + offset_of(Thread, xname0) as u64 }
 }
 
-/// px56: the running thread's program name, as `execve` gives it (the
+/// pax#105: the running thread's program name, as `execve` gives it (the
 /// sixteen bytes of `xname0`, `xname1`; `name` 0).
 pub fn set_self_xname(a: u64, b: u64) {
     put_field(cur(), offset_of(Thread, xname0), a)
     put_field(cur(), offset_of(Thread, xname1), b)
 }
 
-/// px56: the same for thread `id`, a process the kernel has just made
+/// pax#105: the same for thread `id`, a process the kernel has just made
 /// (`create_process` with `name` 0).
 pub fn set_xname_of(id: u64, a: u64, b: u64) {
     let s = slot_of(id)
@@ -2973,15 +2973,15 @@ pub fn pml4() -> u64 {
     sv(S_PML4)
 }
 
-// --- processes (px14) --------------------------------------------------------
+// --- processes (pax#17) --------------------------------------------------------
 
-/// The running process's pid (0 for a kernel thread). px26: the
+/// The running process's pid (0 for a kernel thread). pax#28: the
 /// process's, whichever of its threads is running (`getpid`).
 pub fn self_pid() -> u64 {
     field(cur(), offset_of(Thread, tgid))
 }
 
-/// px26: the running thread's own id (`gettid`; the leader's is the pid).
+/// pax#28: the running thread's own id (`gettid`; the leader's is the pid).
 pub fn self_tid() -> u64 {
     field(cur(), offset_of(Thread, pid))
 }
@@ -3017,7 +3017,7 @@ pub fn set_self_sigmask(v: u64) {
 /// the `syscall` as the caller would; the caller's FS base, signal mask,
 /// x87/SSE state and process area (descriptors, break, signal records)
 /// copied. Its space: `cr3` 0, the caller's, borrowed and not owned
-/// (CLONE_VM, px14); otherwise `cr3`, a copy made for it (a fork, px17),
+/// (CLONE_VM, pax#17); otherwise `cr3`, a copy made for it (a fork, pax#20),
 /// its own. Queued ready. Returns its slot; SLOTS when no slot is free
 /// (nothing made, `cr3` not taken). IF clear (a system call).
 pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
@@ -3029,9 +3029,9 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     }
     if !make_stack(s) {
         lower_top()
-        return NO_STACK // px34
+        return NO_STACK // pax#37
     }
-    // px126: a process's area, mapped now (zeroed; the caller's is copied
+    // pax#361: a process's area, mapped now (zeroed; the caller's is copied
     // into it below).
     if !make_area(s) {
         free_stack(s)
@@ -3071,36 +3071,36 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     put_field(s, offset_of(Thread, name_len), field(p, offset_of(Thread, name_len)))
     put_field(s, offset_of(Thread, fs), field(p, offset_of(Thread, fs)))
     put_field(s, offset_of(Thread, sigmask), field(p, offset_of(Thread, sigmask)))
-    // px24: a fork's child keeps the caller's alternate signal stack (sigaltstack(2)).
+    // pax#31: a fork's child keeps the caller's alternate signal stack (sigaltstack(2)).
     put_field(s, offset_of(Thread, ss_sp), field(p, offset_of(Thread, ss_sp)))
     put_field(s, offset_of(Thread, ss_size), field(p, offset_of(Thread, ss_size)))
     let pid = take_pid()
     put_field(s, offset_of(Thread, pid), pid)
-    hint_put(pid, s) // px126
-    put_field(s, offset_of(Thread, tgid), pid) // px26: a new process, a group of one
+    hint_put(pid, s) // pax#361
+    put_field(s, offset_of(Thread, tgid), pid) // pax#28: a new process, a group of one
     put_field(s, offset_of(Thread, lead), s)
     put_field(s, offset_of(Thread, threads), 1)
     put_field(s, offset_of(Thread, name0), field(p, offset_of(Thread, name0)))
     put_field(s, offset_of(Thread, name1), field(p, offset_of(Thread, name1)))
-    put_field(s, offset_of(Thread, xname0), field(p, offset_of(Thread, xname0))) // px56
+    put_field(s, offset_of(Thread, xname0), field(p, offset_of(Thread, xname0))) // pax#105
     put_field(s, offset_of(Thread, xname1), field(p, offset_of(Thread, xname1)))
-    put_field(s, offset_of(Thread, ppid), field(p, offset_of(Thread, tgid))) // px26: the caller's process
-    trace_state.set_parent_tid(s, field(p, offset_of(Thread, pid))) // px102: the creating thread
-    // px48: a fork's child is in its parent's group and session, with its
+    put_field(s, offset_of(Thread, ppid), field(p, offset_of(Thread, tgid))) // pax#28: the caller's process
+    trace_state.set_parent_tid(s, field(p, offset_of(Thread, pid))) // pax#309: the creating thread
+    // pax#72: a fork's child is in its parent's group and session, with its
     // controlling terminal; it has not exec'd, and it runs.
     let pl = field(p, offset_of(Thread, lead))
     put_field(s, offset_of(Thread, pgid), field(pl, offset_of(Thread, pgid)))
     put_field(s, offset_of(Thread, sid), field(pl, offset_of(Thread, sid)))
     put_field(s, offset_of(Thread, ctty), field(pl, offset_of(Thread, ctty)))
-    let from = proc_area(p) // px26: the caller's process's area, whichever thread calls
+    let from = proc_area(p) // pax#28: the caller's process's area, whichever thread calls
     let to = own_area(s)
     i = 0
     while i < PROC_AREA / 8 {
-        // # Safety: two slots' areas, each PROC_AREA bytes mapped (px126).
+        // # Safety: two slots' areas, each PROC_AREA bytes mapped (pax#361).
         unsafe { ((to + i * 8) as *u64).write_volatile(((from + i * 8) as *u64).read_volatile()) }
         i += 1
     }
-    // px166 (stage 3a, unit 2): the child's mm word starts free; the copy
+    // pax#589 (stage 3a, unit 2): the child's mm word starts free; the copy
     // carried the caller's, which the copying processor holds (process's
     // fork and clone take it around this copy)
     // # Safety: the child's area, PROC_AREA bytes mapped; A_MM < 6144.
@@ -3108,20 +3108,20 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     // amendment 13: and no reservation of it, which the copy may have carried for one of the caller's threads
     // # Safety: as above; A_MMNEXT < 6144.
     unsafe { ((to + A_MMNEXT * 8) as *u64).write_volatile(0) }
-    // px88: a child's usage starts at zero (fork(2)), its own and its
+    // pax#275: a child's usage starts at zero (fork(2)), its own and its
     // children's.
     i = 0
     while i < RU_WORDS {
         ru_put(to, i, 0)
         i += 1
     }
-    born_put(to, timer.ticks()) // px115: its start, not its parent's (fork(2))
+    born_put(to, timer.ticks()) // pax#337: its start, not its parent's (fork(2))
     put_field(s, offset_of(Thread, state), READY)
     enqueue(s)
     s
 }
 
-/// px26: a THREAD of the running thread's process made from its system
+/// pax#28: a THREAD of the running thread's process made from its system
 /// call frame `f` (`clone`/`clone3` with CLONE_THREAD): a new slot and
 /// kernel stack and a tid of its own, in the caller's group — the same
 /// leader, so the same area (descriptors, working directory, break,
@@ -3141,7 +3141,7 @@ pub fn clone_thread(f: u64, usp: u64, settls: bool, tls: u64, ctid: u64) -> u64 
     }
     if !make_stack(s) {
         lower_top()
-        return NO_STACK // px34
+        return NO_STACK // pax#37
     }
     fpu.fork(p, s)
     let hi = field(s, offset_of(Thread, stack_hi))
@@ -3175,14 +3175,14 @@ pub fn clone_thread(f: u64, usp: u64, settls: bool, tls: u64, ctid: u64) -> u64 
     put_field(s, offset_of(Thread, fs), if settls { tls } else { field(p, offset_of(Thread, fs)) })
     put_field(s, offset_of(Thread, sigmask), field(p, offset_of(Thread, sigmask)))
     put_field(s, offset_of(Thread, pid), take_pid())
-    hint_put(field(s, offset_of(Thread, pid)), s) // px126
+    hint_put(field(s, offset_of(Thread, pid)), s) // pax#361
     put_field(s, offset_of(Thread, tgid), field(l, offset_of(Thread, tgid)))
     put_field(s, offset_of(Thread, lead), l)
     put_field(s, offset_of(Thread, ppid), 0) // a thread is nobody's child: wait4 sees processes
     put_field(s, offset_of(Thread, ctid), ctid)
     put_field(s, offset_of(Thread, name0), field(p, offset_of(Thread, name0)))
     put_field(s, offset_of(Thread, name1), field(p, offset_of(Thread, name1)))
-    put_field(s, offset_of(Thread, xname0), field(p, offset_of(Thread, xname0))) // px56
+    put_field(s, offset_of(Thread, xname0), field(p, offset_of(Thread, xname0))) // pax#105
     put_field(s, offset_of(Thread, xname1), field(p, offset_of(Thread, xname1)))
     put_field(l, offset_of(Thread, threads), field(l, offset_of(Thread, threads)) + 1)
     put_field(s, offset_of(Thread, state), READY)
@@ -3190,7 +3190,7 @@ pub fn clone_thread(f: u64, usp: u64, settls: bool, tls: u64, ctid: u64) -> u64 
     s
 }
 
-/// px126: the lowest free slot, its high water raised, or SLOTS when
+/// pax#361: the lowest free slot, its high water raised, or SLOTS when
 /// none is free. A run of SLOTS answers is counted (`S_REFUSED`): the
 /// first is the one kernel/process says (`first_refusal`); a slot found
 /// free ends the run.
@@ -3209,7 +3209,7 @@ fn free_slot() -> u64 {
     s
 }
 
-/// px126: how many slots hold a thread (a zombie included) of a process
+/// pax#361: how many slots hold a thread (a zombie included) of a process
 /// whose real user id is `uid`: what RLIMIT_NPROC counts (getrlimit(2):
 /// "the number of extant process (or, more precisely on Linux, threads)
 /// for the real user ID"). A thread that has ended and waits only for
@@ -3231,7 +3231,7 @@ pub fn user_threads(uid: u64) -> u64 {
     n
 }
 
-/// px126: a clone refused at a user's RLIMIT_NPROC: whether it is the
+/// pax#361: a clone refused at a user's RLIMIT_NPROC: whether it is the
 /// first of its run (kernel/process writes that one's line); a slot
 /// taken ends the run.
 pub fn nproc_refusal() -> bool {
@@ -3240,20 +3240,20 @@ pub fn nproc_refusal() -> bool {
     n == 1
 }
 
-/// px126: whether the clone just refused for want of a slot is the
+/// pax#361: whether the clone just refused for want of a slot is the
 /// first of its run (kernel/process writes that one's line, not the
 /// rest: the log says it once).
 pub fn first_refusal() -> bool {
     sv(S_REFUSED) == 1
 }
 
-/// px26: threads made by `clone` since boot (kernel/process's census
+/// pax#28: threads made by `clone` since boot (kernel/process's census
 /// line every 2500th).
 pub fn threads_made() -> u64 {
     sv(S_THREADS)
 }
 
-/// px26: slots that are not free (the same census line).
+/// pax#28: slots that are not free (the same census line).
 pub fn slots_busy() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
@@ -3266,7 +3266,7 @@ pub fn slots_busy() -> u64 {
     n
 }
 
-/// px26: before `execve`'s point of no return in a process with more
+/// pax#28: before `execve`'s point of no return in a process with more
 /// than one thread: every other thread ends, and the caller becomes the
 /// leader if it was not — the pid, the parent, the area (copied into its
 /// own slot), the address space and the process's pending signals are
@@ -3282,13 +3282,13 @@ pub fn exec_alone() {
     }
     end_others(l, c, 0)
     if l != c {
-        move_area(l, c) // px126: the leader's frames become the caller's area; nothing copied
+        move_area(l, c) // pax#361: the leader's frames become the caller's area; nothing copied
         var i: u64 = 0
         while i < NSIG {
             put_info(c, 1, i + 1, info_of(l, 1, i + 1))
             i += 1
         }
-        // px102: the caller's own tracees follow it to its new thread id.
+        // pax#309: the caller's own tracees follow it to its new thread id.
         let old_tid = field(c, offset_of(Thread, pid))
         var u: u64 = FIRST
         while u < top() {
@@ -3296,12 +3296,12 @@ pub fn exec_alone() {
             u += 1
         }
         put_field(c, offset_of(Thread, pid), field(l, offset_of(Thread, tgid)))
-        hint_put(field(l, offset_of(Thread, tgid)), c) // px126
+        hint_put(field(l, offset_of(Thread, tgid)), c) // pax#361
         put_field(c, offset_of(Thread, ppid), field(l, offset_of(Thread, ppid)))
         put_field(c, offset_of(Thread, owns), field(l, offset_of(Thread, owns)))
         put_field(c, offset_of(Thread, vparent), field(l, offset_of(Thread, vparent)))
         put_field(c, offset_of(Thread, gpend), field(l, offset_of(Thread, gpend)))
-        // px48: the process's group, session, terminal and reports.
+        // pax#72: the process's group, session, terminal and reports.
         put_field(c, offset_of(Thread, pgid), field(l, offset_of(Thread, pgid)))
         put_field(c, offset_of(Thread, sid), field(l, offset_of(Thread, sid)))
         put_field(c, offset_of(Thread, ctty), field(l, offset_of(Thread, ctty)))
@@ -3310,7 +3310,7 @@ pub fn exec_alone() {
         put_field(c, offset_of(Thread, wstop), field(l, offset_of(Thread, wstop)))
         put_field(c, offset_of(Thread, wcont), field(l, offset_of(Thread, wcont)))
         put_field(c, offset_of(Thread, lead), c)
-        // px166: the other threads, ended in place (`end_others`), may still
+        // pax#548: the other threads, ended in place (`end_others`), may still
         // run on other processors and enter the kernel once more: their tick
         // or RESCHED switches them off (`must_leave`), the door leaves a
         // system call, and `account` charges their last slice to their
@@ -3344,16 +3344,16 @@ pub fn exec_alone() {
     put_field(c, offset_of(Thread, threads), 1)
 }
 
-/// Slot `s`'s pid (px14).
+/// Slot `s`'s pid (pax#17).
 pub fn slot_pid(s: u64) -> u64 {
     field(s, offset_of(Thread, pid))
 }
 
-// --- px25: processes by pid, for /proc/<pid> (kernel/procfs) ------------------
+// --- pax#40: processes by pid, for /proc/<pid> (kernel/procfs) ------------------
 
 /// Whether slot `s` holds a process's leader that has not been reaped:
 /// a pid, its own group's leader, not free or dead (a zombie and a held
-/// leader count, as Linux keeps `/proc/<pid>` until the reap). px45: a
+/// leader count, as Linux keeps `/proc/<pid>` until the reap). pax#64: a
 /// process that has ended for a parent to wait for is a zombie from its
 /// end, not from the next `reap` (which runs at the next fork, clone or
 /// wait): before, it was no process at all in between — `/proc/<pid>`
@@ -3364,7 +3364,7 @@ fn is_proc(s: u64) -> bool {
     st != FREE && (st != DEAD || ended(s)) && p != 0 && field(s, offset_of(Thread, tgid)) == p
 }
 
-/// px45: whether slot `s` is a process that has ended and waits for its
+/// pax#64: whether slot `s` is a process that has ended and waits for its
 /// parent: a ZOMBIE, or DEAD and marked for one (`process_ends`) with no
 /// thread left, before `reap` makes it a ZOMBIE.
 fn ended(s: u64) -> bool {
@@ -3372,12 +3372,12 @@ fn ended(s: u64) -> bool {
     st == ZOMBIE || (st == DEAD && field(s, offset_of(Thread, zombie)) == 1 && field(s, offset_of(Thread, threads)) == 0 && departure(s) == 0)
 }
 
-/// px25: the slot of process `pid`'s leader, SLOTS if no such process.
+/// pax#40: the slot of process `pid`'s leader, SLOTS if no such process.
 pub fn proc_slot(pid: u64) -> u64 {
     if pid == 0 {
         return SLOTS
     }
-    let h = hinted(pid) // px126
+    let h = hinted(pid) // pax#361
     if h != SLOTS {
         return if is_proc(h) { h } else { SLOTS }
     }
@@ -3391,7 +3391,7 @@ pub fn proc_slot(pid: u64) -> u64 {
     SLOTS
 }
 
-/// px25: the live processes' pids in increasing order: the smallest
+/// pax#40: the live processes' pids in increasing order: the smallest
 /// pid above `after`, 0 when there is none.
 pub fn proc_after(after: u64) -> u64 {
     var best: u64 = 0
@@ -3408,11 +3408,11 @@ pub fn proc_after(after: u64) -> u64 {
     best
 }
 
-/// px25: what /proc/<pid>/status reads of the leader in slot `s`:
+/// pax#40: what /proc/<pid>/status reads of the leader in slot `s`:
 /// 0 its parent's pid, 1 its threads not ended, 2 its blocked signals,
 /// 3 its PML4 (0 for a zombie: its space is given back), 4 and 5 its
 /// PR_SET_NAME words, 6 its program name's first byte, 7 that name's
-/// length, 8 1 when it is a zombie; px48: 9 its process group, 10 its
+/// length, 8 1 when it is a zombie; pax#72: 9 its process group, 10 its
 /// session, 11 1 when it is stopped, 12 1 when the console is its
 /// controlling terminal, 13 its signals pending (its own thread's and
 /// the process's).
@@ -3427,12 +3427,12 @@ pub fn proc_word(s: u64, which: int) -> u64 {
         return field(s, offset_of(Thread, stopped))
     }
     if which == 12 {
-        return ctty_of(s) // px111: the terminal's id (1 the console), 0 none
+        return ctty_of(s) // pax#342: the terminal's id (1 the console), 0 none
     }
     if which == 13 {
         return field(s, offset_of(Thread, pend)) | field(s, offset_of(Thread, gpend))
     }
-    let zombie = ended(s) // px45: from its end (`is_proc`)
+    let zombie = ended(s) // pax#64: from its end (`is_proc`)
     if which == 0 {
         return field(s, offset_of(Thread, ppid))
     }
@@ -3452,7 +3452,7 @@ pub fn proc_word(s: u64, which: int) -> u64 {
         return field(s, offset_of(Thread, name1))
     }
     if which == 6 {
-        return name_at(s) // px56: the record's own words when `name` is 0
+        return name_at(s) // pax#105: the record's own words when `name` is 0
     }
     if which == 7 {
         return field(s, offset_of(Thread, name_len))
@@ -3460,7 +3460,7 @@ pub fn proc_word(s: u64, which: int) -> u64 {
     if zombie { 1 } else { 0 }
 }
 
-/// px25: the process area of the leader in slot `s` (its own).
+/// pax#40: the process area of the leader in slot `s` (its own).
 pub fn proc_area_of_leader(s: u64) -> u64 {
     own_area(s)
 }
@@ -3479,7 +3479,7 @@ pub fn vfork_wait(f: u64, s: u64) -> u64 {
     run_next()
 }
 
-/// The running process takes the address space at `cr3` (px14,
+/// The running process takes the address space at `cr3` (pax#17,
 /// `execve`): made live, its own; the old one given back when it was
 /// its own, handed back to the vfork parent (resumed) when borrowed.
 /// The entry, the initial stack pointer and the name are the new
@@ -3497,22 +3497,22 @@ pub fn exec_current(cr3: u64, entry: u64, usp: u64, name: u64, len: u64) {
     put_field(c, offset_of(Thread, name), name)
     put_field(c, offset_of(Thread, name_len), len)
     put_field(c, offset_of(Thread, fs), 0)
-    // px26: the new program starts with no clear-child-tid word and
+    // pax#28: the new program starts with no clear-child-tid word and
     // the program's own name; pending signals stay.
     put_field(c, offset_of(Thread, ctid), 0)
-    put_field(c, offset_of(Thread, ss_sp), 0) // px24: execve drops the alternate signal stack
+    put_field(c, offset_of(Thread, ss_sp), 0) // pax#31: execve drops the alternate signal stack
     put_field(c, offset_of(Thread, ss_size), 0)
     put_field(c, offset_of(Thread, name0), 0)
     put_field(c, offset_of(Thread, name1), 0)
-    put_field(c, offset_of(Thread, execd), 1) // px48: setpgid of it by its parent is -EACCES from here
+    put_field(c, offset_of(Thread, execd), 1) // pax#72: setpgid of it by its parent is -EACCES from here
     paging.load(cr3)
     // # Safety: as in `enter_space`.
     unsafe { pax_wrmsr(FS_BASE, 0) }
     if old != 0 && owned == 1 {
-        note_rss(proc_area(c), paging.user_pages(old)) // px88: the process's peak outlives its image
-        leave_space(c, old) // px166 (step 5b): now, or parked for `reap` while another processor runs in it
+        note_rss(proc_area(c), paging.user_pages(old)) // pax#275: the process's peak outlives its image
+        leave_space(c, old) // pax#548 (step 5b): now, or parked for `reap` while another processor runs in it
     } else if old != 0 {
-        // px88: a vfork child's exec. The space it leaves is its parent's,
+        // pax#275: a vfork child's exec. The space it leaves is its parent's,
         // and Linux counts that space's peak in the child (measured: a
         // vfork child's new image read its parent's peak,
         // notes/px88/linux/): the parent's peak, or the space's pages now
@@ -3525,7 +3525,7 @@ pub fn exec_current(cr3: u64, entry: u64, usp: u64, name: u64, len: u64) {
     release_vfork(c)
 }
 
-/// What the running process may wait for (px14, wait4/waitid): `sel`
+/// What the running process may wait for (pax#17, wait4/waitid): `sel`
 /// 0 any child, else the child with that pid. Dead threads are reaped
 /// first. Returns (whether it has such a child at all, the slot of one
 /// that has ended or SLOTS).
@@ -3534,7 +3534,7 @@ pub fn child_ended(sel: u64) -> (bool, u64) {
     (any, s)
 }
 
-/// px48: what a wait selects and wants (wait4(2), waitid(2)): `how` 0
+/// pax#72: what a wait selects and wants (wait4(2), waitid(2)): `how` 0
 /// any child, 1 the child whose pid is `sel`, 2 the children in process
 /// group `sel`; `want` W_EXITED, W_STOPPED, W_CONTINUED. Returns
 /// (whether such a child exists at all, the slot of the first in slot
@@ -3544,9 +3544,9 @@ pub fn child_ended(sel: u64) -> (bool, u64) {
 pub const W_EXITED: u64 = 1
 pub const W_STOPPED: u64 = 2
 pub const W_CONTINUED: u64 = 4
-pub const W_TRACED: u64 = 8 // px102: reported even without WUNTRACED
+pub const W_TRACED: u64 = 8 // pax#309: reported even without WUNTRACED
 
-/// px102: whether leader slot `l` still has a traced thread's death not
+/// pax#309: whether leader slot `l` still has a traced thread's death not
 /// yet collected: wait(2) reports a leader's death after its threads'.
 fn threads_unreported(l: u64) -> bool {
     if field(l, offset_of(Thread, pid)) != field(l, offset_of(Thread, tgid)) { return false }
@@ -3554,7 +3554,7 @@ fn threads_unreported(l: u64) -> bool {
     while t < top() {
         let st = field(t, offset_of(Thread, state))
         if t != l && field(t, offset_of(Thread, lead)) == l && field(t, offset_of(Thread, zombie)) == 1 && (st == ZOMBIE || st == DEAD) { return true }
-        if t != l && field(t, offset_of(Thread, lead)) == l && (trace_state.exit_pending(t) == 3 || trace_state.exit_pending(t) == 4) && tracer_of(t) != 0 && st != FREE && st != DEAD { return true } // parked in EVENT_EXIT (px166: or owed it)
+        if t != l && field(t, offset_of(Thread, lead)) == l && (trace_state.exit_pending(t) == 3 || trace_state.exit_pending(t) == 4) && tracer_of(t) != 0 && st != FREE && st != DEAD { return true } // parked in EVENT_EXIT (pax#548: or owed it)
         t += 1
     }
     false
@@ -3562,7 +3562,7 @@ fn threads_unreported(l: u64) -> bool {
 
 pub fn wait_find(how: u64, sel: u64, want: u64) -> (bool, u64, u64) {
     reap()
-    let me = field(cur(), offset_of(Thread, tgid)) // px26: the caller's process
+    let me = field(cur(), offset_of(Thread, tgid)) // pax#28: the caller's process
     var any = false
     var s: u64 = FIRST
     while s < top() {
@@ -3577,7 +3577,7 @@ pub fn wait_find(how: u64, sel: u64, want: u64) -> (bool, u64, u64) {
             // still has a child, but cannot consume its status yet.
             if tr != 0 && !owned { s += 1; continue }
             if st == ZOMBIE {
-                // px102: a leader's exit is reported after its threads'.
+                // pax#309: a leader's exit is reported after its threads'.
                 if want & W_EXITED != 0 && !threads_unreported(s) {
                     return (true, s, W_EXITED)
                 }
@@ -3598,7 +3598,7 @@ pub fn wait_find(how: u64, sel: u64, want: u64) -> (bool, u64, u64) {
     (any, SLOTS, 0)
 }
 
-/// px48: a stop or continue report of the child in slot `s`: (its pid,
+/// pax#72: a stop or continue report of the child in slot `s`: (its pid,
 /// the stop's signal, or 0 for a continue); `consume` clears it (a wait
 /// without WNOWAIT).
 pub fn wait_report(s: u64, what: u64, consume: bool) -> (u64, u64) {
@@ -3642,14 +3642,14 @@ pub fn zombie(s: u64, reap_it: bool) -> (u64, u64) {
 }
 
 /// Block the running process in a read or write of a pipe or socket
-/// (px17): its frame `f`, rewound by kernel/user to run the call again,
-/// saved; the thread waits until `wake_pipes` (px159: or `wake_obj` of an
+/// (pax#20): its frame `f`, rewound by kernel/user to run the call again,
+/// saved; the thread waits until `wake_pipes` (pax#475: or `wake_obj` of an
 /// object its call looked at); the next thread's frame. IF clear.
 pub fn block_pipe(f: u64) -> u64 {
     block_pipe_until(f, 0)
 }
 
-/// `block_pipe` with a deadline (px22: a socket's receive timeout): the
+/// `block_pipe` with a deadline (pax#25: a socket's receive timeout): the
 /// thread is made ready by `wake_pipes` or at tick `wake`, whichever
 /// comes first, and runs its call again either way; `wake` 0 is no
 /// deadline. IF clear.
@@ -3657,32 +3657,32 @@ pub fn block_pipe_until(f: u64, wake: u64) -> u64 {
     let c = cur()
     put_field(c, offset_of(Thread, frame), f)
     set_wake(c, wake, false)
-    settle_keys(c) // px159
+    settle_keys(c) // pax#475
     put_field(c, offset_of(Thread, state), PIPE)
-    put_field(c, offset_of(Thread, rst), if wake == 0 { W_REWOUND } else { W_TIMED_REWOUND }) // px26
+    put_field(c, offset_of(Thread, rst), if wake == 0 { W_REWOUND } else { W_TIMED_REWOUND }) // pax#28
     wake_sleepers()
-    wake_if_signalled(c) // px166: a signal raised on its way here ends the wait now
+    wake_if_signalled(c) // pax#548: a signal raised on its way here ends the wait now
     run_next()
 }
 
-/// px24: `block_pipe_until` for a call a signal never restarts (`poll`,
+/// pax#31: `block_pipe_until` for a call a signal never restarts (`poll`,
 /// `epoll_wait`: `signal(7)`): with or without a deadline, a handled
 /// signal ends it with -EINTR. IF clear.
 pub fn block_pipe_eintr(f: u64, wake: u64) -> u64 {
     let c = cur()
     put_field(c, offset_of(Thread, frame), f)
     set_wake(c, wake, false)
-    settle_keys(c) // px159
+    settle_keys(c) // pax#475
     put_field(c, offset_of(Thread, state), PIPE)
     put_field(c, offset_of(Thread, rst), W_TIMED_REWOUND)
     wake_sleepers()
-    wake_if_signalled(c) // px166: a signal raised on its way here ends the wait now
+    wake_if_signalled(c) // pax#548: a signal raised on its way here ends the wait now
     run_next()
 }
 
-/// px24: the tick the running thread's waiting call gives up at; 0
+/// pax#31: the tick the running thread's waiting call gives up at; 0
 /// when it has no deadline. The thread's own word: two threads of one
-/// process may each wait with a timeout (px22 kept a receive's in the
+/// process may each wait with a timeout (pax#25 kept a receive's in the
 /// process's area).
 pub fn self_until() -> u64 {
     field(cur(), offset_of(Thread, until))
@@ -3692,7 +3692,7 @@ pub fn set_self_until(v: u64) {
     put_field(cur(), offset_of(Thread, until), v)
 }
 
-/// px24: the running thread's alternate signal stack (`sigaltstack`):
+/// pax#31: the running thread's alternate signal stack (`sigaltstack`):
 /// its lowest byte and its size; (0, 0) when it has none.
 pub fn self_altstack() -> (u64, u64) {
     let c = cur()
@@ -3705,7 +3705,7 @@ pub fn set_self_altstack(sp: u64, size: u64) {
     put_field(c, offset_of(Thread, ss_size), size)
 }
 
-// --- px159: what a waiting call waits on -------------------------------------------
+// --- pax#475: what a waiting call waits on -------------------------------------------
 //
 // No object keeps a queue of its waiters (kernel/ready's header): a call
 // that cannot answer is run again once something changes. A change that
@@ -3719,7 +3719,7 @@ pub fn set_self_altstack(sp: u64, size: u64) {
 // holds 62 buckets, a hash of class and index: two objects in one bucket
 // only cost a call run again for nothing. At the wait (`settle_keys`) a
 // call that named nothing, or more than KEYS_MOST buckets (a poll of
-// hundreds of pipes), waits on every change, as before px159.
+// hundreds of pipes), waits on every change, as before pax#475.
 
 /// A pipe buffer (kernel/files: a pipe's, a FIFO's, either buffer of a
 /// socketpair or of a path socket's connection): its bytes, its room.
@@ -3739,14 +3739,14 @@ fn key_bit(class: u64, i: u64) -> u64 {
     1 << ((i * 4 + class) % KEY_BUCKETS)
 }
 
-/// px159: the running thread's call looked at object `i` of `class`
+/// pax#475: the running thread's call looked at object `i` of `class`
 /// (KEY_*) and may wait for it to change.
 pub fn wait_key(class: u64, i: u64) {
     let c = cur()
     put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | key_bit(class, i))
 }
 
-/// px159: the running thread's call looked at an object whose changes
+/// pax#475: the running thread's call looked at an object whose changes
 /// wake every waiter (`wake_pipes`): a socket of the network's, a
 /// listener, the log, a mouse, the sound device, an epoll object.
 pub fn wait_other() {
@@ -3754,7 +3754,7 @@ pub fn wait_other() {
     put_slot_word(c, W_KEYS, slot_word(c, W_KEYS) | KEY_OTHER)
 }
 
-/// px159: the keys of slot `c`'s wait, as it begins (`block_pipe_until`,
+/// pax#475: the keys of slot `c`'s wait, as it begins (`block_pipe_until`,
 /// `block_pipe_eintr`): none named, or more than KEYS_MOST buckets, is a
 /// wait on every change.
 fn settle_keys(c: u64) {
@@ -3770,9 +3770,9 @@ fn settle_keys(c: u64) {
     }
 }
 
-/// px159: object `i` of `class` changed (bytes came, room came back): each
+/// pax#475: object `i` of `class` changed (bytes came, room came back): each
 /// thread waiting on it (`wait_key`) is made ready at the queue's head,
-/// urgent (`wake_urgent`, under px131e's bound), so it runs before a
+/// urgent (`wake_urgent`, under pax#434's bound), so it runs before a
 /// thread that only computes rather than after its quantum; a thread
 /// waiting on every change is made ready as `wake_pipes` would; the rest
 /// wait on. Before, every change woke every waiter at the queue's tail:
@@ -3800,10 +3800,10 @@ pub fn wake_obj(class: u64, i: u64) {
     }
 }
 
-/// Make every thread waiting on a pipe or socket ready (px17: some pipe
+/// Make every thread waiting on a pipe or socket ready (pax#20: some pipe
 /// changed; each runs its call again). IF clear.
 pub fn wake_pipes() {
-    // px131: what the network thread delivers wakes its readers urgently
+    // pax#406: what the network thread delivers wakes its readers urgently
     let net = sv(S_NETD) != 0 && cur() == sv(S_NETD) - 1
     var s: u64 = FIRST
     while s < top() {
@@ -3819,27 +3819,27 @@ pub fn wake_pipes() {
     }
 }
 
-/// Block the running kernel thread until `wake_net` (px20: the network
+/// Block the running kernel thread until `wake_net` (pax#23: the network
 /// thread, when the device has nothing for it). The caller has IF
 /// clear and has just seen nothing pending, so the device's interrupt
 /// cannot fall between its look and this wait. Returns when woken.
 pub fn block_net() {
     let saved = sync.irq_save()
-    put_sv(S_NETD, cur() + 1) // px131: `wake_pipes` knows the network thread's deliveries by it
+    put_sv(S_NETD, cur() + 1) // pax#406: `wake_pipes` knows the network thread's deliveries by it
     put_field(cur(), offset_of(Thread, state), NET)
     // # Safety: as `yield`.
     unsafe { pax_switch() }
     sync.irq_restore(saved)
 }
 
-/// Make every thread waiting for the network device ready (px20: from
+/// Make every thread waiting for the network device ready (pax#23: from
 /// its interrupt). Returns how many. IF clear.
 pub fn wake_net() -> u64 {
     var n: u64 = 0
     var s: u64 = FIRST
     while s < top() {
         if field(s, offset_of(Thread, state)) == NET {
-            wake_urgent(s) // px131: the device's frames are read at once
+            wake_urgent(s) // pax#406: the device's frames are read at once
             n += 1
         }
         s += 1
@@ -3854,13 +3854,13 @@ pub fn wait_child(f: u64) -> u64 {
     let c = cur()
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, state), WAITING)
-    put_field(c, offset_of(Thread, rst), W_REWOUND) // px26
+    put_field(c, offset_of(Thread, rst), W_REWOUND) // pax#28
     wake_sleepers()
-    wake_if_signalled(c) // px166: a signal raised on its way here ends the wait now
+    wake_if_signalled(c) // pax#548: a signal raised on its way here ends the wait now
     run_next()
 }
 
-// --- threads' words (px26) ---------------------------------------------------
+// --- threads' words (pax#28) ---------------------------------------------------
 
 /// The running thread's clear-child-tid address (0 none).
 pub fn self_ctid() -> u64 {
@@ -3897,16 +3897,16 @@ pub fn set_self_done(v: u64) {
 }
 
 /// A system call begins (kernel/user): whatever wait the thread's last
-/// call was in is over. px88: its bracket opens (`syscall_ends` closes
+/// call was in is over. pax#275: its bracket opens (`syscall_ends` closes
 /// it; a switch inside it stops and restarts it, `account`).
 pub fn syscall_begins() {
     let c = cur()
     put_field(c, offset_of(Thread, rst), W_NONE)
-    put_slot_word(c, W_KEYS, 0) // px159: what this call looks at, from nothing
+    put_slot_word(c, W_KEYS, 0) // pax#475: what this call looks at, from nothing
     put_field(c, offset_of(Thread, sysin), tsc())
 }
 
-/// px88: the system call slot `c` made has ended (kernel/user, after
+/// pax#275: the system call slot `c` made has ended (kernel/user, after
 /// the call's work: the thread running now may be another, when the call
 /// waited or ended its caller). Its bracket, when it is still open on
 /// this run, is added to its own and its process's system time; it is
@@ -3926,7 +3926,7 @@ pub fn syscall_ends(c: u64) {
 /// How the running thread's system call was waiting when it was made
 /// ready (W_*), and that wait's argument; read once by kernel/signal
 /// when it delivers a signal, and cleared.
-/// px102: the running thread's wait kind and argument, not cleared.
+/// pax#309: the running thread's wait kind and argument, not cleared.
 pub fn self_wait_peek() -> (u64, u64) {
     (field(cur(), offset_of(Thread, rst)), field(cur(), offset_of(Thread, rarg)))
 }
@@ -3935,25 +3935,25 @@ pub fn self_wait() -> (u64, u64) {
     let c = cur()
     let r = (field(c, offset_of(Thread, rst)), field(c, offset_of(Thread, rarg)))
     if field(c, offset_of(Thread, rst)) == W_TIMED_REWOUND {
-        put_field(c, offset_of(Thread, until), 0) // px24: the call will not run again: its deadline goes with it
+        put_field(c, offset_of(Thread, until), 0) // pax#31: the call will not run again: its deadline goes with it
     }
     put_field(c, offset_of(Thread, rst), W_NONE)
     put_field(c, offset_of(Thread, rarg), 0)
     r
 }
 
-/// px62: the running thread's FIFO-open wait (kernel/files' word; 0
+/// pax#130: the running thread's FIFO-open wait (kernel/files' word; 0
 /// when its last call was no such wait, or a signal ended it).
 pub fn self_fifo() -> u64 {
     field(cur(), offset_of(Thread, fifo))
 }
 
-/// px62: set the running thread's FIFO-open wait word (kernel/files).
+/// pax#130: set the running thread's FIFO-open wait word (kernel/files).
 pub fn set_self_fifo(v: u64) {
     put_field(cur(), offset_of(Thread, fifo), v)
 }
 
-/// px62: one FIFO-open wait word of a thread of the running thread's
+/// pax#130: one FIFO-open wait word of a thread of the running thread's
 /// process, taken (cleared), or 0 when none is left: kernel/files gives
 /// each one's count back as the process ends.
 pub fn take_group_fifo() -> u64 {
@@ -3972,13 +3972,13 @@ pub fn take_group_fifo() -> u64 {
     0
 }
 
-/// px62: whether the running thread's process owns its address space (a
+/// pax#130: whether the running thread's process owns its address space (a
 /// vfork child borrows its parent's: kernel/vm keeps no record there).
 pub fn self_owns() -> bool {
     field(field(cur(), offset_of(Thread, lead)), offset_of(Thread, owns)) == 1
 }
 
-/// px62: slot `s`'s process area and address space (its PML4) when `s`
+/// pax#130: slot `s`'s process area and address space (its PML4) when `s`
 /// is a live user process's leader, else (0, 0): kernel/vm walks every
 /// space's records when a file is cut.
 pub fn space_of(s: u64) -> (u64, u64) {
@@ -4014,13 +4014,13 @@ pub fn yield_current(f: u64) -> u64 {
     run_next()
 }
 
-// --- futexes (px26) ----------------------------------------------------------
+// --- futexes (pax#28) ----------------------------------------------------------
 //
 // A futex has no entry anywhere: a waiter is a thread in state FUTEX
 // whose slot names the word it waits on (its physical address: threads
 // of one process meet on it, and PAX shares no frame between address
 // spaces), the bitset it waits with and its place in line. A wake walks
-// the slots up to the high water (px126; sixteen of them once). A system call runs with IF clear from entry to the
+// the slots up to the high water (pax#361; sixteen of them once). A system call runs with IF clear from entry to the
 // switch, so no waker runs between the caller's look at the word
 // (kernel/process) and this wait.
 
@@ -4042,9 +4042,9 @@ pub fn futex_wait(f: u64, key: u64, bits: u64, wake: u64) -> u64 {
     set_wake(c, wake, false)
     put_field(c, offset_of(Thread, state), FUTEX)
     put_field(c, offset_of(Thread, rst), if wake == 0 { W_FUTEX } else { W_TIMED })
-    trace_finish_frame(c) // px102: a traced call's wait returns directly: its exit stop on resume
+    trace_finish_frame(c) // pax#309: a traced call's wait returns directly: its exit stop on resume
     wake_sleepers()
-    wake_if_signalled(c) // px166: a signal raised on its way here ends the wait now
+    wake_if_signalled(c) // pax#548: a signal raised on its way here ends the wait now
     run_next()
 }
 
@@ -4092,7 +4092,7 @@ pub fn futex_waiters() -> u64 {
     n
 }
 
-// --- signals: what is pending, and who is woken (px26) ----------------------------
+// --- signals: what is pending, and who is woken (pax#28) ----------------------------
 //
 // A thread's slot holds the signals pending for it (`pend`), and its
 // leader's the signals pending for the process (`gpend`); one word of
@@ -4112,34 +4112,34 @@ pub const I_KERNEL: u64 = 3
 pub const I_CHLD_EXITED: u64 = 4
 pub const I_CHLD_KILLED: u64 = 5
 pub const I_PIPE: u64 = 6
-pub const I_CONN: u64 = 7 // px23's: a write to a stream socket whose connection is over
-pub const I_CHLD_STOPPED: u64 = 8 // px48: a child stopped (CLD_STOPPED, the signal)
-pub const I_CHLD_CONTINUED: u64 = 9 // px48: a child continued (CLD_CONTINUED, SIGCONT)
-pub const I_CHLD_TRAPPED: u64 = 10 // px102: a ptrace stop (CLD_TRAPPED)
+pub const I_CONN: u64 = 7 // pax#27's: a write to a stream socket whose connection is over
+pub const I_CHLD_STOPPED: u64 = 8 // pax#72: a child stopped (CLD_STOPPED, the signal)
+pub const I_CHLD_CONTINUED: u64 = 9 // pax#72: a child continued (CLD_CONTINUED, SIGCONT)
+pub const I_CHLD_TRAPPED: u64 = 10 // pax#309: a ptrace stop (CLD_TRAPPED)
 
-/// An origin word: the kind (four bits; three before px48), a status (a
+/// An origin word: the kind (four bits; three before pax#72), a status (a
 /// child's exit code or signal: eight bits), the sender's (or the
-/// child's) pid (twenty bits since px48, twenty-one before: a pid above
-/// 1,048,575 is carried modulo that, named), and px45: the sender's (or
+/// child's) pid (twenty bits since pax#72, twenty-one before: a pid above
+/// 1,048,575 is carried modulo that, named), and pax#64: the sender's (or
 /// the child's) real user id, all 32 bits — siginfo's `si_uid`
 /// (measured on Linux: the real id, not the effective one).
 pub fn sig_info(kind: u64, pid: u64, status: u64, uid: u64) -> u64 {
     (kind & 15) | ((status & 0xff) << 4) | ((pid & 0xfffff) << 12) | ((uid & 0xffffffff) << 32)
 }
 
-/// px45: the kind, pid, status and user id an origin word carries
+/// pax#64: the kind, pid, status and user id an origin word carries
 /// (kernel/signal's siginfo).
 pub fn info_parts(info: u64) -> (u64, u64, u64, u64) {
     (info & 15, (info >> 12) & 0xfffff, (info >> 4) & 0xff, info >> 32)
 }
 
-/// px45: the real user id of the process whose leader is slot `l`:
+/// pax#64: the real user id of the process whose leader is slot `l`:
 /// kernel/cred's record, word 160 of the process area (kernel/cred's
 /// C_UID; read here by its place, since kernel/cred imports what imports
 /// this module and wolf refuses an import cycle).
 fn real_uid(l: u64) -> u64 {
     if !has_area(l) {
-        return 0 // px126: a kernel thread (no area): root's, as the zeroed area it had said
+        return 0 // pax#361: a kernel thread (no area): root's, as the zeroed area it had said
     }
     // # Safety: the leader's own area, word 160 < 512.
     unsafe { ((own_area(l) + 160 * 8) as *u64).read_volatile() }
@@ -4164,7 +4164,7 @@ fn bit(sig: u64) -> u64 {
 /// (the area's signal words, kernel/process's `rt_sigaction`).
 fn handler_of(l: u64, sig: u64) -> u64 {
     if !has_area(l) {
-        return SIG_DFL // px126: a kernel thread (no area): no handler, as the zeroed area it had said
+        return SIG_DFL // pax#361: a kernel thread (no area): no handler, as the zeroed area it had said
     }
     // # Safety: the leader's area, word SIG_WORDS + (sig - 1) * 4 < 512.
     unsafe { ((own_area(l) + (SIG_WORDS + (sig - 1) * 4) * 8) as *u64).read_volatile() }
@@ -4175,12 +4175,12 @@ fn handler_of(l: u64, sig: u64) -> u64 {
 /// default is to be ignored (SIGCHLD, SIGURG, SIGWINCH) or to continue
 /// (SIGCONT, whose continuing is done when it is sent: `job_signal`);
 /// or the default at all, for pid 1 (`kill(2)`: init gets only the
-/// signals it has a handler for), a stop included. px48: a stop at its
+/// signals it has a handler for), a stop included. pax#72: a stop at its
 /// default is not inert: it stops the process (`job_signal` when it is
 /// sent, kernel/signal when a blocked one is taken).
 fn inert(l: u64, sig: u64) -> bool {
     if sig != SIGKILL && trace_group(l) { return false }
-    // px67: pid 1 is spared until the end, which ends it too (the
+    // pax#149: pid 1 is spared until the end, which ends it too (the
     // kernel's init is kmain's run list: `ending`).
     let init = field(l, offset_of(Thread, tgid)) == 1 && sv(S_ENDING) == 0
     let h = handler_of(l, sig)
@@ -4196,7 +4196,7 @@ fn inert(l: u64, sig: u64) -> bool {
     init || sig == SIGCHLD || sig == SIGURG || sig == SIGWINCH || sig == SIGCONT
 }
 
-/// px67: the end has begun (kmain_console, before it ends every
+/// pax#149: the end has begun (kmain_console, before it ends every
 /// process): from now on pid 1 takes SIGTERM at its default and SIGKILL
 /// as any process does (Linux spares init; PAX's init is the kernel's
 /// run list, whose end this is).
@@ -4204,7 +4204,7 @@ pub fn ending() {
     put_sv(S_ENDING, 1)
 }
 
-/// px67: whether the end has begun (kernel/signal: pid 1's default
+/// pax#149: whether the end has begun (kernel/signal: pid 1's default
 /// action is then taken).
 pub fn is_ending() -> bool {
     sv(S_ENDING) != 0
@@ -4274,7 +4274,7 @@ fn interrupt(t: u64) {
 /// to take which will run a handler or end the process is made ready.
 /// Called when a signal is raised, a mask changes or a thread ends.
 /// IF clear.
-/// px166 (step 5a): slot `t`, if it runs on another processor (its W_CPU),
+/// pax#548 (step 5a): slot `t`, if it runs on another processor (its W_CPU),
 /// is sent a RESCHED so that processor enters the kernel now rather than at
 /// its next tick: its way back to ring 3 does the rest (`hand_back`'s
 /// `signal.on_return` delivers, parks or ends; `run_next` parks a thread of
@@ -4286,7 +4286,7 @@ fn reach(t: u64) {
     }
 }
 
-/// px166: whether thread `t` of the process led by `l` has a pending
+/// pax#548: whether thread `t` of the process led by `l` has a pending
 /// signal that wakes it: its own or its process's (the process's only where
 /// `t` is that signal's taker), not blocked and not inert. `poke`'s test,
 /// and `wake_if_signalled`'s, the same one.
@@ -4304,7 +4304,7 @@ fn signal_wakes(t: u64, l: u64) -> bool {
     false
 }
 
-/// px166: the running thread `c` has set itself to an interruptible wait
+/// pax#548: the running thread `c` has set itself to an interruptible wait
 /// (its state, its frame saved) and is about to switch away, under the
 /// kernel lock. A signal that wakes it may have been raised while it was
 /// on its way here from ring 3 on this processor and another processor
@@ -4323,7 +4323,7 @@ fn wake_if_signalled(c: u64) {
 fn poke(l: u64) {
     var t: u64 = FIRST
     while t < top() {
-        // px166: a RUNNING thread is looked at too: on another processor it is reached (`reach`)
+        // pax#548: a RUNNING thread is looked at too: on another processor it is reached (`reach`)
         if field(t, offset_of(Thread, lead)) == l && takes(t) && field(t, offset_of(Thread, state)) != READY {
             // Any of its deliverable signals that is not inert wakes it.
             let hit = signal_wakes(t, l)
@@ -4348,12 +4348,12 @@ pub fn raise_thread(t: u64, sig: u64, info: u64) {
     }
     let l = field(t, offset_of(Thread, lead))
     if job_signal(l, sig, field(t, offset_of(Thread, sigmask)) & bit(sig) != 0) {
-        return // px48: a stop done now, or one an orphaned group does not take
+        return // pax#72: a stop done now, or one an orphaned group does not take
     }
     if inert(l, sig) && field(t, offset_of(Thread, sigmask)) & bit(sig) == 0 {
         return
     }
-    count_raise(field(t, offset_of(Thread, pend)), sig) // px166
+    count_raise(field(t, offset_of(Thread, pend)), sig) // pax#548
     put_field(t, offset_of(Thread, pend), field(t, offset_of(Thread, pend)) | bit(sig))
     put_info(t, 0, sig, info)
     poke(l)
@@ -4367,12 +4367,12 @@ pub fn raise_group(l: u64, sig: u64, info: u64) {
         return
     }
     if job_signal(l, sig, taker(l, sig) == SLOTS) {
-        return // px48: a stop done now, or one an orphaned group does not take
+        return // pax#72: a stop done now, or one an orphaned group does not take
     }
     if inert(l, sig) && taker(l, sig) != SLOTS {
         return
     }
-    count_raise(field(l, offset_of(Thread, gpend)), sig) // px166
+    count_raise(field(l, offset_of(Thread, gpend)), sig) // pax#548
     put_field(l, offset_of(Thread, gpend), field(l, offset_of(Thread, gpend)) | bit(sig))
     put_info(l, 1, sig, info)
     poke(l)
@@ -4408,12 +4408,12 @@ pub fn raise_tid(tgid: u64, tid: u64, sig: u64, info: u64) -> bool {
     false
 }
 
-// --- job control (px48) ---------------------------------------------------------
+// --- job control (pax#72) ---------------------------------------------------------
 //
 // A process's group and session are its leader's `pgid` and `sid`; its
 // controlling terminal is the console when its leader's `ctty` is 1 and
 // its session is the one the console belongs to, whose foreground group
-// the console's (px111: every terminal's, by its id, in pax_tty_table). A stopped process is its leader's
+// the console's (pax#342: every terminal's, by its id, in pax_tty_table). A stopped process is its leader's
 // `stopped`; its threads are parked (STOPPED) when next dequeued or when
 // they return to ring 3, and readied when it is continued or killed.
 // `wstop` and `wcont` are the reports a parent's wait has not taken yet.
@@ -4423,7 +4423,7 @@ pub fn raise_tid(tgid: u64, tid: u64, sig: u64, info: u64) -> bool {
 // black-box runs on Linux (notes/px48-job-control.md); no kernel's source.
 
 const SA_NOCLDSTOP: u64 = 1
-const SA_NOCLDWAIT: u64 = 2 // px88
+const SA_NOCLDWAIT: u64 = 2 // pax#275
 const SIGHUP: u64 = 1
 const STOPS: u64 = 0x3c0000 // SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU: bits 18 to 21
 // pax#616: `wstop`'s mark for a stop decided while some of the process's threads ran on other processors, not yet told:
@@ -4490,7 +4490,7 @@ pub fn group_exists(g: u64, sid: u64) -> bool {
     false
 }
 
-/// px48: the members of group `g`, in increasing pid order: the smallest
+/// pax#72: the members of group `g`, in increasing pid order: the smallest
 /// pid above `after` of a process not yet reaped in `g`, 0 when none.
 pub fn member_after(g: u64, after: u64) -> u64 {
     var best: u64 = 0
@@ -4551,7 +4551,7 @@ pub fn setsid() -> u64 {
     p
 }
 
-// px111: every terminal's session and foreground group, by terminal id
+// pax#342: every terminal's session and foreground group, by terminal id
 // (1 the console, 2 + n pty n's slave: kernel/console's CON and PTY0): two
 // words each in boot/console.S's pax_tty_table, 0 for none.
 pub const CONSOLE: u64 = 1
@@ -4583,7 +4583,7 @@ fn set_tpgrp(t: u64, v: u64) {
     put_tw(t, 1, v)
 }
 
-/// px111: the terminal the process led by slot `l` has as its
+/// pax#342: the terminal the process led by slot `l` has as its
 /// controlling terminal (its id), 0 when none: its leader's `ctty`
 /// while that terminal's session is its own.
 pub fn ctty_of(l: u64) -> u64 {
@@ -4597,7 +4597,7 @@ pub fn has_tty(l: u64) -> bool {
     ctty_of(l) == CONSOLE
 }
 
-/// px111: the running thread's process's controlling terminal (its id),
+/// pax#342: the running thread's process's controlling terminal (its id),
 /// 0 when none.
 pub fn self_ctty() -> u64 {
     if field(cur(), offset_of(Thread, tgid)) == 0 {
@@ -4632,7 +4632,7 @@ pub fn set_tty_pgrp(g: u64) {
     set_tpgrp(CONSOLE, g)
 }
 
-/// px111: terminal `t`'s session (0 none) and foreground group (0 none).
+/// pax#342: terminal `t`'s session (0 none) and foreground group (0 none).
 pub fn tty_session_of(t: u64) -> u64 {
     tsid(t)
 }
@@ -4676,8 +4676,8 @@ pub fn take_tty(steal: bool) -> u64 {
 /// it, or (`steal`) from the session that does, which loses it; its own
 /// group is `t`'s foreground group. Its own terminal: 0. A process that
 /// leads no session, or has another terminal: EPERM (measured on a pty).
-/// px111 (R-px111-9): a steal signals nobody (measured: the old
-/// session's foreground group and the thief hear nothing; px48 sent the
+/// pax#342 (R-px111-9): a steal signals nobody (measured: the old
+/// session's foreground group and the thief hear nothing; pax#72 sent the
 /// old group SIGHUP and SIGCONT here, from a recording whose `R:CONT,R:HUP`
 /// was the thief's own TIOCNOTTY, heard under R's inherited tag).
 pub fn take_tty_of(t: u64, steal: bool) -> u64 {
@@ -4711,7 +4711,7 @@ pub fn open_tty() {
     }
 }
 
-/// px111: the same for terminal `t` (a pty's slave, measured: taken by
+/// pax#342: the same for terminal `t` (a pty's slave, measured: taken by
 /// a session leader with no terminal, not by one that has one, not
 /// from another session).
 pub fn open_tty_of(t: u64) {
@@ -4747,7 +4747,7 @@ pub fn drop_tty_of(t: u64) -> u64 {
     0
 }
 
-/// px111: terminal `t` is hung up (its pty's master's last close): the
+/// pax#342: terminal `t` is hung up (its pty's master's last close): the
 /// controlling process — the leader of the session that holds it — is
 /// sent SIGHUP and SIGCONT, its foreground group nothing (measured:
 /// `L:CONT,L:HUP`, POSIX's controlling process), and the session loses
@@ -4866,7 +4866,7 @@ fn stop_proc(l: u64, sig: u64) {
     }
     put_field(l, offset_of(Thread, stopped), 1)
     put_field(l, offset_of(Thread, wcont), 0)
-    // px166 (step 5a): a thread of it running on another processor parks now
+    // pax#548 (step 5a): a thread of it running on another processor parks now
     var elsewhere: u64 = 0
     var sent: u64 = 0
     var t: u64 = FIRST
@@ -4968,7 +4968,7 @@ fn discard(l: u64, cont: bool) {
     }
 }
 
-/// What a signal does when it is sent, before it is made pending (px48):
+/// What a signal does when it is sent, before it is made pending (pax#72):
 /// true when that is all it does. SIGKILL readies a stopped process's
 /// threads so it can end. SIGCONT continues a stopped process whatever
 /// its action (blocked or ignored too) and discards a pending stop; the
@@ -5086,7 +5086,7 @@ pub fn park_current(f: u64) -> u64 {
     run_next()
 }
 
-/// px48: the running thread's system call, rewound to run again, is to
+/// pax#72: the running thread's system call, rewound to run again, is to
 /// be ended by a signal's handler as a waiting call is (W_REWOUND: run
 /// again under SA_RESTART, else -EINTR): the terminal's background rule
 /// sent its group SIGTTIN or SIGTTOU (kernel/console).
@@ -5094,11 +5094,11 @@ pub fn self_rewound() {
     put_field(cur(), offset_of(Thread, rst), W_REWOUND)
 }
 
-/// px48: `rt_sigsuspend(mask)` from the frame `f` (sigsuspend(2)): the
+/// pax#72: `rt_sigsuspend(mask)` from the frame `f` (sigsuspend(2)): the
 /// running thread's mask is `mask` (SIGKILL and SIGSTOP never blocked)
 /// until a signal comes that runs a handler or ends the process; the
 /// call then answers -EINTR, and the mask it replaced is put back by the
-/// handler's frame (kernel/signal gives it that mask to restore); px49:
+/// handler's frame (kernel/signal gives it that mask to restore); pax#77:
 /// a thread that comes out with no handler run waits again
 /// (`resuspend`), and `pause` (pax#73) is this with the caller's own
 /// mask. The next thread's frame. IF clear.
@@ -5108,36 +5108,36 @@ pub fn suspend_current(f: u64, mask: u64) -> u64 {
     unsafe { ((f + W_RAX * 8) as *u64).write_volatile(0xfffffffffffffffc) } // -EINTR
     put_field(c, offset_of(Thread, ssold), field(c, offset_of(Thread, sigmask)))
     put_field(c, offset_of(Thread, sigmask), mask & !0x40100)
-    // px166: as every mask change: a process signal the new mask blocks, if this
+    // pax#548: as every mask change: a process signal the new mask blocks, if this
     // thread was its taker, is another thread's now, and that thread may be waiting.
     masks_changed()
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, state), SUSPEND)
     put_field(c, offset_of(Thread, rst), W_SUSPEND)
-    wake_if_signalled(c) // a signal already pending and now unblocked ends it at once (px166: the one test every wait asks)
+    wake_if_signalled(c) // a signal already pending and now unblocked ends it at once (pax#548: the one test every wait asks)
     wake_sleepers()
     run_next()
 }
 
-/// px48: whether the running thread is leaving `rt_sigsuspend`, and the
+/// pax#72: whether the running thread is leaving `rt_sigsuspend`, and the
 /// mask it is to have back.
 pub fn self_suspended() -> (bool, u64) {
     let c = cur()
     (field(c, offset_of(Thread, rst)) == W_SUSPEND, field(c, offset_of(Thread, ssold)))
 }
 
-/// px49 (pax#75): the running thread is on its way back to ring 3 from
+/// pax#77 (pax#75): the running thread is on its way back to ring 3 from
 /// `rt_sigsuspend` (or `pause`) with no handler run for it — it took a
 /// stop at its default and was continued, or it was woken for a process
 /// signal another thread took first — and its process is not ending: it
 /// waits again with the same mask and the same mask to put back, as
 /// Linux keeps it waiting (measured: notes/px49-the-small-gaps.md §B).
-/// px48 let it go with -EINTR. The next thread's frame. IF clear.
+/// pax#72 let it go with -EINTR. The next thread's frame. IF clear.
 pub fn resuspend(f: u64) -> u64 {
     let c = cur()
     put_field(c, offset_of(Thread, frame), f)
     put_field(c, offset_of(Thread, state), SUSPEND)
-    wake_if_signalled(c) // a signal already pending and now unblocked ends it at once (px166: the one test every wait asks)
+    wake_if_signalled(c) // a signal already pending and now unblocked ends it at once (pax#548: the one test every wait asks)
     wake_sleepers()
     run_next()
 }
@@ -5175,7 +5175,7 @@ pub fn take_signal() -> (u64, u64) {
         return (0, 0)
     }
     // # Safety: as `signal_counts`; a system call or interrupt, under the kernel lock.
-    unsafe { sig_taken += 1 } // px166
+    unsafe { sig_taken += 1 } // pax#548
     if g == 1 {
         put_field(l, offset_of(Thread, gpend), field(l, offset_of(Thread, gpend)) & !bit(sig))
         return (sig, info_of(l, 1, sig))
@@ -5205,7 +5205,7 @@ pub fn count_signal() -> u64 {
     n
 }
 
-// --- px88: usage (getrusage, wait4's and waitid's rusage) ------------------------
+// --- pax#275: usage (getrusage, wait4's and waitid's rusage) ------------------------
 
 fn tsc() -> u64 {
     // # Safety: boot/fpu.S's RDTSC, which every x86-64 CPU has.
@@ -5227,13 +5227,13 @@ fn ru_add(a: u64, i: u64, d: u64) {
     ru_put(a, i, ru_get(a, i) + d)
 }
 
-/// px115: the start tick in the process area at `a` (`A_BORN`).
+/// pax#337: the start tick in the process area at `a` (`A_BORN`).
 fn born_put(a: u64, t: u64) {
     // # Safety: `a` is a process area (PROC_AREA bytes, 6144 words); A_BORN = 6094 < 6144.
     unsafe { ((a + A_BORN * 8) as *u64).write_volatile(t) }
 }
 
-/// px115: the start tick of the process whose area is at `a`
+/// pax#337: the start tick of the process whose area is at `a`
 /// (kernel/procfs's starttime).
 pub fn born(a: u64) -> u64 {
     // # Safety: as `born_put`.
@@ -5252,10 +5252,10 @@ fn account(from: u64, to: u64) {
     let now = tsc()
     let was = in_tsc()
     put_in_tsc(now)
-    // px166: an application processor's idle loop is no slot: nothing is
+    // pax#548: an application processor's idle loop is no slot: nothing is
     // charged to it, and nothing is reopened for it.
     if from != percpu.IDLE_SLOT && field(from, offset_of(Thread, tgid)) != 0 {
-        // px166: the run is charged to the thread's own process, whose leader
+        // pax#548: the run is charged to the thread's own process, whose leader
         // its lead names by slot. A lead whose tgid is not the thread's (that
         // slot reaped since, and cleared or given to a new process) would
         // charge another process's area, or none: named here, whatever the
@@ -5330,7 +5330,7 @@ fn calibrate() {
     }
 }
 
-/// px88: `c` TSC cycles as nanoseconds (kernel/user's getrusage); before
+/// pax#275: `c` TSC cycles as nanoseconds (kernel/user's getrusage); before
 /// the rate is fixed, the rate from `start` to now; 0 in a kernel whose
 /// clock never started.
 pub fn cycles_ns(c: u64) -> u64 {
@@ -5351,7 +5351,7 @@ pub fn cycles_ns(c: u64) -> u64 {
     (c >> 24) * m + (((c & 0xffffff) * m) >> 24)
 }
 
-/// px88: `pages` are mapped in the space of the process whose area is
+/// pax#275: `pages` are mapped in the space of the process whose area is
 /// `a` (kernel/vm before a call lowers the count; `exec_current` and
 /// `reap` before a space goes): the process's peak raised to them.
 /// Between two lowerings the count only grows, so the peak sampled at
@@ -5386,10 +5386,10 @@ fn fold(to: u64, from: u64) {
     ru_add(to, RU_KIDS + RU_ICS, ics)
 }
 
-/// px88: the zombie in slot `s`'s sums, before a wait reaps it (wait4's
+/// pax#275: the zombie in slot `s`'s sums, before a wait reaps it (wait4's
 /// and waitid's rusage): as `totals`.
 pub fn child_usage(s: u64) -> (u64, u64, u64, u64, u64) {
-    // px126: a traced thread's death a tracer collects is a slot with no
+    // pax#361: a traced thread's death a tracer collects is a slot with no
     // area of its own (a thread counts into its leader's): nothing of its
     // own to report, as the zeroed area it had before said.
     if !has_area(s) {
@@ -5398,7 +5398,7 @@ pub fn child_usage(s: u64) -> (u64, u64, u64, u64, u64) {
     totals(own_area(s))
 }
 
-/// px88: the usage getrusage(2) asks of the running thread: `which` 0
+/// pax#275: the usage getrusage(2) asks of the running thread: `which` 0
 /// its process's (RUSAGE_SELF), 1 its process's reaped children's
 /// (RUSAGE_CHILDREN), 2 its own (RUSAGE_THREAD): (TSC cycles run, the
 /// part in system calls, the peak in pages, voluntary switches,
@@ -5417,7 +5417,7 @@ pub fn usage(which: u64) -> (u64, u64, u64, u64, u64) {
     let si = field(c, offset_of(Thread, sysin))
     let open = if si > 1 && now > si { now - si } else { 0 }
     let pk = ru_get(a, RU_PEAK)
-    let (mw, ms) = mm_take(c) // px166 (stage 3a, unit 2): the space's tables walked under its mm word
+    let (mw, ms) = mm_take(c) // pax#589 (stage 3a, unit 2): the space's tables walked under its mm word
     let live = if mw != 0 { paging.user_pages(paging.live()) } else { 0 }
     mm_give(mw, ms)
     let peak = if live > pk { live } else { pk }
@@ -5444,7 +5444,7 @@ pub fn report() {
     log.end()
 }
 
-// --- px102: tracing stops -----------------------------------------------------
+// --- pax#309: tracing stops -----------------------------------------------------
 // ptrace(2), wait(2): a tracing stop is not a job-control stop. All calls
 // here hold IF clear. A saved frame belongs to the tracee's kernel stack.
 
@@ -5483,7 +5483,7 @@ pub fn trace_me() -> bool {
 /// or SLOTS. A held leader (its own thread has exited) is not live.
 fn tid_slot(tid: u64) -> u64 {
     if tid == 0 { return SLOTS }
-    let h = hinted(tid) // px126
+    let h = hinted(tid) // pax#361
     if h != SLOTS {
         return if field(h, offset_of(Thread, tgid)) != 0 && running_state(h) && field(h, offset_of(Thread, state)) != HELD { h } else { SLOTS }
     }
@@ -5749,7 +5749,7 @@ fn trace_real_parent(s: u64) -> bool {
 
 /// A live user tid, whether or not it is already traced.
 pub fn trace_live(tid: u64) -> u64 {
-    let h = hinted(tid) // px126
+    let h = hinted(tid) // pax#361
     if h != SLOTS {
         return if takes(h) && field(h, offset_of(Thread, tgid)) != 0 { h } else { SLOTS }
     }
@@ -5780,7 +5780,7 @@ pub fn trace_bind(s: u64, seized: bool, options: u64) {
 pub fn trace_interrupt(s: u64) {
     trace_state.set_control(s, trace_state.control(s) | trace_state.INTERRUPT)
     interrupt(s) // rewound and direct-return waits resume at on_return
-    // px166: running on another processor, it enters the kernel now and
+    // pax#548: running on another processor, it enters the kernel now and
     // stops at on_return, not at that processor's next tick (SMP-TRACE-INT)
     reach(s)
 }
@@ -5803,13 +5803,13 @@ pub fn trace_detach(s: u64) {
 }
 
 
-/// px102: exit_group(2) by a tracee with PTRACE_O_TRACEEXIT. Every other
+/// pax#309: exit_group(2) by a tracee with PTRACE_O_TRACEEXIT. Every other
 /// traced thread of its group with the option stops in PTRACE_EVENT_EXIT
 /// too (ptrace(2): "This applies to exits via exit(2), exit_group(2)"),
 /// its message the group's status; resumed, it ends with that status.
 /// Only a traced, stopping caller does this (it holds the group's end
 /// until its tracer resumes it). IF clear.
-/// px166: a thread running on another processor (its W_CPU) is not parked
+/// pax#548: a thread running on another processor (its W_CPU) is not parked
 /// from here: its frame is that processor's, live, and its state its own
 /// to write (the next system call it makes, or its tick, would overwrite a
 /// TRACED written here, and its tracer would wait for ever: tests/mpx6-smp's
@@ -5829,7 +5829,7 @@ pub fn trace_group_exit(status: u64) {
             trace_state.set_stop_kind(t, 4)
             trace_state.set_control(t, trace_state.control(t) & !(trace_state.FAULT | trace_state.INTERRUPT))
             if slot_word(t, W_CPU) != 0 {
-                trace_state.set_exit_pending(t, 4) // px166: owed, taken where it runs
+                trace_state.set_exit_pending(t, 4) // pax#548: owed, taken where it runs
                 reach(t)
             } else {
                 trace_state.set_exit_pending(t, 3)
@@ -5840,7 +5840,7 @@ pub fn trace_group_exit(status: u64) {
     }
 }
 
-/// px166: whether the running thread is owed a group exit's
+/// pax#548: whether the running thread is owed a group exit's
 /// PTRACE_EVENT_EXIT (`trace_group_exit`, exit_pending 4). The lock's
 /// holder: kernel/interrupts' door and kernel/signal's `on_return`.
 pub fn owes_exit_stop() -> bool {
@@ -5848,7 +5848,7 @@ pub fn owes_exit_stop() -> bool {
     !idle(c) && trace_state.exit_pending(c) == 4 && field(c, offset_of(Thread, state)) == RUNNING
 }
 
-/// px166: the running thread takes the PTRACE_EVENT_EXIT it is owed, with
+/// pax#548: the running thread takes the PTRACE_EVENT_EXIT it is owed, with
 /// its own frame `f` (a system call's or a fault's at the door, a ring-3
 /// frame at `on_return`): parked as `trace_group_exit` parks a thread that
 /// runs nowhere (exit_pending 3, the same status, code and address); the

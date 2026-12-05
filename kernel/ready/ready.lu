@@ -1,4 +1,4 @@
-//! ready — waiting for more than one descriptor (px24): `poll` (7),
+//! ready — waiting for more than one descriptor (pax#31): `poll` (7),
 //! `epoll_create1` (291), `epoll_ctl` (233), `epoll_wait` (232),
 //! `eventfd2` (290) and `sched_getaffinity` (204): what wolf's hosted
 //! runtime and lobo ask of Linux the moment a call must wait
@@ -19,7 +19,7 @@
 //! system call runs with IF clear on one CPU) and no wake can fall
 //! between a call's look and its wait, but the call's own traffic still
 //! on the loopback queue, which kernel/user delivers before it parks
-//! the thread and then runs the call again (px23).
+//! the thread and then runs the call again (pax#27).
 //!
 //! **Timeouts.** A wait with a timeout keeps its deadline in the
 //! thread's own word (`sched.self_until`: now plus the timeout's ticks,
@@ -68,9 +68,9 @@
 //! `/dev/null` in an epoll object (-EPERM: they keep no open file
 //! here); a 17th epoll object (-ENFILE) and a 257th registration
 //! (-ENOSPC). No strace this lane took shows any of them. (`eventfd2`
-//! with EFD_SEMAPHORE was refused too, until px52 served it.)
+//! with EFD_SEMAPHORE was refused too, until pax#87 served it.)
 //!
-//! **`eventfd2(initval, flags)`** (EFD_CLOEXEC, EFD_NONBLOCK, px52
+//! **`eventfd2(initval, flags)`** (EFD_CLOEXEC, EFD_NONBLOCK, pax#87
 //! EFD_SEMAPHORE; an unknown bit -EINVAL): a descriptor on one of
 //! kernel/event's counters (a semaphore's read takes 1, pax#82); its
 //! `read` and `write` are kernel/files'. The descriptor's status flags
@@ -78,10 +78,10 @@
 //! never a status flag (F_GETFL and fdinfo's `flags` on Linux, measured).
 //!
 //! **`sched_getaffinity(pid, len, mask)`**: 8, and the mask's first eight
-//! bytes with a bit for each processor that runs threads (px166:
+//! bytes with a bit for each processor that runs threads (pax#548:
 //! kernel/smp's `runners_mask`, CPU 0's bit always; one bit before, and
 //! with one processor); -EINVAL for a mask under eight bytes, -ESRCH for a
-//! thread that is none. **`sched_setaffinity(pid, len, mask)`** (px166):
+//! thread that is none. **`sched_setaffinity(pid, len, mask)`** (pax#548):
 //! accepted and ignored, 0 (every thread may run on every processor that
 //! runs threads; stage 4 makes the mask real): -ESRCH for a thread that is
 //! none, -EFAULT for a mask that cannot be read, -EINVAL for one that names
@@ -162,7 +162,7 @@ const R_NESTED: u64 = 99
 const R_NO_FILE: u64 = 100
 const R_EPOLLS: u64 = 101
 const R_REGS: u64 = 102
-// 103 was EFD_SEMAPHORE, served since px52 (pax#82).
+// 103 was EFD_SEMAPHORE, served since pax#87 (pax#82).
 // 104 is kernel/signal's R_ALTSTACK.
 
 fn neg(e: u64) -> u64 {
@@ -486,7 +486,7 @@ pub fn eventfd2(a: u64, init: u64, flags: u64) -> u64 {
     if flags & !(O_CLOEXEC | O_NONBLOCK | EFD_SEMAPHORE) != 0 {
         return neg(EINVAL)
     }
-    let v = event.ev_new(init & 0xffffffff, flags & EFD_SEMAPHORE != 0) // px52: pax#82
+    let v = event.ev_new(init & 0xffffffff, flags & EFD_SEMAPHORE != 0) // pax#87: pax#82
     if v == event.EVENTFDS {
         return neg(ENFILE)
     }
@@ -498,7 +498,7 @@ pub fn eventfd2(a: u64, init: u64, flags: u64) -> u64 {
 }
 
 /// `sched_getaffinity(pid, len, mask)`: 8, the mask the processors that
-/// run threads (px166; CPU 0 alone before).
+/// run threads (pax#548; CPU 0 alone before).
 pub fn sched_getaffinity(pml4: u64, pid: u64, len: u64, mask: u64) -> u64 {
     if len < 8 {
         return neg(EINVAL)
@@ -514,7 +514,7 @@ pub fn sched_getaffinity(pml4: u64, pid: u64, len: u64, mask: u64) -> u64 {
     8
 }
 
-/// px166: `sched_setaffinity(pid, len, mask)`: accepted and ignored (0)
+/// pax#548: `sched_setaffinity(pid, len, mask)`: accepted and ignored (0)
 /// when the mask names a processor that runs threads (the header).
 pub fn sched_setaffinity(pml4: u64, pid: u64, len: u64, mask: u64) -> u64 {
     let p = pid & 0xffffffff

@@ -1,4 +1,4 @@
-//! msi — the message a PCI function writes to interrupt the CPU (px76).
+//! msi — the message a PCI function writes to interrupt the CPU (pax#236).
 //!
 //! An MSI is a memory write the function makes: kernel/pci's
 //! `enable_msi` puts this module's address and data in the function's
@@ -17,7 +17,7 @@
 //!   EOI (kernel/timer's `eoi`) and which never needs deasserting.
 //!
 //! PAX's MSI users today: kernel/xhci (vectors 80-83, one a controller).
-//! kernel/nvme and px75b's AHCI stay polled (R-px76-2 A). No Linux
+//! kernel/nvme and pax#235's AHCI stay polled (R-px76-2 A). No Linux
 //! source; no other kernel's source.
 
 /// The local APIC's message window (SDM vol. 3A §11.11.1).

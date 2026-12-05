@@ -1,6 +1,6 @@
 //! smp — the application processors: started, each with its own state
-//! (px161, SMP stage 1; px138's plan, its stage 1 row), and running
-//! threads beside the boot processor (px166, SMP stage 2).
+//! (pax#484, SMP stage 1; pax#414's plan, its stage 1 row), and running
+//! threads beside the boot processor (pax#548, SMP stage 2).
 //!
 //! **Bring-up, in two steps.** Limine's MP feature (boot/start.S's
 //! request, flags 0) started every processor its MP response lists and
@@ -62,7 +62,7 @@
 //! 100 Hz on vector 32), STATE IDLE, then for ever: WAKES + 1; STI; HLT;
 //! CLI (boot/isr.S's `pax_ap_halt`), its CURRENT the idle mark.
 //!
-//! **Which processors run threads** (px166, SMP stage 2): CPU 0, and each
+//! **Which processors run threads** (pax#548, SMP stage 2): CPU 0, and each
 //! application processor under the cap that reached its idle loop (`runs`):
 //! by default every one that reached its idle loop (DEFAULT_CAP, stage
 //! 2's release); `pax.cpus=N` on the command line makes the cap N (a word
@@ -89,7 +89,7 @@
 //! and every other LVT entry Limine masked: an application processor takes
 //! its tick, NMIs, its spurious vector and RESCHED.
 //!
-//! **RESCHED** (px166, vector 48, kernel/apic's fixed interrupt): a
+//! **RESCHED** (pax#548, vector 48, kernel/apic's fixed interrupt): a
 //! processor leaving the kernel with threads queued sends it to the
 //! lowest-numbered other processor that runs threads and is idle
 //! (kernel/sched's `share`), one in flight a target (its record's POKED,
@@ -100,7 +100,7 @@
 //! **What is said.** With one processor, nothing (no line of any boot
 //! changes). With more: `cpus: application processors idle K of M in T
 //! ms, 84 KiB each (N KiB with their tables); R processors run threads`
-//! (px166; ` (pax.cpus)` after it when the command line set the cap;
+//! (pax#548; ` (pax.cpus)` after it when the command line set the cap;
 //! `the boot processor runs every thread` when R is 1), a line for each
 //! that never reached its idle loop, then the private-state check
 //! (`check`): every processor's record, GDT and TSS its own, each TSS's
@@ -174,15 +174,15 @@ const WINDOW_KIB: u64 = 84 // 21 frames: the record and five stacks
 pub const SPURIOUS_VECTOR: u64 = 47
 /// CAUSE: the local APIC answered another APIC ID than Limine's.
 const CAUSE_APIC: u64 = 0x1001
-/// px166: RESCHED, the interrupt one processor sends another (kernel/idt's
+/// pax#548: RESCHED, the interrupt one processor sends another (kernel/idt's
 /// gate 48, boot/isr.S's trampoline).
 pub const RESCHED_VECTOR: u64 = 48
-/// px166: the frames an application processor that runs threads also
+/// pax#548: the frames an application processor that runs threads also
 /// takes under the kernel lock: boot/sched.S's `pax_switch` (PAX_SWITCH)
 /// and boot/user.S's `pax_syscall_entry` (PAX_SYSCALL).
 const SWITCH: u64 = 0x81
 const SYSCALL: u64 = 0x100
-/// px166: the processors that run threads when the command line names no
+/// pax#548: the processors that run threads when the command line names no
 /// `pax.cpus=N`: every one started (MAX, above any index), stage 2's
 /// release, once shootdowns, the signals' RESCHED, the exit and exec
 /// rendezvous and the end's and a panic's STOP were in. It was 1 (CPU 0
@@ -202,7 +202,7 @@ var listed: u64 = 1
 var made: u64 = 0
 var took_ms: u64 = 0
 var taken_kib: u64 = 0
-/// px166: processors with an index below this may run threads (`runs`),
+/// pax#548: processors with an index below this may run threads (`runs`),
 /// written once by `start_aps` before any application processor is
 /// released.
 var cap: u64 = 1
@@ -307,7 +307,7 @@ fn holds(i: u64) -> u64 {
     unsafe { pax_ap_holds as u64 } + i * 16
 }
 
-/// px161: first thing at the kernel's entry (kmain_console): every
+/// pax#484: first thing at the kernel's entry (kmain_console): every
 /// application processor out of the bootloader's parked loop, which spins.
 /// Each up to MAX goes to boot/isr.S's `pax_ap_hold` (`extra_argument` its
 /// hold words), where it halts with interrupts off on the bootloader's
@@ -345,7 +345,7 @@ pub fn hold() {
     }
 }
 
-/// px161: every application processor PAX runs given its window and let
+/// pax#484: every application processor PAX runs given its window and let
 /// on to its idle loop (kmain_console, after kernel/user's start: the boot
 /// processor's CR0, CR4, EFER and SYSCALL MSRs are final then, and
 /// kernel/timer has its calibration); the others sent INIT. `main` is
@@ -390,7 +390,7 @@ pub fn start_aps(pml4: u64, main: u64) {
     unsafe {
         let cr4 = pax_cr4()
         percpu.put_word(percpu.W_CR3, pml4)
-        tlb.start(apic.x2(), apic.device_va(), CPUS, SPAN, pml4) // px166: the shootdown's records and APIC
+        tlb.start(apic.x2(), apic.device_va(), CPUS, SPAN, pml4) // pax#548: the shootdown's records and APIC
         percpu.put_word(percpu.W_MAIN, main)
         percpu.put_word(percpu.W_CR0, pax_cr0())
         percpu.put_word(percpu.W_CR4, cr4)
@@ -416,7 +416,7 @@ pub fn start_aps(pml4: u64, main: u64) {
         } else {
             // # Safety: as above.
             unsafe { made = i }
-            tlb.made(i, pml4) // px166: it starts on the kernel's PML4
+            tlb.made(i, pml4) // pax#548: it starts on the kernel's PML4
             i += 1
         }
     }
@@ -513,7 +513,7 @@ pub fn start_aps(pml4: u64, main: u64) {
     }
 }
 
-/// px166: the cap `pax.cpus=N` names (one to four digits, N at least 1),
+/// pax#548: the cap `pax.cpus=N` names (one to four digits, N at least 1),
 /// else DEFAULT_CAP.
 fn cap_word() -> u64 {
     let (a, n) = boot_info.cmdline_value("pax.cpus")
@@ -535,7 +535,7 @@ fn cap_word() -> u64 {
     if v == 0 { DEFAULT_CAP } else { v }
 }
 
-/// px166: whether processor `i` runs threads: CPU 0 always; an application
+/// pax#548: whether processor `i` runs threads: CPU 0 always; an application
 /// processor under the cap whose record says IDLE (it reached its idle
 /// loop and has not stopped).
 pub fn runs(i: u64) -> bool {
@@ -546,7 +546,7 @@ pub fn runs(i: u64) -> bool {
     i < unsafe { cap } && i <= unsafe { made } && percpu.get(window(i), percpu.STATE) == percpu.IDLE
 }
 
-/// px166: one past the highest index that may run threads: the cap, or
+/// pax#548: one past the highest index that may run threads: the cap, or
 /// one past the records made when that is lower (1 with one processor).
 pub fn bound() -> u64 {
     // # Safety: scalars written once by `start_aps` before any release.
@@ -555,12 +555,12 @@ pub fn bound() -> u64 {
     if c < m { c } else { m }
 }
 
-/// px166: whether this processor runs threads.
+/// pax#548: whether this processor runs threads.
 pub fn runs_here() -> bool {
     runs(percpu.index())
 }
 
-/// px166: how many processors run threads now (/proc/pax-cpus' `active`).
+/// pax#548: how many processors run threads now (/proc/pax-cpus' `active`).
 pub fn active() -> u64 {
     var c: u64 = 1
     var i: u64 = 1
@@ -573,7 +573,7 @@ pub fn active() -> u64 {
     c
 }
 
-/// px166: the processors that run threads, bit i for processor
+/// pax#548: the processors that run threads, bit i for processor
 /// i (bit 0 always): what sched_getaffinity, /sys/devices/system/cpu/online
 /// and /proc/<pid>/status's `Cpus_allowed` say (kernel/ready, kernel/procfs).
 pub fn runners_mask() -> u64 {
@@ -588,14 +588,14 @@ pub fn runners_mask() -> u64 {
     m
 }
 
-/// px166: RESCHED to processor `i` (one that runs threads, its POKED seen
+/// pax#548: RESCHED to processor `i` (one that runs threads, its POKED seen
 /// clear), POKED set first. The caller holds the kernel lock.
 pub fn resched(i: u64) {
     percpu.put(record(i), percpu.POKED, 1)
     apic.send_fixed(apic_of(i), RESCHED_VECTOR)
 }
 
-/// px166: RESCHED taken, on any processor, under the kernel lock
+/// pax#548: RESCHED taken, on any processor, under the kernel lock
 /// (kernel/interrupts, before kernel/sched's `kick`): acknowledged at its
 /// local APIC, counted, and its POKED cleared, so the next processor to
 /// leave the kernel with threads queued may send it another.
@@ -773,7 +773,7 @@ fn nmi_each() {
     }
 }
 
-/// px161: where Limine's parked processor goes (boot/isr.S's pax_ap_entry
+/// pax#484: where Limine's parked processor goes (boot/isr.S's pax_ap_entry
 /// jumps here with its record, on its own stack, its GDT, TSS, IDT and GS
 /// loaded). Never returns.
 export fn pax_ap_main(rec: u64) {
@@ -804,7 +804,7 @@ export fn pax_ap_main(rec: u64) {
     percpu.put(rec, percpu.STATE, percpu.IDLE)
     while true {
         percpu.count(percpu.WAKES)
-        // px166: a shootdown asked since its last turn, answered before it
+        // pax#548: a shootdown asked since its last turn, answered before it
         // sleeps (one asked after this, during the HLT, is its vector 49).
         tlb.answer()
         // # Safety: isr.S's STI; HLT; CLI: the processor sleeps until its
@@ -824,7 +824,7 @@ fn frame(f: u64, i: u64) -> u64 {
 /// counted, and `f` to resume; 0 for a vector taken under the lock (its
 /// tick, RESCHED, a switch, a system call, a fault from ring 3 or in code
 /// that holds the lock: the caller takes the lock and routes it); any
-/// other stops it (px166: stage 1's stop, now for what it never takes).
+/// other stops it (pax#548: stage 1's stop, now for what it never takes).
 pub fn ap_early(f: u64) -> u64 {
     let v = frame(f, 15)
     if v == SPURIOUS_VECTOR {
@@ -842,7 +842,7 @@ pub fn ap_early(f: u64) -> u64 {
     percpu.stop(v, frame(f, 16), frame(f, 17), cr2)
 }
 
-/// px166: an application processor's tick, under the kernel lock
+/// pax#548: an application processor's tick, under the kernel lock
 /// (kernel/interrupts, before kernel/sched's `preempt` for its running
 /// thread): counted (TICKS; USER too when `ring3`, it landed in ring 3)
 /// and acknowledged at its local APIC.
@@ -862,7 +862,7 @@ pub fn ap_nmi(f: u64) {
     percpu.count(percpu.NMIS)
 }
 
-/// px166 (the STOP step): the end's stop, by the kernel lock's holder,
+/// pax#548 (the STOP step): the end's stop, by the kernel lock's holder,
 /// after the processes have ended and before the volumes are written: every
 /// other processor that runs asked to stop (kernel/tlb's STOP) and waited
 /// for, 1 s at most; then one line, `cpus: N application processors

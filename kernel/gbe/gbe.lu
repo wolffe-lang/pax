@@ -1,5 +1,5 @@
 //! gbe — Intel's gigabit Ethernet controllers on one programming model:
-//! QEMU's 82576 (`-device igb`) and the I225/I226 (px89).
+//! QEMU's 82576 (`-device igb`) and the I225/I226 (pax#298).
 //!
 //! kernel/net's frame interface reaches this module when the machine has
 //! no virtio network device and has one of these (kernel/net's `start`).
@@ -44,7 +44,7 @@
 //!     and, since the I210's table has 1000 twice and no 2500, the raw
 //!     value beside it;
 //!   - the interrupt: the I225 gets no INTx on the reference desktop (its line is the
-//!     firmware's 255, as the xHCI's was, px76), so it is polled every
+//!     firmware's 255, as the xHCI's was, pax#236), so it is polled every
 //!     tick by the network's clock (kernel/netd); MSI-X is not
 //!     programmed for it (one interrupt path fewer to confirm on metal).
 //!
@@ -328,7 +328,7 @@ pub fn up() -> bool {
     gw(G_UP) == 1
 }
 
-/// px105: whether the device has a link now: STATUS.LU read at the
+/// pax#312: whether the device has a link now: STATUS.LU read at the
 /// call, the bit `start` waited up to 10 s for (the I225 and the 82576
 /// alike; no PHY register is read). False when the device is not up.
 pub fn link() -> bool {

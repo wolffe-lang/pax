@@ -1,4 +1,4 @@
-//! tlb — px166 (SMP stage 2): the shootdown. INVLPG and a MOV to CR3 act
+//! tlb — pax#548 (SMP stage 2): the shootdown. INVLPG and a MOV to CR3 act
 //! on the processor that runs them alone (Intel SDM vol. 3A §4.10.4, §4.10.5
 //! "Propagation of Paging-Structure Changes to Multiple Processors"), so a
 //! page the kernel unmaps or protects may stay cached in another
@@ -89,7 +89,7 @@ const KERNEL_HALF: u64 = 0xffff800000000000
 /// The requester's bound on every target's answer: 1 s at 4 GHz.
 const TSC_BOUND: u64 = 4000000000
 
-// px166 (stage 3a, unit 2, amendment 2): the latest wait past the bound for a
+// pax#589 (stage 3a, unit 2, amendment 2): the latest wait past the bound for a
 // target busy under the kernel lock (its cycles and processor), written by
 // its requester under the shoot word; `busy_seq` counts them and `said_seq`
 // (the kernel lock's holder's, in `say_busy`) the ones said.
@@ -169,7 +169,7 @@ fn stopped(me: u64, g: u64, cause: u64) -> never {
     unsafe { pax_ap_stop() }
 }
 
-/// px166 (stage 3a, unit 2): take the word at `w`, a space's mm word or the
+/// pax#589 (stage 3a, unit 2): take the word at `w`, a space's mm word or the
 /// shootdown's (kernel/sync's `shoot`), interrupts off, answering this
 /// processor's mailbox on every turn of the wait: a holder of either may be
 /// waiting for this processor's answer, interrupts off here. An mm word
@@ -201,7 +201,7 @@ pub fn lock(w: u64) -> u64 {
     saved
 }
 
-/// px166 (stage 3a, unit 2): whether this processor holds the word at `w`
+/// pax#589 (stage 3a, unit 2): whether this processor holds the word at `w`
 /// (`lock` writes its owner), so a nested take of the same mm word (a signal
 /// frame written by kernel/uaccess while the fault holds it) gives back
 /// nothing rather than spin on itself.
@@ -210,7 +210,7 @@ pub fn holds(w: u64) -> bool {
     unsafe { (w as *u64).atomic_load(Order.relaxed) } == percpu.index() + 1
 }
 
-/// px166 (stage 3a, unit 2, amendment 12): the value of the word at `w`:
+/// pax#589 (stage 3a, unit 2, amendment 12): the value of the word at `w`:
 /// its holder's index + 1, 0 when free (`lock`'s). An acquire load, so a
 /// look at a holder's give count (`gives`) between two of these is ordered
 /// between them.
@@ -219,7 +219,7 @@ pub fn held_by(w: u64) -> u64 {
     unsafe { (w as *u64).atomic_load(Order.acquire) }
 }
 
-/// px166 (stage 3a, unit 2, amendment 12): processor `i`'s count of the mm
+/// pax#589 (stage 3a, unit 2, amendment 12): processor `i`'s count of the mm
 /// words it has given back (kernel/percpu's MM_GIVES; `unlock` adds to it
 /// after the word's release store), an acquire load. Every processor's
 /// record is mapped before that processor runs and never unmapped; an index
@@ -234,7 +234,7 @@ pub fn gives(i: u64) -> u64 {
     unsafe { ((ipi.record(i) + percpu.MM_GIVES) as *u64).atomic_load(Order.acquire) }
 }
 
-/// px166 (stage 3a, unit 2): give the word at `w` back (`lock`'s) and
+/// pax#589 (stage 3a, unit 2): give the word at `w` back (`lock`'s) and
 /// restore IF as `lock` saved it. Amendment 12: an mm word's give counted in
 /// this processor's MM_GIVES after the word's release store, itself a
 /// release store, so a processor that still sees the word held has not seen
@@ -310,7 +310,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     }
     // Interrupts off until every answer is in: a tick at this depth would
     // run the scheduler, which may switch this processor to another thread
-    // (and its own shootdown) with this request out. px166 (stage 3a, unit
+    // (and its own shootdown) with this request out. pax#589 (stage 3a, unit
     // 2): the shoot word, one request at a time (its `lock` turns off IF).
     let shoot = lock(sync.shoot())
     let g = ipi.next_gen()
@@ -341,7 +341,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
         if sent & (1 << i) != 0 {
             let r = record(i)
             var busy = false
-            // px166 (stage 3a, unit 2): a target the end's or a panic's STOP has
+            // pax#589 (stage 3a, unit 2): a target the end's or a panic's STOP has
             // halted is answered (it never runs again); this processor's own
             // STOP, the only request its mailbox can hold now, answered too
             while percpu.get(r, percpu.TLB_ACK) != g && percpu.get(r, percpu.STATE) != percpu.STOPPED {
@@ -378,7 +378,7 @@ fn request(op: u64, va: u64, pml4: u64, all: bool) {
     unlock(sync.shoot(), shoot)
 }
 
-/// px166 (stage 3a, unit 2, amendment 2): whether processor `i` holds the
+/// pax#589 (stage 3a, unit 2, amendment 2): whether processor `i` holds the
 /// kernel lock now (kernel/klock's OWNER is its index + 1, DEPTH not 0).
 fn klock_holder(i: u64) -> bool {
     // # Safety: kernel/klock's OWNER and DEPTH words, read volatile.
@@ -387,7 +387,7 @@ fn klock_holder(i: u64) -> bool {
     owner == i + 1 && depth != 0
 }
 
-/// px166 (stage 3a, unit 2, amendment 2): kernel/user's memory call, back
+/// pax#589 (stage 3a, unit 2, amendment 2): kernel/user's memory call, back
 /// under the kernel lock after a call off it: a shootdown's wait past the
 /// 1 s bound for a target busy under the kernel lock, if one came since the
 /// last said, said once as a line (`tlb: a shootdown waited C cycles for cpu

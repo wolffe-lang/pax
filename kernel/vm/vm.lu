@@ -1,12 +1,12 @@
 //! vm — a process's memory beyond its ELF image: the break, anonymous
-//! mappings (px12, M-PX3), and since px62 mappings of files and shared
+//! mappings (pax#15, M-PX3), and since pax#130 mappings of files and shared
 //! memory, `mremap` and `msync`.
 //!
 //! Written from man-pages `brk(2)`, `mmap(2)`, `munmap(2)`,
 //! `mprotect(2)`, the uapi `asm-generic/mman-common.h` and
 //! `linux/mman.h` (the PROT_* and MAP_* numbers), and black-box strace
 //! of glibc-static programs on Linux (what they ask for and what Linux
-//! answers); px62: `mremap(2)`, `msync(2)`, `madvise(2)`, `fork(2)`'s
+//! answers); pax#130: `mremap(2)`, `msync(2)`, `madvise(2)`, `fork(2)`'s
 //! and `execve(2)`'s words on mappings, `truncate(2)`, POSIX.1-2024's
 //! `mmap()`, `msync()` and `munmap()`, the uapi `linux/mman.h`
 //! (MREMAP_*) and `asm-generic/mman-common.h` (MS_*), and a static
@@ -17,7 +17,7 @@
 //! `proc_area`, zero for a fresh process): the break's start and its
 //! current value, and the mmap cursor.
 //!
-//! **The peak** (px88, getrusage's ru_maxrss): before a call takes pages
+//! **The peak** (pax#275, getrusage's ru_maxrss): before a call takes pages
 //! out of a space — `munmap`, `brk` down, MADV_DONTNEED and MADV_FREE
 //! where they unmap, `mremap` smaller, a MAP_FIXED mapping over mapped
 //! pages, a truncate's cut of a process's mapping (`cut_maps`) — the
@@ -49,10 +49,10 @@
 //! user half -ENOMEM, no frames -ENOMEM (what was mapped given back).
 //! `munmap` frees every mapped page of a range (holes are fine, as on
 //! Linux); `mprotect` rewrites the leaves of a range every page of which
-//! is mapped (-ENOMEM otherwise). (Until px62 a mapping of a file was
+//! is mapped (-ENOMEM otherwise). (Until pax#130 a mapping of a file was
 //! refused by name, -ENODEV, and MAP_SHARED -EINVAL.)
 //!
-//! **Files and shared memory** (px62, pax#128). PAX has kept no record
+//! **Files and shared memory** (pax#130, pax#128). PAX has kept no record
 //! of a mapping beyond its page tables and the reservations below; a
 //! mapping of a file needs one, since its pages are filled when they are
 //! touched. A **record** (192 a process, five words each, after the
@@ -99,7 +99,7 @@
 //! vfork child (its space is its parent's), and records full (-ENOMEM
 //! each).
 //!
-//! **mremap** (px62, pax#127; `mremap(2)`): the old range must be one
+//! **mremap** (pax#130, pax#127; `mremap(2)`): the old range must be one
 //! mapping — all of it inside one record, or inside one reservation, or
 //! present anonymous pages with one leaf's flags — else -EFAULT (two
 //! protections, a hole, the end of a mapping crossed). Sizes are rounded
@@ -120,12 +120,12 @@
 //! The process's served calls, how many grew in place and how many moved
 //! are kept for kernel/user's line at its end.
 //!
-//! **msync** (px62): MS_ASYNC, MS_SYNC and MS_INVALIDATE are 0 on any
+//! **msync** (pax#130): MS_ASYNC, MS_SYNC and MS_INVALIDATE are 0 on any
 //! range every page of which is mapped (the file's frames are the file);
 //! -EINVAL for a flag that is none, MS_ASYNC with MS_SYNC, or an address
 //! off a page; -ENOMEM for a page that is not mapped; a length of 0 is 0.
 //!
-//! **Reservations** (px26). A mapping made with PROT_NONE takes no
+//! **Reservations** (pax#28). A mapping made with PROT_NONE takes no
 //! frame: its range is kept in the area (sixteen ranges a process) and
 //! its pages stay unmapped, so a touch faults, as PROT_NONE must. glibc
 //! reserves this way and backs what it uses with `mprotect`: a thread's
@@ -136,11 +136,11 @@
 //! their range out of the reservations (a hole cut in the middle of one
 //! needs a second entry: when none is free the tail stays reserved,
 //! address space lost and nothing else). A reserved address is never
-//! handed out by a later `mmap`. With every entry in use (px34: 256; sixteen before) a
+//! handed out by a later `mmap`. With every entry in use (pax#37: 256; sixteen before) a
 //! PROT_NONE mapping is made the old way, a frame a page. A fork's
 //! child inherits the reservations with the area; `execve` drops them.
 //!
-//! **Backed on touch** (px34: `MAP_NORESERVE`, what wolf's runtime maps
+//! **Backed on touch** (pax#37: `MAP_NORESERVE`, what wolf's runtime maps
 //! a task's 8 MiB stack with). A private anonymous read-write mapping
 //! with MAP_NORESERVE takes no frame at the call: its range is kept as
 //! a reservation of its own kind, and a page of it is backed with a
@@ -153,9 +153,9 @@
 //! on a page of one give its frame back: the next touch reads zeros,
 //! which both allow (`madvise(2)`). Without MAP_NORESERVE a mapping is
 //! backed at the call, as before. The reservations (both kinds) are 256
-//! a process (px34; 16 before), after the descriptors in the area.
+//! a process (pax#37; 16 before), after the descriptors in the area.
 //!
-//! **madvise** (28, px26): MADV_DONTNEED on private anonymous memory
+//! **madvise** (28, pax#28): MADV_DONTNEED on private anonymous memory
 //! makes the pages read zero again (`madvise(2)`); PAX zeroes them in
 //! place. MADV_GUARD_INSTALL (102, Linux 6.13, which a newer glibc asks
 //! for below a thread's stack) is honoured, not taken as advice: the
@@ -173,7 +173,7 @@
 //! is left in the area's REFUSAL word for kernel/user to log. No region,
 //! no heap.
 
-// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): every caller holds the mm word of the space it passes
+// pax#589 (stage 3a, unit 2; notes/smp-mm-lock.md): every caller holds the mm word of the space it passes
 // (kernel/sched's `mm_take`, tests/mpx6-smp.d/mm-census.py's MM-CENSUS); kernel/user's wrapper runs `brk`, private
 // anonymous `mmap`, `munmap` and `mprotect` holding that word alone, off the kernel lock, so these four touch nothing
 // but the area and the space they are handed (no scheduler state, no runtime allocation) and answer shootdowns page
@@ -194,10 +194,10 @@ const A_BRK_START: u64 = 0
 const A_BRK: u64 = 1
 const A_MMAP: u64 = 2
 const A_REFUSAL: u64 = 3
-const A_RESV: u64 = 4608 // px34: 256 reserved ranges, (lo, hi) each, after kernel/files' 1024 descriptors (px26: sixteen at word 222); lo 0 a free entry; hi's bit 0 set for a range backed on touch
+const A_RESV: u64 = 4608 // pax#37: 256 reserved ranges, (lo, hi) each, after kernel/files' 1024 descriptors (pax#28: sixteen at word 222); lo 0 a free entry; hi's bit 0 set for a range backed on touch
 const RESV: u64 = 256
 const LAZY: u64 = 1 // in hi: the range is backed on touch (MAP_NORESERVE)
-// px62: the records of a file's mapping (or shared memory's), after the
+// pax#130: the records of a file's mapping (or shared memory's), after the
 // reservations (kernel/sched's area grew to 49152 bytes for them).
 const A_MAPS: u64 = 5120 // MAPS records of M_WORDS words; lo 0 a free record
 const MAPS: u64 = 192
@@ -209,15 +209,15 @@ const M_OFF: u64 = 3 // the file offset of the range's first byte
 const M_FL: u64 = 4 // the protection (PROT_*), M_SHARED, M_MAYWRITE
 const M_SHARED: u64 = 0x100
 const M_MAYWRITE: u64 = 0x200 // a shared mapping that may be made writable
-const A_REMAP: u64 = 6080 // px62: mremap's census: calls served, grown in place, moved
-const A_MAPS_TOP: u64 = 6083 // px62: one past the highest record made since the last `drop_all` (0: none), so a process with no record pays nothing per page
+const A_REMAP: u64 = 6080 // pax#130: mremap's census: calls served, grown in place, moved
+const A_MAPS_TOP: u64 = 6083 // pax#130: one past the highest record made since the last `drop_all` (0: none), so a process with no record pays nothing per page
 const ADDR: u64 = 0x000ffffffffff000 // a leaf's frame (kernel/paging's)
-/// px62: `fault`'s answers: the program's to die of (SIGSEGV), backed
+/// pax#130: `fault`'s answers: the program's to die of (SIGSEGV), backed
 /// (the access runs again), a page past its file's end (SIGBUS).
 pub const F_NO: u64 = 0
 pub const F_OK: u64 = 1
 pub const F_BUS: u64 = 2
-/// px62: what kernel/files says a descriptor allows a mapping (its
+/// pax#130: what kernel/files says a descriptor allows a mapping (its
 /// `map_target`): read, write, append.
 pub const ACC_READ: u64 = 1
 pub const ACC_WRITE: u64 = 2
@@ -242,7 +242,7 @@ const MAP_SHARED_VALIDATE: u64 = 0x03
 const MAP_FIXED: u64 = 0x10
 const MAP_ANONYMOUS: u64 = 0x20
 const MAP_FIXED_NOREPLACE: u64 = 0x100000
-const MAP_NORESERVE: u64 = 0x4000 // px34
+const MAP_NORESERVE: u64 = 0x4000 // pax#37
 const PROT_RW: u64 = 0x3
 
 // -errno as %rax carries it (uapi asm-generic/errno-base.h).
@@ -250,25 +250,25 @@ const NEG_ENOMEM: u64 = 0xfffffffffffffff4 // -12
 const NEG_EEXIST: u64 = 0xffffffffffffffef // -17
 const NEG_ENODEV: u64 = 0xffffffffffffffed // -19
 const NEG_EINVAL: u64 = 0xffffffffffffffea // -22
-const NEG_EFAULT: u64 = 0xfffffffffffffff2 // -14 (px62)
-const NEG_EACCES: u64 = 0xfffffffffffffff3 // -13 (px62)
-const NEG_EOVERFLOW: u64 = 0xffffffffffffffb5 // -75 (px62)
-const NEG_EOPNOTSUPP: u64 = 0xffffffffffffffa1 // -95 (px62)
+const NEG_EFAULT: u64 = 0xfffffffffffffff2 // -14 (pax#130)
+const NEG_EACCES: u64 = 0xfffffffffffffff3 // -13 (pax#130)
+const NEG_EOVERFLOW: u64 = 0xffffffffffffffb5 // -75 (pax#130)
+const NEG_EOPNOTSUPP: u64 = 0xffffffffffffffa1 // -95 (pax#130)
 
 // Refusal codes (the REFUSAL word), named by `why`. 1 and 2 were a
-// file's mapping and MAP_SHARED, refused until px62.
+// file's mapping and MAP_SHARED, refused until pax#130.
 const R_NO_FRAMES: u64 = 3
-const R_ADVICE: u64 = 4 // px26
-const R_RECORDS: u64 = 5 // px62
-const R_VFORK: u64 = 6 // px62
-const R_REMAP_FIXED: u64 = 7 // px62
-const R_DONTUNMAP: u64 = 8 // px62
-const R_DUP: u64 = 9 // px62
+const R_ADVICE: u64 = 4 // pax#28
+const R_RECORDS: u64 = 5 // pax#130
+const R_VFORK: u64 = 6 // pax#130
+const R_REMAP_FIXED: u64 = 7 // pax#130
+const R_DONTUNMAP: u64 = 8 // pax#130
+const R_DUP: u64 = 9 // pax#130
 
 const NEG_EAGAIN: u64 = 0xfffffffffffffff5 // -11
 const PROT_NONE_BITS: u64 = 0x7
 const MADV_DONTNEED: u64 = 4
-const MADV_FREE: u64 = 8 // px34
+const MADV_FREE: u64 = 8 // pax#37
 const MADV_GUARD_INSTALL: u64 = 102
 const MADV_GUARD_REMOVE: u64 = 103
 
@@ -286,7 +286,7 @@ fn page_up(x: u64) -> u64 {
     (x + PAGE - 1) & !(PAGE - 1)
 }
 
-/// px88: the space at `pml4`'s mapped pages, before a call lowers them,
+/// pax#275: the space at `pml4`'s mapped pages, before a call lowers them,
 /// into the peak of the process whose area is `a` (kernel/sched's).
 fn note_peak(a: u64, pml4: u64) {
     sched.note_rss(a, paging.user_pages(pml4))
@@ -325,10 +325,10 @@ pub fn why(r: u64) -> str {
     ""
 }
 
-// --- reservations (px26) -------------------------------------------------------
+// --- reservations (pax#28) -------------------------------------------------------
 
 /// Whether user address `va` lies in a reserved range (PROT_NONE, or
-/// px34's backed on touch), or (px62) in a record: a fault there is an
+/// pax#37's backed on touch), or (pax#130) in a record: a fault there is an
 /// access the mapping refuses (SEGV_ACCERR), not a hole.
 pub fn reserved(a: u64, va: u64) -> bool {
     reserved_from(a, va) != 0 || map_at(a, va & !(PAGE - 1)) != MAPS
@@ -389,7 +389,7 @@ fn unreserve(a: u64, lo: u64, hi: u64) {
     }
 }
 
-/// px34: whether user page `pg` lies in a range backed on touch.
+/// pax#37: whether user page `pg` lies in a range backed on touch.
 fn lazy_at(a: u64, pg: u64) -> bool {
     var i: u64 = 0
     while i < RESV {
@@ -402,9 +402,9 @@ fn lazy_at(a: u64, pg: u64) -> bool {
     false
 }
 
-/// px34: back user page `pg` of the space at `pml4` with a zeroed
+/// pax#37: back user page `pg` of the space at `pml4` with a zeroed
 /// read-write frame when it lies in a range backed on touch and has none
-/// yet: true when it did (px62: `fault`'s, for kernel/user's page-fault
+/// yet: true when it did (pax#130: `fault`'s, for kernel/user's page-fault
 /// path and kernel/uaccess before it checks a buffer). False otherwise,
 /// or with no frame left.
 fn back(a: u64, pml4: u64, pg: u64) -> bool {
@@ -414,7 +414,7 @@ fn back(a: u64, pml4: u64, pg: u64) -> bool {
     map_zero(pml4, pg, paging.RW | paging.NX)
 }
 
-/// Whether user page `pg` is taken: mapped, or reserved, or (px62) in
+/// Whether user page `pg` is taken: mapped, or reserved, or (pax#130) in
 /// a record.
 fn taken(a: u64, pml4: u64, pg: u64) -> bool {
     mapped(pml4, pg) != 0 || reserved(a, pg)
@@ -437,17 +437,17 @@ fn reserved_from(a: u64, pg: u64) -> u64 {
 
 /// The break of a process whose ELF image ends at `top` (its highest
 /// PT_LOAD byte + 1): the page above it; the mmap cursor at its start
-/// (px14: `execve` calls this too, on an area the old program used).
+/// (pax#17: `execve` calls this too, on an area the old program used).
 pub fn start(a: u64, top: u64) {
     put(a, A_BRK_START, page_up(top))
     put(a, A_BRK, page_up(top))
-    put(a, A_MMAP, 0) // px14: execve starts the cursor afresh
+    put(a, A_MMAP, 0) // pax#17: execve starts the cursor afresh
     var i: u64 = 0
     while i < RESV * 2 {
-        put(a, A_RESV + i, 0) // px26: and with no reservation
+        put(a, A_RESV + i, 0) // pax#28: and with no reservation
         i += 1
     }
-    drop_all(a) // px62: and no record (`execve` lets the old program's files go)
+    drop_all(a) // pax#130: and no record (`execve` lets the old program's files go)
 }
 
 /// The current break (0 before `start`).
@@ -463,7 +463,7 @@ fn mapped(pml4: u64, va: u64) -> u64 {
 /// Map a zeroed frame at user page `va` with `flags` (RW, NX; U/S and P
 /// added). False when no frame or table is left (nothing mapped).
 fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
-    // px166 (stage 3a, unit 2): a shootdown answered at every page, so a long
+    // pax#589 (stage 3a, unit 2): a shootdown answered at every page, so a long
     // call (a multi-GiB eager map) never outlasts a requester's 1 s bound,
     // off the kernel lock or under it (kernel/tlb)
     tlb.answer()
@@ -486,8 +486,8 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
     true
 }
 
-/// Unmap and free every mapped page of [lo, hi) (page-aligned); px62:
-/// a borrowed page's frame is its file's, unmapped and left. px131: only
+/// Unmap and free every mapped page of [lo, hi) (page-aligned); pax#130:
+/// a borrowed page's frame is its file's, unmapped and left. pax#399: only
 /// the pages that are there are visited (`paging.next_leaf`), so the
 /// range's length costs nothing where nothing is mapped.
 fn unmap_range(pml4: u64, lo: u64, hi: u64) {
@@ -498,10 +498,10 @@ fn unmap_range(pml4: u64, lo: u64, hi: u64) {
     }
 }
 
-/// px62: unmap user page `pg`, freeing its frame unless it is borrowed
+/// pax#130: unmap user page `pg`, freeing its frame unless it is borrowed
 /// (a file's page).
 fn drop_page(pml4: u64, pg: u64) {
-    tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
+    tlb.answer() // pax#589 (stage 3a, unit 2): as `map_zero`
     let e = paging.leaf(pml4, pg)
     if e == 0 {
         return
@@ -524,7 +524,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
     if want > have {
         var pg = have
         while pg < want {
-            if taken(a, pml4, pg) { // px62: a reservation or a record too
+            if taken(a, pml4, pg) { // pax#130: a reservation or a record too
                 return cur
             }
             pg += PAGE
@@ -538,7 +538,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
             pg += PAGE
         }
     } else if want < have {
-        note_peak(a, pml4) // px88
+        note_peak(a, pml4) // pax#275
         unmap_range(pml4, want, have)
     }
     put(a, A_BRK, addr)
@@ -574,11 +574,11 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
             if mapped(pml4, pg) != 0 {
                 clash = pg + 1
             } else {
-                let rl = reserved_from(a, pg) // px26
+                let rl = reserved_from(a, pg) // pax#28
                 if rl != 0 {
                     clash = rl + 1 // below the whole reservation
                 } else {
-                    let r = map_at(a, pg) // px62: below the whole record
+                    let r = map_at(a, pg) // pax#130: below the whole record
                     if r != MAPS {
                         clash = mw(a, r, M_LO) + 1
                     }
@@ -594,7 +594,7 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
     0
 }
 
-/// px62: where a new mapping of `n` bytes (a page multiple) goes:
+/// pax#130: where a new mapping of `n` bytes (a page multiple) goes:
 /// MAP_FIXED's address (what was there unmapped first, reservations and
 /// records cut), MAP_FIXED_NOREPLACE's (-EEXIST when anything is there),
 /// else `pick`'s; -errno. `extra` records the caller will make must be
@@ -608,7 +608,7 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
             return NEG_ENOMEM
         }
         var pg = addr
-        var over = false // px88: whether a mapped page is replaced
+        var over = false // pax#275: whether a mapped page is replaced
         while pg < addr + n {
             if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
                 return NEG_EEXIST
@@ -623,11 +623,11 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
             return NEG_ENOMEM
         }
         if over {
-            note_peak(a, pml4) // px88
+            note_peak(a, pml4) // pax#275
         }
         unmap_range(pml4, addr, addr + n)
-        unreserve(a, addr, addr + n) // px26
-        unmap_records(a, addr, addr + n) // px62
+        unreserve(a, addr, addr + n) // pax#28
+        unmap_records(a, addr, addr + n) // pax#130
         return addr
     }
     if free_records(a) < extra {
@@ -641,17 +641,17 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
     va
 }
 
-/// `mmap(addr, len, prot, flags, fd, off)` of anonymous memory (px62:
+/// `mmap(addr, len, prot, flags, fd, off)` of anonymous memory (pax#130:
 /// kernel/user sends a file's here only for /dev/zero, as anonymous):
 /// the address, or -errno. MAP_SHARED is a record of an inode with no
-/// name (px62, `shared_anon`).
+/// name (pax#130, `shared_anon`).
 pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u64 {
     let kind = flags & MAP_TYPE
     if (kind != MAP_PRIVATE && kind != MAP_SHARED && kind != MAP_SHARED_VALIDATE) || len == 0 || prot & PROT_BAD != 0 {
         return NEG_EINVAL
     }
     if kind == MAP_SHARED_VALIDATE && flags & MAP_SYNC != 0 {
-        return NEG_EOPNOTSUPP // px62: no file here keeps its bytes in memory a CPU writes straight to (MAP_SYNC's DAX)
+        return NEG_EOPNOTSUPP // pax#130: no file here keeps its bytes in memory a CPU writes straight to (MAP_SYNC's DAX)
     }
     if len > paging.USER_TOP {
         return NEG_ENOMEM
@@ -665,10 +665,10 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
         return va
     }
     if prot & PROT_KNOWN == 0 && reserve(a, va, va + n) {
-        return va // px26: PROT_NONE takes no frame; `mprotect` backs what is used
+        return va // pax#28: PROT_NONE takes no frame; `mprotect` backs what is used
     }
     if flags & MAP_NORESERVE != 0 && prot & PROT_KNOWN == PROT_RW && reserve_kind(a, va, va + n, LAZY) {
-        return va // px34: backed page by page where it is touched
+        return va // pax#37: backed page by page where it is touched
     }
     let fl = leaf(prot)
     var pg = va
@@ -691,7 +691,7 @@ fn failed(r: u64) -> bool {
     r >= 0xfffffffffffff001
 }
 
-/// px62: MAP_SHARED|MAP_ANONYMOUS (and MAP_SHARED of /dev/zero) of `n`
+/// pax#130: MAP_SHARED|MAP_ANONYMOUS (and MAP_SHARED of /dev/zero) of `n`
 /// bytes: a record of a new inode with no name of `n` bytes
 /// (`tree.anon`), read-write when PROT_WRITE asks, filled at its first
 /// touch with the inode's frames, which a fork's child shares.
@@ -714,7 +714,7 @@ fn shared_anon(a: u64, pml4: u64, addr: u64, n: u64, prot: u64, flags: u64) -> u
     va
 }
 
-/// px62: `mmap(addr, len, prot, flags, fd, off)` of a file of the tree
+/// pax#130: `mmap(addr, len, prot, flags, fd, off)` of a file of the tree
 /// (inode `ino`; kernel/files has checked the descriptor and says what
 /// it allows, `access`: ACC_READ, ACC_WRITE, ACC_APPEND; kernel/user has
 /// checked `off` is on a page): the address, or -errno. A record, no
@@ -772,19 +772,19 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
     let n = page_up(len)
     let end = if n > paging.USER_TOP - addr { paging.USER_TOP } else { addr + n }
     if !splits_ok(a, addr, end, 0) {
-        put(a, A_REFUSAL, R_RECORDS) // px62: a record cut in two needs one more
+        put(a, A_REFUSAL, R_RECORDS) // pax#130: a record cut in two needs one more
         return NEG_ENOMEM
     }
-    note_peak(a, pml4) // px88
+    note_peak(a, pml4) // pax#275
     unmap_range(pml4, addr, end)
-    unreserve(a, addr, end) // px26
-    unmap_records(a, addr, end) // px62
+    unreserve(a, addr, end) // pax#28
+    unmap_records(a, addr, end) // pax#130
     0
 }
 
 /// `mprotect(addr, len, prot)`: 0, -EINVAL, or -ENOMEM when a page of
 /// the range is neither mapped nor reserved (nothing changed then).
-/// px26: a reserved page given any access is backed with a zeroed frame
+/// pax#28: a reserved page given any access is backed with a zeroed frame
 /// here (-ENOMEM when the frames run out, the pages before it backed).
 pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     if addr % PAGE != 0 || prot & PROT_BAD != 0 {
@@ -804,7 +804,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         }
         pg += PAGE
     }
-    // px62: a shared mapping whose descriptor was not open for writing
+    // pax#130: a shared mapping whose descriptor was not open for writing
     // is not made writable (-EACCES, nothing changed); a record cut at
     // the range's ends needs a free record for each cut.
     if prot & PROT_WRITE != 0 {
@@ -835,7 +835,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     if prot & PROT_KNOWN != 0 {
         fl = fl | paging.US
     }
-    // px34: in a range backed on touch, PROT_NONE makes the part an
+    // pax#37: in a range backed on touch, PROT_NONE makes the part an
     // ordinary reservation (it faults for good) and read-write leaves the
     // untouched pages to be backed when touched.
     var any_lazy = false
@@ -851,10 +851,10 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     let keep_lazy = any_lazy && prot & PROT_KNOWN == PROT_RW && prot & PROT_EXEC == 0
     pg = addr
     while pg < end {
-        tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
+        tlb.answer() // pax#589 (stage 3a, unit 2): as `map_zero`
         let rec = map_at(a, pg)
         if rec != MAPS {
-            // px62: a record's page is filled at its touch; a present one
+            // pax#130: a record's page is filled at its touch; a present one
             // takes the leaf its record's flags give it (`rec_leaf`).
             let e = paging.leaf(pml4, pg)
             if e != 0 {
@@ -878,7 +878,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
     0
 }
 
-/// `madvise(addr, len, advice)` (px26; the module's header says what
+/// `madvise(addr, len, advice)` (pax#28; the module's header says what
 /// each advice does here).
 pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
     let adv = advice & 0xffffffff
@@ -905,13 +905,13 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
         return 0
     }
     if adv == MADV_DONTNEED || adv == MADV_FREE {
-        note_peak(a, pml4) // px88: a record's page or a lazy range's may go
+        note_peak(a, pml4) // pax#275: a record's page or a lazy range's may go
     }
     pg = addr
     while pg < end {
         let rec = map_at(a, pg)
         if rec != MAPS {
-            // px62: a record's page is never zeroed in place (it may be
+            // pax#130: a record's page is never zeroed in place (it may be
             // the file's): MADV_DONTNEED unmaps it, so its next touch
             // reads the file again (a private copy is lost, as on
             // Linux); a guard takes U/S away from its record's leaf and
@@ -931,7 +931,7 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
         }
         let pa = mapped(pml4, pg)
         if pa != 0 && (adv == MADV_DONTNEED || adv == MADV_FREE) && lazy_at(a, pg) {
-            // px34: a page of a range backed on touch gives its frame
+            // pax#37: a page of a range backed on touch gives its frame
             // back; its next touch backs a zeroed one.
             let f = paging.unmap(pml4, pg) else 0
             if f != 0 {
@@ -958,7 +958,7 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
     0
 }
 
-// --- px62: the records of files' and shared memory's mappings ---------------------
+// --- pax#130: the records of files' and shared memory's mappings ---------------------
 
 fn mw(a: u64, r: u64, w: u64) -> u64 {
     get(a, A_MAPS + r * M_WORDS + w)
@@ -968,7 +968,7 @@ fn put_mw(a: u64, r: u64, w: u64, v: u64) {
     put(a, A_MAPS + r * M_WORDS + w, v)
 }
 
-/// px166 (stage 3a, unit 2): whether [addr, addr + len) rounded out to pages
+/// pax#589 (stage 3a, unit 2): whether [addr, addr + len) rounded out to pages
 /// is a plain range: no mapping record (a file's or a shared mapping's)
 /// overlaps it, and it neither wraps nor leaves the user half. kernel/user's
 /// fallback rule: a MAP_FIXED `mmap`, a `munmap` or an `mprotect` leaves
@@ -1171,14 +1171,14 @@ fn put_leaf(pml4: u64, pg: u64, pa: u64, f: u64) -> bool {
     r != 99
 }
 
-/// px166: a page fault's error code bits (Intel SDM vol. 3A §4.7): a write;
+/// pax#548: a page fault's error code bits (Intel SDM vol. 3A §4.7): a write;
 /// an instruction fetch; a reserved bit set in an entry; a protection key;
 /// a shadow-stack access; an SGX access.
 const PF_W: u64 = 0x2
 const PF_ID: u64 = 0x10
 const PF_REFUSED: u64 = 0x8 | 0x20 | 0x40 | 0x8000 // RSVD, PK, SS, SGX: never run again
 
-/// px166: a page fault from ring 3 (kernel/user's `fault_in`), `err` its
+/// pax#548: a page fault from ring 3 (kernel/user's `fault_in`), `err` its
 /// error code. A fault whose page is present by the time it is routed and
 /// allows the access runs the instruction again (F_OK): on another processor
 /// an mmap over the page, an mprotect or a first touch finished while this
@@ -1209,7 +1209,7 @@ pub fn fault_trap(a: u64, pml4: u64, pg: u64, err: u64) -> u64 {
 
 /// A touch of user page `pg` of the space at `pml4` that faulted (or
 /// that kernel/uaccess is about to make), a write when `write`: F_OK
-/// when the page is backed now (a page of a range backed on touch, px34;
+/// when the page is backed now (a page of a range backed on touch, pax#37;
 /// a record's page filled from its file, or a private page copied at
 /// its first write), F_BUS for a record's page at or past its file's
 /// end (or no frame to fill it with), F_NO when it is the program's to
@@ -1254,7 +1254,7 @@ pub fn fault(a: u64, pml4: u64, pg: u64, write: bool) -> u64 {
                 f = f | (if is_shared { paging.RW } else { paging.COW })
             }
             if is_shared && prot & PROT_WRITE != 0 {
-                tree.shared_write(ino) // px63: a volume's file: its pages written at msync, fsync, sync
+                tree.shared_write(ino) // pax#132: a volume's file: its pages written at msync, fsync, sync
             }
             return if put_leaf(pml4, pg, pa, f) { F_OK } else { F_BUS }
         }
@@ -1346,14 +1346,14 @@ pub fn drop_all(a: u64) {
 pub fn cut_maps(ino: u64, size: u64) {
     let keep = page_up(size)
     var s: u64 = 0
-    while s < sched.top() { // px126: the slots in use
+    while s < sched.top() { // pax#361: the slots in use
         let (a, pml4) = sched.space_of(s)
         if a != 0 && pml4 != 0 {
-            // px166 (stage 3a, unit 2): each space's mm word in turn (`s` leads a
+            // pax#589 (stage 3a, unit 2): each space's mm word in turn (`s` leads a
             // live process: its own word), under the kernel lock (kernel/files'
             // `resize`); a call of its in flight off the lock finishes first
             let (mmw, mms) = sched.mm_take_end(s)
-            var noted = false // px88: the process's peak, once, before its first page goes
+            var noted = false // pax#275: the process's peak, once, before its first page goes
             var r: u64 = 0
             while r < MAPS {
                 let lo = mw(a, r, M_LO)
@@ -1364,7 +1364,7 @@ pub fn cut_maps(ino: u64, size: u64) {
                     }
                     let hi = mw(a, r, M_HI)
                     let off = mw(a, r, M_OFF)
-                    // px131: only the record's pages that are there (a file's
+                    // pax#399: only the record's pages that are there (a file's
                     // record may span terabytes past its end, none of it mapped)
                     var pg = paging.next_leaf(pml4, lo, hi)
                     while pg < hi {
@@ -1392,7 +1392,7 @@ fn count(a: u64, w: u64) {
     put(a, A_REMAP + w, get(a, A_REMAP + w) + 1)
 }
 
-// --- px62: mremap (pax#127) --------------------------------------------------------
+// --- pax#130: mremap (pax#127) --------------------------------------------------------
 
 const K_NONE: u64 = 0
 const K_PLAIN: u64 = 1 // present anonymous pages with one leaf's flags
@@ -1565,7 +1565,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
             put(a, A_REFUSAL, R_RECORDS)
             return NEG_ENOMEM
         }
-        note_peak(a, pml4) // px88
+        note_peak(a, pml4) // pax#275
         unmap_range(pml4, old + ns, old + os)
         unreserve(a, old + ns, old + os)
         unmap_records(a, old + ns, old + os)
@@ -1650,7 +1650,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
     va
 }
 
-// --- px62: msync -------------------------------------------------------------------
+// --- pax#130: msync -------------------------------------------------------------------
 
 /// `msync(addr, len, flags)`: 0, or -EINVAL, -ENOMEM (the module's
 /// header says why there is nothing to write).
@@ -1677,7 +1677,7 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
         pg += PAGE
     }
     if fl & MS_SYNC != 0 {
-        // px63: a shared mapping of a volume's file: its pages written to
+        // pax#132: a shared mapping of a volume's file: its pages written to
         // the disk and the disk flushed (kernel/tree's `sync_of`; for the
         // memory's files there is nothing to write).
         var p = addr
@@ -1700,7 +1700,7 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
     0
 }
 
-/// px102: prepare a present user page for debugger access. Read-only
+/// pax#309: prepare a present user page for debugger access. Read-only
 /// private text may be written through its physical alias, but a page
 /// borrowed from a file must first become this process's private copy.
 /// Shared mappings are writable only when their mapping permits writes.

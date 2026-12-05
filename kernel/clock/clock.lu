@@ -1,5 +1,5 @@
 //! clock — monotonic nanoseconds from the firmware's counters, callable
-//! with interrupts masked (px76; its API agreed with px75b's AHCI).
+//! with interrupts masked (pax#236; its API agreed with pax#235's AHCI).
 //!
 //! `start()` once, early (every device kernel calls it before pci.scan;
 //! kernel/timer calls it before calibrating the tick; a second call does
@@ -19,7 +19,7 @@
 //!   counter), at the address the ACPI HPET table gives, mapped at
 //!   HPET_VA. It must advance, and where the FADT names an ACPI PM timer
 //!   that advances it must agree with it over one interval both clocks
-//!   measured (px85, pax#260): each end of a window of at least 10 ms of
+//!   measured (pax#267, pax#260): each end of a window of at least 10 ms of
 //!   the PM timer (35795 ticks) is pinned between two PM reads with the
 //!   HPET read between them (a bracket, taken again until its PM reads lie
 //!   at most 36 ticks, 10 us, apart), and the HPET's time across the
@@ -34,7 +34,7 @@
 //!   gives no figure; the brackets add at most 72 PM ticks, 0.2% of the
 //!   window. 1% is five times the brackets' error and twenty times the
 //!   HPET's own, and refuses a period that lies by a quarter or a fifth
-//!   (or reads 14.318 MHz for 24 MHz) as well as a wrong unit (px76's
+//!   (or reads 14.318 MHz for 24 MHz) as well as a wrong unit (pax#236's
 //!   HPET plant), each on a line of its own, never a hang;
 //! - else the ACPI PM timer (ACPI 6.5 §4.8.3.3: 3.579545 MHz, 24 or 32
 //!   bits by the FADT's TMR_VAL_EXT flag), if it advances;
@@ -62,7 +62,7 @@ var mask: u64 = 0
 var previous: u64 = 0
 var elapsed: u64 = 0
 var fraction: u64 = 0
-// px85: test words. kernel/kmain_metal.lu sets them from its command line
+// pax#267: test words. kernel/kmain_metal.lu sets them from its command line
 // (`metal_stall_*`, `metal_hpet_*`) for tests/mpx6-metal's F1 legs; no
 // other kernel calls `test_stall` or `test_period`, so everywhere else
 // they stay inert. A stall spins `stall_ticks` PM ticks, once, at point
@@ -74,7 +74,7 @@ var fraction: u64 = 0
 var stall_at: u64 = 0
 var stall_ticks: u64 = 0
 var period_scale: u64 = 1000
-// px107 (pax#293): test words for tests/mpx6-metal's clock legs, set by
+// pax#316 (pax#293): test words for tests/mpx6-metal's clock legs, set by
 // kernel/kmain_metal from its command line; no other kernel calls them, so
 // everywhere else they stay inert. `test_add` is added to every reading of
 // the HPET or the PM timer before its mask (a counter that started
@@ -86,19 +86,19 @@ var test_add: u64 = 0
 var test_narrow: bool = false
 var test_next: u64 = 0
 var test_once: bool = false
-var test_pm_hidden: bool = false // px107: pm_beside() answers false (timer-stall-nopm)
-var test_pm_follow: bool = false // px107: pm_now() answers from the clock (timer-stall-shared)
+var test_pm_hidden: bool = false // pax#316: pm_beside() answers false (timer-stall-nopm)
+var test_pm_follow: bool = false // pax#316: pm_now() answers from the clock (timer-stall-shared)
 // What now_ns met (kernel/kmain_metal prints them): the rollovers of a
-// counter narrower than 64 bits, and (px107) the readings it took as no
+// counter narrower than 64 bits, and (pax#316) the readings it took as no
 // time passing.
 var wraps: u64 = 0
 var refused: u64 = 0
-// px107 (pax#293): the first reading now_ns refused, with the reading it
+// pax#316 (pax#293): the first reading now_ns refused, with the reading it
 // was below (or the step past what `elapsed` can hold) and the mask, for
 // `report`'s line: the next witness says which cause it was.
 var refused_current: u64 = 0
 var refused_previous: u64 = 0
-// px85: the HPET's check against the PM timer (the header; R-px85-1).
+// pax#267: the HPET's check against the PM timer (the header; R-px85-1).
 const WINDOW: u64 = 35795 // 10.000 ms of 3.579545 MHz (ACPI 6.5 §4.8.2.1)
 const BRACKET: u64 = 36 // a bracket's two PM reads at most 10 us apart
 const BRACKET_TRIES: u64 = 64 // brackets taken at one end before no verdict
@@ -122,7 +122,7 @@ fn write32(a: u64, v: u64) { unsafe { (a as *u32).write_volatile(v as u32) } }
 /// The HPET's main counter (§2.3.8). A 32-bit counter's is its low word,
 /// one 4-byte read. A 64-bit one's is read as IA-PC HPET 1.0a §2.4.7 says:
 /// the high half, the low half, the high half again, until the two highs
-/// agree (px107, pax#293). One 8-byte load is not enough: "some platforms
+/// agree (pax#316, pax#293). One 8-byte load is not enough: "some platforms
 /// may break the 64 bit read into two 32 bit reads" (§2.4.7's note), and
 /// QEMU 8.2's does, its low half first, so a load across a rollover of the
 /// low word read 2^32 ticks ahead (notes/px107/measure.txt: 14% of forced
@@ -178,11 +178,11 @@ fn try_hpet() -> bool {
 }
 fn pm() -> u64 { unsafe { pax_inl(acpi.pm_port() as u16) as u64 } & acpi.pm_mask() }
 
-/// px85's test words (above): a stall of `ticks` PM ticks at check point
+/// pax#267's test words (above): a stall of `ticks` PM ticks at check point
 /// `at`, once; the HPET's period read as `permille` thousandths of itself.
 pub fn test_stall(at: u64, ticks: u64) { unsafe { stall_at = at; stall_ticks = ticks } }
 pub fn test_period(permille: u64) { unsafe { period_scale = permille } }
-/// px107's test words (above), each before `start` but the last three: a
+/// pax#316's test words (above), each before `start` but the last three: a
 /// counter that reads `add` more than it counts; a 64-bit HPET read as a
 /// 32-bit one; the next reading now_ns takes is `v`, once; and the counter,
 /// as now_ns reads it, skips `ticks` ahead or rolls over in `ticks` ticks
@@ -203,12 +203,12 @@ pub fn test_rollover_in(ticks: u64) {
     sync.irq_restore(flags)
 }
 /// The last reading now_ns took, the source's mask, the rollovers it
-/// counted and (px107) the readings it took as no time passing.
+/// counted and (pax#316) the readings it took as no time passing.
 pub fn last() -> u64 { unsafe { previous } }
 pub fn mask_of() -> u64 { unsafe { mask } }
 pub fn wrapped() -> u64 { unsafe { wraps } }
 pub fn refused_count() -> u64 { unsafe { refused } }
-/// px107's device row (tests/mpx6-metal's clock-torn, which kernel/kmain_metal
+/// pax#316's device row (tests/mpx6-metal's clock-torn, which kernel/kmain_metal
 /// runs, so the row's loop lives there and no other kernel carries it): the
 /// register block of a 64-bit HPET the clock reads (0 when the clock's source
 /// is anything else), the clock's own reading of it (raw()), and the clock
@@ -264,7 +264,7 @@ fn pm_since(a: u64, b: u64) -> u64 {
 /// PM ticks as nanoseconds (3.579545 MHz).
 fn pm_ns(ticks: u64) -> u64 { ticks * 1000000000 / 3579545 }
 
-/// The HPET's low word alone (px107): one 4-byte read, which nothing can
+/// The HPET's low word alone (pax#316): one 4-byte read, which nothing can
 /// tear, for the check's brackets, so a bracket stays one device read wide
 /// (raw()'s §2.4.7 read is three). The check's window is at most 2 s
 /// (LONGEST_NS; a longer one is measured again), under 2^32 ticks at any
@@ -290,7 +290,7 @@ fn bracket(at: u64) -> (bool, u64, u64, u64) {
     (false, 0, 0, 0)
 }
 
-/// One window (px85, pax#260): the HPET's time and the PM timer's across
+/// One window (pax#267, pax#260): the HPET's time and the PM timer's across
 /// the same interval, at least WINDOW PM ticks long, each end bracketed.
 /// 0: they agree within PERMILLE thousandths; 1: they do not
 /// (`check_hpet_ns` and `check_pm_ns` say by how much); 2: no verdict (a
@@ -329,16 +329,16 @@ pub fn check_counts() -> (u64, u64, u64, u64) {
     (unsafe { check_windows }, unsafe { check_long }, unsafe { check_retaken }, unsafe { check_stall_retaken })
 }
 
-/// px107 (pax#308), for kernel/timer's calibration: whether an ACPI PM
+/// pax#316 (pax#308), for kernel/timer's calibration: whether an ACPI PM
 /// timer stands beside the HPET the clock reads (a second counter, on
 /// its own crystal), the PM timer read directly (0 when there is none),
 /// and the nanoseconds from one such reading to another (one wrap at
 /// most: 4.69 s of the 24-bit counter).
 pub fn pm_beside() -> bool { unsafe { source } == 1 && acpi.pm_port() != 0 && !unsafe { test_pm_hidden } }
-/// px107's test word: the calibration is told no PM timer stands beside
+/// pax#316's test word: the calibration is told no PM timer stands beside
 /// the HPET (a machine without one), so its agreement rule works alone.
 pub fn test_no_pm() { unsafe { test_pm_hidden = true } }
-/// px107's test word: pm_now() answers the clock's own time in PM ticks,
+/// pax#316's test word: pm_now() answers the clock's own time in PM ticks,
 /// so whatever stall the clock meets the PM timer meets alike (one stall
 /// of an emulator holding both reads: timer-stall-shared).
 pub fn test_pm_follows_clock() { unsafe { test_pm_follow = true } }
@@ -349,7 +349,7 @@ pub fn pm_now() -> u64 {
 }
 pub fn pm_between(a: u64, b: u64) -> u64 { pm_ns(pm_since(a, b)) }
 /// The HPET's period in femtoseconds, 0 when the clock reads another
-/// source (px107: kernel/kmain_metal's timer-stall leg).
+/// source (pax#316: kernel/kmain_metal's timer-stall leg).
 pub fn hpet_period_fs() -> u64 { if unsafe { source } == 1 { unsafe { period } } else { 0 } }
 
 fn begin() { unsafe { previous = raw(); elapsed = 0; fraction = 0 } }
@@ -415,7 +415,7 @@ pub fn start() {
 /// Whether `start` has chosen a source.
 pub fn started() -> bool { unsafe { source } != 0 }
 
-/// px107 (pax#293): a reading now_ns takes as no time passing: counted,
+/// pax#316 (pax#293): a reading now_ns takes as no time passing: counted,
 /// the first one's operands kept, `previous` left where it was (the
 /// counter's high-water mark).
 fn refuse(current: u64, prev: u64) {
@@ -425,7 +425,7 @@ fn refuse(current: u64, prev: u64) {
     }
 }
 
-/// The readings taken as no time passing (px107), one line, only when
+/// The readings taken as no time passing (pax#316), one line, only when
 /// there were any: `clock: <n> reading(s) of the HPET taken as no time
 /// passing; the first 0x<current> after 0x<previous>, mask 0x<mask>`.
 pub fn report() {
@@ -454,7 +454,7 @@ pub fn now_ns() -> u64 {
         unsafe { wraps += 1 }
         delta = (m - prev) + current + 1
     } else {
-        // px107 (pax#293): a 64-bit counter rolls over after 2^64 ticks
+        // pax#316 (pax#293): a 64-bit counter rolls over after 2^64 ticks
         // (5,849 years at 100 MHz), so a reading below the one before is a
         // misread, never a rollover (a torn read, IA-PC HPET 1.0a §2.4.7):
         // no time passes, and `previous` stays where it was.
@@ -467,7 +467,7 @@ pub fn now_ns() -> u64 {
     let denominator = if src == 1 { 1000000 } else { unit }
     let multiplier = if src == 1 { unit } else { 1000000000 }
     // Split before multiplication; keep the fractional nanosecond. The
-    // bounds (px107): `part` is below denominator * (multiplier + 1), at
+    // bounds (pax#316): `part` is below denominator * (multiplier + 1), at
     // most 10^14 for the HPET (its period is at most 10^8 fs: try_hpet),
     // 3.6 * 10^15 for the PM timer and 1.2 * 10^15 for the PIT, so it never
     // overflows. The whole nanoseconds, `whole * multiplier` and their sum

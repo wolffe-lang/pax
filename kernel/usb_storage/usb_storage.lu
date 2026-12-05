@@ -1,5 +1,5 @@
 //! usb_storage — USB mass-storage disks: SCSI over the Bulk-Only
-//! Transport (px78). Written from the USB Mass Storage Class Bulk-Only
+//! Transport (pax#245). Written from the USB Mass Storage Class Bulk-Only
 //! Transport 1.0 (§§5.1-5.3, 6.2-6.7: the CBW, the CSW, the thirteen
 //! cases' host side and reset recovery), the USB Mass Storage Class
 //! Specification Overview 1.4 (subclass 06h, SCSI transparent), SPC-4
@@ -22,7 +22,7 @@
 //! (16 bytes, padded); `device/serial` is empty: Linux answers its read
 //! with ENXIO for a USB disk (no VPD page 80h), so no serial is invented;
 //! `removable` is INQUIRY's RMB bit. A disk with no serial cannot be put
-//! on pax-install's allow-list (px78, R-px78-1), so the stick never can.
+//! on pax-install's allow-list (pax#245, R-px78-1), so the stick never can.
 use clock
 use frames
 use log

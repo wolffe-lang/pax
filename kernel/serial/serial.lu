@@ -1,4 +1,4 @@
-//! serial — the 16550 UART driver on COM1 (px01, M-PX1).
+//! serial — the 16550 UART driver on COM1 (pax#3, M-PX1).
 //!
 //! The kernel's console. `init` programs the UART (no interrupts,
 //! 115200 baud, 8 data bits, no parity, one stop bit, FIFOs on), proves
@@ -8,14 +8,14 @@
 //! I/O goes through boot/io.S (`pax_outb`, `pax_inb`): wolf has no
 //! inline assembly yet (KWC kw13).
 //!
-//! px19: every byte `put` writes is handed to kernel/screen first, which
+//! pax#21: every byte `put` writes is handed to kernel/screen first, which
 //! draws it once the screen is attached (and keeps it for the replay
 //! before): the serial console and the screen show the same bytes.
 //!
-//! px118: and to kernel/bootlog, which keeps the boot's bytes in memory
+//! pax#344: and to kernel/bootlog, which keeps the boot's bytes in memory
 //! a warm reset may leave alone (until the first program starts).
 //!
-//! px129 (R-px129-15): a writer never waits on the UART. Once kernel/console
+//! pax#416 (R-px129-15): a writer never waits on the UART. Once kernel/console
 //! has started (`tx_irq_on`), `put` adds the byte to a transmit ring
 //! (boot/io.S's pax_serial_tx, 64 KiB, about 5.7 s of a 115200 line).
 //! When the ring was idle it moves what the transmit FIFO takes (LSR bit
@@ -33,13 +33,13 @@
 //! as it is written unless the far end pushes back, so the ring stays
 //! empty and COM1's bytes are what they were, in order, none dropped.
 //!
-//! px130: `put_wire` is `put` without the screen: kernel/log's lines
+//! pax#397: `put_wire` is `put` without the screen: kernel/log's lines
 //! below the console level (kernel/kmsg) reach the wire and the boot's
 //! record, never the screen.
 //!
 //! Written from the PC16550D register map (public datasheet facts:
 //! the register offsets, the DLAB bit, LCR/FCR/MCR/LSR bit meanings, the
-//! 1.8432 MHz clock's divisor 1 for 115200 baud; px129: IER bit 1, the
+//! 1.8432 MHz clock's divisor 1 for 115200 baud; pax#416: IER bit 1, the
 //! transmitter holding register empty interrupt, raised when the FIFO
 //! empties with it enabled and cleared by a write to THR). No Linux source.
 
@@ -56,8 +56,8 @@ extern "c" let pax_serial_log: *u8
 extern "c" let pax_serial_tx: *u8
 
 // COM1's I/O base and its registers, as offsets from it (PC16550D).
-// Module `const`s since px05 (wolf 0.2.23; 0.2.22 refused them,
-// wolf-lang#560, so px01 wrote them as commented literals).
+// Module `const`s since pax#8 (wolf 0.2.23; 0.2.22 refused them,
+// wolf-lang#560, so pax#3 wrote them as commented literals).
 const COM1: int = 0x3f8
 const THR: int = 0 // transmit holding (write) / receive buffer (read); DLL under DLAB
 const IER: int = 1 // interrupt enable; DLM under DLAB
@@ -93,7 +93,7 @@ const POLLS: int = 1048576
 var present: bool = false
 pub fn available() -> bool { unsafe { present } }
 
-// px129: the transmit ring (pax_serial_tx): `tx_tail` bytes queued and
+// pax#416: the transmit ring (pax_serial_tx): `tx_tail` bytes queued and
 // `tx_head` sent since boot, so the ring holds tx_tail - tx_head; `dropped`
 // the bytes a full ring refused; `irq_tx` whether `put` queues (after
 // kernel/console's start) or waits; `ier` what IER holds; `tty` whether a
@@ -152,7 +152,7 @@ pub fn init() -> int {
         status = status + 2
     }
     out(MCR, MCR_NORMAL)
-    let mirrored = !boot_info.cmdline_has("pax.serial=log") // px129: programs' output kept off COM1
+    let mirrored = !boot_info.cmdline_has("pax.serial=log") // pax#416: programs' output kept off COM1
     // # Safety: module flags, written here alone, before anything reads them.
     unsafe {
         present = status == 3
@@ -161,14 +161,14 @@ pub fn init() -> int {
     status
 }
 
-/// px129: whether a program's terminal output is mirrored to COM1 (no
+/// pax#416: whether a program's terminal output is mirrored to COM1 (no
 /// `pax.serial=log` on the command line).
 pub fn tty_mirrored() -> bool {
     // # Safety: a module flag written once by `init`.
     unsafe { tty }
 }
 
-/// px129: the bytes a full transmit ring refused since boot.
+/// pax#416: the bytes a full transmit ring refused since boot.
 pub fn dropped() -> u64 {
     // # Safety: a module word, read alone.
     unsafe { tx_dropped }
@@ -186,14 +186,14 @@ fn ier_held() -> int {
     unsafe { ier }
 }
 
-/// px129: the ring's counts, (sent, queued) since boot: it holds their
+/// pax#416: the ring's counts, (sent, queued) since boot: it holds their
 /// difference.
 fn ring() -> (u64, u64) {
     // # Safety: module words, touched only with IF clear (every caller).
     unsafe { (tx_head, tx_tail) }
 }
 
-/// px129: from here `put` queues (kernel/console's `start`, once COM1's
+/// pax#416: from here `put` queues (kernel/console's `start`, once COM1's
 /// interrupt is unmasked): a writer never waits on the UART again.
 pub fn tx_irq_on() {
     if !available() { return }
@@ -201,7 +201,7 @@ pub fn tx_irq_on() {
     unsafe { irq_tx = true }
 }
 
-/// px129: what the transmit FIFO takes, from the ring, when LSR says it
+/// pax#416: what the transmit FIFO takes, from the ring, when LSR says it
 /// is empty: up to 16 bytes. IF clear.
 fn kick() {
     let (h0, t) = ring()
@@ -221,7 +221,7 @@ fn kick() {
     unsafe { tx_head = h }
 }
 
-/// px129: one byte into the ring (dropped and counted when it is full).
+/// pax#416: one byte into the ring (dropped and counted when it is full).
 /// While the THRE interrupt is armed it moves the ring and a byte costs a
 /// store, no port access; else what the FIFO takes is moved at once and
 /// the interrupt armed while bytes wait. A full ring tries the FIFO at its
@@ -262,7 +262,7 @@ fn queue(b: u8) {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// px129: COM1's interrupt (kernel/console's vector 36, IF clear): the
+/// pax#416: COM1's interrupt (kernel/console's vector 36, IF clear): the
 /// FIFO refilled from the ring; the THRE interrupt off once it is empty.
 pub fn tx_irq() {
     if !available() { return }
@@ -273,7 +273,7 @@ pub fn tx_irq() {
     }
 }
 
-/// px129: every byte the ring holds sent, waiting on THRE (each wait
+/// pax#416: every byte the ring holds sent, waiting on THRE (each wait
 /// bounded as `put`'s was): the halt's, the reboot's and the power-off's,
 /// so a kernel's last lines reach the wire before it stops.
 pub fn drain() {
@@ -296,8 +296,8 @@ pub fn drain() {
     unsafe { pax_irq_restore(flags) }
 }
 
-/// Write one byte to the screen (px19, kernel/screen), then to COM1: into
-/// the transmit ring once kernel/console has started (px129: `queue`),
+/// Write one byte to the screen (pax#21, kernel/screen), then to COM1: into
+/// the transmit ring once kernel/console has started (pax#416: `queue`),
 /// before that once the transmit holding register is empty; without a
 /// UART, into the in-memory transcript. The screen first: when a
 /// byte has reached the wire, the screen has already drawn it, so a
@@ -306,7 +306,7 @@ pub fn drain() {
 /// still drawing that line. A UART that stays busy for 1048576 polls
 /// loses the byte rather than hang the kernel. It never traps.
 ///
-/// px129: the whole body stays here, not behind a helper. A `put` of three
+/// pax#416: the whole body stays here, not behind a helper. A `put` of three
 /// calls is small enough for wolf's release tier to inline into kernel/log's
 /// `put` and `dec`, which it then inlines, loop and all, at every call
 /// (wolf-lang#1104, #983): with `put` split that way the release build of
@@ -316,7 +316,7 @@ pub fn put(b: u8) {
     screen.put(b)
     bootlog.put(b)
     if !available() {
-        // px129: the transcript keeps its first 64 KiB; past them a byte
+        // pax#379: the transcript keeps its first 64 KiB; past them a byte
         // costs nothing more here (the count stops at 65537).
         // # Safety: io.S's eight-byte count, read alone (a stale read only
         // sends this byte on to the locked path below).
@@ -349,7 +349,7 @@ pub fn put(b: u8) {
     }
 }
 
-/// px130: `put` without the screen: the boot's record (kernel/bootlog),
+/// pax#397: `put` without the screen: the boot's record (kernel/bootlog),
 /// then COM1 (or the transcript kept when there is no UART). kernel/log
 /// sends a line below the console level here, so the serial port keeps
 /// every line and the screen only those at the console level or above.
@@ -392,7 +392,7 @@ pub fn put_wire(b: u8) {
     }
 }
 
-/// px129: a user program's terminal output (kernel/user's console `write`,
+/// pax#416: a user program's terminal output (kernel/user's console `write`,
 /// kernel/console's output and echo): as `put`, but to COM1 only while
 /// `tty_mirrored` (without a UART, the transcript as `put`).
 pub fn put_tty(b: u8) {
@@ -404,13 +404,13 @@ pub fn put_tty(b: u8) {
     bootlog.put(b)
 }
 
-// --- receiving (px13) ----------------------------------------------------
+// --- receiving (pax#16) ----------------------------------------------------
 
 const IER_RX: int = 0x01 // received data available
 const FCR_RX1: int = 0x07 // FIFOs on, both cleared, receive trigger 1 byte
 
-/// Turn the receiver's interrupt on (px13, kernel/console): a receive
-/// trigger of one byte, so each keystroke raises it at once (px01's
+/// Turn the receiver's interrupt on (pax#16, kernel/console): a receive
+/// trigger of one byte, so each keystroke raises it at once (pax#3's
 /// trigger of 14 would wait for the FIFO's character timeout), and IER
 /// bit 0, received data available. MCR's OUT2, the PC's gate on the
 /// UART's interrupt line, is already up (`init`). The 8259 line (4) is
@@ -423,7 +423,7 @@ pub fn receive_on() {
         let _b = inp(THR) // RBR: whatever arrived before
         n += 1
     }
-    set_ier(IER_RX | (ier_held() & IER_TX)) // px129: a transmit interrupt armed stays armed
+    set_ier(IER_RX | (ier_held() & IER_TX)) // pax#416: a transmit interrupt armed stays armed
 }
 
 /// Whether a received byte is waiting (LSR bit 0).

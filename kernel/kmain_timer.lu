@@ -1,9 +1,9 @@
 //! member: false
-// kmain_timer.lu — the timer ticks (kw10, tests/mpx2-interrupts I5).
+// kmain_timer.lu — the timer ticks (pax#7, tests/mpx2-interrupts I5).
 // The kernel switches to PAX's paging structures, loads its GDT, TSS
 // and IDT, maps the local APIC and unmasks its LINT0 as ExtINT
 // (kernel/apic: Limine leaves it masked), remaps and masks the 8259s,
-// and (px76) starts the firmware's clock first (kernel/clock: the HPET,
+// and (pax#236) starts the firmware's clock first (kernel/clock: the HPET,
 // else the ACPI PM timer, else the PIT read back; its ACPI and clock
 // lines come before the APIC's), then calibrates the local APIC timer
 // against it and ticks at 100 Hz on vector 32 (kernel/timer), then
@@ -37,7 +37,7 @@ export fn kmain() {
     let pml4 = paging.start()
     paging.report(limine, before)
     interrupts.start()
-    clock.start() // px76: its lines before the APIC's; timer.start reuses it
+    clock.start() // pax#236: its lines before the APIC's; timer.start reuses it
     apic.start(pml4)
     apic.report()
     timer.start()

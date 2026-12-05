@@ -1,6 +1,6 @@
 //! member: false
 // kmain_tour_text.lu — a tour of the kernel, ending (b): the kernel writes
-// to its own text (px08, tests/tour). The stages are kmain_tour.lu's
+// to its own text (pax#11, tests/tour). The stages are kmain_tour.lu's
 // (kernel/pax_tour); the ending is kmain_text_write's path: stage 3 showed
 // text mapped r-x and CR0.WP set refuses a supervisor write to it, so
 // the write takes a page fault (error 0x3: present, a write,
@@ -27,7 +27,7 @@ export fn kmain() {
     let pa = pax_tour.stage_frames()
     pax_tour.pause_early(300) // PAUSE
     let pml4 = pax_tour.stage_paging(pa)
-    let _screen = fb.start(pml4) // px19: the screen from here, the stages before replayed
+    let _screen = fb.start(pml4) // pax#21: the screen from here, the stages before replayed
     pax_tour.pause_early(300) // PAUSE
     pax_tour.stage_interrupts(pml4)
     pax_tour.pause_ticks(200) // PAUSE

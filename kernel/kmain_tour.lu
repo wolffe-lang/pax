@@ -1,6 +1,6 @@
 //! member: false
 // kmain_tour.lu — a tour of the kernel, ending (a): a thread overruns
-// its stack (px08, tests/tour). kernel/pax_tour walks the stages, each
+// its stack (pax#11, tests/tour). kernel/pax_tour walks the stages, each
 // the test kernels' own path, under a heading, with a pause between them
 // so each can be read:
 //
@@ -44,7 +44,7 @@ export fn kmain() {
     let pa = pax_tour.stage_frames()
     pax_tour.pause_early(300) // PAUSE
     let pml4 = pax_tour.stage_paging(pa)
-    let _screen = fb.start(pml4) // px19: the screen from here, the stages before replayed
+    let _screen = fb.start(pml4) // pax#21: the screen from here, the stages before replayed
     pax_tour.pause_early(300) // PAUSE
     pax_tour.stage_interrupts(pml4)
     pax_tour.pause_ticks(200) // PAUSE

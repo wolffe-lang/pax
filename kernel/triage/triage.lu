@@ -1,9 +1,9 @@
-//! triage — the metal triage (px77d), behind the command-line word
+//! triage — the metal triage (pax#252), behind the command-line word
 //! `triage`: boot/triage.S's stripes, fault screen and halts, and the
 //! words that turn one suspect off at a time.
 //!
 //! The reference desktop rebooted the moment Limine handed it the stick's kernel
-//! (px77): PAX's panic path halts, so the reboot was a triple fault or a
+//! (pax#252): PAX's panic path halts, so the reboot was a triple fault or a
 //! machine check with CR4.MCE clear, and nothing reached the screen.
 //! With `triage` on the command line, `start` (kmain_console's first
 //! statement) takes boot/triage.S's entry: an IDT of its own on an IST,
@@ -32,7 +32,7 @@
 //!   own witness: before step 9 through boot/triage.S's IDT, from step 9
 //!   through PAX's (kernel/interrupts' `fatal`).
 //!
-//! The bisection words (px77d, after the reference desktop booted to `login:` under
+//! The bisection words (pax#252, after the reference desktop booted to `login:` under
 //! `triage` where the plain boot had reset): each turns one of triage's
 //! own effects off, so a machine that boots under `triage` says which
 //! effect it needs (boot/triage.S reads them):
