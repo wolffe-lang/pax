@@ -2811,6 +2811,28 @@ case('observer midlocked control: locked stat wait remains red in build',
      build_klock_text(locks=True,mmspin=(0,0.1338)),MIBA,BLOCKS,{MID},files=MIFILES,
      why=r'^FAIL MM-MIDCALL-OFFLOCK .*13\.38')
 
+# Raw observer-zero sigprocmask spike replay from the failed native main.
+# Fields are exact elapsed cycles/deltas, while unrelated build data remains
+# synthetic. Neither source fix nor observer accounting may waive these reds.
+SIGMASK_SPIKES=(
+ ('sample1 BIOS',[(1391277436,(81960,0,13512,1812290)),(1551170826,(77106,0,11976,124796784)),(1530394198,(90350,0,11410,2016378))],r'2\.876523%'),
+ ('sample2 UEFI',[(1822905504,(78532,0,10792,159549578)),(1455951538,(86992,0,9748,1827344)),(1898893788,(100894,0,25834,2014978))],r'3\.156549%'))
+def sigmask_replay(windows):
+    t=build_klock_text(locks=True,mmspin=(0,0))
+    for rnd,(wall,delta) in enumerate(windows):
+        for side in ('before','after'):
+            tag=f'BENCH KLOCK round={rnd} jobs=4 at={side}'
+            a=t.index(tag+' begin');b=t.index(tag+' end',a);part=t[a:b]
+            stamp=1000000000000+rnd*100000000000+(wall if side=='after' else 0)
+            part=re.sub(r'^klock-ledger tsc \d+$','klock-ledger tsc '+str(stamp),part,flags=re.M)
+            mem,fault,exe,other=delta if side=='after' else (0,0,0,0)
+            part=re.sub(r'^mmspin .*$',f'mmspin mem {mem} fault {fault} exec {exe} other {other}',part,flags=re.M)
+            t=t[:a]+part+t[b:]
+    return t
+for name,windows,pct in SIGMASK_SPIKES:
+    case('sigmask production spike: '+name+' remains strict red, no observer credit',sigmask_replay(windows),MIBA,
+         BLOCKS,{MID},files=MIFILES,why=r'^FAIL MM-MIDCALL-OFFLOCK .*'+pct)
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
