@@ -1,4 +1,4 @@
-//! percpu — each processor's record (px161, SMP stage 1).
+//! percpu — each processor's record (pax#484, SMP stage 1).
 //!
 //! A record is 512 bytes: CPU 0's is boot/isr.S's `pax_cpu0`, an
 //! application processor's the first page of its window (kernel/smp). In
@@ -12,7 +12,7 @@
 //!    16 KSTACK   SYSCALL's stack top (the running thread's kernel stack)
 //!    24 USP      the user RSP while pax_syscall_entry builds the frame
 //!    32 CURRENT  the running thread's slot (kernel/sched); IDLE_SLOT on an
-//!                application processor in its idle loop (px166: one that
+//!                application processor in its idle loop (pax#548: one that
 //!                runs threads leaves it for a thread, kernel/smp's `runs`)
 //!    40 APIC     its local APIC ID     48 UID  its ACPI processor UID
 //!    56 STATE    BOOT, RELEASED, IDLE or STOPPED
@@ -25,7 +25,7 @@
 //!   144 TSS, 152 GDT: the addresses its TR and GDTR name
 //!   160 GS_SEEN  IA32_GS_BASE as the processor itself read it
 //!   168 NMI_AT   the frame its last NMI was taken on (its IST2 stack)
-//!   px166 (SMP stage 2), kernel/sched's words for what this processor runs:
+//!   pax#548 (SMP stage 2), kernel/sched's words for what this processor runs:
 //!   176 SLICE    the tick its running thread was switched in at (the quantum)
 //!   184 IN_TSC   the TSC then (`account` compares one processor's reads only)
 //!   192 IDLE_FRAME  an application processor's idle loop's frame, saved while
@@ -35,7 +35,7 @@
 //!   216 POKED    1 while a RESCHED sent to it has not been taken
 //!   224 KTHREADS its switches to a kernel thread (CPU 0 alone runs them:
 //!                kernel/sched's `eligible`; 0 on every other)
-//!   px166, kernel/tlb's mailbox (the shootdown): 232 TLB_REQ (a generation
+//!   pax#548, kernel/tlb's mailbox (the shootdown): 232 TLB_REQ (a generation
 //!                << 8 | the op), 240 TLB_VA, 248 TLB_PML4, written by the
 //!                kernel lock's holder; 488 TLB_ACK (the generation answered),
 //!                496 LOADED_CR3 (the PML4 its CR3 holds), 504 TLB (the
@@ -68,7 +68,7 @@ extern "c" let pax_ap_boot: *u64
 extern "c" let pax_gdt: *u64
 extern "c" let pax_tss: *u64
 
-pub const SIZE: u64 = 576 // px166 (stage 3a, unit 2): 512 before MM_HELD
+pub const SIZE: u64 = 576 // pax#589 (stage 3a, unit 2): 512 before MM_HELD
 pub const ME: u64 = 0
 pub const INDEX: u64 = 8
 pub const KSTACK: u64 = 16
@@ -107,10 +107,10 @@ pub const TSS_AREA: u64 = 384
 pub const TLB_ACK: u64 = 488
 pub const LOADED_CR3: u64 = 496
 pub const TLB: u64 = 504
-/// px166 (stage 3a, unit 2): the mm words this processor holds (kernel/tlb's `lock` and `unlock` count them), which
+/// pax#589 (stage 3a, unit 2): the mm words this processor holds (kernel/tlb's `lock` and `unlock` count them), which
 /// kernel/tlb's `request` reads: a shootdown is asked by a holder of the kernel lock or of the space's mm word.
 pub const MM_HELD: u64 = 512
-/// px166 (stage 3a, unit 2, amendment 12): the mm words this processor has given back since the boot (kernel/tlb's
+/// pax#589 (stage 3a, unit 2, amendment 12): the mm words this processor has given back since the boot (kernel/tlb's
 /// `unlock`, after each word's release store; this processor alone writes it), which kernel/sched's `mm_wait_free` reads
 /// on the processor holding a word a memory call waits for off the kernel lock: it only grows, so no give is missed.
 pub const MM_GIVES: u64 = 520

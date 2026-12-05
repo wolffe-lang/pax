@@ -1,7 +1,7 @@
 //! member: false
-// px76: real ACPI discovery and an independently timed scheduler tick.
-// With `metal_x2apic` on its command line (tests/mpx6-metal's x2apic leg,
-// R-px76-7) the kernel first switches the local APIC to x2APIC mode
+// pax#236: real ACPI discovery and an independently timed scheduler tick.
+// With `metal_x2apic` on its command line (tests/mpx6-metal's x2apic leg)
+// the kernel first switches the local APIC to x2APIC mode
 // itself, as a firmware may hand it over (IA32_APIC_BASE EXTD, SDM vol.
 // 3A §11.12.1; only where CPUID.1:ECX bit 21 says the CPU has it), so the
 // tick and the rate row run through kernel/apic's MSR path.
@@ -53,7 +53,7 @@ fn pit_only(pml4: u64) -> never {
     unsafe { pax_exit(0x10) }
     panic.halt()
 }
-// px107 (pax#293): kernel/clock's answers to a misread and at a rollover
+// pax#316 (pax#293): kernel/clock's answers to a misread and at a rollover
 // (tests/mpx6-metal's clock-* legs, each a word on the command line).
 // clock-behind (the HPET, 64 bits, its readings 5 * 2^32 up): a reading
 // one high word behind the one before, as a torn read gives, must leave
@@ -187,7 +187,7 @@ fn torn() {
     check(spanned >= 18000, "the reads went across the rollovers")
     check(bad == 0, "no reading of the HPET torn across a rollover of its low word")
 }
-// px107 (pax#308): the tick against the PM timer read directly, 50 ticks
+// pax#316 (pax#308): the tick against the PM timer read directly, 50 ticks
 // from one tick's edge to another's, within 0.5% of 500 ms. The rate row
 // below allows 150-300 ms for 20 ticks, which a tick 1.433 times long
 // (286 ms) passes.
@@ -216,7 +216,7 @@ export fn kmain() {
     }
     apic.start(pml4)
     apic.report()
-    // px85 (pax#260): the HPET's check under a stall, and with a period
+    // pax#267 (pax#260): the HPET's check under a stall, and with a period
     // that lies (tests/mpx6-metal's stall-* and hpet-* legs). 107386 PM
     // ticks are 30 ms of 3.579545 MHz; 17897725 are 5 s, past the 24-bit
     // PM timer's 4.69 s wrap.
@@ -232,7 +232,7 @@ export fn kmain() {
     log.put("metal: the HPET's check measured "); log.dec(windows as int)
     log.put(" window(s), "); log.dec(toolong as int); log.put(" too long, and took ")
     log.dec(retaken as int); log.put(" bracket(s) again, "); log.dec(stalled as int); log.line(" across the stall")
-    // px107 (pax#308): the clock stands still 8.6 ms inside the LAPIC's
+    // pax#316 (pax#308): the clock stands still 8.6 ms inside the LAPIC's
     // calibration (one reading 8.6 ms ahead, then the readings behind it
     // taken as no time passing), the shape of a boot under KVM that
     // calibrated at 89527688 Hz, 1.433 times the rate: its clock, sleeps

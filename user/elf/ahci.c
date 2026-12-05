@@ -1,4 +1,4 @@
-/* px75b: a bounded LBA48 witness; the same static binary on PAX/Linux.
+/* pax#235: a bounded LBA48 witness; the same static binary on PAX/Linux.
  * Never more than 128 KiB in memory. Images are sparse, not host devices.
  */
 #define _GNU_SOURCE

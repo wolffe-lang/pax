@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-jobs — px48: job control. Process groups and sessions, the
+# tests/mpx5-jobs — pax#72: job control. Process groups and sessions, the
 # console as a controlling terminal and its ioctls, `kill` to a group,
 # stops and continues and the waits that report them, the console's
 # signals for its foreground group and its background rules (TOSTOP),
@@ -7,7 +7,7 @@
 # a user, by this lane's probe (user/elf/jobs.c, tools/mkjobs) and by a
 # typed job-control session in a distribution's static Almquist shell
 # (Ubuntu 24.04's busybox-static, `sh -i`: tools/fetch-busybox; the
-# contract's static dash is packaged nowhere: notes/px48-job-control.md).
+# contract's static dash is packaged nowhere: pax#72's notes).
 #
 #   tests/mpx5-jobs [--images DIR | --no-boot | --only build | --only linux --images DIR]
 #                   [--firmware bios|uefi|both] [--tier native|release|both]
@@ -23,7 +23,7 @@
 #           ^Z, `bg`, `fg`, ^C, `kill %2`, `wait`, …);
 #   shell-user  `/bin/as 1000 1000 /bin/sh -i`: jobs-shell.keys,
 #           prompt `$ `, the same keys.
-#   gaps    px49: `/bin/gaps`, then `/bin/as 1000 1000 /bin/gaps`
+#   gaps    pax#77: `/bin/gaps`, then `/bin/as 1000 1000 /bin/gaps`
 #           (user/elf/gaps.c, tools/mkjobs): pause, rt_sigsuspend across
 #           a stop and another thread's take, TIOCSTI, TCFLSH and TCSBRK,
 #           sendfile and splice from the background under TOSTOP, fstat's
@@ -35,7 +35,7 @@
 #           root's /g/r644, /g/r600 and /g/sf. Its kernel is
 #           kmain_session (the console as kmain_console's, and the
 #           network stack: the TCP rows connect to 127.0.0.1).
-#   fds     px50: `/bin/fdtab`, then `/bin/as 1000 1000 /bin/fdtab`
+#   fds     pax#81: `/bin/fdtab`, then `/bin/as 1000 1000 /bin/fdtab`
 #           (user/elf/fdtab.c, tools/mkjobs): /proc/<pid>/fd and fdinfo
 #           (readlink of each kind of descriptor, lstat of the entries
 #           and stat through them, opening through them, the listings,
@@ -43,9 +43,9 @@
 #           and rename of /proc and /sys (pax#78, #80); nothing typed.
 #           Its archive has /g (1777) and root's /g/r644; kmain_session
 #           (its sockets).
-#   pjobs   px51: pelt's own job control (user/pelt.pin, sh18's): one
+#   pjobs   pax#84: pelt's own job control (user/pelt.pin, pelt#32's): one
 #           run of `/bin/sh -i -m` (pelt) a case, each typed the keys of
-#           one of sh18's job-control sessions (user/console/pjobs/,
+#           one of pelt#32's job-control sessions (user/console/pjobs/,
 #           pelt's tests/session/c_jc_* in tools/qemu-halt's notation;
 #           the ones that ask `ps` or `sed`, which PAX lacks, as
 #           variants that read /proc/<pid>/stat with `cut` or squeeze
@@ -54,40 +54,40 @@
 #           cat, cut, tr, wc, kill and timeout (user/boreutils.pin),
 #           `as`, /g (1777); kmain_console.
 #   pjobs-user  the same runs through `/bin/as 1000 1000 /bin/sh -i -m`.
-#   groups  px51: boreutils' `kill` to a group and `timeout`, typed at
+#   groups  pax#84: boreutils' `kill` to a group and `timeout`, typed at
 #           pelt (user/console/groups.keys, typed twice): `/bin/sh -i
 #           -m`, then `/bin/as 1000 1000 /bin/sh -i -m`; the pjobs
-#           archive with its own /etc/pax-run. px53: bu28's rows too:
+#           archive with its own /etc/pax-run. pax#92: boreutils#43's rows too:
 #           `timeout -s SEGV`, `-s RTMIN` and a host number (the signal
 #           ignored, then sent to timeout's own group), a command dead of
 #           SEGV and of RTMIN (timeout dies of it again), `kill -L`'s row 0.
-#   sigs    px53: what wolf 0.2.33 asks of PAX: `/bin/sigwolf`, then
+#   sigs    pax#92: what wolf 0.2.33 asks of PAX: `/bin/sigwolf`, then
 #           `/bin/as 1000 1000 /bin/sigwolf` (user/sigwolf/sigwolf.lu,
-#           built by 0.2.33 from its own pin, tools/mksigwolf): s246's
+#           built by 0.2.33 from its own pin, tools/mksigwolf): wolf-lang#789's
 #           five calls (one meaning ignored or defaulted in the sending
 #           shape, the end by a signal, the core siblings) and
 #           `os_signal_text(0)`; nothing typed; kmain_console.
-#   execs   px56 (pax#95, #96): `/bin/execs`, then `/bin/as 1000 1000
+#   execs   pax#105 (pax#95, #96): `/bin/execs`, then `/bin/as 1000 1000
 #           /bin/execs` (user/elf/execs.c, tools/mkexecs): what execve
 #           loads (programs written since boot, an archive file
 #           rewritten, a copy unlinked while open, a link), every
 #           refusal a path earns, `#!` lines, ETXTBSY and `execveat`;
 #           then pelt typed user/console/execs.keys twice, `/bin/sh -i
-#           -m` and `/bin/as 1000 1000 /bin/sh -i -m` (the maintainer's
+#           -m` and `/bin/as 1000 1000 /bin/sh -i -m` (a typed
 #           `./Script/greet.sh`, a copied and a rewritten program,
 #           scripts with and without `#!`, a chain of them), prompt
 #           `$ `. Its archive: pelt as /bin/sh and /bin/pelt, boreutils'
 #           cat, chmod, cp, false, mkdir, rm and true, `as`, /g (1777)
 #           and the cases in /g/m with their modes and owners;
 #           kmain_console.
-#   eds     px57: what wolf 0.2.34 asks of PAX: `/bin/edwolf`, then
+#   eds     pax#110: what wolf 0.2.34 asks of PAX: `/bin/edwolf`, then
 #           `/bin/as 1000 1000 /bin/edwolf` (user/edwolf/edwolf.lu, built
-#           by 0.2.34 from its own pin, tools/mkedwolf): s247's os_fork
-#           and its busy rule, s248's os_signal_wait_fds, the mode's bits
+#           by 0.2.34 from its own pin, tools/mkedwolf): wolf-lang#803's os_fork
+#           and its busy rule, wolf-lang#804's os_signal_wait_fds, the mode's bits
 #           5-7 and os_term_restore_at_exit, fs_sync, fs_sync_dir and the
 #           exclusive create, fs_realpath, os_clock_ns; then `/bin/hostq`
 #           and `/bin/as 1000 1000 /bin/hostq` (user/elf/hostq.c,
-#           tools/mkhostq): pax#107's rows, what s253's calls ask of the
+#           tools/mkhostq): pax#107's rows, what wolf-lang#847's calls ask of the
 #           kernel (uname, RLIMIT_CORE read and set, PR_SET_DUMPABLE, an
 #           inherited descriptor's F_GETFD and F_SETFD); nothing typed.
 #           Its archive: the two probes, `as`, /tmp (1777); kmain_console.
@@ -96,9 +96,9 @@
 # Linux's init has neither), as the probe and the shell are on Linux on
 # a pseudo-terminal.
 #
-# **The Linux sides.** Real root: kasumi's own kernel image under QEMU
-# with notes/px48/vmjob.c as pid 1 running each program on a fresh
-# pseudo-terminal as its session leader (notes/px48/linux-vm.sh),
+# **The Linux sides.** Real root: the reference desktop's own kernel image under QEMU
+# with pax#72's notes as pid 1 running each program on a fresh
+# pseudo-terminal as its session leader (pax#72's notes),
 # recorded and committed (tests/mpx5-jobs.d/linux/*.tty, vm-*.meta):
 # the root rows' only reference (a rootless container is no reference
 # for what root may do). A user's rows also in a throwaway container,
@@ -125,13 +125,13 @@
 #      compared as the serial line's 0 by 0.
 #   J2 the shell as root and as 1000:1000, byte-identical to real root's
 #      recordings, the shell's exit status the recording's.
-#   J3 the user sessions byte-identical to the container's too (px49:
+#   J3 the user sessions byte-identical to the container's too (pax#77:
 #      on a host whose dev.tty.legacy_tiocsti is not 0, which lets a
 #      user put a byte in its own terminal, gaps-user's TIOCSTI rows are
 #      the host's and left out of the container's comparisons, named; J1
-#      holds them to real root's recording all the same; px50: fds-user's
+#      holds them to real root's recording all the same; pax#81: fds-user's
 #      zombie row is the host kernel's — a zombie's fd/ is its own ids on
-#      Linux 7.2.8, the recordings' and kasumi's, and root's, so -EACCES
+#      Linux 7.2.8, the recordings' and the reference desktop's, and root's, so -EACCES
 #      to the user, under the CI runner's kernel (run 39076252598) — and
 #      is left out of the container's comparisons; J8 holds it to real
 #      root's recording).
@@ -146,26 +146,26 @@
 #   J6 -ENOSYS only for set_robust_list (273) and rseq (334); no
 #      `refused:` line; the end: `PAX: init /bin/… ended with status 0;
 #      nothing left to run`, `halt`, held halted.
-#   J8 px50: fds as root and as 1000:1000, byte-identical to real root's
+#   J8 pax#81: fds as root and as 1000:1000, byte-identical to real root's
 #      recordings (tests/mpx5-jobs.d/linux/fds.tty, fds-user.tty: the
-#      guest's notes/px50/vmjob.c, px49's with `/` made root's 0755 as
+#      guest's pax#81's notes, pax#77's with `/` made root's 0755 as
 #      PAX's is), the user's to the container's too (J3, its /sys
 #      mounted); its J4 witness asks rows root's run and a user's answer
 #      differently (root's 0644 file reopened for writing through its
 #      entry, rmdir of /proc and /sys) and rows the fix turns (a file's
-#      link, an entry followed, fdinfo's append flag). px52: an
+#      link, an entry followed, fdinfo's append flag). pax#87: an
 #      EFD_SEMAPHORE eventfd's fdinfo (pax#82) and fdtab's N section,
 #      /dev/stdin, stdout and stderr as links to /proc/self/fd/N (pax#83;
-#      the guest's links made at its start, notes/px52/vmjob.c, as a
+#      the guest's links made at its start, pax#87's notes, as a
 #      distribution's boot makes them: devtmpfs has none); its witness
 #      the semaphore's read, the stdin link, the truncating reopen, and
 #      the reopen of root's file by /dev/stdin, 0 to root, EACCES to a
-#      user. px55 (pax#88): and /dev/fd, the link to /proc/self/fd beside
+#      user. pax#98 (pax#88): and /dev/fd, the link to /proc/self/fd beside
 #      them (the guest's made at its start too): its readlink, lstat and
 #      listing, what it names followed, `ls -l /dev/fd/` and `cat
 #      /dev/fd/0`'s rows; its witness the link's row and the read through
 #      /dev/fd/0.
-#   J9 px51: each pjobs and pjobs-user run (one of sh18's sessions)
+#   J9 pax#84: each pjobs and pjobs-user run (one of pelt#32's sessions)
 #      byte-identical to real root's recording of the same pelt on the
 #      guest (tests/mpx5-jobs.d/linux/pjobs-*.tty), the user's to the
 #      container's too (J3); its J4 witness: pelt's prompt, and over the
@@ -187,51 +187,51 @@
 #      sleep's end and the next exec (6 the shell heard, 1 reached an
 #      empty group); the kernel lost none. Keys typed into that boundary
 #      are measured apart and reported, never gated.
-#   J10 px51: groups and groups-user byte-identical to real root's
+#   J10 pax#84: groups and groups-user byte-identical to real root's
 #      recordings, the user's to the container's too (J3); its J4
 #      witness: a group sent to (`Terminated`, `Killed`), `kill 0`'s
 #      143, timeout's 124, 137, 125, 126, 127, `survived` once (the
-#      --foreground run's child alone outlives the expiry). px53: and
+#      --foreground run's child alone outlives the expiry). pax#92: and
 #      139 and 162 (timeout dead of its command's SEGV and RTMIN), signal
 #      0's words. A host whose kernel.core_pattern pipes cores to a
-#      program dumps one whatever RLIMIT_CORE says (core(5); s246, bu28:
-#      kasumi's and CI's runner's), so in the container timeout's
+#      program dumps one whatever RLIMIT_CORE says (core(5); wolf-lang#789, boreutils#43:
+#      the reference desktop's and CI's runner's), so in the container timeout's
 #      command carries the core bit and timeout says `the monitored
 #      command dumped core`; there that line is the host's, left out of
 #      the container's comparisons (named). Real root's guest (pid 1's
 #      RLIMIT_CORE, soft 0) and PAX (which writes no core) print none.
-#   J11 px53: sigs and sigs-user byte-identical to real root's
+#   J11 pax#92: sigs and sigs-user byte-identical to real root's
 #      recordings (tests/mpx5-jobs.d/linux/sigs.tty, sigs-user.tty), the
 #      user's to the container's too (J3; on a host whose core_pattern
 #      pipes, its `C:` rows, the core siblings' answers, are the host's
 #      and left out there, named); its J4 witness: who it runs as,
 #      `text(0)`'s words, a SENT SEGV ending the program under the
 #      default and lived through under the ignore, the group rows, the
-#      overflow's 134. px55 (pax#93, #94): and the core file's limit as
+#      overflow's 134. pax#98 (pax#93, #94): and the core file's limit as
 #      /proc/self/limits says it (`L:`), soft 0 and hard unlimited, the
 #      guest's boot and PAX's; the container's hard limit is
 #      tools/linux-tree's `--ulimit core=0:0`, so that row is left out of
 #      the container's comparisons (named); its witness both rows.
-#      px83 (#174): the `~X:` row joins a runtime task before reading
+#      pax#222 (#174): the `~X:` row joins a runtime task before reading
 #      SigIgn, with a preceding task-joined event in the transcript.
 #      Both PAX and Linux must then read zero; a read before that event
 #      is rejected. The historical recording's zero remains checked,
 #      while every fresh Linux replay must also show the ordering.
 #      POSIX exec preserves SIG_IGN, but sigaction lets the new runtime
 #      replace it: this row observes the latter, not exec entry.
-#   J12 px56 (pax#95, #96): execs and execs-user, xsh and xsh-user (the
+#   J12 pax#105 (pax#95, #96): execs and execs-user, xsh and xsh-user (the
 #      typed sessions) byte-identical to real root's recordings
-#      (tests/mpx5-jobs.d/linux/execs*.tty, xsh*.tty: notes/px52/vmjob.c's
+#      (tests/mpx5-jobs.d/linux/execs*.tty, xsh*.tty: pax#87's notes'
 #      guest, the image's own archive), the user's to the container's too
 #      (J3); its J4 witness: who it runs as, a copy written since boot
 #      run, the page rewritten in place run, the unlinked copy run by its
 #      descriptor, ENOEXEC, ETXTBSY, a `#!` line's argument, a chain past
-#      the limit ELOOP; the session's `hi` (the maintainer's
+#      the limit ELOOP; the session's `hi` (a typed
 #      `./Script/greet.sh`), the copied `false`'s 1, `#!/bin/cat -n`'s
 #      numbered line.
-#   J13 px57: eds and eds-user, hostq and hostq-user byte-identical to
+#   J13 pax#110: eds and eds-user, hostq and hostq-user byte-identical to
 #      real root's recordings (tests/mpx5-jobs.d/linux/eds*.tty,
-#      hostq*.tty: notes/px52/vmjob.c's guest, the image's own archive),
+#      hostq*.tty: pax#87's notes' guest, the image's own archive),
 #      the user's to the container's too (J3), but for the lines that
 #      start with `~`, which are PAX's own and left out of both
 #      comparisons by name: the monotonic clock's grain (`~N:`: PAX's
@@ -250,9 +250,9 @@
 #      `exists`, `..` after a link, a loop's `io (40)`; hostq's machine,
 #      soft limit 0, dumpable 0 after the set, and the inherited
 #      descriptor's F_GETFD 0 then 1.
-#   J7 px49: gaps as root and as 1000:1000, byte-identical to real root's
+#   J7 pax#77: gaps as root and as 1000:1000, byte-identical to real root's
 #      recordings (tests/mpx5-jobs.d/linux/gaps.tty, gaps-user.tty: the
-#      guest's notes/px49/vmjob.c, which brings the loopback up and
+#      guest's pax#77's notes, which brings the loopback up and
 #      mounts /sys first), the user's to the container's too (J3); its
 #      J4 witness asks rows a user's run and root's answer differently
 #      (TIOCSTI on its own terminal, the accepted end's owner under
@@ -291,27 +291,27 @@ REC=$here/mpx5-jobs.d/linux
 JKEYS=$PAX_ROOT/user/console/jobs.keys
 SKEYS=$PAX_ROOT/user/console/jobs-shell.keys
 UKEYS=$SKEYS # the same keys; the user's prompt is `$ `
-GKEYS=$PAX_ROOT/user/console/gaps.keys # px49
+GKEYS=$PAX_ROOT/user/console/gaps.keys # pax#77
 GAPS_SF='B: the sendfile reached the terminal' # /g/sf's line (and /g/r644's, /g/r600's)
-FDS_R644='root file' # px50: the fds archive's /g/r644
-# px55 (pax#88): fdtab's /dev/fd rows a run of fds must show (J4).
+FDS_R644='root file' # pax#81: the fds archive's /g/r644
+# pax#98 (pax#88): fdtab's /dev/fd rows a run of fds must show (J4).
 FDLINK='N: /dev/fd: readlink "/proc/self/fd"; lstat link 0777 size 13 nlink 1 owner 0:0; statx AT_SYMLINK_NOFOLLOW link 0777 size 13; in /dev'"'"'s listing DT_LNK'
 FDCAT='N: descriptor 0 a file at offset 3: /dev/fd/0 stat file 0644, fstat'"'"'s: yes; statx fstat'"'"'s: yes; open /dev/fd/0 O_RDONLY 0, read 3 "abc", descriptor 0 still at 3'
-PDIR=$PAX_ROOT/user/console/pjobs # px51: sh18's job-control sessions, one keys file a case
+PDIR=$PAX_ROOT/user/console/pjobs # pax#84: pelt#32's job-control sessions, one keys file a case
 PCASES="c_jc_terminal_back c_jc_background_job c_jc_bg c_jc_bg_running c_jc_bg_ttin c_jc_ctrl_c_job_only c_jc_ctrl_c_loop
     c_jc_ctrl_z c_jc_done_message c_jc_exit_stopped c_jc_fg c_jc_fg_number c_jc_fg_pipeline c_jc_job_ids c_jc_jobs_list
     c_jc_jobs_states c_jc_mixed_pipeline c_jc_numbering c_jc_shell_ignores_tstp c_jc_states c_jc_wait_stopped
     c_jc_background_group-proc c_jc_foreground_group-proc c_jc_shell_is_leader-proc c_jc_kill_group-proc c_jc_jobs_l_pipeline-tr"
 PCASES=$(echo $PCASES)
-PBORE="sleep cat cut tr wc true kill timeout" # px51: boreutils in the pjobs archive
-PTEXT='not a program' # px51: /g/text, a file timeout cannot run (126)
-RKEYS=$PAX_ROOT/user/console/groups.keys # px51
-CORE_LINE='timeout: the monitored command dumped core' # px53: GNU's words, timeout's at a core
-LHARD='L: the core limit, hard: ' # px55: sigwolf's row of the hard core limit (the container's is its engine's)
-HHARD='H: the core limit, hard: ' # px57: hostq's (the same: the container's is its engine's)
-XKEYS=$PAX_ROOT/user/console/execs.keys # px56: the typed session of the execs image
-XBORE="cat chmod cp false mkdir rm true" # px56: boreutils in the execs archive
-# px51: what a pjobs case must show (a word of each line), by case.
+PBORE="sleep cat cut tr wc true kill timeout" # pax#84: boreutils in the pjobs archive
+PTEXT='not a program' # pax#84: /g/text, a file timeout cannot run (126)
+RKEYS=$PAX_ROOT/user/console/groups.keys # pax#84
+CORE_LINE='timeout: the monitored command dumped core' # pax#92: GNU's words, timeout's at a core
+LHARD='L: the core limit, hard: ' # pax#98: sigwolf's row of the hard core limit (the container's is its engine's)
+HHARD='H: the core limit, hard: ' # pax#110: hostq's (the same: the container's is its engine's)
+XKEYS=$PAX_ROOT/user/console/execs.keys # pax#105: the typed session of the execs image
+XBORE="cat chmod cp false mkdir rm true" # pax#105: boreutils in the execs archive
+# pax#84: what a pjobs case must show (a word of each line), by case.
 pwitness() {
     case ${1#user-} in
         c_jc_background_job) echo Terminated ;;
@@ -340,12 +340,12 @@ image_runs() {
         pjobs) for c in $PCASES; do printf '%s\n' '/bin/sh -i -m'; done ;;
         pjobs-user) for c in $PCASES; do printf '%s\n' '/bin/as 1000 1000 /bin/sh -i -m'; done ;;
         groups) printf '%s\n' '/bin/sh -i -m' '/bin/as 1000 1000 /bin/sh -i -m' ;;
-        sigs) printf '%s\n' /bin/sigwolf '/bin/as 1000 1000 /bin/sigwolf' ;; # px53
-        execs) printf '%s\n' /bin/execs '/bin/as 1000 1000 /bin/execs' '/bin/sh -i -m' '/bin/as 1000 1000 /bin/sh -i -m' ;; # px56
-        eds) printf '%s\n' /bin/edwolf '/bin/as 1000 1000 /bin/edwolf' /bin/hostq '/bin/as 1000 1000 /bin/hostq' ;; # px57
+        sigs) printf '%s\n' /bin/sigwolf '/bin/as 1000 1000 /bin/sigwolf' ;; # pax#92
+        execs) printf '%s\n' /bin/execs '/bin/as 1000 1000 /bin/execs' '/bin/sh -i -m' '/bin/as 1000 1000 /bin/sh -i -m' ;; # pax#105
+        eds) printf '%s\n' /bin/edwolf '/bin/as 1000 1000 /bin/edwolf' /bin/hostq '/bin/as 1000 1000 /bin/hostq' ;; # pax#110
     esac
 }
-image_kernel() { case $1 in gaps|fds) echo kmain_session ;; *) echo kmain_console ;; esac; } # px49, px50
+image_kernel() { case $1 in gaps|fds) echo kmain_session ;; *) echo kmain_console ;; esac; } # pax#77, pax#81
 image_prompt() { case $1 in shell) printf '# ' ;; *) printf '$ ' ;; esac; }
 image_keys() { # image -> a keys file (the probe's typed twice: its two typed runs)
     case $1 in
@@ -353,20 +353,20 @@ image_keys() { # image -> a keys file (the probe's typed twice: its two typed ru
         shell) cat "$SKEYS" ;;
         shell-user) cat "$UKEYS" ;;
         gaps) cat "$GKEYS" "$GKEYS" ;;
-        fds) : ;; # px50: nothing typed
+        fds) : ;; # pax#81: nothing typed
         pjobs|pjobs-user) for c in $PCASES; do cat "$PDIR/$c.keys"; done ;;
         groups) cat "$RKEYS" "$RKEYS" ;;
-        sigs) : ;; # px53: nothing typed
-        execs) cat "$XKEYS" "$XKEYS" ;; # px56: the probe's two runs type nothing; pelt's two the session
-        eds) : ;; # px57: nothing typed
+        sigs) : ;; # pax#92: nothing typed
+        execs) cat "$XKEYS" "$XKEYS" ;; # pax#105: the probe's two runs type nothing; pelt's two the session
+        eds) : ;; # pax#110: nothing typed
     esac
 }
 # boot: image and keyboard. The probe over both; the shells over COM1.
 BOOTS="probe:serial probe:ps2 shell:serial shell-user:serial gaps:serial fds:serial pjobs:serial pjobs-user:serial groups:serial sigs:serial execs:serial eds:serial"
-# px51: PAX_JOBS_BOOTS names a subset (a plant's run of the images it
+# pax#84: PAX_JOBS_BOOTS names a subset (a plant's run of the images it
 # breaks, which the probe's boot would otherwise stop first: qemu-halt's
 # fail-fast refuses every typed boot after one whose first prompt never
-# came). px52 (pax#85): CI's `workflow_dispatch` passes it as its
+# came). pax#87 (pax#85): CI's `workflow_dispatch` passes it as its
 # `jobs_boots` input (empty there, and on every other event, is every
 # boot), so a plant's red at a later image is seen in CI. A name that is
 # not one of the boots above is refused (exit 2); the container runs the
@@ -400,13 +400,13 @@ run_name() { # image k
         fds:1) echo fds ;; fds:2) echo fds-user ;;
         pjobs:*) echo "pjobs-$(pcase "$2")" ;; pjobs-user:*) echo "pjobs-user-$(pcase "$2")" ;;
         groups:1) echo groups ;; groups:2) echo groups-user ;;
-        sigs:1) echo sigs ;; sigs:2) echo sigs-user ;; # px53
-        execs:1) echo execs ;; execs:2) echo execs-user ;; execs:3) echo xsh ;; execs:4) echo xsh-user ;; # px56
-        eds:1) echo eds ;; eds:2) echo eds-user ;; eds:3) echo hostq ;; eds:4) echo hostq-user ;; # px57
+        sigs:1) echo sigs ;; sigs:2) echo sigs-user ;; # pax#92
+        execs:1) echo execs ;; execs:2) echo execs-user ;; execs:3) echo xsh ;; execs:4) echo xsh-user ;; # pax#105
+        eds:1) echo eds ;; eds:2) echo eds-user ;; eds:3) echo hostq ;; eds:4) echo hostq-user ;; # pax#110
     esac
 }
 TYPED="probe probe-user shell shell-user gaps gaps-user fds fds-user groups groups-user sigs sigs-user execs execs-user xsh xsh-user eds eds-user hostq hostq-user"
-for c in $PCASES; do TYPED+=" pjobs-$c pjobs-user-$c"; done # px51
+for c in $PCASES; do TYPED+=" pjobs-$c pjobs-user-$c"; done # pax#84
 UTYPED="probe-user shell-user gaps-user fds-user groups-user sigs-user execs-user xsh-user eds-user hostq-user" # the user sessions the container runs
 for c in $PCASES; do UTYPED+=" pjobs-user-$c"; done
 
@@ -443,7 +443,7 @@ linux_side() { # dir -> reasons on stdout
     else
         printf ' tools/linux-tree shell-user;'
     fi
-    # px49: gaps as 1000:1000, /g's modes as the archive gives them.
+    # pax#77: gaps as 1000:1000, /g's modes as the archive gives them.
     if ! booted gaps; then :
     elif "$PAX_ROOT/tools/linux-tree" --root "$1/groot" --keys "$GKEYS" --prompt '$ ' --argv0 /bin/as --size 256m --rdev --nsproc \
         --owners "$1/gaps.owners" "$1/linux/gaps-user.tty" -- /bin/as 1000 1000 /bin/gaps; then
@@ -451,7 +451,7 @@ linux_side() { # dir -> reasons on stdout
     else
         printf ' tools/linux-tree gaps-user;'
     fi
-    # px50: fds as 1000:1000, /g as the archive gives it, /sys mounted
+    # pax#81: fds as 1000:1000, /g as the archive gives it, /sys mounted
     # (its rmdir and rename rows); nothing typed.
     : > "$1/fds.keys"
     if ! booted fds; then :
@@ -461,7 +461,7 @@ linux_side() { # dir -> reasons on stdout
     else
         printf ' tools/linux-tree fds-user;'
     fi
-    # px51: pelt's sessions and the groups session as 1000:1000, /g as
+    # pax#84: pelt's sessions and the groups session as 1000:1000, /g as
     # the archive gives it; one container a case.
     local c
     for c in $PCASES; do
@@ -480,7 +480,7 @@ linux_side() { # dir -> reasons on stdout
     else
         printf ' tools/linux-tree groups-user;'
     fi
-    # px53: the probe of 0.2.33's calls as 1000:1000; nothing typed.
+    # pax#92: the probe of 0.2.33's calls as 1000:1000; nothing typed.
     : > "$1/sigs.keys"
     if ! booted sigs; then :
     elif "$PAX_ROOT/tools/linux-tree" --root "$1/sroot" --keys "$1/sigs.keys" --prompt '$ ' --argv0 /bin/as --size 256m --rdev --nsproc \
@@ -489,7 +489,7 @@ linux_side() { # dir -> reasons on stdout
     else
         printf ' tools/linux-tree sigs-user;'
     fi
-    # px56: the exec probe as 1000:1000 (nothing typed), then pelt typed
+    # pax#105: the exec probe as 1000:1000 (nothing typed), then pelt typed
     # the session as 1000:1000; /g and /g/m as the archive gives them.
     : > "$1/execs.keys"
     if ! booted execs; then :
@@ -507,7 +507,7 @@ linux_side() { # dir -> reasons on stdout
             printf ' tools/linux-tree xsh-user;'
         fi
     fi
-    # px57: the probe of 0.2.34's calls and pax#107's as 1000:1000
+    # pax#110: the probe of 0.2.34's calls and pax#107's as 1000:1000
     # (nothing typed), /tmp as the archive gives it.
     : > "$1/eds.keys"
     if ! booted eds; then :
@@ -550,12 +550,12 @@ if [ -z "$images" ]; then
     why=
     "$PAX_ROOT/tools/mkjobs" "$work/bin" > "$work/jobs.txt" || why+=" tools/mkjobs;"
     "$PAX_ROOT/tools/mkas" "$work/bin" > "$work/as.txt" || why+=" tools/mkas;"
-    "$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;" # px51
-    "$PAX_ROOT/tools/mkboreutils" "$work/bore" $(printf '%s\n' $PBORE $XBORE | sort -u) > "$work/bore.txt" || why+=" tools/mkboreutils;" # px51; px56: and XBORE
-    "$PAX_ROOT/tools/mkexecs" "$work/execs" > "$work/execs.txt" || why+=" tools/mkexecs;" # px56
-    "$PAX_ROOT/tools/mksigwolf" "$work/sigwolf" > "$work/sigwolf.txt" || why+=" tools/mksigwolf;" # px53
-    "$PAX_ROOT/tools/mkedwolf" "$work/edwolf" > "$work/edwolf.txt" || why+=" tools/mkedwolf;" # px57
-    "$PAX_ROOT/tools/mkhostq" "$work/hostq" > "$work/hostq.txt" || why+=" tools/mkhostq;" # px57
+    "$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;" # pax#84
+    "$PAX_ROOT/tools/mkboreutils" "$work/bore" $(printf '%s\n' $PBORE $XBORE | sort -u) > "$work/bore.txt" || why+=" tools/mkboreutils;" # pax#84; pax#105: and XBORE
+    "$PAX_ROOT/tools/mkexecs" "$work/execs" > "$work/execs.txt" || why+=" tools/mkexecs;" # pax#105
+    "$PAX_ROOT/tools/mksigwolf" "$work/sigwolf" > "$work/sigwolf.txt" || why+=" tools/mksigwolf;" # pax#92
+    "$PAX_ROOT/tools/mkedwolf" "$work/edwolf" > "$work/edwolf.txt" || why+=" tools/mkedwolf;" # pax#110
+    "$PAX_ROOT/tools/mkhostq" "$work/hostq" > "$work/hostq.txt" || why+=" tools/mkhostq;" # pax#110
     cp "$work/bin/jobs" "$r/bin/jobs" 2>/dev/null || why+=" no jobs;"
     cp "$work/bin/gaps" "$r/bin/gaps" 2>/dev/null || why+=" no gaps;"
     cp "$work/bin/fdtab" "$r/bin/fdtab" 2>/dev/null || why+=" no fdtab;"
@@ -566,7 +566,7 @@ if [ -z "$images" ]; then
         x=$(static_ok "$f") || why+=" $x;"
         say "  program: ${f#"$r"/} $(sha256_of "$f") $(wc -c < "$f" | tr -d ' ') bytes"
     done
-    # px51: the pjobs tree (pelt as sh, boreutils, as, /g) for the
+    # pax#84: the pjobs tree (pelt as sh, boreutils, as, /g) for the
     # archive and for the container.
     pr=$work/proot
     mkdir -p "$pr/bin" "$pr/etc" "$pr/g"
@@ -589,7 +589,7 @@ if [ -z "$images" ]; then
             /bin/sh="$r/bin/sh":755 /bin/sleep="$r/bin/sleep":755 /etc/pax-run="$work/$im.run":644 > "$work/$im.initramfs.txt" \
             || why+=" tools/mkinitramfs $im;"
     done
-    # px49: the gaps image, and the same tree for the container (its
+    # pax#77: the gaps image, and the same tree for the container (its
     # modes by --owners, as the archive's).
     g=$work/groot
     mkdir -p "$g/bin" "$g/etc" "$g/g"
@@ -601,7 +601,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkinitramfs" "$work/gaps.cpio" /bin/gaps="$r/bin/gaps":755 /bin/as="$r/bin/as":755 /g/:1777 \
         /g/r644="$work/gaps.sf":644 /g/r600="$work/gaps.sf":600 /g/sf="$work/gaps.sf":644 /etc/pax-run="$work/gaps.run":644 \
         > "$work/gaps.initramfs.txt" || why+=" tools/mkinitramfs gaps;"
-    # px50: the fds image, and the same tree for the container.
+    # pax#81: the fds image, and the same tree for the container.
     f=$work/froot
     mkdir -p "$f/bin" "$f/etc" "$f/g"
     cp "$r/bin/fdtab" "$r/bin/as" "$f/bin/" 2>/dev/null || why+=" no fdtab or as for the fds tree;"
@@ -611,14 +611,14 @@ if [ -z "$images" ]; then
     image_runs fds > "$work/fds.run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/fds.cpio" /bin/fdtab="$r/bin/fdtab":755 /bin/as="$r/bin/as":755 /g/:1777 \
         /g/r644="$work/fds.r644":644 /etc/pax-run="$work/fds.run":644 > "$work/fds.initramfs.txt" || why+=" tools/mkinitramfs fds;"
-    # px51: the pjobs, pjobs-user and groups images, one tree, each its
+    # pax#84: the pjobs, pjobs-user and groups images, one tree, each its
     # own run list (the run list in the container's tree is pjobs').
     for im in pjobs pjobs-user groups; do
         image_runs "$im" > "$work/$im.run"
         "$PAX_ROOT/tools/mkinitramfs" "$work/$im.cpio" "${pargs[@]}" /etc/pax-run="$work/$im.run":644 > "$work/$im.initramfs.txt" \
             || why+=" tools/mkinitramfs $im;"
     done
-    # px53: the sigs image (the probe and `as`), and the same tree for
+    # pax#92: the sigs image (the probe and `as`), and the same tree for
     # the container.
     sr=$work/sroot
     mkdir -p "$sr/bin" "$sr/etc"
@@ -631,7 +631,7 @@ if [ -z "$images" ]; then
     image_runs sigs > "$work/sigs.run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/sigs.cpio" /bin/sigwolf="$sr/bin/sigwolf":755 /bin/as="$sr/bin/as":755 \
         /etc/pax-run="$work/sigs.run":644 > "$work/sigs.initramfs.txt" || why+=" tools/mkinitramfs sigs;"
-    # px56: the execs image (the probe, seven, pelt, boreutils, as, and
+    # pax#105: the execs image (the probe, seven, pelt, boreutils, as, and
     # the cases of /g/m with their modes and owners), and the same tree
     # for the container (the modes and owners by --owners).
     xr=$work/xroot
@@ -692,7 +692,7 @@ CASES
     cp "$work/execs.run" "$xr/etc/pax-run"
     "$PAX_ROOT/tools/mkinitramfs" "$work/execs.cpio" "${xargs[@]}" /etc/pax-run="$work/execs.run":644 > "$work/execs.initramfs.txt" \
         || why+=" tools/mkinitramfs execs;"
-    # px57: the eds image (the two probes, `as`, /tmp), and the same tree
+    # pax#110: the eds image (the two probes, `as`, /tmp), and the same tree
     # for the container (/tmp's mode by --owners).
     er=$work/eroot
     rm -rf "$er"
@@ -751,34 +751,34 @@ CASES
 fi
 lx=$images/linux
 
-# px49: a container's user is refused TIOCSTI only where its host says
-# dev.tty.legacy_tiocsti 0 (kasumi's, and the recordings' guest: -EIO);
+# pax#77: a container's user is refused TIOCSTI only where its host says
+# dev.tty.legacy_tiocsti 0 (the reference desktop's, and the recordings' guest: -EIO);
 # a host that says 1 lets a user put a byte in its own terminal. On such
 # a host the container's TIOCSTI rows are its host's, left out (named)
 # where gaps-user is held to the container.
 STI=$(cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null || echo 0)
-# px53: a host whose kernel.core_pattern pipes cores to a program dumps
+# pax#92: a host whose kernel.core_pattern pipes cores to a program dumps
 # one at every end by a core signal whatever RLIMIT_CORE says (core(5);
-# s246 and bu28 measured kasumi's and CI's runner's), so its container's
+# wolf-lang#789 and boreutils#43 measured the reference desktop's and CI's runner's), so its container's
 # wait4 statuses carry the core bit: timeout's `dumped core` line and
 # sigwolf's `C:` rows are that host's there, left out (named).
 PIPED=0
 case $(cat /proc/sys/kernel/core_pattern 2>/dev/null) in '|'*) PIPED=1 ;; esac
 host_rows() { # name file -> the file, the host's rows left out
     if [ "$1" = gaps-user ] && [ "$STI" != 0 ]; then command grep -v '^I: TIOCSTI' "$2"
-    elif [ "$1" = fds-user ]; then command grep -v "^P: its zombie child's fd/: " "$2" # px50: the host kernel's (below)
+    elif [ "$1" = fds-user ]; then command grep -v "^P: its zombie child's fd/: " "$2" # pax#81: the host kernel's (below)
     elif [ "$1" = groups-user ] && [ "$PIPED" = 1 ]; then command grep -vxF "$CORE_LINE" "$2"
     elif [ "$1" = sigs-user ] && [ "$PIPED" = 1 ]; then command grep -v -e '^C: ' -e "^$LHARD" "$2"
-    elif [ "$1" = sigs-user ]; then command grep -v "^$LHARD" "$2" # px55: tools/linux-tree's own --ulimit core=0:0
-    elif [ "$1" = hostq-user ]; then command grep -v "^$HHARD" "$2" # px57: the same, hostq's row
+    elif [ "$1" = sigs-user ]; then command grep -v "^$LHARD" "$2" # pax#98: tools/linux-tree's own --ulimit core=0:0
+    elif [ "$1" = hostq-user ]; then command grep -v "^$HHARD" "$2" # pax#110: the same, hostq's row
     else cat "$2"; fi
 }
-# px57: the eds image's `~` lines are PAX's own (J13): left out of every
+# pax#110: the eds image's `~` lines are PAX's own (J13): left out of every
 # comparison with Linux by name, and held to each side's answer apart.
 pax_own() { # name file -> the file, its `~` rows left out where they are PAX's own
     case $1 in
         eds|eds-user|hostq|hostq-user) command grep -v -e '^~N: ' -e '^~H: ' "$2" ;;
-        # px83: a changed probe moves deep's address; J4 checks the live
+        # pax#222: a changed probe moves deep's address; J4 checks the live
         # PC against its ELF symbol before the comparison masks the number.
         sigs|sigs-user) command grep -v -e '^~X: ' "$2" | sed -E 's/^  at pc=0x[0-9a-f]+$/  at pc=DEEP/' ;;
         *) cat "$2" ;;
@@ -787,10 +787,10 @@ pax_own() { # name file -> the file, its `~` rows left out where they are PAX's 
 # The recordings and the container agree before PAX is held to them.
 for n in $TYPED; do
     norm_session "$REC/$n.tty" > "$images/rec-$n.full"
-    pax_own "$n" "$images/rec-$n.full" > "$images/rec-$n.cmp" # px57: the `~` rows apart (J13)
+    pax_own "$n" "$images/rec-$n.full" > "$images/rec-$n.cmp" # pax#110: the `~` rows apart (J13)
 done
 for n in $UTYPED; do
-    booted "$(user_image "$n")" || continue # px52: an image this run does not boot
+    booted "$(user_image "$n")" || continue # pax#87: an image this run does not boot
     if [ ! -f "$lx/$n.tty" ]; then
         bad "J0 linux $n: no $lx/$n.tty (build first, and run the Linux side)"
         continue
@@ -873,7 +873,7 @@ for leg in $legs; do
                 out=$PAX_BUILD/mpx5-jobs-$tier-$leg-$bn-$n.session
                 run_part "$norm" "$k" > "$out"
                 norm_session "$out" > "$out.full"
-                pax_own "$n" "$out.full" > "$out.cmp" # px57: the `~` rows apart (J13)
+                pax_own "$n" "$out.full" > "$out.cmp" # pax#110: the `~` rows apart (J13)
                 case $n in
                     soak|soak-user)
                         # J5: the soak's own rules.
@@ -903,7 +903,7 @@ for leg in $legs; do
                             sed -i.grid 's/^V: TIOCGWINSZ after the keys: 0, [0-9]* rows [0-9]* cols$/V: TIOCGWINSZ after the keys: 0, 0 rows 0 cols/' "$out.cmp"
                         fi
                         cmp -s "$rec" "$out.cmp" || why+=" the session differs from real root's recording: $(diff "$rec" "$out.cmp" | head -n 14 | cut -c1-300 | tr '\n' '|');"
-                        short=10; case $n in pjobs-*) short=2 ;; esac # px51: sh18's sessions are short ones
+                        short=10; case $n in pjobs-*) short=2 ;; esac # pax#84: pelt#32's sessions are short ones
                         [ "$(wc -l < "$out.cmp" | tr -d ' ')" -gt "$short" ] || why+=" a short session;"
                         t=J1; case $n in shell*) t=J2 ;; gaps*) t=J7 ;; fds*) t=J8 ;; pjobs*) t=J9 ;; groups*) t=J10 ;; sigs*) t=J11 ;; execs*|xsh*) t=J12 ;; eds*|hostq*) t=J13 ;; esac
                         [ -z "$why" ] && say "PASS $t $id $n: $(wc -l < "$out.cmp" | tr -d ' ') lines byte-identical to real root's recording ($(sha256_of "$out.cmp" | cut -c1-12)…)" || bad "$t $id $n:$why"
@@ -928,24 +928,24 @@ for leg in $legs; do
                                         grep -qx 'K: the mixed groups: skipped by name (not root)' "$out.cmp" || why+=" no skip by name;" ;;
                             shell) grep -q '^~ # ' "$out.cmp" || why+=" no root prompt;" ;;
                             shell-user) grep -q '^~ \$ ' "$out.cmp" || why+=" no user prompt;" ;;
-                            # px49: who it is, by the rows that differ between root and a user.
+                            # pax#77: who it is, by the rows that differ between root and a user.
                             gaps) grep -qx "gaps: px49's probe, as root" "$out.cmp" || why+=" not root's;"
                                   grep -qx "I: TIOCSTI 'q' on its own terminal: 0; a read then: 1 bytes \"q\"" "$out.cmp" || why+=" no root's TIOCSTI row;"
                                   grep -qx 'O: the end accept made: 1003:2003 (the maker'"'"'s file-system ids)' "$out.cmp" || why+=" no root's accept row;" ;;
-                            # px50: who it is, by the rows that differ between root and a user.
+                            # pax#81: who it is, by the rows that differ between root and a user.
                             fds) grep -qx "fdtab: px50's probe, as root" "$out.cmp" || why+=" not root's;"
                                  grep -qx "O: root's 0644 file's O_RDONLY entry opened O_WRONLY: 0" "$out.cmp" || why+=" no root's reopen row;"
                                  grep -qx "N: descriptor 0 root's 0644 file O_RDONLY: open /dev/stdin O_WRONLY 0" "$out.cmp" || why+=" no root's /dev/stdin reopen row;"
                                  grep -qx 'X: rmdir of /proc EBUSY, /sys EBUSY' "$out.cmp" || why+=" no root's rmdir row;"
-                                 grep -qxF "$FDLINK" "$out.cmp" || why+=" no /dev/fd link row;" # px55
+                                 grep -qxF "$FDLINK" "$out.cmp" || why+=" no /dev/fd link row;" # pax#98
                                  grep -qxF "$FDCAT" "$out.cmp" || why+=" no read through /dev/fd/0;" ;;
                             fds-user) grep -qx "fdtab: px50's probe, as a user" "$out.cmp" || why+=" not a user's;"
                                       grep -qx "O: root's 0644 file's O_RDONLY entry opened O_WRONLY: EACCES" "$out.cmp" || why+=" no user's reopen row;"
                                       grep -qx "N: descriptor 0 root's 0644 file O_RDONLY: open /dev/stdin O_WRONLY EACCES" "$out.cmp" || why+=" no user's /dev/stdin reopen row;"
                                       grep -qx 'X: rmdir of /proc EACCES, /sys EACCES' "$out.cmp" || why+=" no user's rmdir row;"
-                                      grep -qxF "$FDLINK" "$out.cmp" || why+=" no /dev/fd link row;" # px55
+                                      grep -qxF "$FDLINK" "$out.cmp" || why+=" no /dev/fd link row;" # pax#98
                                       grep -qxF "$FDCAT" "$out.cmp" || why+=" no read through /dev/fd/0;" ;;
-                            # px51: pelt's prompt; the rows each case is about.
+                            # pax#84: pelt's prompt; the rows each case is about.
                             pjobs-*) grep -q '^\$ ' "$out.cmp" || why+=" no prompt;"
                                      for w in $(pwitness "${n#pjobs-}"); do
                                          grep -q -- "$w" "$out.cmp" || why+=" no '$w';"
@@ -964,12 +964,12 @@ for leg in $legs; do
                                      esac ;;
                             groups|groups-user)
                                 for w in st=124 st=137 st=125 st=126 st=127 st=143 'st=1$' Terminated Killed RTMAX checked \
-                                         st=139 st=162 '^ 0 EXIT Unknown signal 0$'; do # px53: the last three
+                                         st=139 st=162 '^ 0 EXIT Unknown signal 0$'; do # pax#92: the last three
                                     grep -q -- "$w" "$out.cmp" || why+=" no '$w';"
                                 done
                                 [ "$(grep -c '^survived$' "$out.cmp")" = 1 ] || why+=" 'survived' $(grep -c '^survived$' "$out.cmp") times, not once (the --foreground run's alone);"
                                 ! grep -qxF "$CORE_LINE" "$out.cmp" || why+=" '$CORE_LINE' on PAX, which writes no core;" ;;
-                            # px53: who it is, and the rows 0.2.33 turns.
+                            # pax#92: who it is, and the rows 0.2.33 turns.
                             sigs|sigs-user)
                                 if [ "$n" = sigs ]; then grep -qx "sigwolf: px53's probe of wolf 0.2.33's signal calls, as root" "$out.cmp" || why+=" not root's;"
                                 else grep -qx "sigwolf: px53's probe of wolf 0.2.33's signal calls, as a user" "$out.cmp" || why+=" not a user's;"; fi
@@ -979,10 +979,10 @@ for leg in $legs; do
                                          'G: host 34 to its own group, ignored by the leader: the job signal 34; the leader lives' \
                                          'C: exit-segv, wait_status_core: signal 11' 'F: overflow-ignored: exit 134' \
                                          'L: the core limit, soft: 0' 'L: the core limit, hard: unlimited' \
-                                         'wolf-trap: stack-overflow'; do # px55: the two L rows; px65: 0.2.35's report
+                                         'wolf-trap: stack-overflow'; do # pax#98: the two L rows; pax#145: 0.2.35's report
                                     grep -qxF "$w" "$out.cmp" || why+=" no '$w';"
                                 done
-                                # px83 (#174): the joined-task event orders the runtime's
+                                # pax#222 (#174): the joined-task event orders the runtime's
                                 # handler installation before the read on both systems.
                                 if ! sx=$(python3 -I "$here/mpx5-jobs.d/sigign.py" "$out.full" "$images/sroot/bin/sigwolf"); then
                                     why+=" $sx;"
@@ -992,7 +992,7 @@ for leg in $legs; do
                             gaps-user) grep -qx "gaps: px49's probe, as a user" "$out.cmp" || why+=" not a user's;"
                                        grep -qx "I: TIOCSTI 'q' on its own terminal: EIO; a read then: 0 bytes" "$out.cmp" || why+=" no user's TIOCSTI row;"
                                        grep -qx 'A: R_OK through the link: EACCES' "$out.cmp" || why+=" no user's refused access row;" ;;
-                            # px56: who it is, and the rows #95 and #96 turn.
+                            # pax#105: who it is, and the rows #95 and #96 turn.
                             execs|execs-user)
                                 if [ "$n" = execs ]; then xw=/g/w0 xi=0/0 xr='exit 7'; grep -qx "execs: px56's probe, as root" "$out.cmp" || why+=" not root's;"
                                 else xw=/g/w1000 xi=1000/1000 xr='errno EACCES'; grep -qx "execs: px56's probe, as a user" "$out.cmp" || why+=" not a user's;"; fi
@@ -1005,7 +1005,7 @@ for leg in $legs; do
                                          'S: a chain of 6 scripts: errno ELOOP'; do
                                     grep -qxF "$w" "$out.cmp" || why+=" no '$w';"
                                 done ;;
-                            # px57: who it is, the rows 0.2.34's calls turn, and the `~` rows held to PAX's answers.
+                            # pax#110: who it is, the rows 0.2.34's calls turn, and the `~` rows held to PAX's answers.
                             eds|eds-user)
                                 if [ "$n" = eds ]; then grep -qx "edwolf: px57's probe of wolf 0.2.34's calls, as root" "$out.cmp" || why+=" not root's;"
                                 else grep -qx "edwolf: px57's probe of wolf 0.2.34's calls, as a user" "$out.cmp" || why+=" not a user's;"; fi

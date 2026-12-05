@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px77d: one leg of tests/mpx6-triage. Boots IMAGE under tools/qemu-run with QMP,
+"""pax#252: one leg of tests/mpx6-triage. Boots IMAGE under tools/qemu-run with QMP,
 waits until the guest halts (in boot/triage.S's t_halt or io.S's pax_halt) or QEMU
 ends by itself (a reset: qemu-run passes -no-reboot), then reads the registers,
 boot/triage.S's words by their symbols (`x` through the monitor, the halted CR3)
@@ -177,7 +177,7 @@ if kind == 'plain':
     expect(w['tg_on'] == 0, 'without triage tg_on stays 0')
     expect(cr4 & MCE != 0, 'without triage kernel/interrupts\' early sets CR4.MCE (px77d\'s fix)')
     expect(not has_box(1), 'without triage no box is drawn')
-elif kind in ('triage', 'kasumi'):
+elif kind in ('triage', 'desktop'):
     expect(halted == 't_halt', 'triage halts in t_halt (kernel/panic -> triage.halted)')
     expect(w['tg_on'] == 1, 'tg_on')
     expect(w['tg_step'] == 26, 'the last box is 26')

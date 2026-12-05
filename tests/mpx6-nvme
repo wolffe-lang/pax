@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# tests/mpx6-nvme — NVMe, the desktops' disks (px75, P6): kernel/nvme
+# tests/mpx6-nvme — NVMe, the desktops' disks (pax#215, P6): kernel/nvme
 # behind kernel/block, its names and numbers, its bytes, its errors, its
 # boot lines, `/etc/fstab` and `/` on it, each held to the Linux guest
-# (hasu's installed Linux 7.2.4 on QEMU: tools/linux-nodes --nvme)
+# (the KVM host's installed Linux 7.2.4 on QEMU: tools/linux-nodes --nvme)
 # running the same programs on the same disks.
 #
 #   tests/mpx6-nvme [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]]
 #                   [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, each static and unmodified: pelt (as /bin/sh), boreutils'
-# ls, user/elf/nodes.c (tools/mknodes, px79's probe) and user/elf/nvme.c
+# ls, user/elf/nodes.c (tools/mknodes, pax#168's probe) and user/elf/nvme.c
 # (tools/mknvme). The disks, made where the boots run with
-# SOURCE_DATE_EPOCH=1700000000: a.img, px79's A (64 MiB, GPT: partition 1
+# SOURCE_DATE_EPOCH=1700000000: a.img, pax#168's A (64 MiB, GPT: partition 1
 # LBA 2048-34815 with no file system, partition 2 LBA 34816-100351 an
 # ext2 of 32 MiB), its sha256 the one tests/mpx6-nodes.d/disks.sha256
 # records; big.img, 1 GiB blank. Every boot is kmain_console with pid 1 a
@@ -39,9 +39,9 @@
 # disks with the same programs (fstab after the guest's own mount(2) of
 # /dev/nvme0n1p2 at /mnt), and the sha256 of each NVMe image it left. Where
 # this host's kernel cannot be read (the CI runner's is root's), the
-# reference is the one recorded on hasu (tests/mpx6-nvme.d/linux/,
+# reference is the one recorded on the KVM host (tests/mpx6-nvme.d/linux/,
 # `--record` writes it), said loudly; PAX_LINUX=live insists on a live
-# one. pax#241 (px78):
+# one. pax#241 (pax#245):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a
 # guest that left no log is a named failure. PAX_LINUX_KERNEL and PAX_LINUX_MODULES name the guest's kernel and
 # its modules' directory; PAX_LINUX_ACCEL its accelerator (tcg, kvm).
@@ -91,7 +91,7 @@
 #       PAX's and the guest's, as numbers (no bar).
 #   V10 /etc/fstab by PARTUUID= on nvme0n1p2: the fstab line, /proc/mounts
 #       (the guest's ext2 module's own options, `errors=continue,user_xattr,
-#       acl`, folded: hasu's kernel mounts ext2 with ext2.ko, kasumi's and
+#       acl`, folded: the KVM host's kernel mounts ext2 with ext2.ko, the reference desktop's and
 #       PAX's say `rw,relatime` alone) and the tree the guest's.
 #   V11 `/` on NVMe: the disk boots from the NVMe controller, `/` is
 #       nvme0n1p2 (the kernel's `root: PARTUUID=… (nvme0n1p2) on /: ext3`;
@@ -209,7 +209,7 @@ disks_of() { # session dir
 # --- the Linux side -------------------------------------------------------------
 
 kernel_readable() {
-    # pax#241 (px78): PAX_LINUX=recorded takes the record, whatever kernel is readable
+    # pax#241 (pax#245): PAX_LINUX=recorded takes the record, whatever kernel is readable
     [ "${PAX_LINUX:-}" != recorded ] || return 1
     local k=${PAX_LINUX_KERNEL:-}
     if [ -z "$k" ]; then
@@ -224,7 +224,7 @@ linux_side() { # dir -> reasons
     mkdir -p "$w/linux"
     k=$(kernel_readable || true)
     if [ -z "$k" ] && [ "${PAX_LINUX:-}" != live ]; then
-        say "LOUD: $([ "${PAX_LINUX:-}" = recorded ] && echo PAX_LINUX=recorded || echo no readable Linux kernel on this host): the Linux side is the record made on hasu ($(head -n 1 "$REC/meta"))"
+        say "LOUD: $([ "${PAX_LINUX:-}" = recorded ] && echo PAX_LINUX=recorded || echo no readable Linux kernel on this host): the Linux side is the record made on a Linux host ($(head -n 1 "$REC/meta"))"
         for s in $GUEST; do cp "$REC/$s.session" "$w/linux/" || printf ' no %s record in %s;' "$s" "$REC"; done
         cp "$REC/images.sha256" "$w/linux/" || printf ' no images.sha256 in %s;' "$REC"
         echo recorded > "$w/linux/how"
@@ -232,7 +232,7 @@ linux_side() { # dir -> reasons
     fi
     [ -n "$k" ] || { printf ' PAX_LINUX=live and no readable kernel;'; return; }
     [ -z "${PAX_LINUX_MODULES:-}" ] || mods=(--modules "$PAX_LINUX_MODULES")
-    # the guest's shell tools: Ubuntu's busybox-static by digest (px48)
+    # the guest's shell tools: Ubuntu's busybox-static by digest (pax#72)
     "$PAX_ROOT/tools/fetch-busybox" "$w/guest-bb" > /dev/null || { printf ' tools/fetch-busybox;'; return; }
     local bb=(--busybox "$w/guest-bb/busybox") progs=("$w/bin"/*)
     : > "$w/linux/images.sha256"
@@ -291,7 +291,7 @@ if [ -z "$images" ]; then
         r=$(static_ok "$f") || why+=" $r;"
     done
     sed 's/^/  program: /' "$work/probes.txt" >&2
-    partuuid=86aec534-0899-c941-fb08-5f840bf4cdbb # a.img's partition 2 (px79's A, its GPT by tools/mkgpt)
+    partuuid=86aec534-0899-c941-fb08-5f840bf4cdbb # a.img's partition 2 (pax#168's A, its GPT by tools/mkgpt)
     for s in $SESSIONS root; do
         printf '/bin/sh /etc/nvme/%s.sh\n' "$s" > "$work/$s.run"
         args=()

@@ -1,4 +1,4 @@
-/* priv.c — px38: the things PAX already offers that Linux keeps for root
+/* priv.c — pax#46: the things PAX already offers that Linux keeps for root
  * (beyond files, credentials and signals): each tried by a user and,
  * where trying is harmless, by root.
  *

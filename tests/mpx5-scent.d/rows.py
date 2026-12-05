@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""tests/mpx5-scent.d/rows.py SESSION — px64's A2: the scent session's own
+"""tests/mpx5-scent.d/rows.py SESSION — pax#137's A2: the scent session's own
 witness. Each row is a run of whole lines that must follow one another in
 the session's transcript (normalised), the rows in order (a row's first
 line after the last line of the row before). A line is compared exactly,
 but for three typed fields: `{pid}`, one or more ASCII digits (the
-runtime's thread id in a panic line, R-ct02-6's one typed field); `{n}`,
+runtime's thread id in a panic line, the one typed field); `{n}`,
 a number that is the build's or the session's (a binary's size, which
 the libc.a it links moves; pelt's line count); `{_}`, one or more spaces
 (ls -l's padding to the widest size). Prints the rows not held, `no
@@ -14,9 +14,9 @@ caller reads the output), 2 on a usage error.
 What a row holds, and from where (no row is read from scent's output):
   - GNU grep 3.12's answer (`--disable-perl-regexp`, the C locale) for
     every option the contract names: what the pinned build prints, run as
-    a black box on the same fixture (notes/px64/gnu-rows.sh records it),
+    a black box on the same fixture (pax#137's notes records it),
     and what its manual says it prints;
-  - rulings #115-#117's published answers (scent's README, the table):
+  - scent's three published answers (its README, the table):
     scent's, which differ from GNU's by decision;
   - the eight upstream-blocked rows' shapes (scent's README): the argv0
     seam (`grep:` whatever the invocation's name), and the runtime's
@@ -106,9 +106,9 @@ ROWS = [
     ("the argv0 seam (wolf-lang#899, #904): /bin/grep's diagnostic says grep: (GNU's says /bin/grep:)",
      s("/bin/grep --bad", 2, err=["grep: unrecognized option '--bad'", "Usage: grep [OPTION]... PATTERNS [FILE]...",
                                   "Try 'grep --help' for more information."])),
-    # px97: scent built by wolf 0.2.36 (the toolchain scent eb888dfc pins):
+    # pax#302: scent built by wolf 0.2.36 (the toolchain scent eb888dfc pins):
     # the runtime traps an argument that is not UTF-8 by name, pointing at
-    # env_args_bytes(), where 0.2.35's panicked (px65's row, the panic
+    # env_args_bytes(), where 0.2.35's panicked (pax#145's row, the panic
     # text and pelt's line about the signal after it). The status is still
     # 134, measured on PAX and on Linux alike.
     ("an argument that is not UTF-8, from a #! line (wolf-lang#406, #904): the runtime traps it by name",

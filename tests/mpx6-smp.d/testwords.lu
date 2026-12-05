@@ -5,7 +5,7 @@
 //! `pax.panictest=1|2`: 3 s after CPU 0's ticks begin, op 3 to one or two
 //! application processors, sent without waiting; each answers it by a panic
 //! in kernel/tlb's `answer`, outside the kernel lock, so two are at once.
-//! `pax.panicslow=MS` (px166, pax#594), with `pax.panictest=2`: before op 3, CPU 0 sends test op 4 to CPU 1, which
+//! `pax.panicslow=MS` (pax#611, pax#594), with `pax.panictest=2`: before op 3, CPU 0 sends test op 4 to CPU 1, which
 //! answers it by marking itself busy and staying so MS ms, interrupts off, inside its answer; CPU 0 waits for the mark
 //! (1 s at most), says so in one line (`testwords: panicslow: cpu 1 busy MS ms, …` or `… not forced …`), then sends op
 //! 3 to both. CPU 1 can read its op 3 only after that: the race of pax#594 (CPU 2's panic STOPs CPU 1, whose op 3 is
@@ -13,17 +13,17 @@
 //! pax#594's rendezvous: under `pax.panictest=2` each target of op 3 says it is in (its word of the targets' page) and
 //! waits, interrupts off, for the other's, at most 1 s, before it panics: once both have read their op 3, neither
 //! panic's STOP can take the other's. A target whose bound passes panics alone and says so in its text.
-//! `pax.panicbusy=PB` (px166, stage 3a unit 2, amendment 15: tests/mpx6-smp's panicbusy kind, MEM-PANIC-STOP): the
+//! `pax.panicbusy=PB` (pax#589, stage 3a unit 2, amendment 15: tests/mpx6-smp's panicbusy kind, MEM-PANIC-STOP): the
 //! slow call (`pax.slowcall`) sends op 3 PB ms before its end to a processor outside its space, once a request waits
 //! on it, so a panic's STOP reaches a requester inside its wait for a processor busy under the kernel lock.
-//! `pax.slowleave=MS` (px166, tests/mpx6-smp's leave kind): an application
+//! `pax.slowleave=MS` (pax#548, tests/mpx6-smp's leave kind): an application
 //! processor that enters the kernel from ring 3 with its thread ended in place
 //! (an exec's or an exit_group's sibling) gives the lock back and holds MS ms
 //! of CPU 0's ticks (ten to a tick, at least one) before it takes it again and
 //! switches that thread off (kernel/interrupts' entry): what a host that has
 //! not run that processor does, every time. Each hold says one line after it, naming the held thread's slot and tgid.
 //!
-//! px166 (stage 3): the kernel lock's ledger. At every fresh take of the lock (kernel/interrupts' entry, under the
+//! pax#567 (stage 3): the kernel lock's ledger. At every fresh take of the lock (kernel/interrupts' entry, under the
 //! lock) it keys the hold by the entry that took it and counts the spin before it; at every release store (kernel/klock,
 //! still holding) it closes the hold. Keys: a system call by its number (vector 0x100, the frame's %rax, 0-511), a trap
 //! from ring 3 by its vector (14 the page fault), any trap from ring 0 (`ktrap`), each vector from 32 up (the ticks,
@@ -38,7 +38,7 @@
 //! (tests/mpx6-smp's KLOCK-LEDGER, KLOCK-WAIT, KLOCK-HOLDS). `pax.klockhold=MS`: CPU 0's tick holds the lock MS ms
 //! once a second, keyed `test`, for the ledger's own proof (the known hold).
 //!
-//! px166 (stage 3a, unit 1): the lock ledger and the lock ranks (tests/mpx6-smp.d/lockled.lu, which the test build's
+//! pax#570 (stage 3a, unit 1): the lock ledger and the lock ranks (tests/mpx6-smp.d/lockled.lu, which the test build's
 //! kernel/sync calls). Its pages are taken here at the boot (`start`); `pax.smpdebug` checks the ranks. The kernel
 //! lock's two checks run in the ledger's hooks: at a fresh take (`ledger_took`) a word held is a violation, and so is
 //! one held at a release (`ledger_gave`). At the fresh take the processor's first violation, of any kind, is named in a
@@ -70,7 +70,7 @@ const MEET_BOUND_MS: u64 = 1000 // pax#594: the bounded waits for another proces
 const FALLBACK_PER_MS: u64 = 4000000 // TSC cycles to a ms before the rate is measured (kernel/ipi's bounds assume 4 GHz)
 var slow: u64 = 0 // pax.slowleave's hold in CPU 0's ticks (0: none); its symbol marks a test build
 
-// px166 (stage 3): the lock ledger's layout. Keys: 0-511 system calls, 512 + v vector v, then four of their own.
+// pax#567 (stage 3): the lock ledger's layout. Keys: 0-511 system calls, 512 + v vector v, then four of their own.
 const KEYS: u64 = 772
 const K_VEC: u64 = 512
 const K_KTRAP: u64 = 768
@@ -134,7 +134,7 @@ const SLOW_MARK: u64 = 0x5105ca11 // the probe's mark in getppid's first argumen
 const ENTRY_ARM: u64 = 0x5105ca12 // amendment 12: the probe's marks that arm and disarm `pax.entrygap`
 const ENTRY_DISARM: u64 = 0x5105ca13
 var next_hold: u64 = 0 // the tick at or after which the next known hold falls
-var rankflip: bool = false // px166 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
+var rankflip: bool = false // pax#570 (stage 3a, unit 1): pax.rankflip given (CPU 0's tick flips the two words once)
 var flipped: bool = false // the flip made
 var stoplate: u64 = 0 // pax#616: pax.stoplate's MS (0: none)
 var late_pid: u64 = 0 // the process of the last stop kernel/sched decided, and its TSC then
@@ -188,7 +188,7 @@ pub fn start() {
         log.dec(t as int)
         log.line(" ticks on its application processor before it is switched off")
     }
-    // px166 (stage 3): the lock's ledger; kmain holds the lock here as the first kernel thread (kernel/klock's `boot`),
+    // pax#567 (stage 3): the lock's ledger; kmain holds the lock here as the first kernel thread (kernel/klock's `boot`),
     // so that hold is opened now, keyed `boot`
     if ledger_alloc() {
         let c = percpu.index()
@@ -309,7 +309,7 @@ pub fn tick(t: u64) {
     fire(how_many())
 }
 
-/// px166 (stage 3a, unit 1): `pax.rankflip`, at CPU 0's tick under the kernel lock: once, a second in, console and then
+/// pax#570 (stage 3a, unit 1): `pax.rankflip`, at CPU 0's tick under the kernel lock: once, a second in, console and then
 /// net taken (out of rank: net's is below console's) and both given back.
 fn flip(t: u64) {
     // # Safety: written once at the boot (`start`); `flipped` by CPU 0's tick alone.
@@ -518,7 +518,7 @@ pub fn held(cpu: u64, slot: u64, tgid: u64) {
 }
 
 
-// --- px166 (stage 3): the kernel lock's ledger ------------------------------------------------------------------------
+// --- pax#567 (stage 3): the kernel lock's ledger ------------------------------------------------------------------------
 
 fn tsc() -> u64 {
     // # Safety: boot/fpu.S's RDTSC, which every x86-64 processor has.
@@ -642,7 +642,7 @@ pub fn ledger_now() -> u64 {
     tsc()
 }
 
-/// px166 (stage 3a, unit 1): lockled's directory page and its pages from kernel/frames, zeroed, handed to lockled with
+/// pax#570 (stage 3a, unit 1): lockled's directory page and its pages from kernel/frames, zeroed, handed to lockled with
 /// whether the ranks are checked. False when frames refused (the pages taken so far are not given back: the boot's).
 fn lockled_alloc(dbg: bool) -> bool {
     let h = frames.hhdm()
@@ -778,7 +778,7 @@ pub fn ledger_took_sys(nr: u64, t0: u64) {
 /// kernel/klock, just before a release store, still holding: the open hold closed and counted.
 pub fn ledger_gave() {
     let c = percpu.index()
-    lockled.at_release(c) // px166 (stage 3a, unit 1): a word held as the kernel lock is given back, noted
+    lockled.at_release(c) // pax#570 (stage 3a, unit 1): a word held as the kernel lock is given back, noted
     close_hold(c)
 }
 
@@ -916,7 +916,7 @@ fn put_dec(base: u64, at: u64, v: u64) -> u64 {
     k
 }
 
-/// px166 (stage 3a, unit 1): the lock ledger's lines, before the keys so the page always holds them: `lock-ranks
+/// pax#570 (stage 3a, unit 1): the lock ledger's lines, before the keys so the page always holds them: `lock-ranks
 /// checked|off`, then per word and processor that took it `lock WORD cpu C took N gave G contended K spin S hold H
 /// longest L` (lockled's counters, never reset). Nothing without lockled's pages.
 fn lock_text(base: u64, at: u64, room: u64) -> u64 {

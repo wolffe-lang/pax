@@ -14,7 +14,7 @@
 #       state: a call's scratch is the call's own or its processor's;
 #   (d) no item the table guards with `klock` is reached from the calls kernel/user's `mem_call` makes between
 #       `klock.give_for_call()` and `klock.take_after_call()` (the memory calls off the kernel lock), but through the
-#       record paths EXEMPT names, which that function's fallback keeps under the lock (notes/smp-mm-lock.md).
+#       record paths EXEMPT names, which that function's fallback keeps under the lock (pax#589's notes).
 # An item is a module var, an extern "c" let, a word constant in the word position of a module's accessor family
 # (FAMILIES: `st(S_X)`, `ig(i, I_X)`, …), a constant added to a module's frame address (`base() + S_REQ * 8`), a whole
 # buffer reached through its own accessors (WHOLE), or a word of kernel/scratch (`scratch.word(scratch.X)`). What it

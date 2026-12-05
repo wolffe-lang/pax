@@ -1,5 +1,5 @@
 //! gdt — the kernel's own global descriptor table and task-state
-//! segment (kw10, M-PX2's interrupt piece).
+//! segment (pax#7, M-PX2's interrupt piece).
 //!
 //! Limine enters the kernel on its own GDT, in bootloader-reclaimable
 //! memory, with no TSS. `start` builds PAX's in the image's .bss (the
@@ -9,20 +9,20 @@
 //!     0x00  null
 //!     0x08  kernel code   64-bit (L), DPL 0, present, execute/read
 //!     0x10  kernel data   DPL 0, present, read/write
-//!     0x18  user data     DPL 3 (px09: ring 3's SS, 0x1b)
+//!     0x18  user data     DPL 3 (pax#12: ring 3's SS, 0x1b)
 //!     0x20  user code     64-bit, DPL 3 (SYSRET's order: user data at
-//!                         STAR's base + 8, user code at + 16; px09:
+//!                         STAR's base + 8, user code at + 16; pax#12:
 //!                         ring 3's CS, 0x23)
 //!     0x28  the TSS       a 16-byte system descriptor, type 9 (an
 //!                         available 64-bit TSS), limit 103
 //!
-//! px161: every processor has its own GDT and TSS, this one layout: the
+//! pax#484: every processor has its own GDT and TSS, this one layout: the
 //! boot processor's in boot/isr.S's storage (`start`), an application
 //! processor's in its record (`fill_ap`, kernel/smp); `set_rsp0` writes the
 //! running processor's TSS (kernel/percpu). `start` also makes CPU 0's
 //! record GS's base.
 //!
-//! px09 puts the user segments to use (ring 3 runs on 0x23 and 0x1b,
+//! pax#12 puts the user segments to use (ring 3 runs on 0x23 and 0x1b,
 //! the selectors with RPL 3) and keeps RSP0 current: `set_rsp0`, called
 //! by kernel/sched at every switch with the switched-in thread's kernel
 //! stack top, so an interrupt or exception from ring 3 lands on the
@@ -33,9 +33,9 @@
 //! ignored (flat), but the limit is written whole (0xfffff, G) as a
 //! 32-bit-compatible descriptor would be. The TSS holds RSP0, the
 //! stack for a change to CPL 0 (0 until kernel/sched's first switch;
-//! px09 sets it per thread), and one interrupt stack: IST1, the top of a 16 KiB .bss stack, where kernel/idt sends
+//! pax#12 sets it per thread), and one interrupt stack: IST1, the top of a 16 KiB .bss stack, where kernel/idt sends
 //! the double fault, so a #DF on a broken stack still has one to run
-//! on; px77d adds IST2 (the NMI's) and IST3 (the machine check's), each
+//! on; pax#252 adds IST2 (the NMI's) and IST3 (the machine check's), each
 //! 16 KiB of .bss, since either arrives whatever IF says and whatever
 //! stack the interrupted code is on. Its I/O permission map base is 104, the TSS's size: no bitmap,
 //! so ring 3 has no port access.
@@ -48,7 +48,7 @@
 //! base 63:32 in the next eight bytes. The 64-bit TSS (SDM vol. 3A §7.7,
 //! Figure 7-11; APM vol. 2 §12.2.5): RSP0-2 at 4, 12, 20, IST1-7 at 36
 //! .. 84, the I/O map base at 102, 104 bytes, its 8-byte fields at
-//! 4-byte offsets — `#[repr(c, packed)]` (kw08). No Linux source; no
+//! 4-byte offsets — `#[repr(c, packed)]` (wolf-lang#573). No Linux source; no
 //! other kernel's source.
 
 use log
@@ -62,9 +62,9 @@ extern "c" let pax_tss: *Tss
 extern "c" let pax_gdtr: *Gdtr
 extern "c" let pax_ist1_stack: *u8
 extern "c" let pax_ist1_top: *u8
-extern "c" let pax_ist2_top: *u8 // px77d: the NMI's (kernel/idt)
-extern "c" let pax_ist3_top: *u8 // px77d: the machine check's
-extern "c" let pax_ist4_top: *u8 // px102: debug exceptions at syscall entry
+extern "c" let pax_ist2_top: *u8 // pax#252: the NMI's (kernel/idt)
+extern "c" let pax_ist3_top: *u8 // pax#252: the machine check's
+extern "c" let pax_ist4_top: *u8 // pax#309: debug exceptions at syscall entry
 
 /// LGDT's operand.
 #[repr(c, packed)]
@@ -106,7 +106,7 @@ fn descriptor(base: u64, limit: u64, access: u64, flags: u64) -> u64 {
 }
 
 /// The seven descriptors at `g` and the TSS at `t` (RSP0 `rsp0`, IST1-4
-/// the four stacks' tops), one layout for every processor (px161: each
+/// the four stacks' tops), one layout for every processor (pax#484: each
 /// has its own pair, its TSS's descriptor naming its own TSS).
 fn fill(g: *u64, t: *Tss, rsp0: u64, ist1: u64, ist2: u64, ist3: u64, ist4: u64) {
     // # Safety: `g` is 56 bytes and `t` 104 the caller owns, written
@@ -141,7 +141,7 @@ fn fill(g: *u64, t: *Tss, rsp0: u64, ist1: u64, ist2: u64, ist3: u64, ist4: u64)
 }
 
 /// Build the GDT and the TSS, load the GDT (CS 0x08; DS, ES, SS, FS, GS
-/// 0x10) and the task register (0x28). px161: then CPU 0's record is GS's
+/// 0x10) and the task register (0x28). pax#484: then CPU 0's record is GS's
 /// base (kernel/percpu: LGDT's reload of GS set the base to 0).
 pub fn start() {
     // # Safety: pax_gdt, pax_tss and pax_gdtr are boot/isr.S's .bss
@@ -157,7 +157,7 @@ pub fn start() {
     percpu.boot_init()
 }
 
-/// px161: an application processor's GDT, GDTR and TSS, in its record at
+/// pax#484: an application processor's GDT, GDTR and TSS, in its record at
 /// `rec` (kernel/percpu's GDT_AREA, GDTR_AREA and TSS_AREA), written by
 /// the boot processor before it is released; boot/isr.S's pax_ap_entry
 /// loads them (LGDT, LTR 0x28).
@@ -175,7 +175,7 @@ pub fn fill_ap(rec: u64, rsp0: u64, ist1: u64, ist2: u64, ist3: u64, ist4: u64) 
     percpu.put(rec, percpu.GDT, g)
 }
 
-/// px161: word `i` of the TSS at `t` as the processor reads it: 0 RSP0,
+/// pax#484: word `i` of the TSS at `t` as the processor reads it: 0 RSP0,
 /// 1-4 IST1-4 (two aligned 32-bit halves each, as `set_rsp0` writes them).
 pub fn tss_stack(t: u64, i: u64) -> u64 {
     let at = if i == 0 { t + 4 } else { t + 36 + (i - 1) * 8 }
@@ -189,16 +189,16 @@ pub fn tss_stack(t: u64, i: u64) -> u64 {
 }
 
 /// Set the TSS's RSP0, the stack an interrupt or exception from ring 3
-/// switches to (px09). RSP0 sits at byte 4 of the packed TSS, so it is
+/// switches to (pax#12). RSP0 sits at byte 4 of the packed TSS, so it is
 /// written as two aligned 32-bit halves (bytes 4 and 8): an 8-byte
-/// store at offset 4 is misaligned, a UB row (ruling #36). (wolf 0.2.26
+/// store at offset 4 is misaligned, a UB row. (wolf 0.2.26
 /// stores a packed field in place, wolf-lang#577, but as one ordinary
 /// 8-byte access; the CPU reads this word behind the compiler's back,
 /// so the halves stay volatile.) Only the CPU
 /// reads RSP0, and only on an interrupt, which cannot land between the
 /// two writes: every caller runs with IF clear.
 pub fn set_rsp0(v: u64) {
-    // # Safety: px161: this processor's TSS (pax_tss on CPU 0, its
+    // # Safety: pax#484: this processor's TSS (pax_tss on CPU 0, its
     // record's on another: kernel/percpu), 104 bytes; bytes 4-11 are
     // RSP0, both halves 4-aligned.
     unsafe {
@@ -208,7 +208,7 @@ pub fn set_rsp0(v: u64) {
     }
 }
 
-/// The TSS's RSP0 now (px09), read as its two halves; px161: this
+/// The TSS's RSP0 now (pax#12), read as its two halves; pax#484: this
 /// processor's TSS.
 pub fn rsp0() -> u64 {
     // # Safety: as `set_rsp0`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # mksniff — build sniff, the gdb-language debugger in wolf (wolffe-lang/sniff,
 # Track 21), as a fully static x86-64 Linux executable, unmodified, from
-# sniff's own tree (sn04).
+# sniff's own tree (sniff#9).
 #
 #   tools/mksniff OUTDIR
 #
@@ -21,8 +21,8 @@
 # and wants exit 0. `OUTDIR/sums.txt` gets `sniff <sha256> <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on kasumi), never on kasumi's CachyOS x86-64-v4 glibc (px10).
-# The release tier needs clang at run time (wolf's D33). Exit 0, or 2 on
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
+# The release tier needs clang at run time. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

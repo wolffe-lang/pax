@@ -1,6 +1,6 @@
-/* px109: an original black-box probe of /dev/mouse0. No kernel or driver
+/* pax#325: an original black-box probe of /dev/mouse0. No kernel or driver
  * source was consulted. The kernel's record is read only as the note
- * documents it (notes/px109-the-mouse.md, "The record"): 32 bytes, little
+ * documents it (pax#325's notes, "The record"): 32 bytes, little
  * endian. Every record is printed whole, as hex, so tools/mouse-session
  * decodes it independently of this program. Results go to stdout (COM1).
  *

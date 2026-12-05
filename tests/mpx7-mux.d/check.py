@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx7-mux.d/check.py — px125: hold a PAX transcript of the
+"""tests/mpx7-mux.d/check.py — pax#464: hold a PAX transcript of the
 multiplexer probe (user/elf/muxprobe.c) to Ubuntu's, row by row.
 
     check.py LINUX.txt RULED.txt PAX.txt     every row; exit 1 on any FAIL

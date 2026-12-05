@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-trash.d/rows.py SESSION HOME — tb03's A2: the trash session's
+"""tests/mpx5-trash.d/rows.py SESSION HOME — pax#331's A2: the trash session's
 own witness. Each row is a run of whole lines that must follow one another
 in the session's transcript (normalised), the rows in order (a row's first
 line after the last line of the row before), as tests/mpx5-scent.d/rows.py

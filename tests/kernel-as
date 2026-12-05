@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kernel-as — the kernel's assembler seam (as02b; R-as02-1 A, R-as02-2 A):
+# kernel-as — the kernel's assembler seam (pax#208):
 # tools/build-kernel's boot/start.S branch and wolf's manifest seam
 # (wolf-lang#957) honour ONE explicit WOLF_AS choice; absent or empty,
 # no command moves; a selected assembler's failure is final; a wolf
@@ -9,7 +9,7 @@
 #   tests/kernel-as --record [--tier ...]   (writes K1's calls as the record)
 #
 # Nothing boots (--firmware is taken for the plan's legs and ignored).
-# The kernel is kernel/kmain_console.lu (as01's, mpx5-wolf's), built by
+# The kernel is kernel/kmain_console.lu (clef#8's, mpx5-wolf's), built by
 # tools/build-kernel (PAX_KAS_BUILD_KERNEL names another copy, for
 # --record) with every C-driver and assembler call traced: `cc`, `clang`
 # and the selected `sel` are links to tests/kernel-as.d/trace first on
@@ -30,7 +30,7 @@
 #      the release archive's, byte for byte.
 #   K1 absent: the seam wolf, WOLF_AS unset: wolf is given no
 #      --assembler; 18 assembly calls, 17 through clang (the 17 sources
-#      kernel/wolf.pkg lists, boot/triage.S since px77d) and boot/start.S
+#      kernel/wolf.pkg lists, boot/triage.S since pax#252) and boot/start.S
 #      through cc, none through a selected tool; the whole trace is
 #      trunk's build-kernel's (tests/kernel-as.d/absent-TIER.calls, paths
 #      written @ROOT, @OUT, @BIN and @TMP, sorted).
@@ -52,11 +52,11 @@
 #   K9 no output (native): boot/start.S answered with nothing, over K4's
 #      start.o: the stale object is gone first, so the build is refused.
 # Each row's expected count is its `want=`, written once and read by both
-# its condition and its messages (px77d), so a red prints the expectation
+# its condition and its messages (pax#252), so a red prints the expectation
 # it was held to.
 # The stock kernel (K1) and the GNU-as one (K4) are compared and their
 # first differing byte reported, never required equal (clang and GNU as
-# choose encodings differently: clef's as01).
+# choose encodings differently: clef's clef#8).
 # Exit 0 when every row passes, 1 otherwise, 2 on a tool error.
 set -uo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
@@ -279,7 +279,7 @@ for tier in $tiers; do
     if build K8 "$tier" "$seam" WOLF_AS="$work/bin/sel" KAS_REAL_sel="$D/fake-as" KAS_FAKE=start-garbage KAS_FAKE_AS="$gas"; then
         bad "K8 $tier: a start.o that is not an object was linked"
     else
-        # px77d: each clause on its own, so a red names the one that failed
+        # pax#252: each clause on its own, so a red names the one that failed
         # (pax#252's K8 read "not by name, or cc was called" when only the
         # count had moved: 18 calls, boot/triage.S the new one).
         named=no c=$(calls K8 "$tier" cc assembly) s=$(calls K8 "$tier" sel assembly) want=18 # K4's

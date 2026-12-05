@@ -1,4 +1,4 @@
-/* hello.S — px10's test program: a static x86-64 Linux ELF with no libc,
+/* hello.S — pax#13's test program: a static x86-64 Linux ELF with no libc,
    run unmodified on Linux and on PAX, whose output must be identical.
 
    Built three ways from this one source (tools/mkuser):
@@ -38,7 +38,7 @@
    call (long enough to be preempted many times on a timer of ~100 Hz),
    checks all sixteen, prints `spin K: xmm ok` and exits 0, or `spin K:
    xmm BAD <reg>` and exits 1: two at once on one CPU prove that each
-   process's FPU state is saved and restored with it (px10's
+   process's FPU state is saved and restored with it (pax#13's
    FXSAVE/XSAVE per thread).
 
    Written from: the x86-64 psABI (§3.4.1, A.2.1: the system call

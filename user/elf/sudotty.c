@@ -1,4 +1,4 @@
-/* sudotty.c — px119: sudo's timestamp record made on a pseudo-terminal,
+/* sudotty.c — pax#345: sudo's timestamp record made on a pseudo-terminal,
  * asked of PAX's sudo (user/sudo) from the master side. Run as root, as
  * the first program of tests/mpx5-sudo's `sudotty` image.
  *
@@ -26,7 +26,7 @@
  *
  * Written from sudoers_timestamp(5), sudo(8), proc_pid_stat(5), pty(7),
  * pts(4), ioctl_tty(2), setsid(2), credentials(7), posix_openpt(3),
- * unlockpt(3), ptsname(3) (man-pages 6.7); the shape of px111's
+ * unlockpt(3), ptsname(3) (man-pages 6.7); the shape of pax#342's
  * user/elf/ptyprobe.c. No kernel's, C library's or sudo's source.
  * Written for this lane. */
 #define _GNU_SOURCE

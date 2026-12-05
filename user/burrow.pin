@@ -1,4 +1,4 @@
-# The burrow tree PAX carries as /bin/ssh and /bin/burrow-keygen (px104;
+# The burrow tree PAX carries as /bin/ssh and /bin/burrow-keygen (pax#313;
 # tools/mkburrow builds it, tools/install-burrow installs it).
 #
 # burrow is an ssh client in wolf (wolffe-lang/burrow, the burrow track):
@@ -10,17 +10,17 @@
 # room is the SSH RFCs and OpenSSH's PROTOCOL notes (burrow's README); PAX
 # reads no more of its tree than building it needs.
 #
-# burrow ca8c3f1 (2026-11-16): burrow#29 (px133), burrowd writes the login
+# burrow ca8c3f1 (2026-11-16): burrow#29 (pax#453), burrowd writes the login
 # records `last`, `lastb` and `who` read, as sshd does: a session with a pty
 # a USER_PROCESS in /var/run/utmp and /var/log/wtmp at its start and a
 # DEAD_PROCESS at its end (ut_exit its program's status, or SIGHUP when the
 # connection went), a refused password a USER_PROCESS on ssh:notty in
 # /var/log/btmp; none for a command with no pty, and no utmp slot when the
 # system made no /var/run/utmp (PAX's login makes it at boot). Before it,
-# burrow 7aa182f (2026-11-11): burrow#26 (bw07), a session's program starts
+# burrow 7aa182f (2026-11-11): burrow#26 (burrow#26), a session's program starts
 # with every signal at its default whatever burrowd was started with (before
 # it, a burrowd started with SIGINT and SIGQUIT ignored passed that to every
-# program over ssh); and burrow#24 (bw06, ab34042), a terminal for burrowd's
+# program over ssh); and burrow#24 (burrow#24, ab34042), a terminal for burrowd's
 # sessions: a `pty-req` granted (`no-pty` and `restrict` keys, and
 # `PermitTTY no`, refuse it by name), the session's program the leader of a
 # session of its own with the pty's slave its controlling terminal and its

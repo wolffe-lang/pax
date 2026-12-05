@@ -1,12 +1,12 @@
 //! heapthreads — the thread bodies tests/mpx2-heap H11 to H13 run
-//! (px06, px21a): kernel threads allocating through wolf's runtime and
-//! kernel/heap under px07's scheduler, each inside a `region` it holds
+//! (pax#10, pax#26): kernel threads allocating through wolf's runtime and
+//! kernel/heap under pax#9's scheduler, each inside a `region` it holds
 //! open across a switch.
 //!
 //! wolf's freestanding runtime keeps ONE ambient-region slot
 //! (`[abi.target.none.alloc]`); `region` entry swaps it in and exit
 //! swaps the previous one back. kernel/sched moves the slot with the
-//! thread at every switch (px21a; `[abi.target.none.ambient]`), so what
+//! thread at every switch (pax#26; `[abi.target.none.ambient]`), so what
 //! a thread allocates inside its region lands there whatever ran in
 //! between. Three ways to be switched out inside a region:
 //!
@@ -14,7 +14,7 @@
 //! yields; B enters `rb` and yields; A, back, builds a `List[int]` of
 //! 64, stores `region_bytes(ra)` at word 0 and yields; B, back, stores
 //! `region_bytes(rb)` at word 1 and leaves. The List is in `ra` and
-//! `rb` is empty. (Until px21a the slot stayed B's: `ra 0, rb 1008`,
+//! `rb` is empty. (Until pax#26 the slot stayed B's: `ra 0, rb 1008`,
 //! wolf-lang#611.)
 //!
 //! **A preemption** (H12, `pax_h_c` and `pax_h_d`): two threads that
@@ -36,7 +36,7 @@
 //! body (`bench`): BENCH yields, nothing else.
 //!
 //! The bodies live here and the kernel names them with `extern "c" let`
-//! (wolf-lang#520, E0302; px07's schedtest does the same).
+//! (wolf-lang#520, E0302; pax#9's schedtest does the same).
 //!
 //! No Linux source; no other kernel's source.
 

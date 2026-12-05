@@ -1,5 +1,5 @@
 //! member: false
-// kmain_console.lu — what a person types reaches a program (px13,
+// kmain_console.lu — what a person types reaches a program (pax#16,
 // tests/mpx3-console). The kernel starts as kmain_boreutils does (PAX's
 // paging with the initramfs mapped, the timer, the FPU state, the
 // scheduler, SYSCALL), then starts the console's input (kernel/console:
@@ -7,24 +7,24 @@
 // runs the archive's `/etc/pax-run` as kmain_boreutils does — one
 // command a line, its words separated by single spaces, each waited
 // for — but with descriptors 0-2 a terminal: the program reads what is
-// typed. The first command is init, pid 1 (px14: processes have Linux
-// pids of their own, numbered from 1; px13's log said `pid 2`, the
-// kernel thread's id), and since px14 it can start programs of its own
+// typed. The first command is init, pid 1 (pax#17: processes have Linux
+// pids of their own, numbered from 1; pax#16's log said `pid 2`, the
+// kernel thread's id), and since pax#17 it can start programs of its own
 // (clone, execve, wait4): the environment carries PATH=/bin, where a
 // shell finds them. When the list is done, the kernel says how init
 // ended and halts:
 //
 //     PAX: the console
-//     kernel: <commit> sha256 <the file's digest>, <n> bytes   (px87, kernel/identity)
+//     kernel: <commit> sha256 <the file's digest>, <n> bytes   (pax#272, kernel/identity)
 //     paging: …
 //     console: com1 irq 4 vector 36, i8042 0x.. -> 0x.. irq 1 vector 33, 8259 master mask 0xec; …
-//     boot: <n> ms from the kernel's entry to its first program; the console drew for <m> ms of it (…)   (px87)
+//     boot: <n> ms from the kernel's entry to its first program; the console drew for <m> ms of it (…)   (pax#272)
 //     run 1: /bin/pelt
 //     user: exec pid 1 cr3 0x… …
 //     $ echo hi
 //     hi
 //     $ cat /etc/motd
-//     user: exec pid 2 cr3 0x… …          (pelt's child, px14)
+//     user: exec pid 2 cr3 0x… …          (pelt's child, pax#17)
 //     PAX: this is /etc/motd, …
 //     user: cat pid 2 exit_group 0 after <r> runs
 //     $ …
@@ -35,20 +35,20 @@
 //     PAX: init /bin/pelt ended with status 0; nothing left to run
 //     halt
 //
-// px63: with a disk (`-drive … -device virtio-blk-pci`), kernel/block
+// pax#132: with a disk (`-drive … -device virtio-blk-pci`), kernel/block
 // brings it up after the sound device and kernel/fstab mounts what the
 // initramfs's /etc/fstab lists before the first command (the device's
 // lines, a `fstab:` line and kernel/ext2's mount line); at the end every
 // volume is written, marked clean and flushed before `halt`
 // (kernel/tree's `halt_volumes`), and the disk's books are printed. With
-// no disk nothing is printed and nothing moves. px67: the books come
+// no disk nothing is printed and nothing moves. pax#149: the books come
 // before init's line, so every log ends with that line and `halt`.
-// px68: `init=PATH` on the command line (bootparam(7)'s) runs PATH alone
+// pax#163: `init=PATH` on the command line (bootparam(7)'s) runs PATH alone
 // as init in place of the run list, its only argument its own path (a
 // journalled disk booted again after a power cut, its replay the point,
 // not its session: tools/root-crash).
 //
-// px105: the network, as kmain_session has it (px28, px89), with the
+// pax#312: the network, as kmain_session has it (pax#34, pax#298), with the
 // console's own bounds. After the PCI scan: kernel/net's device (virtio-
 // net, else one of kernel/gbe's Intel controllers; none is no device,
 // one line), then kernel/arp, kernel/ip, kernel/icmp, kernel/udp and
@@ -76,7 +76,7 @@
 // kernel/clock over those three waits alone. With no device, no file and
 // no `quiet` the console's other lines are what they were.
 //
-// px118: a boot that goes black is heard. A high beep at the entry,
+// pax#344: a boot that goes black is heard. A high beep at the entry,
 // before any use of the framebuffer, and a low one when the console has
 // drawn its first line (kernel/speaker's `boot_tone`; `pax.nobeep`
 // silences both); no line is printed for either, so every transcript is
@@ -128,21 +128,21 @@ use xhci
 
 extern "c" let pax_user_thread: *u8
 extern "c" let pax_usbd: *u8
-extern "c" let pax_flushd: *u8 // px63: kernel/fstab's flusher
-extern "c" let pax_netd: *u8 // px105: kernel/netd's receiving thread
-extern "c" let pax_net_clock: *u8 // px105: the network's clock
-extern "c" let pax_dhcpd: *u8 // px105: kernel/dhcp's thread
-extern "c" let pax_lat_close: *u8 // px131: kernel/latency's close, which the entry paths call through its word
-extern "c" let pax_ap_main: *u8 // px161: kernel/smp's, where an application processor goes
+extern "c" let pax_flushd: *u8 // pax#132: kernel/fstab's flusher
+extern "c" let pax_netd: *u8 // pax#312: kernel/netd's receiving thread
+extern "c" let pax_net_clock: *u8 // pax#312: the network's clock
+extern "c" let pax_dhcpd: *u8 // pax#312: kernel/dhcp's thread
+extern "c" let pax_lat_close: *u8 // pax#399: kernel/latency's close, which the entry paths call through its word
+extern "c" let pax_ap_main: *u8 // pax#484: kernel/smp's, where an application processor goes
 
-const ENV: str = "HOME=/ TERM=linux PAX=1 PATH=/bin" // px14: PATH, for a shell's commands
+const ENV: str = "HOME=/ TERM=linux PAX=1 PATH=/bin" // pax#17: PATH, for a shell's commands
 const RUN_LIST: str = "/etc/pax-run"
-// px105: the station's fixed address, as kmain_session's, until
+// pax#312: the station's fixed address, as kmain_session's, until
 // /etc/pax-net names another (a lease or a static address).
 const OWN_IP: u64 = 0x0a00020f // 10.0.2.15
 const NETMASK: u64 = 0xffffff00 // 255.255.255.0
 const GATEWAY: u64 = 0x0a000202 // 10.0.2.2
-// px105: the bound on each of the console's waits for the network, ms.
+// pax#312: the bound on each of the console's waits for the network, ms.
 const BOUND_ABSENT: u64 = 10 // the PCI table searched, one line
 const BOUND_VIRTIO: u64 = 1000
 const BOUND_INTEL: u64 = 12000
@@ -150,7 +150,7 @@ const BOUND_ECHO: u64 = 3000
 
 
 
-/// px63: kernel threads this kernel started that never end (the
+/// pax#132: kernel threads this kernel started that never end (the
 /// flusher), which `run` does not wait for.
 var kernel_threads: u64 = 0
 
@@ -164,7 +164,7 @@ fn add_kthreads(n: u64) {
     unsafe { kernel_threads = kernel_threads + n }
 }
 
-/// px105: the console's waits for the network, in kernel/clock's
+/// pax#312: the console's waits for the network, in kernel/clock's
 /// nanoseconds, and the bound on each, ms.
 var net_waited: u64 = 0
 var bound_device: u64 = 0
@@ -190,13 +190,13 @@ fn ping_self(dst: u64, seq: u64) -> bool {
     got
 }
 
-/// px105: whether the network carried anything since the boot: a frame
+/// pax#312: whether the network carried anything since the boot: a frame
 /// either way, a datagram, a connection.
 fn network_used() -> bool {
     net.count(net.C_RX_FRAMES) + net.count(net.C_TX_FRAMES) + udp.count(udp.C_RX) + udp.count(udp.C_TX) + tcp.count(tcp.C_ACCEPTED) + tcp.count(tcp.C_ACTIVE) != 0
 }
 
-/// px105: kmain_session's closing lines about the network, when it
+/// pax#312: kmain_session's closing lines about the network, when it
 /// carried anything (a console that never used it ends as it did):
 ///
 ///     network: frames <a> in, <b> out; udp datagrams <c> in, <d> out
@@ -225,7 +225,7 @@ fn network_lines() {
     log.end()
 }
 
-/// px105: the device (with `nonet` on the command line, none) and the
+/// pax#312: the device (with `nonet` on the command line, none) and the
 /// protocols over it, their lines, and the network's threads: the clock
 /// always, the receiving thread with a device. After pci.scan, IF clear.
 /// A device that is missing or refused is one line and loopback only.
@@ -270,7 +270,7 @@ fn network_start(pml4: u64) {
     add_kthreads(1)
 }
 
-/// px105: the tree's /etc/pax-net (after the disk is mounted, so an
+/// pax#312: the tree's /etc/pax-net (after the disk is mounted, so an
 /// installed system's own file decides): a static address held now, or
 /// the DHCP client and its thread started. IF clear.
 fn network_address() {
@@ -287,7 +287,7 @@ fn network_address() {
     }
 }
 
-/// px105: the console's waits for the network, IF set: the first lease
+/// pax#312: the console's waits for the network, IF set: the first lease
 /// (at most the file's `wait=`; none when the device has no link) and
 /// the kernel's echo to its router, or the static gateway's echo; then
 /// the loopback line and the waited line.
@@ -352,14 +352,14 @@ fn body() -> u64 {
 
 fn byte_at(a: u64) -> u64 {
     // # Safety: a byte of the run list, inside the frame kernel/tree's
-    // `small_file` read it into (px67; the initramfs's pages before),
-    // never given back; or (px68) of `init=`'s value in Limine's command
+    // `small_file` read it into (pax#149; the initramfs's pages before),
+    // never given back; or (pax#163) of `init=`'s value in Limine's command
     // line (bootloader-reclaimable memory the kernel keeps mapped).
     unsafe { (a as *u8).read_volatile() as u64 }
 }
 
 /// Run line number `k`, the `n` bytes at `a`: one command, waited for;
-/// the frames line. px67: the last command (`last`, init when it is the
+/// the frames line. pax#149: the last command (`last`, init when it is the
 /// only one) is waited for itself, and when it has ended, what it left
 /// is ended (kernel/user's `end_processes`) before the wait for the rest; root's
 /// reboot(2) ends any wait at once (kernel/user's `end_asked`: the end
@@ -377,10 +377,10 @@ fn run(k: u64, a: u64, n: u64, last: bool) {
     log.end()
     sync.release(sync.console(), s)
     if k == 1 {
-        // px118: the first program starts; kernel/bootlog keeps no more
+        // pax#344: the first program starts; kernel/bootlog keeps no more
         bootmark.stage(bootmark.INIT)
         bootlog.seal()
-        log.past_boot() // px130: under `quiet`, a program's ordinary life stays off the screen from here
+        log.past_boot() // pax#397: under `quiet`, a program's ordinary life stays off the screen from here
     }
     let saved = sync.irq_save()
     let before = frames.free_count()
@@ -394,16 +394,16 @@ fn run(k: u64, a: u64, n: u64, last: bool) {
     if last && id != 0 && user.end_asked() == 0 {
         sched.wait_pid_or_down(sched.pid_of(id), kthreads())
         if user.end_asked() == 0 {
-            user.end_processes(true) // px67: the halt: init has ended; what it left ends too
+            user.end_processes(true) // pax#149: the halt: init has ended; what it left ends too
         }
     }
     if user.end_asked() == 0 {
-        sched.wait_down_to(kthreads()) // px63: the flusher, when there is one, never ends
+        sched.wait_down_to(kthreads()) // pax#132: the flusher, when there is one, never ends
     }
     if user.end_asked() != 0 {
-        return // px67: reboot(2): the end is kmain's
+        return // pax#149: reboot(2): the end is kmain's
     }
-    // px105: a connection its process closed may still be saying goodbye
+    // pax#312: a connection its process closed may still be saying goodbye
     // (a FIN to be acknowledged): up to thirty seconds for that, as
     // kmain_session waits, so the lines below are the run's. A run that
     // made no connection waits for nothing.
@@ -412,7 +412,7 @@ fn run(k: u64, a: u64, n: u64, last: bool) {
         let _s = sched.sleep(1)
     }
     let after = frames.free_count()
-    if log.quiet() { // px15: the kernel command line said `quiet`
+    if log.quiet() { // pax#18: the kernel command line said `quiet`
         return
     }
     let s2 = sync.acquire(sync.console())
@@ -426,12 +426,12 @@ fn run(k: u64, a: u64, n: u64, last: bool) {
     log.dec(after as int)
     log.put(" after")
     log.end()
-    user.tree_report() // px27: what the file tree holds, beside what it held when made
-    user.unix_report() // px34: the Unix sockets' books, when one was ever made
+    user.tree_report() // pax#30: what the file tree holds, beside what it held when made
+    user.unix_report() // pax#37: the Unix sockets' books, when one was ever made
     sync.release(sync.console(), s2)
 }
 
-/// px66: one line, when the initramfs (the module Limine loaded) came
+/// pax#138: one line, when the initramfs (the module Limine loaded) came
 /// from a disk rather than an optical disc (an ISO: nothing is said, so
 /// no image's serial moves): its path and where it lay, as Limine's
 /// `struct limine_file` says:
@@ -467,7 +467,7 @@ fn boot_media() {
     log.end()
 }
 
-/// px82: image assembly generates this identity from the kernel ELF and
+/// pax#224: image assembly generates this identity from the kernel ELF and
 /// pin files. Older test roots without it keep their existing transcripts.
 /// Like /etc/pax-run, small_file retains one page for the boot's lifetime.
 fn release_identity() {
@@ -483,7 +483,7 @@ fn release_identity() {
     log.end()
 }
 
-// px118: the boot's two beeps (kernel/speaker's `boot_tone`), so a
+// pax#344: the boot's two beeps (kernel/speaker's `boot_tone`), so a
 // person at a machine whose screen stays black hears how far it came:
 // a high one at the kernel's entry, before any use of the framebuffer,
 // and a low one when the console has drawn its first line. One beep
@@ -498,7 +498,7 @@ const BEEP_HIGH: u64 = 1140
 const BEEP_LOW: u64 = 2280
 const BEEP_HALVES: u64 = 210
 
-// px118: a screen PAX will not draw on (kernel/fb's `judge`: no
+// pax#344: a screen PAX will not draw on (kernel/fb's `judge`: no
 // framebuffer, or not 32-bit RGB 8:8:8) has a sound of its own, right
 // after the entry's beep, so "ran blind" is heard apart from "stopped
 // before drawing": a rest of about 150 ms, then three pips of about 80
@@ -512,7 +512,7 @@ const PIP_A_HALVES: u64 = 106 // 80 ms at 659.9 Hz
 const PIP_B_HALVES: u64 = 141 // 80 ms at 879.9 Hz
 const PIP_LEAD_HALVES: u64 = 198 // 150 ms at 659.9 Hz
 
-/// px118: whether the low beep has sounded (once a boot).
+/// pax#344: whether the low beep has sounded (once a boot).
 var drawn_beep: u64 = 0
 
 fn beep(count: u64) {
@@ -522,7 +522,7 @@ fn beep(count: u64) {
     let _edges = speaker.boot_tone(count, BEEP_HALVES)
 }
 
-/// px118: the screen refused (kernel/fb's reason `why`): kernel/bootmark
+/// pax#344: the screen refused (kernel/fb's reason `why`): kernel/bootmark
 /// marks it (once a boot), and the first time the refusal's pips sound.
 fn refused(why: u64) {
     if !bootmark.refuse(why) || boot_info.cmdline_has("pax.nobeep") {
@@ -536,7 +536,7 @@ fn refused(why: u64) {
     let _a1 = speaker.boot_tone(BEEP_PIP_A, PIP_A_HALVES)
 }
 
-/// px118: the low beep, the first time the console is drawn: after the
+/// pax#344: the low beep, the first time the console is drawn: after the
 /// early screen's first line (Limine's mapping; kernel/bootmark's `drawn`
 /// stage), or after kernel/fb's attach when the early screen did not
 /// attach.
@@ -552,28 +552,28 @@ fn beep_drawn() {
 }
 
 export fn kmain() {
-    identity.mark_entry() // px87 (pax#253): the TSC at the entry, for the boot line
-    // px161: the application processors out of the bootloader's spinning
+    identity.mark_entry() // pax#272 (pax#253): the TSC at the entry, for the boot line
+    // pax#484: the application processors out of the bootloader's spinning
     // loop at once, each halted until `start_aps` (below) lets it on.
     smp.hold()
-    beep(BEEP_HIGH) // px118: the kernel ran (before any use of the framebuffer)
-    // px118: the previous boot's marks read, this boot's `entered` recorded
+    beep(BEEP_HIGH) // pax#344: the kernel ran (before any use of the framebuffer)
+    // pax#344: the previous boot's marks read, this boot's `entered` recorded
     // (kernel/bootlog's slot in memory, CMOS when it is PAX's, port 0x80).
     bootmark.start(bootlog.start())
-    // px118: a framebuffer PAX will not draw on, said at once (its marks,
+    // pax#344: a framebuffer PAX will not draw on, said at once (its marks,
     // port 0x80, the pips), before anything else runs
     let handed = fb.judge()
     if !fb.accepted(handed) {
         refused(handed)
     }
-    // px77d: with `triage` on the command line, boot/triage.S's IDT,
+    // pax#252: with `triage` on the command line, boot/triage.S's IDT,
     // CR4.MCE and band first (box 1), then a numbered box at each step
     // below; without it every triage call returns at once.
     triage.start()
     if !triage.on() {
-        // px77d: PAX's GDT, TSS and IDT (the NMI and the machine check each
+        // pax#252: PAX's GDT, TSS and IDT (the NMI and the machine check each
         // on a stack of its own) and CR4.MCE before anything else: until
-        // they are loaded an NMI or an exception is a reset, and on kasumi
+        // they are loaded an NMI or an exception is a reset, and on the reference desktop
         // that window held 337 console lines scrolled through the GPU's
         // BAR. Under `triage` its own tables cover the window instead.
         interrupts.early()
@@ -583,11 +583,11 @@ export fn kmain() {
     triage.step(3) // the early screen attached (or `nofb`)
     log.line("PAX: the console")
     if screen.on() {
-        bootmark.stage(bootmark.DRAWN) // px118: the early screen drew that line
+        bootmark.stage(bootmark.DRAWN) // pax#344: the early screen drew that line
     }
-    beep_drawn() // px118: the early screen drew that line (when it attached)
+    beep_drawn() // pax#344: the early screen drew that line (when it attached)
     frames.start()
-    identity.report() // px87 (pax#176): the commit and the SHA-256 of the file Limine loaded
+    identity.report() // pax#272 (pax#176): the commit and the SHA-256 of the file Limine loaded
     triage.step(4)
     let limine = paging.cr3()
     let before = frames.free_count()
@@ -595,24 +595,24 @@ export fn kmain() {
     triage.step(5)
     screen.pause_early()
     paging.switch_to(pml4)
-    bootmark.stage(bootmark.MEMORY) // px118
+    bootmark.stage(bootmark.MEMORY) // pax#344
     triage.step(6) // PAX's page tables live
     paging.report(limine, before)
-    let fb_on = if triage.off("nofb") { false } else { fb.start(pml4) } // px19: the screen, when there is one
+    let fb_on = if triage.off("nofb") { false } else { fb.start(pml4) } // pax#21: the screen, when there is one
     if fb_on {
-        bootmark.stage(bootmark.FRAMEBUFFER) // px118
+        bootmark.stage(bootmark.FRAMEBUFFER) // pax#344
     } else if !triage.off("nofb") {
-        refused(fb.why_code()) // px118: declined past the entry's judgement (its address, a mapping, the grid)
+        refused(fb.why_code()) // pax#344: declined past the entry's judgement (its address, a mapping, the grid)
     }
     triage.step(7)
-    // px76: its mode on a line (`screen: WxH …` or `screen: off, <why>`), for a photo
+    // pax#236: its mode on a line (`screen: WxH …` or `screen: off, <why>`), for a photo
     fb.report()
-    beep_drawn() // px118: kernel/fb's attach replayed the console (when the early screen did not draw)
+    beep_drawn() // pax#344: kernel/fb's attach replayed the console (when the early screen did not draw)
     if initramfs.bytes() != 0 || !fstab.root_asked() {
-        initramfs.report() // px67: with `root=` and no module, nothing to say
+        initramfs.report() // pax#149: with `root=` and no module, nothing to say
     }
     if !fstab.root_asked() {
-        initramfs.require() // px67: with `root=` the programs may all be on the disk
+        initramfs.require() // pax#149: with `root=` the programs may all be on the disk
     }
     triage.step(8)
     interrupts.start() // with `triage` the first load; otherwise `early` loaded them
@@ -620,23 +620,23 @@ export fn kmain() {
     apic.start(pml4)
     triage.step(10)
     timer.start()
-    timer.follow_clock() // px131: lost ticks cost the clocks and every timeout timeliness only
+    timer.follow_clock() // pax#406: lost ticks cost the clocks and every timeout timeliness only
     triage.step(11)
     fpu.start()
     fpu.report()
     triage.step(12)
     sched.start(pml4)
-    sched.park_selftest() // px166 (step 5b): tests/mpx6-smp's SMP-PARK
-    testwords.start() // px166 (the STOP step): each test word given, ignored by name as shipped
+    sched.park_selftest() // pax#548 (step 5b): tests/mpx6-smp's SMP-PARK
+    testwords.start() // pax#548 (the STOP step): each test word given, ignored by name as shipped
     sched.report()
-    // px166: the boot thread is the first kernel thread and holds the kernel
+    // pax#548: the boot thread is the first kernel thread and holds the kernel
     // lock while it runs, as every kernel thread does (kernel/klock).
     klock.boot()
     triage.step(13)
     user.start()
     user.report()
-    // px161: every application processor started and given its own state
-    // (none under `nosmp`); px166: each runs threads from here, as many as
+    // pax#484: every application processor started and given its own state
+    // (none under `nosmp`); pax#548: each runs threads from here, as many as
     // `pax.cpus=N` allows when the command line names it.
     // # Safety: the address of kernel/smp's export; nothing is read.
     smp.start_aps(pml4, unsafe { pax_ap_main as u64 })
@@ -644,73 +644,73 @@ export fn kmain() {
     console.start()
     console.report()
     triage.step(15)
-    // px30: the sound device, when the machine has one (`/dev/dsp`);
+    // pax#35: the sound device, when the machine has one (`/dev/dsp`);
     // silent when it has none, so no existing session's serial moves.
     clock.start() // bootstrap deadlines also work without a scheduler
-    bootmark.check_century() // px118: the FADT's century byte never among the marks' CMOS bytes
-    identity.calibrate() // px87: the TSC's rate against 10 ms of that clock
+    bootmark.check_century() // pax#344: the FADT's century byte never among the marks' CMOS bytes
+    identity.calibrate() // pax#272: the TSC's rate against 10 ms of that clock
     triage.step(16)
     let _pci = pci.scan()
-    network_start(pml4) // px105: the device, the protocols, the network's threads
+    network_start(pml4) // pax#312: the device, the protocols, the network's threads
     triage.step(17)
     let _snd = if triage.off("nosound") { 0 } else { sound.start(pml4) }
     triage.step(18)
     let usb = !triage.off("noxhci")
     let usb_threads = if usb { xhci.start(pml4, unsafe { pax_usbd as u64 }) } else { 0 }
-    add_kthreads(usb_threads) // px105: after the network's own
+    add_kthreads(usb_threads) // pax#312: after the network's own
     triage.step(19)
-    // px63: the disk, when the machine has one, and what /etc/fstab mounts.
+    // pax#132: the disk, when the machine has one, and what /etc/fstab mounts.
     if !triage.off("noblock") && block.start(pml4) != 0 {
         block.report()
     }
-    bootmark.stage(bootmark.DEVICES) // px118
+    bootmark.stage(bootmark.DEVICES) // pax#344
     triage.step(20)
-    boot_media() // px66: where Limine found the initramfs, when not on an optical disc
-    // px115: under `pax.staged=` the archive staged on the installed root is `/` (its attempt
+    boot_media() // pax#138: where Limine found the initramfs, when not on an optical disc
+    // pax#337: under `pax.staged=` the archive staged on the installed root is `/` (its attempt
     // counted, its sha256 held to the word's); refused, `/` is the installed root, as root= says.
     let staged = fstab.load_staged(pml4)
     if staged {
         tree.adopt_staged()
     }
-    let _root = if staged { 0 } else { fstab.mount_root() } // px67: `/` on the disk, when the command line says `root=`
+    let _root = if staged { 0 } else { fstab.mount_root() } // pax#149: `/` on the disk, when the command line says `root=`
     let _mounted = fstab.mount_all()
-    // px93: the stick's upgrade entry alone mounts the listed disk's root; px115: never over the
+    // pax#296: the stick's upgrade entry alone mounts the listed disk's root; pax#337: never over the
     // installed root a refused staged boot made `/`
     let _upgrade = if fstab.staged_refused() { 0 } else { fstab.mount_upgrade() }
-    network_address() // px105: /etc/pax-net, on the disk when `/` is there
-    bootmark.stage(bootmark.ROOT) // px118
+    network_address() // pax#312: /etc/pax-net, on the disk when `/` is there
+    bootmark.stage(bootmark.ROOT) // pax#344
     triage.step(21)
-    release_identity() // px82: separate from the boot-medium line
+    release_identity() // pax#224: separate from the boot-medium line
     if fstab.wants_flusher() {
         // # Safety: the address of kernel/fstab's export; nothing is read.
         let fl = unsafe { pax_flushd as u64 }
-        let _t = sched.create(fl, 0) // px63: a write-back volume's blocks written every 5 s
+        let _t = sched.create(fl, 0) // pax#132: a write-back volume's blocks written every 5 s
         add_kthreads(1)
     }
     triage.step(22)
     // # Safety: the address of kernel/latency's export; nothing is read.
-    latency.start(unsafe { pax_lat_close as u64 }) // px131: with `latency` on the command line, /proc/pax-latency's instrument
+    latency.start(unsafe { pax_lat_close as u64 }) // pax#399: with `latency` on the command line, /proc/pax-latency's instrument
     sync.enable()
     triage.step(23) // interrupts on
     if usb {
         xhci.wait_ready()
     }
     triage.step(24)
-    // px78: the USB disks (a boot stick) once xHCI's first pass is done,
+    // pax#245: the USB disks (a boot stick) once xHCI's first pass is done,
     // before init: kernel/usb_storage probes each, kernel/block names it.
     if usb {
         let usb_saved = sync.irq_save()
         let _usb = block.attach_usb()
         sync.irq_restore(usb_saved)
     }
-    network_wait() // px105: the lease and the echo, bounded; the loopback and waited lines
+    network_wait() // pax#312: the lease and the echo, bounded; the loopback and waited lines
     triage.step(25)
 
-    // px67: the run list is the tree's (`/` on the disk when it is there,
-    // else the initramfs's), read whole into a frame of its own. px68:
+    // pax#149: the run list is the tree's (`/` on the disk when it is there,
+    // else the initramfs's), read whole into a frame of its own. pax#163:
     // `init=` names the one command instead.
     let (ia, il0) = boot_info.cmdline_value("init")
-    let il = if fstab.staged_refused() { 0 } else { il0 } // px115: a refused staged boot runs the installed system's own list
+    let il = if fstab.staged_refused() { 0 } else { il0 } // pax#337: a refused staged boot runs the installed system's own list
     var d: u64 = ia
     var size: u64 = il
     if il == 0 {
@@ -721,7 +721,7 @@ export fn kmain() {
         d = fd
         size = fsize
     }
-    var total: u64 = 0 // px67: the commands, so the last is known
+    var total: u64 = 0 // pax#149: the commands, so the last is known
     var c: u64 = 0
     while c < size {
         var j = c
@@ -734,9 +734,9 @@ export fn kmain() {
         c = j + 1
     }
     triage.step(26) // the run list read: init next
-    bootmark.report() // px118: `marks: boot <n>; the previous boot …`, on the screen at the prompt
-    identity.repeat() // px87 (pax#176): the identity line again, on the screen at the prompt
-    identity.report_boot() // px87 (pax#253): `boot: <n> ms … the console drew for <m> ms …`
+    bootmark.report() // pax#344: `marks: boot <n>; the previous boot …`, on the screen at the prompt
+    identity.repeat() // pax#272 (pax#176): the identity line again, on the screen at the prompt
+    identity.report_boot() // pax#272 (pax#253): `boot: <n> ms … the console drew for <m> ms …`
     var k: u64 = 0
     var i: u64 = 0
     var init_at: u64 = 0
@@ -759,8 +759,8 @@ export fn kmain() {
         i = j + 1
     }
     if user.end_asked() != 0 {
-        bootmark.stage(bootmark.END) // px118: the boot complete
-        user.the_end() // px67: root's reboot(2)
+        bootmark.stage(bootmark.END) // pax#344: the boot complete
+        user.the_end() // pax#149: root's reboot(2)
     }
 
     let s = sync.acquire(sync.console())
@@ -769,16 +769,16 @@ export fn kmain() {
     log.put(" commands")
     log.end()
     console.summary()
-    speaker.summary() // px18: only when a tone was started
-    sound.summary() // px30: only when /dev/dsp was opened
-    mouse.summary() // px109: only when a pointer arrived or /dev/mouse0 was opened
-    network_lines() // px105: only when the network carried anything
-    dhcp.counters() // px105: only when the client ran
-    clock.report() // px107: only when a reading was taken as no time passing
+    speaker.summary() // pax#22: only when a tone was started
+    sound.summary() // pax#35: only when /dev/dsp was opened
+    mouse.summary() // pax#325: only when a pointer arrived or /dev/mouse0 was opened
+    network_lines() // pax#312: only when the network carried anything
+    dhcp.counters() // pax#312: only when the client ran
+    clock.report() // pax#316: only when a reading was taken as no time passing
     sync.release(sync.console(), s)
 
     let _off = sync.irq_save()
-    // px63: every volume written, marked clean and flushed; the disk's books.
+    // pax#132: every volume written, marked clean and flushed; the disk's books.
     if block.count() != 0 {
         let e = tree.halt_volumes()
         if e != 0 {
@@ -788,7 +788,7 @@ export fn kmain() {
         }
         block.summary()
     }
-    // px67: init's line the last before `halt`, a disk or none, so a
+    // pax#149: init's line the last before `halt`, a disk or none, so a
     // log ends the same way from the ISO and from a disk (the volumes
     // and their books above it).
     log.put("PAX: init ")
@@ -807,17 +807,17 @@ export fn kmain() {
     log.put("; nothing left to run")
     log.end()
     timer.stop()
-    bootmark.stage(bootmark.END) // px118: the boot complete
+    bootmark.stage(bootmark.END) // pax#344: the boot complete
     if boot_info.cmdline_has("pax.logflip") {
-        bootlog.test_flip() // px118: test-only, the next boot must refuse this log
+        bootlog.test_flip() // pax#344: test-only, the next boot must refuse this log
     }
     if fstab.staged_loaded() {
-        // px115: the staged program ended (its own reboot(2) is the usual end): reboot, never
+        // pax#337: the staged program ended (its own reboot(2) is the usual end): reboot, never
         // halt, so the machine comes back by itself; the attempts file bounds the tries
         log.line("staged: the staged program ended; reboot")
         power.reboot()
     }
-    smp.stop_for_end() // px166 (the STOP step): every other processor stopped, interrupts off
+    smp.stop_for_end() // pax#548 (the STOP step): every other processor stopped, interrupts off
     log.line("halt")
-    klock.halt_given_back() // px166: the lock given back whole, as before the STOP step
+    klock.halt_given_back() // pax#548: the lock given back whole, as before the STOP step
 }

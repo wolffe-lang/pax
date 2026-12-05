@@ -1,7 +1,7 @@
 //! user/auth/shadow.lu — /etc/shadow, as passwd, su, sudo and login read
-//! and write it (px106; shadow(5)).
+//! and write it (pax#324; shadow(5)).
 //!
-//! **The file** is root's, mode 0600 (R-px106-1: Ubuntu's is 0640
+//! **The file** is root's, mode 0600 (Ubuntu's is 0640
 //! root:shadow, read through the group by its set-group-ID helpers; PAX has
 //! none, and every reader here is root). One line a user, nine fields
 //! split at `:`: the name, the password field, the day of the last change
@@ -21,8 +21,8 @@
 //! exclusively, holding the writer's pid) keeps two writers apart; a lock
 //! whose pid is gone is taken over.
 //!
-//! Enforced for honest programs; not a boundary against an attacker
-//! (ruling #75 R6).
+//! Enforced for honest programs; not a boundary against an attacker.
+//!
 
 const SHADOW_PATH: str = "/etc/shadow"
 
@@ -85,7 +85,7 @@ fn shadow_state(field: str) -> str {
     "P"
 }
 
-/// The accounts that can reach root (R-px106-9): root itself and every member of group `sudo`
+/// The accounts that can reach root: root itself and every member of group `sudo`
 /// (its /etc/group line's members, and each account /etc/passwd gives sudo's gid as its own).
 fn shadow_root_reachers(ptext: str, gtext: str) -> List[str] {
     var out = List[str]()
@@ -114,7 +114,7 @@ fn shadow_root_reachers(ptext: str, gtext: str) -> List[str] {
 }
 
 /// Whether an account that can reach root (shadow_root_reachers) has a password PAX can check: the
-/// first-boot rule (R-px106-2, as R-px106-9 has it): while none has, login admits root with no
+/// first-boot rule: while none has, login admits root with no
 /// password and says so. A password on any other account (lobo's, say) leaves the door open.
 fn shadow_root_door_shut(stext: str, ptext: str, gtext: str) -> bool {
     for name in shadow_root_reachers(ptext, gtext) {

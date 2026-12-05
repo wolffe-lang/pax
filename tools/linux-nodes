@@ -2,7 +2,7 @@
 # linux-nodes — boot this host's Linux kernel under QEMU with one or more
 # disk images, each on a virtio block device of its own, and run
 # programs against their device nodes: the reference side of
-# tests/mpx6-nodes (px79), the Linux guest the block-node rows are held
+# tests/mpx6-nodes (pax#168), the Linux guest the block-node rows are held
 # to.
 #
 #   tools/linux-nodes [--kernel VMLINUZ] [--modules DIR] [--busybox FILE]
@@ -10,7 +10,7 @@
 #                     [--nvme IMAGE[,ro][;DEVOPTS]]... [--qemu ARG]...
 #                     [--file SRC=DEST]... OUTDIR PROG... -- CMD...
 #
-# Builds an initramfs in OUTDIR from a static busybox (the px13-ubuntu
+# Builds an initramfs in OUTDIR from a static busybox (the pax#16-ubuntu
 # container's by default), the static programs PROG (each to
 # /bin/<basename>) and each --file SRC at DEST; boots VMLINUZ on q35 with
 # each --drive in the order given as `-drive file=IMAGE,if=none,id=dK,
@@ -24,13 +24,13 @@
 # status <s>` on the guest's serial console, OUTDIR/serial.log; then
 # `linux-nodes: end`, a sync and a power-off. The images are written in
 # place: give copies. The disk's modules (virtio_pci and virtio_blk, and
-# ext4 for an ext2 mount; px75: virtio_pci too, a module on hasu's
-# NixOS kernel where kasumi's builds it in, and ext2 where it is a module
+# ext4 for an ext2 mount; pax#215: virtio_pci too, a module on the KVM host's
+# NixOS kernel where the reference desktop's builds it in, and ext2 where it is a module
 # of its own) are loaded only where the kernel does not have them built
 # in (modules.builtin of --modules, by default the kernel image's own
 # directory).
 #
-# --nvme IMAGE[,ro][;DEVOPTS] (px75), repeatable: the image on an NVMe
+# --nvme IMAGE[,ro][;DEVOPTS] (pax#215), repeatable: the image on an NVMe
 # controller of its own, `-drive file=IMAGE,if=none,id=dK,format=raw
 # [,readonly=on] -device nvme,serial=paxnvmeN,drive=dK[,DEVOPTS]` (N
 # counts the --nvme options from 0; DEVOPTS the device's properties,
@@ -38,10 +38,10 @@
 # given among the --drive options, so PCI slots follow the command line
 # as tools/qemu-run gives them; the nvme module (and its chain) is then
 # loaded too, and the shell waits for /dev/nvme0n1 as it waits for
-# /dev/vda. --qemu ARG (px75), repeatable: ARG given to QEMU as it is,
+# /dev/vda. --qemu ARG (pax#215), repeatable: ARG given to QEMU as it is,
 # after the disks (a controller with namespaces of its own: `-device
 # nvme,id=c0,…` and `-device nvme-ns,bus=c0,nsid=…`); an ARG naming nvme
-# loads the module as --nvme does. px78: an ARG naming usb-storage loads
+# loads the module as --nvme does. pax#245: an ARG naming usb-storage loads
 # xhci_pci, usb_storage and sd_mod (with their chains), and the shell
 # waits for a disk under a USB device to appear in /sys/block, then a
 # second more for its partitions.
@@ -126,7 +126,7 @@ mods="virtio_pci virtio_blk ext4"
 [ "$ahci" = 0 ] || mods="$mods ahci sd_mod"
 [ "$usb" = 0 ] || mods="$mods xhci-pci usb-storage sd_mod"
 for m in $mods; do add "$m"; done
-# px75: ext2 is a module of its own where ext4 does not serve it (hasu's
+# pax#215: ext2 is a module of its own where ext4 does not serve it (the KVM host's
 # NixOS kernel: `mount -t ext2` ENODEV with ext4 alone); loaded when the
 # kernel has one, built in or not.
 grep -Eq "/ext2\.ko(\.zst|\.xz|\.gz)?:" "$modules/modules.dep" 2>/dev/null && add ext2

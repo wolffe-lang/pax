@@ -1,7 +1,7 @@
 //! member: false
 // W1's reservation rows (tests/mpx6-journal's WX rows, tests/mpx6-journal.d/wx.py): a white-box test
 // kernel that drives kernel/journal and kernel/block through one operation at a time on extent
-// volumes, as notes/w1-reservation.md says. Four raw virtio disks, told apart by their labels: A
+// volumes, as pax#603's notes says. Four raw virtio disks, told apart by their labels: A
 // (wxA) the 4 KiB extent profile in 66 groups with its journal, B (wxB) a plain ext3, C (wxC) and D
 // (wxD) small extent volumes whose journals two rows end aborted. Each row prints one line of
 // facts, `WX <row> key=value ...`; wx.py judges them and checks A and B with pinned e2fsck after the
@@ -1049,7 +1049,7 @@ fn unplanned(cx: u64) {
     log.end()
 }
 
-// --- the replay and cut modes (notes/w1-replay.md) --------------------------------------------------
+// --- the replay and cut modes (pax#618's notes) --------------------------------------------------
 //
 // A disk labelled wxR? is a volume whose journal holds transactions: the kernel recovers it through
 // the adapter, then mounts it read-only through the read path, and prints one facts line. A disk

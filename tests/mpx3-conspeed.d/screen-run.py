@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx3-conspeed.d/screen-run.py (px129): run a PAX image under QEMU with no COM1 and read what
+"""tests/mpx3-conspeed.d/screen-run.py (pax#379): run a PAX image under QEMU with no COM1 and read what
 its screen says at the end.
 
     screen-run.py --qemu-run TOOLS/qemu-run --iso ISO --mode WxH --accel kvm|tcg --font BDF
@@ -15,7 +15,7 @@ of one colour is a space, a cell that matches nothing `?`). When the text says `
 (init ended), `PANIC` or `NOT HALTED`, or at --timeout, the last picture and its text are kept as
 PREFIX.ppm and PREFIX.txt, QEMU is told `quit`, and the exit is 0 (init ended) or 1.
 --serial FILE boots with COM1 to FILE instead (the harness's usual machine); --serial-chardev SPEC with COM1 on
-QEMU's character device SPEC (px129: tests/mpx3-conspeed.d/uart.py's slow UART).
+QEMU's character device SPEC (pax#416: tests/mpx3-conspeed.d/uart.py's slow UART).
 """
 import argparse
 import os
@@ -140,7 +140,7 @@ def main():
     ap.add_argument("--font", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--serial")
-    ap.add_argument("--serial-chardev")  # px129: COM1 on a character device (tools/qemu-run's option)
+    ap.add_argument("--serial-chardev")  # pax#416: COM1 on a character device (tools/qemu-run's option)
     ap.add_argument("--timeout", type=float, default=1500)
     ap.add_argument("--every", type=float, default=3)
     a = ap.parse_args()

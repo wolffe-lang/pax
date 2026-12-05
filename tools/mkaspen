@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# mkaspen — build aspen, tree(1) in wolf (wolffe-lang/aspen, ruling #103:
-# the maintainer's C aspen ported), as a fully static x86-64 Linux
-# executable, unmodified, from aspen's own tree (px57).
+# mkaspen — build aspen, tree(1) in wolf (wolffe-lang/aspen:
+# the original C aspen ported), as a fully static x86-64 Linux
+# executable, unmodified, from aspen's own tree (pax#110).
 #
 #   tools/mkaspen OUTDIR
 #
-# The lope builder's twin (px54's). The tree is user/aspen.pin's commit of
+# The lope builder's twin (pax#99's). The tree is user/aspen.pin's commit of
 # wolffe-lang/aspen (public), fetched from PAX_ASPEN_REPO when it is set
 # (a local clone or checkout that holds the commit) and from ASPEN_REPO
 # otherwise. Nothing of aspen's tree is kept: the build directory is
@@ -23,8 +23,8 @@
 # <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on kasumi), never on kasumi's CachyOS x86-64-v4 glibc (px10).
-# The release tier needs clang at run time (wolf's D33). Exit 0, or 2 on
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
+# The release tier needs clang at run time. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

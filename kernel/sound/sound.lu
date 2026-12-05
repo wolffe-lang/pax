@@ -1,11 +1,11 @@
 //! sound — the virtio sound device and Linux's OSS PCM interface,
-//! `/dev/dsp` (px30).
+//! `/dev/dsp` (pax#35).
 //!
 //! **The device** (VIRTIO 1.2 §5.14, device id 25, PCI `1af4:1059`):
 //! `start` finds it in kernel/pci's table, attaches kernel/virtio's
 //! transport to it in transport words of its own (boot/sound.S's
 //! `pax_snd_state`, chosen with `virtio.use_words`; the network device
-//! keeps px20's) and windows 4-7 of the device slot, and brings it up
+//! keeps pax#23's) and windows 4-7 of the device slot, and brings it up
 //! in the specification's order. It takes VIRTIO_F_VERSION_1 (bit 32)
 //! alone, refusing a device without it by name, and declines the rest.
 //! Queues: 0 control, 1 event, 2 transmit; the receive queue (3, for
@@ -58,7 +58,7 @@
 //! `linux/soundcard.h` (the request numbers, AFMT_*, DSP_CAP_*,
 //! `audio_buf_info`, `count_info`), the OSS programmer's guide, and
 //! black-box runs of Linux 7.2.8 with this device under QEMU
-//! (`notes/px30/`). No Linux source; no other kernel's, driver's,
+//! (pax#35's notes). No Linux source; no other kernel's, driver's,
 //! sound library's or QEMU's source.
 
 use frames
@@ -1182,7 +1182,7 @@ fn queued() -> u64 {
     b
 }
 
-/// Whether a write would take bytes now (px24's `poll` and epoll ask,
+/// Whether a write would take bytes now (pax#31's `poll` and epoll ask,
 /// through kernel/files' `node_poll`).
 pub fn writable() -> bool {
     sw(W_INFLIGHT) < PERIODS

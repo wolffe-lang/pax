@@ -12,7 +12,7 @@ extern "c" fn install_close(fd: int) -> int
 
 extern "c" fn install_sync(fd: int) -> int
 
-/// open(2)'s answer as it came (px87): a descriptor, or -errno.
+/// open(2)'s answer as it came (pax#272): a descriptor, or -errno.
 fn raw_open_errno(path: str, flags: int) -> int ! {invalid} {
     if path.len == 0 || path.len > 4095 { return invalid }
     for i in 0..path.len {
@@ -33,10 +33,10 @@ fn raw_open(path: str, flags: int) -> int ! {io, invalid} {
     fd
 }
 
-/// px87 (pax#266): the inventory opens every disk's node read-only to
+/// pax#272 (pax#266): the inventory opens every disk's node read-only to
 /// measure it (its size, its sector, its sequence). A disk's node is
 /// root's alone (`brw-------`, devtmpfs's own mode: kernel/files'
-/// MODE_BLK, px79), so a user's open is refused: the refusal names the
+/// MODE_BLK, pax#168), so a user's open is refused: the refusal names the
 /// node, the errno's text and that root is needed, on standard error, and
 /// the inventory stops `denied` (main prints nothing more). Any other
 /// failed open names the node and its errno, and stops `io` as before.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/mpx4-console-net.d/link-off.py SOCKET LOG — the no-link way's
-second QEMU monitor (px105).
+second QEMU monitor (pax#312).
 
 The machine was started paused (-S) with a human monitor on the unix
 socket SOCKET (`-chardev socket,…,server=on,wait=off -mon
@@ -8,7 +8,7 @@ chardev=…,mode=readline`), beside tools/qemu-halt's own. This waits for
 the socket (30 s at most), then types `cont` and, 0.3 s later, while the
 firmware still runs and long before the kernel resets the controller,
 `set_link nic0 off`, `set_link n0 off` and `info network`, each answered
-by the monitor's prompt. Measured (notes/px105/probe2.txt): QEMU's igb
+by the monitor's prompt. Measured (pax#312's notes): QEMU's igb
 with its link set down before `cont` shows a link again 1.5 s after the
 driver's PHY restart; set down this way it shows none for the driver's
 whole 10 s wait. Everything the monitor said goes to LOG. Exit 0 when

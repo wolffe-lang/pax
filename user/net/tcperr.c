@@ -1,5 +1,5 @@
 /* tcperr — what AF_INET/SOCK_STREAM sockets answer when nothing is on
-   the wire (px23): the refusals by errno, the port table and
+   the wire (pax#27): the refusals by errno, the port table and
    SO_REUSEADDR, listen and accept, a refused connection, names, a
    stream's reads, half-close, what a peer's close and a reset leave,
    SIGPIPE, the options, time-wait and bind. Every segment here travels

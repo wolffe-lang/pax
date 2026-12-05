@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tests/mpx2-paging — paging (px03, M-PX2's second piece): the kernel
-# builds its own x86-64 four-level paging structures from px02's frames
+# tests/mpx2-paging — paging (pax#6, M-PX2's second piece): the kernel
+# builds its own x86-64 four-level paging structures from pax#5's frames
 # (kernel/paging), maps its image with one permission per section (W^X)
 # and the HHDM, switches CR3 to them, maps and unmaps, and a write to its
 # own text faults. Read back through QEMU's monitor, not only the
@@ -10,8 +10,8 @@
 #                     [--tier native|release|both]
 #
 # One kernel, from kernel/: kmain_paging (the switch, the round trip,
-# then halt). px03's second, kmain_text_write (the switch, then a write
-# to text), moved to tests/mpx2-interrupts at kw10: since the kernel
+# then halt). pax#6's second, kmain_text_write (the switch, then a write
+# to text), moved to tests/mpx2-interrupts at pax#7: since the kernel
 # has an IDT the write no longer triple-faults but panics by name, and
 # I1 there holds it to the same address, error code and CR2.
 # Assertions, per tier (native, release) and firmware (bios, uefi):
@@ -49,13 +49,13 @@
 #      (pat = 0x5a5a5a5a5a5a5a5a; computed here, not taken from the
 #      kernel) — and the monitor's `info tlb` holds va -> b, writable,
 #      no-execute, and nothing at va + 4096.
-#   G7 text write: retired into tests/mpx2-interrupts I1 (kw10): the
+#   G7 text write: retired into tests/mpx2-interrupts I1 (pax#7): the
 #      write's #PF, error code 0x3 and CR2 = the address, now reported
 #      by the kernel's own handler and read back from the halted
 #      machine's CR2.
 #   G8 halted: kmain_paging ends in `halt` and tools/qemu-halt holds it
 #      to RIP in pax_halt, IF clear, HLT=1, no further byte.
-# px02's frame test on PAX's structures is tests/mpx2-frames (its own CI
+# pax#5's frame test on PAX's structures is tests/mpx2-frames (its own CI
 # job): kmain_frames switches before its exhaust (G5).
 #
 # --images DIR boots ISOs and ELFs built earlier by this script (DIR

@@ -17,7 +17,7 @@ fn verdict(t: Target, user: str, games: str) -> str {
     "ok"
 }
 
-/// px162: the verdict for a profile's plan.
+/// pax#481: the verdict for a profile's plan.
 fn profile_verdict(t: Target, profile: str) -> str {
     let _p = make_plan(t, "test", "pax", "no", profile) else |e| { return "{e}" }
     "ok"
@@ -28,7 +28,7 @@ fn confirmation_verdict(p: Plan, t: Target, token: str) -> str {
     "ok"
 }
 
-/// px162: a profile row's verdict, its row named when it differs.
+/// pax#481: a profile row's verdict, its row named when it differs.
 fn profile_check(row: str, actual: str, expected: str) {
     if actual != expected {
         eprint("FAIL {row}: expected {expected}, got {actual}")
@@ -112,7 +112,7 @@ fn main() {
     assert(verdict(t, "name:0", "yes") == "invalid")
     assert(verdict(t, "pax", "no") == "ok")
     print("PASS I-answers: explicit games yes/no and bounded account name")
-    // px78b: the one confirmation's size, decimal GB, TB from 1000.0 GB,
+    // pax#255: the one confirmation's size, decimal GB, TB from 1000.0 GB,
     // one decimal, the nearest tenth; never an overflow near INT_MAX.
     assert(size_text(77611520) == "0.1 GB")
     assert(size_text(536870912) == "0.5 GB")
@@ -124,12 +124,12 @@ fn main() {
     assert(size_text(4000787030016) == "4.0 TB")
     assert(size_text(9223372036854775296) == "9223372.0 TB")
     print("PASS I-size: the summary's size, GB to TB at 1000.0 GB, one decimal, nearest tenth")
-    // px78b: the screen's plan has no confirmation line; --dry-run's and
+    // pax#255: the screen's plan has no confirmation line; --dry-run's and
     // the log's end with it, the scripted --install --confirm's token.
     assert(!plan_body(p).contains("confirmation"))
     assert(plan_text(p) == plan_body(p) + "confirmation ERASE /dev/vdb 254:16-seq2 536870912 test\n")
     print("PASS I-plan-record: the screen's plan asks nothing; the record keeps the token")
-    // px86: the zero phases, after the table and before any formatter or
+    // pax#263: the zero phases, after the table and before any formatter or
     // Limine, each named by the plan: partition 3 whole (where the 860's
     // old file system made Limine refuse), the first and last MiB of 1 and
     // 2, the first MiB outside the table and the log, the tail before the
@@ -165,7 +165,7 @@ fn main() {
         print("PASS I-wipe-span: {bytes} bytes: {spans.len} disjoint ranges clear of the tables, the log and the backup")
     }
     print("PASS I-wipe-plan: the zero phases' exact ranges, each named by the plan")
-    // px162: the ext2 plan is every earlier installer's, byte for byte, and its token too.
+    // pax#481: the ext2 plan is every earlier installer's, byte for byte, and its token too.
     let golden = "PAX install plan v1\nformat ext2-developer-preview (NO journal; not ext3)\ntarget /dev/vdb\nidentity 254:16-seq2\n" +
         "capacity_bytes 536870912\nlogical_sector_bytes 512\npartition 3 bios offset_bytes 1048576 length_bytes 1048576\n" +
         "partition 1 esp offset_bytes 2097152 length_bytes 67108864\npartition 2 root offset_bytes 69206016 length_bytes 467644416\n" +
@@ -181,7 +181,7 @@ fn main() {
         os_exit(1)
     }
     print("PASS I-profile-ext2: the ext2 plan and its token byte for byte as every earlier installer's")
-    // px162: the default, ext3: plan v2, the journal named, the token ending ` ext3`; the same layout.
+    // pax#481: the default, ext3: plan v2, the journal named, the token ending ` ext3`; the same layout.
     let p3 = make_plan(t, "test", "pax", "yes", PROFILE_EXT3) else |_| { assert(false); return }
     let head3 = "PAX install plan v2\nformat ext3 (journal 4096 blocks of 4096 bytes, 16 MiB, inode 8; data=ordered)\n"
     let rest2 = golden.replace("PAX install plan v1\nformat ext2-developer-preview (NO journal; not ext3)\n", "")

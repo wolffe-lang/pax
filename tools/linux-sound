@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # linux-sound — boot this host's Linux kernel under QEMU with a sound
 # device and run programs against it: the reference side of
-# tests/mpx3-sound (px30), and the survey of which devices sound.
+# tests/mpx3-sound (pax#35), and the survey of which devices sound.
 #
 #   tools/linux-sound [--device NAME] [--kernel VMLINUZ] [--modules DIR]
 #                     [--busybox FILE] [--accel tcg|kvm] [--strace] [--] OUTDIR PROG... -- CMD...
 #
-# Builds an initramfs in OUTDIR from a static busybox (the px13-ubuntu
+# Builds an initramfs in OUTDIR from a static busybox (the pax#16-ubuntu
 # container's, by default copied out of it), the kernel's own sound
 # modules for NAME (decompressed, in modules.dep's order) and the
 # static programs PROG (each to /bin/<basename>), boots VMLINUZ on q35

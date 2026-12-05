@@ -1,12 +1,12 @@
-//! dhcp — the station's address from a DHCP server (px89).
+//! dhcp — the station's address from a DHCP server (pax#298).
 //!
 //! A client of RFC 2131 (DHCP), RFC 2132's options and RFC 951's BOOTP
 //! message, in the kernel, as Linux's `ip=dhcp` is: PAX has no interface
 //! configuration a program could reach (no SIOCSIFADDR, no rtnetlink, no
-//! packet socket) and a client in a program would need all three
-//! (R-px89-2). It runs only when the image's `/etc/pax-net` says `dhcp`
+//! packet socket) and a client in a program would need all three.
+//! It runs only when the image's `/etc/pax-net` says `dhcp`
 //! (`from_file`); otherwise the fixed address a kmain gives kernel/ip is
-//! the station's, as it always was. px105: the file may name a static
+//! the station's, as it always was. pax#312: the file may name a static
 //! address instead (`static <a.b.c.d>/<prefix> [gateway <a.b.c.d>] [dns
 //! <a.b.c.d>]…`), which `take_static` gives kernel/ip, kernel/arp and
 //! /etc/resolv.conf; the client does not run then.
@@ -82,7 +82,7 @@
 //! lives (kernel/ip's words, the file in the tree), not from the lease.
 //! kernel/ip's own line follows each `bound` line.
 //!
-//! **px105: `quiet`.** With `quiet` on the kernel command line (every
+//! **pax#312: `quiet`.** With `quiet` on the kernel command line (every
 //! shipped console boots with it) the routine lines are not printed: the
 //! DISCOVER, REQUEST, RENEW and REBIND lines, OFFER, ACK, and the `bound`
 //! line (with kernel/ip's) of a renewal, which keeps the address. A
@@ -117,7 +117,7 @@
 //!
 //! Written from RFC 2131, RFC 2132, RFC 951, RFC 1542 and resolv.conf(5);
 //! the black-box replies of QEMU's server and dnsmasq
-//! (notes/px89/blackbox.txt). No DHCP implementation's source; no other
+//! (pax#298's notes). No DHCP implementation's source; no other
 //! kernel's or network stack's source.
 
 use arp
@@ -226,7 +226,7 @@ pub const C_NOT_SENT: u64 = 77
 pub const C_EXPIRED: u64 = 78
 pub const C_GAVE_UP: u64 = 79 // REQUESTING gave up after four
 pub const C_FILE: u64 = 80 // /etc/resolv.conf not written
-// px105: the static address /etc/pax-net named, from word 96.
+// pax#312: the static address /etc/pax-net named, from word 96.
 const S_ON: u64 = 96 // 1: `static …` read and well formed
 const S_ADDR: u64 = 97
 const S_MASK: u64 = 98
@@ -393,7 +393,7 @@ fn put_state() {
 /// the disk's when `/` is there) and say whether it asks for DHCP. The
 /// file's first line that is neither empty nor a comment is `dhcp`,
 /// optionally ` wait=<seconds>` (1-600; 30 by default): how long the
-/// kmain waits for the first lease before it runs its list. px105: or
+/// kmain waits for the first lease before it runs its list. pax#312: or
 /// it is `static <a.b.c.d>/<prefix>`, then optionally ` gateway
 /// <a.b.c.d>` and up to three ` dns <a.b.c.d>`, in any order, words
 /// separated by single spaces (`static_asked`, `take_static`): the
@@ -443,7 +443,7 @@ pub fn from_file() -> bool {
                 }
                 want = known
             } else if j - i >= 6 && word_at(b, i, j, "static") {
-                // px105: a static address, or one line saying why not.
+                // pax#312: a static address, or one line saying why not.
                 known = true
                 let bad = parse_static(b, i + 6, j)
                 if bad == "" {
@@ -465,7 +465,7 @@ pub fn from_file() -> bool {
     want
 }
 
-// --- a static address (px105) --------------------------------------------------
+// --- a static address (pax#312) --------------------------------------------------
 
 /// Whether the bytes at b+k.. (before b+j) begin with `w`.
 fn word_at(b: u64, k: u64, j: u64, w: str) -> bool {
@@ -584,12 +584,12 @@ fn parse_static(b: u64, k: u64, j: u64) -> str {
     ""
 }
 
-/// px105: whether /etc/pax-net named a static address (`from_file`).
+/// pax#312: whether /etc/pax-net named a static address (`from_file`).
 pub fn static_asked() -> bool {
     dw(S_ON) == 1
 }
 
-/// px105: hold the static address /etc/pax-net named: kernel/ip and
+/// pax#312: hold the static address /etc/pax-net named: kernel/ip and
 /// kernel/arp, /etc/resolv.conf (one `nameserver` line a server, as a
 /// lease writes it), then
 ///
@@ -636,7 +636,7 @@ pub fn take_static() {
     sync.release(sync.console(), s)
 }
 
-/// px105: with a static gateway, the kernel's echo to it, waited for 3 s
+/// pax#312: with a static gateway, the kernel's echo to it, waited for 3 s
 /// (IF set):
 ///
 ///     net: the gateway <g> answers the kernel's echo
@@ -805,7 +805,7 @@ fn secs_now() -> u64 {
 /// or `(<how>; again in <w> s)` for a renewal (`tries` false).
 fn sent_line(what: str, addr: u64, to: str, server: u64, tries: bool, how: str, wait: u64) {
     if log.quiet() {
-        return // px105: a routine line
+        return // pax#312: a routine line
     }
     let s = sync.acquire(sync.console())
     stamp()
@@ -1126,7 +1126,7 @@ fn write_resolv(n: u64) -> bool {
     put_file("/etc/resolv.conf")
 }
 
-/// Write /var/lib/dhcp/pax.lease (px89, the metal leg's record: what a
+/// Write /var/lib/dhcp/pax.lease (pax#298, the metal leg's record: what a
 /// program can read of the lease), `name value` a line:
 ///
 ///     state bound|unbound
@@ -1209,7 +1209,7 @@ fn hold_lease(renewal: bool) {
     arp.set_ip(addr)
     let _w = write_resolv(dw(P_NDNS))
     let _l = write_lease("not tried")
-    // px105: under `quiet` the ACK is routine, and so is a renewal's
+    // pax#312: under `quiet` the ACK is routine, and so is a renewal's
     // `bound` (the same address); a lease's first `bound` is printed.
     let q = log.quiet()
     if q && renewal {
@@ -1304,7 +1304,7 @@ fn take_message() {
         }
         put_dw(D_OFFERED, dw(P_YIADDR))
         put_dw(D_SERVER, dw(P_SERVER))
-        if !log.quiet() { // px105: a routine line
+        if !log.quiet() { // pax#312: a routine line
             let s = sync.acquire(sync.console())
             stamp()
             log.put("OFFER ")

@@ -1,4 +1,4 @@
-/* raw.S — logd's membrane (px133): the system calls logd.lu cannot make with wolf's
+/* raw.S — logd's membrane (pax#453): the system calls logd.lu cannot make with wolf's
    builtins, each the call with nothing around it; the answer is the call's, a count or
    -errno. open(2) of /dev/kmsg and read(2) into an 8 KiB buffer (read a byte at a time by
    logd_byte), close(2); poll(2) on that descriptor and on the read end of a pipe the

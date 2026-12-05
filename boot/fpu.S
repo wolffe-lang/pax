@@ -1,5 +1,5 @@
 /* fpu.S — the x87/SSE/AVX state's control and its save and restore
-   (px10), for kernel/fpu.
+   (pax#13), for kernel/fpu.
 
    Listed under `asm` in kernel/wolf.pkg, so these routines are on
    wolf's roster ([abi.asm.roster]) and reached through bodyless `extern
@@ -25,7 +25,7 @@
                                   area 16-byte aligned; mode 0: nothing
      pax_fpu_restore(area, mode)  XRSTOR64 or FXRSTOR64 likewise
      pax_rdtsc() -> u64           RDTSC: EDX:EAX
-     pax_rdrand_step() -> u64     dw02: one RDRAND, its value into
+     pax_rdrand_step() -> u64     pax#407: one RDRAND, its value into
                                   pax_rand's word 0 and 1 returned when
                                   CF said the value is one, else 0 (the
                                   carry flag alone says so: a zero
@@ -158,18 +158,18 @@ pax_rdrand_step:
 /* kernel/fpu's words, read and written volatile (#598's rule: state a
    switch reads lives in storage words): 0 the mode (0 off, 1 XSAVE, 2
    FXSAVE), 1 the area's size, 2 XCR0, 3 the template's address, 4
-   MXCSR's writable bits (px26: for a state a signal frame hands back),
+   MXCSR's writable bits (pax#28: for a state a signal frame hands back),
    8–1031 each thread slot's area (an HHDM address of a frame of its own,
-   0 while the slot has none: px126 takes it with the slot's kernel stack
+   0 while the slot has none: pax#361 takes it with the slot's kernel stack
    and gives it back with it; 64 slots at words 8–71, every one taken at
-   start, before px126; sixteen slots at words 4–19 before px24). */
+   start, before pax#361; sixteen slots at words 4–19 before pax#31). */
         .section .bss
         .p2align 6
         .globl pax_fpu_state
 pax_fpu_state:
         .zero 1032 * 8
 
-/* dw02: kernel/random's words, read and written volatile: 0 the last
+/* pax#407: kernel/random's words, read and written volatile: 0 the last
    RDRAND's value (pax_rdrand_step), 1-15 kernel/random's state and
    counts. */
         .p2align 3

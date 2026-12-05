@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Wolf installer or its pure planner witness, static on Ubuntu.
-# px115: `upgrade` builds pax-upgrade, the installer's files with user/install/pax-upgrade's main.
+# pax#337: `upgrade` builds pax-upgrade, the installer's files with user/install/pax-upgrade's main.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [planner|snapshot|ui|executor|prepare|allow|upgrade|temporary|write-cut]'

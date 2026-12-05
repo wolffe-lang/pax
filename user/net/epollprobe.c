@@ -1,4 +1,4 @@
-/* epollprobe — epoll(7), call by call (px24): epoll_create1 and its
+/* epollprobe — epoll(7), call by call (pax#31): epoll_create1 and its
    flags; epoll_ctl's add, modify and delete with the errno for a
    duplicate, a missing entry, an epoll in itself, a regular file, a
    closed descriptor and a descriptor that is no epoll; epoll_wait's

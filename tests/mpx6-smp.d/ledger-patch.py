@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/mpx6-smp.d/ledger-patch.py — the kernel lock's ledger lives in the test build alone (px166, stage 3). The
+# tests/mpx6-smp.d/ledger-patch.py — the kernel lock's ledger lives in the test build alone (pax#567, stage 3). The
 # shipped kernel's sources name no ledger; the test build (tools/build-kernel --test-words) applies
 # tests/mpx6-smp.d/ledger.patch to its own copy of kernel/ (its hooks at each fresh take and release of the kernel
 # lock, and /proc/pax-klock), beside tests/mpx6-smp.d/testwords.lu in kernel/testwords' place. Two rows:
@@ -255,7 +255,7 @@ HOOKED = {
                                '    if e == CMDLINE { return "cmdline" }\n    if e == PAXKLOCK { return "pax-klock" }\n'
                                '    if e == PAXFRAMES { return "pax-frames" }\n    ""\n}\n\nfn make(g: u64) {\n    if g == G_A {\n'
                                '        n = a(base)\n    } else if g == G_PAXFRAMES {\n        n = frameaudit.text(base)\n    }\n}\n',
-    # px166 (stage 3a, unit 1): kernel/sync's hooks into the test build's lockled
+    # pax#570 (stage 3a, unit 1): kernel/sync's hooks into the test build's lockled
     'kernel/sync/sync.lu': '// lockled: each word\'s acquisitions and ranks\nuse lockled\n\nextern "c" fn pax_pause()\n\n'
                            'pub fn acquire(lock: u64) -> u64 {\n    let saved = irq_save()\n    let t0 = lockled.now()\n'
                            '    spin(lock)\n    lockled.took(lock, t0)\n    saved\n}\n\npub fn release(lock: u64, saved: u64) {\n'
@@ -343,7 +343,7 @@ def selftest():
         run('kernel/ names /proc/pax-klock elsewhere: red', BASE, HOOKED, True, False,
             kernel={**BASE, 'kernel/elf/elf.lu': 'pub fn load() {\n    read() // pax-klock\n}\n'},
             says=r'kernel/elf/elf\.lu:2')
-        # px166 (stage 3a, unit 1): kernel/sync's hooks, and the names of the lock ranks
+        # pax#570 (stage 3a, unit 1): kernel/sync's hooks, and the names of the lock ranks
         run('the patch takes a second lock in kernel/sync: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(
             '    lockled.took(lock, t0)\n', '    lockled.took(lock, t0)\n    spin(lock + 8)\n')}, False, True, says=r"not of the ledger's forms")
         run('the patch masks interrupts in kernel/sync: red', BASE, {**HOOKED, 'kernel/sync/sync.lu': HOOKED['kernel/sync/sync.lu'].replace(

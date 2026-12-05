@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkslots — build px126's slot probe (user/elf/slotprobe.c), a static
+# mkslots — build pax#361's slot probe (user/elf/slotprobe.c), a static
 # x86-64 Linux executable, for tests/mpx5-slots.
 #
 #   tools/mkslots OUTDIR
@@ -7,7 +7,7 @@
 # The compiler line the other probes' builders use (`cc -static -no-pie
 # -O1`, ET_EXEC with no PT_INTERP, checked). Build on a baseline x86-64
 # glibc (the CI runner's Ubuntu; an Ubuntu container on a lane host),
-# never on a host whose glibc's start-up needs a newer CPU (px10). Prints
+# never on a host whose glibc's start-up needs a newer CPU (pax#13). Prints
 # `slotprobe <sha256> <bytes>`. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

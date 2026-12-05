@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-scent — px64: scent, grep in wolf (user/scent.pin,
+# tests/mpx5-scent — pax#137: scent, grep in wolf (user/scent.pin,
 # tools/mkscent; Track 15, M1 at scent b6f63a4), preinstalled on PAX as
 # /bin/scent with /bin/grep a symbolic link to it and its two wrappers as
 # /bin/egrep and /bin/fgrep (shell scripts run by /bin/sh, pelt, through
@@ -12,7 +12,7 @@
 #
 # One image, kmain_console with the archive: pelt as /bin/pelt and
 # /bin/sh, /bin/scent (unmodified), /bin/grep -> scent (an archive link:
-# tools/mkinitramfs' `/PATH->TARGET`, kernel/tree's adoption of it, px64),
+# tools/mkinitramfs' `/PATH->TARGET`, kernel/tree's adoption of it, pax#137),
 # /bin/egrep and /bin/fgrep (scent's wrappers, byte for byte, 0755),
 # boreutils' cat env head id ls mkdir readlink tr (user/boreutils.pin),
 # /bin/as; /etc (hostname, motd, pax-run), /tmp (1777), /home/pax (0755,
@@ -39,7 +39,7 @@
 # line to the kernel's `user: frames free` line after it, normalised as a
 # serial log is (tools/lib.sh's serial_norm), the kernel's own `user: …`
 # lines out, and the runtime's thread id in a panic line typed as `{pid}`
-# (R-ct02-6: the one field of scent's abort rows that is not fixed); the
+# (the one field of scent's abort rows that is not fixed); the
 # container's whole transcript, normalised the same way.
 #
 # Assertions, per tier, firmware and session:
@@ -110,7 +110,7 @@ static_ok() { # file -> reason on failure
     ! readelf -lW "$1" | command grep -q INTERP || { echo "$1 has a PT_INTERP"; return 1; }
 }
 
-# The runtime's thread id in a panic line, typed (R-ct02-6).
+# The runtime's thread id in a panic line, typed.
 pid_norm() { LC_ALL=C sed -E "s/^thread '<unnamed>' \\([0-9]+\\) panicked at /thread '<unnamed>' ({pid}) panicked at /" "$1"; }
 
 # The archive's entry for NAME, read by this reader (not by

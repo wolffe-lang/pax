@@ -1,4 +1,4 @@
-/* px74 original black-box console probe. No kernel/driver sources used.
+/* pax#219 original black-box console probe. No kernel/driver sources used.
  * Same static binary on Linux's tty1 and PAX stdin; results go to COM1.
  */
 #define _GNU_SOURCE
@@ -76,7 +76,7 @@ int main(void) {
             dprintf(output,"USBTIMES");
             for(unsigned i=0;i<n;i++) dprintf(output," %lld",times[i]-times[0]);
             dprintf(output,"\n");
-            /* px131: the first read's own time, so the host can place each stamp on the guest's ticks */
+            /* pax#406: the first read's own time, so the host can place each stamp on the guest's ticks */
             dprintf(output,"USBT0 %lld\n",n?times[0]:0LL);
         }
     }

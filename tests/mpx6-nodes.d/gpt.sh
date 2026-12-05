@@ -1,4 +1,4 @@
-# tests/mpx6-nodes.d/gpt.sh — the second disk's session (px79), as
+# tests/mpx6-nodes.d/gpt.sh — the second disk's session (pax#168), as
 # nodes.sh is run: vda the 64 MiB GPT disk, vdb 16 MiB blank (a table and
 # a file system are written to it here, through its nodes, as an
 # installer writes a disk), vdc 16 MiB blank (a pattern written to every

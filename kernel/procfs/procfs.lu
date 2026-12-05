@@ -1,4 +1,4 @@
-//! procfs — the files of `/proc` and `/sys` lobo reads (px34), and
+//! procfs — the files of `/proc` and `/sys` lobo reads (pax#37), and
 //! the directories they sit in: fixed text where PAX has no fact to
 //! give, said so here file by file. Below kernel/files, which resolves
 //! their paths, opens them and reads them; this module only names them
@@ -9,7 +9,7 @@
 //! and the size `stat` answers. Two file systems, as on Linux: `/proc`
 //! (procfs: every file's size 0) and `/sys` (sysfs, where a regular
 //! attribute's size is 4096, and cgroupfs at `/sys/fs/cgroup`, where it
-//! is 0): measured in `px13-ubuntu`, `notes/px34/linux/witness/`.
+//! is 0): measured in `pax#16-ubuntu`, pax#37's notes.
 //!
 //! **The text** is made when a file is opened (`make`), into a frame the
 //! open file holds and gives back at its last close (kernel/files), so
@@ -19,49 +19,49 @@
 //! - `/proc/self/status` (`proc_pid_status(5)`): Linux 7.2.8's fields
 //!   in its order and format; PAX's values where it keeps them — Name
 //!   (the thread's, or the program's), Umask, State `R (running)` (the
-//!   reader is running), Tgid, Pid, PPid, Uid, Gid and Groups (px39: the
+//!   reader is running), Tgid, Pid, PPid, Uid, Gid and Groups (pax#52: the
 //!   process's own, kernel/cred; 0 and no group before), FDSize (the
 //!   table's size), NStgid and NSpid as Tgid and Pid, Threads, SigBlk
 //!   (the thread's mask), SigIgn and SigCgt (the process's actions),
 //!   VmRSS, VmHWM, VmSize, VmPeak, RssAnon and VmData the pages the
-//!   process maps, VmPTE its page tables' frames (px25) — and fixed
+//!   process maps, VmPTE its page tables' frames (pax#40) — and fixed
 //!   values where it keeps none: 0 for
 //!   TracerPid, Ngid, Kthread, VmLck, VmPin, RssFile, RssShmem, VmLib,
 //!   VmSwap, HugetlbPages, CoreDumping, the pending sets, NoNewPrivs,
 //!   Seccomp and the context
 //!   switches; NSpgid and NSsid 1; VmStk 132 kB and VmExe 0 kB; the
-//!   processors that run threads (px166: `Cpus_allowed` the
+//!   processors that run threads (pax#548: `Cpus_allowed` the
 //!   mask in hex, as wide as the started processors need and in groups of
 //!   eight digits from the right, `Cpus_allowed_list` as `online`; `1` and
 //!   `0` with one processor) and one memory node.
-//!   The capability sets (px39, ruling #75 R9): PAX keeps none — a
+//!   The capability sets (pax#52): PAX keeps none — a
 //!   process is root by its ids, not by capability — and prints what
 //!   Linux prints for a process with the same ids (kernel/cred's `cap`).
-//! - px39: `/proc/self/setgroups` and `/proc/<pid>/setgroups`: `allow`
+//! - pax#52: `/proc/self/setgroups` and `/proc/<pid>/setgroups`: `allow`
 //!   (`user_namespaces(7)`: PAX has no user namespace, so the call is
 //!   never switched off; mode 0644, measured).
 //! - `/proc/self/cgroup`: `0::/` (cgroup v2, the root: `cgroups(7)`).
 //! - `/proc/sys/vm/overcommit_memory`: `0` (the heuristic, Linux's
 //!   default; glibc's malloc reads it).
-//! - px44: `/proc/sys/fs/protected_hardlinks`, `protected_symlinks`,
+//! - pax#61: `/proc/sys/fs/protected_hardlinks`, `protected_symlinks`,
 //!   `protected_regular`, `protected_fifos`: `1` each, root's, mode 0644 (measured)
-//!   (`proc_sys_fs(5)`; ruling #75 R7: on and fixed; kernel/files acts
+//!   (`proc_sys_fs(5)`: on and fixed; kernel/files acts
 //!   on the first three, and PAX makes no FIFO for the fourth).
 //! - `/sys/fs/cgroup/cgroup.controllers`: `cpu` — fixed: the one
 //!   controller whose file lobo reads (Linux's lists every controller
 //!   the hierarchy has; PAX has none, and says the one it answers for).
 //! - `/sys/fs/cgroup/cpu.max`: `max 100000` (no limit, `cgroups(7)`).
 //! - `/sys/devices/system/cpu/online`: the processors that run threads,
-//!   in `sysfs(5)`'s list format (`0`, `0-3`, `0-1,3`; px166: kernel/smp's
+//!   in `sysfs(5)`'s list format (`0`, `0-3`, `0-1,3`; pax#548: kernel/smp's
 //!   `runners_mask`, `0` with one processor).
 //!
-//! - px25: `/proc/<pid>/status` for every process not yet reaped, and
+//! - pax#40: `/proc/<pid>/status` for every process not yet reaped, and
 //!   `/proc` lists their numbers after its fixed names (Linux's order):
 //!   the same fields as `self`'s, of that process's leader — Name, its
 //!   parent, its threads, the leader's mask, its resident pages — with
 //!   `State` `S (sleeping)` (PAX keeps no finer state for a reader that
 //!   is not the process itself: fixed, said so) or `Z (zombie)`.
-//! - px25: the test's census files, Linux's format with PAX's values:
+//! - pax#40: the test's census files, Linux's format with PAX's values:
 //!   `/proc/meminfo` (MemTotal, MemFree, MemAvailable only: the usable
 //!   frames, the free ones, the free ones again), `/proc/sys/fs/file-nr`
 //!   (open files in the table, 0, the table's size) and
@@ -73,20 +73,20 @@
 //!   `/proc/net` is a link to `self/net`; here it is a directory
 //!   (named drift).
 //!
-//! - px45: `/proc/<pid>/cmdline` and `environ` (and `/proc/self`'s):
+//! - pax#64: `/proc/<pid>/cmdline` and `environ` (and `/proc/self`'s):
 //!   the program's argument and environment strings as they are now in
 //!   its memory, NULs included, at most a page (named: Linux gives
 //!   them all), read through its own address space; a zombie's
 //!   `cmdline` is empty and its `environ` answers a read -ESRCH
 //!   (measured). `/proc/<pid>/fd`: a directory of its open descriptors,
-//!   each a link (px50: kernel/files follows it and reads it).
+//!   each a link (pax#81: kernel/files follows it and reads it).
 //!   Owners: a process's files are its effective ids while it is
 //!   dumpable, root's when it is not or has ended; `environ` 0400 and
 //!   `fd` 0500, which kernel/files guards further (`guarded`: ptrace's
 //!   read mode, measured). `/proc/sys/net/ipv4/ip_unprivileged_port_start`:
 //!   `1024`, 0644, root's (kernel/socket's, fixed).
 //!
-//! - px50 (pax#78): `/proc/<pid>/fdinfo` (0555, the process's effective
+//! - pax#81 (pax#78): `/proc/<pid>/fdinfo` (0555, the process's effective
 //!   ids whatever its dumpable state) and its entries (0444, the files'
 //!   owner rule), one per open descriptor, whose text kernel/files makes
 //!   (`fdinfo`: `pos`, `flags`, `mnt_id`, `ino`, and an eventfd's and
@@ -95,9 +95,9 @@
 //!   `fd/` is root's while the process is not dumpable, its ids again
 //!   once it is a zombie; a descriptor's link has its access mode's read
 //!   and write bits (kernel/files). Measured on Linux 7.2.8
-//!   (`user/elf/fdtab.c`, `notes/px50-the-fd-table.md`).
+//!   (`user/elf/fdtab.c`, pax#81's notes).
 //!
-//! - px55 (pax#94): `/proc/self/limits` and `/proc/<pid>/limits`
+//! - pax#98 (pax#94): `/proc/self/limits` and `/proc/<pid>/limits`
 //!   (`proc(5)`): Linux 7.2.8's layout, measured on its boot (real
 //!   root's guest) and in a container — a header, then the sixteen
 //!   limits in `asm-generic/resource.h`'s order, each name in 25
@@ -110,7 +110,7 @@
 //!   default, measured: PAX writes no core, pax#93), root's 0644, in a
 //!   `/proc/sys/kernel` that has nothing else (named: Linux's has many).
 //!
-//! - px66: `/proc/partitions` (`proc(5)`): kernel/block's devices, the
+//! - pax#138: `/proc/partitions` (`proc(5)`): kernel/block's devices, the
 //!   disk and its partitions, in Linux 7.2.8's layout (measured on the
 //!   guest: tests/mpx6-part.d/linux/); root's, 0444. Its text is made
 //!   again for each read from kernel/block (`partitions_slice`: the table
@@ -118,7 +118,7 @@
 //!   than a page, reads whole.
 //!
 //! No region, no heap. Written from proc(5), proc_pid_status(5),
-//! cgroups(7), sysfs(5), px50's proc_pid_fd(5) and proc_pid_fdinfo(5),
+//! cgroups(7), sysfs(5), pax#81's proc_pid_fd(5) and proc_pid_fdinfo(5),
 //! and black-box reads of the files on Linux. No Linux source (none of
 //! its procfs); no other kernel's source.
 
@@ -145,7 +145,7 @@ use udp
 use unix
 use volume
 
-// px146: /proc/pax-security's reads (boot/fpu.S's CPUID, boot/cpu.S's RDMSR,
+// pax#439: /proc/pax-security's reads (boot/fpu.S's CPUID, boot/cpu.S's RDMSR,
 // boot/isr.S's IST stacks).
 extern "c" fn pax_cpuid(leaf: u64, sub: u64, reg: u64) -> u64
 extern "c" fn pax_rdmsr(msr: u64) -> u64
@@ -160,42 +160,42 @@ const PAGE: u64 = 4096
 pub const ENTRIES: u64 = 69
 /// No entry.
 pub const NONE: u64 = 69
-/// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
-/// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
+/// pax#61: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
+/// `_symlinks`, `_regular` and `_fifos` (on, fixed).
 const PROTECTED: u64 = 22
-/// px45: `/proc/sys/net`, `/proc/sys/net/ipv4` and its
+/// pax#64: `/proc/sys/net`, `/proc/sys/net/ipv4` and its
 /// `ip_unprivileged_port_start`; `/proc/self/cmdline` and `environ`.
 const NET: u64 = 26
 const IPV4: u64 = 27
 const UNPRIV: u64 = 28
 const SCMDLINE: u64 = 29
 const SENVIRON: u64 = 30
-/// px25: the entry `/proc/<pid>` (a reference carries the pid above
-/// bit 16: `pid << 16 | PIDDIR`), and its `status`; px39: its
+/// pax#40: the entry `/proc/<pid>` (a reference carries the pid above
+/// bit 16: `pid << 16 | PIDDIR`), and its `status`; pax#52: its
 /// `setgroups` (entry 21 is `/proc/self/setgroups`: the fixed entries
-/// are those below PIDDIR); px45: its `cmdline`, `environ` and `fd/`.
+/// are those below PIDDIR); pax#64: its `cmdline`, `environ` and `fd/`.
 pub const PIDDIR: u64 = 31
 const PSTATUS: u64 = 32
 const PSETGROUPS: u64 = 33
 const PCMDLINE: u64 = 34
 const PENVIRON: u64 = 35
-/// px45: `/proc/<pid>/fd`; and FDENT + n is its entry for descriptor n.
+/// pax#64: `/proc/<pid>/fd`; and FDENT + n is its entry for descriptor n.
 pub const PFD: u64 = 36
-/// px48: `/proc/self/stat` and `/proc/<pid>/stat`.
+/// pax#72: `/proc/self/stat` and `/proc/<pid>/stat`.
 const SSTAT: u64 = 37
 const PSTAT: u64 = 38
-/// px50: `/proc/<pid>/fdinfo`; FIENT + n its entry for descriptor n.
+/// pax#81: `/proc/<pid>/fdinfo`; FIENT + n its entry for descriptor n.
 pub const PFDINFO: u64 = 39
-/// px55 (pax#94): `/proc/sys/kernel` and its `core_pattern`, fixed
+/// pax#98 (pax#94): `/proc/sys/kernel` and its `core_pattern`, fixed
 /// entries above PIDDIR's (`fixed`); `/proc/self/limits` (found by name,
 /// as `stat` is) and `/proc/<pid>/limits`.
 const KERNEL: u64 = 40
 const CORE_PATTERN: u64 = 41
 const SLIMITS: u64 = 42
 const PLIMITS: u64 = 43
-/// px66: `/proc/partitions` (kernel/files makes its text at each read).
+/// pax#138: `/proc/partitions` (kernel/files makes its text at each read).
 pub const PARTITIONS: u64 = 44
-/// px67: `/proc/self/mounts` and `mountinfo` (found by name, as `stat`
+/// pax#149: `/proc/self/mounts` and `mountinfo` (found by name, as `stat`
 /// is), `/proc/<pid>/mounts` and `mountinfo` (kernel/files makes their
 /// text at open: `proc(5)`'s formats, Linux 7.2.8's measured), and
 /// `/proc/mounts`, a link to `self/mounts` (measured: 0777, 11 bytes).
@@ -204,7 +204,7 @@ const SMOUNTINFO: u64 = 46
 const PMOUNTS: u64 = 47
 const PMOUNTINFO: u64 = 48
 pub const MOUNTSLINK: u64 = 49
-/// px79: `/sys/block`, `/sys/class` and `/sys/class/block` (fixed), and
+/// pax#168: `/sys/block`, `/sys/class` and `/sys/class/block` (fixed), and
 /// the block devices' directories and their attributes in them: BDEV a
 /// directory of `/sys/block` (a disk's, and in it each of its
 /// partitions'), CBDEV one of `/sys/class/block` (every device's), BATTR +
@@ -219,27 +219,27 @@ pub const MOUNTSLINK: u64 = 49
 const SYSBLOCK: u64 = 50
 const SYSCLASS: u64 = 51
 const SYSCLASSBLOCK: u64 = 52
-/// px111: `/proc/sys/kernel/pty` and its `nr` (the ptys open, kernel/pty's
-/// count) and `max` (256, PAX's bound: R-px111-4; Linux's is 4096 and
-/// root's to change), fixed entries (R-px111-5).
+/// pax#342: `/proc/sys/kernel/pty` and its `nr` (the ptys open, kernel/pty's
+/// count) and `max` (256, PAX's bound; Linux's is 4096 and
+/// root's to change), fixed entries.
 const PTYDIR: u64 = 53
 const PTYNR: u64 = 54
 const PTYMAX: u64 = 55
-/// px118: `/proc/pax-boot` (this boot's and the previous boot's marks,
+/// pax#344: `/proc/pax-boot` (this boot's and the previous boot's marks,
 /// kernel/bootmark) and `/proc/pax-bootlog` (the previous boot's console
 /// bytes, kernel/bootlog's previous slot, made at each read as
 /// /proc/partitions is), both in `/proc`.
 pub const PAXBOOT: u64 = 56
 pub const PAXBOOTLOG: u64 = 57
-/// px131: `/proc/pax-latency` (kernel/latency's instrument: how long the
+/// pax#399: `/proc/pax-latency` (kernel/latency's instrument: how long the
 /// kernel kept interrupts off and the scheduler went without a chance to
 /// choose; `latency off` unless the command line has `latency`).
 /// Opening it ends kernel/latency's window (`restart`).
 pub const PAXLAT: u64 = 58
-/// dw02: `/proc/pax-random` (kernel/random: whether getrandom's strict
+/// pax#407: `/proc/pax-random` (kernel/random: whether getrandom's strict
 /// path is served, what backs it, and the counts), in `/proc`.
 pub const PAXRAND: u64 = 59
-/// px130: `/proc/sys/kernel/dmesg_restrict` (1 at boot: the log is
+/// pax#397: `/proc/sys/kernel/dmesg_restrict` (1 at boot: the log is
 /// root's to read; root may write 0 or 1) and `/proc/sys/kernel/printk`
 /// (console_loglevel, default_message_loglevel, minimum_console_loglevel
 /// and default_console_loglevel, tab-separated: kernel/kmsg's; root may
@@ -248,10 +248,10 @@ pub const DMESG_RESTRICT: u64 = 60
 pub const PRINTK: u64 = 61
 /// Firmware's available processors, separate from the one PAX uses.
 pub const PAXCPUS: u64 = 62
-/// px146: `/proc/pax-security` (`paxsec`: each protection between PAX and a
+/// pax#439: `/proc/pax-security` (`paxsec`: each protection between PAX and a
 /// security boundary, and its state now), in `/proc`, read-only.
 pub const PAXSEC: u64 = 63
-/// px162: a journal a program can prove (paxage's check, its Linux path):
+/// pax#479: a journal a program can prove (paxage's check, its Linux path):
 /// `/proc/fs` and `/proc/fs/jbd2`, `/sys/dev` and `/sys/dev/block`, fixed
 /// (the layout of Linux's, from Documentation/ABI's sysfs-dev and a
 /// black-box run of Linux under QEMU: docs/SOURCES.md). In `/proc/fs/jbd2`,
@@ -270,15 +270,15 @@ pub const CMDLINE: u64 = 68
 const BDEV: u64 = 0x1800
 const CBDEV: u64 = 0x1801
 const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
-const JVOL: u64 = 0x1803 // px162: /proc/fs/jbd2/<device>-<inode>
-const JINFO: u64 = 0x1804 // px162: its info
-pub const DEVLINK: u64 = 0x1805 // px162: /sys/dev/block/<major>:<minor>
+const JVOL: u64 = 0x1803 // pax#479: /proc/fs/jbd2/<device>-<inode>
+const JINFO: u64 = 0x1804 // pax#479: its info
+pub const DEVLINK: u64 = 0x1805 // pax#479: /sys/dev/block/<major>:<minor>
 const BATTR: u64 = 0x1810
-pub const PMEM: u64 = 0x1820 // px102: pid/mem, handled by kernel/files
+pub const PMEM: u64 = 0x1820 // pax#309: pid/mem, handled by kernel/files
 const PTASK: u64 = 0x1821
 const PTID: u64 = 0x1822 // slot + 1 in bits 40..46, pid still in 16..39
 pub const TMEM: u64 = 0x1823
-const TSTATUS: u64 = 0x1824 // px102: task/<tid>/status, one thread's
+const TSTATUS: u64 = 0x1824 // pax#309: task/<tid>/status, one thread's
 const A_DEV: u64 = 0
 const A_SIZE: u64 = 1
 const A_RO: u64 = 2
@@ -287,7 +287,7 @@ const A_START: u64 = 4
 const A_PARTITION: u64 = 5
 const A_MODEL: u64 = 6
 const A_SERIAL: u64 = 7
-/// px78: a virtio disk's `serial` (GET_ID's string), in the disk's own
+/// pax#245: a virtio disk's `serial` (GET_ID's string), in the disk's own
 /// directory as Linux's virtio disks have it, not under `device/`.
 const A_DSERIAL: u64 = 8
 pub const FDENT: u64 = 0x1000
@@ -297,7 +297,7 @@ const EMASK: u64 = 0xffff
 /// An entry's parent when it sits in the root directory.
 pub const ROOT: u64 = 0xffff
 
-// px45: the process area's words where kernel/process records a
+// pax#64: the process area's words where kernel/process records a
 // program's strings at `exec` and `execve` (the user address of argv's
 // first byte, argv's bytes, envp's bytes: envp's follow argv's), read
 // for `cmdline` and `environ`. A fork's child has its parent's.
@@ -312,47 +312,47 @@ const G_OVERCOMMIT: u64 = 3
 const G_CONTROLLERS: u64 = 4
 const G_CPUMAX: u64 = 5
 const G_ONLINE: u64 = 6
-const G_MEMINFO: u64 = 7 // px25
+const G_MEMINFO: u64 = 7 // pax#40
 const G_FILENR: u64 = 8
 const G_SOCKSTAT: u64 = 9
 const G_PSTATUS: u64 = 10
-const G_SETGROUPS: u64 = 11 // px39
-const G_PROTECTED: u64 = 12 // px44
-const G_UNPRIV: u64 = 13 // px45
+const G_SETGROUPS: u64 = 11 // pax#52
+const G_PROTECTED: u64 = 12 // pax#61
+const G_UNPRIV: u64 = 13 // pax#64
 const G_CMDLINE: u64 = 14
 const G_ENVIRON: u64 = 15
-const G_STAT: u64 = 16 // px48
-const G_FDINFO: u64 = 17 // px50: made by kernel/files (`fdinfo`), not by `make`
-const G_CORE_PATTERN: u64 = 18 // px55
+const G_STAT: u64 = 16 // pax#72
+const G_FDINFO: u64 = 17 // pax#81: made by kernel/files (`fdinfo`), not by `make`
+const G_CORE_PATTERN: u64 = 18 // pax#98
 const G_LIMITS: u64 = 19
-const G_PARTITIONS: u64 = 20 // px66
-const G_MOUNTS: u64 = 21 // px67: made by kernel/files (`mounts_of`), not by `make`
+const G_PARTITIONS: u64 = 20 // pax#138
+const G_MOUNTS: u64 = 21 // pax#149: made by kernel/files (`mounts_of`), not by `make`
 const G_MOUNTINFO: u64 = 22
-const G_LINK: u64 = 23 // px67: /proc/mounts, a link kernel/files reads and follows
-const G_BATTR: u64 = 24 // px79: a block device's attribute
-const G_PTYNR: u64 = 26 // px111 (25 is PMEM's mark)
+const G_LINK: u64 = 23 // pax#149: /proc/mounts, a link kernel/files reads and follows
+const G_BATTR: u64 = 24 // pax#168: a block device's attribute
+const G_PTYNR: u64 = 26 // pax#342 (25 is PMEM's mark)
 const G_PTYMAX: u64 = 27
-const G_PAXBOOT: u64 = 28 // px118
-const G_PAXBOOTLOG: u64 = 29 // px118: the length only; kernel/files makes each read's bytes
-const G_PAXLAT: u64 = 30 // px131
-const G_PAXRAND: u64 = 31 // dw02
-const G_DMESG: u64 = 32 // px130
+const G_PAXBOOT: u64 = 28 // pax#344
+const G_PAXBOOTLOG: u64 = 29 // pax#344: the length only; kernel/files makes each read's bytes
+const G_PAXLAT: u64 = 30 // pax#399
+const G_PAXRAND: u64 = 31 // pax#407
+const G_DMESG: u64 = 32 // pax#397
 const G_PRINTK: u64 = 33
 const G_PAXCPUS: u64 = 34
-const G_PAXSEC: u64 = 35 // px146
-const G_JBD2INFO: u64 = 36 // px162
-const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
+const G_PAXSEC: u64 = 35 // pax#439
+const G_JBD2INFO: u64 = 36 // pax#479
+const G_DEVLINK: u64 = 37 // pax#479: a link kernel/files reads and follows
 const G_KCMDLINE: u64 = 38
 
-// px55: the resource limits (uapi asm-generic/resource.h).
+// pax#98: the resource limits (uapi asm-generic/resource.h).
 const RLIMIT_STACK: u64 = 3
 const RLIMIT_CORE: u64 = 4
 const RLIMIT_NOFILE: u64 = 7
-const RLIMIT_NPROC: u64 = 6 // px126
+const RLIMIT_NPROC: u64 = 6 // pax#361
 pub const RLIM_NLIMITS: u64 = 16
 pub const RLIM_INFINITY: u64 = 0xffffffffffffffff
 /// One policy for the eagerly mapped initial ELF stack and RLIMIT_STACK.
-/// px82: 256 pages (1 MiB); yew's value/temporary call frames exceed 128 KiB.
+/// pax#224: 256 pages (1 MiB); yew's value/temporary call frames exceed 128 KiB.
 /// Relative to 32 pages this costs 224 additional frames per address-space.
 pub const USER_STACK_PAGES: u64 = 256
 const STACK_LIMIT: u64 = USER_STACK_PAGES * 4096
@@ -362,13 +362,13 @@ pub fn user_stack_pages() -> u64 { USER_STACK_PAGES }
 const S_IFDIR: u64 = 0x4000
 const S_IFREG: u64 = 0x8000
 
-/// px55 (pax#93, #94): PAX's limit `res` (below RLIM_NLIMITS), (soft,
+/// pax#98 (pax#93, #94): PAX's limit `res` (below RLIM_NLIMITS), (soft,
 /// hard), for `prlimit64` (kernel/user) and `/proc/<pid>/limits` alike;
 /// `fds` is the descriptor table's size (kernel/files' FDS). The stack's
 /// is the stack PAX gives, the descriptors' the table's; the core
 /// file's soft limit 0 and its hard one unlimited, Linux's boot default
-/// (measured, px53): PAX writes no core and sets no wait status's core
-/// bit, and 0 says so; px126: the processes' (RLIMIT_NPROC) `sched.NPROC`,
+/// (measured, pax#92): PAX writes no core and sets no wait status's core
+/// bit, and 0 says so; pax#361: the processes' (RLIMIT_NPROC) `sched.NPROC`,
 /// a user's threads (root exempt); every other unlimited. None can be set.
 pub fn rlimit(res: u64, fds: u64) -> (u64, u64) {
     if res == RLIMIT_STACK {
@@ -381,12 +381,12 @@ pub fn rlimit(res: u64, fds: u64) -> (u64, u64) {
         return (0, RLIM_INFINITY)
     }
     if res == RLIMIT_NPROC {
-        return (sched.NPROC, sched.NPROC) // px126: a user's threads, root exempt (kernel/process)
+        return (sched.NPROC, sched.NPROC) // pax#361: a user's threads, root exempt (kernel/process)
     }
     (RLIM_INFINITY, RLIM_INFINITY)
 }
 
-/// px55: limit `res`'s name in `/proc/<pid>/limits` (Linux's, measured).
+/// pax#98: limit `res`'s name in `/proc/<pid>/limits` (Linux's, measured).
 fn limit_name(res: u64) -> str {
     if res == 0 { return "Max cpu time" }
     if res == 1 { return "Max file size" }
@@ -406,7 +406,7 @@ fn limit_name(res: u64) -> str {
     "Max realtime timeout"
 }
 
-/// px55: its units (the two priorities, 13 and 14, have none: `limits`).
+/// pax#98: its units (the two priorities, 13 and 14, have none: `limits`).
 fn limit_units(res: u64) -> str {
     if res == 0 { return "seconds" }
     if res == 6 { return "processes" }
@@ -417,14 +417,14 @@ fn limit_units(res: u64) -> str {
     "bytes"
 }
 
-/// px130: whether reference `r` is a setting root may write (kernel/files'
+/// pax#397: whether reference `r` is a setting root may write (kernel/files'
 /// `setting_write`): dmesg_restrict and printk.
 pub fn setting(r: u64) -> bool {
     let e = entry(r)
     e == DMESG_RESTRICT || e == PRINTK
 }
 
-/// px130: setting `r` written with the number `v`: dmesg_restrict takes 0
+/// pax#397: setting `r` written with the number `v`: dmesg_restrict takes 0
 /// or 1, printk's first value is the console level (1-8, kernel/kmsg
 /// holds it there). False for a value it does not take.
 pub fn set(r: u64, v: u64) -> bool {
@@ -444,24 +444,24 @@ pub fn set(r: u64, v: u64) -> bool {
 }
 
 /// Whether `e` is a fixed entry (one a name finds in its directory, and
-/// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
+/// a listing lists): those below PIDDIR, and pax#98's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
     e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
-/// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
+/// pax#168: the reference of kernel/block device `d`'s entry `e` (BDEV,
 /// CBDEV, BATTR + A_*).
 fn dev_ref(d: u64, e: u64) -> u64 {
     ((d + 1) << 40) | e
 }
 
-/// px79: the device a reference is about, or block.DEVS.
+/// pax#168: the device a reference is about, or block.DEVS.
 fn dev_of(r: u64) -> u64 {
     if r >> 40 == 0 { block.DEVS } else { (r >> 40) - 1 }
 }
 
-/// px79: whether directory reference `r`'s children are found by name
+/// pax#168: whether directory reference `r`'s children are found by name
 /// among those `child_at` counts (kernel/files' lookup), not in the
 /// fixed table: `/sys/block`, `/sys/class/block` and the devices'.
 pub fn searched(r: u64) -> bool {
@@ -469,7 +469,7 @@ pub fn searched(r: u64) -> bool {
     r != ROOT && (e == SYSBLOCK || e == SYSCLASSBLOCK || e == BDEV || e == CBDEV || e == BIDENT || e == JBD2 || e == JVOL || e == SYSDEVBLOCK)
 }
 
-/// px162: whether reference `c`'s name is the `n` bytes at kernel address `a`.
+/// pax#479: whether reference `c`'s name is the `n` bytes at kernel address `a`.
 fn named(c: u64, a: u64, n: u64) -> bool {
     if name_len(c) != n { return false }
     var j: u64 = 0
@@ -477,12 +477,12 @@ fn named(c: u64, a: u64, n: u64) -> bool {
     j == n
 }
 
-/// px162: whether device `d`'s volume has a live journal (kernel/ext2's).
+/// pax#479: whether device `d`'s volume has a live journal (kernel/ext2's).
 fn jvol_live(d: u64) -> bool {
     volume.live_journal_on(d) != volume.VOLS
 }
 
-/// px79: the child of `/sys/block`, `/sys/class/block` or a block
+/// pax#168: the child of `/sys/block`, `/sys/class/block` or a block
 /// device's directory `d` (one `searched` says) named by the `n` bytes
 /// at kernel address `a`, or NONE: a device by kernel/block's own name
 /// for it (a lookup walks the device table once, never a listing per
@@ -490,7 +490,7 @@ fn jvol_live(d: u64) -> bool {
 /// attribute among the few `attr_at` counts.
 pub fn dev_child(d: u64, a: u64, n: u64) -> u64 {
     let e = entry(d)
-    // px162: a live journal by its name, its info, a device by its numbers
+    // pax#479: a live journal by its name, its info, a device by its numbers
     if e == JBD2 {
         var k: u64 = 0
         while volume.live_journal_dev(k) != block.DEVS {
@@ -566,8 +566,8 @@ fn abyte(a: u64) -> u64 {
     v as u64
 }
 
-/// px79: attribute `i` of a device's directory, or NONE past the last:
-/// a disk's dev, size, ro, removable (px78: and a virtio disk's serial); a partition's dev, start, size,
+/// pax#168: attribute `i` of a device's directory, or NONE past the last:
+/// a disk's dev, size, ro, removable (pax#245: and a virtio disk's serial); a partition's dev, start, size,
 /// partition, ro.
 fn attr_at(d: u64, i: u64) -> u64 {
     if block.partno(d) == 0 {
@@ -577,71 +577,71 @@ fn attr_at(d: u64, i: u64) -> u64 {
     }
 }
 
-/// px67: `/proc/self/mounts`' entry and `mountinfo`'s (kernel/files
+/// pax#149: `/proc/self/mounts`' entry and `mountinfo`'s (kernel/files
 /// finds them by name, as `stat`'s).
 pub fn self_mounts(info: bool) -> u64 {
     if info { SMOUNTINFO } else { SMOUNTS }
 }
 
-/// px67: which mount table reference `r`'s text is: 0 none, 1 mounts, 2
+/// pax#149: which mount table reference `r`'s text is: 0 none, 1 mounts, 2
 /// mountinfo (kernel/files makes it).
 pub fn mount_text(r: u64) -> u64 {
     let g = gen(r)
     if g == G_MOUNTS { 1 } else if g == G_MOUNTINFO { 2 } else { 0 }
 }
 
-/// px55: `/proc/self/limits`'s entry (kernel/files finds it by name, as
+/// pax#98: `/proc/self/limits`'s entry (kernel/files finds it by name, as
 /// `stat`'s).
 pub fn self_limits() -> u64 {
     SLIMITS
 }
 
-/// A reference's entry (px25: the low 16 bits; the pid above them).
+/// A reference's entry (pax#40: the low 16 bits; the pid above them).
 pub fn entry(r: u64) -> u64 {
     r & EMASK
 }
 
-/// px126: a task's slot + 1 in a reference, from bit 40: sixteen bits
+/// pax#361: a task's slot + 1 in a reference, from bit 40: sixteen bits
 /// (seven, 127, before: the table had 64 slots), below kernel/files'
 /// node type at bit 56.
 const SLOT_MASK: u64 = 0xffff
 
-/// px25: the pid a reference carries (0: none, a fixed entry). px79: 24
+/// pax#40: the pid a reference carries (0: none, a fixed entry). pax#168: 24
 /// bits (a block device's references carry the device from bit 40).
 pub fn pid_of(r: u64) -> u64 {
     (r >> 16) & 0xffffff
 }
 
-/// px25: the reference of `/proc/<pid>`.
+/// pax#40: the reference of `/proc/<pid>`.
 pub fn pid_dir(pid: u64) -> u64 {
     (pid << 16) | PIDDIR
 }
 
-/// px45: the reference of `/proc/<pid>/fd/<n>`.
+/// pax#64: the reference of `/proc/<pid>/fd/<n>`.
 pub fn fd_entry(pid: u64, n: u64) -> u64 {
     (pid << 16) | (FDENT + n)
 }
 
-/// px45: whether reference `r` is an entry of a `/proc/<pid>/fd`, and
+/// pax#64: whether reference `r` is an entry of a `/proc/<pid>/fd`, and
 /// which descriptor.
 pub fn fd_of(r: u64) -> (bool, u64) {
     let e = entry(r)
     (e >= FDENT && e < FDENT + FDS_MAX, e - if e >= FDENT { FDENT } else { 0 })
 }
 
-/// px50: the reference of `/proc/<pid>/fdinfo/<n>`.
+/// pax#81: the reference of `/proc/<pid>/fdinfo/<n>`.
 pub fn fi_entry(pid: u64, n: u64) -> u64 {
     (pid << 16) | (FIENT + n)
 }
 
-/// px50: whether reference `r` is an entry of a `/proc/<pid>/fdinfo`,
+/// pax#81: whether reference `r` is an entry of a `/proc/<pid>/fdinfo`,
 /// and which descriptor.
 pub fn fi_of(r: u64) -> (bool, u64) {
     let e = entry(r)
     (e >= FIENT && e < FIENT + FDS_MAX, e - if e >= FIENT { FIENT } else { 0 })
 }
 
-/// px50: reference `r`'s descriptor when it is an entry of `fd/` or of
+/// pax#81: reference `r`'s descriptor when it is an entry of `fd/` or of
 /// `fdinfo/` (FDS_MAX when it is neither).
 pub fn desc_of(r: u64) -> u64 {
     let (isfd, n) = fd_of(r)
@@ -652,16 +652,16 @@ pub fn desc_of(r: u64) -> u64 {
     if isfi { m } else { FDS_MAX }
 }
 
-/// px50: the reference of `/proc/<pid>/fd` (`which` 0) or `fdinfo` (1).
+/// pax#81: the reference of `/proc/<pid>/fd` (`which` 0) or `fdinfo` (1).
 pub fn fd_dir(pid: u64, which: u64) -> u64 {
     (pid << 16) | if which == 0 { PFD } else { PFDINFO }
 }
 
-/// px45: whether reference `r` is what Linux guards beyond its mode
+/// pax#64: whether reference `r` is what Linux guards beyond its mode
 /// (`proc_pid_environ(5)`, `proc_pid_fd(5)`; `ptrace(2)`'s access mode,
 /// read with the file-system ids): a process's `environ` (its own's
 /// too: `/proc/self/environ`) and its `fd/`. kernel/files asks
-/// `may_read_of` of them. px50: and `fdinfo/` and its entries (a 0555
+/// `may_read_of` of them. pax#81: and `fdinfo/` and its entries (a 0555
 /// directory and 0444 files, guarded all the same: measured).
 pub fn guarded(r: u64) -> bool {
     if entry(r) == PMEM || entry(r) == TMEM { return true }
@@ -670,7 +670,7 @@ pub fn guarded(r: u64) -> bool {
     e == PENVIRON || e == SENVIRON || e == PFD || e == PFDINFO || isfi
 }
 
-/// px45: record where a new program's strings are (kernel/process, at
+/// pax#64: record where a new program's strings are (kernel/process, at
 /// `exec` and `execve`): argv's `ab` bytes from user address `at`, then
 /// envp's `eb`.
 pub fn set_args(area: u64, at: u64, ab: u64, eb: u64) {
@@ -719,12 +719,12 @@ pub fn name(e: u64) -> str {
     if e == SCMDLINE || e == PCMDLINE { return "cmdline" }
     if e == SENVIRON || e == PENVIRON { return "environ" }
     if e == PFD { return "fd" }
-    if e == PFDINFO { return "fdinfo" } // px50
+    if e == PFDINFO { return "fdinfo" } // pax#81
     if e == SSTAT || e == PSTAT { return "stat" }
-    if e == KERNEL { return "kernel" } // px55
+    if e == KERNEL { return "kernel" } // pax#98
     if e == CORE_PATTERN { return "core_pattern" }
-    if e == PTYDIR { return "pty" } // px111
-    if e == DMESG_RESTRICT { return "dmesg_restrict" } // px130
+    if e == PTYDIR { return "pty" } // pax#342
+    if e == DMESG_RESTRICT { return "dmesg_restrict" } // pax#397
     if e == PRINTK { return "printk" }
     if e == PTYNR { return "nr" }
     if e == PTYMAX { return "max" }
@@ -733,17 +733,17 @@ pub fn name(e: u64) -> str {
     if e == PROTECTED + 1 { return "protected_symlinks" }
     if e == PROTECTED + 2 { return "protected_regular" }
     if e == PROTECTED + 3 { return "protected_fifos" }
-    if e == PARTITIONS { return "partitions" } // px66
-    if e == PAXBOOT { return "pax-boot" } // px118
+    if e == PARTITIONS { return "partitions" } // pax#138
+    if e == PAXBOOT { return "pax-boot" } // pax#344
     if e == PAXBOOTLOG { return "pax-bootlog" }
-    if e == PAXLAT { return "pax-latency" } // px131
-    if e == PAXRAND { return "pax-random" } // dw02
+    if e == PAXLAT { return "pax-latency" } // pax#399
+    if e == PAXRAND { return "pax-random" } // pax#407
     if e == PAXCPUS { return "pax-cpus" }
-    if e == PAXSEC { return "pax-security" } // px146
+    if e == PAXSEC { return "pax-security" } // pax#439
     if e == CMDLINE { return "cmdline" }
-    if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
+    if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // pax#149
     if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
-    if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
+    if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // pax#168
     if e == SYSCLASS { return "class" }
     if e == BATTR + A_DEV { return "dev" }
     if e == BATTR + A_SIZE { return "size" }
@@ -752,7 +752,7 @@ pub fn name(e: u64) -> str {
     if e == BATTR + A_START { return "start" }
     if e == BATTR + A_PARTITION { return "partition" }
     if e == BIDENT { return "device" }
-    if e == PROCFSDIR { return "fs" } // px162
+    if e == PROCFSDIR { return "fs" } // pax#479
     if e == JBD2 { return "jbd2" }
     if e == SYSDEV { return "dev" }
     if e == SYSDEVBLOCK { return "block" }
@@ -772,7 +772,7 @@ fn digits(v: u64) -> u64 {
     n
 }
 
-/// px162: the ASCII digit `i` (from the most significant) of `v`.
+/// pax#479: the ASCII digit `i` (from the most significant) of `v`.
 fn digit_at(v: u64, i: u64) -> u64 {
     var d: u64 = 1
     var k = digits(v) - 1 - i
@@ -783,18 +783,18 @@ fn digit_at(v: u64, i: u64) -> u64 {
     48 + (v / d) % 10
 }
 
-/// px162: JVOL's journal inode (0 once the journal is no longer live).
+/// pax#479: JVOL's journal inode (0 once the journal is no longer live).
 fn jvol_ino(d: u64) -> u64 {
     let v = volume.live_journal_on(d)
     if v == volume.VOLS { 0 } else { volume.journal_inode(v) }
 }
 
-/// px162: the length of DEVLINK's target, `../../class/block/<name>`.
+/// pax#479: the length of DEVLINK's target, `../../class/block/<name>`.
 pub fn link_len(r: u64) -> u64 {
     18 + block.name_len(dev_of(r))
 }
 
-/// px162: byte `i` of DEVLINK's target.
+/// pax#479: byte `i` of DEVLINK's target.
 pub fn link_byte(r: u64, i: u64) -> u64 {
     if i >= 18 { return block.name_byte(dev_of(r), i - 18) }
     var k: u64 = 0
@@ -810,18 +810,18 @@ pub fn name_len(r: u64) -> u64 {
     if entry(r) == PIDDIR { return digits(pid_of(r)) }
     if entry(r) == PTID { return digits(task_tid(r)) }
     if entry(r) == BDEV || entry(r) == CBDEV {
-        return block.name_len(dev_of(r)) // px79: the device's name
+        return block.name_len(dev_of(r)) // pax#168: the device's name
     }
     if entry(r) == JVOL {
-        return block.name_len(dev_of(r)) + 1 + digits(jvol_ino(dev_of(r))) // px162: `vda2-8`
+        return block.name_len(dev_of(r)) + 1 + digits(jvol_ino(dev_of(r))) // pax#479: `vda2-8`
     }
     if entry(r) == DEVLINK {
         let (ma, mi) = block.numbers(dev_of(r))
-        return digits(ma) + 1 + digits(mi) // px162: `254:2`
+        return digits(ma) + 1 + digits(mi) // pax#479: `254:2`
     }
     let n = desc_of(r)
     if n != FDS_MAX {
-        return digits(n) // px45; px50: fdinfo's too
+        return digits(n) // pax#64; pax#81: fdinfo's too
     }
     var n: u64 = 0
     for _b in name(entry(r)).bytes() {
@@ -833,7 +833,7 @@ pub fn name_len(r: u64) -> u64 {
 /// Byte `i` of reference `r`'s name (i < name_len(r)).
 pub fn name_byte(r: u64, i: u64) -> u64 {
     if entry(r) == BDEV || entry(r) == CBDEV {
-        return block.name_byte(dev_of(r), i) // px79
+        return block.name_byte(dev_of(r), i) // pax#168
     }
     if entry(r) == JVOL {
         let l = block.name_len(dev_of(r))
@@ -874,8 +874,8 @@ pub fn name_byte(r: u64, i: u64) -> u64 {
 pub fn parent(r: u64) -> u64 {
     let e = entry(r)
     if e == 0 || e == 7 { return ROOT }
-    if e == SYSBLOCK || e == SYSCLASS { return 7 } // px79
-    if e == PROCFSDIR { return 0 } // px162
+    if e == SYSBLOCK || e == SYSCLASS { return 7 } // pax#168
+    if e == PROCFSDIR { return 0 } // pax#479
     if e == JBD2 { return PROCFSDIR }
     if e == SYSDEV { return 7 }
     if e == SYSDEVBLOCK { return SYSDEV }
@@ -895,16 +895,16 @@ pub fn parent(r: u64) -> u64 {
     if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
     if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE { return 0 }
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
-    if e == KERNEL { return 4 } // px55
-    if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
-    if e == PTYNR || e == PTYMAX { return PTYDIR } // px111
+    if e == KERNEL { return 4 } // pax#98
+    if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // pax#397: dmesg_restrict, printk
+    if e == PTYNR || e == PTYMAX { return PTYDIR } // pax#342
     if e == NET { return 4 }
     if e == IPV4 { return NET }
     if e == UNPRIV { return IPV4 }
     let (isfd, _n) = fd_of(r)
     if isfd { return (pid_of(r) << 16) | PFD }
     let (isfi, _m) = fi_of(r)
-    if isfi { return (pid_of(r) << 16) | PFDINFO } // px50
+    if isfi { return (pid_of(r) << 16) | PFDINFO } // pax#81
     if e == PCMDLINE || e == PENVIRON || e == PFD || e == PFDINFO || e == PSTAT || e == PLIMITS || e == PMOUNTS || e == PMOUNTINFO { return pid_dir(pid_of(r)) }
     if e == 5 || e == 17 { return 4 }
     if e == 6 { return 5 }
@@ -933,30 +933,30 @@ fn gen(r: u64) -> u64 {
     if e == SCMDLINE || e == PCMDLINE { return G_CMDLINE }
     if e == SENVIRON || e == PENVIRON { return G_ENVIRON }
     if e == SSTAT || e == PSTAT { return G_STAT }
-    if e == CORE_PATTERN { return G_CORE_PATTERN } // px55
-    if e == PTYNR { return G_PTYNR } // px111
+    if e == CORE_PATTERN { return G_CORE_PATTERN } // pax#98
+    if e == PTYNR { return G_PTYNR } // pax#342
     if e == PTYMAX { return G_PTYMAX }
-    if e == DMESG_RESTRICT { return G_DMESG } // px130
+    if e == DMESG_RESTRICT { return G_DMESG } // pax#397
     if e == PRINTK { return G_PRINTK }
     if e == SLIMITS || e == PLIMITS { return G_LIMITS }
-    if e == PARTITIONS { return G_PARTITIONS } // px66
-    if e == PAXBOOT { return G_PAXBOOT } // px118
+    if e == PARTITIONS { return G_PARTITIONS } // pax#138
+    if e == PAXBOOT { return G_PAXBOOT } // pax#344
     if e == PAXBOOTLOG { return G_PAXBOOTLOG }
-    if e == PAXLAT { return G_PAXLAT } // px131
-    if e == PAXRAND { return G_PAXRAND } // dw02
+    if e == PAXLAT { return G_PAXLAT } // pax#399
+    if e == PAXRAND { return G_PAXRAND } // pax#407
     if e == PAXCPUS { return G_PAXCPUS }
-    if e == PAXSEC { return G_PAXSEC } // px146
+    if e == PAXSEC { return G_PAXSEC } // pax#439
     if e == CMDLINE { return G_KCMDLINE }
-    if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
+    if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // pax#149
     if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
     if e == MOUNTSLINK { return G_LINK }
-    if e == JINFO { return G_JBD2INFO } // px162
+    if e == JINFO { return G_JBD2INFO } // pax#479
     if e == DEVLINK { return G_DEVLINK }
-    if e >= BATTR && e < BATTR + 9 { return G_BATTR } // px79; px78's A_DSERIAL
+    if e >= BATTR && e < BATTR + 9 { return G_BATTR } // pax#168; pax#245's A_DSERIAL
     let (isfd, _n) = fd_of(r)
-    if isfd { return G_CMDLINE } // px45: not a directory (px50: a link kernel/files follows; never opened itself)
+    if isfd { return G_CMDLINE } // pax#64: not a directory (pax#81: a link kernel/files follows; never opened itself)
     let (isfi, _m) = fi_of(r)
-    if isfi { return G_FDINFO } // px50
+    if isfi { return G_FDINFO } // pax#81
     if e == 3 { return G_CGROUP }
     if e == 6 { return G_OVERCOMMIT }
     if e == 10 { return G_CONTROLLERS }
@@ -977,33 +977,33 @@ pub fn mode(r: u64) -> u64 {
     if e == PTASK || e == PTID { return S_IFDIR | 0x16d } // 0555
     let (isfd, _n) = fd_of(r)
     if isfd {
-        return 0xa000 | 0x1c0 // px45: S_IFLNK 0700, as Linux lists a descriptor
+        return 0xa000 | 0x1c0 // pax#64: S_IFLNK 0700, as Linux lists a descriptor
     }
     if e == MOUNTSLINK || e == DEVLINK {
-        return 0xa000 | 0x1ff // px67: /proc/mounts, S_IFLNK 0777 (measured); px162: /sys/dev/block's links
+        return 0xa000 | 0x1ff // pax#149: /proc/mounts, S_IFLNK 0777 (measured); pax#479: /sys/dev/block's links
     }
     if is_dir(r) {
         if e == PFD {
-            return S_IFDIR | 0x140 // px45: 0500 (measured)
+            return S_IFDIR | 0x140 // pax#64: 0500 (measured)
         }
         if e == PFDINFO {
-            return S_IFDIR | 0x16d // px50: 0555 (measured)
+            return S_IFDIR | 0x16d // pax#81: 0555 (measured)
         }
         if e <= 7 || e == 17 || e == 19 || e == NET || e == IPV4 || e == PIDDIR || e == KERNEL || e == PTYDIR || e == PROCFSDIR || e == JBD2 || e == JVOL {
-            return S_IFDIR | 0x16d // 0555: /proc, /proc/self, /proc/sys, /proc/sys/vm, /sys; px45: /proc/sys/net, its ipv4; px55: /proc/sys/kernel
+            return S_IFDIR | 0x16d // 0555: /proc, /proc/self, /proc/sys, /proc/sys/vm, /sys; pax#64: /proc/sys/net, its ipv4; pax#98: /proc/sys/kernel
         }
         return S_IFDIR | 0x1ed // 0755
     }
     if e == PENVIRON || e == SENVIRON || e == PAXBOOTLOG {
-        return S_IFREG | 0x100 // px45: 0400 (measured); px118: the previous boot's console, root's alone
+        return S_IFREG | 0x100 // pax#64: 0400 (measured); pax#344: the previous boot's console, root's alone
     }
     if e == 6 || e == 11 || e == 21 || e == PSETGROUPS || e == UNPRIV || (e >= PROTECTED && e < PROTECTED + 4) || e == CORE_PATTERN || e == PTYMAX || e == DMESG_RESTRICT || e == PRINTK {
-        return S_IFREG | 0x1a4 // 0644: overcommit_memory, cpu.max, setgroups, px44's protected settings, px45's port setting, px55's core_pattern (measured); px130's dmesg_restrict and printk
+        return S_IFREG | 0x1a4 // 0644: overcommit_memory, cpu.max, setgroups, pax#61's protected settings, pax#64's port setting, pax#98's core_pattern (measured); pax#397's dmesg_restrict and printk
     }
     S_IFREG | 0x124 // 0444
 }
 
-/// px42: reference `r`'s owner (`which` 0) or group (1), given the
+/// pax#57: reference `r`'s owner (`which` 0) or group (1), given the
 /// area of the process it is about (the reader's for `/proc/self`).
 /// Measured on Linux 7.2.8 (`own`'s `proc` rows): `/proc/<pid>` itself
 /// is the process's effective user and group, dumpable or not; the
@@ -1019,19 +1019,19 @@ pub fn owner(r: u64, area: u64, which: int) -> u64 {
     if e != 1 && e != PIDDIR && e != PFDINFO && !per {
         return 0
     }
-    // px50 (measured): `fd/` is root's while the process is not
+    // pax#81 (measured): `fd/` is root's while the process is not
     // dumpable, but a zombie's is still its ids; `fdinfo/` is always
     // its ids; their entries follow the files' rule.
     if e == PFD && cred.dumpable(area) != 1 {
         return 0
     }
     if per && e != PFD && (cred.dumpable(area) != 1 || gone(r)) {
-        return 0 // px45: a zombie's files are root's too (measured), the directory its ids
+        return 0 // pax#64: a zombie's files are root's too (measured), the directory its ids
     }
     if which == 0 { cred.uid(area, cred.EFFECTIVE) } else { cred.gid(area, cred.EFFECTIVE) }
 }
 
-/// px45: whether reference `r` is a file of a process that has ended
+/// pax#64: whether reference `r` is a file of a process that has ended
 /// and is not yet reaped (a zombie: its memory is gone; Linux answers a
 /// read of its `environ` -ESRCH, and its `cmdline` is empty).
 pub fn gone(r: u64) -> bool {
@@ -1047,34 +1047,34 @@ pub fn gone(r: u64) -> bool {
 /// and cgroupfs's files (measured), 0 for a directory.
 pub fn size(r: u64) -> u64 {
     if entry(r) == MOUNTSLINK {
-        return 11 // px67: `self/mounts`, a link's target's length (measured)
+        return 11 // pax#149: `self/mounts`, a link's target's length (measured)
     }
     if entry(r) == DEVLINK {
-        return link_len(r) // px162
+        return link_len(r) // pax#479
     }
-    if entry(r) == 15 || gen(r) == G_BATTR { 4096 } else { 0 } // px79: a block device's attribute too
+    if entry(r) == 15 || gen(r) == G_BATTR { 4096 } else { 0 } // pax#168: a block device's attribute too
 }
 
 /// Which file system reference `r` is in: 0 `/proc`, 1 `/sys`.
 pub fn fs(r: u64) -> u64 {
     let e = entry(r)
     if e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == BDEV || e == CBDEV || e == BIDENT || (e >= BATTR && e < BATTR + 9) {
-        return 1 // px79: /sys's
+        return 1 // pax#168: /sys's
     }
-    if e == SYSDEV || e == SYSDEVBLOCK || e == DEVLINK { return 1 } // px162
+    if e == SYSDEV || e == SYSDEVBLOCK || e == DEVLINK { return 1 } // pax#479
     if e == PROCFSDIR || e == JBD2 || e == JVOL || e == JINFO { return 0 }
-    if e <= 6 || e >= 16 { 0 } else { 1 } // px45's entries (26 and up) are /proc's
+    if e <= 6 || e >= 16 { 0 } else { 1 } // pax#64's entries (26 and up) are /proc's
 }
 
 /// The `k`th reference (from 0) that sits in `d` (a reference, or
-/// ROOT), or NONE past the last. px25: `/proc` lists its fixed names,
+/// ROOT), or NONE past the last. pax#40: `/proc` lists its fixed names,
 /// then each process's number in increasing order; `/proc/<pid>` its
-/// `status` and (px39) its `setgroups`.
+/// `status` and (pax#52) its `setgroups`.
 pub fn child_at(d: u64, k: u64) -> u64 {
     var seen: u64 = 0
     if d != ROOT && entry(d) == PTASK {
         var sl: u64 = 0
-        while sl < sched.top() { // px126: the slots in use, not the table
+        while sl < sched.top() { // pax#361: the slots in use, not the table
             if sched.thread_tid(sl, pid_of(d)) != 0 {
                 if seen == k { return (pid_of(d) << 16) | ((sl + 1) << 40) | PTID }
                 seen += 1
@@ -1087,7 +1087,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         if task_tid(d) == 0 { return NONE }
         return if k == 0 { (d & !EMASK) | TMEM } else if k == 1 { (d & !EMASK) | TSTATUS } else { NONE }
     }
-    // px162: the live journals, a live journal's info, every device's numbers
+    // pax#479: the live journals, a live journal's info, every device's numbers
     if d != ROOT && entry(d) == JBD2 {
         let b = volume.live_journal_dev(k)
         return if b == block.DEVS { NONE } else { dev_ref(b, JVOL) }
@@ -1099,7 +1099,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         let b = block.nth_dev(k)
         return if b == block.DEVS { NONE } else { dev_ref(b, DEVLINK) }
     }
-    // px79: the block devices' directories, counted from kernel/block
+    // pax#168: the block devices' directories, counted from kernel/block
     if d != ROOT && entry(d) == SYSBLOCK {
         return if k < block.disks() { dev_ref(k * block.DPD, BDEV) } else { NONE }
     }
@@ -1139,7 +1139,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         return NONE
     }
     if d != ROOT && entry(d) == PIDDIR {
-        // px45: status, setgroups, cmdline, environ, fd (kernel/files lists fd's own); px48: stat; px50: fdinfo; px55: limits
+        // pax#64: status, setgroups, cmdline, environ, fd (kernel/files lists fd's own); pax#72: stat; pax#81: fdinfo; pax#98: limits
         let e = if k == 0 { PSTATUS } else if k == 1 { PSETGROUPS } else if k == 2 { PCMDLINE } else if k == 3 { PENVIRON } else if k == 4 { PFD } else if k == 5 { PSTAT } else if k == 6 { PFDINFO } else if k == 7 { PLIMITS } else if k == 8 { PMOUNTS } else if k == 9 { PMOUNTINFO } else if k == 10 { PMEM } else if k == 11 { PTASK } else { NONE }
         return if e == NONE { NONE } else { (pid_of(d) << 16) | e }
     }
@@ -1154,13 +1154,13 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         e += 1
     }
     if d == 1 {
-        // px48: /proc/self/stat, after the others; px50: then its fd and
-        // fdinfo, the reader's own (`/proc/<pid>`'s); px55: then limits.
+        // pax#72: /proc/self/stat, after the others; pax#81: then its fd and
+        // fdinfo, the reader's own (`/proc/<pid>`'s); pax#98: then limits.
         if seen == k { return SSTAT }
         if seen + 1 == k { return fd_dir(sched.self_pid(), 0) }
         if seen + 2 == k { return fd_dir(sched.self_pid(), 1) }
         if seen + 3 == k { return SLIMITS }
-        if seen + 4 == k { return SMOUNTS } // px67
+        if seen + 4 == k { return SMOUNTS } // pax#149
         if seen + 5 == k { return SMOUNTINFO }
         if seen + 6 == k { return (sched.self_pid() << 16) | PMEM }
         if seen + 7 == k { return (sched.self_pid() << 16) | PTASK }
@@ -1180,7 +1180,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
     NONE
 }
 
-/// px162: `/proc/fs/jbd2/<device>-<inode>/info`'s text at `base`: its
+/// pax#479: `/proc/fs/jbd2/<device>-<inode>/info`'s text at `base`: its
 /// length. PAX's own lines (not jbd2's statistics), one fact a line:
 ///
 ///     state live|gone          live while kernel/ext2's journal_live holds
@@ -1217,7 +1217,7 @@ fn jbd2info(base: u64, r: u64) -> u64 {
     put_s(base, n, if volume.journal_book(v, 0) == 1 { " commit\n" } else { " commits\n" })
 }
 
-/// dw02: `/proc/pax-random`'s text at `base`: its length. One fact a line,
+/// pax#407: `/proc/pax-random`'s text at `base`: its length. One fact a line,
 /// a word and its value (kernel/random):
 ///
 ///     ready yes|no          whether flags 0, GRND_RANDOM, GRND_NONBLOCK and
@@ -1284,8 +1284,8 @@ fn cmdline(base: u64) -> u64 {
 }
 
 /// Available firmware processors are distinct from the one active processor.
-/// px161: then the processors that entered PAX (`started`) and those parked
-/// idle (`idle`); px166: whether the heap was started (`heap-started 0|1`,
+/// pax#484: then the processors that entered PAX (`started`) and those parked
+/// idle (`idle`); pax#548: whether the heap was started (`heap-started 0|1`,
 /// kernel/heap's `is_up`), the signal counts (`signals set S merged M taken
 /// T slept-with-one-pending P`); and a line a processor, by kernel/smp's index:
 ///   cpu 0 apic A boot current pid P|kernel|idle ticks T user U resched R kthreads K tlb S nmis N
@@ -1294,7 +1294,7 @@ fn cmdline(base: u64) -> u64 {
 ///   cpu I apic A stopped cause C rip 0x<R>   (kernel/percpu's `stop`)
 ///   cpu I apic A never entered               (released, never idle)
 ///   cpu I apic A parked                      (`nosmp`, past 64, no memory)
-/// px166: `active` is the processors that run threads (kernel/smp's
+/// pax#548: `active` is the processors that run threads (kernel/smp's
 /// `active`: every started processor, or CPU 0 and those under
 /// `pax.cpus=N`), each on a `boot` or
 /// `runs` line: what it runs (`pid` the thread's id, gettid's; `kernel` a
@@ -1323,12 +1323,12 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, smp.started())
     n = put_s(base, n, "\nidle ")
     n = put_dec(base, n, smp.idle_count())
-    // px166: whether the kernel's heap was started. The console kernel starts
+    // pax#548: whether the kernel's heap was started. The console kernel starts
     // none, so the runtime can allocate nothing on any processor, locked or
     // not, and an allocation panics by name (tests/mpx6-smp's SMP-NOHEAP).
     n = put_s(base, n, "\nheap-started ")
     n = put_dec(base, n, if heap.is_up() { 1 } else { 0 })
-    // px166: the signal counts (kernel/sched's `signal_counts`), for
+    // pax#548: the signal counts (kernel/sched's `signal_counts`), for
     // tests/mpx6-smp's sleeper: raises that set a pending bit, raises merged
     // into a signal already pending, signals taken, and sleeps entered with
     // a signal the sleeper would take pending.
@@ -1409,7 +1409,7 @@ fn paxcpus(base: u64) -> u64 {
     n
 }
 
-// --- px146: /proc/pax-security ----------------------------------------------------
+// --- pax#439: /proc/pax-security ----------------------------------------------------
 // Bits from Intel's SDM vol. 3A §2.5 (CR0.WP bit 16; CR4.UMIP 11, SMEP 20, SMAP
 // 21), §2.2.1 and vol. 4 (IA32_EFER.NXE bit 11; IA32_SPEC_CTRL 0x48, IBRS bit 0;
 // IA32_ARCH_CAPABILITIES 0x10a), vol. 2's CPUID (leaf 7 subleaf 0: EBX bits 7 SMEP
@@ -1434,7 +1434,7 @@ const SEC_PS: u64 = 0x80
 const SEC_NX: u64 = 0x8000000000000000
 const SEC_ADDR: u64 = 0x000ffffffffff000
 
-/// px146: `/proc/pax-security`'s text at `base`: its length. One `name state`
+/// pax#439: `/proc/pax-security`'s text at `base`: its length. One `name state`
 /// line a protection, in this order, made at each open:
 ///
 ///     nx on|off                 IA32_EFER.NXE
@@ -1456,7 +1456,7 @@ const SEC_ADDR: u64 = 0x000ffffffffff000
 /// `on` is the protection holding. The first eleven are measured (registers,
 /// CPUID, the live tables); the last four are the kernel's fixed policy
 /// (kernel/elf, kernel/process, kernel/vm), each held to a witness in ring 3 by
-/// tests/mpx12-security. One function a group, as `paxboot`'s (px122).
+/// tests/mpx12-security. One function a group, as `paxboot`'s (pax#367).
 fn paxsec(base: u64) -> u64 {
     var n = paxsec_cpu(base)
     n = paxsec_tables(base, n)
@@ -1464,7 +1464,7 @@ fn paxsec(base: u64) -> u64 {
     paxsec_policy(base, n)
 }
 
-/// px146: `name state` and a newline at `at`.
+/// pax#439: `name state` and a newline at `at`.
 fn sec_line(base: u64, at: u64, name: str, state: str) -> u64 {
     var n = put_s(base, at, name)
     n = put_b(base, n, 32)
@@ -1479,7 +1479,7 @@ fn on_off(v: bool) -> str {
     "off"
 }
 
-/// px146: on or off by `bit` of `reg`; absent when the CPU has no such feature.
+/// pax#439: on or off by `bit` of `reg`; absent when the CPU has no such feature.
 fn cpu_state(has: bool, reg: u64, bit: u64) -> str {
     if !has {
         return "absent"
@@ -1487,7 +1487,7 @@ fn cpu_state(has: bool, reg: u64, bit: u64) -> str {
     on_off(reg & bit != 0)
 }
 
-/// px146: CPUID leaf 7 subleaf 0's register `reg` (1 EBX, 2 ECX, 3 EDX); 0 when
+/// pax#439: CPUID leaf 7 subleaf 0's register `reg` (1 EBX, 2 ECX, 3 EDX); 0 when
 /// the CPU's highest leaf is below 7.
 fn cpuid7(reg: u64) -> u64 {
     // # Safety: CPUID reads nothing and writes only its registers.
@@ -1499,7 +1499,7 @@ fn cpuid7(reg: u64) -> u64 {
     unsafe { pax_cpuid(7, 0, reg) }
 }
 
-/// px146: nx, wp, smep, smap and umip, from EFER, CR0, CR4 and CPUID.
+/// pax#439: nx, wp, smep, smap and umip, from EFER, CR0, CR4 and CPUID.
 fn paxsec_cpu(base: u64) -> u64 {
     let cr4 = paging.cr4()
     let b = cpuid7(1)
@@ -1510,8 +1510,8 @@ fn paxsec_cpu(base: u64) -> u64 {
     sec_line(base, n, "umip", cpu_state(cpuid7(2) & SEC_ID7_UMIP != 0, cr4, SEC_CR4_UMIP))
 }
 
-/// px146: kernel-wx, kstack-guard, ist-guard and kpti, from the live tables (the
-/// reader's: a process's, whose kernel half is shared, px09).
+/// pax#439: kernel-wx, kstack-guard, ist-guard and kpti, from the live tables (the
+/// reader's: a process's, whose kernel half is shared, pax#12).
 fn paxsec_tables(base: u64, at: u64) -> u64 {
     let live = paging.live()
     var n = sec_line(base, at, "kernel-wx", on_off(sec_wx_leaves(live) == 0))
@@ -1520,7 +1520,7 @@ fn paxsec_tables(base: u64, at: u64) -> u64 {
     sec_line(base, n, "kpti", on_off(paging.kernel_half(live, sched.pml4(), 0) == 0))
 }
 
-/// px146: entry `i` of the table at physical `t`, read through the HHDM.
+/// pax#439: entry `i` of the table at physical `t`, read through the HHDM.
 fn sec_entry(t: u64, i: u64) -> u64 {
     // # Safety: `t` is a table of the live structures (CR3's PML4, or a table an
     // entry of them names: frames from kernel/frames, in the HHDM); i < 512 keeps
@@ -1528,13 +1528,13 @@ fn sec_entry(t: u64, i: u64) -> u64 {
     unsafe { ((frames.hhdm() + t + i * 8) as *u64).read_volatile() }
 }
 
-/// px146: the rights a walk carries past entry `e`: RW while every level so far
+/// pax#439: the rights a walk carries past entry `e`: RW while every level so far
 /// has it, NX once any level has it.
 fn sec_acc(acc: u64, e: u64) -> u64 {
     (acc & e & SEC_RW) | ((acc | e) & SEC_NX)
 }
 
-/// px146: 1 when rights `acc` make a leaf both writable and executable.
+/// pax#439: 1 when rights `acc` make a leaf both writable and executable.
 fn sec_bad(acc: u64) -> u64 {
     if acc & SEC_RW != 0 && acc & SEC_NX == 0 {
         return 1
@@ -1542,7 +1542,7 @@ fn sec_bad(acc: u64) -> u64 {
     0
 }
 
-/// px146: how many present leaves of the kernel half (PML4 entries 256-511) of
+/// pax#439: how many present leaves of the kernel half (PML4 entries 256-511) of
 /// the structures at `pml4` are both writable and executable.
 fn sec_wx_leaves(pml4: u64) -> u64 {
     var wx: u64 = 0
@@ -1600,9 +1600,9 @@ fn sec_wx_pt(acc: u64, t: u64) -> u64 {
     wx
 }
 
-/// px146: whether `va`'s page translates in the structures at `pml4`.
+/// pax#439: whether `va`'s page translates in the structures at `pml4`.
 fn sec_mapped(pml4: u64, va: u64) -> bool {
-    let (w, saved, go) = sched.mm_take_live(pml4) // px166 (stage 3a, unit 2): under the space's mm word
+    let (w, saved, go) = sched.mm_take_live(pml4) // pax#589 (stage 3a, unit 2): under the space's mm word
     var pa: u64 = 0
     if go {
         pa = paging.translate(pml4, va & !(PAGE - 1)) else 0
@@ -1611,7 +1611,7 @@ fn sec_mapped(pml4: u64, va: u64) -> bool {
     pa != 0
 }
 
-/// px146: whether the reading thread's kernel stack is mapped with every page of
+/// pax#439: whether the reading thread's kernel stack is mapped with every page of
 /// its guard below it unmapped (kernel/sched: 48 KiB never mapped under 16 KiB).
 fn sec_kstack_guarded(pml4: u64) -> bool {
     let id = sched.self_id()
@@ -1630,7 +1630,7 @@ fn sec_kstack_guarded(pml4: u64) -> bool {
     true
 }
 
-/// px146: whether each of boot/isr.S's four IST stacks has an unmapped page
+/// pax#439: whether each of boot/isr.S's four IST stacks has an unmapped page
 /// below its lowest byte, so an overflow faults instead of writing what lies there.
 fn sec_ist_guarded(pml4: u64) -> bool {
     // # Safety: link-time addresses; nothing is read.
@@ -1638,7 +1638,7 @@ fn sec_ist_guarded(pml4: u64) -> bool {
     !sec_mapped(pml4, a - 1) && !sec_mapped(pml4, b - 1) && !sec_mapped(pml4, c - 1) && !sec_mapped(pml4, d - 1)
 }
 
-/// px146: ibrs and arch-capabilities, read only where CPUID says the MSR exists.
+/// pax#439: ibrs and arch-capabilities, read only where CPUID says the MSR exists.
 fn paxsec_spec(base: u64, at: u64) -> u64 {
     let d = cpuid7(3)
     var n = sec_line(base, at, "ibrs", sec_ibrs(d))
@@ -1654,7 +1654,7 @@ fn paxsec_spec(base: u64, at: u64) -> u64 {
     put_b(base, n, 10)
 }
 
-/// px146: IA32_SPEC_CTRL.IBRS, given CPUID leaf 7's EDX `d`.
+/// pax#439: IA32_SPEC_CTRL.IBRS, given CPUID leaf 7's EDX `d`.
 fn sec_ibrs(d: u64) -> str {
     if d & SEC_ID7_IBRS == 0 {
         return "absent"
@@ -1664,7 +1664,7 @@ fn sec_ibrs(d: u64) -> str {
     on_off(v & 1 != 0)
 }
 
-/// px146: the kernel's fixed policy for ring 3: no ASLR (kernel/elf loads ET_EXEC
+/// pax#439: the kernel's fixed policy for ring 3: no ASLR (kernel/elf loads ET_EXEC
 /// at its link address; kernel/process's stack top, kernel/vm's mmap top and the
 /// break after the image never move); no user W^X (kernel/vm gives PROT_WRITE |
 /// PROT_EXEC a writable executable leaf); the stack no-execute whatever
@@ -1676,7 +1676,7 @@ fn paxsec_policy(base: u64, at: u64) -> u64 {
     sec_line(base, n, "null-page", "on")
 }
 
-/// px131: `/proc/pax-latency`'s text at `base`: its length; then
+/// pax#399: `/proc/pax-latency`'s text at `base`: its length; then
 /// kernel/latency's window starts again. Microseconds against
 /// kernel/clock; `since the last read` is since the last open.
 ///
@@ -1720,7 +1720,7 @@ fn paxlat(base: u64) -> u64 {
     n
 }
 
-/// px131: one `irqoff` line.
+/// pax#399: one `irqoff` line.
 fn paxlat_irq(base: u64, at: u64, per: u64, c: u64, rip: u64, tag: u64, nr: u64, tail: str) -> u64 {
     var n = put_s(base, at, "irqoff ")
     n = put_dec(base, n, latency.us(c, per))
@@ -1734,7 +1734,7 @@ fn paxlat_irq(base: u64, at: u64, per: u64, c: u64, rip: u64, tag: u64, nr: u64,
     put_s(base, n, tail)
 }
 
-/// px131: one `schedgap` line.
+/// pax#399: one `schedgap` line.
 fn paxlat_gap(base: u64, at: u64, per: u64, c: u64, who: u64, v: u64, tail: str) -> u64 {
     var n = put_s(base, at, "schedgap ")
     n = put_dec(base, n, latency.us(c, per))
@@ -1746,7 +1746,7 @@ fn paxlat_gap(base: u64, at: u64, per: u64, c: u64, who: u64, v: u64, tail: str)
     put_s(base, n, tail)
 }
 
-/// px131: the two `ticks` lines and `intervals`.
+/// pax#399: the two `ticks` lines and `intervals`.
 fn paxlat_ticks(base: u64, at: u64) -> u64 {
     let (d0, e0, d1, e1) = latency.ticks()
     var n = put_s(base, at, "ticks ")
@@ -1762,7 +1762,7 @@ fn paxlat_ticks(base: u64, at: u64) -> u64 {
     put_b(base, n, 10)
 }
 
-/// px131: the histogram, a line for each power of two of cycles with an
+/// pax#399: the histogram, a line for each power of two of cycles with an
 /// interval in it (its lower bound in microseconds).
 fn paxlat_hist(base: u64, at: u64, per: u64) -> u64 {
     var n = at
@@ -1781,7 +1781,7 @@ fn paxlat_hist(base: u64, at: u64, per: u64) -> u64 {
     n
 }
 
-/// px131: the longest since the last read for each system call, vector
+/// pax#399: the longest since the last read for each system call, vector
 /// and thread slot that had one.
 fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
     var n = at
@@ -1824,7 +1824,7 @@ fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
     n
 }
 
-/// px118: `/proc/pax-boot`'s text at `base`: its length. One fact a
+/// pax#344: `/proc/pax-boot`'s text at `base`: its length. One fact a
 /// line, a word and its values, for the boot's first program
 /// (user/bootlog) and a person:
 ///
@@ -1841,7 +1841,7 @@ fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
 ///     prevscreen <drawn|refused|not drawn|none>
 ///     serial <absent|present> tty <mirrored|log> dropped <n>
 ///
-/// (px129: `serial` says whether COM1 answered, whether programs' terminal
+/// (pax#416: `serial` says whether COM1 answered, whether programs' terminal
 /// output goes to it (`log`: `pax.serial=log`, the kernel's own lines only)
 /// and the bytes its transmit ring refused, full, since boot.)
 ///
@@ -1849,7 +1849,7 @@ fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
 /// handed, with ` model <m>` when it is not RGB and ` (the first of <n>)`
 /// when it handed more).
 fn paxboot(base: u64) -> u64 {
-    // px122: one function a group of lines, as kernel/tcp's and kernel/block's reports
+    // pax#367: one function a group of lines, as kernel/tcp's and kernel/block's reports
     // are: the release tier inlines put_dec's and put_s's loops at every call, and its
     // range pass costs the square of one function's branches.
     var n = paxboot_this(base)
@@ -1863,7 +1863,7 @@ fn paxboot(base: u64) -> u64 {
     put_b(base, n, 10)
 }
 
-/// px118: `boot`, `stage`, `cmos` and `found`, from the start of the text.
+/// pax#344: `boot`, `stage`, `cmos` and `found`, from the start of the text.
 fn paxboot_this(base: u64) -> u64 {
     let (b, l) = bootmark.this_boot()
     var n = put_s(base, 0, "boot ")
@@ -1880,7 +1880,7 @@ fn paxboot_this(base: u64) -> u64 {
     put_hex16(base, n, bootmark.cmos_found())
 }
 
-/// px118: `previous`, `from` and `stages` at `at`.
+/// pax#344: `previous`, `from` and `stages` at `at`.
 fn paxboot_previous(base: u64, at: u64, pb: u64, pl: u64, ps: u64, from: u64) -> u64 {
     if from == 0 {
         return put_s(base, at, "\nprevious none\nfrom none\nstages none")
@@ -1901,7 +1901,7 @@ fn paxboot_previous(base: u64, at: u64, pb: u64, pl: u64, ps: u64, from: u64) ->
     n
 }
 
-/// px118: `log` at `at`.
+/// pax#344: `log` at `at`.
 fn paxboot_log(base: u64, at: u64) -> u64 {
     let n = put_s(base, at, "\nlog ")
     let st = bootlog.prev_state()
@@ -1914,14 +1914,14 @@ fn paxboot_log(base: u64, at: u64) -> u64 {
     put_s(base, n, if st == bootlog.NO_AREA { "no-area" } else { "none" })
 }
 
-/// px129: `serial` at `at` (kernel/serial).
+/// pax#416: `serial` at `at` (kernel/serial).
 fn paxboot_serial(base: u64, at: u64) -> u64 {
     var n = put_s(base, at, if serial.available() { "\nserial present tty " } else { "\nserial absent tty " })
     n = put_s(base, n, if serial.tty_mirrored() { "mirrored dropped " } else { "log dropped " })
     put_dec(base, n, serial.dropped())
 }
 
-/// px118: `screen` and `prevscreen` at `at`.
+/// pax#344: `screen` and `prevscreen` at `at`.
 fn paxboot_screen(base: u64, at: u64, from: u64) -> u64 {
     var n = put_s(base, at, "\nscreen ")
     let sc = bootmark.screen()
@@ -1936,7 +1936,7 @@ fn paxboot_screen(base: u64, at: u64, from: u64) -> u64 {
     put_s(base, n, if from == 0 { "none" } else if psc == 2 { "refused" } else if psc == 1 { "drawn" } else { "not drawn" })
 }
 
-/// px118: the framebuffer Limine handed, as kernel/bootmark's report
+/// pax#344: the framebuffer Limine handed, as kernel/bootmark's report
 /// words it.
 fn put_fb(base: u64, at: u64) -> u64 {
     if boot_info.fb_count() == 0 || boot_info.fb_address() == 0 {
@@ -1945,7 +1945,7 @@ fn put_fb(base: u64, at: u64) -> u64 {
     put_fb_tail(base, put_fb_masks(base, put_fb_size(base, at)))
 }
 
-/// px122: `<w>x<h> <bpp> bpp pitch <p>` at `at`.
+/// pax#367: `<w>x<h> <bpp> bpp pitch <p>` at `at`.
 fn put_fb_size(base: u64, at: u64) -> u64 {
     var n = put_dec(base, at, boot_info.fb_width())
     n = put_b(base, n, 120)
@@ -1956,7 +1956,7 @@ fn put_fb_size(base: u64, at: u64) -> u64 {
     put_dec(base, n, boot_info.fb_pitch())
 }
 
-/// px122: ` rgb <r>:<rs> <g>:<gs> <b>:<bs>` at `at`.
+/// pax#367: ` rgb <r>:<rs> <g>:<gs> <b>:<bs>` at `at`.
 fn put_fb_masks(base: u64, at: u64) -> u64 {
     var n = put_s(base, at, " rgb")
     var m: u64 = 0
@@ -1970,7 +1970,7 @@ fn put_fb_masks(base: u64, at: u64) -> u64 {
     n
 }
 
-/// px122: ` at 0x<physical>`, then ` model <m>` and ` (the first of <n>)` when they apply, at `at`.
+/// pax#367: ` at 0x<physical>`, then ` model <m>` and ` (the first of <n>)` when they apply, at `at`.
 fn put_fb_tail(base: u64, at: u64) -> u64 {
     var n = put_s(base, at, " at 0x")
     n = put_hex_w(base, n, bootmark.fb_physical(), 0)
@@ -1986,7 +1986,7 @@ fn put_fb_tail(base: u64, at: u64) -> u64 {
     n
 }
 
-/// px118: bytes [off, off + k) of the previous boot's console
+/// pax#344: bytes [off, off + k) of the previous boot's console
 /// (`/proc/pax-bootlog`) written at `va`; the count written.
 pub fn bootlog_slice(va: u64, off: u64, k: u64) -> u64 {
     let len = bootlog.prev_len()
@@ -1999,7 +1999,7 @@ pub fn bootlog_slice(va: u64, off: u64, k: u64) -> u64 {
     i
 }
 
-/// px79: a block device's attribute file's text at `base`: its length
+/// pax#168: a block device's attribute file's text at `base`: its length
 /// (kernel/block's facts, the guest's format: one value and a newline).
 fn battr(base: u64, r: u64) -> u64 {
     let d = dev_of(r)
@@ -2022,7 +2022,7 @@ fn battr(base: u64, r: u64) -> u64 {
     } else if a == A_RO {
         n = put_dec(base, 0, if block.flags(d) & block.F_RO != 0 { 1 } else { 0 })
     } else if a == A_REMOVABLE {
-        n = put_dec(base, 0, block.removable(d)) // px78: a USB disk's RMB bit
+        n = put_dec(base, 0, block.removable(d)) // pax#245: a USB disk's RMB bit
     } else if a == A_START {
         n = put_dec(base, 0, block.start_of(d))
     } else {
@@ -2031,12 +2031,12 @@ fn battr(base: u64, r: u64) -> u64 {
     put_b(base, n, 10)
 }
 
-/// px50: `fdinfo/N`'s text (`proc_pid_fdinfo(5)`, measured on Linux
+/// pax#81: `fdinfo/N`'s text (`proc_pid_fdinfo(5)`, measured on Linux
 /// 7.2.8) into a new frame: `pos:\t`, `flags:\t0` and the flags in
 /// octal, `mnt_id:\t`, `ino:\t`, each a line; then for an eventfd
 /// (`kind` 1) `eventfd-count: ` the counter in hexadecimal sixteen wide,
 /// `eventfd-id: ` `id` and `eventfd-semaphore: ` 1 for a semaphore
-/// (`sem`, px52), else 0; for an AF_UNIX socket (`kind` 2) `scm_fds: 0`.
+/// (`sem`, pax#87), else 0; for an AF_UNIX socket (`kind` 2) `scm_fds: 0`.
 /// (the frame, its length), or (0, 0) with no frame free.
 pub fn fdinfo(pos: u64, flags: u64, mnt: u64, ino: u64, kind: u64, count: u64, id: u64, sem: bool) -> (u64, u64) {
     let pa = frames.alloc() else 0
@@ -2062,7 +2062,7 @@ pub fn fdinfo(pos: u64, flags: u64, mnt: u64, ino: u64, kind: u64, count: u64, i
     (pa, k)
 }
 
-/// px50: `v` in octal, no leading zero (but `0` itself).
+/// pax#81: `v` in octal, no leading zero (but `0` itself).
 fn put_oct(base: u64, at: u64, v: u64) -> u64 {
     var d: u64 = 1
     while v / d >= 8 {
@@ -2076,7 +2076,7 @@ fn put_oct(base: u64, at: u64, v: u64) -> u64 {
     k
 }
 
-/// px50: `v` in lowercase hexadecimal, right-aligned in `width` columns.
+/// pax#81: `v` in lowercase hexadecimal, right-aligned in `width` columns.
 fn put_hex_w(base: u64, at: u64, v: u64, width: u64) -> u64 {
     var n: u64 = 1
     while n < 16 && v >> (n * 4) != 0 {
@@ -2097,20 +2097,20 @@ fn put_hex_w(base: u64, at: u64, v: u64, width: u64) -> u64 {
     k
 }
 
-/// px48: `/proc/self/stat`'s entry (kernel/files finds it by name: it
+/// pax#72: `/proc/self/stat`'s entry (kernel/files finds it by name: it
 /// is not one of the entries below PIDDIR).
 pub fn self_stat() -> u64 {
     SSTAT
 }
 
-/// px25: the child of `d` named by a process number `v` (`/proc/<v>`),
+/// pax#40: the child of `d` named by a process number `v` (`/proc/<v>`),
 /// or NONE when no process has it.
 pub fn pid_child(d: u64, v: u64) -> u64 {
     if d != 0 {
         return NONE
     }
     if sched.proc_slot(v) == sched.SLOTS {
-        // px102: /proc/<tid> of a thread that is not a leader opens, though
+        // pax#309: /proc/<tid> of a thread that is not a leader opens, though
         // no listing names it, as on Linux; it shows that thread's files.
         let t = sched.trace_live(v)
         if t == sched.SLOTS { return NONE }
@@ -2179,7 +2179,7 @@ fn put_hex16(base: u64, at: u64, v: u64) -> u64 {
     k
 }
 
-/// px166: processor mask `m` in sysfs(5)'s list format: its runs of set bits,
+/// pax#548: processor mask `m` in sysfs(5)'s list format: its runs of set bits,
 /// `a` or `a-b`, comma-separated (`0-1,3`).
 fn put_cpu_list(base: u64, at: u64, m: u64) -> u64 {
     var k = at
@@ -2208,7 +2208,7 @@ fn put_cpu_list(base: u64, at: u64, m: u64) -> u64 {
     k
 }
 
-/// px166: processor mask `m` as proc_pid_status(5)'s `Cpus_allowed`: hex,
+/// pax#548: processor mask `m` as proc_pid_status(5)'s `Cpus_allowed`: hex,
 /// as many digits as `n` processors need (one at least), in groups of eight
 /// from the right, a comma between groups.
 fn put_cpu_mask(base: u64, at: u64, m: u64, n: u64) -> u64 {
@@ -2254,7 +2254,7 @@ fn put_mask(base: u64, at: u64, label: str, v: u64) -> u64 {
     put_b(base, k, 10)
 }
 
-/// px39: an id line, `<name>:\t<real>\t<effective>\t<saved>\t<file-system>\n`.
+/// pax#52: an id line, `<name>:\t<real>\t<effective>\t<saved>\t<file-system>\n`.
 fn put_ids(base: u64, at: u64, label: str, r: u64, e: u64, s: u64, f: u64) -> u64 {
     var k = put_s(base, at, label)
     k = put_s(base, k, ":\t")
@@ -2270,7 +2270,7 @@ fn put_ids(base: u64, at: u64, label: str, r: u64, e: u64, s: u64, f: u64) -> u6
 
 /// A thread's name, as `prctl(PR_GET_NAME)` answers it (its own when
 /// set, else its program's, at most 15 bytes): the running thread's when
-/// `s` is sched.SLOTS, else the leader's in slot `s` (px25).
+/// `s` is sched.SLOTS, else the leader's in slot `s` (pax#40).
 fn put_name(base: u64, at: u64, s: u64) -> u64 {
     let me = s == sched.SLOTS
     let w0 = if me { sched.self_name(0) } else { sched.proc_word(s, 4) }
@@ -2301,7 +2301,7 @@ fn put_name(base: u64, at: u64, s: u64) -> u64 {
     k
 }
 
-/// `/proc/self/status` (`s` sched.SLOTS) or px25's `/proc/<pid>/status`
+/// `/proc/self/status` (`s` sched.SLOTS) or pax#40's `/proc/<pid>/status`
 /// (`s` the process's leader's slot, `pid` its pid) into the frame at
 /// `base`: its length. `area` is the process's area (the signal
 /// actions), `umask` its mask, `fds` the descriptor table's size.
@@ -2320,7 +2320,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     } else if sched.trace_is_stopped(if ts != sched.SLOTS { ts } else { s }) {
         k = put_s(base, k, "\nState:\tt (tracing stop)\n")
     } else if sched.proc_word(s, 11) == 1 {
-        k = put_s(base, k, "\nState:\tT (stopped)\n") // px48
+        k = put_s(base, k, "\nState:\tT (stopped)\n") // pax#72
     } else {
         k = put_s(base, k, "\nState:\tS (sleeping)\n")
     }
@@ -2331,7 +2331,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_field(base, k, "Pid", tid)
     k = put_field(base, k, "PPid", if me { sched.self_ppid() } else { sched.proc_word(s, 0) })
     k = put_field(base, k, "TracerPid", sched.tracer_of(if me { sched.self_slot() } else if ts != sched.SLOTS { ts } else { s }))
-    // px39: who the process is (kernel/cred): real, effective, saved,
+    // pax#52: who the process is (kernel/cred): real, effective, saved,
     // file-system; then its groups, each followed by a space, and one
     // space when there is none (Linux's line, measured both ways).
     k = put_ids(base, k, "Uid", cred.uid(area, cred.REAL), cred.uid(area, cred.EFFECTIVE), cred.uid(area, cred.SAVED), cred.uid(area, cred.FS))
@@ -2351,11 +2351,11 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_b(base, k, 10)
     k = put_field(base, k, "NStgid", pid)
     k = put_field(base, k, "NSpid", tid)
-    k = put_field(base, k, "NSpgid", if me { sched.self_pgid() } else { sched.proc_word(s, 9) }) // px48: its group and session (1 and 1 before)
+    k = put_field(base, k, "NSpgid", if me { sched.self_pgid() } else { sched.proc_word(s, 9) }) // pax#72: its group and session (1 and 1 before)
     k = put_field(base, k, "NSsid", if me { sched.self_sid() } else { sched.proc_word(s, 10) })
     k = put_field(base, k, "Kthread", 0)
     let space = if me { paging.live() } else { sched.proc_word(s, 3) }
-    // px166 (stage 3a, unit 2): the space's tables walked under its mm word
+    // pax#589 (stage 3a, unit 2): the space's tables walked under its mm word
     let (mw, ms) = sched.mm_take_end(s)
     let rss = if space == 0 { 0 } else { paging.user_pages(space) * 4 }
     let pte = if space == 0 { 0 } else { paging.table_pages(space) * 4 }
@@ -2373,7 +2373,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     k = put_kb(base, k, "VmStk", 132)
     k = put_kb(base, k, "VmExe", 0)
     k = put_kb(base, k, "VmLib", 0)
-    k = put_kb(base, k, "VmPTE", pte) // px25: the page tables
+    k = put_kb(base, k, "VmPTE", pte) // pax#40: the page tables
     k = put_kb(base, k, "VmSwap", 0)
     k = put_kb(base, k, "HugetlbPages", 0)
     k = put_field(base, k, "CoreDumping", 0)
@@ -2399,7 +2399,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     }
     k = put_mask(base, k, "SigIgn", ign)
     k = put_mask(base, k, "SigCgt", cgt)
-    // px39: ruling #75 R9, in Linux's words (kernel/cred's `cap`).
+    // pax#52: no capabilities, in Linux's words (kernel/cred's `cap`).
     k = put_mask(base, k, "CapInh", cred.cap(area, 0))
     k = put_mask(base, k, "CapPrm", cred.cap(area, 1))
     k = put_mask(base, k, "CapEff", cred.cap(area, 2))
@@ -2420,7 +2420,7 @@ fn status(base: u64, s: u64, pid0: u64, area: u64, umask: u64, fds: u64, ts: u64
     put_field(base, k, "nonvoluntary_ctxt_switches", 0)
 }
 
-/// px48: a signed number (`v` as an int64).
+/// pax#72: a signed number (`v` as an int64).
 fn put_sdec(base: u64, at: u64, v: u64) -> u64 {
     if v >= 0x8000000000000000 {
         return put_dec(base, put_b(base, at, 45), (!v) + 1)
@@ -2428,16 +2428,16 @@ fn put_sdec(base: u64, at: u64, v: u64) -> u64 {
     put_dec(base, at, v)
 }
 
-/// px48: `/proc/<pid>/stat` (and `self`'s: `me`) of the process led by
+/// pax#72: `/proc/<pid>/stat` (and `self`'s: `me`) of the process led by
 /// slot `s` (`proc_pid_stat(5)`'s 52 fields in its order and format):
 /// the pid, `(comm)`, the state (R for the reader's own process, Z ended, T
 /// stopped, S otherwise: PAX keeps no finer state, as `status` says),
 /// the parent, the process group and session, the controlling
-/// terminal's number (the console's 4:64, px111's pty N's slave
+/// terminal's number (the console's 4:64, pax#342's pty N's slave
 /// 136 + N / 256 : N % 256, as `(major << 8) | minor`, 0 when none) and
 /// its foreground group (-1 when none), the thread count,
 /// the resident and virtual size, the signal sets (pending, blocked,
-/// ignored, caught), the exit signal 17 (SIGCHLD), and (px115) the start
+/// ignored, caught), the exit signal 17 (SIGCHLD), and (pax#337) the start
 /// time, the tick the process was made at (kernel/sched's `born`: clock
 /// ticks at 100 Hz from the timer's start, CLOCK_MONOTONIC's base); every
 /// field PAX does not keep (flags, faults, times, addresses, the
@@ -2459,7 +2459,7 @@ fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
     k = put_b(base, k, 32)
     k = put_dec(base, k, sched.proc_word(s, 10))
     k = put_b(base, k, 32)
-    // px111: the controlling terminal by its id: the console 4:64
+    // pax#342: the controlling terminal by its id: the console 4:64
     // (ttyS0's), pty N's slave 136 + N / 256 : N % 256
     let ct = sched.proc_word(s, 12)
     let pn = if ct >= 2 { ct - 2 } else { 0 }
@@ -2470,10 +2470,10 @@ fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
     k = put_s(base, k, " 0 0 0 0 0 0 0 0 0 20 0 ")
     k = put_dec(base, k, sched.proc_word(s, 1))
     k = put_s(base, k, " 0 ") // itrealvalue
-    k = put_dec(base, k, sched.born(area)) // px115: starttime
+    k = put_dec(base, k, sched.born(area)) // pax#337: starttime
     k = put_b(base, k, 32)
     let space = if me { paging.live() } else { sched.proc_word(s, 3) }
-    let (mw, ms) = sched.mm_take_end(s) // px166 (stage 3a, unit 2): as `status`
+    let (mw, ms) = sched.mm_take_end(s) // pax#589 (stage 3a, unit 2): as `status`
     let pages = if space == 0 { 0 } else { paging.user_pages(space) }
     sched.mm_give(mw, ms)
     k = put_dec(base, k, pages * PAGE)
@@ -2507,7 +2507,7 @@ fn stat(base: u64, s: u64, me: bool, area: u64) -> u64 {
     put_s(base, k, " 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n")
 }
 
-/// px55: `s` and blanks to `w` columns (none when `s` is as long).
+/// pax#98: `s` and blanks to `w` columns (none when `s` is as long).
 fn put_pad(base: u64, at: u64, s: str, w: u64) -> u64 {
     var k = put_s(base, at, s)
     var n: u64 = 0
@@ -2521,7 +2521,7 @@ fn put_pad(base: u64, at: u64, s: str, w: u64) -> u64 {
     k
 }
 
-/// px55: a limit's value (`unlimited` for RLIM_INFINITY, else the
+/// pax#98: a limit's value (`unlimited` for RLIM_INFINITY, else the
 /// number) and blanks to `w` columns.
 fn put_limit(base: u64, at: u64, v: u64, w: u64) -> u64 {
     if v == RLIM_INFINITY {
@@ -2536,7 +2536,7 @@ fn put_limit(base: u64, at: u64, v: u64, w: u64) -> u64 {
     k
 }
 
-/// px55 (pax#94): `/proc/<pid>/limits` (`proc(5)`; Linux 7.2.8's layout,
+/// pax#98 (pax#94): `/proc/<pid>/limits` (`proc(5)`; Linux 7.2.8's layout,
 /// measured): the header, then each limit's name in 25 columns and a
 /// blank, its soft and hard values each in 20 and a blank, its units in
 /// 10 (nothing where it has none); `fds` the descriptor table's size.
@@ -2561,14 +2561,14 @@ fn limits(base: u64, fds: u64) -> u64 {
     k
 }
 
-/// px25: `/proc/meminfo`'s three lines (frames as kB).
+/// pax#40: `/proc/meminfo`'s three lines (frames as kB).
 fn meminfo(base: u64) -> u64 {
     var k = put_kb(base, 0, "MemTotal", frames.usable() * 4)
     k = put_kb(base, k, "MemFree", frames.free_count() * 4)
     put_kb(base, k, "MemAvailable", frames.free_count() * 4)
 }
 
-/// px25: `/proc/net/sockstat`, Linux's lines for the families PAX has.
+/// pax#40: `/proc/net/sockstat`, Linux's lines for the families PAX has.
 fn sockstat(base: u64) -> u64 {
     var k = put_s(base, 0, "sockets: used ")
     k = put_dec(base, k, unix.live())
@@ -2587,7 +2587,7 @@ fn sockstat(base: u64) -> u64 {
     put_s(base, k, " mem 0\n")
 }
 
-/// px45: a process's argument (`which` 0) or environment (1) strings
+/// pax#64: a process's argument (`which` 0) or environment (1) strings
 /// (`proc_pid_cmdline(5)`, `proc_pid_environ(5)`), as they are now in its
 /// memory (the address space `space`; 0 for a zombie, whose memory is
 /// gone: nothing), NULs included, at most a page (named: Linux gives
@@ -2615,7 +2615,7 @@ fn strings(base: u64, area: u64, which: int, space: u64) -> u64 {
 /// Make reference `r`'s text in a fresh frame: (its physical address,
 /// the text's length), or (0, 0) when no frame is free (the open is
 /// then -ENOMEM), or (0, 1) when `/proc/<pid>`'s process has gone (the
-/// open is -ENOENT). `area`, `umask` and `fds` are `status`'s (px25:
+/// open is -ENOENT). `area`, `umask` and `fds` are `status`'s (pax#40:
 /// the named process's for `/proc/<pid>/status`); `files` the open
 /// files in use and `files_max` the table's size, for `file-nr`.
 pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64) -> (u64, u64) {
@@ -2649,53 +2649,53 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
     } else if g == G_SOCKSTAT {
         n = sockstat(base)
     } else if g == G_SETGROUPS {
-        n = put_s(base, 0, "allow\n") // px39: no user namespace: `setgroups` is never switched off
+        n = put_s(base, 0, "allow\n") // pax#52: no user namespace: `setgroups` is never switched off
     } else if g == G_CGROUP {
         n = put_s(base, 0, "0::/\n")
     } else if g == G_OVERCOMMIT {
         n = put_s(base, 0, "0\n")
     } else if g == G_PROTECTED {
-        n = put_s(base, 0, "1\n") // px44: R7, on and fixed
+        n = put_s(base, 0, "1\n") // pax#61: R7, on and fixed
     } else if g == G_UNPRIV {
-        n = put_s(base, 0, "1024\n") // px45: kernel/socket's UNPRIVILEGED_PORT_START, fixed
+        n = put_s(base, 0, "1024\n") // pax#64: kernel/socket's UNPRIVILEGED_PORT_START, fixed
     } else if g == G_CMDLINE || g == G_ENVIRON {
         n = strings(base, area, if g == G_CMDLINE { 0 } else { 1 }, if slot == sched.SLOTS { paging.live() } else { sched.proc_word(slot, 3) })
     } else if g == G_LIMITS {
-        n = limits(base, fds) // px55: every process's are PAX's one table
+        n = limits(base, fds) // pax#98: every process's are PAX's one table
     } else if g == G_PARTITIONS {
-        // px66: the length only; kernel/files makes each read's bytes
+        // pax#138: the length only; kernel/files makes each read's bytes
         // (`block.partitions_slice`) in this frame.
         n = block.partitions_len()
     } else if g == G_BATTR {
-        n = battr(base, r) // px79
+        n = battr(base, r) // pax#168
     } else if g == G_JBD2INFO {
-        n = jbd2info(base, r) // px162
+        n = jbd2info(base, r) // pax#479
     } else if g == G_PAXBOOT {
-        n = paxboot(base) // px118
+        n = paxboot(base) // pax#344
     } else if g == G_PAXBOOTLOG {
-        n = bootlog.prev_len() // px118: the length only; kernel/files makes each read's bytes
+        n = bootlog.prev_len() // pax#344: the length only; kernel/files makes each read's bytes
     } else if g == G_PAXCPUS {
         n = paxcpus(base)
     } else if g == G_PAXLAT {
-        n = paxlat(base) // px131
+        n = paxlat(base) // pax#399
     } else if g == G_PAXRAND {
-        n = paxrand(base) // dw02
+        n = paxrand(base) // pax#407
     } else if g == G_PAXSEC {
-        n = paxsec(base) // px146
+        n = paxsec(base) // pax#439
     } else if g == G_KCMDLINE {
         n = cmdline(base)
     } else if g == G_CORE_PATTERN {
-        n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
+        n = put_s(base, 0, "core\n") // pax#98: Linux's boot default; PAX writes no core
     } else if g == G_PTYNR {
-        n = put_dec(base, 0, pty.count()) // px111
+        n = put_dec(base, 0, pty.count()) // pax#342
         n = put_b(base, n, 10)
     } else if g == G_PTYMAX {
         n = put_dec(base, 0, pty.PTYS)
         n = put_b(base, n, 10)
     } else if g == G_DMESG {
-        n = put_s(base, 0, if kmsg.restricted() { "1\n" } else { "0\n" }) // px130
+        n = put_s(base, 0, if kmsg.restricted() { "1\n" } else { "0\n" }) // pax#397
     } else if g == G_PRINTK {
-        // px130: console_loglevel, default_message_loglevel,
+        // pax#397: console_loglevel, default_message_loglevel,
         // minimum_console_loglevel, default_console_loglevel
         n = put_dec(base, 0, kmsg.console_level())
         n = put_b(base, n, 9)
@@ -2710,7 +2710,7 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
     } else if g == G_CPUMAX {
         n = put_s(base, 0, "max 100000\n")
     } else if g == G_ONLINE {
-        n = put_cpu_list(base, 0, smp.runners_mask()) // px166
+        n = put_cpu_list(base, 0, smp.runners_mask()) // pax#548
         n = put_b(base, n, 10)
     } else {
         n = put_s(base, 0, "0\n")
@@ -2730,7 +2730,7 @@ pub fn trace_dir(r: u64) -> bool { entry(r) == PTASK || entry(r) == PTID }
 /// A dynamic task-directory child named by the caller's kernel buffer.
 pub fn trace_child(r: u64, a: u64, n: u64) -> u64 {
     var k: u64 = 0
-    while k <= sched.top() { // px126: a group has no more threads than slots in use
+    while k <= sched.top() { // pax#361: a group has no more threads than slots in use
         let c = child_at(r, k)
         if c == NONE { return NONE }
         if name_len(c) == n {

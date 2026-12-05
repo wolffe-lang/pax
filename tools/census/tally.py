@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tally.py — px04's census: raw strace output -> per-workload tallies.
+"""tally.py — pax#4's census: raw strace output -> per-workload tallies.
 
     python3 tally.py OUT W [W ...]
 

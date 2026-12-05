@@ -1,5 +1,5 @@
 //! member: false
-// kmain_boreutils.lu — Linux programs from the initramfs (px12, tests/
+// kmain_boreutils.lu — Linux programs from the initramfs (pax#15, tests/
 // mpx3-boreutils, M-PX3). The kernel starts as kmain_loader does (PAX's
 // paging with the initramfs mapped, the timer, the FPU state, the
 // scheduler, SYSCALL) and then runs the archive's run list,
@@ -64,7 +64,7 @@ fn amp_at(a: u64, e: u64) -> bool {
 }
 
 /// Run line number `k`, the `n` bytes at `a`: one command, or several
-/// separated by " & ", all started before any is waited for (px12: two
+/// separated by " & ", all started before any is waited for (pax#15: two
 /// processes at once, so each must find its own FS base after the
 /// other ran); wait for them all; the frames line.
 fn run(k: u64, a: u64, n: u64) {

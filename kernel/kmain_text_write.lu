@@ -1,7 +1,7 @@
 //! member: false
 // kmain_text_write.lu — a write to the kernel's own text, after the
-// switch to PAX's paging structures, must fault (px03, tests/mpx2-paging
-// G7) — and, since kw10, panic by name (tests/mpx2-interrupts I1). The
+// switch to PAX's paging structures, must fault (pax#6, tests/mpx2-paging
+// G7) — and, since pax#7, panic by name (tests/mpx2-interrupts I1). The
 // kernel loads its GDT, TSS and IDT (kernel/gdt, kernel/idt), prints the
 // address it will write, writes one word there, and would print one
 // more line if the write returned:
@@ -13,9 +13,9 @@
 //
 // Text is mapped read-execute (kernel/paging) and CR0.WP is set, so the
 // write takes a page fault: error code 0x3 (present, a write,
-// supervisor; Intel SDM vol. 3A §4.7), CR2 the address. Before kw10
+// supervisor; Intel SDM vol. 3A §4.7), CR2 the address. Before pax#7
 // there was no IDT (Limine leaves IDTR's limit at 0), so the fault
-// became #GP, #DF and a triple fault, which px03 read from the stopped
+// became #GP, #DF and a triple fault, which pax#6 read from the stopped
 // machine; now vector 14's gate reaches kernel/interrupts, which prints
 // the panic and halts.
 use frames

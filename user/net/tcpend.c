@@ -1,4 +1,4 @@
-/* tcpend — how a connection that cannot go on ends (px23): connect to
+/* tcpend — how a connection that cannot go on ends (pax#27): connect to
    IP:PORT, send five bytes, read, send again, and say what each call
    answered and what SO_ERROR holds. What the other end does decides
    the lines: nobody listening (the connect is refused), nobody there

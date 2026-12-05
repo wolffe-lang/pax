@@ -1,4 +1,4 @@
-//! trace_mem — bounded access to another process's user pages (px102).
+//! trace_mem — bounded access to another process's user pages (pax#309).
 //! Used by ptrace words and /proc/<pid>/mem; permissions are checked by
 //! their callers. Page preparation lives in vm so private file mappings
 //! are copied rather than writing through a borrowed page into the file.
@@ -62,17 +62,17 @@ fn transfer_held(s: u64, pml4: u64, buf: u64, n: u64, addr: u64, write: bool) ->
         if pa == 0 { return if done == 0 { EIO } else { done } }
         let page_left = 4096 - (at & 4095)
         let bytes = if count - done < page_left { count - done } else { page_left }
-        // px131: the piece in one block copy each way (the caller's buffer
+        // pax#399: the piece in one block copy each way (the caller's buffer
         // was checked whole above, the target's page prepared); a byte at a
         // time it was a page walk a byte, and 8 MiB held interrupts off for
-        // 0.4 s (notes/px131-long-kernel-paths.md).
+        // 0.4 s (pax#399's notes).
         let _ok = if write { uaccess.copy_in(pml4, pa + frames.hhdm(), buf + done, bytes) } else { uaccess.copy_out(pml4, buf + done, pa + frames.hhdm(), bytes) }
         done += bytes
     }
     done
 }
 
-// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): each call holds the tracee's space's mm word (a memory call of
+// pax#589 (stage 3a, unit 2; pax#589's notes): each call holds the tracee's space's mm word (a memory call of
 // another of its threads may run off the kernel lock); a tracee refused it (ended in place) is not reached.
 
 /// The 8 bytes at `addr` in tracee `s`'s space (`peek_held`), under its word.

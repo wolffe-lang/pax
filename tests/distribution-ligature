@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/distribution-ligature — ligature, the linker in wolf, on the actual dev image, beside lld (px128).
+# tests/distribution-ligature — ligature, the linker in wolf, on the actual dev image, beside lld (pax#378).
 #
 #   tests/distribution-ligature IMAGE_DIRECTORY [--accel kvm|tcg|auto] [--firmware bios|uefi]
 #
@@ -12,7 +12,7 @@
 # /etc/pax-release names (ligature at user/ligature.pin's when the image names none), fetched through
 # tools/fetch-retry. den is the largest of the image's programs that its compiler builds on the live
 # image: yew (about 150,000 lines) is larger, but its compile stops for memory on a 2048 and on a 4096
-# MiB guest (the compiler, before any link: notes/px128-ligature-on-the-image.md).
+# MiB guest (the compiler, before any link: pax#378's notes).
 #
 # One boot of the image's own console kernel at PAX_LIGATURE_MIB (2048, the dev image's tested size),
 # a session typed at the console as root: pelt and den first, by ligature and by lld; the default build;

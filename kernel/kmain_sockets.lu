@@ -1,6 +1,6 @@
 //! member: false
-// kmain_sockets.lu — Linux programs that speak UDP (px22,
-// tests/mpx4-udp) and TCP (px23, tests/mpx4-tcp). The kernel starts as kmain_boreutils does (PAX's
+// kmain_sockets.lu — Linux programs that speak UDP (pax#25,
+// tests/mpx4-udp) and TCP (pax#27, tests/mpx4-tcp). The kernel starts as kmain_boreutils does (PAX's
 // paging with the initramfs mapped, the timer, the FPU state, the
 // scheduler, SYSCALL) and as kmain_net does (the PCI scan, kernel/net
 // and, over it, kernel/arp, kernel/ip, kernel/icmp and kernel/udp as
@@ -34,13 +34,13 @@
 // With no network device the run list still runs: loopback needs none
 // (`net: no virtio network device …; the network is off`).
 //
-// px89: when the archive's /etc/pax-net says `dhcp`, kernel/dhcp takes
+// pax#298: when the archive's /etc/pax-net says `dhcp`, kernel/dhcp takes
 // the station's address from a DHCP server instead of the fixed one: its
 // thread starts with the network's, the list waits for the first lease
 // (`dhcp wait=<s>`, 30 s by default; one line either way), the kernel's
 // echo goes to the lease's router, and kernel/ip's line is printed when
 // the lease is taken. No /etc/pax-net is the fixed address: every line
-// above is what it was. px105: a `static …` line instead gives the
+// above is what it was. pax#312: a `static …` line instead gives the
 // station that address (kernel/dhcp's `take_static`, its line and
 // kernel/ip's in place of the fixed address's), and the kernel's echo
 // goes to its gateway.
@@ -127,7 +127,7 @@ fn stack_frames() -> u64 {
     arp.frames_held() + ip.frames_held() + icmp.frames_held() + udp.frames_held() + tcp.frames_held()
 }
 
-/// px23: ping `dst`, an address of this machine, and say whether the
+/// pax#27: ping `dst`, an address of this machine, and say whether the
 /// reply came back over kernel/ip's loopback queue.
 fn ping_self(dst: u64, seq: u64) -> bool {
     let _r = icmp.ping(dst, seq, 56)
@@ -165,7 +165,7 @@ fn run(k: u64, a: u64, n: u64, floor: u64, per20: u64) {
     sched.wait_down_to(floor)
     let c1 = tsc()
     let t1 = timer.ticks()
-    // px23: a connection its process closed may still be saying
+    // pax#27: a connection its process closed may still be saying
     // goodbye (a FIN to be acknowledged, and on a wire that loses one
     // frame in five, retransmitted a few times first): up to thirty
     // seconds for that, so the books below are the line's and not the
@@ -215,7 +215,7 @@ fn run(k: u64, a: u64, n: u64, floor: u64, per20: u64) {
     log.put(", time-wait ")
     log.dec(tcp.waiting() as int)
     log.end()
-    ready.report() // px24: epoll objects, registrations and eventfds live, and the waits' counts
+    ready.report() // pax#31: epoll objects, registrations and eventfds live, and the waits' counts
     sync.release(sync.console(), s2)
 }
 
@@ -243,7 +243,7 @@ export fn kmain() {
     let _n = pci.scan()
     let up = net.start(pml4) == net.UP
     net.report()
-    // px89: the image's /etc/pax-net may ask for DHCP; else the fixed
+    // pax#298: the image's /etc/pax-net may ask for DHCP; else the fixed
     // address, as always.
     let want = dhcp.from_file()
     arp.start(OWN_IP, arp.AGE)
@@ -254,7 +254,7 @@ export fn kmain() {
     let st = dhcp.static_asked()
     let dh = want && !st && dhcp.start(process.random_word(1))
     if st {
-        dhcp.take_static() // px105: its line, then kernel/ip's
+        dhcp.take_static() // pax#312: its line, then kernel/ip's
     } else if !dh {
         ip.report() // with a lease, kernel/dhcp prints it when it has one
     }
@@ -265,7 +265,7 @@ export fn kmain() {
     }
     // # Safety: the addresses of kernel/netd's exports; nothing is read.
     let (nd, clock) = unsafe { (pax_netd as u64, pax_net_clock as u64) }
-    // px23: the clock runs with or without a device (loopback's
+    // pax#27: the clock runs with or without a device (loopback's
     // backstop, TCP's timers); the receiving thread only with one.
     var floor: u64 = 1
     if up {
@@ -280,23 +280,23 @@ export fn kmain() {
         floor += 1
     }
     sync.enable()
-    timer.mark() // px107: the boot's work done; the tick clock's drift from here
+    timer.mark() // pax#316: the boot's work done; the tick clock's drift from here
     if dh && dhcp.wait_bound() {
         dhcp.echo_router()
     }
-    dhcp.echo_gateway() // px105: only with a static address
+    dhcp.echo_gateway() // pax#312: only with a static address
     let per20 = calibrate()
-    // px23: loopback is below every protocol: the kernel's own echo to
+    // pax#27: loopback is below every protocol: the kernel's own echo to
     // 127.0.0.1 and to this station's address comes back with no device
     // asked.
-    let wire0 = net.count(net.C_TX_FRAMES) // px89: a lease's frames went before
+    let wire0 = net.count(net.C_TX_FRAMES) // pax#298: a lease's frames went before
     let l1 = ping_self(ip.LOOPBACK, 1)
     let l2 = ping_self(ip.address(), 2)
     let sl = sync.acquire(sync.console())
     log.put("loopback: 127.0.0.1 ")
     log.put(if l1 { "answers" } else { "does NOT answer" })
     log.put(" the kernel's echo, ")
-    arp.put_ip(ip.address()) // px89: the address held (10.0.2.15 when fixed)
+    arp.put_ip(ip.address()) // pax#298: the address held (10.0.2.15 when fixed)
     log.put(" ")
     log.put(if l2 { "answers" } else { "does NOT answer" })
     log.put(", ")
@@ -336,8 +336,8 @@ export fn kmain() {
     icmp.counters()
     udp.counters()
     tcp.counters()
-    dhcp.counters() // px89: only when the client ran
-    timer.drift() // px107: the tick clock against kernel/clock over the run
+    dhcp.counters() // pax#298: only when the client ran
+    timer.drift() // pax#316: the tick clock against kernel/clock over the run
     log.put("netd: ")
     log.dec(netd.turns() as int)
     log.put(" turns, ")

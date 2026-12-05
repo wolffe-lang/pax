@@ -1,4 +1,4 @@
-/* dgramopts — px104: what a C library's DNS resolver asks of a datagram
+/* dgramopts — pax#313: what a C library's DNS resolver asks of a datagram
    socket, over loopback only (nothing on the wire), each answer printed
    so the same binary's output on Linux and on PAX can be compared byte
    for byte (tests/mpx4-console-push's N1):
@@ -11,7 +11,7 @@
      - FIONREAD on a datagram socket (udp(7)): the next datagram's length,
        0 with none queued;
      - a receive with MSG_ERRQUEUE: the error queue, empty;
-     - px127: recvmsg(2), what musl's resolver reads its answers with: the
+     - pax#362: recvmsg(2), what musl's resolver reads its answers with: the
        sender's address cut to msg_namelen (which then says 16), the
        datagram scattered over two iovecs, msg_controllen and msg_flags as
        the call leaves them (MSG_TRUNC for a short buffer), MSG_TRUNC and
@@ -65,7 +65,7 @@ static void take(int fd, const char *what)
     say("%s: recvfrom %ld bytes '%.*s' from %s\n", what, r, (int)r, b, aname(&from, an, sizeof an));
 }
 
-/* px127: one recvmsg(2) on `fd` with `flags`: `iovs` iovecs of `l0` and
+/* pax#362: one recvmsg(2) on `fd` with `flags`: `iovs` iovecs of `l0` and
    `l1` bytes, a name buffer of `namelen` bytes (none when `named` is 0),
    a 64-byte control buffer when `control`; msg_flags starts at 0x7f, so a
    call that leaves it is seen. Prints what the call answered and what it
@@ -220,7 +220,7 @@ int main(void)
     pending(b, "b, one queued");
     take(b, "b");
 
-    /* px127: recvmsg(2) on b, each datagram from a (connected to b). */
+    /* pax#362: recvmsg(2) on b, each datagram from a (connected to b). */
     put(a, "answer", "a");
     rmsg(b, 0, 1, 64, 0, 1, sizeof(struct sockaddr_in), 1, "b, a name and a control buffer");
     put(a, "scattered!", "a");

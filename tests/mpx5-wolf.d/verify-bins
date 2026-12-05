@@ -2,7 +2,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
 [ $# -eq 1 ] || die "usage: verify-bins DIR"
-# These are tools/mkwolf bytes from kasumi; CI rebuilds and checks them.
+# These are tools/mkwolf bytes from the reference desktop; CI rebuilds and checks them.
 while read -r name sha bytes; do
     f=$1/$name
     [ "$(sha256_of "$f")" = "$sha" ] || die "$name digest differs from recorded musl build"

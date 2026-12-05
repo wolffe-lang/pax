@@ -54,7 +54,7 @@
 #     tier: the ledger's text and state in the test build's ELF, in the shipped one no ledger text, state or
 #     /proc/pax-klock (and with SMP_SHIPPED_AGAINST its loaded sections the given ELF's); SMP-TESTWORDS: the shipped
 #     kernel has no /proc/pax-klock;
-#   - px166 (stage 3a, unit 1): every test-built boot (nooff, panic, panic2, leave, ledger) has `pax.smpdebug`, under
+#   - pax#570 (stage 3a, unit 1): every test-built boot (nooff, panic, panic2, leave, ledger) has `pax.smpdebug`, under
 #     which the test build's lockled checks the ranks of kernel/sync's words: LOCK-RANK-CLEAN, the ranks checked and no
 #     word taken out of rank; in the ledger kind KLOCK-LEDGER (d), every word given back as often as taken, and LOCK-WAIT
 #     printed; LOCK-RANK (`rank`, at 2, the test build given `pax.smpdebug pax.rankflip`): CPU 0's tick takes console
@@ -137,7 +137,7 @@ python3 -I -B tests/mpx6-smp.d/frame-layout.py .
 # every interruptible wait asks for a pending signal before it switches away (the sleeper rounds' lost wake), and
 # every mask change offers the process's pending signals to its other threads
 python3 -I -B tests/mpx6-smp.d/wait-census.py --selftest
-# px166 (stage 3): the lock's ledger lives in the test build alone: the patch's rows and the ELF comparison, proved first
+# pax#567 (stage 3): the lock's ledger lives in the test build alone: the patch's rows and the ELF comparison, proved first
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py --selftest
 python3 -I -B tests/mpx6-smp.d/elf-same.py --selftest
 # stage 3a, unit 2: every place that touches a user space takes its mm word first, and nothing after the end's STOP
@@ -174,7 +174,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "vforkexec::/bin/smpprobe vforkexec")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
-# px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
+# pax#570 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
 testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
@@ -193,7 +193,7 @@ for tier in $tiers; do
         tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$work"
         tools/build-kernel ${flags[@]+"${flags[@]}"} --test-words --src kernel/kmain_console.lu "$work/test"
         # op 3 and the test panic live in the test build alone: seen present there and absent from the shipped one.
-        # px166 (11-23): by two marks that survive the release tier's inlining (which removes `fire` and `test_panic`
+        # pax#548 (11-23): by two marks that survive the release tier's inlining (which removes `fire` and `test_panic`
         # as symbols while both still act): the test panic's text in the ELF's bytes, and the test op's static
         # `fired` among its symbols
         marks() { # ELF: how many of the two it holds
@@ -205,7 +205,7 @@ for tier in $tiers; do
         tw=$(marks "$work/test/kmain_console.elf") sw=$(marks "$work/kmain_console.elf")
         if [ "$tw" = 2 ] && [ "$sw" = 0 ]; then echo "PASS TESTWORDS-ELF $tier: the test build holds the test panic's text and the test op's state; the shipped one neither"
         else echo "FAIL TESTWORDS-ELF $tier: test build $tw of 2 test marks (the test panic's text, the test op's \`fired\`), shipped $sw (want 2 and 0)"; rc=1; fi
-        # px166 (11-25): pax.slowleave's hold the same way, by two marks: its line's text in the ELF's bytes, and the
+        # pax#548 (11-25): pax.slowleave's hold the same way, by two marks: its line's text in the ELF's bytes, and the
         # hold's static `slow` among its symbols; the shipped kernel's entry asks testwords for a hold and gets none
         slowmarks() { # ELF: how many of the two it holds
             local n=0
@@ -216,13 +216,13 @@ for tier in $tiers; do
         tw=$(slowmarks "$work/test/kmain_console.elf") sw=$(slowmarks "$work/kmain_console.elf")
         if [ "$tw" = 2 ] && [ "$sw" = 0 ]; then echo "PASS TESTWORDS-SLOWLEAVE-ELF $tier: the test build holds pax.slowleave's line and its hold's state; the shipped one neither"
         else echo "FAIL TESTWORDS-SLOWLEAVE-ELF $tier: test build $tw of 2 marks (the slow leave's line, the hold's \`slow\`), shipped $sw (want 2 and 0)"; rc=1; fi
-        # px166 (stage 3): the kernel lock's ledger the same way, by marks: its header's text in the ELF's bytes and its
+        # pax#567 (stage 3): the kernel lock's ledger the same way, by marks: its header's text in the ELF's bytes and its
         # directory's static `ledger` among its symbols, both wanted in the test build; and in the shipped one none of
         # those, no `klock-ledger` text at all and no `pax-klock` (the ledger, its hooks and its /proc file live in the
         # test build alone: tools/build-kernel --test-words applies tests/mpx6-smp.d/ledger.patch to its own copy of
         # kernel/). With SMP_SHIPPED_AGAINST=ELF (trunk's shipped kernel, say), the native tier's shipped kernel is held
         # to that ELF where the machine loads it (elf-same.py): .text byte for byte, the rest but the commit stamp
-        # px166 (stage 3a, unit 1): and lockled, the lock ranks, by two more marks: the rank report's `LOCK-RANK ` text
+        # pax#570 (stage 3a, unit 1): and lockled, the lock ranks, by two more marks: the rank report's `LOCK-RANK ` text
         # and lockled's static `dir`; the shipped kernel holds neither, and no `smpdebug` or `rankflip` text
         ledgermarks() { # ELF: how many of the four it holds
             local n=0
@@ -371,7 +371,7 @@ for tier in $tiers; do
                 BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-ledger-$n.log" "$fw" "$img/ledger.iso" 180 0 --kind ledger --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
-        # px166 (stage 3a, unit 1): LOCK-RANK: the test build given `pax.smpdebug pax.rankflip` at 2; the panic that names
+        # pax#570 (stage 3a, unit 1): LOCK-RANK: the test build given `pax.smpdebug pax.rankflip` at 2; the panic that names
         # the flip ends the boot at its line, and a boot that runs to its end (no check) halts after the probe's 5 s
         if asked rank; then
             BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-rank.log" "$fw" "$img/rank.iso" 120 0 --kind rank --smp 2 -- -smp 2 -m 512
@@ -457,7 +457,7 @@ for tier in $tiers; do
         printf '/bin/bench 4\n' > "$b/run"
         python3 -I -B tests/mpx6-smp.d/fixture.py "$PAX_ROOT" "$b" "$den"
         conf "$b/limine.conf" ''
-        # px166 (stage 3): SMP_BUILD_KERNEL=test boots the batches on the test build, whose lock ledger bench prints
+        # pax#567 (stage 3): SMP_BUILD_KERNEL=test boots the batches on the test build, whose lock ledger bench prints
         belf=$elf
         case ${SMP_BUILD_KERNEL:-shipped} in
             shipped) ;;
@@ -474,7 +474,7 @@ for tier in $tiers; do
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
                 ${sargs[@]+"${sargs[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1
         done
-        # px166 (stage 3): SMP-BUILD-COST, two shipped kernels' build walls: this tier's shipped kernel and
+        # pax#567 (stage 3): SMP-BUILD-COST, two shipped kernels' build walls: this tier's shipped kernel and
         # SMP_BUILD_AGAINST's (trunk's, say) each boot the same fixture three times at -smp 4, in turn; printed, never
         # gated
         if [ -n "${SMP_BUILD_AGAINST:-}" ]; then

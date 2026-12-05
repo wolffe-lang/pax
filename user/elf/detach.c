@@ -1,4 +1,4 @@
-/* detach.c — px124: a process that leaves its session, as a server does
+/* detach.c — pax#466: a process that leaves its session, as a server does
  * (a terminal multiplexer's, which must outlive the shell that started
  * it). tests/mpx5-init types it at an installed-shaped console:
  *

@@ -1,4 +1,4 @@
-//! trace_state — bounded per-thread tracing side storage (px102).
+//! trace_state — bounded per-thread tracing side storage (pax#309).
 //! This module deliberately does not import sched: both the scheduler
 //! and ptrace paths use it without an import cycle. All access holds IF
 //! clear. Thread's existing 512-byte layout remains unchanged.
@@ -8,7 +8,7 @@ use panic
 extern "c" let pax_trace_state: *u8
 extern "c" let pax_trace_state_end: *u8
 
-const SLOTS: u64 = 1024 // px126: kernel/sched's (64 before); check_layout holds the two equal
+const SLOTS: u64 = 1024 // pax#361: kernel/sched's (64 before); check_layout holds the two equal
 const STRIDE: u64 = 256
 
 #[repr(c)]

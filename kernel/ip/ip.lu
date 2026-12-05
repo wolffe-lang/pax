@@ -1,5 +1,5 @@
 //! ip — IPv4 over Ethernet: one place a received header is judged, one
-//! way a datagram leaves (px21), and the loopback (px23).
+//! way a datagram leaves (pax#24), and the loopback (pax#27).
 //!
 //! A datagram rides in an Ethernet frame of type 0x0800 (RFC 894), its
 //! header at byte 14 (RFC 791), every field big-endian:
@@ -46,8 +46,8 @@
 //!     other         a destination that is not this station's address,
 //!                   the limited broadcast or this subnet's broadcast
 //!     protocol      a protocol nothing here speaks (anything but
-//!                   ICMP, UDP since px22, and TCP once kernel/tcp has
-//!                   said it is there, px23). Counted here;
+//!                   ICMP, UDP since pax#25, and TCP once kernel/tcp has
+//!                   said it is there, pax#27). Counted here;
 //!                   kernel/netd asks kernel/icmp
 //!                   to say so to the sender
 //!
@@ -70,7 +70,7 @@
 //! router may fragment what it sends either. An echo reply is as long
 //! as its request, which came in one frame, so it always fits.
 //!
-//! **Loopback** (px23). A datagram for this station's own address or
+//! **Loopback** (pax#27). A datagram for this station's own address or
 //! for anything in 127/8 never reaches kernel/arp or the device, and
 //! needs none: `send_from` composes it as any other — the same header,
 //! an identification from a counter of its own (the wire's must not
@@ -86,7 +86,7 @@
 //! station's address otherwise.
 //!
 //! The address, netmask and gateway are `start`'s arguments, given
-//! once at boot, or (px89) kernel/dhcp's, through `configure`. State is words of boot/net.S's `pax_ip_state` and
+//! once at boot, or (pax#298) kernel/dhcp's, through `configure`. State is words of boot/net.S's `pax_ip_state` and
 //! `pax_ip_loop`, one frame to compose in and the loopback's 64, under
 //! `sync.ip()`, which is taken before `sync.arp()` and
 //! `sync.net()`. Nothing here allocates from the heap.
@@ -117,9 +117,9 @@ pub const PAYLOAD_MAX: u64 = 1480
 pub const TTL: u64 = 64
 /// ICMP's protocol number.
 pub const ICMP: u64 = 1
-/// UDP's (px22).
+/// UDP's (pax#25).
 pub const UDP: u64 = 17
-/// TCP's (px23).
+/// TCP's (pax#27).
 pub const TCP: u64 = 6
 /// The loopback queue's frames.
 pub const LOOP: u64 = 64
@@ -177,7 +177,7 @@ pub const C_WITH_OPTIONS: u64 = 24
 /// address.
 pub const C_BROADCAST: u64 = 25
 
-/// Datagrams put on the loopback queue (px23).
+/// Datagrams put on the loopback queue (pax#27).
 pub const C_LOOP_TX: u64 = 26
 /// Datagrams from the loopback queue delivered to their protocol.
 pub const C_LOOP_RX: u64 = 27
@@ -190,9 +190,9 @@ pub const DROP: u64 = 0
 pub const TO_ICMP: u64 = 1
 /// Its protocol is unknown; the sender may be told.
 pub const NO_PROTOCOL: u64 = 2
-/// It is UDP's (px22).
+/// It is UDP's (pax#25).
 pub const TO_UDP: u64 = 3
-/// It is TCP's (px23).
+/// It is TCP's (pax#27).
 pub const TO_TCP: u64 = 4
 
 /// `send`'s answers beyond kernel/arp's SENT, QUEUED, DROPPED and
@@ -315,7 +315,7 @@ pub fn start(address: u64, netmask: u64, gateway: u64) {
     }
 }
 
-/// px89: the triple changed at run time (kernel/dhcp): the lease's
+/// pax#298: the triple changed at run time (kernel/dhcp): the lease's
 /// address, netmask and router, or 0.0.0.0, 0 and 0 while no lease is
 /// held (no route; every destination on-link; the limited broadcast
 /// still sent and taken). Any context; takes `sync.ip()`.
@@ -327,7 +327,7 @@ pub fn configure(address: u64, netmask: u64, gateway: u64) {
     sync.release(sync.ip(), saved)
 }
 
-/// kernel/tcp is there (px23): protocol 6 is its, not `protocol`.
+/// kernel/tcp is there (pax#27): protocol 6 is its, not `protocol`.
 pub fn speak_tcp() {
     put_iw(I_TCP, 1)
 }
@@ -362,7 +362,7 @@ pub fn frames_held() -> u64 {
 }
 
 /// Whether `a` is an address of this machine: this station's, or
-/// anything in 127/8 (px23). A datagram for one loops back.
+/// anything in 127/8 (pax#27). A datagram for one loops back.
 pub fn local(a: u64) -> bool {
     a == iw(I_ADDR) || a >> 24 == 127
 }
@@ -519,7 +519,7 @@ fn header(h: u64, src: u64, dst: u64, protocol: u64, len: u64, ident: u64) {
     put_be16(h + 10, sum(h, 20))
 }
 
-/// `send` with the source named (px23): `src` is the datagram's source
+/// `send` with the source named (pax#27): `src` is the datagram's source
 /// when `dst` is an address of this machine (the datagram then loops
 /// back: SENT, or DROPPED when the loopback queue is full); a datagram
 /// for the wire leaves from this station's address whatever `src` says.

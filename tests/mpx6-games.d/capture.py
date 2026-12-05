@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx6-games' Linux side (gm01): a game's real binary on a Linux
+"""tests/mpx6-games' Linux side (pax#209): a game's real binary on a Linux
 pseudo-terminal, the frame it holds captured.
 
   capture.py OUT ROWS COLS QUIET HOME -- PROG [ARG...]

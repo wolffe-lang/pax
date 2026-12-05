@@ -1,4 +1,4 @@
-/* sound.S — the sound device's storage (px30): no routines, only the
+/* sound.S — the sound device's storage (pax#35): no routines, only the
    .bss kernel/sound keeps its state in.
 
    Listed under `asm` in kernel/wolf.pkg like every file here. The

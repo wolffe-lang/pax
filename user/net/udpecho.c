@@ -1,4 +1,4 @@
-/* udpecho — a UDP echo server (px22; RFC 862's service): bind PORT on
+/* udpecho — a UDP echo server (pax#25; RFC 862's service): bind PORT on
    every address, tell READY-IP:READY-PORT it is listening, then send
    every datagram back to where it came from until one says "quit"
    (echoed too). The first SHOWN datagrams get a line each; the end is

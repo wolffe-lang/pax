@@ -5,7 +5,7 @@
 # tools/mkdistribution --latest-step[=OVERLAYS] LATEST [INPUT...]
 # tools/mkdistribution --latest-from LATEST VERIFIED_BASE.cpio NEW_OUT
 #
-# px97: --latest builds the program inputs itself, at what tools/latest-resolve
+# pax#302: --latest builds the program inputs itself, at what tools/latest-resolve
 # resolves now: every org tree at its repository's trunk head, or at an
 # OVERLAYS line's sha when its green local record is at exactly that sha (an
 # overlay without one is refused by name, before anything is built), lupin at
@@ -167,14 +167,14 @@ elf=$("$PAX_ROOT/tools/build-kernel" --release --src "$PAX_ROOT/kernel/kmain_con
 "$PAX_ROOT/tools/mkpax-release" ${release_args[@]+"${release_args[@]}"} "$elf" "$out/pax-release"
 # Installer and formatters are built from this same checkout, not the old ISO.
 "$PAX_ROOT/tools/mkinstall" "$out/installer"
-"$PAX_ROOT/tools/mkinstall" "$out/installer" upgrade # px115: pax-upgrade, beside it
+"$PAX_ROOT/tools/mkinstall" "$out/installer" upgrade # pax#337: pax-upgrade, beside it
 "$PAX_ROOT/tools/mkdisktools" "$out/disktools"
 "$PAX_ROOT/tools/mklimine-static" "$out/limine"
 "$PAX_ROOT/tools/mkdiskprobe" "$out/diskprobe"
-"$PAX_ROOT/tools/mkbootstatus" "$out/bootstatus" # px118: how the previous boot ended, /var/log/boot.log
-"$PAX_ROOT/tools/mkdmesg" "$out/dmesg" # px130: the kernel's log, /bin/dmesg
-"$PAX_ROOT/tools/mklogd" "$out/logd" # px133: logd, last and lastb: the logs on disk and the login records
-"$PAX_ROOT/tools/mkinit" "$out/init" # px124: /bin/init, an installed system's pid 1 (/bin/login execs it)
+"$PAX_ROOT/tools/mkbootstatus" "$out/bootstatus" # pax#344: how the previous boot ended, /var/log/boot.log
+"$PAX_ROOT/tools/mkdmesg" "$out/dmesg" # pax#397: the kernel's log, /bin/dmesg
+"$PAX_ROOT/tools/mklogd" "$out/logd" # pax#453: logd, last and lastb: the logs on disk and the login records
+"$PAX_ROOT/tools/mkinit" "$out/init" # pax#466: /bin/init, an installed system's pid 1 (/bin/login execs it)
 load_limine_pin
 mkdir -p "$out/boot/limine" "$out/boot/EFI/BOOT"
 cp "$elf" "$out/boot/pax"
@@ -192,7 +192,7 @@ for variant in release dev; do
 done
 [ "$(git -C "$PAX_ROOT" rev-parse HEAD)" = "$head" ] || die 'checkout moved while packing image'
 [ -z "$(git -C "$PAX_ROOT" status --porcelain --untracked-files=no)" ] || die 'tracked inputs changed while packing image'
-# px115 (decision 3B): each archive also under the name an upgrade over ssh sends
+# pax#337 (decision 3B): each archive also under the name an upgrade over ssh sends
 # (`pax-upgrade receive --sha256 DIGEST < pax-dev-COMMIT.cpio`), a hard link: the bytes the ISO
 # and a stick made from it (tools/mkdisk --usb --initramfs) carry, its sha256 in sha256.txt below.
 ln "$out/release.cpio" "$out/pax-${head:0:8}.cpio"

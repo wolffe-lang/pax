@@ -1,4 +1,4 @@
-# tests/mpx6-nodes.d/crash.sh — the crash row with a raw write (px79): `/`
+# tests/mpx6-nodes.d/crash.sh — the crash row with a raw write (pax#168): `/`
 # is vda2, journalled (tools/mkdisk --gpt --root), and this is init. The
 # first boot writes files to /churn (the first 100 synced, the rest left
 # to the journal's next commit), rewrites the GPT's first 34 sectors

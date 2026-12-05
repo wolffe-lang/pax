@@ -1,11 +1,11 @@
 //! uaccess — reading and writing a process's memory from a system call
-//! (px12, M-PX3).
+//! (pax#15, M-PX3).
 //!
 //! Every access walks the process's own tables first (kernel/paging's
 //! `user_ok` for a read, `user_ok_write` for a write: present and
 //! user-accessible at every level, and writable at the leaf for a
 //! write) and then touches the frame through the HHDM, never the user
-//! address: so SMAP stays on and is never relaxed here (px09's
+//! address: so SMAP stays on and is never relaxed here (pax#12's
 //! `pax_peek_user` is the one STAC in the kernel, for the console's
 //! `write`), and a page the process may not touch in ring 3 (a
 //! `PROT_NONE` page, RELRO after `mprotect`, the kernel half) is refused
@@ -15,10 +15,10 @@
 //! prefix). System calls run with IF clear on one CPU, so nothing unmaps
 //! a page between the check and the copy.
 //!
-//! px34: a page of a MAP_NORESERVE range the program has not touched
+//! pax#37: a page of a MAP_NORESERVE range the program has not touched
 //! yet is backed (kernel/vm's `fault`) before it is checked, in the live
 //! space only, as Linux's copy faults it in: a `read` into a fresh task
-//! stack works. px62: so is a page of a file's mapping (filled from the
+//! stack works. pax#130: so is a page of a file's mapping (filled from the
 //! file; a write to a private one's page shared with the file copies it
 //! first); one past the file's end is refused, -EFAULT, as Linux's copy
 //! answers.
@@ -28,12 +28,12 @@
 //! traps on overflow). No region, no heap. No Linux source; no other
 //! kernel's source.
 //!
-//! px108: the bytes move a page's part at a time through boot/tree.S's
+//! pax#317: the bytes move a page's part at a time through boot/tree.S's
 //! `pax_tree_copy` and `pax_tree_zero` (REP MOVSQ and MOVSB, REP STOSQ and
 //! STOSB, Intel SDM vol. 2), kernel addresses on both sides as before.
-//! Until px108 they moved one volatile byte at a time: a pipe's 64 KiB
+//! Until pax#317 they moved one volatile byte at a time: a pipe's 64 KiB
 //! round trip took 0.64 ms under KVM, where the copy is a few
-//! microseconds (`notes/px108-den-on-one-cpu.md`). A user page and the
+//! microseconds (pax#317's notes). A user page and the
 //! kernel buffer never overlap (the buffer is the kernel's: a pipe's or
 //! socket's ring, a frame, `pax_kbuf`).
 
@@ -47,10 +47,10 @@ extern "c" fn pax_tree_zero(dst: u64, n: u64)
 
 const PAGE: u64 = 4096
 
-/// px34: whether user page `pg` is present and user-accessible
+/// pax#37: whether user page `pg` is present and user-accessible
 /// (`write`: and writable) in the structures at `pml4`, backing it first
 /// when it is an untouched page of a MAP_NORESERVE range of the running
-/// process (the live space only); px62: or a page of a file's mapping
+/// process (the live space only); pax#130: or a page of a file's mapping
 /// (kernel/vm's `fault`).
 fn page_ok(pml4: u64, pg: u64, write: bool) -> bool {
     let ok = if write { paging.user_ok_write(pml4, pg) } else { paging.user_ok(pml4, pg) }
@@ -159,7 +159,7 @@ fn zero_held(pml4: u64, va: u64, n: u64) {
     while i < n {
         let room = PAGE - (va + i) % PAGE
         let k = if n - i < room { n - i } else { room }
-        // px166 (stage 3a, unit 2): checked again under the mm word (a
+        // pax#589 (stage 3a, unit 2): checked again under the mm word (a
         // sibling's unmap may have come between the caller's check and now)
         if page_ok(pml4, (va + i) & !(PAGE - 1), true) {
             // # Safety: [kaddr, kaddr + k) is the part of a page just checked
@@ -176,7 +176,7 @@ fn put_held(pml4: u64, va: u64, v: u64, width: u64) {
     var i: u64 = 0
     var x = v
     while i < width {
-        if page_ok(pml4, (va + i) & !(PAGE - 1), true) { // px166: as `zero`
+        if page_ok(pml4, (va + i) & !(PAGE - 1), true) { // pax#589: as `zero`
             // # Safety: as `zero`.
             unsafe { (kaddr(pml4, va + i) as *u8).write_volatile((x & 0xff) as u8) }
         }
@@ -193,7 +193,7 @@ fn get64_held(pml4: u64, va: u64) -> u64 {
     while i > 0 {
         i -= 1
         var b: u8 = 0
-        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // px166: as `zero`; read as 0 when gone
+        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // pax#589: as `zero`; read as 0 when gone
             // # Safety: a byte of a page just checked readable.
             b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
         }
@@ -203,7 +203,7 @@ fn get64_held(pml4: u64, va: u64) -> u64 {
 }
 
 /// The `width` bytes (1-8) at user address `va`, little-endian (checked
-/// by the caller with `readable`; the bytes may cross a page). px13's
+/// by the caller with `readable`; the bytes may cross a page). pax#16's
 /// TCSETS reads `struct termios` this way.
 fn get_held(pml4: u64, va: u64, width: u64) -> u64 {
     var v: u64 = 0
@@ -211,7 +211,7 @@ fn get_held(pml4: u64, va: u64, width: u64) -> u64 {
     while i > 0 {
         i -= 1
         var b: u8 = 0
-        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // px166: as `zero`; read as 0 when gone
+        if page_ok(pml4, (va + i) & !(PAGE - 1), false) { // pax#589: as `zero`; read as 0 when gone
             // # Safety: a byte of a page just checked readable.
             b = unsafe { (kaddr(pml4, va + i) as *u8).read_volatile() }
         }
@@ -254,7 +254,7 @@ fn string_in_held(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
     max + 1
 }
 
-// --- px166 (stage 3a, unit 2; notes/smp-mm-lock.md): the space's mm word around every check and copy -------------
+// --- pax#589 (stage 3a, unit 2; pax#589's notes): the space's mm word around every check and copy -------------
 // A memory call of a sibling thread may run off the kernel lock, holding the space's mm word, and unmap or protect
 // pages; so each function below takes that word (kernel/sched's `mm_take`, nested takes giving back nothing) for its
 // whole check and copy, and `page_ok` and `kaddr` run only under it (tests/mpx6-smp.d/mm-census.py's held helpers).

@@ -1348,7 +1348,7 @@ static void stress(U secs) {
 }
 
 /* --- SMP-END ------------------------------------------------------------------------------- */
-/* --- px166 (stage 3): the kernel lock's ledger, /proc/pax-klock --------------------------------------------------------
+/* --- pax#567 (stage 3): the kernel lock's ledger, /proc/pax-klock --------------------------------------------------------
    The ledger kind (a test kernel, `pax.klockhold=20` on its command line): the file read, a load on every processor that
    runs threads, the file read again. Each worker is a process of its own (no shared address space, so no shootdown
    enters the measure): for its time it makes system calls (getpid), writes 512 bytes into a pipe of its own and reads

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-slots — px126: how many processes and threads PAX holds at
+# tests/mpx5-slots — pax#361: how many processes and threads PAX holds at
 # once, and what running among many costs. One probe
 # (user/elf/slotprobe.c, tools/mkslots) as the first program of
 # kmain_console, one image a session; pelt (/bin/sh) and boreutils' cat
@@ -18,7 +18,7 @@
 #                      joined; `refused: no free process slot` exactly
 #                      once a time (twice in all).
 #   threads-user (256 MiB)  slots-nproc: the same as 1000:1000 through
-#                      px39's `as`: RLIMIT_NPROC, 512 threads a user other
+#                      pax#52's `as`: RLIMIT_NPROC, 512 threads a user other
 #                      than root, so 511 made besides the probe's own,
 #                      each time; the three after it EAGAIN; `refused: a
 #                      user's threads at RLIMIT_NPROC (512)` exactly once
@@ -113,7 +113,7 @@ memory_of() {
 }
 quiet_of() { case $1 in switch|herd) echo 1 ;; *) echo 0 ;; esac; }
 # A yield among 16 processes, at most this many lone yields (measured,
-# notes/px126-process-slots.md §6), in the native tier.
+# pax#361's notes §6), in the native tier.
 SWITCH_ALONE=10
 # From native to release the lone yield (the call alone) shrinks far more than
 # a yield among 16 (one host: 213 to 83 ns alone, 1,179 to 846 ns among 16),
@@ -254,7 +254,7 @@ check_session() { # session norm hrc digest id
             alone=$SWITCH_ALONE; [ "${id%% *}" != release ] || alone=$SWITCH_ALONE_RELEASE
             ncpu=${PAX_SMP:-1}
             if [ "$ncpu" -gt 1 ]; then
-                # px166: with N > 1 processors running threads under one kernel lock, a yield's CPU time counts the
+                # pax#548: with N > 1 processors running threads under one kernel lock, a yield's CPU time counts the
                 # others' spin for the lock (while one is inside, the others spin, and each spin is charged to the
                 # thread that entered: N=16's CPU a yield is about N times its wall), so the gate holds the wall a
                 # yield, the least of the rounds; the CPU figures are a baseline, reported, for stage 3's finer

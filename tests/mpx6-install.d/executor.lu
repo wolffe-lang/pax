@@ -1,6 +1,6 @@
 //! Exercises the exact executor with a regular log fixture, never a device.
 
-/// px86: the plan's zero phases (all, or the one named), run by the
+/// pax#263: the plan's zero phases (all, or the one named), run by the
 /// executor's own zero_ranges on a regular file of BYTES bytes standing in
 /// for the target, its log reservation the phase log as on a disk.
 fn wipe_witness(path: str, bytes: str, only: str) -> int {
@@ -18,7 +18,7 @@ fn wipe_witness(path: str, bytes: str, only: str) -> int {
     0
 }
 
-/// px162: the root phase's argv for a 512 MiB plan of PROFILE (TREE holds the boot files the
+/// pax#481: the root phase's argv for a 512 MiB plan of PROFILE (TREE holds the boot files the
 /// verify phases hash), one argument a line.
 fn root_args_witness(profile: str, tree: str) -> int {
     let t = Target { name: "vdb", identity: "254:16-seq2", bytes: 536870912, sector: 512, readonly: false, mounted: false, running_root: false }
@@ -33,7 +33,7 @@ fn root_args_witness(profile: str, tree: str) -> int {
     0
 }
 
-/// px162: root_as_planned's answer for PROFILE and FILE's bytes [1024, 2048).
+/// pax#481: root_as_planned's answer for PROFILE and FILE's bytes [1024, 2048).
 fn root_check_witness(profile: str, path: str) -> int {
     let fd = fs_open_mode(path, 0) else |_| { return 2 }
     defer fs_close(fd) else |_| {}

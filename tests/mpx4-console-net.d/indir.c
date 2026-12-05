@@ -1,4 +1,4 @@
-/* indir DIR PROG [ARG...] (px105): chdir(DIR), then execv(PROG, PROG ARG...).
+/* indir DIR PROG [ARG...] (pax#312): chdir(DIR), then execv(PROG, PROG ARG...).
    The console's run list starts every command in /, and tests/mpx4-console-net's
    https row runs den inside the repository it cloned. Static, as user/net's
    witnesses are built. */

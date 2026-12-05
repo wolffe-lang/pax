@@ -10,7 +10,7 @@ need git python3
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 [ ! -e "$out/std" ] || die "$out/std already exists (use a fresh OUTDIR)"
-# Reuse px60's stager, retaining its compiler-pin default for dev builds.
+# Reuse pax#126's stager, retaining its compiler-pin default for dev builds.
 PAX_STD_REV=$STD_REV PAX_STD_REPO=$STD_REPO PAX_STD_SCRATCH_TAG=px61 \
     "$PAX_ROOT/tools/mkwolf-std" "$out/std"
 [ "$(cat "$out/std/STD-REV")" = "$STD_REV" ] || die "staged std revision differs from base pin"

@@ -1,5 +1,5 @@
 //! icmp — the Internet Control Message Protocol's echo, and one error
-//! each way (px21, px23).
+//! each way (pax#24, pax#27).
 //!
 //! An ICMP message is an IPv4 datagram's payload, protocol 1 (RFC 792):
 //!
@@ -29,14 +29,14 @@
 //!     echo reply: matched to the echo this kernel is waiting for (its
 //!                 identifier, sequence number, source and data all the
 //!                 ones sent); one that matches nothing is `stray`
-//!     destination unreachable (px23): one that quotes a whole
+//!     destination unreachable (pax#27): one that quotes a whole
 //!                 20-byte header and 8 bytes after it is handed back
 //!                 to kernel/netd (`input` answers ERROR) for the
 //!                 protocol it quotes; counted `errors received`
 //!     type        any other type, an echo with a code that is not 0,
 //!                 or a destination unreachable that quotes less
 //!
-//! A message that came off kernel/ip's loopback queue (`looped`, px23)
+//! A message that came off kernel/ip's loopback queue (`looped`, pax#27)
 //! is answered the same way and counted apart (the `loopback` line):
 //! the counters above stay what the wire carried, which the tests hold
 //! to a capture.
@@ -48,7 +48,7 @@
 //!
 //! `unreachable(frame, ihl, total, code)` answers a datagram of a
 //! protocol nothing here speaks with destination unreachable, code 2,
-//! and (px22) a UDP datagram no socket takes with code 3 (RFC 1122
+//! and (pax#25) a UDP datagram no socket takes with code 3 (RFC 1122
 //! §3.2.2.1: a host SHOULD), unless RFC 1122 §3.2.2 forbids an error —
 //! a datagram for a broadcast address, or one that arrived in a frame
 //! for a group hardware address (`silent`); kernel/ip has already
@@ -124,7 +124,7 @@ pub const C_LIMITED: u64 = 26
 pub const C_SILENT: u64 = 27
 /// Messages kernel/ip did not take.
 pub const C_NOT_SENT: u64 = 28
-/// Over loopback (px23): echo requests answered.
+/// Over loopback (pax#27): echo requests answered.
 pub const C_L_ECHO_IN: u64 = 32
 /// Their replies sent.
 pub const C_L_ECHO_OUT: u64 = 33
@@ -234,7 +234,7 @@ pub fn input(frame: u64, ihl: u64, total: u64, looped: bool) -> u64 {
         return DONE
     }
     if kind == 3 && n >= 36 && ip.octet(m + 8) == 0x45 {
-        // px23: a destination unreachable that quotes a 20-byte header
+        // pax#27: a destination unreachable that quotes a 20-byte header
         // and 8 bytes of what it carried.
         bump(if looped { C_L_ERRORS_IN } else { C_ERRORS_IN })
         return ERROR
@@ -291,7 +291,7 @@ pub const SILENT: u64 = 2
 pub const NOT_SENT: u64 = 3
 /// Destination unreachable's codes (RFC 792): the protocol.
 pub const CODE_PROTOCOL: u64 = 2
-/// The port (px22: a UDP datagram no socket takes).
+/// The port (pax#25: a UDP datagram no socket takes).
 pub const CODE_PORT: u64 = 3
 
 /// Tell the sender of a datagram kernel/ip passed but nothing takes

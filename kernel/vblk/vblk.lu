@@ -1,13 +1,13 @@
-//! vblk — the virtio block devices (px63; px79: up to four).
+//! vblk — the virtio block devices (pax#132; pax#168: up to four).
 //!
 //! **The devices** (VIRTIO 1.2 §5.2, device id 2; PCI `1af4:1001`, the
 //! transitional id, or `1af4:1042`, the 1.x one): `start` finds every one
 //! in kernel/pci's table, in its order (bus, device, function: QEMU's slot
 //! order, which is the order of its `-device` options), up to DISKS
-//! (px79: four, the guest's `vda` to `vdd`; px63 drove the first alone).
+//! (pax#168: four, the guest's `vda` to `vdd`; pax#132 drove the first alone).
 //! Disk k (0 the first) has a state frame of its own, its transport words
 //! the first eight words of it (chosen with `virtio.use_words`; the
-//! network device keeps px20's, the sound device px30's) and windows
+//! network device keeps pax#23's, the sound device pax#35's) and windows
 //! 8 + 4k to 11 + 4k of the device slot, and is brought up in the
 //! specification's order: reset; ACKNOWLEDGE; DRIVER; the features;
 //! FEATURES_OK, read back; the queue; DRIVER_OK. A disk that is refused
@@ -26,7 +26,7 @@
 //!                                  protocol's unit stays 512 bytes)
 //!     VIRTIO_BLK_F_SEG_MAX    (2)  how many data segments a request may
 //!                                  have (`seg_max`): this driver's are one
-//!     VIRTIO_BLK_F_GEOMETRY   (4)  px79: the cylinders, heads and sectors
+//!     VIRTIO_BLK_F_GEOMETRY   (4)  pax#168: the cylinders, heads and sectors
 //!                                  the device gives (`geometry`), which
 //!                                  HDIO_GETGEO answers (measured: the
 //!                                  guest's answer is the device's, QEMU's
@@ -41,7 +41,7 @@
 //!
 //! **The configuration** (§5.2.4): `capacity`, le64 at 0, in 512-byte
 //! sectors whatever the block size; `seg_max`, le32 at 12; `geometry`
-//! (px79) at 16: le16 cylinders, u8 heads, u8 sectors; `blk_size`, le32
+//! (pax#168) at 16: le16 cylinders, u8 heads, u8 sectors; `blk_size`, le32
 //! at 20. Read at their own widths (kernel/virtio's `device32`,
 //! `device64`).
 //!
@@ -53,7 +53,7 @@
 //! one frame: device-writable for a read, readable for a write), and the
 //! status byte (device-writable: 0 OK, 1 IOERR, 2 UNSUPP). Types: IN 0,
 //! OUT 1, FLUSH 4 (no data; its sector 0, as the specification asks).
-//! px78: GET_ID 8, once at bring-up: 20 device-writable bytes, the
+//! pax#245: GET_ID 8, once at bring-up: 20 device-writable bytes, the
 //! device's ID string (QEMU's `serial=`), NUL-padded when shorter; kept as
 //! the disk's serial (Linux shows it at `/sys/block/<disk>/serial`), the
 //! identity pax-install's allow-list names a virtio disk by. A device
@@ -67,7 +67,7 @@
 //! request the device has returned, writes its status into its record
 //! and marks it done.
 //!
-//! **Completion is polled.** px20's network device interrupts, because
+//! **Completion is polled.** pax#23's network device interrupts, because
 //! frames arrive unasked; a disk answers only what was asked, and it is
 //! asked inside a system call that runs with interrupts off on one CPU
 //! (the tree's and the file system's whole concurrency story: nothing
@@ -88,7 +88,7 @@
 //! device: its device id, feature bits, configuration layout, request
 //! layout, types and statuses, the driver's requirements for FLUSH and
 //! for RO), §2.5 and §4.1.3.1 (reading the configuration), §4.1.2 (PCI
-//! discovery: 0x1001 transitional, 0x1040 + 2 for 1.x) and px20's
+//! discovery: 0x1001 transitional, 0x1040 + 2 for 1.x) and pax#23's
 //! transport (kernel/virtio). No Linux source; no other kernel's,
 //! firmware's or virtual machine monitor's source; no driver.
 
@@ -111,7 +111,7 @@ const SPIN: u64 = 400000000 // `wait`'s bound, in looks (about 10 s under TCG)
 pub const T_IN: u64 = 0
 pub const T_OUT: u64 = 1
 pub const T_FLUSH: u64 = 4
-/// px78: GET_ID, the device's ID string (bring-up only).
+/// pax#245: GET_ID, the device's ID string (bring-up only).
 pub const T_GET_ID: u64 = 8
 /// Statuses: the device's three, and this driver's own for a request
 /// that never came back (`wait`'s bound).
@@ -124,7 +124,7 @@ pub const S_LOST: u64 = 0x100
 // module `const` cannot be initialised from another module's,
 // wolf-lang#653).
 const F_SEG_MAX: u64 = 0x4
-const F_GEOMETRY: u64 = 0x10 // px79
+const F_GEOMETRY: u64 = 0x10 // pax#168
 const F_RO: u64 = 0x20
 const F_BLK_SIZE: u64 = 0x40
 const F_FLUSH: u64 = 0x200
@@ -152,7 +152,7 @@ pub const RS_FREE: u64 = 0
 pub const RS_QUEUED: u64 = 1
 pub const RS_DONE: u64 = 2
 
-/// px79: the most disks (`vda` to `vdd`).
+/// pax#168: the most disks (`vda` to `vdd`).
 pub const DISKS: u64 = 4
 
 // The state frame's words (0-7 are kernel/virtio's transport words).
@@ -169,10 +169,10 @@ const W_HDR: u64 = 24 // the header frame (physical)
 const W_FREE: u64 = 25 // free slots, a bit each
 const W_STATE: u64 = 26 // what `start` answered
 const W_BUSY: u64 = 27 // slots with the device
-const W_GEOM: u64 = 28 // px79: the geometry, cylinders << 16 | heads << 8 | sectors (0 when not offered)
+const W_GEOM: u64 = 28 // pax#168: the geometry, cylinders << 16 | heads << 8 | sectors (0 when not offered)
 const W_SLOT: u64 = 32 // slot k's request record (its kernel address) at W_SLOT + k
-const W_ID: u64 = 48 // px78: GET_ID's 20 bytes, words 48-50
-const W_IDLEN: u64 = 51 // px78: their length before the first NUL
+const W_ID: u64 = 48 // pax#245: GET_ID's 20 bytes, words 48-50
+const W_IDLEN: u64 = 51 // pax#245: their length before the first NUL
 // Counters, from word 64 (the C_* constants).
 const W_COUNT: u64 = 64
 
@@ -194,10 +194,10 @@ pub const C_FULL: u64 = 8
 
 // The selected disk's state frame, through the HHDM, is the calling
 // processor's (kernel/scratch's VBLK); 0 before `start` found a device
-// (px79: `sel` chooses which disk's; every entry selects its own before it
+// (pax#168: `sel` chooses which disk's; every entry selects its own before it
 // reads a word).
-/// px79: the disks' state frames (HHDM addresses), and how many are up
-/// (no frame more than px63's for one disk: four scalars, not a table).
+/// pax#168: the disks' state frames (HHDM addresses), and how many are up
+/// (no frame more than pax#132's for one disk: four scalars, not a table).
 var disk0: u64 = 0
 var disk1: u64 = 0
 var disk2: u64 = 0
@@ -208,13 +208,13 @@ fn base() -> u64 {
     scratch.word(scratch.VBLK)
 }
 
-/// px79: how many disks are up.
+/// pax#168: how many disks are up.
 pub fn count_disks() -> u64 {
     // # Safety: a scalar module var, written at boot with IF clear.
     unsafe { ndisks }
 }
 
-/// px79: select disk `k`'s state (0 when there is no such disk), for
+/// pax#168: select disk `k`'s state (0 when there is no such disk), for
 /// this processor.
 fn sel(k: u64) {
     // # Safety: scalar module vars, written at boot with IF clear.
@@ -306,7 +306,7 @@ pub fn flushes(k: u64) -> bool {
     up() && sw(W_TAKEN) & F_FLUSH != 0
 }
 
-/// px79: its geometry (VIRTIO_BLK_F_GEOMETRY): (cylinders, heads,
+/// pax#168: its geometry (VIRTIO_BLK_F_GEOMETRY): (cylinders, heads,
 /// sectors), (0, 0, 0) when the device offers none.
 pub fn geometry(k: u64) -> (u64, u64, u64) {
     sel(k)
@@ -317,7 +317,7 @@ pub fn geometry(k: u64) -> (u64, u64, u64) {
     (g >> 16, (g >> 8) & 0xff, g & 0xff)
 }
 
-/// px79: the PCI function disk `k` is (kernel/pci's index), pci.MAX when none.
+/// pax#168: the PCI function disk `k` is (kernel/pci's index), pci.MAX when none.
 pub fn pci_index(k: u64) -> u64 {
     sel(k)
     if !up() { pci.MAX } else { sw(W_PCI) }
@@ -370,7 +370,7 @@ pub fn start(pml4: u64) -> u64 {
 }
 
 /// Bring up the device at PCI function `i` as the next disk: UP, or
-/// REFUSED (one line says why; its frames are kept, as px63's were).
+/// REFUSED (one line says why; its frames are kept, as pax#132's were).
 fn start_one(pml4: u64, i: u64) -> u64 {
     let k = count_disks()
     let sf = zeroed_frame()
@@ -467,7 +467,7 @@ fn bring_up(pml4: u64, i: u64, window: u64) -> u64 {
     put_sw(W_BLKSIZE, if want & F_BLK_SIZE != 0 { virtio.device32(20) } else { 512 })
     put_sw(W_SEGMAX, if want & F_SEG_MAX != 0 { virtio.device32(12) } else { 0 })
     if want & F_GEOMETRY != 0 {
-        // px79: le16 cylinders at 16, heads at 18, sectors at 19.
+        // pax#168: le16 cylinders at 16, heads at 18, sectors at 19.
         put_sw(W_GEOM, (virtio.device16(16) << 16) | (virtio.device8(18) << 8) | virtio.device8(19))
     }
     if cap == 0 {
@@ -480,7 +480,7 @@ fn bring_up(pml4: u64, i: u64, window: u64) -> u64 {
     UP
 }
 
-/// px78: the device's ID string by one GET_ID request on slot 0's
+/// pax#245: the device's ID string by one GET_ID request on slot 0's
 /// descriptors (before any other request; they are rewritten by each
 /// `submit`), its 20 bytes into the frame at the header frame's byte
 /// 3072 and from there into W_ID; at most SPIN looks for its return.
@@ -512,13 +512,13 @@ fn get_id(q: u64, hdr: u64) {
     put_sw(W_IDLEN, n)
 }
 
-/// px78: the length of disk `k`'s serial (GET_ID's string), 0 for none.
+/// pax#245: the length of disk `k`'s serial (GET_ID's string), 0 for none.
 pub fn identity_len(k: u64) -> u64 {
     sel(k)
     if !up() { 0 } else { sw(W_IDLEN) }
 }
 
-/// px78: byte `i` of disk `k`'s serial, 0 outside its length.
+/// pax#245: byte `i` of disk `k`'s serial, 0 outside its length.
 pub fn identity_byte(k: u64, i: u64) -> u64 {
     sel(k)
     if !up() || i >= sw(W_IDLEN) { return 0 }
@@ -529,7 +529,7 @@ pub fn identity_byte(k: u64, i: u64) -> u64 {
 /// R_PA filled; the data inside one frame) to the device: a free slot
 /// taken (waiting for one when all are with the device), the header and
 /// the descriptors written, the head offered, the device told. The
-/// record is RS_QUEUED until `poll` sees it back. IF clear. px79: to
+/// record is RS_QUEUED until `poll` sees it back. IF clear. pax#168: to
 /// disk `k`.
 pub fn submit(k: u64, r: u64) {
     sel(k)
@@ -620,7 +620,7 @@ pub fn poll(k: u64) {
 
 /// Wait until request record `r` is done: the used ring looked at, a
 /// PAUSE between looks, at most SPIN looks (then the request is lost:
-/// S_LOST, counted). Its status. px79: of disk `k`.
+/// S_LOST, counted). Its status. pax#168: of disk `k`.
 pub fn wait(k: u64, r: u64) -> u64 {
     sel(k)
     let prev = virtio.use_words(base())
@@ -651,7 +651,7 @@ pub fn wait(k: u64, r: u64) -> u64 {
     rw(r + R_STATUS * 8)
 }
 
-/// Disk `k`'s lines, once it is up (px79: each disk's, in their order):
+/// Disk `k`'s lines, once it is up (pax#168: each disk's, in their order):
 ///
 ///     blk: virtio-blk <vvvv>:<dddd> at <bb>:<dd>.<f>, bar<n> 0x<pa>, 1.x interface, polled
 ///     blk: features offered 0x<f>, taken 0x<t> (VERSION_1[, FLUSH][, RO][, BLK_SIZE][, SEG_MAX][, GEOMETRY])
@@ -700,7 +700,7 @@ pub fn report(k: u64) {
         log.put(", SEG_MAX")
     }
     if t & F_GEOMETRY != 0 {
-        log.put(", GEOMETRY") // px79
+        log.put(", GEOMETRY") // pax#168
     }
     log.put(")")
     log.end()

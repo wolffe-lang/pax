@@ -16,7 +16,7 @@
 #   KNOB-ROWS-UNSET     SMP_ROWS_CAP unset: every one of tests/mpx6-smp's nineteen image specs byte-identical (rows-cap.sh;
 #                       the count is the list's, so an image added there is counted here by hand, its cap decided)
 #   KNOB-ROWS-SET       SMP_ROWS_CAP=4: rows, stress and the three ends gain ` pax.cpus=4`, the other fifteen as they were
-#                       (share, asked only, among them: it boots at every processor, as leave does; px166, stage 3a: rank,
+#                       (share, asked only, among them: it boots at every processor, as leave does; pax#570, stage 3a: rank,
 #                       which boots at two processors alone; stage 3a, unit 2: memory and memplain, at 2 and 16 as asked)
 #   KNOB-ROWS-REFUSED   SMP_ROWS_CAP 0, a word or 65 refused, and 4 under the hosted run (GITHUB_ACTIONS=true):
 #                       tests/mpx6-smp exits 2 with the knob's own refusal line, before any self-test or build

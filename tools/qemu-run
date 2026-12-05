@@ -12,14 +12,14 @@
 # build/serial.log), `-no-reboot` (a triple fault ends the run instead of
 # looping), no monitor, and isa-debug-exit at port 0xf4. q35's default
 # VGA device is there, its output shown nowhere (`-nographic`): the
-# firmware and Limine find a display, and the kernel's screen (px19)
+# firmware and Limine find a display, and the kernel's screen (pax#21)
 # draws on it; QEMU's monitor `screendump` reads it back.
 #
-# --no-screen (px19) boots the machine with no display device at all
+# --no-screen (pax#21) boots the machine with no display device at all
 # (`-vga none`): Limine hands the kernel no framebuffer, so the console
 # is serial only, as on a machine with no screen.
 #
-# --boot-disk (px66) gives QEMU the IMAGE as a disk, not a CD-ROM: a
+# --boot-disk (pax#138) gives QEMU the IMAGE as a disk, not a CD-ROM: a
 # raw image on a virtio block device that the firmware boots first
 # (`-drive file=IMAGE,if=none,id=d0,format=raw -device
 # virtio-blk-pci,drive=d0,bootindex=0`), with no `-cdrom` and no
@@ -27,12 +27,12 @@
 # system partition and in its BIOS boot partition. The disk is written
 # in place (the kernel's `vda`): give a copy.
 #
-# --usb-stick (px73) boots IMAGE read-only on qemu-xhci/usb-storage,
+# --usb-stick (pax#218) boots IMAGE read-only on qemu-xhci/usb-storage,
 # with no CD-ROM or virtio disk. The live system stays in the initramfs;
 # firmware, not a PAX USB-storage driver, loads it. Cannot be combined
 # with --boot-disk or --drive. Fresh OVMF variables are used as usual.
 #
-# --drive FILE[,ro][;DEVOPTS] (px79), repeatable: a further raw disk
+# --drive FILE[,ro][;DEVOPTS] (pax#168), repeatable: a further raw disk
 # image on a virtio block device of its own, `-drive file=FILE,if=none,
 # id=dK,format=raw[,readonly=on] -device virtio-blk-pci,drive=dK[,DEVOPTS]`
 # (DEVOPTS the device's own properties: `cyls=100,heads=4,secs=17`), in the
@@ -41,13 +41,13 @@
 # way: the boot disk is vda, the first --drive vdb). With no --boot-disk
 # the first --drive is vda. The images are written in place.
 #
-# --usb-kbd[=root|hub|nested|empty] (px74): an xHCI controller and a USB
+# --usb-kbd[=root|hub|nested|empty] (pax#219): an xHCI controller and a USB
 # boot keyboard, directly or one/two hubs deep. empty leaves the controller
 # ready for monitor device_add. The keyboard id is pax-usb-kbd; the bus is
 # pax-usb.0. QEMU sendkey selects the USB keyboard (tests verify zero i8042
 # scancodes); the i8042 itself is retained for firmware compatibility.
 #
-# --nvme FILE[,ro][;DEVOPTS] (px75), repeatable: a raw disk image on an
+# --nvme FILE[,ro][;DEVOPTS] (pax#215), repeatable: a raw disk image on an
 # NVMe controller of its own, QEMU's `-drive file=FILE,if=none,id=dK,
 # format=raw[,readonly=on] -device nvme,serial=paxnvmeN,drive=dK[,DEVOPTS]`
 # (N counts the --nvme options from 0, so the controller's serial number
@@ -57,20 +57,20 @@
 # and PAX, as the Linux guest, numbers the controllers nvme0, nvme1, …
 # that way. The images are written in place.
 #
-# --boot-ahci (px75b): boot IMAGE on a separate AHCI controller, port 0,
+# --boot-ahci (pax#235): boot IMAGE on a separate AHCI controller, port 0,
 # serial paxboot. The kernel names it sda; root=PARTUUID finds its partition.
 #
-# --boot-nvme (px75): --boot-disk's IMAGE on an NVMe controller instead
+# --boot-nvme (pax#215): --boot-disk's IMAGE on an NVMe controller instead
 # (`-device nvme,serial=paxboot,drive=d0,bootindex=0`): the firmware boots
 # it (SeaBIOS and OVMF both drive NVMe), and the kernel's disk is nvme0n1.
 #
-# --ahci FILE[,serial=S,model=M] (px75b), repeatable: each disk on port 0
+# --ahci FILE[,serial=S,model=M] (pax#235), repeatable: each disk on port 0
 # of a separate QEMU ahci controller, ide-hd; with no options after FILE,
 # serial paxahciN and model PAX-SATA-disk (options given replace both).
 # q35's built-in controller remains for the CD-ROM.
 # Images are written in place. --qemu arguments can express gaps in ports.
 #
-# px76, the firmware's machine as kasumi has it, not as QEMU draws it:
+# pax#236, the firmware's machine as the reference desktop has it, not as QEMU draws it:
 #
 # --no-serial: no COM1 at all (`-serial none`), not merely its output
 # discarded: kernel/serial's probe finds no UART, so FILE stays empty and
@@ -78,7 +78,7 @@
 # (boot/io.S's pax_serial_log, which tools/usb-session reads by QMP).
 # Cannot be combined with --serial-input.
 #
-# --serial-chardev SPEC (px129): COM1 on QEMU's character device SPEC
+# --serial-chardev SPEC (pax#416): COM1 on QEMU's character device SPEC
 # (`-chardev SPEC,id=com1 -serial chardev:com1`), for a COM1 whose far
 # end is not a file: tests/mpx3-conspeed's slow UART is `pipe,path=P`,
 # FIFOs P.in and P.out that a reader drains at 115200 baud, so the
@@ -91,19 +91,19 @@
 # the environment say the same for every boot a suite makes.
 #
 # --usb-irq=msi|intx (or PAX_USB_IRQ): the xHCI of --usb-kbd and
-# --usb-stick on MSI only (`msi=on,msix=off`, as kasumi's controller:
+# --usb-stick on MSI only (`msi=on,msix=off`, as the reference desktop's controller:
 # MSI x8, no MSI-X, no legacy line) or on INTx only (`msi=off,msix=off`).
 # QEMU 8.2's qemu-xhci has neither property, so such a leg uses
-# nec-usb-xhci, which has both (R-px76-5); without the option the device
+# nec-usb-xhci, which has both; without the option the device
 # is qemu-xhci as it comes (on 8.2: no MSI capability, so INTx).
 #
 # PAX_SMP=N (SMP stage 2): every boot a suite makes at N processors (`-smp N`), unless the caller's
 # own QEMU arguments name -smp (theirs win); FILE.meta says `smp: N (PAX_SMP)` when it applied. A
 # value that is not a count of 1 or more is refused before QEMU starts. tools/tour reads it too.
 #
-# --high-bar (or PAX_HIGH_BAR=1), UEFI only (R-px76-6): OVMF's 64-bit
+# --high-bar (or PAX_HIGH_BAR=1), UEFI only: OVMF's 64-bit
 # PCI window made 64 GiB (`-fw_cfg name=opt/ovmf/X-PciMmio64Mb,
-# string=65536`), so OVMF places the 64-bit BARs above 4 GiB (kasumi's
+# string=65536`), so OVMF places the 64-bit BARs above 4 GiB (the reference desktop's
 # xHCI BAR0 is at 0x485a200000), with 8 GiB of memory unless the caller's
 # own `-m` follows.
 #
@@ -112,7 +112,7 @@
 # `resolution:` in the image's configuration picks it (tests/mpx6-firmware
 # uses 1280x800 and 3840x2160).
 #
-# --serial-input FIFO (px13) also gives COM1 an input: QEMU's file
+# --serial-input FIFO (pax#16) also gives COM1 an input: QEMU's file
 # character device with `input-path`, so what is written to FIFO is what
 # the guest's UART receives (tools/qemu-halt --type opens FIFO read-write
 # before QEMU starts, so QEMU's open never blocks and never sees EOF).
@@ -139,8 +139,8 @@ set -euo pipefail
 
 firmware=bios serial=$PAX_BUILD/serial.log serial_in= timeout=30 accel=auto gdb_port= image= noscreen=0 bootdisk=0 usbstick=0 bootnvme=0 bootahci=0 drives=()
 usbkbd=${PAX_USB_KBD:-} # typing suites keep their exact keystroke stream
-noserial=0 # px76: omit COM1 entirely, not merely its output backend
-serialdev= # px129: COM1 on a character device of the caller's
+noserial=0 # pax#236: omit COM1 entirely, not merely its output backend
+serialdev= # pax#416: COM1 on a character device of the caller's
 usbirq=${PAX_USB_IRQ:-} nohpet=${PAX_NO_HPET:-0} nopit=${PAX_NO_PIT:-0} displaymode=
 highbar=${PAX_HIGH_BAR:-0} memory=256M
 while [ $# -gt 0 ]; do
@@ -239,7 +239,7 @@ elif [ "$bootdisk" = 1 ]; then
 else
     cmd+=(-drive "file=$image,format=raw,media=cdrom,readonly=on" -boot d)
 fi
-# px79: the further disks, after the boot disk, in the order given.
+# pax#168: the further disks, after the boot disk, in the order given.
 dk=$bootdisk nv=0 ah=0
 for e in ${drives[@]+"${drives[@]}"}; do
     kind=${e%%:*}; d=${e#?:}

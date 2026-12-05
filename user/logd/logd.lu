@@ -1,5 +1,5 @@
-//! logd — the kernel's log on disk (px133; the system log's first step, after
-//! px130's ring): every record of /dev/kmsg appended to /var/log/kern.log, kept
+//! logd — the kernel's log on disk (pax#453; the system log's first step, after
+//! pax#397's ring): every record of /dev/kmsg appended to /var/log/kern.log, kept
 //! across reboots, rotated, and the files of /var/log held to their caps.
 //!
 //!     logd        (root; started at boot by /etc/pax-boot.d/logd, in a loop that
@@ -750,7 +750,7 @@ fn finish(mut l: Log, fd: int) -> int {
     } else {
         add(mut l, "{now_wall(l)} == logd stopped by SIGTERM from pid {pid}; this logd wrote {l.written} records")
     }
-    // px160 (pax#472): both records are written (into the cache, which the
+    // pax#473 (pax#472): both records are written (into the cache, which the
     // kernel's end writes to the disk before it marks the volumes clean)
     // before either is synced: a sync waits on the disk, and the end may
     // send SIGKILL during it.

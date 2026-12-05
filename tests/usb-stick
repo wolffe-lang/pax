@@ -112,7 +112,7 @@ for tier in $tiers; do
         tr -d '\r' < "$work/login-$tier-$fw.serial" > "$work/login-$tier-$fw.norm"
         grep -q '^Only root is available on the live medium\.' "$work/login-$tier-$fw.norm"
         grep -qx USB-LIVE-ROOT "$work/login-$tier-$fw.norm"
-        # px87 (pax#246): the live entry is `quiet` (px15's word): the
+        # pax#272 (pax#246): the live entry is `quiet` (pax#18's word): the
         # session prints no line of a program's ordinary life (its exec,
         # its exit), so the screen holds the installer's pages alone.
         ! grep -Eq '^user: (exec pid |[^ ]+ pid [0-9]+ (exit_group|exit) [0-9]+ after )' "$work/login-$tier-$fw.norm" \

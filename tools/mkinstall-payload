@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage an offline installer payload from boot assets and tools/mkgames output.
 Usage: mkinstall-payload BOOT_DIRECTORY GAMES_OUTPUT NEW_OUTPUT_DIRECTORY
-Every row of user/install/games.txt is staged the same way (gm01): the
+Every row of user/install/games.txt is staged the same way (pax#209): the
 binary held to GAMES_OUTPUT/games.sha256, its source archive and its
 engine's held to the row's digests, each copied and read back.
 No network, target-device access or host installation.
@@ -48,9 +48,9 @@ for files in staged:
 (out/'games.txt').write_text(catalog)
 (out/'games.sha256').write_text((games/'games.sha256').read_text())
 (out/'boot.sha256').write_text(boot_sums)
-# px93: the baseline manifests (tools/install-manifest) for installs made
+# pax#296: the baseline manifests (tools/install-manifest) for installs made
 # before manifests, which pax-install --upgrade matches by kernel and release,
-# and the earlier installers' generated texts it regenerates (R-px93-9).
+# and the earlier installers' generated texts it regenerates.
 (out/'baselines').mkdir()
 for b in sorted((repo/'user/install/baselines').glob('*.manifest')) + [repo/'user/install/baselines/generated.sha256']:
     shutil.copyfile(b, out/'baselines'/b.name)

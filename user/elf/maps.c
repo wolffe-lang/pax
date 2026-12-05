@@ -1,4 +1,4 @@
-/* maps.c — px62's probe of mappings (pax#127, pax#128): one static glibc
+/* maps.c — pax#130's probe of mappings (pax#127, pax#128): one static glibc
    program that prints what it sees, run unmodified as the first program
    on Linux (its root a tmpfs, inside a throwaway container) and on PAX
    (tests/mpx3-maps), the two outputs compared byte for byte.
@@ -11,7 +11,7 @@
               refused growth over a neighbour without MREMAP_MAYMOVE,
               moved with it (its bytes kept, the old range gone, the
               neighbour untouched), the allocator's own shape (151552
-              to 299008 bytes, what px60 saw wolf's musl ask), a
+              to 299008 bytes, what pax#126 saw wolf's musl ask), a
               MAP_NORESERVE range and a PROT_NONE one moved, a file
               mapping grown, and the errnos mremap(2) names;
      private: MAP_PRIVATE of a regular file the way a linker reads its
@@ -220,7 +220,7 @@ static void mremap_rows(void) {
     if (p == MAP_FAILED) say("~dontunmap: MREMAP_DONTUNMAP: %d\n", -errno);
     else say("~dontunmap: MREMAP_DONTUNMAP: moved %s, the old page %s\n", yes(p != D), touch(D, 0));
 
-    /* the allocator's own shape (px60's census: musl's grow path) */
+    /* the allocator's own shape (pax#126's census: musl's grow path) */
     char *M = mmap(NULL, 151552, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     fill(M, 151552, 5);
     p = mremap(M, 151552, 299008, MREMAP_MAYMOVE);

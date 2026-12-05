@@ -1,4 +1,4 @@
-"""px81: generate identical editor actions for PS/2 and serial; assert raw styles."""
+"""pax#201: generate identical editor actions for PS/2 and serial; assert raw styles."""
 from pathlib import Path
 import re
 import sys

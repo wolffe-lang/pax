@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkhostq — build px57's probe of s253's calls (user/elf/hostq.c,
+# mkhostq — build pax#110's probe of wolf-lang#847's calls (user/elf/hostq.c,
 # pax#107), a static x86-64 Linux executable, for tests/mpx5-jobs' eds
 # image.
 #
@@ -7,8 +7,8 @@
 #
 # tools/mkexecs' compiler line (`cc -static -no-pie -O1`, ET_EXEC with
 # no PT_INTERP, checked). Build on a baseline x86-64 glibc (the CI
-# runner's Ubuntu; an Ubuntu container on kasumi), never on kasumi's own
-# (px10). Prints `hostq <sha256> <bytes>`. Exit 0, or 2 on a tool error.
+# runner's Ubuntu; an Ubuntu container on the reference desktop), never on the reference desktop's own
+# (pax#13). Prints `hostq <sha256> <bytes>`. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -eq 1 ] || die "usage: mkhostq OUTDIR"

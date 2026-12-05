@@ -53,7 +53,7 @@ check 1 "--tail: a doubled line is two lines"     --tail "$t/kwc2.log" BdsDxe:\ 
 check 1 "--tail: empty log refused"               --tail "$t/empty.log" KWC
 check 2 "--tail: missing log is a usage error"    --tail "$t/nope.log" KWC
 
-# --regex (px01): whole-line EREs, in order or as the tail.
+# --regex (pax#3): whole-line EREs, in order or as the tail.
 printf 'BdsDxe: x\r\nmem: 9 entries, 264 bytes usable\r\nhhdm: 0xffff800000000000\r\nhalt\r\n' > "$t/fl.log"
 printf 'mem: 9 entries, 264 bytes usable\nhhdm: 0xffff80000000000\nhalt\n' > "$t/fl-short.log"
 printf 'mem: 9 entries, 264 bytes usable\nhhdm: 0xffff800000000000\nhalt\nhalted\n' > "$t/fl-after.log"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/latest-resolve: what a --latest build builds (tools/mkdistribution --latest; px97).
+"""tools/latest-resolve: what a --latest build builds (tools/mkdistribution --latest; pax#302).
 
     tools/latest-resolve [--overlays FILE] OUTDIR
     tools/latest-resolve --at-commit RESOLUTION OUTFILE
@@ -91,11 +91,11 @@ BUILDER_PATHS = ['tools/latest-resolve', 'tools/lib.sh', 'tools/fetch-retry', 't
                  'tools/mkpelt', 'tools/mkscent', 'tools/mkden', 'tools/install-den', 'tools/mklupin', 'tools/mklope',
                  'tools/mkaspen', 'tools/mklobo', 'tools/mkgames', 'tools/mkyew', 'tools/mkboreutils',
                  'user/*.pin', 'user/boreutils.list', 'user/install/games.txt',
-                 # px106: tools/mkauth builds su, sudo, passwd and login with user/auth (tools/mksudo and
+                 # pax#324: tools/mkauth builds su, sudo, passwd and login with user/auth (tools/mksudo and
                  # tools/mksu run it), the auth input tools/distribution-root reads
                  'tools/mkauth', 'tools/mksudo', 'tools/mksu', 'user/auth', 'user/sudo', 'user/su', 'user/passwd', 'user/login',
                  'tools/mkburrow', 'tools/install-burrow', 'tools/mkroots', 'tools/mksniff', 'tools/mktrash',
-                 # px128: ligature, the dev image's linker beside lld
+                 # pax#378: ligature, the dev image's linker beside lld
                  'tools/mkligature', 'tools/mkpxg',
                  # alpha, the service manager (/bin/alpha, nothing started)
                  'tools/mkalpha']

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-forks — px88: static MUSL programs that fork (pax#175) and
+# tests/mpx5-forks — pax#275: static MUSL programs that fork (pax#175) and
 # getrusage (pax#185, #248). Two probes, built by tools/mkforks with the
 # distribution's musl-gcc, run on PAX and on Linux and compared byte for
 # byte:
@@ -22,7 +22,7 @@
 #     number did, so the line is the same on both kernels; its `~` lines
 #     are what PAX does not keep (ru_minflt), held to their text.
 #
-# Each runs as root and again as 1000:1000 through px39's `as` (px47: every
+# Each runs as root and again as 1000:1000 through pax#52's `as` (pax#69: every
 # suite as a user), in /t, which the image gives the user. The Linux side
 # of each is the same binaries as the same user in a throwaway container
 # (tools/linux-tree), so nothing under test runs on the host.
@@ -40,7 +40,7 @@
 #      kernel's own `user: …` lines left out) is byte-identical to what it
 #      wrote on Linux, `~` lines apart, and the exit status is Linux's.
 #   K2 usage: the `~` lines are PAX's own answers where Linux keeps a
-#      count PAX does not, held to their text (ru_minflt 0, R-px88-4).
+#      count PAX does not, held to their text (ru_minflt 0).
 #   K3 -ENOSYS for nothing the probes ask (musl's start-up and these
 #      calls ask nothing PAX lacks; a user's session's `as`, glibc-static,
 #      its set_robust_list and rseq); no `refused:` line; killed by a
@@ -281,7 +281,7 @@ for leg in $legs; do
             why=
             # (a user's session starts in `as`, glibc-static: its start-up's
             # set_robust_list and rseq are the two -ENOSYS every glibc
-            # program earns on PAX, px39; the probes, musl, earn none)
+            # program earns on PAX, pax#52; the probes, musl, earn none)
             ns=$(sed -n -E 's/^.*user: ([^ ]+) pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1 \2/p' "$norm" | grep -v '^as ' | sort -u | paste -sd'|' -)
             [ -z "$ns" ] || why+=" -ENOSYS for '$ns';"
             na=$(sed -n -E 's/^.*user: as pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1/p' "$norm" | sort -un | paste -sd' ' -)

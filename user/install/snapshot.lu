@@ -18,16 +18,16 @@ fn excluded(path: str) -> bool {
         path == "/sys" ||
         path == "/tmp" ||
         path == "/usr/share/pax-install" ||
-        path == "/mnt/target" // px93: the upgrade entry's target, never the live tree's
+        path == "/mnt/target" // pax#296: the upgrade entry's target, never the live tree's
 }
 
-// px114 (pax#329): what the live system writes while it runs, which no image
-// ships (notes/px114/census.txt). Each is the running machine's own, so neither
+// pax#332 (pax#329): what the live system writes while it runs, which no image
+// ships (pax#332's notes). Each is the running machine's own, so neither
 // a fresh install nor an upgrade copies it or lists it in a manifest, and a
 // rewrite while the tree is walked (a lease renewed) is not a change of the
 // source. A directory here is left out with everything under it. An image that
 // ever ships one of these paths must take it off this list first.
-// px112: under /var/run (shipped since px112), its contents, as /tmp's are, the
+// pax#340: under /var/run (shipped since pax#340), its contents, as /tmp's are, the
 // directory itself kept: sudo's timestamp records (/var/run/sudo/ts) and
 // burrowd's pid among them; and burrowd's host key and its log
 // (/etc/pax-boot.d/burrowd): a machine makes its own key at its own first boot,
@@ -36,17 +36,17 @@ fn runtime_state(path: str) -> bool {
     path == "/var/lib/dhcp" || // kernel/dhcp: the lease (write_lease) and its directory; the rest of /var/lib is carried
         path == "/etc/resolv.conf" || // kernel/dhcp: the lease's name servers (write_resolv; take_static for a static address)
         path == "/var/log/sudo.log" || // sudo: a line for each use, the stick's, never the installed machine's
-        path == "/var/log/boot.log" || path.starts_with("/var/log/boot.log.") || path == "/var/log/boot.summary" || // px118: user/bootlog's, how this machine's boots ended
+        path == "/var/log/boot.log" || path.starts_with("/var/log/boot.log.") || path == "/var/log/boot.summary" || // pax#344: user/bootlog's, how this machine's boots ended
         path == "/Trash" || // trash: root's ~/Trash (root's home is /), what was trashed at the stick
         path.starts_with("/.") || // root's home is / (/etc/passwd, the console's HOME): pelt's history, lope's store, any dotfile of root's
         path.starts_with("/var/run/") || // /var/run's contents: sudo's timestamps, burrowd's pid; the directory is carried
         path == "/etc/burrowd/ssh_host_ed25519_key" || // burrowd: its host key, each machine's own
         path == "/etc/burrowd/ssh_host_ed25519_key.pub" ||
         path == "/var/log/burrowd.log" || // burrowd: a line for each connection
-        logs_state(path) // px133: logd's and the login records', and every rotated log
+        logs_state(path) // pax#453: logd's and the login records', and every rotated log
 }
 
-// px133: what logd and the login records write while a system runs (user/logd, user/auth/utmp.lu):
+// pax#453: what logd and the login records write while a system runs (user/logd, user/auth/utmp.lu):
 // the kernel's log and its rotations, the login records (wtmp, btmp and their rotations; utmp is
 // under /var/run, above), and the `.1` logd rotates sudo's, burrowd's and pax-upgrade's logs to. The
 // stick's own, never an install's or an upgrade's: an installed system starts its own.
@@ -227,7 +227,7 @@ fn stage_snapshot(base: str, dest: str, attrs: str, rows: List[Entry]) -> () ! {
     for entry in rows {
         let path = "{dest}{entry.path}"
         if entry.path != "/" {
-            // px78: a stop here names the source path (no serial port on
+            // pax#245: a stop here names the source path (no serial port on
             // metal: the screen is the only record besides the stick's log).
             if entry.meta[0] == 1 {
                 fs_create_dir_mode(path, 448) else |e| { eprint("pax-install: staging {entry.path}: mkdir: {e}"); return io }

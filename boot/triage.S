@@ -1,15 +1,15 @@
-/* triage.S — the metal triage (px77d): numbered stripes, a fault screen
+/* triage.S — the metal triage (pax#252): numbered stripes, a fault screen
    and a halt that never reboots, all behind the command-line word
    `triage`.
 
-   kasumi rebooted the moment Limine handed it PAX (px77). PAX's panic
+   The reference desktop rebooted the moment Limine handed it PAX (pax#252). PAX's panic
    path halts, so a reboot is a triple fault (an exception before PAX's
    IDT is live, or one inside a handler) or a machine check with
    CR4.MCE clear (the SDM's shutdown). With `triage` on Limine's
    command line, boot/start.S calls `pax_triage_entry` before kmain:
 
    - it keeps Limine's CR3 (Limine's page tables are bootloader-
-     reclaimable memory, which PAX never hands out: R-px76-4) and the
+     reclaimable memory, which PAX never hands out) and the
      first framebuffer Limine describes; every drawing below switches
      to Limine's CR3 and to a stack of its own in this image's .bss
      (mapped by Limine's tables and PAX's alike), so it draws the same
@@ -41,7 +41,7 @@
      `stop=N`) halts the same way at step N, by design.
 
    The bisection words `noidt`, `nomce`, `nodraw` and `fullh` (after
-   kasumi booted under `triage` where the plain boot reset) each turn one
+   the reference desktop booted under `triage` where the plain boot reset) each turn one
    of these effects off: the triage tables, CR4.MCE, the per-step drawing
    (and its CR3 switches), the console's shorter height (kernel/triage).
 
@@ -143,7 +143,7 @@ pax_triage_entry:
         leaq    word_slow(%rip), %rdi
         call    pax_triage_word
         movq    %rax, tg_slow(%rip)
-        leaq    word_noidt(%rip), %rdi  /* px77d's bisection words: each turns */
+        leaq    word_noidt(%rip), %rdi  /* pax#252's bisection words: each turns */
         call    pax_triage_word         /* one of triage's own effects off */
         movq    %rax, tg_noidt(%rip)
         leaq    word_nomce(%rip), %rdi
@@ -1308,7 +1308,7 @@ s_stop2:        .asciz "STOP=N REACHED. HALTED."
 s_halted:       .asciz "HALT AT STEP "
 
 /* The triage font: 5x7 glyphs for ASCII 0x20-0x5f, a byte a row (bit 4
-   the left column), seven rows a glyph (generated: notes/px77d/font.py). */
+   the left column), seven rows a glyph (generated: pax#252's notes). */
         .globl pax_triage_font
 pax_triage_font:
         .byte 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00    /* ' ' */

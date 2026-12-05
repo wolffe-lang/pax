@@ -1,4 +1,4 @@
-/* procs.c — px14's process witness: the system calls that make, replace
+/* procs.c — pax#17's process witness: the system calls that make, replace
    and wait for processes, run as the first program (pid 1) on PAX and,
    for the reference, as pid 1 of a fresh pid namespace on Linux. Every
    line it writes is the same on both; tests/mpx3-shell compares them
@@ -12,13 +12,13 @@
    -nostdlib -ffreestanding, static, no PIE.
 
    A child is started the way pelt's spawn starts one (measured,
-   notes/px14/): a vfork-style clone (CLONE_VM | CLONE_VFORK, a stack of
+   pax#17's notes): a vfork-style clone (CLONE_VM | CLONE_VFORK, a stack of
    its own) whose child does nothing but execve this program again with
    a role in argv[1]; the parent resumes once the child has exec'd. Run
    with no argument it is the parent and walks the cases in order:
 
      ids       getpid, getppid, gettid (1, 0, 1)
-     creds     px49 (pax#71): getresuid and getresgid, the one line a
+     creds     pax#77 (pax#71): getresuid and getresgid, the one line a
                user's run (procs-user, through `as`) and root's answer
                differently, which tests/mpx3-shell holds on each side
                (a broken `as` agrees with itself in the differential)
@@ -42,7 +42,7 @@
                ignored (execve's rule); SIGKILL's action -22
      dup       dup2 to 7, dup3 with O_CLOEXEC to 8, dup3 onto itself
                -22; a child finds 7 open and 8 closed
-   and px17's, the plumbing pelt's H2 uses (measured, notes/px17/):
+   and pax#20's, the plumbing pelt's H2 uses (measured, pax#20's notes):
      fork      a clone with no CLONE_VM (SIGCHLD and the child-tid
                flags, as glibc's fork makes it): the child changes a
                global and exits 4; the parent's copy is unchanged
@@ -59,7 +59,7 @@
      socket    socketpair(AF_UNIX): send, receive, the peer's close
                read as 0, the mode (S_IFSOCK|0777)
      fcntl     F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL of the ends
-   and px115's:
+   and pax#337's:
      start     proc_pid_stat(5)'s starttime (field 22, clock ticks since
                the boot): read in the parent's /proc/self/stat (pid 1 may
                start in the clock's first tick, so its 0 is an answer),
@@ -189,7 +189,7 @@ static void end(void) {
     used = 0;
 }
 
-/* px115: field 22 of /proc/self/stat (the start time, clock ticks
+/* pax#337: field 22 of /proc/self/stat (the start time, clock ticks
    since the boot), -1 when the file cannot be read or parsed. The
    fields after the name's `)` are single-space separated; field 3 is
    the first. */
@@ -785,7 +785,7 @@ static int parent(void) {
 
     plumbing(b);
 
-    /* px115: start */
+    /* pax#337: start */
     {
         char t[24];
         i64 v = starttime();

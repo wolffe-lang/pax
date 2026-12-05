@@ -1,4 +1,4 @@
-/* udpclient — a UDP client (px22): a socket connected to IP:PORT (the
+/* udpclient — a UDP client (pax#25): a socket connected to IP:PORT (the
    default peer) that writes and reads, then one with no peer that names
    its destination each time. The server answers each datagram with its
    bytes reversed. A receive that waits more than 5 s ends the program.

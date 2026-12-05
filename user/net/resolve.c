@@ -1,4 +1,4 @@
-/* resolve — a stub resolver (px22; RFC 1035 §4): one question, NAME's A
+/* resolve — a stub resolver (pax#25; RFC 1035 §4): one question, NAME's A
    records in class IN, recursion desired, sent to SERVER port 53 over
    UDP; the answer's header checked against the question's and each A
    record printed. Two tries of 3 s each.

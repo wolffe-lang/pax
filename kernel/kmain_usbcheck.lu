@@ -1,6 +1,6 @@
 //! member: false
-// px74: specification-derived invariants used by the live driver.
-// px109: and the mouse's: kernel/usb_mouse's boot report and report
+// pax#219: specification-derived invariants used by the live driver.
+// pax#325: and the mouse's: kernel/usb_mouse's boot report and report
 // descriptor reader on the boot mouse of HID 1.11 appendix B.2 and five
 // real-mouse shapes, its refusals by name, and kernel/mouse's queue
 // (records, merges, compaction, a lost edge said LOST). Their memory is
@@ -20,13 +20,13 @@ extern "c" fn pax_exit(v: u8)
 // enables interrupts or needs the OS interrupt dispatcher. The assembly
 // roster still references this entry; an unexpected call fails closed.
 export fn pax_interrupt(_frame: u64) -> u64 { panic.halt() }
-export fn pax_trace_resume_syscall(_frame: u64) -> u64 { panic.halt() } // px102: boot/isr.S calls both; nothing here traces
+export fn pax_trace_resume_syscall(_frame: u64) -> u64 { panic.halt() } // pax#309: boot/isr.S calls both; nothing here traces
 export fn pax_trace_finish_syscall(_frame: u64) -> u64 { panic.halt() }
 export fn pax_thread_exit() { panic.halt() } // no scheduler is started here
-// px166: boot/isr.S's release of the kernel lock on a resumed frame; this kernel has no kernel lock
+// pax#548: boot/isr.S's release of the kernel lock on a resumed frame; this kernel has no kernel lock
 export fn pax_klock_resumed(_v: u64) {}
 
-// --- px109: the mouse's invariants -------------------------------------------
+// --- pax#325: the mouse's invariants -------------------------------------------
 
 fn put(a: u64, i: u64, v: u64) { unsafe { ((a + i * 8) as *u64).write_volatile(v) } }
 fn r8(a: u64) -> u64 { unsafe { (a as *u8).read_volatile() as u64 } }
@@ -202,7 +202,7 @@ fn drain(r: u64, out: u64) -> (u64, u64, u64, u64, bool, u64, u64) {
     (n, sx, edges, merged, alternate, flags, reports)
 }
 
-/// px117: every record reader `r` has, its motion summed by sign so no
+/// pax#346: every record reader `r` has, its motion summed by sign so no
 /// sum wraps: (count, x's positive part, x's negative part, y's negative
 /// part, the wheel's positive part, its negative part).
 fn signed_sums(r: u64, out: u64) -> (u64, u64, u64, u64, u64, u64) {
@@ -319,7 +319,7 @@ fn mouse_rows() {
     while i < 68 { let _b = mouse.report(m, 1, 0, 0, 0, 500 + i); i += 1 }
     let (n2, s2, _e2, m2, _a2, f2, r2) = drain(r1, out)
     check(n2 == 63 && s2 == 68 && m2 == 1 && f2 & mouse.MERGED != 0 && r2 == 6, "mouse queue merges motion above half")
-    // px117: motion and the wheel of either sign merge into the tail, and a
+    // pax#346: motion and the wheel of either sign merge into the tail, and a
     // full queue's compaction folds them, without a checked wrap (a
     // negative word is near 2^64): 63 records of +1, then 40 reports of
     // -3 and +2 by turns, y -1 and the wheel -1 and +1 by turns; then 63

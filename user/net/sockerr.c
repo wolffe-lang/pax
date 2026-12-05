@@ -1,5 +1,5 @@
 /* sockerr — what AF_INET/SOCK_DGRAM sockets answer when nothing is on
-   the wire (px22): the refusals by errno, the port table, the default
+   the wire (pax#25): the refusals by errno, the port table, the default
    peer's filter, truncation, duplicates, the receive timeout. Every
    datagram here travels over loopback. Its output on PAX must be its
    output on Linux. */

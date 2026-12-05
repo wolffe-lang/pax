@@ -1,4 +1,4 @@
-/* tests/mpx6-staged.d/init.c — px115: the first program of the staged rows' archives. The kernel runs
+/* tests/mpx6-staged.d/init.c — pax#337: the first program of the staged rows' archives. The kernel runs
    ELF files alone as its first program (a `#!` script is refused: `not an ELF file`), so each archive's
    is this, built twice by tests/mpx6-staged.d/rows.py with WHO set: it writes `WHO: init ran`, then
    /etc/px115-staged's bytes when the file is there (the staged archive's marker; the installed root

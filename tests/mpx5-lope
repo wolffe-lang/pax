@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# tests/mpx5-lope — px54 (ruling #91 R4): lope, the directory jumper in
+# tests/mpx5-lope — pax#99: lope, the directory jumper in
 # wolf (user/lope.pin, tools/mklope), preinstalled on PAX, and its
 # no-prefix jump at the console through pelt's command_not_found_handle
-# (sh21, user/pelt.pin). The console shell runs lope's hook before its
+# (pelt#43, user/pelt.pin). The console shell runs lope's hook before its
 # first prompt: /etc/pax-run's `/bin/env ENV=/etc/shrc /bin/sh -i -m`,
 # /etc/shrc's `eval "$(lope init pelt)"` (user/shrc; pelt runs $ENV's
 # file, POSIX XCU 2.5.3), with the kernel's HOME=/ and no XDG variable,
@@ -58,9 +58,9 @@
 #
 # The menu's digit is typed a pause after `gi` (it has no `$ ` to wait
 # for: tools/qemu-halt's PAX_TYPE_PAUSE, 2 s, on PAX; tools/linux-tty's
-# 1.5 s in the container). Measured on kasumi under TCG and load: the
+# 1.5 s in the container). Measured on the reference desktop under TCG and load: the
 # transcripts are the same with the digit typed 0.2, 0.5, 1, 1.5, 2 or 3
-# s after `gi` (notes/px54), so the pause is not what the row depends on.
+# s after `gi` (pax#99's notes), so the pause is not what the row depends on.
 #
 # lope is PRIVATE (this repository is public): tools/mklope builds it
 # from PAX_LOPE_REPO, a clone that holds the pin's commit (CI checks it

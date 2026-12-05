@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# mkexecs — build px56's exec probe (user/elf/execs.c) and px43's
+# mkexecs — build pax#105's exec probe (user/elf/execs.c) and pax#59's
 # seven (user/elf/seven.S: exits 7, no libc), static x86-64 Linux
 # executables, for tests/mpx5-jobs' execs image.
 #
 #   tools/mkexecs OUTDIR
 #
 # tools/mkjobs' compiler line (`cc -static -no-pie -O1`, ET_EXEC with no
-# PT_INTERP, checked); seven as px43 builds it for mpx5-users (`-nostdlib`).
+# PT_INTERP, checked); seven as pax#59 builds it for mpx5-users (`-nostdlib`).
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on kasumi), never on kasumi's own (px10). Prints `<name>
+# container on the reference desktop), never on the reference desktop's own (pax#13). Prints `<name>
 # <sha256> <bytes>` for each. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

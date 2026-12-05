@@ -1,4 +1,4 @@
-/* nodes.c — px79's probe of the block device nodes: one static glibc
+/* nodes.c — pax#168's probe of the block device nodes: one static glibc
    program run unmodified on Linux (the guest under QEMU with one, two or
    three virtio disks: tools/linux-nodes) and on PAX (kmain_console with
    the same disks), the two outputs compared line for line

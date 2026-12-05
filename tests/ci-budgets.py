@@ -39,30 +39,30 @@ def cap_for(job, outputs):
 
 
 def tier_bound(job, tier):
-    """px84, px113: a job's limit in the named tier (a TCG run with no release legs added), from cap_for."""
+    """pax#231, pax#328: a job's limit in the named tier (a TCG run with no release legs added), from cap_for."""
     return cap_for(job, {'tier': tier, 'also_release': '[]', 'kvm': 'no'})
 
 
 def install_floors():
-    """px84 (R-px84-6): mpx6-install, per tier. Each phase's floor is its
+    """pax#231: mpx6-install, per tier. Each phase's floor is its
     peak over the recorded runs; a cancelled run's unreached phases are
     absent, never zero, so it raises a floor only where it got to. A big row
-    is its kasumi wall time scaled by the larger runner/kasumi ratio of the
+    is its wall time on the reference desktop scaled by the larger runner/desktop ratio of the
     same smoke installs, or its peak on the runner where runs have finished
     it (pax#467's chain, 2026-11-17), whichever is larger. The all tier also
     runs the serial-less install, a step of its own: its peak too."""
     d = json.loads((DATA / 'install.json').read_text())
     names = ['units', 'inputs', 'smoke', 'faults', 'faults_tail', 'full_rows']
     peak = {n: max(r['phases'][n] for r in d['ci'] if n in r['phases']) for n in names}
-    ratio = max(x['ci'] / x['kasumi'] for x in d['ratio'])
-    scaled = {k: int(-(-v['kasumi_seconds'] * ratio // 1)) for k, v in d['big'].items()}
+    ratio = max(x['ci'] / x['desktop'] for x in d['ratio'])
+    scaled = {k: int(-(-v['desktop_seconds'] * ratio // 1)) for k, v in d['big'].items()}
     seen = {k: max([r['phases']['big_' + k] for r in d['ci'] if 'big_' + k in r['phases']], default=0) for k in scaled}
     big = {k: max(scaled[k], seen[k]) for k in scaled}
     noserial = max([r['phases']['noserial'] for r in d['ci'] if 'noserial' in r['phases']], default=0)
     full = sum(peak.values()) + big['500gb'] + 180
     every = full + big['4tb'] + noserial
     pr = max(r['seconds'] for r in d['pr'] if r['conclusion'] == 'success')
-    print('mpx6-install: phase peaks %s (sum %ds), runner/kasumi %.3f, 500 GB %ds (scaled %ds, runner peak %ds), '
+    print('mpx6-install: phase peaks %s (sum %ds), runner/desktop %.3f, 500 GB %ds (scaled %ds, runner peak %ds), '
           '4 TB %ds (scaled %ds, runner peak %ds), serial-less %ds, setup/artifacts=180s' %
           (' '.join('%s=%d' % kv for kv in peak.items()), sum(peak.values()), ratio, big['500gb'], scaled['500gb'],
            seen['500gb'], big['4tb'], scaled['4tb'], seen['4tb'], noserial))
@@ -75,7 +75,7 @@ YS_ONE_LEG = ['setup', 'programs', 'native', 's0', 'native bios', 'post']
 
 
 def yew_screen_floors(job):
-    """px113 (pax#305): mpx5-yew and mpx5-screen, per tier. Each phase's
+    """pax#328 (pax#305): mpx5-yew and mpx5-screen, per tier. Each phase's
     floor is its peak over the job's attempts in yew-screen.json (every
     completed attempt 2026-11-01 to 2026-11-09, read from the job logs): a
     green attempt's phases, and a cancelled attempt's phases up to the one
@@ -107,7 +107,7 @@ def envelope(job, extra):
 
 
 def ahci_root_floor():
-    """px75b (R-px75b-6): mpx5-users-ahci builds mpx5-users' native BIOS
+    """pax#235: mpx5-users-ahci builds mpx5-users' native BIOS
     images and boots all 25 again with / on AHCI. Its leg is sized from
     two things, the larger kept: its own CI observations, and the users
     job's virtio root leg (the same boots on another bus) scaled by the
@@ -132,7 +132,7 @@ SP_TIERS = {'all': ('all',), 'partial': ('all', 'partial'), 'full': ('full',), '
 
 
 def job_steps(job):
-    """px122: the job's named steps in the workflow, in order (`      - name: …`); the steps GitHub
+    """pax#367: the job's named steps in the workflow, in order (`      - name: …`); the steps GitHub
     names itself (setup, `uses:` without a name, the post steps) are the 180 s allowance's."""
     body = text.split('  ' + job + ':\n', 1)[1]
     body = re.split(r'\n  [A-Za-z0-9_-]+:\n', body, maxsplit=1)[0]
@@ -140,8 +140,8 @@ def job_steps(job):
 
 
 def step_floors(job):
-    """px122 (trunk's cancelled runs of 2026-11-11): mpx3-shell and mpx5-pelt, step by step, per
-    tier, from their attempts in shell-pelt.json (notes/px122/measure/runs.py). Each named step's
+    """pax#367 (trunk's cancelled runs of 2026-11-11): mpx3-shell and mpx5-pelt, step by step, per
+    tier, from their attempts in shell-pelt.json (pax#367's notes). Each named step's
     floor is its peak over the tier's attempts where it completed or was cut at the limit (a cut
     step is a lower bound, which can only raise the floor); a step that failed is a red of its own,
     never a sample; a step the tier skips costs nothing. The job's floor is its named steps' sum and
@@ -172,17 +172,17 @@ floors = {
     'mpx2-heap': max(heap),
     'mpx5-pelt': envelope('mpx5-pelt', 600),  # one Linux replay, measured <=504s plus timeout handling
     'mpx5-users': envelope('mpx5-users', 300),  # rootdisk chk-soak deadline delta
-    'mpx5-users-ahci': ahci_root_floor(),  # px75b, R-px75b-6
+    'mpx5-users-ahci': ahci_root_floor(),  # pax#235
 }
 failed = False
 for job, floor in floors.items():
-    # px122: mpx5-pelt's limit is tiered now; these rows are its all tier's (every leg)
+    # pax#367: mpx5-pelt's limit is tiered now; these rows are its all tier's (every leg)
     seconds = tier_bound(job, 'all')
     ok = seconds * 10 >= floor * 14
     print('%s CI budget %s: bound=%ds sizing-floor=%ds margin=%ds' %
           ('PASS' if ok else 'FAIL', job, seconds, floor, seconds - floor))
     failed |= not ok
-# px84 (R-px84-6): the installer's limit is tiered; each tier against its floor.
+# pax#231: the installer's limit is tiered; each tier against its floor.
 for tier, floor in install_floors().items():
     seconds = tier_bound('mpx6-install', tier)
     ok = seconds * 10 >= floor * 14
@@ -191,7 +191,7 @@ for tier, floor in install_floors().items():
     print('%s budget/mpx6-install/%s CI budget mpx6-install (tier %s): bound=%ds sizing-floor=%ds margin=%ds' %
           ('PASS' if ok else 'FAIL', tier, tier, seconds, floor, seconds - floor))
     failed |= not ok
-# px113 (pax#305): yew's two jobs, each tier against its floor.
+# pax#328 (pax#305): yew's two jobs, each tier against its floor.
 for job in ('mpx5-yew', 'mpx5-screen'):
     for tier, floor in yew_screen_floors(job).items():
         seconds = tier_bound(job, tier)
@@ -201,7 +201,7 @@ for job in ('mpx5-yew', 'mpx5-screen'):
         print('%s budget/%s/%s CI budget %s (tier %s): bound=%ds sizing-floor=%ds margin=%ds' %
               ('PASS' if ok else 'FAIL', job, tier, job, tier, seconds, floor, seconds - floor))
         failed |= not ok
-# px122: mpx3-shell and mpx5-pelt, each tier against its floor, step by step; and every named step
+# pax#367: mpx3-shell and mpx5-pelt, each tier against its floor, step by step; and every named step
 # of either job timed by some attempt.
 for job in ('mpx3-shell', 'mpx5-pelt'):
     tiers, untimed = step_floors(job)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx4-lobo — px25: lobo, the web server in wolf, unmodified, as
+# tests/mpx4-lobo — pax#40: lobo, the web server in wolf, unmodified, as
 # PAX processes serving this host (M-PX4). The lobo image is the session
 # image's kernel (kmain_session: the console, the network, pelt as pid
 # 1, quiet) with an initramfs of pelt, six boreutils (cat echo ls mkdir
@@ -7,7 +7,7 @@
 # (user/lobo/srv: the page, a 300,000-byte file, a directory, the
 # configs; lobo's differential www). lobo is built by tools/mklobo from
 # its own tree at user/lobo.pin's trunk commit, and at its release
-# LOBO_RELEASE_REV (v0.1.3 until px65, v0.1.5 since) for the second image.
+# LOBO_RELEASE_REV (v0.1.3 until pax#145, v0.1.5 since) for the second image.
 #
 #   tests/mpx4-lobo [--images DIR | --no-boot] [--sessions LIST]
 #                   [--firmware bios|uefi|both] [--tier native|release|both]
@@ -31,11 +31,11 @@
 #                  census between them, a reload under a load
 #   diff           lobo's 24 static and 7 proxy differential rows
 #   control        lobo's control differential rows 1-6 and its signal row
-#   serve-user     px47 (P5 U7): lobo AS A USER. Root asks `lobo -t` of
+#   serve-user     pax#69 (P5 U7): lobo AS A USER. Root asks `lobo -t` of
 #                  /srv/lobo's config, whose `user lobo;` lobo at the pin
 #                  refuses to root by name (it cannot drop privileges:
-#                  lobo#52); the shell becomes lobo (990, ruling #75 R3:
-#                  `su -s /bin/pelt lobo` on PAX, px46; an exec dropping
+#                  lobo#52); the shell becomes lobo (990:
+#                  `su -s /bin/pelt lobo` on PAX, pax#65; an exec dropping
 #                  the same ids in the container on Linux); as lobo, in
 #                  its home /srv/lobo (owned by lobo, by tools/
 #                  mkinitramfs's owners on PAX and lobo-session --owners
@@ -84,7 +84,7 @@ case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware is bios
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier is native, release or both" ;; esac
 need readelf python3
 
-BORE="cat echo ls mkdir rm sleep id env" # px47: id, for serve-user; env, init (pelt b80d657 below)
+BORE="cat echo ls mkdir rm sleep id env" # pax#69: id, for serve-user; env, init (pelt b80d657 below)
 work=$PAX_BUILD/mpx4-lobo
 fail=0
 bad() { say "FAIL $*"; fail=1; }
@@ -114,7 +114,7 @@ if [ -z "$images" ]; then
     # shellcheck disable=SC2086
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE > "$work/bore.txt" || why+=" tools/mkboreutils;"
     "$PAX_ROOT/tools/mklobokit" "$work/kit" > "$work/kit.txt" || why+=" tools/mklobokit;"
-    "$PAX_ROOT/tools/mksu" "$work/subin" > "$work/su.txt" || why+=" tools/mksu;" # px47
+    "$PAX_ROOT/tools/mksu" "$work/subin" > "$work/su.txt" || why+=" tools/mksu;" # pax#69
     for v in trunk release; do
         lb=$work/lobo; [ "$v" = release ] && lb=$work/lobo-release
         r=$work/root-$v l=$work/linux-$v
@@ -126,7 +126,7 @@ if [ -z "$images" ]; then
         printf 'root:x:0:0:root:/:/bin/pelt\n' > "$r/etc/passwd"
         printf 'root:x:0:\n' > "$r/etc/group"
         if [ "$v" = trunk ]; then
-            # px47: the accounts (px46's lines, R3) and `su`, for serve-user.
+            # pax#69: the accounts (pax#65's lines, R3) and `su`, for serve-user.
             cp "$work/subin/su" "$r/bin/su" || why+=" no su;"
             printf 'root:x:0:0:root:/:/bin/pelt\npax:x:1000:1000:pax:/home/pax:/bin/pelt\nlobo:x:990:990:lobo:/srv/lobo:/bin/false\n' > "$r/etc/passwd"
             printf 'root:x:0:\npax:x:1000:\nlobo:x:990:\n' > "$r/etc/group"
@@ -142,7 +142,7 @@ if [ -z "$images" ]; then
         # 300,000 bytes: a numbered line of 50 bytes, 6,000 times
         python3 -c 'import sys; sys.stdout.write("".join("line %06d of the three-hundred-kilobyte file.\n" % i for i in range(6000)))' > "$r/srv/html/big.txt"
         cp -R "$lb/differential/www" "$r/srv/www" || why+=" no lobo's differential www;"
-        # px47: lobo's own home for serve-user, the same pages, all lobo's.
+        # pax#69: lobo's own home for serve-user, the same pages, all lobo's.
         cp -R "$r/srv/html" "$r/srv/lobo/html"
         ( cd "$r" && find srv/lobo -mindepth 0 | LC_ALL=C sort | while read -r p; do
             if [ -d "$p" ]; then m=755; [ "$p" = srv/lobo ] && m=750; else m=644; fi
@@ -151,9 +151,9 @@ if [ -z "$images" ]; then
         # Linux: the same tree with the configs as templates, lobo and kill.
         cp -R "$r/srv" "$l/srv"
         cp "$r/bin/lobo" "$r/bin/kill" "$l/bin/"
-        # px65 (R-px65-4): and the image's account files, which the
+        # pax#145: and the image's account files, which the
         # container takes over its own, so lobo reads the same accounts on
-        # both sides: since lobo's ws68 a root lobo with no `user` line
+        # both sides: since lobo's lobo#103 a root lobo with no `user` line
         # drops its hands to nginx's default, the account `nobody`, when
         # the account files name it (a master and one hand even with
         # `worker_processes 1`), and keeps root as one process, with its
@@ -161,15 +161,15 @@ if [ -z "$images" ]; then
         mkdir -p "$l/etc"
         cp "$r/etc/passwd" "$r/etc/group" "$l/etc/"
         for c in "$r"/srv/conf/*.conf; do render_pax "$PAX_ROOT/user/lobo/srv/conf/${c##*/}" "$c"; done
-        for c in "$r"/srv/lobo/conf/*.conf; do render_pax "$PAX_ROOT/user/lobo/srv/lobo/conf/${c##*/}" "$c"; done # px47
+        for c in "$r"/srv/lobo/conf/*.conf; do render_pax "$PAX_ROOT/user/lobo/srv/lobo/conf/${c##*/}" "$c"; done # pax#69
         pairs=()
         for f in $(cd "$r" && find . -type f | sort); do
             f=${f#./}
             mode=644; [ -x "$r/$f" ] && [ "${f%%/*}" = bin ] && mode=755
-            own=$(awk -v p="/$f" '$1 == p { print ":" $2 ":" $3 ":" $4 }' "$work/$v.owners") # px47
+            own=$(awk -v p="/$f" '$1 == p { print ":" $2 ":" $3 ":" $4 }' "$work/$v.owners") # pax#69
             pairs+=("/$f=$r/$f${own:-:$mode}")
         done
-        while read -r d m u g; do # px47: lobo's directories
+        while read -r d m u g; do # pax#69: lobo's directories
             [ -d "$r$d" ] && pairs+=("$d/:$m:$u:$g")
         done < "$work/$v.owners"
         if "$PAX_ROOT/tools/mkinitramfs" "$work/lobo-$v.cpio" "${pairs[@]}" > "$work/lobo-$v.initramfs.txt"; then
@@ -216,7 +216,7 @@ fi
 forwards() { # session -> the guest ports it reaches
     case $1 in
         diff) echo 8081,8082,8083,8084,8090 ;;
-        serve-user) echo 8000 ;; # px47
+        serve-user) echo 8000 ;; # pax#69
         *) echo 80 ;;
     esac
 }
@@ -243,7 +243,7 @@ for s in $sessions; do
     v=trunk; [ "$s" = serve-release ] && v=release
     lx=$PAX_BUILD/mpx4-lobo-linux-$s
     rm -rf "$lx"
-    own=(); [ "$s" = serve-user ] && own=(--owners "$images/$v.owners") # px47
+    own=(); [ "$s" = serve-user ] && own=(--owners "$images/$v.owners") # pax#69
     if python3 "$PAX_ROOT/tools/lobo-session" --linux "$images/linux-$v" ${own[@]+"${own[@]}"} --steps "$(steps_of "$s")" --out "$lx" \
         --forward "$(forwards "$s")" --data "$images/data" --timeout "$(deadline "$s")" > "$lx.out" 2>&1; then
         say "PASS L1 linux $s: every step held ($(grep -c '\] step ' "$lx/steps.log") steps, $(tail -n 1 "$lx/steps.log"))"

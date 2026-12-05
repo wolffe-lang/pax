@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px98: den at the console as a user who logged in, and the terminal that login gives.
+"""pax#294: den at the console as a user who logged in, and the terminal that login gives.
 
     login.py text PREPARE.lu > pax-login
     login.py run ISO HOME.img LOG FIRMWARE [OVMF_CODE] [--passwords FILE]
@@ -12,7 +12,7 @@ boots the login an install has, not a copy of it.
 `run` boots ISO (kmain_console with tests/mpx5-den's login archive: its
 /etc/pax-run runs four logins in turn) with HOME.img as its ext2 /home, under
 FIRMWARE, and types at each `login:` and at each prompt on COM1, waiting for
-every prompt before the next line, as tests/mpx6-install.d/den.py does. px106:
+every prompt before the next line, as tests/mpx6-install.d/den.py does. pax#324:
 the installed login is /bin/login, which asks a password: FILE (`NAME PW`
 lines, made at run time by tests/mpx5-den) gives the one typed at each of its
 `Password: ` prompts (runs 1 to 3); the live medium's login asks none. Nothing
@@ -163,7 +163,7 @@ def run(iso, home, logp, firmware, ovmf, passwords=None):
                 wait(lambda s: b'Password: ' in s.split(mark, 1)[1].split(b'login: ', 1)[1], f'run {k} password prompt')
                 time.sleep(.3)
                 send(pw[account])
-            # px97c: pelt starts its interactive shells friendly (`pax@? ~> `, `root@? ~# `, colours) unless
+            # pax#302: pelt starts its interactive shells friendly (`pax@? ~> `, `root@? ~# `, colours) unless
             # invoked as `sh`; the first prompt is either shape, and the session turns friendly mode off the
             # way a user does before its lines, so every later prompt is `$ `.
             after = lambda s: s.split(mark, 1)[1].split(b'login: ', 1)[1]

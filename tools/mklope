@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # mklope — build lope, the directory jumper in wolf (wolffe-lang/lope,
-# ruling #91: gump ported; R4: preinstalled on PAX), as a fully static
-# x86-64 Linux executable, unmodified, from lope's own tree (px54).
+# gump ported, preinstalled on PAX), as a fully static
+# x86-64 Linux executable, unmodified, from lope's own tree (pax#99).
 #
 #   tools/mklope OUTDIR
 #
@@ -9,7 +9,7 @@
 # wolffe-lang/lope. lope is PRIVATE (this repository is public), so the
 # tree is fetched from PAX_LOPE_REPO when it is set — a local clone or
 # checkout that holds the commit (CI's checkout of lope with the org's
-# token; a clone made from a bundle on kasumi) — and from LOPE_REPO
+# token; a clone made from a bundle on the reference desktop) — and from LOPE_REPO
 # otherwise, which needs git credentials that can read it. Nothing of
 # lope's tree is kept: the build directory is removed at the end. The
 # toolchain is the one THAT tree pins in its wolf-toolchain.toml: the
@@ -23,8 +23,8 @@
 # gets `lope <sha256> <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on kasumi), never on kasumi's CachyOS x86-64-v4 glibc (px10).
-# The release tier needs clang at run time (wolf's D33). Exit 0, or 2 on
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
+# The release tier needs clang at run time. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

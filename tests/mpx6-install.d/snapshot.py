@@ -22,10 +22,10 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     os.link(src/'bin/tool', src/"a ' directory/hard link")
     os.symlink('../bin/tool', src/"a ' directory/symlink")
     (src/'empty').touch()
-    # px112: a running system's state under /var/run (sudo's timestamps, burrowd's pid) and
+    # pax#340: a running system's state under /var/run (sudo's timestamps, burrowd's pid) and
     # burrowd's host key and log stay out of the walk; /var/run itself and the configuration stay in.
     RUNTIME={'/etc/burrowd/ssh_host_ed25519_key','/etc/burrowd/ssh_host_ed25519_key.pub','/var/log/burrowd.log'}
-    # px133: logd's kern.log and its rotations, the login records and the logs logd rotates.
+    # pax#453: logd's kern.log and its rotations, the login records and the logs logd rotates.
     LOGS=['kern.log','kern.log.1','kern.log.4','wtmp','wtmp.1','btmp','btmp.1','sudo.log.1','burrowd.log.1',
           'pax-upgrade.log.1']
     RUNTIME|={'/var/log/'+n for n in LOGS}
@@ -81,8 +81,8 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     assert out.returncode==1 and 'recovered_files' in out.stderr,(out.stdout,out.stderr)
     assert not (w/'bad-copy').exists()
     print('PASS I-lost-found: recovered files refused before staging')
-    # px114 (pax#329): what a live system writes while it runs is never an install's. The census
-    # (notes/px114/census.txt): kernel/dhcp's lease in /var/lib/dhcp and /etc/resolv.conf; root's
+    # pax#332 (pax#329): what a live system writes while it runs is never an install's. The census
+    # (pax#332's notes): kernel/dhcp's lease in /var/lib/dhcp and /etc/resolv.conf; root's
     # files at the top of the tree (its home is /: pelt's history, lope's store); sudo's log.
     # Beside them, the neighbours each rule must leave alone. Each row prints PASS or FAIL by name.
     rt=w/'runtime'; failed=[]
@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     row('I-runtime-root-home',not top,'no top-level dot name (root\'s home is /: pelt\'s history, lope\'s store, a cache) copied or listed'+(' ('+', '.join(top)+')' if top else ''))
     left=gone(['/var/log/sudo.log'])
     row('I-runtime-sudo-log',not left and '/var/log' in attrs,'sudo\'s log neither copied nor listed; /var/log itself both'+(' (the log copied or listed)' if left else ''))
-    # px118: the boot log (user/bootlog) is the running machine's own, as sudo's is.
+    # pax#344: the boot log (user/bootlog) is the running machine's own, as sudo's is.
     left=gone(['/var/log/boot.log','/var/log/boot.log.1','/var/log/boot.summary'])
     row('I-runtime-boot-log',not left,'the boot log, its rotations and its summary neither copied nor listed'+(' (copied or listed: '+', '.join(left)+')' if left else ''))
     # pax#331: trash keeps a user's trash in ~/Trash, and root's home is /, so root's is /Trash.

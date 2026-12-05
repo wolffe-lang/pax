@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-shell — px14: processes. pelt, the POSIX shell in wolf, runs
+# tests/mpx3-shell — pax#17: processes. pelt, the POSIX shell in wolf, runs
 # as pid 1 on PAX and runs the programs in the initramfs: typing the
 # name of one runs it (clone3 with CLONE_VM|CLONE_VFORK, execve, wait4,
 # as pelt's spawn does on Linux) and returns to the prompt. Every typed
@@ -17,47 +17,47 @@
 #
 # The programs, each unmodified: pelt (user/pelt.pin, tools/mkpelt),
 # boreutils' cat, echo, env, false, head, ls, readlink, sleep, stat,
-# tail, true and wc (user/boreutils.pin, tools/mkboreutils; px15: `ls`
-# is boreutils' own, and busybox is gone; px26: bu20's, with `ls -l`,
-# `stat`, `readlink` and `env`; px27: bu21's `mkdir`, `rmdir`, `rm`,
+# tail, true and wc (user/boreutils.pin, tools/mkboreutils; pax#18: `ls`
+# is boreutils' own, and busybox is gone; pax#28: boreutils#25's, with `ls -l`,
+# `stat`, `readlink` and `env`; pax#30: boreutils#26's `mkdir`, `rmdir`, `rm`,
 # `mv` and `cp` are in /bin too, and tests/mpx3-tree types them), procs
 # (tools/mkuser). Every program in
 # the shell's /bin is built by wolf. Two initramfs: the shell's (those
 # in /bin, /etc/motd, /etc/words, /etc/pax-run `/bin/pelt +o friendly`
 # (pelt b80d657 starts friendly at a terminal unless invoked as sh; these
-# sessions hold the plain `$ `), and px26's
+# sessions hold the plain `$ `), and pax#28's
 # /etc/passwd, /etc/group and /etc/localtime — the UTC zone,
 # tools/mkzone — which `ls -l` and `stat` read) and procs' (/bin/procs,
 # /etc/motd, /etc/script — a text file with execute bits — /etc/pax-run
 # `/bin/procs`); one kernel, kmain_console (its environment HOME=/
 # TERM=linux PAX=1 PATH=/bin), in four images: the shell's and procs'
 # (boot/limine-initramfs.conf), and each again with `quiet` on the
-# kernel command line (boot/limine-initramfs-quiet.conf, px15). The
+# kernel command line (boot/limine-initramfs-quiet.conf, pax#18). The
 # sessions:
 #   shell-serial  user/console/shell.keys through COM1: ls /bin, cat
 #                 /etc/motd, wc /etc/motd, echo hi, false; echo $?,
 #                 sleep 1, an unknown name, echo $?, exit
 #   shell-ps2     user/console/shell-ps2.keys through the PS/2 keyboard:
 #                 ls /bin, cat /etc/motd, exit
-#   shell-howl    user/console/shell-howl.keys through COM1 (px15): cat
+#   shell-howl    user/console/shell-howl.keys through COM1 (pax#18): cat
 #                 /etc/motd, ls /bin, arithmetic, a function defined and
 #                 called, wc /etc/motd, an unknown name, echo $?, Ctrl-D
 #   shell-howl-quiet  the same keys on the quiet image; its Linux
 #                 reference is shell-howl's
-#   shell-plumb   user/console/shell-plumb.keys through COM1 (px17):
+#   shell-plumb   user/console/shell-plumb.keys through COM1 (pax#20):
 #                 pelt's H2 — a pipeline, a redirection to /dev/null,
 #                 cd and a relative open, pwd, a group redirected from a
 #                 file whose two children share its offset, a redirected
 #                 stdin, a pipeline in the working directory, cd's
 #                 errors, cd .., Ctrl-D
-#   shell-long    user/console/shell-long.keys through COM1 (px26):
-#                 bu20's boreutils — `ls -l /bin`, `ls -l /etc`, `stat
+#   shell-long    user/console/shell-long.keys through COM1 (pax#28):
+#                 boreutils#25's boreutils — `ls -l /bin`, `ls -l /etc`, `stat
 #                 -c` of a file and a program, `readlink
 #                 /proc/self/exe`, `readlink -v` of what is no link and
 #                 its status, `env`, exit
-#   shell-sigs    user/console/shell-sigs.keys through COM1 (px26):
-#                 sh05's pelt — `trap 'echo caught' INT`, Ctrl-C at
-#                 the prompt (the trap runs; px46: since sh11 at once,
+#   shell-sigs    user/console/shell-sigs.keys through COM1 (pax#28):
+#                 pelt#7's pelt — `trap 'echo caught' INT`, Ctrl-C at
+#                 the prompt (the trap runs; pax#65: since pelt#22 at once,
 #                 and the editor draws a new prompt, so the next step
 #                 waits for it; Ctrl-\ at a prompt is read by the
 #                 editor and does nothing), `trap - INT`,
@@ -74,8 +74,8 @@
 #   procs         nothing typed: procs runs to its end
 #   procs-quiet   procs on the quiet image (its refusals and the fault
 #                 it causes still print); its reference is procs'
-#   shell-user    px47 (P5 U7): user/console/shell-user.keys through
-#                 COM1, AS A USER: `su pax` (px46) at root's prompt, then
+#   shell-user    pax#69 (P5 U7): user/console/shell-user.keys through
+#                 COM1, AS A USER: `su pax` (pax#65) at root's prompt, then
 #                 the listings, a pipeline, a group read from a file,
 #                 `cd` to the home, a file made and read there, root's
 #                 0600 /etc/secret and a name made in /etc refused,
@@ -83,10 +83,10 @@
 #                 Ctrl-C on a running `sleep`, SIGPIPE, `env`, `exit`
 #                 twice. Its image is the shell's with `su`, the
 #                 accounts (/etc/passwd, /etc/group, /etc/login.defs,
-#                 px46's lines) and /home/pax, owners and modes by
+#                 pax#65's lines) and /home/pax, owners and modes by
 #                 tools/mkinitramfs
-#   procs-user    px47: procs as 1000:1000 (pid 1 is `/bin/as 1000 1000
-#                 /bin/procs`, px39's `as`)
+#   procs-user    pax#69: procs as 1000:1000 (pid 1 is `/bin/as 1000 1000
+#                 /bin/procs`, pax#52's `as`)
 # The two user sessions' Linux side is the same binaries as the same
 # user in a throwaway container (tools/linux-tree --owners), so it needs
 # no account and no root on the host; the root sessions' stays
@@ -97,7 +97,7 @@
 #      PT_INTERP); both initramfs and the four ISOs built (digests printed);
 #      the Linux side ran every session (tools/linux-tty --root --pid1).
 #   S1 processes: init is pid 1; every program it started has its own
-#      `user: exec pid <n>` line, n rising from 1 (px17: a fork child
+#      `user: exec pid <n>` line, n rising from 1 (pax#20: a fork child
 #      that never execs takes a pid too, so a gap is allowed), and its own exit
 #      line (`user: <name> pid <n> exit_group <s>` or `killed:`); the
 #      frames line after init's end shows every frame back (A before, A
@@ -115,27 +115,27 @@
 #      leaked would differ). S4 holds the refusals to the narrating
 #      image's, quiet or not.
 #   S3 what was typed arrived, all of it and by the path it was typed
-#      on (the console's summary), as px13's T3.
+#      on (the console's summary), as pax#16's T3.
 #   S4 what PAX lacks or refuses: -ENOSYS only for set_robust_list (273)
 #      and rseq (334) (glibc's start-up; none for procs, which has no
-#      libc); refused by name nothing (px56: procs' execve of /etc/script,
-#      -ENOEXEC, is Linux's own answer and no refusal; px14 to px55 named
-#      it; px26: `kill` answers).
+#      libc); refused by name nothing (pax#105: procs' execve of /etc/script,
+#      -ENOEXEC, is Linux's own answer and no refusal; pax#17 to pax#98 named
+#      it; pax#28: `kill` answers).
 #   S5 the end: `PAX: init /bin/<prog> ended with status <s>; nothing
 #      left to run` with s Linux's status, `halt`, and qemu-halt holds the
 #      machine halted.
-#   S7 procs, procs-quiet and procs-user (px49, pax#71): procs' `creds`
+#   S7 procs, procs-quiet and procs-user (pax#77, pax#71): procs' `creds`
 #      line (getresuid, getresgid) is root's 0s, or the user's 1000s, on
 #      PAX and on Linux each: the witness S2 cannot be, since a broken
-#      `as` runs in the container too and agrees with itself (px47's
-#      plant B; px49's plant A is red here and green in S2).
+#      `as` runs in the container too and agrees with itself (pax#69's
+#      plant B; pax#77's plant A is red here and green in S2).
 #   S6 shell-howl (both images): the Linux transcript is
 #      user/console/shell-howl.expect, byte for byte (CRs removed): the
-#      motd, the names in /bin (eighteen since px27), 42, awwwwwooo!, ` 1 12 77 /etc/motd`,
+#      motd, the names in /bin (eighteen since pax#30), 42, awwwwwooo!, ` 1 12 77 /etc/motd`,
 #      `pelt: line 7: teleport: not found`, 127. S2 holds PAX to it.
-#      shell-plumb (px17) likewise: user/console/shell-plumb.expect (18,
+#      shell-plumb (pax#20) likewise: user/console/shell-plumb.expect (18,
 #      the motd, /etc, the six words once each, 1, motd and pax-run, 77,
-#      cd's two refusals, 2, /). shell-long (px26) likewise:
+#      cd's two refusals, 2, /). shell-long (pax#28) likewise:
 #      user/console/shell-long.expect (the two long listings with their
 #      `total` lines, owners `root root` and `Jan  1  1970`; the `stat`
 #      lines; `/bin/readlink`; `readlink: /etc/motd: Invalid argument`
@@ -149,7 +149,7 @@
 # DIR and --bore DIR take pelt and the boreutils from DIR instead of
 # building them.
 #
-# px67: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
+# pax#149: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
 # again with / on a disk) two rows change, each said by name: S1's frames (the memory tree's census: SKIP) and S2's block counts (ext2's
 # indirect blocks in `ls -l`'s total and stat's %b, folded on both sides).
 #
@@ -181,13 +181,13 @@ case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
 
-BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm mv cp" # px27: bu21's five join /bin
+BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm mv cp" # pax#30: boreutils#26's five join /bin
 SESSIONS="shell-serial shell-ps2 shell-howl shell-howl-quiet shell-plumb shell-long shell-sigs shell-sigs-ps2 procs procs-quiet shell-user procs-user"
 LINUX_SESSIONS="shell-serial shell-ps2 shell-howl shell-plumb shell-long shell-sigs procs" # a -quiet session's reference is its namesake's
-USER_SESSIONS="shell-user procs-user" # px47: their Linux side is tools/linux-tree --owners
+USER_SESSIONS="shell-user procs-user" # pax#69: their Linux side is tools/linux-tree --owners
 image_of() { case $1 in procs) echo procs ;; procs-quiet) echo procs-quiet ;; *-quiet) echo shell-quiet ;; *-user) echo "$1" ;; *) echo shell ;; esac; }
 init_of() { case $1 in procs*) echo procs ;; *) echo pelt ;; esac; }
-initpath_of() { case $1 in procs-user) echo as ;; shell-user) echo env ;; *) init_of "$1" ;; esac; } # px47: pid 1's file, as the kernel names it
+initpath_of() { case $1 in procs-user) echo as ;; shell-user) echo env ;; *) init_of "$1" ;; esac; } # pax#69: pid 1's file, as the kernel names it
 # pelt b80d657: the shell's image starts `/bin/pelt +o friendly`; shell-user's `/bin/env ENV=/etc/pelt-plain
 # /bin/pelt`, so the shell `su pax` starts reads /etc/pelt-plain (`set +o friendly`) too, as su keeps ENV.
 pelt_args() { case $1 in shell-user) echo /bin/env ENV=/etc/pelt-plain /bin/pelt ;; procs-user) echo /bin/as 1000 1000 /bin/procs ;; *) echo "/bin/$(init_of "$1")$([ "$(init_of "$1")" = pelt ] && echo ' +o friendly')" ;; esac; }
@@ -209,7 +209,7 @@ mask() { # a transcript with every program's size, blocks and /bin's total as wo
         -e 's/^(\/bin\/[a-z]+) [0-9]+ (755 .*) [0-9]+ (regular file)/\1 SIZE \2 BLOCKS \3/' "$1"
 }
 
-# px47: the user sessions' Linux side, each in a throwaway container with
+# pax#69: the user sessions' Linux side, each in a throwaway container with
 # the image's owners and modes (no account and no root on the host).
 linux_user_side() { # dir -> reasons on stdout
     local s p ip own args
@@ -255,7 +255,7 @@ if [ -z "$images" ]; then
     else
         why+=" tools/mkuser;"
     fi
-    # px47: `as` (px39) and `su` (px46) for the user sessions.
+    # pax#69: `as` (pax#52) and `su` (pax#65) for the user sessions.
     "$PAX_ROOT/tools/mkas" "$work/cred" > "$work/cred.txt" || why+=" tools/mkas;"
     if [ -n "$sudir" ]; then
         mkdir -p "$work/subin" && cp "$sudir/su" "$work/subin/su" || why+=" no $sudir/su;"
@@ -282,8 +282,8 @@ if [ -z "$images" ]; then
         cp "$boredir/$u" "$sh/bin/$u" || why+=" no $boredir/$u;"
     done
     printf '%s\n' "$SHELL_MOTD" > "$sh/etc/motd"
-    printf 'alpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\n' > "$sh/etc/words" # px17: shell-plumb's group
-    # px26: what `ls -l` and `stat` name an owner and print a date from.
+    printf 'alpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\n' > "$sh/etc/words" # pax#20: shell-plumb's group
+    # pax#28: what `ls -l` and `stat` name an owner and print a date from.
     printf 'root:x:0:0:root:/:/bin/pelt\n' > "$sh/etc/passwd"
     printf 'root:x:0:\n' > "$sh/etc/group"
     "$PAX_ROOT/tools/mkzone" "$sh/etc/localtime" > "$work/zone.txt" || why+=" tools/mkzone;"
@@ -293,8 +293,8 @@ if [ -z "$images" ]; then
     echo /bin/pelt +o friendly > "$sh/etc/pax-run"
     echo /bin/procs > "$pr/etc/pax-run"
     : > "$work/procs.keys"
-    # px47: the user's images. The shell's tree with su, the accounts
-    # (px46's lines, R3), root's 0600 /etc/secret and the user's home;
+    # pax#69: the user's images. The shell's tree with su, the accounts
+    # (pax#65's lines, R3), root's 0600 /etc/secret and the user's home;
     # procs' tree with `as` running procs as 1000:1000.
     su_=$work/shell-user/root pu=$work/procs-user/root
     mkdir -p "$su_"
@@ -319,7 +319,7 @@ if [ -z "$images" ]; then
         pairs=()
         r=$work/$p/root
         if [ -f "$work/$p.owners" ]; then
-            # px47: every name, with the owners and modes of $p.owners (a
+            # pax#69: every name, with the owners and modes of $p.owners (a
             # directory with no line is implied, root's 0755)
             while read -r f; do
                 f=${f#.}
@@ -370,7 +370,7 @@ if [ -z "$images" ]; then
     else
         asroot=(); [ "$(id -u)" = 0 ] || asroot=(sudo -n)
         images=$work
-        # px26: the tree as the initramfs describes it (tools/mkinitramfs:
+        # pax#28: the tree as the initramfs describes it (tools/mkinitramfs:
         # owner and group 0, every time 0), so `ls -l` and `stat` print
         # the same owner and date on both sides; given back afterwards.
         me=$(id -u):$(id -g)
@@ -386,7 +386,7 @@ if [ -z "$images" ]; then
             fi
         done
         ${asroot[@]+"${asroot[@]}"} chown -R "$me" "$work/shell/root" "$work/procs/root" || why+=" chown back;"
-        # px47: the user sessions, each in a throwaway container (not
+        # pax#69: the user sessions, each in a throwaway container (not
         # from inside one: --only build stops before them, and --only
         # linux --images DIR runs them from the host).
         [ "$only" = build ] || why+=$(linux_user_side "$work")
@@ -434,10 +434,10 @@ for leg in $legs; do
             typing=()
             [ "$i" = procs ] || typing=(--type "$(keys_of "$s")" --prompt "$PROMPT" --keyboard "$kb")
             hrc=0
-            # px26: 512 MiB. The shell's initramfs was 170 MiB with bu20's
+            # pax#28: 512 MiB. The shell's initramfs was 170 MiB with boreutils#25's
             # thirteen programs, and under OVMF Limine cannot place it in
             # 256 (`High memory allocator: Out of memory`, measured); both
-            # legs boot the same machine. px27: 235 MiB with bu21's five,
+            # legs boot the same machine. pax#30: 235 MiB with boreutils#26's five,
             # more than SeaBIOS can place in 256 either.
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 180 --qemu -m --qemu 512M \
                 --elf "$elf" --marker 'halt' ${typing[@]+"${typing[@]}"} "$iso" >"$log.verdict" 2>&1 || hrc=$?
@@ -460,33 +460,33 @@ for leg in $legs; do
             execs=$(sed -n -E 's/^user: exec pid ([0-9]+) cr3 .*/\1/p' "$norm" | paste -sd' ' -)
             n=$(printf '%s\n' $execs | wc -l | tr -d ' ')
             [ "$n" -ge 2 ] || why+=" fewer than two programs ran ('$execs');"
-            # px17: rising from 1 (a fork child that never execs takes a pid).
-            # px26: pid 1 again is init's own `exec`. px47: and a pid
+            # pax#20: rising from 1 (a fork child that never execs takes a pid).
+            # pax#28: pid 1 again is init's own `exec`. pax#69: and a pid
             # again is that program's own `exec` (`su` runs the user's
             # shell in its place; `as` runs procs in its).
             printf '%s\n' $execs | awk 'NR == 1 && $1 != 1 { bad = 1 } NR > 1 && $1 == 1 { next } NR > 1 && $1 == last { next } NR > 1 && $1 <= last { bad = 1 } { last = $1 } END { exit bad }' \
                 || why+=" exec pids '$execs' do not rise from 1;"
             for k in $execs; do
-                # px26: a `killed:` line may follow the terminal's own echo
+                # pax#28: a `killed:` line may follow the terminal's own echo
                 # of the key that killed (`^C`), which ends in no newline.
                 grep -Eq "(^|[^ ])user: [^ ]+ pid $k (exit_group [0-9]+|exit [0-9]+|killed: .*) after [0-9]+ runs$" "$norm" || why+=" no end line for pid $k;"
             done
-            # px26: after `exec` pid 1 is another program (shell-sigs ends as `echo`).
+            # pax#28: after `exec` pid 1 is another program (shell-sigs ends as `echo`).
             ie=$i; case $s in shell-sigs*) ie='[^ ]+' ;; esac
             grep -Eq "^user: $ie pid 1 (exit_group|exit) [0-9]+ after " "$norm" || why+=" init is not '$i pid 1';"
             fl=$(grep -m1 '^user: frames free ' "$norm")
             fa=$(printf '%s\n' "$fl" | sed -n -E 's/^user: frames free ([0-9]+) before, [0-9]+ with 1 processes, ([0-9]+) after$/\1 \2/p')
             set -- $fa
-            # px46: a typed session leaves pelt's history file, /.sh_history
-            # (sh12; root's HOME is /), and its one page; procs types nothing.
+            # pax#65: a typed session leaves pelt's history file, /.sh_history
+            # (pelt#24; root's HOME is /), and its one page; procs types nothing.
             keep=0; [ "$i" = pelt ] && keep=1
             if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                # px67: the root-on-disk leg (tools/rootdisk-leg): the
+                # pax#149: the root-on-disk leg (tools/rootdisk-leg): the
                 # frames a session gives back are the memory tree's; with /
                 # on a disk the block layer's cache keeps what it read.
                 say "SKIP S1 $id frames: the memory tree's census; / is on a disk, whose cache keeps frames (rootdisk): '$fl'"
             elif [ "$s" = shell-user ]; then
-                # px47: a user's shell keeps its own, /home/pax/.sh_history,
+                # pax#69: a user's shell keeps its own, /home/pax/.sh_history,
                 # in a directory that had no entry, so the tree holds two
                 # history pages, the home's first page of entries and what
                 # the inode table grew by, and nothing else is kept.
@@ -514,17 +514,17 @@ for leg in $legs; do
                 # Nothing left out but what quiet keeps: a refusal, a fault.
                 awk -v run="$(pelt_args "$s")" '$0 == ("run 1: " run) { on = 1; next } on && /^run: [0-9]+ commands$/ { exit } on && !/^user: [^ ]+ pid [0-9]+ (syscall [0-9]+: refused: |killed: )/ && !/^user: exec .*: refused: / { print }' "$norm" > "$out"
             else
-                # px26: a kernel line that lands after a `^C` the terminal
+                # pax#28: a kernel line that lands after a `^C` the terminal
                 # echoed (no newline follows an echoed control key) is cut
                 # out with its newline, and the line goes on.
                 awk '/^user: exec pid 1 / { if (!on) { on = 1; next } } on && /^user: [^ ]+ pid 1 (exit_group|exit) [0-9]+ after / { exit }
                      on { i = index($0, "user: "); if (i == 1) next; if (i > 1) { printf "%s", substr($0, 1, i - 1); next } print }' "$norm" > "$out"
             fi
-            serial_norm "$lx/$ls.tty" > "$out.linux" # px46: as the serial log is (pelt's ESC [ 6 n)
+            serial_norm "$lx/$ls.tty" > "$out.linux" # pax#65: as the serial log is (pelt's ESC [ 6 n)
             [ -z "$(tail -c 1 "$out.linux")" ] || printf '\n' >> "$out.linux"
             sa=$out.linux sb=$out
             if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                # px67: the root-on-disk leg: ext2 counts a file's indirect
+                # pax#149: the root-on-disk leg: ext2 counts a file's indirect
                 # blocks in st_blocks where Linux's tmpfs (the reference)
                 # counts none, so `ls -l`'s total and stat's %b are folded
                 # in copies of both sides (S6 reads the originals), and said.
@@ -547,7 +547,7 @@ for leg in $legs; do
             [ "$(wc -c < "$out" | tr -d ' ')" -gt 0 ] || why+=" an empty session;"
             [ -z "$why" ] && say "PASS S2 $id: the session byte-identical to Linux's ($(wc -l < "$out" | tr -d ' ') lines, $(sha256_of "$out" | cut -c1-12)…), exit $pst" || bad "S2 $id:$why"
 
-            # S7 (px49, pax#71): procs' own witness of who it runs as, on
+            # S7 (pax#77, pax#71): procs' own witness of who it runs as, on
             # each side: S2 cannot see a broken `as`, which the container
             # runs too and agrees with itself.
             case $s in procs*)
@@ -578,12 +578,12 @@ for leg in $legs; do
             why=
             ns=$(sed -n -E 's/^user: [^ ]+ pid [0-9]+ syscall ([0-9]+): -ENOSYS$/\1/p' "$norm" | sort -un | paste -sd' ' -)
             want="273 334"; [ "$i" = procs ] || [ "$q" = 1 ] && want=
-            [ "$s" = procs-user ] && want="273 334" # px47: `as` is a glibc program; procs has no libc
+            [ "$s" = procs-user ] && want="273 334" # pax#69: `as` is a glibc program; procs has no libc
             [ "$ns" = "$want" ] || why+=" -ENOSYS for '$ns', not '$want';"
             rf=$(grep ': refused: ' "$norm" | sed -E 's/^user: [^ ]+ pid [0-9]+ //' | paste -sd'|' -)
-            # px56: procs' execve of /etc/script (text, no `#!`) is -ENOEXEC
-            # with no `refused:` line: it is Linux's own answer (px14 to
-            # px55 named it, `not an ELF file`).
+            # pax#105: procs' execve of /etc/script (text, no `#!`) is -ENOEXEC
+            # with no `refused:` line: it is Linux's own answer (pax#17 to
+            # pax#98 named it, `not an ELF file`).
             [ -z "$rf" ] || why+=" refusals '$rf';"
             [ -z "$why" ] && say "PASS S4 $id: -ENOSYS only for '${want:-nothing}'; refused: ${rf:-nothing}" || bad "S4 $id:$why"
 
@@ -592,7 +592,7 @@ for leg in $legs; do
             grep -qx "PAX: init /bin/$ip ended with status $lst; nothing left to run" "$norm" \
                 || why+=" no 'PAX: init /bin/$ip ended with status $lst' ($(grep -m1 '^PAX: init ' "$norm"));"
             [ "$hrc" = 0 ] || why+=" not halted ($(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict"));"
-            # px166: with N > 1 processors running threads (PAX_SMP), the end stops the other N-1 before its halt and
+            # pax#548: with N > 1 processors running threads (PAX_SMP), the end stops the other N-1 before its halt and
             # says so between the init line and `halt` (the SMP suite's SMP-END reads the same line); nothing else
             # may come between, and at one processor nothing does
             stop=(); case ${PAX_SMP:-1} in 1) ;; *) stop=("cpus: $((PAX_SMP - 1)) application processors stopped for the end") ;; esac
@@ -603,7 +603,7 @@ for leg in $legs; do
             # S6: what the brief's session says, on Linux (S2 holds PAX to it).
             case $s in shell-howl*|shell-plumb|shell-long|shell-sigs*)
                 ex=$PAX_ROOT/user/console/${ls}.expect
-                # px26: a program's size (and so /bin's `total` and a
+                # pax#28: a program's size (and so /bin's `total` and a
                 # program's blocks) is the build host's libc's: masked
                 # here, held exactly by S2.
                 mask "$out.linux" > "$out.linux.masked"

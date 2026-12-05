@@ -1,4 +1,4 @@
-//! kmsg — the kernel's lines kept (px130): every line kernel/log writes,
+//! kmsg — the kernel's lines kept (pax#397): every line kernel/log writes,
 //! as a record in a ring of fixed size, for syslog(2) and /dev/kmsg
 //! (kernel/user, kernel/files) to read back; and the console level
 //! kernel/log asks before a line reaches the screen.
@@ -16,7 +16,7 @@
 //! many as it takes: the ring holds the newest lines and their sequence
 //! numbers run on, so a reader can tell how many it lost. Nothing
 //! survives a reboot: the storage is .bss, zeroed by every boot (the
-//! boot's own bytes are kernel/bootlog's, px118).
+//! boot's own bytes are kernel/bootlog's, pax#344).
 //!
 //! **A line** is staged byte by byte (`stage`, kernel/log's every byte
 //! but a line's CR LF) and becomes a record at its end (`commit`, with

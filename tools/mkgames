@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkgames — build the wolf games for the installer's payload (gm01; px71's
+# mkgames — build the wolf games for the installer's payload (pax#209; pax#193's
 # tools/mkpack, made uniform over every row of user/install/games.txt).
 #
 #   tools/mkgames OUTDIR [NAME...]
@@ -40,7 +40,7 @@
 #   - the binary by the engine's `.lair/tools/build --release` (LLVM,
 #     the mid-end off, warnings denied: the copy the games' maintainer
 #     runs), with `cc` on PATH wrapped to link `-static`: glibc, the
-#     Ubuntu 24.04 baseline, as tools/mkboreutils and px71's pack (never
+#     Ubuntu 24.04 baseline, as tools/mkboreutils and pax#193's pack (never
 #     a host's other glibc);
 #   - refused unless ET_EXEC, no PT_INTERP and `file` says statically
 #     linked; its sha256 read twice.

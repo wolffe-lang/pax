@@ -1,4 +1,4 @@
-/* tio.S — termwolf's system calls wolf has no builtin for (px58): the
+/* tio.S — termwolf's system calls wolf has no builtin for (pax#111): the
    terminal ioctls with any request and a buffer, so the probe can read
    and set every bit of `struct termios` and `struct winsize`, where wolf
    0.2.33's `os_term_set_mode` reaches five bits and VMIN/VTIME only
@@ -21,7 +21,7 @@
    argument registers, the `syscall` convention: %rcx and %r11
    clobbered), the syscall table's number for ioctl, ioctl_tty(2) and
    termios(3) (the structure's layout as TCGETS writes it, measured by
-   px13: notes/px13). No libc source; no kernel source. */
+   pax#16: pax#16's notes). No libc source; no kernel source. */
 
         .text
         .globl tw_ioctl

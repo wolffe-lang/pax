@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkentropy — build dw02's probes for tests/mpx6-entropy: `entropy`
+# mkentropy — build pax#407's probes for tests/mpx6-entropy: `entropy`
 # (user/elf/entropy.c: what getrandom, /dev/random, /dev/urandom, AT_RANDOM
 # and /proc/pax-random answer a program), a static x86-64 Linux executable
 # linked against the baseline glibc's libc.a as mklatprobe's are, and
@@ -12,7 +12,7 @@
 # Each is checked ET_EXEC with no PT_INTERP. Prints the compiler's version,
 # then `<name> <sha256> <bytes>` for each. Build on a baseline x86-64 glibc
 # (the CI runner's Ubuntu; an Ubuntu 24.04 container), never on a host whose
-# glibc assumes a newer CPU (px10). Exit 0, or 2 on a tool error.
+# glibc assumes a newer CPU (pax#13). Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -eq 1 ] || die "usage: mkentropy OUTDIR"

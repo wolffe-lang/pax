@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx1 — M-PX1, first light (px01): a wolf kernel owns the serial
+# tests/mpx1 — M-PX1, first light (pax#3): a wolf kernel owns the serial
 # console, reads what Limine handed it, prints it, and halts; its panic
 # path prints the trap's kind and site, and halts.
 #
@@ -18,7 +18,7 @@
 #        serial: 16550 at 0x3f8, 115200 8N1, scratch ok, loopback ok
 #        gdt: 0x<16 hex>, 7 descriptors, tss 0x28 at 0x<16 hex>, ist1 0x<16 hex> to 0x<16 hex>
 #        idt: 0x<16 hex>, 256 gates, 54 routed, #DF on ist1, NMI on ist2, #MC on ist3
-#                           (kw10: the kernel's own tables, loaded before
+#                           (pax#7: the kernel's own tables, loaded before
 #                            anything else; tests/mpx2-interrupts reads
 #                            them back through QEMU's monitor)
 #        boot: Limine <boot/limine.pin's version>, base revision 6
@@ -28,9 +28,9 @@
 #                                                        the machine's RAM)
 #        hhdm: 0x<16 hex>   (canonical higher half, 4 KiB aligned)
 #        frames: T usable, L below 1 MiB, S allocator, F free
-#                           (px02; its numbers are tests/mpx2-frames')
+#                           (pax#5; its numbers are tests/mpx2-frames')
 #        paging: limine cr3 0x<16 hex>, pax cr3 0x<16 hex>, P table frames
-#                           (px03; checked against QEMU's monitor by
+#                           (pax#6; checked against QEMU's monitor by
 #                            tests/mpx2-paging)
 #        halt
 #   A3 halted: tools/qemu-halt — QEMU still running, RIP inside pax_halt
@@ -93,7 +93,7 @@ if [ -z "$images" ]; then
     # A6's kernel: kernel/ copied whole, kmain's halt replaced by a spin.
     cp -R "$PAX_ROOT/kernel" "$work/spin/kernel"
     cp -R "$PAX_ROOT/boot" "$work/spin/boot"
-    cp -R "$PAX_ROOT/user" "$work/spin/user"   # px09: wolf.pkg's asm list names ../user/programs.S
+    cp -R "$PAX_ROOT/user" "$work/spin/user"   # pax#12: wolf.pkg's asm list names ../user/programs.S
     rm -rf "$work/spin/kernel/.lu-cache"
     sed 's/^    panic\.halt()$/    while serial.init() >= 0 {}\
     panic.halt()/' "$PAX_ROOT/kernel/kmain.lu" > "$work/spin/kernel/spin.lu"

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""system-env — PAX's system-wide environment, one list for the console and for ssh (px116, pax#334).
+"""system-env — PAX's system-wide environment, one list for the console and for ssh (pax#343, pax#334).
 
     tools/system-env shrc dev|release      the image's /etc/shrc, on standard output
     tools/system-env burrowd-config SHRC   the image's /etc/burrowd/burrowd_config for an image whose
                                            /etc/shrc is the file SHRC, on standard output
 
 /etc/shrc is user/shrc, and in the dev image two lines more: `export PATH=/usr/bin:/bin` and
-`export WOLF_STD=/usr/share/wolf/compiler-std` (px92: the compiler's own std; lupin's stays at
+`export WOLF_STD=/usr/share/wolf/compiler-std` (pax#289: the compiler's own std; lupin's stays at
 /usr/share/wolf/std), put before user/shrc's last part, the account's own file (warren W6), which stays
 last on every image so the account's file may change what the system set. A user/shrc without that
 part's first line is refused by name. The console's shell runs it (ENV=/etc/shrc, from /etc/pax-run or /bin/login), so

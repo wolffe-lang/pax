@@ -5,7 +5,7 @@
 #
 # kernel/wolf.pin has one of two shapes (tools/lib.sh, load_wolf_pin):
 #
-# A SOURCE pin (WOLF_LANG_COMMIT, a full sha; kw05's shape, px02's):
+# A SOURCE pin (WOLF_LANG_COMMIT, a full sha; pax#2's shape, pax#5's):
 # the compiler feature the kernel needs is on wolf-lang trunk but in no
 # release. Fetches exactly that commit of wolffe-lang/wolf-lang (public)
 # into .pax-cache/wolf-<sha>/src, refuses if HEAD is not that commit,
@@ -18,13 +18,13 @@
 # pin, and the lockfile pins the crates.
 #
 # A RELEASE pin (WOLF_VERSION, WOLF_URL, WOLF_SHA256, WOLF_PIN_COMMIT;
-# px01's): downloads the release's x86_64-unknown-linux-gnu archive,
+# pax#3's): downloads the release's x86_64-unknown-linux-gnu archive,
 # refuses on a sha256 mismatch, unpacks it under
 # .pax-cache/wolf-<version>/, and refuses a binary whose `--version`
 # does not name WOLF_PIN_COMMIT's first 7 hex. Never builds.
 #
-# The release tier also needs clang >= 15 at run time (system LLVM,
-# wolf's D33). Linux x86-64 hosts. Idempotent: a staged wolf whose stamp
+# The release tier also needs clang >= 15 at run time (system LLVM).
+# Linux x86-64 hosts. Idempotent: a staged wolf whose stamp
 # names the pin is reused.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

@@ -1,5 +1,5 @@
-/* tests/mpx6-bootlog.d/init.c — px118: the first program of the rows' archives. The kernel runs an
-   ELF file alone as its first program, so each archive's is this: it writes `px118: init ran`, then
+/* tests/mpx6-bootlog.d/init.c — pax#344: the first program of the rows' archives. The kernel runs an
+   ELF file alone as its first program, so each archive's is this: it writes `pax#344: init ran`, then
    /proc/pax-boot's text and /proc/pax-bootlog's bytes between marker lines (when the files are there),
    and, when /etc/px118-reboot exists and the previous boot is `none`, asks for a restart by reboot(2)
    (the kernel's own reset path, a warm reset); otherwise it exits 0 and the kernel's end follows
@@ -33,7 +33,7 @@ static void out(const char *s) {
 static char buf[4096];
 static char boot[4096];
 
-/* Copy the file at PATH to the console between `px118: BEGIN NAME` and `px118: END NAME`;
+/* Copy the file at PATH to the console between `pax#344: BEGIN NAME` and `pax#344: END NAME`;
    its first 4095 bytes are also kept in KEEP when KEEP is given. */
 static void show(const char *path, const char *name, char *keep) {
     i64 fd = sys(2, (i64)path, 0, 0, 0);

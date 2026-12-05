@@ -1,4 +1,4 @@
-//! rtc — the wall clock at boot (px26): the PC's battery-backed
+//! rtc — the wall clock at boot (pax#28): the PC's battery-backed
 //! real-time clock, read once, so CLOCK_REALTIME, `time` and
 //! `gettimeofday` answer the date and not the seconds since boot.
 //! boreutils' `ls -l` prints a file's year or its hour by how far its
@@ -22,7 +22,7 @@
 //! `read` answers seconds since 1970-01-01T00:00:00Z, the days counted
 //! by the civil calendar's rule (a leap year every fourth, but for a
 //! century not a multiple of 400), or 0 when the device never settles
-//! (10000 tries): the clocks then count from the epoch, as before px26.
+//! (10000 tries): the clocks then count from the epoch, as before pax#28.
 //!
 //! Written from Motorola's MC146818 data sheet (the registers, UIP, DM
 //! and 24/12), the IBM PC/AT technical reference (ports 0x70 and

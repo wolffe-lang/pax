@@ -1,4 +1,4 @@
-/* dsptone — write a known PCM signal to an OSS device (px30).
+/* dsptone — write a known PCM signal to an OSS device (pax#35).
  *
  *   dsptone [-d DEVICE] [-r RATE] [-c CHANNELS] [-f s16|u8] [-t MS]
  *           [-l HZ] [-R HZ] [-p tone|ramp] [-k BYTES] [-g MS] [-q] [-n]

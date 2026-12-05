@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""report.py — px04's census: tallies -> the ranked union, the milestone
+"""report.py — pax#4's census: tallies -> the ranked union, the milestone
 sets, the P3 lane lists, and the generated tables in docs/CENSUS.md.
 
     python3 report.py OUT DOC            write OUT/union.csv, OUT/milestones.csv
@@ -13,7 +13,7 @@ DOC keeps its prose; only the text between `<!-- census:NAME -->` and
 import csv, io, json, os, re, sys
 from collections import Counter
 
-# The milestone order (sprints/pax/index.md) and the contract's seven
+# The milestone order (the plan's) and the contract's seven
 # workloads; boreutils and the shell are each traced two ways.
 WORKLOADS = ["boreutils-static", "boreutils-dynamic", "lobo", "dash", "bash",
              "pacman", "cc", "sshd", "curl"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx5-trace — px102: ptrace(2), Linux-compatible, so a debugger runs
+# tests/mpx5-trace — pax#309: ptrace(2), Linux-compatible, so a debugger runs
 # on PAX. Two no-libc programs (user/elf/trace.c, tracee.S; tools/mktrace)
 # run a fixed script of tracing requests, one mode a script, and each mode's
 # transcript is held to what Linux printed for the same binaries
@@ -13,7 +13,7 @@
 # blocked-sigsuspend blocked-order consume-stop exit-untraced group-stop attach-stopped memory conc tasks regs2 (and regs2-limits,
 # held to PAX's own named refusals), and perm (root-started: run as root only).
 #
-# Every mode runs as root and, but for perm, again as 1000:1000 through px39's
+# Every mode runs as root and, but for perm, again as 1000:1000 through pax#52's
 # `as`, in its own boot. The Linux side: --only linux runs the same binaries
 # in a throwaway container per mode and uid and holds each to its reference
 # (a container engine: PAX_ENGINE=docker|podman).
@@ -55,7 +55,7 @@ case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 need python3
 
 # (tgkill-ended and tgkill-traced are not here: Linux's own answer for a thread
-# just joined is a race, notes/px102/stops.txt.)
+# just joined is a race, pax#309's notes.)
 MODES="stops regs step core exec syscall notify notify-syscall errors detach-exit exitkill fork-event vfork-event vfork-order clone-event attach seize replace-signal seize-fork fault-handler untraced-db fault-segv fault-ill fault-fpe fault-pass group-exit group-exit-event exec-thread tracer-thread traceme-thread blocked-read blocked-sleep blocked-futex blocked-restart blocked-eintr blocked-timed-futex blocked-timed-recv blocked-sigsuspend blocked-order memory conc tasks regs2 regs2-limits perm"
 work=$PAX_BUILD/mpx5-trace
 runs=$PAX_BUILD/mpx5-trace-runs.txt

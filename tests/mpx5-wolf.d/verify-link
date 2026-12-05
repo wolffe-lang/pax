@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# px80: W0 link, the dev ISO's native link bundle against its record,
-# user/wolf-link.sums (px60's bundle; px80's ld.lld 18.1.8):
+# pax#183: W0 link, the dev ISO's native link bundle against its record,
+# user/wolf-link.sums (pax#126's bundle; pax#183's ld.lld 18.1.8):
 #
 #   verify-link --shape       the record itself: tools/mkdev's seven names, in
 #                             its order, each with a 64-digit sha256 and a size
 #   verify-link --cc RUST     the one member CI can rebuild: the link-only cc
 #                             front end, compiled from notes/px60/cc.rs by
-#                             notes/px60/build-m2.sh's line with the pinned Rust
+#                             pax#126's notes' line with the pinned Rust
 #                             (rustup's RUST toolchain, musl target, Ubuntu
 #                             24.04's gcc and GNU ld as the linker), its bytes
 #                             held to the record's cc line
@@ -14,8 +14,8 @@
 #                             DIR/sysroot/*): every file's sha256 and size
 #                             held to its line, as tools/mkdev holds them
 #
-# ld.lld (a 50-minute LLVM build, notes/px80/build-lld.sh) and the musl
-# sysroot are held by DIR, where the bundle is (kasumi, the dev ISO's
+# ld.lld (a 50-minute LLVM build, pax#183's notes) and the musl
+# sysroot are held by DIR, where the bundle is (the reference desktop, the dev ISO's
 # build); CI holds the record's shape and the cc line. Exit 0 on PASS, 1 on
 # a FAIL naming the line, 2 on a usage or tool error.
 set -euo pipefail
@@ -44,7 +44,7 @@ case $1 in
         w=$(mktemp -d "${TMPDIR:-/tmp}/verify-link.XXXXXX")
         cp "$PAX_ROOT/notes/px60/cc.rs" "$w/cc.rs"
         # build-m2.sh's line, from the source's own directory (rustc keeps
-        # the path it is given in panic locations; px60 built `cc.rs`).
+        # the path it is given in panic locations; pax#126 built `cc.rs`).
         (cd "$w" && rustup run "$2" rustc --edition=2024 --target x86_64-unknown-linux-musl \
             -C relocation-model=static -C strip=symbols -C link-arg=-Wl,--build-id=none cc.rs -o cc) \
             || die "rustc could not build cc.rs"

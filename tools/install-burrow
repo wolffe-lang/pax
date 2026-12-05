@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# install-burrow — put burrow into a root as PAX ships it (px104,
-# R-px104-4): /bin/ssh, the `burrow` tools/mkburrow built, and
+# install-burrow — put burrow into a root as PAX ships it (pax#313):
+# /bin/ssh, the `burrow` tools/mkburrow built, and
 # /bin/burrow-keygen, each unmodified (never stripped), mode 0755. den runs
 # `ssh` from PATH for its ssh:// and scp-like remotes (it reads neither
 # GIT_SSH nor core.sshCommand at its pin), so /bin/ssh is all the wiring
 # den needs; a person types `ssh` and `burrow-keygen` the same way.
-# px112 (R-px112-12): /bin/burrowd, the server, from the same tree, the same
+# pax#340: /bin/burrowd, the server, from the same tree, the same
 # way; the boot hook /etc/pax-boot.d/burrowd starts it.
 #
 #   tools/install-burrow BURROW-DIR ROOT

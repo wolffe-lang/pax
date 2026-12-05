@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px115: the upgrade over ssh on an 860-shaped installed disk under QEMU (the contract's leg).
+"""pax#337: the upgrade over ssh on an 860-shaped installed disk under QEMU (the contract's leg).
 
     ssh-upgrade.py REPO WORK DISK STICK BUILD FIRMWARE [ROWS]
 
@@ -23,11 +23,11 @@ Rows (ROWS a comma list; all by default), each PASS or FAIL by name, on FIRMWARE
   S3 cut-send  QEMU killed while the archive is being received: booted again, nothing received, the system as it
                was; sent again whole, received
   S4 cut-apply QEMU killed once the staged upgrade has begun writing: booted again, the second attempt finishes it
-  S5 refusals  (px97g, with PAX_SSH_UPGRADE_SAME) over ssh on the disk as it is: the installed image's own archive
+  S5 refusals  (pax#302, with PAX_SSH_UPGRADE_SAME) over ssh on the disk as it is: the installed image's own archive
                received and armed: refused as the image already installed; the new archive by a digest that differs:
                refused, nothing kept; arm with no sudo: refused, it needs root; then nothing armed
 
-px97g: the disk as an upgrade left it, and a built image's archive as it is. PAX_SSH_UPGRADE_DISK_AS_IS=1: DISK
+pax#302: the disk as an upgrade left it, and a built image's archive as it is. PAX_SSH_UPGRADE_DISK_AS_IS=1: DISK
 already has pax-upgrade (an upgrade by a stick that brings it): nothing of the head's is planted (no tool, hook, entry
 or kernel), only wolf's password, the client's key and wolf's file. PAX_SSH_UPGRADE_ARCHIVE=FILE: FILE is sent as
 it is (a build's pax-dev-COMMIT.cpio), not the stick's repacked; the commit the rows hold is its /etc/pax-release's
@@ -137,7 +137,7 @@ def kernel_line(archive):
 
 def make_archive(epoch):
     """The stick's own archive with the head's kernel, pax-install, pax-upgrade, hook and entry, the marker, and
-    a pax-release one second newer than the disk's. px97g: PAX_SSH_UPGRADE_ARCHIVE's file as it is."""
+    a pax-release one second newer than the disk's. pax#302: PAX_SSH_UPGRADE_ARCHIVE's file as it is."""
     if GIVEN:
         global MARKER, MARK_FILE
         line = kernel_line(GIVEN)
@@ -207,7 +207,7 @@ def prepare(name, pub):
     run(['cp', '--sparse=always', DISK, img], timeout=1800)
     t = WORK / 'plant'
     t.mkdir(exist_ok=True)
-    if not AS_IS:  # px97g: the disk's own tools under PAX_SSH_UPGRADE_DISK_AS_IS; BUILD then holds none
+    if not AS_IS:  # pax#302: the disk's own tools under PAX_SSH_UPGRADE_DISK_AS_IS; BUILD then holds none
         shutil.copy(BUILD / 'pax-upgrade', t / 'pax-upgrade')
         shutil.copy(BUILD / 'pax-install', t / 'pax-install')
         shutil.copy(REPO / 'user/install/pax-upgrade/boot-hook', t / 'hook')
@@ -236,7 +236,7 @@ def prepare(name, pub):
             'cd /home/wolf', f'write {t / "notes"} px115-notes.txt', 'sif /home/wolf/px115-notes.txt uid 1000',
             'sif /home/wolf/px115-notes.txt gid 1000']
     if AS_IS:
-        # px97g: the disk's own tools, hook, entry and kernel; wolf's password, the key and wolf's file alone.
+        # pax#302: the disk's own tools, hook, entry and kernel; wolf's password, the key and wolf's file alone.
         # An upgraded 860 may hold ~/.ssh/authorized_keys already (debugfs's write never replaces a file): removed first.
         kept = [c for c in cmds if c.startswith(('mkdir /home/wolf/.ssh', 'sif /home/wolf', 'cd /home/wolf'))
                 or c.startswith(f'write {t / "keys"}') or c.startswith(f'write {t / "notes"}')]
@@ -539,7 +539,7 @@ def s4(base, pub, archive, digest, commit):
 
 
 def s5(base, pub, archive, digest, commit):
-    """px97g: the refusals over ssh on the disk as it is (PAX_SSH_UPGRADE_SAME: the installed image's own archive)."""
+    """pax#302: the refusals over ssh on the disk as it is (PAX_SSH_UPGRADE_SAME: the installed image's own archive)."""
     if not SAME:
         return row('S5', False, 'PAX_SSH_UPGRADE_SAME names no archive')
     img = prepare(f's5-{FW}', pub)

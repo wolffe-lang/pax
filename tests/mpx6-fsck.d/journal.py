@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise px68's unchanged replay corpus against userspace fsck and e2fsck.
+"""Exercise pax#163's unchanged replay corpus against userspace fsck and e2fsck.
 
 --ext4 (X3): the same corpus on an ext4 base (mke2fs -t ext4 with every default feature but
 ext3's and `extent` off, derived from dumpe2fs -h), whose journal inode is extent-mapped; the

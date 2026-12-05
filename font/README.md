@@ -1,4 +1,4 @@
-# font — the screen's glyphs (px19)
+# font — the screen's glyphs (pax#21)
 
 `spleen-8x16.bdf` is **Spleen 2.2.0**'s 8×16 bitmap font, by Frederic
 Cambus, copied unmodified from the release tarball

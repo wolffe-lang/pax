@@ -28,7 +28,7 @@
 //! kernel/user's `hand_back` gives it back or unwinds it on every way out
 //! of `pax_interrupt`; `leave` before a thread's first IRETQ to ring 3
 //! (kernel/user's `pax_user_thread`); `boot` once from kmain, which holds
-//! it as the first kernel thread. px166's second step: `hand_back` gives
+//! it as the first kernel thread. pax#548's second step: `hand_back` gives
 //! it back in two halves, DEPTH 0 (`leave_at_resume`) and then the release
 //! store, which boot/isr.S's common path makes once it has moved onto the
 //! frame it resumes (`pax_klock_resumed`): a processor that has switched
@@ -50,7 +50,7 @@
 //!   `rt_sigreturn`'s restored one are made before `hand_back` runs.
 //! - the two continuations that path calls after `pax_interrupt` (vector
 //!   0x102, a stopped system call resumed; 0x103, a creation or exec
-//!   event finished; px102): `hand_back` keeps the lock for them, and
+//!   event finished; pax#309): `hand_back` keeps the lock for them, and
 //!   each ends in `hand_back` itself (kernel/user). Other frames carry
 //!   those vectors by reuse: every signal handler's and `rt_sigreturn`'s
 //!   frame is 0x103 (kernel/signal's SIGNAL_VECTOR, pax#515), and every
@@ -72,7 +72,7 @@
 //! one ever to return there, its exit keeps the lock and the next entry
 //! from ring 3 panics `klock: entered from ring 3 holding it`.
 //!
-//! **The window** (px166's second step): between `leave_at_resume`
+//! **The window** (pax#548's second step): between `leave_at_resume`
 //! (DEPTH 0) and boot/isr.S's release store (`pax_klock_resumed`), this
 //! processor holds the lock at DEPTH 0, on its way out of the kernel:
 //! `pax_interrupt`'s epilogue on the stack it was handed the frame on,
@@ -183,7 +183,7 @@ pub fn enter() -> bool {
             held = ok && old == 0
         }
         if !held {
-            // px166: the holder may be waiting for this processor's
+            // pax#548: the holder may be waiting for this processor's
             // answer to a shootdown (kernel/tlb), interrupts off here.
             tlb.answer()
             sync.relax()
@@ -252,8 +252,8 @@ pub fn leave() {
     unsafe { at(OWNER).atomic_store(0, Order.release) }
 }
 
-/// px166 (stage 3a, unit 2): a memory call's way off the lock (kernel/user's
-/// wrapper, notes/smp-mm-lock.md): given back whole from DEPTH 1, a system
+/// pax#589 (stage 3a, unit 2): a memory call's way off the lock (kernel/user's
+/// wrapper, pax#589's notes): given back whole from DEPTH 1, a system
 /// call's own fresh take with nothing nested, while the call runs under its
 /// space's mm word alone, interrupts still off (a system call's). Refused by
 /// name at any other depth. The caller holds the space's mm word, taken
@@ -268,7 +268,7 @@ pub fn give_for_call() {
     unsafe { at(OWNER).atomic_store(0, Order.release) }
 }
 
-/// px166 (stage 3a, unit 2): the lock taken back after `give_for_call`'s
+/// pax#589 (stage 3a, unit 2): the lock taken back after `give_for_call`'s
 /// call: a fresh `enter` (its spin answers this processor's mailbox). The
 /// caller resumes the ambient slot (kernel/sched's `ambient_resume`), as a
 /// fresh take at an entry does.
@@ -291,7 +291,7 @@ pub fn take_after_call() {
 /// stage 2's STOP step stops them first.
 pub fn halt_given_back() -> never {
     let _off = sync.irq_save()
-    // px166 (the STOP step): only when every other processor has stopped.
+    // pax#548 (the STOP step): only when every other processor has stopped.
     // One that did not stop for the end (named on its own line) must never
     // run kernel code after the volumes: the ender keeps the lock, so that
     // one can only spin for it, interrupts off.

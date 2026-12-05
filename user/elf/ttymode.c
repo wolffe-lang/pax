@@ -1,4 +1,4 @@
-/* ttymode.c — px124: the terminal modes a session finds, read from its
+/* ttymode.c — pax#466: the terminal modes a session finds, read from its
  * standard input: `lflag 0xHEX echo|-echo icanon|-icanon isig|-isig`
  * (termios(3)'s c_lflag and three of its bits, as stty(1) names them).
  * tests/mpx5-init types it in a session after one that left the console

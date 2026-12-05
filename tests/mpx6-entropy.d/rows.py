@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""tests/mpx6-entropy.d/rows.py — dw02: the rows of tests/mpx6-entropy.
+"""tests/mpx6-entropy.d/rows.py — pax#407: the rows of tests/mpx6-entropy.
 
     rows.py --images DIR NAME...
 
 Each NAME is a boot, TIER-LEG-ACCEL-CONFIG, under DIR/boots/NAME (serial.log,
 rc). The probes' lines are read from the serial log and held to the contract
-(notes/dw02-the-entropy-contract.md, section 3):
+(pax#407's notes, section 3):
 
   ready   the source is RDRAND and healthy: every valid flag set and both
           devices answer what was asked;
@@ -27,7 +27,7 @@ ME = 'mpx6-entropy'
 STRICT = ['0', 'NONBLOCK', 'RANDOM', 'RANDOM|NONBLOCK']
 INSECURE = ['INSECURE', 'INSECURE|NONBLOCK']
 INVALID = ['RANDOM|INSECURE', '0x8']
-CAP = 16384  # px131: getrandom(2)'s bytes a call
+CAP = 16384  # pax#399: getrandom(2)'s bytes a call
 WOLF_TRAP = 134  # wolf's TRAP_EXIT_CODE
 
 GR = re.compile(r'entropy: (early|later) getrandom (first )?flags (\S+) n (\d+) ret (-?\d+) errno (\S+) words (\d+) hirep (\d+)$')

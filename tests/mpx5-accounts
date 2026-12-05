@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# tests/mpx5-accounts — px46, P5 lane U6: the accounts. An image with
-# root, `pax` (1000) and `lobo` (990) (ruling #75 R3), pelt as pid 1 as
+# tests/mpx5-accounts — pax#65, P5 lane U6: the accounts. An image with
+# root, `pax` (1000) and `lobo` (990), pelt as pid 1 as
 # root (R2), boreutils' identity tools, and PAX's own `su` (user/su,
 # tools/mksu: root dropping to a user; no passwords, R1; set-ID not
 # honoured, R5). One typed session (user/console/accounts.keys): root's
 # `id`; `su pax`; `id`, `whoami`, `groups`, the `Groups:` line of
 # /proc/self/status (`id` cannot tell no supplementary group from the
-# primary one: px46's plant A), the environment `su` set; a
+# primary one: pax#65's plant A), the environment `su` set; a
 # file made and listed in the home directory; root's 0600 file, a
 # 0750 directory of lobo's, `rm` of a program in /bin, `chmod` of
 # root's file and `kill 1` refused; `kill -l`; a file left in the
@@ -25,9 +25,9 @@
 # its root a tmpfs holding the image's tree with the image's owners and
 # modes), run live, as the other suites' Linux sides are; and real root
 # — a real Linux booted under QEMU with the same archive as its root,
-# the session typed on a pseudo-terminal by notes/px46/vmtty.c, the four
-# protected settings on (R7) — recorded on kasumi and committed
-# (tests/mpx5-accounts.d/linux/accounts.tty, vm-accounts.meta; px106
+# the session typed on a pseudo-terminal by pax#65's notes, the four
+# protected settings on (R7) — recorded on the reference desktop and committed
+# (tests/mpx5-accounts.d/linux/accounts.tty, vm-accounts.meta; pax#324
 # recorded it again on a Linux build host with its own kernel, su asking
 # for a password and answered empty). The
 # recording is what makes a broken `su` red: the container runs the
@@ -132,10 +132,10 @@ EOF
 
 linux_side() { # dir -> reasons on stdout
     mkdir -p "$1/linux"
-    # px106: --rdev, /dev bound with what is mounted under it: su opens /dev/tty, and a rootless
+    # pax#324: --rdev, /dev bound with what is mounted under it: su opens /dev/tty, and a rootless
     # engine's /dev/tty is the host's node bound onto a placeholder file a plain bind leaves out
     # (a user is refused it, EACCES), so su took its no-terminal path in the container alone.
-    # px97d: pelt from its trunk (b80d6570) starts an interactive shell not invoked as `sh` with friendly on; the
+    # pax#302: pelt from its trunk (b80d6570) starts an interactive shell not invoked as `sh` with friendly on; the
     # session is the plain one the recording holds, so every shell reads /etc/pelt-plain (`set +o friendly`)
     # through ENV, which `su USER` keeps, before its first prompt: init is `/bin/env ENV=/etc/pelt-plain /bin/pelt`.
     if "$PAX_ROOT/tools/linux-tree" --root "$1/root" --keys "$KEYS" --prompt "$PROMPT" --size 512m --rdev \

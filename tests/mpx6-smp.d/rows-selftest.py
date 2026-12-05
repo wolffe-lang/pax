@@ -618,7 +618,7 @@ case('panicbusy under TCG: another processor late, printed', head('panicbusy') +
 case('panicbusy: a processor running on in the last dump', head('panicbusy') + PBL + PBP + 'panic: halt\n', PBA, set(),
      {'MEM-PANIC-STOP'}, dumps=[idle_dump] * 3, why=r'not every processor halted')
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
-# px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
+# pax#567 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
 KF = 'SMP-KLOCKFILE begin\nopen failed, errno 2\nSMP-KLOCKFILE end\n'
 TW += KF
@@ -1038,7 +1038,7 @@ case('leave: an exec-settle round that does not say where the main thread was (a
 # looks (/proc/pax-cpus after each 10 ms sleep) are said as what they are: samples taken at timer wakes, never where a
 # thread lives (a fair boot under KVM at 2 saw one thread opposite the looker in every look while each made a third of
 # the progress).
-# px166 (11-26): each thread's processor time over the round as well (`round R time I cpu-us U wall-us W`, getrusage(RUSAGE_THREAD)
+# pax#548 (11-26): each thread's processor time over the round as well (`round R time I cpu-us U wall-us W`, getrusage(RUSAGE_THREAD)
 # at the round's edges): `cpu` gives each thread's part of a processor (default an even N/(N + 1) each), None in the
 # list leaves that thread's time line out, and cpu=False leaves every time line out (a probe from before).
 def share_lines(n, rounds=3, counts=None, looks=None, procs=None, done=True, cpu=None):
@@ -1086,7 +1086,7 @@ case('share: a thread with no progress is red, gated or not', share_text(2, line
      SH2, set(), {'SMP-SHARE'}, meta=TCG, why=r'round 0: thread 1 made no progress')
 case('share: two rounds and no done', share_text(2, lines=share_lines(2, rounds=2, done=False)), SH2, set(), {'SMP-SHARE'},
      why=r'2 of 3 rounds, no `SMP-SHARE done`')
-# px166 (11-26): the row holds each thread's part of processor time, not of progress. rec-01a976f6's release UEFI boot
+# pax#548 (11-26): the row holds each thread's part of processor time, not of progress. rec-01a976f6's release UEFI boot
 # at 4 on six host threads (three cores) had every processor's ring-3 ticks equal (100-102 a round) and one thread alone
 # on a processor that ran 1.6 times as fast as the other three: progress 1.73 for it and 0.80-0.84 for the rest, time
 # about 1.25 and 0.94. A floor on progress cannot hold where the processors differ in speed; a floor on time can.
@@ -1152,7 +1152,7 @@ case('build at 1: the figures alone', build_text(1), ['--kind', 'build', '--smp'
 case('build with an output not the oracle\'s', build_text(4, wrong=True), ba + ['--scaling', 'report'], set(), {'SMP-BUILD'},
      files={'times': times(0.203, 0.264)})
 
-# --- px166 (stage 3, the lock's ledger): the ledger kind, the build batches' snapshots, SMP-BUILD-COST ---------------
+# --- pax#567 (stage 3, the lock's ledger): the ledger kind, the build batches' snapshots, SMP-BUILD-COST ---------------
 # /proc/pax-klock as a test kernel writes it: the TSC at the read; per processor its spin, fresh acquisitions, contended
 # ones, hold cycles, holds closed and longest hold with its key; per key its holds' cycles and count, the switched and
 # kernel-thread holds' cycles, its entries' spin, and its longest hold since the boot. HZ is the probe's TSC rate
@@ -1289,7 +1289,7 @@ case('ledger: a ledger that over-counts the known hold (the shortest 21.5 ms): r
 case('ledger: one read and no done: red', ledger_text(4, reads=1, done=False), LG4, set(), {'KLOCK-LEDGER'},
      why=r'1 of 2 reads of /proc/pax-klock, no `SMP-LEDGER done`')
 
-# --- px166 (stage 3a, unit 1): lock ranks under pax.smpdebug, and the ledger per lock word ---------------------------
+# --- pax#570 (stage 3a, unit 1): lock ranks under pax.smpdebug, and the ledger per lock word ---------------------------
 # The test build's lockled counts every kernel/sync word's acquisitions per processor and, with `pax.smpdebug`, checks
 # their ranks. /proc/pax-klock gains `lock-ranks checked|off` and one line per word and processor that took it:
 # `lock WORD cpu C took N gave G contended K spin S hold H longest L`. The suite passes --lockled to the test-built
@@ -2470,7 +2470,7 @@ with tempfile.TemporaryDirectory() as td:
             (td / 'serial.log.meta').write_text(meta)
         if 'times' in files:
             (td / 'serial.log.times').write_text(files['times'])
-        for old in td.glob('cost-*'):  # px166: files beside the serial (SMP-BUILD-COST's boots), each case its own
+        for old in td.glob('cost-*'):  # pax#567: files beside the serial (SMP-BUILD-COST's boots), each case its own
             old.unlink()
         for k, v in files.get('extra', {}).items():
             (td / k).write_text(v)

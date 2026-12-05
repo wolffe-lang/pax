@@ -1,7 +1,7 @@
 //! member: false
-// kmain_sched.lu — preemptive kernel threads (px07, tests/mpx2-sched
+// kmain_sched.lu — preemptive kernel threads (pax#9, tests/mpx2-sched
 // S1-S4, S6). The kernel switches to PAX's paging structures, loads
-// its tables, starts the timer (kw10) and the scheduler (kernel/sched:
+// its tables, starts the timer (pax#7) and the scheduler (kernel/sched:
 // it becomes thread 0), enables interrupts, and runs four rounds of
 // threads (kernel/schedtest's bodies), waiting for each round to exit:
 //   S1: three threads that only spin, each writing a line whenever it

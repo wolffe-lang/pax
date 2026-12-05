@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx5-lsp.d/session.py — write px99's sessions for user/elf/lspc.c.
+"""tests/mpx5-lsp.d/session.py — write pax#304's sessions for user/elf/lspc.c.
 
     session.py OUTDIR
 

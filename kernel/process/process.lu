@@ -1,4 +1,4 @@
-//! process — processes (px14): a new program's image and stack (moved here
+//! process — processes (pax#17): a new program's image and stack (moved here
 //! from kernel/user, px10/px12's), and the system calls that make,
 //! replace and wait for processes, with the signal calls a spawn makes
 //! answered minimally.
@@ -6,7 +6,7 @@
 //! Written from man-pages `clone(2)` (clone3's `struct clone_args`),
 //! `vfork(2)`, `execve(2)`, `wait4(2)`, `waitid(2)`, `wait(2)`,
 //! `getpid(2)`, `rt_sigprocmask(2)` (`sigprocmask(2)`), `sigaction(2)`,
-//! `kill(2)`, `signal(7)`, `credentials(7)`; px56: `execve(2)`'s
+//! `kill(2)`, `signal(7)`, `credentials(7)`; pax#105: `execve(2)`'s
 //! "Interpreter scripts" and NOTES, `execveat(2)`, `fexecve(3)`,
 //! `proc(5)`'s comm and exe; the uapi headers
 //! `linux/sched.h` (CLONE_*, `struct clone_args`), `linux/wait.h`
@@ -14,12 +14,12 @@
 //! siginfo's layout, CLD_*), `arch/x86/include/uapi/asm/signal.h`
 //! (signal numbers) and `asm-generic/errno-base.h`; the x86-64 psABI
 //! §3.4.1 (the initial stack); and black-box strace of pelt starting a
-//! child on Linux (`notes/px14/`). No Linux source; no other kernel's
+//! child on Linux (pax#17's notes). No Linux source; no other kernel's
 //! source; no libc's.
 //!
 //! **A program's image** (`exec_span` for a program the kernel starts,
-//! `execve` for one a process starts): the file (px56: the tree's,
-//! whatever wrote it, read through kernel/tree; px10 to px55: the
+//! `execve` for one a process starts): the file (pax#105: the tree's,
+//! whatever wrote it, read through kernel/tree; pax#13 to pax#98: the
 //! initramfs's), checked and loaded by kernel/elf into a fresh address
 //! space; a stack
 //! of elf_stack_pages() pages below STACK_TOP (the page below them the
@@ -28,13 +28,13 @@
 //! then the path, AT_EXECFN's), each with its NUL; sixteen random bytes
 //! (AT_RANDOM); then, 16-aligned at the bottom, argc, the argv pointers
 //! and a NULL, the envp pointers and a NULL, and the auxiliary vector
-//! (px10's sixteen pairs; px39: AT_UID, AT_EUID, AT_GID, AT_EGID and
+//! (pax#13's sixteen pairs; pax#52: AT_UID, AT_EUID, AT_GID, AT_EGID and
 //! AT_SECURE are the process's own, kernel/cred). The strings are staged first in boot/user.S's
 //! `pax_argbuf`, NUL-terminated one after another: the kernel's
 //! space-separated words for `exec_span`, the caller's vectors (copied
 //! out of its memory before anything else changes) for `execve`.
 //!
-//! **fork** (57, px88, pax#175): `clone(SIGCHLD, 0)` (fork(2)), the fork
+//! **fork** (57, pax#275, pax#175): `clone(SIGCHLD, 0)` (fork(2)), the fork
 //! below: musl's fork() asks it where x86-64 has it, glibc's and wolf's
 //! ask clone.
 //!
@@ -47,11 +47,11 @@
 //! `clone_current`); the caller is suspended until the child execs or
 //! ends and then resumes with the child's pid. CLONE_CLEAR_SIGHAND
 //! resets the child's handled signals to SIG_DFL.
-//! px17: **a fork** — a clone without CLONE_VM, as glibc's `fork` makes
+//! pax#20: **a fork** — a clone without CLONE_VM, as glibc's `fork` makes
 //! it (`clone(CLONE_CHILD_SETTID|CLONE_CHILD_CLEARTID|SIGCHLD)`, measured:
 //! wolf 0.2.26's spawn, which pelt `3e7516c` uses, forks) — gives the
 //! child a copy of the caller's address space (kernel/paging's
-//! `copy_user`: every user page copied but a file's, px62, which the
+//! `copy_user`: every user page copied but a file's, pax#130, which the
 //! copy maps again: a shared mapping stays shared, a private one is
 //! copied at its first write), its own; the
 //! child resumes after the `syscall` with %rax 0 on the stack the call
@@ -60,23 +60,23 @@
 //! child's copy, CLONE_PARENT_SETTID into the caller's; CLONE_CHILD_
 //! CLEARTID is taken and not kept (nothing in PAX waits on that word:
 //! no futex, no threads). Both kinds of child take their own references
-//! to the open files they inherit (kernel/files' `inherit`), and (px62)
+//! to the open files they inherit (kernel/files' `inherit`), and (pax#130)
 //! to the files their mapping records name (kernel/vm's `inherit`). Refused by
 //! name: CLONE_VM without CLONE_VFORK (a thread or a process sharing
 //! memory while both run and is not a thread, -ENOSYS), any other flag
-//! (-EINVAL), no free slot or (px34) no frame for its kernel stack
+//! (-EINVAL), no free slot or (pax#37) no frame for its kernel stack
 //! (-EAGAIN, each by name), no frames for the copy (-ENOMEM).
 //!
-//! **execve** (59; px56: and execveat, 322): the file first
+//! **execve** (59; pax#105: and execveat, 322): the file first
 //! (kernel/files' `exec_open`: -ENOENT, -EACCES for a directory, a
 //! device or a file with no execute bit, -ETXTBSY for one open for
 //! writing), then the filename, argv and envp out of the caller's
-//! memory; px56: a `#!` line's interpreter in its place (`run_file`,
+//! memory; pax#105: a `#!` line's interpreter in its place (`run_file`,
 //! `shebang`, `interp_args`); the image (-ENOEXEC for what kernel/elf
 //! refuses, logged by name when it is an ELF), and only then
 //! the point of no return: descriptors with close-on-exec closed,
 //! handled signals reset (the mask kept), the saved and file-system ids
-//! made the effective ids (px39, kernel/cred: no id is ever raised, the
+//! made the effective ids (pax#52, kernel/cred: no id is ever raised, the
 //! file's set-ID bits are not read), the break and mmap cursor
 //! fresh, the x87/SSE state the template, FS 0, the new space live and
 //! the old one given back (or handed back to a vfork parent, which
@@ -86,19 +86,19 @@
 //! **wait4, waitid** (61, 247): a child that has ended (a zombie,
 //! kernel/sched) is reaped: its pid returned, its status word written
 //! (Linux's encoding: `code << 8` after an exit, the signal's number
-//! after a kill), rusage the child's (px88: its own and its reaped
+//! after a kill), rusage the child's (pax#275: its own and its reaped
 //! children's, `put_rusage`; zeroed before), its sums added to the
 //! caller's children's (kernel/sched's `zombie`); with none ended, WNOHANG answers 0 and
 //! otherwise the caller blocks, its frame rewound to run the call
 //! again when a child ends; no child at all is -ECHILD. waitid fills
 //! the SIGCHLD siginfo (si_signo 17, si_code CLD_EXITED or CLD_KILLED,
-//! si_pid, si_status) and keeps the zombie under WNOWAIT. px48: wait4's
+//! si_pid, si_status) and keeps the zombie under WNOWAIT. pax#72: wait4's
 //! 0 and -pgid and waitid's P_PGID select a process group (0: the
 //! caller's), and WUNTRACED (WSTOPPED) and WCONTINUED report a stop and
 //! a continue once each (kernel/sched's `wait_find`); no such child at
 //! all is -ECHILD.
 //!
-//! **getrusage** (98, px88, pax#185, #248; getrusage(2)): `who` read as
+//! **getrusage** (98, pax#275, pax#185, #248; getrusage(2)): `who` read as
 //! an int, RUSAGE_SELF (0) the process's, RUSAGE_CHILDREN (-1) its
 //! children reaped by a wait (their reaped children's too, the largest
 //! set kept), RUSAGE_THREAD (1) the calling thread's own, any other
@@ -109,24 +109,24 @@
 //! (a thread's its process's); ru_nvcsw and ru_nivcsw the switches. The
 //! rest are 0: the seven getrusage(2) calls unmaintained (ru_ixrss,
 //! ru_idrss, ru_isrss, ru_nswap, ru_msgsnd, ru_msgrcv, ru_nsignals: 0 on
-//! Linux too), and four PAX does not count (R-px88-4): ru_minflt (PAX maps
+//! Linux too), and four PAX does not count: ru_minflt (PAX maps
 //! anonymous memory at the call and takes no fault where Linux takes one
 //! a first touch), ru_majflt, ru_inblock and ru_oublock (no block I/O
 //! for a fault or a read is counted; 0 on Linux too for programs and
 //! files in memory, measured).
 //!
-//! **Groups and sessions** (px48): `setpgid` (109), `getpgrp` (111),
+//! **Groups and sessions** (pax#72): `setpgid` (109), `getpgrp` (111),
 //! `setsid` (112), `getpgid` (121), `getsid` (124), by kernel/sched's
-//! words, as Linux answers them (measured, notes/px48-job-control.md).
+//! words, as Linux answers them (measured, pax#72's notes).
 //!
-//! **Signals** are kernel/signal's since px26 (the calls, the frame,
+//! **Signals** are kernel/signal's since pax#28 (the calls, the frame,
 //! delivery); this module keeps what `execve` and `clone` do to the
 //! actions (`reset_handlers`: a handled signal goes back to the
 //! default, an ignored one stays ignored) and which signal a CPU
 //! exception stands for (`fault_signal`). The actions are four words a
 //! signal in the process area (handler, flags, restorer, mask).
 //!
-//! **Threads** (px26): `clone`/`clone3` with CLONE_THREAD makes a
+//! **Threads** (pax#28): `clone`/`clone3` with CLONE_THREAD makes a
 //! thread of the caller's process, as glibc's `pthread_create` asks
 //! (measured on pelt's second thread: `CLONE_VM|CLONE_FS|CLONE_FILES|
 //! CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|
@@ -143,7 +143,7 @@
 //! `clone(2)`); a thread that would not share descriptors and working
 //! directory, or one with no stack of its own (by name, -EINVAL); a
 //! flag PAX does not take (-EINVAL); no free slot or no frame for its
-//! kernel stack (-EAGAIN, px34). Every
+//! kernel stack (-EAGAIN, pax#37). Every
 //! 2500th thread made since boot writes a census line (`user: <name>
 //! pid <n> threads: <k> made since boot; slots busy <b>, frames free
 //! <f>`), which tests/mpx3-threads' soak holds flat. `execve` from a
@@ -235,7 +235,7 @@ const EXEC_VECTOR: u64 = 0x101
 
 // Linux's numbers (syscall_64.tbl).
 const SYS_CLONE: u64 = 56
-const SYS_FORK: u64 = 57 // px88
+const SYS_FORK: u64 = 57 // pax#275
 const SYS_VFORK: u64 = 58
 const SYS_CLONE3: u64 = 435
 
@@ -244,11 +244,11 @@ const CSIGNAL: u64 = 0xff
 const CLONE_VM: u64 = 0x100
 const CLONE_VFORK: u64 = 0x4000
 const CLONE_CLEAR_SIGHAND: u64 = 0x100000000
-const CLONE_PARENT_SETTID: u64 = 0x00100000 // px17
-const CLONE_CHILD_CLEARTID: u64 = 0x00200000 // px17
-const CLONE_CHILD_SETTID: u64 = 0x01000000 // px17
+const CLONE_PARENT_SETTID: u64 = 0x00100000 // pax#20
+const CLONE_CHILD_CLEARTID: u64 = 0x00200000 // pax#20
+const CLONE_CHILD_SETTID: u64 = 0x01000000 // pax#20
 const CLONE_ARGS_VER0: u64 = 64
-// px26: a thread's flags.
+// pax#28: a thread's flags.
 const CLONE_FS: u64 = 0x200
 const CLONE_FILES: u64 = 0x400
 const CLONE_SIGHAND: u64 = 0x800
@@ -259,9 +259,9 @@ const CLONE_DETACHED: u64 = 0x400000 // ignored, as Linux ignores it
 
 // wait options and idtypes (uapi linux/wait.h).
 const WNOHANG: u64 = 0x1
-const WUNTRACED: u64 = 0x2 // px48: wait4's; waitid's WSTOPPED is the same bit
+const WUNTRACED: u64 = 0x2 // pax#72: wait4's; waitid's WSTOPPED is the same bit
 const WEXITED: u64 = 0x4
-const WCONTINUED: u64 = 0x8 // px48
+const WCONTINUED: u64 = 0x8 // pax#72
 const WNOWAIT: u64 = 0x01000000
 const WAIT4_KNOWN: u64 = 0xe000000b // WNOHANG WUNTRACED WCONTINUED __WNOTHREAD __WALL __WCLONE
 const WAITID_KNOWN: u64 = 0xe100000f // + WEXITED, WNOWAIT
@@ -276,7 +276,7 @@ const SIG_DFL: u64 = 0
 const SIG_IGN: u64 = 1
 const CLD_EXITED: u64 = 1
 const CLD_KILLED: u64 = 2
-const CLD_STOPPED: u64 = 5 // px48
+const CLD_STOPPED: u64 = 5 // pax#72
 const CLD_CONTINUED: u64 = 6
 const SIGCONT: u64 = 18
 
@@ -290,10 +290,10 @@ const NEG_ENOMEM: u64 = 0xfffffffffffffff4 // -12
 const NEG_EFAULT: u64 = 0xfffffffffffffff2 // -14
 const NEG_EINVAL: u64 = 0xffffffffffffffea // -22
 const NEG_ENOSYS: u64 = 0xffffffffffffffda // -38
-const NEG_ENAMETOOLONG: u64 = 0xffffffffffffffdc // -36 (px56)
-const NEG_ELOOP: u64 = 0xffffffffffffffd8 // -40 (px56)
+const NEG_ENAMETOOLONG: u64 = 0xffffffffffffffdc // -36 (pax#105)
+const NEG_ELOOP: u64 = 0xffffffffffffffd8 // -40 (pax#105)
 
-// px56 (pax#96): `#!` lines and `execveat`, measured on Linux 7.2.8
+// pax#105 (pax#96): `#!` lines and `execveat`, measured on Linux 7.2.8
 // (`user/elf/execs.c`'s S and X rows, real root's guest).
 const AT_FDCWD: u64 = 0xffffff9c // -100 as the 32-bit int
 const AT_SYMLINK_NOFOLLOW: u64 = 0x100
@@ -308,7 +308,7 @@ const SCRIPTS: u64 = 5 // scripts in a chain, each the one before's interpreter:
 const A_REFUSAL: u64 = 3
 const A_LOGGED: u64 = 4 // 8 words, kernel/user's
 const SIG_WORDS: u64 = 256
-// px45: the nice value (two's complement, -20 to 19; 0 for a fresh
+// pax#64: the nice value (two's complement, -20 to 19; 0 for a fresh
 // process), the scheduling policy and its priority (SCHED_OTHER, 0). A
 // fork's child has its parent's (the area is copied), `execve` keeps
 // them. (Words 205 to 207 are kernel/procfs's: where a program's strings
@@ -322,12 +322,12 @@ const R_FORK: u64 = 32
 const R_SHARED: u64 = 33
 const R_FLAGS: u64 = 34
 const R_SLOTS: u64 = 35
-const R_STACK: u64 = 36 // px34
+const R_STACK: u64 = 36 // pax#37
 const R_NOT_ELF: u64 = 37
-const R_NOMEM: u64 = 38 // px17
-const R_FUTEX: u64 = 39 // px26 (kernel/futex's R_OPERATION)
-const R_THREAD: u64 = 40 // px26
-// px45 (41 is kernel/cred's R_GROUPS).
+const R_NOMEM: u64 = 38 // pax#20
+const R_FUTEX: u64 = 39 // pax#28 (kernel/futex's R_OPERATION)
+const R_THREAD: u64 = 40 // pax#28
+// pax#64 (41 is kernel/cred's R_GROUPS).
 const R_PRIO_WHICH: u64 = 42
 const R_POLICY: u64 = 43
 const R_CHROOT: u64 = 44
@@ -335,8 +335,8 @@ const R_REBOOT: u64 = 45
 const R_HOSTNAME: u64 = 46
 const R_CLOCK: u64 = 47
 const R_MOUNT: u64 = 48
-const R_AREA: u64 = 49 // px126
-const R_NPROC: u64 = 50 // px126
+const R_AREA: u64 = 49 // pax#361
+const R_NPROC: u64 = 50 // pax#361
 
 /// A refusal code's name ("" when not this module's).
 pub fn why(r: u64) -> str {
@@ -423,7 +423,7 @@ fn aput(a: u64, i: u64, v: u64) {
 }
 
 /// `user: <name> pid <pid>` for the running thread (kernel/user's and
-/// kernel/signal's lines; moved here in px26 so both can write it).
+/// kernel/signal's lines; moved here in pax#28 so both can write it).
 pub fn who() {
     let p = sched.self_prog()
     log.put("user: ")
@@ -435,10 +435,10 @@ pub fn who() {
         log.put(blob_name(p - 1))
     }
     log.put(" pid ")
-    log.dec(sched.self_pid() as int) // px14: the Linux pid
+    log.dec(sched.self_pid() as int) // pax#17: the Linux pid
 }
 
-/// A px09 program's name by number (kernel/user's `name`).
+/// A pax#12 program's name by number (kernel/user's `name`).
 pub fn blob_name(p: u64) -> str {
     if p == 0 { return "hello" }
     if p == 1 { return "segv" }
@@ -458,7 +458,7 @@ fn refuse_with(code: u64, r: u64) -> u64 {
     r
 }
 
-/// px126: a clone that kernel/sched answered with no slot, no frame for
+/// pax#361: a clone that kernel/sched answered with no slot, no frame for
 /// a stack, or none for an area: -EAGAIN, by name. No free slot is said
 /// once a run (`sched.first_refusal`): a caller that asks again while
 /// the table is full gets -EAGAIN and no line, until a slot is found
@@ -476,7 +476,7 @@ fn refuse_clone(s: u64) -> u64 {
     NEG_EAGAIN
 }
 
-/// px126: whether the caller, not root by its real or effective user id,
+/// pax#361: whether the caller, not root by its real or effective user id,
 /// already holds RLIMIT_NPROC threads (getrlimit(2): the limit is not
 /// enforced for a process with real user id 0, or the capabilities PAX's
 /// privilege stands for). Asked before any work of a clone.
@@ -486,7 +486,7 @@ fn at_nproc() -> bool {
     uid != 0 && !cred.privileged(a) && sched.user_threads(uid) >= sched.NPROC
 }
 
-/// px126: a clone refused at RLIMIT_NPROC: -EAGAIN (fork(2), clone(2)),
+/// pax#361: a clone refused at RLIMIT_NPROC: -EAGAIN (fork(2), clone(2)),
 /// by name, said once a run (`sched.nproc_refusal`).
 fn refuse_nproc() -> u64 {
     if sched.nproc_refusal() {
@@ -495,12 +495,12 @@ fn refuse_nproc() -> u64 {
     NEG_EAGAIN
 }
 
-/// px126: whether `s` is kernel/sched's answer of no new slot.
+/// pax#361: whether `s` is kernel/sched's answer of no new slot.
 fn refused_slot(s: u64) -> bool {
     s == sched.SLOTS || s == sched.NO_STACK || s == sched.NO_AREA
 }
 
-// --- the image (px10, px12; moved from kernel/user) -----------------------------
+// --- the image (pax#13, pax#15; moved from kernel/user) -----------------------------
 
 /// Write the `n` bytes at `a` (kernel memory: a name in the initramfs, a
 /// staged path) to the log.
@@ -625,18 +625,18 @@ fn put_aux(pml4: u64, a: u64, t: u64, v: u64) -> u64 {
 /// Eight bytes for AT_RANDOM and the kernel's own words (TCP's initial
 /// sequence numbers, DHCP's transaction id): kernel/random's insecure path,
 /// an RDRAND draw when the source is ready, else the time-stamp counter
-/// folded on itself (named, not cryptographic; dw02: never what a strict
+/// folded on itself (named, not cryptographic; pax#407: never what a strict
 /// getrandom gives).
 pub fn random_word(k: u64) -> u64 {
     random.insecure_word(k)
 }
 
-/// px131: `n` bytes (a multiple of 8) of `random_word`'s at kernel address
+/// pax#399: `n` bytes (a multiple of 8) of `random_word`'s at kernel address
 /// `kva` (8-aligned), the fold's counter from `k`: getrandom's
-/// GRND_INSECURE (dw02; kernel/random's `insecure_fill`). The source's state
+/// GRND_INSECURE (pax#407; kernel/random's `insecure_fill`). The source's state
 /// is decided once a boot (kernel/random), so a page of words asks CPUID no
 /// more (getrandom of 8 MiB held interrupts off for 1.5 s under KVM asked a
-/// word at a time: notes/px131-long-kernel-paths.md).
+/// word at a time: pax#399's notes).
 pub fn random_fill(kva: u64, n: u64, k: u64) {
     random.insecure_fill(kva, n, k)
 }
@@ -681,7 +681,7 @@ fn map_stack(pml4: u64) -> bool {
 /// The psABI's initial stack in the space at `pml4` for the file at
 /// `file` (loaded, entry `entry`): argc strings staged at `av` (`ab`
 /// bytes), envc at `ev` (`eb` bytes), the path's `pl` bytes at `pa`.
-/// px39: `ca` is the process area whose ids the vector tells (the
+/// pax#52: `ca` is the process area whose ids the vector tells (the
 /// caller's for `execve`; 0 for a program the kernel starts, which is
 /// root: every id 0, AT_SECURE 0).
 /// Returns the stack pointer (argc's address).
@@ -719,7 +719,7 @@ fn build_stack(pml4: u64, file: u64, entry: u64, av: u64, argc: u64, ab: u64, ev
     a = put_aux(pml4, a, AT_BASE, 0)
     a = put_aux(pml4, a, AT_FLAGS, 0)
     a = put_aux(pml4, a, AT_ENTRY, entry)
-    // px39: who the new program is (kernel/cred): the real and effective
+    // pax#52: who the new program is (kernel/cred): the real and effective
     // ids, which `execve` keeps, and whether they call for care.
     let known = ca != 0
     a = put_aux(pml4, a, AT_UID, if known { cred.uid(ca, cred.REAL) } else { 0 })
@@ -751,7 +751,7 @@ fn image_top(file: u64) -> u64 {
     top
 }
 
-/// px56: a program's name, as Linux's is (measured: `comm`,
+/// pax#105: a program's name, as Linux's is (measured: `comm`,
 /// PR_GET_NAME): the last component of the path at [p, p + n), its
 /// first 15 bytes, as two words (the rest zero) and its length.
 fn comm_of(p: u64, n: u64) -> (u64, u64, u64) {
@@ -792,7 +792,7 @@ fn refuse_line(p: u64, n: u64, why: str) {
 }
 
 /// The loader's refusal `r` of file `f` (`size` bytes) as `refuse_line`
-/// writes it. px145: a program with a PT_INTERP is refused naming its
+/// writes it. pax#441: a program with a PT_INTERP is refused naming its
 /// interpreter, the segment's string from the file (a byte outside
 /// printable ASCII written `?`): `user: exec <path>: refused: dynamic
 /// program, not yet supported: /lib64/ld-linux-x86-64.so.2`.
@@ -851,7 +851,7 @@ pub fn exec(body: u64, path: str, argv: str, envp: str) -> u64 {
     exec_span(body, buf, pl, buf + 1024, al, buf + 2048, el)
 }
 
-/// `exec_span` with the environment given as a string (px12: a run-list
+/// `exec_span` with the environment given as a string (pax#15: a run-list
 /// line from the initramfs, the environment a const).
 pub fn exec_line(body: u64, pa: u64, pl: u64, aa: u64, al: u64, envp: str) -> u64 {
     // # Safety: the address only.
@@ -860,11 +860,11 @@ pub fn exec_line(body: u64, pa: u64, pl: u64, aa: u64, al: u64, envp: str) -> u6
     exec_span(body, pa, pl, aa, al, buf + 2048, el)
 }
 
-/// A program the kernel starts (px12): the path the `pl` bytes at `pa`,
+/// A program the kernel starts (pax#15): the path the `pl` bytes at `pa`,
 /// argv the words of the `al` bytes at `aa`, envp the words of the `el`
 /// bytes at `ea`. Its parent is the kernel (ppid 0). Returns its thread
-/// id, or 0 when refused. px56: the file is the tree's (kernel/files'
-/// `exec_kernel`: the path from the root, no mode asked, as px10's
+/// id, or 0 when refused. pax#105: the file is the tree's (kernel/files'
+/// `exec_kernel`: the path from the root, no mode asked, as pax#13's
 /// archive lookup asked none), read through the tree; refused by the
 /// archive's words when the archive has no such file, else as a file
 /// of the tree that is gone.
@@ -900,22 +900,22 @@ pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64
     let sp = build_stack(pml4, file, entry, av, argc, ab, av + ab, envc, eb, pa, pl, 0, 0, 0)
     let (w0, w1, nl) = comm_of(pa, pl)
     let id = sched.create_process(body, sched.ELF_PROG - 1, pml4, entry, sp, 0, nl)
-    sched.set_xname_of(id, w0, w1) // px56: the name is the record's own words
+    sched.set_xname_of(id, w0, w1) // pax#105: the name is the record's own words
     set_args(sched.area_of(id), ab, eb, pl)
     vm.start(sched.area_of(id), image_top(file))
-    files.set_exe(sched.area_of(id), o) // px26: /proc/self/exe; px56: its open file
+    files.set_exe(sched.area_of(id), o) // pax#28: /proc/self/exe; pax#105: its open file
     describe_elf(file, sched.pid_of(id), pml4, entry, sp, argc, envc)
     id
 }
 
 /// An ELF process's line:
 /// `user: exec pid <pid> cr3 0x<c> entry 0x<e> rsp 0x<s> argc <a> envc <n>, <k> PT_LOAD: 0x<lo>-0x<hi> <rwx> …, stack <pages> pages below 0x<TOP>`.
-/// Nothing when the console is quiet (px15, kernel/log).
+/// Nothing when the console is quiet (pax#18, kernel/log).
 fn describe_elf(file: u64, pid: u64, cr3: u64, entry: u64, sp: u64, argc: u64, envc: u64) {
     if log.quiet() {
         return
     }
-    log.at(log.INFO) // px130: a program's ordinary life: kept, off a quiet screen
+    log.at(log.INFO) // pax#397: a program's ordinary life: kept, off a quiet screen
     log.put("user: exec pid ")
     log.dec(pid as int)
     log.put(" cr3 ")
@@ -952,7 +952,7 @@ fn describe_elf(file: u64, pid: u64, cr3: u64, entry: u64, sp: u64, argc: u64, e
     log.end()
 }
 
-// --- execve (px14) ------------------------------------------------------------
+// --- execve (pax#17) ------------------------------------------------------------
 
 /// Copy the NULL-terminated vector of string pointers at user `vec` into
 /// pax_argbuf from `off` (each string with its NUL): (how many, the
@@ -1008,12 +1008,12 @@ fn reset_handlers(a: u64) {
 
 /// `execve(path, argv, envp)` from the frame `f`: 0 when the program was
 /// replaced (the frame is the new one's), else -errno with nothing of
-/// the caller changed. px56: `execveat` with AT_FDCWD and no flags.
+/// the caller changed. pax#105: `execveat` with AT_FDCWD and no flags.
 pub fn execve(f: u64, path: u64, argv: u64, envp: u64) -> u64 {
     run_file(f, AT_FDCWD, path, argv, envp, 0)
 }
 
-/// px56: `execveat(dirfd, path, argv, envp, flags)` (322): the file at
+/// pax#105: `execveat(dirfd, path, argv, envp, flags)` (322): the file at
 /// `path` from directory descriptor `dirfd` (an absolute path ignores
 /// it), AT_EMPTY_PATH for the descriptor itself (`fexecve(3)`),
 /// AT_SYMLINK_NOFOLLOW to refuse a last link (-ELOOP); any other flag
@@ -1037,7 +1037,7 @@ fn blank(c: u64) -> bool {
     c == 32 || c == 9
 }
 
-/// px56: the filename `execve` was given, as AT_EXECFN shows it and a
+/// pax#105: the filename `execve` was given, as AT_EXECFN shows it and a
 /// script's interpreter is handed it (measured): the user path at `va`
 /// as it is for an absolute path or AT_FDCWD, else `/dev/fd/<dirfd>/`
 /// and the path, or `/dev/fd/<dirfd>` alone for an empty path
@@ -1082,7 +1082,7 @@ fn filename(pml4: u64, dirfd: u64, va: u64, dst: u64) -> (u64, u64, bool, bool) 
     (k + l, 0, k != 0, false)
 }
 
-/// px56 (pax#96): the `#!` line of script `i` (`size` bytes), as Linux
+/// pax#105 (pax#96): the `#!` line of script `i` (`size` bytes), as Linux
 /// reads one (measured, `user/elf/execs.c`'s S rows): the first HEAD
 /// bytes; the line ends at the first newline among them, else at the
 /// file's end when it is shorter, else (cut) at byte HEAD - 1. Blanks
@@ -1178,7 +1178,7 @@ fn slen(at: u64) -> u64 {
     l
 }
 
-/// px56 (pax#96): the argument vector a script's interpreter is given
+/// pax#105 (pax#96): the argument vector a script's interpreter is given
 /// (`execve(2)`, measured): `interp [arg] <path> argv[1]…` — for the
 /// first script its path is the filename (`pa`, `pl`) in place of
 /// argv[0], which is dropped; for a script that is another's
@@ -1249,7 +1249,7 @@ fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: boo
     (nc, front + (ae - keep), front + tail, 0)
 }
 
-/// px56 (pax#95, #96): `execve` and `execveat`. The file first
+/// pax#105 (pax#95, #96): `execve` and `execveat`. The file first
 /// (kernel/files' `exec_open`: the walk's answers, -EACCES for what is
 /// no regular file or has no execute bit for the caller's class,
 /// -ETXTBSY while it is open for writing), then the filename and the
@@ -1265,8 +1265,8 @@ fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: boo
 /// for an ELF PAX does not run (ET_DYN, PT_INTERP, a 32-bit file).
 /// Only then the point of no return: the program's name (the
 /// filename's last component; the file's own name for AT_EMPTY_PATH:
-/// measured), its open file (`/proc/self/exe`), and px14's resets.
-/// px166 (stage 3a, unit 2): an exec's new space given up before it was
+/// measured), its open file (`/proc/self/exe`), and pax#17's resets.
+/// pax#589 (stage 3a, unit 2): an exec's new space given up before it was
 /// handed over (no thread has run in it; tests/mpx6-smp.d/mm-census.py
 /// names it).
 fn drop_unborn(space: u64) {
@@ -1358,7 +1358,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
             files.exec_drop(o)
             return NEG_ENOEXEC // shorter than an ELF header, or no ELF magic: Linux's own answer, no refusal
         }
-        refuse_elf(pa, pl, file, size, rc) // px145: reads the file, so before the drop
+        refuse_elf(pa, pl, file, size, rc) // pax#441: reads the file, so before the drop
         files.exec_drop(o)
         return refuse_with(R_NOT_ELF, NEG_ENOEXEC)
     }
@@ -1373,7 +1373,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         files.exec_drop(o)
         return NEG_ENOMEM
     }
-    // px103: the file's set-ID bits (execve(2)): the effective ids the
+    // pax#311: the file's set-ID bits (execve(2)): the effective ids the
     // new program will have, read from the FINAL file (a script's own
     // bits were passed over with the script), AT_SECURE and AT_EUID
     // from them, the point of no return below applies them.
@@ -1381,20 +1381,20 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     let (eu, eg) = cred.exec_ids(a, smode, suid, sgid, nosuid)
     let sp = build_stack(space, file, entry, av, argc, ae, av + ae, envc, ee - ae, pa, pl, a, eu, eg)
     let (w0, w1, nl) = if itself { files.exe_name(o) } else { comm_of(pa, pl) }
-    // The point of no return. px26: every other thread of the process
+    // The point of no return. pax#28: every other thread of the process
     // ends first, and the caller is its leader from here (the area is
     // then its own slot's: `a` is read again).
     let others = sched.self_threads() - 1
     if others > 0 && !log.quiet() {
-        log.at(log.INFO) // px130
+        log.at(log.INFO) // pax#397
         who()
         log.put(" execve: ")
         log.dec(others as int)
         log.put(" other thread(s) ended")
         log.end()
     }
-    sched.trace_exec_tid() // px102: GETEVENTMSG's former thread id at PTRACE_EVENT_EXEC
-    // px166 (stage 3a, unit 2): the area's mm word, taken before the others
+    sched.trace_exec_tid() // pax#309: GETEVENTMSG's former thread id at PTRACE_EVENT_EXEC
+    // pax#589 (stage 3a, unit 2): the area's mm word, taken before the others
     // end (a call of theirs in flight off the kernel lock finishes first) and
     // held across the area's move to this slot, the vm words' restart and the
     // switch to the new space; given back where the area then lies. pax#631:
@@ -1404,7 +1404,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
     sched.exec_alone()
     let na = area()
-    cred.exec(na, eu, eg) // px39: the saved and file-system ids become the effective ids; px103: raised by the file's set-ID bits
+    cred.exec(na, eu, eg) // pax#52: the saved and file-system ids become the effective ids; pax#311: raised by the file's set-ID bits
     files.exec_close(na)
     reset_handlers(na)
     set_args(na, ae, ee - ae, pl)
@@ -1414,14 +1414,14 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         k += 1
     }
     vm.start(na, image_top(file))
-    files.set_exe(na, o) // px26: /proc/self/exe; px56: the program's open file
+    files.set_exe(na, o) // pax#28: /proc/self/exe; pax#105: the program's open file
     sched.exec_current(space, entry, sp, 0, nl)
     if moves {
         sched.mm_give_self(ms)
     } else if mw != 0 {
         sched.mm_give(mw, ms) // pax#631: the vfork parent's word, where it was taken
     }
-    sched.set_self_xname(w0, w1) // px56: its name, the record's own words
+    sched.set_self_xname(w0, w1) // pax#105: its name, the record's own words
     fpu.exec(sched.self_slot())
     k = 0
     while k < FRAME_WORDS {
@@ -1438,14 +1438,14 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     0
 }
 
-// --- clone, clone3, fork, vfork (px14; fork px88) --------------------------------
+// --- clone, clone3, fork, vfork (pax#17; fork pax#275) --------------------------------
 
 /// `clone`, `clone3`, `fork` or `vfork` (`nr`) from the frame `f`: the
 /// frame to resume — the next thread's while the caller waits for its
-/// vfork child, `f` with %rax the child's pid after a fork (px17), or `f`
+/// vfork child, `f` with %rax the child's pid after a fork (pax#20), or `f`
 /// with %rax -errno when refused. `a0`, `a1`, `a2`, `a3`: clone's flags,
 /// stack, parent_tid and child_tid (clone3's come from its struct).
-/// px88: `fork` (57) takes no argument and is `clone(SIGCHLD, 0)`
+/// pax#275: `fork` (57) takes no argument and is `clone(SIGCHLD, 0)`
 /// (fork(2): the child on a copy of the caller's space, its own stack
 /// pointer the caller's, no tid words), so its registers are never read.
 pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
@@ -1456,7 +1456,7 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
     var usp: u64 = 0
     var ptid: u64 = a2
     var ctid: u64 = a3
-    var tls: u64 = a4 // px26: clone's fifth argument on x86-64
+    var tls: u64 = a4 // pax#28: clone's fifth argument on x86-64
     if nr == SYS_CLONE {
         flags = a0 & !CSIGNAL // the exit signal: SIGCHLD is what a parent is sent
         usp = a1
@@ -1489,7 +1489,7 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         ctid = 0
     }
     if flags & CLONE_THREAD != 0 || (flags & CLONE_SIGHAND != 0 && flags & CLONE_VM == 0) {
-        return thread(f, flags, usp, ptid, ctid, tls) // px26
+        return thread(f, flags, usp, ptid, ctid, tls) // pax#28
     }
     if flags & CLONE_VM == 0 {
         return fork(f, flags, usp, ptid, ctid)
@@ -1506,7 +1506,7 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         put_word(f, W_RAX, refuse_nproc())
         return f
     }
-    // px166 (stage 3a, unit 2): the area's vm words copied whole, under the space's mm word
+    // pax#589 (stage 3a, unit 2): the area's vm words copied whole, under the space's mm word
     let (mw, ms) = sched.mm_take(sched.self_slot())
     if mw == 0 {
         put_word(f, W_RAX, NEG_EAGAIN)
@@ -1518,8 +1518,8 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
         put_word(f, W_RAX, refuse_clone(s))
         return f
     }
-    files.inherit(sched.proc_area(s)) // px17: shared open files
-    vm.inherit(sched.proc_area(s)) // px62: its copy of the mapping records holds their files too
+    files.inherit(sched.proc_area(s)) // pax#20: shared open files
+    vm.inherit(sched.proc_area(s)) // pax#130: its copy of the mapping records holds their files too
     sched.mm_give(mw, ms)
     if flags & CLONE_CLEAR_SIGHAND != 0 {
         reset_handlers(sched.proc_area(s))
@@ -1530,7 +1530,7 @@ pub fn clone(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u6
     sched.vfork_wait(f, s)
 }
 
-/// px17: a fork (a clone without CLONE_VM) from the frame `f`: the child
+/// pax#20: a fork (a clone without CLONE_VM) from the frame `f`: the child
 /// on a copy of the caller's space, both running; `f` with %rax the
 /// child's pid, or -errno.
 fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
@@ -1548,7 +1548,7 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
         put_word(f, W_RAX, refuse_nproc())
         return f
     }
-    // px166 (stage 3a, unit 2): the space and the area's vm words copied whole, under the space's mm word
+    // pax#589 (stage 3a, unit 2): the space and the area's vm words copied whole, under the space's mm word
     let (mw, ms) = sched.mm_take(sched.self_slot())
     if mw == 0 {
         put_word(f, W_RAX, NEG_EAGAIN)
@@ -1570,7 +1570,7 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
     let a = sched.proc_area(s)
     files.inherit(a)
     vm.inherit(a)
-    sched.mm_give(mw, ms) // px62: the child's mapping records hold their files (its space maps the same file frames, kernel/paging's `copy_user`)
+    sched.mm_give(mw, ms) // pax#130: the child's mapping records hold their files (its space maps the same file frames, kernel/paging's `copy_user`)
     if flags & CLONE_CLEAR_SIGHAND != 0 {
         reset_handlers(a)
     }
@@ -1586,7 +1586,7 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> u64 {
     if event != 0 { event } else { f }
 }
 
-/// px26: a thread (a clone with CLONE_THREAD) from the frame `f`: `f`
+/// pax#28: a thread (a clone with CLONE_THREAD) from the frame `f`: `f`
 /// with %rax the new thread's tid, or -errno.
 fn thread(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64, tls: u64) -> u64 {
     if flags & CLONE_THREAD != 0 && flags & CLONE_SIGHAND == 0 || flags & CLONE_SIGHAND != 0 && flags & CLONE_VM == 0 {
@@ -1630,7 +1630,7 @@ fn thread(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64, tls: u64) -> u64 {
     }
     let n = sched.threads_made()
     if !log.quiet() && (n <= 4 || n % 2500 == 0) {
-        log.at(log.INFO) // px130
+        log.at(log.INFO) // pax#397
         who()
         if n % 2500 == 0 {
             // The census line (tests/mpx3-threads' soak reads four of them).
@@ -1655,9 +1655,9 @@ fn thread(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64, tls: u64) -> u64 {
     if event != 0 { event } else { f }
 }
 
-// --- wait4, waitid (px14; px48: groups, stops, continues) -------------------------
+// --- wait4, waitid (pax#17; pax#72: groups, stops, continues) -------------------------
 
-/// px48: wait4's pid as Linux reads it (an int): (how, sel) for
+/// pax#72: wait4's pid as Linux reads it (an int): (how, sel) for
 /// kernel/sched's `wait_find` — > 0 that child, -1 any child, 0 the
 /// children in the caller's process group, < -1 those in group -pid.
 fn pid_sel(x: u64) -> (u64, u64) {
@@ -1693,7 +1693,7 @@ fn block(f: u64, nr: u64) -> u64 {
     sched.wait_child(f)
 }
 
-/// `wait4(pid, wstatus, options, rusage)` (`nr` 61) from `f`. px48: a
+/// `wait4(pid, wstatus, options, rusage)` (`nr` 61) from `f`. pax#72: a
 /// stop is reported under WUNTRACED as `(sig << 8) | 0x7f` and a
 /// continue under WCONTINUED as `0xffff`, each once (measured).
 pub fn wait4(f: u64, nr: u64, pid: u64, wstatus: u64, options: u64, rusage: u64) -> u64 {
@@ -1724,7 +1724,7 @@ pub fn wait4(f: u64, nr: u64, pid: u64, wstatus: u64, options: u64, rusage: u64)
     var st: u64 = 0
     var ru_child: (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
     if what == sched.W_EXITED {
-        ru_child = sched.child_usage(s) // px88: before the reap folds it into the caller's children's
+        ru_child = sched.child_usage(s) // pax#275: before the reap folds it into the caller's children's
         let (zp, zs) = sched.zombie(s, true)
         cp = zp
         st = zs
@@ -1740,7 +1740,7 @@ pub fn wait4(f: u64, nr: u64, pid: u64, wstatus: u64, options: u64, rusage: u64)
         if what == sched.W_EXITED {
             put_rusage(pml4, rusage, ru_child)
         } else {
-            uaccess.zero(pml4, rusage, 144) // px88: a stop's or continue's report carries none (measured)
+            uaccess.zero(pml4, rusage, 144) // pax#275: a stop's or continue's report carries none (measured)
         }
     }
     put_word(f, W_RAX, cp)
@@ -1748,7 +1748,7 @@ pub fn wait4(f: u64, nr: u64, pid: u64, wstatus: u64, options: u64, rusage: u64)
 }
 
 /// `waitid(idtype, id, infop, options, rusage)` (`nr` 247) from `f`.
-/// px48: P_PGID with 0 is the caller's group; WSTOPPED and WCONTINUED
+/// pax#72: P_PGID with 0 is the caller's group; WSTOPPED and WCONTINUED
 /// report a stop (CLD_STOPPED, the signal) and a continue
 /// (CLD_CONTINUED, SIGCONT); one of WEXITED, WSTOPPED, WCONTINUED is
 /// needed (else -EINVAL).
@@ -1793,7 +1793,7 @@ pub fn waitid(f: u64, nr: u64, idtype: u64, id: u64, infop: u64, options: u64, r
     var status: u64 = 0
     var ru_child: (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
     if what == sched.W_EXITED {
-        ru_child = sched.child_usage(s) // px88
+        ru_child = sched.child_usage(s) // pax#275
         let (zp, st) = sched.zombie(s, o & WNOWAIT == 0)
         let killed = st & 0x7f != 0
         cp = zp
@@ -1823,7 +1823,7 @@ pub fn waitid(f: u64, nr: u64, idtype: u64, id: u64, infop: u64, options: u64, r
     f
 }
 
-// --- getrusage (px88) ------------------------------------------------------------
+// --- getrusage (pax#275) ------------------------------------------------------------
 
 const RUSAGE_SELF: u64 = 0
 const RUSAGE_THREAD: u64 = 1
@@ -1836,7 +1836,7 @@ fn put_timeval(pml4: u64, va: u64, ns: u64) {
     uaccess.put(pml4, va + 8, (ns % 1000000000) / 1000, 8)
 }
 
-/// px88: a struct rusage at `va` (144 writable bytes in `pml4`) from
+/// pax#275: a struct rusage at `va` (144 writable bytes in `pml4`) from
 /// kernel/sched's sums `u` (cycles run, cycles in system calls, peak
 /// pages, voluntary switches, involuntary ones): ru_utime and ru_stime
 /// (offsets 0 and 16), ru_maxrss in KiB (32), ru_nvcsw (128) and
@@ -1852,7 +1852,7 @@ pub fn put_rusage(pml4: u64, va: u64, u: (u64, u64, u64, u64, u64)) {
     uaccess.put(pml4, va + 136, ics, 8)
 }
 
-/// px88: `getrusage(who, usage)` (98): 0, -EINVAL for a `who` that is
+/// pax#275: `getrusage(who, usage)` (98): 0, -EINVAL for a `who` that is
 /// none of the three, -EFAULT for a `usage` that is not 144 writable
 /// bytes (the module's words above).
 pub fn getrusage(who: u64, va: u64) -> u64 {
@@ -1868,7 +1868,7 @@ pub fn getrusage(who: u64, va: u64) -> u64 {
     0
 }
 
-// --- px48: process groups and sessions --------------------------------------------
+// --- pax#72: process groups and sessions --------------------------------------------
 
 /// A 32-bit argument read as an int: (negative, magnitude).
 fn int_arg(x: u64) -> (bool, u64) {
@@ -1880,7 +1880,7 @@ fn int_arg(x: u64) -> (bool, u64) {
 }
 
 /// `setpgid(pid, pgid)` (109), `setpgid(2)`, XSH setpgid; measured
-/// (notes/px48-job-control.md): a negative pgid -EINVAL; the target the
+/// (pax#72's notes): a negative pgid -EINVAL; the target the
 /// caller or a child of it, else -ESRCH; a child that has exec'd
 /// -EACCES; a session leader, or a target or group of another session,
 /// or a group that does not exist, -EPERM.
@@ -1927,7 +1927,7 @@ pub fn setsid() -> u64 {
     if s == 0 { NEG_EPERM } else { s }
 }
 
-// --- signals: what an exception stands for (px14; the rest is kernel/signal's) ---
+// --- signals: what an exception stands for (pax#17; the rest is kernel/signal's) ---
 
 /// The signal a CPU exception in ring 3 stands for (signal(7)'s
 /// meanings): the wait status of a process it killed. #DE, #MF, #XM
@@ -1949,9 +1949,9 @@ pub fn fault_signal(v: u64) -> u64 {
     11
 }
 
-// --- px45: the arguments, priority and the scheduler, and root's calls ------------
+// --- pax#64: the arguments, priority and the scheduler, and root's calls ------------
 
-/// px45: where `build_stack` put the strings of a program with `ab`
+/// pax#64: where `build_stack` put the strings of a program with `ab`
 /// bytes of argv, `eb` of envp and a path of `pl` bytes (the strings'
 /// block starts STACK_TOP - 8 - their bytes and the path's and its
 /// NUL), for kernel/procfs's `cmdline` and `environ`.
@@ -1975,7 +1975,7 @@ const SCHED_BATCH: u64 = 3
 const SCHED_IDLE: u64 = 5
 const SCHED_RESET_ON_FORK: u64 = 0x40000000
 
-/// px45: the area of the process a priority or scheduler call names
+/// pax#64: the area of the process a priority or scheduler call names
 /// (`who` 0: the caller), a zombie's too (measured: Linux sets a
 /// zombie's nice); 0 when there is none.
 fn target(who: u64) -> u64 {
@@ -1989,7 +1989,7 @@ fn target(who: u64) -> u64 {
     sched.proc_area_of_leader(sl)
 }
 
-/// px45: may the process whose area is `me` change the priority or the
+/// pax#64: may the process whose area is `me` change the priority or the
 /// scheduling of the one whose area is `t` (`setpriority(2)`,
 /// `sched_setscheduler(2)`; measured: the caller's effective user id
 /// is the target's real or effective one, or the caller is privileged).
@@ -2005,7 +2005,7 @@ fn nice_of(t: u64) -> int {
     if v >= 0x8000000000000000 { -((!v + 1) as int) } else { v as int }
 }
 
-/// px45: `getpriority(which, who)` (140): 20 minus the nice value, as
+/// pax#64: `getpriority(which, who)` (140): 20 minus the nice value, as
 /// the system call answers it (glibc turns it into the nice value).
 /// PRIO_PROCESS: anyone may read anyone's (measured). The group's and
 /// a user's are refused by name.
@@ -2025,7 +2025,7 @@ pub fn getpriority(which: u64, who: u64) -> u64 {
     (20 - nice_of(t)) as u64
 }
 
-/// px45: `setpriority(which, who, prio)` (141), PRIO_PROCESS: the value
+/// pax#64: `setpriority(which, who, prio)` (141), PRIO_PROCESS: the value
 /// is cut to -20..19; another process's needs `may_change` (-EPERM); a
 /// value below the target's current one needs privilege (-EACCES:
 /// RLIMIT_NICE is 0, measured: a user may raise its nice, never lower
@@ -2063,7 +2063,7 @@ pub fn setpriority(which: u64, who: u64, prio: u64) -> u64 {
     0
 }
 
-/// px45: `sched_getscheduler(pid)` (145): the policy PAX keeps for the
+/// pax#64: `sched_getscheduler(pid)` (145): the policy PAX keeps for the
 /// process (SCHED_OTHER until one is set).
 pub fn sched_getscheduler(pid: u64) -> u64 {
     let p = pid & 0xffffffff
@@ -2077,7 +2077,7 @@ pub fn sched_getscheduler(pid: u64) -> u64 {
     aget(t, A_POLICY)
 }
 
-/// px45: `sched_setscheduler(pid, policy, param)` (144): SCHED_OTHER,
+/// pax#64: `sched_setscheduler(pid, policy, param)` (144): SCHED_OTHER,
 /// SCHED_BATCH and SCHED_IDLE with priority 0, SCHED_FIFO and SCHED_RR
 /// with 1 to 99 (else -EINVAL, asked first: measured); another
 /// process's needs `may_change` (-EPERM); a real-time policy needs
@@ -2123,9 +2123,9 @@ pub fn sched_setscheduler(pid: u64, policy: u64, param: u64) -> u64 {
     0
 }
 
-/// px45: a call only root may make that PAX does not do (`what` its
+/// pax#64: a call only root may make that PAX does not do (`what` its
 /// refusal code): -EPERM for anyone else (measured: Linux's answer to a
-/// user, asked before the arguments where px45's `rights` shows it),
+/// user, asked before the arguments where pax#64's `rights` shows it),
 /// and refused by name for root (-EOPNOTSUPP), since PAX keeps no
 /// such state to change.
 fn root_only(what: u64) -> u64 {
@@ -2145,7 +2145,7 @@ const REBOOT_MAGIC2C: u64 = 537993216
 const HOST_NAME_MAX: u64 = 64
 const CLOCK_REALTIME: u64 = 0
 
-/// px45: what only root may do, beside files and signals (`chroot(2)`,
+/// pax#64: what only root may do, beside files and signals (`chroot(2)`,
 /// `reboot(2)`, `sethostname(2)`, `setdomainname(2)`,
 /// `settimeofday(2)`, `clock_settime(2)`, `mount(2)`, `umount(2)`),
 /// each answered to a user as Linux answers (measured, `rights` P):
@@ -2153,7 +2153,7 @@ const CLOCK_REALTIME: u64 = 0
 ///   -EPERM; root: the tree's root is 0 (nothing changes), any other
 ///   directory refused by name;
 /// - `reboot` (169): -EPERM first; root: a bad magic -EINVAL, else
-///   refused by name (px63: kernel/user serves root's call with good
+///   refused by name (pax#132: kernel/user serves root's call with good
 ///   magic before it reaches here, so the refusal is not reached);
 /// - `sethostname` (170), `setdomainname` (171): -EPERM first; root: a
 ///   name over 64 bytes -EINVAL, else refused by name;
@@ -2161,7 +2161,7 @@ const CLOCK_REALTIME: u64 = 0
 ///   (measured: CLOCK_MONOTONIC to a user too); CLOCK_REALTIME -EPERM,
 ///   root refused by name; `settimeofday` (164) the same;
 /// - `mount` (165): -EPERM; `umount2` (166): the path first, then
-///   -EPERM; px67: root's are kernel/files' (`mount_call`,
+///   -EPERM; pax#149: root's are kernel/files' (`mount_call`,
 ///   `umount_call`), kernel/user calls them before this.
 pub fn root_call(nr: u64, a0: u64, a1: u64, a2: u64) -> u64 {
     let a = area()

@@ -1,4 +1,4 @@
-//! px78: the install allow-list's pure witnesses over inventory records;
+//! pax#245: the install allow-list's pure witnesses over inventory records;
 //! no device opened; one child run (I-allow-tool: /bin/sh, twice under one
 //! name, as the log's append runs at every step). Each row prints PASS by name or exits 1
 //! with FAIL and the row's name (the two plants turn I-allow-serial and
@@ -49,7 +49,7 @@ fn main() -> int {
     expect("I-allow-empty", parse_allow_list("# only comments\n\n", "f").refusal, "f names no disk")
     print("PASS I-allow-bad-line: a malformed line or an empty list refuses every disk, named")
     // Model AND serial: the right model with the wrong serial is refused
-    // (px78-plant-serial compares the model alone and is red here).
+    // (pax#245-plant-serial compares the model alone and is red here).
     let list = parse_allow_list("model=Samsung SSD 870 serial=PX78-TARGET-0001\n", "stick")
     let sdb = target("sdb")
     expect("I-allow-serial", judge(sdb, "Samsung SSD 870", "PX78-TARGET-0001", false, list), "")
@@ -58,7 +58,7 @@ fn main() -> int {
     expect("I-allow-serial", judge(sdb, "Samsung SSD 870", "", false, list), "no serial number, so it cannot be on the install allow-list")
     print("PASS I-allow-serial: model and serial both; the right model with another serial refused")
     // Refused before the list is read, in order, even when listed (the
-    // running root must win: px78-plant-root lets the list win and is red).
+    // running root must win: pax#245-plant-root lets the list win and is red).
     var t = target("nvme0n1")
     let listed = parse_allow_list("model=Samsung SSD 990 PRO 1TB serial=S6Z1NJ0W000001\n", "stick")
     let m = "Samsung SSD 990 PRO 1TB"
@@ -96,7 +96,7 @@ fn main() -> int {
     if !text.contains("not on the install allow-list: /dev/sdb model=Samsung SSD 870 serial=PX78-OTHER-0002") { fail("I-allow-text", text) }
     if !text.contains("model=Samsung SSD 870 serial=PX78-OTHER-0002)") { fail("I-allow-text", text) }
     print("PASS I-allow-text: a refusal names /dev/<disk> model=... serial=... and the line that would allow it")
-    // R-px78-4: the layout in words, from inventory's topology.
+    // The layout in words, from inventory's topology.
     var p = target("sda")
     p.identity = "8:0-seq2;sda1:8:1:1:4096:131072;sda2:8:2:2:135168:4000;sda3:8:3:3:2048:2048"
     let (p1, at, layout) = partitions_of(p)

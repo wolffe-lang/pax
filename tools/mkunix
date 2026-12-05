@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkunix — build px34's witnesses of AF_UNIX path sockets
+# mkunix — build pax#37's witnesses of AF_UNIX path sockets
 # (user/unix/unixprobe.c: the probe and, as `unixprobe soak`, the soak;
 # user/unix/ctl.c: lobo's control channel, both ends), each a static
 # x86-64 Linux executable.
@@ -9,8 +9,8 @@
 # The host's cc and its static glibc: `cc -static -no-pie -O1`, ET_EXEC
 # with no PT_INTERP (checked), the same file run on Linux and on PAX
 # (tests/mpx4-unix). Build on a baseline x86-64 glibc (the CI runner's
-# Ubuntu; an Ubuntu container on kasumi), never on kasumi's own, whose
-# start-up uses AVX-512 (px10). Prints `<name> <sha256> <bytes>` for
+# Ubuntu; an Ubuntu container on the reference desktop), never on the reference desktop's own, whose
+# start-up uses AVX-512 (pax#13). Prints `<name> <sha256> <bytes>` for
 # each. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

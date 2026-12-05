@@ -1,19 +1,19 @@
-//! boot_info — what Limine handed the kernel (px01, M-PX1; px02).
+//! boot_info — what Limine handed the kernel (pax#3, M-PX1; pax#5).
 //!
 //! The requests are in boot/start.S. Limine writes each response
 //! pointer after the image is built (docs/BOOT.md clause 5), so every
 //! read of a bootloader-written word here is one `read_volatile`
-//! (wolf-lang kw07), through an address cast to a pointer (`N as *T`,
-//! kw06), afresh on every call. Each request's address is its symbol in
-//! boot/start.S, named with `extern "c" let` (kw10, over wolf-lang
-//! kw09: until then boot/limine.S returned the addresses, because wolf
+//! (wolf-lang wolf-lang#564), through an address cast to a pointer (`N as *T`,
+//! wolf-lang#565), afresh on every call. Each request's address is its symbol in
+//! boot/start.S, named with `extern "c" let` (pax#7, over wolf-lang
+//! wolf-lang#576: until then boot/limine.S returned the addresses, because wolf
 //! could not name a symbol the assembler defines, wolf-lang#529).
 //! Responses are bootloader memory (bootloader-
 //! reclaimable, mapped in the HHDM); their pointers are virtual
 //! addresses the kernel can follow as they are.
 //!
 //! Layouts, from Limine's PROTOCOL.md (limine-protocol 3a0526b7),
-//! read word by word at fixed offsets until kw08's `offset_of`:
+//! read word by word at fixed offsets until wolf-lang#573's `offset_of`:
 //!   request: id[4] (0..31), revision (32), response pointer (40)
 //!   bootloader info: revision, name (8), version (16): C strings
 //!   firmware type: revision, type (8)
@@ -22,19 +22,19 @@
 //!     pointers to {base (0), length (8), type (16)}
 //!   executable address: revision, physical_base (8), virtual_base (16)
 //!   base revision tag: three words; Limine zeroes the third (16)
-//!   module (px10): revision, module_count (8), modules (16): an array
+//!   module (pax#13): revision, module_count (8), modules (16): an array
 //!     of pointers to `struct limine_file` {revision (0), address (8),
 //!     size (16), path (24), string (32), …}; the address is virtual
 //!     (the HHDM) at base revision 6, 4 KiB aligned, and every 4 KiB
 //!     the file covers is its own. No response when no module was
-//!     loaded. px66: where it was loaded from, the same structure's
+//!     loaded. pax#138: where it was loaded from, the same structure's
 //!     media_type (40, u32: 0 generic, 1 optical, 2 TFTP),
 //!     partition_index (56, u32, 1-based, 0 unpartitioned), mbr_disk_id
 //!     (60, u32) and gpt_disk_uuid (64) and gpt_part_uuid (80), each a
 //!     `struct limine_uuid` of 16 bytes (a GPT GUID's own layout).
-//!   executable command line (px15): revision, cmdline (8): a C
+//!   executable command line (pax#18): revision, cmdline (8): a C
 //!     string, the configuration's `cmdline` (empty without one).
-//!   framebuffer (px19): revision, framebuffer_count (8), framebuffers
+//!   framebuffer (pax#21): revision, framebuffer_count (8), framebuffers
 //!     (16): an array of pointers to `struct limine_framebuffer`
 //!     {address (0, virtual: the HHDM), width (8), height (16), pitch
 //!     (24), bpp (32, 16 bits), memory_model (34, 8 bits; 1 RGB),
@@ -54,17 +54,17 @@ extern "c" let limine_executable_cmdline_request: *u64
 extern "c" let limine_framebuffer_request: *u64
 extern "c" let limine_rsdp_request: *u64
 extern "c" let limine_efi_system_table_request: *u64
-extern "c" let limine_executable_file_request: *u64 // px87: the kernel's own file (pax#176)
-extern "c" let limine_mp_request: *u64 // px161: every processor (the MP feature)
+extern "c" let limine_executable_file_request: *u64 // pax#272: the kernel's own file (pax#176)
+extern "c" let limine_mp_request: *u64 // pax#484: every processor (the MP feature)
 extern "c" let __pax_image_start: *u8
 extern "c" let __pax_image_end: *u8
 
 /// The address of request `which` in boot/start.S: 0 the base revision
 /// tag, 1 bootloader info, 2 firmware type, 3 memory map, 4 HHDM, 5
-/// executable address, 6 modules (px10), 7 the executable command line
-/// (px15), 8 the framebuffer (px19), 9 the RSDP and 10 the EFI system
-/// table (px76), 11 the executable file (px87), 12 the processors
-/// (px161); 0 for any other `which`.
+/// executable address, 6 modules (pax#13), 7 the executable command line
+/// (pax#18), 8 the framebuffer (pax#21), 9 the RSDP and 10 the EFI system
+/// table (pax#236), 11 the executable file (pax#272), 12 the processors
+/// (pax#484); 0 for any other `which`.
 fn request(which: int) -> u64 {
     // # Safety: link-time addresses; nothing is read.
     unsafe {
@@ -156,7 +156,7 @@ fn cbyte(s: u64, i: u64) -> u64 {
 }
 
 /// Whether the kernel's command line (the Limine configuration's
-/// `cmdline`, px15) holds `w` as a whole word, words separated by
+/// `cmdline`, pax#18) holds `w` as a whole word, words separated by
 /// spaces; false without a response or a line. Read afresh on every
 /// call (bootloader-reclaimable memory, which the kernel keeps mapped
 /// and never hands out).
@@ -199,7 +199,7 @@ pub fn cmdline_has(w: str) -> bool {
     false
 }
 
-/// The kernel's command line (Limine's `cmdline`, px15): its length in
+/// The kernel's command line (Limine's `cmdline`, pax#18): its length in
 /// bytes, 0 without a response or a line.
 pub fn cmdline_len() -> u64 {
     let r = response(7)
@@ -223,7 +223,7 @@ pub fn cmdline_at(i: u64) -> u64 {
     cbyte(word(response(7) + 8), i)
 }
 
-/// px67: the value of the kernel command line's `key=VALUE` word (the
+/// pax#149: the value of the kernel command line's `key=VALUE` word (the
 /// first one; `root=`, `rootfstype=`, bootparam(7)'s spellings), as the
 /// kernel address of its first byte and its length, read in place in
 /// Limine's string (bootloader-reclaimable memory, which the kernel
@@ -407,7 +407,7 @@ pub fn image_bytes() -> u64 {
     unsafe { __pax_image_end as u64 - __pax_image_start as u64 }
 }
 
-/// How many modules Limine loaded (px10): 0 without a response.
+/// How many modules Limine loaded (pax#13): 0 without a response.
 pub fn module_count() -> u64 {
     let r = response(6)
     if r == 0 {
@@ -426,7 +426,7 @@ fn module_file(i: u64) -> u64 {
     word(word(r + 16) + i * 8)
 }
 
-/// px87 (pax#176): the executable file's `struct limine_file` (the
+/// pax#272 (pax#176): the executable file's `struct limine_file` (the
 /// response's second word, PROTOCOL.md's Executable File Feature), or 0.
 fn exe_file() -> u64 {
     let r = response(11)
@@ -500,7 +500,7 @@ pub fn module_path_byte(i: u64, k: u64) -> int {
     -1
 }
 
-/// px66: module `i`'s media type (0 generic: a disk; 1 optical; 2
+/// pax#138: module `i`'s media type (0 generic: a disk; 1 optical; 2
 /// TFTP), or 1 out of range (nothing new is said for it).
 pub fn module_media(i: u64) -> u64 {
     let f = module_file(i)
@@ -510,7 +510,7 @@ pub fn module_media(i: u64) -> u64 {
     word(f + 40) & 0xffffffff
 }
 
-/// px66: module `i`'s partition index (1-based; 0 unpartitioned or out
+/// pax#138: module `i`'s partition index (1-based; 0 unpartitioned or out
 /// of range).
 pub fn module_partition(i: u64) -> u64 {
     let f = module_file(i)
@@ -520,7 +520,7 @@ pub fn module_partition(i: u64) -> u64 {
     word(f + 56) & 0xffffffff
 }
 
-/// px66: word `w` (0 or 1) of module `i`'s GPT disk GUID (`part`
+/// pax#138: word `w` (0 or 1) of module `i`'s GPT disk GUID (`part`
 /// false) or GPT partition GUID (`part` true), as its 16 bytes read as
 /// two little-endian words; 0 out of range.
 pub fn module_guid(i: u64, part: bool, w: u64) -> u64 {
@@ -531,7 +531,7 @@ pub fn module_guid(i: u64, part: bool, w: u64) -> u64 {
     word(f + (if part { 80 } else { 64 }) + w * 8)
 }
 
-/// px161: how many processors Limine's MP response lists, the boot
+/// pax#484: how many processors Limine's MP response lists, the boot
 /// processor included (PROTOCOL.md's MP feature, x86-64: revision (0),
 /// flags (8, u32), bsp_lapic_id (12, u32), cpu_count (16), cpus (24): an
 /// array of pointers to `struct limine_mp_info` {processor_id (0, u32,
@@ -545,7 +545,7 @@ pub fn mp_count() -> u64 {
     word(r + 16)
 }
 
-/// px161: the boot processor's local APIC ID, as the MP response says
+/// pax#484: the boot processor's local APIC ID, as the MP response says
 /// (0 without one).
 pub fn mp_bsp() -> u64 {
     let r = response(12)
@@ -555,7 +555,7 @@ pub fn mp_bsp() -> u64 {
     word(r + 8) >> 32
 }
 
-/// px161: entry `i`'s `struct limine_mp_info` (i < mp_count()), 0 past
+/// pax#484: entry `i`'s `struct limine_mp_info` (i < mp_count()), 0 past
 /// the end. Bootloader-reclaimable memory, which kernel/frames never
 /// hands out, mapped in the HHDM: a parked processor polls its
 /// goto_address there.
@@ -567,7 +567,7 @@ pub fn mp_info(i: u64) -> u64 {
     word(word(r + 24) + i * 8)
 }
 
-/// px161: entry `i`'s local APIC ID (0 past the end).
+/// pax#484: entry `i`'s local APIC ID (0 past the end).
 pub fn mp_apic(i: u64) -> u64 {
     let a = mp_info(i)
     if a == 0 {
@@ -576,7 +576,7 @@ pub fn mp_apic(i: u64) -> u64 {
     word(a) >> 32
 }
 
-/// px161: entry `i`'s ACPI processor UID (0 past the end).
+/// pax#484: entry `i`'s ACPI processor UID (0 past the end).
 pub fn mp_uid(i: u64) -> u64 {
     let a = mp_info(i)
     if a == 0 {
@@ -585,7 +585,7 @@ pub fn mp_uid(i: u64) -> u64 {
     word(a) & 0xffffffff
 }
 
-/// How many framebuffers Limine handed over (px19): 0 without a
+/// How many framebuffers Limine handed over (pax#21): 0 without a
 /// response (no display device).
 pub fn fb_count() -> u64 {
     let r = response(8)

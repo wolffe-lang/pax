@@ -1,10 +1,10 @@
 //! block — the block layer: the devices, a request and its completion,
-//! the partition table (px66) and the buffer cache (px63).
+//! the partition table (pax#138) and the buffer cache (pax#132).
 //!
 //! **The devices.** A table of DEVMAX (129) records, one per disk a
 //! driver brought up and one per partition its table names: the disk's
 //! driver (kernel/vblk's virtio disks first, then kernel/nvme's
-//! namespaces, px75), its capacity in 512-byte sectors
+//! namespaces, pax#215), its capacity in 512-byte sectors
 //! (the unit every request is in, whatever the disk's own block size),
 //! whether it is read-only and whether it takes a FLUSH, its name (`vda`,
 //! `vdb`, …: Linux's names for virtio disks, so an `/etc/fstab` line
@@ -13,7 +13,7 @@
 //! disk, 254:N for its partition N up to 15 and the extended major 259
 //! from 0 up for the rest, in order: measured on the Linux guest, where
 //! virtio_blk's dynamic major is 254 and each disk takes 16 minors).
-//! px75: an NVMe namespace is `nvme<c>n<k>` and its partitions
+//! pax#215: an NVMe namespace is `nvme<c>n<k>` and its partitions
 //! `nvme<c>n<k>p<N>`, every one on the extended major 259 (measured on
 //! the Linux guest: nvme0n1 259:0, nvme0n1p1 259:1 beside vda's 254:N);
 //! the minors are given as the guest gives them where it is
@@ -25,7 +25,7 @@
 //! `start` brings up what is there; a machine with no disk has none, and
 //! nothing is printed.
 //!
-//! **A partition is a window** (px66): its first sector on its disk and
+//! **A partition is a window** (pax#138): its first sector on its disk and
 //! its sectors. Every request to it is bounds-checked against its own
 //! sectors before it is made and then offset by its start, so nothing
 //! outside the window can be read or written through it; a request past
@@ -35,7 +35,7 @@
 //! of its partitions is mounted and a partition while its disk is, by
 //! name (-EBUSY), because their blocks would be cached twice.
 //!
-//! **The partition table** (px66), read once at `start` from the disk's
+//! **The partition table** (pax#138), read once at `start` from the disk's
 //! first sectors, written from the UEFI Specification 2.10 §5:
 //!
 //! - LBA 0, the MBR: 0x55aa at byte 510 or there is no table (a bare
@@ -44,7 +44,7 @@
 //!   is neither 0 nor 0x80 means the sector is not a partition table (a
 //!   FAT boot sector, say), and nothing is read. One record of OS type
 //!   0xEE starting at LBA 1 is the protective MBR (§5.2.3): the disk is
-//!   GPT. Otherwise it is an MBR-only disk (R-px66-1, recommended and
+//!   GPT. Otherwise it is an MBR-only disk (recommended and
 //!   implemented, not decided: read as the Linux guest reads it, its
 //!   primary records only): each record with a type and a size is
 //!   partition 1-4, its PARTUUID the disk signature (byte 440) and its
@@ -86,10 +86,10 @@
 //! read and write them): its type (IN, OUT, FLUSH), its first sector,
 //! its sectors, the data's physical address (inside one frame), the
 //! status the device wrote, its state: free, with the device, done; and
-//! (px75) 0, or the kernel address of a list of the physical pages a
+//! (pax#215) 0, or the kernel address of a list of the physical pages a
 //! longer request's data runs across. `rw` and `flush` fill one, hand it
 //! to the disk's own driver and wait for its completion. `rw_pages`
-//! (px75) is one request of up to `max_sectors` (kernel/nvme's 256, 128
+//! (pax#215) is one request of up to `max_sectors` (kernel/nvme's 256, 128
 //! KiB, or its controller's MDTS) through the page list; to a virtio
 //! disk, whose requests are one frame each here, it is one request a
 //! page. The
@@ -111,13 +111,13 @@
 //! last passed (second chance), writing it first when it is dirty.
 //! **A buffer's address is good until the next `get` or `fresh`**: the
 //! callers (kernel/ext2) copy out what they need, or write and mark the
-//! buffer dirty, before asking for another; nothing is pinned. px164: a
+//! buffer dirty, before asking for another; nothing is pinned. pax#480: a
 //! caller that broke the rule can ask (`written`, before its mark) whether
 //! the address it wrote through is still its block's buffer, and (`stray`)
 //! whose buffer it is instead: kernel/ext2 says such a change as a kernel
 //! bug by name, never as the disk's I/O error.
 //!
-//! **Writing (R-px63-3).** The policy is a word: write-through (the
+//! **Writing.** The policy is a word: write-through (the
 //! default) writes a buffer the moment it is marked dirty, so the disk
 //! holds every change a system call made before the call returns;
 //! write-back marks it and writes it at `sync` (fsync, syncfs, sync,
@@ -126,7 +126,7 @@
 //! takes one, so what is written is on the disk's medium, not in its cache.
 //! The counters say what each policy cost.
 //!
-//! **Order (px151, pax#442).** A power cut lands between two writes, so the
+//! **Order (pax#455, pax#442).** A power cut lands between two writes, so the
 //! order of the writes is what a cut can leave. A plain (unjournalled)
 //! volume marks its metadata with `dirty_meta` and an order class, 0 to
 //! CLASSES - 1 (kernel/ext2 names them: the allocation bitmaps, group
@@ -144,7 +144,7 @@
 //! written in order first, said once and counted (`early`). Write-through
 //! is unchanged: each change is written in the calls' own order.
 //!
-//! **The journal's buffers (px68).** kernel/journal marks a metadata
+//! **The journal's buffers (pax#163).** kernel/journal marks a metadata
 //! block it holds for the running transaction (`jdirty`: B_JRUN, and
 //! B_JMETA with it): such a buffer is never written to its home, by
 //! `sync`, by write-through or by the clock hand, and never evicted,
@@ -167,7 +167,7 @@
 //! Appendix A (a GUID's text), `fsync(2)`, `sync(2)`, `syncfs(2)`,
 //! `proc(5)` (/proc/partitions) and black-box runs of Linux 7.2.8 on
 //! QEMU (the device numbers, the names, /proc/partitions' layout, what a
-//! damaged table reads as: `notes/px63/`, `notes/px66/`,
+//! damaged table reads as: pax#132's notes, pax#138's notes,
 //! tests/mpx6-part.d/linux/). No Linux source (none of its block layer or
 //! partition code); no other kernel's source; no partitioner's source.
 
@@ -183,12 +183,12 @@ extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
 
 const PAGE: u64 = 4096
-/// px79: the most disks (kernel/vblk's DISKS: `vda` to `vdd`). px78:
-/// eight, of every driver together (kasumi with its install target and
+/// pax#168: the most disks (kernel/vblk's DISKS: `vda` to `vdd`). pax#245:
+/// eight, of every driver together (the reference desktop with its install target and
 /// the stick plugged in has five: nvme0n1, three SATA disks, the stick);
 /// kernel/vblk still drives four.
 pub const DISKS: u64 = 8
-/// px79: device records a disk: the disk itself and up to 128 partitions.
+/// pax#168: device records a disk: the disk itself and up to 128 partitions.
 /// Disk k's records are k * DPD (the disk) to k * DPD + 128.
 pub const DPD: u64 = 129
 /// The most devices: every disk and its partitions.
@@ -202,36 +202,36 @@ const BUCKETS: u64 = 512
 
 /// errno (uapi asm-generic/errno-base.h).
 const EIO: u64 = 5
-const ENXIO: u64 = 6 // px79
+const ENXIO: u64 = 6 // pax#168
 const EBUSY: u64 = 16
-const EINVAL: u64 = 22 // px79
+const EINVAL: u64 = 22 // pax#168
 const ENOSPC: u64 = 28
-const ESTALE: u64 = 116 // px164 (uapi asm-generic/errno.h)
+const ESTALE: u64 = 116 // pax#480 (uapi asm-generic/errno.h)
 
 // The state frame's words.
-const S_DISKS: u64 = 0 // px79: disks up (each with DPD records); 0 none
+const S_DISKS: u64 = 0 // pax#168: disks up (each with DPD records); 0 none
 const S_POLICY: u64 = 1 // 0 write-through, 1 write-back
 const S_MADE: u64 = 2 // buffers made
 const S_HAND: u64 = 3 // the clock hand
 const S_HASH: u64 = 4 // the hash frame (physical): BUCKETS heads, a slot + 1 each
 const S_HDRS: u64 = 5 // the header frames (physical), NB / HPF of them, from here
 const S_COUNT: u64 = 16 // the cache's counters (K_*), from here
-// px79: disk k's device table's frames (physical), DEVF of them, from
-// S_DEVF + k * DEVF (taken when the disk comes up). px78: from word 160,
+// pax#168: disk k's device table's frames (physical), DEVF of them, from
+// S_DEVF + k * DEVF (taken when the disk comes up). pax#245: from word 160,
 // where the table words were (now a frame of their own, S_PTF), so
 // eight disks' frames fit the state frame.
 const S_DEVF: u64 = 160
 const DEVF: u64 = 17
 const DPF: u64 = 8 // device records a frame
 // (41, the table reader's sector frame, became each disk's: S_SCRS)
-// The partition table read (px66), per disk (px79): disk k's words are
-// k * PTW + S_PT_* of the table-words frame (px78: S_PTF, a frame of
+// The partition table read (pax#138), per disk (pax#168): disk k's words are
+// k * PTW + S_PT_* of the table-words frame (pax#245: S_PTF, a frame of
 // its own: eight disks' 40 words), chosen by the calling processor's
 // PT_DISK (kernel/scratch; `pt`, `put_pt`).
 const S_PTF: u64 = 109
 const PTW: u64 = 40
 // (105, the disk the table words are about, is each processor's: kernel/scratch's PT_DISK)
-const S_GEN: u64 = 106 // px79: the last generation given a device record
+const S_GEN: u64 = 106 // pax#168: the last generation given a device record
 // (107 and 108, raw I/O's bounce frame and pages' list, are each processor's: kernel/scratch's BOUNCE and BLIST)
 // (109 is S_PTF, above)
 const S_PT_KIND: u64 = 0 // PT_*
@@ -264,8 +264,8 @@ const HX_COUNT: u64 = 7
 const HX_ESIZE: u64 = 8
 const HX_ACRC: u64 = 9
 const HX_HCRC: u64 = 10
-const S_PINNED: u64 = 104 // px68: misses that found every buffer held by a running transaction
-const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
+const S_PINNED: u64 = 104 // pax#163: misses that found every buffer held by a running transaction
+const S_EARLY: u64 = 110 // pax#455: metadata written in order before a sync, the cache full of it
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
 // table is read in its own frame, kept with its table words (the S_PTF frame), so no rescan takes a frame.
@@ -324,55 +324,55 @@ const D_SAID: u64 = 23 // its refusals said (one line each kind)
 const D_NAMELEN: u64 = 24 // the partition's name (GPT), UTF-8, from D_NAME
 const D_NAME: u64 = 25
 const NAME_MAX: u64 = 128 // bytes: the 16 words from D_NAME (36 UTF-16 units are 108 at most)
-const D_OPENS: u64 = 48 // px79: open files on its node
-const D_EXCL: u64 = 49 // px79: held by an O_EXCL open
-const D_GEN: u64 = 50 // px79: the generation it was made in (a node names it with this)
-const D_DRV: u64 = 51 // px75: the disk's driver (DRV_*)
-const D_UNIT: u64 = 52 // px75: the driver's own number for the disk
-const D_CTRL: u64 = 53 // px75: an NVMe disk's controller, c of nvme<c>n<k>
-const D_NSO: u64 = 54 // px75: k of nvme<c>n<k>
-const D_STEM: u64 = 55 // px75: a disk's name, 16 bytes in two words (make_stem)
-const D_STEMLEN: u64 = 57 // px75: its length
-const D_LETTER: u64 = 58 // px78: an `sd` disk's letter (0 for a), SATA's and USB's in one series
+const D_OPENS: u64 = 48 // pax#168: open files on its node
+const D_EXCL: u64 = 49 // pax#168: held by an O_EXCL open
+const D_GEN: u64 = 50 // pax#168: the generation it was made in (a node names it with this)
+const D_DRV: u64 = 51 // pax#215: the disk's driver (DRV_*)
+const D_UNIT: u64 = 52 // pax#215: the driver's own number for the disk
+const D_CTRL: u64 = 53 // pax#215: an NVMe disk's controller, c of nvme<c>n<k>
+const D_NSO: u64 = 54 // pax#215: k of nvme<c>n<k>
+const D_STEM: u64 = 55 // pax#215: a disk's name, 16 bytes in two words (make_stem)
+const D_STEMLEN: u64 = 57 // pax#215: its length
+const D_LETTER: u64 = 58 // pax#245: an `sd` disk's letter (0 for a), SATA's and USB's in one series
 const DW: u64 = 64
 /// Device kinds.
 pub const KIND_DISK: u64 = 0
 pub const KIND_GPT: u64 = 1
 pub const KIND_MBR: u64 = 2
-/// px79: a partition BLKPG_ADD_PARTITION made (no table entry: no type,
+/// pax#168: a partition BLKPG_ADD_PARTITION made (no table entry: no type,
 /// no PARTUUID, no name).
 pub const KIND_ADDED: u64 = 3
-/// px75: the drivers: kernel/vblk's virtio disks.
+/// pax#215: the drivers: kernel/vblk's virtio disks.
 pub const DRV_VIRTIO: u64 = 0
 /// kernel/nvme's namespaces.
 pub const DRV_NVME: u64 = 1
 /// SATA ATA disks behind AHCI.
 pub const DRV_AHCI: u64 = 2
-/// px78: a USB mass-storage disk (kernel/usb_storage), `sd` as SCSI's.
+/// pax#245: a USB mass-storage disk (kernel/usb_storage), `sd` as SCSI's.
 pub const DRV_USB: u64 = 3
-/// px75: raw I/O's bounce pages (128 KiB).
+/// pax#215: raw I/O's bounce pages (128 KiB).
 pub const BOUNCE_PAGES: u64 = 32
 /// Device flags.
 pub const F_RO: u64 = 1
 pub const F_FLUSH: u64 = 2
 
 // A buffer header's words.
-const H_KEY: u64 = 0 // (dev + 1) << 50 | shift << 48 | block; 0 none (px79: the device in 14 bits, 516 of them; 8 before)
+const H_KEY: u64 = 0 // (dev + 1) << 50 | shift << 48 | block; 0 none (pax#168: the device in 14 bits, 516 of them; 8 before)
 const H_PA: u64 = 1 // its frame
 const H_FLAGS: u64 = 2
 const H_NEXT: u64 = 3 // the hash chain: a slot + 1, 0 the end
 const B_VALID: u64 = 1
 const B_DIRTY: u64 = 2
 const B_REF: u64 = 4
-const B_JRUN: u64 = 8 // px68: in the running transaction: never written home or evicted
-const B_JMETA: u64 = 16 // px68: a journalled volume's metadata (logged, awaiting its checkpoint)
-// px151 (pax#442): a plain volume's metadata, marked by `dirty_meta`, and
+const B_JRUN: u64 = 8 // pax#163: in the running transaction: never written home or evicted
+const B_JMETA: u64 = 16 // pax#163: a journalled volume's metadata (logged, awaiting its checkpoint)
+// pax#455 (pax#442): a plain volume's metadata, marked by `dirty_meta`, and
 // its order class (bits 6-8): written class by class, never evicted while
 // dirty under write-back (the module's header says why).
 const B_META: u64 = 32
 const B_CLASS_SHIFT: u64 = 6
 const B_CLASS: u64 = 448
-/// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
+/// pax#455: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
 pub const CLASSES: u64 = 6
@@ -389,12 +389,12 @@ pub const K_FLUSHES: u64 = 5
 pub const K_DIRTY: u64 = 6 // dirty now
 pub const K_FRESH: u64 = 7 // buffers made without a read (a new block)
 
-/// px79: kernel/vblk's request types, for kernel/files' raw I/O (a module
+/// pax#168: kernel/vblk's request types, for kernel/files' raw I/O (a module
 /// `const` cannot be initialised from another module's, wolf-lang#653).
 pub const T_IN: u64 = 0
 pub const T_OUT: u64 = 1
 
-/// Policies (R-px63-3).
+/// Policies.
 pub const WRITE_THROUGH: u64 = 0
 pub const WRITE_BACK: u64 = 1
 
@@ -435,7 +435,7 @@ fn rec(d: u64) -> u64 {
     st(S_DEVF + k * DEVF + slot / DPF) + hh() + (slot % DPF) * DW * 8
 }
 
-// px79: the table words of the disk this processor's PT_DISK names.
+// pax#168: the table words of the disk this processor's PT_DISK names.
 fn pt(w: u64) -> u64 {
     rd(st(S_PTF) + hh() + (scratch.word(scratch.PT_DISK) * PTW + w) * 8)
 }
@@ -504,7 +504,7 @@ fn le64(a: u64) -> u64 {
 /// Bring up the disks on the paging structures at `pml4` (after
 /// `pci.scan`, IF clear), and read each one's partition table: how many
 /// disks there are. The state frames are taken only when there is one;
-/// px79: disk k's device table's frames when disk k comes up, so a
+/// pax#168: disk k's device table's frames when disk k comes up, so a
 /// machine with one disk holds what it held before.
 pub fn start(pml4: u64) -> u64 {
     if base() != 0 {
@@ -512,7 +512,7 @@ pub fn start(pml4: u64) -> u64 {
     }
     let r = vblk.start(pml4)
     let nv = vblk.count_disks()
-    // px75: the NVMe namespaces, in what room the virtio disks leave.
+    // pax#215: the NVMe namespaces, in what room the virtio disks leave.
     let rn = nvme.start(pml4, if nv < DISKS { DISKS - nv } else { 0 })
     let used = nv + nvme.count_disks()
     let ra = ahci.start(pml4, if used < DISKS { DISKS - used } else { 0 })
@@ -522,7 +522,7 @@ pub fn start(pml4: u64) -> u64 {
     if !state_up() {
         return 0
     }
-    // px75: every disk first (each NVMe disk's minor before any
+    // pax#215: every disk first (each NVMe disk's minor before any
     // partition's, as the guest gives them), then each one's table.
     let all = used + ahci.count_disks()
     var k: u64 = 0
@@ -589,9 +589,9 @@ pub fn start(pml4: u64) -> u64 {
     st(S_DISKS)
 }
 
-/// The block layer's state frames (the first disk's driver up, or px78's
+/// The block layer's state frames (the first disk's driver up, or pax#245's
 /// first USB disk): the state, the hash, the buffer headers, the table's
-/// scratch and (px78) its words. Whether every frame was there.
+/// scratch and (pax#245) its words. Whether every frame was there.
 fn state_up() -> bool {
     let sf = zeroed()
     let hf = zeroed()
@@ -636,7 +636,7 @@ fn state_up() -> bool {
     true
 }
 
-/// px78: the USB disks kernel/usb_storage probed once kernel/xhci's first
+/// pax#245: the USB disks kernel/usb_storage probed once kernel/xhci's first
 /// pass is done (kmain_console, before init runs; IF clear): each one up
 /// a disk after the boot's, `sd` and the letter after the SATA disks'
 /// (8:16 times the letter, as SCSI's), its table read and its lines said
@@ -666,7 +666,7 @@ pub fn attach_usb() -> u64 {
     added
 }
 
-/// px78: unit `u` as disk record `disks()`: false when its frames are
+/// pax#245: unit `u` as disk record `disks()`: false when its frames are
 /// not there.
 fn usb_disk(u: u64) -> bool {
     let k = disks()
@@ -711,30 +711,30 @@ fn usb_disk(u: u64) -> bool {
     true
 }
 
-/// px79: how many disks are up (0 with none).
+/// pax#168: how many disks are up (0 with none).
 pub fn disks() -> u64 {
     if base() == 0 { 0 } else { st(S_DISKS) }
 }
 
 /// The bound of the device numbers in use: every `d` below it may be a
-/// device (`present` says which: px79's records are DPD a disk, the
+/// device (`present` says which: pax#168's records are DPD a disk, the
 /// disk first, with free records among its partitions'); 0 with no disk.
 pub fn count() -> u64 {
     disks() * DPD
 }
 
-/// px79: whether device `d` is there (a disk, or a partition its table
+/// pax#168: whether device `d` is there (a disk, or a partition its table
 /// or BLKPG made and nothing has taken away).
 pub fn present(d: u64) -> bool {
     d < count() && dw(d, D_PRESENT) == 1
 }
 
-/// px79: the disk number (0 for vda) device `d` is on.
+/// pax#168: the disk number (0 for vda) device `d` is on.
 pub fn disk_no(d: u64) -> u64 {
     d / DPD
 }
 
-/// px79: the generation device `d`'s record was made in (a node keeps
+/// pax#168: the generation device `d`'s record was made in (a node keeps
 /// it, so a record taken away and made again for another partition is
 /// not the node's), 0 when it is not there.
 pub fn gen(d: u64) -> u64 {
@@ -752,7 +752,7 @@ pub fn flags(d: u64) -> u64 {
 }
 
 /// Its kind: KIND_DISK, KIND_GPT, KIND_MBR (a partition of either
-/// table) or KIND_ADDED (px79: BLKPG's).
+/// table) or KIND_ADDED (pax#168: BLKPG's).
 pub fn kind(d: u64) -> u64 {
     if !present(d) { KIND_DISK } else { dw(d, D_KIND) }
 }
@@ -772,7 +772,7 @@ pub fn partno(d: u64) -> u64 {
     if !present(d) { 0 } else { dw(d, D_PARTNO) }
 }
 
-/// px79: its logical block size (the disk's).
+/// pax#168: its logical block size (the disk's).
 pub fn lbs(d: u64) -> u64 {
     if !present(d) { 512 } else { dw(d, D_LBS) }
 }
@@ -787,13 +787,13 @@ fn digits(v: u64) -> u64 {
     n
 }
 
-// px75: a disk's name (`vda`, `nvme0n1`) is made once, when its record
+// pax#215: a disk's name (`vda`, `nvme0n1`) is made once, when its record
 // is (`make_stem`), and read back below without a loop. The names are
 // inlined wherever a device is named (the partition table's report,
 // kernel/ext2's mount lines, …), and the release tier's range pass
 // re-seeds a function's every branch once for each loop it might
 // version: decimal loops at every one of those sites doubled a
-// release kernel build (pax#215's CI; notes/px75-nvme.md).
+// release kernel build (pax#215's CI; pax#215's notes).
 
 /// Byte `i` of disk record `d`'s name set to `b` (16 bytes at most).
 fn stem_set(d: u64, i: u64, b: u64) {
@@ -838,7 +838,7 @@ fn make_stem(d: u64) {
         let sd = dw(d, D_DRV) == DRV_AHCI || dw(d, D_DRV) == DRV_USB
         stem_set(d, 0, if sd { 115 } else { 118 }) // s or v
         stem_set(d, 1, 100) // d
-        // a, b, … (the virtio disk's own number; px78: an sd disk's letter)
+        // a, b, … (the virtio disk's own number; pax#245: an sd disk's letter)
         stem_set(d, 2, 97 + (if sd { dw(d, D_LETTER) } else { dw(d, D_UNIT) }))
     }
     put_dw(d, D_STEMLEN, if n > 16 { 16 } else { n })
@@ -873,14 +873,14 @@ fn pdigits(p: u64) -> u64 {
     if p < 10 { 1 } else if p < 100 { 2 } else { 3 }
 }
 
-/// The length of device `d`'s name (`vda`: 3, `vda12`: 5; px75:
+/// The length of device `d`'s name (`vda`: 3, `vda12`: 5; pax#215:
 /// `nvme0n1`: 7, `nvme0n1p12`: 10).
 pub fn name_len(d: u64) -> u64 {
     let p = partno(d)
     if p == 0 { stem_len(d) } else { stem_len(d) + psep(d) + pdigits(p) }
 }
 
-/// Byte `i` of device `d`'s name (`vda`, `vda2`; px75: `nvme0n1`,
+/// Byte `i` of device `d`'s name (`vda`, `vda2`; pax#215: `nvme0n1`,
 /// `nvme0n1p2`: Linux's names, the `p` because the disk's name ends in a
 /// digit), 0 past the end.
 pub fn name_byte(d: u64, i: u64) -> u64 {
@@ -917,7 +917,7 @@ pub fn put_name(d: u64) {
     }
 }
 
-/// px67: device `d`'s name written at `base + at` (at most `cap` bytes
+/// pax#149: device `d`'s name written at `base + at` (at most `cap` bytes
 /// in all): the end (kernel/files' mount table).
 pub fn name_into(d: u64, base: u64, at: u64, cap: u64) -> u64 {
     let n = name_len(d)
@@ -934,7 +934,7 @@ pub fn name_into(d: u64, base: u64, at: u64, cap: u64) -> u64 {
     k
 }
 
-/// px75: the decimal number in the `n` bytes at `a` (no leading zero but
+/// pax#215: the decimal number in the `n` bytes at `a` (no leading zero but
 /// `0` itself), or 0x8000000000000000 when they are none.
 fn dec_at(a: u64, n: u64) -> u64 {
     if n == 0 || n > 6 || (n > 1 && b8(a) == 48) {
@@ -953,7 +953,7 @@ fn dec_at(a: u64, n: u64) -> u64 {
     v
 }
 
-/// px75: disk `k`'s partition numbered `p` (`p` 0: the disk), or DEVS.
+/// pax#215: disk `k`'s partition numbered `p` (`p` 0: the disk), or DEVS.
 fn part_of(k: u64, p: u64) -> u64 {
     if p == 0 {
         return k * DPD
@@ -969,7 +969,7 @@ fn part_of(k: u64, p: u64) -> u64 {
 }
 
 /// The device whose name is the `n` bytes at `a` (`vda`, `vda2`, or
-/// `/dev/vda2`; px75: `nvme0n1`, `nvme0n1p2`, `/dev/nvme0n1p2`), or DEVS.
+/// `/dev/vda2`; pax#215: `nvme0n1`, `nvme0n1p2`, `/dev/nvme0n1p2`), or DEVS.
 pub fn by_name(a: u64, n: u64) -> u64 {
     var o: u64 = 0
     if n > 5 && b8(a) == 47 && b8(a + 1) == 100 && b8(a + 2) == 101 && b8(a + 3) == 118 && b8(a + 4) == 47 {
@@ -1012,7 +1012,7 @@ pub fn by_name(a: u64, n: u64) -> u64 {
     DEVS
 }
 
-/// px75: `<c>n<k>[p<N>]`, the `n` bytes at `a` after `nvme`.
+/// pax#215: `<c>n<k>[p<N>]`, the `n` bytes at `a` after `nvme`.
 fn by_nvme_name(a: u64, n: u64) -> u64 {
     var i: u64 = 0
     while i < n && b8(a + i) != 110 {
@@ -1048,12 +1048,12 @@ fn by_nvme_name(a: u64, n: u64) -> u64 {
     DEVS
 }
 
-/// px75: device `d`'s disk's driver (DRV_*).
+/// pax#215: device `d`'s disk's driver (DRV_*).
 pub fn driver(d: u64) -> u64 {
     if !present(d) { DRV_VIRTIO } else { dw(disk_of(d), D_DRV) }
 }
 
-/// px75: the largest request `rw_pages` makes to device `d`'s disk as
+/// pax#215: the largest request `rw_pages` makes to device `d`'s disk as
 /// one, in sectors: kernel/nvme's (its controller's MDTS, 256 at most),
 /// 8 for a virtio disk (one frame a request here).
 pub fn max_sectors(d: u64) -> u64 {
@@ -1064,13 +1064,13 @@ pub fn max_sectors(d: u64) -> u64 {
     if dw(disk, D_DRV) == DRV_NVME { nvme.max_sectors(dw(disk, D_UNIT)) } else if dw(disk, D_DRV) == DRV_AHCI { 256 } else if dw(disk, D_DRV) == DRV_USB { usb_storage.MAX_SECTORS } else { 8 }
 }
 
-/// px75: BLKROTATIONAL's answer (measured on the guest: 1 for a virtio
+/// pax#215: BLKROTATIONAL's answer (measured on the guest: 1 for a virtio
 /// disk, 0 for an NVMe namespace).
 pub fn rotational(d: u64) -> u64 {
     if driver(d) == DRV_NVME { 0 } else if driver(d) == DRV_AHCI { ahci.rotational(dw(disk_of(d), D_UNIT)) } else { 1 }
 }
 
-/// px78: sysfs `removable` for device `d`'s disk: a USB disk's INQUIRY
+/// pax#245: sysfs `removable` for device `d`'s disk: a USB disk's INQUIRY
 /// RMB bit (Linux's answer for such a disk, measured), 0 for every other.
 pub fn removable(d: u64) -> u64 {
     if present(d) && driver(d) == DRV_USB && usb_storage.removable(dw(disk_of(d), D_UNIT)) { 1 } else { 0 }
@@ -1090,7 +1090,7 @@ fn said(d: u64, bit: u64) -> bool {
     s & bit != 0
 }
 
-/// px75: hand request record `r` to disk device `disk`'s own driver.
+/// pax#215: hand request record `r` to disk device `disk`'s own driver.
 fn hand(disk: u64, r: u64) {
     if dw(disk, D_DRV) == DRV_NVME {
         nvme.submit(dw(disk, D_UNIT), r)
@@ -1103,7 +1103,7 @@ fn hand(disk: u64, r: u64) {
     }
 }
 
-/// px75: wait for record `r` on disk device `disk`'s driver: its status
+/// pax#215: wait for record `r` on disk device `disk`'s driver: its status
 /// (0 success).
 fn waited(disk: u64, r: u64) -> u64 {
     if dw(disk, D_DRV) == DRV_NVME {
@@ -1127,7 +1127,7 @@ pub fn rw(d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
     request(d, op, sector, n, pa, 0, 8)
 }
 
-/// px75: one request of `n` sectors whose data runs across the pages
+/// pax#215: one request of `n` sectors whose data runs across the pages
 /// listed at kernel address `list` (physical addresses, one a page, the
 /// data page after page), to device `d`: up to `max_sectors(d)` as one
 /// request; to a virtio disk, one request a page. 0 or -EIO, as `rw`.
@@ -1258,13 +1258,13 @@ pub fn books(d: u64, which: u64) -> u64 {
 // --- mounts: a disk or one of its partitions, never both -------------------------
 
 /// Whether devices `d` and `x` are the same, or one is the other's disk
-/// (px79: the claims below conflict between them).
+/// (pax#168: the claims below conflict between them).
 fn related(d: u64, x: u64) -> bool {
     let disk = dw(d, D_DISK)
     dw(x, D_DISK) == disk && (x == d || x == disk || d == disk)
 }
 
-/// Whether device `d` may be claimed (a mount, or px79's O_EXCL open):
+/// Whether device `d` may be claimed (a mount, or pax#168's O_EXCL open):
 /// 0, or -EBUSY when it, its disk or (for a disk) one of its partitions
 /// is mounted or held by an exclusive open. Measured on Linux 7.3.0: a
 /// mount of vda2 while vda2 or vda is held O_EXCL, an O_EXCL open of
@@ -1285,7 +1285,7 @@ fn claimable(d: u64) -> u64 {
 /// Claim device `d` for a mount (kernel/ext2's): 0, or -EBUSY with one
 /// line, by name, when `d` is a disk one of whose partitions is
 /// mounted, or a partition whose disk is (their blocks would be cached
-/// twice, under two keys); px79: or when one of them is held by an
+/// twice, under two keys); pax#168: or when one of them is held by an
 /// O_EXCL open (then said too). A second claim of `d` itself is
 /// kernel/ext2's own -EBUSY, not said here.
 pub fn claim(d: u64) -> u64 {
@@ -1324,12 +1324,12 @@ pub fn release(d: u64) {
     }
 }
 
-/// px79: whether device `d` is mounted (claimed).
+/// pax#168: whether device `d` is mounted (claimed).
 pub fn claimed(d: u64) -> bool {
     present(d) && dw(d, D_CLAIM) != 0
 }
 
-/// px79: an open of device `d`'s node (kernel/files' `openat`): 0, or
+/// pax#168: an open of device `d`'s node (kernel/files' `openat`): 0, or
 /// -EBUSY for an O_EXCL open (`excl`) that `claimable` refuses (open(2):
 /// O_EXCL without O_CREAT on a block device opens it exclusively), or
 /// -ENXIO when it is gone.
@@ -1347,7 +1347,7 @@ pub fn open_dev(d: u64, excl: bool) -> u64 {
     0
 }
 
-/// px79: the last close of an open file on device `d`'s node.
+/// pax#168: the last close of an open file on device `d`'s node.
 pub fn close_dev(d: u64, excl: bool) {
     if !present(d) {
         return
@@ -1360,7 +1360,7 @@ pub fn close_dev(d: u64, excl: bool) {
     }
 }
 
-// --- the partition table (px66) ----------------------------------------------------
+// --- the partition table (pax#138) ----------------------------------------------------
 
 fn crc_byte(c: u64, b: u64) -> u64 {
     var x = c ^ b
@@ -1442,7 +1442,7 @@ fn put_hx(h: u64, w: u64, v: u64) {
     put_pt(h + w, v)
 }
 
-/// px79: the disk device whose table is being read (PT_DISK's).
+/// pax#168: the disk device whose table is being read (PT_DISK's).
 fn cur_disk() -> u64 {
     scratch.word(scratch.PT_DISK) * DPD
 }
@@ -1547,7 +1547,7 @@ fn check_header(lba: u64, h: u64, val: u64) -> u64 {
     0
 }
 
-/// px79: the lowest minor of the extended major (259) no device has, as
+/// pax#168: the lowest minor of the extended major (259) no device has, as
 /// the guest gives them (measured: vda16 259:0 … vda128 259:112, then
 /// vdb16 259:113; after a rescan of vda its partitions take 259:0 … again).
 fn ext_minor() -> u64 {
@@ -1569,7 +1569,7 @@ fn ext_minor() -> u64 {
     m
 }
 
-/// A partition of disk `k` (px79: its free record, the lowest), number
+/// A partition of disk `k` (pax#168: its free record, the lowest), number
 /// `partno`, `n` sectors from `first`: the device, or DEVS when the disk
 /// has DPD - 1 already.
 fn add_part_on(k: u64, partno: u64, first: u64, n: u64, kind: u64) -> u64 {
@@ -1599,7 +1599,7 @@ fn add_part_on(k: u64, partno: u64, first: u64, n: u64, kind: u64) -> u64 {
         put_dw(d, D_MAJOR, if sd { 8 } else { 254 })
         put_dw(d, D_MINOR, (if sd { dw(disk, D_LETTER) } else { dw(disk, D_UNIT) }) * 16 + partno)
     } else {
-        // px75: every NVMe partition, and a virtio one past 15:
+        // pax#215: every NVMe partition, and a virtio one past 15:
         // the lowest free minor, asked before this record says 259
         let m = ext_minor()
         put_dw(d, D_MAJOR, 259)
@@ -1766,7 +1766,7 @@ fn read_mbr() {
 }
 
 /// Disk `k`'s partition table, read at `start` (the header above) and
-/// again by BLKRRPART (px79's `rescan`); what it found is said by
+/// again by BLKRRPART (pax#168's `rescan`); what it found is said by
 /// `report`. Its table words are cleared first.
 fn read_table(k: u64) {
     scratch.put_word(scratch.PT_DISK, k)
@@ -2023,7 +2023,7 @@ pub fn partitions_slice(dst: u64, off: u64, n: u64) -> u64 {
     sk_str("major minor  #blocks  name\n\n")
     var k: u64 = 0
     while k < disks() {
-        // px79: each disk, then its partitions by number (measured: a
+        // pax#168: each disk, then its partitions by number (measured: a
         // partition BLKPG adds takes its number's place, not the end)
         var d = k * DPD
         while d != DEVS {
@@ -2048,7 +2048,7 @@ pub fn partitions_slice(dst: u64, off: u64, n: u64) -> u64 {
     if total <= off { 0 } else if total - off < n { total - off } else { n }
 }
 
-/// px79: disk `k`'s partition with the lowest number above `after`, or
+/// pax#168: disk `k`'s partition with the lowest number above `after`, or
 /// DEVS when it has none.
 pub fn next_part(k: u64, after: u64) -> u64 {
     var best = DEVS
@@ -2062,7 +2062,7 @@ pub fn next_part(k: u64, after: u64) -> u64 {
     best
 }
 
-/// px79: the `n`th device (from 0) in /proc/partitions' order (the
+/// pax#168: the `n`th device (from 0) in /proc/partitions' order (the
 /// disks in order, each with its partitions by number), or DEVS.
 pub fn nth_dev(n: u64) -> u64 {
     var i: u64 = 0
@@ -2092,7 +2092,7 @@ pub fn partitions_len() -> u64 {
 
 // --- the buffer cache -------------------------------------------------------------
 
-/// The write policy (R-px63-3): WRITE_THROUGH or WRITE_BACK.
+/// The write policy: WRITE_THROUGH or WRITE_BACK.
 pub fn policy() -> u64 {
     if base() == 0 { WRITE_THROUGH } else { st(S_POLICY) }
 }
@@ -2135,7 +2135,7 @@ fn key(d: u64, bsize: u64, blk: u64) -> u64 {
     ((d + 1) << 50) | (shift_of(bsize) << 48) | (blk & 0xffffffffffff)
 }
 
-/// px79: the device + 1 a key is of (0 for none).
+/// pax#168: the device + 1 a key is of (0 for none).
 fn key_dev(k: u64) -> u64 {
     k >> 50
 }
@@ -2239,7 +2239,7 @@ fn victim() -> u64 {
     if s != NB {
         return s
     }
-    // px151: every buffer the hand could take is dirty metadata awaiting its
+    // pax#455: every buffer the hand could take is dirty metadata awaiting its
     // ordered write: write it now, in order, on every disk, and take one.
     if st(S_POLICY) == WRITE_BACK && meta_waiting() {
         put_st(S_EARLY, st(S_EARLY) + 1)
@@ -2267,7 +2267,7 @@ fn victim() -> u64 {
     NB
 }
 
-/// px151: whether a dirty metadata buffer is waiting for its ordered write.
+/// pax#455: whether a dirty metadata buffer is waiting for its ordered write.
 fn meta_waiting() -> bool {
     var s: u64 = 0
     while s < st(S_MADE) {
@@ -2281,7 +2281,7 @@ fn meta_waiting() -> bool {
 
 /// The clock hand's next buffer not looked at since it last passed,
 /// written first when dirty, among the `made`: NB when none can be had.
-/// px151: under write-back a plain volume's dirty metadata is passed by, as
+/// pax#455: under write-back a plain volume's dirty metadata is passed by, as
 /// a running transaction's is: it reaches the disk only in its order.
 fn hand_pick(made: u64) -> u64 {
     let wb = st(S_POLICY) == WRITE_BACK
@@ -2291,7 +2291,7 @@ fn hand_pick(made: u64) -> u64 {
         put_st(S_HAND, s + 1)
         let f = hw(s, H_FLAGS)
         if f & (B_JRUN | B_RESV) != 0 {
-            n += 1 // px68: the running transaction's: not written home, not taken (W1: nor a reserved one)
+            n += 1 // pax#163: the running transaction's: not written home, not taken (W1: nor a reserved one)
             continue
         }
         if wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META) {
@@ -2367,7 +2367,7 @@ pub fn fresh(d: u64, blk: u64, bsize: u64) -> u64 {
     let va = hw(s, H_PA) + hh()
     // # Safety: the buffer's frame, through the HHDM.
     unsafe { pax_tree_zero(va, bsize) }
-    // px68: a block in the running transaction stays in it (a new
+    // pax#163: a block in the running transaction stays in it (a new
     // indirect block made again); a committed one's old contents are no
     // longer what it holds, so it is no longer awaiting a checkpoint.
     put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & (B_DIRTY | B_JRUN | B_META | B_CLASS | B_RESV)) | B_VALID | B_REF)
@@ -2382,7 +2382,7 @@ pub fn dirty(d: u64, blk: u64, bsize: u64) -> u64 {
     mark(d, blk, bsize, 0)
 }
 
-/// px164: whether a change just written through kernel address `va` is in
+/// pax#480: whether a change just written through kernel address `va` is in
 /// block `blk`'s buffer of disk `d`, asked before the change is marked
 /// (kernel/ext2's `dirty`): 0 when the cache holds the block and `va` is
 /// inside its buffer; -ENOSPC when the cache holds no such block (its buffer
@@ -2405,7 +2405,7 @@ pub fn written(d: u64, blk: u64, bsize: u64, va: u64) -> u64 {
     0
 }
 
-/// px164: the buffer kernel address `va` is in, after a change went through
+/// pax#480: the buffer kernel address `va` is in, after a change went through
 /// it stale (`written`'s -ESTALE): (its device, its block, whether it is
 /// dirty); the device DEVS when `va` is in no buffer, or in one that holds no
 /// block. A clean one is forgotten here, so the stray bytes never reach its
@@ -2433,7 +2433,7 @@ pub fn stray(va: u64) -> (u64, u64, bool) {
     (DEVS, 0, false)
 }
 
-/// px151 (pax#442): metadata block `blk` of a plain volume on disk `d`
+/// pax#455 (pax#442): metadata block `blk` of a plain volume on disk `d`
 /// has been changed in its buffer: as `dirty`, and of order class `class`
 /// (0 to CLASSES - 1). Under write-back it reaches the disk only in its
 /// class's turn (`sync`, `order`), never by the clock hand while another
@@ -2466,7 +2466,7 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64) -> u64 {
 }
 
 /// Write every dirty buffer of disk `d`, then FLUSH it: 0 or -EIO (the
-/// first error; the rest of a class are still tried). px151: the buffers
+/// first error; the rest of a class are still tried). pax#455: the buffers
 /// of no class (file data) and class 0 first, then each class in turn,
 /// FLUSHed before the next is written; a class after one whose write
 /// failed stays dirty for the next sync, so the disk never holds a block
@@ -2480,7 +2480,7 @@ pub fn sync(d: u64) -> u64 {
     if err != 0 { err } else { f }
 }
 
-/// px151 (pax#442): the dirty metadata of disk `d` written class by class
+/// pax#455 (pax#442): the dirty metadata of disk `d` written class by class
 /// (no file data), each class FLUSHed before the next, and the last one
 /// FLUSHed: kernel/ext2's ordered write (`settle`). 0 or the first -EIO.
 pub fn order(d: u64) -> u64 {
@@ -2494,7 +2494,7 @@ pub fn order(d: u64) -> u64 {
     if owed { flush(d) } else { 0 }
 }
 
-/// px151: `sync`'s and `order`'s writes: with `data`, the buffers of no
+/// pax#455: `sync`'s and `order`'s writes: with `data`, the buffers of no
 /// class beside class 0; then class 1 and on. The first -EIO, or 0.
 fn ordered(d: u64, data: bool) -> u64 {
     let (err, _owed) = ordered_owed(d, data)
@@ -2534,12 +2534,12 @@ fn ordered_owed(d: u64, data: bool) -> (u64, bool) {
     (0, owed)
 }
 
-/// px151: a buffer's class + 1 (0: none).
+/// pax#455: a buffer's class + 1 (0: none).
 fn class_of(f: u64) -> u64 {
     if f & B_META == 0 { 0 } else { ((f & B_CLASS) >> B_CLASS_SHIFT) + 1 }
 }
 
-/// px151: whether disk `d` has a dirty buffer of `class_of` `c` that no
+/// pax#455: whether disk `d` has a dirty buffer of `class_of` `c` that no
 /// running transaction holds.
 fn waiting(d: u64, c: u64) -> bool {
     var s: u64 = 0
@@ -2553,7 +2553,7 @@ fn waiting(d: u64, c: u64) -> bool {
     false
 }
 
-/// px151: every dirty buffer of disk `d` of `class_of` `c` that no running
+/// pax#455: every dirty buffer of disk `d` of `class_of` `c` that no running
 /// transaction holds, written: (how many, the first -EIO or 0; the rest of
 /// the class are still tried).
 fn pass(d: u64, c: u64) -> (u64, u64) {
@@ -2561,7 +2561,7 @@ fn pass(d: u64, c: u64) -> (u64, u64) {
     var err: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
-        // px68: a running transaction's buffer is the journal's to write
+        // pax#163: a running transaction's buffer is the journal's to write
         let f = hw(s, H_FLAGS)
         if f & (B_DIRTY | B_JRUN) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
             let w = write_slot(s)
@@ -2575,7 +2575,7 @@ fn pass(d: u64, c: u64) -> (u64, u64) {
     (n, err)
 }
 
-/// px151 (pax#442): block `blk` of disk `d` written now when it is dirty,
+/// pax#455 (pax#442): block `blk` of disk `d` written now when it is dirty,
 /// then the disk FLUSHed: kernel/ext2's directory block just made, on the
 /// disk's medium before the inode's pointer to it is written in its class.
 /// 0, -EIO, or -ENOSPC when the cache does not hold it.
@@ -2593,13 +2593,13 @@ pub fn write_now(d: u64, blk: u64, bsize: u64) -> u64 {
     flush(d)
 }
 
-/// px151: how many times the cache, full of dirty metadata, wrote it in
+/// pax#455: how many times the cache, full of dirty metadata, wrote it in
 /// order before a sync (the clock hand found nothing else to take).
 pub fn early() -> u64 {
     if base() == 0 { 0 } else { st(S_EARLY) }
 }
 
-// --- px68: the journal's side of the cache ----------------------------------------
+// --- pax#163: the journal's side of the cache ----------------------------------------
 
 /// Block `blk` of disk `d`, in the cache (the caller changed it just
 /// now), joins the running transaction: marked dirty, B_JRUN and B_JMETA,
@@ -2656,7 +2656,7 @@ pub fn jdone(d: u64, blk: u64, bsize: u64) {
     }
 }
 
-/// data=ordered (px68): every dirty buffer of disk `d` that is neither in
+/// data=ordered (pax#163): every dirty buffer of disk `d` that is neither in
 /// a running transaction nor journalled metadata (a file's data) written
 /// home; no FLUSH (the journal's own comes after its log blocks). 0 or
 /// the first -EIO.
@@ -2675,7 +2675,7 @@ pub fn write_data(d: u64) -> u64 {
     err
 }
 
-/// The checkpoint (px68): every committed block of disk `d` awaiting it
+/// The checkpoint (pax#163): every committed block of disk `d` awaiting it
 /// written home (none of a running transaction's: the journal asks only
 /// when none is open); no FLUSH. 0 or the first -EIO.
 pub fn checkpoint(d: u64) -> u64 {
@@ -2709,7 +2709,7 @@ pub fn forget(d: u64) {
     }
 }
 
-/// px68: misses that found no buffer to take (every one held by a
+/// pax#163: misses that found no buffer to take (every one held by a
 /// running transaction, or failing to write).
 pub fn pinned() -> u64 {
     if base() == 0 { 0 } else { st(S_PINNED) }
@@ -2720,7 +2720,7 @@ pub fn buffers() -> u64 {
     if base() == 0 { 0 } else { st(S_MADE) }
 }
 
-// --- W1: reservation pins (notes/w1-reservation.md) -------------------------------------------
+// --- W1: reservation pins (pax#603's notes) -------------------------------------------
 
 /// A buffer an admitted operation of kernel/journal reserved (`pin`): the clock hand passes it as it
 /// passes B_JRUN, `fresh` keeps it, `stray` treats it as held. Nothing before W1 sets it.
@@ -2853,7 +2853,7 @@ pub fn spare(n: u64) -> bool {
 }
 
 /// The disk's lines (kernel/vblk's, then the layer's), then what its
-/// partition table holds (px66):
+/// partition table holds (pax#138):
 ///
 ///     block: vda: <s> sectors (<b> bytes), 254:0, <rw|read-only>[, flush]
 ///     block: vda: GPT, disk <guid>, <n> entries of <e> bytes at LBA <l>, usable LBAs <f>-<u>; <p> partitions
@@ -2867,7 +2867,7 @@ pub fn spare(n: u64) -> bool {
 pub fn report() {
     var k: u64 = 0
     while k < disks() {
-        // px79: each disk's lines in turn, its driver's first (px75:
+        // pax#168: each disk's lines in turn, its driver's first (pax#215:
         // kernel/nvme's controller line before its first namespace's)
         let d = k * DPD
         if dw(d, D_DRV) == DRV_NVME {
@@ -2903,20 +2903,20 @@ fn disk_line(d: u64) {
     log.end()
 }
 
-/// px79: `block: <name>: ` for device `d`.
+/// pax#168: `block: <name>: ` for device `d`.
 fn tag(d: u64) {
     log.put("block: ")
     put_name(d)
     log.put(": ")
 }
 
-/// px79: the name of the disk the table words are about, then `s`.
+/// pax#168: the name of the disk the table words are about, then `s`.
 fn disk_says(s: str) {
     tag(cur_disk())
     log.put(s)
 }
 
-/// px79: how many partitions disk `k` has.
+/// pax#168: how many partitions disk `k` has.
 pub fn parts_of(k: u64) -> u64 {
     var n: u64 = 0
     var d = k * DPD + 1
@@ -2980,14 +2980,13 @@ fn put_why(w: u64, val: u64) {
     }
 }
 
-// px75: the report is five functions, each called once, not one. The
+// pax#215: the report is five functions, each called once, not one. The
 // release tier's range pass re-seeds a function's every branch once for
 // each loop it might version, so its cost grows with the square of a
 // function's branches. As one function the report took 14 of 83 gdb
 // samples of a release kernel's mid-end at trunk, and 42 of 107 once
-// px75's code moved kernel/serial's put into its codegen cluster and the
-// cross-cluster phase inlined it 114 times (pax#215; notes/px75-nvme.md,
-// R-px75-10).
+// pax#215's code moved kernel/serial's put into its codegen cluster and the
+// cross-cluster phase inlined it 114 times (pax#215 and its notes).
 
 fn table_report() {
     let k = pt(S_PT_KIND)
@@ -3178,11 +3177,11 @@ pub fn summary() {
         books_of(k)
         k += 1
     }
-    nvme.shutdown() // px75: each controller's books and its normal shutdown, last
+    nvme.shutdown() // pax#215: each controller's books and its normal shutdown, last
 }
 
-/// px79: disk `k`'s lines of the books (vda's with the cache's numbers,
-/// as px63's; another disk's with its own counts alone: the cache is
+/// pax#168: disk `k`'s lines of the books (vda's with the cache's numbers,
+/// as pax#132's; another disk's with its own counts alone: the cache is
 /// one for every disk).
 fn books_of(k: u64) {
     let disk = k * DPD
@@ -3240,7 +3239,7 @@ fn books_of(k: u64) {
     part_books(0)
 }
 
-/// px79: the lines of disk `k`'s partitions a request was made to.
+/// pax#168: the lines of disk `k`'s partitions a request was made to.
 fn part_books(k: u64) {
     var d = next_part(k, 0)
     while d != DEVS {
@@ -3266,7 +3265,7 @@ fn part_books(k: u64) {
     }
 }
 
-// --- px79: raw I/O through a node, the rescan, BLKPG, the ioctls' facts ----------
+// --- pax#168: raw I/O through a node, the rescan, BLKPG, the ioctls' facts ----------
 
 /// The frame (physical) raw I/O through a node reads and writes by (up
 /// to 8 sectors at a time), this processor's, taken at its first use
@@ -3281,7 +3280,7 @@ pub fn bounce() -> u64 {
     scratch.word(scratch.BOUNCE)
 }
 
-/// px75: the list (its kernel address) of BOUNCE_PAGES frames (physical
+/// pax#215: the list (its kernel address) of BOUNCE_PAGES frames (physical
 /// addresses) raw I/O reads and writes by when a disk takes requests of
 /// more than a page (kernel/nvme's), this processor's, taken at its first
 /// use there; 0 with no frames.
@@ -3364,10 +3363,10 @@ fn drop_part(d: u64) {
 }
 
 /// BLKRRPART (`ioctl_list(2)`: re-read the partition table) of device
-/// `d`: 0, its table read again (px66's reading) and its partitions made
+/// `d`: 0, its table read again (pax#138's reading) and its partitions made
 /// again from it, the old ones taken away; -EINVAL for a partition's
 /// node; -EBUSY while one of its partitions is open, mounted or held
-/// exclusively, or the disk itself is mounted (R-px79-3, recommended and
+/// exclusively, or the disk itself is mounted (recommended and
 /// implemented, not decided: Linux 7.3.0's answer, measured: -EBUSY with
 /// vda2 mounted and with vda1 merely open; 0 with vda itself open); one
 /// line names the partition. Then the disk's table lines again, as at
@@ -3525,14 +3524,14 @@ pub fn diskseq(d: u64) -> u64 {
 pub fn geometry(d: u64) -> (u64, u64, u64) {
     let disk = disk_of(d)
     if d < count() && dw(disk, D_DRV) == DRV_NVME {
-        // px75: measured, the guest's for an NVMe namespace: 64 heads, 32
+        // pax#215: measured, the guest's for an NVMe namespace: 64 heads, 32
         // sectors, the capacity's cylinders (sectors / 2048), whatever
         // the logical block.
         return (64, 32, dw(disk, D_SECTORS) / 2048)
     }
     if d < count() && (dw(disk, D_DRV) == DRV_AHCI || dw(disk, D_DRV) == DRV_USB) {
         // Measured Linux libata/SCSI projection, not obsolete IDENTIFY CHS
-        // (px78: a USB disk is SCSI's too).
+        // (pax#245: a USB disk is SCSI's too).
         return (255, 63, dw(disk, D_SECTORS) / (255 * 63))
     }
     let (c, h, s) = vblk.geometry(dw(disk, D_UNIT))
@@ -3555,7 +3554,7 @@ pub fn identity_len(d: u64, serial_number: bool) -> u64 {
     if driver(d) == DRV_NVME { nvme.identity_len(u, serial_number) }
     else if driver(d) == DRV_AHCI { ahci.identity_len(u, serial_number) }
     else if driver(d) == DRV_USB { usb_storage.identity_len(u, serial_number) }
-    else if serial_number { vblk.identity_len(u) } // px78: GET_ID's serial
+    else if serial_number { vblk.identity_len(u) } // pax#245: GET_ID's serial
     else { 0 }
 }
 pub fn identity_byte(d: u64, serial_number: bool, i: u64) -> u64 {

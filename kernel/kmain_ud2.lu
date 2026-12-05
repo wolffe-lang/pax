@@ -1,5 +1,5 @@
 //! member: false
-// kmain_ud2.lu — an invalid opcode panics by name (kw10,
+// kmain_ud2.lu — an invalid opcode panics by name (pax#7,
 // tests/mpx2-interrupts I2). The kernel loads its GDT, TSS and IDT and
 // executes `ud2` (boot/isr.S's pax_ud2, whose first instruction it is).
 // #UD is a fault, so the saved RIP is the ud2 itself; kernel/interrupts

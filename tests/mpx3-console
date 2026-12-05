@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx3-console — px13: what a person types reaches a program on
+# tests/mpx3-console — pax#16: what a person types reaches a program on
 # PAX, through COM1 and through the PS/2 keyboard, and pelt, the POSIX
 # shell in wolf, runs as PID 1 and answers at its prompt. Every typed
 # session's transcript (the program's output and the line discipline's
@@ -29,8 +29,8 @@
 #   pelt-eof-serial  pelt-eof.keys (echo hi; Ctrl-D at the prompt)
 #   pelt-eof-ps2     the same through the PS/2 keyboard
 # The ask sessions boot with no display device (tools/qemu-halt
-# --no-screen, px19): `ask tty` prints the terminal's window size, and on
-# a serial-only console that stays px13's (and a Linux serial line's)
+# --no-screen, pax#21): `ask tty` prints the terminal's window size, and on
+# a serial-only console that stays pax#16's (and a Linux serial line's)
 # 0 rows 0 cols; with a screen it is the screen's grid
 # (tests/mpx3-screen). The pelt sessions keep QEMU's display device, so
 # the screen is drawn and the serial transcript must not move.
@@ -40,7 +40,7 @@
 #      ask and pelt static (ET_EXEC, no PT_INTERP); both initramfs and
 #      the ISOs built (digests printed); the Linux side ran every
 #      session (tools/linux-tty --pid1: the program pid 1 of a fresh pid
-#      namespace, px26, since Ctrl-C is a signal now and init is spared
+#      namespace, pax#28, since Ctrl-C is a signal now and init is spared
 #      it on both sides; needs root: sudo -n when not root).
 #   T1 the input path: `console: com1 irq 4 vector 36, i8042 0x<a> ->
 #      0x<b> irq 1 vector 33, 8259 master mask 0xed; iflag 0x100 oflag
@@ -61,13 +61,13 @@
 #   T5 the end: `PAX: init /bin/<prog> ended with status <s>; nothing
 #      left to run` with s Linux's status, `halt`, and qemu-halt holds
 #      the machine halted.
-#   T6 (px87, pax#176) the kernel names itself: the line after `PAX: the
+#   T6 (pax#272, pax#176) the kernel names itself: the line after `PAX: the
 #      console` is `kernel: <commit> sha256 <digest>, <n> bytes`, the
 #      commit the images were built at (kernel.commit, `git rev-parse
 #      HEAD`), the digest and the size the booted ELF's own (the kernel
 #      hashes the file Limine loaded); the same line again just before
 #      T7's boot line (the screen at the prompt names the kernel too).
-#   T7 (px87, pax#253) the boot's time: before `run 1:`, `boot: <n> ms
+#   T7 (pax#272, pax#253) the boot's time: before `run 1:`, `boot: <n> ms
 #      from the kernel's entry to its first program; the console drew for
 #      <m> ms of it (<s> scrolls by copy|redraw (<why>), <b> bytes)`,
 #      m <= n (the TSC at the entry, its rate measured against the
@@ -199,7 +199,7 @@ if [ -z "$images" ]; then
     if [ "$(uname -s)" != Linux ]; then
         why+=" the Linux side needs Linux (this is $(uname -s)): build on Linux, boot here with --images;"
     else
-        # px26: as pid 1 of a fresh pid namespace, which PAX's first program
+        # pax#28: as pid 1 of a fresh pid namespace, which PAX's first program
         # is: with ISIG set on both sides, the Ctrl-C the ask session types
         # is SIGINT, and init takes only the signals it has a handler for
         # (`kill(2)`), so on both the key is discarded and ask goes on.
@@ -264,7 +264,7 @@ for leg in $legs; do
                 continue
             fi
             hrc=0
-            screen=(); [ "$p" = ask ] && screen=(--no-screen) # px19: serial only, winsize 0 0
+            screen=(); [ "$p" = ask ] && screen=(--no-screen) # pax#21: serial only, winsize 0 0
             "$PAX_ROOT/tools/qemu-halt" --accel "$accel" --firmware "$leg" --serial "$log" --timeout 120 \
                 --elf "$elf" --marker 'halt' --type "$PAX_ROOT/user/console/$(keys_of "$s").keys" \
                 --prompt "$pr" --keyboard "$kb" ${screen[@]+"${screen[@]}"} ${usb[@]+"${usb[@]}"} "$iso" >"$log.verdict" 2>&1 || hrc=$?
@@ -286,7 +286,7 @@ for leg in $legs; do
             why=
             out=$PAX_BUILD/mpx3-console-$tier-$leg-$s.session
             awk '/^user: exec pid / { on = 1; next } on && /^user: [^ ]+ pid [0-9]+ (exit_group|exit) [0-9]+ after / { exit } on && !/^user: / { print }' "$norm" > "$out"
-            serial_norm "$lx/$s.tty" > "$out.linux" # px46: as the serial log is (pelt's ESC [ 6 n)
+            serial_norm "$lx/$s.tty" > "$out.linux" # pax#65: as the serial log is (pelt's ESC [ 6 n)
             # A transcript that does not end in a newline gets one, as the
             # serial log's line structure adds it (awk prints whole lines).
             [ -z "$(tail -c 1 "$out.linux")" ] || printf '\n' >> "$out.linux"
@@ -337,7 +337,7 @@ for leg in $legs; do
                 || why+=" the log does not end with the init line and halt;"
             [ -z "$why" ] && say "PASS T5 $id: init ended, status $lst; $(tail -n 1 "$log.verdict")" || bad "T5 $id:$why"
 
-            # T6 (px87, pax#176): the kernel names itself under the banner.
+            # T6 (pax#272, pax#176): the kernel names itself under the banner.
             why=
             timing="^boot: [0-9]+ ms from the kernel's entry to its first program; "
             kc=$(cat "$images/kernel.commit" 2>/dev/null || git -C "$PAX_ROOT" rev-parse HEAD)
@@ -349,7 +349,7 @@ for leg in $legs; do
             [ "$(grep -B1 -m1 -E "$timing" "$norm" | head -n 1)" = "$kwant" ] || why+=" not repeated before the boot line ('$(grep -B1 -m1 -E "$timing" "$norm" | head -n 1)');"
             [ -z "$why" ] && say "PASS T6 $id: $kgot" || bad "T6 $id:$why"
 
-            # T7 (px87, pax#253): the boot's time to the first program, and
+            # T7 (pax#272, pax#253): the boot's time to the first program, and
             # the console's share of it, on one line before `run 1:` (a
             # measurement read off the screen on metal; no bound here).
             why=

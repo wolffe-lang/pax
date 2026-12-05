@@ -1,4 +1,4 @@
-/* px69: non-destructive userspace prerequisites for pax#144.
+/* pax#173: non-destructive userspace prerequisites for pax#144.
  * Compile once for baseline Linux; run unchanged on PAX with two blank
  * virtio disks. No formatting, partition re-read or disk write occurs.
  * Interfaces: open(2), fstat(2), ioctl(2), read(2); BLKGETSIZE64 from uapi.

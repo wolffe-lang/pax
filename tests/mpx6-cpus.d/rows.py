@@ -1,4 +1,4 @@
-"""The processor rows: px138's census (stage 0) and px161's idle processors (stage 1).
+"""The processor rows: pax#414's census (stage 0) and pax#484's idle processors (stage 1).
 
   rows.py SERIAL N [DISABLED] [--mode default|nosmp|nmi] [--elf KERNEL.elf | --symbols NM.txt]
 
@@ -8,7 +8,7 @@ processors the machine has (or `unknown`, booted with no ACPI), DISABLED the MAD
 
 Stage 0, every boot:
   CPU-CENSUS   the boot line and /proc/pax-cpus's first lines agree on the firmware's counts.
-Stage 1 (px161), as stage 2's release reads it (every started processor runs threads by default):
+Stage 1 (pax#484), as stage 2's release reads it (every started processor runs threads by default):
   SMP-ENTER    with N > 1 the boot line says N-1 application processors idle of N-1 (in their loops) and
                `N processors run threads`, and the proc file says `active N`, `started N`, `idle N-1`,
                the boot processor's line and a `runs` line for each other, each APIC ID once. (Stage 1's
@@ -85,7 +85,7 @@ extra = '' if n == 'unknown' else f'online-capable 0\ndisabled {a.disabled}\n'
 head = re.compile(rf'available {n}\nactive \d+\nsource {source}\n{re.escape(extra)}')
 proc1, proc2 = block('CPU-PROC'), block('CPU-PROC2')
 if text.count(line + '\n') != 1 or proc1 is None or not head.match(proc1):
-    # Said, and the stage 1 rows still run: each says what it found missing (px161: a probe that died
+    # Said, and the stage 1 rows still run: each says what it found missing (pax#484: a probe that died
     # before its lines once hid every row behind this one).
     fail('CPU-CENSUS', f'boot summary {text.count(line + chr(10))} times, proc record '
          f'{"missing" if proc1 is None else "differs"}; the transcript\'s last lines:')

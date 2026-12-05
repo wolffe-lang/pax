@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/mpx5-users — px39, the first lane of the users campaign: a
+# tests/mpx5-users — pax#52, the first lane of the users campaign: a
 # process has an identity. Static Linux programs run as the first
 # program on PAX, and every line they write is held to what the same
 # programs wrote on a real Linux, recorded (tests/mpx5-users.d/linux/):
 #
-#   - cred (user/elf/cred.c: px38's probe, byte for byte): every
+#   - cred (user/elf/cred.c: pax#46's probe, byte for byte): every
 #     `set*id` call from six user-id states and four group-id states
 #     over six values each, the groups, `fork` and `execve`: 2,684
 #     lines as root;
@@ -15,12 +15,12 @@
 #     call clears dumpable, 23 `execve`s and what each new program is
 #     told, a set-ID file not honoured, a vfork child, another
 #     process's status, the order that drops, 32 groups and 33;
-#   - ids (user/elf/ids.c: px38's): every identity call once as root;
+#   - ids (user/elf/ids.c: pax#46's): every identity call once as root;
 #   - `ident soak 100000`, as root and as 1000:1000: a million id calls
 #     and 10,000 children that change their ids.
 #
 #
-# px42, the second lane: a file has an owner. Seven more sessions, in an
+# pax#57, the second lane: a file has an owner. Seven more sessions, in an
 # image of their own (the seven above boot the archive they did):
 #
 #   - own (user/elf/own.c), as root: what a new file, directory,
@@ -30,21 +30,21 @@
 #     moves ctime, a chown that asks for nothing, 32-bit ids, the
 #     file-system ids against the effective ones, what `stat`, `statx`
 #     and /proc report: 278 lines; and by 1000:1000: 9 lines;
-#   - perm (user/elf/perm.c: px38's probe, byte for byte), as root,
+#   - perm (user/elf/perm.c: pax#46's probe, byte for byte), as root,
 #     which drops to each of its five actors itself: 382 lines on
-#     Linux. px43 adds the file checks, so what is held is: all 71
+#     Linux. pax#59 adds the file checks, so what is held is: all 71
 #     lines of section E (`chown`), all 13 of H (who owns what is
 #     made) and all 11 of G (access by the real ids, open by the
 #     file-system ids), for every actor; A (a file by mode and actor)
 #     62 of 105 whole and the other 43 Linux's but for `execve` of a
-#     program written since boot (px27's named limit, -EACCES; 30 of
+#     program written since boot (pax#30's named limit, -EACCES; 30 of
 #     them a user's); B (a directory) 91 of 105 whole and its first
 #     four columns (list, stat of a name, chdir, create) in all 105 —
 #     the other 14 are directory write, U4's; the root actor's 81 rows,
 #     68 Linux's and 13 differing only in that `execve`. 295 of the 382
 #     lines in all. Every line PAX writes is held to
 #     tests/mpx5-users.d/perm.pax, so the lane that adds the next checks
-#     moves that file and the counts with it (px56, pax#95: the copies
+#     moves that file and the counts with it (pax#105, pax#95: the copies
 #     run, so A's 43 and the root actor's 13 `execve` rows are Linux's,
 #     and all 382 lines are);
 #   - `own soak 100000`, as root and as 1000:1000: 1.2 million calls
@@ -55,12 +55,12 @@
 #     reference is the same binary on a Linux that unpacked the same
 #     archive as its root.
 #
-# px43, the third lane: the file checks. Four sessions in an image of
+# pax#59, the third lane: the file checks. Four sessions in an image of
 # their own, whose /k carries every case with its owner and mode in the
 # archive (no `chown` at run time); the reference is real root's Linux
 # booted with the same archive as its root:
 #
-#   - chk (user/elf/chk.c), as root, dropping to px38's five actors and
+#   - chk (user/elf/chk.c), as root, dropping to pax#46's five actors and
 #     to twelve states of real, effective and file-system ids: the
 #     search of every directory a path passes (`.`, `..`, a trailing
 #     `/`, a missing or too-long name, a working directory and a
@@ -77,7 +77,7 @@
 #     open, are refused, walk, ask `access`, truncate, make and remove,
 #     and 200 execs.
 #
-# px44, the fourth lane: names and metadata. chk gains eight sections
+# pax#61, the fourth lane: names and metadata. chk gains eight sections
 # (N, K, P, M, T, B, U, R), each actor with cases of its own in /k (a
 # 0555 and a 0777 directory to make, remove and rename names in, sticky
 # directories, the protected settings' directories and sources, files
@@ -85,7 +85,7 @@
 # cannot carry, a symbolic link or a socket's name, is made at run time
 # by the user who is to own it); the reference is real root's Linux
 # booted with the same archive and the four protected settings written
-# to 1 first (notes/px44/linux-vm.sh: "vm-protected", ruling #75 R7):
+# to 1 first (pax#61's notes: "vm-protected"):
 #
 #   - chk: 339 lines (264 before; its first 263 the same bytes): write
 #     and search of the directory for mkdir, symlink, link, bind,
@@ -99,26 +99,26 @@
 #     after setfsuid(1002) and as (0 1000 0) (R9);
 #   - chk-user: 65 lines (46 before), the same rows as 1000:1000 alone;
 #   - the chk soaks: two million calls each, the new rows in every round;
-#   - setid (user/elf/setid.c: px38's probe, byte for byte), as root,
+#   - setid (user/elf/setid.c: pax#46's probe, byte for byte), as root,
 #     which drops to its users itself: its 50 `bits:` lines are the
-#     vm-protected recording's (px38's), every line PAX writes held to
-#     tests/mpx5-users.d/setid.pax (its execve rows are PAX's: R5, px27;
-#     px56: the copies run, and only the rows that ask a set-ID bit are
-#     PAX's: R5; px67: its first line names the mount /proc/self/mountinfo
+#     vm-protected recording's (pax#46's), every line PAX writes held to
+#     tests/mpx5-users.d/setid.pax (its execve rows are PAX's: R5, pax#30;
+#     pax#105: the copies run, and only the rows that ask a set-ID bit are
+#     PAX's: R5; pax#149: its first line names the mount /proc/self/mountinfo
 #     now lists, `/` read-write, where it found no table and named none).
 #
-# And perm's reference becomes px38's vm-protected recording (its
+# And perm's reference becomes pax#46's vm-protected recording (its
 # settings line and four `protected` rows differ from vm's): 337 of 382
 # lines (291 before against it; 295 against vm).
 #
-# px45, the fifth lane: processes and root's things. Six sessions in an
+# pax#64, the fifth lane: processes and root's things. Six sessions in an
 # image of their own (/bin/rights, /bin/sig, /bin/priv, /bin/as, /t/,
 # /t/sig/ and /t/priv/ 0777); the reference is real root's Linux booted
-# with the same archive, the protected settings on (notes/px45/linux-vm.sh,
-# vm-protected), and for sig and priv px38's own vm-protected recording,
+# with the same archive, the protected settings on (pax#64's notes,
+# vm-protected), and for sig and priv pax#46's own vm-protected recording,
 # which that boot reproduced to the byte:
 #
-#   - rights (user/elf/rights.c), as root, dropping to px38's seventeen
+#   - rights (user/elf/rights.c), as root, dropping to pax#46's seventeen
 #     sender states and to readers: who may signal whom (kill, tgkill,
 #     tkill, SIGCONT, a zombie), kill(-1) and kill(0), what a handler is
 #     told of its sender (si_uid the real id) and a child's end
@@ -134,13 +134,13 @@
 #     million calls that signal, bind a low port, lower a priority, open
 #     a 0600 node, read another's environ, ask SO_PEERCRED, chroot and
 #     reboot, as root and as 1000:1000;
-#   - sig (px38's probe, byte for byte): 99 of its 102 sender rows
+#   - sig (pax#46's probe, byte for byte): 99 of its 102 sender rows
 #     Linux's (SIG_LINUX_ROWS), the three left the set-ID target's whose
-#     sender matches only the copy's owner (R5; px56: the copy runs, px27
+#     sender matches only the copy's owner (R5; pax#105: the copy runs, pax#30
 #     refused it), the whole held to
-#     tests/mpx5-users.d/sig.pax (px67: its first line the /proc mount
+#     tests/mpx5-users.d/sig.pax (pax#149: its first line the /proc mount
 #     /proc/self/mountinfo now lists, where it found none: `? (?)`);
-#   - priv (px38's, byte for byte): PRIV_LINUX_LINES (22) of its 30
+#   - priv (pax#46's, byte for byte): PRIV_LINUX_LINES (22) of its 30
 #     lines Linux's, the whole held to tests/mpx5-users.d/priv.pax.
 # And ids' SO_PEERCRED line is Linux's: 61 of its 71 (IDS_LINUX_LINES).
 #
@@ -150,36 +150,36 @@
 # **The reference is a recording, and each row says which.** Root's
 # rows are compared with the real root of a Linux kernel booted under
 # QEMU with the program a child of pid 1 (the `vm` root of
-# notes/px38-the-users.md: every capability, the initial user
+# pax#46's notes: every capability, the initial user
 # namespace); a rootless container's root is not a reference for what
 # root may do, and is not used. The user's rows are compared with the
 # same boot after `as 1000 1000` (a rootless container as uid 1000
-# agrees, notes/px39-the-credentials.md). The recordings were taken on
-# kasumi (Linux 7.2.8, notes/px39/linux-vm.sh, and notes/px42/linux-vm.sh for
-# px42's sessions: vm-own.meta, vm-image.meta; tests/mpx5-users.d/linux/
+# agrees, pax#52's notes). The recordings were taken on
+# the reference desktop (Linux 7.2.8, pax#52's notes, and pax#57's notes for
+# pax#57's sessions: vm-own.meta, vm-image.meta; tests/mpx5-users.d/linux/
 # vm.meta holds the digests) and `linux/cred.txt` is, to the byte, the
-# `cred` section of px38's notes/px38/linux/vm.txt (U0 checks it).
+# `cred` section of pax#46's notes/px38/linux/vm.txt (U0 checks it).
 # **No account is made anywhere**: the ids are numbers a program asks
 # the kernel for.
 #
-# **What this suite does not hold.** px43's checks decide who may open,
-# truncate, ask `access` about, run and walk through a file; px44's who
+# **What this suite does not hold.** pax#59's checks decide who may open,
+# truncate, ask `access` about, run and walk through a file; pax#61's who
 # may make, remove, rename and link a name, `chmod`, set times and keep
-# set-ID bits, and connect to a socket's name; px45's who may signal
+# set-ID bits, and connect to a socket's name; pax#64's who may signal
 # whom and what only root may do. The checks are enforced for honest
 # programs; not a boundary against an attacker: nothing here shows a
 # boundary, only that each check answers as Linux's does.
 #
 # `--bin DIR`: the programs already built (tools/mkcred's nine) — for a
 # host whose own libc they must not be built with: build them in a
-# container (notes/px42/build.sh) and pass the directory. `--bore DIR`:
+# container (pax#57's notes) and pass the directory. `--bore DIR`:
 # boreutils' `ls` already built (tools/mkboreutils), the same way.
 #
 # Images, per tier: one a session (the five programs, /etc/pax-run),
 # one kernel, kmain_console. Assertions, per tier, firmware and session:
 #   U0 build: kmain_console built; every program static; user/elf's
 #      cred.c, ids.c and px38.h are notes/px38/probes' files; the
-#      recordings are there, `linux/cred.txt` is px38's recorded
+#      recordings are there, `linux/cred.txt` is pax#46's recorded
 #      section, and each has its line count.
 #   U1 the output, differential: every line the session wrote on PAX
 #      (the kernel's own `user: …` lines left out) is byte-identical to
@@ -195,43 +195,43 @@
 #        - ids: 59 of its 71 lines are Linux's; the twelve PAX answers
 #          otherwise, none for a reason that is this lane's, are held to
 #          tests/mpx5-users.d/ids.pax (what PAX writes, whole): the five
-#          process-group calls (-ENOSYS: the job-control lane's; px48:
+#          process-group calls (-ENOSYS: the job-control lane's; pax#72:
 #          answered, four of them PAX's for the session its pid 1 leads
 #          and a child's pid),
 #          `capget` (-ENOSYS: ruling R9), SO_PEERCRED and an owner that
 #          is not root (refused by name: U5's and U2's), and what is the
 #          machine's (the parent's pid, the root directory's mode, a
 #          `/bin`, the account file). U1 holds PAX to that file and
-#          counts the lines that are Linux's (px42: 60, the `chown` to
-#          1000:1000 is kept now; px45: 61, SO_PEERCRED answered);
+#          counts the lines that are Linux's (pax#57: 60, the `chown` to
+#          1000:1000 is kept now; pax#64: 61, SO_PEERCRED answered);
 #        - perm: the classes above, counted, and the whole of PAX's
 #          text held to tests/mpx5-users.d/perm.pax;
-#        - setid (px44): its 50 `bits:` lines Linux's, the whole held
+#        - setid (pax#61): its 50 `bits:` lines Linux's, the whole held
 #          to tests/mpx5-users.d/setid.pax;
-#        - sig (px45): SIG_LINUX_ROWS of its 102 sender rows Linux's,
-#          the whole held to tests/mpx5-users.d/sig.pax; priv (px45):
+#        - sig (pax#64): SIG_LINUX_ROWS of its 102 sender rows Linux's,
+#          the whole held to tests/mpx5-users.d/sig.pax; priv (pax#64):
 #          PRIV_LINUX_LINES of its 30, the whole held to priv.pax.
 #   U2 by name: the `~` lines are exactly PAX's (`~bound`: 33 groups
-#      -EINVAL; `~thread`: ids are a process's; px42's `~desc` is
-#      gone: px43 (pax#58) gives a pipe, a socketpair and an AF_UNIX
+#      -EINVAL; `~thread`: ids are a process's; pax#57's `~desc` is
+#      gone: pax#59 (pax#58) gives a pipe, a socketpair and an AF_UNIX
 #      socket their maker's file-system ids, and own's `desc` lines are
 #      compared with Linux's; `~fixed`: a `chown` of /dev/null and of a /proc file is
 #      -EROFS and O_TMPFILE -EOPNOTSUPP); the kernel's `refused:`
 #      lines are exactly the `setgroups` ones (65,536 groups in cred,
 #      33 in ident, as root; none as a user, who is refused -EPERM
-#      first as on Linux; ids' one, which is px34's; own's three,
-#      which are `~fixed`'s; perm's, which were px27's loader limit, 43
-#      times (65 before px43: only where the class allows execute; px56:
+#      first as on Linux; ids' one, which is pax#37's; own's three,
+#      which are `~fixed`'s; perm's, which were pax#30's loader limit, 43
+#      times (65 before pax#59: only where the class allows execute; pax#105:
 #      none, the copies run), and a SIGSTOP that is dropped, three times
-#      (px48: none); setid's, px27's, 14 times (px56: none); none in
-#      chk's; px45: ids' SO_PEERCRED one is gone; sig's one, px27's
-#      (px56: none); priv's two, root's device node and root's raw
-#      socket (px62: its FIFOs, root's and the user's, are made, as on
+#      (pax#72: none); setid's, pax#30's, 14 times (pax#105: none); none in
+#      chk's; pax#64: ids' SO_PEERCRED one is gone; sig's one, pax#30's
+#      (pax#105: none); priv's two, root's device node and root's raw
+#      socket (pax#130: its FIFOs, root's and the user's, are made, as on
 #      Linux; four before); none in rights');
-#      -ENOSYS only for the numbers named (px45: sig's targets wait in
-#      `pause`, 34, which PAX had not; px49: it has); nobody killed but what a
-#      session ends itself (px45: rights' 21, sig's 5, rights-user's 1;
-#      px56: sig's 6, its set-ID target runs now and is ended with the rest).
+#      -ENOSYS only for the numbers named (pax#64: sig's targets wait in
+#      `pause`, 34, which PAX had not; pax#77: it has); nobody killed but what a
+#      session ends itself (pax#64: rights' 21, sig's 5, rights-user's 1;
+#      pax#105: sig's 6, its set-ID target runs now and is ended with the rest).
 #   U3 every frame back: the frames line shows as many free after init's
 #      end as before the first program (but for the inode table's own
 #      growth, which the tree's line counts). perm and setid leave their
@@ -239,26 +239,26 @@
 #      (a held descriptor's write; root's O_TRUNC): there the frames that
 #      are not back are exactly those the tree's line says it holds.
 #   U4 the soak: the program's line (a million calls, 10,000 children,
-#      0 wrong answers; px42's: 1.2 million calls that make, chown and
-#      remove, 0 wrong answers; px43's: a million calls and 200 execs, 0
-#      wrong answers; px44: two million and 200 execs) is the
+#      0 wrong answers; pax#57's: 1.2 million calls that make, chown and
+#      remove, 0 wrong answers; pax#59's: a million calls and 200 execs, 0
+#      wrong answers; pax#61: two million and 200 execs) is the
 #      recording's (U1), and the free
 #      memory it read at each quarter is one number.
 #   U5 the end: `PAX: init … ended with status <s>; nothing left to
 #      run`, `halt`, and qemu-halt holds the machine halted.
-# The own, perm, chk, setid and (px45) sig, priv and rights sessions
+# The own, perm, chk, setid and (pax#64) sig, priv and rights sessions
 # of the first leg run first, and the suite stops at the first failure
 # of own, perm, chk, setid or rights: `stopped early`. A boot ends at the kernel's `halt`
 # or at a `PANIC` line, whichever comes.
 #
-# px67: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
+# pax#149: with PAX_ROOTDISK=1 (tools/rootdisk-leg: the images booted
 # again with / on a disk) U3, the memory tree's frames census, says SKIP
 # by name: the block layer's cache keeps the frames a session read;
 # setid's first line expects `/`'s options as the volume's, `rw,relatime`;
 # the ls sessions' `total` lines and directory sizes (ext2's 4096 and its
 # blocks) are masked on both sides, said; and U4 holds the soak's four
 # quarters to one another, its `before` taken before the disk's cache
-# filled (R-px67-6).
+# filled.
 #
 # The UEFI leg needs OVMF: SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1 (CI sets it), when it is a failure. Exit 0 when
@@ -288,11 +288,11 @@ case $only in ''|build) ;; *) die "--only takes build" ;; esac
 need readelf python3
 
 PROGS="cred ids ident as own perm chk seven setid sig priv rights"
-CRED_SESSIONS="cred cred-user ident ident-user ids soak soak-user" # px39's, in px39's archive
-OWN_SESSIONS="own perm own-user own-soak own-soak-user ls ls-names" # px42's, in the archive that carries owners
-CHK_SESSIONS="chk chk-user chk-soak chk-soak-user" # px43's, in the archive that carries the cases (/k); px44 adds its rows
-SETID_SESSIONS="setid" # px44's: px38's set-ID probe, its `bits:` lines
-RIGHTS_SESSIONS="rights sig priv rights-user rights-soak rights-soak-user" # px45's, in the archive of their own
+CRED_SESSIONS="cred cred-user ident ident-user ids soak soak-user" # pax#52's, in pax#52's archive
+OWN_SESSIONS="own perm own-user own-soak own-soak-user ls ls-names" # pax#57's, in the archive that carries owners
+CHK_SESSIONS="chk chk-user chk-soak chk-soak-user" # pax#59's, in the archive that carries the cases (/k); pax#61 adds its rows
+SETID_SESSIONS="setid" # pax#61's: pax#46's set-ID probe, its `bits:` lines
+RIGHTS_SESSIONS="rights sig priv rights-user rights-soak rights-soak-user" # pax#64's, in the archive of their own
 SESSIONS="own perm chk setid sig priv rights own-user $CRED_SESSIONS own-soak own-soak-user ls ls-names chk-user chk-soak chk-soak-user rights-user rights-soak rights-soak-user"
 LS_ARGS="/home /home/pax /home/pax/notes /srv"
 ref=$here/mpx5-users.d/linux
@@ -331,8 +331,8 @@ lines_of() { # the recording's line count: a change to a recording is a change h
         chk) echo 339 ;; chk-user) echo 65 ;; chk-soak|chk-soak-user) echo 2 ;; setid) echo 74 ;;
         rights) echo 284 ;; rights-user) echo 20 ;; rights-soak|rights-soak-user) echo 2 ;; sig) echo 144 ;; priv) echo 30 ;; esac
 }
-pax_lines_of() { # what PAX writes: the recording's count, but for setid (px44: its execve rows); perm's three `!` lines (a SIGSTOP PAX dropped) went with px48; sig's `!` line (px45: the set-ID target that did not settle) with px56
-    case $1 in setid) echo 72 ;; *) lines_of "$1" ;; esac # px56: setid's copies run (70 before); sig's target settles (145 before)
+pax_lines_of() { # what PAX writes: the recording's count, but for setid (pax#61: its execve rows); perm's three `!` lines (a SIGSTOP PAX dropped) went with pax#72; sig's `!` line (pax#64: the set-ID target that did not settle) with pax#105
+    case $1 in setid) echo 72 ;; *) lines_of "$1" ;; esac # pax#105: setid's copies run (70 before); sig's target settles (145 before)
 }
 init_of() { case $1 in rights-soak-user) echo rights ;; *-user) echo as ;; soak) echo ident ;; own-soak) echo own ;; chk-soak) echo chk ;; rights-soak) echo rights ;; ls-names) echo ls ;; *) echo "$1" ;; esac; }
 is_own() { case " $OWN_SESSIONS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -344,44 +344,44 @@ R4_LINUX='root setgroups(65536, list) = 0, then getgroups(0, NULL) = 65536'
 R4_PAX='root setgroups(65536, list) = -22, then getgroups(0, NULL) = 4'
 BOUND='~bound: setgroups(33, list) = -22, then getgroups(0, NULL) = 32'
 THREAD_ROOT='~thread: a second thread'"'"'s raw setresuid(1000, 1000, 1000) = 0; the first thread'"'"'s getuid is then 1000'
-# px42's by-rule lines.
+# pax#57's by-rule lines.
 FIXED='~fixed: chown(0, 0) of /dev/null -30, of /proc/self/status -30; open(O_TMPFILE) -95'
 FIXED_WHY='refused: a mode, an owner, times or a link of what PAX keeps fixed (/dev, /proc, /sys, a pipe, a socket), -30'
 TMPFILE_WHY='refused: an open flag PAX does not honour (O_DIRECT, O_SYNC, O_DSYNC, O_NOATIME, O_PATH, O_TMPFILE), -95'
 # perm: of its 382 Linux lines, those PAX writes to the byte, line by
 # line (PAX's `!` lines left out); of the root actor's 81 rows, those
-# that are Linux's; the rest are named. px43 (the checks): 295 against
-# px38's vm run (173 before). px44 (names and metadata): the reference
-# is px38's vm-protected run (ruling #75 R7), against which px43's
-# kernel wrote 291; now 337: every line but A's 43 `execve` rows (px27)
+# that are Linux's; the rest are named. pax#59 (the checks): 295 against
+# pax#46's vm run (173 before). pax#61 (names and metadata): the reference
+# is pax#46's vm-protected run, against which pax#59's
+# kernel wrote 291; now 337: every line but A's 43 `execve` rows (pax#30)
 # and two held rows (own's and oth's: their holder did not stop, as PAX
 # dropped SIGSTOP, so they asked while the file was still 1000's and
-# 0666); px48 (job control): the holder stops, and those two are Linux's
-# too: 339; px56 (pax#95): the copies run, and A's 43 `execve` rows are
+# 0666); pax#72 (job control): the holder stops, and those two are Linux's
+# too: 339; pax#105 (pax#95): the copies run, and A's 43 `execve` rows are
 # Linux's: all 382 (perm.pax is the recording's bytes).
 PERM_LINUX_LINES=382
 PERM_ROOT_ROWS=81 PERM_ROOT_SAME=81 PERM_ROOT_EXEC=0
-# A: 105 rows, 105 Linux's whole (px27's limit gave 43 of them `execve`
-# -13, 13 root's and 30 a user's, until px56); B: 105 rows, 105 whole (px44:
-# directory write); G: 11 of 11; px44: C (sticky, protected) 12 of 12,
+# A: 105 rows, 105 Linux's whole (pax#30's limit gave 43 of them `execve`
+# -13, 13 root's and 30 a user's, until pax#105); B: 105 rows, 105 whole (pax#61:
+# directory write); G: 11 of 11; pax#61: C (sticky, protected) 12 of 12,
 # D (chmod) 6 of 6, F (utimensat) 8 of 8, I's 36 `connect` rows.
 PERM_A="A 105 105 0 0 0" PERM_B="B 105 105 105" PERM_G="G 11 11" PERM_CDFI="C 12 12 D 6 6 F 8 8 I 36 36"
-PERM_REFUSED="" # px56: none (43 of px27's `a program written since boot` before)
+PERM_REFUSED="" # pax#105: none (43 of pax#30's `a program written since boot` before)
 BOUND_USER='~bound: setgroups(33, list) = -1, then getgroups(0, NULL) = 0'
 GROUPS_WHY='refused: more supplementary groups than PAX keeps (32; Linux takes 65536), -22'
-# ids asks the calls PAX does not have: capget (px48 answers the
+# ids asks the calls PAX does not have: capget (pax#72 answers the
 # process-group calls).
 IDS_ENOSYS="125 273 334"
-SETID_BITS=50 # px44: setid's `bits:` lines, all of them Linux's
-SETID_REFUSED="" # px56: its copies run (14 of px27's refusals before)
-IDS_LINUX_LINES=62 # of ids' 71 lines, those that are Linux's to the byte (the other 9 are tests/mpx5-users.d/ids.pax's); 59 before px42, 60 before px45 (SO_PEERCRED), 61 before px48 (setpgid(0, 0) by a child: 0 on both; getpgrp, getpgid and getsid are 1 on PAX, whose kernel-started pid 1 leads session 1, and 0 on Linux, whose init is in session 0; setsid the child's pid, which differs)
-IDS_REFUSED="" # px45: SO_PEERCRED is answered (px34's refusal of it is gone)
-# px45: sig's 102 sender rows, of which PAX writes these Linux's; and
+SETID_BITS=50 # pax#61: setid's `bits:` lines, all of them Linux's
+SETID_REFUSED="" # pax#105: its copies run (14 of pax#30's refusals before)
+IDS_LINUX_LINES=62 # of ids' 71 lines, those that are Linux's to the byte (the other 9 are tests/mpx5-users.d/ids.pax's); 59 before pax#57, 60 before pax#64 (SO_PEERCRED), 61 before pax#72 (setpgid(0, 0) by a child: 0 on both; getpgrp, getpgid and getsid are 1 on PAX, whose kernel-started pid 1 leads session 1, and 0 on Linux, whose init is in session 0; setsid the child's pid, which differs)
+IDS_REFUSED="" # pax#64: SO_PEERCRED is answered (pax#37's refusal of it is gone)
+# pax#64: sig's 102 sender rows, of which PAX writes these Linux's; and
 # priv's 30 lines.
 SIG_LINUX_ROWS=102
-PRIV_LINUX_LINES=22 # px45 (4 before; px62: 19 before PAX made FIFOs, the user's mknod row is Linux's now; px111: 20 before PAX made ptys, /dev/ptmx's device row is Linux's now, and its two open rows say 0 where the guest, with no devpts mounted, says -2; px130: 21 before PAX made /dev/kmsg, its device row is Linux's now, its open rows root's 0 and the user's -13 as Linux's): the eight left are what PAX has not (/dev/mem, a raw socket, limits, root's device node), /dev/tty (Linux's probe has no controlling terminal; every PAX process's is the console) and, for that same reason, the user's KIOCSOUND row
-PRIV_REFUSED="syscall 133: refused: a device node (the tree makes none), -1|syscall 41: refused: an AF_INET socket that is neither a datagram nor a stream socket: type 3, -94" # px62: root's and the user's FIFOs are made now
-SIG_ENOSYS="273 334" # glibc's two (px49, pax#73: sig's targets wait in `pause`, which PAX has now; 34 before)
+PRIV_LINUX_LINES=22 # pax#64 (4 before; pax#130: 19 before PAX made FIFOs, the user's mknod row is Linux's now; pax#342: 20 before PAX made ptys, /dev/ptmx's device row is Linux's now, and its two open rows say 0 where the guest, with no devpts mounted, says -2; pax#397: 21 before PAX made /dev/kmsg, its device row is Linux's now, its open rows root's 0 and the user's -13 as Linux's): the eight left are what PAX has not (/dev/mem, a raw socket, limits, root's device node), /dev/tty (Linux's probe has no controlling terminal; every PAX process's is the console) and, for that same reason, the user's KIOCSOUND row
+PRIV_REFUSED="syscall 133: refused: a device node (the tree makes none), -1|syscall 41: refused: an AF_INET socket that is neither a datagram nor a stream socket: type 3, -94" # pax#130: root's and the user's FIFOs are made now
+SIG_ENOSYS="273 334" # glibc's two (pax#77, pax#73: sig's targets wait in `pause`, which PAX has now; 34 before)
 
 
 work=$PAX_BUILD/mpx5-users
@@ -412,7 +412,7 @@ refs_ok() { # -> reasons on stdout
         awk '$0 == "=== BEGIN cred" { on = 1; next } index($0, "=== END cred status ") == 1 { on = 0 } on' "$px/linux/vm.txt" \
             | cmp -s - "$ref/cred.txt" || printf " linux/cred.txt is not the cred section of notes/px38/linux/vm.txt;"
     fi
-    # px44: perm's and setid's reference is px38's vm-protected run (ruling
+    # pax#61: perm's and setid's reference is pax#46's vm-protected run (ruling
     # #75 R7: the four protected settings on, fixed), not its vm run.
     if [ -f "$px/linux/vm-protected.txt" ]; then
         for f in perm setid sig priv; do
@@ -425,8 +425,8 @@ refs_ok() { # -> reasons on stdout
 
 # perm's classes, PAX's session against the recording: prints
 # `E <same> <rows>  H <same> <rows>  ROOT <rows> <same> <exec> <other>`
-# and (px43) `A <rows> <same> <exec> <a user's exec> <other>`,
-# `B <rows> <first four columns same> <same>`, `G <rows> <same>`; px44:
+# and (pax#59) `A <rows> <same> <exec> <a user's exec> <other>`,
+# `B <rows> <first four columns same> <same>`, `G <rows> <same>`; pax#61:
 # `C <rows> <same>` (the sticky bit and the protected settings), `D`
 # (chmod), `F` (utimensat), `I <connect rows> <same>`, and `ALL <same>`:
 # the lines that are Linux's, line by line, PAX's `!` lines left out.
@@ -512,7 +512,7 @@ if [ -z "$images" ]; then
     done
     printf 'root:x:0:0:root:/:/bin/pelt\n' > "$work/passwd"
     printf 'root:x:0:\n' > "$work/group"
-    # px42: the archive that carries owners. Ruling #75 R3's accounts as
+    # pax#57: the archive that carries owners. Ruling #75 R3's accounts as
     # two lines of text (nothing reads them but `ls -l`; no account is
     # made, and no program logs in), a home that is its user's with a
     # file of root's in it, a service's directory, and /t for the probes.
@@ -545,12 +545,12 @@ if [ -z "$images" ]; then
             why+=" tools/mkinitramfs $s;"
         fi
     done
-    # px43: the archive that carries the checks' cases, /k, every one
+    # pax#59: the archive that carries the checks' cases, /k, every one
     # with its owner and mode in the archive (no `chown` at run time):
     # directories each class may or may not search (/k/w), files to open
     # and truncate (/k/o), directories to make a name in (/k/c), the
     # access family's files (/k/a), copies of `seven` at the 21 modes of
-    # px38's `perm` A (/k/x: an archive file runs on PAX, px27), and a
+    # pax#46's `perm` A (/k/x: an archive file runs on PAX, pax#30), and a
     # file and a directory for each holder of a descriptor (/k/h).
     mkdir -p "$work/k"
     printf 'f\n' > "$work/k/f"; printf 'seven!\n' > "$work/k/ro"; : > "$work/k/e0"; printf 'a\n' > "$work/k/a"
@@ -575,7 +575,7 @@ if [ -z "$images" ]; then
     for a in own grp sup oth root; do
         chk_args+=("/k/h/$a=$work/k/f:666:1000:2000" "/k/h/${a}d/:755:1000:2000" "/k/h/${a}d/f=$work/k/f:644:1000:2000")
     done
-    # px44: the cases of the names and metadata rows, one set for each
+    # pax#61: the cases of the names and metadata rows, one set for each
     # actor and one for `chk user` (self), so that what one actor
     # removes or renames no other finds gone: a 0555 and a 0777
     # directory to make, remove and rename names in (/k/n), sticky
@@ -624,9 +624,9 @@ if [ -z "$images" ]; then
             why+=" tools/mkinitramfs $s;"
         fi
     done
-    # px44: px38's set-ID probe, which copies itself into /t/setid under
+    # pax#61: pax#46's set-ID probe, which copies itself into /t/setid under
     # owners and set-ID modes, runs the copies (not honoured: R5; nor run:
-    # written since boot, px27) and asks what thirteen changes do to the
+    # written since boot, pax#30) and asks what thirteen changes do to the
     # bits; its 50 `bits:` lines are what this suite compares.
     for s in $SETID_SESSIONS; do
         run_of "$s" > "$work/$s.run"
@@ -637,7 +637,7 @@ if [ -z "$images" ]; then
             why+=" tools/mkinitramfs $s;"
         fi
     done
-    # px45: px38's sig and priv, and rights, which start their targets
+    # pax#64: pax#46's sig and priv, and rights, which start their targets
     # and change nothing of the archive's (sig's set-ID copy and rights'
     # socket name are made and removed under /t).
     for s in $RIGHTS_SESSIONS; do
@@ -724,11 +724,11 @@ for leg in $legs; do
                 continue
             fi
             # Keep the full soak: 900 s cut this user leg on trunk and
-            # px60, while successful runner samples took about 879 s.
+            # pax#126, while successful runner samples took about 879 s.
             # R-px60-2 raises only ident's user soak; every count stays.
             deadline=900
             [ "$s" != soak-user ] || deadline=1200
-            # px83 (#197): rootdisk chk-soak reached 860.145 s on CI
+            # pax#222 (#197): rootdisk chk-soak reached 860.145 s on CI
             # (eleven completed samples), versus 456–472 s in 20 local
             # four-CPU takes. Keep every call; give only this disk row
             # 339.855 s margin above that observed CI maximum.
@@ -742,7 +742,7 @@ for leg in $legs; do
             norm=$log.norm; serial_norm "$log" > "$norm"
 
             # U1: the session against the recording. A kernel line is
-            # `user: <name> pid <n> …` (px44: matched as that, not as any
+            # `user: <name> pid <n> …` (pax#61: matched as that, not as any
             # `user: `, which setid's `another user: ` lines carry).
             why=
             out=$PAX_BUILD/mpx5-users-$tier-$leg-$s.session
@@ -767,17 +767,17 @@ for leg in $legs; do
                     same=${cl##* ALL }
                     [ "$same" = "$PERM_LINUX_LINES" ] || why+=" $same of Linux's lines are PAX's, not $PERM_LINUX_LINES;"
                     [ "$cl" = "E 71 71 H 13 13 ROOT $PERM_ROOT_ROWS $PERM_ROOT_SAME $PERM_ROOT_EXEC 0 $PERM_A $PERM_B $PERM_G $PERM_CDFI ALL $PERM_LINUX_LINES" ] || why+=" the classes are '$cl';"
-                    # px43: the root row that was a check on open is Linux's now.
+                    # pax#59: the root row that was a check on open is Linux's now.
                     grep -qxF 'root after setfsuid(1002) = 0 (uid 0 0 0 1002, cap 000001fef7fffde0): open of root'"'"'s 0600 file -13, of 1002'"'"'s 0, of 1001'"'"'s -13; a file it makes is owned 1002:0; kill(1, 0) 0' "$out" \
                         || why+=" the root row that is a check on open is not Linux's ($(grep -m1 '^root after' "$out"));"
                     note="sections A (a file by mode and actor: px56, execve of the copies too) 105 of 105, B (a directory) 105 of 105, C (the sticky bit, the four protected settings) 12 of 12, D (chmod) 6 of 6, E (chown) 71 of 71, F (utimensat) 8 of 8, G (access by the real ids, open by the file-system ids) 11 of 11, H (who owns what is made) 13 of 13 and I's 36 connect rows, and the settings line, byte-identical to real root's recording with the protected settings on (vm-protected, R7), every actor's; the two held rows Linux's (px48: the holder stops); of the root actor's $PERM_ROOT_ROWS rows $PERM_ROOT_SAME identical; $same of 382 lines identical in all, held to tests/mpx5-users.d/perm.pax"
                     ;;
                 setid)
-                    # px44: every line PAX writes is held to setid.pax; its 50
+                    # pax#61: every line PAX writes is held to setid.pax; its 50
                     # `bits:` lines are the vm-protected recording's, to the byte.
                     sx=$here/mpx5-users.d/setid.pax
                     if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                        # px67: the root-on-disk leg: `/` is ext2, read-write with
+                        # pax#149: the root-on-disk leg: `/` is ext2, read-write with
                         # relatime (the ISO's rootfs says `rw`), so the first line's
                         # options are the volume's; said.
                         sed '1s/^\(mount: \/t\/setid is on \/, mounted\) rw$/\1 rw,relatime/' "$sx" > "$out.expect"; sx=$out.expect
@@ -792,7 +792,7 @@ for leg in $legs; do
                     note="all $SETID_BITS of its bits: lines (what a write, a truncation, fallocate, utimensat, chmod, rename and a link by the owner, another user and root do to the set-ID bits) byte-identical to real root's recording with the protected settings on (vm-protected); its execve rows of a set-ID copy PAX's (R5: set-ID execution not honoured; px56: the copies run, so the plain one, 02745's, the owner's own and the script's rows are Linux's), the whole held to tests/mpx5-users.d/setid.pax"
                     ;;
                 sig)
-                    # px45: every line PAX writes is held to sig.pax; of its 102
+                    # pax#64: every line PAX writes is held to sig.pax; of its 102
                     # sender rows SIG_LINUX_ROWS are the recording's to the byte.
                     cmp -s "$here/mpx5-users.d/sig.pax" "$out" || why+=" the session differs from tests/mpx5-users.d/sig.pax: $(diff "$here/mpx5-users.d/sig.pax" "$out" | head -n 10 | cut -c1-400 | tr '\n' '|');"
                     grep '^sender (.*->' "$ref/$s.txt" > "$out.want"
@@ -803,7 +803,7 @@ for leg in $legs; do
                     note="$same of its 102 sender rows (kill, tgkill, SIGCONT, SIGURG by seventeen id states to six targets) byte-identical to real root's recording (vm-protected), the other $((102 - same)) the set-ID target's (not honoured: R5; px56: it runs, px27 refused it) where the sender matches only the copy's owner; the whole held to tests/mpx5-users.d/sig.pax"
                     ;;
                 priv)
-                    # px45: every line PAX writes is held to priv.pax; PRIV_LINUX_LINES are Linux's.
+                    # pax#64: every line PAX writes is held to priv.pax; PRIV_LINUX_LINES are Linux's.
                     cmp -s "$here/mpx5-users.d/priv.pax" "$out" || why+=" the session differs from tests/mpx5-users.d/priv.pax: $(diff "$here/mpx5-users.d/priv.pax" "$out" | head -n 10 | cut -c1-400 | tr '\n' '|');"
                     same=$(paste -d'\n' "$ref/$s.txt" "$out" | awk 'NR % 2 { a = $0; next } a == $0 { n++ } END { print n + 0 }')
                     [ "$same" = "$PRIV_LINUX_LINES" ] || why+=" $same of its 30 lines are real root's, not $PRIV_LINUX_LINES;"
@@ -820,7 +820,7 @@ for leg in $legs; do
                     grep -v '^~' "$out" > "$out.cmp"
                     masked=
                     case $s in ls*) if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                        # px67 (R-px67-6): the root-on-disk leg. ext2's
+                        # pax#149: the root-on-disk leg. ext2's
                         # directory is 4096 bytes and `total` counts its
                         # blocks, where the recording's tree (Linux's
                         # tmpfs) says 40 + 20 an entry and 0: both sides'
@@ -836,7 +836,7 @@ for leg in $legs; do
                         say "SKIP U1 $id sizes: ext2's directory sizes and block totals masked on both sides (rootdisk)"
                         masked=", ext2's directory sizes and totals masked"
                     fi ;; esac
-                    # px103: the recording's set-ID copy was run on a nosuid mount (not
+                    # pax#311: the recording's set-ID copy was run on a nosuid mount (not
                     # honoured); the kernel honours the bits now, so that one row is the
                     # honoured one (tests/mpx5-users.d/ident*.setid: root's file run by
                     # the actor), and every other line is the recording's.
@@ -883,16 +883,16 @@ for leg in $legs; do
                 perm)       wr=$PERM_REFUSED ;;
                 setid)      wr=$SETID_REFUSED ;;
                 rights)     wr="" ;;
-                sig)        wn=$SIG_ENOSYS; wr="" ;; # px56: its set-ID copy runs (px27 refused it)
+                sig)        wn=$SIG_ENOSYS; wr="" ;; # pax#105: its set-ID copy runs (pax#30 refused it)
                 priv)       wr=$PRIV_REFUSED ;;
             esac
             [ "$tl" = "$wt" ] || why+=" the '~' lines are '$tl', not '$wt';"
             [ "$rf" = "$wr" ] || why+=" refusal lines '$rf', not '$wr';"
             [ "$ns" = "$wn" ] || why+=" -ENOSYS for '$ns', not '$wn';"
             kl=$(grep -c 'user: [^ ]* pid [0-9]* killed: ' "$norm")
-            # px45: rights, sig and rights-user end the targets they started:
+            # pax#64: rights, sig and rights-user end the targets they started:
             # SIGKILL each that still runs (rights' five, its fourteen
-            # senders; sig's five, px56: six, its set-ID target running now;
+            # senders; sig's five, pax#105: six, its set-ID target running now;
             # rights-user's one), and rights' two children that end by
             # SIGTERM for the SIGCHLD rows.
             wk=0 wks=0 wkt=0
@@ -912,7 +912,7 @@ for leg in $legs; do
             th=${1:-} tb=${2:-} tt=${3:-} ttb=${4:-} ti=${5:-} tib=${6:-}
             u3skip=0
             if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                # px67: the root-on-disk leg (tools/rootdisk-leg): the
+                # pax#149: the root-on-disk leg (tools/rootdisk-leg): the
                 # census is the memory tree's, and the block layer's cache
                 # keeps the frames a session read from the disk.
                 u3skip=1
@@ -922,7 +922,7 @@ for leg in $legs; do
             else
                 grew=$((tt - ttb)) # the inode table's frames are never given back
                 if [ "$s" = perm ] || is_chk "$s" || is_setid "$s"; then
-                    # perm leaves its files (on Linux too), and px43's chk
+                    # perm leaves its files (on Linux too), and pax#59's chk
                     # writes into the image's files (a held descriptor's
                     # write, a truncation): what is not back is what the
                     # tree holds.
@@ -952,7 +952,7 @@ for leg in $legs; do
                 if [ $# != 5 ]; then
                     why+=" no free-memory line ('$ml');"
                 elif [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                    # px67 (R-px67-6): the root-on-disk leg. The `before`
+                    # pax#149: the root-on-disk leg. The `before`
                     # reading is taken before the disk's cache has filled
                     # (its first files' blocks), so the four quarters are
                     # held to one another: a leak still moves them.

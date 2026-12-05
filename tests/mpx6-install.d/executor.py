@@ -29,8 +29,8 @@ with tempfile.TemporaryDirectory(dir=work,prefix='executor-') as tmp:
         if status=='2': assert 'exit=2' in records[-1]['detail']
         print('PASS I-external-'+status+': status/diagnostic checked and phase persisted; argv literal')
 
-# px86: the zero phases, each alone and then all four, on a sparse file the
-# size of the 512 MiB rig's target and of kasumi's 860: every byte of a
+# pax#263: the zero phases, each alone and then all four, on a sparse file the
+# size of the 512 MiB rig's target and of the reference desktop's 860: every byte of a
 # patterned image outside the phase's ranges and the log reservation keeps
 # its pattern, every byte inside reads zero, nothing is written outside the
 # patterned regions but the ranges, and the log holds the phase's records
@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='wipe-') as tmp:
                 if r['state']=='started':assert r['detail']=='zero '+' '.join(f'[{a},{b})' for a,b in ranges[r['phase']]),r
             disk.unlink()
             print(f'PASS I-{"zero-all" if only == "all" else only}: {n} bytes: '+'; '.join(f'{k} '+' '.join(f'[{a},{b})' for a,b in ranges[k]) for k in names)+' zeroed and nothing else; the log holds its records alone',flush=True)
-# px162: the root phase's argv: ext3 adds --journal 4096 to ext2's, which is every earlier
+# pax#481: the root phase's argv: ext3 adds --journal 4096 to ext2's, which is every earlier
 # installer's; and the written superblock held to the plan's profile.
 import struct
 tree=work/'tree'

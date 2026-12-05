@@ -1,18 +1,18 @@
-# px60: compiler for the dev image; kernel/wolf.pin is the build-host compiler.
-# px123: v0.2.39, the tag's tree, Rust 1.97.1 and the std its crates/wolf_driver/STD-PIN names
+# pax#126: compiler for the dev image; kernel/wolf.pin is the build-host compiler.
+# pax#377: v0.2.39, the tag's tree, Rust 1.97.1 and the std its crates/wolf_driver/STD-PIN names
 # (2411d868); user/wolf.sums are tools/mkwolf's build of it. The images' tools build with their own
 # pinned wolf; this is the compiler the dev image ships as /usr/bin/wolf.
-# px92: v0.2.36 carries wolf-lang#962 (378a5def): a static musl link answered argc=0, so before it
+# pax#289: v0.2.36 carries wolf-lang#962 (378a5def): a static musl link answered argc=0, so before it
 # every program this compiler built read an empty env_args(); the entry shim now hands (argc, argv,
 # envp) to the runtime. The tree is the tag's, unmodified (R-px65-2's stamp); Rust and the std are
 # the tag's own (rust-toolchain.toml, crates/wolf_driver/STD-PIN).
-# px65 (R-px65-2): v0.2.35 carries the musl portability fix (wolf-lang#886,
+# pax#145: v0.2.35 carries the musl portability fix (wolf-lang#886,
 # the release's CHANGELOG: newlocale(0, ...) and the opaque, ownership-
 # carrying pthread handle), so user/wolf-musl.patch retires and the tree
 # is the tag's, unmodified; tools/mkwolf then stamps it as wolf-lang's
-# own builder stamps a build at the tag (D57: WOLF_RELEASE=v0.2.35), so it
+# own builder stamps a build at the tag (WOLF_RELEASE=v0.2.35), so it
 # says the release's line. No musl archive is published yet (#887).
-# Until px65 (px60, at v0.2.34):
+# Until pax#145 (pax#126, at v0.2.34):
 # tools/mkwolf built v0.2.34 plus wolf-musl.patch: newlocale(0,"C",NULL)
 # instead of the unavailable LC_ALL_MASK binding, and an ownership wrapper
 # making opaque pthread_t handles Send (musl uses a pointer-shaped handle).

@@ -1,4 +1,4 @@
-# /etc/wire.sh — px89's metal leg (tools/mkwire puts it on the stick, the
+# /etc/wire.sh — pax#298's metal leg (tools/mkwire puts it on the stick, the
 # token and the ESP's offset filled in): the lease kernel/dhcp took, the
 # router's answer to the kernel's echo, one TCP connection a line of the
 # stick's /pax/wire-target (the router's port 80 when it names none), and

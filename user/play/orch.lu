@@ -1,6 +1,6 @@
-//! orch — px32: the part format's synthesiser (`notes/px32-format.md`).
+//! orch — pax#36: the part format's synthesiser (pax#36's notes).
 //!
-//! A `Score` (parts.lu) sounds through px30's `/dev/dsp` at the device's
+//! A `Score` (parts.lu) sounds through pax#35's `/dev/dsp` at the device's
 //! rate, every timbre computed here from arithmetic: no sample, no sound
 //! font, no floating point. The methods, each from the textbook
 //! descriptions, none from any synthesiser's source:
@@ -650,7 +650,7 @@ fn perform_parts(sc: Score, sink: int, rate: int, channels: int) -> OrchDone {
                 pc[p] += 1
                 // a drum, bell or tam-tam struck again while it rings is
                 // the same instrument: struck in place; so is a harp's
-                // string plucked again while it rings (px33b): one
+                // string plucked again while it rings (pax#43): one
                 // string, one sound, in a part
                 var again = -1
                 var j = 0

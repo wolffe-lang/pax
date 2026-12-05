@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkedwolf — build edwolf (user/edwolf/edwolf.lu, px57: what wolf
+# mkedwolf — build edwolf (user/edwolf/edwolf.lu, pax#110: what wolf
 # 0.2.34 asks of PAX), a probe in wolf, as a fully static x86-64 Linux
 # executable.
 #
@@ -16,8 +16,8 @@
 # (readelf); `OUTDIR/sums.txt` gets `edwolf <sha256> <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on kasumi), never on kasumi's CachyOS x86-64-v4 glibc (px10).
-# The release tier needs clang at run time (wolf's D33). Exit 0, or 2 on
+# container on the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (pax#13).
+# The release tier needs clang at run time. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

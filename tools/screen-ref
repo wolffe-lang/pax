@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# screen-ref — the host-side reference renderer for PAX's screen (px19):
+# screen-ref — the host-side reference renderer for PAX's screen (pax#21):
 # draw, from a serial log, the picture kernel/screen should be showing,
 # and compare it with a screendump.
 #
@@ -14,7 +14,7 @@
 # before it never reached the screen) to its end, runs the bytes through
 # a terminal written here from kernel/screen's rules — not from its
 # code — and draws the grid with the font read straight from the BDF
-# (font/spleen-8x16.bdf by default; not boot/font.S), and (gm01) the
+# (font/spleen-8x16.bdf by default; not boot/font.S), and (pax#209) the
 # code points above U+00FF that font/extent.txt names from the BDF its
 # line names: Spleen's own glyph for `spleen` and for `generated` (which
 # tools/mkfont holds equal to Spleen's), font/pax-extra.bdf's for `pax`;
@@ -26,12 +26,12 @@
 #     min(H/16, 128) rows of 8x16 cells, top left;
 #   - printable ASCII and UTF-8 code points one cell each; below 256 the
 #     font's glyph, or `?`'s when the font has none; at or above 256 the
-#     extent's glyph (gm01), any other code point, a malformed
+#     extent's glyph (pax#209), any other code point, a malformed
 #     sequence's byte, a stray continuation byte and 0xf8-0xff as `?`; a
 #     sequence cut short by a C0 byte or another lead byte writes `?`
 #     first;
 #   - deferred wrap; LF down (scrolling, the new row blank in the
-#     current rendition, px59), CR to column 0, BS one left (px59: a
+#     current rendition, pax#117), CR to column 0, BS one left (pax#117: a
 #     pending wrap cleared too), TAB to the next multiple of 8 (at most
 #     the last column); other C0 and DEL nothing; CR, LF, BS and TAB
 #     clear a pending wrap;
@@ -40,9 +40,9 @@
 #     0-7, 7 inverse, 22 and 27 their resets, 30-37, 90-97, 40-47,
 #     100-107 (bright), 39, 49, 38;5;n and 48;5;n by the Linux VT's
 #     measured mapping to the 16, 38;2 and 48;2 mapped from RGB; SGR 2/3/4/21 mapped to the VT
-#     colours, 5 recorded but steady (needs the timer hook, px71);
+#     colours, 5 recorded but steady (needs the timer hook, pax#193);
 #     each parameter at most 9999);
-#   - px59, the rest of what a Linux VT draws of an editor's output,
+#   - pax#117, the rest of what a Linux VT draws of an editor's output,
 #     measured (tests/mpx5-screen.d/vtcheck.py holds this terminal to
 #     the VT's rows, case by case): CUP HVP CUU CUD CUF CUB CNL CPL CHA
 #     HPA VPA (clamped, a pending wrap cleared), ED and EL in the current
@@ -61,13 +61,13 @@
 #     its colours swapped;
 #   - the PC text palette, 0 000000 … 15 ffffff.
 #
-# --upto N (px59) reads the log only to its byte N (a screen taken while
+# --upto N (pax#117) reads the log only to its byte N (a screen taken while
 # a program ran: tools/ps2-session's `dump` records N). --out writes the
 # reference as a binary PPM (P6, 255); --grid writes the final grid as
 # text (one row a line, trailing blanks kept, the cursor's row and
 # column, whether it is shown and DECSCUSR's shape on a last line).
 # --compare reads QEMU's `screendump` (P6) and compares it pixel for
-# pixel, and cell by cell (px59: a cell is its 8x16 block): exit 0
+# pixel, and cell by cell (pax#117: a cell is its 8x16 block): exit 0
 # identical (the pixels and the cells counted), 1 different (the count
 # of differing pixels, of differing cells, and the first differing cell,
 # on stderr), 2 on a usage error or an unreadable input.
@@ -109,7 +109,7 @@ def read_bdf(path):
 
 def read_extent(path):
     """font/extent.txt: (code point, source) for each code point above
-    U+00FF the screen draws (gm01). Read here again, not tools/mkfont's."""
+    U+00FF the screen draws (pax#209). Read here again, not tools/mkfont's."""
     out = {}
     with open(path, "r", encoding="ascii") as f:
         for raw in f:
@@ -163,7 +163,7 @@ def truecolour(red, green, blue, background=False):
 class Term:
     def __init__(self, cols, rows, drawn=None):
         self.cols, self.rows = cols, rows
-        # gm01: the code points above U+00FF the screen draws; any other
+        # pax#209: the code points above U+00FF the screen draws; any other
         # is kept as `?` (63), as kernel/screen keeps it.
         self.drawn = default_drawn() if drawn is None else drawn
         self.top, self.end = 0, rows
@@ -486,7 +486,7 @@ def render(term, glyphs, w, h):
     for y in range(term.rows):
         for x in range(term.cols):
             cp, f, b = term.cells[y][x]
-            b &= 15  # blink recorded, drawn steady: needs the timer hook, px71
+            b &= 15  # blink recorded, drawn steady: needs the timer hook, pax#193
             if term.visible and y == term.cy and x == term.cx:
                 f, b = b, f
             bits = glyphs.get(cp, q)

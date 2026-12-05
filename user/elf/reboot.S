@@ -1,24 +1,24 @@
-/* reboot.S — px63: PAX's `reboot`. sync(2), then reboot(2) with
+/* reboot.S — pax#132: PAX's `reboot`. sync(2), then reboot(2) with
    LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2 and LINUX_REBOOT_CMD_RESTART
    (uapi linux/reboot.h; reboot(2)): the kernel writes every mounted
    volume, marks it clean and resets the machine. With an argument it
-   halts instead (LINUX_REBOOT_CMD_HALT), `reboot -h` or any word; px78:
+   halts instead (LINUX_REBOOT_CMD_HALT), `reboot -h` or any word; pax#245:
    `reboot -p` powers off (LINUX_REBOOT_CMD_POWER_OFF; reboot(8)'s -p,
    --poweroff), the end pax-install offers on a machine with no serial
    console.
 
-   px87 (pax#243): run as `poweroff` (argv[0]'s base name: the image's
+   pax#272 (pax#243): run as `poweroff` (argv[0]'s base name: the image's
    /bin/poweroff is this program under a second name, as reboot(8),
    halt(8) and poweroff(8) are one program on Linux), it powers off,
    whatever its arguments.
 
-   px87 (pax#265): reboot(2) is root's alone. A refused call is said on
+   pax#272 (pax#265): reboot(2) is root's alone. A refused call is said on
    standard error as Linux's tools say it, measured black-box as uid 1000
-   (notes/px87/linux/reboot-as-user.log: Ubuntu 24.04's busybox-static
+   (pax#272's notes: Ubuntu 24.04's busybox-static
    1.36.1, `reboot -f` -> `reboot: Operation not permitted`, `poweroff -f`
    -> `poweroff: Operation not permitted`, each exit 1): the program's
    base name, `: `, strerror's text of the errno (EPERM, EINVAL and EFAULT
-   by name, any other `Unknown error`), and the program exits 1. px63's
+   by name, any other `Unknown error`), and the program exits 1. pax#132's
    version exited 1 saying nothing.
 
    Built by tools/mkdiskprobe: cc -nostdlib -static -no-pie, ET_EXEC

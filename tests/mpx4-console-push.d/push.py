@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx4-console-push.d/push.py — one boot of the console's push rows (px104).
+"""tests/mpx4-console-push.d/push.py — one boot of the console's push rows (pax#313).
 
     push.py --way names|https|ssh|live --images DIR --elf KERNEL.elf --tier T
             --leg L --accel A --out DIR
@@ -11,9 +11,9 @@ present.txt (the pieces the tree could build). Each boot gets its own
 initramfs and ISO under OUT, a secrets carrier and its fixtures; the session
 is typed by console.py, whose transcript is scrubbed before it is written.
 
-The secrets carrier (R-px104-3): a 0700 directory /dev/shm/px104-<nonce>/
+The secrets carrier: a 0700 directory /dev/shm/px104-<nonce>/
 (the work directory when there is no /dev/shm) holding d/name, d/token and
-d/key (0600) and secrets.img, an ext2 volume labelled px104-live made from
+d/key (0600) and secrets.img, an ext2 volume labelled pax#313-live made from
 d/ by mke2fs -d, given to QEMU read-only as a virtio disk; the image's
 /etc/fstab mounts it at /run/live. The session reads it only by redirection.
 Hermetic ways make fake secrets (a name, a token, an ssh key from
@@ -26,13 +26,13 @@ Ways and rows (each printed `PASS <row> …` or `FAIL <row> …` at column 0):
   names  igb, a static address with this host as its DNS server (10.0.2.2:53,
          tools/dns-fixture: github.com is 10.0.2.2, everything else
          NXDOMAIN; root), /etc/hosts naming hosts.test (the C library reads it
-       first, with no /etc/nsswitch.conf: measured, notes/px104/probes.txt):
+       first, with no /etc/nsswitch.conf: measured, pax#313's notes):
     N1 dgramopts' output byte-identical to the same binary's on this host;
     N2 gai github.com hosts.test nosuch.test 10.0.2.2: the fixture's
        address, /etc/hosts' address, EAI_NONAME, the literal; the fixture
        saw the guest's A and AAAA questions for github.com and none for
        hosts.test.
-    N3 (px127) the same four names through musl's resolver (gai-musl,
+    N3 (pax#362) the same four names through musl's resolver (gai-musl,
        user/net/gai.c linked static against musl, as a program `wolf
        build` makes on the box is): the same four answers; musl reads
        its answers with recvmsg(2).
@@ -68,7 +68,7 @@ Ways and rows (each printed `PASS <row> …` or `FAIL <row> …` at column 0):
          its authorized key the carrier's (a forced command records the
          command den sends and runs it in the fixture's root with git's
          services); the guest's ~/.ssh: the carrier's key, a config naming
-         Port, HostKeyAlias px104-fixture and both known_hosts files:
+         Port, HostKeyAlias pax#313-fixture and both known_hosts files:
     S0 from a console shell (ENV=/etc/shrc), den push over ssh sends git's
        own command: `git-receive-pack 'wolffe-lang/NAME.git'`;
     S8 ssh -o HostKeyAlias=github.com: the fixture's key against the image's
@@ -78,7 +78,7 @@ Ways and rows (each printed `PASS <row> …` or `FAIL <row> …` at column 0):
   live   the fixture on GitHub (PAX_LIVE_*): skipped by name without them,
          and refused unless this run's https and ssh ways (their canaries)
          passed first. igb on QEMU's user network with its DHCP and DNS; the
-         remote made by pelt's printf in .git/config (R-px104-3 (ii): the
+         remote made by pelt's printf in .git/config (the
          URL on no argv), for https (rows L1-L8) and then for ssh through
          burrow (rows M1-M8, each as its L row), in the one session:
     L1 den fetch; L2 den switch -c onto the default branch; L3 a commit,
@@ -385,7 +385,7 @@ def way_names(out, images, c):
         bad('N2', 'hosts.test was asked of DNS: /etc/hosts was not read first (%s)' % asked)
     else:
         ok('N2', 'github.com from the DNS fixture (%s), hosts.test from /etc/hosts alone, nosuch.test EAI_NONAME' % ', '.join(sorted(set(asked))))
-    # px127: musl's resolver, as an on-box build links it. Its questions go
+    # pax#362: musl's resolver, as an on-box build links it. Its questions go
     # to the same fixture after N2's, so N2's and N3's together ask
     # github.com's A at least twice, and neither asks hosts.test.
     got = (b.get('N3') or [None])[0]
@@ -419,7 +419,7 @@ def seed_repo(work, git, env, bare):
     return run([git, 'log', '--oneline'], env=env, cwd=src).stdout.decode().splitlines()
 
 
-# This host's git, each step ended at its bound by name (R-px104-16).
+# This host's git, each step ended at its bound by name.
 GIT_STEP_BOUND = 120
 
 
@@ -544,7 +544,7 @@ def hook(c, name, git, env, alias, pattern):
 
 
 
-# The https way's sampler (R-px104-14, R-px104-16): what the fixture's TLS
+# The https way's sampler: what the fixture's TLS
 # server (one openssl s_server, serving one connection at a time) and the
 # bridge's threads are doing, read from this host's /proc and ss twice a
 # second through the session by a thread of push.py's own (no hook, so the
@@ -701,8 +701,8 @@ def way_https(out, images, c, den_src, git):
         hooks = {'H-pushed': hook(c, 'H-pushed', git, genv, 'rows-https:', 'refs/heads/px104/pushed'),
                  'H-deleted': hook(c, 'H-deleted', git, genv, 'rows-https:', 'refs/heads/px104/*')}
         qemu = user_net()
-        # The fixture's state twice a second, through the whole session
-        # (R-px104-16): ss on its port, s_server's and the bridge's threads.
+        # The fixture's state twice a second, through the whole session:
+        # ss on its port, s_server's and the bridge's threads.
         snap = c / 'run' / 'fixture-snap'
         snap.parent.mkdir(mode=0o700, exist_ok=True)
         snap.write_text(FIXTURE_SNAP.format(port=port, spid=server.process.pid, ppid=os.getpid()))

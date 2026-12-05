@@ -1,4 +1,4 @@
-/* netstate — what a program sees of the network's configuration (px89):
+/* netstate — what a program sees of the network's configuration (pax#298):
    after SECS seconds (0: at once), the bytes of /etc/resolv.conf, one
    line of output per line of the file, or that it is absent or empty.
    The kernel's DHCP client writes the file; this reads it the way any

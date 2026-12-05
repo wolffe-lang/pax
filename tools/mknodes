@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mknodes — build px79's probe of the block device nodes, `nodes`
+# mknodes — build pax#168's probe of the block device nodes, `nodes`
 # (user/elf/nodes.c: stat of the nodes, /dev's block devices, /proc and
 # /sys's block files, the block ioctls, raw reads and writes, a sector
 # pattern, BLKRRPART and BLKPG, mount by node), a static x86-64 Linux
@@ -12,7 +12,7 @@
 # PT_INTERP, checked), its own tool so that a change to the probe reaches
 # only the suite that runs it (the CI map follows the tools a test
 # names). Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an
-# Ubuntu container on kasumi), never on kasumi's own (px10). Prints
+# Ubuntu container on the reference desktop), never on the reference desktop's own (pax#13). Prints
 # `nodes <sha256> <bytes>`. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

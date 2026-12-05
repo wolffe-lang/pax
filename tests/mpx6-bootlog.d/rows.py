@@ -1,4 +1,4 @@
-"""tests/mpx6-bootlog.d/rows.py — px118's rows (tests/mpx6-bootlog's header has each).
+"""tests/mpx6-bootlog.d/rows.py — pax#344's rows (tests/mpx6-bootlog's header has each).
 
     rows.py WORK KERNEL.elf FIRMWARE...
 
@@ -661,7 +661,7 @@ def rows_record(fw, cpio_rec):
     img.unlink()
 
 
-# The display shapes that gave a black hand-off in QEMU (notes/px118-boot-diagnosis.md
+# The display shapes that gave a black hand-off in QEMU (pax#344's notes
 # section 8), and one control: (row, what, Limine's resolution line or '', QEMU's display options,
 # what the marks line's framebuffer part must be (a regular expression), refused or not).
 SHAPES = {

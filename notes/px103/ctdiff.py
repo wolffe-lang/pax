@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ctdiff.py — px103: hold PAX's sudo's run of sudo-ct.sh to Ubuntu's.
+"""ctdiff.py — pax#311: hold PAX's sudo's run of sudo-ct.sh to Ubuntu's.
 
     ctdiff.py UBUNTU.txt PAX.txt [-v ROW...]
 
@@ -8,7 +8,7 @@ markers (a row is its name in its configuration group). A row is the same
 when its text is equal after the named normalisations:
   - the container's host name and sudo's hash and version line;
   - log lines' time stamps (`Mon DD HH:MM:SS`);
-  - (px106) where the row's shell's `Terminated` line falls: the script's
+  - (pax#324) where the row's shell's `Terminated` line falls: the script's
     standard error reaches the file through the container's own stream, so
     it lands before or after `--- stdout` by the reader's timing; it is
     counted, not placed;

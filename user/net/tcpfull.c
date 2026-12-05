@@ -1,4 +1,4 @@
-/* tcpfull — a listen queue that nobody empties (px23): a listener with
+/* tcpfull — a listen queue that nobody empties (pax#27): a listener with
    a backlog of 2 on 127.0.0.1 port 4060 and six clients, one after
    another, each giving up after one retransmitted SYN (TCP_SYNCNT 1).
    How many get in is the kernel's bound (Linux: three; PAX takes the
