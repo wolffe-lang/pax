@@ -252,6 +252,11 @@ then
 fi
 
 # --- the rows ---------------------------------------------------------------
+# grep reads a serial log through a process substitution, `grep -q PAT < <(serial_norm LOG)`, never
+# `serial_norm LOG | grep -q PAT`. Under pipefail that pipe fails when grep -q stops at its match while
+# sed still writes: a line that is there reads as missing, and a PANIC as absent (px35's shape, in
+# tests/mpx4-net). A long log makes it certain; a loaded host can trip it on a short one. The
+# substitution's status is not the check's.
 expect_class() { # REC CLASS REASON|- EXIT -> empty or why not
     local got
     got="$(vf "$1" class) $(vf "$1" reason) $(cat "$1.status" 2>/dev/null)"
@@ -283,7 +288,7 @@ why=
 for fw in $fws; do
     rec=$T/hello-$fw
     line=$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print("PAXQ v1 seed %s %s %s %s" % (r["nonce"], r["manifest_sha256"], r["task_sha256"], r["budget"]))' "$S/hello.img.seed.json" 2>/dev/null)
-    [ -n "$line" ] && serial_norm "$rec/serial.log" | grep -qxF "$line" || why+=" hello-$fw: no line '$line';"
+    [ -n "$line" ] && grep -qxF "$line" < <(serial_norm "$rec/serial.log") || why+=" hello-$fw: no line '$line';"
     why+=$(expect_class "$rec" TASK-PASSED - 0)
 done
 [ -z "$why" ] && pass QG-seed-bound "the seed line carries this take's nonce, seed manifest, task digest and budget ($fws)" \
@@ -292,7 +297,7 @@ done
 # QG-seed-refused
 why=$(expect_class "$T/tamper" NOT-RUN NOT-SEEDED 3)
 n=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["nonce"])' "$S/tamper.img.seed.json" 2>/dev/null)
-serial_norm "$T/tamper/serial.log" 2>/dev/null | grep -qx "PAXQ v1 refused $n seed-manifest" || why+=" no 'refused $n seed-manifest' line;"
+grep -qx "PAXQ v1 refused $n seed-manifest" < <(serial_norm "$T/tamper/serial.log" 2>/dev/null) || why+=" no 'refused $n seed-manifest' line;"
 [ -z "$why" ] && pass QG-seed-refused "a seed whose manifest lies is refused in the guest and judged NOT-RUN NOT-SEEDED" \
     || fail QG-seed-refused "${why% ;}"
 
@@ -316,7 +321,7 @@ s=$?
 [ "$s" = 2 ] && grep -q 'ELF' "$S/elf-in.log" || why+=" qual-disk took an ELF input (exit $s);"
 why+=$(expect_class "$T/elftask" NOT-RUN NOT-SEEDED 3)
 n=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["nonce"])' "$S/elftask.img.seed.json" 2>/dev/null)
-serial_norm "$T/elftask/serial.log" 2>/dev/null | grep -qx "PAXQ v1 refused $n task-not-script" || why+=" no 'refused $n task-not-script' line;"
+grep -qx "PAXQ v1 refused $n task-not-script" < <(serial_norm "$T/elftask/serial.log" 2>/dev/null) || why+=" no 'refused $n task-not-script' line;"
 [ -z "$why" ] && pass QG-seed-script "the task script runs from the read-only seed through /bin/sh; exec of a seed file is 126; an ELF is refused by qual-disk and by the runner" \
     || fail QG-seed-script "${why% ;}"
 
@@ -373,7 +378,7 @@ for fw in $fws; do
     rec=$T/hello-$fw
     why+=$(expect_class "$rec" TASK-PASSED - 0)
     [ "$(vf "$rec" out_image.clean)" = True ] || why+=" hello-$fw: the results disk is not marked clean;"
-    serial_norm "$rec/serial.log" 2>/dev/null | grep -q '^PANIC' && why+=" hello-$fw: a PANIC line;"
+    grep -q '^PANIC' < <(serial_norm "$rec/serial.log" 2>/dev/null) && why+=" hello-$fw: a PANIC line;"
 done
 if [ "$tcgleg" = 1 ]; then
     legs+=' tcg'
