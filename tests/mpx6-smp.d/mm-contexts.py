@@ -134,6 +134,13 @@ def selftest():
     fs,ds=exec_decl(main);result=judge(fs,ds);assert not result[1] and result[0]==collect(fs)
     for marker in proof['MAIN_ORDER']+('else if mw != 0',):
         fs,ds=exec_decl(main.replace(marker,'missing',1));assert any('exec' in why for why in judge(fs,ds)[1]),marker
+    mask='if size != 8\nsched.mm_restart()\nsigprocmask_held(how, set, oldset)\nsched.mm_give(w, saved)\nsched.masks_changed()'
+    def mask_decl(code):
+        fs={('signal','sigprocmask'):('kernel/signal/signal.lu',1,[(1,'pub fn sigprocmask() {'),(2,code),(3,'}')])}
+        ds={k:{**v,'class':'a','boundary':'pre-effect restart and release before notification'} for k,v in collect(fs).items()}
+        return fs,ds
+    fs,ds=mask_decl(mask);assert not judge(fs,ds)[1]
+    fs,ds=mask_decl(mask.replace('sched.mm_restart()','sched.mm_take(0)'));assert any('sigmask' in w for w in judge(fs,ds)[1])
     print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
 
 if __name__=='__main__':
