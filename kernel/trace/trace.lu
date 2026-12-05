@@ -246,7 +246,6 @@ pub fn call(req: u64, pid: u64, addr: u64, data: u64) -> u64 {
             log.end()
             return EIO
         }
-        if !files.may_trace_mode(sched.proc_area(sched.self_slot()), sched.proc_area(target), true) { return EPERM }
         sched.trace_bind(target, seized, if seized { data } else { 0 }, cred.privileged(sched.proc_area(sched.self_slot())))
         if !seized {
             // Measured ATTACH stop: SI_KERNEL, zero pid/uid union.
