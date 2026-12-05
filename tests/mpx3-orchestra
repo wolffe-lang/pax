@@ -298,7 +298,7 @@ for leg in $legs; do
                 # runner's load can only move by breaking real time. The
                 # cost is wall time under TCG (the guest's clock is the
                 # host's), so it moves with the runner's load: 9.5-11.3%
-                # (long) and 26.8-30.7% (wide) on kasumi, 52% (wide) on
+                # (long) and 26.8-30.7% (wide) on the reference desktop, 52% (wide) on
                 # a loaded CI runner (38208203649); it is recorded and
                 # bounded only by real time itself, 100%, twice the worst
                 # seen.
@@ -323,7 +323,7 @@ for leg in $legs; do
                 pct=$(printf '%s' "$cost" | sed -n 's/.*, \([0-9]*\)\.[0-9]% of real time.*/\1/p')
                 [ "${v:-0}" -ge 16 ] || why+=" ${v:-0} voices;"
                 # as long/wide: the gate is 0 underruns; the wall-time cost
-                # (5.1-7.0% kasumi, 8.6% CI) is bounded by real time only
+                # (5.1-7.0% the reference desktop, 8.6% CI) is bounded by real time only
                 [ -n "$pct" ] && [ "$pct" -lt 100 ] || why+=" ${pct:-?}% of real time;"
                 un=$(grep -m1 -E '^sound: [0-9]+ opens' "$norm" | sed -n 's/.*, \([0-9]*\) underruns,.*/\1/p')
                 [ "${un:-x}" = 0 ] || why+=" ${un:-no} underruns;"

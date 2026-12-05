@@ -140,13 +140,13 @@ job log's timestamps. A phase's floor is its peak over the runs. Seconds:
 | 44050111188 | all | 52 | 4928 (3529) | 234 | 316 | 77 | 767 |
 
 The phases sum to 6808 s at their peaks. A big row's floor is its whole
-kasumi wall time scaled by 1.669, the larger runner/kasumi ratio of the
+wall time on the reference desktop scaled by 1.669, the larger runner/desktop ratio of the
 same smoke installs in run 40817980461 (I-install-yes-vdc: 43.80 s on the
-runner against 26.24 s on kasumi), or its peak on the runner, whichever is
+runner against 26.24 s on the reference desktop), or its peak on the runner, whichever is
 larger. The runners have finished both since 2026-11-17:
 
-- 500 GB: 262 s on kasumi, 438 s scaled; 241 s to 449 s on the runner;
-- 4 TB: 1655 s on kasumi, 2763 s scaled; 1553 s to 3077 s on the runner.
+- 500 GB: 262 s on the reference desktop, 438 s scaled; 241 s to 449 s on the runner;
+- 4 TB: 1655 s on the reference desktop, 2763 s scaled; 1553 s to 3077 s on the runner.
 
 The all tier also runs the serial-less install, a step of its own: 79 s to
 122 s.

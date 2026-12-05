@@ -48,7 +48,7 @@
 #            through /dev/tty0 and through /dev/console, and pelt's `>`
 #            to each, all refused (devtmpfs's modes: tty0 0620 root:tty,
 #            console 0600; px45). Held to real root's Linux, recorded:
-#            kasumi's kernel under QEMU, the same archive as its root,
+#            the reference desktop's kernel under QEMU, the same archive as its root,
 #            the session typed on a pseudo-terminal by notes/px46/vmtty.c
 #            (notes/px47/linux-vm.sh; tests/mpx3-speaker.d/linux/
 #            beep-user.tty, vm-beep-user.meta), both sides normalised as
@@ -97,7 +97,7 @@
 #      2% (each hold is quantised to the 10 ms tick; measured +1.1%);
 #      and the capture sounds it within 5% (QEMU 11.1's `wav` backend
 #      renders about 3% less than the guest's ticks count, measured
-#      under TCG on kasumi and under KVM on hasu alike).
+#      under TCG on the reference desktop and under KVM on the KVM host alike).
 #   K7 beep (beep; px21a): Ubuntu's beep, unmodified source, opens
 #      `/dev/tty0` and then `/dev/console` write-only and asks
 #      KIOCSOUND: the kernel's timeline holds exactly two tones, counts
@@ -126,7 +126,7 @@
 #      difference: a tick between the two made the sleep a tick longer,
 #      and on PAX, where a sleep ends the tick after its target, that
 #      put a tone on the next tone's time and the next was held 0
-#      ticks (K8 on three CI runs; 9 of 600 plays on kasumi, 45 of 600
+#      ticks (K8 on three CI runs; 9 of 600 plays on the reference desktop, 45 of 600
 #      under load, against 1 and 1 with the sleep absolute: notes/px41).
 #      Needs Linux and strace: SKIPPED LOUDLY without them unless
 #      PAX_REQUIRE_STRACE=1 (CI sets it), when it is a failure.

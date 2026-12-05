@@ -5,7 +5,7 @@
 # BLKPG, /proc/partitions and /sys's block files, mount(2) and
 # /etc/fstab by node, and up to three disks named vda, vdb, vdc in PCI
 # slot order, each held to the Linux guest (Linux 7.3.0 on QEMU,
-# kasumi's installed kernel: tools/linux-nodes) running the same
+# the reference desktop's installed kernel: tools/linux-nodes) running the same
 # programs on the same disks.
 #
 #   tests/mpx6-nodes [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]]
@@ -44,7 +44,7 @@
 # (the fstab session after a mount(2) of /dev/vdb2 at /mnt, the guest's
 # init being a shell, not PAX's kernel); its lines are the reference.
 # Where this host's kernel cannot be read (the CI runner's is root's) the
-# reference is the one recorded on kasumi (tests/mpx6-nodes.d/linux/,
+# reference is the one recorded on the reference desktop (tests/mpx6-nodes.d/linux/,
 # `--record` writes it), said loudly; PAX_LINUX=live insists on a live
 # one. pax#241 (px78):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a

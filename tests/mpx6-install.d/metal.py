@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px78: the whole install path in QEMU shaped like kasumi (contract item 5).
+"""px78: the whole install path in QEMU shaped like the reference desktop (contract item 5).
 
     metal.py REPO INPUTS WORK [build | run]
 
@@ -10,9 +10,9 @@ a container engine); `run` takes WORK/stick.img as built and runs the rest,
 for a host where the engine and QEMU live apart (a lane's container);
 neither (CI) does both in one run.
 
-The machine: q35, OVMF with a fresh variable store, -serial none (kasumi has
+The machine: q35, OVMF with a fresh variable store, -serial none (the reference desktop has
 no COM port), one xHCI controller with the boot stick (usb-storage,
-removable) and the keyboard (usb-kbd) on it, as kasumi's 00:14.0 carries
+removable) and the keyboard (usb-kbd) on it, as the reference desktop's 00:14.0 carries
 both; an NVMe disk standing in for the CachyOS root (a foreign GPT and
 data); q35's AHCI controller with three SATA disks: the "870 EVO 4TB"
 Steam library, the "SanDisk 512G", and the install target, a sparse
@@ -45,7 +45,7 @@ table by sgdisk -v and its ESP by fsck.fat -n.
 Results: WORK/result.json (the wall times, the witnesses' sha256s).
 Exit 0 with PASS lines, 1 with a FAIL line naming the row.
 
-px86, the used disk: PAX_METAL_TARGET=860 makes the target kasumi's own
+px86, the used disk: PAX_METAL_TARGET=860 makes the target the reference desktop's own
 SSD as the maintainer's inventory read it (ide-hd "Samsung SSD 860 EVO
 1TB", 1,000,204,886,016 bytes, which PAX and Linux show as "Samsung SSD
 860"); PAX_METAL_USED=fat32|ext4 lays an older install on it first
@@ -230,7 +230,7 @@ def esp_range(img):
 # --- the disks --------------------------------------------------------------
 
 TARGET = {'model': 'Samsung SSD 870 EVO 500GB', 'serial': 'PX78-TARGET-0001', 'bytes': 500107862016, 'size': '500.1 GB'}
-# px86: kasumi's own target, the 860 (pax-install --inventory on metal, 2026-10-31: 1 TB, two old partitions).
+# px86: the reference desktop's own target, the 860 (pax-install --inventory on metal, 2026-10-31: 1 TB, two old partitions).
 SHAPES = {'870': TARGET, '860': {'model': 'Samsung SSD 860 EVO 1TB', 'serial': 'PX86-USED-0001', 'bytes': 1000204886016, 'size': '1.0 TB'}}
 TARGET = dict(SHAPES[os.environ.get('PAX_METAL_TARGET', '870')])
 TARGET['serial'] = os.environ.get('PAX_METAL_TARGET_SERIAL', TARGET['serial'])
@@ -493,7 +493,7 @@ def accel():
 def qemu_args(d, vars_fd, stick):
     code = os.environ.get('PAX_OVMF_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd')
     # PAX_METAL_SERIAL=DIR gives the machine a COM1 logging to DIR/com1-
-    # stick.log or com1-disk.log: a debugging aid that changes kasumi's
+    # stick.log or com1-disk.log: a debugging aid that changes the reference desktop's
     # shape (it has no COM port), so the leg says so; CI never sets it.
     serial = os.environ.get('PAX_METAL_SERIAL')
     com1 = f'file:{serial}/com1-{"stick" if stick else "disk"}.log' if serial else 'none'
@@ -517,7 +517,7 @@ def qemu_args(d, vars_fd, stick):
           '-drive', f'file={d/"target.img"},if=none,id=sc,format=raw,discard=unmap,detect-zeroes=unmap',
           '-device', f'ide-hd,bus=ide.2,drive=sc,model={TARGET["model"]},serial={TARGET["serial"]}'
           # With the stick gone, the target is the firmware boot menu's
-          # choice (F8 on kasumi; QEMU's boot order here, bootindex 0): the
+          # choice (F8 on the reference desktop; QEMU's boot order here, bootindex 0): the
           # firmware makes the option for the device and boots its
           # removable-media path; PAX writes no boot entry. Left to itself
           # with boot 1's variable store, OVMF went to its UEFI shell

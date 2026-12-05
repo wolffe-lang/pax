@@ -9,10 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "tests/mpx5-wolf.d/rows.py"
 
-# px65: the sessions are the PAX side of kasumi's mpx5-wolf run at the
+# px65: the sessions are the PAX side of the reference desktop's mpx5-wolf run at the
 # 0.2.35 pin (the version line the witness reads from user/wolf.pin).
 # px92: the pin moved to 0.2.36, so the sessions are the PAX side of
-# tests/mpx5-wolf at that pin (notes/px92/satoyama/rec.sh): a pin move
+# tests/mpx5-wolf at that pin (pax#289's recording script): a pin move
 # moves the witness and these recordings with it. px123: the pin moved to
 # 0.2.39; the sessions are the PAX side of tests/mpx5-wolf at that pin, cut
 # as px92's rec.sh cuts them (notes/px123/wolf-pax-{root,user}.tty).

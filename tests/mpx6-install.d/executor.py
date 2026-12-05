@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='executor-') as tmp:
         print('PASS I-external-'+status+': status/diagnostic checked and phase persisted; argv literal')
 
 # px86: the zero phases, each alone and then all four, on a sparse file the
-# size of the 512 MiB rig's target and of kasumi's 860: every byte of a
+# size of the 512 MiB rig's target and of the reference desktop's 860: every byte of a
 # patterned image outside the phase's ranges and the log reservation keeps
 # its pattern, every byte inside reads zero, nothing is written outside the
 # patterned regions but the ranges, and the log holds the phase's records

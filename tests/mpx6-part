@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/mpx6-part — the partition table, partitions as disks, and a disk
 # that boots (px66, P4 toward P6): kernel/block's GPT and MBR reading
-# and its windows, held to the Linux guest (Linux 7.2.8 on QEMU, kasumi's:
+# and its windows, held to the Linux guest (Linux 7.2.8 on QEMU, the reference desktop's:
 # tools/linux-part) on the same images; kernel/fstab's spellings; the
 # ext2 clean flag; and one GPT disk (tools/mkdisk --gpt) booted with no
 # CD-ROM under SeaBIOS and OVMF.
@@ -74,7 +74,7 @@
 # The Linux side (`--only linux`, or with the build): tools/linux-part on
 # each fixture (badprimary also with `gpt`, fourk with 4096-byte blocks)
 # and on the boot disk. Where this host's kernel cannot be read (the CI
-# runner's is root's) the reference is the record made on kasumi
+# runner's is root's) the reference is the record made on the reference desktop
 # (tests/mpx6-part.d/linux/, `--record` writes it), said loudly;
 # PAX_LINUX=live insists on a live one. pax#241 (px78):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a

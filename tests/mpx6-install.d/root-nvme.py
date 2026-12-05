@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """px78: the running root refused when the install allow-list names it, on
 NVMe. The smoke install's disk (log-last.img) is booted alone as an NVMe
-namespace, standing in for kasumi's CachyOS root: a list naming that disk
+namespace, standing in for the reference desktop's CachyOS root: a list naming that disk
 by its model and serial is written, then `pax-install --check` and a
 `--dry-run` at it must refuse it as the running root, before the list is
 read (px78-plant-root lets the list win and turns this row red).

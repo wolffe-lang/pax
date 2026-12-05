@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-firmware.d/stall — F8, kasumi's shape (UEFI, 3840x2160, no
+# tests/mpx6-firmware.d/stall — F8, the reference desktop's shape (UEFI, 3840x2160, no
 # COM1, no PIT, the NEC xHCI on MSI behind a high BAR, the transcript read
 # from PAX's memory), run N times under a forced vCPU stall (px85: pax#260
 # and pax#261, the two stall-sensitive checks that reddened trunk 8495bdc0).
@@ -29,7 +29,7 @@
 # One run per CPU at once; N runs take ceil(N / CPUs) rounds. --no-load
 # runs the same pinning without the busy processes (the control).
 # --external DESC runs it without them too, under a load applied from
-# outside the container (px85's freeze: notes/px85/hasu/freeze.sh pauses
+# outside the container (pax#267's freeze script pauses
 # the whole container with podman's cgroup freezer, as a hypervisor
 # deschedules a runner: the guest, QEMU's main loop and the harness all
 # stop while the host's clock runs); DESC names it in the log. OUT/rounds.started

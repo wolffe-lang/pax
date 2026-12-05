@@ -2,7 +2,7 @@
 # tests/mpx6-ext2 — the file system on the disk (px63, M-PX4's storage
 # half): kernel/ext2 read and written through kernel/tree's second store,
 # mounted by kernel/fstab, held to Linux's ext2 (the ext4 driver of
-# Linux 7.2.8, kasumi's, on QEMU: tools/linux-blk) and to e2fsprogs'
+# Linux 7.2.8, the reference desktop's, on QEMU: tools/linux-blk) and to e2fsprogs'
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
 #   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only linux --images DIR [--record]]
@@ -36,7 +36,7 @@
 # copy of the write disk, with the same programs; its session lines and
 # the write disk's tree (tools/e2tree) are the reference. Where this
 # host's kernel cannot be read (the CI runner's is root's) the reference
-# is the one recorded on kasumi (tests/mpx6-ext2.d/linux/, `--record`
+# is the one recorded on the reference desktop (tests/mpx6-ext2.d/linux/, `--record`
 # writes it), said loudly; PAX_LINUX=live insists on a live one. pax#241 (px78):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a
 # guest that left no log is a named failure.

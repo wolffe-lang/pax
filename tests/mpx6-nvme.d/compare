@@ -9,8 +9,8 @@
 #           block layer) and PAX refuses by name: PAX's line must be
 #           `-25 ENOTTY` with the buffer untouched (docs/CENSUS.md);
 #   mounts  the guest's ext2 module's own mount options after
-#           `rw,relatime` (`errors=continue,user_xattr,acl`: hasu's NixOS
-#           kernel mounts ext2 with ext2.ko, where kasumi's ext4 serves it
+#           `rw,relatime` (`errors=continue,user_xattr,acl`: the KVM host's NixOS
+#           kernel mounts ext2 with ext2.ko, where the reference desktop's ext4 serves it
 #           and says `rw,relatime` alone, as PAX does) left out;
 #   NAME~   a section whose name ends in `~` holds the devices on major
 #           259 whose minors the guest gives in the order its probes

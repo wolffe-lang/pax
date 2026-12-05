@@ -123,7 +123,7 @@ echo 'PASS A10-HBA-reset: optional HR and the default per-port initialization bo
 # px78 (pax#240): a SATA controller in RAID mode is named and attached by
 # nothing. QEMU cannot present Intel's RST, so the class check is the
 # ahci-check unit row over synthetic configuration bytes and the line
-# kasumi's 00:17.0 would print; the scan itself meets a RAID bus
+# the reference desktop's 00:17.0 would print; the scan itself meets a RAID bus
 # controller QEMU does have (LSI's MegaRAID, class 01.04) beside a SATA disk.
 grep -x "ahci-check: the reference desktop's 00:17.0 in RAID mode reads: AHCI: Intel RST/RAID mode at 00:17.0: switch the firmware to AHCI" "$E/reset.norm" \
     || { echo 'FAIL A15-RST: the RST line over synthetic configuration bytes'; exit 1; }
@@ -139,7 +139,7 @@ echo 'PASS A15-RST: RAID class 01.04 named and not attached (Intel RST by its li
 # R-px75b-7, narrowed at px76's merge: every AHCI wait is a deadline on
 # kernel/clock (the HPET, else the ACPI PM timer, else the PIT read back).
 # On a machine whose 8254 does not count (QEMU's pit=off here; px76's
-# contract: kasumi's PCH can gate it) the clock is the HPET, so the disk is
+# contract: the reference desktop's PCH can gate it) the clock is the HPET, so the disk is
 # driven and named, nothing is refused, and the boot goes on to the session.
 make_session nopit $'echo AHCI-ROW-END'
 # Its own boot, not pax_row's: a wait that never ends must fail this row by

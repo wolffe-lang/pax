@@ -2,7 +2,7 @@
 # tests/mpx6-nvme — NVMe, the desktops' disks (px75, P6): kernel/nvme
 # behind kernel/block, its names and numbers, its bytes, its errors, its
 # boot lines, `/etc/fstab` and `/` on it, each held to the Linux guest
-# (hasu's installed Linux 7.2.4 on QEMU: tools/linux-nodes --nvme)
+# (the KVM host's installed Linux 7.2.4 on QEMU: tools/linux-nodes --nvme)
 # running the same programs on the same disks.
 #
 #   tests/mpx6-nvme [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]]
@@ -39,7 +39,7 @@
 # disks with the same programs (fstab after the guest's own mount(2) of
 # /dev/nvme0n1p2 at /mnt), and the sha256 of each NVMe image it left. Where
 # this host's kernel cannot be read (the CI runner's is root's), the
-# reference is the one recorded on hasu (tests/mpx6-nvme.d/linux/,
+# reference is the one recorded on the KVM host (tests/mpx6-nvme.d/linux/,
 # `--record` writes it), said loudly; PAX_LINUX=live insists on a live
 # one. pax#241 (px78):
 # PAX_LINUX=recorded takes the record whatever kernel is readable, and a
@@ -91,7 +91,7 @@
 #       PAX's and the guest's, as numbers (no bar).
 #   V10 /etc/fstab by PARTUUID= on nvme0n1p2: the fstab line, /proc/mounts
 #       (the guest's ext2 module's own options, `errors=continue,user_xattr,
-#       acl`, folded: hasu's kernel mounts ext2 with ext2.ko, kasumi's and
+#       acl`, folded: the KVM host's kernel mounts ext2 with ext2.ko, the reference desktop's and
 #       PAX's say `rw,relatime` alone) and the tree the guest's.
 #   V11 `/` on NVMe: the disk boots from the NVMe controller, `/` is
 #       nvme0n1p2 (the kernel's `root: PARTUUID=… (nvme0n1p2) on /: ext3`;

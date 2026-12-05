@@ -859,14 +859,14 @@ expect("P2 the games' keys reach the games suite (and every reader of user/conso
 expect("P2 the font row's sources reach the console's suites and the games'",
        plan(["font/extent.txt", "font/pax-extra.bdf"], **pr), "pr", None,
        has=["mpx6-games", "mpx3-screen", "mpx5-screen", "mpx5-yew"], lacks=["mpx2-heap", "census"])
-# px78: the kasumi leg (mpx6-desktop) runs the stick, the installer,
-# the disk tools and the kasumi-shaped disks of each row above; its own
+# px78: the desktop leg (mpx6-desktop) runs the stick, the installer,
+# the disk tools and the desktop-shaped disks of each row above; its own
 # files and USB mass storage select it, the disk tools beside it.
-expect("P2 the kasumi leg's own script selects it alone, not the firmware suite's metal scripts (px78)",
+expect("P2 the desktop leg's own script selects it alone, not the firmware suite's metal scripts (px78)",
        plan(["tests/mpx6-desktop"], **pr), "pr", ["mpx6-desktop"])
-expect("P2 USB mass storage reaches the kasumi leg and every suite whose USB session drives a disk (px78)",
+expect("P2 USB mass storage reaches the desktop leg and every suite whose USB session drives a disk (px78)",
        plan(["kernel/usb_storage/usb_storage.lu"], **pr), "pr", ["mpx6-desktop", "mpx6-usb", "mpx6-firmware"])
-expect("P2 the kasumi leg's driver runs with the installer's suites (px78)",
+expect("P2 the desktop leg's driver runs with the installer's suites (px78)",
        plan(["tests/mpx6-install.d/metal.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-desktop"])
 expect("P2 installer fixtures reach their gate only",
        plan(["tests/mpx6-install", "tests/mpx6-install.d/gap.py"], **pr), "pr", ["mpx6-install", "mpx6-ahci", "mpx6-desktop"])

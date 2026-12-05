@@ -1561,7 +1561,7 @@ elif a.kind == 'stop-late':
     # its kill, with the counted fact; SMP-STOP-SEAM, /proc's state letter and wait4(WNOHANG|WUNTRACED) inside the
     # window (`T` and 0: decided, not yet told; Linux shows the same pair, 883 of 2000 in the pool's reading); and
     # SMP-STOP-CONT, a SIGCONT inside the window telling the parent nothing (no SIGCHLD, nothing for waitid), as Linux
-    # told nothing in 2000 of 2000 back-to-back rounds (from-hasu/p616/stopcont.out, variant A)
+    # told nothing in 2000 of 2000 back-to-back rounds (a take's stopcont.out on the KVM host, variant A)
     word = re.search(r'^testwords: pax\.stoplate=(\d+) ms', text, re.M)
     late = int(word[1]) * 1000 if word else 20000
     sig = lines('SMP-SIGNAL')

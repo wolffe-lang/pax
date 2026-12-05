@@ -4,7 +4,7 @@
 #
 #   tests/mpx6-triage [--tier native|release] [--firmware bios|uefi|both]
 #
-# kasumi reset the moment Limine handed it the px77b stick's kernel; the
+# The reference desktop reset the moment Limine handed it the px77b stick's kernel; the
 # triage stick (pax-triage-fedb6f5f) booted it to `login:`. Each leg is
 # kernel/kmain_console with an initramfs whose /etc/pax-run holds no
 # command, so the boot runs every box (1 to 26) and halts; Limine's
@@ -34,7 +34,7 @@
 #   T7 the bisection words: `nomce` leaves CR4.MCE clear, `nodraw` never
 #      switches CR3 to draw, `fullh` gives the console the whole height;
 #      each boots to box 26.
-#   T8 (UEFI) kasumi's shape: no COM1 (--no-serial), no PIT, OVMF's
+#   T8 (UEFI) the reference desktop's shape: no COM1 (--no-serial), no PIT, OVMF's
 #      64-bit window (--high-bar), 2560x1440: `triage` boots to box 26.
 # PAX_TRIAGE_TIER and PAX_TRIAGE_FIRMWARE stand in for the flags.
 set -euo pipefail

@@ -3,12 +3,12 @@
 
     upgrade.py REPO WORK OLD_STICK NEW_STICK [ROWS]
 
-OLD_STICK is a staged install stick (pax-install-kasumi-9c88ec8a.img, its
+OLD_STICK is a staged install stick (the 9c88ec8a install image, its
 line naming the target already); NEW_STICK the upgrade stick built from
 the head (the dev variant, R-px93-D; its line written the same). Both are
 copied into WORK first and never written. PAX_UPGRADE_SERIAL is the
 target's serial (the one both lists name). The machine is metal.py's
-kasumi: q35, OVMF, no serial port, the stick and the USB keyboard on one
+the reference desktop: q35, OVMF, no serial port, the stick and the USB keyboard on one
 xHCI, an NVMe and two SATA disks that are never targets (their allocated
 extents hashed before and after every boot), and the target, an ide-hd
 "Samsung SSD 860 EVO 1TB" of 1,000,204,886,016 sparse bytes. Screens are
@@ -183,7 +183,7 @@ def symbols(elf):
     return {p[2]: int(p[0], 16) for p in (l.split() for l in out.splitlines()) if len(p) == 3}
 
 
-# --- the disks (metal.py's kasumi, px86's 860) ---------------------------------
+# --- the disks (metal.py's reference desktop, px86's 860) ---------------------------------
 
 TARGET = {'model': 'Samsung SSD 860 EVO 1TB', 'serial': SERIAL, 'bytes': 1000204886016, 'size': '1.0 TB'}
 TARGET_MODEL = TARGET['model'][:16].rstrip()

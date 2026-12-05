@@ -96,7 +96,7 @@
 # Linux's init has neither), as the probe and the shell are on Linux on
 # a pseudo-terminal.
 #
-# **The Linux sides.** Real root: kasumi's own kernel image under QEMU
+# **The Linux sides.** Real root: the reference desktop's own kernel image under QEMU
 # with notes/px48/vmjob.c as pid 1 running each program on a fresh
 # pseudo-terminal as its session leader (notes/px48/linux-vm.sh),
 # recorded and committed (tests/mpx5-jobs.d/linux/*.tty, vm-*.meta):
@@ -131,7 +131,7 @@
 #      the host's and left out of the container's comparisons, named; J1
 #      holds them to real root's recording all the same; px50: fds-user's
 #      zombie row is the host kernel's — a zombie's fd/ is its own ids on
-#      Linux 7.2.8, the recordings' and kasumi's, and root's, so -EACCES
+#      Linux 7.2.8, the recordings' and the reference desktop's, and root's, so -EACCES
 #      to the user, under the CI runner's kernel (run 39076252598) — and
 #      is left out of the container's comparisons; J8 holds it to real
 #      root's recording).
@@ -195,7 +195,7 @@
 #      139 and 162 (timeout dead of its command's SEGV and RTMIN), signal
 #      0's words. A host whose kernel.core_pattern pipes cores to a
 #      program dumps one whatever RLIMIT_CORE says (core(5); s246, bu28:
-#      kasumi's and CI's runner's), so in the container timeout's
+#      the reference desktop's and CI's runner's), so in the container timeout's
 #      command carries the core bit and timeout says `the monitored
 #      command dumped core`; there that line is the host's, left out of
 #      the container's comparisons (named). Real root's guest (pid 1's
@@ -752,14 +752,14 @@ fi
 lx=$images/linux
 
 # px49: a container's user is refused TIOCSTI only where its host says
-# dev.tty.legacy_tiocsti 0 (kasumi's, and the recordings' guest: -EIO);
+# dev.tty.legacy_tiocsti 0 (the reference desktop's, and the recordings' guest: -EIO);
 # a host that says 1 lets a user put a byte in its own terminal. On such
 # a host the container's TIOCSTI rows are its host's, left out (named)
 # where gaps-user is held to the container.
 STI=$(cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null || echo 0)
 # px53: a host whose kernel.core_pattern pipes cores to a program dumps
 # one at every end by a core signal whatever RLIMIT_CORE says (core(5);
-# s246 and bu28 measured kasumi's and CI's runner's), so its container's
+# s246 and bu28 measured the reference desktop's and CI's runner's), so its container's
 # wait4 statuses carry the core bit: timeout's `dumped core` line and
 # sigwolf's `C:` rows are that host's there, left out (named).
 PIPED=0

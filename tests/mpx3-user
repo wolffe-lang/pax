@@ -27,8 +27,8 @@
 #      SS 0x1b in ring 3 with the privilege bits in the base itself, as
 #      some processors do not force them on SYSRET (pax#340); FMASK
 #      clears TF IF DF NT AC). SMEP and SMAP are
-#      required on: CI's and kasumi's TCG `-cpu max` emulate both and
-#      hasu's KVM passes the host's.
+#      required on: CI's and the reference desktop's TCG `-cpu max` emulate both and
+#      the KVM host's KVM passes the host's.
 #   U2 hello: its address space line,
 #        user: hello pid <p> cr3 0x<c> code 0x0000000000400000 1 pages r-x, stack 0x00007fffffffb000 to 0x00007ffffffff000 rw- nx, guard 0x00007fffffffa000, kernel half <k> of <k> entries shared
 #      (k >= 4: the HHDM, the image, the APIC page and the thread

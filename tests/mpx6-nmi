@@ -3,12 +3,12 @@
 #
 #   tests/mpx6-nmi [--tier native|release] [--firmware bios|uefi|both]
 #
-# kasumi reset at boot once in two plain boots of the same stick, and
+# The reference desktop reset at boot once in two plain boots of the same stick, and
 # never under `triage`, whose first act loads an IDT. Limine hands over
 # with an empty IDT and CR4.MCE clear (docs/BOOT.md clause 7), so until
 # PAX loaded its own tables an NMI or an exception was a triple fault and
 # a machine check a shutdown: a reset with nothing on the screen, and on
-# kasumi that window held 337 console lines scrolled through the GPU's
+# the reference desktop that window held 337 console lines scrolled through the GPU's
 # BAR. kernel/interrupts' `early` now loads the tables and sets CR4.MCE as
 # kmain_console's first act; the NMI's gate is on IST2 and logged and
 # survived, the machine check's on IST3 and a named panic with its banks.

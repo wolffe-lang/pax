@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/mpx6-firmware — the firmware's machine as it is, not as QEMU draws
-# it (px76: kasumi has no serial port, may gate its 8254, gives its xHCI
+# it (px76: the reference desktop has no serial port, may gate its 8254, gives its xHCI
 # MSI x8 and no legacy line with BAR0 above 4 GiB, and a GOP mode Limine
 # hands over as it finds it).
 #
@@ -35,7 +35,7 @@
 #      18 rows on root, hub and nested, each boot's line `xhci 1: ports 8
 #      MSI vector 80 …` or `… INTx <line> …`; px109: and its mouse
 #      session's rows (two mice and a tablet beside the keyboard).
-#   F8 kasumi's shape (UEFI, R-px76-6): no COM1, no PIT, the xHCI on MSI
+#   F8 the reference desktop's shape (UEFI, R-px76-6): no COM1, no PIT, the xHCI on MSI
 #      only with BAR0 above 4 GiB (--high-bar), a 3840x2160 GOP: the
 #      console's 18 USB rows, the transcript read from PAX's memory
 #      (tools/usb-session --no-serial), the clock the HPET, BAR0 >= 4 GiB,
@@ -49,7 +49,7 @@
 #      q35 its boot line is left unfinished, glued to the kernel's first).
 #   F10 the metal triage (tests/mpx6-triage, px77d): `triage`'s boxes,
 #      stop and fault screens, its IDT (a fault drawn, not a reset), its
-#      CR4.MCE, the bisection words and a kasumi-shaped boot, per firmware;
+#      CR4.MCE, the bisection words and a desktop-shaped boot, per firmware;
 #      without `triage` the boot unchanged, line for line.
 #   F11 an NMI or a machine check anywhere in the boot (tests/mpx6-nmi,
 #      px77d): kmain_console's first act loads PAX's IDT and sets CR4.MCE,
@@ -140,7 +140,7 @@ for t in $tiers; do
         reuse=(--images "$images")
     done
 
-    # F8: kasumi's shape. First where OVMF puts the BARs (F6's witness,
+    # F8: the reference desktop's shape. First where OVMF puts the BARs (F6's witness,
     # an NVMe controller beside the NEC xHCI), then the probe's image
     # again, at 3840x2160.
     k=$PAX_BUILD/desktop
@@ -197,7 +197,7 @@ PY
                 # SeaBIOS leaves its boot line unfinished on a PIT-less q35
                 # (`Booting from DVD/CD..` and no newline), gluing the
                 # kernel's first line to it: a PIT-less PC is a UEFI one
-                # (kasumi is), so BIOS takes the HPET-less machine alone.
+                # (the reference desktop is), so BIOS takes the HPET-less machine alone.
                 variants='hpet pit both'
                 [ "$f" = uefi ] || variants=hpet
                 for clocks in $variants; do

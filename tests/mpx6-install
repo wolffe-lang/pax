@@ -55,7 +55,7 @@ case $only in
         python3 -I "$PAX_ROOT/tests/mpx6-install.d/inventory.py" "$PAX_ROOT" "$work/inventory" "$work/bin" "$kernel"
         exit ;;
     noserial)
-        # px76: the installer's flow with no serial port, as on kasumi: the
+        # px76: the installer's flow with no serial port, as on the reference desktop: the
         # unattended install (the `no` games case onto vdb) on UEFI with
         # QEMU's -serial none, its transcript PAX's own, read from its
         # memory (tools/qemu-halt --no-serial); the target verified, its gap
@@ -75,7 +75,7 @@ case $only in
         say 'mpx6-install: PASS I-noserial: the unattended install with no serial port, its transcript from PAX memory, the target verified and booted'
         exit ;;
     metal)
-        # px78: the whole path in QEMU shaped like kasumi (the full and all
+        # px78: the whole path in QEMU shaped like the reference desktop (the full and all
         # tiers): the live stick built and booted under OVMF with no serial
         # port, the install through the USB keyboard to the one disk on the
         # stick's allow-list, the stick removed, the disk booted alone; the

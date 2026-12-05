@@ -298,7 +298,7 @@ grab() { serial_norm "$1" | sed -n "s/^$2\$/\\1/p" | tail -n 1; }
 # pipefail, grep -q leaves at its first match and sed's next write to
 # the pipe dies of SIGPIPE: the pipe fails though the line is there. A
 # log longer than one write makes that likely, a starved host turns it
-# into a coin toss (kasumi, a 4,601-byte log, CPUs 0-3 loaded: 6 of 300
+# into a coin toss (the reference desktop, a 4,601-byte log, CPUs 0-3 loaded: 6 of 300
 # false; 205,916 bytes: 50 of 50). grep without -q reads to the end.
 has() { serial_norm "$1" | grep -Ex -- "$2" > /dev/null; }
 line_of() { serial_norm "$1" | grep -E -m1 -- "$2"; }

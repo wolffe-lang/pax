@@ -42,7 +42,7 @@
 #      its batch's frames line with 0 processes and nothing taken.
 #   L5 the FPU per thread: `fpu: xsave 1, xcr0 0x0000000000000007, area
 #      832 bytes, cr0.em 0, cr0.ts 0, cr4.osfxsr 1, cr4.osxsave 1` (CI's
-#      QEMU 8.2 and kasumi's 11.1 `-cpu max` and hasu's KVM all have
+#      QEMU 8.2 and the reference desktop's 11.1 `-cpu max` and the KVM host's KVM all have
 #      XSAVE and AVX); `hello spin 1` and `hello spin 2` run at once,
 #      both execs before either result, each prints `spin <k>: xmm ok`
 #      (as on Linux), exits 0 and was switched in at least twice: each
@@ -221,7 +221,7 @@ open(out, "wb").write(data)
 sys.exit(os.waitstatus_to_exitcode(st) if hasattr(os, "waitstatus_to_exitcode") else (st >> 8))
 PY
 }
-# The transcript Linux gave on kasumi (Arch, 7.2 kernel), for hosts that
+# The transcript Linux gave on the reference desktop (Arch, 7.2 kernel), for hosts that
 # are not Linux: the program prints nothing host-specific.
 RECORDED='argc 3
 argv[0] /bin/hello

@@ -4,7 +4,7 @@ screen is held to pixel for pixel, held in turn to a Linux VT, class by
 class. vtcases.py is what each of px59's two VT probes sent (notes/px59/
 vtprobe.c, vtprobe2.c, one boot each); vt.rows and vt2.rows are what the
 VT showed (/dev/vcsa1: every cell and the cursor) and answered, measured
-twice each on kasumi's own kernel's VT under QEMU (notes/px59). Each
+twice each on the reference desktop's own kernel's VT under QEMU (notes/px59). Each
 probe is replayed through screen-ref's terminal at the VT's 80 x 25 and
 every snapshot compared with the VT's: all 2,000 cells (the VT's VGA
 attribute translated to the PC palette's order), the cursor, each

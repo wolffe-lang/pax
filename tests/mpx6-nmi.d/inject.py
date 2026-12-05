@@ -7,7 +7,7 @@ The NMI is a message, as a device's or the chipset's is: the stub, in its physic
 (`Qqemu.PhyMemMode:1`), writes 0x00000400 at 0xFEE00000, an MSI to APIC 0 whose delivery mode
 (bits 10:8 of the data) is NMI. QMP's `inject-nmi` cannot be used: QEMU delivers it through the
 local APIC's LINT1, which Limine hands over masked (`info lapic`: `LVT1 0x00010400 … masked NMI`)
-and PAX never unmasks. Measured on hasu's QEMU 8.2.2: the MSI reaches the guest under KVM; under
+and PAX never unmasks. Measured on the KVM host's QEMU 8.2.2: the MSI reaches the guest under KVM; under
 TCG the write is lost, so an NMI row needs KVM (the caller skips it, loudly, without).
 The machine check is the monitor's `mce` (bank 1, VAL|UC|EN|PCC, MCG status RIPV|MCIP), under
 either accelerator. The outcomes:
