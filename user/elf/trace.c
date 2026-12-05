@@ -1615,7 +1615,7 @@ static void regs2_roundtrip(void) {
     dec("regs2.rt.same", same);
     hex("regs2.rt.fs_base.after", r.fs_base);
 }
-/* Named limits (notes/px102/registers.txt, R-px102-3): what Linux accepts
+/* Named limits (notes/px102/registers.txt): what Linux accepts
    and PAX refuses by design. Compared with PAX's own reference. */
 static void regs2_limits(void) {
     regs2_prefix();

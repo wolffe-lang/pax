@@ -1,7 +1,7 @@
 # tests/mpx4-lobo, session `serve-user` (pax#69, P5 U7): lobo AS A USER.
 # Root first asks lobo to test /srv/lobo's config, whose `user lobo;`
 # lobo at pax's pin refuses by name to root (it cannot drop privileges:
-# lobo#52, lobo#63); then the shell becomes lobo (990, ruling #75 R3):
+# lobo#52, lobo#63); then the shell becomes lobo (990):
 # on PAX through `su -s /bin/pelt lobo` (pax#65; lobo's own shell is
 # /bin/false), on Linux by an `exec` that drops the same ids in the
 # container (no account anywhere). As lobo, in its home: a config on

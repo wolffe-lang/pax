@@ -6,11 +6,11 @@
 # every program this compiler built read an empty env_args(); the entry shim now hands (argc, argv,
 # envp) to the runtime. The tree is the tag's, unmodified (R-px65-2's stamp); Rust and the std are
 # the tag's own (rust-toolchain.toml, crates/wolf_driver/STD-PIN).
-# pax#145 (R-px65-2): v0.2.35 carries the musl portability fix (wolf-lang#886,
+# pax#145: v0.2.35 carries the musl portability fix (wolf-lang#886,
 # the release's CHANGELOG: newlocale(0, ...) and the opaque, ownership-
 # carrying pthread handle), so user/wolf-musl.patch retires and the tree
 # is the tag's, unmodified; tools/mkwolf then stamps it as wolf-lang's
-# own builder stamps a build at the tag (D57: WOLF_RELEASE=v0.2.35), so it
+# own builder stamps a build at the tag (WOLF_RELEASE=v0.2.35), so it
 # says the release's line. No musl archive is published yet (#887).
 # Until pax#145 (pax#126, at v0.2.34):
 # tools/mkwolf built v0.2.34 plus wolf-musl.patch: newlocale(0,"C",NULL)

@@ -2,7 +2,7 @@
 //! lane U8's second half; ruling #75 R1 and R8's place, beside `su`).
 //!
 //! Installed set-user-ID root, as Ubuntu's (04755): /etc/shadow is root's,
-//! mode 0600 (R-px106-1), and this is how a user changes their own line.
+//! mode 0600, and this is how a user changes their own line.
 //! The hash is wolf-std's scrypt in crypt(5)'s `$7$` form, through
 //! user/auth/pwhash.lu alone. **Enforced for honest programs; not a
 //! boundary against an attacker** (R6): the kernel has never been fuzzed

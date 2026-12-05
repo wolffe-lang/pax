@@ -208,11 +208,11 @@ fn prepared_dir(tree: str, attrs: str, path: str, uid: int) -> () ! {io, invalid
     append_attrs(attrs, path, "0755", uid, uid)?
 }
 
-// pax#245 (R-px78-6, recommended and implemented, not decided): an install
+// pax#245 (recommended and implemented, not decided): an install
 // made from the live medium (its tree has /etc/pax-live-login) must not
 // boot into the live medium's passwordless-root entry (BOOT.md: "Do not
 // use this live entry in the installed system"). Its /etc/pax-run becomes
-// the console login instead. pax#324 (R-px106-2): that login is /bin/login
+// the console login instead. pax#324: that login is /bin/login
 // (user/login, in wolf), pid 1 and the console's session leader, asking
 // for a password from /etc/shadow; while no account has one, it lets root
 // in with no password and says so (the first-boot rule).
@@ -231,7 +231,7 @@ fn installed_login() -> str {
     "exec /bin/login\n"
 }
 
-// pax#340 (R-px112-9, C): burrowd, the ssh server, listens on the LAN on an
+// pax#340: burrowd, the ssh server, listens on the LAN on an
 // installed system and on loopback alone on the stick. The stick ships
 // /etc/burrowd/burrowd_config with `ListenAddress 127.0.0.1`; an install
 // writes the same text with that one line `ListenAddress 0.0.0.0` (a fresh
@@ -252,7 +252,7 @@ fn installed_burrowd_config(image: str) -> str {
     out
 }
 
-// pax#324 (R-px106-1): /etc/shadow, root's, 0600, one line an account of
+// pax#324: /etc/shadow, root's, 0600, one line an account of
 // `passwd_text`, every one locked (root `*`, the rest `!`, as Ubuntu's
 // base image and useradd leave them; the ages 0, 99999 and 7); `day` the
 // date of the last change, days since 1970. The same lines as user/auth's
@@ -274,7 +274,7 @@ fn today() -> int {
 
 /// pax#324: `shadow` is the /etc/shadow the guided install's passwords made
 /// (passwd -R on the accounts it will write), or "" for every account
-/// locked; either way root's, 0600 (R-px106-1).
+/// locked; either way root's, 0600.
 fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str) -> () ! {
     io,
     invalid,

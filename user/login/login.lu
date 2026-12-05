@@ -6,7 +6,7 @@
 //! controlling terminal, and again after each session ends; it replaces
 //! itself with the account's shell, so the shell leads that session and
 //! its `exit` is a logout. From pax#324 to pax#466 `/etc/pax-run` named
-//! `/bin/login` (R-px106-2) and the shell was pid 1. The dev and release
+//! `/bin/login` and the shell was pid 1. The dev and release
 //! images keep ruling #75 R2's root shell, and the live stick its root
 //! entry (user/usb-login.sh). Run as root, from init, /etc/pax-run or a
 //! shell.
@@ -25,11 +25,11 @@
 //!   secret.lu) for every name, known, locked or not; the password checked
 //!   against /etc/shadow (user/auth, wolf-std's `$7$`). A failure: about
 //!   3 s, a blank line and `Login incorrect`, and the name asked again; a
-//!   locked or unknown account answers the same words (R-px106-4), so the
+//!   locked or unknown account answers the same words, so the
 //!   console never says which accounts exist. The fifth failure: `Maximum
 //!   number of tries exceeded (5)`; 60 s from the start: `Login timed out
-//!   after 60 seconds.` (R-px106-3). An empty name asks the name again.
-//! - **The first-boot rule** (R-px106-2, as R-px106-9 has it): while no
+//!   after 60 seconds.`. An empty name asks the name again.
+//! - **The first-boot rule** (as R-px106-9 has it): while no
 //!   account that can reach root has a password PAX can check (root itself
 //!   and every member of group `sudo`; every line locked, or no file at
 //!   all), the name `root` is let in with no password, and one line says

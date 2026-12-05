@@ -6,7 +6,7 @@
 # pax#344: how the previous boot ended, from the kernel's marks, into this
 # boot's /var/log/boot.log (user/bootlog), before the first prompt.
 [ ! -x /bin/pax-boot-status ] || /bin/pax-boot-status record
-# pax#340 (R-px112-7): the boot's hooks, each file of /etc/pax-boot.d in name
+# pax#340: the boot's hooks, each file of /etc/pax-boot.d in name
 # order, each a job of its own (so a key typed here signals none of what it
 # starts), its standard input /dev/null, as /bin/login runs them on an
 # installed system: burrowd, the ssh server, among them.

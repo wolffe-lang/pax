@@ -1,7 +1,7 @@
 //! pax#296: `pax-install --upgrade`, a new image over an install in place,
 //! the user's files kept (R-px93-A, B and C). Run from the stick's
 //! upgrade entry, where kernel/fstab has mounted the allow-listed disk's
-//! PAX root at /mnt/target (R-px93-1); the ESP is written through the
+//! PAX root at /mnt/target; the ESP is written through the
 //! disk's node at its offset by paxfat, as a fresh install writes it.
 //!
 //! **What the install was** comes from, in this order: an upgrade's own
@@ -31,7 +31,7 @@
 //! - /etc/fstab, the root's limine.conf, /etc/pax-run, /etc/pax-login and
 //!   (pax#340) /etc/burrowd/burrowd_config, the files an install generates:
 //!   written again when they hold the new installer's text or one an
-//!   installer wrote before (R-px93-9: the old
+//!   installer wrote before (the old
 //!   manifest's row for the path, when that manifest records installers'
 //!   texts, or the stick's `/usr/share/pax-install/baselines/
 //!   generated.sha256`); any other text is the user's, kept, the new text
@@ -208,7 +208,7 @@ fn new_accounts(text: str, have: str) -> List[str] {
 
 /// A text for `path` on the root: [path, the text to write, why]. The
 /// target's copy equal to `want` needs nothing; a missing one is written,
-/// and so is one holding an installer's earlier text (`known`, R-px93-9);
+/// and so is one holding an installer's earlier text (`known`);
 /// any other is the user's, kept, `want` beside it.
 fn text_step(mut p: UpPlan, path: str, want: str, why: str, known: List[str]) {
     (mut p.gen).push([path, sha2.to_hex(sha2.sum256(want.bytes())), "{want.len}"])
@@ -594,7 +594,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     text_step(mut p, "/boot/limine/limine.conf", profile_config_text(uuid, profile), "regenerated for PARTUUID={uuid}", known)
     text_step(mut p, "/etc/pax-run", INSTALLED_RUN, "the installed login", known)
     text_step(mut p, "/etc/pax-login", installed_login(), "the installed login", known)
-    // pax#340 (R-px112-9, C): the installed burrowd's configuration, the stick's with the LAN's ListenAddress.
+    // pax#340: the installed burrowd's configuration, the stick's with the LAN's ListenAddress.
     let burrowd = fs_read_text(BURROWD_CONFIG) else |_| ""
     if burrowd.len > 0 {
         text_step(mut p, BURROWD_CONFIG, installed_burrowd_config(burrowd), "the installed burrowd, on the LAN", known)
@@ -659,7 +659,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     if free < 0 || need > free || p.paths > inodes {
         return stop(mut lg, "pax-install: upgrade refused: too little space on {dev}'s root: {need} bytes and {p.paths} inode(s) needed, {free} bytes and {inodes} inode(s) free")
     }
-    // The confirmation: the line, typed exactly (R-px93-3).
+    // The confirmation: the line, typed exactly.
     let seed = if o.seed.len == 0 then upgrade_seed() else o.seed
     let token = "UPGRADE {dev} {d.model} {d.serial} {seed}"
     say(mut lg, "Upgrade {d.model}, serial {d.serial} ({size_text(d.target.bytes)}, {dev}) from {old.commit} to {new.commit}, keeping your files?")
@@ -758,7 +758,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     }
     flush_up(mut lg, tlog)
     // The manifest last: the new image's rows, the generated ones the
-    // installer's texts (R-px93-9; the accounts as written).
+    // installer's texts (the accounts as written).
     var m = copy new
     for i in 0..m.rows.len {
         if m.rows[i].kind == "g" {
