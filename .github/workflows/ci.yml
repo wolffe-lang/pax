@@ -48,7 +48,7 @@
 #         (tools/ci-tiers.map and the tests' own text), each on ONE leg,
 #         `--tier native --firmware bios`. A change to the kernel's core
 #         or to CI itself can affect every suite: it runs all of them, on
-#         that one leg (pax#51, ruling #76), and every suite on that leg is
+#         that one leg (pax#51), and every suite on that leg is
 #         the merge gate's shape, so that run is named `full`. Nothing changed: no suite
 #         dropped, none narrowed — a suite is left out of a PR run, or
 #         run on fewer legs there, and runs in full after the merge.
@@ -3900,7 +3900,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # pax#235 (R-px75b-6): mpx5-users once more with / on a SATA disk
+  # pax#235: mpx5-users once more with / on a SATA disk
   # (tools/rootdisk-leg with PAX_ROOTDISK_BUS=ahci: sda2 on an `ahci`
   # controller of its own, through tools/qemu-rootdisk), every row of
   # the suite with its root read and written through kernel/ahci. A job
@@ -4282,7 +4282,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # pax#99 (ruling #91 R4): lope (user/lope.pin, tools/mklope), the
+  # pax#99: lope (user/lope.pin, tools/mklope), the
   # directory jumper in wolf, preinstalled on PAX, and its no-prefix jump
   # at the console through pelt's command_not_found_handle (pelt#43,
   # user/pelt.pin): a typed session as root and as a user against the
@@ -5029,7 +5029,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # pax#110 (item 3; ruling #110): lupin (user/lupin.pin, tools/mklupin),
+  # pax#110 (item 3): lupin (user/lupin.pin, tools/mklupin),
   # the reference interpreter, built static for x86_64-unknown-linux-musl
   # from its release tag and preinstalled on PAX as /bin/lupin with four
   # programs (user/lupin/): a session as root and as a user against the
@@ -5067,7 +5067,7 @@ jobs:
       - name: lupin's Rust (user/lupin.pin's channel, the tree's) and the musl target (rustup)
         run: |
           . user/lupin.pin
-          # pax#145 (R-px65-1): a pin that takes the release's musl archive
+          # pax#145: a pin that takes the release's musl archive
           # builds nothing, so it needs no Rust.
           if [ "${LUPIN_FROM:-tag}" = release ]; then echo "lupin from the $LUPIN_SRC_TAG release's musl archive: no Rust needed"; exit 0; fi
           rustup --version
@@ -5328,7 +5328,7 @@ jobs:
           if-no-files-found: warn
 
   # pax#208: the kernel's assembler seam (tools/build-kernel's boot/start.S
-  # branch and wolf's manifest seam honour ONE explicit WOLF_AS, R-as02-2
+  # branch and wolf's manifest seam honour ONE explicit WOLF_AS
   # A). tests/kernel-as builds kmain_console with every C-driver and
   # assembler call traced: absent and empty move no call (trunk's calls,
   # recorded), the release wolf (0.2.35, no --assembler) refuses a set
@@ -5406,7 +5406,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # pax#208 (R-as02-3 A): the static clef package (user/clef.pin,
+  # pax#208: the static clef package (user/clef.pin,
   # tools/mkclef: clef's own build line with the user tools' static cc,
   # held to the image's wolf archive and runtime) qualified ON PAX: the
   # packaged command over the copied census corpus (43 x86-64 sources),
@@ -6590,7 +6590,7 @@ jobs:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
     runs-on: ubuntu-24.04
-    # pax#231 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
+    # pax#231: sizing floors pr 909 s, full 7437 s (with the 500 GB
     # row), all 10636 s (with 4 TB and the serial-less step), 40% headroom;
     # see ci-budgets. Measured again 2026-11-17 over fourteen runs: yew's
     # build alone ranged from 2501 s to 3715 s on the runners. pax#236's
