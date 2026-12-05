@@ -591,6 +591,12 @@ notes/*                         NONE
 LICENSE*                        NONE
 font/LICENSE.spleen             NONE
 .gitignore                      NONE
+# The public-text check, its conf and its baseline: their own workflow
+# (.github/workflows/public-text.yml) runs them on every pull request and
+# push; no suite of ci.yml reads them.
+tools/check-public-text         NONE
+tools/public-text.conf          NONE
+tools/public-text.baseline      NONE
 
 # pax#126: the compiler recipe/patch/pin and dev root are tested together.
 user/wolf.pin                   mpx5-wolf mpx5-lsp
