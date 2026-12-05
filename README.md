@@ -622,7 +622,7 @@ exception table, with the NMI and the machine check on stacks of their own, and 
 act, so an NMI arriving during the boot is logged and survived and a machine check is a named panic with its banks,
 never a silent reset (`tests/mpx6-nmi`, F11; `boot/limine-fix.conf` builds the stick that carries it).
 
-**When a boot goes black** (pax#344, `notes/px118-boot-diagnosis.md`, its last section the page for a person at the
+**When a boot goes black** (pax#344, pax#344's notes, its last section the page for a person at the
 machine). Limine's menu shows for five seconds on the stick and on an installed disk, with its verbose loading lines
 (and on a serial port where there is one), so a screen black before the menu is told from one black after it. The
 console kernel beeps twice: high at its entry, before it touches the framebuffer, and low when its console has drawn
@@ -906,11 +906,11 @@ The console supports:
   to 5 and the wheel, relative or absolute, read by the device's report descriptor (or the boot protocol's three
   bytes when it cannot be read); unplugging one releases its buttons. Their events go into a bounded queue for each
   reader, which never drops a button press or release while it can merge motion instead; `/dev/mouse0` shows it
-  as fixed 32-byte records (`notes/px109-the-mouse.md`, "The record"). (pax#346) The console draws a pointer, an
+  as fixed 32-byte records (pax#325's notes, "The record"). (pax#346) The console draws a pointer, an
   arrow over a cell, from the first motion, and types xterm's SGR reports (`CSI ? 1006 h`) with normal tracking
   (`1000`: clicks and the wheel), button-event tracking (`1002`: held-button motion too), or all-motion tracking
   (`1003`: buttonless motion too), including Shift, Alt and Ctrl, for the program that set the modes,
-  while it is in the foreground; the modes end with it (`notes/px117-the-pointer.md`). Bare left Alt with Left/Right
+  while it is in the foreground; the modes end with it (pax#346's notes). Bare left Alt with Left/Right
   gives applications `ESC [ 1 ; 3 D` / `ESC [ 1 ; 3 C`, so word jumps work as over a modern terminal. PAX has no VT
   switch behind those chords. Alt with a function key remains silent.
   `usbraw` on the kernel's command line logs each pointer's descriptors and every report's bytes; `hidboot` reads
@@ -952,7 +952,7 @@ The dev variant adds to the base image, which it leaves unchanged:
 |---|---|---|
 | a musl-static `wolf` | `/usr/bin/wolf` | the v0.2.39 tag built unpatched, so it says the release's own line (static musl programs read their arguments since v0.2.36, wolf-lang#962) |
 | the compiler's paired standard library | `/usr/share/wolf/compiler-std` | the tag's own, `2411d868`; lupin's stays at `/usr/share/wolf/std`; the shell selects it through `WOLF_STD` |
-| a static `ld.lld` 18.1.8 and a link-only `cc` | `/usr/bin` | built from LLVM's release tarball with zlib and zstd (`notes/px80/build-lld.sh`); not a C or assembly compiler |
+| a static `ld.lld` 18.1.8 and a link-only `cc` | `/usr/bin` | built from LLVM's release tarball with zlib and zstd (pax#183's notes); not a C or assembly compiler |
 | musl's binary CRT and libc inputs | | recorded in `user/wolf-link.sums` |
 | scent as `grep`, with its fixture | `/usr/share/scent` | `cd /usr/share/scent; grep -n -C1 cat words.txt` |
 | clef, the assembler in wolf (opt-in, `tools/mkdev --clef DIR`) | `/usr/bin/clef` | `clef --64 -o x.o x.S`, `clef --expand x.S` |

@@ -24,7 +24,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   - tests/mpx6-journal's XJ rows: the ext3 replay rows through the ext4 mount, a read-only disk, an orphan list;
   - tests/mpx6-ext2's XR rows: J-needs_recovery and J-s_start recovered to the bytes predicted, and a root with a
     committed log;
-  - notes/ext4-recovery.md.
+  - pax#645's notes.
 
 - **The games built from PAX's cache**. `tools/mkgames` fetches lair at a row's engine commit once, through
   `tools/fetch-retry`, into a bare repository in PAX_CACHE, and each game's own `tools/fetch-lair` takes it from there
@@ -46,7 +46,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   table reader's sector frame is each disk's, taken at boot. Nothing leaves the lock and no call behaves
   differently. `.bss` grows by 576 KiB, and the frames free at boot fall by 151. tests/mpx6-smp's new static row,
   FS-CENSUS, holds every item of the file system's shared state to its line and guard in notes/fs-census.tsv; it was
-  red on exactly these 26 items before they moved. notes/smp-fs-scratch.md says more.
+  red on exactly these 26 items before they moved. pax#625's notes says more.
 - **The games at their current commits, on one engine**. pack d6fd1ffb, cub 16c42302 and trail b51d854d, all on
   lair a3d39ae2 (wolf 0.2.42, lupin 0.1.63), replace pack 27848095, cub 6a1db765 and trail 24099a81 on three older
   engines; every game binary changes. The engine fetches its toolchain through a download retried through any error
@@ -56,7 +56,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   measures U+259B, so it is no longer held at its pin. The glyph list grows to 273 code points, all already in the
   font. `tests/mpx6-games` states the keyboard each game negotiates (cub asks for the kitty keyboard protocol and
   PAX's console gives no answer; pack and trail ask nothing) and types cub's own start to its title (G7). Rows:
-  tests/mpx6-games (G0-G7), tools/mkgames; notes/games-lair-a3d39ae2.md.
+  tests/mpx6-games (G0-G7), tools/mkgames; pax#627's notes.
 
 - **ext3 journal replay checks the whole log before its first write** (pax#604; the sequence wrap is pax#418). An
   ext3 mount whose journal holds transactions now runs the extent path's replay preflight, the one replay both paths
@@ -79,7 +79,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   about 9% longer than the replay it replaces (medians of a paired take, 1.090 on BIOS and on UEFI), from reading the
   log's own blocks again (7 reads a transaction) and from computation during recovery; it grows with the log, and a log
   of 3,000 one-block transactions took about twice as long in untimed single boots. Rows: tests/mpx6-journal's JR
-  rows (`--only jr`), JP-root in tests/mpx6-root and JP-rescue in tests/mpx6-fsck; notes/ext3-replay.md.
+  rows (`--only jr`), JP-root in tests/mpx6-root and JP-rescue in tests/mpx6-fsck; pax#626's notes.
 
 - **A replay preflight for extent-volume journals, behind a test entry**. An extent volume whose journal holds
   transactions can be recovered through a test-only entry that checks the whole committed log before the first
@@ -94,7 +94,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   then are the barrier qualified, the homes written, the log emptied after a FLUSH and needs_recovery cleared.
   Sequence numbers are counted as ordinals across the 32-bit wrap. Any error is EIO with the log kept. An `ext4`
   mount still refuses a journal that holds transactions, and the ext3 replay is unchanged. Rows:
-  tests/mpx6-journal's WXR rows (`--only wxr`); notes/w1-replay.md.
+  tests/mpx6-journal's WXR rows (`--only wxr`); pax#618's notes.
 
 - **Bounded admission for extent-volume transactions, behind a test entry**. The journal of an extent volume can
   admit one whole metadata operation at a time: the caller plans its distinct blocks, frees and groups; admission
@@ -106,7 +106,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   A freed block joins its group's guard bit by bit. The buffer cache gains a reservation pin that nothing before
   this sets. Only a white-box test kernel reaches it: an `ext4` mount stays read-only and a read-write remount
   stays EROFS. 4 KiB blocks only, a stated limit of this first profile. ext2 and ext3 are unchanged. Rows:
-  tests/mpx6-journal's WX rows (`--only wx`); notes/w1-reservation.md.
+  tests/mpx6-journal's WX rows (`--only wx`); pax#603's notes.
 
 - **ext3 journals in any number of pieces** (pax#609). A mount kept a journal's contiguous pieces in a 64-entry
   table and refused the mount past it, at every mount. mke2fs maps an ext3 journal with indirect blocks placed inline,
@@ -122,7 +122,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   more than 64 pieces, which trunk refused by name, now mounts read-only like any clean extent volume (tests/mpx6-ext2's
   XR-journal-runs rows replace XR-state-journal_runs). New rows in
   tests/mpx6-journal (`--only jp`) mount each case by mount(2) from a second disk, and JP-layout holds the run frame's
-  and journal record's owners apart from the source's own constants. notes/ext3-runs.md says more.
+  and journal record's owners apart from the source's own constants. pax#613's notes says more.
 
 - **brk, mmap, munmap and mprotect run off the kernel lock (SMP stage 3a, the second unit).** Each address space has
   its own lock word, the mm word, kept in its owner's process area and found from the calling thread through any
@@ -180,7 +180,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
       window in the forced image.
   - The ledger's known hold is now timed at the test kernel's own TSC rate. Its longest holds and waits count since the
     previous read of `/proc/pax-klock`, and each churner names its slowest call (pax#572).
-  - The prediction and its falsifiers were written before the first change, in `notes/smp-mm-lock.md`. The ledger
+  - The prediction and its falsifiers were written before the first change, in pax#589's notes. The ledger
     kind's `munmap` share failed at the first readings (0.09-0.10 against 0.05). The note says why and restates the
     claim.
 
@@ -247,7 +247,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the flip (LOCK-RANK), holds every word given back as often as taken (KLOCK-LEDGER (d)), and prints each word's spin
   (LOCK-WAIT). The hooks are in the test build's patch, in `kernel/sync` beside the ledger's, and the counting is in
   a test-build module, `tests/mpx6-smp.d/lockled.lu`. The shipped kernel is unchanged; TESTWORDS-LEDGER-ELF and
-  KERNEL-NO-LEDGER hold it so. The prediction is in `notes/smp-lock-ranks.md`.
+  KERNEL-NO-LEDGER hold it so. The prediction is in pax#570's notes.
 
 - **A ledger of the kernel lock, in the test kernel only.** A kernel built with `tools/build-kernel --test-words`
   now counts, for every take of the kernel lock, how long the taking processor spun for it and how long the hold
@@ -263,7 +263,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   kernel to another ELF where the machine loads it. SMP-BUILD-COST prints two shipped kernels' batch times
   (`SMP_BUILD_AGAINST`). A processor's longest hold leaves out kmain's first, which is the whole boot up to the first
   release. At one processor the ledger has no per-processor lines, so no spin is printed there. The prediction it was
-  built to test is in `notes/smp-klock-ledger.md`, with why the hooks left the shipped kernel. A build that kept them
+  built to test is in pax#567's notes, with why the hooks left the shipped kernel. A build that kept them
   there as empty calls measured 2.3% slower at four jobs in one take, but the same take on byte-identical kernels
   later read VOID, so no cost is shown. The hooks stay in the test build, where a byte comparison proves the shipped
   kernel is trunk's.
@@ -394,7 +394,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and the live stick keep their root-shell pid 1. `tests/mpx5-init` holds the
   console's rows (I14 the orphan, I15 the second start, I16 the logout's
   record), `tests/mpx5-burrowd` B30-B32 the ssh side, and `tests/mpx6-logs`
-  the records with init as pid 1: `notes/px124-pid-1.md`.
+  the records with init as pid 1: pax#466's notes.
 
 - **What PAX can do for a terminal multiplexer, measured (pax#464).** A new suite,
   `tests/mpx7-mux`, asks PAX every question a multiplexer's server and client
@@ -409,7 +409,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   arrow and powerline glyphs, which pax#461 fixed). The gaps are issues: a
   Unix stream's 64 KiB before EAGAIN, the loop calls PAX lacks
   (sendmsg/recvmsg, timerfd, signalfd, ppoll), the console's subset, and two
-  wolf-std calls: `notes/px125-multiplexer-readiness.md`.
+  wolf-std calls: pax#464's notes.
 
 - **The kernel's log kept across reboots, and who logged in (pax#453).** `logd`, started at boot, appends every
   record of `/dev/kmsg` to `/var/log/kern.log` (root's): wall time, time since boot, level, sequence number and
@@ -426,7 +426,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   read-only mount never have one. `/sys/dev/block/<major>:<minor>` links each disk and partition to
   `../../class/block/<name>`, so stat's `st_dev` names its device. That is the Linux path of paxage's journal
   check; pxg's behaviour does not change until paxage takes it up on PAX. `tests/mpx6-journal` J11's JP rows run
-  that check in the guest; the Linux side, measured black-box, is `notes/px162/linux-jbd2.txt`.
+  that check in the guest; the Linux side, measured black-box, is pax#478's notes.
 
 - **The installer formats a journalled root: ext3 by default, ext2 a named choice.** `pax-install` now writes
   an ext3 root with a 16 MiB journal (`data=ordered`), which PAX replays after a power cut, in the guided flow,
@@ -547,7 +547,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   most 512 threads (RLIMIT_NPROC, which `prlimit64` and `/proc/<pid>/limits`
   now report), so no user takes the slots root needs. The wake-everyone rule
   for pipes is measured, not changed. `tests/mpx5-slots` holds the rows:
-  `notes/px126-process-slots.md`.
+  pax#361's notes.
 
 - **A spare USB pointer interface no longer writes over the quiet login prompt (pax#402).** Its
   refusal keeps the same wording in `sudo dmesg` at informational level while another pointer is
@@ -564,7 +564,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   system), once the first program starts, lines below a warning stay off the screen: a pipeline's SIGPIPE, a
   Ctrl-C or a session's hangup over ssh no longer draws over the console's prompt. `sudo dmesg -n 8` or
   `loglevel=8` draws everything again. `tests/mpx5-burrowd` B40-B43 hold the installed shape:
-  `notes/px130-the-system-log.md`, which also measures which programs die by which signals in ordinary work
+  pax#397's notes, which also measures which programs die by which signals in ordinary work
   over ssh and proposes a log service for user space.
 
 - **Random bytes a program can trust, or a refusal by name (pax#407).** getrandom with flags 0, `GRND_RANDOM` or
@@ -575,7 +575,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   kernel's own words keep the old answer. `/proc/pax-random` says whether the strict calls are served (`ready yes` or
   `ready no`, and why), and the command line's `pax.rdrand_fail=N` and `pax.rdrand_stuck` make RDRAND fail for tests.
   On a machine without RDRAND, ssh, TLS, setting a password, the installer, yew and a few utilities stop by name or
-  by wolf's trap: `notes/dw02-the-entropy-contract.md` lists them. `tests/mpx6-entropy` holds it.
+  by wolf's trap: pax#407's notes lists them. `tests/mpx6-entropy` holds it.
 
 - **A device's wake-ups no longer hold everything else off: urgency gives way after a quantum's wait (pax#434).**
   pax#434 put the threads a device's work wakes at the head of the run queue, marked urgent, and the tick did not
@@ -622,7 +622,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   before: a quantum a hop). `tests/mpx6-latency` holds both (its clock, wake-up and flood rows), and a hog still keeps
   its share under a ping flood (82 to 85 % of it). USB's command and transfer waits look at their completion
   before their deadline. Closes pax#384 (the wall clock stood still during a console flood).
-  `notes/px131-clocks-and-wake-ups.md`.
+  pax#399's notes.
 
 - **What the kernel holds too long, measured; three long calls made short (pax#399).** Every system call
   runs with interrupts off until it returns, so the longest call a program can make is how long the tick,
@@ -633,7 +633,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   make long are short now: munmap of a range with nothing mapped (3 s for 1 TiB, now under 0.3 ms), getrandom
   (1.5 s for 8 MiB; it fills a page at a time and gives at most 16 KiB a call, as getrandom(2) allows) and
   reads of /proc/<pid>/mem (0.4 s for 8 MiB, now 1.6 ms). The console's write, a large file write and fork
-  of a large process still hold interrupts off for their length: `notes/px131-long-kernel-paths.md` ranks
+  of a large process still hold interrupts off for their length: pax#399's notes ranks
   every long path and proposes the general rule.
 
 - **The console draws only what changes, once a write (pax#379).** At a real
@@ -676,7 +676,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the backlog's drain while programs sleep (C10) and a write into a full ring
   (C11: a dropped byte touches the UART once in 256). `conspeed` 5 bounds its
   run by bytes as well as time, so no single frame can outrun it:
-  `notes/px129-console-speed.md` §11.
+  pax#379's notes §11.
 
 - **ligature, the linker in wolf, on the dev image beside lld (pax#378).** The dev image carries
   `/usr/bin/ligature`, built static from ligature's pinned commit (`user/ligature.pin`, `tools/mkligature`)
@@ -687,7 +687,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   pelt and den, in 2.2 to 2.8 s at peaks of 174 to 234 MiB (lld: under 0.1 s, 123 to 143 MiB). If it fails,
   the build fails by name and nothing falls back to lld. `tests/distribution-ligature` holds both linkers to
   the same behaviour on the image and measures each link; `tests/distribution` holds the image to the pinned
-  binary: `notes/px128-ligature-on-the-image.md`.
+  binary: pax#378's notes.
 
 - **A shell over ssh at a terminal runs /etc/shrc (pax#377, pax#368).** burrowd
   gave its sessions no ENV, so the login shell of `ssh host` never ran
@@ -726,7 +726,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   slower build came from `/proc/pax-boot`'s text growing in one function
   (kernel/procfs): it is now written through small functions, the text the
   same byte for byte, and `kmain_console`'s release build is faster than
-  before #344. No suite's rows or legs changed: `notes/px122-the-cut-runs.md`.
+  before #344. No suite's rows or legs changed: pax#367's notes.
 
 - **A terminal over ssh (pax#366).** burrow moves to 7aa182f (burrow#24 and
   burrow#26): `ssh host` from a terminal gives the login shell on a
@@ -769,7 +769,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   with consumer and vendor interfaces) into two controllers after the probe has
   churned memory past 4 GiB, unplugs and plugs them 40 times past the 32
   records a controller keeps, and holds two devices past the records to one line
-  each; `tests/mpx2-frames`' F9 holds `alloc_below`: `notes/px120-hotplug.md`.
+  each; `tests/mpx2-frames`' F9 holds `alloc_below`: pax#349's notes.
 
 - **The pointer, and the mouse in a terminal program (pax#346).** The console
   draws a pointer, an arrow over the cell it is on, from the first motion of
@@ -784,7 +784,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   master's. Other modes and encodings type nothing. kernel/mouse now merges
   motion of either sign without a checked wrap (a negative merge or
   compaction panicked). `tests/mpx6-pointer` holds the rows, `tests/mpx5-yew`'s
-  Y9 a right click opening yew's menu: `notes/px117-the-pointer.md`.
+  Y9 a right click opening yew's menu: pax#346's notes.
 
 - **sudo's record made on a terminal names the session leader's start time
   (pax#345, pax#339).** The timestamp record for a terminal is now `tty NR sid
@@ -797,7 +797,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   new `sudotty` image holds it on PAX (P8: asked again on the same pty number
   with the earlier leader's pid, stubbed, since PAX never reuses a pid; P9: a
   second sudo in the same session is not asked), and the suite's container
-  rows hold it on Linux (`sudo-n-tty-reused`): `notes/px119-sudo-terminal-key.md`.
+  rows hold it on Linux (`sudo-n-tty-reused`): pax#345's notes.
 
 - **A command over ssh has the console's environment (pax#343, pax#334).**
   burrowd's configuration on every image carries one `SetEnv` line, written
@@ -808,7 +808,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   before it. An install and an upgrade keep the line with the LAN's
   `ListenAddress`. burrow's pin moves to its SetEnv change. B18 in
   `tests/mpx5-burrowd` holds it, the suite's image now carrying the dev
-  compiler: `notes/px116-setenv.md`.
+  compiler: pax#343's notes.
 
 - **Pseudo-terminals (pax#342).** PAX has Linux's pty interface: `/dev/ptmx`
   makes a pair (the lowest free number of 256, locked until `unlockpt`), its
@@ -826,7 +826,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and as a user, and pelt driven on a pty from its master (Ctrl-C to a job, a
   resize reaching `$COLUMNS`, a hangup ending the session), to a real Linux's
   recordings line for line, each difference named:
-  `notes/px111-ptys.md`.
+  pax#342's notes.
 
 - **The mouse (pax#325).** USB mice and tablets work on PAX's xHCI stack, beside
   the USB keyboard and on the same device as one, several at once, plugged and
@@ -838,7 +838,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   reader that merges motion when it fills and never drops a button transition
   while it can merge; unplugging a pointer releases its buttons. `/dev/mouse0`
   reads the queue as fixed 32-byte records, documented in
-  `notes/px109-the-mouse.md`; the console's own use of it (a pointer, xterm's
+  pax#325's notes; the console's own use of it (a pointer, xterm's
   mouse modes) is the next lane's. `usbraw` on the command line logs each
   pointer's descriptors and every report. `tests/mpx6-usb` gains a session of
   QEMU's usb-mouse (twice) and usb-tablet beside the keyboard, judged row by row
@@ -856,7 +856,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   upload-pack. Keys and passwords both log in, root never, and an account left
   locked by the installer logs in neither way until its owner sets a password
   with `passwd`. A new suite, `tests/mpx5-burrowd`, drives it under KVM from a
-  Linux machine on a tap: `notes/px112-burrowd-on-pax.md`.
+  Linux machine on a tap: pax#340's notes.
 
 - **Upgrade over ssh (pax#337).** An installed PAX that has `pax-upgrade` takes a
   newer image's archive from another machine and upgrades itself from it at
@@ -874,7 +874,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `pax-upgrade status`. `sudo` keys a record with no terminal by its parent's
   start time too, so a reused process id matches none. The README's
   "Upgrading over ssh" has the commands and what to do when it does not come
-  back; the design and its measurements are `notes/px115-upgrade-over-ssh.md`.
+  back; the design and its measurements are pax#337's notes.
 
 - **The yew jobs fit their limits again (pax#328, pax#305).** `mpx5-yew` was
   cut at its 75-minute limit in most all-tier runs since yew's pin moved to
@@ -895,7 +895,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   installed system starts with none of the stick's and writes its own, an
   upgrade no longer leaves `.pax-new` copies of them beside the installed
   system's, and a lease renewed while the installer stages no longer stops it.
-  The census behind the list: `notes/px114-runtime-state-stays-home.md`.
+  The census behind the list: pax#332's notes.
 
 - **trash on the image (pax#331).** The images carry trash, a reversible `rm` in
   wolf: `/bin/trash` moves files into the user's `~/Trash` (the FreeDesktop.org
@@ -918,7 +918,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   anonymous memory) on PAX and on the host's Linux, holds the pipe's to a floor
   under KVM, and prints every other ratio. The measurements behind it found the
   console's slow clone of a large repository to be den's own work on one CPU,
-  not the kernel's: `notes/px108-den-on-one-cpu.md`.
+  not the kernel's: pax#317's notes.
 
 - **Passwords (pax#324).** PAX has passwords: `/etc/shadow`, root's and
   mode 0600, one line an account, locked by default, a password stored as
@@ -1138,7 +1138,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 - **The linker respin (pax#183, pax#172).** The dev ISO's static `ld.lld`
   is lld 18.1.8, built from LLVM's release tarball (sha256 `0b58557a…`,
-  signed by LLVM's release key) by `notes/px80/build-lld.sh`: X86 only,
+  signed by LLVM's release key) by pax#183's notes: X86 only,
   static, clang 17 with libc++, libc++abi, LLVM libunwind and compiler-rt,
   and zlib and zstd built in, so it reads compressed debug sections.
   pax#126's lld 17.0.6 could not link the release tier's kernel
@@ -1293,7 +1293,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   typed session as root and as `pax` is byte-identical to the same
   binaries in a Linux container and holds 49 rows to GNU 3.12's answers
   (`tests/mpx5-scent`); no kernel change but the archive's links. The dev ISO carries
-  scent too (`notes/px64/dev-iso/`).
+  scent too (pax#137's notes).
 
 - **A disk (pax#132).** A virtio block device (`kernel/vblk`, polled, on
   pax#23's transport), a block layer with a 512-buffer cache
@@ -1371,7 +1371,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   (`user/termwolf`, with raw ioctls in `tio.S`): every call served but
   `set_robust_list` and `rseq` (-ENOSYS, as ever), every termios bit kept,
   the timed reads, the output processing, the window and SIGWINCH served;
-  the gap table in `notes/px58-yew-on-pax.md` §D. One gap closed:
+  the gap table in pax#111's notes §D. One gap closed:
   the keyboard's arrows, Home, End, PgUp, PgDn, Insert and Delete give the
   sequences a Linux virtual terminal gives (measured on the reference desktop's kernel's
   VT). The framebuffer's escape interpretation (cursor addressing, the
@@ -1701,7 +1701,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   #678's direct half refused by E1010). No kernel source changes for it
   but the tour's banner.
 - **The orchestra (pax#36).** `/bin/play`'s tune file gains a part
-  format (`notes/px32-format.md`): parts declared with a name, a timbre,
+  format (pax#36's notes): parts declared with a name, a timbre,
   a starting level and a pan; bars numbered one by one, each part's
   events filling each bar exactly (rests, ties across bars, chords in a
   part, tuplets); tempo, `rit`/`accel` and fermatas on the bar line;
@@ -1756,7 +1756,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   is a deadline in the thread's own word, and a handled signal ends
   `poll` and `epoll_wait` with -EINTR. With them, the rest of what
   wolf's hosted runtime and lobo ask of Linux (both straced,
-  `notes/px24/linux/`): `writev`, `sigaltstack` (a handler installed
+  pax#31's notes): `writev`, `sigaltstack` (a handler installed
   with SA_ONSTACK runs on the alternate stack), `sched_getaffinity`
   (one CPU), `getrandom`'s flags, `getsockopt(SO_ACCEPTCONN)`,
   -EALREADY for a second `connect` while one is under way, `F_SETFL`

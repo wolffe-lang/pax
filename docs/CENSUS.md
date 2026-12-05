@@ -725,8 +725,8 @@ the volume's (pax#132's fields, ST_RDONLY after a remount read-only).
 boreutils at `575dc7b` (boreutils#46's small file tools, boreutils#48's text tools,
 fourteen utilities, each built by wolf 0.2.35) traced on Linux, strace
 6.8 in the lane's Ubuntu 24.04 container, over a short session of each
-one's common options (`notes/px65/census.sh`; the calls by name and
-count, the failures, per utility, in `notes/px65/census/`): **34 calls**
+one's common options (pax#145's notes; the calls by name and
+count, the failures, per utility, in pax#145's notes): **34 calls**
 in all, every one but `set_robust_list` and `rseq` with a handler in
 PAX (a `SYS_` name in `kernel/`), and those two -ENOSYS, which glibc's
 static start-up takes, as for every glibc program on PAX. Two calls the
@@ -785,7 +785,7 @@ main-thread stack overflow on PAX ends by SIGSEGV where Linux prints
 `wolf-trap: stack-overflow` (task threads' overflows are reported on
 both), and a program started with SIGSEGV ignored reads its SigIgn
 before the runtime's handler is in place (`tests/mpx5-jobs`' `~X:`;
-`notes/px65/probes/`: `pthread_getattr_np` of the main thread answers
+pax#145's notes: `pthread_getattr_np` of the main thread answers
 ENOENT on PAX, 0 on Linux). Listed to file.
 
 ## Served since pax#4: block device nodes (pax#168)
@@ -850,7 +850,7 @@ musl probes (Ubuntu's musl-gcc), as root and as a user
 
 pax#4's workloads dialled addresses; den and burrow dial names. Static and
 linked against glibc, they find a host through the C library's resolver,
-which pax#313 measured black box (`notes/px104/probes.txt`): it reads
+which pax#313 measured black box (pax#313's notes): it reads
 /etc/nsswitch.conf, /etc/host.conf, /etc/resolv.conf and /etc/hosts,
 then opens a datagram socket, sets SOL_IP's IP_RECVERR, connects it to
 the name server and sends its A and AAAA questions with one `sendmmsg`,
@@ -877,7 +877,7 @@ musl, not glibc, and musl's resolver asks something else: it reads
 /etc/hosts and /etc/resolv.conf, opens a non-blocking datagram socket, binds
 it to port 0, sends its A and AAAA questions with two `sendto` calls, polls
 and reads each answer with `recvmsg` (measured black box, strace of the
-image's own build on Linux: `notes/px127/probes.txt`). PAX answered
+image's own build on Linux: pax#362's notes). PAX answered
 `recvmsg` -ENOSYS, so the answers stayed queued unread: the resolver asked
 again after 2.5 s, gave up after 5, and std.net's `connect` answered `io`.
 pax#362 serves it, held to Linux by `user/net/dgramopts.c`'s recvmsg cases
@@ -908,7 +908,7 @@ terminal printed nothing (pax#422). Held to Linux 7.2.4 by
 Linux strace of the static binaries records 26 distinct calls for paxgpt
 (write and dump), 27 for paxfat (format, mkdir, copy, ls and cat), 28 for
 paxext2 (the full installed tree), and 17 for the unchanged static Limine
-installer. Exact per-program sets are in `notes/px69/census.txt`; the
+installer. Exact per-program sets are in pax#173's notes; the
 regular-file Limine trace is retained, not inferred from its source.
 
 All four use `arch_prctl`, `brk`, `close`, `execve`, `exit_group`, `fstat`,
@@ -1004,7 +1004,7 @@ refused. No new kernel syscall handler is required.
 pack, cub and trail (static glibc, Ubuntu 24.04 baseline, built by
 `tools/mkgames`) were traced once on a Linux pseudo-terminal of 50 by
 160 (`strace -f`, the title drawn, then `q`; the reference desktop's pax#183-ubuntu
-container, 2026-10-25; `notes/gm01/census/`). Their union is 34 calls:
+container, 2026-10-25; pax#209's notes). Their union is 34 calls:
 `arch_prctl`, `brk`, `clone3`, `close`, `execve`, `exit_group`, `fcntl`,
 `fstat`, `futex`, `getpid`, `getrandom`, `ioctl` (the terminal's modes
 and size), `mmap`, `mprotect`, `munmap`, `openat`, `pipe2`, `poll`,

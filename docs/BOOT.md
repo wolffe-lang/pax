@@ -430,7 +430,7 @@ the backup at the last LBA checked the same way; else the MBR's four
 primary records. Each partition is a device whose requests
 are offset by its first sector and refused past its last: the
 specification's rules, the Linux guest's answers on eleven fixture disks
-(`tests/mpx6-part`; `notes/px66-the-partition-table.md`).
+(`tests/mpx6-part`; pax#138's notes).
 
 ## `/` on the disk (pax#149)
 
@@ -575,7 +575,7 @@ read-write, writing through its journal, and not failed. It goes when the
 journal aborts (a write, barrier or checkpoint the disk fails) and at the
 unmount, and plain ext2 and a read-only ext3 mount never have one (Linux
 lists a read-only mount's journal, and an aborted one until the unmount,
-measured: notes/px162/linux-jbd2.txt). Its `info` is
+measured: pax#478's notes). Its `info` is
 PAX's own lines, not jbd2's statistics; J11's guest, its ext3 disk whole
 as `vda`, just mounted:
 
@@ -695,7 +695,7 @@ Identify Controller): the serial byte for byte, inner spaces kept; an NVMe
 model without its padding, and a SATA model as Linux shows it (pax#245):
 its first 16 bytes, the SCSI product field libata reports,
 trimmed (`Samsung SSD 870 EVO 500GB` reads `Samsung SSD 870`; measured on
-Linux 7.2.4, `notes/px78/linux-ident.txt`), so an allow-list line copied
+Linux 7.2.4, pax#245's notes), so an allow-list line copied
 from Linux matches PAX. The boot line keeps the whole IDENTIFY model. At boot, one line a controller and one a disk,
 which a photograph of a real machine's screen should show:
 
@@ -794,7 +794,7 @@ F8) the lines are:
     xhci 1: BAR0 0x0000001000000000
     xhci 1: ports 8 MSI vector 80 context 32 legacy absent speeds 3=4 5=3
 
-(four more `acpi: ISO` lines, WAET and BGRT omitted here; `notes/px76/f8/` has the whole
+(four more `acpi: ISO` lines, WAET and BGRT omitted here; pax#236's notes has the whole
 transcript). `memory:` totals every map entry (QEMU's map has a 12 GiB reserved range near
 1012 GiB, counted too) and names the largest gap between entries (here the one below that range);
 `usable` is what the frame allocator may take (what Limine marks USABLE, never its own
@@ -821,7 +821,7 @@ DSDT's `\_S5` package (`poweroff: ACPI S5 types a/b`).
 ## Measured
 
 The proof's runs, both firmwares, the same ISO on linux and macOS: see
-`notes/px00-the-harness.md` §4. Exit status 33 is the stub's `0x10` through
+pax#1's notes §4. Exit status 33 is the stub's `0x10` through
 `isa-debug-exit` (QEMU reports `(value << 1) | 1`).
 
 ## Writing a disk on PAX (pax#173)
@@ -1220,7 +1220,7 @@ says the staged kernel is the one running. `tests/mpx6-staged` holds the kernel'
 
 ## What a boot leaves behind (pax#344)
 
-A boot that goes black should still say how far it got (`notes/px118-boot-diagnosis.md`). Since pax#344:
+A boot that goes black should still say how far it got (pax#344's notes). Since pax#344:
 
 - **Limine** shows its menu for five seconds on the stick (`boot/limine-usb.conf`) and the installed disk
   (`user/install/prepare.lu`'s `config_text`), with `verbose: yes` and `serial: yes` (Limine's `CONFIG.md`,
@@ -1354,7 +1354,7 @@ from source (`tests/kernel-as.d/wolf.pin`); `kernel/wolf.pin` moves to the
 first release that carries #957. Through the seam, GNU as and clef (the
 static package, `tools/mkclef`) give the same kernel, byte for byte, on both
 tiers, and the release kernel the seam's compiler builds by default is the
-0.2.35 kernel CI boots (notes/as02b-the-image-seam.md).
+0.2.35 kernel CI boots (pax#208's notes).
 
 What this does not mean: clef assembling the kernel's `.S` files does not
 take the C toolchain out of the kernel's build or off the image. The link is
