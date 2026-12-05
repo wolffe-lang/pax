@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace sigmask' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -105,7 +105,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace}
+kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace sigmask}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -117,8 +117,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace, not $k" ;; esac
+    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|sigmask) ;;
+        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace sigmask, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -162,6 +162,8 @@ python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/sigmask-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/sigmask-wait.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-return.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-ownership.py --selftest
@@ -193,6 +195,7 @@ python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/sigmask-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/sigmask-wait.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-ownership.py . || rc=1 # red, and the boots still run: the memory rows show the cost
@@ -228,11 +231,11 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "memplain: pax.smpdebug pax.slowcall=2500:/bin/smpprobe memory"
         "panicbusy: pax.cpus=4 pax.smpdebug pax.slowcall=500 pax.panicbusy=20:/bin/smpprobe panicbusy"
         "stop-plain: pax.smpdebug:/bin/smpprobe stopplain" "stop-late: pax.smpdebug pax.stoplate=20:/bin/smpprobe stoplate"
-        "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace")
+        "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace" "sigmask: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000:/bin/smpprobe sigmask")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|sigmask) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -478,6 +481,11 @@ for tier in $tiers; do
         fi
         # pax#631: the shipped kernel at 1, 2 and 16: MEM-VFORK-EXEC, 50 vfork children's execs beside the parent's
         # mapping sibling; the boot's bound, 180 s, is the row's deadline (BOOT_ROW)
+        if asked sigmask; then
+            for n in 1 4 16; do
+                BOOT_ROW=MEM-SIGMASK-COPY elf=$img/test/kmain_console.elf boot "$work/smp-$fw-sigmask-$n.log" "$fw" "$img/sigmask.iso" 180 0 --kind sigmask --smp "$n" --lockled -- -smp "$n" -m 512
+            done
+        fi
         if asked execspace; then
             for n in 1 2 16; do
                 BOOT_ROW=MEM-EXEC-SPACE BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-execspace-$n.log" "$fw" "$img/execspace.iso" 180 0 --kind execspace --smp "$n" --lockled -- -smp "$n" -m 512
