@@ -395,6 +395,7 @@ pub fn reset(v: u64) {
     release(v, J_FR_RIDX)
     release(v, J_FR_XIDX)
     release(v, J_FR_RVIDX)
+    rp_map_done(v)
     var w: u64 = 0
     while w < JW {
         if w < J_FR_SB || (w >= J_FR_SET + SETF && w != J_FR_CGROUPS && w != J_FR_XPLAN && w != J_XGEN && !(w >= J_RP2_TX && w <= J_RP2_BAD)) {
@@ -2066,6 +2067,14 @@ pub fn x_book(v: u64, w: u64) -> u64 {
 // revocations go into a set of RSETN slots in frames taken for the replay alone, and a log with more than
 // RV_PART records is scanned and applied in parts, by a hash of the home block. A home block's final
 // contents depend only on its own tags and revocations, so the parts are independent.
+//
+// #632 (notes/replay-reads.md): the end scan reads each header block once and keeps a map of what it read, one
+// word a log block it walks (a descriptor; a tag's home block and escape flag; a revocation block's count; a
+// commit), in frames taken for the replay through a two-level index (J_FR_MAPIDX) and given back when it ends,
+// is refused, or the volume is reset. The count, the fills, the target check, the copy walk and the apply walk
+// the map; they read only each revocation block (once a part, for its records), each watched copy and each
+// applied tag. The map is bounded by the log (8 bytes a block walked); a frame that cannot be had refuses the
+// replay by name (RP2_MAP, -ENOMEM), nothing written, the log kept.
 
 const J_RP2_TX: u64 = 90 // committed transactions (ordinals) the scan found
 const J_RP2_BLOCKS: u64 = 91 // the apply's blocks written home
@@ -2086,11 +2095,21 @@ const J_RP2_WTB: u64 = 118 // inode 8's table block, watched too (0: none)
 const J_RP2_PARTS: u64 = 119 // the parts the revocations are taken in
 const J_FR_RVIDX: u64 = 120 // the revocation set's index frame (physical): taken for a replay, released after
 const J_RP2_CPART: u64 = 121 // the copy walk: its part,
-const J_RP2_CDESC: u64 = 122 // the descriptor block it is in,
-const J_RP2_COFF: u64 = 123 // the next tag's offset there (0: between blocks),
-const J_RP2_CPOS: u64 = 124 // the log block next,
+const J_RP2_CI: u64 = 122 // the map entry next,
+const J_RP2_CPOS: u64 = 124 // the log block next (the entry's),
 const J_RP2_CO: u64 = 125 // the transaction ordinal,
 const J_RP2_CBLK: u64 = 126 // the last copy's home block
+
+const J_FR_MAPIDX: u64 = 60 // #632: the log map's top index frame (physical): taken for a replay, released after
+// #632's map entries: the kind in bits 56 to 59, a tag's escape flag in bit 32, the value (a tag's home block, a
+// revocation block's count) in bits 0 to 31
+const M_KIND: u64 = 0xf00000000000000
+const M_DESC: u64 = 0x100000000000000
+const M_TAG: u64 = 0x200000000000000
+const M_REV: u64 = 0x300000000000000
+const M_COMMIT: u64 = 0x400000000000000
+const M_ESC: u64 = 0x100000000
+const M_PER: u64 = 512 // entries a leaf frame
 
 const SEQ_MASK: u64 = 0xffffffff
 const F_KNOWN: u64 = 15 // ESCAPE, SAME_UUID, DELETED and LAST_TAG: the flags this replay serves
@@ -2126,6 +2145,8 @@ pub const RP2_SELF: u64 = 9
 pub const RP2_LONG: u64 = 11
 /// An apply asked for with no scan that held.
 pub const RP2_UNSCANNED: u64 = 12
+/// No frame for the log's map (#632).
+pub const RP2_MAP: u64 = 13
 
 const W2_COUNT: u64 = 0
 const W2_REVOKE: u64 = 1
@@ -2151,7 +2172,7 @@ fn rp_refuse(v: u64, why: u64, at: u64, x: u64) -> u64 {
     put_jw(v, J_RP2_WHY, why)
     put_jw(v, J_RP2_AT, at)
     put_jw(v, J_RP2_BAD, x)
-    if why == RP2_IO { neg(EIO) } else if why == RP2_UNSCANNED { neg(EINVAL) } else { neg(EUCLEAN) }
+    if why == RP2_IO { neg(EIO) } else if why == RP2_UNSCANNED { neg(EINVAL) } else if why == RP2_MAP { neg(ENOMEM) } else { neg(EUCLEAN) }
 }
 
 /// A new preflight: no tree block, range, set or scan kept.
@@ -2160,6 +2181,7 @@ pub fn rp_clear(v: u64) {
         return
     }
     release(v, J_FR_RVIDX)
+    rp_map_done(v)
     var w = J_RP2_TX
     while w <= J_RP2_SCANNED {
         put_jw(v, w, 0)
@@ -2328,6 +2350,62 @@ fn rp_rv_has(v: u64, b: u64, seq: u64) -> bool {
     false
 }
 
+/// Map entry `i`'s address through the HHDM, its frames taken (zeroed) when `make` and absent; 0 when there is none
+/// (or none could be had).
+fn rp_map_at(v: u64, i: u64, make: bool) -> u64 {
+    let leaf = i / M_PER
+    let mid = indexed(v, J_FR_MAPIDX, leaf / IDX, make)
+    if mid == 0 {
+        return 0
+    }
+    let e = mid + (leaf % IDX) * 8
+    var f = rd(e)
+    if f == 0 {
+        if !make {
+            return 0
+        }
+        f = zeroed()
+        if f == 0 {
+            return 0
+        }
+        wr(e, f)
+    }
+    f + hh() + (i % M_PER) * 8
+}
+
+/// Map entry `i` set to `x`: false when a frame for it could not be had.
+fn rp_map_put(v: u64, i: u64, x: u64) -> bool {
+    let a = rp_map_at(v, i, true)
+    if a == 0 {
+        return false
+    }
+    wr(a, x)
+    true
+}
+
+/// The map's frames given back, its leaves first (the replay is over, refused, or the volume reset).
+fn rp_map_done(v: u64) {
+    let x = jw(v, J_FR_MAPIDX)
+    if x != 0 {
+        var i: u64 = 0
+        while i < IDX {
+            let m = rd(x + hh() + i * 8)
+            if m != 0 {
+                var k: u64 = 0
+                while k < IDX {
+                    let f = rd(m + hh() + k * 8)
+                    if f != 0 {
+                        frames.free(f)
+                    }
+                    k += 1
+                }
+            }
+            i += 1
+        }
+    }
+    release(v, J_FR_MAPIDX)
+}
+
 /// The descriptor at `a` (log block `pos`) checked: every tag and its UUID inside the block, every
 /// flag one this replay serves, the last tag LAST_TAG. Its tags, or a refusal.
 fn rp_tags(v: u64, a: u64, pos: u64) -> u64 {
@@ -2356,7 +2434,8 @@ fn rp_tags(v: u64, a: u64, pos: u64) -> u64 {
 
 /// The scan: the committed prefix's structure from s_start, the ring its bound; the transactions
 /// committed, or a refusal. A header with the wrong magic or a sequence other than the next
-/// expected one ends the log; a descriptor of the expected sequence must hold together.
+/// expected one ends the log; a descriptor of the expected sequence must hold together. Each block
+/// it walks gets its map entry (#632): the later walks read the map, not these blocks again.
 fn rp_end(v: u64) -> u64 {
     let scr = jw(v, J_FR_SCR)
     var pos = jw(v, J_START)
@@ -2380,15 +2459,33 @@ fn rp_end(v: u64) -> u64 {
             if steps + n >= lim {
                 return rp_refuse(v, RP2_LONG, pos, n)
             }
+            if !rp_map_put(v, steps, M_DESC) {
+                return rp_refuse(v, RP2_MAP, pos, steps)
+            }
+            // its tags as the walks take them (rp_tags held each inside the block, the last LAST_TAG)
+            var off: u64 = 12
             var k: u64 = 0
             while k < n {
-                pos = next(v, pos)
+                let b = be32(a + off)
+                let fl = be16(a + off + 6)
+                off += if fl & F_SAME == 0 { 24 } else { 8 }
                 k += 1
+                pos = next(v, pos)
+                if !rp_map_put(v, steps + k, M_TAG | b | (if fl & F_ESCAPE != 0 { M_ESC } else { 0 })) {
+                    return rp_refuse(v, RP2_MAP, pos, steps + k)
+                }
             }
             steps += n
         } else if t == T_COMMIT {
+            if !rp_map_put(v, steps, M_COMMIT) {
+                return rp_refuse(v, RP2_MAP, pos, steps)
+            }
             o += 1
-        } else if t != T_REVOKE {
+        } else if t == T_REVOKE {
+            if !rp_map_put(v, steps, M_REV | be32(a + 12)) {
+                return rp_refuse(v, RP2_MAP, pos, steps)
+            }
+        } else {
             return o
         }
         pos = next(v, pos)
@@ -2397,70 +2494,65 @@ fn rp_end(v: u64) -> u64 {
     o
 }
 
-/// One walk of the committed prefix (its `ntx` transactions), checked already by the scan: the
-/// revocation blocks' counts checked and their records counted; or part `part`'s revocations into the
-/// set; or every unrevoked tag's target of that part; or that part's apply. 0, or a refusal.
+/// One walk of the committed prefix (its `ntx` transactions), checked already by the scan, through
+/// the scan's map (#632): the revocation blocks' counts checked and their records counted; or part
+/// `part`'s revocations into the set (each revocation block read again); or every unrevoked tag's
+/// target of that part; or that part's apply (each applied tag's block read). 0, or a refusal.
 fn rp_walk(v: u64, mode: u64, ntx: u64, vblocks: u64, part: u64) -> u64 {
     let scr = jw(v, J_FR_SCR)
     let esc = jw(v, J_FR_ESC)
     let bs = jw(v, J_BS)
     var pos = jw(v, J_START)
     var o: u64 = 0
+    var i: u64 = 0
     while o < ntx {
-        if io(v, vblk.T_IN, pos, scr) != 0 {
-            return rp_refuse(v, RP2_IO, pos, 0)
+        let at = rp_map_at(v, i, false)
+        if at == 0 {
+            return rp_refuse(v, RP2_MAP, pos, i)
         }
-        let a = scr + hh()
+        let x = rd(at)
         let seq = rp_seq(v, o)
-        let t = be32(a + 4)
-        if t == T_DESC {
-            var off: u64 = 12
-            var last = false
-            // the scan held every descriptor to a LAST_TAG inside its block; the bound keeps the walk there anyway
-            while !last && off + 8 <= bs {
-                let b = be32(a + off)
-                let fl = be16(a + off + 6)
-                if fl & F_SAME == 0 {
-                    off += 24
+        let k = x & M_KIND
+        if k == M_TAG {
+            let b = x & SEQ_MASK
+            if (mode == W2_TARGETS || mode == W2_APPLY) && rp_part(v, b) == part {
+                if rp_rv_has(v, b, seq) {
+                    if mode == W2_APPLY {
+                        bump(v, J_RP2_REVOKED, 1)
+                    }
                 } else {
-                    off += 8
-                }
-                last = fl & F_LAST != 0
-                pos = next(v, pos)
-                if (mode == W2_TARGETS || mode == W2_APPLY) && rp_part(v, b) == part {
-                    if rp_rv_has(v, b, seq) {
-                        if mode == W2_APPLY {
-                            bump(v, J_RP2_REVOKED, 1)
+                    // at the apply, the target's bounds again, right before its write
+                    let why = rp_target(v, b, vblocks)
+                    if why != 0 {
+                        return rp_refuse(v, why, pos, b)
+                    }
+                    if mode == W2_APPLY {
+                        if io(v, vblk.T_IN, pos, esc) != 0 {
+                            return rp_refuse(v, RP2_IO, pos, b)
                         }
-                    } else {
-                        // at the apply, the target's bounds again, right before its write
-                        let why = rp_target(v, b, vblocks)
-                        if why != 0 {
-                            return rp_refuse(v, why, pos, b)
+                        if x & M_ESC != 0 {
+                            put_be32(esc + hh(), MAGIC)
                         }
-                        if mode == W2_APPLY {
-                            if io(v, vblk.T_IN, pos, esc) != 0 {
-                                return rp_refuse(v, RP2_IO, pos, b)
-                            }
-                            if fl & F_ESCAPE != 0 {
-                                put_be32(esc + hh(), MAGIC)
-                            }
-                            if home(v, b, esc) != 0 {
-                                return rp_refuse(v, RP2_IO, pos, b)
-                            }
-                            bump(v, J_RP2_BLOCKS, 1)
+                        if home(v, b, esc) != 0 {
+                            return rp_refuse(v, RP2_IO, pos, b)
                         }
+                        bump(v, J_RP2_BLOCKS, 1)
                     }
                 }
             }
-        } else if t == T_REVOKE {
-            let cnt = be32(a + 12)
+        } else if k == M_REV {
+            let cnt = x & SEQ_MASK
             if mode == W2_COUNT {
                 if cnt < 16 || cnt > bs || (cnt - 16) % 4 != 0 {
                     return rp_refuse(v, RP2_REVBLOCK, pos, cnt)
                 }
                 bump(v, J_RP2_RECORDS, (cnt - 16) / 4)
             } else if mode == W2_REVOKE {
+                // the records are the block's: read once a part (the count checked by W2_COUNT)
+                if io(v, vblk.T_IN, pos, scr) != 0 {
+                    return rp_refuse(v, RP2_IO, pos, 0)
+                }
+                let a = scr + hh()
                 var r: u64 = 16
                 while r < cnt {
                     let b = be32(a + r)
@@ -2470,10 +2562,11 @@ fn rp_walk(v: u64, mode: u64, ntx: u64, vblocks: u64, part: u64) -> u64 {
                     r += 4
                 }
             }
-        } else if t == T_COMMIT {
+        } else if k == M_COMMIT {
             o += 1
         }
         pos = next(v, pos)
+        i += 1
     }
     0
 }
@@ -2507,12 +2600,14 @@ pub fn rp_scan(v: u64, first: u64, vblocks: u64) -> u64 {
     }
     let ntx = rp_end(v)
     if rp_bad(ntx) {
+        rp_map_done(v)
         return ntx
     }
     put_jw(v, J_RP2_TX, ntx)
     put_jw(v, J_RP2_END, rp_seq(v, ntx))
     var e = rp_walk(v, W2_COUNT, ntx, vblocks, 0)
     if rp_bad(e) {
+        rp_map_done(v)
         return e
     }
     var parts = (jw(v, J_RP2_RECORDS) + RV_PART - 1) / RV_PART
@@ -2531,6 +2626,7 @@ pub fn rp_scan(v: u64, first: u64, vblocks: u64) -> u64 {
             if rp_bad(e) {
                 if jw(v, J_RP2_WHY) != RP2_REVOKES || jw(v, J_RP2_AT) == 0 {
                     rp_rv_done(v)
+                    rp_map_done(v)
                     return e
                 }
                 over = true
@@ -2543,6 +2639,7 @@ pub fn rp_scan(v: u64, first: u64, vblocks: u64) -> u64 {
         // a part past RV_FULL distinct blocks: twice the parts, from the start
         if parts >= 32768 {
             rp_rv_done(v)
+            rp_map_done(v)
             return rp_refuse(v, RP2_REVOKES, 0, parts)
         }
         put_jw(v, J_RP2_WHY, 0)
@@ -2562,7 +2659,7 @@ pub fn rp_copy_first(v: u64) -> (u64, u64) {
     put_jw(v, J_RP2_CPART, 0)
     put_jw(v, J_RP2_CPOS, jw(v, J_START))
     put_jw(v, J_RP2_CO, 0)
-    put_jw(v, J_RP2_COFF, 0)
+    put_jw(v, J_RP2_CI, 0)
     put_jw(v, J_RP2_CBLK, 0)
     if jw(v, J_RP2_PARTS) > 1 {
         // the scan left the last part's set: part 0's again
@@ -2574,68 +2671,50 @@ pub fn rp_copy_first(v: u64) -> (u64, u64) {
     rp_copy_next(v)
 }
 
-/// The next watched copy, as `rp_copy_first`.
+/// The next watched copy, as `rp_copy_first`, through the scan's map (#632): only the copy is read.
 pub fn rp_copy_next(v: u64) -> (u64, u64) {
     if v >= JVOLS || jw(v, J_RP2_SCANNED) == 0 {
         return (0, 0)
     }
-    let scr = jw(v, J_FR_SCR)
     let ntx = jw(v, J_RP2_TX)
     while true {
-        if jw(v, J_RP2_COFF) == 0 {
-            if jw(v, J_RP2_CO) >= ntx {
-                // this part's walk done: the next part's, or the end
-                let p = jw(v, J_RP2_CPART) + 1
-                if p >= jw(v, J_RP2_PARTS) {
-                    return (0, 0)
-                }
-                let e = rp_fill(v, p, ntx, 0xffffffffffffffff)
-                if rp_bad(e) {
-                    return (0, e)
-                }
-                put_jw(v, J_RP2_CPART, p)
-                put_jw(v, J_RP2_CPOS, jw(v, J_START))
-                put_jw(v, J_RP2_CO, 0)
-                continue
+        if jw(v, J_RP2_CO) >= ntx {
+            // this part's walk done: the next part's, or the end
+            let p = jw(v, J_RP2_CPART) + 1
+            if p >= jw(v, J_RP2_PARTS) {
+                return (0, 0)
             }
-            let pos = jw(v, J_RP2_CPOS)
-            if io(v, vblk.T_IN, pos, scr) != 0 {
-                return (0, rp_refuse(v, RP2_IO, pos, 0))
+            let e = rp_fill(v, p, ntx, 0xffffffffffffffff)
+            if rp_bad(e) {
+                return (0, e)
             }
-            let t = be32(scr + hh() + 4)
-            if t == T_DESC {
-                put_jw(v, J_RP2_CDESC, pos)
-                put_jw(v, J_RP2_COFF, 12)
-            } else if t == T_COMMIT {
-                bump(v, J_RP2_CO, 1)
-            }
-            put_jw(v, J_RP2_CPOS, next(v, pos))
+            put_jw(v, J_RP2_CPART, p)
+            put_jw(v, J_RP2_CPOS, jw(v, J_START))
+            put_jw(v, J_RP2_CO, 0)
+            put_jw(v, J_RP2_CI, 0)
             continue
         }
-        // in a descriptor: read once a call, then its tags until a watched one
-        let d = jw(v, J_RP2_CDESC)
-        if io(v, vblk.T_IN, d, scr) != 0 {
-            return (0, rp_refuse(v, RP2_IO, d, 0))
+        let i = jw(v, J_RP2_CI)
+        let pos = jw(v, J_RP2_CPOS)
+        let at = rp_map_at(v, i, false)
+        if at == 0 {
+            return (0, rp_refuse(v, RP2_MAP, pos, i))
         }
-        let a = scr + hh()
-        let seq = rp_seq(v, jw(v, J_RP2_CO))
-        var off = jw(v, J_RP2_COFF)
-        while off != 0 {
-            let b = be32(a + off)
-            let fl = be16(a + off + 6)
-            let pos = jw(v, J_RP2_CPOS)
-            off = if fl & F_LAST != 0 { 0 } else if fl & F_SAME == 0 { off + 24 } else { off + 8 }
-            if off + 8 > jw(v, J_BS) {
-                off = 0 // the block's end: the scan held a LAST_TAG before it
-            }
-            put_jw(v, J_RP2_COFF, off)
-            put_jw(v, J_RP2_CPOS, next(v, pos))
+        let x = rd(at)
+        put_jw(v, J_RP2_CI, i + 1)
+        put_jw(v, J_RP2_CPOS, next(v, pos))
+        let k = x & M_KIND
+        if k == M_COMMIT {
+            bump(v, J_RP2_CO, 1)
+        } else if k == M_TAG {
+            let b = x & SEQ_MASK
+            let seq = rp_seq(v, jw(v, J_RP2_CO))
             if rp_watched(v, b) && rp_part(v, b) == jw(v, J_RP2_CPART) && !rp_rv_has(v, b, seq) {
                 let esc = jw(v, J_FR_ESC)
                 if io(v, vblk.T_IN, pos, esc) != 0 {
                     return (0, rp_refuse(v, RP2_IO, pos, b))
                 }
-                if fl & F_ESCAPE != 0 {
+                if x & M_ESC != 0 {
                     put_be32(esc + hh(), MAGIC)
                 }
                 put_jw(v, J_RP2_CBLK, b)
@@ -2680,17 +2759,20 @@ pub fn rp_apply(v: u64, first: u64, vblocks: u64) -> u64 {
             }
             if rp_bad(e) {
                 rp_rv_done(v)
+                rp_map_done(v)
                 return abort(v)
             }
             p += 1
         }
         if flush(v) != 0 {
             rp_rv_done(v)
+            rp_map_done(v)
             put_jw(v, J_RP2_WHY, RP2_IO)
             return abort(v)
         }
     }
     rp_rv_done(v)
+    rp_map_done(v)
     // the log emptied only once every home is durable
     let nxt = (jw(v, J_RP2_END) + 1) & SEQ_MASK
     if write_sb(v, nxt, 0) != 0 || flush(v) != 0 {

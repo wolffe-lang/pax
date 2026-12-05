@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
+  first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
+  the target check, the copy walk (which read each descriptor twice) and the apply. The end scan now keeps a map of
+  what it read, 8 bytes a log block for the recovery, and the later walks read the map. They read again only
+  revocation blocks, once per revocation part, the watched layout blocks' copies and the tags written home. On a log of
+  3,000 one-block transactions the recovery reads about 12,000 blocks where it read 45,000, and on JP-recover-time's
+  23,300 tags about 23,400 where it read 23,900. Nothing else changes: the checks, their order, the refusals, the
+  apply, the lines. A map frame that cannot be had refuses the recovery by name, -ENOMEM, nothing written and the log
+  kept. Both the ext3 mount and the ext4 mount's recovery read this way. Rows: tests/mpx6-journal's JP-reads and
+  XJ-reads, each recovery's own device reads against the log read once; notes/replay-reads.md.
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`

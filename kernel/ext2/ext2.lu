@@ -3871,6 +3871,8 @@ fn scan_refused(v: u64, dev: u64, e: u64) -> u64 {
         "a tag names a block of the journal itself, block"
     } else if why == journal.RP2_LONG {
         "the committed log runs past its ring, tags"
+    } else if why == journal.RP2_MAP {
+        "no frame for the log's map (out of memory), entry"
     } else {
         "an I/O error reading it, at"
     })
