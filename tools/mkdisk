@@ -105,7 +105,7 @@
 # `@PARTUUID-UPPER@`, in capitals) and `@UUID@` in it replaced by
 # partition 2's GUID and its ext2 UUID: the spellings the root suite (pax#149)
 # boots), and its
-# `module_path:` lines dropped (R-px67-2: Limine loads no initramfs)
+# `module_path:` lines dropped (Limine loads no initramfs)
 # unless --initramfs is given too, which keeps the archive on the ESP as
 # the entry's module (R-px67-2's other way: the kernel falls back to it
 # when the root does not mount). --home-size SIZE (R-px67-3's other
@@ -116,7 +116,7 @@
 #                [--conf LIMINE.conf] [--esp SIZE] [--home-size SIZE]
 #                [--journal | --no-journal] [--label NAME] SIZE OUT.img
 #
-# pax#163 (R-px68-3, recommended and implemented, not decided): the root
+# pax#163 (recommended and implemented, not decided): the root
 # partition is journalled, ext3 (the plain path's --journal above),
 # unless --no-journal keeps pax#149's ext2. The /home volumes (--home,
 # --home-size, and --gpt without --root) stay ext2, as their suites'
@@ -378,7 +378,7 @@ def gpt_main(args, usb=False):
             args.insert(0, str(esp + (3 << 20)))
         label = "pax-stick" if label == "pax-disk" else label
     if journal is None:
-        journal = root_cpio is not None  # pax#163 (R-px68-3): the root is journalled unless --no-journal
+        journal = root_cpio is not None  # pax#163: the root is journalled unless --no-journal
     if journal and not root_cpio:
         die("--journal is the root's (--root); the /home volume stays ext2")
     if len(args) != 2 or not kernel or not (initramfs or root_cpio) or (home_size and not root_cpio):

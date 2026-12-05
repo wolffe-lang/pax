@@ -131,7 +131,7 @@ kernel/timer/*                  FULL
 boot/isr.S                      FULL
 boot/sched.S                    FULL
 boot/user.S                     FULL
-# --- the kernel's core: every suite on every leg (pax#51, ruling #76)
+# --- the kernel's core: every suite on every leg (pax#51)
 # Every suite runs this code, so every suite runs, on every leg: a pull
 # request gated on all pays one all run and its trunk push is a noop, where
 # a merge gated on full buys an all push after it (a push after a green
@@ -298,7 +298,7 @@ user/mpx3-boreutils-user.run    mpx3-boreutils
 # pax#92: the probe of 0.2.33's signal calls, by its own pin (mpx5-jobs' sigs).
 user/sigwolf/*                  mpx5-jobs
 tools/mksigwolf                 mpx5-jobs
-# pax#99: lope on PAX (ruling #91 R4): its pin, its builder, the console
+# pax#99: lope on PAX: its pin, its builder, the console
 # shell's start-up file and the typed session are mpx5-lope's alone.
 user/lope.pin                   mpx5-lope
 tools/mklope                    mpx5-lope
@@ -404,7 +404,7 @@ tools/system-env                mpx5-burrowd census mpx6-install
 # derivation; the boreutils pin reaches it through tools/mkboreutils).
 user/console/bore-files.keys    mpx5-bore
 user/console/bore-text.keys     mpx5-bore
-# pax#110 (ruling #110): the musl lupin on PAX: its pin, its builder, the
+# pax#110: the musl lupin on PAX: its pin, its builder, the
 # image's programs and the typed session are mpx5-lupin's alone.
 user/lupin.pin                  mpx5-lupin
 tools/mklupin                   mpx5-lupin
@@ -728,10 +728,10 @@ tests/distribution-usb          mpx3-console census mpx6-install
 
 # pax#235: SATA, IDENTIFY strings, the read-only install inventory, live login.
 # The driver also reaches mpx5-users-ahci, mpx5-users with / on
-# an AHCI disk in a job of its own (R-px75b-6); its script and the root-disk
+# an AHCI disk in a job of its own; its script and the root-disk
 # tools reach it by the derivation (its job's block names them); and
 # mpx6-disktools, whose B-high-ahci row reads and writes file data past
-# 2 TiB through it (R-px75b-8). Its waits are kernel/clock's (ALL, below)
+# 2 TiB through it. Its waits are kernel/clock's (ALL, below)
 # since pax#236 deleted pax#235's PIT shim.
 kernel/ahci/*                 mpx6-ahci mpx5-users-ahci mpx6-disktools
 kernel/nvme/*                 mpx6-ahci

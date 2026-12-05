@@ -94,14 +94,14 @@
 # --usb-stick on MSI only (`msi=on,msix=off`, as the reference desktop's controller:
 # MSI x8, no MSI-X, no legacy line) or on INTx only (`msi=off,msix=off`).
 # QEMU 8.2's qemu-xhci has neither property, so such a leg uses
-# nec-usb-xhci, which has both (R-px76-5); without the option the device
+# nec-usb-xhci, which has both; without the option the device
 # is qemu-xhci as it comes (on 8.2: no MSI capability, so INTx).
 #
 # PAX_SMP=N (SMP stage 2): every boot a suite makes at N processors (`-smp N`), unless the caller's
 # own QEMU arguments name -smp (theirs win); FILE.meta says `smp: N (PAX_SMP)` when it applied. A
 # value that is not a count of 1 or more is refused before QEMU starts. tools/tour reads it too.
 #
-# --high-bar (or PAX_HIGH_BAR=1), UEFI only (R-px76-6): OVMF's 64-bit
+# --high-bar (or PAX_HIGH_BAR=1), UEFI only: OVMF's 64-bit
 # PCI window made 64 GiB (`-fw_cfg name=opt/ovmf/X-PciMmio64Mb,
 # string=65536`), so OVMF places the 64-bit BARs above 4 GiB (the reference desktop's
 # xHCI BAR0 is at 0x485a200000), with 8 GiB of memory unless the caller's
