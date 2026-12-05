@@ -45,7 +45,7 @@ def check(root):
   base=graph(root);found=cycle(base)
   print(('FAIL' if found else 'PASS')+' IMPORT-DAG shipped: '+(' -> '.join(found) if found else str(len(base))+' modules; D32 bare-use grammar closed'))
   rc|=bool(found)
-  with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as td:
+  with tempfile.TemporaryDirectory() as td:
    stage=pathlib.Path(td)/'staged';stage.mkdir();shutil.copytree(root/'kernel',stage/'kernel')
    for mod in ('testwords','lockled','frameaudit'):
     dst=stage/'kernel'/mod/(mod+'.lu');dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(root/'tests/mpx6-smp.d'/(mod+'.lu'),dst)
@@ -60,7 +60,7 @@ def selftest():
  assert not cycle({'tlb':['testwords','mail'],'testwords':['mail'],'mail':[]})
  assert cycle({'tlb':['testwords'],'testwords':['tlb']})==['testwords','tlb','testwords']
  assert cycle({'a':['b'],'b':['c'],'c':['a']})==['a','b','c','a']
- with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as td:
+ with tempfile.TemporaryDirectory() as td:
   root=pathlib.Path(td);(root/'kernel/a').mkdir(parents=True);(root/'kernel/b').mkdir();a=root/'kernel/a/a.lu';b=root/'kernel/b/b.lu';b.write_text('fn b() {}\n')
   a.write_text('// use missing\n/* use missing */\nfn a() { let s = "use missing" }\nuse b\n');assert graph(root)=={'a':['b'],'b':[]}
   for bad in ('use missing\n','use b as alias\n'):
