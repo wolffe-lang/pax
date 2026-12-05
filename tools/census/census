@@ -13,8 +13,8 @@
 #                                        K set LABEL a,b,c)
 #   tools/census/census all              every step, in order
 #
-# $CENSUS_HOME (default ~/lanes/px04) holds stage/, out/ and, when
-# $CENSUS_PODMAN_ROOT is set, a lane-private podman store (the reference desktop's
+# $CENSUS_HOME (default: a directory under $HOME) holds stage/, out/ and, when
+# $CENSUS_PODMAN_ROOT is set, a private podman store (the reference desktop's
 # shared store answered EIO on every overlay mount on 2026-10-04).
 # Nothing runs on the host but podman; nothing is installed on it.
 set -eu

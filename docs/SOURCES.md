@@ -1746,7 +1746,7 @@ the reference desktop's AHCI has; `e1000e`, `intel-hda`, `edu`, `pci-serial`,
 8086:2922, is 64-bit with 1 message); `nec-usb-xhci,msi=on,msix=off`
 (1033:0194) is 64-bit with 16; QEMU's `nvme` (1b36:0010) has a 64-bit BAR0.
 
-Measured on the same machines (`/mnt/steamlib/lanes/px76/measure.sh`, its `MEASURE` lines in
+Measured on the same machines (pax#236's measuring script, its `MEASURE` lines in
 `runs/fw1b.log`, both firmwares unless named):
 
 - OVMF already places QEMU's 64-bit BARs above 4 GiB by default: the NEC xHCI's BAR0 at

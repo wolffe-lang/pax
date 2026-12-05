@@ -88,7 +88,7 @@ installing need); sshd counts sshd, `sshd-session`, `sshd-auth` and
 
 The raw traces (`tools/census/out/<workload>/o/raw/` where they were
 made) are archived, one `.tar.xz` per workload plus the injection logs,
-in the reference desktop's `~/lanes/px04/evidence/` (8.8 MB; digests in
+on the reference desktop (8.8 MB; digests in
 `tools/census/out/raw-archives.sha256`); the manifest digest above is
 the sha256 of the sorted list of `<file> <sha256>` lines inside each.
 
@@ -935,10 +935,10 @@ so they do not need `BLKRRPART` between writing GPT and the filesystems.
 
 On a Linux host with rootless podman (the reference desktop, 2026-10-04; podman's
 shared store there answered EIO on every overlay mount, so the census
-used a lane-private store):
+used a private store):
 
 ```sh
-export CENSUS_PODMAN_ROOT=~/lanes/px04/pod   # optional: a private store
+export CENSUS_PODMAN_ROOT=$CENSUS_HOME/pod   # optional: a private store
 tools/census/census image     # the container image
 tools/census/census stage     # wolf, boreutils x2, lobo, its live site, by digest
 tools/census/census trace     # nine workloads, -ff -o then -c
