@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Sigmask shared-mm contention evidence; fixtures do not execute guest code."""
+"""Sigmask shared-mm contention evidence; fixtures do not execute guest code.
+The ended caller is ended in place by its own group (a sibling's exit_group(5), status 0x500) while it waits off the
+kernel lock, as MEM-RESTART ends its callers. A kill from outside the group is acted on only at the return to user, so
+such a caller completes its copy first: that is the kernel's signal model, not a refusal, and is red here."""
 import pathlib,re,sys
 ROWS=('MEM-SIGMASK-COPY','MM-SIGMASK-OFFLOCK','MEM-SIGMASK-ENDED')
 def counters(text,tag):
@@ -26,7 +29,7 @@ def evaluate(text,cpus):
   if len(d)!=1:out['MEM-SIGMASK-ENDED'].append('missing/duplicate ended-caller round')
   else:
    seen,copy,returned,old,waits,refused,stale,status=d[0]
-   if (seen,copy,returned,old,stale,status)!=('1','1','0','0x5105facebadc0001','0','0x9') or int(waits)<1 or int(refused)<1:out['MEM-SIGMASK-ENDED'].append('caller was not refused before output/effect or resumed after death')
+   if (seen,copy,returned,old,stale,status)!=('1','1','0','0x5105facebadc0001','0','0x500') or int(waits)<1 or int(refused)<1:out['MEM-SIGMASK-ENDED'].append('caller ended in place by its group was not refused before output/effect, or resumed')
  if cpus>=4:
   for mode,row in (('success','MM-SIGMASK-OFFLOCK'),('ended','MEM-SIGMASK-ENDED')):
    before=counters(text,mode+'-before');during=counters(text,mode+'-inwait');after=counters(text,mode+'-after')
@@ -44,7 +47,7 @@ def evaluate(text,cpus):
 def fixture(cpus):
  t='SMP-SIGMASK validation checks 8 good 8 restored 1\n'
  if cpus<4:t+='SMP-SIGMASK forced not-asked cpus '+str(cpus)+'\n'
- else:t+='SMP-SIGMASK success seen 1 before-copy 1 pulses 8 ret 0 old 0x0 mask 0x200 waits 1 refused 0 stale 0 status 0x0\nSMP-SIGMASK ended seen 1 before-copy 1 returned 0 old 0x5105facebadc0001 waits 1 refused 1 stale 0 status 0x9\n'
+ else:t+='SMP-SIGMASK success seen 1 before-copy 1 pulses 8 ret 0 old 0x0 mask 0x200 waits 1 refused 0 stale 0 status 0x0\nSMP-SIGMASK ended seen 1 before-copy 1 returned 0 old 0x5105facebadc0001 waits 1 refused 1 stale 0 status 0x500\n'
  if cpus>=4:
   for mode,base in (('success',0),('ended',1)):
    for phase in ('before','inwait','after'):
@@ -55,8 +58,11 @@ def fixture(cpus):
 def selftest():
  for n in (1,4,16):assert not any(evaluate(fixture(n),n).values())
  t=fixture(4)
- for old,new,row in (('good 8','good 7',ROWS[0]),('seen 1','seen 0',ROWS[1]),('before-copy 1','before-copy 0',ROWS[1]),('pulses 8','pulses 0',ROWS[1]),('ret 0 old 0x0','ret 0 old 0x200',ROWS[1]),('waits 1','waits 0',ROWS[1]),('returned 0','returned 1',ROWS[2]),('refused 1','refused 0',ROWS[2]),('old 0x5105facebadc0001','old 0x0',ROWS[2]),('status 0x9','status 0x0',ROWS[2])):assert evaluate(t.replace(old,new,1),4)[row],old
- assert evaluate('',4)[ROWS[0]];print('PASS SIGMASK-RUNTIME-SELFTEST: 1/4/16 synthetic positives, missing evidence and ten pointer/effect/wait/death negatives; no guest execution')
+ for old,new,row in (('good 8','good 7',ROWS[0]),('seen 1','seen 0',ROWS[1]),('before-copy 1','before-copy 0',ROWS[1]),('pulses 8','pulses 0',ROWS[1]),('ret 0 old 0x0','ret 0 old 0x200',ROWS[1]),('waits 1','waits 0',ROWS[1]),('returned 0','returned 1',ROWS[2]),('refused 1','refused 0',ROWS[2]),('old 0x5105facebadc0001','old 0x0',ROWS[2]),('status 0x500','status 0x9',ROWS[2])):assert evaluate(t.replace(old,new,1),4)[row],old
+ # the native outside-kill round, exactly as every forced boot printed it: the copy done, then death at the return
+ real=t.replace('SMP-SIGMASK ended seen 1 before-copy 1 returned 0 old 0x5105facebadc0001 waits 1 refused 1 stale 0 status 0x500','SMP-SIGMASK ended seen 1 before-copy 1 returned 0 old 0x0 waits 1 refused 0 stale 0 status 0x9').replace('mmrestart waits 2 refused 1 stale 0','mmrestart waits 2 refused 0 stale 0')
+ assert real!=t and {k for k,v in evaluate(real,4).items() if v}=={ROWS[2]}
+ assert evaluate('',4)[ROWS[0]];print('PASS SIGMASK-RUNTIME-SELFTEST: 1/4/16 synthetic positives, missing evidence, ten pointer/effect/wait/end negatives and the native outside-kill round red; no guest execution')
 if __name__=='__main__':
  if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
  out=evaluate(pathlib.Path(sys.argv[1]).read_text(),int(sys.argv[2]));bad=False
