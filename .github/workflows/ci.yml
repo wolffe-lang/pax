@@ -314,7 +314,7 @@ jobs:
           PAX_REQUIRE_UEFI: "1"
         run: tests/proof --image build/pax-stub.iso
 
-  # M-KW (pax#2, kw00 §3e): a freestanding wolf kernel, built by the wolf
+  # M-KW (pax#2, its contract's §3e): a freestanding wolf kernel, built by the wolf
   # kernel/wolf.pin names on both tiers, linked with the Limine boot
   # path, booted under SeaBIOS and OVMF: serial ends `KWC`, status 33;
   # the trap kernel ends `TRAP 1`, status 3; the machines' refusals as
@@ -3915,7 +3915,7 @@ jobs:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users-ahci')
     runs-on: ubuntu-24.04
-    # R-px75b-6: CI's leg 3436 s (run 40818748481), the users virtio root
+    # CI's leg 3436 s (run 40818748481), the users virtio root
     # floor 3422 s x the KVM host's TCG ratio 1733/1728 = 3432 s; floor 50 + 3436 + 180
     # = 3666 s, 40% above it 5132 s: 90 min (tests/ci-budgets.py).
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 160 || needs.plan.outputs.tier == 'partial' && 160 || needs.plan.outputs.tier == 'pr' && 145 || 160 }}
@@ -7104,8 +7104,8 @@ jobs:
   # and absent (F2), the FADT's reset and ACPI S5 (F3), a padded
   # framebuffer (F4), the serial-less early panic at 1280x800 and at
   # 3840x2160 read from the pixels (F5), MSI's 32- and 64-bit layouts
-  # (F6), the USB suite on MSI only and on INTx only (F7; nec-usb-xhci,
-  # R-px76-5), the reference desktop's shape (F8: no COM1, no PIT, MSI, BAR0 above 4 GiB
+  # (F6), the USB suite on MSI only and on INTx only (F7; nec-usb-xhci),
+  # the reference desktop's shape (F8: no COM1, no PIT, MSI, BAR0 above 4 GiB
   # by OVMF's 64-bit window, a 4K GOP; the transcript read from PAX's
   # memory) and the timer and scheduler suites without the HPET, the PIT
   # and both (F9, native). F5 and F8 are UEFI on every leg.
