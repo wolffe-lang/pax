@@ -1,5 +1,5 @@
 /* io.S — the port I/O, the halt and the exits a wolf kernel calls
-   (M-KW; px01).
+   (M-KW; pax#3).
 
    Listed under `asm` in kernel/wolf.pkg, so wolf assembles it for the
    kernel's target and the kernel's calls into it are on its roster
@@ -8,19 +8,19 @@
    arguments in %edi, %esi, …, a result in %rax.
 
      pax_outb(port: u16, v: u8)   one `outb` of v to port.
-     pax_inb(port: u16) -> u8     one `inb` from port (px01: the UART
+     pax_inb(port: u16) -> u8     one `inb` from port (pax#3: the UART
                                   driver's LSR polling and loopback
                                   read, kernel/serial).
-     pax_outl(port: u16, v: u32)  one `outl` of v to port (px20: PCI
+     pax_outl(port: u16, v: u32)  one `outl` of v to port (pax#23: PCI
                                   configuration mechanism #1's address
                                   port 0xCF8, kernel/pci).
-     pax_inl(port: u16) -> u32    one `inl` from port (px20: its data
+     pax_inl(port: u16) -> u32    one `inl` from port (pax#23: its data
                                   port 0xCFC).
      pax_halt()                   `cli; hlt`, forever: the kernel's
                                   normal end and the panic path's
-                                  (px01). Never returns. Sized, so
+                                  (pax#3). Never returns. Sized, so
                                   tools/qemu-halt can find it in the
-                                  ELF's symbol table. px18: first it
+                                  ELF's symbol table. pax#22: first it
                                   silences the PC speaker (port 0x61
                                   bits 0 and 1 cleared, bits 2-3 kept),
                                   so no halt, a panic's included,
@@ -31,13 +31,13 @@
      pax_big() -> i64             i64::MAX, an operand no tier can fold
                                   (the panic kernel's overflow).
 
-   The trap hook `wolf_trap` was here for M-KW; since px01 it is wolf's
+   The trap hook `wolf_trap` was here for M-KW; since pax#3 it is wolf's
    own (kernel/panic), and M-KW's assembly hook is kept with M-KW's
    kernels in tests/mkw.d/boot/io.S.
 
    Written from: the x86-64 psABI (argument registers), the Intel SDM
    (IN, OUT, CLI, HLT), QEMU's isa-debug-exit device and the PC's port
-   0x61 (px18, kernel/speaker). No Linux
+   0x61 (pax#22, kernel/speaker). No Linux
    source; no other kernel's source. */
 
         .set EXIT_PORT,     0xf4
@@ -140,7 +140,7 @@ pax_big:
         ret
         .size pax_big, . - pax_big
 
-        /* px78: pax_call5(target, a, b, c, d, e): the routine at `target`
+        /* pax#245: pax_call5(target, a, b, c, d, e): the routine at `target`
            called with the next five arguments (x86-64 psABI §3.2.3: each
            moves down one register; a tail jump leaves the stack as the
            caller's call left it, so the callee returns to the caller).
@@ -159,7 +159,7 @@ pax_call5:
         jmp     *%rax
         .size pax_call5, . - pax_call5
 
-        /* px76: bounded diagnostic transcript when no UART exists.
+        /* pax#236: bounded diagnostic transcript when no UART exists.
            QEMU qualification reads these bytes through its monitor. */
         .section .bss
         .p2align 3
@@ -170,7 +170,7 @@ pax_serial_log_count:
 pax_serial_log:
         .zero 65536
 
-/* px129 (R-px129-15): COM1's transmit ring, kernel/serial's: `put` adds a
+/* pax#416 (R-px129-15): COM1's transmit ring, kernel/serial's: `put` adds a
    byte and moves what the UART's FIFO takes; the THRE interrupt moves the
    rest; a full ring drops (counted). Its head and tail are kernel/serial's
    module words. 64 KiB: about 5.7 s of a 115200 line. */

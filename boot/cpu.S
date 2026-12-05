@@ -1,5 +1,5 @@
 /* cpu.S — the control registers, the EFER MSR and INVLPG, for wolf
-   (px03, paging).
+   (pax#6, paging).
 
    Listed under `asm` in kernel/wolf.pkg, so these routines are on
    wolf's roster ([abi.asm.roster]) and the kernel reaches them through
@@ -10,7 +10,7 @@
 
      pax_cr0() -> u64          MOV from CR0
      pax_cr2() -> u64          MOV from CR2: the linear address of the
-                               last page fault (kw10, kernel/interrupts)
+                               last page fault (pax#7, kernel/interrupts)
      pax_cr3() -> u64          MOV from CR3
      pax_cr4() -> u64          MOV from CR4
      pax_set_cr3(v: u64)       MOV to CR3: the switch to the paging
@@ -20,7 +20,7 @@
      pax_efer() -> u64         RDMSR of IA32_EFER (0xC0000080)
      pax_apic_base() -> u64    RDMSR of IA32_APIC_BASE (0x1B): the local
                                APIC's physical base in bits 51:12, its
-                               global enable in bit 11 (kw10, kernel/apic)
+                               global enable in bit 11 (pax#7, kernel/apic)
      pax_set_efer(v: u64)      WRMSR of IA32_EFER (edx:eax = v)
      pax_invlpg(va: u64)       INVLPG va: drop the TLB entries for the
                                page holding va
@@ -28,24 +28,24 @@
                                execute-disable bit is supported), else 0
      pax_rsp() -> u64          the caller's stack pointer (the stack
                                must stay mapped across the switch)
-     pax_rdmsr(msr) -> u64     RDMSR of any MSR (px09: STAR, LSTAR,
+     pax_rdmsr(msr) -> u64     RDMSR of any MSR (pax#12: STAR, LSTAR,
                                FMASK read back for the report)
-     pax_wrmsr(msr, v)         WRMSR of any MSR (px09: EFER.SCE, STAR,
+     pax_wrmsr(msr, v)         WRMSR of any MSR (pax#12: EFER.SCE, STAR,
                                LSTAR, FMASK)
-     pax_set_cr4(v: u64)       MOV to CR4 (px09: SMEP bit 20, SMAP bit 21)
+     pax_set_cr4(v: u64)       MOV to CR4 (pax#12: SMEP bit 20, SMAP bit 21)
      pax_cpuid7_ebx() -> u64   CPUID leaf 7 subleaf 0's EBX (SMEP is bit
                                7, SMAP bit 20), or 0 when the CPU's
                                highest basic leaf is below 7
-     pax_clflush(va)           px118: CLFLUSH of va's line, then MFENCE
+     pax_clflush(va)           pax#344: CLFLUSH of va's line, then MFENCE
 
    Each routine reads or writes exactly what it names. They run at CPL
    0 with interrupts off (Limine's entry state, docs/BOOT.md).
 
    Written from: the Intel 64 and IA-32 SDM vol. 2 (MOV to/from control
    registers, RDMSR, WRMSR, INVLPG, CPUID leaf 0x80000001), vol. 3A §2.5
-   (control registers; kw10: CR2, the page-fault linear address), §2.2.1
+   (control registers; pax#7: CR2, the page-fault linear address), §2.2.1
    (IA32_EFER: SCE bit 0, LME 8, LMA 10, NXE 11), §4.10.4.1 (what MOV to
-   CR3 and INVLPG invalidate), §11.4.4 (kw10: IA32_APIC_BASE); px09: §2.5
+   CR3 and INVLPG invalidate), §11.4.4 (pax#7: IA32_APIC_BASE); pax#12: §2.5
    (CR4.SMEP, CR4.SMAP), §4.6.1 (SMEP and SMAP), vol. 2 CPUID leaf 07H
    (EBX bits 7 and 20) and vol. 4 (the MSRs' addresses: STAR C0000081H,
    LSTAR C0000082H, FMASK C0000084H); the AMD64 APM vol. 2 §3.1.7 (EFER),
@@ -129,7 +129,7 @@ pax_invlpg:
         ret
         .size pax_invlpg, . - pax_invlpg
 
-        /* px118: CLFLUSH the cache line holding va, then MFENCE, so the
+        /* pax#344: CLFLUSH the cache line holding va, then MFENCE, so the
            line is in memory before a reset can drop the caches (SDM vol. 2,
            CLFLUSH: ordered against earlier writes to the same line; MFENCE
            orders it against everything after). kernel/bootlog flushes the
@@ -219,7 +219,7 @@ pax_cpuid7_ebx:
 
         .section .note.GNU-stack, "", @progbits
 
-/* px102: debug registers. Intel SDM vol. 3B 20.2. The moves to and from
+/* pax#309: debug registers. Intel SDM vol. 3B 20.2. The moves to and from
    %drN are written as their encodings (SDM vol. 2B, MOV: 0F 23 /r and
    0F 21 /r, mod 11) because clef, the assembler in wolf, has no %dr operand;
    GNU as emits these same bytes. Caller holds IF clear;

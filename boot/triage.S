@@ -1,8 +1,8 @@
-/* triage.S — the metal triage (px77d): numbered stripes, a fault screen
+/* triage.S — the metal triage (pax#252): numbered stripes, a fault screen
    and a halt that never reboots, all behind the command-line word
    `triage`.
 
-   The reference desktop rebooted the moment Limine handed it PAX (px77). PAX's panic
+   The reference desktop rebooted the moment Limine handed it PAX (pax#252). PAX's panic
    path halts, so a reboot is a triple fault (an exception before PAX's
    IDT is live, or one inside a handler) or a machine check with
    CR4.MCE clear (the SDM's shutdown). With `triage` on Limine's
@@ -143,7 +143,7 @@ pax_triage_entry:
         leaq    word_slow(%rip), %rdi
         call    pax_triage_word
         movq    %rax, tg_slow(%rip)
-        leaq    word_noidt(%rip), %rdi  /* px77d's bisection words: each turns */
+        leaq    word_noidt(%rip), %rdi  /* pax#252's bisection words: each turns */
         call    pax_triage_word         /* one of triage's own effects off */
         movq    %rax, tg_noidt(%rip)
         leaq    word_nomce(%rip), %rdi

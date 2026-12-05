@@ -1,4 +1,4 @@
-/* sched.S — the scheduler's assembly (px07): the voluntary switch, a
+/* sched.S — the scheduler's assembly (pax#9): the voluntary switch, a
    new thread's first instruction, the idle loop, the interrupt-flag
    routines the spinlock needs, and the thread table's storage.
 
@@ -54,11 +54,11 @@
    pax_pause()           PAUSE (SDM vol. 2): a spin-wait hint; also an
                          opaque call, so a polling loop rereads memory.
    pax_irq_save()        RFLAGS (the caller's IF in bit 9), then CLI;
-                         px131: with kernel/latency on and IF set before,
+                         pax#399: with kernel/latency on and IF set before,
                          an interrupts-off interval opens (boot/isr.S's
                          pax_lat_open), tagged 0x200 with the running
                          thread's slot.
-   pax_irq_restore(fl)   px131: with kernel/latency on and bit 9 set, the
+   pax_irq_restore(fl)   pax#399: with kernel/latency on and bit 9 set, the
                          interval closes first (pax_lat_close). Then
                          STI if bit 9 of fl is set (then NOP, STI's
                          one-instruction shadow, then PAUSE); otherwise
@@ -80,57 +80,57 @@
                          changes what the kernel does.
 
    Storage (.bss, zero until kernel/sched writes it):
-     pax_threads       1024 thread slots (64 before px126, 16 before px24), 512 bytes each (kernel/sched's
-                       #[repr(c)] Thread, 512 bytes since px102's six tracing words;
-                       464 bytes of it since px88's
-                       five usage words, 424 since px62's
-                       FIFO word, 416 since px56's
-                       two name words, 400 since px48's eight
+     pax_threads       1024 thread slots (64 before pax#361, 16 before pax#31), 512 bytes each (kernel/sched's
+                       #[repr(c)] Thread, 512 bytes since pax#309's six tracing words;
+                       464 bytes of it since pax#275's
+                       five usage words, 424 since pax#130's
+                       FIFO word, 416 since pax#105's
+                       two name words, 400 since pax#72's eight
                        job-control words, 336 before; 72 before
-                       px09's cr3 and prog, 88 before px10's entry, usp,
-                       name and name_len, 120 before px12's fs; 128-byte
-                       slots before px14's pid, ppid, status, owns,
+                       pax#12's cr3 and prog, 88 before pax#13's entry, usp,
+                       name and name_len, 120 before pax#15's fs; 128-byte
+                       slots before pax#17's pid, ppid, status, owns,
                        vparent, zombie and sigmask; 256-byte slots
-                       before px26's fifteen words for threads, futexes
+                       before pax#28's fifteen words for threads, futexes
                        and signals)
-     (pax_procs, px12 to px126: a 49152-byte process area per slot, here.
-                       px126 moved the areas out of .bss: kernel/sched
+     (pax_procs, pax#15 to pax#361: a 49152-byte process area per slot, here.
+                       pax#361 moved the areas out of .bss: kernel/sched
                        maps a slot's area from 12 frames while the slot
                        leads a process, in PML4 slot 416 beside the
                        stacks, and gives them back with the slot; 3 MiB
                        of .bss at 64 slots, 48 MiB it would have been at
                        1024)
-     pax_slot_words    px126: two words a slot, kernel/sched's own: 1
+     pax_slot_words    pax#361: two words a slot, kernel/sched's own: 1
                        while the slot has a process area mapped; the mark
                        an ending process puts on each child whose group
                        it may orphan (a 64-bit mask before, wrong past
-                       slot 63); px159: three a slot, the third the key
+                       slot 63); pax#475: three a slot, the third the key
                        buckets its system call looked at, which a wake
-                       of one object reads while it waits; px166: four,
+                       of one object reads while it waits; pax#548: four,
                        the fourth the processor running it (its index
                        plus one; 0 while it runs nowhere)
-     pax_old_spaces    px166: 64 words, the spaces execs left while
+     pax_old_spaces    pax#548: 64 words, the spaces execs left while
                        another processor's CR3 still held them (kernel/
                        sched's `leave_space`), freed by `reap`; at most
                        one held per other processor, so never full
-     pax_pid_hint     px126: 4096 words, `pid mod 4096` to the slot
+     pax_pid_hint     pax#361: 4096 words, `pid mod 4096` to the slot
                        that last took that pid or tid, plus one: a hint
                        kernel/sched checks, walking the slots only when
                        it misses
-     pax_siginfo       per slot, two sets of 64 words (px26): where each
+     pax_siginfo       per slot, two sets of 64 words (pax#28): where each
                        signal pending for the thread, and for the
                        process it leads, came from (kernel/sched's
                        `sig_info`), for the siginfo a handler is given
      pax_sched_locks   eight 8-byte lock words (kernel/sync; word 0 is
-                       the console's); px166 (stage 3a, unit 2): then the
+                       the console's); pax#589 (stage 3a, unit 2): then the
                        shootdown's (word 8) and frames' (word 16), each
                        alone in its 64-byte line: 192 bytes
-     pax_klock         px166: the kernel lock's two words (kernel/klock):
+     pax_klock         pax#548: the kernel lock's two words (kernel/klock):
                        its owner, a processor's index plus one, and its
                        depth; alone in its 64-byte line
-     pax_sched_state   thirty-two 8-byte words (sixteen before px48's
+     pax_sched_state   thirty-two 8-byte words (sixteen before pax#72's
                        console session words): the scheduler's scalars
-                       (the run queue's ends, …; px161: the running
+                       (the run queue's ends, …; pax#484: the running
                        thread's slot is each CPU's record's, kernel/percpu),
                        kept here and read volatile rather than in module
                        `var`s, which wolf 0.2.24 forwards across a call
@@ -146,7 +146,7 @@
    the callee-saved registers). No Linux source; no other kernel's
    source. */
 
-/* px161: the GS-relative load in pax_irq_save is written as its bytes:
+/* pax#484: the GS-relative load in pax_irq_save is written as its bytes:
    clef, the assembler in wolf (tests/kernel-as's K5, which holds every
    object to GNU as's), has no %gs: memory operand yet. The bytes are what
    GNU as and clang emit for the instruction in the comment (Intel SDM vol.
@@ -199,14 +199,14 @@ pax_irq_save:
         pushfq
         popq    %rax
         cli
-        testl   $0x200, %eax            /* px131: IF was set: an interval opens */
+        testl   $0x200, %eax            /* pax#399: IF was set: an interval opens */
         jz      1f
         testq   $1, pax_lat(%rip)
         jz      1f
         pushq   %rax
         movq    8(%rsp), %rdi           /* where: our caller */
         movq    $0x200, %rsi            /* tag: an irq_save */
-        .byte   0x65, 0x48, 0x8b, 0x14, 0x25, 0x20, 0x00, 0x00, 0x00 /* movq    %gs:32, %rdx: the running thread's slot (px161: its CPU's record's) */
+        .byte   0x65, 0x48, 0x8b, 0x14, 0x25, 0x20, 0x00, 0x00, 0x00 /* movq    %gs:32, %rdx: the running thread's slot (pax#484: its CPU's record's) */
         call    pax_lat_open
         popq    %rax
 1:      ret
@@ -217,7 +217,7 @@ pax_irq_save:
 pax_irq_restore:
         testl   $0x200, %edi
         jz      1f
-        testq   $1, pax_lat(%rip)       /* px131: IF set again closes it */
+        testq   $1, pax_lat(%rip)       /* pax#399: IF set again closes it */
         jz      2f
         pushq   %rbx                    /* %rsp 16-aligned for the call */
         movq    pax_lat+248(%rip), %rax /* kernel/latency's close (word 31) */
@@ -269,12 +269,12 @@ pax_sched_state:
         .globl pax_sched_bits
 pax_sched_bits:
         .zero 2 * 16 * 8
-        /* px102: per-thread virtual DR0-DR7, 8 words in each of 1024 slots (64 before px126). */
+        /* pax#309: per-thread virtual DR0-DR7, 8 words in each of 1024 slots (64 before pax#361). */
         .p2align 6
         .globl pax_debugregs
 pax_debugregs:
         .zero 1024 * 64
-        /* px102: options/events/restart state, independent of Thread's stride. */
+        /* pax#309: options/events/restart state, independent of Thread's stride. */
         .p2align 6
         .globl pax_trace_state
 pax_trace_state:
