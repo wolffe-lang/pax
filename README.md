@@ -687,7 +687,7 @@ journal ([Guided installation](docs/BOOT.md#guided-installation)):
 The installer and the installed tree are tested on separate QEMU virtio disks under BIOS and UEFI, including reboot
 persistence, and on used ones (an old ESP and root, an old root and swap, an old live image; `tools/used-disk`), each
 left with no signature but PAX's. The merge gate (`tier full`) also installs onto a sparse 500 GB disk and `tier all`
-onto 4 TB, each target then booted alone under both firmwares. `tests/mpx6-kasumi` (`tier full`) runs the whole path
+onto 4 TB, each target then booted alone under both firmwares. `tests/mpx6-desktop` (`tier full`) runs the whole path
 on a QEMU machine shaped like the CachyOS host: OVMF, no serial port, the stick and the keyboard on one xHCI controller, an NVMe
 disk for CachyOS and three SATA disks; it installs to the listed disk through the keyboard, boots it alone, logs in
 and reads back a file written before the reboot, and holds every other disk byte-identical, then does it all again

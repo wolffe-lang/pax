@@ -99,7 +99,7 @@ run_one() { # n cpu
     PAX_QEMU=$d/qemu taskset -c 0 bash "$d/leg.sh" > "$d/leg.log" 2>&1 || rc=$?
     echo "$rc $(( $(date +%s) - t0 ))" > "$d/rc"
     # Keep the transcripts; drop the bulky inputs and the screen.
-    rm -f "$d/kasumi.iso" "$d/session/screen.ppm" "$d/session/superspeed.img" "$d/session/capture.bin" "$d/session/count.bin"
+    rm -f "$d/desktop.iso" "$d/session/screen.ppm" "$d/session/superspeed.img" "$d/session/capture.bin" "$d/session/count.bin"
 }
 
 # The load: one busy process per CPU, ended by the stop file, never killed.

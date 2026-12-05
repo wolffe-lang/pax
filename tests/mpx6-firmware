@@ -143,7 +143,7 @@ for t in $tiers; do
     # F8: kasumi's shape. First where OVMF puts the BARs (F6's witness,
     # an NVMe controller beside the NEC xHCI), then the probe's image
     # again, at 3840x2160.
-    k=$PAX_BUILD/kasumi
+    k=$PAX_BUILD/desktop
     mkdir -p "$k"
     truncate -s 1M "$k/nvme.img"
     rc=0
@@ -161,8 +161,8 @@ for name, pid in (('nec-usb-xhci', '1033:0194'), ('nvme', '1b36:0010')):
 PY
     cp "$PAX_ROOT/boot/limine-initramfs.conf" "$k/limine.conf"
     printf '\n    resolution: 3840x2160\n' >> "$k/limine.conf"
-    "$PAX_ROOT/tools/mkimage" --conf "$k/limine.conf" --add "$images/probe.cpio" initramfs.cpio "$images/kmain_console.elf" "$k/kasumi.iso"
-    python3 -I "$PAX_ROOT/tools/usb-session" --image "$k/kasumi.iso" --elf "$images/kmain_console.elf" \
+    "$PAX_ROOT/tools/mkimage" --conf "$k/limine.conf" --add "$images/probe.cpio" initramfs.cpio "$images/kmain_console.elf" "$k/desktop.iso"
+    python3 -I "$PAX_ROOT/tools/usb-session" --image "$k/desktop.iso" --elf "$images/kmain_console.elf" \
         --output "$k/session" --firmware uefi --topology root --reference "$PAX_ROOT/notes/px74/linux.rows" --no-serial \
         --flag=--no-pit --flag=--usb-irq=msi --flag=--high-bar --flag=--display-mode=3840x2160 \
         || die "FAIL F8 $t: the serial-less session"

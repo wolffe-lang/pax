@@ -1177,7 +1177,7 @@ held by `tests/mpx6-install`'s I-peak to a number of KiB, never
 reference measured 11884 KiB peak RSS. The journalled formatter and
 timer-driven cursor blink remain separate prerequisites.
 
-`tests/mpx6-kasumi` (px78, `tier full`) runs the whole path on a QEMU
+`tests/mpx6-desktop` (px78, `tier full`) runs the whole path on a QEMU
 machine shaped like the CachyOS host: OVMF with a fresh variable store, no serial
 port, the stick and the USB keyboard on one xHCI controller, an NVMe disk
 with a foreign GPT standing in for CachyOS, and three SATA disks on the

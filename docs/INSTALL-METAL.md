@@ -2,7 +2,7 @@
 
 This is the runbook for installing PAX from the USB stick onto a SATA SSD in the CachyOS host, after the first boot (px77) has
 shown that the stick boots and the keyboard works. Every step below was rehearsed in QEMU on a machine shaped like
-the CachyOS host (`tests/mpx6-kasumi`: OVMF, no serial port, the stick and the keyboard on one xHCI controller, an NVMe disk
+the CachyOS host (`tests/mpx6-desktop`: OVMF, no serial port, the stick and the keyboard on one xHCI controller, an NVMe disk
 standing in for CachyOS, three SATA disks on the AHCI controller). The reference screens it took are in
 `notes/px78/screens/`; each step names the one to compare against.
 

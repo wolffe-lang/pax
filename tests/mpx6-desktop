@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/mpx6-kasumi — px78: the whole install path in QEMU shaped
+# tests/mpx6-desktop — px78: the whole install path in QEMU shaped
 # like kasumi (contract item 5; the full and all tiers' merge evidence):
 # tests/mpx6-install's inputs built (--only inputs: the disk tools, pelt,
 # lope, the probes, the games, the installer), then its metal leg
@@ -9,7 +9,7 @@
 # alone, the file written before the reboot read back, the NVMe and the
 # other SATA disks byte-identical over their allocated extents.
 #
-#   tests/mpx6-kasumi [--work DIR] [--tier native|release|both] [--firmware bios|uefi|both]
+#   tests/mpx6-desktop [--work DIR] [--tier native|release|both] [--firmware bios|uefi|both]
 #
 # The leg is native and UEFI's, whatever the plan's legs name (kasumi
 # boots UEFI only, so OVMF; the stick's kernel is the disk tools' native
@@ -35,13 +35,13 @@
 # account programs; the installed /etc/pax-run is /bin/login).
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
-work=$PAX_BUILD/mpx6-kasumi tier=native firmware=uefi
+work=$PAX_BUILD/mpx6-desktop tier=native firmware=uefi
 while [ $# -gt 0 ]; do
     case $1 in
         --work) work=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-kasumi [--work DIR] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-desktop [--work DIR] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native) ;; release|both) say "the leg's kernel is the native tier's; --tier $tier does not change it"; tier=native ;; *) die 'bad tier' ;; esac

@@ -6664,9 +6664,9 @@ jobs:
   # disk booted alone; the NVMe and the other SATA disks byte-identical.
   # Its own job, beside mpx6-install's (whose budget it would double): the
   # installer's smoke inputs (no yew), then the one leg.
-  mpx6-kasumi:
+  mpx6-desktop:
     needs: plan
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-kasumi')
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-desktop')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -6711,18 +6711,18 @@ jobs:
           path: .lope
           persist-credentials: false
       - name: the stick, the install, the disk alone; the other disks unchanged
-        run: tests/mpx6-kasumi $PAX_LEGS
+        run: tests/mpx6-desktop $PAX_LEGS
       - name: keep the leg's screens, the stick's install log and the witnesses
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pax-mpx6-kasumi
+          name: pax-mpx6-desktop
           path: |
-            build/mpx6-kasumi/metal/**/*.json
-            build/mpx6-kasumi/metal/**/*.txt
-            build/mpx6-kasumi/metal/**/*.png
-            build/mpx6-kasumi/metal/**/*.log
-            build/mpx6-kasumi/metal/**/*.fsck
+            build/mpx6-desktop/metal/**/*.json
+            build/mpx6-desktop/metal/**/*.txt
+            build/mpx6-desktop/metal/**/*.png
+            build/mpx6-desktop/metal/**/*.log
+            build/mpx6-desktop/metal/**/*.fsck
           retention-days: 14
           if-no-files-found: error
 
@@ -7301,7 +7301,7 @@ jobs:
       - mpx6-bootlog
       - mpx6-disktools
       - mpx6-install
-      - mpx6-kasumi
+      - mpx6-desktop
       - mpx6-fsck
       - mpx6-games
       - mpx6-usb

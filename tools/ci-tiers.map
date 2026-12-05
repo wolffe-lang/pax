@@ -266,10 +266,10 @@ tools/mkinitramfs               @user
 # suite's own, by the same derivation.
 user/elf/as.c                   @asuser
 tools/mkas                      mpx3-tree mpx3-maps mpx3-shell mpx3-boreutils mpx4-unix mpx4-tcp mpx4-udp mpx5-jobs mpx5-lope mpx5-aspen mpx5-lupin mpx5-yew mpx5-screen mpx5-scent mpx5-den mpx5-bore mpx5-trash
-user/su/*                       @suuser mpx6-kasumi
+user/su/*                       @suuser mpx6-desktop
 tools/mksu                      @suuser
 # px103: sudo, set-ID execution's witness (user/elf/sid.c), the Ubuntu rows it is held to
-user/sudo/*                     mpx5-sudo mpx6-install mpx6-kasumi mpx5-init
+user/sudo/*                     mpx5-sudo mpx6-install mpx6-desktop mpx5-init
 tools/mksudo                    mpx5-sudo mpx6-install
 user/elf/sid.c                  mpx5-sudo mpx5-users
 # px119: the sudotty image's probe, sudo's record made on a pseudo-terminal (P8, P9)
@@ -287,11 +287,11 @@ notes/px103/record-sid.sh       mpx5-sudo
 # password read, the one binding to wolf-std's hash) and tools/mkauth's one toolchain file, so a
 # change there reaches every suite that builds su or sudo; the black-box script and its named
 # differences are mpx5-sudo's. The four ride on the metal leg's live tree (tests/mpx6-install.d/
-# metal.py: the installed /etc/pax-run is /bin/login), so each reaches mpx6-kasumi too (pax#324).
-user/auth/*                     @suuser mpx5-sudo mpx5-den mpx6-install mpx6-kasumi mpx6-logs
-tools/mkauth                    @suuser mpx5-sudo mpx5-den mpx6-install mpx6-kasumi
-user/passwd/*                   mpx5-sudo mpx6-install mpx6-kasumi
-user/login/*                    mpx5-sudo mpx6-install mpx5-den mpx6-kasumi mpx6-logs mpx5-init mpx5-burrowd
+# metal.py: the installed /etc/pax-run is /bin/login), so each reaches mpx6-desktop too (pax#324).
+user/auth/*                     @suuser mpx5-sudo mpx5-den mpx6-install mpx6-desktop mpx6-logs
+tools/mkauth                    @suuser mpx5-sudo mpx5-den mpx6-install mpx6-desktop
+user/passwd/*                   mpx5-sudo mpx6-install mpx6-desktop
+user/login/*                    mpx5-sudo mpx6-install mpx5-den mpx6-desktop mpx6-logs mpx5-init mpx5-burrowd
 notes/px106/*                   mpx5-sudo
 notes/px111/vminit.c            mpx5-pty mpx5-kmsg # px130: tools/mkkmsg builds it too
 user/mpx3-boreutils-user.run    mpx3-boreutils
@@ -390,8 +390,8 @@ user/pax-boot.d/*               mpx5-burrowd census mpx6-install mpx6-logs
 # the logs suite's (the same shape: init writes the boot's login record and
 # a console session's end, user/auth/utmp.lu beside it), the distribution's
 # roots and the installer's metal leg, which carry it.
-user/init/*                     mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-kasumi
-tools/mkinit                    mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-kasumi
+user/init/*                     mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-desktop
+tools/mkinit                    mpx5-init mpx5-burrowd mpx6-logs census mpx6-install mpx6-desktop
 user/elf/detach.c               mpx5-init
 user/elf/orphan.c               mpx5-init
 user/elf/ttymode.c              mpx5-init
@@ -836,25 +836,25 @@ tests/mpx6-cpus.d/probe.c          mpx6-firmware
 # The kernel tests/mpx6-cpus builds (F12's processor-count check).
 kernel/kmain_cpucheck.lu           mpx6-firmware
 
-# px78: the whole install path (tests/mpx6-kasumi, the kasumi-shaped
+# px78: the whole install path (tests/mpx6-desktop, the kasumi-shaped
 # leg: the live stick on USB mass storage, the install allow-list, the
 # install log on the stick, AHCI and NVMe witnesses). Its own test and
 # tests/mpx6-install.d/metal.py are derived (mpx6-install's directory is
 # mpx6-install's); these are the paths it runs beyond them.
-tests/mpx6-install.d/metal.py   mpx6-kasumi
-tests/mpx6-install              mpx6-kasumi
-kernel/usb_storage/*            mpx6-kasumi mpx6-usb
-kernel/xhci/*                   mpx6-kasumi
-kernel/ahci/*                   mpx6-kasumi
-kernel/block/*                  mpx6-kasumi
+tests/mpx6-install.d/metal.py   mpx6-desktop
+tests/mpx6-install              mpx6-desktop
+kernel/usb_storage/*            mpx6-desktop mpx6-usb
+kernel/xhci/*                   mpx6-desktop
+kernel/ahci/*                   mpx6-desktop
+kernel/block/*                  mpx6-desktop
 kernel/vblk/*                   mpx6-install
-user/install/*                  mpx6-kasumi
-user/disktools/*                mpx6-kasumi mpx6-install
-user/elf/reboot.S               mpx6-kasumi mpx6-install
-user/usb-login.sh               mpx6-kasumi
-tools/mkdisk                    mpx6-kasumi mpx3-console
-tools/check-usb                 mpx6-kasumi
-tools/mkinstall                 mpx6-kasumi
-tools/mkgames                   mpx6-kasumi
-boot/install-targets            mpx6-kasumi mpx3-console
-boot/limine-usb.conf            mpx6-kasumi
+user/install/*                  mpx6-desktop
+user/disktools/*                mpx6-desktop mpx6-install
+user/elf/reboot.S               mpx6-desktop mpx6-install
+user/usb-login.sh               mpx6-desktop
+tools/mkdisk                    mpx6-desktop mpx3-console
+tools/check-usb                 mpx6-desktop
+tools/mkinstall                 mpx6-desktop
+tools/mkgames                   mpx6-desktop
+boot/install-targets            mpx6-desktop mpx3-console
+boot/limine-usb.conf            mpx6-desktop

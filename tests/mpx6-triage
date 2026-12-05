@@ -101,7 +101,7 @@ image fault12 triage fault=12
 image nomce triage nomce
 image nodraw triage nodraw
 image fullh triage fullh
-MODE=2560x1440 image kasumi triage
+MODE=2560x1440 image desktop triage
 
 leg() { # firmware name image [leg.py args...]
     local fw=$1 name=$2 iso=$3; shift 3
@@ -125,7 +125,7 @@ for fw in $legs; do
     leg "$fw" nodraw nodraw
     leg "$fw" fullh fullh
     if [ "$fw" = uefi ]; then
-        leg "$fw" kasumi kasumi --mode 2560x1440 --no-serial --no-pit --high-bar
+        leg "$fw" desktop desktop --mode 2560x1440 --no-serial --no-pit --high-bar
     fi
     echo "PASS mpx6-triage $fw"
 done
