@@ -991,6 +991,7 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     }
     // amendment 11: the mm class's spin by the class of the call it was made in, and the memory calls' entries' waits
     // off the kernel lock, each summed over the processors (the longest and the most rounds the largest)
+    var sigmask_waiting: u64 = 0
     var observer_cycles: u64 = 0
     var observer_active: u64 = 0
     var sp0: u64 = 0
@@ -1014,6 +1015,7 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     var q: u64 = 0
     while q < MAXCPU && (q == 0 || q < ipi.count()) {
         sp0 += lockled.mm_spin(q, 0)
+        if lockled.restart_active(q) == 15 { sigmask_waiting += 1 }
         observer_cycles += lockled.observer_stat(q, 0)
         observer_active += lockled.observer_stat(q, 1)
         sp1 += lockled.mm_spin(q, 1)
@@ -1067,6 +1069,8 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, "mmrestart waits "), lockled.restart_count(0))
     n = put_dec(base, put_s(base, n, " refused "), lockled.restart_count(1))
     n = put_dec(base, put_s(base, n, " stale "), lockled.restart_count(2))
+    n = put_b(base, n, 10)
+    n = put_dec(base, put_s(base, n, "mmsigmask waiting "), sigmask_waiting)
     n = put_b(base, n, 10)
     var bc: u64 = 0
     var bb: u64 = 0
