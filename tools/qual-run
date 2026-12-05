@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# qual-run — one take of the qualification guest: verify, boot, judge (px191).
+#
+#   tools/qual-run --manifest GUEST.manifest.json --seed SEED.img [--iso ISO]
+#                  [--firmware bios|uefi] [--accel auto|kvm|tcg] [--memory 2G]
+#                  [--deadline SECONDS] [--work-disk ext3|ext2|none] [--screen]
+#                  [--control no-seed-disk|unverified-iso] RECORD
+#
+# RECORD, a new directory, gets the take: verify.log (tools/qual-verify of the
+# ISO, its kernel, archive and Limine files and the host's paxext2 against the
+# manifest), seed.json (the seed's record, SEED.img.seed.json), out.img (a
+# fresh results disk, tools/qual-disk out) and, when the profile says
+# work=ext3, work.img (tools/qual-disk work); launch.json (the host's UTC at
+# launch); serial.log and serial.log.meta (tools/qemu-run's); verdict.json and
+# judge.txt (tools/qual-judge's).
+#
+# The machine is tools/qemu-run's (q35, `-nic none`, `-no-reboot`) with the
+# ISO on the CD-ROM, the seed on a virtio disk with readonly=on, the results
+# disk and the work disk on virtio disks of their own, `-rtc base=utc`, 2 GiB
+# by default and no display device (a serial console, as `-nodefaults` has
+# it; --screen keeps q35's VGA). No -snapshot: the results disk must keep
+# what the guest wrote. The deadline defaults to the seed's budget plus 180 s.
+#
+# Exit: tools/qual-judge's, 0 TASK-PASSED, 1 TASK-FAILED, 3 NOT-RUN; 75 when
+# the take was refused before QEMU started (the guest or the seed does not
+# match its record: not run, never a verdict); 2 a usage error.
+#
+# Test controls, for tests/qualguest's negative rows, each written into
+# launch.json: no-seed-disk boots without the seed (and is judged against
+# its record); unverified-iso boots --iso without holding it to the manifest.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+manifest= seed= iso= firmware=bios accel=auto memory=2G deadline= workdisk= screen=0 control= rec=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --manifest) manifest=$2; shift 2 ;;
+        --seed) seed=$2; shift 2 ;;
+        --iso) iso=$2; shift 2 ;;
+        --firmware) firmware=$2; shift 2 ;;
+        --accel) accel=$2; shift 2 ;;
+        --memory) memory=$2; shift 2 ;;
+        --deadline) deadline=$2; shift 2 ;;
+        --work-disk) workdisk=$2; shift 2 ;;
+        --screen) screen=1; shift ;;
+        --control) control=$2; shift 2 ;;
+        -*) die "unknown option: $1" ;;
+        *) [ -z "$rec" ] || die 'one RECORD only'; rec=$1; shift ;;
+    esac
+done
+[ -n "$manifest" ] && [ -n "$seed" ] && [ -n "$rec" ] || die 'usage: qual-run --manifest M --seed SEED.img [options] RECORD'
+case $control in ''|no-seed-disk|unverified-iso) ;; *) die "unknown control: $control" ;; esac
+case $workdisk in ''|ext3|ext2|none) ;; *) die '--work-disk takes ext3, ext2 or none' ;; esac
+[ ! -e "$rec" ] || die "$rec exists: a take's record is made once"
+mkdir -p "$rec"
+rec=$(cd "$rec" && pwd)
+mdir=$(cd "$(dirname "$manifest")" && pwd)
+manifest=$mdir/$(basename "$manifest")
+[ -n "$iso" ] || iso=$mdir/$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso"]["path"])' "$manifest")
+paxext2=$mdir/host/paxext2
+refuse() { printf 'qual-run: REFUSED %s\n' "$*" | tee -a "$rec/refused.txt" >&2; exit 75; }
+
+# The guest and the seed, each held to its record before anything boots.
+if [ "$control" = unverified-iso ]; then
+    printf 'qual-run: the ISO is not held to the manifest (control unverified-iso)\n' > "$rec/verify.log"
+else
+    s=0
+    python3 -I "$PAX_ROOT/tools/qual-verify" "$manifest" "$iso" --paxext2 "$paxext2" > "$rec/verify.log" 2>&1 || s=$?
+    [ "$s" = 0 ] || refuse "the guest does not verify against its manifest (qual-verify exit $s, verify.log)"
+fi
+[ -f "$seed.seed.json" ] || refuse "no seed record $seed.seed.json"
+cp "$seed.seed.json" "$rec/seed.json"
+read -r want_sha budget profile < <(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["image"]["sha256"], r["budget"], r["profile"].replace(" ", ","))' "$rec/seed.json") \
+    || refuse 'an unreadable seed record'
+[ "$(sha256_of "$seed")" = "$want_sha" ] || refuse "the seed image is not its record's ($want_sha)"
+case ",$profile," in *,net=none,*) ;; *) refuse "profile $profile: this launcher serves net=none" ;; esac
+if [ -z "$workdisk" ]; then
+    case ",$profile," in *,work=ext3,*) workdisk=ext3 ;; *) workdisk=none ;; esac
+fi
+[ -n "$deadline" ] || deadline=$((budget + 180))
+
+# The disks: a fresh results disk always, a work disk when asked.
+drives=()
+[ "$control" = no-seed-disk ] || drives+=(--drive "$seed,ro")
+python3 -I "$PAX_ROOT/tools/qual-disk" out --paxext2 "$paxext2" "$rec/out.img" > "$rec/disks.log" 2>&1 \
+    || refuse "the results disk was not made (disks.log)"
+drives+=(--drive "$rec/out.img")
+judge_work=()
+case $workdisk in
+    ext3) python3 -I "$PAX_ROOT/tools/qual-disk" work --paxext2 "$paxext2" "$rec/work.img" >> "$rec/disks.log" 2>&1 \
+            || refuse "the work disk was not made (disks.log)" ;;
+    ext2) python3 -I "$PAX_ROOT/tools/qual-disk" work --ext2 --paxext2 "$paxext2" "$rec/work.img" >> "$rec/disks.log" 2>&1 \
+            || refuse "the work disk was not made (disks.log)" ;;
+esac
+if [ "$workdisk" != none ]; then
+    drives+=(--drive "$rec/work.img")
+    judge_work=(--work-image "$rec/work.img")
+fi
+opts=(--firmware "$firmware" --accel "$accel" --timeout "$deadline" --serial "$rec/serial.log")
+[ "$screen" = 1 ] || opts+=(--no-screen)
+python3 -I -c 'import json,sys,time; json.dump({"launch_utc": time.time(), "control": sys.argv[2] or None, "work_disk": sys.argv[3], "deadline": int(sys.argv[4]), "iso": sys.argv[5]}, open(sys.argv[1], "w"), indent=1)' \
+    "$rec/launch.json" "$control" "$workdisk" "$deadline" "$iso"
+s=0
+"$PAX_ROOT/tools/qemu-run" "${opts[@]}" "${drives[@]}" "$iso" -- -m "$memory" -rtc base=utc || s=$?
+say "QEMU ended with status $s"
+
+# The verdict.
+j=0
+python3 -I "$PAX_ROOT/tools/qual-judge" --manifest "$manifest" --seed-record "$rec/seed.json" \
+    --serial "$rec/serial.log" --meta "$rec/serial.log.meta" --out-image "$rec/out.img" \
+    ${judge_work[@]+"${judge_work[@]}"} --out "$rec/verdict.json" > "$rec/judge.txt" 2>&1 || j=$?
+cat "$rec/judge.txt"
+exit "$j"
