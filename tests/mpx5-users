@@ -85,7 +85,7 @@
 # cannot carry, a symbolic link or a socket's name, is made at run time
 # by the user who is to own it); the reference is real root's Linux
 # booted with the same archive and the four protected settings written
-# to 1 first (notes/px44/linux-vm.sh: "vm-protected", ruling #75 R7):
+# to 1 first (notes/px44/linux-vm.sh: "vm-protected"):
 #
 #   - chk: 339 lines (264 before; its first 263 the same bytes): write
 #     and search of the directory for mkdir, symlink, link, bind,
@@ -258,7 +258,7 @@
 # the ls sessions' `total` lines and directory sizes (ext2's 4096 and its
 # blocks) are masked on both sides, said; and U4 holds the soak's four
 # quarters to one another, its `before` taken before the disk's cache
-# filled (R-px67-6).
+# filled.
 #
 # The UEFI leg needs OVMF: SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1 (CI sets it), when it is a failure. Exit 0 when
@@ -352,7 +352,7 @@ TMPFILE_WHY='refused: an open flag PAX does not honour (O_DIRECT, O_SYNC, O_DSYN
 # line (PAX's `!` lines left out); of the root actor's 81 rows, those
 # that are Linux's; the rest are named. pax#59 (the checks): 295 against
 # pax#46's vm run (173 before). pax#61 (names and metadata): the reference
-# is pax#46's vm-protected run (ruling #75 R7), against which pax#59's
+# is pax#46's vm-protected run, against which pax#59's
 # kernel wrote 291; now 337: every line but A's 43 `execve` rows (pax#30)
 # and two held rows (own's and oth's: their holder did not stop, as PAX
 # dropped SIGSTOP, so they asked while the file was still 1000's and
@@ -820,7 +820,7 @@ for leg in $legs; do
                     grep -v '^~' "$out" > "$out.cmp"
                     masked=
                     case $s in ls*) if [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                        # pax#149 (R-px67-6): the root-on-disk leg. ext2's
+                        # pax#149: the root-on-disk leg. ext2's
                         # directory is 4096 bytes and `total` counts its
                         # blocks, where the recording's tree (Linux's
                         # tmpfs) says 40 + 20 an entry and 0: both sides'
@@ -952,7 +952,7 @@ for leg in $legs; do
                 if [ $# != 5 ]; then
                     why+=" no free-memory line ('$ml');"
                 elif [ "${PAX_ROOTDISK:-0}" = 1 ]; then
-                    # pax#149 (R-px67-6): the root-on-disk leg. The `before`
+                    # pax#149: the root-on-disk leg. The `before`
                     # reading is taken before the disk's cache has filled
                     # (its first files' blocks), so the four quarters are
                     # held to one another: a leak still moves them.

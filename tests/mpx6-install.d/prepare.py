@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     row('I-sudo-group-gid-taken',(rc,out)==(3,'refused: gid_taken\n'),'gid 27 held by a group not named sudo: refused by name, nothing merged ('+repr(out)+')')
     rc,out=groups('root:x:0:\nsudo:x:28:\nwolf:x:1000:\n')
     row('I-sudo-group-other-gid',(rc,out)==(3,'refused: sudo_gid\n'),'a sudo line at another gid: refused by name ('+repr(out)+')')
-    # pax#340 (R-px112-9, C): the stick's burrowd listens on loopback; an install writes the LAN's line.
+    # pax#340: the stick's burrowd listens on loopback; an install writes the LAN's line.
     # pax#343 (pax#334): the stick's text as the dev image has it, tools/system-env's, its SetEnv line
     # /etc/shrc's exports: an install keeps that line, so the installed system's commands over ssh
     # have the console's variables (I-burrowd-setenv-*).

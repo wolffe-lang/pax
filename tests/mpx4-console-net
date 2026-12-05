@@ -38,7 +38,7 @@
 #            a 2-minute lease, T1 10 s), the kernel booted with `quiet`;
 #            /etc/pax-net `dhcp`; the list waits past T1
 #   https    igb on QEMU's user network; den at the images' pin
-#            (user/den.pin since pax#313, R-px104-8; R-px105-2 B's own pin
+#            (user/den.pin since pax#313; R-px105-2 B's own pin
 #            retired into it, built by tools/mkden) clones over https
 #            from den's own smart-HTTP
 #            fixture on this host's loopback, reached at 10.0.2.2
@@ -160,7 +160,7 @@ if [ -z "$images" ]; then
     say "  program: bin/netstate $(sha256_of "$work/net/netstate") $(wc -c < "$work/net/netstate" | tr -d ' ') bytes"
     case " $ways " in
         *" https "*)
-            # R-px105-2 B, retired by pax#313 (R-px104-8): den at the images'
+            # R-px105-2 B, retired by pax#313: den at the images'
             # pin, its tree for den's own fixture, and the run list's indir.
             "$PAX_ROOT/tools/mkden" "$work/den-https" > "$work/den-https.txt" 2>&1 \
                 || { tail -n 20 "$work/den-https.txt" >&2; why+=" tools/mkden (user/den.pin);"; }

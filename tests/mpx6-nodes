@@ -70,7 +70,7 @@
 #      -ENOTTY on both.
 #   N4 raw reads: lseek's ways and bounds, a 100-byte read at offset 3, a
 #      read across and at the end, pread at an odd offset, O_DIRECT, the
-#      open flags (R-px79-4): the guest's answers and bytes.
+#      open flags: the guest's answers and bytes.
 #   N5 raw writes: odd lengths and offsets read back, across the end
 #      short, at and past it -ENOSPC, a partition's window, a read-only
 #      disk -EPERM: the guest's; vdb's and vdc's images unchanged after
@@ -80,7 +80,7 @@
 #      the guest's.
 #   N6 holds: BLKRRPART -EBUSY with a partition open or mounted, 0 with
 #      the disk open, -EINVAL on a partition; O_EXCL against O_EXCL and
-#      against a mount both ways (R-px79-3); a raw write to vda while
+#      against a mount both ways; a raw write to vda while
 #      vda2 is mounted allowed; the guest's answers; e2fsck -fn of vda2
 #      clean after.
 #   N7 BLKPG: ADD_PARTITION and DEL_PARTITION, their refusals (a number in

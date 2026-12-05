@@ -4,7 +4,7 @@
 // "KWC\n" to COM1 through io.S's `outb` and leaves QEMU with status 33.
 // Built `--target x86_64-unknown-none`, both tiers (tools/build-kernel).
 // `member: false`: kmain_trap.lu beside it is a second kernel, not a
-// module file of this one (D32: a directory is one module).
+// module file of this one (a directory is one module).
 extern "c" fn pax_outb(port: u16, v: u8)
 extern "c" fn pax_exit(code: u8)
 

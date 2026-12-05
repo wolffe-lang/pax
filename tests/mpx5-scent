@@ -39,7 +39,7 @@
 # line to the kernel's `user: frames free` line after it, normalised as a
 # serial log is (tools/lib.sh's serial_norm), the kernel's own `user: …`
 # lines out, and the runtime's thread id in a panic line typed as `{pid}`
-# (R-ct02-6: the one field of scent's abort rows that is not fixed); the
+# (the one field of scent's abort rows that is not fixed); the
 # container's whole transcript, normalised the same way.
 #
 # Assertions, per tier, firmware and session:
@@ -110,7 +110,7 @@ static_ok() { # file -> reason on failure
     ! readelf -lW "$1" | command grep -q INTERP || { echo "$1 has a PT_INTERP"; return 1; }
 }
 
-# The runtime's thread id in a panic line, typed (R-ct02-6).
+# The runtime's thread id in a panic line, typed.
 pid_norm() { LC_ALL=C sed -E "s/^thread '<unnamed>' \\([0-9]+\\) panicked at /thread '<unnamed>' ({pid}) panicked at /" "$1"; }
 
 # The archive's entry for NAME, read by this reader (not by

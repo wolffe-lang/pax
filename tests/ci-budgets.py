@@ -107,7 +107,7 @@ def envelope(job, extra):
 
 
 def ahci_root_floor():
-    """pax#235 (R-px75b-6): mpx5-users-ahci builds mpx5-users' native BIOS
+    """pax#235: mpx5-users-ahci builds mpx5-users' native BIOS
     images and boots all 25 again with / on AHCI. Its leg is sized from
     two things, the larger kept: its own CI observations, and the users
     job's virtio root leg (the same boots on another bus) scaled by the
@@ -172,7 +172,7 @@ floors = {
     'mpx2-heap': max(heap),
     'mpx5-pelt': envelope('mpx5-pelt', 600),  # one Linux replay, measured <=504s plus timeout handling
     'mpx5-users': envelope('mpx5-users', 300),  # rootdisk chk-soak deadline delta
-    'mpx5-users-ahci': ahci_root_floor(),  # pax#235, R-px75b-6
+    'mpx5-users-ahci': ahci_root_floor(),  # pax#235
 }
 failed = False
 for job, floor in floors.items():
@@ -182,7 +182,7 @@ for job, floor in floors.items():
     print('%s CI budget %s: bound=%ds sizing-floor=%ds margin=%ds' %
           ('PASS' if ok else 'FAIL', job, seconds, floor, seconds - floor))
     failed |= not ok
-# pax#231 (R-px84-6): the installer's limit is tiered; each tier against its floor.
+# pax#231: the installer's limit is tiered; each tier against its floor.
 for tier, floor in install_floors().items():
     seconds = tier_bound('mpx6-install', tier)
     ok = seconds * 10 >= floor * 14

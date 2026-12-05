@@ -188,7 +188,7 @@ if sparse_zeroes:
     cmd+=['--qemu','-drive','--qemu',f'file={work/"target.img"},if=none,id=bigroot,format=raw,detect-zeroes=unmap,discard=unmap',
           '--qemu','-device','--qemu',f'virtio-blk-pci,drive=bigroot,serial={serial}']
 else:
-    # pax#231 (R-px84-1 A): a 4Kn target, 4096-byte logical sectors, refused by name.
+    # pax#231: a 4Kn target, 4096-byte logical sectors, refused by name.
     cmd+=['--drive',str(work/'target.img')+(',ro' if fault=='readonly' else '')+';serial='+serial+(',logical_block_size=4096,physical_block_size=4096' if fault=='4kn' else '')]
 cmd+=[work/'boot.iso']
 t=time.monotonic();p=run(cmd,False);install_seconds=time.monotonic()-t

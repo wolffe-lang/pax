@@ -6,7 +6,7 @@
 # partition of the same kind (tools/linux-root: the same probe as its
 # init) and to e2fsprogs' own `e2fsck -fn`, `dumpe2fs -h` and `debugfs`
 # (tools/e2fs). pax#163: the root is journalled (ext3, tools/mkdisk's
-# default for --root, R-px68-3), so the guest's record is Linux 7.3.0's
+# default for --root), so the guest's record is Linux 7.3.0's
 # with an ext3 root (`--fstype ext3`), and R8's power cut is the
 # journal's: `/` stays clean with needs_recovery and the next boot
 # recovers it; R8e keeps pax#149's ext2 power cut on a --no-journal disk.
@@ -81,10 +81,10 @@
 #       clean, needs_recovery clear.
 #   R8e the same on an ext2 root (--no-journal, pax#149's): not clean; the
 #       next boot mounts it read-write saying `not cleanly unmounted`
-#       once (R-px67-5, as Linux does: measured), and its clean end
+#       once (as Linux does: measured), and its clean end
 #       leaves it not clean still.
 #   R9  the end: init ended, its daemons are sent SIGTERM, one ends, the
-#       other is sent SIGKILL after the grace (R-px67-4), named by the
+#       other is sent SIGKILL after the grace, named by the
 #       `PAX: SIGKILL at the end:` line (pax#473); halted, clean; and with
 #       reboot(2) (`linger restart`): every process ended, the reboot(2)
 #       line, the reset, clean between.

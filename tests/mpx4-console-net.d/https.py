@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx4-console-net.d/https.py — the console's https row (pax#312, R-px105-2 B).
+"""tests/mpx4-console-net.d/https.py — the console's https row (pax#312).
 
     https.py --work DIR --den BIN --den-src DIR --indir BIN --elf KERNEL.elf
              --tier T --leg L --accel A --mac MAC --log SERIAL.log

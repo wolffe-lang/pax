@@ -7,7 +7,7 @@
 # Runs tools/usb-typing SUITE (the suite's typing rows on a USB keyboard
 # at a root port and behind a hub, its images reused) once under
 # PAX_USB_IRQ=msi and once under PAX_USB_IRQ=intx (tools/qemu-run: QEMU
-# 8.2's qemu-xhci has neither property, so nec-usb-xhci, R-px76-5), and
+# 8.2's qemu-xhci has neither property, so nec-usb-xhci), and
 # holds every fresh session log to the transport it was given: `xhci 1:
 # ports N MSI vector 80 …` or `xhci 1: ports N INTx <line> …`. CI runs it
 # in the all tier, after the suite's own typing step.

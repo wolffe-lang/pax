@@ -16,7 +16,7 @@
 #
 # The boot, each tier and firmware: QEMU's VGA device with 2560 x 1440 as its mode, and no COM1
 # (with a UART every byte the console writes is also two port accesses, which under KVM costs
-# more than drawing it); KVM when /dev/kvm is usable (--accel auto). pax#416 (R-px129-15): and a
+# more than drawing it); KVM when /dev/kvm is usable (--accel auto). pax#416: and a
 # second boot with COM1 a slow UART (`--uart slow`; both by default), its far end
 # tests/mpx3-conspeed.d/uart.py draining QEMU's pipe character device at 115200 baud, as the
 # installed machine's COM1 sends (its console waited about 87 us a byte for it): that leg holds
@@ -125,7 +125,7 @@ for tier in $tiers; do
         out=$PAX_BUILD/mpx3-conspeed-$tier-$leg-$accel
         ser=() upid=
         if [ "$uart" = slow ]; then
-            # pax#416 (R-px129-15): COM1 drained at 115200 baud by uart.py; the leg holds C9, C10 and C11.
+            # pax#416: COM1 drained at 115200 baud by uart.py; the leg holds C9, C10 and C11.
             id="$id slow-uart"
             out=$out-uart
             rm -f "$out.uart.in" "$out.uart.out"

@@ -54,7 +54,7 @@
 #      full-width rows (`[===…]` and `---…+`, as wide as the grid: 80
 #      without one); and (pax#236) the firmware's own description of the
 #      machine where the display device is part of it, folded to its
-#      shape (R-px76-9 A): `memory:`'s numbers (Limine lists the
+#      shape: `memory:`'s numbers (Limine lists the
 #      framebuffer as a memory map entry), the length of `acpi: DSDT`
 #      (QEMU's VGA device adds its AML) and of the root table (`acpi:
 #      RSDT`/`XSDT`: OVMF adds a BGRT, UEFI's boot graphics table, only
@@ -422,7 +422,7 @@ for leg in $legs; do
         why=
         grep -qx 'screen: off, no framebuffer' "$norm" || why+=" no 'screen: off, no framebuffer' ($(grep -m1 '^screen: ' "$norm"));"
         # The firmware's description of the machine is folded where the
-        # display device is part of it (R-px76-9 A): the root table's and
+        # display device is part of it: the root table's and
         # the DSDT's lengths and the memory map's numbers become <n>, and
         # UEFI's boot graphics table (BGRT: OVMF installs it only when it
         # has a GOP to draw on) is left out; every other line, PAX's own,

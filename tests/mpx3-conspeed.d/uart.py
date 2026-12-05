@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx3-conspeed.d/uart.py (pax#416, R-px129-15): the far end of a UART that sends at a real line rate.
+"""tests/mpx3-conspeed.d/uart.py (pax#416): the far end of a UART that sends at a real line rate.
 
     uart.py PATH [BAUD]       (BAUD 115200 by default: 11,520 bytes a second, ten bits a byte)
 

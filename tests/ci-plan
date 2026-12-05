@@ -873,7 +873,7 @@ expect("P2 installer fixtures reach their gate only",
 
 expect("P2 CI itself: every suite, the pr leg: full", plan([".github/workflows/ci.yml"], **pr), "full", FULL_SUITES)
 
-# The kernel's core (pax#51, ruling #76): every suite, on every leg (all). A merge gated on full buys an
+# The kernel's core (pax#51): every suite, on every leg (all). A merge gated on full buys an
 # all push after it (a push after a green full runs every leg), about 860 + 2,700 Linux job-minutes; a pull
 # request gated on all pays 2,700 a gate run and its push is a noop, the cheaper whenever it takes one gate run
 # (break-even 2,700 / (2,700 - 860), about 1.5 runs). A pull request that expects to iterate in CI dispatches full for its runs before the last.

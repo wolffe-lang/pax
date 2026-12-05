@@ -128,7 +128,7 @@ for pattern in (r'^dhcp: started on ' + mac + r', client id 01:' + mac + r'; ask
     assert at(pattern) < first, 'net-row-before-prompt: ' + pattern
 w = int(re.search(r'waited ([0-9]+) ms', lines[at(r'^net: the console waited ')]).group(1))
 assert w <= 25000, 'net-row-bound: waited %d ms' % w
-# The routine lines stay off a quiet console (R-px105-3).
+# The routine lines stay off a quiet console.
 assert not any(re.match(r'^dhcp: \+[0-9.]+ s (DISCOVER|OFFER|REQUEST|ACK) ', l) for l in lines), 'net-row-quiet'
 b, e = at(r'^PX105-NET=begin$'), at(r'^PX105-NET=end$')
 typed = lines[b:e]

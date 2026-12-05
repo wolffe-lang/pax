@@ -144,7 +144,7 @@ The rows, each `PASS <row> …` or `FAIL <row> …` at column 0:
       std and lupin's, no link stack). The same build with WOLF_STD taken
       away (`env -u`) is recorded beside it, not held (measured: 2, E0301,
       the method not found in lupin's std, as pax#334 found)
-  B11 the stick's shape (R-px112-9, C): the live entry as pid 1
+  B11 the stick's shape: the live entry as pid 1
       (user/usb-login.sh), the shipped configuration (loopback), no
       /etc/shadow: its own key made at boot; the rig's ssh refused at
       connect (`Connection refused`); at the console burrow reaches

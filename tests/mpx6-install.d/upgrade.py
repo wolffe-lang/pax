@@ -886,7 +886,7 @@ BURROWD_GROUP = 'burrowd:x:989:'
 
 
 def burrowd_after(upgraded, booted, screen, row):
-    """pax#340 (R-px112-9, C; R-px112-10; R-px112-8): what an upgrade leaves for burrowd, the ssh
+    """pax#340: what an upgrade leaves for burrowd, the ssh
     server. On the upgraded root (tree `upgraded`): /etc/burrowd/burrowd_config the new image's with
     its ListenAddress line `ListenAddress 0.0.0.0` (the installer's text: an installed system listens
     on the LAN), root's 0644; the worker's account appended to /etc/passwd and /etc/group, once
@@ -947,7 +947,7 @@ def debugfs_cat(img, path, row):
 
 
 def sudo_boot(name, row):
-    """pax#311's U13, pax#324 (R-px106-6 B3, R-px106-9): the installed disk booted alone, every account locked.
+    """pax#311's U13, pax#324 (R-px106-6 B3): the installed disk booted alone, every account locked.
     Boot 1: the user (wolf, uid 1000) is refused at the console (`Login incorrect`); root comes in with no
     password and the console says so; the user is in group sudo (`27(sudo)`) and `sudo -n` refuses (`a
     password is required`); root sets the user's password and its own (made at run time) with passwd.

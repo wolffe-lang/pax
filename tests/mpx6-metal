@@ -17,7 +17,7 @@
 # HPET|PM|PIT …`, the same name), and 20 of its ticks take 150-300 ms by
 # a reference read independently (`PASS METAL LAPIC tick rate …`).
 #
-# PAX_METAL_X2APIC=1 adds the x2apic leg (R-px76-7): the kernel switches
+# PAX_METAL_X2APIC=1 adds the x2apic leg: the kernel switches
 # the local APIC to x2APIC mode before starting it (`metal_x2apic`, as a
 # firmware may hand it over), under `-cpu max,+x2apic`. It is a hand leg:
 # QEMU 8.2.2's TCG (CI's) refuses the CPUID bit (`TCG doesn't support

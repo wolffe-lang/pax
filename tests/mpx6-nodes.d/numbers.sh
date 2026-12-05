@@ -1,4 +1,4 @@
-# tests/mpx6-nodes.d/numbers.sh — the numbers past 15 (pax#168, R-px79-1), as
+# tests/mpx6-nodes.d/numbers.sh — the numbers past 15 (pax#168), as
 # nodes.sh is run: vda and vdb two copies of tests/mpx6-part's `full`
 # fixture (128 partitions each).
 echo "== sys"

@@ -9,7 +9,7 @@
 #                   [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The claim, here and wherever this lane writes: enforced for honest
-# programs; not a boundary against an attacker (ruling #75 R6). The kernel
+# programs; not a boundary against an attacker. The kernel
 # has never been fuzzed or audited and loads programs at fixed addresses.
 #
 # Sessions (each an image of its own):
@@ -46,9 +46,9 @@
 #   locked, an unknown and a wrong account then a right one; five failures
 #   (then, as pid 1, a new login); the first-boot rule (root with no
 #   password while none is set, then passwd, then `exec /bin/login` asks
-#   it). login-trap (R-px106-9): every account locked, pax in group sudo;
+#   it). login-trap: every account locked, pax in group sudo;
 #   root comes in, sets only lobo's password, and `exec /bin/login` still
-#   lets root in (lobo cannot reach root). admin (R-px106-6, B3) is pelt as root, then pax, a member of group
+#   lets root in (lobo cannot reach root). admin is pelt as root, then pax, a member of group
 #   sudo (27), on each side's own shipped policy (Ubuntu's stock
 #   /etc/sudoers, PAX's user/sudo/sudoers): sudo -n refused, the password
 #   asked (wrong, right), the timestamp, -k, three wrong, then a wrong one
@@ -85,7 +85,7 @@
 #        own lines are made at TEST_COST (2^14), so their timing is the
 #        programs' and not an emulator's.
 #     P6 the end: init ended, `halt`, held halted.
-#     P7 the cost (R-px106-5): the `cost` image runs the hash at seven
+#     P7 the cost: the `cost` image runs the hash at seven
 #        costs (tests/mpx5-sudo.d/mkshadow.lu --time, three times each) on
 #        PAX; the table is printed, and under KVM the shipped cost
 #        (user/auth/pwhash.lu's) must take no more than 3 s at its fastest;
@@ -351,7 +351,7 @@ if [ -z "$images" ]; then
         # /usr/bin/id as well: sudo finds a command on secure_path, where the container's id is
         # /usr/bin/id (Ubuntu's /bin is a link to usr/bin), so the log's COMMAND= is the same on both.
         grp=$pw/group pol=$pw/sudoers
-        # admin: PAX's shipped policy (user/sudo/sudoers) and pax in group sudo (R-px106-6, B3).
+        # admin: PAX's shipped policy (user/sudo/sudoers) and pax in group sudo.
         [ "$s" != admin ] || { grp=$pw/group.admin pol=$PAX_ROOT/user/sudo/sudoers; }
         [ "$s" != login-trap ] || grp=$pw/group.admin
         files=("/bin/pelt=$work/bin/pelt:755" "/opt/:755" "/opt/pelt/:755" "/opt/pelt/sh=$work/bin/pelt:755" "/bin/id=$work/bin/id:755" "/usr/bin/id->/bin/id" "/bin/cat=$work/bin/cat:755"

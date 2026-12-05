@@ -25,7 +25,7 @@
 #      a short pitch and overlapping masks refused.
 #   F5 the early panic with no UART, on the screen alone (UEFI, OVMF's GOP
 #      at the mode Limine's `resolution:` asks): 1280x800 at 1x and
-#      3840x2160 at 2x (R-px76-3 B), every glyph pixel read back from
+#      3840x2160 at 2x, every glyph pixel read back from
 #      QEMU's screendump (tests/mpx6-metal.d/panic-screen.py).
 #   F6 MSI's two address layouts (kernel/kmain_metal_msi.lu): ioh3420's
 #      32-bit capability and nec-usb-xhci's 64-bit one, each enabled,
@@ -35,7 +35,7 @@
 #      18 rows on root, hub and nested, each boot's line `xhci 1: ports 8
 #      MSI vector 80 …` or `… INTx <line> …`; pax#325: and its mouse
 #      session's rows (two mice and a tablet beside the keyboard).
-#   F8 the reference desktop's shape (UEFI, R-px76-6): no COM1, no PIT, the xHCI on MSI
+#   F8 the reference desktop's shape (UEFI): no COM1, no PIT, the xHCI on MSI
 #      only with BAR0 above 4 GiB (--high-bar), a 3840x2160 GOP: the
 #      console's 18 USB rows, the transcript read from PAX's memory
 #      (tools/usb-session --no-serial), the clock the HPET, BAR0 >= 4 GiB,

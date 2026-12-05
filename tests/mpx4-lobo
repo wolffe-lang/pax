@@ -34,7 +34,7 @@
 #   serve-user     pax#69 (P5 U7): lobo AS A USER. Root asks `lobo -t` of
 #                  /srv/lobo's config, whose `user lobo;` lobo at the pin
 #                  refuses to root by name (it cannot drop privileges:
-#                  lobo#52); the shell becomes lobo (990, ruling #75 R3:
+#                  lobo#52); the shell becomes lobo (990:
 #                  `su -s /bin/pelt lobo` on PAX, pax#65; an exec dropping
 #                  the same ids in the container on Linux); as lobo, in
 #                  its home /srv/lobo (owned by lobo, by tools/
@@ -151,7 +151,7 @@ if [ -z "$images" ]; then
         # Linux: the same tree with the configs as templates, lobo and kill.
         cp -R "$r/srv" "$l/srv"
         cp "$r/bin/lobo" "$r/bin/kill" "$l/bin/"
-        # pax#145 (R-px65-4): and the image's account files, which the
+        # pax#145: and the image's account files, which the
         # container takes over its own, so lobo reads the same accounts on
         # both sides: since lobo's lobo#103 a root lobo with no `user` line
         # drops its hands to nginx's default, the account `nobody`, when

@@ -38,7 +38,7 @@ ROWS = ['remote-shrc', 'remote-wrappers', 'remote-path', 'remote-ssh-command', '
         'daemon-push', 'one-session', 'final-pull', 'refs', 'fsck')]
 WRAP = {'upload-pack': ['#!/bin/sh', 'exec /bin/den upload-pack "$1"'],
         'receive-pack': ['#!/bin/sh', 'exec /bin/den receive-pack "$1"']}
-WRAPPERS = '/bin/git-upload-pack /bin/git-receive-pack'  # pax#313 (R-px104-5): den's PATH names
+WRAPPERS = '/bin/git-upload-pack /bin/git-receive-pack'  # pax#313: den's PATH names
 
 
 def parse(lines):
@@ -238,7 +238,7 @@ def main():
     home = Place('home', parse(lines[h + 1:-1]), bad)
     d = '/tmp/den-%d' % uid
     port = 9418 if uid == 0 else 9428
-    # pax#313 (R-px104-5, amending R-px100-1): /etc/shrc names no service
+    # pax#313 (amending R-px100-1): /etc/shrc names no service
     # program; the image installs den's two wrappers under git's own names
     # on PATH, the pair typed at the console the same bytes.
     out = head.raw('echo "upload=$DEN_UPLOAD_PACK receive=$DEN_RECEIVE_PACK"', 1, 'remote-shrc')

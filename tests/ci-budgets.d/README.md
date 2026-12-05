@@ -70,7 +70,7 @@ with final conclusion `cancelled`. Last green all-tier run 40208110580 took
 **2 h 10 min 23 s**, 15:41:12Z–17:51:35Z on 2026-10-25. Neither is a prediction
 of the post-change workflow's total wall time, which includes queueing.
 
-## The AHCI-root job (pax#235, R-px75b-6)
+## The AHCI-root job (pax#235)
 
 `mpx5-users-ahci` builds mpx5-users' native BIOS images (`tests/mpx5-users
 --only build`) and boots all 25 again with `/` on AHCI. It is a job of its
@@ -111,7 +111,7 @@ continues. No split or fixture-transfer dependency is introduced here:
 the measured sums plus reserves fit the 210-minute envelope, subject to the
 final all-tier validation.
 
-## The installer (pax#231, R-px84-6)
+## The installer (pax#231)
 
 `mpx6-install`'s limit is tiered: **60 min** in `tier pr`, **175 min** in
 `tier full` and any partial run, **250 min** in `tier all` (110 and 175

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """console.py — a typed session at PAX's console whose transcript is scrubbed
-before it is written (pax#313, R-px104-3).
+before it is written (pax#313).
 
     console.py --run DIR --log FILE --keys KEYS --prompt TEXT --iso ISO
                --leg bios|uefi --accel A --timeout SECS [--secrets DIR]

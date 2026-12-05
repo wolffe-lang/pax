@@ -57,7 +57,7 @@ def check(blob):
     # pax#311: sudo, set-user-ID root (04755, the mode survives the archive), its policy 0440 root's, and
     # /var/log for its log; the bytes are user/sudo/sudoers'. pax#324: sudo, su and passwd 04755, login
     # 0755, all root's, each the bytes tools/mkauth built into INPUTS/auth and held to its sums; no
-    # image ships /etc/shadow (R1: no password in any image; R-px106-2: login's first-boot rule).
+    # image ships /etc/shadow (R1: no password in any image: login's first-boot rule).
     sums = {l.split()[0]: l.split()[1:3] for l in (inputs/'auth'/'sums.txt').read_text().splitlines() if l.strip()}
     for name, mode in (('sudo', 0o104755), ('su', 0o104755), ('passwd', 0o104755), ('login', 0o100755)):
         assert 'bin/'+name in rows, 'image-'+name+'-missing'
@@ -108,7 +108,7 @@ def check(blob):
         (inputs/'den'/'sums.txt').read_text().split()[1:3]), 'image-den-sums'
     assert rows['bin/den'][0][1] == 0o100755 and rows['bin/den'][0][2:4] == [0, 0], 'image-den-mode'
     assert rows['bin/git'][0][1] == 0o120777 and rows['bin/git'][1] == b'den', 'image-git-link'
-    # pax#313 (R-px104-5, amending pax#307's R-px100-1): den's service wrappers,
+    # pax#313 (amending pax#307's R-px100-1): den's service wrappers,
     # user/den's bytes, 0755, root's, on PATH under git's names; /etc/shrc
     # names no service program, and nothing is left under /usr/libexec/den.
     for n in ('upload-pack', 'receive-pack'):
@@ -170,7 +170,7 @@ def check(blob):
     assert b'\nburrowd:x:989:\n' in b'\n' + rows['etc/group'][1], 'image-burrowd-group'
     assert not any(n.startswith('etc/burrowd/ssh_host_') for n in rows), 'image-burrowd-no-host-key'
     assert rows['var/run'][0][1] == 0o40755 and rows['var/run'][0][2:4] == [0, 0], 'image-var-run'
-    # pax#313 (R-px104-2): the root set den's TLS reads, tools/mkroots' bytes,
+    # pax#313: the root set den's TLS reads, tools/mkroots' bytes,
     # 0644, and /etc/shrc naming it; GitHub's published host key for ssh.
     assert rows['etc/ssl/certs/ca-roots.der'][1] == (inputs/'roots'/'ca-roots.der').read_bytes(), 'image-roots'
     assert rows['etc/ssl/certs/ca-roots.der'][0][1] == 0o100644, 'image-roots-mode'
@@ -178,7 +178,7 @@ def check(blob):
     for path, user in (('etc/ssh/ssh_known_hosts', 'ssh_known_hosts'),):
         assert rows[path][1] == (ROOT/'user'/user).read_bytes(), 'image-'+user
         assert rows[path][0][1] == 0o100644 and rows[path][0][2:4] == [0, 0], 'image-'+user+'-mode'
-    # pax#279 (R-px90-2): den's zone, the bytes of /etc/localtime.
+    # pax#279: den's zone, the bytes of /etc/localtime.
     assert rows['usr/share/zoneinfo/UTC'][1] == rows['etc/localtime'][1] and len(rows['etc/localtime'][1]) == 114, 'image-zoneinfo-utc'
     assert rows['usr/share/zoneinfo/UTC'][0][1] == 0o100644, 'image-zoneinfo-mode'
     assert rows['etc/pax-live'][1] == b'pax-live-games-v1\n', 'image-live-marker'

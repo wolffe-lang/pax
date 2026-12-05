@@ -17,7 +17,7 @@
 # readlink sha256sum (user/boreutils.pin), /bin/as; /etc (fstab: the disk
 # at /home, user/fstab; localtime, tools/mkzone's UTC; hostname, motd,
 # pax-run), /usr/share/zoneinfo/UTC (the same bytes: den reads a zone only
-# from $TZDIR/$TZ, R-px90-2), /tmp (1777), /home/pax (0755, 1000:1000). The disk is tools/mkdisk --home 32M with
+# from $TZDIR/$TZ), /tmp (1777), /home/pax (0755, 1000:1000). The disk is tools/mkdisk --home 32M with
 # SOURCE_DATE_EPOCH=1700000000, the bytes tests/mpx6-ext2.d/disks.sha256
 # records for its home disk: ext2, pax/ owned 1000:1000. Its run list, one
 # typed session a run (user/console/den.keys, typed twice), prompt `$ `:
@@ -99,7 +99,7 @@
 # container here reproduces.
 #
 # pax#307, den's remotes: a third image, den's archive with chmod, /etc/shrc
-# the exports of user/shrc (pax#313, R-px104-5: none names a service program
+# the exports of user/shrc (pax#313: none names a service program
 # any more; tools/install-den puts den's two wrappers on PATH as
 # /bin/git-upload-pack and /bin/git-receive-pack, the names den's
 # transport runs when DEN_UPLOAD_PACK and DEN_RECEIVE_PACK are unset, as
@@ -107,7 +107,7 @@
 # shell with ENV=/etc/shrc as root and then as `pax` (through `as`), each
 # typed user/console/den-remote.keys. Its kernel is REMOTE_KERNEL,
 # kmain_console since pax#312 (the console starts the stack; before it,
-# kmain_session, R-px100-2). In two
+# kmain_session). In two
 # places, /tmp (the in-memory tree; a wrapper pair typed at the console,
 # written since boot) and the ext2 /home (the installed pair, as /etc/shrc
 # names it): `clone -q --bare file://…`, `remote add`, `push -u`, `push`,
@@ -343,7 +343,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/install-den" "$work/den" "$r" || why+=" tools/install-den;"
     for u in $BORE; do cp "$work/bore/$u" "$r/bin/$u" 2>/dev/null || why+=" no $u;"; done
     cp "$work/bin/as" "$r/bin/as" 2>/dev/null || why+=" no as;"
-    # The zone, as the distribution's roots carry it (R-px90-2): den
+    # The zone, as the distribution's roots carry it: den
     # prints a date only from $TZDIR/$TZ, /usr/share/zoneinfo/UTC here.
     mkdir -p "$r/usr/share/zoneinfo"
     "$PAX_ROOT/tools/mkzone" "$r/etc/localtime" > "$work/zone.txt" || why+=" tools/mkzone;"

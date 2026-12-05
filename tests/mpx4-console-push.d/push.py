@@ -11,7 +11,7 @@ present.txt (the pieces the tree could build). Each boot gets its own
 initramfs and ISO under OUT, a secrets carrier and its fixtures; the session
 is typed by console.py, whose transcript is scrubbed before it is written.
 
-The secrets carrier (R-px104-3): a 0700 directory /dev/shm/px104-<nonce>/
+The secrets carrier: a 0700 directory /dev/shm/px104-<nonce>/
 (the work directory when there is no /dev/shm) holding d/name, d/token and
 d/key (0600) and secrets.img, an ext2 volume labelled pax#313-live made from
 d/ by mke2fs -d, given to QEMU read-only as a virtio disk; the image's
@@ -419,7 +419,7 @@ def seed_repo(work, git, env, bare):
     return run([git, 'log', '--oneline'], env=env, cwd=src).stdout.decode().splitlines()
 
 
-# This host's git, each step ended at its bound by name (R-px104-16).
+# This host's git, each step ended at its bound by name.
 GIT_STEP_BOUND = 120
 
 
@@ -544,7 +544,7 @@ def hook(c, name, git, env, alias, pattern):
 
 
 
-# The https way's sampler (R-px104-14, R-px104-16): what the fixture's TLS
+# The https way's sampler: what the fixture's TLS
 # server (one openssl s_server, serving one connection at a time) and the
 # bridge's threads are doing, read from this host's /proc and ss twice a
 # second through the session by a thread of push.py's own (no hook, so the
@@ -701,8 +701,8 @@ def way_https(out, images, c, den_src, git):
         hooks = {'H-pushed': hook(c, 'H-pushed', git, genv, 'rows-https:', 'refs/heads/px104/pushed'),
                  'H-deleted': hook(c, 'H-deleted', git, genv, 'rows-https:', 'refs/heads/px104/*')}
         qemu = user_net()
-        # The fixture's state twice a second, through the whole session
-        # (R-px104-16): ss on its port, s_server's and the bridge's threads.
+        # The fixture's state twice a second, through the whole session:
+        # ss on its port, s_server's and the bridge's threads.
         snap = c / 'run' / 'fixture-snap'
         snap.parent.mkdir(mode=0o700, exist_ok=True)
         snap.write_text(FIXTURE_SNAP.format(port=port, spid=server.process.pid, ppid=os.getpid()))
