@@ -85,7 +85,7 @@ strip -o "$r/bin/reboot" "$in/probe/reboot" # as built, two builds differ in its
 cp "$r/bin/reboot" "$r/bin/poweroff"
 cp "$PAX_ROOT/user/qual/run" "$r/etc/paxq/run"
 cp "$PAX_ROOT/user/qual/lib" "$r/etc/paxq/lib"
-printf 'pax %s protocol PAXQ v1\n' "$head" > "$r/etc/paxq/identity"
+printf 'pax %s protocol PAXQ v1 %s\n' "$head" "$out" > "$r/etc/paxq/identity"
 printf '/bin/sh /etc/paxq/run\n' > "$r/etc/pax-run"
 cp "$PAX_ROOT/user/qual/fstab" "$r/etc/fstab"
 cp "$PAX_ROOT/user/qual/pax-net" "$r/etc/pax-net"
