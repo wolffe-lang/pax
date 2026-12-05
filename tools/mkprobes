@@ -9,7 +9,7 @@
 # `cc -static -no-pie -O1 -pthread`, ET_EXEC with no PT_INTERP (checked),
 # the same file run on Linux and on PAX (tests/mpx3-threads). Build on a
 # baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu container on
-# kasumi), never on kasumi's own, whose start-up uses AVX-512 (px10).
+# the reference desktop), never on the reference desktop's own, whose start-up uses AVX-512 (px10).
 # Prints `threads <sha256> <bytes>` and `tree <sha256> <bytes>`. Exit 0,
 # or 2 on a tool error.
 set -euo pipefail

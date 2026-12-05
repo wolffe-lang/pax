@@ -11,8 +11,8 @@
 # the one mpx5-users runs; its own tool so that a change to the other
 # credential probes does not reach every suite with a user run (the CI
 # map follows the tools a test names). Build on a baseline x86-64 glibc
-# (the CI runner's Ubuntu; an Ubuntu container on kasumi), never on
-# kasumi's own (px10). Prints `as <sha256> <bytes>`. Exit 0, or 2 on a
+# (the CI runner's Ubuntu; an Ubuntu container on the reference desktop), never on
+# the reference desktop's own (px10). Prints `as <sha256> <bytes>`. Exit 0, or 2 on a
 # tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

@@ -71,14 +71,14 @@
 # /proc/sys is written: fs.protected_* are the host's, read and printed.
 #
 # **No core reaches the host** (px53). A container shares its host's
-# kernel.core_pattern; kasumi's and CI's runner's pipe cores to a
+# kernel.core_pattern; the reference desktop's and CI's runner's pipe cores to a
 # program on the host, and an engine's default RLIMIT_CORE is unlimited,
 # so a program under test that dies of SEGV (sigwolf's children,
 # timeout's command) would hand the host a core to store. The container
 # runs with `--ulimit core=0:0`: the host's program is still started
 # (core(5): a piped pattern dumps whatever the limit says, and the
 # status carries the core bit) and, given a limit of 0, stores none
-# (kasumi: `coredumpctl` lists such ends with no core file).
+# (the reference desktop: `coredumpctl` lists such ends with no core file).
 #
 # The engine: PAX_ENGINE, else docker when there is one, else podman.
 # Exit 0 when the session ran (whatever the program's status), 1 when

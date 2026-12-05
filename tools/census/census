@@ -1,5 +1,5 @@
 #!/bin/sh
-# census — px04's syscall census, driven from the host (kasumi), run
+# census — px04's syscall census, driven from the host (the reference desktop), run
 # entirely inside throwaway rootless podman containers.
 #
 #   tools/census/census image            build localhost/px04-census:1
@@ -14,7 +14,7 @@
 #   tools/census/census all              every step, in order
 #
 # $CENSUS_HOME (default ~/lanes/px04) holds stage/, out/ and, when
-# $CENSUS_PODMAN_ROOT is set, a lane-private podman store (kasumi's
+# $CENSUS_PODMAN_ROOT is set, a lane-private podman store (the reference desktop's
 # shared store answered EIO on every overlay mount on 2026-10-04).
 # Nothing runs on the host but podman; nothing is installed on it.
 set -eu

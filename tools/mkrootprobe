@@ -10,8 +10,8 @@
 # mkprobes' compiler line (`cc -static -no-pie -O1`, ET_EXEC with no
 # PT_INTERP, checked), its own tool so that a change to the probe
 # reaches only the suite that runs it. Build on a baseline x86-64 glibc
-# (the CI runner's Ubuntu; an Ubuntu container on kasumi), never on
-# kasumi's own (px10). Prints `mounts <sha256> <bytes>`. Exit 0, or 2 on
+# (the CI runner's Ubuntu; an Ubuntu container on the reference desktop), never on
+# the reference desktop's own (px10). Prints `mounts <sha256> <bytes>`. Exit 0, or 2 on
 # a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

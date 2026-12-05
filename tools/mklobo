@@ -23,7 +23,7 @@
 # PT_INTERP, checked. `OUTDIR/sums.txt` gets `lobo <sha256> <bytes>`.
 #
 # Build on a baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu
-# container on kasumi), never on kasumi's CachyOS glibc (px10). The
+# container on the reference desktop), never on the reference desktop's CachyOS glibc (px10). The
 # release tier needs clang at run time. Exit 0, or 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"

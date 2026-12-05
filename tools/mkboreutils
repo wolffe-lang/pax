@@ -20,7 +20,7 @@
 #
 # The host's glibc decides what the static start-up does: build on a
 # baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu container on
-# kasumi), never on kasumi's CachyOS x86-64-v4 glibc, whose start-up
+# the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc, whose start-up
 # uses AVX-512 (px10). The release tier needs clang at run time (wolf's
 # D33). Exit 0, or 2 on a tool error.
 set -euo pipefail

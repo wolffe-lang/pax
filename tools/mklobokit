@@ -8,7 +8,7 @@
 # The host's cc and its static glibc: `cc -static -no-pie -O1`, ET_EXEC
 # with no PT_INTERP (checked), the same file run on Linux and on PAX
 # (tests/mpx4-lobo). Build on a baseline x86-64 glibc (the CI runner's
-# Ubuntu; an Ubuntu container on kasumi), never on kasumi's own, whose
+# Ubuntu; an Ubuntu container on the reference desktop), never on the reference desktop's own, whose
 # start-up uses AVX-512 (px10). Prints `<name> <sha256> <bytes>` for
 # each. Exit 0, or 2 on a tool error.
 set -euo pipefail

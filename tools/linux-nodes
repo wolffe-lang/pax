@@ -24,8 +24,8 @@
 # status <s>` on the guest's serial console, OUTDIR/serial.log; then
 # `linux-nodes: end`, a sync and a power-off. The images are written in
 # place: give copies. The disk's modules (virtio_pci and virtio_blk, and
-# ext4 for an ext2 mount; px75: virtio_pci too, a module on hasu's
-# NixOS kernel where kasumi's builds it in, and ext2 where it is a module
+# ext4 for an ext2 mount; px75: virtio_pci too, a module on the KVM host's
+# NixOS kernel where the reference desktop's builds it in, and ext2 where it is a module
 # of its own) are loaded only where the kernel does not have them built
 # in (modules.builtin of --modules, by default the kernel image's own
 # directory).
@@ -126,7 +126,7 @@ mods="virtio_pci virtio_blk ext4"
 [ "$ahci" = 0 ] || mods="$mods ahci sd_mod"
 [ "$usb" = 0 ] || mods="$mods xhci-pci usb-storage sd_mod"
 for m in $mods; do add "$m"; done
-# px75: ext2 is a module of its own where ext4 does not serve it (hasu's
+# px75: ext2 is a module of its own where ext4 does not serve it (the KVM host's
 # NixOS kernel: `mount -t ext2` ENODEV with ext4 alone); loaded when the
 # kernel has one, built in or not.
 grep -Eq "/ext2\.ko(\.zst|\.xz|\.gz)?:" "$modules/modules.dep" 2>/dev/null && add ext2

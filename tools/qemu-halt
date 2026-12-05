@@ -21,7 +21,7 @@
 #     at both probes;
 #   - IF clear (RFL bit 9), so no interrupt can wake the CPU;
 #   - HLT=1 at both probes (QEMU's halted flag; measured under TCG on
-#     kasumi and CI and under KVM on hasu, where QEMU syncs it from the
+#     the reference desktop and CI and under KVM on the KVM host, where QEMU syncs it from the
 #     kernel's vCPU before `info registers` prints);
 #   - not one serial byte written between the marker and the second
 #     probe.

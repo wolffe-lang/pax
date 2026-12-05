@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mkwire — px89's metal stick: PAX live from a USB stick on a machine
-# whose network is an Intel I225 (kasumi's I225-V, kernel/gbe), its
+# whose network is an Intel I225 (the reference desktop's I225-V, kernel/gbe), its
 # address by DHCP (kernel/dhcp), and a script that records the lease,
 # the router's answer and one TCP connection to the stick's own log.
 #
@@ -31,7 +31,7 @@
 # OUTDIR/stick-netpoll.sha256), the same but for the word `netpoll` on
 # its first Limine entry's command line, the default (px93's upgrade entry
 # after it is kept as written): kernel/gbe polls QEMU's 82576 as it polls the I225, the
-# qualification's second machine (never the stick that goes to kasumi).
+# qualification's second machine (never the stick that goes to the reference desktop).
 #
 # /etc/wire.sh, on the machine: waits for kernel/dhcp's lease file
 # (/var/lib/dhcp/pax.lease, 60 s), then writes to /tmp/wire.txt and the

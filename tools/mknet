@@ -71,7 +71,7 @@
 #
 # The host's glibc decides what the static start-up does: build on a
 # baseline x86-64 glibc (the CI runner's Ubuntu; an Ubuntu container on
-# kasumi), never on kasumi's CachyOS x86-64-v4 glibc (px10). Exit 0, or
+# the reference desktop), never on the reference desktop's CachyOS x86-64-v4 glibc (px10). Exit 0, or
 # 2 on a tool error.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
