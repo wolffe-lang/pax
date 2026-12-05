@@ -44,25 +44,25 @@ def tier_bound(job, tier):
 
 
 def install_floors():
-    """px84 (R-px84-6): mpx6-install, per tier. Each phase's floor is its
+    """pax#231: mpx6-install, per tier. Each phase's floor is its
     peak over the recorded runs; a cancelled run's unreached phases are
     absent, never zero, so it raises a floor only where it got to. A big row
-    is its kasumi wall time scaled by the larger runner/kasumi ratio of the
+    is its wall time on the reference desktop scaled by the larger runner/desktop ratio of the
     same smoke installs, or its peak on the runner where runs have finished
     it (pax#467's chain, 2026-11-17), whichever is larger. The all tier also
     runs the serial-less install, a step of its own: its peak too."""
     d = json.loads((DATA / 'install.json').read_text())
     names = ['units', 'inputs', 'smoke', 'faults', 'faults_tail', 'full_rows']
     peak = {n: max(r['phases'][n] for r in d['ci'] if n in r['phases']) for n in names}
-    ratio = max(x['ci'] / x['kasumi'] for x in d['ratio'])
-    scaled = {k: int(-(-v['kasumi_seconds'] * ratio // 1)) for k, v in d['big'].items()}
+    ratio = max(x['ci'] / x['desktop'] for x in d['ratio'])
+    scaled = {k: int(-(-v['desktop_seconds'] * ratio // 1)) for k, v in d['big'].items()}
     seen = {k: max([r['phases']['big_' + k] for r in d['ci'] if 'big_' + k in r['phases']], default=0) for k in scaled}
     big = {k: max(scaled[k], seen[k]) for k in scaled}
     noserial = max([r['phases']['noserial'] for r in d['ci'] if 'noserial' in r['phases']], default=0)
     full = sum(peak.values()) + big['500gb'] + 180
     every = full + big['4tb'] + noserial
     pr = max(r['seconds'] for r in d['pr'] if r['conclusion'] == 'success')
-    print('mpx6-install: phase peaks %s (sum %ds), runner/kasumi %.3f, 500 GB %ds (scaled %ds, runner peak %ds), '
+    print('mpx6-install: phase peaks %s (sum %ds), runner/desktop %.3f, 500 GB %ds (scaled %ds, runner peak %ds), '
           '4 TB %ds (scaled %ds, runner peak %ds), serial-less %ds, setup/artifacts=180s' %
           (' '.join('%s=%d' % kv for kv in peak.items()), sum(peak.values()), ratio, big['500gb'], scaled['500gb'],
            seen['500gb'], big['4tb'], scaled['4tb'], seen['4tb'], noserial))
