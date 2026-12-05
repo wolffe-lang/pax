@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# tests/qualguest — the qualification guest's rows (QG-*, notes/px191-the-qualification-guest.md).
+#
+#   tests/qualguest [--work DIR] [--firmware bios|uefi|both] [--accel auto|kvm|tcg] [--tcg-leg]
+#
+# Builds the guest twice (tools/mkqual: once here, once from a clone of this
+# commit in another directory under another TZ, umask and locale), then takes
+# the rows' guest runs through tools/qual-run, one seed each (tools/qual-disk),
+# and holds each verdict (tools/qual-judge) to what its row says. QG-one-write
+# boots a probe image of its own: the runner's `say` under a ptrace tracer.
+# --tcg-leg adds the end row's take under TCG beside the --accel ones.
+#
+# Every row prints `PASS <row>: …` or `FAIL <row>: …` at column 0 and the
+# suite goes on after a red row; it exits 1 when any row is red, 2 on a
+# usage error. A row whose inputs could not be made is red, never skipped.
+# Needs: git, cc, readelf, strip, curl, python3, xorriso, qemu-system-x86_64
+# (and OVMF for UEFI), as tools/mkqual and tools/qemu-run do.
+set -uo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+work=$PAX_BUILD/qualguest firmware=both accel=auto tcgleg=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --work) work=$2; shift 2 ;;
+        --firmware) firmware=$2; shift 2 ;;
+        --accel) accel=$2; shift 2 ;;
+        --tcg-leg) tcgleg=1; shift ;;
+        *) die 'usage: qualguest [--work DIR] [--firmware bios|uefi|both] [--accel auto|kvm|tcg] [--tcg-leg]' ;;
+    esac
+done
+case $firmware in both) fws='bios uefi' ;; bios|uefi) fws=$firmware ;; *) die 'invalid firmware' ;; esac
+case $accel in auto|kvm|tcg) ;; *) die 'invalid accel' ;; esac
+D=$PAX_ROOT/tests/qualguest.d
+ROWS='QG-manifest QG-identity QG-reproducible QG-seed-bound QG-seed-refused QG-seed-readonly QG-seed-script QG-tools
+QG-one-write QG-verdict-notrun QG-verdict-pass QG-verdict-fail QG-verdict-budget QG-results-bytes QG-end-clean
+QG-clock QG-work-ext3'
+red=0
+pass() { printf 'PASS %s: %s\n' "$1" "$2"; }
+fail() { printf 'FAIL %s: %s\n' "$1" "$2"; red=1; }
+
+missing=
+for t in mkqual qual-verify qual-disk qual-run qual-judge; do
+    [ -x "$PAX_ROOT/tools/$t" ] || missing+=" tools/$t"
+done
+if [ -n "$missing" ]; then
+    for r in $ROWS; do fail "$r" "no$missing"; done
+    exit 1
+fi
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+rm -rf "$work/a" "$work/b" "$work/tree-b" "$work/takes" "$work/seeds" "$work/probe"
+mkdir -p "$work/takes" "$work/seeds" "$work/probe"
+
+# vf REC KEY: a field of REC/verdict.json (dotted keys), or nothing.
+vf() {
+    python3 -I - "$1/verdict.json" "$2" <<'PY' 2>/dev/null
+import json, sys
+v = json.load(open(sys.argv[1]))
+for k in sys.argv[2].split('.'):
+    v = v.get(k) if isinstance(v, dict) else None
+print('' if v is None else v)
+PY
+}
+# verdict REC: `CLASS REASON|- EXIT` of a take, for row messages.
+verdict() { printf '%s %s exit=%s' "$(vf "$1" class)" "$(vf "$1" reason)" "$(cat "$1.status" 2>/dev/null)"; }
+
+# --- the build (QG-manifest, QG-reproducible) ---------------------------
+head=$(git -C "$PAX_ROOT" rev-parse HEAD)
+built=0
+if "$PAX_ROOT/tools/mkqual" "$work/a" > "$work/mkqual-a.log" 2>&1; then
+    built=1
+else
+    tail -n 40 "$work/mkqual-a.log" | sed 's/^/  /'
+fi
+M=$(ls "$work"/a/pax-qual-*.manifest.json 2>/dev/null | head -n 1)
+[ -n "$M" ] || built=0
+ISO=${M%.manifest.json}.iso
+PAXEXT2=$work/a/host/paxext2
+if [ "$built" = 0 ]; then
+    for r in $ROWS; do fail "$r" "tools/mkqual did not build the guest (mkqual-a.log)"; done
+    exit 1
+fi
+say "guest built: $(basename "$ISO") $(sha256_of "$ISO")"
+
+# QG-manifest: the built guest verifies; a copy one byte longer is refused by name.
+why=
+"$PAX_ROOT/tools/qual-verify" "$M" "$ISO" > "$work/verify-a.log" 2>&1 || why+=" the built guest does not verify (exit $?);"
+cp "$ISO" "$work/longer.iso" && printf '\0' >> "$work/longer.iso"
+"$PAX_ROOT/tools/qual-verify" "$M" "$work/longer.iso" > "$work/verify-longer.log" 2>&1
+s=$?
+[ "$s" = 1 ] || why+=" a one-byte-longer ISO gave exit $s, not 1;"
+grep -q '^qual-verify: FAIL iso' "$work/verify-longer.log" || why+=" no 'FAIL iso' line for the longer ISO;"
+[ -z "$why" ] && pass QG-manifest "the guest verifies against its manifest; one appended byte is refused (exit 1, the iso row named)" \
+    || fail QG-manifest "${why% ;}"
+
+# QG-reproducible: a clone of this commit, built elsewhere under another TZ, umask and locale.
+why=
+if git clone -q --no-hardlinks "$PAX_ROOT" "$work/tree-b" 2>"$work/clone-b.log" \
+    && git -C "$work/tree-b" checkout -q --detach "$head"; then
+    # The fetched inputs are shared (each is held to its pin's digest); every build output is the clone's own.
+    if ( cd "$work/tree-b" && umask 077 && TZ=Pacific/Kiritimati LC_ALL=C.UTF-8 PAX_BUILD="$work/build-b" \
+            PAX_CACHE="$PAX_CACHE" tools/mkqual "$work/b" ) > "$work/mkqual-b.log" 2>&1; then
+        for f in kernel.elf qual.cpio "$(basename "$ISO")" "$(basename "$M")"; do
+            if [ ! -f "$work/b/$f" ]; then why+=" no second $f;"
+            elif ! cmp -s "$work/a/$f" "$work/b/$f"; then why+=" $f differs ($(sha256_of "$work/a/$f" | cut -c1-12) vs $(sha256_of "$work/b/$f" | cut -c1-12));"
+            fi
+        done
+    else
+        why+=" the second build failed (mkqual-b.log);"
+    fi
+else
+    why+=" could not clone $head;"
+fi
+[ -z "$why" ] && pass QG-reproducible "two builds of $head (another directory, TZ, umask and locale) agree on kernel, archive, ISO and manifest" \
+    || fail QG-reproducible "${why% ;}"
+
+# --- seeds ----------------------------------------------------------------
+S=$work/seeds
+seed() { # NAME TASK [qual-disk seed options...]
+    local name=$1 task=$2; shift 2
+    "$PAX_ROOT/tools/qual-disk" seed --paxext2 "$PAXEXT2" --task "$task" "$@" "$S/$name.img" > "$S/$name.log" 2>&1
+}
+mkdir -p "$S/in-hello" "$S/in-sleep5" "$S/in-sleep600" "$S/in-pattern"
+cp "$D/in/hello.sh" "$S/in-hello/hello.sh"
+printf '60\n' > "$S/in-sleep5/seconds"
+printf '600\n' > "$S/in-sleep600/seconds"
+python3 -I - "$S/in-pattern" <<'PY'
+import sys
+from pathlib import Path
+d = Path(sys.argv[1])
+# 300,000 bytes: every byte value, NUL and 0xFF included, no final newline.
+(d / 'out.bin').write_bytes(bytes((i * 7 + i // 256) % 256 for i in range(300000)))
+(d / 'err.bin').write_bytes(bytes((255 - i * 13) % 256 for i in range(70001)))
+PY
+seed hello "$D/hello.sh" --budget 60 || say "seed hello: $(tail -n 3 "$S/hello.log")"
+seed hello2 "$D/hello.sh" --budget 60 || true
+seed exit3 "$D/exit3.sh" --budget 60 || true
+seed budget "$D/sleep.sh" --in "$S/in-sleep5" --budget 5 || true
+seed long "$D/sleep.sh" --in "$S/in-sleep600" --budget 900 || true
+seed pattern "$D/pattern.sh" --in "$S/in-pattern" --budget 120 || true
+seed writeseed "$D/write-seed.sh" --budget 60 || true
+seed execseed "$D/exec-seed.sh" --in "$S/in-hello" --budget 60 || true
+seed tools "$D/tools.sh" --budget 120 || true
+seed tamper "$D/hello.sh" --budget 60 --control tamper || true
+seed elftask "$PAXEXT2" --budget 60 --control elf-task || true
+seed work "$D/hello.sh" --budget 60 --profile 'net=none work=ext3' || true
+
+# take NAME SEED [qual-run options...]: one guest run; its exit in NAME.status.
+take() {
+    local name=$1 seed=$2; shift 2
+    local rec=$work/takes/$name
+    "$PAX_ROOT/tools/qual-run" --manifest "$M" --seed "$seed" --accel "$accel" "$@" "$rec" > "$rec.out" 2>&1
+    echo $? > "$rec.status"
+}
+T=$work/takes
+for fw in $fws; do take "hello-$fw" "$S/hello.img" --firmware "$fw"; done
+if [ "$tcgleg" = 1 ]; then
+    "$PAX_ROOT/tools/qual-run" --manifest "$M" --seed "$S/hello2.img" --accel tcg --firmware bios \
+        --deadline 300 "$T/hello-tcg" > "$T/hello-tcg.out" 2>&1
+    echo $? > "$T/hello-tcg.status"
+fi
+fw1=${fws%% *}
+take exit3 "$S/exit3.img" --firmware "$fw1"
+take budget "$S/budget.img" --firmware "$fw1"
+take pattern "$S/pattern.img" --firmware "$fw1"
+take writeseed "$S/writeseed.img" --firmware "$fw1"
+take execseed "$S/execseed.img" --firmware "$fw1"
+take tools "$S/tools.img" --firmware "$fw1"
+take tamper "$S/tamper.img" --firmware "$fw1"
+take elftask "$S/elftask.img" --firmware "$fw1"
+take work "$S/work.img" --firmware "$fw1"
+take work-ext2 "$S/work.img" --firmware "$fw1" --work-disk ext2
+take noseed "$S/hello2.img" --firmware "$fw1" --control no-seed-disk
+take deadline "$S/hello2.img" --firmware "$fw1" --deadline 2
+take long "$S/long.img" --firmware "$fw1" --deadline 60
+
+# --- QG-one-write's probe image -------------------------------------------
+P=$work/probe
+probe_ok=0
+if cc -O1 -static -no-pie -Wl,--build-id=none -o "$P/writes" "$D/writes.c" > "$P/cc.log" 2>&1 \
+    && printf '/bin/writes /bin/sh /etc/say-probe\n' > "$P/pax-run" \
+    && python3 -I "$PAX_ROOT/tools/mkinitramfs" "$P/probe.cpio" "/bin/sh=$work/a/root/bin/sh:755" \
+        "/bin/writes=$P/writes:755" "/etc/paxq/lib=$work/a/root/etc/paxq/lib:644" "/etc/say-probe=$D/say-probe:644" \
+        "/etc/pax-run=$P/pax-run:644" /tmp/:1777 > "$P/cpio.log" 2>&1 \
+    && "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs-quiet.conf" \
+        --add "$P/probe.cpio" initramfs.cpio "$work/a/kernel.elf" "$P/probe.iso" > "$P/iso.log" 2>&1; then
+    probe_ok=1
+    "$PAX_ROOT/tools/qemu-run" --accel "$accel" --timeout 120 --serial "$P/serial.log" "$P/probe.iso" -- -m 1G
+    echo $? > "$P/status"
+fi
+take norunner "$S/hello2.img" --firmware "$fw1" --control unverified-iso --iso "$P/probe.iso"
+
+# --- QG-identity's other kernel: this kernel with another commit in its slot ---
+other_ok=0
+if python3 -I - "$work/a/kernel.elf" "$work/other-kernel.elf" <<'PY' > "$work/other-kernel.log" 2>&1 \
+    && "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs-quiet.conf" \
+        --add "$work/a/qual.cpio" initramfs.cpio "$work/other-kernel.elf" "$work/other.iso" >> "$work/other-kernel.log" 2>&1
+import struct, sys
+blob = bytearray(open(sys.argv[1], 'rb').read())
+shoff, = struct.unpack_from('<Q', blob, 0x28)
+shentsize, shnum = struct.unpack_from('<HH', blob, 0x3a)
+secs = [struct.unpack_from('<IIQQQQIIQQ', blob, shoff + i * shentsize) for i in range(shnum)]
+phoff, = struct.unpack_from('<Q', blob, 0x20)
+phentsize, phnum = struct.unpack_from('<HH', blob, 0x36)
+at = None
+for s in secs:
+    if s[1] != 2:  # SHT_SYMTAB
+        continue
+    strtab = secs[s[6]]
+    for k in range(s[5] // 24):
+        name, info, other, shndx, value, size = struct.unpack_from('<IBBHQQ', blob, s[4] + k * 24)
+        end = blob.index(b'\0', strtab[4] + name)
+        if blob[strtab[4] + name:end] == b'pax_kernel_commit':
+            for p in range(phnum):
+                ptype, flags, off, vaddr, paddr, filesz, memsz, align = struct.unpack_from('<IIQQQQQQ', blob, phoff + p * phentsize)
+                if ptype == 1 and vaddr <= value < vaddr + filesz:
+                    at = off + value - vaddr
+assert at is not None, 'no pax_kernel_commit'
+blob[at:at + 40] = b'f' * 40
+open(sys.argv[2], 'wb').write(blob)
+print('other kernel: commit slot at', at)
+PY
+then
+    other_ok=1
+    take wrongkernel "$S/hello2.img" --firmware "$fw1" --control unverified-iso --iso "$work/other.iso"
+fi
+
+# --- the rows ---------------------------------------------------------------
+expect_class() { # REC CLASS REASON|- EXIT -> empty or why not
+    local got
+    got="$(vf "$1" class) $(vf "$1" reason) $(cat "$1.status" 2>/dev/null)"
+    [ "$got" = "$2 $3 $4" ] || printf ' %s: want %s %s exit=%s, got %s;' "$(basename "$1")" "$2" "$3" "$4" "$got"
+}
+stdout_is() { # REC FILE -> empty or why not
+    local want got
+    want=$(sha256_of "$2")
+    got=$(vf "$1" stdout.sha256)
+    [ "$got" = "$want" ] || printf ' %s: stdout %s, not %s;' "$(basename "$1")" "${got:-none}" "$want"
+}
+printf 'hello from the seed\n' > "$work/hello.expected"
+printf 'exec status 126\nhello from the seed data\n' > "$work/execseed.expected"
+printf 'seed-write refused\n' > "$work/writeseed.expected"
+
+# QG-identity
+why=
+for fw in $fws; do
+    why+=$(expect_class "$T/hello-$fw" TASK-PASSED - 0)
+    [ "$(vf "$T/hello-$fw" kernel.sha256)" = "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["kernel"]["sha256"])' "$M")" ] \
+        || why+=" hello-$fw: the booted kernel is not the manifest's;"
+done
+if [ "$other_ok" = 1 ]; then why+=$(expect_class "$T/wrongkernel" NOT-RUN WRONG-KERNEL 3); else why+=" the other kernel was not made;"; fi
+[ -z "$why" ] && pass QG-identity "the booted kernel is the manifest's ($fws); another commit in its slot is NOT-RUN WRONG-KERNEL" \
+    || fail QG-identity "${why% ;}"
+
+# QG-seed-bound
+why=
+for fw in $fws; do
+    rec=$T/hello-$fw
+    line=$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print("PAXQ v1 seed %s %s %s %s" % (r["nonce"], r["manifest_sha256"], r["task_sha256"], r["budget"]))' "$S/hello.img.seed.json" 2>/dev/null)
+    [ -n "$line" ] && serial_norm "$rec/serial.log" | grep -qxF "$line" || why+=" hello-$fw: no line '$line';"
+    why+=$(expect_class "$rec" TASK-PASSED - 0)
+done
+[ -z "$why" ] && pass QG-seed-bound "the seed line carries this take's nonce, seed manifest, task digest and budget ($fws)" \
+    || fail QG-seed-bound "${why% ;}"
+
+# QG-seed-refused
+why=$(expect_class "$T/tamper" NOT-RUN NOT-SEEDED 3)
+n=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["nonce"])' "$S/tamper.img.seed.json" 2>/dev/null)
+serial_norm "$T/tamper/serial.log" 2>/dev/null | grep -qx "PAXQ v1 refused $n seed-manifest" || why+=" no 'refused $n seed-manifest' line;"
+[ -z "$why" ] && pass QG-seed-refused "a seed whose manifest lies is refused in the guest and judged NOT-RUN NOT-SEEDED" \
+    || fail QG-seed-refused "${why% ;}"
+
+# QG-seed-readonly
+why=$(expect_class "$T/writeseed" TASK-PASSED - 0)$(stdout_is "$T/writeseed" "$work/writeseed.expected")
+grep -q 'readonly=on' "$T/writeseed/serial.log.meta" 2>/dev/null && grep -q 'seed.img,if=none' "$T/writeseed/serial.log.meta" \
+    || why+=" the seed is not readonly=on in QEMU's line;"
+[ "$(vf "$T/writeseed" disks.seed.mode)" = ro ] || why+=" the guest's disk line for the seed is not ro;"
+[ -z "$why" ] && pass QG-seed-readonly "the seed is readonly=on and mounted ro; a write and a touch under /seed fail" \
+    || fail QG-seed-readonly "${why% ;}"
+
+# QG-seed-script
+why=$(expect_class "$T/execseed" TASK-PASSED - 0)$(stdout_is "$T/execseed" "$work/execseed.expected")
+"$PAX_ROOT/tools/qual-disk" seed --paxext2 "$PAXEXT2" --task "$PAXEXT2" --budget 60 "$S/elf-refused.img" > "$S/elf-refused.log" 2>&1
+s=$?
+[ "$s" = 2 ] && grep -q 'ELF' "$S/elf-refused.log" && [ ! -e "$S/elf-refused.img" ] || why+=" qual-disk took an ELF task (exit $s);"
+mkdir -p "$S/in-elf" && cp "$PAXEXT2" "$S/in-elf/tool"
+"$PAX_ROOT/tools/qual-disk" seed --paxext2 "$PAXEXT2" --task "$D/hello.sh" --in "$S/in-elf" --budget 60 "$S/elf-in.img" > "$S/elf-in.log" 2>&1
+s=$?
+[ "$s" = 2 ] && grep -q 'ELF' "$S/elf-in.log" || why+=" qual-disk took an ELF input (exit $s);"
+why+=$(expect_class "$T/elftask" NOT-RUN NOT-SEEDED 3)
+n=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["nonce"])' "$S/elftask.img.seed.json" 2>/dev/null)
+serial_norm "$T/elftask/serial.log" 2>/dev/null | grep -qx "PAXQ v1 refused $n task-not-script" || why+=" no 'refused $n task-not-script' line;"
+[ -z "$why" ] && pass QG-seed-script "the task script runs from the read-only seed through /bin/sh; exec of a seed file is 126; an ELF is refused by qual-disk and by the runner" \
+    || fail QG-seed-script "${why% ;}"
+
+# QG-tools
+why=$(expect_class "$T/tools" TASK-PASSED - 0)$(stdout_is "$T/tools" "$D/tools.expected")
+[ -z "$why" ] && pass QG-tools "sha256sum -c, timeout -k, env -i, base64 and stat answer in the guest as tools.expected says" \
+    || fail QG-tools "${why% ;}"
+
+# QG-one-write
+why=
+if [ "$probe_ok" = 1 ]; then
+    [ "$(cat "$P/status")" = 0 ] || why+=" the probe ended with QEMU status $(cat "$P/status");"
+    w=$(serial_norm "$P/serial.log" | grep '^WRITES ' | tail -n 1)
+    [ "$w" = 'WRITES fd1 3 20,271,2063 stops=6 writev=0 status=0' ] || why+=" counted '${w:-nothing}', want 'WRITES fd1 3 20,271,2063 stops=6 writev=0 status=0';"
+else
+    why+=" the probe image was not made ($P);"
+fi
+[ -z "$why" ] && pass QG-one-write "say's three lines (20, 271 and 2063 bytes) are three write(2) calls of the whole line" \
+    || fail QG-one-write "${why% ;}"
+
+# QG-verdict-notrun
+why=$(expect_class "$T/noseed" NOT-RUN NOT-SEEDED 3)$(expect_class "$T/norunner" NOT-RUN NO-RUNNER 3)
+[ "$(vf "$T/deadline" class)" = NOT-RUN ] && [ "$(cat "$T/deadline.status")" = 3 ] || why+=" deadline: $(verdict "$T/deadline");"
+why+=$(expect_class "$T/long" NOT-RUN HOST-TIMEOUT 3)
+mkdir -p "$T/mismatch"
+python3 -I "$PAX_ROOT/tools/qual-judge" --manifest "$M" --seed-record "$S/hello2.img.seed.json" \
+    --serial "$T/hello-$fw1/serial.log" --meta "$T/hello-$fw1/serial.log.meta" --out "$T/mismatch/verdict.json" > "$T/mismatch.out" 2>&1
+echo $? > "$T/mismatch.status"
+why+=$(expect_class "$T/mismatch" NOT-RUN SEED-MISMATCH 3)
+[ -z "$why" ] && pass QG-verdict-notrun "no seed disk, a pid 1 that is not the runner, a 2 s deadline, another seed's record and a task cut off by the deadline: all NOT-RUN, exit 3" \
+    || fail QG-verdict-notrun "${why% ;}"
+
+# QG-verdict-pass / -fail / -budget
+why=$(expect_class "$T/hello-$fw1" TASK-PASSED - 0)$(stdout_is "$T/hello-$fw1" "$work/hello.expected")
+[ -z "$why" ] && pass QG-verdict-pass "a task that exits 0 is TASK-PASSED, exit 0, its stdout exact" || fail QG-verdict-pass "${why% ;}"
+why=$(expect_class "$T/exit3" TASK-FAILED - 1)
+[ "$(vf "$T/exit3" code)" = 3 ] && [ "$(vf "$T/exit3" exit_reason)" = exited ] || why+=" code $(vf "$T/exit3" code) reason $(vf "$T/exit3" exit_reason);"
+[ -z "$why" ] && pass QG-verdict-fail "a task that exits 3 is TASK-FAILED code=3 reason=exited, exit 1, clean end" || fail QG-verdict-fail "${why% ;}"
+why=$(expect_class "$T/budget" TASK-FAILED - 1)
+[ "$(vf "$T/budget" code)" = 124 ] && [ "$(vf "$T/budget" exit_reason)" = budget ] || why+=" code $(vf "$T/budget" code) reason $(vf "$T/budget" exit_reason);"
+[ -z "$why" ] && pass QG-verdict-budget "a task sleeping past a 5 s budget is TASK-FAILED code=124 reason=budget, clean end" || fail QG-verdict-budget "${why% ;}"
+
+# QG-results-bytes
+why=$(expect_class "$T/pattern" TASK-PASSED - 0)$(stdout_is "$T/pattern" "$S/in-pattern/out.bin")
+[ "$(vf "$T/pattern" stderr.sha256)" = "$(sha256_of "$S/in-pattern/err.bin")" ] || why+=" stderr digest;"
+[ "$(vf "$T/pattern" out_image.files_equal)" = True ] || why+=" the results disk's files are not the replay's;"
+[ -z "$why" ] && pass QG-results-bytes "300000 bytes of stdout and 70001 of stderr, NUL and 0xFF included, exact in the replay and on the results disk" \
+    || fail QG-results-bytes "${why% ;}"
+
+# QG-end-clean
+why=
+legs=$fws
+for fw in $fws; do
+    rec=$T/hello-$fw
+    why+=$(expect_class "$rec" TASK-PASSED - 0)
+    [ "$(vf "$rec" out_image.clean)" = True ] || why+=" hello-$fw: the results disk is not marked clean;"
+    serial_norm "$rec/serial.log" 2>/dev/null | grep -q '^PANIC' && why+=" hello-$fw: a PANIC line;"
+done
+if [ "$tcgleg" = 1 ]; then
+    legs+=' tcg'
+    why+=$(expect_class "$T/hello-tcg" TASK-PASSED - 0)
+    [ "$(vf "$T/hello-tcg" qemu.accel)" = tcg ] || why+=" the TCG leg ran $(vf "$T/hello-tcg" qemu.accel);"
+fi
+[ -z "$why" ] && pass QG-end-clean "end, poweroff: ACPI S5, QEMU status 0 by itself, the results disk clean, under quiet ($legs)" \
+    || fail QG-end-clean "${why% ;}"
+
+# QG-clock
+why=
+rec=$T/hello-$fw1
+c=$(vf "$rec" clock)
+l=$(python3 -I -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["launch_utc"]))' "$rec/launch.json" 2>/dev/null)
+e=$(sed -n 's/^elapsed: \([0-9]*\).*/\1/p' "$rec/serial.log.meta" 2>/dev/null)
+if [ -n "$c" ] && [ -n "$l" ] && [ -n "$e" ]; then
+    [ "$c" -ge $((l - 5)) ] && [ "$c" -le $((l + e + 5)) ] || why+=" clock $c outside [$((l - 5)), $((l + e + 5))];"
+else
+    why+=" no clock ($c), launch ($l) or elapsed ($e);"
+fi
+[ -z "$why" ] && pass QG-clock "the guest's clock $c is within 5 s of the launch at $l (+${e} s)" || fail QG-clock "${why% ;}"
+
+# QG-work-ext3
+why=$(expect_class "$T/work" TASK-PASSED - 0)
+[ "$(vf "$T/work" disks.work.fstype)" = ext3 ] && [ "$(vf "$T/work" disks.work.mode)" = rw ] \
+    && case $(vf "$T/work" disks.work.jbd2) in *-8) true ;; *) false ;; esac || why+=" work disk line: $(vf "$T/work" disks.work);"
+[ "$(vf "$T/work" work_image.has_journal)" = True ] && [ "$(vf "$T/work" work_image.needs_recovery)" = False ] \
+    || why+=" the work disk after the end: $(vf "$T/work" work_image);"
+why+=$(expect_class "$T/work-ext2" NOT-RUN PROFILE-BREACH 3)
+[ -z "$why" ] && pass QG-work-ext3 "the ext3 work disk mounts journalled and ends without needs_recovery; an ext2 one is refused" \
+    || fail QG-work-ext3 "${why% ;}"
+
+[ "$red" = 0 ] && say 'qualguest: every row green' || say 'qualguest: red rows above'
+exit "$red"
