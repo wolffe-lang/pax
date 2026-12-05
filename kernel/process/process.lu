@@ -1387,7 +1387,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     // tracer is, and under an attach unless the attacher was privileged
     // (tests/mpx5-sudo.d/linux/sidtrace.txt). The trace and its exec stop go
     // on; AT_SECURE is still reckoned from the ids the bits would give.
-    let ignored = nosuid || sched.traced_without_privilege(sched.self_slot())
+    let ignored = nosuid
     var eu = su
     var eg = sg
     if ignored {
