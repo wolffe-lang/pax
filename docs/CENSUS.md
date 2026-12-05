@@ -633,7 +633,7 @@ union.
 pax#4's union did not reach these calls; later workloads did. pax#126's
 census of the musl wolf found `mremap` (MREMAP_MAYMOVE, 151552 to
 299008 bytes, the allocator's grow path) answered ENOSYS, and ld.lld's
-file-backed and MAP_SHARED mappings refused; wolf-lang s254's
+file-backed and MAP_SHARED mappings refused; wolf-lang wolf-lang#848's
 `fs_lock` and `fs_mkfifo` (and pelt's corpus row
 `builtin/c_s_dot_special_file`) found `flock` ENOSYS and a FIFO's
 `mknodat` EPERM (pax#127, #128, #108). pax#130 serves them, each row held
@@ -778,7 +778,7 @@ both sessions, as root and as `pax`.
 One file every one of them asks for at start PAX does not serve:
 **`/proc/self/maps`**, which glibc's `pthread_getattr_np` reads for the
 main thread's stack (wolf 0.2.35's runtime asks it for the main thread's
-guard, s256: the stack-overflow report). On PAX the open is -ENOENT, the
+guard, wolf-lang#869: the stack-overflow report). On PAX the open is -ENOENT, the
 call fails, and the runtime goes on without a main-thread guard: no row
 of the new utilities' sessions depends on it, but a wolf program's
 main-thread stack overflow on PAX ends by SIGSEGV where Linux prints

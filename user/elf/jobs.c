@@ -26,7 +26,7 @@
  * XSH setpgid, setsid, tcsetpgrp, tcgetpgrp, tcgetsid, waitpid, waitid,
  * kill) and the man pages (setpgid(2), setsid(2), wait4(2), waitid(2),
  * kill(2), signal(7), ioctl_tty(2), TIOCSCTTY(2const), termios(3),
- * proc_pid_stat(5)); the shapes of s240's grp.c and sess.c (wolf-lang
+ * proc_pid_stat(5)); the shapes of wolf-lang#759's grp.c and sess.c (wolf-lang
  * 211d28cb, the org's own black-box probes). No C library's, kernel's
  * or shell's source was read. Written for this lane. */
 #define _GNU_SOURCE

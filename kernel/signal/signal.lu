@@ -511,7 +511,7 @@ pub fn kill(pid: u64, sig: u64) -> u64 {
     // pax#72: 0 is the caller's process group, -g group g: every member not
     // yet reaped (a zombie is one, and is signalled nothing), each by the
     // rule; -ESRCH with no member, 0 when some member was permitted,
-    // else -EPERM (measured, s240's grp and this lane's jobs).
+    // else -EPERM (measured, wolf-lang#759's grp and this lane's jobs).
     let g = if p == 0 { sched.self_pgid() } else { p }
     var seen: u64 = 0
     var sent: u64 = 0

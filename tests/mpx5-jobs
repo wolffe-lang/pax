@@ -63,7 +63,7 @@
 #           SEGV and of RTMIN (timeout dies of it again), `kill -L`'s row 0.
 #   sigs    pax#92: what wolf 0.2.33 asks of PAX: `/bin/sigwolf`, then
 #           `/bin/as 1000 1000 /bin/sigwolf` (user/sigwolf/sigwolf.lu,
-#           built by 0.2.33 from its own pin, tools/mksigwolf): s246's
+#           built by 0.2.33 from its own pin, tools/mksigwolf): wolf-lang#789's
 #           five calls (one meaning ignored or defaulted in the sending
 #           shape, the end by a signal, the core siblings) and
 #           `os_signal_text(0)`; nothing typed; kmain_console.
@@ -82,12 +82,12 @@
 #           kmain_console.
 #   eds     pax#110: what wolf 0.2.34 asks of PAX: `/bin/edwolf`, then
 #           `/bin/as 1000 1000 /bin/edwolf` (user/edwolf/edwolf.lu, built
-#           by 0.2.34 from its own pin, tools/mkedwolf): s247's os_fork
-#           and its busy rule, s248's os_signal_wait_fds, the mode's bits
+#           by 0.2.34 from its own pin, tools/mkedwolf): wolf-lang#803's os_fork
+#           and its busy rule, wolf-lang#804's os_signal_wait_fds, the mode's bits
 #           5-7 and os_term_restore_at_exit, fs_sync, fs_sync_dir and the
 #           exclusive create, fs_realpath, os_clock_ns; then `/bin/hostq`
 #           and `/bin/as 1000 1000 /bin/hostq` (user/elf/hostq.c,
-#           tools/mkhostq): pax#107's rows, what s253's calls ask of the
+#           tools/mkhostq): pax#107's rows, what wolf-lang#847's calls ask of the
 #           kernel (uname, RLIMIT_CORE read and set, PR_SET_DUMPABLE, an
 #           inherited descriptor's F_GETFD and F_SETFD); nothing typed.
 #           Its archive: the two probes, `as`, /tmp (1777); kmain_console.
@@ -194,7 +194,7 @@
 #      --foreground run's child alone outlives the expiry). pax#92: and
 #      139 and 162 (timeout dead of its command's SEGV and RTMIN), signal
 #      0's words. A host whose kernel.core_pattern pipes cores to a
-#      program dumps one whatever RLIMIT_CORE says (core(5); s246, boreutils#43:
+#      program dumps one whatever RLIMIT_CORE says (core(5); wolf-lang#789, boreutils#43:
 #      the reference desktop's and CI's runner's), so in the container timeout's
 #      command carries the core bit and timeout says `the monitored
 #      command dumped core`; there that line is the host's, left out of
@@ -759,7 +759,7 @@ lx=$images/linux
 STI=$(cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null || echo 0)
 # pax#92: a host whose kernel.core_pattern pipes cores to a program dumps
 # one at every end by a core signal whatever RLIMIT_CORE says (core(5);
-# s246 and boreutils#43 measured the reference desktop's and CI's runner's), so its container's
+# wolf-lang#789 and boreutils#43 measured the reference desktop's and CI's runner's), so its container's
 # wait4 statuses carry the core bit: timeout's `dumped core` line and
 # sigwolf's `C:` rows are that host's there, left out (named).
 PIPED=0

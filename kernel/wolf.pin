@@ -11,16 +11,16 @@
 # same bytes. pax#9 moves the pin to 0.2.24 (wolf-lang 294d626d, release
 # 404332628), which carries wolf-lang#593's raw-pointer atomics the scheduler's
 # spinlock is built on (and wolf-lang#592's allocator hook, pax#10's). pax#13 moves
-# it to 0.2.25 (wolf-lang 6710f9e0, release 406122367): s214's #598,
+# it to 0.2.25 (wolf-lang 6710f9e0, release 406122367): wolf-lang#607's #598,
 # #600 and #601 fixes (loads and stores of foreign memory are no longer
 # forwarded across a call that may write it; release keeps a branch on
 # the top half of `u64 >> k`). pax#19 moves it to 0.2.26 (wolf-lang
 # 89dc1394, release 408143286): `-> never` (#572), `!` on integers
 # (#575), `p[i].f = v` (#577) and `m.K` (#579), which retire four of
 # pax's workarounds. pax#26 moves it to 0.2.27 (wolf-lang 0ddda6b7,
-# release 409367590): s223's `wolf_rt_ambient_get`/`_set`, which let
+# release 409367590): wolf-lang#646's `wolf_rt_ambient_get`/`_set`, which let
 # the scheduler carry each thread's ambient region across a switch
-# (wolf-lang#611), and s221's `ffi` capability, which every package
+# (wolf-lang#611), and wolf-lang#650's `ffi` capability, which every package
 # that declares C now lists (kernel/wolf.pkg, tests/mkw.d/kernel/wolf.pkg,
 # user/play/wolf.pkg). The archive carries a `std/` beside `wolf` since
 # this release; a freestanding build reads none, and nothing here
@@ -33,16 +33,16 @@
 # freestanding target refuses each by name: the kernel calls none),
 # the release pelt and boreutils pin; the digest read twice from the
 # release API and again by sha256sum of the download on the reference desktop. pax#92
-# moves it to 0.2.33 (wolf-lang 85dab5d7, release 417610226; s246's
+# moves it to 0.2.33 (wolf-lang 85dab5d7, release 417610226; wolf-lang#789's
 # five new prelude names are hosted and the kernel calls none), the
 # release boreutils pins; the digest read the same two ways. pax#110
-# moves it to 0.2.34 (wolf-lang 9da7bdcf, release 419552903; s247's
-# os_fork and s248's six editor calls are hosted and the freestanding
+# moves it to 0.2.34 (wolf-lang 9da7bdcf, release 419552903; wolf-lang#803's
+# os_fork and wolf-lang#804's six editor calls are hosted and the freestanding
 # target refuses each by name: the kernel calls none), the release the
 # user programs pin; the digest read twice from the release API and
 # again by sha256sum of the download on the reference desktop. pax#145 moves it to 0.2.35
-# (wolf-lang cf0c13d3, release 421613621; s253's and s254's thirteen
-# new prelude names are hosted and the kernel calls none; s256's
+# (wolf-lang cf0c13d3, release 421613621; wolf-lang#847's and wolf-lang#848's thirteen
+# new prelude names are hosted and the kernel calls none; wolf-lang#869's
 # stack-overflow report is the hosted runtime's), the release every
 # user program now pins; the digest read twice from the release API and
 # again by sha256sum of the download on the reference desktop.

@@ -1386,7 +1386,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the first boot. A probe of 0.2.34's calls (`user/edwolf`: `os_fork`
   and its `busy` rule, `os_signal_wait_fds`, the mode's bits 5-7 and
   `os_term_restore_at_exit`, `fs_sync`, `fs_sync_dir`, the exclusive
-  create, `fs_realpath`, `os_clock_ns`) and one of s253's at the
+  create, `fs_realpath`, `os_clock_ns`) and one of wolf-lang#847's at the
   system-call level (`user/elf/hostq.c`, pax#107) run in mpx5-jobs' new
   `eds` image, byte-identical to real Linux under QEMU as root and as
   `pax`, but for rows named PAX's own: the monotonic clock's 10 ms grain,

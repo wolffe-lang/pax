@@ -8976,7 +8976,7 @@ fn lock_conflict(i: u64, want: u64) -> bool {
     false
 }
 
-/// pax#130: `flock(fd, operation)` (`flock(2)`, s254's `[os.fs.lock]`): an
+/// pax#130: `flock(fd, operation)` (`flock(2)`, wolf-lang#848's `[os.fs.lock]`): an
 /// advisory lock on the open file `fd` names, so duplicates and a fork's
 /// copies share it and a second `open` of the same file is another
 /// holder (measured). LOCK_SH with other shared locks, LOCK_EX alone;
