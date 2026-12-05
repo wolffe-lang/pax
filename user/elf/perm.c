@@ -1,4 +1,4 @@
-/* perm.c — px38, item 2(b): Linux's permission checks, measured on a
+/* perm.c — pax#46, item 2(b): Linux's permission checks, measured on a
  * tmpfs. Root builds each case; one of five actors, a fresh child that
  * has become that user for good, tries each thing and prints the
  * kernel's answer (0 or -errno).

@@ -1,5 +1,5 @@
 #!/bin/bash
-# sh20: what else the shell writes while a subshell with redirections of
+# pelt#50: what else the shell writes while a subshell with redirections of
 # its own runs: a trap's action for a signal the shell heard meanwhile.
 # usage: notice4.sh SH
 SH=$1

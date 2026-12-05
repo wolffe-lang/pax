@@ -1,4 +1,4 @@
-/* tcpecho — a TCP echo server (px23; RFC 862's service on a stream):
+/* tcpecho — a TCP echo server (pax#27; RFC 862's service on a stream):
    listen on PORT on every address, tell READY-IP:READY-PORT so with one
    UDP datagram ("ready"), then take connections one at a time: every
    byte goes back where it came from until the other end closes its

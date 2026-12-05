@@ -7,15 +7,15 @@
 //! paxfat [--offset BYTES] replace IMAGE SOURCE /PATH
 //! paxfat [--offset BYTES] ls IMAGE [/PATH]
 //! paxfat [--offset BYTES] cat IMAGE /PATH
-//! px78: `append` adds SOURCE's bytes to the end of /PATH (made as `copy`
+//! pax#245: `append` adds SOURCE's bytes to the end of /PATH (made as `copy`
 //! makes it when absent): the last cluster's slack filled, new clusters
 //! chained after it (§4: the FAT entry of the old last cluster), the
 //! directory entry's size and first cluster rewritten (§6), the changed
 //! FAT sectors written in both FATs and FSInfo's free count and next free
 //! cluster moved by what was taken (§5), then fsync: a log grown a step
 //! at a time, each step durable. Volumes up to 2 GiB with one sector a
-//! cluster, as every command here (pax-install's boot stick: px78).
-//! px93: `replace` gives an existing file /PATH SOURCE's bytes for
+//! cluster, as every command here (pax-install's boot stick: pax#245).
+//! pax#296: `replace` gives an existing file /PATH SOURCE's bytes for
 //! pax-install --upgrade, in an order a power cut cannot make half of:
 //! a new chain written and its FAT sectors saved in both FATs, fsynced;
 //! then the one sector of the directory entry rewritten (its first
@@ -460,7 +460,7 @@ fn allocate(mut v: Volume, n: int) -> List[int] ! {full, invalid} {
         if diskio.le(v.fat, c * 4, 4)? & 268435455 == 0 { (mut out).push(c) }
         c += 1
     }
-    // px78: a search begun at FSInfo's hint looks below it last.
+    // pax#245: a search begun at FSInfo's hint looks below it last.
     var low = 3
     while low < v.next && out.len < n {
         if diskio.le(v.fat, low * 4, 4)? & 268435455 == 0 { (mut out).push(low) }
@@ -589,7 +589,7 @@ fn add(mut v: Volume, path: str, source: str, dir: bool) -> () ! {
     fs_sync(v.fd)?
 }
 
-/// px78: SOURCE's bytes after /PATH's own (see the module's header).
+/// pax#245: SOURCE's bytes after /PATH's own (see the module's header).
 fn append(mut v: Volume, path: str, source: str) -> () ! {
     invalid,
     io,
@@ -675,7 +675,7 @@ fn append(mut v: Volume, path: str, source: str) -> () ! {
     fs_sync(v.fd)?
 }
 
-/// px93: /PATH's bytes become SOURCE's (see the module's header).
+/// pax#296: /PATH's bytes become SOURCE's (see the module's header).
 fn replace(mut v: Volume, path: str, source: str) -> () ! {
     invalid,
     io,
@@ -748,7 +748,7 @@ fn replace(mut v: Volume, path: str, source: str) -> () ! {
     }
 }
 
-/// px78: the FAT sectors holding the entries of `touched` written to both
+/// pax#245: the FAT sectors holding the entries of `touched` written to both
 /// FATs, and FSInfo's free count (when it holds one) less `taken`, its
 /// next free hint the cluster after the last one taken: `append`'s save,
 /// which never rewrites a whole FAT for a few clusters.

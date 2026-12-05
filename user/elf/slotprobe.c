@@ -1,4 +1,4 @@
-/* px126: how many processes and threads PAX holds at once, and what it
+/* pax#361: how many processes and threads PAX holds at once, and what it
  * costs to run among many. PAX's own limits, asked of the kernel; no Linux
  * side (Linux's limits are its own: pid_max, threads-max, RLIMIT_NPROC).
  * Run as the first program on PAX's console, one mode an image
@@ -42,7 +42,7 @@
  * sched_yield(2), getrusage(2), clock_gettime(2), pty(7), posix_openpt(3),
  * unlockpt(3), ptsname(3), ioctl_tty(2), proc_pid_status(5),
  * proc_pid_stat(5) (man-pages 6.7) and POSIX.1-2024 (XSH fork, waitpid,
- * setsid, XBD chapter 11); the pty idioms of px111's user/elf/ptyprobe.c.
+ * setsid, XBD chapter 11); the pty idioms of pax#342's user/elf/ptyprobe.c.
  * No C library's, kernel's or shell's source was read. */
 #define _GNU_SOURCE
 #include <dirent.h>

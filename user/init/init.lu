@@ -1,12 +1,12 @@
-//! init — an installed PAX's pid 1 (px124, pax#352; notes/px124-pid-1.md).
+//! init — an installed PAX's pid 1 (pax#466, pax#352; notes/px124-pid-1.md).
 //!
 //! The kernel runs /etc/pax-run's one command as pid 1, the leader of the
 //! console's session with the console as its terminal (kernel/sched). An
 //! installed system's is /bin/login (user/install's INSTALLED_RUN, every
-//! installer's text since px106), which, run as pid 1, execs this program
+//! installer's text since pax#324), which, run as pid 1, execs this program
 //! when it is there (user/login); no installer writes /bin/init into
 //! /etc/pax-run. It does once a boot what /bin/login did as pid 1 from
-//! px106 on, and then stays,
+//! pax#324 on, and then stays,
 //! so the console has a logout and a server can outlive the shell that
 //! started it:
 //!
@@ -21,8 +21,8 @@
 //! 2. sudo's timestamp records emptied (`/var/run/sudo/ts`, user/sudo): an
 //!    installed PAX's /var is on ext2, and a reboot must void them.
 //! 3. `pax-boot-status record` when /bin/pax-boot-status is there, waited
-//!    for (px118, user/bootlog). Its failure is its own.
-//! 4. The boot's login records (px133, user/auth/utmp.lu, which
+//!    for (pax#344, user/bootlog). Its failure is its own.
+//! 4. The boot's login records (pax#453, user/auth/utmp.lu, which
 //!    tools/mkinit puts beside this file): /var/run/utmp emptied (an
 //!    installed system's /var is on the disk, and a reboot must leave no
 //!    session in it, as Linux's tmpfs /run does) and a BOOT_TIME record,
@@ -31,7 +31,7 @@
 //!    never closed (a power cut) is closed by it: `last` reads it as
 //!    `crash`. A system with no /var/run or /var/log keeps no record there;
 //!    a record that cannot be written is one line on the console.
-//! 5. The boot's hooks (px112): each file of /etc/pax-boot.d in name order
+//! 5. The boot's hooks (pax#340): each file of /etc/pax-boot.d in name order
 //!    (a name starting `.` left out), standard input /dev/null, its output
 //!    on the console, the leader of a process group of its own, each
 //!    waited for at most 10 s; one still running then is named and left to
@@ -334,7 +334,7 @@ fn boot_clean() {
     }
 }
 
-/// px118: `pax-boot-status record` (user/bootlog) when it is there, waited
+/// pax#344: `pax-boot-status record` (user/bootlog) when it is there, waited
 /// for; whatever it answers, the boot goes on.
 fn boot_record() {
     let prog = "/bin/pax-boot-status"
@@ -347,7 +347,7 @@ fn boot_record() {
     let _st = os_wait(child) else |_| -1
 }
 
-/// px133: utmp emptied and the boot's record in utmp and wtmp
+/// pax#453: utmp emptied and the boot's record in utmp and wtmp
 /// (user/auth/utmp.lu's `ut_boot`), the kernel's release from uname(2).
 /// A failure is one line on the console.
 fn boot_utmp() {

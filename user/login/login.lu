@@ -1,11 +1,11 @@
-//! login — the console's login (px106, P5 lane U8's second half; ruling #75
+//! login — the console's login (pax#324, P5 lane U8's second half; ruling #75
 //! R8's place, beside `su`).
 //!
-//! px124: the installed system's pid 1 is /bin/init (user/init), which
+//! pax#466: the installed system's pid 1 is /bin/init (user/init), which
 //! starts this program in a session of its own, the console its
 //! controlling terminal, and again after each session ends; it replaces
 //! itself with the account's shell, so the shell leads that session and
-//! its `exit` is a logout. From px106 to px124 `/etc/pax-run` named
+//! its `exit` is a logout. From pax#324 to pax#466 `/etc/pax-run` named
 //! `/bin/login` (R-px106-2) and the shell was pid 1. The dev and release
 //! images keep ruling #75 R2's root shell, and the live stick its root
 //! entry (user/usb-login.sh). Run as root, from init, /etc/pax-run or a
@@ -35,11 +35,11 @@
 //!   all), the name `root` is let in with no password, and one line says
 //!   so. A password on any other account (lobo's) leaves the door open, so
 //!   the console never ends with no way to root. An unconfigured system is
-//!   as open as the console was before px106 until its owner sets a
+//!   as open as the console was before pax#324 until its owner sets a
 //!   password (`passwd`) for root or a sudo member; from then on, the rules
 //!   above hold for root too.
 //! - The session: the terminal given to the account (owner the account,
-//!   group its primary group, mode 0600: px98's rule; Ubuntu's group is
+//!   group its primary group, mode 0600: pax#294's rule; Ubuntu's group is
 //!   `tty`, which PAX has not), the groups /etc/group gives it, its group
 //!   and user ids (`os_set_ids`, whole or the process ends), an
 //!   environment of TERM (as found) and HOME, SHELL, PATH (/etc/login.defs'
@@ -48,19 +48,19 @@
 //!   there (pelt reads it: PAX's own); the home directory entered (else
 //!   `No directory, logging in with HOME=/`); the shell exec'd with argv[0]
 //!   `-` and its name.
-//! - px124: XDG_RUNTIME_DIR=/run/user/UID when /run/user is there (init
+//! - pax#466: XDG_RUNTIME_DIR=/run/user/UID when /run/user is there (init
 //!   makes it on /run's tmpfs at boot): the directory made when it is not
 //!   there yet, the account's, 0700 (pam_systemd(8)'s), before the ids
 //!   change.
 //! - `login NAME` asks only the password first; `login -f NAME` (root
 //!   only) asks nothing.
-//! - px124: the boot's duties it had as pid 1 (px106's sudo records
-//!   emptied, px118's `pax-boot-status record`, px133's boot record in
-//!   utmp and wtmp, px112's hooks of /etc/pax-boot.d) are /bin/init's. As
+//! - pax#466: the boot's duties it had as pid 1 (pax#324's sudo records
+//!   emptied, pax#344's `pax-boot-status record`, pax#453's boot record in
+//!   utmp and wtmp, pax#340's hooks of /etc/pax-boot.d) are /bin/init's. As
 //!   pid 1 (an /etc/pax-run that still names it) it execs /bin/init when
 //!   that is there; without it, it logs in one session after another as
 //!   before, and runs no hook.
-//! - px133: the login records (utmp(5); Ubuntu's login and pam_lastlog,
+//! - pax#453: the login records (utmp(5); Ubuntu's login and pam_lastlog,
 //!   measured): a session's start, USER_PROCESS with the terminal's name
 //!   (`console`, `pts/N`), the account and this process's pid (the shell's,
 //!   which replaces it), in utmp and wtmp; each refused try a record in
@@ -126,7 +126,7 @@ fn main() -> int {
     }
     let pid1 = os_pid() == 1
     if pid1 && fs_is_file(INIT) {
-        // px124: pid 1 is /bin/init's (an /etc/pax-run that still names
+        // pax#466: pid 1 is /bin/init's (an /etc/pax-run that still names
         // login, kept by its owner through an upgrade): it runs the boot's
         // duties once and starts this program in a session of its own.
         os_exec(INIT, [INIT], env_vars(), List[int]()) else |e| {
@@ -213,7 +213,7 @@ fn session(first: str) -> int {
         if found.name.len > 0 && pw_matches(pw, shadow_entry(stext, name).field) {
             return enter(found)
         }
-        // px133: the refused try in btmp, the name only when an account has it.
+        // pax#453: the refused try in btmp, the name only when an account has it.
         let line = tty_line()
         if line.len > 0 {
             let _b = ut_failed(os_pid(), line, if found.name.len > 0 then name else "UNKNOWN")
@@ -232,14 +232,14 @@ fn session(first: str) -> int {
 fn enter(u: users.User) -> int {
     let group = fs_read_text("/etc/group") else ""
     let groups = users.groups_of(group, u.name, u.gid)
-    // px133: the session's start in utmp and wtmp, written as root before the
+    // pax#453: the session's start in utmp and wtmp, written as root before the
     // ids change; its pid is the shell's, which replaces this process.
     let line = tty_line()
     let me = os_pid()
     if line.len > 0 {
         let _l = ut_login(me, line, u.name, "")
     }
-    // The terminal is the account's, as login(1) gives it (px98's rule).
+    // The terminal is the account's, as login(1) gives it (pax#294's rule).
     fs_set_owner("/dev/stdin", u.uid, u.gid, true) else |_| {
     }
     fs_set_mode("/dev/stdin", 0o600) else |_| {
@@ -321,7 +321,7 @@ fn enter(u: users.User) -> int {
     1
 }
 
-/// px124: the account's runtime directory, `/run/user/UID` (the XDG Base
+/// pax#466: the account's runtime directory, `/run/user/UID` (the XDG Base
 /// Directory Specification's XDG_RUNTIME_DIR; pam_systemd(8)'s owner and
 /// mode: the account's, 0700), when /run/user is there (/bin/init makes it
 /// on /run's tmpfs at boot): made when it is not there yet (an account

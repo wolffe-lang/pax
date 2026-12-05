@@ -1,4 +1,4 @@
-//! pax-upgrade (px115): upgrade an installed PAX from an archive sent over ssh
+//! pax-upgrade (pax#337): upgrade an installed PAX from an archive sent over ssh
 //! (notes/px115-upgrade-over-ssh.md). tools/mkinstall builds it from
 //! user/install's files with this main in place of pax-install's.
 //!
@@ -278,7 +278,7 @@ fn put_back(u: Up, base: str, dev: str) -> str {
     if text.len == 0 {
         let uuid = root_partuuid(dev, u.tools, u.work)
         if uuid.len == 0 { return "the root's PARTUUID could not be read, and no configuration was saved" }
-        text = root_config_text(dev, uuid) // px162: the root's profile's
+        text = root_config_text(dev, uuid) // pax#481: the root's profile's
     }
     let src = "{u.work}/limine.conf.back"
     durable_text(src, text) else |_| { return "{src} could not be written" }
@@ -421,7 +421,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
     }
     let (got_conf, conf) = esp_text(u, dev, ESP_CONF, "esp-conf")
     if !got_conf { return refuse("arm", "the ESP's {ESP_CONF} cannot be read on {dev}") }
-    if conf != root_config_text(dev, uuid) { // px162: the root's profile's (ext2's as before)
+    if conf != root_config_text(dev, uuid) { // pax#481: the root's profile's (ext2's as before)
         return refuse("arm", "the ESP's {ESP_CONF} is not the installer's text (edited?); it is never merged: put the installer's back, or upgrade with the stick")
     }
     let fd = fs_open(dev) else |_| { return refuse("arm", "{dev} cannot be read") }
@@ -490,7 +490,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
         print("pax-upgrade: arm: {if old_epoch < 0 then "the installed" else "the archive's"} /etc/pax-release has no source-date-epoch; its age is not checked")
     }
     let template = fs_read_text("{work}/entry") else |_| ""
-    let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf) // px162: the root's own (checked above)
+    let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf) // pax#481: the root's own (checked above)
     if conf_why.len != 0 {
         fs_remove(staged) else |_| {}
         return refuse("arm", "{conf_why}; removed")

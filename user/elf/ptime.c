@@ -1,4 +1,4 @@
-/* px108: ptime -- one command timed, for den's clones on PAX and on Linux.
+/* pax#317: ptime -- one command timed, for den's clones on PAX and on Linux.
  *
  *   ptime [-o FILE] [-w DIR] NAME PROG [ARG...]
  *

@@ -1,10 +1,10 @@
-// tcpwolf — the first wolf program to speak TCP on PAX (px23): built
+// tcpwolf — the first wolf program to speak TCP on PAX (pax#27): built
 // for Linux by the pinned wolf (tools/mknet), linked static, run
 // unmodified. A listener, a client and one request served, all in this
 // one process over 127.0.0.1: the connect completes in the listen
 // queue before the accept runs, and each read finds its bytes already
 // there, so no call ever has to wait (wolf's runtime waits with epoll
-// and a thread of its own, which PAX does not have yet: px24).
+// and a thread of its own, which PAX does not have yet: pax#31).
 fn main() -> !int {
     let srv = net_listen("127.0.0.1:7071")?
     let port = net_port(srv)?

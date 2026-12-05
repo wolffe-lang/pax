@@ -1,5 +1,5 @@
 /* tcploop — a client and a forking server on one machine, over loopback
-   (px23): the parent listens on PORT on every address and gives each
+   (pax#27): the parent listens on PORT on every address and gives each
    connection to a child of its own, which reads the request to its end
    and answers "re: " and its text; another child, the client, asks it
    through 127.0.0.1, through the machine's own address and through

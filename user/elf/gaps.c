@@ -1,4 +1,4 @@
-/* px49: the small gaps, asked of the kernel — pause (pax#73),
+/* pax#77: the small gaps, asked of the kernel — pause (pax#73),
  * rt_sigsuspend across a stop and when another thread takes the signal
  * (pax#75), TIOCSTI, TCFLSH and TCSBRK on the terminal (pax#74), the
  * background rule for sendfile and splice to the terminal under TOSTOP

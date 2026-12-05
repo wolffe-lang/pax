@@ -1,4 +1,4 @@
-/* nvme.c — px75's probe of an NVMe namespace's node: one static glibc
+/* nvme.c — pax#215's probe of an NVMe namespace's node: one static glibc
    program run unmodified on Linux (the guest under QEMU with QEMU's
    `nvme` controller: tools/linux-nodes --nvme) and on PAX (kmain_console
    with the same disks), the two outputs compared line for line and the

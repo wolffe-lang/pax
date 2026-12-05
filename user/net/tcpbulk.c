@@ -1,4 +1,4 @@
-/* tcpbulk — a transfer with a digest (px23). The stream is say.h's
+/* tcpbulk — a transfer with a digest (pax#27). The stream is say.h's
    pattern, so both ends can make it.
 
      tcpbulk send IP PORT BYTES

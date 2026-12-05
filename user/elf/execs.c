@@ -1,4 +1,4 @@
-/* px56: what `execve` loads and how it refuses (pax#95), and `#!`
+/* pax#105: what `execve` loads and how it refuses (pax#95), and `#!`
  * interpreter lines (pax#96). A program written since boot (a copy, an
  * archive file with one page rewritten in place, an archive text file
  * overwritten with a program, a copy unlinked while open and run by its

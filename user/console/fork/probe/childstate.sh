@@ -1,4 +1,4 @@
-# sh20: what a subshell's process is, per shape, asked from inside it.
+# pelt#50: what a subshell's process is, per shape, asked from inside it.
 # Run as `SHELL childstate.sh` (or `. ./childstate.sh` at a prompt).
 # Each line: shape, the process's SigIgn (hex, the host's numbering),
 # whether it is the shell's own process, and whether it leads or shares

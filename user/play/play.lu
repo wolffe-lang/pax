@@ -1,19 +1,19 @@
-//! play — play a note file through the console's speaker (px18).
+//! play — play a note file through the console's speaker (pax#22).
 //!
 //!     play                 list the tunes in /usr/share/tunes
 //!     play NAME|PATH ...   play each, in order (a NAME without a `/`
 //!                          is /usr/share/tunes/NAME)
-//!     play -m | -s ...     px30: mixed (the sound device, `/dev/dsp`)
+//!     play -m | -s ...     pax#35: mixed (the sound device, `/dev/dsp`)
 //!                          or the speaker; with neither, mixed when
 //!                          /dev/dsp opens, else the speaker (mix.lu)
 //!     play -w square|triangle|mix ...   the mixed mode's voices
 //!     play -c ...          the mixed mode's cost: synthesise without
 //!                          a sound and say how long it took
-//!     play -o ...          px32: a part-format tune's frames to
+//!     play -o ...          pax#36: a part-format tune's frames to
 //!                          standard output (raw S16_LE, two channels,
 //!                          48000 Hz) instead of the device
 //!
-//! **The part format** (px32): a file with a `part` line is a score of
+//! **The part format** (pax#36): a file with a `part` line is a score of
 //! independent parts with dynamics, hairpins, articulation and
 //! instrument timbres, read by parts.lu and synthesised by orch.lu; it
 //! sounds only through the device. Its spec is
@@ -29,18 +29,18 @@
 //!     <note> <length>   C D E F G A B, then `#` or `b` or nothing, then
 //!                       the octave 2-7 (A4 = 440 Hz, equal temperament)
 //!     r <length>        a rest
-//!     <chord> <length>  px29: two to four notes joined by commas, no
+//!     <chord> <length>  pax#33: two to four notes joined by commas, no
 //!                       spaces (`C4,E4,G4 2`): one slot, sounded as an
 //!                       arpeggio on the speaker's one voice (below)
-//!     arp <ms>          px29, optional, 10-100 in tens (default 20): how
+//!     arp <ms>          pax#33, optional, 10-100 in tens (default 20): how
 //!                       long each pitch of a chord sounds before the next
-//!     order <way>       px29, optional: `up` (low to high, the default),
+//!     order <way>       pax#33, optional: `up` (low to high, the default),
 //!                       `down`, or `written` (as the chord is spelled)
 //!     tempo <bpm>       again, anywhere: the lengths after it use it
 //!
 //! A length is 1 2 4 8 16 or 32 (whole to thirty-second), a trailing `.`
 //! dots it, a trailing `t` makes it a triplet's (two thirds of it: three
-//! `8t` fill a quarter; px29), and `+` ties lengths together (`4+16`,
+//! `8t` fill a quarter; pax#33), and `+` ties lengths together (`4+16`,
 //! `2.+8`, `1+1`).
 //!
 //! **A chord** sounds its pitches one after another, each for the `arp`
@@ -73,7 +73,7 @@
 //! **The time** is an absolute schedule: every note's start is the
 //! first note's start plus the lengths before it, on the monotonic
 //! clock, and play sleeps to that time (`clock_nanosleep` with
-//! `TIMER_ABSTIME`, kd.S: px41), so no error accumulates and no tick
+//! `TIMER_ABSTIME`, kd.S: pax#54), so no error accumulates and no tick
 //! between a clock read and a sleep can lengthen a note. The speaker is silenced at the end of every note and
 //! before every exit.
 
@@ -91,7 +91,7 @@ extern "c" fn play_now_ms() -> int
 extern "c" fn play_sleep_until_ms(t: int) -> int
 
 /// A checked note file: its notes' counts (0 a rest) and lengths, or
-/// the reason it is refused. A chord's slot (px29) keeps its first
+/// the reason it is refused. A chord's slot (pax#33) keeps its first
 /// pitch in `counts` and all of its pitches, in sounding order, in
 /// `chords`, from `chord_at[i]` for `chord_n[i]` (0 for a note or rest).
 struct Tune {
@@ -105,13 +105,13 @@ struct Tune {
     chord_n: List[int],
     chords: List[int],
     arp: int, // microseconds a chord's pitch sounds
-    parts: bool, // px32: a part-format score (parts.lu)
-    score: Score, // px32: the score, read once (empty for the other formats)
+    parts: bool, // pax#36: a part-format score (parts.lu)
+    score: Score, // pax#36: the score, read once (empty for the other formats)
 }
 
 fn main() -> int {
     let all = env_args()
-    // px30: the options come first: -m mixed (the sound device, or
+    // pax#35: the options come first: -m mixed (the sound device, or
     // status 1), -s the speaker, -w square|triangle|mix (the mixed
     // mode's voices), -c (the mixed mode's cost: synthesise each tune
     // without sounding it and say how long that took).
@@ -203,10 +203,10 @@ fn main() -> int {
     0
 }
 
-/// px30: slot `i` of tune `t` as the mixed mode sounds it: the
+/// pax#35: slot `i` of tune `t` as the mixed mode sounds it: the
 /// centi-hertz of each of its pitches (none for a rest), from the
 /// speaker's own counts, so both modes sound the same pitches. A chord
-/// (px29) gives every pitch of its slot.
+/// (pax#33) gives every pitch of its slot.
 fn slot_pitches(t: Tune, i: int) -> List[int] {
     var out = List[int]()
     if t.chord_n[i] > 0 {
@@ -223,7 +223,7 @@ fn slot_pitches(t: Tune, i: int) -> List[int] {
     out
 }
 
-/// px30: tune `t`'s slots for kernel `mix`: pitches, lengths, sounding
+/// pax#35: tune `t`'s slots for kernel `mix`: pitches, lengths, sounding
 /// times, and the most pitches in one slot.
 fn slots(t: Tune) -> (List[List[int]], List[int], List[int], int) {
     var ps = List[List[int]]()
@@ -249,7 +249,7 @@ fn slots(t: Tune) -> (List[List[int]], List[int], List[int], int) {
     (ps, ls, ss, most)
 }
 
-/// px30: play every tune through /dev/dsp, mixed.
+/// pax#35: play every tune through /dev/dsp, mixed.
 fn mixed(d: Dsp, tunes: List[Tune], paths: List[str], style: int) -> int {
     var i = 0
     while i < tunes.len {
@@ -283,7 +283,7 @@ fn mixed(d: Dsp, tunes: List[Tune], paths: List[str], style: int) -> int {
     0
 }
 
-/// px30: `play -c`: each tune synthesised at 48 kHz without a sound,
+/// pax#35: `play -c`: each tune synthesised at 48 kHz without a sound,
 /// and the time it took against the time it would sound.
 fn mixed_cost(tunes: List[Tune], paths: List[str], style: int) -> int {
     var i = 0
@@ -439,7 +439,7 @@ fn now_ms() -> int {
 }
 
 /// Sleep until `t` milliseconds on the monotonic clock: a sleep to that
-/// time, not for the difference from a clock read here (px41, pax#45: a
+/// time, not for the difference from a clock read here (pax#54, pax#45: a
 /// tick between that read and the kernel's lengthened the sleep by one,
 /// and the next pitch of an arpeggio was then held 0 ticks). A time
 /// already past returns at once.
@@ -520,7 +520,7 @@ fn load(path: str) -> Tune {
     parse(text)
 }
 
-/// px32: `play -o`: each part-format tune's frames to standard output.
+/// pax#36: `play -o`: each part-format tune's frames to standard output.
 fn parts_out(tunes: List[Tune], paths: List[str]) -> int {
     var i = 0
     while i < tunes.len {
@@ -705,7 +705,7 @@ fn length_of(w: str, bpm: int) -> int {
             us = us * 3 / 2
             j += 1
         } else if j < b.len && b[j] as int == 116 {
-            // A triplet's: two thirds (px29).
+            // A triplet's: two thirds (pax#33).
             us = 160000000 / (bpm * n)
             j += 1
         }
@@ -721,7 +721,7 @@ fn length_of(w: str, bpm: int) -> int {
     total
 }
 
-/// Whether `w` names a dynamic (px29: refused, the speaker has one
+/// Whether `w` names a dynamic (pax#33: refused, the speaker has one
 /// loudness).
 fn dynamic(w: str) -> bool {
     let names: List[str] = [

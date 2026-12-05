@@ -1,4 +1,4 @@
-/* udpfill — two of the kernel's bounds (px22). A receive queue filled
+/* udpfill — two of the kernel's bounds (pax#25). A receive queue filled
    past its bound: 200 datagrams of 1000 bytes sent over loopback to a
    socket nobody reads, then the socket read until it is empty; how
    many were kept is the receiving kernel's (PAX: 65536 bytes a socket,

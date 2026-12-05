@@ -1,4 +1,4 @@
-/* dw02: entropy -- what PAX's random source answers a program, and whether
+/* pax#407: entropy -- what PAX's random source answers a program, and whether
  * the program can tell what it got.
  *
  *   entropy           the measurement, then `entropy later` run two seconds on

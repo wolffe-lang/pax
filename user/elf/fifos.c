@@ -1,4 +1,4 @@
-/* fifos.c — px62's probe of named pipes and advisory locks (pax#108):
+/* fifos.c — pax#130's probe of named pipes and advisory locks (pax#108):
    one static glibc program that prints what it sees, run unmodified as
    the first program on Linux (its root a tmpfs, inside a throwaway
    container) and on PAX (tests/mpx3-maps), the two outputs compared

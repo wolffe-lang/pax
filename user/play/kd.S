@@ -1,5 +1,5 @@
-/* kd.S — play's system calls wolf has no builtin for (px18: ioctl;
-   px30: /dev/dsp; px41: the monotonic clock and a sleep to an absolute
+/* kd.S — play's system calls wolf has no builtin for (pax#22: ioctl;
+   pax#35: /dev/dsp; pax#54: the monotonic clock and a sleep to an absolute
    time, below).
 
    `play_kd(fd, request, arg) -> result` is `ioctl(2)` (x86-64 system
@@ -27,7 +27,7 @@ play_kd:
         ret
         .size play_kd, . - play_kd
 
-/* px41: the speaker's clock and its sleep. play's schedule is absolute
+/* pax#54: the speaker's clock and its sleep. play's schedule is absolute
    (every tone's start is the first one's plus the lengths before it),
    and so must its sleep be: read the clock, subtract, and ask for a
    relative sleep (wolf's `time_sleep_ms`, all the prelude has), and a
@@ -95,7 +95,7 @@ play_sleep_until_ms:
         ret
         .size play_sleep_until_ms, . - play_sleep_until_ms
 
-/* px30: /dev/dsp, for play's mixed mode. wolf's file handles are its
+/* pax#35: /dev/dsp, for play's mixed mode. wolf's file handles are its
    own table's indices, not descriptors (measured: a reopened file's
    handle 5 was descriptor 3), and OSS's requests take a pointer to an
    int, so the device is opened, asked and written here, on a raw

@@ -1,4 +1,4 @@
-/* px131: latinit -- the init of tests/mpx6-latency's Linux guest, the
+/* pax#399: latinit -- the init of tests/mpx6-latency's Linux guest, the
  * comparison column: a Linux kernel booted under QEMU with an initramfs of
  * this program, latprobe and latbig, and the modules its network needs.
  *

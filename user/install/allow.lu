@@ -1,4 +1,4 @@
-//! The install allow-list, the boot stick and its install log (px78).
+//! The install allow-list, the boot stick and its install log (pax#245).
 //!
 //! pax-install writes only to a disk whose model and serial, as sysfs
 //! gives them (`/sys/block/<disk>/device/{model,serial}`, a virtio disk's
@@ -112,7 +112,7 @@ fn parse_allow_list(text: str, source: str) -> AllowList {
 }
 
 /// Whether model and serial are a line of the list (each exact, the
-/// serial never empty): the model alone never is (px78's first plant).
+/// serial never empty): the model alone never is (pax#245's first plant).
 fn on_list(list: AllowList, model: str, serial: str) -> bool {
     if list.refusal.len != 0 || serial.len == 0 { return false }
     for e in list.entries {

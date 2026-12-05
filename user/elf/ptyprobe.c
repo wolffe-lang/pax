@@ -1,4 +1,4 @@
-/* px111: pseudo-terminals, asked of the kernel. `/dev/ptmx` and
+/* pax#342: pseudo-terminals, asked of the kernel. `/dev/ptmx` and
  * `/dev/pts`, the lock and the number, the slave's name, mode, owner and
  * group; termios on a pty (canonical and raw input, the echo, the
  * terminal's signal keys, VMIN and VTIME, OPOST and ONLCR, IXON); the
@@ -14,7 +14,7 @@
  *   ptyprobe          every section: O T C W H P M
  *   ptyprobe drive    the session row: pelt (/bin/sh -i) on a pty this
  *                     program drives from the master side (S)
- *   ptyprobe copy     px141: sendfile and splice onto either end of a
+ *   ptyprobe copy     pax#424: sendfile and splice onto either end of a
  *                     pty, and /bin/cat (boreutils', which copies with
  *                     them) onto a slave, its output read back from the
  *                     master byte for byte; the outputs the two calls
@@ -37,7 +37,7 @@
  * ttyname(3), credentials(7), proc_pid_stat(5), proc_sys_kernel(5)
  * (man-pages 6.7) and POSIX.1-2024's General Terminal Interface (XBD
  * chapter 11), XSH posix_openpt, grantpt, unlockpt, ptsname, tcsetpgrp,
- * tcgetsid; the shapes of px48's user/elf/jobs.c; px141's K rows from
+ * tcgetsid; the shapes of pax#72's user/elf/jobs.c; pax#424's K rows from
  * sendfile(2), splice(2), eventfd(2) and epoll_create(2). No C
  * library's, kernel's or shell's source was read. Written for this lane. */
 #define _GNU_SOURCE
@@ -1915,7 +1915,7 @@ static void sec_many(void) {
     say("M7 a pair shared with a child that ended, then closed: /dev/pts holds %d names, pty/nr %s\n", pts_count(), pty_nr());
 }
 
-/* --- K: the kernel's copy calls onto a pty, and the outputs they refuse (px141) -- */
+/* --- K: the kernel's copy calls onto a pty, and the outputs they refuse (pax#424) -- */
 
 #define K_SMALL "K: a line\none\twith a tab\n\x01\x1b[1m\x7f\xfe\xff and no newline at its end"
 #define K_BIG 150000

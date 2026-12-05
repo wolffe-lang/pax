@@ -1,5 +1,5 @@
 # The scent tree PAX carries as /bin/scent, /bin/grep (a symbolic link
-# to scent) and the /bin/egrep and /bin/fgrep wrappers (px64;
+# to scent) and the /bin/egrep and /bin/fgrep wrappers (pax#137;
 # tools/mkscent builds it).
 #
 # scent is grep in wolf (wolffe-lang/scent, Track 15, ruling #114),
@@ -10,27 +10,27 @@
 # here beyond what building it needs (scent's own rule: nobody reads
 # GNU grep's source, and pax has no reason to read scent's).
 #
-# scent trunk at the time of px64 (2026-10-23): b6f63a4 (ct02's merge,
+# scent trunk at the time of pax#137 (2026-10-23): b6f63a4 (scent#6's merge,
 # scent#6, M1), pinned in its own wolf-toolchain.toml at wolf 0.2.35 /
 # lupin 0.1.56 / wolf-std 2386522e, the std the wolf 0.2.35 archive
 # bundles. tools/mkscent builds it with THAT toolchain, not with
-# kernel/wolf.pin's, as the lope and aspen builders build theirs (px54,
-# px57), by scent's own static flags, twice, refusing two digests.
+# kernel/wolf.pin's, as the lope and aspen builders build theirs (pax#99,
+# pax#110), by scent's own static flags, twice, refusing two digests.
 #
-# The static binary depends on the libc.a it links: ct02's tools/mkscent
+# The static binary depends on the libc.a it links: scent#6's tools/mkscent
 # in its Ubuntu 24.04 container (glibc 2.39-0ubuntu8.9) gave
 # bd860457f2ff97591b7525da5f46c186feee4b8266d3f51b121866b001135d89,
 # 14,846,984 bytes, twice.
 SCENT_REPO=https://github.com/wolffe-lang/scent
-# px64 (2026-10-23): ct02, M1: the default syntax, -E and -F on the whole M1 interface; wolf 0.2.35.
-# px82: launch trunk 81d761d6, 102 commits after the preceding pin; its codeload
+# pax#137 (2026-10-23): scent#6, M1: the default syntax, -E and -F on the whole M1 interface; wolf 0.2.35.
+# pax#224: launch trunk 81d761d6, 102 commits after the preceding pin; its codeload
 # source archive 15f4b5261a623fe3c7470965483c63c9a30b6f908a6f274da0d0040c450da9fa.
-# px97 (2026-11-04): scent trunk eb888df, 35 commits after it: its own
+# pax#302 (2026-11-04): scent trunk eb888df, 35 commits after it: its own
 # toolchain to wolf 0.2.36 (pin 5adf3d9) / lupin 0.1.58 / wolf-std 78b9d3cb,
 # the prefilter's constant captures proved exactly, at reference nodes
 # only (src/re), and the group state kept after a binary match
 # (src/reader), with the divergence tables they move.
 SCENT_REV=eb888dfc09cba931a747cc59c7c44ab549bd9997
 
-# Codeload source archive sha256 at SCENT_REV, read twice (px97).
+# Codeload source archive sha256 at SCENT_REV, read twice (pax#302).
 SCENT_SOURCE_SHA256=c6c0daebe5bb4643b7e1d87fe5af7bc58048df52f1e24122b81dd555d08ea5ab

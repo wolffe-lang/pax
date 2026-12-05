@@ -1,4 +1,4 @@
-# tests/mpx4-lobo, session `load` (px25): four workers under a sustained
+# tests/mpx4-lobo, session `load` (pax#40): four workers under a sustained
 # load from this host through the forward: after a warm-up of both
 # paths and one unmeasured round (r0: lobo's thread pool and kept files
 # grow to the load), three identical rounds of ROUND seconds (@ROUND@, the test
@@ -9,7 +9,7 @@
 # which must lose no request.
 #
 # file-nr is read by the shell itself (`read … < file`), not by `cat`
-# (px41, pax#47). A shell that starts a program keeps one end of a
+# (pax#54, pax#47). A shell that starts a program keeps one end of a
 # close-on-exec socket pair open until it has seen the program's
 # `execve` succeed (pelt: `socketpair(AF_UNIX, SOCK_SEQPACKET |
 # SOCK_CLOEXEC)`, closed after the child's exec; strace, notes/px41),

@@ -1,16 +1,16 @@
 //! Guided or explicitly scripted fresh install. No default confirmation:
 //! the guided install asks the word yes after a summary naming the disk
-//! (px78b); the scripted `--install` takes `--confirm` with the plan's
+//! (pax#255); the scripted `--install` takes `--confirm` with the plan's
 //! exact token (--dry-run prints it).
-//! px162: the root is ext3 (journalled) unless `--ext2-preview` names ext2,
+//! pax#481: the root is ext3 (journalled) unless `--ext2-preview` names ext2,
 //! in the guided install, --dry-run and --install alike; each profile's plan
 //! has its own token (plan.lu), so an ext2 token never installs ext3.
-//! px78: only a disk on the install allow-list is ever a target (allow.lu);
+//! pax#245: only a disk on the install allow-list is ever a target (allow.lu);
 //! `--check` prints every disk's verdict and writes nothing; the stick's
 //! install log records the run.
-//! px93: `--upgrade` puts the running stick's image over the install the
+//! pax#296: `--upgrade` puts the running stick's image over the install the
 //! upgrade entry mounted at /mnt/target, the user's files kept (upgrade.lu).
-//! px115: `--upgrade --armed RECORD` is the staged boot's: root's arm record
+//! pax#337: `--upgrade --armed RECORD` is the staged boot's: root's arm record
 //! (armed.lu) stands for the typed line when it names this target exactly.
 
 use std.x.crypto.sha2
@@ -69,13 +69,13 @@ fn options(args: List[str]) -> Options ! {invalid} {
         (o.target.len != 0 || o.user.len != 0 || o.games.len != 0 || o.confirm.len != 0) {
         return invalid
     }
-    // px93: the upgrade names its target by the allow-list alone; a
+    // pax#296: the upgrade names its target by the allow-list alone; a
     // scripted run gives the seed and the confirmation line together.
     if o.mode == "--upgrade" &&
         (o.target.len != 0 || o.user.len != 0 || o.games.len != 0 || o.preview || (o.confirm.len == 0) != (o.seed.len == 0)) {
         return invalid
     }
-    // px115: the arm record is the confirmation and names the target itself: no typed line, no
+    // pax#337: the arm record is the confirmation and names the target itself: no typed line, no
     // seed and no other list beside it.
     if o.armed.len != 0 && (o.mode != "--upgrade" || o.confirm.len != 0 || o.seed.len != 0 || o.allow.len != 0) {
         return invalid
@@ -98,7 +98,7 @@ fn main() -> int {
     }
     if o.mode == "--inventory" {
         let ts = inventory() else |e| match e {
-            denied => { return 1 }, // px87 (pax#266): open_disk named the node and why
+            denied => { return 1 }, // pax#272 (pax#266): open_disk named the node and why
             _ => { eprint("pax-install: inventory: {e}"); return 1 },
         }
         for t in ts { print(inventory_text(t)) }
@@ -107,9 +107,9 @@ fn main() -> int {
     // Scratch before the inventory and the snapshot (execute_plan's note).
     let work = "/tmp/pax-install-{os_pid()}"
     fs_create_dir_mode(work, 448) else |_| { eprint("pax-install: scratch {work}"); return 1 }
-    if o.mode == "--upgrade" { return upgrade_main(o, work) } // px93
+    if o.mode == "--upgrade" { return upgrade_main(o, work) } // pax#296
     let ts = inventory() else |e| match e {
-        denied => { return 1 }, // px87 (pax#266): open_disk named the node and why
+        denied => { return 1 }, // pax#272 (pax#266): open_disk named the node and why
         _ => { eprint("pax-install: inventory: {e}"); return 1 },
     }
     let (disks, list) = judge_all(ts, o.allow, o.tools, work)
@@ -160,7 +160,7 @@ fn main() -> int {
         confirm_plan(p, p.target, o.confirm) else |e| { return stop(mut lg, "pax-install: before writes: {e}") }
     }
     let source = fs_realpath(o.source) else |e| { return stop(mut lg, "pax-install: source: {e}") }
-    // px106: the guided install asks for root's password and the user's (passwd -R on the
+    // pax#324: the guided install asks for root's password and the user's (passwd -R on the
     // accounts it will write: the source tree's, as configure_tree writes them), or leaves them
     // locked; the scripted one leaves both locked.
     var shadow = ""

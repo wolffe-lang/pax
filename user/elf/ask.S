@@ -1,4 +1,4 @@
-/* ask.S — px13's test program for the console: a static x86-64 Linux
+/* ask.S — pax#16's test program for the console: a static x86-64 Linux
    ELF with no libc, run unmodified on Linux (on a pseudo-terminal) and
    on PAX (on its console), whose transcripts must be identical.
 

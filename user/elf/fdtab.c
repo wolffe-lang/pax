@@ -1,4 +1,4 @@
-/* px50: the descriptor table as /proc shows it (pax#78) — readlink of
+/* pax#81: the descriptor table as /proc shows it (pax#78) — readlink of
  * each /proc/self/fd entry (a file, a directory, a device, the terminal,
  * a pipe's ends, a socketpair's end, a UDP, a TCP and an AF_UNIX path
  * socket, an eventfd, an epoll object, a file renamed, moved and
@@ -7,12 +7,12 @@
  * fdinfo files' lines, who may read another process's (ptrace(2)'s
  * read mode: root, a user's own, another user's, root's, a
  * non-dumpable one's, a zombie's); and (pax#80) rmdir and rename of
- * /proc and /sys. px52: an eventfd's fdinfo with EFD_SEMAPHORE (pax#82),
+ * /proc and /sys. pax#87: an eventfd's fdinfo with EFD_SEMAPHORE (pax#82),
  * and /dev/stdin, /dev/stdout, /dev/stderr as links to /proc/self/fd/0,
  * 1, 2 (pax#83): readlink, lstat, statx without following, the
  * listing's type, and stat and open through each with its descriptor a
  * file, a directory, a pipe's end, a socket, closed, or another's file.
- * px55 (pax#88): /dev/fd, the link to /proc/self/fd beside them:
+ * pax#98 (pax#88): /dev/fd, the link to /proc/self/fd beside them:
  * readlink, lstat, statx without following, the listing's type, what it
  * names followed, `ls -l /dev/fd/`'s listing, `cat /dev/fd/0`, and the
  * names that are no open descriptor's.
@@ -32,8 +32,8 @@
  * Written from the man pages (proc(5), proc_pid_fd(5),
  * proc_pid_fdinfo(5), readlink(2), open(2), stat(2), statx(2),
  * getdents64(2), ptrace(2), prctl(2), pipe(7), socket(7), unix(7),
- * eventfd(2), epoll_create(2), rmdir(2), rename(2); px52: symlink(7),
- * path_resolution(7), lstat(2), readdir(3); px55: proc_pid_fd(5)'s
+ * eventfd(2), epoll_create(2), rmdir(2), rename(2); pax#87: symlink(7),
+ * path_resolution(7), lstat(2), readdir(3); pax#98: proc_pid_fd(5)'s
  * /dev/fd) and the uapi
  * headers' numbers. No C library's or kernel's source was read.
  * Written for this lane. */
@@ -659,7 +659,7 @@ static void info_rows(void) {
     e = eventfd(0, EFD_NONBLOCK);
     out("I: an eventfd EFD_NONBLOCK: %s", shown(e));
     close(e);
-    /* px52 (pax#82): EFD_SEMAPHORE, before and after a read takes 1. */
+    /* pax#87 (pax#82): EFD_SEMAPHORE, before and after a read takes 1. */
     e = eventfd(3, EFD_SEMAPHORE);
     out("I: an eventfd EFD_SEMAPHORE made with 3: %s", shown(e));
     v = 0;
@@ -867,7 +867,7 @@ static void mount_rows(void) {
     rmdir("/g/e");
 }
 
-/* ---- N: /dev/stdin, /dev/stdout, /dev/stderr (px52, pax#83) ------------- */
+/* ---- N: /dev/stdin, /dev/stdout, /dev/stderr (pax#87, pax#83) ------------- */
 
 static const char *const stdname[3] = { "/dev/stdin", "/dev/stdout", "/dev/stderr" };
 
@@ -1026,7 +1026,7 @@ static void std_rows(void) {
     unlink("/g/n1");
 }
 
-/* ---- N: /dev/fd (px55, pax#88) --------------------------------------- */
+/* ---- N: /dev/fd (pax#98, pax#88) --------------------------------------- */
 
 static void fd_link_rows(void) {
     struct statx x;

@@ -5,7 +5,7 @@ use std.x.crypto.sha2
 
 const INSTALL_EPOCH: int = 1700000000
 
-// gm01: a game's engine (lair) is linked into its binary, so the engine's
+// pax#209: a game's engine (lair) is linked into its binary, so the engine's
 // source archive travels beside the game's: games.txt's sixth and
 // seventh words, the payload's `<name>.engine.source.tar.gz`.
 struct Game {
@@ -111,9 +111,9 @@ fn new_partuuid(seed: str) -> str {
     "{hex[0..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..32]}"
 }
 
-/// px93: the installed disk's limine.conf and /etc/fstab for its root's
+/// pax#296: the installed disk's limine.conf and /etc/fstab for its root's
 /// PARTUUID, the texts a fresh install writes and an upgrade regenerates.
-/// px118: Limine says how far it got (CONFIG.md, v12.9.1's global
+/// pax#344: Limine says how far it got (CONFIG.md, v12.9.1's global
 /// options): a five-second menu instead of `timeout: 0` and `quiet: yes`,
 /// which drew nothing at all, so a screen black before the menu is told
 /// apart from one black after it; `verbose: yes`, its additional lines
@@ -124,7 +124,7 @@ fn config_text(partuuid: str) -> str {
         "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={partuuid} rootfstype=ext2 rw\n"
 }
 
-/// px118: the text every installer from px78's to px118's wrote (an
+/// pax#344: the text every installer from pax#245's to pax#344's wrote (an
 /// upgrade regenerates a root's copy that still holds it, as
 /// `known_texts` does for the files that name no PARTUUID).
 fn config_text_quiet(partuuid: str) -> str {
@@ -136,7 +136,7 @@ fn fstab_text(partuuid: str) -> str {
     "PARTUUID={partuuid} / ext2 rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n"
 }
 
-/// px162: the limine.conf of a root of `profile` (plan.lu's): ext2's is
+/// pax#481: the limine.conf of a root of `profile` (plan.lu's): ext2's is
 /// config_text, byte for byte as every earlier installer wrote it; an ext3
 /// root's entry and its rootfstype name it.
 fn profile_config_text(partuuid: str, profile: str) -> str {
@@ -145,7 +145,7 @@ fn profile_config_text(partuuid: str, profile: str) -> str {
         "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={partuuid} rootfstype=ext3 rw\n"
 }
 
-/// px162: /etc/fstab of a root of `profile`: ext2's is fstab_text's, as before.
+/// pax#481: /etc/fstab of a root of `profile`: ext2's is fstab_text's, as before.
 fn profile_fstab_text(partuuid: str, profile: str) -> str {
     if profile != PROFILE_EXT3 { return fstab_text(partuuid) }
     "PARTUUID={partuuid} / ext3 rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n"
@@ -208,20 +208,20 @@ fn prepared_dir(tree: str, attrs: str, path: str, uid: int) -> () ! {io, invalid
     append_attrs(attrs, path, "0755", uid, uid)?
 }
 
-// px78 (R-px78-6, recommended and implemented, not decided): an install
+// pax#245 (R-px78-6, recommended and implemented, not decided): an install
 // made from the live medium (its tree has /etc/pax-live-login) must not
 // boot into the live medium's passwordless-root entry (BOOT.md: "Do not
 // use this live entry in the installed system"). Its /etc/pax-run becomes
-// the console login instead. px106 (R-px106-2): that login is /bin/login
+// the console login instead. pax#324 (R-px106-2): that login is /bin/login
 // (user/login, in wolf), pid 1 and the console's session leader, asking
 // for a password from /etc/shadow; while no account has one, it lets root
 // in with no password and says so (the first-boot rule).
 const INSTALLED_RUN: str = "/bin/login\n"
 
-// px98: the login gives the terminal to the account before it drops to
+// pax#294: the login gives the terminal to the account before it drops to
 // it, as a Linux console login does (login(1); login.defs(5)'s default:
 // the account, its primary group, mode 0600); /bin/login does that since
-// px106. /etc/pax-login stays for an /etc/pax-run an earlier installer
+// pax#324. /etc/pax-login stays for an /etc/pax-run an earlier installer
 // wrote and its owner kept (`/bin/pelt /etc/pax-login`): it starts the
 // login.
 fn installed_login() -> str {
@@ -231,7 +231,7 @@ fn installed_login() -> str {
     "exec /bin/login\n"
 }
 
-// px112 (R-px112-9, C): burrowd, the ssh server, listens on the LAN on an
+// pax#340 (R-px112-9, C): burrowd, the ssh server, listens on the LAN on an
 // installed system and on loopback alone on the stick. The stick ships
 // /etc/burrowd/burrowd_config with `ListenAddress 127.0.0.1`; an install
 // writes the same text with that one line `ListenAddress 0.0.0.0` (a fresh
@@ -252,7 +252,7 @@ fn installed_burrowd_config(image: str) -> str {
     out
 }
 
-// px106 (R-px106-1): /etc/shadow, root's, 0600, one line an account of
+// pax#324 (R-px106-1): /etc/shadow, root's, 0600, one line an account of
 // `passwd_text`, every one locked (root `*`, the rest `!`, as Ubuntu's
 // base image and useradd leave them; the ages 0, 99999 and 7); `day` the
 // date of the last change, days since 1970. The same lines as user/auth's
@@ -272,7 +272,7 @@ fn today() -> int {
     time_unix_ms() / 86400000
 }
 
-/// px106: `shadow` is the /etc/shadow the guided install's passwords made
+/// pax#324: `shadow` is the /etc/shadow the guided install's passwords made
 /// (passwd -R on the accounts it will write), or "" for every account
 /// locked; either way root's, 0600 (R-px106-1).
 fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str) -> () ! {
@@ -288,12 +288,12 @@ fn configure_tree(p: Plan, tree: str, attrs: str, games: List[Game], shadow: str
     }
     let accounts = account_table(passwd, p.user, false)?
     replace_config(tree, attrs, "/etc/passwd", accounts)?
-    // px112: the installed system's burrowd listens on the LAN.
+    // pax#340: the installed system's burrowd listens on the LAN.
     let burrowd = fs_read_text("{tree}{BURROWD_CONFIG}") else |_| { "" }
     if burrowd.len > 0 {
         replace_config(tree, attrs, BURROWD_CONFIG, installed_burrowd_config(burrowd))?
     }
-    // px106 (R-px106-6 B3): the user in group sudo (gid 27), as Ubuntu's installer makes its first user.
+    // pax#324 (R-px106-6 B3): the user in group sudo (gid 27), as Ubuntu's installer makes its first user.
     let groups = sudo_member(account_table(group, p.user, true)?, p.user) else |_| { return invalid }
     replace_config(tree, attrs, "/etc/group", groups)?
     let shadow_text = if shadow.len > 0 then shadow else locked_shadow(accounts, today())

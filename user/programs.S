@@ -1,4 +1,4 @@
-/* programs.S — the first user programs (px09): flat, position-
+/* programs.S — the first user programs (pax#12): flat, position-
    independent x86-64 blobs the kernel carries in its .rodata and copies,
    one per process, into fresh frames mapped at 0x400000 in that
    process's user half (kernel/user). Each starts executing at its first
@@ -12,7 +12,7 @@
    has no inline assembly (wolf-lang#526), so a wolf program still needs
    an assembly `syscall` shim; the fault cases need the exact faulting
    instruction (a `hlt`, a read of address 0); and the general ELF loader
-   that a wolf-built program wants is px10's. These blobs test the
+   that a wolf-built program wants is pax#13's. These blobs test the
    kernel's ring-3 path and nothing else.
 
    System calls follow Linux's x86-64 ABI (the psABI's A.2.1, numbers
@@ -22,8 +22,8 @@
    headers). write is 1, close 3, _sysctl 156, exit 60; 156 must come
    back -38 (ENOSYS:
    the table names it sys_ni_syscall, so Linux answers ENOSYS too, and
-   PAX never implements it), as must 500 (no such number). px09 used
-   getpid (39) here; px14 implements getpid, so the witness moved.
+   PAX never implements it), as must 500 (no such number). pax#12 used
+   getpid (39) here; pax#17 implements getpid, so the witness moved.
 
      hello      write(1, "hello from ring 3: cpl ", 23); then the CPL,
                 computed here as CS & 3 and written as a digit and a
@@ -42,7 +42,7 @@
      badptr     write(1, p, 16) with p a kernel-half address, an unmapped
                 user address (0x10), and the stack's top less 8 (8 bytes
                 mapped, then the unmapped page above), each expected -14
-                (EFAULT); px96: then close(2), expected 0, and write(2,
+                (EFAULT); pax#295: then close(2), expected 0, and write(2,
                 its line), expected -9 (EBADF: fd 2 is closed); when all
                 five came back so, its line on fd 1 ("badptr: -EFAULT
                 three times, -EBADF on a closed fd 2") and exit(14);
@@ -192,7 +192,7 @@ pax_uprog_badptr:
 3:      movl    $1, %edi
         cmpl    $3, %r12d
         jne     4f
-        movl    $3, %eax                /* px96: close(2) */
+        movl    $3, %eax                /* pax#295: close(2) */
         movl    $2, %edi
         syscall
         cmpq    $0, %rax

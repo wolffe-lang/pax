@@ -1,4 +1,4 @@
-/* udpsoak — N datagrams out and N back, one at a time (px22): datagram
+/* udpsoak — N datagrams out and N back, one at a time (pax#25): datagram
    i is 64 bytes, its first four the number i, and the server answers
    each with its bytes reversed. One line at the end.
 

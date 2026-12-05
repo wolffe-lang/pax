@@ -1,4 +1,4 @@
-/* px48: job control, asked of the kernel — process groups and sessions,
+/* pax#72: job control, asked of the kernel — process groups and sessions,
  * the controlling terminal and its ioctls, kill to a group, stops and
  * continues and the waits that report them, the terminal's signals to
  * the foreground group and the background rules, and hangup and the

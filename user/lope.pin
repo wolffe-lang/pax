@@ -1,4 +1,4 @@
-# The lope tree PAX carries as /bin/lope (px54; tools/mklope builds it).
+# The lope tree PAX carries as /bin/lope (pax#99; tools/mklope builds it).
 #
 # lope is the directory jumper in wolf: the maintainer's gump ported and
 # renamed (ruling #91, Track 13), a store of visited directories with a
@@ -8,9 +8,9 @@
 # shell runs `lope init pelt` (/etc/pax-run's `/bin/env ENV=/etc/shrc
 # /bin/sh -i -m`, /etc/shrc's `eval "$(lope init pelt)"`), so the
 # no-prefix jump works at PAX's console through pelt's
-# command_not_found_handle (sh21, pelt 90d7c64).
+# command_not_found_handle (pelt#43, pelt 90d7c64).
 #
-# lope trunk at the time of px54 (2026-10-20): 5ac37df (lp00's merge;
+# lope trunk at the time of pax#99 (2026-10-20): 5ac37df (lope#1's merge;
 # its src/ is ee97741's), pinned in its own wolf-toolchain.toml at wolf
 # 0.2.33 / lupin 0.1.54 / wolf-std cceda63. tools/mklope builds it with
 # THAT toolchain (the archive by the digest lope names, the std tree at
@@ -19,15 +19,15 @@
 # PAX_LOPE_REPO when set (CI's checkout with the org's token; a clone
 # from a bundle on the reference desktop).
 #
-# The static binary depends on the libc.a it links (lp00): built in
+# The static binary depends on the libc.a it links (lope#1): built in
 # the reference desktop's localhost/px13-ubuntu (image ad8964505189: Ubuntu 24.04.5,
-# libc6-dev 2.39-0ubuntu8.9, gcc 13.3.0), lp00's tools/mkstatic gave
+# libc6-dev 2.39-0ubuntu8.9, gcc 13.3.0), lope#1's tools/mkstatic gave
 # f9a2f064077f6bb33ede9219608b6fe72d4a45a66c84f61f3f9d9e5e94f5066c,
 # 14,426,728 bytes, twice.
 LOPE_REPO=https://github.com/wolffe-lang/lope
-# px61 (2026-10-22): Guard set -o autocd in init pelt; synchronise the store before rename; own wolf 0.2.34 toolchain.
-# px65 (2026-10-23): lope trunk e6f623c (r40p): its own toolchain to wolf 0.2.35 / lupin 0.1.56 / wolf-std 2386522e; no source change since bc38867.
-# px97 (2026-11-04): lope trunk d65bb03, 7 commits after e6f623c: its own
+# pax#125 (2026-10-22): Guard set -o autocd in init pelt; synchronise the store before rename; own wolf 0.2.34 toolchain.
+# pax#145 (2026-10-23): lope trunk e6f623c (r40p): its own toolchain to wolf 0.2.35 / lupin 0.1.56 / wolf-std 2386522e; no source change since bc38867.
+# pax#302 (2026-11-04): lope trunk d65bb03, 7 commits after e6f623c: its own
 # toolchain to wolf 0.2.36 (pin 5adf3d9) / lupin 0.1.58 / wolf-std 78b9d3cb,
 # and CI; no source change. lope is public now (tools/mklope still takes
 # PAX_LOPE_REPO when it is set).

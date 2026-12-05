@@ -1,4 +1,4 @@
-/* sid.c — px103: set-ID execution, as execve(2) and credentials(7) say
+/* sid.c — pax#311: set-ID execution, as execve(2) and credentials(7) say
  * it. One static program, run on Linux and on PAX; every line is the
  * answer to one raw call or what one file reads, and the two systems'
  * lines are held byte for byte.
@@ -152,7 +152,7 @@ static void nnp_calls(void)
 
 /* One sudo row: an actor (uid -1: root) runs /bin/sudo with ARGS and a
  * small environment that has what an attacker or a habit adds, in a
- * session of its own with no terminal (px106). */
+ * session of its own with no terminal (pax#324). */
 static void sudo_row(int uid, unsigned grp, char *const *args)
 {
     char line[512] = "$";
@@ -160,7 +160,7 @@ static void sudo_row(int uid, unsigned grp, char *const *args)
     say("=== %s: %s\n", uid < 0 ? "root" : uid == 1000 ? "pax" : uid == 990 ? "lobo" : "other", line);
     pid_t p = fork();
     if (p == 0) {
-        /* px106: no controlling terminal, so a row that needs a password says
+        /* pax#324: no controlling terminal, so a row that needs a password says
          * Linux's words for that and never waits at the console */
         setsid();
         if (uid >= 0) { unsigned g = grp; become(uid, uid, g ? 1 : 0, &g); }

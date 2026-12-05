@@ -1,4 +1,4 @@
-//! pax-boot-status — how the last boots ended (px118; notes/px118-boot-diagnosis.md),
+//! pax-boot-status — how the last boots ended (pax#344; notes/px118-boot-diagnosis.md),
 //! from the marks the kernel keeps (kernel/bootmark: CMOS and memory) and the console a
 //! previous boot left in memory (kernel/bootlog), which the kernel offers as
 //! /proc/pax-boot and /proc/pax-bootlog.
@@ -20,7 +20,7 @@
 //!   from=cmos|memory|none cmos=claimed|held|refused|off screen=S prevscreen=S` (S:
 //!   drawn, refused, undrawn, none or unknown), kept to its last 100 lines once it passes
 //!   200.
-//! Without /proc/pax-boot (a kernel from before px118) it does nothing and exits 0. A
+//! Without /proc/pax-boot (a kernel from before pax#344) it does nothing and exits 0. A
 //! write that fails is said on standard error and never stops the boot (exit 0).
 //!
 //! The show reads only boot.summary, which every user may read: for each of the last ten

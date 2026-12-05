@@ -1,5 +1,5 @@
 #!/bin/bash
-# sh20: notice.sh's second set, the compound commands around a subshell.
+# pelt#50: notice.sh's second set, the compound commands around a subshell.
 # usage: notice2.sh SH
 SH=$1
 D=${TMPDIR:-/tmp}/sh20-notice2.$$

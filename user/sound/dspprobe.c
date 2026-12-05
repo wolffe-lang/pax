@@ -1,4 +1,4 @@
-/* dspprobe — what an OSS device answers at its edges (px30).
+/* dspprobe — what an OSS device answers at its edges (pax#35).
  *
  *   dspprobe [DEVICE]
  *
@@ -186,7 +186,7 @@ int main(int argc, char **argv)
     off_t o = lseek(fd, 0, SEEK_SET);
     say("lseek: %s\n", o < 0 ? ename(errno) : "ok");
 
-    /* px141: the kernel's copy calls onto the device, from this program's
+    /* pax#424: the kernel's copy calls onto the device, from this program's
      * own file and from a pipe: the answer, and what each source holds
      * after (the file's offset, the pipe's bytes read back) */
     int src = open("/bin/dspprobe", O_RDONLY);

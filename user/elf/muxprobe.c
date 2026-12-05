@@ -1,4 +1,4 @@
-/* px125: what a terminal multiplexer's server asks of the kernel. One
+/* pax#464: what a terminal multiplexer's server asks of the kernel. One
  * process holding many pseudo-terminals, each with a shell of its own
  * session, all read by one epoll loop; a flood through one while the
  * others answer; a pane nobody reads; the window's size and a pty inside
@@ -41,7 +41,7 @@
  * socket(7), epoll(7), eventfd(2), timerfd_create(2), signalfd(2),
  * poll(2), credentials(7), cmsg(3), proc_pid_stat(5), signal(7) and
  * POSIX.1-2024's General Terminal Interface (man-pages 6.7); the shapes
- * of px111's user/elf/ptyprobe.c. No C library's, kernel's, shell's or
+ * of pax#342's user/elf/ptyprobe.c. No C library's, kernel's, shell's or
  * multiplexer's source was read. Written for this lane. */
 #define _GNU_SOURCE
 #include <dirent.h>

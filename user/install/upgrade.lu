@@ -1,4 +1,4 @@
-//! px93: `pax-install --upgrade`, a new image over an install in place,
+//! pax#296: `pax-install --upgrade`, a new image over an install in place,
 //! the user's files kept (R-px93-A, B and C). Run from the stick's
 //! upgrade entry, where kernel/fstab has mounted the allow-listed disk's
 //! PAX root at /mnt/target (R-px93-1); the ESP is written through the
@@ -22,14 +22,14 @@
 //!   when it is as shipped, kept when the user changed it;
 //! - every other path, and /home and /root whole, never touched;
 //! - /etc/passwd and /etc/group stay the user's, with any system account
-//!   the new image adds that they lack appended, and (px106, R-px106-6 B3)
+//!   the new image adds that they lack appended, and (pax#324, R-px106-6 B3)
 //!   the installer's user (uid 1000) made a member of group sudo (gid 27):
 //!   the line appended, or the name added to its members, or nothing;
-//! - /etc/shadow (px106) is never touched once it is there; an install that
-//!   has none (made before px106) gets one, every account locked, root's,
+//! - /etc/shadow (pax#324) is never touched once it is there; an install that
+//!   has none (made before pax#324) gets one, every account locked, root's,
 //!   0600, written after the texts;
 //! - /etc/fstab, the root's limine.conf, /etc/pax-run, /etc/pax-login and
-//!   (px112) /etc/burrowd/burrowd_config, the files an install generates:
+//!   (pax#340) /etc/burrowd/burrowd_config, the files an install generates:
 //!   written again when they hold the new installer's text or one an
 //!   installer wrote before (R-px93-9: the old
 //!   manifest's row for the path, when that manifest records installers'
@@ -51,7 +51,7 @@
 //! The log goes to the stick (`/pax/logs/install-<n>.txt`) and to the
 //! target (`/etc/pax-install/upgrade-<n>.txt`), each appended and synced.
 //!
-//! **px115, `--armed RECORD`**: the staged boot's run (no stick; `/` the
+//! **pax#337, `--armed RECORD`**: the staged boot's run (no stick; `/` the
 //! archive staged on the target, the target at /mnt/target as the stick's
 //! upgrade entry mounts it). The allow-list is the record's one disk, and
 //! the record stands for the typed line only when root wrote it and it
@@ -286,7 +286,7 @@ fn le32(b: List[byte], o: int) -> int {
     (b[o] as int) | (b[o + 1] as int) << 8 | (b[o + 2] as int) << 16 | (b[o + 3] as int) << 24
 }
 
-/// px162: the root's profile, read from its superblock (has_journal: ext3),
+/// pax#481: the root's profile, read from its superblock (has_journal: ext3),
 /// or "" when no ext2-family superblock is there. An upgrade never changes it.
 fn root_profile(fd: int) -> str {
     let sb = fs_read_at(fd, ROOT_START + 1024, 1024) else |_| { return "" }
@@ -294,7 +294,7 @@ fn root_profile(fd: int) -> str {
     if le32(sb, 92) & 4 != 0 then PROFILE_EXT3 else PROFILE_EXT2
 }
 
-/// px162: the root's own limine.conf text: its profile's (ext2's as before).
+/// pax#481: the root's own limine.conf text: its profile's (ext2's as before).
 fn root_config_text(dev: str, uuid: str) -> str {
     let fd = fs_open(dev) else |_| { return config_text(uuid) }
     let profile = root_profile(fd)
@@ -478,7 +478,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         denied => { return 1 },
         _ => { eprint("pax-install: inventory: {e}"); return 1 },
     }
-    // px115: the arm record's one disk is the list (no stick under the staged boot).
+    // pax#337: the arm record's one disk is the list (no stick under the staged boot).
     let armed = o.armed.len != 0
     var allow = o.allow
     var (rec, rec_why) = if armed then read_armed(o.armed) else read_armed("")
@@ -513,7 +513,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         return stop(mut lg, "pax-install: upgrade refused: {dev}'s partition 2 (PARTUUID={uuid}) is not the root its own /etc/fstab names")
     }
     if armed {
-        // px115: the record names this target and the image now running, or nothing is written.
+        // pax#337: the record names this target and the image now running, or nothing is written.
         let running = file_sha("/etc/pax-release")
         var wrong = ""
         if rec.partuuid != uuid { wrong = "PARTUUID={rec.partuuid}, not {dev}'s {uuid}" }
@@ -544,7 +544,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         for u in users { t += "{u}\n" }
         (mut p.texts).push(["/etc/passwd", t, "accounts appended"])
     }
-    // px106 (R-px106-6 B3): the installer's user, uid 1000 by /etc/passwd, in group sudo (gid 27):
+    // pax#324 (R-px106-6 B3): the installer's user, uid 1000 by /etc/passwd, in group sudo (gid 27):
     // the line appended, or the user added to its members, or nothing when they are one; every other
     // line as it was. gid 27 held by another group, or a sudo line at another gid, refuses the upgrade
     // by name (the file is the user's).
@@ -571,8 +571,8 @@ fn upgrade_main(o: Options, work: str) -> int {
     if group_t != have_group {
         (mut p.texts).push(["/etc/group", group_t, if groups.len != 0 then "groups appended" else "the user in group sudo"])
     }
-    // px106: /etc/shadow is never touched once it is there (never read, written or listed: no
-    // manifest names it). An install that has none, every install made before px106, gets one,
+    // pax#324: /etc/shadow is never touched once it is there (never read, written or listed: no
+    // manifest names it). An install that has none, every install made before pax#324, gets one,
     // one locked line for each account of its /etc/passwd as the upgrade leaves it (R-px106-1:
     // root's, 0600), so its console login admits root with no password until one is set
     // (R-px106-2's first-boot rule).
@@ -583,9 +583,9 @@ fn upgrade_main(o: Options, work: str) -> int {
         shadow_new = locked_shadow(t, today())
     }
     var known = known_texts(old, o.payload)
-    // px118: the quiet text px78's to px118's installers wrote, for this root's PARTUUID.
+    // pax#344: the quiet text pax#245's to pax#344's installers wrote, for this root's PARTUUID.
     (mut known).push("{sha2.to_hex(sha2.sum256(config_text_quiet(uuid).bytes()))} /boot/limine/limine.conf")
-    // px162: the root's own profile's texts (an ext2 root's as before, byte for byte); never converted.
+    // pax#481: the root's own profile's texts (an ext2 root's as before, byte for byte); never converted.
     let pfd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
     let profile = root_profile(pfd)
     fs_close(pfd) else |_| {}
@@ -594,7 +594,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     text_step(mut p, "/boot/limine/limine.conf", profile_config_text(uuid, profile), "regenerated for PARTUUID={uuid}", known)
     text_step(mut p, "/etc/pax-run", INSTALLED_RUN, "the installed login", known)
     text_step(mut p, "/etc/pax-login", installed_login(), "the installed login", known)
-    // px112 (R-px112-9, C): the installed burrowd's configuration, the stick's with the LAN's ListenAddress.
+    // pax#340 (R-px112-9, C): the installed burrowd's configuration, the stick's with the LAN's ListenAddress.
     let burrowd = fs_read_text(BURROWD_CONFIG) else |_| ""
     if burrowd.len > 0 {
         text_step(mut p, BURROWD_CONFIG, installed_burrowd_config(burrowd), "the installed burrowd, on the LAN", known)
@@ -665,7 +665,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     say(mut lg, "Upgrade {d.model}, serial {d.serial} ({size_text(d.target.bytes)}, {dev}) from {old.commit} to {new.commit}, keeping your files?")
     var typed = o.confirm
     if armed {
-        // px115 (decision 5A): root's arm record stands for the typed line; it goes to the logs
+        // pax#337 (decision 5A): root's arm record stands for the typed line; it goes to the logs
         // where the line would.
         say(mut lg, "Confirmed by the arm record {o.armed} (root's, armed at {rec.at}): archive sha256 {rec.sha256}, PARTUUID={rec.partuuid}, model {rec.model}, serial {rec.serial}")
         note(mut lg, armed_text(rec))
@@ -782,7 +782,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     say(mut lg, "phase manifest: durable ({dir}/manifest, {m.rows.len} paths)")
     say(mut lg, "Upgrade complete: {dev} holds {new.commit}; {p.kept.len} of your changed file(s) kept, {besides} new version(s) beside them as .pax-new.")
     flush_up(mut lg, tlog)
-    if armed { return 0 } // px115: pax-upgrade apply records the verdict and the machine reboots
+    if armed { return 0 } // pax#337: pax-upgrade apply records the verdict and the machine reboots
     let s = answer(mut lg, "Type reboot to reboot now or poweroff to power off; anything else leaves the running system up: ") else |_| ""
     flush_up(mut lg, tlog)
     if s == "reboot" || s == "poweroff" {

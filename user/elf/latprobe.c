@@ -1,4 +1,4 @@
-/* px131: latprobe -- how late the kernel lets a process run while another
+/* pax#399: latprobe -- how late the kernel lets a process run while another
  * process makes long system calls, on PAX and on Linux.
  *
  *   latprobe [-d SECONDS] [-e PORT] [-r ADDR:PORT] [-p PORT] LOAD[:ARG] ...
@@ -69,7 +69,7 @@
  *                   child reading [65536]
  *   dir:N           getdents64 over a directory of N names [4000]
  *   poll:N          poll of N descriptors (pipes' ends), no wait [1000]
- *   hop:KIND[+spin] px159: a round trip of one byte to a child that
+ *   hop:KIND[+spin] pax#475: a round trip of one byte to a child that
  *                   echoes it, over KIND: `pipe` (a pipe each way),
  *                   `unix` (an AF_UNIX stream socketpair) or `pty` (a
  *                   pseudo-terminal's master, the child on its slave in
@@ -81,7 +81,7 @@
  *
  *   latprobe-ops LOAD: n N p50 U p99 U max U
  *
- * And once, before the loads (px159), one line on what an AF_UNIX stream
+ * And once, before the loads (pax#475), one line on what an AF_UNIX stream
  * socket holds: a write of 19,456 bytes (a terminal multiplexer's frame)
  * with MSG_DONTWAIT on a fresh socketpair and on a fresh connection to a
  * path, and one read of up to 65,536 bytes at the other end, each
@@ -280,12 +280,12 @@ struct load {
     int fd, sock;
     pid_t helper;
     struct pollfd *pfds;
-    int spin;     /* px159: a hop's load runs a CPU-bound child through the window */
+    int spin;     /* pax#475: a hop's load runs a CPU-bound child through the window */
     pid_t hog;    /* that child */
-    long pace_us; /* px159: each op starts this long after the last ended (untimed) */
+    long pace_us; /* pax#475: each op starts this long after the last ended (untimed) */
 };
 
-/* px159: the echo child of a hop: each byte read from `in` written back
+/* pax#475: the echo child of a hop: each byte read from `in` written back
  * to `out`, until either end is gone. */
 static void echo_bytes(int in, int out) {
     char c;
@@ -298,7 +298,7 @@ static void echo_bytes(int in, int out) {
     }
 }
 
-/* px159: a hop's setup over `kind` (pipe, unix, pty): the echo child
+/* pax#475: a hop's setup over `kind` (pipe, unix, pty): the echo child
  * forked, the prober's write end in L->fd and its read end in L->sock. */
 static int hop_setup(struct load *L, const char *kind) {
     if (!strcmp(kind, "pipe")) {
@@ -524,12 +524,12 @@ static void run_load(struct load *L, int out, int go) {
     char c = setup(L) == 0 ? 'r' : 'x';
     if (write(out, &c, 1) != 1 || c != 'r') _exit(1);
     if (read(go, &c, 1) != 1) _exit(1);
-    /* px159: a hop's hog computes through the window, no system call */
+    /* pax#475: a hop's hog computes through the window, no system call */
     if (L->spin && (L->hog = fork()) == 0) for (;;) {}
     static uint32_t s[MAXS];
     uint64_t n = 0, end = tsc() + (uint64_t)seconds * 1000000ull * per_us;
     while (tsc() < end) {
-        if (L->pace_us) sleep_us(L->pace_us); /* px159: untimed, so the hog runs between ops */
+        if (L->pace_us) sleep_us(L->pace_us); /* pax#475: untimed, so the hog runs between ops */
         uint64_t a = tsc();
         op(L);
         uint64_t b = tsc();
@@ -692,7 +692,7 @@ static int measure(const char *spec) {
     snprintf(line + len, sizeof line - len, "; clocks mono %lld real %lld tsc %llu\n", mono, real, (unsigned long long)us_of(c1 - c0));
     report(line);
     if (!strcmp(L->name, "hop")) {
-        /* px159: a hop's round trips, the row's figures */
+        /* pax#475: a hop's round trips, the row's figures */
         char ol[256];
         snprintf(ol, sizeof ol, "latprobe-ops %s: n %llu p50 %llu p99 %llu max %llu\n", spec, (unsigned long long)ls.n,
                  (unsigned long long)ls.p50, (unsigned long long)ls.p99, (unsigned long long)ls.max);
@@ -704,7 +704,7 @@ static int measure(const char *spec) {
     return 0;
 }
 
-/* px159: what one non-blocking write of FRAME bytes puts on a fresh AF_UNIX
+/* pax#475: what one non-blocking write of FRAME bytes puts on a fresh AF_UNIX
  * stream connection, and what one read takes at its other end: each call's
  * answer, -errno on a failure. */
 #define FRAME 19456

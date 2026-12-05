@@ -1,4 +1,4 @@
-/* px88: getrusage (pax#185, #248), asked of the kernel and of Linux by a
+/* pax#275: getrusage (pax#185, #248), asked of the kernel and of Linux by a
  * static musl program: RUSAGE_SELF, RUSAGE_CHILDREN and RUSAGE_THREAD,
  * the refusals, every field of struct rusage, and wait4's rusage. The
  * numbers differ between any two machines, so each row says what a

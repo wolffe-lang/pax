@@ -1,4 +1,4 @@
-/* px129: keylat -- how long a full-screen program takes from a key to its
+/* pax#379: keylat -- how long a full-screen program takes from a key to its
  * frame, on a pseudo-terminal of the system it runs on.
  *
  *   keylat [-n KEYS] [-q QUIET_MS] [-r ROWS] [-c COLS] [-k HEX]... [-x HEX]... -- PROGRAM [ARG...]

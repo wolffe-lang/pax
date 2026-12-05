@@ -1,7 +1,7 @@
 use diskio
 
 //! Journal layout and replay, from the published JBD2 on-disk format and
-//! PAX's own kernel/journal (px68). No journal implementation source read.
+//! PAX's own kernel/journal (pax#163). No journal implementation source read.
 //! Validate the complete committed prefix before the first home write.
 //! Revocations suppress their own transaction and earlier ones. A torn
 //! final commit drops its entire transaction. Sequence arithmetic wraps.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# sh20: notice.sh's third set, braces that hold a subshell alone where
+# pelt#50: notice.sh's third set, braces that hold a subshell alone where
 # the shell forks them (a stage, a substitution, after &). usage: notice3.sh SH
 SH=$1
 D=${TMPDIR:-/tmp}/sh20-notice3.$$

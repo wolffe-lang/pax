@@ -1,5 +1,5 @@
 /* restprobe — the rest of what wolf's hosted runtime and lobo ask of a
-   kernel beside poll and epoll (px24; `notes/px24/linux/`), call by
+   kernel beside poll and epoll (pax#31; `notes/px24/linux/`), call by
    call: writev to a pipe and to a stream socket (a response's head and
    body), its bounds and a short write; getrandom's
    flags; sched_getaffinity; sigaltstack and a handler that runs on the

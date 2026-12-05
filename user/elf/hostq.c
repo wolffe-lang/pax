@@ -1,4 +1,4 @@
-/* hostq.c — px57 (pax#107): what s253's calls ask of a kernel, at the
+/* hostq.c — pax#110 (pax#107): what s253's calls ask of a kernel, at the
  * system-call level, before wolf has them. s253 (wolf-lang#847, for
  * wolf 0.2.35) adds `os_name` and `os_arch` (uname(2)'s sysname and
  * machine, lowercased), `os_core_limit` and `os_set_core_limit`
@@ -7,7 +7,7 @@
  * F_GETFD, then F_SETFD FD_CLOEXEC). Its spec reads PAX's answers from
  * PAX's source; this probe asks them of the running kernel, on PAX and
  * on Linux, as root and as a user. One static program; every row is
- * the answer of one raw call (px38.h's `rc`: the result or -errno).
+ * the answer of one raw call (pax#46.h's `rc`: the result or -errno).
  *
  *   hostq           the rows; re-runs itself as `hostq adopt` with a
  *                   file open at descriptor 5, not close-on-exec, as a

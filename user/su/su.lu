@@ -1,11 +1,11 @@
-//! su — run a shell as another user (px46, P5 lane U6; px106, passwords;
+//! su — run a shell as another user (pax#65, P5 lane U6; pax#324, passwords;
 //! ruling #75 R8).
 //!
 //! Run by root, PAX's `su` becomes the user it names with no question;
-//! run by anyone else it asks for THAT user's password (px106: ruling #75
+//! run by anyone else it asks for THAT user's password (pax#324: ruling #75
 //! R1's scrypt, from /etc/shadow, through user/auth), one try, as Linux's
-//! does. Since px106 it is installed set-user-ID root (04755, Ubuntu's
-//! mode: set-ID execution is honoured since px103), so after the right
+//! does. Since pax#324 it is installed set-user-ID root (04755, Ubuntu's
+//! mode: set-ID execution is honoured since pax#311), so after the right
 //! password it can become the user: the groups, then the group ids, then
 //! the user ids, in one `os_set_ids` that is whole or ends the process —
 //! and runs that user's shell. Nothing here is a boundary against an
@@ -58,7 +58,7 @@
 //!   required fields`); then, when the caller is not root, `Password: `
 //!   (no echo, from /dev/tty; with no terminal, standard input) and, for a
 //!   wrong, empty or locked one, about 3 s and `su: Authentication
-//!   failure` (1 s after the end of input), as Linux's (px106, measured on
+//!   failure` (1 s after the end of input), as Linux's (pax#324, measured on
 //!   Ubuntu 24.04's su, notes/px106/auth-ct.sh). For a caller who is not
 //!   root, a target whose shell /etc/shells does not list (with none,
 //!   /bin/sh and /bin/csh) keeps that shell whatever `-s` or `-m` asks
@@ -134,7 +134,7 @@ fn main() -> int {
     }
     let uid = os_uid() else -1
     if uid != 0 {
-        // px106: the target's password, one try, as Linux's su asks it.
+        // pax#324: the target's password, one try, as Linux's su asks it.
         if !authenticate(u.name) {
             eprint("su: Authentication failure")
             return 1

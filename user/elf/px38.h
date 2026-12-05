@@ -1,4 +1,4 @@
-/* px38.h — what the px38 probes share. Static, glibc only for printf and
+/* px38.h — what the pax#46 probes share. Static, glibc only for printf and
  * fork; every call under test is a raw `syscall(2)` so the answer is the
  * kernel's, not a wrapper's (glibc's set*id wrappers signal every thread;
  * its faccessat emulates a flag).

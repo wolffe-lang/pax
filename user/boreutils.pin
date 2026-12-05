@@ -1,37 +1,37 @@
-# The boreutils tree M-PX3 runs (px12; tools/mkboreutils builds it).
+# The boreutils tree M-PX3 runs (pax#15; tools/mkboreutils builds it).
 #
-# boreutils trunk at the time of px12 (2026-10-07): 2f15585, pinned in
+# boreutils trunk at the time of pax#15 (2026-10-07): 2f15585, pinned in
 # its own wolf-toolchain.toml at wolf 0.2.23 / lupin 0.1.46 / wolf-std
 # 6a0df5e. tools/mkboreutils builds it with THAT toolchain (the archive
 # by the digest boreutils names, the std tree at the commit it names),
 # not with kernel/wolf.pin's: the binaries are boreutils' own, built
 # from boreutils' own tree.
 #
-# px15 (2026-10-08) moves it to boreutils trunk 50d8907: bu17's pin
-# (wolf 0.2.25 / lupin 0.1.48 / wolf-std 0f74ec5) and bu18's `ls`, so
+# pax#18 (2026-10-08) moves it to boreutils trunk 50d8907: boreutils#22's pin
+# (wolf 0.2.25 / lupin 0.1.48 / wolf-std 0f74ec5) and boreutils#23's `ls`, so
 # /bin/ls is boreutils' and busybox leaves the initramfs.
 #
-# px26 (2026-10-11) moves it to boreutils trunk 870815c (bu20): bu19's
-# and bu20's pins (wolf 0.2.27 / lupin 0.1.50, the std the tree names)
-# and bu20's `ls -l` and family, `stat`, `readlink` and `env`, which
+# pax#28 (2026-10-11) moves it to boreutils trunk 870815c (boreutils#25): boreutils#24's
+# and boreutils#25's pins (wolf 0.2.27 / lupin 0.1.50, the std the tree names)
+# and boreutils#25's `ls -l` and family, `stat`, `readlink` and `env`, which
 # join the shell's /bin. Its `cat` copies with `copy_file_range` and
-# `sendfile` (bu19), and its long listing reads /etc/passwd,
+# `sendfile` (boreutils#24), and its long listing reads /etc/passwd,
 # /etc/group and /etc/localtime.
 #
-# px27 (2026-10-11) moves it to boreutils trunk abc59f5 (bu21): the same
-# toolchain (wolf 0.2.27 / lupin 0.1.50) and bu21's `mkdir`, `rmdir`,
+# pax#30 (2026-10-11) moves it to boreutils trunk abc59f5 (boreutils#26): the same
+# toolchain (wolf 0.2.27 / lupin 0.1.50) and boreutils#26's `mkdir`, `rmdir`,
 # `rm`, `mv` and `cp`, 36 utilities in all.
 #
-# px36 (2026-10-12) moves it to boreutils trunk 2ab3651 (bu22): wolf
-# 0.2.28 / lupin 0.1.51 / wolf-std 98e1b7b, and bu22's `chmod`, `touch`
+# pax#42 (2026-10-12) moves it to boreutils trunk 2ab3651 (boreutils#29): wolf
+# 0.2.28 / lupin 0.1.51 / wolf-std 98e1b7b, and boreutils#29's `chmod`, `touch`
 # and `ln`, `mkdir -m` and `cp -p`, 39 utilities in all.
 #
-# px46 (2026-10-15) moves it to boreutils trunk 23ea8dd (bu24): wolf
-# 0.2.30 / lupin 0.1.53 / wolf-std fd6bcdc, bu23's `kill` and bu24's
+# pax#65 (2026-10-15) moves it to boreutils trunk 23ea8dd (boreutils#33): wolf
+# 0.2.30 / lupin 0.1.53 / wolf-std fd6bcdc, boreutils#30's `kill` and boreutils#33's
 # `id`, `whoami`, `groups`, `logname`, `chown` and `chgrp`, 46 utilities
-# in all. No existing utility's source moved (bu23 and bu24 add files).
+# in all. No existing utility's source moved (boreutils#30 and boreutils#33 add files).
 #
-# px49 (2026-10-17) moves it to boreutils trunk 8f0bbb1 (bu25,
+# pax#77 (2026-10-17) moves it to boreutils trunk 8f0bbb1 (boreutils#35,
 # boreutils#35): `cat` refuses an input that is its output by GNU's
 # measured rule (src/cat.lu, src/bore/inout.lu: on Linux it asks
 # /proc/self/fd/1 and /proc/self/fdinfo/1). PAX lists /proc/<pid>/fd but
@@ -39,40 +39,40 @@
 # refuses nothing: the refusal is dark here (recorded, notes/px49). No
 # other utility's source moved; the same wolf-toolchain.toml.
 #
-# px51 (2026-10-18) moves it to boreutils trunk 43ee185 (bu27): wolf
+# pax#84 (2026-10-18) moves it to boreutils trunk 43ee185 (boreutils#40): wolf
 # 0.2.32 / lupin 0.1.54 / wolf-std d37c911, `kill` reaching process
 # groups (`kill -- -PGID`, `kill 0` as `getpgrp` then the group, `kill
 # -1`; `-l`/`-t` with the host's whole numbering) and the new `timeout`
 # (its command in timeout's own group unless --foreground, the group
 # sent to at expiry), 47 utilities in all; `sleep`'s duration parsing
-# moved to src/bore/duration.lu, which `timeout` shares. bu27's static
+# moved to src/bore/duration.lu, which `timeout` shares. boreutils#40's static
 # release kill is 0f4fb3b7… and timeout de9104db….
 #
-# px53 (2026-10-20) moves it to boreutils trunk cc64f68 (bu28; src/ is
+# pax#92 (2026-10-20) moves it to boreutils trunk cc64f68 (boreutils#43; src/ is
 # 18a6490's): wolf 0.2.33 / lupin 0.1.54 / wolf-std cceda63, the four
 # refusals retired (boreutils#41): `timeout -s SEGV`, `-s RTMIN` and a
 # host number ignore the signal, then send it to the group (a command
 # still in the group, read from /proc/PID/stat, is sent it once, by the
 # group send), a command dead of a signal leaves timeout dead of it
 # (`os_exit_signal`), `the monitored command dumped core` from wait4's
-# core bit, `kill -t`/`-L`'s row 0 (`Unknown signal 0`). bu28's static
+# core bit, `kill -t`/`-L`'s row 0 (`Unknown signal 0`). boreutils#43's static
 # release kill is b0e45268… and timeout 245f8414… (pax d6fbcdc's
 # tools/mkboreutils, this file's since).
 BORE_REPO=https://github.com/wolffe-lang/boreutils
-# px61 (2026-10-22): bu29: wolf 0.2.34 / lupin 0.1.55; same utility surface, rebuilt by its own pinned toolchain.
-# px65 (2026-10-23): boreutils trunk 575dc7b (bu30's merge 3ddb68b and
-# bu31's after it; boreutils#47, bu32's checksums, still open when this
+# pax#125 (2026-10-22): boreutils#45: wolf 0.2.34 / lupin 0.1.55; same utility surface, rebuilt by its own pinned toolchain.
+# pax#145 (2026-10-23): boreutils trunk 575dc7b (boreutils#46's merge 3ddb68b and
+# boreutils#48's after it; boreutils#47's checksums, still open when this
 # item was reached): wolf 0.2.35 / lupin 0.1.56 / wolf-std 2386522e,
-# timeout's own core suppressed (bu30, `os_core_off`), and fourteen new
-# utilities, 61 in all: bu30's mkfifo, link, unlink, truncate, sync,
-# mktemp, realpath and tty; bu31's base64, base32, comm, join, tsort
+# timeout's own core suppressed (boreutils#46, `os_core_off`), and fourteen new
+# utilities, 61 in all: boreutils#46's mkfifo, link, unlink, truncate, sync,
+# mktemp, realpath and tty; boreutils#48's base64, base32, comm, join, tsort
 # and shuf.
-# px82: launch trunk 0f7a57b6, 347 commits after the preceding pin; its codeload
+# pax#224: launch trunk 0f7a57b6, 347 commits after the preceding pin; its codeload
 # source archive ee30f43a304b7b5029daf1bc4dcb9b24f6183644c95e2436ca4c5fb311a81bd8.
-# px97 (2026-11-04): boreutils trunk ff5396a, 7 commits after it: its own
+# pax#302 (2026-11-04): boreutils trunk ff5396a, 7 commits after it: its own
 # toolchain to wolf 0.2.36 (pin 5adf3d9) / lupin 0.1.58 / wolf-std 78b9d3cb,
 # and CI; no utility's source moved, 107 utilities as before.
 BORE_REV=ff5396aded1ea37a3dbd321c2c625d30359a8e19
 
-# Codeload source archive sha256 at BORE_REV, read twice (px97).
+# Codeload source archive sha256 at BORE_REV, read twice (pax#302).
 BORE_SOURCE_SHA256=30d5ccc08e9a8a2e023a99ae3c88fcf5d8b9cdbcf7a427d9ed4df4e4547cc936

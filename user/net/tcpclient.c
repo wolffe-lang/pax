@@ -1,4 +1,4 @@
-/* tcpclient — a TCP client (px23): connect to an echo server at
+/* tcpclient — a TCP client (pax#27): connect to an echo server at
    IP:PORT, say where both ends are, send the stream pattern in pieces
    of 1, 13, 1460, 1461, 4096 and 32768 bytes and read each back, then
    close this end's half and read what the server says after it (a

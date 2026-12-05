@@ -1,5 +1,5 @@
 #!/bin/bash
-# sh20: a subshell's own redirection that fails, and set -e, here-documents
+# pelt#50: a subshell's own redirection that fails, and set -e, here-documents
 # and the job text around it (what moving the redirections into the
 # child could change). usage: notice5.sh SH
 SH=$1

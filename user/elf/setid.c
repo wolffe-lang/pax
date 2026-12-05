@@ -1,4 +1,4 @@
-/* setid.c — px38, item 2(c): set-user-ID and set-group-ID execution, and
+/* setid.c — pax#46, item 2(c): set-user-ID and set-group-ID execution, and
  * what takes the bits away. Root copies the probe under several owners
  * and modes; a user (1000:2000, groups {2999}) runs each copy, which
  * prints the ids it finds itself with.

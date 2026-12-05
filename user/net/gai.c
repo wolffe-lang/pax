@@ -1,4 +1,4 @@
-/* gai — px104: names through the C library's resolver, as den and burrow
+/* gai — pax#313: names through the C library's resolver, as den and burrow
    find a host (their runtime dials a name through getaddrinfo(3)): for
    each NAME on the command line, one line with the stream addresses
    getaddrinfo answers for it (AF_UNSPEC, SOCK_STREAM, port 443), in its

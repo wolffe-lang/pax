@@ -1,10 +1,10 @@
-/* as.c — px39: become a user, then run a program. The way a test makes
+/* as.c — pax#52: become a user, then run a program. The way a test makes
  * a process that is not root, on Linux and on PAX alike, with no
  * account anywhere: the ids are numbers.
  *
  *   as UID GID PROG [ARG...]
  *
- * The order that works (px38): no supplementary group, then the three
+ * The order that works (pax#46): no supplementary group, then the three
  * group ids, then the three user ids, each a raw call; then `execve` of
  * PROG with the caller's environment. Exit 99 with a line when a step is
  * refused, 98 when PROG cannot be run. */

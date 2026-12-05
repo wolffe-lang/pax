@@ -1,4 +1,4 @@
-/* lspc.c — px99's Language Server Protocol client: it starts a server
+/* lspc.c — pax#304's Language Server Protocol client: it starts a server
    as a child on three pipes, types a recorded session at it, and writes
    every frame both ways to its own standard output, one line a frame.
    tests/mpx5-lsp runs it against /usr/bin/wolf's `lsp` on PAX and against

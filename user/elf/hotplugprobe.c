@@ -1,4 +1,4 @@
-/* px120: an original black-box probe for USB hot-plug after boot. No kernel
+/* pax#349: an original black-box probe for USB hot-plug after boot. No kernel
  * or driver source was consulted. It first takes, touches and gives back
  * argv[1] MiB of anonymous memory (the kernel's frame allocator moves on
  * past it, as a system that has run for a while has), then prints, until

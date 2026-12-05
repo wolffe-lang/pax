@@ -1,4 +1,4 @@
-/* init.S — init's system calls wolf has no builtin for (px124): a session
+/* init.S — init's system calls wolf has no builtin for (pax#466): a session
    of its own, the console's ioctls, any child's wait, a signal to a pid,
    and /run's mount. Each is the x86-64 `syscall` instruction made
    directly (user/termwolf/tio.S's shape): the kernel's answer as is, a
@@ -20,7 +20,7 @@
                                   MS_NOSUID | MS_NODEV, "mode=755"), 165
      init_uname()                 uname(2), 63, into the utsname kept here
      init_uname_byte(i)           its release's byte i (i < 65): the boot's
-                                  login record names the kernel (px133's
+                                  login record names the kernel (pax#453's
                                   record, user/auth/utmp.lu)
 
    Listed under `asm` in user/init/wolf.pkg; wolf has the link's `cc`
@@ -29,7 +29,7 @@
    clobbered, the fourth argument in %r10), the syscall table's numbers,
    setsid(2), ioctl_tty(2) (TIOCSCTTY 0x540E, TIOCNOTTY 0x5422, TCGETS
    0x5401, TCSETSW 0x5403), termios(3) (the kernel's structure, 36 bytes,
-   as px13 measured it: notes/px13), wait4(2), kill(2), mount(2) and
+   as pax#16 measured it: notes/px13), wait4(2), kill(2), mount(2) and
    uname(2) (struct utsname: six fields of 65 bytes, the release the
    third, as user/logd/raw.S reads it). No libc source; no kernel source. */
 

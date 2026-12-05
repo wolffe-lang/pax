@@ -1,4 +1,4 @@
-/* disk.c — px63's probe of a file system on a disk: one static glibc
+/* disk.c — pax#132's probe of a file system on a disk: one static glibc
    program run unmodified on Linux (the ext2 image on a virtio disk of a
    Linux guest under QEMU, mounted by the ext4 driver: tools/linux-blk)
    and on PAX (the same image mounted by kernel/fstab), the two outputs

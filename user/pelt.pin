@@ -1,6 +1,6 @@
-# The pelt tree PAX runs as PID 1 (px13; tools/mkpelt builds it).
+# The pelt tree PAX runs as PID 1 (pax#16; tools/mkpelt builds it).
 #
-# pelt trunk at the time of px13 (2026-10-08): dd22a86 (sh02, the
+# pelt trunk at the time of pax#16 (2026-10-08): dd22a86 (pelt#2, the
 # prompt: pelt is interactive, reads standard input byte-wise, prompts
 # with PS1 and PS2 on standard error), pinned in its own
 # wolf-toolchain.toml at wolf 0.2.24 / lupin 0.1.47 / wolf-std
@@ -9,60 +9,60 @@
 # kernel/wolf.pin's: the binary is pelt's own, built from pelt's own
 # tree, as tools/mkboreutils builds boreutils.
 #
-# px17 (2026-10-09) moves it to pelt trunk 3e7516c (sh03, H2: pipelines,
+# pax#20 (2026-10-09) moves it to pelt trunk 3e7516c (pelt#5, H2: pipelines,
 # every redirection form, `cd`, `&` and `wait`, command substitutions
 # that run programs), pinned in its own wolf-toolchain.toml at wolf
 # 0.2.26 / lupin 0.1.49 / wolf-std 2f389a7.
 #
-# px26 (2026-10-11) moves it to pelt trunk b32bebc (sh05: `exec`,
+# pax#28 (2026-10-11) moves it to pelt trunk b32bebc (pelt#7: `exec`,
 # `unset`, `trap`, and Ctrl-C as a signal), pinned in its own
 # wolf-toolchain.toml at wolf 0.2.27 / lupin 0.1.50. This pelt starts a
 # second thread before its first prompt (wolf's runtime listens for
 # signals there) and waits on futexes, so it runs only on a kernel with
-# threads, futexes and signals delivered: px26's.
+# threads, futexes and signals delivered: pax#28's.
 #
-# px46 (2026-10-15) moves it to pelt trunk 7dd3304 (sh15), pinned in its
+# pax#65 (2026-10-15) moves it to pelt trunk 7dd3304 (pelt#29), pinned in its
 # own wolf-toolchain.toml at wolf 0.2.30 / lupin 0.1.53 / wolf-std
-# fd6bcdc: sh11's line editor (pelt owns the terminal: raw mode and its
-# own echo), sh12's history (`$HOME/.sh_history`), sh13's `umask`,
-# sh14's `kill` and `trap` for every signal, sh15's terminal (the
+# fd6bcdc: pelt#22's line editor (pelt owns the terminal: raw mode and its
+# own echo), pelt#24's history (`$HOME/.sh_history`), pelt#23's `umask`,
+# pelt#26's `kill` and `trap` for every signal, pelt#29's terminal (the
 # window's size, the special characters, a prompt that waits on
 # `os_signal_wait_fd` instead of a timed read).
 #
-# px47 (2026-10-16) moves it to pelt trunk 06223a8 (sh16: tab
+# pax#69 (2026-10-16) moves it to pelt trunk 06223a8 (pelt#30: tab
 # completion of commands, files and variables, a second Tab lists),
 # the same wolf-toolchain.toml as 7dd3304. tools/mkpelt links it with
-# ld.lld (px13-ubuntu and CI have it); sh16's own static build had no
+# ld.lld (pax#16-ubuntu and CI have it); pelt#30's own static build had no
 # ld.lld on PATH, so wolf linked with the system linker and its binary
 # (6774441b…) is not this one (notes/px47).
 #
-# px49 (2026-10-17) moves it to pelt 1102498 (sh17, pelt#31; trunk
+# pax#77 (2026-10-17) moves it to pelt 1102498 (pelt#31; trunk
 # c435b9a adds notes only after it): option clusters and `--`, aliases,
 # a command table with `hash`, `type` and `command -v -V -p`, `$'…'`, a
 # real `pipefail`, `read`'s corners; the same wolf-toolchain.toml as
-# 06223a8. sh17 built it with this tools/mkpelt (pax 5c36560's, the same
+# 06223a8. pelt#31 built it with this tools/mkpelt (pax 5c36560's, the same
 # file as 6d4072c's) to 07bb5156… (15,047,176 bytes).
 #
-# px51 (2026-10-18) moves it to pelt 2676879 (sh18, H3e; trunk cc2fdc9
+# pax#84 (2026-10-18) moves it to pelt 2676879 (pelt#32, H3e; trunk cc2fdc9
 # adds notes only after it): job control, on by default when
 # interactive (`set -m`): the shell leads a group and takes the
 # terminal, each top-level pipeline is a job in a group of its own given
 # the terminal in the foreground, `jobs`, `fg`, `bg`, job ids, notices,
 # `kill` to a job's group; new calls `setpgid` and `getpgrp`. Its own
 # wolf-toolchain.toml moves to wolf 0.2.32 / lupin 0.1.54 / wolf-std
-# d37c911. sh18 built it with this tools/mkpelt (pax b274030's) to
+# d37c911. pelt#32 built it with this tools/mkpelt (pax b274030's) to
 # 76f3fc40… (15,198,832 bytes).
 #
-# px53 (2026-10-20) moves it to pelt be1a75d (trunk: sh19's 110ba56,
+# pax#92 (2026-10-20) moves it to pelt be1a75d (trunk: pelt#36's 110ba56,
 # then tl28's CI; src/ is cd05c3b's): #33's leak (the ordinary path's
 # scratch freed each turn), #35, and #37 (`cd`'s relative join adds a
 # `/` only when the base does not end in one: `cd bin` from `/` is
 # `/bin`). The same wolf-toolchain.toml (wolf 0.2.32 / lupin 0.1.54 /
-# wolf-std d37c911: pelt's 0.2.33 pin is sh20's); the same 50 calls by
-# name. sh19 built cd05c3b with pax d6fbcdc's tools/mkpelt (this file's
+# wolf-std d37c911: pelt's 0.2.33 pin is pelt#50's); the same 50 calls by
+# name. pelt#36 built cd05c3b with pax d6fbcdc's tools/mkpelt (this file's
 # since) to 7be05ec0… (15,200,336 bytes).
 #
-# px54 (2026-10-20) moves it to pelt 90d7c64 (sh21's merge; src/ is
+# pax#99 (2026-10-20) moves it to pelt 90d7c64 (pelt#43's merge; src/ is
 # 6bf7d2a's, pelt#42): an interactive shell calls
 # `command_not_found_handle` when command search finds a name nowhere,
 # in the current shell environment, `$@` the command's words, never
@@ -70,20 +70,20 @@
 # `NAME: not found`. lope's pelt hook (user/lope.pin) defines that
 # function, so a word that names no command jumps at PAX's console. The
 # same wolf-toolchain.toml (wolf 0.2.32 / lupin 0.1.54 / wolf-std
-# d37c911); 49 calls by name, every one in sh19's 50. sh21 built
+# d37c911); 49 calls by name, every one in pelt#36's 50. pelt#43 built
 # 6bf7d2a with pax d733bf4's tools/mkpelt (this file's since) to
 # 5448cb27… (15,201,640 bytes).
 PELT_REPO=https://github.com/wolffe-lang/pelt
-# px61 (2026-10-22): sh20: subshells, substitutions, background lists and shell pipeline stages fork; sh23 autocd guarded inside a subshell; wolf 0.2.34 / lupin 0.1.55.
-# px65 (2026-10-23): pelt trunk 70eec14 (r40p): sh24 (the memory jobs and its notices keep, compound redirections without a temporary list, a
-# builtin's refused write without SIGPIPE), sh25 (`cd -e` and unresolved physical directories, `pwd`'s unknown options, printf's invalid
+# pax#125 (2026-10-22): pelt#50: subshells, substitutions, background lists and shell pipeline stages fork; pelt#51 autocd guarded inside a subshell; wolf 0.2.34 / lupin 0.1.55.
+# pax#145 (2026-10-23): pelt trunk 70eec14 (r40p): pelt#58 (the memory jobs and its notices keep, compound redirections without a temporary list, a
+# builtin's refused write without SIGPIPE), pelt#62 (`cd -e` and unresolved physical directories, `pwd`'s unknown options, printf's invalid
 # operands' numeric prefix), its own toolchain to wolf 0.2.35 / lupin 0.1.56 / wolf-std 2386522e.
-# px81: launch trunk includes sh28-sh31; friendly remains explicitly opt-in.
-# px123 (2026-11-11): pelt trunk b80d657, 93 commits after 4683b3f, the same toolchain
+# pax#201: launch trunk includes pelt#67-sh31; friendly remains explicitly opt-in.
+# pax#377 (2026-11-11): pelt trunk b80d657, 93 commits after 4683b3f, the same toolchain
 # (wolf 0.2.36, pin 5adf3d9 / lupin 0.1.58 / wolf-std 78b9d3cb); friendly mode on by
 # default (pelt ruling #126): a session that wants `$ ` turns it off (set +o friendly).
 PELT_REV=b80d6570a4611d7977e4cf489c192849b32a6a7f
 
-# px82: launch trunk, 25 commits after the preceding pin.
+# pax#224: launch trunk, 25 commits after the preceding pin.
 # Codeload source archive sha256, read twice on the KVM host.
 PELT_SOURCE_SHA256=ca311e439f91bb3c8edf903ae213ae42a36f223e740464db48a45cad44f8002e

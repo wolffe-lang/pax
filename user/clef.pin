@@ -1,15 +1,15 @@
 # clef, the assembler in wolf (wolffe-lang/clef, public; the org's own
 # assembler track): GNU-as AT&T x86-64 source to ELF relocatable objects.
-# 996a3ccd is as01's merge (clef#8): all 43 x86-64 census sources match
+# 996a3ccd is clef#8's merge (clef#8): all 43 x86-64 census sources match
 # GNU as 2.42 in section contents, relocation tuples and structural
 # symbols, and the kernel's seventeen assembly objects per tier link to
 # kernels byte-identical to the GNU-as baseline. tools/mkclef builds it
-# static from this commit for the image (as02b); tests/mpx5-clef
+# static from this commit for the image (pax#208); tests/mpx5-clef
 # qualifies the package on PAX. Opt-in (R-as02-3 A): no image carries it
 # unless asked (tools/mkdev --clef), and tools/build-kernel uses it only
-# when WOLF_AS names it. b71b43f4 is as02c's merge (clef#10): the word
+# when WOLF_AS names it. b71b43f4 is clef#10's merge (clef#10): the word
 # ports `inw %dx, %ax` and `outw %ax, %dx` and `xorq`, each encoded as GNU
-# as 2.42 encodes it, with pax's boot/io.S (eb6592de, px76's kernel/power
+# as 2.42 encodes it, with pax's boot/io.S (eb6592de, pax#236's kernel/power
 # and triple fault) pinned as its fixture, byte-identical to GNU as.
 CLEF_REPO=https://github.com/wolffe-lang/clef
 CLEF_REV=b71b43f4da09bcae5a9c6994b8b0898626f7d3b5

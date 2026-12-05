@@ -1,4 +1,4 @@
-/* pair — two programs at once, one line of the run list (px24): a
+/* pair — two programs at once, one line of the run list (pax#31): a
    server and the client that calls it, each a process of its own.
 
      pair SERVER ARGS… -- CLIENT ARGS…
