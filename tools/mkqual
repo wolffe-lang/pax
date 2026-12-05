@@ -81,8 +81,8 @@ strip -o "$r/bin/pelt" "$in/pelt/pelt"
 cp "$r/bin/pelt" "$r/bin/sh"
 for u in "${utils[@]}"; do strip -o "$r/bin/$u" "$in/bore/$u"; done
 cp "$in/pxg/pxg" "$r/bin/pxg"
-cp "$in/probe/reboot" "$r/bin/poweroff"
-cp "$in/probe/reboot" "$r/bin/reboot"
+strip -o "$r/bin/reboot" "$in/probe/reboot" # as built, two builds differ in its symbol table
+cp "$r/bin/reboot" "$r/bin/poweroff"
 cp "$PAX_ROOT/user/qual/run" "$r/etc/paxq/run"
 cp "$PAX_ROOT/user/qual/lib" "$r/etc/paxq/lib"
 printf 'pax %s protocol PAXQ v1\n' "$head" > "$r/etc/paxq/identity"
@@ -159,7 +159,7 @@ m = {
     'limine_conf': digest(root / 'boot/limine-initramfs-quiet.conf'),
     'programs': {
         'pelt': digest(out / 'inputs/pelt/pelt'), 'pxg': digest(out / 'inputs/pxg/pxg'),
-        'reboot': digest(out / 'inputs/probe/reboot'), 'ca-roots.der': digest(out / 'inputs/roots/ca-roots.der'),
+        'reboot': digest(out / 'root/bin/reboot'), 'ca-roots.der': digest(out / 'inputs/roots/ca-roots.der'),
         **{'boreutils/' + u: digest(out / 'inputs/bore' / u) for u in utils},
     },
     'archive': {**digest(out / 'qual.cpio'), 'entries': entries(cpio)},
