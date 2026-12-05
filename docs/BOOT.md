@@ -1404,3 +1404,104 @@ then looks for a player; PAX has none, so cub says
 `sound: silent: player_missing: paplay` once and runs silent. cub also
 keeps its saves list and saves under `~/.cub/`.
 
+
+## The qualification guest (px191)
+
+A way to boot a pinned PAX in QEMU, hand it one task, and get the task's result back, for a program that must be
+qualified inside PAX rather than on the host (a package manager's install, run under a locked-down network
+profile). Nothing in it changes per task: the boot medium is built once per commit, and the task arrives on a disk
+of its own.
+
+**The boot medium.** `tools/mkqual OUT` builds, from a clean commit, `OUT/pax-qual-<commit:8>.iso`:
+
+- the release `kmain_console`, built by the distribution's own line;
+- `boot/limine-initramfs-quiet.conf`, byte for byte;
+- a small archive holding:
+  - pelt as `/bin/sh`;
+  - `user/qual/boreutils.list`'s utilities;
+  - the pinned production `pxg`;
+  - `/bin/poweroff`;
+  - the pinned CA roots;
+  - the runner, `user/qual/run`, as `/etc/paxq/run`, which `/etc/pax-run` names;
+  - `user/qual/fstab` and `user/qual/pax-net`.
+
+Beside it, `pax-qual-<commit:8>.manifest.json` names every pin, fetched archive, program, archive entry, Limine
+file, the kernel and the ISO by sha256 and bytes. `tools/qual-verify MANIFEST ISO` holds an ISO to its manifest
+before anything boots, extracting the kernel, the archive and Limine's files with xorriso. At boot the kernel's own
+`kernel: <commit> sha256 <digest>, <n> bytes` lines must be the manifest's.
+
+**The seed.** `tools/qual-disk seed --paxext2 P --task FILE [--in DIR] [--budget S] [--profile 'net=none work=none'] SEED.img`
+makes a whole-disk ext2 volume labelled `PAXQSEED`, with the pinned `paxext2` the manifest names. The image's fstab
+mounts it read-only at `/seed` (`LABEL=PAXQSEED /seed ext2 ro,nofail`), whichever virtio slot holds it. It holds:
+
+- `/paxq/nonce`, 32 hex digits, fresh for every take;
+- `/paxq/task`, a script the guest's `/bin/sh` reads;
+- `/paxq/budget` and `/paxq/profile`;
+- `/paxq/in/…`, the task's data;
+- `/paxq/MANIFEST`, `sha256sum -c`'s format.
+
+The seed carries data, never programs. An ELF task or input is refused when the seed is made, and an ELF task made
+anyway is refused by the runner (`refused <nonce> task-not-script`). Every file is mode 0644, so exec of a seed file
+fails for root too. `SEED.img.seed.json` is the take's record.
+
+**The run.** `tools/qual-run --manifest M --seed SEED.img RECORD` verifies the ISO and the seed against their
+records, makes a fresh results disk (`PAXQOUT`, mounted `rw,sync` at `/out`) and, for `work=ext3`, a work disk
+(`PAXQWORK`, ext3 with a 16 MiB journal, at `/work`). It then boots tools/qemu-run's machine:
+
+- the ISO on the CD-ROM;
+- the seed on a virtio disk with `readonly=on`;
+- `-rtc base=utc`, 2 GiB, no display device, no NIC;
+- no `-snapshot`, because the results disk must keep what the guest wrote.
+
+**The runner, pid 1.** It prints `PAXQ v1` lines on the console, each written by one printf:
+
+1. `ready <commit>`;
+2. once the seed's MANIFEST checks: `seed <nonce> <manifest sha256> <task sha256> <budget>`;
+3. a `disk` line for `/seed`, `/out` and `/work` (device, numbers, type, `ro` or `rw`, and the live jbd2 entry);
+4. `clock` and `start`;
+5. `alive` every 30 s.
+
+It runs the task as `timeout -k 5 <budget> /bin/sh /seed/paxq/task`, with:
+
+- an empty environment but PATH, a fresh HOME, SHELL, TZ=UTC and LC_ALL=C;
+- stdin `/dev/null`;
+- stdout and stderr captured on the results disk.
+
+Then it prints:
+
+- `exit <nonce> <code> <exited|budget>`;
+- each of `stdout`, `stderr` and `result` replayed as base64 between `file` and `file-end` lines that carry its
+  bytes and digest;
+- `end <nonce> <the result's sha256>`.
+
+Last, it powers the machine off. A refusal, such as no seed, a lying manifest, a missing results disk or a work disk
+that is not live ext3, is one `refused` line and the power-off.
+
+**The verdict.** `tools/qual-judge` reads the serial log, QEMU's record and the disks' images, with nothing but
+Python's standard library. Its answers:
+
+- `TASK-PASSED` (exit 0);
+- `TASK-FAILED code=N` (exit 1);
+- `NOT-RUN <reason>` (exit 3), the reason one of: NOT-BOOTED, WRONG-KERNEL, NO-RUNNER, NOT-SEEDED, SEED-MISMATCH,
+  PROFILE-BREACH, GUEST-FAULT, HOST-TIMEOUT, ABORTED, NOT-FINISHED, FRAMING, UNCLEAN-END, OUT-MISMATCH.
+
+A task verdict needs all of:
+
+- the manifest's kernel;
+- this take's nonce, printed after the seed was verified;
+- one `exit` line;
+- every replayed byte matching its digest and the results disk;
+- `poweroff: ACPI S5`;
+- QEMU's status 0.
+
+So a guest that never ran the task can never read as a task's failure. The nonce binds a log to a take. It is not a
+defence against a task that forges the runner's lines: like the rest of PAX, the guest is for honest programs.
+
+**The network.** By default there is none: no NIC, and the kernel says `net: no virtio network device among N PCI
+functions; the network is off`. The address is fixed in the image (`static 10.0.2.15/24 gateway 10.0.2.2 dns
+10.0.2.3`), because the kernel reads `/etc/pax-net` from the archive as a regular file. A launcher that grants a
+network gives exactly one virtio-net device on a socket or TAP backend, never QEMU's user network. Whatever is
+behind 10.0.2.2 is the launcher's.
+
+`tests/qualguest` holds all of it (QG rows, notes/px191-the-qualification-guest.md), and `tests/qual-judge-selftest`
+holds the judge's every class on fixed logs.
