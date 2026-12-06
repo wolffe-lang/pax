@@ -930,7 +930,8 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// The own-space calls a thread's or a process's start makes, each answered from the caller's own space and state
 /// alone: never a blanket dispatch take (tests/mpx6-smp.d/owncall.py's table).
 fn owncall_nr(nr: u64, r0: u64) -> bool {
-    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION || nr == SYS_READLINK || nr == SYS_READLINKAT || nr == SYS_GETCWD || nr == SYS_SCHED_GETAFFINITY
+    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION || nr == SYS_READLINK || nr == SYS_READLINKAT || nr == SYS_GETCWD || nr == SYS_SCHED_GETAFFINITY ||
+        (nr == SYS_PRCTL && (r0 == PR_SET_NAME || r0 == PR_GET_NAME))
 }
 
 /// Take and revalidate the caller's mm word before any input, output or effect; after a wait resolve the area and
@@ -962,6 +963,8 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         r = files.getcwd(a, pml4, r0, a1)
     } else if nr == SYS_SCHED_GETAFFINITY {
         r = ready.sched_getaffinity(pml4, r0, a1, a2)
+    } else if nr == SYS_PRCTL {
+        r = prctl_name(r0, a1) // owncall_nr admits only its two name options
     }
     sched.mm_give(w, saved)
     if notify {
@@ -1598,34 +1601,9 @@ fn arch_prctl(code: u64, addr: u64) -> u64 {
 /// at 15 bytes); px39: PR_GET_DUMPABLE, PR_GET_KEEPCAPS,
 /// PR_GET_SECUREBITS and PR_GET_NO_NEW_PRIVS; px50: PR_SET_DUMPABLE;
 /// px103: PR_SET_NO_NEW_PRIVS;
-/// anything else -EINVAL.
+/// anything else -EINVAL. The two name options reach `prctl_name`
+/// through the own-space entry, never this function.
 fn prctl(option: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> u64 {
-    let pml4 = paging.live()
-    if option == PR_SET_NAME {
-        var w0: u64 = 0
-        var w1: u64 = 0
-        var i: u64 = 0
-        while i < 15 {
-            if !uaccess.readable(pml4, arg2 + i, 1) {
-                return NEG_EFAULT
-            }
-            let b = uaccess.get(pml4, arg2 + i, 1)
-            if b == 0 {
-                break
-            }
-            if i < 8 {
-                w0 = w0 | (b << (i * 8))
-            } else {
-                w1 = w1 | (b << ((i - 8) * 8))
-            }
-            i += 1
-        }
-        if w0 == 0 {
-            w1 = 0x8000000000000000 // an empty name is still a name set (byte 15 is never the name's)
-        }
-        sched.set_self_name(w0, w1)
-        return 0
-    }
     // px39: what a process may ask about its own privilege. PAX keeps
     // no securebits, no no_new_privs and no keep-capabilities flag, and
     // says so with Linux's answer for a process that set none (0;
@@ -1657,6 +1635,39 @@ fn prctl(option: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> u64 {
             return NEG_EINVAL
         }
         cred.set_no_new_privs(area())
+        return 0
+    }
+    NEG_EINVAL
+}
+
+/// prctl's PR_SET_NAME and PR_GET_NAME, under the caller's mm word (the
+/// own-space entry, `owncall_call`): the thread's own name read from or
+/// written to the caller's space; anything else -EINVAL.
+fn prctl_name(option: u64, arg2: u64) -> u64 {
+    let pml4 = paging.live()
+    if option == PR_SET_NAME {
+        var w0: u64 = 0
+        var w1: u64 = 0
+        var i: u64 = 0
+        while i < 15 {
+            if !uaccess.readable(pml4, arg2 + i, 1) {
+                return NEG_EFAULT
+            }
+            let b = uaccess.get(pml4, arg2 + i, 1)
+            if b == 0 {
+                break
+            }
+            if i < 8 {
+                w0 = w0 | (b << (i * 8))
+            } else {
+                w1 = w1 | (b << ((i - 8) * 8))
+            }
+            i += 1
+        }
+        if w0 == 0 {
+            w1 = 0x8000000000000000 // an empty name is still a name set (byte 15 is never the name's)
+        }
+        sched.set_self_name(w0, w1)
         return 0
     }
     if option != PR_GET_NAME {
