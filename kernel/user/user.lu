@@ -930,7 +930,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// The own-space calls a thread's or a process's start makes, each answered from the caller's own space and state
 /// alone: never a blanket dispatch take (tests/mpx6-smp.d/owncall.py's table).
 fn owncall_nr(nr: u64, r0: u64) -> bool {
-    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION || nr == SYS_READLINK || nr == SYS_READLINKAT || nr == SYS_GETCWD
+    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION || nr == SYS_READLINK || nr == SYS_READLINKAT || nr == SYS_GETCWD || nr == SYS_SCHED_GETAFFINITY
 }
 
 /// Take and revalidate the caller's mm word before any input, output or effect; after a wait resolve the area and
@@ -960,6 +960,8 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         r = files.readlinkat(a, pml4, int32(r0), a1, a2, a3)
     } else if nr == SYS_GETCWD {
         r = files.getcwd(a, pml4, r0, a1)
+    } else if nr == SYS_SCHED_GETAFFINITY {
+        r = ready.sched_getaffinity(pml4, r0, a1, a2)
     }
     sched.mm_give(w, saved)
     if notify {
@@ -3081,9 +3083,6 @@ fn ready_calls(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64) -
     }
     if nr == SYS_EVENTFD2 {
         return ready.eventfd2(a, int32(a0), int32(a1))
-    }
-    if nr == SYS_SCHED_GETAFFINITY {
-        return ready.sched_getaffinity(pml4, a0, a1, a2)
     }
     if nr == SYS_SCHED_SETAFFINITY {
         return ready.sched_setaffinity(pml4, a0, a1, a2)
