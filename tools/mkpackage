@@ -14,6 +14,8 @@ except where the table says so:
   SHA256, and the package carries that base text; the account's own package adds its line by a registered action;
 - a drop: an archive path no package carries, with its reason.
 
+A package that cannot be made (a missing path, a base text that does not match, a refusal by pxg) is reported as
+`mkpackage: refused NAME CODE DETAIL`, its partial outputs removed, and the others still made; the exit is then 1.
 Each package's tree is written under WORK with umask 022, directories 0755, every file at the archive's mode; its
 manifest template names the table's licence, features, configs and actions and the --source records (the first is
 the source package); its buildinfo (paxage RECIPE R4) names the table as the recipe, PXG as the toolchain, HEX as the
@@ -227,90 +229,107 @@ def main(argv):
     summary = {'version': version, 'epoch': int(epoch), 'archive': archive_sha, 'table': recipe,
                'toolchain': toolchain, 'container': opts['--container'], 'packages': {}}
     log = open(work / 'mkpackage.log', 'x')
+    refused = {}
     for pkg in packages:
-        name = pkg['name']
-        stem = '%s-%s' % (name, version)
-        mine = [p for p in paths if p['package'] == name]
-        root = work / name / 'root'
-        root.mkdir(parents=True)
-        configs, used = [], {}
-        for p in mine:
-            row = rows.get(p['src'])
-            if row is None:
-                refuse('missing', p['src'])
-            if row['mode'] & 0o170000 != 0o100000:
-                refuse('type', '%s is not a regular file' % p['src'])
-            if row['uid'] or row['gid']:
-                refuse('owner', '%s is %d:%d' % (p['src'], row['uid'], row['gid']))
-            dst = p['dst'].replace('{version}', version)
-            if reserved(dst):
-                refuse('reserved', dst)
-            data_path = store / p['src']
-            target = root / dst
-            for parent in reversed(target.relative_to(root).parents):
-                d = root / parent
-                if str(parent) != '.' and not d.exists():
-                    d.mkdir(mode=0o755)
-                    os.chmod(d, 0o755)
-            if p['role'] == 'base':
-                text = data_path.read_bytes()
-                lines = text.splitlines(keepends=True)
-                tail = [l for l in lines if l.split(b':', 1)[0].decode('utf-8', 'replace') in appended]
-                kept = [l for l in lines if l not in tail]
-                if lines[len(kept):] != tail or not tail:
-                    refuse('base-text', '%s: the appended lines are not the last ones' % p['src'])
-                base = b''.join(kept)
-                if hashlib.sha256(base).hexdigest() != p['base']:
-                    refuse('base-text', '%s: base text %s, table %s' % (p['src'], hashlib.sha256(base).hexdigest(), p['base']))
-                with open(target, 'xb') as w:
-                    w.write(base)
-            else:
-                shutil.copyfile(data_path, target, follow_symlinks=False)
-            os.chmod(target, row['mode'] & 0o7777)
-            if p['role'] in ('config', 'base'):
-                configs.append(dst)
-            used[dst] = {'archive': p['src'], 'mode': row['mode'] & 0o7777, 'sha256': row['sha256'], 'size': row['size']}
-        bi = work / name / (stem + '.buildinfo')
-        text = ('buildinfo { schema: 1, features: [], recipe: "%s", sources: [%s], toolchain: "%s", container: "%s", '
-                'dependencies: [%s], source_date_epoch: %d, source_package: "%s" }\n') % (
-            recipe, ', '.join(source_record(*s) for s in sources), toolchain, opts['--container'],
-            source_record('mkpackage', sha_file(me), me.stat().st_size), int(epoch), sources[0][1])
-        with open(bi, 'x') as w:
-            w.write(text)
-        placeholders = ', '.join(
-            'file { path: %s, type: "file", mode: 420, owner: 0, group: 0, length: 0, sha256: "%s", target: "" }'
-            % (literal_string(c), EMPTY) for c in configs)
-        template = work / name / 'template'
-        template.write_text(
-            'manifest { schema: 1, features: [%s], name: %s, version: %s, arch: "x86_64", slot: "default", '
-            'license: %s, sources: [%s], buildinfo: "%s", installed_bytes: 0, installed_inodes: 0, requires: [], '
-            'optional: [], provides: [], conflicts: [], replaces: [], files: [%s], configs: [%s], actions: [%s] }\n' % (
-                ', '.join(literal_string(x) for x in pkg['features']), literal_string(name), literal_string(version),
-                literal_string(pkg['licence']), ', '.join(source_record(*s) for s in sources), sha_file(bi),
-                placeholders, ', '.join(literal_string(c) for c in configs),
-                ', '.join('action { kind: %s, name: %s, version: 1 }' % (literal_string(k), literal_string(n))
-                          for k, n in pkg['actions'])))
-        run([pxg, 'pack', str(root), str(template), str(out), '--epoch', epoch], log)
-        shutil.copyfile(bi, out / (stem + '.buildinfo'))
-        manifest, payload = out / (stem + '.manifest'), out / (stem + '.payload.tar')
-        run([pxg, 'check-manifest', str(manifest)], log)
-        length = str(payload.stat().st_size)
-        run([pxg, 'verify-payload', str(payload), '--length', length, '--manifest', str(manifest)], log)
-        listing = run([pxg, 'list-payload', str(payload), '--length', length, '--manifest', str(manifest), '--json'], log)
-        with open(out / (stem + '.payload.json'), 'xb') as w:
-            w.write(listing)
-        files = {}
-        for kind in ('manifest', 'payload.tar', 'buildinfo'):
-            f = out / ('%s.%s' % (stem, kind))
-            files[f.name] = [sha_file(f), f.stat().st_size]
-        summary['packages'][name] = {'files': files, 'paths': used, 'configs': configs}
-        print('mkpackage: %s %s' % (stem, ' '.join('%s=%s:%d' % (k, v[0], v[1]) for k, v in sorted(files.items()))))
+        try:
+            one(pkg, paths, appended, rows, store, work, out, version, epoch, recipe, toolchain, sources, me, pxg,
+                opts['--container'], log, summary)
+        except Refused as e:
+            refused[pkg['name']] = str(e)
+            for f in out.glob('%s-%s.*' % (pkg['name'], version)):
+                f.unlink()
+            print('mkpackage: refused %s %s' % (pkg['name'], e))
     log.close()
+    summary['refused'] = refused
     with open(out / 'mkpackage.json', 'x') as w:
         json.dump(summary, w, indent=1, sort_keys=True)
         w.write('\n')
+    if refused:
+        print('mkpackage: refused %d of %d packages: %s' % (len(refused), len(packages), ','.join(sorted(refused))))
+        return 1
     print('mkpackage: ok %d packages version=%s epoch=%s archive=%s' % (len(packages), version, epoch, archive_sha))
     return 0
+
+
+def one(pkg, paths, appended, rows, store, work, out, version, epoch, recipe, toolchain, sources, me, pxg, container,
+        log, summary):
+    name = pkg['name']
+    stem = '%s-%s' % (name, version)
+    mine = [p for p in paths if p['package'] == name]
+    root = work / name / 'root'
+    root.mkdir(parents=True)
+    configs, used = [], {}
+    for p in mine:
+        row = rows.get(p['src'])
+        if row is None:
+            refuse('missing', p['src'])
+        if row['mode'] & 0o170000 != 0o100000:
+            refuse('type', '%s is not a regular file' % p['src'])
+        if row['uid'] or row['gid']:
+            refuse('owner', '%s is %d:%d' % (p['src'], row['uid'], row['gid']))
+        dst = p['dst'].replace('{version}', version)
+        if reserved(dst):
+            refuse('reserved', dst)
+        data_path = store / p['src']
+        target = root / dst
+        for parent in reversed(target.relative_to(root).parents):
+            d = root / parent
+            if str(parent) != '.' and not d.exists():
+                d.mkdir(mode=0o755)
+                os.chmod(d, 0o755)
+        if p['role'] == 'base':
+            text = data_path.read_bytes()
+            lines = text.splitlines(keepends=True)
+            tail = [l for l in lines if l.split(b':', 1)[0].decode('utf-8', 'replace') in appended]
+            kept = [l for l in lines if l not in tail]
+            if lines[len(kept):] != tail or not tail:
+                refuse('base-text', '%s: the appended lines are not the last ones' % p['src'])
+            base = b''.join(kept)
+            if hashlib.sha256(base).hexdigest() != p['base']:
+                refuse('base-text', '%s: base text %s, table %s' % (p['src'], hashlib.sha256(base).hexdigest(), p['base']))
+            with open(target, 'xb') as w:
+                w.write(base)
+        else:
+            shutil.copyfile(data_path, target, follow_symlinks=False)
+        os.chmod(target, row['mode'] & 0o7777)
+        if p['role'] in ('config', 'base'):
+            configs.append(dst)
+        used[dst] = {'archive': p['src'], 'mode': row['mode'] & 0o7777, 'sha256': row['sha256'], 'size': row['size']}
+    bi = work / name / (stem + '.buildinfo')
+    text = ('buildinfo { schema: 1, features: [], recipe: "%s", sources: [%s], toolchain: "%s", container: "%s", '
+            'dependencies: [%s], source_date_epoch: %d, source_package: "%s" }\n') % (
+        recipe, ', '.join(source_record(*s) for s in sources), toolchain, container,
+        source_record('mkpackage', sha_file(me), me.stat().st_size), int(epoch), sources[0][1])
+    with open(bi, 'x') as w:
+        w.write(text)
+    placeholders = ', '.join(
+        'file { path: %s, type: "file", mode: 420, owner: 0, group: 0, length: 0, sha256: "%s", target: "" }'
+        % (literal_string(c), EMPTY) for c in configs)
+    template = work / name / 'template'
+    template.write_text(
+        'manifest { schema: 1, features: [%s], name: %s, version: %s, arch: "x86_64", slot: "default", '
+        'license: %s, sources: [%s], buildinfo: "%s", installed_bytes: 0, installed_inodes: 0, requires: [], '
+        'optional: [], provides: [], conflicts: [], replaces: [], files: [%s], configs: [%s], actions: [%s] }\n' % (
+            ', '.join(literal_string(x) for x in pkg['features']), literal_string(name), literal_string(version),
+            literal_string(pkg['licence']), ', '.join(source_record(*s) for s in sources), sha_file(bi),
+            placeholders, ', '.join(literal_string(c) for c in configs),
+            ', '.join('action { kind: %s, name: %s, version: 1 }' % (literal_string(k), literal_string(n))
+                      for k, n in pkg['actions'])))
+    run([pxg, 'pack', str(root), str(template), str(out), '--epoch', epoch], log)
+    shutil.copyfile(bi, out / (stem + '.buildinfo'))
+    manifest, payload = out / (stem + '.manifest'), out / (stem + '.payload.tar')
+    run([pxg, 'check-manifest', str(manifest)], log)
+    length = str(payload.stat().st_size)
+    run([pxg, 'verify-payload', str(payload), '--length', length, '--manifest', str(manifest)], log)
+    listing = run([pxg, 'list-payload', str(payload), '--length', length, '--manifest', str(manifest), '--json'], log)
+    with open(out / (stem + '.payload.json'), 'xb') as w:
+        w.write(listing)
+    files = {}
+    for kind in ('manifest', 'payload.tar', 'buildinfo'):
+        f = out / ('%s.%s' % (stem, kind))
+        files[f.name] = [sha_file(f), f.stat().st_size]
+    summary['packages'][name] = {'files': files, 'paths': used, 'configs': configs}
+    print('mkpackage: %s %s' % (stem, ' '.join('%s=%s:%d' % (k, v[0], v[1]) for k, v in sorted(files.items()))))
 
 
 if __name__ == '__main__':
