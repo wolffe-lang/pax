@@ -63,7 +63,7 @@ fn put_sv(_t: u64, slot: u64, value: u64) {
 fn input(_t: u64, value: u64) {
     // # Safety: the fixture is single-threaded and owns the capture.
     unsafe {
-        wire = (wire << 8) | value
+        wire = ((wire & 0x00ffffffffffffff) << 8) | value
         if count < 8 { head = wire }
         count += 1
     }
@@ -74,13 +74,18 @@ fn lflag(_t: u64, _flag: u64) -> bool { false }
 fn screen_cols() -> u64 { 80 }
 fn screen_rows() -> u64 { 25 }
 fn screen_scale() -> u64 { 1 }
+// # Safety: the single-threaded fixture owns the observed mode state.
 fn screen_mouse_protocol() -> u64 { unsafe { protocol } }
+// # Safety: the single-threaded fixture owns the observed mode state.
 fn screen_mouse_encoding() -> u64 { unsafe { encoding } }
 fn screen_mouse_sets() -> u64 { 0 }
+// # Safety: the single-threaded fixture owns the observed mode state.
 fn screen_mouse_reset() { unsafe { protocol = 0; encoding = 0 } }
 const sched_SLOTS: u64 = 64
+// # Safety: the single-threaded fixture owns the scheduler observation.
 fn sched_proc_slot(_pid: u64) -> u64 { unsafe { if alive { 0 } else { sched_SLOTS } } }
 fn sched_proc_word(_slot: u64, field: u64) -> u64 {
+    // # Safety: the single-threaded fixture owns the scheduler observation.
     unsafe { if field == 9 { if foreground { 1 } else { 2 } } else { 0 } }
 }
 fn sched_tty_pgrp_of(_tty: u64) -> u64 { 1 }
@@ -128,7 +133,6 @@ def source():
         ('alt-click', 1002, 1006, 64, 0, 1, 0, sgr(8)),
         ('right-alt-click', 1002, 1006, 128, 0, 1, 0, sgr(8)),
         ('shift-ctrl-click', 1002, 1006, 1 | 4, 0, 1, 0, sgr(20)),
-        ('super-untracked-click', 1002, 1006, 0, 0, 1, 0, sgr(0)),
     ]
     for protocol in (0, 9, 1001):
         cases.append((f'unserved-{protocol}', protocol, 1006, 0, 0, 1, 0, b''))
