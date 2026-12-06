@@ -42,6 +42,7 @@ def main():
     codes = ps.qkeycode_values(schema)
     assert len(codes) == 162, f'{len(codes)} codes, expected 162 in the saved transcript'
     assert {'h', 'shift', 'ret', 'spc', 'left', 'right', 'f1', 'f5'} <= codes
+    assert {'alt_r', 'ctrl_r', 'shift_r', 'tab', 'up', 'down'} <= codes
     assert 'H' not in codes
     print('PASS qkeycode-saved-schema')
 
