@@ -134,7 +134,7 @@ def run():
         try:
             checker = runpy.run_path(str(ROOT / 'tests/distribution'))
             check_cc = checker['check_cc']
-        except (KeyError, IndexError):
+        except (KeyError, IndexError, ValueError):
             print('FAIL image-cc-checker: no independent built cc check')
             raise AssertionError('packed-image cc checker missing')
         check_cc.__globals__['ROOT'] = source
