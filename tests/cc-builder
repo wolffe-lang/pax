@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Exercise the cc builder's orchestration with an explicitly fake rustup.
+Real Linux bytes and the musl executable are checked by verify-link --cc.
+"""
+from pathlib import Path
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory(prefix='cc-builder-') as scratch:
+    root = Path(scratch)
+    for name in ('tools/mkcc', 'tools/lib.sh', 'notes/px60/cc.rs', 'user/wolf.pin'):
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not (ROOT / name).is_file():
+            print('FAIL cc-builder: missing ' + name)
+            sys.exit(1)
+        shutil.copyfile(ROOT / name, target)
+    fake = root / 'fake'
+    fake.mkdir()
+    def executable(name, text):
+        path = fake / name
+        path.write_text(text)
+        path.chmod(0o755)
+    executable('uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; *) exit 1;; esac\n')
+    executable('rustup', '''#!/bin/sh
+set -eu
+printf '%s\\n' "$@" > "$CC_FIXTURE_ARGS"
+[ "$(pwd)" != "$CC_FIXTURE_ROOT" ]
+[ -f cc.rs ]
+cmp cc.rs "$CC_FIXTURE_ROOT/notes/px60/cc.rs"
+printf 'fake compiler output\\n' > cc
+''')
+    data = b'fake compiler output\n'
+    digest = hashlib.sha256(data).hexdigest()
+    sums = root / 'user/wolf-link.sums'
+    good = f'cc {digest} {len(data)}\n'
+    sums.write_text(good)
+    env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ['PATH'], CC_FIXTURE_ROOT=str(root),
+               CC_FIXTURE_ARGS=str(root / 'args'), RUSTUP_AUTO_INSTALL='0')
+    def build(name):
+        return subprocess.run(['bash', str(root / 'tools/mkcc'), str(root / name)], env=env, capture_output=True, text=True)
+    p = build('good')
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert (root / 'good/cc').read_bytes() == data
+    assert (root / 'good/sums.txt').read_text() == good
+    assert (root / 'good/cc').stat().st_mode & 0o777 == 0o755
+    assert (root / 'args').read_text().splitlines() == [
+        'run', '1.97.1', 'rustc', '--edition=2024', '--target', 'x86_64-unknown-linux-musl',
+        '-C', 'relocation-model=static', '-C', 'strip=symbols', '-C', 'link-arg=-Wl,--build-id=none', 'cc.rs', '-o', 'cc']
+    print('PASS cc-builder: pinned channel, target, exact basename-relative build line, output bytes, sums and mode')
+    for i, bad in enumerate(('', good + good, f'cc {"0" * 64} {len(data)}\n', f'cc {digest} {len(data) + 1}\n')):
+        sums.write_text(bad)
+        p = build(f'bad-{i}')
+        assert p.returncode != 0 and not (root / f'bad-{i}').exists(), p.stdout + p.stderr
+    print('PASS cc-builder-refusals: missing/duplicate pin, wrong digest and size publish no output directory')
