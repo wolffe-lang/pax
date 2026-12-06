@@ -160,6 +160,16 @@ static int oc_get_name_ok(L r) {
     for(int j=0;j<16;j++) if(b[j]!=(unsigned char)want[j]) return 0;
     return OC->out[2]==OC_GAP_CANARY;
 }
+/* uname: six 65-byte fields (390 bytes) out, sysname "PAX" and machine "x86_64" each NUL-ended; the word past them
+   untouched. */
+#define OC_NR_UNAME 63
+static L oc_uname(void) { return sc(OC_NR_UNAME,OC->out,0,0); }
+static int oc_field_is(U at,const char *want) {
+    const volatile unsigned char *b=(const volatile unsigned char *)OC->out+at;U j=0;
+    for(;want[j];j++) if(b[j]!=(unsigned char)want[j]) return 0;
+    return b[j]==0;
+}
+static int oc_uname_ok(L r) { return r==0 && oc_field_is(0,"PAX") && oc_field_is(260,"x86_64") && OC->out[49]==OC_GAP_CANARY; }
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
@@ -171,6 +181,7 @@ static const struct oc_call OC_CALLS[] = {
     { "sched-getaffinity", 204, 1, oc_none, oc_getaffinity, oc_getaffinity_ok },
     { "prctl-set-name", 157, 0, oc_none, oc_set_name, oc_set_name_ok },
     { "prctl-get-name", 157, 1, oc_pre_get_name, oc_get_name, oc_get_name_ok },
+    { "uname", 63, 1, oc_none, oc_uname, oc_uname_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
