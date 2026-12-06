@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tests/composed-equivalence: E1 of the composed image's equivalence, cut to the base packages.
 
-    tests/composed-equivalence --selftest --pxg PXG
+    tests/composed-equivalence --selftest --pxg PXG [--work EMPTY_DIR --phase repo|compose]
     tests/composed-equivalence --archive IMAGE.cpio --version V --packages-dir DIR --pxg PXG --work EMPTY_DIR
                                [--now UTC] [--phase repo|compose]
 
@@ -25,7 +25,8 @@ never applied, so E1 compares neither and says so; a privileged composition comp
 --selftest makes tests/base-packages.d/fixture.py's archive, packs the table's packages from it with
 tools/mkpackage, and runs every row. --archive takes packages already made (DIR holds NAME-V.manifest,
 .buildinfo and .payload.tar for each). --phase repo makes only the repository (unprivileged: pxg refuses key and
-trust directories at euid 0); --phase compose takes it from WORK and composes (as root, for owners and set-ID).
+trust directories at euid 0), and in --selftest the archive and packages before it; --phase compose takes them from
+WORK and composes (as root, for owners and set-ID). Both phases need --work, the same directory.
 
 Rows:
 - CE-repo: a test-only repository (fresh keys, file://, one targets version) publishing every package of DIR.
@@ -299,22 +300,29 @@ def main(argv):
     now = opts.get('--now', NOW)
     phase = opts.get('--phase', 'all')
     scratch = None
+    if phase != 'all' and '--work' not in opts:
+        print('CE-END fail usage: --phase needs --work')
+        return 2
     if selftest:
-        scratch = Path(tempfile.mkdtemp(prefix='composed-equivalence-'))
-        work, archive, version = scratch, scratch / 'image.cpio', SELFTEST_VERSION
-        subprocess.run([sys.executable, '-I', str(FIXTURE), str(TABLE), str(archive)], check=True)
-        (scratch / 'source.tar').write_bytes(b'fixture source\n')
-        pkgs = scratch / 'packages'
-        (scratch / 'mkpackage').mkdir()
-        pkgs.mkdir()
-        r = run([sys.executable, '-I', str(MKPACKAGE), '--archive', str(archive), '--table', str(TABLE), '--pxg', pxg,
-                 '--version', version, '--epoch', SELFTEST_EPOCH, '--container', '0' * 64,
-                 '--source', 'pax-source=%s' % (scratch / 'source.tar'), '--source', 'image-archive=%s' % archive,
-                 '--work', str(scratch / 'mkpackage'), '--out', str(pkgs)])
-        print('mkpackage: exit %d, %d packages' % (r.returncode, len(list(pkgs.glob('*.manifest')))))
+        if '--work' in opts:
+            work = Path(opts['--work'])
+        else:
+            work = scratch = Path(tempfile.mkdtemp(prefix='composed-equivalence-'))
+        archive, version, pkgs = work / 'image.cpio', SELFTEST_VERSION, work / 'packages'
+        if phase in ('all', 'repo'):
+            work.mkdir(parents=True, exist_ok=True)
+            subprocess.run([sys.executable, '-I', str(FIXTURE), str(TABLE), str(archive)], check=True)
+            (work / 'source.tar').write_bytes(b'fixture source\n')
+            (work / 'mkpackage').mkdir()
+            pkgs.mkdir()
+            r = run([sys.executable, '-I', str(MKPACKAGE), '--archive', str(archive), '--table', str(TABLE), '--pxg', pxg,
+                     '--version', version, '--epoch', SELFTEST_EPOCH, '--container', '0' * 64,
+                     '--source', 'pax-source=%s' % (work / 'source.tar'), '--source', 'image-archive=%s' % archive,
+                     '--work', str(work / 'mkpackage'), '--out', str(pkgs)])
+            print('mkpackage: exit %d, %d packages' % (r.returncode, len(list(pkgs.glob('*.manifest')))))
     else:
         work, archive, version = Path(opts['--work']), Path(opts['--archive']), opts['--version']
-        pkgs = Path(opts['--packages-dir'])
+        pkgs = Path(opts.get('--packages-dir', work / 'packages'))
     keys = work / 'keys'
     url = 'file://' + os.path.abspath(work / 'repo')
     pinned = work / 'repo' / 'metadata' / '1.root.json'
@@ -328,6 +336,10 @@ def main(argv):
             print('CE-END %s' % ('fail ' + ','.join(sorted(set(failed))) if failed else 'ok'))
             return 1 if failed else 0
 
+    if not archive.is_file() or not pinned.is_file():
+        row(False, 'CE-inputs', 'no %s or no %s: run --phase repo into the same --work first' % (archive, pinned))
+        print('CE-END fail ' + ','.join(sorted(set(failed))))
+        return 1
     arch = archive_entries(archive)
 
     empty = work / 'empty-root'
