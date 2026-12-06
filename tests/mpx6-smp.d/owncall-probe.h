@@ -87,9 +87,20 @@ static void oc_none(void) {}
 static void oc_mask_clear(void) { U z=0;oc_sigmask(2,&z,0,8); }
 static L oc_sigprocmask(void) { return oc_sigmask(0,&(U){OC_BIT},&OC->out[0],8); }
 static int oc_sigprocmask_ok(L r) { return r==0 && OC->out[0]==0 && oc_current()==OC_BIT; }
+/* sigaltstack: an alternate stack set into the hold; the old one (none: SS_DISABLE) out, the new one read back. */
+#define OC_NR_SIGALTSTACK 131
+#define OC_SS_DISABLE 2
+static unsigned char oc_altstack[8192];
+static L oc_sigaltstack(void) { U ss[3]={ (U)oc_altstack, 0, sizeof oc_altstack };return sc(OC_NR_SIGALTSTACK,ss,&OC->out[0],0); }
+static int oc_sigaltstack_ok(L r) {
+    U cur[3]={ ~0ul, ~0ul, ~0ul };
+    return r==0 && OC->out[0]==0 && OC->out[1]==OC_SS_DISABLE && OC->out[2]==0 && sc(OC_NR_SIGALTSTACK,0,cur,0)==0 &&
+           cur[0]==(U)oc_altstack && cur[1]==0 && cur[2]==sizeof oc_altstack;
+}
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
+    { "sigaltstack", 131, 1, oc_none, oc_sigaltstack, oc_sigaltstack_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
