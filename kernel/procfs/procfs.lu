@@ -157,9 +157,9 @@ extern "c" let pax_ist4_stack: *u8
 const PAGE: u64 = 4096
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 69
+pub const ENTRIES: u64 = 70
 /// No entry.
-pub const NONE: u64 = 69
+pub const NONE: u64 = 70
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -267,6 +267,11 @@ const SYSDEV: u64 = 66
 const SYSDEVBLOCK: u64 = 67
 /// `/proc/cmdline`: the kernel's command line and a newline, in `/proc`, read-only.
 pub const CMDLINE: u64 = 68
+/// pax#354: `/proc/sys/kernel/threads-max`, the system's limit on threads
+/// (proc(5)): kernel/sched's SLOTS and a newline, a fixed entry of
+/// `/proc/sys/kernel`, read-only (PAX's table is fixed, so the value cannot
+/// be set, as RLIMIT_NPROC's cannot).
+const THREADSMAX: u64 = 69
 const BDEV: u64 = 0x1800
 const CBDEV: u64 = 0x1801
 const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
@@ -343,6 +348,7 @@ const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
 const G_KCMDLINE: u64 = 38
+const G_THREADSMAX: u64 = 39 // pax#354
 
 // px55: the resource limits (uapi asm-generic/resource.h).
 const RLIMIT_STACK: u64 = 3
@@ -447,7 +453,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
-    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+    e < PIDDIR || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == THREADSMAX || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
 /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
@@ -728,6 +734,7 @@ pub fn name(e: u64) -> str {
     if e == PRINTK { return "printk" }
     if e == PTYNR { return "nr" }
     if e == PTYMAX { return "max" }
+    if e == THREADSMAX { return "threads-max" } // pax#354
     if e == SLIMITS || e == PLIMITS { return "limits" }
     if e == PROTECTED { return "protected_hardlinks" }
     if e == PROTECTED + 1 { return "protected_symlinks" }
@@ -896,7 +903,7 @@ pub fn parent(r: u64) -> u64 {
     if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE { return 0 }
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
     if e == KERNEL { return 4 } // px55
-    if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
+    if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK || e == THREADSMAX { return KERNEL } // px130: dmesg_restrict, printk; pax#354: threads-max
     if e == PTYNR || e == PTYMAX { return PTYDIR } // px111
     if e == NET { return 4 }
     if e == IPV4 { return NET }
@@ -936,6 +943,7 @@ fn gen(r: u64) -> u64 {
     if e == CORE_PATTERN { return G_CORE_PATTERN } // px55
     if e == PTYNR { return G_PTYNR } // px111
     if e == PTYMAX { return G_PTYMAX }
+    if e == THREADSMAX { return G_THREADSMAX } // pax#354
     if e == DMESG_RESTRICT { return G_DMESG } // px130
     if e == PRINTK { return G_PRINTK }
     if e == SLIMITS || e == PLIMITS { return G_LIMITS }
@@ -2691,6 +2699,9 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = put_b(base, n, 10)
     } else if g == G_PTYMAX {
         n = put_dec(base, 0, pty.PTYS)
+        n = put_b(base, n, 10)
+    } else if g == G_THREADSMAX {
+        n = put_dec(base, 0, sched.SLOTS) // pax#354: the table's own size, never a copy
         n = put_b(base, n, 10)
     } else if g == G_DMESG {
         n = put_s(base, 0, if kmsg.restricted() { "1\n" } else { "0\n" }) // px130
