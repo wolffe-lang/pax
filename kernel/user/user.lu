@@ -930,7 +930,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// The own-space calls a thread's or a process's start makes, each answered from the caller's own space and state
 /// alone: never a blanket dispatch take (tests/mpx6-smp.d/owncall.py's table).
 fn owncall_nr(nr: u64, r0: u64) -> bool {
-    nr == SYS_SIGALTSTACK
+    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION
 }
 
 /// Take and revalidate the caller's mm word before any input, output or effect; after a wait resolve the area and
@@ -947,10 +947,18 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     let a = area()
     let pml4 = paging.live()
     var r: u64 = NEG_ENOSYS
+    var notify = false
     if nr == SYS_SIGALTSTACK {
         r = signal.sigaltstack(a3, r0, a1) // a3: the frame's saved user stack pointer, a scalar read before the wait
+    } else if nr == SYS_RT_SIGACTION {
+        let (s, changed) = signal.sigaction_held(r0, a1, a2, a3)
+        r = s
+        notify = changed
     }
     sched.mm_give(w, saved)
+    if notify {
+        sched.masks_changed() // a pending signal's new action may wake another thread
+    }
     r
 }
 
@@ -2839,9 +2847,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_RT_SIGPROCMASK {
         return signal.sigprocmask(a0, a1, a2, a3)
-    }
-    if nr == SYS_RT_SIGACTION {
-        return signal.sigaction(a0, a1, a2, a3)
     }
     if nr == SYS_RT_SIGPENDING {
         return signal.sigpending(a0, a1)

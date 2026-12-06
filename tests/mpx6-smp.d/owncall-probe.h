@@ -97,10 +97,20 @@ static int oc_sigaltstack_ok(L r) {
     return r==0 && OC->out[0]==0 && OC->out[1]==OC_SS_DISABLE && OC->out[2]==0 && sc(OC_NR_SIGALTSTACK,0,cur,0)==0 &&
            cur[0]==(U)oc_altstack && cur[1]==0 && cur[2]==sizeof oc_altstack;
 }
+/* rt_sigaction: SIGUSR2 set to SIG_IGN into the hold; the old action (SIG_DFL, all four words zero) out, the new one read
+   back. */
+#define OC_SIG_IGN 1ul
+static L oc_rt_sigaction(void) { U act[4]={ OC_SIG_IGN, 0, 0, 0 };return sc6(NR_SIGACTION,SIGUSR2,(L)act,(L)&OC->out[0],8,0,0); }
+static int oc_rt_sigaction_ok(L r) {
+    U cur[4]={ ~0ul, ~0ul, ~0ul, ~0ul };
+    return r==0 && OC->out[0]==0 && OC->out[1]==0 && OC->out[2]==0 && OC->out[3]==0 && OC->out[4]==OC_GAP_CANARY &&
+           sc6(NR_SIGACTION,SIGUSR2,0,(L)cur,8,0,0)==0 && cur[0]==OC_SIG_IGN;
+}
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
     { "sigaltstack", 131, 1, oc_none, oc_sigaltstack, oc_sigaltstack_ok },
+    { "rt-sigaction", 13, 1, oc_none, oc_rt_sigaction, oc_rt_sigaction_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
