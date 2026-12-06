@@ -543,7 +543,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
  use log
  use netd
  use paging
-@@ -796,15 +797,23 @@
+@@ -797,15 +798,23 @@
      var round: u64 = 1
      while round <= ENTRY_ROUNDS {
          let (w, saved, h, g, t) = sched.mm_try(sched.self_slot())
@@ -567,7 +567,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
      sched.mm_take_last(sched.self_slot())
  }
 
-@@ -964,6 +973,7 @@
+@@ -992,6 +1001,7 @@
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -575,7 +575,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -978,7 +988,9 @@
+@@ -1006,7 +1016,9 @@
      }
      sched.mm_give(w, saved)
      if off {
