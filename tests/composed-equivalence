@@ -145,10 +145,6 @@ def root_entries(root):
         rel_dir = os.path.relpath(dirpath, root)
         for n in sorted(dirnames + filenames):
             rel = n if rel_dir == '.' else rel_dir + '/' + n
-            under = next((a for a in ADDED if rel.startswith(a + '/')), None)
-            if under:
-                counts[under] += 1
-                continue
             st = os.lstat(os.path.join(dirpath, n))
             e = {'type': kind(st.st_mode), 'perm': stat.S_IMODE(st.st_mode), 'uid': st.st_uid, 'gid': st.st_gid,
                  'size': 0, 'sha256': '', 'ino': (st.st_dev, st.st_ino), 'nlink': st.st_nlink}
@@ -159,6 +155,9 @@ def root_entries(root):
                 e['size'] = len(e['target'].encode())
             out[rel] = e
         dirnames[:] = [d for d in dirnames if (d if rel_dir == '.' else rel_dir + '/' + d) not in ADDED]
+    for a in ADDED:
+        for _dp, dn, fn in os.walk(os.path.join(root, a)):
+            counts[a] += len(dn) + len(fn)
     return out, counts
 
 
