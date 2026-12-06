@@ -21,6 +21,7 @@ import copy,pathlib,re,sys
 TABLE=(
  dict(name='sigprocmask',nr=14,route='sigprocmask',out=True),
  dict(name='sigaltstack',nr=131,route='owncall',sys=('nr == SYS_SIGALTSTACK',),call='signal.sigaltstack(a3, r0, a1)',held='signal.sigaltstack',out=True,serve='owncall_call(nr, a0, a1, word(f, W_RSP), 0)'),
+ dict(name='rt-sigaction',nr=13,route='owncall',sys=('nr == SYS_RT_SIGACTION',),call='signal.sigaction_held(r0, a1, a2, a3)',held='signal.sigaction_held',out=True,notify=True),
 )
 
 ORDER=('if size != 8','sched.mm_restart()','sigprocmask_held(how, set, oldset)','sched.set_self_sigmask(mask)','sched.mm_give(w, saved)','sched.masks_changed()')
