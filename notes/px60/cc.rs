@@ -59,4 +59,18 @@ mod tests {
                     "--defsym=wolf_trap=__wolf_rt_trap_at"].map(OsString::from);
         assert_eq!(got, want);
     }
+
+    #[test]
+    fn xlinker_passes_the_next_argument_as_it_is() {
+        let input = ["-o", "squares", "one.o", "-Wl,--sort-section=name", "-Xlinker", "-T", "-Xlinker",
+                     "/w/hot.ld", "-Xlinker", "-lpthread", "-Xlinker", "-Wl,kept", "-fuse-ld=lld"];
+        let want = ["-o", "squares", "one.o", "--sort-section=name", "-T", "/w/hot.ld", "-lpthread", "-Wl,kept"];
+        assert_eq!(translate(input.map(OsString::from)), want.map(OsString::from));
+    }
+
+    #[test]
+    fn a_trailing_xlinker_reaches_the_linker() {
+        let got = translate(["one.o", "-Xlinker"].map(OsString::from));
+        assert_eq!(got, ["one.o", "-Xlinker"].map(OsString::from));
+    }
 }
