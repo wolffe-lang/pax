@@ -1546,3 +1546,22 @@ line and guard in notes/fs-census.tsv (notes/smp-fs-scratch.md says more).
 | `block/` | the request record, the bounce frames, the table reader's disk and window, and the partitions sink; the table reader's sector frame is each disk's, eight taken at `start` |
 | `vblk/`, `nvme/`, `virtio/` | the selected disk's, controller's and device's words |
 | `boot/tree.S`, `boot/user.S` | `pax_scratch` (1 KiB × 64) and `pax_kbuf` (8 KiB × 64): 576 KiB more `.bss`, 144 frames at boot (and block's seven more sector frames) |
+
+## The thread table's limit named (pax#354)
+
+The table holds 1,024 threads (pax#361). The limit can now be read and is named where it is met.
+`/proc/sys/kernel/threads-max` reads kernel/sched's `SLOTS` itself, read-only. A clone refused for want of a slot
+says `no free thread slot (the table holds 1024)`, once a run, as RLIMIT_NPROC's refusal names its 512. A listing of
+`/proc` walks the thread table once an entry. It used to walk it once for every process before each entry, so
+listing P processes took about P² / 2 walks. Its position after a process is now the next pid, so a process that
+ends while `/proc` is read moves no other entry. tests/mpx5-slots holds all three:
+- `slots-copies`, a static row: every copy of the table's size and every field that carries a slot, from the source;
+- `slots-limit`: threads-max, the refusal's words, and exactly SLOTS less the session's own four threads made;
+- `slots-proclist`: a whole listing timed with 64, 256 and 1,000 processes alive, an entry at 1,000 within 50 times
+  the cost of one at 64.
+
+| module or file | what |
+|---|---|
+| `procfs/` | `THREADSMAX` (`/proc/sys/kernel/threads-max`, 0444, `sched.SLOTS` and a newline); `root_at(k)`: `/proc`'s fixed entries by index, then its processes by pid, the next position `F + pid + 1` |
+| `files/` | `getdents` of `/proc` itself takes `root_at`'s entry and next position |
+| `process/` | R_SLOTS reads `no free thread slot (the table holds 1024)` |
