@@ -7,6 +7,19 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The qualification guest**: boot a pinned PAX, hand it one task, get the task's result back.
+  - The boot medium: `tools/mkqual` builds, from a clean commit, an ISO of the release console kernel with a small
+    archive: pelt, a boreutils list, the pinned pxg, `poweroff`, the CA roots and a runner as pid 1. It also writes a
+    manifest naming every input and output by sha256, which `tools/qual-verify` holds the ISO to.
+  - The seed: a task enters on a read-only seed disk labelled `PAXQSEED` (`tools/qual-disk`), bound by a fresh
+    nonce. It carries data, never programs.
+  - The runner prints framed `PAXQ v1` lines, captures the task's stdout and stderr byte for byte on a results disk,
+    replays them on the serial line and powers off.
+  - `tools/qual-run` takes one guest run. `tools/qual-judge` says TASK-PASSED, TASK-FAILED or NOT-RUN with its
+    reason, so a guest that never ran the task never reads as its failure.
+  - No NIC unless a launcher grants one; the address is fixed in the image.
+  - Rows: tests/qualguest's QG rows and tests/qual-judge-selftest (docs/BOOT.md, "The qualification guest").
+
 - **The static Limine installer is built from PAX's cache**. `tools/fetch-limine` keeps the pinned Limine archive at
   PAX_CACHE/limine-<version>.tar.gz, held to boot/limine.pin's digest, and reads it again for any later stage, so it is
   downloaded once a cache; `tools/fetch-limine --archive` prints that archive and stages nothing. `tools/mklimine-static`

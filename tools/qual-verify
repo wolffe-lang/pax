@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""qual-verify — hold a qualification guest to its manifest before it boots (px191).
+
+    tools/qual-verify MANIFEST [ISO] [--paxext2 FILE]
+
+ISO defaults to the manifest's own `iso.path` beside it. Checks, each a line:
+  - the manifest is the one its `.sha256` file names, when that file is there;
+  - iso: the ISO's sha256 and bytes are the manifest's;
+  - kernel, archive, limine.conf and Limine's four files: extracted from the
+    ISO (`xorriso -osirrox on -indev ISO -extract`), each to its manifest row.
+    The CD boot image is not the pinned file in the ISO: xorriso's
+    -boot-info-table writes bytes 8 to 63. Those bytes must be that table for
+    this file, and with the manifest's pinned bytes put back the image must
+    be the pinned file;
+  - entries: the archive's every newc entry (path, mode, owner, sha256 and
+    bytes) is the manifest's list, in order;
+  - paxext2 (with --paxext2): the host's seed builder is the manifest's.
+Prints `qual-verify: ok <row>` or `qual-verify: FAIL <row>: why` for each and,
+last, `qual-verify: VERIFIED <manifest sha256>` or `qual-verify: REFUSED`.
+Exit 0 verified, 1 a mismatch, 75 when something could not be read (not run,
+never a verdict), 2 a usage error.
+"""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def digest(b):
+    return {'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}
+
+
+def boot_info_table(b, table):
+    """Why bytes 8 to 63 of a CD boot image are not the table xorriso's -boot-info-table writes, or ''.
+    The table holds the primary volume descriptor's block (16), the boot file's block, its length and the sum of
+    its 32-bit little-endian words from byte 64, then 40 zero bytes."""
+    try:
+        pinned = bytes.fromhex(table.get('pinned', ''))
+    except ValueError:
+        pinned = b''
+    if table.get('offset') != 8 or table.get('bytes') != 56 or len(pinned) != 56:
+        return 'the manifest does not give 56 pinned bytes at offset 8'
+    if len(b) < 64:
+        return 'the image is shorter than 64 bytes'
+    pvd, block, length, csum = struct.unpack_from('<IIII', b, 8)
+    tail = b[64:] + bytes(-(len(b) - 64) % 4)
+    want = sum(struct.unpack('<%dI' % (len(tail) // 4), tail)) & 0xffffffff
+    why = []
+    if pvd != 16:
+        why.append('volume descriptor block %d, not 16' % pvd)
+    if block == 0:
+        why.append('boot file block 0')
+    if length != len(b):
+        why.append('length %d, not %d' % (length, len(b)))
+    if csum != want:
+        why.append('checksum %08x, not %08x' % (csum, want))
+    if any(b[24:64]):
+        why.append('nonzero reserved bytes')
+    return '; '.join(why)
+
+
+def entries(blob):
+    rows, at = [], 0
+    while True:
+        h = blob[at:at + 110]
+        if len(h) != 110 or h[:6] != b'070701':
+            raise ValueError('not a newc archive at %d' % at)
+        f = [int(h[i:i + 8], 16) for i in range(6, 110, 8)]
+        nm = blob[at + 110:at + 110 + f[11] - 1].decode()
+        start = (at + 110 + f[11] + 3) & ~3
+        data = blob[start:start + f[6]]
+        at = (start + f[6] + 3) & ~3
+        if nm == 'TRAILER!!!':
+            return rows
+        row = {'path': '/' + nm, 'mode': '%o' % f[1], 'uid': f[2], 'gid': f[3]}
+        if f[1] & 0o170000 == 0o100000:
+            row.update(digest(data))
+        rows.append(row)
+
+
+def main(argv):
+    args, paxext2 = [], None
+    while argv:
+        a = argv.pop(0)
+        if a == '--paxext2' and argv:
+            paxext2 = argv.pop(0)
+        elif a.startswith('-'):
+            print('usage: qual-verify MANIFEST [ISO] [--paxext2 FILE]', file=sys.stderr)
+            return 2
+        else:
+            args.append(a)
+    if not 1 <= len(args) <= 2:
+        print('usage: qual-verify MANIFEST [ISO] [--paxext2 FILE]', file=sys.stderr)
+        return 2
+    mpath = Path(args[0])
+    try:
+        text = mpath.read_bytes()
+        m = json.loads(text)
+        iso = Path(args[1]) if len(args) == 2 else mpath.parent / m['iso']['path']
+        iso_bytes = iso.read_bytes()
+    except (OSError, ValueError, KeyError) as e:
+        print('qual-verify: cannot read: %s' % e)
+        print('qual-verify: REFUSED')
+        return 75
+    bad = 0
+
+    def row(name, ok, why=''):
+        nonlocal bad
+        if ok:
+            print('qual-verify: ok %s' % name)
+        else:
+            bad += 1
+            print('qual-verify: FAIL %s: %s' % (name, why))
+
+    side = Path(str(mpath) + '.sha256')
+    if side.exists():
+        want = side.read_text().split()[0]
+        row('manifest', want == hashlib.sha256(text).hexdigest(), 'the manifest is not its .sha256 file\'s')
+    got = digest(iso_bytes)
+    row('iso', got == {'sha256': m['iso']['sha256'], 'bytes': m['iso']['bytes']},
+        '%s %d bytes, the manifest says %s %d' % (got['sha256'], got['bytes'], m['iso']['sha256'], m['iso']['bytes']))
+    if shutil.which('xorriso') is None:
+        print('qual-verify: cannot read the ISO: no xorriso')
+        print('qual-verify: REFUSED')
+        return 75
+    with tempfile.TemporaryDirectory(prefix='qual-verify.') as t:
+        files = {'kernel': '/boot/pax', 'archive': '/boot/initramfs.cpio', 'limine_conf': '/boot/limine/limine.conf',
+                 'limine-bios.sys': '/boot/limine/limine-bios.sys', 'limine-bios-cd.bin': '/boot/limine/limine-bios-cd.bin',
+                 'limine-uefi-cd.bin': '/boot/limine/limine-uefi-cd.bin', 'BOOTX64.EFI': '/EFI/BOOT/BOOTX64.EFI'}
+        got_files = {}
+        for key, inside in files.items():
+            dest = Path(t) / key
+            p = subprocess.run(['xorriso', '-osirrox', 'on', '-indev', str(iso), '-extract', inside, str(dest)],
+                               capture_output=True)
+            got_files[key] = dest.read_bytes() if p.returncode == 0 and dest.is_file() else None
+    for key in files:
+        table = None
+        if key in ('kernel', 'archive', 'limine_conf'):
+            want = {'sha256': m[key]['sha256'], 'bytes': m[key]['bytes']}
+        else:
+            want = {'sha256': m['limine'][key]['sha256'], 'bytes': m['limine'][key]['bytes']}
+            table = m['limine'][key].get('boot_info_table')
+        b = got_files[key]
+        if b is not None and table is not None:
+            why = boot_info_table(b, table)
+            if why:
+                row(key, False, 'not a boot info table at 8 to 63: ' + why)
+                continue
+            b = b[:8] + bytes.fromhex(table['pinned']) + b[64:]
+        row(key, b is not None and digest(b) == want,
+            'not in the ISO' if b is None else '%s %d bytes, the manifest says %s %d' % (
+                digest(b)['sha256'], len(b), want['sha256'], want['bytes']))
+    try:
+        rows = entries(got_files['archive']) if got_files['archive'] is not None else None
+    except ValueError as e:
+        rows, why = None, str(e)
+    else:
+        why = 'the archive is not in the ISO'
+    if rows is None:
+        row('entries', False, why)
+    else:
+        same = rows == m['archive']['entries']
+        first = next((i for i, (x, y) in enumerate(zip(rows, m['archive']['entries'])) if x != y), None)
+        row('entries', same, '%d entries, the manifest lists %d; first difference at %r' % (
+            len(rows), len(m['archive']['entries']), rows[first] if first is not None else None))
+    if paxext2:
+        try:
+            got = digest(Path(paxext2).read_bytes())
+        except OSError as e:
+            print('qual-verify: cannot read %s: %s' % (paxext2, e))
+            print('qual-verify: REFUSED')
+            return 75
+        row('paxext2', got == m['host_tools']['paxext2'], 'the seed builder is not the manifest\'s')
+    if bad:
+        print('qual-verify: REFUSED')
+        return 1
+    print('qual-verify: VERIFIED %s' % hashlib.sha256(text).hexdigest())
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

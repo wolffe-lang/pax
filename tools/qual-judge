@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""qual-judge — the verdict on one qualification-guest take (px191).
+
+    tools/qual-judge --manifest GUEST.manifest.json --seed-record SEED.img.seed.json
+                     --serial SERIAL.log --meta SERIAL.log.meta [--out-image OUT.img]
+                     [--work-image WORK.img] [--out VERDICT.json]
+
+Reads the take's serial log (normalised as tools/lib.sh's serial_norm does:
+carriage returns and firmware escape sequences removed), tools/qemu-run's
+record of the run (its `cmd:` and `status:` lines), and, when given, the
+results disk and the work disk as ext2 images, read here (no host tool).
+Applies the checks below in order; the first that fails decides:
+
+  1 both `kernel: C sha256 K, N bytes` lines are the manifest's      NOT-RUN NOT-BOOTED / WRONG-KERNEL
+  2 `run 1: /bin/sh /etc/paxq/run`, then `PAXQ v1 ready C`           NOT-RUN NO-RUNNER
+  3 the seed line is this record's nonce, manifest, task and budget  NOT-RUN NOT-SEEDED / SEED-MISMATCH
+    (a `refused` line names why: no-seed, bad-nonce, seed-manifest,
+    seed-fields and task-not-script are NOT-SEEDED)
+    every PAXQ v1 line parses, carries the nonce, comes once and in
+    order (`alive` only between start and exit)                      NOT-RUN FRAMING
+  4 the disks and the network are the profile's: the seed ro, the
+    results disk rw, the work disk ext3 with a live journal when
+    asked, no NIC for net=none (a `refused` no-out, work or profile)  NOT-RUN PROFILE-BREACH
+  5 an `exit` line                                                   NOT-RUN GUEST-FAULT (a PANIC line) /
+                                                                     HOST-TIMEOUT (status 124) /
+                                                                     ABORTED (143) / NOT-FINISHED
+  6 stdout, stderr and result replayed whole and to their digests,
+    the result agreeing with the exit line, `end` with the result's
+    digest                                                           NOT-RUN FRAMING
+    `end`, then `poweroff: ACPI S5`, then QEMU status 0              NOT-RUN UNCLEAN-END
+  7 the results disk marked clean and holding the replay's bytes     NOT-RUN UNCLEAN-END / OUT-MISMATCH
+  8 the task's exit code is 0                                        TASK-FAILED code=N (exit 1)
+  9 otherwise                                                        TASK-PASSED (exit 0)
+
+Every NOT-RUN exits 3; 2 is a usage error or an unreadable input. Prints
+one line, `QUAL verdict=<class> reason=<reason|-> nonce=<nonce|-> exit=<code|->`,
+and writes the verdict as JSON with every field read.
+
+The nonce binds a log to a take; it does not defend against a task that
+forges the runner's lines (the guest is for honest programs).
+"""
+import argparse
+import base64
+import binascii
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import sys
+
+ESC = re.compile(rb'\x1b\[[0-9;?=<>]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[c78DEHM=>]')
+HEX32 = re.compile(r'[0-9a-f]{32}')
+HEX40 = re.compile(r'[0-9a-f]{40}')
+HEX64 = re.compile(r'[0-9a-f]{64}')
+NUM = re.compile(r'0|[1-9][0-9]*')
+B64 = re.compile(r'[A-Za-z0-9+/=]+')
+KERNEL = re.compile(r'kernel: ([0-9a-f]{40}) sha256 ([0-9a-f]{64}), ([0-9]+) bytes')
+NOT_SEEDED = {'no-seed', 'bad-nonce', 'seed-manifest', 'seed-fields', 'task-not-script'}
+BREACH = {'no-out', 'work', 'profile', 'seed-not-ro'}
+FILES = ('stdout', 'stderr', 'result')
+
+
+class Verdict(Exception):
+    def __init__(self, cls, reason, why):
+        super().__init__(why)
+        self.cls, self.reason, self.why = cls, reason, why
+
+
+def notrun(reason, why):
+    raise Verdict('NOT-RUN', reason, why)
+
+
+def lines_of(raw):
+    return ESC.sub(b'', raw).replace(b'\r', b'').decode('utf-8', 'replace').split('\n')
+
+
+def meta_of(path):
+    out = {}
+    for line in Path(path).read_text(errors='replace').splitlines():
+        key, sep, value = line.partition(': ')
+        if sep and key not in out:
+            out[key] = value
+    return out
+
+
+def parse(line):
+    """One PAXQ v1 line -> (kind, fields), or None when it does not parse."""
+    w = line.split(' ')
+    if len(w) < 3 or w[0] != 'PAXQ' or w[1] != 'v1':
+        return None
+    kind, a = w[2], w[3:]
+    nonce_ok = bool(a) and HEX32.fullmatch(a[0])
+    if kind == 'ready' and len(a) == 1 and HEX40.fullmatch(a[0]):
+        return kind, {'commit': a[0]}
+    if kind == 'refused' and len(a) == 2 and (a[0] == '-' or nonce_ok) and re.fullmatch(r'[a-z][a-z-]*', a[1]):
+        return kind, {'nonce': a[0], 'reason': a[1]}
+    if not nonce_ok:
+        return None
+    n = a[0]
+    if kind == 'seed' and len(a) == 4 and HEX64.fullmatch(a[1]) and HEX64.fullmatch(a[2]) and NUM.fullmatch(a[3]):
+        return kind, {'nonce': n, 'manifest': a[1], 'task': a[2], 'budget': int(a[3])}
+    if kind == 'disk' and len(a) == 3 and a[1] in ('seed', 'out', 'work') and a[2] == 'none':
+        return kind, {'nonce': n, 'role': a[1], 'disk': None}
+    if (kind == 'disk' and len(a) == 7 and a[1] in ('seed', 'out', 'work') and a[2].startswith('/dev/')
+            and re.fullmatch(r'[0-9]+:[0-9]+', a[3]) and a[4] in ('ext2', 'ext3', 'ext4')
+            and a[5] in ('ro', 'rw') and a[6].startswith('jbd2=') and len(a[6]) > 5):
+        return kind, {'nonce': n, 'role': a[1], 'disk': {'source': a[2], 'majmin': a[3], 'fstype': a[4],
+                                                         'mode': a[5], 'jbd2': a[6][5:]}}
+    if kind in ('clock', 'alive') and len(a) == 2 and NUM.fullmatch(a[1]):
+        return kind, {'nonce': n, 'value': int(a[1])}
+    if kind == 'start' and len(a) == 1:
+        return kind, {'nonce': n}
+    if kind == 'exit' and len(a) == 3 and NUM.fullmatch(a[1]) and a[2] in ('exited', 'budget'):
+        return kind, {'nonce': n, 'code': int(a[1]), 'reason': a[2]}
+    if kind == 'file' and len(a) == 4 and a[1] in FILES and NUM.fullmatch(a[2]) and HEX64.fullmatch(a[3]):
+        return kind, {'nonce': n, 'name': a[1], 'bytes': int(a[2]), 'sha256': a[3]}
+    if kind in ('file-cut', 'file-end') and len(a) == 2 and a[1] in FILES:
+        return kind, {'nonce': n, 'name': a[1]}
+    if kind == 'end' and len(a) == 2 and HEX64.fullmatch(a[1]):
+        return kind, {'nonce': n, 'sha256': a[1]}
+    return None
+
+
+# --- ext2, read-only, as the guest's results and work disks are written -----
+class Ext2:
+    def __init__(self, path):
+        self.f = open(path, 'rb')
+        sb = self.at(1024, 1024)
+        if struct.unpack_from('<H', sb, 56)[0] != 0xEF53:
+            raise ValueError('not an ext2 volume')
+        self.block = 1024 << struct.unpack_from('<I', sb, 24)[0]
+        self.first = struct.unpack_from('<I', sb, 20)[0]
+        self.ipg = struct.unpack_from('<I', sb, 40)[0]
+        self.state = struct.unpack_from('<H', sb, 58)[0]
+        rev = struct.unpack_from('<I', sb, 76)[0]
+        self.isize = struct.unpack_from('<H', sb, 88)[0] if rev >= 1 else 128
+        self.compat, self.incompat = struct.unpack_from('<II', sb, 92)
+        self.label = sb[120:136].rstrip(b'\0').decode('ascii', 'replace')
+
+    def at(self, off, n):
+        self.f.seek(off)
+        data = self.f.read(n)
+        if len(data) != n:
+            raise ValueError('short read at %d' % off)
+        return data
+
+    def inode(self, n):
+        g, i = divmod(n - 1, self.ipg)
+        gd = self.at((self.first + 1) * self.block + g * 32, 32)
+        table = struct.unpack_from('<I', gd, 8)[0]
+        return self.at(table * self.block + i * self.isize, self.isize)
+
+    def blocks(self, ino, count):
+        if struct.unpack_from('<I', ino, 32)[0] & 0x80000:
+            raise ValueError('an extent-mapped file')
+        ptrs = struct.unpack_from('<15I', ino, 40)
+        per = self.block // 4
+        out = list(ptrs[:12])
+
+        def walk(b, depth):
+            if b == 0 or len(out) >= count:
+                return
+            for p in struct.unpack_from('<%dI' % per, self.at(b * self.block, self.block)):
+                if len(out) >= count:
+                    return
+                if depth == 0:
+                    out.append(p)
+                else:
+                    walk(p, depth - 1)
+        walk(ptrs[12], 0)
+        walk(ptrs[13], 1)
+        walk(ptrs[14], 2)
+        return out[:count]
+
+    def read(self, n):
+        ino = self.inode(n)
+        size = struct.unpack_from('<I', ino, 4)[0] | (struct.unpack_from('<I', ino, 108)[0] << 32)
+        nb = (size + self.block - 1) // self.block
+        data = b''.join(bytes(self.block) if b == 0 else self.at(b * self.block, self.block)
+                        for b in self.blocks(ino, nb))
+        return ino, data[:size]
+
+    def lookup(self, path):
+        n = 2
+        for part in [p for p in path.split('/') if p]:
+            ino, data = self.read(n)
+            if struct.unpack_from('<H', ino, 0)[0] & 0xF000 != 0x4000:
+                return None
+            at, found = 0, None
+            while at + 8 <= len(data):
+                num, rec, nl = struct.unpack_from('<IHB', data, at)
+                if rec < 8:
+                    break
+                if num and data[at + 8:at + 8 + nl].decode('utf-8', 'replace') == part:
+                    found = num
+                    break
+                at += rec
+            if found is None:
+                return None
+            n = found
+        return n
+
+    def file(self, path):
+        n = self.lookup(path)
+        return None if n is None else self.read(n)[1]
+
+
+def judge(a, v):
+    manifest = json.loads(Path(a.manifest).read_text())
+    rec = json.loads(Path(a.seed_record).read_text())
+    lines = lines_of(Path(a.serial).read_bytes())
+    meta = meta_of(a.meta)
+    status = int(meta['status']) if NUM.fullmatch(meta.get('status', '')) else None
+    cmd = meta.get('cmd', '')
+    v['qemu'] = {'status': status, 'accel': meta.get('accel'), 'elapsed': meta.get('elapsed')}
+    k = manifest['kernel']
+    commit = manifest['pax_commit']
+
+    # 1: the kernel the manifest names, printed by itself, twice.
+    seen = [m.groups() for m in (KERNEL.fullmatch(x) for x in lines) if m]
+    if not seen:
+        notrun('NOT-BOOTED', 'no kernel line in the serial log')
+    v['kernel'] = {'commit': seen[0][0], 'sha256': seen[0][1], 'bytes': int(seen[0][2])}
+    want = (commit, k['sha256'], str(k['bytes']))
+    if len(seen) != 2 or any(s != want for s in seen):
+        notrun('WRONG-KERNEL', 'kernel lines %r, the manifest\'s %r twice' % (seen, want))
+
+    # 2: pid 1 is the runner, and the runner says so.
+    runs = [x for x in lines if x.startswith('run 1: ')]
+    if runs != ['run 1: /bin/sh /etc/paxq/run']:
+        notrun('NO-RUNNER', 'run lines %r' % runs)
+    events, bad = [], []
+    for i, x in enumerate(lines):
+        if x.startswith('PAXQ'):
+            p = parse(x)
+            (events.append((i, p[0], p[1])) if p else bad.append(x))
+    if not events or events[0][1] != 'ready' or events[0][2]['commit'] != commit:
+        notrun('NO-RUNNER', 'the first PAXQ v1 line is not `ready %s`' % commit)
+    v['nonce'] = rec['nonce']
+
+    # 3: the seed, then the framing.
+    rest = events[1:]
+    if not rest:
+        notrun('NOT-SEEDED', 'nothing after ready')
+    if rest[0][1] == 'refused' and rest[0][2]['reason'] in NOT_SEEDED:
+        r = rest[0][2]
+        if r['nonce'] not in ('-', rec['nonce']):
+            notrun('SEED-MISMATCH', 'refused with nonce %s, not this take\'s' % r['nonce'])
+        notrun('NOT-SEEDED', 'the runner refused: %s' % r['reason'])
+    if rest[0][1] != 'seed':
+        if any(e[1] == 'seed' for e in rest):
+            notrun('FRAMING', 'a PAXQ v1 line before the seed line')
+        notrun('NOT-SEEDED', 'no seed line')
+    s = rest[0][2]
+    v['seed'] = {'manifest': s['manifest'], 'task': s['task'], 'budget': s['budget']}
+    if (s['nonce'], s['manifest'], s['task'], s['budget']) != (rec['nonce'], rec['manifest_sha256'],
+                                                              rec['task_sha256'], rec['budget']):
+        notrun('SEED-MISMATCH', 'the seed line %r is not the record\'s' % (s,))
+    if bad:
+        notrun('FRAMING', 'a PAXQ line that does not parse: %r' % bad[0])
+    order = {'seed': 0, 'disk': 1, 'clock': 2, 'start': 3, 'alive': 4, 'exit': 5,
+             'file': 6, 'file-cut': 6, 'file-end': 6, 'end': 7, 'refused': 8, 'ready': -1}
+    once = {'seed', 'clock', 'start', 'exit', 'end'}
+    seen_kinds, disks, last = {}, {}, 0
+    for _, kind, f in rest:
+        if f.get('nonce') not in (rec['nonce'],):
+            notrun('FRAMING', '%s with another nonce (%s)' % (kind, f.get('nonce')))
+        if kind in once and kind in seen_kinds:
+            notrun('FRAMING', 'a second %s line' % kind)
+        seen_kinds[kind] = seen_kinds.get(kind, 0) + 1
+        if kind == 'disk':
+            if f['role'] in disks:
+                notrun('FRAMING', 'a second disk line for %s' % f['role'])
+            disks[f['role']] = f['disk']
+        if order[kind] < last and kind != 'refused':
+            notrun('FRAMING', '%s out of order' % kind)
+        if kind == 'alive' and ('start' not in seen_kinds or 'exit' in seen_kinds):
+            notrun('FRAMING', 'alive outside start..exit')
+        last = max(last, order[kind])
+    v['disks'] = disks
+    refused = [f for _, kind, f in rest if kind == 'refused']
+    if refused:
+        r = refused[0]['reason']
+        if r in BREACH:
+            notrun('PROFILE-BREACH', 'the runner refused: %s' % r)
+        if r == 'poweroff-returned':
+            notrun('UNCLEAN-END', 'poweroff returned to the runner')
+        notrun('FRAMING', 'a refused line after the seed: %s' % r)
+
+    # 4: the profile.
+    prof = dict(x.split('=', 1) for x in rec['profile'].split())
+    for role, mode in (('seed', 'ro'), ('out', 'rw')):
+        d = disks.get(role)
+        if not d or d['mode'] != mode:
+            notrun('PROFILE-BREACH', 'the %s disk is %r, not %s' % (role, d, mode))
+    if prof.get('work') == 'ext3':
+        d = disks.get('work')
+        if not d or d['fstype'] != 'ext3' or d['mode'] != 'rw' or d['jbd2'] == 'none':
+            notrun('PROFILE-BREACH', 'work=ext3 asked, the work disk is %r' % (d,))
+    if prof.get('net') == 'none':
+        nolink = any(x.startswith('net: no virtio network device among ') and x.endswith('; the network is off')
+                     for x in lines)
+        if not nolink or '-netdev' in cmd or '-nic none' not in cmd:
+            notrun('PROFILE-BREACH', 'net=none, but the guest or QEMU had a network device')
+    elif prof.get('net') == 'granted':
+        if cmd.count('-netdev') != 1 or re.search(r'-netdev user\b|-nic user\b', cmd):
+            notrun('PROFILE-BREACH', 'net=granted needs exactly one non-user netdev')
+    else:
+        notrun('PROFILE-BREACH', 'an unknown profile %r' % rec['profile'])
+    clock = [f['value'] for _, kind, f in rest if kind == 'clock']
+    v['clock'] = clock[0] if clock else None
+
+    # 5: the task ended.
+    ex = [f for _, kind, f in rest if kind == 'exit']
+    if not ex:
+        if any(x.startswith('PANIC') for x in lines):
+            notrun('GUEST-FAULT', 'a PANIC line and no exit line')
+        if status == 124:
+            notrun('HOST-TIMEOUT', 'the host deadline ended the take before the exit line')
+        if status == 143:
+            notrun('ABORTED', 'the take was stopped (TERM) before the exit line')
+        notrun('NOT-FINISHED', 'no exit line (QEMU status %s)' % status)
+    v['code'], v['exit_reason'] = ex[0]['code'], ex[0]['reason']
+
+    # 6: the replay, the result, the end and the power-off.
+    data, info, cur, cut = {}, {}, None, set()
+    for i, x in enumerate(lines):
+        p = parse(x) if x.startswith('PAXQ') else None
+        if p and p[0] == 'file':
+            if cur is not None or p[1]['name'] in info:
+                notrun('FRAMING', 'file %s opened inside another or twice' % p[1]['name'])
+            cur = p[1]['name']
+            info[cur], data[cur] = p[1], []
+        elif p and p[0] == 'file-cut' and p[1]['name'] == cur:
+            cut.add(cur)
+        elif p and p[0] == 'file-end':
+            if p[1]['name'] != cur:
+                notrun('FRAMING', 'file-end %s outside its file' % p[1]['name'])
+            cur = None
+        elif cur is not None and B64.fullmatch(x):
+            data[cur].append(x)
+    if cur is not None or list(info) != list(FILES):
+        notrun('FRAMING', 'the replay is %r, not stdout, stderr and result whole' % list(info))
+    bodies = {}
+    for name in FILES:
+        if name in cut:
+            if name == 'result' or data[name]:
+                notrun('FRAMING', '%s cut but carries lines' % name)
+            continue
+        try:
+            body = base64.b64decode(''.join(data[name]), validate=True)
+        except (binascii.Error, ValueError):
+            notrun('FRAMING', '%s is not base64' % name)
+        if len(body) != info[name]['bytes'] or hashlib.sha256(body).hexdigest() != info[name]['sha256']:
+            notrun('FRAMING', '%s decodes to %d bytes %s, not %d %s' % (
+                name, len(body), hashlib.sha256(body).hexdigest(), info[name]['bytes'], info[name]['sha256']))
+        bodies[name] = body
+    for name in ('stdout', 'stderr'):
+        v[name] = {'bytes': info[name]['bytes'], 'sha256': info[name]['sha256'], 'cut': name in cut}
+    res = {}
+    for line in bodies['result'].decode('utf-8', 'replace').splitlines():
+        key, _, value = line.partition('=')
+        res[key] = value
+    want = {'nonce': rec['nonce'], 'manifest': rec['manifest_sha256'], 'task': rec['task_sha256'],
+            'budget': str(rec['budget']), 'exit': str(v['code']), 'reason': v['exit_reason'],
+            'stdout': '%d %s' % (info['stdout']['bytes'], info['stdout']['sha256']),
+            'stderr': '%d %s' % (info['stderr']['bytes'], info['stderr']['sha256'])}
+    for key, value in want.items():
+        if res.get(key) != value:
+            notrun('FRAMING', 'the result says %s=%r, the take %r' % (key, res.get(key), value))
+    v['result_sha256'] = info['result']['sha256']
+    end = [(i, f) for i, kind, f in rest if kind == 'end']
+    if not end:
+        notrun('UNCLEAN-END', 'no end line')
+    if end[0][1]['sha256'] != info['result']['sha256']:
+        notrun('FRAMING', 'the end line names another result')
+    if not any(x.startswith('poweroff: ACPI S5 ') for x in lines[end[0][0]:]):
+        notrun('UNCLEAN-END', 'no poweroff: ACPI S5 line after the end')
+    if status != 0:
+        notrun('UNCLEAN-END', 'QEMU status %s after the end, not 0' % status)
+
+    # 7: the disks after the end.
+    if a.out_image:
+        img = Ext2(a.out_image)
+        o = {'label': img.label, 'clean': bool(img.state & 1)}
+        o['files_equal'] = True
+        for name in FILES:
+            got = img.file('/paxq/' + name)
+            if got is None or hashlib.sha256(got).hexdigest() != info[name]['sha256'] \
+                    or (name in bodies and got != bodies[name]):
+                o['files_equal'] = False
+        v['out_image'] = o
+        if not o['clean']:
+            notrun('UNCLEAN-END', 'the results disk is not marked clean')
+        if not o['files_equal']:
+            notrun('OUT-MISMATCH', 'the results disk does not hold the replay\'s bytes')
+    if a.work_image:
+        img = Ext2(a.work_image)
+        v['work_image'] = {'label': img.label, 'clean': bool(img.state & 1),
+                           'has_journal': bool(img.compat & 4), 'needs_recovery': bool(img.incompat & 4)}
+
+    # 8, 9: the task's own verdict.
+    if v['code'] != 0:
+        raise Verdict('TASK-FAILED', '-', 'the task exited %d (%s)' % (v['code'], v['exit_reason']))
+    raise Verdict('TASK-PASSED', '-', 'the task exited 0')
+
+
+def main():
+    p = argparse.ArgumentParser(description='The verdict on one qualification-guest take.')
+    p.add_argument('--manifest', required=True)
+    p.add_argument('--seed-record', required=True)
+    p.add_argument('--serial', required=True)
+    p.add_argument('--meta', required=True)
+    p.add_argument('--out-image')
+    p.add_argument('--work-image')
+    p.add_argument('--out')
+    a = p.parse_args()
+    v = {'schema': 'pax-qual-verdict/1'}
+    try:
+        judge(a, v)
+    except Verdict as e:
+        v.update({'class': e.cls, 'reason': e.reason, 'why': e.why})
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print('qual-judge: unreadable input: %s' % e, file=sys.stderr)
+        return 2
+    status = {'TASK-PASSED': 0, 'TASK-FAILED': 1}.get(v['class'], 3)
+    v['judge_exit'] = status
+    if a.out:
+        Path(a.out).write_text(json.dumps(v, indent=1, sort_keys=True) + '\n')
+    print('QUAL verdict=%s reason=%s nonce=%s exit=%s' % (v['class'], v['reason'], v.get('nonce', '-'),
+                                                         v.get('code', '-')))
+    print('qual-judge: %s' % v['why'], file=sys.stderr)
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main())

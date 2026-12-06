@@ -585,6 +585,28 @@ docs/CENSUS.md                  census
 # FS-CENSUS reads its table from notes/ (tests/mpx6-smp.d/fs-census.py)
 notes/fs-census.tsv             mpx6-smp
 
+# px191: the qualification guest (tests/qualguest). The suite, its own
+# directory, the tools it names (mkqual, qual-*) and user/qual are derived;
+# these are what the guest builds or boots beyond them.
+tests/qual-judge-selftest*      qualguest
+kernel/kmain_console.lu         qualguest
+kernel/fstab/*                  qualguest
+kernel/power/*                  qualguest
+user/pxg.pin                    qualguest
+tools/mkpxg                     qualguest
+user/roots.pin                  qualguest
+tools/mkroots                   qualguest
+user/elf/reboot.S               qualguest
+tools/mkdiskprobe               qualguest
+user/disktools/*                qualguest
+tools/mkdisktools               qualguest
+tools/mkzone                    qualguest
+user/pelt.pin                   qualguest
+tools/mkpelt                    qualguest
+user/boreutils.pin              qualguest
+tools/mkboreutils               qualguest
+boot/limine-initramfs-quiet.conf qualguest
+
 # --- prose no test reads ----------------------------------------------------------
 notes/*                         NONE
 *.md                            NONE

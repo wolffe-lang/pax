@@ -7218,6 +7218,60 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  qualguest:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'qualguest')
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_REQUIRE_UEFI: "1"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make git
+          qemu-system-x86_64 --version
+          xorriso -version 2>&1 | head -n 1
+          python3 --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: qualguest-${{ hashFiles('boot/limine.pin') }}
+
+      - name: the judge says no, by class (no QEMU)
+        run: tests/qual-judge-selftest
+
+      - name: the qualification guest, built twice, and its rows, the plan's legs
+        run: tests/qualguest $PAX_LEGS
+
+      - name: keep the guest, its manifest and every take
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-qualguest
+          path: |
+            build/qualguest/a/pax-qual-*.iso
+            build/qualguest/a/pax-qual-*.manifest.json*
+            build/qualguest/a/host/paxext2
+            build/qualguest/*.log
+            build/qualguest/takes/*.out
+            build/qualguest/takes/*.status
+            build/qualguest/takes/*/serial.log*
+            build/qualguest/takes/*/*.json
+            build/qualguest/takes/*/*.log
+            build/qualguest/takes/*/*.txt
+            build/qualguest/probe/serial.log*
+          retention-days: 30
+          if-no-files-found: error
+
   tier:
     name: tier ${{ needs.plan.outputs.tier || 'unplanned' }}
     if: ${{ !cancelled() }}
@@ -7310,6 +7364,7 @@ jobs:
       - mpx6-entropy
       - mpx6-firmware
       - mpx6-smp
+      - qualguest
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # It reads; the one job that may write issues is the nightly's, below.

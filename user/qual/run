@@ -1,0 +1,156 @@
+# /etc/paxq/run — pid 1 of the qualification guest (user/qual/run; the
+# image's /etc/pax-run is `/bin/sh /etc/paxq/run`). It runs one task from the
+# seed disk and tells the host, on the console, what became of it, every line
+# `PAXQ v1 …` with the take's nonce (tools/qual-judge reads them):
+#
+#   ready <commit>                                  this image's pax commit
+#   seed <nonce> <manifest> <task> <budget>         the seed checked by its own MANIFEST
+#   disk <nonce> <role> <dev> <maj:min> <fs> <ro|rw> jbd2=<name-8|none>   (or `<role> none`)
+#   clock <nonce> <seconds since the epoch>
+#   start <nonce>
+#   alive <nonce> <seconds>                         every 30 s while the task runs
+#   exit <nonce> <code> <exited|budget>
+#   file <nonce> <stdout|stderr|result> <bytes> <sha256>, its base64 lines
+#       (or `file-cut <nonce> <name>` past 1 MiB), `file-end <nonce> <name>`
+#   end <nonce> <the result's sha256>
+#   refused <nonce|-> <why>                         and nothing more: the take did not run
+#
+# then writes the disks and powers the machine off. The seed carries data,
+# never programs: the task is read by this image's /bin/sh, and a task that
+# is an ELF is refused. The task runs with an empty environment but PATH,
+# HOME (a fresh directory), SHELL=/bin/sh, TZ=UTC and LC_ALL=C, in that
+# HOME, its stdin /dev/null, its stdout and stderr on the results disk, under
+# `timeout -k 5 <budget>`.
+. /etc/paxq/lib
+N=-
+O=/out/paxq
+
+finish() { # never returns
+    sync
+    /bin/poweroff
+    say refused "$N" poweroff-returned
+    exit 1
+}
+refuse() {
+    say refused "$N" "$1"
+    finish
+}
+# mnt PATH: the mount at PATH from /proc/self/mountinfo (M_SRC M_MAJMIN M_FS M_MODE), or status 1.
+mnt() {
+    want=$1
+    M_SRC= M_MAJMIN= M_FS= M_MODE=
+    while read -r _id _parent majmin _root point opts rest; do
+        [ "$point" = "$want" ] || continue
+        set -- $rest
+        while [ $# -gt 0 ] && [ "$1" != - ]; do shift; done
+        [ $# -ge 3 ] || return 1
+        M_FS=$2 M_SRC=$3 M_MAJMIN=$majmin
+        case $opts in ro|ro,*) M_MODE=ro ;; *) M_MODE=rw ;; esac
+        case $M_SRC in /dev/*) return 0 ;; esac
+        return 1
+    done < /proc/self/mountinfo
+    return 1
+}
+disk() { # ROLE PATH
+    if mnt "$2"; then
+        j=none
+        [ -d "/proc/fs/jbd2/${M_SRC#/dev/}-8" ] && j=${M_SRC#/dev/}-8
+        say disk "$N" "$1" "$M_SRC" "$M_MAJMIN" "$M_FS" "$M_MODE" "jbd2=$j"
+    else
+        say disk "$N" "$1" none
+    fi
+}
+sum() {
+    s=$(sha256sum "$1") || return 1
+    printf '%s' "${s%% *}"
+}
+replay() { # NAME
+    f=$O/$1
+    b=$(stat -c %s "$f")
+    say file "$N" "$1" "$b" "$(sum "$f")"
+    if [ "$b" -le 1048576 ]; then
+        base64 < "$f"
+    else
+        say file-cut "$N" "$1"
+    fi
+    say file-end "$N" "$1"
+}
+
+read -r _pax C _protocol < /etc/paxq/identity
+say ready "$C"
+
+# The seed: mounted from a disk, its nonce, then its own MANIFEST.
+mnt /seed || refuse no-seed
+[ -f /seed/paxq/nonce ] || refuse no-seed
+read -r n < /seed/paxq/nonce
+case $n in '' | *[!0-9a-f]*) refuse bad-nonce ;; esac
+[ "${#n}" -eq 32 ] || refuse bad-nonce
+N=$n
+cd /seed/paxq || refuse seed-fields
+sha256sum -c MANIFEST > /dev/null 2>&1 || refuse seed-manifest
+for want in nonce task budget profile; do
+    listed=0
+    while read -r _s path; do [ "$path" = "$want" ] && listed=1; done < MANIFEST
+    [ "$listed" = 1 ] || refuse seed-fields
+done
+magic=$(head -c 4 task | od -An -tx1 | tr -d ' \n')
+[ "$magic" = 7f454c46 ] && refuse task-not-script
+read -r B < budget
+case $B in '' | *[!0-9]*) refuse seed-fields ;; esac
+[ "$B" -ge 1 ] && [ "$B" -le 86400 ] || refuse seed-fields
+read -r P < profile
+case " $P " in *' work=ext3 '*) W=ext3 ;; *' work=none '*) W=none ;; *) refuse seed-fields ;; esac
+case " $P " in *' net=none '* | *' net=granted '*) ;; *) refuse seed-fields ;; esac
+MS=$(sum MANIFEST)
+TS=$(sum task)
+say seed "$N" "$MS" "$TS" "$B"
+
+# The disks, as the guest sees them, then the profile held to them.
+disk seed /seed
+disk out /out
+disk work /work
+mnt /seed && [ "$M_MODE" = ro ] || refuse seed-not-ro
+mnt /out && [ "$M_MODE" = rw ] || refuse no-out
+if [ "$W" = ext3 ]; then
+    mnt /work && [ "$M_FS" = ext3 ] && [ "$M_MODE" = rw ] && [ -d "/proc/fs/jbd2/${M_SRC#/dev/}-8" ] || refuse work
+fi
+mkdir -p "$O" || refuse no-out
+H=/tmp/paxq/home
+mkdir -p "$H" || refuse profile
+
+# The task.
+say clock "$N" "$(date +%s)"
+say start "$N"
+(
+    s=0
+    while :; do
+        sleep 30
+        s=$((s + 30))
+        say alive "$N" "$s"
+    done
+) &
+hb=$!
+t0=$(date +%s)
+cd "$H" || refuse profile
+/bin/env -i PATH=/bin HOME="$H" SHELL=/bin/sh TZ=UTC LC_ALL=C \
+    /bin/timeout -k 5 "$B" /bin/sh /seed/paxq/task < /dev/null > "$O/stdout" 2> "$O/stderr"
+code=$?
+t1=$(date +%s)
+kill "$hb" 2> /dev/null
+wait "$hb" 2> /dev/null
+reason=exited
+[ "$code" = 124 ] && [ $((t1 - t0)) -ge "$B" ] && reason=budget
+
+# The result, the replay, the end.
+{
+    printf 'nonce=%s\nmanifest=%s\ntask=%s\nbudget=%s\n' "$N" "$MS" "$TS" "$B"
+    printf 'clock_start=%s\nclock_end=%s\nexit=%s\nreason=%s\n' "$t0" "$t1" "$code" "$reason"
+    printf 'stdout=%s %s\n' "$(stat -c %s "$O/stdout")" "$(sum "$O/stdout")"
+    printf 'stderr=%s %s\n' "$(stat -c %s "$O/stderr")" "$(sum "$O/stderr")"
+} > "$O/result"
+say exit "$N" "$code" "$reason"
+replay stdout
+replay stderr
+replay result
+say end "$N" "$(sum "$O/result")"
+finish

@@ -1,0 +1,9 @@
+# /etc/fstab of the qualification guest (user/qual/fstab), read by the kernel
+# before the first program (kernel/fstab). Each disk is found by its label,
+# whatever virtio slot QEMU gave it, and is left alone when it is not there:
+#   PAXQSEED  the task, its data and its manifest (tools/qual-disk seed), read-only;
+#   PAXQOUT   the results disk (tools/qual-disk out), written through;
+#   PAXQWORK  the work disk (tools/qual-disk work), ext3: an ext2 volume is refused.
+LABEL=PAXQSEED	/seed	ext2	ro,nofail	0	0
+LABEL=PAXQOUT	/out	ext2	rw,sync,nofail	0	0
+LABEL=PAXQWORK	/work	ext3	rw,nofail	0	0

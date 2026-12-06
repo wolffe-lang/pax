@@ -1,0 +1,9 @@
+# QG-one-write's probe: the runner's own `say`, three lines of 20, 271 and 2063 bytes, under bin/writes.
+. /etc/paxq/lib
+x=0123456789abcdef
+x=$x$x$x$x
+x=$x$x$x$x
+y=$x$x$x$x$x$x$x$x
+say probe short
+say probe "$x"
+say probe "$y"
