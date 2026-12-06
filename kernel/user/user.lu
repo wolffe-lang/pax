@@ -930,7 +930,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// The own-space calls a thread's or a process's start makes, each answered from the caller's own space and state
 /// alone: never a blanket dispatch take (tests/mpx6-smp.d/owncall.py's table).
 fn owncall_nr(nr: u64, r0: u64) -> bool {
-    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION
+    nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION || nr == SYS_READLINK || nr == SYS_READLINKAT
 }
 
 /// Take and revalidate the caller's mm word before any input, output or effect; after a wait resolve the area and
@@ -954,6 +954,10 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         let (s, changed) = signal.sigaction_held(r0, a1, a2, a3)
         r = s
         notify = changed
+    } else if nr == SYS_READLINK {
+        r = files.readlinkat(a, pml4, AT_FDCWD, r0, a1, a2) // px26: the path read after the wait; tree work under the kernel lock
+    } else if nr == SYS_READLINKAT {
+        r = files.readlinkat(a, pml4, int32(r0), a1, a2, a3)
     }
     sched.mm_give(w, saved)
     if notify {
@@ -2742,12 +2746,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_FCHDIR {
         return files.fchdir(a, a0)
-    }
-    if nr == SYS_READLINKAT {
-        return files.readlinkat(a, pml4, a0, a1, a2, a3)
-    }
-    if nr == SYS_READLINK {
-        return files.readlinkat(a, pml4, AT_FDCWD, a0, a1, a2) // px26
     }
     if nr == SYS_SENDFILE {
         return files.sendfile(a, pml4, a0, int32(a1), a2, a3) // px26
