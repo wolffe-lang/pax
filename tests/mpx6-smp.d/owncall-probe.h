@@ -106,11 +106,27 @@ static int oc_rt_sigaction_ok(L r) {
     return r==0 && OC->out[0]==0 && OC->out[1]==0 && OC->out[2]==0 && OC->out[3]==0 && OC->out[4]==OC_GAP_CANARY &&
            sc6(NR_SIGACTION,SIGUSR2,0,(L)cur,8,0,0)==0 && cur[0]==OC_SIG_IGN;
 }
+/* readlink and readlinkat: /proc/self/exe's text (the probe's own path, thirteen bytes, no NUL) out; the bytes past it
+   untouched. */
+#define OC_NR_READLINK 89
+#define OC_NR_READLINKAT 267
+#define OC_AT_FDCWD (-100L)
+static const char oc_exe[]="/bin/smpprobe";
+static L oc_readlink(void) { return sc(OC_NR_READLINK,"/proc/self/exe",OC->out,8*OC_OUT); }
+static L oc_readlinkat(void) { return sc6(OC_NR_READLINKAT,OC_AT_FDCWD,(L)"/proc/self/exe",(L)OC->out,8*OC_OUT,0,0); }
+static int oc_exe_ok(L r) {
+    const volatile unsigned char *b=(const volatile unsigned char *)OC->out;
+    if(r!=(L)(sizeof oc_exe-1)) return 0;
+    for(U j=0;j<sizeof oc_exe-1;j++) if(b[j]!=(unsigned char)oc_exe[j]) return 0;
+    return OC->out[2]==OC_GAP_CANARY;
+}
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
     { "sigaltstack", 131, 1, oc_none, oc_sigaltstack, oc_sigaltstack_ok },
     { "rt-sigaction", 13, 1, oc_none, oc_rt_sigaction, oc_rt_sigaction_ok },
+    { "readlink", 89, 1, oc_none, oc_readlink, oc_exe_ok },
+    { "readlinkat", 267, 1, oc_none, oc_readlinkat, oc_exe_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
