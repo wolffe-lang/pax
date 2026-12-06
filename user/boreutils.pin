@@ -72,7 +72,10 @@ BORE_REPO=https://github.com/wolffe-lang/boreutils
 # px97 (2026-11-04): boreutils trunk ff5396a, 7 commits after it: its own
 # toolchain to wolf 0.2.36 (pin 5adf3d9) / lupin 0.1.58 / wolf-std 78b9d3cb,
 # and CI; no utility's source moved, 107 utilities as before.
-BORE_REV=ff5396aded1ea37a3dbd321c2c625d30359a8e19
+# 2026-12-05: the v0.1.1 release (tag object 6b5b5476), with its own pins wolf 0.2.43, lupin 0.1.63 and
+# wolf-std 20e8daba; 107 utilities as before. The package repository's boreutils is built from this same pin
+# with this builder and distribution-root's strip, so the image and the package can carry the same bytes.
+BORE_REV=91c06d137643b429a65c2bcbbbfbc2db9d9727dd
 
-# Codeload source archive sha256 at BORE_REV, read twice (px97).
-BORE_SOURCE_SHA256=30d5ccc08e9a8a2e023a99ae3c88fcf5d8b9cdbcf7a427d9ed4df4e4547cc936
+# Codeload source archive sha256 at BORE_REV, read twice.
+BORE_SOURCE_SHA256=ba4dfeebf9e5059d30ec38a66ea659536b0adfe0689252d9712d2848a0256127
