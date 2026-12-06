@@ -24,6 +24,7 @@ TABLE=(
  dict(name='rt-sigaction',nr=13,route='owncall',sys=('nr == SYS_RT_SIGACTION',),call='signal.sigaction_held(r0, a1, a2, a3)',held='signal.sigaction_held',out=True,notify=True),
  dict(name='readlink',nr=89,route='owncall',sys=('nr == SYS_READLINK',),call='files.readlinkat(a, pml4, AT_FDCWD, r0, a1, a2)',held='files.readlinkat',out=True),
  dict(name='readlinkat',nr=267,route='owncall',sys=('nr == SYS_READLINKAT',),call='files.readlinkat(a, pml4, int32(r0), a1, a2, a3)',held='files.readlinkat',out=True),
+ dict(name='getcwd',nr=79,route='owncall',sys=('nr == SYS_GETCWD',),call='files.getcwd(a, pml4, r0, a1)',held='files.getcwd',out=True),
 )
 
 ORDER=('if size != 8','sched.mm_restart()','sigprocmask_held(how, set, oldset)','sched.set_self_sigmask(mask)','sched.mm_give(w, saved)','sched.masks_changed()')
