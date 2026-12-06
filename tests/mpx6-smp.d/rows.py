@@ -361,7 +361,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
-        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-SIGMASK-COPY', 'MM-SIGMASK-OFFLOCK', 'MEM-SIGMASK-ENDED']
+        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -369,7 +369,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'sigmask'))
+                                                  'vforkexec', 'execspace', 'owncall'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1689,13 +1689,13 @@ elif a.kind == 'stop-late':
                        f' (Linux tells nothing): {s}')
     info.append('; '.join(cont))
     say('SMP-STOP-CONT', why, info)
-elif a.kind == 'sigmask':
+elif a.kind == 'owncall':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
-    evidence=runpy.run_path(str(pathlib.Path(__file__).with_name('sigmask-runtime.py')))['evaluate'](text,N)
-    if a.halted==0:evidence['MEM-SIGMASK-COPY'].append('guest boot exceeded its bound')
+    evidence=runpy.run_path(str(pathlib.Path(__file__).with_name('owncall-runtime.py')))['evaluate'](text,N)
+    if a.halted==0:evidence['MEM-OWNCALL-COPY'].append('guest boot exceeded its bound')
     for row,why in evidence.items():
-        if why is None:not_asked([row], 'small CPU count: no forced shared-mm sigmask claim')
-        else:say(row,why,['fresh mask semantics, actual pre-effect wait, raw restart counters and killed-caller canary'])
+        if why is None:not_asked([row], 'small CPU count: no forced shared-mm own-space call claim')
+        else:say(row,why,['each table call: its result and effect, its pre-effect wait by its own key, raw restart counters, ended in place by its group'])
 elif a.kind == 'execspace':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     evidence = runpy.run_path(str(pathlib.Path(__file__).with_name('exec-runtime.py')))['evaluate'](text, N)
@@ -3050,7 +3050,7 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'sigmask'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
