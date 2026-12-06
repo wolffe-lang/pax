@@ -87,7 +87,10 @@ def expected(cols, rows):
         e[('owner-exits', k)] = click_bytes(0, HERE) if v else b''
     for k, v in enumerate([False, True, False, True]):
         e[('owner-background', k)] = click_bytes(0, HERE) if v else b''
-    e[('alt-arrows', 0)] = b'\x1b[1;3D\x1b[1;3C\x1b[[A\x1b[[B\x1b[[C\x1b[[D\x1b[[E'
+    e[('alt-arrows', 0)] = (b'\x1b[1;3D\x1b[1;3C\x1b[[A\x1b[[B\x1b[[C\x1b[[D\x1b[[E'
+                            + b'\x1b[1;3A\x1b[1;3B\x1b[1;7A\x1b[1;7B'
+                            + b'\x1b[1;3D\x1b[1;3C\x1b[1;3A\x1b[1;3B'
+                            + b'\x1b[1;7A\x1b[1;7B\x1b[Z\x1b[Z\x09')
     e[('alt-arrows-ps2', 0)] = e[('alt-arrows', 0)]
     for k, letters in enumerate(('abcd', 'efgh')):
         a, b, c, d = (x.encode() for x in letters)
@@ -460,6 +463,18 @@ def run(args):
                     hold('alt', False)
                     for name in ('f1', 'f2', 'f3', 'f4', 'f5'):
                         tap(name)
+                    hold('alt', True)
+                    tap('up'); tap('down')
+                    hold('ctrl', True); tap('up'); tap('down')
+                    hold('ctrl', False); hold('alt', False)
+                    hold('alt_r', True)
+                    for name in ('left', 'right', 'up', 'down'):
+                        tap(name)
+                    hold('ctrl_r', True); tap('up'); tap('down')
+                    hold('ctrl_r', False); hold('alt_r', False)
+                    for modifier in ('shift', 'shift_r'):
+                        hold(modifier, True); tap('tab'); hold(modifier, False)
+                    tap('tab')
                 elif label == 'keys-interleaved':
                     # Step 0 on the USB keyboard, 20 ms apart (QEMU polls it,
                     # so closer keys may reach the guest after a later
