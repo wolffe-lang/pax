@@ -131,6 +131,11 @@ static int oc_getcwd_ok(L r) {
     for(L j=0;j<r;j++) if(b[j]!=oc_cwd[j]) return 0;
     return OC->out[(r+7)/8]==OC_GAP_CANARY;
 }
+/* sched_getaffinity: eight bytes, the processors that run threads (as the parent read it before any round, CPU 0's bit
+   set) out; the word past it untouched. */
+static U oc_aff;
+static L oc_getaffinity(void) { return sc(NR_GETAFFINITY,0,8,OC->out); }
+static int oc_getaffinity_ok(L r) { return r==8 && (oc_aff&1) && OC->out[0]==oc_aff && OC->out[1]==OC_GAP_CANARY; }
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
@@ -139,6 +144,7 @@ static const struct oc_call OC_CALLS[] = {
     { "readlink", 89, 1, oc_none, oc_readlink, oc_exe_ok },
     { "readlinkat", 267, 1, oc_none, oc_readlinkat, oc_exe_ok },
     { "getcwd", 79, 1, oc_none, oc_getcwd, oc_getcwd_ok },
+    { "sched-getaffinity", 204, 1, oc_none, oc_getaffinity, oc_getaffinity_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
@@ -196,6 +202,7 @@ static void row_owncall(void) {
     OC=shared_page();if(failed_ret((L)OC)) { say("FAIL owncall shared page");return; }
     oc_validation();
     oc_cwd_n=sc(OC_NR_GETCWD,oc_cwd,sizeof oc_cwd,0); /* getcwd's expected text, read once outside every round */
+    if(sc(NR_GETAFFINITY,0,8,&oc_aff)!=8) oc_aff=0; /* and sched_getaffinity's mask */
     for(int i=0;i<OC_N;i++) oc_plain(i);
     if(started_cpus<4) { struct ln l;l.n=0;ls(&l,"SMP-OWNCALL forced not-asked cpus ");ld(&l,started_cpus);le(&l); }
     else {
