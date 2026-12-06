@@ -136,6 +136,30 @@ static int oc_getcwd_ok(L r) {
 static U oc_aff;
 static L oc_getaffinity(void) { return sc(NR_GETAFFINITY,0,8,OC->out); }
 static int oc_getaffinity_ok(L r) { return r==8 && (oc_aff&1) && OC->out[0]==oc_aff && OC->out[1]==OC_GAP_CANARY; }
+/* prctl's names: PR_SET_NAME sets the thread's name into the hold (no output; read back afterwards); PR_GET_NAME writes a
+   name set before the hold, NUL-padded to sixteen bytes; the word past it untouched. */
+#define OC_NR_PRCTL 157
+#define OC_PR_SET_NAME 15
+#define OC_PR_GET_NAME 16
+static int oc_name_is(const char *want) {
+    U got[2]={ ~0ul, ~0ul };
+    if(sc(OC_NR_PRCTL,OC_PR_GET_NAME,got,0)!=0) return 0;
+    const unsigned char *b=(const unsigned char *)got;U j=0;
+    for(;want[j];j++) if(b[j]!=(unsigned char)want[j]) return 0;
+    for(;j<16;j++) if(b[j]!=0) return 0;
+    return 1;
+}
+static L oc_set_name(void) { return sc(OC_NR_PRCTL,OC_PR_SET_NAME,"oc-set-name",0); }
+static int oc_set_name_ok(L r) { return r==0 && oc_name_is("oc-set-name"); }
+static void oc_pre_get_name(void) { sc(OC_NR_PRCTL,OC_PR_SET_NAME,"oc-get-name",0); }
+static L oc_get_name(void) { return sc(OC_NR_PRCTL,OC_PR_GET_NAME,OC->out,0); }
+static int oc_get_name_ok(L r) {
+    static const char want[16]="oc-get-name";
+    const volatile unsigned char *b=(const volatile unsigned char *)OC->out;
+    if(r!=0) return 0;
+    for(int j=0;j<16;j++) if(b[j]!=(unsigned char)want[j]) return 0;
+    return OC->out[2]==OC_GAP_CANARY;
+}
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
@@ -145,6 +169,8 @@ static const struct oc_call OC_CALLS[] = {
     { "readlinkat", 267, 1, oc_none, oc_readlinkat, oc_exe_ok },
     { "getcwd", 79, 1, oc_none, oc_getcwd, oc_getcwd_ok },
     { "sched-getaffinity", 204, 1, oc_none, oc_getaffinity, oc_getaffinity_ok },
+    { "prctl-set-name", 157, 0, oc_none, oc_set_name, oc_set_name_ok },
+    { "prctl-get-name", 157, 1, oc_pre_get_name, oc_get_name, oc_get_name_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
