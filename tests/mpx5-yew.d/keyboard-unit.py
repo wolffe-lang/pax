@@ -56,12 +56,27 @@ def source():
              ('ctrl-shift-tab', [0x1d, 0x2a], 9, 1),
              ('alt-shift-tab', [0x38, 0x2a], 0, 0),
              ('altgr-shift-tab', [0x138, 0x2a], 9, 1)]
+    cases = [(name, modifiers, 15, expected, length)
+             for name, modifiers, expected, length in cases]
+    for direction, code, final in [('up', 0x148, 'A'), ('down', 0x150, 'B'),
+                                   ('right', 0x14d, 'C'), ('left', 0x14b, 'D')]:
+        for name, modifiers, parameter in [('plain', [], 1), ('shift', [0x2a], 2),
+                ('alt', [0x38], 3), ('right-alt', [0x138], 3),
+                ('ctrl', [0x1d], 5), ('ctrl-alt', [0x1d, 0x38], 7),
+                ('ctrl-right-alt', [0x11d, 0x138], 7),
+                ('shift-ctrl-alt', [0x36, 0x11d, 0x38], 8)]:
+            wire = ('\x1b[' + (f'1;{parameter}' if parameter > 1 else '') + final).encode()
+            cases.append((f'{name}-{direction}', modifiers, code,
+                          int.from_bytes(wire, 'big'), len(wire)))
+    cases += [('alt-shift-a', [0x38, 0x2a], 0x1e, 0x1b41, 2),
+              ('altgr-2', [0x138], 3, 64, 1),
+              ('altgr-a-entry', [0x138], 0x1e, 0, 0)]
     for adapter in ('ps2', 'usb'):
         usb = 'true' if adapter == 'usb' else 'false'
-        for name, modifiers, expected, length in cases:
+        for name, modifiers, key, expected, length in cases:
             body += ['ps2_keys = 0; usb_keys = 0; entry = 0; wire = 0; count = 0']
             body += [f'key_event({code}, true, {usb})' for code in modifiers]
-            body += [f'key_event(15, true, {usb})', f'key_event(15, false, {usb})',
+            body += [f'key_event({key}, true, {usb})', f'key_event({key}, false, {usb})',
                      f'if wire == {expected} && count == {length} {{',
                      f'print("PASS key-{name}-{adapter}")', '} else {',
                      f'print("FAIL key-{name}-{adapter}"); failures += 1', '}']
