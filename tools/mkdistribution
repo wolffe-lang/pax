@@ -15,7 +15,9 @@
 # compiler (INPUTS/wolf, never resolved) is user/wolf.pin's, built by
 # tools/mkwolf (Rust with the musl target) or staged from PAX_WOLF_INPUT, an
 # earlier build of it, held either way to user/wolf.sums; its std
-# (INPUTS/wolf-std) is tools/mkwolf-std's at WOLF_STD_REV. OUT/latest/
+# (INPUTS/wolf-std) is tools/mkwolf-std's at WOLF_STD_REV. INPUTS/cc is
+# tools/mkcc's build of this checkout's link-only driver, held to user/wolf-link.sums
+# in both pinned and latest builds; it replaces the historical payload's cc. OUT/latest/
 # resolution.txt keeps the resolution, and /etc/pax-release stamps each sha
 # and whether it is merged (tools/mkpax-release --latest). Never for CI or a
 # lane's record: a pinned build is reproducible from the pins, a latest one
@@ -24,7 +26,7 @@
 # The same build in chunks, for a host whose holds are shorter than the whole:
 # --latest-step resolves into LATEST (new) the first time, then builds the
 # named inputs (pelt scent den lupin lope aspen lobo games yew base-std bore
-# wolf wolf-std auth burrow roots sniff trash; every one not yet built when
+# wolf wolf-std cc auth burrow roots sniff trash; every one not yet built when
 # none is named), each into
 # INPUT.part, renamed
 # when it is whole; --latest-from assembles NEW_OUT from LATEST once every
@@ -33,7 +35,7 @@
 # builder input differs between them (tools/latest-resolve --at-commit).
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-INPUTS_ALL='pelt scent den lupin lope aspen lobo games yew base-std bore wolf wolf-std auth burrow roots sniff trash ligature pxg alpha'
+INPUTS_ALL='cc pelt scent den lupin lope aspen lobo games yew base-std bore wolf wolf-std auth burrow roots sniff trash ligature pxg alpha'
 built() { # INPUTS NAME: the input is whole (wolf-std is a std tree with its STD-REV, every other one has its sums)
     case $2 in wolf-std) [ -f "$1/$2/STD-REV" ] ;; *) [ -f "$1/$2/sums.txt" ] ;; esac
 }
