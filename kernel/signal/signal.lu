@@ -389,20 +389,23 @@ fn sigprocmask_held(how: u64, set: u64, oldset: u64) -> (u64, u64, bool) {
 /// `rt_sigaction(sig, act, oldact, sigsetsize)`: the kernel's `struct
 /// sigaction` on x86-64 is four words (handler, flags, restorer, mask).
 /// SIGKILL's and SIGSTOP's cannot be set (-EINVAL) and can be read.
-pub fn sigaction(sig: u64, act: u64, oldact: u64, size: u64) -> u64 {
+/// Run under the caller's mm word (kernel/user's own-space entry): the
+/// result and whether an action was set, which the entry notifies only
+/// once the word is given back.
+pub fn sigaction_held(sig: u64, act: u64, oldact: u64, size: u64) -> (u64, bool) {
     let n = sig & 0xffffffff
     if size != 8 || n < 1 || n > NSIG || (act != 0 && (n == SIGKILL || n == SIGSTOP)) {
-        return NEG_EINVAL
+        return (NEG_EINVAL, false)
     }
     let pml4 = paging.live()
     let a = area()
     let w = SIG_WORDS + (n - 1) * 4
     if act != 0 && !uaccess.readable(pml4, act, 32) {
-        return NEG_EFAULT
+        return (NEG_EFAULT, false)
     }
     if oldact != 0 {
         if !uaccess.writable(pml4, oldact, 32) {
-            return NEG_EFAULT
+            return (NEG_EFAULT, false)
         }
         var i: u64 = 0
         while i < 4 {
@@ -417,9 +420,9 @@ pub fn sigaction(sig: u64, act: u64, oldact: u64, size: u64) -> u64 {
             i += 1
         }
         aput(a, w + 3, aget(a, w + 3) & !UNBLOCKABLE)
-        sched.masks_changed() // a pending signal's action may now wake a thread
+        return (0, true) // a pending signal's action may now wake a thread: the entry notifies
     }
-    0
+    (0, false)
 }
 
 /// `rt_sigpending(set, sigsetsize)`: what is pending for the thread and

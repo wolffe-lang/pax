@@ -567,7 +567,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
      sched.mm_take_last(sched.self_slot())
  }
 
-@@ -992,6 +1001,7 @@
+@@ -1000,6 +1009,7 @@
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -575,7 +575,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -1006,7 +1016,9 @@
+@@ -1014,7 +1024,9 @@
      }
      sched.mm_give(w, saved)
      if off {
