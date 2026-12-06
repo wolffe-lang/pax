@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""mkpackage: slice a release archive into the base packages, and pack each with pxg.
+
+    tools/mkpackage --archive RELEASE.cpio --table user/packages/base.tsv --pxg PXG --version VERSION \\
+                    --epoch N --container HEX --source NAME=FILE [--source NAME=FILE]... --work EMPTY_DIR \\
+                    --out EMPTY_DIR [--packages NAME,NAME...] [--order table|reverse]
+
+Nothing is built or stripped here. The archive is one tools/mkdistribution made, so every byte, mode and owner
+a package carries is the image's own, as distribution-root placed it; a package and the image cannot disagree
+except where the table says so:
+- a relocation: a path the package format reserves (boot) moves to the table's package path ({version} in it
+  becomes VERSION);
+- a base text (role base:SHA256): the archive's text minus one line for each `appended` account must hash to
+  SHA256, and the package carries that base text; the account's own package adds its line by a registered action;
+- a drop: an archive path no package carries, with its reason.
+
+Each package's tree is written under WORK with umask 022, directories 0755, every file at the archive's mode; its
+manifest template names the table's licence, features, configs and actions and the --source records (the first is
+the source package); its buildinfo (paxage RECIPE R4) names the table as the recipe, PXG as the toolchain, HEX as the
+container and this tool as a dependency. Then `pxg pack` at --epoch, `check-manifest`, `verify-payload`, and
+`list-payload --json` into OUT/NAME-VERSION.payload.json. OUT/mkpackage.json lists every output by SHA-256 and
+length. Refusals print `mkpackage: CODE DETAIL` and exit 1; an output that exists is never replaced.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+RESERVED = ('home', 'var', 'run', 'proc', 'sys', 'dev', 'boot', 'efi')
+ROLES = ('file', 'config')
+NAME = re.compile(r'[a-z0-9][a-z0-9_+.-]*\Z')
+HEX = re.compile(r'[0-9a-f]{64}\Z')
+EMPTY = hashlib.sha256(b'').hexdigest()
+
+
+class Refused(Exception):
+    pass
+
+
+def refuse(code, detail=''):
+    raise Refused(code + (' ' + detail if detail else ''))
+
+
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def reserved(path):
+    return path.split('/', 1)[0] in RESERVED
+
+
+def read_table(path):
+    """The table's packages (in order), paths, appended accounts and drops; every rule checked here."""
+    packages, paths, appended, drops = [], [], [], {}
+    names = {}
+    for number, line in enumerate(Path(path).read_text(encoding='utf-8').splitlines(), 1):
+        if not line or line.startswith('#'):
+            continue
+        f = line.split('\t')
+        where = '%s:%d' % (path, number)
+        if f[0] == 'package' and len(f) == 5:
+            name, features, actions, licence = f[1:]
+            if not NAME.match(name) or name in names:
+                refuse('table-package', where)
+            if features not in ('-', 'setid'):
+                refuse('table-features', where)
+            acts = []
+            for a in ([] if actions == '-' else actions.split(',')):
+                kind, _, aname = a.partition(':')
+                if kind not in ('account', 'directory') or not NAME.match(aname):
+                    refuse('table-action', where)
+                acts.append((kind, aname))
+            if not licence or any(c in licence for c in '"\\{}'):
+                refuse('table-licence', where)
+            names[name] = len(packages)
+            packages.append({'name': name, 'features': [] if features == '-' else [features],
+                             'actions': acts, 'licence': licence})
+        elif f[0] == 'path' and len(f) in (4, 5):
+            name, role, src = f[1], f[2], f[3]
+            dst = f[4] if len(f) == 5 else src
+            if name not in names:
+                refuse('table-unknown-package', where)
+            base = role.startswith('base:') and HEX.match(role[5:])
+            if role not in ROLES and not base:
+                refuse('table-role', where)
+            if (base or role == 'config') and not dst.startswith('etc/'):
+                refuse('table-config', where)
+            paths.append({'package': name, 'role': 'base' if base else role,
+                          'base': role[5:] if base else '', 'src': src, 'dst': dst})
+        elif f[0] == 'appended' and len(f) == 2 and NAME.match(f[1]):
+            appended.append(f[1])
+        elif f[0] == 'drop' and len(f) == 3 and f[2]:
+            drops[f[1]] = f[2]
+        else:
+            refuse('table-syntax', where)
+    seen = set()
+    for p in paths:
+        if p['src'] in seen or p['src'] in drops:
+            refuse('table-duplicate-path', p['src'])
+        seen.add(p['src'])
+    for p in packages:
+        if not any(q['package'] == p['name'] for q in paths):
+            refuse('table-empty-package', p['name'])
+    return packages, paths, appended, drops
+
+
+def extract(archive, wanted, store):
+    """Stream a newc archive; write each wanted member's bytes to STORE and return its header fields."""
+    rows = {}
+    with open(archive, 'rb') as f:
+        while True:
+            h = f.read(110)
+            if len(h) != 110 or h[:6] != b'070701':
+                refuse('archive-format', 'not newc')
+            v = [int(h[i:i + 8], 16) for i in range(6, 110, 8)]
+            name = f.read(v[11])
+            if len(name) != v[11] or not name.endswith(b'\0'):
+                refuse('archive-format', 'name')
+            name = name[:-1].decode('utf-8')
+            f.read((-(110 + v[11])) % 4)
+            size = v[6]
+            if name == 'TRAILER!!!':
+                break
+            if name in rows:
+                refuse('archive-duplicate', name)
+            row = {'mode': v[1], 'uid': v[2], 'gid': v[3], 'size': size}
+            if name in wanted:
+                out = store / name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                h2 = hashlib.sha256()
+                left = size
+                with open(out, 'xb') as w:
+                    while left:
+                        chunk = f.read(min(left, 1 << 20))
+                        if not chunk:
+                            refuse('archive-format', 'short ' + name)
+                        h2.update(chunk)
+                        w.write(chunk)
+                        left -= len(chunk)
+                row['sha256'] = h2.hexdigest()
+            else:
+                f.seek(size, 1)
+            f.read((-size) % 4)
+            rows[name] = row
+    return rows
+
+
+def literal_string(s):
+    return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def source_record(name, digest, length):
+    return 'source { name: %s, sha256: "%s", length: %d }' % (literal_string(name), digest, length)
+
+
+def run(argv, log):
+    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    log.write(' '.join(argv) + '\n' + p.stdout.decode('utf-8', 'replace'))
+    if p.returncode != 0:
+        refuse('pxg-failed', '%s exit %d: %s' % (argv[1], p.returncode,
+                                                p.stdout.decode('utf-8', 'replace').strip().splitlines()[-1:]))
+    return p.stdout
+
+
+def main(argv):
+    opts = {'--source': [], '--packages': None, '--order': 'table'}
+    i = 0
+    while i < len(argv):
+        k = argv[i]
+        if i + 1 >= len(argv):
+            refuse('usage', k)
+        if k == '--source':
+            opts[k].append(argv[i + 1])
+        elif k in ('--archive', '--table', '--pxg', '--version', '--epoch', '--container', '--work', '--out',
+                   '--packages', '--order') and opts.get(k) in (None, 'table'):
+            opts[k] = argv[i + 1]
+        else:
+            refuse('usage', k)
+        i += 2
+    for k in ('--archive', '--table', '--pxg', '--version', '--epoch', '--container', '--work', '--out'):
+        if k not in opts:
+            refuse('usage', 'missing ' + k)
+    if not opts['--source']:
+        refuse('usage', 'at least one --source')
+    version, epoch = opts['--version'], opts['--epoch']
+    if not re.fullmatch(r'\d+', epoch) or not HEX.match(opts['--container']) or opts['--order'] not in ('table', 'reverse'):
+        refuse('usage', 'epoch, container or order')
+    os.umask(0o022)
+    work, out = Path(opts['--work']), Path(opts['--out'])
+    for d in (work, out):
+        if not d.is_dir() or any(d.iterdir()):
+            refuse('output-exists', '%s must be an empty directory' % d)
+    table = Path(opts['--table'])
+    packages, paths, appended, drops = read_table(table)
+    if opts['--packages'] is not None:
+        chosen = opts['--packages'].split(',')
+        known = [p['name'] for p in packages]
+        for c in chosen:
+            if c not in known:
+                refuse('unknown-package', c)
+        packages = [p for p in packages if p['name'] in chosen]
+    if opts['--order'] == 'reverse':
+        packages = list(reversed(packages))
+    sources = []
+    for s in opts['--source']:
+        name, _, f = s.partition('=')
+        if not NAME.match(name) or not Path(f).is_file():
+            refuse('usage', '--source ' + s)
+        sources.append((name, sha_file(f), Path(f).stat().st_size))
+    pxg = os.path.abspath(opts['--pxg'])
+    toolchain = sha_file(pxg)
+    me = Path(__file__).resolve()
+    recipe = sha_file(table)
+    store = work / 'archive'
+    store.mkdir()
+    wanted = {p['src'] for p in paths if p['package'] in {q['name'] for q in packages}}
+    rows = extract(opts['--archive'], wanted, store)
+    archive_sha = sha_file(opts['--archive'])
+    summary = {'version': version, 'epoch': int(epoch), 'archive': archive_sha, 'table': recipe,
+               'toolchain': toolchain, 'container': opts['--container'], 'packages': {}}
+    log = open(work / 'mkpackage.log', 'x')
+    for pkg in packages:
+        name = pkg['name']
+        stem = '%s-%s' % (name, version)
+        mine = [p for p in paths if p['package'] == name]
+        root = work / name / 'root'
+        root.mkdir(parents=True)
+        configs, used = [], {}
+        for p in mine:
+            row = rows.get(p['src'])
+            if row is None:
+                refuse('missing', p['src'])
+            if row['mode'] & 0o170000 != 0o100000:
+                refuse('type', '%s is not a regular file' % p['src'])
+            if row['uid'] or row['gid']:
+                refuse('owner', '%s is %d:%d' % (p['src'], row['uid'], row['gid']))
+            dst = p['dst'].replace('{version}', version)
+            if reserved(dst):
+                refuse('reserved', dst)
+            data_path = store / p['src']
+            target = root / dst
+            for parent in reversed(target.relative_to(root).parents):
+                d = root / parent
+                if str(parent) != '.' and not d.exists():
+                    d.mkdir(mode=0o755)
+                    os.chmod(d, 0o755)
+            if p['role'] == 'base':
+                text = data_path.read_bytes()
+                lines = text.splitlines(keepends=True)
+                tail = [l for l in lines if l.split(b':', 1)[0].decode('utf-8', 'replace') in appended]
+                kept = [l for l in lines if l not in tail]
+                if lines[len(kept):] != tail or not tail:
+                    refuse('base-text', '%s: the appended lines are not the last ones' % p['src'])
+                base = b''.join(kept)
+                if hashlib.sha256(base).hexdigest() != p['base']:
+                    refuse('base-text', '%s: base text %s, table %s' % (p['src'], hashlib.sha256(base).hexdigest(), p['base']))
+                with open(target, 'xb') as w:
+                    w.write(base)
+            else:
+                shutil.copyfile(data_path, target, follow_symlinks=False)
+            os.chmod(target, row['mode'] & 0o7777)
+            if p['role'] in ('config', 'base'):
+                configs.append(dst)
+            used[dst] = {'archive': p['src'], 'mode': row['mode'] & 0o7777, 'sha256': row['sha256'], 'size': row['size']}
+        bi = work / name / (stem + '.buildinfo')
+        text = ('buildinfo { schema: 1, features: [], recipe: "%s", sources: [%s], toolchain: "%s", container: "%s", '
+                'dependencies: [%s], source_date_epoch: %d, source_package: "%s" }\n') % (
+            recipe, ', '.join(source_record(*s) for s in sources), toolchain, opts['--container'],
+            source_record('mkpackage', sha_file(me), me.stat().st_size), int(epoch), sources[0][1])
+        with open(bi, 'x') as w:
+            w.write(text)
+        placeholders = ', '.join(
+            'file { path: %s, type: "file", mode: 420, owner: 0, group: 0, length: 0, sha256: "%s", target: "" }'
+            % (literal_string(c), EMPTY) for c in configs)
+        template = work / name / 'template'
+        template.write_text(
+            'manifest { schema: 1, features: [%s], name: %s, version: %s, arch: "x86_64", slot: "default", '
+            'license: %s, sources: [%s], buildinfo: "%s", installed_bytes: 0, installed_inodes: 0, requires: [], '
+            'optional: [], provides: [], conflicts: [], replaces: [], files: [%s], configs: [%s], actions: [%s] }\n' % (
+                ', '.join(literal_string(x) for x in pkg['features']), literal_string(name), literal_string(version),
+                literal_string(pkg['licence']), ', '.join(source_record(*s) for s in sources), sha_file(bi),
+                placeholders, ', '.join(literal_string(c) for c in configs),
+                ', '.join('action { kind: %s, name: %s, version: 1 }' % (literal_string(k), literal_string(n))
+                          for k, n in pkg['actions'])))
+        run([pxg, 'pack', str(root), str(template), str(out), '--epoch', epoch], log)
+        shutil.copyfile(bi, out / (stem + '.buildinfo'))
+        manifest, payload = out / (stem + '.manifest'), out / (stem + '.payload.tar')
+        run([pxg, 'check-manifest', str(manifest)], log)
+        length = str(payload.stat().st_size)
+        run([pxg, 'verify-payload', str(payload), '--length', length, '--manifest', str(manifest)], log)
+        listing = run([pxg, 'list-payload', str(payload), '--length', length, '--manifest', str(manifest), '--json'], log)
+        with open(out / (stem + '.payload.json'), 'xb') as w:
+            w.write(listing)
+        files = {}
+        for kind in ('manifest', 'payload.tar', 'buildinfo'):
+            f = out / ('%s.%s' % (stem, kind))
+            files[f.name] = [sha_file(f), f.stat().st_size]
+        summary['packages'][name] = {'files': files, 'paths': used, 'configs': configs}
+        print('mkpackage: %s %s' % (stem, ' '.join('%s=%s:%d' % (k, v[0], v[1]) for k, v in sorted(files.items()))))
+    log.close()
+    with open(out / 'mkpackage.json', 'x') as w:
+        json.dump(summary, w, indent=1, sort_keys=True)
+        w.write('\n')
+    print('mkpackage: ok %d packages version=%s epoch=%s archive=%s' % (len(packages), version, epoch, archive_sha))
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as e:
+        print('mkpackage: %s' % e, file=sys.stderr)
+        sys.exit(1)
