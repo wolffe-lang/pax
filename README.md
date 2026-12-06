@@ -275,8 +275,12 @@ ext2/live-root refusals without state creation on those refused roots.
 
 Every program is built from its own tree, static, and pinned by commit or by digest (`user/*.pin`); `tools/mk*` builds
 each. `tools/mkdistribution VERIFIED_BASE.cpio BUILT_INPUTS NEW_OUT` assembles both image variants at one clean
-commit: it rebuilds the kernel and the installer, verifies the supplied program outputs, and keeps only the unchanged
-compiler and linker bundle from the digest-pinned prior dev payload. Every packed file has a build-time digest
+commit: it rebuilds the kernel and the installer and verifies the supplied program outputs. The dev compiler is
+`tools/mkwolf`'s built input, held to `user/wolf.sums`. The link-only `/usr/bin/cc` is built from `notes/px60/cc.rs`
+by `tools/mkcc NEW_OUTDIR` (Linux x86-64, `user/wolf.pin`'s Rust and musl target, Ubuntu 24.04's GNU linker),
+staged as `BUILT_INPUTS/cc/{cc,sums.txt}`, and held to `user/wolf-link.sums`. It translates both `-Wl,` and
+`-Xlinker ARG`, including the layout-script flags wolf 0.2.41 and later emit. Only lld, the binary sysroot and
+unchanged support files are kept from the digest-pinned prior dev payload. Every packed file has a build-time digest
 inventory. trail's pinned commit measures U+259B, which its glyph list names, so the
 [glyph-probe mismatch](https://github.com/wolffe-lang/trail/issues/8) no longer holds it back. Every ELF process
 starts with a fixed 1 MiB initial stack, which `RLIMIT_STACK` reports.
@@ -284,7 +288,8 @@ starts with a fixed 1 MiB initial stack, which `RLIMIT_STACK` reports.
 `tools/mkdistribution --latest[=OVERLAYS] VERIFIED_BASE.cpio NEW_OUT` builds the same two images from what is newest
 instead of from the pins: every program's tree at its repository's trunk head when the build starts, lupin at its
 newest release, and the dev compiler at its pin's release (a newer wolf release is refused until that pin moves),
-built by `tools/mkwolf` or staged from `PAX_WOLF_INPUT`, held either way to `user/wolf.sums`.
+built by `tools/mkwolf` or staged from `PAX_WOLF_INPUT`, held either way to `user/wolf.sums`. The link-only cc is built from the resolution's checkout,
+with the same `tools/mkcc` and manifest check as a pinned build; `--latest-step LATEST cc` builds that input alone.
 An OVERLAYS line, `COMPONENT REPOSITORY SHA RECORD`, builds one tree at a sha not yet on its trunk, and only when
 RECORD is a green local gauntlet record of that repository at exactly that sha, or the word `ungated` (a head whose
 gate has not cleared) with `PAX_LATEST_UNGATED=1`, stamped `unmerged`; any other overlay is refused by name before
