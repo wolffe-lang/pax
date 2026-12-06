@@ -399,7 +399,8 @@ def main():
     for names in re.findall(r"for project in \(([^)]*)\)", dr):
         reads |= set(re.findall(r"'([a-z-]+)'", names))
     m = re.search(r"^INPUTS_ALL='([^']*)'", (ROOT / 'tools/mkdistribution').read_text(), re.M)
-    missing = sorted(reads - set(m[1].split() if m else []))
+    # cc must be built, never inherited from the historical payload.
+    missing = sorted((reads | {'cc'}) - set(m[1].split() if m else []))
     row('L9 every input tools/distribution-root reads, the --latest path builds', bool(reads) and not missing,
         'not built by --latest: ' + ' '.join(missing))
 
