@@ -36,7 +36,7 @@ IMAGE_YEW_REV=cec65826171bd668803a46818a8e75fc75fed37a
 # px82 current-image snapshot; px04 trace inputs above remain historical.
 # px97: boreutils trunk ff5396ad, the sweep's; red (C5) until the boreutils pin moves.
 # 2026-12-05: the pin moved to the v0.1.1 release with user/boreutils.pin.
-IMAGE_BORE_REV=91c06d137643b429a65c2bcbbbfbc2db9d9727dd
+IMAGE_BORE_REV=ff5396aded1ea37a3dbd321c2c625d30359a8e19
 
 # px82 current-image snapshot; px04 trace inputs above remain historical.
 # px97: scent trunk eb888dfc, the sweep's; red (C5) until the scent pin moves.
