@@ -34,6 +34,15 @@
  *                              and M (measured: round trips for a second
  *                              of CLOCK_MONOTONIC, whose grain on PAX is
  *                              the 10 ms tick)
+ *   slotprobe proclist M       a whole listing of /proc (readdir to its
+ *                              end) with P children alive, P = 64, 256 and
+ *                              M, each blocked on a pipe: the pids listed
+ *                              and the least wall time of three listings
+ *                              (pax#354: the listing's cost as the table
+ *                              fills)
+ *
+ * The threads mode first prints the table's size as the kernel reports it,
+ * /proc/sys/kernel/threads-max (proc(5)), or why it could not be read.
  *
  * Every result line starts with its mode's name and a colon. No time is
  * asserted by the probe: tests/mpx5-slots reads the numbers.
@@ -79,6 +88,8 @@ static const char *ename(int e) {
     case ECHILD: return "ECHILD";
     case EINTR: return "EINTR";
     case EIO: return "EIO";
+    case ENOENT: return "ENOENT";
+    case EACCES: return "EACCES";
     default: {
         static char b[16];
         snprintf(b, sizeof b, "errno %d", e);
@@ -183,7 +194,34 @@ static int join_threads(int n) {
     return joined;
 }
 
+/* pax#354: /proc/sys/kernel/threads-max, the system's limit on threads
+ * (proc(5)): its line, or why it could not be read. */
+static void threads_max_line(void) {
+    char buf[64];
+    int fd = open("/proc/sys/kernel/threads-max", O_RDONLY);
+    if (fd < 0) {
+        say("threads: threads-max unread: %s\n", ename(errno));
+        return;
+    }
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    int e = errno;
+    close(fd);
+    if (n <= 0) {
+        say("threads: threads-max unread: %s\n", n < 0 ? ename(e) : "empty");
+        return;
+    }
+    buf[n] = 0;
+    char *end;
+    long v = strtol(buf, &end, 10);
+    if (end == buf || strcmp(end, "\n") != 0) {
+        say("threads: threads-max unread: not one number and a newline\n");
+        return;
+    }
+    say("threads: threads-max %ld\n", v);
+}
+
 static int threads_mode(void) {
+    threads_max_line();
     stacks = mmap(0, (size_t)(MAXT + 1) * TSTACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (stacks == MAP_FAILED) {
         say("threads: no stacks: %s\n", ename(errno));
@@ -720,6 +758,61 @@ static int herd_mode(int big) {
     return 0;
 }
 
+/* --- /proc listing ---------------------------------------------------------- */
+
+/* One whole listing of /proc, readdir to its end: the entries, and the
+ * pids among them (names of digits only). -1 when it could not be opened. */
+static int list_proc(int *pids) {
+    DIR *d = opendir("/proc");
+    if (!d) return -1;
+    int all = 0, p = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        all++;
+        const char *s = e->d_name;
+        int digits = *s != 0;
+        for (; *s; s++)
+            if (*s < '0' || *s > '9') digits = 0;
+        if (digits) p++;
+    }
+    closedir(d);
+    *pids = p;
+    return all;
+}
+
+/* pax#354: what a listing of /proc costs as the table fills: P children
+ * alive (each blocked on a pipe), three listings, the least wall time. */
+static int proclist_mode(int big) {
+    int ps[3] = {64, 256, big};
+    for (int j = 0; j < 3; j++) {
+        int park[2];
+        if (pipe(park) < 0) return 1;
+        int err;
+        int n = make_kids(ps[j], park[0], park[1], &err);
+        long best = -1;
+        int all = -1, pids = -1;
+        for (int r = 0; r < 3; r++) {
+            int pp = 0;
+            long t0 = now_ns();
+            int a = list_proc(&pp);
+            long t = now_ns() - t0;
+            if (a < 0) {
+                say("proclist: P=%d: /proc not opened: %s\n", ps[j], ename(errno));
+                break;
+            }
+            all = a;
+            pids = pp;
+            if (best < 0 || t < best) best = t;
+        }
+        close(park[1]);
+        int right = reap_kids(n);
+        close(park[0]);
+        say("proclist: P=%d alive (%d made, %d reaped): %d pids of %d entries, %ld ns a listing, least of 3\n", ps[j], n,
+            right, pids, all, best);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *m = argc > 1 ? argv[1] : "";
     int a = argc > 2 ? atoi(argv[2]) : 0;
@@ -734,6 +827,7 @@ int main(int argc, char **argv) {
     if (strcmp(m, "ptys") == 0) return ptys_mode(a);
     if (strcmp(m, "switch") == 0) return switch_mode(a);
     if (strcmp(m, "herd") == 0) return herd_mode(a);
+    if (strcmp(m, "proclist") == 0) return proclist_mode(a);
     say("slotprobe: no mode '%s'\n", m);
     return 2;
 }
