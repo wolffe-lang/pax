@@ -798,7 +798,7 @@
     "sha256": "d45ef7d0691f080d2e2d14ee84bed8a2283c7527972a1bd274eacf82d41eb8ed"
   },
   "signal.sigaltstack": {
-    "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
+    "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: the stack pointer a scalar read before the wait, fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
     "class": "b",
     "path": "kernel/signal/signal.lu",
     "sha256": "09d212be4af6305528341e60b4a63085c32a0c8d4a20888046e7a9538672eb56"
