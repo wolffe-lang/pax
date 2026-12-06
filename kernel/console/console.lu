@@ -25,8 +25,8 @@
 //! PgDn, Insert, Delete) gives the sequences a Linux virtual terminal
 //! gives (`ESC [ A` to `ESC [ D`, `ESC [ 1 ~` to `ESC [ 6 ~`, measured on
 //! kasumi's kernel's VT: notes/px58-yew-on-pax.md §E), each byte through
-//! the line discipline as if typed; (px59, measured the same way:
-//! notes/px59/vt2.rows) an arrow with Shift, either Alt or Ctrl gives `ESC
+//! the line discipline as if typed. In the xterm-style modifier encoding,
+//! a dedicated arrow with Shift, either Alt or Ctrl gives `ESC
 //! [ 1 ; m X`, m = 1 + Shift 1 + Alt 2 + Ctrl 4. Bare left Alt with
 //! Left/Right is delivered to applications, not reserved for an
 //! unimplemented VT switch. The editing block
