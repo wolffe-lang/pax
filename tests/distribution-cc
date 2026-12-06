@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Built cc replaces the historical payload; only unrelated builders are stubbed.
+
+Run the production assembler on a tiny newc archive in both variants, then
+check the actual output archive. No Linux binary is executed by these rows.
+"""
+from pathlib import Path
+import hashlib
+import runpy
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+codec = runpy.run_path(str(ROOT / 'tools/distribution-root'))
+main = codec['main']
+namespace = main.__globals__
+sha = lambda data: hashlib.sha256(data).hexdigest()
+
+
+def run():
+    with tempfile.TemporaryDirectory(prefix='image-cc-') as scratch:
+        root = Path(scratch)
+        source, inputs, identity = (root / name for name in ('source', 'inputs', 'identity'))
+
+        def put(path, data=b'fixture\n'):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+        fixture_digest = sha(b'fixture\n')
+        fresh = b'new cc fixture, not executable\n'
+        stale = b'historical cc fixture\n'
+        cc_sum = f'cc {sha(fresh)} {len(fresh)}\n'.encode()
+        put(source / 'user/wolf.sums', b'')
+        put(source / 'user/wolf-link.sums', cc_sum)
+        put(source / 'user/wolf.pin', b'WOLF_STD_REV=fixture-std\n')
+        put(inputs / 'wolf-std/STD-REV', b'fixture-std\n')
+        put(inputs / 'cc/cc', fresh)
+        put(inputs / 'cc/sums.txt', cc_sum)
+        put(inputs / 'ligature/ligature')
+        lig = (inputs / 'ligature/ligature').read_bytes()
+        put(inputs / 'ligature/sums.txt', f'ligature {sha(lig)} {len(lig)}\n'.encode())
+        put(source / 'user/ligature.pin', f'# ligature {sha(lig)} {len(lig)}\n'.encode())
+        for name in ('bore', 'pelt', 'yew', 'scent', 'lope', 'aspen', 'lupin', 'lobo', 'sniff', 'trash', 'auth'):
+            put(inputs / name / 'sums.txt', b'')
+        for name in ('pxg', 'alpha'):
+            put(inputs / name / name)
+            data = (inputs / name / name).read_bytes()
+            put(inputs / name / 'sums.txt', f'{name} {sha(data)} {len(data)}\n'.encode())
+        put(inputs / 'roots/ca-roots.der')
+        put(source / 'user/roots.pin', f'ROOTS_DER_SHA256={fixture_digest}\n'.encode())
+        for name in ('ssh_known_hosts', 'pax-boot.d/burrowd', 'sudo/sudoers', 'pax-release',
+                     'pax-boot.d/logd', 'install/pax-upgrade/boot-hook', 'install/pax-upgrade/entry', 'pax-net'):
+            put(source / 'user' / name)
+        put(source / 'user/install/games.txt', b'')
+        for name in ('installer/pax-install', 'installer/pax-upgrade', 'limine/limine', 'diskprobe/reboot',
+                     'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'bootstatus/pax-boot-status',
+                     'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
+            put(identity / name)
+        put(identity / 'init/sums.txt', f'init {fixture_digest} 8\n'.encode())
+        base = root / 'base.cpio'
+        rows = {'usr/bin/cc': (0o100755, 0, 0, stale),
+                'etc/passwd': (0o100644, 0, 0, b'root:x:0:0:root:/root:/bin/sh\n'),
+                'etc/group': (0o100644, 0, 0, b'root:x:0:\n'),
+                'etc/localtime': (0o100644, 0, 0, b'fixture\n')}
+        codec['write_cpio'](rows, base)
+        namespace['ROOT'], namespace['BASE_SHA'] = source, sha(base.read_bytes())
+
+        def unrelated_builder(args, **kwargs):
+            tool = Path(args[0]).name
+            if tool in ('install-den', 'install-burrow'):
+                stage = Path(args[-1]) / 'bin'
+                stage.mkdir(parents=True)
+                if tool == 'install-burrow':
+                    put(stage / 'burrowd')
+            elif tool == 'mkzone':
+                put(Path(args[-1]))
+            elif 'system-env' not in ' '.join(map(str, args)):
+                raise AssertionError(f'unexpected builder: {args}')
+            return subprocess.CompletedProcess(args, 0, stdout=b'fixture\n')
+
+        for variant in ('dev', 'release'):
+            output = root / f'{variant}.cpio'
+            with patch.object(sys, 'argv', ['distribution-root', str(base), str(inputs), str(identity), str(output), variant]), \
+                 patch.object(subprocess, 'run', unrelated_builder):
+                main()
+            packed = codec['read_cpio'](output.read_bytes())
+            if variant == 'dev':
+                assert packed['usr/bin/cc'] == (0o100755, 0, 0, fresh), 'stale cc retained in dev archive'
+            else:
+                assert not any(n == 'usr/bin' or n.startswith('usr/bin/') for n in packed), 'release retained the native bundle'
+        print('PASS image-cc-built-input: stale base replaced, pinned bytes and metadata packed; release omits native bundle')
+
+        install = codec['install_cc']
+        good = (source / 'user/wolf-link.sums').read_bytes()
+        cases = [b'', good + good, f'cc {"0" * 64} {len(fresh)}\n'.encode(),
+                 f'cc {sha(fresh)} {len(fresh) + 1}\n'.encode()]
+        for broken in cases:
+            put(source / 'user/wolf-link.sums', broken)
+            try:
+                install(dict(rows), inputs)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('invalid cc pin accepted')
+        put(source / 'user/wolf-link.sums', good)
+        for broken in (b'', good + b'extra unused 1\n', cases[2], cases[3]):
+            put(inputs / 'cc/sums.txt', broken)
+            try:
+                install(dict(rows), inputs)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('invalid built cc sums accepted')
+        put(inputs / 'cc/sums.txt', good)
+        put(inputs / 'cc/cc', stale)
+        try:
+            install(dict(rows), inputs)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('changed built cc bytes accepted')
+        (inputs / 'cc/cc').unlink()
+        try:
+            install(dict(rows), inputs)
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError('missing built cc accepted')
+        print('PASS image-cc-refusals: digest, size, missing/duplicate pin, sums, changed and absent binary')
+
+        # The independent packed-image checker must hold cc to its pin too.
+        try:
+            checker = runpy.run_path(str(ROOT / 'tests/distribution'))
+            check_cc = checker['check_cc']
+        except (KeyError, IndexError, ValueError):
+            print('FAIL image-cc-checker: no independent built cc check')
+            raise AssertionError('packed-image cc checker missing')
+        check_cc.__globals__['ROOT'] = source
+        put(inputs / 'cc/cc', fresh)
+        packed = codec['read_cpio']((root / 'dev.cpio').read_bytes())
+        checked = {name: ([0, mode, uid, gid], data) for name, (mode, uid, gid, data) in packed.items()}
+        check_cc(checked, inputs, 'dev')
+        check_cc({}, inputs, 'release')
+        for broken, variant in (({}, 'dev'), (checked, 'release'),
+                                ({'usr/bin/cc': ([0, 0o100755, 0, 0], stale)}, 'dev'),
+                                ({'usr/bin/cc': ([0, 0o100777, 0, 0], fresh)}, 'dev')):
+            try:
+                check_cc(broken, inputs, variant)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('packed-image checker accepted bad cc')
+        print('PASS image-cc-checker: pinned input bytes, executable mode, owner and variant; bad archives refused')
+
+
+
+try:
+    run()
+except (AssertionError, KeyError, OSError, ValueError) as error:
+    print(f'FAIL image-cc-built-input: {error}')
+    sys.exit(1)

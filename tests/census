@@ -114,4 +114,11 @@ else
     echo 'C7 FAIL the --latest resolution'
     fail=1
 fi
+# The native cc is a built image input, not a member inherited from the base archive.
+if python3 -I tests/distribution-cc && python3 -I tests/cc-builder; then
+    echo 'C8 PASS built cc image replacement and builder refusals'
+else
+    echo 'C8 FAIL built cc input'
+    fail=1
+fi
 exit $fail

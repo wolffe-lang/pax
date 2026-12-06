@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build the native link-only cc from this checkout, with the bundle's exact
+# Rust/musl build line. OUTDIR is new; its cc and sums.txt are held to the
+# single cc row in user/wolf-link.sums before anything is published there.
+# Requires Linux x86-64, user/wolf.pin's installed Rust and musl target,
+# and Ubuntu 24.04's GNU linker. No toolchain is installed by this helper.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die 'usage: mkcc NEW_OUTDIR'
+[ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || die 'mkcc needs Linux x86-64'
+need rustup
+. "$PAX_ROOT/user/wolf.pin"
+[ ! -e "$1" ] || die 'use a new cc output directory'
+pin=$(awk '$1 == "cc" { print; n++ } END { exit n != 1 }' "$PAX_ROOT/user/wolf-link.sums") \
+    || die 'no single cc line in user/wolf-link.sums'
+read -r name digest bytes rest <<< "$pin"
+[[ $digest =~ ^[0-9a-f]{64}$ && $bytes =~ ^[1-9][0-9]*$ && -z $rest ]] \
+    || die 'malformed cc line in user/wolf-link.sums'
+w=$(mktemp -d "${TMPDIR:-/tmp}/pax-cc.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+cp "$PAX_ROOT/notes/px60/cc.rs" "$w/cc.rs"
+export RUSTUP_AUTO_INSTALL=0
+# Keep cc.rs relative: rustc embeds its argument in panic locations.
+(cd "$w" && rustup run "$WOLF_SRC_RUST" rustc --edition=2024 --target "$WOLF_SRC_TARGET" \
+    -C relocation-model=static -C strip=symbols -C link-arg=-Wl,--build-id=none cc.rs -o cc)
+got=$(sha256_of "$w/cc") size=$(wc -c < "$w/cc" | tr -d ' ')
+say "cc rebuilt: $got ($size bytes)"
+[ "$got" = "$digest" ] && [ "$size" = "$bytes" ] || die "cc differs from user/wolf-link.sums ($digest, $bytes bytes)"
+mkdir -p "$1"
+cp "$w/cc" "$1/cc"
+chmod 755 "$1/cc"
+printf 'cc %s %s\n' "$got" "$size" > "$1/sums.txt"
+say "cc input: $got ($size bytes), held to user/wolf-link.sums"

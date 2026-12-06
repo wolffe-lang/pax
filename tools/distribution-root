@@ -4,9 +4,9 @@ Usage: distribution-root BASE.cpio INPUTS IDENTITY_DIR OUT.cpio dev|release
 INPUTS holds auth/ (tools/mkauth's output: su, sudo, passwd, login and sums.txt) beside the other
 programs (px106; px103's sudo/ before it), trash/ (tools/mktrash's: the five commands and sums.txt)
 (tb03), ligature/ (tools/mkligature's: ligature and sums.txt; the dev image's only) (px128),
-and alpha/ (tools/mkalpha's: alpha and sums.txt).
-The old payload supplies only unchanged support files and the pinned native
-compiler/linker bundle. Every current org binary and the base std are replaced.
+and alpha/ (tools/mkalpha's: alpha and sums.txt), plus cc/ (tools/mkcc's: cc and sums.txt).
+The old payload supplies only unchanged support files, lld and the binary sysroot.
+The native compiler and cc, every current org binary and the base std are replaced.
 """
 from pathlib import Path
 import hashlib
@@ -67,6 +67,18 @@ def install_alpha(rows, inputs):
     rows['bin/alpha'] = (0o100755, 0, 0, data)
 
 
+def install_cc(rows, inputs):
+    """Replace the historical cc with this checkout's built, pinned executable."""
+    pinned = [line.split() for line in (ROOT/'user/wolf-link.sums').read_text().splitlines()
+              if line.split()[:1] == ['cc']]
+    assert len(pinned) == 1 and len(pinned[0]) == 3, 'image-cc-pin-mismatch'
+    data = (inputs/'cc/cc').read_bytes()
+    expected = ['cc', sha(data), str(len(data))]
+    assert pinned == [expected], 'image-cc-pin-mismatch'
+    assert (inputs/'cc/sums.txt').read_text().split() == expected, 'image-cc-input-mismatch'
+    rows['usr/bin/cc'] = (0o100755, 0, 0, data)
+
+
 def main():
     base, inputs, identity, output = map(Path, sys.argv[1:5])
     variant = sys.argv[5]
@@ -76,12 +88,14 @@ def main():
     rows = read_cpio(blob)
     # px92 (wolf-lang#962): the dev compiler is user/wolf.pin's, built from source by tools/mkwolf into
     # INPUTS/wolf and held to user/wolf.sums; it replaces the base payload's v0.2.35, whose static musl
-    # programs read an empty env_args(). The link stack stays the base payload's, validated below.
+    # programs read an empty env_args(). Only lld and the binary sysroot stay the base payload's;
+    # cc is rebuilt from this checkout and checked against the same link manifest below.
     for line in (ROOT / 'user/wolf.sums').read_text().splitlines():
         name, digest, size = line.split()
         data = (inputs/'wolf'/name).read_bytes()
         assert (sha(data), len(data)) == (digest, int(size)), 'compiler input mismatch: '+name
         rows['usr/bin/'+name] = (*rows['usr/bin/'+name][:3], data)
+    # Negative control: keep the base payload's cc.
     for line in (ROOT / 'user/wolf-link.sums').read_text().splitlines():
         name, digest, size = line.split()
         path = 'usr/lib/wolf-musl/'+name[8:] if name.startswith('sysroot/') else 'usr/bin/'+name

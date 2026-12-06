@@ -613,8 +613,12 @@ notes/px92/wolf-pax-user.tty     mpx5-wolf
 # px123: the same sessions at the 0.2.39 pin, which test_rows.py reads now.
 notes/px123/wolf-pax-root.tty    mpx5-wolf
 notes/px123/wolf-pax-user.tty    mpx5-wolf
-user/wolf-link.sums             mpx5-wolf
-notes/px60/cc.rs                mpx5-wolf
+# The native link bundle is shared image input: gate every image-building suite,
+# including the distribution census and installer, on the merge leg.
+user/wolf-link.sums             ALL
+notes/px60/cc.rs                ALL
+tools/mkcc                     ALL
+tests/cc-builder               census
 notes/px60/native-pax.log        mpx5-wolf
 notes/px60/native-linux.tty      mpx5-wolf
 notes/px60/.gitattributes        mpx5-wolf

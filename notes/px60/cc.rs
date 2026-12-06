@@ -7,19 +7,28 @@ use std::process::Command;
 fn translate(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut out = Vec::new();
     let mut output_name = false;
+    let mut linker_arg = false;
     for arg in args {
-        if output_name {
+        if output_name || linker_arg {
             out.push(arg);
             output_name = false;
+            linker_arg = false;
             continue;
         }
         match arg.to_str() {
             Some("-o") => { out.push(arg); output_name = true; }
+            // `-Xlinker ARG`: ARG goes to the linker as it is (wolf 0.2.41 and later pass its layout
+            // scripts this way: `-Xlinker -T -Xlinker hot.ld`).
+            Some("-Xlinker") => linker_arg = true,
             Some("-lpthread" | "-ldl" | "-lm") => {} // musl's libc.a owns these interfaces
             Some(s) if s.starts_with("-fuse-ld=") => {}
             Some(s) if s.starts_with("-Wl,") => out.extend(s[4..].split(',').map(OsString::from)),
             _ => out.push(arg),
         }
+    }
+    // A trailing -Xlinker has no argument: hand it on, so the linker names it in its refusal.
+    if linker_arg {
+        out.push(OsString::from("-Xlinker"));
     }
     out
 }
@@ -58,5 +67,19 @@ mod tests {
         let want = ["-o", "a name;not-a-command", "one.o", "libwolf_rt.a", "--gc-sections",
                     "--defsym=wolf_trap=__wolf_rt_trap_at"].map(OsString::from);
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn xlinker_passes_the_next_argument_as_it_is() {
+        let input = ["-o", "squares", "one.o", "-Wl,--sort-section=name", "-Xlinker", "-T", "-Xlinker",
+                     "/w/hot.ld", "-Xlinker", "-lpthread", "-Xlinker", "-Wl,kept", "-fuse-ld=lld"];
+        let want = ["-o", "squares", "one.o", "--sort-section=name", "-T", "/w/hot.ld", "-lpthread", "-Wl,kept"];
+        assert_eq!(translate(input.map(OsString::from)), want.map(OsString::from));
+    }
+
+    #[test]
+    fn a_trailing_xlinker_reaches_the_linker() {
+        let got = translate(["one.o", "-Xlinker"].map(OsString::from));
+        assert_eq!(got, ["one.o", "-Xlinker"].map(OsString::from));
     }
 }
