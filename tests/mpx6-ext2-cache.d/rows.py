@@ -53,6 +53,54 @@
 #      in order (the probe's count).
 #   C5 e2fsck -fn: clean.
 #
+# Copies (pax#647). sendfile(2) and copy_file_range(2) into a regular file
+# copy span by span, and a span of a volume's file is an address in a
+# buffer of this cache; the destination's write asks for blocks (its new
+# block's buffer among them), and when the clock hand has only that buffer
+# to give, the source's bytes were zeroed before they were copied. ext2's
+# metadata waiting for its ordered write fills the cache whenever a few
+# hundred directories change between two of the flusher's turns, which an
+# untar into many directories does. These boots make that: a 2 GiB volume
+# (mke2fs -t ext2, or -t ext3 for copy3, -b 4096 -I 256, made by mke2fs -d)
+# holding /src.bin, whose bytes name their offsets (a 16-byte record
+# `%015x\n` of each 16-byte unit's index: no byte is zero), and /src.tar, a
+# USTAR archive of COPY_DIRS directories and then COPY_N files, file n as
+# dDDD/fNNNNNN with DDD = n mod COPY_DIRS (round-robin: each file names
+# another directory in turn), 256 + (7n mod 16) x 256 bytes long, its bytes
+# src.bin's pattern at its own data offset in the archive. File n's bytes in
+# src.bin start at X_n, laid out as a tar lays out members (C0-copy holds
+# the archive's offsets to the same rule).
+#   copy      `churn copy /mnt/src.bin /mnt/out copy,send,write COPY_N
+#             COPY_DIRS 0`: COPY_N files written into /mnt/out-copy by
+#             copy_file_range, into /mnt/out-send by sendfile, into
+#             /mnt/out-write by pread then write (a control: no kernel
+#             address is held), each phase read back in the guest, sync(2)
+#             between;
+#   tar       BusyBox's tar (user/busybox.pin, by tools/fetch-busybox from
+#             PAX_CACHE or the network) extracting /mnt/src.tar into
+#             /mnt/out-tar, then the same read-back (`churn untar`): only
+#             when --rows names it (the default is every row but tar, since
+#             this suite's CI job provides no BusyBox);
+#   copy3     the copy boot on ext3 (a control: its commits keep the cache
+#             from filling).
+#   C0-copy   the disks clean (e2fsck -fn) before any boot, every archive
+#             member's data at the probe's offset, BusyBox fetched.
+#   C6-<phase> (copy, send, write, tar; copy3, send3, write3 on ext3) the
+#             guest read back every file as written, before any reboot: the
+#             probe's `copy: <call> N files, D damaged, …` with D 0. Each
+#             damaged file is named with its shape (zero throughout, or zero
+#             from offset 0 for whole 512-byte units) and where the source's
+#             4 KiB block boundary fell.
+#   C7-<phase> every file on the disk afterwards, read by debugfs rdump,
+#             equals what was written. Each damaged one is named; a leading
+#             zero run is said to end at the source's block boundary or not.
+#   C1, C2 and C5 as above, for each of the three boots; C2 also quotes
+#             `block: the cache is full of metadata …` when the cache filled.
+# The red these rows show needs each fill of the cache to complete within
+# one of the flusher's 5-second turns (a few hundred files created a
+# second): under KVM by a wide margin. Under TCG a slower guest may be
+# flushed first, which hides a loss and never makes one.
+#
 # The host's e2fsprogs is the pinned container's (tools/e2fs), or, with
 # PAX_E2FS_NATIVE=1 (a runner already inside a pinned toolchain image),
 # the image's own. Every row runs on each leg asked (tier and firmware,
@@ -62,19 +110,83 @@
 # OVMF (skipped loudly without it unless PAX_REQUIRE_UEFI=1). Exit 0 when
 # every row held, 1 otherwise, 2 on a usage or tool error.
 import argparse
+import collections
 import hashlib
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
-ROWS = ("scene", "pressure", "modes")
+ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3")
+# tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
+DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3")
+COPY_ROWS = ("copy", "tar", "copy3")
+COPY_N, COPY_DIRS = 6000, 600
+CALLS = ("copy", "send", "write")
+TAR_BASE = COPY_DIRS * 512  # the archive's first file header: after one header a directory
+COPY_DISK = 2 << 30
+
+
+def src_bytes(lo, hi):
+    """src.bin's pattern from offset lo to hi: a `%015x\\n` record of each 16-byte unit's index."""
+    u0, u1 = lo // 16, (hi + 15) // 16
+    blob = b"".join(b"%015x\n" % u for u in range(u0, u1))
+    return blob[lo - u0 * 16:hi - u0 * 16]
+
+
+def layout(base):
+    """[(n, size, X_n)] for every file, the first header at `base`, as churn.c lays them out; and the end."""
+    x, out = base + 512, []
+    for n in range(COPY_N):
+        size = 256 + (7 * n) % 16 * 256
+        out.append((n, size, x))
+        x += (size + 511) // 512 * 512 + 512
+    return out, x
+
+
+def copy_name(n):
+    return f"d{n % COPY_DIRS:03d}/f{n:06d}"
+
+
+def make_tar(path):
+    """src.tar: COPY_DIRS directories, then COPY_N files round-robin, each file's bytes src.bin's pattern at its own
+    data offset. The names of the members whose data is not at the probe's offset (none, by the USTAR layout)."""
+    tlay, _end = layout(TAR_BASE)
+    with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as tf:
+        for d in range(COPY_DIRS):
+            ti = tarfile.TarInfo(f"d{d:03d}")
+            ti.type, ti.mode, ti.mtime = tarfile.DIRTYPE, 0o755, EPOCH
+            tf.addfile(ti)
+        for n, size, x in tlay:
+            ti = tarfile.TarInfo(copy_name(n))
+            ti.size, ti.mode, ti.mtime = size, 0o644, EPOCH
+            tf.addfile(ti, io.BytesIO(src_bytes(x, x + size)))
+    with tarfile.open(path) as tf:
+        at = {m.name: m.offset_data for m in tf.getmembers() if m.isfile()}
+    return [copy_name(n) for n, _size, x in tlay if at.get(copy_name(n)) != x]
+
+
+def shape(have, want, x):
+    """A damaged file's shape: whole (every byte zero), lead-boundary (zero from offset 0 for whole 512-byte units
+    up to the source's 4 KiB block boundary, 4096 - x mod 4096, the rest right), lead-elsewhere, or other."""
+    if have is None:
+        return "missing"
+    if len(have) != len(want):
+        return f"size {len(have)}"
+    z = len(have) - len(have.lstrip(b"\0"))
+    if z == len(have):
+        return "whole"
+    if z % 512 == 0 and z > 0 and have[z:] == want[z:]:
+        return "lead-boundary" if z == 4096 - x % 4096 else f"lead-elsewhere {z}"
+    return "other"
 
 
 def say(text):
@@ -115,6 +227,9 @@ def file_bytes(rel):
 class Suite:
     def __init__(self, a, rows):
         self.a = a
+        self.rows = rows
+        self.copy_disks = {}
+        self.busybox = None
         build = Path(os.environ.get("PAX_BUILD", ROOT / "build"))
         # one directory a run's rows, so a run of other rows keeps this one's evidence
         self.out = build / NAME / "-".join(rows)
@@ -197,19 +312,56 @@ class Suite:
         if why:
             sys.exit(1)
 
-    def boot(self, row, run_line):
+    def build_copy(self):
+        """C0-copy: src.bin, src.tar (held to the probe's offsets), the ext2 and ext3 disks holding both, clean;
+        BusyBox for the tar boot."""
+        why = []
+        seed = self.out / "copy-seed"
+        seed.mkdir()
+        _lay, end = layout(0)
+        (seed / "src.bin").write_bytes(src_bytes(0, end))
+        off = make_tar(seed / "src.tar")
+        if off:
+            why.append(f"{len(off)} archive members' data not at the probe's offset: {', '.join(off[:4])}")
+        env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
+        fss = sorted({"ext3" if r == "copy3" else "ext2" for r in self.rows if r in COPY_ROWS})
+        for fs in fss:
+            disk = self.out / f"copy-{fs}.img"
+            with disk.open("wb") as f:
+                f.truncate(COPY_DISK)
+            ext = "root_owner=0:0" if fs == "ext2" else "root_owner=0:0,lazy_journal_init=1"
+            r = process(["mke2fs", "-q", "-F", "-t", fs, "-b", "4096", "-I", "256", "-E", ext, "-L", f"pax-copy-{fs}",
+                         "-U", "5ca1ab1e-0000-4000-8000-000000000647", "-d", seed, disk], capture_output=True, text=True, env=env)
+            if r.returncode:
+                die(f"mke2fs ({fs}):\n" + r.stdout + r.stderr)
+            r = process(["e2fsck", "-fn", disk], capture_output=True, text=True)
+            if r.returncode:
+                why.append(f"the new {fs} disk is not clean: " + r.stdout[-400:])
+            self.copy_disks[fs] = disk
+        shutil.rmtree(seed)
+        if "tar" in self.rows:
+            run([ROOT / "tools/fetch-busybox", self.out / "bb"])
+            self.busybox = self.out / "bb/busybox"
+        self.row("C0-copy", not why, "; ".join(why) if why else
+                 f"src.bin of {end} bytes and src.tar's {COPY_N} files at the probe's offsets on {' and '.join(fss)} "
+                 f"disks of {COPY_DISK >> 30} GiB, clean" + ("; BusyBox fetched" if self.busybox else ""))
+        if why:
+            sys.exit(1)
+
+    def boot(self, row, run_line, disk=None, fstype="ext2", extra=()):
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
-        (work / "fstab").write_text("/dev/vda /mnt ext2 defaults 0 0\n")
+        (work / "fstab").write_text(f"/dev/vda /mnt {fstype} defaults 0 0\n")
         (work / "pax-run").write_text(run_line + "\n")
         archive = work / "initramfs.cpio"
-        run([ROOT / "tools/mkinitramfs", archive, f"/bin/churn={self.probe}:755", "/mnt/:755", "/tmp/:1777",
+        run([ROOT / "tools/mkinitramfs", archive, f"/bin/churn={self.probe}:755", *extra, "/mnt/:755", "/tmp/:1777",
              f"/etc/fstab={work / 'fstab'}:644", f"/etc/pax-run={work / 'pax-run'}:644"])
         iso = work / "boot.iso"
         run([ROOT / "tools/mkimage", "--conf", ROOT / "boot/limine-initramfs.conf", "--add", archive,
              "initramfs.cpio", self.kernels[self.tier], iso])
+        made = disk or self.disk
         disk = work / "disk.img"
-        r = subprocess.run(["cp", "--sparse=always", self.disk, disk])
+        r = subprocess.run(["cp", "--sparse=always", made, disk])
         if r.returncode:
             die("cp the disk")
         log = work / "serial.log"
@@ -279,6 +431,71 @@ class Suite:
                  f"every one of {len(self.paths)} files is 0600"))
         self.fsck(row, disk)
 
+    def copies(self, row):
+        """The copy boot (ext2) or copy3 (ext3): COPY_N files by each of CALLS, each phase read back in the guest."""
+        fs = "ext3" if row == "copy3" else "ext2"
+        sfx = "3" if fs == "ext3" else ""
+        line = f"/bin/churn copy /mnt/src.bin /mnt/out {','.join(CALLS)} {COPY_N} {COPY_DIRS} 0"
+        disk, text, rc = self.boot(row, line, self.copy_disks[fs], fs)
+        self.common(row, text, rc, "copy: end")
+        for call in CALLS:
+            self.guest(call + sfx, call, text)
+            self.ondisk(call + sfx, disk, f"/out-{call}", 0)
+        self.fsck(row, disk)
+
+    def tar(self, row):
+        """The tar boot: BusyBox's tar extracts src.tar, then the same read-back."""
+        line = f"/bin/churn untar /bin/busybox /mnt/src.tar /mnt/out-tar {COPY_N} {COPY_DIRS} {TAR_BASE}"
+        disk, text, rc = self.boot(row, line, self.copy_disks["ext2"], "ext2", [f"/bin/busybox={self.busybox}:755"])
+        self.common(row, text, rc, "copy: end")
+        self.guest("tar", "tar", text)
+        self.ondisk("tar", disk, "/out-tar", TAR_BASE)
+        self.fsck(row, disk)
+
+    def guest(self, name, call, text):
+        """C6: the probe's own read-back of the phase, before any reboot."""
+        m = re.search(rf"^copy: {call} (\d+) files, (\d+) damaged, (\d+) whole-zero, (\d+) leading-run, (\d+) other, "
+                      rf"(\d+) ms$", text, re.M)
+        if not m:
+            self.row(f"C6-{name}", False, f"no `copy: {call} … files` line from the probe")
+            return
+        files, bad, whole, lead, other, ms = map(int, m.groups())
+        named = re.findall(rf"^copy: {call} damaged (\S+) (\S+) zero=(\d+) x_mod4096=(\d+)$", text, re.M)
+        if files == COPY_N and bad == 0:
+            self.row(f"C6-{name}", True, f"the guest read back every one of {files} files as written ({ms} ms to write them)")
+            return
+        self.row(f"C6-{name}", False,
+                 f"the guest read back {bad} of {files} files damaged ({whole} zero throughout, {lead} zero from offset 0 "
+                 f"for whole 512-byte units, {other} otherwise; {ms} ms to write them): " +
+                 ", ".join(f"{p} ({s}, {z} zero bytes, the source's block boundary {4096 - int(xm)} bytes in)"
+                           for p, s, z, xm in named[:6]))
+
+    def ondisk(self, name, disk, path, base):
+        """C7: every file of the phase on the disk afterwards (debugfs rdump), as written."""
+        dump = disk.parent / f"dump-{name}"
+        dump.mkdir()
+        run(["debugfs", "-R", f"rdump {path} {dump}", disk])
+        root = dump / path.lstrip("/")
+        lay, _end = layout(base)
+        bad = []
+        for n, size, x in lay:
+            p = root / copy_name(n)
+            have = p.read_bytes() if p.is_file() else None
+            want = src_bytes(x, x + size)
+            if have != want:
+                bad.append((copy_name(n), shape(have, want, x)))
+        shutil.rmtree(dump, ignore_errors=True)
+        if not bad:
+            self.row(f"C7-{name}", True, f"every one of {COPY_N} files on the disk is as written (debugfs rdump {path})")
+            return
+        kinds = collections.Counter(s.split()[0] for _p, s in bad)
+        self.row(f"C7-{name}", False,
+                 f"{len(bad)} of {COPY_N} files on the disk differ from what was written: {kinds['whole']} zero throughout, "
+                 f"{kinds['lead-boundary']} zero from offset 0 to the source's 4 KiB block boundary, "
+                 f"{kinds['lead-elsewhere']} zero from offset 0 elsewhere, "
+                 f"{len(bad) - kinds['whole'] - kinds['lead-boundary'] - kinds['lead-elsewhere']} otherwise: " +
+                 ", ".join(f"{p} ({s})" for p, s in bad[:6]))
+
     def common(self, row, text, rc, end):
         why = []
         if not re.search(rf"^{re.escape(end)}$", text, re.M):
@@ -309,7 +526,7 @@ class Suite:
 def main():
     p = argparse.ArgumentParser(prog=NAME)
     p.add_argument("--kernel")
-    p.add_argument("--rows", default=",".join(ROWS))
+    p.add_argument("--rows", default=",".join(DEFAULT_ROWS))
     p.add_argument("--firmware", default="both", choices=("bios", "uefi", "both"))
     p.add_argument("--tier", default="both", choices=("native", "release", "both"))
     a = p.parse_args()
@@ -322,6 +539,8 @@ def main():
         die("--kernel names one tier's kernel: give --tier too")
     s = Suite(a, rows)
     s.build()
+    if any(r in COPY_ROWS for r in rows):
+        s.build_copy()
     for fw in legs:
         if fw == "uefi" and not ovmf():
             if os.environ.get("PAX_REQUIRE_UEFI") == "1":
@@ -334,6 +553,10 @@ def main():
             for r in rows:
                 if r == "modes":
                     s.modes(r)
+                elif r in ("copy", "copy3"):
+                    s.copies(r)
+                elif r == "tar":
+                    s.tar(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows)") + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}")
