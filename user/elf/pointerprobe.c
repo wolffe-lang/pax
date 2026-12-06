@@ -48,7 +48,10 @@
  *   tracking-modes    1000 clicks only (0), 1002 held motion (1), 1003
  *                     held and buttonless motion (2), all in SGR 1006
  *   alt-arrows        Alt+Left/Right, then Alt+F1 and Ctrl+Alt+F1 (still
- *                     silent), then the Linux-console F1-F5 byte spellings
+ *                     silent), then the Linux-console F1-F5 byte spellings;
+ *                     Alt+Up/Down and Ctrl+Alt+Up/Down; Right Alt's four
+ *                     arrows and Ctrl+RightAlt+Up/Down; either Shift+Tab,
+ *                     then plain Tab. Every chord is read back as bytes.
  *   keys-interleaved  clicks, the wheel and keys 20 ms apart on the USB
  *                     keyboard (0); 3 ms apart on the PS/2 keyboard (1)
  *   pty               a child on a pty's slave sets the modes there; the

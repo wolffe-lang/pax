@@ -910,9 +910,14 @@ The console supports:
   arrow over a cell, from the first motion, and types xterm's SGR reports (`CSI ? 1006 h`) with normal tracking
   (`1000`: clicks and the wheel), button-event tracking (`1002`: held-button motion too), or all-motion tracking
   (`1003`: buttonless motion too), including Shift, Alt and Ctrl, for the program that set the modes,
-  while it is in the foreground; the modes end with it (`notes/px117-the-pointer.md`). Bare left Alt with Left/Right
-  gives applications `ESC [ 1 ; 3 D` / `ESC [ 1 ; 3 C`, so word jumps work as over a modern terminal. PAX has no VT
-  switch behind those chords. Alt with a function key remains silent.
+  while it is in the foreground; the modes end with it. Tracking 9 (X10) and encodings other than SGR type no
+  reports. Alt+left-click adds 8 to the button code; both Alt keys are recognized. Neither Super-click nor the
+  kitty keyboard protocol is supported; Super is not aliased to Alt or Ctrl.
+  Either Alt with the dedicated Left/Right arrows gives applications `ESC [ 1 ; 3 D` / `ESC [ 1 ; 3 C`;
+  Up/Down uses the same prefix with `A` / `B`. Ctrl+Alt+Up/Down gives `ESC [ 1 ; 7 A` / `ESC [ 1 ; 7 B`.
+  These encodings work on PS/2 and USB; AltGr's printable symbols and keypad character entry are unchanged.
+  Either Shift with Tab gives back-tab, `ESC [ Z`; plain Tab remains byte 09. PAX has no VT switch behind
+  the arrow chords. Alt with a function key remains silent.
   `usbraw` on the kernel's command line logs each pointer's descriptors and every report's bytes; `hidboot` reads
   every boot mouse by the boot protocol.
 
