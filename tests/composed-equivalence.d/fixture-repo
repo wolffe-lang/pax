@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""fixture-repo --pxg PXG --packages-dir DIR --repo ABSENT_DIR --keys ABSENT_DIR --now UTC: a test-only signed
+repository for tests/composed-equivalence. Fresh keys from `pxg repo keygen` (marked test-only; pxg loads no other
+kind) in a new private directory, a version 1 root by `pxg repo init`, then one `pxg repo publish` of every package in
+DIR (each NAME-V.manifest with its .buildinfo; the payload is the manifest's sibling), all at --now. The keys never
+leave KEYS and this script never reads them. Unprivileged only: pxg refuses key and trust directories at euid 0.
+Prints pxg's lines, then `fixture-repo: ok N packages, file://REPO, root ROOT-SHA256`, or exits 1."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def main(argv):
+    o = dict(zip(argv[::2], argv[1::2]))
+    pxg, pkgs, repo, keys, now = o['--pxg'], Path(o['--packages-dir']), Path(o['--repo']), Path(o['--keys']), o['--now']
+    if repo.exists() or keys.exists():
+        print('fixture-repo: refused: %s or %s exists' % (repo, keys))
+        return 1
+    manifests = sorted(pkgs.glob('*.manifest'))
+    if not manifests:
+        print('fixture-repo: refused: no manifest in %s' % pkgs)
+        return 1
+    keys.mkdir(mode=0o700, parents=True)
+    os.chmod(keys, 0o700)
+    repo.mkdir(parents=True)
+    url = 'file://' + os.path.abspath(repo)
+    pub = []
+    for m in manifests:
+        b = m.with_suffix('.buildinfo')
+        if not b.is_file() or not m.with_suffix('.payload.tar').is_file():
+            print('fixture-repo: refused: %s lacks its buildinfo or payload' % m.name)
+            return 1
+        pub += ['--manifest', str(m), '--buildinfo', str(b)]
+    for cmd in (['repo', 'keygen', '--keys', str(keys / 'test-only'), '--now', now],
+                ['repo', 'init', '--repo', url, '--keys', str(keys / 'test-only'), '--now', now],
+                ['repo', 'publish', '--repo', url, '--keys', str(keys / 'test-only'), '--version', '1'] + pub + ['--now', now]):
+        r = subprocess.run([pxg] + cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        sys.stdout.write(r.stdout.decode('utf-8', 'replace'))
+        if r.returncode:
+            print('fixture-repo: refused: pxg %s exit %d' % (' '.join(cmd[:2]), r.returncode))
+            return 1
+    root = repo / 'metadata' / '1.root.json'
+    print('fixture-repo: ok %d packages, %s, root %s' % (len(manifests), url, hashlib.sha256(root.read_bytes()).hexdigest()))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

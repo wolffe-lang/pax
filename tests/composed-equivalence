@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""tests/composed-equivalence: E1 of the composed image's equivalence, cut to the base packages.
+
+    tests/composed-equivalence --selftest --pxg PXG
+    tests/composed-equivalence --archive IMAGE.cpio --version V --packages-dir DIR --pxg PXG --work EMPTY_DIR
+                               [--now UTC] [--phase repo|compose]
+
+The base of a composed image is the packages user/packages/base.tsv names, installed by pxg into an empty root from a
+signed repository (tools/mkcomposed). E1 holds that root to the image it replaces, path by path: the archive's own
+entries for every file the table packages (relocations applied), for every directory above them and for the
+directories the packages' actions make; type, mode, owner, group, length, SHA-256 or link target, and hard-link
+class. The only allowed differences are named, each with its reason:
+- added: var/lib/paxage and var/cache/paxage (pxg's database and cache), and the new directories above relocated
+  files;
+- relocated: the table's PACKAGE-PATH for an archive path under boot (the kernel and Limine under usr/lib), compared
+  with the archive member's bytes;
+- changed: a base text (role base:SHA256) is the archive's text without the appended accounts' lines, whose own
+  packages add them;
+- removed: the table's drops, and the relocated archive paths;
+- outside the base subset: every other archive path (other owners, which become repository packages, and the
+  skeleton), counted, not compared.
+On a logical root (an unprivileged composition, pxg's development mode) owners and set-ID bits are recorded by pxg and
+never applied, so E1 compares neither and says so; a privileged composition compares both.
+
+--selftest makes tests/base-packages.d/fixture.py's archive, packs the table's packages from it with
+tools/mkpackage, and runs every row. --archive takes packages already made (DIR holds NAME-V.manifest,
+.buildinfo and .payload.tar for each). --phase repo makes only the repository (unprivileged: pxg refuses key and
+trust directories at euid 0); --phase compose takes it from WORK and composes (as root, for owners and set-ID).
+
+Rows:
+- CE-repo: a test-only repository (fresh keys, file://, one targets version) publishing every package of DIR.
+- E1-empty: E1 against an initialised root with nothing installed lists every expected path missing, and nothing
+  else: the comparison sees an empty composition.
+- CE-compose: tools/mkcomposed composes the table's packages from that repository into an empty root.
+- E1: the composed root against the archive, as above. Each difference is its own line, `E1 missing PATH`,
+  `E1 extra PATH` or `E1 differs PATH FIELD got X want Y`.
+Ends `CE-END ok` (exit 0) or `CE-END fail` (exit 1).
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLE = ROOT / 'user/packages/base.tsv'
+MKPACKAGE = ROOT / 'tools/mkpackage'
+MKCOMPOSED = ROOT / 'tools/mkcomposed'
+FIXTURE = ROOT / 'tests/base-packages.d/fixture.py'
+REPO = ROOT / 'tests/composed-equivalence.d/fixture-repo'
+SELFTEST_VERSION, SELFTEST_EPOCH = '0.0.0+git20261206.fixture-1', '1796515200'
+NOW = '2026-12-06T00:00:00Z'
+# paxage's compiled registry (src/registry/registry.lu): a directory action's path, mode and owner.
+REGISTRY_DIRECTORIES = {'var-log': ('var/log', 0o755, 0, 0), 'var-run': ('var/run', 0o755, 0, 0)}
+ADDED = ('var/lib/paxage', 'var/cache/paxage')
+ADDED_PARENTS = ('var/lib', 'var/cache')
+failed = []
+
+
+def row(ok, name, detail):
+    print('%s %s: %s' % ('PASS' if ok else 'FAIL', name, detail), flush=True)
+    if not ok:
+        failed.append(name)
+
+
+def table():
+    pk, paths, appended, drops = {}, [], [], {}
+    for line in TABLE.read_text(encoding='utf-8').splitlines():
+        if not line or line.startswith('#'):
+            continue
+        f = line.split('\t')
+        if f[0] == 'package':
+            pk[f[1]] = {'features': [] if f[2] == '-' else f[2].split(','),
+                        'actions': [] if f[3] == '-' else [tuple(a.split(':', 1)) for a in f[3].split(',')]}
+        elif f[0] == 'path':
+            role = f[2]
+            paths.append({'package': f[1], 'role': role.split(':')[0], 'base': role[5:] if role.startswith('base:') else '',
+                          'src': f[3], 'dst': f[4] if len(f) > 4 else f[3]})
+        elif f[0] == 'appended':
+            appended.append(f[1])
+        elif f[0] == 'drop':
+            drops[f[1]] = f[2]
+    return pk, paths, appended, drops
+
+
+def kind(mode):
+    t = stat.S_IFMT(mode)
+    return {stat.S_IFREG: 'file', stat.S_IFDIR: 'dir', stat.S_IFLNK: 'link'}.get(t, 'other')
+
+
+def archive_entries(path):
+    """Every newc member: type, permission bits (set-ID included), owner, group, length, SHA-256 (a link's target),
+    and its inode for hard-link classes. A hard-linked member without data takes its class's data."""
+    out, data_of = {}, {}
+    with open(path, 'rb') as f:
+        while True:
+            h = f.read(110)
+            assert h[:6] == b'070701', 'not newc'
+            v = [int(h[i:i + 8], 16) for i in range(6, 110, 8)]
+            name = f.read(v[11])[:-1].decode('utf-8')
+            f.read((-(110 + v[11])) % 4)
+            if name == 'TRAILER!!!':
+                break
+            d, left, keep = hashlib.sha256(), v[6], []
+            while left:
+                c = f.read(min(left, 1 << 20))
+                assert c, 'short member ' + name
+                d.update(c)
+                if kind(v[1]) == 'link' or (name.startswith('etc/') and v[6] < 65536):
+                    keep.append(c)
+                left -= len(c)
+            f.read((-v[6]) % 4)
+            body = b''.join(keep)
+            e = {'type': kind(v[1]), 'perm': v[1] & 0o7777, 'uid': v[2], 'gid': v[3], 'size': v[6],
+                 'sha256': d.hexdigest(), 'text': body, 'ino': (v[0], v[7], v[8]), 'nlink': v[4]}
+            if e['type'] == 'link':
+                e['target'], e['sha256'], e['size'] = body.decode('utf-8', 'replace'), '', len(body)
+            if e['type'] == 'dir':
+                e['size'], e['sha256'] = 0, ''
+            out[name] = e
+            if e['type'] == 'file' and e['nlink'] > 1 and v[6]:
+                data_of[e['ino']] = (e['size'], e['sha256'])
+    for e in out.values():
+        if e['type'] == 'file' and e['nlink'] > 1 and not e['size'] and e['ino'] in data_of:
+            e['size'], e['sha256'] = data_of[e['ino']]
+    return out
+
+
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for c in iter(lambda: f.read(1 << 20), b''):
+            h.update(c)
+    return h.hexdigest()
+
+
+def root_entries(root):
+    """Every entry under ROOT by lstat, never following a link; the added state trees counted, not read."""
+    out, counts = {}, {a: 0 for a in ADDED}
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root)
+        for n in sorted(dirnames + filenames):
+            rel = n if rel_dir == '.' else rel_dir + '/' + n
+            under = next((a for a in ADDED if rel.startswith(a + '/')), None)
+            if under:
+                counts[under] += 1
+                continue
+            st = os.lstat(os.path.join(dirpath, n))
+            e = {'type': kind(st.st_mode), 'perm': stat.S_IMODE(st.st_mode), 'uid': st.st_uid, 'gid': st.st_gid,
+                 'size': 0, 'sha256': '', 'ino': (st.st_dev, st.st_ino), 'nlink': st.st_nlink}
+            if e['type'] == 'file':
+                e['size'], e['sha256'] = st.st_size, sha(os.path.join(dirpath, n))
+            elif e['type'] == 'link':
+                e['target'] = os.readlink(os.path.join(dirpath, n))
+                e['size'] = len(e['target'].encode())
+            out[rel] = e
+        dirnames[:] = [d for d in dirnames if (d if rel_dir == '.' else rel_dir + '/' + d) not in ADDED]
+    return out, counts
+
+
+def link_classes(entries, names):
+    by = {}
+    for n in names:
+        e = entries.get(n)
+        if e and e['type'] == 'file' and e['nlink'] > 1:
+            by.setdefault(e['ino'], []).append(n)
+    return {n: tuple(sorted(g)) for g in by.values() if len(g) > 1 for n in g}
+
+
+def ancestors(path):
+    parts = path.split('/')
+    return ['/'.join(parts[:i]) for i in range(1, len(parts))]
+
+
+def expected(arch, version, pk, paths, appended, drops):
+    """What a composition of the table's packages must hold, from the archive; with each path's reason."""
+    want, why, srcmap, bad = {}, {}, {}, []
+    for q in paths:
+        a = arch.get(q['src'])
+        dst = q['dst'].replace('{version}', version)
+        if a is None:
+            bad.append('%s not in the archive' % q['src'])
+            continue
+        e = dict(a)
+        if q['role'] == 'base':
+            lines = a['text'].splitlines(keepends=True)
+            tail = [l for l in lines if l.split(b':', 1)[0].decode('utf-8', 'replace') in appended]
+            base = b''.join(l for l in lines if l not in tail)
+            if not tail or lines[len(lines) - len(tail):] != tail or hashlib.sha256(base).hexdigest() != q['base']:
+                bad.append('%s is not the base text plus the appended accounts' % q['src'])
+            e.update(size=len(base), sha256=q['base'])
+            why[dst] = 'changed: the base text, without %s' % ','.join(appended)
+        elif dst != q['src']:
+            why[dst] = 'relocated from %s' % q['src']
+        want[dst] = e
+        srcmap[dst] = q['src']
+    for name in pk:
+        for k, n in pk[name]['actions']:
+            if k == 'directory' and n in REGISTRY_DIRECTORIES:
+                p, m, u, g = REGISTRY_DIRECTORIES[n]
+                a = arch.get(p)
+                want[p] = dict(a) if a and a['type'] == 'dir' else {'type': 'dir', 'perm': m, 'uid': u, 'gid': g,
+                                                                     'size': 0, 'sha256': ''}
+                why[p] = 'made by %s\'s action %s' % (name, n)
+    for p in list(want):
+        for d in ancestors(p):
+            if d in want:
+                continue
+            a = arch.get(d)
+            if a is not None:
+                want[d] = dict(a)
+            else:
+                want[d] = {'type': 'dir', 'perm': 0o755, 'uid': 0, 'gid': 0, 'size': 0, 'sha256': ''}
+                why[d] = 'added: a directory above a relocated file'
+    removed = sorted(set(drops) | {s for d, s in srcmap.items() if s != d})
+    return want, why, srcmap, removed, bad
+
+
+def e1(arch, root, version, ownership, quiet=False):
+    """The E1 comparison. Returns (issues, summary)."""
+    pk, paths, appended, drops = table()
+    want, why, srcmap, removed, bad = expected(arch, version, pk, paths, appended, drops)
+    got, counts = root_entries(root)
+    logical = ownership != 'privileged'
+    issues = ['E1 table %s' % b for b in bad]
+    want_links = {}
+    arch_links = link_classes(arch, [srcmap.get(p, p) for p in want])
+    back = {v: k for k, v in srcmap.items()}
+    for p in want:
+        cls = arch_links.get(srcmap.get(p, p))
+        if cls:
+            want_links[p] = tuple(sorted(back.get(x, x) for x in cls))
+    got_links = link_classes(got, list(got))
+    for p in sorted(want):
+        w, g = want[p], got.get(p)
+        if g is None:
+            issues.append('E1 missing %s' % p)
+            continue
+        fields = [('type', g['type'], w['type'])]
+        mask = 0o777 if logical else 0o7777
+        fields.append(('mode', oct(g['perm'] & mask), oct(w['perm'] & mask)))
+        if not logical:
+            fields += [('owner', g['uid'], w['uid']), ('group', g['gid'], w['gid'])]
+        if w['type'] == 'file':
+            fields += [('length', g['size'], w['size']), ('sha256', g['sha256'], w['sha256'])]
+        if w['type'] == 'link':
+            fields.append(('target', g.get('target'), w.get('target')))
+        fields.append(('links', got_links.get(p, ()), want_links.get(p, ())))
+        for label, x, y in fields:
+            if x != y:
+                issues.append('E1 differs %s %s got %s want %s' % (p, label, x, y))
+    for p in sorted(got):
+        if p in want:
+            continue
+        if p in ADDED or p in ADDED_PARENTS:
+            if got[p]['type'] != 'dir':
+                issues.append('E1 differs %s type got %s want dir' % (p, got[p]['type']))
+            continue
+        issues.append('E1 extra %s' % p)
+    outside = len([n for n in arch if n not in set(srcmap.values()) and n not in want and n not in removed])
+    nfile = len([p for p in want if want[p]['type'] == 'file'])
+    summary = ('%d paths equal to the image\'s base subset (%d files, %d directories); allowed: added %s; '
+               'relocated %d, base texts %d, removed %d (%s); outside the base subset %d archive paths; '
+               'ownership %s%s' % (
+                   len(want), nfile, len(want) - nfile,
+                   ', '.join('%s (%d entries)' % (a, counts[a]) for a in ADDED),
+                   len([p for p in why if why[p].startswith('relocated')]),
+                   len([p for p in why if why[p].startswith('changed')]), len(removed), ', '.join(removed), outside,
+                   ownership, ' (owners and set-ID bits not compared)' if logical else ''))
+    if not quiet:
+        for i in issues:
+            print(i)
+    return issues, summary, len(want)
+
+
+def run(argv, **kw):
+    return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+
+
+def ownership_of(pxg, root):
+    r = run([pxg, 'status', '--root', str(root), '--json'])
+    if r.returncode:
+        return 'unknown'
+    return json.loads(r.stdout).get('ownership', 'unknown')
+
+
+def main(argv):
+    opts, i, selftest = {}, 0, False
+    while i < len(argv):
+        if argv[i] == '--selftest':
+            selftest, i = True, i + 1
+            continue
+        opts[argv[i]] = argv[i + 1]
+        i += 2
+    pxg = os.path.abspath(opts['--pxg'])
+    now = opts.get('--now', NOW)
+    phase = opts.get('--phase', 'all')
+    scratch = None
+    if selftest:
+        scratch = Path(tempfile.mkdtemp(prefix='composed-equivalence-'))
+        work, archive, version = scratch, scratch / 'image.cpio', SELFTEST_VERSION
+        subprocess.run([sys.executable, '-I', str(FIXTURE), str(TABLE), str(archive)], check=True)
+        (scratch / 'source.tar').write_bytes(b'fixture source\n')
+        pkgs = scratch / 'packages'
+        (scratch / 'mkpackage').mkdir()
+        pkgs.mkdir()
+        r = run([sys.executable, '-I', str(MKPACKAGE), '--archive', str(archive), '--table', str(TABLE), '--pxg', pxg,
+                 '--version', version, '--epoch', SELFTEST_EPOCH, '--container', '0' * 64,
+                 '--source', 'pax-source=%s' % (scratch / 'source.tar'), '--source', 'image-archive=%s' % archive,
+                 '--work', str(scratch / 'mkpackage'), '--out', str(pkgs)])
+        print('mkpackage: exit %d, %d packages' % (r.returncode, len(list(pkgs.glob('*.manifest')))))
+    else:
+        work, archive, version = Path(opts['--work']), Path(opts['--archive']), opts['--version']
+        pkgs = Path(opts['--packages-dir'])
+    keys = work / 'keys'
+    url = 'file://' + os.path.abspath(work / 'repo')
+    pinned = work / 'repo' / 'metadata' / '1.root.json'
+
+    if phase in ('all', 'repo'):
+        r = run([sys.executable, '-I', str(REPO), '--pxg', pxg, '--packages-dir', str(pkgs), '--repo', str(work / 'repo'),
+                 '--keys', str(keys), '--now', now])
+        out = r.stdout.decode('utf-8', 'replace').strip()
+        row(r.returncode == 0 and pinned.is_file(), 'CE-repo', out.splitlines()[-1] if out else 'exit %d' % r.returncode)
+        if phase == 'repo':
+            print('CE-END %s' % ('fail ' + ','.join(sorted(set(failed))) if failed else 'ok'))
+            return 1 if failed else 0
+
+    arch = archive_entries(archive)
+
+    empty = work / 'empty-root'
+    empty.mkdir()
+    r = run([pxg, 'init', '--root', str(empty), '--repo', url, '--pinned-root', str(pinned), '--arch', 'x86_64',
+             '--slot', 'default', '--now', now])
+    if r.returncode:
+        row(False, 'E1-empty', 'pxg init exit %d: %s' % (r.returncode, r.stdout.decode('utf-8', 'replace').strip()[-200:]))
+    else:
+        issues, _s, n = e1(arch, empty, version, ownership_of(pxg, empty), quiet=True)
+        missing = [x for x in issues if x.startswith('E1 missing ')]
+        row(len(missing) == n == len(issues), 'E1-empty',
+            'an initialised, empty root: %d of %d expected paths missing, %d other differences'
+            % (len(missing), n, len(issues) - len(missing)))
+
+    composed = work / 'composed-root'
+    composed.mkdir()
+    if not MKCOMPOSED.is_file():
+        row(False, 'CE-compose', 'no tools/mkcomposed: the composed root stays empty')
+    else:
+        r = run([sys.executable, '-I', str(MKCOMPOSED), '--pxg', pxg, '--repo', url, '--pinned-root', str(pinned),
+                 '--now', now, '--table', str(TABLE), '--root', str(composed), '--record', str(work / 'composed.json')])
+        out = r.stdout.decode('utf-8', 'replace')
+        sys.stdout.write(''.join('  ' + l + '\n' for l in out.splitlines()))
+        last = out.strip().splitlines()[-1] if out.strip() else ''
+        row(r.returncode == 0 and last.startswith('mkcomposed: ok '), 'CE-compose', last or 'exit %d' % r.returncode)
+
+    ownership = ownership_of(pxg, composed) if (composed / 'var/lib/paxage').exists() else 'none'
+    issues, summary, _n = e1(arch, composed, version, ownership)
+    row(not issues, 'E1', summary if not issues else '%d differences: %s' % (len(issues), '; '.join(issues[:6])))
+
+    if scratch is not None:
+        shutil.rmtree(scratch, ignore_errors=True)
+    print('CE-END %s' % ('fail ' + ','.join(sorted(set(failed))) if failed else 'ok'))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
