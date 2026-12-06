@@ -98,7 +98,9 @@ BUILDER_PATHS = ['tools/latest-resolve', 'tools/lib.sh', 'tools/fetch-retry', 't
                  # px128: ligature, the dev image's linker beside lld
                  'tools/mkligature', 'tools/mkpxg',
                  # alpha, the service manager (/bin/alpha, nothing started)
-                 'tools/mkalpha']
+                 'tools/mkalpha',
+                 # The link-only driver is built from this checkout, never resolved from upstream.
+                 'tools/mkcc', 'notes/px60/cc.rs', 'user/wolf-link.sums']
 
 
 class Refused(Exception):
