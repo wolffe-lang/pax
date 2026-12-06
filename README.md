@@ -233,7 +233,7 @@ first program it prints how long its boot took and how much of that the console 
 | lupin | the reference interpreter for wolf, `/bin/lupin` | 0.1.61, `a10cbe57` |
 | wolf-std | the standard library beside lupin, `/usr/share/wolf/std` | `77cf3210` |
 | pelt | the POSIX shell, PID 1 at the dev and release images' console | `b80d6570` |
-| boreutils | coreutils in wolf, 107 command binaries in `/bin` (`df` not yet) | `ff5396ad` |
+| boreutils | coreutils in wolf, 107 command binaries in `/bin` (`df` not yet) | 0.1.1, `91c06d13` |
 | scent | grep in wolf: `/bin/scent`, with `grep` a link to it and `egrep` and `fgrep` its wrappers | `eb888dfc` |
 | den | version control in wolf, Git's repository formats within den's documented limits: `/bin/den`, with `git` a link to it, and file/git/SSH/HTTPS wire | `a131d645` (its own wolf 0.2.41) |
 | burrow | ssh in wolf: the client `/bin/ssh`, `/bin/burrow-keygen` (Ed25519) and the server `/bin/burrowd` | `user/burrow.pin` (wolf 0.2.39) |
