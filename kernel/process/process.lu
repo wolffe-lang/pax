@@ -356,7 +356,7 @@ pub fn why(r: u64) -> str {
         return "a clone flag PAX does not take"
     }
     if r == R_SLOTS {
-        return "no free process slot"
+        return "no free thread slot (the table holds 1024)" // pax#354: sched.SLOTS, held equal by slots-copies
     }
     if r == R_STACK {
         return "no frame for a thread's kernel stack"
