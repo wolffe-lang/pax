@@ -1,0 +1,156 @@
+/* Own-space entry calls under shared-mm contention, one table (tests/mpx6-smp.d/owncall.py's): each call is driven
+   into a bounded brk hold of its process's mm word and its wait is seen by its own key (the call's number + 1,
+   testwords' `mmrestart keys`). All forcing evidence is explicit; tests/mpx6-smp.d/owncall-runtime.py reads it. */
+#define OC_GAP_CANARY 0x5105facebadc0001ul
+#define OC_BIT (1ul << (SIGUSR1 - 1))
+#define OC_OUT 64
+struct oc_shared {
+    volatile U ready, go, started, stop, returned, ending, end, ok;
+    volatile L ret;
+    volatile U out[OC_OUT];
+};
+struct oc_stats { U waits, refused, stale, nkeys; U keys[16]; };
+static struct oc_shared *OC;
+static int oc_stats_read(struct oc_stats *s) {
+    if (readfile("/proc/pax-klock", klock_buf, sizeof klock_buf) <= 0) return 0;
+    int ok=1;
+    const char *r=ex_find(klock_buf,"mmrestart waits ");
+    s->waits=ex_field(r,"waits ",&ok);s->refused=ex_field(r," refused ",&ok);s->stale=ex_field(r," stale ",&ok);
+    const char *k=ex_find(klock_buf,"mmrestart keys");
+    if(!k) return 0;
+    k+=sizeof "mmrestart keys" - 1;s->nkeys=0;
+    while(*k==' ' && s->nkeys<16) {
+        U v=0;int digits=0;k++;
+        while(*k>='0' && *k<='9') { v=v*10+(U)(*k-'0');k++;digits=1; }
+        if(!digits) break;
+        s->keys[s->nkeys++]=v;
+    }
+    return ok;
+}
+static int oc_has(const struct oc_stats *s,U key) { for(U i=0;i<s->nkeys;i++) if(s->keys[i]==key) return 1; return 0; }
+static void oc_dump(const char *name,int ended,const char *phase) {
+    struct ln b,e;b.n=e.n=0;
+    ls(&b,"SMP-OWNCALL-PROC ");ls(&b,name);ls(&b,ended ? "-ended-" : "-success-");ls(&b,phase);ls(&b," begin");lc(&b,0);
+    ls(&e,"SMP-OWNCALL-PROC ");ls(&e,name);ls(&e,ended ? "-ended-" : "-success-");ls(&e,phase);ls(&e," end");lc(&e,0);
+    klock_dump(b.b,e.b);
+}
+static void oc_spin(U ms) { U end=rdtsc()+cycles_of_ms(ms);while(rdtsc()<end) {} }
+/* The kernel ignores sched_setaffinity, so nothing here is pinned; the scheduler runs the holder, the caller and this
+   observer on separate processors. The observer stays runnable and yields between looks: a sleeper waits for a timer
+   tick the waiting caller's processor may be the one to give (exec-probe.h's builders, the same). */
+static int oc_wait_key(U key) {
+    U end=rdtsc()+cycles_of_ms(1200);
+    do { struct oc_stats s;if(oc_stats_read(&s)&&oc_has(&s,key)) return 1;yield(); } while(rdtsc()<end);
+    return 0;
+}
+static void oc_holder(void *unused) {
+    (void)unused;
+    U base=page_up((U)brk_to(0)),top=base+16*4096ul;
+    brk_to(base);OC->ready=1;
+    while(!OC->go) yield();
+    OC->started=1;
+    if((U)brk_to(top)!=top) exit_group(122); /* bounded pax.brkgap with the shared mm word held */
+    while(!OC->stop) yield();
+    brk_to(base);
+}
+/* The ended round's caller is ended in place by its own group, as MEM-RESTART's are: this sibling's exit_group once the
+   parent has seen the caller inside the gap. A kill from outside the group is acted on only at the caller's return to
+   user, after its copy, so it could never show a refusal. */
+static void oc_ender(void *unused) {
+    (void)unused;
+    while(!OC->end) yield();
+    exit_group(5);
+}
+static int oc_untouched(void) { for(int j=0;j<OC_OUT;j++) if(OC->out[j]!=OC_GAP_CANARY) return 0; return 1; }
+/* rt_sigprocmask has FOUR arguments: always pass the kernel's eight-byte sigset size. */
+static L oc_sigmask(U how,const U *set,volatile U *old,U size) {
+    return sc6(NR_SIGPROCMASK,how,(L)set,(L)old,size,0,0);
+}
+static U oc_current(void) { U v=~0ul;return oc_sigmask(2,0,&v,8)==0 ? v : ~0ul; }
+static void oc_validation(void) {
+    U zero=0,bit=OC_BIT,saved=0,old=OC_GAP_CANARY;U good=0;
+    L begin=oc_sigmask(2,&zero,&saved,8);
+    old=OC_GAP_CANARY;if(oc_sigmask(0,&bit,&old,8)==0 && old==0 && oc_current()==bit) good++;
+    old=OC_GAP_CANARY;if(oc_sigmask(1,&bit,&old,8)==0 && old==bit && oc_current()==0) good++;
+    if(oc_sigmask(0,(U *)1,(U *)1,7)==-22 && oc_current()==0) good++;
+    if(oc_sigmask(99,(U *)1,0,8)==-14 && oc_current()==0) good++;
+    old=OC_GAP_CANARY;if(oc_sigmask(99,&bit,&old,8)==-22 && old==OC_GAP_CANARY && oc_current()==0) good++;
+    if(oc_sigmask(0,&bit,(U *)1,8)==-14 && oc_current()==0) good++;
+    old=OC_GAP_CANARY;if(oc_sigmask(99,0,&old,8)==0 && old==0 && oc_current()==0) good++;
+    if(oc_sigmask(2,0,(U *)1,8)==-14 && oc_current()==0) good++;
+    int restored=begin==0 && oc_sigmask(2,&saved,0,8)==0 && oc_current()==saved;
+    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL validation checks 8 good ");ld(&l,good);ls(&l," restored ");ld(&l,restored);le(&l);
+}
+/* --- the table's calls: setup outside the hold, the call itself (its output in OC->out), and its check (result,
+   output, and the effect seen once afterwards) --- */
+static void oc_none(void) {}
+static void oc_mask_clear(void) { U z=0;oc_sigmask(2,&z,0,8); }
+static L oc_sigprocmask(void) { return oc_sigmask(0,&(U){OC_BIT},&OC->out[0],8); }
+static int oc_sigprocmask_ok(L r) { return r==0 && OC->out[0]==0 && oc_current()==OC_BIT; }
+struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
+static const struct oc_call OC_CALLS[] = {
+    { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
+};
+#define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
+static void oc_reset(int ended) {
+    OC->ready=OC->go=OC->started=OC->stop=OC->returned=OC->end=OC->ok=0;OC->ending=(U)ended;OC->ret=-999;
+    for(int j=0;j<OC_OUT;j++) OC->out[j]=OC_GAP_CANARY;
+}
+/* Once, unforced, at every processor count: the call's own result, output and effect. */
+static void oc_plain(int i) {
+    const struct oc_call *c=&OC_CALLS[i];
+    oc_reset(0);
+    L child=fork();
+    if(child==0) { c->pre();OC->ret=c->call();OC->ok=(U)c->check(OC->ret);OC->returned=1;exit_group(0); }
+    int status=-1;if(child>0) wait4(child,&status,0,0);
+    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l," plain ok ");ld(&l,child>0 && status==0 && OC->returned && OC->ok);le(&l);
+}
+static void oc_child(int i) {
+    struct thr h,e;U zero=0;
+    if(oc_sigmask(2,&zero,0,8)!=0 || spawn(&h,oc_holder,0)<=0 || !await(&OC->ready,1000)) exit_group(123);
+    if(OC->ending && spawn(&e,oc_ender,0)<=0) exit_group(125);
+    OC_CALLS[i].pre();
+    OC->go=1;
+    if(!await(&OC->started,1000)) exit_group(124);
+    oc_spin(20); /* let the holder enter its bounded 100 ms brk island; missing overlap fails, never skips */
+    OC->ret=OC_CALLS[i].call();
+    sc(NR_GETPPID,RS_DISARM,0,0);
+    OC->ok=(U)OC_CALLS[i].check(OC->ret);OC->returned=1;
+    OC->stop=1;join(&h);exit_group(0);
+}
+static void oc_round(int i,int ended) {
+    const struct oc_call *c=&OC_CALLS[i];U key=c->nr+1;
+    oc_reset(ended);
+    struct oc_stats before={0},after={0};oc_stats_read(&before);
+    oc_dump(c->name,ended,"before");
+    sc(NR_GETPPID,RS_ARM,0,0);
+    L child=fork();if(child==0) oc_child(i);
+    int seen=child>0 && oc_wait_key(key);int before_copy=seen && oc_untouched() && OC->returned==0;
+    oc_dump(c->name,ended,"inwait");
+    U pulses=0;
+    if(seen) for(int k=0;k<8;k++) { if(sc(NR_GETPID,0,0,0)>0) pulses++; }
+    if(ended && child>0) OC->end=1; /* its group ends in place while the caller waits: status 0x500 */
+    int status=-1;if(child>0) wait4(child,&status,0,0);
+    sc(NR_GETPPID,RS_DISARM,0,0);
+    U deadline=rdtsc()+cycles_of_ms(1500);
+    do {
+        if(oc_stats_read(&after) && !oc_has(&after,key) && (!ended || after.refused>before.refused)) break;
+        nap(1000000);
+    } while(rdtsc()<deadline);
+    oc_dump(c->name,ended,"after");
+    struct ln l;l.n=0;ls(&l,"SMP-OWNCALL ");ls(&l,c->name);ls(&l,ended ? " ended seen " : " success seen ");ld(&l,seen);ls(&l," before-copy ");ld(&l,before_copy);
+    if(ended) { ls(&l," returned ");ld(&l,OC->returned);ls(&l," untouched ");ld(&l,oc_untouched()); }
+    else { ls(&l," pulses ");ld(&l,pulses);ls(&l," ret ");lsd(&l,OC->ret);ls(&l," ok ");ld(&l,OC->ok); }
+    ls(&l," waits ");ld(&l,after.waits-before.waits);ls(&l," refused ");ld(&l,after.refused-before.refused);ls(&l," stale ");ld(&l,after.stale-before.stale);ls(&l," status ");lx(&l,(U)status);le(&l);
+}
+static void row_owncall(void) {
+    OC=shared_page();if(failed_ret((L)OC)) { say("FAIL owncall shared page");return; }
+    oc_validation();
+    for(int i=0;i<OC_N;i++) oc_plain(i);
+    if(started_cpus<4) { struct ln l;l.n=0;ls(&l,"SMP-OWNCALL forced not-asked cpus ");ld(&l,started_cpus);le(&l); }
+    else {
+        nap(1500000000);
+        for(int i=0;i<OC_N;i++) { oc_round(i,0);if(OC_CALLS[i].out) oc_round(i,1); }
+    }
+    say("SMP-OWNCALL done");
+}
