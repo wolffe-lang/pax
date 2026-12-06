@@ -318,7 +318,6 @@ def one(pkg, paths, appended, rows, store, work, out, version, epoch, recipe, to
                 w.write(base)
         else:
             shutil.copyfile(data_path, target, follow_symlinks=False)
-        os.chmod(target, row['mode'] & 0o7777)
         if p['role'] in ('config', 'base'):
             configs.append(dst)
         used[dst] = {'archive': p['src'], 'mode': row['mode'] & 0o7777, 'sha256': row['sha256'], 'size': row['size']}
