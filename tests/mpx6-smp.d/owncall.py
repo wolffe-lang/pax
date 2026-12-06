@@ -20,6 +20,7 @@ import copy,pathlib,re,sys
 # canary an ended caller must leave untouched; notify: masks_changed after the word is given.
 TABLE=(
  dict(name='sigprocmask',nr=14,route='sigprocmask',out=True),
+ dict(name='sigaltstack',nr=131,route='owncall',sys=('nr == SYS_SIGALTSTACK',),call='signal.sigaltstack(a3, r0, a1)',held='signal.sigaltstack',out=True,serve='owncall_call(nr, a0, a1, word(f, W_RSP), 0)'),
 )
 
 ORDER=('if size != 8','sched.mm_restart()','sigprocmask_held(how, set, oldset)','sched.set_self_sigmask(mask)','sched.mm_give(w, saved)','sched.masks_changed()')
