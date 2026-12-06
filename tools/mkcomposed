@@ -90,7 +90,7 @@ def write_archive(root, out, mtime):
             last[key] = rel
             number.setdefault(key, i)
         else:
-            number[(rel,)] = i
+            number[(rel,)] = st.st_ino
     links = {k: len(v) for k, v in classes.items()}
     with open(out, 'xb') as w:
         def put(name, ino, mode, uid, gid, nlink, data):
