@@ -361,6 +361,7 @@ const W_VECTOR: u64 = 15
 const W_ERROR: u64 = 16
 const W_RIP: u64 = 17
 const W_CS: u64 = 18
+const W_RSP: u64 = 20 // the caller's user stack pointer (sigaltstack's, read as a scalar before its entry's wait)
 
 /// Word `i` of the frame at `f`.
 fn word(f: u64, i: u64) -> u64 {
@@ -921,6 +922,33 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         r = files.pwrite(a, pml4, fd, a1, a2, a3)
     } else {
         r = writev(fd, a1, int32(a2))
+    }
+    sched.mm_give(w, saved)
+    r
+}
+
+/// The own-space calls a thread's or a process's start makes, each answered from the caller's own space and state
+/// alone: never a blanket dispatch take (tests/mpx6-smp.d/owncall.py's table).
+fn owncall_nr(nr: u64, r0: u64) -> bool {
+    nr == SYS_SIGALTSTACK
+}
+
+/// Take and revalidate the caller's mm word before any input, output or effect; after a wait resolve the area and
+/// the page tables afresh, so every inner user copy nests; give the word back before any notification. No branch
+/// hands off a scheduler frame or takes a network word, and a caller refused after its wait does nothing.
+fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    if !owncall_nr(nr, r0) {
+        return NEG_ENOSYS
+    }
+    let (w, saved) = mm_take_restart(nr)
+    if w == 0 {
+        return NEG_EINTR
+    }
+    let a = area()
+    let pml4 = paging.live()
+    var r: u64 = NEG_ENOSYS
+    if nr == SYS_SIGALTSTACK {
+        r = signal.sigaltstack(a3, r0, a1) // a3: the frame's saved user stack pointer, a scalar read before the wait
     }
     sched.mm_give(w, saved)
     r
@@ -1983,8 +2011,8 @@ fn serve(f: u64) -> u64 {
         return sched.suspend_current(f, uaccess.get64(pml4, a0))
     }
     if nr == SYS_SIGALTSTACK {
-        // px24: it reads the caller's stack pointer from the frame.
-        let r = signal.sigaltstack(f, a0, a1)
+        // px24: it reads the caller's stack pointer from the frame (a scalar, before the entry's wait).
+        let r = owncall_call(nr, a0, a1, word(f, W_RSP), 0)
         put_word(f, W_RAX, r)
         refusal_line(nr, r)
         return f
@@ -2563,6 +2591,9 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if open_nr(nr) {
         return open_call(nr, r0, a1, a2, a3)
+    }
+    if owncall_nr(nr, r0) {
+        return owncall_call(nr, r0, a1, a2, a3)
     }
     if file_io_nr(nr) && files.regular(area(), int32(r0)) {
         return file_io_call(nr, r0, a1, a2, a3)
