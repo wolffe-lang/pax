@@ -95,7 +95,7 @@ def main():
         data = (inputs/'wolf'/name).read_bytes()
         assert (sha(data), len(data)) == (digest, int(size)), 'compiler input mismatch: '+name
         rows['usr/bin/'+name] = (*rows['usr/bin/'+name][:3], data)
-    install_cc(rows, inputs)
+    # Negative control: keep the base payload's cc.
     for line in (ROOT / 'user/wolf-link.sums').read_text().splitlines():
         name, digest, size = line.split()
         path = 'usr/lib/wolf-musl/'+name[8:] if name.startswith('sysroot/') else 'usr/bin/'+name
