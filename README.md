@@ -230,8 +230,8 @@ first program it prints how long its boot took and how much of that the console 
 |---|---|---|
 | wolf | the build compiler (`kernel/wolf.pin`) | 0.2.35 |
 | wolf, dev | the dev image's compiler, `/usr/bin/wolf` (`user/wolf.pin`) | 0.2.39, `3fc86f7` |
-| lupin | the reference interpreter for wolf, `/bin/lupin` | 0.1.61, `a10cbe57` |
-| wolf-std | the standard library beside lupin, `/usr/share/wolf/std` | `77cf3210` |
+| lupin | the reference interpreter for wolf, `/bin/lupin` | 0.1.63, `2becebc4` |
+| wolf-std | the standard library beside lupin, `/usr/share/wolf/std` | `20e8daba` |
 | pelt | the POSIX shell, PID 1 at the dev and release images' console | `b80d6570` |
 | boreutils | coreutils in wolf, 107 command binaries in `/bin` (`df` not yet) | `ff5396ad` |
 | scent | grep in wolf: `/bin/scent`, with `grep` a link to it and `egrep` and `fgrep` its wrappers | `eb888dfc` |
