@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""The own-space calls converted at entry, as one table.
+
+Each call takes its caller's mm word, and revalidates the caller, before any user access or effect (kernel/sched's
+`mm_restart`, through kernel/user's `owncall_call`, or sigprocmask's own entry). After a wait it resolves the area and
+the page tables afresh; every inner user copy then nests; the word is given back before any notification. The same
+table binds the guest probe (tests/mpx6-smp.d/owncall-probe.h: each call driven into a bounded brk hold, its wait seen
+by its own key, the call's number + 1) and the wait's visibility in the test build (testwords' `mmrestart keys`).
+
+  owncall.py preflight ROOT   MM-OWNCALL-PREFLIGHT: the entries' order, every table call routed, held work closed
+  owncall.py wait ROOT        OWNCALL-WAIT: the marked retry gap, each processor's key printed, no new debug page
+  owncall.py layout ROOT      OWNCALL-PROBE-LAYOUT: the probe's table is this table, its rounds bound to real boots
+  owncall.py --selftest       negative controls for all three
+"""
+import copy,pathlib,re,sys
+
+# route 'sigprocmask': its own entry (signal.sigprocmask, proven first); route 'owncall': kernel/user's owncall_call.
+# sys: the tokens owncall_nr must hold for the call; call: the held work inside owncall_call; held: the function that
+# runs with the word held (never notifies, never hands off, called from nowhere else); out: the round has an output
+# canary an ended caller must leave untouched; notify: masks_changed after the word is given.
+TABLE=(
+ dict(name='sigprocmask',nr=14,route='sigprocmask',out=True),
+)
+
+ORDER=('if size != 8','sched.mm_restart()','sigprocmask_held(how, set, oldset)','sched.set_self_sigmask(mask)','sched.mm_give(w, saved)','sched.masks_changed()')
+ENTRY=('if !owncall_nr(nr, r0)','mm_take_restart(nr)','if w == 0','return NEG_EINTR','let a = area()','let pml4 = paging.live()','sched.mm_give(w, saved)')
+HANDOFF=('klock.give','klock.take','suspend_current','run_next','sched.park(','sched.mm_take(')
+
+def ordered(text,tokens):
+ at=0
+ for t in tokens:
+  hit=text.find(t,at)
+  if hit<0:return False
+  at=hit+len(t)
+ return True
+
+def sigprocmask_why(b):
+ if not all(n in b for n in ('signal.sigprocmask','signal.sigprocmask_held')):return ['missing sigprocmask entry/held split']
+ c=b['signal.sigprocmask'];inner=b['signal.sigprocmask_held'];why=[]
+ if not ordered(c,ORDER):why.append('mask preflight/release/notification order')
+ if c.count('sched.mm_give(w, saved)')!=1:why.append('held result does not have one outer release')
+ if any(x in c for x in ('paging.live()','sched.self_sigmask()','uaccess.')):why.append('input/state escaped held helper')
+ if 'if w == 0' not in c or 'return NEG_EINTR' not in c:why.append('refused caller may continue')
+ for token in ('let pml4 = paging.live()','let old = sched.self_sigmask()','uaccess.readable(','uaccess.writable(','uaccess.put('):
+  if token not in inner:why.append('missing protected operation '+token)
+ if 'sched.set_self_sigmask(' in inner:why.append('mask publication escaped the notifying wrapper')
+ if 'sched.masks_changed()' in inner or 'klock.give' in c+inner or 'klock.take' in c+inner:why.append('handoff/gap while caller word held')
+ for name,text in b.items():
+  if 'sigprocmask_held(' in text and name not in ('signal.sigprocmask','signal.sigprocmask_held'):why.append('uncertified held caller '+name)
+ return why
+
+def callers(b,key):
+ mod,name=key.split('.')
+ local=re.compile(r'(?<![\w.])(?:'+re.escape(mod)+r'\.)?'+re.escape(name)+r'\(');qual=re.compile(r'(?<![\w.])'+re.escape(mod)+r'\.'+re.escape(name)+r'\(')
+ return {k for k,text in b.items() if k!=key and (local if k.split('.')[0]==mod else qual).search(text)}
+
+def owncall_why(b,table=TABLE):
+ rows=[r for r in table if r['route']=='owncall']
+ if not rows:return []
+ why=[]
+ for k in ('user.owncall_nr','user.owncall_call','user.dispatch','user.serve'):
+  if k not in b:why.append('missing '+k)
+ if why:return why
+ pred=b['user.owncall_nr'];c=b['user.owncall_call'];d=b['user.dispatch']
+ want=set()
+ for r in rows:
+  want|=set(re.findall(r'\b(?:SYS|PR)_\w+',' '.join(r['sys'])))
+  if not all(t in pred for t in r['sys']):why.append('not routed at entry '+r['name'])
+ got=set(re.findall(r'\b(?:SYS|PR)_\w+',pred))
+ if got!=want:why.append('owncall_nr names calls outside the table '+' '.join(sorted(got-want)) if got-want else 'owncall_nr misses '+' '.join(sorted(want-got)))
+ if not ordered(c,ENTRY) or c.count('sched.mm_give(w, saved)')!=1:why.append('entry preflight/release order')
+ r0_=c.find('mm_take_restart(nr)');w0=c.find('if w == 0')
+ if r0_<0 or w0<0 or c[r0_+len('mm_take_restart(nr)'):w0].strip():why.append('work between the wait and its refusal')
+ give=c.find('sched.mm_give(w, saved)');held=c[c.find('let pml4 = paging.live()'):give]
+ for r in rows:
+  if r['call'] not in held:why.append('held work outside the word '+r['name'])
+ if any(t in c for t in HANDOFF):why.append('handoff or locked wait in the entry')
+ if 'masks_changed' in c[:give]:why.append('notification while the word is held')
+ if any(r.get('notify') for r in rows) and 'sched.masks_changed()' not in c[give:]:why.append('changed masks never notified')
+ route=d.find('return owncall_call(')
+ if d.find('if owncall_nr(nr, r0)')<0 or route<0 or not route<d.find('area()') or not route<d.find('paging.live()'):why.append('dispatch reaches area or page tables before the entry')
+ for r in rows:
+  key=r['held'];body=b.get(key)
+  if body is None:why.append('missing held work '+key);continue
+  if any(t in body for t in HANDOFF) or 'masks_changed' in body:why.append('handoff or notification in held work '+key)
+  allowed={'user.owncall_call'}|set(r.get('also',()))
+  extra=callers(b,key)-allowed
+  if extra:why.append('held work reached without the entry '+key+' from '+' '.join(sorted(extra)))
+  if r.get('serve') and r['serve'] not in b['user.serve']:why.append('serve does not route '+r['name']+' through the entry')
+ return why
+
+def preflight(b,table=TABLE):
+ return sigprocmask_why(b)+owncall_why(b,table)
+
+def wait_why(lockled,words):
+ why=[]
+ for name,value in {'CPU_WORDS':167,'RS_WAIT_ACTIVE':56,'PER_PAGE':3,'PAGES':22}.items():
+  if not re.search(r'^(?:pub )?const '+name+r': u64 = '+str(value)+r'\b',lockled,re.M):why.append('wrong wait visibility geometry '+name)
+ m=re.search(r'^pub fn gap_restart\([^\n]*\n(.*?)^}',lockled,re.M|re.S)
+ if not m or not ordered(m[1],('restart_armed','wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))','gap(','wr(own(c, RS_WAIT_ACTIVE), 0)')):why.append('wait marker does not bound the actual gap')
+ if not re.search(r'^pub fn restart_active\(',lockled,re.M):why.append('missing wait getter')
+ if '"mmrestart keys"' not in words or 'lockled.restart_active(' not in words:why.append('no per-key wait evidence mmrestart keys')
+ if re.search(r'restart_active\([^)]*\) == \d',words):why.append('wait evidence bound to one call')
+ if 3*167*8>4096:why.append('new physical debug page')
+ return why
+
+def probe_rows(probe):
+ return [(m[1],int(m[2]),int(m[3])) for m in re.finditer(r'^\s*\{ "([a-z-]+)", (\d+), ([01]),',probe,re.M)]
+
+TOKENS=('OC_GAP_CANARY','oc_holder','brk_to(top)','"mmrestart keys"','oc_wait_key','SMP-OWNCALL-PROC ',' success seen ',' ended seen ',' plain ok ','oc_ender','exit_group(5)','OC->end=1','oc_validation','NR_SIGPROCMASK')
+OBSERVER='static int oc_wait_key(U key) {\n'
+def layout_why(probe,driver,main,table=TABLE):
+ why=['missing guest binding '+s for s in TOKENS if s not in probe]
+ rows=probe_rows(probe);want=[(r['name'],r['nr'],int(r['out'])) for r in table]
+ if rows!=want:why.append('probe table differs: '+repr(rows)+' want '+repr(want))
+ at=probe.find(OBSERVER);end=probe.find('\n}\n',at)
+ body=probe[at+len(OBSERVER):end] if at>=0 and end>at else None
+ if body is None or 'yield();' not in body or 'nap(' in body:why.append('observer must stay runnable and yield between looks, never sleep')
+ if re.search(r'\bex_pin\(|SETAFFINITY',probe):why.append('pins a thread, which the kernel ignores')
+ if 'NR_KILL' in probe:why.append('ends the caller from outside its group, which is acted on only after its copy')
+ for s in ('owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000','--kind owncall --smp "$n" --lockled'):
+  if s not in driver:why.append('missing real forced boot '+s)
+ if '#include "owncall-probe.h"' not in main or 'row_owncall();' not in main:why.append('guest dispatch not bound')
+ return why
+
+def bodies(root):
+ import runpy
+ lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
+ return {'.'.join(k):'\n'.join(c for _,c in v[2]) for k,v in lib['functions'](pathlib.Path(root)).items()}
+
+ROW=dict(name='x',nr=9,route='owncall',sys=('nr == SYS_X',),call='files.x(a, pml4, r0)',held='files.x',out=True)
+def synthetic():
+ b={'signal.sigprocmask':'\n'.join(ORDER)+'\nif w == 0 { return NEG_EINTR }',
+    'signal.sigprocmask_held':'let pml4 = paging.live()\nlet old = sched.self_sigmask()\nuaccess.readable(p,s,8)\nuaccess.writable(p,o,8)\nuaccess.put(p,o,old,8)',
+    'user.owncall_nr':'nr == SYS_X',
+    'user.owncall_call':'if !owncall_nr(nr, r0) {\nreturn NEG_ENOSYS\n}\nlet (w, saved) = mm_take_restart(nr)\nif w == 0 {\nreturn NEG_EINTR\n}\nlet a = area()\nlet pml4 = paging.live()\nr = files.x(a, pml4, r0)\nsched.mm_give(w, saved)\nr',
+    'user.dispatch':'if owncall_nr(nr, r0) {\nreturn owncall_call(nr, r0, a1, a2, a3)\n}\nlet a = area()\nlet pml4 = paging.live()',
+    'user.serve':'serve',
+    'files.x':'uaccess.put(pml4, r0, 1, 8)'}
+ return b
+
+def selftest():
+ n=0
+ b=synthetic();t=list(TABLE)+[ROW]
+ assert not preflight(b,t),preflight(b,t);n+=1
+ for token in ORDER:
+  bad=copy.deepcopy(b);bad['signal.sigprocmask']=bad['signal.sigprocmask'].replace(token,'missing');assert preflight(bad,t),token;n+=1
+ for token in ENTRY:
+  bad=copy.deepcopy(b);bad['user.owncall_call']=bad['user.owncall_call'].replace(token,'missing',1);assert preflight(bad,t),token;n+=1
+ for label,key,old,new in (
+   ('a locked wait in the entry','user.owncall_call','let a = area()','let a = area()\nsched.mm_take(s)'),
+   ('a notification while held','user.owncall_call','r = files.x','sched.masks_changed()\nr = files.x'),
+   ('held work after the release','user.owncall_call','r = files.x(a, pml4, r0)\nsched.mm_give(w, saved)','sched.mm_give(w, saved)\nr = files.x(a, pml4, r0)'),
+   ('a call left unrouted','user.owncall_nr','nr == SYS_X','nr == SYS_Y'),
+   ('a call outside the table','user.owncall_nr','nr == SYS_X','nr == SYS_X || nr == SYS_Z'),
+   ('dispatch resolves first','user.dispatch','if owncall_nr(nr, r0)','let a = area()\nif owncall_nr(nr, r0)'),
+   ('work between the wait and its refusal','user.owncall_call','if w == 0 {\nreturn NEG_EINTR','let pml4 = paging.live()\nif w == 0 {\nreturn NEG_EINTR'),
+   ('held work that notifies','files.x','uaccess.put','sched.masks_changed()\nuaccess.put'),
+   ('held work that hands off','files.x','uaccess.put','klock.give_for_call()\nuaccess.put')):
+  bad=copy.deepcopy(b);bad[key]=bad[key].replace(old,new,1);assert bad[key]!=b[key] and preflight(bad,t),label;n+=1
+ bad=copy.deepcopy(b);bad['user.dispatch']+='\nreturn files.x(a, pml4, r0)';assert any('without the entry' in w for w in preflight(bad,t));n+=1
+ bad=copy.deepcopy(b);bad['other.caller']='sigprocmask_held(how,set,oldset)';assert preflight(bad,t);n+=1
+ nt=[dict(ROW,notify=True)];assert any('never notified' in w for w in preflight(b,list(TABLE)+nt));n+=1
+ assert not preflight(b,TABLE[:1]),'sigprocmask alone';n+=1
+ l='\n'.join('const '+k+': u64 = '+str(v) for k,v in {'CPU_WORDS':167,'RS_WAIT_ACTIVE':56,'PER_PAGE':3,'PAGES':22}.items())+'\npub fn gap_restart() {\n restart_armed\n wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))\n gap(us)\n wr(own(c, RS_WAIT_ACTIVE), 0)\n}\npub fn restart_active(c:u64) -> u64 { 0 }\n'
+ w='put_s(base, n, "mmrestart keys")\nlet key = lockled.restart_active(q)'
+ assert not wait_why(l,w);n+=1
+ for token in ('restart_armed','wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))','wr(own(c, RS_WAIT_ACTIVE), 0)'):assert wait_why(l.replace(token,'missing'),w),token;n+=1
+ assert wait_why(l,w+'\nif lockled.restart_active(q) == 15 {');assert wait_why(l.replace('= 167','= 168'),w);assert wait_why(l,'mmsigmask waiting ');n+=3
+ good=OBSERVER+'    do { look(); yield(); } while(more());\n    return 0;\n}\n'
+ probe='\n'.join(TOKENS)+'\n'+good+'\n'.join('    { "%s", %d, %d, f, g },'%(r['name'],r['nr'],int(r['out'])) for r in t)+'\n'
+ d='owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000\n--kind owncall --smp "$n" --lockled';m='#include "owncall-probe.h"\nrow_owncall();'
+ assert not layout_why(probe,d,m,t),layout_why(probe,d,m,t);n+=1
+ for s in TOKENS:assert layout_why(probe.replace(s,'missing'),d,m,t),s;n+=1
+ for bad in (probe.replace('yield();','nap(1000000);'),probe.replace(good,''),probe+'if(!ex_pin(1)) exit_group(121);\n',probe+'sc(NR_KILL,child,SIGKILL,0);\n',probe.replace('{ "x", 9, 1,','{ "x", 10, 1,'),probe.replace('    { "x", 9, 1, f, g },\n','')):
+  assert layout_why(bad,d,m,t);n+=1
+ assert layout_why(probe,'',m,t) and layout_why(probe,d,'',t);n+=1
+ print('PASS OWNCALL-SELFTEST: one table; sigprocmask and entry order, routing, closed held work and notification after release; per-key wait evidence; probe table bound to real boots; '+str(n)+' controls')
+
+if __name__=='__main__':
+ cmd=sys.argv[1:2]
+ if cmd==['--selftest']:selftest();sys.exit(0)
+ root=pathlib.Path(sys.argv[2]);names=', '.join(r['name'] for r in TABLE)
+ if cmd==['preflight']:
+  why=preflight(bodies(root));label='MM-OWNCALL-PREFLIGHT';ok='each of '+names+' takes and revalidates its caller word before any input, output or effect, resolves afresh after a wait, and releases before any notification'
+ elif cmd==['wait']:
+  d=root/'tests/mpx6-smp.d';why=wait_why((d/'lockled.lu').read_text(),(d/'testwords.lu').read_text());label='OWNCALL-WAIT';ok='each processor inside the marked pre-effect retry gap shows its own call key; marker cleared; no new physical pages'
+ elif cmd==['layout']:
+  p=root/'tests/mpx6-smp.d/owncall-probe.h';why=layout_why(p.read_text() if p.is_file() else '',(root/'tests/mpx6-smp').read_text(),(root/'tests/mpx6-smp.d/probe.c').read_text());label='OWNCALL-PROBE-LAYOUT';ok='each of '+names+' driven into a bounded shared-mm hold and seen by its own key; observer yields, nothing pinned, ended in place by its group'
+ else:raise SystemExit('owncall.py preflight|wait|layout ROOT, or --selftest')
+ print(('FAIL ' if why else 'PASS ')+label+': '+('; '.join(why) if why else ok));sys.exit(bool(why))
