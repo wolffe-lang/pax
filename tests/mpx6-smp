@@ -160,10 +160,8 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/clone-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/usage-entry.py --selftest
-python3 -I -B tests/mpx6-smp.d/sigmask-entry.py --selftest
-python3 -I -B tests/mpx6-smp.d/sigmask-wait.py --selftest
-python3 -I -B tests/mpx6-smp.d/sigmask-runtime.py --selftest
-python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py --selftest
+python3 -I -B tests/mpx6-smp.d/owncall.py --selftest
+python3 -I -B tests/mpx6-smp.d/owncall-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/guest-link.py --selftest
 python3 -I -B tests/mpx6-smp.d/restart-return.py --selftest
 python3 -I -B tests/mpx6-smp.d/exec-layout.py --selftest
@@ -194,9 +192,9 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
-python3 -I -B tests/mpx6-smp.d/sigmask-entry.py . || rc=1
-python3 -I -B tests/mpx6-smp.d/sigmask-wait.py . || rc=1
-python3 -I -B tests/mpx6-smp.d/sigmask-probe-layout.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/owncall.py preflight . || rc=1
+python3 -I -B tests/mpx6-smp.d/owncall.py wait . || rc=1
+python3 -I -B tests/mpx6-smp.d/owncall.py layout . || rc=1
 python3 -I -B tests/mpx6-smp.d/guest-link.py . || rc=1 # every freestanding guest program compiles and links before any kernel is built
 python3 -I -B tests/mpx6-smp.d/restart-return.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-layout.py . || rc=1

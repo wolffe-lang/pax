@@ -69,7 +69,7 @@ def judge(fns,decl):
                     why.append('changed exec caller revalidation or parent release '+key)
                 continue
             if key=='signal.sigprocmask':
-                order=runpy.run_path(str(pathlib.Path(__file__).with_name('sigmask-entry.py')))['ORDER']
+                order=runpy.run_path(str(pathlib.Path(__file__).with_name('owncall.py')))['ORDER']
                 at=0
                 for token in order:
                     hit=code.find(token,at)
@@ -77,6 +77,11 @@ def judge(fns,decl):
                         why.append('changed sigmask preflight/release boundary '+key);break
                     at=hit+len(token)
                 if code.count('sched.mm_give(w, saved)')!=1:why.append('changed sigmask outer release '+key)
+                continue
+            if key=='user.owncall_call':
+                oc=runpy.run_path(str(pathlib.Path(__file__).with_name('owncall.py')))
+                b={'.'.join(k):'\n'.join(c for _,c in v[2]) for k,v in fns.items()}
+                if oc['owncall_why'](b):why.append('changed owncall preflight/release boundary '+key)
                 continue
             if key=='process.getrusage':
                 marks=[code.find(x) for x in ('sched.mm_restart()','let pml4 = paging.live()','uaccess.writable(','sched.usage(','put_rusage(')]
