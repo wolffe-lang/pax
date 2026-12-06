@@ -149,6 +149,14 @@ def main():
     no_ps2_alt = dict(e)
     no_ps2_alt[('alt-arrows-ps2', 0)] = e[('alt-arrows-ps2', 0)][len(b'\x1b[1;3D\x1b[1;3C'):]
     cases.append(('J14', transcript(no_ps2_alt), GOOD, {'alt-arrows-ps2'}))
+    for label in ('alt-arrows', 'alt-arrows-ps2'):
+        for name, before, after in [('right-alt', b'\x1b[1;3D\x1b[1;3C\x1b[1;3A\x1b[1;3B',
+                                     b'\x1b[D\x1b[C\x1b[A\x1b[B'),
+                                    ('back-tab', b'\x1b[Z', b'\x09')]:
+            broken = dict(e)
+            broken[(label, 0)] = e[(label, 0)].replace(before, after)
+            assert broken[(label, 0)] != e[(label, 0)]
+            cases.append((f'judge-{name}-{label}', transcript(broken), GOOD, {label}))
     ok = True
     for name, text, shots, want_red in cases:
         red, green, out = judge(base / name, text, shots)
