@@ -3,13 +3,19 @@
 #
 #   package  NAME  FEATURES  ACTIONS  LICENCE
 #   path     NAME  ROLE  ARCHIVE-PATH  [PACKAGE-PATH]
+#   requires NAME  DEPENDENCY
 #   appended ACCOUNT
 #   drop     ARCHIVE-PATH  REASON
+#   skeleton PATH  MODE
 #
 # FEATURES is - or setid. ACTIONS is - or KIND:NAME,... naming paxage's compiled registry.
 # ROLE is file (a payload file), config (a payload file under etc/ that paxage keeps three-way), or
 # base:SHA256 (a config whose archive text is the base text plus one line for each appended account; the
-# package carries the base text, which must hash to SHA256, and the account's own package adds the line).
+# package carries the base text, which must hash to SHA256, and the account's own package adds the line), or
+# tree (a payload file whose bytes are the pax tree's file named in the ARCHIVE-PATH column, not an archive member;
+# mode 0644, root's). A package may have no path: pax-base is the base's meta-package, whose requires name the rest.
+# A skeleton line is a directory the composition makes and no package can own (paxage refuses a sticky or
+# reserved directory in a payload); MODE is octal, the owner root; the archive's own entry must agree.
 # PACKAGE-PATH defaults to ARCHIVE-PATH; {version} in it becomes the package version. Paths under boot, var,
 # home, run, proc, sys, dev and efi cannot be payload: such archive paths are relocated, dropped, made by an
 # action, or left to the installer's skeleton.
@@ -26,6 +32,7 @@ package	pax-base-files	-	directory:var-log,directory:var-run	GPL-3.0 with the wo
 package	pax-sysutils	-	-	GPL-3.0 with the wolf Training Data Permission
 package	pax-disktools	-	-	GPL-3.0 with the wolf Training Data Permission
 package	pax-fsck	-	-	GPL-3.0 with the wolf Training Data Permission
+package	pax-base	-	-	GPL-3.0 with the wolf Training Data Permission
 
 path	pax-kernel	file	boot/pax	usr/lib/pax/kernel/{version}/pax
 
@@ -166,6 +173,7 @@ path	pax-base-files	file	etc/pax-release
 path	pax-base-files	config	etc/pax-run
 path	pax-base-files	config	etc/shrc
 path	pax-base-files	file	usr/share/zoneinfo/UTC
+path	pax-base-files	tree	user/packages/unowned-allowed	usr/share/pax/unowned-allowed
 
 path	pax-sysutils	file	bin/dmesg
 path	pax-sysutils	file	bin/pax-boot-status
@@ -178,7 +186,25 @@ path	pax-disktools	file	bin/paxfat
 path	pax-disktools	file	bin/paxgpt
 
 path	pax-fsck	file	bin/fsck.ext2
+
+requires	pax-base	pax-kernel
+requires	pax-base	limine
+requires	pax-base	pax-init
+requires	pax-base	pax-auth
+requires	pax-base	pelt
+requires	pax-base	boreutils
+requires	pax-base	paxage
+requires	pax-base	ca-roots
+requires	pax-base	pax-base-files
+requires	pax-base	pax-sysutils
+requires	pax-base	pax-disktools
+requires	pax-base	pax-fsck
+
 appended	burrowd
 
 drop	boot/limine/limine.conf	the root copy of the boot menu: the EFI partition is derived state, recorded by pax-boot
 drop	etc/pax-files.sha256	superseded by the package database (pxg verify)
+
+skeleton	boot	0755
+skeleton	home	0755
+skeleton	tmp	1777
