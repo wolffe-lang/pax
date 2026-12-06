@@ -1,0 +1,184 @@
+# user/packages/base.tsv: the base packages, as tools/mkpackage slices them from a release archive
+# that tools/mkdistribution made. Tab-separated; one record a line; # starts a comment.
+#
+#   package  NAME  FEATURES  ACTIONS  LICENCE
+#   path     NAME  ROLE  ARCHIVE-PATH  [PACKAGE-PATH]
+#   appended ACCOUNT
+#   drop     ARCHIVE-PATH  REASON
+#
+# FEATURES is - or setid. ACTIONS is - or KIND:NAME,... naming paxage's compiled registry.
+# ROLE is file (a payload file), config (a payload file under etc/ that paxage keeps three-way), or
+# base:SHA256 (a config whose archive text is the base text plus one line for each appended account; the
+# package carries the base text, which must hash to SHA256, and the account's own package adds the line).
+# PACKAGE-PATH defaults to ARCHIVE-PATH; {version} in it becomes the package version. Paths under boot, var,
+# home, run, proc, sys, dev and efi cannot be payload: such archive paths are relocated, dropped, made by an
+# action, or left to the installer's skeleton.
+
+package	pax-kernel	-	-	GPL-3.0 with the wolf Training Data Permission
+package	limine	-	-	BSD-2-Clause
+package	pax-init	-	-	GPL-3.0 with the wolf Training Data Permission
+package	pax-auth	setid	-	GPL-3.0 with the wolf Training Data Permission
+package	pelt	-	-	GPL-3.0-only with the wolf Training Data Permission
+package	boreutils	-	-	GPL-3.0-or-later with the wolf Training Data Permission
+package	paxage	-	-	GPL-3.0-or-later with the wolf Training Data Permission
+package	ca-roots	-	-	MPL-2.0 (Mozilla's CA certificate list, as curl extracts it)
+package	pax-base-files	-	directory:var-log,directory:var-run	GPL-3.0 with the wolf Training Data Permission
+package	pax-sysutils	-	-	GPL-3.0 with the wolf Training Data Permission
+package	pax-disktools	-	-	GPL-3.0 with the wolf Training Data Permission
+package	pax-fsck	-	-	GPL-3.0 with the wolf Training Data Permission
+
+path	pax-kernel	file	boot/pax	usr/lib/pax/kernel/{version}/pax
+
+path	limine	file	bin/limine
+path	limine	file	boot/EFI/BOOT/BOOTX64.EFI	usr/lib/limine/BOOTX64.EFI
+path	limine	file	boot/limine/limine-bios.sys	usr/lib/limine/limine-bios.sys
+
+path	pax-init	file	bin/init
+
+path	pax-auth	file	bin/login
+path	pax-auth	file	bin/passwd
+path	pax-auth	file	bin/su
+path	pax-auth	file	bin/sudo
+path	pax-auth	config	etc/sudoers
+
+path	pelt	file	bin/pelt
+path	pelt	file	bin/sh
+
+path	boreutils	file	bin/[
+path	boreutils	file	bin/arch
+path	boreutils	file	bin/b2sum
+path	boreutils	file	bin/base32
+path	boreutils	file	bin/base64
+path	boreutils	file	bin/basename
+path	boreutils	file	bin/basenc
+path	boreutils	file	bin/cat
+path	boreutils	file	bin/chcon
+path	boreutils	file	bin/chgrp
+path	boreutils	file	bin/chmod
+path	boreutils	file	bin/chown
+path	boreutils	file	bin/chroot
+path	boreutils	file	bin/cksum
+path	boreutils	file	bin/comm
+path	boreutils	file	bin/cp
+path	boreutils	file	bin/csplit
+path	boreutils	file	bin/cut
+path	boreutils	file	bin/date
+path	boreutils	file	bin/dd
+path	boreutils	file	bin/dir
+path	boreutils	file	bin/dircolors
+path	boreutils	file	bin/dirname
+path	boreutils	file	bin/du
+path	boreutils	file	bin/echo
+path	boreutils	file	bin/env
+path	boreutils	file	bin/expand
+path	boreutils	file	bin/expr
+path	boreutils	file	bin/factor
+path	boreutils	file	bin/false
+path	boreutils	file	bin/fmt
+path	boreutils	file	bin/fold
+path	boreutils	file	bin/groups
+path	boreutils	file	bin/head
+path	boreutils	file	bin/hostid
+path	boreutils	file	bin/hostname
+path	boreutils	file	bin/id
+path	boreutils	file	bin/install
+path	boreutils	file	bin/join
+path	boreutils	file	bin/kill
+path	boreutils	file	bin/link
+path	boreutils	file	bin/ln
+path	boreutils	file	bin/logname
+path	boreutils	file	bin/ls
+path	boreutils	file	bin/md5sum
+path	boreutils	file	bin/mkdir
+path	boreutils	file	bin/mkfifo
+path	boreutils	file	bin/mknod
+path	boreutils	file	bin/mktemp
+path	boreutils	file	bin/mv
+path	boreutils	file	bin/nice
+path	boreutils	file	bin/nl
+path	boreutils	file	bin/nohup
+path	boreutils	file	bin/nproc
+path	boreutils	file	bin/numfmt
+path	boreutils	file	bin/od
+path	boreutils	file	bin/paste
+path	boreutils	file	bin/pathchk
+path	boreutils	file	bin/pinky
+path	boreutils	file	bin/pr
+path	boreutils	file	bin/printenv
+path	boreutils	file	bin/printf
+path	boreutils	file	bin/ptx
+path	boreutils	file	bin/pwd
+path	boreutils	file	bin/readlink
+path	boreutils	file	bin/realpath
+path	boreutils	file	bin/rm
+path	boreutils	file	bin/rmdir
+path	boreutils	file	bin/runcon
+path	boreutils	file	bin/seq
+path	boreutils	file	bin/sha1sum
+path	boreutils	file	bin/sha224sum
+path	boreutils	file	bin/sha256sum
+path	boreutils	file	bin/sha384sum
+path	boreutils	file	bin/sha512sum
+path	boreutils	file	bin/shred
+path	boreutils	file	bin/shuf
+path	boreutils	file	bin/sleep
+path	boreutils	file	bin/sort
+path	boreutils	file	bin/split
+path	boreutils	file	bin/stat
+path	boreutils	file	bin/stdbuf
+path	boreutils	file	bin/stty
+path	boreutils	file	bin/sum
+path	boreutils	file	bin/sync
+path	boreutils	file	bin/tac
+path	boreutils	file	bin/tail
+path	boreutils	file	bin/tee
+path	boreutils	file	bin/test
+path	boreutils	file	bin/timeout
+path	boreutils	file	bin/touch
+path	boreutils	file	bin/tr
+path	boreutils	file	bin/true
+path	boreutils	file	bin/truncate
+path	boreutils	file	bin/tsort
+path	boreutils	file	bin/tty
+path	boreutils	file	bin/uname
+path	boreutils	file	bin/unexpand
+path	boreutils	file	bin/uniq
+path	boreutils	file	bin/unlink
+path	boreutils	file	bin/uptime
+path	boreutils	file	bin/users
+path	boreutils	file	bin/vdir
+path	boreutils	file	bin/wc
+path	boreutils	file	bin/who
+path	boreutils	file	bin/whoami
+path	boreutils	file	bin/yes
+
+path	paxage	file	bin/pxg
+
+path	ca-roots	file	etc/ssl/certs/ca-roots.der
+
+path	pax-base-files	base:a9e5423566c2a1ab81be0b0366276ae182ed17a98df91213bc67cecd707a1eff	etc/group
+path	pax-base-files	config	etc/localtime
+path	pax-base-files	config	etc/motd
+path	pax-base-files	base:402d247f4a34d5a6bd9f203da19f3bea2e2d40a9c047637c42a498dbc51cec3f	etc/passwd
+path	pax-base-files	file	etc/pax-banner
+path	pax-base-files	config	etc/pax-net
+path	pax-base-files	file	etc/pax-release
+path	pax-base-files	config	etc/pax-run
+path	pax-base-files	config	etc/shrc
+path	pax-base-files	file	usr/share/zoneinfo/UTC
+
+path	pax-sysutils	file	bin/dmesg
+path	pax-sysutils	file	bin/pax-boot-status
+path	pax-sysutils	file	bin/pax-release
+path	pax-sysutils	file	bin/poweroff
+path	pax-sysutils	file	bin/reboot
+
+path	pax-disktools	file	bin/paxext2
+path	pax-disktools	file	bin/paxfat
+path	pax-disktools	file	bin/paxgpt
+
+path	pax-fsck	file	bin/fsck.ext2
+appended	burrowd
+
+drop	boot/limine/limine.conf	the root copy of the boot menu: the EFI partition is derived state, recorded by pax-boot
+drop	etc/pax-files.sha256	superseded by the package database (pxg verify)

@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""tests/base-packages: the base packages tools/mkpackage slices from a release archive, held to the archive.
+
+    tests/base-packages --selftest --pxg PXG [--packages LIST]
+    tests/base-packages --archive RELEASE.cpio --pxg PXG --container HEX --version V --epoch N
+                        --source NAME=FILE [--source NAME=FILE]... --work EMPTY_DIR [--packages LIST]
+
+--selftest makes a small archive with tests/base-packages.d/fixture.py (every table path, synthetic bytes, the
+real base passwd and group texts with the burrowd lines appended, as distribution-root writes them) and runs the
+same rows on it. --archive runs them on a real release archive. mkpackage runs twice: side A in table order, side
+B in reverse order under another time zone and umask, into other directories.
+
+Rows (one PASS or FAIL line each, a FAIL naming the package and path):
+- BP-table: the table read independently: one package line a name, every path in one package, no payload path
+  under a reserved directory, base texts named by digest, drops apart from paths.
+- BP-present: every chosen package has its manifest, payload and buildinfo on both sides.
+- BP-equivalence: `pxg list-payload --json` of side A's payload, record by record, against this script's own read
+  of the archive: path (relocations applied), type, mode, owner, group, length and SHA-256; directories 0755
+  root's; no record the table does not explain; base texts as the table's digest, and the archive's text equal
+  to the base text plus the appended accounts' lines.
+- BP-reproducible: sides A and B give the same manifest, payload and buildinfo, by SHA-256 and length.
+- BP-manifest: `pxg check-manifest` on each manifest, and its identity, features, configs and actions as the table.
+- BP-stage: `pxg stage` of each payload into an empty directory, and every staged file's bytes equal to the
+  archive member's (set-ID bits are logical in staging, so modes compare without them).
+Ends `BP-END ok` (exit 0) or `BP-END fail` (exit 1).
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLE = ROOT / 'user/packages/base.tsv'
+MKPACKAGE = ROOT / 'tools/mkpackage'
+RESERVED = ('home', 'var', 'run', 'proc', 'sys', 'dev', 'boot', 'efi')
+failed = []
+
+
+def row(ok, name, detail):
+    print('%s %s: %s' % ('PASS' if ok else 'FAIL', name, detail), flush=True)
+    if not ok:
+        failed.append(name)
+
+
+def table():
+    pk, paths, appended, drops = {}, [], [], {}
+    for line in TABLE.read_text(encoding='utf-8').splitlines():
+        if not line or line.startswith('#'):
+            continue
+        f = line.split('\t')
+        if f[0] == 'package':
+            if f[1] in pk:
+                raise SystemExit('FAIL BP-table: package %s twice' % f[1])
+            acts = [] if f[3] == '-' else [tuple(a.split(':', 1)) for a in f[3].split(',')]
+            pk[f[1]] = {'features': [] if f[2] == '-' else [f[2]], 'actions': acts}
+        elif f[0] == 'path':
+            role = f[2]
+            paths.append({'package': f[1], 'role': role.split(':')[0], 'base': role[5:] if role.startswith('base:') else '',
+                          'src': f[3], 'dst': f[4] if len(f) > 4 else f[3]})
+        elif f[0] == 'appended':
+            appended.append(f[1])
+        elif f[0] == 'drop':
+            drops[f[1]] = f[2]
+    return pk, paths, appended, drops
+
+
+def archive_rows(path):
+    """An independent newc read: every member's header fields and SHA-256; the bytes of small etc/ texts."""
+    rows = {}
+    with open(path, 'rb') as f:
+        while True:
+            h = f.read(110)
+            assert h[:6] == b'070701', 'not newc'
+            v = [int(h[i:i + 8], 16) for i in range(6, 110, 8)]
+            name = f.read(v[11])[:-1].decode('utf-8')
+            f.read((-(110 + v[11])) % 4)
+            if name == 'TRAILER!!!':
+                break
+            d = hashlib.sha256()
+            left, keep = v[6], []
+            while left:
+                c = f.read(min(left, 1 << 20))
+                assert c, 'short member ' + name
+                d.update(c)
+                if name.startswith('etc/') and v[6] < 65536:
+                    keep.append(c)
+                left -= len(c)
+            f.read((-v[6]) % 4)
+            rows[name] = {'mode': v[1], 'uid': v[2], 'gid': v[3], 'size': v[6], 'sha256': d.hexdigest(),
+                          'text': b''.join(keep)}
+    return rows
+
+
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for c in iter(lambda: f.read(1 << 20), b''):
+            h.update(c)
+    return h.hexdigest()
+
+
+def main(argv):
+    opts = {'--source': []}
+    i, selftest = 0, False
+    while i < len(argv):
+        if argv[i] == '--selftest':
+            selftest = True
+            i += 1
+            continue
+        if argv[i] == '--source':
+            opts['--source'].append(argv[i + 1])
+        else:
+            opts[argv[i]] = argv[i + 1]
+        i += 2
+    pxg = os.path.abspath(opts['--pxg'])
+    pk, paths, appended, drops = table()
+    chosen = opts['--packages'].split(',') if '--packages' in opts else list(pk)
+    scratch = None
+    if selftest:
+        scratch = Path(tempfile.mkdtemp(prefix='base-packages-'))
+        work = scratch
+        archive = scratch / 'release.cpio'
+        subprocess.run([sys.executable, '-I', str(ROOT / 'tests/base-packages.d/fixture.py'), str(TABLE), str(archive)],
+                       check=True)
+        src = scratch / 'source.tar'
+        src.write_bytes(b'fixture source\n')
+        opts.update({'--container': '0' * 64, '--version': '0.0.0+git20261206.fixture-1', '--epoch': '1796515200'})
+        opts['--source'] = ['pax-source=%s' % src, 'release-archive=%s' % archive]
+    else:
+        work = Path(opts['--work'])
+        archive = Path(opts['--archive'])
+    version = opts['--version']
+
+    # BP-table
+    bad = []
+    seen = {}
+    for p in paths:
+        if p['package'] not in pk:
+            bad.append('unknown package ' + p['package'])
+        if p['src'] in seen:
+            bad.append('%s in %s and %s' % (p['src'], seen[p['src']], p['package']))
+        seen[p['src']] = p['package']
+        if p['dst'].split('/', 1)[0] in RESERVED:
+            bad.append('reserved payload path ' + p['dst'])
+        if p['role'] == 'base' and len(p['base']) != 64:
+            bad.append('base text without a digest ' + p['src'])
+        if p['src'] in drops:
+            bad.append('dropped and packaged ' + p['src'])
+    for name in chosen:
+        if name not in pk:
+            bad.append('chosen package not in the table ' + name)
+    row(not bad, 'BP-table', '; '.join(bad) if bad else '%d packages, %d paths, %d drops, appended %s' % (
+        len(pk), len(paths), len(drops), ','.join(appended)))
+
+    # Two mkpackage runs.
+    sides = {}
+    for side, order, tz, umask in (('a', 'table', 'UTC', '022'), ('b', 'reverse', 'Pacific/Kiritimati', '077')):
+        w, o = work / ('work-' + side), work / ('out-' + side)
+        w.mkdir()
+        o.mkdir()
+        sides[side] = o
+        if not MKPACKAGE.is_file():
+            print('mkpackage %s: no tools/mkpackage' % side)
+            continue
+        argv = [sys.executable, '-I', str(MKPACKAGE), '--archive', str(archive), '--table', str(TABLE), '--pxg', pxg,
+                '--version', version, '--epoch', opts['--epoch'], '--container', opts['--container'],
+                '--work', str(w), '--out', str(o), '--packages', ','.join(chosen), '--order', order]
+        for s in opts['--source']:
+            argv += ['--source', s]
+        env = dict(os.environ, TZ=tz, LC_ALL='C')
+        p = subprocess.run(['/bin/sh', '-c', 'umask %s && exec "$@"' % umask, 'sh'] + argv, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        sys.stdout.write(p.stdout.decode('utf-8', 'replace'))
+        print('mkpackage %s: exit %d' % (side, p.returncode))
+
+    # BP-present
+    for name in chosen:
+        stem = '%s-%s' % (name, version)
+        missing = ['%s/%s.%s' % (s, stem, k) for s in ('a', 'b') for k in ('manifest', 'payload.tar', 'buildinfo')
+                   if not (sides[s] / ('%s.%s' % (stem, k))).is_file()]
+        row(not missing, 'BP-present', '%s %s' % (name, 'missing ' + ' '.join(missing) if missing else 'three files on both sides'))
+    present = [n for n in chosen if all((sides[s] / ('%s-%s.payload.tar' % (n, version))).is_file() for s in 'ab')]
+
+    rows = archive_rows(archive)
+    for name in present:
+        stem = '%s-%s' % (name, version)
+        m, p = sides['a'] / (stem + '.manifest'), sides['a'] / (stem + '.payload.tar')
+        length = str(p.stat().st_size)
+        r = subprocess.run([pxg, 'list-payload', str(p), '--length', length, '--manifest', str(m), '--json'],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode:
+            row(False, 'BP-equivalence', '%s list-payload exit %d' % (name, r.returncode))
+            continue
+        records = {x['path']: x for x in json.loads(r.stdout)}
+        want = {}
+        for q in paths:
+            if q['package'] != name:
+                continue
+            a = rows.get(q['src'])
+            dst = q['dst'].replace('{version}', version)
+            if a is None:
+                want[dst] = ('missing-in-archive', q['src'])
+                continue
+            if q['role'] == 'base':
+                lines = a['text'].splitlines(keepends=True)
+                tail = [l for l in lines if l.split(b':', 1)[0].decode() in appended]
+                base = b''.join(l for l in lines if l not in tail)
+                ok = lines[len(lines) - len(tail):] == tail and tail and hashlib.sha256(base).hexdigest() == q['base']
+                want[dst] = ('file', a['mode'] & 0o7777, 0, 0, len(base), q['base'] if ok else 'base-text-mismatch')
+            else:
+                want[dst] = ('file', a['mode'] & 0o7777, a['uid'], a['gid'], a['size'], a['sha256'])
+        bad = []
+        for path, w in sorted(want.items()):
+            x = records.get(path)
+            if w[0] == 'missing-in-archive':
+                bad.append('%s not in the archive' % w[1])
+                continue
+            if x is None:
+                bad.append('%s missing from the payload' % path)
+                continue
+            got = (x['type'], x['mode'], x['owner'], x['group'], x['length'], x['sha256'])
+            for label, g, e in zip(('type', 'mode', 'owner', 'group', 'length', 'sha256'), got, w):
+                if g != e:
+                    bad.append('%s %s %s want %s' % (path, label, oct(g) if label == 'mode' else g,
+                                                    oct(e) if label == 'mode' else e))
+        dirs = {str(Path(d).parent) for d in want}
+        dirs = {a for d in dirs for a in [d] + [str(x) for x in Path(d).parents] if a != '.'}
+        for path, x in sorted(records.items()):
+            if path in want:
+                continue
+            if x['type'] == 'dir' and path in dirs:
+                if (x['mode'], x['owner'], x['group']) != (0o755, 0, 0):
+                    bad.append('%s directory %s %d:%d' % (path, oct(x['mode']), x['owner'], x['group']))
+                continue
+            bad.append('%s in the payload, not in the table' % path)
+        row(not bad, 'BP-equivalence', '%s %s' % (name, '; '.join(bad[:6]) if bad else '%d files equal to the archive' % len(want)))
+
+    for name in present:
+        stem = '%s-%s' % (name, version)
+        diff = []
+        for k in ('manifest', 'payload.tar', 'buildinfo'):
+            fa, fb = sides['a'] / ('%s.%s' % (stem, k)), sides['b'] / ('%s.%s' % (stem, k))
+            da, db = (sha(fa), fa.stat().st_size), (sha(fb), fb.stat().st_size)
+            if da != db:
+                diff.append('%s.%s a=%s:%d b=%s:%d' % (stem, k, da[0], da[1], db[0], db[1]))
+        row(not diff, 'BP-reproducible', '%s %s' % (name, '; '.join(diff) if diff else 'equal'))
+
+    for name in present:
+        stem = '%s-%s' % (name, version)
+        m = sides['a'] / (stem + '.manifest')
+        r = subprocess.run([pxg, 'check-manifest', str(m)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        text = m.read_text(encoding='utf-8')
+        configs = [q['dst'] for q in paths if q['package'] == name and q['role'] in ('config', 'base')]
+        bad = []
+        if r.returncode:
+            bad.append('check-manifest exit %d' % r.returncode)
+        for needle in ['name: "%s"' % name, 'version: "%s"' % version, 'arch: "x86_64"', 'slot: "default"',
+                       'features: [%s]' % ', '.join('"%s"' % x for x in pk[name]['features']),
+                       'configs: [%s]' % ', '.join('"%s"' % c for c in configs)] + \
+                      ['action { kind: "%s", name: "%s", version: 1 }' % a for a in pk[name]['actions']]:
+            if needle not in text:
+                bad.append('no `%s`' % needle)
+        row(not bad, 'BP-manifest', '%s %s' % (name, '; '.join(bad) if bad else 'checked; identity, features, configs, actions as the table'))
+
+    for name in present:
+        stem = '%s-%s' % (name, version)
+        m, p = sides['a'] / (stem + '.manifest'), sides['a'] / (stem + '.payload.tar')
+        into = work / ('stage-' + name)
+        into.mkdir(mode=0o700)
+        os.chmod(into, 0o700)
+        r = subprocess.run([pxg, 'stage', str(p), '--length', str(p.stat().st_size), '--sha256', sha(p),
+                            '--manifest', str(m), '--into', str(into)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        bad = []
+        if r.returncode:
+            bad.append('stage exit %d: %s' % (r.returncode, r.stdout.decode('utf-8', 'replace').strip()[-200:]))
+        else:
+            for q in paths:
+                if q['package'] != name:
+                    continue
+                f = into / q['dst'].replace('{version}', version)
+                a = rows[q['src']]
+                want_sha = q['base'] if q['role'] == 'base' else a['sha256']
+                if not f.is_file() or sha(f) != want_sha:
+                    bad.append('%s bytes' % q['dst'])
+                elif (f.stat().st_mode & 0o777) != (a['mode'] & 0o777):
+                    bad.append('%s mode %o' % (q['dst'], f.stat().st_mode & 0o777))
+        row(not bad, 'BP-stage', '%s %s' % (name, '; '.join(bad[:6]) if bad else 'staged bytes equal to the archive'))
+
+    if scratch is not None:
+        shutil.rmtree(scratch, ignore_errors=True)
+    print('BP-END %s' % ('fail ' + ','.join(sorted(set(failed))) if failed else 'ok'))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
