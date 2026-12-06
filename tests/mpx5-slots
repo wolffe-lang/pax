@@ -68,6 +68,11 @@
 #   herd (3 GiB)       slots-herd, measured: a pipe ping-pong's round trip
 #                      with 0, 64 and 1,000 processes parked in a pipe
 #                      read. Booted quiet.
+#   proclist (3 GiB)   slots-proclist, measured (pax#354): a whole listing
+#                      of /proc (readdir to its end) with 64, 256 and 1,000
+#                      children alive, the least wall time of three: every
+#                      child made and reaped, every one listed. Booted
+#                      quiet.
 # Before any session (slots-copies, pax#354): every copy of the table's size
 # (kernel/fpu's, kernel/trace_state's, boot/sched.S's signal origins and
 # debug registers, boot/fpu.S's words), every field that carries a slot,
@@ -109,7 +114,7 @@ SESSION_OWN=4
 python3 -I "$here/mpx5-slots.d/scheduler-layout.py" "$PAX_ROOT/kernel/sched/sched.lu" "$PAX_ROOT/boot/sched.S" || exit 1
 python3 -I "$here/mpx5-slots.d/scheduler-layout.py" --selftest "$PAX_ROOT/kernel/sched/sched.lu" "$PAX_ROOT/boot/sched.S" || exit 1
 
-SESSIONS="threads threads-user fill forks reuse wolf ptys switch herd"
+SESSIONS="threads threads-user fill forks reuse wolf ptys switch herd proclist"
 BORE="cat"
 run_of() {
     case $1 in
@@ -122,12 +127,13 @@ run_of() {
         ptys)    echo "/bin/slotprobe ptys 32" ;;
         switch)  echo "/bin/slotprobe switch 1000" ;;
         herd)    echo "/bin/slotprobe herd 1000" ;;
+        proclist) echo "/bin/slotprobe proclist 1000" ;;
     esac
 }
 memory_of() {
-    case $1 in threads|threads-user|fill) echo 256M ;; forks|reuse) echo 1G ;; ptys) echo 2G ;; switch|herd) echo 3G ;; *) echo 4G ;; esac
+    case $1 in threads|threads-user|fill) echo 256M ;; forks|reuse) echo 1G ;; ptys) echo 2G ;; switch|herd|proclist) echo 3G ;; *) echo 4G ;; esac
 }
-quiet_of() { case $1 in switch|herd) echo 1 ;; *) echo 0 ;; esac; }
+quiet_of() { case $1 in switch|herd|proclist) echo 1 ;; *) echo 0 ;; esac; }
 # A yield among 16 processes, at most this many lone yields (measured,
 # notes/px126-process-slots.md §6), in the native tier.
 SWITCH_ALONE=10
@@ -320,6 +326,17 @@ check_session() { # session norm hrc digest id
         l=$(prog_lines "$norm" herd | grep '^herd: W=' | sed 's/^herd: //' | paste -sd'|' -)
         [ "$(prog_lines "$norm" herd | grep -c '^herd: W=')" = 3 ] || why+=" '$l' (three widths);"
         [ -z "$why" ] && row_pass "slots-herd $id (measured): $l" || row_fail "slots-herd $id:$why" ;;
+    proclist)
+        # pax#354: measured, not yet bounded: a listing's cost as the table fills.
+        for p in 64 256 1000; do
+            l=$(prog_lines "$norm" proclist | grep "^proclist: P=$p ")
+            printf '%s\n' "$l" | grep -Eqx "proclist: P=$p alive \($p made, $p reaped\): ([0-9]+) pids of [0-9]+ entries, [0-9]+ ns a listing, least of 3" \
+                || why+=" '${l:-no P=$p line}' ($p made and reaped, every listing timed);"
+            n=$(printf '%s\n' "$l" | sed -n -E 's/.*: ([0-9]+) pids of .*/\1/p')
+            [ -z "$n" ] || [ "$n" -gt "$p" ] || why+=" P=$p: $n pids listed, not the $p children and the probe;"
+        done
+        l=$(prog_lines "$norm" proclist | sed 's/^proclist: //' | paste -sd'|' -)
+        [ -z "$why" ] && row_pass "slots-proclist $id (measured): $l" || row_fail "slots-proclist $id:$why" ;;
     esac
     # The machine.
     why=
