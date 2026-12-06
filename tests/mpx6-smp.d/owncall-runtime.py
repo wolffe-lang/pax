@@ -79,7 +79,8 @@ def fixture(cpus,table=TABLE):
 
 def selftest():
  n=0
- table=list(TABLE)+[dict(name='readlink',nr=89,route='owncall',out=True),dict(name='prctl-set-name',nr=157,route='owncall',out=False)]
+ # the controls run over a table of their own, so they stay exact as the real table grows
+ table=[dict(name='sigprocmask',nr=14,route='sigprocmask',out=True),dict(name='readlink',nr=89,route='owncall',out=True),dict(name='prctl-set-name',nr=157,route='owncall',out=False)]
  for c in (1,4,16):
   for tb in (TABLE,table):assert not any(evaluate(fixture(c,tb),c,tb).values()),(c,evaluate(fixture(c,tb),c,tb));n+=1
  t=fixture(4,table)
@@ -98,7 +99,7 @@ def selftest():
  kill=t.replace('SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 1 waits 1 refused 1 stale 0 status 0x500','SMP-OWNCALL sigprocmask ended seen 1 before-copy 1 returned 0 untouched 0 waits 1 refused 0 stale 0 status 0x9')
  kill=kill.replace('SMP-OWNCALL-PROC sigprocmask-ended-after begin\nmmrestart waits 2 refused 1 stale 0','SMP-OWNCALL-PROC sigprocmask-ended-after begin\nmmrestart waits 2 refused 0 stale 0')
  assert kill!=t and {k for k,v in evaluate(kill,4,table).items() if v}=={ROWS[2]};n+=1
- assert not evaluate(fixture(4,table),4,table)['MM-OWNCALL-OFFLOCK'] and evaluate(fixture(4,TABLE),4,table)['MM-OWNCALL-OFFLOCK'],'a table call never driven';n+=1
+ assert not evaluate(fixture(4,table),4,table)['MM-OWNCALL-OFFLOCK'] and evaluate(fixture(4,table[:1]),4,table)['MM-OWNCALL-OFFLOCK'],'a table call never driven';n+=1
  assert evaluate('',4)[ROWS[0]];n+=1
  print('PASS OWNCALL-RUNTIME-SELFTEST: 1/4/16 positives for the table, every call unforced and forced, its own key inside the gap, raw counters, ended in place by its group; the native outside-kill round red; '+str(n)+' controls; no guest execution')
 if __name__=='__main__':

@@ -141,7 +141,8 @@ def synthetic():
 
 def selftest():
  n=0
- b=synthetic();t=list(TABLE)+[ROW]
+ # the controls run over a table of their own, so they stay exact as the real table grows
+ b=synthetic();t=[dict(name='sigprocmask',nr=14,route='sigprocmask',out=True),ROW]
  assert not preflight(b,t),preflight(b,t);n+=1
  for token in ORDER:
   bad=copy.deepcopy(b);bad['signal.sigprocmask']=bad['signal.sigprocmask'].replace(token,'missing');assert preflight(bad,t),token;n+=1
@@ -160,8 +161,8 @@ def selftest():
   bad=copy.deepcopy(b);bad[key]=bad[key].replace(old,new,1);assert bad[key]!=b[key] and preflight(bad,t),label;n+=1
  bad=copy.deepcopy(b);bad['user.dispatch']+='\nreturn files.x(a, pml4, r0)';assert any('without the entry' in w for w in preflight(bad,t));n+=1
  bad=copy.deepcopy(b);bad['other.caller']='sigprocmask_held(how,set,oldset)';assert preflight(bad,t);n+=1
- nt=[dict(ROW,notify=True)];assert any('never notified' in w for w in preflight(b,list(TABLE)+nt));n+=1
- assert not preflight(b,TABLE[:1]),'sigprocmask alone';n+=1
+ nt=[dict(ROW,notify=True)];assert any('never notified' in w for w in preflight(b,t[:1]+nt));n+=1
+ assert not preflight(b,t[:1]),'sigprocmask alone';n+=1
  l='\n'.join('const '+k+': u64 = '+str(v) for k,v in {'CPU_WORDS':167,'RS_WAIT_ACTIVE':56,'PER_PAGE':3,'PAGES':22}.items())+'\npub fn gap_restart() {\n restart_armed\n wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))\n gap(us)\n wr(own(c, RS_WAIT_ACTIVE), 0)\n}\npub fn restart_active(c:u64) -> u64 { 0 }\n'
  w='put_s(base, n, "mmrestart keys")\nlet key = lockled.restart_active(q)'
  assert not wait_why(l,w);n+=1
