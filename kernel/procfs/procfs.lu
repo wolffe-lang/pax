@@ -1188,6 +1188,42 @@ pub fn child_at(d: u64, k: u64) -> u64 {
     NONE
 }
 
+/// pax#354: how many fixed entries `/proc` itself lists before its
+/// processes (`child_at(0, k)` for every k below it).
+fn root_fixed() -> u64 {
+    var n: u64 = 0
+    var e: u64 = 0
+    while e < ENTRIES {
+        if fixed(e) && parent(e) == 0 {
+            n += 1
+        }
+        e += 1
+    }
+    n
+}
+
+/// pax#354: `/proc`'s own listing at position `k` (from 0): the entry
+/// there and the position after it; (NONE, 0) past the last. The fixed
+/// entries come first, by their index (`child_at`); then each process by
+/// its pid: position `F + p` (F the fixed entries) names the first live
+/// pid at or above `p`, and the position after it is `F + pid + 1`. A
+/// whole listing so walks the slots once for each entry
+/// (`sched.proc_after`); by `child_at`'s ordinal it walked them once for
+/// every process before each entry, P²/2 walks for P processes. And a
+/// process that ends while /proc is read moves no other's position.
+pub fn root_at(k: u64) -> (u64, u64) {
+    let f = root_fixed()
+    if k < f {
+        return (child_at(0, k), k + 1)
+    }
+    let from = k - f
+    let p = sched.proc_after(if from == 0 { 0 } else { from - 1 })
+    if p == 0 {
+        return (NONE, 0)
+    }
+    (pid_dir(p), f + p + 1)
+}
+
 /// px162: `/proc/fs/jbd2/<device>-<inode>/info`'s text at `base`: its
 /// length. PAX's own lines (not jbd2's statistics), one fact a line:
 ///
