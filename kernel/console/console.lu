@@ -35,9 +35,9 @@
 //! `ESC [ 24 ~`, Shift+F1-F10 the VT's F11-F20 (`ESC [ 23 ~` to `ESC [ 34
 //! ~`), Ctrl the same as none, any Alt or Shift with Ctrl nothing; left
 //! Alt with a printable key sends ESC before it, including with Shift;
-//! right Alt is tracked and adds nothing (R-px59-2: the VT's
-//! AltGr enters a character by its code, not served); the keypad's
-//! digits and point give nothing. `irq` takes
+//! right Alt retains AltGr symbols and hexadecimal character entry;
+//! left Alt with keypad digits enters a decimal code point. Neither
+//! prefixes those keypad digits with ESC. `irq` takes
 //! both vectors and acknowledges the 8259 (kernel/timer's `eoi`); both
 //! lines are unmasked by `start` (kernel/timer's `unmask`: the master's
 //! mask 0xfe becomes 0xec).
