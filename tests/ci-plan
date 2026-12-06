@@ -693,6 +693,9 @@ expect("P2 full distribution USB qualification reaches the USB console gate",
 expect("P2 distribution identity reaches census and installer",
        plan(["tools/mkpax-release", "tools/distribution-root", "tools/mkdistribution", "tests/distribution-boot"], **pr),
        "pr", has=["census", "mpx6-install"])
+for path in ('notes/px60/cc.rs', 'user/wolf-link.sums'):
+    expect("P2 link-cc-image-coverage " + path,
+           plan([path], **pr), "full", FULL_SUITES)
 expect("P2 stack witness reaches the loader",
        plan(["user/elf/stack.c"], **pr), "pr", has=["mpx3-loader"])
 expect("P2 termwolf is mpx5-yew's alone (px58; yew's pin and builder reach mpx5-screen too since px59)",
