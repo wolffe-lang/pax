@@ -8,8 +8,19 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-cpio, kernel, inputs, identity = map(Path, sys.argv[1:5])
-variant = sys.argv[5]
+def check_cc(rows, inputs, variant):
+    assert ('usr/bin/cc' in rows) == (variant == 'dev'), 'image-cc-variant'
+    if variant == 'dev':
+        fields, data = rows['usr/bin/cc']
+        assert fields[1] == 0o100755 and fields[2:4] == [0, 0], 'image-cc-mode'
+        assert data == (inputs/'cc/cc').read_bytes(), 'image-cc-bytes'
+        want = ['cc', hashlib.sha256(data).hexdigest(), str(len(data))]
+        assert (inputs/'cc/sums.txt').read_text().split() == want, 'image-cc-sums'
+        pin = [line.split() for line in (ROOT/'user/wolf-link.sums').read_text().splitlines()
+               if line.split()[:1] == ['cc']]
+        assert pin == [want], 'image-cc-pin'
+
+
 def check(blob):
     rows = {}
     o = 0
@@ -220,6 +231,7 @@ def check(blob):
         for suffix in ('', '.source.tar.gz', '.engine.source.tar.gz'):
             name = game+suffix
             assert rows['usr/share/pax-install/games/'+name][1] == (inputs/'games'/name).read_bytes(), 'image-installer-game-'+name
+    check_cc(rows, inputs, variant)
     assert ('usr/bin/wolf' in rows) == (variant == 'dev'), 'image-variant'
     if variant == 'dev':
         assert 'usr/bin/ld.lld' in rows and 'usr/share/wolf/compiler-std/STD-REV' in rows, 'image-dev-stack'
@@ -241,17 +253,25 @@ def check(blob):
     assert not any(l.startswith('export WOLF_LD=') for l in shrc), 'image-shrc-wolf-ld'
     return release, len(listed)
 
-blob = cpio.read_bytes()
-release, count = check(blob)
-print(f"I0 PASS actual {variant} initramfs: identity, {count} file digests, games/source/owners, base std, den and its git link, den's service wrappers on PATH, burrow as ssh, trash's five commands at their pinned digests, alpha with nothing to start, burrowd and its hook, configuration (its SetEnv line /etc/shrc's exports) and account, the root set and /etc/shrc's DEN_TLS_ROOTS, ssh_known_hosts, sudo and its policy, su, passwd and login, no /etc/shadow, /etc/pax-net, ligature at its pinned digest (dev) with lld still the default, and variant")
-bad = bytearray(blob)
-position = blob.find(release)
-assert position >= 0
-bad[position] ^= 1
-try:
-    check(bytes(bad))
-except AssertionError as error:
-    assert str(error) == 'image-release-pins', error
-    print('I1 PASS actual-image release corruption rejected by name')
-else:
-    raise AssertionError('actual-image corruption accepted')
+def main():
+    global cpio, kernel, inputs, identity, variant
+    cpio, kernel, inputs, identity = map(Path, sys.argv[1:5])
+    variant = sys.argv[5]
+    blob = cpio.read_bytes()
+    release, count = check(blob)
+    print(f"I0 PASS actual {variant} initramfs: identity, {count} file digests, games/source/owners, base std, den and its git link, den's service wrappers on PATH, burrow as ssh, trash's five commands at their pinned digests, alpha with nothing to start, burrowd and its hook, configuration (its SetEnv line /etc/shrc's exports) and account, the root set and /etc/shrc's DEN_TLS_ROOTS, ssh_known_hosts, sudo and its policy, su, passwd and login, no /etc/shadow, /etc/pax-net, ligature at its pinned digest (dev) with lld still the default, the built cc at its pinned digest (dev), and variant")
+    bad = bytearray(blob)
+    position = blob.find(release)
+    assert position >= 0
+    bad[position] ^= 1
+    try:
+        check(bytes(bad))
+    except AssertionError as error:
+        assert str(error) == 'image-release-pins', error
+        print('I1 PASS actual-image release corruption rejected by name')
+    else:
+        raise AssertionError('actual-image corruption accepted')
+
+
+if __name__ == '__main__':
+    main()
