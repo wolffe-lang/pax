@@ -62,6 +62,11 @@
 #   herd (3 GiB)       slots-herd, measured: a pipe ping-pong's round trip
 #                      with 0, 64 and 1,000 processes parked in a pipe
 #                      read. Booted quiet.
+# Before any session (slots-copies, pax#354): every copy of the table's size
+# (kernel/fpu's, kernel/trace_state's, boot/sched.S's signal origins and
+# debug registers, boot/fpu.S's words), every field that carries a slot,
+# the refusals' numbers and threads-max agree with kernel/sched's SLOTS
+# (tests/mpx5-slots.d/slot-copies.py, read from the source).
 # Every session also holds (slots-machine): no PANIC; init ended with
 # status 0; the booted kernel the one built; every frame back (the frames
 # line, not printed quiet); no `refused:` line but the rows' own.
@@ -140,6 +145,14 @@ fail=0 ran=0
 bad() { say "FAIL $*"; fail=1; }
 row_pass() { printf 'PASS %s\n' "$*"; }
 row_fail() { printf 'FAIL %s\n' "$*"; fail=1; }
+# pax#354 (slots-copies): every copy of the table's size and every field that carries a slot agree with
+# kernel/sched's SLOTS, read from the source before anything is built. A disagreement is a red row; the sessions
+# still boot, so one take shows every row.
+if python3 -I "$here/mpx5-slots.d/slot-copies.py" "$PAX_ROOT"; then
+    python3 -I "$here/mpx5-slots.d/slot-copies.py" --selftest "$PAX_ROOT" || fail=1
+else
+    fail=1
+fi
 
 if [ -z "$images" ]; then
     wolf=${PAX_WOLF:-wolf}
@@ -189,7 +202,7 @@ if [ -z "$images" ]; then
     if [ "$only" = build ] || [ "$noboot" = 1 ]; then
         exit "$fail"
     fi
-    [ "$fail" = 0 ] || exit 1
+    [ -z "$why" ] || exit 1 # a failed build stops here; a red slots-copies row does not (pax#354)
 fi
 
 # The program's lines (a kernel line that broke into one cut out).
