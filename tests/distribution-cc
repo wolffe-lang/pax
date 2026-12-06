@@ -130,6 +130,31 @@ def run():
             raise AssertionError('missing built cc accepted')
         print('PASS image-cc-refusals: digest, size, missing/duplicate pin, sums, changed and absent binary')
 
+        # The independent packed-image checker must hold cc to its pin too.
+        try:
+            checker = runpy.run_path(str(ROOT / 'tests/distribution'))
+            check_cc = checker['check_cc']
+        except (KeyError, IndexError):
+            print('FAIL image-cc-checker: no independent built cc check')
+            raise AssertionError('packed-image cc checker missing')
+        check_cc.__globals__['ROOT'] = source
+        put(inputs / 'cc/cc', fresh)
+        packed = codec['read_cpio']((root / 'dev.cpio').read_bytes())
+        checked = {name: ([0, mode, uid, gid], data) for name, (mode, uid, gid, data) in packed.items()}
+        check_cc(checked, inputs, 'dev')
+        check_cc({}, inputs, 'release')
+        for broken, variant in (({}, 'dev'), (checked, 'release'),
+                                ({'usr/bin/cc': ([0, 0o100755, 0, 0], stale)}, 'dev'),
+                                ({'usr/bin/cc': ([0, 0o100777, 0, 0], fresh)}, 'dev')):
+            try:
+                check_cc(broken, inputs, variant)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('packed-image checker accepted bad cc')
+        print('PASS image-cc-checker: pinned input bytes, executable mode, owner and variant; bad archives refused')
+
+
 
 try:
     run()
