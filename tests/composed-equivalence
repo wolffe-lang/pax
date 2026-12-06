@@ -29,8 +29,8 @@ trust directories at euid 0); --phase compose takes it from WORK and composes (a
 
 Rows:
 - CE-repo: a test-only repository (fresh keys, file://, one targets version) publishing every package of DIR.
-- E1-empty: E1 against an initialised root with nothing installed lists every expected path missing, and nothing
-  else: the comparison sees an empty composition.
+- E1-empty: E1 against an initialised root with nothing installed lists every expected path missing but `var`,
+  which `pxg init` makes (above its database), and nothing else: the comparison sees an empty composition.
 - CE-compose: tools/mkcomposed composes the table's packages from that repository into an empty root.
 - E1: the composed root against the archive, as above. Each difference is its own line, `E1 missing PATH`,
   `E1 extra PATH` or `E1 differs PATH FIELD got X want Y`.
@@ -340,9 +340,11 @@ def main(argv):
     else:
         issues, _s, n = e1(arch, empty, version, ownership_of(pxg, empty), quiet=True)
         missing = [x for x in issues if x.startswith('E1 missing ')]
-        row(len(missing) == n == len(issues), 'E1-empty',
-            'an initialised, empty root: %d of %d expected paths missing, %d other differences'
-            % (len(missing), n, len(issues) - len(missing)))
+        made = sorted({d for a in ADDED for d in ancestors(a)} - set(ADDED_PARENTS))
+        row(len(missing) == n - len(made) and len(issues) == len(missing)
+            and not any('E1 missing ' + d in missing for d in made), 'E1-empty',
+            'an initialised, empty root: %d of %d expected paths missing (%s, which pxg init makes, present and '
+            'equal), %d other differences' % (len(missing), n, ', '.join(made), len(issues) - len(missing)))
 
     composed = work / 'composed-root'
     composed.mkdir()
