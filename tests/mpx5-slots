@@ -15,8 +15,14 @@
 #                      clone, 8 KiB stacks) until one is refused, twice:
 #                      at least 1,000 each time, the refusal EAGAIN, the
 #                      three asked after it EAGAIN too, every thread
-#                      joined; `refused: no free process slot` exactly
-#                      once a time (twice in all).
+#                      joined; `refused: no free thread slot (the table
+#                      holds 1024)` exactly once a time (twice in all).
+#                      slots-limit (pax#354): /proc/sys/kernel/threads-max
+#                      reads kernel/sched's SLOTS; the refusal names it,
+#                      twice; and each round makes exactly SLOTS less the
+#                      session's own four threads (main, idle, the
+#                      network's clock thread, the probe), so a slot the
+#                      table loses is red.
 #   threads-user (256 MiB)  slots-nproc: the same as 1000:1000 through
 #                      px39's `as`: RLIMIT_NPROC, 512 threads a user other
 #                      than root, so 511 made besides the probe's own,
@@ -95,6 +101,11 @@ case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes b
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 case $only in ''|build) ;; *) die "--only takes build" ;; esac
 need python3 readelf
+# pax#354: the table's size, kernel/sched's own constant (slots-limit's and the refusals' number).
+SLOTS=$(sed -n -E 's/^pub const SLOTS: u64 = ([0-9]+).*/\1/p' "$PAX_ROOT/kernel/sched/sched.lu")
+[ -n "$SLOTS" ] || die "no SLOTS in kernel/sched/sched.lu"
+# The threads session's own threads: main, idle, the network's clock thread and the probe.
+SESSION_OWN=4
 python3 -I "$here/mpx5-slots.d/scheduler-layout.py" "$PAX_ROOT/kernel/sched/sched.lu" "$PAX_ROOT/boot/sched.S" || exit 1
 python3 -I "$here/mpx5-slots.d/scheduler-layout.py" --selftest "$PAX_ROOT/kernel/sched/sched.lu" "$PAX_ROOT/boot/sched.S" || exit 1
 
@@ -132,9 +143,9 @@ SWITCH_ALONE_RELEASE=25
 # match, and how many there must be ("" none).
 refusals_of() {
     case $1 in
-        threads) echo 'refused: no free process slot, -11|2' ;;
+        threads) echo "refused: no free thread slot \\(the table holds $SLOTS\\), -11|2" ;;
         threads-user) echo "refused: a user's threads at RLIMIT_NPROC \\(512\\), -11|2" ;;
-        fill)    echo 'refused: (no free process slot, -11|no frame for a thread.s kernel stack, -11|no frames for a process.s area, -11|no frames for a copy of the address space, -12)|1' ;;
+        fill)    echo "refused: (no free thread slot \\(the table holds $SLOTS\\), -11|no frame for a thread.s kernel stack, -11|no frames for a process.s area, -11|no frames for a copy of the address space, -12)|1" ;;
         *)       echo '|0' ;;
     esac
 }
@@ -221,7 +232,18 @@ check_session() { # session norm hrc digest id
             { [ -n "$n" ] && [ "$n" -ge 1000 ]; } || why+=" round $r: '$l' (at least 1,000 made, then EAGAIN, three more EAGAIN);"
             prog_lines "$norm" threads | grep -qx "threads: round $r: joined ${n:-x} of ${n:-x}" || why+=" round $r: not all joined ('$(prog_lines "$norm" threads | grep "^threads: round $r: joined" | head -n 1)');"
         done
-        [ -z "$why" ] && row_pass "slots-threads $id: $(prog_lines "$norm" threads | grep ' made ' | sed 's/^threads: //' | paste -sd'|' -)" || row_fail "slots-threads $id:$why" ;;
+        [ -z "$why" ] && row_pass "slots-threads $id: $(prog_lines "$norm" threads | grep ' made ' | sed 's/^threads: //' | paste -sd'|' -)" || row_fail "slots-threads $id:$why"
+        # pax#354: the limit can be read, the refusal names it, and the table holds exactly that many.
+        why=
+        l=$(prog_lines "$norm" threads | grep '^threads: threads-max')
+        [ "$l" = "threads: threads-max $SLOTS" ] || why+=" '${l:-no threads-max line}' (threads-max $SLOTS, kernel/sched's SLOTS);"
+        n=$(grep -cF "refused: no free thread slot (the table holds $SLOTS), -11" "$norm")
+        [ "$n" = 2 ] || why+=" the refusal names the table's size $n times, not twice ($(grep -o 'refused: .*' "$norm" | sort -u | head -n 2 | tr '\n' '|'));"
+        for r in 1 2; do
+            n=$(prog_lines "$norm" threads | sed -n -E "s/^threads: round $r: made ([0-9]+), .*/\1/p")
+            [ "$n" = $((SLOTS - SESSION_OWN)) ] || why+=" round $r made ${n:-none}, not $((SLOTS - SESSION_OWN)) (SLOTS less the session's $SESSION_OWN);"
+        done
+        [ -z "$why" ] && row_pass "slots-limit $id: threads-max $SLOTS; the refusal names it twice; $((SLOTS - SESSION_OWN)) made each round" || row_fail "slots-limit $id:$why" ;;
     threads-user)
         for r in 1 2; do
             l=$(prog_lines "$norm" threads | grep "^threads: round $r: made ")
