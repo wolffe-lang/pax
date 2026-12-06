@@ -28,6 +28,7 @@ TABLE=(
  dict(name='sched-getaffinity',nr=204,route='owncall',sys=('nr == SYS_SCHED_GETAFFINITY',),call='ready.sched_getaffinity(pml4, r0, a1, a2)',held='ready.sched_getaffinity',out=True),
  dict(name='prctl-set-name',nr=157,route='owncall',sys=('nr == SYS_PRCTL','r0 == PR_SET_NAME'),call='prctl_name(r0, a1)',held='user.prctl_name',out=False),
  dict(name='prctl-get-name',nr=157,route='owncall',sys=('nr == SYS_PRCTL','r0 == PR_GET_NAME'),call='prctl_name(r0, a1)',held='user.prctl_name',out=True),
+ dict(name='uname',nr=63,route='owncall',sys=('nr == SYS_UNAME',),call='uname(r0)',held='user.uname',out=True),
 )
 
 ORDER=('if size != 8','sched.mm_restart()','sigprocmask_held(how, set, oldset)','sched.set_self_sigmask(mask)','sched.mm_give(w, saved)','sched.masks_changed()')
