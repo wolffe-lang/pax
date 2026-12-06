@@ -7,19 +7,28 @@ use std::process::Command;
 fn translate(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let mut out = Vec::new();
     let mut output_name = false;
+    let mut linker_arg = false;
     for arg in args {
-        if output_name {
+        if output_name || linker_arg {
             out.push(arg);
             output_name = false;
+            linker_arg = false;
             continue;
         }
         match arg.to_str() {
             Some("-o") => { out.push(arg); output_name = true; }
+            // `-Xlinker ARG`: ARG goes to the linker as it is (wolf 0.2.41 and later pass its layout
+            // scripts this way: `-Xlinker -T -Xlinker hot.ld`).
+            Some("-Xlinker") => linker_arg = true,
             Some("-lpthread" | "-ldl" | "-lm") => {} // musl's libc.a owns these interfaces
             Some(s) if s.starts_with("-fuse-ld=") => {}
             Some(s) if s.starts_with("-Wl,") => out.extend(s[4..].split(',').map(OsString::from)),
             _ => out.push(arg),
         }
+    }
+    // A trailing -Xlinker has no argument: hand it on, so the linker names it in its refusal.
+    if linker_arg {
+        out.push(OsString::from("-Xlinker"));
     }
     out
 }
