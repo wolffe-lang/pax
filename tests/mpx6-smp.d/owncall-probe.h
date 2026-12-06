@@ -120,6 +120,17 @@ static int oc_exe_ok(L r) {
     for(U j=0;j<sizeof oc_exe-1;j++) if(b[j]!=(unsigned char)oc_exe[j]) return 0;
     return OC->out[2]==OC_GAP_CANARY;
 }
+/* getcwd: the working directory and its NUL out, as the parent read it before any round; the word past it untouched. */
+#define OC_NR_GETCWD 79
+static char oc_cwd[256];
+static L oc_cwd_n;
+static L oc_getcwd(void) { return sc(OC_NR_GETCWD,OC->out,8*OC_OUT,0); }
+static int oc_getcwd_ok(L r) {
+    const volatile char *b=(const volatile char *)OC->out;
+    if(r<2 || r!=oc_cwd_n || r>8*OC_OUT-8 || b[r-1]!=0) return 0;
+    for(L j=0;j<r;j++) if(b[j]!=oc_cwd[j]) return 0;
+    return OC->out[(r+7)/8]==OC_GAP_CANARY;
+}
 struct oc_call { const char *name; U nr; int out; void (*pre)(void); L (*call)(void); int (*check)(L ret); };
 static const struct oc_call OC_CALLS[] = {
     { "sigprocmask", 14, 1, oc_mask_clear, oc_sigprocmask, oc_sigprocmask_ok },
@@ -127,6 +138,7 @@ static const struct oc_call OC_CALLS[] = {
     { "rt-sigaction", 13, 1, oc_none, oc_rt_sigaction, oc_rt_sigaction_ok },
     { "readlink", 89, 1, oc_none, oc_readlink, oc_exe_ok },
     { "readlinkat", 267, 1, oc_none, oc_readlinkat, oc_exe_ok },
+    { "getcwd", 79, 1, oc_none, oc_getcwd, oc_getcwd_ok },
 };
 #define OC_N ((int)(sizeof OC_CALLS / sizeof OC_CALLS[0]))
 static void oc_reset(int ended) {
@@ -183,6 +195,7 @@ static void oc_round(int i,int ended) {
 static void row_owncall(void) {
     OC=shared_page();if(failed_ret((L)OC)) { say("FAIL owncall shared page");return; }
     oc_validation();
+    oc_cwd_n=sc(OC_NR_GETCWD,oc_cwd,sizeof oc_cwd,0); /* getcwd's expected text, read once outside every round */
     for(int i=0;i<OC_N;i++) oc_plain(i);
     if(started_cpus<4) { struct ln l;l.n=0;ls(&l,"SMP-OWNCALL forced not-asked cpus ");ld(&l,started_cpus);le(&l); }
     else {
