@@ -26,6 +26,8 @@ TABLE=(
  dict(name='readlinkat',nr=267,route='owncall',sys=('nr == SYS_READLINKAT',),call='files.readlinkat(a, pml4, int32(r0), a1, a2, a3)',held='files.readlinkat',out=True),
  dict(name='getcwd',nr=79,route='owncall',sys=('nr == SYS_GETCWD',),call='files.getcwd(a, pml4, r0, a1)',held='files.getcwd',out=True),
  dict(name='sched-getaffinity',nr=204,route='owncall',sys=('nr == SYS_SCHED_GETAFFINITY',),call='ready.sched_getaffinity(pml4, r0, a1, a2)',held='ready.sched_getaffinity',out=True),
+ dict(name='prctl-set-name',nr=157,route='owncall',sys=('nr == SYS_PRCTL','r0 == PR_SET_NAME'),call='prctl_name(r0, a1)',held='user.prctl_name',out=False),
+ dict(name='prctl-get-name',nr=157,route='owncall',sys=('nr == SYS_PRCTL','r0 == PR_GET_NAME'),call='prctl_name(r0, a1)',held='user.prctl_name',out=True),
 )
 
 ORDER=('if size != 8','sched.mm_restart()','sigprocmask_held(how, set, oldset)','sched.set_self_sigmask(mask)','sched.mm_give(w, saved)','sched.masks_changed()')
