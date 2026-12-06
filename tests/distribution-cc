@@ -28,6 +28,7 @@ def run():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
 
+        fixture_digest = sha(b'fixture\n')
         fresh = b'new cc fixture, not executable\n'
         stale = b'historical cc fixture\n'
         cc_sum = f'cc {sha(fresh)} {len(fresh)}\n'.encode()
@@ -48,7 +49,7 @@ def run():
             data = (inputs / name / name).read_bytes()
             put(inputs / name / 'sums.txt', f'{name} {sha(data)} {len(data)}\n'.encode())
         put(inputs / 'roots/ca-roots.der')
-        put(source / 'user/roots.pin', f'ROOTS_DER_SHA256={sha(b"fixture\n")}\n'.encode())
+        put(source / 'user/roots.pin', f'ROOTS_DER_SHA256={fixture_digest}\n'.encode())
         for name in ('ssh_known_hosts', 'pax-boot.d/burrowd', 'sudo/sudoers', 'pax-release',
                      'pax-boot.d/logd', 'install/pax-upgrade/boot-hook', 'install/pax-upgrade/entry', 'pax-net'):
             put(source / 'user' / name)
@@ -57,7 +58,7 @@ def run():
                      'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'bootstatus/pax-boot-status',
                      'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
             put(identity / name)
-        put(identity / 'init/sums.txt', f'init {sha(b"fixture\n")} 8\n'.encode())
+        put(identity / 'init/sums.txt', f'init {fixture_digest} 8\n'.encode())
         base = root / 'base.cpio'
         rows = {'usr/bin/cc': (0o100755, 0, 0, stale),
                 'etc/passwd': (0o100644, 0, 0, b'root:x:0:0:root:/root:/bin/sh\n'),
