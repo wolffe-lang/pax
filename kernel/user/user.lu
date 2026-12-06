@@ -931,7 +931,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// alone: never a blanket dispatch take (tests/mpx6-smp.d/owncall.py's table).
 fn owncall_nr(nr: u64, r0: u64) -> bool {
     nr == SYS_SIGALTSTACK || nr == SYS_RT_SIGACTION || nr == SYS_READLINK || nr == SYS_READLINKAT || nr == SYS_GETCWD || nr == SYS_SCHED_GETAFFINITY ||
-        (nr == SYS_PRCTL && (r0 == PR_SET_NAME || r0 == PR_GET_NAME))
+        (nr == SYS_PRCTL && (r0 == PR_SET_NAME || r0 == PR_GET_NAME)) || nr == SYS_UNAME
 }
 
 /// Take and revalidate the caller's mm word before any input, output or effect; after a wait resolve the area and
@@ -965,6 +965,8 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         r = ready.sched_getaffinity(pml4, r0, a1, a2)
     } else if nr == SYS_PRCTL {
         r = prctl_name(r0, a1) // owncall_nr admits only its two name options
+    } else if nr == SYS_UNAME {
+        r = uname(r0)
     }
     sched.mm_give(w, saved)
     if notify {
@@ -2797,9 +2799,6 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     }
     if nr == SYS_GETTIMEOFDAY {
         return gettimeofday(a0, a1)
-    }
-    if nr == SYS_UNAME {
-        return uname(a0)
     }
     if nr == SYS_GETPID {
         return sched.self_pid()

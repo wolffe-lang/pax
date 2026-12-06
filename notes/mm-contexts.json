@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "f6a6f5337092539fd98387dc3541845eac9f9de9fa8ea7c49c0dbc54aac51cd9"
+    "sha256": "a5ac31b423744c0a517dd82d258054af3bc83c5794745148b2294fa885424f14"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -1125,7 +1125,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "bdd1f5dc04e680a5a7987cd08b1499e6bad1413083c33c617670a6c72ae7dbc7"
+    "sha256": "7e33e3db0ab00e1c45c48fcce0b66d04ff75f7a9a3032b54555a6bc951cb0927"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1179,13 +1179,13 @@
     "boundary": "The own-space entry: scalar refusals, then the caller word taken and revalidated with mm_restart before any input, output or effect; area and live PML4 resolved after the wait; inner user copies nest; one release before any notification; no handoff or network word.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "e848bd480b59798890949105cce5e5350c55136e1f331c4806b51aa0c267f6d5"
+    "sha256": "4625231897572c2b7d38f843404ce7bd6ca02c3432d2365f8ccc3e2ea5860cfa"
   },
   "user.pax_trace_resume_syscall": {
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "e43b5a92a1f0ec4fd733f29ef88e527afab5ab833e700315f3fcd52961b7b2a9"
+    "sha256": "200943133632562766162bfb898dfab8bffb0567b8ceb4be939ab86df2bdeaa1"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1221,7 +1221,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "021780c8876f861c90b998e9efdf344316dfb5247374224968c2b63534acbe1e"
+    "sha256": "99a04ed73484d59a73957ecc658fe8e728486c136bd3957174a01d141d23cd21"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1245,7 +1245,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "78231616ce9e5834a9575ffbac694e92f1be220bb382d0afd2bd8a265e86016b"
+    "sha256": "ae4db7f39bb1c1ffd5c4d0de98d4efa6f226a67629365e457c1e508f5720a188"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1266,7 +1266,7 @@
     "sha256": "718d9f496e7df1f603efd7ccaf96c199d207a087ab58c9c362a333b7c4bfe3d0"
   },
   "user.uname": {
-    "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
+    "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: fixed fields written through a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
     "class": "b",
     "path": "kernel/user/user.lu",
     "sha256": "56ee6c97f5f9fed300cc288b1a7a0f3130bfe1e9b449c5f4371c079d504ebc04"
