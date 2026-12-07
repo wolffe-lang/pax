@@ -4,6 +4,8 @@
 No mapping is reimplemented: extract the complete keyboard helpers and event
 handler from console.lu. Only the unrelated timer reference is stubbed. This
 host row complements, and does not replace, PS/2 and USB typed QEMU sessions.
+The arrow chords of the PS/2 census in tests/mpx5-yew (Y3) are replayed too,
+so an encoding change and a stale census entry disagree here before a boot.
 Pass an explicitly verified Wolf binary; never select a compiler from PATH.
 """
 import argparse
@@ -12,6 +14,10 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+# Set-1 key codes (0x100 for the E0 prefix) of the QEMU key names that the
+# Y3 census in tests/mpx5-yew types for its arrow chords.
+CENSUS_KEYS = {'shift': 0x2a, 'ctrl': 0x1d, 'alt': 0x38, 'alt_r': 0x138,
+               'up': 0x148, 'down': 0x150, 'right': 0x14d, 'left': 0x14b}
 STUBS = '''
 var ps2_keys: u64 = 0
 var usb_keys: u64 = 0
@@ -39,6 +45,25 @@ fn pointer_drain() {}
 fn typed_at(_source: u64) {}
 fn ticks() -> u64 { 0 }
 '''
+
+
+def census():
+    """The Y3 census's arrow chords, each pressed in order as `sendkey` does."""
+    text = (ROOT / 'tests/mpx5-yew').read_text()
+    table = re.search(r'^PS2_TABLE="([^"]*)"', text, re.M).group(1).split()
+    cases = []
+    for entry in table:
+        chord, _, want = entry.partition(':')
+        *modifiers, key = chord.split('-')
+        if key in ('up', 'down', 'right', 'left') and all(m in CENSUS_KEYS for m in modifiers):
+            wire = bytes.fromhex(want)
+            cases.append((f'census-{chord}', [CENSUS_KEYS[m] for m in modifiers],
+                          CENSUS_KEYS[key], int.from_bytes(wire, 'big'), len(wire)))
+    held = {m for _name, modifiers, *_rest in cases for m in modifiers}
+    missing = sorted(k for k in ('shift', 'ctrl', 'alt', 'alt_r') if CENSUS_KEYS[k] not in held)
+    if missing:
+        raise SystemExit(f'the Y3 census has no arrow chord with {", ".join(missing)}')
+    return cases
 
 
 def source():
@@ -73,7 +98,7 @@ def source():
               ('altgr-a-entry', [0x138], 0x1e, 0, 0)]
     for adapter in ('ps2', 'usb'):
         usb = 'true' if adapter == 'usb' else 'false'
-        for name, modifiers, key, expected, length in cases:
+        for name, modifiers, key, expected, length in cases + (census() if adapter == 'ps2' else []):
             body += ['ps2_keys = 0; usb_keys = 0; entry = 0; wire = 0; count = 0']
             body += [f'key_event({code}, true, {usb})' for code in modifiers]
             body += [f'key_event({key}, true, {usb})', f'key_event({key}, false, {usb})',
