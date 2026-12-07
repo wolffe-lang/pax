@@ -2501,7 +2501,7 @@ fn pointer_record() {
     let proto = screen.mouse_protocol()
     if cell != was && (proto == 1003 || (proto == 1002 && lowest(old) < 3)) {
         // In all-motion mode, no button is Cb 32 + 3 = 35.
-        sgr_report(how, 32 + lowest(old) + m, col, row, true)
+        sgr_report(how, 32 + (lowest(old) % 3) + m, col, row, true)
     }
     if (old ^ now) & 1 != 0 {
         sgr_report(how, 0 + m, col, row, now & 1 != 0)
