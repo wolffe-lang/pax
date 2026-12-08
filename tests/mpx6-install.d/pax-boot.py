@@ -95,8 +95,9 @@ kernel names the word and ignores it), OLD-KERNEL a kernel of px118's version-1 
                    three boots that panic, a fourth that halts on one line naming its "(previous kernel)" entry; then
                    a reset, Down and Enter boot 1-1 to its first program, which clears the count past the bound
                    (`pax.cmosdump`: 0x76-0x77 zero)
-  BT4 marks-kept-FW  no 2-1 (no trial), `pax.cmosdump`: the eight bytes at 0x78 are px118's (P X, version 1, a good
-                   checksum, claimed), 0x76-0x77 zero, no trial line
+  BT4 marks-kept-FW  2-1 the good kernel, `pax.cmosdump`, and Down and Enter: 1-1 boots from the previous entry,
+                   without the trial word; the eight bytes at 0x78 are px118's (P X, version 1, a good checksum,
+                   claimed), 0x76-0x77 zero, no trial line
   BT6 v1-leaves-v2-FW  1-1 OLD-KERNEL (KERNEL without --v1, and the row says so), 2-1 the good kernel,
                    `pax.cmosdump`: 2-1 boots (count 1 at 0x76, its word's low byte at 0x77), a reset and Down and
                    Enter boot 1-1, which holds the eight and leaves the two, a reset boots 2-1, which reads count 2
@@ -163,18 +164,17 @@ def blob(label, n):
 # --- the installed disk, as pax-install writes it ------------------------------------------------------------
 
 
-def config_text(uuid, extra=''):
-    """The installer's ext3 entry (user/install/prepare.lu's profile_config_text); `extra` words after its command
-    line (a row's own, as if the installer had written them)."""
+def config_text(uuid):
+    """The installer's ext3 entry (user/install/prepare.lu's profile_config_text)."""
     return ('timeout: 5\nverbose: yes\nserial: yes\n\n/PAX ext3\n    protocol: limine\n'
-            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext3 rw{extra}\n')
+            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
 
 
 def fat(*args):
     return must([DISKTOOLS / 'paxfat', '--offset', ESP_START, *args])
 
 
-def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, extra=''):
+def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB):
     """The disk pax-install makes (user/install/execute.lu's actions), the root partition left empty: the rows'
     root is a directory (`--root`)."""
     last = (ROOT_START + root_mib * MIB) // 512 - 1
@@ -188,7 +188,7 @@ def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB, extra=''):
     dump = must([DISKTOOLS / 'paxgpt', '--dump', img]).stdout
     uuid = next(w.split('=', 1)[1].lower() for line in dump.splitlines() if line.startswith(f'{img}2 :')
                 for w in (x.strip() for x in line.split(',')) if w.startswith('uuid='))
-    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid, extra).encode()),
+    for name, data in (('pax', kernel), ('limine-bios.sys', bios), ('limine.conf', config_text(uuid).encode()),
                        ('BOOTX64.EFI', efi)):
         (d / f'in-{name}').write_bytes(data)
     for src, dst in (('pax', '/boot/pax'), ('limine-bios.sys', '/boot/limine/limine-bios.sys'),
@@ -1556,17 +1556,16 @@ STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
 
 
 def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
-    """The counted trial's disk: 1-1 (k1) adopted, `word` put on the state's command line, then 2-1 (k2, None for no
-    second kernel) synced; the root an ext3 volume of the rows' root with /bin/paxfat, /bin/paxgpt and /etc/pax-run
-    `run_list`, and /tmp. With no 2-1 the word is the installer's entry's own (no sync after the adoption would carry it).
-    (directory, image) or the reason it could not be made."""
+    """The counted trial's disk: 1-1 (k1) adopted, `word` put on the state's command line (the installer's entry must
+    stay the installer's text, or the adoption refuses it as edited), then 2-1 (k2) synced, so both entries carry the
+    word and 2-1 alone `pax.trial=3`; the root an ext3 volume of the rows' root with /bin/paxfat, /bin/paxgpt,
+    /etc/pax-run `run_list` and /tmp. (directory, image) or the reason it could not be made."""
     d = WORK / f'{tag}-{fw}'
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
     img = d / 'disk.img'
-    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB,
-                     extra=word if k2 is None else '')
+    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB)
     must([limine / 'limine', 'bios-install', img, '3'])
     tools = d / 'tools'
     tools.mkdir()
@@ -1581,14 +1580,13 @@ def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
     state = root.path / 'var/lib/pax-boot/state'
     if r1 is None or r1[0] or not state.is_file():
         return why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state'
-    if word and k2 is not None:
+    if word:
         lines = state.read_text().splitlines()
         state.write_text(''.join((x + word if x.startswith('cmdline ') else x) + '\n' for x in lines))
-    if k2 is not None:
-        root.commit('2-1', k2, efi, bios)
-        r2 = boot_action(root, img, tools, cmdline)
-        if r2 is None or r2[0]:
-            return why_action(r2)
+    root.commit('2-1', k2, efi, bios)
+    r2 = boot_action(root, img, tools, cmdline)
+    if r2 is None or r2[0]:
+        return why_action(r2)
     conf = Esp(img).read('/boot/limine/limine.conf')
     if conf is None or (word and word.strip().encode() not in conf):
         return f'the sync wrote no{word} on the entries'
@@ -1800,18 +1798,23 @@ def bt3(fw, k1, test, good, v1, efi, bios, limine):
 
 
 def bt4(fw, k1, test, good, v1, efi, bios, limine):
-    """BT4 marks-kept: without pax.trial a boot keeps px118's layout: the eight bytes PAX's (version 1, their
+    """BT4 marks-kept: a boot without pax.trial (1-1, the previous entry after a 1-1 to 2-1 sync, chosen by Down and
+    Enter: its command line has no trial word) keeps px118's layout: the eight bytes PAX's (version 1, their
     checksum), the two below them untouched (zero on a cold QEMU), no trial line."""
     name = f'BT4 marks-kept-{fw}'
-    made = trial_disk(fw, 'BT4', k1, None, efi, bios, limine, ' pax.cmosdump', RUN_STATUS)
+    made = trial_disk(fw, 'BT4', k1, good, efi, bios, limine, ' pax.cmosdump', RUN_STATUS)
     if isinstance(made, str):
         return row(name, False, made)
     d, img = made
     bd = d / 'run'
     bd.mkdir()
     m = Machine(bd, fw, img)
+    end = None
     try:
-        end = since(m, 0, HALT, 300)
+        if m.wait(r'previous kernel', 120) is not None:
+            for k in ('down', 'ret'):
+                m.hmp(f'sendkey {k}')
+            end = since(m, 0, HALT, 300)
     finally:
         m.quit()
     text = m.text()
@@ -1819,7 +1822,9 @@ def bt4(fw, k1, test, good, v1, efi, bios, limine):
     why = ''
     eight = [cm.get(0x78 + i) for i in range(8)]
     if end is None:
-        why = f'1-1 never reached its end: {tail(m)}'
+        why = f'1-1 never reached its end (the menu, Down and Enter): {tail(m)}'
+    elif shas_of(text) != [sha(k1)]:
+        why = f'the kernels that booted: {[s[:16] for s in shas_of(text)]}, want 1-1 ({sha(k1)[:16]}) once'
     elif len(cm) != 256:
         why = f'{len(cm)} CMOS bytes dumped, not 256'
     elif re.search(r'^trial', text, re.M):
