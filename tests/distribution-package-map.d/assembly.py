@@ -52,10 +52,11 @@ def replay(repo, work, reference=None):
                            ('lupin', ['lupin']), ('lobo', ['lobo']), ('sniff', ['sniff']),
                            ('trash', ['trash']), ('auth', ['su', 'sudo', 'passwd', 'login']),
                            ('alpha', ['alpha']), ('pxg', ['pxg']), ('ligature', ['ligature']),
-                           ('warren', ['warren'])]:
+                           ('warren', ['warren']), ('cc', ['cc'])]:
         built(project, names)
     write(tree / 'user/wolf.sums', (inputs / 'wolf/sums.txt').read_bytes())
-    write(tree / 'user/wolf-link.sums', b'')
+    # The link-only cc is a built input held to user/wolf-link.sums' cc line; it replaces the base payload's.
+    write(tree / 'user/wolf-link.sums', (inputs / 'cc/sums.txt').read_bytes())
     write(tree / 'user/wolf.pin', b'WOLF_STD_REV=fixture-rev\n')
     lig = (inputs / 'ligature/ligature').read_bytes()
     write(tree / 'user/ligature.pin', f'# ligature {sha(lig)} {len(lig)}\n'.encode())
