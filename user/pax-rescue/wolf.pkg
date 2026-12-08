@@ -1,0 +1,10 @@
+// pax-rescue (B3): the rescue entry's session. `asm` lists rescue.S, the two system calls wolf has no builtin
+// for (mount(2) of the installed root at /mnt/target and umount2(2) of it), reached through `extern "c" fn`
+// declarations, which carry `ffi`; the rest are builtins: `env` (its arguments), `exec` (paxgpt, waited for),
+// `fs` (the files it reads).
+pkg {
+    name: "pax/pax-rescue"
+    version: "0.1.0"
+    capabilities: [env, exec, ffi, fs]
+    asm: ["rescue.S"]
+}
