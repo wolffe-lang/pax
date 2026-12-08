@@ -568,7 +568,7 @@ def pb2():
         if r is None:
             why += '; ' + why_action(r)
         return row('PB2 two-entries', False, why)
-    line = 'boot PAX 2-1 default, PAX 1-1 previous'
+    line = 'boot PAX 2-1 default (trial), PAX 1-1 previous'  # B4: a new default boots under the counted trial
     if line not in r[1].splitlines():
         return row('PB2 two-entries', False, f'the action did not say `{line}`: {r[1].strip()[-300:]}')
     row('PB2 two-entries', True, 'PAX 2-1 default at /boot/pax-2-1, PAX 1-1 (previous kernel) at /boot/pax, '
@@ -873,7 +873,8 @@ def pb14():
     if r is None:
         return
     why = ''
-    if r[1].strip() != f'pax-boot: confirmed PAX 2-1 (sha256 {sha(c.k["2-1"])[:16]})':
+    # B4: 2-1 came by an upgrade, so it is on trial; its confirm ends the trial
+    if r[1].strip() != f'pax-boot: confirmed PAX 2-1 (sha256 {sha(c.k["2-1"])[:16]}); its trial ended':
         why = f'it said {r[1].strip()!r}'
     elif f'confirmed {sha(c.k["2-1"])}\n' not in c.state():
         why = 'the state does not record 2-1 as confirmed'
@@ -1059,7 +1060,7 @@ def pbr2():
     why = ''
     if e is None or e.get('path') != 'boot():/boot/pax-2-1' or e.get('module_path') != 'boot():/boot/pax-rescue-1-1.cpio':
         why = f'after the kernel upgrade the rescue entry is {e!r}, want 2-1\'s kernel with /boot/pax-rescue-1-1.cpio'
-    elif 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
+    elif 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
         why = f'the kernel upgrade said {r[1].strip()!r}'
     if not why:
         c.root.rescue('2-1', a2)
@@ -1077,7 +1078,7 @@ def pbr2():
             why = 'the old archive /boot/pax-rescue-1-1.cpio is still on the ESP'
         elif esp.problems():
             why = 'the ESP: ' + '; '.join(esp.problems())
-        elif 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
+        elif 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
             why = f'the rescue upgrade said {r[1].strip()!r}'
         else:
             why = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
@@ -1140,6 +1141,129 @@ def pbr4():
         return row(name, False, reds[0] + (f' (and {len(reds) - 1} more)' if len(reds) > 1 else ''))
     row(name, True, f'the sync with a new kernel and a new rescue archive cut before each of its {k - 1} paxfat '
         'calls: every named file whole each time, and the next sync ended at the full set')
+
+
+# --- the counted trial on Linux (B4): pax-boot's side ---------------------------------------------------------------
+
+
+def bt5_trial():
+    """BT5 trial-word: the new default after a kernel upgrade carries `pax.trial=3` (its previous does not), the
+    attempts file is eight `0` bytes, the summary says `(trial)`; a second sync is in step and keeps the word."""
+    name = 'BT5 trial-word'
+    c = Case('BT5a')
+    if ok_action(c, name) is None:
+        return
+    first = c.conf()
+    c.commit('2-1')
+    r = ok_action(c, name)
+    if r is None:
+        return
+    d, prev = entry_fields(c.conf(), 'PAX 2-1'), entry_fields(c.conf(), 'PAX 1-1')
+    att = c.root.path / 'var/lib/pax-boot/attempts'
+    why = ''
+    if 'pax.trial' in first:
+        why = 'the adoption (no kernel change) put a trial word in the configuration'
+    elif d is None or not d.get('cmdline', '').endswith(' pax.trial=3'):
+        why = f'the new default entry is {d!r}, want its command line to end with pax.trial=3'
+    elif prev is None or 'pax.trial' in prev.get('cmdline', ''):
+        why = f'the previous entry is {prev!r}, want no trial word'
+    elif not att.is_file() or att.read_bytes() != b'00000000':
+        why = f'the attempts file is {att.read_bytes() if att.is_file() else "absent"!r}, want 00000000'
+    elif 'boot PAX 2-1 default (trial), PAX 1-1 previous' not in r[1].splitlines():
+        why = f'the sync said {r[1].strip()!r}'
+    elif f'trial {sha(c.k["2-1"])}' not in c.state().splitlines():
+        why = 'the state does not name 2-1 on trial'
+    else:
+        before = c.digest()
+        r2 = ok_action(c, name)
+        if r2 is None:
+            return
+        if c.digest() != before or 'in step' not in r2[1]:
+            why = f'a second sync was not in step: {r2[1].strip()!r}'
+    row(name, not why, why or 'PAX 2-1 default under pax.trial=3, 1-1 previous without it, attempts 00000000, '
+        '(trial) in the summary, in step on a second sync')
+
+
+def bt5_confirm():
+    """BT5 confirm-ends-trial: the hook's confirm of the kernel on trial drops the word, removes the attempts file and
+    records it confirmed; the next sync is in step; confirming 1-1 instead leaves the trial open."""
+    name = 'BT5 confirm-ends-trial'
+    c = Case('BT5b')
+    if ok_action(c, name) is None:
+        return
+    c.commit('2-1')
+    if ok_action(c, name) is None:
+        return
+    c.boot_into('1-1')
+    r0 = ok_action(c, name, 'confirm')
+    if r0 is None:
+        return
+    why = ''
+    if 'pax.trial=3' not in c.conf():
+        why = 'confirming 1-1 (not on trial) dropped 2-1\'s trial word'
+    else:
+        c.boot_into('2-1')
+        r = ok_action(c, name, 'confirm')
+        if r is None:
+            return
+        att = c.root.path / 'var/lib/pax-boot/attempts'
+        if 'pax.trial' in c.conf():
+            why = 'the configuration still carries pax.trial after 2-1 was confirmed'
+        elif att.exists():
+            why = 'the attempts file is still there'
+        elif 'trial -' not in c.state().splitlines() or f'confirmed {sha(c.k["2-1"])}' not in c.state().splitlines():
+            why = 'the state does not record 2-1 confirmed and no trial'
+        elif 'its trial ended' not in r[1]:
+            why = f'confirm said {r[1].strip()!r}'
+        else:
+            before = c.digest()
+            r2 = ok_action(c, name)
+            if r2 is None:
+                return
+            if c.digest() != before or 'boot PAX 2-1 default, PAX 1-1 previous' not in r2[1]:
+                why = f'the sync after the confirm was not in step: {r2[1].strip()!r}'
+    row(name, not why, why or '1-1\'s confirm left the trial open; 2-1\'s dropped the word and the attempts file, '
+        'and the next sync was in step')
+
+
+def bt5_rollback():
+    """BT5 rollback: `pax-boot rollback` (the kernel's first program once the attempts are spent) makes the previous
+    kernel the default and the only kernel entry, without the word; logs why; and the next sync refuses the kernel that
+    failed (trial-failed) while the root still holds it, then a newer kernel is offered again, under its own trial."""
+    name = 'BT5 rollback'
+    c = Case('BT5c')
+    if ok_action(c, name) is None:
+        return
+    (c.root.path / 'var/log').mkdir(parents=True, exist_ok=True)
+    c.commit('2-1')
+    if ok_action(c, name) is None:
+        return
+    (c.root.path / 'var/lib/pax-boot/attempts').write_bytes(b'11100000')
+    r = ok_action(c, name, 'rollback')
+    if r is None:
+        return
+    ks = kernel_entries(c.conf())
+    log = c.root.path / 'var/log/pax-boot.log'
+    why = ''
+    if [k[0] for k in ks] != ['PAX 1-1'] or 'pax.trial' in c.conf():
+        why = f'after the rollback the entries are {[k[0] for k in ks]}, want PAX 1-1 alone, no trial word'
+    elif not log.is_file() or 'did not reach the boot hooks in 3 attempts' not in log.read_text():
+        why = f'the log says {log.read_text().strip() if log.is_file() else "nothing"!r}'
+    elif (c.root.path / 'var/lib/pax-boot/attempts').exists():
+        why = 'the attempts file is still there'
+    else:
+        ok, w = refused('BT5c', c, 'trial-failed: PAX 2-1')
+        if not ok:
+            why = 'the sync after the rollback: ' + w
+        else:
+            c.commit('3-1')
+            r3 = ok_action(c, name)
+            if r3 is None:
+                return
+            if 'boot PAX 3-1 default (trial), PAX 1-1 previous' not in r3[1].splitlines():
+                why = f'a newer kernel after the rollback: {r3[1].strip()!r}'
+    row(name, not why, why or 'PAX 1-1 alone and default again, the log names 2-1\'s three attempts; 2-1 refused '
+        'by name; 3-1 offered under its own trial')
 
 
 # --- the boot rows ----------------------------------------------------------------------------------------------
@@ -1478,7 +1602,7 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4):
+              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, bt5_trial, bt5_confirm, bt5_rollback):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
