@@ -761,6 +761,10 @@ fn sync(b: Boot, quiet: bool) -> int {
     let space = space_why(b, e.dev, p)
     if space.len != 0 { return refuse("sync", space, 1) }
     // 1. The new kernel under its new name (a file of that name the configuration does not use goes first).
+    let early = "{b.work}/limine.conf"
+    if !durable(early, p.conf) { return refuse("sync", "{early} cannot be written", 1) }
+    let ewhy = esp_put(b, e.dev, "replace", early, CONF)
+    if ewhy.len != 0 { return refuse("sync", ewhy, 1) }
     if p.copy_from.len != 0 {
         for f in e.kernels {
             if f.lower() == p.default_k.path.lower() {
