@@ -15,6 +15,9 @@ by the reader below (FAT32 from Microsoft's specification of 30 August 2005, wri
 program under test.
 
 Rows, each PASS or FAIL by name:
+  PB0 paxfat-remove  paxfat's `remove` (pax-boot's way of taking a kernel off the ESP) of a long-name and a
+                   short-name file: each gone, its long-name slots with it, its clusters free again, no lost
+                   cluster; `free` the FAT's count; a directory and an absent name refused, the image unchanged
   PB2 two-entries  the root's kernel package 1-1 upgraded to 2-1 (generation 1 to 2), then the boot action: the
                    ESP's limine.conf names two kernel entries, PAX 2-1 the default at /boot/pax-2-1 and PAX 1-1
                    (previous kernel) at /boot/pax, each file the sha256 of its kernel; the action's line
@@ -201,20 +204,32 @@ class Esp:
         out, _end = self.chain(first)
         return b''.join(self.at(self.data + (c - 2) * self.cb, self.cb) for c in out)
 
-    def entries(self, cluster):
-        """(name, attr, first cluster, size) of each live entry of the directory at `cluster`."""
-        raw, out, lfn = self.clusters(cluster), [], {}
+    def entries(self, cluster, orphans=None):
+        """(name, attr, first cluster, size) of each live entry of the directory at `cluster`. Long-name slots that
+        no short entry claims (by its checksum) are appended to `orphans` when given."""
+        raw, out, lfn, sums = self.clusters(cluster), [], {}, set()
         for o in range(0, len(raw), 32):
             e = raw[o:o + 32]
             if e[0] == 0:
                 break
             if e[0] == 0xE5:
-                lfn = {}
+                if lfn and orphans is not None:
+                    orphans.append(f'cluster {cluster} slot {o // 32}: long-name slots before a deleted entry')
+                lfn, sums = {}, set()
                 continue
             if e[11] == 0x0F:
                 part = (e[1:11] + e[14:26] + e[28:32]).decode('utf-16-le', 'replace')
                 lfn[e[0] & 0x1F] = part.split('\0')[0]
+                sums.add(e[13])
                 continue
+            s = 0
+            for b in e[0:11]:
+                s = ((s & 1) << 7) + (s >> 1) + b & 0xFF
+            if lfn and sums != {s}:
+                if orphans is not None:
+                    orphans.append(f'cluster {cluster} slot {o // 32}: long-name slots that are not this entry\'s')
+                lfn = {}
+            sums = set()
             base, ext = e[0:8].decode('ascii', 'replace').rstrip(), e[8:11].decode('ascii', 'replace').rstrip()
             if e[12] & 0x08:
                 base = base.lower()
@@ -245,20 +260,24 @@ class Esp:
             return None
         return self.clusters(hit[2])[:hit[3]] if hit[3] else b''
 
-    def walk(self, cluster=None, prefix=''):
+    def walk(self, cluster=None, prefix='', orphans=None):
         """Every live (path, attr, first, size), directories first."""
-        for name, attr, first, size in self.entries(self.root if cluster is None else cluster):
+        for name, attr, first, size in self.entries(self.root if cluster is None else cluster, orphans):
             yield prefix + '/' + name, attr, first, size
             if attr & 0x10:
-                yield from self.walk(first, prefix + '/' + name)
+                yield from self.walk(first, prefix + '/' + name, orphans)
+
+    def free(self):
+        """The clusters the FAT marks free."""
+        return sum(1 for c in range(2, self.nclus + 2) if self.fat[c] == 0)
 
     def problems(self):
-        """Why the volume is not consistent: [] when every chain is exactly its size and no cluster is shared."""
-        owner, why = {}, []
-        for path, attr, first, size in list(self.walk()):
+        """Why the volume is not consistent: [] when every chain is exactly its size, no cluster is shared, every
+        cluster a chain does not reach is free (no lost cluster), and no long-name slot is left without its entry."""
+        owner, why, orphans = {}, [], []
+        for path, attr, first, size in list(self.walk(orphans=orphans)):
             if attr & 0x10:
                 out, end = self.chain(first)
-                want = None
             else:
                 out, end = self.chain(first) if size else ([], 0)
                 want = -(-size // self.cb)
@@ -270,7 +289,11 @@ class Esp:
                 if c in owner:
                     why.append(f'{path}: cluster {c} is {owner[c]}\'s too')
                 owner[c] = path
-        return why
+        root, _end = self.chain(self.root)
+        lost = [c for c in range(2, self.nclus + 2) if self.fat[c] != 0 and c not in owner and c not in root]
+        if lost:
+            why.append(f'{len(lost)} lost clusters (allocated, in no chain), the first {lost[0]}')
+        return why + orphans
 
 
 def limine_entries(text):
@@ -358,6 +381,45 @@ def check_entries(c, want):
     return 'the ESP: ' + '; '.join(p) if p else ''
 
 
+def pb0():
+    d = WORK / 'PB0'
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    img = d / 'disk.img'
+    k1, k2 = blob('kernel 1-1', 1 << 20), blob('kernel 2-1', (1 << 20) + 4096)
+    make_disk(d, img, 'pm28-PB0', k1, blob('BOOTX64.EFI 1', 98304), blob('limine-bios.sys 1', 65536))
+    (d / 'k2').write_bytes(k2)
+    fat('copy', img, d / 'k2', '/boot/pax-2-1')
+    why = []
+    for path, size in (('/boot/pax-2-1', len(k2)), ('/boot/pax', len(k1))):
+        before = Esp(img).free()
+        r = run([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'remove', img, path])
+        esp = Esp(img)
+        if r.returncode:
+            why.append(f'remove {path} ended {r.returncode}: {r.stderr.strip()[-200:]}')
+            continue
+        if esp.find(path) is not None:
+            why.append(f'{path} is still there')
+        if esp.free() != before + -(-size // esp.cb):
+            why.append(f'{path}: {esp.free() - before} clusters freed, its size needs {-(-size // esp.cb)}')
+        why += [f'after removing {path}: {x}' for x in esp.problems()]
+    esp = Esp(img)
+    r = run([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'free', img])
+    if r.returncode or r.stdout.split() != ['free', str(esp.free() * esp.cb), str(esp.free())]:
+        why.append(f'paxfat free said {r.stdout.strip()!r} (exit {r.returncode}), the FAT has {esp.free()} free')
+    before = sha(img.read_bytes())
+    for path in ('/boot', '/boot/absent', '/'):
+        r = run([DISKTOOLS / 'paxfat', '--offset', ESP_START, 'remove', img, path])
+        if r.returncode != 1 or sha(img.read_bytes()) != before:
+            why.append(f'remove {path}: exit {r.returncode}, the image {"unchanged" if sha(img.read_bytes()) == before else "changed"}')
+    if (esp.read('/boot/limine/limine.conf') or b'').startswith(b'timeout: 5') is False:
+        why.append('limine.conf was not kept')
+    row('PB0 paxfat-remove', not why, '; '.join(why) if why else
+        'a long-name and a short-name kernel removed, each one\'s clusters free again, no lost cluster or stray '
+        'long-name slot; free equal to the FAT\'s count; a directory, an absent name and / refused unchanged')
+
+
 def pb2():
     c = Case('PB2')
     c.action()  # the install's own sync, when there is a pax-boot (its adoption is PB1's row)
@@ -382,7 +444,7 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
-    for f in (pb2,):
+    for f in (pb0, pb2):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
