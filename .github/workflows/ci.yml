@@ -475,7 +475,11 @@ jobs:
   # tests/base-packages holds every package to the archive file by file. A real
   # image archive is not at hand here, so the rows run on the small archive the
   # suite's fixture makes (--selftest), with pxg built at user/pxg.pin by
-  # tools/mkpxg (two checkouts, identical bytes). Nothing boots; no leg.
+  # tools/mkpxg (two checkouts, identical bytes). Then tools/mkcomposed composes
+  # those packages into an empty root and tests/composed-equivalence holds it to
+  # the archive (E1): the repository as the runner's user (pxg refuses key and
+  # trust directories as root), the composition as root, so owners and set-ID
+  # bits are applied and compared. Nothing boots; no leg.
   base-packages:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'base-packages')
@@ -497,6 +501,12 @@ jobs:
 
       - name: the base packages' rows on the fixture archive (tests/base-packages --selftest)
         run: tests/base-packages --selftest --pxg "$PWD/build/base-packages/pxg/pxg"
+
+      - name: the base composed by pxg, its repository as the runner's user (tests/composed-equivalence --selftest)
+        run: tests/composed-equivalence --selftest --pxg "$PWD/build/base-packages/pxg/pxg" --work "$RUNNER_TEMP/composed" --phase repo
+
+      - name: the composition as root, held to the fixture archive with owners and set-ID bits (E1)
+        run: sudo env "PATH=$PATH" python3 -I tests/composed-equivalence --selftest --pxg "$PWD/build/base-packages/pxg/pxg" --work "$RUNNER_TEMP/composed" --phase compose
 
   # px02: physical frames. kernel/frames, built from Limine's memory map
   # by the pinned wolf on both tiers, booted under SeaBIOS and OVMF: the
