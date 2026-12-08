@@ -470,6 +470,34 @@ jobs:
       - name: the census tools and pelt pin identity, C1-C4
         run: tests/census
 
+  # The base packages: tools/mkpackage slices an image archive into the base
+  # packages along user/packages/base.tsv and packs each with pxg, and
+  # tests/base-packages holds every package to the archive file by file. A real
+  # image archive is not at hand here, so the rows run on the small archive the
+  # suite's fixture makes (--selftest), with pxg built at user/pxg.pin by
+  # tools/mkpxg (two checkouts, identical bytes). Nothing boots; no leg.
+  base-packages:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'base-packages')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: the static C toolchain tools/mkpxg builds with
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends gcc libc6-dev binutils curl git
+
+      - name: pxg at user/pxg.pin (tools/mkpxg)
+        run: tools/mkpxg "$PWD/build/base-packages/pxg"
+
+      - name: the base packages' rows on the fixture archive (tests/base-packages --selftest)
+        run: tests/base-packages --selftest --pxg "$PWD/build/base-packages/pxg/pxg"
+
   # px02: physical frames. kernel/frames, built from Limine's memory map
   # by the pinned wolf on both tiers, booted under SeaBIOS and OVMF: the
   # totals against the map (F2), every frame handed out exactly once,
@@ -7231,6 +7259,7 @@ jobs:
       - mkw
       - mpx1
       - census
+      - base-packages
       - mpx2-frames
       - mpx2-paging
       - mpx2-interrupts
