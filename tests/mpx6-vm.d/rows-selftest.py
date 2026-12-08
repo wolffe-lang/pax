@@ -130,7 +130,7 @@ def main():
             good += 1
     # The printed families: each `~` line names its row and carries both kernels' figures.
     tl = rows.tilde_lines(rows.parse(pax(PAX_GREEN)), rows.parse('\n'.join(LINUX_GREEN)), 'native bios')
-    names = {l.split()[1] for l in tl}
+    names = {l.split()[0].lstrip('~') for l in tl}
     wanted = {'VM-FORK-FRAMES', 'VM-EXEC-FRAMES', 'VM-TOUCH', 'VM-CHURN', 'VM-STACKS'}
     if names >= wanted and all(l.startswith('~') for l in tl):
         print('ok the printed families')
