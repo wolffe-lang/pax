@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|noserial|metal] [--work DIR] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|noserial|metal] [--work DIR] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -55,10 +55,26 @@ pax_boot_unit() {
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
         "$work/boot-disktools"
 }
+# pm28: pax-boot's boot rows: a synced disk's default and previous-kernel entries booted under QEMU on each
+# firmware asked, kernel ELF (its 2-1 the same file with bytes appended), Limine from tools/fetch-limine's stage.
+pax_boot_boots() {
+    local elf=$1 legs=$firmware
+    [ "$legs" != both ] || legs='bios uefi'
+    "$PAX_ROOT/tools/fetch-limine"
+    load_limine_pin
+    # shellcheck disable=SC2086
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot-boot" \
+        "$work/boot-disktools" --boot "$elf" "$LIMINE_DIR" $legs
+}
 case $only in
     planner|allow|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     pax-boot) pax_boot_unit; exit ;;
+    pax-boot-boot)
+        [ -f "$kernel" ] || die 'pax-boot-boot needs --kernel ELF'
+        pax_boot_unit
+        pax_boot_boots "$kernel"
+        exit ;;
     inventory)
         [ -f "$kernel" ] || die 'inventory needs --kernel ELF'
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
@@ -147,6 +163,7 @@ fi
 D=$PAX_ROOT/tests/mpx6-install.d
 first=$tier; [ "$tier" != both ] || first=native
 export PAX_INSTALL_TIER=$first
+pax_boot_boots "$(cat "$inputs/build/disktools/$first.elf.path")"
 python3 -I "$D/inventory.py" "$PAX_ROOT" "$work/inventory" "$inputs/build/install-gate/bin" "$(cat "$inputs/build/disktools/$first.elf.path")"
 # px87 (pax#243, #265, #266): --check, reboot and poweroff as uid 1000 (su),
 # each refusal named; then poweroff by name as root, ending by ACPI S5.
