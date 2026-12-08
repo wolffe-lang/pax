@@ -21,6 +21,23 @@ def check_cc(rows, inputs, variant):
         assert pin == [want], 'image-cc-pin'
 
 
+PAXAGE_ROOT = 'usr/share/paxage/pax.root.json'
+
+
+def check_paxage_root(rows):
+    """The package repository's trust root, in both variants: user/paxage-root.pin's file, byte for byte,
+    0644, root's, under a root-owned 0755 usr/share/paxage. Held to the pin's digest and size here, apart
+    from tools/distribution-root's own check of the committed file."""
+    pin = dict(l.split('=', 1) for l in (ROOT/'user/paxage-root.pin').read_text().splitlines()
+               if l and not l.startswith('#'))
+    assert PAXAGE_ROOT in rows, 'image-paxage-root-missing'
+    fields, data = rows[PAXAGE_ROOT]
+    assert fields[1] == 0o100644 and fields[2:4] == [0, 0], 'image-paxage-root-mode'
+    assert rows['usr/share/paxage'][0][1] == 0o40755 and rows['usr/share/paxage'][0][2:4] == [0, 0], 'image-paxage-root-directory'
+    assert [hashlib.sha256(data).hexdigest(), str(len(data))] == [pin['PAXAGE_ROOT_SHA256'], pin['PAXAGE_ROOT_BYTES']], 'image-paxage-root-digest'
+    assert data == (ROOT/'user/paxage-root'/pin['PAXAGE_ROOT_REV']).read_bytes(), 'image-paxage-root-bytes'
+
+
 def check(blob):
     rows = {}
     o = 0
@@ -97,6 +114,8 @@ def check(blob):
         pxg_identity = [next(l.split('=', 1)[1] for l in (ROOT/'user/pxg.pin').read_text().splitlines() if l.startswith('PXG_REV=')),
                         sha((ROOT/'user/pxg.pin').read_bytes())]
     assert release_rows.get('pxg') == pxg_identity, 'image-pxg-release-line'
+    # pxg's trust root: the production root of the package repository, in both variants.
+    check_paxage_root(rows)
     # alpha, the service manager, in both variants: /bin/alpha byte for byte as tools/mkalpha built it, 0755,
     # root's, its builder's sums, and its line in /etc/pax-release. Nothing starts it: no unit, no boot hook.
     assert 'bin/alpha' in rows, 'image-alpha-missing'
@@ -259,7 +278,7 @@ def main():
     variant = sys.argv[5]
     blob = cpio.read_bytes()
     release, count = check(blob)
-    print(f"I0 PASS actual {variant} initramfs: identity, {count} file digests, games/source/owners, base std, den and its git link, den's service wrappers on PATH, burrow as ssh, trash's five commands at their pinned digests, alpha with nothing to start, burrowd and its hook, configuration (its SetEnv line /etc/shrc's exports) and account, the root set and /etc/shrc's DEN_TLS_ROOTS, ssh_known_hosts, sudo and its policy, su, passwd and login, no /etc/shadow, /etc/pax-net, ligature at its pinned digest (dev) with lld still the default, the built cc at its pinned digest (dev), and variant")
+    print(f"I0 PASS actual {variant} initramfs: identity, {count} file digests, games/source/owners, base std, den and its git link, den's service wrappers on PATH, burrow as ssh, trash's five commands at their pinned digests, alpha with nothing to start, burrowd and its hook, configuration (its SetEnv line /etc/shrc's exports) and account, the root set and /etc/shrc's DEN_TLS_ROOTS, ssh_known_hosts, sudo and its policy, su, passwd and login, no /etc/shadow, /etc/pax-net, ligature at its pinned digest (dev) with lld still the default, the built cc at its pinned digest (dev), the package repository's trust root at its pinned digest, and variant")
     bad = bytearray(blob)
     position = blob.find(release)
     assert position >= 0
