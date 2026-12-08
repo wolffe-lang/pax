@@ -129,13 +129,70 @@ def report_colour(data, route):
     return passed
 
 
+def ansi_index(cell):
+    colour, bold = cell[1]
+    if colour[0] != 'ansi':
+        return None
+    index = colour[1]
+    # The console renders bold base colours as their bright palette entry.
+    # Both SGR 95 and SGR 1;35 therefore paint index 13.
+    return index + 8 if bold and index < 8 else index
+
+
+def default_keyword_colour(data):
+    found = document_cells(data)
+    if found is None:
+        return False
+    _, _, keyword, plain = found
+    return (all(ansi_index(cell) == 13 for cell in keyword)
+            and all(ansi_index(cell) == 7 for cell in plain))
+
+
 def report_default(data, route):
     value = foregrounds(data)
-    # This observation does not judge whether the two foregrounds differ.
+    if route == 'console' or route.startswith('console-'):
+        passed = default_keyword_colour(data)
+        print(('PASS ' if passed else 'FAIL ') + f'yew-lu-default-keyword-colour-{route} TERM=linux '
+              + json.dumps(value, sort_keys=True), flush=True)
+        return passed
+    # SSH and Linux observations retain their existing contract.
     print(f'OBSERVE yew-lu-default-foreground-{route} TERM=linux '
           + json.dumps(value, sort_keys=True), flush=True)
     print(('PASS ' if value is not None else 'FAIL ') + f'yew-default-document-{route}', flush=True)
     return value is not None
+
+
+def report_default_screen(path, route):
+    # Match real framebuffer glyphs and palette indices, not a re-rendered
+    # serial capture. Reuse the multiplexer's pixel-to-cell decoder.
+    try:
+        data = path.read_bytes()
+        header = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\n', data)
+        if header is None:
+            raise ValueError('missing P6 framebuffer header')
+        width, height = int(header[1]), int(header[2])
+        if (not 0 < width <= 4096 or not 0 < height <= 4096
+                or width % 8 or height % 16 or len(data) - header.end() != width * height * 3):
+            raise ValueError('invalid framebuffer dimensions or pixel count')
+        screen = runpy.run_path(str(ROOT / 'tests/mpx7-mux.d/screen.py'))
+        w, h, pixels = screen['ref']['read_ppm'](str(path))
+        cells = screen['read_cells'](w, h, pixels, screen['glyph_table']())
+        passed = False
+        for row in cells[1:-3]:
+            text = ''.join(chr(max(0, cell[0])) for cell in row)
+            x = text.find(DOCUMENT)
+            if x < 0:
+                continue
+            start = x + DOCUMENT.index('plain_word')
+            keyword, plain = row[x:x + 2], row[start:start + len('plain_word')]
+            passed = (all(cell[1:] == (13, 0) for cell in keyword)
+                      and all(cell[1:] == (7, 0) for cell in plain))
+            break
+    except (OSError, ValueError, IndexError, KeyError) as error:
+        print('  framebuffer: ' + str(error), flush=True)
+        passed = False
+    print(('PASS ' if passed else 'FAIL ') + f'yew-lu-default-framebuffer-colour-{route}', flush=True)
+    return passed
 
 
 def main():
