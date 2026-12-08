@@ -70,13 +70,15 @@ pax_boot_boots() {
 }
 # pm28 (B3): the rescue archive (tools/mkrescue at version 1-1, pelt and pxg the inputs' own builds) and its rows:
 # its tools, its pxg tools/mkpxg's at user/pxg.pin, pax-rescue's banner and refusals
-# (tests/mpx6-install.d/pax-rescue.py). INPUTS: a directory with build/disktools/pelt and build/pxg.
+# (tests/mpx6-install.d/pax-rescue.py). INPUTS: a directory with build/disktools/pelt and build/pxg, and
+# build/bore when an earlier step built the boreutils subset there (tools/mkrescue builds what it lacks).
 pax_rescue_rows() {
     local from=$work/rescue-inputs
     rm -rf "$from" "$work/rescue"
     mkdir -p "$from"
     ln -s "$1/build/disktools/pelt" "$from/pelt"
     ln -s "$1/build/pxg" "$from/pxg"
+    [ ! -d "$1/build/bore" ] || ln -s "$1/build/bore" "$from/bore"
     "$PAX_ROOT/tools/mkrescue" "$work/rescue" 1-1 "$from"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-rescue.py" "$work/pax-rescue" "$work/rescue" \
         "$1/build/pxg/sums.txt"
