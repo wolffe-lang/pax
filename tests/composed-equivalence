@@ -39,6 +39,9 @@ Rows:
 - E3: the same repository composed a second time (another directory, umask 077, another time zone) gives the same
   composed archive (tools/mkcomposed --archive), by SHA-256 and length; the line `E3-ARCHIVE SHA256 BYTES` is the
   value two hosts compare.
+- E4-verify and E4: the composed root wholly accounted for. `pxg verify` says `verify ok`, and so does
+  `pxg verify --unowned`, which walks the whole root with the allow-list pax-base-files ships; each `unowned PATH`
+  (or an ignored or invalid list) it reports is printed as `E4 …`.
 Ends `CE-END ok` (exit 0) or `CE-END fail` (exit 1).
 """
 import hashlib
@@ -418,6 +421,22 @@ def main(argv):
     ownership = ownership_of(pxg, composed) if (composed / 'var/lib/paxage').exists() else 'none'
     issues, summary, _n = e1(arch, composed, version, ownership)
     row(not issues, 'E1', summary if not issues else '%d differences: %s' % (len(issues), '; '.join(issues[:6])))
+
+    # E4: the composed root is wholly accounted for: pxg verify, then its walk of the whole root (verify --unowned),
+    # with the allow-list pax-base-files ships (usr/share/pax/unowned-allowed). Every line it reports is printed.
+    r = run([pxg, 'verify', '--root', str(composed)])
+    out = r.stdout.decode('utf-8', 'replace').strip().splitlines()
+    row(r.returncode == 0 and out[-1:] == ['verify ok'], 'E4-verify', out[-1] if out else 'exit %d' % r.returncode)
+    r = run([pxg, 'verify', '--root', str(composed), '--unowned'])
+    # Its findings go to stderr under pxg's program prefix (`paxage: unowned PATH`); `verify ok` is plain.
+    out = [l[len('paxage: '):] if l.startswith('paxage: ') else l
+           for l in r.stdout.decode('utf-8', 'replace').strip().splitlines()]
+    reported = [l for l in out if l.startswith(('unowned ', 'unowned-allowed-ignored', 'unowned-allowed-invalid'))]
+    for l in reported:
+        print('E4 ' + l)
+    row(r.returncode == 0 and out[-1:] == ['verify ok'] and not reported, 'E4',
+        'verify --unowned: verify ok' if r.returncode == 0 and not reported
+        else '%d reported, exit %d: %s' % (len(reported), r.returncode, '; '.join(reported[:6]) or (out[-1] if out else '')))
 
     if scratch is not None:
         shutil.rmtree(scratch, ignore_errors=True)
