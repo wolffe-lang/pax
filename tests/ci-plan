@@ -693,6 +693,9 @@ expect("P2 full distribution USB qualification reaches the USB console gate",
 expect("P2 distribution identity reaches census and installer",
        plan(["tools/mkpax-release", "tools/distribution-root", "tools/mkdistribution", "tests/distribution-boot"], **pr),
        "pr", has=["census", "mpx6-install"])
+expect("P2 the package repository's trust root reaches census and installer",
+       plan(["user/paxage-root.pin", "user/paxage-root/1.root.json"], **pr),
+       "pr", has=["census", "mpx6-install"], lacks=["mpx2-heap", "mpx4-tcp"])
 for path in ('notes/px60/cc.rs', 'user/wolf-link.sums'):
     expect("P2 link-cc-image-coverage " + path,
            plan([path], **pr), "full", FULL_SUITES)
