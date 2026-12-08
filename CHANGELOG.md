@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A suite for what memory costs a process** (`tests/mpx6-vm`). One freestanding probe (`user/elf/vmprobe.c`, no C
+  library, so its counts are the kernel's alone) reads on PAX and on the host's Linux the free memory a fork's child
+  and an exec'd image take at their start, what an anonymous mapping costs at the call and at its first touch, and
+  what many map-and-unmap rounds leave behind. It gates that every row runs on both kernels and that free memory
+  returns to where it began; the figures are printed beside Linux's, the baseline for copy-on-write fork, mapped exec
+  and demand-zero memory. On trunk a fork's child takes all of its parent's touched memory at once (1,148 KiB plus
+  1 MiB a MiB), an exec takes all of its image whether it is touched or not, and 3,000 rounds of a 64 KiB mapping
+  leave 96 page-table frames held until the process ends; Linux's child and exec'd image take none at their start.
+
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
   the target check, the copy walk (which read each descriptor twice) and the apply. The end scan now keeps a map of
