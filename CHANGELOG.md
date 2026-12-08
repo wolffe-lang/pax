@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The base packages, sliced from the image.** `tools/mkpackage` cuts an image archive that `tools/mkdistribution`
+  made into the twelve base packages `user/packages/base.tsv` names, and packs each with pxg. Nothing is rebuilt, so
+  every byte, mode and owner is the image's own except where the table says otherwise: the kernel and Limine move
+  under `usr/lib`; `passwd` and `group` drop the lines another package adds; two paths are dropped, each with its
+  reason. `tests/base-packages` holds each package to the archive file by file, the same from two runs, checked
+  by pxg and staged. CI's `base-packages` job runs the rows on a fixture archive with pxg built at the pin.
+
 - **The package manager pin moves to paxage's trunk.** `user/pxg.pin` names paxage `5193b0b9`. Its `pxg`
   registers PAX's accounts and directories, packs and installs set-ID programs as a declared manifest feature,
   reports the paths nothing in a root accounts for with `verify --unowned`, and keeps the base meta-package
