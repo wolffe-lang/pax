@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The package manager pin moves to paxage's trunk.** `user/pxg.pin` names paxage `5193b0b9`. Its `pxg`
+  registers PAX's accounts and directories, packs and installs set-ID programs as a declared manifest feature,
+  reports the paths nothing in a root accounts for with `verify --unowned`, and keeps the base meta-package
+  `pax-base` installed. It still reports version 0.2.1 and builds with its own wolf 0.2.44 pin. `tools/mkpxg`
+  is unchanged; `tests/mpx6-install.d/pxg-pin.py` holds the pin to the reviewed revision and source digest.
+
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
   the target check, the copy walk (which read each descriptor twice) and the apply. The end scan now keeps a map of
