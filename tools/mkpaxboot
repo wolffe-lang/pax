@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build pax-boot (user/pax-boot: the EFI partition kept at the root's kernel and Limine) for baseline x86-64
+# Linux, statically, as tools/mkdisktools builds the disk tools it runs: tools/fetch-wolf verifies
+# kernel/wolf.pin, tools/fetch-std verifies user/std.pin. OUTDIR gets pax-boot, its boot hook (the pax-boot
+# package's etc/pax-boot.d/pax-boot) and sums.txt.
+# Usage: tools/mkpaxboot OUTDIR
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die 'usage: mkpaxboot OUTDIR'
+out=$1
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+need cc clang readelf
+wolf=$("$PAX_ROOT/tools/fetch-wolf")
+w=$(mktemp -d "${TMPDIR:-/tmp}/pax-boot.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+PAX_BUILD="$w/std-source" "$PAX_ROOT/tools/fetch-std" "$w/std" >&2
+mkdir -p "$w/bin" "$w/pax-boot"
+printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
+chmod +x "$w/bin/cc"
+cp "$PAX_ROOT/user/pax-boot/"*.lu "$w/pax-boot/"
+PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" "$wolf" build --release --no-cache --deny-warnings \
+    "$w/pax-boot/main.lu" -o "$out/pax-boot" >&2
+readelf -hW "$out/pax-boot" | grep -Eq 'Type: +EXEC' || die 'pax-boot: not ET_EXEC'
+if readelf -lW "$out/pax-boot" | grep -q INTERP; then die 'pax-boot: not static'; fi
+install -m 0755 "$PAX_ROOT/user/pax-boot/boot-hook" "$out/boot-hook"
+: > "$out/sums.txt"
+for f in pax-boot boot-hook; do
+    printf '%s %s %s\n' "$f" "$(sha256_of "$out/$f")" "$(wc -c < "$out/$f" | tr -d ' ')" | tee -a "$out/sums.txt"
+done
