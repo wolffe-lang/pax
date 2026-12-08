@@ -37,9 +37,13 @@
  *   slotprobe proclist M       a whole listing of /proc (readdir to its
  *                              end) with P children alive, P = 64, 256 and
  *                              M, each blocked on a pipe: the pids listed
- *                              and the least wall time of three listings
- *                              (pax#354: the listing's cost as the table
- *                              fills)
+ *                              and a listing's wall time, the least of
+ *                              three samples, each the mean of listings
+ *                              made until a second of CLOCK_MONOTONIC has
+ *                              passed (its grain on PAX is the 10 ms tick,
+ *                              longer than a listing of a few hundred
+ *                              entries) (pax#354: the listing's cost as
+ *                              the table fills)
  *
  * The threads mode first prints the table's size as the kernel reports it,
  * /proc/sys/kernel/threads-max (proc(5)), or why it could not be read.
@@ -790,18 +794,28 @@ static int proclist_mode(int big) {
         int err;
         int n = make_kids(ps[j], park[0], park[1], &err);
         long best = -1;
-        int all = -1, pids = -1;
-        for (int r = 0; r < 3; r++) {
-            int pp = 0;
-            long t0 = now_ns();
-            int a = list_proc(&pp);
-            long t = now_ns() - t0;
-            if (a < 0) {
-                say("proclist: P=%d: /proc not opened: %s\n", ps[j], ename(errno));
-                break;
+        int all = -1, pids = -1, failed = 0;
+        /* Three samples, each listing again until a second of the clock has
+         * passed (once at least): one listing at 64 or 256 processes ends
+         * inside a tick and would read 0. */
+        for (int r = 0; r < 3 && !failed; r++) {
+            long t0 = now_ns(), t1 = t0;
+            long done = 0;
+            while (done == 0 || t1 - t0 < 1000000000L) {
+                int pp = 0;
+                int a = list_proc(&pp);
+                if (a < 0) {
+                    say("proclist: P=%d: /proc not opened: %s\n", ps[j], ename(errno));
+                    failed = 1;
+                    break;
+                }
+                all = a;
+                pids = pp;
+                done++;
+                t1 = now_ns();
             }
-            all = a;
-            pids = pp;
+            if (failed) break;
+            long t = (t1 - t0) / done;
             if (best < 0 || t < best) best = t;
         }
         close(park[1]);
