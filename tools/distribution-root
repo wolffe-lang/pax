@@ -58,6 +58,20 @@ def install_pxg(rows, inputs):
     rows['bin/pxg'] = (0o100755, 0, 0, data)
 
 
+def install_paxage_root(rows):
+    """The package repository's trust root, the file `pxg init --pinned-root` takes: user/paxage-root.pin's
+    committed bytes, held to the pin's digest and size, as /usr/share/paxage/pax.root.json, 0644, root's.
+    Nothing in the image reads it yet."""
+    pin = dict(l.split('=', 1) for l in (ROOT/'user/paxage-root.pin').read_text().splitlines()
+               if l and not l.startswith('#'))
+    data = (ROOT/'user/paxage-root'/pin['PAXAGE_ROOT_REV']).read_bytes()
+    assert [sha(data), str(len(data))] == [pin['PAXAGE_ROOT_SHA256'], pin['PAXAGE_ROOT_BYTES']], 'image-paxage-root-input-mismatch'
+    assert 'usr/share/paxage/pax.root.json' not in rows, 'image-paxage-root-collision'
+    for parent in ('usr', 'usr/share', 'usr/share/paxage'):
+        rows.setdefault(parent, (0o40755, 0, 0, b''))
+    rows['usr/share/paxage/pax.root.json'] = (0o100644, 0, 0, data)
+
+
 def install_alpha(rows, inputs):
     """/bin/alpha, the service manager, byte-for-byte as tools/mkalpha built it (stripped there). Nothing
     starts it: no unit ships, and the boot hooks and /etc/pax-run are unchanged."""
@@ -188,6 +202,7 @@ def main():
     # pxg is in both variants. The test-only failpoint and qualification tools never ship.
     install_pxg(rows, inputs)
     install_alpha(rows, inputs)  # in both variants, as pxg is
+    install_paxage_root(rows)  # pxg's trust root, in both variants
     # px104 (R-px104-2): the root set den's TLS reads (tools/mkroots, held
     # to user/roots.pin's digests here as well), /etc/shrc exporting
     # DEN_TLS_ROOTS; (R-px104-6) GitHub's published host key.
