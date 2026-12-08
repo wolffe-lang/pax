@@ -3199,7 +3199,7 @@ fn free_slot() -> u64 {
     while s < SLOTS && field(s, offset_of(Thread, state)) != FREE {
         s += 1
     }
-    if s == SLOTS {
+    if s >= SLOTS - 1 {
         put_sv(S_REFUSED, sv(S_REFUSED) + 1)
         return SLOTS
     }
