@@ -5,8 +5,8 @@
 # tools/mkboreutils tools/mkdiskprobe tools/build-kernel tools/mkinitramfs
 # tools/mkimage tools/e2tree tools/e2fs tools/disktools tools/mkaspen tools/mkscent
 # tools/fetch-std tools/mkyew tools/mkas tools/mksu tools/mkplay tools/mkzone tools/mklupin tools/used-disk
-# tools/mkauth tools/mkinit tools/mkpaxboot
-# user/install user/pax-boot user/shrc user/fstab-root kernel/kmain_console.lu
+# tools/mkauth tools/mkinit tools/mkpaxboot tools/mkrescue
+# user/install user/pax-boot user/pax-rescue user/shrc user/fstab-root kernel/kmain_console.lu
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 export PAX_CACHE PAX_BUILD
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|noserial|metal] [--work DIR] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|pax-boot-boot|pax-rescue|noserial|metal] [--work DIR] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -50,21 +50,36 @@ pax_upgrade_unit() {
 # the kernel and Limine of a root directory shaped as paxage leaves it after each commit
 # (tests/mpx6-install.d/pax-boot.py).
 pax_boot_unit() {
-    "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat
+    "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat paxext2
     "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
         "$work/boot-disktools"
 }
 # pm28: pax-boot's boot rows: a synced disk's default and previous-kernel entries booted under QEMU on each
-# firmware asked, kernel ELF (its 2-1 the same file with bytes appended), Limine from tools/fetch-limine's stage.
+# firmware asked, kernel ELF (its 2-1 the same file with bytes appended), Limine from tools/fetch-limine's stage;
+# with a rescue archive (B3), its entry too, and its session.
 pax_boot_boots() {
-    local elf=$1 legs=$firmware
+    local elf=$1 cpio=${2:-} legs=$firmware rescue=()
     [ "$legs" != both ] || legs='bios uefi'
+    [ -z "$cpio" ] || rescue=(--rescue "$cpio")
     "$PAX_ROOT/tools/fetch-limine"
     load_limine_pin
     # shellcheck disable=SC2086
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot-boot" \
-        "$work/boot-disktools" --boot "$elf" "$LIMINE_DIR" $legs
+        "$work/boot-disktools" --boot "$elf" "$LIMINE_DIR" ${rescue[@]+"${rescue[@]}"} $legs
+}
+# pm28 (B3): the rescue archive (tools/mkrescue at version 1-1, pelt and pxg the inputs' own builds) and its rows:
+# its tools, its pxg tools/mkpxg's at user/pxg.pin, pax-rescue's banner and refusals
+# (tests/mpx6-install.d/pax-rescue.py). INPUTS: a directory with build/disktools/pelt and build/pxg.
+pax_rescue_rows() {
+    local from=$work/rescue-inputs
+    rm -rf "$from" "$work/rescue"
+    mkdir -p "$from"
+    ln -s "$1/build/disktools/pelt" "$from/pelt"
+    ln -s "$1/build/pxg" "$from/pxg"
+    "$PAX_ROOT/tools/mkrescue" "$work/rescue" 1-1 "$from"
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-rescue.py" "$work/pax-rescue" "$work/rescue" \
+        "$1/build/pxg/sums.txt"
 }
 case $only in
     planner|allow|snapshot|ui|executor|prepare) unit "$only"; exit ;;
@@ -73,7 +88,16 @@ case $only in
     pax-boot-boot)
         [ -f "$kernel" ] || die 'pax-boot-boot needs --kernel ELF'
         pax_boot_unit
-        pax_boot_boots "$kernel"
+        if [ -n "$inputs" ]; then
+            pax_rescue_rows "$inputs"
+            pax_boot_boots "$kernel" "$work/rescue/pax-rescue.cpio"
+        else
+            pax_boot_boots "$kernel"
+        fi
+        exit ;;
+    pax-rescue)
+        [ -n "$inputs" ] && [ -d "$inputs/build/pxg" ] || die 'pax-rescue needs --inputs DIR with build/disktools/pelt and build/pxg'
+        pax_rescue_rows "$inputs"
         exit ;;
     inventory)
         [ -f "$kernel" ] || die 'inventory needs --kernel ELF'
@@ -163,7 +187,8 @@ fi
 D=$PAX_ROOT/tests/mpx6-install.d
 first=$tier; [ "$tier" != both ] || first=native
 export PAX_INSTALL_TIER=$first
-pax_boot_boots "$(cat "$inputs/build/disktools/$first.elf.path")"
+pax_rescue_rows "$inputs"
+pax_boot_boots "$(cat "$inputs/build/disktools/$first.elf.path")" "$work/rescue/pax-rescue.cpio"
 python3 -I "$D/inventory.py" "$PAX_ROOT" "$work/inventory" "$inputs/build/install-gate/bin" "$(cat "$inputs/build/disktools/$first.elf.path")"
 # px87 (pax#243, #265, #266): --check, reboot and poweroff as uid 1000 (su),
 # each refusal named; then poweroff by name as root, ending by ACPI S5.
