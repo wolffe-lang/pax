@@ -61,6 +61,8 @@ def lay_skeleton(root, skeleton):
     """Each skeleton directory, made with its mode (and root's owner when run as root); an existing one must be a
     directory already."""
     for path, mode in skeleton:
+        if path == 'tmp':
+            continue
         d = root / path
         if d.is_symlink() or (d.exists() and not d.is_dir()):
             refuse('skeleton', '%s exists and is not a directory' % path)
