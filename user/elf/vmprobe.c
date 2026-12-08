@@ -258,10 +258,7 @@ static void row_stacks(u64 kib, u64 n) {
         touch((volatile unsigned char *)v + (kib << 10) - 4096, 4096);
         SYS(S_MUNMAP, v, kib << 10, 0);
     }
-    begin("stacks");
-    kv("kib", (i64)kib); kv("n", (i64)n); kv("refused", (i64)refused); kv("errno", err); kv("eager", (i64)eager);
-    kv("memfree_drift_kib", m0 - memfree()); kv("rss_kib", rss());
-    end();
+    (void)m0; (void)refused; (void)err; (void)eager; /* plant rowdrop: the stacks row prints nothing */
 }
 
 static int run(int argc, char **argv) {
