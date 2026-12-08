@@ -1646,6 +1646,7 @@ def cmos_of(text):
 RUN_STATUS = '/usr/lib/pax-boot/pax-boot status\n'
 RUN_HOOK = '/usr/lib/pax-boot/pax-boot boot\n/usr/lib/pax-boot/pax-boot status\n'
 HALT = r'^halt$'
+# The kernel's trial lines begin `trial: `; pax-boot status's own (`trial none`, `trial PAX V sha256 ...`) do not.
 
 
 def trial_rows(k1_path, k2_path, limine, legs, v1_path=None):
@@ -1827,8 +1828,8 @@ def bt4(fw, k1, test, good, v1, efi, bios, limine):
         why = f'the kernels that booted: {[s[:16] for s in shas_of(text)]}, want 1-1 ({sha(k1)[:16]}) once'
     elif len(cm) != 256:
         why = f'{len(cm)} CMOS bytes dumped, not 256'
-    elif re.search(r'^trial', text, re.M):
-        why = 'a boot without pax.trial printed a trial line'
+    elif re.search(r'^trial: ', text, re.M):
+        why = 'a boot without pax.trial printed a kernel trial line'
     elif cm[0x76] or cm[0x77]:
         why = f'a boot without pax.trial wrote 0x76-0x77: {cm[0x76]:02x} {cm[0x77]:02x}'
     elif eight[:2] != [0x50, 0x58] or eight[6] != 1 or sum(eight) % 256:
@@ -1889,8 +1890,8 @@ def bt6(fw, k1, test, good, v1, efi, bios, limine):
             why = '1-1 did not hold the eight bytes 2-1 left (its marks line does not say held)'
         elif (cb.get(0x76), cb.get(0x77)) != (0xe1, low):
             why = f'1-1 changed 0x76-0x77: {cb.get(0x76)} {cb.get(0x77)}, want e1 {low:02x}'
-        elif re.search(r'^trial', b, re.M):
-            why = '1-1, booted without the word, printed a trial line'
+        elif re.search(r'^trial: ', b, re.M):
+            why = '1-1, booted without the word, printed a kernel trial line'
         elif 'trial: boot 2 of 3 under pax.trial=3; CMOS 0x76-0x77 held' not in c.splitlines():
             why = '2-1\'s next boot did not read its count back (no `trial: boot 2 of 3 ... held` line)'
         elif (cc.get(0x76), cc.get(0x7e)) != (0xd2, 1):
