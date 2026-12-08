@@ -1845,6 +1845,75 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # The VM instrument: what fork, exec and anonymous memory cost a process, in
+  # frames and minor faults, PAX against this runner's Linux. One freestanding
+  # probe (user/elf/vmprobe.c, tools/mkvmprobe: clang and lld, no C library) a
+  # row, on the console kernel and natively here: tests/mpx6-vm: the rows'
+  # selftest and the build (V0), every row on both (V1, V2), MemFree back where
+  # it began (VM-FRAMES-EXACT), the fork, exec, touch, churn and stacks figures
+  # beside Linux's printed.
+  mpx6-vm:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-vm')
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 50 || needs.plan.outputs.tier == 'partial' && 50 || 35 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: qemu, ovmf, xorriso, clang, lld, binutils (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils
+          qemu-system-x86_64 --version
+          clang --version
+          ld.lld --version
+          uname -sr
+          nproc
+          ls -l /dev/kvm || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx6-vm-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: the probe's rows, PAX against this runner's Linux; the plan's legs (all four in the all tier)
+        env:
+          PAX_REQUIRE_UEFI: "1"
+        run: tests/mpx6-vm $PAX_LEGS
+
+      - name: keep the probes' sums, both sides' lines, the boots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-vm
+          path: |
+            build/mpx6-vm/probes.txt
+            build/mpx6-vm/linux-*.txt
+            build/mpx6-vm/initramfs.txt
+            build/mpx6-vm/*/kmain_console.elf
+            build/mpx6-vm/*/*.log
+            build/mpx6-vm/*/*.verdict
+            build/mpx6-vm/*/*.rc
+            build/mpx6-vm/*/*.halt
+            build/mpx6-vm/*/*.meta
+          retention-days: 14
+          if-no-files-found: warn
+
   # px102: ptrace(2), Linux-compatible. Two no-libc programs (user/elf/trace.c
   # and tracee.S, tools/mktrace) run forty-odd fixed scripts of tracing
   # requests as pid 1 on PAX, as root and as 1000:1000, each held to the
@@ -7248,6 +7317,7 @@ jobs:
       - mpx3-maps
       - mpx5-forks
       - mpx5-rates
+      - mpx6-vm
       - mpx5-trace
       - mpx5-pty
       - mpx5-kmsg
