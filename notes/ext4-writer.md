@@ -49,9 +49,9 @@ wxE:
 
 The guest mounts wxE as ext4 (read-only), opens it for admitted operations, runs the writes and truncations below
 through the adapter, and reads each file back through the read path. It prints one facts line a file
-(`WW <file> r=… size=… blocks=… flags=… readback=…`), closes the journal and lets the volume go. ww.py then reads the
-image with the pinned debugfs (`stat`, `ex`, `cat`) and e2fsck -fn. The guest's file data is written with whole-block
-writes only.
+(`WX ww-<file> ino=… r=… size=… blocks=… flags=… readback=… of=…`), closes the journal and lets the volume go.
+ww.py then reads the image with the pinned debugfs (`stat`, `ex`, `cat`) and e2fsck -fn. The guest's file data is
+written with whole-block writes only.
 
 | file (inode) | what the guest does | what the row holds |
 |---|---|---|
