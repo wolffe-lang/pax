@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# mkvmprobe — build tests/mpx6-vm's probe, user/elf/vmprobe.c, four ways: `vmprobe` and `vp1`, `vp4`, `vp16`
+# (the same program with 1, 4 and 16 MiB more initialized data: larger images for the exec rows). Freestanding
+# static x86-64 Linux executables: no C library, so the counts the probe reads are the kernel's alone.
+#
+#   tools/mkvmprobe OUTDIR
+#
+# `clang -target x86_64-unknown-linux-gnu -ffreestanding -nostdlib`, linked by ld.lld `-static -no-pie`; each
+# checked ET_EXEC with no PT_INTERP. VMPROBE_CC and VMPROBE_LD choose another clang or ld.lld (VMPROBE_LD may name
+# a wrapper of several words: rustup's `rust-lld -flavor gnu` is one). Prints the tools' versions, then
+# `<name> <sha256> <bytes>` for each. Exit 0, or 2 on a tool error.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die "usage: mkvmprobe OUTDIR"
+out=$1
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cc=${VMPROBE_CC:-clang}
+read -r -a ld <<<"${VMPROBE_LD:-ld.lld}"
+need "$cc" "${ld[0]}"
+if command -v readelf >/dev/null 2>&1; then readelf=readelf; elif command -v llvm-readelf >/dev/null 2>&1; then readelf=llvm-readelf; else die "missing tool: readelf"; fi
+say "cc: $("$cc" --version 2>&1 | head -n 1)"
+say "ld: $("${ld[@]}" --version 2>&1 | head -n 1)"
+# The source by its whole name: the CI map reads the paths a tool names.
+src=$PAX_ROOT/user/elf/vmprobe.c
+for pad in 0 1 4 16; do
+    p=vp$pad
+    [ "$pad" = 0 ] && p=vmprobe
+    "$cc" -target x86_64-unknown-linux-gnu -O1 -ffreestanding -fno-builtin -nostdlib -fno-pic -fno-pie \
+        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-sse -Wall -Wextra -Werror -DPAD_MIB=$pad \
+        -c "$src" -o "$out/$p.o" || die "cc: $p"
+    "${ld[@]}" -static -no-pie -e _start --build-id=none -z noexecstack -o "$out/$p" "$out/$p.o" || die "ld: $p"
+    rm -f "$out/$p.o"
+    # Each listing read whole before it is searched: grep -q can leave the reader writing into a closed pipe, and
+    # under pipefail its SIGPIPE would read as a refusal.
+    hdr=$("$readelf" -hW "$out/$p") || die "$readelf: $p"
+    phs=$("$readelf" -lW "$out/$p") || die "$readelf: $p"
+    grep -Eq 'Type: +EXEC' <<<"$hdr" || die "$p is not ET_EXEC"
+    ! grep -q INTERP <<<"$phs" || die "$p has a PT_INTERP (not static)"
+    printf '%s %s %s\n' "$p" "$(sha256_of "$out/$p")" "$(wc -c < "$out/$p" | tr -d ' ')"
+done
