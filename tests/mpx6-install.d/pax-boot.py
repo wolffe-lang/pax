@@ -1326,6 +1326,11 @@ def bt5_status():
 OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
 OVMF_VARS = Path('/usr/share/OVMF/OVMF_VARS_4M.fd')
 KERNEL_LINE = re.compile(r'^kernel: \S+ sha256 ([0-9a-f]{64}), \d+ bytes$', re.M)
+# A boot's own first line (kmain_console, once a boot). The identity line is not one a boot: the kernel prints it at
+# its entry and again just before its first program (px87's repeat), so a boot that reaches init shows it twice
+# (a take counted one panic at init as two attempts). Not anchored at its start: under UEFI, Limine's serial output
+# ends without a newline, so the kernel's first line follows its last on the same line.
+BOOT_LINE = re.compile(r'PAX: the console$', re.M)
 
 
 class Machine:
@@ -1615,10 +1620,20 @@ def tail(m, n=3):
 
 
 def boots(text):
-    """The serial text cut at each kernel identity line: [(sha256, its boot's text)]."""
-    hits = list(KERNEL_LINE.finditer(text))
-    return [(h.group(1), text[h.start():(hits[i + 1].start() if i + 1 < len(hits) else len(text))])
-            for i, h in enumerate(hits)]
+    """The serial text cut at each boot's first line (BOOT_LINE): [(sha256, its boot's text)], the sha256 its first
+    kernel identity line's, '' while that line has not come yet."""
+    at = [b.start() for b in BOOT_LINE.finditer(text)]
+    out = []
+    for i, s in enumerate(at):
+        seg = text[s:(at[i + 1] if i + 1 < len(at) else len(text))]
+        k = KERNEL_LINE.search(seg)
+        out.append((k.group(1) if k else '', seg))
+    return out
+
+
+def shas_of(text):
+    """The kernels that booted, one sha256 a boot, in order."""
+    return [s for s, _ in boots(text) if s]
 
 
 def cmos_of(text):
@@ -1740,7 +1755,7 @@ def bt3(fw, k1, test, good, v1, efi, bios, limine):
                             r'the boot hooks; halt: choose its "\(previous kernel\)" entry in the boot menu$', text, re.M)
             if hit:
                 break
-            n = len(KERNEL_LINE.findall(text))
+            n = len(shas_of(text))
             if n != seen:
                 seen, quiet = n, time.monotonic()
             if n > 4:
@@ -1887,7 +1902,7 @@ def watch_trial(m, k1, k2):
     quiet_since, seen = time.monotonic(), 0
     while time.monotonic() - t0 < 900 and m.p.poll() is None:
         text = m.text()
-        shas = [x.group(1) for x in KERNEL_LINE.finditer(text)]
+        shas = shas_of(text)
         if len(shas) != seen:
             seen, quiet_since = len(shas), time.monotonic()
         tries = shas.index(s1) if s1 in shas else shas.count(s2)
