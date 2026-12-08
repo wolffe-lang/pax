@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# mkrescue: the pax-rescue package's one file, the archive the boot partition's rescue entry loads as its
+# module (user/pax-boot's `PAX rescue VERSION`, B3): a newc archive (tools/mkinitramfs) holding pelt as
+# /bin/pelt and /bin/sh, the boreutils subset RESCUE_BORE, /bin/fsck.ext2 (tools/mkfsck), /bin/pxg
+# (tools/mkpxg at user/pxg.pin, read here at build time), /bin/paxfat and /bin/paxgpt (tools/mkdisktools) and
+# /bin/pax-rescue (user/pax-rescue), with /etc/pax-run starting the shell, /etc/shrc running `pax-rescue
+# banner`, and /etc/pax-rescue-release naming VERSION and the tools.
+#
+#   tools/mkrescue OUTDIR VERSION [INPUTS]
+#
+# INPUTS, when given, holds earlier builds in tools/mkdistribution's layout: INPUTS/pelt, INPUTS/bore and
+# INPUTS/pxg, each with its builder's sums.txt, every file held to its line. One that is absent, or that lacks
+# a program the archive needs, is built here into OUTDIR/inputs/NAME. fsck.ext2, the disk tools and pax-rescue
+# are always built from this checkout. Every program but pxg is stripped, as the image strips them; pxg is
+# tools/mkpxg's own stripped bytes, unchanged, as the image's /bin/pxg is.
+#
+# OUTDIR gets pax-rescue.cpio, contents.txt (one line a program, `/bin/NAME SHA256 SIZE`, then `pin pxg REV`
+# and `version VERSION`) and sums.txt (`pax-rescue.cpio SHA256 SIZE`). VERSION names a file on the boot
+# partition (letters, digits, `.`, `+`, `~`, `-`). Linux x86-64 only.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 2 ] || [ $# -eq 3 ] || die 'usage: mkrescue OUTDIR VERSION [INPUTS]'
+version=$2
+printf '%s' "$version" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z.+~-]{0,63}$' || die "bad version: $version"
+[ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || die 'mkrescue needs Linux x86-64'
+need cc clang readelf strip python3
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+inputs=
+if [ $# -eq 3 ]; then
+    [ -d "$3" ] || die "no inputs directory: $3"
+    inputs=$(cd "$3" && pwd)
+fi
+RESCUE_BORE='cat chmod cp env head ln ls mkdir mv rm rmdir sha256sum sleep stat sync tail wc'
+. "$PAX_ROOT/user/pxg.pin"
+
+# held DIR NAME...: every NAME of DIR whole and its builder's sums.txt line (NAME SHA256 [SIZE]) its bytes.
+held() {
+    local dir=$1 name line
+    shift
+    [ -f "$dir/sums.txt" ] || return 1
+    for name in "$@"; do
+        [ -f "$dir/$name" ] || return 1
+        line=$(awk -v n="$name" '$1 == n' "$dir/sums.txt")
+        [ -n "$line" ] || return 1
+        [ "$(printf '%s\n' "$line" | awk '{print $2}')" = "$(sha256_of "$dir/$name")" ] || return 1
+        if [ "$(printf '%s\n' "$line" | awk '{print NF}')" -ge 3 ]; then
+            [ "$(printf '%s\n' "$line" | awk '{print $3}')" = "$(wc -c < "$dir/$name" | tr -d ' ')" ] || return 1
+        fi
+    done
+}
+# input NAME PROGRAM...: the directory holding NAME's build: INPUTS/NAME when it holds every PROGRAM, else a
+# build here.
+input() {
+    local name=$1
+    shift
+    if [ -n "$inputs" ] && held "$inputs/$name" "$@"; then
+        printf '%s\n' "$inputs/$name"
+        return
+    fi
+    rm -rf "$out/inputs/$name"
+    case $name in
+        pelt) "$PAX_ROOT/tools/mkpelt" "$out/inputs/$name" >&2 ;;
+        bore) "$PAX_ROOT/tools/mkboreutils" "$out/inputs/$name" "$@" >&2 ;;
+        pxg) "$PAX_ROOT/tools/mkpxg" "$out/inputs/$name" >&2 ;;
+    esac
+    held "$out/inputs/$name" "$@" || die "$name: the build here does not hold $*"
+    printf '%s\n' "$out/inputs/$name"
+}
+pelt=$(input pelt pelt)
+bore=$(input bore $RESCUE_BORE)
+pxg=$(input pxg pxg)
+
+w=$out/work
+rm -rf "$w" "$out/inputs/here"
+mkdir -p "$w/bin" "$w/rescue" "$w/stage" "$out/inputs/here"
+printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
+chmod +x "$w/bin/cc"
+here=$out/inputs/here
+"$PAX_ROOT/tools/mkfsck" "$w/fsck" >&2
+cp "$w/fsck/fsck.ext2" "$here/fsck.ext2"
+"$PAX_ROOT/tools/mkdisktools" "$w/disktools" paxgpt paxfat >&2
+cp "$w/disktools/paxgpt" "$w/disktools/paxfat" "$here/"
+wolf=$("$PAX_ROOT/tools/fetch-wolf")
+PAX_BUILD="$w/std-source" "$PAX_ROOT/tools/fetch-std" "$w/std" >&2
+cp "$PAX_ROOT/user/pax-rescue/"*.lu "$PAX_ROOT/user/pax-rescue/rescue.S" "$PAX_ROOT/user/pax-rescue/wolf.pkg" "$w/rescue/"
+(cd "$w/rescue" && PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" \
+    "$wolf" build --release --no-cache --deny-warnings main.lu -o "$here/pax-rescue") >&2 \
+    || die 'wolf build of user/pax-rescue'
+for p in fsck.ext2 paxgpt paxfat pax-rescue; do
+    readelf -hW "$here/$p" | grep -Eq 'Type: +EXEC' || die "$p: not ET_EXEC"
+    if readelf -lW "$here/$p" | grep -q INTERP; then die "$p: not static"; fi
+done
+
+# The archive's programs: NAME FROM (the directory of its build).
+list=$w/programs
+: > "$list"
+printf '%s %s\n' pelt "$pelt" >> "$list"
+for u in $RESCUE_BORE; do printf '%s %s\n' "$u" "$bore" >> "$list"; done
+printf '%s %s\n' fsck.ext2 "$here" pxg "$pxg" paxfat "$here" paxgpt "$here" pax-rescue "$here" >> "$list"
+
+args=()
+: > "$out/contents.txt"
+tools=
+while read -r name from; do
+    if [ "$name" = pxg ]; then
+        cp "$from/$name" "$w/stage/$name"
+    else
+        strip -o "$w/stage/$name" "$from/$name"
+    fi
+    args+=("/bin/$name=$w/stage/$name:755")
+    printf '/bin/%s %s %s\n' "$name" "$(sha256_of "$w/stage/$name")" "$(wc -c < "$w/stage/$name" | tr -d ' ')" \
+        >> "$out/contents.txt"
+    case $name in pelt|pax-rescue) ;; *) tools="$tools $name" ;; esac
+done < "$list"
+printf '%s\n' '/bin/env ENV=/etc/shrc /bin/sh -i -m' > "$w/pax-run"
+cat > "$w/shrc" <<'EOF'
+# The rescue session's shell (tools/mkrescue): /bin only, and what this boot is, once.
+PATH=/bin
+export PATH
+HOME=/root
+export HOME
+PS1='rescue# '
+/bin/pax-rescue banner
+EOF
+printf 'PAX rescue %s\nTools:%s, and the shell.\n' "$version" "$tools" > "$w/release"
+args+=("/bin/sh->pelt" "/etc/pax-run=$w/pax-run:644" "/etc/shrc=$w/shrc:644"
+       "/etc/pax-rescue-release=$w/release:644"
+       "/dev/" "/proc/" "/sys/" "/tmp/:1777" "/mnt/target/" "/root/:700")
+"$PAX_ROOT/tools/mkinitramfs" "$out/pax-rescue.cpio" "${args[@]}" > "$w/cpio.log"
+printf 'pin pxg %s\nversion %s\n' "$PXG_REV" "$version" >> "$out/contents.txt"
+printf 'pax-rescue.cpio %s %s\n' "$(sha256_of "$out/pax-rescue.cpio")" "$(wc -c < "$out/pax-rescue.cpio" | tr -d ' ')" \
+    | tee "$out/sums.txt"
+rm -rf "$w"
