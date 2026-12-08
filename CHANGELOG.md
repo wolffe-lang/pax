@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A composed root copied without the installer is the same composition.** `tests/composed-equivalence` gains E2:
+  the composed root, copied by `tests/composed-equivalence.d/copy.py` (lstat, read and write; modes, owners as root
+  and hard-link classes kept, no times), equals the original entry by entry with pxg's state and cache included
+  (each difference printed as `E2 missing`, `E2 extra` or `E2 differs`), writes the composed archive byte for byte
+  (E2-archive), and is a root pxg accepts: `pxg verify` and `pxg verify --unowned` both say `verify ok` (E2-verify).
+  E2-copier holds the copier to the kinds of entry the fixture's composition lacks (hard links, symbolic links, 0555
+  directories, and as root other owners and set-ID bits), and to its refusals of a FIFO and an existing destination.
+
 - **The composed base is wholly accounted for.** `tests/composed-equivalence` gains E4: on the composed root,
   `pxg verify` and `pxg verify --unowned` both say `verify ok`, so every path is recorded by an installed package,
   is pxg's own, or is named by the allow-list `pax-base-files` ships. The list gains `/boot`, the boot partition's

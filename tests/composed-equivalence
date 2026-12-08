@@ -42,9 +42,22 @@ Rows:
 - E4-verify and E4: the composed root wholly accounted for. `pxg verify` says `verify ok`, and so does
   `pxg verify --unowned`, which walks the whole root with the allow-list pax-base-files ships; each `unowned PATH`
   (or an ignored or invalid list) it reports is printed as `E4 …`.
+- E2, E2-archive and E2-verify: the composed root copied without the installer is the same composition. The copier,
+  tests/composed-equivalence.d/copy.py, uses only lstat, read and write; it keeps modes, owners (as root) and
+  hard-link classes, and no times. E2 walks both roots whole, pxg's state and cache included, and compares every entry
+  as E1 does, owners and set-ID bits on any root: `E2 missing PATH`, `E2 extra PATH` or `E2 differs PATH FIELD got X
+  want Y`. E2-archive: the copy, written as tools/mkcomposed writes an archive, is E3's archive by SHA-256 and
+  length. E2-verify: `pxg verify` and `pxg verify --unowned` on the copy both say `verify ok`, since pxg's state is
+  relative to its root.
+- E2-copier: the copier on a made tree holding each kind of entry the fixture's composition lacks (hard links,
+  symbolic links, 0555 directories; as root, other owners and set-ID bits), held to it by E2's comparison; a FIFO and
+  an existing destination are refused, and nothing is written.
 Ends `CE-END ok` (exit 0) or `CE-END fail` (exit 1).
 """
+import datetime
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -60,6 +73,7 @@ MKPACKAGE = ROOT / 'tools/mkpackage'
 MKCOMPOSED = ROOT / 'tools/mkcomposed'
 FIXTURE = ROOT / 'tests/base-packages.d/fixture.py'
 REPO = ROOT / 'tests/composed-equivalence.d/fixture-repo'
+COPY = ROOT / 'tests/composed-equivalence.d/copy.py'
 SELFTEST_VERSION, SELFTEST_EPOCH = '0.0.0+git20261206.fixture-1', '1796515200'
 NOW = '2026-12-06T00:00:00Z'
 # paxage's compiled registry (src/registry/registry.lu): a directory action's path, mode and owner.
@@ -149,8 +163,9 @@ def sha(p):
     return h.hexdigest()
 
 
-def root_entries(root):
-    """Every entry under ROOT by lstat, never following a link; the added state trees counted, not read."""
+def root_entries(root, skip=ADDED):
+    """Every entry under ROOT by lstat, never following a link; the trees SKIP names (by default the added state
+    trees) listed but not entered, and the added state trees counted."""
     out, counts = {}, {a: 0 for a in ADDED}
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -165,7 +180,7 @@ def root_entries(root):
                 e['target'] = os.readlink(os.path.join(dirpath, n))
                 e['size'] = len(e['target'].encode())
             out[rel] = e
-        dirnames[:] = [d for d in dirnames if (d if rel_dir == '.' else rel_dir + '/' + d) not in ADDED]
+        dirnames[:] = [d for d in dirnames if (d if rel_dir == '.' else rel_dir + '/' + d) not in skip]
     for a in ADDED:
         for _dp, dn, fn in os.walk(os.path.join(root, a)):
             counts[a] += len(dn) + len(fn)
@@ -319,6 +334,188 @@ def ownership_of(pxg, root):
     return json.loads(r.stdout).get('ownership', 'unknown')
 
 
+def tree_issues(want_root, got_root, tag):
+    """Both trees walked whole (the state trees entered) and compared entry by entry: type, mode with set-ID bits,
+    owner, group, length, SHA-256, link target and hard-link class. Returns (issues, WANT's entries, counts)."""
+    want, counts = root_entries(want_root, skip=())
+    got, _counts = root_entries(got_root, skip=())
+    want_links, got_links = link_classes(want, list(want)), link_classes(got, list(got))
+    issues = []
+    for p in sorted(want):
+        w, g = want[p], got.get(p)
+        if g is None:
+            issues.append('%s missing %s' % (tag, p))
+            continue
+        fields = [('type', g['type'], w['type']), ('mode', oct(g['perm']), oct(w['perm'])),
+                  ('owner', g['uid'], w['uid']), ('group', g['gid'], w['gid'])]
+        if w['type'] == 'file':
+            fields += [('length', g['size'], w['size']), ('sha256', g['sha256'], w['sha256'])]
+        if w['type'] == 'link':
+            fields.append(('target', g.get('target'), w.get('target')))
+        fields.append(('links', got_links.get(p, ()), want_links.get(p, ())))
+        issues += ['%s differs %s %s got %s want %s' % (tag, p, label, x, y) for label, x, y in fields if x != y]
+    issues += ['%s extra %s' % (tag, p) for p in sorted(got) if p not in want]
+    return issues, want, counts
+
+
+def mkcomposed_module():
+    """tools/mkcomposed loaded by path, for its write_archive."""
+    sys.dont_write_bytecode = True  # no tools/__pycache__ beside the tool it loads
+    loader =importlib.machinery.SourceFileLoader('mkcomposed', str(MKCOMPOSED))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def made_tree(top):
+    """A tree holding each kind of entry the copier must keep: a 0440 file, an empty file, one inode under four names
+    in two directories, relative, dangling absolute and directory links (one with its own mode where the system
+    has lchmod), nested 0555 directories, 1777 and 0700 directories; as root, other owners and set-ID bits."""
+    def put(rel, data, mode):
+        p = top / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        os.chmod(p, mode)
+        return p
+    top.mkdir()
+    put('a/file', b'alpha\n', 0o644)
+    put('a/empty', b'', 0o600)
+    put('a/read-only', b'read only\n', 0o440)
+    put('x/exec', b'#!/bin/sh\nexit 0\n', 0o755)
+    one = put('h/one', b'one inode, four names\n', 0o644)
+    for n in ('h/two', 'h/three', 'a/also'):
+        os.link(one, top / n)
+    (top / 'links').mkdir()
+    os.symlink('../a/file', top / 'links/relative')
+    os.symlink('/nonexistent/e2-copier', top / 'links/absolute-dangling')
+    os.symlink('../a', top / 'links/directory')
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(top / 'links/relative', 0o751, follow_symlinks=False)
+    put('locked/inner', b'inner\n', 0o644)
+    put('locked/sub/deep', b'deep\n', 0o600)
+    for d, m in (('sticky', 0o1777), ('private', 0o700)):
+        (top / d).mkdir()
+        os.chmod(top / d, m)
+    if os.geteuid() == 0:
+        os.chown(put('owned/file', b'owned\n', 0o644), 1, 2)
+        s = put('owned/set-id', b'set-id\n', 0o755)
+        os.chown(s, 0, 0)
+        os.chmod(s, 0o4755)
+        os.chown(top / 'owned', 3, 4)
+        os.chmod(top / 'owned', 0o2755)
+    os.chmod(top / 'locked/sub', 0o555)
+    os.chmod(top / 'locked', 0o555)
+
+
+def unlock(top):
+    """Make the made tree's 0555 directories writable again, so the work directory can be removed."""
+    for d in ('locked', 'locked/sub'):
+        p = top / d
+        if p.is_dir() and not p.is_symlink():
+            os.chmod(p, 0o755)
+
+
+def verify_lines(r):
+    return [l[len('paxage: '):] if l.startswith('paxage: ') else l
+            for l in r.stdout.decode('utf-8', 'replace').strip().splitlines()]
+
+
+def copier(src, dst, timeout):
+    """copy.py SRC DST under a deadline, since a copier that opened a FIFO would wait for a writer forever. Returns
+    (exit or None on the deadline, its output, its last line)."""
+    try:
+        r = run([sys.executable, '-I', str(COPY), str(src), str(dst)], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, '', 'copy.py still running after %d s, stopped' % timeout
+    out = r.stdout.decode('utf-8', 'replace').strip()
+    return r.returncode, out, out.splitlines()[-1] if out else 'exit %d' % r.returncode
+
+
+def e2_rows(pxg, work, composed, now):
+    """E2: the composed root copied without the installer is the same composition, writes the same archive and is a
+    root pxg accepts; E2-copier holds the copier to each kind of entry."""
+    if not COPY.is_file():
+        for name in ('E2', 'E2-archive', 'E2-verify', 'E2-copier'):
+            row(False, name, 'no tests/composed-equivalence.d/copy.py: nothing copied')
+        return
+    copy = work / 'copied-root'
+    code, out, last = copier(composed, copy, 1800)
+    sys.stdout.write(''.join('  ' + l + '\n' for l in out.splitlines()))
+    if code != 0 or not last.startswith('copy: ok '):
+        for name in ('E2', 'E2-archive', 'E2-verify'):
+            row(False, name, 'the copy failed: %s' % last)
+    else:
+        issues, want, counts = tree_issues(composed, copy, 'E2')
+        for i in issues:
+            print(i)
+        kinds = [e['type'] for e in want.values()]
+        row(not issues, 'E2', '%d entries equal (%d files, %d directories, %d links, %d in hard-link classes), %s '
+            'included; type, mode with set-ID bits, owner, group, length, sha256, link target and hard-link class' % (
+                len(want), kinds.count('file'), kinds.count('dir'), kinds.count('link'),
+                len(link_classes(want, list(want))), ' and '.join('%s (%d entries)' % (a, counts[a]) for a in ADDED))
+            if not issues else '%d differences: %s' % (len(issues), '; '.join(issues[:6])))
+
+        composed_archive, mine = work / 'composed.cpio', work / 'copied.cpio'
+        if not composed_archive.is_file():
+            row(False, 'E2-archive', 'no %s to compare with' % composed_archive)
+        else:
+            stamp = int(datetime.datetime.strptime(now, '%Y-%m-%dT%H:%M:%SZ')
+                        .replace(tzinfo=datetime.timezone.utc).timestamp())
+            try:
+                n = mkcomposed_module().write_archive(copy, mine, stamp)
+                got = (sha(mine), mine.stat().st_size)
+            except SystemExit:
+                n, got = 0, ('refused', 0)
+            if mine.exists():
+                mine.unlink()
+            want_archive = (sha(composed_archive), composed_archive.stat().st_size)
+            row(got == want_archive, 'E2-archive',
+                'the copy writes the composed archive: %s %d, %d entries' % (got + (n,)) if got == want_archive
+                else 'the copy writes %s %d, the composition %s %d' % (got + want_archive))
+
+        results = []
+        for extra in ([], ['--unowned']):
+            r = run([pxg, 'verify', '--root', str(copy)] + extra)
+            lines = verify_lines(r)
+            reported = [l for l in lines if l.startswith(('drift ', 'unowned ', 'unowned-allowed-ignored',
+                                                          'unowned-allowed-invalid'))]
+            for l in reported:
+                print('E2-verify ' + l)
+            ok = r.returncode == 0 and lines[-1:] == ['verify ok'] and not reported
+            results.append((ok, '%s: %s' % (' '.join(['verify'] + extra), 'verify ok' if ok else 'exit %d, %s' % (
+                r.returncode, lines[-1] if lines else 'no output'))))
+        row(all(ok for ok, _d in results), 'E2-verify', '; '.join(d for _ok, d in results))
+
+    # E2-copier: the copier on each kind of entry, then its two refusals.
+    src, dst = work / 'copier-tree', work / 'copier-copy'
+    fifo, fifo_copy = work / 'copier-fifo', work / 'copier-fifo-copy'
+    made_tree(src)
+    code, out, last = copier(src, dst, 120)
+    if code != 0 or not last.startswith('copy: ok '):
+        issues, n = ['E2-copier the copy failed: %s' % last], 0
+    else:
+        issues, want, _counts = tree_issues(src, dst, 'E2-copier')
+        n = len(want)
+    (fifo / 'a').mkdir(parents=True)
+    os.mkfifo(str(fifo / 'a/pipe'))
+    code, out, last = copier(fifo, fifo_copy, 120)
+    if code != 1 or out != 'copy: refused a/pipe: fifo' or os.path.lexists(fifo_copy):
+        issues.append('E2-copier a FIFO not refused: exit %s, %s, %s' % (
+            code, last, 'a copy made' if os.path.lexists(fifo_copy) else 'nothing written'))
+    code, out, last = copier(src, dst, 120)
+    if code != 1 or out != 'copy: refused %s: exists' % dst:
+        issues.append('E2-copier an existing destination not refused: exit %s, %s' % (code, last))
+    unlock(src)
+    unlock(dst)
+    for i in issues:
+        print(i)
+    row(not issues, 'E2-copier', '%d entries equal: a 0440 file, an empty file, one inode under four names in two '
+        'directories, relative, dangling absolute and directory links, nested 0555, 1777 and 0700 directories%s; '
+        'a FIFO refused by name and an existing destination refused, nothing written' % (
+            n, '; owners other than root, a 04755 file and a 02755 directory' if os.geteuid() == 0 else '')
+        if not issues else '%d problems: %s' % (len(issues), '; '.join(issues[:6])))
+
+
 def main(argv):
     opts, i, selftest = {}, 0, False
     while i < len(argv):
@@ -437,6 +634,9 @@ def main(argv):
     row(r.returncode == 0 and out[-1:] == ['verify ok'] and not reported, 'E4',
         'verify --unowned: verify ok' if r.returncode == 0 and not reported
         else '%d reported, exit %d: %s' % (len(reported), r.returncode, '; '.join(reported[:6]) or (out[-1] if out else '')))
+
+    # E2: the composed root copied without the installer (E2, E2-archive, E2-verify), and the copier (E2-copier).
+    e2_rows(pxg, work, composed, now)
 
     if scratch is not None:
         shutil.rmtree(scratch, ignore_errors=True)
