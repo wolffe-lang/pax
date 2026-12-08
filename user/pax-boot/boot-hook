@@ -1,0 +1,6 @@
+#!/bin/pelt
+# /etc/pax-boot.d/pax-boot: the EFI partition brought to the root's kernel and Limine at each boot, then
+# the running kernel confirmed (pax-boot boot). A root with no kernel package (one installed from an
+# image) has nothing for it to do.
+[ -x /usr/lib/pax-boot/pax-boot ] || exit 0
+exec /usr/lib/pax-boot/pax-boot boot
