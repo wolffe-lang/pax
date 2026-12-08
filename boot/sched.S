@@ -251,7 +251,7 @@ pax_pid_hint:
         .p2align 6
         .globl pax_siginfo
 pax_siginfo:
-        .zero 1024 * 2 * 64 * 8
+        .zero 1023 * 2 * 64 * 8
         .p2align 6
         .globl pax_sched_locks
 pax_sched_locks:
