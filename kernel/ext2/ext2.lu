@@ -4606,7 +4606,7 @@ fn xw_insert(v: u64, tok: u64, ino: u64, p: u64) -> u64 {
         if n < r16(node + 4) {
             xw_shift(node, pos, n)
             xw_copy(xw_ent(node, pos), p + XW_E)
-            w16(node + 2, n + 1)
+            w16(node + 2, if l < d { n } else { n + 1 })
             return if pos == 0 && l > 0 { xw_fixkeys(v, tok, ino, p, l, node) } else { 0 }
         }
         if used == r32(p + XW_N) {
