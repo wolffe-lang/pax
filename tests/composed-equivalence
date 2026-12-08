@@ -419,6 +419,17 @@ def verify_lines(r):
             for l in r.stdout.decode('utf-8', 'replace').strip().splitlines()]
 
 
+def copier(src, dst, timeout):
+    """copy.py SRC DST under a deadline, since a copier that opened a FIFO would wait for a writer forever. Returns
+    (exit or None on the deadline, its output, its last line)."""
+    try:
+        r = run([sys.executable, '-I', str(COPY), str(src), str(dst)], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, '', 'copy.py still running after %d s, stopped' % timeout
+    out = r.stdout.decode('utf-8', 'replace').strip()
+    return r.returncode, out, out.splitlines()[-1] if out else 'exit %d' % r.returncode
+
+
 def e2_rows(pxg, work, composed, now):
     """E2: the composed root copied without the installer is the same composition, writes the same archive and is a
     root pxg accepts; E2-copier holds the copier to each kind of entry."""
@@ -427,11 +438,9 @@ def e2_rows(pxg, work, composed, now):
             row(False, name, 'no tests/composed-equivalence.d/copy.py: nothing copied')
         return
     copy = work / 'copied-root'
-    r = run([sys.executable, '-I', str(COPY), str(composed), str(copy)])
-    out = r.stdout.decode('utf-8', 'replace').strip()
-    last = out.splitlines()[-1] if out else 'exit %d' % r.returncode
+    code, out, last = copier(composed, copy, 1800)
     sys.stdout.write(''.join('  ' + l + '\n' for l in out.splitlines()))
-    if r.returncode or not last.startswith('copy: ok '):
+    if code != 0 or not last.startswith('copy: ok '):
         for name in ('E2', 'E2-archive', 'E2-verify'):
             row(False, name, 'the copy failed: %s' % last)
     else:
@@ -480,25 +489,21 @@ def e2_rows(pxg, work, composed, now):
     src, dst = work / 'copier-tree', work / 'copier-copy'
     fifo, fifo_copy = work / 'copier-fifo', work / 'copier-fifo-copy'
     made_tree(src)
-    r = run([sys.executable, '-I', str(COPY), str(src), str(dst)])
-    out = r.stdout.decode('utf-8', 'replace').strip()
-    last = out.splitlines()[-1] if out else 'exit %d' % r.returncode
-    if r.returncode or not last.startswith('copy: ok '):
+    code, out, last = copier(src, dst, 120)
+    if code != 0 or not last.startswith('copy: ok '):
         issues, n = ['E2-copier the copy failed: %s' % last], 0
     else:
         issues, want, _counts = tree_issues(src, dst, 'E2-copier')
         n = len(want)
     (fifo / 'a').mkdir(parents=True)
     os.mkfifo(str(fifo / 'a/pipe'))
-    r = run([sys.executable, '-I', str(COPY), str(fifo), str(fifo_copy)])
-    out = r.stdout.decode('utf-8', 'replace').strip()
-    if r.returncode != 1 or out != 'copy: refused a/pipe: fifo' or os.path.lexists(fifo_copy):
-        issues.append('E2-copier a FIFO not refused: exit %d, %s, %s' % (
-            r.returncode, out or 'no output', 'a copy made' if os.path.lexists(fifo_copy) else 'nothing written'))
-    r = run([sys.executable, '-I', str(COPY), str(src), str(dst)])
-    out = r.stdout.decode('utf-8', 'replace').strip()
-    if r.returncode != 1 or out != 'copy: refused %s: exists' % dst:
-        issues.append('E2-copier an existing destination not refused: exit %d, %s' % (r.returncode, out or 'no output'))
+    code, out, last = copier(fifo, fifo_copy, 120)
+    if code != 1 or out != 'copy: refused a/pipe: fifo' or os.path.lexists(fifo_copy):
+        issues.append('E2-copier a FIFO not refused: exit %s, %s, %s' % (
+            code, last, 'a copy made' if os.path.lexists(fifo_copy) else 'nothing written'))
+    code, out, last = copier(src, dst, 120)
+    if code != 1 or out != 'copy: refused %s: exists' % dst:
+        issues.append('E2-copier an existing destination not refused: exit %s, %s' % (code, last))
     unlock(src)
     unlock(dst)
     for i in issues:
