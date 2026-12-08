@@ -24,6 +24,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   whose `mount` and `umount` put the root at `/mnt/target` for `pxg rescue`). Two kernels and the archive must leave 8
   MiB of the partition free. Rows: PBR1-PBR4, PRT1-PRT2, PRS1-PRS2 and the boot rows PBRK1-PBRK2 in
   `tests/mpx6-install`. docs/BOOT.md, "The rescue entry".
+- **A new kernel boots on a counted trial.** `pax-boot sync` puts `pax.trial=3` on a new default kernel's entry and
+  makes `/var/lib/pax-boot/attempts`; the boot hook's `confirm` ends the trial. Under the word the kernel counts each
+  boot in two CMOS bytes below the stage marks (0x76-0x77, under the marks' rules; the marks' eight keep version 1)
+  and, once the root is mounted, in the attempts file; a fault restarts the machine instead of halting it; the third
+  attempt's one program is `pax-boot rollback`, which makes the previous kernel the default again and logs why, then
+  the machine restarts; a kernel that fails before its disk is readable halts at its fourth boot on one line naming
+  the "(previous kernel)" entry. `pax-boot status` names the trial. Rows: BT5 and the trial rows BT1-BT4 and BT6
+  (`tests/mpx6-install --only pax-boot-trial`, with `pax.panicat=STAGE`, a word only `tools/build-kernel
+  --test-words` kernels act on). docs/BOOT.md, "The counted trial".
 
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
