@@ -1224,6 +1224,42 @@ configuration back, writes the reason to `/var/log/pax-upgrade.log`, and reboots
 says the staged kernel is the one running. `tests/mpx6-staged` holds the kernel's half (T1-T6), and
 `tests/mpx6-install.d/ssh-upgrade.py` the whole path on an 860-shaped disk.
 
+### The boot partition kept by pax-boot
+
+On a root composed from packages, the kernel and Limine are packages like any other: the kernel at
+`/usr/lib/pax/kernel/VERSION/pax`, Limine's `BOOTX64.EFI` and `limine-bios.sys` under `/usr/lib/limine/`, nothing
+under `/boot`. The EFI partition is derived from them, and `pax-boot` (`/usr/lib/pax-boot/pax-boot`, built by
+`tools/mkpaxboot`) is the one program that writes it after the installer. `pax-boot sync` brings the partition to the
+root's committed kernel and Limine. Its order keeps every state in between bootable to the old default or the new
+one:
+
+1. it reads before it writes, and refuses by name with nothing written: a root with no kernel package
+   (`no-kernel-package`: an image-installed root, which `pax-upgrade` keeps), two kernels (`kernels-ambiguous`), a
+   package transaction in flight (`recovery-needed`), a `limine.conf` that is neither the installer's text nor the one
+   `pax-boot` last wrote (`boot-config-modified`: an edited configuration is never merged), an armed staged upgrade
+   (`image-upgrade-armed`), too little room (`esp-space: need B bytes, have F`);
+2. it copies the new kernel to `/boot/pax-VERSION`, a name the current configuration does not use, and replaces
+   `/EFI/BOOT/BOOTX64.EFI` when the root's differs, each read back by its SHA-256;
+3. it records the new configuration's SHA-256 as pending in `/var/lib/pax-boot/state` on the root;
+4. it replaces `/boot/limine/limine.conf` with `paxfat replace`, whose one directory-entry sector is the atomic step;
+5. it removes each kernel file the new configuration no longer names, never the running kernel's (`paxfat
+   remove`: the entry first, then its long-name slots, then its clusters, so a cut leaves lost clusters at worst);
+6. it records the state without the pending mark, at the root's package generation.
+
+The configuration names the default kernel (`PAX VERSION`) and the previous one (`PAX VERSION (previous kernel)`):
+the last kernel the boot hook confirmed when that differs from the new default, else the old default. An installed
+disk's first kernel keeps its name, `/boot/pax`. Each entry's command line is the installer's own, with
+`pax.kernel=` and the first 16 hex digits of its kernel's SHA-256 added, so `/proc/cmdline` says which kernel runs;
+a command line without the word comes from the installer's entry, whose kernel is `/boot/pax`. A cut at any point
+leaves a configuration that names only whole files, and the next `sync` finishes the set; the boot hook
+(`/etc/pax-boot.d/pax-boot`, `pax-boot boot`) runs one at every boot, then `pax-boot confirm` records the running
+kernel as one that reached the hooks. `pax-boot status` shows the partition against the root, and names a BIOS stage
+older than the root's Limine: `limine-bios.sys` and the stage in partition 3 change only by `sudo pax-boot
+bios-install`, which says first that a power cut during it can leave a disk BIOS firmware cannot boot.
+`tests/mpx6-install --only pax-boot` holds the program's rows on an installer-shaped disk image (PB0-PB19, a cut
+before each of the sync's paxfat calls included), and its ci phase boots the synced disk's default and previous
+entries under QEMU (PBK1, PBK2).
+
 ## What a boot leaves behind (px118)
 
 A boot that goes black should still say how far it got (`notes/px118-boot-diagnosis.md`). Since px118:
