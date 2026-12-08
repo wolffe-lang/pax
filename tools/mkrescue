@@ -97,7 +97,7 @@ list=$w/programs
 : > "$list"
 printf '%s %s\n' pelt "$pelt" >> "$list"
 for u in $RESCUE_BORE; do printf '%s %s\n' "$u" "$bore" >> "$list"; done
-printf '%s %s\n' fsck.ext2 "$here" pxg "$pxg" paxfat "$here" paxgpt "$here" pax-rescue "$here" >> "$list"
+printf '%s %s\n' fsck.ext2 "$here" paxfat "$here" paxgpt "$here" pax-rescue "$here" >> "$list"
 
 args=()
 : > "$out/contents.txt"
