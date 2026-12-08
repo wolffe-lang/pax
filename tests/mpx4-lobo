@@ -124,7 +124,7 @@ if [ -z "$images" ]; then
         # Stripped, as tools/distribution-root strips them for the image: the initramfs lives in the BIOS
         # guest's 256 MiB, and boreutils v0.1.1's eight unstripped copies are 143.9 MB of it (21.96 MB more
         # than the trunk pin's), which left the load session's fork without frames (pax#664).
-        for u in $BORE; do strip -o "$r/bin/$u" "$work/bore/$u" || why+=" no $u;"; done
+        for u in $BORE; do cp "$work/bore/$u" "$r/bin/$u" || why+=" no $u;"; done
         cp "$work/kit/kill" "$r/bin/kill" || why+=" no kill;"
         cp "$lb/lobo" "$r/bin/lobo" || why+=" no lobo ($v);"
         printf 'root:x:0:0:root:/:/bin/pelt\n' > "$r/etc/passwd"
