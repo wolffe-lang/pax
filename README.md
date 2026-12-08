@@ -285,6 +285,13 @@ inventory. trail's pinned commit measures U+259B, which its glyph list names, so
 [glyph-probe mismatch](https://github.com/wolffe-lang/trail/issues/8) no longer holds it back. Every ELF process
 starts with a fixed 1 MiB initial stack, which `RLIMIT_STACK` reports.
 
+The kernel holds 1,024 threads at once, its own among them, and says so in `/proc/sys/kernel/threads-max`. A user
+other than root holds at most 512 (`RLIMIT_NPROC`). A clone past either limit answers `EAGAIN`, and the kernel's log
+names the limit once a run: `no free thread slot (the table holds 1024)` or `a user's threads at RLIMIT_NPROC (512)`.
+Processes run out of memory before they run out of slots. A fork copies its parent's pages and an exec copies its
+program's image, so a 256 MiB machine holds about 100 small static processes, or about a dozen wolf programs, whose
+images are 15 to 17 MB.
+
 `tools/mkdistribution --latest[=OVERLAYS] VERIFIED_BASE.cpio NEW_OUT` builds the same two images from what is newest
 instead of from the pins: every program's tree at its repository's trunk head when the build starts, lupin at its
 newest release, and the dev compiler at its pin's release (a newer wolf release is refused until that pin moves),

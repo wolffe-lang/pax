@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The thread table's limit can be read, and is named where it is met** (pax#354). `/proc/sys/kernel/threads-max`
+  reads 1024, the size of the kernel's thread table, read-only. A clone refused for want of a slot says
+  `refused: no free thread slot (the table holds 1024), -11`, once a run, where it said `no free process slot`. A
+  listing of `/proc` walks the thread table once an entry, where it walked it once for every process before each
+  entry. Its position after a process is the next pid, so a process that ends during a listing moves no other entry.
+  The README names the limits. Rows, all in tests/mpx5-slots:
+  - slots-copies: every copy of the table's size, every field that carries a slot, the refusals' numbers and
+    threads-max agree with kernel/sched's SLOTS, read from the source;
+  - slots-limit: threads-max, the refusal's words, and a table that holds exactly that many;
+  - slots-proclist: a whole `/proc` listing timed with 64, 256 and 1,000 processes alive, an entry at 1,000 within
+    50 times the cost of one at 64.
+
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
   the target check, the copy walk (which read each descriptor twice) and the apply. The end scan now keeps a map of

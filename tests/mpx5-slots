@@ -15,8 +15,14 @@
 #                      clone, 8 KiB stacks) until one is refused, twice:
 #                      at least 1,000 each time, the refusal EAGAIN, the
 #                      three asked after it EAGAIN too, every thread
-#                      joined; `refused: no free process slot` exactly
-#                      once a time (twice in all).
+#                      joined; `refused: no free thread slot (the table
+#                      holds 1024)` exactly once a time (twice in all).
+#                      slots-limit (pax#354): /proc/sys/kernel/threads-max
+#                      reads kernel/sched's SLOTS; the refusal names it,
+#                      twice; and each round makes exactly SLOTS less the
+#                      session's own four threads (main, idle, the
+#                      network's clock thread, the probe), so a slot the
+#                      table loses is red.
 #   threads-user (256 MiB)  slots-nproc: the same as 1000:1000 through
 #                      px39's `as`: RLIMIT_NPROC, 512 threads a user other
 #                      than root, so 511 made besides the probe's own,
@@ -62,6 +68,20 @@
 #   herd (3 GiB)       slots-herd, measured: a pipe ping-pong's round trip
 #                      with 0, 64 and 1,000 processes parked in a pipe
 #                      read. Booted quiet.
+#   proclist (3 GiB)   slots-proclist (pax#354): a whole listing of /proc
+#                      (readdir to its end) with 64, 256 and 1,000 children
+#                      alive, a listing's wall time the least of three
+#                      samples, each a second of listings (the clock's
+#                      grain is the 10 ms tick): every child
+#                      made and reaped, every one listed, and an entry's
+#                      cost at 1,000 within PROCLIST_RATIO times its cost
+#                      at 64 (a listing that walks the slots once for each
+#                      process before an entry breaks it). Booted quiet.
+# Before any session (slots-copies, pax#354): every copy of the table's size
+# (kernel/fpu's, kernel/trace_state's, boot/sched.S's signal origins and
+# debug registers, boot/fpu.S's words), every field that carries a slot,
+# the refusals' numbers and threads-max agree with kernel/sched's SLOTS
+# (tests/mpx5-slots.d/slot-copies.py, read from the source).
 # Every session also holds (slots-machine): no PANIC; init ended with
 # status 0; the booted kernel the one built; every frame back (the frames
 # line, not printed quiet); no `refused:` line but the rows' own.
@@ -90,10 +110,15 @@ case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes b
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 case $only in ''|build) ;; *) die "--only takes build" ;; esac
 need python3 readelf
+# pax#354: the table's size, kernel/sched's own constant (slots-limit's and the refusals' number).
+SLOTS=$(sed -n -E 's/^pub const SLOTS: u64 = ([0-9]+).*/\1/p' "$PAX_ROOT/kernel/sched/sched.lu")
+[ -n "$SLOTS" ] || die "no SLOTS in kernel/sched/sched.lu"
+# The threads session's own threads: main, idle, the network's clock thread and the probe.
+SESSION_OWN=4
 python3 -I "$here/mpx5-slots.d/scheduler-layout.py" "$PAX_ROOT/kernel/sched/sched.lu" "$PAX_ROOT/boot/sched.S" || exit 1
 python3 -I "$here/mpx5-slots.d/scheduler-layout.py" --selftest "$PAX_ROOT/kernel/sched/sched.lu" "$PAX_ROOT/boot/sched.S" || exit 1
 
-SESSIONS="threads threads-user fill forks reuse wolf ptys switch herd"
+SESSIONS="threads threads-user fill forks reuse wolf ptys switch herd proclist"
 BORE="cat"
 run_of() {
     case $1 in
@@ -106,12 +131,21 @@ run_of() {
         ptys)    echo "/bin/slotprobe ptys 32" ;;
         switch)  echo "/bin/slotprobe switch 1000" ;;
         herd)    echo "/bin/slotprobe herd 1000" ;;
+        proclist) echo "/bin/slotprobe proclist 1000" ;;
     esac
 }
 memory_of() {
-    case $1 in threads|threads-user|fill) echo 256M ;; forks|reuse) echo 1G ;; ptys) echo 2G ;; switch|herd) echo 3G ;; *) echo 4G ;; esac
+    case $1 in threads|threads-user|fill) echo 256M ;; forks|reuse) echo 1G ;; ptys) echo 2G ;; switch|herd|proclist) echo 3G ;; *) echo 4G ;; esac
 }
-quiet_of() { case $1 in switch|herd) echo 1 ;; *) echo 0 ;; esac; }
+quiet_of() { case $1 in switch|herd|proclist) echo 1 ;; *) echo 0 ;; esac; }
+# pax#354: a /proc entry's cost at 1,000 processes, at most this many times its
+# cost at 64, both read in the same boot. A listing that finds the k-th
+# process by stepping from the first walks the slots k times for that entry:
+# about (500 x 1,000) / (32 x 70), some 220 times, less an entry's fixed part.
+# One that keeps the next pid as its position walks them once: about 1,000 / 70,
+# some 14 times at most, and less with the fixed part. The bound sits between,
+# a factor of three or more from each.
+PROCLIST_RATIO=50
 # A yield among 16 processes, at most this many lone yields (measured,
 # notes/px126-process-slots.md §6), in the native tier.
 SWITCH_ALONE=10
@@ -127,9 +161,9 @@ SWITCH_ALONE_RELEASE=25
 # match, and how many there must be ("" none).
 refusals_of() {
     case $1 in
-        threads) echo 'refused: no free process slot, -11|2' ;;
+        threads) echo "refused: no free thread slot \\(the table holds $SLOTS\\), -11|2" ;;
         threads-user) echo "refused: a user's threads at RLIMIT_NPROC \\(512\\), -11|2" ;;
-        fill)    echo 'refused: (no free process slot, -11|no frame for a thread.s kernel stack, -11|no frames for a process.s area, -11|no frames for a copy of the address space, -12)|1' ;;
+        fill)    echo "refused: (no free thread slot \\(the table holds $SLOTS\\), -11|no frame for a thread.s kernel stack, -11|no frames for a process.s area, -11|no frames for a copy of the address space, -12)|1" ;;
         *)       echo '|0' ;;
     esac
 }
@@ -140,6 +174,14 @@ fail=0 ran=0
 bad() { say "FAIL $*"; fail=1; }
 row_pass() { printf 'PASS %s\n' "$*"; }
 row_fail() { printf 'FAIL %s\n' "$*"; fail=1; }
+# pax#354 (slots-copies): every copy of the table's size and every field that carries a slot agree with
+# kernel/sched's SLOTS, read from the source before anything is built. A disagreement is a red row; the sessions
+# still boot, so one take shows every row.
+if python3 -I "$here/mpx5-slots.d/slot-copies.py" "$PAX_ROOT"; then
+    python3 -I "$here/mpx5-slots.d/slot-copies.py" --selftest "$PAX_ROOT" || fail=1
+else
+    fail=1
+fi
 
 if [ -z "$images" ]; then
     wolf=${PAX_WOLF:-wolf}
@@ -189,7 +231,7 @@ if [ -z "$images" ]; then
     if [ "$only" = build ] || [ "$noboot" = 1 ]; then
         exit "$fail"
     fi
-    [ "$fail" = 0 ] || exit 1
+    [ -z "$why" ] || exit 1 # a failed build stops here; a red slots-copies row does not (pax#354)
 fi
 
 # The program's lines (a kernel line that broke into one cut out).
@@ -208,7 +250,18 @@ check_session() { # session norm hrc digest id
             { [ -n "$n" ] && [ "$n" -ge 1000 ]; } || why+=" round $r: '$l' (at least 1,000 made, then EAGAIN, three more EAGAIN);"
             prog_lines "$norm" threads | grep -qx "threads: round $r: joined ${n:-x} of ${n:-x}" || why+=" round $r: not all joined ('$(prog_lines "$norm" threads | grep "^threads: round $r: joined" | head -n 1)');"
         done
-        [ -z "$why" ] && row_pass "slots-threads $id: $(prog_lines "$norm" threads | grep ' made ' | sed 's/^threads: //' | paste -sd'|' -)" || row_fail "slots-threads $id:$why" ;;
+        [ -z "$why" ] && row_pass "slots-threads $id: $(prog_lines "$norm" threads | grep ' made ' | sed 's/^threads: //' | paste -sd'|' -)" || row_fail "slots-threads $id:$why"
+        # pax#354: the limit can be read, the refusal names it, and the table holds exactly that many.
+        why=
+        l=$(prog_lines "$norm" threads | grep '^threads: threads-max')
+        [ "$l" = "threads: threads-max $SLOTS" ] || why+=" '${l:-no threads-max line}' (threads-max $SLOTS, kernel/sched's SLOTS);"
+        n=$(grep -cF "refused: no free thread slot (the table holds $SLOTS), -11" "$norm")
+        [ "$n" = 2 ] || why+=" the refusal names the table's size $n times, not twice ($(grep -o 'refused: .*' "$norm" | sort -u | head -n 2 | tr '\n' '|'));"
+        for r in 1 2; do
+            n=$(prog_lines "$norm" threads | sed -n -E "s/^threads: round $r: made ([0-9]+), .*/\1/p")
+            [ "$n" = $((SLOTS - SESSION_OWN)) ] || why+=" round $r made ${n:-none}, not $((SLOTS - SESSION_OWN)) (SLOTS less the session's $SESSION_OWN);"
+        done
+        [ -z "$why" ] && row_pass "slots-limit $id: threads-max $SLOTS; the refusal names it twice; $((SLOTS - SESSION_OWN)) made each round" || row_fail "slots-limit $id:$why" ;;
     threads-user)
         for r in 1 2; do
             l=$(prog_lines "$norm" threads | grep "^threads: round $r: made ")
@@ -285,6 +338,25 @@ check_session() { # session norm hrc digest id
         l=$(prog_lines "$norm" herd | grep '^herd: W=' | sed 's/^herd: //' | paste -sd'|' -)
         [ "$(prog_lines "$norm" herd | grep -c '^herd: W=')" = 3 ] || why+=" '$l' (three widths);"
         [ -z "$why" ] && row_pass "slots-herd $id (measured): $l" || row_fail "slots-herd $id:$why" ;;
+    proclist)
+        # pax#354: a listing's cost as the table fills; an entry's cost at 1,000 against its cost at 64.
+        for p in 64 256 1000; do
+            l=$(prog_lines "$norm" proclist | grep "^proclist: P=$p ")
+            printf '%s\n' "$l" | grep -Eqx "proclist: P=$p alive \($p made, $p reaped\): ([0-9]+) pids of [0-9]+ entries, [0-9]+ ns a listing, least of 3" \
+                || why+=" '${l:-no P=$p line}' ($p made and reaped, every listing timed);"
+            n=$(printf '%s\n' "$l" | sed -n -E 's/.*: ([0-9]+) pids of .*/\1/p')
+            [ -z "$n" ] || [ "$n" -gt "$p" ] || why+=" P=$p: $n pids listed, not the $p children and the probe;"
+        done
+        set -- $(prog_lines "$norm" proclist | sed -n -E 's/^proclist: P=(64|1000) alive .*: [0-9]+ pids of ([0-9]+) entries, ([0-9]+) ns a listing, least of 3$/\2 \3/p')
+        if [ $# -eq 4 ] && [ "$1" -gt 0 ] && [ "$2" -gt 0 ] && [ "$3" -gt 0 ]; then
+            # entries e64 and e1000, times t64 and t1000: t1000 / e1000 <= RATIO * t64 / e64, in integers
+            [ $(($4 * $1)) -le $((PROCLIST_RATIO * $2 * $3)) ] \
+                || why+=" a /proc entry at 1,000 processes costs $(($4 / $3)) ns, more than $PROCLIST_RATIO times one at 64 ($(($2 / $1)) ns);"
+        else
+            why+=" no listing time and entry count at 64 and 1,000;"
+        fi
+        l=$(prog_lines "$norm" proclist | sed 's/^proclist: //' | paste -sd'|' -)
+        [ -z "$why" ] && row_pass "slots-proclist $id: $l" || row_fail "slots-proclist $id:$why" ;;
     esac
     # The machine.
     why=
