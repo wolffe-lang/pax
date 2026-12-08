@@ -1260,6 +1260,45 @@ bios-install`, which says first that a power cut during it can leave a disk BIOS
 before each of the sync's paxfat calls included), and its ci phase boots the synced disk's default and previous
 entries under QEMU (PBK1, PBK2).
 
+#### The rescue entry
+
+When the root has the `pax-rescue` package, its one file `/usr/lib/pax-rescue/VERSION/pax-rescue.cpio` is copied to
+`/boot/pax-rescue-VERSION.cpio` in step 2, under a new name as a kernel is, and the configuration ends with a third
+entry:
+
+```text
+/PAX rescue VERSION
+    protocol: limine
+    path: boot():<the default kernel's file>
+    module_path: boot():/boot/pax-rescue-VERSION.cpio
+    cmdline: pax.rescue pax.kernel=<the default kernel's 16 hex digits>
+```
+
+It has no `root=`, so the kernel keeps the archive as `/`, in memory, and mounts nothing of the disk: the installed
+root is never mounted read-write by that boot. A new kernel moves the entry to the new default; a new archive comes
+under its new name and the old one is removed after the configuration, as an old kernel is. Two kernels and the
+archive must leave 8 MiB of the partition free, or `sync` refuses with `esp-space` naming the reserve.
+
+`tools/mkrescue OUTDIR VERSION [INPUTS]` builds the archive: pelt as `/bin/sh`, the boreutils commands a repair
+needs (`cat chmod cp env head ln ls mkdir mv rm rmdir sha256sum sleep stat sync tail wc`), `fsck.ext2`, `pxg`
+(byte for byte `tools/mkpxg`'s build at `user/pxg.pin`, read when the archive is built), `paxfat`, `paxgpt` and
+`pax-rescue`. Its `/etc/pax-run` starts the shell, whose `/etc/shrc` prints `pax-rescue banner`: the archive's
+version, the disk in PAX's install layout and its root partition, what is mounted, and the way to repair:
+
+```text
+fsck.ext2 -f /dev/vda2           # report; -fy repairs
+pax-rescue mount                 # the root read-write at /mnt/target
+pxg rescue --root /mnt/target    # finish or undo a package transaction
+pax-rescue umount
+exit                             # halts the machine
+```
+
+`pax-rescue mount DEVICE` names the root when no disk, or more than one, is in the install layout. The rows:
+PBR1-PBR4 among pax-boot's (the entry, its upgrades, the reserve, a cut before each paxfat call with the archive in
+the set), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the archive's tools, its `pxg` the pin's,
+the banner and the refusals), and PBRK1-PBRK2 in the boot rows (the entry booted on each firmware, then `pax-rescue
+mount`, a file of the root read back, `umount` and `pxg version` typed on the serial port).
+
 ## What a boot leaves behind (px118)
 
 A boot that goes black should still say how far it got (`notes/px118-boot-diagnosis.md`). Since px118:
@@ -1365,7 +1404,8 @@ unmounted. The unattended test selects this entry after a real power cut,
 checks the repaired superblock before mounting it, then selects the normal
 root entry and verifies persistence across reboot. Both BIOS and UEFI are
 covered. This does not add a rescue menu to existing disks or alter any
-installed playground image; distributing that entry remains separate work.
+installed playground image. On a root composed from packages, pax-boot's
+rescue entry ("The rescue entry", above) is that menu.
 
 ## The kernel's assembler (as02b)
 
