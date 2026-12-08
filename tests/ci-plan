@@ -1083,7 +1083,9 @@ for j in SUITES:
     why = ""
     script = os.path.join(ROOT, "tests", j)
     run = re.search(r"^\s+run: tests/%s\b(.*)$" % re.escape(j), b, re.M)
-    if run and j not in ("proof", "census"):
+    # The suites that take no leg: their jobs boot nothing (proof's checks, census's tools, base-packages' rows on a
+    # fixture archive), so their steps run their scripts without $PAX_LEGS.
+    if run and j not in ("proof", "census", "base-packages"):
         text = open(script).read()
         takes = "--tier)" in text and "--firmware)" in text
         ok = ok and run.group(1).endswith(" $PAX_LEGS") and takes and "PAX_LEGS: ${{ needs.plan.outputs.legs }}" in b
