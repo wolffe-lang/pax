@@ -17,6 +17,7 @@ codec = runpy.run_path(str(ROOT / 'tools/distribution-root'))
 main = codec['main']
 namespace = main.__globals__
 sha = lambda data: hashlib.sha256(data).hexdigest()
+real_run = subprocess.run
 
 
 def run():
@@ -54,6 +55,8 @@ def run():
                      'pax-boot.d/logd', 'install/pax-upgrade/boot-hook', 'install/pax-upgrade/entry', 'pax-net'):
             put(source / 'user' / name)
         put(source / 'user/install/games.txt', b'')
+        # The assembler checks the package map it emits with the tree's own checker, as the map's fixture does.
+        put(source / 'tools/check-package-map', (ROOT / 'tools/check-package-map').read_bytes())
         for name in ('installer/pax-install', 'installer/pax-upgrade', 'limine/limine', 'diskprobe/reboot',
                      'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'bootstatus/pax-boot-status',
                      'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
@@ -69,6 +72,8 @@ def run():
 
         def unrelated_builder(args, **kwargs):
             tool = Path(args[0]).name
+            if len(args) > 2 and Path(args[2]).name == 'check-package-map':
+                return real_run(args, **kwargs)  # the package map's own check of the archive just written
             if tool in ('install-den', 'install-burrow'):
                 stage = Path(args[-1]) / 'bin'
                 stage.mkdir(parents=True)
