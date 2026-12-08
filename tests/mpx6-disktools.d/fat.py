@@ -233,4 +233,59 @@ assert b"Not auto-correcting" in p.stdout + p.stderr, (p.stdout, p.stderr)
 assert b"checksum" in (p.stdout + p.stderr).lower(), (p.stdout, p.stderr)
 (OUT / "lfn-checksum.red").write_bytes(p.stdout + p.stderr)
 passed("fsck.fat detects off-by-one LFN checksum (red control)")
+
+# pm28 (B2): `remove` takes away what pax-boot's sync no longer names: the short entry marked deleted first, then
+# its long-name slots, fsynced; then the chain freed in both FATs and FSInfo's count moved, fsynced. Read back by
+# the pinned oracle after each: fsck.fat clean (no lost cluster, no stray long-name slot), its free clusters equal to
+# `free`'s (the FAT's own count) and to the count before plus the file's clusters, mtype refusing the removed name
+# and giving every other file's bytes. A copy into the freed clusters afterwards is clean too.
+def fsck_free(image):
+    p = oracle("fsck.fat", "-n", image)
+    m = re.search(r": \d+ files, (\d+)/(\d+) clusters", (p.stdout + p.stderr).decode())
+    return int(m.group(2)) - int(m.group(1))
+
+
+def free_of(image):
+    words = run([BIN, "free", image]).stdout.decode().split()
+    assert words[0] == "free" and int(words[1]) == int(words[2]) * 512, words
+    return int(words[2])
+
+
+def gone(image, name):
+    p = subprocess.run([str(ORACLE / "mtype") if ORACLE else "mtype", "-i", str(image), "::" + name], capture_output=True)
+    return p.returncode != 0 and p.stdout == b""
+
+
+gone_own = OUT / "remove-own.img"
+gone_own.write_bytes(own.read_bytes())
+assert free_of(gone_own) == fsck_free(gone_own)
+removed = []
+for name, size in [("/boot/limine/limine-bios.sys", 256 * 90), ("/boot/pax", 256 * 17001), ("/empty", 0),
+                   ("/boot/limine/collision long name 07.txt", 7)]:
+    before = free_of(gone_own)
+    run([BIN, "remove", gone_own, name])
+    removed.append(name)
+    fsck(gone_own)
+    assert free_of(gone_own) == before + (size + 511) // 512 == fsck_free(gone_own), name
+    assert gone(gone_own, name), name
+    run([BIN, "cat", gone_own, name], ok=False)
+for name, data in files:
+    if name not in removed:
+        assert oracle("mtype", "-i", gone_own, "::" + name).stdout == data, name
+        assert run([BIN, "cat", gone_own, name]).stdout == data, name
+src = OUT / "after-remove"
+src.write_bytes(bytes(range(256)) * 17001)
+run([BIN, "copy", gone_own, src, "/boot/pax-2-1"])
+fsck(gone_own)
+assert oracle("mtype", "-i", gone_own, "::/boot/pax-2-1").stdout == src.read_bytes()
+passed("pm28 remove: long-name, short-name, empty and collision-alias files gone for mtools, fsck clean after "
+       "each, the clusters free again by the FAT and by fsck.fat, the rest kept, a copy into the freed space clean")
+
+before = hashlib.sha256(gone_own.read_bytes()).digest()
+for args in [["remove", gone_own, "/boot"], ["remove", gone_own, "/boot/absent"], ["remove", gone_own, "/"],
+             ["remove", gone_own, "/EFI/BOOT"]]:
+    run([BIN, *args], ok=False)
+    assert hashlib.sha256(gone_own.read_bytes()).digest() == before, args
+run([BIN, "free", gone_own, "/extra"], ok=False)
+passed("pm28 remove refuses a directory, an absent name and the root unchanged; free takes no path")
 print("FAT: %d PASS, 0 SKIP" % rows)
