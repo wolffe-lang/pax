@@ -137,6 +137,7 @@ extern "c" let pax_ap_main: *u8 // px161: kernel/smp's, where an application pro
 
 const ENV: str = "HOME=/ TERM=linux PAX=1 PATH=/bin" // px14: PATH, for a shell's commands
 const RUN_LIST: str = "/etc/pax-run"
+const ROLLBACK: str = "/usr/lib/pax-boot/pax-boot rollback" // B4: the counted trial's last attempt's one command
 // px105: the station's fixed address, as kmain_session's, until
 // /etc/pax-net names another (a lease or a static address).
 const OWN_IP: u64 = 0x0a00020f // 10.0.2.15
@@ -153,6 +154,7 @@ const BOUND_ECHO: u64 = 3000
 /// px63: kernel threads this kernel started that never end (the
 /// flusher), which `run` does not wait for.
 var kernel_threads: u64 = 0
+var rollback_run: u64 = 0 // B4: 1 when the first program is pax-boot's rollback (fstab.trial_rollback)
 
 fn kthreads() -> u64 {
     // # Safety: a scalar module var, written once at boot.
@@ -379,7 +381,11 @@ fn run(k: u64, a: u64, n: u64, last: bool) {
     if k == 1 {
         // px118: the first program starts; kernel/bootlog keeps no more
         bootmark.stage(bootmark.INIT)
-        testwords.at_stage(bootmark.INIT) // B4: nothing as shipped (a test build's pax.panicat=init)
+        // B4: nothing as shipped (a test build's pax.panicat=init); never before the trial's rollback
+        // # Safety: a scalar written by kmain alone.
+        if unsafe { rollback_run } == 0 {
+            testwords.at_stage(bootmark.INIT)
+        }
         bootlog.seal()
         log.past_boot() // px130: under `quiet`, a program's ordinary life stays off the screen from here
     }
@@ -561,6 +567,11 @@ export fn kmain() {
     // px118: the previous boot's marks read, this boot's `entered` recorded
     // (kernel/bootlog's slot in memory, CMOS when it is PAX's, port 0x80).
     bootmark.start(bootlog.start())
+    // B4: under `pax.trial=3` this boot counted in CMOS; within the bound a panic restarts the machine
+    bootmark.trial_start()
+    if bootmark.trial_within() {
+        panic.restart_on_panic()
+    }
     // px118: a framebuffer PAX will not draw on, said at once (its marks,
     // port 0x80, the pips), before anything else runs
     let handed = fb.judge()
@@ -589,6 +600,7 @@ export fn kmain() {
     beep_drawn() // px118: the early screen drew that line (when it attached)
     frames.start()
     identity.report() // px87 (pax#176): the commit and the SHA-256 of the file Limine loaded
+    bootmark.trial_bound() // B4: under pax.trial=3, its count; past three, the halt naming the previous kernel's entry
     triage.step(4)
     let limine = paging.cr3()
     let before = frames.free_count()
@@ -675,6 +687,10 @@ export fn kmain() {
         tree.adopt_staged()
     }
     let _root = if staged { 0 } else { fstab.mount_root() } // px67: `/` on the disk, when the command line says `root=`
+    let over = fstab.trial_over()
+    if over != 0 {
+        bootmark.trial_halt(over, "/var/lib/pax-boot/attempts") // B4: CMOS did not bound it; the disk does
+    }
     let _mounted = fstab.mount_all()
     // px93: the stick's upgrade entry alone mounts the listed disk's root; px115: never over the
     // installed root a refused staged boot made `/`
@@ -716,7 +732,24 @@ export fn kmain() {
     let il = if fstab.staged_refused() { 0 } else { il0 } // px115: a refused staged boot runs the installed system's own list
     var d: u64 = ia
     var size: u64 = il
-    if il == 0 {
+    // B4: the counted trial's last attempt reached its disk: pax-boot's rollback is the one command, in place of
+    // init= and /etc/pax-run, copied into a frame of its own (a run list's bytes are read where they lie)
+    if fstab.trial_rollback() {
+        let fr = frames.alloc() else |_| { panic.fail("trial: no frame for the rollback's command", 0) }
+        let ra = fr + frames.hhdm()
+        var rn: u64 = 0
+        for ch in ROLLBACK.bytes() {
+            // # Safety: a frame of the kernel's own, through the HHDM; the command is shorter than a page.
+            unsafe { ((ra + rn) as *u8).write_volatile(ch as int as u8) }
+            rn += 1
+        }
+        d = ra
+        size = rn
+        // # Safety: a scalar written by kmain alone.
+        unsafe { rollback_run = 1 }
+        bootmark.trial_clear() // B4: the attempts file alone bounds the trial kernel from here
+    }
+    if size == 0 {
         let (fd, fsize, why) = tree.small_file(RUN_LIST)
         if why != 0 {
             panic.fail("console: no /etc/pax-run under / (a regular file of a page at most), why", why)
@@ -813,6 +846,16 @@ export fn kmain() {
     bootmark.stage(bootmark.END) // px118: the boot complete
     if boot_info.cmdline_has("pax.logflip") {
         bootlog.test_flip() // px118: test-only, the next boot must refuse this log
+    }
+    // # Safety: a scalar written by kmain alone.
+    if unsafe { rollback_run } == 1 {
+        if init_status == 1 {
+            // B4: the rollback ended with status 0: restart, so the previous kernel, now the default, boots by itself
+            log.line("trial: pax-boot's rollback ended; restart")
+            power.reboot()
+        }
+        // B4: it failed (its lines above say why): the halt, naming the entry to choose
+        log.line("trial: pax-boot's rollback did not end with status 0; halt: choose the \"(previous kernel)\" entry in the boot menu")
     }
     if fstab.staged_loaded() {
         // px115: the staged program ended (its own reboot(2) is the usual end): reboot, never
