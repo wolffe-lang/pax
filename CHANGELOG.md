@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The image carries the package repository's trust root.** Both variants ship `/usr/share/paxage/pax.root.json`,
+  0644, root's: version 1 of `https://pkg.lupp.us/pax/`'s root metadata, 2,305 bytes, sha256 `c770e228…b0f3` (the
+  fingerprint paxage publishes apart from the repository), expiring 2027-11-24. The file is committed whole as
+  `user/paxage-root/1.root.json` and pinned by `user/paxage-root.pin`, so an image build fetches nothing more.
+  `tools/distribution-root` refuses it unless it is the pin's digest and size, and `/etc/pax-release` gains a
+  `paxage-root` row. Nothing in the image reads it yet; it is the file `pxg init --pinned-root` takes. Rows:
+  `tests/distribution`'s `image-paxage-root-*` on the packed image, and `tests/pax-release` R8-R10 (the pin against
+  the published fingerprint, the packed copy, and the refusals).
+
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
   the target check, the copy walk (which read each descriptor twice) and the apply. The end scan now keeps a map of
