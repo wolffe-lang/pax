@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The image carries the package repository's trust root.** Both variants ship `/usr/share/paxage/pax.root.json`,
+  0644, root's: version 1 of `https://pkg.lupp.us/pax/`'s root metadata, 2,305 bytes, sha256 `c770e228…b0f3` (the
+  fingerprint paxage publishes apart from the repository), expiring 2027-11-24. The file is committed whole as
+  `user/paxage-root/1.root.json` and pinned by `user/paxage-root.pin`, so an image build fetches nothing more.
+  `tools/distribution-root` refuses it unless it is the pin's digest and size, and `/etc/pax-release` gains a
+  `paxage-root` row. Nothing in the image reads it yet; it is the file `pxg init --pinned-root` takes. Rows:
+  `tests/distribution`'s `image-paxage-root-*` on the packed image, and `tests/pax-release` R8-R10 (the pin against
+  the published fingerprint, the packed copy, and the refusals).
+
 - **An install from a dev or release stick boots to the console login** (pax#655). The installer wrote the installed
   `/etc/pax-run` (`/bin/login`) and `/etc/pax-login` only when the source tree carried `/etc/pax-live-login`, the live
   medium's adapter. The dev and release images carry none, so an install from either kept the image's own
