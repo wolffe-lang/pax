@@ -77,11 +77,12 @@ root partition is an ext2 volume (paxext2 from DISKTOOLS) holding /etc/pm28-mark
 
 With --trial KERNEL TEST-KERNEL LIMINE_DIR FIRMWARE..., the counted trial's rows (B4): 1-1 is KERNEL (a shipped
 build), 2-1 TEST-KERNEL (tools/build-kernel --test-words of the same tree), and the entries' command line carries
-`pax.panicat=root` (put in pax-boot's state after the adoption, so both entries have it: the shipped 1-1 names it and
-ignores it, the test 2-1 panics once its root is mounted). The root partition is an ext3 volume (paxext2 --journal)
+`pax.panicat=init` (put in pax-boot's state after the adoption, so both entries have it: the shipped 1-1 names it and
+ignores it, the test 2-1 panics as it starts /etc/pax-run's command: once its disk is readable, so the counted
+trial's rollback, the first program in its place, can still run; a kernel that panics before that is BT3's). The root partition is an ext3 volume (paxext2 --journal)
 of the rows' root directory after the 1-1 to 2-1 sync, with /bin/paxfat, /bin/paxgpt and /etc/pax-run
 (`pax-boot status`: a boot that reaches its first program says so and ends):
-  BT1 trial-bound-FW  with no key: 2-1 panics at root at most three times, then the machine runs 1-1 (its kernel
+  BT1 trial-bound-FW  with no key: 2-1 panics at init at most three times, then the machine runs 1-1 (its kernel
                    line, then pax-boot's status line) and the partition's default entry is PAX 1-1. Red when the
                    panic stops the machine at its first attempt (a panic halts), or when 2-1 boots more than three
                    times (the bound gone)
@@ -1522,12 +1523,12 @@ def trial_rows(k1_path, k2_path, limine, legs):
             row(name, False, why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state')
             continue
         lines = state.read_text().splitlines()
-        state.write_text(''.join((x + ' pax.panicat=root' if x.startswith('cmdline ') else x) + '\n' for x in lines))
+        state.write_text(''.join((x + ' pax.panicat=init' if x.startswith('cmdline ') else x) + '\n' for x in lines))
         root.commit('2-1', k2, efi, bios)
         r2 = boot_action(root, img, tools, cmdline)
         conf = Esp(img).read('/boot/limine/limine.conf')
-        if r2 is None or r2[0] or conf is None or b'pax.panicat=root' not in conf:
-            row(name, False, why_action(r2) if r2 is None or r2[0] else 'the 2-1 sync wrote no pax.panicat=root')
+        if r2 is None or r2[0] or conf is None or b'pax.panicat=init' not in conf:
+            row(name, False, why_action(r2) if r2 is None or r2[0] else 'the 2-1 sync wrote no pax.panicat=init')
             continue
         for tl in ('paxgpt', 'paxfat'):
             root.put(f'bin/{tl}', (DISKTOOLS / tl).read_bytes(), 0o755)
@@ -1546,7 +1547,7 @@ def trial_rows(k1_path, k2_path, limine, legs):
             first = entry_fields(Esp(img).read('/boot/limine/limine.conf').decode(), 'PAX ')
             if first is None or first['title'] != 'PAX 1-1':
                 why = f'1-1 ran, but the partition\'s default entry is {first and first["title"]}'
-        row(name, not why, why or f'2-1 panicked at root and the machine came back on 1-1 within three attempts, '
+        row(name, not why, why or f'2-1 panicked at init and the machine came back on 1-1 within three attempts, '
             f'its default entry PAX 1-1, on {fw.upper()}')
 
 
@@ -1569,10 +1570,10 @@ def watch_trial(m, k1, k2):
                 if shas.index(s1) == 0:
                     return 'trial-bound: 1-1 booted first: the trial kernel 2-1 was not the default'
                 return ''
-        if shas and text.count('testwords: pax.panicat=root') == 0 and time.monotonic() - quiet_since > 240:
-            return 'the planted panic never fired: 2-1 did not reach root (' + ' | '.join(text.strip().splitlines()[-3:]) + ')'
-        if text.count('testwords: pax.panicat=root') >= 1 and time.monotonic() - quiet_since > 120:
-            return (f'trial-bound: 2-1 panicked at root on attempt {shas.count(s2)} and the machine stopped there; 1-1 '
+        if shas and text.count('testwords: pax.panicat=init') == 0 and time.monotonic() - quiet_since > 240:
+            return 'the planted panic never fired: 2-1 did not reach init (' + ' | '.join(text.strip().splitlines()[-3:]) + ')'
+        if text.count('testwords: pax.panicat=init') >= 1 and time.monotonic() - quiet_since > 120:
+            return (f'trial-bound: 2-1 panicked at init on attempt {shas.count(s2)} and the machine stopped there; 1-1 '
                     'never booted (' + ' | '.join(text.strip().splitlines()[-2:]) + ')')
         time.sleep(2)
     return 'no verdict within 900 s: ' + ' | '.join(m.text().strip().splitlines()[-3:])
