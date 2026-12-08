@@ -664,6 +664,7 @@ export fn kmain() {
         block.report()
     }
     bootmark.stage(bootmark.DEVICES) // px118
+    testwords.at_stage(bootmark.DEVICES) // B4: nothing as shipped (a test build's pax.panicat)
     triage.step(20)
     boot_media() // px66: where Limine found the initramfs, when not on an optical disc
     // px115: under `pax.staged=` the archive staged on the installed root is `/` (its attempt
@@ -679,6 +680,7 @@ export fn kmain() {
     let _upgrade = if fstab.staged_refused() { 0 } else { fstab.mount_upgrade() }
     network_address() // px105: /etc/pax-net, on the disk when `/` is there
     bootmark.stage(bootmark.ROOT) // px118
+    testwords.at_stage(bootmark.ROOT) // B4: as at devices
     triage.step(21)
     release_identity() // px82: separate from the boot-medium line
     if fstab.wants_flusher() {
