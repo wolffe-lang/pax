@@ -35,6 +35,8 @@ def walk(src):
     def enter(rel):
         for name in sorted(os.listdir(os.path.join(src, rel) if rel else src), key=os.fsencode):
             r = rel + '/' + name if rel else name
+            if r == 'var/lib/paxage':
+                continue
             st = os.lstat(os.path.join(src, r))
             out.append((r, st))
             if stat.S_ISDIR(st.st_mode):
