@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The skeleton, the unowned allow-list, and `pax-base`.** The base table gains the directories a composition
+  makes and no package owns (`boot`, `home`, and `tmp` at 1777), and `pax-base`, a package with no files that
+  requires the rest, so installing `pax-base` installs the base. `pax-base-files` now ships
+  `/usr/share/pax/unowned-allowed`, the paths no package owns by rule. `tools/mkcomposed` installs `pax-base`
+  alone, lays the skeleton, and writes the composed root as an archive whose bytes depend only on the tree; row
+  E3 composes one repository twice and needs one archive.
+
 - **The base composed by pxg.** `tools/mkcomposed` installs the base packages into an empty root from a signed
   repository with a fixed clock (`pxg init`, `install`, `verify`, `status`). Row E1 of `tests/composed-equivalence`
   holds that root to the image path by path: type, mode, owner, group, length, digest and hard-link class, with

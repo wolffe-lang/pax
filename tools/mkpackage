@@ -12,7 +12,11 @@ except where the table says so:
   becomes VERSION);
 - a base text (role base:SHA256): the archive's text minus one line for each `appended` account must hash to
   SHA256, and the package carries that base text; the account's own package adds its line by a registered action;
-- a drop: an archive path no package carries, with its reason.
+- a drop: an archive path no package carries, with its reason;
+- a tree file (role tree): a payload file whose bytes are the pax tree's own file, not an archive member (mode 0644,
+  root's), named in every buildinfo as a dependency;
+- a package with no path: its `requires` lines name the others (pax-base, the base's meta-package); skeleton lines
+  are the composition's, and no package path may be one.
 
 A package that cannot be made (a missing path, a base text that does not match, a refusal by pxg) is reported as
 `mkpackage: refused NAME CODE DETAIL`, its partial outputs removed, and the others still made; the exit is then 1.
@@ -33,7 +37,8 @@ import subprocess
 import sys
 
 RESERVED = ('home', 'var', 'run', 'proc', 'sys', 'dev', 'boot', 'efi')
-ROLES = ('file', 'config')
+ROLES = ('file', 'config', 'tree')
+TREE_DEPS = []
 NAME = re.compile(r'[a-z0-9][a-z0-9_+.-]*\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
 EMPTY = hashlib.sha256(b'').hexdigest()
@@ -62,7 +67,8 @@ def reserved(path):
 def read_table(path):
     """The table's packages (in order), paths, appended accounts and drops; every rule checked here."""
     packages, paths, appended, drops = [], [], [], {}
-    names = {}
+    names, requires, skeleton = {}, [], {}
+    top = Path(path).resolve().parents[2]
     for number, line in enumerate(Path(path).read_text(encoding='utf-8').splitlines(), 1):
         if not line or line.startswith('#'):
             continue
@@ -95,12 +101,18 @@ def read_table(path):
                 refuse('table-role', where)
             if (base or role == 'config') and not dst.startswith('etc/'):
                 refuse('table-config', where)
+            if role == 'tree' and (src.startswith('/') or '..' in src.split('/') or not (top / src).is_file()):
+                refuse('table-tree', where)
             paths.append({'package': name, 'role': 'base' if base else role,
                           'base': role[5:] if base else '', 'src': src, 'dst': dst})
         elif f[0] == 'appended' and len(f) == 2 and NAME.match(f[1]):
             appended.append(f[1])
         elif f[0] == 'drop' and len(f) == 3 and f[2]:
             drops[f[1]] = f[2]
+        elif f[0] == 'requires' and len(f) == 3 and NAME.match(f[1]) and NAME.match(f[2]):
+            requires.append((f[1], f[2], where))
+        elif f[0] == 'skeleton' and len(f) == 3 and re.fullmatch(r'[0-7]{4}', f[2]):
+            skeleton[f[1]] = int(f[2], 8)
         else:
             refuse('table-syntax', where)
     seen = set()
@@ -108,9 +120,21 @@ def read_table(path):
         if p['src'] in seen or p['src'] in drops:
             refuse('table-duplicate-path', p['src'])
         seen.add(p['src'])
+    for name, dep, where in requires:
+        if name not in names or dep not in names or name == dep:
+            refuse('table-requires', where)
+        packages[names[name]].setdefault('requires', []).append(dep)
     for p in packages:
-        if not any(q['package'] == p['name'] for q in paths):
+        if not any(q['package'] == p['name'] for q in paths) and not p.get('requires'):
             refuse('table-empty-package', p['name'])
+    for q in paths:
+        if q['dst'] in skeleton:
+            refuse('table-skeleton', q['dst'])
+    del TREE_DEPS[:]
+    for q in paths:
+        if q['role'] == 'tree':
+            f = top / q['src']
+            TREE_DEPS.append((q['src'], f, sha_file(f), f.stat().st_size))
     return packages, paths, appended, drops
 
 
@@ -223,8 +247,11 @@ def main(argv):
     recipe = sha_file(table)
     store = work / 'archive'
     store.mkdir()
-    wanted = {p['src'] for p in paths if p['package'] in {q['name'] for q in packages}}
-    rows = extract(opts['--archive'], wanted, store)
+    wanted = {p['src'] for p in paths if p['package'] in {q['name'] for q in packages} and p['role'] != 'tree'}
+    rows = {}
+    for src, f, digest, size in TREE_DEPS:
+        rows[src] = {'mode': 0o100644, 'uid': 0, 'gid': 0, 'size': size, 'sha256': digest, 'tree': f}
+    rows.update(extract(opts['--archive'], wanted, store))
     archive_sha = sha_file(opts['--archive'])
     summary = {'version': version, 'epoch': int(epoch), 'archive': archive_sha, 'table': recipe,
                'toolchain': toolchain, 'container': opts['--container'], 'packages': {}}
@@ -270,7 +297,7 @@ def one(pkg, paths, appended, rows, store, work, out, version, epoch, recipe, to
         dst = p['dst'].replace('{version}', version)
         if reserved(dst):
             refuse('reserved', dst)
-        data_path = store / p['src']
+        data_path = row['tree'] if p['role'] == 'tree' else store / p['src']
         target = root / dst
         for parent in reversed(target.relative_to(root).parents):
             d = root / parent
@@ -299,7 +326,9 @@ def one(pkg, paths, appended, rows, store, work, out, version, epoch, recipe, to
     text = ('buildinfo { schema: 1, features: [], recipe: "%s", sources: [%s], toolchain: "%s", container: "%s", '
             'dependencies: [%s], source_date_epoch: %d, source_package: "%s" }\n') % (
         recipe, ', '.join(source_record(*s) for s in sources), toolchain, container,
-        source_record('mkpackage', sha_file(me), me.stat().st_size), int(epoch), sources[0][1])
+        ', '.join([source_record('mkpackage', sha_file(me), me.stat().st_size)]
+                  + [source_record(Path(src).name, digest, size) for src, _f, digest, size in TREE_DEPS]),
+        int(epoch), sources[0][1])
     with open(bi, 'x') as w:
         w.write(text)
     placeholders = ', '.join(
@@ -308,10 +337,12 @@ def one(pkg, paths, appended, rows, store, work, out, version, epoch, recipe, to
     template = work / name / 'template'
     template.write_text(
         'manifest { schema: 1, features: [%s], name: %s, version: %s, arch: "x86_64", slot: "default", '
-        'license: %s, sources: [%s], buildinfo: "%s", installed_bytes: 0, installed_inodes: 0, requires: [], '
+        'license: %s, sources: [%s], buildinfo: "%s", installed_bytes: 0, installed_inodes: 0, requires: [%s], '
         'optional: [], provides: [], conflicts: [], replaces: [], files: [%s], configs: [%s], actions: [%s] }\n' % (
             ', '.join(literal_string(x) for x in pkg['features']), literal_string(name), literal_string(version),
             literal_string(pkg['licence']), ', '.join(source_record(*s) for s in sources), sha_file(bi),
+            ', '.join('dep { name: %s, op: "any", version: "", arch: "x86_64", slot: "default" }' % literal_string(d)
+                      for d in pkg.get('requires', [])),
             placeholders, ', '.join(literal_string(c) for c in configs),
             ', '.join('action { kind: %s, name: %s, version: 1 }' % (literal_string(k), literal_string(n))
                       for k, n in pkg['actions'])))

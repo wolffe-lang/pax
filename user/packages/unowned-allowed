@@ -1,0 +1,32 @@
+# /usr/share/pax/unowned-allowed: the paths no package owns, by rule, on a PAX root. `pxg verify --unowned`
+# reports any other path that no installed package records. One pattern a line, absolute; `**` matches any
+# number of path components, `*` within one component; # starts a comment. The pattern grammar follows the
+# change that adds `verify --unowned` to paxage.
+#
+# The owner's home and the live user's.
+/home/**
+/root/**
+# root's home is / while it has no other: its top-level dotfiles and the trash.
+/.*
+/Trash
+# Mount points and kernel-served trees.
+/tmp
+/run
+/proc
+/sys
+/dev
+/mnt
+/lost+found
+# paxage's database and cache, pax-boot's state, logs and run files, and DHCP leases.
+/var/lib/paxage/**
+/var/cache/paxage/**
+/var/lib/pax-boot/**
+/var/log/**
+/var/run/**
+/var/lib/dhcp/**
+# Machine state the installer and the first boot write.
+/etc/shadow
+/etc/shadow.pax-*
+/etc/resolv.conf
+/etc/pax-login
+/etc/burrowd/ssh_host_*

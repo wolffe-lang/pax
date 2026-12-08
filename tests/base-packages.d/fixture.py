@@ -1,7 +1,8 @@
 """fixture.py TABLE OUT.cpio: a small newc archive shaped like a release archive, for tests/base-packages
 --selftest. Every path the table names, with synthetic bytes and the mode distribution-root gives it; the real
 base passwd and group texts with the burrowd lines appended, as distribution-root appends them; the table's drops;
-and members no base package carries (another program, a game under home, var, tmp), which the rows must ignore."""
+and members no base package carries (another program, a game under home, var, tmp), which the rows must ignore.
+A path whose bytes come from the pax tree (role tree) is not an archive member, so it is left out."""
 import sys
 
 PASSWD = b'root:x:0:0:root:/:/bin/pelt\npax:x:1000:1000:pax:/home/pax:/bin/pelt\nlobo:x:990:990:lobo:/srv/lobo:/bin/false\n'
@@ -24,6 +25,8 @@ def main(table, out):
     rows = {}
     for line in open(table, encoding='utf-8').read().splitlines():
         f = line.split('\t')
+        if f[0] == 'path' and f[2] == 'tree':
+            continue
         if f[0] in ('path', 'drop'):
             p = f[3] if f[0] == 'path' else f[1]
             if p == 'etc/passwd':

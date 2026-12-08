@@ -2,14 +2,17 @@
 """tools/mkcomposed: compose the base packages into an empty root with pxg, from a signed repository.
 
     tools/mkcomposed --pxg PXG --repo URL --pinned-root FILE --now UTC --root EMPTY_DIR
-                     [--table TABLE | --packages LIST] [--record OUT.json]
+                     [--table TABLE | --packages LIST] [--record OUT.json] [--archive OUT.cpio]
 
-The base of a composed image is the packages user/packages/base.tsv names, in its order (or LIST). This runs, in
-order, and stops at the first refusal:
+The base of a composed image is pax-base, when user/packages/base.tsv has it (its requires name the rest), else the
+packages the table names, in its order (or LIST). This runs, in order, and stops at the first refusal:
   pxg init    --root ROOT --repo URL --pinned-root FILE --arch x86_64 --slot default --now UTC
   pxg install --root ROOT NAME... --now UTC
   pxg verify  --root ROOT
   pxg status  --root ROOT --json
+then lays the table's skeleton (each directory with its mode, root's when run as root), and with --archive writes ROOT
+as a newc archive whose bytes depend only on the tree (write_archive): two compositions of one repository snapshot
+give one archive, which E3 compares across hosts.
 ROOT must be an existing, empty directory on a filesystem pxg qualifies. As root, pxg composes in its privileged
 mode (owners and set-ID bits applied); otherwise in its logical mode, a development root. --now fixes the clock
 every trust check reads, so two compositions from one repository snapshot agree. Nothing is fetched but from URL.
@@ -18,10 +21,12 @@ asked for, pxg's SHA-256, and pxg's status of the root (generation, ownership, i
 Prints pxg's lines, then `mkcomposed: ok N packages generation=G ownership=MODE root=ROOT`; or
 `mkcomposed: refused STEP: DETAIL` and exit 1.
 """
+import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -40,12 +45,76 @@ def sha(p):
 
 
 def table_packages(path):
-    names = []
+    """The packages to install: pax-base alone when the table has it (its requires name the rest), else every
+    package line, in order; and the table's skeleton lines."""
+    names, skeleton = [], []
     for line in Path(path).read_text(encoding='utf-8').splitlines():
         f = line.split('\t')
         if f[0] == 'package' and len(f) >= 5:
             names.append(f[1])
-    return names
+        elif f[0] == 'skeleton' and len(f) == 3:
+            skeleton.append((f[1], int(f[2], 8)))
+    return (['pax-base'] if 'pax-base' in names else names), skeleton
+
+
+def lay_skeleton(root, skeleton):
+    """Each skeleton directory, made with its mode (and root's owner when run as root); an existing one must be a
+    directory already."""
+    for path, mode in skeleton:
+        d = root / path
+        if d.is_symlink() or (d.exists() and not d.is_dir()):
+            refuse('skeleton', '%s exists and is not a directory' % path)
+        if not d.exists():
+            d.mkdir()
+        os.chmod(d, mode)
+        if os.geteuid() == 0:
+            os.chown(d, 0, 0)
+
+
+def write_archive(root, out, mtime):
+    """ROOT as a newc archive whose bytes depend only on the tree: names sorted, every mtime MTIME, inodes numbered
+    1, 2, ... in name order with a hard-link class sharing the first member's number (its data with the last, as
+    newc wants), devices and check 0. Owners, modes, lengths, link targets and bytes are lstat's and the files'."""
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for n in dirnames + filenames:
+            full = os.path.join(dirpath, n)
+            entries.append((os.path.relpath(full, root), full, os.lstat(full)))
+    entries.sort(key=lambda e: e[0].encode())
+    number, classes, last = {}, {}, {}
+    for i, (rel, full, st) in enumerate(entries, 1):
+        key = (st.st_dev, st.st_ino)
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+            classes.setdefault(key, []).append(rel)
+            last[key] = rel
+            number.setdefault(key, i)
+        else:
+            number[(rel,)] = i
+    links = {k: len(v) for k, v in classes.items()}
+    with open(out, 'xb') as w:
+        def put(name, ino, mode, uid, gid, nlink, data):
+            enc = name.encode() + b'\0'
+            fields = [ino, mode, uid, gid, nlink, mtime, len(data), 0, 0, 0, 0, len(enc), 0]
+            w.write(b'070701' + b''.join(b'%08x' % f for f in fields) + enc)
+            w.write(b'\0' * (-w.tell() % 4))
+            w.write(data)
+            w.write(b'\0' * (-w.tell() % 4))
+        for rel, full, st in entries:
+            key = (st.st_dev, st.st_ino)
+            if stat.S_ISREG(st.st_mode):
+                shared = key in links
+                data = Path(full).read_bytes() if not shared or last[key] == rel else b''
+                put(rel, number[key] if shared else number[(rel,)], st.st_mode, st.st_uid, st.st_gid,
+                    links.get(key, 1), data)
+            elif stat.S_ISLNK(st.st_mode):
+                put(rel, number[(rel,)], st.st_mode, st.st_uid, st.st_gid, 1, os.readlink(full).encode())
+            elif stat.S_ISDIR(st.st_mode):
+                put(rel, number[(rel,)], st.st_mode, st.st_uid, st.st_gid, 2, b'')
+            else:
+                refuse('archive', '%s is not a file, link or directory' % rel)
+        put('TRAILER!!!', 0, 0, 0, 0, 1, b'')
+    return len(entries)
 
 
 def pxg_run(pxg, step, args):
@@ -67,10 +136,11 @@ def main(argv):
         if k not in o:
             refuse('usage', 'no %s' % k)
     pxg, root, now = os.path.abspath(o['--pxg']), Path(o['--root']), o['--now']
+    skeleton = []
     if '--packages' in o:
         names = [n for n in o['--packages'].split(',') if n]
     elif '--table' in o:
-        names = table_packages(o['--table'])
+        names, skeleton = table_packages(o['--table'])
     else:
         refuse('usage', 'no --table or --packages')
     if not names:
@@ -84,8 +154,13 @@ def main(argv):
                           '--arch', 'x86_64', '--slot', 'default', '--now', now])
     pxg_run(pxg, 'install', ['install', '--root', str(root)] + names + ['--now', now])
     pxg_run(pxg, 'verify', ['verify', '--root', str(root)])
+    lay_skeleton(root, skeleton)
     status = json.loads(pxg_run(pxg, 'status', ['status', '--root', str(root), '--json']))
     installed = {p['name']: p for p in status.get('packages', [])}
+    entries = 0
+    if '--archive' in o:
+        stamp = int(datetime.datetime.strptime(now, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc).timestamp())
+        entries = write_archive(root, Path(o['--archive']), stamp)
     missing = [n for n in names if n not in installed]
     if missing:
         refuse('status', 'not installed: %s' % ','.join(missing))
@@ -93,8 +168,9 @@ def main(argv):
         Path(o['--record']).write_text(json.dumps({
             'repo': o['--repo'], 'pinned_root_sha256': sha(pinned), 'now': now, 'packages': names,
             'pxg_sha256': sha(pxg), 'status': status}, indent=1, sort_keys=True) + '\n')
-    print('mkcomposed: ok %d packages generation=%s ownership=%s root=%s'
-          % (len(names), status.get('generation'), status.get('ownership'), root))
+    print('mkcomposed: ok %d packages generation=%s ownership=%s root=%s%s'
+          % (len(installed), status.get('generation'), status.get('ownership'), root,
+             ' archive=%s entries=%d' % (o['--archive'], entries) if '--archive' in o else ''))
     return 0
 
 

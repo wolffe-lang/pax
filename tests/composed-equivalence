@@ -34,7 +34,11 @@ Rows:
   which `pxg init` makes (above its database), and nothing else: the comparison sees an empty composition.
 - CE-compose: tools/mkcomposed composes the table's packages from that repository into an empty root.
 - E1: the composed root against the archive, as above. Each difference is its own line, `E1 missing PATH`,
-  `E1 extra PATH` or `E1 differs PATH FIELD got X want Y`.
+  `E1 extra PATH` or `E1 differs PATH FIELD got X want Y`. The skeleton (the table's skeleton lines, each held to
+  the archive's own directory) and the pax tree's files (the unowned allow-list) are compared too.
+- E3: the same repository composed a second time (another directory, umask 077, another time zone) gives the same
+  composed archive (tools/mkcomposed --archive), by SHA-256 and length; the line `E3-ARCHIVE SHA256 BYTES` is the
+  value two hosts compare.
 Ends `CE-END ok` (exit 0) or `CE-END fail` (exit 1).
 """
 import hashlib
@@ -59,6 +63,7 @@ NOW = '2026-12-06T00:00:00Z'
 REGISTRY_DIRECTORIES = {'var-log': ('var/log', 0o755, 0, 0), 'var-run': ('var/run', 0o755, 0, 0)}
 ADDED = ('var/lib/paxage', 'var/cache/paxage')
 ADDED_PARENTS = ('var/lib', 'var/cache')
+SKELETON = []
 failed = []
 
 
@@ -85,6 +90,8 @@ def table():
             appended.append(f[1])
         elif f[0] == 'drop':
             drops[f[1]] = f[2]
+        elif f[0] == 'skeleton':
+            SKELETON.append((f[1], int(f[2], 8)))
     return pk, paths, appended, drops
 
 
@@ -180,8 +187,19 @@ def expected(arch, version, pk, paths, appended, drops):
     """What a composition of the table's packages must hold, from the archive; with each path's reason."""
     want, why, srcmap, bad = {}, {}, {}, []
     for q in paths:
-        a = arch.get(q['src'])
         dst = q['dst'].replace('{version}', version)
+        if q['role'] == 'tree':
+            f = ROOT / q['src']
+            if not f.is_file():
+                bad.append('tree file %s absent' % q['src'])
+                continue
+            data = f.read_bytes()
+            want[dst] = {'type': 'file', 'perm': 0o644, 'uid': 0, 'gid': 0, 'size': len(data),
+                         'sha256': hashlib.sha256(data).hexdigest()}
+            why[dst] = 'added: %s, from the pax tree' % q['src']
+            srcmap[dst] = dst
+            continue
+        a = arch.get(q['src'])
         if a is None:
             bad.append('%s not in the archive' % q['src'])
             continue
@@ -206,6 +224,14 @@ def expected(arch, version, pk, paths, appended, drops):
                 want[p] = dict(a) if a and a['type'] == 'dir' else {'type': 'dir', 'perm': m, 'uid': u, 'gid': g,
                                                                      'size': 0, 'sha256': ''}
                 why[p] = 'made by %s\'s action %s' % (name, n)
+    del SKELETON[:]
+    table()
+    for p, m in SKELETON:
+        a = arch.get(p)
+        if a is not None and (a['type'] != 'dir' or a['perm'] != m):
+            bad.append('skeleton %s %o, the archive has %s %o' % (p, m, a['type'], a['perm']))
+        want[p] = dict(a) if a is not None else {'type': 'dir', 'perm': m, 'uid': 0, 'gid': 0, 'size': 0, 'sha256': ''}
+        why[p] = 'skeleton: made by the composition, owned by no package'
     for p in list(want):
         for d in ancestors(p):
             if d in want:
@@ -215,7 +241,7 @@ def expected(arch, version, pk, paths, appended, drops):
                 want[d] = dict(a)
             else:
                 want[d] = {'type': 'dir', 'perm': 0o755, 'uid': 0, 'gid': 0, 'size': 0, 'sha256': ''}
-                why[d] = 'added: a directory above a relocated file'
+                why[d] = 'added: a directory above a relocated or added file'
     removed = sorted(set(drops) | {s for d, s in srcmap.items() if s != d})
     return want, why, srcmap, removed, bad
 
@@ -264,10 +290,12 @@ def e1(arch, root, version, ownership, quiet=False):
     outside = len([n for n in arch if n not in set(srcmap.values()) and n not in want and n not in removed])
     nfile = len([p for p in want if want[p]['type'] == 'file'])
     summary = ('%d paths equal to the image\'s base subset (%d files, %d directories); allowed: added %s; '
-               'relocated %d, base texts %d, removed %d (%s); outside the base subset %d archive paths; '
-               'ownership %s%s' % (
+               'skeleton %d, from the pax tree %d, relocated %d, base texts %d, removed %d (%s); outside the base '
+               'subset %d archive paths; ownership %s%s' % (
                    len(want), nfile, len(want) - nfile,
                    ', '.join('%s (%d entries)' % (a, counts[a]) for a in ADDED),
+                   len([p for p in why if why[p].startswith('skeleton')]),
+                   len([p for p in why if why[p].startswith('added: ') and 'from the pax tree' in why[p]]),
                    len([p for p in why if why[p].startswith('relocated')]),
                    len([p for p in why if why[p].startswith('changed')]), len(removed), ', '.join(removed), outside,
                    ownership, ' (owners and set-ID bits not compared)' if logical else ''))
@@ -363,11 +391,29 @@ def main(argv):
         row(False, 'CE-compose', 'no tools/mkcomposed: the composed root stays empty')
     else:
         r = run([sys.executable, '-I', str(MKCOMPOSED), '--pxg', pxg, '--repo', url, '--pinned-root', str(pinned),
-                 '--now', now, '--table', str(TABLE), '--root', str(composed), '--record', str(work / 'composed.json')])
+                 '--now', now, '--table', str(TABLE), '--root', str(composed), '--record', str(work / 'composed.json'),
+                 '--archive', str(work / 'composed.cpio')])
         out = r.stdout.decode('utf-8', 'replace')
         sys.stdout.write(''.join('  ' + l + '\n' for l in out.splitlines()))
         last = out.strip().splitlines()[-1] if out.strip() else ''
         row(r.returncode == 0 and last.startswith('mkcomposed: ok '), 'CE-compose', last or 'exit %d' % r.returncode)
+        # E3: the same repository composed again, in another directory, under umask 077 and another time zone.
+        other = work / 'composed-root-b'
+        other.mkdir()
+        env = dict(os.environ, TZ='Pacific/Kiritimati')
+        r = run(['/bin/sh', '-c', 'umask 077 && exec "$@"', 'sh', sys.executable, '-I', str(MKCOMPOSED), '--pxg', pxg,
+                 '--repo', url, '--pinned-root', str(pinned), '--now', now, '--table', str(TABLE), '--root', str(other),
+                 '--archive', str(work / 'composed-b.cpio')], env=env)
+        a, b = work / 'composed.cpio', work / 'composed-b.cpio'
+        if not a.is_file() or not b.is_file():
+            row(False, 'E3', 'no composed archive (%s %s; mkcomposed exit %d)'
+                % ('present' if a.is_file() else 'absent', 'present' if b.is_file() else 'absent', r.returncode))
+        else:
+            da, db = (sha(a), a.stat().st_size), (sha(b), b.stat().st_size)
+            if da == db:
+                print('E3-ARCHIVE %s %d' % da)
+            row(da == db, 'E3', 'two compositions of one repository, one archive: %s %d' % da if da == db
+                else 'the archives differ: %s %d, then %s %d' % (da + db))
 
     ownership = ownership_of(pxg, composed) if (composed / 'var/lib/paxage').exists() else 'none'
     issues, summary, _n = e1(arch, composed, version, ownership)

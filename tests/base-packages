@@ -12,14 +12,17 @@ B in reverse order under another time zone and umask, into other directories.
 
 Rows (one PASS or FAIL line each, a FAIL naming the package and path):
 - BP-table: the table read independently: one package line a name, every path in one package, no payload path
-  under a reserved directory, base texts named by digest, drops apart from paths.
+  under a reserved directory, base texts named by digest, drops apart from paths, tree files present, requires
+  naming table packages, skeleton directories outside the payload.
 - BP-present: every chosen package has its manifest, payload and buildinfo on both sides.
 - BP-equivalence: `pxg list-payload --json` of side A's payload, record by record, against this script's own read
   of the archive: path (relocations applied), type, mode, owner, group, length and SHA-256; directories 0755
   root's; no record the table does not explain; base texts as the table's digest, and the archive's text equal
-  to the base text plus the appended accounts' lines.
+  to the base text plus the appended accounts' lines; a tree path as the pax tree's file (0644, root's); a package
+  with no path (pax-base) as an empty payload.
 - BP-reproducible: sides A and B give the same manifest, payload and buildinfo, by SHA-256 and length.
-- BP-manifest: `pxg check-manifest` on each manifest, and its identity, features, configs and actions as the table.
+- BP-manifest: `pxg check-manifest` on each manifest, and its identity, features, requires, configs and actions as
+  the table.
 - BP-stage: `pxg stage` of each payload into an empty directory, and every staged file's bytes equal to the
   archive member's (set-ID bits are logical in staging, so modes compare without them).
 Ends `BP-END ok` (exit 0) or `BP-END fail` (exit 1).
@@ -38,6 +41,7 @@ TABLE = ROOT / 'user/packages/base.tsv'
 MKPACKAGE = ROOT / 'tools/mkpackage'
 RESERVED = ('home', 'var', 'run', 'proc', 'sys', 'dev', 'boot', 'efi')
 failed = []
+REQUIRES, SKELETON = {}, []
 
 
 def row(ok, name, detail):
@@ -48,6 +52,8 @@ def row(ok, name, detail):
 
 def table():
     pk, paths, appended, drops = {}, [], [], {}
+    global REQUIRES, SKELETON
+    REQUIRES, SKELETON = {}, []
     for line in TABLE.read_text(encoding='utf-8').splitlines():
         if not line or line.startswith('#'):
             continue
@@ -65,7 +71,22 @@ def table():
             appended.append(f[1])
         elif f[0] == 'drop':
             drops[f[1]] = f[2]
+        elif f[0] == 'requires':
+            REQUIRES.setdefault(f[1], []).append(f[2])
+        elif f[0] == 'skeleton':
+            SKELETON.append((f[1], f[2]))
+        else:
+            raise SystemExit('FAIL BP-table: unknown record %s' % f[0])
     return pk, paths, appended, drops
+
+
+def tree_row(src):
+    """A tree-role path's want: the pax tree's file, mode 0644, root's."""
+    f = ROOT / src
+    if not f.is_file():
+        return None
+    data = f.read_bytes()
+    return {'mode': 0o100644, 'uid': 0, 'gid': 0, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'text': b''}
 
 
 def archive_rows(path):
@@ -150,6 +171,15 @@ def main(argv):
             bad.append('base text without a digest ' + p['src'])
         if p['src'] in drops:
             bad.append('dropped and packaged ' + p['src'])
+        if p['role'] == 'tree' and tree_row(p['src']) is None:
+            bad.append('tree file absent ' + p['src'])
+    for name, deps in REQUIRES.items():
+        for d in [name] + deps:
+            if d not in pk:
+                bad.append('requires names an unknown package ' + d)
+    for path, mode in SKELETON:
+        if path.split('/', 1)[0] not in RESERVED + ('tmp',) or not mode.isdigit() or int(mode, 8) > 0o1777:
+            bad.append('skeleton %s %s' % (path, mode))
     for name in chosen:
         if name not in pk:
             bad.append('chosen package not in the table ' + name)
@@ -200,7 +230,7 @@ def main(argv):
         for q in paths:
             if q['package'] != name:
                 continue
-            a = rows.get(q['src'])
+            a = tree_row(q['src']) if q['role'] == 'tree' else rows.get(q['src'])
             dst = q['dst'].replace('{version}', version)
             if a is None:
                 want[dst] = ('missing-in-archive', q['src'])
@@ -258,13 +288,16 @@ def main(argv):
         bad = []
         if r.returncode:
             bad.append('check-manifest exit %d' % r.returncode)
+        deps = ', '.join('dep { name: "%s", op: "any", version: "", arch: "x86_64", slot: "default" }' % d
+                         for d in REQUIRES.get(name, []))
         for needle in ['name: "%s"' % name, 'version: "%s"' % version, 'arch: "x86_64"', 'slot: "default"',
+                       'requires: [%s]' % deps,
                        'features: [%s]' % ', '.join('"%s"' % x for x in pk[name]['features']),
                        'configs: [%s]' % ', '.join('"%s"' % c for c in configs)] + \
                       ['action { kind: "%s", name: "%s", version: 1 }' % a for a in pk[name]['actions']]:
             if needle not in text:
                 bad.append('no `%s`' % needle)
-        row(not bad, 'BP-manifest', '%s %s' % (name, '; '.join(bad) if bad else 'checked; identity, features, configs, actions as the table'))
+        row(not bad, 'BP-manifest', '%s %s' % (name, '; '.join(bad) if bad else 'checked; identity, features, requires, configs, actions as the table'))
 
     for name in present:
         stem = '%s-%s' % (name, version)
@@ -282,7 +315,7 @@ def main(argv):
                 if q['package'] != name:
                     continue
                 f = into / q['dst'].replace('{version}', version)
-                a = rows[q['src']]
+                a = tree_row(q['src']) if q['role'] == 'tree' else rows[q['src']]
                 want_sha = q['base'] if q['role'] == 'base' else a['sha256']
                 if not f.is_file() or sha(f) != want_sha:
                     bad.append('%s bytes' % q['dst'])
