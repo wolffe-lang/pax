@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# tests/mpx6-vm — what fork, exec and anonymous memory cost a process on PAX, in frames and minor faults, beside
+# this host's Linux running the same binary: the instrument the copy-on-write fork, mapped exec and demand-zero
+# memory work is read against. One probe, user/elf/vmprobe.c (tools/mkvmprobe: freestanding, no C library, so the
+# counts are the kernel's alone), runs one row a line of the run list below on PAX (kmain_console, the shipped
+# kernel, under QEMU at 1536 MiB) and natively here, before and after the boots:
+#
+#   base                  the process at rest (first and last)
+#   touch 64 [nores]      an anonymous 64 MiB mapping, then a touch of every page (MAP_NORESERVE with nores)
+#   fork M N              M MiB touched (0, 16, 64, 256), then N forks: the free memory each child's start took
+#   exec IMAGE N          fork, execve, wait of the probe and of its 1, 4 and 16 MiB images: what each image's
+#                         start took
+#   churn 64 3000         3,000 rounds of a 64 KiB mapping, touched, unmapped: the memory still held after them
+#   stacks 8192 400       400 rounds of a task stack (MAP_NORESERVE, a PROT_NONE guard, its top page touched)
+#
+#   tests/mpx6-vm [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
+#                 [--accel auto|kvm|tcg]
+#
+# Assertions (tests/mpx6-vm.d/rows.py, its own proof tests/mpx6-vm.d/rows-selftest.py run first):
+#   V0 build: the rows' selftest, kmain_console built a tier, the probe's four images static, the image a tier.
+#   V1 Linux: every row printed once, every field a number, nothing refused, before and after the boots.
+#   V2 PAX: the same a leg, init ended with status 0, and qemu-halt holds the machine halted.
+#   VM-FRAMES-EXACT: PAX's MemFree in the last `base` row equals the first's (nothing the rows did kept a frame).
+#   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES: PAX's figure beside Linux's,
+#      held to no bound here (the record of where PAX stands; each change to those costs gates its own row).
+# Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../tools/lib.sh"
+
+images= legs=both tiers=both noboot=0 accel=auto
+usage="usage: tests/mpx6-vm [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]"
+while [ $# -gt 0 ]; do
+    case $1 in
+        --images)   images=$2; shift 2 ;;
+        --no-boot)  noboot=1; shift ;;
+        --firmware) legs=$2; shift 2 ;;
+        --tier)     tiers=$2; shift 2 ;;
+        --accel)    accel=$2; shift 2 ;;
+        *)          die "$usage" ;;
+    esac
+done
+case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
+case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+case $accel in auto|kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
+need python3
+
+# The run list, in rows.py's order (ROWS there); @ is where the images are.
+ROWS=("base" "touch 64" "touch 64 nores" "fork 0 5" "fork 16 5" "fork 64 3" "fork 256 2"
+      "exec @/vmprobe 5" "exec @/vp1 3" "exec @/vp4 3" "exec @/vp16 2" "churn 64 3000" "stacks 8192 400" "base")
+
+work=$PAX_BUILD/mpx6-vm
+fail=0
+bad() { say "FAIL $*"; fail=1; }
+
+python3 -I -B "$here/mpx6-vm.d/rows-selftest.py" | sed 's/^/  /' || bad "V0 build: tests/mpx6-vm.d/rows-selftest.py"
+[ "$fail" = 0 ] || exit 1
+
+if [ -z "$images" ]; then
+    need readelf
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf"
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    rm -rf "$work"
+    mkdir -p "$work/bin" "$work/root/etc"
+    why=
+    "$PAX_ROOT/tools/mkvmprobe" "$work/bin" > "$work/probes.txt" || why+=" tools/mkvmprobe;"
+    sed 's/^/  program: /' "$work/probes.txt" >&2
+    for r in "${ROWS[@]}"; do printf '/bin/vmprobe %s\n' "${r//@//bin}"; done > "$work/root/etc/pax-run"
+    if "$PAX_ROOT/tools/mkinitramfs" "$work/vm.cpio" "/bin/vmprobe=$work/bin/vmprobe:755" \
+        "/bin/vp1=$work/bin/vp1:755" "/bin/vp4=$work/bin/vp4:755" "/bin/vp16=$work/bin/vp16:755" \
+        "/etc/pax-run=$work/root/etc/pax-run:644" /tmp/:1777 > "$work/initramfs.txt"; then
+        sed 's/^/  initramfs: /' "$work/initramfs.txt" >&2
+    else
+        why+=" tools/mkinitramfs;"
+    fi
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_console.build-kernel.log
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            [ "$elf" = "$work/$tier/kmain_console.elf" ] || cp "$elf" "$work/$tier/kmain_console.elf"
+            "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/vm.cpio" initramfs.cpio \
+                "$work/$tier/kmain_console.elf" "$work/$tier/vm.iso" > /dev/null || why+=" $tier mkimage;"
+            say "built $tier vm: elf $(sha256_of "$work/$tier/kmain_console.elf"), iso $(sha256_of "$work/$tier/vm.iso")"
+        else
+            cat "$log" >&2
+            why+=" $tier kmain_console: tools/build-kernel;"
+        fi
+    done
+    [ -z "$why" ] && say "PASS V0 build: the rows' selftest, kmain_console ($tiers), the probe's four images static, the image a tier" \
+        || { bad "V0 build:$why"; exit 1; }
+    images=$work
+    [ "$noboot" = 1 ] && exit 0
+fi
+
+# The Linux side, run here, every row once.
+linux_side() { # tag
+    local r
+    for r in "${ROWS[@]}"; do
+        # shellcheck disable=SC2086
+        "$images/bin/vmprobe" ${r//@/$images/bin} || echo "VM ${r%% *} refused=1"
+    done > "$images/linux-$1.txt" 2>&1
+}
+
+if [ "$accel" = auto ]; then
+    if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
+fi
+say "accel: $accel (cycles are a timing only under KVM)"
+linux_side before
+for tier in $tiers; do
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then bad "V2 $tier uefi: no OVMF"; else say "SKIP V2 $tier uefi reason=no OVMF"; fi
+            continue
+        fi
+        log=$images/$tier/vm-$leg.serial.log
+        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 900 --accel "$accel" \
+            --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --qemu -m --qemu 1536M \
+            "$images/$tier/vm.iso" > "$log.verdict" 2>&1
+        echo $? > "$log.rc"
+    done
+done
+linux_side after
+
+python3 -I -B "$here/mpx6-vm.d/rows.py" "$images" "$tiers" "$legs" || fail=1
+[ "$fail" = 0 ] && say "mpx6-vm: PASS" || say "mpx6-vm: FAIL"
+exit "$fail"
