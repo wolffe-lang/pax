@@ -9,7 +9,9 @@
 # root's home is / while it has no other: its top-level dotfiles and the trash.
 /.*
 /Trash
-# Mount points and kernel-served trees.
+# Mount points and kernel-served trees. /boot is the boot partition's mount point: no package may own it (paxage
+# reserves boot), and pax-boot keeps what the partition holds.
+/boot
 /tmp
 /run
 /proc
