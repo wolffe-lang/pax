@@ -410,6 +410,12 @@ expect("P2 the base packages' builder, table and rows are base-packages' alone",
              "tests/base-packages.d/fixture.py"], **pr), "pr", ["base-packages"])
 expect("P2 the pxg pin and its builder reach base-packages beside census and mpx6-install",
        plan(["user/pxg.pin", "tools/mkpxg"], **pr), "pr", has=["base-packages", "census", "mpx6-install"])
+# The base composed by pxg: tools/mkcomposed installs the base packages into an empty root, and
+# tests/composed-equivalence holds that root to the image (E1). base-packages' job runs it on the fixture
+# archive after the base packages' rows, so both are base-packages' alone.
+expect("P2 the composition's builder and its equivalence rows are base-packages' alone",
+       plan(["tools/mkcomposed", "tests/composed-equivalence", "tests/composed-equivalence.d/fixture-repo"], **pr),
+       "pr", ["base-packages"])
 expect("P2 kernel/uaccess reaches mpx5-rates and the other user suites (px108)",
        plan(["kernel/uaccess/uaccess.lu"], **pr), "pr", has=["mpx5-rates", "mpx5-forks", "mpx3-maps"], lacks=["mpx2-heap", "census"])
 expect("P2 the ptrace modules and the trace programs reach mpx5-trace (px102)",

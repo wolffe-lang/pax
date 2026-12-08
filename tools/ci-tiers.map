@@ -352,6 +352,9 @@ tests/mpx6-install.d/pxg*        census mpx6-install
 # tests/base-packages holds each package to it; base-packages runs those rows on a fixture archive.
 tools/mkpackage                 base-packages
 user/packages/*                 base-packages
+# The base composed by pxg: tools/mkcomposed and the equivalence rows (E1) run in base-packages' job too.
+tools/mkcomposed                base-packages
+tests/composed-equivalence*     base-packages
 user/console/trash.keys         mpx5-trash
 # px90: den on PAX: its pin, its builder and the typed session are
 # mpx5-den's (its extractor and rows, tests/mpx5-den.d/, by the

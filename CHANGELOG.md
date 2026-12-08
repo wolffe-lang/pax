@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The base composed by pxg.** `tools/mkcomposed` installs the base packages into an empty root from a signed
+  repository with a fixed clock (`pxg init`, `install`, `verify`, `status`). Row E1 of `tests/composed-equivalence`
+  holds that root to the image path by path: type, mode, owner, group, length, digest and hard-link class, with
+  each allowed difference named. CI's `base-packages` job runs it on the fixture archive, composing as root so
+  owners and set-ID bits are compared.
+
 - **The base packages, sliced from the image.** `tools/mkpackage` cuts an image archive that `tools/mkdistribution`
   made into the twelve base packages `user/packages/base.tsv` names, and packs each with pxg. Nothing is rebuilt, so
   every byte, mode and owner is the image's own except where the table says otherwise: the kernel and Limine move
