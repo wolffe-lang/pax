@@ -487,6 +487,14 @@ expect("P2 the cache rows' driver and probe select mpx6-ext2-cache (px164)",
        plan(["tests/mpx6-ext2-cache.d/rows.py", "user/elf/churn.c"], **pr), "pr", has=["mpx6-ext2-cache"], lacks=["mpx6-blk", "mpx2-heap", "mpx4-net"])
 expect("P2 kernel/files reaches mpx6-ext2-cache, whose copy rows exercise its sendfile and copy_file_range (pax#647)",
        plan(["kernel/files/files.lu"], **pr), "pr", has=["mpx6-ext2-cache"], lacks=["mpx2-heap"])
+# The VM instrument (tests/mpx6-vm): fork, exec and anonymous memory in frames and faults, PAX beside Linux. Its
+# probe, builder and rows are its own; the memory code it measures reaches it as it reaches the other user suites.
+expect("P2 the VM probe, its builder and its rows select mpx6-vm",
+       plan(["user/elf/vmprobe.c", "tools/mkvmprobe", "tests/mpx6-vm.d/rows.py", "tests/mpx6-vm.d/rows-selftest.py"], **pr),
+       "pr", has=["mpx6-vm"], lacks=["mpx2-heap", "mpx4-net", "mpx6-blk"])
+expect("P2 kernel/vm, kernel/elf, kernel/process and kernel/uaccess reach mpx6-vm",
+       plan(["kernel/vm/vm.lu", "kernel/elf/elf.lu", "kernel/process/process.lu", "kernel/uaccess/uaccess.lu"], **pr),
+       "pr", has=["mpx6-vm", "mpx5-forks", "mpx3-maps"], lacks=["mpx2-heap"])
 expect("P2 the disk's tools and recordings are mpx6-ext2's (px63; px66: mpx6-part reads mkdisk, e2fs, mkdiskprobe and user/fstab too; px67: mpx6-root all but user/fstab)",
        plan(["tools/e2fs", "tools/mkdisk", "tools/e2tree", "tools/linux-blk", "tools/mkdiskprobe",
              "tests/mpx6-ext2.d/fixture", "tests/mpx6-ext2.d/linux/read.session", "tests/mpx6-ext2.d/disks.sha256",
