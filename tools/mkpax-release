@@ -49,7 +49,8 @@ def main():
         raise ValueError('SOURCE_DATE_EPOCH must be a nonnegative integer')
     rows = {'kernel': (commit, sha(kernel)), 'source-date-epoch': (epoch, '-')}
     keys = {'boreutils': 'BORE_REV', 'lupin': 'LUPIN_SRC_REV',
-            'wolf': 'WOLF_SRC_REV', 'busybox': 'BUSYBOX_VERSION'}
+            'wolf': 'WOLF_SRC_REV', 'busybox': 'BUSYBOX_VERSION',
+            'paxage-root': 'PAXAGE_ROOT_REV'}
     for pin in sorted((ROOT / 'user').glob('*.pin')):
         values = {}
         for line in pin.read_text().splitlines():
