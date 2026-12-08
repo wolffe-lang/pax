@@ -47,6 +47,10 @@ Rows, each PASS or FAIL by name:
   PB17 not-root    sync as a user without --root: refused before any disk is read
   PB18 fsck        (Linux) fsck.fat -n clean on PB4's ESP and mtools' bytes equal to the reader's
   PB19 armed       pax-upgrade's armed record present: image-upgrade-armed, nothing written
+  PBR1 rescue-entry  a root with the pax-rescue package 1-1 (usr/lib/pax-rescue/1-1/pax-rescue.cpio): after the sync
+                   limine.conf's last entry is PAX rescue 1-1, the default kernel's file with the archive copied to
+                   /boot/pax-rescue-1-1.cpio as its module, command line `pax.rescue pax.kernel=…` and no `root=`
+                   (the kernel keeps the archive as `/` and mounts no disk); `boot PAX 1-1 default, PAX rescue 1-1`
 
 With --boot, the boot rows instead, on each FIRMWARE (bios, uefi) under QEMU (KVM when /dev/kvm is there). The
 disk is made as above with Limine's own files (LIMINE_DIR: tools/fetch-limine's stage, `limine bios-install` run
@@ -191,6 +195,13 @@ class Root:
 
     def program(self):
         return self.path / 'usr/lib/pax-boot/pax-boot'
+
+    def rescue(self, version, data):
+        """The pax-rescue package at `version`: its one file (any earlier version's gone, one version a slot)."""
+        rdir = self.path / 'usr/lib/pax-rescue'
+        if rdir.exists():
+            shutil.rmtree(rdir)
+        self.put(f'usr/lib/pax-rescue/{version}/pax-rescue.cpio', data)
 
 
 def boot_action(root, img, tools, cmdline, verb='sync'):
@@ -349,7 +360,21 @@ def limine_entries(text):
 
 
 def kernel_entries(text):
-    return [e for e in limine_entries(text) if e[1].startswith('boot():/boot/pax') and e[0] != 'PAX rescue']
+    return [e for e in limine_entries(text) if e[1].startswith('boot():/boot/pax') and not e[0].startswith('PAX rescue')]
+
+
+def entry_fields(text, title_prefix):
+    """The first top-level entry whose title starts with `title_prefix`, as {title, path, module_path, cmdline}, or
+    None."""
+    cur, found = None, []
+    for line in text.splitlines():
+        if line.startswith('/') and not line.startswith('//'):
+            cur = {'title': line[1:].strip()}
+            found.append(cur)
+        elif cur is not None and ':' in line and line.startswith('    '):
+            k, v = line.strip().split(':', 1)
+            cur[k.strip()] = v.strip()
+    return next((e for e in found if e['title'].startswith(title_prefix)), None)
 
 
 def esp_path(p):
@@ -938,6 +963,42 @@ def pb18():
             why = f'mtype ::{path} differs from the reader\'s bytes'
     row('PB18 fsck', not why, why or f'fsck.fat -n clean; mtools gives the reader\'s bytes for all {n} files')
 
+def pbr1():
+    name = 'PBR1 rescue-entry'
+    c = Case('PBR1')
+    archive = blob('pax-rescue 1-1', 3 << 20)
+    c.root.rescue('1-1', archive)
+    r = ok_action(c, name)
+    if r is None:
+        return
+    text = c.conf()
+    e = entry_fields(text, 'PAX rescue')
+    if e is None:
+        return row(name, False, 'limine.conf has no PAX rescue entry; it names: ' +
+                   '; '.join(f'/{t} -> {p}' for t, p, _c in limine_entries(text)))
+    words = e.get('cmdline', '').split()
+    module = Esp(c.img).read(esp_path(e.get('module_path', '')))
+    why = ''
+    if e['title'] != 'PAX rescue 1-1':
+        why = f'the entry is /{e["title"]}, want /PAX rescue 1-1'
+    elif e.get('path') != 'boot():/boot/pax':
+        why = f'its kernel is {e.get("path")}, want the default\'s boot():/boot/pax'
+    elif e.get('module_path') != 'boot():/boot/pax-rescue-1-1.cpio':
+        why = f'its module is {e.get("module_path")}, want boot():/boot/pax-rescue-1-1.cpio'
+    elif module is None or sha(module) != sha(archive):
+        why = 'names-missing-file: /boot/pax-rescue-1-1.cpio is not the package\'s archive'
+    elif 'pax.rescue' not in words or f'pax.kernel={sha(c.k["1-1"])[:16]}' not in words:
+        why = f'its command line is {e.get("cmdline")!r}'
+    elif any(w.startswith('root=') for w in words):
+        why = f'its command line names a root: {e.get("cmdline")!r}'
+    elif 'boot PAX 1-1 default, PAX rescue 1-1' not in r[1].splitlines():
+        why = f'the action said {r[1].strip()!r}'
+    else:
+        why = check_entries(c, [('PAX 1-1', '/boot/pax', c.k['1-1'])])
+    row(name, not why, why or 'PAX rescue 1-1: the default kernel with /boot/pax-rescue-1-1.cpio, '
+        '`pax.rescue`, no root=; boot PAX 1-1 default, PAX rescue 1-1')
+
+
 # --- the boot rows ----------------------------------------------------------------------------------------------
 
 OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
@@ -1071,7 +1132,7 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19):
+              pb17, pb18, pb19, pbr1):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
