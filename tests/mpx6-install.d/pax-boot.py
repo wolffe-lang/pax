@@ -2,6 +2,7 @@
 """pax-boot's rows: the EFI partition kept at the root's kernel and Limine (tests/mpx6-install --only pax-boot).
 
     pax-boot.py PAX_BOOT WORK DISKTOOLS
+    pax-boot.py PAX_BOOT WORK DISKTOOLS --boot KERNEL.elf LIMINE_DIR FIRMWARE...
 
 PAX_BOOT is tools/mkpaxboot's program (a path that may not exist: then the root has no pax-boot package and its
 boot action cannot run). DISKTOOLS holds paxgpt and paxfat (tools/mkdisktools'). The installed disk is an image
@@ -18,22 +19,59 @@ Rows, each PASS or FAIL by name:
   PB0 paxfat-remove  paxfat's `remove` (pax-boot's way of taking a kernel off the ESP) of a long-name and a
                    short-name file: each gone, its long-name slots with it, its clusters free again, no lost
                    cluster; `free` the FAT's count; a directory and an absent name refused, the image unchanged
+  PB1 adopt        the installer's ESP and a root at generation 1 with kernel 1-1: one entry, PAX 1-1 at /boot/pax
+                   (the same bytes, so no copy), the state at generation 1 holding the new limine.conf's sha256
   PB2 two-entries  the root's kernel package 1-1 upgraded to 2-1 (generation 1 to 2), then the boot action: the
                    ESP's limine.conf names two kernel entries, PAX 2-1 the default at /boot/pax-2-1 and PAX 1-1
                    (previous kernel) at /boot/pax, each file the sha256 of its kernel; the action's line
                    `boot PAX 2-1 default, PAX 1-1 previous`
+  PB3 in-step      a second sync writes nothing on the disk and says `in step`
+  PB4 third        2-1 booted and confirmed, then 3-1: default 3-1, previous 2-1, 1-1's /boot/pax removed and its
+                   clusters free again
+  PB5 keep-confirmed  1-1 confirmed and running when 3-1 lands over a never-booted 2-1: previous stays 1-1
+  PB6 running-kept the running kernel (its pax.kernel= word), neither default nor previous, is kept until it no
+                   longer runs
+  PB7 limine       a new BOOTX64.EFI replaced, limine-bios.sys kept; status names the BIOS stage's lag
+  PB8 names-missing-file  the 1-1 to 2-1 sync cut before each of its paxfat calls in turn (a paxfat stand-in
+                   that stops): every file limine.conf names is whole after each cut, and the next sync ends at
+                   PB2's ESP
+  PB9 modified     an edited limine.conf: boot-config-modified, nothing written
+  PB10 pin-built   no kernel package: sync refuses no-kernel-package; boot does nothing
+  PB11 uncommitted a paxage transaction `current` does not name: recovery-needed; two kernels: kernels-ambiguous;
+                   a committed transaction awaiting its cleanup syncs
+  PB12 space       an ESP too full for the new kernel: esp-space, nothing written
+  PB13 status      status's six lines, exactly; lagging by generation after a commit
+  PB14 confirm     the running kernel recorded as confirmed; an unknown one confirms nothing
+  PB15 hook        user/pax-boot/boot-hook's text; `boot` lagging syncs then confirms, in step only confirms
+  PB16 bios-install  the warning first, limine bios-install DISK 3, limine-bios.sys replaced and recorded
+  PB17 not-root    sync as a user without --root: refused before any disk is read
+  PB18 fsck        (Linux) fsck.fat -n clean on PB4's ESP and mtools' bytes equal to the reader's
+  PB19 armed       pax-upgrade's armed record present: image-upgrade-armed, nothing written
+
+With --boot, the boot rows instead, on each FIRMWARE (bios, uefi) under QEMU (KVM when /dev/kvm is there). The
+disk is made as above with Limine's own files (LIMINE_DIR: tools/fetch-limine's stage, `limine bios-install` run
+on it as the installer runs it) and a real kernel: 1-1 is KERNEL.elf, 2-1 the same file with 4096 bytes appended
+(Limine loads an ELF by its program headers, and the kernel names the sha256 of the file it was handed, so the two
+boot alike and tell themselves apart). After the 1-1 to 2-1 sync:
+  PBK1 default-FW  the disk boots its default entry with no key: the kernel's `kernel: … sha256 D` line is 2-1's
+  PBK2 previous-FW Down and Enter at Limine's menu (QEMU's sendkey, a person's keys): the line is 1-1's
+The root partition is left empty: each boot is read up to the kernel's identity line, then stopped.
 
 Exit 0 when every row held, 1 otherwise. WORK keeps rows.txt and each row's files.
 """
 from pathlib import Path
 import hashlib
 import os
+import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
+import time
 
 PROG, WORK, DISKTOOLS = (Path(a).resolve() for a in sys.argv[1:4])
+REPO = Path(__file__).resolve().parents[2]
 ROOT_START, ESP_START, ESP_BYTES, MIB = 69206016, 2097152, 67108864, 1 << 20
 ROOT_MIB = 8
 bad = []
@@ -331,8 +369,18 @@ class Case:
         self.d.mkdir(parents=True)
         self.tools = self.d / 'tools'
         self.tools.mkdir()
-        for t in ('paxgpt', 'paxfat'):
-            shutil.copy(DISKTOOLS / t, self.tools / t)
+        shutil.copy(DISKTOOLS / 'paxgpt', self.tools / 'paxgpt')
+        shutil.copy(DISKTOOLS / 'paxfat', self.tools / 'paxfat.real')
+        # paxfat as pax-boot runs it: the real one, unless `cut-after` holds N, when every call after the Nth
+        # ends 99 before it starts (a cut between two of the sync's steps; paxfat's own steps are its rows').
+        (self.tools / 'paxfat').write_text(
+            '#!/bin/sh\nd=$(dirname "$0")\nif [ -f "$d/cut-after" ]; then\n'
+            '    n=$(cat "$d/calls" 2>/dev/null || echo 0)\n'
+            '    if [ "$n" -ge "$(cat "$d/cut-after")" ]; then echo "cut before paxfat $1" >&2; exit 99; fi\n'
+            '    echo $((n + 1)) > "$d/calls"\nfi\nexec "$d/paxfat.real" "$@"\n')
+        (self.tools / 'paxfat').chmod(0o755)
+        (self.tools / 'limine').write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" > "$(dirname "$0")/limine.args"\n')
+        (self.tools / 'limine').chmod(0o755)
         self.img = self.d / 'disk.img'
         self.k = {'1-1': k1 or blob('kernel 1-1', 1 << 20), '2-1': blob('kernel 2-1', (1 << 20) + 4096),
                   '3-1': blob('kernel 3-1', (1 << 20) + 8192)}
@@ -347,6 +395,38 @@ class Case:
 
     def action(self, verb='sync'):
         return boot_action(self.root, self.img, self.tools, self.cmdline, verb)
+
+    def commit(self, version, efi=None, bios=None):
+        """paxage commits the kernel package at `version` (and Limine's, when given): the next generation."""
+        if efi is not None:
+            self.efi = efi
+        if bios is not None:
+            self.bios = bios
+        return self.root.commit(version, self.k[version], self.efi, self.bios)
+
+    def boot_into(self, version):
+        """The machine runs `version`'s entry: its command line, as Limine passes the entry's own."""
+        text = self.conf()
+        for _title, path, cmd in kernel_entries(text):
+            data = Esp(self.img).read(esp_path(path))
+            if data is not None and sha(data) == sha(self.k[version]):
+                self.cmdline.write_text(cmd + '\n')
+                return True
+        return False
+
+    def cut_after(self, n):
+        for f in ('cut-after', 'calls'):
+            if (self.tools / f).exists():
+                (self.tools / f).unlink()
+        if n is not None:
+            (self.tools / 'cut-after').write_text(f'{n}\n')
+
+    def digest(self):
+        return sha(self.img.read_bytes())
+
+    def state(self):
+        p = self.root.path / 'var/lib/pax-boot/state'
+        return p.read_text() if p.exists() else ''
 
     def conf(self):
         b = Esp(self.img).read('/boot/limine/limine.conf')
@@ -377,6 +457,9 @@ def check_entries(c, want):
             return f'names-missing-file: limine.conf names {wp}, absent'
         if sha(data) != sha(wk):
             return f'{wp} has sha256 {sha(data)[:16]}, its kernel {sha(wk)[:16]}'
+        word = next((w for w in _cmd.split() if w.startswith('pax.kernel=')), '')
+        if word != f'pax.kernel={sha(wk)[:16]}':
+            return f'entry /{title}: its command line says {word or "no pax.kernel= word"}, its kernel {sha(wk)[:16]}'
     p = esp.problems()
     return 'the ESP: ' + '; '.join(p) if p else ''
 
@@ -440,11 +523,555 @@ def pb2():
         f'each file\'s sha256 its kernel\'s; {line}')
 
 
+def named_complete(c):
+    """'' when every file limine.conf names is on the ESP whole (its pax.kernel= word its sha256's first 16
+    hex), else the first that is not, by name: names-missing-file or names-wrong-file."""
+    esp = Esp(c.img)
+    for title, path, cmd in kernel_entries(c.conf()):
+        data = esp.read(esp_path(path))
+        if data is None:
+            return f'names-missing-file: limine.conf names {esp_path(path)} (/{title}), absent'
+        word = next((w[len('pax.kernel='):] for w in cmd.split() if w.startswith('pax.kernel=')), None)
+        if word is not None and not sha(data).startswith(word):
+            return f'names-wrong-file: {esp_path(path)} has sha256 {sha(data)[:16]}, its entry says {word}'
+    return ''
+
+
+def ok_action(c, name, verb='sync'):
+    r = c.action(verb)
+    if r is None or r[0] != 0:
+        row(name, False, why_action(r) + f' ({verb})')
+        return None
+    return r
+
+
+def pb1():
+    c = Case('PB1')
+    r = ok_action(c, 'PB1 adopt')
+    if r is None:
+        return
+    why = check_entries(c, [('PAX 1-1', '/boot/pax', c.k['1-1'])])
+    st = c.state()
+    if not why and f'generation 1\ndefault 1-1 {sha(c.k["1-1"])} /boot/pax\n' not in st:
+        why = f'the state does not record generation 1 and 1-1 at /boot/pax: {st!r}'
+    if not why and f'conf {sha(c.conf().encode())}\n' not in st:
+        why = 'the state\'s conf is not the sha256 of the limine.conf on the ESP'
+    if not why and 'boot PAX 1-1 default' not in r[1].splitlines():
+        why = f'the action said {r[1].strip()!r}'
+    row('PB1 adopt', not why, why or 'the installer\'s entry became PAX 1-1 at /boot/pax (no copy: the same bytes), '
+        'the state at generation 1 with the new limine.conf\'s sha256; boot PAX 1-1 default')
+
+
+def adopted(name):
+    """A case adopted at generation 1, then 2-1 committed and synced (PB2's ESP)."""
+    c = Case(name)
+    if c.action() is None:
+        return None
+    c.commit('2-1')
+    r = c.action()
+    return c if r is not None and r[0] == 0 else None
+
+
+def pb3():
+    c = adopted('PB3')
+    if c is None:
+        return row('PB3 in-step', False, 'no pax-boot to run (see PB2)')
+    before = c.digest()
+    r = c.action()
+    if r is None or r[0] != 0:
+        return row('PB3 in-step', False, why_action(r))
+    ok = c.digest() == before and any('in step' in x for x in r[1].splitlines())
+    row('PB3 in-step', ok, 'a second sync wrote nothing on the disk and said: ' + r[1].strip()
+        if ok else f'the image {"changed" if c.digest() != before else "kept"}; it said {r[1].strip()!r}')
+
+
+def pb4():
+    c = adopted('PB4')
+    if c is None:
+        return row('PB4 third', False, 'no pax-boot to run (see PB2)')
+    before = Esp(c.img).free()
+    if not c.boot_into('2-1') or ok_action(c, 'PB4 third', 'confirm') is None:
+        return row('PB4 third', False, 'the 2-1 entry could not be booted or confirmed')
+    c.commit('3-1')
+    r = ok_action(c, 'PB4 third')
+    if r is None:
+        return
+    why = check_entries(c, [('PAX 3-1', '/boot/pax-3-1', c.k['3-1']),
+                            ('PAX 2-1 (previous kernel)', '/boot/pax-2-1', c.k['2-1'])])
+    esp = Esp(c.img)
+    if not why and esp.find('/boot/pax') is not None:
+        why = '/boot/pax (1-1, neither named nor running) is still on the ESP'
+    want = before - (-(-len(c.k['3-1']) // esp.cb)) + (-(-len(c.k['1-1']) // esp.cb))
+    if not why and esp.free() != want:
+        why = f'{esp.free()} clusters free, want {want} (3-1 taken, 1-1 given back)'
+    row('PB4 third', not why, why or 'with 2-1 confirmed, 3-1 became the default and 2-1 the previous; 1-1\'s '
+        '/boot/pax removed and its clusters free again; ' + r[1].strip())
+
+
+def pb5():
+    c = Case('PB5')
+    if c.action() is None:
+        return row('PB5 keep-confirmed', False, 'no pax-boot to run (see PB2)')
+    ok_action(c, 'PB5 keep-confirmed', 'confirm')
+    c.commit('2-1')
+    ok_action(c, 'PB5 keep-confirmed')
+    c.commit('3-1')
+    r = ok_action(c, 'PB5 keep-confirmed')
+    if r is None:
+        return
+    why = check_entries(c, [('PAX 3-1', '/boot/pax-3-1', c.k['3-1']),
+                            ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+    if not why and Esp(c.img).find('/boot/pax-2-1') is not None:
+        why = '/boot/pax-2-1 (never booted) is still on the ESP'
+    row('PB5 keep-confirmed', not why, why or '1-1 confirmed and still running when 3-1 landed over 2-1: the '
+        'previous entry stays 1-1, 2-1\'s file removed; ' + r[1].strip())
+
+
+def pb6():
+    c = Case('PB6')
+    if c.action() is None:
+        return row('PB6 running-kept', False, 'no pax-boot to run (see PB2)')
+    ok_action(c, 'PB6 running-kept', 'confirm')
+    c.commit('2-1')
+    ok_action(c, 'PB6 running-kept')
+    c.boot_into('2-1')  # booted, never confirmed (its hooks did not run)
+    c.commit('3-1')
+    r = ok_action(c, 'PB6 running-kept')
+    if r is None:
+        return
+    why = check_entries(c, [('PAX 3-1', '/boot/pax-3-1', c.k['3-1']),
+                            ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+    if not why and Esp(c.img).read('/boot/pax-2-1') != c.k['2-1']:
+        why = 'the running kernel\'s file /boot/pax-2-1 was removed'
+    if not why:
+        c.boot_into('3-1')
+        r2 = ok_action(c, 'PB6 running-kept')
+        if r2 is None:
+            return
+        if Esp(c.img).find('/boot/pax-2-1') is not None:
+            why = 'after a boot into 3-1, /boot/pax-2-1 (no longer running, not named) is still there'
+        elif Esp(c.img).problems():
+            why = 'the ESP: ' + '; '.join(Esp(c.img).problems())
+    row('PB6 running-kept', not why, why or 'the running 2-1, neither default nor previous, kept until it no longer '
+        'ran; removed by the sync after the boot into 3-1')
+
+
+def pb7():
+    c = Case('PB7')
+    if c.action() is None:
+        return row('PB7 limine', False, 'no pax-boot to run (see PB2)')
+    old_bios = c.bios
+    c.commit('1-1', efi=blob('BOOTX64.EFI 2', 102400), bios=blob('limine-bios.sys 2', 69632))
+    r = ok_action(c, 'PB7 limine')
+    if r is None:
+        return
+    esp = Esp(c.img)
+    why = ''
+    if esp.read('/EFI/BOOT/BOOTX64.EFI') != c.efi:
+        why = 'BOOTX64.EFI is not the root\'s new one'
+    elif esp.read('/boot/limine/limine-bios.sys') != old_bios:
+        why = 'limine-bios.sys changed without bios-install'
+    elif esp.problems():
+        why = 'the ESP: ' + '; '.join(esp.problems())
+    s = ok_action(c, 'PB7 limine', 'status')
+    if s is None:
+        return
+    lag = f'bios limine-bios.sys sha256 {sha(old_bios)[:16]}, the root\'s limine package has {sha(c.bios)[:16]}: run sudo pax-boot bios-install'
+    if not why and lag not in s[1].splitlines():
+        why = f'status did not name the BIOS stage\'s lag: {s[1].strip()!r}'
+    row('PB7 limine', not why, why or 'a Limine upgrade: BOOTX64.EFI replaced, limine-bios.sys kept, status: ' + lag)
+
+
+def pb8():
+    """Cut the 1-1 to 2-1 sync before each of its paxfat calls in turn, until one runs whole."""
+    name = 'PB8 names-missing-file'
+    reds, k, done = [], 0, False
+    while k < 64 and not done:
+        c = Case(f'PB8-{k}')
+        if c.action() is None:
+            return row(name, False, 'no pax-boot to run (see PB2)')
+        c.commit('2-1')
+        c.cut_after(k)
+        r = c.action()
+        c.cut_after(None)
+        done = r is not None and r[0] == 0
+        why = named_complete(c)
+        if why:
+            reds.append(f'cut {k}: {why}')
+        elif Esp(c.img).problems():
+            reds.append(f'cut {k}: the ESP: ' + '; '.join(Esp(c.img).problems()))
+        else:
+            r2 = c.action()
+            want = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
+                                     ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+            if r2 is None or r2[0] != 0 or want or 'pending -\n' not in c.state():
+                reds.append(f'cut {k}: the next sync did not finish the set: {why_action(r2) if r2 is None or r2[0] else want or "state still pending"}')
+        k += 1
+    if not done:
+        reds.append('no sync ran whole within 64 paxfat calls')
+    if reds:
+        return row(name, False, reds[0] + (f' (and {len(reds) - 1} more)' if len(reds) > 1 else ''))
+    row(name, True, f'the sync cut before each of its {k - 1} paxfat calls: every file limine.conf named was whole '
+        'each time, and the next sync ended at PB2\'s ESP')
+
+
+def pb9():
+    c = Case('PB9')
+    if c.action() is None:
+        return row('PB9 modified', False, 'no pax-boot to run (see PB2)')
+    edited = c.d / 'edited.conf'
+    edited.write_text(c.conf().replace('timeout: 5', 'timeout: 10'))
+    fat('replace', c.img, edited, '/boot/limine/limine.conf')
+    c.commit('2-1')
+    before, st = c.digest(), c.state()
+    r = c.action()
+    ok = r is not None and r[0] == 1 and 'boot-config-modified' in r[2] and c.digest() == before and c.state() == st
+    row('PB9 modified', ok, r[2].strip() if ok else why_action(r) + '; wanted exit 1, boot-config-modified, nothing written')
+
+
+def refused(name, c, word, verb='sync', code=1):
+    before, st = c.digest(), c.state()
+    r = c.action(verb)
+    ok = r is not None and r[0] == code and word in r[2] and c.digest() == before and c.state() == st
+    return ok, (r[2].strip() if ok else why_action(r) + f'; wanted exit {code} naming {word}, nothing written')
+
+
+def pb10():
+    c = Case('PB10')
+    if c.action() is None:
+        return row('PB10 pin-built', False, 'no pax-boot to run (see PB2)')
+    shutil.rmtree(c.root.path / 'usr/lib/pax')
+    ok, why = refused('PB10', c, 'no-kernel-package')
+    if ok:
+        before = c.digest()
+        r = c.action('boot')
+        if r is None or r[0] != 0 or r[1].strip() or r[2].strip() or c.digest() != before:
+            ok, why = False, f'boot on a root with no kernel package: {why_action(r)}, said {r and (r[1] + r[2]).strip()!r}'
+    row('PB10 pin-built', ok, why + '; boot did nothing' if ok else why)
+
+
+def pb11():
+    c = Case('PB11')
+    if c.action() is None:
+        return row('PB11 uncommitted', False, 'no pax-boot to run (see PB2)')
+    c.commit('2-1')
+    (c.root.path / 'var/lib/paxage/transactions/t3').mkdir()
+    ok, why = refused('PB11', c, 'recovery-needed')
+    if ok:
+        (c.root.path / 'var/lib/paxage/transactions/t3').rmdir()
+        (c.root.path / 'usr/lib/pax/kernel/3-1').mkdir()
+        (c.root.path / 'usr/lib/pax/kernel/3-1/pax').write_bytes(c.k['3-1'])
+        ok, why2 = refused('PB11', c, 'kernels-ambiguous')
+        why = why + '; ' + why2 if ok else why2
+        shutil.rmtree(c.root.path / 'usr/lib/pax/kernel/3-1')
+    if ok:
+        (c.root.path / 'var/lib/paxage/transactions/t2').mkdir()  # committed, its cleanup not yet run
+        r = c.action()
+        if r is None or r[0] != 0:
+            ok, why = False, 'a committed transaction awaiting cleanup was refused: ' + why_action(r)
+    row('PB11 uncommitted', ok, why + '; a committed transaction awaiting its cleanup synced' if ok else why)
+
+
+def pb12():
+    c = Case('PB12')
+    if c.action() is None:
+        return row('PB12 space', False, 'no pax-boot to run (see PB2)')
+    esp = Esp(c.img)
+    stuffing = c.d / 'stuffing'
+    stuffing.write_bytes(b'\0' * ((esp.free() - 1024) * esp.cb))
+    fat('copy', c.img, stuffing, '/stuffing')
+    c.commit('2-1')
+    ok, why = refused('PB12', c, 'esp-space: need ')
+    row('PB12 space', ok, why)
+
+
+def pb13():
+    c = adopted('PB13')
+    if c is None:
+        return row('PB13 status', False, 'no pax-boot to run (see PB2)')
+    c.boot_into('2-1')
+    ok_action(c, 'PB13 status', 'confirm')
+    s = ok_action(c, 'PB13 status', 'status')
+    if s is None:
+        return
+    k1, k2, e, b = (sha(x)[:16] for x in (c.k['1-1'], c.k['2-1'], c.efi, c.bios))
+    want = ['pax-boot: partition at generation 2, root at generation 2: in step',
+            f'default PAX 2-1 sha256 {k2} /boot/pax-2-1',
+            f'previous PAX 1-1 sha256 {k1} /boot/pax',
+            f'confirmed PAX 2-1 sha256 {k2}',
+            f'efi BOOTX64.EFI sha256 {e}',
+            f'bios limine-bios.sys sha256 {b}']
+    got = s[1].splitlines()
+    why = '' if got == want else f'status said {got!r}, want {want!r}'
+    if not why:
+        c.commit('3-1')
+        s = ok_action(c, 'PB13 status', 'status')
+        line = 'pax-boot: partition at generation 2, root at generation 3: lagging: run sudo pax-boot sync'
+        if s is None or s[1].splitlines()[:1] != [line]:
+            why = f'after 3-1 was committed, status said {s and s[1].splitlines()[:1]!r}, want {line!r}'
+    row('PB13 status', not why, why or 'six lines exactly, in step; after a commit, lagging by generation')
+
+
+def pb14():
+    c = adopted('PB14')
+    if c is None:
+        return row('PB14 confirm', False, 'no pax-boot to run (see PB2)')
+    c.boot_into('2-1')
+    r = ok_action(c, 'PB14 confirm', 'confirm')
+    if r is None:
+        return
+    why = ''
+    if r[1].strip() != f'pax-boot: confirmed PAX 2-1 (sha256 {sha(c.k["2-1"])[:16]})':
+        why = f'it said {r[1].strip()!r}'
+    elif f'confirmed {sha(c.k["2-1"])}\n' not in c.state():
+        why = 'the state does not record 2-1 as confirmed'
+    if not why:
+        c.cmdline.write_text('quiet pax.kernel=0123456789abcdef\n')
+        st = c.state()
+        r = ok_action(c, 'PB14 confirm', 'confirm')
+        if r is None:
+            return
+        if 'nothing confirmed' not in r[1] or c.state() != st:
+            why = f'an unknown running kernel: it said {r[1].strip()!r}, the state {"kept" if c.state() == st else "changed"}'
+    row('PB14 confirm', not why, why or 'the running 2-1 recorded as confirmed; an unknown kernel confirms nothing')
+
+
+HOOK = ('#!/bin/pelt\n'
+        '# /etc/pax-boot.d/pax-boot: the EFI partition brought to the root\'s kernel and Limine at each boot, then\n'
+        '# the running kernel confirmed (pax-boot boot). A root with no kernel package (one installed from an\n'
+        '# image) has nothing for it to do.\n'
+        '[ -x /usr/lib/pax-boot/pax-boot ] || exit 0\n'
+        'exec /usr/lib/pax-boot/pax-boot boot\n')
+
+
+def pb15():
+    hook = REPO / 'user/pax-boot/boot-hook'
+    if not hook.is_file() or hook.read_text() != HOOK:
+        return row('PB15 hook', False, f'{hook} is not the hook text the rows hold')
+    c = Case('PB15')
+    if c.root.program().is_file() is False:
+        return row('PB15 hook', False, 'no pax-boot to run (see PB2)')
+    r = ok_action(c, 'PB15 hook', 'boot')
+    if r is None:
+        return
+    lines = r[1].splitlines()
+    why = '' if lines == ['boot PAX 1-1 default', f'pax-boot: confirmed PAX 1-1 (sha256 {sha(c.k["1-1"])[:16]})'] \
+        else f'lagging (no state): it said {lines!r}'
+    if not why:
+        before = c.digest()
+        r = ok_action(c, 'PB15 hook', 'boot')
+        if r is None:
+            return
+        if r[1].splitlines() != [f'pax-boot: confirmed PAX 1-1 (sha256 {sha(c.k["1-1"])[:16]})'] or c.digest() != before:
+            why = f'in step: it said {r[1].splitlines()!r} and {"kept" if c.digest() == before else "changed"} the disk'
+    row('PB15 hook', not why, why or 'the hook\'s text; lagging, boot synced then confirmed; in step, it only confirmed')
+
+
+def pb16():
+    c = Case('PB16')
+    if c.action() is None:
+        return row('PB16 bios-install', False, 'no pax-boot to run (see PB2)')
+    c.commit('1-1', bios=blob('limine-bios.sys 2', 69632))
+    ok_action(c, 'PB16 bios-install')
+    r = ok_action(c, 'PB16 bios-install', 'bios-install')
+    if r is None:
+        return
+    lines = r[1].splitlines()
+    args = (c.tools / 'limine.args').read_text().split('\n')[:3] if (c.tools / 'limine.args').exists() else []
+    why = ''
+    if not lines or not lines[0].startswith('pax-boot: bios-install writes Limine\'s BIOS stage') or 'power cut' not in lines[0]:
+        why = f'its first line is not the warning: {lines[:1]!r}'
+    elif args != ['bios-install', str(c.img), '3']:
+        why = f'limine ran with {args!r}'
+    elif Esp(c.img).read('/boot/limine/limine-bios.sys') != c.bios:
+        why = 'limine-bios.sys on the ESP is not the root\'s'
+    elif f'bios {sha(c.bios)}\n' not in c.state():
+        why = 'the state does not record the new limine-bios.sys'
+    row('PB16 bios-install', not why, why or 'the warning first, limine bios-install DISK 3, limine-bios.sys '
+        'replaced and recorded')
+
+
+def pb17():
+    c = Case('PB17')
+    if not c.root.program().is_file():
+        return row('PB17 not-root', False, 'no pax-boot to run (see PB2)')
+    argv = [c.root.program(), '--disk', c.d / 'absent.img', '--tool-dir', c.tools, 'sync']
+    if os.geteuid() == 0:
+        argv = ['setpriv', '--reuid=1000', '--regid=1000', '--clear-groups'] + argv
+    r = run(argv)
+    ok = r.returncode == 1 and 'not root' in r.stderr
+    row('PB17 not-root', ok, r.stderr.strip() if ok else f'exit {r.returncode}: {(r.stderr or r.stdout).strip()!r}')
+
+
+def pb19():
+    c = Case('PB19')
+    if c.action() is None:
+        return row('PB19 armed', False, 'no pax-boot to run (see PB2)')
+    c.commit('2-1')
+    c.root.put('var/lib/pax-upgrade/armed', b'pax-upgrade armed v1\n')
+    ok, why = refused('PB19', c, 'image-upgrade-armed')
+    row('PB19 armed', ok, why)
+
+
+def pb18():
+    """Linux: fsck.fat -n and mtools' bytes on PB4's ESP, an oracle beside the rows' own reader."""
+    img = WORK / 'PB4' / 'disk.img'
+    if sys.platform != 'linux':
+        say('PB18 fsck: not measured on this host (fsck.fat and mtools are the Linux records\' oracle)')
+        return
+    if not img.exists():
+        return row('PB18 fsck', False, 'PB4 left no disk')
+    part = WORK / 'PB18-esp.img'
+    with open(img, 'rb') as f:
+        f.seek(ESP_START)
+        part.write_bytes(f.read(ESP_BYTES))
+    r = run(['fsck.fat', '-n', part])
+    lines = (r.stdout + r.stderr).splitlines()
+    why = '' if r.returncode == 0 and len(lines) == 2 else f'fsck.fat -n exit {r.returncode}: {lines!r}'
+    esp, n = Esp(img), 0
+    for path, attr, _f, _s in esp.walk():
+        if why or attr & 0x10:
+            continue
+        got = subprocess.run(['mtype', '-i', str(part), '::' + path], capture_output=True).stdout
+        n += 1
+        if got != esp.read(path):
+            why = f'mtype ::{path} differs from the reader\'s bytes'
+    row('PB18 fsck', not why, why or f'fsck.fat -n clean; mtools gives the reader\'s bytes for all {n} files')
+
+# --- the boot rows ----------------------------------------------------------------------------------------------
+
+OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
+OVMF_VARS = Path('/usr/share/OVMF/OVMF_VARS_4M.fd')
+KERNEL_LINE = re.compile(r'^kernel: \S+ sha256 ([0-9a-f]{64}), \d+ bytes$', re.M)
+
+
+class Machine:
+    """One QEMU process booting one disk: its serial log, its monitor (tests/mpx6-bootlog.d's shape)."""
+
+    def __init__(self, d, fw, img):
+        self.d = d
+        self.serial, self.sock = d / 'serial.log', d / 'monitor.sock'
+        a = ['qemu-system-x86_64', '-machine', 'q35', '-m', '512', '-display', 'none', '-nic', 'none',
+             '-serial', f'file:{self.serial}', '-monitor', f'unix:{self.sock},server,nowait',
+             '-drive', f'file={img},if=none,id=d0,format=raw', '-device', 'virtio-blk-pci,drive=d0']
+        if os.access('/dev/kvm', os.R_OK | os.W_OK):
+            a += ['-enable-kvm', '-cpu', 'host']
+        if fw == 'uefi':
+            shutil.copy(OVMF_VARS, d / 'vars.fd')
+            a += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}',
+                  '-drive', f'if=pflash,format=raw,unit=1,file={d / "vars.fd"}']
+        (d / 'qemu.args').write_text(' '.join(str(x) for x in a) + '\n')
+        self.p = subprocess.Popen([str(x) for x in a], stdin=subprocess.DEVNULL,
+                                  stdout=open(d / 'qemu.out', 'wb'), stderr=subprocess.STDOUT)
+
+    def text(self):
+        if not self.serial.exists():
+            return ''
+        raw = self.serial.read_bytes().decode('latin-1')
+        return re.sub(r'\x1b\[[0-9;?=]*[A-Za-z]', '', raw).replace('\r', '')
+
+    def wait(self, pattern, timeout):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout and self.p.poll() is None:
+            m = re.search(pattern, self.text(), re.M)
+            if m:
+                return m
+            time.sleep(.2)
+        return re.search(pattern, self.text(), re.M)
+
+    def hmp(self, cmd):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(10)
+        s.connect(str(self.sock))
+        s.recv(4096)
+        s.sendall(cmd.encode() + b'\n')
+        time.sleep(.3)
+        s.close()
+
+    def quit(self):
+        if self.p.poll() is None:
+            try:
+                self.hmp('quit')
+                self.p.wait(timeout=20)
+            except (OSError, subprocess.TimeoutExpired):
+                self.p.kill()
+                self.p.wait()
+        (self.d / 'serial.txt').write_text(self.text())
+
+
+def boot_rows(elf, limine, legs):
+    k1 = elf.read_bytes()
+    k2 = k1 + b'\0' * 4088 + b'pm28 2-1'
+    efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
+    for fw in legs:
+        d = WORK / f'PBK-{fw}'
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+        img = d / 'disk.img'
+        uuid = make_disk(d, img, f'pm28-PBK-{fw}', k1, efi, bios)
+        must([limine / 'limine', 'bios-install', img, '3'])
+        tools = d / 'tools'
+        tools.mkdir()
+        for t in ('paxgpt', 'paxfat'):
+            shutil.copy(DISKTOOLS / t, tools / t)
+        root = Root(d / 'root')
+        root.commit('1-1', k1, efi, bios)
+        root.install_pax_boot()
+        cmdline = d / 'cmdline'
+        cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+        r1 = boot_action(root, img, tools, cmdline)
+        root.commit('2-1', k2, efi, bios)
+        r2 = boot_action(root, img, tools, cmdline)
+        if r1 is None or r2 is None or r1[0] or r2[0]:
+            why = why_action(r1 if r1 is None or r1[0] else r2)
+            row(f'PBK1 default-{fw}', False, why)
+            row(f'PBK2 previous-{fw}', False, why)
+            continue
+        for name, keys, want, label in ((f'PBK1 default-{fw}', [], k2, '2-1'),
+                                        (f'PBK2 previous-{fw}', ['down', 'ret'], k1, '1-1')):
+            bd = d / name.split()[0]
+            bd.mkdir()
+            boot = d / f'{bd.name}.img'
+            shutil.copy(img, boot)
+            m = Machine(bd, fw, boot)
+            why = ''
+            try:
+                if keys:
+                    # Limine's menu on the serial port names both entries; then a person's keys.
+                    if m.wait(r'previous kernel', 120) is None:
+                        why = 'Limine\'s menu (its previous-kernel entry) never reached the serial port'
+                    else:
+                        for k in keys:
+                            m.hmp(f'sendkey {k}')
+                if not why:
+                    hit = m.wait(KERNEL_LINE.pattern, 240)
+                    if hit is None:
+                        tail = ' | '.join(m.text().strip().splitlines()[-4:])
+                        why = f'no kernel identity line; the last lines: {tail}'
+                    elif hit.group(1) != sha(want):
+                        why = f'the kernel that booted has sha256 {hit.group(1)[:16]}, {label}\'s is {sha(want)[:16]}'
+            finally:
+                m.quit()
+                boot.unlink()
+            row(name, not why, why or f'PAX {label} booted (kernel sha256 {sha(want)[:16]}) from pax-boot\'s '
+                f'{"default" if not keys else "previous-kernel"} entry on {fw.upper()}')
+
+
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
-    for f in (pb0, pb2):
+    if len(sys.argv) > 4 and sys.argv[4] == '--boot':
+        try:
+            boot_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), sys.argv[7:])
+        except Exception as e:  # a harness error is a red row by name, never a pass
+            row('PBK', False, f'harness: {type(e).__name__}: {e}')
+        (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
+        say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
+        return 1 if bad else 0
+    for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
+              pb17, pb18, pb19):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
