@@ -1840,6 +1840,7 @@ fn paxlat_tables(base: u64, at: u64, per: u64) -> u64 {
 ///     screen <drawn|refused: <why>|not drawn>
 ///     prevscreen <drawn|refused|not drawn|none>
 ///     serial <absent|present> tty <mirrored|log> dropped <n>
+///     trial <count> of 3 cmos 0x76-0x77 <claimed|held|refused|off>   (B4: under pax.trial=3 alone)
 ///
 /// (px129: `serial` says whether COM1 answered, whether programs' terminal
 /// output goes to it (`log`: `pax.serial=log`, the kernel's own lines only)
@@ -1860,7 +1861,27 @@ fn paxboot(base: u64) -> u64 {
     n = put_fb(base, n)
     n = paxboot_screen(base, n, from)
     n = paxboot_serial(base, n)
+    n = paxboot_trial(base, n)
     put_b(base, n, 10)
+}
+
+/// B4: under `pax.trial=3` alone, `trial <count> of 3 cmos 0x76-0x77 <claimed|held|refused|off>` at `at` (kernel/
+/// bootmark's two bytes; count 0 when CMOS did not count the boot); without the word, nothing.
+fn paxboot_trial(base: u64, at: u64) -> u64 {
+    let (asked, tm, c) = bootmark.trial()
+    if !asked {
+        return at
+    }
+    var n = put_s(base, at, "\ntrial ")
+    n = put_dec(base, n, c)
+    n = put_s(base, n, " of ")
+    n = put_dec(base, n, bootmark.TRIAL_MAX)
+    n = put_s(base, n, " cmos 0x")
+    n = put_hex_w(base, n, bootmark.TRIAL_AT, 2)
+    n = put_s(base, n, "-0x")
+    n = put_hex_w(base, n, bootmark.TRIAL_AT + 1, 2)
+    n = put_b(base, n, 32)
+    put_s(base, n, bootmark.mode_word_of(tm))
 }
 
 /// px118: `boot`, `stage`, `cmos` and `found`, from the start of the text.
