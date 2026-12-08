@@ -24,7 +24,8 @@
 //!   survives a reset and a power-off, at BASE .. BASE + 7 of the lower
 //!   bank (ports 0x70/0x71, the index's bit 7 kept set as kernel/rtc
 //!   does). CMOS is not PAX's: no specification reserves a byte of it for
-//!   an operating system. So PAX never writes outside its eight bytes,
+//!   an operating system. So PAX never writes outside its eight bytes
+//!   (and, under the counted trial alone, the two below them: below),
 //!   and never these unless they are its own:
 //!     - offsets 0x00-0x0D are the clock's registers (the MC146818 data
 //!       sheet); 0x0E-0x3F are the PC/AT's (diagnostic status 0x0E, the
@@ -67,6 +68,23 @@
 //! `/proc/pax-boot` (kernel/procfs) says it, for the first program to log
 //! (/var/log/boot.log, user/bootlog); one console line (`report`) says it
 //! on the screen.
+//!
+//! **The counted trial's two bytes** (layout 2, B4): under `pax.trial=3`
+//! (pax-boot's word on a new default kernel's entry until its boot hook
+//! confirms it) the boot is counted in two more bytes, just below the
+//! eight: TRIAL_AT (0x76) holds the count in its low nibble and the
+//! count's complement in its high one, TRIAL_AT + 1 the low byte of the
+//! entry's `pax.kernel=` word, so a new kernel starts its own count. Not
+//! after the eight: 0x80 is the upper bank, which QEMU does not have
+//! (M1). The eight keep layout 1 and its version byte, so a kernel of
+//! layout 1 still holds them, and it never writes the two. The same
+//! rules: only under the word, only when the eight are PAX's this boot,
+//! and only when the two read zero (claimed) or carry their check
+//! (held); else another's (refused): never written. Past three counted
+//! boots the kernel halts with one line naming the entry to choose
+//! (`trial_bound`). A boot without the word writes them only to clear a
+//! count past the bound, and the trial's rollback boot clears them
+//! (`trial_clear`): a stale count must not stop a later kernel.
 //!
 //! **A test-only stop**: `pax.bootstop=STAGE` (a stage's name) halts the
 //! kernel just after that stage is recorded, with one line
@@ -114,7 +132,14 @@ pub const CLAIMED: u64 = 1
 pub const HELD: u64 = 2
 pub const REFUSED: u64 = 3
 
+/// B4: the counted trial's two bytes (layout 2), just below the eight.
+pub const TRIAL_AT: u64 = 0x76
+/// B4: `pax.trial=3`'s bound: past three counted boots, the halt.
+pub const TRIAL_MAX: u64 = 3
+
 // Module state: scalars, written by kmain alone.
+var trial_mode: u64 = 0 // B4: what the two bytes are to this boot (OFF without the word)
+var trial_count: u64 = 0 // B4: this boot's count of the kernel on trial (1-15), 0 when not counted
 var mode: u64 = 0
 var found: u64 = 0 // the eight bytes as found at the entry (byte i at bits 8i)
 var boot: u64 = 0 // this boot's number; 0 when nothing counts
@@ -362,7 +387,7 @@ fn post(s: u64) {
             log.put(" (pax.bootstop)")
             log.end()
         }
-        panic.halt()
+        panic.stop() // B4: a test stop halts, never the counted trial's restart
     }
 }
 
@@ -521,6 +546,173 @@ pub fn check_century() {
     if c >= BASE && c < BASE + SIZE && m != OFF {
         unsafe { mode = REFUSED }
     }
+    // B4: the century among the trial's two: they are another's from here on (the next boot refuses them by their check)
+    // # Safety: module state, written by kmain alone.
+    let tm = unsafe { trial_mode }
+    if c >= TRIAL_AT && c < TRIAL_AT + 2 && tm != OFF {
+        // # Safety: as above.
+        unsafe { trial_mode = REFUSED }
+    }
+}
+
+/// B4: the low byte of the entry's `pax.kernel=` word (its last two hex
+/// digits), 0 without one.
+fn kernel_low() -> u64 {
+    let (a, n) = boot_info.cmdline_value("pax.kernel")
+    if n < 2 {
+        return 0
+    }
+    var v: u64 = 0
+    var i: u64 = n - 2
+    while i < n {
+        // # Safety: a byte of Limine's command line, inside the value cmdline_value measured (i < n).
+        let c = unsafe { ((a + i) as *u8).read_volatile() as u64 }
+        let d = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else { 16 }
+        if d == 16 {
+            return 0
+        }
+        v = v * 16 + d
+        i += 1
+    }
+    v
+}
+
+/// B4: under `pax.trial=3`, at the entry after `start`: this boot counted
+/// in the two bytes when they and the eight are PAX's (the module doc).
+/// Without the word, a count past the bound is cleared (`trial_clear`):
+/// the person chose another entry, and a later kernel whose word's low
+/// byte is the same must not start its trial already past it.
+pub fn trial_start() {
+    // # Safety: module state, written by kmain alone, before any thread.
+    let m = unsafe { mode }
+    if !boot_info.cmdline_has("pax.trial=3") {
+        if m == CLAIMED || m == HELD {
+            // # Safety: sched.S's CLI, as `start`: the CMOS index and data accesses go together.
+            let f0 = unsafe { pax_irq_save() }
+            let a0 = cmos(TRIAL_AT)
+            // # Safety: sched.S's STI when `f0` had IF.
+            unsafe { pax_irq_restore(f0) }
+            if a0 != 0 && (a0 >> 4) == 15 - (a0 & 0xf) && (a0 & 0xf) > TRIAL_MAX {
+                trial_clear()
+            }
+        }
+        return
+    }
+    if m != CLAIMED && m != HELD {
+        // # Safety: as above.
+        unsafe { trial_mode = if m == OFF { OFF } else { REFUSED } }
+        return
+    }
+    // # Safety: sched.S's CLI, as `start`: the CMOS index and data accesses go together.
+    let flags = unsafe { pax_irq_save() }
+    let a = cmos(TRIAL_AT)
+    let w = cmos(TRIAL_AT + 1)
+    let low = kernel_low()
+    var tm = REFUSED
+    var c: u64 = 0
+    if a == 0 && w == 0 {
+        tm = CLAIMED
+    } else if (a >> 4) == 15 - (a & 0xf) {
+        tm = HELD
+        c = if w == low { a & 0xf } else { 0 } // a new kernel's word: its own count
+    }
+    var n: u64 = 0
+    if tm != REFUSED {
+        n = if c >= 15 { 15 } else { c + 1 }
+        put_cmos(TRIAL_AT, n | ((15 - n) << 4))
+        put_cmos(TRIAL_AT + 1, low)
+    }
+    // # Safety: module state, written by kmain alone; sched.S's STI when `flags` had IF.
+    unsafe {
+        trial_mode = tm
+        trial_count = n
+        pax_irq_restore(flags)
+    }
+}
+
+/// B4: the two bytes back to zero (unclaimed), when they are PAX's: a
+/// boot without the word past the bound (`trial_start`), and the trial's
+/// rollback boot (kmain_console), after which the attempts file alone
+/// bounds the kernel on trial. Never another's bytes; never under
+/// `pax.nomarks`.
+pub fn trial_clear() {
+    // # Safety: module state, written by kmain alone.
+    let (m, tm) = unsafe { (mode, trial_mode) }
+    if (m != CLAIMED && m != HELD) || tm == REFUSED {
+        return
+    }
+    // # Safety: sched.S's CLI, as `start`.
+    let flags = unsafe { pax_irq_save() }
+    let a = cmos(TRIAL_AT)
+    if a != 0 && (a >> 4) == 15 - (a & 0xf) {
+        put_cmos(TRIAL_AT, 0)
+        put_cmos(TRIAL_AT + 1, 0)
+    }
+    // # Safety: sched.S's STI when `flags` had IF.
+    unsafe { pax_irq_restore(flags) }
+}
+
+/// B4: this boot is counted in CMOS and within the bound: a panic may
+/// restart the machine (kmain_console), the count bounding it.
+pub fn trial_within() -> bool {
+    // # Safety: module state, read after the entry's writes.
+    let (tm, c) = unsafe { (trial_mode, trial_count) }
+    (tm == CLAIMED || tm == HELD) && c >= 1 && c <= TRIAL_MAX
+}
+
+/// B4: under `pax.trial=3`, one line once the console is up: the count
+/// and what the two bytes were; past the bound, the halt (`trial_halt`).
+pub fn trial_bound() {
+    if !boot_info.cmdline_has("pax.trial=3") {
+        return
+    }
+    // # Safety: module state, read after the entry's writes.
+    let (tm, c) = unsafe { (trial_mode, trial_count) }
+    log.put("trial: ")
+    if c == 0 {
+        log.put("boot not counted in CMOS")
+    } else {
+        log.put("boot ")
+        log.dec(c as int)
+        log.put(" of ")
+        log.dec(TRIAL_MAX as int)
+    }
+    log.put(" under pax.trial=3; CMOS 0x")
+    log.hex_n(TRIAL_AT, 2)
+    log.put("-0x")
+    log.hex_n(TRIAL_AT + 1, 2)
+    log.put(" ")
+    log.put(mode_word(tm))
+    log.end()
+    if c > TRIAL_MAX {
+        trial_halt(c, "CMOS")
+    }
+}
+
+/// B4: the trial's bound reached, counted by `by` (CMOS, or the disk's
+/// attempts file when CMOS could not count): one line naming the entry to
+/// choose, then the halt; the next boot of this entry halts the same way.
+pub fn trial_halt(n: u64, by: str) -> never {
+    log.put("trial: this kernel began ")
+    log.dec(n as int)
+    log.put(" boots under pax.trial=3 (")
+    log.put(by)
+    log.put(") and none reached the boot hooks; halt: choose its \"(previous kernel)\" entry in the boot menu")
+    log.end()
+    panic.stop()
+}
+
+/// B4: the trial's two bytes to this boot (OFF without the word) and its
+/// count (0 when not counted): `/proc/pax-boot`'s `trial` line.
+pub fn trial() -> (bool, u64, u64) {
+    // # Safety: module state, read after the entry's writes.
+    let (tm, c) = unsafe { (trial_mode, trial_count) }
+    (boot_info.cmdline_has("pax.trial=3"), tm, c)
+}
+
+/// The mode's word for a mode `m` (`/proc/pax-boot`'s `trial` line).
+pub fn mode_word_of(m: u64) -> str {
+    mode_word(m)
 }
 
 /// What CMOS is to this boot: OFF, CLAIMED, HELD or REFUSED.
