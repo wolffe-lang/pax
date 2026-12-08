@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An extent file is written and cut behind the test entry** (X2a, toward a read-write ext4 mount). kernel/ext2's
+  `wx_write` writes whole blocks of an extent file and `wx_truncate` cuts one, for the white-box test kernel alone: an
+  `ext4` mount stays read-only to every other caller. A block written past an extent's end extends the extent when the
+  block after it is free, up to 32,768 blocks, and otherwise goes into a new entry. A full root moves into a new leaf
+  and the tree gets one level deeper; a full leaf or index splits at the new entry's place, so appends leave full
+  leaves. A write inside an uninitialized extent makes only the written block initialized, the rest still reading as
+  zeros. A truncation frees what lies past the size, a leaf left empty and each parent it empties, and an emptied tree
+  goes back to depth 0. i_blocks counts data and tree blocks. Each step is one admitted operation of the journal,
+  planned whole before anything changes; file data is written through the cache, before the commit that names it.
+  4 KiB extent volumes only. Rows: tests/mpx6-journal's WW rows (`--only ww`); notes/ext4-writer.md.
 - **An exec's stack promised, backed at its first touch.** Strict commit still charges a program's whole 1 MiB stack
   when it is made, so a touch of it never fails, but only the pages its initial vector fills (one for most programs)
   are backed then; the rest are promised and backed at their first touch. kernel/frames counts the frames promised
