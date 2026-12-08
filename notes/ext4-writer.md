@@ -34,9 +34,13 @@ X2b.
   indirect files on an extent volume are not written here.
 
 **The test entry's calls,** named once in the test kernel's adapter:
-- `ext2.wx_write(v, ino, fb, n, byte)`: n whole blocks from file block fb, each filled with `byte`, the size raised to
-  their end.
-- `ext2.wx_truncate(v, ino, size)`.
+- `ext2.wx_write(v, ino, fb, n, fill, now)`: n whole blocks from file block fb, each filled with byte `fill`, the size
+  raised to their end.
+- `ext2.wx_truncate(v, ino, size, now)`.
+
+`now` was added to both calls when the change was written, before it was committed. It is the commit time an admission
+uses when it commits the running transaction between operations (kernel/journal's `x_admit(v, now)`). The adapter
+passes the test kernel's fixed time, as its other admissions do. It changes no row.
 
 ## Rows, red first
 
@@ -98,7 +102,12 @@ The change replaces the adapter's two bodies with the two calls above. No row, e
 | split | a leaf split that does not raise its parent's entry count | WW-split-leaf, WW-iblocks, WW-fsck |
 | truncate | an emptied leaf's block left set in its group's bitmap | WW-fsck |
 | i_blocks | a new tree block not counted in i_blocks | WW-iblocks, WW-fsck |
-| uninitialized | a write inside an uninitialized extent marks the whole extent initialized | WW-unwritten |
+| uninitialized | a write inside an uninitialized extent marks the whole extent initialized | WW-unwritten, WW-fsck |
+
+**The uninitialized plant's red set, amended before the change was committed and before any plant take.** It said
+WW-unwritten alone. The plant makes unw's blocks 7 to 15 initialized while unw's size stays 7 blocks. e2fsck holds a
+regular file's initialized blocks inside its size: only uninitialized blocks may lie past it, as fallocate's
+keep-size ranges do. So WW-fsck goes red too. WW-iblocks holds: the data blocks are still 16.
 
 The admission is W1's and is planted there: the WX rows and WX-unplanned. Here every split row would go red if a
 split touched a block outside its plan, because the journal would abort.
