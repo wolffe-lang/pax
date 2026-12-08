@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|noserial|metal] [--work DIR] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|inventory|snapshot|ui|executor|prepare|pax-upgrade|pax-boot|noserial|metal] [--work DIR] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -46,9 +46,19 @@ pax_upgrade_unit() {
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-upgrade.py" "$work/bin/pax-upgrade" "$work/pax-upgrade" \
         "$work/upgrade-disktools" "$work/bin/pax-install" "$PAX_ROOT"
 }
+# pm28: pax-boot's rows on Linux: the EFI partition of an image made as the installer makes one, kept at
+# the kernel and Limine of a root directory shaped as paxage leaves it after each commit
+# (tests/mpx6-install.d/pax-boot.py).
+pax_boot_unit() {
+    "$PAX_ROOT/tools/mkdisktools" "$work/boot-disktools" paxgpt paxfat
+    [ ! -x "$PAX_ROOT/tools/mkpaxboot" ] || "$PAX_ROOT/tools/mkpaxboot" "$work/bin"
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/pax-boot.py" "$work/bin/pax-boot" "$work/pax-boot" \
+        "$work/boot-disktools"
+}
 case $only in
     planner|allow|snapshot|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
+    pax-boot) pax_boot_unit; exit ;;
     inventory)
         [ -f "$kernel" ] || die 'inventory needs --kernel ELF'
         "$PAX_ROOT/tools/mkinstall" "$work/bin"
@@ -95,6 +105,7 @@ case $only in
 esac
 [ "$only" = inputs ] || for mode in planner allow ui snapshot executor prepare; do unit "$mode"; done
 [ "$only" = inputs ] || pax_upgrade_unit
+[ "$only" = inputs ] || pax_boot_unit
 export PAX_WOLF
 PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
 export SOURCE_DATE_EPOCH=1700000000
