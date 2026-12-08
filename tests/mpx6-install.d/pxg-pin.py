@@ -11,8 +11,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
-REV = '1ee4cf546840c456890b8abf0cab24c1ed6af51f'
-SOURCE_SHA256 = '7779f4c2b8b310782eb8b24bdcd06d6c0e40141c8793c228550ee908a2b20e41'
+REV = '5193b0b9e1c210f41859cd087ae4105794f6a446'
+SOURCE_SHA256 = 'b3408f3693ccd707cb151c3f25b40c672f6c259e2d277b312d14cad2f33f880e'
 
 
 def check():
