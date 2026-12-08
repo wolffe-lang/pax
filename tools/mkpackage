@@ -5,8 +5,8 @@
                     --epoch N --container HEX --source NAME=FILE [--source NAME=FILE]... --work EMPTY_DIR \\
                     --out EMPTY_DIR [--packages NAME,NAME...] [--order table|reverse]
 
-Nothing is built or stripped here. The archive is one tools/mkdistribution made, so every byte, mode and owner
-a package carries is the image's own, as distribution-root placed it; a package and the image cannot disagree
+Nothing is built or stripped here. The archive is one the image build (mkdistribution) made, so every byte, mode and
+owner a package carries is the image's own, as distribution-root placed it; a package and the image cannot disagree
 except where the table says so:
 - a relocation: a path the package format reserves (boot) moves to the table's package path ({version} in it
   becomes VERSION);
