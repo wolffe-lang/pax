@@ -2,8 +2,9 @@
 # tests/mpx4-lobo — px25: lobo, the web server in wolf, unmodified, as
 # PAX processes serving this host (M-PX4). The lobo image is the session
 # image's kernel (kmain_session: the console, the network, pelt as pid
-# 1, quiet) with an initramfs of pelt, six boreutils (cat echo ls mkdir
-# rm sleep), kill (user/lobo/kill.c: pelt has no `kill`), lobo, and /srv
+# 1, quiet) with an initramfs of pelt, eight boreutils (cat echo ls mkdir
+# rm sleep id env, stripped as tools/distribution-root strips the image's),
+# kill (user/lobo/kill.c: pelt has no `kill`), lobo, and /srv
 # (user/lobo/srv: the page, a 300,000-byte file, a directory, the
 # configs; lobo's differential www). lobo is built by tools/mklobo from
 # its own tree at user/lobo.pin's trunk commit, and at its release
@@ -82,7 +83,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware is bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier is native, release or both" ;; esac
-need readelf python3
+need readelf python3 strip
 
 BORE="cat echo ls mkdir rm sleep id env" # px47: id, for serve-user; env, init (pelt b80d657 below)
 work=$PAX_BUILD/mpx4-lobo
@@ -120,7 +121,10 @@ if [ -z "$images" ]; then
         r=$work/root-$v l=$work/linux-$v
         mkdir -p "$r/bin" "$r/etc" "$l/bin"
         cp "$work/peltbin/pelt" "$r/bin/pelt" || why+=" no pelt;"
-        for u in $BORE; do cp "$work/bore/$u" "$r/bin/$u" || why+=" no $u;"; done
+        # Stripped, as tools/distribution-root strips them for the image: the initramfs lives in the BIOS
+        # guest's 256 MiB, and boreutils v0.1.1's eight unstripped copies are 143.9 MB of it (21.96 MB more
+        # than the trunk pin's), which left the load session's fork without frames (pax#664).
+        for u in $BORE; do strip -o "$r/bin/$u" "$work/bore/$u" || why+=" no $u;"; done
         cp "$work/kit/kill" "$r/bin/kill" || why+=" no kill;"
         cp "$lb/lobo" "$r/bin/lobo" || why+=" no lobo ($v);"
         printf 'root:x:0:0:root:/:/bin/pelt\n' > "$r/etc/passwd"
