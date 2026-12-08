@@ -272,7 +272,9 @@ archive into the base packages along `user/packages/base.tsv` and packs each wit
 each package to the archive. `pax-base`, a package with no files that requires the rest, is the one
 `tools/mkcomposed` installs into an empty root with pxg; it lays the skeleton no package owns (`boot`, `home`,
 `tmp`) and writes the root as an archive whose bytes depend only on the tree, and `tests/composed-equivalence`
-holds that root to the image path by path. Nothing is published: the packages these tools make are test fixtures until the
+holds that root to the image path by path, and to pxg: `pxg verify --unowned` walks the whole composed root and
+finds nothing that no package records and the allow-list `pax-base-files` ships (`/usr/share/pax/unowned-allowed`)
+does not name. Nothing is published: the packages these tools make are test fixtures until the
 production repository has its own.
 
 No production repository or package trust anchor is selected by the image. The installer suite and
