@@ -852,6 +852,7 @@ def pb13():
             f'default PAX 2-1 sha256 {k2} /boot/pax-2-1',
             f'previous PAX 1-1 sha256 {k1} /boot/pax',
             f'confirmed PAX 2-1 sha256 {k2}',
+            'trial none',
             f'efi BOOTX64.EFI sha256 {e}',
             f'bios limine-bios.sys sha256 {b}']
     got = s[1].splitlines()
