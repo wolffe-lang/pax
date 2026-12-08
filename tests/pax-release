@@ -24,7 +24,7 @@ def check(release, kernel, commit, epoch):
                       if line and not line.startswith('#') and '=' in line)
         keys = {'lupin': 'LUPIN_SRC_REV', 'wolf': 'WOLF_SRC_REV',
                 'boreutils': 'BORE_REV', 'busybox': 'BUSYBOX_VERSION',
-                'disktools': None}
+                'disktools': None, 'paxage-root': 'PAXAGE_ROOT_REV'}
         key = keys.get(pin.stem, pin.stem.upper() + '_REV')
         revision = values[key] if key else 'packages'
         assert rows.pop(pin.stem) == (revision, sha(pin.read_bytes())), 'release-' + pin.stem
