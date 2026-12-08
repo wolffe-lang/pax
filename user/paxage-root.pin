@@ -1,0 +1,23 @@
+# The package repository's trust root in the image: version 1 of the root
+# metadata of https://pkg.lupp.us/pax/, the file pxg bootstraps from
+# (`pxg init --pinned-root`). tools/distribution-root ships it in both
+# variants as /usr/share/paxage/pax.root.json, 0644, root's, refusing it
+# unless it is this pin's digest and size; tests/distribution holds the
+# image's copy to the pin independently.
+#
+# The bytes are user/paxage-root/PAXAGE_ROOT_REV, committed whole. The
+# fingerprint is of the exact file, signatures and whitespace included (it
+# has no final newline), so it is never reformatted. It is the file at
+# PAXAGE_ROOT_URL, whose sha256 and size paxage's docs/TRUST-ANCHOR.md
+# publishes apart from the repository it authenticates, with the root role's
+# three key ids and its threshold, 2 of 3. Nothing is fetched at build time.
+# Once a machine's pxg has initialised from this file, roots rotate one
+# version at a time from the repository and this copy is not read again. A
+# newer root in the image is a new file and a new revision here, never an
+# edit of these bytes. This one expires at PAXAGE_ROOT_EXPIRES.
+PAXAGE_ROOT_REPO=https://pkg.lupp.us/pax/
+PAXAGE_ROOT_REV=1.root.json
+PAXAGE_ROOT_URL=https://pkg.lupp.us/pax/metadata/1.root.json
+PAXAGE_ROOT_SHA256=c770e228533144c436ae8e5ee8d62de0a74f56c5bf9e7aade0259701b7b2b0f3
+PAXAGE_ROOT_BYTES=2305
+PAXAGE_ROOT_EXPIRES=2027-11-24T00:00:00Z
