@@ -26,6 +26,8 @@ extern "c" fn pax_halt() -> never
 extern "c" fn pax_ap_stop() -> never // px166: boot/isr.S
 extern "c" fn pax_cli() // px166: boot/isr.S, interrupts off
 extern "c" fn pax_rdtsc() -> u64
+extern "c" fn pax_outb(port: u16, value: u8) // B4: io.S, the reset control register
+extern "c" fn pax_triple_fault() // B4: io.S
 extern "c" let pax_panicking: *u64 // px166: boot/isr.S, the first panic's processor + 1
 extern "c" let pax_panic_said: *u64 // px166: boot/isr.S, the print token: 0 before the first's line, 1 free, 2 held
 extern "c" let pax_panic_again: *u64 // px166: boot/isr.S, the first panic's processor's entries again
@@ -47,13 +49,55 @@ pub fn kind_name(kind: int) -> str {
     "unknown"
 }
 
-/// Halt the CPU for good: interrupts off, `hlt`, forever (io.S).
+// B4: under the counted trial (`pax.trial=3` on the boot's command line, kmain_console's word) a
+// kernel that would halt for a fault (a panic, an exception, a stack overflow) restarts the machine
+// instead, so the trial's next attempt, or its rollback, comes without a person; the attempts file
+// and kernel/bootmark's count bound it. The trial's own bound and the test stops halt (`stop`).
+var trial_restart: u64 = 0
+
+/// B4: from here a fault restarts the machine (kmain_console, under `pax.trial=3`, within its bound).
+pub fn restart_on_panic() {
+    // # Safety: a scalar written by kmain at boot, read by a fault's end.
+    unsafe { trial_restart = 1 }
+}
+
+/// Halt the CPU for good: interrupts off, `hlt`, forever (io.S). B4: under the counted trial, the
+/// restart instead (`restart`).
 pub fn halt() -> never {
     screen.release() // px129: a write's held drawing, the panic's lines with it
     serial.drain() // px129: what COM1's transmit ring holds, before the halt
+    // # Safety: a scalar module var, written at boot.
+    if unsafe { trial_restart } == 1 {
+        restart()
+    }
     triage.halted() // px77d: in triage mode the band says where, then it halts
     // # Safety: io.S's `cli; hlt` loop; it never returns.
     unsafe { pax_halt() }
+}
+
+/// B4: the halt itself, never the trial's restart: the trial's own bound (kernel/bootmark's
+/// `trial_halt`) and the test stops (`pax.bootstop`).
+pub fn stop() -> never {
+    // # Safety: a scalar module var; the machine stops here.
+    unsafe { trial_restart = 0 }
+    halt()
+}
+
+/// B4: the trial's restart: one line, then the reset control register (port 0xCF9: 0x02 then 0x06),
+/// then a triple fault (kernel/power's last two ways, without its clock: a fault's end has none it
+/// can trust). The word is cleared first, so a fault inside this halts.
+fn restart() -> never {
+    // # Safety: a scalar module var; once.
+    unsafe { trial_restart = 0 }
+    log.line("panic: under pax.trial the machine restarts (the counted trial's next attempt)")
+    serial.drain()
+    // # Safety: io.S's OUT to the PC's reset control register, then its triple fault; then the halt.
+    unsafe {
+        pax_outb(0xcf9, 2)
+        pax_outb(0xcf9, 6)
+        pax_triple_fault()
+        pax_halt()
+    }
 }
 
 /// A fault the kernel itself detects, by name (px02: the frame
