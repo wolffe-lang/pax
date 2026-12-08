@@ -54,6 +54,10 @@ def run():
                      'pax-boot.d/logd', 'install/pax-upgrade/boot-hook', 'install/pax-upgrade/entry', 'pax-net'):
             put(source / 'user' / name)
         put(source / 'user/install/games.txt', b'')
+        # The package repository's trust root, the real pin and bytes: the assembler holds one to the other.
+        put(source / 'user/paxage-root.pin', (ROOT / 'user/paxage-root.pin').read_bytes())
+        for committed in (ROOT / 'user/paxage-root').iterdir():
+            put(source / 'user/paxage-root' / committed.name, committed.read_bytes())
         for name in ('installer/pax-install', 'installer/pax-upgrade', 'limine/limine', 'diskprobe/reboot',
                      'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'bootstatus/pax-boot-status',
                      'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
