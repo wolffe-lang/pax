@@ -1,10 +1,13 @@
 //! FAT32 from Microsoft FAT Specification, 30 August 2005, §§3-7.
-//! 512-byte sectors/clusters, two mirrored FATs, no deletion/overwrite.
+//! 512-byte sectors/clusters, two mirrored FATs; files replaced and removed
+//! in orders a power cut cannot make worse than lost clusters.
 //! paxfat [--offset BYTES] [--seed TEXT] mkfs IMAGE SIZE [LABEL]
 //! paxfat [--offset BYTES] mkdir IMAGE /PATH
 //! paxfat [--offset BYTES] copy IMAGE SOURCE /PATH
 //! paxfat [--offset BYTES] append IMAGE SOURCE /PATH
 //! paxfat [--offset BYTES] replace IMAGE SOURCE /PATH
+//! paxfat [--offset BYTES] remove IMAGE /PATH
+//! paxfat [--offset BYTES] free IMAGE
 //! paxfat [--offset BYTES] ls IMAGE [/PATH]
 //! paxfat [--offset BYTES] cat IMAGE /PATH
 //! px78: `append` adds SOURCE's bytes to the end of /PATH (made as `copy`
@@ -24,6 +27,16 @@
 //! A cut before the entry leaves the old file and a chain no entry
 //! names; after it, the new file and the old chain unfreed: lost
 //! clusters for fsck.fat, never a file of mixed bytes. Never a directory.
+//! pm28: `remove` takes /PATH away (pax-boot's sync, for a kernel its
+//! configuration no longer names): the short entry marked deleted first
+//! (§6.1, 0xE5) in its one sector, fsynced, then its long-name slots
+//! (§7), fsynced; only then the chain freed in both FATs and FSInfo's free
+//! count moved, fsynced. A cut before the entry leaves the file whole;
+//! after it, a chain no entry names (lost clusters for fsck.fat) and at
+//! worst long-name slots no entry claims, never an entry naming free
+//! clusters that a later copy could hand to another file. Never a
+//! directory. `free` prints `free BYTES CLUSTERS`, the clusters the FAT
+//! itself marks free (FSInfo's count is a hint, §5).
 
 use diskio
 use std.x.crypto.sha2
@@ -748,6 +761,66 @@ fn replace(mut v: Volume, path: str, source: str) -> () ! {
     }
 }
 
+/// pm28: /PATH taken away (see the module's header): the entry, then its
+/// long-name slots, then its chain.
+fn remove(mut v: Volume, path: str) -> () ! {invalid, io, not_found} {
+    let paths = components(path)?
+    if paths.len == 0 { return invalid }
+    let parent = lookup(v, paths[0..paths.len - 1])?
+    if parent.attr & 16 == 0 { return invalid }
+    var bytes = directory(v, parent.cluster)?
+    let name = paths[paths.len - 1]
+    var slot = -1
+    var cluster = 0
+    var size = 0
+    for e in entries(bytes)? {
+        let abase = oem_text(e.alias[0..8]).trim()
+        let aext = oem_text(e.alias[8..11]).trim()
+        let aname = if aext.len == 0 then abase else "{abase}.{aext}"
+        if e.name.lower() == name.lower() || aname.lower() == name.lower() {
+            if e.attr & 16 != 0 { return invalid }
+            slot = e.slot
+            cluster = e.cluster
+            size = e.size
+        }
+    }
+    if slot < 0 { return not_found }
+    let old = if cluster == 0 then List[int]() else chain(v, cluster)?
+    if old.len != (size + 511) / 512 { return invalid }
+    // Its long-name slots: the run just before it whose checksum is its alias's (§7).
+    let sum = checksum(bytes[slot * 32..slot * 32 + 11])
+    var first = slot
+    while first > 0 {
+        let at = (first - 1) * 32
+        if bytes[at + 11] as int != 15 || bytes[at] == 229 as byte || bytes[at + 13] as int != sum { break }
+        first -= 1
+    }
+    let dcs = chain(v, parent.cluster)?
+    // 1. The entry, in its one sector: the file is gone from here.
+    bytes[slot * 32] = 229 as byte
+    let k = slot * 32 / 512
+    diskio.write_at(v.fd, offset(v, dcs[k])?, bytes[k * 512..(k + 1) * 512])?
+    fs_sync(v.fd)?
+    // 2. Its long-name slots, each sector they touch written once.
+    if first < slot {
+        for s in first..slot { bytes[s * 32] = 229 as byte }
+        var written = Map[int, bool]()
+        for s in first..slot {
+            let ks = s * 32 / 512
+            if written[ks] else false { continue }
+            written[ks] = true
+            diskio.write_at(v.fd, offset(v, dcs[ks])?, bytes[ks * 512..(ks + 1) * 512])?
+        }
+        fs_sync(v.fd)?
+    }
+    // 3. The chain freed, FSInfo's count given back.
+    if old.len != 0 {
+        for c in old { diskio.put(mut v.fat, c * 4, 0, 4) }
+        save_part(v, old, 0 - old.len)?
+        fs_sync(v.fd)?
+    }
+}
+
 /// px78: the FAT sectors holding the entries of `touched` written to both
 /// FATs, and FSInfo's free count (when it holds one) less `taken`, its
 /// next free hint the cluster after the last one taken: `append`'s save,
@@ -802,12 +875,35 @@ fn run(args: List[str]) -> () ! {invalid, io, full, exists, not_found} {
             seed,
         )?
     }
-    if cmd != "mkdir" && cmd != "copy" && cmd != "append" && cmd != "replace" && cmd != "ls" && cmd != "cat" { return invalid }
-    if (cmd == "mkdir" || cmd == "cat") && i + 1 != args.len { return invalid }
+    if cmd != "mkdir" &&
+        cmd != "copy" &&
+        cmd != "append" &&
+        cmd != "replace" &&
+        cmd != "remove" &&
+        cmd != "free" &&
+        cmd != "ls" &&
+        cmd != "cat" {
+        return invalid
+    }
+    if (cmd == "mkdir" || cmd == "cat" || cmd == "remove") && i + 1 != args.len { return invalid }
     if (cmd == "copy" || cmd == "append" || cmd == "replace") && i + 2 != args.len { return invalid }
     if cmd == "ls" && i != args.len && i + 1 != args.len { return invalid }
-    var v = open_volume(image, base, cmd == "mkdir" || cmd == "copy" || cmd == "append" || cmd == "replace")?
+    if cmd == "free" && i != args.len { return invalid }
+    var v = open_volume(
+        image,
+        base,
+        cmd == "mkdir" || cmd == "copy" || cmd == "append" || cmd == "replace" || cmd == "remove",
+    )?
     defer fs_close(v.fd) else |_| {}
+    if cmd == "remove" { return remove(mut v, args[i])? }
+    if cmd == "free" {
+        var n = 0
+        for c in 2..v.clusters + 2 {
+            if diskio.le(v.fat, c * 4, 4)? & 268435455 == 0 { n += 1 }
+        }
+        print("free {n * 512} {n}")
+        return
+    }
     if cmd == "mkdir" {
         if i + 1 != args.len { return invalid }
         return add(mut v, args[i], "", true)?
