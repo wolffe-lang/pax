@@ -241,6 +241,7 @@ first program it prints how long its boot took and how much of that the console 
 | alpha | the service manager in wolf: `/bin/alpha` checks unit files (`alpha check`) and asks a running manager; the image ships no unit and starts nothing yet | `2aaf3f8b` (wolf 0.2.40) |
 | pxg | the package manager, `/bin/pxg`; transactions on qualified non-live ordered-ext3 roots, never live `/` | `1ee4cf54` (v0.2.1; its own wolf 0.2.40 pin) |
 | the root set | Mozilla's root store, as curl extracts it: `/etc/ssl/certs/ca-roots.der`, the roots den's HTTPS trusts | `cacert-2026-10-20` (`user/roots.pin`) |
+| pxg's trust root | the package repository's production root, `/usr/share/paxage/pax.root.json`: the file `pxg init --pinned-root` takes | `1.root.json`, `c770e228` (`user/paxage-root.pin`) |
 | yew | the editor, with embedded syntax definitions and themes | `cec65826` (wolf 0.2.36) |
 | sniff | the debugger in wolf, gdb's commands: `/bin/sniff` | `6dd382d4` (wolf 0.2.38) |
 | lope, aspen, lobo | the directory jumper, tree(1), the web server | `d65bb03c`, `096245c8`, `39788b86` |
@@ -267,9 +268,14 @@ ext2 preview roots remain refused with `unqualified-filesystem ext2-family (jour
 `/tmp` is tmpfs, not a suitable transaction root. This repin does not convert an existing ext2 installation
 to ext3; filesystem migration or reinstall is separate work.
 
-No production repository or package trust anchor is selected by the image. The installer suite and
-`tests/distribution-install` use a digest-pinned, public, **test-only** signed root at a fixed fixture clock;
-it is typed into test sessions, never shipped as a production anchor. Their profile-specific rows require
+Both images carry the package repository's production trust root, `/usr/share/paxage/pax.root.json` (0644,
+root's): version 1 of `https://pkg.lupp.us/pax/`'s root metadata, 2,305 bytes, sha256 `c770e228…b0f3`, the
+fingerprint paxage's `docs/TRUST-ANCHOR.md` publishes apart from the repository, expiring 2027-11-24. It is
+committed whole as `user/paxage-root/1.root.json` and pinned by `user/paxage-root.pin`; `tools/distribution-root`
+refuses it unless it is the pin's digest and size, and `tests/distribution` holds the image's copy to the pin.
+Nothing in the image reads it yet: it is the file `pxg init --pinned-root` takes, and the installer does not run
+`pxg init`. The installer suite and `tests/distribution-install` use a digest-pinned, public, **test-only** signed
+root at a fixed fixture clock; it is typed into test sessions, never shipped. Their profile-specific rows require
 successful initialization and state verification in a fresh synthetic directory on default ext3, and named
 ext2/live-root refusals without state creation on those refused roots.
 
