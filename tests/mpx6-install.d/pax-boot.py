@@ -75,6 +75,17 @@ root partition is an ext2 volume (paxext2 from DISKTOOLS) holding /etc/pm28-mark
   PBRK2 rescue-mount-FW  then typed on the serial port: `pax-rescue mount` mounts /dev/vda2 read-write at
                    /mnt/target, the mark reads back, `pax-rescue umount` unmounts it, `pxg version` runs
 
+With --trial KERNEL TEST-KERNEL LIMINE_DIR FIRMWARE..., the counted trial's rows (B4): 1-1 is KERNEL (a shipped
+build), 2-1 TEST-KERNEL (tools/build-kernel --test-words of the same tree), and the entries' command line carries
+`pax.panicat=root` (put in pax-boot's state after the adoption, so both entries have it: the shipped 1-1 names it and
+ignores it, the test 2-1 panics once its root is mounted). The root partition is an ext3 volume (paxext2 --journal)
+of the rows' root directory after the 1-1 to 2-1 sync, with /bin/paxfat, /bin/paxgpt and /etc/pax-run
+(`pax-boot status`: a boot that reaches its first program says so and ends):
+  BT1 trial-bound-FW  with no key: 2-1 panics at root at most three times, then the machine runs 1-1 (its kernel
+                   line, then pax-boot's status line) and the partition's default entry is PAX 1-1. Red when the
+                   panic stops the machine at its first attempt (a panic halts), or when 2-1 boots more than three
+                   times (the bound gone)
+
 Exit 0 when every row held, 1 otherwise. WORK keeps rows.txt and each row's files.
 """
 from pathlib import Path
@@ -147,12 +158,12 @@ def fat(*args):
     return must([DISKTOOLS / 'paxfat', '--offset', ESP_START, *args])
 
 
-def make_disk(d, img, seed, kernel, efi, bios):
+def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB):
     """The disk pax-install makes (user/install/execute.lu's actions), the root partition left empty: the rows'
     root is a directory (`--root`)."""
-    last = (ROOT_START + ROOT_MIB * MIB) // 512 - 1
+    last = (ROOT_START + root_mib * MIB) // 512 - 1
     with open(img, 'wb') as f:
-        f.truncate(ROOT_START + ROOT_MIB * MIB + MIB)
+        f.truncate(ROOT_START + root_mib * MIB + MIB)
     must([DISKTOOLS / 'paxgpt', '--seed', seed, img, '1:esp:4096:135167:esp', f'2:linux:135168:{last}:root',
           '3:bios:2048:4095:bios'])
     fat('--seed', seed, 'mkfs', img, ESP_BYTES)
@@ -1354,10 +1365,107 @@ def boot_rows(elf, limine, legs, cpio=None):
             rescue_rows(d, fw, img, k2)
 
 
+# --- the counted trial (B4) ---------------------------------------------------------------------------------------
+
+TRIAL_ROOT_MIB = 64
+STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
+
+
+def trial_rows(k1_path, k2_path, limine, legs):
+    k1, k2 = k1_path.read_bytes(), k2_path.read_bytes()
+    efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
+    for fw in legs:
+        name = f'BT1 trial-bound-{fw}'
+        d = WORK / f'BT-{fw}'
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+        img = d / 'disk.img'
+        uuid = make_disk(d, img, f'pm28-BT-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB)
+        must([limine / 'limine', 'bios-install', img, '3'])
+        tools = d / 'tools'
+        tools.mkdir()
+        for tl in ('paxgpt', 'paxfat'):
+            shutil.copy(DISKTOOLS / tl, tools / tl)
+        root = Root(d / 'root')
+        root.commit('1-1', k1, efi, bios)
+        root.install_pax_boot()
+        cmdline = d / 'cmdline'
+        cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+        r1 = boot_action(root, img, tools, cmdline)
+        state = root.path / 'var/lib/pax-boot/state'
+        if r1 is None or r1[0] or not state.is_file():
+            row(name, False, why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state')
+            continue
+        lines = state.read_text().splitlines()
+        state.write_text(''.join((x + ' pax.panicat=root' if x.startswith('cmdline ') else x) + '\n' for x in lines))
+        root.commit('2-1', k2, efi, bios)
+        r2 = boot_action(root, img, tools, cmdline)
+        conf = Esp(img).read('/boot/limine/limine.conf')
+        if r2 is None or r2[0] or conf is None or b'pax.panicat=root' not in conf:
+            row(name, False, why_action(r2) if r2 is None or r2[0] else 'the 2-1 sync wrote no pax.panicat=root')
+            continue
+        for tl in ('paxgpt', 'paxfat'):
+            root.put(f'bin/{tl}', (DISKTOOLS / tl).read_bytes(), 0o755)
+        root.put('etc/pax-run', b'/usr/lib/pax-boot/pax-boot status\n')
+        must([DISKTOOLS / 'paxext2', '--from', root.path, '--label', 'pax-root', '--seed', f'pm28-BT-{fw}',
+              '--journal', '1024', '--offset', ROOT_START, TRIAL_ROOT_MIB * MIB, img])
+        bd = d / 'BT1'
+        bd.mkdir()
+        m = Machine(bd, fw, img)
+        why = ''
+        try:
+            why = watch_trial(m, k1, k2)
+        finally:
+            m.quit()
+        if not why:
+            first = entry_fields(Esp(img).read('/boot/limine/limine.conf').decode(), 'PAX ')
+            if first is None or first['title'] != 'PAX 1-1':
+                why = f'1-1 ran, but the partition\'s default entry is {first and first["title"]}'
+        row(name, not why, why or f'2-1 panicked at root and the machine came back on 1-1 within three attempts, '
+            f'its default entry PAX 1-1, on {fw.upper()}')
+
+
+def watch_trial(m, k1, k2):
+    """'' when 2-1 panicked at most three times and then 1-1 booted to its first program; else why not."""
+    s1, s2 = sha(k1), sha(k2)
+    t0 = time.monotonic()
+    quiet_since, seen = time.monotonic(), 0
+    while time.monotonic() - t0 < 900 and m.p.poll() is None:
+        text = m.text()
+        shas = [x.group(1) for x in KERNEL_LINE.finditer(text)]
+        if len(shas) != seen:
+            seen, quiet_since = len(shas), time.monotonic()
+        tries = shas.index(s1) if s1 in shas else shas.count(s2)
+        if tries > 3:
+            return f'trial-bound: 2-1 booted {tries} times and the machine never came back on 1-1'
+        if s1 in shas:
+            after = text[text.rfind(f'sha256 {s1}'):]
+            if STATUS_LINE.search(after):
+                if shas.index(s1) == 0:
+                    return 'trial-bound: 1-1 booted first: the trial kernel 2-1 was not the default'
+                return ''
+        if shas and text.count('testwords: pax.panicat=root') == 0 and time.monotonic() - quiet_since > 240:
+            return 'the planted panic never fired: 2-1 did not reach root (' + ' | '.join(text.strip().splitlines()[-3:]) + ')'
+        if text.count('testwords: pax.panicat=root') >= 1 and time.monotonic() - quiet_since > 120:
+            return (f'trial-bound: 2-1 panicked at root on attempt {shas.count(s2)} and the machine stopped there; 1-1 '
+                    'never booted (' + ' | '.join(text.strip().splitlines()[-2:]) + ')')
+        time.sleep(2)
+    return 'no verdict within 900 s: ' + ' | '.join(m.text().strip().splitlines()[-3:])
+
+
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
+    if len(sys.argv) > 4 and sys.argv[4] == '--trial':
+        try:
+            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), sys.argv[8:])
+        except Exception as e:  # a harness error is a red row by name, never a pass
+            row('BT', False, f'harness: {type(e).__name__}: {e}')
+        (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
+        say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
+        return 1 if bad else 0
     if len(sys.argv) > 4 and sys.argv[4] == '--boot':
         legs, cpio = sys.argv[7:], None
         if len(legs) >= 2 and legs[0] == '--rescue':
