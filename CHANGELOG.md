@@ -26,6 +26,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   `tests/mpx6-install --only pax-boot` (PB0-PB19) and the boot rows PBK1-PBK2 in its ci phase;
   `tests/mpx6-disktools`' FAT rows hold `remove` and `free` against mtools and fsck.fat. docs/BOOT.md, "The boot
   partition kept by pax-boot".
+- **A rescue entry on the boot partition.** With the `pax-rescue` package on the root, `pax-boot sync` adds `PAX rescue
+  VERSION` after the kernels: the default kernel with the rescue archive as its module and no `root=`, so nothing of
+  the installed disk is mounted. `tools/mkrescue` builds the archive (pelt, a boreutils subset, `fsck.ext2`, `pxg` at
+  `user/pxg.pin`, `paxfat`, `paxgpt` and the new `pax-rescue`, whose banner names the disk and the repair's steps and
+  whose `mount` and `umount` put the root at `/mnt/target` for `pxg rescue`). Two kernels and the archive must leave 8
+  MiB of the partition free. Rows: PBR1-PBR4, PRT1-PRT2, PRS1-PRS2 and the boot rows PBRK1-PBRK2 in
+  `tests/mpx6-install`. docs/BOOT.md, "The rescue entry".
 
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
