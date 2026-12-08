@@ -4052,3 +4052,1113 @@ pub fn wx_recover(dev: u64, now: u64) -> u64 {
     }
     unmount(m, now)
 }
+
+// --- X2a: the extent writer behind the test entry (notes/ext4-writer.md) ------------------------------
+//
+// W1's test entry again (`wx_open` first): only the white-box test kernel kmain_journal_wx calls
+// `wx_write` and `wx_truncate` (tests/mpx6-ext2's seam row allows it by name), so an `ext4` mount stays
+// read-only to every other caller. Each step is one admitted operation of kernel/journal's (`x_plan_*`,
+// `x_admit`, `x_modify`, `x_free`, `x_finish`), planned whole from reads before anything changes: its
+// plan names every block it may change (the inode's table block, the tree's path, the blocks it makes,
+// their bitmaps, descriptor block and superblock). A file's data block is written after its step,
+// through the cache: never journalled (data=ordered, written before the commit that names it). 4 KiB
+// extent volumes only (`wx_open`'s limit). No time in the inode is moved.
+
+const X_INIT_MAX: u64 = 32768 // the most blocks an initialized extent maps (ee_len past it: uninitialized)
+const XW_RUN: u64 = 128 // free blocks a new extent's first block wants from it, when it can have them
+const XW_CUT: u64 = 64 // extents one truncation step frees at most
+const XW_GROUPS: u64 = 48 // groups a truncation step's extents free in at most (its tree blocks may add more)
+const XW_AGAIN: u64 = 1 // a step that split an uninitialized extent before the block: walk again
+const XW_DONE: u64 = 2 // a truncation with nothing left past its size
+
+// The call's frame (a page of its own, given back when the call ends), in 32-bit words:
+const XW_L: u64 = 0 // the path, level l (0 the root, in the inode) at XW_L + l * 32: its block (0 the
+// root), its entries, its eh_max, the entry taken (at the leaf: the anchor)
+const XW_F: u64 = 256 // the leaf: what the block is (0 unmapped, 1 in an initialized extent, 2 in an
+// uninitialized one), the anchor, the depth; from XW_F + 16, three entries (the anchor's left, the
+// anchor, its right), 24 bytes each: present, first block, length, physical block, uninitialized
+const XW_N: u64 = 512 // the blocks the step makes for the tree: how many, then each
+const XW_Q: u64 = 576 // the step's data block when it takes one
+const XW_R: u64 = 1024 // the runs a truncation step frees (its extents', then the tree blocks it empties):
+// how many, then (first, length) each
+const XW_G: u64 = 2048 // the groups those runs are in: how many, then each
+const XW_E: u64 = 3584 // the entry being inserted (12 bytes)
+
+fn xw_lv(p: u64, l: u64, w: u64) -> u64 {
+    r32(p + XW_L + l * 32 + w * 4)
+}
+
+fn put_xw_lv(p: u64, l: u64, w: u64, x: u64) {
+    w32(p + XW_L + l * 32 + w * 4, x)
+}
+
+/// The walk's entry `slot` (0 the anchor's left, 1 the anchor, 2 its right), field `f` (0 present, 1 its
+/// first block, 2 its length, 3 its physical block, 4 uninitialized).
+fn xw_snap(p: u64, slot: u64, f: u64) -> u64 {
+    r32(p + XW_F + 16 + slot * 24 + f * 4)
+}
+
+fn xw_ent(node: u64, i: u64) -> u64 {
+    node + 12 + i * 12
+}
+
+fn xw_len(e: u64) -> u64 {
+    let raw = r16(e + 4)
+    if raw > X_INIT_MAX { raw - X_INIT_MAX } else { raw }
+}
+
+fn xw_un(e: u64) -> bool {
+    r16(e + 4) > X_INIT_MAX
+}
+
+/// A leaf entry: logical blocks [s, s + len) at physical block `pl`, uninitialized when `un`.
+fn xw_set(e: u64, s: u64, len: u64, pl: u64, un: bool) {
+    w32(e, s)
+    w16(e + 4, if un { len + X_INIT_MAX } else { len })
+    w16(e + 6, 0)
+    w32(e + 8, pl)
+}
+
+/// An index entry: key `k`, child block `c`.
+fn xw_idx(e: u64, k: u64, c: u64) {
+    w32(e, k)
+    w32(e + 4, c)
+    w16(e + 8, 0)
+    w16(e + 10, 0)
+}
+
+fn xw_copy(dst: u64, src: u64) {
+    w32(dst, r32(src))
+    w32(dst + 4, r32(src + 4))
+    w32(dst + 8, r32(src + 8))
+}
+
+/// Entries [from, n) of `node` one place on (room for one at `from`).
+fn xw_shift(node: u64, from: u64, n: u64) {
+    var i = n
+    while i > from {
+        xw_copy(xw_ent(node, i), xw_ent(node, i - 1))
+        i -= 1
+    }
+}
+
+/// Entry `at` of `node`'s n taken out, the ones after it one place back.
+fn xw_unshift(node: u64, at: u64, n: u64) {
+    var i = at
+    while i + 1 < n {
+        xw_copy(xw_ent(node, i), xw_ent(node, i + 1))
+        i += 1
+    }
+    w16(node + 2, n - 1)
+}
+
+fn xw_first(a: u64, b: u64) -> u64 {
+    if a != 0 { a } else { b }
+}
+
+/// Damage the writer met, said as the read path says it (`xbad`): -EUCLEAN.
+fn xw_bad(v: u64, ino: u64, what: str, n: u64) -> u64 {
+    let _b = xbad(v, ino, what, n)
+    neg(EUCLEAN)
+}
+
+/// Leaf entry `i` of `node` (n entries) kept in the walk's slot `slot`, absent past the ends.
+fn xw_keep(p: u64, slot: u64, node: u64, n: u64, i: u64) {
+    let at = p + XW_F + 16 + slot * 24
+    if i >= n {
+        w32(at, 0)
+        return
+    }
+    let e = xw_ent(node, i)
+    w32(at, 1)
+    w32(at + 4, r32(e))
+    w32(at + 8, xw_len(e))
+    w32(at + 12, r32(e + 8))
+    w32(at + 16, if xw_un(e) { 1 } else { 0 })
+}
+
+/// The path to logical block `f` of inode `ino` (a regular file with EXTENTS_FL) into the frame `p`:
+/// each level's block, entries, eh_max and the entry taken (the last whose key is at most `f`, else
+/// the first); at the leaf, what `f` is and the entries beside it. Each node is checked whole before its
+/// child is read, as `xmap` checks it. 0; -EINVAL (no such file), -EUCLEAN (damage), -EIO (a read).
+fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
+    let a = inode(v, ino)
+    if a == 0 {
+        return neg(EIO)
+    }
+    if r16(a + I_MODE) & S_IFMT != S_IFREG || r32(a + I_FLAGS) & EXTENTS_FL == 0 {
+        return neg(EINVAL)
+    }
+    let first = vw(v, V_FIRST)
+    let blocks = vw(v, V_BLOCKS)
+    let jnl = vw(v, V_JNL) != 0
+    var node = a + I_BLOCK
+    var cap: u64 = 4
+    var want: u64 = BAD
+    var blk: u64 = 0
+    var l: u64 = 0
+    while l <= 5 {
+        let n = r16(node + 2)
+        let mx = r16(node + 4)
+        let depth = r16(node + 6)
+        if r16(node) != EH_MAGIC || mx > cap || mx + 2 < cap || n > mx {
+            return xw_bad(v, ino, "the writer met an extent node whose header is wrong, logical block", f)
+        }
+        if depth > 5 || (want != BAD && depth != want) {
+            return xw_bad(v, ino, "the writer met an extent node whose depth is not one under its parent's, logical block", f)
+        }
+        if l == 0 {
+            w32(p + XW_F + 8, depth)
+        }
+        put_xw_lv(p, l, 0, blk)
+        put_xw_lv(p, l, 1, n)
+        put_xw_lv(p, l, 2, mx)
+        if depth == 0 {
+            var hit: u64 = 0
+            var at = n
+            var end: u64 = 0
+            var i: u64 = 0
+            while i < n {
+                let e = xw_ent(node, i)
+                let s = r32(e)
+                let len = xw_len(e)
+                let pl = r32(e + 8)
+                if len == 0 || r16(e + 6) != 0 || pl < first || pl + len > blocks || (i > 0 && s < end) {
+                    return xw_bad(v, ino, "the writer met an extent that is empty, out of order or outside the volume, logical block", s)
+                }
+                if meta(v, pl, len) || (jnl && journal.holds(v, pl, len)) {
+                    return xw_bad(v, ino, "the writer met an extent on the volume's metadata or journal, logical block", s)
+                }
+                if hit == 0 && at == n {
+                    if f >= s && f < s + len {
+                        hit = if xw_un(e) { 2 } else { 1 }
+                        at = i
+                    } else if s > f {
+                        at = i
+                    }
+                }
+                end = s + len
+                i += 1
+            }
+            put_xw_lv(p, l, 3, at)
+            w32(p + XW_F, hit)
+            w32(p + XW_F + 4, at)
+            xw_keep(p, 0, node, n, if at > 0 { at - 1 } else { n })
+            xw_keep(p, 1, node, n, at)
+            xw_keep(p, 2, node, n, at + 1)
+            return 0
+        }
+        if n == 0 {
+            return xw_bad(v, ino, "the writer met an index node with no entries, logical block", f)
+        }
+        var pick: u64 = 0
+        var prevk: u64 = 0
+        var i: u64 = 0
+        while i < n {
+            let e = xw_ent(node, i)
+            let k = r32(e)
+            let c = r32(e + 4)
+            if r16(e + 8) != 0 || c < first || c >= blocks || meta(v, c, 1) || (jnl && journal.holds(v, c, 1)) || (i > 0 && k <= prevk) {
+                return xw_bad(v, ino, "the writer met an index entry out of order or whose child is outside the volume, key", k)
+            }
+            if k <= f {
+                pick = i
+            }
+            prevk = k
+            i += 1
+        }
+        put_xw_lv(p, l, 3, pick)
+        let child = r32(xw_ent(node, pick) + 4)
+        var j: u64 = 1
+        while j <= l {
+            if xw_lv(p, j, 0) == child {
+                return xw_bad(v, ino, "the writer met an extent tree path that meets a block twice, block", child)
+            }
+            j += 1
+        }
+        want = depth - 1
+        cap = (bs(v) - 12) / 12
+        blk = child
+        node = get(v, child)
+        if node == 0 {
+            return neg(EIO)
+        }
+        l += 1
+    }
+    xw_bad(v, ino, "the writer met an extent tree deeper than 5, logical block", f)
+}
+
+/// Whether block `b` is one the step has taken already (its data block or a tree block it makes).
+fn xw_chosen(p: u64, b: u64) -> bool {
+    if r32(p + XW_Q) == b {
+        return true
+    }
+    var i: u64 = 0
+    while i < r32(p + XW_N) {
+        if r32(p + XW_N + 4 + i * 4) == b {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// Whether block `b` is free to take: inside the volume and off its metadata and journal, clear in its
+/// group's bitmap and in kernel/journal's guard (not freed by the running transaction), and not the
+/// step's already.
+fn xw_free_at(v: u64, b: u64, p: u64) -> bool {
+    let first = vw(v, V_FIRST)
+    if b < first || b >= vw(v, V_BLOCKS) || meta(v, b, 1) || journal.holds(v, b, 1) || xw_chosen(p, b) {
+        return false
+    }
+    let g = (b - first) / vw(v, V_BPG)
+    let k = (b - first) % vw(v, V_BPG)
+    let a = get(v, gd_word(v, g, GD_BBITMAP))
+    if a == 0 {
+        return false
+    }
+    let gu = journal.guard(v, g)
+    let both = if gu != 0 { r8(a + k / 8) | r8(gu + k / 8) } else { r8(a + k / 8) }
+    both & (1 << (k % 8)) == 0
+}
+
+/// The first bit of group g's `n` from bit `from` whose block is free with `want` free blocks from it
+/// (all in the group), or n.
+fn xw_scan(v: u64, g: u64, from: u64, n: u64, want: u64, p: u64) -> u64 {
+    let gs = vw(v, V_FIRST) + g * vw(v, V_BPG)
+    let bm = gd_word(v, g, GD_BBITMAP)
+    let gu = journal.guard(v, g)
+    var k = from
+    while k < n {
+        let a = get(v, bm)
+        if a == 0 {
+            return n
+        }
+        let both = if gu != 0 { r8(a + k / 8) | r8(gu + k / 8) } else { r8(a + k / 8) }
+        if both == 0xff && k % 8 == 0 {
+            k += 8
+            continue
+        }
+        if both & (1 << (k % 8)) != 0 {
+            k += 1
+            continue
+        }
+        var j: u64 = 0
+        var ok = true
+        while ok && j < want {
+            if k + j >= n || !xw_free_at(v, gs + k + j, p) {
+                ok = false
+            } else {
+                j += 1
+            }
+        }
+        if ok {
+            return k
+        }
+        k += if j > 0 { j } else { 1 }
+    }
+    n
+}
+
+/// A free block at or after `goal`, round the volume: the first with `run` free blocks from it in its
+/// group when there is one, else the first free one. Its number, or 0 when the volume has none.
+fn xw_find(v: u64, goal: u64, run: u64, p: u64) -> u64 {
+    let first = vw(v, V_FIRST)
+    let bpg = vw(v, V_BPG)
+    let groups = vw(v, V_GROUPS)
+    let at = if goal >= first && goal < vw(v, V_BLOCKS) { goal } else { first }
+    var want = run
+    var pass: u64 = 0
+    while pass < 2 {
+        var g = (at - first) / bpg
+        var from = (at - first) % bpg
+        var tried: u64 = 0
+        while tried <= groups {
+            let n = group_blocks(v, g)
+            let k = xw_scan(v, g, from, n, want, p)
+            if k < n {
+                return first + g * bpg + k
+            }
+            g = (g + 1) % groups
+            from = 0
+            tried += 1
+        }
+        want = 1
+        pass += 1
+    }
+    0
+}
+
+/// Where a file's new extent looks first when it has no extent before the block: the allocation cursor,
+/// else its inode's group.
+fn xw_goal(v: u64, ino: u64) -> u64 {
+    let cur = vw(v, V_CURSOR)
+    if cur > vw(v, V_FIRST) && cur < vw(v, V_BLOCKS) {
+        return cur
+    }
+    vw(v, V_FIRST) + ((ino - 1) / vw(v, V_IPG)) * vw(v, V_BPG)
+}
+
+/// The blocks an entry put into the walk's leaf makes: one for each full node on the way up, and one
+/// more when the root is full too (it moves into a new block and the tree deepens).
+fn xw_need(p: u64, d: u64) -> u64 {
+    var need: u64 = 0
+    var l = d
+    while xw_lv(p, l, 1) >= xw_lv(p, l, 2) {
+        need += 1
+        if l == 0 {
+            return need
+        }
+        l -= 1
+    }
+    need
+}
+
+/// `need` blocks taken for the tree (after the step's data block `q`, else at the cursor) into XW_N.
+/// 0 or -ENOSPC.
+fn xw_tree_blocks(v: u64, ino: u64, need: u64, q: u64, p: u64) -> u64 {
+    w32(p + XW_N, 0)
+    var i: u64 = 0
+    while i < need {
+        let t = xw_find(v, if q != 0 { q + 1 } else { xw_goal(v, ino) }, 1, p)
+        if t == 0 {
+            put_vw(v, V_NOSPACE, 1)
+            return neg(ENOSPC)
+        }
+        w32(p + XW_N + 4 + i * 4, t)
+        w32(p + XW_N, i + 1)
+        i += 1
+    }
+    0
+}
+
+/// The step's keys for the file: its inode's table block and every tree block on the walk's path.
+fn xw_key_path(v: u64, ino: u64, p: u64) -> u64 {
+    let (itb, _o) = iloc(v, ino)
+    var r = wx_key(v, itb, 5, false)
+    let d = r32(p + XW_F + 8)
+    var l: u64 = 1
+    while l <= d {
+        r = xw_first(r, wx_key(v, xw_lv(p, l, 0), 6, false))
+        l += 1
+    }
+    r
+}
+
+/// The keys a block the step takes or frees needs: its group's bitmap and descriptor block, and the
+/// superblock's block.
+fn xw_key_map(v: u64, b: u64) -> u64 {
+    let g = (b - vw(v, V_FIRST)) / vw(v, V_BPG)
+    let r = wx_key(v, gd_word(v, g, GD_BBITMAP), 3, false)
+    xw_first(r, xw_first(wx_key(v, gd_block(v, g), 2, false), wx_key(v, vw(v, V_SBBLK), 1, false)))
+}
+
+/// The step's tree blocks keyed as new blocks, with their bitmaps.
+fn xw_key_new(v: u64, p: u64) -> u64 {
+    var r: u64 = 0
+    var i: u64 = 0
+    while i < r32(p + XW_N) {
+        let t = r32(p + XW_N + 4 + i * 4)
+        r = xw_first(r, xw_first(wx_key(v, t, 6, true), xw_key_map(v, t)))
+        i += 1
+    }
+    r
+}
+
+/// Inode `ino`'s bytes for the operation of token `tok` (its table block changed), 0 when the journal
+/// aborted.
+fn xw_inode(v: u64, tok: u64, ino: u64) -> u64 {
+    let (itb, o) = iloc(v, ino)
+    let a = journal.x_modify(v, tok, itb)
+    if a == 0 { 0 } else { a + o }
+}
+
+/// Level l's node for the operation of token `tok` to change (the root: the inode's i_block), 0 when the
+/// journal aborted.
+fn xw_node(v: u64, tok: u64, ino: u64, p: u64, l: u64) -> u64 {
+    if l == 0 {
+        let a = xw_inode(v, tok, ino)
+        return if a == 0 { 0 } else { a + I_BLOCK }
+    }
+    journal.x_modify(v, tok, xw_lv(p, l, 0))
+}
+
+/// Group g's free-block count and the superblock's moved by one (`up`: a block freed). 0 or -EIO.
+fn xw_count(v: u64, tok: u64, g: u64, up: bool) -> u64 {
+    let ga = journal.x_modify(v, tok, gd_block(v, g))
+    if ga == 0 {
+        return neg(EIO)
+    }
+    let c = ga + (g * GD_SIZE) % bs(v) + GD_FREE_BLOCKS
+    let n = r16(c)
+    w16(c, if up { n + 1 } else if n > 0 { n - 1 } else { 0 })
+    let sa = journal.x_modify(v, tok, vw(v, V_SBBLK))
+    if sa == 0 {
+        return neg(EIO)
+    }
+    let s = sa + vw(v, V_SBOFF) + SB_FREE_BLOCKS
+    let m = r32(s)
+    w32(s, if up { m + 1 } else if m > 0 { m - 1 } else { 0 })
+    0
+}
+
+/// Block `b` taken by the operation of token `tok`: its bit set, the counts moved. 0, or -EIO (the
+/// journal aborted, or the bit already set: damage, counted).
+fn xw_take(v: u64, tok: u64, b: u64) -> u64 {
+    let first = vw(v, V_FIRST)
+    let g = (b - first) / vw(v, V_BPG)
+    let k = (b - first) % vw(v, V_BPG)
+    let a = journal.x_modify(v, tok, gd_word(v, g, GD_BBITMAP))
+    if a == 0 {
+        return neg(EIO)
+    }
+    let bits = r8(a + k / 8)
+    if bits & (1 << (k % 8)) != 0 {
+        corrupt(v, "the writer took a block its bitmap has set:", b)
+        return neg(EIO)
+    }
+    w8(a + k / 8, bits | (1 << (k % 8)))
+    bump(v, V_BALLOC)
+    put_vw(v, V_CURSOR, b + 1)
+    xw_count(v, tok, g, false)
+}
+
+/// Block `b` freed by the operation of token `tok`: kept from reuse until the commit and revoked when it
+/// was logged (kernel/journal's `x_free`), then its bit cleared and the counts moved. 0 or -errno; a block
+/// found free already is counted and left.
+fn xw_give(v: u64, tok: u64, b: u64) -> u64 {
+    let first = vw(v, V_FIRST)
+    let g = (b - first) / vw(v, V_BPG)
+    let k = (b - first) % vw(v, V_BPG)
+    let bm = gd_word(v, g, GD_BBITMAP)
+    let r = journal.x_free(v, tok, b, g, k)
+    if r != 0 {
+        return r
+    }
+    let a = journal.x_modify(v, tok, bm)
+    if a == 0 {
+        return neg(EIO)
+    }
+    let bits = r8(a + k / 8)
+    if bits & (1 << (k % 8)) == 0 {
+        corrupt(v, "the writer freed a block that was free:", b)
+        return 0
+    }
+    w8(a + k / 8, bits & !(1 << (k % 8)))
+    bump(v, V_BFREE)
+    xw_count(v, tok, g, true)
+}
+
+/// A tree block a truncation left with no entry freed, as any block is (`xw_give`).
+fn xw_give_node(v: u64, tok: u64, b: u64) -> u64 {
+    xw_give(v, tok, b)
+}
+
+/// The inode at `a`: its size `n` bytes.
+fn xw_set_size(a: u64, n: u64) {
+    w32(a + I_SIZE, n & 0xffffffff)
+    w32(a + I_SIZE_HIGH, n >> 32)
+}
+
+/// The inode at `a`: `n` blocks of `bsz` bytes more in its i_blocks (`up`), or fewer.
+fn xw_iblocks(a: u64, n: u64, bsz: u64, up: bool) {
+    let c = r32(a + I_BLOCKS)
+    let d = n * (bsz / 512)
+    w32(a + I_BLOCKS, if up { c + d } else if c >= d { c - d } else { 0 })
+}
+
+/// Node at level `l` (its address `node`) has a new first key: its parents' keys follow it, up to the
+/// first parent it is not the first entry of. 0 or -EIO.
+fn xw_fixkeys(v: u64, tok: u64, ino: u64, p: u64, l: u64, node: u64) -> u64 {
+    let k = r32(xw_ent(node, 0))
+    var j = l
+    while j > 0 {
+        let up = xw_node(v, tok, ino, p, j - 1)
+        if up == 0 {
+            return neg(EIO)
+        }
+        let at = xw_lv(p, j - 1, 3)
+        w32(xw_ent(up, at), k)
+        if at != 0 {
+            return 0
+        }
+        j -= 1
+    }
+    0
+}
+
+/// The entry at XW_E put into the walk's leaf at its anchor. A full node on the way splits at that
+/// place into the step's next new block (the entries from there on move; an entry past the last goes
+/// alone into the new block), and its parent gets the new block's entry after its own; a full root
+/// moves into a new block whole and becomes one index entry over it (the tree one deeper). 0 or -EIO.
+fn xw_insert(v: u64, tok: u64, ino: u64, p: u64) -> u64 {
+    let d = r32(p + XW_F + 8)
+    let room = (bs(v) - 12) / 12
+    var l = d
+    var pos = xw_lv(p, d, 3)
+    var used: u64 = 0
+    while used <= r32(p + XW_N) {
+        let node = xw_node(v, tok, ino, p, l)
+        if node == 0 {
+            return neg(EIO)
+        }
+        let n = r16(node + 2)
+        if n < r16(node + 4) {
+            xw_shift(node, pos, n)
+            xw_copy(xw_ent(node, pos), p + XW_E)
+            w16(node + 2, n + 1)
+            return if pos == 0 && l > 0 { xw_fixkeys(v, tok, ino, p, l, node) } else { 0 }
+        }
+        if used == r32(p + XW_N) {
+            return neg(EIO)
+        }
+        let nb = r32(p + XW_N + 4 + used * 4)
+        used += 1
+        let nn = journal.x_modify(v, tok, nb)
+        if nn == 0 {
+            return neg(EIO)
+        }
+        w16(nn, EH_MAGIC)
+        w16(nn + 4, room)
+        w16(nn + 6, r16(node + 6))
+        w32(nn + 8, 0)
+        if l == 0 {
+            copy_bytes(xw_ent(nn, 0), xw_ent(node, 0), n * 12)
+            xw_shift(nn, pos, n)
+            xw_copy(xw_ent(nn, pos), p + XW_E)
+            w16(nn + 2, n + 1)
+            w16(node + 6, r16(node + 6) + 1)
+            w16(node + 2, 1)
+            xw_idx(xw_ent(node, 0), r32(xw_ent(nn, 0)), nb)
+            return 0
+        }
+        let m = n - pos
+        if m == 0 {
+            xw_copy(xw_ent(nn, 0), p + XW_E)
+            w16(nn + 2, 1)
+        } else {
+            copy_bytes(xw_ent(nn, 0), xw_ent(node, pos), m * 12)
+            w16(nn + 2, m)
+            xw_copy(xw_ent(node, pos), p + XW_E)
+            w16(node + 2, pos + 1)
+            if pos == 0 {
+                let r = xw_fixkeys(v, tok, ino, p, l, node)
+                if r != 0 {
+                    return r
+                }
+            }
+        }
+        xw_idx(p + XW_E, r32(xw_ent(nn, 0)), nb)
+        l -= 1
+        pos = xw_lv(p, l, 3) + 1
+    }
+    neg(EIO)
+}
+
+/// The step's plan admitted: its token, or the refusal (-errno), with nothing changed.
+fn xw_admit(v: u64, r: u64, now: u64) -> u64 {
+    if r != 0 {
+        return r
+    }
+    journal.x_admit(v, now)
+}
+
+/// Whether size `n` needs large_file where the volume lacks it (refused: -EFBIG).
+fn xw_large(v: u64, n: u64) -> bool {
+    n >= 0x80000000 && vw(v, V_FR) & RO_LARGE_FILE == 0
+}
+
+/// Unmapped block `f` of inode `ino` (the walk in `p`) made and written with `fill`: the extent before it
+/// grown when the block after its end is free (and it stays at or under 32768 blocks), else a new block
+/// near it in a new entry; the size raised to the block's end. 0 or -errno, nothing changed when refused.
+fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, now: u64, p: u64) -> u64 {
+    let d = r32(p + XW_F + 8)
+    w32(p + XW_N, 0)
+    w32(p + XW_Q, 0)
+    let left = xw_snap(p, 0, 0) != 0
+    let le = xw_snap(p, 0, 3) + xw_snap(p, 0, 2)
+    let grow = left && xw_snap(p, 0, 4) == 0 && xw_snap(p, 0, 1) + xw_snap(p, 0, 2) == f && xw_snap(p, 0, 2) < X_INIT_MAX && xw_free_at(v, le, p)
+    let q = if grow { le } else { xw_find(v, if left { le } else { xw_goal(v, ino) }, XW_RUN, p) }
+    if q == 0 {
+        put_vw(v, V_NOSPACE, 1)
+        return neg(ENOSPC)
+    }
+    w32(p + XW_Q, q)
+    let t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+    if t != 0 {
+        return t
+    }
+    let to = (f + 1) * bs(v)
+    let raise = size(v, ino) < to
+    if raise && xw_large(v, to) {
+        return neg(EFBIG)
+    }
+    journal.x_plan_reset(v)
+    let r = xw_first(xw_key_path(v, ino, p), xw_first(xw_key_map(v, q), xw_key_new(v, p)))
+    let tok = xw_admit(v, r, now)
+    if failed(tok) {
+        return tok
+    }
+    let made = r32(p + XW_N)
+    var e = xw_take(v, tok, q)
+    var i: u64 = 0
+    while e == 0 && i < made {
+        e = xw_take(v, tok, r32(p + XW_N + 4 + i * 4))
+        i += 1
+    }
+    if e == 0 && grow {
+        let leaf = xw_node(v, tok, ino, p, d)
+        if leaf == 0 {
+            e = neg(EIO)
+        } else {
+            let x = xw_ent(leaf, xw_lv(p, d, 3) - 1)
+            w16(x + 4, r16(x + 4) + 1)
+        }
+    } else if e == 0 {
+        xw_set(p + XW_E, f, 1, q, false)
+        e = xw_insert(v, tok, ino, p)
+    }
+    if e == 0 {
+        let a = xw_inode(v, tok, ino)
+        if a == 0 {
+            e = neg(EIO)
+        } else {
+            xw_iblocks(a, 1 + made, bs(v), true)
+            if raise {
+                xw_set_size(a, to)
+            }
+        }
+    }
+    let fin = journal.x_finish(v, tok)
+    if e != 0 {
+        return e
+    }
+    if fin != 0 {
+        return fin
+    }
+    xw_data(v, q, fill)
+}
+
+/// Block `f` inside an uninitialized extent (the walk's anchor in `p`) written with `fill`: the block
+/// made initialized (the extent before it grown over it when the two meet on the disk, else the one
+/// after it, else the extent split there), the size raised to its end. A block inside the extent first
+/// splits it before the block (one step, nothing written): XW_AGAIN, for the caller to walk again. 0 or
+/// -errno, nothing changed when refused.
+fn xw_convert(v: u64, ino: u64, f: u64, fill: u64, now: u64, p: u64) -> u64 {
+    let d = r32(p + XW_F + 8)
+    let at = xw_lv(p, d, 3)
+    let s = xw_snap(p, 1, 1)
+    let len = xw_snap(p, 1, 2)
+    let pl = xw_snap(p, 1, 3)
+    let u = f - s
+    let ljoin = u == 0 && xw_snap(p, 0, 0) != 0 && xw_snap(p, 0, 4) == 0 && xw_snap(p, 0, 1) + xw_snap(p, 0, 2) == s && xw_snap(p, 0, 3) + xw_snap(p, 0, 2) == pl && xw_snap(p, 0, 2) < X_INIT_MAX
+    let rjoin = u > 0 && u + 1 == len && xw_snap(p, 2, 0) != 0 && xw_snap(p, 2, 4) == 0 && xw_snap(p, 2, 1) == f + 1 && xw_snap(p, 2, 3) == pl + u + 1 && xw_snap(p, 2, 2) < X_INIT_MAX
+    // 1 the left extent takes the block, 2 the right one does, 3 the extent initialized whole, 4 the block
+    // split off it, 5 the extent split before the block
+    let kind: u64 = if u > 0 && u + 1 < len { 5 } else if ljoin { 1 } else if rjoin { 2 } else if len == 1 { 3 } else { 4 }
+    w32(p + XW_Q, 0)
+    let t = xw_tree_blocks(v, ino, if kind >= 4 { xw_need(p, d) } else { 0 }, 0, p)
+    if t != 0 {
+        return t
+    }
+    let to = (f + 1) * bs(v)
+    let raise = kind != 5 && size(v, ino) < to
+    if raise && xw_large(v, to) {
+        return neg(EFBIG)
+    }
+    journal.x_plan_reset(v)
+    let tok = xw_admit(v, xw_first(xw_key_path(v, ino, p), xw_key_new(v, p)), now)
+    if failed(tok) {
+        return tok
+    }
+    let made = r32(p + XW_N)
+    var e: u64 = 0
+    var i: u64 = 0
+    while e == 0 && i < made {
+        e = xw_take(v, tok, r32(p + XW_N + 4 + i * 4))
+        i += 1
+    }
+    let leaf = if e == 0 { xw_node(v, tok, ino, p, d) } else { 0 }
+    if e == 0 && leaf == 0 {
+        e = neg(EIO)
+    }
+    if e == 0 {
+        let x = xw_ent(leaf, at)
+        if kind == 1 {
+            let y = xw_ent(leaf, at - 1)
+            w16(y + 4, r16(y + 4) + 1)
+            if len == 1 {
+                xw_unshift(leaf, at, r16(leaf + 2))
+            } else {
+                xw_set(x, s + 1, len - 1, pl + 1, true)
+            }
+        } else if kind == 2 {
+            let y = xw_ent(leaf, at + 1)
+            xw_set(y, f, xw_len(y) + 1, r32(y + 8) - 1, false)
+            xw_set(x, s, len - 1, pl, true)
+        } else if kind == 3 {
+            xw_set(x, s, len, pl, false)
+        } else {
+            if kind == 5 {
+                xw_set(x, s, u, pl, true)
+                xw_set(p + XW_E, f, len - u, pl + u, true)
+            } else if u == 0 {
+                xw_set(x, s, 1, pl, false)
+                xw_set(p + XW_E, s + 1, len - 1, pl + 1, true)
+            } else {
+                xw_set(x, s, len - 1, pl, true)
+                xw_set(p + XW_E, f, 1, pl + u, false)
+            }
+            put_xw_lv(p, d, 3, at + 1)
+            e = xw_insert(v, tok, ino, p)
+        }
+    }
+    if e == 0 && (made != 0 || raise) {
+        let a = xw_inode(v, tok, ino)
+        if a == 0 {
+            e = neg(EIO)
+        } else {
+            xw_iblocks(a, made, bs(v), true)
+            if raise {
+                xw_set_size(a, to)
+            }
+        }
+    }
+    let fin = journal.x_finish(v, tok)
+    if e != 0 {
+        return e
+    }
+    if fin != 0 {
+        return fin
+    }
+    if kind == 5 {
+        return XW_AGAIN
+    }
+    xw_data(v, pl + u, fill)
+}
+
+/// Inode `ino`'s size set to `n` bytes, one step (its inode's table block alone). 0 or -errno.
+fn xw_size(v: u64, ino: u64, n: u64, now: u64) -> u64 {
+    if xw_large(v, n) {
+        return neg(EFBIG)
+    }
+    journal.x_plan_reset(v)
+    let (itb, _o) = iloc(v, ino)
+    let tok = xw_admit(v, wx_key(v, itb, 5, false), now)
+    if failed(tok) {
+        return tok
+    }
+    let a = xw_inode(v, tok, ino)
+    if a != 0 {
+        xw_set_size(a, n)
+    }
+    let fin = journal.x_finish(v, tok)
+    if a == 0 { neg(EIO) } else { fin }
+}
+
+/// File data block `blk` written whole with byte `fill`, through the cache: never journalled
+/// (data=ordered: written before the commit that names it). 0 or -EIO.
+fn xw_data(v: u64, blk: u64, fill: u64) -> u64 {
+    let a = block.fresh(vw(v, V_DEV), blk, bs(v))
+    if a == 0 {
+        return neg(EIO)
+    }
+    if fill & 0xff != 0 {
+        let word = (fill & 0xff) * 0x01010101
+        var k: u64 = 0
+        while k < bs(v) {
+            w32(a + k, word)
+            k += 4
+        }
+    }
+    ddirty(v, blk, a)
+}
+
+/// Block `f` of inode `ino` written with `fill`: mapped and initialized, only its data (the size raised
+/// first when it is short); else one admitted step, then its data. 0 or -errno.
+fn xw_block(v: u64, ino: u64, f: u64, fill: u64, now: u64, p: u64) -> u64 {
+    var tries: u64 = 0
+    while tries < 3 {
+        let w = xw_walk(v, ino, f, p)
+        if w != 0 {
+            return w
+        }
+        let hit = r32(p + XW_F)
+        if hit == 0 {
+            return xw_alloc(v, ino, f, fill, now, p)
+        }
+        if hit == 1 {
+            let to = (f + 1) * bs(v)
+            if size(v, ino) < to {
+                let r = xw_size(v, ino, to, now)
+                if r != 0 {
+                    return r
+                }
+            }
+            return xw_data(v, xw_snap(p, 1, 3) + (f - xw_snap(p, 1, 1)), fill)
+        }
+        let c = xw_convert(v, ino, f, fill, now, p)
+        if c != XW_AGAIN {
+            return c
+        }
+        tries += 1
+    }
+    neg(EIO)
+}
+
+/// Whether volume `v` and inode `ino` are the writer's to change: an `ext4` mount's 4 KiB volume, an
+/// inode inside it.
+fn xw_ok(v: u64, ino: u64) -> bool {
+    v < VOLS && vw(v, V_USED) != 0 && vw(v, V_EXT) != 0 && bs(v) == 4096 && ino != 0 && ino <= vw(v, V_INODES)
+}
+
+/// X2a: `n` whole blocks of extent file `ino` on volume `v` (opened by `wx_open`) from file block `fb`,
+/// each filled with byte `fill`, the size raised to their end. Each block is one admitted operation
+/// (none when it is mapped and initialized and the size already holds it), then its data. `now` is the
+/// time of a commit an admission makes between operations (kernel/journal's `x_admit`). 0 or -errno:
+/// -EINVAL (no such volume or file), -EFBIG (past 2^32 blocks, or 2 GiB without large_file), -ENOSPC,
+/// -EUCLEAN (a damaged tree, said), -ENOMEM, -EIO, or an admission's refusal as it came. The blocks
+/// before a failure stay written.
+pub fn wx_write(v: u64, ino: u64, fb: u64, n: u64, fill: u64, now: u64) -> u64 {
+    if !xw_ok(v, ino) {
+        return neg(EINVAL)
+    }
+    if fb + n > 0x100000000 {
+        return neg(EFBIG)
+    }
+    let pa = frame()
+    if pa == 0 {
+        return neg(ENOMEM)
+    }
+    let p = pa + frames.hhdm()
+    var r: u64 = 0
+    var k: u64 = 0
+    while r == 0 && k < n {
+        r = xw_block(v, ino, fb + k, fill, now, p)
+        k += 1
+    }
+    frames.free(pa)
+    r
+}
+
+/// The groups of blocks [b, b + n) (n at most a group) noted in XW_G: false, and nothing noted, when
+/// that would pass `most`.
+fn xw_note_groups(v: u64, p: u64, b: u64, n: u64, most: u64) -> bool {
+    let first = vw(v, V_FIRST)
+    let g1 = (b - first) / vw(v, V_BPG)
+    let g2 = (b + n - 1 - first) / vw(v, V_BPG)
+    var have1 = false
+    var have2 = g1 == g2
+    var i: u64 = 0
+    while i < r32(p + XW_G) {
+        let g = r32(p + XW_G + 4 + i * 4)
+        if g == g1 {
+            have1 = true
+        }
+        if g == g2 {
+            have2 = true
+        }
+        i += 1
+    }
+    let add = (if have1 { 0 } else { 1 }) + (if have2 { 0 } else { 1 })
+    let c = r32(p + XW_G)
+    if c + add > most {
+        return false
+    }
+    if !have1 {
+        w32(p + XW_G + 4 + c * 4, g1)
+    }
+    if !have2 {
+        w32(p + XW_G + 4 + (c + (if have1 { 0 } else { 1 })) * 4, g2)
+    }
+    w32(p + XW_G, c + add)
+    true
+}
+
+fn xw_note_run(p: u64, b: u64, n: u64) {
+    let c = r32(p + XW_R)
+    w32(p + XW_R + 4 + c * 8, b)
+    w32(p + XW_R + 8 + c * 8, n)
+    w32(p + XW_R, c + 1)
+}
+
+/// One truncation step on inode `ino`: the blocks from file block `keep` on freed from the last leaf
+/// (its last XW_CUT extents at most, in XW_GROUPS groups at most): extents past `keep` dropped, the one
+/// across it cut there. A leaf left with no extent is freed with each parent it leaves empty, and the
+/// root of an emptied tree is depth 0 again. 0 (a step made), XW_DONE (nothing past `keep`), or -errno.
+fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
+    let w = xw_walk(v, ino, 0xffffffff, p)
+    if w != 0 {
+        return w
+    }
+    let d = r32(p + XW_F + 8)
+    let n = xw_lv(p, d, 1)
+    w32(p + XW_R, 0)
+    w32(p + XW_G, 0)
+    var removed: u64 = 0
+    var cutlen: u64 = 0
+    var j = n
+    while j > 0 && removed < XW_CUT && cutlen == 0 {
+        let node = if d == 0 { inode(v, ino) } else { get(v, xw_lv(p, d, 0)) }
+        if node == 0 {
+            return neg(EIO)
+        }
+        let e = xw_ent(if d == 0 { node + I_BLOCK } else { node }, j - 1)
+        let s = r32(e)
+        let len = xw_len(e)
+        let pl = r32(e + 8)
+        if s + len <= keep {
+            break
+        }
+        let stay = if s >= keep { 0 } else { keep - s }
+        if !xw_note_groups(v, p, pl + stay, len - stay, XW_GROUPS) {
+            break
+        }
+        xw_note_run(p, pl + stay, len - stay)
+        if stay == 0 {
+            removed += 1
+        } else {
+            cutlen = stay
+        }
+        j -= 1
+    }
+    if r32(p + XW_R) == 0 {
+        return XW_DONE
+    }
+    let emptied = removed == n
+    let runs = r32(p + XW_R)
+    var top = d
+    if emptied && d > 0 {
+        let _a = xw_note_groups(v, p, xw_lv(p, d, 0), 1, journal.X_GROUPS)
+        xw_note_run(p, xw_lv(p, d, 0), 1)
+        top = d - 1
+        while top > 0 && xw_lv(p, top, 1) == 1 {
+            let _b = xw_note_groups(v, p, xw_lv(p, top, 0), 1, journal.X_GROUPS)
+            xw_note_run(p, xw_lv(p, top, 0), 1)
+            top -= 1
+        }
+    }
+    journal.x_plan_reset(v)
+    var r = xw_key_path(v, ino, p)
+    var i: u64 = 0
+    while i < r32(p + XW_G) {
+        let g = r32(p + XW_G + 4 + i * 4)
+        let bm = gd_word(v, g, GD_BBITMAP)
+        r = xw_first(r, xw_first(wx_key(v, bm, 3, false), journal.x_plan_group(v, g, bm)))
+        r = xw_first(r, xw_first(wx_key(v, gd_block(v, g), 2, false), wx_key(v, vw(v, V_SBBLK), 1, false)))
+        i += 1
+    }
+    i = 0
+    while i < r32(p + XW_R) {
+        r = xw_first(r, journal.x_plan_free(v, r32(p + XW_R + 4 + i * 8), r32(p + XW_R + 8 + i * 8)))
+        i += 1
+    }
+    let tok = xw_admit(v, r, now)
+    if failed(tok) {
+        return tok
+    }
+    var e: u64 = 0
+    var freed: u64 = 0
+    i = 0
+    while e == 0 && i < r32(p + XW_R) {
+        let b0 = r32(p + XW_R + 4 + i * 8)
+        var k: u64 = 0
+        while e == 0 && k < r32(p + XW_R + 8 + i * 8) {
+            e = if i < runs { xw_give(v, tok, b0 + k) } else { xw_give_node(v, tok, b0 + k) }
+            freed += 1
+            k += 1
+        }
+        i += 1
+    }
+    if e == 0 {
+        let node = xw_node(v, tok, ino, p, top)
+        if node == 0 {
+            e = neg(EIO)
+        } else if top < d {
+            w16(node + 2, r16(node + 2) - 1)
+            if top == 0 && r16(node + 2) == 0 {
+                w16(node + 6, 0)
+            }
+        } else {
+            let left = n - removed
+            if cutlen != 0 {
+                let x = xw_ent(node, left - 1)
+                xw_set(x, r32(x), cutlen, r32(x + 8), xw_un(x))
+            }
+            w16(node + 2, left)
+        }
+    }
+    if e == 0 {
+        let a = xw_inode(v, tok, ino)
+        if a == 0 {
+            e = neg(EIO)
+        } else {
+            xw_iblocks(a, freed, bs(v), false)
+        }
+    }
+    let fin = journal.x_finish(v, tok)
+    if e != 0 {
+        return e
+    }
+    fin
+}
+
+/// A partial last block's bytes past size `n` zeroed (data, through the cache) when it is mapped and
+/// initialized. 0 or -errno.
+fn xw_tail(v: u64, ino: u64, n: u64) -> u64 {
+    let o = n % bs(v)
+    if o == 0 {
+        return 0
+    }
+    let blk = xmap(v, ino, n / bs(v))
+    if blk == BAD {
+        return neg(EIO)
+    }
+    if blk == 0 {
+        return 0
+    }
+    let a = get(v, blk)
+    if a == 0 {
+        return neg(EIO)
+    }
+    zero_bytes(a + o, bs(v) - o)
+    ddirty(v, blk, a)
+}
+
+/// X2a: extent file `ino` on volume `v` (opened by `wx_open`) cut to `n` bytes: a partial last block's
+/// bytes past `n` zeroed; every block from the next whole block on freed, in steps from the last leaf
+/// (each one admitted operation); then the size set (raised, when `n` is past it, with nothing made).
+/// `now` as `wx_write`'s. 0 or -errno as `wx_write`'s; the blocks freed before a failure stay freed.
+pub fn wx_truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
+    if !xw_ok(v, ino) {
+        return neg(EINVAL)
+    }
+    if xw_large(v, n) {
+        return neg(EFBIG)
+    }
+    let pa = frame()
+    if pa == 0 {
+        return neg(ENOMEM)
+    }
+    let p = pa + frames.hhdm()
+    var r = xw_walk(v, ino, 0, p)
+    let cur = size(v, ino)
+    if r == 0 && n <= cur {
+        r = xw_tail(v, ino, n)
+        let keep = (n + bs(v) - 1) / bs(v)
+        var steps: u64 = 0
+        while r == 0 && steps < 0x100000 {
+            let c = xw_cut(v, ino, keep, now, p)
+            if c == XW_DONE {
+                break
+            }
+            r = c
+            steps += 1
+        }
+    }
+    if r == 0 && n != cur {
+        r = xw_size(v, ino, n, now)
+    }
+    frames.free(pa)
+    r
+}
