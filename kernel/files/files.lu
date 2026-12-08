@@ -8312,7 +8312,8 @@ pub fn getdents(a: u64, pml4: u64, fd: u64, buf: u64, count: u64) -> u64 {
             // pid, the position after one naming the next pid (`root_at`), so
             // a listing walks the slots once an entry, not once for every
             // process before it
-            let (e, nx) = procfs.root_at(p - 2)
+            let e = procfs.child_at(rf(d), p - 2)
+            let nx = p - 1
             if e == procfs.NONE {
                 more = false
             } else {
