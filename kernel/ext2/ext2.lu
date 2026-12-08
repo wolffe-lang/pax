@@ -4551,7 +4551,8 @@ fn xw_give(v: u64, tok: u64, b: u64) -> u64 {
 
 /// A tree block a truncation left with no entry freed, as any block is (`xw_give`).
 fn xw_give_node(v: u64, tok: u64, b: u64) -> u64 {
-    xw_give(v, tok, b)
+    let first = vw(v, V_FIRST)
+    journal.x_free(v, tok, b, (b - first) / vw(v, V_BPG), (b - first) % vw(v, V_BPG))
 }
 
 /// The inode at `a`: its size `n` bytes.
