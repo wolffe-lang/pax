@@ -43,7 +43,7 @@ def table_packages(path):
     names = []
     for line in Path(path).read_text(encoding='utf-8').splitlines():
         f = line.split('\t')
-        if f[0] == 'package' and len(f) >= 5:
+        if f[0] == 'package' and len(f) >= 5 and f[2] == '-':
             names.append(f[1])
     return names
 
