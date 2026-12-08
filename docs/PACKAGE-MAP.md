@@ -57,6 +57,8 @@ For `release.cpio` (and likewise `dev.cpio`), assembly writes:
   `scent-fixtures` and base/live support files). The eight top-level wolf
   examples have their own explicitly carried owner, `pax-carried-wolf-samples`;
   the base's `bin/grep` link is attributed to `scent` with carried provenance.
+  The link-only `usr/bin/cc` is not carried: it is a built input (`tools/mkcc`)
+  that replaces the base payload's, placed with owner `lld` and input `cc`.
 - `release.package-counts.tsv`: path counts for each nonempty proposed owner.
   These are not installed package counts, solver closures or meta-packages.
 
