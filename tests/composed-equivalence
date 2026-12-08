@@ -360,7 +360,8 @@ def tree_issues(want_root, got_root, tag):
 
 def mkcomposed_module():
     """tools/mkcomposed loaded by path, for its write_archive."""
-    loader = importlib.machinery.SourceFileLoader('mkcomposed', str(MKCOMPOSED))
+    sys.dont_write_bytecode = True  # no tools/__pycache__ beside the tool it loads
+    loader =importlib.machinery.SourceFileLoader('mkcomposed', str(MKCOMPOSED))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
