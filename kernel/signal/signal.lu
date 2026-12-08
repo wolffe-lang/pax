@@ -343,7 +343,7 @@ fn name(sig: u64) -> str {
 /// mask (px14 kept one a process; a thread has its own).
 pub fn sigprocmask(how: u64, set: u64, oldset: u64, size: u64) -> u64 {
     if size != 8 { return NEG_EINVAL }
-    let (w, saved) = sched.mm_restart()
+    let (w, saved) = sched.mm_take(sched.self_slot())
     if w == 0 { return NEG_EINTR }
     let (result, mask, changed) = sigprocmask_held(how, set, oldset)
     if changed { sched.set_self_sigmask(mask) }
