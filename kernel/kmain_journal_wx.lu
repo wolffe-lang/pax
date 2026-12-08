@@ -14,8 +14,9 @@
 // form (the first commit of this file) was written against the base, which had no reservation: an
 // admission that admitted everything, a change that was a plain cache read joined to the running
 // transaction, a free that was `protect` and `freed`, no pins or tokens to ask about (said `na`). X2a's
-// writer is named there too (`ad_xwrite`, `ad_xtrunc`), its rows-first form written against a base with
-// no extent writer.
+// writer is named there too (`ad_xwrite`, `ad_xtrunc`): kernel/ext2's `wx_write` and `wx_truncate`. Their
+// rows-first form, written against a base with no extent writer, asked the read path's `wspan` for each
+// block and answered na for a truncation.
 use block
 use clock
 use ext2
@@ -1188,45 +1189,21 @@ fn cut_mode(cx: u64, d: u64, kind: u64) {
 
 // --- the extent writer's rows (WW, notes/ext4-writer.md) ---------------------------------------------
 //
-// A disk labelled wxE is the writer's: eleven empty extent files (inodes 12 to 21) and one holding an
+// A disk labelled wxE is the writer's: ten empty extent files (inodes 12 to 21) and one holding an
 // uninitialized range (22), made by ww.py with the pinned debugfs. The guest writes and truncates them
 // through the adapter, reads each back through the read path, prints a facts line a file (`WX ww-<file>
 // r=… size=… blocks=… flags=… readback=…`), closes the journal and lets the volume go; ww.py judges the
 // facts and the image.
 
-const EIO: u64 = 5
-const ENOSPC: u64 = 28
-
 /// X2a's writer: `n` whole blocks of inode `ino` from file block `fb`, each filled with `fill`, the size
-/// raised to their end; 0 or -errno. The rows-first form, against the base, which has no extent writer:
-/// each block asked of the read path's writer, `wspan`, whose answer for an extent inode is no block
-/// (-EIO, or -ENOSPC when the volume is full, as `full` says).
+/// raised to their end; 0 or -errno (kernel/ext2's `wx_write`, a between-operation commit at NOWNS).
 fn ad_xwrite(cx: u64, v: u64, d: u64, ino: u64, fb: u64, n: u64, fill: u64) -> u64 {
-    var k: u64 = 0
-    while k < n {
-        let (a, got, blk) = ext2.wspan(v, ino, (fb + k) * BS, BS)
-        if a == 0 || got != BS {
-            return if ext2.full(v) { neg(ENOSPC) } else { neg(EIO) }
-        }
-        var y: u64 = 0
-        while y < BS {
-            w8(a + y, fill)
-            y += 1
-        }
-        let w = ext2.wrote(v, blk, a)
-        if w != 0 {
-            return w
-        }
-        k += 1
-    }
-    0
+    ext2.wx_write(v, ino, fb, n, fill, NOWNS)
 }
 
-/// X2a's truncation: inode `ino` cut to `size` bytes; 0 or -errno. The rows-first form answers na: the
-/// base's `truncate` reads i_block as block pointers, so on an extent inode it would free the blocks the
-/// extent header's words name; it is not called.
+/// X2a's truncation: inode `ino` cut to `size` bytes; 0 or -errno (kernel/ext2's `wx_truncate`).
 fn ad_xtrunc(cx: u64, v: u64, ino: u64, size: u64) -> u64 {
-    NA
+    ext2.wx_truncate(v, ino, size, NOWNS)
 }
 
 /// `a` when it is an answer other than 0, else `b`: a file's first nonzero answer.
