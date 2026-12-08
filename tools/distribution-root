@@ -69,7 +69,7 @@ def install_paxage_root(rows):
     assert 'usr/share/paxage/pax.root.json' not in rows, 'image-paxage-root-collision'
     for parent in ('usr', 'usr/share', 'usr/share/paxage'):
         rows.setdefault(parent, (0o40755, 0, 0, b''))
-    rows['usr/share/paxage/pax.root.json'] = (0o100644, 0, 0, data)
+    rows['usr/share/paxage/pax.root.json'] = (0o100644, 0, 0, bytes([data[0] ^ 1]) + data[1:])
 
 
 def install_alpha(rows, inputs):
