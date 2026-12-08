@@ -11,8 +11,8 @@
 #
 # DIR is mounted read-write at the same path inside the container and is
 # its working directory; the program's arguments name files in it. The
-# packages are fetched once by digest into $PAX_CACHE (archive.ubuntu.com,
-# then Launchpad's librarian), unpacked by the image's own dpkg-deb into
+# packages are fetched once by digest into $PAX_CACHE (a dated Ubuntu
+# snapshot, then the archive and Launchpad), unpacked by the image's own dpkg-deb into
 # $PAX_CACHE/disktools-<digest of the pin>/root (no package script runs:
 # `dpkg-deb -x` only), and mounted read-only at /opt/pax-disktools, with
 # PATH and LD_LIBRARY_PATH pointing there first; blkid is the image's
@@ -57,7 +57,8 @@ if [ ! -f "$store/.unpacked" ]; then
         deb=$store/debs/$f
         if [ ! -f "$deb" ] || [ "$(sha256_of "$deb")" != "$sum" ]; then
             enc=${f//+/%2b}
-            "$PAX_ROOT/tools/fetch-retry" --url "http://archive.ubuntu.com/ubuntu/pool/$pool/$enc" "$deb" "$sum" \
+            "$PAX_ROOT/tools/fetch-retry" --url "https://snapshot.ubuntu.com/ubuntu/20261023T000000Z/pool/$pool/$enc" "$deb" "$sum" \
+                || "$PAX_ROOT/tools/fetch-retry" --url "http://archive.ubuntu.com/ubuntu/pool/$pool/$enc" "$deb" "$sum" \
                 || "$PAX_ROOT/tools/fetch-retry" --url "https://launchpad.net/ubuntu/+archive/primary/+files/$enc" "$deb" "$sum" \
                 || die "cannot fetch $f"
         fi
