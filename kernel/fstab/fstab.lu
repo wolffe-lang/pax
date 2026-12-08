@@ -393,7 +393,7 @@ pub fn trial_asked() -> bool {
 /// B4: this boot is the trial's last attempt and its disk is readable: the first program is the rollback.
 pub fn trial_rollback() -> bool {
     // # Safety: a scalar module var, written at boot with IF clear.
-    unsafe { trial_n } == TRIAL_MAX
+    unsafe { trial_n } == TRIAL_MAX + 1 // plant: the rollback never comes within the bound
 }
 
 /// B4: the attempts file says more boots began than the bound (CMOS did not count them): kmain halts.
