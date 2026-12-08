@@ -51,6 +51,13 @@ Rows, each PASS or FAIL by name:
                    limine.conf's last entry is PAX rescue 1-1, the default kernel's file with the archive copied to
                    /boot/pax-rescue-1-1.cpio as its module, command line `pax.rescue pax.kernel=…` and no `root=`
                    (the kernel keeps the archive as `/` and mounts no disk); `boot PAX 1-1 default, PAX rescue 1-1`
+  PBR2 rescue-follows  a kernel upgrade: the rescue entry boots the new default, its archive kept (no copy); a
+                   rescue upgrade: the new archive under a new name, the old one removed after the configuration
+  PBR3 budget      an archive that would leave under 8 MiB of the ESP free: esp-space, nothing written; a smaller
+                   one fits
+  PBR4 rescue-cut  the 1-1 to 2-1 sync that also brings rescue 2-1, cut before each of its paxfat calls: every file
+                   limine.conf names, kernels and the rescue module, is whole after each cut; the next sync ends
+                   at the full set
 
 With --boot, the boot rows instead, on each FIRMWARE (bios, uefi) under QEMU (KVM when /dev/kvm is there). The
 disk is made as above with Limine's own files (LIMINE_DIR: tools/fetch-limine's stage, `limine bios-install` run
@@ -999,6 +1006,122 @@ def pbr1():
         '`pax.rescue`, no root=; boot PAX 1-1 default, PAX rescue 1-1')
 
 
+def rescue_complete(c, archives):
+    """'' when limine.conf's rescue entry (if any) names a kernel file that is whole and a module whose bytes are
+    one of `archives`; else why not (names-missing-file, names-wrong-file)."""
+    e = entry_fields(c.conf(), 'PAX rescue')
+    if e is None:
+        return ''
+    esp = Esp(c.img)
+    k = esp.read(esp_path(e.get('path', '')))
+    m = esp.read(esp_path(e.get('module_path', '')))
+    if k is None:
+        return f'names-missing-file: the rescue entry names {e.get("path")}, absent'
+    if m is None:
+        return f'names-missing-file: the rescue entry names {e.get("module_path")}, absent'
+    if all(sha(m) != sha(a) for a in archives):
+        return f'names-wrong-file: {e.get("module_path")} is no rescue archive of this root'
+    return ''
+
+
+def pbr2():
+    name = 'PBR2 rescue-follows'
+    c = Case('PBR2')
+    a1, a2 = blob('pax-rescue 1-1', 3 << 20), blob('pax-rescue 2-1', (3 << 20) + 4096)
+    c.root.rescue('1-1', a1)
+    if ok_action(c, name) is None:
+        return
+    c.commit('2-1')
+    r = ok_action(c, name)
+    if r is None:
+        return
+    e = entry_fields(c.conf(), 'PAX rescue')
+    why = ''
+    if e is None or e.get('path') != 'boot():/boot/pax-2-1' or e.get('module_path') != 'boot():/boot/pax-rescue-1-1.cpio':
+        why = f'after the kernel upgrade the rescue entry is {e!r}, want 2-1\'s kernel with /boot/pax-rescue-1-1.cpio'
+    elif 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
+        why = f'the kernel upgrade said {r[1].strip()!r}'
+    if not why:
+        c.root.rescue('2-1', a2)
+        c.commit('2-1')
+        r = ok_action(c, name)
+        if r is None:
+            return
+        e = entry_fields(c.conf(), 'PAX rescue')
+        esp = Esp(c.img)
+        if e is None or e.get('module_path') != 'boot():/boot/pax-rescue-2-1.cpio' or e['title'] != 'PAX rescue 2-1':
+            why = f'after the rescue upgrade the rescue entry is {e!r}'
+        elif esp.read('/boot/pax-rescue-2-1.cpio') != a2:
+            why = '/boot/pax-rescue-2-1.cpio is not the new archive'
+        elif esp.find('/boot/pax-rescue-1-1.cpio') is not None:
+            why = 'the old archive /boot/pax-rescue-1-1.cpio is still on the ESP'
+        elif esp.problems():
+            why = 'the ESP: ' + '; '.join(esp.problems())
+        elif 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
+            why = f'the rescue upgrade said {r[1].strip()!r}'
+        else:
+            why = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
+                                    ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+    row(name, not why, why or 'the rescue entry boots the new default after a kernel upgrade (its archive kept); '
+        'a new archive under a new name, the old one removed')
+
+
+def pbr3():
+    name = 'PBR3 budget'
+    c = Case('PBR3')
+    esp = Esp(c.img)
+    free = esp.free() * esp.cb
+    big = blob('pax-rescue big', free - (6 << 20))       # would leave about 6 MiB, under the 8 MiB reserve
+    c.root.rescue('1-1', big)
+    ok, why = refused('PBR3', c, 'esp-space: need ')
+    if ok and '8 MiB reserve' not in why:
+        ok, why = False, f'the refusal does not name the reserve: {why}'
+    if ok:
+        c.root.rescue('1-1', blob('pax-rescue fits', free - (12 << 20)))
+        r = c.action()
+        if r is None or r[0] != 0:
+            ok, why = False, 'an archive leaving 12 MiB was refused: ' + why_action(r)
+    row(name, ok, why + '; an archive leaving 12 MiB fits' if ok else why)
+
+
+def pbr4():
+    name = 'PBR4 rescue-cut'
+    a1, a2 = blob('pax-rescue 1-1', 3 << 20), blob('pax-rescue 2-1', (3 << 20) + 4096)
+    reds, k, done = [], 0, False
+    while k < 64 and not done:
+        c = Case(f'PBR4-{k}')
+        c.root.rescue('1-1', a1)
+        if c.action() is None:
+            return row(name, False, 'no pax-boot to run (see PB2)')
+        c.root.rescue('2-1', a2)
+        c.commit('2-1')
+        c.cut_after(k)
+        r = c.action()
+        c.cut_after(None)
+        done = r is not None and r[0] == 0
+        why = named_complete(c) or rescue_complete(c, [a1, a2])
+        if why:
+            reds.append(f'cut {k}: {why}')
+        elif Esp(c.img).problems():
+            reds.append(f'cut {k}: the ESP: ' + '; '.join(Esp(c.img).problems()))
+        else:
+            r2 = c.action()
+            e = entry_fields(c.conf(), 'PAX rescue')
+            want = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
+                                     ('PAX 1-1 (previous kernel)', '/boot/pax', c.k['1-1'])])
+            if r2 is None or r2[0] != 0 or want or e is None or e.get('module_path') != 'boot():/boot/pax-rescue-2-1.cpio' \
+                    or Esp(c.img).find('/boot/pax-rescue-1-1.cpio') is not None:
+                reds.append(f'cut {k}: the next sync did not finish the set: '
+                            f'{why_action(r2) if r2 is None or r2[0] else want or e}')
+        k += 1
+    if not done:
+        reds.append('no sync ran whole within 64 paxfat calls')
+    if reds:
+        return row(name, False, reds[0] + (f' (and {len(reds) - 1} more)' if len(reds) > 1 else ''))
+    row(name, True, f'the sync with a new kernel and a new rescue archive cut before each of its {k - 1} paxfat '
+        'calls: every named file whole each time, and the next sync ended at the full set')
+
+
 # --- the boot rows ----------------------------------------------------------------------------------------------
 
 OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
@@ -1132,7 +1255,7 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pbr1):
+              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
