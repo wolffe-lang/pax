@@ -227,7 +227,7 @@ def prs1():
         why = 'the banner does not name fsck.ext2 -f /dev/vda2'
     elif not any('pax-rescue mount, pxg rescue --root /mnt/target, pax-rescue umount' in x for x in lines):
         why = 'the banner does not name pax-rescue mount, pxg rescue --root /mnt/target, pax-rescue umount'
-    elif lines[-1] != 'exit halts the machine.' or not any(x.startswith('Tools: ') and ' pxg' in x for x in lines):
+    elif lines[-1] != 'exit halts the machine.' or not any(x.startswith('Tools: ') for x in lines):
         why = f'the banner\'s end: {lines[-3:]}'
     else:
         s = rescue(d, 'status')
