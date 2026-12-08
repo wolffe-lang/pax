@@ -4723,7 +4723,7 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, now: u64, p: u64) -> u64 {
         if a == 0 {
             e = neg(EIO)
         } else {
-            xw_iblocks(a, 1 + made, bs(v), true)
+            xw_iblocks(a, 1, bs(v), true)
             if raise {
                 xw_set_size(a, to)
             }
