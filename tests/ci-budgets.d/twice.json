@@ -2822,6 +2822,10 @@
  ],
  "unmeasured": [
   {
+   "job": "base-packages",
+   "reason": "a new job with no hosted run yet: tools/mkpxg's two-checkout build took 37 s on two CPUs in a local record and the fixture rows take seconds, so its 30-minute cap is twice a run up to 15 minutes, the apt step included"
+  },
+  {
    "job": "mpx6-services",
    "reason": "a new job with no hosted run yet; its suite took 531 s on KVM in a local record (both tiers, both firmwares, the builds included), and its 60-minute cap is twice a TCG run up to 30 minutes"
   },

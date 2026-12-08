@@ -343,10 +343,15 @@ user/console/services.keys      mpx6-services
 # its rows at the image): its pin and builder reach the distribution's checks.
 user/ligature.pin               census mpx6-install
 tools/mkligature                census mpx6-install
-# pxg's source pin, builder and installed-ext2 reader/refusal rows.
-user/pxg.pin                    census mpx6-install
-tools/mkpxg                     census mpx6-install
+# pxg's source pin, builder and installed-ext2 reader/refusal rows; base-packages builds pxg at the pin
+# with tools/mkpxg before its rows.
+user/pxg.pin                    census mpx6-install base-packages
+tools/mkpxg                     census mpx6-install base-packages
 tests/mpx6-install.d/pxg*        census mpx6-install
+# The base packages: tools/mkpackage slices an image archive along the table under user/packages/ and
+# tests/base-packages holds each package to it; base-packages runs those rows on a fixture archive.
+tools/mkpackage                 base-packages
+user/packages/*                 base-packages
 user/console/trash.keys         mpx5-trash
 # px90: den on PAX: its pin, its builder and the typed session are
 # mpx5-den's (its extractor and rows, tests/mpx5-den.d/, by the
