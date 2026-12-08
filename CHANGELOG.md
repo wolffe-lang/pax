@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The composed base is wholly accounted for.** `tests/composed-equivalence` gains E4: on the composed root,
+  `pxg verify` and `pxg verify --unowned` both say `verify ok`, so every path is recorded by an installed package,
+  is pxg's own, or is named by the allow-list `pax-base-files` ships. The list gains `/boot`, the boot partition's
+  mount point, which no package may own; without it the walk reports `unowned boot`. Each path the walk reports is
+  printed as `E4 unowned PATH`.
+
 - **The skeleton, the unowned allow-list, and `pax-base`.** The base table gains the directories a composition
   makes and no package owns (`boot`, `home`, and `tmp` at 1777), and `pax-base`, a package with no files that
   requires the rest, so installing `pax-base` installs the base. `pax-base-files` now ships
