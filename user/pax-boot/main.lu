@@ -1105,6 +1105,17 @@ fn status(b: Boot) -> int {
         let v = if st.confirmed == d.sha then d.version else if st.confirmed == p.sha then p.version else "?"
         print("confirmed PAX {v} sha256 {short(st.confirmed)}")
     }
+    if st.trial == "-" {
+        print("trial none")
+    } else {
+        // B4: the attempts the kernel counted (its `1` bytes) of the three
+        var n = 0
+        let att = fs_read_text("{b.root}{ATTEMPTS}") else |_| ""
+        for c in att.bytes() { if (c as int) == 49 { n += 1 } }
+        let v = if st.trial == d.sha then d.version else "?"
+        print("trial PAX {v} sha256 {short(st.trial)}: {n} of 3 attempts begun")
+    }
+    if st.failed != "-" { print("failed sha256 {short(st.failed)}: rolled back") }
     let efi_note = if st.efi == root.efi then "" else ", the root's limine package has {short(root.efi)}: run sudo pax-boot sync"
     print("efi BOOTX64.EFI sha256 {short(st.efi)}{efi_note}")
     if root.bios.len != 0 && st.bios != root.bios {
