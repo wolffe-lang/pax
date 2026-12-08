@@ -68,17 +68,26 @@ boot alike and tell themselves apart). After the 1-1 to 2-1 sync:
   PBK2 previous-FW Down and Enter at Limine's menu (QEMU's sendkey, a person's keys): the line is 1-1's
 The root partition is left empty: each boot is read up to the kernel's identity line, then stopped.
 
+With --boot … --rescue CPIO (tools/mkrescue's archive, version 1-1), the root has the pax-rescue package too, the
+root partition is an ext2 volume (paxext2 from DISKTOOLS) holding /etc/pm28-mark, and:
+  PBRK1 rescue-FW  Down, Down and Enter: the kernel line is the default's (2-1), the archive's banner says
+                   nothing of a disk is mounted, and no mount it prints is an ext2, ext3 or ext4 volume
+  PBRK2 rescue-mount-FW  then typed on the serial port: `pax-rescue mount` mounts /dev/vda2 read-write at
+                   /mnt/target, the mark reads back, `pax-rescue umount` unmounts it, `pxg version` runs
+
 Exit 0 when every row held, 1 otherwise. WORK keeps rows.txt and each row's files.
 """
 from pathlib import Path
 import hashlib
 import os
 import re
+import select
 import shutil
 import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 PROG, WORK, DISKTOOLS = (Path(a).resolve() for a in sys.argv[1:4])
@@ -1132,11 +1141,22 @@ KERNEL_LINE = re.compile(r'^kernel: \S+ sha256 ([0-9a-f]{64}), \d+ bytes$', re.M
 class Machine:
     """One QEMU process booting one disk: its serial log, its monitor (tests/mpx6-bootlog.d's shape)."""
 
-    def __init__(self, d, fw, img):
+    def __init__(self, d, fw, img, typed=False):
         self.d = d
         self.serial, self.sock = d / 'serial.log', d / 'monitor.sock'
-        a = ['qemu-system-x86_64', '-machine', 'q35', '-m', '512', '-display', 'none', '-nic', 'none',
-             '-serial', f'file:{self.serial}', '-monitor', f'unix:{self.sock},server,nowait',
+        self.wfd = None
+        port = f'file:{self.serial}'
+        if typed:
+            # COM1 on two FIFOs (QEMU's pipe: BASE.in is the guest's input, BASE.out its output), the output
+            # copied to serial.log as it comes (tests/mpx5-init.d's console).
+            for n in ('com1.in', 'com1.out'):
+                os.mkfifo(d / n, 0o600)
+            self.rfd = os.open(d / 'com1.out', os.O_RDWR | os.O_NONBLOCK)
+            self.wfd = os.open(d / 'com1.in', os.O_RDWR)
+            port = f'pipe:{d / "com1"}'
+            threading.Thread(target=self.pump, daemon=True).start()
+        a = ['qemu-system-x86_64', '-machine', 'q35', '-m', '768', '-display', 'none', '-nic', 'none',
+             '-serial', port, '-monitor', f'unix:{self.sock},server,nowait',
              '-drive', f'file={img},if=none,id=d0,format=raw', '-device', 'virtio-blk-pci,drive=d0']
         if os.access('/dev/kvm', os.R_OK | os.W_OK):
             a += ['-enable-kvm', '-cpu', 'host']
@@ -1147,6 +1167,27 @@ class Machine:
         (d / 'qemu.args').write_text(' '.join(str(x) for x in a) + '\n')
         self.p = subprocess.Popen([str(x) for x in a], stdin=subprocess.DEVNULL,
                                   stdout=open(d / 'qemu.out', 'wb'), stderr=subprocess.STDOUT)
+
+    def pump(self):
+        with open(self.serial, 'ab') as log:
+            while self.wfd is not None:
+                try:
+                    r, _, _ = select.select([self.rfd], [], [], 0.2)
+                    data = os.read(self.rfd, 65536) if r else b''
+                except BlockingIOError:
+                    continue
+                except (OSError, ValueError):
+                    return
+                if data:
+                    log.write(data)
+                    log.flush()
+
+    def type(self, line):
+        """A line typed on COM1, a byte every 20 ms, then carriage return."""
+        time.sleep(0.3)
+        for ch in line.encode() + b'\r':
+            os.write(self.wfd, bytes([ch]))
+            time.sleep(0.02)
 
     def text(self):
         if not self.serial.exists():
@@ -1180,10 +1221,68 @@ class Machine:
             except (OSError, subprocess.TimeoutExpired):
                 self.p.kill()
                 self.p.wait()
+        if self.wfd is not None:
+            time.sleep(0.5)  # the pump's last read
+            fds, self.wfd = (self.wfd, self.rfd), None
+            for fd in fds:
+                os.close(fd)
         (self.d / 'serial.txt').write_text(self.text())
 
 
-def boot_rows(elf, limine, legs):
+def rescue_rows(d, fw, img, k2):
+    """PBRK1 and PBRK2: the rescue entry booted, then its session driven on the serial port."""
+    bd = d / 'PBRK'
+    bd.mkdir()
+    boot = d / 'PBRK.img'
+    shutil.copy(img, boot)
+    m = Machine(bd, fw, boot, typed=True)
+    one = two = ''
+    try:
+        if m.wait(r'PAX rescue 1-1', 120) is None:
+            one = 'Limine\'s menu (its PAX rescue 1-1 entry) never reached the serial port'
+        else:
+            for k in ('down', 'down', 'ret'):
+                m.hmp(f'sendkey {k}')
+            hit = m.wait(KERNEL_LINE.pattern, 240)
+            if hit is None:
+                one = 'no kernel identity line; the last lines: ' + ' | '.join(m.text().strip().splitlines()[-4:])
+            elif hit.group(1) != sha(k2):
+                one = f'the rescue entry booted sha256 {hit.group(1)[:16]}, the default 2-1 is {sha(k2)[:16]}'
+            elif m.wait(r'^exit halts the machine\.$', 120) is None:
+                one = 'no banner: the last lines: ' + ' | '.join(m.text().strip().splitlines()[-4:])
+            else:
+                text = m.text()
+                banner = text[text.find('PAX rescue 1-1: / is this archive'):]
+                mounts = [x for x in banner.splitlines() if x.startswith('mount: ')]
+                volumes = [x for x in mounts if len(x.split()) > 3 and x.split()[3] in ('ext2', 'ext3', 'ext4')]
+                if 'nothing of a disk is mounted' not in banner.splitlines():
+                    one = 'the banner does not say nothing of a disk is mounted'
+                elif not mounts or volumes:
+                    one = f'the banner\'s mounts: {volumes or "none printed"}'
+        if one:
+            two = 'PBRK1 did not reach the session'
+        else:
+            steps = (('pax-rescue mount', r'^pax-rescue: /dev/vda2 mounted read-write at /mnt/target'),
+                     ('cat /mnt/target/etc/pm28-mark', r'^pm28 rescue mark$'),
+                     ('pax-rescue umount', r'^pax-rescue: \S+ unmounted from /mnt/target$'),
+                     ('pxg version', r'^paxage \S+'))
+            for line, want in steps:
+                m.type(line)
+                if m.wait(want, 60) is None:
+                    two = f'`{line}` never printed {want}; the last lines: ' + \
+                        ' | '.join(m.text().strip().splitlines()[-3:])
+                    break
+            m.type('exit')
+    finally:
+        m.quit()
+        boot.unlink()
+    row(f'PBRK1 rescue-{fw}', not one, one or f'the rescue entry booted the default 2-1 (sha256 {sha(k2)[:16]}) '
+        f'with the archive as /: nothing of a disk mounted, no ext2/ext3/ext4 among the mounts, on {fw.upper()}')
+    row(f'PBRK2 rescue-mount-{fw}', not two, two or f'pax-rescue mount put /dev/vda2 read-write at /mnt/target, '
+        f'its mark read back, umount took it off, pxg ran: on {fw.upper()}')
+
+
+def boot_rows(elf, limine, legs, cpio=None):
     k1 = elf.read_bytes()
     k2 = k1 + b'\0' * 4088 + b'pm28 2-1'
     efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
@@ -1195,12 +1294,20 @@ def boot_rows(elf, limine, legs):
         img = d / 'disk.img'
         uuid = make_disk(d, img, f'pm28-PBK-{fw}', k1, efi, bios)
         must([limine / 'limine', 'bios-install', img, '3'])
+        if cpio is not None:
+            tree = d / 'root-tree'
+            (tree / 'etc').mkdir(parents=True)
+            (tree / 'etc/pm28-mark').write_text('pm28 rescue mark\n')
+            must([DISKTOOLS / 'paxext2', '--from', tree, '--label', 'pax-root', '--seed', f'pm28-PBRK-{fw}',
+                  '--offset', ROOT_START, ROOT_MIB * MIB, img])
         tools = d / 'tools'
         tools.mkdir()
         for t in ('paxgpt', 'paxfat'):
             shutil.copy(DISKTOOLS / t, tools / t)
         root = Root(d / 'root')
         root.commit('1-1', k1, efi, bios)
+        if cpio is not None:
+            root.rescue('1-1', cpio.read_bytes())
         root.install_pax_boot()
         cmdline = d / 'cmdline'
         cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
@@ -1211,6 +1318,9 @@ def boot_rows(elf, limine, legs):
             why = why_action(r1 if r1 is None or r1[0] else r2)
             row(f'PBK1 default-{fw}', False, why)
             row(f'PBK2 previous-{fw}', False, why)
+            if cpio is not None:
+                row(f'PBRK1 rescue-{fw}', False, why)
+                row(f'PBRK2 rescue-mount-{fw}', False, why)
             continue
         for name, keys, want, label in ((f'PBK1 default-{fw}', [], k2, '2-1'),
                                         (f'PBK2 previous-{fw}', ['down', 'ret'], k1, '1-1')):
@@ -1240,6 +1350,8 @@ def boot_rows(elf, limine, legs):
                 boot.unlink()
             row(name, not why, why or f'PAX {label} booted (kernel sha256 {sha(want)[:16]}) from pax-boot\'s '
                 f'{"default" if not keys else "previous-kernel"} entry on {fw.upper()}')
+        if cpio is not None:
+            rescue_rows(d, fw, img, k2)
 
 
 def main():
@@ -1247,8 +1359,11 @@ def main():
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
     if len(sys.argv) > 4 and sys.argv[4] == '--boot':
+        legs, cpio = sys.argv[7:], None
+        if len(legs) >= 2 and legs[0] == '--rescue':
+            legs, cpio = legs[2:], Path(sys.argv[8]).resolve()
         try:
-            boot_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), sys.argv[7:])
+            boot_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), legs, cpio)
         except Exception as e:  # a harness error is a red row by name, never a pass
             row('PBK', False, f'harness: {type(e).__name__}: {e}')
         (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
