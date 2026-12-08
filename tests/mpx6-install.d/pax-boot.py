@@ -1267,6 +1267,44 @@ def bt5_rollback():
         'by name; 3-1 offered under its own trial')
 
 
+def bt5_status():
+    """BT5 status-names-trial: `pax-boot status` names the kernel on trial and the attempts begun, `trial none` once
+    it is confirmed, and after a rollback the kernel that failed."""
+    name = 'BT5 status-names-trial'
+    c = Case('BT5d')
+    if ok_action(c, name) is None:
+        return
+    (c.root.path / 'var/log').mkdir(parents=True, exist_ok=True)
+    s0 = ok_action(c, name, 'status')
+    c.commit('2-1')
+    if s0 is None or ok_action(c, name) is None:
+        return
+    s2 = sha(c.k['2-1'])[:16]
+    s1 = ok_action(c, name, 'status')
+    (c.root.path / 'var/lib/pax-boot/attempts').write_bytes(b'11000000')
+    s3 = ok_action(c, name, 'status')
+    if s1 is None or s3 is None:
+        return
+    why = ''
+    if 'trial none' not in s0[1].splitlines():
+        why = f'before any kernel change status said {s0[1].strip()!r}, want a line trial none'
+    elif f'trial PAX 2-1 sha256 {s2}: 0 of 3 attempts begun' not in s1[1].splitlines():
+        why = f'with 2-1 on trial status said {s1[1].strip()!r}'
+    elif f'trial PAX 2-1 sha256 {s2}: 2 of 3 attempts begun' not in s3[1].splitlines():
+        why = f'after two attempts status said {s3[1].strip()!r}'
+    else:
+        if ok_action(c, name, 'rollback') is None:
+            return
+        s4 = ok_action(c, name, 'status')
+        if s4 is None:
+            return
+        lines = s4[1].splitlines()
+        if 'trial none' not in lines or f'failed sha256 {s2}: rolled back' not in lines:
+            why = f'after the rollback status said {s4[1].strip()!r}'
+    row(name, not why, why or 'status said trial none, then 2-1 on trial with 0 and 2 of 3 attempts begun, then '
+        'trial none and 2-1 rolled back')
+
+
 # --- the boot rows ----------------------------------------------------------------------------------------------
 
 OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
@@ -1603,7 +1641,7 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, bt5_trial, bt5_confirm, bt5_rollback):
+              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, bt5_trial, bt5_confirm, bt5_rollback, bt5_status):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass
