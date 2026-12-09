@@ -17,10 +17,12 @@ import copy,pathlib,re,sys
 # route 'sigprocmask': its own entry (signal.sigprocmask, proven first); route 'owncall': kernel/user's owncall_call.
 # sys: the tokens owncall_nr must hold for the call; call: the held work inside owncall_call; held: the function that
 # runs with the word held (never notifies, never hands off, called from nowhere else); out: the round has an output
-# canary an ended caller must leave untouched; notify: masks_changed after the word is given.
+# canary an ended caller must leave untouched; notify: masks_changed after the word is given. serve: the call kernel/user's
+# serve makes for a call it answers itself; binds: what the held work's arguments must then be, read through owncall_call's
+# parameters (PARAMS), so an argument passed in the wrong slot is red here and not only in a guest's output.
 TABLE=(
  dict(name='sigprocmask',nr=14,route='sigprocmask',out=True),
- dict(name='sigaltstack',nr=131,route='owncall',sys=('nr == SYS_SIGALTSTACK',),call='signal.sigaltstack(a3, r0, a1)',held='signal.sigaltstack',out=True,serve='owncall_call(nr, a0, a1, word(f, W_RSP), 0)'),
+ dict(name='sigaltstack',nr=131,route='owncall',sys=('nr == SYS_SIGALTSTACK',),call='signal.sigaltstack(a3, r0, a1)',held='signal.sigaltstack',out=True,serve='owncall_call(nr, a0, a1, word(f, W_RSP), 0)',binds=('word(f, W_RSP)','a0','a1')),
  dict(name='rt-sigaction',nr=13,route='owncall',sys=('nr == SYS_RT_SIGACTION',),call='signal.sigaction_held(r0, a1, a2, a3)',held='signal.sigaction_held',out=True,notify=True),
  dict(name='readlink',nr=89,route='owncall',sys=('nr == SYS_READLINK',),call='files.readlinkat(a, pml4, AT_FDCWD, r0, a1, a2)',held='files.readlinkat',out=True),
  dict(name='readlinkat',nr=267,route='owncall',sys=('nr == SYS_READLINKAT',),call='files.readlinkat(a, pml4, int32(r0), a1, a2, a3)',held='files.readlinkat',out=True),
@@ -57,6 +59,22 @@ def sigprocmask_why(b):
  for name,text in b.items():
   if 'sigprocmask_held(' in text and name not in ('signal.sigprocmask','signal.sigprocmask_held'):why.append('uncertified held caller '+name)
  return why
+
+PARAMS=('nr','r0','a1','a2','a3') # owncall_call's parameters, in order
+
+def call_args(s):
+ depth=0;out=[];cur=''
+ for ch in s[s.index('(')+1:]:
+  if ch==')' and depth==0:out.append(cur.strip());break
+  if ch==',' and depth==0:out.append(cur.strip());cur='';continue
+  depth+=(ch=='(')-(ch==')');cur+=ch
+ return [a for a in out if a]
+
+def binds_why(r):
+ serve=call_args(r['serve']);held=call_args(r['call'])
+ if len(serve)!=len(PARAMS):return ['serve passes '+str(len(serve))+' arguments to the entry for '+r['name']+', not '+str(len(PARAMS))]
+ env=dict(zip(PARAMS,serve));got=tuple(env.get(x,x) for x in held)
+ return [] if got==tuple(r['binds']) else [r['name']+"'s held work gets ("+', '.join(got)+') from serve, not ('+', '.join(r['binds'])+')']
 
 def callers(b,key):
  mod,name=key.split('.')
@@ -96,6 +114,7 @@ def owncall_why(b,table=TABLE):
   extra=callers(b,key)-allowed
   if extra:why.append('held work reached without the entry '+key+' from '+' '.join(sorted(extra)))
   if r.get('serve') and r['serve'] not in b['user.serve']:why.append('serve does not route '+r['name']+' through the entry')
+  if r.get('serve'):why+=binds_why(r) if r.get('binds') else ['serve routes '+r['name']+' with no argument binding']
  return why
 
 def preflight(b,table=TABLE):
@@ -172,6 +191,10 @@ def selftest():
  bad=copy.deepcopy(b);bad['other.caller']='sigprocmask_held(how,set,oldset)';assert preflight(bad,t);n+=1
  nt=[dict(ROW,notify=True)];assert any('never notified' in w for w in preflight(b,t[:1]+nt));n+=1
  assert not preflight(b,t[:1]),'sigprocmask alone';n+=1
+ g=dict(name='s',serve='owncall_call(nr, a0, a1, 0, word(f, W_RSP))',call='signal.sigaltstack(a3, r0, a1)',binds=('word(f, W_RSP)','a0','a1'))
+ assert not binds_why(g),binds_why(g);n+=1
+ for bad in (dict(g,serve='owncall_call(nr, a0, a1, word(f, W_RSP), 0)'),dict(g,serve='owncall_call(nr, a0, a1, 0)'),dict(g,call='signal.sigaltstack(a2, r0, a1)')):assert binds_why(bad),bad;n+=1
+ sb=dict(b,**{'user.serve':'owncall_call(nr, a0, a1, 0, word(f, W_RSP))'});assert any('no argument binding' in w for w in preflight(sb,t[:1]+[dict(ROW,serve='owncall_call(nr, a0, a1, 0, word(f, W_RSP))')]));n+=1
  l='\n'.join('const '+k+': u64 = '+str(v) for k,v in {'CPU_WORDS':167,'RS_WAIT_ACTIVE':56,'PER_PAGE':3,'PAGES':22}.items())+'\npub fn gap_restart() {\n restart_armed\n wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))\n gap(us)\n wr(own(c, RS_WAIT_ACTIVE), 0)\n}\npub fn restart_active(c:u64) -> u64 { 0 }\n'
  w='put_s(base, n, "mmrestart keys")\nlet key = lockled.restart_active(q)'
  assert not wait_why(l,w);n+=1
@@ -185,14 +208,14 @@ def selftest():
  for bad in (probe.replace('yield();','nap(1000000);'),probe.replace(good,''),probe+'if(!ex_pin(1)) exit_group(121);\n',probe+'sc(NR_KILL,child,SIGKILL,0);\n',probe.replace('{ "x", 9, 1,','{ "x", 10, 1,'),probe.replace('    { "x", 9, 1, f, g },\n','')):
   assert layout_why(bad,d,m,t);n+=1
  assert layout_why(probe,'',m,t) and layout_why(probe,d,'',t);n+=1
- print('PASS OWNCALL-SELFTEST: one table; sigprocmask and entry order, routing, closed held work and notification after release; per-key wait evidence; probe table bound to real boots; '+str(n)+' controls')
+ print('PASS OWNCALL-SELFTEST: one table; sigprocmask and entry order, routing, closed held work and notification after release; per-key wait evidence; probe table bound to real boots; the arguments serve passes bound through the entry to the held work; '+str(n)+' controls')
 
 if __name__=='__main__':
  cmd=sys.argv[1:2]
  if cmd==['--selftest']:selftest();sys.exit(0)
  root=pathlib.Path(sys.argv[2]);names=', '.join(r['name'] for r in TABLE)
  if cmd==['preflight']:
-  why=preflight(bodies(root));label='MM-OWNCALL-PREFLIGHT';ok='each of '+names+' takes and revalidates its caller word before any input, output or effect, resolves afresh after a wait, and releases before any notification'
+  why=preflight(bodies(root));label='MM-OWNCALL-PREFLIGHT';ok='each of '+names+' takes and revalidates its caller word before any input, output or effect, resolves afresh after a wait, and releases before any notification; the arguments serve passes reach the held work in their slots'
  elif cmd==['wait']:
   d=root/'tests/mpx6-smp.d';why=wait_why((d/'lockled.lu').read_text(),(d/'testwords.lu').read_text());label='OWNCALL-WAIT';ok='each processor inside the marked pre-effect retry gap shows its own call key; marker cleared; no new physical pages'
  elif cmd==['layout']:
