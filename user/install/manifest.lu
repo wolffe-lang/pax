@@ -134,10 +134,7 @@ fn release_commit(text: str) -> str {
 
 /// The image `base` holds (the live tree at "/"), as a manifest: every
 /// listed entry of its walk (snapshot.lu's, every file hashed), the
-/// generated paths marked. pax#707: every generated path has its row whether
-/// or not the walk listed it (an image's own medium carries no /etc/fstab,
-/// and /etc/pax-login is the installer's alone): `g`, digest `-`, until
-/// install_manifest records what configure_tree wrote.
+/// generated paths marked, /etc/pax-login among them.
 fn image_manifest(base: str, rows: List[Entry], source: str) -> Manifest {
     let at = if base == "/" then "" else base
     var m = Manifest {
@@ -149,6 +146,7 @@ fn image_manifest(base: str, rows: List[Entry], source: str) -> Manifest {
         rows: List[Row](),
         at: Map[str, int](),
     }
+    var login = false
     for e in rows {
         if !listed(e.path) { continue }
         var kind = "f"
@@ -165,13 +163,13 @@ fn image_manifest(base: str, rows: List[Entry], source: str) -> Manifest {
         } else if generated(e.path) {
             kind = "g"
         }
+        if e.path == "/etc/pax-login" { login = true }
         m.at[e.path] = m.rows.len
         (mut m.rows).push(Row { kind: kind, mode: e.meta[4] & 4095, uid: e.meta[6], gid: e.meta[7], size: size, digest: digest, path: e.path })
     }
-    for g in generated_paths() {
-        if (m.at[g] else -1) >= 0 { continue }
-        m.at[g] = m.rows.len
-        (mut m.rows).push(Row { kind: "g", mode: 420, uid: 0, gid: 0, size: 0, digest: "-", path: g })
+    if !login {
+        m.at["/etc/pax-login"] = m.rows.len
+        (mut m.rows).push(Row { kind: "g", mode: 420, uid: 0, gid: 0, size: 0, digest: "-", path: "/etc/pax-login" })
     }
     m
 }
