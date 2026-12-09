@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A Launchpad outage no longer turns the disk suites red** (pax#699). The fdisk and libfdisk1 that
+  `user/disktools.pin` names have left archive.ubuntu.com's pool, so every job that ran `tools/disktools` fetched
+  them from Launchpad alone, and on 2026-12-08 its outages stopped unrelated runs before any row ran. Every job that
+  reaches `tools/disktools` now restores `.pax-cache/disktools-*/debs` from a cache keyed on the pin's digest, so a
+  pin is fetched once and a new pin is a new key. Only the packages are cached, never their unpacked tree, and
+  `tools/disktools` still hashes each against the pin before it unpacks one. `tests/ci-caches.py`, in the plan job,
+  finds the jobs that reach the tool (through the scripts that call it) and holds each to the step.
+
 - **A suite for what memory costs a process** (`tests/mpx6-vm`). One freestanding probe (`user/elf/vmprobe.c`, no C
   library, so its counts are the kernel's alone) reads on PAX and on the host's Linux the free memory a fork's child
   and an exec'd image take at their start, what an anonymous mapping costs at the call and at its first touch, and
