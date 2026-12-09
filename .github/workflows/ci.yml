@@ -6357,7 +6357,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .pax-cache/disktools-*/debs
-          key: disktools-${{ hashFiles('user/disktools.pin') }}
+          key: disktools-debs
 
       - name: qemu, ovmf, clang, lld, binutils, gcc, e2fsprogs, mtools (apt)
         timeout-minutes: 25
