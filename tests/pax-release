@@ -24,7 +24,7 @@ def check(release, kernel, commit, epoch):
                       if line and not line.startswith('#') and '=' in line)
         keys = {'lupin': 'LUPIN_SRC_REV', 'wolf': 'WOLF_SRC_REV',
                 'boreutils': 'BORE_REV', 'busybox': 'BUSYBOX_VERSION',
-                'disktools': None}
+                'disktools': None, 'paxage-root': 'PAXAGE_ROOT_REV'}
         key = keys.get(pin.stem, pin.stem.upper() + '_REV')
         revision = values[key] if key else 'packages'
         assert rows.pop(pin.stem) == (revision, sha(pin.read_bytes())), 'release-' + pin.stem
@@ -179,5 +179,110 @@ with tempfile.TemporaryDirectory(prefix='alpha-image-') as tmp:
     else:
         raise AssertionError('image-alpha-collision-accepted')
     print('R7 PASS alpha digest, size, extra-input and image-collision refusals')
+
+# The package repository's trust root, in both variants: user/paxage-root.pin's file, committed whole,
+# as /usr/share/paxage/pax.root.json, 0644, root's. ANCHOR is the fingerprint and size paxage's
+# docs/TRUST-ANCHOR.md publishes for version 1 of https://pkg.lupp.us/pax/'s root, apart from the
+# repository; a newer root in the image changes the pin and this line together, on purpose.
+import json
+ANCHOR = ('c770e228533144c436ae8e5ee8d62de0a74f56c5bf9e7aade0259701b7b2b0f3', '2305')
+ROOT_PATH = 'usr/share/paxage/pax.root.json'
+
+
+def root_row(label, body):
+    try:
+        body()
+    except AssertionError as error:
+        print(f'FAIL {error}')
+        raise
+    print(label)
+
+
+def root_pin():
+    pin = ROOT / 'user/paxage-root.pin'
+    assert pin.is_file(), 'image-paxage-root-pin-missing'
+    return dict(line.split('=', 1) for line in pin.read_text().splitlines()
+                if line and not line.startswith('#') and '=' in line)
+
+
+def checker_rows(packed):  # tests/distribution's row shape: (newc fields, data), mode at 1, uid and gid at 2:4
+    return {name: ([0, mode, uid, gid], data) for name, (mode, uid, gid, data) in packed.items()}
+
+
+def refused(name, call, *args):
+    try:
+        call(*args)
+    except AssertionError as error:
+        assert str(error) == name, f'{name}: refused as {error}'
+    else:
+        raise AssertionError(name + '-accepted')
+
+
+def r8():
+    values = root_pin()
+    assert values.get('PAXAGE_ROOT_REPO') == 'https://pkg.lupp.us/pax/', 'image-paxage-root-repository'
+    rev = values.get('PAXAGE_ROOT_REV', '')
+    assert re.fullmatch(r'[1-9][0-9]*\.root\.json', rev), 'image-paxage-root-revision'
+    assert values.get('PAXAGE_ROOT_URL') == values['PAXAGE_ROOT_REPO'] + 'metadata/' + rev, 'image-paxage-root-url'
+    assert (values.get('PAXAGE_ROOT_SHA256'), values.get('PAXAGE_ROOT_BYTES')) == ANCHOR, 'image-paxage-root-anchor'
+    assert sorted(p.name for p in (ROOT / 'user/paxage-root').iterdir()) == [rev], 'image-paxage-root-extra'
+    data = (ROOT / 'user/paxage-root' / rev).read_bytes()
+    assert (sha(data), str(len(data))) == ANCHOR, 'image-paxage-root-file'
+    signed = json.loads(data)['signed']
+    assert signed['_type'] == 'root' and signed['version'] == int(rev.split('.')[0]), 'image-paxage-root-version'
+    assert signed['expires'] == values.get('PAXAGE_ROOT_EXPIRES'), 'image-paxage-root-expiry'
+
+
+def r9():
+    install = codec.get('install_paxage_root')
+    assert callable(install), 'image-paxage-root-installer-missing'
+    check = runpy.run_path(str(ROOT / 'tests/distribution'))['check_paxage_root']
+    data = (ROOT / 'user/paxage-root' / root_pin()['PAXAGE_ROOT_REV']).read_bytes()
+    rows = {'usr': (0o40755, 0, 0, b''), 'usr/share': (0o40755, 0, 0, b'')}
+    install(rows)
+    with tempfile.TemporaryDirectory(prefix='paxage-root-image-') as tmp:
+        path = Path(tmp) / 'fixture.cpio'
+        codec['write_cpio'](rows, path)
+        packed = codec['read_cpio'](path.read_bytes())
+    check(checker_rows(packed))  # the independent checker first, on the packed bytes
+    assert packed == {'usr': (0o40755, 0, 0, b''), 'usr/share': (0o40755, 0, 0, b''),
+                      'usr/share/paxage': (0o40755, 0, 0, b''),
+                      ROOT_PATH: (0o100644, 0, 0, data)}, 'image-paxage-root-installed'
+
+
+def r10():
+    install, real = codec['install_paxage_root'], codec['install_paxage_root'].__globals__['ROOT']
+    check = runpy.run_path(str(ROOT / 'tests/distribution'))['check_paxage_root']
+    rev = root_pin()['PAXAGE_ROOT_REV']
+    data = (ROOT / 'user/paxage-root' / rev).read_bytes()
+    with tempfile.TemporaryDirectory(prefix='paxage-root-refusals-') as tmp:
+        fixture = Path(tmp)
+        (fixture / 'user/paxage-root').mkdir(parents=True)
+        (fixture / 'user/paxage-root.pin').write_bytes((ROOT / 'user/paxage-root.pin').read_bytes())
+        install.__globals__['ROOT'] = fixture
+        try:
+            for label, changed in (('byte', bytes([data[0] ^ 1]) + data[1:]), ('size', data + b'\n')):
+                (fixture / 'user/paxage-root' / rev).write_bytes(changed)
+                refused('image-paxage-root-input-mismatch', install, {})
+        finally:
+            install.__globals__['ROOT'] = real
+    rows = {}
+    install(rows)
+    refused('image-paxage-root-collision', install, rows)
+    good = checker_rows(rows)
+    for name, change in (('image-paxage-root-missing', lambda r: r.pop(ROOT_PATH)),
+                         ('image-paxage-root-mode', lambda r: r.update({ROOT_PATH: ([0, 0o100600, 0, 0], data)})),
+                         ('image-paxage-root-mode', lambda r: r.update({ROOT_PATH: ([0, 0o100644, 1000, 1000], data)})),
+                         ('image-paxage-root-directory', lambda r: r.update({'usr/share/paxage': ([0, 0o40700, 0, 0], b'')})),
+                         ('image-paxage-root-digest', lambda r: r.update({ROOT_PATH: ([0, 0o100644, 0, 0], bytes([data[0] ^ 1]) + data[1:])})),
+                         ('image-paxage-root-digest', lambda r: r.update({ROOT_PATH: ([0, 0o100644, 0, 0], data[:-1])}))):
+        rows = dict(good)
+        change(rows)
+        refused(name, check, rows)
+
+
+root_row('R8 PASS paxage-root pin: the published anchor (sha256 and size), its URL, the committed bytes, version and expiry', r8)
+root_row('R9 PASS paxage-root packed as /usr/share/paxage/pax.root.json, 0644, root\'s, accepted by tests/distribution', r9)
+root_row('R10 PASS paxage-root refusals: changed or longer committed bytes, collision; in the image missing, mode, owner, directory, one byte changed, short', r10)
 
 runpy.run_path(str(ROOT / 'tests/mpx6-install.d/pxg-rows.py'))['selftest']()

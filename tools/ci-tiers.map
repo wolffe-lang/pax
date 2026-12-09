@@ -375,6 +375,12 @@ tools/install-burrow            mpx4-console-push census mpx6-install
 user/roots.pin                  mpx4-console-push census mpx6-install
 tools/mkroots                   mpx4-console-push
 user/ssh_known_hosts            mpx4-console-push census mpx6-install
+# The package repository's trust root: its pin and its committed bytes reach
+# the distribution's checks (tools/distribution-root ships it,
+# tests/distribution and tests/pax-release hold it to the pin), as the root
+# set's do.
+user/paxage-root.pin            census mpx6-install
+user/paxage-root/*              census mpx6-install
 tools/dns-fixture               mpx4-console-push
 tools/secret-scan               mpx4-console-push
 # px112: burrowd on PAX: its suite builds burrow (the pin, the builder, the
