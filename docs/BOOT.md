@@ -1316,9 +1316,10 @@ Under `pax.trial=3` the kernel counts each boot twice over:
 - once the root is mounted read-write, in the attempts file: the next `0` becomes `1` in place and is written through
   (the staged upgrade's way of counting, a second file).
 
-From the first count on, a fault that would halt the kernel (a panic, a processor exception, a stack overflow)
-restarts the machine instead, through the reset control register at port 0xCF9 and then a triple fault, so the next
-attempt comes without a person. The third attempt does not run `/etc/pax-run`: its one program is
+From the first count on, a fault that would halt the kernel (a panic, a trap, a processor exception, a stack
+overflow) restarts the machine instead, through the reset control register at port 0xCF9 and then a triple fault, so
+the next attempt comes without a person. The kernel's own end, and a halt or power-off a program asks for, still
+halt. The third attempt does not run `/etc/pax-run`: its one program is
 `/usr/lib/pax-boot/pax-boot rollback`, which makes the previous kernel the default again (the only kernel entry,
 without the word), appends why to `/var/log/pax-boot.log`, removes the attempts file and records the failed kernel;
 when it ends with status 0 the kernel restarts into the previous kernel. The next `sync` refuses the failed kernel by
