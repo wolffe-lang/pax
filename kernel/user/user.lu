@@ -833,7 +833,7 @@ fn stat_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     if !stat_nr(nr) {
         return NEG_ENOSYS
     }
-    let (w, saved) = mm_take_restart(nr)
+    let (w, saved) = sched.mm_take(sched.self_slot())
     if w == 0 {
         return NEG_EINTR
     }
