@@ -5,10 +5,12 @@ user/elf/argprobe.c's and user/elf/argmax-libc.c's `ARGS` lines.
   tests/mpx3-args.d/rows.py IMAGES TIERS LEGS
 (tests/mpx3-args runs it: IMAGES its build directory, TIERS and LEGS space-separated.) It reads IMAGES/linux-before.txt
 and IMAGES/linux-after.txt (both programs run here, natively) and, per tier and firmware, IMAGES/TIER/args-LEG.serial.log
-with qemu-halt's status in .rc beside it. Gated rows:
+with qemu-halt's status in .rc beside it, or args-LEG.skip, the reason the front did not boot that leg (UEFI with no
+OVMF). Gated rows:
   A1 TAG              Linux: every row printed once, every field there, no row refused by the probe itself, the stack
                       limit 1 MiB when the rows ran; and the two runs (before and after the boots) the same
-  A2 TIER LEG         the same on PAX, init ended with status 0, and qemu-halt held the machine halted
+  A2 TIER LEG         the same on PAX, init ended with status 0, and qemu-halt held the machine halted; a leg with
+                      neither a transcript nor a skip did not run, and fails; so does a run with no leg read
   ARGS-LINUX T L      every row's answer and figures (answer, bytes, strings, fillers, tail, past) on PAX equal
                       Linux's: what execve accepts, the most it accepts and what it answers one byte or one string past
   ARGS-INTACT T L     no program PAX or Linux started was given other bytes than sent (`corrupt`), on either side
@@ -165,33 +167,45 @@ def check_pax(text, rc, linux, tag):
     return out
 
 
+def run(images, tiers, legs):
+    """Every row of one run of the front, read from its output tree. A leg the front did not boot has
+    TIER/args-LEG.skip (its reason) and is reported SKIP; a leg with neither a transcript nor a skip did not run, and
+    fails A2; so does a run in which no leg was read at all."""
+    def read(p):
+        return p.read_text(errors='replace') if p.exists() else ''
+    out = []
+    before, after = parse(read(images / 'linux-before.txt')), parse(read(images / 'linux-after.txt'))
+    out += check_linux(before, after)
+    legs_read = 0
+    for tier in tiers:
+        for leg in legs:
+            log = images / tier / f'args-{leg}.serial.log'
+            skip = images / tier / f'args-{leg}.skip'
+            if not log.exists():
+                if skip.exists():
+                    out.append(('SKIP', 'A2', f'{tier} {leg}: {read(skip).strip() or "skipped by the front"}'))
+                else:
+                    out.append(('FAIL', 'A2', f'{tier} {leg}: no transcript and no skip (the boot did not run)'))
+                continue
+            legs_read += 1
+            rcf = Path(str(log) + '.rc')
+            rc = rcf.read_text().strip() if rcf.exists() else '?'
+            out += check_pax(read(log), rc, before, f'{tier} {leg}')
+    if legs_read == 0:
+        out.append(('FAIL', 'A2', f'no PAX leg was read (tiers {" ".join(tiers)}, legs {" ".join(legs)})'))
+    return out
+
+
 def main(argv):
     if len(argv) != 4:
         print('usage: rows.py IMAGES TIERS LEGS', file=sys.stderr)
         return 2
     images, tiers, legs = Path(argv[1]), argv[2].split(), argv[3].split()
     fail = 0
-
-    def say(status, row, msg):
-        nonlocal fail
+    for status, row, msg in run(images, tiers, legs):
         if status == 'FAIL':
             fail = 1
-        print(f'{status} {row} {msg}' if status != '~' else f'~{row} {msg}', flush=True)
-
-    def read(p):
-        return p.read_text(errors='replace') if p.exists() else ''
-    before, after = parse(read(images / 'linux-before.txt')), parse(read(images / 'linux-after.txt'))
-    for r in check_linux(before, after):
-        say(*r)
-    for tier in tiers:
-        for leg in legs:
-            log = images / tier / f'args-{leg}.serial.log'
-            if not log.exists():
-                continue
-            rcf = Path(str(log) + '.rc')
-            rc = rcf.read_text().strip() if rcf.exists() else '?'
-            for r in check_pax(read(log), rc, before, f'{tier} {leg}'):
-                say(*r)
+        print(f'~{row} {msg}' if status == '~' else f'{status} {row} {msg}', flush=True)
     return fail
 
 
