@@ -1224,7 +1224,7 @@ fn take_next() -> u64 {
             log.put(", taken from the queue by cpu ")
             log.dec(percpu.index() as int)
             log.end()
-            panic.halt()
+            panic.fault_halt() // B4: a fault: under the counted trial, the restart
         }
     }
     n
