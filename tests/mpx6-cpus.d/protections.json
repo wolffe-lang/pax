@@ -66,20 +66,38 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/bootmark/bootmark.lu:279",
+    "site": "kernel/bootmark/bootmark.lu:304",
     "function": "start",
     "protection": "CMOS selector/data transaction and boot-stage record",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/bootmark/bootmark.lu:377",
+    "site": "kernel/bootmark/bootmark.lu:402",
     "function": "stage",
     "protection": "CMOS selector/data transaction and boot-stage record",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/bootmark/bootmark.lu:404",
+    "site": "kernel/bootmark/bootmark.lu:429",
     "function": "refuse",
+    "protection": "CMOS selector/data transaction and boot-stage record",
+    "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
+  },
+  {
+    "site": "kernel/bootmark/bootmark.lu:591",
+    "function": "trial_start",
+    "protection": "CMOS selector/data transaction and boot-stage record",
+    "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
+  },
+  {
+    "site": "kernel/bootmark/bootmark.lu:607",
+    "function": "trial_start",
+    "protection": "CMOS selector/data transaction and boot-stage record",
+    "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
+  },
+  {
+    "site": "kernel/bootmark/bootmark.lu:645",
+    "function": "trial_clear",
     "protection": "CMOS selector/data transaction and boot-stage record",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
@@ -210,7 +228,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/fstab/fstab.lu:164",
+    "site": "kernel/fstab/fstab.lu:165",
     "function": "pax_flushd",
     "protection": "writeback pass, tree/volume/block cache and flush counters",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
@@ -348,43 +366,43 @@
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:319",
+    "site": "kernel/kmain_console.lu:321",
     "function": "network_wait",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:368",
+    "site": "kernel/kmain_console.lu:370",
     "function": "run",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:385",
+    "site": "kernel/kmain_console.lu:392",
     "function": "run",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:418",
+    "site": "kernel/kmain_console.lu:425",
     "function": "run",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:702",
+    "site": "kernel/kmain_console.lu:721",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:766",
+    "site": "kernel/kmain_console.lu:802",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:780",
+    "site": "kernel/kmain_console.lu:816",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"

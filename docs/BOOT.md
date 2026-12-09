@@ -1299,6 +1299,54 @@ the set), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the a
 the banner and the refusals), and PBRK1-PBRK2 in the boot rows (the entry booted on each firmware, then `pax-rescue
 mount`, a file of the root read back, `umount` and `pxg version` typed on the serial port).
 
+#### The counted trial
+
+A new kernel boots on trial until it proves itself. When a `sync` makes a new kernel the default, its entry's
+command line gets `pax.trial=3` (the previous kernel's never does), the state records the kernel as on trial and
+`/var/lib/pax-boot/attempts` holds eight `0` bytes; the sync's summary says `(trial)`. The boot hook's `confirm`, run
+by a boot of that kernel, ends the trial: one `paxfat replace` writes the configuration without the word, the attempts
+file goes, and the state records the kernel as confirmed.
+
+Under `pax.trial=3` the kernel counts each boot twice over:
+
+- at its entry, in two CMOS bytes just below the stage marks' eight: 0x76 holds the count in its low four bits and
+  their complement in its high four, 0x77 the low byte of the entry's `pax.kernel=` word, so a new kernel starts its
+  own count. They follow the marks' rules: written only when the eight are PAX's this boot, claimed only when both
+  read zero, kept only while their check holds, never another's, never under `pax.nomarks`. A boot without the word
+  writes them only to clear a count past the bound (the person chose another entry), and the rollback's boot clears
+  them too, so a stale count never stops a later kernel whose word ends in the same byte. The eight keep their layout
+  and version 1, so a kernel from before the trial holds them as it always has and never touches the two. On QEMU
+  both bytes read zero on a cold start (px118's M1); on a real board the CMOS bytes past the PC/AT's are the
+  firmware vendor's to define, so before the trial is used on a machine read them there first (`pax.nomarks
+  pax.cmosdump`), and turn the marks off with `pax.nomarks` if the firmware uses them;
+- once the root is mounted read-write, in the attempts file: the next `0` becomes `1` in place and is written through
+  (the staged upgrade's way of counting, a second file).
+
+From the first count on, a fault that would halt the kernel (a panic, a trap, a processor exception, a stack
+overflow) restarts the machine instead, through the reset control register at port 0xCF9 and then a triple fault, so
+the next attempt comes without a person. The kernel's own end, and a halt or power-off a program asks for, still
+halt. The third attempt does not run `/etc/pax-run`: its one program is
+`/usr/lib/pax-boot/pax-boot rollback`, which makes the previous kernel the default again (the only kernel entry,
+without the word), appends why to `/var/log/pax-boot.log`, removes the attempts file and records the failed kernel;
+when it ends with status 0 the kernel restarts into the previous kernel. The next `sync` refuses the failed kernel by
+name (`trial-failed`) until the root's kernel package changes. A kernel that fails before its root is readable never
+reaches that program; the CMOS count bounds it instead: past three boots the kernel stops at its first screen line
+with
+
+```text
+trial: this kernel began 4 boots under pax.trial=3 (CMOS) and none reached the boot hooks; halt: choose its "(previous kernel)" entry in the boot menu
+```
+
+and the person picks that entry in Limine's menu. When CMOS could not count (another's bytes, or `pax.nomarks`) the
+attempts file gives the same halt past three. `pax-boot status` names the kernel on trial and the attempts begun,
+and a kernel that was rolled back; `/proc/pax-boot` gains a `trial` line under the word. The rows: BT5 among
+pax-boot's (the word, `confirm`, `rollback`, `status`), and the trial rows on each firmware
+(`tests/mpx6-install --only pax-boot-trial`): BT1 (a test kernel that panics as it starts its first program comes
+back on the previous kernel within three attempts), BT2 (a good kernel is counted once and confirmed), BT3 (a test
+kernel that panics before its disk halts on the line above at its fourth boot, and the previous entry then boots),
+BT4 (a boot without the word keeps the marks' layout) and BT6 (a kernel from before the trial leaves the two bytes as
+they were).
+
 ## What a boot leaves behind (px118)
 
 A boot that goes black should still say how far it got (`notes/px118-boot-diagnosis.md`). Since px118:
@@ -1321,7 +1369,8 @@ A boot that goes black should still say how far it got (`notes/px118-boot-diagno
   port 0x80 (two equal hex digits, `0x11` to `0x88`), to CMOS bytes 0x78–0x7f (claimed only when all eight read
   zero, kept while they hold PAX's own record `P` `X`, boot number, last stage, stage set, version 1 and a checksum;
   another's bytes are never written; the RTC registers, the PC/AT configuration and checksum bytes 0x0E–0x3F and the
-  FADT's century byte never; `pax.nomarks` off), and to the memory area below.
+  FADT's century byte never; `pax.nomarks` off), and to the memory area below. Under a counted trial's
+  `pax.trial=3` alone, two more bytes below them, 0x76-0x77, hold the trial's count ("The counted trial").
 - **The boot's console in memory** (kernel/bootlog): 128 KiB at physical 64 MiB, two 64 KiB slots, when Limine's
   map lists the range as usable (kernel/frames withholds it): every console byte from the entry to the first
   program, a check word and a running sum, flushed at each line's end; the previous boot's slot is never written.

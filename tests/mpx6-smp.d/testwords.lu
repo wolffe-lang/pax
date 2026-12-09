@@ -16,6 +16,10 @@
 //! `pax.panicbusy=PB` (px166, stage 3a unit 2, amendment 15: tests/mpx6-smp's panicbusy kind, MEM-PANIC-STOP): the
 //! slow call (`pax.slowcall`) sends op 3 PB ms before its end to a processor outside its space, once a request waits
 //! on it, so a panic's STOP reaches a requester inside its wait for a processor busy under the kernel lock.
+//! `pax.panicat=devices|root|init` (B4, the counted trial's rows): a panic just after kernel/bootmark records that
+//! stage (kmain_console's calls of `at_stage`; init's as the kernel starts /etc/pax-run's command), its line
+//! `testwords: pax.panicat=STAGE`: the planted bad kernel, a boot that fails before the disk is readable, once it is,
+//! or as its first program starts.
 //! `pax.slowleave=MS` (px166, tests/mpx6-smp's leave kind): an application
 //! processor that enters the kernel from ring 3 with its thread ended in place
 //! (an exec's or an exit_group's sibling) gives the lock back and holds MS ms
@@ -143,6 +147,11 @@ var late_tsc: u64 = 0
 pub fn start() {
     if boot_info.cmdline_has("pax.nopoweroff") {
         log.line("testwords: pax.nopoweroff (a test kernel): the end's power-off is not done")
+    }
+    // B4: the counted trial's planted panic
+    if boot_info.cmdline_has("pax.panicat=devices") || boot_info.cmdline_has("pax.panicat=root") ||
+        boot_info.cmdline_has("pax.panicat=init") {
+        log.line("testwords: pax.panicat (a test kernel): a panic once the stage it names is recorded")
     }
     // pax#616: the late RESCHED made certain
     let sl = word_ms("pax.stoplate")
@@ -288,6 +297,21 @@ fn word_ms(w: str) -> u64 {
         k += 1
     }
     v
+}
+
+/// B4: kmain_console, just after kernel/bootmark records stage `s`: the planted panic when `pax.panicat=` names it.
+/// The stages by kernel/bootmark's numbers (5 devices, 6 root, 7 init), as literals: kernel/bootmark is not imported
+/// here (it would close a cycle of imports through kernel/fb).
+pub fn at_stage(s: u64) {
+    let devices = s == 5 && boot_info.cmdline_has("pax.panicat=devices")
+    let root = s == 6 && boot_info.cmdline_has("pax.panicat=root")
+    let init = s == 7 && boot_info.cmdline_has("pax.panicat=init")
+    if devices || root || init {
+        log.put("testwords: pax.panicat=")
+        log.put(if devices { "devices" } else if root { "root" } else { "init" })
+        log.end()
+        panic.fail("testwords: pax.panicat", s)
+    }
 }
 
 pub fn nopoweroff() -> bool {

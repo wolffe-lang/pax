@@ -3,8 +3,11 @@
 //! `pax.panictest=1|2` (one or two processors' test panics),
 //! `pax.slowleave=MS` (an application processor that holds a thread ended in
 //! place MS ms before it switches it off: a host that has not run that
-//! processor, made to happen) and `pax.slowcall=MS` (stage 3a, unit 2: a
-//! getppid with the probe's mark busy for MS ms under the kernel lock) act
+//! processor, made to happen), `pax.slowcall=MS` (stage 3a, unit 2: a
+//! getppid with the probe's mark busy for MS ms under the kernel lock) and
+//! `pax.panicat=STAGE` (B4: a panic once kernel/bootmark's stage of that name
+//! is recorded, `devices`, `root` or `init`: the planted bad kernel of the
+//! counted trial's rows) act
 //! only in a kernel built with
 //! `tools/build-kernel --test-words`, which puts tests/mpx6-smp.d/testwords.lu
 //! in this file's place. Here none acts: a shipped kernel given one says so by
@@ -49,7 +52,15 @@ pub fn start() {
     if k != 0 {
         log.line("testwords: pax.stoplate ignored (not a test kernel)")
     }
+    // B4: the counted trial's planted panic
+    let (_g, q) = boot_info.cmdline_value("pax.panicat")
+    if q != 0 {
+        log.line("testwords: pax.panicat ignored (not a test kernel)")
+    }
 }
+
+/// kmain_console, just after kernel/bootmark records stage `s` (devices, root, init): nothing as shipped.
+pub fn at_stage(_s: u64) {}
 
 /// kernel/user's `the_end`, before a power-off: never skipped as shipped.
 pub fn nopoweroff() -> bool {
