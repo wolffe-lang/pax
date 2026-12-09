@@ -5,8 +5,10 @@ rows it must fail, by name (an empty set: every gated row green). tests/mpx3-arg
 The transcripts are argprobe's and argmax-libc's own line format. `linux` is a Linux run at a 1 MiB stack; `trunk` is
 what PAX answered before execve took Linux's limits (65,536 bytes of strings, 4,096 strings a vector, 65,535 through a
 `#!` line); `plant` is the shape the suite's plant gives (one string limited to 65,536 bytes). Exit 0 when every
-transcript fails exactly its rows, 1 otherwise."""
+transcript fails exactly its rows, 1 otherwise. The last cases build a front's output tree and read it through
+rows.run: a leg that did not run, and a run with no leg read, fail A2 by name."""
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -107,4 +109,37 @@ L2 = rows.parse(linux.replace('fillers=63 tail=3504 bytes=261594 strings=67 past
 ok &= case('Linux answers differently after the boots', ['A1'], rows.check_linux(L, L2))
 ok &= case('Linux not at 1 MiB', ['A1'], rows.check_linux(rows.parse(linux.replace('now=1048576', 'now=8388608')), L))
 ok &= case('Linux printed nothing', ['A1'], rows.check_linux([], L))
+
+
+# The legs as the front leaves them: IMAGES/TIER/args-LEG.serial.log with .rc beside it, or args-LEG.skip (its reason)
+# for a leg the front did not boot (UEFI with no OVMF). A leg with neither did not run: that is a failure, and so is a
+# run in which no leg was read at all.
+def legs_case(name, want, legs, skip_named=False):
+    run = getattr(rows, 'run', None)
+    if run is None:
+        print(f'FAIL ROWS-SELFTEST {name}: rows.py has no run(IMAGES, TIERS, LEGS)')
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        (d / 'linux-before.txt').write_text(linux)
+        (d / 'linux-after.txt').write_text(linux)
+        (d / 'native').mkdir()
+        for leg, how in legs.items():
+            if how == 'ran':
+                (d / 'native' / f'args-{leg}.serial.log').write_text(head)
+                (d / 'native' / f'args-{leg}.serial.log.rc').write_text('0\n')
+            elif how == 'skipped':
+                (d / 'native' / f'args-{leg}.skip').write_text('no OVMF\n')
+        results = run(d, ['native'], list(legs))
+    good = case(name, want, results)
+    if skip_named:
+        named = any(s == 'SKIP' and row == 'A2' and 'no OVMF' in m for s, row, m in results)
+        good &= case(f'{name}: the skip named with its reason', [] if named else ['SKIP'], [])
+    return good
+
+
+ok &= legs_case('both legs ran', [], {'bios': 'ran', 'uefi': 'ran'})
+ok &= legs_case('a leg with no transcript and no skip', ['A2'], {'bios': 'ran', 'uefi': 'absent'})
+ok &= legs_case('a leg the front skipped', [], {'bios': 'ran', 'uefi': 'skipped'}, skip_named=True)
+ok &= legs_case('every leg skipped: nothing read on PAX', ['A2'], {'bios': 'skipped', 'uefi': 'skipped'})
 sys.exit(0 if ok else 1)
