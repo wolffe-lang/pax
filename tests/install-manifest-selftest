@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""tests/install-manifest-selftest: tools/install-manifest names every path the installer generates (pax#707).
+
+The installer writes seven files into every installed root (user/install/manifest.lu's generated_paths()). Its
+manifest must name each one as a `g` row whether or not the medium carries the file, as /etc/pax-login always was:
+an image's own medium carries no /etc/fstab, and a manifest without its row leaves the upgrade with no record of the
+installer's text. tools/install-manifest writes the same lines from a stick's archive. Offline: synthetic newc
+archives, no stick, no network.
+Rows:
+  M1 an archive with none of the seven: a `g` row, digest `-`, for each, and no other row for them
+  M2 an archive with all seven: each a `g` row, digest `-` (the text is the install's), none twice
+  M3 tools/install-manifest's GENERATED is manifest.lu's generated_paths(), path for path
+Ends `PASS install-manifest-selftest` (exit 0) or FAIL lines (exit 1).
+"""
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+repo = Path(__file__).resolve().parents[1]
+tool = repo / 'tools/install-manifest'
+lu = (repo / 'user/install/manifest.lu').read_text()
+m = re.search(r'fn generated_paths\(\) -> List\[str\] \{\s*\[([^\]]*)\]', lu)
+assert m, 'manifest.lu has no generated_paths()'
+GEN = re.findall(r'"([^"]+)"', m.group(1))
+bad = 0
+
+
+def row(name, ok, words):
+    global bad
+    print(('PASS ' if ok else 'FAIL ') + name + ' ' + words)
+    bad |= not ok
+
+
+def newc(entries):
+    out = b''
+    for i, (name, mode, data) in enumerate(entries + [('TRAILER!!!', 0, b'')]):
+        n = name.encode() + b'\0'
+        h = b'070701' + b''.join(b'%08x' % v for v in (i + 1, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(n), 0))
+        out += h + n
+        out += b'\0' * ((4 - len(out) % 4) % 4)
+        out += data
+        out += b'\0' * ((4 - len(out) % 4) % 4)
+    return out
+
+
+def manifest(entries):
+    with tempfile.TemporaryDirectory(prefix='install-manifest-selftest-') as d:
+        a, k = Path(d) / 'a.cpio', Path(d) / 'kernel'
+        a.write_bytes(newc(entries))
+        k.write_bytes(b'kernel\n')
+        p = subprocess.run([sys.executable, '-I', str(tool), '--cpio', str(a), str(k), 'selftest'], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    rows = [l.split(' ', 6) for l in p.stdout.splitlines()[6:]]
+    return rows
+
+
+base = [('etc', 0o040755, b''), ('etc/pax-release', 0o100644, b'kernel 0123456789abcdef 0\n'), ('bin', 0o040755, b''),
+        ('bin/sh', 0o100755, b'#!\n')]
+rows = manifest(base)
+named = {r[6]: r for r in rows}
+missing = [p for p in GEN if p not in named]
+wrong = [p for p in GEN if p in named and (named[p][0] != 'g' or named[p][5] != '-')]
+row('M1', not missing and not wrong and len(rows) == len({r[6] for r in rows}),
+    f'an archive with none of the {len(GEN)} generated paths: missing {missing}, not `g -` {wrong}')
+dirs = sorted({str(Path(p[1:]).parent) for p in GEN} - {'.'})
+full = base + [(d, 0o040755, b'') for d in dirs if d != 'etc'] + [(p[1:], 0o100644, b'text\n') for p in GEN]
+rows = manifest(full)
+named = {}
+for r in rows:
+    named.setdefault(r[6], []).append(r)
+twice = [p for p, rs in named.items() if len(rs) > 1]
+wrong = [p for p in GEN if [r[0] + ' ' + r[5] for r in named.get(p, [])] != ['g -']]
+row('M2', not twice and not wrong, f'an archive with all {len(GEN)}: named twice {twice}, not one `g -` row {wrong}')
+sys.dont_write_bytecode = True
+gen = SourceFileLoader('install_manifest_under_test', str(tool)).load_module().GENERATED
+row('M3', sorted(gen) == sorted(GEN), f"tools/install-manifest's GENERATED {sorted(gen)} is manifest.lu's {GEN}")
+print('PASS install-manifest-selftest' if not bad else 'FAIL install-manifest-selftest')
+sys.exit(1 if bad else 0)
