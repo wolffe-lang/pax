@@ -90,7 +90,8 @@ kernel names the word and ignores it), OLD-KERNEL a kernel of px118's version-1 
   BT2 confirmed-FW 2-1 KERNEL with 4096 bytes appended (a good kernel), run list `pax-boot boot` (the boot hook) then
                    `pax-boot status`: one boot of 2-1, counted (`trial: boot 1 of 3 … claimed`, `trial: attempt 1
                    of 3`), confirmed (`its trial ended`), status `trial none`; the configuration's default PAX 2-1
-                   without the word
+                   without the word; its end halts and stays halted for 15 s (no restart: a trial restarts a fault,
+                   never the kernel's own end)
   BT3 early-panic-FW  2-1 TEST-KERNEL, `pax.panicat=devices` (before the disk is readable: only CMOS counts it):
                    three boots that panic, a fourth that halts on one line naming its "(previous kernel)" entry; then
                    a reset, Down and Enter boot 1-1 to its first program, which clears the count past the bound
@@ -1644,6 +1645,17 @@ def cmos_of(text):
 
 
 RUN_STATUS = '/usr/lib/pax-boot/pax-boot status\n'
+RESTARTED = 'panic: under pax.trial the machine restarts'
+QUIET_AFTER_END = 15  # seconds a halted machine is watched for a restart (Limine's menu waits 5, a boot takes 2-3)
+NOT_HALTED = '2-1\'s end did not stay halted: `halt`, then the trial\'s restart'
+
+
+def stayed_halted(m, n):
+    """After a `halt` line: True when, QUIET_AFTER_END seconds on, the serial text holds no trial restart and still
+    `n` boots (a trial restarts the machine for a fault, never for the kernel's own end)."""
+    time.sleep(QUIET_AFTER_END)
+    text = m.text()
+    return RESTARTED not in text and len(boots(text)) == n
 RUN_HOOK = '/usr/lib/pax-boot/pax-boot boot\n/usr/lib/pax-boot/pax-boot status\n'
 HALT = r'^halt$'
 # The kernel's trial lines begin `trial: `; pax-boot status's own (`trial none`, `trial PAX V sha256 ...`) do not.
@@ -1691,7 +1703,8 @@ def bt1(fw, k1, test, good, v1, efi, bios, limine):
 
 def bt2(fw, k1, test, good, v1, efi, bios, limine):
     """BT2 confirmed: a good 2-1 under the trial boots once, the kernel counts attempt 1 (CMOS and the disk), the
-    boot hook confirms it, the word leaves the configuration and `pax-boot status` says trial none."""
+    boot hook confirms it, the word leaves the configuration and `pax-boot status` says trial none; its end halts and
+    stays halted (the trial restarts a fault, never the kernel's own end)."""
     name = f'BT2 confirmed-{fw}'
     made = trial_disk(fw, 'BT2', k1, good, efi, bios, limine, '', RUN_HOOK)
     if isinstance(made, str):
@@ -1703,6 +1716,7 @@ def bt2(fw, k1, test, good, v1, efi, bios, limine):
     s2 = sha(good)
     try:
         end = since(m, 0, HALT, 300)
+        halted = end is not None and stayed_halted(m, 1)
     finally:
         m.quit()
     text = m.text()
@@ -1711,6 +1725,8 @@ def bt2(fw, k1, test, good, v1, efi, bios, limine):
     lines = text.splitlines()
     if end is None:
         why = f'2-1 never reached its end: {tail(m)}'
+    elif not halted:
+        why = NOT_HALTED
     elif [s for s, _ in got] != [s2]:
         why = f'the kernels that booted: {[s[:16] for s, _ in got]}, want 2-1 ({s2[:16]}) once'
     elif 'trial: boot 1 of 3 under pax.trial=3; CMOS 0x76-0x77 claimed' not in lines:
@@ -1728,7 +1744,7 @@ def bt2(fw, k1, test, good, v1, efi, bios, limine):
             why = f'the configuration after the boot: default {first and first["title"]}, trial word ' \
                 f'{"still there" if "pax.trial" in conf else "gone"}'
     row(name, not why, why or f'2-1 booted once under pax.trial=3, counted (CMOS boot 1, attempt 1), confirmed by '
-        f'the boot hook; the word gone, PAX 2-1 the default, status trial none, on {fw.upper()}')
+        f'the boot hook; the word gone, PAX 2-1 the default, status trial none, its end halted, on {fw.upper()}')
 
 
 def bt3(fw, k1, test, good, v1, efi, bios, limine):
@@ -1859,6 +1875,8 @@ def bt6(fw, k1, test, good, v1, efi, bios, limine):
     try:
         if since(m, 0, HALT, 300) is None:
             why = f'boot 1 (2-1) never reached its end: {tail(m)}'
+        elif not stayed_halted(m, 1):
+            why = NOT_HALTED
         else:
             at = len(m.text())
             m.hmp('system_reset')
@@ -1874,6 +1892,8 @@ def bt6(fw, k1, test, good, v1, efi, bios, limine):
                     m.hmp('system_reset')
                     if since(m, at, HALT, 300) is None:
                         why = f'boot 3 (2-1) never reached its end: {tail(m)}'
+                    elif not stayed_halted(m, 3):
+                        why = NOT_HALTED
     finally:
         m.quit()
     got = boots(m.text())
@@ -1898,7 +1918,7 @@ def bt6(fw, k1, test, good, v1, efi, bios, limine):
             why = f'after 2-1\'s second boot 0x76 and 0x7e read {cc.get(0x76)} {cc.get(0x7e)}, want d2 01'
     kind = 'a kernel of the version-1 layout' if v1 is not None else 'this tree\'s kernel without the word'
     row(name, not why, why or f'2-1 wrote count 1 to 0x76-0x77; 1-1 ({kind}) held the eight and left the two; '
-        f'2-1 read count 2 back, the eight still version 1, on {fw.upper()}')
+        f'2-1 read count 2 back, the eight still version 1, each end halted, on {fw.upper()}')
 
 
 def watch_trial(m, k1, k2):
