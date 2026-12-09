@@ -159,6 +159,11 @@ for game in no yes; do
     python3 -I "$D/session.py" "$casework" bios "$casework/log-last.img"
     [ "$profile" != ext3 ] || python3 -I "$D/powercut.py" "$casework" bios "$casework/log-last.img" --flushcut
 done
+# pax#707: an install from a medium with no /etc/fstab, as the image's own media are (tools/distribution-root
+# writes none): verify.py holds the manifest to name every listed path of the installed root, /etc/fstab too.
+casework=$work/no-fstab
+PAX_INSTALL_NO_FSTAB=1 python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" no vdb
+python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" no vdb
 # px78: the running root refused when the allow-list names it, on NVMe.
 python3 -I "$D/root-nvme.py" "$work/no" "$work/no/log-last.img"
 for fault in cancel cancel-words wrong-token readonly 4kn missing-boot corrupt-boot missing-tool gpt fat root limine invalid-manifest enospc \

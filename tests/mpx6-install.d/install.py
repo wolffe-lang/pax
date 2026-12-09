@@ -28,6 +28,8 @@ assert profile in ('ext2','ext3')
 used=os.environ.get('PAX_INSTALL_USED','') # px86: a used target (tools/used-disk)
 guided=os.environ.get('PAX_INSTALL_GUIDED','')=='1' or fault in ('cancel-words','ext3-small-guided')
 full_tree=len(sys.argv)>6 and sys.argv[6]=='full'
+# pax#707: the image's own media carry no /etc/fstab (tools/distribution-root writes none); this medium has none
+no_fstab=os.environ.get('PAX_INSTALL_NO_FSTAB','')=='1'
 assert games in ['yes','no'] and name in ['vdb','vdc']
 work.mkdir(parents=True,exist_ok=True)
 source=work/'source'; source.mkdir()
@@ -79,7 +81,7 @@ for src,dst in [('BOOTX64.EFI','boot/EFI/BOOT/BOOTX64.EFI'),('limine-bios.sys','
 run([repo/'tools/mkpax-release',kernel,source/'etc/pax-release'])
 (source/'etc/shrc').write_text((repo/'user/shrc').read_text()+'\ncd\n')
 (source/'etc/pax-run').write_text('/bin/env HOME=/home/pax ENV=/etc/shrc /bin/sh -i -m\n')
-shutil.copyfile(repo/'user/fstab-root',source/'etc/fstab')
+if not no_fstab:shutil.copyfile(repo/'user/fstab-root',source/'etc/fstab')
 os.symlink('../proc/self/mounts',source/'etc/mtab')
 (source/'usr/share/tunes/readme').write_text('persistent lope test directory\n')
 payload=work/'payload';(payload/'games').mkdir(parents=True)
