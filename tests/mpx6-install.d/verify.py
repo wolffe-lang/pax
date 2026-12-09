@@ -88,6 +88,13 @@ if login and '/etc/pax-login' not in expected:
     assert int(row[2],8)==0o644 and row[3:5]==['0','0'] and row[-1]==hashlib.sha256(installed_login).hexdigest(),('/etc/pax-login',row)
     for i in [8,9,10]:assert row[i]=='1700000000.000000000',('/etc/pax-login',row)
 if not login:assert '/etc/pax-login' not in actual,('/etc/pax-login',actual['/etc/pax-login'])
+# pax#707: the installer writes /etc/fstab whether or not the medium carries one (the image's own media do not):
+# root's, 0644, its text for the root's PARTUUID and profile, at the install's time.
+if '/etc/fstab' not in expected:
+    allowed.add('/etc/fstab');row=actual['/etc/fstab']
+    assert int(row[2],8)==0o644 and row[3:5]==['0','0'] and row[-1]==hashlib.sha256(changes['/etc/fstab']).hexdigest(),('/etc/fstab',row)
+    for i in [8,9,10]:assert row[i]=='1700000000.000000000',('/etc/fstab',row)
+    print('PASS I-fstab-unshipped: a medium with no /etc/fstab installs one, root\'s, 0644, for the root\'s PARTUUID')
 print('PASS I-login-installed: /etc/pax-run is /bin/login and /etc/pax-login the installed login\'s text, root\'s, 0644' if login else
       'PASS I-login-kept: a source with no /bin/login and no live entry keeps its own /etc/pax-run byte for byte; no /etc/pax-login')
 # px93 (the contract's item 1): every fresh install writes its own manifest, an installer-generated file
