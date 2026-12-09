@@ -212,113 +212,148 @@
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    118,
+    141,
+    "<module>",
+    "var trial_mode: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/bootmark/bootmark.lu",
+    142,
+    "<module>",
+    "var trial_count: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/bootmark/bootmark.lu",
+    143,
     "<module>",
     "var mode: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    119,
+    144,
     "<module>",
     "var found: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    120,
+    145,
     "<module>",
     "var boot: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    121,
+    146,
     "<module>",
     "var last: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    122,
+    147,
     "<module>",
     "var set: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    123,
+    148,
     "<module>",
     "var prev_boot: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    124,
+    149,
     "<module>",
     "var prev_last: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    125,
+    150,
     "<module>",
     "var prev_set: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    126,
+    151,
     "<module>",
     "var prev_from: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    127,
+    152,
     "<module>",
     "var stop_at: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    128,
+    153,
     "<module>",
     "var blind: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    129,
+    154,
     "<module>",
     "var blind_why: u64 = 0"
   ],
   [
     "global",
     "kernel/bootmark/bootmark.lu",
-    130,
+    155,
     "<module>",
     "var prev_blind: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    279,
+    304,
     "start",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    377,
+    402,
     "stage",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/bootmark/bootmark.lu",
-    404,
+    429,
     "refuse",
+    "let flags = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/bootmark/bootmark.lu",
+    591,
+    "trial_start",
+    "let f0 = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/bootmark/bootmark.lu",
+    607,
+    "trial_start",
+    "let flags = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/bootmark/bootmark.lu",
+    645,
+    "trial_clear",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
@@ -840,9 +875,16 @@
     "var staged: u64 = 0"
   ],
   [
+    "global",
+    "kernel/fstab/fstab.lu",
+    145,
+    "<module>",
+    "var trial_n: u64 = 0"
+  ],
+  [
     "irq-save",
     "kernel/fstab/fstab.lu",
-    164,
+    165,
     "pax_flushd",
     "let saved = sync.irq_save()"
   ],
@@ -1150,91 +1192,98 @@
   [
     "global",
     "kernel/kmain_console.lu",
-    155,
+    156,
     "<module>",
     "var kernel_threads: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    169,
+    157,
     "<module>",
-    "var net_waited: u64 = 0"
-  ],
-  [
-    "global",
-    "kernel/kmain_console.lu",
-    170,
-    "<module>",
-    "var bound_device: u64 = 0"
+    "var rollback_run: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
     171,
     "<module>",
-    "var bound_lease: u64 = 0"
+    "var net_waited: u64 = 0"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
     172,
     "<module>",
+    "var bound_device: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/kmain_console.lu",
+    173,
+    "<module>",
+    "var bound_lease: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/kmain_console.lu",
+    174,
+    "<module>",
     "var bound_echo: u64 = 0"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    319,
+    321,
     "network_wait",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    368,
+    370,
     "run",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    385,
+    392,
     "run",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    418,
+    425,
     "run",
     "let s2 = sync.acquire(sync.console())"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    516,
+    523,
     "<module>",
     "var drawn_beep: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    702,
+    721,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    766,
+    802,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    780,
+    816,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -1790,6 +1839,13 @@
     1097,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
+  ],
+  [
+    "global",
+    "kernel/panic/panic.lu",
+    57,
+    "<module>",
+    "var trial_restart: u64 = 0"
   ],
   [
     "lock",

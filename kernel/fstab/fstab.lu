@@ -142,6 +142,7 @@ var flushed: u64 = 0
 // px115: the staged boot's outcome (`load_staged`): 0 not asked, 1 the
 // archive is `/`, 2 asked and refused (the installed root boots instead).
 var staged: u64 = 0
+var trial_n: u64 = 0 // B4: this boot's attempt of the kernel on trial (1-3), 0 when none was counted
 
 /// Whether a volume is mounted write-back.
 pub fn wants_flusher() -> bool {
@@ -370,7 +371,96 @@ pub fn mount_root() -> u64 {
     log.end()
     volume.report(v)
     covers()
+    count_trial(v, ro)
     1
+}
+
+// --- B4: the counted trial ------------------------------------------------------------------------
+//
+// pax-boot (user/pax-boot) boots a new default kernel with `pax.trial=3` until the root's boot hook
+// confirms it, and makes /var/lib/pax-boot/attempts, eight `0` bytes. Once the root is mounted
+// read-write, each boot under the word turns the next `0` into `1`, in place, written through
+// (px115's attempts, a second file); the third attempt's first program is pax-boot's rollback
+// (kmain_console), which makes the previous kernel the default again; it then restarts.
+
+const TRIAL_MAX: u64 = 3
+
+/// B4: `pax.trial=3` is on the command line.
+pub fn trial_asked() -> bool {
+    boot_info.cmdline_has("pax.trial=3")
+}
+
+/// B4: this boot is the trial's last attempt and its disk is readable: the first program is the rollback.
+pub fn trial_rollback() -> bool {
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { trial_n } == TRIAL_MAX + 1 // plant: the rollback never comes within the bound
+}
+
+/// B4: the attempts file says more boots began than the bound (CMOS did not count them): kmain halts.
+pub fn trial_over() -> u64 {
+    // # Safety: as above.
+    let n = unsafe { trial_n }
+    if n > TRIAL_MAX { n } else { 0 }
+}
+
+/// B4: the attempt counted on the root volume `v` (`ro` when / is read-only: not counted), one line said; within
+/// the bound, a panic from here on restarts the machine (the attempts file bounds it).
+fn count_trial(v: u64, ro: bool) {
+    if !trial_asked() {
+        return
+    }
+    if ro {
+        log.line("trial: / is read-only (no rw); this boot is not counted")
+        return
+    }
+    let scratch = frames.alloc() else |_| {
+        log.line("trial: no frame to count the attempt in; this boot is not counted")
+        return
+    }
+    let sa = scratch + frames.hhdm()
+    let ai = staged_walk(v, "/var/lib/pax-boot/attempts", sa)
+    if ai == 0 || volume.size(v, ai) < 8 {
+        log.line("trial: no /var/lib/pax-boot/attempts (eight bytes); this boot is not counted")
+        return
+    }
+    var used: u64 = 0
+    while used < 8 {
+        let (a, l) = volume.rspan(v, ai, used, 1)
+        if l == 0 {
+            log.line("trial: /var/lib/pax-boot/attempts could not be read; this boot is not counted")
+            return
+        }
+        // # Safety: a block buffer's byte, as rspan gave it.
+        if unsafe { (a as *u8).read_volatile() } as u64 != 49 {
+            break
+        }
+        used += 1
+    }
+    if used < 8 {
+        let (wa, wl, wb) = volume.wspan(v, ai, used, 1)
+        if wl == 0 {
+            log.line("trial: /var/lib/pax-boot/attempts could not be written; this boot is not counted")
+            return
+        }
+        // # Safety: the block buffer wspan gave, one byte.
+        unsafe { (wa as *u8).write_volatile(49 as u8) }
+        volume.wrote(v, wb, wa)
+        let _s = volume.sync(v, 0)
+    }
+    let n = if used < 8 { used + 1 } else { used }
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { trial_n = n }
+    if n <= TRIAL_MAX {
+        panic.restart_on_panic()
+    }
+    log.put("trial: attempt ")
+    log.dec(n as int)
+    log.put(" of ")
+    log.dec(TRIAL_MAX as int)
+    if n == TRIAL_MAX {
+        log.put("; the first program is pax-boot's rollback")
+    }
+    log.end()
 }
 
 // --- px115: the staged upgrade's boot ---------------------------------------------------------

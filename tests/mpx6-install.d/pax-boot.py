@@ -75,6 +75,34 @@ root partition is an ext2 volume (paxext2 from DISKTOOLS) holding /etc/pm28-mark
   PBRK2 rescue-mount-FW  then typed on the serial port: `pax-rescue mount` mounts /dev/vda2 read-write at
                    /mnt/target, the mark reads back, `pax-rescue umount` unmounts it, `pxg version` runs
 
+With --trial KERNEL TEST-KERNEL LIMINE_DIR [--v1 OLD-KERNEL] FIRMWARE..., the counted trial's rows (B4), each on
+a disk of its own: 1-1 adopted, a word put on pax-boot's state's command line after the adoption (so both entries
+carry it), then 2-1 synced (pax-boot puts `pax.trial=3` on it alone); the root partition an ext3 volume (paxext2
+--journal) of the rows' root with /bin/paxfat, /bin/paxgpt and /etc/pax-run. KERNEL is a shipped build, TEST-KERNEL
+the same tree built with tools/build-kernel --test-words (its `pax.panicat=STAGE` panics at that stage; a shipped
+kernel names the word and ignores it), OLD-KERNEL a kernel of px118's version-1 CMOS layout (built before B4):
+  BT1 trial-bound-FW  2-1 TEST-KERNEL, `pax.panicat=init` (the panic as it starts /etc/pax-run's command, once its
+                   disk is readable, so the trial's rollback, run in that command's place, can still run), run list
+                   `pax-boot status`, `pax.cmosdump`: with no key, 2-1 panics at most three times, then the machine
+                   runs 1-1 (its kernel line, then pax-boot's status line), the partition's default entry is PAX 1-1
+                   and 0x76-0x77 read zero (the rollback's boot cleared the count). Red when a panic stops the
+                   machine (a panic halts), or when 2-1 boots more than three times
+  BT2 confirmed-FW 2-1 KERNEL with 4096 bytes appended (a good kernel), run list `pax-boot boot` (the boot hook) then
+                   `pax-boot status`: one boot of 2-1, counted (`trial: boot 1 of 3 … claimed`, `trial: attempt 1
+                   of 3`), confirmed (`its trial ended`), status `trial none`; the configuration's default PAX 2-1
+                   without the word; its end halts and stays halted for 15 s (no restart: a trial restarts a fault,
+                   never the kernel's own end)
+  BT3 early-panic-FW  2-1 TEST-KERNEL, `pax.panicat=devices` (before the disk is readable: only CMOS counts it):
+                   three boots that panic, a fourth that halts on one line naming its "(previous kernel)" entry; then
+                   a reset, Down and Enter boot 1-1 to its first program, which clears the count past the bound
+                   (`pax.cmosdump`: 0x76-0x77 zero)
+  BT4 marks-kept-FW  2-1 the good kernel, `pax.cmosdump`, and Down and Enter: 1-1 boots from the previous entry,
+                   without the trial word; the eight bytes at 0x78 are px118's (P X, version 1, a good checksum,
+                   claimed), 0x76-0x77 zero, no trial line
+  BT6 v1-leaves-v2-FW  1-1 OLD-KERNEL (KERNEL without --v1, and the row says so), 2-1 the good kernel,
+                   `pax.cmosdump`: 2-1 boots (count 1 at 0x76, its word's low byte at 0x77), a reset and Down and
+                   Enter boot 1-1, which holds the eight and leaves the two, a reset boots 2-1, which reads count 2
+
 Exit 0 when every row held, 1 otherwise. WORK keeps rows.txt and each row's files.
 """
 from pathlib import Path
@@ -147,12 +175,12 @@ def fat(*args):
     return must([DISKTOOLS / 'paxfat', '--offset', ESP_START, *args])
 
 
-def make_disk(d, img, seed, kernel, efi, bios):
+def make_disk(d, img, seed, kernel, efi, bios, root_mib=ROOT_MIB):
     """The disk pax-install makes (user/install/execute.lu's actions), the root partition left empty: the rows'
     root is a directory (`--root`)."""
-    last = (ROOT_START + ROOT_MIB * MIB) // 512 - 1
+    last = (ROOT_START + root_mib * MIB) // 512 - 1
     with open(img, 'wb') as f:
-        f.truncate(ROOT_START + ROOT_MIB * MIB + MIB)
+        f.truncate(ROOT_START + root_mib * MIB + MIB)
     must([DISKTOOLS / 'paxgpt', '--seed', seed, img, '1:esp:4096:135167:esp', f'2:linux:135168:{last}:root',
           '3:bios:2048:4095:bios'])
     fat('--seed', seed, 'mkfs', img, ESP_BYTES)
@@ -557,7 +585,7 @@ def pb2():
         if r is None:
             why += '; ' + why_action(r)
         return row('PB2 two-entries', False, why)
-    line = 'boot PAX 2-1 default, PAX 1-1 previous'
+    line = 'boot PAX 2-1 default (trial), PAX 1-1 previous'  # B4: a new default boots under the counted trial
     if line not in r[1].splitlines():
         return row('PB2 two-entries', False, f'the action did not say `{line}`: {r[1].strip()[-300:]}')
     row('PB2 two-entries', True, 'PAX 2-1 default at /boot/pax-2-1, PAX 1-1 (previous kernel) at /boot/pax, '
@@ -840,6 +868,7 @@ def pb13():
             f'default PAX 2-1 sha256 {k2} /boot/pax-2-1',
             f'previous PAX 1-1 sha256 {k1} /boot/pax',
             f'confirmed PAX 2-1 sha256 {k2}',
+            'trial none',
             f'efi BOOTX64.EFI sha256 {e}',
             f'bios limine-bios.sys sha256 {b}']
     got = s[1].splitlines()
@@ -862,7 +891,8 @@ def pb14():
     if r is None:
         return
     why = ''
-    if r[1].strip() != f'pax-boot: confirmed PAX 2-1 (sha256 {sha(c.k["2-1"])[:16]})':
+    # B4: 2-1 came by an upgrade, so it is on trial; its confirm ends the trial
+    if r[1].strip() != f'pax-boot: confirmed PAX 2-1 (sha256 {sha(c.k["2-1"])[:16]}); its trial ended':
         why = f'it said {r[1].strip()!r}'
     elif f'confirmed {sha(c.k["2-1"])}\n' not in c.state():
         why = 'the state does not record 2-1 as confirmed'
@@ -1048,7 +1078,7 @@ def pbr2():
     why = ''
     if e is None or e.get('path') != 'boot():/boot/pax-2-1' or e.get('module_path') != 'boot():/boot/pax-rescue-1-1.cpio':
         why = f'after the kernel upgrade the rescue entry is {e!r}, want 2-1\'s kernel with /boot/pax-rescue-1-1.cpio'
-    elif 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
+    elif 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 1-1' not in r[1].splitlines():
         why = f'the kernel upgrade said {r[1].strip()!r}'
     if not why:
         c.root.rescue('2-1', a2)
@@ -1066,7 +1096,7 @@ def pbr2():
             why = 'the old archive /boot/pax-rescue-1-1.cpio is still on the ESP'
         elif esp.problems():
             why = 'the ESP: ' + '; '.join(esp.problems())
-        elif 'boot PAX 2-1 default, PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
+        elif 'boot PAX 2-1 default (trial), PAX 1-1 previous, PAX rescue 2-1' not in r[1].splitlines():
             why = f'the rescue upgrade said {r[1].strip()!r}'
         else:
             why = check_entries(c, [('PAX 2-1', '/boot/pax-2-1', c.k['2-1']),
@@ -1131,11 +1161,177 @@ def pbr4():
         'calls: every named file whole each time, and the next sync ended at the full set')
 
 
+# --- the counted trial on Linux (B4): pax-boot's side ---------------------------------------------------------------
+
+
+def bt5_trial():
+    """BT5 trial-word: the new default after a kernel upgrade carries `pax.trial=3` (its previous does not), the
+    attempts file is eight `0` bytes, the summary says `(trial)`; a second sync is in step and keeps the word."""
+    name = 'BT5 trial-word'
+    c = Case('BT5a')
+    if ok_action(c, name) is None:
+        return
+    first = c.conf()
+    c.commit('2-1')
+    r = ok_action(c, name)
+    if r is None:
+        return
+    d, prev = entry_fields(c.conf(), 'PAX 2-1'), entry_fields(c.conf(), 'PAX 1-1')
+    att = c.root.path / 'var/lib/pax-boot/attempts'
+    why = ''
+    if 'pax.trial' in first:
+        why = 'the adoption (no kernel change) put a trial word in the configuration'
+    elif d is None or not d.get('cmdline', '').endswith(' pax.trial=3'):
+        why = f'the new default entry is {d!r}, want its command line to end with pax.trial=3'
+    elif prev is None or 'pax.trial' in prev.get('cmdline', ''):
+        why = f'the previous entry is {prev!r}, want no trial word'
+    elif not att.is_file() or att.read_bytes() != b'00000000':
+        why = f'the attempts file is {att.read_bytes() if att.is_file() else "absent"!r}, want 00000000'
+    elif 'boot PAX 2-1 default (trial), PAX 1-1 previous' not in r[1].splitlines():
+        why = f'the sync said {r[1].strip()!r}'
+    elif f'trial {sha(c.k["2-1"])}' not in c.state().splitlines():
+        why = 'the state does not name 2-1 on trial'
+    else:
+        before = c.digest()
+        r2 = ok_action(c, name)
+        if r2 is None:
+            return
+        if c.digest() != before or 'in step' not in r2[1]:
+            why = f'a second sync was not in step: {r2[1].strip()!r}'
+    row(name, not why, why or 'PAX 2-1 default under pax.trial=3, 1-1 previous without it, attempts 00000000, '
+        '(trial) in the summary, in step on a second sync')
+
+
+def bt5_confirm():
+    """BT5 confirm-ends-trial: the hook's confirm of the kernel on trial drops the word, removes the attempts file and
+    records it confirmed; the next sync is in step; confirming 1-1 instead leaves the trial open."""
+    name = 'BT5 confirm-ends-trial'
+    c = Case('BT5b')
+    if ok_action(c, name) is None:
+        return
+    c.commit('2-1')
+    if ok_action(c, name) is None:
+        return
+    c.boot_into('1-1')
+    r0 = ok_action(c, name, 'confirm')
+    if r0 is None:
+        return
+    why = ''
+    if 'pax.trial=3' not in c.conf():
+        why = 'confirming 1-1 (not on trial) dropped 2-1\'s trial word'
+    else:
+        c.boot_into('2-1')
+        r = ok_action(c, name, 'confirm')
+        if r is None:
+            return
+        att = c.root.path / 'var/lib/pax-boot/attempts'
+        if 'pax.trial' in c.conf():
+            why = 'the configuration still carries pax.trial after 2-1 was confirmed'
+        elif att.exists():
+            why = 'the attempts file is still there'
+        elif 'trial -' not in c.state().splitlines() or f'confirmed {sha(c.k["2-1"])}' not in c.state().splitlines():
+            why = 'the state does not record 2-1 confirmed and no trial'
+        elif 'its trial ended' not in r[1]:
+            why = f'confirm said {r[1].strip()!r}'
+        else:
+            before = c.digest()
+            r2 = ok_action(c, name)
+            if r2 is None:
+                return
+            if c.digest() != before or 'boot PAX 2-1 default, PAX 1-1 previous' not in r2[1]:
+                why = f'the sync after the confirm was not in step: {r2[1].strip()!r}'
+    row(name, not why, why or '1-1\'s confirm left the trial open; 2-1\'s dropped the word and the attempts file, '
+        'and the next sync was in step')
+
+
+def bt5_rollback():
+    """BT5 rollback: `pax-boot rollback` (the kernel's first program once the attempts are spent) makes the previous
+    kernel the default and the only kernel entry, without the word; logs why; and the next sync refuses the kernel that
+    failed (trial-failed) while the root still holds it, then a newer kernel is offered again, under its own trial."""
+    name = 'BT5 rollback'
+    c = Case('BT5c')
+    if ok_action(c, name) is None:
+        return
+    (c.root.path / 'var/log').mkdir(parents=True, exist_ok=True)
+    c.commit('2-1')
+    if ok_action(c, name) is None:
+        return
+    (c.root.path / 'var/lib/pax-boot/attempts').write_bytes(b'11100000')
+    r = ok_action(c, name, 'rollback')
+    if r is None:
+        return
+    ks = kernel_entries(c.conf())
+    log = c.root.path / 'var/log/pax-boot.log'
+    why = ''
+    if [k[0] for k in ks] != ['PAX 1-1'] or 'pax.trial' in c.conf():
+        why = f'after the rollback the entries are {[k[0] for k in ks]}, want PAX 1-1 alone, no trial word'
+    elif not log.is_file() or 'did not reach the boot hooks in 3 attempts' not in log.read_text():
+        why = f'the log says {log.read_text().strip() if log.is_file() else "nothing"!r}'
+    elif (c.root.path / 'var/lib/pax-boot/attempts').exists():
+        why = 'the attempts file is still there'
+    else:
+        ok, w = refused('BT5c', c, 'trial-failed: PAX 2-1')
+        if not ok:
+            why = 'the sync after the rollback: ' + w
+        else:
+            c.commit('3-1')
+            r3 = ok_action(c, name)
+            if r3 is None:
+                return
+            if 'boot PAX 3-1 default (trial), PAX 1-1 previous' not in r3[1].splitlines():
+                why = f'a newer kernel after the rollback: {r3[1].strip()!r}'
+    row(name, not why, why or 'PAX 1-1 alone and default again, the log names 2-1\'s three attempts; 2-1 refused '
+        'by name; 3-1 offered under its own trial')
+
+
+def bt5_status():
+    """BT5 status-names-trial: `pax-boot status` names the kernel on trial and the attempts begun, `trial none` once
+    it is confirmed, and after a rollback the kernel that failed."""
+    name = 'BT5 status-names-trial'
+    c = Case('BT5d')
+    if ok_action(c, name) is None:
+        return
+    (c.root.path / 'var/log').mkdir(parents=True, exist_ok=True)
+    s0 = ok_action(c, name, 'status')
+    c.commit('2-1')
+    if s0 is None or ok_action(c, name) is None:
+        return
+    s2 = sha(c.k['2-1'])[:16]
+    s1 = ok_action(c, name, 'status')
+    (c.root.path / 'var/lib/pax-boot/attempts').write_bytes(b'11000000')
+    s3 = ok_action(c, name, 'status')
+    if s1 is None or s3 is None:
+        return
+    why = ''
+    if 'trial none' not in s0[1].splitlines():
+        why = f'before any kernel change status said {s0[1].strip()!r}, want a line trial none'
+    elif f'trial PAX 2-1 sha256 {s2}: 0 of 3 attempts begun' not in s1[1].splitlines():
+        why = f'with 2-1 on trial status said {s1[1].strip()!r}'
+    elif f'trial PAX 2-1 sha256 {s2}: 2 of 3 attempts begun' not in s3[1].splitlines():
+        why = f'after two attempts status said {s3[1].strip()!r}'
+    else:
+        if ok_action(c, name, 'rollback') is None:
+            return
+        s4 = ok_action(c, name, 'status')
+        if s4 is None:
+            return
+        lines = s4[1].splitlines()
+        if 'trial none' not in lines or f'failed sha256 {s2}: rolled back' not in lines:
+            why = f'after the rollback status said {s4[1].strip()!r}'
+    row(name, not why, why or 'status said trial none, then 2-1 on trial with 0 and 2 of 3 attempts begun, then '
+        'trial none and 2-1 rolled back')
+
+
 # --- the boot rows ----------------------------------------------------------------------------------------------
 
 OVMF_CODE = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
 OVMF_VARS = Path('/usr/share/OVMF/OVMF_VARS_4M.fd')
 KERNEL_LINE = re.compile(r'^kernel: \S+ sha256 ([0-9a-f]{64}), \d+ bytes$', re.M)
+# A boot's own first line (kmain_console, once a boot). The identity line is not one a boot: the kernel prints it at
+# its entry and again just before its first program (px87's repeat), so a boot that reaches init shows it twice
+# (a take counted one panic at init as two attempts). Not anchored at its start: under UEFI, Limine's serial output
+# ends without a newline, so the kernel's first line follows its last on the same line.
+BOOT_LINE = re.compile(r'PAX: the console$', re.M)
 
 
 class Machine:
@@ -1354,10 +1550,420 @@ def boot_rows(elf, limine, legs, cpio=None):
             rescue_rows(d, fw, img, k2)
 
 
+# --- the counted trial (B4) ---------------------------------------------------------------------------------------
+
+TRIAL_ROOT_MIB = 64
+STATUS_LINE = re.compile(r'^pax-boot: partition at generation ', re.M)
+
+
+def trial_disk(fw, tag, k1, k2, efi, bios, limine, word, run_list):
+    """The counted trial's disk: 1-1 (k1) adopted, `word` put on the state's command line (the installer's entry must
+    stay the installer's text, or the adoption refuses it as edited), then 2-1 (k2) synced, so both entries carry the
+    word and 2-1 alone `pax.trial=3`; the root an ext3 volume of the rows' root with /bin/paxfat, /bin/paxgpt,
+    /etc/pax-run `run_list` and /tmp. (directory, image) or the reason it could not be made."""
+    d = WORK / f'{tag}-{fw}'
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    img = d / 'disk.img'
+    uuid = make_disk(d, img, f'pm28-{tag}-{fw}', k1, efi, bios, root_mib=TRIAL_ROOT_MIB)
+    must([limine / 'limine', 'bios-install', img, '3'])
+    tools = d / 'tools'
+    tools.mkdir()
+    for tl in ('paxgpt', 'paxfat'):
+        shutil.copy(DISKTOOLS / tl, tools / tl)
+    root = Root(d / 'root')
+    root.commit('1-1', k1, efi, bios)
+    root.install_pax_boot()
+    cmdline = d / 'cmdline'
+    cmdline.write_text(f'quiet root=PARTUUID={uuid} rootfstype=ext3 rw\n')
+    r1 = boot_action(root, img, tools, cmdline)
+    state = root.path / 'var/lib/pax-boot/state'
+    if r1 is None or r1[0] or not state.is_file():
+        return why_action(r1) if r1 is None or r1[0] else 'the adoption wrote no state'
+    if word:
+        lines = state.read_text().splitlines()
+        state.write_text(''.join((x + word if x.startswith('cmdline ') else x) + '\n' for x in lines))
+    root.commit('2-1', k2, efi, bios)
+    r2 = boot_action(root, img, tools, cmdline)
+    if r2 is None or r2[0]:
+        return why_action(r2)
+    conf = Esp(img).read('/boot/limine/limine.conf')
+    if conf is None or (word and word.strip().encode() not in conf):
+        return f'the sync wrote no{word} on the entries'
+    for tl in ('paxgpt', 'paxfat'):
+        root.put(f'bin/{tl}', (DISKTOOLS / tl).read_bytes(), 0o755)
+    root.put('etc/pax-run', run_list.encode())
+    # /tmp as an installed root has it (pax-boot's work files go there: TMPDIR or /tmp), a directory of the root
+    # itself here, with no /etc/fstab to mount a tmpfs over it
+    (root.path / 'tmp').mkdir(exist_ok=True)
+    (root.path / 'tmp').chmod(0o1777)
+    must([DISKTOOLS / 'paxext2', '--from', root.path, '--label', 'pax-root', '--seed', f'pm28-{tag}-{fw}',
+          '--journal', '1024', '--offset', ROOT_START, TRIAL_ROOT_MIB * MIB, img])
+    return d, img
+
+
+def since(m, at, pattern, timeout):
+    """The first match of `pattern` in the serial text past offset `at`, waited for; None at the timeout."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout and m.p.poll() is None:
+        hit = re.search(pattern, m.text()[at:], re.M)
+        if hit:
+            return hit
+        time.sleep(.5)
+    return re.search(pattern, m.text()[at:], re.M)
+
+
+def tail(m, n=3):
+    return ' | '.join(m.text().strip().splitlines()[-n:])
+
+
+def boots(text):
+    """The serial text cut at each boot's first line (BOOT_LINE): [(sha256, its boot's text)], the sha256 its first
+    kernel identity line's, '' while that line has not come yet."""
+    at = [b.start() for b in BOOT_LINE.finditer(text)]
+    out = []
+    for i, s in enumerate(at):
+        seg = text[s:(at[i + 1] if i + 1 < len(at) else len(text))]
+        k = KERNEL_LINE.search(seg)
+        out.append((k.group(1) if k else '', seg))
+    return out
+
+
+def shas_of(text):
+    """The kernels that booted, one sha256 a boot, in order."""
+    return [s for s, _ in boots(text) if s]
+
+
+def cmos_of(text):
+    """`pax.cmosdump`'s 256 bytes in one boot's text, {offset: byte}."""
+    cm = {}
+    for r, rest in re.findall(r'^cmos: ([0-9a-f]{2}):((?: [0-9a-f]{2}){16})$', text, re.M):
+        for i, v in enumerate(rest.split()):
+            cm[int(r, 16) + i] = int(v, 16)
+    return cm
+
+
+RUN_STATUS = '/usr/lib/pax-boot/pax-boot status\n'
+RESTARTED = 'panic: under pax.trial the machine restarts'
+QUIET_AFTER_END = 15  # seconds a halted machine is watched for a restart (Limine's menu waits 5, a boot takes 2-3)
+NOT_HALTED = '2-1\'s end did not stay halted: `halt`, then the trial\'s restart'
+
+
+def stayed_halted(m, n):
+    """After a `halt` line: True when, QUIET_AFTER_END seconds on, the serial text holds no trial restart and still
+    `n` boots (a trial restarts the machine for a fault, never for the kernel's own end)."""
+    time.sleep(QUIET_AFTER_END)
+    text = m.text()
+    return RESTARTED not in text and len(boots(text)) == n
+RUN_HOOK = '/usr/lib/pax-boot/pax-boot boot\n/usr/lib/pax-boot/pax-boot status\n'
+HALT = r'^halt$'
+# The kernel's trial lines begin `trial: `; pax-boot status's own (`trial none`, `trial PAX V sha256 ...`) do not.
+
+
+def trial_rows(k1_path, k2_path, limine, legs, v1_path=None):
+    k1, test = k1_path.read_bytes(), k2_path.read_bytes()
+    good = k1 + b'\0' * 4088 + b'pm28 2-1'
+    v1 = v1_path.read_bytes() if v1_path is not None else None
+    efi, bios = (limine / 'BOOTX64.EFI').read_bytes(), (limine / 'limine-bios.sys').read_bytes()
+    for fw in legs:
+        for f in (bt1, bt2, bt3, bt4, bt6):
+            try:
+                f(fw, k1, test, good, v1, efi, bios, limine)
+            except Exception as e:  # a harness error is a red row by name, never a pass
+                row(f'{f.__name__.upper()}-{fw}', False, f'harness: {type(e).__name__}: {e}')
+
+
+def bt1(fw, k1, test, good, v1, efi, bios, limine):
+    """BT1 trial-bound: 2-1 (the test build) panics at init; within three attempts the machine runs 1-1, the trial's
+    CMOS count cleared by the rollback's boot."""
+    name = f'BT1 trial-bound-{fw}'
+    made = trial_disk(fw, 'BT1', k1, test, efi, bios, limine, ' pax.panicat=init pax.cmosdump', RUN_STATUS)
+    if isinstance(made, str):
+        return row(name, False, made)
+    d, img = made
+    bd = d / 'run'
+    bd.mkdir()
+    m = Machine(bd, fw, img)
+    try:
+        why = watch_trial(m, k1, test)
+    finally:
+        m.quit()
+    if not why:
+        first = entry_fields(Esp(img).read('/boot/limine/limine.conf').decode(), 'PAX ')
+        one = [b for s, b in boots(m.text()) if s == sha(k1)]
+        cm = cmos_of(one[0]) if one else {}
+        if first is None or first['title'] != 'PAX 1-1':
+            why = f'1-1 ran, but the partition\'s default entry is {first and first["title"]}'
+        elif (cm.get(0x76), cm.get(0x77)) != (0, 0):
+            why = f'1-1 ran, but the trial\'s CMOS count stayed: 0x76-0x77 read {cm.get(0x76)} {cm.get(0x77)}, want 0 0'
+    row(name, not why, why or f'2-1 panicked at init and the machine came back on 1-1 within three attempts, '
+        f'its default entry PAX 1-1, the CMOS count cleared, on {fw.upper()}')
+
+
+def bt2(fw, k1, test, good, v1, efi, bios, limine):
+    """BT2 confirmed: a good 2-1 under the trial boots once, the kernel counts attempt 1 (CMOS and the disk), the
+    boot hook confirms it, the word leaves the configuration and `pax-boot status` says trial none; its end halts and
+    stays halted (the trial restarts a fault, never the kernel's own end)."""
+    name = f'BT2 confirmed-{fw}'
+    made = trial_disk(fw, 'BT2', k1, good, efi, bios, limine, '', RUN_HOOK)
+    if isinstance(made, str):
+        return row(name, False, made)
+    d, img = made
+    bd = d / 'run'
+    bd.mkdir()
+    m = Machine(bd, fw, img)
+    s2 = sha(good)
+    try:
+        end = since(m, 0, HALT, 300)
+        halted = end is not None and stayed_halted(m, 1)
+    finally:
+        m.quit()
+    text = m.text()
+    got = boots(text)
+    why = ''
+    lines = text.splitlines()
+    if end is None:
+        why = f'2-1 never reached its end: {tail(m)}'
+    elif not halted:
+        why = NOT_HALTED
+    elif [s for s, _ in got] != [s2]:
+        why = f'the kernels that booted: {[s[:16] for s, _ in got]}, want 2-1 ({s2[:16]}) once'
+    elif 'trial: boot 1 of 3 under pax.trial=3; CMOS 0x76-0x77 claimed' not in lines:
+        why = 'the kernel counted no trial boot in CMOS (no `trial: boot 1 of 3` line)'
+    elif 'trial: attempt 1 of 3' not in lines:
+        why = 'the kernel counted no attempt in /var/lib/pax-boot/attempts (no `trial: attempt 1 of 3` line)'
+    elif f'pax-boot: confirmed PAX 2-1 (sha256 {s2[:16]}); its trial ended' not in lines:
+        why = 'the boot hook did not end the trial: ' + ' | '.join(x for x in lines if x.startswith('pax-boot'))
+    elif 'trial none' not in lines:
+        why = 'pax-boot status after the hook did not say trial none'
+    else:
+        conf = Esp(img).read('/boot/limine/limine.conf').decode()
+        first = entry_fields(conf, 'PAX ')
+        if first is None or first['title'] != 'PAX 2-1' or 'pax.trial' in conf:
+            why = f'the configuration after the boot: default {first and first["title"]}, trial word ' \
+                f'{"still there" if "pax.trial" in conf else "gone"}'
+    row(name, not why, why or f'2-1 booted once under pax.trial=3, counted (CMOS boot 1, attempt 1), confirmed by '
+        f'the boot hook; the word gone, PAX 2-1 the default, status trial none, its end halted, on {fw.upper()}')
+
+
+def bt3(fw, k1, test, good, v1, efi, bios, limine):
+    """BT3 early-panic: 2-1 (the test build) panics at devices, before its disk is readable: three CMOS-counted
+    boots, then the fourth halts with one line naming the previous kernel's entry; Down and Enter boot 1-1, which
+    clears the count past the bound."""
+    name = f'BT3 early-panic-{fw}'
+    made = trial_disk(fw, 'BT3', k1, test, efi, bios, limine, ' pax.panicat=devices pax.cmosdump', RUN_STATUS)
+    if isinstance(made, str):
+        return row(name, False, made)
+    d, img = made
+    bd = d / 'run'
+    bd.mkdir()
+    m = Machine(bd, fw, img)
+    s1, s2 = sha(k1), sha(test)
+    why = ''
+    try:
+        t0, quiet, seen = time.monotonic(), time.monotonic(), 0
+        hit = None
+        while time.monotonic() - t0 < 600 and m.p.poll() is None:
+            text = m.text()
+            hit = re.search(r'^trial: this kernel began (\d+) boots under pax\.trial=3 \(CMOS\) and none reached '
+                            r'the boot hooks; halt: choose its "\(previous kernel\)" entry in the boot menu$', text, re.M)
+            if hit:
+                break
+            n = len(shas_of(text))
+            if n != seen:
+                seen, quiet = n, time.monotonic()
+            if n > 4:
+                why = f'early-panic: 2-1 booted {n} times and never halted on its bound'
+                break
+            if text.count('testwords: pax.panicat=devices') >= 1 and time.monotonic() - quiet > 120:
+                why = (f'early-panic: 2-1 panicked at devices on attempt {n} and the machine stopped there; no line '
+                       f'named the previous kernel ({tail(m, 2)})')
+                break
+            time.sleep(2)
+        if not why and hit is None:
+            why = f'no verdict within 600 s: {tail(m)}'
+        if not why:
+            got = boots(m.text())
+            panics = m.text().count('testwords: pax.panicat=devices')
+            if [s for s, _ in got] != [s2] * 4 or panics != 3 or hit.group(1) != '4':
+                why = f'before the halt: kernels {[s[:16] for s, _ in got]}, {panics} panics, the line says ' \
+                    f'{hit.group(1)} boots; want 2-1 four times, three panics'
+        if not why:
+            at = len(m.text())
+            m.hmp('system_reset')
+            if since(m, at, r'previous kernel', 120) is None:
+                why = 'after the halt and a reset, Limine\'s menu (its previous-kernel entry) never came'
+            else:
+                for k in ('down', 'ret'):
+                    m.hmp(f'sendkey {k}')
+                k = since(m, at, KERNEL_LINE.pattern, 240)
+                if k is None or k.group(1) != s1:
+                    why = f'Down and Enter booted {k.group(1)[:16] if k else "nothing"}, want 1-1 ({s1[:16]})'
+                elif since(m, at, STATUS_LINE.pattern, 240) is None:
+                    why = f'1-1 never reached its first program: {tail(m)}'
+                else:
+                    one = boots(m.text()[at:])
+                    cm = cmos_of(one[0][1]) if one else {}
+                    if (cm.get(0x76), cm.get(0x77)) != (0, 0):
+                        why = f'1-1 left the count past the bound: 0x76-0x77 read {cm.get(0x76)} {cm.get(0x77)}, want 0 0'
+    finally:
+        m.quit()
+    row(name, not why, why or f'2-1 panicked at devices three times, the fourth boot halted on one line naming '
+        f'"(previous kernel)", and Down and Enter then booted 1-1 to its first program, the count cleared, on '
+        f'{fw.upper()}')
+
+
+def bt4(fw, k1, test, good, v1, efi, bios, limine):
+    """BT4 marks-kept: a boot without pax.trial (1-1, the previous entry after a 1-1 to 2-1 sync, chosen by Down and
+    Enter: its command line has no trial word) keeps px118's layout: the eight bytes PAX's (version 1, their
+    checksum), the two below them untouched (zero on a cold QEMU), no trial line."""
+    name = f'BT4 marks-kept-{fw}'
+    made = trial_disk(fw, 'BT4', k1, good, efi, bios, limine, ' pax.cmosdump', RUN_STATUS)
+    if isinstance(made, str):
+        return row(name, False, made)
+    d, img = made
+    bd = d / 'run'
+    bd.mkdir()
+    m = Machine(bd, fw, img)
+    end = None
+    try:
+        if m.wait(r'previous kernel', 120) is not None:
+            for k in ('down', 'ret'):
+                m.hmp(f'sendkey {k}')
+            end = since(m, 0, HALT, 300)
+    finally:
+        m.quit()
+    text = m.text()
+    cm = cmos_of(text)
+    why = ''
+    eight = [cm.get(0x78 + i) for i in range(8)]
+    if end is None:
+        why = f'1-1 never reached its end (the menu, Down and Enter): {tail(m)}'
+    elif shas_of(text) != [sha(k1)]:
+        why = f'the kernels that booted: {[s[:16] for s in shas_of(text)]}, want 1-1 ({sha(k1)[:16]}) once'
+    elif len(cm) != 256:
+        why = f'{len(cm)} CMOS bytes dumped, not 256'
+    elif re.search(r'^trial: ', text, re.M):
+        why = 'a boot without pax.trial printed a kernel trial line'
+    elif cm[0x76] or cm[0x77]:
+        why = f'a boot without pax.trial wrote 0x76-0x77: {cm[0x76]:02x} {cm[0x77]:02x}'
+    elif eight[:2] != [0x50, 0x58] or eight[6] != 1 or sum(eight) % 256:
+        why = f'the eight bytes are {" ".join(f"{x:02x}" for x in eight)}, want P X, version 1, a good checksum'
+    elif not re.search(r'^marks: boot \d+; .*; CMOS 0x78-0x7f claimed;', text, re.M):
+        why = 'the marks line does not say CMOS 0x78-0x7f claimed'
+    row(name, not why, why or f'a boot without pax.trial: the eight bytes claimed (P X, version 1, checksum good), '
+        f'0x76-0x77 zero, no trial line, on {fw.upper()}')
+
+
+def bt6(fw, k1, test, good, v1, efi, bios, limine):
+    """BT6 v1-leaves-v2: 2-1 under the trial writes its two bytes (count 1); 1-1 then boots from the previous entry
+    (a kernel of px118's version-1 layout when --v1 is given) and holds the eight without touching the two; the next
+    2-1 boot reads its count back (boot 2)."""
+    name = f'BT6 v1-leaves-v2-{fw}'
+    old = v1 if v1 is not None else k1
+    made = trial_disk(fw, 'BT6', old, good, efi, bios, limine, ' pax.cmosdump', RUN_STATUS)
+    if isinstance(made, str):
+        return row(name, False, made)
+    d, img = made
+    bd = d / 'run'
+    bd.mkdir()
+    m = Machine(bd, fw, img)
+    s1, s2 = sha(old), sha(good)
+    low = int(s2[14:16], 16)
+    why = ''
+    try:
+        if since(m, 0, HALT, 300) is None:
+            why = f'boot 1 (2-1) never reached its end: {tail(m)}'
+        elif not stayed_halted(m, 1):
+            why = NOT_HALTED
+        else:
+            at = len(m.text())
+            m.hmp('system_reset')
+            if since(m, at, r'previous kernel', 120) is None:
+                why = 'after a reset, Limine\'s menu (its previous-kernel entry) never came'
+            else:
+                for k in ('down', 'ret'):
+                    m.hmp(f'sendkey {k}')
+                if since(m, at, HALT, 300) is None:
+                    why = f'boot 2 (1-1) never reached its end: {tail(m)}'
+                else:
+                    at = len(m.text())
+                    m.hmp('system_reset')
+                    if since(m, at, HALT, 300) is None:
+                        why = f'boot 3 (2-1) never reached its end: {tail(m)}'
+                    elif not stayed_halted(m, 3):
+                        why = NOT_HALTED
+    finally:
+        m.quit()
+    got = boots(m.text())
+    if not why and [s for s, _ in got] != [s2, s1, s2]:
+        why = f'the kernels that booted: {[s[:16] for s, _ in got]}, want 2-1, 1-1, 2-1'
+    if not why:
+        (_, a), (_, b), (_, c) = got
+        ca, cb, cc = cmos_of(a), cmos_of(b), cmos_of(c)
+        if 'trial: boot 1 of 3 under pax.trial=3; CMOS 0x76-0x77 claimed' not in a.splitlines():
+            why = '2-1 counted nothing in CMOS on its first boot (no `trial: boot 1 of 3 ... claimed` line)'
+        elif (ca.get(0x76), ca.get(0x77)) != (0xe1, low):
+            why = f'after 2-1\'s first boot 0x76-0x77 read {ca.get(0x76)} {ca.get(0x77)}, want e1 {low:02x}'
+        elif not re.search(r'; CMOS 0x78-0x7f held;', b):
+            why = '1-1 did not hold the eight bytes 2-1 left (its marks line does not say held)'
+        elif (cb.get(0x76), cb.get(0x77)) != (0xe1, low):
+            why = f'1-1 changed 0x76-0x77: {cb.get(0x76)} {cb.get(0x77)}, want e1 {low:02x}'
+        elif re.search(r'^trial: ', b, re.M):
+            why = '1-1, booted without the word, printed a kernel trial line'
+        elif 'trial: boot 2 of 3 under pax.trial=3; CMOS 0x76-0x77 held' not in c.splitlines():
+            why = '2-1\'s next boot did not read its count back (no `trial: boot 2 of 3 ... held` line)'
+        elif (cc.get(0x76), cc.get(0x7e)) != (0xd2, 1):
+            why = f'after 2-1\'s second boot 0x76 and 0x7e read {cc.get(0x76)} {cc.get(0x7e)}, want d2 01'
+    kind = 'a kernel of the version-1 layout' if v1 is not None else 'this tree\'s kernel without the word'
+    row(name, not why, why or f'2-1 wrote count 1 to 0x76-0x77; 1-1 ({kind}) held the eight and left the two; '
+        f'2-1 read count 2 back, the eight still version 1, each end halted, on {fw.upper()}')
+
+
+def watch_trial(m, k1, k2):
+    """'' when 2-1 panicked at most three times and then 1-1 booted to its first program; else why not."""
+    s1, s2 = sha(k1), sha(k2)
+    t0 = time.monotonic()
+    quiet_since, seen = time.monotonic(), 0
+    while time.monotonic() - t0 < 900 and m.p.poll() is None:
+        text = m.text()
+        shas = shas_of(text)
+        if len(shas) != seen:
+            seen, quiet_since = len(shas), time.monotonic()
+        tries = shas.index(s1) if s1 in shas else shas.count(s2)
+        if tries > 3:
+            return f'trial-bound: 2-1 booted {tries} times and the machine never came back on 1-1'
+        if s1 in shas:
+            after = text[text.rfind(f'sha256 {s1}'):]
+            if STATUS_LINE.search(after):
+                if shas.index(s1) == 0:
+                    return 'trial-bound: 1-1 booted first: the trial kernel 2-1 was not the default'
+                return ''
+        if shas and text.count('testwords: pax.panicat=init') == 0 and time.monotonic() - quiet_since > 240:
+            return 'the planted panic never fired: 2-1 did not reach init (' + ' | '.join(text.strip().splitlines()[-3:]) + ')'
+        if text.count('testwords: pax.panicat=init') >= 1 and time.monotonic() - quiet_since > 120:
+            return (f'trial-bound: 2-1 panicked at init on attempt {shas.count(s2)} and the machine stopped there; 1-1 '
+                    'never booted (' + ' | '.join(text.strip().splitlines()[-2:]) + ')')
+        time.sleep(2)
+    return 'no verdict within 900 s: ' + ' | '.join(m.text().strip().splitlines()[-3:])
+
+
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
     say(f'pax-boot rows: program {PROG if PROG.is_file() else "absent at this head"}')
+    if len(sys.argv) > 4 and sys.argv[4] == '--trial':
+        legs, v1 = sys.argv[8:], None
+        if len(legs) >= 2 and legs[0] == '--v1':
+            legs, v1 = legs[2:], Path(legs[1]).resolve()
+        try:
+            trial_rows(Path(sys.argv[5]).resolve(), Path(sys.argv[6]).resolve(), Path(sys.argv[7]).resolve(), legs, v1)
+        except Exception as e:  # a harness error is a red row by name, never a pass
+            row('BT', False, f'harness: {type(e).__name__}: {e}')
+        (WORK / 'rows.txt').write_text(''.join(f'FAIL {b}\n' for b in bad) or 'every row held\n')
+        say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
+        return 1 if bad else 0
     if len(sys.argv) > 4 and sys.argv[4] == '--boot':
         legs, cpio = sys.argv[7:], None
         if len(legs) >= 2 and legs[0] == '--rescue':
@@ -1370,7 +1976,7 @@ def main():
         say(f'PB-END {"fail " + str(len(bad)) if bad else "ok"}')
         return 1 if bad else 0
     for f in (pb0, pb1, pb2, pb3, pb4, pb5, pb6, pb7, pb8, pb9, pb10, pb11, pb12, pb13, pb14, pb15, pb16,
-              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4):
+              pb17, pb18, pb19, pbr1, pbr2, pbr3, pbr4, bt5_trial, bt5_confirm, bt5_rollback, bt5_status):
         try:
             f()
         except Exception as e:  # a harness error is a red row by name, never a pass

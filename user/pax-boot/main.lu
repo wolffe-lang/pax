@@ -94,6 +94,9 @@ const PREVIOUS: str = " (previous kernel)"
 const RESCUES: str = "/usr/lib/pax-rescue"
 const RESCUE_TITLE: str = "PAX rescue "
 const RESERVE: int = 8388608
+const TRIAL_WORD: str = " pax.trial=3"
+const ATTEMPTS: str = "/var/lib/pax-boot/attempts"
+const LOG: str = "/var/log/pax-boot.log"
 
 struct Boot {
     root: str,
@@ -117,6 +120,8 @@ struct State {
     previous: Kernel,
     rescue: Kernel,
     confirmed: str,
+    trial: str,
+    failed: str,
     efi: str,
     bios: str,
     conf: str,
@@ -151,6 +156,7 @@ struct Plan {
     default_k: Kernel,
     previous: Kernel,
     rescue: Kernel,
+    trial: str,
     copy_from: str,
     rescue_from: str,
     efi_from: str,
@@ -162,7 +168,7 @@ struct Plan {
 fn none_kernel() -> Kernel { Kernel { version: "-", sha: "-", path: "-" } }
 
 fn usage() -> int {
-    eprint("usage: pax-boot sync | status | confirm | boot | bios-install")
+    eprint("usage: pax-boot sync | status | confirm | boot | bios-install | rollback")
     2
 }
 
@@ -308,6 +314,8 @@ fn empty_state() -> State {
         previous: none_kernel(),
         rescue: none_kernel(),
         confirmed: "-",
+        trial: "-",
+        failed: "-",
         efi: "-",
         bios: "-",
         conf: "-",
@@ -334,6 +342,8 @@ fn read_state(b: Boot) -> (State, str) {
             continue
         }
         if w[0] == "confirmed" && w.len == 2 { s.confirmed = w[1]; continue }
+        if w[0] == "trial" && w.len == 2 { s.trial = w[1]; continue }
+        if w[0] == "failed" && w.len == 2 { s.failed = w[1]; continue }
         if w[0] == "efi" && w.len == 2 { s.efi = w[1]; continue }
         if w[0] == "bios" && w.len == 2 { s.bios = w[1]; continue }
         if w[0] == "conf" && w.len == 2 { s.conf = w[1]; continue }
@@ -354,7 +364,7 @@ fn state_text(s: State) -> str {
     let r = s.rescue
     "{HEAD}\ngeneration {s.generation}\ndefault {d.version} {d.sha} {d.path}\n" +
         "previous {p.version} {p.sha} {p.path}\nrescue {r.version} {r.sha} {r.path}\n" +
-        "confirmed {s.confirmed}\nefi {s.efi}\nbios {s.bios}\n" +
+        "confirmed {s.confirmed}\ntrial {s.trial}\nfailed {s.failed}\nefi {s.efi}\nbios {s.bios}\n" +
         "conf {s.conf}\npending {s.pending}\ncmdline {s.base}\n"
 }
 
@@ -541,12 +551,13 @@ fn kernel_word(sha: str) -> str { "{WORD}{short(sha)}" }
 /// This program's limine.conf for `entries` (the default first) on the command line `base`, then the rescue
 /// entry when there is a rescue archive: the default kernel with the archive as its module and no root=, so the
 /// kernel keeps the archive as `/` and mounts no disk.
-fn conf_text(entries: List[Kernel], base: str, rescue: Kernel) -> str {
+fn conf_text(entries: List[Kernel], base: str, rescue: Kernel, trial: str) -> str {
     var t = "timeout: 5\nverbose: yes\nserial: yes\n"
     var first = true
     for k in entries {
         let title = if first then "PAX {k.version}" else "PAX {k.version}{PREVIOUS}"
-        t += "\n/{title}\n    protocol: limine\n    path: boot():{k.path}\n    cmdline: {base} {kernel_word(k.sha)}\n"
+        let word = if first && k.sha == trial then TRIAL_WORD else ""
+        t += "\n/{title}\n    protocol: limine\n    path: boot():{k.path}\n    cmdline: {base} {kernel_word(k.sha)}{word}\n"
         first = false
     }
     if rescue.path != "-" && entries.len > 0 {
@@ -697,6 +708,7 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
         default_k: none_kernel(),
         previous: none_kernel(),
         rescue: none_kernel(),
+        trial: "-",
         copy_from: "",
         rescue_from: "",
         efi_from: "",
@@ -705,6 +717,11 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
         running: running,
     }
     let old_default = if e.named.len > 0 then copy e.named[0] else none_kernel()
+    let old_path = copy old_default.path
+    let old_sha = copy old_default.sha
+    if st.failed == root.kernel.sha && old_default.sha != root.kernel.sha {
+        return (p, "trial-failed: PAX {root.kernel.version} (sha256 {short(root.kernel.sha)}) did not reach the boot hooks in its trial and was rolled back ({LOG}); commit another kernel package")
+    }
     // The default: the root's kernel, under the name a file of its bytes already has, or a new one.
     let have = find_sha(e.named, root.kernel.sha)
     if have.path != "-" {
@@ -749,9 +766,16 @@ fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
             if !there || esp_sha(b, e.dev, rname) != root.rescue.sha { p.rescue_from = root.rescue.path }
         }
     }
+    // The counted trial (B4): a new default kernel boots under `pax.trial=3` until the boot hook confirms it; a trial
+    // already open for this kernel stays open; a kernel already confirmed, or the first one, is not on trial.
+    if old_path != "-" && old_sha != root.kernel.sha && st.confirmed != root.kernel.sha {
+        p.trial = root.kernel.sha
+    } else if st.trial == root.kernel.sha && st.confirmed != root.kernel.sha {
+        p.trial = st.trial
+    }
     var entries = [copy p.default_k]
     if p.previous.path != "-" { (mut entries).push(copy p.previous) }
-    p.conf = conf_text(entries, e.base, p.rescue)
+    p.conf = conf_text(entries, e.base, p.rescue, p.trial)
     if root.efi != e.efi { p.efi_from = "{b.root}{LIMINE}/BOOTX64.EFI" }
     for f in e.kernels {
         let n = f.lower()
@@ -770,6 +794,7 @@ fn in_step(p: Plan, e: Esp) -> bool {
 
 fn summary(p: Plan) -> str {
     var s = "boot PAX {p.default_k.version} default"
+    if p.trial != "-" { s += " (trial)" }
     if p.previous.path != "-" { s += ", PAX {p.previous.version} previous" }
     if p.rescue.path != "-" { s += ", PAX rescue {p.rescue.version}" }
     s
@@ -867,6 +892,7 @@ fn sync(b: Boot, quiet: bool) -> int {
     next.default_k = copy p.default_k
     next.previous = copy p.previous
     next.rescue = copy p.rescue
+    next.trial = p.trial
     next.efi = if p.efi_from.len != 0 then root.efi else e.efi
     next.bios = e.bios
     next.conf = text_sha(p.conf)
@@ -908,6 +934,10 @@ fn sync(b: Boot, quiet: bool) -> int {
     if p.efi_from.len != 0 {
         let why = esp_put(b, e.dev, "replace", p.efi_from, EFI_PATH)
         if why.len != 0 { return refuse("sync", why, 1) }
+    }
+    // 2b. A new trial's attempts, eight `0` bytes the kernel turns to `1` one a boot (px115's shape).
+    if p.trial != "-" && p.trial != st.trial {
+        if !durable("{b.root}{ATTEMPTS}", "00000000") { return refuse("sync", "{b.root}{ATTEMPTS} cannot be written", 1) }
     }
     // 3. The state, the new configuration pending.
     var pending = copy st
@@ -953,12 +983,97 @@ fn confirm(b: Boot) -> int {
         print("pax-boot: the running kernel ({which}) is not one this partition names; nothing confirmed")
         return 0
     }
+    if st.trial != "-" && st.trial == k.sha {
+        let why = end_trial(b, st, k)
+        if why.len != 0 { return refuse("confirm", why, 1) }
+        print("pax-boot: confirmed PAX {k.version} (sha256 {short(k.sha)}); its trial ended")
+        return 0
+    }
     if st.confirmed != k.sha {
         var next = copy st
         next.confirmed = k.sha
         if !write_state(b, next) { return refuse("confirm", "{b.root}{STATE_DIR}/state cannot be written", 1) }
     }
     print("pax-boot: confirmed PAX {k.version} (sha256 {short(k.sha)})")
+    0
+}
+
+/// The configuration `text` (this program's) with the default entry's trial word gone: conf_text's own text for the
+/// same entries with no trial, since the word ends the first entry's command line.
+fn without_trial(text: str) -> str {
+    let at = text.find(TRIAL_WORD + "\n") else -1
+    if at < 0 { return text }
+    text[0..at] + text[at + TRIAL_WORD.len..]
+}
+
+/// Write the configuration `conf` as `next` records it, by the sync's order: pending, the one replace, the state.
+fn put_conf(b: Boot, st: State, e: Esp, conf: str, after: State) -> str {
+    var next = copy after
+    var pending = copy st
+    pending.pending = text_sha(conf)
+    if !write_state(b, pending) { return "{b.root}{STATE_DIR}/state cannot be written" }
+    let src = "{b.work}/limine.conf"
+    if !durable(src, conf) { return "{src} cannot be written" }
+    let why = esp_put(b, e.dev, "replace", src, CONF)
+    if why.len != 0 { return why }
+    next.conf = text_sha(conf)
+    next.pending = "-"
+    if !write_state(b, next) { return "{b.root}{STATE_DIR}/state cannot be written" }
+    ""
+}
+
+/// The trial of `k` ended by the boot hook: the configuration without the word, the kernel confirmed, no attempts.
+fn end_trial(b: Boot, st: State, k: Kernel) -> str {
+    let root = read_root(b)
+    if root.why.len != 0 { return root.why }
+    let e = read_esp(b, st, root)
+    if e.why.len != 0 { return e.why }
+    let (got, text) = esp_text(b, e.dev, CONF)
+    if !got { return "the partition's {CONF} cannot be read" }
+    var next = copy st
+    next.confirmed = k.sha
+    next.trial = "-"
+    let why = put_conf(b, st, e, without_trial(text), next)
+    if why.len != 0 { return why }
+    if fs_exists("{b.root}{ATTEMPTS}") { fs_remove("{b.root}{ATTEMPTS}") else |_| {} }
+    ""
+}
+
+/// The trial's end when it failed (B4): run by the kernel as the first program once the trial kernel's attempts are
+/// spent. The previous kernel becomes the default (the failed one no longer named, removed by the next sync), the
+/// state and /var/log/pax-boot.log say why, and the program ends: the kernel then restarts the machine.
+fn rollback(b: Boot) -> int {
+    let held = take_lock(b)
+    if held.why.len != 0 { return refuse("rollback", held.why, 7) }
+    defer fs_close(held.fd) else |_| {}
+    let (st, swhy) = read_state(b)
+    if swhy.len != 0 { return refuse("rollback", swhy, 1) }
+    if !st.found || st.trial == "-" { return refuse("rollback", "no kernel is on trial", 1) }
+    if st.previous.sha == "-" { return refuse("rollback", "no previous kernel to go back to", 1) }
+    let root = read_root(b)
+    if root.why.len != 0 { return refuse("rollback", root.why, 1) }
+    let e = read_esp(b, st, root)
+    if e.why.len != 0 { return refuse("rollback", e.why, 1) }
+    let back = copy st.previous
+    let failed = copy st.default_k
+    var next = copy st
+    next.default_k = copy back
+    next.previous = none_kernel()
+    next.trial = "-"
+    next.failed = failed.sha
+    let conf = conf_text([copy back], e.base, st.rescue, "-")
+    let why = put_conf(b, st, e, conf, next)
+    if why.len != 0 { return refuse("rollback", why, 1) }
+    var n = 0
+    let att = fs_read_text("{b.root}{ATTEMPTS}") else |_| ""
+    for c in att.bytes() { if (c as int) == 49 { n += 1 } }
+    let line = "pax-boot: rollback: PAX {failed.version} (sha256 {short(failed.sha)}) did not reach the boot hooks in {n} attempts; PAX {back.version} (sha256 {short(back.sha)}) is the default again"
+    let old = fs_read_text("{b.root}{LOG}") else |_| ""
+    if fs_is_dir("{b.root}/var/log") {
+        if !durable("{b.root}{LOG}", old + line + "\n") { eprint("pax-boot: rollback: {b.root}{LOG} cannot be written") }
+    }
+    if fs_exists("{b.root}{ATTEMPTS}") { fs_remove("{b.root}{ATTEMPTS}") else |_| {} }
+    print(line)
     0
 }
 
@@ -990,6 +1105,17 @@ fn status(b: Boot) -> int {
         let v = if st.confirmed == d.sha then d.version else if st.confirmed == p.sha then p.version else "?"
         print("confirmed PAX {v} sha256 {short(st.confirmed)}")
     }
+    if st.trial == "-" {
+        print("trial none")
+    } else {
+        // B4: the attempts the kernel counted (its `1` bytes) of the three
+        var n = 0
+        let att = fs_read_text("{b.root}{ATTEMPTS}") else |_| ""
+        for c in att.bytes() { if (c as int) == 49 { n += 1 } }
+        let v = if st.trial == d.sha then d.version else "?"
+        print("trial PAX {v} sha256 {short(st.trial)}: {n} of 3 attempts begun")
+    }
+    if st.failed != "-" { print("failed sha256 {short(st.failed)}: rolled back") }
     let efi_note = if st.efi == root.efi then "" else ", the root's limine package has {short(root.efi)}: run sudo pax-boot sync"
     print("efi BOOTX64.EFI sha256 {short(st.efi)}{efi_note}")
     if root.bios.len != 0 && st.bios != root.bios {
@@ -1050,7 +1176,9 @@ fn main() -> int {
     }
     if i + 1 != args.len { return usage() }
     let cmd = args[i]
-    if cmd != "sync" && cmd != "status" && cmd != "confirm" && cmd != "boot" && cmd != "bios-install" { return usage() }
+    if cmd != "sync" && cmd != "status" && cmd != "confirm" && cmd != "boot" && cmd != "bios-install" && cmd != "rollback" {
+        return usage()
+    }
     if !b.rows && cmd != "status" && !is_root() { return refuse(cmd, "not root: run it as sudo pax-boot {cmd}", 1) }
     let wwhy = work_dir(mut b)
     if wwhy.len != 0 { return refuse(cmd, wwhy, 1) }
@@ -1060,6 +1188,7 @@ fn main() -> int {
     if cmd == "confirm" { rc = confirm(b) }
     if cmd == "boot" { rc = boot_hook(b) }
     if cmd == "bios-install" { rc = bios_install(b) }
+    if cmd == "rollback" { rc = rollback(b) }
     clean_work(b)
     rc
 }
