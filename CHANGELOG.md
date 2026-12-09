@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A Launchpad outage no longer turns the disk suites red** (pax#699). The fdisk and libfdisk1 that
+  `user/disktools.pin` names have left archive.ubuntu.com's pool, so every job that ran `tools/disktools` fetched
+  them from Launchpad alone, and on 2026-12-08 its outages stopped unrelated runs before any row ran. Every job that
+  reaches `tools/disktools` now restores `.pax-cache/disktools-*/debs` from a cache keyed on the pin's digest, so a
+  pin is fetched once and a new pin is a new key. Only the packages are cached, never their unpacked tree, and
+  `tools/disktools` still hashes each against the pin before it unpacks one. `tests/ci-caches.py`, in the plan job,
+  finds the jobs that reach the tool (through the scripts that call it) and holds each to the step.
+
 - **An install from a dev or release stick boots to the console login** (pax#655). The installer wrote the installed
   `/etc/pax-run` (`/bin/login`) and `/etc/pax-login` only when the source tree carried `/etc/pax-live-login`, the live
   medium's adapter. The dev and release images carry none, so an install from either kept the image's own
