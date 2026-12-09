@@ -2041,7 +2041,7 @@ fn serve(f: u64) -> u64 {
     }
     if nr == SYS_SIGALTSTACK {
         // px24: it reads the caller's stack pointer from the frame (a scalar, before the entry's wait).
-        let r = owncall_call(nr, a0, a1, word(f, W_RSP), 0)
+        let r = owncall_call(nr, a0, a1, 0, word(f, W_RSP)) // a3: the slot owncall_call hands sigaltstack as its stack pointer
         put_word(f, W_RAX, r)
         refusal_line(nr, r)
         return f
