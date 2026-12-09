@@ -339,7 +339,7 @@ fn overflow(id: u64, cr2: u64) {
     log.put(" to ")
     log.hex(sched.stack_lo(id))
     log.end()
-    panic.halt()
+    panic.fault_halt() // B4: a fault: under the counted trial, the restart
 }
 
 /// Write the panic line for the frame at `f` and halt.
@@ -384,7 +384,7 @@ fn fatal(f: *Frame) {
     // px77d: in triage mode the fault in large hex too, then the halt.
     // # Safety: the frame's CS; cpu.S's MOV from CR2.
     triage.fatal(v, e, rip, rsp, unsafe { pax_cr2() }, unsafe { f[0].cs })
-    panic.halt()
+    panic.fault_halt() // B4: a fault: under the counted trial, the restart
 }
 
 /// boot/isr.S's common path calls this for every routed vector (and
