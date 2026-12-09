@@ -11,7 +11,8 @@ lists (manifest.lu's `listed`): never /home, /root, /dev, /proc, /sys,
 /tmp, /mnt, /lost+found, /usr/share/pax-install, /etc/pax-install or (px106) /etc/shadow; the
 installer-written paths (manifest.lu's `generated_paths`, seven since px112's
 /etc/burrowd/burrowd_config) marked `g` with digest `-` (their text is the
-install's, not the archive's). The header names the image: the commit in
+install's, not the archive's), each one named whether or not the archive
+carries it (pax#707). The header names the image: the commit in
 /etc/pax-release's kernel row, the kernel's sha256, /etc/pax-release's and
 /etc/pax-files.sha256's sha256s; `source` names the stick and its sha256.
 Written on stdout. No network, no device, nothing installed.
@@ -24,8 +25,8 @@ import sys
 import tempfile
 
 SKIP = ['/dev', '/proc', '/sys', '/tmp', '/mnt', '/home', '/root', '/lost+found', '/usr/share/pax-install', '/etc/pax-install']
-GENERATED = {'/boot/limine/limine.conf', '/etc/burrowd/burrowd_config', '/etc/fstab', '/etc/group', '/etc/passwd',
-             '/etc/pax-login', '/etc/pax-run'}  # px112: burrowd's, the LAN's on an install
+GENERATED = ('/boot/limine/limine.conf', '/etc/burrowd/burrowd_config', '/etc/fstab', '/etc/group', '/etc/passwd',
+             '/etc/pax-login', '/etc/pax-run')  # px112: burrowd's, the LAN's on an install; manifest.lu's order
 
 
 def sha(b):
@@ -87,8 +88,9 @@ def manifest(archive, kernel, source):
     out = ['pax-install manifest v1', f'commit {commit}', f'kernel {sha(kernel)}', f'release {sha(release)}',
            f'files {sha(files) if files else "-"}', f'source {source}']
     paths = sorted((p for p in rows if listed(p)), key=lambda p: p.encode().split(b'/'))
-    if '/etc/pax-login' not in rows:
-        paths.append('/etc/pax-login')
+    # pax#707: every generated path has its row, as manifest.lu's image_manifest writes it, whether or not the
+    # archive carries the file (an image's own archive has no /etc/fstab).
+    paths += [g for g in GENERATED if g not in rows]
     for p in paths:
         mode, uid, gid, data = rows.get(p, (0o100644, 0, 0, b''))
         kind = {0o040000: 'd', 0o120000: 'l', 0o100000: 'f'}.get(mode & 0o170000)
