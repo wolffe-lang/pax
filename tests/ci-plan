@@ -1674,8 +1674,12 @@ expect("P2 pelt fork replay fixtures", plan(["user/console/fork/corpus.keys"], *
 expect("P2 pelt fork comparator", plan(["tests/mpx5-pelt.d/compare.py"], **pr), "pr", ["mpx5-pelt"])
 expect("P2 std tree staging", plan(["user/std.pin", "tools/fetch-std"], **pr), "pr", has=["mpx5-lupin"])
 
-expect("P2 fsck sources and static builder select the checker gate (px72)",
-       plan(["user/fsck/main.lu", "user/fsck/journal.lu", "tools/mkfsck"], **pr), "pr", ["mpx6-fsck"])
+expect("P2 fsck sources and static builder select the checker gate (px72) and the install suite",
+       plan(["user/fsck/main.lu", "user/fsck/journal.lu", "tools/mkfsck"], **pr), "pr", ["mpx6-fsck", "mpx6-install"])  # mpx6-install: tools/mkrescue builds the rescue archive's /bin/fsck.ext2 from this checkout
+# The rescue archive's builder, sources and rows are the install suite's; the
+# builder names the distribution's layout in words, so its builders stay their own suites'.
+expect("P2 the rescue archive's builder and sources are the install suite's alone",
+       plan(["tools/mkrescue", "user/pax-rescue/main.lu", "user/pax-rescue/rescue.S"], **pr), "pr", ["mpx6-install"])
 
 # The root SSH step uses a scratch HOME, so checkout's user-global Git trust
 # does not follow it. Trust only this checked-out workspace, per process.
