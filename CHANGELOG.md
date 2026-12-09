@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A fresh install's manifest names every file the installer writes** (pax#707). The manifest's rows came from
+  the medium's own walk, with `/etc/pax-login` added when absent, so an install from the image's own medium, which
+  carries no `/etc/fstab`, recorded no row for the `/etc/fstab` it wrote: the manifest broke its own rule that every
+  listed path of the installed root has a row, and an upgrade had no record of the installer's text there. Every
+  generated path now gets its `g` row whether or not the medium carries the file, in `pax-install` and in
+  `tools/install-manifest`. The install suite also installs from a medium with no `/etc/fstab`.
 - **An extent file is written and cut behind the test entry** (X2a, toward a read-write ext4 mount). kernel/ext2's
   `wx_write` writes whole blocks of an extent file and `wx_truncate` cuts one, for the white-box test kernel alone: an
   `ext4` mount stays read-only to every other caller. A block written past an extent's end extends the extent when the
