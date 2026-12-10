@@ -184,6 +184,9 @@ use sched
 use tlb
 use tree
 
+// pax#722: boot/tree.S's REP STOSQ, the zeroing an exec's pages already use (kernel/process).
+extern "c" fn pax_tree_zero(dst: u64, n: u64)
+
 const PAGE: u64 = 4096
 const BRK_MAX: u64 = 0x4000000 // 64 MiB
 const MMAP_TOP: u64 = 0x00007f0000000000
@@ -504,13 +507,8 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
     if pa == 0 {
         return false
     }
-    let v = pa + frames.hhdm()
-    var i: u64 = 0
-    while i < PAGE / 8 {
-        // # Safety: the frame just taken, through the HHDM.
-        unsafe { ((v + i * 8) as *u64).write_volatile(0) }
-        i += 1
-    }
+    // # Safety: the frame just taken, through the HHDM, all of it (pax#722: REP STOSQ, not a store a word).
+    unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
     let r = paging.map_user(pml4, va, pa, flags) else 99
     if r == 99 {
         frames.free(pa)
@@ -994,14 +992,9 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
             }
         } else if pa != 0 && adv != MADV_FREE { // MADV_FREE elsewhere: a hint, the page keeps its frame
             if adv == MADV_DONTNEED {
-                let v = (pa & !(PAGE - 1)) + frames.hhdm()
-                var i: u64 = 0
-                while i < PAGE / 8 {
-                    // # Safety: the frame behind the caller's own page,
-                    // through the HHDM.
-                    unsafe { ((v + i * 8) as *u64).write_volatile(0) }
-                    i += 1
-                }
+                // # Safety: the frame behind the caller's own page, through
+                // the HHDM, all of it (pax#722: REP STOSQ).
+                unsafe { pax_tree_zero((pa & !(PAGE - 1)) + frames.hhdm(), PAGE) }
             } else if adv == MADV_GUARD_INSTALL {
                 let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX) // no U/S: a touch faults
             } else {
