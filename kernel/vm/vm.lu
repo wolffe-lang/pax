@@ -155,6 +155,20 @@
 //! backed at the call, as before. The reservations (both kinds) are 256
 //! a process (px34; 16 before), after the descriptors in the area.
 //!
+//! **A charged range** (px203, strict commit): an exec'd program's stack
+//! is a range backed on touch whose untouched pages are promised
+//! (kernel/frames' promises), each its space's leaf marked PROMISED
+//! (kernel/paging), so its first touch takes the promised frame and
+//! cannot fail. kernel/process makes the range (`reserve_stack`) and the
+//! marks. Here: `back` takes a promised page's frame; a cut of a range
+//! backed on touch (munmap, MAP_FIXED, mprotect to PROT_NONE, mremap's
+//! shrink or move) gives the cut part's promises back
+//! (`unpromise_lazy`); `mprotect` to anything else backs a promised page
+//! from its promise; MADV_DONTNEED and MADV_FREE give a page backed from
+//! a promise back as a promise. The promises live in the space, not the
+//! area: a fork's copy, a vfork child's touch and the space's last
+//! `free_user` count them where they are.
+//!
 //! **madvise** (28, px26): MADV_DONTNEED on private anonymous memory
 //! makes the pages read zero again (`madvise(2)`); PAX zeroes them in
 //! place. MADV_GUARD_INSTALL (102, Linux 6.13, which a newer glibc asks
@@ -411,7 +425,33 @@ fn back(a: u64, pml4: u64, pg: u64) -> bool {
     if pg >= paging.USER_TOP || mapped(pml4, pg) != 0 || !lazy_at(a, pg) {
         return false
     }
+    if paging.back_promised(pml4, pg, paging.RW | paging.NX) {
+        return true // px203: a charged range's page, from its promise
+    }
     map_zero(pml4, pg, paging.RW | paging.NX)
+}
+
+/// px203: the promises of every page of [lo, hi) that lies in a range
+/// backed on touch given back (kernel/paging's `unpromise`), before a
+/// cut takes the part out of its range. Only those ranges hold promised
+/// pages (`reserve_stack`'s; a PROT_NONE part is cut first).
+fn unpromise_lazy(a: u64, pml4: u64, lo: u64, hi: u64) {
+    var i: u64 = 0
+    while i < RESV {
+        let rl = get(a, A_RESV + i * 2)
+        let rh = hi_of(a, i)
+        if rl != 0 && lazy_of(a, i) != 0 && lo < rh && hi > rl {
+            let _n = paging.unpromise(pml4, if lo > rl { lo } else { rl }, if hi < rh { hi } else { rh })
+        }
+        i += 1
+    }
+}
+
+/// px203: exec's stack, [lo, hi): a range backed on touch, whose pages
+/// kernel/process has promised in the space (PROMISED) or backed. False
+/// when no entry is free (never after `start`).
+pub fn reserve_stack(a: u64, lo: u64, hi: u64) -> bool {
+    reserve_kind(a, lo, hi, LAZY)
 }
 
 /// Whether user page `pg` is taken: mapped, or reserved, or (px62) in
@@ -636,6 +676,7 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
         if over {
             note_peak(a, pml4) // px88
         }
+        unpromise_lazy(a, pml4, addr, addr + n) // px203
         unmap_range(pml4, addr, addr + n)
         unreserve(a, addr, addr + n) // px26
         unmap_records(a, addr, addr + n) // px62
@@ -787,6 +828,7 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
         return NEG_ENOMEM
     }
     note_peak(a, pml4) // px88
+    unpromise_lazy(a, pml4, addr, end) // px203
     unmap_range(pml4, addr, end)
     unreserve(a, addr, end) // px26
     unmap_records(a, addr, end) // px62
@@ -860,6 +902,7 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
         pg += PAGE
     }
     if any_lazy && prot & PROT_KNOWN == 0 {
+        unpromise_lazy(a, pml4, addr, end) // px203: an ordinary reservation is not charged
         unreserve(a, addr, end)
         let _r = reserve(a, addr, end)
     }
@@ -879,16 +922,18 @@ pub fn mprotect(a: u64, pml4: u64, addr: u64, len: u64, prot: u64) -> u64 {
             pg += PAGE
             continue
         }
-        if mapped(pml4, pg) == 0 {
+        let e = paging.leaf(pml4, pg)
+        if e == 0 {
             if prot & PROT_KNOWN != 0 && !(keep_lazy && lazy_at(a, pg)) {
-                if !map_zero(pml4, pg, leaf(prot)) {
+                // px203: a promised page backed from its promise (it cannot fail)
+                if !paging.back_promised(pml4, pg, leaf(prot)) && !map_zero(pml4, pg, leaf(prot)) {
                     put(a, A_REFUSAL, R_NO_FRAMES)
                     tlb.batch_end(pml4)
                     return NEG_ENOMEM
                 }
             }
         } else {
-            let _ok = paging.protect_user_batch(pml4, pg, fl)
+            let _ok = paging.protect_user_batch(pml4, pg, fl | e & paging.PROMISED) // px203: still backed from a promise
         }
         pg += PAGE
     }
@@ -950,10 +995,13 @@ pub fn madvise(a: u64, pml4: u64, addr: u64, len: u64, advice: u64) -> u64 {
         let pa = mapped(pml4, pg)
         if pa != 0 && (adv == MADV_DONTNEED || adv == MADV_FREE) && lazy_at(a, pg) {
             // px34: a page of a range backed on touch gives its frame
-            // back; its next touch backs a zeroed one.
-            let f = paging.unmap(pml4, pg) else 0
-            if f != 0 {
-                frames.free(f)
+            // back; its next touch backs a zeroed one. px203: one backed
+            // from a promise is promised again.
+            if !paging.drop_promise(pml4, pg) {
+                let f = paging.unmap(pml4, pg) else 0
+                if f != 0 {
+                    frames.free(f)
+                }
             }
         } else if pa != 0 && adv != MADV_FREE { // MADV_FREE elsewhere: a hint, the page keeps its frame
             if adv == MADV_DONTNEED {
@@ -1584,6 +1632,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
             return NEG_ENOMEM
         }
         note_peak(a, pml4) // px88
+        unpromise_lazy(a, pml4, old + ns, old + os) // px203
         unmap_range(pml4, old + ns, old + os)
         unreserve(a, old + ns, old + os)
         unmap_records(a, old + ns, old + os)
@@ -1652,6 +1701,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
     }
     if kind == K_RESV {
         let k = lazy_of(a, which)
+        unpromise_lazy(a, pml4, old, old + os) // px203: the moved range is not charged
         unreserve(a, old, old + os)
         let _r = reserve_kind(a, va, va + ns, k)
     } else if kind == K_REC {
