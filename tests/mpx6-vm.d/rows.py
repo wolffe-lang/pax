@@ -22,6 +22,10 @@ not boot that leg (UEFI with no OVMF). Gated rows:
                         stack; the rest is charged, and backed at its first touch). It was 1,116 while the whole 1 MiB
                         stack was backed at the call. The probe's own size moves the figures and not the gate; a change
                         to what an exec takes re-cuts REST_KIB, red first
+  VM-CHURN T L          the MemFree 3,000 rounds of a 64 KiB map, touch and unmap at fresh addresses hold after them
+                        is at most CHURN_KIB (8 KiB), none of the rounds refused: every page table a round's unmap
+                        emptied is freed, and what stays is the page directory and the table above it that the
+                        rounds' first address adds (pax#722; trunk kept every page table too, 96 frames, 384 KiB)
 
 The stack rows (an exec's stack charged at the call and backed at first touch; the reach is the 256 pages, 1 MiB,
 below the stack's top, and an exec backs the top page, which holds the probe's whole initial stack):
@@ -74,7 +78,7 @@ that changes it, as the VM contract's PR plan says):
                     MemFree it took, its minor faults and the touch's cycles (what a first touch of a stack page costs
                     where the stack is backed at that touch, and what it costs where it was backed at exec)
   ~VM-TOUCH         an anonymous 64 MiB mapping: MemFree at the call and at a touch of every page, and minor faults
-  ~VM-CHURN         MemFree held after 3,000 rounds of a 64 KiB map, touch, unmap (page tables kept)
+  ~VM-CHURN         MemFree held after 3,000 rounds of a 64 KiB map, touch, unmap (VM-CHURN's figure)
   ~VM-STACKS        the same after 400 rounds of a task stack (MAP_NORESERVE, a guard, one page touched)
   ~VM-CYCLES        rdtsc cycles of each fork, exec and map row: a shape under TCG, a timing only under KVM
   ~VM-PROMISED      MemFree less MemAvailable (the frames promised to stacks not yet touched) at an exec'd image's
@@ -134,6 +138,11 @@ COMMIT_ROWS = [
 # VM-EXEC-FRAMES holds it exactly, the image's part read from the image (image_cost).
 REST_KIB = 96
 IMAGES = ('vmprobe', 'vp1', 'vp4', 'vp16')
+# VM-CHURN's bound (pax#722): the churn's process maps nothing else below MMAP_TOP (0x7f0000000000), so its first
+# round adds a page directory and the table above it there, two frames that an unmap never frees; each later round
+# lands lower, alone in its page table's span, and its unmap frees that table. Read 8 KiB on both runs of the eager
+# kernel; trunk, which frees no page table, held 384 (the two and 94 page tables).
+CHURN_KIB = 8
 
 
 def image_cost(path):
@@ -258,6 +267,17 @@ def check_pax(text, rc, tag, costs):
     else:
         out.append(('PASS', 'VM-EXEC-FRAMES', f'{tag}: ' + ', '.join(f'{img} {want[img]}' for img in IMAGES)
                     + f' KiB at each image\'s start ({REST_KIB} KiB beyond its pages and tables)'))
+    churn = [f for k, f in parsed if k == 'churn']
+    c = churn[0] if len(churn) == 1 else {}
+    d = c.get('memfree_drift_kib')
+    if isinstance(d, int) and c.get('refused') == 0 and d <= CHURN_KIB:
+        out.append(('PASS', 'VM-CHURN', f'{tag}: {d} KiB held after {c.get("n")} rounds of {c.get("kib")} KiB '
+                                         f'({CHURN_KIB} at most)'))
+    elif not c:
+        out.append(('FAIL', 'VM-CHURN', f'{tag}: {len(churn)} churn row(s), 1 wanted'))
+    else:
+        out.append(('FAIL', 'VM-CHURN', f'{tag}: {d} KiB held after {c.get("n")} rounds of {c.get("kib")} KiB, '
+                                         f'{c.get("refused")} refused ({CHURN_KIB} at most, none refused)'))
     return out + check_stack(parsed, tag, text)
 
 
