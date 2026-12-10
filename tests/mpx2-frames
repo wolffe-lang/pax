@@ -47,6 +47,12 @@
 #      (the hint did not move):
 #        below: alloc 0x<h>, alloc_below 0x<l>, none below it, none below 1 MiB, alloc 0x<a> (before: 0x<a>)
 #      the three frames given back (F5's second exhaust still gets F - P).
+#   F10 ring (pax#722): with every frame held, the chain's 256 newest given
+#      back oldest first come back newest first (kernel/frames' ring of
+#      recently freed frames, not next-fit's order); two more given back and
+#      the lower taken by alloc_below, alloc skips that stale ring entry,
+#      gives the other, then answers out_of_memory, one stale entry counted:
+#        ring: 256 freed, 256 back newest first; alloc_below 0x<l> of 0x<a> 0x<b>, alloc 0x<x>, then out_of_memory, 1 stale skipped
 #   F6 double free: kmain_double_free's log ends
 #        free twice: 0x<a>
 #        PANIC frames: double free 0x<a>
@@ -210,6 +216,7 @@ for leg in $legs; do
             'checks: misaligned 0, outside usable 0, below 1 MiB 0, in image 0, in allocator 0' \
             'touch: [0-9]+ frames written and read back, 0 mismatches' \
             "reuse: freed $HEX, alloc returned $HEX" \
+            'ring: .*' \
             'free: [0-9]+ frames freed, [0-9]+ free' \
             'below: alloc .*' \
             'again: [0-9]+ frames, then out_of_memory' \
@@ -246,6 +253,16 @@ for leg in $legs; do
                 && [ "$bn" = 'none below it, none below 1 MiB' ] && [ -n "$b2" ] && [ "$b2" = "$bp" ] && [ $((b2)) -ne 0 ] \
                 && say "PASS F9 $tier kmain_frames $leg: alloc_below($bh) gave $bl, the lowest free ($bn); alloc's hint kept ($b2 as before)" \
                 || bad "F9 $tier kmain_frames $leg: alloc $bh, alloc_below $bl, $bn, alloc $b2 (before: $bp)"
+            # pax#722: F10, the ring
+            g1=$(grab "$log" 'ring: \([0-9]*\) freed, .*'); g2=$(grab "$log" 'ring: [0-9]* freed, \([0-9]*\) back newest first; .*')
+            gl=$(grab "$log" 'ring: .*; alloc_below \(0x[0-9a-f]*\) of .*'); ga=$(grab "$log" 'ring: .* of \(0x[0-9a-f]*\) 0x.*')
+            gb=$(grab "$log" 'ring: .* of 0x[0-9a-f]* \(0x[0-9a-f]*\), alloc .*'); gx=$(grab "$log" 'ring: .*, alloc \(0x[0-9a-f]*\), then .*')
+            go=$(grab "$log" 'ring: .*, then \(.*\), [0-9?]* stale skipped'); gs=$(grab "$log" 'ring: .*, \([0-9?]*\) stale skipped')
+            if [ -n "$ga" ] && [ -n "$gb" ] && [ $((ga)) -lt $((gb)) ]; then glo=$ga ghi=$gb; else glo=$gb ghi=$ga; fi
+            [ "$g1" = 256 ] && [ "$g2" = 256 ] && [ -n "$gl" ] && [ "$gl" = "$glo" ] && [ "$gx" = "$ghi" ] \
+                && [ "$go" = out_of_memory ] && [ "$gs" = 1 ] \
+                && say "PASS F10 $tier kmain_frames $leg: 256 given back came back newest first; alloc_below took $gl, alloc skipped its stale entry, gave $gx, then out_of_memory" \
+                || bad "F10 $tier kmain_frames $leg: $g1 freed, $g2 back newest first; alloc_below $gl of $ga $gb, alloc $gx, then $go, $gs stale skipped"
         else
             bad "F2-F5 $tier kmain_frames $leg: the transcript"
         fi

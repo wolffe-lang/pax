@@ -15,6 +15,13 @@
 //      twice loses its first holder's tag and shortens the chain);
 //   3. frees the last frame and allocates once: the allocator, empty
 //      but for that frame, must hand that frame back;
+//   7. (pax#722, F10) with every frame held, gives back the chain's 256
+//      newest frames oldest first and allocates 256: the frames freed
+//      last must come back first (kernel/frames' ring of recently freed
+//      frames), not in the order next-fit's scan meets them; then gives
+//      back two and lets `alloc_below` take the lower: one ring entry is
+//      stale, and `alloc` must skip it, give the other, then answer
+//      `out_of_memory`;
 //   4. frees every frame along the chain: the free count returns to
 //      what `init` left;
 //   6. (px120) with every frame free and `alloc`'s next-fit hint high
@@ -38,6 +45,7 @@
 //     checks: misaligned 0, outside usable 0, below 1 MiB 0, in image 0, in allocator 0
 //     touch: <N> frames written and read back, 0 mismatches
 //     reuse: freed 0x<pa>, alloc returned 0x<pa>
+//     ring: 256 freed, 256 back newest first; alloc_below 0x<l> of 0x<a> 0x<b>, alloc 0x<x>, then out_of_memory, 1 stale skipped
 //     free: <N> frames freed, <F - P> free
 //     below: alloc 0x<h>, alloc_below 0x<l>, none below it, none below 1 MiB, alloc 0x<a> (before: 0x<a>)
 //     again: <N> frames, then out_of_memory
@@ -78,6 +86,16 @@ fn tag(hhdm: u64, pa: u64, prev: u64) {
         q.write_volatile(prev)
         let z = p.with_addr(p.addr() + 4088)
         z.write_volatile(pa ^ 0x5a5a5a5a5a5a5a5a)
+    }
+}
+
+/// pax#722: write word `k` (0..=511) of frame `pa`, through the HHDM.
+fn frame_put(hhdm: u64, pa: u64, k: u64, v: u64) {
+    // # Safety: `pa` is a frame this kernel holds; word k is inside it.
+    unsafe {
+        let p = (hhdm + pa) as *u64
+        let q = p.with_addr(p.addr() + (k * 8) as uint)
+        q.write_volatile(v)
     }
 }
 
@@ -227,6 +245,73 @@ export fn kmain() {
     log.hex(head)
     log.put(", alloc returned ")
     log.hex(back)
+    log.end()
+
+    // 7. pax#722 (F10): the frames freed last come back first. Word 2 of the
+    // chain's 256 newest frames links each back toward the head, so they can
+    // be given back oldest first; the head, freed last, must be the first
+    // `alloc` gives, then the chain onward. Every other frame is held, so
+    // the 256 allocations take exactly those frames back whatever order.
+    var given: u64 = 0
+    var last: u64 = 0
+    var toward: u64 = 0
+    at = head
+    while at != 0 && given < 256 {
+        frame_put(hhdm, at, 2, toward)
+        toward = at
+        last = at
+        given += 1
+        at = frame_word(hhdm, at, 1)
+    }
+    at = last
+    while at != 0 {
+        let up = frame_word(hhdm, at, 2)
+        frames.free(at)
+        at = up
+    }
+    var newest: u64 = 0
+    var want = head
+    var k: u64 = 0
+    while k < given {
+        let got = frames.alloc() else 0
+        if got == want && got != 0 {
+            newest += 1
+        }
+        want = frame_word(hhdm, want, 1)
+        k += 1
+    }
+    // A stale ring entry: two frames given back, the lower taken by
+    // alloc_below (the lowest free frame below it + 4096: only these two are
+    // free); alloc must skip that entry, give the other, then have nothing.
+    // kernel/frames' third counter (/proc/pax-vm's ring_stale) counts the skip.
+    let fa = head
+    let fb = frame_word(hhdm, head, 1)
+    let stale0 = frames.counter(2)
+    frames.free(fa)
+    frames.free(fb)
+    let lo = if fa < fb { fa } else { fb }
+    let took = frames.alloc_below(lo + 4096) else 0
+    let gave = frames.alloc() else 0
+    let none = is_oom()
+    log.put("ring: ")
+    log.dec(given as int)
+    log.put(" freed, ")
+    log.dec(newest as int)
+    log.put(" back newest first; alloc_below ")
+    log.hex(took)
+    log.put(" of ")
+    log.hex(fa)
+    log.put(" ")
+    log.hex(fb)
+    log.put(", alloc ")
+    log.hex(gave)
+    log.put(if none { ", then out_of_memory, " } else { ", then NOT out_of_memory, " })
+    if frames.COUNTERS > 2 {
+        log.dec((frames.counter(2) - stale0) as int)
+    } else {
+        log.put("?")
+    }
+    log.put(" stale skipped")
     log.end()
 
     // 4. free every frame along the chain
