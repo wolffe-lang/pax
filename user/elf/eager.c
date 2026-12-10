@@ -396,7 +396,8 @@ static void row_warm(void) {
 
 static void row_zero(void) {
     i64 fr = proc_field("/proc/meminfo", "MemFree:");
-    u64 want = fr > 0 ? 2 * ((u64)fr >> 10) : 0, swept = 0, bad = 0;
+    /* twice MemFree, rounded up to whole MiB (flooring first left the sweep short of it) */
+    u64 want = fr > 0 ? (2 * (u64)fr + 1023) >> 10 : 0, swept = 0, bad = 0;
     if (want > ZERO_CAP_MIB) want = ZERO_CAP_MIB;
     while (swept < want) {
         i64 m = sys6(S_MMAP, 0, (i64)ZERO_CHUNK, PROT_RW, MAP_PRIVATE | MAP_ANON, -1, 0);
