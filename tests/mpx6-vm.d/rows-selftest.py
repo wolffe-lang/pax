@@ -271,7 +271,7 @@ CASES = [
                                                               'touched_grow=-12 mdrop_kib=4')), '0',
      {'STACK-REMAP': False}),
     ('pax: a refused mremap gave a promise back', 'pax', pax(swap(PAX_GREEN, 'mdrop_kib=0 qdrop_kib=0 p_wait=0',
-                                                                   'mdrop_kib=0 qdrop_kib=-4 p_wait=0')), '0',
+                                                                   'mdrop_kib=0 qdrop_kib=4 p_wait=0')), '0',
      {'STACK-REMAP': False}),
     ('pax: the touched page\'s mremap answered otherwise', 'pax',
      pax(swap(PAX_GREEN, 'touched_grow=-12', 'touched_grow=-14')), '0', {'STACK-REMAP': False}),
