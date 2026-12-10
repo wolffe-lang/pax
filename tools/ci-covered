@@ -117,7 +117,7 @@ def dispatch_cover(repo, sha, this_run, tree, asked):
         if said is None:
             continue
         their_tree, their_tier = said
-        if their_tree == tree and asked in COVERS.get(their_tier, ()):
+        if asked in COVERS.get(their_tier, ()):
             return their_tier, run.get("html_url") or "(no address)"
     return "none", ""
 
