@@ -7,7 +7,7 @@ def judge(target,probe,driver,main,words):
  why=[]
  for value in ('EX_TAG != 65 && EX_TAG != 66','/bin/smpexeca','/bin/smpexecb','AT_EXECFN','EX_TAG == 65','EX_TAG - 65','EX_SIG=AAAAAAAAAAAAAAAA','EX_SIG=BBBBBBBBBBBBBBBB'):
   if value not in target:why.append('missing immutable target rule '+value)
- for token in ('ex_ordinary(0)','ex_ordinary(1)','ex_pair()','ex_death()','ex_alloc_failures()','EX_RELEASE_PAIR','SMP-EXEC pair gate entered','memfree_kb()','O_CLOEXEC','EX_FAIL_BASE + i'):
+ for token in ('ex_ordinary(0)','ex_ordinary(1)','ex_pair()','ex_death()','ex_alloc_failures()','EX_RELEASE_PAIR','SMP-EXEC pair gate entered','memfree_kb()','O_CLOEXEC','EX_FAIL_BASE + i','ex_big[70000]'):
   if token not in probe:why.append('missing runtime case '+token)
  for name,value in MARKS.items():
   if not re.search(r'^#define '+name+r' '+value+r'ul\b',probe,re.M) or not re.search(r'^const '+name+r': u64 = '+value+r'\b',words,re.M):why.append('mark drift '+name)
@@ -27,7 +27,7 @@ def judge(target,probe,driver,main,words):
 
 def selftest():
  target='\n'.join(('EX_TAG != 65 && EX_TAG != 66','/bin/smpexeca','/bin/smpexecb','AT_EXECFN','EX_TAG == 65','EX_TAG - 65','EX_SIG=AAAAAAAAAAAAAAAA','EX_SIG=BBBBBBBBBBBBBBBB'))
- probe='\n'.join(('ex_ordinary(0)','ex_ordinary(1)','ex_pair()','ex_death()','ex_alloc_failures()','EX_RELEASE_PAIR','SMP-EXEC pair gate entered','memfree_kb()','O_CLOEXEC','EX_FAIL_BASE + i'))+'\n'+'\n'.join('#define '+k+' '+v+'ul' for k,v in MARKS.items())
+ probe='\n'.join(('ex_ordinary(0)','ex_ordinary(1)','ex_pair()','ex_death()','ex_alloc_failures()','EX_RELEASE_PAIR','SMP-EXEC pair gate entered','memfree_kb()','O_CLOEXEC','EX_FAIL_BASE + i','ex_big[70000]'))+'\n'+'\n'.join('#define '+k+' '+v+'ul' for k,v in MARKS.items())
  words='\n'.join('const '+k+': u64 = '+v for k,v in MARKS.items())
  driver='-DEX_TAG=65 -DEX_TAG=66 tests/mpx6-smp.d/execsig.c /bin/smpexeca= /bin/smpexecb=\n# the end asked while another process unmaps\nif wants execspace; then\n    for fw in $firmware; do\n        if asked execspace; then --kind execspace --smp "$n" --lockled';main='#include "exec-probe.h"\nrow_execspace();'
  assert not judge(target,probe,driver,main,words)
