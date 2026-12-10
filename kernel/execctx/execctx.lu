@@ -1,6 +1,16 @@
 //! execctx — processor-owned unpublished exec state. The kernel lock
 //! protects preparation/publication; a distinct, permanently mapped word
 //! protects memory-only construction. No process-area pointer crosses a gap.
+//!
+//! pax#718: an exec's argument bytes live in frames this processor's
+//! context owns, addressed from its own vector page (boot/sched.S's
+//! `pax_exec_args`, ARG_SLOTS frame addresses) as one range of offsets:
+//! the filename's frame at PATH_AT, the strings from STR_AT, and between
+//! them the frames a `#!` chain's interpreters, arguments and script path
+//! take in front of the strings. A frame is taken only when a byte reaches
+//! it (`arg_frame`, in preparation under the kernel lock), so an exec whose
+//! strings fit in 4 KiB takes two; every frame is erased and freed by
+//! `args_release`, in the memory island or on a refusal.
 
 use frames
 use klock
@@ -13,15 +23,17 @@ use testwords
 use tlb
 
 extern "c" let pax_exec_builds: *u64
-extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
+extern "c" let pax_exec_args: *u64
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
+extern "c" fn pax_scan_nul(src: u64, n: u64) -> u64
 
 pub const CPUS: u64 = 64
 pub const BYTES: u64 = 4096
-pub const ARG_FRAMES: u64 = 17
-pub const ARG_FIRST: u64 = 8
-pub const ARG_BYTES: u64 = 65536
-pub const PATH_AT: u64 = 65536
+// pax#718: the argument range, frame by frame (tests/mpx6-smp.d/exec-layout.py derives both capacities: the limit at
+// the stack's 1 MiB from STR_AT fits ARG_SLOTS, and five `#!` lines' fronts and a script path fit below STR_AT).
+pub const ARG_SLOTS: u64 = 512
+pub const PATH_AT: u64 = 0
+pub const STR_AT: u64 = 12288
 pub const PH_AT: u64 = 512
 pub const PH_COUNT: u64 = 64
 pub const PH_BYTES: u64 = 56
@@ -32,8 +44,8 @@ const CALLER: u64 = 2
 const TID: u64 = 3
 const EPOCH: u64 = 4
 const ACTIVE: u64 = 5
-const ARG_COUNT: u64 = 6
-const ARG_USED: u64 = 7
+const ARG_COUNT: u64 = 6 // frames this exec has taken: the next allocation's number
+const ARG_TOP: u64 = 7 // one past the highest slot that may hold a frame
 pub const ARGC: u64 = 25
 pub const ENVC: u64 = 26
 pub const AE: u64 = 27
@@ -64,6 +76,7 @@ pub const COMM0: u64 = 51
 pub const COMM1: u64 = 52
 pub const COMM_LEN: u64 = 53
 pub const KERNEL_ROOT: u64 = 54
+pub const ARG_START: u64 = 55 // where the new program's strings begin: STR_AT, or before it once a `#!` line is read
 
 fn base() -> u64 {
     let c = percpu.index()
@@ -72,6 +85,24 @@ fn base() -> u64 {
     }
     // # Safety: the page-aligned array has CPUS permanently mapped BYTES-byte entries.
     unsafe { pax_exec_builds as u64 + c * BYTES }
+}
+
+/// The argument vector page of `ctx`'s processor (a checked context).
+fn vector(ctx: u64) -> u64 {
+    // # Safety: the address only.
+    let c = (ctx - unsafe { pax_exec_builds as u64 }) / BYTES
+    // # Safety: the page-aligned array has CPUS permanently mapped BYTES-byte entries, as pax_exec_builds.
+    unsafe { pax_exec_args as u64 + c * BYTES }
+}
+
+fn slot(ctx: u64, s: u64) -> u64 {
+    // # Safety: callers bound s below ARG_SLOTS, inside this processor's vector page.
+    unsafe { ((vector(ctx) + s * 8) as *u64).read_volatile() }
+}
+
+fn set_slot(ctx: u64, s: u64, pa: u64) {
+    // # Safety: as slot; only this non-scheduling processor writes its vector.
+    unsafe { ((vector(ctx) + s * 8) as *u64).write_volatile(pa) }
 }
 
 fn guard(ctx: u64) {
@@ -251,59 +282,72 @@ pub fn arg_address(ctx: u64, off: u64) -> u64 {
     if !klock.held_here() && !tlb.holds(ctx) {
         panic.fail("execctx: argument access without ownership", ctx)
     }
-    let i = off / PAGE
-    if i >= ARG_FRAMES || i >= rd(ctx, ARG_COUNT) {
+    let s = off / PAGE
+    if s >= ARG_SLOTS || s >= rd(ctx, ARG_TOP) {
         panic.fail("execctx: argument offset outside owned frames", off)
     }
-    let pa = rd(ctx, ARG_FIRST + i)
+    let pa = slot(ctx, s)
     if pa == 0 || pa % PAGE != 0 {
         panic.fail("execctx: invalid owned argument frame", pa)
     }
     pa + frames.hhdm() + off % PAGE
 }
 
-pub fn arg_byte(ctx: u64, off: u64) -> u64 {
-    let addr = arg_address(ctx, off)
-    // # Safety: arg_address proved the offset belongs to an owned mapped frame.
-    unsafe { (addr as *u8).read_volatile() as u64 }
-}
-
-/// Capture only after validation, without ever returning klock while global
-/// staging is live. Every partial allocation remains counted for cleanup.
-pub fn capture_args(ctx: u64, src: u64, used: u64, path: u64) -> bool {
+/// pax#718: the kernel address of argument byte `off`, its frame taken
+/// first when none holds it yet (zeroed, and counted before anything else
+/// can fail, so `args_release` frees it): 0 when the allocator refuses, or
+/// the test build refuses this exec's allocation number `i`. Preparation
+/// only, under the kernel lock.
+pub fn arg_frame(ctx: u64, off: u64) -> u64 {
     live(ctx)
-    if !klock.held_here() || rd(ctx, ARG_COUNT) != 0 || used > ARG_BYTES || path >= PAGE {
-        panic.fail("execctx: invalid argument capture", ctx)
+    if !klock.held_here() {
+        panic.fail("execctx: argument frame without the kernel lock", ctx)
     }
-    var i: u64 = 0
-    while i < ARG_FRAMES {
+    let s = off / PAGE
+    if s >= ARG_SLOTS {
+        panic.fail("execctx: argument offset outside the vector", off)
+    }
+    var pa = slot(ctx, s)
+    if pa == 0 {
+        let i = rd(ctx, ARG_COUNT)
         if testwords.exec_arg_fail(i, rd(ctx, TID)) {
-            return false
+            return 0
         }
-        let pa = frames.alloc() else 0
+        pa = frames.alloc() else 0
         if pa == 0 {
-            return false
+            return 0
         }
-        wr(ctx, ARG_FIRST + i, pa)
+        set_slot(ctx, s, pa)
         wr(ctx, ARG_COUNT, i + 1)
+        if s >= rd(ctx, ARG_TOP) {
+            wr(ctx, ARG_TOP, s + 1)
+        }
         // # Safety: the fresh private frame is mapped whole in the HHDM.
         unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
         testwords.exec_arg_took()
-        i += 1
     }
+    pa + frames.hhdm() + off % PAGE
+}
+
+/// pax#718: the length of the string staged at argument byte `off`, its
+/// NUL found a frame's part at a time (boot/tree.S's `pax_scan_nul`), never
+/// a call a byte. A staged string always carries its NUL inside the owned
+/// frames; one that does not is a kernel fault.
+pub fn arg_strlen(ctx: u64, off: u64) -> u64 {
+    let end = rd(ctx, ARG_TOP) * PAGE
     var k: u64 = 0
-    while k < used {
-        let n = if used - k < PAGE - k % PAGE { used - k } else { PAGE - k % PAGE }
-        let dst = arg_address(ctx, k)
-        // # Safety: source is the locked ARG_BYTES-byte staging range; dst owns n bytes of one frame.
-        unsafe { pax_tree_copy(dst, src + k, n) }
+    while off + k < end {
+        let at = off + k
+        let n = PAGE - at % PAGE
+        let src = arg_address(ctx, at)
+        // # Safety: arg_address proved the n bytes from src are one owned mapped frame's.
+        let z = unsafe { pax_scan_nul(src, n) }
+        if z < n {
+            return k + z
+        }
         k += n
     }
-    let dst = arg_address(ctx, PATH_AT)
-    // # Safety: the locked path range and private last frame each contain path + 1 bytes, including NUL.
-    unsafe { pax_tree_copy(dst, src + PATH_AT, path + 1) }
-    wr(ctx, ARG_USED, used)
-    true
+    panic.fail("execctx: staged string without its NUL", off)
 }
 
 pub fn args_release(ctx: u64) {
@@ -311,24 +355,32 @@ pub fn args_release(ctx: u64) {
     if !klock.held_here() && !tlb.holds(ctx) {
         panic.fail("execctx: argument free without ownership", ctx)
     }
-    let count = rd(ctx, ARG_COUNT)
-    if count > ARG_FRAMES {
-        panic.fail("execctx: invalid argument frame count", count)
+    let top = rd(ctx, ARG_TOP)
+    if top > ARG_SLOTS {
+        panic.fail("execctx: invalid argument frame count", top)
     }
-    var i: u64 = 0
-    while i < count {
-        let pa = rd(ctx, ARG_FIRST + i)
-        if pa == 0 || pa % PAGE != 0 {
-            panic.fail("execctx: invalid argument frame at release", pa)
+    var freed: u64 = 0
+    var s: u64 = 0
+    while s < top {
+        let pa = slot(ctx, s)
+        if pa != 0 {
+            if pa % PAGE != 0 {
+                panic.fail("execctx: invalid argument frame at release", pa)
+            }
+            // # Safety: the vector owns this whole frame until the free below; erase staged bytes first.
+            unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
+            frames.free(pa)
+            set_slot(ctx, s, 0)
+            testwords.exec_arg_gave()
+            freed += 1
         }
-        // # Safety: the vector owns this whole frame until the free below; erase staged bytes first.
-        unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
-        frames.free(pa)
-        wr(ctx, ARG_FIRST + i, 0)
-        testwords.exec_arg_gave()
-        i += 1
+        s += 1
+    }
+    if freed != rd(ctx, ARG_COUNT) {
+        panic.fail("execctx: argument frames taken and freed differ", freed)
     }
     wr(ctx, ARG_COUNT, 0)
+    wr(ctx, ARG_TOP, 0)
 }
 
 pub fn ph_put(ctx: u64, i: u64, off: u64, v: u64) {
@@ -369,12 +421,12 @@ pub fn finish(ctx: u64, published: bool) {
     if published && (root == 0 || root != paging.live()) || !published && root != 0 {
         panic.fail("execctx: unfinished pending root", root)
     }
-    var i: u64 = 0
-    while i < ARG_FRAMES {
-        if rd(ctx, ARG_FIRST + i) != 0 {
-            panic.fail("execctx: argument frame survived release", i)
+    var s: u64 = 0
+    while s < ARG_SLOTS {
+        if slot(ctx, s) != 0 {
+            panic.fail("execctx: argument frame survived release", s)
         }
-        i += 1
+        s += 1
     }
     wr(ctx, ROOT, 0)
     wr(ctx, ACTIVE, 0)
