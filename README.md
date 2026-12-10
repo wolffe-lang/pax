@@ -245,7 +245,7 @@ first program it prints how long its boot took and how much of that the console 
 | sniff | the debugger in wolf, gdb's commands: `/bin/sniff` | `6dd382d4` (wolf 0.2.38) |
 | lope, aspen, lobo | the directory jumper, tree(1), the web server | `d65bb03c`, `096245c8`, `39788b86` |
 | clef | the assembler in wolf, opt-in at `/usr/bin/clef` of the dev image | `user/clef.pin` |
-| ligature | the linker in wolf, `/usr/bin/ligature` of the dev image, beside lld (lld stays the default) | `user/ligature.pin`, `8594073c` |
+| ligature | the linker in wolf, `/usr/bin/ligature` of the dev image, beside lld (lld stays the default) | `user/ligature.pin`, `38f080e7` |
 | pack, cub, trail | three wolf games, installed by the installer into `~/Games/` with their source | `d6fd1ffb`, `16c42302`, `b51d854d` (engine `a3d39ae2` for all three) |
 
 `yew` carries its syntax engine, seven built-in definitions (including `.lu`) and themes inside the binary;
@@ -993,8 +993,11 @@ WOLF_LD=cc wolf build hello.lu      # this one build with lld again (the image's
 ```
 
 A program ligature links behaves as lld's link of it does. ligature's link is deterministic: the same inputs
-give the same bytes. The binary is larger, because it carries ligature's provenance manifest. Measured on the 2 GiB
-guest the dev image is tested with, from the kernel's own `wait4` usage:
+give the same bytes. A link records no provenance unless asked: `-Wl,--provenance=sidecar` writes the byte-and-patch
+manifest beside the program, as `OUTPUT.provenance`, and `-Wl,--provenance=embed` keeps it in the program. Every
+program names its linker in `.comment` (`Linker: ligature 0.1.0`). Measured at ligature `8594073c`, the pin before
+this one, which wrote the manifest on every link, on the 2 GiB guest the dev image is tested with, from the kernel's
+own `wait4` usage:
 
 - **Memory.** A link by ligature peaks at about 175 MiB for hello and 235 MiB for den (about 38,000 lines), the
   largest program the image's compiler builds on the live image. lld's peak is 123 to 143 MiB. Both link pelt and
