@@ -194,13 +194,15 @@ var n_protect: u64 = 0
 var n_invlpg: u64 = 0
 var n_last_leaf: u64 = 0
 var n_map_zero_run: u64 = 0
+var n_unmap_run: u64 = 0
 
 /// pax#722: how many counters `counter` answers for (indices 0 to COUNTERS - 1).
-pub const COUNTERS: u64 = 9
+pub const COUNTERS: u64 = 12
 
 /// pax#722: counter `k`'s name as /proc/pax-vm prints it: the walks asked of `translate`, `leaf`, `next_leaf`,
 /// `unmap` (with `unmap_batch`), `map_user` and `protect_user` (with its batch form), then the local INVLPGs those
-/// issued; "" past the last.
+/// issued; then `last_leaf`'s and `map_zero_run`'s walks, `unmap_run`'s, and the local flushes `unmap_run` left to
+/// its batch's flush points (kernel/tlb: whole reloads of CR3, and pages INVLPGed one at a time); "" past the last.
 pub fn counter_name(k: u64) -> str {
     if k == 0 { return "walk_translate" }
     if k == 1 { return "walk_leaf" }
@@ -211,6 +213,9 @@ pub fn counter_name(k: u64) -> str {
     if k == 6 { return "invlpg" }
     if k == 7 { return "walk_last_leaf" }
     if k == 8 { return "walk_map_zero_run" }
+    if k == 9 { return "walk_unmap_run" }
+    if k == 10 { return "flushes" }
+    if k == 11 { return "flush_pages" }
     ""
 }
 
@@ -227,7 +232,10 @@ pub fn counter(k: u64) -> u64 {
         if k == 6 { return n_invlpg }
         if k == 7 { return n_last_leaf }
         if k == 8 { return n_map_zero_run }
+        if k == 9 { return n_unmap_run }
     }
+    if k == 10 { return tlb.flushes() }
+    if k == 11 { return tlb.flush_pages() }
     0
 }
 
@@ -690,6 +698,58 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     // before the caller frees the frame this returns.
     if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     e1 & ADDR
+}
+
+/// pax#722: unmap every present 4 KiB page of [lo, hi) (page-aligned) in the
+/// user half of the structures at `pml4`, one descent to each page table the
+/// range meets (a table that is not there is stepped over whole, as
+/// `next_leaf` does): each leaf cleared and its page given to the caller's
+/// tlb batch with its local INVLPG left to the chunk's flush point
+/// (kernel/tlb's `batch_page_deferred`: one INVLPG a page up to 32 pages, else
+/// one reload of CR3), its frame, unless BORROWED (a file's), to the batch's
+/// list, freed after both flushes. Inside an explicit tlb batch. Returns the
+/// pages it cleared. Tables left empty stay.
+pub fn unmap_run(pml4: u64, lo: u64, hi: u64) -> u64 {
+    // # Safety: a plain add to this module's counter.
+    unsafe { n_unmap_run += 1 }
+    let top = if hi > USER_TOP { USER_TOP } else { hi }
+    var va = lo
+    var n: u64 = 0
+    while va < top {
+        let e4 = entry(pml4, index(va, 4))
+        if e4 & P == 0 {
+            va = past(va, 4)
+            continue
+        }
+        let e3 = entry(e4 & ADDR, index(va, 3))
+        if e3 & P == 0 || e3 & PS != 0 {
+            va = past(va, 3)
+            continue
+        }
+        let e2 = entry(e3 & ADDR, index(va, 2))
+        if e2 & P == 0 || e2 & PS != 0 {
+            va = past(va, 2)
+            continue
+        }
+        let t = e2 & ADDR
+        let end = past(va, 2)
+        let stop = if end < top { end } else { top }
+        while va < stop {
+            tlb.answer() // px166 (stage 3a, unit 2): a shootdown answered at every page, as kernel/vm's loops
+            let i = index(va, 1)
+            let e1 = entry(t, i)
+            if e1 & P != 0 {
+                set_entry(t, i, 0)
+                tlb.batch_page_deferred(pml4, va)
+                if e1 & BORROWED == 0 {
+                    tlb.batch_free(pml4, e1 & ADDR)
+                }
+                n += 1
+            }
+            va += PAGE
+        }
+    }
+    n
 }
 
 // --- the user half (px09) ---------------------------------------------------
