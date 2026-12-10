@@ -57,7 +57,8 @@ PAX_GREEN = [
     'VM farstack near_status=0 near_drop_kib=4 far_status=11',
     'VM forkstack settid_ok=1 pages0=4 pages1=10 d0_kib=148 d1_kib=172 qrise_kib=984 added=8 c_mdrop_kib=32 '
     'c_qdrop_kib=32 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
-    'VM vforkstack added=14 mdrop_kib=56 qdrop_kib=56 marks_ok=1 c_wait=0 p_wait=0',
+    'VM vforkstack added=14 mdrop_kib=56 qdrop_kib=56 marks_ok=1 c_wait=0 p_wait=0 cut=0 cut_mdrop_kib=0 '
+    'cut_qback_kib=4',
     'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
 ]
 # The Linux shape: the same rows, Linux's counts (a guest on the same emulator).
@@ -85,7 +86,7 @@ LINUX_GREEN = [
     'VM farstack near_status=0 near_drop_kib=8 far_status=11',
     'VM forkstack settid_ok=1 pages0=4 pages1=10 d0_kib=0 d1_kib=0 qrise_kib=0 added=8 c_mdrop_kib=0 '
     'c_qdrop_kib=0 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
-    'VM vforkstack added=14 mdrop_kib=0 qdrop_kib=0 marks_ok=1 c_wait=0 p_wait=0',
+    'VM vforkstack added=14 mdrop_kib=0 qdrop_kib=0 marks_ok=1 c_wait=0 p_wait=0 cut=0 cut_mdrop_kib=0 cut_qback_kib=0',
     'VM base memfree_kib=1293052 memavail_kib=2380120 rss_kib=36 minflt=8',
 ]
 # The probes' images as tools/mkvmprobe built them for the counts above: (pages, page tables) of their PT_LOAD
@@ -246,6 +247,16 @@ CASES = [
     ('pax: a vfork child that added no page', 'pax',
      pax(swap(PAX_GREEN, 'added=14 mdrop_kib=56 qdrop_kib=56', 'added=0 mdrop_kib=0 qdrop_kib=0')), '0',
      {'STACK-VFORK': False}),
+    ('pax: a vfork child\'s munmap of its parent\'s stack refused', 'pax', pax(swap(PAX_GREEN, 'cut=0 ', 'cut=-12 ')),
+     '0', {'STACK-VFORK': False}),
+    ('pax: the vfork child\'s cut took a frame', 'pax', pax(swap(PAX_GREEN, 'cut_mdrop_kib=0', 'cut_mdrop_kib=4')),
+     '0', {'STACK-VFORK': False}),
+    ('pax: the vfork child\'s cut kept its page\'s promise', 'pax',
+     pax(swap(PAX_GREEN, 'cut_qback_kib=4', 'cut_qback_kib=0')), '0', {'STACK-VFORK': False}),
+    ('pax: the vfork child\'s cut gave its page\'s promise back twice', 'pax',
+     pax(swap(PAX_GREEN, 'cut_qback_kib=4', 'cut_qback_kib=8')), '0', {'STACK-VFORK': False}),
+    ('pax: the vfork row without the cut\'s answer', 'pax',
+     pax(swap(PAX_GREEN, ' cut=0 cut_mdrop_kib=0 cut_qback_kib=4', '')), '0', {'STACK-VFORK': False}),
     ('pax: a stack byte not zero', 'pax', pax(swap(PAX_GREEN, 'stack_nonzero=0', 'stack_nonzero=3')), '0',
      {'VM-ZERO-START': False}),
     ('pax: a bss byte not zero', 'pax', pax(swap(PAX_GREEN, 'bss_nonzero=0', 'bss_nonzero=1')), '0',
@@ -378,6 +389,8 @@ VERSUS_CASES = [
      {'STACK-FORK': False}),
     ('versus: Linux\'s vfork child left no bytes', PAX_GREEN, swap(LINUX_GREEN, 'marks_ok=1', 'marks_ok=0'),
      {'STACK-VFORK': False}),
+    ('versus: Linux answered the vfork child\'s cut otherwise (printed, never compared)', PAX_GREEN,
+     swap(LINUX_GREEN, 'cut=0 ', 'cut=-22 '), {'STACK-VFORK': True}),
     ('versus: Linux read a byte not zero', PAX_GREEN, swap(LINUX_GREEN, 'stack_nonzero=0', 'stack_nonzero=1'),
      {'VM-ZERO-START': False}),
     ('versus: no Linux run to compare', PAX_GREEN, [], {r: False for r in STACK_ROWS}),
