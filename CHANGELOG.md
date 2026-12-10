@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A suite for how much a new program may be given** (`tests/mpx3-args`, pax#718). Two programs run on PAX and on
+  the host's Linux at one absolute path and the same 1 MiB stack limit: a freestanding probe (`user/elf/argprobe.c`,
+  no C library, so every answer is the kernel's) that finds the most argument and environment bytes and strings
+  `execve` takes in argv, in envp, through a long path and through both `#!` shapes, the answer one byte or one string
+  past each, and what it does at a page's edge; and `user/elf/argmax-libc.c`, the ARG_MAX the C library reports.
+  Every program started checks every byte it was given against a hash. The suite gates that PAX answers every row as
+  Linux does and that the reported ARG_MAX is what `execve` takes. Measured on Linux 7.2: a vector is taken when its
+  strings with their NULs, eight bytes a pointer and the path given to `execve` with its NUL come to at most a quarter
+  of the stack limit (262,144 bytes at 1 MiB), each string at most 131,072 bytes with its NUL.
+
 - **Mid-call waits off the kernel lock, and exec's memory built off it.** A call that finds its space's mm word busy
   partway through now waits for it off the kernel lock, from one shared retry in kernel/sched (`mm_restart`): only the
   caller's identity (thread, leader, space owner, CR3, trace epoch) crosses the wait, and a caller whose identity
