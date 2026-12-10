@@ -487,6 +487,18 @@ expect("P2 the cache rows' driver and probe select mpx6-ext2-cache (px164)",
        plan(["tests/mpx6-ext2-cache.d/rows.py", "user/elf/churn.c"], **pr), "pr", has=["mpx6-ext2-cache"], lacks=["mpx6-blk", "mpx2-heap", "mpx4-net"])
 expect("P2 kernel/files reaches mpx6-ext2-cache, whose copy rows exercise its sendfile and copy_file_range (pax#647)",
        plan(["kernel/files/files.lu"], **pr), "pr", has=["mpx6-ext2-cache"], lacks=["mpx2-heap"])
+# The argument-limits suite (tests/mpx3-args, pax#718): execve's limits on PAX beside Linux. Its probe, builder and
+# rows are its own (mpx5-users reads user/elf too); exec's code reaches it as it reaches the other user suites.
+expect("P2 the argument probes, their builder and the rows select mpx3-args",
+       plan(["user/elf/argprobe.c", "user/elf/argmax-libc.c", "tools/mkargprobe", "tests/mpx3-args.d/rows.py",
+             "tests/mpx3-args.d/rows-selftest.py"], **pr),
+       "pr", has=["mpx3-args"], lacks=["mpx2-heap", "mpx4-net", "mpx6-blk"])
+expect("P2 the argument suite's builder and rows are mpx3-args' alone",
+       plan(["tools/mkargprobe", "tests/mpx3-args.d/rows.py", "tests/mpx3-args.d/rows-selftest.py"], **pr),
+       "pr", ["mpx3-args"])
+expect("P2 kernel/process, kernel/procfs and kernel/uaccess reach mpx3-args",
+       plan(["kernel/process/process.lu", "kernel/procfs/procfs.lu", "kernel/uaccess/uaccess.lu"], **pr),
+       "pr", has=["mpx3-args", "mpx5-forks", "mpx3-maps"], lacks=["mpx2-heap"])
 expect("P2 the disk's tools and recordings are mpx6-ext2's (px63; px66: mpx6-part reads mkdisk, e2fs, mkdiskprobe and user/fstab too; px67: mpx6-root all but user/fstab)",
        plan(["tools/e2fs", "tools/mkdisk", "tools/e2tree", "tools/linux-blk", "tools/mkdiskprobe",
              "tests/mpx6-ext2.d/fixture", "tests/mpx6-ext2.d/linux/read.session", "tests/mpx6-ext2.d/disks.sha256",
