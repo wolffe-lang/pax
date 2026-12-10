@@ -33,7 +33,12 @@ def counts(**over):
     return ' '.join(f'{k}={v}' for k, v in c.items())
 
 
-MAP = dict(walk_translate=256, walk_map=256, reserved_scans=256, zero_maps=256, frame_scans=256)
+# After pax#722's VM-PICK and map_run: one walk to place, one to map the run, one reservation scan.
+MAP = dict(walk_last_leaf=1, walk_map_run=1, reserved_scans=1, zero_maps=256, frame_scans=0)
+# Before it (the base to C2): a walk and a reservation scan a page to place, a walk a page to map.
+MAP_BASE = dict(walk_translate=256, walk_map=256, reserved_scans=256, zero_maps=256, frame_scans=256)
+PICK = 'EAGER pick refused=0 a=4 b=6 r=14 c=15 f=17 d=19 e=20 g=23 h=25 i=26'
+SCALE = 'EAGER scale small_cycles=40000 large_cycles=52000 ratio_x100=130 refused=0'
 UNMAP = dict(walk_leaf=256, walk_next_leaf=257, walk_unmap=256, invlpg=256, drops=256)
 
 
@@ -49,12 +54,12 @@ def split(o, mib_map, mib_unmap):
     return out
 
 
-def green(paxvm=True):
+def green(paxvm=True, pickbase=False):
     """The lines a green probe prints, in the run list's order; with paxvm False, a kernel with no /proc/pax-vm."""
     pv = 1 if paxvm else 0
     base = f'EAGER base memfree_kib=1555404 vmpte_kib=28 paxvm={pv} counters={11 if paxvm else 0}'
     out = [base]
-    for op, c in (('map', MAP), ('unmap', UNMAP), ('unmapw', UNMAP)):
+    for op, c in (('map', MAP_BASE if pickbase else MAP), ('unmap', UNMAP), ('unmapw', UNMAP)):
         if paxvm:
             out.append(f'EAGER count op={op} paxvm=1 reps=5 refused=0 {counts(**c)}')
             hi = dict(c, frame_scans=c['frame_scans'] + 1, ring_hits=256) if op == 'map' else c
@@ -66,6 +71,8 @@ def green(paxvm=True):
                'memfree_before_kib=1555300 memfree_after_kib=1554296')
     out.append('EAGER zero memfree_kib=1554296 swept_mib=3036 refused=0 checked_pages=1024 nonzero_bytes=0 '
                'nonzero_pages=0 first_bad=-1')
+    out.append(PICK)
+    out.append(SCALE.replace('ratio_x100=130', 'ratio_x100=204800') if pickbase else SCALE)
     out += split('seq', 1980534, 1281140) + split('alt', 1015990, 2108710) + split('fixed', 1051022, 313006)
     out += ['EAGER tsc ns=200003020 cycles=704206462 hz=3521032310 error=0',
             'EAGER exec rounds=20 refused=0 cycles_min=1641956 cycles_median=1715664 cycles_mean=1720000 '
@@ -112,7 +119,16 @@ LG = [l.replace('1555404', '7911232') for l in B]
 CASES = [
     # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
     ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True,
-                                    'E-RING': True}),
+                                    'E-RING': True, 'E-SCAN-MAP': True, 'E-WALKS-MAP': True, 'PICK-SAME': True,
+                                    'PICK-SCALE': True}),
+    ('pax before VM-PICK (the base to C2): E-SCAN-MAP, E-WALKS-MAP and PICK-SCALE red, PICK-SAME green', 'pax',
+     pax(green(pickbase=True)), '0', {'E2': True, 'E-COUNTERS': True, 'E-SCAN-MAP': False, 'E-WALKS-MAP': False,
+                                      'PICK-SAME': True, 'PICK-SCALE': False}),
+    ('pax: a mapping placed one page off (the plant pickedge\'s shape)', 'pax', pax(swap(G, ' h=25 ', ' h=24 ')), '0',
+     {'E2': True, 'PICK-SAME': False}),
+    ('pax: the pick script refused a mapping', 'pax', pax(swap(G, ' i=26', ' i=-1')), '0', {'PICK-SAME': False}),
+    ('pax: three reservation scans for one mmap', 'pax', pax(swap(G, 'reserved_scans=1 ', 'reserved_scans=3 ', 1)), '0',
+     {'E-SCAN-MAP': False}),
     ('pax with no ring (the base, C0 and C1): E-RING red, the rest green', 'pax',
      pax([l.replace(' ring_hits=256', '').replace(' ring_hits=0', '').replace(' ring_stale=0', '') for l in G]), '0',
      {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True, 'E-RING': False}),

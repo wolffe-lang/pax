@@ -31,6 +31,12 @@
  *                         MemFree has gone through them (at most 4 GiB), so a page allocator that hands frames out
  *                         in any order has handed out every free frame dirty; then four 1 MiB mappings, every byte
  *                         read: none may be non-zero (pax#722's zeroing, whichever frames come back)
+ *   eager pick SELF       where a scripted run of mmaps lands, each address as its offset in pages below the first
+ *                         mapping's top: anonymous mappings, a PROT_NONE reservation, munmaps, MAP_FIXED, a file
+ *                         mapping (SELF, read-only) and a MAP_FIXED PROT_NONE reservation (pax#722's VM-PICK holds
+ *                         the kernel's placement to what it was, address for address)
+ *   eager scale           the cycles of a 128 MiB PROT_NONE mmap against a 64 KiB one, each the least of five after
+ *                         one untimed (a placement search may cost its range's pages, or not)
  *   eager exec SELF N     N rounds of a vfork spawn, execve(SELF quit, 20 environment strings of 48 bytes, no
  *                         arguments past a 20-digit one) and wait4
  *   eager quit            exit 0 at once
@@ -46,6 +52,9 @@
  *   split order=O kind=K     rounds, refused, pair/map/touch/unmap minimum and median (cycles a round)
  *   dec order=O kind=K part=P   the median of each tenth of the kind's rounds, in the order they ran (P map, unmap)
  *   warm                     pieces, mib, memfree before, lowest and after, cycles
+ *   pick                     refused, then a b r c f d e g h i: each mapping's offset in pages below the first
+ *                            mapping's top (a positive number: the page count below it)
+ *   scale                    small_cycles, large_cycles (the least of five each), ratio_x100, refused
  *   zero                     memfree_kib, swept_mib, refused, checked_pages, nonzero_bytes, nonzero_pages,
  *                            first_bad (the first non-zero byte's offset in the four mappings, -1 for none)
  *   exec                     rounds, refused, cycles minimum, median and mean, exec_median, reap_median
@@ -73,6 +82,7 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MUNMAP = 11, S_CLONE = 56, S_FORK = 57,
        S_EXECVE = 59, S_WAIT4 = 61, S_CLOCK_GETTIME = 228, S_EXIT_GROUP = 231 };
 enum { PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20 };
+enum { PROT_NONE = 0, PROT_READ = 1 };
 enum { CLONE_VM = 0x100, CLONE_VFORK = 0x4000, SIGCHLD = 17 };
 #define MIB (1UL << 20)
 #define PAGE 4096UL
@@ -429,6 +439,69 @@ static void row_zero(void) {
     end();
 }
 
+/* --- the placement rows ---------------------------------------------------------------------------------------- */
+
+static i64 mm(i64 at, u64 pages, i64 prot, i64 flags, i64 fd) {
+    return sys6(S_MMAP, at, (i64)(pages * PAGE), prot, flags, fd, 0);
+}
+
+/* The script, in the order the rows print; `top` is the first mapping's end, every other address read against it. */
+static void row_pick(const char *self) {
+    u64 bad = 0;
+    i64 a = mm(0, 4, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+    if (failed(a)) { begin("pick"); kv("refused", 1); kv("errno", a); end(); return; }
+    i64 top = a + (i64)(4 * PAGE);
+    i64 b = mm(0, 2, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+    i64 r = mm(0, 8, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1);
+    if (failed(b) || SYS(S_MUNMAP, b, 2 * PAGE, 0) != 0) bad++;
+    i64 c = mm(0, 1, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+    i64 f = mm(top - (i64)(17 * PAGE), 1, PROT_RW, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1);
+    i64 d = mm(0, 2, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+    i64 fd = SYS(S_OPEN, self, 0, 0);
+    i64 e = fd >= 0 ? mm(0, 1, PROT_READ, MAP_PRIVATE, fd) : fd;
+    if (fd >= 0) SYS(S_CLOSE, fd, 0, 0);
+    i64 g = mm(top - (i64)(23 * PAGE), 2, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1);
+    i64 h = mm(0, 2, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+    if (failed(r) || SYS(S_MUNMAP, r, 8 * PAGE, 0) != 0) bad++;
+    i64 i = mm(0, 1, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+    i64 at[10] = {a, b, r, c, f, d, e, g, h, i};
+    const char *name[10] = {"a", "b", "r", "c", "f", "d", "e", "g", "h", "i"};
+    begin("pick");
+    for (int k = 0; k < 10; k++) if (failed(at[k])) bad++;
+    kv("refused", (i64)bad);
+    for (int k = 0; k < 10; k++) kv(name[k], failed(at[k]) ? -1 : (top - at[k]) / (i64)PAGE);
+    end();
+}
+
+#define SCALE_SMALL 16UL
+#define SCALE_LARGE (32768UL)
+/* Before each timed mmap, the range it will land in is primed: a page mapped at the cursor and one MAP_FIXED at the
+ * range's bottom, both unmapped again, so the page directories over the range are there and its page tables between
+ * are not: a placement search that stepped over an absent page table a page at a time would pay its range's pages. */
+static u64 scale_one(u64 pages, u64 *bad) {
+    u64 best = ~0UL;
+    for (int k = 0; k < 6; k++) {
+        i64 s = mm(0, 1, PROT_RW, MAP_PRIVATE | MAP_ANON, -1);
+        i64 b = failed(s) ? s : mm(s - (i64)(pages * PAGE), 1, PROT_RW, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1);
+        if (failed(s) || failed(b) || SYS(S_MUNMAP, b, PAGE, 0) != 0 || SYS(S_MUNMAP, s, PAGE, 0) != 0) { (*bad)++; continue; }
+        u64 t0 = rdtsc();
+        i64 m = mm(0, pages, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1);
+        u64 t1 = rdtsc();
+        if (failed(m) || SYS(S_MUNMAP, m, pages * PAGE, 0) != 0) { (*bad)++; continue; }
+        if (k > 0 && t1 - t0 < best) best = t1 - t0;
+    }
+    return best;
+}
+
+static void row_scale(void) {
+    u64 bad = 0;
+    u64 s = scale_one(SCALE_SMALL, &bad), l = scale_one(SCALE_LARGE, &bad);
+    begin("scale");
+    kv("small_cycles", (i64)s); kv("large_cycles", (i64)l); kv("ratio_x100", s ? (i64)(l * 100 / s) : -1);
+    kv("refused", (i64)bad);
+    end();
+}
+
 /* --- the exec round ------------------------------------------------------------------------------------------ */
 
 static char cstack[65536] __attribute__((aligned(16)));
@@ -547,8 +620,10 @@ static int main_(int argc, char **argv) {
     if (same(w, "split") && argc > 3) { row_tsc(); row_split(atou(argv[2]), argv[3]); return 0; }
     if (same(w, "warm")) { row_warm(); return 0; }
     if (same(w, "zero")) { row_zero(); return 0; }
+    if (same(w, "pick") && argc > 2) { row_pick(argv[2]); return 0; }
+    if (same(w, "scale")) { row_scale(); return 0; }
     if (same(w, "exec") && argc > 3) { row_tsc(); row_exec(argv[2], atou(argv[3])); return 0; }
-    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | exec SELF N | quit\n");
+    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | pick SELF | scale | exec SELF N | quit\n");
     return 2;
 }
 
