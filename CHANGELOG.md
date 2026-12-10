@@ -21,7 +21,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the floor itself.
   A vfork child may cut its parent's stack, as Linux allows, and the cut gives each page's promise back once.
   One call is refused by name where Linux applies it: mremap of a stack, whose moved or grown pages would not be
-  promised.
+  promised (tests/mpx6-vm's STACK-REMAP asks three such calls and finds each named in the kernel's log).
 
 - **A source PAX never uses no longer fails a suite at its apt step** (pax#564). The hosted image ships a source for
   `packages.microsoft.com`; when it answered 403, `apt-get update` exited 100 and `tools/apt-update`, which tries
