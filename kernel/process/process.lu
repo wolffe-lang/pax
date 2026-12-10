@@ -665,19 +665,16 @@ pub fn random_fill(kva: u64, n: u64, k: u64) {
     random.insecure_fill(kva, n, k)
 }
 
-/// A frame, zeroed through the HHDM; 0 when there is none.
+/// A frame, zeroed through the HHDM; 0 when there is none. px203: one
+/// `rep stosq` (pax_tree_zero), as execve's `fresh_exec` zeroes, not 512
+/// volatile stores.
 fn fresh() -> u64 {
     let pa = frames.alloc() else 0
     if pa == 0 {
         return 0
     }
-    let v = pa + frames.hhdm()
-    var i: u64 = 0
-    while i < PAGE / 8 {
-        // # Safety: the frame just taken, through the HHDM.
-        unsafe { ((v + i * 8) as *u64).write_volatile(0) }
-        i += 1
-    }
+    // # Safety: the whole frame just taken, through the HHDM.
+    unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
     pa
 }
 
