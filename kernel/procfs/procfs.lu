@@ -2580,11 +2580,14 @@ fn limits(base: u64, fds: u64) -> u64 {
     k
 }
 
-/// px25: `/proc/meminfo`'s three lines (frames as kB).
+/// px25: `/proc/meminfo`'s three lines (frames as kB). px203: MemAvailable
+/// leaves out the frames promised (kernel/frames' `available`: a stack's
+/// pages not yet touched), so a program that sizes itself by it is not
+/// refused; MemFree stays every frame not in use.
 fn meminfo(base: u64) -> u64 {
     var k = put_kb(base, 0, "MemTotal", frames.usable() * 4)
     k = put_kb(base, k, "MemFree", frames.free_count() * 4)
-    put_kb(base, k, "MemAvailable", frames.free_count() * 4)
+    put_kb(base, k, "MemAvailable", frames.available() * 4)
 }
 
 /// px25: `/proc/net/sockstat`, Linux's lines for the families PAX has.
