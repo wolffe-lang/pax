@@ -320,7 +320,7 @@ pub fn flush_pages() -> u64 {
 /// are never passed here. The fixed list cannot outgrow the range's 256 pages.
 /// With one processor only a deferred chunk's frames wait (pax#722).
 pub fn batch_free(pml4: u64, pa: u64) {
-    if ipi.count() < 2 && batch_get(B_DEFER) == 0 {
+    if ipi.count() < 2 {
         // One processor, and a chunk that does not wait: its page was dropped
         // here when it was cleared (kernel/paging's unmap_at), so its frame
         // goes back at once, as before pax#722.
