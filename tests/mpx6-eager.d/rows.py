@@ -27,6 +27,15 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
                     stale in those rounds (`ring_stale` 0: one processor, nothing else takes them). 255, not 256:
                     the reading the row subtracts took its /proc text frame from the full ring, the reading after
                     the mmap finds the ring empty and takes it from the bitmap, so one hit of the mmap's cancels
+  E-SCAN-MAP T L    one 1 MiB mmap scans the reservations at most twice (`reserved_scans`, the least of five; a scan
+                    a page before pax#722's VM-PICK: 256)
+  E-WALKS-MAP T L   one 1 MiB mmap asks at most 4 walks from the root (every `walk_` counter, the least of five; a
+                    walk a page twice over before: 512)
+  PICK-SAME T L     the pick script's mappings land where the kernel always placed them, in pages below the first
+                    mapping's top: PICK_GOLDEN (top-down from the cursor, a hole above it never reused, a MAP_FIXED
+                    page or reservation below it stepped over whole)
+  PICK-SCALE T L    a 128 MiB PROT_NONE mmap costs at most 4 times a 64 KiB one (the least of five cycles each): a
+                    placement search no longer costs its range's pages
 
 Printed (`~` lines, held to no bound here: each change to the path gates the rows it moves, as pax#722's plan says):
 
@@ -53,12 +62,16 @@ COUNTERS = ['walk_translate', 'walk_leaf', 'walk_next_leaf', 'walk_unmap', 'walk
 OPS = ['map', 'unmap', 'unmapw']
 ORDERS = ['seq', 'alt', 'fixed']
 REPS = 5
+# PICK-SAME's golden: each mapping's offset in pages below the first one's top, as the kernel placed them before
+# pax#722's VM-PICK (committed green at that base, read by reasoning from its `pick` and checked by its boot).
+PICK_GOLDEN = {'a': 4, 'b': 6, 'r': 14, 'c': 15, 'f': 17, 'd': 19, 'e': 20, 'g': 23, 'h': 25, 'i': 26}
 TABLE_ROUNDS = 500
 SPLIT_ROUNDS = 20
 EXEC_ROUNDS = 20
 
 # The run list (tests/mpx6-eager writes it into /etc/pax-run, and runs it here for Linux), @ where the probe is.
-RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero'] + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
+RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero', 'pick @/eager', 'scale']
+           + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
            + [f'exec @/eager {EXEC_ROUNDS}', 'base'])
 
 SPLIT_FIELDS = ['rounds', 'refused', 'pair_min', 'pair_median', 'map_min', 'map_median', 'touch_median', 'unmap_min',
@@ -71,6 +84,8 @@ FIELDS = {
                'memfree_after_kib'],
     'tsc': ['ns', 'cycles', 'hz', 'error'],
     'zero': ['memfree_kib', 'swept_mib', 'refused', 'checked_pages', 'nonzero_bytes', 'nonzero_pages', 'first_bad'],
+    'pick': ['refused', 'a', 'b', 'r', 'c', 'f', 'd', 'e', 'g', 'h', 'i'],
+    'scale': ['small_cycles', 'large_cycles', 'ratio_x100', 'refused'],
     'vm': ['vmpte_kib', 'memfree_kib', 'paxvm'],
     'split': SPLIT_FIELDS,
     'dec': [f'd{i}' for i in range(10)],
@@ -88,7 +103,7 @@ def wanted():
         elif w == 'count':
             for op in OPS:
                 out += [f'count {op}', f'countmax {op}']
-        elif w in ('tables', 'zero'):
+        elif w in ('tables', 'zero', 'pick', 'scale'):
             out.append(w)
         elif w == 'split':
             o = r.split()[2]
@@ -245,6 +260,40 @@ def check_ring(parsed, tag):
     return ('PASS', 'E-RING', f'{tag}: a 1 MiB mmap after a munmap got {hits} of 256 frames from the ring, none stale')
 
 
+def check_pick(parsed, tag):
+    rows = {k: f for k, f in parsed}
+    out = []
+    lo = rows.get('count map', {})
+    scans, walks = lo.get('reserved_scans'), walks_of(lo)
+    if isinstance(scans, int) and scans <= 2:
+        out.append(('PASS', 'E-SCAN-MAP', f'{tag}: one 1 MiB mmap scanned the reservations {scans} time(s)'))
+    else:
+        out.append(('FAIL', 'E-SCAN-MAP', f'{tag}: one 1 MiB mmap scanned the reservations {scans} times (2 at most)'))
+    if walks is not None and walks <= 4:
+        out.append(('PASS', 'E-WALKS-MAP', f'{tag}: one 1 MiB mmap asked {walks} walk(s) from the root ({kinds(lo)})'))
+    else:
+        out.append(('FAIL', 'E-WALKS-MAP', f'{tag}: one 1 MiB mmap asked {walks} walks from the root (4 at most; {kinds(lo)})'))
+    pk = rows.get('pick')
+    got = {k: pk.get(k) for k in PICK_GOLDEN} if pk else None
+    if pk and pk.get('refused') == 0 and got == PICK_GOLDEN:
+        out.append(('PASS', 'PICK-SAME', f'{tag}: every mapping where the kernel always placed it ({" ".join(f"{k}={v}" for k, v in got.items())})'))
+    else:
+        out.append(('FAIL', 'PICK-SAME', f'{tag}: {got} against {PICK_GOLDEN}'))
+    sc = rows.get('scale', {})
+    ratio = sc.get('ratio_x100')
+    if isinstance(ratio, int) and 0 < ratio <= 400 and sc.get('refused') == 0:
+        out.append(('PASS', 'PICK-SCALE', f'{tag}: 128 MiB PROT_NONE costs {ratio / 100:.2f} times 64 KiB'))
+    else:
+        out.append(('FAIL', 'PICK-SCALE', f'{tag}: 128 MiB PROT_NONE costs {ratio}/100 times 64 KiB (4 at most), refused '
+                                         f'{sc.get("refused")}'))
+    return out
+
+
+def walks_of(f):
+    w = [v for k, v in f.items() if k.startswith('walk_') and isinstance(v, int)]
+    return sum(w) if w else None
+
+
 def check_pax(text, rc, tag):
     """The gated rows of one PAX leg's transcript, `rc` qemu-halt's status ('0' when HALTED)."""
     parsed = parse(text)
@@ -260,6 +309,7 @@ def check_pax(text, rc, tag):
     out.append(check_exact(text, parsed, tag))
     out.append(check_zero(parsed, tag))
     out.append(check_ring(parsed, tag))
+    out += check_pick(parsed, tag)
     return out
 
 

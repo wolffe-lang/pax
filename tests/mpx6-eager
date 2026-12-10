@@ -12,6 +12,9 @@
 #   tables 500            500 rounds of a 1 MiB mapping at fresh addresses: the page tables they leave held
 #   zero                  every free frame handed out dirty (4 MiB mappings written at each page's ends and freed,
 #                         twice MemFree through them), then four fresh 1 MiB mappings read byte by byte
+#   pick @/eager          a scripted run of mmaps (anonymous, PROT_NONE, MAP_FIXED, a file), each address read below
+#                         the first one's top
+#   scale                 a 128 MiB PROT_NONE mmap's cycles against a 64 KiB one's
 #   split 20 seq|alt|fixed   the map and the unmap timed, untouched and after a write a page, in three orders
 #   exec @/eager 20       the exec round (a vfork spawn of the probe, 20 environment strings)
 #
@@ -29,6 +32,9 @@
 #   E-ZERO-REUSE: after every free frame was handed out dirty, 1,024 fresh pages read zero in every byte.
 #   E-RING: a 1 MiB mmap right after a 1 MiB munmap gets at least 254 of its frames from the ring of recently freed
 #      frames, none of the ring's entries stale.
+#   E-SCAN-MAP, E-WALKS-MAP: one 1 MiB mmap scans the reservations at most twice and asks at most 4 walks.
+#   PICK-SAME: the pick script's mappings land where the kernel always placed them. PICK-SCALE: a 128 MiB PROT_NONE
+#      mmap costs at most 4 times a 64 KiB one.
 #   ~E-WALKS-UNMAP, ~E-INVLPG-UNMAP, ~E-WALKS-MAP, ~E-SCAN-MAP, ~E-FRAMES-MAP, ~E-TABLES, ~E-CYCLES: the counts and
 #      figures, held to no bound here (each change to the path gates the rows it moves).
 # Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
