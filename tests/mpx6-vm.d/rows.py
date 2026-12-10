@@ -36,7 +36,9 @@ below the stack's top, and an exec backs the top page, which holds the probe's w
                         each), spends that promise at its own touches, and gives it back when reaped;
                         CLONE_CHILD_SETTID writes the tid into a stack page neither had touched
   STACK-VFORK T L       a vfork-style child's 16 levels on its parent's stack leave its bytes in every page it added,
-                        and those pages took 4 KiB each of MemFree and of the promise
+                        and those pages took 4 KiB each of MemFree and of the promise; a second vfork-style child's
+                        munmap of its parent's lowest stack page (never touched) succeeds, as on Linux, and gives that
+                        page's promise back once: 4 KiB of the promise, nothing of MemFree (Linux's answer printed)
   VM-ZERO-START T L     the probe the run list starts reads every byte of its stack below its frame, to the reach's
                         bottom, and of a bss buffer it has not written, as 0
   and beside Linux (the same answers: the signal, si_code, the far touch's two outcomes, the tid, the vfork child's
@@ -106,7 +108,8 @@ ROWS = [
     ('forkstack vmprobe', 'forkstack', ['settid_ok', 'pages0', 'pages1', 'd0_kib', 'd1_kib', 'qrise_kib', 'added',
                                         'c_mdrop_kib', 'c_qdrop_kib', 'qback_kib', 'c_wait', 'p_wait',
                                         'outer_qback_kib']),
-    ('vforkstack vmprobe', 'vforkstack', ['added', 'mdrop_kib', 'qdrop_kib', 'marks_ok', 'c_wait', 'p_wait']),
+    ('vforkstack vmprobe', 'vforkstack', ['added', 'mdrop_kib', 'qdrop_kib', 'marks_ok', 'c_wait', 'p_wait', 'cut',
+                                          'cut_mdrop_kib', 'cut_qback_kib']),
     ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # The commit boot's run list (tests/mpx6-vm writes it into the commit image's /etc/pax-run).
@@ -317,7 +320,12 @@ def check_stack(parsed, tag):
         (added is not None and added >= 1, f'the child added {added} pages'),
         (added is not None and g('mdrop_kib') == 4 * added and g('qdrop_kib') == 4 * added,
          f'its {added} pages took {g("mdrop_kib")} KiB of MemFree and {g("qdrop_kib")} of the promise'),
-    ], f'the child\'s {added} pages hold its bytes; 4 KiB each of MemFree and of the promise')
+        (g('cut') == 0, f'a vfork child\'s munmap of its parent\'s lowest stack page answered {g("cut")}, 0 wanted'),
+        (g('cut_mdrop_kib') == 0 and g('cut_qback_kib') == 4,
+         f'the cut took {g("cut_mdrop_kib")} KiB of MemFree and gave {g("cut_qback_kib")} of the promise back, 0 and 4 '
+         f'wanted (the page\'s promise once)'),
+    ], f'the child\'s {added} pages hold its bytes; 4 KiB each of MemFree and of the promise; a second child\'s cut of '
+       f'the lowest page applied, its promise given back once')
     z = P.get('zero')
     g = lambda x: num(z, x)
     verdicts(out, 'VM-ZERO-START', tag, [
@@ -414,7 +422,8 @@ def check_versus(pax, linux, tag):
     verdicts(out, 'STACK-VFORK', tag + ' beside Linux', [
         (l('vforkstack', 'marks_ok') == 1 and (l('vforkstack', 'added') or 0) >= 1,
          f'Linux\'s vfork child: {l("vforkstack", "added")} pages added, marks_ok {l("vforkstack", "marks_ok")}'),
-    ], 'the child\'s bytes in its parent\'s pages on both')
+    ], f'the child\'s bytes in its parent\'s pages on both; the cut: PAX {p("vforkstack", "cut")}, '
+       f'Linux {l("vforkstack", "cut")} (printed)')
     verdicts(out, 'VM-ZERO-START', tag + ' beside Linux', [
         (l('zero', 'stack_nonzero') == 0 and l('zero', 'bss_nonzero') == 0,
          f'Linux read {l("zero", "stack_nonzero")} stack words and {l("zero", "bss_nonzero")} bss bytes not zero'),
