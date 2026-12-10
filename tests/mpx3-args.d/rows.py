@@ -41,7 +41,7 @@ ROWS = [('stack', ['read', 'soft', 'hard', 'set', 'now'])] + [
 COMPARE = ('answer', 'bytes', 'strings', 'fillers', 'tail', 'past')
 # Answers that say the probe itself could not take the row: never a measurement.
 REFUSED = ('nohash', 'spawn-refused', 'other', 'none-accepted', 'no-limit-within-probe', 'too-big-for-probe',
-           'no-script')
+           'no-script', 'no-page-for-probe')
 STACK = 1048576
 LINE = re.compile(r'^ARGS (\S+)((?: \S+=\S+)*)\s*$')
 INIT_ENDED = re.compile(r'^PAX: init .* ended with status 0', re.M)
