@@ -192,9 +192,11 @@ var n_unmap: u64 = 0
 var n_map: u64 = 0
 var n_protect: u64 = 0
 var n_invlpg: u64 = 0
+var n_last_leaf: u64 = 0
+var n_map_zero_run: u64 = 0
 
 /// pax#722: how many counters `counter` answers for (indices 0 to COUNTERS - 1).
-pub const COUNTERS: u64 = 7
+pub const COUNTERS: u64 = 9
 
 /// pax#722: counter `k`'s name as /proc/pax-vm prints it: the walks asked of `translate`, `leaf`, `next_leaf`,
 /// `unmap` (with `unmap_batch`), `map_user` and `protect_user` (with its batch form), then the local INVLPGs those
@@ -207,6 +209,8 @@ pub fn counter_name(k: u64) -> str {
     if k == 4 { return "walk_map" }
     if k == 5 { return "walk_protect" }
     if k == 6 { return "invlpg" }
+    if k == 7 { return "walk_last_leaf" }
+    if k == 8 { return "walk_map_zero_run" }
     ""
 }
 
@@ -221,6 +225,8 @@ pub fn counter(k: u64) -> u64 {
         if k == 4 { return n_map }
         if k == 5 { return n_protect }
         if k == 6 { return n_invlpg }
+        if k == 7 { return n_last_leaf }
+        if k == 8 { return n_map_zero_run }
     }
     0
 }
@@ -559,6 +565,55 @@ pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
     hi
 }
 
+/// pax#722 (VM-PICK): the highest page at or above `lo` and below `hi` (page-aligned) whose 4 KiB leaf is present
+/// in the structures at `pml4`, or 0 when there is none: `next_leaf` from the top down. A table that is not there is
+/// stepped over whole, so a placement search over a range of nothing costs a few reads, not one walk a page. Only
+/// read, through the HHDM.
+pub fn last_leaf(pml4: u64, lo: u64, hi: u64) -> u64 {
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_last_leaf += 1 }
+    var va = if hi > USER_TOP { USER_TOP } else { hi }
+    while va > lo {
+        let at = va - PAGE // the page below `va`, the highest one not yet looked at
+        let e4 = entry(pml4, index(at, 4))
+        if e4 & P == 0 {
+            va = below(at, 4)
+            continue
+        }
+        let e3 = entry(e4 & ADDR, index(at, 3))
+        if e3 & P == 0 || e3 & PS != 0 {
+            va = below(at, 3)
+            continue
+        }
+        let e2 = entry(e3 & ADDR, index(at, 2))
+        if e2 & P == 0 || e2 & PS != 0 {
+            va = below(at, 2)
+            continue
+        }
+        let t = e2 & ADDR
+        var i = index(at, 1) + 1
+        while i > 0 {
+            i -= 1
+            let pg = (at & !(PAGE * ENTRIES - 1)) + i * PAGE
+            if pg < lo {
+                return 0
+            }
+            if entry(t, i) & P != 0 {
+                return pg
+            }
+        }
+        va = below(at, 2)
+    }
+    0
+}
+
+/// pax#722: the first address of the level-`level` table entry's span that `va` lies in (4: 512 GiB, 3: 1 GiB,
+/// 2: 2 MiB): where a downward search goes on, below that span.
+fn below(va: u64, level: u64) -> u64 {
+    let span: u64 = 1 << (PAGE_SHIFT + INDEX_BITS * (level - 1))
+    va & !(span - 1)
+}
+
 /// px131: the first address past the level-`level` table entry's span
 /// that `va` lies in (4: 512 GiB, 3: 1 GiB, 2: 2 MiB).
 fn past(va: u64, level: u64) -> u64 {
@@ -728,6 +783,60 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     }
     set_entry(pt, i, pa | flags | US | P)
     n4 + n3 + n2
+}
+
+/// pax#722: map a fresh zeroed frame (kernel/frames' `alloc_zeroed`) at every page from `va` up to `hi` or the end
+/// of the page table `va` lies in, whichever comes first, with leaf `flags` (P and U/S added), after one descent from
+/// the root (upper levels made as `map_user` makes them). The first address not mapped: the run's end, or short of it
+/// where a frame ran out or a page was already mapped (the pages before it mapped, the caller's to unmap). Rows as
+/// `map_user` for `va` itself (nothing mapped then). A shootdown is answered at every page, as `vm.map_zero` does.
+pub fn map_zero_run(pml4: u64, va: u64, hi: u64, flags: u64) -> u64 ! MapError {
+    if va % PAGE != 0 || hi % PAGE != 0 {
+        return misaligned
+    }
+    if va >= USER_TOP || hi > USER_TOP || hi <= va {
+        return not_canonical
+    }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_map_zero_run += 1 }
+    let pdpt = descend_as(pml4, index(va, 4), USER_TABLE)
+    if pdpt == 0 {
+        return out_of_memory
+    }
+    if pdpt == 1 {
+        return large_page
+    }
+    let pd = descend_as(pdpt, index(va, 3), USER_TABLE)
+    if pd == 0 {
+        return out_of_memory
+    }
+    if pd == 1 {
+        return large_page
+    }
+    let pt = descend_as(pd, index(va, 2), USER_TABLE)
+    if pt == 0 {
+        return out_of_memory
+    }
+    if pt == 1 {
+        return large_page
+    }
+    let span_end = (va | (LARGE - 1)) + 1
+    let end = if hi < span_end { hi } else { span_end }
+    var at = va
+    while at < end {
+        let i = index(at, 1)
+        if entry(pt, i) & P != 0 {
+            return at
+        }
+        tlb.answer()
+        let pa = frames.alloc_zeroed()
+        if pa == 0 {
+            return at
+        }
+        set_entry(pt, i, pa | flags | US | P)
+        at += PAGE
+    }
+    end
 }
 
 /// Whether a user-mode read of `va` in the structures at `pml4` would

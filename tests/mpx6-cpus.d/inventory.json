@@ -842,49 +842,49 @@
   [
     "lock",
     "kernel/frames/frames.lu",
-    484,
+    498,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    531,
+    545,
     "free",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    636,
+    650,
     "ring_clear",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    650,
+    664,
     "charge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    665,
+    679,
     "uncharge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    678,
+    692,
     "alloc_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    696,
+    710,
     "free_promised",
     "let s = sync.acquire(sync.frames())"
   ],
@@ -1883,30 +1883,44 @@
     "var n_invlpg: u64 = 0"
   ],
   [
+    "global",
+    "kernel/paging/paging.lu",
+    195,
+    "<module>",
+    "var n_last_leaf: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    196,
+    "<module>",
+    "var n_map_zero_run: u64 = 0"
+  ],
+  [
     "tlb",
     "kernel/paging/paging.lu",
-    248,
+    254,
     "load",
     "unsafe { pax_set_cr3(pml4) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    630,
+    685,
     "unmap_at",
     "pax_invlpg(va)"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    812,
+    921,
     "protect_at",
     "pax_invlpg(va)"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1410,
+    1519,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],

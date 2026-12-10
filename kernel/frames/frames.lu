@@ -436,6 +436,20 @@ pub fn alloc() -> u64 ! {out_of_memory} {
     pa
 }
 
+// pax#722: boot/tree.S's REP STOSQ, for `alloc_zeroed`
+extern "c" fn pax_tree_zero(dst: u64, n: u64)
+
+/// pax#722: a frame as `alloc` gives it, zeroed through the HHDM (REP STOSQ), for kernel/paging's `map_zero_run`; 0 when
+/// no frame is free (the caller maps what it got and stops).
+pub fn alloc_zeroed() -> u64 {
+    let pa = alloc() else 0
+    if pa != 0 {
+        // # Safety: the frame just handed out, all of it, through the HHDM.
+        unsafe { pax_tree_zero(pa + hhdm(), FRAME) }
+    }
+    pa
+}
+
 fn claim_free() -> u64 ! {out_of_memory} {
     let h = hdr()
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.

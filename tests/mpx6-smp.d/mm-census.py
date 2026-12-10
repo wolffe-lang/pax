@@ -33,6 +33,7 @@ import json, pathlib, re, runpy, sys, tempfile
 
 WATCHED = {
     'paging': {'map_user', 'unmap', 'unmap_batch', 'protect_user', 'protect_user_batch', 'leaf', 'next_leaf', 'user_pages', 'table_pages', 'copy_user',
+               'map_zero_run', 'last_leaf',  # pax#722
                'free_user', 'free_user_private', 'translate', 'user_ok', 'user_ok_write'},
     'vm': {'brk', 'mmap', 'mmap_file', 'munmap', 'mprotect', 'madvise', 'mremap', 'msync', 'fault', 'fault_trap',
            'inherit', 'drop_all', 'cut_maps', 'start', 'reserved', 'trace_address', 'remap_census'},

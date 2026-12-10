@@ -196,7 +196,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
  use log
  use screen
  use tlb
-@@ -533,6 +534,7 @@
+@@ -640,6 +641,7 @@
  }
 
  fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
@@ -204,7 +204,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va % PAGE != 0 {
          return misaligned
      }
-@@ -629,6 +631,7 @@
+@@ -741,6 +743,7 @@
  /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
  /// `not_canonical` for an address outside the user half.
  pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
@@ -212,7 +212,15 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned
      }
-@@ -725,6 +728,7 @@
+@@ -793,6 +796,7 @@
+ /// where a frame ran out or a page was already mapped (the pages before it mapped, the caller's to unmap). Rows as
+ /// `map_user` for `va` itself (nothing mapped then). A shootdown is answered at every page, as `vm.map_zero` does.
+ pub fn map_zero_run(pml4: u64, va: u64, hi: u64, flags: u64) -> u64 ! MapError {
++    lockled.at_table(pml4, va, tlb.user_of(pml4)) // pax#722 (the test build alone): a run's table, as map_user's
+     if va % PAGE != 0 || hi % PAGE != 0 {
+         return misaligned
+     }
+@@ -893,6 +897,7 @@
  }
 
  fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
