@@ -47,6 +47,7 @@
 #   STACK-DEEP, STACK-FAR, STACK-FORK, STACK-VFORK: an exec's stack charged at the call and backed at first touch
 #      (rows.py says each figure); VM-ZERO-START: a program the kernel starts reads its stack and bss as zero. Each
 #      also beside Linux, where the answer is the same (a signal, si_code, the tid, the bytes, the zeros).
+#   STACK-REMAP: an mremap of the stack range refused by name, nothing moved (Linux applies it: printed beside).
 #   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-EXEC-FAULTS, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES, ~VM-PROMISED,
 #      ~STACK-FAULT-COST: PAX's figure beside Linux's, held to no bound here (the record of where PAX stands; each
 #      change to those costs gates its own row).
@@ -76,7 +77,7 @@ need python3
 ROWS=("base" "zero" "touch 64" "touch 64 nores" "fork 0 5" "fork 16 5" "fork 64 3" "fork 256 2"
       "exec @/vmprobe 5" "exec @/vp1 3" "exec @/vp4 3" "exec @/vp16 2" "faults @/vmprobe 0 3" "faults @/vmprobe 64 3"
       "churn 64 3000" "stacks 8192 400" "deepstack @/vmprobe" "farstack @/vmprobe" "forkstack @/vmprobe"
-      "vforkstack @/vmprobe" "base")
+      "vforkstack @/vmprobe" "remapstack @/vmprobe" "base")
 COMMIT_ROWS=("base" "commit @/vmprobe" "base")
 
 work=$PAX_BUILD/mpx6-vm

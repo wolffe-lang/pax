@@ -39,10 +39,16 @@ below the stack's top, and an exec backs the top page, which holds the probe's w
                         and those pages took 4 KiB each of MemFree and of the promise; a second vfork-style child's
                         munmap of its parent's lowest stack page (never touched) succeeds, as on Linux, and gives that
                         page's promise back once: 4 KiB of the promise, nothing of MemFree (Linux's answer printed)
+  STACK-REMAP T L       a fresh image's three mremaps of its own stack range, none allowed to move it (the reach's
+                        lowest page grown in place, its lowest two pages shrunk to one, the deepest page its frames
+                        touched grown in place) each answer -ENOMEM, the kernel's log names each ("refused: mremap of
+                        a stack", three lines), and MemFree and the promise do not move (Linux applies such calls:
+                        its answers printed, never compared)
   VM-ZERO-START T L     the probe the run list starts reads every byte of its stack below its frame, to the reach's
                         bottom, and of a bss buffer it has not written, as 0
   and beside Linux (the same answers: the signal, si_code, the far touch's two outcomes, the tid, the vfork child's
-  bytes, the zeros; Linux's MemFree and promise are printed, never compared)
+  bytes, the zeros; Linux's MemFree and promise, its vfork cut's and its stack mremaps' answers are printed, never
+  compared)
 
 The commit boot (TIER/vm-commit-LEG.serial.log, or vm-commit-LEG.skip; a 256 MiB guest of its own, PAX only: filling
 this host's memory is not a row), its run list COMMIT_ROWS:
@@ -110,6 +116,7 @@ ROWS = [
                                         'outer_qback_kib']),
     ('vforkstack vmprobe', 'vforkstack', ['added', 'mdrop_kib', 'qdrop_kib', 'marks_ok', 'c_wait', 'p_wait', 'cut',
                                           'cut_mdrop_kib', 'cut_qback_kib']),
+    ('remapstack vmprobe', 'remapstack', ['low_grow', 'low_shrink', 'touched_grow', 'mdrop_kib', 'qdrop_kib', 'p_wait']),
     ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # The commit boot's run list (tests/mpx6-vm writes it into the commit image's /etc/pax-run).
@@ -251,11 +258,12 @@ def check_pax(text, rc, tag, costs):
     else:
         out.append(('PASS', 'VM-EXEC-FRAMES', f'{tag}: ' + ', '.join(f'{img} {want[img]}' for img in IMAGES)
                     + f' KiB at each image\'s start ({REST_KIB} KiB beyond its pages and tables)'))
-    return out + check_stack(parsed, tag)
+    return out + check_stack(parsed, tag, text)
 
 
 REACH_PAGES = 256
-STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'VM-ZERO-START')
+STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'STACK-REMAP', 'VM-ZERO-START')
+REMAP_NAMED = re.compile(r'refused: mremap of a stack')
 
 
 def num(f, k):
@@ -269,8 +277,8 @@ def verdicts(out, row, tag, conds, what):
     out.append(('FAIL', row, f'{tag}: ' + '; '.join(bad)) if bad else ('PASS', row, f'{tag}: {what}'))
 
 
-def check_stack(parsed, tag):
-    """The stack rows' PAX figures."""
+def check_stack(parsed, tag, text=''):
+    """The stack rows' PAX figures (`text`, the leg's transcript: the kernel's refusal lines STACK-REMAP counts)."""
     P = {k: f for k, f in parsed}
     out = []
     d = P.get('deepstack')
@@ -326,6 +334,19 @@ def check_stack(parsed, tag):
          f'wanted (the page\'s promise once)'),
     ], f'the child\'s {added} pages hold its bytes; 4 KiB each of MemFree and of the promise; a second child\'s cut of '
        f'the lowest page applied, its promise given back once')
+    m = P.get('remapstack')
+    g = lambda x: num(m, x)
+    named = len(REMAP_NAMED.findall(text))
+    verdicts(out, 'STACK-REMAP', tag, [
+        (m is not None, 'no remapstack line'),
+        (g('p_wait') == 0, f'the row\'s image ended with status {g("p_wait")}'),
+        (g('low_grow') == -12 and g('low_shrink') == -12 and g('touched_grow') == -12,
+         f'the stack\'s mremaps answered {g("low_grow")}, {g("low_shrink")} and {g("touched_grow")}, -12 each wanted'),
+        (named == 3, f'the kernel named {named} of them "mremap of a stack", 3 wanted'),
+        (g('mdrop_kib') == 0 and g('qdrop_kib') == 0,
+         f'MemFree moved {g("mdrop_kib")} KiB and the promise {g("qdrop_kib")} across them, 0 and 0 wanted'),
+    ], 'three mremaps of the stack (an untouched page grown, two shrunk to one, a touched page grown) refused by name, '
+       'nothing moved')
     z = P.get('zero')
     g = lambda x: num(z, x)
     verdicts(out, 'VM-ZERO-START', tag, [
@@ -424,6 +445,10 @@ def check_versus(pax, linux, tag):
          f'Linux\'s vfork child: {l("vforkstack", "added")} pages added, marks_ok {l("vforkstack", "marks_ok")}'),
     ], f'the child\'s bytes in its parent\'s pages on both; the cut: PAX {p("vforkstack", "cut")}, '
        f'Linux {l("vforkstack", "cut")} (printed)')
+    verdicts(out, 'STACK-REMAP', tag + ' beside Linux', [
+        (l('remapstack', 'low_grow') is not None, 'no Linux remapstack line'),
+    ], 'the stack\'s mremaps: PAX ' + ', '.join(str(p('remapstack', k)) for k in ('low_grow', 'low_shrink', 'touched_grow'))
+       + '; Linux ' + ', '.join(str(l('remapstack', k)) for k in ('low_grow', 'low_shrink', 'touched_grow')) + ' (printed)')
     verdicts(out, 'VM-ZERO-START', tag + ' beside Linux', [
         (l('zero', 'stack_nonzero') == 0 and l('zero', 'bss_nonzero') == 0,
          f'Linux read {l("zero", "stack_nonzero")} stack words and {l("zero", "bss_nonzero")} bss bytes not zero'),
