@@ -680,7 +680,7 @@ fn unmap_freeing(a: u64, pml4: u64, lo: u64, hi: u64) {
     let (rp, _rl) = reserved_highest(a, slo, shi)
     let (mp, _ml) = record_highest(a, slo, shi)
     tlb.batch_begin(pml4)
-    let n = paging.unmap_run(pml4, lo, hi, rp == 0 && mp == 0)
+    let n = paging.unmap_run(pml4, lo, hi, false && rp == 0 && mp == 0)
     tlb.batch_end(pml4)
     // # Safety: a plain add to this module's counter (pax#722).
     unsafe { n_drops += n }
