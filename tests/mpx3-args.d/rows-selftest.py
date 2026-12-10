@@ -98,6 +98,9 @@ ok &= case('the NUL past the page accepted (a scan that read the unmapped page)'
 ok &= case('the NUL at the page end refused (a scan that stopped one byte short)', ['ARGS-LINUX'],
            rows.check_pax(transcript(LINUX_TOTAL, {60, 65, 128, 255}, {131071}, PAX_STACK, edges=('EFAULT', 'EFAULT')),
                           '0', L, 'x'))
+ok &= case('the probe could not map its edge page', ['A2', 'ARGS-LINUX'],
+           rows.check_pax(transcript(LINUX_TOTAL, {60, 65, 128, 255}, {131071}, PAX_STACK,
+                                     edges=('no-page-for-probe', 'EFAULT')), '0', L, 'x'))
 ok &= case('a row missing on PAX', ['A2', 'ARGS-LINUX'],
            rows.check_pax(transcript(LINUX_TOTAL, {60, 65, 128, 255}, {131071}, PAX_STACK,
                                      edit=('ARGS strlen len=131072', None)), '0', L, 'x'))
