@@ -106,6 +106,7 @@ extern "c" fn pax_set_efer(v: u64)
 extern "c" fn pax_invlpg(va: u64)
 extern "c" fn pax_cpuid_nx() -> u64
 extern "c" fn pax_rsp() -> u64
+extern "c" fn pax_tree_zero(dst: u64, n: u64)
 extern "c" let __pax_image_start: *u8
 extern "c" let __pax_image_end: *u8
 extern "c" let __pax_text_start: *u8
@@ -141,6 +142,17 @@ pub const BORROWED: u64 = 0x200
 /// leaf is read-only, and the first write copies the page (kernel/vm).
 /// Bit 10, the second of the three.
 pub const COW: u64 = 0x400
+/// px203: a promised page (kernel/frames' promises, strict commit). Bit
+/// 11, the third of the three. A user leaf with P clear holding it alone
+/// is a page promised to its space and not yet backed (an exec'd stack's
+/// untouched pages): its first touch takes the promised frame
+/// (`back_promised`), `copy_user` charges the copy's, `free_user` gives
+/// back the ones it finds, `unpromise` gives back a range's, and a `map`
+/// over one gives its promise back. A present leaf carrying it was
+/// backed from a promise, and MADV_DONTNEED turns it back into one
+/// (`drop_promise`). Every other walk here asks P first, so to them a
+/// promised leaf is no page at all.
+pub const PROMISED: u64 = 0x800
 const USER_TABLE: u64 = P | RW | US // an upper-level entry in the user half
 /// The first address past the user half (PML4 slots 0-255, px09).
 pub const USER_TOP: u64 = 0x0000800000000000
@@ -650,8 +662,12 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
         return large_page
     }
     let i = index(va, 1)
-    if entry(pt, i) & P != 0 {
+    let old = entry(pt, i)
+    if old & P != 0 {
         return already_mapped
+    }
+    if old == PROMISED {
+        frames.uncharge(1) // px203: another frame backs it; its promise is not needed
     }
     set_entry(pt, i, pa | flags | US | P)
     n4 + n3 + n2
@@ -739,11 +755,184 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     true
 }
 
+// --- px203: promised pages (PROMISED) ---------------------------------------
+
+/// The page table holding the leaf of user page `va` in the structures
+/// at `pml4`, or 0 when a level above it is absent (or a large page).
+fn pt_of(pml4: u64, va: u64) -> u64 {
+    if va >= USER_TOP {
+        return 0
+    }
+    let e4 = entry(pml4, index(va, 4))
+    if e4 & P == 0 {
+        return 0
+    }
+    let e3 = entry(e4 & ADDR, index(va, 3))
+    if e3 & P == 0 || e3 & PS != 0 {
+        return 0
+    }
+    let e2 = entry(e3 & ADDR, index(va, 2))
+    if e2 & P == 0 || e2 & PS != 0 {
+        return 0
+    }
+    e2 & ADDR
+}
+
+/// px203: whether user page `va` (page-aligned) of the structures at
+/// `pml4` is promised and not yet backed.
+pub fn promised_at(pml4: u64, va: u64) -> bool {
+    let pt = pt_of(pml4, va)
+    pt != 0 && entry(pt, index(va, 1)) == PROMISED
+}
+
+/// px203: mark every absent page of [lo, hi) (page-aligned) promised in
+/// the structures at `pml4`, making the tables it needs (USER_TABLE):
+/// how many it marked; it stops at the first table it cannot make. The
+/// caller holds the promises it marks (charged before); from here the
+/// space holds them, and `free_user` gives back those it still holds.
+pub fn promise_range(pml4: u64, lo: u64, hi: u64) -> u64 {
+    var n: u64 = 0
+    var va = lo
+    while va < hi && va < USER_TOP {
+        let pdpt = descend_as(pml4, index(va, 4), USER_TABLE)
+        if pdpt <= 1 {
+            return n // 0: no frame for a table; 1: a large page (none in the user half)
+        }
+        let pd = descend_as(pdpt, index(va, 3), USER_TABLE)
+        if pd <= 1 {
+            return n
+        }
+        let pt = descend_as(pd, index(va, 2), USER_TABLE)
+        if pt <= 1 {
+            return n
+        }
+        let i = index(va, 1)
+        if entry(pt, i) == 0 {
+            set_entry(pt, i, PROMISED)
+            n += 1
+        }
+        va += PAGE
+    }
+    n
+}
+
+/// px203: the promised pages of [lo, hi) (page-aligned) in the structures
+/// at `pml4`; when `clear`, each made absent and its promise given back
+/// (kernel/frames' `uncharge`). A table that is not there is stepped over
+/// whole, as `next_leaf` steps.
+fn promised_walk(pml4: u64, lo: u64, hi: u64, clear: bool) -> u64 {
+    let top = if hi > USER_TOP { USER_TOP } else { hi }
+    var n: u64 = 0
+    var va = lo
+    while va < top {
+        let e4 = entry(pml4, index(va, 4))
+        if e4 & P == 0 {
+            va = past(va, 4)
+            continue
+        }
+        let e3 = entry(e4 & ADDR, index(va, 3))
+        if e3 & P == 0 || e3 & PS != 0 {
+            va = past(va, 3)
+            continue
+        }
+        let e2 = entry(e3 & ADDR, index(va, 2))
+        if e2 & P == 0 || e2 & PS != 0 {
+            va = past(va, 2)
+            continue
+        }
+        let t = e2 & ADDR
+        let end = past(va, 2)
+        while va < end && va < top {
+            let i = index(va, 1)
+            if entry(t, i) == PROMISED {
+                if clear {
+                    set_entry(t, i, 0)
+                }
+                n += 1
+            }
+            va += PAGE
+        }
+    }
+    if clear && n > 0 {
+        frames.uncharge(n)
+    }
+    n
+}
+
+/// px203: how many pages of [lo, hi) are promised and not yet backed.
+pub fn promises(pml4: u64, lo: u64, hi: u64) -> u64 {
+    promised_walk(pml4, lo, hi, false)
+}
+
+/// px203: every promised page of [lo, hi) made absent, its promise given
+/// back (a cut of the range: munmap, MAP_FIXED, PROT_NONE, mremap's old
+/// range); how many.
+pub fn unpromise(pml4: u64, lo: u64, hi: u64) -> u64 {
+    promised_walk(pml4, lo, hi, true)
+}
+
+/// px203: back promised user page `va` of the structures at `pml4` with
+/// a promised frame (kernel/frames' `alloc_promised`: it cannot fail, and
+/// the page's table is there), zeroed, its leaf `flags` (RW and NX the
+/// caller's; U/S, P and PROMISED added): true; false, nothing changed,
+/// when the page is not promised. An absent entry becomes present, so no
+/// processor holds a translation to drop.
+pub fn back_promised(pml4: u64, va: u64, flags: u64) -> bool {
+    if va % PAGE != 0 {
+        return false
+    }
+    let pt = pt_of(pml4, va)
+    if pt == 0 {
+        return false
+    }
+    let i = index(va, 1)
+    if entry(pt, i) != PROMISED {
+        return false
+    }
+    let pa = frames.alloc_promised()
+    // # Safety: the whole frame just taken, through the HHDM.
+    unsafe { pax_tree_zero(frames.hhdm() + pa, PAGE) }
+    set_entry(pt, i, pa | flags | US | P | PROMISED)
+    true
+}
+
+/// px203: MADV_DONTNEED of user page `va` backed from a promise: the page
+/// unmapped (every processor's translation dropped, `unmap`), its frame
+/// given back as a promise (kernel/frames' `free_promised`) and the leaf
+/// promised again: true; false, nothing changed, for any other page.
+pub fn drop_promise(pml4: u64, va: u64) -> bool {
+    let e = leaf(pml4, va)
+    if e & P == 0 || e & PROMISED == 0 || e & BORROWED != 0 {
+        return false
+    }
+    let pa = unmap_at(pml4, va, false) else 0
+    if pa == 0 {
+        return false
+    }
+    set_entry(pt_of(pml4, va), index(va, 1), PROMISED)
+    frames.free_promised(pa)
+    true
+}
+
+/// px203: the leaves of the page table at `pt` that are promised.
+fn promised_in(pt: u64) -> u64 {
+    var n: u64 = 0
+    var i: u64 = 0
+    while i < ENTRIES {
+        if entry(pt, i) == PROMISED {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
 /// Give back everything in the user half of the structures at `pml4`
 /// (every page's frame, every table) and the PML4 itself. The kernel
 /// half is shared and left alone. `pml4` must not be live. Returns the
 /// frames freed. px62: a BORROWED leaf's frame is a file's page and is
-/// left to the file (kernel/tree gives it back).
+/// left to the file (kernel/tree gives it back). px203: a promised leaf's
+/// promise is given back (kernel/frames' `uncharge`).
 pub fn free_user(pml4: u64) -> u64 {
     free_user_at(pml4, false)
 }
@@ -763,6 +952,7 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
     }
     tlb.space(pml4) // px166: no other processor's CR3 holds it either
     var n: u64 = 0
+    var owed: u64 = 0 // px203: its promised leaves
     var i4: u64 = 0
     while i4 < KERNEL_FIRST {
         let e4 = entry(pml4, i4)
@@ -785,6 +975,8 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
                                 if e1 & P != 0 && e1 & BORROWED == 0 {
                                     frames.free(e1 & ADDR) // px62: a borrowed frame is its file's
                                     n += 1
+                                } else if e1 == PROMISED {
+                                    owed += 1
                                 }
                                 i1 += 1
                             }
@@ -804,6 +996,9 @@ fn free_user_at(pml4: u64, service: bool) -> u64 {
         i4 += 1
     }
     frames.free(pml4)
+    if owed > 0 {
+        frames.uncharge(owed)
+    }
     n + 1
 }
 
@@ -894,7 +1089,10 @@ fn pdpt_pages(pdpt: u64) -> u64 {
 /// leaf (BORROWED and COW kept). Returns the new
 /// PML4's physical address; 0 when the frames ran out, everything built
 /// so far given back. `src` may be live: it is only read, through the
-/// HHDM.
+/// HHDM. px203: a promised page is promised in the copy too, each table's
+/// promises charged before they are marked (0, everything given back,
+/// when they cannot be: strict commit refuses the fork); a present leaf
+/// keeps PROMISED.
 pub fn copy_user(src: u64, kernel: u64) -> u64 {
     let dst = new_space(kernel)
     if dst == 0 {
@@ -913,6 +1111,13 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                     while i2 < ENTRIES {
                         let e2 = entry(e3 & ADDR, i2)
                         if e2 & P != 0 {
+                            // px203: this table's promised pages, charged for the copy
+                            // before one is marked; `left` of them not marked yet.
+                            var left = promised_in(e2 & ADDR)
+                            if left > 0 && !frames.charge(left) {
+                                let _f = free_user(dst)
+                                return 0
+                            }
                             var i1: u64 = 0
                             while i1 < ENTRIES {
                                 let e1 = entry(e2 & ADDR, i1)
@@ -923,16 +1128,20 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                                     let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
                                     let r = map_user(dst, va, e1 & ADDR, 0) else 0xffff
                                     if r == 0xffff {
-                                        let _f = free_user(dst)
-                                        return 0
+                                        return give_up(dst, left)
                                     }
                                     let _p = protect_user(dst, va, e1 & (RW | US | NX | BORROWED | COW))
+                                } else if e1 == PROMISED {
+                                    let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
+                                    if promise_range(dst, va, va + PAGE) != 1 {
+                                        return give_up(dst, left)
+                                    }
+                                    left -= 1
                                 } else if e1 & P != 0 {
                                     let va = (i4 << 39) | (i3 << 30) | (i2 << 21) | (i1 << PAGE_SHIFT)
                                     let pa = frames.alloc() else 0
                                     if pa == 0 {
-                                        let _f = free_user(dst)
-                                        return 0
+                                        return give_up(dst, left)
                                     }
                                     let from = h + (e1 & ADDR)
                                     let to = h + pa
@@ -946,10 +1155,9 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
                                     let r = map_user(dst, va, pa, 0) else 0xffff
                                     if r == 0xffff {
                                         frames.free(pa)
-                                        let _f = free_user(dst)
-                                        return 0
+                                        return give_up(dst, left)
                                     }
-                                    let _p = protect_user(dst, va, e1 & (RW | US | NX))
+                                    let _p = protect_user(dst, va, e1 & (RW | US | NX | PROMISED))
                                 }
                                 i1 += 1
                             }
@@ -963,6 +1171,16 @@ pub fn copy_user(src: u64, kernel: u64) -> u64 {
         i4 += 1
     }
     dst
+}
+
+/// px203: `copy_user`'s refusal: the `left` promises it charged and has
+/// not marked given back, then the copy (and the promises it holds).
+fn give_up(dst: u64, left: u64) -> u64 {
+    if left > 0 {
+        frames.uncharge(left)
+    }
+    let _f = free_user(dst)
+    0
 }
 
 // --- the kernel's structures -----------------------------------------------
