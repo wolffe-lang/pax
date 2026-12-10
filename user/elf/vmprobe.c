@@ -11,6 +11,9 @@
  *   vmprobe fork MIB N           MIB touched, then N forks; each child reports the free memory its start took
  *   vmprobe exec PATH N          N rounds of fork, execve(PATH hold FD KIB), wait
  *   vmprobe hold FD KIB          (the exec'd image) write KIB less this moment's MemFree, and VmRSS, to FD
+ *   vmprobe faults PATH KIB N    N rounds of fork, execve(PATH deep FD KIB), wait: an exec'd image's stack faults
+ *   vmprobe deep FD KIB          (the exec'd image) touch KIB of stack below its frame, a page at a time; write the
+ *                                MemFree it took, its minor faults and the touch's cycles to FD
  *   vmprobe churn KIB N          N rounds of a KIB mapping, a touch of each page, munmap
  *   vmprobe stacks KIB N         N rounds of a task stack: MAP_NORESERVE KIB, a 64 KiB PROT_NONE guard at its foot,
  *                                its top page touched, munmap
@@ -229,6 +232,55 @@ static void row_exec(const char *path, u64 n) {
     SYS(S_CLOSE, pfd[1], 0, 0);
 }
 
+/* KIB of stack below the caller, touched once: each level a frame of its own about a page long, written at both ends;
+ * the write after the call keeps every level's frame alive (no tail call). The array's address goes to an empty asm
+ * that may read all memory: a local array whose address never escapes may be split into the few bytes it uses,
+ * which would leave the frame eight bytes long. */
+static void dig(u64 levels) {
+    unsigned char page[4000];
+    page[0] = 1;
+    page[sizeof page - 1] = 1;
+    __asm__ volatile("" : : "r"(page) : "memory");
+    if (levels) dig(levels - 1);
+    page[1] = 2;
+    __asm__ volatile("" : : "r"(page) : "memory");
+}
+
+static void row_faults(const char *path, u64 kib, u64 n) {
+    int pfd[2];
+    begin("faults");
+    kv("kib", (i64)kib); kv("n", (i64)n);
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    u64 best = ~0UL;
+    i64 rep[2] = {-1, -1};
+    for (u64 i = 0; i < n; i++) {
+        char fds[24], kibs[24];
+        decimal(fds, (u64)pfd[1]);
+        decimal(kibs, kib);
+        char *argv[] = {(char *)path, "deep", fds, kibs, 0};
+        char *envp[] = {0};
+        i64 pid = SYS(S_FORK, 0, 0, 0);
+        if (pid == 0) {
+            SYS(S_EXECVE, path, argv, envp);
+            SYS(S_EXIT_GROUP, 127, 0, 0);
+        }
+        if (pid < 0) { kv("refused", 1); kv("errno", pid); end(); return; }
+        int st = 0;
+        SYS(S_WAIT4, pid, &st, 0);
+        if (st != 0) { kv("refused", 1); kv("status", st); end(); return; }
+        i64 r[3];
+        if (SYS(S_READ, pfd[0], r, sizeof r) == (i64)sizeof r) {
+            rep[0] = r[0];
+            rep[1] = r[1];
+            if ((u64)r[2] < best) best = (u64)r[2];
+        }
+    }
+    kv("stack_drop_kib", rep[0]); kv("stack_minflt", rep[1]); kv("touch_cycles", (i64)best);
+    end();
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    SYS(S_CLOSE, pfd[1], 0, 0);
+}
+
 static void row_churn(u64 kib, u64 n) {
     i64 m0 = memfree(), err = 0;
     u64 refused = 0;
@@ -272,13 +324,24 @@ static int run(int argc, char **argv) {
         SYS(S_WRITE, atou(argv[2]), rep, sizeof rep);
         return 0;
     }
+    if (same(w, "deep") && argc > 3) {
+        u64 kib = atou(argv[3]);
+        i64 m0 = memfree(), f0 = minflt();
+        u64 t0 = rdtsc();
+        if (kib) dig(kib / 4);
+        u64 t1 = rdtsc();
+        i64 rep[3] = {m0 - memfree(), minflt() - f0, (i64)(t1 - t0)};
+        SYS(S_WRITE, atou(argv[2]), rep, sizeof rep);
+        return 0;
+    }
     if (same(w, "base")) { row_base(); return 0; }
     if (same(w, "touch") && argc > 2) { row_touch(atou(argv[2]), argc > 3 && same(argv[3], "nores")); return 0; }
     if (same(w, "fork") && argc > 3) { row_fork(atou(argv[2]), atou(argv[3])); return 0; }
     if (same(w, "exec") && argc > 3) { row_exec(argv[2], atou(argv[3])); return 0; }
+    if (same(w, "faults") && argc > 4) { row_faults(argv[2], atou(argv[3]), atou(argv[4])); return 0; }
     if (same(w, "churn") && argc > 3) { row_churn(atou(argv[2]), atou(argv[3])); return 0; }
     if (same(w, "stacks") && argc > 3) { row_stacks(atou(argv[2]), atou(argv[3])); return 0; }
-    say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | churn KIB N | stacks KIB N | nop\n");
+    say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | faults PATH KIB N | churn KIB N | stacks KIB N | nop\n");
     return 2;
 }
 
