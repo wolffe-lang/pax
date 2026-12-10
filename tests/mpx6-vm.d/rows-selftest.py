@@ -90,7 +90,19 @@ def swap(lines, old, new):
 
 CASES = [
     # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
-    ('pax green', 'pax', pax(PAX_GREEN), '0', {'V2': True, 'VM-FRAMES-EXACT': True}),
+    ('pax green', 'pax', pax(PAX_GREEN), '0', {'V2': True, 'VM-FRAMES-EXACT': True, 'VM-EXEC-FRAMES': True}),
+    # VM-EXEC-FRAMES holds each image's start to today's count exactly: one frame either way is red, and so is the
+    # count a stack backed on touch would give (the change that brings it re-cuts the table, red first).
+    ('pax: an exec one frame over (vmprobe)', 'pax', pax(swap(PAX_GREEN, 'image=vmprobe n=5 child_drop_kib=1148',
+                                                         'image=vmprobe n=5 child_drop_kib=1152')), '0',
+     {'V2': True, 'VM-EXEC-FRAMES': False}),
+    ('pax: an exec one frame under (vp16)', 'pax', pax(swap(PAX_GREEN, 'child_drop_kib=17564', 'child_drop_kib=17560')),
+     '0', {'V2': True, 'VM-EXEC-FRAMES': False}),
+    ('pax: an exec row missing', 'pax', pax(drop(PAX_GREEN, 'VM exec image=vp4')), '0',
+     {'V2': False, 'VM-EXEC-FRAMES': False}),
+    ('pax: the stack backed on touch (128 KiB)', 'pax', pax(swap(PAX_GREEN, 'image=vmprobe n=5 child_drop_kib=1148',
+                                                              'image=vmprobe n=5 child_drop_kib=128')), '0',
+     {'V2': True, 'VM-EXEC-FRAMES': False}),
     ('pax: a row missing (the plant rowdrop)', 'pax', pax(drop(PAX_GREEN, 'VM stacks')), '0',
      {'V2': False, 'VM-FRAMES-EXACT': True}),
     ('pax: a row twice', 'pax', pax(PAX_GREEN + [PAX_GREEN[11]]), '0', {'V2': False}),
