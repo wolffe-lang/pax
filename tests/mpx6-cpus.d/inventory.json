@@ -2837,126 +2837,119 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    612,
-    "drop_page_at",
-    "pa = paging.unmap_batch(pml4, pg) else 0"
+    606,
+    "drop_page",
+    "let pa = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    614,
-    "drop_page_at",
-    "pa = paging.unmap(pml4, pg) else 0"
-  ],
-  [
-    "mapping-change",
-    "kernel/vm/vm.lu",
-    777,
+    768,
     "mmap",
     "let _ok = paging.protect_user(pml4, pg, fl)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    981,
+    972,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    995,
+    986,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, fl)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1046,
+    1037,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e) & !paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1048,
+    1039,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1058,
+    1049,
     "madvise",
     "let f = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1068,
+    1059,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1070,
+    1061,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX | paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1416,
+    1407,
     "unshare",
     "let _old = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1584,
+    1575,
     "map_like",
     "let _ok = paging.protect_user(pml4, pg, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1610,
+    1601,
     "move_pages",
     "let pa = paging.unmap(pml4, from + k) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1614,
+    1605,
     "move_pages",
     "let _p = paging.protect_user(pml4, from + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1619,
+    1610,
     "move_pages",
     "let pj = paging.unmap(pml4, to + j) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1622,
+    1613,
     "move_pages",
     "let _q = paging.protect_user(pml4, from + j, fj)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1628,
+    1619,
     "move_pages",
     "let _p = paging.protect_user(pml4, to + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1848,
+    1839,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],
