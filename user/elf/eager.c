@@ -30,7 +30,10 @@
  *                         first and last eight bytes of each page written all ones, and unmapped, until twice
  *                         MemFree has gone through them (at most 4 GiB), so a page allocator that hands frames out
  *                         in any order has handed out every free frame dirty; then four 1 MiB mappings, every byte
- *                         read: none may be non-zero (pax#722's zeroing, whichever frames come back)
+ *                         read: none may be non-zero (pax#722's zeroing, whichever frames come back); then the
+ *                         same read of a 1 MiB MAP_NORESERVE mapping (each page backed at its first touch) and of a
+ *                         1 MiB PROT_NONE reservation made read-write by mprotect, the pages kernel/vm's map_zero
+ *                         still backs since VM-PICK moved the eager mmap to alloc_zeroed's frames
  *   eager pick SELF       where a scripted run of mmaps lands, each address as its offset in pages below the first
  *                         mapping's top: anonymous mappings, a PROT_NONE reservation, munmaps, MAP_FIXED, a file
  *                         mapping (SELF, read-only) and a MAP_FIXED PROT_NONE reservation (pax#722's VM-PICK holds
@@ -68,7 +71,8 @@
  *                            mapping's top (a positive number: the page count below it)
  *   scale                    small_cycles, large_cycles (the least of five each), ratio_x100, refused
  *   zero                     memfree_kib, swept_mib, refused, checked_pages, nonzero_bytes, nonzero_pages,
- *                            first_bad (the first non-zero byte's offset in the four mappings, -1 for none)
+ *                            first_bad (the first non-zero byte's offset in the four mappings, -1 for none),
+ *                            lazy_pages, lazy_nonzero_bytes, mprotect_pages, mprotect_nonzero_bytes
  *   faults                   big_pages, big_faults, small_pages, small_faults (reads that faulted), misaddressed
  *                            (faults whose address was not the one read), refused
  *   keep                     paxvm, vmpte_before_kib, vmpte_unmapped_kib, vmpte_touched_kib, tables_freed (across the
@@ -97,6 +101,7 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 
 enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MUNMAP = 11, S_RT_SIGACTION = 13,
        S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61, S_CLOCK_GETTIME = 228, S_EXIT_GROUP = 231 };
+enum { S_MPROTECT = 10 };
 enum { PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
 enum { PROT_NONE = 0, PROT_READ = 1 };
 enum { CLONE_VM = 0x100, CLONE_VFORK = 0x4000, SIGCHLD = 17 };
@@ -420,6 +425,14 @@ static void row_warm(void) {
 #define ZERO_CAP_MIB 4096UL
 #define ZERO_MAPS 4
 
+/* each page's first and last eight bytes written all ones: a frame freed after it goes back dirty */
+static void dirty(i64 m, u64 len) {
+    for (u64 k = 0; k < len; k += PAGE) {
+        ((volatile u64 *)(m + (i64)k))[0] = ~0UL;
+        ((volatile u64 *)(m + (i64)k))[PAGE / 8 - 1] = ~0UL;
+    }
+}
+
 static void row_zero(void) {
     i64 fr = proc_field("/proc/meminfo", "MemFree:");
     /* twice MemFree, rounded up to whole MiB (flooring first left the sweep short of it) */
@@ -428,10 +441,7 @@ static void row_zero(void) {
     while (swept < want) {
         i64 m = sys6(S_MMAP, 0, (i64)ZERO_CHUNK, PROT_RW, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (failed(m)) { bad++; break; }
-        for (u64 k = 0; k < ZERO_CHUNK; k += PAGE) {
-            ((volatile u64 *)(m + (i64)k))[0] = ~0UL;
-            ((volatile u64 *)(m + (i64)k))[PAGE / 8 - 1] = ~0UL;
-        }
+        dirty(m, ZERO_CHUNK);
         if (SYS(S_MUNMAP, m, ZERO_CHUNK, 0) != 0) { bad++; break; }
         swept += ZERO_CHUNK >> 20;
     }
@@ -448,10 +458,43 @@ static void row_zero(void) {
             nz += here; nzp += here != 0; pages++;
         }
     }
-    for (u64 i = 0; i < ZERO_MAPS; i++) if (!failed(at[i]) && SYS(S_MUNMAP, at[i], MIB, 0) != 0) bad++;
+    /* dirtied again before they go: the frames freed last come back first (pax#722's ring), and the pages read next
+       must not be handed frames the reads above left clean */
+    for (u64 i = 0; i < ZERO_MAPS; i++) {
+        if (failed(at[i])) continue;
+        dirty(at[i], MIB);
+        if (SYS(S_MUNMAP, at[i], MIB, 0) != 0) bad++;
+    }
+    /* pax#722: the pages kernel/vm's map_zero backs, read the same way: a MAP_NORESERVE mapping's pages, each backed
+       at its first touch (this read), and a PROT_NONE reservation's, backed when mprotect makes it read-write */
+    u64 lazy = 0, lazy_nz = 0, prot = 0, prot_nz = 0;
+    i64 lz = sys6(S_MMAP, 0, (i64)MIB, PROT_RW, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (failed(lz)) bad++;
+    else {
+        for (u64 k = 0; k < MIB; k += PAGE) {
+            const volatile unsigned char *b = (const volatile unsigned char *)(lz + (i64)k);
+            for (u64 j = 0; j < PAGE; j++) lazy_nz += b[j] != 0;
+            lazy++;
+        }
+        dirty(lz, MIB);
+        if (SYS(S_MUNMAP, lz, MIB, 0) != 0) bad++;
+    }
+    i64 pn = sys6(S_MMAP, 0, (i64)MIB, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (failed(pn)) bad++;
+    else {
+        if (SYS(S_MPROTECT, pn, MIB, PROT_RW) != 0) bad++;
+        else for (u64 k = 0; k < MIB; k += PAGE) {
+            const volatile unsigned char *b = (const volatile unsigned char *)(pn + (i64)k);
+            for (u64 j = 0; j < PAGE; j++) prot_nz += b[j] != 0;
+            prot++;
+        }
+        if (SYS(S_MUNMAP, pn, MIB, 0) != 0) bad++;
+    }
     begin("zero");
     kv("memfree_kib", fr); kv("swept_mib", (i64)swept); kv("refused", (i64)bad); kv("checked_pages", (i64)pages);
     kv("nonzero_bytes", (i64)nz); kv("nonzero_pages", (i64)nzp); kv("first_bad", first);
+    kv("lazy_pages", (i64)lazy); kv("lazy_nonzero_bytes", (i64)lazy_nz);
+    kv("mprotect_pages", (i64)prot); kv("mprotect_nonzero_bytes", (i64)prot_nz);
     end();
 }
 
