@@ -638,11 +638,11 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
  use paging
  use sched
  use tlb
-@@ -580,6 +581,7 @@
-             }
-             pg += PAGE
+@@ -702,6 +703,7 @@
+         if range_taken(a, pml4, have, want) { // px62: a reservation or a record too; pax#722: once a range
+             return cur
          }
 +        lockled.gap_brk() // stage 3a, unit 2 (the test build alone): pax.brkgap, the brkgap plant's
-         pg = have
+         var pg = have
          while pg < want {
-             if !map_zero(pml4, pg, paging.RW | paging.NX) {
+             let next = map_eager(pml4, pg, want, paging.RW | paging.NX) // pax#722: a page table's run at a time

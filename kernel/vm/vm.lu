@@ -542,6 +542,66 @@ fn reserved_from(a: u64, pg: u64) -> u64 {
     0
 }
 
+/// pax#722 (VM-PICK): of the reservations that meet [lo, hi) (page-aligned), the one whose highest page in the range
+/// is highest: (that page, the reservation's own first address), or (0, 0) for none. One scan of the slots, counted
+/// as `reserved_from`'s are.
+fn reserved_highest(a: u64, lo: u64, hi: u64) -> (u64, u64) {
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_reserved_scans += 1 }
+    var best: u64 = 0
+    var best_lo: u64 = 0
+    var i: u64 = 0
+    while i < RESV {
+        let rl = get(a, A_RESV + i * 2)
+        let rh = hi_of(a, i)
+        if rl != 0 && rl < hi && rh > lo {
+            let top = (if rh < hi { rh } else { hi }) - PAGE
+            if top > best {
+                best = top
+                best_lo = rl
+            }
+        }
+        i += 1
+    }
+    (best, best_lo)
+}
+
+/// pax#722 (VM-PICK): `reserved_highest` for the records (a file's or shared memory's mapping): (the highest page of
+/// [lo, hi) a record holds, that record's first address), or (0, 0).
+fn record_highest(a: u64, lo: u64, hi: u64) -> (u64, u64) {
+    let top = get(a, A_MAPS_TOP)
+    var best: u64 = 0
+    var best_lo: u64 = 0
+    var r: u64 = 0
+    while r < top {
+        let ml = mw(a, r, M_LO)
+        let mh = mw(a, r, M_HI)
+        if ml != 0 && ml < hi && mh > lo {
+            let h = (if mh < hi { mh } else { hi }) - PAGE
+            if h > best {
+                best = h
+                best_lo = ml
+            }
+        }
+        r += 1
+    }
+    (best, best_lo)
+}
+
+/// pax#722 (VM-PICK): whether any page of [lo, hi) is taken, as `taken` asks of one page: mapped, reserved, or in a
+/// record; one walk and one scan of each kind for the range.
+fn range_taken(a: u64, pml4: u64, lo: u64, hi: u64) -> bool {
+    if lo >= hi {
+        return false
+    }
+    if paging.last_leaf(pml4, lo, hi) != 0 {
+        return true
+    }
+    let (rp, _rl) = reserved_highest(a, lo, hi)
+    let (mp, _ml) = record_highest(a, lo, hi)
+    rp != 0 || mp != 0
+}
+
 /// The break of a process whose ELF image ends at `top` (its highest
 /// PT_LOAD byte + 1): the page above it; the mmap cursor at its start
 /// (px14: `execve` calls this too, on an area the old program used).
@@ -639,20 +699,17 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
     let have = page_up(cur)
     let want = page_up(addr)
     if want > have {
+        if range_taken(a, pml4, have, want) { // px62: a reservation or a record too; pax#722: once a range
+            return cur
+        }
         var pg = have
         while pg < want {
-            if taken(a, pml4, pg) { // px62: a reservation or a record too
-                return cur
-            }
-            pg += PAGE
-        }
-        pg = have
-        while pg < want {
-            if !map_zero(pml4, pg, paging.RW | paging.NX) {
+            let next = map_eager(pml4, pg, want, paging.RW | paging.NX) // pax#722: a page table's run at a time
+            if next == pg {
                 unmap_range(pml4, have, pg)
                 return cur
             }
-            pg += PAGE
+            pg = next
         }
     } else if want < have {
         note_peak(a, pml4) // px88
@@ -684,29 +741,24 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
     }
     while top >= LOW + n {
         let lo = top - n
-        var pg = top
-        var clash: u64 = 0
-        while pg > lo && clash == 0 {
-            pg -= PAGE
-            if mapped(pml4, pg) != 0 {
-                clash = pg + 1
-            } else {
-                let rl = reserved_from(a, pg) // px26
-                if rl != 0 {
-                    clash = rl + 1 // below the whole reservation
-                } else {
-                    let r = map_at(a, pg) // px62: below the whole record
-                    if r != MAPS {
-                        clash = mw(a, r, M_LO) + 1
-                    }
-                }
-            }
+        // pax#722 (VM-PICK): the highest taken page of [lo, top), found once a range: a mapped page (below it), a
+        // reservation (px26: below the whole of it) or a record (px62: below the whole of it), in the order the
+        // page-at-a-time search asked them at one page, so every mapping lands where it always did
+        let m = paging.last_leaf(pml4, lo, top)
+        let (rp, rl) = reserved_highest(a, lo, top)
+        let (mp, ml) = record_highest(a, lo, top)
+        var hp = m
+        if rp > hp {
+            hp = rp
         }
-        if clash == 0 {
+        if mp > hp {
+            hp = mp
+        }
+        if hp == 0 {
             put(a, A_MMAP, lo)
             return lo
         }
-        top = clash - 1 // below the mapped page
+        top = if m == hp { m } else if rp == hp { rl } else { ml }
     }
     0
 }
@@ -791,17 +843,34 @@ pub fn mmap(a: u64, pml4: u64, addr: u64, len: u64, prot: u64, flags: u64) -> u6
     let fl = leaf(prot)
     var pg = va
     while pg < va + n {
-        if !map_zero(pml4, pg, fl) {
+        var next = pg + PAGE
+        if prot & PROT_KNOWN == 0 {
+            if map_zero(pml4, pg, fl) {
+                let _ok = paging.protect_user(pml4, pg, fl) // PROT_NONE: no U/S
+            } else {
+                next = pg
+            }
+        } else {
+            next = map_eager(pml4, pg, va + n, fl) // pax#722: a page table's run at a time
+        }
+        if next == pg {
             unmap_range(pml4, va, pg)
             put(a, A_REFUSAL, R_NO_FRAMES)
             return NEG_ENOMEM
         }
-        if prot & PROT_KNOWN == 0 {
-            let _ok = paging.protect_user(pml4, pg, fl) // PROT_NONE: no U/S
-        }
-        pg += PAGE
+        pg = next
     }
     va
+}
+
+/// pax#722: zeroed frames mapped from `pg` up to `hi` or the end of `pg`'s page table (kernel/paging's `map_zero_run`, one
+/// descent for the run): the first page not mapped, `pg` itself when nothing was (no frame or table left). The pages
+/// are counted as `map_zero` counts its own.
+fn map_eager(pml4: u64, pg: u64, hi: u64, flags: u64) -> u64 {
+    let next = paging.map_zero_run(pml4, pg, hi, flags) else pg
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_zero_maps += (next - pg) / PAGE }
+    next
 }
 
 /// Whether `r` is an -errno.
