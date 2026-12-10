@@ -33,6 +33,9 @@ def load_rows():
 # The lines a green probe prints, in the run list's order (the PAX shape: trunk's counts, read on the Mac, for the
 # rows trunk had; the stack rows, the promise and MemAvailable as a kernel that charges an exec's stack and backs it
 # at first touch prints them).
+# The kernel's log line for each of the remapstack row's three refused calls (kernel/user's refusal_line).
+REMAP_NAMED = ['user: vmprobe pid 41 syscall 25: refused: mremap of a stack (its untouched pages are promised; a moved '
+               'or grown stack\'s would not be), -12'] * 3
 PAX_GREEN = [
     'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
     'VM zero stack_kib=1019 stack_nonzero=0 bss_kib=8 bss_nonzero=0',
@@ -59,6 +62,8 @@ PAX_GREEN = [
     'c_qdrop_kib=32 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
     'VM vforkstack added=14 mdrop_kib=56 qdrop_kib=56 marks_ok=1 c_wait=0 p_wait=0 cut=0 cut_mdrop_kib=0 '
     'cut_qback_kib=4',
+] + REMAP_NAMED + [
+    'VM remapstack low_grow=-12 low_shrink=-12 touched_grow=-12 mdrop_kib=0 qdrop_kib=0 p_wait=0',
     'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
 ]
 # The Linux shape: the same rows, Linux's counts (a guest on the same emulator).
@@ -87,6 +92,7 @@ LINUX_GREEN = [
     'VM forkstack settid_ok=1 pages0=4 pages1=10 d0_kib=0 d1_kib=0 qrise_kib=0 added=8 c_mdrop_kib=0 '
     'c_qdrop_kib=0 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
     'VM vforkstack added=14 mdrop_kib=0 qdrop_kib=0 marks_ok=1 c_wait=0 p_wait=0 cut=0 cut_mdrop_kib=0 cut_qback_kib=0',
+    'VM remapstack low_grow=-14 low_shrink=-14 touched_grow=-12 mdrop_kib=0 qdrop_kib=0 p_wait=0',
     'VM base memfree_kib=1293052 memavail_kib=2380120 rss_kib=36 minflt=8',
 ]
 # The probes' images as tools/mkvmprobe built them for the counts above: (pages, page tables) of their PT_LOAD
@@ -255,6 +261,22 @@ CASES = [
      pax(swap(PAX_GREEN, 'cut_qback_kib=4', 'cut_qback_kib=0')), '0', {'STACK-VFORK': False}),
     ('pax: the vfork child\'s cut gave its page\'s promise back twice', 'pax',
      pax(swap(PAX_GREEN, 'cut_qback_kib=4', 'cut_qback_kib=8')), '0', {'STACK-VFORK': False}),
+    ('pax: an mremap of the stack applied', 'pax',
+     pax(swap(PAX_GREEN, 'low_shrink=-12', 'low_shrink=140737487302656')), '0', {'STACK-REMAP': False}),
+    ('pax: the stack\'s mremap refused, its name absent', 'pax',
+     pax([l for l in PAX_GREEN if l not in REMAP_NAMED]), '0', {'STACK-REMAP': False}),
+    ('pax: the stack\'s mremap named twice of three', 'pax', pax(PAX_GREEN[:PAX_GREEN.index(REMAP_NAMED[0])]
+     + PAX_GREEN[PAX_GREEN.index(REMAP_NAMED[0]) + 1:]), '0', {'STACK-REMAP': False}),
+    ('pax: a refused mremap moved MemFree', 'pax', pax(swap(PAX_GREEN, 'touched_grow=-12 mdrop_kib=0',
+                                                              'touched_grow=-12 mdrop_kib=4')), '0',
+     {'STACK-REMAP': False}),
+    ('pax: a refused mremap gave a promise back', 'pax', pax(swap(PAX_GREEN, 'mdrop_kib=0 qdrop_kib=0 p_wait=0',
+                                                                   'mdrop_kib=0 qdrop_kib=-4 p_wait=0')), '0',
+     {'STACK-REMAP': False}),
+    ('pax: the touched page\'s mremap answered otherwise', 'pax',
+     pax(swap(PAX_GREEN, 'touched_grow=-12', 'touched_grow=-14')), '0', {'STACK-REMAP': False}),
+    ('pax: the remap row missing', 'pax', pax(drop(PAX_GREEN, 'VM remapstack')), '0',
+     {'STACK-REMAP': False, 'V2': False}),
     ('pax: the vfork row without the cut\'s answer', 'pax',
      pax(swap(PAX_GREEN, ' cut=0 cut_mdrop_kib=0 cut_qback_kib=4', '')), '0', {'STACK-VFORK': False}),
     ('pax: a stack byte not zero', 'pax', pax(swap(PAX_GREEN, 'stack_nonzero=0', 'stack_nonzero=3')), '0',
@@ -372,7 +394,7 @@ COMMIT_NAMED = [
 
 # The answers the stack rows compare with Linux's (rows.check_versus): (name, PAX lines, Linux lines, {row: want}).
 # Linux's figures that are not answers (its MemFree, its promise) are printed, never compared.
-STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'VM-ZERO-START')
+STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'STACK-REMAP', 'VM-ZERO-START')
 VERSUS_CASES = [
     ('versus: the answers equal', PAX_GREEN, LINUX_GREEN, {r: True for r in STACK_ROWS}),
     ('versus: Linux named the overflow otherwise', PAX_GREEN, swap(LINUX_GREEN, 'si_code=1 ', 'si_code=2 '),
@@ -393,6 +415,8 @@ VERSUS_CASES = [
      swap(LINUX_GREEN, 'cut=0 ', 'cut=-22 '), {'STACK-VFORK': True}),
     ('versus: Linux read a byte not zero', PAX_GREEN, swap(LINUX_GREEN, 'stack_nonzero=0', 'stack_nonzero=1'),
      {'VM-ZERO-START': False}),
+    ('versus: Linux applied the stack\'s mremap (printed, never compared)', PAX_GREEN,
+     swap(LINUX_GREEN, 'low_shrink=-14', 'low_shrink=140737487302656'), {'STACK-REMAP': True}),
     ('versus: no Linux run to compare', PAX_GREEN, [], {r: False for r in STACK_ROWS}),
 ]
 
