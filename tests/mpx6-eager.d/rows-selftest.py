@@ -39,7 +39,12 @@ MAP = dict(walk_last_leaf=1, walk_map_zero_run=1, reserved_scans=1, zero_maps=25
 MAP_BASE = dict(walk_translate=256, walk_map=256, reserved_scans=256, zero_maps=256, frame_scans=256)
 PICK = 'EAGER pick refused=0 a=4 b=6 r=14 c=15 f=17 d=19 e=20 g=23 h=25 i=26'
 SCALE = 'EAGER scale small_cycles=40000 large_cycles=52000 ratio_x100=130 refused=0'
-UNMAP = dict(walk_leaf=256, walk_next_leaf=257, walk_unmap=256, invlpg=256, drops=256)
+# After pax#722's unmap run: one walk to the page table, one flush, the emptied table freed.
+UNMAP = dict(walk_unmap_run=1, drops=256, flushes=1, tables_freed=1)
+# Before it (the base to C3): three walks a page, an INVLPG a page.
+UNMAP_BASE = dict(walk_leaf=256, walk_next_leaf=257, walk_unmap=256, invlpg=256, drops=256)
+FAULTS = 'EAGER faults big_pages=257 big_faults=257 small_pages=5 small_faults=5 misaddressed=0 refused=0'
+KEEP = 'EAGER keep paxvm=1 vmpte_before_kib=40 vmpte_unmapped_kib=40 vmpte_touched_kib=40 tables_freed=0 refused=0'
 
 
 def split(o, mib_map, mib_unmap):
@@ -54,12 +59,14 @@ def split(o, mib_map, mib_unmap):
     return out
 
 
-def green(paxvm=True, pickbase=False):
-    """The lines a green probe prints, in the run list's order; with paxvm False, a kernel with no /proc/pax-vm."""
+def green(paxvm=True, pickbase=False, unmapbase=False):
+    """The lines a green probe prints, in the run list's order; with paxvm False, a kernel with no /proc/pax-vm; with
+    pickbase, the map before pax#722's VM-PICK; with unmapbase, the unmap before its unmap run and table freeing."""
+    um = UNMAP_BASE if unmapbase else UNMAP
     pv = 1 if paxvm else 0
     base = f'EAGER base memfree_kib=1555404 vmpte_kib=28 paxvm={pv} counters={11 if paxvm else 0}'
     out = [base]
-    for op, c in (('map', MAP_BASE if pickbase else MAP), ('unmap', UNMAP), ('unmapw', UNMAP)):
+    for op, c in (('map', MAP_BASE if pickbase else MAP), ('unmap', um), ('unmapw', um)):
         if paxvm:
             out.append(f'EAGER count op={op} paxvm=1 reps=5 refused=0 {counts(**c)}')
             hi = dict(c, frame_scans=c['frame_scans'] + 1, ring_hits=256) if op == 'map' else c
@@ -67,12 +74,15 @@ def green(paxvm=True, pickbase=False):
         else:
             out.append(f'EAGER count op={op} paxvm=0 reps=0 refused=0')
             out.append(f'EAGER countmax op={op} paxvm=0 reps=0 refused=0')
-    out.append('EAGER tables rounds=500 refused=0 vmpte_before_kib=28 vmpte_after_kib=1032 growth_kib=1004 '
-               'memfree_before_kib=1555300 memfree_after_kib=1554296')
+    out.append('EAGER tables rounds=500 refused=0 vmpte_before_kib=28 '
+               + ('vmpte_after_kib=1036 growth_kib=1008 ' if unmapbase else 'vmpte_after_kib=32 growth_kib=4 ')
+               + 'memfree_before_kib=1555300 memfree_after_kib=1554296')
     out.append('EAGER zero memfree_kib=1554296 swept_mib=3036 refused=0 checked_pages=1024 nonzero_bytes=0 '
                'nonzero_pages=0 first_bad=-1')
     out.append(PICK)
     out.append(SCALE.replace('ratio_x100=130', 'ratio_x100=204800') if pickbase else SCALE)
+    out.append(FAULTS)
+    out.append(KEEP.replace('tables_freed=0', 'tables_freed=-1') if unmapbase or not paxvm else KEEP)
     out += split('seq', 1980534, 1281140) + split('alt', 1015990, 2108710) + split('fixed', 1051022, 313006)
     out += ['EAGER tsc ns=200003020 cycles=704206462 hz=3521032310 error=0',
             'EAGER exec rounds=20 refused=0 cycles_min=1641956 cycles_median=1715664 cycles_mean=1720000 '
@@ -120,10 +130,48 @@ CASES = [
     # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
     ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True,
                                     'E-RING': True, 'E-SCAN-MAP': True, 'E-WALKS-MAP': True, 'PICK-SAME': True,
-                                    'PICK-SCALE': True}),
+                                    'PICK-SCALE': True, 'E-WALKS-UNMAP': True, 'E-INVLPG-UNMAP': True,
+                                    'E-TABLES': True, 'E-UNMAP-FAULTS': True, 'E-TABLES-KEEP': True}),
     ('pax before VM-PICK (the base to C2): E-SCAN-MAP, E-WALKS-MAP and PICK-SCALE red, PICK-SAME green', 'pax',
      pax(green(pickbase=True)), '0', {'E2': True, 'E-COUNTERS': True, 'E-SCAN-MAP': False, 'E-WALKS-MAP': False,
                                       'PICK-SAME': True, 'PICK-SCALE': False}),
+    ('pax before the unmap run (C3\'s head): E-WALKS-UNMAP, E-INVLPG-UNMAP and E-TABLES red, the rest green', 'pax',
+     pax(green(unmapbase=True)), '0',
+     {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True, 'E-RING': True, 'E-SCAN-MAP': True,
+      'E-WALKS-MAP': True, 'PICK-SAME': True, 'PICK-SCALE': True, 'E-UNMAP-FAULTS': True, 'E-TABLES-KEEP': True,
+      'E-WALKS-UNMAP': (False, '769 walks', None), 'E-INVLPG-UNMAP': (False, 'no flushes counter', None),
+      'E-TABLES': (False, 'grew 1008 KiB', None)}),
+    ('pax: the unmapped pages\' translations kept, the plant noflush\'s shape', 'pax',
+     pax(swap(G, 'big_faults=257', 'big_faults=31')), '0', {'E2': True, 'E-UNMAP-FAULTS': (False, '31 of 257', None)}),
+    ('pax: a 5-page munmap whose pages still read', 'pax', pax(swap(G, 'small_faults=5', 'small_faults=0')), '0',
+     {'E-UNMAP-FAULTS': False}),
+    ('pax: a big munmap a single-page flush covers (32 pages)', 'pax',
+     pax(swap(G, 'big_pages=257 big_faults=257', 'big_pages=32 big_faults=32')), '0', {'E-UNMAP-FAULTS': False}),
+    ('pax: a fault at another address', 'pax', pax(swap(G, 'misaddressed=0', 'misaddressed=1')), '0',
+     {'E-UNMAP-FAULTS': False}),
+    ('pax: the emptied tables kept, the plant tableskeep\'s shape', 'pax',
+     pax(swap(G, 'vmpte_after_kib=32 growth_kib=4', 'vmpte_after_kib=1036 growth_kib=1008')), '0',
+     {'E2': True, 'E-TABLES': False, 'E-TABLES-KEEP': True, 'E-WALKS-UNMAP': True, 'E-INVLPG-UNMAP': True}),
+    ('pax: a table under a range still to be backed freed, the plant tablesunderrange\'s shape', 'pax',
+     pax(swap(G, 'vmpte_unmapped_kib=40 vmpte_touched_kib=40 tables_freed=0',
+              'vmpte_unmapped_kib=36 vmpte_touched_kib=40 tables_freed=1')), '0',
+     {'E2': True, 'E-TABLES-KEEP': (False, '36 after it', None), 'E-TABLES': True}),
+    ('pax: the range\'s touch took a table', 'pax',
+     pax(swap(G, 'vmpte_touched_kib=40', 'vmpte_touched_kib=44')), '0', {'E-TABLES-KEEP': False}),
+    ('pax: a table freed with VmPTE unmoved', 'pax', pax(swap(G, 'tables_freed=0 refused', 'tables_freed=1 refused')),
+     '0', {'E-TABLES-KEEP': False}),
+    ('pax: two flushes for one munmap', 'pax',
+     pax([l.replace('flushes=1', 'flushes=2') if l.startswith('EAGER countmax op=unmapw') else l for l in G]), '0',
+     {'E-INVLPG-UNMAP': (False, 'flushes 1 to 2', None)}),
+    ('pax: a flush and an INVLPG a page', 'pax',
+     pax([l.replace('invlpg=0', 'invlpg=256') if 'op=unmap ' in l else l for l in G]), '0', {'E-INVLPG-UNMAP': False}),
+    ('pax: three walks for one munmap', 'pax',
+     pax([l.replace('walk_unmap_run=1', 'walk_unmap_run=3') if l.startswith('EAGER count op=unmap ') else l for l in G]),
+     '0', {'E-WALKS-UNMAP': False}),
+    ('pax: VmPTE grew 12 KiB', 'pax', pax(swap(G, 'vmpte_after_kib=32 growth_kib=4', 'vmpte_after_kib=40 growth_kib=12')),
+     '0', {'E-TABLES': False}),
+    ('pax: the faults row refused', 'pax', pax(swap(G, 'misaddressed=0 refused=0', 'misaddressed=0 refused=1')), '0',
+     {'E2': False}),
     ('pax: a mapping placed one page off (the plant pickedge\'s shape)', 'pax', pax(swap(G, ' h=25 ', ' h=24 ')), '0',
      {'E2': True, 'PICK-SAME': False}),
     ('pax: the pick script refused a mapping', 'pax', pax(swap(G, ' i=26', ' i=-1')), '0', {'PICK-SAME': False}),
@@ -160,8 +208,8 @@ CASES = [
     ('pax: no frames line', 'pax', pax(G, frames=[]), '0', {'E-EXACT': False}),
     ('pax: a row missing', 'pax', pax(drop(G, 'EAGER tables')), '0', {'E2': False, 'E-EXACT': True}),
     ('pax: a row twice', 'pax', pax(G + [G[1]]), '0', {'E2': False}),
-    ('pax: a field missing', 'pax', pax(swap(G, ' growth_kib=1004', '')), '0', {'E2': False}),
-    ('pax: a field not a number', 'pax', pax(swap(G, 'growth_kib=1004', 'growth_kib=x')), '0', {'E2': False}),
+    ('pax: a field missing', 'pax', pax(swap(G, ' growth_kib=4', '')), '0', {'E2': False}),
+    ('pax: a field not a number', 'pax', pax(swap(G, 'growth_kib=4', 'growth_kib=x')), '0', {'E2': False}),
     ('pax: the tables rounds refused', 'pax', pax(swap(G, 'rounds=500 refused=0', 'rounds=500 refused=3')), '0',
      {'E2': False}),
     ('pax: the clock refused', 'pax', pax(swap(G, 'error=0', 'error=-22', 1)), '0', {'E2': False}),
@@ -276,7 +324,9 @@ def main():
         good += 1
     else:
         print(f'FAIL the printed families: {sorted(want - names)} missing')
-    walk = [l for l in tl if l.startswith('~E-WALKS-UNMAP') and 'op=unmap:' in l]
+    # the base's unmap (three walks a page), as the printed family sums it
+    tlb = rows.tilde_lines(rows.parse(pax(green(unmapbase=True))), rows.parse(linux(LG)), 'native bios')
+    walk = [l for l in tlb if l.startswith('~E-WALKS-UNMAP') and 'op=unmap:' in l]
     if walk and ': 769 (' in walk[0] and 'next_leaf=257' in walk[0]:
         print('ok the unmap walks summed by kind')
         good += 1
