@@ -25,8 +25,10 @@
 #      not boot (UEFI with no OVMF) leaves vm-LEG.skip with its reason; a leg with neither a transcript nor that
 #      marker did not run and fails, and so does a run in which no PAX leg was read.
 #   VM-FRAMES-EXACT: PAX's MemFree in the last `base` row equals the first's (nothing the rows did kept a frame).
-#   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's EXEC_KIB, exactly (1,148, 2,172, 5,252 and
-#      17,564 KiB); a change to what an exec takes re-cuts the table, red first.
+#   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's REST_KIB (1,116) plus 4 KiB for each page of
+#      the image's PT_LOAD segments and each page table they need, exactly, read from the probes built here (1,148,
+#      2,172, 5,252 and 17,564 KiB for the first probe's four images); a change to what an exec takes re-cuts
+#      REST_KIB, red first.
 #   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-EXEC-FAULTS, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES: PAX's figure
 #      beside Linux's, held to no bound here (the record of where PAX stands; each change to those costs gates its
 #      own row).

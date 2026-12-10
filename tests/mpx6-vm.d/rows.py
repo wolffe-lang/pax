@@ -15,9 +15,11 @@ not boot that leg (UEFI with no OVMF). Gated rows:
   VM-FRAMES-EXACT T L   MemFree in PAX's last `base` row equals the first's: nothing the rows did between them
                         (forks, execs, maps, unmaps, every process ended) kept a frame
   VM-EXEC-FRAMES T L    the free memory each exec'd image holds at its first instruction (`child_drop_kib`) is
-                        EXEC_KIB's, exactly: 1,148, 2,172, 5,252 and 17,564 KiB for the probe and its 1, 4 and 16 MiB
-                        images (every page of the image and the whole 1 MiB stack backed at the call). A change to
-                        what an exec takes re-cuts EXEC_KIB, red first
+                        REST_KIB (1,116) plus 4 KiB for every page of the image's PT_LOAD segments and every page
+                        table they need (a 2 MiB region each), exactly, read from IMAGES/bin's probes: 1,148, 2,172,
+                        5,252 and 17,564 KiB for the probe as first linked (7 pages) and its 1, 4 and 16 MiB images
+                        (every page of the image and the whole 1 MiB stack backed at the call). The probe's own size
+                        moves the figures and not the gate; a change to what an exec takes re-cuts REST_KIB, red first
 
 Printed (`~` lines, held to no bound here: the record of where PAX stands against Linux, each one gated by the PR
 that changes it, as the VM contract's PR plan says):
@@ -59,9 +61,43 @@ ROWS = [
     ('stacks 8192 400', 'stacks', ['kib', 'n', 'refused', 'errno', 'eager', 'memfree_drift_kib', 'rss_kib']),
     ('base', 'base', ['memfree_kib', 'rss_kib', 'minflt']),
 ]
-# What each exec'd image's start takes on PAX, in KiB of MemFree (the `exec` rows' child_drop_kib): read on all four
-# legs by this suite's first records, under TCG and KVM alike. VM-EXEC-FRAMES holds them exactly.
-EXEC_KIB = {'vmprobe': 1148, 'vp1': 2172, 'vp4': 5252, 'vp16': 17564}
+# What each exec'd image's start takes on PAX, in KiB of MemFree (the `exec` rows' child_drop_kib), beyond the image
+# itself: read on all four legs by this suite's first records, under TCG and KVM alike (1,148, 2,172, 5,252 and 17,564
+# KiB for images of 7, 263, 1,031 and 4,103 pages in 1, 1, 3 and 9 page tables: 1,116 KiB each). VM-EXEC-FRAMES holds
+# it exactly, the image's part read from the image (image_cost).
+REST_KIB = 1116
+IMAGES = ('vmprobe', 'vp1', 'vp4', 'vp16')
+
+
+def image_cost(path):
+    """(pages, page tables) an ELF image's PT_LOAD segments take at exec: kernel/elf backs every page each segment
+    spans, and each 2 MiB region they touch needs a page table. None when the file is not a 64-bit little-endian
+    ELF."""
+    try:
+        b = Path(path).read_bytes()
+    except OSError:
+        return None
+    if len(b) < 64 or b[:4] != b'\x7fELF' or b[4] != 2 or b[5] != 1:
+        return None
+    phoff = int.from_bytes(b[32:40], 'little')
+    phent = int.from_bytes(b[54:56], 'little')
+    phnum = int.from_bytes(b[56:58], 'little')
+    pages = set()
+    for i in range(phnum):
+        o = phoff + i * phent
+        if o + 56 > len(b):
+            return None
+        if int.from_bytes(b[o:o + 4], 'little') != 1:
+            continue
+        va = int.from_bytes(b[o + 16:o + 24], 'little')
+        sz = int.from_bytes(b[o + 40:o + 48], 'little')
+        pages.update(range(va // 4096, (va + sz + 4095) // 4096))
+    return len(pages), len({p // 512 for p in pages})
+
+
+def exec_kib(costs):
+    """Each image's wanted child_drop_kib, from its (pages, page tables); an image not read is absent."""
+    return {img: REST_KIB + 4 * (p + t) for img, (p, t) in costs.items()}
 LINE = re.compile(r'^VM (\S+)((?: \S+=\S+)*)\s*$')
 INIT_ENDED = re.compile(r'^PAX: init .* ended with status 0', re.M)
 
@@ -123,8 +159,9 @@ def check_linux(text, tag):
     return [('PASS', 'V1', f'linux {tag}: every row once, every field a number')]
 
 
-def check_pax(text, rc, tag):
-    """The gated rows of one PAX leg's transcript, `rc` qemu-halt's status ('0' when HALTED)."""
+def check_pax(text, rc, tag, costs):
+    """The gated rows of one PAX leg's transcript, `rc` qemu-halt's status ('0' when HALTED), `costs` each image's
+    (pages, page tables) as image_cost read them."""
     parsed = parse(text)
     out = []
     p = complete(parsed)
@@ -143,13 +180,15 @@ def check_pax(text, rc, tag):
     else:
         out.append(('FAIL', 'VM-FRAMES-EXACT', f'{tag}: {len(bases)} base row(s), 2 wanted'))
     got = {k: f.get('child_drop_kib') for k, f in parsed if k.startswith('exec ')}
-    wrong = [f'{img} {got.get("exec " + img, "absent")} KiB, {kib} wanted' for img, kib in EXEC_KIB.items()
-             if got.get(f'exec {img}') != kib]
+    want = exec_kib(costs)
+    wrong = [f'{img}: its image was not read' for img in IMAGES if img not in want]
+    wrong += [f'{img} {got.get("exec " + img, "absent")} KiB, {kib} wanted ({REST_KIB} + 4 x {costs[img][0]} pages '
+              f'+ 4 x {costs[img][1]} tables)' for img, kib in want.items() if got.get(f'exec {img}') != kib]
     if wrong:
         out.append(('FAIL', 'VM-EXEC-FRAMES', f'{tag}: ' + '; '.join(wrong)))
     else:
-        out.append(('PASS', 'VM-EXEC-FRAMES', f'{tag}: ' + ', '.join(f'{img} {kib}' for img, kib in EXEC_KIB.items())
-                    + ' KiB at each image\'s start'))
+        out.append(('PASS', 'VM-EXEC-FRAMES', f'{tag}: ' + ', '.join(f'{img} {want[img]}' for img in IMAGES)
+                    + f' KiB at each image\'s start ({REST_KIB} KiB beyond its pages and tables)'))
     return out
 
 
@@ -199,6 +238,11 @@ def run(images, tiers, legs):
         out += check_linux(text, tag)
         if linux_best is None and not complete(parse(text)):
             linux_best = parse(text)
+    costs = {}
+    for img in IMAGES:
+        c = image_cost(images / 'bin' / img)
+        if c is not None:
+            costs[img] = c
     legs_read = 0
     for tier in tiers:
         for leg in legs:
@@ -216,7 +260,7 @@ def run(images, tiers, legs):
             text = log.read_text(errors='replace')
             rcf = images / tier / f'vm-{leg}.serial.log.rc'
             rc = rcf.read_text().strip() if rcf.exists() else '?'
-            out += check_pax(text, rc, tag)
+            out += check_pax(text, rc, tag, costs)
             for line in tilde_lines(parse(text), linux_best or [], tag):
                 name, _, rest = line[1:].partition(' ')
                 out.append(('~', name, rest))
