@@ -106,6 +106,7 @@ extern "c" fn pax_set_efer(v: u64)
 extern "c" fn pax_invlpg(va: u64)
 extern "c" fn pax_cpuid_nx() -> u64
 extern "c" fn pax_rsp() -> u64
+extern "c" fn pax_tree_zero(dst: u64, n: u64) // pax#722: boot/tree.S's REP STOSQ
 extern "c" let __pax_image_start: *u8
 extern "c" let __pax_image_end: *u8
 extern "c" let __pax_text_start: *u8
@@ -309,11 +310,9 @@ fn table_frame() -> u64 {
     if t == 0 {
         return 0
     }
-    var i: u64 = 0
-    while i < ENTRIES {
-        set_entry(t, i, 0)
-        i += 1
-    }
+    // # Safety: the frame just taken, through the HHDM, all of it (pax#722: REP STOSQ, not a store an entry). No
+    // walker can see it yet: it is linked into a table only after this returns, by `set_entry`'s volatile store.
+    unsafe { pax_tree_zero(frames.hhdm() + t, PAGE) }
     t
 }
 
