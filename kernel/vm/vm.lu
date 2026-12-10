@@ -187,6 +187,7 @@ use tree
 // pax#722: boot/tree.S's REP STOSQ, the zeroing an exec's pages already use (kernel/process).
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
 
+const SPAN: u64 = 0x200000 // pax#722: a page table's span, 2 MiB
 const PAGE: u64 = 4096
 const BRK_MAX: u64 = 0x4000000 // 64 MiB
 const MMAP_TOP: u64 = 0x00007f0000000000
@@ -593,6 +594,27 @@ fn unmap_range(pml4: u64, lo: u64, hi: u64) {
     unsafe { n_drops += n }
 }
 
+/// pax#722 (VM-0c's table half): `unmap_range`, and the page tables the run
+/// leaves with no entry freed too, unless a reservation of either kind or a
+/// record meets the 2 MiB spans the range touches: a range still to be backed
+/// (MAP_NORESERVE, an exec's charged stack) has no leaves yet, so its table can
+/// be empty and still be needed, and freeing it would make a later touch need
+/// a table frame nothing promised. Asked once a range, over its spans rounded
+/// out, before the caller cuts its own reservations and records: so a range
+/// that held one keeps its tables (a leak until a later unmap there, never a
+/// table freed under a range).
+fn unmap_freeing(a: u64, pml4: u64, lo: u64, hi: u64) {
+    let slo = lo & !(SPAN - 1)
+    let shi = if hi > paging.USER_TOP - SPAN { paging.USER_TOP } else { (hi + SPAN - 1) & !(SPAN - 1) }
+    let (rp, _rl) = reserved_highest(a, slo, shi)
+    let (mp, _ml) = record_highest(a, slo, shi)
+    tlb.batch_begin(pml4)
+    let n = paging.unmap_run(pml4, lo, hi, rp == 0 && mp == 0)
+    tlb.batch_end(pml4)
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_drops += n }
+}
+
 /// px62: unmap user page `pg`, freeing its frame unless it is borrowed
 /// (a file's page).
 fn drop_page(pml4: u64, pg: u64) {
@@ -882,7 +904,7 @@ pub fn munmap(a: u64, pml4: u64, addr: u64, len: u64) -> u64 {
         return NEG_ENOMEM
     }
     note_peak(a, pml4) // px88
-    unmap_range(pml4, addr, end)
+    unmap_freeing(a, pml4, addr, end) // pax#722: and the tables it empties
     unreserve(a, addr, end) // px26
     unmap_records(a, addr, end) // px62
     0
