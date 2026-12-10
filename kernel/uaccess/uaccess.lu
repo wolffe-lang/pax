@@ -36,6 +36,16 @@
 //! microseconds (`notes/px108-den-on-one-cpu.md`). A user page and the
 //! kernel buffer never overlap (the buffer is the kernel's: a pipe's or
 //! socket's ring, a frame, `pax_kbuf`).
+//!
+//! pax#718: a string comes in the same way, a page's part at a time:
+//! boot/tree.S's `pax_scan_nul` finds the NUL inside the part, then one
+//! `pax_tree_copy` moves it (until then a wolf loop moved each byte with a
+//! range check and two volatile accesses: most of execve's 96 cycles a
+//! byte, card PX201-T0c). A part never crosses the page that was checked
+//! readable for it, so a string whose NUL is the last byte of a mapped page
+//! is taken whole without the next page being asked for, and one that runs
+//! on into a page that is not mapped is refused (-EFAULT) before any byte
+//! of that page is read: the kernel never faults on a caller's address.
 
 use frames
 use paging
@@ -44,6 +54,7 @@ use vm
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
+extern "c" fn pax_scan_nul(src: u64, n: u64) -> u64
 
 const PAGE: u64 = 4096
 
@@ -223,35 +234,49 @@ fn get_held(pml4: u64, va: u64, width: u64) -> u64 {
 /// Copy the NUL-terminated string at user address `va` to kernel address
 /// `dst` (at most `max` bytes before the NUL, the NUL copied too).
 /// Returns its length, `max + 1` when no NUL came within `max` bytes
-/// (-ENAMETOOLONG's case), or `max + 2` when a byte was not readable
-/// (-EFAULT's).
+/// (-ENAMETOOLONG's case; `max + 1` bytes copied), or `max + 2` when a
+/// byte was not readable (-EFAULT's). pax#718: a page's part at a time,
+/// each part inside the page just checked (`pax_scan_nul`, then one copy).
 fn string_in_held(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
     var i: u64 = 0
-    var page: u64 = 1 // no page checked yet (never page-aligned)
-    var base: u64 = 0
     while i <= max {
         if !in_user(va, i + 1) {
             return max + 2
         }
         let a = va + i
         let pg = a & !(PAGE - 1)
-        if pg != page {
-            if !page_ok(pml4, pg, false) {
-                return max + 2
-            }
-            page = pg
-            base = kaddr(pml4, pg)
+        if !page_ok(pml4, pg, false) {
+            return max + 2
         }
-        // # Safety: the byte's page was checked readable just above.
-        let b = unsafe { ((base + a % PAGE) as *u8).read_volatile() }
-        // # Safety: dst + i is inside the caller's buffer of max + 1 bytes.
-        unsafe { ((dst + i) as *u8).write_volatile(b) }
-        if b == 0 {
-            return i
+        let room = PAGE - a % PAGE
+        let n = if max + 1 - i < room { max + 1 - i } else { room }
+        let src = kaddr(pml4, pg) + a % PAGE
+        // # Safety: [src, src + n) is inside the page just checked readable, through the HHDM.
+        let z = unsafe { pax_scan_nul(src, n) }
+        let m = if z < n { z + 1 } else { n }
+        // # Safety: [dst + i, dst + i + m) is inside the caller's buffer of max + 1 bytes; src as above.
+        unsafe { pax_tree_copy(dst + i, src, m) }
+        if z < n {
+            return i + z
         }
-        i += 1
+        i += n
     }
     max + 1
+}
+
+/// pax#718: the 8-byte little-endian word at user address `va` and
+/// whether its bytes are readable (a NULL pointer of a vector and an
+/// unreadable one told apart): an aligned word, which never crosses a
+/// page, with one page check and one load; any other as `get64_held`.
+fn word_held(pml4: u64, va: u64) -> (u64, bool) {
+    if !readable_held(pml4, va, 8) {
+        return (0, false)
+    }
+    if va % 8 == 0 {
+        // # Safety: the aligned eight bytes lie in the one page just checked readable, through the HHDM.
+        return (unsafe { (kaddr(pml4, va) as *u64).read_volatile() }, true)
+    }
+    (get64_held(pml4, va), true)
 }
 
 // --- px166 (stage 3a, unit 2; notes/smp-mm-lock.md): the space's mm word around every check and copy -------------
@@ -341,6 +366,15 @@ pub fn get(pml4: u64, va: u64, width: u64) -> u64 {
     let v = if go { get_held(pml4, va, width) } else { 0 }
     sched.mm_give(w, saved)
     v
+}
+
+/// pax#718: the word at user address `va` and whether it was readable
+/// (`word_held`'s; (0, false) when refused).
+pub fn word(pml4: u64, va: u64) -> (u64, bool) {
+    let (w, saved, go) = mm_take(pml4)
+    let r = if go { word_held(pml4, va) } else { (0, false) }
+    sched.mm_give(w, saved)
+    r
 }
 
 /// Copy the NUL-terminated string at user address `va` to kernel address
