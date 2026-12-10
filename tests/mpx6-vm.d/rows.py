@@ -46,20 +46,29 @@ sys.dont_write_bytecode = True
 # The run list (tests/mpx6-vm writes it into /etc/pax-run, and runs it here for Linux): each row's key and the
 # fields its line must carry. `base` comes first and last.
 ROWS = [
-    ('base', 'base', ['memfree_kib', 'rss_kib', 'minflt']),
+    ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
+    ('zero', 'zero', ['stack_kib', 'stack_nonzero', 'bss_kib', 'bss_nonzero']),
     ('touch 64', 'touch eager', ['mib', 'map_drop_kib', 'touch_drop_kib', 'unmap_back_kib', 'map_minflt',
                                  'touch_minflt', 'map_cycles', 'touch_cycles']),
     ('touch 64 nores', 'touch nores', ['mib', 'map_drop_kib', 'touch_drop_kib', 'unmap_back_kib', 'map_minflt',
                                        'touch_minflt', 'map_cycles', 'touch_cycles']),
 ] + [(f'fork {m} {n}', f'fork {m}', ['mib', 'n', 'child_drop_kib', 'child_minflt', 'child_rss_kib', 'cycles_min',
                                       'cycles_mean']) for m, n in ((0, 5), (16, 5), (64, 3), (256, 2))] + [
-    (f'exec {img} {n}', f'exec {img}', ['n', 'child_drop_kib', 'child_rss_kib', 'cycles_min', 'cycles_mean'])
+    (f'exec {img} {n}', f'exec {img}', ['n', 'child_drop_kib', 'child_rss_kib', 'child_promised_kib', 'cycles_min',
+                                         'cycles_mean'])
     for img, n in (('vmprobe', 5), ('vp1', 3), ('vp4', 3), ('vp16', 2))] + [
     (f'faults vmprobe {k} 3', f'faults {k}', ['kib', 'n', 'stack_drop_kib', 'stack_minflt', 'touch_cycles'])
     for k in (0, 64)] + [
     ('churn 64 3000', 'churn', ['kib', 'n', 'refused', 'errno', 'memfree_drift_kib', 'rss_kib']),
     ('stacks 8192 400', 'stacks', ['kib', 'n', 'refused', 'errno', 'eager', 'memfree_drift_kib', 'rss_kib']),
-    ('base', 'base', ['memfree_kib', 'rss_kib', 'minflt']),
+    ('deepstack vmprobe', 'deepstack', ['dig_status', 'dig_levels', 'dig_pages', 'alt_status', 'si_code', 'touch_kib',
+                                        'promised_kib', 'touch_cycles', 'alt_pages']),
+    ('farstack vmprobe', 'farstack', ['near_status', 'near_drop_kib', 'far_status']),
+    ('forkstack vmprobe', 'forkstack', ['settid_ok', 'pages0', 'pages1', 'd0_kib', 'd1_kib', 'qrise_kib', 'added',
+                                        'c_mdrop_kib', 'c_qdrop_kib', 'qback_kib', 'c_wait', 'p_wait',
+                                        'outer_qback_kib']),
+    ('vforkstack vmprobe', 'vforkstack', ['added', 'mdrop_kib', 'qdrop_kib', 'marks_ok', 'c_wait', 'p_wait']),
+    ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # What each exec'd image's start takes on PAX, in KiB of MemFree (the `exec` rows' child_drop_kib), beyond the image
 # itself: read on all four legs by this suite's first records, under TCG and KVM alike (1,148, 2,172, 5,252 and 17,564

@@ -14,6 +14,12 @@
 #                         free memory the touch took, its minor faults and its cycles
 #   churn 64 3000         3,000 rounds of a 64 KiB mapping, touched, unmapped: the memory still held after them
 #   stacks 8192 400       400 rounds of a task stack (MAP_NORESERVE, a PROT_NONE guard, its top page touched)
+#   zero                  the probe's own stack below its frame, to the 1 MiB reach, and an unwritten bss buffer
+#   deepstack @/vmprobe   an exec'd probe recursing until its stack ends, then again with a handler on an
+#                         alternate stack: where it ended, the signal, what the touches took
+#   farstack @/vmprobe    an exec'd probe's first stack touch 1,008 KiB below the top, and one 1,040 KiB below
+#   forkstack @/vmprobe   an exec'd probe forking with a few stack pages touched: what the fork copied and promised
+#   vforkstack @/vmprobe  an exec'd probe's vfork-style child using 16 more pages of its parent's stack
 #
 #   tests/mpx6-vm [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
 #                 [--accel auto|kvm|tcg]
@@ -55,9 +61,10 @@ case $accel in auto|kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
 need python3
 
 # The run list, in rows.py's order (ROWS there); @ is where the images are.
-ROWS=("base" "touch 64" "touch 64 nores" "fork 0 5" "fork 16 5" "fork 64 3" "fork 256 2"
+ROWS=("base" "zero" "touch 64" "touch 64 nores" "fork 0 5" "fork 16 5" "fork 64 3" "fork 256 2"
       "exec @/vmprobe 5" "exec @/vp1 3" "exec @/vp4 3" "exec @/vp16 2" "faults @/vmprobe 0 3" "faults @/vmprobe 64 3"
-      "churn 64 3000" "stacks 8192 400" "base")
+      "churn 64 3000" "stacks 8192 400" "deepstack @/vmprobe" "farstack @/vmprobe" "forkstack @/vmprobe"
+      "vforkstack @/vmprobe" "base")
 
 work=$PAX_BUILD/mpx6-vm
 fail=0
