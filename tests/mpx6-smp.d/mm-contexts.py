@@ -122,6 +122,19 @@ def judge(fns,decl):
                 if any(n<0 for n in marks) or marks!=sorted(marks):why.append('changed restart/effect order '+key)
     return found,why
 
+def redigest(text,found,why):
+    """pax#722: the table's text with the sha256 of every declared context whose fingerprint changed replaced, and the
+    keys replaced; (None, reasons) when anything but a changed digest is wrong (a new, gone or reclassified context
+    needs a review, not a digest). Class, boundary and every other byte stay as they are."""
+    other=[w for w in why if not w.startswith('changed effect boundary ')]
+    if other:return None,other
+    decl=json.loads(text);keys=sorted(k for k in found if decl[k].get('sha256')!=found[k]['sha256'])
+    for k in keys:
+        pat=re.compile(r'(\n  '+re.escape(json.dumps(k))+r': \{[^}]*"sha256": ")'+decl[k]['sha256']+'"')
+        text,n=pat.subn(lambda m:m.group(1)+found[k]['sha256']+'"',text)
+        if n!=1:return None,[f'{k}: its digest found {n} times']
+    return text,keys
+
 def selftest():
     fns={('x','copy'):('kernel/x/x.lu',1,[(1,'fn copy() {'),(2,'    uaccess.put(p, a, 1, 4)'),(3,'}')])}
     found=collect(fns);assert set(found)=={'x.copy'}
@@ -156,10 +169,23 @@ def selftest():
         return fs,ds
     fs,ds=mask_decl(mask);assert not judge(fs,ds)[1]
     fs,ds=mask_decl(mask.replace('sched.mm_restart()','sched.mm_take(0)'));assert any('sigmask' in w for w in judge(fs,ds)[1])
-    print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
+    fs,ds=mask_decl(mask);fs2,_=mask_decl(mask+'\nsched.counted()');tab=json.dumps(ds,indent=2,sort_keys=True)+'\n'
+    found2,why2=judge(fs2,ds);new,keys=redigest(tab,found2,why2)
+    assert keys==['signal.sigprocmask'] and not judge(fs2,json.loads(new))[1] and new.count('\n')==tab.count('\n')
+    assert json.loads(new)['signal.sigprocmask']['boundary']==ds['signal.sigprocmask']['boundary']
+    assert redigest(tab,{},['stale declaration signal.sigprocmask'])[0] is None
+    print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class, digest-only rewrite')
 
 if __name__=='__main__':
     if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
+    if sys.argv[1:2]==['--redigest']:
+        # pax#722: after an edit that moves no effect boundary (a plain counter add in a function many contexts reach),
+        # rewrite only the changed digests; anything else wrong refuses, and nothing is written.
+        root=pathlib.Path(sys.argv[2]);lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
+        path=root/'notes/mm-contexts.json';text=path.read_text()
+        found,why=judge(lib['functions'](root),json.loads(text));new,keys=redigest(text,found,why)
+        if new is None:print('REFUSED MM-CENSUS-(f) redigest: '+'; '.join(keys[:6]));sys.exit(1)
+        path.write_text(new);print('\n'.join(keys));print(f'REDIGEST {len(keys)} context digests rewritten');sys.exit(0)
     root=pathlib.Path(sys.argv[1]);lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
     path=root/'notes/mm-contexts.json'
     decl=json.loads(path.read_text()) if path.exists() else {}
