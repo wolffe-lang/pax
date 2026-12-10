@@ -20,7 +20,10 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
                     with n, C after` line has C = A: nothing the rows did kept a frame
   E-ZERO-REUSE T L  after 4 MiB mappings dirtied in each page's first and last eight bytes and unmapped until twice
                     MemFree went through them (every free frame handed out dirty, in any order the allocator
-                    keeps), four fresh 1 MiB mappings read zero in every byte of their 1,024 pages
+                    keeps), four fresh 1 MiB mappings read zero in every byte of their 1,024 pages, and so do the
+                    256 pages of a 1 MiB MAP_NORESERVE mapping backed at their first touch and the 256 of a 1 MiB
+                    PROT_NONE reservation made read-write by mprotect: since VM-PICK the eager mmap takes frames
+                    zeroed by kernel/frames' alloc_zeroed, and those two are what kernel/vm's map_zero still backs
   E-RING T L        recently freed frames first (pax#722's per-processor ring): a 1 MiB mmap right after a 1 MiB
                     munmap is served at least 255 of its 256 frames by the ring (`ring_hits`, the greatest of the
                     count rows' five: the first follows no munmap), and none of the ring's entries was found
@@ -100,7 +103,8 @@ FIELDS = {
     'tables': ['rounds', 'refused', 'vmpte_before_kib', 'vmpte_after_kib', 'growth_kib', 'memfree_before_kib',
                'memfree_after_kib'],
     'tsc': ['ns', 'cycles', 'hz', 'error'],
-    'zero': ['memfree_kib', 'swept_mib', 'refused', 'checked_pages', 'nonzero_bytes', 'nonzero_pages', 'first_bad'],
+    'zero': ['memfree_kib', 'swept_mib', 'refused', 'checked_pages', 'nonzero_bytes', 'nonzero_pages', 'first_bad',
+             'lazy_pages', 'lazy_nonzero_bytes', 'mprotect_pages', 'mprotect_nonzero_bytes'],
     'pick': ['refused', 'a', 'b', 'r', 'c', 'f', 'd', 'e', 'g', 'h', 'i'],
     'scale': ['small_cycles', 'large_cycles', 'ratio_x100', 'refused'],
     'faults': ['big_pages', 'big_faults', 'small_pages', 'small_faults', 'misaddressed', 'refused'],
@@ -261,10 +265,18 @@ def check_zero(parsed, tag):
     if f.get('nonzero_bytes') != 0:
         why.append(f'{f.get("nonzero_bytes")} bytes not zero in {f.get("nonzero_pages")} pages, the first at '
                    f'{f.get("first_bad")}')
+    # pax#722: the pages kernel/vm's map_zero backs (a MAP_NORESERVE page at its first touch, a reservation made
+    # read-write by mprotect), read the same way: VM-PICK moved the eager mmap and brk to alloc_zeroed's frames
+    for part, name in (('lazy', 'MAP_NORESERVE pages backed at their touch'), ('mprotect', 'reserved pages made read-write')):
+        if f.get(f'{part}_pages') != 256:
+            why.append(f'{f.get(f"{part}_pages")} {name} read, 256 wanted')
+        elif f.get(f'{part}_nonzero_bytes') != 0:
+            why.append(f'{f.get(f"{part}_nonzero_bytes")} bytes not zero in the {name}')
     if why:
         return ('FAIL', 'E-ZERO-REUSE', f'{tag}: ' + '; '.join(why))
     return ('PASS', 'E-ZERO-REUSE', f'{tag}: {sw} MiB of mappings dirtied and freed, then 1,024 fresh pages read zero '
-                                    'in every byte')
+                                    'in every byte, and 256 MAP_NORESERVE pages at their touch and 256 reserved pages '
+                                    'made read-write')
 
 
 def check_ring(parsed, tag):
