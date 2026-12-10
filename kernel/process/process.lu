@@ -1341,7 +1341,7 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     // could not open it (execveat(2): -ENOENT)
     let unreachable = viafd && files.is_cloexec(a, dirfd)
     let limit = arg_limit()
-    let (argc0, ae, c1, r1) = copy_vector(ctx, pml4, argv, execctx.STR_AT, limit, pl + 1)
+    let (argc0, ae, c1, r1) = copy_vector(ctx, pml4, argv, execctx.STR_AT, limit, 0)
     if r1 != 0 {
         drop_prepared_file(ctx)
         return r1
