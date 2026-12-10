@@ -1806,30 +1806,79 @@
     "var nunits: u64 = 0"
   ],
   [
+    "global",
+    "kernel/paging/paging.lu",
+    188,
+    "<module>",
+    "var n_translate: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    189,
+    "<module>",
+    "var n_leaf: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    190,
+    "<module>",
+    "var n_next_leaf: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    191,
+    "<module>",
+    "var n_unmap: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    192,
+    "<module>",
+    "var n_map: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    193,
+    "<module>",
+    "var n_protect: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/paging/paging.lu",
+    194,
+    "<module>",
+    "var n_invlpg: u64 = 0"
+  ],
+  [
     "tlb",
     "kernel/paging/paging.lu",
-    202,
+    248,
     "load",
     "unsafe { pax_set_cr3(pml4) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    577,
+    632,
     "unmap_at",
-    "unsafe { pax_invlpg(va) }"
+    "pax_invlpg(va)"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    752,
+    814,
     "protect_at",
-    "unsafe { pax_invlpg(va) }"
+    "pax_invlpg(va)"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1348,
+    1412,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],

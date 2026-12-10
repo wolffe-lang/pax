@@ -179,6 +179,52 @@ const MEM_ACPI_NVS: u64 = 3
 const MEM_BOOTLOADER_RECLAIMABLE: u64 = 5
 const MEM_RESERVED_MAPPED: u64 = 8
 
+// --- the counters (pax#722) -------------------------------------------------
+
+// The walks from the root each function below was asked for, and the local INVLPGs it issued, since boot:
+// /proc/pax-vm's first lines (kernel/procfs). Each is a plain add at the function's first walking line, under
+// whatever its caller holds and no lock of its own: exact with one processor, approximate with several (two adds
+// may race and lose one), never read by the kernel's own decisions.
+var n_translate: u64 = 0
+var n_leaf: u64 = 0
+var n_next_leaf: u64 = 0
+var n_unmap: u64 = 0
+var n_map: u64 = 0
+var n_protect: u64 = 0
+var n_invlpg: u64 = 0
+
+/// pax#722: how many counters `counter` answers for (indices 0 to COUNTERS - 1).
+pub const COUNTERS: u64 = 7
+
+/// pax#722: counter `k`'s name as /proc/pax-vm prints it: the walks asked of `translate`, `leaf`, `next_leaf`,
+/// `unmap` (with `unmap_batch`), `map_user` and `protect_user` (with its batch form), then the local INVLPGs those
+/// issued; "" past the last.
+pub fn counter_name(k: u64) -> str {
+    if k == 0 { return "walk_translate" }
+    if k == 1 { return "walk_leaf" }
+    if k == 2 { return "walk_next_leaf" }
+    if k == 3 { return "walk_unmap" }
+    if k == 4 { return "walk_map" }
+    if k == 5 { return "walk_protect" }
+    if k == 6 { return "invlpg" }
+    ""
+}
+
+/// pax#722: counter `k`'s value (`counter_name`'s order), 0 past the last.
+pub fn counter(k: u64) -> u64 {
+    // # Safety: reads of this module's scalar counters; a racing add leaves a figure short by it, nothing else.
+    unsafe {
+        if k == 0 { return n_translate }
+        if k == 1 { return n_leaf }
+        if k == 2 { return n_next_leaf }
+        if k == 3 { return n_unmap }
+        if k == 4 { return n_map }
+        if k == 5 { return n_protect }
+        if k == 6 { return n_invlpg }
+    }
+    0
+}
+
 // --- the registers ---------------------------------------------------------
 
 /// CR3 now (the physical address of the live PML4, in bits 51:12).
@@ -417,6 +463,8 @@ pub fn translate(pml4: u64, va: u64) -> u64 ! MapError {
     if !canonical(va) {
         return not_canonical
     }
+    // # Safety: a plain add to this module's counter (pax#722; the counters' paragraph).
+    unsafe { n_translate += 1 }
     let e4 = entry(pml4, index(va, 4))
     if e4 & P == 0 {
         return not_mapped
@@ -449,6 +497,8 @@ pub fn leaf(pml4: u64, va: u64) -> u64 {
     if va >= USER_TOP {
         return 0
     }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_leaf += 1 }
     let e4 = entry(pml4, index(va, 4))
     if e4 & P == 0 {
         return 0
@@ -477,6 +527,8 @@ pub fn leaf(pml4: u64, va: u64) -> u64 {
 /// when every page was asked (notes/px131-long-kernel-paths.md). Only
 /// read, through the HHDM.
 pub fn next_leaf(pml4: u64, from: u64, hi: u64) -> u64 {
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_next_leaf += 1 }
     let top = if hi > USER_TOP { USER_TOP } else { hi }
     var va = from
     while va < top {
@@ -539,6 +591,8 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     if !canonical(va) {
         return not_canonical
     }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_unmap += 1 }
     let e4 = entry(pml4, index(va, 4))
     if e4 & P == 0 {
         return not_mapped
@@ -573,8 +627,11 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
     // the release tier's procs panicked at rip 0 after `execve`'s MOV to
     // CR3 dropped the stale entry; notes/px14).
     if cr3() & ADDR == pml4 || va >= KERNEL_HALF {
-        // # Safety: cpu.S's INVLPG; it only drops TLB entries.
-        unsafe { pax_invlpg(va) }
+        // # Safety: cpu.S's INVLPG; it only drops TLB entries. And a plain add to this module's counter (pax#722).
+        unsafe {
+            pax_invlpg(va)
+            n_invlpg += 1
+        }
     }
     // px166: and on every other processor that may cache it (kernel/tlb),
     // before the caller frees the frame this returns.
@@ -635,6 +692,8 @@ pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
     if va >= USER_TOP {
         return not_canonical
     }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_map += 1 }
     // px166 (stage 3a, unit 2): the table frames made counted here (`fresh`), not by the free count's difference,
     // which another processor's frees off the kernel lock can raise inside this call (an overflow panic)
     let n4 = fresh(pml4, index(va, 4))
@@ -728,6 +787,8 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     if va >= USER_TOP || va % PAGE != 0 {
         return false
     }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_protect += 1 }
     let e4 = entry(pml4, index(va, 4))
     if e4 & P == 0 {
         return false
@@ -748,8 +809,11 @@ fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
     }
     set_entry(pt, i, e1 & ADDR | flags | P)
     if cr3() & ADDR == pml4 {
-        // # Safety: cpu.S's INVLPG; it only drops TLB entries.
-        unsafe { pax_invlpg(va) }
+        // # Safety: cpu.S's INVLPG; it only drops TLB entries. And a plain add to this module's counter (pax#722).
+        unsafe {
+            pax_invlpg(va)
+            n_invlpg += 1
+        }
     }
     if batch { tlb.batch_page(pml4, va) } else { tlb.page(pml4, va) }
     true
