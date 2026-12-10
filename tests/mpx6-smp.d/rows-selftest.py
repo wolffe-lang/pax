@@ -1242,7 +1242,10 @@ LEDGER3 = {'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS'}
 case('ledger at 4: closure, exclusion and the known hold: green, the spin and the holds printed', ledger_text(4), LG4,
      LEDGER3, set(), says=r'^PASS KLOCK-LEDGER smp=4 ledger: \(a\) every hold closed but the reader\'s own; \(b\) the '
      r'processors held the lock 0\.60 of the 3000 ms window; \(c\) the known hold 3 times, 20\.0 ms each')
-case('ledger at 2: green', ledger_text(2), LG2, LEDGER3, set())
+# (no getpid among these keys, so MM-KLOCK-USE cannot count the loop's rounds at 2: red, as the memory calls' rows say)
+case('ledger at 2: green', ledger_text(2), LG2, LEDGER3, {'MM-KLOCK-USE'},
+     why=r"^FAIL MM-KLOCK-USE smp=2 ledger: no getpid \(sys:39\) holds in the window to count the loop's rounds by "
+         r"\(eight to each\) \(29 us at most at 2\); the share of the 3000 ms window 0\.30, printed$")
 case('ledger: the spin printed by processor', ledger_text(4), LG4, LEDGER3, set(),
      says=r"^PASS KLOCK-WAIT smp=4 ledger: spin over the window's wall by processor \[33\.0, 33\.0, 33\.0, 33\.0\]% \(printed\)")
 case('ledger: the holds printed by key, the largest first', ledger_text(4), LG4, LEDGER3, set(),
@@ -1562,7 +1565,9 @@ case('build cost: a boot missing its figures: red', 'see the list\n', CA, set(),
 # readings (0.09-0.10 at 2 and 4: off the lock munmap holds it twice a call, each hold about a getpid's, and the rest of
 # that load is as small). It is printed there as a named miss (`MISS MM-OFF-KLOCK`), never red. What the split changes
 # is claimed by two rows, each red at the trunk's reading: MM-MUNMAP-HOLD, munmap's kernel lock time a call at most
-# three getpid holds (at 2 and 4), and MM-KLOCK-USE, the lock held under 0.35 of the window at 2 (printed at 4).
+# three getpid holds (at 2 and 4), and MM-KLOCK-USE, the lock's time a round of the worker's loop at most 29 us at 2
+# (printed at 4). MM-KLOCK-USE first bounded the share of the window held (0.35 at 2); restated in pax#722, whose
+# eager mmap runs three times the rounds at no longer a hold, the share is printed beside it.
 def mm_snaps(n, keys, secs=3.0, test=(3, 0.0203)):
     # the ledger kind's two reads with the window's keys as given (name: (holds, us each)), the known hold among them;
     # the processors' holds and closes split evenly and sum to the keys' (closure), each read's reader's hold open
@@ -1598,9 +1603,11 @@ case('ledger at 2, the trunk\'s reading (munmap under the lock, 108.6 us a call)
          r'22869 calls\), 120\.\d\d getpid holds \(0\.9 us each\) \(3 at most\)$',
      says=r'^MISS MM-OFF-KLOCK smp=2 ledger: munmap \(sys:11\) 0\.85 of the kernel lock\'s hold cycles over the window '
           r'\(0\.05 at most: ')
-case('ledger at 2, the trunk\'s reading (the lock held 0.98 of the window): MM-KLOCK-USE red',
+case('ledger at 2, the trunk\'s reading (125.7 us a round, 0.98 of the window): MM-KLOCK-USE red',
      ledger_text(2, snaps=mm_snaps(2, TRUNK2)), LG2, LEDGER3, {'MM-MUNMAP-HOLD', 'MM-KLOCK-USE'},
-     why=r'^FAIL MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.98 of the 3000 ms window \(under 0\.35 at 2\)$')
+     why=r"^FAIL MM-KLOCK-USE smp=2 ledger: the kernel lock held 125\.7 us a loop round at the probe's 3\.000 GHz "
+         r"\(2935\.5 ms of holds less the known hold's 60\.9 ms, over 22869 rounds\) \(29 us at most at 2\); the share "
+         r"of the 3000 ms window 0\.98, printed$")
 case('ledger at 2, the split\'s reading (two holds a call, 0.7 us each): both green; MM-OFF-KLOCK printed as a miss, '
      'not red', ledger_text(2, snaps=mm_snaps(2, SPLIT2)), LG2, MM2, set(),
      says=r'^MISS MM-OFF-KLOCK smp=2 ledger: munmap \(sys:11\) 0\.09 of the kernel lock\'s hold cycles over the window '
@@ -1609,22 +1616,47 @@ case('ledger at 2, the split\'s reading: munmap 1.75 getpid holds a call, said',
      ledger_text(2, snaps=mm_snaps(2, SPLIT2)), LG2, MM2, set(),
      says=r'^PASS MM-MUNMAP-HOLD smp=2 ledger: munmap \(sys:11\) 1\.4 us under the kernel lock a call \(67858 holds over '
           r'33929 calls\), 1\.75 getpid holds \(0\.8 us each\) \(3 at most\)$')
-case('ledger at 2, the split\'s reading: the lock held 0.17 of the window, said',
+case('ledger at 2, the split\'s reading: the lock held 13.3 us a round, said, and its share of the window printed',
      ledger_text(2, snaps=mm_snaps(2, SPLIT2)), LG2, MM2, set(),
-     says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.17 of the 3000 ms window \(under 0\.35 at 2\)$')
-case('ledger at 4, the split\'s reading: MM-MUNMAP-HOLD green (1.64), MM-KLOCK-USE printed at 4 (0.35)',
+     says=r"^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 13\.3 us a loop round at the probe's 3\.000 GHz "
+          r"\(512\.2 ms of holds less the known hold's 60\.9 ms, over 33929 rounds\) \(29 us at most at 2\); the share of "
+          r"the 3000 ms window 0\.17, printed$")
+case('ledger at 4, the split\'s reading: MM-MUNMAP-HOLD green (1.64), MM-KLOCK-USE printed at 4 (17.7 us, 0.35)',
      ledger_text(4, snaps=mm_snaps(4, SPLIT4)), LG4, LEDGER3 | {'MM-MUNMAP-HOLD', 'MM-KLOCK-USE'}, set(),
-     says=r'^PASS MM-KLOCK-USE smp=4 ledger: the kernel lock held 0\.35 of the 3000 ms window \(printed at 4; the '
-          r'bound, 0\.35, is at 2\)$')
+     says=r'^PASS MM-KLOCK-USE smp=4 ledger: the kernel lock held 17\.7 us a loop round .* \(printed at 4; the bound, '
+          r'29 us, is at 2\); the share of the 3000 ms window 0\.35, printed$')
 case('ledger at 4: munmap\'s hold a call past three getpid holds: MM-MUNMAP-HOLD red',
      ledger_text(4, snaps=mm_snaps(4, {**SPLIT4, 'sys:11': (111040, 1.8)})), LG4,
      LEDGER3 | {'MM-KLOCK-USE'}, {'MM-MUNMAP-HOLD'}, why=r'MM-MUNMAP-HOLD smp=4 ledger: .*, 3\.27 getpid holds .*\(3 at most\)')
-case('ledger at 2: the lock held 0.40 of the window (faults under it): MM-KLOCK-USE red',
+case('ledger at 2: faults under the lock, 33.3 us a round (0.40 of the window): MM-KLOCK-USE red',
      ledger_text(2, snaps=mm_snaps(2, {**SPLIT2, 'trap:14': (135716, 5.0)})), LG2, LEDGER3 | {'MM-MUNMAP-HOLD'},
-     {'MM-KLOCK-USE'}, why=r'MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.40 of the 3000 ms window')
-case('ledger at 2 under TCG: the lock held 0.40 of the window: MM-KLOCK-USE printed, not gated',
+     {'MM-KLOCK-USE'}, why=r'MM-KLOCK-USE smp=2 ledger: the kernel lock held 33\.3 us a loop round .*\(29 us at most at '
+                           r'2\); the share of the 3000 ms window 0\.40, printed$')
+case('ledger at 2 under TCG: faults under the lock, 33.3 us a round: MM-KLOCK-USE printed, not gated',
      ledger_text(2, snaps=mm_snaps(2, {**SPLIT2, 'trap:14': (135716, 5.0)})), LG2, MM2, set(), meta=TCG,
-     says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 0\.40 .*timed bounds printed, not gated: tcg')
+     says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 33\.3 us a loop round .*\(29 us at most at 2; timed '
+          r'bounds printed, not gated: tcg\)')
+# The share against the time a round, on real reads (pax#722): ledger-reads/ holds the ledger kind's serial logs at 2
+# from boots on a KVM host, each from its first kernel line with the carriage returns left out. split-smp2.log is a
+# record at #650's head (the memory calls split off the lock): 33,732 rounds, 14.9 us a round, 0.19 of the window.
+# eager-smp2.log is pax#722's head before the row was restated: the eager mmap and munmap cut the work around the
+# locked calls, so 104,582 rounds ran at 14.3 us a round and the share rose to 0.52, red under the 0.35 bound.
+READS = HERE / 'ledger-reads'
+REAL2 = MM2 | {'MM-MUNMAP-HOLD', 'SMP-PARK', 'SMP-PIN', 'SMP-NOHEAP'}
+case('ledger at 2, a record at #650\'s head (14.9 us a round, 0.19 of the window): green',
+     (READS / 'split-smp2.log').read_text(), LG2, REAL2, set(),
+     says=r"^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 14\.9 us a loop round at the kernel's 3\.609 GHz "
+          r"\(563\.7 ms of holds less the known hold's 60\.9 ms, over 33732 rounds\) \(29 us at most at 2\); the share "
+          r"of the 3021 ms window 0\.19, printed$")
+case('ledger at 2, pax#722\'s head (three times the rounds at 14.3 us a round, 0.52 of the window): green',
+     (READS / 'eager-smp2.log').read_text(), LG2, REAL2, set(),
+     says=r"^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 14\.3 us a loop round at the kernel's 3\.610 GHz "
+          r"\(1554\.2 ms of holds less the known hold's 60\.9 ms, over 104582 rounds\) \(29 us at most at 2\); the share "
+          r"of the 3018 ms window 0\.52, printed$")
+case('ledger at 2 under TCG, pax#722\'s head: MM-KLOCK-USE printed, not gated',
+     (READS / 'eager-smp2.log').read_text(), LG2, REAL2, set(), meta=TCG,
+     says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 14\.3 us a loop round .*\(29 us at most at 2; timed '
+          r'bounds printed, not gated: tcg\)')
 case('ledger: munmap holds half the kernel lock, no getpid to count its calls by: MM-MUNMAP-HOLD red; MM-OFF-KLOCK '
      'printed as a miss', ledger_text(4, snaps=[x.replace('key sys:1 ', 'key sys:11 ') for x in ledger_snaps(4)]), LG4,
      LEDGER3, {'MM-MUNMAP-HOLD'}, why=r'MM-MUNMAP-HOLD .*no getpid \(sys:39\) holds in the window to count munmap',
@@ -1660,9 +1692,20 @@ case('ledger: the page left out 14 keys and kept neither munmap\'s nor getpid\'s
      why=r'MM-MUNMAP-HOLD .*the page left out 14 keys at the window\'s end and kept no munmap \(sys:11\) and no getpid '
          r'\(sys:39\): munmap\'s hold a call cannot be read')
 case('ledger at 2, the split\'s reading: the page left out getpid\'s key: MM-MUNMAP-HOLD red, unreadable',
-     ledger_text(2, snaps=dropped(mm_snaps(2, SPLIT2), 5, drop=('sys:39',))), LG2, {'MM-KLOCK-USE'},
-     {'MM-MUNMAP-HOLD', 'KLOCK-LEDGER'},
+     ledger_text(2, snaps=dropped(mm_snaps(2, SPLIT2), 5, drop=('sys:39',))), LG2, set(),
+     {'MM-MUNMAP-HOLD', 'KLOCK-LEDGER', 'MM-KLOCK-USE'},
      why=r'MM-MUNMAP-HOLD .*the page left out 5 keys at the window\'s end and kept no getpid \(sys:39\)')
+case('ledger at 2, the split\'s reading: the page left out getpid\'s key: MM-KLOCK-USE red, the rounds uncounted',
+     ledger_text(2, snaps=dropped(mm_snaps(2, SPLIT2), 5, drop=('sys:39',))), LG2, set(),
+     {'MM-MUNMAP-HOLD', 'KLOCK-LEDGER', 'MM-KLOCK-USE'},
+     why=r"^FAIL MM-KLOCK-USE smp=2 ledger: the page left out 5 keys at the window's end and kept no getpid \(sys:39\): "
+         r"the loop's rounds cannot be counted \(29 us at most at 2\)")
+case('ledger at 2, the split\'s reading: the page left out the known hold\'s key: MM-KLOCK-USE takes none off, said',
+     ledger_text(2, snaps=dropped(mm_snaps(2, SPLIT2), 3, drop=('test',))), LG2, {'MM-KLOCK-USE', 'MM-MUNMAP-HOLD'},
+     {'KLOCK-LEDGER'},
+     says=r"^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 15\.1 us a loop round at the probe's 3\.000 GHz "
+          r"\(512\.2 ms of holds less the known hold's 0\.0 ms, over 33929 rounds\) \(no known hold among the keys: none "
+          r"taken off\) \(29 us at most at 2\)")
 case('ledger: the page left out 14 keys: KLOCK-LEDGER red by the page, not by a closure it cannot sum',
      ledger_text(4, snaps=dropped(ledger_snaps(4), 14)), LG4, {'KLOCK-WAIT', 'KLOCK-HOLDS'},
      {'KLOCK-LEDGER', 'MM-MUNMAP-HOLD'},
