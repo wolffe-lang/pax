@@ -34,7 +34,7 @@ def counts(**over):
 
 
 # After pax#722's VM-PICK and map_run: one walk to place, one to map the run, one reservation scan.
-MAP = dict(walk_last_leaf=1, walk_map_run=1, reserved_scans=1, zero_maps=256, frame_scans=0)
+MAP = dict(walk_last_leaf=1, walk_map_zero_run=1, reserved_scans=1, zero_maps=256, frame_scans=0)
 # Before it (the base to C2): a walk and a reservation scan a page to place, a walk a page to map.
 MAP_BASE = dict(walk_translate=256, walk_map=256, reserved_scans=256, zero_maps=256, frame_scans=256)
 PICK = 'EAGER pick refused=0 a=4 b=6 r=14 c=15 f=17 d=19 e=20 g=23 h=25 i=26'
