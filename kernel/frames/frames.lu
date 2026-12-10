@@ -637,7 +637,7 @@ fn ring_take() -> u64 {
             return f * FRAME
         }
         // # Safety: the module's counter, under the frames word.
-        unsafe { n_ring_stale += 1 }
+        { put_rword(r, 0, at); put_rword(r, 1, held); return f * FRAME }
     }
     put_rword(r, 0, at)
     put_rword(r, 1, 0)
