@@ -17,6 +17,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   and on the host's Linux. The suite gates that every counter is served and that the counts the path cannot change
   are exact (256 pages zero-mapped and 256 dropped a megabyte), and that free memory returns to where it began; the
   other figures are printed, the record each later change to the path is held to.
+  mpx6-smp's MM-KLOCK-USE now bounds the kernel lock's time a round of the ledger kind's loop (at most 29 us at 2)
+  in place of its share of the window (under 0.35), which rose to 0.52 when the cheaper mmap and munmap let the loop
+  run three times the rounds with no hold longer; the share is printed beside it.
 
 - **An exec's stack promised, backed at its first touch.** Strict commit still charges a program's whole 1 MiB stack
   when it is made, so a touch of it never fails, but only the pages its initial vector fills (one for most programs)
