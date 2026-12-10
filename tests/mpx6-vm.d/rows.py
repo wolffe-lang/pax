@@ -14,13 +14,17 @@ not boot that leg (UEFI with no OVMF). Gated rows:
                         neither a transcript nor a skip did not run, and fails; so does a run with no PAX leg read
   VM-FRAMES-EXACT T L   MemFree in PAX's last `base` row equals the first's: nothing the rows did between them
                         (forks, execs, maps, unmaps, every process ended) kept a frame
+  VM-EXEC-FRAMES T L    the free memory each exec'd image holds at its first instruction (`child_drop_kib`) is
+                        EXEC_KIB's, exactly: 1,148, 2,172, 5,252 and 17,564 KiB for the probe and its 1, 4 and 16 MiB
+                        images (every page of the image and the whole 1 MiB stack backed at the call). A change to
+                        what an exec takes re-cuts EXEC_KIB, red first
 
 Printed (`~` lines, held to no bound here: the record of where PAX stands against Linux, each one gated by the PR
 that changes it, as the VM contract's PR plan says):
 
   ~VM-FORK-FRAMES   the frames (KiB of MemFree) a fork's child holds at its first instruction, by the parent's
                     touched size
-  ~VM-EXEC-FRAMES   the frames an exec'd image holds at its first instruction, by image size
+  ~VM-EXEC-FRAMES   the same figures beside Linux's, with the image's resident size
   ~VM-TOUCH         an anonymous 64 MiB mapping: MemFree at the call and at a touch of every page, and minor faults
   ~VM-CHURN         MemFree held after 3,000 rounds of a 64 KiB map, touch, unmap (page tables kept)
   ~VM-STACKS        the same after 400 rounds of a task stack (MAP_NORESERVE, a guard, one page touched)
@@ -50,6 +54,9 @@ ROWS = [
     ('stacks 8192 400', 'stacks', ['kib', 'n', 'refused', 'errno', 'eager', 'memfree_drift_kib', 'rss_kib']),
     ('base', 'base', ['memfree_kib', 'rss_kib', 'minflt']),
 ]
+# What each exec'd image's start takes on PAX, in KiB of MemFree (the `exec` rows' child_drop_kib): read on all four
+# legs by this suite's first records, under TCG and KVM alike. VM-EXEC-FRAMES holds them exactly.
+EXEC_KIB = {'vmprobe': 1148, 'vp1': 2172, 'vp4': 5252, 'vp16': 17564}
 LINE = re.compile(r'^VM (\S+)((?: \S+=\S+)*)\s*$')
 INIT_ENDED = re.compile(r'^PAX: init .* ended with status 0', re.M)
 
@@ -128,6 +135,14 @@ def check_pax(text, rc, tag):
                                                 f'({bases[0] - bases[1]} KiB kept)'))
     else:
         out.append(('FAIL', 'VM-FRAMES-EXACT', f'{tag}: {len(bases)} base row(s), 2 wanted'))
+    got = {k: f.get('child_drop_kib') for k, f in parsed if k.startswith('exec ')}
+    wrong = [f'{img} {got.get("exec " + img, "absent")} KiB, {kib} wanted' for img, kib in EXEC_KIB.items()
+             if got.get(f'exec {img}') != kib]
+    if wrong:
+        out.append(('FAIL', 'VM-EXEC-FRAMES', f'{tag}: ' + '; '.join(wrong)))
+    else:
+        out.append(('PASS', 'VM-EXEC-FRAMES', f'{tag}: ' + ', '.join(f'{img} {kib}' for img, kib in EXEC_KIB.items())
+                    + ' KiB at each image\'s start'))
     return out
 
 
