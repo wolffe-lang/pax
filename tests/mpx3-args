@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# tests/mpx3-args — how much a new program may be given: execve's limits on its argument and environment strings on
+# PAX, beside this host's Linux running the same binaries at the same 1 MiB stack limit (pax#718). Two programs
+# (tools/mkargprobe): user/elf/argprobe.c, freestanding, so every answer is the kernel's alone, and
+# user/elf/argmax-libc.c, static with the host's C library, for the ARG_MAX a C library reports. Both run here,
+# natively, before and after the boots, and on PAX (kmain_console, the shipped kernel, under QEMU at 1536 MiB) from
+# its run list. The probe sits at the same absolute path on both sides, inside this suite's build directory, so every
+# path a row hands execve (the probe, its two scripts beside it, the long path made from it) is the same length on
+# both: the path counts against the limit.
+#
+#   tests/mpx3-args [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
+#                   [--accel auto|kvm|tcg]
+#
+# Assertions (tests/mpx3-args.d/rows.py, its own proof tests/mpx3-args.d/rows-selftest.py run first):
+#   A0 build: the rows' selftest, the two programs static, kmain_console built a tier, the image a tier.
+#   A1 Linux: every row printed once, every field there, the stack limit 1 MiB, before and after the boots alike.
+#   A2 PAX: the same a leg, init ended with status 0, qemu-halt holds the machine halted; a leg not booted is a
+#      SKIP by name, a leg with no transcript a FAIL, and so is a run with no leg read.
+#   ARGS-LINUX: every row's answer and figures equal Linux's: what execve takes, the most it takes, and what it
+#      answers one byte or one string past it; through both `#!` shapes; at a page's edge.
+#   ARGS-INTACT: no program PAX or Linux started was given other bytes than were sent.
+#   ARGS-SYSCONF: the C library's ARG_MAX on PAX equals Linux's, and execve takes as much as that says.
+#   ~ARGS-LIMIT: the most accepted, PAX beside Linux.
+# Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../tools/lib.sh"
+
+images= legs=both tiers=both noboot=0 accel=auto
+usage="usage: tests/mpx3-args [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]"
+while [ $# -gt 0 ]; do
+    case $1 in
+        --images)   images=$2; shift 2 ;;
+        --no-boot)  noboot=1; shift ;;
+        --firmware) legs=$2; shift 2 ;;
+        --tier)     tiers=$2; shift 2 ;;
+        --accel)    accel=$2; shift 2 ;;
+        *)          die "$usage" ;;
+    esac
+done
+case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
+case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+case $accel in auto|kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
+need python3
+
+work=$PAX_BUILD/mpx3-args
+fail=0
+bad() { say "FAIL $*"; fail=1; }
+
+python3 -I -B "$here/mpx3-args.d/rows-selftest.py" | sed 's/^/  /' || bad "A0 build: tests/mpx3-args.d/rows-selftest.py"
+[ "$fail" = 0 ] || exit 1
+
+if [ -z "$images" ]; then
+    rm -rf "$work"
+    mkdir -p "$work/bin"
+    work=$(cd "$work" && pwd)
+    # The probe's own path is in every row (its scripts sit beside it), and the run list splits words at spaces.
+    case $work in *[[:space:]]*) die "the build directory $work has a space in it: the run list cannot name the probe" ;; esac
+    [ "${#work}" -le 180 ] || die "the build directory $work is over 180 bytes: the probe takes a path of at most 200"
+    need readelf
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf"
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    why=
+    "$PAX_ROOT/tools/mkargprobe" "$work/bin" > "$work/programs.txt" || why+=" tools/mkargprobe;"
+    sed 's/^/  program: /' "$work/programs.txt" >&2
+    printf '%s\n%s run %s\n' "$work/bin/argmax-libc" "$work/bin/argprobe" "$work/bin/argprobe" > "$work/pax-run"
+    # The same absolute paths inside the image; the probe's directory writable there, for its two scripts.
+    if "$PAX_ROOT/tools/mkinitramfs" "$work/args.cpio" "$work/bin/:1777" "$work/bin/argprobe=$work/bin/argprobe:755" \
+        "$work/bin/argmax-libc=$work/bin/argmax-libc:755" "/etc/pax-run=$work/pax-run:644" /tmp/:1777 \
+        > "$work/initramfs.txt"; then
+        sed 's/^/  initramfs: /' "$work/initramfs.txt" >&2
+    else
+        why+=" tools/mkinitramfs;"
+    fi
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_console.build-kernel.log
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            [ "$elf" = "$work/$tier/kmain_console.elf" ] || cp "$elf" "$work/$tier/kmain_console.elf"
+            "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/args.cpio" initramfs.cpio \
+                "$work/$tier/kmain_console.elf" "$work/$tier/args.iso" > /dev/null || why+=" $tier mkimage;"
+            say "built $tier args: elf $(sha256_of "$work/$tier/kmain_console.elf"), iso $(sha256_of "$work/$tier/args.iso")"
+        else
+            cat "$log" >&2
+            why+=" $tier kmain_console: tools/build-kernel;"
+        fi
+    done
+    [ -z "$why" ] && say "PASS A0 build: the rows' selftest, the two programs static, kmain_console ($tiers), the image a tier" \
+        || { bad "A0 build:$why"; exit 1; }
+    images=$work
+    [ "$noboot" = 1 ] && exit 0
+fi
+
+# The Linux side, run here with an empty environment: both programs, each setting the 1 MiB stack limit itself.
+linux_side() { # tag
+    { env -i PATH=/usr/bin:/bin "$images/bin/argmax-libc" || echo "ARGS sysconf refused=1"
+      env -i PATH=/usr/bin:/bin "$images/bin/argprobe" run "$images/bin/argprobe" || echo "ARGS done refused=1"
+    } > "$images/linux-$1.txt" 2>&1
+}
+
+if [ "$accel" = auto ]; then
+    if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
+fi
+say "accel: $accel"
+linux_side before
+for tier in $tiers; do
+    for leg in $legs; do
+        rm -f "$images/$tier/args-$leg.skip"
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then bad "A2 $tier uefi: no OVMF"
+            else echo "no OVMF on this host" > "$images/$tier/args-uefi.skip"; fi
+            continue
+        fi
+        log=$images/$tier/args-$leg.serial.log
+        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 900 --accel "$accel" \
+            --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --qemu -m --qemu 1536M \
+            "$images/$tier/args.iso" > "$log.verdict" 2>&1
+        echo $? > "$log.rc"
+    done
+done
+linux_side after
+
+python3 -I -B "$here/mpx3-args.d/rows.py" "$images" "$tiers" "$legs" || fail=1
+[ "$fail" = 0 ] && say "mpx3-args: PASS" || say "mpx3-args: FAIL"
+exit "$fail"
