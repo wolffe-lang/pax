@@ -354,6 +354,9 @@ COMMIT_NAMED = [
      'STACK-COMMIT', ['step 3', 'watchdog']),
     ('commit named: the probe killed before its first step', pax(COMMIT_GREEN[:1] + COMMIT_GREEN[2:]), '0', None,
      'STACK-COMMIT', ['no step']),
+    ('commit named: the kernel panicked at the floor', pax(COMMIT_GREEN[:1] + STEPS, tail=[
+        'PANIC frames: a promised frame with nothing promised']), '0', None, 'STACK-COMMIT',
+     ['step 3', 'PANIC frames: a promised frame with nothing promised']),
 ]
 
 # The answers the stack rows compare with Linux's (rows.check_versus): (name, PAX lines, Linux lines, {row: want}).
