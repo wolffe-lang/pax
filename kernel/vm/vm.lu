@@ -287,6 +287,37 @@ const MADV_FREE: u64 = 8 // px34
 const MADV_GUARD_INSTALL: u64 = 102
 const MADV_GUARD_REMOVE: u64 = 103
 
+// pax#722: the reservation scans (`reserved_from` calls), the pages mapped zeroed (`map_zero`) and the pages dropped
+// (`drop_page_at`) since boot, /proc/pax-vm's lines after kernel/paging's (kernel/procfs). Plain adds under the mm
+// word the caller holds and no lock of their own: exact with one processor, approximate when two spaces' calls race
+// on two (an add may be lost), never read by the kernel's own decisions. They are the one exception to the px166
+// paragraph above the imports: the only words these calls write outside the area and the space they are handed.
+var n_reserved_scans: u64 = 0
+var n_zero_maps: u64 = 0
+var n_drops: u64 = 0
+
+/// pax#722: how many counters `counter` answers for (indices 0 to COUNTERS - 1).
+pub const COUNTERS: u64 = 3
+
+/// pax#722: counter `k`'s name as /proc/pax-vm prints it; "" past the last.
+pub fn counter_name(k: u64) -> str {
+    if k == 0 { return "reserved_scans" }
+    if k == 1 { return "zero_maps" }
+    if k == 2 { return "drops" }
+    ""
+}
+
+/// pax#722: counter `k`'s value (`counter_name`'s order), 0 past the last.
+pub fn counter(k: u64) -> u64 {
+    // # Safety: reads of this module's scalar counters; a racing add leaves a figure short by it, nothing else.
+    unsafe {
+        if k == 0 { return n_reserved_scans }
+        if k == 1 { return n_zero_maps }
+        if k == 2 { return n_drops }
+    }
+    0
+}
+
 fn get(a: u64, i: u64) -> u64 {
     // # Safety: `a` is a process area (sched.proc_area), 49152 bytes; i < 6144.
     unsafe { ((a + i * 8) as *u64).read_volatile() }
@@ -495,6 +526,8 @@ fn taken(a: u64, pml4: u64, pg: u64) -> bool {
 /// reserved pages it is in, else 0 (so a search can step over a whole
 /// reservation, not page by page: a thread's heap reserves 128 MiB).
 fn reserved_from(a: u64, pg: u64) -> u64 {
+    // # Safety: a plain add to this module's counter (pax#722; the counters' paragraph).
+    unsafe { n_reserved_scans += 1 }
     var i: u64 = 0
     while i < RESV {
         let lo = get(a, A_RESV + i * 2)
@@ -554,6 +587,8 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
         frames.free(pa)
         return false
     }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_zero_maps += 1 }
     true
 }
 
@@ -583,6 +618,8 @@ fn drop_page_at(pml4: u64, pg: u64, batch: bool) {
     if e == 0 {
         return
     }
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_drops += 1 }
     var pa: u64 = 0
     if batch {
         pa = paging.unmap_batch(pml4, pg) else 0
