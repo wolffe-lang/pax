@@ -1571,6 +1571,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     let nl = execctx.get(ctx, execctx.COMM_LEN)
     let eu = execctx.get(ctx, execctx.EUID)
     let eg = execctx.get(ctx, execctx.EGID)
+    let pages = execctx.get(ctx, execctx.STACK_PAGES)
     let others = sched.self_threads() - 1
     if others > 0 && !log.quiet() {
         log.at(log.INFO)
@@ -1591,6 +1592,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         k += 1
     }
     vm.start(na, execctx.get(ctx, execctx.TOP))
+    let _stack = vm.reserve_stack(na, STACK_TOP - pages * PAGE, STACK_TOP) // px203: the charged range
     files.set_exe(na, execctx.get(ctx, execctx.FILE))
     execctx.put(ctx, execctx.FILE, 0)
     sched.exec_current(space, entry, sp, 0, nl)
@@ -2454,34 +2456,79 @@ pub fn root_call(nr: u64, a0: u64, a1: u64, a2: u64) -> u64 {
 
 // --- private exec memory; no filesystem or scheduler lookup -------------------
 
+/// px203: a promised frame (the exec's charge pays for it: kernel/frames'
+/// `alloc_promised`, which cannot fail), zeroed through the HHDM.
 fn fresh_exec(ctx: u64) -> u64 {
     execctx.require_space(ctx, execctx.get(ctx, execctx.ROOT))
-    let pa = frames.alloc() else 0
-    if pa == 0 { return 0 }
+    let pa = frames.alloc_promised()
     // # Safety: a fresh whole frame in the HHDM, while its private build word is held.
     unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
     pa
 }
 
+/// px203: the initial stack's pointer (argc's address) for `argc` and
+/// `envc` strings of `sbytes` bytes in all (argv's, envp's, the path's
+/// and its NUL): the strings under eight zero bytes at STACK_TOP,
+/// AT_RANDOM's sixteen bytes 16-aligned below them, the vector (argc,
+/// argv and envp with their NULLs, the pairs) 16-aligned below that.
+fn stack_floor(argc: u64, envc: u64, sbytes: u64) -> u64 {
+    let rnd = STACK_TOP - 8 - sbytes - 16 & !15
+    let words = 1 + (argc + 1) + (envc + 1) + 2 * AUX_PAIRS
+    rnd - words * 8 & !15
+}
+
+/// px203: the private stack's pointer, as `build_stack_exec` lays it out;
+/// `map_stack_exec` backs the pages from it to STACK_TOP. Below the
+/// stack's reach (preparation bounds the strings) a named panic.
+fn exec_stack_floor(ctx: u64) -> u64 {
+    let sp = stack_floor(
+        execctx.get(ctx, execctx.ARGC),
+        execctx.get(ctx, execctx.ENVC),
+        execctx.get(ctx, execctx.EE) - execctx.get(ctx, execctx.ARG_START) + execctx.get(ctx, execctx.PL) + 1,
+    )
+    if sp < STACK_TOP - execctx.get(ctx, execctx.STACK_PAGES) * PAGE {
+        panic.fail("execctx: private stack facts exceed the mapped range", sp)
+    }
+    sp
+}
+
+/// px203 (strict commit): the private root's stack. Its STACK_PAGES pages
+/// are charged (kernel/frames' `charge`; false, nothing changed, is the
+/// call's -ENOMEM, before the point of no return). The pages the initial
+/// stack fills (`exec_stack_floor`; one for most programs) are backed
+/// from the charge; every other page of the reach is marked promised in
+/// the root (kernel/paging's PROMISED), which holds those promises from
+/// here: a first touch backs each, and the root's `free_user` gives back
+/// what is left (`drop_exec_root` before publication, the space's end
+/// after). On a failure the charge not yet in the root is given back.
 fn map_stack_exec(ctx: u64) -> bool {
     let root = execctx.get(ctx, execctx.ROOT)
     execctx.require_space(ctx, root)
+    let pages = execctx.get(ctx, execctx.STACK_PAGES)
+    let backed = (STACK_TOP - (exec_stack_floor(ctx) & !(PAGE - 1))) / PAGE
+    if !frames.charge(pages) { return false }
     var k: u64 = 0
-    while k < execctx.get(ctx, execctx.STACK_PAGES) {
+    while k < backed {
         tlb.answer()
         let pa = fresh_exec(ctx)
-        if pa == 0 { return false }
         let err = paging.map_user(
             root,
             STACK_TOP - (k + 1) * PAGE,
             pa,
-            paging.RW | paging.NX,
+            paging.RW | paging.NX | paging.PROMISED,
         ) else 99
         if err == 99 {
-            frames.free(pa)
+            frames.free_promised(pa)
+            frames.uncharge(pages - k)
             return false
         }
         k += 1
+    }
+    let want = pages - backed
+    let marked = paging.promise_range(root, STACK_TOP - pages * PAGE, STACK_TOP - backed * PAGE)
+    if marked != want {
+        frames.uncharge(want - marked)
+        return false
     }
     true
 }
@@ -2551,11 +2598,7 @@ fn build_stack_exec(ctx: u64) -> u64 {
     let start = execctx.get(ctx, execctx.ARG_START)
     let strings = STACK_TOP - 8 - (ee - start) - pl - 1
     let rnd = strings - 16 & !15
-    let words = 1 + (argc + 1) + (envc + 1) + 2 * AUX_PAIRS
-    let sp = rnd - words * 8 & !15
-    if sp < STACK_TOP - execctx.get(ctx, execctx.STACK_PAGES) * PAGE {
-        panic.fail("execctx: private stack facts exceed the mapped range", sp)
-    }
+    let sp = exec_stack_floor(ctx) // px203: the pages map_stack_exec backed reach down to it
     let env_at = copy_args_exec(ctx, strings, start, ae - start)
     let path_at = copy_args_exec(ctx, env_at, ae, ee - ae)
     let end = copy_args_exec(ctx, path_at, execctx.PATH_AT, pl + 1)
