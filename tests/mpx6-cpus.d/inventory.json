@@ -800,36 +800,57 @@
   [
     "global",
     "kernel/frames/frames.lu",
-    96,
+    97,
     "<module>",
     "var state: u64 = 0"
   ],
   [
     "global",
     "kernel/frames/frames.lu",
-    101,
+    108,
+    "<module>",
+    "var n_ring_hits: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/frames/frames.lu",
+    109,
+    "<module>",
+    "var n_ring_stale: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/frames/frames.lu",
+    114,
     "<module>",
     "var n_scans: u64 = 0"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    359,
+    376,
     "alloc",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    416,
+    439,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    460,
+    483,
     "free",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    588,
+    "ring_clear",
     "let s = sync.acquire(sync.frames())"
   ],
   [
@@ -3728,6 +3749,20 @@
     "boot/sched.S",
     294,
     "pax_exec_builds",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    302,
+    "pax_frames_rings",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    305,
+    "pax_frames_ring_words",
     ".section .bss"
   ],
   [

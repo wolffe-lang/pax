@@ -341,6 +341,9 @@ export fn kmain() {
     // word. The held frames are given back before alloc_below, but those in
     // h's word only after the row, so alloc's next frame stays the one after
     // h. Where the top word holds more than h, nothing is held.
+    // pax#722: the frames step 4 gave back sit on the ring, which `alloc` empties first; F9 reads next-fit's order
+    // and hint, so the ring is emptied here and again after the frees below (no frame changes hands)
+    frames.ring_clear()
     var held: u64 = 0
     var h = frames.alloc() else 0
     var before = frames.alloc() else 0
@@ -364,6 +367,7 @@ export fn kmain() {
         }
         held = next
     }
+    frames.ring_clear()
     let l = frames.alloc_below(h) else 0
     let none_below = below_oom(l)
     let none_low = below_oom(1048576)
