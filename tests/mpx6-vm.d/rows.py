@@ -53,8 +53,8 @@ this host's memory is not a row), its run list COMMIT_ROWS:
                         refused; then the child touches its whole stack and exits 0; the boot's two base rows equal in
                         MemFree and in MemAvailable. A row cut short is named: the last step the probe said it had
                         begun (`vmprobe: commit step N`, said only where memory is free), its watchdog's line when that
-                        ended the row (it bounds the row at 300 s from inside the guest), and qemu-halt's reason when
-                        the boot did not halt within the front's 600 s
+                        ended the row (it bounds the row at 300 s from inside the guest), the kernel's PANIC line, and
+                        qemu-halt's reason when the boot did not halt within the front's 600 s
 
 Printed (`~` lines, held to no bound here: the record of where PAX stands against Linux, each one gated by the PR
 that changes it, as the VM contract's PR plan says):
@@ -350,8 +350,10 @@ def check_commit(text, rc, tag, why=None):
         out.append(('PASS', 'V2', f'{tag} commit: every row once, init ended with status 0, halted'))
     c = next((f for k, f in parsed if k == 'commit'), None)
     steps = COMMIT_STEP.findall(text)
+    panic = re.search(r'^PANIC .*$', text, re.M)
     cut = (f'no commit line: the probe\'s last step {steps[-1]}' if steps else 'no commit line: no step said (the probe '
-           'ended before its first)') + (', ended by its watchdog' if WATCHDOG in text else '') + boot
+           'ended before its first)') + (', ended by its watchdog' if WATCHDOG in text else '') \
+        + (f'; the kernel: {panic.group(0).strip()}' if panic else '') + boot
     g = lambda x: num(c, x)
     bases = [f for k, f in parsed if k == 'base']
     b = lambda i, x: num(bases[i], x) if len(bases) == 2 else None
