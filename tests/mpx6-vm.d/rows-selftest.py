@@ -30,9 +30,12 @@ def load_rows():
     return m
 
 
-# The lines a green probe prints, in the run list's order (the PAX shape: trunk's counts, read on the Mac).
+# The lines a green probe prints, in the run list's order (the PAX shape: trunk's counts, read on the Mac, for the
+# rows trunk had; the stack rows, the promise and MemAvailable as a kernel that charges an exec's stack and backs it
+# at first touch prints them).
 PAX_GREEN = [
-    'VM base memfree_kib=1486504 rss_kib=1148 minflt=0',
+    'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
+    'VM zero stack_kib=1019 stack_nonzero=0 bss_kib=8 bss_nonzero=0',
     'VM touch mib=64 kind=eager map_drop_kib=65672 touch_drop_kib=0 unmap_back_kib=65536 map_minflt=0 '
     'touch_minflt=0 map_cycles=393903000 touch_cycles=3595000',
     'VM touch mib=64 kind=nores map_drop_kib=0 touch_drop_kib=65672 unmap_back_kib=65536 map_minflt=0 '
@@ -41,19 +44,26 @@ PAX_GREEN = [
     'VM fork mib=16 n=5 child_drop_kib=17572 child_minflt=0 child_rss_kib=17532 cycles_min=80999000 cycles_mean=85290800',
     'VM fork mib=64 n=3 child_drop_kib=66820 child_minflt=0 child_rss_kib=66684 cycles_min=299713000 cycles_mean=300752333',
     'VM fork mib=256 n=2 child_drop_kib=263812 child_minflt=0 child_rss_kib=263292 cycles_min=1147508000 cycles_mean=1153490000',
-    'VM exec image=vmprobe n=5 child_drop_kib=1148 child_rss_kib=1052 cycles_min=33443000 cycles_mean=34384200',
-    'VM exec image=vp1 n=3 child_drop_kib=2172 child_rss_kib=2076 cycles_min=40731000 cycles_mean=41040000',
-    'VM exec image=vp4 n=3 child_drop_kib=5252 child_rss_kib=5156 cycles_min=57206000 cycles_mean=59666666',
-    'VM exec image=vp16 n=2 child_drop_kib=17564 child_rss_kib=17468 cycles_min=137608000 cycles_mean=138822500',
+    'VM exec image=vmprobe n=5 child_drop_kib=1148 child_rss_kib=1052 child_promised_kib=2040 cycles_min=33443000 cycles_mean=34384200',
+    'VM exec image=vp1 n=3 child_drop_kib=2172 child_rss_kib=2076 child_promised_kib=2040 cycles_min=40731000 cycles_mean=41040000',
+    'VM exec image=vp4 n=3 child_drop_kib=5252 child_rss_kib=5156 child_promised_kib=2040 cycles_min=57206000 cycles_mean=59666666',
+    'VM exec image=vp16 n=2 child_drop_kib=17564 child_rss_kib=17468 child_promised_kib=2040 cycles_min=137608000 cycles_mean=138822500',
     'VM faults kib=0 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=1000',
     'VM faults kib=64 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=61000',
     'VM churn kib=64 n=3000 refused=0 errno=0 memfree_drift_kib=384 rss_kib=1148',
     'VM stacks kib=8192 n=400 refused=0 errno=0 eager=0 memfree_drift_kib=1620 rss_kib=1148',
-    'VM base memfree_kib=1486504 rss_kib=1148 minflt=0',
+    'VM deepstack dig_status=11 dig_levels=260 dig_pages=256 alt_status=768 si_code=1 touch_kib=1020 '
+    'promised_kib=1020 touch_cycles=2600000 alt_pages=256',
+    'VM farstack near_status=0 near_drop_kib=4 far_status=11',
+    'VM forkstack settid_ok=1 pages0=4 pages1=10 d0_kib=148 d1_kib=172 qrise_kib=984 added=8 c_mdrop_kib=32 '
+    'c_qdrop_kib=32 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
+    'VM vforkstack added=14 mdrop_kib=56 qdrop_kib=56 marks_ok=1 c_wait=0 p_wait=0',
+    'VM base memfree_kib=1486504 memavail_kib=1485484 rss_kib=1148 minflt=0',
 ]
 # The Linux shape: the same rows, Linux's counts (a guest on the same emulator).
 LINUX_GREEN = [
-    'VM base memfree_kib=1429128 rss_kib=36 minflt=8',
+    'VM base memfree_kib=1429128 memavail_kib=2516004 rss_kib=36 minflt=8',
+    'VM zero stack_kib=1019 stack_nonzero=0 bss_kib=8 bss_nonzero=0',
     'VM touch mib=64 kind=eager map_drop_kib=0 touch_drop_kib=64228 unmap_back_kib=8008 map_minflt=1 '
     'touch_minflt=16384 map_cycles=325000 touch_cycles=389363000',
     'VM touch mib=64 kind=nores map_drop_kib=0 touch_drop_kib=7788 unmap_back_kib=0 map_minflt=1 '
@@ -62,15 +72,21 @@ LINUX_GREEN = [
     'VM fork mib=16 n=5 child_drop_kib=0 child_minflt=6 child_rss_kib=16420 cycles_min=4000000 cycles_mean=4335200',
     'VM fork mib=64 n=3 child_drop_kib=0 child_minflt=5 child_rss_kib=65564 cycles_min=12316000 cycles_mean=12610666',
     'VM fork mib=256 n=2 child_drop_kib=0 child_minflt=6 child_rss_kib=262176 cycles_min=41603000 cycles_mean=42506500',
-    'VM exec image=vmprobe n=5 child_drop_kib=0 child_rss_kib=28 cycles_min=2016000 cycles_mean=2399000',
-    'VM exec image=vp1 n=3 child_drop_kib=0 child_rss_kib=28 cycles_min=2617000 cycles_mean=2869666',
-    'VM exec image=vp4 n=3 child_drop_kib=0 child_rss_kib=28 cycles_min=2020000 cycles_mean=2317000',
-    'VM exec image=vp16 n=2 child_drop_kib=0 child_rss_kib=28 cycles_min=2054000 cycles_mean=2078000',
+    'VM exec image=vmprobe n=5 child_drop_kib=0 child_rss_kib=28 child_promised_kib=-1086876 cycles_min=2016000 cycles_mean=2399000',
+    'VM exec image=vp1 n=3 child_drop_kib=0 child_rss_kib=28 child_promised_kib=-1086876 cycles_min=2617000 cycles_mean=2869666',
+    'VM exec image=vp4 n=3 child_drop_kib=0 child_rss_kib=28 child_promised_kib=-1086876 cycles_min=2020000 cycles_mean=2317000',
+    'VM exec image=vp16 n=2 child_drop_kib=0 child_rss_kib=28 child_promised_kib=-1086876 cycles_min=2054000 cycles_mean=2078000',
     'VM faults kib=0 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=900',
     'VM faults kib=64 n=3 stack_drop_kib=64 stack_minflt=16 touch_cycles=31000',
     'VM churn kib=64 n=3000 refused=0 errno=0 memfree_drift_kib=-16664 rss_kib=36',
     'VM stacks kib=8192 n=400 refused=0 errno=0 eager=0 memfree_drift_kib=0 rss_kib=36',
-    'VM base memfree_kib=1293052 rss_kib=36 minflt=8',
+    'VM deepstack dig_status=11 dig_levels=259 dig_pages=256 alt_status=768 si_code=1 touch_kib=1016 '
+    'promised_kib=-1086876 touch_cycles=5200000 alt_pages=256',
+    'VM farstack near_status=0 near_drop_kib=8 far_status=11',
+    'VM forkstack settid_ok=1 pages0=4 pages1=10 d0_kib=0 d1_kib=0 qrise_kib=0 added=8 c_mdrop_kib=0 '
+    'c_qdrop_kib=0 qback_kib=0 c_wait=0 p_wait=0 outer_qback_kib=0',
+    'VM vforkstack added=14 mdrop_kib=0 qdrop_kib=0 marks_ok=1 c_wait=0 p_wait=0',
+    'VM base memfree_kib=1293052 memavail_kib=2380120 rss_kib=36 minflt=8',
 ]
 # The probes' images as tools/mkvmprobe built them for the counts above: (pages, page tables) of their PT_LOAD
 # segments. vmprobe's three segments as linked; vp1, vp4 and vp16 one segment each of the same reach.
@@ -141,7 +157,7 @@ CASES = [
      pax(PAX_GREEN, tail=['PAX: init /bin/vmprobe ended with status 1; nothing left to run', 'halt']), '0', {'V2': False}),
     ('pax: not halted', 'pax', pax(PAX_GREEN), '1', {'V2': False}),
     ('pax: MemFree moved between the base rows', 'pax',
-     pax(PAX_GREEN[:-1] + ['VM base memfree_kib=1486400 rss_kib=1148 minflt=0']), '0',
+     pax(PAX_GREEN[:-1] + ['VM base memfree_kib=1486400 memavail_kib=1485380 rss_kib=1148 minflt=0']), '0',
      {'V2': True, 'VM-FRAMES-EXACT': False}),
     ('pax: a refused row', 'pax', pax(swap(PAX_GREEN, 'VM fork mib=256 n=2 child_drop_kib',
                                          'VM fork mib=256 n=2 refused=1 child_drop_kib')), '0', {'V2': False}),
@@ -161,6 +177,71 @@ CASES = [
      {'V2': True, 'VM-EXEC-FRAMES': False}, with_costs(BASE_COSTS, 4)),
     ('pax: an image not read', 'pax', pax(PAX_GREEN), '0', {'V2': True, 'VM-EXEC-FRAMES': False},
      {k: v for k, v in BASE_COSTS.items() if k != 'vp4'}),
+    # The stack rows (the kernel that charges an exec's stack and backs it at first touch). Each red case is one
+    # figure a kernel would print if that were wrong; the first four are trunk's (the stack backed at exec).
+    ('pax: the stack rows green', 'pax', pax(PAX_GREEN), '0',
+     {'STACK-DEEP': True, 'STACK-FAR': True, 'STACK-FORK': True, 'STACK-VFORK': True, 'VM-ZERO-START': True}),
+    ('pax: the stack backed at exec: nothing for the touches to take', 'pax',
+     pax(swap(PAX_GREEN, 'touch_kib=1020 promised_kib=1020', 'touch_kib=0 promised_kib=0')), '0',
+     {'V2': True, 'STACK-DEEP': False}),
+    ('pax: the stack backed at exec: the far touch took nothing', 'pax',
+     pax(swap(PAX_GREEN, 'near_drop_kib=4', 'near_drop_kib=0')), '0', {'V2': True, 'STACK-FAR': False}),
+    ('pax: the stack backed at exec: a fork copies it all and promises nothing', 'pax',
+     pax(swap(swap(swap(PAX_GREEN, 'd1_kib=172 qrise_kib=984', 'd1_kib=148 qrise_kib=0'),
+                   'c_mdrop_kib=32', 'c_mdrop_kib=0'), 'c_qdrop_kib=32', 'c_qdrop_kib=0')), '0',
+     {'V2': True, 'STACK-FORK': False}),
+    ('pax: the stack backed at exec: a vfork child\'s pages took nothing', 'pax',
+     pax(swap(PAX_GREEN, 'mdrop_kib=56 qdrop_kib=56', 'mdrop_kib=0 qdrop_kib=0')), '0',
+     {'V2': True, 'STACK-VFORK': False}),
+    ('pax: the recursing child not killed', 'pax', pax(swap(PAX_GREEN, 'dig_status=11', 'dig_status=0')), '0',
+     {'STACK-DEEP': False}),
+    ('pax: the recursing child with a core bit', 'pax', pax(swap(PAX_GREEN, 'dig_status=11', 'dig_status=139')), '0',
+     {'STACK-DEEP': False}),
+    ('pax: the stack ended a page short of the reach', 'pax', pax(swap(PAX_GREEN, 'dig_pages=256', 'dig_pages=255')),
+     '0', {'STACK-DEEP': False}),
+    ('pax: the stack ran past the reach', 'pax', pax(swap(PAX_GREEN, 'alt_pages=256', 'alt_pages=257')), '0',
+     {'STACK-DEEP': False}),
+    ('pax: the handler on the alternate stack did not run', 'pax',
+     pax(swap(PAX_GREEN, 'alt_status=768', 'alt_status=11')), '0', {'STACK-DEEP': False}),
+    ('pax: the overflow named SEGV_ACCERR', 'pax', pax(swap(PAX_GREEN, 'si_code=1 ', 'si_code=2 ')), '0',
+     {'STACK-DEEP': False}),
+    ('pax: the touches took a page more than the stack', 'pax', pax(swap(PAX_GREEN, 'touch_kib=1020', 'touch_kib=1024')),
+     '0', {'STACK-DEEP': False}),
+    ('pax: a touch past the reach answered', 'pax', pax(swap(PAX_GREEN, 'far_status=11', 'far_status=0')), '0',
+     {'STACK-FAR': False}),
+    ('pax: the far touch took a page table too', 'pax', pax(swap(PAX_GREEN, 'near_drop_kib=4', 'near_drop_kib=8')), '0',
+     {'STACK-FAR': False}),
+    ('pax: the far touch refused', 'pax', pax(swap(PAX_GREEN, 'near_status=0 near_drop_kib=4', 'near_status=11 near_drop_kib=-1')),
+     '0', {'STACK-FAR': False}),
+    ('pax: the tid not written into the untouched page', 'pax', pax(swap(PAX_GREEN, 'settid_ok=1', 'settid_ok=0')), '0',
+     {'STACK-FORK': False}),
+    ('pax: a fork promised the parent\'s whole stack', 'pax', pax(swap(PAX_GREEN, 'qrise_kib=984', 'qrise_kib=1020')),
+     '0', {'STACK-FORK': False}),
+    ('pax: a fork copied a page the parent never touched', 'pax', pax(swap(PAX_GREEN, 'd1_kib=172', 'd1_kib=176')),
+     '0', {'STACK-FORK': False}),
+    ('pax: the child\'s touches backed without its promise', 'pax', pax(swap(PAX_GREEN, 'c_qdrop_kib=32', 'c_qdrop_kib=0')),
+     '0', {'STACK-FORK': False}),
+    ('pax: the child\'s promise not given back at its reap', 'pax', pax(swap(PAX_GREEN, 'qback_kib=0', 'qback_kib=952')),
+     '0', {'STACK-FORK': False}),
+    ('pax: the forking process\'s promise not given back', 'pax',
+     pax(swap(PAX_GREEN, 'outer_qback_kib=0', 'outer_qback_kib=1020')), '0', {'STACK-FORK': False}),
+    ('pax: the fork row\'s child ended badly', 'pax', pax(swap(PAX_GREEN, 'c_qdrop_kib=32 qback_kib=0 c_wait=0',
+                                                                'c_qdrop_kib=32 qback_kib=0 c_wait=11')), '0',
+     {'STACK-FORK': False}),
+    ('pax: a vfork child\'s pages without its bytes', 'pax', pax(swap(PAX_GREEN, 'marks_ok=1', 'marks_ok=0')), '0',
+     {'STACK-VFORK': False}),
+    ('pax: a vfork child\'s pages took frames and no promise', 'pax',
+     pax(swap(PAX_GREEN, 'mdrop_kib=56 qdrop_kib=56', 'mdrop_kib=56 qdrop_kib=0')), '0', {'STACK-VFORK': False}),
+    ('pax: a vfork child that added no page', 'pax',
+     pax(swap(PAX_GREEN, 'added=14 mdrop_kib=56 qdrop_kib=56', 'added=0 mdrop_kib=0 qdrop_kib=0')), '0',
+     {'STACK-VFORK': False}),
+    ('pax: a stack byte not zero', 'pax', pax(swap(PAX_GREEN, 'stack_nonzero=0', 'stack_nonzero=3')), '0',
+     {'VM-ZERO-START': False}),
+    ('pax: a bss byte not zero', 'pax', pax(swap(PAX_GREEN, 'bss_nonzero=0', 'bss_nonzero=1')), '0',
+     {'VM-ZERO-START': False}),
+    ('pax: the zero scan short of the reach', 'pax', pax(swap(PAX_GREEN, 'stack_kib=1019', 'stack_kib=12')), '0',
+     {'VM-ZERO-START': False}),
+    ('pax: the deep row missing', 'pax', pax(drop(PAX_GREEN, 'VM deepstack')), '0', {'V2': False, 'STACK-DEEP': False}),
     ('linux green', 'linux', '\n'.join(LINUX_GREEN) + '\n', None, {'V1': True}),
     ('linux: a row missing', 'linux', '\n'.join(drop(LINUX_GREEN, 'VM exec image=vp4')) + '\n', None, {'V1': False}),
 ]
@@ -205,6 +286,30 @@ def legs_case(rows, name, want, legs, skip_named):
     return '; '.join(why)
 
 
+# The answers the stack rows compare with Linux's (rows.check_versus): (name, PAX lines, Linux lines, {row: want}).
+# Linux's figures that are not answers (its MemFree, its promise) are printed, never compared.
+STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'VM-ZERO-START')
+VERSUS_CASES = [
+    ('versus: the answers equal', PAX_GREEN, LINUX_GREEN, {r: True for r in STACK_ROWS}),
+    ('versus: Linux named the overflow otherwise', PAX_GREEN, swap(LINUX_GREEN, 'si_code=1 ', 'si_code=2 '),
+     {'STACK-DEEP': False, 'STACK-FAR': True}),
+    ('versus: Linux did not kill the recursing child', PAX_GREEN, swap(LINUX_GREEN, 'dig_status=11', 'dig_status=0'),
+     {'STACK-DEEP': False}),
+    ('versus: Linux wrote a core (the signal is the answer)', PAX_GREEN,
+     swap(LINUX_GREEN, 'dig_status=11', 'dig_status=139'), {'STACK-DEEP': True}),
+    ('versus: Linux answered the touch past the reach', PAX_GREEN, swap(LINUX_GREEN, 'far_status=11', 'far_status=0'),
+     {'STACK-FAR': False}),
+    ('versus: Linux refused the far touch', PAX_GREEN, swap(LINUX_GREEN, 'near_status=0', 'near_status=11'),
+     {'STACK-FAR': False}),
+    ('versus: Linux did not write the tid', PAX_GREEN, swap(LINUX_GREEN, 'settid_ok=1', 'settid_ok=0'),
+     {'STACK-FORK': False}),
+    ('versus: Linux\'s vfork child left no bytes', PAX_GREEN, swap(LINUX_GREEN, 'marks_ok=1', 'marks_ok=0'),
+     {'STACK-VFORK': False}),
+    ('versus: Linux read a byte not zero', PAX_GREEN, swap(LINUX_GREEN, 'stack_nonzero=0', 'stack_nonzero=1'),
+     {'VM-ZERO-START': False}),
+    ('versus: no Linux run to compare', PAX_GREEN, [], {r: False for r in STACK_ROWS}),
+]
+
 # rows.image_cost on the probe's own shapes: (name, ELF bytes, (pages, page tables) or None).
 COST_CASES = [
     ('image cost: the probe as linked (three segments, seven pages)', elf(LOADS['vmprobe']), (7, 1)),
@@ -216,7 +321,7 @@ COST_CASES = [
 
 def main():
     rows = load_rows()
-    total = len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES)
+    total = len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES) + len(VERSUS_CASES) + 1
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
@@ -244,7 +349,8 @@ def main():
     # The printed families: each `~` line names its row and carries both kernels' figures.
     tl = rows.tilde_lines(rows.parse(pax(PAX_GREEN)), rows.parse('\n'.join(LINUX_GREEN)), 'native bios')
     names = {l.split()[0].lstrip('~') for l in tl}
-    wanted = {'VM-FORK-FRAMES', 'VM-EXEC-FRAMES', 'VM-EXEC-FAULTS', 'VM-TOUCH', 'VM-CHURN', 'VM-STACKS'}
+    wanted = {'VM-FORK-FRAMES', 'VM-EXEC-FRAMES', 'VM-EXEC-FAULTS', 'VM-TOUCH', 'VM-CHURN', 'VM-STACKS',
+              'VM-PROMISED', 'STACK-FAULT-COST'}
     if names >= wanted and all(l.startswith('~') for l in tl):
         print('ok the printed families')
         good += 1
@@ -274,6 +380,28 @@ def main():
             good += 1
         else:
             print(f'FAIL {name}: {got}, wanted {want}')
+    for name, pl, ll, want in VERSUS_CASES:
+        versus = getattr(rows, 'check_versus', None)
+        if versus is None:
+            print(f'FAIL {name}: rows.py has no check_versus')
+            continue
+        verdicts = {}
+        for status, row, _msg in versus(rows.parse(pax(pl)), rows.parse('\n'.join(ll)), 'case'):
+            if status in ('PASS', 'FAIL'):
+                verdicts[row] = verdicts.get(row, True) and status == 'PASS'
+        bad = [f'{r} {"PASS" if verdicts.get(r) else "FAIL" if r in verdicts else "absent"}, wanted {"PASS" if w else "FAIL"}'
+               for r, w in want.items() if verdicts.get(r) is not w]
+        if bad:
+            print(f'FAIL {name}: ' + '; '.join(bad))
+        else:
+            print(f'ok {name}')
+            good += 1
+    prom = [l for l in tl if l.startswith('~VM-PROMISED')]
+    if any('image=vmprobe' in l and 'pax=2040' in l for l in prom) and any('deepstack' in l and 'pax=1020' in l for l in prom):
+        print('ok the promise at an exec\'s start and in the handler')
+        good += 1
+    else:
+        print(f'FAIL the promise at an exec\'s start and in the handler: {prom}')
     faults = [l for l in tl if l.startswith('~VM-EXEC-FAULTS')]
     if any('kib=64' in l and 'stack_minflt pax=0 linux=16' in l and 'stack_drop_kib pax=0 linux=64' in l for l in faults):
         print('ok the stack faults at 64 KiB, both kernels')
