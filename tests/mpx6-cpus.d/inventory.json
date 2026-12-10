@@ -2531,61 +2531,75 @@
     "kernel/tlb/tlb.lu",
     103,
     "<module>",
-    "var busy_cyc: u64 = 0"
+    "var n_flushes: u64 = 0"
   ],
   [
     "global",
     "kernel/tlb/tlb.lu",
     104,
     "<module>",
+    "var n_flush_pages: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/tlb/tlb.lu",
+    110,
+    "<module>",
+    "var busy_cyc: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/tlb/tlb.lu",
+    111,
+    "<module>",
     "var busy_cpu: u64 = 0"
   ],
   [
     "global",
     "kernel/tlb/tlb.lu",
-    105,
+    112,
     "<module>",
     "var busy_seq: u64 = 0"
   ],
   [
     "global",
     "kernel/tlb/tlb.lu",
-    106,
+    113,
     "<module>",
     "var said_seq: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/tlb/tlb.lu",
-    174,
+    191,
     "batch_begin",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/tlb/tlb.lu",
-    255,
+    326,
     "lock",
     "let saved = sync.irq_save()"
   ],
   [
     "tlb",
     "kernel/tlbmail/tlbmail.lu",
-    42,
+    43,
     "complete",
     "unsafe { pax_invlpg(percpu.get(me, percpu.TLB_VA)) }"
   ],
   [
     "tlb",
     "kernel/tlbmail/tlbmail.lu",
-    60,
+    62,
     "drop_range",
     "unsafe { pax_set_cr3(pax_cr3()) }"
   ],
   [
     "tlb",
     "kernel/tlbmail/tlbmail.lu",
-    65,
+    68,
     "drop_range",
     "unsafe { pax_invlpg(first + k * PAGE) }"
   ],

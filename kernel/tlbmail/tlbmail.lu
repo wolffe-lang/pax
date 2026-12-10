@@ -16,6 +16,7 @@ const RANGE: u64 = 5
 const PAGE: u64 = 4096
 const BATCH_CHUNK: u64 = 256
 const KERNEL_HALF: u64 = 0xffff800000000000
+const CR3_ADDR: u64 = 0x000ffffffffff000 // CR3's PML4 frame (bits 51:12)
 
 /// The unanswered encoded request, or zero. STOP is handled before any
 /// optional test operation; all accesses refer only to this processor.
@@ -41,7 +42,7 @@ pub fn complete(r: u64) {
         // # Safety: cpu.S's INVLPG; it only drops TLB entries.
         unsafe { pax_invlpg(percpu.get(me, percpu.TLB_VA)) }
     } else if r & 0xff == RANGE {
-        drop_range(percpu.get(me, percpu.TLB_VA))
+        let _reloaded = drop_range(percpu.get(me, percpu.TLB_VA))
     }
     percpu.put(me, percpu.TLB, percpu.get(me, percpu.TLB) + 1)
     percpu.put(me, percpu.TLB_ACK, g)
@@ -49,7 +50,8 @@ pub fn complete(r: u64) {
 
 /// A range word carries its page count minus one in the aligned address's
 /// low twelve bits. User entries are non-global; kernel entries may be global.
-fn drop_range(word: u64) {
+/// True when CR3 was reloaded, false when each page was INVLPGed.
+fn drop_range(word: u64) -> bool {
     let first = word & !(PAGE - 1)
     let n = (word & PAGE - 1) + 1
     if n > BATCH_CHUNK || first > 0xffffffffffffffff - (n - 1) * PAGE {
@@ -58,14 +60,27 @@ fn drop_range(word: u64) {
     if n > 32 && first < KERNEL_HALF {
         // # Safety: cpu.S, reload the current CR3, dropping non-global entries.
         unsafe { pax_set_cr3(pax_cr3()) }
-    } else {
-        var k: u64 = 0
-        while k < n {
-            // # Safety: the checked range, one page's translation at a time.
-            unsafe { pax_invlpg(first + k * PAGE) }
-            k += 1
-        }
+        return true
     }
+    var k: u64 = 0
+    while k < n {
+        // # Safety: the checked range, one page's translation at a time.
+        unsafe { pax_invlpg(first + k * PAGE) }
+        k += 1
+    }
+    false
+}
+
+/// pax#722: a range word's pages dropped on this processor alone, when its CR3
+/// holds the space at `pml4` (kernel/tlb's deferred local flush, at a chunk's
+/// flush point), by `drop_range`'s rule: 0 when the space is not live here, 1
+/// when CR3 was reloaded, 2 when each page was INVLPGed.
+pub fn drop_here(pml4: u64, word: u64) -> u64 {
+    // # Safety: cpu.S's MOV from CR3; reads nothing else.
+    if unsafe { pax_cr3() } & CR3_ADDR != pml4 {
+        return 0
+    }
+    if drop_range(word) { 1 } else { 2 }
 }
 
 /// STOP answered: this processor gives the kernel lock back if it holds it
