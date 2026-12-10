@@ -7,15 +7,21 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
-- **A suite for how much a new program may be given** (`tests/mpx3-args`, pax#718). Two programs run on PAX and on
-  the host's Linux at one absolute path and the same 1 MiB stack limit: a freestanding probe (`user/elf/argprobe.c`,
-  no C library, so every answer is the kernel's) that finds the most argument and environment bytes and strings
-  `execve` takes in argv, in envp, through a long path and through both `#!` shapes, the answer one byte or one string
-  past each, and what it does at a page's edge; and `user/elf/argmax-libc.c`, the ARG_MAX the C library reports.
-  Every program started checks every byte it was given against a hash. The suite gates that PAX answers every row as
-  Linux does and that the reported ARG_MAX is what `execve` takes. Measured on Linux 7.2: a vector is taken when its
-  strings with their NULs, eight bytes a pointer and the path given to `execve` with its NUL come to at most a quarter
-  of the stack limit (262,144 bytes at 1 MiB), each string at most 131,072 bytes with its NUL.
+- **execve takes what Linux takes** (pax#718). A new program may be given as much as Linux gives it at the same stack
+  limit: its strings with their NULs, eight bytes for each pointer the caller passed and the filename with its NUL, at
+  most a quarter of the stack limit (262,144 bytes at PAX's 1 MiB; never under 131,072, never over 6,291,456), each
+  string at most 131,072 bytes with its NUL, with no count limit but that total; through a `#!` line the rewritten
+  strings at the caller's pointer count and the filename once more. That is the number a C library's
+  `sysconf(_SC_ARG_MAX)` already reported; until now PAX took a quarter of it (65,536 bytes, 4,096 strings a vector), so
+  `xargs` and `find -exec … +` built lines PAX refused. One difference, on purpose: below a 256 KiB stack, which PAX
+  does not offer, Linux takes a vector its stack cannot hold and the program dies after exec, and PAX refuses it at the
+  call. The strings go straight from the caller's memory into frames this processor's exec context owns, a page's part
+  at a time (`pax_scan_nul` finds the NUL, one copy moves it), and only the frames the bytes reach are taken: two for a
+  small exec where seventeen were. `tests/mpx3-args` runs a freestanding probe (`user/elf/argprobe.c`, no C library)
+  and `user/elf/argmax-libc.c` on PAX and on the host's Linux at one absolute path and a 1 MiB stack limit and holds
+  every answer equal: the most argv, envp, a long path and both `#!` shapes take, one byte or one string past each, a
+  string at a page's edge, and the C library's ARG_MAX; every program started checks every byte it was given against
+  a hash. tests/mpx6-smp's exec census and rows read the new shape.
 
 - **A Launchpad outage no longer turns the disk suites red** (pax#699). The fdisk and libfdisk1 that
   `user/disktools.pin` names have left archive.ubuntu.com's pool, so every job that ran `tools/disktools` fetched
