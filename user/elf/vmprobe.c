@@ -26,6 +26,7 @@
  *   vmprobe forkstack PATH       a fresh image forking with a few stack pages used: what a fork copies of the stack,
  *                                what it promises, CLONE_CHILD_SETTID into a stack page not yet touched
  *   vmprobe vforkstack PATH      a fresh image's vfork-style child using 16 pages of its parent's stack
+ *   vmprobe remapstack PATH      a fresh image's three mremaps of its own stack range, none allowed to move it
  *   vmprobe zero                 every byte of the stack below the frame and of an unwritten bss buffer read as 0
  *   vmprobe commit PATH          (PAX only) the stack's promise against memory filled to the floor (tests/mpx6-vm's
  *                                own boot): an exec refused at the call, a child whose every stack touch succeeds
@@ -72,7 +73,7 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MPROTECT = 10, S_MUNMAP = 11,
        S_RT_SIGACTION = 13, S_PIPE = 22, S_GETPID = 39, S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61,
        S_UNAME = 63, S_GETRUSAGE = 98, S_SIGALTSTACK = 131, S_PRCTL = 157, S_EXIT_GROUP = 231, S_PRLIMIT64 = 302,
-       S_NANOSLEEP = 35, S_KILL = 62, S_GETPPID = 110, S_PIPE2 = 293 };
+       S_NANOSLEEP = 35, S_KILL = 62, S_GETPPID = 110, S_PIPE2 = 293, S_MREMAP = 25 };
 enum { PROT_NONE = 0, PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
 #define CLONE_VM 0x100UL
 #define CLONE_VFORK 0x4000UL
@@ -680,6 +681,40 @@ static int mode_vforkstack(i64 fd) {
     return 0;
 }
 
+/* Three mremaps of this image's own stack range, none with MREMAP_MAYMOVE: the reach's lowest page (never touched)
+ * grown in place to two pages, its lowest two pages shrunk to one, the deepest page sink touched grown in place; their
+ * answers, and what MemFree and the promise moved across the three. None moves a page the frames use, and none applies
+ * on Linux either (the untouched pages lie outside its stack's mapping; the touched page has no room to grow). */
+static int mode_remapstack(i64 fd) {
+    sink(2);
+    u64 low = stack_top - REACH, touched = dlow & ~4095UL;
+    i64 a0, m0 = mem2(&a0);
+    i64 lg = SYS(S_MREMAP, low, 4096, 8192);
+    i64 ls = SYS(S_MREMAP, low, 8192, 4096);
+    i64 tg = SYS(S_MREMAP, touched, 4096, 8192);
+    i64 a1, m1 = mem2(&a1);
+    i64 rep[5] = {lg, ls, tg, m0 - m1, (m0 - a0) - (m1 - a1)};
+    SYS(S_WRITE, fd, rep, sizeof rep);
+    return 0;
+}
+
+static void row_remapstack(const char *path) {
+    int pfd[2];
+    begin("remapstack");
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    char fds[24];
+    decimal(fds, (u64)pfd[1]);
+    char *av[] = {(char *)path, "remapstack", fds, 0};
+    int st = spawn(path, av);
+    i64 r[5] = {1, 1, 1, -1, -1};
+    if (st == 0) SYS(S_READ, pfd[0], r, sizeof r);
+    kv("low_grow", r[0]); kv("low_shrink", r[1]); kv("touched_grow", r[2]); kv("mdrop_kib", r[3]); kv("qdrop_kib", r[4]);
+    kv("p_wait", st);
+    end();
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    SYS(S_CLOSE, pfd[1], 0, 0);
+}
+
 static void row_vforkstack(const char *path) {
     int pfd[2];
     begin("vforkstack");
@@ -888,6 +923,7 @@ static int run(int argc, char **argv) {
     if (same(w, "far") && argc > 3) return mode_far((i64)atou(argv[2]), atou(argv[3]));
     if (same(w, "forkstack") && argc == 3 && digits(argv[2])) return mode_forkstack((i64)atou(argv[2]));
     if (same(w, "vforkstack") && argc == 3 && digits(argv[2])) return mode_vforkstack((i64)atou(argv[2]));
+    if (same(w, "remapstack") && argc == 3 && digits(argv[2])) return mode_remapstack((i64)atou(argv[2]));
     if (same(w, "await") && argc > 3) return mode_await((i64)atou(argv[2]), (i64)atou(argv[3]));
     if (same(w, "base")) { row_base(); return 0; }
     if (same(w, "touch") && argc > 2) { row_touch(atou(argv[2]), argc > 3 && same(argv[3], "nores")); return 0; }
@@ -900,9 +936,11 @@ static int run(int argc, char **argv) {
     if (same(w, "farstack") && argc > 2) { row_farstack(argv[2]); return 0; }
     if (same(w, "forkstack") && argc == 3) { row_forkstack(argv[2]); return 0; }
     if (same(w, "vforkstack") && argc == 3) { row_vforkstack(argv[2]); return 0; }
+    if (same(w, "remapstack") && argc == 3) { row_remapstack(argv[2]); return 0; }
     if (same(w, "commit") && argc > 2) { row_commit(argv[2]); return 0; }
     say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | faults PATH KIB N | churn KIB N | "
-        "stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | zero | commit PATH | nop\n");
+        "stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | remapstack PATH | zero | "
+        "commit PATH | nop\n");
     return 2;
 }
 
