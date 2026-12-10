@@ -5,11 +5,14 @@ rows it must pass and the rows it must fail by name. No QEMU, no kernel: the par
   python3 -I tests/mpx6-vm.d/rows-selftest.py
 
 Every case prints `ok <case>` or `FAIL <case>: <why>`; the last line is `rows-selftest: N of M`, and the exit
-status is 0 only when every case held.
+status is 0 only when every case held. The last cases build the front's output tree and read it through rows.run: a
+leg with neither a transcript nor the front's skip marker did not run, and fails V2; so does a run in which no PAX leg
+was read at all.
 """
 import importlib.util
 import pathlib
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -107,9 +110,45 @@ CASES = [
 ]
 
 
+# The legs as the front leaves them: IMAGES/TIER/vm-LEG.serial.log with .rc beside it, or vm-LEG.skip (its reason)
+# for a leg the front did not boot (UEFI with no OVMF). (name, the rows that must FAIL, {leg: ran|skipped|absent},
+# whether a SKIP V2 line must name the reason)
+LEGS_CASES = [
+    ('both legs ran', set(), {'bios': 'ran', 'uefi': 'ran'}, False),
+    ('a leg with no transcript and no skip', {'V2'}, {'bios': 'ran', 'uefi': 'absent'}, False),
+    ('a leg the front skipped', set(), {'bios': 'ran', 'uefi': 'skipped'}, True),
+    ('every leg skipped: no PAX leg read', {'V2'}, {'bios': 'skipped', 'uefi': 'skipped'}, False),
+]
+
+
+def legs_case(rows, name, want, legs, skip_named):
+    run = getattr(rows, 'run', None)
+    if run is None:
+        return f'rows.py has no run(IMAGES, TIERS, LEGS)'
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        (d / 'linux-before.txt').write_text('\n'.join(LINUX_GREEN) + '\n')
+        (d / 'linux-after.txt').write_text('\n'.join(LINUX_GREEN) + '\n')
+        (d / 'native').mkdir()
+        for leg, how in legs.items():
+            if how == 'ran':
+                (d / 'native' / f'vm-{leg}.serial.log').write_text(pax(PAX_GREEN))
+                (d / 'native' / f'vm-{leg}.serial.log.rc').write_text('0\n')
+            elif how == 'skipped':
+                (d / 'native' / f'vm-{leg}.skip').write_text('no OVMF\n')
+        results = run(d, ['native'], list(legs))
+    failed = {row for status, row, _m in results if status == 'FAIL'}
+    why = []
+    if failed != want:
+        why.append(f'FAIL rows {sorted(failed)}, wanted {sorted(want)}')
+    if skip_named and not any(s == 'SKIP' and row == 'V2' and 'no OVMF' in m for s, row, m in results):
+        why.append('no SKIP V2 line naming the reason')
+    return '; '.join(why)
+
+
 def main():
     rows = load_rows()
-    total = len(CASES) + 2
+    total = len(CASES) + 2 + len(LEGS_CASES)
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
@@ -143,6 +182,13 @@ def main():
         good += 1
     else:
         print(f'FAIL the fork figures at 64 MiB: {fork}')
+    for name, want, legs, skip_named in LEGS_CASES:
+        why = legs_case(rows, name, want, legs, skip_named)
+        if why:
+            print(f'FAIL {name}: {why}')
+        else:
+            print(f'ok {name}')
+            good += 1
     print(f'rows-selftest: {good} of {total}')
     return 0 if good == total else 1
 
