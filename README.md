@@ -1094,6 +1094,10 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   build's inlining).
 - The `full-matrix` label runs every suite on the merge leg (`tier full`); the nightly and a dispatch run every suite on
   every compiler and firmware leg (`tier all`). Merging needs a green `tier full` or `tier all` run at the head.
+- A dispatch repeats no run at its commit: where another run of the workflow tested the same tree with a tier that
+  covers the one asked (`all` covers `all` and `full`), green or still going, the dispatch plans `noop` and names that
+  run (`tools/ci-covered --dispatch`). A run that failed, was cancelled or timed out never counts, so a dispatch after
+  an Actions incident runs in full; a dispatch naming suites, or with `-f force=true`, plans as asked.
 - Merges are fast-forwards, so a push to trunk runs nothing after a green `tier all` at its head and every leg
   otherwise, a green `tier full` included: twelve suites boot the native leg in a step of their own beside the
   plan's legs, so the legs a `tier full` run did not run cannot run alone, and the planner refuses any plan that
