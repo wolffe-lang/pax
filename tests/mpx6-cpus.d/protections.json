@@ -1080,13 +1080,13 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/tlb/tlb.lu:191",
+    "site": "kernel/tlb/tlb.lu:195",
     "function": "batch_begin",
     "protection": "one processor-local bounded batch: PTE invalidations and retained frames, through the final shootdown answer",
     "needed": "kernel lock or space mm word first; disable local scheduling for the whole batch, answer mailboxes, free only after every target answers, and restore the original flags at the end"
   },
   {
-    "site": "kernel/tlb/tlb.lu:326",
+    "site": "kernel/tlb/tlb.lu:358",
     "function": "lock",
     "protection": "a space's mm word or the shootdown's word taken (a shootdown request takes the latter, its asker holding the kernel lock or the space's mm word, checked by name): interrupts off from the first try to the unlock, the spin answering this processor's mailbox on every turn",
     "needed": "none beyond it: no tick may switch this processor to another thread with a request out or a word held; a holder of either word may wait for this processor's answer, which the spin gives; unlock restores the saved RFLAGS"
