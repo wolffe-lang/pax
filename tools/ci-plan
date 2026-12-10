@@ -4,12 +4,13 @@
     tools/ci-plan [--event E] [--action A] [--label L] [--labels L1,L2]
                   [--base SHA --head SHA | --paths-from FILE]
                   [--tier all|full|pr] [--suites "S..."] [--covered all|full|none]
+                  [--dispatch-covered all|full|none --dispatch-covered-by URL] [--force true|false]
                   [--schedule CRON]
                   [--github-output FILE] [--json]
 
 Every option also reads an environment variable of its name in capitals
 (EVENT, ACTION, LABEL, LABELS, BASE, HEAD, IN_TIER, IN_SUITES, COVERED,
-SCHEDULE), which is
+DISPATCH_COVERED, DISPATCH_COVERED_BY, IN_FORCE, SCHEDULE), which is
 how the workflow's `plan` job passes the event in.
 
 THE TIERS. A suite is a job of .github/workflows/ci.yml (proof, mkw,
@@ -59,7 +60,11 @@ release) on one firmware (BIOS, UEFI); every leg is four.
         unless it says full or pr). Never `full` or `all`, whatever it
         names: a green `tier full` says every suite ran.
   noop  a pull request's `labeled` event for a label other than
-        `full-matrix`: nothing runs. Also the `full-matrix` label's own
+        `full-matrix`: nothing runs. Also a dispatch (no suites named,
+        no `-f force=true`) at a commit where another run of this
+        workflow tested the same tree with a tier that covers the one
+        asked, green or still going (tools/ci-covered --dispatch, its
+        --dispatch-covered; the plan names that run). Also the `full-matrix` label's own
         event at a head whose paths choose every suite or a FULL path:
         the push's run at that head is already the full (or all) run,
         and a second one would repeat it.
@@ -126,6 +131,8 @@ PR_LEGS = "--tier native --firmware bios"
 MERGE_LEGS = "--tier native --firmware bios"
 LEGS = {"all": "", "full": MERGE_LEGS, "pr": PR_LEGS}
 COVERED = ("all", "full", "none")
+# What another run's tier covers when a dispatch asks (tools/ci-covered --dispatch): pr is never covered.
+DISPATCH_COVERS = {"all": ("all", "full"), "full": ("full",)}
 # The KVM split: these suites open /dev/kvm when the plan says kvm=yes
 # (tests/ci-plan P10 holds ci.yml's steps to this list). Under 10 % of a
 # tier full run saved, or a KVM job red on the runner rather than on PAX,
@@ -387,6 +394,14 @@ def plan(a):
         if asked:
             log.append("dispatch naming %s: partial, the %s tier's legs ('%s')" % (" ".join(asked), tier, LEGS[tier]))
             return result("partial", set(asked), LEGS[tier])
+        dc, by = a.dispatch_covered or "none", a.dispatch_covered_by or "(no address)"
+        if tier in DISPATCH_COVERS.get(dc, ()):
+            if (a.force or "false") == "true":
+                log.append("dispatch with force=true: tier %s as asked; set aside %s, which tested this tree with tier %s"
+                           % (tier, by, dc))
+            else:
+                log.append("dispatch: %s already tested this tree with tier %s, which covers %s: noop" % (by, dc, tier))
+                return result("noop", set(), PR_LEGS)
         log.append("dispatch: tier %s, every suite" % tier)
         return result(tier, set(suites), LEGS[tier])
     if ev == "push":
@@ -531,6 +546,9 @@ def main():
     ap.add_argument("--tier", default=env("IN_TIER") or None)
     ap.add_argument("--suites", default=env("IN_SUITES"))
     ap.add_argument("--covered", default=env("COVERED") or None)
+    ap.add_argument("--dispatch-covered", default=env("DISPATCH_COVERED") or None)
+    ap.add_argument("--dispatch-covered-by", default=env("DISPATCH_COVERED_BY") or None)
+    ap.add_argument("--force", default=env("IN_FORCE") or None)
     ap.add_argument("--schedule", default=env("SCHEDULE") or None)
     ap.add_argument("--accel", default=env("IN_ACCEL") or None)
     ap.add_argument("--github-output")
@@ -538,6 +556,10 @@ def main():
     a = ap.parse_args()
     if a.covered is not None and a.covered not in COVERED:
         die("--covered takes all, full or none")
+    if a.dispatch_covered is not None and a.dispatch_covered not in COVERED:
+        die("--dispatch-covered takes all, full or none")
+    if a.force is not None and a.force not in ("true", "false"):
+        die("--force takes true or false")
     if a.accel is not None and a.accel not in ACCELS:
         die("--accel takes kvm or tcg")
     r = plan(a)
