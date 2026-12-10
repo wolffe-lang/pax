@@ -109,7 +109,7 @@ def dispatch_cover(repo, sha, this_run, tree, asked):
         rid = str(run.get("id"))
         if rid == str(this_run) or run.get("head_sha") != sha:
             continue
-        going = run.get("status") in ("in_progress",)
+        going = False
         green_run = run.get("status") == "completed" and run.get("conclusion") == "success"
         if not (going or green_run):
             continue
