@@ -146,6 +146,19 @@ CASES = [
      '0', {'E2': True, 'E-ZERO-REUSE': False, 'E-EXACT': True}),
     ('pax: the sweep short of twice MemFree', 'pax', pax(swap(G, 'swept_mib=3036', 'swept_mib=2000')), '0',
      {'E-ZERO-REUSE': False}),
+    # The zero row as the probe printed it at pax#722's C1 head (the first boot of it): every byte zero, the sweep
+    # 1.8 MiB short of twice MemFree because the probe floored MemFree to whole MiB before doubling it. Red for the
+    # sweep alone, and the same line 4 MiB further green: the row is right, the probe was short.
+    ('pax: the probe\'s first boot, every byte zero and the sweep floored short of twice MemFree', 'pax',
+     pax(swap(G, 'memfree_kib=1554296 swept_mib=3036', 'memfree_kib=1555372 swept_mib=3036')), '0',
+     {'E-ZERO-REUSE': (False, '3036 MiB swept', 'not zero')}),
+    ('pax: the same MemFree, swept 3040 MiB', 'pax',
+     pax(swap(G, 'memfree_kib=1554296 swept_mib=3036', 'memfree_kib=1555372 swept_mib=3040')), '0',
+     {'E-ZERO-REUSE': True}),
+    ('pax: the same boot with the zeroing short, red for both', 'pax',
+     pax(swap(swap(G, 'memfree_kib=1554296 swept_mib=3036', 'memfree_kib=1555372 swept_mib=3036'),
+              'nonzero_bytes=0 nonzero_pages=0 first_bad=-1', 'nonzero_bytes=8192 nonzero_pages=1024 first_bad=4088')),
+     '0', {'E-ZERO-REUSE': (False, '8192 bytes not zero in 1024 pages', None)}),
     ('pax: fewer pages read', 'pax', pax(swap(G, 'checked_pages=1024', 'checked_pages=768')), '0',
      {'E-ZERO-REUSE': False}),
     ('linux green', 'linux', linux(LG), None, {'E1': True}),
@@ -154,9 +167,43 @@ CASES = [
 ]
 
 
+def sweep_short():
+    """None when user/elf/eager.c's zero sweep reaches twice MemFree (or ZERO_CAP_MIB) for every MemFree tried, else
+    why not. The target expression is read from the source and evaluated over integers only: names `fr`, numbers,
+    + - * >> and brackets (the `(u64)` casts dropped); anything else is a refusal, never an evaluation."""
+    import ast
+    import re
+    src = (HERE.parent.parent / 'user/elf/eager.c').read_text()
+    m = re.search(r'u64 want = fr > 0 \? (.+?) : 0,', src)
+    chunk = re.search(r'#define ZERO_CHUNK \((\d+)UL << 20\)', src)
+    cap = re.search(r'#define ZERO_CAP_MIB (\d+)UL', src)
+    if not (m and chunk and cap):
+        return 'the sweep target, ZERO_CHUNK or ZERO_CAP_MIB is not where the selftest reads it'
+    expr = m.group(1).replace('(u64)', '')
+    try:
+        tree = ast.parse(expr, mode='eval')
+    except SyntaxError:
+        return f'the sweep target {expr!r} does not read as integer arithmetic'
+    ok = (ast.Expression, ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.RShift, ast.Name, ast.Load, ast.Constant)
+    if not all(isinstance(n, ok) for n in ast.walk(tree)) or \
+            any(isinstance(n, ast.Name) and n.id != 'fr' for n in ast.walk(tree)) or \
+            any(isinstance(n, ast.Constant) and not isinstance(n.value, int) for n in ast.walk(tree)):
+        return f'the sweep target {expr!r} is more than integer arithmetic on fr'
+    code = compile(tree, 'sweep', 'eval')
+    step, top = int(chunk.group(1)), int(cap.group(1))
+    for fr in (1555372, 1, 1023, 1024, 1025, 1048576, 1554296, 1555404, 2097151, 2097152, 4000000):
+        want = min(eval(code, {'__builtins__': {}}, {'fr': fr}), top)
+        swept = 0
+        while swept < want:
+            swept += step
+        if not (swept * 1024 >= 2 * fr or swept >= top):
+            return f'MemFree {fr} KiB: the probe sweeps {swept} MiB, short of twice MemFree ({2 * fr} KiB)'
+    return None
+
+
 def main():
     rows = load_rows()
-    total = len(CASES) + 3
+    total = len(CASES) + 4
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-eager.d/rows.py is not there (the rows are not written yet)')
@@ -168,8 +215,19 @@ def main():
         for status, row, _msg in got:
             if status in ('PASS', 'FAIL'):
                 verdicts[row] = verdicts.get(row, True) and status == 'PASS'
-        bad = [f'{r} {"PASS" if verdicts.get(r) else "FAIL" if r in verdicts else "absent"}, wanted {"PASS" if w else "FAIL"}'
-               for r, w in want.items() if verdicts.get(r) is not w]
+        texts = {}
+        for status, row, msg in got:
+            texts[row] = texts.get(row, '') + ' ' + msg
+        bad = []
+        for r, w in want.items():
+            w, must, mustnot = w if isinstance(w, tuple) else (w, None, None)
+            if verdicts.get(r) is not w:
+                bad.append(f'{r} {"PASS" if verdicts.get(r) else "FAIL" if r in verdicts else "absent"}, wanted '
+                           f'{"PASS" if w else "FAIL"}')
+            elif must and must not in texts.get(r, ''):
+                bad.append(f'{r} does not say {must!r}')
+            elif mustnot and mustnot in texts.get(r, ''):
+                bad.append(f'{r} says {mustnot!r}')
         if bad:
             print(f'FAIL {name}: ' + '; '.join(bad))
         else:
@@ -196,6 +254,14 @@ def main():
         good += 1
     else:
         print(f'FAIL the unmap walks summed by kind: {walk}')
+    # The probe's sweep target, read from its source (it runs only inside PAX): whatever MemFree reads, the 4 MiB
+    # chunks it sweeps reach twice MemFree, or the cap. Its first form floored MemFree to whole MiB first.
+    why = sweep_short()
+    if why:
+        print(f'FAIL the probe sweeps twice MemFree: {why}')
+    else:
+        print('ok the probe sweeps twice MemFree')
+        good += 1
     print(f'rows-selftest: {good} of {total}')
     return 0 if good == total else 1
 
