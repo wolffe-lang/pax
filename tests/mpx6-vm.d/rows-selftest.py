@@ -338,6 +338,24 @@ COMMIT_CASES = [
     ('commit: the boot not halted', pax(COMMIT_GREEN), '1', {'V2': False}),
 ]
 
+# A commit boot cut short says why by name (rows.check_commit with qemu-halt's reason): (name, transcript, rc, the
+# reason qemu-halt gave or None, the row, the words its FAIL line must carry). The probe says each step where memory
+# is still free (`vmprobe: commit step N: ...`), and its watchdog says when it ended the row.
+STEPS = ['vmprobe: commit step 1: eager maps to under 1 MiB available, then an exec',
+         'vmprobe: commit step 2: a child exec\'d to wait', 'vmprobe: commit step 3: eager maps to the floor']
+HUNG = 'qemu-halt: NOT HALTED: no line matching /halt|PANIC .*/ within 600s'
+COMMIT_NAMED = [
+    ('commit named: the boot did not halt in its time', pax(COMMIT_GREEN[:1] + STEPS, tail=[]), '1', HUNG, 'V2',
+     ['within 600s']),
+    ('commit named: the row cut short at the floor, the boot hung', pax(COMMIT_GREEN[:1] + STEPS, tail=[]), '1', HUNG,
+     'STACK-COMMIT', ['step 3', 'within 600s']),
+    ('commit named: the watchdog ended the row', pax(COMMIT_GREEN[:1] + STEPS + [
+        'vmprobe: commit: the watchdog ended the row: it had not ended within its limit'] + COMMIT_GREEN[2:]), '0', None,
+     'STACK-COMMIT', ['step 3', 'watchdog']),
+    ('commit named: the probe killed before its first step', pax(COMMIT_GREEN[:1] + COMMIT_GREEN[2:]), '0', None,
+     'STACK-COMMIT', ['no step']),
+]
+
 # The answers the stack rows compare with Linux's (rows.check_versus): (name, PAX lines, Linux lines, {row: want}).
 # Linux's figures that are not answers (its MemFree, its promise) are printed, never compared.
 STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'VM-ZERO-START')
@@ -373,7 +391,8 @@ COST_CASES = [
 
 def main():
     rows = load_rows()
-    total = len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES) + len(VERSUS_CASES) + 1 + len(COMMIT_CASES)
+    total = (len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES) + len(VERSUS_CASES) + 1 + len(COMMIT_CASES)
+             + len(COMMIT_NAMED))
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
@@ -464,6 +483,19 @@ def main():
         else:
             print(f'ok {name}')
             good += 1
+    for name, text, rc, why, row, words in COMMIT_NAMED:
+        commit = getattr(rows, 'check_commit', None)
+        try:
+            got = commit(text, rc, 'case', why) if commit else []
+        except TypeError as e:
+            print(f'FAIL {name}: rows.check_commit takes no reason ({e})')
+            continue
+        lines = [m for st_, r, m in got if st_ == 'FAIL' and r == row]
+        if len(lines) == 1 and all(w in lines[0] for w in words):
+            print(f'ok {name}')
+            good += 1
+        else:
+            print(f'FAIL {name}: {row} FAIL lines {lines}, each of {words} wanted in one')
     prom = [l for l in tl if l.startswith('~VM-PROMISED')]
     if any('image=vmprobe' in l and 'pax=2040' in l for l in prom) and any('deepstack' in l and 'pax=1020' in l for l in prom):
         print('ok the promise at an exec\'s start and in the handler')
