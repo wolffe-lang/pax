@@ -1657,6 +1657,14 @@ case('ledger at 2 under TCG, pax#722\'s head: MM-KLOCK-USE printed, not gated',
      (READS / 'eager-smp2.log').read_text(), LG2, REAL2, set(), meta=TCG,
      says=r'^PASS MM-KLOCK-USE smp=2 ledger: the kernel lock held 14\.3 us a loop round .*\(29 us at most at 2; timed '
           r'bounds printed, not gated: tcg\)')
+# getpid-spin-smp2.log: the same head with getpid's branch of the dispatch waiting 3 us on the clock inside its hold of
+# the kernel lock (a plant). The HPET read under KVM makes each wait about 16 us, so each of the round's eight getpid
+# calls holds the lock 16.8 us: 146.2 us a round, red; the share 0.88 is red under the old bound too.
+case('ledger at 2, pax#722\'s head with getpid holding the lock 16.8 us (146.2 us a round): MM-KLOCK-USE red',
+     (READS / 'getpid-spin-smp2.log').read_text(), LG2, REAL2 - {'MM-KLOCK-USE'}, {'MM-KLOCK-USE'},
+     why=r"^FAIL MM-KLOCK-USE smp=2 ledger: the kernel lock held 146\.2 us a loop round at the kernel's 3\.610 GHz "
+         r"\(2649\.7 ms of holds less the known hold's 60\.8 ms, over 17708 rounds\) \(29 us at most at 2\); the share "
+         r"of the 3018 ms window 0\.88, printed$")
 case('ledger: munmap holds half the kernel lock, no getpid to count its calls by: MM-MUNMAP-HOLD red; MM-OFF-KLOCK '
      'printed as a miss', ledger_text(4, snaps=[x.replace('key sys:1 ', 'key sys:11 ') for x in ledger_snaps(4)]), LG4,
      LEDGER3, {'MM-MUNMAP-HOLD'}, why=r'MM-MUNMAP-HOLD .*no getpid \(sys:39\) holds in the window to count munmap',

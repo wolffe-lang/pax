@@ -1,0 +1,182 @@
+PAX: the console
+kernel: 3b8229d2a4ce7e70682b443c34f1fd2958884036 sha256 15613db3e900700107d706f8edb035986ec08afaf61ad74c094f026aba046b17, 4430536 bytes
+paging: limine cr3 0x000000001ff98000, pax cr3 0x0000000000108000, 13 table frames
+screen: off, no framebuffer
+initramfs: module 0xffff80001f356000, 136412 bytes, 4 entries
+initramfs: dir 0 bin
+initramfs: file 135784 bin/smpprobe
+initramfs: dir 0 etc
+initramfs: file 21 etc/pax-run
+firmware: bios
+memory: 19 entries, total 805266432 bytes, usable 522493952, largest unmapped hole 2415919104
+acpi: RSDT OEM BOCHS  length 56
+acpi: FACP OEM BOCHS  length 244
+acpi: SCI 9 PM timer 0x0000000000000608 mask 0x0000000000ffffff PM1a 0x0000000000000604 PM1b 0x0000000000000000
+acpi: APIC OEM BOCHS  length 128
+acpi: LAPIC id 0 flags 0x0000000000000001
+acpi: LAPIC id 1 flags 0x0000000000000001
+acpi: IOAPIC id 0 address 0x00000000fec00000 GSI 0
+acpi: ISO bus 0 IRQ 0 GSI 2 flags 0x0000000000000000
+acpi: ISO bus 0 IRQ 5 GSI 5 flags 0x000000000000000d
+acpi: ISO bus 0 IRQ 9 GSI 9 flags 0x000000000000000d
+acpi: ISO bus 0 IRQ 10 GSI 10 flags 0x000000000000000d
+acpi: ISO bus 0 IRQ 11 GSI 11 flags 0x000000000000000d
+acpi: NMI UID 255 LINT 1 flags 0x0000000000000000
+acpi: HPET OEM BOCHS  length 56
+acpi: HPET address 0x00000000fed00000
+acpi: MCFG OEM BOCHS  length 60
+acpi: MCFG base 0x00000000b0000000 segment 0 buses 0..255
+acpi: WAET OEM BOCHS  length 40
+acpi: DSDT OEM BOCHS  length 8360
+processors: available 2, active 1; source ACPI MADT
+clock: HPET 10000000 fs/tick, checked against the PM timer
+timer: LAPIC calibrated by HPET divide16 62499968 Hz, tick 100 Hz vector 32; PIT IRQ masked
+fpu: xsave 1, xcr0 0x0000000000000007, area 832 bytes, cr0.em 0, cr0.ts 0, cr4.osfxsr 1, cr4.osxsave 1
+trace-layout: Thread=512 thread-capacity=512 TraceState=232 trace-capacity=256 slots=1024
+sched: parked spaces: 2 held parked at once, 0 left once let go
+testwords: the kernel lock's ledger (a test kernel): /proc/pax-klock
+testwords: pax.klockhold=20 (a test kernel): CPU 0's tick holds the kernel lock that long once a second, keyed test
+testwords: pax.smpdebug (a test kernel): lock-ranks checked
+sched: main 0, idle 1, 1024 slots, stacks 16 KiB above a 48 KiB guard from 0xffffd00000000000, quantum 2 ticks
+user: syscall star 0x0013000800000000 lstar 0xffffffff80001afc fmask 0x0000000000044700, efer.sce 1, smep 1, smap 1
+user: quiet (the kernel command line): no exec, exit, -ENOSYS, write -EBADF or -EFAULT, or frames line for a program
+cpus: application processors idle 1 of 1 in 0 ms, 84 KiB each (96 KiB with their tables); 2 processors run threads
+cpus: private state checked: 2 processors, no record, GDT, TSS or stack shared
+console: com1 irq 4 vector 36, i8042 0x61 -> 0x61 irq 1 vector 33, 8259 master mask 0xed; iflag 0x100 oflag 0x05 cflag 0xbf lflag 0x8a3b
+net: no device (nonet); loopback only
+ip: 10.0.2.15 netmask 255.255.255.0 gateway 10.0.2.2, MTU 1500, TTL 64, DF set, no fragments either way
+udp: 16 sockets, a 65536-byte queue each, ports 32768-60999 from a random start, 1472 bytes a datagram, loopback by kernel/ip
+tcp: 1024 blocks, 65536 bytes each way a connection, MSS 1460, ports 32768-60999 from a random start, RTO 200 ms to 60 s, time-wait 60 s in 32768 entries
+ahci0: 8086:2922 at 00:1f.2, CAP.NP=5 CAP.NCS=31 S64A=1 PI=0x000000000000003f BOH=0; ports idled; one slot, polled
+ahci0: 8086:2922 at 00:1f.2 port 0: ATAPI skipped (0x00000000eb140101)
+ahci0: 8086:2922 at 00:1f.2 port 2: ATAPI skipped (0x00000000eb140101)
+loopback: 127.0.0.1 answers the kernel's echo, 10.0.2.15 answers, 0 frames on the wire
+net: the console waited 0 ms for the network (bound 0 ms: device 0, lease 0, echo 0)
+marks: boot 0; the previous boot: none; CMOS 0x78-0x7f off; log none; framebuffer none, refused: no framebuffer
+kernel: 3b8229d2a4ce7e70682b443c34f1fd2958884036 sha256 15613db3e900700107d706f8edb035986ec08afaf61ad74c094f026aba046b17, 4430536 bytes
+boot: 245 ms from the kernel's entry to its first program; the console drew for 0 ms of it (0 scrolls by none (no screen), 0 bytes)
+run 1: /bin/smpprobe ledger
+SMP-PROBE start mode ledger pid 1
+SMP-PROBE tsc-hz 3609552955 loops-per-ms 808832
+SMP-PROC start begin
+available 2
+active 2
+source ACPI MADT
+online-capable 0
+disabled 0
+started 2
+idle 1
+heap-started 0
+signals set 0 merged 0 taken 0 slept-with-one-pending 0
+cpu 0 apic 0 boot current pid 1 ticks 49 user 47 resched 0 kthreads 26 tlb 0 nmis 0
+cpu 1 apic 1 runs current idle ticks 49 user 0 resched 0 kthreads 0 tlb 0 wakes 49 nmis 0
+SMP-PROC start end
+SMP-ACTIVE online 0-1 affinity-ret 8 mask 0x3 setaffinity-ret 0 cpus-allowed 3 cpus-allowed-list 0-1
+SMP-LEDGER read 0 begin
+klock-ledger tsc 3011193446
+longest since-read
+cpu 0 spin 25827140 fresh 86774 contended 32 hold 1289910788 closed 86773 longest 6646434 key sys:1 longwait 38534 in sys:228 holder 1
+cpu 1 spin 202760872 fresh 50 contended 19 hold 698342 closed 50 longest 30400 key vec:32 longwait 201634234 in vec:32 holder 0 boot
+lock-ranks checked
+mmcall sys:9 hold 45074 2
+mmspin mem 760 fault 0 exec 0 other 26319074
+mmobserver nonmem 0 active 0
+mmoff waits 0 cycles 0 longest 0 rounds 0 fallbacks 0 refused 0 moved 0 served 2 0 0 0 lost 0 deferred 0 healed 0
+mmrestart waits 0 refused 0 stale 0
+deferred drops 0 early 0
+mmrestart keys
+execbuild checks 0 off 0 bad 0 allocated 0 freed 0 active 0
+execprobe pair 0 death 0 released 0 failed 0 timeouts 0
+lockall console took 2 gave 2 contended 0 slow 0 spin 266 hold 4159346 longest 3594410 longwait 200 cpu 0
+lockall arp took 2 gave 2 contended 0 slow 0 spin 248 hold 4310 longest 2180 longwait 124 cpu 0
+lockall ip took 86767 gave 86767 contended 0 slow 0 spin 6127074 hold 29228744 longest 20012 longwait 9416 cpu 0
+lockall icmp took 12 gave 12 contended 0 slow 0 spin 1274 hold 8336 longest 1772 longwait 244 cpu 0
+lockall tcp took 24 gave 24 contended 0 slow 0 spin 8182 hold 607466 longest 47330 longwait 1234 cpu 0
+lockall frames took 758 gave 758 contended 0 slow 0 spin 78790 hold 474744 longest 5266 longwait 1548 cpu 0
+lockall mm took 260104 gave 260104 contended 0 slow 4 spin 26319834 hold 592989214 longest 62788 longwait 15250 cpu 0 in sys:228
+lock console cpu 0 took 2 gave 2 contended 0 spin 266 hold 4159346 longest 3594410 slow 0 longwait 200
+lock arp cpu 0 took 2 gave 2 contended 0 spin 248 hold 4310 longest 2180 slow 0 longwait 124
+lock ip cpu 0 took 86767 gave 86767 contended 0 spin 6127074 hold 29228744 longest 20012 slow 0 longwait 9416
+lock icmp cpu 0 took 12 gave 12 contended 0 spin 1274 hold 8336 longest 1772 slow 0 longwait 244
+lock tcp cpu 0 took 24 gave 24 contended 0 spin 8182 hold 607466 longest 47330 slow 0 longwait 1234
+lock frames cpu 0 took 758 gave 758 contended 0 spin 78790 hold 474744 longest 5266 slow 0 longwait 1548
+lock mm cpu 0 took 260104 gave 260104 contended 0 spin 26319834 hold 592989214 longest 62788 slow 4 longwait 15250
+key sys:0 hold 59320 10 spin 4122 10 longest 13418
+key sys:1 hold 11499808 6 spin 23024 6 longest 6646434
+key sys:2 hold 485266 5 spin 2850 6 longest 187804
+key sys:3 hold 32908 5 spin 1478 5 longest 14662
+key sys:9 hold 102296 2 spin 12536 2 longest 73492
+key sys:39 hold 93926 1 spin 2362 1 longest 93926
+key sys:203 hold 12894 1 spin 254 1 longest 12894
+key sys:204 hold 12540 1 spin 386 1 longest 12540
+key sys:228 hold 1020871188 86694 spin 25734548 86694 longest 185384
+key vec:32 hold 5864362 97 spin 202806452 97 longest 185548 switched 0 kthread 3085288
+key boot hold 251574622 1 spin 0 0 longest 251574622 switched 251574622 kthread 251574622
+SMP-LEDGER read 0 end
+SMP-LEDGER load workers 2 ms 3000
+testwords: the TSC runs at 3609529889 Hz against kernel/clock over 1002 ms (a test kernel): the known hold is timed at it
+SMP-LEDGER read 1 begin
+klock-ledger tsc 13904832578
+klock-ledger hz 3609529889
+longest since-read
+cpu 0 spin 4614027934 fresh 211039 contended 83149 hold 6235410602 closed 211039 longest 74779384 key test longwait 362284 in sys:39 holder 1
+cpu 1 spin 5082949118 fresh 124311 contended 84850 hold 4619528266 closed 124310 longest 511382 key sys:61 longwait 74787208 in sys:39 holder 0
+lock-ranks checked
+mmcall sys:9 hold 325680386 17710
+mmcall sys:11 hold 2148957836 17708
+mmspin mem 6379978 fault 0 exec 0 other 39687670
+mmobserver nonmem 0 active 0
+mmoff waits 0 cycles 0 longest 0 rounds 0 fallbacks 0 refused 0 moved 0 served 35418 0 0 0 lost 0 deferred 0 healed 0
+mmrestart waits 0 refused 0 stale 0
+deferred drops 17708 early 0
+mmrestart keys
+execbuild checks 0 off 0 bad 0 allocated 0 freed 0 active 0
+execprobe pair 0 death 0 released 0 failed 0 timeouts 0
+lockall console took 2 gave 2 contended 0 slow 0 spin 266 hold 4159346 longest 3594410 longwait 0 cpu 0
+lockall arp took 17 gave 17 contended 0 slow 0 spin 1814 hold 31494 longest 2582 longwait 136 cpu 0
+lockall ip took 299422 gave 299422 contended 0 slow 2 spin 51156210 hold 139493486 longest 20012 longwait 14374 cpu 1
+lockall icmp took 12 gave 12 contended 0 slow 0 spin 1274 hold 8336 longest 1772 longwait 0 cpu 0
+lockall tcp took 171 gave 171 contended 0 slow 0 spin 42792 hold 5606290 longest 49252 longwait 1296 cpu 0
+lockall shoot took 18342 gave 18342 contended 483 slow 1 spin 4592978 hold 14164740 longest 36066 longwait 18712 cpu 0
+lockall frames took 179032 gave 179032 contended 17412 slow 1 spin 39791008 hold 110246536 longest 21948 longwait 20144 cpu 0
+lockall mm took 366374 gave 366374 contended 0 slow 5 spin 46067648 hold 3183222442 longest 2836190 longwait 10026 cpu 1 in sys:1
+lock-cpus left out
+key sys:0 hold 173201384 17720 spin 528663646 17720 longest 34024
+key sys:1 hold 294118582 17718 spin 649240268 17718 longest 55272188
+key sys:2 hold 688966 6 spin 3292 7 longest 203700
+key sys:3 hold 37264 6 spin 1770 6 longest 4356
+key sys:9 hold 127517498 35418 spin 163933370 35418 longest 84382
+key sys:11 hold 114033596 35416 spin 429139616 35416 longest 26584
+key sys:39 hold 8611544928 141665 spin 7633259042 141665 longest 360636
+key sys:57 hold 5144656 2 spin 1188 2 longest 2846746
+key sys:61 hold 1035860 4 spin 71686 4 longest 511382 switched 479632 kthread 0
+key sys:203 hold 12894 1 spin 254 1 longest 0
+key sys:204 hold 12540 1 spin 386 1 longest 0
+key sys:228 hold 1020871188 86694 spin 25734548 86694 longest 0
+key sys:231 hold 252056 2 spin 452512 2 longest 154140 switched 252056 kthread 154140
+key sys:293 hold 101272 2 spin 720736 2 longest 64204
+key vec:32 hold 35119948 689 spin 263273016 692 longest 183776 switched 0 kthread 21021030
+key vec:48 hold 32118 1 spin 2481722 1 longest 32118 switched 32118 kthread 0
+key boot hold 251574622 1 spin 0 0 longest 0 switched 251574622 kthread 251574622
+key test hold 219639496 3 spin 0 0 longest 74779384 shortest 72428050 switched 0 kthread 144860112
+SMP-LEDGER read 1 end
+SMP-LEDGER done
+SMP-PROC end begin
+available 2
+active 2
+source ACPI MADT
+online-capable 0
+disabled 0
+started 2
+idle 1
+heap-started 0
+signals set 0 merged 0 taken 0 slept-with-one-pending 0
+cpu 0 apic 0 boot current idle ticks 349 user 343 resched 0 kthreads 176 tlb 3 nmis 0
+cpu 1 apic 1 runs current pid 1 ticks 350 user 299 resched 1 kthreads 0 tlb 1 wakes 51 nmis 0
+SMP-PROC end end
+SMP-PROBE done
+run: 1 commands
+console: 0 bytes from com1, 0 keys (0 scancodes) from the keyboard, 0 reads, 0 waited, 0 dropped
+PAX: init /bin/smpprobe ended with status 0; nothing left to run
+cpus: 1 application processors stopped for the end
+halt
