@@ -22,14 +22,25 @@
                                       bytes / 8, REP MOVSB for the rest
      pax_tree_zero(dst, bytes)        store `bytes` zero bytes from dst
                                       upwards: REP STOSQ, REP STOSB
+     pax_scan_nul(src, bytes)         pax#718: the index of the first
+                                      zero byte of [src, src + bytes), or
+                                      bytes when there is none; reads no
+                                      byte outside the range (a byte at a
+                                      time to an 8-aligned address, then
+                                      aligned quadwords while eight bytes
+                                      are left, then a byte at a time)
 
-   Both take kernel addresses only (the HHDM), so SMAP is never relaxed
-   for them. The direction flag is clear: SYSCALL's FMASK clears it on
-   entry and the psABI keeps it clear at a call.
+   All three take kernel addresses only (the HHDM), so SMAP is never
+   relaxed for them. The direction flag is clear: SYSCALL's FMASK clears
+   it on entry and the psABI keeps it clear at a call.
 
-   Written from the Intel SDM vol. 2 (MOVS, STOS, the REP prefix) and the
-   x86-64 psABI (%rdi %rsi %rdx the arguments, %rcx %rax caller-saved).
-   No Linux source; no other kernel's source. */
+   Written from the Intel SDM vol. 2 (MOVS, STOS, the REP prefix; BSF)
+   and the x86-64 psABI (%rdi %rsi %rdx the arguments, %rcx %rax %r8 %r9
+   caller-saved); pax_scan_nul's quadword test is the zero-byte test of
+   H. S. Warren, Hacker's Delight, 2nd ed., section 6-1: (x - 0x01..01)
+   & ~x & 0x80..80 is nonzero exactly when x has a zero byte, and its
+   lowest set bit is in the lowest such byte. No Linux source; no other
+   kernel's source. */
 
         .text
         .globl pax_tree_copy
@@ -56,6 +67,48 @@ pax_tree_zero:
         rep stosb
         ret
         .size pax_tree_zero, . - pax_tree_zero
+
+        .globl pax_scan_nul
+        .type pax_scan_nul, @function
+pax_scan_nul:
+        xorl    %eax, %eax
+1:      cmpq    %rsi, %rax              /* the head: to an 8-aligned address */
+        jae     5f
+        leaq    (%rdi,%rax), %rcx
+        testb   $7, %cl
+        jz      2f
+        cmpb    $0, (%rdi,%rax)
+        je      6f
+        incq    %rax
+        jmp     1b
+2:      movabsq $0x0101010101010101, %r8
+        movabsq $0x8080808080808080, %r9
+3:      movq    %rsi, %rdx              /* the body: while eight bytes are left */
+        subq    %rax, %rdx
+        cmpq    $8, %rdx
+        jb      4f
+        movq    (%rdi,%rax), %rcx
+        movq    %rcx, %rdx
+        subq    %r8, %rdx
+        notq    %rcx
+        andq    %rcx, %rdx
+        andq    %r9, %rdx
+        jnz     7f
+        addq    $8, %rax
+        jmp     3b
+4:      cmpq    %rsi, %rax              /* the tail */
+        jae     5f
+        cmpb    $0, (%rdi,%rax)
+        je      6f
+        incq    %rax
+        jmp     4b
+5:      movq    %rsi, %rax              /* no zero byte */
+6:      ret
+7:      bsfq    %rdx, %rdx              /* the lowest flag: the first zero byte */
+        shrq    $3, %rdx
+        addq    %rdx, %rax
+        ret
+        .size pax_scan_nul, . - pax_scan_nul
 
         .section .bss
         .p2align 6
