@@ -28,7 +28,7 @@ def load_rows():
 
 def counts(**over):
     c = dict(walk_translate=0, walk_leaf=0, walk_next_leaf=0, walk_unmap=0, walk_map=0, walk_protect=0, invlpg=0,
-             reserved_scans=0, zero_maps=0, drops=0, frame_scans=0)
+             reserved_scans=0, zero_maps=0, drops=0, frame_scans=0, ring_hits=0, ring_stale=0)
     c.update(over)
     return ' '.join(f'{k}={v}' for k, v in c.items())
 
@@ -57,7 +57,7 @@ def green(paxvm=True):
     for op, c in (('map', MAP), ('unmap', UNMAP), ('unmapw', UNMAP)):
         if paxvm:
             out.append(f'EAGER count op={op} paxvm=1 reps=5 refused=0 {counts(**c)}')
-            hi = dict(c, frame_scans=c['frame_scans'] + 1) if op == 'map' else c
+            hi = dict(c, frame_scans=c['frame_scans'] + 1, ring_hits=256) if op == 'map' else c
             out.append(f'EAGER countmax op={op} paxvm=1 reps=5 refused=0 {counts(**hi)}')
         else:
             out.append(f'EAGER count op={op} paxvm=0 reps=0 refused=0')
@@ -111,7 +111,19 @@ LG = [l.replace('1555404', '7911232') for l in B]
 
 CASES = [
     # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
-    ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True}),
+    ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True,
+                                    'E-RING': True}),
+    ('pax with no ring (the base, C0 and C1): E-RING red, the rest green', 'pax',
+     pax([l.replace(' ring_hits=256', '').replace(' ring_hits=0', '').replace(' ring_stale=0', '') for l in G]), '0',
+     {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True, 'E-RING': False}),
+    ('pax: the ring served 200 of 256', 'pax', pax(swap(G, 'ring_hits=256', 'ring_hits=200')), '0', {'E-RING': False}),
+    ('pax: the ring served 254 of 256 (one fewer than the reading explains)', 'pax',
+     pax(swap(G, 'ring_hits=256', 'ring_hits=254')), '0', {'E-RING': False}),
+    ('pax: the ring served 255 of 256 (the reading\'s own frame)', 'pax', pax(swap(G, 'ring_hits=256', 'ring_hits=255')), '0',
+     {'E-RING': True}),
+    ('pax: a stale ring entry on one processor', 'pax',
+     pax([l.replace('ring_stale=0', 'ring_stale=1') if l.startswith('EAGER count op=map') else l for l in G]), '0',
+     {'E-RING': False}),
     ('pax at the base: no /proc/pax-vm (E-COUNTERS red, the rest green)', 'pax', pax(B), '0',
      {'E2': True, 'E-COUNTERS': False, 'E-EXACT': True}),
     ('pax: a counter missing from every count row', 'pax', pax(swap(G, ' walk_protect=0', '')), '0',
