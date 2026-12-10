@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **ligature at `38f080e7` on the dev image** (`user/ligature.pin`). The pin moves from `8594073c` to ligature's
+  trunk, which takes wolf's stable layout line (`.text.wolf` in name order, `.wolf.cold` on whole pages), writes no
+  provenance unless a link asks for it (`-Wl,--provenance=sidecar|embed`), names its linker in every output's
+  `.comment`, and accepts `-Wl,--strip-debug` and `-Wl,--strip-all`. Its toolchain pin is unchanged (wolf 0.2.38,
+  lupin 0.1.60, std `d4a4d4ca`), and `tools/mkligature` builds it the same from two checkouts:
+  `ligature ca951fc3… 2393304`. Hello's link on 6.9's dev image under KVM takes 0.26 s at 2048 and at 4096 MiB,
+  the least of seven, against 1.38 s at the old pin and 0.07 to 0.08 s for lld, and peaks at 96 MiB. ligature stays
+  an opt-in beside lld: the default linker, `cc` and `ld.lld` do not change.
+
 - **execve takes what Linux takes** (pax#718). A new program may be given as much as Linux gives it at the same stack
   limit: its strings with their NULs, eight bytes for each pointer the caller passed and the filename with its NUL, at
   most a quarter of the stack limit (262,144 bytes at PAX's 1 MiB; never under 131,072, never over 6,291,456), each
