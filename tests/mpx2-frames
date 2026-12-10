@@ -47,6 +47,14 @@
 #      (the hint did not move):
 #        below: alloc 0x<h>, alloc_below 0x<l>, none below it, none below 1 MiB, alloc 0x<a> (before: 0x<a>)
 #      the three frames given back (F5's second exhaust still gets F - P).
+#   F10 promises (px203, strict commit): with every frame free, all F - P
+#      promised (`charge`); one more refused; `alloc` and `alloc_below`
+#      refused by the floor with F - P frames free; `alloc_promised`
+#      takes one (F - P - 1 promised), `free_promised` gives it back as a
+#      promise (F - P promised); every promise given back (0) and
+#      `alloc` serves again:
+#        promise: <F-P> charged, one more refused, alloc refused with <F-P> free, alloc_below refused, alloc_promised 0x<p> (<F-P-1> promised), free_promised (<F-P> promised), given back (0 promised), alloc 0x<a>
+#      (F5's second exhaust still gets F - P after it).
 #   F6 double free: kmain_double_free's log ends
 #        free twice: 0x<a>
 #        PANIC frames: double free 0x<a>
@@ -212,6 +220,7 @@ for leg in $legs; do
             "reuse: freed $HEX, alloc returned $HEX" \
             'free: [0-9]+ frames freed, [0-9]+ free' \
             'below: alloc .*' \
+            'promise: .*' \
             'again: [0-9]+ frames, then out_of_memory' \
             'halt'; then
             T=$(grab "$log" 'frames: \([0-9]*\) usable, .*')
@@ -246,6 +255,13 @@ for leg in $legs; do
                 && [ "$bn" = 'none below it, none below 1 MiB' ] && [ -n "$b2" ] && [ "$b2" = "$bp" ] && [ $((b2)) -ne 0 ] \
                 && say "PASS F9 $tier kmain_frames $leg: alloc_below($bh) gave $bl, the lowest free ($bn); alloc's hint kept ($b2 as before)" \
                 || bad "F9 $tier kmain_frames $leg: alloc $bh, alloc_below $bl, $bn, alloc $b2 (before: $bp)"
+            pl=$(serial_norm "$log" | grep -m1 '^promise: ')
+            want="promise: $F charged, one more refused, alloc refused with $F free, alloc_below refused, alloc_promised 0x[0-9a-f]{16} \\($((F - 1)) promised\\), free_promised \\($F promised\\), given back \\(0 promised\\), alloc 0x[0-9a-f]{16}"
+            pp=$(printf '%s\n' "$pl" | sed -n -E 's/.*alloc_promised (0x[0-9a-f]+) .*/\1/p')
+            pa2=$(printf '%s\n' "$pl" | sed -n -E 's/.*, alloc (0x[0-9a-f]+)$/\1/p')
+            printf '%s\n' "$pl" | grep -Eqx "$want" && [ $((pp)) -ge 1048576 ] && [ $((pa2)) -ge 1048576 ] \
+                && say "PASS F10 $tier kmain_frames $leg: $F promised, the floor refuses alloc and alloc_below, alloc_promised $pp, every promise back, alloc $pa2" \
+                || bad "F10 $tier kmain_frames $leg: '$pl' (F - P = $F)"
         else
             bad "F2-F5 $tier kmain_frames $leg: the transcript"
         fi
