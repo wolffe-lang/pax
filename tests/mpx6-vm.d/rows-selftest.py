@@ -43,6 +43,8 @@ PAX_GREEN = [
     'VM exec image=vp1 n=3 child_drop_kib=2172 child_rss_kib=2076 cycles_min=40731000 cycles_mean=41040000',
     'VM exec image=vp4 n=3 child_drop_kib=5252 child_rss_kib=5156 cycles_min=57206000 cycles_mean=59666666',
     'VM exec image=vp16 n=2 child_drop_kib=17564 child_rss_kib=17468 cycles_min=137608000 cycles_mean=138822500',
+    'VM faults kib=0 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=1000',
+    'VM faults kib=64 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=61000',
     'VM churn kib=64 n=3000 refused=0 errno=0 memfree_drift_kib=384 rss_kib=1148',
     'VM stacks kib=8192 n=400 refused=0 errno=0 eager=0 memfree_drift_kib=1620 rss_kib=1148',
     'VM base memfree_kib=1486504 rss_kib=1148 minflt=0',
@@ -62,6 +64,8 @@ LINUX_GREEN = [
     'VM exec image=vp1 n=3 child_drop_kib=0 child_rss_kib=28 cycles_min=2617000 cycles_mean=2869666',
     'VM exec image=vp4 n=3 child_drop_kib=0 child_rss_kib=28 cycles_min=2020000 cycles_mean=2317000',
     'VM exec image=vp16 n=2 child_drop_kib=0 child_rss_kib=28 cycles_min=2054000 cycles_mean=2078000',
+    'VM faults kib=0 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=900',
+    'VM faults kib=64 n=3 stack_drop_kib=64 stack_minflt=16 touch_cycles=31000',
     'VM churn kib=64 n=3000 refused=0 errno=0 memfree_drift_kib=-16664 rss_kib=36',
     'VM stacks kib=8192 n=400 refused=0 errno=0 eager=0 memfree_drift_kib=0 rss_kib=36',
     'VM base memfree_kib=1293052 rss_kib=36 minflt=8',
@@ -160,7 +164,7 @@ def legs_case(rows, name, want, legs, skip_named):
 
 def main():
     rows = load_rows()
-    total = len(CASES) + 2 + len(LEGS_CASES)
+    total = len(CASES) + 3 + len(LEGS_CASES)
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
@@ -182,7 +186,7 @@ def main():
     # The printed families: each `~` line names its row and carries both kernels' figures.
     tl = rows.tilde_lines(rows.parse(pax(PAX_GREEN)), rows.parse('\n'.join(LINUX_GREEN)), 'native bios')
     names = {l.split()[0].lstrip('~') for l in tl}
-    wanted = {'VM-FORK-FRAMES', 'VM-EXEC-FRAMES', 'VM-TOUCH', 'VM-CHURN', 'VM-STACKS'}
+    wanted = {'VM-FORK-FRAMES', 'VM-EXEC-FRAMES', 'VM-EXEC-FAULTS', 'VM-TOUCH', 'VM-CHURN', 'VM-STACKS'}
     if names >= wanted and all(l.startswith('~') for l in tl):
         print('ok the printed families')
         good += 1
@@ -201,6 +205,12 @@ def main():
         else:
             print(f'ok {name}')
             good += 1
+    faults = [l for l in tl if l.startswith('~VM-EXEC-FAULTS')]
+    if any('kib=64' in l and 'stack_minflt pax=0 linux=16' in l and 'stack_drop_kib pax=0 linux=64' in l for l in faults):
+        print('ok the stack faults at 64 KiB, both kernels')
+        good += 1
+    else:
+        print(f'FAIL the stack faults at 64 KiB, both kernels: {faults}')
     print(f'rows-selftest: {good} of {total}')
     return 0 if good == total else 1
 
