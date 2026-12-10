@@ -2001,7 +2001,7 @@ def batch_lines(b):
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None, batch=None, restart=None):
+             guards=None, pty=None, batch=None, restart=None, stackonce=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -2040,6 +2040,11 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
     t += (f'SMP-MEM brk rounds 3000 base 0x601000 final 0x629000 pages {b["pages"]} below-ok {b["below"]} '
           f'above-faulted {b["above"]}\n')
     t += f'SMP-MEM brk after free-kb {b["after"]} settle-ms 10 left 0\n'
+    if stackonce is not False:  # px203: STACK-SMP-ONCE, a thread a processor over 64 untouched stack pages
+        so = dict(threads=n, pages=64, marks=n * 64, of=n * 64, free=256, promise=256)
+        so.update(stackonce or {})
+        t += (f'SMP-MEM stackonce threads {so["threads"]} pages {so["pages"]} marks {so["marks"]} of {so["of"]} '
+              f'free-drop-kb {so["free"]} promise-drop-kb {so["promise"]}\n')
     tl = dict(rounds=64, faulted=64, stale=0, timeout=0, apart=60, ranges=True, unmaps='6 6 6 6 5 5', protects='5 5 5 5 5 5')
     tl.update(tlb or {})
     t += ''.join(f'SMP-MEM tlb rounds {tl["rounds"]} faulted {tl["faulted"]} stale {tl["stale"]} timeout {tl["timeout"]} '
@@ -2076,7 +2081,7 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
 
 
 MEM = {'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY', 'MEM-END', 'LOCK-WAIT', 'KLOCK-WAIT', 'LOCK-RANK-CLEAN',
-       'MEM-SHOOT-BATCH'}
+       'MEM-SHOOT-BATCH', 'STACK-SMP-ONCE'}
 for n in (2, 16):
     case(f'memory at {n}: every row green', mem_text(n), ['--kind', 'memory', '--smp', str(n), '--lockled'], MEM, set())
 MM2 = ['--kind', 'memory', '--smp', '2', '--lockled']
@@ -2102,6 +2107,18 @@ case('memory: the page above the final break mapped: MEM-BRK-ONE red', mem_text(
      MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'the page above the final break did not fault')
 case('memory: a frame lost to the brk race: MEM-BRK-ONE red (brkgap\'s shape)', mem_text(2, brk=dict(after=299996)),
      MM2, MEM - {'MEM-BRK-ONE'}, {'MEM-BRK-ONE'}, why=r'free memory after the race 299996 kB, before it 300000 kB')
+# px203: STACK-SMP-ONCE, the stack's untouched pages backed once each by racing threads
+case('memory: a stack page backed twice loses a mark: STACK-SMP-ONCE red', mem_text(16, stackonce=dict(marks=1023, free=260)),
+     ['--kind', 'memory', '--smp', '16', '--lockled'], MEM - {'STACK-SMP-ONCE'}, {'STACK-SMP-ONCE'},
+     why=r'1023 of the 1024 marks in the stack pages')
+case('memory: the stack backed at exec (the base kernel): STACK-SMP-ONCE red', mem_text(2, stackonce=dict(free=0, promise=0)),
+     MM2, MEM - {'STACK-SMP-ONCE'}, {'STACK-SMP-ONCE'}, why=r'MemFree fell 0 kB, 256 wanted')
+case('memory: the stack\'s frames taken past the promise: STACK-SMP-ONCE red', mem_text(2, stackonce=dict(promise=0)), MM2,
+     MEM - {'STACK-SMP-ONCE'}, {'STACK-SMP-ONCE'}, why=r'the promise fell 0 kB, 256 wanted')
+case('memory: one thread alone: STACK-SMP-ONCE red', mem_text(2, stackonce=dict(threads=1, marks=64, of=64)), MM2,
+     MEM - {'STACK-SMP-ONCE'}, {'STACK-SMP-ONCE'}, why=r'1 threads over 64 pages')
+case('memory: no stackonce line: STACK-SMP-ONCE red', mem_text(2, stackonce=False), MM2, MEM - {'STACK-SMP-ONCE'},
+     {'STACK-SMP-ONCE'}, why=r'no `SMP-MEM stackonce` line')
 for name, change in (
         ('missing range coverage', dict(ranges=False)),
         ('missing long tail unmap', dict(unmaps='6 6 6 6 5 0')),
