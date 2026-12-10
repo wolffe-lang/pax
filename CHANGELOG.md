@@ -19,6 +19,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   far first touch, a fork and a vfork child with Linux's answers and fill a 256 MiB guest to the floor;
   tests/mpx6-smp's STACK-SMP-ONCE races a thread a processor over untouched stack pages; tests/mpx2-frames F10 checks
   the floor itself.
+  One call is refused by name where Linux applies it: mremap of a stack, whose moved or grown pages would not be
+  promised.
 
 - **A source PAX never uses no longer fails a suite at its apt step** (pax#564). The hosted image ships a source for
   `packages.microsoft.com`; when it answered 403, `apt-get update` exited 100 and `tools/apt-update`, which tries

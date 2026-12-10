@@ -1682,7 +1682,7 @@ leaves the promised frames out.
 |---|---|
 | `frames/` | the promised count under the frames word; `charge`, `uncharge`, `alloc_promised`, `free_promised`, `promised`, `available`; the floor in `alloc` and `alloc_below` |
 | `paging/` | PROMISED; `promise_range`, `promises`, `unpromise`, `back_promised`, `drop_promise`; `free_user` and `copy_user` count promises, `map_user` over one gives it back |
-| `vm/` | `back` takes a promised page's frame; cuts give their promises back (`unpromise_lazy`); `reserve_stack` |
+| `vm/` | `back` takes a promised page's frame; cuts give their promises back (`unpromise_lazy`); `reserve_stack`; no stack is remapped (strict commit keeps it where its promises are): refused by name, -ENOMEM |
 | `process/` | `map_stack_exec` charges the stack and backs the pages `exec_stack_floor` says the vector fills, marking the rest; programs the kernel starts the same (`map_stack`); fork backs a CLONE_CHILD_SETTID word on a promised page of the copy |
 | `procfs/` | MemAvailable is free less promised |
 | `kmain_console.lu` | a promise outstanding when every frame is back after a run is a named panic |
