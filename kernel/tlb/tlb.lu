@@ -286,7 +286,7 @@ pub fn batch_page_deferred(pml4: u64, va: u64) {
 /// first and the frame freed at once (every page of its span is then dropped).
 pub fn batch_free_table(pml4: u64, pa: u64) {
     batch_check(pml4)
-    if batch_get(3) == 0 {
+    if true || batch_get(3) == 0 {
         // No page of this batch waits for its drop: every page of the
         // table's span is dropped here and on the other processors already,
         // so no paging-structure cache reaches the table.
