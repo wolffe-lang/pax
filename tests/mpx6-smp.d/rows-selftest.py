@@ -2,7 +2,8 @@
 """rows.py's own proof: synthetic transcripts in the probe's and the kernel's shapes, each with
 the rows it must pass and the rows it must fail by name: stage 2 green; stage 1 as it is (every row of
 the default kind red at the gate, the guards green); and each plant's shape (one break in a green
-kernel). No QEMU, no kernel: the parsing and the arithmetic only.
+kernel). No QEMU, no kernel: the parsing and the arithmetic only, and one read of bench.c (pax#735: each OUTPUT
+line written in one write).
 
   python3 -I tests/mpx6-smp.d/rows-selftest.py
 """
@@ -1152,6 +1153,17 @@ case('build at 1: the figures alone', build_text(1), ['--kind', 'build', '--smp'
      {'SMP-BUILD'}, set(), files={'times': times(0.203, 0.876)})
 case('build with an output not the oracle\'s', build_text(4, wrong=True), ba + ['--scaling', 'report'], set(), {'SMP-BUILD'},
      files={'times': times(0.203, 0.264)})
+# pax#735: a test kernel's one console line printed between two of bench's writes of one OUTPUT line (a record's
+# 4-processor build log, lines 6639-6640): the 30th output whole in the guest, split on the transcript; the row names
+# the line, not only the count
+TORN = ('OUTPUT /bench/r0-j4-2 pack-8ae042682afb5156b4b5a80bc241260795144d29.pack trailer-sha1=testwords: the TSC runs '
+        'at 3609501379 Hz against kernel/clock over 1004 ms (a test kernel): the known hold is timed at it\n'
+        '8ae042682afb5156b4b5a80bc241260795144d29\n')
+case('build with an OUTPUT line split by a kernel console line (pax#735)',
+     build_text(4).replace('OUTPUT /bench/r0-j4-2 pack-8ae042682afb5156b4b5a80bc241260795144d29.pack trailer-sha1='
+                           '8ae042682afb5156b4b5a80bc241260795144d29\n', TORN, 1),
+     ba + ['--scaling', 'report'], set(), {'SMP-BUILD'}, files={'times': times(0.203, 0.264)},
+     why=r"OUTPUT line\(s\) not whole.*trailer-sha1=testwords: the TSC runs at")
 
 # --- px166 (stage 3, the lock's ledger): the ledger kind, the build batches' snapshots, SMP-BUILD-COST ---------------
 # /proc/pax-klock as a test kernel writes it: the TSC at the read; per processor its spin, fresh acquisitions, contended
@@ -2893,5 +2905,22 @@ with tempfile.TemporaryDirectory() as td:
             print(r.stdout + r.stderr)
         else:
             print(f'PASS ROWS-SELFTEST {name}: fails {sorted(got_fail) or "none"}')
-print(f'rows-selftest: {len(cases) - bad} of {len(cases)} cases as expected')
+# pax#735: bench.c writes each OUTPUT line in one call, one write(2). A kernel console line can land between two
+# writes of one line (the case above); one write is not split (the kernel lock: the tick that prints the console line
+# waits for the system call), and how many writes one printf makes on an unbuffered stdout is the C library's choice.
+# identity() formats the whole line, its newline in the same format, into one buffer, and its only output call writes
+# that buffer.
+src = (HERE / 'bench.c').read_text()
+m = re.search(r'static void identity\(const char \*dir\) \{\n(.*?)\n\}\n', src, re.S)
+calls = re.findall(r'\b(printf|puts|fputs|fwrite|putchar|putc|fputc|dprintf|write)\s*\(', m[1]) if m else []
+fmt = re.search(r'\bsnprintf\((\w+), sizeof \1, "OUTPUT %s %s trailer-sha1=%s\\n"', m[1]) if m else None
+whole = fmt is not None and re.search(r'\bwrite\(1, ' + re.escape(fmt[1]) + r', ', m[1]) is not None
+if m and calls == ['write'] and whole:
+    print('PASS ROWS-SELFTEST bench writes each OUTPUT line in one call: identity() formats the whole line and writes '
+          'it in one write')
+else:
+    bad += 1
+    print(f'FAIL ROWS-SELFTEST bench writes each OUTPUT line in one call: identity() '
+          f'{"not found" if not m else f"makes {len(calls)} output call(s) {calls}, the whole line in one: {whole}"}')
+print(f'rows-selftest: {len(cases) + 1 - bad} of {len(cases) + 1} cases as expected')
 sys.exit(1 if bad else 0)
