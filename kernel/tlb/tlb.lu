@@ -150,10 +150,14 @@ pub fn answer() {
 
 // One IF-clear, non-scheduling batch per processor. Header words: active,
 // PML4, first VA, pages, frame count, saved flags, deferred (pax#722: the
-// chunk's local flush waits for its flush point), one reserved; then 256
-// frames. pax#722: with one processor (no SMP, or before it) the batch is the
-// first page's, and percpu is not asked.
+// chunk's local flush waits for its flush point), tables (pax#722); then
+// the frames, at most BATCH_ROOM. pax#722: with one processor (no SMP, or
+// before it) the batch is the first page's, and percpu is not asked.
 const B_DEFER: u64 = 6
+// pax#722: the page tables the chunk's list holds beside its pages' frames (word 7), and the list's room for them: a
+// chunk's 256 pages meet at most two page tables' spans, so eight is room enough.
+const B_TABLES: u64 = 7
+const BATCH_ROOM: u64 = 264
 
 fn batch_base() -> u64 {
     if ipi.count() < 2 {
@@ -208,6 +212,7 @@ pub fn batch_begin(pml4: u64) {
     batch_put(4, 0)
     batch_put(5, saved)
     batch_put(B_DEFER, 0)
+    batch_put(B_TABLES, 0)
 }
 
 fn batch_flush() {
@@ -236,6 +241,7 @@ fn batch_flush() {
     }
     batch_put(3, 0)
     batch_put(4, 0)
+    batch_put(B_TABLES, 0)
 }
 
 /// Collect one changed PTE. The paging caller has already invalidated locally.
@@ -272,6 +278,32 @@ pub fn batch_page_deferred(pml4: u64, va: u64) {
     batch_put(3, batch_get(3) + 1)
 }
 
+/// pax#722: a page table unlinked by kernel/paging's `unmap_run`, its last
+/// page just collected (deferred) in this batch: its frame is freed only after
+/// the chunk holding that page is dropped here and on the other processors,
+/// so no paging-structure cache still reaches the table when it goes back.
+/// The chunk's list takes it while it has room; else the chunk is flushed
+/// first and the frame freed at once (every page of its span is then dropped).
+pub fn batch_free_table(pml4: u64, pa: u64) {
+    batch_check(pml4)
+    if batch_get(3) == 0 {
+        // No page of this batch waits for its drop: every page of the
+        // table's span is dropped here and on the other processors already,
+        // so no paging-structure cache reaches the table.
+        frames.free(pa)
+        return
+    }
+    let n = batch_get(4)
+    if n >= BATCH_ROOM {
+        batch_flush()
+        frames.free(pa)
+        return
+    }
+    batch_put(BATCH_FREE + n, pa)
+    batch_put(4, n + 1)
+    batch_put(B_TABLES, batch_get(B_TABLES) + 1)
+}
+
 /// pax#722: the deferred local flushes made: whole reloads of CR3.
 pub fn flushes() -> u64 {
     // # Safety: a read of this module's scalar counter.
@@ -297,7 +329,7 @@ pub fn batch_free(pml4: u64, pa: u64) {
     }
     batch_check(pml4)
     let n = batch_get(4)
-    if n >= BATCH_CHUNK || n >= batch_get(3) {
+    if n >= BATCH_ROOM || n >= batch_get(3) + batch_get(B_TABLES) {
         panic.fail("tlb: batch frame list overflow ", n)
     }
     batch_put(BATCH_FREE + n, pa)

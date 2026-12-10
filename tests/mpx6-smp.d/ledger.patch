@@ -514,7 +514,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
  use percpu
  use sync
  use testwords
-@@ -219,6 +220,7 @@
+@@ -224,6 +225,7 @@
          // `unmap_run`, before any of its frames is freed: when the space is
          // live here, one INVLPG a page up to 32 pages, else one reload of CR3.
          let how = tlbmail.drop_here(batch_get(1), first | n - 1)
@@ -522,7 +522,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
          // # Safety: plain adds to this module's counters, interrupts off.
          unsafe {
              if how == 1 { n_flushes += 1 }
-@@ -231,6 +233,7 @@
+@@ -236,6 +238,7 @@
      let nf = batch_get(4)
      var k: u64 = 0
      while k < nf {
@@ -530,7 +530,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
          frames.free(batch_get(BATCH_FREE + k))
          k += 1
      }
-@@ -292,6 +295,7 @@
+@@ -324,6 +327,7 @@
          // One processor, and a chunk that does not wait: its page was dropped
          // here when it was cleared (kernel/paging's unmap_at), so its frame
          // goes back at once, as before pax#722.
@@ -538,7 +538,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
          frames.free(pa)
          return
      }
-@@ -324,6 +328,11 @@
+@@ -356,6 +360,11 @@
  /// restores.
  pub fn lock(w: u64) -> u64 {
      let saved = sync.irq_save()
@@ -550,7 +550,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { w as *u64 }
      var held = false
-@@ -337,10 +346,13 @@
+@@ -369,10 +378,13 @@
              held = ok && old == 0
          }
          if !held {
@@ -564,7 +564,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      if w != sync.shoot() {
          percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
      }
-@@ -393,6 +405,7 @@
+@@ -425,6 +437,7 @@
          }
          percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
      }
@@ -572,7 +572,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
      if w != sync.shoot() {
-@@ -480,6 +493,7 @@
+@@ -512,6 +525,7 @@
          unlock(sync.shoot(), shoot)
          return
      }
