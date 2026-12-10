@@ -71,7 +71,8 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 
 enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MPROTECT = 10, S_MUNMAP = 11,
        S_RT_SIGACTION = 13, S_PIPE = 22, S_GETPID = 39, S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61,
-       S_UNAME = 63, S_GETRUSAGE = 98, S_SIGALTSTACK = 131, S_PRCTL = 157, S_EXIT_GROUP = 231, S_PRLIMIT64 = 302 };
+       S_UNAME = 63, S_GETRUSAGE = 98, S_SIGALTSTACK = 131, S_PRCTL = 157, S_EXIT_GROUP = 231, S_PRLIMIT64 = 302,
+       S_NANOSLEEP = 35, S_KILL = 62, S_GETPPID = 110, S_PIPE2 = 293 };
 enum { PROT_NONE = 0, PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
 #define CLONE_VM 0x100UL
 #define CLONE_VFORK 0x4000UL
@@ -724,12 +725,47 @@ static i64 fixed(u64 at) {
 }
 static i64 avail(void) { i64 a; mem2(&a); return a; }
 
+/* commit's watchdog, forked before the fill (while the row's process is small, so the copy is too): if the row has
+ * not ended within `secs` it says so, then kills the waiting child (when the row has written its pid into the pipe)
+ * and the row's process. Every second it reads the pipe without waiting: the child's pid, or EOF, which is the row
+ * closing its end because it is done. Nothing it does needs a frame (a sleep, a read, a write to the console, kill),
+ * so it acts at the floor too; and once the row's process is gone its mappings are freed by its end, and the waiting
+ * child, whose pipe then has no writer, touches its stack and ends by itself. */
+static i64 watchdog(u64 secs, int *wfd) {
+    int p[2];
+    if (SYS(S_PIPE2, p, 04000, 0) != 0) return -1; /* O_NONBLOCK */
+    i64 parent = SYS(S_GETPID, 0, 0, 0);
+    i64 pid = SYS(S_FORK, 0, 0, 0);
+    if (pid != 0) {
+        SYS(S_CLOSE, p[0], 0, 0);
+        *wfd = p[1];
+        return pid;
+    }
+    SYS(S_CLOSE, p[1], 0, 0);
+    i64 child = 0;
+    for (u64 i = 0; i < secs; i++) {
+        u64 ts[2] = {1, 0};
+        SYS(S_NANOSLEEP, ts, 0, 0);
+        i64 got, r = SYS(S_READ, p[0], &got, sizeof got);
+        if (r == (i64)sizeof got) child = got;
+        if (r == 0 || SYS(S_GETPPID, 0, 0, 0) != parent) SYS(S_EXIT_GROUP, 0, 0, 0);
+    }
+    say("vmprobe: commit: the watchdog ended the row: it had not ended within its limit\n");
+    if (child > 0) SYS(S_KILL, child, 9, 0);
+    SYS(S_KILL, parent, 9, 0);
+    SYS(S_EXIT_GROUP, 0, 0, 0);
+    return 0;
+}
+
 /* The stack's promise against memory filled to the floor (PAX only: tests/mpx6-vm boots it in a guest of its own).
  * 1. eager maps until MemAvailable is under 1 MiB; a vfork-style child's exec of PATH is refused at the call, nothing
  *    changed; 2. a child exec'd (PATH await) and waiting; 3. eager maps until refused, ending in 4 KiB maps into holes
  *    of a page table kept since the start (one frame each), so that the refusal leaves nothing above the promises;
  *    four holes given back for the read of MemFree and MemAvailable, then taken again, and one more refused; 4. the
- *    child released: it touches its whole stack and exits. */
+ *    child released: it touches its whole stack and exits. Each step says it has begun (`vmprobe: commit step N`)
+ *    where memory is still free to say it, so a row cut short names where; a watchdog (above) bounds the whole row at
+ *    COMMIT_SECS. */
+#define COMMIT_SECS 300
 static void row_commit(const char *path) {
     char un[400];
     for (int i = 0; i < 400; i++) un[i] = 0;
@@ -744,7 +780,11 @@ static void row_commit(const char *path) {
     u64 holes = (u64)hz;
     SYS(S_MUNMAP, holes, 64 * 4096, 0); /* 64 holes; the page above them keeps their table */
     char *envp[] = {0};
+    int wdw = -1;
+    i64 wd = watchdog(COMMIT_SECS, &wdw);
+    if (wd < 0) { kv("refused", 1); kvs("why", "watchdog"); end(); return; }
     /* 1 */
+    say("vmprobe: commit step 1: eager maps to under 1 MiB available, then an exec\n");
     while (avail() >= 2048 && !put_chunk(1UL << 20)) {}
     while (avail() >= 1024 && !put_chunk(65536)) {}
     i64 a0, m0 = mem2(&a0);
@@ -757,6 +797,7 @@ static void row_commit(const char *path) {
     kv("exec_avail_kib", a0); kv("exec_errno", pid > 0 ? vfork_errno : pid); kv("exec_wait", st);
     kv("exec_dfree_kib", m0 - m1); kv("exec_davail_kib", a0 - a1);
     /* 2 */
+    say("vmprobe: commit step 2: a child exec'd to wait\n");
     while (nchunks && avail() < 3072) drop_chunk();
     int pfd[2];
     if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
@@ -768,7 +809,9 @@ static void row_commit(const char *path) {
     i64 w = vfork_exec(path, av2, envp);
     kv("await_exec", w > 0 ? vfork_errno : w);
     SYS(S_CLOSE, pfd[0], 0, 0);
+    if (w > 0) SYS(S_WRITE, wdw, &w, sizeof w);
     /* 3 */
+    say("vmprobe: commit step 3: eager maps to the floor\n");
     i64 e;
     while (!(e = put_chunk(1UL << 20))) {}
     while (!(e = put_chunk(65536))) {}
@@ -785,13 +828,17 @@ static void row_commit(const char *path) {
     i64 ra, rf = mem2(&ra);
     for (u64 i = 1; i <= back; i++) fixed(holes + (filled - i) * 4096);
     i64 again = filled < 64 ? fixed(holes + filled * 4096) : 0;
-    /* 4 */
+    /* 4 (nothing said until the child has ended: its end gives its frames back) */
     SYS(S_CLOSE, pfd[1], 0, 0);
     st = -1;
     if (w > 0) SYS(S_WAIT4, w, &st, 0);
+    say("vmprobe: commit step 4: the child ended\n");
     while (nchunks) drop_chunk();
     SYS(S_MUNMAP, holes, 65 * 4096, 0);
     SYS(S_MUNMAP, tbl, 16384, 0);
+    SYS(S_CLOSE, wdw, 0, 0); /* EOF: the watchdog ends within a second */
+    int wst = 0;
+    SYS(S_WAIT4, wd, &wst, 0);
     kv("refusal_errno", refusal); kv("holes", (i64)filled); kv("refusal_free_kib", rf); kv("refusal_avail_kib", ra);
     kv("again_errno", again); kv("await_wait", st);
     end();
