@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **What an eager anonymous mapping costs, counted** (pax#722, `tests/mpx6-eager`). The kernel now keeps counters of
+  the work its memory paths do and serves them in `/proc/pax-vm`, one `name value` a line: the walks from the root
+  each page-table function was asked for (`translate`, `leaf`, `next_leaf`, `unmap`, `map_user`, `protect_user`), the
+  local INVLPGs, the reservation scans, the pages mapped zeroed and dropped, and the frames next-fit's scan handed
+  out. Each is a plain add with no lock of its own: exact with one processor, approximate with several. A new
+  freestanding probe (`user/elf/eager.c`, no C library) reads them around one 1 MiB `mmap` and `munmap`, counts the
+  page tables 500 mappings at fresh addresses leave behind, and times the map and the unmap in three orders, on PAX
+  and on the host's Linux. The suite gates that every counter is served and that the counts the path cannot change
+  are exact (256 pages zero-mapped and 256 dropped a megabyte), and that free memory returns to where it began; the
+  other figures are printed, the record each later change to the path is held to.
+
 - **An exec's stack promised, backed at its first touch.** Strict commit still charges a program's whole 1 MiB stack
   when it is made, so a touch of it never fails, but only the pages its initial vector fills (one for most programs)
   are backed then; the rest are promised and backed at their first touch. kernel/frames counts the frames promised
