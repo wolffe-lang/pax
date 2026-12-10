@@ -674,7 +674,7 @@
   [
     "irq-save",
     "kernel/execctx/execctx.lu",
-    105,
+    136,
     "begin",
     "let irq = sync.irq_save()"
   ],
@@ -1843,21 +1843,21 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    900,
+    917,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1739,
+    1782,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2562,
+    2608,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
@@ -3648,6 +3648,13 @@
   ],
   [
     "assembly-state",
+    "boot/sched.S",
+    302,
+    "pax_exec_args",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
     "boot/screen.S",
     74,
     "pax_screen_state",
@@ -3733,14 +3740,14 @@
   [
     "assembly-state",
     "boot/tree.S",
-    63,
+    116,
     "pax_tree_state",
     ".section .bss"
   ],
   [
     "assembly-state",
     "boot/tree.S",
-    67,
+    120,
     "pax_scratch",
     ".section .bss"
   ],
