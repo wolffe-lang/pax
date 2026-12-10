@@ -6,10 +6,12 @@ faults, on PAX and on this host's Linux, read from user/elf/vmprobe.c's `VM` lin
 
 (tests/mpx6-vm runs it: IMAGES its build directory, TIERS and LEGS space-separated.) It reads
 IMAGES/linux-before.txt and IMAGES/linux-after.txt (the probe run here, natively) and, per tier and firmware,
-IMAGES/TIER/vm-LEG.serial.log with qemu-halt's status in .rc beside it. Gated rows:
+IMAGES/TIER/vm-LEG.serial.log with qemu-halt's status in .rc beside it, or vm-LEG.skip, the reason the front did
+not boot that leg (UEFI with no OVMF). Gated rows:
 
   V1 TAG                every row of the run list printed exactly once by Linux, every field a number, none refused
-  V2 TIER LEG           the same on PAX, init ended with status 0, and qemu-halt held the machine halted
+  V2 TIER LEG           the same on PAX, init ended with status 0, and qemu-halt held the machine halted; a leg with
+                        neither a transcript nor a skip did not run, and fails; so does a run with no PAX leg read
   VM-FRAMES-EXACT T L   MemFree in PAX's last `base` row equals the first's: nothing the rows did between them
                         (forks, execs, maps, unmaps, every process ended) kept a frame
 
@@ -158,38 +160,53 @@ def tilde_lines(pax, linux, tag):
     return out
 
 
+def run(images, tiers, legs):
+    """Every row of one run of the front, read from its output tree, in the order main prints them:
+    (status, row, message), status PASS, FAIL, SKIP or `~` (a printed family). A leg the front did not boot has
+    TIER/vm-LEG.skip (its reason) and is reported SKIP; a leg with neither a transcript nor a skip did not run, and
+    fails V2; so does a run in which no PAX leg was read at all."""
+    out = []
+    linux_best = None
+    for tag in ('before', 'after'):
+        f = images / f'linux-{tag}.txt'
+        text = f.read_text(errors='replace') if f.exists() else ''
+        out += check_linux(text, tag)
+        if linux_best is None and not complete(parse(text)):
+            linux_best = parse(text)
+    legs_read = 0
+    for tier in tiers:
+        for leg in legs:
+            log = images / tier / f'vm-{leg}.serial.log'
+            skip = images / tier / f'vm-{leg}.skip'
+            tag = f'{tier} {leg}'
+            if not log.exists():
+                if skip.exists():
+                    out.append(('SKIP', 'V2', f'{tag}: {skip.read_text(errors="replace").strip() or "skipped by the front"}'))
+                else:
+                    out.append(('FAIL', 'V2', f'{tag}: no transcript and no skip (the boot did not run)'))
+                continue
+            legs_read += 1
+            text = log.read_text(errors='replace')
+            rcf = images / tier / f'vm-{leg}.serial.log.rc'
+            rc = rcf.read_text().strip() if rcf.exists() else '?'
+            out += check_pax(text, rc, tag)
+            for line in tilde_lines(parse(text), linux_best or [], tag):
+                name, _, rest = line[1:].partition(' ')
+                out.append(('~', name, rest))
+    if legs_read == 0:
+        out.append(('FAIL', 'V2', f'no PAX leg was read (tiers {" ".join(tiers)}, legs {" ".join(legs)})'))
+    return out
+
+
 def main(argv):
     if len(argv) != 4:
         print('usage: rows.py IMAGES TIERS LEGS', file=sys.stderr)
         return 2
     images, tiers, legs = Path(argv[1]), argv[2].split(), argv[3].split()
     fail = 0
-
-    def say(s):
-        print('mpx6-vm: ' + s, flush=True)
-    linux_best = None
-    for tag in ('before', 'after'):
-        f = images / f'linux-{tag}.txt'
-        text = f.read_text(errors='replace') if f.exists() else ''
-        for status, row, msg in check_linux(text, tag):
-            say(f'{status} {row} {msg}')
-            fail |= status == 'FAIL'
-        if linux_best is None and not complete(parse(text)):
-            linux_best = parse(text)
-    for tier in tiers:
-        for leg in legs:
-            log = images / tier / f'vm-{leg}.serial.log'
-            if not log.exists():
-                continue
-            text = log.read_text(errors='replace')
-            rcf = images / tier / f'vm-{leg}.serial.log.rc'
-            rc = rcf.read_text().strip() if rcf.exists() else '?'
-            tag = f'{tier} {leg}'
-            for status, row, msg in check_pax(text, rc, tag):
-                say(f'{status} {row} {msg}')
-                fail |= status == 'FAIL'
-            for l in tilde_lines(parse(text), linux_best or [], tag):
-                say(l)
+    for status, row, msg in run(images, tiers, legs):
+        fail |= status == 'FAIL'
+        print(f'mpx6-vm: ~{row} {msg}' if status == '~' else f'mpx6-vm: {status} {row} {msg}', flush=True)
     return 1 if fail else 0
 
 
