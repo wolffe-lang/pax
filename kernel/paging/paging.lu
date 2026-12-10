@@ -195,14 +195,16 @@ var n_invlpg: u64 = 0
 var n_last_leaf: u64 = 0
 var n_map_zero_run: u64 = 0
 var n_unmap_run: u64 = 0
+var n_tables_freed: u64 = 0
 
 /// pax#722: how many counters `counter` answers for (indices 0 to COUNTERS - 1).
-pub const COUNTERS: u64 = 12
+pub const COUNTERS: u64 = 13
 
 /// pax#722: counter `k`'s name as /proc/pax-vm prints it: the walks asked of `translate`, `leaf`, `next_leaf`,
 /// `unmap` (with `unmap_batch`), `map_user` and `protect_user` (with its batch form), then the local INVLPGs those
 /// issued; then `last_leaf`'s and `map_zero_run`'s walks, `unmap_run`'s, and the local flushes `unmap_run` left to
-/// its batch's flush points (kernel/tlb: whole reloads of CR3, and pages INVLPGed one at a time); "" past the last.
+/// its batch's flush points (kernel/tlb: whole reloads of CR3, and pages INVLPGed one at a time), and the page tables
+/// `unmap_run` freed; "" past the last.
 pub fn counter_name(k: u64) -> str {
     if k == 0 { return "walk_translate" }
     if k == 1 { return "walk_leaf" }
@@ -216,6 +218,7 @@ pub fn counter_name(k: u64) -> str {
     if k == 9 { return "walk_unmap_run" }
     if k == 10 { return "flushes" }
     if k == 11 { return "flush_pages" }
+    if k == 12 { return "tables_freed" }
     ""
 }
 
@@ -233,6 +236,7 @@ pub fn counter(k: u64) -> u64 {
         if k == 7 { return n_last_leaf }
         if k == 8 { return n_map_zero_run }
         if k == 9 { return n_unmap_run }
+        if k == 12 { return n_tables_freed }
     }
     if k == 10 { return tlb.flushes() }
     if k == 11 { return tlb.flush_pages() }
@@ -708,8 +712,12 @@ fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
 /// (kernel/tlb's `batch_page_deferred`: one INVLPG a page up to 32 pages, else
 /// one reload of CR3), its frame, unless BORROWED (a file's), to the batch's
 /// list, freed after both flushes. Inside an explicit tlb batch. Returns the
-/// pages it cleared. Tables left empty stay.
-pub fn unmap_run(pml4: u64, lo: u64, hi: u64) -> u64 {
+/// pages it cleared. With `free_tables`, a page table this run left with no
+/// entry, having cleared at least one, is unlinked from its directory and its
+/// frame given to the batch after its pages (kernel/tlb's `batch_free_table`);
+/// the caller says whether any range still to be backed meets the tables'
+/// spans (pax#722, VM-0c's table half). Without it, tables left empty stay.
+pub fn unmap_run(pml4: u64, lo: u64, hi: u64, free_tables: bool) -> u64 {
     // # Safety: a plain add to this module's counter.
     unsafe { n_unmap_run += 1 }
     let top = if hi > USER_TOP { USER_TOP } else { hi }
@@ -732,8 +740,11 @@ pub fn unmap_run(pml4: u64, lo: u64, hi: u64) -> u64 {
             continue
         }
         let t = e2 & ADDR
+        let pd = e3 & ADDR
+        let slot = index(va, 2)
         let end = past(va, 2)
         let stop = if end < top { end } else { top }
+        var cleared: u64 = 0
         while va < stop {
             tlb.answer() // px166 (stage 3a, unit 2): a shootdown answered at every page, as kernel/vm's loops
             let i = index(va, 1)
@@ -745,11 +756,30 @@ pub fn unmap_run(pml4: u64, lo: u64, hi: u64) -> u64 {
                     tlb.batch_free(pml4, e1 & ADDR)
                 }
                 n += 1
+                cleared += 1
             }
             va += PAGE
         }
+        if free_tables && cleared != 0 && table_clear(t) {
+            set_entry(pd, slot, 0)
+            tlb.batch_free_table(pml4, t)
+            // # Safety: a plain add to this module's counter.
+            unsafe { n_tables_freed += 1 }
+        }
     }
     n
+}
+
+/// pax#722: whether the page table at `t` has no present entry.
+fn table_clear(t: u64) -> bool {
+    var i: u64 = 0
+    while i < ENTRIES {
+        if entry(t, i) & P != 0 {
+            return false
+        }
+        i += 1
+    }
+    true
 }
 
 // --- the user half (px09) ---------------------------------------------------

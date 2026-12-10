@@ -658,7 +658,7 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
 /// and an INVLPG a page.
 fn unmap_range(pml4: u64, lo: u64, hi: u64) {
     tlb.batch_begin(pml4)
-    let n = paging.unmap_run(pml4, lo, hi)
+    let n = paging.unmap_run(pml4, lo, hi, false)
     tlb.batch_end(pml4)
     // # Safety: a plain add to this module's counter (pax#722).
     unsafe { n_drops += n }

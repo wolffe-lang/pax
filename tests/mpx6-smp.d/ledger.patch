@@ -196,7 +196,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
  use log
  use screen
  use tlb
-@@ -648,6 +649,7 @@
+@@ -652,6 +653,7 @@
  }
 
  fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
@@ -204,7 +204,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va % PAGE != 0 {
          return misaligned
      }
-@@ -716,6 +718,7 @@
+@@ -724,6 +726,7 @@
      unsafe { n_unmap_run += 1 }
      let top = if hi > USER_TOP { USER_TOP } else { hi }
      var va = lo
@@ -212,7 +212,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      var n: u64 = 0
      while va < top {
          let e4 = entry(pml4, index(va, 4))
-@@ -801,6 +804,7 @@
+@@ -831,6 +834,7 @@
  /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
  /// `not_canonical` for an address outside the user half.
  pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
@@ -220,7 +220,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned
      }
-@@ -853,6 +857,7 @@
+@@ -883,6 +887,7 @@
  /// where a frame ran out or a page was already mapped (the pages before it mapped, the caller's to unmap). Rows as
  /// `map_user` for `va` itself (nothing mapped then). A shootdown is answered at every page, as `vm.map_zero` does.
  pub fn map_zero_run(pml4: u64, va: u64, hi: u64, flags: u64) -> u64 ! MapError {
@@ -228,7 +228,7 @@ diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
      if va % PAGE != 0 || hi % PAGE != 0 {
          return misaligned
      }
-@@ -953,6 +958,7 @@
+@@ -983,6 +988,7 @@
  }
 
  fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
