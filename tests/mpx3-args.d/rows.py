@@ -12,7 +12,9 @@ OVMF). Gated rows:
   A2 TIER LEG         the same on PAX, init ended with status 0, and qemu-halt held the machine halted; a leg with
                       neither a transcript nor a skip did not run, and fails; so does a run with no leg read
   ARGS-LINUX T L      every row's answer and figures (answer, bytes, strings, fillers, tail, past) on PAX equal
-                      Linux's: what execve accepts, the most it accepts and what it answers one byte or one string past
+                      Linux's: what execve accepts, the most it accepts and what it answers one byte or one string past,
+                      through both `#!` shapes (with an argument and without), and at a page's edge (a string whose
+                      NUL is a mapped page's last byte, and one whose NUL would be the next, unmapped, page's first)
   ARGS-INTACT T L     no program PAX or Linux started was given other bytes than sent (`corrupt`), on either side
   ARGS-SYSCONF T L    the C library's ARG_MAX (sysconf(_SC_ARG_MAX), from the stack limit) on PAX equals Linux's, and
                       the most execve takes on PAX equals Linux's at that limit: the number reported is the number
@@ -31,7 +33,9 @@ ROWS = [('stack', ['read', 'soft', 'hard', 'set', 'now'])] + [
     (f'size kib={k}', ['bytes', 'strings', 'answer']) for k in (60, 65, 128, 255, 1024, 2048)] + [
     (f'strlen len={n}', ['bytes', 'answer']) for n in (131071, 131072)] + [
     (f'total where={w} s={s}', ['fillers', 'tail', 'bytes', 'strings', 'past'])
-    for w, s in (('argv', 4095), ('envp', 4095), ('argv', 7), ('argv', 0), ('longpath', 4095), ('script', 4095))] + [
+    for w, s in (('argv', 4095), ('envp', 4095), ('argv', 7), ('argv', 0), ('longpath', 4095), ('script', 4095),
+                 ('script0', 4095))] + [
+    ('edge where=nul-last', ['answer']), ('edge where=nul-unmapped', ['answer']),
     ('fault', ['answer']), ('done', ['spawn']),
     ('sysconf', ['stack_soft', 'stack_hard', 'set', 'now', 'arg_max'])]
 COMPARE = ('answer', 'bytes', 'strings', 'fillers', 'tail', 'past')
@@ -50,6 +54,8 @@ def key_of(row, f):
         return f'strlen len={f.get("len", "?")}'
     if row == 'total':
         return f'total where={f.get("where", "?")} s={f.get("s", "?")}'
+    if row == 'edge':
+        return f'edge where={f.get("where", "?")}'
     return row
 
 
