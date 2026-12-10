@@ -10,9 +10,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 - **A suite for what memory costs a process** (`tests/mpx6-vm`). One freestanding probe (`user/elf/vmprobe.c`, no C
   library, so its counts are the kernel's alone) reads on PAX and on the host's Linux the free memory a fork's child
   and an exec'd image take at their start, what an anonymous mapping costs at the call and at its first touch, and
-  what many map-and-unmap rounds leave behind. It gates that every row runs on both kernels and that free memory
-  returns to where it began; the figures are printed beside Linux's, the baseline for copy-on-write fork, mapped exec
-  and demand-zero memory. On trunk a fork's child takes all of its parent's touched memory at once (1,148 KiB plus
+  what many map-and-unmap rounds leave behind. It gates that every row runs on both kernels, that free memory
+  returns to where it began, and that what an exec'd image's start takes is today's count exactly (1,148 KiB for the
+  probe, every page of the image and the whole 1 MiB stack backed at the call), so a change to it re-cuts the count on
+  purpose. A firmware leg that never booted fails, unless the suite skipped it and wrote why. The other figures,
+  among them an exec'd image's stack faults at 0 and 64 KiB, are printed beside Linux's, the baseline for
+  copy-on-write fork, mapped exec and demand-zero memory. On trunk a fork's child takes all of its parent's touched memory at once (1,148 KiB plus
   1 MiB a MiB), an exec takes all of its image whether it is touched or not, and 3,000 rounds of a 64 KiB mapping
   leave 96 page-table frames held until the process ends; Linux's child and exec'd image take none at their start.
 
