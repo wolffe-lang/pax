@@ -96,6 +96,13 @@ const KERNEL_HALF: u64 = 0xffff800000000000
 /// The requester's bound on every target's answer: 1 s at 4 GHz.
 const TSC_BOUND: u64 = 4000000000
 
+// pax#722: the deferred local flushes a chunk's flush point made (kernel/paging's
+// `unmap_run`): whole reloads of CR3, and pages INVLPGed one at a time. Plain
+// adds under the batch's own interrupts-off section; /proc/pax-vm reads them
+// through kernel/paging's counters.
+var n_flushes: u64 = 0
+var n_flush_pages: u64 = 0
+
 // px166 (stage 3a, unit 2, amendment 2): the latest wait past the bound for a
 // target busy under the kernel lock (its cycles and processor), written by
 // its requester under the shoot word; `busy_seq` counts them and `said_seq`
@@ -142,8 +149,17 @@ pub fn answer() {
 
 
 // One IF-clear, non-scheduling batch per processor. Header words: active,
-// PML4, first VA, pages, frame count, saved flags, two reserved; then 256 frames.
+// PML4, first VA, pages, frame count, saved flags, deferred (pax#722: the
+// chunk's local flush waits for its flush point), one reserved; then 256
+// frames. pax#722: with one processor (no SMP, or before it) the batch is the
+// first page's, and percpu is not asked.
+const B_DEFER: u64 = 6
+
 fn batch_base() -> u64 {
+    if ipi.count() < 2 {
+        // # Safety: the address of the first processor's reserved page only.
+        return unsafe { pax_tlb_batches as u64 }
+    }
     if percpu.index() >= BATCH_CPUS {
         panic.fail("tlb: batch processor outside the reservation ", percpu.index())
     }
@@ -168,31 +184,48 @@ fn batch_check(pml4: u64) {
 }
 
 /// Begin a bounded range batch under the kernel lock or a space's mm word.
-/// Before SMP there is no processor-local storage to read and no remote target.
+/// Before SMP there is no processor-local storage to read and no remote
+/// target: the batch holds only deferred chunks then (pax#722), and its
+/// holder is not checked.
 pub fn batch_begin(pml4: u64) {
-    if ipi.count() < 2 { return }
     let saved = sync.irq_save()
+    let one = ipi.count() < 2
     if batch_get(0) != 0 {
-        panic.fail("tlb: nested batch, cpu ", percpu.index())
+        panic.fail("tlb: nested batch, cpu ", if one { 0 } else { percpu.index() })
     }
-    // # Safety: kernel/klock's owner and depth, as request reads them.
-    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
-    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
-    if !(owner == percpu.index() + 1 && depth != 0) &&
-        percpu.get(percpu.mine(), percpu.MM_HELD) == 0 {
-        panic.fail("tlb: batch holds neither the kernel lock nor mm, cpu ", percpu.index())
+    if !one {
+        // # Safety: kernel/klock's owner and depth, as request reads them.
+        let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+        let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+        if !(owner == percpu.index() + 1 && depth != 0) &&
+            percpu.get(percpu.mine(), percpu.MM_HELD) == 0 {
+            panic.fail("tlb: batch holds neither the kernel lock nor mm, cpu ", percpu.index())
+        }
     }
     batch_put(0, 1)
     batch_put(1, pml4)
     batch_put(3, 0)
     batch_put(4, 0)
     batch_put(5, saved)
+    batch_put(B_DEFER, 0)
 }
 
 fn batch_flush() {
     let n = batch_get(3)
     if n == 0 { return }
     let first = batch_get(2)
+    if batch_get(B_DEFER) != 0 {
+        // pax#722: the chunk's local flush, deferred to here by kernel/paging's
+        // `unmap_run`, before any of its frames is freed: when the space is
+        // live here, one INVLPG a page up to 32 pages, else one reload of CR3.
+        let how = tlbmail.drop_here(batch_get(1), first | n - 1)
+        // # Safety: plain adds to this module's counters, interrupts off.
+        unsafe {
+            if how == 1 { n_flushes += 1 }
+            if how == 2 { n_flush_pages += n }
+        }
+        batch_put(B_DEFER, 0)
+    }
     request(RANGE, first | n - 1, batch_get(1), first >= KERNEL_HALF)
     // No retained frame is reusable until request has every target's answer.
     let nf = batch_get(4)
@@ -212,17 +245,56 @@ pub fn batch_page(pml4: u64, va: u64) {
     if va % PAGE != 0 { panic.fail("tlb: unaligned batch page ", va) }
     let n = batch_get(3)
     let first = batch_get(2)
-    if n != 0 && (n == BATCH_CHUNK || va < first || va - first != n * PAGE) {
+    if n != 0 && (n == BATCH_CHUNK || va < first || va - first != n * PAGE || batch_get(B_DEFER) != 0) {
         batch_flush()
     }
     if batch_get(3) == 0 { batch_put(2, va) }
     batch_put(3, batch_get(3) + 1)
 }
 
+/// pax#722: collect one cleared PTE whose local INVLPG the caller did not do
+/// (kernel/paging's `unmap_run`): the chunk's flush point drops the chunk's
+/// translations here once, by `tlbmail.drop_here`'s rule, before the other
+/// processors do and before its frames are freed. A chunk holds pages of one
+/// kind; with one processor it is the batch's only kind.
+pub fn batch_page_deferred(pml4: u64, va: u64) {
+    batch_check(pml4)
+    if va % PAGE != 0 { panic.fail("tlb: unaligned batch page ", va) }
+    let n = batch_get(3)
+    let first = batch_get(2)
+    if n != 0 && (n == BATCH_CHUNK || va < first || va - first != n * PAGE || batch_get(B_DEFER) == 0) {
+        batch_flush()
+    }
+    if batch_get(3) == 0 {
+        batch_put(2, va)
+        batch_put(B_DEFER, 1)
+    }
+    batch_put(3, batch_get(3) + 1)
+}
+
+/// pax#722: the deferred local flushes made: whole reloads of CR3.
+pub fn flushes() -> u64 {
+    // # Safety: a read of this module's scalar counter.
+    unsafe { n_flushes }
+}
+
+/// pax#722: the deferred local flushes made: pages INVLPGed one at a time.
+pub fn flush_pages() -> u64 {
+    // # Safety: as `flushes`.
+    unsafe { n_flush_pages }
+}
+
 /// Queue the caller-owned frame of the page just collected; borrowed frames
 /// are never passed here. The fixed list cannot outgrow the range's 256 pages.
+/// With one processor only a deferred chunk's frames wait (pax#722).
 pub fn batch_free(pml4: u64, pa: u64) {
-    if ipi.count() < 2 { frames.free(pa); return }
+    if ipi.count() < 2 && batch_get(B_DEFER) == 0 {
+        // One processor, and a chunk that does not wait: its page was dropped
+        // here when it was cleared (kernel/paging's unmap_at), so its frame
+        // goes back at once, as before pax#722.
+        frames.free(pa)
+        return
+    }
     batch_check(pml4)
     let n = batch_get(4)
     if n >= BATCH_CHUNK || n >= batch_get(3) {
@@ -234,7 +306,6 @@ pub fn batch_free(pml4: u64, pa: u64) {
 
 /// Complete the final partial range before returning or releasing file holds.
 pub fn batch_end(pml4: u64) {
-    if ipi.count() < 2 { return }
     batch_check(pml4)
     batch_flush()
     let saved = batch_get(5)
