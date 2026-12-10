@@ -1692,6 +1692,77 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # The argument limits (pax#718): how much execve takes on PAX, beside this
+  # runner's Linux at the same 1 MiB stack limit. Two programs (tools/mkargprobe,
+  # the host's gcc): user/elf/argprobe.c, freestanding, and user/elf/argmax-libc.c,
+  # static with glibc; at one absolute path on both sides: tests/mpx3-args: the
+  # rows' selftest and the build (A0), every row on both (A1, A2), every answer
+  # and limit as Linux's (ARGS-LINUX), every byte intact (ARGS-INTACT), the C
+  # library's ARG_MAX true (ARGS-SYSCONF).
+  mpx3-args:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-args')
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 50 || needs.plan.outputs.tier == 'partial' && 50 || 35 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: qemu, ovmf, xorriso, binutils, gcc (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso binutils gcc libc6-dev
+          qemu-system-x86_64 --version
+          gcc --version | head -n 1
+          dpkg -s libc6 | grep -E '^(Package|Version):'
+          uname -sr
+          ulimit -s
+          ls -l /dev/kvm || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx3-args-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: execve's limits, PAX against this runner's Linux; the plan's legs (all four in the all tier)
+        env:
+          PAX_REQUIRE_UEFI: "1"
+        run: tests/mpx3-args $PAX_LEGS
+
+      - name: keep the programs' sums, both sides' lines, the boots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx3-args
+          path: |
+            build/mpx3-args/programs.txt
+            build/mpx3-args/linux-*.txt
+            build/mpx3-args/initramfs.txt
+            build/mpx3-args/pax-run
+            build/mpx3-args/*/kmain_console.elf
+            build/mpx3-args/*/*.log
+            build/mpx3-args/*/*.verdict
+            build/mpx3-args/*/*.rc
+            build/mpx3-args/*/*.skip
+            build/mpx3-args/*/*.halt
+            build/mpx3-args/*/*.meta
+          retention-days: 14
+          if-no-files-found: warn
+
   # px88: static musl programs that fork (pax#175) and getrusage (pax#185,
   # #248). Two probes built with the distribution's musl-gcc (Ubuntu's
   # musl-tools, never musl from its source: user/elf/forks.c, usage.c;
@@ -7246,6 +7317,7 @@ jobs:
       - mpx3-threads
       - mpx3-tree
       - mpx3-maps
+      - mpx3-args
       - mpx5-forks
       - mpx5-rates
       - mpx5-trace
