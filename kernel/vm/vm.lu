@@ -1657,7 +1657,7 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
         count(a, 0)
         return old
     }
-    if holds_promise(a, pml4, old, old + os) {
+    if holds_promise(a, pml4, old, old) { // PLANT: the stack test over an empty range: an mremap of a stack applied
         put(a, A_REFUSAL, R_REMAP_STACK) // px203: strict commit keeps a stack where its promises are
         return NEG_ENOMEM
     }
