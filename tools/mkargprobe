@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# mkargprobe — build tests/mpx3-args' two programs into OUTDIR, static x86-64 Linux executables that run unchanged on
+# PAX and on this host's Linux:
+#
+#   tools/mkargprobe OUTDIR
+#
+#   argprobe     user/elf/argprobe.c, C without a C library (-ffreestanding -nostdlib, no stack protector: nothing
+#                sets up its canary), -O1, -static -no-pie: execve's limits, every answer the kernel's alone
+#   argmax-libc  user/elf/argmax-libc.c, static with the host's C library: the ARG_MAX its sysconf reports
+#
+# With the host's cc (CC chooses another), as tools/mkuser builds user/elf/procs.c; -Wall -Wextra -Werror. Each is
+# checked ET_EXEC with no PT_INTERP. Prints the compiler's version, then `<name> <sha256> <bytes>` for each. Exit 0,
+# or 2 on a tool error.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die "usage: mkargprobe OUTDIR"
+out=$1
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cc=${CC:-cc}
+need "$cc" readelf
+say "cc: $("$cc" --version 2>&1 | head -n 1)"
+link=(-static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack)
+# The sources by their whole names: the CI map reads the paths a tool names.
+"$cc" "${link[@]}" -nostdlib -O1 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
+    -mno-sse -Wall -Wextra -Werror -o "$out/argprobe" "$PAX_ROOT/user/elf/argprobe.c" || die "cc: argprobe"
+"$cc" "${link[@]}" -O1 -Wall -Wextra -Werror -o "$out/argmax-libc" "$PAX_ROOT/user/elf/argmax-libc.c" \
+    || die "cc: argmax-libc"
+for p in argprobe argmax-libc; do
+    # Each listing read whole before it is searched: grep -q can leave the reader writing into a closed pipe, and
+    # under pipefail its SIGPIPE would read as a refusal.
+    hdr=$(readelf -hW "$out/$p") || die "readelf: $p"
+    phs=$(readelf -lW "$out/$p") || die "readelf: $p"
+    grep -Eq 'Type: +EXEC' <<<"$hdr" || die "$p is not ET_EXEC"
+    ! grep -q INTERP <<<"$phs" || die "$p has a PT_INTERP (not static)"
+    printf '%s %s %s\n' "$p" "$(sha256_of "$out/$p")" "$(wc -c < "$out/$p" | tr -d ' ')"
+done
