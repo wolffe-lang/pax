@@ -24,6 +24,11 @@
 //      none below 1 MiB, and
 //      `alloc`'s hint where it was (its next frame the one it would have
 //      given without the call); the frames given back;
+//   7. (px203) with every frame free, promises every one (`charge`): one
+//      more promise refused, `alloc` and `alloc_below` refused by the
+//      floor with every frame free, `alloc_promised` takes one and
+//      `free_promised` gives it back as a promise, every promise given
+//      back and `alloc` serves again;
 //   5. allocates until `out_of_memory` again.
 //
 // Volatile accesses for the tags: a write followed by a read of the
@@ -40,6 +45,7 @@
 //     reuse: freed 0x<pa>, alloc returned 0x<pa>
 //     free: <N> frames freed, <F - P> free
 //     below: alloc 0x<h>, alloc_below 0x<l>, none below it, none below 1 MiB, alloc 0x<a> (before: 0x<a>)
+//     promise: <N> charged, one more refused, alloc refused with <N> free, alloc_below refused, alloc_promised 0x<p> (<N-1> promised), free_promised (<N> promised), given back (0 promised), alloc 0x<a>
 //     again: <N> frames, then out_of_memory
 //     halt
 use boot_info
@@ -308,6 +314,44 @@ export fn kmain() {
         let next = frame_word(hhdm, kept, 1)
         frames.free(kept)
         kept = next
+    }
+
+    // 7. px203: promises, with every frame free. All of them promised,
+    // one more refused; the floor refuses alloc and alloc_below with
+    // every frame still free; a promised frame taken and given back as a
+    // promise; every promise given back, and alloc serves again.
+    let all = frames.free_count()
+    let whole = frames.charge(all)
+    let more = frames.charge(1)
+    let floor = is_oom()
+    let floor_below = below_oom(0xfffffffffffff000)
+    let still = frames.free_count()
+    let pp = frames.alloc_promised()
+    let mid = frames.promised()
+    frames.free_promised(pp)
+    let back_p = frames.promised()
+    frames.uncharge(back_p)
+    let open = frames.alloc() else 0
+    log.put("promise: ")
+    log.dec(all as int)
+    log.put(if whole { " charged" } else { " NOT charged" })
+    log.put(if more { ", one more GIVEN" } else { ", one more refused" })
+    log.put(if floor { ", alloc refused with " } else { ", alloc GIVEN with " })
+    log.dec(still as int)
+    log.put(if floor_below { " free, alloc_below refused" } else { " free, alloc_below GIVEN" })
+    log.put(", alloc_promised ")
+    log.hex(pp)
+    log.put(" (")
+    log.dec(mid as int)
+    log.put(" promised), free_promised (")
+    log.dec(back_p as int)
+    log.put(" promised), given back (")
+    log.dec(frames.promised() as int)
+    log.put(" promised), alloc ")
+    log.hex(open)
+    log.end()
+    if open != 0 {
+        frames.free(open)
     }
 
     // 5. exhaust again
