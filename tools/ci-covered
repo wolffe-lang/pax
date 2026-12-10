@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""tools/ci-covered — what a trunk head already has green, for the trunk push's plan.
+"""tools/ci-covered — what a trunk head already has green, for the trunk push's plan; and, with --dispatch,
+what another run at a dispatch's commit already covers.
 
     tools/ci-covered [--github-output FILE]      (REPO, SHA in the environment; `gh` on PATH, with a token)
+    tools/ci-covered --dispatch [--github-output FILE]
+                                     (REPO, SHA, RUN_ID, TREE, IN_TIER, IN_SUITES, IN_FORCE in the environment)
 
 Merges to trunk are fast-forwards, so a trunk push's head is the head its pull request ran CI at. This asks
 GitHub for that commit's check runs named `tier all` and `tier full` (the `tier` job of .github/workflows/ci.yml
@@ -15,7 +18,20 @@ and `covered_by=` the check run's address (empty for none), to standard output a
 file. tools/ci-plan reads `covered` for a push (its --covered): all plans noop; full and none plan all (every
 leg: the legs a full run did not run cannot run alone). A failed or unreadable answer is none, so a push this
 script cannot read runs every leg, as before. Exit 0; 2 when REPO or SHA is missing.
+
+--dispatch (a workflow_dispatch's plan; 12-09's seven `tier all` dispatches each repeated a pull-request run at
+the same commit). It lists this workflow's runs at SHA (the dispatch's own commit), leaves out RUN_ID (this run,
+so a rerun of it is never its own cover), and reads each other run's plan job: the plan job names the tree it
+tests and the tier it planned in two step names (`the tree under test is <tree>`, `the tier is <tier>`), which
+the jobs listing shows while the run is going. A run covers the dispatch when its plan job succeeded, it tested
+TREE (a pull request's run tests its merge with the base, which is the head's tree only while the head holds the
+base), its tier covers IN_TIER (all covers all and full; full covers full; nothing covers pr), and it is green or
+still going. A run that failed, was cancelled or timed out never covers: a dispatch after an Actions incident
+runs in full. It prints covered=<that run's tier> and covered_by=<its address>, or covered=none; a dispatch that
+names suites (IN_SUITES) is never covered and asks nothing. IN_FORCE=true is still answered, so the plan can name
+the run it sets aside. An API error or an unreadable answer is none.
 """
+import re
 import json
 import os
 import subprocess
@@ -46,24 +62,97 @@ def green(repo, sha, name):
     return None
 
 
+COVERS = {"all": ("all", "full"), "full": ("full",)}
+TREE_STEP = re.compile(r"^the tree under test is ([0-9a-f]{40,64})$")
+TIER_STEP = re.compile(r"^the tier is ([a-z]+)$")
+
+
+def api(path):
+    """The parsed answer to `gh api PATH`, or None (named on stderr) when there is none to read."""
+    try:
+        r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("ci-covered: %s: %s" % (path, e), file=sys.stderr)
+        return None
+    if r.returncode != 0:
+        print("ci-covered: %s: gh api exit %d: %s" % (path, r.returncode, r.stderr.strip()[-200:]), file=sys.stderr)
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        print("ci-covered: %s: an answer that is not JSON" % path, file=sys.stderr)
+        return None
+
+
+def plan_said(repo, run_id):
+    """(tree, tier) the run's plan job named, when that job succeeded; else None."""
+    answer = api("repos/%s/actions/runs/%s/jobs?filter=latest&per_page=30" % (repo, run_id))
+    for job in (answer or {}).get("jobs") or []:
+        if job.get("name") != "plan" or job.get("conclusion") != "success":
+            continue
+        tree = tier = None
+        for step in job.get("steps") or []:
+            name = step.get("name") or ""
+            if TREE_STEP.match(name):
+                tree = TREE_STEP.match(name).group(1)
+            if TIER_STEP.match(name):
+                tier = TIER_STEP.match(name).group(1)
+        if tree and tier:
+            return tree, tier
+    return None
+
+
+def dispatch_cover(repo, sha, this_run, tree, asked):
+    """(covered tier, the covering run's address) or ("none", "")."""
+    answer = api("repos/%s/actions/workflows/ci.yml/runs?head_sha=%s&per_page=30" % (repo, sha))
+    for run in (answer or {}).get("workflow_runs") or []:
+        rid = str(run.get("id"))
+        if rid == str(this_run) or run.get("head_sha") != sha:
+            continue
+        going = run.get("status") in ("in_progress",)
+        green_run = run.get("status") == "completed" and run.get("conclusion") == "success"
+        if not (going or green_run):
+            continue
+        said = plan_said(repo, rid)
+        if said is None:
+            continue
+        their_tree, their_tier = said
+        if their_tree == tree and asked in COVERS.get(their_tier, ()):
+            return their_tier, run.get("html_url") or "(no address)"
+    return "none", ""
+
+
 def main():
     out = None
     args = sys.argv[1:]
+    mode = "push"
+    if args[:1] == ["--dispatch"]:
+        mode, args = "dispatch", args[1:]
     if args[:1] == ["--github-output"] and len(args) == 2:
         out = args[1]
     elif args:
-        print("usage: tools/ci-covered [--github-output FILE]", file=sys.stderr)
+        print("usage: tools/ci-covered [--dispatch] [--github-output FILE]", file=sys.stderr)
         sys.exit(2)
     repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
     if not repo or not sha:
         print("ci-covered: REPO and SHA must be set", file=sys.stderr)
         sys.exit(2)
     covered, by = "none", ""
-    for name, value in NAMES:
-        url = green(repo, sha, name)
-        if url:
-            covered, by = value, url
-            break
+    if mode == "dispatch":
+        run_id, tree = os.environ.get("RUN_ID", ""), os.environ.get("TREE", "")
+        asked = os.environ.get("IN_TIER") or "all"
+        if not run_id or not tree:
+            print("ci-covered: --dispatch needs RUN_ID and TREE; plans as asked", file=sys.stderr)
+        elif (os.environ.get("IN_SUITES") or "").strip():
+            print("ci-covered: a dispatch naming suites is never covered", file=sys.stderr)
+        else:
+            covered, by = dispatch_cover(repo, sha, run_id, tree, asked)
+    else:
+        for name, value in NAMES:
+            url = green(repo, sha, name)
+            if url:
+                covered, by = value, url
+                break
     print("ci-covered: %s at %s: covered=%s %s" % (repo, sha[:12], covered, by), file=sys.stderr)
     text = "covered=%s\ncovered_by=%s\n" % (covered, by)
     sys.stdout.write(text)
