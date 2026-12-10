@@ -294,4 +294,12 @@ pax_tlb_batches:
 pax_exec_builds:
         .zero 4096 * 64
 
+        /* pax#718: each processor's argument frame vector beside its context
+           (kernel/execctx's ARG_SLOTS frame addresses: an exec's strings take
+           only the frames their bytes need, up to the limit at the stack). */
+        .p2align 12
+        .globl pax_exec_args
+pax_exec_args:
+        .zero 4096 * 64
+
         .section .note.GNU-stack, "", @progbits
