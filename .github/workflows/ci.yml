@@ -100,6 +100,10 @@ on:
         type: choice
         options: [kvm, tcg]
         default: kvm
+      force:
+        description: "true: run the tier asked even where another run at this commit already tested the same tree with a tier that covers it"
+        type: boolean
+        default: false
       pelt_cases:
         description: "mpx5-pelt only: named replay cases; empty runs every case (plants may name corpus)"
         type: string
@@ -149,10 +153,12 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # A push's plan reads its head's check runs (tools/ci-covered).
+    # A push's plan reads its head's check runs (tools/ci-covered); a dispatch's
+    # plan reads the other runs at its commit and their plan jobs (--dispatch).
     permissions:
       contents: read
       checks: read
+      actions: read
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       suites: ${{ steps.plan.outputs.suites }}
@@ -164,6 +170,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # The tree this run tests, in a step's name, where the jobs listing shows
+      # it while the run is going: a dispatch at the same commit reads it (and
+      # the tier, below) to repeat nothing (tools/ci-covered --dispatch). A pull
+      # request's run tests its merge with the base.
+      - name: the tree under test
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: the tree under test is ${{ steps.tree.outputs.tree }}
+        env:
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
 
       # pax#474: `ubuntu-latest` moved to Ubuntu 26.04 under the workflow
       # (glibc 2.43, gcc 15, QEMU 10.2), job by job. Every Linux job names
@@ -205,6 +223,24 @@ jobs:
           SHA: ${{ github.sha }}
         run: tools/ci-covered --github-output "$GITHUB_OUTPUT"
 
+      # A dispatch repeats no run at its commit: another run of this workflow
+      # that tested the same tree with a tier that covers the one asked, green
+      # or still going, makes it a noop that names that run. A run that failed,
+      # was cancelled or timed out never covers; suites or force=true plan as asked.
+      - name: what a run at this commit already covers (tools/ci-covered --dispatch)
+        id: dispatch-covered
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          TREE: ${{ steps.tree.outputs.tree }}
+          IN_TIER: ${{ inputs.tier }}
+          IN_SUITES: ${{ inputs.suites }}
+          IN_FORCE: ${{ inputs.force }}
+        run: tools/ci-covered --dispatch --github-output "$GITHUB_OUTPUT"
+
       - name: the plan
         id: plan
         env:
@@ -218,8 +254,15 @@ jobs:
           IN_SUITES: ${{ inputs.suites }}
           IN_ACCEL: ${{ inputs.accel }}
           COVERED: ${{ steps.covered.outputs.covered }}
+          DISPATCH_COVERED: ${{ steps.dispatch-covered.outputs.covered }}
+          DISPATCH_COVERED_BY: ${{ steps.dispatch-covered.outputs.covered_by }}
+          IN_FORCE: ${{ inputs.force }}
           SCHEDULE: ${{ github.event.schedule }}
         run: tools/ci-plan --github-output "$GITHUB_OUTPUT"
+      - name: the tier is ${{ steps.plan.outputs.tier }}
+        env:
+          TIER: ${{ steps.plan.outputs.tier }}
+        run: echo "planned tier $TIER"
 
   proof:
     needs: plan

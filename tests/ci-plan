@@ -70,6 +70,21 @@
       leg set twelve suites can run, pax's trunk push runs 45003384558
       and 45018671496). The
       nightly too: all green, noop, but the weekly schedule runs all.
+  P17 a dispatch repeats no run at its head (tools/ci-covered --dispatch,
+      against a stand-in `gh`): another run of this workflow at the same
+      commit, over the same tree, whose plan said a tier that covers the
+      one asked (all covers all and full; full covers full), green or still
+      going with its plan green, makes the dispatch a noop that names it.
+      It plans as asked when that run is its first at the head, when the
+      other run's tier is narrower, its tree another (a pull request's
+      merge with a base that has moved), its plan not yet run, the answer
+      an error or unreadable, the dispatch names suites or says
+      `force=true` (the plan names the run it set aside), and when the
+      other run failed, was cancelled or timed out (a dispatch after an
+      Actions incident runs in full); a rerun of this same run is never
+      its own cover. The plan job names its tree and tier in step names,
+      which the jobs listing shows while the run is going, and may read
+      Actions.
   P6  the verdict (`tools/ci-plan --verdict`, the `tier` job): green for
       an all run whose `legs` output is absent (GitHub drops an empty
       output; run 38344726280 was red on exactly that), a full run on the
@@ -1096,8 +1111,8 @@ say(cov is not None and "run: tools/ci-covered --github-output \"$GITHUB_OUTPUT\
     and blocks["plan"].index("tools/ci-covered") < blocks["plan"].index("tools/ci-plan --github-output"),
     "P4 a push's plan reads what its head already has (tools/ci-covered) before it plans")
 pperm = re.search(r"^    permissions:\n((?:      .*\n)+)", blocks["plan"], re.M)
-say(pperm is not None and sorted(pperm.group(1).split()) == sorted(["contents:", "read", "checks:", "read"]),
-    "P4 the plan job may read contents and check runs, nothing else")
+say(pperm is not None and sorted(pperm.group(1).split()) == sorted(["contents:", "read", "checks:", "read", "actions:", "read"]),
+    "P4 the plan job may read contents, check runs and Actions (P17), nothing else")
 say(re.search(r"^  push:\n    branches: \[trunk\]", wf, re.M) is not None, "P4 a push to trunk runs")
 say(re.search(r"^  schedule:\n(\s+#.*\n)*\s+- cron: ", wf, re.M) is not None, "P4 the nightly runs")
 say(('    - cron: "%s"\n' % WEEKLY) in wf and "          SCHEDULE: ${{ github.event.schedule }}\n" in blocks["plan"]
@@ -1379,6 +1394,127 @@ rc, got, calls = covered(all_runs=[check_run("tier all")], rc=1)
 say(rc == 0 and got.get("covered") == "none", "P8 the API failing: covered=none, so the push runs every leg (%s)" % got)
 rc, got, calls = covered(unset=True)
 say(rc == 2 and not calls, "P8 no REPO or SHA: refused, nothing asked")
+
+# --- P17 a dispatch repeats no run at its head (tools/ci-covered --dispatch) -----------------
+# 12-09: seven `tier all` dispatches each repeated a green or running `tier all` pull-request run at the same
+# commit, 20,732 runner-minutes. A dispatch now asks what this workflow's other runs at its commit tested: the
+# plan job names its tree and its tier in step names, which the jobs listing shows while a run is going.
+FAKE_RUNS = r"""#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+[ "${FAKE_RC:-0}" = 0 ] || exit "$FAKE_RC"
+case "$*" in
+  *"/actions/workflows/ci.yml/runs?"*) printf '%s\n' "$FAKE_RUNS" ;;
+  *"/actions/runs/"*"/jobs"*) call="$*"; id=${call#*actions/runs/}; id=${id%%/*}; f="$FAKE_DIR/jobs-$id.json"; if [ -f "$f" ]; then cat "$f"; else printf '{"jobs": []}\n'; fi ;;
+  *) printf '{}\n' ;;
+esac
+"""
+HEAD_SHA, TREE, OTHER_TREE, THIS_RUN = "b" * 40, "c" * 40, "d" * 40, 900
+
+
+def wf_run(rid, status="completed", conclusion="success", event="pull_request"):
+    return {"id": rid, "status": status, "conclusion": conclusion, "event": event, "head_sha": HEAD_SHA,
+            "html_url": "https://github.com/wolffe-lang/pax/actions/runs/%d" % rid}
+
+
+def plan_job(tree=TREE, tier="all", conclusion="success", status="completed", named=True):
+    steps = [{"name": "Set up job", "status": "completed", "conclusion": "success"}]
+    if named:
+        steps += [{"name": "the tree under test is %s" % tree, "status": "completed", "conclusion": "success"},
+                  {"name": "the tier is %s" % tier, "status": "completed", "conclusion": "success"}]
+    return {"name": "plan", "status": status, "conclusion": conclusion, "steps": steps}
+
+
+def dispatch(runs=(), jobs=None, tier="all", suites="", force=False, tree=TREE, rc=0, raw=None):
+    """tools/ci-covered --dispatch against a stand-in gh, then the plan it leads to: (planned tier, covered output,
+    the plan's log, the gh calls)."""
+    d = tempfile.mkdtemp(prefix="ci-plan-dispatch-")
+    try:
+        with open(os.path.join(d, "gh"), "w") as f:
+            f.write(FAKE_RUNS)
+        os.chmod(os.path.join(d, "gh"), 0o755)
+        for rid, js in (jobs or {}).items():
+            with open(os.path.join(d, "jobs-%d.json" % rid), "w") as f:
+                json.dump({"jobs": js}, f)
+        log = os.path.join(d, "log")
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""), FAKE_LOG=log, FAKE_RC=str(rc),
+                   FAKE_DIR=d, FAKE_RUNS=raw if raw is not None else json.dumps({"workflow_runs": list(runs)}),
+                   REPO="wolffe-lang/pax", SHA=HEAD_SHA, RUN_ID=str(THIS_RUN), TREE=tree, IN_TIER=tier,
+                   IN_SUITES=suites, IN_FORCE="true" if force else "false")
+        out = os.path.join(d, "out")
+        subprocess.run([COVERED, "--dispatch", "--github-output", out], capture_output=True, text=True, env=env)
+        got = dict(l.split("=", 1) for l in open(out).read().splitlines() if "=" in l) if os.path.exists(out) else {}
+        calls = open(log).read().splitlines() if os.path.exists(log) else []
+        penv = {k: v for k, v in os.environ.items()
+                if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL")}
+        penv.update(EVENT="workflow_dispatch", IN_TIER=tier, IN_SUITES=suites, IN_FORCE="true" if force else "false",
+                    DISPATCH_COVERED=got.get("covered", ""), DISPATCH_COVERED_BY=got.get("covered_by", ""))
+        r = subprocess.run([PLAN, "--json"], capture_output=True, text=True, env=penv)
+        planned = json.loads(r.stdout)["tier"] if r.returncode == 0 else "ERROR rc=%d" % r.returncode
+        return planned, got, r.stderr, calls
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+COVERING = "https://github.com/wolffe-lang/pax/actions/runs/700"
+# The three a dispatch must no longer repeat.
+t, got, why, calls = dispatch([wf_run(700, status="in_progress", conclusion=None), wf_run(THIS_RUN, "in_progress", None, "workflow_dispatch")],
+                              {700: [plan_job(tier="all")]})
+say(t == "noop" and COVERING in why, "P17 a dispatch at a head whose tier all pull-request run is going, over the same tree: noop, naming it (%s, %s)" % (t, got))
+say(any("/actions/workflows/ci.yml/runs?head_sha=" + HEAD_SHA in c for c in calls),
+    "P17 it asks for this workflow's runs at the dispatch's own commit")
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all")]})
+say(t == "noop" and COVERING in why, "P17 a dispatch at a head whose tier all run is green, over the same tree: noop, naming it (%s, %s)" % (t, got))
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all")]}, tier="full")
+say(t == "noop" and COVERING in why, "P17 a full dispatch where a green tier all covers it: noop (%s, %s)" % (t, got))
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="full")]}, tier="full")
+say(t == "noop", "P17 a full dispatch where a green tier full covers it: noop (%s, %s)" % (t, got))
+# What must still plan as asked.
+t, got, why, calls = dispatch([wf_run(THIS_RUN, "in_progress", None, "workflow_dispatch")])
+say(t == "all", "P17 the first run of a tier at its head plans as asked: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="full")]})
+say(t == "all", "P17 a narrower tier at the head (full) does not cover an all dispatch: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all", tree=OTHER_TREE)]})
+say(t == "all", "P17 a run at the same commit over another tree (a merge with a base that moved) covers nothing: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700, status="in_progress", conclusion=None)],
+                              {700: [plan_job(named=False, status="in_progress", conclusion=None)]})
+say(t == "all", "P17 a run whose plan has not said its tree and tier yet covers nothing: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all")]}, rc=1)
+say(t == "all", "P17 the API failing: the dispatch plans as asked: all (%s)" % t)
+t, got, why, calls = dispatch(raw="<html>502 Bad Gateway</html>")
+say(t == "all", "P17 an answer that is not JSON: the dispatch plans as asked: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all")]}, suites="proof")
+say(t == "partial", "P17 a dispatch naming suites (a plant) plans as asked: partial (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all")]}, force=True)
+say(t == "all", "P17 force=true plans as asked: all (%s)" % t)
+for end in ("failure", "cancelled", "timed_out"):
+    t, got, why, calls = dispatch([wf_run(700, conclusion=end)], {700: [plan_job(tier="all")]})
+    say(t == "all", "P17 a run that ended %s never covers (a dispatch after an Actions incident runs in full): all (%s)" % (end, t))
+t, got, why, calls = dispatch([wf_run(THIS_RUN, "in_progress", None, "workflow_dispatch")], {THIS_RUN: [plan_job(tier="all")]})
+say(t == "all", "P17 a rerun of this same run is never its own cover: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all", conclusion="failure")]})
+say(t == "all", "P17 a run whose plan job failed covers nothing: all (%s)" % t)
+t, got, why, calls = dispatch([wf_run(700)], {700: [plan_job(tier="all")]}, force=True)
+say(COVERING in why, "P17 force=true names the run it set aside (%s)" % why.strip().splitlines()[-1:])
+# The wiring that lets a dispatch see another run's tree and tier.
+pb = blocks["plan"]
+say(re.search(r"^    permissions:\n(?:      [a-z-]+: read\n)*      actions: read\n", pb, re.M) is not None,
+    "P17 the plan job may read Actions (the runs and jobs listings)")
+say("      - name: the tree under test is ${{ steps.tree.outputs.tree }}\n" in pb
+    and "      - name: the tier is ${{ steps.plan.outputs.tier }}\n" in pb
+    and pb.index("name: the tree under test is") > pb.index("        id: tree\n")
+    and pb.index("name: the tier is") > pb.index("        id: plan\n"),
+    "P17 the plan job names its tree and its tier in step names, after the steps that decide them")
+dc = re.search(r"^      - name: what a run at this commit already covers \(tools/ci-covered --dispatch\)\n        id: dispatch-covered\n        if: github\.event_name == 'workflow_dispatch'\n((?:        .*\n)+)", pb, re.M)
+say(dc is not None and 'run: tools/ci-covered --dispatch --github-output "$GITHUB_OUTPUT"' in dc.group(1)
+    and "RUN_ID: ${{ github.run_id }}" in dc.group(1) and "TREE: ${{ steps.tree.outputs.tree }}" in dc.group(1)
+    and "IN_FORCE: ${{ inputs.force }}" in dc.group(1)
+    and "          DISPATCH_COVERED: ${{ steps.dispatch-covered.outputs.covered }}\n" in pb
+    and "          IN_FORCE: ${{ inputs.force }}\n" in pb[pb.index("        id: plan\n"):]
+    and pb.index("tools/ci-covered --dispatch") < pb.index("tools/ci-plan --github-output"),
+    "P17 a dispatch's plan reads what its commit's other runs cover before it plans")
+wf = open(os.path.join(ROOT, ".github/workflows/ci.yml")).read()
+say(re.search(r"^      force:\n        description: .+\n        type: boolean\n        default: false\n", wf, re.M) is not None,
+    "P17 the dispatch's force input is a boolean, false by default")
 
 # --- P11 the native leg ---------------------------------------------------------------------
 # The trunk push runs 45003384558 and 45018671496 planned every suite on `--tier release` alone: twelve suites
