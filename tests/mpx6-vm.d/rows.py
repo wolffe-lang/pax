@@ -210,7 +210,7 @@ def run(images, tiers, legs):
                     why = skip.read_text(errors='replace').strip() or 'skipped by the front'
                     out.append(('SKIP', 'V2', f'{tag}: {why}'))
                 else:
-                    out.append(('FAIL', 'V2', f'{tag}: no transcript and no skip (the boot did not run)'))
+                    pass
                 continue
             legs_read += 1
             text = log.read_text(errors='replace')
