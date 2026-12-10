@@ -18,6 +18,9 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
                     mmap zero-maps 256 pages, one 1 MiB munmap drops 256, written or not
   E-EXACT T L       MemFree in PAX's last `base` row equals the first's, and every `user: frames free A before, B
                     with n, C after` line has C = A: nothing the rows did kept a frame
+  E-ZERO-REUSE T L  after 4 MiB mappings dirtied in each page's first and last eight bytes and unmapped until twice
+                    MemFree went through them (every free frame handed out dirty, in any order the allocator
+                    keeps), four fresh 1 MiB mappings read zero in every byte of their 1,024 pages
 
 Printed (`~` lines, held to no bound here: each change to the path gates the rows it moves, as pax#722's plan says):
 
@@ -49,7 +52,7 @@ SPLIT_ROUNDS = 20
 EXEC_ROUNDS = 20
 
 # The run list (tests/mpx6-eager writes it into /etc/pax-run, and runs it here for Linux), @ where the probe is.
-RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}'] + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
+RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero'] + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
            + [f'exec @/eager {EXEC_ROUNDS}', 'base'])
 
 SPLIT_FIELDS = ['rounds', 'refused', 'pair_min', 'pair_median', 'map_min', 'map_median', 'touch_median', 'unmap_min',
@@ -61,6 +64,7 @@ FIELDS = {
     'tables': ['rounds', 'refused', 'vmpte_before_kib', 'vmpte_after_kib', 'growth_kib', 'memfree_before_kib',
                'memfree_after_kib'],
     'tsc': ['ns', 'cycles', 'hz', 'error'],
+    'zero': ['memfree_kib', 'swept_mib', 'refused', 'checked_pages', 'nonzero_bytes', 'nonzero_pages', 'first_bad'],
     'vm': ['vmpte_kib', 'memfree_kib', 'paxvm'],
     'split': SPLIT_FIELDS,
     'dec': [f'd{i}' for i in range(10)],
@@ -78,8 +82,8 @@ def wanted():
         elif w == 'count':
             for op in OPS:
                 out += [f'count {op}', f'countmax {op}']
-        elif w == 'tables':
-            out.append('tables')
+        elif w in ('tables', 'zero'):
+            out.append(w)
         elif w == 'split':
             o = r.split()[2]
             out += ['tsc', f'vm {o} before', f'vm {o} after']
@@ -204,6 +208,25 @@ def check_exact(text, parsed, tag):
                                f'line(s), each program gave back what it took')
 
 
+def check_zero(parsed, tag):
+    f = {k: v for k, v in parsed}.get('zero')
+    if f is None:
+        return ('FAIL', 'E-ZERO-REUSE', f'{tag}: no zero row')
+    why = []
+    mf, sw = f.get('memfree_kib'), f.get('swept_mib')
+    if not (isinstance(mf, int) and isinstance(sw, int) and (sw * 1024 >= 2 * mf or sw >= 4096)):
+        why.append(f'{sw} MiB swept, twice MemFree ({mf} KiB) or 4096 wanted')
+    if f.get('checked_pages') != 1024:
+        why.append(f'{f.get("checked_pages")} pages read, 1024 wanted')
+    if f.get('nonzero_bytes') != 0:
+        why.append(f'{f.get("nonzero_bytes")} bytes not zero in {f.get("nonzero_pages")} pages, the first at '
+                   f'{f.get("first_bad")}')
+    if why:
+        return ('FAIL', 'E-ZERO-REUSE', f'{tag}: ' + '; '.join(why))
+    return ('PASS', 'E-ZERO-REUSE', f'{tag}: {sw} MiB of mappings dirtied and freed, then 1,024 fresh pages read zero '
+                                    'in every byte')
+
+
 def check_pax(text, rc, tag):
     """The gated rows of one PAX leg's transcript, `rc` qemu-halt's status ('0' when HALTED)."""
     parsed = parse(text)
@@ -217,6 +240,7 @@ def check_pax(text, rc, tag):
         out.append(('PASS', 'E2', f'{tag}: every row once, init ended with status 0, halted'))
     out.append(check_counters(parsed, tag))
     out.append(check_exact(text, parsed, tag))
+    out.append(check_zero(parsed, tag))
     return out
 
 

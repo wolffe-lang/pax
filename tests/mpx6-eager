@@ -10,6 +10,8 @@
 #                         /proc/pax-vm read around each: what each asks of the tables, the reservations and the
 #                         frames, by counter
 #   tables 500            500 rounds of a 1 MiB mapping at fresh addresses: the page tables they leave held
+#   zero                  every free frame handed out dirty (4 MiB mappings written at each page's ends and freed,
+#                         twice MemFree through them), then four fresh 1 MiB mappings read byte by byte
 #   split 20 seq|alt|fixed   the map and the unmap timed, untouched and after a write a page, in three orders
 #   exec @/eager 20       the exec round (a vfork spawn of the probe, 20 environment strings)
 #
@@ -24,6 +26,7 @@
 #   E-COUNTERS: /proc/pax-vm names every counter in every process, five readings an operation, and the counts the
 #      path does not change are exact (256 pages zero-mapped by a 1 MiB mmap, 256 dropped by its munmap).
 #   E-EXACT: PAX's MemFree in the last `base` row equals the first's, and every program gave back the frames it took.
+#   E-ZERO-REUSE: after every free frame was handed out dirty, 1,024 fresh pages read zero in every byte.
 #   ~E-WALKS-UNMAP, ~E-INVLPG-UNMAP, ~E-WALKS-MAP, ~E-SCAN-MAP, ~E-FRAMES-MAP, ~E-TABLES, ~E-CYCLES: the counts and
 #      figures, held to no bound here (each change to the path gates the rows it moves).
 # Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.

@@ -26,6 +26,11 @@
  *                         4 MiB ones until it is under 24 MiB (or a mapping is refused), then unmap them all: every
  *                         frame the allocator can hand out written once, so a timed row after it reads frames the
  *                         machine has seen before. For a test machine's guest alone: it takes nearly all of memory.
+ *   eager zero            every frame handed out dirty first, then mappings checked zero: 4 MiB mappings made, their
+ *                         first and last eight bytes of each page written all ones, and unmapped, until twice
+ *                         MemFree has gone through them (at most 4 GiB), so a page allocator that hands frames out
+ *                         in any order has handed out every free frame dirty; then four 1 MiB mappings, every byte
+ *                         read: none may be non-zero (pax#722's zeroing, whichever frames come back)
  *   eager exec SELF N     N rounds of a vfork spawn, execve(SELF quit, 20 environment strings of 48 bytes, no
  *                         arguments past a 20-digit one) and wait4
  *   eager quit            exit 0 at once
@@ -41,6 +46,8 @@
  *   split order=O kind=K     rounds, refused, pair/map/touch/unmap minimum and median (cycles a round)
  *   dec order=O kind=K part=P   the median of each tenth of the kind's rounds, in the order they ran (P map, unmap)
  *   warm                     pieces, mib, memfree before, lowest and after, cycles
+ *   zero                     memfree_kib, swept_mib, refused, checked_pages, nonzero_bytes, nonzero_pages,
+ *                            first_bad (the first non-zero byte's offset in the four mappings, -1 for none)
  *   exec                     rounds, refused, cycles minimum, median and mean, exec_median, reap_median
  *
  * Written from the man pages of mmap(2), munmap(2), clone(2), execve(2), wait4(2), clock_gettime(2), open(2),
@@ -381,6 +388,46 @@ static void row_warm(void) {
     end();
 }
 
+/* --- the zero rows ------------------------------------------------------------------------------------------- */
+
+#define ZERO_CHUNK (4UL << 20)
+#define ZERO_CAP_MIB 4096UL
+#define ZERO_MAPS 4
+
+static void row_zero(void) {
+    i64 fr = proc_field("/proc/meminfo", "MemFree:");
+    u64 want = fr > 0 ? 2 * ((u64)fr >> 10) : 0, swept = 0, bad = 0;
+    if (want > ZERO_CAP_MIB) want = ZERO_CAP_MIB;
+    while (swept < want) {
+        i64 m = sys6(S_MMAP, 0, (i64)ZERO_CHUNK, PROT_RW, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (failed(m)) { bad++; break; }
+        for (u64 k = 0; k < ZERO_CHUNK; k += PAGE) {
+            ((volatile u64 *)(m + (i64)k))[0] = ~0UL;
+            ((volatile u64 *)(m + (i64)k))[PAGE / 8 - 1] = ~0UL;
+        }
+        if (SYS(S_MUNMAP, m, ZERO_CHUNK, 0) != 0) { bad++; break; }
+        swept += ZERO_CHUNK >> 20;
+    }
+    i64 at[ZERO_MAPS];
+    u64 pages = 0, nz = 0, nzp = 0;
+    i64 first = -1;
+    for (u64 i = 0; i < ZERO_MAPS; i++) {
+        at[i] = sys6(S_MMAP, 0, (i64)MIB, PROT_RW, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (failed(at[i])) { bad++; continue; }
+        for (u64 k = 0; k < MIB; k += PAGE) {
+            const volatile unsigned char *b = (const volatile unsigned char *)(at[i] + (i64)k);
+            u64 here = 0;
+            for (u64 j = 0; j < PAGE; j++) if (b[j]) { if (first < 0) first = (i64)(i * MIB + k + j); here++; }
+            nz += here; nzp += here != 0; pages++;
+        }
+    }
+    for (u64 i = 0; i < ZERO_MAPS; i++) if (!failed(at[i]) && SYS(S_MUNMAP, at[i], MIB, 0) != 0) bad++;
+    begin("zero");
+    kv("memfree_kib", fr); kv("swept_mib", (i64)swept); kv("refused", (i64)bad); kv("checked_pages", (i64)pages);
+    kv("nonzero_bytes", (i64)nz); kv("nonzero_pages", (i64)nzp); kv("first_bad", first);
+    end();
+}
+
 /* --- the exec round ------------------------------------------------------------------------------------------ */
 
 static char cstack[65536] __attribute__((aligned(16)));
@@ -498,8 +545,9 @@ static int main_(int argc, char **argv) {
     if (same(w, "tables") && argc > 2) { row_tables(atou(argv[2])); return 0; }
     if (same(w, "split") && argc > 3) { row_tsc(); row_split(atou(argv[2]), argv[3]); return 0; }
     if (same(w, "warm")) { row_warm(); return 0; }
+    if (same(w, "zero")) { row_zero(); return 0; }
     if (same(w, "exec") && argc > 3) { row_tsc(); row_exec(argv[2], atou(argv[3])); return 0; }
-    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | exec SELF N | quit\n");
+    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | exec SELF N | quit\n");
     return 2;
 }
 
