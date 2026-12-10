@@ -55,10 +55,9 @@ static void identity(const char *dir) {
         close(fd);
         /* pax#735: the line in one write. A kernel console line can land between two writes of one line, and how many
            writes one printf makes on an unbuffered stdout is the C library's choice. */
-        char hex[41], line[1024];
-        for (int k = 0; k < 20; k++) snprintf(hex + 2 * k, 3, "%02x", digest[k]);
-        int len = snprintf(line, sizeof line, "OUTPUT %s %s trailer-sha1=%s\n", dir, e->d_name, hex);
-        if (len < 0 || (size_t)len >= sizeof line || write(1, line, (size_t)len) != len) fail("output line");
+        printf("OUTPUT %s %s trailer-sha1=", dir, e->d_name);
+        for (int k = 0; k < 20; k++) printf("%02x", digest[k]);
+        puts("");
         files++;
     }
     closedir(d);
