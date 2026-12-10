@@ -58,6 +58,21 @@
 //! frame the allocator withholds (the first MiB, its own state), a free
 //! of an address that is not 4 KiB aligned.
 //!
+//! **Promises (px203, strict commit).** A frame may be promised before
+//! it is taken: `charge(n)` promises n frames when that many free ones
+//! are not promised already (false, nothing changed, when they are not);
+//! `alloc_promised` takes a promised frame (it cannot find none free);
+//! `free_promised` gives a frame back as a promise again; `uncharge(n)`
+//! gives promises back. Every other take, `alloc` and `alloc_below`,
+//! refuses when the free frames are all promised (the floor), so a
+//! promise is always kept: `free >= promised` holds under the frames
+//! word, where both counts change. The count is a module `var`, not a
+//! header field. Who holds the promises: a process's stack pages not yet
+//! touched (kernel/paging's PROMISED leaves) and an exec's stack being
+//! built (kernel/process). Two more faults: a promise given back that
+//! was never made ("a promise given back twice"), a promised frame taken
+//! with none promised.
+//!
 //! Written from Limine's PROTOCOL.md (limine-protocol 3a0526b7: the
 //! memory map's types, its sorting, usable entries 4 KiB aligned and
 //! never overlapping; usable memory mapped in the HHDM at base revision
@@ -94,6 +109,11 @@ const USABLE: u64 = 0 // Limine's memory-map type for usable memory
 
 /// The state's virtual address; 0 until `init`.
 var state: u64 = 0
+
+/// px203: frames promised and not yet taken (the header's "Promises").
+/// Read and written under kernel/sync's frames word, as the header's
+/// `free` is.
+var promises: u64 = 0
 
 /// The state's virtual address: the one read of `state`.
 fn st() -> u64 {
@@ -324,6 +344,25 @@ pub fn report() {
     log.end()
 }
 
+/// The promised count, under the frames word.
+fn promised_held() -> u64 {
+    // # Safety: the module's own `var`, read under the frames word.
+    unsafe { promises }
+}
+
+/// Set the promised count, under the frames word.
+fn put_promised(n: u64) {
+    // # Safety: the module's own `var`, written under the frames word.
+    unsafe { promises = n }
+}
+
+/// Whether an unpromised take may have a frame: one is free beyond those
+/// promised (the floor). Under the frames word.
+fn above_floor() -> bool {
+    // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
+    unsafe { hdr()[0].free } > promised_held()
+}
+
 /// Hand out one free frame: its physical address, a multiple of 4096,
 /// at or above 1 MiB, inside a usable entry, never one already handed
 /// out and not freed since. Row `out_of_memory` when no frame is free.
@@ -331,10 +370,14 @@ pub fn report() {
 /// innermost rank: its holder takes nothing and waits for nothing), so a
 /// memory call off the kernel lock and the lock's holder never claim the
 /// same bit. Frame 0 is never handed out (below LOW_END), so 0 carries the
-/// refusal across the word's release.
+/// refusal across the word's release. px203: also `out_of_memory` when
+/// every free frame is promised (the floor).
 pub fn alloc() -> u64 ! {out_of_memory} {
     let s = sync.acquire(sync.frames())
-    let pa = claim_free() else 0
+    var pa: u64 = 0
+    if above_floor() {
+        pa = claim_free() else 0
+    }
     sync.release(sync.frames(), s)
     if pa == 0 {
         return out_of_memory
@@ -384,10 +427,14 @@ fn claim_free() -> u64 ! {out_of_memory} {
 /// frame `alloc` gives refuses the same frame again on every try while
 /// low frames are free (pax#348). The scan starts at frame 0 and leaves
 /// the hint where it is: O(limit / 64) word reads at worst. Row
-/// `out_of_memory` when no frame below `limit` is free.
+/// `out_of_memory` when no frame below `limit` is free; px203: or when
+/// every free frame is promised (the floor, as `alloc`'s).
 pub fn alloc_below(limit: u64) -> u64 ! {out_of_memory} {
     let s = sync.acquire(sync.frames())
-    let pa = take_below(limit) else 0
+    var pa: u64 = 0
+    if above_floor() {
+        pa = take_below(limit) else 0
+    }
     sync.release(sync.frames(), s)
     if pa == 0 {
         return out_of_memory
@@ -453,6 +500,77 @@ fn give_back(pa: u64) {
     set_bit(free_map(), f)
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
     unsafe { hdr()[0].free += 1 }
+}
+
+/// px203: promise `n` frames: true when at least `n` free frames are not
+/// promised already (they are promised now), false with nothing changed.
+/// The only place a promise is made.
+pub fn charge(n: u64) -> bool {
+    let s = sync.acquire(sync.frames())
+    let p = promised_held()
+    // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
+    let f = unsafe { hdr()[0].free }
+    let ok = f >= p && f - p >= n
+    if ok {
+        put_promised(p + n)
+    }
+    sync.release(sync.frames(), s)
+    ok
+}
+
+/// px203: give `n` promises back. More than are promised is a kernel bug
+/// (a promise given back twice): a named panic.
+pub fn uncharge(n: u64) {
+    let s = sync.acquire(sync.frames())
+    let p = promised_held()
+    if n > p {
+        panic.fail("frames: a promise given back twice", n)
+    }
+    put_promised(p - n)
+    sync.release(sync.frames(), s)
+}
+
+/// px203: take a promised frame (not zeroed): below the floor, so it
+/// cannot find none free (`free >= promised >= 1`). With nothing
+/// promised, a named panic.
+pub fn alloc_promised() -> u64 {
+    let s = sync.acquire(sync.frames())
+    let p = promised_held()
+    if p == 0 {
+        panic.fail("frames: a promised frame with nothing promised", 0)
+    }
+    let pa = claim_free() else 0
+    if pa == 0 {
+        panic.fail("frames: a promised frame not free, promised", p)
+    }
+    put_promised(p - 1)
+    sync.release(sync.frames(), s)
+    pa
+}
+
+/// px203: give frame `pa` back as a promise (a page backed from one that
+/// goes back to being promised: MADV_DONTNEED in a process's stack).
+/// Never fails; `free` faults as `free`'s.
+pub fn free_promised(pa: u64) {
+    let s = sync.acquire(sync.frames())
+    give_back(pa)
+    put_promised(promised_held() + 1)
+    sync.release(sync.frames(), s)
+}
+
+/// px203: frames promised and not yet taken (a report's read: one word).
+pub fn promised() -> u64 {
+    // # Safety: the module's own `var`; one aligned word, read whole.
+    unsafe { promises }
+}
+
+/// px203: frames an unpromised take may still have: free less promised
+/// (`/proc/meminfo`'s MemAvailable). A report's read, off the word: 0
+/// when a frame was promised between the two reads.
+pub fn available() -> u64 {
+    let f = free_count()
+    let p = promised()
+    if f > p { f - p } else { 0 }
 }
 
 /// Frames in the map's usable entries (T).
