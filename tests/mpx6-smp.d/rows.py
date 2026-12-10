@@ -364,7 +364,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART', 'MEM-FREE-AFTER-DROP',
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART', 'MEM-FREE-AFTER-DROP', 'DEFER-FAULTS',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED']
 
@@ -374,7 +374,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall'))
+                                                  'vforkexec', 'execspace', 'owncall', 'deferone'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -2267,6 +2267,37 @@ elif a.kind == 'build':
         wall = sum(mid_walls) if valid and len(mid_walls) == 3 and all(w > 0 for w in mid_walls) else 0
         midcall_offlock(mid_pairs, wall, 'four jobs', 3)
 
+elif a.kind == 'deferone':
+    # pax#722: the test build at one processor (the probe's `defer`). MEM-FREE-AFTER-DROP: the deferred-flush witness in
+    # the second read of /proc/pax-klock: at least one deferred chunk dropped since the boot, and no frame freed before
+    # its chunk's drop. DEFER-FAULTS: after a munmap of 257 pages (one reload of CR3 at the chunk's flush point) and of
+    # 5 (an INVLPG a page there), every page's read faulted at its own address.
+    kr = {int(mm[1]): mm[2] for mm in re.finditer(r'^SMP-MEM klock (\d+) begin\n(.*?)^SMP-MEM klock \1 end$', text,
+                                                  re.M | re.S)}
+    lp = lock_parse(kr[1]) if 1 in kr else None
+    dd = lp.get('deferred') if lp else None
+    pan = re.search(r'^PANIC .*$', text, re.M)
+    if pan:
+        fail('MEM-FREE-AFTER-DROP', f'the kernel panicked: {pan[0][:120]}')
+    elif not dd:
+        fail('MEM-FREE-AFTER-DROP', 'no `deferred` line in the second read of /proc/pax-klock (no deferred-flush witness)')
+    elif dd['drops'] == 0 or dd['early'] != 0:
+        fail('MEM-FREE-AFTER-DROP', f'{dd["drops"]} deferred chunks dropped here, {dd["early"]} frames freed before '
+                                    f'their chunk\'s drop (at least one and none wanted)')
+    else:
+        ok('MEM-FREE-AFTER-DROP', f'{dd["drops"]} deferred chunks dropped here before their frames were freed; none '
+                                  f'freed early (one processor)')
+    df = re.search(r'^SMP-DEFER faults big (\d+) of (\d+) small (\d+) of (\d+) misaddressed (\d+) refused (\d+)$',
+                   text, re.M)
+    if not df:
+        fail('DEFER-FAULTS', 'no `SMP-DEFER faults` line' + (f' (the kernel panicked: {pan[0][:80]})' if pan else ''))
+    else:
+        b, bn, sm, sn, mis, ref = (int(x) for x in df.groups())
+        if b != bn or sm != sn or mis or ref:
+            fail('DEFER-FAULTS', f'{b} of {bn} reads faulted after the 257-page munmap, {sm} of {sn} after the 5-page '
+                                 f'one; {mis} at another address; {ref} refused')
+        else:
+            ok('DEFER-FAULTS', f'every read after a {bn}-page and a {sn}-page munmap faulted at its own address')
 elif a.kind == 'ledger':
     # px166 (stage 3): KLOCK-LEDGER, the instrument's own truth in a test kernel. The probe reads /proc/pax-klock, runs
     # a load on every processor (system calls, a pipe's writes and reads, page faults) and reads it again; the boot's

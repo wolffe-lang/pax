@@ -596,6 +596,13 @@ expect("P2 the processor suite and its rows are the firmware suite's alone (px16
 expect("P2 the SMP stage 2 suite and its files are mpx6-smp's alone",
        plan(["tests/mpx6-smp", "tests/mpx6-smp.d/probe.c", "tests/mpx6-smp.d/rows.py", "tests/mpx6-smp.d/rows-selftest.py",
              "tests/mpx6-smp.d/bench.c", "tests/mpx6-smp.d/fixture.py", "tests/mpx6-smp.d/build.py"], **pr), "pr", ["mpx6-smp"])
+# pax#722: the deferred tlb flush's witnesses (BATCH-ORDER, the lock ledger's MEM-FREE-AFTER-DROP and the deferone
+# kind's boot) are mpx6-smp's alone; the batch's own modules reach it with every suite (tier full).
+expect("pax#722 the deferred flush's witnesses and the deferone kind are mpx6-smp's alone",
+       plan(["tests/mpx6-smp.d/batch-order.py", "tests/mpx6-smp.d/lockled.lu", "tests/mpx6-smp.d/testwords.lu",
+             "tests/mpx6-smp.d/ledger-patch.py", "tests/mpx6-smp.d/ledger.patch"], **pr), "pr", ["mpx6-smp"])
+expect("pax#722 the batch's modules are FULL: tier all, the SMP and eager suites among every suite",
+       plan(["kernel/tlb/tlb.lu", "kernel/tlbmail/tlbmail.lu"], **pr), "all", has=["mpx6-smp", "mpx6-eager"], legs="")
 expect("P2 the modules programs drive across processors reach the SMP suite with @user",
        plan(["kernel/process/process.lu", "kernel/vm/vm.lu", "kernel/futex/futex.lu", "kernel/signal/signal.lu"], **pr), "pr",
        has=["mpx6-smp", "mpx5-forks", "mpx3-threads"], lacks=["mpx2-heap"])

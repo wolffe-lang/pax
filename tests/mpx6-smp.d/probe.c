@@ -1441,6 +1441,49 @@ static void end(const char *how) {
     exit_group(1);
 }
 
+/* --- pax#722 (the deferone kind): one processor, the test build. munmaps whose INVLPGs wait for their tlb batch
+   chunk's flush point, around two reads of /proc/pax-klock (its `deferred drops D early E`), and every page's read
+   after its munmap faulting at its own address: a SIGSEGV handler steps the read over (reads only, so a translation
+   left behind never writes a freed frame). 257 pages pass a flush of single pages, 5 do not. --- */
+extern int smp_dread(const volatile void *p);
+extern char smp_dread_fault[];
+__asm__(".text\n.globl smp_dread\n.type smp_dread, @function\nsmp_dread:\n\tmovb (%rdi), %al\n\txorl %eax, %eax\n\tret\n"
+        ".globl smp_dread_fault\nsmp_dread_fault:\n\tmovl $1, %eax\n\tret\n");
+static volatile U d_expect, d_misaddr;
+/* The ucontext's general registers 40 bytes in: rip the 17th, cr2 the 23rd. */
+static void h_dread(int sig, void *si, void *uc) {
+    (void)sig; (void)si;
+    U *g = (U *)((char *)uc + 40);
+    if (g[16] != (U)smp_dread) { say("SMP-DEFER a fault outside the read"); exit_group(70); }
+    g[16] = (U)smp_dread_fault;
+    if (g[22] != d_expect) d_misaddr++;
+}
+static U defer_faults(U pages, U *bad) {
+    char *m = map(pages * 4096, PROT_RW, MAP_PRIVATE_ANON);
+    if ((L)m < 0 && (L)m > -4096) { (*bad)++; return 0; }
+    for (U k = 0; k < pages; k++) m[k * 4096] = 1;
+    if (sc(NR_MUNMAP, m, pages * 4096, 0)) { (*bad)++; return 0; }
+    U n = 0;
+    for (U k = 0; k < pages; k++) { d_expect = (U)(m + k * 4096); n += (U)smp_dread((const volatile void *)d_expect); }
+    return n;
+}
+static void defer_round(void) {
+    U bad = 0;
+    struct ksa a = { (void (*)(int))(void *)h_dread, 0x04000004ul, smp_restorer, 0 }; /* SA_SIGINFO | SA_RESTORER */
+    if (sc6(NR_SIGACTION, SIGSEGV, (L)&a, 0, 8, 0, 0)) bad++;
+    U big = bad ? 0 : defer_faults(257, &bad), small = bad ? 0 : defer_faults(5, &bad);
+    for (int r = 0; r < 20; r++) { /* written 1 MiB mappings: deferred chunks of 256 pages */
+        char *m = map(1ul << 20, PROT_RW, MAP_PRIVATE_ANON);
+        if ((L)m < 0 && (L)m > -4096) { bad++; continue; }
+        for (U k = 0; k < (1ul << 20); k += 4096) m[k] = 1;
+        if (sc(NR_MUNMAP, m, 1ul << 20, 0)) bad++;
+    }
+    on(SIGSEGV, 0);
+    struct ln l; l.n = 0;
+    ls(&l, "SMP-DEFER faults big "); ld(&l, big); ls(&l, " of 257 small "); ld(&l, small); ls(&l, " of 5 misaddressed ");
+    ld(&l, d_misaddr); ls(&l, " refused "); ld(&l, bad); le(&l);
+}
+
 /* --- the panic kinds: a spinner on every processor until a test build's test panic stops them --- */
 static void spin(void) {
     struct ln l;
@@ -3098,6 +3141,11 @@ __attribute__((used)) static void smp_main(U *sp) {
         nap(1500000000);
         mem_busy();
         say("SMP-MEM panicbusy: the busy round came back: no panic");
+        end("halt");
+    } else if (same(mode, "defer")) {
+        klock_dump("SMP-MEM klock 0 begin", "SMP-MEM klock 0 end");
+        defer_round();
+        klock_dump("SMP-MEM klock 1 begin", "SMP-MEM klock 1 end");
         end("halt");
     } else if (same(mode, "end")) {
         if (argc > 3 && same(argv[3], "klock")) klock_dump("SMP-KLOCKFILE begin", "SMP-KLOCKFILE end");
