@@ -30,9 +30,14 @@ def load_rows():
     return m
 
 
+# The churn row as each kernel prints it (pax#722): trunk keeps every page table the 3,000 rounds emptied, 94 of them
+# and the two directory frames above them (96 frames, 384 KiB); a munmap that frees the tables it empties leaves the
+# two directory frames alone (8 KiB). Both read on a KVM host's records of trunk and of the eager kernel.
+CHURN = 'VM churn kib=64 n=3000 refused=0 errno=0 memfree_drift_kib=8 rss_kib=1148'
+CHURN_TRUNK = CHURN.replace('memfree_drift_kib=8 ', 'memfree_drift_kib=384 ')
 # The lines a green probe prints, in the run list's order (the PAX shape: trunk's counts, read on the Mac, for the
 # rows trunk had; the stack rows, the promise and MemAvailable as a kernel that charges an exec's stack and backs it
-# at first touch prints them).
+# at first touch prints them; the churn's is the eager kernel's (pax#722)).
 # The kernel's log line for each of the remapstack row's three refused calls (kernel/user's refusal_line).
 REMAP_NAMED = ['user: vmprobe pid 41 syscall 25: refused: mremap of a stack (its untouched pages are promised; a moved '
                'or grown stack\'s would not be), -12'] * 3
@@ -53,7 +58,7 @@ PAX_GREEN = [
     'VM exec image=vp16 n=2 child_drop_kib=16544 child_rss_kib=17468 child_promised_kib=2040 cycles_min=137608000 cycles_mean=138822500',
     'VM faults kib=0 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=1000',
     'VM faults kib=64 n=3 stack_drop_kib=0 stack_minflt=0 touch_cycles=61000',
-    'VM churn kib=64 n=3000 refused=0 errno=0 memfree_drift_kib=384 rss_kib=1148',
+    CHURN,
     'VM stacks kib=8192 n=400 refused=0 errno=0 eager=0 memfree_drift_kib=1620 rss_kib=1148',
     'VM deepstack dig_status=11 dig_levels=260 dig_pages=256 alt_status=768 si_code=1 touch_kib=1020 '
     'promised_kib=1020 touch_cycles=2600000 alt_pages=256',
@@ -152,7 +157,23 @@ def swap(lines, old, new):
 
 CASES = [
     # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
-    ('pax green', 'pax', pax(PAX_GREEN), '0', {'V2': True, 'VM-FRAMES-EXACT': True, 'VM-EXEC-FRAMES': True}),
+    ('pax green', 'pax', pax(PAX_GREEN), '0',
+     {'V2': True, 'VM-FRAMES-EXACT': True, 'VM-EXEC-FRAMES': True, 'VM-CHURN': True}),
+    # VM-CHURN holds what the churn keeps to the two directory frames its first round adds: trunk's 384 KiB (every
+    # emptied page table kept) is red, and so is one frame more than the bound; keeping none is green.
+    ("pax: trunk's churn, every emptied page table kept (384 KiB)", 'pax', pax(swap(PAX_GREEN, CHURN, CHURN_TRUNK)),
+     '0', {'V2': True, 'VM-FRAMES-EXACT': True, 'VM-CHURN': False}),
+    ('pax: the churn one frame over (12 KiB)', 'pax',
+     pax(swap(PAX_GREEN, CHURN, CHURN.replace('memfree_drift_kib=8 ', 'memfree_drift_kib=12 '))), '0',
+     {'V2': True, 'VM-CHURN': False}),
+    ('pax: the churn keeping no frame (0 KiB)', 'pax',
+     pax(swap(PAX_GREEN, CHURN, CHURN.replace('memfree_drift_kib=8 ', 'memfree_drift_kib=0 '))), '0',
+     {'V2': True, 'VM-CHURN': True}),
+    ('pax: the churn row missing', 'pax', pax(drop(PAX_GREEN, 'VM churn')), '0', {'V2': False, 'VM-CHURN': False}),
+    # a refused round maps nothing, so its drift is no reading of what an unmap keeps
+    ('pax: the churn with refused rounds', 'pax',
+     pax(swap(PAX_GREEN, CHURN, CHURN.replace('refused=0 errno=0', 'refused=3000 errno=-12'))), '0',
+     {'V2': False, 'VM-CHURN': False}),
     # VM-EXEC-FRAMES holds each image's start exactly: one frame either way is red, and so is the count of a stack
     # backed in full at the call (trunk's: the whole 1 MiB, 1,020 KiB more).
     ('pax: an exec one frame over (vmprobe)', 'pax', pax(swap(PAX_GREEN, 'image=vmprobe n=5 child_drop_kib=128',
