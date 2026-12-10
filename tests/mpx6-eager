@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# tests/mpx6-eager — what an eager anonymous mapping costs PAX a page, and the kernel's own counts of the work behind
+# it (pax#722): the instrument the map and unmap paths' changes are read against. One probe, user/elf/eager.c
+# (tools/mkeager: freestanding, no C library, so the costs and counts are the kernel's alone), runs the run list
+# (tests/mpx6-eager.d/rows.py --runlist) on PAX (kmain_console, the shipped kernel, under QEMU at 1536 MiB) and
+# natively here, before and after the boots:
+#
+#   base                  the process at rest: MemFree, VmPTE, /proc/pax-vm's counters (first and last)
+#   count                 one 1 MiB mmap, munmap, and munmap after a write a page, five times each, with
+#                         /proc/pax-vm read around each: what each asks of the tables, the reservations and the
+#                         frames, by counter
+#   tables 500            500 rounds of a 1 MiB mapping at fresh addresses: the page tables they leave held
+#   split 20 seq|alt|fixed   the map and the unmap timed, untouched and after a write a page, in three orders
+#   exec @/eager 20       the exec round (a vfork spawn of the probe, 20 environment strings)
+#
+#   tests/mpx6-eager [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
+#                    [--accel auto|kvm|tcg]
+#
+# Assertions (tests/mpx6-eager.d/rows.py, its own proof tests/mpx6-eager.d/rows-selftest.py run first):
+#   E0 build: the rows' selftest, kmain_console built a tier, the probe static, the image a tier.
+#   E1 Linux: every row printed once, every field a number, nothing refused, no /proc/pax-vm; before and after the
+#      boots.
+#   E2 PAX: the same a leg, init ended with status 0, and qemu-halt holds the machine halted.
+#   E-COUNTERS: /proc/pax-vm names every counter in every process, five readings an operation, and the counts the
+#      path does not change are exact (256 pages zero-mapped by a 1 MiB mmap, 256 dropped by its munmap).
+#   E-EXACT: PAX's MemFree in the last `base` row equals the first's, and every program gave back the frames it took.
+#   ~E-WALKS-UNMAP, ~E-INVLPG-UNMAP, ~E-WALKS-MAP, ~E-SCAN-MAP, ~E-FRAMES-MAP, ~E-TABLES, ~E-CYCLES: the counts and
+#      figures, held to no bound here (each change to the path gates the rows it moves).
+# Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../tools/lib.sh"
+
+images= legs=both tiers=both noboot=0 accel=auto
+usage="usage: tests/mpx6-eager [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]"
+while [ $# -gt 0 ]; do
+    case $1 in
+        --images)   images=$2; shift 2 ;;
+        --no-boot)  noboot=1; shift ;;
+        --firmware) legs=$2; shift 2 ;;
+        --tier)     tiers=$2; shift 2 ;;
+        --accel)    accel=$2; shift 2 ;;
+        *)          die "$usage" ;;
+    esac
+done
+case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
+case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+case $accel in auto|kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
+need python3
+
+work=$PAX_BUILD/mpx6-eager
+fail=0
+bad() { say "FAIL $*"; fail=1; }
+
+python3 -I -B "$here/mpx6-eager.d/rows-selftest.py" | sed 's/^/  /' || bad "E0 build: tests/mpx6-eager.d/rows-selftest.py"
+[ "$fail" = 0 ] || exit 1
+ROWS=()
+while IFS= read -r r; do ROWS+=("$r"); done < <(python3 -I -B "$here/mpx6-eager.d/rows.py" --runlist)
+[ ${#ROWS[@]} -gt 0 ] || die "tests/mpx6-eager.d/rows.py --runlist printed no run list"
+
+if [ -z "$images" ]; then
+    need readelf
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf"
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    rm -rf "$work"
+    mkdir -p "$work/bin" "$work/root/etc"
+    why=
+    "$PAX_ROOT/tools/mkeager" "$work/bin" > "$work/probes.txt" || why+=" tools/mkeager;"
+    sed 's/^/  program: /' "$work/probes.txt" >&2
+    for r in "${ROWS[@]}"; do printf '/bin/eager %s\n' "${r//@//bin}"; done > "$work/root/etc/pax-run"
+    if "$PAX_ROOT/tools/mkinitramfs" "$work/eager.cpio" "/bin/eager=$work/bin/eager:755" \
+        "/etc/pax-run=$work/root/etc/pax-run:644" /tmp/:1777 > "$work/initramfs.txt"; then
+        sed 's/^/  initramfs: /' "$work/initramfs.txt" >&2
+    else
+        why+=" tools/mkinitramfs;"
+    fi
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_console.build-kernel.log
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            [ "$elf" = "$work/$tier/kmain_console.elf" ] || cp "$elf" "$work/$tier/kmain_console.elf"
+            "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/eager.cpio" initramfs.cpio \
+                "$work/$tier/kmain_console.elf" "$work/$tier/eager.iso" > /dev/null || why+=" $tier mkimage;"
+            say "built $tier eager: elf $(sha256_of "$work/$tier/kmain_console.elf"), iso $(sha256_of "$work/$tier/eager.iso")"
+        else
+            cat "$log" >&2
+            why+=" $tier kmain_console: tools/build-kernel;"
+        fi
+    done
+    [ -z "$why" ] && say "PASS E0 build: the rows' selftest, kmain_console ($tiers), the probe static, the image a tier" \
+        || { bad "E0 build:$why"; exit 1; }
+    images=$work
+    [ "$noboot" = 1 ] && exit 0
+fi
+
+# The Linux side, run here, every row once.
+linux_side() { # tag
+    local r
+    for r in "${ROWS[@]}"; do
+        # shellcheck disable=SC2086
+        "$images/bin/eager" ${r//@/$images/bin} || echo "EAGER ${r%% *} refused=1"
+    done > "$images/linux-$1.txt" 2>&1
+}
+
+if [ "$accel" = auto ]; then
+    if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
+fi
+say "accel: $accel (cycles are a timing only under KVM)"
+linux_side before
+for tier in $tiers; do
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then bad "E2 $tier uefi: no OVMF"; else say "SKIP E2 $tier uefi reason=no OVMF"; fi
+            continue
+        fi
+        log=$images/$tier/eager-$leg.serial.log
+        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 900 --accel "$accel" \
+            --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --qemu -m --qemu 1536M \
+            "$images/$tier/eager.iso" > "$log.verdict" 2>&1
+        echo $? > "$log.rc"
+    done
+done
+linux_side after
+
+python3 -I -B "$here/mpx6-eager.d/rows.py" "$images" "$tiers" "$legs" || fail=1
+[ "$fail" = 0 ] && say "mpx6-eager: PASS" || say "mpx6-eager: FAIL"
+exit "$fail"
