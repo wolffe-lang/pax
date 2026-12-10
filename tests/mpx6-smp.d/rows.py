@@ -2130,10 +2130,16 @@ elif a.kind == 'build':
     if N > 1 and (not act or act[0] != str(N)):
         why.append(f'active {act[0] if act else None} of {N}: one processor runs the jobs')
     out = re.findall(r'^OUTPUT (\S+) (\S+) trailer-sha1=([0-9a-f]{40})$', text, re.M)
+    # pax#735: a line that starts OUTPUT and is not whole: a kernel console line printed between two of the program's
+    # writes of it (the job's output was there; its line is not), named so a record says which and what came between
+    torn = [ln for ln in text.splitlines() if ln.startswith('OUTPUT ')
+            and not re.fullmatch(r'OUTPUT (\S+) (\S+) trailer-sha1=([0-9a-f]{40})', ln)]
     expected = json.loads(pathlib.Path(a.expected).read_text()) if a.expected else {}
     wrong = [o for o in out if expected.get(o[1]) != o[2]]
-    if len(out) != 30 or wrong or len(expected) != 2:
-        why.append(f'{len(out)} outputs (want 30), {len(wrong)} not the oracle\'s: {wrong[:2]}')
+    if len(out) != 30 or wrong or len(expected) != 2 or torn:
+        why.append(f'{len(out)} outputs (want 30), {len(wrong)} not the oracle\'s: {wrong[:2]}'
+                   + (f'; {len(torn)} OUTPUT line(s) not whole, a console line inside (pax#735): '
+                      f'{[ln[:160] for ln in torn[:2]]}' if torn else ''))
     tp = pathlib.Path(f'{a.serial}.times')
     times = json.loads(tp.read_text()) if tp.exists() else []
     one = [t for _r, j, t in times if j == 1]
