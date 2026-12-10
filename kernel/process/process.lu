@@ -196,7 +196,7 @@ const PATH_MAX: u64 = 4095
 // pax#718: execve's limits, measured on Linux 7.2.4 (card PX201-R0; execve(2)'s "Limits on size of arguments and
 // environment"): a vector is taken when its strings with their NULs, eight bytes for each pointer the caller passed
 // and the filename with its NUL come to at most `arg_limit()`, and no string with its NUL is over ARG_STRLEN.
-const ARG_STRLEN: u64 = 131072 // 32 pages (131,071 bytes and a NUL taken, one more refused: measured)
+const ARG_STRLEN: u64 = 65536 // 32 pages (131,071 bytes and a NUL taken, one more refused: measured)
 // The initial stack's words the limit does not charge: argc and the two NULLs (24), the auxiliary vector (256), the
 // random bytes (16), the strings' eight zero bytes, two 15-byte alignments, and the ten pointers a chain of five `#!`
 // lines adds beyond the caller's count (80): 414, rounded up.
