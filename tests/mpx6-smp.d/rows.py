@@ -239,7 +239,9 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            (`MISS MM-OFF-KLOCK`, never red).
               MM-MUNMAP-HOLD  munmap's kernel lock time a call, three getpid holds at most (the worker's eight getpid
                            calls to each munmap count the calls; gated where the timed bounds are), at 2 and 4.
-              MM-KLOCK-USE the processors' holds over the window's wall under 0.35 at 2; printed at 4.
+              MM-KLOCK-USE the kernel lock's time a round of the worker's loop (the processors' holds less the known
+                           hold's, over getpid's holds over eight), 29 us at most at 2 (gated where the timed bounds
+                           are); printed at 4. The share of the window held, its first bound (0.35), printed beside it.
   build       MM-BUILD-USE the kernel lock's use over the most jobs' batches against the split's prediction (0.15-0.35,
                            falsified over 0.5): printed, as a named miss (`MISS MM-BUILD-USE`) when over it; LOCK-WAIT
                            over those batches with the mm class's holds by call and the mean mmap hold, printed.
@@ -873,21 +875,52 @@ def mm_munmap_hold(d, hz):
         ok(row, txt + f' (3 at most; {UNTIMED})')
 
 
-def mm_klock_use(use, wall_ms):
-    # MM-KLOCK-USE (stage 3a, unit 2, the claim on what the split changes): the kernel lock's held fraction of the
-    # ledger kind's window, the processors' holds summed over the wall (KLOCK-LEDGER's (b)). Under 0.35 at 2 (the trunk
-    # 0.98, the split's first readings 0.17-0.18); printed at 4 (0.35 at the split's third), and printed where the
-    # timed bounds are not held
+KLOCK_ROUND_US = 29.0  # MM-KLOCK-USE's bound at 2: the kernel lock's time a loop round, in microseconds
+
+
+def mm_klock_use(d, hz, kz):
+    # MM-KLOCK-USE (stage 3a, unit 2, the claim on what the split changes; restated in pax#722): the kernel lock's time
+    # a round of the ledger kind's loop. Each worker loops on eight getpid calls, a pipe's write and read, a 4-page mmap,
+    # a write a page and a munmap (probe.c's ledger_worker), so the rounds are getpid's holds over eight, as
+    # MM-MUNMAP-HOLD counts munmap's calls. The time is the processors' hold cycles over the window less the known
+    # hold's (`test`, KLOCK-LEDGER's (c)), over the rounds, at the kernel's own rate where it says it (else the
+    # probe's). At most 29 us at 2; printed at 4, and printed where the timed bounds are not held. A round's time is
+    # read where the page left getpid's key out or no getpid was held: red where the bound is gated.
+    # The row first bounded the share of the window held (under 0.35 at 2: the trunk 0.98, the split 0.17-0.19). A share
+    # is the time a round times the rounds a second, and the loop runs as fast as its round allows: a change that makes
+    # the rest of a round cheaper runs more rounds and raises the share with no hold any longer (pax#722's head: 0.52 of
+    # the window at 14.3 us a round, against 0.19 at 14.9 us on #650's head). 29 us is that bound restated at the loop
+    # speed it was written at: 0.35 of #650's 3,021 ms window, less its 60.9 ms of known hold, over its 33,732 rounds.
+    # The share is printed beside it.
     row = 'MM-KLOCK-USE'
-    txt = f'the kernel lock held {use:.2f} of the {wall_ms:.0f} ms window'
-    if N != 2:
-        ok(row, txt + f' (printed at {N}; the bound, 0.35, is at 2)')
-    elif use < 0.35:
-        ok(row, txt + ' (under 0.35 at 2)')
-    elif TIMED:
-        fail(row, txt + ' (under 0.35 at 2)')
+    held = sum(c['hold'] for c in d['cpus'].values())
+    share = (f"; the share of the {d['wall'] / hz * 1000 if hz else 0:.0f} ms window "
+             f"{held / d['wall'] if d['wall'] else 0:.2f}, printed")
+    gated = N == 2 and TIMED
+    where = (f' ({KLOCK_ROUND_US:.0f} us at most at 2)' if gated else
+             f' (printed at {N}; the bound, {KLOCK_ROUND_US:.0f} us, is at 2)' if N != 2 else
+             f' ({KLOCK_ROUND_US:.0f} us at most at 2; {UNTIMED})')
+    rate = kz or hz
+    g, t = d['keys'].get('sys:39'), d['keys'].get('test')
+    if g is None and d.get('more'):
+        why = (f"the page left out {d['more']} keys at the window's end and kept no getpid (sys:39): the loop's rounds "
+               f"cannot be counted")
+    elif g is None or not g['hold'][1]:
+        why = "no getpid (sys:39) holds in the window to count the loop's rounds by (eight to each)"
+    elif not rate:
+        why = 'no TSC rate to time the holds at'
     else:
-        ok(row, txt + f' (under 0.35 at 2; {UNTIMED})')
+        why = None
+    if why:
+        (fail if gated else ok)(row, why + where + share)
+        return
+    rounds = g['hold'][1] / 8
+    known = t['hold'][0] if t is not None else 0
+    per = (held - known) / rounds / rate * 1e6
+    txt = (f"the kernel lock held {per:.1f} us a loop round at the {'kernel' if kz else 'probe'}'s {rate / 1e9:.3f} GHz "
+           f"({held / rate * 1000:.1f} ms of holds less the known hold's {known / rate * 1000:.1f} ms, over {rounds:.0f} "
+           f"rounds)" + ('' if t is not None else ' (no known hold among the keys: none taken off)'))
+    (fail if gated and per > KLOCK_ROUND_US else ok)(row, txt + where + share)
 
 
 def mm_share(d, keys):
@@ -2433,7 +2466,7 @@ elif a.kind == 'ledger':
         mm_off_klock(d, ('sys:11',), 'munmap (sys:11)', " over the window", "at the window's end", miss=True)
         mm_munmap_hold(d, hz)
         if d['cpus']:
-            mm_klock_use(use, d['wall'] / hz * 1000 if hz else 0)
+            mm_klock_use(d, hz, kz)
         else:
             not_asked(['MM-KLOCK-USE'], 'no cpu lines (one processor): the lock\'s use is not said')
     bad = bad_lines()
