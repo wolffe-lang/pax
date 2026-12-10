@@ -27,6 +27,8 @@
 #      path does not change are exact (256 pages zero-mapped by a 1 MiB mmap, 256 dropped by its munmap).
 #   E-EXACT: PAX's MemFree in the last `base` row equals the first's, and every program gave back the frames it took.
 #   E-ZERO-REUSE: after every free frame was handed out dirty, 1,024 fresh pages read zero in every byte.
+#   E-RING: a 1 MiB mmap right after a 1 MiB munmap gets at least 254 of its frames from the ring of recently freed
+#      frames, none of the ring's entries stale.
 #   ~E-WALKS-UNMAP, ~E-INVLPG-UNMAP, ~E-WALKS-MAP, ~E-SCAN-MAP, ~E-FRAMES-MAP, ~E-TABLES, ~E-CYCLES: the counts and
 #      figures, held to no bound here (each change to the path gates the rows it moves).
 # Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.

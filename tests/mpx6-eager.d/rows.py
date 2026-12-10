@@ -21,6 +21,12 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
   E-ZERO-REUSE T L  after 4 MiB mappings dirtied in each page's first and last eight bytes and unmapped until twice
                     MemFree went through them (every free frame handed out dirty, in any order the allocator
                     keeps), four fresh 1 MiB mappings read zero in every byte of their 1,024 pages
+  E-RING T L        recently freed frames first (pax#722's per-processor ring): a 1 MiB mmap right after a 1 MiB
+                    munmap is served at least 255 of its 256 frames by the ring (`ring_hits`, the greatest of the
+                    count rows' five: the first follows no munmap), and none of the ring's entries was found
+                    stale in those rounds (`ring_stale` 0: one processor, nothing else takes them). 255, not 256:
+                    the reading the row subtracts took its /proc text frame from the full ring, the reading after
+                    the mmap finds the ring empty and takes it from the bitmap, so one hit of the mmap's cancels
 
 Printed (`~` lines, held to no bound here: each change to the path gates the rows it moves, as pax#722's plan says):
 
@@ -227,6 +233,18 @@ def check_zero(parsed, tag):
                                     'in every byte')
 
 
+def check_ring(parsed, tag):
+    rows = {k: f for k, f in parsed}
+    hi, lo = rows.get('countmax map', {}), rows.get('count map', {})
+    hits, stale = hi.get('ring_hits'), lo.get('ring_stale')
+    if not isinstance(hits, int) or not isinstance(stale, int):
+        return ('FAIL', 'E-RING', f'{tag}: /proc/pax-vm has no ring_hits or ring_stale (no ring)')
+    if hits < 255 or stale != 0:
+        return ('FAIL', 'E-RING', f'{tag}: a 1 MiB mmap after a munmap got {hits} of 256 frames from the ring, '
+                                  f'{stale} stale entries at the least')
+    return ('PASS', 'E-RING', f'{tag}: a 1 MiB mmap after a munmap got {hits} of 256 frames from the ring, none stale')
+
+
 def check_pax(text, rc, tag):
     """The gated rows of one PAX leg's transcript, `rc` qemu-halt's status ('0' when HALTED)."""
     parsed = parse(text)
@@ -241,6 +259,7 @@ def check_pax(text, rc, tag):
     out.append(check_counters(parsed, tag))
     out.append(check_exact(text, parsed, tag))
     out.append(check_zero(parsed, tag))
+    out.append(check_ring(parsed, tag))
     return out
 
 
