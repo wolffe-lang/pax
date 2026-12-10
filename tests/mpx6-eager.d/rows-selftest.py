@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""rows.py's own proof (tests/mpx6-eager): synthetic transcripts in the probe's and the kernel's shapes, each with
+the rows it must pass and the rows it must fail by name. No QEMU, no kernel: the parsing and the arithmetic only.
+The figures are shapes, not measurements (the counts are those pax#722's reading of the path predicts).
+
+  python3 -I tests/mpx6-eager.d/rows-selftest.py
+
+Every case prints `ok <case>` or `FAIL <case>: <why>`; the last line is `rows-selftest: N of M`, and the exit
+status is 0 only when every case held.
+"""
+import importlib.util
+import pathlib
+import sys
+
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def load_rows():
+    p = HERE / 'rows.py'
+    if not p.exists():
+        return None
+    spec = importlib.util.spec_from_file_location('mpx6_eager_rows', p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def counts(**over):
+    c = dict(walk_translate=0, walk_leaf=0, walk_next_leaf=0, walk_unmap=0, walk_map=0, walk_protect=0, invlpg=0,
+             reserved_scans=0, zero_maps=0, drops=0, frame_scans=0)
+    c.update(over)
+    return ' '.join(f'{k}={v}' for k, v in c.items())
+
+
+MAP = dict(walk_translate=256, walk_map=256, reserved_scans=256, zero_maps=256, frame_scans=256)
+UNMAP = dict(walk_leaf=256, walk_next_leaf=257, walk_unmap=256, invlpg=256, drops=256)
+
+
+def split(o, mib_map, mib_unmap):
+    out = ['EAGER tsc ns=200003020 cycles=704206462 hz=3521032310 error=0',
+           f'EAGER vm order={o} when=before vmpte_kib=28 memfree_kib=1555404 paxvm=1',
+           f'EAGER vm order={o} when=after vmpte_kib=68 memfree_kib=1555364 paxvm=1']
+    for kind in ('untouched', 'touched'):
+        out.append(f'EAGER split order={o} kind={kind} rounds=20 refused=0 pair_min=2248244 pair_median=3180570 '
+                   f'map_min=1715664 map_median={mib_map} touch_median=32 unmap_min=463802 unmap_median={mib_unmap}')
+        for part in ('map', 'unmap'):
+            out.append(f'EAGER dec order={o} kind={kind} part={part} ' + ' '.join(f'd{i}={mib_map}' for i in range(10)))
+    return out
+
+
+def green(paxvm=True):
+    """The lines a green probe prints, in the run list's order; with paxvm False, a kernel with no /proc/pax-vm."""
+    pv = 1 if paxvm else 0
+    base = f'EAGER base memfree_kib=1555404 vmpte_kib=28 paxvm={pv} counters={11 if paxvm else 0}'
+    out = [base]
+    for op, c in (('map', MAP), ('unmap', UNMAP), ('unmapw', UNMAP)):
+        if paxvm:
+            out.append(f'EAGER count op={op} paxvm=1 reps=5 refused=0 {counts(**c)}')
+            hi = dict(c, frame_scans=c['frame_scans'] + 1) if op == 'map' else c
+            out.append(f'EAGER countmax op={op} paxvm=1 reps=5 refused=0 {counts(**hi)}')
+        else:
+            out.append(f'EAGER count op={op} paxvm=0 reps=0 refused=0')
+            out.append(f'EAGER countmax op={op} paxvm=0 reps=0 refused=0')
+    out.append('EAGER tables rounds=500 refused=0 vmpte_before_kib=28 vmpte_after_kib=1032 growth_kib=1004 '
+               'memfree_before_kib=1555300 memfree_after_kib=1554296')
+    out += split('seq', 1980534, 1281140) + split('alt', 1015990, 2108710) + split('fixed', 1051022, 313006)
+    out += ['EAGER tsc ns=200003020 cycles=704206462 hz=3521032310 error=0',
+            'EAGER exec rounds=20 refused=0 cycles_min=1641956 cycles_median=1715664 cycles_mean=1720000 '
+            'exec_median=900000 reap_median=800000 spawn=clone-vfork']
+    out.append(base)
+    if not paxvm:
+        out = [l.replace(' paxvm=1', ' paxvm=0') for l in out]
+    return out
+
+
+FRAMES = 'user: frames free 388851 before, 388500 with 1 processes, 388851 after'
+TAIL = ['PAX: init /bin/eager ended with status 0; nothing left to run', 'halt']
+
+
+def pax(lines, frames=None, tail=None):
+    out = ['kernel: 97ca9fe46456868be167eaab1db040ec3a2d08ef sha256 0 bytes', 'run 1: /bin/eager base']
+    out += lines
+    out += [FRAMES] * 8 if frames is None else frames
+    return '\r\n'.join(out + (TAIL if tail is None else tail)) + '\r\n'
+
+
+def linux(lines):
+    return '\n'.join(lines) + '\n'
+
+
+def drop(lines, prefix):
+    return [l for l in lines if not l.startswith(prefix)]
+
+
+def swap(lines, old, new, n=None):
+    out, done = [], 0
+    for l in lines:
+        if old in l and (n is None or done < n):
+            l = l.replace(old, new)
+            done += 1
+        out.append(l)
+    return out
+
+
+G = green()
+B = green(paxvm=False)
+LG = [l.replace('1555404', '7911232') for l in B]
+
+CASES = [
+    # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
+    ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True}),
+    ('pax at the base: no /proc/pax-vm (E-COUNTERS red, the rest green)', 'pax', pax(B), '0',
+     {'E2': True, 'E-COUNTERS': False, 'E-EXACT': True}),
+    ('pax: a counter missing from every count row', 'pax', pax(swap(G, ' walk_protect=0', '')), '0',
+     {'E2': True, 'E-COUNTERS': False}),
+    ('pax: a counter missing from /proc/pax-vm (counters=10)', 'pax', pax(swap(G, 'counters=11', 'counters=10')), '0',
+     {'E-COUNTERS': False}),
+    ('pax: one page of the map not counted', 'pax', pax(swap(G, 'zero_maps=256', 'zero_maps=255', 1)), '0',
+     {'E2': True, 'E-COUNTERS': False}),
+    ('pax: the written unmap drops nothing', 'pax',
+     pax([l.replace('drops=256', 'drops=0') if 'op=unmapw' in l else l for l in G]), '0', {'E-COUNTERS': False}),
+    ('pax: four readings, five wanted', 'pax', pax(swap(G, 'reps=5', 'reps=4', 1)), '0', {'E-COUNTERS': False}),
+    ('pax: MemFree moved between the base rows', 'pax',
+     pax(G[:-1] + [G[-1].replace('memfree_kib=1555404', 'memfree_kib=1555400')]), '0',
+     {'E2': True, 'E-COUNTERS': True, 'E-EXACT': False}),
+    ('pax: a program kept frames', 'pax',
+     pax(G, frames=[FRAMES] * 7 + ['user: frames free 388851 before, 388500 with 1 processes, 388850 after']), '0',
+     {'E2': True, 'E-EXACT': False}),
+    ('pax: no frames line', 'pax', pax(G, frames=[]), '0', {'E-EXACT': False}),
+    ('pax: a row missing', 'pax', pax(drop(G, 'EAGER tables')), '0', {'E2': False, 'E-EXACT': True}),
+    ('pax: a row twice', 'pax', pax(G + [G[1]]), '0', {'E2': False}),
+    ('pax: a field missing', 'pax', pax(swap(G, ' growth_kib=1004', '')), '0', {'E2': False}),
+    ('pax: a field not a number', 'pax', pax(swap(G, 'growth_kib=1004', 'growth_kib=x')), '0', {'E2': False}),
+    ('pax: the tables rounds refused', 'pax', pax(swap(G, 'rounds=500 refused=0', 'rounds=500 refused=3')), '0',
+     {'E2': False}),
+    ('pax: the clock refused', 'pax', pax(swap(G, 'error=0', 'error=-22', 1)), '0', {'E2': False}),
+    ('pax: an order refused', 'pax', pax(G + ['EAGER split order=fixed answer=no-first-mapping']), '0', {'E2': False}),
+    ('pax: init did not end with status 0', 'pax',
+     pax(G, tail=['PAX: init /bin/eager ended with status 1; nothing left to run', 'halt']), '0', {'E2': False}),
+    ('pax: not halted', 'pax', pax(G), '1', {'E2': False}),
+    ('linux green', 'linux', linux(LG), None, {'E1': True}),
+    ('linux: a /proc/pax-vm read', 'linux', linux(swap(LG, 'paxvm=0', 'paxvm=1', 1)), None, {'E1': False}),
+    ('linux: a row missing', 'linux', linux(drop(LG, 'EAGER exec')), None, {'E1': False}),
+]
+
+
+def main():
+    rows = load_rows()
+    total = len(CASES) + 3
+    good = 0
+    if rows is None:
+        print('FAIL rows-selftest: tests/mpx6-eager.d/rows.py is not there (the rows are not written yet)')
+        print(f'rows-selftest: 0 of {total}')
+        return 1
+    for name, kind, text, rc, want in CASES:
+        got = rows.check_pax(text, rc, 'case') if kind == 'pax' else rows.check_linux(text, 'case')
+        verdicts = {}
+        for status, row, _msg in got:
+            if status in ('PASS', 'FAIL'):
+                verdicts[row] = verdicts.get(row, True) and status == 'PASS'
+        bad = [f'{r} {"PASS" if verdicts.get(r) else "FAIL" if r in verdicts else "absent"}, wanted {"PASS" if w else "FAIL"}'
+               for r, w in want.items() if verdicts.get(r) is not w]
+        if bad:
+            print(f'FAIL {name}: ' + '; '.join(bad))
+        else:
+            print(f'ok {name}')
+            good += 1
+    # The run list the driver writes is the one the rows read.
+    if rows.wanted() == [rows.key_of(r, f) for r, f in [(f['_row'], f) for _k, f in rows.parse(linux(G))]]:
+        print('ok the synthetic transcript is the run list, row for row')
+        good += 1
+    else:
+        print('FAIL the synthetic transcript is the run list, row for row')
+    # The printed families: each `~` line names its row; the unmap's walks summed by kind.
+    tl = rows.tilde_lines(rows.parse(pax(G)), rows.parse(linux(LG)), 'native bios')
+    names = {l.split()[0].lstrip('~') for l in tl}
+    want = {'E-WALKS-UNMAP', 'E-INVLPG-UNMAP', 'E-WALKS-MAP', 'E-SCAN-MAP', 'E-FRAMES-MAP', 'E-TABLES', 'E-CYCLES'}
+    if names >= want and all(l.startswith('~') for l in tl):
+        print('ok the printed families')
+        good += 1
+    else:
+        print(f'FAIL the printed families: {sorted(want - names)} missing')
+    walk = [l for l in tl if l.startswith('~E-WALKS-UNMAP') and 'op=unmap:' in l]
+    if walk and ': 769 (' in walk[0] and 'next_leaf=257' in walk[0]:
+        print('ok the unmap walks summed by kind')
+        good += 1
+    else:
+        print(f'FAIL the unmap walks summed by kind: {walk}')
+    print(f'rows-selftest: {good} of {total}')
+    return 0 if good == total else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
