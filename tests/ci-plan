@@ -374,6 +374,15 @@ expect("P2 the musl probes' builder is mpx5-forks' alone (px88)", plan(["tools/m
 expect("P2 the rates probes reach mpx5-rates (and mpx5-users, which reads user/elf) (px108)",
        plan(["user/elf/bench.c", "user/elf/ptime.c"], **pr), "pr", ["mpx5-rates", "mpx5-users"])
 expect("P2 the rates probes' builder is mpx5-rates' alone (px108)", plan(["tools/mkbench"], **pr), "pr", ["mpx5-rates"])
+# pax#722: the eager mapping suite (tests/mpx6-eager). Its probe, builder and rows are its own; kernel/vm and
+# kernel/procfs reach it as they reach the other user suites (kernel/paging and kernel/frames are FULL).
+expect("P2 the eager probe, its builder and its rows select mpx6-eager (pax#722)",
+       plan(["user/elf/eager.c", "tools/mkeager", "tests/mpx6-eager.d/rows.py", "tests/mpx6-eager.d/rows-selftest.py"], **pr),
+       "pr", has=["mpx6-eager"], lacks=["mpx2-heap", "mpx4-net", "mpx6-blk"])
+expect("P2 the eager probe's builder is mpx6-eager's alone (pax#722)", plan(["tools/mkeager"], **pr), "pr", ["mpx6-eager"])
+expect("P2 kernel/vm and kernel/procfs reach mpx6-eager (pax#722)",
+       plan(["kernel/vm/vm.lu", "kernel/procfs/procfs.lu"], **pr), "pr", has=["mpx6-eager", "mpx5-rates", "mpx3-maps"],
+       lacks=["mpx2-heap"])
 # px129: the console's timing probes and their builder are mpx3-conspeed's (the probes' sources
 # mpx5-users' too, which reads user/elf); its streams and rows are its own by the derivation.
 expect("P2 the console's timing probe reaches mpx3-conspeed (px129)",
