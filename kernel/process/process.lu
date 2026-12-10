@@ -2427,7 +2427,7 @@ fn map_stack_exec(ctx: u64) -> bool {
     let root = execctx.get(ctx, execctx.ROOT)
     execctx.require_space(ctx, root)
     var k: u64 = 0
-    while k < execctx.get(ctx, execctx.STACK_PAGES) {
+    while k < execctx.get(ctx, execctx.STACK_PAGES) - 1 {
         tlb.answer()
         let pa = fresh_exec(ctx)
         if pa == 0 { return false }
