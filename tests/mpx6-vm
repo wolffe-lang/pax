@@ -124,7 +124,7 @@ if [ -z "$images" ]; then
                 initramfs.cpio "$work/$tier/kmain_console.elf" "$work/$tier/commit.iso" > /dev/null \
                 || why+=" $tier mkimage (commit);"
             say "built $tier vm: elf $(sha256_of "$work/$tier/kmain_console.elf"), iso $(sha256_of "$work/$tier/vm.iso"),"\
-"commit iso $(sha256_of "$work/$tier/commit.iso")"
+" commit iso $(sha256_of "$work/$tier/commit.iso")"
         else
             cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
