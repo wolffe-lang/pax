@@ -1862,30 +1862,37 @@
     "var n_map_zero_run: u64 = 0"
   ],
   [
+    "global",
+    "kernel/paging/paging.lu",
+    186,
+    "<module>",
+    "var n_unmap_run: u64 = 0"
+  ],
+  [
     "tlb",
     "kernel/paging/paging.lu",
-    243,
+    251,
     "load",
     "unsafe { pax_set_cr3(pml4) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    674,
+    682,
     "unmap_at",
     "pax_invlpg(va)"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    906,
+    966,
     "protect_at",
     "pax_invlpg(va)"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1302,
+    1362,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
