@@ -445,7 +445,7 @@ pub fn alloc_zeroed() -> u64 {
     let pa = alloc() else 0
     if pa != 0 {
         // # Safety: the frame just handed out, all of it, through the HHDM.
-        unsafe { pax_tree_zero(pa + hhdm(), FRAME) }
+        unsafe { pax_tree_zero(pa + hhdm(), FRAME - 8) }
     }
     pa
 }
