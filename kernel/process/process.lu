@@ -665,14 +665,11 @@ pub fn random_fill(kva: u64, n: u64, k: u64) {
     random.insecure_fill(kva, n, k)
 }
 
-/// A frame, zeroed through the HHDM; 0 when there is none. px203: one
-/// `rep stosq` (pax_tree_zero), as execve's `fresh_exec` zeroes, not 512
-/// volatile stores.
+/// A promised frame (px203: the stack's charge pays for it, kernel/frames'
+/// `alloc_promised`, which cannot fail), zeroed through the HHDM with one
+/// `rep stosq` (pax_tree_zero), as execve's `fresh_exec` zeroes.
 fn fresh() -> u64 {
-    let pa = frames.alloc() else 0
-    if pa == 0 {
-        return 0
-    }
+    let pa = frames.alloc_promised()
     // # Safety: the whole frame just taken, through the HHDM.
     unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
     pa
@@ -680,21 +677,34 @@ fn fresh() -> u64 {
 
 /// The stack of the space at `pml4`: elf_stack_pages() pages below
 /// STACK_TOP, read-write, no-execute; the page below them never mapped.
-/// False when frames ran out (what was mapped stays in the space, for
-/// `free_user`).
-fn map_stack(pml4: u64) -> bool {
+/// px203 (strict commit): the pages are charged (kernel/frames' `charge`;
+/// false, nothing changed, when they cannot be); the `backed` top pages
+/// the initial stack fills are backed from the charge, and every other
+/// page is marked promised in the space (kernel/paging's PROMISED), which
+/// holds those promises from here (its `free_user` gives back what is
+/// left). False when frames ran out, the charge not in the space given
+/// back (what was mapped stays in the space, for `free_user`).
+fn map_stack(pml4: u64, backed: u64) -> bool {
+    let pages = elf_stack_pages()
+    if backed > pages || !frames.charge(pages) {
+        return false
+    }
     var k: u64 = 0
-    while k < elf_stack_pages() {
+    while k < backed {
         let pa = fresh()
-        if pa == 0 {
-            return false
-        }
-        let r = paging.map_user(pml4, STACK_TOP - (k + 1) * PAGE, pa, paging.RW | paging.NX) else 99
+        let r = paging.map_user(pml4, STACK_TOP - (k + 1) * PAGE, pa, paging.RW | paging.NX | paging.PROMISED) else 99
         if r == 99 {
-            frames.free(pa)
+            frames.free_promised(pa)
+            frames.uncharge(pages - k)
             return false
         }
         k += 1
+    }
+    let want = pages - backed
+    let marked = paging.promise_range(pml4, STACK_TOP - pages * PAGE, STACK_TOP - backed * PAGE)
+    if marked != want {
+        frames.uncharge(want - marked)
+        return false
     }
     true
 }
@@ -909,21 +919,25 @@ pub fn exec_span(body: u64, pa: u64, pl: u64, aa: u64, al: u64, ea: u64, el: u64
         panic.fail("user: exec: no frame for a PML4", 0)
     }
     let entry = elf.load(file, size, pml4)
-    if entry == 0 || !map_stack(pml4) {
+    // px203: the words staged first: how many top pages the stack's
+    // vector fills decides how many are backed (the rest are promised).
+    let av = argbuf()
+    let (argc, ab) = stage_words(av, aa, al)
+    let (envc, eb) = stage_words(av + ab, ea, el)
+    let backed = (STACK_TOP - (stack_floor(argc, envc, ab + eb + pl + 1) & !(PAGE - 1))) / PAGE
+    if entry == 0 || !map_stack(pml4, backed) {
         refuse_line(pa, pl, "out of frames")
         let _freed = paging.free_user(pml4)
         files.exec_drop(o)
         return 0
     }
-    let av = argbuf()
-    let (argc, ab) = stage_words(av, aa, al)
-    let (envc, eb) = stage_words(av + ab, ea, el)
     let sp = build_stack(pml4, file, entry, av, argc, ab, av + ab, envc, eb, pa, pl, 0, 0, 0)
     let (w0, w1, nl) = comm_of(pa, pl)
     let id = sched.create_process(body, sched.ELF_PROG - 1, pml4, entry, sp, 0, nl)
     sched.set_xname_of(id, w0, w1) // px56: the name is the record's own words
     set_args(sched.area_of(id), ab, eb, pl)
     vm.start(sched.area_of(id), image_top(file))
+    let _stack = vm.reserve_stack(sched.area_of(id), STACK_TOP - elf_stack_pages() * PAGE, STACK_TOP) // px203: the charged range
     files.set_exe(sched.area_of(id), o) // px26: /proc/self/exe; px56: its open file
     describe_elf(file, sched.pid_of(id), pml4, entry, sp, argc, envc)
     id
