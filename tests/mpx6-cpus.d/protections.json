@@ -192,7 +192,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/execctx/execctx.lu:105",
+    "site": "kernel/execctx/execctx.lu:136",
     "function": "begin",
     "protection": "one processor-owned unpublished exec context, checked non-nested and interrupt-disabled for its whole non-scheduling lifetime",
     "needed": "kernel lock before preparation/publication; distinct build word before memory-only islands; release every mm word before kernel-lock retakes; no global scratch survives a gap"
