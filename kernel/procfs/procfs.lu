@@ -386,6 +386,25 @@ pub fn rlimit(res: u64, fds: u64) -> (u64, u64) {
     (RLIM_INFINITY, RLIM_INFINITY)
 }
 
+// pax#718: execve's limit on a new program's arguments, measured on Linux 7.2.4 (card PX201-R0, at eight stack
+// limits): never under 32 pages (ARG_MAX, 131,072) and never over three quarters of 8 MiB (6,291,456).
+const ARG_FLOOR: u64 = 131072
+const ARG_CAP: u64 = 6291456
+
+/// pax#718: the most a new program's argument and environment strings
+/// (each with its NUL), eight bytes for each of the caller's pointers and
+/// the filename execve was given (with its NUL) may come to: a quarter of
+/// RLIMIT_STACK's soft limit as `rlimit` answers it (so prlimit64,
+/// `/proc/<pid>/limits` and execve never part), clamped to [ARG_FLOOR,
+/// ARG_CAP], as Linux measures it (execve(2), "Limits on size of arguments
+/// and environment"). A C library's sysconf(_SC_ARG_MAX) derives the same
+/// number from the stack limit. 262,144 at PAX's fixed 1 MiB.
+pub fn arg_max() -> u64 {
+    let (soft, _hard) = rlimit(RLIMIT_STACK, 0)
+    let q = soft / 4
+    if q < ARG_FLOOR { ARG_FLOOR } else if q > ARG_CAP { ARG_CAP } else { q }
+}
+
 /// px55: limit `res`'s name in `/proc/<pid>/limits` (Linux's, measured).
 fn limit_name(res: u64) -> str {
     if res == 0 { return "Max cpu time" }
