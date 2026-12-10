@@ -640,7 +640,7 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
         return false
     }
     // # Safety: the frame just taken, through the HHDM, all of it (pax#722: REP STOSQ, not a store a word).
-    unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE) }
+    unsafe { pax_tree_zero(pa + frames.hhdm(), PAGE - 8) }
     let r = paging.map_user(pml4, va, pa, flags) else 99
     if r == 99 {
         frames.free(pa)
