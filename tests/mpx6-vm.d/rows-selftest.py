@@ -114,6 +114,17 @@ KERNEL_TAIL = ['user: frames free 371914 before, 371627 with 1 processes, 371914
                'PAX: init /bin/vmprobe ended with status 0; nothing left to run', 'halt']
 
 
+# The commit boot (a 256 MiB guest of its own, PAX only): its run list's lines as the charged stack prints them. The
+# promise at the refusal is the waiting child's 255 pages and the row's own (250: it touched six), less the three
+# frames the read left; MemAvailable then is those three.
+COMMIT_GREEN = [
+    'VM base memfree_kib=241000 memavail_kib=239980 rss_kib=1148 minflt=0',
+    'VM commit exec_avail_kib=980 exec_errno=-12 exec_wait=0 exec_dfree_kib=0 exec_davail_kib=0 await_exec=1 '
+    'refusal_errno=-12 holes=20 refusal_free_kib=2032 refusal_avail_kib=12 again_errno=-12 await_wait=0',
+    'VM base memfree_kib=241000 memavail_kib=239980 rss_kib=1148 minflt=0',
+]
+
+
 def pax(lines, tail=None):
     """A PAX serial transcript: the kernel's lines interleaved as a boot prints them."""
     out = ['kernel: 9e8681be6be1aaa20e2f56945ef4eb5c9adfd87f sha256 0 bytes']
@@ -255,6 +266,7 @@ LEGS_CASES = [
     ('a leg with no transcript and no skip', {'V2'}, {'bios': 'ran', 'uefi': 'absent'}, False),
     ('a leg the front skipped', set(), {'bios': 'ran', 'uefi': 'skipped'}, True),
     ('every leg skipped: no PAX leg read', {'V2'}, {'bios': 'skipped', 'uefi': 'skipped'}, False),
+    ('a leg whose commit boot did not run', {'V2'}, {'bios': 'ran', 'uefi': 'commit absent'}, False),
 ]
 
 
@@ -271,11 +283,15 @@ def legs_case(rows, name, want, legs, skip_named):
             (d / 'bin' / img).write_bytes(elf(loads))
         (d / 'native').mkdir()
         for leg, how in legs.items():
-            if how == 'ran':
-                (d / 'native' / f'vm-{leg}.serial.log').write_text(pax(PAX_GREEN))
-                (d / 'native' / f'vm-{leg}.serial.log.rc').write_text('0\n')
-            elif how == 'skipped':
-                (d / 'native' / f'vm-{leg}.skip').write_text('no OVMF\n')
+            for boot, lines in (('vm', PAX_GREEN), ('vm-commit', COMMIT_GREEN)):
+                if how == 'ran':
+                    (d / 'native' / f'{boot}-{leg}.serial.log').write_text(pax(lines))
+                    (d / 'native' / f'{boot}-{leg}.serial.log.rc').write_text('0\n')
+                elif how == 'skipped':
+                    (d / 'native' / f'{boot}-{leg}.skip').write_text('no OVMF\n')
+                elif how == 'commit absent' and boot == 'vm':
+                    (d / 'native' / f'{boot}-{leg}.serial.log').write_text(pax(lines))
+                    (d / 'native' / f'{boot}-{leg}.serial.log.rc').write_text('0\n')
         results = run(d, ['native'], list(legs))
     failed = {row for status, row, _m in results if status == 'FAIL'}
     why = []
@@ -285,6 +301,42 @@ def legs_case(rows, name, want, legs, skip_named):
         why.append('no SKIP V2 line naming the reason')
     return '; '.join(why)
 
+
+# STACK-COMMIT (rows.check_commit), each red case one figure wrong: (name, transcript, rc, {row: want}). The first
+# two are trunk's kernel (no promise: the refusal comes with nothing held back) and the plant that backs a promised
+# page through the floor (the waiting child killed at its first touch).
+COMMIT_CASES = [
+    ('commit green', pax(COMMIT_GREEN), '0', {'V2': True, 'STACK-COMMIT': True}),
+    ('commit: no promise held at the refusal (trunk\'s kernel)', pax(swap(COMMIT_GREEN, 'refusal_free_kib=2032',
+                                                                         'refusal_free_kib=12')), '0',
+     {'V2': True, 'STACK-COMMIT': False}),
+    ('commit: the waiting child killed at a touch (the plant)', pax(swap(COMMIT_GREEN, 'await_wait=0', 'await_wait=11')),
+     '0', {'V2': True, 'STACK-COMMIT': False}),
+    ('commit: the exec went through under the floor', pax(swap(COMMIT_GREEN, 'exec_errno=-12', 'exec_errno=1')), '0',
+     {'STACK-COMMIT': False}),
+    ('commit: the exec killed its caller', pax(swap(COMMIT_GREEN, 'exec_wait=0', 'exec_wait=11')), '0',
+     {'STACK-COMMIT': False}),
+    ('commit: the refused exec kept a frame', pax(swap(COMMIT_GREEN, 'exec_dfree_kib=0', 'exec_dfree_kib=4')), '0',
+     {'STACK-COMMIT': False}),
+    ('commit: the refused exec kept a promise', pax(swap(COMMIT_GREEN, 'exec_davail_kib=0', 'exec_davail_kib=1024')),
+     '0', {'STACK-COMMIT': False}),
+    ('commit: the exec asked with a megabyte available', pax(swap(COMMIT_GREEN, 'exec_avail_kib=980',
+                                                                  'exec_avail_kib=1100')), '0', {'STACK-COMMIT': False}),
+    ('commit: the waiting child\'s exec refused', pax(swap(COMMIT_GREEN, 'await_exec=1', 'await_exec=-12')), '0',
+     {'STACK-COMMIT': False}),
+    ('commit: nothing refused', pax(swap(COMMIT_GREEN, 'refusal_errno=-12', 'refusal_errno=0')), '0',
+     {'STACK-COMMIT': False}),
+    ('commit: the refusal not at the floor', pax(swap(COMMIT_GREEN, 'refusal_avail_kib=12', 'refusal_avail_kib=900')),
+     '0', {'STACK-COMMIT': False}),
+    ('commit: one more map after the refusal went through', pax(swap(COMMIT_GREEN, 'again_errno=-12', 'again_errno=0')),
+     '0', {'STACK-COMMIT': False}),
+    ('commit: MemAvailable not back at the end', pax(COMMIT_GREEN[:-1] + [
+        'VM base memfree_kib=241000 memavail_kib=238960 rss_kib=1148 minflt=0']), '0', {'STACK-COMMIT': False}),
+    ('commit: MemFree not back at the end', pax(COMMIT_GREEN[:-1] + [
+        'VM base memfree_kib=240996 memavail_kib=239976 rss_kib=1148 minflt=0']), '0', {'STACK-COMMIT': False}),
+    ('commit: the commit row missing', pax(drop(COMMIT_GREEN, 'VM commit')), '0', {'V2': False, 'STACK-COMMIT': False}),
+    ('commit: the boot not halted', pax(COMMIT_GREEN), '1', {'V2': False}),
+]
 
 # The answers the stack rows compare with Linux's (rows.check_versus): (name, PAX lines, Linux lines, {row: want}).
 # Linux's figures that are not answers (its MemFree, its promise) are printed, never compared.
@@ -321,7 +373,7 @@ COST_CASES = [
 
 def main():
     rows = load_rows()
-    total = len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES) + len(VERSUS_CASES) + 1
+    total = len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES) + len(VERSUS_CASES) + 1 + len(COMMIT_CASES)
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
@@ -387,6 +439,22 @@ def main():
             continue
         verdicts = {}
         for status, row, _msg in versus(rows.parse(pax(pl)), rows.parse('\n'.join(ll)), 'case'):
+            if status in ('PASS', 'FAIL'):
+                verdicts[row] = verdicts.get(row, True) and status == 'PASS'
+        bad = [f'{r} {"PASS" if verdicts.get(r) else "FAIL" if r in verdicts else "absent"}, wanted {"PASS" if w else "FAIL"}'
+               for r, w in want.items() if verdicts.get(r) is not w]
+        if bad:
+            print(f'FAIL {name}: ' + '; '.join(bad))
+        else:
+            print(f'ok {name}')
+            good += 1
+    for name, text, rc, want in COMMIT_CASES:
+        commit = getattr(rows, 'check_commit', None)
+        if commit is None:
+            print(f'FAIL {name}: rows.py has no check_commit')
+            continue
+        verdicts = {}
+        for status, row, _msg in commit(text, rc, 'case'):
             if status in ('PASS', 'FAIL'):
                 verdicts[row] = verdicts.get(row, True) and status == 'PASS'
         bad = [f'{r} {"PASS" if verdicts.get(r) else "FAIL" if r in verdicts else "absent"}, wanted {"PASS" if w else "FAIL"}'
