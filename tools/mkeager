@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# mkeager — build tests/mpx6-eager's probe, user/elf/eager.c (pax#722): a freestanding static x86-64 Linux
+# executable with no C library, so the costs and counts it reads are the kernel's alone.
+#
+#   tools/mkeager OUTDIR
+#
+# `clang -target x86_64-unknown-linux-gnu -ffreestanding -nostdlib`, linked by ld.lld `-static -no-pie`, checked
+# ET_EXEC with no PT_INTERP. EAGER_CC and EAGER_LD choose another clang or ld.lld (EAGER_LD may name a wrapper of
+# several words: rustup's `rust-lld -flavor gnu` is one). Prints the tools' versions, then `eager <sha256> <bytes>`.
+# Exit 0, or 2 on a tool error.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die "usage: mkeager OUTDIR"
+out=$1
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cc=${EAGER_CC:-clang}
+read -r -a ld <<<"${EAGER_LD:-ld.lld}"
+need "$cc" "${ld[0]}"
+if command -v readelf >/dev/null 2>&1; then readelf=readelf; elif command -v llvm-readelf >/dev/null 2>&1; then readelf=llvm-readelf; else die "missing tool: readelf"; fi
+say "cc: $("$cc" --version 2>&1 | head -n 1)"
+say "ld: $("${ld[@]}" --version 2>&1 | head -n 1)"
+# The source by its whole name: the CI map reads the paths a tool names.
+src=$PAX_ROOT/user/elf/eager.c
+"$cc" -target x86_64-unknown-linux-gnu -O1 -ffreestanding -fno-builtin -nostdlib -fno-pic -fno-pie \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -mno-sse -Wall -Wextra -Werror \
+    -c "$src" -o "$out/eager.o" || die "cc: eager"
+"${ld[@]}" -static -no-pie -e _start --build-id=none -z noexecstack -o "$out/eager" "$out/eager.o" || die "ld: eager"
+rm -f "$out/eager.o"
+# Each listing read whole before it is searched: grep -q can leave the reader writing into a closed pipe, and under
+# pipefail its SIGPIPE would read as a refusal.
+hdr=$("$readelf" -hW "$out/eager") || die "$readelf: eager"
+phs=$("$readelf" -lW "$out/eager") || die "$readelf: eager"
+grep -Eq 'Type: +EXEC' <<<"$hdr" || die "eager is not ET_EXEC"
+! grep -q INTERP <<<"$phs" || die "eager has a PT_INTERP (not static)"
+printf 'eager %s %s\n' "$(sha256_of "$out/eager")" "$(wc -c < "$out/eager" | tr -d ' ')"
