@@ -14,7 +14,8 @@
                                    whose main thread exits alone and a sibling then calls exit_group(10), thirty whose
                                    sibling execs a program that exits 9, five whose exec'd program is killed by SIGKILL
      /bin/smpprobe memory          SMP-ACTIVE, then the memory kind (stage 3a, unit 2): churners for 2 s (MEM-FRAMES-EXACT),
-                                   a brk race (MEM-BRK-ONE), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), the
+                                   a brk race (MEM-BRK-ONE), a thread a processor over untouched stack pages
+                                   (STACK-SMP-ONCE, px203), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), the
                                    guards and (stage 3a.3) the shared retry's rounds (MEM-RESTART), and the end asked
                                    while another process unmaps (MEM-END)
      /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
@@ -1776,6 +1777,7 @@ struct msh {
     volatile U gcalls, gbad, gdone, ecalls; /* MEM-VFORK-WAIT, MEM-EXEC-WAIT */
     volatile U gstarted, gflag; /* MEM-VFORK-WAIT: the children that began; the last one's round + 1 */
     volatile U pready, pint, pgotn; volatile unsigned char pgot[64]; /* MEM-PTY-RUNS: isig-mid's child */
+    volatile U sogo, soready, sodone, soquit, sobase; /* STACK-SMP-ONCE */
 };
 static struct msh *M;
 __attribute__((force_align_arg_pointer)) static void h_mseg(int s) { (void)s; M->tfault = M->round; M->above_faulted = 1; exit_thread(0); }
@@ -1957,6 +1959,54 @@ static void mem_churn(U ms) {
     l.n = 0; ls(&l, "SMP-MEM churn after free-kb "); ld(&l, after); ls(&l, " settle-ms "); ld(&l, sms);
     ls(&l, " left "); ld(&l, left); le(&l);
     klock_dump("SMP-MEM klock 1 begin", "SMP-MEM klock 1 end");
+}
+/* STACK-SMP-ONCE (px203): a thread a processor, all released at once, each writing its index at its own offset in
+   each of the 64 lowest pages of the main stack's 1 MiB reach, which nothing has touched (on PAX each is promised at
+   exec and backed at its first touch). MemFree and MemAvailable are read with every thread alive, before the release
+   and after every thread has written: the line says the marks found, the drop of MemFree and the drop of the promise
+   (MemFree - MemAvailable). */
+static U stack_top; /* the page above the strings at the stack's top: AT_EXECFN's string, the last of them */
+static U stack_top_of(char **ev) {
+    char **p = ev;
+    while (*p) p++;
+    U top = 0;
+    for (U *aux = (U *)(p + 1); aux[0]; aux += 2) {
+        if (aux[0] == 31) { const char *s = (const char *)aux[1]; while (*s) s++; top = page_up((U)s + 1); }
+    }
+    return top;
+}
+static void so_thread(void *arg) {
+    U me = (U)arg;
+    __atomic_add_fetch(&M->soready, 1, __ATOMIC_SEQ_CST);
+    while (!M->sogo) __asm__ volatile("pause");
+    for (U i = 0; i < 64; i++) ((volatile U *)(M->sobase + i * 4096))[me] = me + 1;
+    __atomic_add_fetch(&M->sodone, 1, __ATOMIC_SEQ_CST);
+    while (!M->soquit) yield();
+}
+static void mem_stackonce(void) {
+    struct ln l;
+    static struct thr t[MAXC];
+    U n = (U)(started_cpus < MAXC ? started_cpus : MAXC);
+    if (!stack_top) {
+        l.n = 0; ls(&l, "SMP-MEM stackonce threads 0 pages 0 marks 0 of 0 free-drop-kb 0 promise-drop-kb 0"); le(&l);
+        return;
+    }
+    M->sogo = M->soready = M->sodone = M->soquit = 0;
+    M->sobase = stack_top - (1ul << 20);
+    for (U i = 0; i < n; i++) spawn(&t[i], so_thread, (void *)i);
+    while (M->soready < n) yield();
+    U f0 = memfree_kb(), a0 = kb_of("/proc/meminfo", "MemAvailable:");
+    M->sogo = 1;
+    while (M->sodone < n) yield();
+    U f1 = memfree_kb(), a1 = kb_of("/proc/meminfo", "MemAvailable:");
+    M->soquit = 1;
+    for (U i = 0; i < n; i++) join(&t[i]);
+    U marks = 0;
+    for (U i = 0; i < 64; i++)
+        for (U j = 0; j < n; j++) marks += ((volatile U *)(M->sobase + i * 4096))[j] == j + 1;
+    l.n = 0; ls(&l, "SMP-MEM stackonce threads "); ld(&l, n); ls(&l, " pages 64 marks "); ld(&l, marks);
+    ls(&l, " of "); ld(&l, n * 64); ls(&l, " free-drop-kb "); lsd(&l, (L)f0 - (L)f1);
+    ls(&l, " promise-drop-kb "); lsd(&l, ((L)f0 - (L)a0) - ((L)f1 - (L)a1)); le(&l);
 }
 static void br_thread(void *arg) {
     U *seed = arg;
@@ -3039,6 +3089,7 @@ static void row_memory(void) {
     mem_ptyrun();
     mem_churn(2000);
     mem_brk();
+    mem_stackonce(); /* px203 */
     mem_tlb(64);
     mem_convoy();
     mem_vfork();
@@ -3058,6 +3109,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     int argc = (int)sp[0];
     char **argv = (char **)(sp + 1);
     envp = argv + argc + 1;
+    stack_top = stack_top_of(envp); /* px203: STACK-SMP-ONCE's reach */
     const char *mode = argc > 1 ? argv[1] : "rows";
     struct ln l;
     if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
