@@ -180,6 +180,7 @@ python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py --selftest
 # FS-CENSUS, with its own proof)
 python3 -I -B tests/mpx6-smp.d/fs-census.py --selftest
 python3 -I -B tests/mpx6-smp.d/batch-layout.py --selftest
+python3 -I -B tests/mpx6-smp.d/batch-order.py --selftest
 python3 -I -B tests/mpx6-smp.d/midcall-driver.py --selftest
 rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
@@ -210,6 +211,7 @@ python3 -I -B tests/mpx6-smp.d/mailbox-layer.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/exec-probe-layout.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fs-census.py . || rc=1 # red, and the boots still run: a static row, no boot shows it
 python3 -I -B tests/mpx6-smp.d/batch-layout.py . || rc=1 # bounded delayed-free storage, checked before the boots
+python3 -I -B tests/mpx6-smp.d/batch-order.py . || rc=1 # pax#722: a deferred chunk dropped here, then elsewhere, then freed
 python3 -I -B tests/mpx6-smp.d/midcall-driver.py . || rc=1 # instrumented build must request the gate
 if [ -n "${SMP_SHIPPED_AGAINST:-}" ] && [ ! -f "$SMP_SHIPPED_AGAINST" ]; then die "SMP_SHIPPED_AGAINST names no file: $SMP_SHIPPED_AGAINST"; fi
 hostcpus=$(nproc) # the CPUs this take may use (taskset's, in a container): timed bounds need the boot to fit them
