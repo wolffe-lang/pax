@@ -37,6 +37,18 @@
  *                         the kernel's placement to what it was, address for address)
  *   eager scale           the cycles of a 128 MiB PROT_NONE mmap against a 64 KiB one, each the least of five after
  *                         one untimed (a placement search may cost its range's pages, or not)
+ *   eager faults          after a munmap each page's read must fault: a mapping of 257 pages (more than a flush of
+ *                         single pages covers) and one of 5, every page written first so the processor holds a
+ *                         translation for each, then unmapped, then each page read once under a SIGSEGV handler that
+ *                         steps the read over and checks the faulting address (pax#722's chunked flush must still
+ *                         drop every translation). Reads only, so a translation left behind reads a freed frame and
+ *                         never writes one; and no other row unmaps 257 or 5 pages, so a kernel made to keep these
+ *                         two unmaps' translations keeps no other's
+ *   eager keep            a page table that covers a range still to be backed is kept: in one 2 MiB page table's
+ *                         span, a 1 MiB MAP_NORESERVE range below (backed on touch, untouched) and a 1 MiB mapping
+ *                         above, every page written; the upper one unmapped, then the range's first page written:
+ *                         VmPTE before, after the unmap and after the touch, and /proc/pax-vm's tables_freed across
+ *                         the unmap (pax#722's table freeing; the MAP_NORESERVE range stands in for a charged one)
  *   eager exec SELF N     N rounds of a vfork spawn, execve(SELF quit, 20 environment strings of 48 bytes, no
  *                         arguments past a 20-digit one) and wait4
  *   eager quit            exit 0 at once
@@ -57,11 +69,15 @@
  *   scale                    small_cycles, large_cycles (the least of five each), ratio_x100, refused
  *   zero                     memfree_kib, swept_mib, refused, checked_pages, nonzero_bytes, nonzero_pages,
  *                            first_bad (the first non-zero byte's offset in the four mappings, -1 for none)
+ *   faults                   big_pages, big_faults, small_pages, small_faults (reads that faulted), misaddressed
+ *                            (faults whose address was not the one read), refused
+ *   keep                     paxvm, vmpte_before_kib, vmpte_unmapped_kib, vmpte_touched_kib, tables_freed (across the
+ *                            unmap; -1 when /proc/pax-vm has no such counter), refused
  *   exec                     rounds, refused, cycles minimum, median and mean, exec_median, reap_median
  *
  * Written from the man pages of mmap(2), munmap(2), clone(2), execve(2), wait4(2), clock_gettime(2), open(2),
- * read(2) and proc(5) (status's VmPTE, meminfo's MemFree), and the x86-64 psABI's system call convention and initial
- * stack. No kernel's or C library's source. */
+ * read(2), rt_sigaction(2), sigreturn(2), getcontext(3)'s ucontext and proc(5) (status's VmPTE, meminfo's MemFree),
+ * and the x86-64 psABI's system call convention and initial stack. No kernel's or C library's source. */
 
 typedef unsigned long u64;
 typedef long i64;
@@ -79,9 +95,9 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 }
 #define SYS(n, a, b, c) sys6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
 
-enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MUNMAP = 11, S_CLONE = 56, S_FORK = 57,
-       S_EXECVE = 59, S_WAIT4 = 61, S_CLOCK_GETTIME = 228, S_EXIT_GROUP = 231 };
-enum { PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20 };
+enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MUNMAP = 11, S_RT_SIGACTION = 13,
+       S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61, S_CLOCK_GETTIME = 228, S_EXIT_GROUP = 231 };
+enum { PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
 enum { PROT_NONE = 0, PROT_READ = 1 };
 enum { CLONE_VM = 0x100, CLONE_VFORK = 0x4000, SIGCHLD = 17 };
 #define MIB (1UL << 20)
@@ -502,6 +518,98 @@ static void row_scale(void) {
     end();
 }
 
+/* --- the unmap rows ------------------------------------------------------------------------------------------ */
+
+/* One byte read at p: 0, or 1 when the read faulted and the SIGSEGV handler stepped it over. The read is the stub's
+ * first instruction, so a fault in it has the stub's own address as its rip; the restorer is rt_sigreturn (15). */
+extern int eager_read(const volatile void *p);
+extern char eager_read_fault[], eager_restorer[];
+__asm__(".text\n"
+        ".globl eager_read\neager_read:\n\tmovb (%rdi), %al\n\txorl %eax, %eax\n\tret\n"
+        ".globl eager_read_fault\neager_read_fault:\n\tmovl $1, %eax\n\tret\n"
+        ".globl eager_restorer\neager_restorer:\n\tmovl $15, %eax\n\tsyscall\n\thlt\n");
+
+enum { SIGSEGV_ = 11 };
+#define SA_SIGINFO_ 4UL
+#define SA_RESTORER_ 0x04000000UL
+static volatile u64 f_expect, f_misaddressed;
+
+/* The ucontext's general registers start 40 bytes in (uc_flags, uc_link, the three-word uc_stack); rip is the 17th
+ * and cr2 the 23rd. A fault anywhere but eager_read's read ends the program at once, status 70. */
+static void on_segv(int sig, void *si, void *uc) {
+    (void)sig; (void)si;
+    u64 *g = (u64 *)((char *)uc + 40);
+    if (g[16] != (u64)eager_read) { say("eager: a fault outside the read\n"); SYS(S_EXIT_GROUP, 70, 0, 0); }
+    g[16] = (u64)eager_read_fault;
+    if (g[22] != f_expect) f_misaddressed++;
+}
+
+static i64 segv_handler(int on) {
+    u64 act[4] = { on ? (u64)on_segv : 0, SA_SIGINFO_ | SA_RESTORER_, (u64)eager_restorer, 0 };
+    return sys6(S_RT_SIGACTION, SIGSEGV_, (i64)act, 0, 8, 0, 0);
+}
+
+/* A mapping of `pages` pages, each written, unmapped, then each read once: how many of the reads faulted. */
+static u64 faults_after_unmap(u64 pages, u64 *bad) {
+    i64 m = sys6(S_MMAP, 0, (i64)(pages * PAGE), PROT_RW, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (failed(m)) { (*bad)++; return 0; }
+    for (u64 k = 0; k < pages; k++) ((volatile char *)m)[k * PAGE] = 1;
+    if (SYS(S_MUNMAP, m, pages * PAGE, 0) != 0) { (*bad)++; return 0; }
+    u64 n = 0;
+    for (u64 k = 0; k < pages; k++) {
+        f_expect = (u64)m + k * PAGE;
+        n += (u64)eager_read((const volatile void *)f_expect);
+    }
+    return n;
+}
+
+static void row_faults(void) {
+    u64 bad = segv_handler(1) != 0;
+    u64 big = bad ? 0 : faults_after_unmap(257, &bad);
+    u64 small = bad ? 0 : faults_after_unmap(5, &bad);
+    if (segv_handler(0) != 0) bad++;
+    begin("faults");
+    kv("big_pages", 257); kv("big_faults", (i64)big); kv("small_pages", 5); kv("small_faults", (i64)small);
+    kv("misaddressed", (i64)f_misaddressed); kv("refused", (i64)bad);
+    end();
+}
+
+/* /proc/pax-vm's counter `name` now, or -1 when it has none. */
+static i64 counter_now(const char *name) {
+    i64 n = snap(sa);
+    for (i64 k = 0; k < n; k++) if (same(cname[k], name)) return (i64)sa[k];
+    return -1;
+}
+
+static void row_keep(void) {
+    u64 bad = 0;
+    i64 r = sys6(S_MMAP, 0, (i64)(4 * MIB), PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (failed(r) || SYS(S_MUNMAP, r, 4 * MIB, 0) != 0) bad++;
+    /* a 2 MiB-aligned span inside the four free MiB: nothing else of the process meets it */
+    i64 base = (i64)(((u64)r + 2 * MIB - 1) & ~(2 * MIB - 1));
+    i64 lazy = bad ? -1 : sys6(S_MMAP, base, (i64)MIB, PROT_RW, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+    i64 m = bad ? -1 : sys6(S_MMAP, base + (i64)MIB, (i64)MIB, PROT_RW, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+    int lazy_ok = lazy == base, m_ok = m == base + (i64)MIB;
+    i64 p0 = -1, p1 = -1, p2 = -1, t0 = -1, t1 = -1;
+    if (lazy_ok && m_ok) {
+        for (u64 k = 0; k < MIB; k += PAGE) ((volatile char *)m)[k] = 1;
+        p0 = proc_field("/proc/self/status", "VmPTE:"); t0 = counter_now("tables_freed");
+        if (SYS(S_MUNMAP, m, MIB, 0) != 0) bad++;
+        m_ok = 0;
+        p1 = proc_field("/proc/self/status", "VmPTE:"); t1 = counter_now("tables_freed");
+        ((volatile char *)lazy)[0] = 1;
+        p2 = proc_field("/proc/self/status", "VmPTE:");
+    } else {
+        bad++;
+    }
+    if (m_ok && SYS(S_MUNMAP, m, MIB, 0) != 0) bad++;
+    if (lazy_ok && SYS(S_MUNMAP, lazy, MIB, 0) != 0) bad++;
+    begin("keep");
+    kv("paxvm", opens("/proc/pax-vm")); kv("vmpte_before_kib", p0); kv("vmpte_unmapped_kib", p1);
+    kv("vmpte_touched_kib", p2); kv("tables_freed", t0 >= 0 && t1 >= 0 ? t1 - t0 : -1); kv("refused", (i64)bad);
+    end();
+}
+
 /* --- the exec round ------------------------------------------------------------------------------------------ */
 
 static char cstack[65536] __attribute__((aligned(16)));
@@ -622,8 +730,10 @@ static int main_(int argc, char **argv) {
     if (same(w, "zero")) { row_zero(); return 0; }
     if (same(w, "pick") && argc > 2) { row_pick(argv[2]); return 0; }
     if (same(w, "scale")) { row_scale(); return 0; }
+    if (same(w, "faults")) { row_faults(); return 0; }
+    if (same(w, "keep")) { row_keep(); return 0; }
     if (same(w, "exec") && argc > 3) { row_tsc(); row_exec(argv[2], atou(argv[3])); return 0; }
-    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | pick SELF | scale | exec SELF N | quit\n");
+    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | pick SELF | scale | faults | keep | exec SELF N | quit\n");
     return 2;
 }
 
