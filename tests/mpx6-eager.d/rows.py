@@ -36,11 +36,26 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
                     page or reservation below it stepped over whole)
   PICK-SCALE T L    a 128 MiB PROT_NONE mmap costs at most 4 times a 64 KiB one (the least of five cycles each): a
                     placement search no longer costs its range's pages
+  E-WALKS-UNMAP T L one 1 MiB munmap asks at most 2 walks from the root, written or not (every `walk_` counter, the
+                    least of five; three walks a page before pax#722's unmap run: 769)
+  E-INVLPG-UNMAP T L
+                    one 1 MiB munmap flushes this processor's translations once, whole, and with no single-page
+                    INVLPG, written or not (`flushes` 1 and `invlpg` 0 in each of the five; 256 INVLPGs before)
+  E-TABLES T L      VmPTE grows at most 8 KiB over 500 rounds of a 1 MiB mapping at fresh addresses: every page table
+                    a round emptied is freed, and what is left is at most the page directory and the one above it
+                    that 500 MiB of fresh addresses can add (a table every two rounds before: about 1,000 KiB)
+  E-UNMAP-FAULTS T L
+                    after a munmap of 257 pages (past a flush of single pages: more than 32) and of 5 (32 at most),
+                    every page's read faults at its own address: no translation outlives the unmap, however it is
+                    flushed
+  E-TABLES-KEEP T L a page table whose span holds a range still to be backed is kept: unmapping the mapping beside a
+                    MAP_NORESERVE range in one 2 MiB span leaves VmPTE as it was and frees no table (`tables_freed` 0,
+                    or no such counter before pax#722's table freeing), and a touch of the range then takes no table
 
 Printed (`~` lines, held to no bound here: each change to the path gates the rows it moves, as pax#722's plan says):
 
   ~E-WALKS-UNMAP    walks from the root (every `walk_` counter) one 1 MiB munmap asks, by kind, written or not
-  ~E-INVLPG-UNMAP   local INVLPGs one 1 MiB munmap issues
+  ~E-INVLPG-UNMAP   local INVLPGs and whole flushes one 1 MiB munmap issues
   ~E-WALKS-MAP      walks from the root one 1 MiB mmap asks, by kind
   ~E-SCAN-MAP       the reservation scans (`reserved_scans`) one 1 MiB mmap makes
   ~E-FRAMES-MAP     the frames the allocator's bitmap scan hands one 1 MiB mmap
@@ -59,6 +74,8 @@ sys.dont_write_bytecode = True
 # /proc/pax-vm's counters (kernel/paging, kernel/vm, kernel/frames; kernel/procfs's `paxvm`).
 COUNTERS = ['walk_translate', 'walk_leaf', 'walk_next_leaf', 'walk_unmap', 'walk_map', 'walk_protect', 'invlpg',
             'reserved_scans', 'zero_maps', 'drops', 'frame_scans']
+# E-TABLES's bound: the page directory and the table above it that 500 MiB of fresh addresses can add.
+TABLES_KIB = 8
 OPS = ['map', 'unmap', 'unmapw']
 ORDERS = ['seq', 'alt', 'fixed']
 REPS = 5
@@ -70,7 +87,7 @@ SPLIT_ROUNDS = 20
 EXEC_ROUNDS = 20
 
 # The run list (tests/mpx6-eager writes it into /etc/pax-run, and runs it here for Linux), @ where the probe is.
-RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero', 'pick @/eager', 'scale']
+RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero', 'pick @/eager', 'scale', 'faults', 'keep']
            + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
            + [f'exec @/eager {EXEC_ROUNDS}', 'base'])
 
@@ -86,6 +103,8 @@ FIELDS = {
     'zero': ['memfree_kib', 'swept_mib', 'refused', 'checked_pages', 'nonzero_bytes', 'nonzero_pages', 'first_bad'],
     'pick': ['refused', 'a', 'b', 'r', 'c', 'f', 'd', 'e', 'g', 'h', 'i'],
     'scale': ['small_cycles', 'large_cycles', 'ratio_x100', 'refused'],
+    'faults': ['big_pages', 'big_faults', 'small_pages', 'small_faults', 'misaddressed', 'refused'],
+    'keep': ['paxvm', 'vmpte_before_kib', 'vmpte_unmapped_kib', 'vmpte_touched_kib', 'tables_freed', 'refused'],
     'vm': ['vmpte_kib', 'memfree_kib', 'paxvm'],
     'split': SPLIT_FIELDS,
     'dec': [f'd{i}' for i in range(10)],
@@ -103,7 +122,7 @@ def wanted():
         elif w == 'count':
             for op in OPS:
                 out += [f'count {op}', f'countmax {op}']
-        elif w in ('tables', 'zero', 'pick', 'scale'):
+        elif w in ('tables', 'zero', 'pick', 'scale', 'faults', 'keep'):
             out.append(w)
         elif w == 'split':
             o = r.split()[2]
@@ -289,6 +308,61 @@ def check_pick(parsed, tag):
     return out
 
 
+def check_unmap(parsed, tag):
+    rows = {k: f for k, f in parsed}
+    out = []
+    why = []
+    for op in ('unmap', 'unmapw'):
+        lo = rows.get(f'count {op}', {})
+        w = walks_of(lo)
+        if w is None or w > 2:
+            why.append(f'op={op} {w} walks ({kinds(lo)})')
+    if why:
+        out.append(('FAIL', 'E-WALKS-UNMAP', f'{tag}: one 1 MiB munmap asked from the root (2 at most): ' + '; '.join(why)))
+    else:
+        out.append(('PASS', 'E-WALKS-UNMAP', f'{tag}: one 1 MiB munmap asked at most 2 walks from the root, written or not'))
+    why = []
+    for op in ('unmap', 'unmapw'):
+        lo, hi = rows.get(f'count {op}', {}), rows.get(f'countmax {op}', {})
+        fl = [lo.get('flushes'), hi.get('flushes')]
+        inv = [lo.get('invlpg'), hi.get('invlpg')]
+        if not all(isinstance(x, int) for x in fl):
+            why.append(f'op={op} no flushes counter (no flush a chunk), invlpg {inv[0]} to {inv[1]}')
+        elif fl != [1, 1] or inv != [0, 0]:
+            why.append(f'op={op} flushes {fl[0]} to {fl[1]}, invlpg {inv[0]} to {inv[1]}')
+    if why:
+        out.append(('FAIL', 'E-INVLPG-UNMAP', f'{tag}: one whole flush and no INVLPG wanted: ' + '; '.join(why)))
+    else:
+        out.append(('PASS', 'E-INVLPG-UNMAP', f'{tag}: one 1 MiB munmap flushed once, whole, with no INVLPG'))
+    g = rows.get('tables', {}).get('growth_kib')
+    if isinstance(g, int) and g <= TABLES_KIB:
+        out.append(('PASS', 'E-TABLES', f'{tag}: VmPTE grew {g} KiB over {TABLE_ROUNDS} rounds'))
+    else:
+        out.append(('FAIL', 'E-TABLES', f'{tag}: VmPTE grew {g} KiB over {TABLE_ROUNDS} rounds ({TABLES_KIB} at most)'))
+    f = rows.get('faults', {})
+    why = []
+    for size, fits in (('big', lambda n: n > 32), ('small', lambda n: 0 < n <= 32)):
+        n, got = f.get(f'{size}_pages'), f.get(f'{size}_faults')
+        if not isinstance(n, int) or not fits(n) or got != n:
+            why.append(f'{got} of {n} reads faulted after the {size} munmap')
+    if f.get('misaddressed') != 0:
+        why.append(f'{f.get("misaddressed")} faults at another address')
+    if why:
+        out.append(('FAIL', 'E-UNMAP-FAULTS', f'{tag}: ' + '; '.join(why)))
+    else:
+        out.append(('PASS', 'E-UNMAP-FAULTS', f'{tag}: every read after the {f["big_pages"]}-page and the '
+                                              f'{f["small_pages"]}-page munmap faulted at its own address'))
+    k = rows.get('keep', {})
+    p0, p1, p2, fr = (k.get(x) for x in ('vmpte_before_kib', 'vmpte_unmapped_kib', 'vmpte_touched_kib', 'tables_freed'))
+    if isinstance(p0, int) and p0 > 0 and p1 == p0 and p2 == p0 and fr in (0, -1):
+        out.append(('PASS', 'E-TABLES-KEEP', f'{tag}: VmPTE {p0} KiB before the unmap, after it and after the touch; '
+                                             f'tables freed {fr if fr == 0 else "(no counter)"}'))
+    else:
+        out.append(('FAIL', 'E-TABLES-KEEP', f'{tag}: VmPTE {p0} KiB before the unmap, {p1} after it, {p2} after the '
+                                             f'touch; tables freed {fr}'))
+    return out
+
+
 def walks_of(f):
     w = [v for k, v in f.items() if k.startswith('walk_') and isinstance(v, int)]
     return sum(w) if w else None
@@ -310,6 +384,7 @@ def check_pax(text, rc, tag):
     out.append(check_zero(parsed, tag))
     out.append(check_ring(parsed, tag))
     out += check_pick(parsed, tag)
+    out += check_unmap(parsed, tag)
     return out
 
 
@@ -334,7 +409,7 @@ def tilde_lines(pax, linux, tag):
         return f'{a}' if a == b else f'{a}-{b}'
     for op in ('unmap', 'unmapw'):
         out.append(f'~E-WALKS-UNMAP {tag} op={op}: {rng(op, "walks")} ({kinds(P.get(f"count {op}", {}))})')
-        out.append(f'~E-INVLPG-UNMAP {tag} op={op}: invlpg {rng(op, "invlpg")}')
+        out.append(f'~E-INVLPG-UNMAP {tag} op={op}: invlpg {rng(op, "invlpg")} flushes {rng(op, "flushes")}')
     out.append(f'~E-WALKS-MAP {tag}: {rng("map", "walks")} ({kinds(P.get("count map", {}))})')
     out.append(f'~E-SCAN-MAP {tag}: reserved_scans {rng("map", "reserved_scans")}')
     out.append(f'~E-FRAMES-MAP {tag}: frame_scans {rng("map", "frame_scans")}')
