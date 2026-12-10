@@ -800,29 +800,64 @@
   [
     "global",
     "kernel/frames/frames.lu",
-    96,
+    111,
     "<module>",
     "var state: u64 = 0"
   ],
   [
+    "global",
+    "kernel/frames/frames.lu",
+    116,
+    "<module>",
+    "var promises: u64 = 0"
+  ],
+  [
     "lock",
     "kernel/frames/frames.lu",
-    336,
+    376,
     "alloc",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    389,
+    433,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    433,
+    480,
     "free",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    509,
+    "charge",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    524,
+    "uncharge",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    537,
+    "alloc_promised",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    555,
+    "free_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
@@ -1213,35 +1248,35 @@
   [
     "lock",
     "kernel/kmain_console.lu",
-    418,
+    425,
     "run",
     "let s2 = sync.acquire(sync.console())"
   ],
   [
     "global",
     "kernel/kmain_console.lu",
-    516,
+    523,
     "<module>",
     "var drawn_beep: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    702,
+    709,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_console.lu",
-    766,
+    773,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    780,
+    787,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -1773,28 +1808,28 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    190,
+    202,
     "load",
     "unsafe { pax_set_cr3(pml4) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    565,
+    577,
     "unmap_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    736,
+    752,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1130,
+    1348,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
@@ -1843,21 +1878,21 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    917,
+    930,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1782,
+    1806,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2608,
+    2673,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
@@ -2697,126 +2732,126 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    517,
+    557,
     "drop_page_at",
     "pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    519,
+    559,
     "drop_page_at",
     "pa = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    693,
+    734,
     "mmap",
     "let _ok = paging.protect_user(pml4, pg, fl)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    877,
+    920,
     "mprotect",
     "let _ok = paging.protect_user_batch(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    891,
+    936,
     "mprotect",
-    "let _ok = paging.protect_user_batch(pml4, pg, fl)"
+    "let _ok = paging.protect_user_batch(pml4, pg, fl | e & paging.PROMISED)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    942,
+    987,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e) & !paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    944,
+    989,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, rec_leaf(mw(a, rec, M_FL), e))"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    954,
+    1001,
     "madvise",
     "let f = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    969,
+    1017,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    971,
+    1019,
     "madvise",
     "let _ok = paging.protect_user(pml4, pg, paging.RW | paging.NX | paging.US)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1317,
+    1365,
     "unshare",
     "let _old = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1485,
+    1533,
     "map_like",
     "let _ok = paging.protect_user(pml4, pg, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1511,
+    1559,
     "move_pages",
     "let pa = paging.unmap(pml4, from + k) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1515,
+    1563,
     "move_pages",
     "let _p = paging.protect_user(pml4, from + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1520,
+    1568,
     "move_pages",
     "let pj = paging.unmap(pml4, to + j) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1523,
+    1571,
     "move_pages",
     "let _q = paging.protect_user(pml4, from + j, fj)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1529,
+    1577,
     "move_pages",
     "let _p = paging.protect_user(pml4, to + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1749,
+    1799,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],

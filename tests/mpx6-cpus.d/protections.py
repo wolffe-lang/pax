@@ -45,7 +45,7 @@ locks = {
  'icmp':'echo request state and error-rate limiter',
  'udp':'socket records, rings and shared UDP composition frame',
  'tcp':'connection/listener/time-wait tables, timers and transmit frame',
- 'frames':'free-frame bitmaps, search hint and free counts, inside frames.alloc, alloc_below and free only (rank 22, the innermost: its holder takes nothing and waits for nothing)',
+ 'frames':'free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)',
 }
 import re
 result = []
