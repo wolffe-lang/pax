@@ -663,7 +663,7 @@ fn fresh() -> u64 {
 /// `free_user`).
 fn map_stack(pml4: u64) -> bool {
     var k: u64 = 0
-    while k < elf_stack_pages() {
+    while k < elf_stack_pages() - 1 {
         let pa = fresh()
         if pa == 0 {
             return false
