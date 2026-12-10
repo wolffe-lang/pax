@@ -555,7 +555,7 @@ fn reserved_highest(a: u64, lo: u64, hi: u64) -> (u64, u64) {
     while i < RESV {
         let rl = get(a, A_RESV + i * 2)
         let rh = hi_of(a, i)
-        if rl != 0 && rl < hi && rh > lo {
+        if rl != 0 && rl < hi && rh > lo + PAGE {
             let top = (if rh < hi { rh } else { hi }) - PAGE
             if top > best {
                 best = top
