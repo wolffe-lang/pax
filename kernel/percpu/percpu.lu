@@ -142,6 +142,18 @@ pub const W_MAIN: u64 = 1
 const GS_BASE: u64 = 0xc0000101
 const KERNEL_GS_BASE: u64 = 0xc0000102
 
+// pax#722: true once `boot_init` has made CPU 0's record GS's base, so `index()` can be asked; written once, by the
+// boot processor, before any other runs. kernel/frames runs before it (the allocator builds PAX's own paging) and
+// asks this first.
+var gs_up: bool = false
+
+/// pax#722: whether this processor's record is GS's base yet (CPU 0's after `boot_init`; an application processor's
+/// from its entry, which comes after), so `index()` may be asked.
+pub fn ready() -> bool {
+    // # Safety: a scalar module var, written once at boot before any other processor runs.
+    unsafe { gs_up }
+}
+
 /// Word `off` of the record at `rec`, read volatile.
 pub fn get(rec: u64, off: u64) -> u64 {
     // # Safety: `rec` is a record (pax_cpu0 or a window's first page,
@@ -225,6 +237,8 @@ pub fn boot_init() {
         pax_wrmsr(KERNEL_GS_BASE, 0)
     }
     put(r, GS_SEEN, r)
+    // # Safety: the module's own scalar, written here once (pax#722; `ready`).
+    unsafe { gs_up = true }
 }
 
 /// `pax_ap_boot`'s word `i`.
