@@ -4,6 +4,9 @@ import copy,pathlib,re,runpy,sys
 
 REQUIRED=('process.prepare_exec','process.build_exec','process.exec_memory','process.free_exec','process.free_exec_memory',
           'process.build_stack_exec','elf.snapshot_exec','elf.alloc_exec','elf.page_exec','elf.copy_exec','process.run_file')
+# pax#718: preparation copies the caller's strings straight into the context's private frames (copy_vector, then
+# copy_string a frame's part at a time), never through the global staging buffer or a later capture of it.
+STAGING=('argbuf()','pax_argbuf','capture_args(')
 MAIN_ORDER=('sched.mm_restart()','execctx.begin()','prepare_exec(ctx,','sched.mm_give(iw, isaved)',
  'build_exec(ctx, true)','execctx.same(ctx)','elf.copy_exec(ctx)','execctx.release(ctx, copied)',
  'sched.mm_restart()','execctx.same(ctx)','execctx.hold(ctx)','refresh_exec_credentials(ctx)',
@@ -56,21 +59,28 @@ def judge(b):
         if any(x in b[name] for x in ('tree.','files.','procfs.','cred.','sched.','random_word(','argbuf()','klock.take','klock.give')):
             why.append('non-memory work in '+name)
     if 'klock.held_here()' not in b['elf.snapshot_exec'] or 'klock.held_here()' not in b['elf.copy_exec']:why.append('file/aux reads lack locked phase')
-    if 'execctx.capture_args(' not in b['process.prepare_exec']:why.append('arguments never captured privately')
+    if 'copy_vector(ctx,' not in b['process.prepare_exec'] or any(x in b.get(k,'') for k in ('process.prepare_exec','process.copy_vector','process.copy_string') for x in STAGING):
+        why.append('arguments not copied straight into private frames')
+    if 'execctx.arg_frame(' not in b.get('process.copy_string','') or 'uaccess.string_in(' not in b.get('process.copy_string',''):
+        why.append('strings not copied from the caller into private frames')
     return why
 
 def selftest():
     b={name:'' for name in REQUIRED}
     for name,work in (('process.build_exec','exec_memory(ctx)'),('process.free_exec','free_exec_memory(ctx)')):
         b[name]='\n'.join(('execctx.hold(ctx)','klock.give_for_call()',work,'execctx.release(ctx, saved)','klock.take_after_call()','sched.ambient_resume()'))
-    b['process.run_file']='\n'.join(MAIN_ORDER)+'\nelse if mw != 0';b['process.prepare_exec']='execctx.capture_args(ctx,src,ee,pl)'
+    b['process.run_file']='\n'.join(MAIN_ORDER)+'\nelse if mw != 0';b['process.prepare_exec']='copy_vector(ctx, pml4, argv, execctx.STR_AT, limit, pl + 1)'
+    b['process.copy_string']='let dst = execctx.arg_frame(ctx, off + k)\nlet l = uaccess.string_in(pml4, p + k, dst, piece - 1)'
     b['elf.snapshot_exec']=b['elf.copy_exec']='klock.held_here()'
     assert not judge(b);assert judge({})
     for name,old,new in (('process.build_exec','execctx.release(ctx, saved)','nothing()'),
        ('process.run_file','build_exec(ctx, true)','build_exec(ctx, false)'),
-       ('process.prepare_exec','execctx.capture_args(','argbuf('),
+       ('process.prepare_exec','copy_vector(ctx,','argbuf('),
+       ('process.prepare_exec','copy_vector(ctx,','execctx.capture_args(ctx, av, ee, pl)\ncopy_vector(ctx,'),
+       ('process.copy_string','execctx.arg_frame(ctx, off + k)','argbuf() + off + k'),
+       ('process.copy_string','uaccess.string_in(','uaccess.copy_in('),
        ('elf.copy_exec','klock.held_here()','false')):
-        bad=copy.deepcopy(b);bad[name]=bad[name].replace(old,new,1);assert judge(bad)
+        bad=copy.deepcopy(b);bad[name]=bad[name].replace(old,new,1);assert judge(bad),(name,new)
     for marker in MAIN_ORDER+('else if mw != 0',):
         bad=dict(b);bad['process.run_file']=bad['process.run_file'].replace(marker,'missing',1);assert judge(bad),marker
     for name in ('process.exec_memory','process.free_exec_memory','process.build_stack_exec','elf.alloc_exec','elf.page_exec'):
@@ -80,12 +90,12 @@ def selftest():
     assert memory_closure(fn)
     fn[('process','helper')][2][1]=(5,'frames.alloc()')
     assert not memory_closure(fn)
-    print('PASS MM-EXEC-OFFLOCK-SELFTEST: synthetic green, missing phases, nine negative controls and transitive file reach')
+    print('PASS MM-EXEC-OFFLOCK-SELFTEST: synthetic green, missing phases, the staging and private-copy negatives, every order marker and transitive file reach')
 
 if __name__=='__main__':
     if sys.argv[1:]==['--selftest']:selftest();sys.exit(0)
     lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
     fns=lib['functions'](pathlib.Path(sys.argv[1]))
     b={'.'.join(k):'\n'.join(c for _,c in v[2]) for k,v in fns.items()}
-    why=judge(b)+memory_closure(fns);print(('FAIL' if why else 'PASS')+' MM-EXEC-OFFLOCK: '+('; '.join(why) if why else 'private staged arguments, explicit memory-only islands and locked file/aux phases'))
+    why=judge(b)+memory_closure(fns);print(('FAIL' if why else 'PASS')+' MM-EXEC-OFFLOCK: '+('; '.join(why) if why else 'arguments copied straight from the caller into private frames, explicit memory-only islands and locked file/aux phases'))
     sys.exit(1 if why else 0)
