@@ -21,15 +21,22 @@
 #   forkstack @/vmprobe   an exec'd probe forking with a few stack pages touched: what the fork copied and promised
 #   vforkstack @/vmprobe  an exec'd probe's vfork-style child using 16 more pages of its parent's stack
 #
+# and on PAX alone, a second boot a tier and firmware with a 256 MiB guest and its own run list (COMMIT_ROWS):
+#
+#   base, commit @/vmprobe, base   memory filled to the floor: an exec refused at the call, a map refused with the
+#                                  promises still free, a waiting child's every stack touch kept (filling this host's
+#                                  memory is not a row: no Linux side)
+#
 #   tests/mpx6-vm [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
 #                 [--accel auto|kvm|tcg]
 #
 # Assertions (tests/mpx6-vm.d/rows.py, its own proof tests/mpx6-vm.d/rows-selftest.py run first):
 #   V0 build: the rows' selftest, kmain_console built a tier, the probe's four images static, the image a tier.
 #   V1 Linux: every row printed once, every field a number, nothing refused, before and after the boots.
-#   V2 PAX: the same a leg, init ended with status 0, and qemu-halt holds the machine halted. A leg the front does
-#      not boot (UEFI with no OVMF) leaves vm-LEG.skip with its reason; a leg with neither a transcript nor that
-#      marker did not run and fails, and so does a run in which no PAX leg was read.
+#   V2 PAX: the same a leg and a boot, init ended with status 0, and qemu-halt holds the machine halted. A leg the
+#      front does not boot (UEFI with no OVMF) leaves vm-LEG.skip and vm-commit-LEG.skip with its reason; a boot with
+#      neither a transcript nor that marker did not run and fails, and so does a run in which no PAX leg was read.
+#   STACK-COMMIT: the commit boot's figures (rows.py says each).
 #   VM-FRAMES-EXACT: PAX's MemFree in the last `base` row equals the first's (nothing the rows did kept a frame).
 #   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's REST_KIB (96: the stack's top page backed, the
 #      rest charged) plus 4 KiB for each page of the image's PT_LOAD segments and each page table they need, exactly,
@@ -68,6 +75,7 @@ ROWS=("base" "zero" "touch 64" "touch 64 nores" "fork 0 5" "fork 16 5" "fork 64 
       "exec @/vmprobe 5" "exec @/vp1 3" "exec @/vp4 3" "exec @/vp16 2" "faults @/vmprobe 0 3" "faults @/vmprobe 64 3"
       "churn 64 3000" "stacks 8192 400" "deepstack @/vmprobe" "farstack @/vmprobe" "forkstack @/vmprobe"
       "vforkstack @/vmprobe" "base")
+COMMIT_ROWS=("base" "commit @/vmprobe" "base")
 
 work=$PAX_BUILD/mpx6-vm
 fail=0
@@ -88,12 +96,19 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkvmprobe" "$work/bin" > "$work/probes.txt" || why+=" tools/mkvmprobe;"
     sed 's/^/  program: /' "$work/probes.txt" >&2
     for r in "${ROWS[@]}"; do printf '/bin/vmprobe %s\n' "${r//@//bin}"; done > "$work/root/etc/pax-run"
+    for r in "${COMMIT_ROWS[@]}"; do printf '/bin/vmprobe %s\n' "${r//@//bin}"; done > "$work/root/etc/pax-run-commit"
     if "$PAX_ROOT/tools/mkinitramfs" "$work/vm.cpio" "/bin/vmprobe=$work/bin/vmprobe:755" \
         "/bin/vp1=$work/bin/vp1:755" "/bin/vp4=$work/bin/vp4:755" "/bin/vp16=$work/bin/vp16:755" \
         "/etc/pax-run=$work/root/etc/pax-run:644" /tmp/:1777 > "$work/initramfs.txt"; then
         sed 's/^/  initramfs: /' "$work/initramfs.txt" >&2
     else
         why+=" tools/mkinitramfs;"
+    fi
+    if "$PAX_ROOT/tools/mkinitramfs" "$work/commit.cpio" "/bin/vmprobe=$work/bin/vmprobe:755" \
+        "/etc/pax-run=$work/root/etc/pax-run-commit:644" /tmp/:1777 > "$work/initramfs-commit.txt"; then
+        sed 's/^/  initramfs (commit): /' "$work/initramfs-commit.txt" >&2
+    else
+        why+=" tools/mkinitramfs (commit);"
     fi
     for tier in $tiers; do
         flag=(); [ "$tier" = release ] && flag=(--release)
@@ -103,7 +118,11 @@ if [ -z "$images" ]; then
             [ "$elf" = "$work/$tier/kmain_console.elf" ] || cp "$elf" "$work/$tier/kmain_console.elf"
             "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/vm.cpio" initramfs.cpio \
                 "$work/$tier/kmain_console.elf" "$work/$tier/vm.iso" > /dev/null || why+=" $tier mkimage;"
-            say "built $tier vm: elf $(sha256_of "$work/$tier/kmain_console.elf"), iso $(sha256_of "$work/$tier/vm.iso")"
+            "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/commit.cpio" \
+                initramfs.cpio "$work/$tier/kmain_console.elf" "$work/$tier/commit.iso" > /dev/null \
+                || why+=" $tier mkimage (commit);"
+            say "built $tier vm: elf $(sha256_of "$work/$tier/kmain_console.elf"), iso $(sha256_of "$work/$tier/vm.iso"),"\
+"commit iso $(sha256_of "$work/$tier/commit.iso")"
         else
             cat "$log" >&2
             why+=" $tier kmain_console: tools/build-kernel;"
@@ -131,21 +150,25 @@ say "accel: $accel (cycles are a timing only under KVM)"
 linux_side before
 for tier in $tiers; do
     for leg in $legs; do
-        log=$images/$tier/vm-$leg.serial.log
-        # Nothing an earlier run left speaks for this one: a leg is read from this boot's transcript, or from the
-        # skip marker below, and rows.py fails V2 for a leg with neither.
-        rm -f "$log" "$log.rc" "$log.verdict" "$images/$tier/vm-$leg.skip"
-        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
-            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then bad "V2 $tier uefi: no OVMF"; else
-                say "SKIP V2 $tier uefi reason=no OVMF"
-                echo 'no OVMF' > "$images/$tier/vm-$leg.skip"
+        # Two boots a tier and firmware: the rows at 1,536 MiB (vm) and the commit boot at 256 MiB (vm-commit).
+        for boot in vm:vm.iso:1536M:900 vm-commit:commit.iso:256M:600; do
+            IFS=: read -r name iso mem limit <<<"$boot"
+            log=$images/$tier/$name-$leg.serial.log
+            # Nothing an earlier run left speaks for this one: a boot is read from its transcript, or from the skip
+            # marker below, and rows.py fails V2 for a boot with neither.
+            rm -f "$log" "$log.rc" "$log.verdict" "$images/$tier/$name-$leg.skip"
+            if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+                if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then bad "V2 $tier uefi $name: no OVMF"; else
+                    say "SKIP V2 $tier uefi $name reason=no OVMF"
+                    echo 'no OVMF' > "$images/$tier/$name-$leg.skip"
+                fi
+                continue
             fi
-            continue
-        fi
-        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 900 --accel "$accel" \
-            --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --qemu -m --qemu 1536M \
-            "$images/$tier/vm.iso" > "$log.verdict" 2>&1
-        echo $? > "$log.rc"
+            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout "$limit" --accel "$accel" \
+                --elf "$images/$tier/kmain_console.elf" --marker 'halt|PANIC .*' --qemu -m --qemu "$mem" \
+                "$images/$tier/$iso" > "$log.verdict" 2>&1
+            echo $? > "$log.rc"
+        done
     done
 done
 linux_side after

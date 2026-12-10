@@ -42,6 +42,17 @@ below the stack's top, and an exec backs the top page, which holds the probe's w
   and beside Linux (the same answers: the signal, si_code, the far touch's two outcomes, the tid, the vfork child's
   bytes, the zeros; Linux's MemFree and promise are printed, never compared)
 
+The commit boot (TIER/vm-commit-LEG.serial.log, or vm-commit-LEG.skip; a 256 MiB guest of its own, PAX only: filling
+this host's memory is not a row), its run list COMMIT_ROWS:
+
+  V2 TIER LEG commit    every row once, init ended with status 0, halted
+  STACK-COMMIT T L      with memory filled to under 1 MiB available, an exec is refused at the call (-ENOMEM, its
+                        caller alive, MemFree and MemAvailable as before); with memory filled until a map is refused,
+                        the refusal comes at the floor (MemAvailable a few frames) with the promises still free (at
+                        least 1,020 KiB of MemFree beyond MemAvailable: the waiting child's stack), and one more map is
+                        refused; then the child touches its whole stack and exits 0; the boot's two base rows equal in
+                        MemFree and in MemAvailable
+
 Printed (`~` lines, held to no bound here: the record of where PAX stands against Linux, each one gated by the PR
 that changes it, as the VM contract's PR plan says):
 
@@ -93,6 +104,14 @@ ROWS = [
                                         'c_mdrop_kib', 'c_qdrop_kib', 'qback_kib', 'c_wait', 'p_wait',
                                         'outer_qback_kib']),
     ('vforkstack vmprobe', 'vforkstack', ['added', 'mdrop_kib', 'qdrop_kib', 'marks_ok', 'c_wait', 'p_wait']),
+    ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
+]
+# The commit boot's run list (tests/mpx6-vm writes it into the commit image's /etc/pax-run).
+COMMIT_ROWS = [
+    ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
+    ('commit vmprobe', 'commit', ['exec_avail_kib', 'exec_errno', 'exec_wait', 'exec_dfree_kib', 'exec_davail_kib',
+                                  'await_exec', 'refusal_errno', 'holes', 'refusal_free_kib', 'refusal_avail_kib',
+                                  'again_errno', 'await_wait']),
     ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # What each exec'd image's start takes on PAX, in KiB of MemFree (the `exec` rows' child_drop_kib), beyond the image
@@ -164,15 +183,17 @@ def parse(text):
     return out
 
 
-def complete(parsed):
-    """Problems with a run's rows against ROWS: missing, repeated, refused, a field missing or not a number."""
+def complete(parsed, rows=None):
+    """Problems with a run's rows against ROWS (or another run list): missing, repeated, refused, a field missing
+    or not a number."""
+    rows = ROWS if rows is None else rows
     problems = []
-    want = [k for _a, k, _f in ROWS]
+    want = [k for _a, k, _f in rows]
     got = [k for k, _f in parsed]
     for k in sorted(set(want)):
         if got.count(k) != want.count(k):
             problems.append(f'{k}: {got.count(k)} line(s), {want.count(k)} wanted')
-    fields = {k: fl for _a, k, fl in ROWS}
+    fields = {k: fl for _a, k, fl in rows}
     for k, f in parsed:
         if k not in fields:
             problems.append(f'an unknown row {k}')
@@ -306,6 +327,47 @@ def check_stack(parsed, tag):
     return out
 
 
+def check_commit(text, rc, tag):
+    """The commit boot's transcript: V2 for its run list, and STACK-COMMIT."""
+    parsed = parse(text)
+    out = []
+    p = complete(parsed, COMMIT_ROWS)
+    ended = INIT_ENDED.search(text.replace('\r', '')) is not None
+    if p or not ended or rc != '0':
+        out.append(('FAIL', 'V2', f'{tag} commit: {"; ".join(p[:6])} init ended 0: {ended}, qemu-halt {rc}'))
+    else:
+        out.append(('PASS', 'V2', f'{tag} commit: every row once, init ended with status 0, halted'))
+    c = next((f for k, f in parsed if k == 'commit'), None)
+    g = lambda x: num(c, x)
+    bases = [f for k, f in parsed if k == 'base']
+    b = lambda i, x: num(bases[i], x) if len(bases) == 2 else None
+    free, avail = g('refusal_free_kib'), g('refusal_avail_kib')
+    held = None if None in (free, avail) else free - avail
+    back = len(bases) == 2 and b(0, 'memfree_kib') == b(1, 'memfree_kib') and b(0, 'memavail_kib') == b(1, 'memavail_kib')
+    bmsg = (f'the base rows: MemFree {b(0, "memfree_kib")} then {b(1, "memfree_kib")}, MemAvailable '
+            f'{b(0, "memavail_kib")} then {b(1, "memavail_kib")}' if len(bases) == 2
+            else f'{len(bases)} base rows, 2 wanted')
+    verdicts(out, 'STACK-COMMIT', tag, [
+        (c is not None, 'no commit line'),
+        (g('exec_avail_kib') is not None and 0 <= g('exec_avail_kib') < 1024,
+         f'the exec asked with {g("exec_avail_kib")} KiB available, under 1,024 wanted'),
+        (g('exec_errno') == -12, f'the exec answered {g("exec_errno")}, -12 wanted at the call (1: it went through)'),
+        (g('exec_wait') == 0, f'the exec\'s caller ended with status {g("exec_wait")}, 0 wanted'),
+        (g('exec_dfree_kib') == 0 and g('exec_davail_kib') == 0,
+         f'the refused exec moved MemFree {g("exec_dfree_kib")} KiB and MemAvailable {g("exec_davail_kib")} KiB'),
+        (g('await_exec') == 1, f'the waiting child\'s exec answered {g("await_exec")}, 1 wanted (it went through)'),
+        (g('refusal_errno') == -12, f'the filling maps ended with {g("refusal_errno")}, -12 wanted'),
+        (g('again_errno') == -12, f'one more map after the read answered {g("again_errno")}, -12 wanted'),
+        (avail is not None and 0 <= avail <= 16, f'MemAvailable at the refusal {avail} KiB, the floor wanted'),
+        (held is not None and held >= 1020,
+         f'MemFree at the refusal {free} KiB, {avail} available: {held} KiB held for promises, at least 1,020 wanted'),
+        (g('await_wait') == 0, f'the waiting child ended with status {g("await_wait")}, 0 wanted (every touch kept)'),
+        (back, bmsg),
+    ], f'the exec refused at the call; the refusal at the floor with {held} KiB promised; the child\'s every touch '
+       f'kept; MemFree and MemAvailable back')
+    return out
+
+
 def check_versus(pax, linux, tag):
     """The stack rows' answers beside Linux's (its MemFree and promise are not answers: never compared)."""
     out = []
@@ -401,25 +463,30 @@ def run(images, tiers, legs):
     legs_read = 0
     for tier in tiers:
         for leg in legs:
-            log = images / tier / f'vm-{leg}.serial.log'
-            skip = images / tier / f'vm-{leg}.skip'
             tag = f'{tier} {leg}'
-            if not log.exists():
-                if skip.exists():
-                    why = skip.read_text(errors='replace').strip() or 'skipped by the front'
-                    out.append(('SKIP', 'V2', f'{tag}: {why}'))
-                else:
-                    out.append(('FAIL', 'V2', f'{tag}: no transcript and no skip (the boot did not run)'))
-                continue
-            legs_read += 1
-            text = log.read_text(errors='replace')
-            rcf = images / tier / f'vm-{leg}.serial.log.rc'
-            rc = rcf.read_text().strip() if rcf.exists() else '?'
-            out += check_pax(text, rc, tag, costs)
-            out += check_versus(parse(text), linux_best or [], tag)
-            for line in tilde_lines(parse(text), linux_best or [], tag):
-                name, _, rest = line[1:].partition(' ')
-                out.append(('~', name, rest))
+            for boot in ('vm', 'vm-commit'):
+                log = images / tier / f'{boot}-{leg}.serial.log'
+                skip = images / tier / f'{boot}-{leg}.skip'
+                what = tag if boot == 'vm' else f'{tag} commit'
+                if not log.exists():
+                    if skip.exists():
+                        why = skip.read_text(errors='replace').strip() or 'skipped by the front'
+                        out.append(('SKIP', 'V2', f'{what}: {why}'))
+                    else:
+                        out.append(('FAIL', 'V2', f'{what}: no transcript and no skip (the boot did not run)'))
+                    continue
+                text = log.read_text(errors='replace')
+                rcf = images / tier / f'{boot}-{leg}.serial.log.rc'
+                rc = rcf.read_text().strip() if rcf.exists() else '?'
+                if boot == 'vm-commit':
+                    out += check_commit(text, rc, tag)
+                    continue
+                legs_read += 1
+                out += check_pax(text, rc, tag, costs)
+                out += check_versus(parse(text), linux_best or [], tag)
+                for line in tilde_lines(parse(text), linux_best or [], tag):
+                    name, _, rest = line[1:].partition(' ')
+                    out.append(('~', name, rest))
     if legs_read == 0:
         out.append(('FAIL', 'V2', f'no PAX leg was read (tiers {" ".join(tiers)}, legs {" ".join(legs)})'))
     return out

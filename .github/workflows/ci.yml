@@ -1963,8 +1963,9 @@ jobs:
   # probe (user/elf/vmprobe.c, tools/mkvmprobe: clang and lld, no C library) a
   # row, on the console kernel and natively here: tests/mpx6-vm: the rows'
   # selftest and the build (V0), every row on both (V1, V2), MemFree back where
-  # it began (VM-FRAMES-EXACT), the fork, exec, touch, churn and stacks figures
-  # beside Linux's printed.
+  # it began (VM-FRAMES-EXACT), the stack rows (STACK-*, VM-ZERO-START) and a
+  # 256 MiB commit boot a leg (STACK-COMMIT), the fork, exec, touch, churn and
+  # stacks figures beside Linux's printed.
   mpx6-vm:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-vm')
@@ -2017,7 +2018,7 @@ jobs:
           path: |
             build/mpx6-vm/probes.txt
             build/mpx6-vm/linux-*.txt
-            build/mpx6-vm/initramfs.txt
+            build/mpx6-vm/initramfs*.txt
             build/mpx6-vm/*/kmain_console.elf
             build/mpx6-vm/*/*.log
             build/mpx6-vm/*/*.verdict
