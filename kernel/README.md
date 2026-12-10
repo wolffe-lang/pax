@@ -1655,3 +1655,41 @@ stays for the programs the kernel itself starts.
 | `../boot/tree.S`, `../boot/sched.S` | `pax_scan_nul`; `pax_exec_args` (4 KiB × 64, 256 KiB of `.bss`) |
 | `../tests/mpx3-args` | ARGS-LINUX, ARGS-INTACT, ARGS-SYSCONF beside the host's Linux; the page-edge rows |
 | `../tests/mpx6-smp.d` | EXEC-BUILD-LAYOUT derives the vector's capacity from the stack limit and the `#!` room from SCRIPTS and HEAD; MEM-EXEC-STACK forbids a call a staged byte; MM-EXEC-OFFLOCK requires the copy straight into private frames; MEM-EXEC-SPACE counts two frames an ordinary exec, MEM-EXEC-ARG-FAIL refuses each of the seventeen allocations a 70,000-byte vector takes |
+
+## An exec's stack promised, backed at its first touch
+
+Under strict commit a program's 1 MiB stack is still charged in full when it is made (by `execve` or as a program
+the kernel starts), so a touch of it can never fail, but only the pages its initial vector fills (one for most
+programs) are backed then; every other page is backed at its first touch. kernel/frames keeps one more count beside
+the free frames: the frames promised. `charge(n)` promises n when that many free frames are not promised already, and
+is the only place a promise is made; `alloc_promised` takes a promised frame and cannot find none; `free_promised`
+gives a frame back as a promise; `uncharge` gives promises back. `alloc` and `alloc_below`, every other take, refuse
+when every free frame is promised (the floor), so memory runs out at the same point as before, and a promise is
+always kept.
+
+A promise lives in the space that holds it. A stack page promised and not yet touched is a page-table leaf with P
+clear holding PROMISED (kernel/paging, bit 11, the third bit a leaf leaves to software); a page backed from a promise
+keeps the bit in its present leaf. Every walk that asks P sees no page there. A first touch (a fault, a system call's
+checked copy, a debugger's access) backs the page from its promise (`back_promised`); MADV_DONTNEED turns a backed
+page back into a promise (`drop_promise`); a cut (munmap, MAP_FIXED, mprotect to PROT_NONE, mremap's shrink or move)
+gives the cut part's promises back (`unpromise`); a fork's copy charges the promises it copies (`copy_user`: a
+refusal is the fork's -ENOMEM, everything given back); and `free_user` gives back the promises of any space it frees,
+so an exit, an exec's old space and a build that failed need nothing more. kernel/vm keeps the stack's range as an
+ordinary range backed on touch (`reserve_stack`). `/proc/meminfo`'s MemFree stays every frame not in use; MemAvailable
+leaves the promised frames out.
+
+| module or file | what |
+|---|---|
+| `frames/` | the promised count under the frames word; `charge`, `uncharge`, `alloc_promised`, `free_promised`, `promised`, `available`; the floor in `alloc` and `alloc_below` |
+| `paging/` | PROMISED; `promise_range`, `promises`, `unpromise`, `back_promised`, `drop_promise`; `free_user` and `copy_user` count promises, `map_user` over one gives it back |
+| `vm/` | `back` takes a promised page's frame; cuts give their promises back (`unpromise_lazy`); `reserve_stack` |
+| `process/` | `map_stack_exec` charges the stack and backs the pages `exec_stack_floor` says the vector fills, marking the rest; programs the kernel starts the same (`map_stack`); fork backs a CLONE_CHILD_SETTID word on a promised page of the copy |
+| `procfs/` | MemAvailable is free less promised |
+| `kmain_console.lu` | a promise outstanding when every frame is back after a run is a named panic |
+
+tests/mpx2-frames F10 exercises the count and the floor with every frame free. tests/mpx6-vm counts what an exec'd
+image takes at its start against its own image (VM-EXEC-FRAMES), and STACK-DEEP, STACK-FAR, STACK-FORK and
+STACK-VFORK compare a deep stack, a far first touch, a fork's copy and a vfork child's pages with Linux's answers;
+STACK-COMMIT fills a 256 MiB guest to the floor and requires every promised touch to succeed. tests/mpx6-smp's
+STACK-SMP-ONCE releases a thread a processor over 64 untouched stack pages at once and requires each page backed
+once.
