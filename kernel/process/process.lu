@@ -1784,11 +1784,22 @@ fn fork(f: u64, flags: u64, usp: u64, ptid: u64, ctid: u64) -> (u64, u64, u64, b
         put_word(f, W_RAX, NEG_EAGAIN)
         return (f, 0, 0, false)
     }
+    // px203: the copy charges the stack pages the caller has not touched
+    // (kernel/paging's `copy_user`): strict commit refuses the fork here
+    // when they cannot be promised again.
     let space = paging.copy_user(pml4, sched.pml4())
     if space == 0 {
         sched.mm_give(mw, ms)
         put_word(f, W_RAX, refuse_with(R_NOMEM, NEG_ENOMEM))
         return (f, 0, 0, false)
+    }
+    if flags & CLONE_CHILD_SETTID != 0 && ctid < paging.USER_TOP - 4 {
+        // px203: the child's tid word on a stack page it has not touched
+        // (its space is not live, so the checked write below would not
+        // back it): backed from the child's promise first, before the
+        // child exists to touch it.
+        let _b = paging.back_promised(space, ctid & !(PAGE - 1), paging.RW | paging.NX)
+        let _c = paging.back_promised(space, (ctid + 3) & !(PAGE - 1), paging.RW | paging.NX)
     }
     let s = sched.clone_current(f, usp, space)
     if refused_slot(s) {
