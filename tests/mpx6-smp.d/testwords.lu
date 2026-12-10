@@ -1068,6 +1068,11 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " refused "), lockled.restart_count(1))
     n = put_dec(base, put_s(base, n, " stale "), lockled.restart_count(2))
     n = put_b(base, n, 10)
+    // pax#722: the deferred-flush witness, since the boot (MEM-FREE-AFTER-DROP): the deferred chunks brought to their
+    // local drop, and the frames freed before their chunk's drop
+    n = put_dec(base, put_s(base, n, "deferred drops "), lockled.deferred_count(0))
+    n = put_dec(base, put_s(base, n, " early "), lockled.deferred_count(1))
+    n = put_b(base, n, 10)
     // the own-space entry calls' witness (tests/mpx6-smp.d/owncall.py): each processor inside the marked pre-effect
     // retry gap, by the key of the call it serves (the call's number + 1)
     n = put_s(base, n, "mmrestart keys")
