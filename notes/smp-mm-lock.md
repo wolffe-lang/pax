@@ -116,7 +116,7 @@ a STOPPED target as answered.
 |---|---|---|
 | MM-OFF-KLOCK | yes | `brk` and `mmap` under 5% of the kernel lock's hold cycles at four jobs of the build (test kernel), and `munmap` under 5% in the ledger kind. Red at trunk in every boot. The ledger-kind half failed at the first readings and is now printed as a named miss (see the end of this note) |
 | MM-MUNMAP-HOLD | yes | added after the first readings: `munmap`'s kernel lock time a call in the ledger kind, at most three `getpid` holds, at 2 and 4. Red at trunk |
-| MM-KLOCK-USE | yes | added after the first readings: the kernel lock held under 0.35 of the ledger kind's window at 2, printed at 4. Red at trunk |
+| MM-KLOCK-USE | yes | added after the first readings: the kernel lock held under 0.35 of the ledger kind's window at 2, printed at 4. Red at trunk. Restated in pax#722 as the lock's time a round of the ledger loop, at most 29 us at 2 (the share printed beside it): the share rose to 0.52 when the eager mmap and munmap tripled the rounds, with no hold longer |
 | MM-CENSUS | yes | static, above |
 | MEM-FRAMES-EXACT | yes | the memory kind at 2 and 16: processes and threads churning `brk`, `mmap`, `munmap` and `mprotect` with faults; after they exit and the reap settles, free memory is exactly what it was. A test-build audit adds that every user leaf's frame is marked used and none is in two leaves unless it is borrowed |
 | MEM-BRK-ONE | yes | two threads racing `brk`: one break, every page under it readable and writable, the page above it not mapped, and no frame lost |
@@ -180,6 +180,9 @@ dominates the hold cycles. In the ledger kind it does not.
   Falsified at more than three, at either count.
 - **MM-KLOCK-USE:** the kernel lock is held under 0.35 of the ledger kind's window at 2. Falsified at 0.35 or more. At 4
   it is printed, not gated.
+  (Restated in pax#722: the share is the lock's time a loop round times the rounds a second, and the loop runs as fast
+  as it can, so a cheaper round raised it with no hold longer. The row now bounds the time a round, less the known
+  hold, at 29 us at 2: this bound at the loop speed of #650's record, 33,732 rounds in 3,021 ms.)
 - **MM-OFF-KLOCK in the build** keeps its bound: `brk` and `mmap` under 0.05 of the hold cycles at four jobs. It read
   0.00 (an upper bound) and 0.01.
 
