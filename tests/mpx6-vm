@@ -31,10 +31,10 @@
 #      not boot (UEFI with no OVMF) leaves vm-LEG.skip with its reason; a leg with neither a transcript nor that
 #      marker did not run and fails, and so does a run in which no PAX leg was read.
 #   VM-FRAMES-EXACT: PAX's MemFree in the last `base` row equals the first's (nothing the rows did kept a frame).
-#   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's REST_KIB (1,116) plus 4 KiB for each page of
-#      the image's PT_LOAD segments and each page table they need, exactly, read from the probes built here (1,148,
-#      2,172, 5,252 and 17,564 KiB for the first probe's four images); a change to what an exec takes re-cuts
-#      REST_KIB, red first.
+#   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's REST_KIB (96: the stack's top page backed, the
+#      rest charged) plus 4 KiB for each page of the image's PT_LOAD segments and each page table they need, exactly,
+#      read from the probes built here (128, 1,152, 4,232 and 16,544 KiB for the first probe's four images); a change
+#      to what an exec takes re-cuts REST_KIB, red first.
 #   STACK-DEEP, STACK-FAR, STACK-FORK, STACK-VFORK: an exec's stack charged at the call and backed at first touch
 #      (rows.py says each figure); VM-ZERO-START: a program the kernel starts reads its stack and bss as zero. Each
 #      also beside Linux, where the answer is the same (a signal, si_code, the tid, the bytes, the zeros).

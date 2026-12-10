@@ -15,11 +15,13 @@ not boot that leg (UEFI with no OVMF). Gated rows:
   VM-FRAMES-EXACT T L   MemFree in PAX's last `base` row equals the first's: nothing the rows did between them
                         (forks, execs, maps, unmaps, every process ended) kept a frame
   VM-EXEC-FRAMES T L    the free memory each exec'd image holds at its first instruction (`child_drop_kib`) is
-                        REST_KIB (1,116) plus 4 KiB for every page of the image's PT_LOAD segments and every page
-                        table they need (a 2 MiB region each), exactly, read from IMAGES/bin's probes: 1,148, 2,172,
-                        5,252 and 17,564 KiB for the probe as first linked (7 pages) and its 1, 4 and 16 MiB images
-                        (every page of the image and the whole 1 MiB stack backed at the call). The probe's own size
-                        moves the figures and not the gate; a change to what an exec takes re-cuts REST_KIB, red first
+                        REST_KIB (96) plus 4 KiB for every page of the image's PT_LOAD segments and every page table
+                        they need (a 2 MiB region each), exactly, read from IMAGES/bin's probes: 128, 1,152, 4,232 and
+                        16,544 KiB for the probe as first linked (7 pages) and its 1, 4 and 16 MiB images (every page
+                        of the image backed at the call, and of the stack only the top page, which holds the initial
+                        stack; the rest is charged, and backed at its first touch). It was 1,116 while the whole 1 MiB
+                        stack was backed at the call. The probe's own size moves the figures and not the gate; a change
+                        to what an exec takes re-cuts REST_KIB, red first
 
 The stack rows (an exec's stack charged at the call and backed at first touch; the reach is the 256 pages, 1 MiB,
 below the stack's top, and an exec backs the top page, which holds the probe's whole initial stack):
@@ -94,10 +96,11 @@ ROWS = [
     ('base', 'base', ['memfree_kib', 'memavail_kib', 'rss_kib', 'minflt']),
 ]
 # What each exec'd image's start takes on PAX, in KiB of MemFree (the `exec` rows' child_drop_kib), beyond the image
-# itself: read on all four legs by this suite's first records, under TCG and KVM alike (1,148, 2,172, 5,252 and 17,564
-# KiB for images of 7, 263, 1,031 and 4,103 pages in 1, 1, 3 and 9 page tables: 1,116 KiB each). VM-EXEC-FRAMES holds
-# it exactly, the image's part read from the image (image_cost).
-REST_KIB = 1116
+# itself. Read on all four legs by this suite's first records, under TCG and KVM alike, while an exec backed its whole
+# 1 MiB stack: 1,148, 2,172, 5,252 and 17,564 KiB for images of 7, 263, 1,031 and 4,103 pages in 1, 1, 3 and 9 page
+# tables, 1,116 KiB each. With the stack charged at the call and only its top page backed, 1,020 KiB less: 96.
+# VM-EXEC-FRAMES holds it exactly, the image's part read from the image (image_cost).
+REST_KIB = 96
 IMAGES = ('vmprobe', 'vp1', 'vp4', 'vp16')
 
 
