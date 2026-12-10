@@ -36,7 +36,9 @@
 #   V2 PAX: the same a leg and a boot, init ended with status 0, and qemu-halt holds the machine halted. A leg the
 #      front does not boot (UEFI with no OVMF) leaves vm-LEG.skip and vm-commit-LEG.skip with its reason; a boot with
 #      neither a transcript nor that marker did not run and fails, and so does a run in which no PAX leg was read.
-#   STACK-COMMIT: the commit boot's figures (rows.py says each).
+#   STACK-COMMIT: the commit boot's figures (rows.py says each). That boot is bounded twice: the probe's watchdog
+#      ends its row after 300 s from inside the guest (a row cut short names its last step), and qemu-halt gives the
+#      boot 600 s; a boot that does not halt is V2's and STACK-COMMIT's failure with qemu-halt's reason in it.
 #   VM-FRAMES-EXACT: PAX's MemFree in the last `base` row equals the first's (nothing the rows did kept a frame).
 #   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's REST_KIB (96: the stack's top page backed, the
 #      rest charged) plus 4 KiB for each page of the image's PT_LOAD segments and each page table they need, exactly,

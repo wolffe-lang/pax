@@ -51,7 +51,10 @@ this host's memory is not a row), its run list COMMIT_ROWS:
                         the refusal comes at the floor (MemAvailable a few frames) with the promises still free (at
                         least 1,020 KiB of MemFree beyond MemAvailable: the waiting child's stack), and one more map is
                         refused; then the child touches its whole stack and exits 0; the boot's two base rows equal in
-                        MemFree and in MemAvailable
+                        MemFree and in MemAvailable. A row cut short is named: the last step the probe said it had
+                        begun (`vmprobe: commit step N`, said only where memory is free), its watchdog's line when that
+                        ended the row (it bounds the row at 300 s from inside the guest), and qemu-halt's reason when
+                        the boot did not halt within the front's 600 s
 
 Printed (`~` lines, held to no bound here: the record of where PAX stands against Linux, each one gated by the PR
 that changes it, as the VM contract's PR plan says):
@@ -327,17 +330,28 @@ def check_stack(parsed, tag):
     return out
 
 
-def check_commit(text, rc, tag):
-    """The commit boot's transcript: V2 for its run list, and STACK-COMMIT."""
+COMMIT_STEP = re.compile(r'^vmprobe: commit step (\d+)', re.M)
+WATCHDOG = 'vmprobe: commit: the watchdog ended the row'
+
+
+def check_commit(text, rc, tag, why=None):
+    """The commit boot's transcript: V2 for its run list, and STACK-COMMIT. `why` is qemu-halt's reason when the boot
+    did not halt (its NOT HALTED line), named in both rows' FAIL lines."""
+    text = text.replace('\r', '')
     parsed = parse(text)
     out = []
     p = complete(parsed, COMMIT_ROWS)
-    ended = INIT_ENDED.search(text.replace('\r', '')) is not None
+    ended = INIT_ENDED.search(text) is not None
+    boot = f'; {why}' if why and rc != '0' else ''
     if p or not ended or rc != '0':
-        out.append(('FAIL', 'V2', f'{tag} commit: {"; ".join(p[:6])} init ended 0: {ended}, qemu-halt {rc}'))
+        out.append(('FAIL', 'V2', f'{tag} commit: ' + '; '.join(p[:6] + [f'init ended 0: {ended}, qemu-halt {rc}'])
+                    + boot))
     else:
         out.append(('PASS', 'V2', f'{tag} commit: every row once, init ended with status 0, halted'))
     c = next((f for k, f in parsed if k == 'commit'), None)
+    steps = COMMIT_STEP.findall(text)
+    cut = (f'no commit line: the probe\'s last step {steps[-1]}' if steps else 'no commit line: no step said (the probe '
+           'ended before its first)') + (', ended by its watchdog' if WATCHDOG in text else '') + boot
     g = lambda x: num(c, x)
     bases = [f for k, f in parsed if k == 'base']
     b = lambda i, x: num(bases[i], x) if len(bases) == 2 else None
@@ -347,8 +361,10 @@ def check_commit(text, rc, tag):
     bmsg = (f'the base rows: MemFree {b(0, "memfree_kib")} then {b(1, "memfree_kib")}, MemAvailable '
             f'{b(0, "memavail_kib")} then {b(1, "memavail_kib")}' if len(bases) == 2
             else f'{len(bases)} base rows, 2 wanted')
+    if c is None:  # cut short: where, and nothing the absent line would have said
+        verdicts(out, 'STACK-COMMIT', tag, [(False, cut)] + ([] if len(bases) == 2 else [(False, bmsg)]), '')
+        return out
     verdicts(out, 'STACK-COMMIT', tag, [
-        (c is not None, 'no commit line'),
         (g('exec_avail_kib') is not None and 0 <= g('exec_avail_kib') < 1024,
          f'the exec asked with {g("exec_avail_kib")} KiB available, under 1,024 wanted'),
         (g('exec_errno') == -12, f'the exec answered {g("exec_errno")}, -12 wanted at the call (1: it went through)'),
@@ -479,7 +495,10 @@ def run(images, tiers, legs):
                 rcf = images / tier / f'{boot}-{leg}.serial.log.rc'
                 rc = rcf.read_text().strip() if rcf.exists() else '?'
                 if boot == 'vm-commit':
-                    out += check_commit(text, rc, tag)
+                    vf = images / tier / f'{boot}-{leg}.serial.log.verdict'
+                    vt = vf.read_text(errors='replace') if vf.exists() else ''
+                    why = next((l.strip() for l in vt.splitlines() if 'NOT HALTED' in l), None)
+                    out += check_commit(text, rc, tag, why)
                     continue
                 legs_read += 1
                 out += check_pax(text, rc, tag, costs)
