@@ -35,9 +35,12 @@
 #      the image's PT_LOAD segments and each page table they need, exactly, read from the probes built here (1,148,
 #      2,172, 5,252 and 17,564 KiB for the first probe's four images); a change to what an exec takes re-cuts
 #      REST_KIB, red first.
-#   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-EXEC-FAULTS, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES: PAX's figure
-#      beside Linux's, held to no bound here (the record of where PAX stands; each change to those costs gates its
-#      own row).
+#   STACK-DEEP, STACK-FAR, STACK-FORK, STACK-VFORK: an exec's stack charged at the call and backed at first touch
+#      (rows.py says each figure); VM-ZERO-START: a program the kernel starts reads its stack and bss as zero. Each
+#      also beside Linux, where the answer is the same (a signal, si_code, the tid, the bytes, the zeros).
+#   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-EXEC-FAULTS, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES, ~VM-PROMISED,
+#      ~STACK-FAULT-COST: PAX's figure beside Linux's, held to no bound here (the record of where PAX stands; each
+#      change to those costs gates its own row).
 # Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

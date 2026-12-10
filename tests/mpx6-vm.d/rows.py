@@ -21,6 +21,25 @@ not boot that leg (UEFI with no OVMF). Gated rows:
                         (every page of the image and the whole 1 MiB stack backed at the call). The probe's own size
                         moves the figures and not the gate; a change to what an exec takes re-cuts REST_KIB, red first
 
+The stack rows (an exec's stack charged at the call and backed at first touch; the reach is the 256 pages, 1 MiB,
+below the stack's top, and an exec backs the top page, which holds the probe's whole initial stack):
+
+  STACK-DEEP T L        a child recursing in page-long frames is killed by SIGSEGV with no core bit, its deepest frame
+                        in the reach's lowest page; a second, with a SIGSEGV handler on an alternate stack, ends there
+                        too, the handler sees SEGV_MAPERR, and its stack's touches took exactly 1,020 KiB (255 pages)
+  STACK-FAR T L         a first stack touch 1,008 KiB below the top answers and takes exactly 4 KiB; one 1,040 KiB
+                        below (past the reach and its guard page) is killed by SIGSEGV
+  STACK-FORK T L        a fork's child is the parent's present stack pages and no more (two depths of the parent's
+                        stack: the copies differ by 4 KiB a page), is promised the parent's untouched pages (4 KiB
+                        each), spends that promise at its own touches, and gives it back when reaped;
+                        CLONE_CHILD_SETTID writes the tid into a stack page neither had touched
+  STACK-VFORK T L       a vfork-style child's 16 levels on its parent's stack leave its bytes in every page it added,
+                        and those pages took 4 KiB each of MemFree and of the promise
+  VM-ZERO-START T L     the probe the run list starts reads every byte of its stack below its frame, to the reach's
+                        bottom, and of a bss buffer it has not written, as 0
+  and beside Linux (the same answers: the signal, si_code, the far touch's two outcomes, the tid, the vfork child's
+  bytes, the zeros; Linux's MemFree and promise are printed, never compared)
+
 Printed (`~` lines, held to no bound here: the record of where PAX stands against Linux, each one gated by the PR
 that changes it, as the VM contract's PR plan says):
 
@@ -34,6 +53,10 @@ that changes it, as the VM contract's PR plan says):
   ~VM-CHURN         MemFree held after 3,000 rounds of a 64 KiB map, touch, unmap (page tables kept)
   ~VM-STACKS        the same after 400 rounds of a task stack (MAP_NORESERVE, a guard, one page touched)
   ~VM-CYCLES        rdtsc cycles of each fork, exec and map row: a shape under TCG, a timing only under KVM
+  ~VM-PROMISED      MemFree less MemAvailable (the frames promised to stacks not yet touched) at an exec'd image's
+                    first instruction, and in STACK-DEEP's handler
+  ~STACK-FAULT-COST the cycles STACK-DEEP's handler child took to touch its whole stack (faults on PAX's charged
+                    stack, a page each)
 
 Exit 0 when every gated row held, 1 otherwise.
 """
@@ -198,6 +221,121 @@ def check_pax(text, rc, tag, costs):
     else:
         out.append(('PASS', 'VM-EXEC-FRAMES', f'{tag}: ' + ', '.join(f'{img} {want[img]}' for img in IMAGES)
                     + f' KiB at each image\'s start ({REST_KIB} KiB beyond its pages and tables)'))
+    return out + check_stack(parsed, tag)
+
+
+REACH_PAGES = 256
+STACK_ROWS = ('STACK-DEEP', 'STACK-FAR', 'STACK-FORK', 'STACK-VFORK', 'VM-ZERO-START')
+
+
+def num(f, k):
+    v = (f or {}).get(k)
+    return v if isinstance(v, int) else None
+
+
+def verdicts(out, row, tag, conds, what):
+    """One gated row from (holds, why) pairs: PASS with `what`, or FAIL naming every pair that did not hold."""
+    bad = [why for ok, why in conds if not ok]
+    out.append(('FAIL', row, f'{tag}: ' + '; '.join(bad)) if bad else ('PASS', row, f'{tag}: {what}'))
+
+
+def check_stack(parsed, tag):
+    """The stack rows' PAX figures."""
+    P = {k: f for k, f in parsed}
+    out = []
+    d = P.get('deepstack')
+    g = lambda k: num(d, k)
+    verdicts(out, 'STACK-DEEP', tag, [
+        (d is not None, 'no deepstack line'),
+        (g('dig_status') == 11, f'the recursing child\'s status {g("dig_status")}, 11 wanted (SIGSEGV, no core bit)'),
+        (g('dig_pages') == REACH_PAGES, f'its deepest frame in page {g("dig_pages")} from the top, {REACH_PAGES} wanted'),
+        (g('alt_status') == 3 << 8, f'the handler child\'s status {g("alt_status")}, {3 << 8} wanted (exit 3)'),
+        (g('si_code') == 1, f'si_code {g("si_code")}, 1 wanted (SEGV_MAPERR)'),
+        (g('alt_pages') == REACH_PAGES, f'the handler child ended in page {g("alt_pages")}, {REACH_PAGES} wanted'),
+        (g('touch_kib') == 4 * (REACH_PAGES - 1), f'its touches took {g("touch_kib")} KiB, {4 * (REACH_PAGES - 1)} wanted'),
+    ], f'killed in the reach\'s lowest page; the handler saw SEGV_MAPERR; the touches took {4 * (REACH_PAGES - 1)} KiB')
+    f = P.get('farstack')
+    g = lambda k: num(f, k)
+    verdicts(out, 'STACK-FAR', tag, [
+        (f is not None, 'no farstack line'),
+        (g('near_status') == 0, f'the touch 1,008 KiB below the top: status {g("near_status")}, 0 wanted'),
+        (g('near_drop_kib') == 4, f'the touch 1,008 KiB below took {g("near_drop_kib")} KiB, 4 wanted'),
+        (g('far_status') == 11, f'the touch 1,040 KiB below: status {g("far_status")}, 11 wanted (SIGSEGV)'),
+    ], 'a touch 1,008 KiB below the top took 4 KiB; one 1,040 KiB below was killed by SIGSEGV')
+    k = P.get('forkstack')
+    g = lambda x: num(k, x)
+    p0, p1, added = g('pages0'), g('pages1'), g('added')
+    ok = None not in (p0, p1, added)
+    verdicts(out, 'STACK-FORK', tag, [
+        (k is not None, 'no forkstack line'),
+        (g('settid_ok') == 1, f'settid_ok {g("settid_ok")}: the tid not in the child\'s untouched page'),
+        (g('c_wait') == 0 and g('p_wait') == 0, f'a child ended with status {g("c_wait")}, {g("p_wait")}'),
+        (ok and p1 > p0 >= 1, f'the parent\'s present stack pages {p0} then {p1}'),
+        (ok and g('d1_kib') is not None and g('d0_kib') is not None and g('d1_kib') - g('d0_kib') == 4 * (p1 - p0),
+         f'the copies took {g("d0_kib")} and {g("d1_kib")} KiB, {4 * (p1 - p0) if ok else "?"} KiB apart wanted'),
+        (ok and g('qrise_kib') == 4 * (REACH_PAGES - p1),
+         f'the child was promised {g("qrise_kib")} KiB, {4 * (REACH_PAGES - p1) if ok else "?"} wanted'),
+        (ok and added >= 1 and g('c_mdrop_kib') == 4 * added and g('c_qdrop_kib') == 4 * added,
+         f'the child\'s {added} pages took {g("c_mdrop_kib")} KiB of MemFree and {g("c_qdrop_kib")} of the promise'),
+        (g('qback_kib') == 0, f'the promise {g("qback_kib")} KiB above the parent\'s after the child\'s reap'),
+        (g('outer_qback_kib') == 0, f'the promise {g("outer_qback_kib")} KiB above the row\'s after the parent\'s reap'),
+    ], f'the fork copied the present pages only ({p0} and {p1}), promised the rest, every promise given back')
+    v = P.get('vforkstack')
+    g = lambda x: num(v, x)
+    added = g('added')
+    verdicts(out, 'STACK-VFORK', tag, [
+        (v is not None, 'no vforkstack line'),
+        (g('c_wait') == 0 and g('p_wait') == 0, f'a child ended with status {g("c_wait")}, {g("p_wait")}'),
+        (g('marks_ok') == 1, 'a page the child added without its bytes'),
+        (added is not None and added >= 1, f'the child added {added} pages'),
+        (added is not None and g('mdrop_kib') == 4 * added and g('qdrop_kib') == 4 * added,
+         f'its {added} pages took {g("mdrop_kib")} KiB of MemFree and {g("qdrop_kib")} of the promise'),
+    ], f'the child\'s {added} pages hold its bytes; 4 KiB each of MemFree and of the promise')
+    z = P.get('zero')
+    g = lambda x: num(z, x)
+    verdicts(out, 'VM-ZERO-START', tag, [
+        (z is not None, 'no zero line'),
+        (g('stack_nonzero') == 0, f'{g("stack_nonzero")} stack words not zero'),
+        (g('stack_kib') is not None and g('stack_kib') >= 4 * REACH_PAGES - 24,
+         f'the stack read for {g("stack_kib")} KiB, the reach wanted'),
+        (g('bss_nonzero') == 0 and g('bss_kib') == 8, f'bss {g("bss_kib")} KiB read, {g("bss_nonzero")} bytes not zero'),
+    ], f'{g("stack_kib")} KiB of stack and {g("bss_kib")} KiB of bss read as zero')
+    return out
+
+
+def check_versus(pax, linux, tag):
+    """The stack rows' answers beside Linux's (its MemFree and promise are not answers: never compared)."""
+    out = []
+    if not linux:
+        return [('FAIL', r, f'{tag}: no Linux run to compare') for r in STACK_ROWS]
+    P = {k: f for k, f in pax}
+    L = {k: f for k, f in linux}
+    p = lambda key, x: num(P.get(key), x)
+    l = lambda key, x: num(L.get(key), x)
+    sig = lambda v: None if v is None else v & 0x7f
+    verdicts(out, 'STACK-DEEP', tag + ' beside Linux', [
+        (sig(l('deepstack', 'dig_status')) == 11, f'Linux\'s recursing child: status {l("deepstack", "dig_status")}'),
+        (l('deepstack', 'alt_status') == 3 << 8, f'Linux\'s handler child: status {l("deepstack", "alt_status")}'),
+        (l('deepstack', 'si_code') == p('deepstack', 'si_code'),
+         f'si_code PAX {p("deepstack", "si_code")}, Linux {l("deepstack", "si_code")}'),
+    ], f'SIGSEGV and si_code {l("deepstack", "si_code")} on both')
+    verdicts(out, 'STACK-FAR', tag + ' beside Linux', [
+        (l('farstack', 'near_status') == p('farstack', 'near_status'),
+         f'the touch 1,008 KiB below: PAX {p("farstack", "near_status")}, Linux {l("farstack", "near_status")}'),
+        (sig(l('farstack', 'far_status')) == sig(p('farstack', 'far_status')),
+         f'the touch 1,040 KiB below: PAX {p("farstack", "far_status")}, Linux {l("farstack", "far_status")}'),
+    ], 'both touches answered as Linux answers them')
+    verdicts(out, 'STACK-FORK', tag + ' beside Linux', [
+        (l('forkstack', 'settid_ok') == 1, f'Linux\'s settid_ok {l("forkstack", "settid_ok")}'),
+    ], 'the tid written on both')
+    verdicts(out, 'STACK-VFORK', tag + ' beside Linux', [
+        (l('vforkstack', 'marks_ok') == 1 and (l('vforkstack', 'added') or 0) >= 1,
+         f'Linux\'s vfork child: {l("vforkstack", "added")} pages added, marks_ok {l("vforkstack", "marks_ok")}'),
+    ], 'the child\'s bytes in its parent\'s pages on both')
+    verdicts(out, 'VM-ZERO-START', tag + ' beside Linux', [
+        (l('zero', 'stack_nonzero') == 0 and l('zero', 'bss_nonzero') == 0,
+         f'Linux read {l("zero", "stack_nonzero")} stack words and {l("zero", "bss_nonzero")} bss bytes not zero'),
+    ], 'zeros on both')
     return out
 
 
@@ -227,6 +365,11 @@ def tilde_lines(pax, linux, tag):
     out.append(f'~VM-CHURN {tag}: memfree_drift_kib {both("c", "churn", "memfree_drift_kib")}')
     out.append(f'~VM-STACKS {tag}: memfree_drift_kib {both("s", "stacks", "memfree_drift_kib")}; eager '
                f'{both("s", "stacks", "eager")}')
+    for img in ('vmprobe', 'vp1', 'vp4', 'vp16'):
+        out.append(f'~VM-PROMISED {tag} image={img}: child_promised_kib {both("p", f"exec {img}", "child_promised_kib")}')
+    out.append(f'~VM-PROMISED {tag} deepstack: promised_kib {both("p", "deepstack", "promised_kib")}')
+    out.append(f'~STACK-FAULT-COST {tag}: touch_cycles {both("d", "deepstack", "touch_cycles")}; touch_kib '
+               f'{both("d", "deepstack", "touch_kib")}')
     cyc = []
     for k in ('fork 0', 'fork 256', 'exec vmprobe', 'exec vp16'):
         cyc.append(f'{k} {both("y", k, "cycles_min")}')
@@ -270,6 +413,7 @@ def run(images, tiers, legs):
             rcf = images / tier / f'vm-{leg}.serial.log.rc'
             rc = rcf.read_text().strip() if rcf.exists() else '?'
             out += check_pax(text, rc, tag, costs)
+            out += check_versus(parse(text), linux_best or [], tag)
             for line in tilde_lines(parse(text), linux_best or [], tag):
                 name, _, rest = line[1:].partition(' ')
                 out.append(('~', name, rest))
