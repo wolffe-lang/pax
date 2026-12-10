@@ -421,7 +421,8 @@ static void sink(u64 levels) {
 /* vfork_exec(path, argv, envp): a vfork-style child (CLONE_VM|CLONE_VFORK, on this stack) that execs; the caller
  * resumes when it has, with its pid. An execve that fails leaves its answer in vfork_errno (shared memory) and the
  * child exits 0. vfork_dig(levels): a vfork-style child that runs vfork_child(levels) below the caller's frame. The
- * child of either writes nothing at or above the caller's stack pointer. */
+ * child of either writes nothing at or above the caller's stack pointer. vfork_cut(addr): a vfork-style child that
+ * asks munmap(addr, 4096) and leaves the answer in vfork_errno, touching no memory but that word. */
 volatile i64 vfork_errno;
 volatile u64 vlow;
 __attribute__((used, noreturn)) void vfork_child(u64 levels) {
@@ -432,6 +433,7 @@ __attribute__((used, noreturn)) void vfork_child(u64 levels) {
 }
 i64 vfork_exec(const char *path, char **argv, char **envp);
 i64 vfork_dig(u64 levels);
+i64 vfork_cut(u64 addr);
 __asm__(".text\n"
         ".globl vfork_exec\nvfork_exec:\n"
         "\tpush %rbx\n\tpush %r12\n\tpush %r13\n"
@@ -449,7 +451,16 @@ __asm__(".text\n"
         "\txor %r8d, %r8d\n\tsyscall\n"
         "\ttest %rax, %rax\n\tjnz 2f\n"
         "\tsub $256, %rsp\n\tand $-16, %rsp\n\tmov %rbx, %rdi\n\tcall vfork_child\n\thlt\n"
-        "2:\tpop %rbx\n\tret\n");
+        "2:\tpop %rbx\n\tret\n"
+        ".globl vfork_cut\nvfork_cut:\n"
+        "\tpush %rbx\n\tmov %rdi, %rbx\n"
+        "\tmov $56, %eax\n\tmov $0x4111, %edi\n\txor %esi, %esi\n\txor %edx, %edx\n\txor %r10d, %r10d\n"
+        "\txor %r8d, %r8d\n\tsyscall\n"
+        "\ttest %rax, %rax\n\tjnz 3f\n"
+        "\tmov $11, %eax\n\tmov %rbx, %rdi\n\tmov $4096, %esi\n\tsyscall\n"
+        "\tmov %rax, vfork_errno(%rip)\n"
+        "\tmov $231, %eax\n\txor %edi, %edi\n\tsyscall\n\thlt\n"
+        "3:\tpop %rbx\n\tret\n");
 
 /* Fork and exec `path` with argv; the child's wait status. */
 static int spawn(const char *path, char **argv) {
@@ -638,7 +649,8 @@ static void row_forkstack(const char *path) {
 }
 
 /* A vfork-style child on this process's stack: the pages it added below this frame, what they took, its bytes in
- * each. */
+ * each; then a second one's munmap of the reach's lowest page (never touched here, so promised and not backed): its
+ * answer, and what MemFree and the promise moved across it. */
 static int mode_vforkstack(i64 fd) {
     sink(2);
     u64 low0 = dlow;
@@ -656,7 +668,14 @@ static int mode_vforkstack(i64 fd) {
         for (int i = 0; i < 512 && !any; i++) any = w[i] != 0;
         if (!any) marks = 0;
     }
-    i64 rep[5] = {(i64)added, m0 - m1, (m0 - a0) - (m1 - a1), marks, st};
+    vfork_errno = 1;
+    i64 a2, m2 = mem2(&a2);
+    i64 cpid = vfork_cut(stack_top - REACH);
+    int cst = -1;
+    if (cpid > 0) SYS(S_WAIT4, cpid, &cst, 0);
+    i64 a3, m3 = mem2(&a3);
+    i64 rep[8] = {(i64)added, m0 - m1, (m0 - a0) - (m1 - a1), marks, st, cpid > 0 && cst == 0 ? vfork_errno : 1,
+                  m2 - m3, (m2 - a2) - (m3 - a3)};
     SYS(S_WRITE, fd, rep, sizeof rep);
     return 0;
 }
@@ -669,10 +688,10 @@ static void row_vforkstack(const char *path) {
     decimal(fds, (u64)pfd[1]);
     char *av[] = {(char *)path, "vforkstack", fds, 0};
     int st = spawn(path, av);
-    i64 r[5] = {-1, -1, -1, -1, -1};
+    i64 r[8] = {-1, -1, -1, -1, -1, 1, -1, -1};
     if (st == 0) SYS(S_READ, pfd[0], r, sizeof r);
     kv("added", r[0]); kv("mdrop_kib", r[1]); kv("qdrop_kib", r[2]); kv("marks_ok", r[3]); kv("c_wait", r[4]);
-    kv("p_wait", st);
+    kv("p_wait", st); kv("cut", r[5]); kv("cut_mdrop_kib", r[6]); kv("cut_qback_kib", r[7]);
     end();
     SYS(S_CLOSE, pfd[0], 0, 0);
     SYS(S_CLOSE, pfd[1], 0, 0);
