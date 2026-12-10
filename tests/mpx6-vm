@@ -10,6 +10,8 @@
 #   fork M N              M MiB touched (0, 16, 64, 256), then N forks: the free memory each child's start took
 #   exec IMAGE N          fork, execve, wait of the probe and of its 1, 4 and 16 MiB images: what each image's
 #                         start took
+#   faults @/vmprobe K 3  fork, execve, wait of the probe touching K KiB (0, 64) of its stack a page at a time: the
+#                         free memory the touch took, its minor faults and its cycles
 #   churn 64 3000         3,000 rounds of a 64 KiB mapping, touched, unmapped: the memory still held after them
 #   stacks 8192 400       400 rounds of a task stack (MAP_NORESERVE, a PROT_NONE guard, its top page touched)
 #
@@ -25,8 +27,9 @@
 #   VM-FRAMES-EXACT: PAX's MemFree in the last `base` row equals the first's (nothing the rows did kept a frame).
 #   VM-EXEC-FRAMES: what each exec'd image's start takes is rows.py's EXEC_KIB, exactly (1,148, 2,172, 5,252 and
 #      17,564 KiB); a change to what an exec takes re-cuts the table, red first.
-#   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES: PAX's figure beside Linux's,
-#      held to no bound here (the record of where PAX stands; each change to those costs gates its own row).
+#   ~VM-FORK-FRAMES, ~VM-EXEC-FRAMES, ~VM-EXEC-FAULTS, ~VM-TOUCH, ~VM-CHURN, ~VM-STACKS, ~VM-CYCLES: PAX's figure
+#      beside Linux's, held to no bound here (the record of where PAX stands; each change to those costs gates its
+#      own row).
 # Exit 0 when every assertion held, 1 otherwise, 2 on a usage or tool error.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -51,7 +54,8 @@ need python3
 
 # The run list, in rows.py's order (ROWS there); @ is where the images are.
 ROWS=("base" "touch 64" "touch 64 nores" "fork 0 5" "fork 16 5" "fork 64 3" "fork 256 2"
-      "exec @/vmprobe 5" "exec @/vp1 3" "exec @/vp4 3" "exec @/vp16 2" "churn 64 3000" "stacks 8192 400" "base")
+      "exec @/vmprobe 5" "exec @/vp1 3" "exec @/vp4 3" "exec @/vp16 2" "faults @/vmprobe 0 3" "faults @/vmprobe 64 3"
+      "churn 64 3000" "stacks 8192 400" "base")
 
 work=$PAX_BUILD/mpx6-vm
 fail=0

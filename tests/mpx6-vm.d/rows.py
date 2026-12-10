@@ -25,6 +25,9 @@ that changes it, as the VM contract's PR plan says):
   ~VM-FORK-FRAMES   the frames (KiB of MemFree) a fork's child holds at its first instruction, by the parent's
                     touched size
   ~VM-EXEC-FRAMES   the same figures beside Linux's, with the image's resident size
+  ~VM-EXEC-FAULTS   an exec'd image touching 0 and 64 KiB of its stack below its frame, a page at a time: the
+                    MemFree it took, its minor faults and the touch's cycles (what a first touch of a stack page costs
+                    where the stack is backed at that touch, and what it costs where it was backed at exec)
   ~VM-TOUCH         an anonymous 64 MiB mapping: MemFree at the call and at a touch of every page, and minor faults
   ~VM-CHURN         MemFree held after 3,000 rounds of a 64 KiB map, touch, unmap (page tables kept)
   ~VM-STACKS        the same after 400 rounds of a task stack (MAP_NORESERVE, a guard, one page touched)
@@ -50,6 +53,8 @@ ROWS = [
                                       'cycles_mean']) for m, n in ((0, 5), (16, 5), (64, 3), (256, 2))] + [
     (f'exec {img} {n}', f'exec {img}', ['n', 'child_drop_kib', 'child_rss_kib', 'cycles_min', 'cycles_mean'])
     for img, n in (('vmprobe', 5), ('vp1', 3), ('vp4', 3), ('vp16', 2))] + [
+    (f'faults vmprobe {k} 3', f'faults {k}', ['kib', 'n', 'stack_drop_kib', 'stack_minflt', 'touch_cycles'])
+    for k in (0, 64)] + [
     ('churn 64 3000', 'churn', ['kib', 'n', 'refused', 'errno', 'memfree_drift_kib', 'rss_kib']),
     ('stacks 8192 400', 'stacks', ['kib', 'n', 'refused', 'errno', 'eager', 'memfree_drift_kib', 'rss_kib']),
     ('base', 'base', ['memfree_kib', 'rss_kib', 'minflt']),
@@ -68,6 +73,8 @@ def key_of(row, f):
         return f'fork {f.get("mib", "?")}'
     if row == 'exec':
         return f'exec {f.get("image", "?")}'
+    if row == 'faults':
+        return f'faults {f.get("kib", "?")}'
     return row
 
 
@@ -161,6 +168,10 @@ def tilde_lines(pax, linux, tag):
     for img in ('vmprobe', 'vp1', 'vp4', 'vp16'):
         out.append(f'~VM-EXEC-FRAMES {tag} image={img}: child_drop_kib {both("e", f"exec {img}", "child_drop_kib")}; '
                    f'child_rss_kib {both("e", f"exec {img}", "child_rss_kib")}')
+    for k in (0, 64):
+        out.append(f'~VM-EXEC-FAULTS {tag} kib={k}: stack_drop_kib {both("q", f"faults {k}", "stack_drop_kib")}; '
+                   f'stack_minflt {both("q", f"faults {k}", "stack_minflt")}; '
+                   f'touch_cycles {both("q", f"faults {k}", "touch_cycles")}')
     for kind in ('eager', 'nores'):
         k = f'touch {kind}'
         out.append(f'~VM-TOUCH {tag} {kind}: map_drop_kib {both("t", k, "map_drop_kib")}; touch_drop_kib '
@@ -196,7 +207,8 @@ def run(images, tiers, legs):
             tag = f'{tier} {leg}'
             if not log.exists():
                 if skip.exists():
-                    out.append(('SKIP', 'V2', f'{tag}: {skip.read_text(errors="replace").strip() or "skipped by the front"}'))
+                    why = skip.read_text(errors='replace').strip() or 'skipped by the front'
+                    out.append(('SKIP', 'V2', f'{tag}: {why}'))
                 else:
                     out.append(('FAIL', 'V2', f'{tag}: no transcript and no skip (the boot did not run)'))
                 continue
