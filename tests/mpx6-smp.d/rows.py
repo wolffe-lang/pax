@@ -255,6 +255,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            said, no stamp of another found, no call failed.
               MEM-BRK-ONE  two threads racing brk: every page under the final break read and written, the page above it
                            faults, free memory after the racing process exactly what it was before.
+              STACK-SMP-ONCE  (px203) a thread a processor, released at once, each writing its index at its own
+                           offset in each of 64 pages of the main stack's reach none has touched (a page promised at
+                           exec, backed at its first touch): every page holds every thread's mark (a page backed twice
+                           loses one), and MemFree and the promise (MemFree - MemAvailable) fell by exactly 64 pages
+                           each, read with every thread alive.
               MEM-TLB      64 rounds of a reader loading a page while its sibling unmaps it and then says so: the reader's
                            next load faults in every round (no stale read), and none times out.
               MM-ENTRY-OFFLOCK  the memory calls' entries spin for their space's mm word under the kernel lock under
@@ -361,7 +366,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
-        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED']
+        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -2549,6 +2554,27 @@ elif a.kind == 'memory':
     else:
         ok('MEM-BRK-ONE', f'two threads, {br[1]} moves of the break each: the final break {br[3]}, all {br[4]} pages under '
                           f'it read and written, the page above it faulted; free memory {bb[1]} kB before and after')
+    # STACK-SMP-ONCE (px203)
+    why = []
+    so = re.search(r'^SMP-MEM stackonce threads (\d+) pages (\d+) marks (\d+) of (\d+) free-drop-kb (-?\d+) '
+                   r'promise-drop-kb (-?\d+)$', text, re.M)
+    if not so:
+        why.append('no `SMP-MEM stackonce` line')
+    else:
+        th, pg, mk, of, fd, pd = (int(x) for x in so.groups())
+        if th < 2 or pg != 64 or of != th * pg:
+            why.append(f'{th} threads over {pg} pages, {of} marks owed (two threads at least, over 64 pages)')
+        if mk != of:
+            why.append(f'{mk} of the {of} marks in the stack pages (a page backed twice loses one)')
+        if fd != 4 * pg:
+            why.append(f'MemFree fell {fd} kB, {4 * pg} wanted (a frame a page)')
+        if pd != 4 * pg:
+            why.append(f'the promise fell {pd} kB, {4 * pg} wanted')
+    if why:
+        fail('STACK-SMP-ONCE', '; '.join(why))
+    else:
+        ok('STACK-SMP-ONCE', f'{th} threads released at once over {pg} untouched stack pages: all {of} marks in place; '
+                             f'MemFree and the promise {fd} kB down each')
     # MEM-TLB
     why = []
     tl = re.search(r'^SMP-MEM tlb rounds (\d+) faulted (\d+) stale (\d+) timeout (\d+) apart (\d+)$', text, re.M)
