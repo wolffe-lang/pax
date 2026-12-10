@@ -173,7 +173,10 @@ static void ex_thread_end(void) {
     ex_dump("threadend", "after"); ex_done("threadend", w == c ? c : -1, st, quiet); ex_frames("threadend");
 }
 /* MEM-EXEC-ARG-FAIL: the seventeen private argument allocations each refused once, in the caller itself; nothing of
-   the caller changes (memory, a close-on-exec pipe, ids, working directory) and free memory returns exactly. */
+   the caller changes (memory, a close-on-exec pipe, ids, working directory) and free memory returns exactly. pax#718:
+   an exec takes only the frames its bytes need (the filename's, then one for each 4 KiB of strings), so the refused
+   exec carries a 69,999-byte string, nineteen allocations of which round i refuses the (i + 1)th. */
+static char ex_big[70000];
 static void ex_alloc_failures(void) {
     int fd[2] = {-1,-1};
     volatile U *canary = map(4096, PROT_RW, MAP_PRIVATE_ANON);
@@ -189,10 +192,12 @@ static void ex_alloc_failures(void) {
         canary[0] = 0x5105beef;
         prepared = sc(NR_WRITE, fd[1], &value, 8) == 8 && sc(NR_READ, fd[0], &got, 8) == 8 && got == value;
     }
+    for (U j = 0; j + 1 < sizeof ex_big; j++) ex_big[j] = 'A';
+    ex_big[sizeof ex_big - 1] = 0;
     ex_begin("alloc");
     U free0 = memfree_kb(), good = 0;
     for (U i = 0; i < 17; i++) {
-        char *av[] = { "/bin/smpexeca", "exec-signature", "A", "AAAAAAAAAAAAAAAA", 0 };
+        char *av[] = { "/bin/smpexeca", "exec-signature", "A", ex_big, 0 };
         char *ev[] = { "EX_SIG=AAAAAAAAAAAAAAAA", 0 };
         sc(110, EX_FAIL_BASE + i, 0, 0);
         L ret = sc(NR_EXECVE, av[0], av, ev);

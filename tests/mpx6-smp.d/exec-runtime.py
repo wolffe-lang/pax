@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Strict exec-island guest evidence; fixtures are not kernel executions."""
+"""Strict exec-island guest evidence; fixtures are not kernel executions.
+
+pax#718: an exec takes only the private frames its bytes need, the filename's and one for each 4 KiB of strings: two
+for an ordinary case's exec (its strings are under 4 KiB), four for the pair, two for the death. The alloc case's
+refused exec carries a 69,999-byte string (nineteen frames), so each of its seventeen rounds refuses an allocation the
+exec takes, after the i taken before it: 0 + 1 + ... + 16 = 136 taken and given back. At #650's seventeen fixed frames
+every exec took 17 (the alloc case's vector, over #650's 64 KiB, is refused E2BIG before any frame)."""
 import pathlib,re,sys
 ROWS=('MEM-EXEC-SIGNATURE','MEM-EXEC-OVERLAP','MEM-EXEC-DEATH','MEM-EXEC-ARG-FAIL','MEM-EXEC-SPACE','MM-EXEC-OFFLOCK')
 BUILD=re.compile(r'^execbuild checks (\d+) off (\d+) bad (\d+) allocated (\d+) freed (\d+) active (\d+)$',re.M)
@@ -25,7 +31,7 @@ def evaluate(text,cpus):
   if case=='death' and initial[1:3]!=[0,0]:bad('MEM-EXEC-DEATH','stale death bits before case')
   if case=='alloc' and initial[3]!=0:bad('MEM-EXEC-ARG-FAIL','stale allocation failure mask')
   if any(after[i]<before[i] for i in range(5)):bad('MEM-EXEC-SPACE','counters decreased in '+case)
-  expected={'ordinary-a':17,'ordinary-b':17,'pair':34,'death':17,'alloc':136}[case]
+  expected={'ordinary-a':2,'ordinary-b':2,'pair':4,'death':2,'alloc':136}[case]
   if after[3]-before[3]!=expected or after[4]-before[4]!=expected:bad('MEM-EXEC-SPACE','wrong exact private argument lifetime in '+case)
   if after[0]<=before[0]:bad('MEM-EXEC-SPACE','no ownership checks in '+case)
   if case in ('ordinary-a','ordinary-b','pair','death') and after[1]<=before[1]:bad('MM-EXEC-OFFLOCK','no actual off-lock PTE work in '+case)
@@ -62,12 +68,12 @@ def evaluate(text,cpus):
  return out
 
 def fixture(cpus):
- lines=[];b=[100,50,0,17,17,0]
+ lines=[];b=[100,50,0,2,2,0]
  def snap(case,phase,c):
   lines.extend(['SMP-EXEC-PROC '+case+'-'+phase+' begin',f'execbuild checks {b[0]} off {b[1]} bad {b[2]} allocated {b[3]} freed {b[4]} active {b[5]}',f'execprobe pair {c[0]} death {c[1]} released {c[2]} failed {c[3]} timeouts {c[4]}','SMP-EXEC-PROC '+case+'-'+phase+' end'])
  for case in ('ordinary-a','ordinary-b','pair','death','alloc'):
   if cpus==1 and case in ('pair','death'):lines.append('SMP-EXEC '+case+' not-asked cpus 1');continue
-  lines.append('SMP-EXEC '+case+' begin');snap(case,'before',[0]*5);delta={'ordinary-a':17,'ordinary-b':17,'pair':34,'death':17,'alloc':136}[case];b[0]+=100;b[1]+=0 if case=='alloc' else 512;b[3]+=delta;b[4]+=delta
+  lines.append('SMP-EXEC '+case+' begin');snap(case,'before',[0]*5);delta={'ordinary-a':2,'ordinary-b':2,'pair':4,'death':2,'alloc':136}[case];b[0]+=100;b[1]+=0 if case=='alloc' else 512;b[3]+=delta;b[4]+=delta
   if case=='alloc':
    lines.extend('SMP-EXEC alloc index '+str(i)+' ret -12 canary 1' for i in range(17));snap(case,'after',[0,0,0,131071,0]);lines.append('SMP-EXEC alloc done rounds 17 good 17 quiet 1 free-before 100000 free-after 100000')
   else:
@@ -82,7 +88,7 @@ def selftest():
  good=fixture(2)
  start=good.index('SMP-EXEC pair begin');end=good.index('SMP-EXEC death begin');pair_b=good[:start]+good[start:end].replace('tag A ok 1','tag B ok 1').replace('status 0x4600','status 0x4700')+good[end:]
  assert evaluate(pair_b,2)['MEM-EXEC-OVERLAP']
- for old,new,row in [('execprobe pair 3','execprobe pair 1','MEM-EXEC-OVERLAP'),('tag A ok 1','tag B ok 1','MEM-EXEC-SIGNATURE'),('alloc index 16 ret -12','alloc index 16 ret 0','MEM-EXEC-ARG-FAIL'),('failed 131071','failed 65535','MEM-EXEC-ARG-FAIL'),('free-after 100000','free-after 99999','MEM-EXEC-ARG-FAIL'),('death done pid 42 status 0x9','death done pid 42 status 0x4600','MEM-EXEC-DEATH'),('bad 0','bad 1','MEM-EXEC-SPACE'),('active 0','active 1','MEM-EXEC-SPACE'),('timeouts 0','timeouts 1','MEM-EXEC-SPACE'),('off 562','off 50','MM-EXEC-OFFLOCK'),('allocated 34 freed 34','allocated 33 freed 33','MEM-EXEC-SPACE')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
+ for old,new,row in [('execprobe pair 3','execprobe pair 1','MEM-EXEC-OVERLAP'),('tag A ok 1','tag B ok 1','MEM-EXEC-SIGNATURE'),('alloc index 16 ret -12','alloc index 16 ret 0','MEM-EXEC-ARG-FAIL'),('failed 131071','failed 65535','MEM-EXEC-ARG-FAIL'),('free-after 100000','free-after 99999','MEM-EXEC-ARG-FAIL'),('death done pid 42 status 0x9','death done pid 42 status 0x4600','MEM-EXEC-DEATH'),('bad 0','bad 1','MEM-EXEC-SPACE'),('active 0','active 1','MEM-EXEC-SPACE'),('timeouts 0','timeouts 1','MEM-EXEC-SPACE'),('off 562','off 50','MM-EXEC-OFFLOCK'),('allocated 4 freed 4','allocated 3 freed 3','MEM-EXEC-SPACE')]:assert evaluate(good.replace(old,new,1),2)[row],(old,row)
  assert evaluate(good.replace('SMP-EXEC-PROC pair-after end','missing'),2)['MM-EXEC-OFFLOCK']
  # The overlap and the death are proved by their own case's bounded waits: a timeout or refused mark there is red in
  # that row, not only in MEM-EXEC-SPACE (A saw B inside B's island while A was still paused in its own).
