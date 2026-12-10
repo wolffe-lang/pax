@@ -44,6 +44,9 @@
 #      rest charged) plus 4 KiB for each page of the image's PT_LOAD segments and each page table they need, exactly,
 #      read from the probes built here (128, 1,152, 4,232 and 16,544 KiB for the first probe's four images); a change
 #      to what an exec takes re-cuts REST_KIB, red first.
+#   VM-CHURN: the MemFree 3,000 rounds of a 64 KiB mapping hold after them is at most rows.py's CHURN_KIB (8 KiB:
+#      the page directory and the table above it that the rounds' first address adds; every emptied page table is
+#      freed, pax#722), none of the rounds refused.
 #   STACK-DEEP, STACK-FAR, STACK-FORK, STACK-VFORK: an exec's stack charged at the call and backed at first touch
 #      (rows.py says each figure); VM-ZERO-START: a program the kernel starts reads its stack and bss as zero. Each
 #      also beside Linux, where the answer is the same (a signal, si_code, the tid, the bytes, the zeros).
