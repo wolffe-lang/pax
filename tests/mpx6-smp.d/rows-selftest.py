@@ -2526,6 +2526,39 @@ case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EX
 # refused after a wait. At 2 the count is printed with the reason (the group's end and the exec each need a third
 # processor while the holder holds and the caller waits); in memplain it is printed, not forced.
 RESTART = {'MEM-RESTART'}
+# pax#722: the deferone kind (the test build at one processor, the probe's `defer`): the deferred-flush witness in its
+# second read of /proc/pax-klock, and every read after a 257-page and a 5-page munmap faulting at its own address
+D1 = ['--kind', 'deferone', '--smp', '1', '--lockled']
+
+
+def defer_text(drops=24, early=0, big=257, small=5, mis=0, refused=0, cut=(), panic=None):
+    def read(k, d):
+        tail = '' if 'nodefer' in cut else f'deferred drops {d} early {early if k else 0}\n'
+        return f'SMP-MEM klock {k} begin\nlock-ranks checked\n{tail}SMP-MEM klock {k} end\n'
+    t = read(0, 0)
+    if panic:
+        return t + panic + '\n'
+    if 'faults' not in cut:
+        t += f'SMP-DEFER faults big {big} of 257 small {small} of 5 misaddressed {mis} refused {refused}\n'
+    return t + read(1, drops) + 'SMP-END asking reboot(2) halt\nhalt\n'
+
+
+DEFER = {'MEM-FREE-AFTER-DROP', 'DEFER-FAULTS'}
+case('deferone: green', defer_text(), D1, DEFER, set(),
+     says=r'^PASS MEM-FREE-AFTER-DROP smp=1 deferone: 24 deferred chunks dropped here before their frames were freed; '
+          r'none freed early \(one processor\)$')
+case('deferone: a frame freed before its chunk\'s drop (the freeearly shape): red', defer_text(early=24), D1,
+     {'DEFER-FAULTS'}, {'MEM-FREE-AFTER-DROP'}, why=r'^FAIL MEM-FREE-AFTER-DROP smp=1 deferone: 24 deferred chunks dropped here, 24 frames')
+case('deferone: no deferred chunk (the kernel before the deferred flush): red', defer_text(drops=0), D1,
+     {'DEFER-FAULTS'}, {'MEM-FREE-AFTER-DROP'}, why=r'^FAIL MEM-FREE-AFTER-DROP smp=1 deferone: 0 deferred chunks')
+case('deferone: no witness line: red', defer_text(cut=('nodefer',)), D1, {'DEFER-FAULTS'}, {'MEM-FREE-AFTER-DROP'},
+     why=r'^FAIL MEM-FREE-AFTER-DROP smp=1 deferone: no `deferred` line')
+case('deferone: reads after the big munmap that did not fault (the noflush shape): red', defer_text(big=3), D1,
+     {'MEM-FREE-AFTER-DROP'}, {'DEFER-FAULTS'}, why=r'^FAIL DEFER-FAULTS smp=1 deferone: 3 of 257 reads faulted')
+case('deferone: a fault at another address: red', defer_text(mis=1), D1, {'MEM-FREE-AFTER-DROP'}, {'DEFER-FAULTS'})
+case('deferone: a panic before the faults: both red', defer_text(panic='PANIC page fault: rip ffffffff80001234'), D1,
+     set(), DEFER, why=r'^FAIL MEM-FREE-AFTER-DROP smp=1 deferone: the kernel panicked')
+
 # pax#722: MEM-FREE-AFTER-DROP, the deferred-flush witness in /proc/pax-klock: deferred chunks dropped (at least one)
 # and frames freed before their chunk's drop (none)
 FREE = {'MEM-FREE-AFTER-DROP'}
