@@ -307,6 +307,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends
                            it); printed in memplain. Red by a kernel fault under the pollarea plant
                            (amendment 11's poll of the area's word).
+              MEM-FREE-AFTER-DROP  (pax#722) the test build's deferred-flush witness (`deferred drops D early E`
+                           in /proc/pax-klock, since the boot): kernel/paging's unmap_run leaves its INVLPGs to the tlb
+                           batch chunk, whose flush point drops the chunk here, then asks the others, then frees its
+                           frames; at least one deferred chunk dropped, and no frame freed before its chunk's drop
+                           (BATCH-ORDER reads the same order from the code)
               MEM-RESTART  (stage 3a.3) six rounds of the shared pre-effect retry (kernel/sched's `mm_restart`): a
                            regular file read a byte at a time into a shared buffer and stat'd, opened and closed, and a
                            directory listed from its start, each call waiting off the kernel lock behind a sibling's brk
@@ -359,7 +364,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'SMP-EXEC-LEAVE', 'SMP-SHARE', 'KLOCK-LEDGER', 'KLOCK-WAIT', 'KLOCK-HOLDS', 'SMP-BUILD-COST', 'LOCK-RANK',
         'LOCK-RANK-CLEAN', 'LOCK-WAIT', 'MM-OFF-KLOCK', 'MEM-FRAMES-EXACT', 'MEM-BRK-ONE', 'MEM-TLB', 'MEM-CONVOY',
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
-        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
+        'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART', 'MEM-FREE-AFTER-DROP',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED']
 
@@ -607,8 +612,12 @@ def lock_parse(body):
     # lock, the callers refused after a wait and the tries made after a wait with an identity that no longer held
     rs = re.search(r'^mmrestart waits (\d+) refused (\d+) stale (\d+)$', body, re.M)
     mmrestart = dict(waits=int(rs[1]), refused=int(rs[2]), stale=int(rs[3])) if rs else None
+    # pax#722: the deferred-flush witness (`deferred drops D early E`, since the boot): the deferred chunks kernel/tlb's
+    # batch_flush brought to their local drop, and the frames it freed before their chunk's drop
+    dfr = re.search(r'^deferred drops (\d+) early (\d+)$', body, re.M)
+    deferred = dict(drops=int(dfr[1]), early=int(dfr[2])) if dfr else None
     return dict(checked=m[1] == 'checked', words=words, all=alls, mmcall=mmcall, mmspin=mmspin, mmoff=mmoff,
-                mmrestart=mmrestart,
+                mmrestart=mmrestart, deferred=deferred,
                 mmobserver=mmobserver, mmobserver_count=len(re.findall(r'^mmobserver\b', body, re.M)),
                 mmspin_count=len(re.findall(r'^mmspin\b', body, re.M)),
                 window=re.search(r'^longest since-read$', body, re.M) is not None,
@@ -2750,6 +2759,23 @@ elif a.kind == 'memory':
     # try anywhere in the boot is red, as is any duplicated or lost effect the probe reads back. The
     # window, forced by `pax.entrygap` under the step's own arm, needs the group's end or the exec on a third processor
     # while the holder holds and the caller waits: judged at 4 and 16, printed at 2 with that reason.
+    # MEM-FREE-AFTER-DROP (pax#722): no frame freed before its chunk's local drop. kernel/paging's unmap_run leaves
+    # each cleared page's INVLPG to its tlb batch chunk; the chunk's flush point drops the chunk here, then asks the
+    # others, then frees its frames. The test build's witness, since the boot, in /proc/pax-klock:
+    # the deferred chunks brought to their drop (at least one: this boot's munmaps take that path) and the frames freed
+    # while their chunk's drop was still to be made (none), from the latest read that has the line. BATCH-ORDER reads
+    # the same order from the code.
+    dfs = [(k, lp['deferred']) for k, lp in ((k, lock_parse(b)) for k, b in sorted(kreads.items()))
+           if lp and lp.get('deferred')]
+    dd = dfs[-1][1] if dfs else None
+    if not dd:
+        fail('MEM-FREE-AFTER-DROP', 'no `deferred` line in any read of /proc/pax-klock (no deferred-flush witness)')
+    elif dd['drops'] == 0 or dd['early'] != 0:
+        fail('MEM-FREE-AFTER-DROP', f'{dd["drops"]} deferred chunks dropped here, {dd["early"]} frames freed before '
+                                    f'their chunk\'s drop (at least one and none wanted)')
+    else:
+        ok('MEM-FREE-AFTER-DROP', f'{dd["drops"]} deferred chunks dropped here before their frames were freed; none '
+                                  f'freed early')
     restart_judged = N > 2
     restart_at_two = (' (printed at 2, not judged: the group\'s end and the sibling\'s exec each need a third processor '
                       'while the holder holds the word and the caller waits off the lock; judged at 4 and 16)')

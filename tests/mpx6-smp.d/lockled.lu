@@ -133,6 +133,11 @@ var restart_armed: bool = false
 var restart_waits: u64 = 0
 var restart_refused: u64 = 0
 var restart_stale: u64 = 0
+// pax#722 (MEM-FREE-AFTER-DROP): the deferred-flush witness, two words of the zeroed directory page past its PAGES
+// addresses: the deferred chunks kernel/tlb's batch_flush brought to their local drop, and the frames it freed while
+// its chunk's drop was still to be made. Atomic adds: a batch runs off the kernel lock too, on any processor.
+const DEFER_DROPS: u64 = 400
+const DEFER_EARLY: u64 = 401
 
 /// The test words' `start`, at the boot before any other processor runs: the directory page (its first PAGES words
 /// the zeroed pages' addresses) and whether the ranks are checked. The directory is set last.
@@ -547,6 +552,44 @@ pub fn restart_count(i: u64) -> u64 {
     // # Safety: as above.
     let s = unsafe { restart_stale }
     if i == 0 { w } else if i == 1 { r } else { s }
+}
+
+fn bump(i: u64) {
+    if d() == 0 {
+        return
+    }
+    // # Safety: a word of the ledger's directory page past its PAGES addresses, zeroed at the boot; atomic.
+    let p = unsafe { (d() + i * 8) as *u64 }
+    var done = false
+    while !done {
+        // # Safety: as above.
+        let v = unsafe { p.atomic_load(Order.relaxed) }
+        // # Safety: as above.
+        let (old, ok) = unsafe { p.atomic_cas(v, v + 1, Order.relaxed, Order.relaxed) }
+        done = ok && old == v
+    }
+}
+
+/// pax#722: kernel/tlb's batch_flush brought a deferred chunk to its local drop (the test build alone).
+pub fn drop_deferred() {
+    bump(DEFER_DROPS)
+}
+
+/// pax#722: kernel/tlb's batch_flush frees a frame; `pending` its chunk's deferred word (nonzero: the chunk's local
+/// drop is still to be made, so the frame is freed early).
+pub fn free_deferred(pending: u64) {
+    if pending != 0 {
+        bump(DEFER_EARLY)
+    }
+}
+
+/// pax#722: the deferred-flush witness's count `i` since the boot (0 chunks dropped, 1 frames freed early).
+pub fn deferred_count(i: u64) -> u64 {
+    if d() == 0 || i > 1 {
+        return 0
+    }
+    // # Safety: as `bump`; a load.
+    unsafe { ((d() + (DEFER_DROPS + i) * 8) as *u64).atomic_load(Order.relaxed) }
 }
 
 /// Amendment 11: processor `c`'s mm spin in class `k` (0 other, 1 memory calls, 2 faults, 3 execve).

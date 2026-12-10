@@ -85,6 +85,8 @@ FORMS = [
     r'lockled\.restart_waited\(mm_same\(s, tid, lead, owner, otid, cr3, epoch\)\)',
     # amendment 13: kernel/sched's try, a deferral to another thread's reservation and a stale reservation healed
     r'lockled\.mm_(deferred|healed)\(\)( //.*)?',
+    r'lockled\.drop_deferred\(\)( //.*)?',
+    r'lockled\.free_deferred\(batch_get\(B_DEFER\)\)( //.*)?',
     r'let tw = lockled\.now\(\)',
     r'lockled\.mm_offwait\(tw, round\)',
     r'lockled\.mm_fallback\(\)',

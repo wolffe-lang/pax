@@ -1819,11 +1819,15 @@ def guard_lines(g, forced):
 # place of the step's lines and everything after them
 def restart_lines(g, forced):
     d = dict(rounds=6, ended=3, execs=3, bytes=180, read_bad=0, stats=170, stat_bad=0, opens=150, open_bad=0, lists=140,
-             list_bad=0, waits=60, refused=4 if forced else 0, stale=(0, 0), kids=None, cut=(), fault=None)
+             list_bad=0, waits=60, refused=4 if forced else 0, stale=(0, 0), kids=None, cut=(), fault=None,
+             deferred=(40, 0))
     d.update(g or {})
 
     def read(k, waits, refused, stale):
         tail = '' if 'old' in d['cut'] else f'mmrestart waits {waits} refused {refused} stale {stale}\n'
+        # pax#722: the deferred-flush witness's line (`cut` 'nodefer': none)
+        if 'nodefer' not in d['cut']:
+            tail += f'deferred drops {d["deferred"][0]} early {d["deferred"][1]}\n'
         return f'SMP-MEM klock {k} begin\nlock-ranks checked\n{tail}SMP-MEM klock {k} end\n'
     t = read(9, 20, 1, d['stale'][0])
     if d['fault']:
@@ -2481,7 +2485,8 @@ case('memory (forced): an mmoff line without refused and moved (a kernel before 
 PF = 'PANIC page fault: cpu 1, ring 0, address 0xffffd04000adbe38 (not present), rip 0xffffffff80123456'
 case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EXEC-WAIT red by the fault',
      mem_text(2, forced=True, guards=dict(fault=PF)), MM2, {'MEM-VFORK-WAIT', 'MEM-FRAMES-EXACT', 'MEM-TLB'},
-     {'MEM-EXEC-WAIT', 'MEM-END', 'MEM-RESTART'}, why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
+     {'MEM-EXEC-WAIT', 'MEM-END', 'MEM-RESTART', 'MEM-FREE-AFTER-DROP'},
+     why=r'^FAIL MEM-EXEC-WAIT smp=2 memory: the kernel panicked: PANIC page fault: ')
 # Stage 3a.3, MEM-RESTART: the shared pre-effect retry (kernel/sched's `mm_restart`) for a regular file's read, a stat,
 # an open and a directory's listing, each waiting off the kernel lock behind a sibling's brk while the group ends (even
 # rounds) or a sibling execs (odd rounds, the area moves). The test build counts, at each retake after a wait, a caller
@@ -2492,6 +2497,22 @@ case('memory (forced): the pollarea plant\'s shape: MEM-VFORK-WAIT green, MEM-EX
 # refused after a wait. At 2 the count is printed with the reason (the group's end and the exec each need a third
 # processor while the holder holds and the caller waits); in memplain it is printed, not forced.
 RESTART = {'MEM-RESTART'}
+# pax#722: MEM-FREE-AFTER-DROP, the deferred-flush witness in /proc/pax-klock: deferred chunks dropped (at least one)
+# and frames freed before their chunk's drop (none)
+FREE = {'MEM-FREE-AFTER-DROP'}
+for n, args in ((2, MM2), (16, M16)):
+    case(f'memory (forced) at {n}: MEM-FREE-AFTER-DROP green', mem_text(n, forced=True), args, MEM | GUARDS | FREE, set(),
+         says=rf'^PASS MEM-FREE-AFTER-DROP smp={n} memory: 40 deferred chunks dropped here before their frames were freed; '
+              r'none freed early$')
+    case(f'memory (forced) at {n}: a frame freed before its chunk\'s drop (the freeearly shape): red',
+         mem_text(n, forced=True, restart=dict(deferred=(40, 3))), args, MEM | GUARDS, FREE,
+         why=rf'^FAIL MEM-FREE-AFTER-DROP smp={n} memory: 40 deferred chunks dropped here, 3 frames freed before')
+case('memory (forced) at 16: no deferred chunk (the kernel before the deferred flush): red',
+     mem_text(16, forced=True, restart=dict(deferred=(0, 0))), M16, MEM | GUARDS, FREE,
+     why=r'^FAIL MEM-FREE-AFTER-DROP smp=16 memory: 0 deferred chunks dropped here, 0 frames freed before')
+case('memory (forced) at 16: no witness line (a kernel without the test build\'s count): red',
+     mem_text(16, forced=True, restart=dict(cut=('nodefer',))), M16, MEM | GUARDS, FREE,
+     why=r'^FAIL MEM-FREE-AFTER-DROP smp=16 memory: no `deferred` line in any read')
 RNOTE = (r"\(printed at 2, not judged: the group\'s end and the sibling\'s exec each need a third processor while the "
          r"holder holds the word and the caller waits off the lock; judged at 4 and 16\)")
 RSAYS = (r'6 rounds \(3 groups ended, 3 execs\): a file read a byte at a time \(180 bytes, each delivered once, in order\), '
