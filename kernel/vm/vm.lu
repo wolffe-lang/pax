@@ -429,8 +429,8 @@ fn back(a: u64, pml4: u64, pg: u64) -> bool {
     if pg >= paging.USER_TOP || mapped(pml4, pg) != 0 || !lazy_at(a, pg) {
         return false
     }
-    if paging.back_promised(pml4, pg, paging.RW | paging.NX) {
-        return true // px203: a charged range's page, from its promise
+    if paging.promised_at(pml4, pg) { // PLANT: a promised page taken through the floor (map_user gives its promise back)
+        return map_zero(pml4, pg, paging.RW | paging.NX)
     }
     map_zero(pml4, pg, paging.RW | paging.NX)
 }
