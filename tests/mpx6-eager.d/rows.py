@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""tests/mpx6-eager.d/rows.py — tests/mpx6-eager's rows: what an eager anonymous mapping costs PAX a page, and the
+kernel's own counts of the work behind it (/proc/pax-vm), read from user/elf/eager.c's `EAGER` lines (pax#722).
+
+  tests/mpx6-eager.d/rows.py IMAGES TIERS LEGS
+  tests/mpx6-eager.d/rows.py --runlist      the run list, one probe command a line (@ where the probe is)
+
+(tests/mpx6-eager runs it: IMAGES its build directory, TIERS and LEGS space-separated.) It reads
+IMAGES/linux-before.txt and IMAGES/linux-after.txt (the probe run here, natively) and, per tier and firmware,
+IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated rows:
+
+  E1 TAG            Linux: every line of the run list's rows printed exactly once, every field a number, nothing
+                    refused, and no /proc/pax-vm (paxvm=0 in every row that reads it)
+  E2 TIER LEG       PAX: the same rows once each, every field a number, nothing refused, init ended with status 0,
+                    and qemu-halt held the machine halted
+  E-COUNTERS T L    /proc/pax-vm opens in every process and names every counter (COUNTERS, `name value` a line);
+                    every count row read five times; and the counts the path does not change are exact: one 1 MiB
+                    mmap zero-maps 256 pages, one 1 MiB munmap drops 256, written or not
+  E-EXACT T L       MemFree in PAX's last `base` row equals the first's, and every `user: frames free A before, B
+                    with n, C after` line has C = A: nothing the rows did kept a frame
+
+Printed (`~` lines, held to no bound here: each change to the path gates the rows it moves, as pax#722's plan says):
+
+  ~E-WALKS-UNMAP    walks from the root (every `walk_` counter) one 1 MiB munmap asks, by kind, written or not
+  ~E-INVLPG-UNMAP   local INVLPGs one 1 MiB munmap issues
+  ~E-WALKS-MAP      walks from the root one 1 MiB mmap asks, by kind
+  ~E-SCAN-MAP       the reservation scans (`reserved_scans`) one 1 MiB mmap makes
+  ~E-FRAMES-MAP     the frames the allocator's bitmap scan hands one 1 MiB mmap
+  ~E-TABLES         VmPTE's growth over 500 rounds of a 1 MiB mapping at fresh addresses, PAX beside Linux
+  ~E-CYCLES         cycles a page of the map and the unmap in each order, and the exec round: a shape under TCG, a
+                    timing only under KVM, PAX beside Linux
+
+Exit 0 when every gated row held, 1 otherwise.
+"""
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+# /proc/pax-vm's counters (kernel/paging, kernel/vm, kernel/frames; kernel/procfs's `paxvm`).
+COUNTERS = ['walk_translate', 'walk_leaf', 'walk_next_leaf', 'walk_unmap', 'walk_map', 'walk_protect', 'invlpg',
+            'reserved_scans', 'zero_maps', 'drops', 'frame_scans']
+OPS = ['map', 'unmap', 'unmapw']
+ORDERS = ['seq', 'alt', 'fixed']
+REPS = 5
+TABLE_ROUNDS = 500
+SPLIT_ROUNDS = 20
+EXEC_ROUNDS = 20
+
+# The run list (tests/mpx6-eager writes it into /etc/pax-run, and runs it here for Linux), @ where the probe is.
+RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}'] + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
+           + [f'exec @/eager {EXEC_ROUNDS}', 'base'])
+
+SPLIT_FIELDS = ['rounds', 'refused', 'pair_min', 'pair_median', 'map_min', 'map_median', 'touch_median', 'unmap_min',
+                'unmap_median']
+FIELDS = {
+    'base': ['memfree_kib', 'vmpte_kib', 'paxvm', 'counters'],
+    'count': ['paxvm', 'reps', 'refused'],
+    'countmax': ['paxvm', 'reps', 'refused'],
+    'tables': ['rounds', 'refused', 'vmpte_before_kib', 'vmpte_after_kib', 'growth_kib', 'memfree_before_kib',
+               'memfree_after_kib'],
+    'tsc': ['ns', 'cycles', 'hz', 'error'],
+    'vm': ['vmpte_kib', 'memfree_kib', 'paxvm'],
+    'split': SPLIT_FIELDS,
+    'dec': [f'd{i}' for i in range(10)],
+    'exec': ['rounds', 'refused', 'cycles_min', 'cycles_median', 'cycles_mean', 'exec_median', 'reap_median'],
+}
+
+
+def wanted():
+    """The keys the run list prints, in order."""
+    out = []
+    for r in RUNLIST:
+        w = r.split()[0]
+        if w == 'base':
+            out.append('base')
+        elif w == 'count':
+            for op in OPS:
+                out += [f'count {op}', f'countmax {op}']
+        elif w == 'tables':
+            out.append('tables')
+        elif w == 'split':
+            o = r.split()[2]
+            out += ['tsc', f'vm {o} before', f'vm {o} after']
+            for kind in ('untouched', 'touched'):
+                out += [f'split {o} {kind}', f'dec {o} {kind} map', f'dec {o} {kind} unmap']
+        elif w == 'exec':
+            out += ['tsc', 'exec']
+    return out
+
+
+LINE = re.compile(r'^EAGER (\S+)((?: \S+=\S+)*)\s*$')
+INIT_ENDED = re.compile(r'^PAX: init .* ended with status 0', re.M)
+FRAMES_LINE = re.compile(r'^user: frames free (\d+) before, (\d+) with (\d+) processes, (\d+) after', re.M)
+
+
+def key_of(row, f):
+    if row in ('count', 'countmax'):
+        return f'{row} {f.get("op", "?")}'
+    if row == 'vm':
+        return f'vm {f.get("order", "?")} {f.get("when", "?")}'
+    if row == 'split':
+        return f'split {f.get("order", "?")} {f.get("kind", "?")}'
+    if row == 'dec':
+        return f'dec {f.get("order", "?")} {f.get("kind", "?")} {f.get("part", "?")}'
+    return row
+
+
+def parse(text):
+    """Every `EAGER` line, in order: (key, {field: value}); a value is an int where it reads as one."""
+    out = []
+    for raw in text.replace('\r', '').splitlines():
+        m = LINE.match(raw)
+        if not m:
+            continue
+        f = {'_row': m.group(1)}
+        for kv in m.group(2).split():
+            k, v = kv.split('=', 1)
+            f[k] = int(v) if re.fullmatch(r'-?\d+', v) else v
+        out.append((key_of(m.group(1), f), f))
+    return out
+
+
+def complete(parsed):
+    """Problems with a run's rows against the run list: missing, repeated, refused, a field missing or not a number."""
+    problems = []
+    want = wanted()
+    got = [k for k, _f in parsed]
+    for k in sorted(set(want)):
+        if got.count(k) != want.count(k):
+            problems.append(f'{k}: {got.count(k)} line(s), {want.count(k)} wanted')
+    for k, f in parsed:
+        if k not in want:
+            problems.append(f'an unknown row {k}')
+            continue
+        if f.get('refused', 0) != 0 or 'answer' in f or f.get('error', 0) != 0:
+            problems.append(f'{k} refused: {dict((a, b) for a, b in f.items() if a != "_row")}')
+        for name in FIELDS[f['_row']]:
+            if name not in f:
+                problems.append(f'{k}: no {name}')
+            elif not isinstance(f[name], int):
+                problems.append(f'{k}: {name}={f[name]} is not a number')
+    return problems
+
+
+def check_linux(text, tag):
+    parsed = parse(text)
+    p = complete(parsed)
+    pax = [k for k, f in parsed if 'paxvm' in f and f['paxvm'] != 0]
+    if pax:
+        p.append(f'/proc/pax-vm read on Linux in {pax[:3]}')
+    if p:
+        return [('FAIL', 'E1', f'linux {tag}: ' + '; '.join(p[:6]))]
+    return [('PASS', 'E1', f'linux {tag}: every row once, every field a number, no /proc/pax-vm')]
+
+
+def check_counters(parsed, tag):
+    why = []
+    bases = [f for k, f in parsed if k == 'base']
+    for f in bases:
+        if f.get('paxvm') != 1 or not isinstance(f.get('counters'), int) or f['counters'] < len(COUNTERS):
+            why.append(f'a base row reads paxvm={f.get("paxvm")} counters={f.get("counters")}')
+    if not bases:
+        why.append('no base row')
+    rows = {k: f for k, f in parsed}
+    for op in OPS:
+        for row in ('count', 'countmax'):
+            f = rows.get(f'{row} {op}')
+            if f is None:
+                why.append(f'no {row} {op}')
+                continue
+            if f.get('paxvm') != 1 or f.get('reps') != REPS:
+                why.append(f'{row} {op}: paxvm={f.get("paxvm")} reps={f.get("reps")} ({REPS} wanted)')
+            gone = [c for c in COUNTERS if not isinstance(f.get(c), int)]
+            if gone:
+                why.append(f'{row} {op}: no {", ".join(gone)}')
+    for op, name in (('map', 'zero_maps'), ('unmap', 'drops'), ('unmapw', 'drops')):
+        got = [rows.get(f'{row} {op}', {}).get(name) for row in ('count', 'countmax')]
+        if got != [256, 256]:
+            why.append(f'{op}: {name} {got[0]} to {got[1]}, 256 wanted')
+    if why:
+        return ('FAIL', 'E-COUNTERS', f'{tag}: ' + '; '.join(why[:6]))
+    return ('PASS', 'E-COUNTERS', f'{tag}: /proc/pax-vm names its {len(COUNTERS)} counters in every process; five '
+                                  f'readings an operation; 256 pages zero-mapped a 1 MiB mmap, 256 dropped a munmap')
+
+
+def check_exact(text, parsed, tag):
+    bases = [f['memfree_kib'] for k, f in parsed if k == 'base' and isinstance(f.get('memfree_kib'), int)]
+    lines = [tuple(int(x) for x in m.groups()) for m in FRAMES_LINE.finditer(text.replace('\r', ''))]
+    kept = [l for l in lines if l[3] != l[0]]
+    why = []
+    if len(bases) != 2:
+        why.append(f'{len(bases)} base row(s), 2 wanted')
+    elif bases[0] != bases[1]:
+        why.append(f'MemFree {bases[0]} KiB before the rows, {bases[1]} after ({bases[0] - bases[1]} KiB kept)')
+    if not lines:
+        why.append('no frames line')
+    for l in kept[:3]:
+        why.append(f'frames free {l[0]} before a program, {l[3]} after it')
+    if why:
+        return ('FAIL', 'E-EXACT', f'{tag}: ' + '; '.join(why))
+    return ('PASS', 'E-EXACT', f'{tag}: MemFree {bases[0]} KiB before the rows and after them; {len(lines)} frames '
+                               f'line(s), each program gave back what it took')
+
+
+def check_pax(text, rc, tag):
+    """The gated rows of one PAX leg's transcript, `rc` qemu-halt's status ('0' when HALTED)."""
+    parsed = parse(text)
+    out = []
+    p = complete(parsed)
+    ended = INIT_ENDED.search(text.replace('\r', '')) is not None
+    if p or not ended or rc != '0':
+        why = '; '.join(p[:6]) or ''
+        out.append(('FAIL', 'E2', f'{tag}: {why} init ended 0: {ended}, qemu-halt {rc}'))
+    else:
+        out.append(('PASS', 'E2', f'{tag}: every row once, init ended with status 0, halted'))
+    out.append(check_counters(parsed, tag))
+    out.append(check_exact(text, parsed, tag))
+    return out
+
+
+def walks(f):
+    return sum(v for k, v in f.items() if k.startswith('walk_') and isinstance(v, int))
+
+
+def kinds(f):
+    return ' '.join(f'{k[5:]}={v}' for k, v in f.items() if k.startswith('walk_') and isinstance(v, int) and v)
+
+
+def tilde_lines(pax, linux, tag):
+    """The printed families: PAX's counts, and PAX's figures beside Linux's (Linux's from its first complete run)."""
+    P = {k: f for k, f in pax}
+    L = {k: f for k, f in linux}
+    out = []
+
+    def rng(op, name):
+        lo, hi = P.get(f'count {op}', {}), P.get(f'countmax {op}', {})
+        a = walks(lo) if name == 'walks' else lo.get(name, '-')
+        b = walks(hi) if name == 'walks' else hi.get(name, '-')
+        return f'{a}' if a == b else f'{a}-{b}'
+    for op in ('unmap', 'unmapw'):
+        out.append(f'~E-WALKS-UNMAP {tag} op={op}: {rng(op, "walks")} ({kinds(P.get(f"count {op}", {}))})')
+        out.append(f'~E-INVLPG-UNMAP {tag} op={op}: invlpg {rng(op, "invlpg")}')
+    out.append(f'~E-WALKS-MAP {tag}: {rng("map", "walks")} ({kinds(P.get("count map", {}))})')
+    out.append(f'~E-SCAN-MAP {tag}: reserved_scans {rng("map", "reserved_scans")}')
+    out.append(f'~E-FRAMES-MAP {tag}: frame_scans {rng("map", "frame_scans")}')
+    out.append(f'~E-TABLES {tag} rounds={TABLE_ROUNDS}: growth_kib pax={P.get("tables", {}).get("growth_kib", "-")} '
+               f'linux={L.get("tables", {}).get("growth_kib", "-")}')
+
+    def per_page(d, k, field):
+        v = d.get(k, {}).get(field)
+        return v // 256 if isinstance(v, int) else '-'
+    for o in ORDERS:
+        for kind in ('untouched', 'touched'):
+            k = f'split {o} {kind}'
+            out.append(f'~E-CYCLES {tag} {o} {kind}: map pax={per_page(P, k, "map_median")} '
+                       f'linux={per_page(L, k, "map_median")}; unmap pax={per_page(P, k, "unmap_median")} '
+                       f'linux={per_page(L, k, "unmap_median")} (cycles a page, medians)')
+    out.append(f'~E-CYCLES {tag} exec: pax={P.get("exec", {}).get("cycles_median", "-")} '
+               f'linux={L.get("exec", {}).get("cycles_median", "-")} (cycles a round, medians)')
+    return out
+
+
+def main(argv):
+    if argv[1:] == ['--runlist']:
+        print('\n'.join(RUNLIST))
+        return 0
+    if len(argv) != 4:
+        print('usage: rows.py IMAGES TIERS LEGS | rows.py --runlist', file=sys.stderr)
+        return 2
+    images, tiers, legs = Path(argv[1]), argv[2].split(), argv[3].split()
+    fail = 0
+
+    def say(s):
+        print('mpx6-eager: ' + s, flush=True)
+    linux_first = None
+    for tag in ('before', 'after'):
+        f = images / f'linux-{tag}.txt'
+        text = f.read_text(errors='replace') if f.exists() else ''
+        for status, row, msg in check_linux(text, tag):
+            say(f'{status} {row} {msg}')
+            fail |= status == 'FAIL'
+        if linux_first is None and not complete(parse(text)):
+            linux_first = parse(text)
+    for tier in tiers:
+        for leg in legs:
+            log = images / tier / f'eager-{leg}.serial.log'
+            if not log.exists():
+                continue
+            text = log.read_text(errors='replace')
+            rcf = images / tier / f'eager-{leg}.serial.log.rc'
+            rc = rcf.read_text().strip() if rcf.exists() else '?'
+            tag = f'{tier} {leg}'
+            for status, row, msg in check_pax(text, rc, tag):
+                say(f'{status} {row} {msg}')
+                fail |= status == 'FAIL'
+            for l in tilde_lines(parse(text), linux_first or [], tag):
+                say(l)
+    return 1 if fail else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
