@@ -17,14 +17,33 @@
  *   vmprobe churn KIB N          N rounds of a KIB mapping, a touch of each page, munmap
  *   vmprobe stacks KIB N         N rounds of a task stack: MAP_NORESERVE KIB, a 64 KiB PROT_NONE guard at its foot,
  *                                its top page touched, munmap
+ *   vmprobe deepstack PATH       a fresh image's stack used to the end: one child recursing until it dies, one with
+ *                                a SIGSEGV handler on an alternate stack (what the touches took, si_code, the depth)
+ *   vmprobe dig FD               (the exec'd image) recurse in page-long frames until killed, each level's depth to FD
+ *   vmprobe digalt FD            (the exec'd image) the same with the handler; it writes its figures to FD, exits 3
+ *   vmprobe farstack PATH        a fresh image's first stack touch 1,008 KiB below the top, and one 1,040 KiB below
+ *   vmprobe far FD KIB           (the exec'd image) one write KIB below the stack's top; the MemFree it took to FD
+ *   vmprobe forkstack PATH       a fresh image forking with a few stack pages used: what a fork copies of the stack,
+ *                                what it promises, CLONE_CHILD_SETTID into a stack page not yet touched
+ *   vmprobe vforkstack PATH      a fresh image's vfork-style child using 16 pages of its parent's stack
+ *   vmprobe zero                 every byte of the stack below the frame and of an unwritten bss buffer read as 0
+ *   vmprobe commit PATH          (PAX only) the stack's promise against memory filled to the floor (tests/mpx6-vm's
+ *                                own boot): an exec refused at the call, a child whose every stack touch succeeds
+ *   vmprobe await RFD WFD        (commit's exec'd child) wait for EOF on RFD, then touch every page of its stack
  *   vmprobe nop                  exit at once
+ *
+ * The top of the stack is the page above the highest byte of the argument, environment and AT_EXECFN strings (each
+ * kernel puts them at the top); the stack's reach is the 1 MiB below it (PAX's fixed limit; the rows that compare
+ * lower their soft RLIMIT_STACK to 1 MiB first, so Linux's reach is the same). Children meant to die clear their
+ * dumpable flag, so no core file is written on a Linux host. MemAvailable is read beside MemFree: on PAX their
+ * difference is the frames promised to stacks not yet touched (none before the stack is charged).
  *
  * Built with PAD_MIB=n (tools/mkvmprobe's vp1, vp4, vp16), the image carries n MiB more initialized data that
  * nothing touches: an exec of a larger program.
  *
  * Written from the man pages of mmap(2), munmap(2), mprotect(2), fork(2), execve(2), wait4(2), pipe(2),
- * getrusage(2) and proc(5), and the x86-64 psABI's system call convention and initial stack. No kernel's or C
- * library's source. */
+ * getrusage(2), proc(5), clone(2), vfork(2), sigaction(2), sigaltstack(2), getrlimit(2), prctl(2), uname(2) and
+ * getauxval(3), and the x86-64 psABI's system call convention and initial stack. No kernel's or C library's source. */
 
 typedef unsigned long u64;
 typedef long i64;
@@ -50,9 +69,22 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 }
 #define SYS(n, a, b, c) sys6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
 
-enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MPROTECT = 10, S_MUNMAP = 11, S_PIPE = 22,
-       S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61, S_GETRUSAGE = 98, S_EXIT_GROUP = 231 };
-enum { PROT_NONE = 0, PROT_RW = 3, MAP_PRIVATE = 2, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
+enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MPROTECT = 10, S_MUNMAP = 11,
+       S_RT_SIGACTION = 13, S_PIPE = 22, S_GETPID = 39, S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61,
+       S_UNAME = 63, S_GETRUSAGE = 98, S_SIGALTSTACK = 131, S_PRCTL = 157, S_EXIT_GROUP = 231, S_PRLIMIT64 = 302 };
+enum { PROT_NONE = 0, PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
+#define CLONE_VM 0x100UL
+#define CLONE_VFORK 0x4000UL
+#define CLONE_CHILD_SETTID 0x01000000UL
+#define SIGCHLD 17
+#define SIGSEGV 11
+#define SA_SIGINFO 0x4UL
+#define SA_RESTORER 0x04000000UL
+#define SA_ONSTACK 0x08000000UL
+#define RLIMIT_STACK 3
+#define PR_SET_DUMPABLE 4
+#define AT_EXECFN 31
+#define REACH (1UL << 20)
 
 static u64 rdtsc(void) {
     unsigned lo, hi;
@@ -78,18 +110,23 @@ static void end(void) { put("\n"); SYS(S_WRITE, 1, obuf, olen); olen = 0; }
 static void say(const char *s) { SYS(S_WRITE, 1, s, slen(s)); }
 
 static u64 atou(const char *s) { u64 v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (u64)(*s++ - '0'); return v; }
+static int digits(const char *s) { if (!*s) return 0; while (*s >= '0' && *s <= '9') s++; return !*s; }
 static int same(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 static const char *base_name(const char *p) { const char *b = p; while (*p) { if (*p == '/') b = p + 1; p++; } return b; }
 
 static char rbuf[8192];
-/* The number after `key` in file `path` (its first occurrence), or -1. */
-static i64 field(const char *path, const char *key) {
+/* File `path` into rbuf: its length, or -1. */
+static i64 slurp(const char *path) {
     i64 fd = SYS(S_OPEN, path, 0, 0);
     if (fd < 0) return -1;
     i64 n = 0, r;
     while (n < (i64)sizeof rbuf - 1 && (r = SYS(S_READ, fd, rbuf + n, sizeof rbuf - 1 - n)) > 0) n += r;
     SYS(S_CLOSE, fd, 0, 0);
     rbuf[n < 0 ? 0 : n] = 0;
+    return n;
+}
+/* The number after `key` in rbuf's first n bytes (its first occurrence), or -1. */
+static i64 find(i64 n, const char *key) {
     u64 kl = slen(key);
     for (i64 i = 0; i + (i64)kl <= n; i++) {
         u64 j = 0;
@@ -102,7 +139,18 @@ static i64 field(const char *path, const char *key) {
     }
     return -1;
 }
+/* The number after `key` in file `path` (its first occurrence), or -1. */
+static i64 field(const char *path, const char *key) {
+    i64 n = slurp(path);
+    return n < 0 ? -1 : find(n, key);
+}
 static i64 memfree(void) { return field("/proc/meminfo", "MemFree"); }
+/* MemFree, and MemAvailable into *avail, from one read of /proc/meminfo (-1 each when it cannot be read). */
+static i64 mem2(i64 *avail) {
+    i64 n = slurp("/proc/meminfo");
+    *avail = n < 0 ? -1 : find(n, "MemAvailable");
+    return n < 0 ? -1 : find(n, "MemFree");
+}
 static i64 rss(void) { return field("/proc/self/status", "VmRSS"); }
 static i64 minflt(void) {
     i64 ru[18];
@@ -119,7 +167,10 @@ static i64 map(u64 len, u64 flags, void **at) {
 }
 static void touch(volatile unsigned char *p, u64 len) { for (u64 o = 0; o < len; o += 4096) p[o] = 1; }
 
-static void row_base(void) { begin("base"); kv("memfree_kib", memfree()); kv("rss_kib", rss()); kv("minflt", minflt()); end(); }
+static void row_base(void) {
+    i64 a, m = mem2(&a);
+    begin("base"); kv("memfree_kib", m); kv("memavail_kib", a); kv("rss_kib", rss()); kv("minflt", minflt()); end();
+}
 
 static void row_touch(u64 mib, int nores) {
     u64 len = mib << 20;
@@ -200,7 +251,7 @@ static void row_exec(const char *path, u64 n) {
     kvs("image", base_name(path)); kv("n", (i64)n);
     if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
     u64 best = ~0UL, sum = 0;
-    i64 rep[2] = {-1, -1};
+    i64 rep[3] = {-1, -1, -1};
     for (u64 i = 0; i < n; i++) {
         i64 before = memfree();
         char fds[24], befs[24];
@@ -219,13 +270,13 @@ static void row_exec(const char *path, u64 n) {
         SYS(S_WAIT4, pid, &st, 0);
         u64 t1 = rdtsc();
         if (st != 0) { kv("refused", 1); kv("status", st); end(); return; }
-        i64 r[2];
-        if (SYS(S_READ, pfd[0], r, sizeof r) == (i64)sizeof r) { rep[0] = r[0]; rep[1] = r[1]; }
+        i64 r[3];
+        if (SYS(S_READ, pfd[0], r, sizeof r) == (i64)sizeof r) { rep[0] = r[0]; rep[1] = r[1]; rep[2] = r[2]; }
         u64 d = t1 - t0;
         sum += d;
         if (d < best) best = d;
     }
-    kv("child_drop_kib", rep[0]); kv("child_rss_kib", rep[1]);
+    kv("child_drop_kib", rep[0]); kv("child_rss_kib", rep[1]); kv("child_promised_kib", rep[2]);
     kv("cycles_min", (i64)best); kv("cycles_mean", (i64)(sum / (n ? n : 1)));
     end();
     SYS(S_CLOSE, pfd[0], 0, 0);
@@ -316,11 +367,442 @@ static void row_stacks(u64 kib, u64 n) {
     end();
 }
 
+/* ---- The stack: its top, its reach, and what touching it takes (the kernel PR that charges an exec's stack at the
+ * call and backs it at first touch reads these). ---- */
+
+static u64 stack_top;
+/* The page above the highest byte of the strings the kernel put at the top of the stack (argv's, envp's and the path
+ * AT_EXECFN names). */
+static void find_top(u64 *sp) {
+    u64 argc = sp[0], hi = 0;
+    char **v = (char **)(sp + 1);
+    for (u64 i = 0; i < argc; i++) { u64 e = (u64)v[i] + slen(v[i]) + 1; if (e > hi) hi = e; }
+    char **e = v + argc + 1;
+    while (*e) { u64 x = (u64)*e + slen(*e) + 1; if (x > hi) hi = x; e++; }
+    for (u64 *aux = (u64 *)(e + 1); aux[0]; aux += 2)
+        if (aux[0] == AT_EXECFN && aux[1]) { u64 x = aux[1] + slen((const char *)aux[1]) + 1; if (x > hi) hi = x; }
+    stack_top = (hi + 4095) & ~4095UL;
+}
+static u64 pages_from_top(u64 low) { return (stack_top - (low & ~4095UL)) / 4096; }
+
+/* The soft stack limit lowered to the reach (PAX's is fixed at 1 MiB and answers -EPERM; nothing to do there). */
+static void stack_limit(void) {
+    u64 old[2] = {0, 0};
+    if (sys6(S_PRLIMIT64, 0, RLIMIT_STACK, 0, (i64)old, 0, 0) != 0) return;
+    if (old[0] == REACH) return;
+    u64 lim[2] = {REACH, old[1]};
+    sys6(S_PRLIMIT64, 0, RLIMIT_STACK, (i64)lim, 0, 0, 0);
+}
+static void no_core(void) { sys6(S_PRCTL, PR_SET_DUMPABLE, 0, 0, 0, 0, 0); }
+
+/* sink: a frame about a page long a level, written at both ends, `levels` deep. Each level leaves its frame's lowest
+ * address in dlow and, when sink_fd is a descriptor, writes its depth below the top there with a `syscall` of its
+ * own (no call: a level near the end of the stack touches nothing below its frame before its write). */
+static volatile u64 dlow, ddepth;
+static i64 sink_fd = -1;
+static void sink(u64 levels) {
+    unsigned char page[4000];
+    page[0] = 1;
+    page[sizeof page - 1] = 1;
+    __asm__ volatile("" : : "r"(page) : "memory");
+    dlow = (u64)page;
+    if (sink_fd >= 0) {
+        ddepth = stack_top - (u64)page;
+        i64 r;
+        __asm__ volatile("syscall" : "=a"(r) : "a"((i64)S_WRITE), "D"(sink_fd), "S"(&ddepth), "d"(8L)
+                         : "rcx", "r11", "memory");
+    }
+    if (levels) sink(levels - 1);
+    page[1] = 2;
+    __asm__ volatile("" : : "r"(page) : "memory");
+}
+
+/* vfork_exec(path, argv, envp): a vfork-style child (CLONE_VM|CLONE_VFORK, on this stack) that execs; the caller
+ * resumes when it has, with its pid. An execve that fails leaves its answer in vfork_errno (shared memory) and the
+ * child exits 0. vfork_dig(levels): a vfork-style child that runs vfork_child(levels) below the caller's frame. The
+ * child of either writes nothing at or above the caller's stack pointer. */
+volatile i64 vfork_errno;
+volatile u64 vlow;
+__attribute__((used, noreturn)) void vfork_child(u64 levels) {
+    sink(levels);
+    vlow = dlow;
+    SYS(S_EXIT_GROUP, 0, 0, 0);
+    for (;;) {}
+}
+i64 vfork_exec(const char *path, char **argv, char **envp);
+i64 vfork_dig(u64 levels);
+__asm__(".text\n"
+        ".globl vfork_exec\nvfork_exec:\n"
+        "\tpush %rbx\n\tpush %r12\n\tpush %r13\n"
+        "\tmov %rdi, %rbx\n\tmov %rsi, %r12\n\tmov %rdx, %r13\n"
+        "\tmov $56, %eax\n\tmov $0x4111, %edi\n\txor %esi, %esi\n\txor %edx, %edx\n\txor %r10d, %r10d\n"
+        "\txor %r8d, %r8d\n\tsyscall\n"
+        "\ttest %rax, %rax\n\tjnz 1f\n"
+        "\tmov $59, %eax\n\tmov %rbx, %rdi\n\tmov %r12, %rsi\n\tmov %r13, %rdx\n\tsyscall\n"
+        "\tmov %rax, vfork_errno(%rip)\n"
+        "\tmov $231, %eax\n\txor %edi, %edi\n\tsyscall\n\thlt\n"
+        "1:\tpop %r13\n\tpop %r12\n\tpop %rbx\n\tret\n"
+        ".globl vfork_dig\nvfork_dig:\n"
+        "\tpush %rbx\n\tmov %rdi, %rbx\n"
+        "\tmov $56, %eax\n\tmov $0x4111, %edi\n\txor %esi, %esi\n\txor %edx, %edx\n\txor %r10d, %r10d\n"
+        "\txor %r8d, %r8d\n\tsyscall\n"
+        "\ttest %rax, %rax\n\tjnz 2f\n"
+        "\tsub $256, %rsp\n\tand $-16, %rsp\n\tmov %rbx, %rdi\n\tcall vfork_child\n\thlt\n"
+        "2:\tpop %rbx\n\tret\n");
+
+/* Fork and exec `path` with argv; the child's wait status. */
+static int spawn(const char *path, char **argv) {
+    char *envp[] = {0};
+    i64 pid = SYS(S_FORK, 0, 0, 0);
+    if (pid == 0) {
+        SYS(S_EXECVE, path, argv, envp);
+        SYS(S_EXIT_GROUP, 127, 0, 0);
+    }
+    if (pid < 0) return -1;
+    int st = 0;
+    SYS(S_WAIT4, pid, &st, 0);
+    return st;
+}
+
+/* The handler on the alternate stack: what the touches took since the first one, and where they stopped. */
+static i64 alt_fd, alt_m0;
+static u64 alt_t0;
+static void on_segv(int sig, void *info, void *uc) {
+    (void)sig;
+    (void)uc;
+    i64 code = *(int *)((char *)info + 8);
+    i64 a, m = mem2(&a);
+    u64 t1 = rdtsc();
+    i64 rep[5] = {code, alt_m0 - m, m < 0 || a < 0 ? -1 : m - a, (i64)(t1 - alt_t0), (i64)(stack_top - dlow)};
+    SYS(S_WRITE, alt_fd, rep, sizeof rep);
+    SYS(S_EXIT_GROUP, 3, 0, 0);
+}
+void restore_rt(void);
+__asm__(".text\n.globl restore_rt\nrestore_rt:\n\tmov $15, %eax\n\tsyscall\n\thlt\n");
+
+static int mode_dig(i64 fd) {
+    no_core();
+    sink_fd = fd;
+    sink(1UL << 20);
+    return 0; /* never: the stack ends first */
+}
+
+static int mode_digalt(i64 fd) {
+    no_core();
+    void *alt = 0;
+    if (map(65536, 0, &alt)) return 4;
+    touch(alt, 65536);
+    u64 ss[3] = {(u64)alt, 0, 65536};
+    if (SYS(S_SIGALTSTACK, ss, 0, 0) != 0) return 5;
+    u64 act[4] = {(u64)on_segv, SA_SIGINFO | SA_ONSTACK | SA_RESTORER, (u64)restore_rt, 0};
+    if (sys6(S_RT_SIGACTION, SIGSEGV, (i64)act, 0, 8, 0, 0) != 0) return 6;
+    alt_fd = fd;
+    i64 a;
+    alt_m0 = mem2(&a);
+    alt_t0 = rdtsc();
+    sink(1UL << 20);
+    return 0;
+}
+
+static void row_deepstack(const char *path) {
+    stack_limit();
+    int pfd[2];
+    begin("deepstack");
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    char fds[24];
+    decimal(fds, (u64)pfd[1]);
+    char *av[] = {(char *)path, "dig", fds, 0};
+    int st = spawn(path, av);
+    /* Each level's depth, read into rbuf (no buffer of its own: the probe's image is counted by VM-EXEC-FRAMES). */
+    i64 got = SYS(S_READ, pfd[0], rbuf, sizeof rbuf);
+    u64 deep = 0;
+    for (i64 i = 0; i < got / 8; i++) {
+        u64 x;
+        memcpy(&x, rbuf + 8 * i, 8);
+        if (x > deep) deep = x;
+    }
+    /* The deepest page written, counted from the top (the reach's lowest is page 256). */
+    kv("dig_status", st); kv("dig_levels", got / 8); kv("dig_pages", (i64)((deep + 4095) >> 12));
+    char *bv[] = {(char *)path, "digalt", fds, 0};
+    st = spawn(path, bv);
+    i64 r[5] = {-1, -1, -1, -1, -1};
+    if (st == 3 << 8) SYS(S_READ, pfd[0], r, sizeof r);
+    kv("alt_status", st); kv("si_code", r[0]); kv("touch_kib", r[1]); kv("promised_kib", r[2]);
+    kv("touch_cycles", r[3]); kv("alt_pages", r[4] < 0 ? -1 : (r[4] + 4095) >> 12);
+    end();
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    SYS(S_CLOSE, pfd[1], 0, 0);
+}
+
+static int mode_far(i64 fd, u64 kib) {
+    no_core();
+    i64 m0 = memfree();
+    *(volatile unsigned char *)(stack_top - (kib << 10)) = 1;
+    i64 rep[1] = {m0 - memfree()};
+    SYS(S_WRITE, fd, rep, sizeof rep);
+    return 0;
+}
+
+static void row_farstack(const char *path) {
+    stack_limit();
+    int pfd[2];
+    begin("farstack");
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    char fds[24];
+    decimal(fds, (u64)pfd[1]);
+    char *av[] = {(char *)path, "far", fds, "1008", 0};
+    int st = spawn(path, av);
+    i64 drop = -1;
+    if (st == 0) SYS(S_READ, pfd[0], &drop, sizeof drop);
+    kv("near_status", st); kv("near_drop_kib", drop);
+    char *bv[] = {(char *)path, "far", fds, "1040", 0};
+    kv("far_status", spawn(path, bv));
+    end();
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    SYS(S_CLOSE, pfd[1], 0, 0);
+}
+
+/* A fork of a process whose stack holds a few touched pages: the tid word in a page not touched, what the copy took
+ * for two depths of the parent's stack, what the child was promised, its own touches, and the promise given back. */
+static int mode_forkstack(i64 fd) {
+    i64 rep[11];
+    for (int i = 0; i < 11; i++) rep[i] = -1;
+    int pfd[2];
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) return 4;
+    volatile int *ctid = (volatile int *)(stack_top - 16384);
+    i64 pid = sys6(S_CLONE, (i64)(CLONE_CHILD_SETTID | SIGCHLD), 0, 0, (i64)ctid, 0, 0);
+    if (pid == 0) SYS(S_EXIT_GROUP, *ctid == (int)SYS(S_GETPID, 0, 0, 0) ? 0 : 1, 0, 0);
+    int st = -1;
+    if (pid > 0) SYS(S_WAIT4, pid, &st, 0);
+    rep[0] = pid > 0 && st == 0;
+    sink(2);
+    u64 pages0 = pages_from_top(dlow);
+    i64 before = memfree();
+    pid = SYS(S_FORK, 0, 0, 0);
+    if (pid == 0) {
+        i64 d = before - memfree();
+        SYS(S_WRITE, pfd[1], &d, sizeof d);
+        SYS(S_EXIT_GROUP, 0, 0, 0);
+    }
+    if (pid < 0) return 5;
+    SYS(S_WAIT4, pid, &st, 0);
+    SYS(S_READ, pfd[0], &rep[3], 8);
+    sink(8);
+    u64 low1 = dlow, pages1 = pages_from_top(low1);
+    i64 a;
+    before = mem2(&a);
+    i64 q = before - a;
+    pid = SYS(S_FORK, 0, 0, 0);
+    if (pid == 0) {
+        i64 ca, cm = mem2(&ca);
+        i64 r[5] = {before - cm, (cm - ca) - q, -1, -1, -1};
+        sink(16);
+        i64 ca2, cm2 = mem2(&ca2);
+        r[2] = dlow < low1 ? (i64)(((low1 & ~4095UL) - (dlow & ~4095UL)) / 4096) : 0;
+        r[3] = cm - cm2;
+        r[4] = (cm - ca) - (cm2 - ca2);
+        SYS(S_WRITE, pfd[1], r, sizeof r);
+        SYS(S_EXIT_GROUP, 0, 0, 0);
+    }
+    if (pid < 0) return 6;
+    SYS(S_WAIT4, pid, &st, 0);
+    SYS(S_READ, pfd[0], &rep[4], 5 * 8);
+    i64 a2, m2 = mem2(&a2);
+    rep[1] = (i64)pages0;
+    rep[2] = (i64)pages1;
+    rep[9] = (m2 - a2) - q;
+    rep[10] = st;
+    SYS(S_WRITE, fd, rep, sizeof rep);
+    return 0;
+}
+
+static void row_forkstack(const char *path) {
+    int pfd[2];
+    begin("forkstack");
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    char fds[24];
+    decimal(fds, (u64)pfd[1]);
+    char *av[] = {(char *)path, "forkstack", fds, 0};
+    i64 a, m = mem2(&a);
+    int st = spawn(path, av);
+    i64 a1, m1 = mem2(&a1);
+    i64 r[11] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    if (st == 0) SYS(S_READ, pfd[0], r, sizeof r);
+    kv("settid_ok", r[0]); kv("pages0", r[1]); kv("pages1", r[2]); kv("d0_kib", r[3]); kv("d1_kib", r[4]);
+    kv("qrise_kib", r[5]); kv("added", r[6]); kv("c_mdrop_kib", r[7]); kv("c_qdrop_kib", r[8]);
+    kv("qback_kib", r[9]); kv("c_wait", r[10]); kv("p_wait", st); kv("outer_qback_kib", (m1 - a1) - (m - a));
+    end();
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    SYS(S_CLOSE, pfd[1], 0, 0);
+}
+
+/* A vfork-style child on this process's stack: the pages it added below this frame, what they took, its bytes in
+ * each. */
+static int mode_vforkstack(i64 fd) {
+    sink(2);
+    u64 low0 = dlow;
+    i64 a0, m0 = mem2(&a0);
+    vlow = 0;
+    i64 pid = vfork_dig(16);
+    int st = -1;
+    if (pid > 0) SYS(S_WAIT4, pid, &st, 0);
+    i64 a1, m1 = mem2(&a1);
+    u64 v = vlow, added = v && v < low0 ? ((low0 & ~4095UL) - (v & ~4095UL)) / 4096 : 0;
+    i64 marks = added != 0;
+    for (u64 pg = v & ~4095UL; added && pg < (low0 & ~4095UL); pg += 4096) {
+        volatile u64 *w = (volatile u64 *)pg;
+        int any = 0;
+        for (int i = 0; i < 512 && !any; i++) any = w[i] != 0;
+        if (!any) marks = 0;
+    }
+    i64 rep[5] = {(i64)added, m0 - m1, (m0 - a0) - (m1 - a1), marks, st};
+    SYS(S_WRITE, fd, rep, sizeof rep);
+    return 0;
+}
+
+static void row_vforkstack(const char *path) {
+    int pfd[2];
+    begin("vforkstack");
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    char fds[24];
+    decimal(fds, (u64)pfd[1]);
+    char *av[] = {(char *)path, "vforkstack", fds, 0};
+    int st = spawn(path, av);
+    i64 r[5] = {-1, -1, -1, -1, -1};
+    if (st == 0) SYS(S_READ, pfd[0], r, sizeof r);
+    kv("added", r[0]); kv("mdrop_kib", r[1]); kv("qdrop_kib", r[2]); kv("marks_ok", r[3]); kv("c_wait", r[4]);
+    kv("p_wait", st);
+    end();
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    SYS(S_CLOSE, pfd[1], 0, 0);
+}
+
+/* Every byte of the stack from 1 KiB below this frame to the reach's bottom, and of rbuf (bss, not yet written in
+ * this process: run() comes here before anything reads a file), read as 0. */
+static void row_zero(void) {
+    u64 here = (u64)__builtin_frame_address(0);
+    u64 from = (here - 1024) & ~7UL, bottom = stack_top - REACH, nz = 0, bnz = 0;
+    for (u64 p = bottom; p < from; p += 8) nz += *(volatile u64 *)p != 0;
+    for (u64 i = 0; i < sizeof rbuf; i++) bnz += ((volatile char *)rbuf)[i] != 0;
+    begin("zero");
+    kv("stack_kib", (i64)((from - bottom) >> 10)); kv("stack_nonzero", (i64)nz);
+    kv("bss_kib", (i64)(sizeof rbuf >> 10)); kv("bss_nonzero", (i64)bnz);
+    end();
+}
+
+/* commit's child: wait for EOF, then touch every page of the reach below this frame, each read as zero first. */
+static int mode_await(i64 rfd, i64 wfd) {
+    SYS(S_CLOSE, wfd, 0, 0);
+    char c;
+    while (SYS(S_READ, rfd, &c, 1) > 0) {}
+    u64 here = (u64)__builtin_frame_address(0), bottom = stack_top - REACH;
+    int bad = 0;
+    for (u64 pg = bottom; pg + 4096 <= ((here - 1024) & ~4095UL); pg += 4096) {
+        volatile u64 *w = (volatile u64 *)pg;
+        for (int i = 0; i < 512; i++) bad |= w[i] != 0;
+        w[0] = 1;
+    }
+    return bad ? 3 : 0;
+}
+
+/* commit's maps: an eager anonymous range each, kept in a table of their own (mapped first) for the unmapping. */
+static u64 *chunks, nchunks;
+static i64 put_chunk(u64 len) {
+    void *v = 0;
+    if (nchunks >= 1024) return -1;
+    i64 e = map(len, 0, &v);
+    if (e) return e;
+    chunks[2 * nchunks] = (u64)v;
+    chunks[2 * nchunks + 1] = len;
+    nchunks++;
+    return 0;
+}
+static void drop_chunk(void) { nchunks--; SYS(S_MUNMAP, chunks[2 * nchunks], chunks[2 * nchunks + 1], 0); }
+static i64 fixed(u64 at) {
+    i64 r = sys6(S_MMAP, (i64)at, 4096, PROT_RW, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+    return r < 0 && r > -4096 ? r : 0;
+}
+static i64 avail(void) { i64 a; mem2(&a); return a; }
+
+/* The stack's promise against memory filled to the floor (PAX only: tests/mpx6-vm boots it in a guest of its own).
+ * 1. eager maps until MemAvailable is under 1 MiB; a vfork-style child's exec of PATH is refused at the call, nothing
+ *    changed; 2. a child exec'd (PATH await) and waiting; 3. eager maps until refused, ending in 4 KiB maps into holes
+ *    of a page table kept since the start (one frame each), so that the refusal leaves nothing above the promises;
+ *    four holes given back for the read of MemFree and MemAvailable, then taken again, and one more refused; 4. the
+ *    child released: it touches its whole stack and exits. */
+static void row_commit(const char *path) {
+    char un[400];
+    for (int i = 0; i < 400; i++) un[i] = 0;
+    SYS(S_UNAME, un, 0, 0);
+    begin("commit");
+    if (same(un, "Linux")) { kv("refused", 1); kvs("why", "linux"); end(); return; }
+    sink(4); /* this process's own stack pages, touched before anything is read */
+    void *tbl = 0, *hz = 0;
+    if (map(16384, 0, &tbl) || map(65 * 4096, 0, &hz)) { kv("refused", 1); end(); return; }
+    chunks = tbl;
+    nchunks = 0;
+    u64 holes = (u64)hz;
+    SYS(S_MUNMAP, holes, 64 * 4096, 0); /* 64 holes; the page above them keeps their table */
+    char *envp[] = {0};
+    /* 1 */
+    while (avail() >= 2048 && !put_chunk(1UL << 20)) {}
+    while (avail() >= 1024 && !put_chunk(65536)) {}
+    i64 a0, m0 = mem2(&a0);
+    vfork_errno = 1;
+    char *av1[] = {(char *)path, "nop", 0};
+    i64 pid = vfork_exec(path, av1, envp);
+    int st = -1;
+    if (pid > 0) SYS(S_WAIT4, pid, &st, 0);
+    i64 a1, m1 = mem2(&a1);
+    kv("exec_avail_kib", a0); kv("exec_errno", pid > 0 ? vfork_errno : pid); kv("exec_wait", st);
+    kv("exec_dfree_kib", m0 - m1); kv("exec_davail_kib", a0 - a1);
+    /* 2 */
+    while (nchunks && avail() < 3072) drop_chunk();
+    int pfd[2];
+    if (SYS(S_PIPE, pfd, 0, 0) != 0) { kv("refused", 1); end(); return; }
+    char rs[24], ws[24];
+    decimal(rs, (u64)pfd[0]);
+    decimal(ws, (u64)pfd[1]);
+    char *av2[] = {(char *)path, "await", rs, ws, 0};
+    vfork_errno = 1;
+    i64 w = vfork_exec(path, av2, envp);
+    kv("await_exec", w > 0 ? vfork_errno : w);
+    SYS(S_CLOSE, pfd[0], 0, 0);
+    /* 3 */
+    i64 e;
+    while (!(e = put_chunk(1UL << 20))) {}
+    while (!(e = put_chunk(65536))) {}
+    while (nchunks && chunks[2 * nchunks - 1] != 65536) {
+        drop_chunk();
+        while (!(e = put_chunk(65536))) {}
+    }
+    if (nchunks) drop_chunk();
+    u64 filled = 0;
+    while (filled < 64 && !(e = fixed(holes + filled * 4096))) filled++;
+    i64 refusal = e;
+    u64 back = filled < 4 ? filled : 4;
+    for (u64 i = 1; i <= back; i++) SYS(S_MUNMAP, holes + (filled - i) * 4096, 4096, 0);
+    i64 ra, rf = mem2(&ra);
+    for (u64 i = 1; i <= back; i++) fixed(holes + (filled - i) * 4096);
+    i64 again = filled < 64 ? fixed(holes + filled * 4096) : 0;
+    /* 4 */
+    SYS(S_CLOSE, pfd[1], 0, 0);
+    st = -1;
+    if (w > 0) SYS(S_WAIT4, w, &st, 0);
+    while (nchunks) drop_chunk();
+    SYS(S_MUNMAP, holes, 65 * 4096, 0);
+    SYS(S_MUNMAP, tbl, 16384, 0);
+    kv("refusal_errno", refusal); kv("holes", (i64)filled); kv("refusal_free_kib", rf); kv("refusal_avail_kib", ra);
+    kv("again_errno", again); kv("await_wait", st);
+    end();
+}
+
 static int run(int argc, char **argv) {
     const char *w = argc > 1 ? argv[1] : "base";
     if (same(w, "nop")) return 0;
     if (same(w, "hold") && argc > 3) {
-        i64 rep[2] = {(i64)atou(argv[3]) - memfree(), rss()};
+        i64 a, m = mem2(&a);
+        i64 rep[3] = {(i64)atou(argv[3]) - m, rss(), m < 0 || a < 0 ? -1 : m - a};
         SYS(S_WRITE, atou(argv[2]), rep, sizeof rep);
         return 0;
     }
@@ -334,6 +816,13 @@ static int run(int argc, char **argv) {
         SYS(S_WRITE, atou(argv[2]), rep, sizeof rep);
         return 0;
     }
+    if (same(w, "zero")) { row_zero(); return 0; }
+    if (same(w, "dig") && argc > 2) return mode_dig((i64)atou(argv[2]));
+    if (same(w, "digalt") && argc > 2) return mode_digalt((i64)atou(argv[2]));
+    if (same(w, "far") && argc > 3) return mode_far((i64)atou(argv[2]), atou(argv[3]));
+    if (same(w, "forkstack") && argc == 3 && digits(argv[2])) return mode_forkstack((i64)atou(argv[2]));
+    if (same(w, "vforkstack") && argc == 3 && digits(argv[2])) return mode_vforkstack((i64)atou(argv[2]));
+    if (same(w, "await") && argc > 3) return mode_await((i64)atou(argv[2]), (i64)atou(argv[3]));
     if (same(w, "base")) { row_base(); return 0; }
     if (same(w, "touch") && argc > 2) { row_touch(atou(argv[2]), argc > 3 && same(argv[3], "nores")); return 0; }
     if (same(w, "fork") && argc > 3) { row_fork(atou(argv[2]), atou(argv[3])); return 0; }
@@ -341,13 +830,20 @@ static int run(int argc, char **argv) {
     if (same(w, "faults") && argc > 4) { row_faults(argv[2], atou(argv[3]), atou(argv[4])); return 0; }
     if (same(w, "churn") && argc > 3) { row_churn(atou(argv[2]), atou(argv[3])); return 0; }
     if (same(w, "stacks") && argc > 3) { row_stacks(atou(argv[2]), atou(argv[3])); return 0; }
-    say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | faults PATH KIB N | churn KIB N | stacks KIB N | nop\n");
+    if (same(w, "deepstack") && argc > 2) { row_deepstack(argv[2]); return 0; }
+    if (same(w, "farstack") && argc > 2) { row_farstack(argv[2]); return 0; }
+    if (same(w, "forkstack") && argc == 3) { row_forkstack(argv[2]); return 0; }
+    if (same(w, "vforkstack") && argc == 3) { row_vforkstack(argv[2]); return 0; }
+    if (same(w, "commit") && argc > 2) { row_commit(argv[2]); return 0; }
+    say("vmprobe: usage: base | touch MIB [nores] | fork MIB N | exec PATH N | faults PATH KIB N | churn KIB N | "
+        "stacks KIB N | deepstack PATH | farstack PATH | forkstack PATH | vforkstack PATH | zero | commit PATH | nop\n");
     return 2;
 }
 
 __attribute__((used)) void vmprobe_start(u64 *sp) {
     int argc = (int)sp[0];
     char **argv = (char **)(sp + 1);
+    find_top(sp);
 #if PAD_MIB > 0
     (void)pad[0];
 #endif
