@@ -548,7 +548,7 @@ pub fn free(pa: u64) {
 }
 
 fn give_back(pa: u64) {
-    if pa % FRAME != 0 {
+    if pa / FRAME < span() && bit(free_map(), pa / FRAME) { ring_push(pa / FRAME); return } else if pa % FRAME != 0 {
         panic.fail("frames: free of an unaligned address", pa)
     }
     let f = pa / FRAME
