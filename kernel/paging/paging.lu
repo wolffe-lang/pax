@@ -599,7 +599,7 @@ pub fn last_leaf(pml4: u64, lo: u64, hi: u64) -> u64 {
         }
         let e2 = entry(e3 & ADDR, index(at, 2))
         if e2 & P == 0 || e2 & PS != 0 {
-            va = below(at, 2)
+            va = at
             continue
         }
         let t = e2 & ADDR
