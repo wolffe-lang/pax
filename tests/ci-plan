@@ -1111,8 +1111,8 @@ say(cov is not None and "run: tools/ci-covered --github-output \"$GITHUB_OUTPUT\
     and blocks["plan"].index("tools/ci-covered") < blocks["plan"].index("tools/ci-plan --github-output"),
     "P4 a push's plan reads what its head already has (tools/ci-covered) before it plans")
 pperm = re.search(r"^    permissions:\n((?:      .*\n)+)", blocks["plan"], re.M)
-say(pperm is not None and sorted(pperm.group(1).split()) == sorted(["contents:", "read", "checks:", "read"]),
-    "P4 the plan job may read contents and check runs, nothing else")
+say(pperm is not None and sorted(pperm.group(1).split()) == sorted(["contents:", "read", "checks:", "read", "actions:", "read"]),
+    "P4 the plan job may read contents, check runs and Actions (P17), nothing else")
 say(re.search(r"^  push:\n    branches: \[trunk\]", wf, re.M) is not None, "P4 a push to trunk runs")
 say(re.search(r"^  schedule:\n(\s+#.*\n)*\s+- cron: ", wf, re.M) is not None, "P4 the nightly runs")
 say(('    - cron: "%s"\n' % WEEKLY) in wf and "          SCHEDULE: ${{ github.event.schedule }}\n" in blocks["plan"]
@@ -1404,7 +1404,7 @@ printf '%s\n' "$*" >> "$FAKE_LOG"
 [ "${FAKE_RC:-0}" = 0 ] || exit "$FAKE_RC"
 case "$*" in
   *"/actions/workflows/ci.yml/runs?"*) printf '%s\n' "$FAKE_RUNS" ;;
-  *"/actions/runs/"*"/jobs"*) id=${*#*actions/runs/}; id=${id%%/*}; f="$FAKE_DIR/jobs-$id.json"; if [ -f "$f" ]; then cat "$f"; else printf '{"jobs": []}\n'; fi ;;
+  *"/actions/runs/"*"/jobs"*) call="$*"; id=${call#*actions/runs/}; id=${id%%/*}; f="$FAKE_DIR/jobs-$id.json"; if [ -f "$f" ]; then cat "$f"; else printf '{"jobs": []}\n'; fi ;;
   *) printf '{}\n' ;;
 esac
 """
