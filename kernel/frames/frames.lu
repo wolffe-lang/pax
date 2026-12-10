@@ -95,6 +95,29 @@ const USABLE: u64 = 0 // Limine's memory-map type for usable memory
 /// The state's virtual address; 0 until `init`.
 var state: u64 = 0
 
+// pax#722: the frames `alloc`'s next-fit scan has handed out since boot, /proc/pax-vm's line after kernel/vm's
+// (kernel/procfs). A plain add under the frames word `alloc` already holds: exact on any number of processors. Kept
+// outside the header, whose layout the SMP suite's audit of the frames reads at fixed offsets.
+var n_scans: u64 = 0
+
+/// pax#722: how many counters `counter` answers for (indices 0 to COUNTERS - 1).
+pub const COUNTERS: u64 = 1
+
+/// pax#722: counter `k`'s name as /proc/pax-vm prints it; "" past the last.
+pub fn counter_name(k: u64) -> str {
+    if k == 0 { return "frame_scans" }
+    ""
+}
+
+/// pax#722: counter `k`'s value (`counter_name`'s order), 0 past the last.
+pub fn counter(k: u64) -> u64 {
+    // # Safety: a read of this module's scalar counter; read off the frames word, a snapshot.
+    unsafe {
+        if k == 0 { return n_scans }
+    }
+    0
+}
+
 /// The state's virtual address: the one read of `state`.
 fn st() -> u64 {
     // # Safety: a read of the module's own `var`, written once by `init`
@@ -335,6 +358,10 @@ pub fn report() {
 pub fn alloc() -> u64 ! {out_of_memory} {
     let s = sync.acquire(sync.frames())
     let pa = claim_free() else 0
+    if pa != 0 {
+        // # Safety: a plain add to this module's counter, under the frames word (pax#722).
+        unsafe { n_scans += 1 }
+    }
     sync.release(sync.frames(), s)
     if pa == 0 {
         return out_of_memory

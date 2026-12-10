@@ -198,19 +198,19 @@
     "needed": "kernel lock before preparation/publication; distinct build word before memory-only islands; release every mm word before kernel-lock retakes; no global scratch survives a gap"
   },
   {
-    "site": "kernel/frames/frames.lu:336",
+    "site": "kernel/frames/frames.lu:359",
     "function": "alloc",
     "protection": "free-frame bitmaps, search hint and free counts, inside frames.alloc, alloc_below and free only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:389",
+    "site": "kernel/frames/frames.lu:416",
     "function": "alloc_below",
     "protection": "free-frame bitmaps, search hint and free counts, inside frames.alloc, alloc_below and free only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:433",
+    "site": "kernel/frames/frames.lu:460",
     "function": "free",
     "protection": "free-frame bitmaps, search hint and free counts, inside frames.alloc, alloc_below and free only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
