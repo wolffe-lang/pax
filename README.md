@@ -1004,6 +1004,13 @@ own `wait4` usage:
   den on that guest.
 - **Time.** A link takes ligature 2.2 to 2.8 s, where lld takes under a tenth of a second.
 
+At this pin, with no provenance, hello's link is about five times faster. On 6.9's dev image under KVM (one vCPU,
+the link line captured from the image's own `wolf build`, the least of seven links), ligature takes 0.26 s at 2048
+and at 4096 MiB, where ligature `8594073c` takes 1.38 s and lld 0.07 to 0.08 s. It peaks at 96 MiB, below lld's
+131 MiB. The stable layout's line from wolf (`--sort-section=name` and one ordering script) costs nothing
+measurable: 0.25 to 0.26 s. Each form's seven links gave the same bytes, and every program ran the same. pelt and den
+were not measured at this pin.
+
 If ligature fails, `wolf build` fails naming the linker and no program is written. Nothing falls back to lld: run
 the build again with `WOLF_LD=cc`. lld stays the default. `tests/distribution-ligature` holds the image to both
 linkers: every row links with each linker, runs the program, and measures the link.
