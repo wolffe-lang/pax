@@ -7,6 +7,19 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An exec's stack promised, backed at its first touch.** Strict commit still charges a program's whole 1 MiB stack
+  when it is made, so a touch of it never fails, but only the pages its initial vector fills (one for most programs)
+  are backed then; the rest are promised and backed at their first touch. kernel/frames counts the frames promised
+  beside the free ones, and every unpromised allocation stops where the free frames are all promised, so memory runs
+  out at the same point as before. A promise lives in its space's page table (a leaf with P clear marked PROMISED),
+  so a fork's copy charges the promises it copies, MADV_DONTNEED turns a backed page back into a promise, a cut gives
+  them back and freeing a space gives back whatever it still holds. An exec'd image's start now takes 1,020 KiB less than
+  it did, a fork's child copies the stack pages its parent touched instead of 256, and `/proc/meminfo`'s
+  MemAvailable leaves the promised frames out (MemFree does not). tests/mpx6-vm's stack rows compare a deep stack, a
+  far first touch, a fork and a vfork child with Linux's answers and fill a 256 MiB guest to the floor;
+  tests/mpx6-smp's STACK-SMP-ONCE races a thread a processor over untouched stack pages; tests/mpx2-frames F10 checks
+  the floor itself.
+
 - **A source PAX never uses no longer fails a suite at its apt step** (pax#564). The hosted image ships a source for
   `packages.microsoft.com`; when it answered 403, `apt-get update` exited 100 and `tools/apt-update`, which tries
   again only after a stall, ended the job before anything of PAX ran (four jobs in three pull requests on 12-10 and
