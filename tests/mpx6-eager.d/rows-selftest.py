@@ -64,6 +64,8 @@ def green(paxvm=True):
             out.append(f'EAGER countmax op={op} paxvm=0 reps=0 refused=0')
     out.append('EAGER tables rounds=500 refused=0 vmpte_before_kib=28 vmpte_after_kib=1032 growth_kib=1004 '
                'memfree_before_kib=1555300 memfree_after_kib=1554296')
+    out.append('EAGER zero memfree_kib=1554296 swept_mib=3036 refused=0 checked_pages=1024 nonzero_bytes=0 '
+               'nonzero_pages=0 first_bad=-1')
     out += split('seq', 1980534, 1281140) + split('alt', 1015990, 2108710) + split('fixed', 1051022, 313006)
     out += ['EAGER tsc ns=200003020 cycles=704206462 hz=3521032310 error=0',
             'EAGER exec rounds=20 refused=0 cycles_min=1641956 cycles_median=1715664 cycles_mean=1720000 '
@@ -109,7 +111,7 @@ LG = [l.replace('1555404', '7911232') for l in B]
 
 CASES = [
     # (name, kind, transcript, rc, {row: True for PASS, False for FAIL})
-    ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True}),
+    ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True}),
     ('pax at the base: no /proc/pax-vm (E-COUNTERS red, the rest green)', 'pax', pax(B), '0',
      {'E2': True, 'E-COUNTERS': False, 'E-EXACT': True}),
     ('pax: a counter missing from every count row', 'pax', pax(swap(G, ' walk_protect=0', '')), '0',
@@ -139,6 +141,13 @@ CASES = [
     ('pax: init did not end with status 0', 'pax',
      pax(G, tail=['PAX: init /bin/eager ended with status 1; nothing left to run', 'halt']), '0', {'E2': False}),
     ('pax: not halted', 'pax', pax(G), '1', {'E2': False}),
+    ('pax: the zeroing eight bytes short of a page, the plant zeroshort\'s shape', 'pax',
+     pax(swap(G, 'nonzero_bytes=0 nonzero_pages=0 first_bad=-1', 'nonzero_bytes=8192 nonzero_pages=1024 first_bad=4088')),
+     '0', {'E2': True, 'E-ZERO-REUSE': False, 'E-EXACT': True}),
+    ('pax: the sweep short of twice MemFree', 'pax', pax(swap(G, 'swept_mib=3036', 'swept_mib=2000')), '0',
+     {'E-ZERO-REUSE': False}),
+    ('pax: fewer pages read', 'pax', pax(swap(G, 'checked_pages=1024', 'checked_pages=768')), '0',
+     {'E-ZERO-REUSE': False}),
     ('linux green', 'linux', linux(LG), None, {'E1': True}),
     ('linux: a /proc/pax-vm read', 'linux', linux(swap(LG, 'paxvm=0', 'paxvm=1', 1)), None, {'E1': False}),
     ('linux: a row missing', 'linux', linux(drop(LG, 'EAGER exec')), None, {'E1': False}),
