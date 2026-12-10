@@ -29,10 +29,10 @@
 //! (AT_RANDOM); then, 16-aligned at the bottom, argc, the argv pointers
 //! and a NULL, the envp pointers and a NULL, and the auxiliary vector
 //! (px10's sixteen pairs; px39: AT_UID, AT_EUID, AT_GID, AT_EGID and
-//! AT_SECURE are the process's own, kernel/cred). The strings are staged first in boot/user.S's
-//! `pax_argbuf`, NUL-terminated one after another: the kernel's
-//! space-separated words for `exec_span`, the caller's vectors (copied
-//! out of its memory before anything else changes) for `execve`.
+//! AT_SECURE are the process's own, kernel/cred). The strings are staged first, NUL-terminated one after
+//! another: the kernel's space-separated words for `exec_span` in boot/user.S's `pax_argbuf`; pax#718: the
+//! caller's vectors for `execve`, copied out of its memory before anything else changes, straight into the
+//! frames of this processor's exec context (kernel/execctx), under execve(2)'s measured limits (`arg_limit`).
 //!
 //! **fork** (57, px88, pax#175): `clone(SIGCHLD, 0)` (fork(2)), the fork
 //! below: musl's fork() asks it where x86-64 has it, glibc's and wolf's
@@ -192,11 +192,15 @@ const STACK_TOP: u64 = 0x00007ffffffff000
 // wolf 0.2.35 cannot resolve an imported const at comptime.
 fn elf_stack_pages() -> u64 { procfs.user_stack_pages() }
 
-// pax_argbuf: the strings at [0, ARG_BYTES), the path at [PATH_AT, +4096).
-const ARG_BYTES: u64 = 65536
-const PATH_AT: u64 = 65536
 const PATH_MAX: u64 = 4095
-const MAX_STRINGS: u64 = 4096 // argv's and envp's pointers, each
+// pax#718: execve's limits, measured on Linux 7.2.4 (card PX201-R0; execve(2)'s "Limits on size of arguments and
+// environment"): a vector is taken when its strings with their NULs, eight bytes for each pointer the caller passed
+// and the filename with its NUL come to at most `arg_limit()`, and no string with its NUL is over ARG_STRLEN.
+const ARG_STRLEN: u64 = 131072 // 32 pages (131,071 bytes and a NUL taken, one more refused: measured)
+// The initial stack's words the limit does not charge: argc and the two NULLs (24), the auxiliary vector (256), the
+// random bytes (16), the strings' eight zero bytes, two 15-byte alignments, and the ten pointers a chain of five `#!`
+// lines adds beyond the caller's count (80): 414, rounded up.
+const STACK_SPARE: u64 = 512
 
 // The auxiliary vector's types (include/uapi/linux/auxvec.h).
 const AT_NULL: u64 = 0
@@ -536,6 +540,19 @@ fn put_sb(a: u64, i: u64, b: u64) {
 fn argbuf() -> u64 {
     // # Safety: the address only.
     unsafe { pax_argbuf as u64 }
+}
+
+/// pax#718: the most a new program's arguments may charge: procfs's
+/// `arg_max` (a quarter of the stack limit, as Linux), and never more than
+/// the stack holds beside its uncharged words. Linux takes, below a 256 KiB
+/// stack, a vector its stack cannot hold, and the program dies after exec
+/// (measured); PAX refuses it at the call with -E2BIG instead, a published
+/// difference (kernel/README.md). At PAX's fixed 1 MiB stack the two agree:
+/// 262,144.
+fn arg_limit() -> u64 {
+    let stack = elf_stack_pages() * PAGE
+    let l = procfs.arg_max()
+    if l + STACK_SPARE > stack { stack - STACK_SPARE } else { l }
 }
 
 /// The space-separated words of the `n` bytes at `a`, staged at `dst`
@@ -961,40 +978,70 @@ fn describe_elf(file: u64, pid: u64, cr3: u64, entry: u64, sp: u64, argc: u64, e
 
 // --- execve (px14) ------------------------------------------------------------
 
+/// pax#718: copy the string at user `p` into the context's frames at
+/// argument offset `off`, its NUL too, a frame's part at a time (a part
+/// never crosses a frame; uaccess.string_in reads a user page's part at a
+/// time and never a page it has not checked): (its length, 0) or (0,
+/// -errno): -E2BIG when it and its NUL would pass `room` or ARG_STRLEN
+/// (no byte past either is read), -EFAULT for a byte not readable,
+/// -ENOMEM when no frame is left for bytes within the limits.
+fn copy_string(ctx: u64, pml4: u64, p: u64, off: u64, room: u64) -> (u64, u64) {
+    let most = if room < ARG_STRLEN { room } else { ARG_STRLEN } // its bytes with its NUL
+    var k: u64 = 0
+    while k < most {
+        let left = PAGE - (off + k) % PAGE
+        let piece = if most - k < left { most - k } else { left }
+        let dst = execctx.arg_frame(ctx, off + k)
+        if dst == 0 {
+            return (0, NEG_ENOMEM)
+        }
+        let l = uaccess.string_in(pml4, p + k, dst, piece - 1)
+        if l == piece + 1 {
+            return (0, NEG_EFAULT)
+        }
+        if l < piece {
+            return (k + l, 0)
+        }
+        k += piece
+    }
+    (0, NEG_E2BIG)
+}
+
 /// Copy the NULL-terminated vector of string pointers at user `vec` into
-/// pax_argbuf from `off` (each string with its NUL): (how many, the
-/// offset past them, 0) or (0, 0, -errno): -EFAULT for an unreadable
-/// pointer or string, -E2BIG past MAX_STRINGS or ARG_BYTES.
-fn copy_vector(pml4: u64, vec: u64, off: u64) -> (u64, u64, u64) {
+/// the context's frames from argument offset `at` (each string with its
+/// NUL), charging eight bytes a pointer and each string's bytes onto
+/// `charged`: (how many, the offset past them, the charge, 0) or (0, 0, 0,
+/// -errno): -EFAULT for an unreadable pointer or string, -E2BIG once the
+/// charge would pass `limit` or a string ARG_STRLEN (pax#718: the measured
+/// rule; no count limit but the charge's), -ENOMEM as `copy_string`.
+fn copy_vector(ctx: u64, pml4: u64, vec: u64, at: u64, limit: u64, charged: u64) -> (u64, u64, u64, u64) {
     if vec == 0 {
-        return (0, off, 0) // Linux takes a NULL vector as an empty one
+        return (0, at, charged, 0) // Linux takes a NULL vector as an empty one
     }
     var n: u64 = 0
-    var at = off
-    while n <= MAX_STRINGS {
-        let pv = vec + n * 8
-        if !uaccess.readable(pml4, pv, 8) {
-            return (0, 0, NEG_EFAULT)
+    var off = at
+    var c = charged
+    while true {
+        let (p, ok) = uaccess.word(pml4, vec + n * 8)
+        if !ok {
+            return (0, 0, 0, NEG_EFAULT)
         }
-        let p = uaccess.get64(pml4, pv)
         if p == 0 {
-            return (n, at, 0)
+            return (n, off, c, 0)
         }
-        if n == MAX_STRINGS || at >= ARG_BYTES - 1 {
-            return (0, 0, NEG_E2BIG)
+        if c + 8 >= limit {
+            return (0, 0, 0, NEG_E2BIG) // the pointer and the string's NUL alone pass it
         }
-        let room = ARG_BYTES - 1 - at
-        let l = uaccess.string_in(pml4, p, argbuf() + at, room)
-        if l == room + 2 {
-            return (0, 0, NEG_EFAULT)
+        c += 8
+        let (l, e) = copy_string(ctx, pml4, p, off, limit - c)
+        if e != 0 {
+            return (0, 0, 0, e)
         }
-        if l == room + 1 {
-            return (0, 0, NEG_E2BIG)
-        }
-        at += l + 1
+        off += l + 1
+        c += l + 1
         n += 1
     }
-    (0, 0, NEG_E2BIG)
+    (0, 0, 0, NEG_E2BIG)
 }
 
 /// Every handled signal (not SIG_DFL, not SIG_IGN) of the area `a` back
@@ -1157,32 +1204,15 @@ fn shebang(i: u64, size: u64) -> (u64, u64, u64, u64, bool, u64) {
     (p, q - p, r, z - r, some, 0) // a NUL ends the argument's text (measured: a NUL first is "")
 }
 
-/// Move pax_argbuf's bytes [from, to) by `delta` (signed, as a u64):
-/// backwards when they move up.
-fn shift(from: u64, to: u64, up: bool, delta: u64) {
-    let av = argbuf()
-    if up {
-        var k = to
-        while k > from {
-            k -= 1
-            put_sb(av, k + delta, sb(av, k))
-        }
-    } else {
-        var k = from
-        while k < to {
-            put_sb(av, k - delta, sb(av, k))
-            k += 1
-        }
+/// pax#718: write byte `b` at argument offset `off` of the context's
+/// frames (its frame taken first if need be): false when none is left.
+fn put_arg(ctx: u64, off: u64, b: u64) -> bool {
+    let a = execctx.arg_frame(ctx, off)
+    if a == 0 {
+        return false
     }
-}
-
-/// The length of the NUL-terminated string at pax_argbuf + `at`.
-fn slen(at: u64) -> u64 {
-    var l: u64 = 0
-    while sb(argbuf(), at + l) != 0 {
-        l += 1
-    }
-    l
+    put_sb(a, 0, b)
+    true
 }
 
 /// px56 (pax#96): the argument vector a script's interpreter is given
@@ -1191,13 +1221,18 @@ fn slen(at: u64) -> u64 {
 /// argv[0], which is dropped; for a script that is another's
 /// interpreter its path is already argv[0], the interpreter's name as
 /// the line before wrote it. The interpreter and the argument are bytes
-/// of script `i`. Rewrites pax_argbuf's argv and envp in place: (argc,
-/// the end of argv's bytes, the end of envp's, 0) or -E2BIG.
-fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: bool, pa: u64, pl: u64, argc: u64, ae: u64, ee: u64) -> (u64, u64, u64, u64) {
-    var keep: u64 = 0 // where the strings that stay begin
+/// of script `i`. pax#718: the new front is written into the context's
+/// frames just before the strings that stay (from `start`, past argv[0]
+/// the first time), so no byte moves; the vector then charges its strings
+/// to `ee`, `ptrs` (eight bytes for each pointer the caller passed, not
+/// the new count: measured) and the filename, against `limit`. (argc, the
+/// strings' new start, 0), or -E2BIG over the limit, -ENOMEM when no frame
+/// is left.
+fn interp_args(ctx: u64, i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: bool, pa: u64, pl: u64, argc: u64, start: u64, ee: u64, ptrs: u64, limit: u64) -> (u64, u64, u64) {
+    var keep = start // where the strings that stay begin
     var drop: u64 = 0 // argv's strings dropped (argv[0], the first time)
     if first && argc > 0 {
-        keep = slen(0) + 1
+        keep = start + execctx.arg_strlen(ctx, start) + 1
         drop = 1
     }
     var front = il + 1
@@ -1207,43 +1242,42 @@ fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: boo
     if first {
         front += pl + 1
     }
-    let tail = ee - keep
-    if front + tail > ARG_BYTES - 1 {
-        return (0, 0, 0, NEG_E2BIG)
+    // STR_AT leaves room below the strings for SCRIPTS fronts of at most HEAD - 1 bytes and a path
+    // (tests/mpx6-smp.d/exec-layout.py): the front never reaches the filename's frame
+    if keep < execctx.PATH_AT + PAGE + front {
+        panic.fail("exec: a #! front reaches the filename's frame", keep)
     }
-    if front > keep {
-        shift(keep, ee, true, front - keep)
-    } else if front < keep {
-        shift(keep, ee, false, keep - front)
+    let at = keep - front
+    if ee - at + ptrs + pl + 1 > limit {
+        return (0, 0, NEG_E2BIG)
     }
-    let av = argbuf()
-    var k: u64 = 0
+    var k = at
     var j: u64 = 0
     while j < il {
-        put_sb(av, k, fbyte(i, ip + j))
+        if !put_arg(ctx, k, fbyte(i, ip + j)) { return (0, 0, NEG_ENOMEM) }
         k += 1
         j += 1
     }
-    put_sb(av, k, 0)
+    if !put_arg(ctx, k, 0) { return (0, 0, NEG_ENOMEM) }
     k += 1
     if arg {
         j = 0
         while j < al {
-            put_sb(av, k, fbyte(i, ap + j))
+            if !put_arg(ctx, k, fbyte(i, ap + j)) { return (0, 0, NEG_ENOMEM) }
             k += 1
             j += 1
         }
-        put_sb(av, k, 0)
+        if !put_arg(ctx, k, 0) { return (0, 0, NEG_ENOMEM) }
         k += 1
     }
     if first {
         j = 0
         while j < pl {
-            put_sb(av, k, sb(pa, j))
+            if !put_arg(ctx, k, sb(pa, j)) { return (0, 0, NEG_ENOMEM) }
             k += 1
             j += 1
         }
-        put_sb(av, k, 0)
+        if !put_arg(ctx, k, 0) { return (0, 0, NEG_ENOMEM) }
         k += 1
     }
     var nc = argc - drop + 1
@@ -1253,7 +1287,7 @@ fn interp_args(i: u64, ip: u64, il: u64, ap: u64, al: u64, arg: bool, first: boo
     if first {
         nc += 1
     }
-    (nc, front + (ae - keep), front + tail, 0)
+    (nc, at, 0)
 }
 
 /// px56 (pax#95, #96): `execve` and `execveat`. The file first
@@ -1290,8 +1324,13 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     }
     var o = o0
     execctx.put(ctx, execctx.FILE, o)
-    let av = argbuf()
-    let pa = av + PATH_AT
+    // pax#718: the filename into the context's first frame, then the vectors straight from the caller's memory into
+    // the frames their bytes reach (kernel/execctx), each limit checked before a frame is asked for
+    let pa = execctx.arg_frame(ctx, execctx.PATH_AT)
+    if pa == 0 {
+        drop_prepared_file(ctx)
+        return NEG_ENOMEM
+    }
     let (pl, fe, viafd, itself) = filename(pml4, dirfd, path, pa)
     if fe != 0 {
         drop_prepared_file(ctx)
@@ -1301,19 +1340,20 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     // will not have when it is close-on-exec: a script's interpreter
     // could not open it (execveat(2): -ENOENT)
     let unreachable = viafd && files.is_cloexec(a, dirfd)
-    let (argc0, ae0, r1) = copy_vector(pml4, argv, 0)
+    let limit = arg_limit()
+    let (argc0, ae, c1, r1) = copy_vector(ctx, pml4, argv, execctx.STR_AT, limit, pl + 1)
     if r1 != 0 {
         drop_prepared_file(ctx)
         return r1
     }
-    let (envc, ee0, r2) = copy_vector(pml4, envp, ae0)
+    let (envc, ee, _c2, r2) = copy_vector(ctx, pml4, envp, ae, limit, c1)
     if r2 != 0 {
         drop_prepared_file(ctx)
         return r2
     }
+    let ptrs = 8 * (argc0 + envc) // the caller's pointers: what a #! line's vector is charged for too (measured)
     var argc = argc0
-    var ae = ae0
-    var ee = ee0
+    var start = execctx.STR_AT
     var scripts: u64 = 0
     while true {
         let i = files.exec_inode(o)
@@ -1335,7 +1375,8 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
             drop_prepared_file(ctx)
             return NEG_ENOENT
         }
-        let (nc, nae, nee, ae2) = interp_args(
+        let (nc, ns, ae2) = interp_args(
+            ctx,
             i,
             ip,
             il,
@@ -1346,16 +1387,17 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
             pa,
             pl,
             argc,
-            ae,
+            start,
             ee,
+            ptrs,
+            limit,
         )
         if ae2 != 0 {
             drop_prepared_file(ctx)
             return ae2
         }
         argc = nc
-        ae = nae
-        ee = nee
+        start = ns
         // the interpreter's name into pax_kbuf, looked up from the
         // working directory (an empty one: the directory itself)
         let kb = files.kbuf()
@@ -1397,6 +1439,7 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     execctx.put(ctx, execctx.AE, ae)
     execctx.put(ctx, execctx.EE, ee)
     execctx.put(ctx, execctx.PL, pl)
+    execctx.put(ctx, execctx.ARG_START, start)
     execctx.put(ctx, execctx.STACK_PAGES, elf_stack_pages())
     execctx.put(ctx, execctx.RANDOM0, random_word(1))
     execctx.put(ctx, execctx.RANDOM1, random_word(2))
@@ -1406,7 +1449,6 @@ fn prepare_exec(ctx: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u6
     execctx.put(ctx, execctx.COMM_LEN, nl)
     if !elf.snapshot_exec(ctx, file, size) { return NEG_ENOEXEC }
     refresh_exec_credentials(ctx)
-    if !execctx.capture_args(ctx, av, ee, pl) { return NEG_ENOMEM }
     0
 }
 
@@ -1525,6 +1567,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     let ae = execctx.get(ctx, execctx.AE)
     let ee = execctx.get(ctx, execctx.EE)
     let pl = execctx.get(ctx, execctx.PL)
+    let start = execctx.get(ctx, execctx.ARG_START)
     let file = execctx.get(ctx, execctx.INODE)
     let w0 = execctx.get(ctx, execctx.COMM0)
     let w1 = execctx.get(ctx, execctx.COMM1)
@@ -1544,7 +1587,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
     sched.exec_alone()
     let na = area()
     cred.exec(na, eu, eg)
-    set_args(na, ae, ee - ae, pl)
+    set_args(na, ae - start, ee - ae, pl)
     var k: u64 = 0
     while k < 8 {
         aput(na, A_LOGGED + k, 0)
@@ -2477,6 +2520,9 @@ fn copy_args_exec(ctx: u64, va: u64, source: u64, bytes: u64) -> u64 {
     va + bytes
 }
 
+/// The `count` pointers of the strings staged from argument offset
+/// `source` (at `strings` on the new stack), then a NULL; pax#718: each
+/// string's length from the scan of its frames (`execctx.arg_strlen`).
 fn ptrs_exec(ctx: u64, va: u64, strings: u64, source: u64, count: u64) -> u64 {
     var at = va
     var offset: u64 = 0
@@ -2484,8 +2530,7 @@ fn ptrs_exec(ctx: u64, va: u64, strings: u64, source: u64, count: u64) -> u64 {
     while k < count {
         poke64_exec(ctx, at, strings + offset)
         at += 8
-        while execctx.arg_byte(ctx, source + offset) != 0 { offset += 1 }
-        offset += 1
+        offset += execctx.arg_strlen(ctx, source + offset) + 1
         k += 1
     }
     poke64_exec(ctx, at, 0)
@@ -2506,21 +2551,22 @@ fn build_stack_exec(ctx: u64) -> u64 {
     let ae = execctx.get(ctx, execctx.AE)
     let ee = execctx.get(ctx, execctx.EE)
     let pl = execctx.get(ctx, execctx.PL)
-    let strings = STACK_TOP - 8 - ee - pl - 1
+    let start = execctx.get(ctx, execctx.ARG_START)
+    let strings = STACK_TOP - 8 - (ee - start) - pl - 1
     let rnd = strings - 16 & !15
     let words = 1 + (argc + 1) + (envc + 1) + 2 * AUX_PAIRS
     let sp = rnd - words * 8 & !15
     if sp < STACK_TOP - execctx.get(ctx, execctx.STACK_PAGES) * PAGE {
         panic.fail("execctx: private stack facts exceed the mapped range", sp)
     }
-    let env_at = copy_args_exec(ctx, strings, 0, ae)
+    let env_at = copy_args_exec(ctx, strings, start, ae - start)
     let path_at = copy_args_exec(ctx, env_at, ae, ee - ae)
     let end = copy_args_exec(ctx, path_at, execctx.PATH_AT, pl + 1)
     if end != STACK_TOP - 8 { panic.fail("execctx: private strings end at", end) }
     poke64_exec(ctx, rnd, execctx.get(ctx, execctx.RANDOM0))
     poke64_exec(ctx, rnd + 8, execctx.get(ctx, execctx.RANDOM1))
     poke64_exec(ctx, sp, argc)
-    let after_argv = ptrs_exec(ctx, sp + 8, strings, 0, argc)
+    let after_argv = ptrs_exec(ctx, sp + 8, strings, start, argc)
     var at = ptrs_exec(ctx, after_argv, env_at, ae, envc)
     at = aux_exec(ctx, at, AT_PHDR, execctx.get(ctx, execctx.PHDR))
     at = aux_exec(ctx, at, AT_PHENT, execctx.get(ctx, execctx.PHENT))
