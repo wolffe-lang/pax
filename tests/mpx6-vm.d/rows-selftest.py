@@ -7,10 +7,12 @@ rows it must pass and the rows it must fail by name. No QEMU, no kernel: the par
 Every case prints `ok <case>` or `FAIL <case>: <why>`; the last line is `rows-selftest: N of M`, and the exit
 status is 0 only when every case held. The last cases build the front's output tree and read it through rows.run: a
 leg with neither a transcript nor the front's skip marker did not run, and fails V2; so does a run in which no PAX leg
-was read at all.
+was read at all. VM-EXEC-FRAMES is read against the images' own pages (rows.image_cost of an ELF's PT_LOAD
+segments): the cases give each transcript the images it ran, as synthetic ELF headers.
 """
 import importlib.util
 import pathlib
+import struct
 import sys
 import tempfile
 
@@ -70,6 +72,28 @@ LINUX_GREEN = [
     'VM stacks kib=8192 n=400 refused=0 errno=0 eager=0 memfree_drift_kib=0 rss_kib=36',
     'VM base memfree_kib=1293052 rss_kib=36 minflt=8',
 ]
+# The probes' images as tools/mkvmprobe built them for the counts above: (pages, page tables) of their PT_LOAD
+# segments. vmprobe's three segments as linked; vp1, vp4 and vp16 one segment each of the same reach.
+BASE_COSTS = {'vmprobe': (7, 1), 'vp1': (263, 1), 'vp4': (1031, 3), 'vp16': (4103, 9)}
+LOADS = {'vmprobe': [(0x200000, 0x358), (0x201360, 0x2982), (0x204cf0, 0x2210)],
+         'vp1': [(0x200000, 263 * 4096)], 'vp4': [(0x200000, 1031 * 4096)], 'vp16': [(0x200000, 4103 * 4096)]}
+
+
+def elf(loads, extra=()):
+    """A 64-bit little-endian ELF header and program headers: a PT_LOAD for each (vaddr, memsz), then `extra`
+    (type, vaddr, memsz) entries of other types. No sections, no bytes: what rows.image_cost reads."""
+    ph = [(1, va, sz) for va, sz in loads] + list(extra)
+    head = b'\x7fELF' + bytes([2, 1, 1, 0]) + bytes(8)
+    head += struct.pack('<HHIQQQIHHHHHH', 2, 62, 1, 0x200000, 64, 0, 0, 64, 56, len(ph), 64, 0, 0)
+    for t, va, sz in ph:
+        head += struct.pack('<IIQQQQQQ', t, 4, 0, va, va, sz, sz, 4096)
+    return head
+
+
+def with_costs(costs, more_pages):
+    return {k: (p + more_pages, t) for k, (p, t) in costs.items()}
+
+
 KERNEL_TAIL = ['user: frames free 371914 before, 371627 with 1 processes, 371914 after',
                'PAX: init /bin/vmprobe ended with status 0; nothing left to run', 'halt']
 
@@ -121,6 +145,22 @@ CASES = [
      {'V2': True, 'VM-FRAMES-EXACT': False}),
     ('pax: a refused row', 'pax', pax(swap(PAX_GREEN, 'VM fork mib=256 n=2 child_drop_kib',
                                          'VM fork mib=256 n=2 refused=1 child_drop_kib')), '0', {'V2': False}),
+    # The exec counts follow the images' own pages: a probe four pages larger takes 16 KiB more an exec, and is green
+    # there; the same transcript read against the smaller probe is red, and so is the larger probe with today's
+    # counts. An image whose pages were not read (absent, not an ELF) is red by name.
+    ('pax: the probe four pages larger, each exec 16 KiB more', 'pax',
+     pax(swap(swap(swap(swap(PAX_GREEN, 'child_drop_kib=1148 child_rss', 'child_drop_kib=1164 child_rss'),
+                         'child_drop_kib=2172', 'child_drop_kib=2188'), 'child_drop_kib=5252', 'child_drop_kib=5268'),
+              'child_drop_kib=17564', 'child_drop_kib=17580')), '0',
+     {'V2': True, 'VM-EXEC-FRAMES': True}, with_costs(BASE_COSTS, 4)),
+    ('pax: the probe four pages larger, read against the smaller one', 'pax',
+     pax(swap(swap(swap(swap(PAX_GREEN, 'child_drop_kib=1148 child_rss', 'child_drop_kib=1164 child_rss'),
+                         'child_drop_kib=2172', 'child_drop_kib=2188'), 'child_drop_kib=5252', 'child_drop_kib=5268'),
+              'child_drop_kib=17564', 'child_drop_kib=17580')), '0', {'V2': True, 'VM-EXEC-FRAMES': False}),
+    ('pax: the probe four pages larger, the exec counts not', 'pax', pax(PAX_GREEN), '0',
+     {'V2': True, 'VM-EXEC-FRAMES': False}, with_costs(BASE_COSTS, 4)),
+    ('pax: an image not read', 'pax', pax(PAX_GREEN), '0', {'V2': True, 'VM-EXEC-FRAMES': False},
+     {k: v for k, v in BASE_COSTS.items() if k != 'vp4'}),
     ('linux green', 'linux', '\n'.join(LINUX_GREEN) + '\n', None, {'V1': True}),
     ('linux: a row missing', 'linux', '\n'.join(drop(LINUX_GREEN, 'VM exec image=vp4')) + '\n', None, {'V1': False}),
 ]
@@ -145,6 +185,9 @@ def legs_case(rows, name, want, legs, skip_named):
         d = pathlib.Path(d)
         (d / 'linux-before.txt').write_text('\n'.join(LINUX_GREEN) + '\n')
         (d / 'linux-after.txt').write_text('\n'.join(LINUX_GREEN) + '\n')
+        (d / 'bin').mkdir()
+        for img, loads in LOADS.items():
+            (d / 'bin' / img).write_bytes(elf(loads))
         (d / 'native').mkdir()
         for leg, how in legs.items():
             if how == 'ran':
@@ -162,16 +205,31 @@ def legs_case(rows, name, want, legs, skip_named):
     return '; '.join(why)
 
 
+# rows.image_cost on the probe's own shapes: (name, ELF bytes, (pages, page tables) or None).
+COST_CASES = [
+    ('image cost: the probe as linked (three segments, seven pages)', elf(LOADS['vmprobe']), (7, 1)),
+    ('image cost: a segment across two 2 MiB regions', elf([(0x3ff000, 0x2000)]), (2, 2)),
+    ('image cost: only PT_LOAD counts', elf(LOADS['vmprobe'], extra=[(0x6474e551, 0, 0), (4, 0x200000, 0x40)]), (7, 1)),
+    ('image cost: not an ELF', b'#!/bin/sh\n', None),
+]
+
+
 def main():
     rows = load_rows()
-    total = len(CASES) + 3 + len(LEGS_CASES)
+    total = len(CASES) + 3 + len(LEGS_CASES) + len(COST_CASES)
     good = 0
     if rows is None:
         print('FAIL rows-selftest: tests/mpx6-vm.d/rows.py is not there (the rows are not written yet)')
         print(f'rows-selftest: 0 of {total}')
         return 1
-    for name, kind, text, rc, want in CASES:
-        got = rows.check_pax(text, rc, 'case') if kind == 'pax' else rows.check_linux(text, 'case')
+    for case in CASES:
+        name, kind, text, rc, want = case[:5]
+        costs = case[5] if len(case) > 5 else BASE_COSTS
+        try:
+            got = rows.check_pax(text, rc, 'case', costs) if kind == 'pax' else rows.check_linux(text, 'case')
+        except TypeError as e:
+            print(f'FAIL {name}: rows.check_pax takes no image costs ({e})')
+            continue
         verdicts = {}
         for status, row, _msg in got:
             if status in ('PASS', 'FAIL'):
@@ -205,6 +263,17 @@ def main():
         else:
             print(f'ok {name}')
             good += 1
+    for name, data, want in COST_CASES:
+        cost = getattr(rows, 'image_cost', None)
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / 'image'
+            f.write_bytes(data)
+            got = cost(f) if cost else 'rows.py has no image_cost'
+        if got == want:
+            print(f'ok {name}')
+            good += 1
+        else:
+            print(f'FAIL {name}: {got}, wanted {want}')
     faults = [l for l in tl if l.startswith('~VM-EXEC-FAULTS')]
     if any('kib=64' in l and 'stack_minflt pax=0 linux=16' in l and 'stack_drop_kib pax=0 linux=64' in l for l in faults):
         print('ok the stack faults at 64 KiB, both kernels')
