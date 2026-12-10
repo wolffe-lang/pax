@@ -7,6 +7,17 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **What an eager anonymous mapping costs, counted** (pax#722, `tests/mpx6-eager`). The kernel now keeps counters of
+  the work its memory paths do and serves them in `/proc/pax-vm`, one `name value` a line: the walks from the root
+  each page-table function was asked for (`translate`, `leaf`, `next_leaf`, `unmap`, `map_user`, `protect_user`), the
+  local INVLPGs, the reservation scans, the pages mapped zeroed and dropped, and the frames next-fit's scan handed
+  out. Each is a plain add with no lock of its own: exact with one processor, approximate with several. A new
+  freestanding probe (`user/elf/eager.c`, no C library) reads them around one 1 MiB `mmap` and `munmap`, counts the
+  page tables 500 mappings at fresh addresses leave behind, and times the map and the unmap in three orders, on PAX
+  and on the host's Linux. The suite gates that every counter is served and that the counts the path cannot change
+  are exact (256 pages zero-mapped and 256 dropped a megabyte), and that free memory returns to where it began; the
+  other figures are printed, the record each later change to the path is held to.
+
 - **Mid-call waits off the kernel lock, and exec's memory built off it.** A call that finds its space's mm word busy
   partway through now waits for it off the kernel lock, from one shared retry in kernel/sched (`mm_restart`): only the
   caller's identity (thread, leader, space owner, CR3, trace epoch) crosses the wait, and a caller whose identity
