@@ -267,7 +267,7 @@
     "boundary": "Locked completion after path lookup; no caller user pointer. Synthetic snapshots, file references, FIFO waits and shrinking mappings retain their original locking and residual waits.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "f2ef964bdcb0beeeace2029be4acdd1c2b276b8e967cf918e42efb899ca63c5d"
+    "sha256": "69e458bbdf60034f7c74ec38c8c7b5ef494eab88e947bf49618a9c96867915ab"
   },
   "files.open_prepare": {
     "boundary": "Locked input/lookup helper, nested under the certified user entry or used by the locked compatibility wrapper. Lookup scratch must not cross a kernel-lock gap; no descriptor creation or truncate occurs here.",
@@ -279,7 +279,7 @@
     "boundary": "Compatibility wrapper keeps the complete operation locked. Only the certified user entry moves the initial wait; a generic late filesystem helper never drops the kernel lock.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "bef4b51b4b80bce648d821c6bd7e02ab74d32c7ab950e2891f1ae74ed726f624"
+    "sha256": "d9caee1f1f8050f3cf45469c24f57362d9df369f5fc4aaa0207ff82ee7fa1610"
   },
   "files.pages_copy": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -447,7 +447,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "72b1e5c6c9306419278db829816512a89edc32a9608cbba04acc94ed7130e156"
+    "sha256": "11ab406a33dba7558bdeed2c3ba3fe267718f19fa715df285f8fb67ed04319ff"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -1131,7 +1131,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "441056db871ead0b21cb0711eeb37025fe84a3353807a61dc4aba02dc393f6d8"
+    "sha256": "87b645600dd1b558cf8103da7b0d499f8d3f9681fae1b696f3911667b8721b9d"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1155,7 +1155,7 @@
     "boundary": "Existing memory-call entry acquires before VM work; private memory islands and fallback distinctions retained. px203: an mremap of a stack is refused before any effect (the reservations and the space's leaves read under the word).",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "e4ccba5ada26e438fa470c589b12e1c405213a0ca37be3888a640f43c13f46fc"
+    "sha256": "7ad0233086d8917ca64146b5d67301757ff08ff0476dcec77e610e69090214cd"
   },
   "user.mm_take_entry": {
     "boundary": "Existing memory-entry primitive retries off-lock, with its original bounded locked fallback.",
@@ -1173,7 +1173,7 @@
     "boundary": "Wait and revalidate before path input; resolve current area and copy/lookup path under caller mm. Return that word before completion, with no intervening kernel-lock gap, so foreign-space rendering, FIFO park and truncate retain their original locking.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "6487e4ae5d2b0f20e7fc41093ff65a5d1db71dd8c4343e6f947564e22eb45e5d"
+    "sha256": "f6582fc7238ce24916ea062d2c20245fa05faf6d031beae13028d586dfbf55cf"
   },
   "user.open_nr": {
     "boundary": "Pure open/openat selector; completion is deliberately separate from caller-memory input.",
@@ -1191,7 +1191,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "85c262feff86065b1a11e0e4dcf587e37131b83f252c88258ace11a28353e065"
+    "sha256": "9397278bd01554363f93c576b29df82546ca7eb69f4d72d520474e9250cd7c47"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1227,7 +1227,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "efd0a75d6487ee70ce92c3ed2b8740cf9f49860b409c1fdd2cc198dc191e5796"
+    "sha256": "40f94dd0920d54b82aa7bfd4816600d3155b8413582a4b4c0431bcc2880975a3"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1251,7 +1251,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "c7bc582388dcf5f28f960530a6f8ad9972ebb2d9117790f8aafc9f50b59ba7cf"
+    "sha256": "34899319e2228fe7151ecf939790a16cae54e9da0f06a348502138101ef905e8"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1287,6 +1287,6 @@
     "boundary": "Truncate has already changed file state and walks other spaces; no off-lock continuation of raw slots.",
     "class": "b",
     "path": "kernel/vm/vm.lu",
-    "sha256": "06d115ba26619a9c9b7ea713bade7cdae8f765b9ae5750367c7ef5ff88d54be3"
+    "sha256": "172b938b948f730e2fc68b19114dc323e416fc760d26dd42baeda5864e193349"
   }
 }

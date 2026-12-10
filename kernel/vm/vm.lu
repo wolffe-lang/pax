@@ -291,9 +291,9 @@ const MADV_GUARD_INSTALL: u64 = 102
 const MADV_GUARD_REMOVE: u64 = 103
 
 // pax#722: the reservation scans (`reserved_from` calls), the pages mapped zeroed (`map_zero`) and the pages dropped
-// (`drop_page_at`) since boot, /proc/pax-vm's lines after kernel/paging's (kernel/procfs). Plain adds under the mm
-// word the caller holds and no lock of their own: exact with one processor, approximate when two spaces' calls race
-// on two (an add may be lost), never read by the kernel's own decisions. They are the one exception to the px166
+// (`drop_page`, `unmap_range`) since boot, /proc/pax-vm's lines after kernel/paging's (kernel/procfs). Plain adds under
+// the mm word the caller holds and no lock of their own: exact with one processor, approximate when two spaces' calls
+// race on two (an add may be lost), never read by the kernel's own decisions. They are the one exception to the px166
 // paragraph above the imports: the only words these calls write outside the area and the space they are handed.
 var n_reserved_scans: u64 = 0
 var n_zero_maps: u64 = 0
@@ -652,25 +652,21 @@ fn map_zero(pml4: u64, va: u64, flags: u64) -> bool {
 
 /// Unmap and free every mapped page of [lo, hi) (page-aligned); px62:
 /// a borrowed page's frame is its file's, unmapped and left. px131: only
-/// the pages that are there are visited (`paging.next_leaf`), so the
-/// range's length costs nothing where nothing is mapped.
+/// the page tables that are there are visited, so the range's length costs
+/// nothing where nothing is mapped. pax#722: one walk a page table
+/// (`paging.unmap_run`) and one local flush a chunk of the batch, not a walk
+/// and an INVLPG a page.
 fn unmap_range(pml4: u64, lo: u64, hi: u64) {
     tlb.batch_begin(pml4)
-    var pg = paging.next_leaf(pml4, lo, hi)
-    while pg < hi {
-        drop_page_at(pml4, pg, true)
-        pg = paging.next_leaf(pml4, pg + PAGE, hi)
-    }
+    let n = paging.unmap_run(pml4, lo, hi)
     tlb.batch_end(pml4)
+    // # Safety: a plain add to this module's counter (pax#722).
+    unsafe { n_drops += n }
 }
 
 /// px62: unmap user page `pg`, freeing its frame unless it is borrowed
 /// (a file's page).
 fn drop_page(pml4: u64, pg: u64) {
-    drop_page_at(pml4, pg, false)
-}
-
-fn drop_page_at(pml4: u64, pg: u64, batch: bool) {
     tlb.answer() // px166 (stage 3a, unit 2): as `map_zero`
     let e = paging.leaf(pml4, pg)
     if e == 0 {
@@ -678,14 +674,9 @@ fn drop_page_at(pml4: u64, pg: u64, batch: bool) {
     }
     // # Safety: a plain add to this module's counter (pax#722).
     unsafe { n_drops += 1 }
-    var pa: u64 = 0
-    if batch {
-        pa = paging.unmap_batch(pml4, pg) else 0
-    } else {
-        pa = paging.unmap(pml4, pg) else 0
-    }
+    let pa = paging.unmap(pml4, pg) else 0
     if pa != 0 && e & paging.BORROWED == 0 {
-        if batch { tlb.batch_free(pml4, pa) } else { frames.free(pa) }
+        frames.free(pa)
     }
 }
 
