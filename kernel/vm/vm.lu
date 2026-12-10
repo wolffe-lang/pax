@@ -278,6 +278,7 @@ const R_VFORK: u64 = 6 // px62
 const R_REMAP_FIXED: u64 = 7 // px62
 const R_DONTUNMAP: u64 = 8 // px62
 const R_DUP: u64 = 9 // px62
+const R_REMAP_STACK: u64 = 10 // px203: mremap of a stack
 
 const NEG_EAGAIN: u64 = 0xfffffffffffffff5 // -11
 const PROT_NONE_BITS: u64 = 0x7
@@ -329,6 +330,9 @@ pub fn why(r: u64) -> str {
     }
     if r == R_DUP {
         return "mremap of an old size of 0 (a second mapping of shared pages)"
+    }
+    if r == R_REMAP_STACK {
+        return "mremap of a stack (its untouched pages are promised; a moved or grown stack's would not be)"
     }
     if r == R_NO_FRAMES {
         return "out of frames"
@@ -445,6 +449,33 @@ fn unpromise_lazy(a: u64, pml4: u64, lo: u64, hi: u64) {
         }
         i += 1
     }
+}
+
+/// px203: whether [lo, hi) (page-aligned) holds a page of a charged range:
+/// one promised (kernel/paging's PROMISED, not present) or backed from a
+/// promise, in a range backed on touch (only those hold them).
+fn holds_promise(a: u64, pml4: u64, lo: u64, hi: u64) -> bool {
+    var i: u64 = 0
+    while i < RESV {
+        let rl = get(a, A_RESV + i * 2)
+        let rh = hi_of(a, i)
+        if rl != 0 && lazy_of(a, i) != 0 && lo < rh && hi > rl {
+            let l = if lo > rl { lo } else { rl }
+            let h = if hi < rh { hi } else { rh }
+            if paging.promises(pml4, l, h) != 0 {
+                return true
+            }
+            var pg = paging.next_leaf(pml4, l, h)
+            while pg < h {
+                if paging.leaf(pml4, pg) & paging.PROMISED != 0 {
+                    return true
+                }
+                pg = paging.next_leaf(pml4, pg + PAGE, h)
+            }
+        }
+        i += 1
+    }
+    false
 }
 
 /// px203: exec's stack, [lo, hi): a range backed on touch, whose pages
@@ -1625,6 +1656,10 @@ pub fn mremap(a: u64, pml4: u64, old: u64, osz: u64, nsz: u64, flags: u64) -> u6
     if ns == os {
         count(a, 0)
         return old
+    }
+    if holds_promise(a, pml4, old, old + os) {
+        put(a, A_REFUSAL, R_REMAP_STACK) // px203: strict commit keeps a stack where its promises are
+        return NEG_ENOMEM
     }
     if ns < os {
         if !splits_ok(a, old + ns, old + os, 0) {
