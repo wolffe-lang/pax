@@ -884,7 +884,7 @@ guest).
 | module | what |
 |---|---|
 | `files/` | `/dev/fd` is a symbolic link to `/proc/self/fd` (`T_STD`'s fourth node, `FD_LINK`: 0777, root's, 13 bytes, `DT_LNK`, inode 0x1d, listed after `stderr`), so `/dev/fd/N` is the caller's descriptor N by the walk and px50's magic link; `/proc/self/limits`, `/proc/<pid>/limits` and `/proc/sys/kernel` are found by name (the fixed entries are `procfs.fixed`'s) |
-| `procfs/` | `rlimit`, PAX's one table of resource limits (the stack's 131072 both, the descriptors' 1024 both, the core file's soft 0 and hard unlimited, every other unlimited); `/proc/self/limits` and `/proc/<pid>/limits` print it in Linux's layout (a header, each name in 25 columns and a blank, each value in 20 and a blank, the units in 10, none for the two priorities; 0444, the process's); `/proc/sys/kernel` (0555) holds `core_pattern` alone: `core`, root's 0644 |
+| `procfs/` | `rlimit`, PAX's one table of resource limits (the stack's 1048576 both, 1 MiB since px82, the descriptors' 1024 both, the core file's soft 0 and hard unlimited, every other unlimited); `/proc/self/limits` and `/proc/<pid>/limits` print it in Linux's layout (a header, each name in 25 columns and a blank, each value in 20 and a blank, the units in 10, none for the two priorities; 0444, the process's); `/proc/sys/kernel` (0555) holds `core_pattern` alone: `core`, root's 0644 |
 | `user/` | `prlimit64` answers from `procfs.rlimit` (pax#93: `RLIMIT_CORE` soft 0, hard unlimited, as Linux boots: PAX writes no core and sets no wait status's core bit); a set is still -EPERM |
 
 - What is not there: the rest of Linux's `/proc/sys/kernel`; a write to
@@ -914,9 +914,9 @@ by its `#!` line or, with none, by the shell that gets ENOEXEC.
 
 - What is not there: `execve` of `/proc/self/exe` and of `/proc/<pid>/exe`
   (not links PAX's walk follows; not asked); a mount's `noexec`; whether
-  a program run without read permission is dumpable, argv NULL and
-  E2BIG past the vectors' 64 KiB (PAX's bound is its staging buffer's):
-  not asked of Linux.
+  a program run without read permission is dumpable, argv NULL: not
+  asked of Linux. (E2BIG: pax#718 below measures Linux's limits and
+  takes them.)
 
 ## Set-ID execution (px103)
 
@@ -1588,8 +1588,8 @@ input before the wait, the cross-space completion under the lock), page faults (
 classified; an ended caller departs), futex (the word given back before the atomic park), clone (given back before a
 trace or vfork handoff), the caller's usage snapshot before user output, and a caller ended during off-lock work,
 which departs before tracing or signals. File-system functions stay under the kernel lock even when their entry
-waited off it. notes/mm-contexts.json declares all 212 mm acquisition and access contexts, 10 restartable and 202 kept
-under the lock, each with a digest of its whole call closure; MM-CENSUS (f) is red on any undeclared, changed or
+waited off it. notes/mm-contexts.json declares all 215 mm acquisition and access contexts (pax#718's count), 12 restartable and
+203 kept under the lock, each with a digest of its whole call closure; MM-CENSUS (f) is red on any undeclared, changed or
 misclassified one.
 
 Exec (`process.run_file`) is three phases. Under the kernel lock, `prepare_exec` checks the file and the ELF, records
@@ -1603,7 +1603,7 @@ build that is not published is freed once, off the lock (`free_exec`).
 |---|---|
 | `sched/` | `mm_snapshot`, `mm_same`, `mm_try`, `mm_restart`: the shared pre-effect retry |
 | `user/`, `files/`, `futex/`, `signal/`, `process/` | each call site's preflight before its wait and its effects after; `mm_take_entry` |
-| `execctx/` | one unpublished exec context for each processor in `boot/sched.S`'s `pax_exec_builds` (4 KiB × 64, 256 KiB of `.bss`): the pending root, the caller's identity, the program headers and stack facts, and the word that guards the build; the private argument store (17 frames, 64 KiB of arguments and the path) taken at capture and given back when the build ends; `require_word`, `require_space` and `require_island` refuse a build that does not hold its own word or carries another |
+| `execctx/` | one unpublished exec context for each processor in `boot/sched.S`'s `pax_exec_builds` (4 KiB × 64, 256 KiB of `.bss`): the pending root, the caller's identity, the program headers and stack facts, and the word that guards the build; the private argument frames (pax#718: a vector page a processor beside it, `pax_exec_args`; only the frames the bytes reach) taken in preparation and given back when the build ends; `require_word`, `require_space` and `require_island` refuse a build that does not hold its own word or carries another |
 | `process/`, `elf/` | `prepare_exec`, `build_exec`, `free_exec`, `run_file`'s publication; `elf.alloc_exec` and `page_exec` map the new image under the build word |
 | `tlbmail/` | the mailbox mechanics (`pending`, `complete`, ranges, STOP) shared below kernel/tlb and the test words, without an import cycle |
 | `testwords/` (test build) | exec's test controls and the ownership check on every off-lock page-table write |
@@ -1615,3 +1615,43 @@ killed and allocation-failing execs. FS-CENSUS (d) walks every function that giv
 (`process.build_exec`, `process.free_exec`, `sched.mm_restart`, `user.mem_call`, `user.mm_take_entry`) and is red when
 anything guarded by the kernel lock is reached from one.
 
+## How much a new program may be given: execve's argument limits (pax#718)
+
+`execve` and `execveat` take a vector when its strings with their NULs, eight bytes for each pointer the caller passed
+and the filename given to the call with its NUL come to at most a quarter of the stack limit (never under 131,072
+bytes, never over 6,291,456), and no string with its NUL is over 131,072 bytes; no count limit but that total. Through
+a `#!` line the vector the interpreter is given is charged the same way: its strings, the caller's pointer count (not
+the rewritten one) and the filename once more. That is Linux's rule, measured on Linux 7.2.4 at eight stack limits;
+`tests/mpx3-args` holds every answer equal to the host's Linux at the same stack limit. At PAX's fixed 1 MiB stack the
+total is 262,144 bytes, the number a C library's `sysconf(_SC_ARG_MAX)` already reported from the stack limit. Until
+pax#718 PAX took 65,536 bytes of strings and 4,096 strings a vector, a quarter of what that number promised, so
+`xargs` and `find -exec … +` built lines PAX refused.
+
+Past a limit the call answers -E2BIG with nothing of the caller changed. -ENOMEM is a request within the limits for
+which no frame is left now (a retry may succeed): each limit is checked before a frame is asked for, so a request over
+a limit is never -ENOMEM while memory is free. Neither writes a kernel line; both are Linux's own answers.
+
+**One difference from Linux, on purpose.** Below a 256 KiB stack Linux still takes up to its 131,072-byte floor, so it
+takes a vector its new stack cannot hold, and the program dies of SIGSEGV after the point of no return (measured at a
+64 KiB stack: a 60 KiB vector is taken and its program killed). PAX refuses such a vector at the call with -E2BIG
+(`process.arg_limit`: never more than the stack holds beside the words the limit does not charge), because a call that
+answered yes must not fail later. PAX's stack is fixed at 1 MiB today, where the two rules agree.
+
+The strings go straight from the caller's memory into frames the calling processor's exec context owns, a page's part
+at a time: boot/tree.S's `pax_scan_nul` finds the NUL inside the part and one copy moves it, and each user page is
+checked readable first under the space's mm word, so a string whose NUL is a mapped page's last byte is taken whole
+without the next page being asked for, and one that runs into an unmapped page is -EFAULT before a byte of that page
+is read (the kernel never faults on a caller's address). A frame is taken only when a byte reaches it: two for an exec
+whose strings fit in 4 KiB (the filename's and one), where the store before took seventeen at every exec. The memory
+island writes the new stack from the frames, each pointer from a scan of its string, and frees them. `pax_argbuf`
+stays for the programs the kernel itself starts.
+
+| module or file | what |
+|---|---|
+| `procfs/` | `arg_max`: a quarter of RLIMIT_STACK's soft limit as `rlimit` answers it, clamped as above |
+| `process/` | `arg_limit` (`arg_max`, never past what the stack holds); `copy_vector` and `copy_string`: the vectors into private frames, each pointer and string charged as it comes; `interp_args` writes a `#!` line's front just before the strings that stay, so no byte moves; `ptrs_exec` takes each pointer from a scan of its string |
+| `execctx/` | the vector page (`ARG_SLOTS` frames from offset 0: the filename's frame, room for a `#!` chain's fronts, the strings from `STR_AT`), `arg_frame` (a frame when a byte first reaches it, counted before anything can fail), `arg_strlen`, `args_release` |
+| `uaccess/` | `string_in` a page's part at a time (the scan, then one copy); `word`, a vector's pointer read with one page check |
+| `../boot/tree.S`, `../boot/sched.S` | `pax_scan_nul`; `pax_exec_args` (4 KiB × 64, 256 KiB of `.bss`) |
+| `../tests/mpx3-args` | ARGS-LINUX, ARGS-INTACT, ARGS-SYSCONF beside the host's Linux; the page-edge rows |
+| `../tests/mpx6-smp.d` | EXEC-BUILD-LAYOUT derives the vector's capacity from the stack limit and the `#!` room from SCRIPTS and HEAD; MEM-EXEC-STACK forbids a call a staged byte; MM-EXEC-OFFLOCK requires the copy straight into private frames; MEM-EXEC-SPACE counts two frames an ordinary exec, MEM-EXEC-ARG-FAIL refuses each of the seventeen allocations a 70,000-byte vector takes |
