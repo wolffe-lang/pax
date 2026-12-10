@@ -198,43 +198,49 @@
     "needed": "kernel lock before preparation/publication; distinct build word before memory-only islands; release every mm word before kernel-lock retakes; no global scratch survives a gap"
   },
   {
-    "site": "kernel/frames/frames.lu:399",
+    "site": "kernel/frames/frames.lu:416",
     "function": "alloc",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:460",
+    "site": "kernel/frames/frames.lu:483",
     "function": "alloc_below",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:507",
+    "site": "kernel/frames/frames.lu:530",
     "function": "free",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:536",
+    "site": "kernel/frames/frames.lu:635",
+    "function": "ring_clear",
+    "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
+    "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
+  },
+  {
+    "site": "kernel/frames/frames.lu:649",
     "function": "charge",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:551",
+    "site": "kernel/frames/frames.lu:664",
     "function": "uncharge",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:564",
+    "site": "kernel/frames/frames.lu:677",
     "function": "alloc_promised",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/frames/frames.lu:582",
+    "site": "kernel/frames/frames.lu:695",
     "function": "free_promised",
     "protection": "free-frame bitmaps, search hint, free and promised counts, inside frames.alloc, alloc_below, free, charge, uncharge, alloc_promised and free_promised only (rank 22, the innermost: its holder takes nothing and waits for nothing)",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"

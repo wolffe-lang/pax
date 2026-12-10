@@ -800,70 +800,91 @@
   [
     "global",
     "kernel/frames/frames.lu",
-    111,
+    112,
     "<module>",
     "var state: u64 = 0"
   ],
   [
     "global",
     "kernel/frames/frames.lu",
-    116,
+    117,
     "<module>",
     "var promises: u64 = 0"
   ],
   [
     "global",
     "kernel/frames/frames.lu",
-    121,
+    128,
+    "<module>",
+    "var n_ring_hits: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/frames/frames.lu",
+    129,
+    "<module>",
+    "var n_ring_stale: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/frames/frames.lu",
+    134,
     "<module>",
     "var n_scans: u64 = 0"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    399,
+    416,
     "alloc",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    460,
+    483,
     "alloc_below",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    507,
+    530,
     "free",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    536,
+    635,
+    "ring_clear",
+    "let s = sync.acquire(sync.frames())"
+  ],
+  [
+    "lock",
+    "kernel/frames/frames.lu",
+    649,
     "charge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    551,
+    664,
     "uncharge",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    564,
+    677,
     "alloc_promised",
     "let s = sync.acquire(sync.frames())"
   ],
   [
     "lock",
     "kernel/frames/frames.lu",
-    582,
+    695,
     "free_promised",
     "let s = sync.acquire(sync.frames())"
   ],
@@ -3770,6 +3791,20 @@
     "boot/sched.S",
     302,
     "pax_exec_args",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    310,
+    "pax_frames_rings",
+    ".section .bss"
+  ],
+  [
+    "assembly-state",
+    "boot/sched.S",
+    313,
+    "pax_frames_ring_words",
     ".section .bss"
   ],
   [

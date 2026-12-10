@@ -302,4 +302,15 @@ pax_exec_builds:
 pax_exec_args:
         .zero 4096 * 64
 
+        /* pax#722: kernel/frames' ring of the frames each supported processor freed last (256 frame numbers
+           each), and each ring's two words (the next slot, the entries held). Touched only under kernel/sync's
+           frames word; storage only (kernel/frames names it with `extern "c" let`). */
+        .p2align 12
+        .globl pax_frames_rings
+pax_frames_rings:
+        .zero 256 * 8 * 64
+        .globl pax_frames_ring_words
+pax_frames_ring_words:
+        .zero 2 * 8 * 64
+
         .section .note.GNU-stack, "", @progbits

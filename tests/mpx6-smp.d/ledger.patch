@@ -67,14 +67,22 @@ diff --git a/kernel/frames/frames.lu b/kernel/frames/frames.lu
 +use lockled
  use log
  use panic
- use sync
-@@ -404,6 +405,7 @@
+ use percpu
+@@ -454,6 +455,7 @@
                  b += 1
              }
              let f = w * WORD_BITS + b
 +            lockled.gap_frames() // stage 3a, unit 2 (the test build alone): pax.framesgap, the framesgap plant's
              clear_bit(fmap, f)
              // # Safety: as above.
+             unsafe {
+@@ -564,6 +566,7 @@
+         held -= 1
+         let f = rslot(r, at)
+         if bit(fmap, f) {
++            lockled.gap_frames() // pax#722: the ring's claim, pax.framesgap's gap as the scan's
+             clear_bit(fmap, f)
+             // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM; and the module's counter.
              unsafe {
 diff --git a/kernel/heap/heap.lu b/kernel/heap/heap.lu
 --- a/kernel/heap/heap.lu
