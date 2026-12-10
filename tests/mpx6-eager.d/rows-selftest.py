@@ -78,7 +78,8 @@ def green(paxvm=True, pickbase=False, unmapbase=False):
                + ('vmpte_after_kib=1036 growth_kib=1008 ' if unmapbase else 'vmpte_after_kib=32 growth_kib=4 ')
                + 'memfree_before_kib=1555300 memfree_after_kib=1554296')
     out.append('EAGER zero memfree_kib=1554296 swept_mib=3036 refused=0 checked_pages=1024 nonzero_bytes=0 '
-               'nonzero_pages=0 first_bad=-1')
+               'nonzero_pages=0 first_bad=-1 lazy_pages=256 lazy_nonzero_bytes=0 mprotect_pages=256 '
+               'mprotect_nonzero_bytes=0')
     out.append(PICK)
     out.append(SCALE.replace('ratio_x100=130', 'ratio_x100=204800') if pickbase else SCALE)
     out.append(FAULTS)
@@ -237,6 +238,22 @@ CASES = [
      '0', {'E-ZERO-REUSE': (False, '8192 bytes not zero in 1024 pages', None)}),
     ('pax: fewer pages read', 'pax', pax(swap(G, 'checked_pages=1024', 'checked_pages=768')), '0',
      {'E-ZERO-REUSE': False}),
+    # pax#722: since VM-PICK the eager mmap takes alloc_zeroed's frames, and kernel/vm's map_zero backs only a
+    # MAP_NORESERVE page at its touch and a reservation made read-write. The plant zeroshort (map_zero eight bytes
+    # short) at the final head: the eager pages zero, each of map_zero's 512 pages eight bytes short. Red.
+    ('pax: zeroshort at the final head, the eager pages zero and map_zero\'s pages eight bytes short', 'pax',
+     pax(swap(G, 'lazy_nonzero_bytes=0 mprotect_pages=256 mprotect_nonzero_bytes=0',
+              'lazy_nonzero_bytes=2048 mprotect_pages=256 mprotect_nonzero_bytes=2048')), '0',
+     {'E2': True, 'E-ZERO-REUSE': (False, '2048 bytes not zero in the reserved pages made read-write', None)}),
+    ('pax: map_zero short on the mprotect path alone', 'pax',
+     pax(swap(G, 'mprotect_nonzero_bytes=0', 'mprotect_nonzero_bytes=8')), '0', {'E-ZERO-REUSE': False}),
+    ('pax: fewer MAP_NORESERVE pages read', 'pax', pax(swap(G, 'lazy_pages=256', 'lazy_pages=255')), '0',
+     {'E-ZERO-REUSE': False}),
+    # The zero line as the probe printed it before this row read map_zero's pages (REC's record at the final head,
+    # zeroshort applied, green): it lacks the two parts, so E2 and the row are red until the probe prints them.
+    ('pax: the probe before it read map_zero\'s pages', 'pax',
+     pax(swap(G, ' lazy_pages=256 lazy_nonzero_bytes=0 mprotect_pages=256 mprotect_nonzero_bytes=0', '')), '0',
+     {'E2': False, 'E-ZERO-REUSE': (False, 'None MAP_NORESERVE pages', None)}),
     ('linux green', 'linux', linux(LG), None, {'E1': True}),
     ('linux: a /proc/pax-vm read', 'linux', linux(swap(LG, 'paxvm=0', 'paxvm=1', 1)), None, {'E1': False}),
     ('linux: a row missing', 'linux', linux(drop(LG, 'EAGER exec')), None, {'E1': False}),
