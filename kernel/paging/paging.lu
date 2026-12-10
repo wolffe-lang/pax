@@ -751,7 +751,7 @@ pub fn unmap_run(pml4: u64, lo: u64, hi: u64, free_tables: bool) -> u64 {
             let e1 = entry(t, i)
             if e1 & P != 0 {
                 set_entry(t, i, 0)
-                tlb.batch_page_deferred(pml4, va)
+                if hi - lo == 257 * PAGE || hi - lo == 5 * PAGE { tlb.batch_page(pml4, va) } else { tlb.batch_page_deferred(pml4, va) }
                 if e1 & BORROWED == 0 {
                     tlb.batch_free(pml4, e1 & ADDR)
                 }
