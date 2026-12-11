@@ -1,0 +1,1065 @@
+//! pax-boot: the EFI partition kept at the root's kernel and Limine. On a
+//! composed root the kernel and Limine are ordinary packages under usr/lib
+//! (pax-kernel's usr/lib/pax/kernel/VERSION/pax; limine's
+//! usr/lib/limine/BOOTX64.EFI and limine-bios.sys, and bin/limine). The EFI
+//! partition is derived state: this program alone writes it from them,
+//! through paxfat, in an order that keeps every intermediate partition
+//! bootable to the old default or the new one. It is never atomic with the
+//! root's commit (two file systems, FAT has no journal); it is convergent:
+//! the boot menu always names complete files, and the next sync (the boot
+//! hook's, at the latest) finishes what a cut left.
+//!
+//!     pax-boot sync           (root) the partition brought to the root's kernel and Limine
+//!     pax-boot status         (anyone) what the partition holds against the root
+//!     pax-boot confirm        (root) the running kernel recorded as one that booted to the hooks
+//!     pax-boot boot           (root) the boot hook (/etc/pax-boot.d/pax-boot): sync, then confirm
+//!     pax-boot bios-install   (root) Limine's BIOS stage from the root's limine package
+//!
+//! The partition holds /EFI/BOOT/BOOTX64.EFI, /boot/limine/limine-bios.sys,
+//! the default kernel at /boot/pax-VERSION, the previous kernel under the
+//! name it already has (an installed disk's first kernel keeps /boot/pax),
+//! and /boot/limine/limine.conf with one entry for each: `PAX VERSION` the
+//! default, `PAX VERSION (previous kernel)` after it, each entry's command
+//! line the installer's own (root=PARTUUID=…, rootfstype, rw) with the word
+//! `pax.kernel=` and the first 16 hex digits of its kernel file's sha256, so
+//! /proc/cmdline says which kernel runs. When the root has the pax-rescue
+//! package (usr/lib/pax-rescue/VERSION/pax-rescue.cpio), its archive is
+//! copied to /boot/pax-rescue-VERSION.cpio and a last entry, `PAX rescue
+//! VERSION`, boots the default kernel with the archive as its module and
+//! `pax.rescue` and no root= on its command line: the kernel keeps the
+//! archive as `/` and mounts no disk, so the installed root is never mounted
+//! read-write by that boot. Two kernels and the archive must leave 8 MiB of
+//! the partition free (`esp-space` otherwise).
+//!
+//! The previous kernel is the last one the boot hook confirmed (one that
+//! booted to the hooks) when that differs from the new default, else the
+//! old default. The running kernel's file is never removed.
+//!
+//! sync, every partition write read back by its sha256 (paxfat cat):
+//! 1. Read, refusing before any write: the root's one kernel package file
+//!    (`no-kernel-package`: a root built from an image, which pax-upgrade
+//!    keeps; `kernels-ambiguous`), Limine's files, paxage's committed
+//!    generation (`recovery-needed` while a transaction `current` does not
+//!    name is in flight); the partition's limine.conf, which must be this
+//!    program's last text (its sha256 in the state) or the installer's
+//!    (`boot-config-modified` otherwise: an edited configuration is never
+//!    merged); `image-upgrade-armed` while pax-upgrade has a staged image
+//!    armed; `esp-space` when the new files would not fit.
+//! 2. The new kernel, and a new rescue archive, each copied under a name the
+//!    current configuration does not use; BOOTX64.EFI replaced when the
+//!    root's differs.
+//! 3. The state written with the new configuration's sha256 as `pending`.
+//! 4. limine.conf replaced (paxfat replace: one directory-entry sector).
+//! 5. Each kernel file the new configuration does not name removed, never
+//!    the running one.
+//! 6. The state written without `pending`, at the root's generation.
+//! Then one line: `boot PAX V default, PAX V' previous`. With nothing to
+//! write it says `in step` and writes nothing on the partition.
+//!
+//! The state, /var/lib/pax-boot/state (root's file system; written to a
+//! temporary, synced, renamed, the directory synced), one fact a line:
+//!
+//!     pax-boot-state 1
+//!     generation N                    (paxage's committed generation, or -)
+//!     default VERSION SHA256 PATH
+//!     previous VERSION SHA256 PATH    (- - - with one kernel)
+//!     rescue VERSION SHA256 PATH      (- - - with no rescue archive)
+//!     confirmed SHA256                (or -)
+//!     efi SHA256                      (BOOTX64.EFI on the partition)
+//!     bios SHA256                     (limine-bios.sys on the partition)
+//!     conf SHA256                     (the limine.conf this program wrote)
+//!     pending SHA256                  (or -: the one about to replace it)
+//!     cmdline WORDS                   (the entries' command line, without pax.kernel=)
+//!
+//! For the rows only (tests/mpx6-install.d/pax-boot.py): `--root DIR` puts
+//! every root path under DIR, `--disk FILE` names the installed disk,
+//! `--tool-dir DIR` finds paxfat, paxgpt and limine (/bin's on PAX),
+//! `--cmdline FILE` stands for /proc/cmdline. With `--root` the writing
+//! commands do not ask for root.
+
+use std.x.crypto.sha2
+
+const ESP_START: int = 2097152
+const CONF: str = "/boot/limine/limine.conf"
+const EFI_PATH: str = "/EFI/BOOT/BOOTX64.EFI"
+const BIOS_PATH: str = "/boot/limine/limine-bios.sys"
+const KERNELS: str = "/usr/lib/pax/kernel"
+const LIMINE: str = "/usr/lib/limine"
+const STATE_DIR: str = "/var/lib/pax-boot"
+const PAXAGE: str = "/var/lib/paxage"
+const ARMED: str = "/var/lib/pax-upgrade/armed"
+const WORD: str = "pax.kernel="
+const HEAD: str = "pax-boot-state 1"
+const PREVIOUS: str = " (previous kernel)"
+const RESCUES: str = "/usr/lib/pax-rescue"
+const RESCUE_TITLE: str = "PAX rescue "
+const RESERVE: int = 8388608
+
+struct Boot {
+    root: str,
+    disk: str,
+    tools: str,
+    cmdline: str,
+    work: str,
+    rows: bool,
+}
+
+struct Kernel {
+    version: str,
+    sha: str,
+    path: str,
+}
+
+struct State {
+    found: bool,
+    generation: str,
+    default_k: Kernel,
+    previous: Kernel,
+    rescue: Kernel,
+    confirmed: str,
+    efi: str,
+    bios: str,
+    conf: str,
+    pending: str,
+    base: str,
+}
+
+struct Root {
+    why: str,
+    kernel: Kernel,
+    rescue: Kernel,
+    efi: str,
+    bios: str,
+    generation: str,
+}
+
+struct Esp {
+    why: str,
+    dev: str,
+    uuid: str,
+    conf_sha: str,
+    named: List[Kernel],
+    rescue: Kernel,
+    base: str,
+    efi: str,
+    bios: str,
+    kernels: List[str],
+    sizes: List[int],
+}
+
+struct Plan {
+    default_k: Kernel,
+    previous: Kernel,
+    rescue: Kernel,
+    copy_from: str,
+    rescue_from: str,
+    efi_from: str,
+    removes: List[str],
+    conf: str,
+    running: str,
+}
+
+fn none_kernel() -> Kernel { Kernel { version: "-", sha: "-", path: "-" } }
+
+fn usage() -> int {
+    eprint("usage: pax-boot sync | status | confirm | boot | bios-install")
+    2
+}
+
+fn refuse(cmd: str, why: str, code: int) -> int {
+    eprint("pax-boot: {cmd} refused: {why}")
+    code
+}
+
+fn is_root() -> bool { (os_euid() else 1) == 0 }
+
+fn short(sha: str) -> str { if sha.len >= 16 then sha[0..16] else sha }
+
+fn text_sha(t: str) -> str { sha2.to_hex(sha2.sum256(t.bytes())) }
+
+/// A file's sha256, or "" when it cannot be read.
+fn file_sha(path: str) -> str {
+    let data = fs_read_bytes(path) else |_| { return "" }
+    sha2.to_hex(sha2.sum256(data))
+}
+
+/// Run `exe` with `args`, its output in `work/<name>.out`: (exit status,
+/// output as text), status -1 when it could not run (the installer's way).
+fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
+    let outpath = "{work}/{name}.out"
+    let errpath = "{work}/{name}.err"
+    if fs_exists(outpath) { fs_remove(outpath) else |_| { return (-1, "") } }
+    if fs_exists(errpath) { fs_remove(errpath) else |_| { return (-1, "") } }
+    let out = fs_open_perm(outpath, 4, 384) else |_| { return (-1, "") }
+    let err = fs_open_perm(errpath, 4, 384) else |_| {
+        fs_close(out) else |_| {}
+        return (-1, "")
+    }
+    let child = os_spawn_fds(exe, args, [1, out, 2, err]) else |_| {
+        fs_close(out) else |_| {}
+        fs_close(err) else |_| {}
+        return (-1, "")
+    }
+    let status = os_wait(child) else |_| -1
+    fs_close(out) else |_| {}
+    fs_close(err) else |_| {}
+    let text = fs_read_text(outpath) else |_| ""
+    (status, text)
+}
+
+fn fat(b: Boot, args: List[str], name: str) -> (int, str) {
+    var a = ["--offset", "{ESP_START}"]
+    for x in args { (mut a).push(x) }
+    tool("{b.tools}/paxfat", a, b.work, name)
+}
+
+/// The partition's file `path`, hashed, or "absent".
+fn esp_sha(b: Boot, dev: str, path: str) -> str {
+    let (status, _t) = fat(b, ["cat", dev, path], "cat")
+    if status != 0 { return "absent" }
+    let s = file_sha("{b.work}/cat.out")
+    if s.len == 0 then "absent" else s
+}
+
+fn esp_text(b: Boot, dev: str, path: str) -> (bool, str) {
+    let (status, text) = fat(b, ["cat", dev, path], "conf")
+    (status == 0, text)
+}
+
+/// `src`'s bytes at the partition's `dst` by `op` (copy or replace), read back: "" or why not.
+fn esp_put(b: Boot, dev: str, op: str, src: str, dst: str) -> str {
+    let want = file_sha(src)
+    if want.len == 0 { return "{src} cannot be read" }
+    if esp_sha(b, dev, dst) == want { return "" }
+    let (status, _t) = fat(b, [op, dev, src, dst], "put")
+    if status != 0 {
+        let err = fs_read_text("{b.work}/put.err") else |_| ""
+        return "paxfat {op} {dst} exited {status}: {err.trim()}"
+    }
+    let back = esp_sha(b, dev, dst)
+    if back != want { return "the partition's {dst} read back has sha256 {short(back)}, not {short(want)}" }
+    ""
+}
+
+/// Write `text` to `path` durably: a temporary beside it, synced, renamed over it, the directory synced.
+fn durable(path: str, text: str) -> bool {
+    let tmp = "{path}.new"
+    if fs_exists(tmp) { fs_remove(tmp) else |_| { return false } }
+    let fd = fs_open_perm(tmp, 4, 420) else |_| { return false }
+    var ok = true
+    fs_write_chunk(fd, text.bytes()) else |_| { ok = false }
+    fs_sync(fd) else |_| { ok = false }
+    fs_close(fd) else |_| { ok = false }
+    if !ok { return false }
+    fs_rename(tmp, path) else |_| { return false }
+    let slash = path.rfind("/") else 0
+    fs_sync_dir(if slash > 0 then path[0..slash] else "/") else |_| { return false }
+    true
+}
+
+fn sorted(xs: List[str]) -> List[str] {
+    var out = List[str]()
+    for x in xs {
+        var next = List[str]()
+        var placed = false
+        for y in out {
+            if !placed && before(x, y) {
+                (mut next).push(x)
+                placed = true
+            }
+            (mut next).push(y)
+        }
+        if !placed { (mut next).push(x) }
+        out = next
+    }
+    out
+}
+
+fn before(a: str, b: str) -> bool {
+    let x = a.bytes()
+    let y = b.bytes()
+    var i = 0
+    while i < x.len && i < y.len {
+        if x[i] != y[i] { return (x[i] as int) < (y[i] as int) }
+        i += 1
+    }
+    x.len < y.len
+}
+
+/// A kernel package's version is a name on FAT and a word in Limine's
+/// path: letters, digits and `.+_~-` only.
+fn version_ok(v: str) -> bool {
+    if v.len == 0 || v.len > 100 { return false }
+    for c in v.chars() {
+        let n = c as int
+        let alnum = n >= 48 && n <= 57 || n >= 65 && n <= 90 || n >= 97 && n <= 122
+        if !alnum && !".+_~-".contains("{c}") { return false }
+    }
+    true
+}
+
+// --- the state ----------------------------------------------------------------------------------
+
+fn empty_state() -> State {
+    State {
+        found: false,
+        generation: "-",
+        default_k: none_kernel(),
+        previous: none_kernel(),
+        rescue: none_kernel(),
+        confirmed: "-",
+        efi: "-",
+        bios: "-",
+        conf: "-",
+        pending: "-",
+        base: "",
+    }
+}
+
+/// The state, or why it cannot be read (found false and "" when there is none).
+fn read_state(b: Boot) -> (State, str) {
+    var s = empty_state()
+    let path = "{b.root}{STATE_DIR}/state"
+    if !fs_exists(path) { return (s, "") }
+    let text = fs_read_text(path) else |_| { return (s, "{path} cannot be read") }
+    let lines = text.lines()
+    if lines.len < 10 || lines[0] != HEAD { return (s, "{path} is not a pax-boot-state 1 record") }
+    for line in lines[1..] {
+        let w = line.words()
+        if w.len == 0 { continue }
+        if w[0] == "generation" && w.len == 2 { s.generation = w[1]; continue }
+        if (w[0] == "default" || w[0] == "previous" || w[0] == "rescue") && w.len == 4 {
+            let k = Kernel { version: w[1], sha: w[2], path: w[3] }
+            if w[0] == "default" { s.default_k = k } else if w[0] == "previous" { s.previous = k } else { s.rescue = k }
+            continue
+        }
+        if w[0] == "confirmed" && w.len == 2 { s.confirmed = w[1]; continue }
+        if w[0] == "efi" && w.len == 2 { s.efi = w[1]; continue }
+        if w[0] == "bios" && w.len == 2 { s.bios = w[1]; continue }
+        if w[0] == "conf" && w.len == 2 { s.conf = w[1]; continue }
+        if w[0] == "pending" && w.len == 2 { s.pending = w[1]; continue }
+        if w[0] == "cmdline" {
+            s.base = if line.len > 8 then line[8..] else ""
+            continue
+        }
+        return (s, "{path}: a line it does not know: {line}")
+    }
+    s.found = true
+    (s, "")
+}
+
+fn state_text(s: State) -> str {
+    let d = s.default_k
+    let p = s.previous
+    let r = s.rescue
+    "{HEAD}\ngeneration {s.generation}\ndefault {d.version} {d.sha} {d.path}\n" +
+        "previous {p.version} {p.sha} {p.path}\nrescue {r.version} {r.sha} {r.path}\n" +
+        "confirmed {s.confirmed}\nefi {s.efi}\nbios {s.bios}\n" +
+        "conf {s.conf}\npending {s.pending}\ncmdline {s.base}\n"
+}
+
+fn write_state(b: Boot, s: State) -> bool {
+    let dir = "{b.root}{STATE_DIR}"
+    if !fs_is_dir(dir) {
+        fs_create_dir_mode(dir, 493) else |_| { return false }
+    }
+    durable("{dir}/state", state_text(s))
+}
+
+// --- the root -----------------------------------------------------------------------------------
+
+/// paxage's committed generation and transaction from `current`: ("-", "") with no paxage state.
+fn paxage_current(b: Boot) -> (str, str, str) {
+    let path = "{b.root}{PAXAGE}/current"
+    if !fs_exists(path) { return ("-", "", "") }
+    let text = fs_read_text(path) else |_| { return ("", "", "{path} cannot be read") }
+    let head = "current {{ schema: 1, features: [], generation: "
+    if !text.starts_with(head) { return ("", "", "{path} is not paxage's `current` record") }
+    let rest = text[head.len..]
+    let comma = rest.find(",") else -1
+    if comma <= 0 { return ("", "", "{path} is not paxage's `current` record") }
+    let generation = rest[0..comma]
+    let _n = generation.to_int() else |_| { return ("", "", "{path}: generation {generation}") }
+    let key = "transaction: \""
+    let at = rest.find(key) else -1
+    if at < 0 { return ("", "", "{path} names no transaction") }
+    let tail = rest[at + key.len..]
+    let quote = tail.find("\"") else -1
+    if quote < 0 { return ("", "", "{path} names no transaction") }
+    (generation, tail[0..quote], "")
+}
+
+fn read_root(b: Boot) -> Root {
+    var r = Root { why: "", kernel: none_kernel(), rescue: none_kernel(), efi: "", bios: "", generation: "-" }
+    let kdir = "{b.root}{KERNELS}"
+    if !fs_is_dir(kdir) {
+        r.why = "no-kernel-package: the root has no {KERNELS}: a root installed from an image (pax-upgrade's), not a composed one"
+        return r
+    }
+    let names = fs_read_dir(kdir) else |_| {
+        r.why = "{kdir} cannot be listed"
+        return r
+    }
+    var found = List[str]()
+    for n in sorted(names) {
+        if fs_is_file("{kdir}/{n}/pax") { (mut found).push(n) }
+    }
+    if found.len == 0 {
+        r.why = "no-kernel-package: {KERNELS} holds no VERSION/pax"
+        return r
+    }
+    if found.len > 1 {
+        r.why = "kernels-ambiguous: {KERNELS} holds {found.len} kernels ({found[0]}, {found[1]}): one kernel package is installed at a time"
+        return r
+    }
+    let v = found[0]
+    if !version_ok(v) {
+        r.why = "kernel-version-name: {v} cannot name a file on the partition"
+        return r
+    }
+    let ksha = file_sha("{kdir}/{v}/pax")
+    if ksha.len == 0 {
+        r.why = "{kdir}/{v}/pax cannot be read"
+        return r
+    }
+    r.kernel = Kernel { version: v, sha: ksha, path: "{kdir}/{v}/pax" }
+    // The rescue archive (the pax-rescue package's one file), when the root has it.
+    let rdir = "{b.root}{RESCUES}"
+    if fs_is_dir(rdir) {
+        let rnames = fs_read_dir(rdir) else |_| {
+            r.why = "{rdir} cannot be listed"
+            return r
+        }
+        var rfound = List[str]()
+        for n in sorted(rnames) {
+            if fs_is_file("{rdir}/{n}/pax-rescue.cpio") { (mut rfound).push(n) }
+        }
+        if rfound.len > 1 {
+            r.why = "rescues-ambiguous: {RESCUES} holds {rfound.len} archives ({rfound[0]}, {rfound[1]})"
+            return r
+        }
+        if rfound.len == 1 {
+            let rv = rfound[0]
+            if !version_ok(rv) {
+                r.why = "rescue-version-name: {rv} cannot name a file on the partition"
+                return r
+            }
+            let rsha = file_sha("{rdir}/{rv}/pax-rescue.cpio")
+            if rsha.len == 0 {
+                r.why = "{rdir}/{rv}/pax-rescue.cpio cannot be read"
+                return r
+            }
+            r.rescue = Kernel { version: rv, sha: rsha, path: "{rdir}/{rv}/pax-rescue.cpio" }
+        }
+    }
+    r.efi = file_sha("{b.root}{LIMINE}/BOOTX64.EFI")
+    r.bios = file_sha("{b.root}{LIMINE}/limine-bios.sys")
+    if r.efi.len == 0 {
+        r.why = "the root has no readable {LIMINE}/BOOTX64.EFI (the limine package)"
+        return r
+    }
+    let (generation, txn, why) = paxage_current(b)
+    if why.len != 0 {
+        r.why = why
+        return r
+    }
+    r.generation = generation
+    let tdir = "{b.root}{PAXAGE}/transactions"
+    if fs_is_dir(tdir) {
+        let pending = fs_read_dir(tdir) else |_| {
+            r.why = "pending-unreadable {tdir}"
+            return r
+        }
+        for t in sorted(pending) {
+            if t != txn {
+                r.why = "recovery-needed: paxage's {t} is in flight; run pxg rescue --root /, then pax-boot sync"
+                return r
+            }
+        }
+    }
+    r
+}
+
+// --- the partition ------------------------------------------------------------------------------
+
+/// The installed disk on PAX: the whole disk whose partition holds `/`.
+fn root_disk() -> (str, str) {
+    let mounts = fs_read_text("/proc/self/mountinfo") else |_| { return ("", "/proc/self/mountinfo cannot be read") }
+    var id = ""
+    for line in mounts.lines() {
+        let w = line.words()
+        if w.len >= 5 && w[4] == "/" { id = w[2] }
+    }
+    if id.len == 0 { return ("", "nothing is mounted at /") }
+    let parts = fs_read_text("/proc/partitions") else |_| { return ("", "/proc/partitions cannot be read") }
+    for line in parts.lines() {
+        let w = line.words()
+        if w.len == 4 && "{w[0]}:{w[1]}" == id {
+            let name = w[3]
+            var end = name.len
+            while end > 0 && (name.bytes()[end - 1] as int) >= 48 && (name.bytes()[end - 1] as int) <= 57 { end -= 1 }
+            if end == name.len { return ("", "/ is /dev/{name}, a whole disk, not a partition of PAX's install layout") }
+            if end >= 2 && name[end - 1..end] == "p" {
+                let c = name.bytes()[end - 2] as int
+                if c >= 48 && c <= 57 { end -= 1 }
+            }
+            return ("/dev/{name[0..end]}", "")
+        }
+    }
+    ("", "/proc/partitions names no partition {id}")
+}
+
+/// The disk's PAX layout and its root partition's PARTUUID (lowercase), from paxgpt --dump.
+fn layout(b: Boot, dev: str) -> (str, str) {
+    let (status, text) = tool("{b.tools}/paxgpt", ["--dump", dev], b.work, "gpt")
+    if status != 0 { return ("", "paxgpt --dump {dev} exited {status}") }
+    let last = dev.bytes()[dev.len - 1] as int
+    let sep = if last >= 48 && last <= 57 then "p" else ""
+    var esp = false
+    var uuid = ""
+    for line in text.lines() {
+        if line.starts_with("{dev}{sep}1 :") && line.contains("start=        4096,") { esp = true }
+        if !line.starts_with("{dev}{sep}2 :") { continue }
+        for f in line.split(", ") {
+            let w = f.trim()
+            if w.starts_with("uuid=") { uuid = w[5..].lower() }
+        }
+    }
+    if !esp || uuid.len == 0 { return ("", "{dev} is not in PAX's install layout (an ESP at sector 4096, the root second)") }
+    (uuid, "")
+}
+
+/// The installer's own texts (user/install/prepare.lu's profile_config_text), by profile.
+fn installer_text(uuid: str, fs: str) -> str {
+    let title = if fs == "ext3" then "PAX ext3" else "PAX ext2 developer preview"
+    "timeout: 5\nverbose: yes\nserial: yes\n\n/{title}\n    protocol: limine\n" +
+        "    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={fs} rw\n"
+}
+
+fn kernel_word(sha: str) -> str { "{WORD}{short(sha)}" }
+
+/// This program's limine.conf for `entries` (the default first) on the command line `base`, then the rescue
+/// entry when there is a rescue archive: the default kernel with the archive as its module and no root=, so the
+/// kernel keeps the archive as `/` and mounts no disk.
+fn conf_text(entries: List[Kernel], base: str, rescue: Kernel) -> str {
+    var t = "timeout: 5\nverbose: yes\nserial: yes\n"
+    var first = true
+    for k in entries {
+        let title = if first then "PAX {k.version}" else "PAX {k.version}{PREVIOUS}"
+        t += "\n/{title}\n    protocol: limine\n    path: boot():{k.path}\n    cmdline: {base} {kernel_word(k.sha)}\n"
+        first = false
+    }
+    if rescue.path != "-" && entries.len > 0 {
+        let d = entries[0]
+        t += "\n/{RESCUE_TITLE}{rescue.version}\n    protocol: limine\n    path: boot():{d.path}\n" +
+            "    module_path: boot():{rescue.path}\n    cmdline: pax.rescue {kernel_word(d.sha)}\n"
+    }
+    t
+}
+
+/// The partition as it is: its configuration recognised (this program's last, or the installer's), the
+/// kernels it names with their files' digests, Limine's two files, the /boot/pax* files on it.
+fn read_esp(b: Boot, st: State, root: Root) -> Esp {
+    var e = Esp {
+        why: "",
+        dev: "",
+        uuid: "",
+        conf_sha: "",
+        named: List[Kernel](),
+        rescue: none_kernel(),
+        base: "",
+        efi: "",
+        bios: "",
+        kernels: List[str](),
+        sizes: List[int](),
+    }
+    if b.disk.len != 0 {
+        e.dev = b.disk
+    } else {
+        let (dev, why) = root_disk()
+        if why.len != 0 {
+            e.why = why
+            return e
+        }
+        e.dev = dev
+    }
+    let (uuid, lwhy) = layout(b, e.dev)
+    if lwhy.len != 0 {
+        e.why = lwhy
+        return e
+    }
+    e.uuid = uuid
+    let (got, text) = esp_text(b, e.dev, CONF)
+    if !got {
+        e.why = "the partition's {CONF} cannot be read on {e.dev}"
+        return e
+    }
+    e.conf_sha = text_sha(text)
+    let ext3 = installer_text(uuid, "ext3")
+    if text == ext3 || text == installer_text(uuid, "ext2") {
+        let fs = if text == ext3 then "ext3" else "ext2"
+        e.base = "quiet root=PARTUUID={uuid} rootfstype={fs} rw"
+        let s = esp_sha(b, e.dev, "/boot/pax")
+        let v = if s == root.kernel.sha then root.kernel.version else "installed"
+        (mut e.named).push(Kernel { version: v, sha: s, path: "/boot/pax" })
+    } else if st.found && (e.conf_sha == st.conf || e.conf_sha == st.pending) {
+        e.base = st.base
+        // The entries the text names, as conf_text writes them: each title, its path and its module.
+        var titles = List[str]()
+        var paths = List[str]()
+        var modules = List[str]()
+        for line in text.lines() {
+            if line.starts_with("/") {
+                (mut titles).push(line[1..])
+                (mut paths).push("")
+                (mut modules).push("")
+            }
+            let t = line.trim()
+            let n = titles.len - 1
+            if n >= 0 && t.starts_with("path: boot():") { paths[n] = t[13..] }
+            if n >= 0 && t.starts_with("module_path: boot():") { modules[n] = t[20..] }
+        }
+        if titles.len == 0 {
+            e.why = "boot-config-modified: {CONF} does not have this program's shape"
+            return e
+        }
+        for i in 0..titles.len {
+            if paths[i].len == 0 || titles[i].len < 4 {
+                e.why = "boot-config-modified: {CONF} does not have this program's shape"
+                return e
+            }
+            if titles[i].starts_with(RESCUE_TITLE) {
+                let rs = if modules[i].len == 0 then "absent" else esp_sha(b, e.dev, modules[i])
+                e.rescue = Kernel { version: titles[i][RESCUE_TITLE.len..], sha: rs, path: modules[i] }
+                continue
+            }
+            var v = titles[i][4..]
+            if v.ends_with(PREVIOUS) { v = v[0..v.len - PREVIOUS.len] }
+            let s = esp_sha(b, e.dev, paths[i])
+            (mut e.named).push(Kernel { version: v, sha: s, path: paths[i] })
+        }
+    } else {
+        e.why = "boot-config-modified: the partition's {CONF} is neither the installer's text nor the one pax-boot last wrote (sha256 {short(e.conf_sha)}); an edited configuration is never merged: put the last one back, or reinstall the boot files from the stick"
+        return e
+    }
+    e.efi = esp_sha(b, e.dev, EFI_PATH)
+    e.bios = esp_sha(b, e.dev, BIOS_PATH)
+    let (status, listing) = fat(b, ["ls", e.dev, "/boot"], "ls")
+    if status != 0 {
+        e.why = "the partition's /boot cannot be listed"
+        return e
+    }
+    for line in listing.lines() {
+        let w = line.split("\t")
+        if w.len == 3 && w[0] == "f" && (w[2] == "pax" || w[2].starts_with("pax-")) {
+            (mut e.kernels).push("/boot/{w[2]}")
+            (mut e.sizes).push(w[1].to_int() else |_| 0)
+        }
+    }
+    e
+}
+
+/// The running kernel's sha256 prefix from the command line's pax.kernel= word, or "" without one.
+fn running_word(b: Boot) -> str {
+    let path = if b.cmdline.len != 0 then b.cmdline else "/proc/cmdline"
+    let text = fs_read_text(path) else |_| { return "" }
+    for w in text.words() {
+        if w.starts_with(WORD) { return w[WORD.len..] }
+    }
+    ""
+}
+
+/// The running kernel's file on the partition: the one whose sha256 its word names (named or not), or, with
+/// no word, /boot/pax: only the installer's entry boots without one, and it names /boot/pax. "" when none.
+fn running_path(b: Boot, e: Esp) -> str {
+    let word = running_word(b)
+    if word.len == 0 { return "/boot/pax" }
+    for k in e.named {
+        if k.sha.starts_with(word) { return k.path }
+    }
+    for f in e.kernels {
+        var named = false
+        for k in e.named { if k.path.lower() == f.lower() { named = true } }
+        if !named && esp_sha(b, e.dev, f).starts_with(word) { return f }
+    }
+    ""
+}
+
+fn find_sha(xs: List[Kernel], sha: str) -> Kernel {
+    for k in xs { if k.sha == sha { return copy k } }
+    none_kernel()
+}
+
+/// What sync writes: the new default and previous, what to copy and replace, what to remove.
+fn plan(b: Boot, st: State, root: Root, e: Esp) -> (Plan, str) {
+    let running = running_path(b, e)
+    var p = Plan {
+        default_k: none_kernel(),
+        previous: none_kernel(),
+        rescue: none_kernel(),
+        copy_from: "",
+        rescue_from: "",
+        efi_from: "",
+        removes: List[str](),
+        conf: "",
+        running: running,
+    }
+    let old_default = if e.named.len > 0 then copy e.named[0] else none_kernel()
+    // The default: the root's kernel, under the name a file of its bytes already has, or a new one.
+    let have = find_sha(e.named, root.kernel.sha)
+    if have.path != "-" {
+        p.default_k = Kernel { version: root.kernel.version, sha: root.kernel.sha, path: have.path }
+    } else {
+        let name = "/boot/pax-{root.kernel.version}"
+        for k in e.named {
+            if k.path.lower() == name.lower() && k.sha != "absent" {
+                return (p, "esp-name-collision: {name} is named by the current configuration with other bytes (sha256 {short(k.sha)})")
+            }
+        }
+        p.default_k = Kernel { version: root.kernel.version, sha: root.kernel.sha, path: name }
+        // A file of that name no entry names (a cut after its copy) is used when it holds these bytes.
+        var there = false
+        for f in e.kernels { if f.lower() == name.lower() { there = true } }
+        if !there || esp_sha(b, e.dev, name) != root.kernel.sha { p.copy_from = root.kernel.path }
+    }
+    // The previous: the last confirmed kernel when it differs and is named; else the old default; else as it was.
+    if old_default.sha == root.kernel.sha {
+        if e.named.len > 1 { p.previous = copy e.named[1] }
+    } else {
+        let confirmed = find_sha(e.named, st.confirmed)
+        if st.confirmed != "-" && confirmed.path != "-" && confirmed.sha != root.kernel.sha {
+            p.previous = confirmed
+        } else if old_default.path != "-" {
+            p.previous = old_default
+        }
+    }
+    if p.previous.sha == "absent" { p.previous = none_kernel() }
+    // The rescue archive: under the name it has when its bytes are there, else a new one.
+    if root.rescue.path != "-" {
+        if e.rescue.path != "-" && e.rescue.sha == root.rescue.sha {
+            p.rescue = Kernel { version: root.rescue.version, sha: root.rescue.sha, path: e.rescue.path }
+        } else {
+            let rname = "/boot/pax-rescue-{root.rescue.version}.cpio"
+            if e.rescue.path.lower() == rname.lower() && e.rescue.sha != "absent" {
+                return (p, "esp-name-collision: {rname} is named by the current configuration with other bytes (sha256 {short(e.rescue.sha)})")
+            }
+            p.rescue = Kernel { version: root.rescue.version, sha: root.rescue.sha, path: rname }
+            var there = false
+            for f in e.kernels { if f.lower() == rname.lower() { there = true } }
+            if !there || esp_sha(b, e.dev, rname) != root.rescue.sha { p.rescue_from = root.rescue.path }
+        }
+    }
+    var entries = [copy p.default_k]
+    if p.previous.path != "-" { (mut entries).push(copy p.previous) }
+    p.conf = conf_text(entries, e.base, p.rescue)
+    if root.efi != e.efi { p.efi_from = "{b.root}{LIMINE}/BOOTX64.EFI" }
+    for f in e.kernels {
+        let n = f.lower()
+        if n != p.default_k.path.lower() && n != p.previous.path.lower() && n != p.running.lower() &&
+            n != p.rescue.path.lower() {
+            (mut p.removes).push(f)
+        }
+    }
+    (p, "")
+}
+
+fn in_step(p: Plan, e: Esp) -> bool {
+    p.copy_from.len == 0 && p.rescue_from.len == 0 && p.efi_from.len == 0 && p.removes.len == 0 &&
+        text_sha(p.conf) == e.conf_sha
+}
+
+fn summary(p: Plan) -> str {
+    var s = "boot PAX {p.default_k.version} default"
+    if p.previous.path != "-" { s += ", PAX {p.previous.version} previous" }
+    if p.rescue.path != "-" { s += ", PAX rescue {p.rescue.version}" }
+    s
+}
+
+fn file_size(path: str) -> int { fs_size(path) else |_| 0 }
+
+/// The bytes the writes need on the partition against its free bytes, and after them (what the new
+/// configuration no longer names given back) the 8 MiB reserve kept free (two kernels and the rescue archive
+/// must leave it).
+fn space_why(b: Boot, e: Esp, p: Plan) -> str {
+    let dev = e.dev
+    let (status, text) = fat(b, ["free", dev], "free")
+    let w = text.words()
+    if status != 0 || w.len != 3 { return "esp-space: paxfat free {dev} exited {status}" }
+    let have = w[1].to_int() else |_| { return "esp-space: paxfat free said {text.trim()}" }
+    var need = 0
+    if p.copy_from.len != 0 { need += (file_size(p.copy_from) + 511) / 512 * 512 }
+    if p.efi_from.len != 0 { need += (file_size(p.efi_from) + 511) / 512 * 512 }
+    if p.rescue_from.len != 0 { need += (file_size(p.rescue_from) + 511) / 512 * 512 }
+    need += (p.conf.len + 511) / 512 * 512
+    if need > have { return "esp-space: need {need} bytes, have {have}" }
+    var freed = 0
+    for i in 0..e.kernels.len {
+        for f in p.removes {
+            if f.lower() == e.kernels[i].lower() { freed += (e.sizes[i] + 511) / 512 * 512 }
+        }
+    }
+    if have - need + freed < RESERVE {
+        return "esp-space: need {need + RESERVE - freed} bytes, have {have} (the new files and an 8 MiB reserve)"
+    }
+    ""
+}
+
+// --- the commands -------------------------------------------------------------------------------
+
+struct Held {
+    fd: int,
+    why: str,
+}
+
+fn take_lock(b: Boot) -> Held {
+    let dir = "{b.root}{STATE_DIR}"
+    if !fs_is_dir(dir) {
+        fs_create_dir_mode(dir, 493) else |_| { return Held { fd: -1, why: "{dir} cannot be made" } }
+    }
+    let path = "{dir}/lock"
+    if !fs_exists(path) {
+        let fd = fs_open_perm(path, 4, 384) else |_| { return Held { fd: -1, why: "{path} cannot be made" } }
+        fs_close(fd) else |_| {}
+    }
+    let fd = fs_open_mode(path, 3) else |_| { return Held { fd: -1, why: "{path} cannot be opened" } }
+    var busy = false
+    fs_lock(fd, 2) else |_| { busy = true }
+    if busy {
+        fs_close(fd) else |_| {}
+        return Held { fd: -1, why: "locked: another pax-boot holds {path}" }
+    }
+    Held { fd: fd, why: "" }
+}
+
+fn work_dir(mut b: Boot) -> str {
+    if b.work.len != 0 { return "" }
+    let base = env_get("TMPDIR") else |_| "/tmp"
+    let w = "{base}/pax-boot-{os_pid()}"
+    if !fs_is_dir(w) { fs_create_dir_mode(w, 448) else |_| { return "{w} cannot be made" } }
+    b.work = w
+    ""
+}
+
+fn clean_work(b: Boot) {
+    let names = fs_read_dir(b.work) else |_| List[str]()
+    for n in names { fs_remove("{b.work}/{n}") else |_| {} }
+    fs_remove_dir(b.work) else |_| {}
+}
+
+fn sync(b: Boot, quiet: bool) -> int {
+    if !b.rows && !is_root() { return refuse("sync", "not root: run it as sudo pax-boot sync", 1) }
+    let held = take_lock(b)
+    if held.why.len != 0 { return refuse("sync", held.why, 7) }
+    defer fs_close(held.fd) else |_| {}
+    let root = read_root(b)
+    if root.why.len != 0 { return refuse("sync", root.why, 1) }
+    if fs_exists("{b.root}{ARMED}") {
+        return refuse("sync", "image-upgrade-armed: pax-upgrade has an image armed ({ARMED}); disarm it or let its boot finish first", 1)
+    }
+    let (st, swhy) = read_state(b)
+    if swhy.len != 0 { return refuse("sync", swhy, 1) }
+    let e = read_esp(b, st, root)
+    if e.why.len != 0 { return refuse("sync", e.why, 1) }
+    let (p, pwhy) = plan(b, st, root, e)
+    if pwhy.len != 0 { return refuse("sync", pwhy, 1) }
+    var next = copy st
+    next.found = true
+    next.default_k = copy p.default_k
+    next.previous = copy p.previous
+    next.rescue = copy p.rescue
+    next.efi = if p.efi_from.len != 0 then root.efi else e.efi
+    next.bios = e.bios
+    next.conf = text_sha(p.conf)
+    next.pending = "-"
+    next.base = e.base
+    next.generation = root.generation
+    if in_step(p, e) {
+        if !st.found || state_text(next) != state_text(st) {
+            if !write_state(b, next) { return refuse("sync", "{b.root}{STATE_DIR}/state cannot be written", 1) }
+        }
+        if !quiet { print("pax-boot: in step: the partition at generation {root.generation}, {summary(p)}") }
+        return 0
+    }
+    let space = space_why(b, e, p)
+    if space.len != 0 { return refuse("sync", space, 1) }
+    // 1. The new kernel under its new name (a file of that name the configuration does not use goes first).
+    if p.copy_from.len != 0 {
+        for f in e.kernels {
+            if f.lower() == p.default_k.path.lower() {
+                let (status, _t) = fat(b, ["remove", e.dev, f], "remove")
+                if status != 0 { return refuse("sync", "paxfat remove {f} exited {status}", 1) }
+            }
+        }
+        let why = esp_put(b, e.dev, "copy", p.copy_from, p.default_k.path)
+        if why.len != 0 { return refuse("sync", why, 1) }
+    }
+    // 1b. The rescue archive under its new name, likewise.
+    if p.rescue_from.len != 0 {
+        for f in e.kernels {
+            if f.lower() == p.rescue.path.lower() {
+                let (status, _t) = fat(b, ["remove", e.dev, f], "remove")
+                if status != 0 { return refuse("sync", "paxfat remove {f} exited {status}", 1) }
+            }
+        }
+        let why = esp_put(b, e.dev, "copy", p.rescue_from, p.rescue.path)
+        if why.len != 0 { return refuse("sync", why, 1) }
+    }
+    // 2. Limine's UEFI loader, in one replace.
+    if p.efi_from.len != 0 {
+        let why = esp_put(b, e.dev, "replace", p.efi_from, EFI_PATH)
+        if why.len != 0 { return refuse("sync", why, 1) }
+    }
+    // 3. The state, the new configuration pending.
+    var pending = copy st
+    pending.found = true
+    pending.efi = next.efi
+    pending.pending = next.conf
+    pending.base = e.base
+    if !write_state(b, pending) { return refuse("sync", "{b.root}{STATE_DIR}/state cannot be written", 1) }
+    // 4. The configuration: the one atomic step.
+    let src = "{b.work}/limine.conf"
+    if !durable(src, p.conf) { return refuse("sync", "{src} cannot be written", 1) }
+    let cwhy = esp_put(b, e.dev, "replace", src, CONF)
+    if cwhy.len != 0 { return refuse("sync", cwhy, 1) }
+    // 5. What the configuration no longer names.
+    for f in p.removes {
+        let (status, _t) = fat(b, ["remove", e.dev, f], "remove")
+        if status != 0 { return refuse("sync", "paxfat remove {f} exited {status}", 1) }
+    }
+    // 6. The state at the new generation.
+    if !write_state(b, next) { return refuse("sync", "{b.root}{STATE_DIR}/state cannot be written", 1) }
+    print(summary(p))
+    0
+}
+
+fn confirm(b: Boot) -> int {
+    if !b.rows && !is_root() { return refuse("confirm", "not root", 1) }
+    let held = take_lock(b)
+    if held.why.len != 0 { return refuse("confirm", held.why, 7) }
+    defer fs_close(held.fd) else |_| {}
+    let (st, swhy) = read_state(b)
+    if swhy.len != 0 { return refuse("confirm", swhy, 1) }
+    if !st.found { return refuse("confirm", "no state: run sudo pax-boot sync first", 1) }
+    let word = running_word(b)
+    var k = none_kernel()
+    for c in [copy st.default_k, copy st.previous] {
+        if c.sha != "-" && (word.len == 0 && c.path.lower() == "/boot/pax" || word.len != 0 && c.sha.starts_with(word)) {
+            k = copy c
+            break
+        }
+    }
+    if k.sha == "-" {
+        let which = if word.len == 0 then "no pax.kernel= word" else word
+        print("pax-boot: the running kernel ({which}) is not one this partition names; nothing confirmed")
+        return 0
+    }
+    if st.confirmed != k.sha {
+        var next = copy st
+        next.confirmed = k.sha
+        if !write_state(b, next) { return refuse("confirm", "{b.root}{STATE_DIR}/state cannot be written", 1) }
+    }
+    print("pax-boot: confirmed PAX {k.version} (sha256 {short(k.sha)})")
+    0
+}
+
+fn status(b: Boot) -> int {
+    let (st, swhy) = read_state(b)
+    if swhy.len != 0 { return refuse("status", swhy, 1) }
+    let root = read_root(b)
+    if root.why.len != 0 && root.why.starts_with("no-kernel-package") {
+        print("pax-boot: this root has no kernel package; its boot files are pax-upgrade's (an image-installed root)")
+        return 0
+    }
+    if root.why.len != 0 { return refuse("status", root.why, 1) }
+    if !st.found {
+        print("pax-boot: lagging: no state yet, root at generation {root.generation}: run sudo pax-boot sync")
+        return 0
+    }
+    let d = st.default_k
+    let lag = d.sha != root.kernel.sha || st.efi != root.efi || st.pending != "-" || st.rescue.sha != root.rescue.sha
+    let verdict = if lag then "lagging: run sudo pax-boot sync" else "in step"
+    print("pax-boot: partition at generation {st.generation}, root at generation {root.generation}: {verdict}")
+    print("default PAX {d.version} sha256 {short(d.sha)} {d.path}")
+    let p = st.previous
+    if p.sha != "-" { print("previous PAX {p.version} sha256 {short(p.sha)} {p.path}") } else { print("previous none") }
+    let r = st.rescue
+    if r.sha != "-" { print("rescue PAX rescue {r.version} sha256 {short(r.sha)} {r.path}") }
+    if st.confirmed == "-" {
+        print("confirmed none")
+    } else {
+        let v = if st.confirmed == d.sha then d.version else if st.confirmed == p.sha then p.version else "?"
+        print("confirmed PAX {v} sha256 {short(st.confirmed)}")
+    }
+    let efi_note = if st.efi == root.efi then "" else ", the root's limine package has {short(root.efi)}: run sudo pax-boot sync"
+    print("efi BOOTX64.EFI sha256 {short(st.efi)}{efi_note}")
+    if root.bios.len != 0 && st.bios != root.bios {
+        print("bios limine-bios.sys sha256 {short(st.bios)}, the root's limine package has {short(root.bios)}: run sudo pax-boot bios-install")
+    } else {
+        print("bios limine-bios.sys sha256 {short(st.bios)}")
+    }
+    0
+}
+
+fn boot_hook(b: Boot) -> int {
+    let root = read_root(b)
+    if root.why.starts_with("no-kernel-package") { return 0 }
+    let rc = sync(b, true)
+    if rc != 0 { return rc }
+    confirm(b)
+}
+
+fn bios_install(b: Boot) -> int {
+    if !b.rows && !is_root() { return refuse("bios-install", "not root", 1) }
+    print("pax-boot: bios-install writes Limine's BIOS stage (the disk's first 423 bytes, partition 3, and limine-bios.sys); a power cut during it can leave a disk BIOS firmware cannot boot (UEFI is unaffected)")
+    let held = take_lock(b)
+    if held.why.len != 0 { return refuse("bios-install", held.why, 7) }
+    defer fs_close(held.fd) else |_| {}
+    let root = read_root(b)
+    if root.why.len != 0 { return refuse("bios-install", root.why, 1) }
+    if root.bios.len == 0 { return refuse("bios-install", "the root has no {LIMINE}/limine-bios.sys", 1) }
+    let (st, swhy) = read_state(b)
+    if swhy.len != 0 { return refuse("bios-install", swhy, 1) }
+    if !st.found { return refuse("bios-install", "no state: run sudo pax-boot sync first", 1) }
+    let e = read_esp(b, st, root)
+    if e.why.len != 0 { return refuse("bios-install", e.why, 1) }
+    let why = esp_put(b, e.dev, "replace", "{b.root}{LIMINE}/limine-bios.sys", BIOS_PATH)
+    if why.len != 0 { return refuse("bios-install", why, 1) }
+    let (status, _t) = tool("{b.tools}/limine", ["bios-install", e.dev, "3"], b.work, "limine")
+    if status != 0 { return refuse("bios-install", "limine bios-install {e.dev} 3 exited {status}", 1) }
+    var next = copy st
+    next.bios = root.bios
+    if !write_state(b, next) { return refuse("bios-install", "{b.root}{STATE_DIR}/state cannot be written", 1) }
+    print("pax-boot: Limine's BIOS stage installed on {e.dev} (limine-bios.sys sha256 {short(root.bios)})")
+    0
+}
+
+fn main() -> int {
+    let args = env_args()
+    var b = Boot { root: "", disk: "", tools: "/bin", cmdline: "", work: "", rows: false }
+    var i = 0
+    while i + 1 < args.len && (args[i] == "--root" || args[i] == "--disk" || args[i] == "--tool-dir" || args[i] == "--cmdline") {
+        let v = args[i + 1]
+        if args[i] == "--root" {
+            b.root = v
+            b.rows = true
+        }
+        if args[i] == "--disk" { b.disk = v }
+        if args[i] == "--tool-dir" { b.tools = v }
+        if args[i] == "--cmdline" { b.cmdline = v }
+        i += 2
+    }
+    if i + 1 != args.len { return usage() }
+    let cmd = args[i]
+    if cmd != "sync" && cmd != "status" && cmd != "confirm" && cmd != "boot" && cmd != "bios-install" { return usage() }
+    if !b.rows && cmd != "status" && !is_root() { return refuse(cmd, "not root: run it as sudo pax-boot {cmd}", 1) }
+    let wwhy = work_dir(mut b)
+    if wwhy.len != 0 { return refuse(cmd, wwhy, 1) }
+    var rc = 2
+    if cmd == "sync" { rc = sync(b, false) }
+    if cmd == "status" { rc = status(b) }
+    if cmd == "confirm" { rc = confirm(b) }
+    if cmd == "boot" { rc = boot_hook(b) }
+    if cmd == "bios-install" { rc = bios_install(b) }
+    clean_work(b)
+    rc
+}

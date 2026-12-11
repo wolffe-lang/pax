@@ -80,6 +80,23 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   way is put right by `pax-install --upgrade`, whose manifest names that text as the installer's, or by writing
   `/bin/login` and a newline into `/etc/pax-run`. `tests/mpx6-install`'s prepare rows hold the dev, live and no-login
   trees, and its readback holds the rule.
+- **pax-boot keeps the EFI partition at the root's kernel and Limine.** On a root composed from packages, the kernel
+  (`/usr/lib/pax/kernel/VERSION/pax`) and Limine (`/usr/lib/limine/`) are ordinary package files, and the EFI
+  partition is derived from them. `pax-boot sync` copies a new kernel under a new name, replaces `BOOTX64.EFI` when it
+  changed, then replaces `limine.conf` in one step and only then removes what the new configuration no longer names,
+  never the running kernel's file. The configuration names the new kernel as the default and the previous one (the
+  last the boot hook confirmed) after it. `status`, `confirm`, the boot hook and `bios-install` come with it, and
+  `paxfat` gains `remove` (the entry, then its long-name slots, then its clusters) and `free`. Rows:
+  `tests/mpx6-install --only pax-boot` (PB0-PB19) and the boot rows PBK1-PBK2 in its ci phase;
+  `tests/mpx6-disktools`' FAT rows hold `remove` and `free` against mtools and fsck.fat. docs/BOOT.md, "The boot
+  partition kept by pax-boot".
+- **A rescue entry on the boot partition.** With the `pax-rescue` package on the root, `pax-boot sync` adds `PAX rescue
+  VERSION` after the kernels: the default kernel with the rescue archive as its module and no `root=`, so nothing of
+  the installed disk is mounted. `tools/mkrescue` builds the archive (pelt, a boreutils subset, `fsck.ext2`, `pxg` at
+  `user/pxg.pin`, `paxfat`, `paxgpt` and the new `pax-rescue`, whose banner names the disk and the repair's steps and
+  whose `mount` and `umount` put the root at `/mnt/target` for `pxg rescue`). Two kernels and the archive must leave 8
+  MiB of the partition free. Rows: PBR1-PBR4, PRT1-PRT2, PRS1-PRS2 and the boot rows PBRK1-PBRK2 in
+  `tests/mpx6-install`. docs/BOOT.md, "The rescue entry".
 
 - **A journal's recovery reads its log once** (pax#632). The replay that checks the whole committed log before its
   first write read the log's header blocks six times: the end scan, then the revocation count, the revocation set,
