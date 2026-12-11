@@ -26,21 +26,89 @@
 # fails is not a stall, and trying it again hides nothing the log does not
 # already say.
 #
+# Before the update, it sets aside every source PAX never uses (pax#564).
+# The hosted image ships a source for packages.microsoft.com; for a while
+# on 2026-11-27 and again on 12-10 and 12-11 it answered 403, the update
+# exited 100, and whole suites ended at their apt step before anything of
+# PAX ran. Every package an (apt) step installs is Ubuntu's, so in
+# /etc/apt/sources.list.d each `.list` or `.sources` file that names at
+# least one source, and only http, https or ftp sources on hosts outside
+# ubuntu.com, is moved to sources.list.d.pax-unused beside it, which apt
+# does not read, and named on one line with what it names. A file naming
+# any Ubuntu host, a `mirror:` or `mirror+...:` list (the image reaches
+# Ubuntu's archive through one), a local source, or nothing this can read
+# is kept, so a failing Ubuntu source still fails the update as before.
+# /etc/apt/sources.list is never touched. A move that fails is named and
+# the update reads that file as before.
+#
 # It runs under sudo, so silence-cap, COMMAND and everything COMMAND
 # starts share one user and a cut can end them all (apt's methods too, or
 # the second try would find apt's lock held). sudo resets the environment,
-# so the two variables above reach it only in tests/apt-update-selftest,
-# which runs it without sudo against stand-ins. Linux only, as silence-cap
-# is.
+# so the two variables above, and APT_UPDATE_SOURCES (the directory read,
+# /etc/apt/sources.list.d unless given), reach it only in
+# tests/apt-update-selftest, which runs it without sudo against stand-ins.
+# Linux only, as silence-cap is.
 set -u
 QUIET_DEFAULT=120
 here=$(cd "$(dirname "$0")" && pwd)
 quiet=${APT_UPDATE_QUIET:-$QUIET_DEFAULT}
 pause=${APT_UPDATE_PAUSE:-10}
+sources=${APT_UPDATE_SOURCES:-/etc/apt/sources.list.d}
 case $quiet$pause in
   *[!0-9]*) echo "apt-update: APT_UPDATE_QUIET and APT_UPDATE_PAUSE are whole seconds" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] || set -- apt-get update -q
+
+# uris FILE: the sources a one-line `.list` or a deb822 `.sources` file names,
+# one per line; comments name none.
+uris() {
+  case $1 in
+    *.list) awk '{ sub(/#.*/, "") }
+      $1 == "deb" || $1 == "deb-src" {
+        i = 2
+        if ($i ~ /^\[/) { while (i <= NF && $i !~ /\]$/) i++; i++ }
+        if (i <= NF) print $i
+      }' "$1" ;;
+    *.sources) awk '/^[ \t]*#/ { next }
+      /^[^ \t]/ { on = (tolower($1) == "uris:"); if (on) for (i = 2; i <= NF; i++) print $i; next }
+      on { for (i = 1; i <= NF; i++) print $i }' "$1" ;;
+  esac
+}
+
+# unused URI: true for an http, https or ftp source on a host outside ubuntu.com.
+unused() {
+  case $1 in
+    http://*|https://*|ftp://*) ;;
+    *) return 1 ;;
+  esac
+  host=${1#*://}
+  host=${host%%/*}
+  host=${host##*@}
+  host=$(printf '%s' "${host%%:*}" | tr 'A-Z' 'a-z')
+  case $host in
+    ubuntu.com|*.ubuntu.com) return 1 ;;
+  esac
+  return 0
+}
+
+set_aside() {
+  [ -d "$sources" ] || return 0
+  aside=${sources%/}.pax-unused
+  for f in "$sources"/*.list "$sources"/*.sources; do
+    [ -f "$f" ] || continue
+    named=$(uris "$f" 2>/dev/null)
+    [ -n "$named" ] || continue
+    ubuntu=$(printf '%s\n' "$named" | while IFS= read -r u; do unused "$u" || { echo yes; break; }; done)
+    [ -z "$ubuntu" ] || continue
+    what=$(printf '%s\n' "$named" | tr '\n' ' ' | sed 's/ $//')
+    if mkdir -p "$aside" && mv "$f" "$aside/"; then
+      echo "apt-update: set aside $f: a source PAX never uses ($what)"
+    else
+      echo "apt-update: could not set aside $f ($what); the update reads it"
+    fi
+  done
+}
+set_aside
 
 try=1
 while :; do
