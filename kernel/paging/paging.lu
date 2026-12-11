@@ -776,7 +776,7 @@ pub fn unmap_run(pml4: u64, lo: u64, hi: u64, free_tables: bool) -> u64 {
 pub fn table_clear(t: u64) -> bool {
     var i: u64 = 0
     while i < ENTRIES {
-        if entry(t, i) != 0 {
+        if entry(t, i) & P != 0 {
             return false
         }
         i += 1
