@@ -34,13 +34,17 @@
    relaxed for them. The direction flag is clear: SYSCALL's FMASK clears
    it on entry and the psABI keeps it clear at a call.
 
-   Written from the Intel SDM vol. 2 (MOVS, STOS, the REP prefix; BSF)
-   and the x86-64 psABI (%rdi %rsi %rdx the arguments, %rcx %rax %r8 %r9
+   Written from the Intel SDM vol. 2 (MOVS, STOS, the REP prefix) and the
+   x86-64 psABI (%rdi %rsi %rdx the arguments, %rcx %rax %r8 %r9
    caller-saved); pax_scan_nul's quadword test is the zero-byte test of
    H. S. Warren, Hacker's Delight, 2nd ed., section 6-1: (x - 0x01..01)
    & ~x & 0x80..80 is nonzero exactly when x has a zero byte, and its
-   lowest set bit is in the lowest such byte. No Linux source; no other
-   kernel's source. */
+   lowest set bit is in the lowest such byte. It is computed with OR and
+   XOR alone, t & ~x as (t | x) ^ x and v & 0x80..80 as
+   (v | 0x7f..7f) ^ 0x7f..7f, and the lowest flagged byte is found a byte
+   at a time, so every instruction here is one clef assembles as GNU as
+   does (tests/kernel-as K5: clef's census has no NOT, no BSF and no AND
+   of two registers). No Linux source; no other kernel's source. */
 
         .text
         .globl pax_tree_copy
@@ -74,7 +78,8 @@ pax_scan_nul:
         xorl    %eax, %eax
 1:      cmpq    %rsi, %rax              /* the head: to an 8-aligned address */
         jae     5f
-        leaq    (%rdi,%rax), %rcx
+        movq    %rdi, %rcx
+        addq    %rax, %rcx
         testb   $7, %cl
         jz      2f
         cmpb    $0, (%rdi,%rax)
@@ -82,17 +87,20 @@ pax_scan_nul:
         incq    %rax
         jmp     1b
 2:      movabsq $0x0101010101010101, %r8
-        movabsq $0x8080808080808080, %r9
+        movabsq $0x7f7f7f7f7f7f7f7f, %r9
 3:      movq    %rsi, %rdx              /* the body: while eight bytes are left */
         subq    %rax, %rdx
         cmpq    $8, %rdx
         jb      4f
-        movq    (%rdi,%rax), %rcx
+        movq    %rdi, %rcx
+        addq    %rax, %rcx
+        movq    (%rcx), %rcx            /* x */
         movq    %rcx, %rdx
-        subq    %r8, %rdx
-        notq    %rcx
-        andq    %rcx, %rdx
-        andq    %r9, %rdx
+        subq    %r8, %rdx               /* t = x - 0x01..01 */
+        orq     %rcx, %rdx
+        xor     %rcx, %rdx              /* t & ~x */
+        orq     %r9, %rdx
+        xor     %r9, %rdx               /* & 0x80..80 */
         jnz     7f
         addq    $8, %rax
         jmp     3b
@@ -104,10 +112,11 @@ pax_scan_nul:
         jmp     4b
 5:      movq    %rsi, %rax              /* no zero byte */
 6:      ret
-7:      bsfq    %rdx, %rdx              /* the lowest flag: the first zero byte */
-        shrq    $3, %rdx
-        addq    %rdx, %rax
-        ret
+7:      testb   $0x80, %dl              /* the lowest flag: the first zero byte */
+        jnz     6b
+        shrq    $8, %rdx
+        incq    %rax
+        jmp     7b
         .size pax_scan_nul, . - pax_scan_nul
 
         .section .bss
