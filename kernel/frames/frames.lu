@@ -416,7 +416,7 @@ pub fn alloc() -> u64 ! {out_of_memory} {
     let s = sync.acquire(sync.frames())
     // pax#722: the frames this processor freed last, newest first, before next-fit's scan; under the frames' floor as the
     // scan is: a ring entry is a free frame like any other, so with every free frame promised it is not handed out
-    let r = if above_floor() { ring_take() } else { 0 }
+    let r = ring_take()
     if r != 0 {
         sync.release(sync.frames(), s)
         return r
