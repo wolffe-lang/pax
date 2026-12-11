@@ -11,10 +11,19 @@ python3 and sh, with stand-in commands and APT_UPDATE_QUIET=2, APT_UPDATE_PAUSE=
   U6  a limit or pause that is not whole seconds is refused (exit 2, in the tool's own words) before anything runs
   U7  when tools/silence-cap refuses (off Linux: exit 2, in its own words), that status passes through and nothing
       is tried again
+  U8  a source PAX never uses answers 403 (pax#564): in a planted sources directory, the image's
+      `microsoft-prod.list` and a third-party deb822 file are set aside before the update, each named; Ubuntu's mirror
+      list file and a list naming security.ubuntu.com stay. On Linux the update, which fails with apt's 403 lines
+      while the Microsoft file is in the directory, then exits 0 on its one try
+  U9  a failing Ubuntu source still fails: the same directory, an update that exits 100 naming archive.ubuntu.com
+      while Ubuntu's file is in place; Ubuntu's two files stay, and on Linux it exits 100, not tried again, named
 Each row asks for the tool's own words as well as its status: on Linux `sh` exits 2 for a script it cannot open, so
 a status alone would pass U6 and U7 with no tool at all (run 45382596126 did).
+Every row gives the tool APT_UPDATE_SOURCES, the sources directory it reads (`/etc/apt/sources.list.d` unless given):
+U1 to U7 a directory that does not exist, U8 and U9 a planted one.
 Exit 0 when every row passes, 1 otherwise. Off Linux, where tools/silence-cap refuses, U1 to U5 print SKIP with the
-reason; U6 and U7 run everywhere.
+reason, and U8 and U9 check only what happens before the update (the files set aside and kept); U6 and U7 run
+everywhere.
 """
 import os
 import platform
@@ -34,18 +43,19 @@ def say(ok, what):
     fails += not ok
 
 
+work = tempfile.mkdtemp(prefix='apt-update-selftest-')
+
+
 def run(args, env=None, timeout=90):
     t0 = time.monotonic()
-    e = dict(os.environ, APT_UPDATE_QUIET='2', APT_UPDATE_PAUSE='0')
+    e = dict(os.environ, APT_UPDATE_QUIET='2', APT_UPDATE_PAUSE='0',
+             APT_UPDATE_SOURCES=os.path.join(work, 'no-sources.d'))
     e.update(env or {})
     try:
         r = subprocess.run(['sh', TOOL] + args, capture_output=True, text=True, timeout=timeout, env=e)
     except (OSError, subprocess.TimeoutExpired) as x:
         return 'ERROR %s' % x, -1, time.monotonic() - t0
     return r.stdout + r.stderr, r.returncode, time.monotonic() - t0
-
-
-work = tempfile.mkdtemp(prefix='apt-update-selftest-')
 
 
 def counted(name, body):
@@ -116,5 +126,68 @@ refused = 'silence-cap: refused: untested on Darwin' in out
 say(rc == 2 and refused and tries(count) == 0 and 'once more' not in out,
     'U7 silence-cap refusing: exit %d passed through, %s, %d tries, nothing tried again' % (
         rc, 'its refusal in the log' if refused else 'no refusal of silence-cap\'s', tries(count)))
+
+# The hosted image's sources, as its update reads them (job 149561225156): Ubuntu's archive through the image's mirror
+# list, and packages.microsoft.com, which answered 403 to that job. Plus a list naming security.ubuntu.com and a
+# third-party deb822 file, so both formats are read both ways.
+PLANTED = {
+    'ubuntu.sources': 'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble noble-updates noble-backports'
+                      '\nComponents: main restricted universe multiverse\n'
+                      'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n',
+    'ubuntu-security.list': '# the security pocket, by name\n'
+                            'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu'
+                            ' noble-security main universe\n',
+    'microsoft-prod.list': '# deb-src http://archive.ubuntu.com/ubuntu noble main (a comment names no source)\n'
+                           'deb [arch=amd64,armhf,arm64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n',
+    'vendor.sources': 'Types: deb deb-src\nURIs: https://apt.vendor.example/debian https://mirror.vendor.example/debian\n'
+                      'Suites: stable\nComponents: main\n',
+}
+UNUSED = ('microsoft-prod.list', 'vendor.sources')
+UBUNTU = ('ubuntu.sources', 'ubuntu-security.list')
+
+
+def planted(name):
+    d = os.path.join(work, name, 'sources.list.d')
+    os.makedirs(d)
+    for f, text in PLANTED.items():
+        with open(os.path.join(d, f), 'w') as fh:
+            fh.write(text)
+    return d
+
+
+def placed(d):
+    """(names in the sources directory, names in the directory beside it that the tool sets them aside to)."""
+    aside = d + '.pax-unused'
+    return (sorted(os.listdir(d)) if os.path.isdir(d) else [], sorted(os.listdir(aside)) if os.path.isdir(aside) else [])
+
+
+d = planted('u8')
+cmd, count = counted('u8', 'if [ -e %s/microsoft-prod.list ]; then '
+                     'echo "Err:6 https://packages.microsoft.com/ubuntu/24.04/prod noble InRelease"; '
+                     'echo "  403  Forbidden [IP: 13.107.246.70 443]"; '
+                     'echo "E: Failed to fetch https://packages.microsoft.com/ubuntu/24.04/prod/dists/noble/InRelease  403  Forbidden"; '
+                     'exit 100; fi; echo "Hit:2 http://archive.ubuntu.com/ubuntu noble InRelease"; echo "Reading package lists..."' % d)
+out, rc, secs = run(cmd, env={'APT_UPDATE_SOURCES': d})
+kept, aside = placed(d)
+named = all(('apt-update: set aside %s/%s' % (d, f)) in out for f in UNUSED)
+ok = kept == sorted(UBUNTU) and aside == sorted(UNUSED) and named
+if linux:
+    ok = ok and rc == 0 and tries(count) == 1 and 'not a stall' not in out and 'Reading package lists' in out
+say(ok, 'U8 a source PAX never uses answers 403: kept %s, set aside %s, %s%s' % (
+    kept, aside, 'each named' if named else 'not named',
+    ', exit %d on %d try' % (rc, tries(count)) if linux else ' (the update itself: Linux only)'))
+
+d = planted('u9')
+cmd, count = counted('u9', 'if [ -e %s/ubuntu.sources ]; then '
+                     'echo "Err:2 http://archive.ubuntu.com/ubuntu noble InRelease"; '
+                     'echo "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Could not connect"; '
+                     'exit 100; fi; echo "Reading package lists..."' % d)
+out, rc, secs = run(cmd, env={'APT_UPDATE_SOURCES': d})
+kept, aside = placed(d)
+ok = all(f in kept for f in UBUNTU) and not any(f in aside for f in UBUNTU)
+if linux:
+    ok = ok and rc == 100 and tries(count) == 1 and 'exited 100 on try 1; not a stall, not tried again' in out
+say(ok, 'U9 a failing Ubuntu source still fails: kept %s%s' % (
+    kept, ', exit %d on %d try, named' % (rc, tries(count)) if linux else ' (the update itself: Linux only)'))
 print('apt-update-selftest: %s' % ('PASS' if fails == 0 else 'FAIL (%d)' % fails))
 sys.exit(1 if fails else 0)
