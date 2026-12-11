@@ -12,7 +12,9 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
   E1 TAG            Linux: every line of the run list's rows printed exactly once, every field a number, nothing
                     refused, and no /proc/pax-vm (paxvm=0 in every row that reads it)
   E2 TIER LEG       PAX: the same rows once each, every field a number, nothing refused, init ended with status 0,
-                    and qemu-halt held the machine halted
+                    no PANIC line (after each program it runs the kernel checks that every promise came back, and a
+                    miss panics there: the run list stops), and
+                    qemu-halt held the machine halted
   E-COUNTERS T L    /proc/pax-vm opens in every process and names every counter (COUNTERS, `name value` a line);
                     every count row read five times; and the counts the path does not change are exact: one 1 MiB
                     mmap zero-maps 256 pages, one 1 MiB munmap drops 256, written or not
@@ -54,6 +56,14 @@ IMAGES/TIER/eager-LEG.serial.log with qemu-halt's status in .rc beside it. Gated
   E-TABLES-KEEP T L a page table whose span holds a range still to be backed is kept: unmapping the mapping beside a
                     MAP_NORESERVE range in one 2 MiB span leaves VmPTE as it was and frees no table (`tables_freed` 0,
                     or no such counter before pax#722's table freeing), and a touch of the range then takes no table
+  E-TABLES-KEEP-STACK T L
+                    the same on a charged range (strict commit): the stack exec made, each untouched page's
+                    leaf marked promised. On a stack of its own the probe gives the exec stack's top 24 pages back to
+                    their promises (MADV_DONTNEED), writes the lowest and unmaps it with the three above: the table,
+                    holding promised leaves and nothing present, is kept (VmPTE as it was, `tables_freed` 0) and a
+                    write to a promised page then takes no table. Kept twice over: munmap frees no table under a
+                    reservation, and a table with a promised entry is not clear (kernel/paging's table_clear); a
+                    kernel without both frees it, and the promises its leaves held are never given back
 
 Printed (`~` lines, held to no bound here: each change to the path gates the rows it moves, as pax#722's plan says):
 
@@ -90,7 +100,7 @@ SPLIT_ROUNDS = 20
 EXEC_ROUNDS = 20
 
 # The run list (tests/mpx6-eager writes it into /etc/pax-run, and runs it here for Linux), @ where the probe is.
-RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero', 'pick @/eager', 'scale', 'faults', 'keep']
+RUNLIST = (['base', 'count', f'tables {TABLE_ROUNDS}', 'zero', 'pick @/eager', 'scale', 'faults', 'keep', 'keepstack']
            + [f'split {SPLIT_ROUNDS} {o}' for o in ORDERS]
            + [f'exec @/eager {EXEC_ROUNDS}', 'base'])
 
@@ -109,6 +119,7 @@ FIELDS = {
     'scale': ['small_cycles', 'large_cycles', 'ratio_x100', 'refused'],
     'faults': ['big_pages', 'big_faults', 'small_pages', 'small_faults', 'misaddressed', 'refused'],
     'keep': ['paxvm', 'vmpte_before_kib', 'vmpte_unmapped_kib', 'vmpte_touched_kib', 'tables_freed', 'refused'],
+    'keepstack': ['paxvm', 'vmpte_before_kib', 'vmpte_unmapped_kib', 'vmpte_touched_kib', 'tables_freed', 'refused'],
     'vm': ['vmpte_kib', 'memfree_kib', 'paxvm'],
     'split': SPLIT_FIELDS,
     'dec': [f'd{i}' for i in range(10)],
@@ -126,7 +137,7 @@ def wanted():
         elif w == 'count':
             for op in OPS:
                 out += [f'count {op}', f'countmax {op}']
-        elif w in ('tables', 'zero', 'pick', 'scale', 'faults', 'keep'):
+        elif w in ('tables', 'zero', 'pick', 'scale', 'faults', 'keep', 'keepstack'):
             out.append(w)
         elif w == 'split':
             o = r.split()[2]
@@ -140,6 +151,7 @@ def wanted():
 
 LINE = re.compile(r'^EAGER (\S+)((?: \S+=\S+)*)\s*$')
 INIT_ENDED = re.compile(r'^PAX: init .* ended with status 0', re.M)
+PANIC = re.compile(r'^PANIC .*$', re.M)
 FRAMES_LINE = re.compile(r'^user: frames free (\d+) before, (\d+) with (\d+) processes, (\d+) after', re.M)
 
 
@@ -364,14 +376,16 @@ def check_unmap(parsed, tag):
     else:
         out.append(('PASS', 'E-UNMAP-FAULTS', f'{tag}: every read after the {f["big_pages"]}-page and the '
                                               f'{f["small_pages"]}-page munmap faulted at its own address'))
-    k = rows.get('keep', {})
-    p0, p1, p2, fr = (k.get(x) for x in ('vmpte_before_kib', 'vmpte_unmapped_kib', 'vmpte_touched_kib', 'tables_freed'))
-    if isinstance(p0, int) and p0 > 0 and p1 == p0 and p2 == p0 and fr in (0, -1):
-        out.append(('PASS', 'E-TABLES-KEEP', f'{tag}: VmPTE {p0} KiB before the unmap, after it and after the touch; '
-                                             f'tables freed {fr if fr == 0 else "(no counter)"}'))
-    else:
-        out.append(('FAIL', 'E-TABLES-KEEP', f'{tag}: VmPTE {p0} KiB before the unmap, {p1} after it, {p2} after the '
-                                             f'touch; tables freed {fr}'))
+    for key, row, what in (('keep', 'E-TABLES-KEEP', 'a MAP_NORESERVE range'),
+                           ('keepstack', 'E-TABLES-KEEP-STACK', 'the exec stack, promised')):
+        k = rows.get(key, {})
+        p0, p1, p2, fr = (k.get(x) for x in ('vmpte_before_kib', 'vmpte_unmapped_kib', 'vmpte_touched_kib', 'tables_freed'))
+        if isinstance(p0, int) and p0 > 0 and p1 == p0 and p2 == p0 and fr in (0, -1):
+            out.append(('PASS', row, f'{tag}: {what}: VmPTE {p0} KiB before the unmap, after it and after the touch; '
+                                     f'tables freed {fr if fr == 0 else "(no counter)"}'))
+        else:
+            out.append(('FAIL', row, f'{tag}: {what}: VmPTE {p0} KiB before the unmap, {p1} after it, {p2} after the '
+                                     f'touch; tables freed {fr}'))
     return out
 
 
@@ -386,11 +400,13 @@ def check_pax(text, rc, tag):
     out = []
     p = complete(parsed)
     ended = INIT_ENDED.search(text.replace('\r', '')) is not None
-    if p or not ended or rc != '0':
+    panic = PANIC.search(text.replace('\r', ''))
+    if p or not ended or rc != '0' or panic:
         why = '; '.join(p[:6]) or ''
-        out.append(('FAIL', 'E2', f'{tag}: {why} init ended 0: {ended}, qemu-halt {rc}'))
+        out.append(('FAIL', 'E2', f'{tag}: {why} init ended 0: {ended}, qemu-halt {rc}'
+                                  + (f'; the kernel: {panic.group(0).strip()}' if panic else '')))
     else:
-        out.append(('PASS', 'E2', f'{tag}: every row once, init ended with status 0, halted'))
+        out.append(('PASS', 'E2', f'{tag}: every row once, init ended with status 0, no panic, halted'))
     out.append(check_counters(parsed, tag))
     out.append(check_exact(text, parsed, tag))
     out.append(check_zero(parsed, tag))

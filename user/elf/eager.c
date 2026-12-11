@@ -52,6 +52,14 @@
  *                         above, every page written; the upper one unmapped, then the range's first page written:
  *                         VmPTE before, after the unmap and after the touch, and /proc/pax-vm's tables_freed across
  *                         the unmap (pax#722's table freeing; the MAP_NORESERVE range stands in for a charged one)
+ *   eager keepstack       the same on a charged range: the stack exec made (on PAX its pages promised, each untouched
+ *                         page's leaf marked promised in the page table). On a static stack of its own, so the exec
+ *                         stack holds no page the program is using, the probe gives that stack's top 24 pages back
+ *                         (MADV_DONTNEED: on PAX each becomes a promise again), writes the lowest of them, and
+ *                         unmaps it with the three above it: the table, left holding promised leaves and nothing
+ *                         present, must stay. VmPTE before, after the unmap and after a write to a promised page,
+ *                         and tables_freed across the unmap; then the program ends from its own stack. The top is
+ *                         AT_EXECFN's string's end plus eight bytes (the psABI's initial stack, on PAX and Linux)
  *   eager exec SELF N     N rounds of a vfork spawn, execve(SELF quit, 20 environment strings of 48 bytes, no
  *                         arguments past a 20-digit one) and wait4
  *   eager quit            exit 0 at once
@@ -77,10 +85,11 @@
  *                            (faults whose address was not the one read), refused
  *   keep                     paxvm, vmpte_before_kib, vmpte_unmapped_kib, vmpte_touched_kib, tables_freed (across the
  *                            unmap; -1 when /proc/pax-vm has no such counter), refused
+ *   keepstack                the same fields, on the exec stack
  *   exec                     rounds, refused, cycles minimum, median and mean, exec_median, reap_median
  *
  * Written from the man pages of mmap(2), munmap(2), clone(2), execve(2), wait4(2), clock_gettime(2), open(2),
- * read(2), rt_sigaction(2), sigreturn(2), getcontext(3)'s ucontext and proc(5) (status's VmPTE, meminfo's MemFree),
+ * read(2), rt_sigaction(2), sigreturn(2), madvise(2), getauxval(3)'s AT_EXECFN, getcontext(3)'s ucontext and proc(5) (status's VmPTE, meminfo's MemFree),
  * and the x86-64 psABI's system call convention and initial stack. No kernel's or C library's source. */
 
 typedef unsigned long u64;
@@ -101,7 +110,7 @@ static i64 sys6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 
 enum { S_READ = 0, S_WRITE = 1, S_OPEN = 2, S_CLOSE = 3, S_MMAP = 9, S_MUNMAP = 11, S_RT_SIGACTION = 13,
        S_CLONE = 56, S_FORK = 57, S_EXECVE = 59, S_WAIT4 = 61, S_CLOCK_GETTIME = 228, S_EXIT_GROUP = 231 };
-enum { S_MPROTECT = 10 };
+enum { S_MPROTECT = 10, S_MADVISE = 28 };
 enum { PROT_RW = 3, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANON = 0x20, MAP_NORESERVE = 0x4000 };
 enum { PROT_NONE = 0, PROT_READ = 1 };
 enum { CLONE_VM = 0x100, CLONE_VFORK = 0x4000, SIGCHLD = 17 };
@@ -653,6 +662,42 @@ static void row_keep(void) {
     end();
 }
 
+/* The stack exec made, its top: AT_EXECFN's string ends 8 bytes below it (eager_start reads it; 0 when absent). */
+static u64 ks_top;
+static char kstack[65536] __attribute__((aligned(16)));
+enum { MADV_DONTNEED_ = 4, AT_EXECFN_ = 31 };
+#define KS_PAGES 24UL
+
+/* fn called on the stack whose top is `top`; fn never returns. */
+extern void eager_on_stack(void (*fn)(void), char *top) __attribute__((noreturn));
+__asm__(".text\n.globl eager_on_stack\neager_on_stack:\n\tmov %rsi, %rsp\n\txor %rbp, %rbp\n\tcall *%rdi\n\thlt\n");
+
+__attribute__((noreturn)) static void keepstack_on_kstack(void) {
+    u64 bad = 0, top = ks_top;
+    i64 p0 = -1, p1 = -1, p2 = -1, t0 = -1, t1 = -1;
+    if (top == 0 || top % PAGE != 0) {
+        bad++;
+    } else {
+        u64 low = top - KS_PAGES * PAGE;
+        /* every page the program used, and the initial stack's, given back: on PAX promised again */
+        if (SYS(S_MADVISE, low, KS_PAGES * PAGE, MADV_DONTNEED_) != 0) bad++;
+        ((volatile char *)low)[0] = 1; /* one page present, so the unmap below clears an entry of the table */
+        p0 = proc_field("/proc/self/status", "VmPTE:"); t0 = counter_now("tables_freed");
+        if (SYS(S_MUNMAP, low, 4 * PAGE, 0) != 0) bad++;
+        p1 = proc_field("/proc/self/status", "VmPTE:"); t1 = counter_now("tables_freed");
+        ((volatile char *)(low + 8 * PAGE))[0] = 1;
+        p2 = proc_field("/proc/self/status", "VmPTE:");
+    }
+    begin("keepstack");
+    kv("paxvm", opens("/proc/pax-vm")); kv("vmpte_before_kib", p0); kv("vmpte_unmapped_kib", p1);
+    kv("vmpte_touched_kib", p2); kv("tables_freed", t0 >= 0 && t1 >= 0 ? t1 - t0 : -1); kv("refused", (i64)bad);
+    end();
+    SYS(S_EXIT_GROUP, 0, 0, 0);
+    for (;;) {}
+}
+
+static void row_keepstack(void) { eager_on_stack(keepstack_on_kstack, kstack + sizeof kstack); }
+
 /* --- the exec round ------------------------------------------------------------------------------------------ */
 
 static char cstack[65536] __attribute__((aligned(16)));
@@ -775,14 +820,19 @@ static int main_(int argc, char **argv) {
     if (same(w, "scale")) { row_scale(); return 0; }
     if (same(w, "faults")) { row_faults(); return 0; }
     if (same(w, "keep")) { row_keep(); return 0; }
+    if (same(w, "keepstack")) { row_keepstack(); return 0; }
     if (same(w, "exec") && argc > 3) { row_tsc(); row_exec(argv[2], atou(argv[3])); return 0; }
-    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | pick SELF | scale | faults | keep | exec SELF N | quit\n");
+    say("eager: usage: base | count | tables N | split N seq|rev|alt|fixed | warm | zero | pick SELF | scale | faults | keep | keepstack | exec SELF N | quit\n");
     return 2;
 }
 
 __attribute__((used)) void eager_start(u64 *sp) {
     int argc = (int)sp[0];
     char **argv = (char **)(sp + 1);
+    u64 *v = sp + 1 + argc + 1; /* envp, to its NULL, then the auxiliary vector's pairs to AT_NULL */
+    while (*v) v++;
+    for (v++; v[0] != 0; v += 2)
+        if (v[0] == AT_EXECFN_ && v[1] != 0) ks_top = ((v[1] + slen((const char *)v[1]) + 1 + 8) & ~(PAGE - 1));
     SYS(S_EXIT_GROUP, main_(argc, argv), 0, 0);
 }
 

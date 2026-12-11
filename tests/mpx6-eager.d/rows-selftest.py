@@ -45,6 +45,21 @@ UNMAP = dict(walk_unmap_run=1, drops=256, flushes=1, tables_freed=1)
 UNMAP_BASE = dict(walk_leaf=256, walk_next_leaf=257, walk_unmap=256, invlpg=256, drops=256)
 FAULTS = 'EAGER faults big_pages=257 big_faults=257 small_pages=5 small_faults=5 misaddressed=0 refused=0'
 KEEP = 'EAGER keep paxvm=1 vmpte_before_kib=40 vmpte_unmapped_kib=40 vmpte_touched_kib=40 tables_freed=0 refused=0'
+KEEPSTACK = ('EAGER keepstack paxvm=1 vmpte_before_kib=44 vmpte_unmapped_kib=44 vmpte_touched_kib=44 tables_freed=0 '
+             'refused=0')
+# The stack's table freed under its promises (both of pax#722's keeps gone): the unmap frees it, the touch takes one,
+# and the kernel's check when that program ends finds promises nothing gives back: it panics there, so the run list
+# stops after keepstack (card D5's reading: no line after keepstack's, one base row, init never ended).
+KEEPSTACK_FREED = ('EAGER keepstack paxvm=1 vmpte_before_kib=44 vmpte_unmapped_kib=40 vmpte_touched_kib=44 '
+                   'tables_freed=1 refused=0')
+PROMISES_PANIC = ['PANIC frames: promises outstanding with no process 0x00000000000000fc']
+INIT_ENDED = 'PAX: init /bin/eager ended with status 0; nothing left to run'
+
+
+def cut_after(lines, prefix):
+    """The lines up to the first that starts with prefix, it included: a run list stopped there."""
+    k = next(i for i, l in enumerate(lines) if l.startswith(prefix))
+    return lines[:k + 1]
 
 
 def split(o, mib_map, mib_unmap):
@@ -84,6 +99,7 @@ def green(paxvm=True, pickbase=False, unmapbase=False):
     out.append(SCALE.replace('ratio_x100=130', 'ratio_x100=204800') if pickbase else SCALE)
     out.append(FAULTS)
     out.append(KEEP.replace('tables_freed=0', 'tables_freed=-1') if unmapbase or not paxvm else KEEP)
+    out.append(KEEPSTACK.replace('tables_freed=0', 'tables_freed=-1') if unmapbase or not paxvm else KEEPSTACK)
     out += split('seq', 1980534, 1281140) + split('alt', 1015990, 2108710) + split('fixed', 1051022, 313006)
     out += ['EAGER tsc ns=200003020 cycles=704206462 hz=3521032310 error=0',
             'EAGER exec rounds=20 refused=0 cycles_min=1641956 cycles_median=1715664 cycles_mean=1720000 '
@@ -132,7 +148,8 @@ CASES = [
     ('pax green', 'pax', pax(G), '0', {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True,
                                     'E-RING': True, 'E-SCAN-MAP': True, 'E-WALKS-MAP': True, 'PICK-SAME': True,
                                     'PICK-SCALE': True, 'E-WALKS-UNMAP': True, 'E-INVLPG-UNMAP': True,
-                                    'E-TABLES': True, 'E-UNMAP-FAULTS': True, 'E-TABLES-KEEP': True}),
+                                    'E-TABLES': True, 'E-UNMAP-FAULTS': True, 'E-TABLES-KEEP': True,
+                                    'E-TABLES-KEEP-STACK': True}),
     ('pax before VM-PICK (the base to C2): E-SCAN-MAP, E-WALKS-MAP and PICK-SCALE red, PICK-SAME green', 'pax',
      pax(green(pickbase=True)), '0', {'E2': True, 'E-COUNTERS': True, 'E-SCAN-MAP': False, 'E-WALKS-MAP': False,
                                       'PICK-SAME': True, 'PICK-SCALE': False}),
@@ -140,7 +157,7 @@ CASES = [
      pax(green(unmapbase=True)), '0',
      {'E2': True, 'E-COUNTERS': True, 'E-EXACT': True, 'E-ZERO-REUSE': True, 'E-RING': True, 'E-SCAN-MAP': True,
       'E-WALKS-MAP': True, 'PICK-SAME': True, 'PICK-SCALE': True, 'E-UNMAP-FAULTS': True, 'E-TABLES-KEEP': True,
-      'E-WALKS-UNMAP': (False, '769 walks', None), 'E-INVLPG-UNMAP': (False, 'no flushes counter', None),
+      'E-TABLES-KEEP-STACK': True, 'E-WALKS-UNMAP': (False, '769 walks', None), 'E-INVLPG-UNMAP': (False, 'no flushes counter', None),
       'E-TABLES': (False, 'grew 1008 KiB', None)}),
     ('pax: the unmapped pages\' translations kept, the plant noflush\'s shape', 'pax',
      pax(swap(G, 'big_faults=257', 'big_faults=31')), '0', {'E2': True, 'E-UNMAP-FAULTS': (False, '31 of 257', None)}),
@@ -156,7 +173,26 @@ CASES = [
     ('pax: a table under a range still to be backed freed, the plant tablesunderrange\'s shape', 'pax',
      pax(swap(G, 'vmpte_unmapped_kib=40 vmpte_touched_kib=40 tables_freed=0',
               'vmpte_unmapped_kib=36 vmpte_touched_kib=40 tables_freed=1')), '0',
-     {'E2': True, 'E-TABLES-KEEP': (False, '36 after it', None), 'E-TABLES': True}),
+     {'E2': True, 'E-TABLES-KEEP': (False, '36 after it', None), 'E-TABLES': True, 'E-TABLES-KEEP-STACK': True}),
+    # The exec stack's keep (strict commit's charged range): kept twice over (no table freed under a reservation; a table
+    # with a promised entry not clear). Without both, the plant tablesstack's shape: the NORESERVE keep red as
+    # above, the stack's table freed, and the promises its leaves held never given back: the kernel's check panics
+    # when keepstack ends and the run list stops there, so E-EXACT has one base row (stackunderrange at the stack
+    # row's commit, tablesstack at the head; card D5 read it so).
+    ('pax: both keeps gone, the run cut after keepstack by the promises panic (stackunderrange, tablesstack)', 'pax',
+     pax(cut_after([KEEPSTACK_FREED if l == KEEPSTACK else l for l in swap(G, 'vmpte_unmapped_kib=40 vmpte_touched_kib=40 tables_freed=0',
+                                                                           'vmpte_unmapped_kib=36 vmpte_touched_kib=40 tables_freed=1')],
+                   'EAGER keepstack'), tail=PROMISES_PANIC), '0',
+     {'E2': (False, 'promises outstanding', None), 'E-EXACT': (False, '1 base row(s), 2 wanted', None),
+      'E-TABLES-KEEP': False, 'E-TABLES': True, 'E-COUNTERS': True,
+      'E-TABLES-KEEP-STACK': (False, 'the exec stack, promised: VmPTE 44 KiB before the unmap, 40 after it', None)}),
+    ('pax: every row, init ended 0, halted, then a PANIC line: E2 red by the PANIC line alone', 'pax',
+     pax(G, tail=[INIT_ENDED] + PROMISES_PANIC), '0', {'E2': (False, 'PANIC frames: promises outstanding', None),
+                                                        'E-TABLES-KEEP-STACK': True, 'E-EXACT': True}),
+    ('pax: the stack\'s write took a table', 'pax',
+     pax(swap(G, 'vmpte_touched_kib=44', 'vmpte_touched_kib=48')), '0', {'E-TABLES-KEEP-STACK': False, 'E-TABLES-KEEP': True}),
+    ('pax: the keepstack row missing', 'pax', pax(drop(G, 'EAGER keepstack')), '0',
+     {'E2': False, 'E-TABLES-KEEP-STACK': False}),
     ('pax: the range\'s touch took a table', 'pax',
      pax(swap(G, 'vmpte_touched_kib=40', 'vmpte_touched_kib=44')), '0', {'E-TABLES-KEEP': False}),
     ('pax: a table freed with VmPTE unmoved', 'pax', pax(swap(G, 'tables_freed=0 refused', 'tables_freed=1 refused')),
