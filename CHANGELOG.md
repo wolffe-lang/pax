@@ -23,6 +23,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   mpx6-smp's MM-KLOCK-USE now bounds the kernel lock's time a round of the ledger kind's loop (at most 29 us at 2)
   in place of its share of the window (under 0.35), which rose to 0.52 when the cheaper mmap and munmap let the loop
   run three times the rounds with no hold longer; the share is printed beside it.
+  Beside the promised stacks: the per-processor ring of recently freed frames hands out no frame once every free frame
+  is promised, as the scan it goes before does not (`tests/mpx2-frames` F10), and a page table holding a promised
+  leaf is never freed: munmap frees a table it empties only when no reservation meets its span and every entry is
+  zero. `tests/mpx2-paging` G9 asks that test of a table with a promised entry, and `tests/mpx6-eager`'s
+  E-TABLES-KEEP-STACK unmaps part of an exec's stack left holding only promised leaves and finds its table kept;
+  the suite's E2 now also fails on a PANIC line: the kernel checks after each program that every promise came
+  back.
 
 - **An exec's stack promised, backed at its first touch.** Strict commit still charges a program's whole 1 MiB stack
   when it is made, so a touch of it never fails, but only the pages its initial vector fills (one for most programs)
