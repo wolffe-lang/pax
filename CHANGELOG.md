@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A source PAX never uses no longer fails a suite at its apt step** (pax#564). The hosted image ships a source for
+  `packages.microsoft.com`; when it answered 403, `apt-get update` exited 100 and `tools/apt-update`, which tries
+  again only after a stall, ended the job before anything of PAX ran (four jobs in three pull requests on 12-10 and
+  12-11 alone). Every package a step installs is Ubuntu's, so before it updates, `tools/apt-update` now moves each
+  file in `/etc/apt/sources.list.d` that names only sources outside Ubuntu's archive to
+  `sources.list.d.pax-unused`, naming it in the log; a file naming any Ubuntu host or the image's mirror list stays,
+  and a failing Ubuntu source still fails the update. `tests/apt-update-selftest` holds both (U8, U9).
 - **ligature at `38f080e7` on the dev image** (`user/ligature.pin`). The pin moves from `8594073c` to ligature's
   trunk, which takes wolf's stable layout line (`.text.wolf` in name order, `.wolf.cold` on whole pages), writes no
   provenance unless a link asks for it (`-Wl,--provenance=sidecar|embed`), names its linker in every output's
