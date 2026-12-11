@@ -147,7 +147,9 @@ UBUNTU = ('ubuntu.sources', 'ubuntu-security.list')
 
 
 def planted(name):
-    d = os.path.join(work, name, 'sources.list.d')
+    # Not work/NAME: counted() keeps a row's tries in that file, and a directory there would leave the stand-in unable
+    # to count (536da201's U8 and U9 read 0 tries on Linux).
+    d = os.path.join(work, 'planted-' + name, 'sources.list.d')
     os.makedirs(d)
     for f, text in PLANTED.items():
         with open(os.path.join(d, f), 'w') as fh:
