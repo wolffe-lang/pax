@@ -510,7 +510,7 @@ pub fn charge(n: u64) -> bool {
     let p = promised_held()
     // # Safety: the header `init` wrote (`hdr`), mapped by the HHDM.
     let f = unsafe { hdr()[0].free }
-    let ok = f >= p && f - p >= n
+    let ok = f >= p && f - p + 1 >= n
     if ok {
         put_promised(p + n)
     }
