@@ -1179,7 +1179,9 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   Every step that runs apt-get has a limit of its own, 25 minutes, and updates through `tools/apt-update`: an
   `apt-get update` that prints nothing for two minutes is stopped and tried once more, since a stalled one would
   otherwise hold its job until the job's own limit (#540; `tests/apt-update-selftest`, and `tests/ci-plan` P16 holds
-  every such step to the shape).
+  every such step to the shape). Before it updates, it sets aside the image's sources outside Ubuntu's archive (its
+  `packages.microsoft.com` source answered 403 for hours at a time), naming each one, since every package a step
+  installs is Ubuntu's; a failing Ubuntu source still fails the update (#564).
 - **NixOS**: nothing system-wide is needed. QEMU and xorriso come from a nix-shell and the UEFI firmware from nixpkgs'
   OVMF; use the **combined** `OVMF.fd` with no separate vars file, because the split `OVMF_CODE.fd` + `OVMF_VARS.fd`
   pair hangs in the firmware under KVM there:
