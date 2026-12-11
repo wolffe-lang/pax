@@ -1,6 +1,6 @@
 //! member: false
 // kmain_paging.lu — the paging exercise kernel (px03, tests/mpx2-paging
-// G2, G3, G4, G6, G8). It builds the frame allocator, then PAX's own
+// G2, G3, G4, G6, G8, G9). It builds the frame allocator, then PAX's own
 // paging structures (kernel/paging), switches CR3 to them, and prints
 // what the test checks against QEMU's monitor:
 //
@@ -15,6 +15,7 @@
 //     unmap: 0x<va> was 0x<a>, then not_mapped
 //     remap: 0x<va> to 0x<b>, read 0x<b ^ pattern>
 //     gone: 0x<va + 4096> mapped to 0x<a> and unmapped, then not_mapped
+//     table: a promised entry kept, a present entry kept, none clear
 //     halt
 //
 // The round trip (G6): two frames tagged through the HHDM (word 0 their
@@ -166,6 +167,31 @@ export fn kmain() {
     log.put(if r3 == a ^ pat && gone2 == 1 { " and unmapped, then not_mapped" } else { " and unmapped, then WRONG" })
     log.end()
     frames.free(a)
+
+    // G9 (pax#722, strict commit's invariant): `paging.table_clear`, which munmap's table freeing asks of a page table its run
+    // emptied, says clear only when the table holds nothing: an entry strict commit marks PROMISED (no present bit: the page is
+    // promised, not backed) keeps the table as a present entry does, so a table under a charged range is never freed.
+    let tf = frames.alloc() else 0
+    if tf == 0 {
+        panic.fail("paging test: no frame for the table row", 0)
+    }
+    var i: u64 = 0
+    while i < 512 {
+        set_word(hhdm + tf + i * 8, 0)
+        i += 1
+    }
+    set_word(hhdm + tf + 5 * 8, paging.PROMISED)
+    let promised_kept = !paging.table_clear(tf)
+    set_word(hhdm + tf + 5 * 8, 0)
+    set_word(hhdm + tf + 7 * 8, b | paging.P | paging.RW)
+    let present_kept = !paging.table_clear(tf)
+    set_word(hhdm + tf + 7 * 8, 0)
+    let none_clear = paging.table_clear(tf)
+    frames.free(tf)
+    log.put(if promised_kept { "table: a promised entry kept" } else { "table: a promised entry CLEAR" })
+    log.put(if present_kept { ", a present entry kept" } else { ", a present entry CLEAR" })
+    log.put(if none_clear { ", none clear" } else { ", none KEPT" })
+    log.end()
 
     log.line("halt")
     panic.halt()

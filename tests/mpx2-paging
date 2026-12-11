@@ -49,6 +49,13 @@
 #      (pat = 0x5a5a5a5a5a5a5a5a; computed here, not taken from the
 #      kernel) — and the monitor's `info tlb` holds va -> b, writable,
 #      no-execute, and nothing at va + 4096.
+#   G9 a table with a promised entry is not clear (pax#722 with
+#      strict commit): kmain_paging asks paging.table_clear, munmap's
+#      table freeing's test, of a page table holding one PROMISED entry
+#      (no present bit), one present entry, then none, and prints
+#        table: a promised entry kept, a present entry kept, none clear
+#      (a promised entry read as clear would let munmap free a table
+#      under a charged range and lose its promises).
 #   G7 text write: retired into tests/mpx2-interrupts I1 (kw10): the
 #      write's #PF, error code 0x3 and CR2 = the address, now reported
 #      by the kernel's own handler and read back from the halted
@@ -274,6 +281,7 @@ for leg in $legs; do
                 "unmap: $HEX was $HEX, then not_mapped" \
                 "remap: $HEX to $HEX, read $HEX" \
                 "gone: $HEX mapped to $HEX and unmapped, then not_mapped" \
+                'table: a promised entry (kept|CLEAR), a present entry (kept|CLEAR), none (clear|KEPT)' \
                 'halt' >/dev/null; then
                 A=$(grab "$log" 'paging: limine cr3 \(0x[0-9a-f]*\), .*')
                 B=$(grab "$log" 'paging: .*, pax cr3 \(0x[0-9a-f]*\), .*')
@@ -325,6 +333,13 @@ for leg in $legs; do
                         *) bad "${res%% *} $tier $k $leg:${res#* bad:}" ;;
                     esac
                 done < <(tlb_check "$log.cmd2" "$virt" "$phys" "$tl" "$th" "$rl" "$rh" "$dl" "$dh" "$hhdm" "$va" "$b")
+                # G9 (pax#722): a promised entry keeps its table
+                tl9=$(serial_norm "$log" | grep -m1 '^table: ')
+                if [ "$tl9" = 'table: a promised entry kept, a present entry kept, none clear' ]; then
+                    say "PASS G9 $tier $k $leg: table_clear: a promised entry keeps the table, as a present one does; an empty table is clear"
+                else
+                    bad "G9 $tier $k $leg: table_clear: '${tl9:-no table line}' (a promised entry kept, a present entry kept, none clear wanted)"
+                fi
                 # G4's lower half: the PML4's first 256 entries, read at
                 # the monitor's own CR3
                 nz=$(grep -Eo '0x[0-9a-f]{16}' "$log.cmd3" 2>/dev/null | grep -vc '^0x0000000000000000$')
