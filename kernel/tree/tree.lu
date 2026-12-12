@@ -121,6 +121,7 @@
 //! region, no heap.
 
 use frames
+use fsword
 use initramfs
 use paging
 use panic
@@ -427,6 +428,14 @@ fn ip(i: u64, w: u64, v: u64) {
 /// every time now: its index, or NONE (the table full, or no frame for
 /// it).
 fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take()
+    let r = inode_new_fs(mode, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `inode_new`'s body, under the fs word.
+fn inode_new_fs(mode: u64, uid: u64, gid: u64) -> u64 {
     var i = NONE
     let head = st(S_FREE)
     if head != 0 {
@@ -510,12 +519,26 @@ fn inode_free(i: u64) {
 
 /// One more holder of inode `i` (an open file, a working directory).
 pub fn hold(i: u64) {
+    let fsw = fsword.take()
+    hold_fs(i)
+    fsword.give(fsw)
+}
+
+/// `hold`'s body, under the fs word.
+fn hold_fs(i: u64) {
     ip(i, I_REFS, ig(i, I_REFS) + 1)
 }
 
 /// One holder fewer; the last one of an inode with no name left frees
 /// it, and its frames go back.
 pub fn release(i: u64) {
+    let fsw = fsword.take_if(!on_volume(i))
+    release_fs(i)
+    fsword.give(fsw)
+}
+
+/// `release`'s body, under the fs word.
+fn release_fs(i: u64) {
     let r = ig(i, I_REFS)
     if r > 0 {
         ip(i, I_REFS, r - 1)
@@ -577,6 +600,14 @@ pub fn parent(i: u64) -> u64 {
 /// Inode `i`'s time `which`: 0 atime, 1 mtime, 2 ctime, 3 when it was
 /// made; nanoseconds since the epoch.
 pub fn time(i: u64, which: int) -> u64 {
+    let fsw = fsword.take_if(!on_volume(i))
+    let r = time_fs(i, which)
+    fsword.give(fsw)
+    r
+}
+
+/// `time`'s body, under the fs word.
+fn time_fs(i: u64, which: int) -> u64 {
     if on_volume(i) {
         return volume.time(vol(i), vino(i), which)
     }
@@ -665,6 +696,13 @@ fn not_after(a: u64, b: u64) -> bool {
 /// last change (relatime's rule); px36: a symbolic link's too, when a
 /// walk follows it or `readlink` reads it (measured on tmpfs).
 pub fn touch_read(i: u64) {
+    let fsw = fsword.take_if(!on_volume(i))
+    touch_read_fs(i)
+    fsword.give(fsw)
+}
+
+/// `touch_read`'s body, under the fs word.
+fn touch_read_fs(i: u64) {
     if on_volume(i) {
         let v = vol(i)
         let n = vino(i)
@@ -921,6 +959,14 @@ pub fn bytes(i: u64) -> u64 {
 /// copied into it, as a first write copies them, or zeros for a hole.
 /// 0 at the cap, or past the largest file.
 pub fn page(i: u64, pg: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(i))
+    let r = page_fs(i, pg)
+    fsword.give(fsw)
+    r
+}
+
+/// `page`'s body, under the fs word.
+fn page_fs(i: u64, pg: u64) -> u64 {
     if pg >= PTRS * PTRS {
         return 0
     }
@@ -1016,6 +1062,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
 /// when the tree's frames ran out part-way (`write(2)`); -ENOSPC when
 /// none could be written; -EFBIG at the largest file.
 pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(i))
+    let r = write_fs(pml4, i, off, buf, n)
+    fsword.give(fsw)
+    r
+}
+
+/// `write`'s body, under the fs word.
+fn write_fs(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     if n == 0 {
         return 0
     }
@@ -1054,6 +1108,14 @@ pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
 /// `ftruncate`: file `i` is `size` bytes long: cut (its frames past
 /// that given back), or longer by a hole. -EFBIG past the largest file.
 pub fn truncate(i: u64, size: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(i))
+    let r = truncate_fs(i, size)
+    fsword.give(fsw)
+    r
+}
+
+/// `truncate`'s body, under the fs word.
+fn truncate_fs(i: u64, size: u64) -> u64 {
     if on_volume(i) {
         return vtruncate(i, size)
     }
@@ -1079,6 +1141,14 @@ pub fn truncate(i: u64, size: u64) -> u64 {
 /// already zeroed are zeroed (the page cache stays what the volume's
 /// buffers hold), and no time moves.
 pub fn punch(i: u64, off: u64, len: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(i))
+    let r = punch_fs(i, off, len)
+    fsword.give(fsw)
+    r
+}
+
+/// `punch`'s body, under the fs word.
+fn punch_fs(i: u64, off: u64, len: u64) -> u64 {
     let size = bytes(i)
     if on_volume(i) && off < size {
         let end = if len < size - off { off + len } else { size }
@@ -1332,6 +1402,14 @@ pub fn name_of(d: u64, c: u64) -> (u64, u64) {
 /// permission bits `perm`, owned `uid`:`gid` (px42): its inode, or
 /// -ENOENT (the directory has been removed), -ENOSPC.
 pub fn create(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = create_fs(d, name, len, perm, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `create`'s body, under the fs word.
+fn create_fs(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     make(d, name, len, S_IFREG | (perm & 0xfff), uid, gid)
 }
 
@@ -1369,6 +1447,14 @@ fn make(d: u64, name: u64, len: u64, m: u64, uid: u64, gid: u64) -> u64 {
 /// record `sock` (kernel/unix): its inode, or -ENOENT (the directory
 /// has been removed), -ENOSPC.
 pub fn mksock(d: u64, name: u64, len: u64, perm: u64, sock: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = mksock_fs(d, name, len, perm, sock, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `mksock`'s body, under the fs word.
+fn mksock_fs(d: u64, name: u64, len: u64, perm: u64, sock: u64, uid: u64, gid: u64) -> u64 {
     let i = make(d, name, len, S_IFSOCK | (perm & 0xfff), uid, gid)
     if failed(i) {
         return i
@@ -1387,6 +1473,14 @@ pub fn mksock(d: u64, name: u64, len: u64, perm: u64, sock: u64, uid: u64, gid: 
 /// been opened is in the word a directory counts its entries in
 /// (`fifo_opens`).
 pub fn mkfifo(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = mkfifo_fs(d, name, len, perm, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `mkfifo`'s body, under the fs word.
+fn mkfifo_fs(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     make(d, name, len, S_IFIFO | (perm & 0xfff), uid, gid)
 }
 
@@ -1405,6 +1499,13 @@ pub fn fifo_pipe(i: u64) -> u64 {
 }
 
 pub fn set_fifo_pipe(i: u64, p: u64) {
+    let fsw = fsword.take()
+    set_fifo_pipe_fs(i, p)
+    fsword.give(fsw)
+}
+
+/// `set_fifo_pipe`'s body, under the fs word.
+fn set_fifo_pipe_fs(i: u64, p: u64) {
     if is_fifo(i) {
         ip(i, I_PARENT, p)
     }
@@ -1421,6 +1522,13 @@ pub fn fifo_opens(i: u64, which: int) -> u64 {
 }
 
 pub fn fifo_opened(i: u64, which: int) {
+    let fsw = fsword.take()
+    fifo_opened_fs(i, which)
+    fsword.give(fsw)
+}
+
+/// `fifo_opened`'s body, under the fs word.
+fn fifo_opened_fs(i: u64, which: int) {
     let w = ig(i, I_ENTRIES)
     let lo = w & 0xffffffff
     let hi = w >> 32
@@ -1437,6 +1545,14 @@ pub fn fifo_opened(i: u64, which: int) {
 /// link: kernel/vm's mapping holds it (`hold`), and its frames go back
 /// with the last mapping (`release`). Its index, or NONE.
 pub fn anon(size: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take()
+    let r = anon_fs(size, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `anon`'s body, under the fs word.
+fn anon_fs(size: u64, uid: u64, gid: u64) -> u64 {
     let i = inode_new(S_IFREG | 0x180, uid, gid)
     if i == NONE {
         return NONE
@@ -1457,6 +1573,14 @@ pub fn is_link(i: u64) -> bool {
 /// target's, held as a file's are, owned `uid`:`gid` (px42); its inode,
 /// or -ENOENT (the directory has been removed), -ENOSPC.
 pub fn symlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = symlink_fs(d, name, len, target, tlen, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `symlink`'s body, under the fs word.
+fn symlink_fs(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: u64) -> u64 {
     if on_volume(d) {
         return vsymlink(d, name, len, target, tlen, uid, gid)
     }
@@ -1502,6 +1626,14 @@ pub fn target(i: u64, dst: u64, n: u64) -> u64 {
 /// ctime and the directory's times moved. 0, or -ENOENT (the directory
 /// has been removed, or the file has no name left), -ENOSPC.
 pub fn link(d: u64, name: u64, len: u64, i: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = link_fs(d, name, len, i)
+    fsword.give(fsw)
+    r
+}
+
+/// `link`'s body, under the fs word.
+fn link_fs(d: u64, name: u64, len: u64, i: u64) -> u64 {
     if store(d) != store(i) {
         return neg(EXDEV) // px63: a name on another store
     }
@@ -1524,6 +1656,13 @@ pub fn link(d: u64, name: u64, len: u64, i: u64) -> u64 {
 /// px36: `chmod`: inode `i`'s twelve permission bits become `perm`'s,
 /// its type kept; ctime moves.
 pub fn set_mode(i: u64, perm: u64) {
+    let fsw = fsword.take_if(!on_volume(i))
+    set_mode_fs(i, perm)
+    fsword.give(fsw)
+}
+
+/// `set_mode`'s body, under the fs word.
+fn set_mode_fs(i: u64, perm: u64) {
     ip(i, I_MODE, (ig(i, I_MODE) & S_IFMT) | (perm & 0xfff))
     if on_volume(i) {
         vmode(i)
@@ -1544,6 +1683,13 @@ pub fn set_mode(i: u64, perm: u64) {
 /// group turns 2644 into 0644 with `chown(-1, -1)`; one inside it, and
 /// root, leave it). Who may ask is the caller's to decide.
 pub fn chown(i: u64, uid: u64, gid: u64, outside: bool) {
+    let fsw = fsword.take_if(!on_volume(i))
+    chown_fs(i, uid, gid, outside)
+    fsword.give(fsw)
+}
+
+/// `chown`'s body, under the fs word.
+fn chown_fs(i: u64, uid: u64, gid: u64, outside: bool) {
     let (ou, og) = owner_of(i)
     let u = if uid & 0xffffffff == KEEP { ou } else { uid }
     let g = if gid & 0xffffffff == KEEP { og } else { gid }
@@ -1571,6 +1717,13 @@ pub fn chown(i: u64, uid: u64, gid: u64, outside: bool) {
 /// nanoseconds since the epoch, to the nanosecond); ctime moves to now
 /// when either does.
 pub fn set_times(i: u64, at: u64, mt: u64, which: u64) {
+    let fsw = fsword.take_if(!on_volume(i))
+    set_times_fs(i, at, mt, which)
+    fsword.give(fsw)
+}
+
+/// `set_times`'s body, under the fs word.
+fn set_times_fs(i: u64, at: u64, mt: u64, which: u64) {
     if on_volume(i) {
         if volume.read_only(vol(i)) == 0 {
             volume.set_times(vol(i), vino(i), at, mt, now(), which)
@@ -1610,6 +1763,13 @@ pub fn sock_of(i: u64) -> u64 {
 /// px34: the socket the name led to has closed: the name stays, leading
 /// nowhere, until it is unlinked.
 pub fn sock_gone(i: u64) {
+    let fsw = fsword.take()
+    sock_gone_fs(i)
+    fsword.give(fsw)
+}
+
+/// `sock_gone`'s body, under the fs word.
+fn sock_gone_fs(i: u64) {
     if is_sock(i) {
         ip(i, I_PARENT, 0)
     }
@@ -1618,6 +1778,14 @@ pub fn sock_gone(i: u64) {
 /// A new directory named [name, name + len) in directory `d`, owned
 /// `uid`:`gid` (px42): its inode, or -ENOENT, -ENOSPC.
 pub fn mkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = mkdir_fs(d, name, len, perm, uid, gid)
+    fsword.give(fsw)
+    r
+}
+
+/// `mkdir`'s body, under the fs word.
+fn mkdir_fs(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     if on_volume(d) {
         return vmkdir(d, name, len, perm, uid, gid)
     }
@@ -1668,6 +1836,14 @@ fn drop_dir(d: u64, i: u64) {
 
 /// `unlink`: the name in directory `d` is removed: 0, -ENOENT, -EISDIR.
 pub fn unlink(d: u64, name: u64, len: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = unlink_fs(d, name, len)
+    fsword.give(fsw)
+    r
+}
+
+/// `unlink`'s body, under the fs word.
+fn unlink_fs(d: u64, name: u64, len: u64) -> u64 {
     if on_volume(d) {
         return vunlink(d, name, len)
     }
@@ -1689,6 +1865,14 @@ pub fn unlink(d: u64, name: u64, len: u64) -> u64 {
 /// `rmdir`: the empty directory named in `d` is removed: 0, -ENOENT,
 /// -ENOTDIR, -ENOTEMPTY.
 pub fn rmdir(d: u64, name: u64, len: u64) -> u64 {
+    let fsw = fsword.take_if(!on_volume(d))
+    let r = rmdir_fs(d, name, len)
+    fsword.give(fsw)
+    r
+}
+
+/// `rmdir`'s body, under the fs word.
+fn rmdir_fs(d: u64, name: u64, len: u64) -> u64 {
     if on_volume(d) {
         return vrmdir(d, name, len)
     }
@@ -1729,6 +1913,14 @@ fn below(d: u64, a: u64) -> bool {
 /// changes: 0, -ENOENT, -EINVAL (a directory into itself or below
 /// itself), -EISDIR, -ENOTDIR, -ENOTEMPTY, -ENOSPC.
 pub fn rename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
+    let fsw = fsword.take_if(!(on_volume(od) && on_volume(nd)))
+    let r = rename_fs(od, on, ol, nd, nn, nl)
+    fsword.give(fsw)
+    r
+}
+
+/// `rename`'s body, under the fs word.
+fn rename_fs(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
     if store(od) != store(nd) {
         return neg(EXDEV) // px63
     }
@@ -2787,6 +2979,14 @@ pub fn mount_root_as(dev: u64, ro: bool, how: u64, kind: u64) -> u64 {
 /// root's: its mount's number, or -errno. Its files are the memory's:
 /// gone at the next boot.
 pub fn mount_mem(point: u64, perm: u64) -> u64 {
+    let fsw = fsword.take()
+    let r = mount_mem_fs(point, perm)
+    fsword.give(fsw)
+    r
+}
+
+/// `mount_mem`'s body, under the fs word.
+fn mount_mem_fs(point: u64, perm: u64) -> u64 {
     let c = coverable(point)
     if c != 0 {
         return c
@@ -2932,6 +3132,14 @@ fn shed(v: u64, r: u64) -> bool {
 /// while its directory has an entry; else the volume written, marked
 /// clean when it was clean at the mount, and let go: 0 or -EIO.
 pub fn unmount(m: u64) -> u64 {
+    let fsw = fsword.take_if(mw(m, M_VOL) == NONE)
+    let r = unmount_fs(m)
+    fsword.give(fsw)
+    r
+}
+
+/// `unmount`'s body, under the fs word.
+fn unmount_fs(m: u64) -> u64 {
     if !in_use(m) {
         return neg(EINVAL)
     }
@@ -3245,6 +3453,13 @@ fn adopt(e: u64) {
 /// `start`): the cap, the inode table, the page of zeros, the root, and
 /// an inode for every entry of the initramfs when there is one.
 pub fn start() {
+    let fsw = fsword.take()
+    start_fs()
+    fsword.give(fsw)
+}
+
+/// `start`'s body, under the fs word.
+fn start_fs() {
     if st(S_READY) != 0 {
         return
     }
@@ -3285,6 +3500,13 @@ fn adopt_all() {
 /// disks came up) adopted as `/`, as `start` adopts Limine's module; the
 /// tree's base counts taken again after it, before the first program.
 pub fn adopt_staged() {
+    let fsw = fsword.take()
+    adopt_staged_fs()
+    fsword.give(fsw)
+}
+
+/// `adopt_staged`'s body, under the fs word.
+fn adopt_staged_fs() {
     put_st(S_STAMP, 1)
     adopt_all()
     put_st(S_STAMP, 0)
