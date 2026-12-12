@@ -326,7 +326,7 @@ fn commit(cx: u64, i: u64) -> u64 {
 
 // --- the rows ----------------------------------------------------------------------------------------
 
-/// WX-closed: the public gate stays shut.
+/// WX-closed: the gate as X2b leaves it (a read-write ask served read-write; the test entry still opens).
 fn closed(cx: u64, asked_rw_ro: u64) {
     let v = vol(cx, DA)
     let ro0 = ext2.read_only(v)

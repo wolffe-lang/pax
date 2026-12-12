@@ -157,10 +157,12 @@ class Rows:
                  f"A mounted as ext4: {d.get('a_groups')} groups, {d.get('a_itb')} table blocks a group, journalled {d.get('a_journalled')}")
         sites = self.static()
         c = self.facts.get("closed", {})
-        self.row("WX-closed", not sites and c.get("mount_ro", 0) != 0 and c.get("ro_after_open", 0) != 0
-                 and c.get("open") == 0 and c.get("remount_rw") == -EROFS,
-                 "an ext4 mount asked read-write is read-only, still read-only with the test journal open, a "
-                 "read-write remount -EROFS; no kernel source but the test kernel names the reservation's or the replay "
+        # X2b (ruling A): a journalled 4 KiB extent volume asked read-write is served read-write; the test entry
+        # still opens on it (its journal made strict), and a read-write remount of a read-write volume answers 0.
+        self.row("WX-closed", not sites and c.get("mount_ro", -1) == 0 and c.get("ro_after_open", -1) == 0
+                 and c.get("open") == 0 and c.get("remount_rw") == 0,
+                 "an ext4 mount asked read-write is read-write, still read-write with the test journal open, a "
+                 "read-write remount 0; no kernel source but the test kernel names the reservation's or the replay "
                  "preflight's calls"
                  + ("" if not sites else " -- named at: " + "; ".join(sites[:8])) + f" (facts {c})")
         fr = self.facts.get("frames", {})
