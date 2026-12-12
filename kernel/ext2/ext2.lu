@@ -4968,13 +4968,20 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
     let left = xw_snap(p, 0, 0) != 0
     let le = xw_snap(p, 0, 3) + xw_snap(p, 0, 2)
     let grow = left && xw_snap(p, 0, 4) == 0 && xw_snap(p, 0, 1) + xw_snap(p, 0, 2) == f && xw_snap(p, 0, 2) < X_INIT_MAX && xw_free_at(v, le, p)
-    let q = if grow { le } else { xw_find(v, if left { le } else { xw_goal(v, ino) }, XW_RUN, p) }
+    var q = if grow { le } else { xw_find(v, if left { le } else { xw_goal(v, ino) }, XW_RUN, p) }
+    if q == 0 && journal.x_free_commit(v, now) {
+        // X2b: what the running transaction freed is free once it commits: looked for once more
+        q = xw_find(v, if left { le } else { xw_goal(v, ino) }, XW_RUN, p)
+    }
     if q == 0 {
         put_vw(v, V_NOSPACE, 1)
         return neg(ENOSPC)
     }
     w32(p + XW_Q, q)
-    let t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+    var t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+    if t == neg(ENOSPC) && journal.x_free_commit(v, now) {
+        t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+    }
     if t != 0 {
         return t
     }
