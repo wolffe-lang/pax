@@ -3119,7 +3119,15 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
     let xd = x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0
     if xd && r16(x + I_MODE) & S_IFMT == S_IFDIR {
-        return (0, 0, 0) // an extent directory (Linux made it) is not grown here: X2c
+        // An extent directory another system made is not grown here (X2c): said by name; the
+        // caller answers -ENOSPC.
+        log.put("ext2: ")
+        block.put_name(vw(v, V_DEV))
+        log.put(": directory ")
+        log.dec(ino as int)
+        log.put(" is extent-mapped: growing it is not served yet, -ENOSPC")
+        log.end()
+        return (0, 0, 0)
     }
     let (blk, made) = if xd { xw_span(v, ino, off / b, off + n, now) } else { bmap(v, ino, off / b, true) }
     if blk == BAD || blk == 0 {
