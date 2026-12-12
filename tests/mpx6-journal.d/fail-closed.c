@@ -157,7 +157,8 @@ int main(void) {
     }
     unsigned long flags = (!strncmp(which, "ro-", 3) || !strncmp(which, "late-rw-", 8)
                            || !strcmp(which, "rw-barrier-error")) ? MS_RDONLY : 0;
-    int mounted = mount("/dev/vda", "/volume", !strcmp(which, "plain-control") ? "ext2" : "ext3", flags, NULL);
+    const char *type = !strcmp(which, "plain-control") ? "ext2" : !strncmp(which, "split-", 6) ? "ext4" : "ext3";
+    int mounted = mount("/dev/vda", "/volume", type, flags, NULL);
     result("mount", mounted);
     if (mounted < 0 && (!strcmp(which, "mount-error") || !strcmp(which, "mount-state-flush"))) {
         result("mount-after", mount("/dev/vda", "/volume", "ext3", 0, NULL));
@@ -215,6 +216,33 @@ int main(void) {
         } else if (!unmounting) {
             result("late-cleanup", umount("/volume"));
         }
+        done();
+    }
+    if (!strncmp(which, "split-", 6)) {
+        /* An extent split on an ext4 volume with a journal: four sparse blocks fill the
+           inode's root (four extents), fsync'd; a block at 10 is the fifth extent and
+           splits the root into a leaf; a block at 12 and a new file come after. */
+        char block[4096], name[32];
+        int fd = open("/volume/split", O_CREAT|O_RDWR|O_EXCL, 0600);
+        result("split-open", fd);
+        if (fd < 0) done();
+        memset(block, 'S', sizeof(block));
+        for (int i = 0; i < 4; ++i) {
+            snprintf(name, sizeof(name), "split-run-%d", i);
+            result(name, pwrite(fd, block, sizeof(block), (off_t)(2 * i) * 4096));
+        }
+        result("split-runs-fsync", fsync(fd));
+        memset(block, 'T', sizeof(block));
+        result("split-write", pwrite(fd, block, sizeof(block), (off_t)10 * 4096));
+        result("split-fsync", fsync(fd));
+        memset(block, 'U', sizeof(block));
+        result("split-after-write", pwrite(fd, block, sizeof(block), (off_t)12 * 4096));
+        result("split-after-fsync", fsync(fd));
+        int later = open("/volume/later", O_CREAT|O_WRONLY|O_EXCL, 0600);
+        result("split-create-after", later);
+        if (later >= 0) close(later);
+        close(fd);
+        if (!strcmp(which, "split-control")) result("unmount", umount("/volume"));
         done();
     }
     if (!strncmp(which, "overwrite-", 10)) {
