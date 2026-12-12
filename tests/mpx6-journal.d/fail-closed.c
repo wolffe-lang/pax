@@ -157,7 +157,8 @@ int main(void) {
     }
     unsigned long flags = (!strncmp(which, "ro-", 3) || !strncmp(which, "late-rw-", 8)
                            || !strcmp(which, "rw-barrier-error")) ? MS_RDONLY : 0;
-    const char *type = !strcmp(which, "plain-control") ? "ext2" : !strncmp(which, "split-", 6) ? "ext4" : "ext3";
+    const char *type = !strcmp(which, "plain-control") ? "ext2"
+        : (!strncmp(which, "split-", 6) || !strncmp(which, "kept-", 5)) ? "ext4" : "ext3";
     int mounted = mount("/dev/vda", "/volume", type, flags, NULL);
     result("mount", mounted);
     if (mounted < 0 && (!strcmp(which, "mount-error") || !strcmp(which, "mount-state-flush"))) {
@@ -243,6 +244,16 @@ int main(void) {
         if (later >= 0) close(later);
         close(fd);
         if (!strcmp(which, "split-control")) result("unmount", umount("/volume"));
+        done();
+    }
+    if (!strncmp(which, "kept-", 5)) {
+        /* An extent file under one leaf, never opened this boot, is unlinked: its cut reads the leaf
+           first. The volume then keeps serving and is let go, so what the unlink left is committed. */
+        result("kept-unlink", unlink("/volume/leafy"));
+        int later = open("/volume/later", O_CREAT|O_WRONLY|O_EXCL, 0600);
+        result("kept-create-after", later);
+        if (later >= 0) close(later);
+        result("unmount", umount("/volume"));
         done();
     }
     if (!strncmp(which, "overwrite-", 10)) {
