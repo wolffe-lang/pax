@@ -27,7 +27,7 @@
 #   T6 an image-sized archive (384 MiB of random bytes beside the rest):
 #      read, mapped as one range and hashed whole, then `/`; the boot's time
 #
-#   tests/mpx6-staged [--tier native|release|both] [--firmware bios|uefi|both]
+#   tests/mpx6-staged [--tier native|release|both|test] [--firmware bios|uefi|both]
 #
 # The kernel is tools/build-kernel's, the release tier's with --release; each
 # tier runs every row on each firmware asked (both and both by default, CI's
@@ -45,11 +45,14 @@ while [ $# -gt 0 ]; do
     case $1 in
         --firmware) legs=$2; shift 2 ;;
         --tier)     tiers=$2; shift 2 ;;
-        *)          die "usage: tests/mpx6-staged [--tier native|release|both] [--firmware bios|uefi|both]" ;;
+        *)          die "usage: tests/mpx6-staged [--tier native|release|both|test] [--firmware bios|uefi|both]" ;;
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
-case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+# --tier test (notes/smp-fs-lock.md): kmain_console as the test build, its rank checker armed with no command-line
+# word (tools/build-kernel --test-words --ranks), the rows as on native; with PAX_SERIAL_KEEP=DIR every boot's
+# serial log is kept for tools/rank-logs DIR. Not part of both.
+case $tiers in both) tiers="native release" ;; native|release|test) ;; *) die "--tier takes native, release, both or test" ;; esac
 need python3 cc debugfs mcopy mtype qemu-system-x86_64
 
 worst=0
@@ -57,7 +60,7 @@ for tier in $tiers; do
     work=$PAX_BUILD/mpx6-staged/$tier
     rm -rf "$work"
     mkdir -p "$work"
-    flags=(); [ "$tier" != release ] || flags=(--release)
+    flags=(); [ "$tier" != release ] || flags=(--release); [ "$tier" != test ] || flags=(--test-words --ranks)
     say "the $tier tier's kernel, firmware $legs"
     elf=$("$PAX_ROOT/tools/build-kernel" "${flags[@]}" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel") \
         || { say "FAIL T0 $tier: tools/build-kernel"; worst=1; continue; }
