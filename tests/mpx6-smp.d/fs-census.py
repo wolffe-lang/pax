@@ -703,29 +703,37 @@ def selftest():
             says=r'^T1 tree var count: written outside an fs hold: tree\.more$')
         # the kinds no door serves: a function on the list keeps its touches under the kernel lock alone
         run('(e) a write in a function of an exempt kind: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
-            GREEN, kinds={'K_MEM': ({('tree', 'bump')}, 'a /proc/<pid>/mem record: no door serves it')})
+            GREEN, kinds={'K_MEM': ({('tree', 'bump'): 'bumps a /proc/<pid>/mem record\'s count'}, 'a /proc/<pid>/mem record: no door serves it')})
         run('(e) a door-served kind on the exemption list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
             {**GREEN, 'e': False}, says=r'^kind K_FILE: a kind the door serves is never exempt$',
-            kinds={'K_FILE': ({('tree', 'bump')}, 'a regular file')})
+            kinds={'K_FILE': ({('tree', 'bump'): 'a regular file\'s count'}, 'a regular file')})
         run('(e) an exempt function that is not in the tree: red', {**BASE, TABLE: FSWTAB},
             {**GREEN, 'e': False}, says=r'^kind K_MEM: tree\.gone is no function$',
-            kinds={'K_MEM': ({('tree', 'gone')}, 'a /proc/<pid>/mem record')})
+            kinds={'K_MEM': ({('tree', 'gone'): 'a record gone'}, 'a /proc/<pid>/mem record')})
         # a memory-only hold (`fsword.take_if(mem)`): its function must be on the volume kind's list
         MEMHOLD = WTREE.replace('pub fn bump() {\n    put_st(S_REFUSED, 1)\n}',
                                 'pub fn bump() {\n    let s = fsword.take_if(!on_volume(0))\n    put_st(S_REFUSED, 1)\n'
                                 '    fsword.give(s)\n}\n\nfn on_volume(i: u64) -> bool {\n    false\n}')
         run('(e) a memory-only hold on the volume list: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
-            GREEN, kinds={'volume': ({('tree', 'bump')}, 'a volume inode\'s record: the door falls back first')})
+            GREEN, kinds={'volume': ({('tree', 'bump'): 'memory-only hold: the word taken unless the inode is a volume\'s'},
+                                'a volume inode\'s record: the door falls back first')})
         run('(e) a memory-only hold off the volume list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
             {**GREEN, 'e': False}, says=r'^tree\.bump: a memory-only hold \(fsword\.take_if\) not on the volume list$',
             kinds={})
         run('(e) a write in a function called only from a volume-listed one: green (a volume record\'s)',
             {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE + '\npub fn vpath() {\n    bump()\n}\n'}, GREEN,
-            kinds={'volume': ({('tree', 'vpath')}, 'a volume inode\'s record: the door falls back first')})
+            kinds={'volume': ({('tree', 'vpath'): 'a volume\'s own path'}, 'a volume inode\'s record: the door falls back first')})
         run('(e) the same function called from an unlisted one too: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':
             WTREE + '\npub fn vpath() {\n    bump()\n}\n\npub fn mpath() {\n    bump()\n}\n'}, {**GREEN, 'e': False},
             says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump <- tree\.mpath$',
-            kinds={'volume': ({('tree', 'vpath')}, 'a volume inode\'s record: the door falls back first')})
+            kinds={'volume': ({('tree', 'vpath'): 'a volume\'s own path'}, 'a volume inode\'s record: the door falls back first')})
+        # each listed function carries its own one-line reason
+        run('(e) a listed function without its own reason: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            {**GREEN, 'e': False}, says=r'^kind volume: tree\.bump carries no one-line reason of its own$',
+            kinds={'volume': ({('tree', 'bump')}, 'a volume inode\'s record: the door falls back first')})
+        run('(e) a listed function whose reason spans lines: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            {**GREEN, 'e': False}, says=r'^kind volume: tree\.bump carries no one-line reason of its own$',
+            kinds={'volume': ({('tree', 'bump'): 'one\ntwo'}, 'a volume inode\'s record: the door falls back first')})
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
