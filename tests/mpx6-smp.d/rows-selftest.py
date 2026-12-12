@@ -619,6 +619,34 @@ case('panicbusy under TCG: another processor late, printed', head('panicbusy') +
      'cpus: cpu 0 did not stop for the panic\npanic: halt\n', PBA, {'MEM-PANIC-STOP'}, set(), meta=TCG, dumps=[halted] * 3)
 case('panicbusy: a processor running on in the last dump', head('panicbusy') + PBL + PBP + 'panic: halt\n', PBA, set(),
      {'MEM-PANIC-STOP'}, dumps=[idle_dump] * 3, why=r'not every processor halted')
+# pax#767: pickdeaf, one mmap whose placement search must answer a shootdown (the probe's size, the test word, the line)
+PDS = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n'
+PDW = 'testwords: pax.pickshoot=50 (a test kernel): one kernel-half shootdown from an application processor\'s tick under the kernel lock into another\'s mmap off the lock, timed\n'
+def pd_text(n, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 120000 cycles\n',
+            call='SMP-PICKDEAF size 1099511627776 mmap-us 12000000 ret -12\n', word=PDW, extra=''):
+    return head('pickdeaf') + PDS + block('start', proc(n)) + active_line(n) + word + shot + call + extra + 'SMP-END asking reboot(2) halt\nhalt\n'
+PDA = ['--kind', 'pickdeaf', '--smp', '4', '--lockled']
+PDK, PDT = 'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG'
+case('pickdeaf green under KVM', pd_text(4), PDA, {PDK, 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, set(), says=r'cpu 0 answered after 120000 cycles')
+case('pickdeaf green under TCG: the TCG row judged, the KVM row not asked', pd_text(4, call='SMP-PICKDEAF size 1073741824 mmap-us 9000000 ret -12\n',
+     shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 150000000 cycles\n'), PDA,
+     {PDT, 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
+case('pickdeaf: 1.5e8 cycles is red under KVM (bound 1e7)', pd_text(4, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 150000000 cycles\n'),
+     PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDK}, why=r'waited 150000000 cycles')
+case('pickdeaf: 3e8 cycles is red under TCG (bound 2e8)', pd_text(4, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 300000000 cycles\n'),
+     PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDT}, meta=TCG, why=r'waited 300000000 cycles')
+PDP = ('tlb: SHOOT-BOUND racy-read target=0 requester=2 waited=4000000838 klock=2 words=shoot:2 | cpu=0 key=sys:9 open=0 mm_held=1 holds=mm spin=- | cpu=2 key=sys:9 open=1 mm_held=0 holds=shoot spin=-\n'
+       'PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000000\npanic: halt\n')
+case('pickdeaf: the panic (the red before the fix) names the row, KVM', head('pickdeaf') + PDS + block('start', proc(4)) + active_line(4) + PDW + PDP,
+     PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDK}, why=r'the kernel said: .*SHOOT-BOUND|the kernel said: PANIC')
+case('pickdeaf: the panic names the row, TCG', head('pickdeaf') + PDS + block('start', proc(4)) + active_line(4) + PDW + PDP,
+     PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDT}, meta=TCG, why=r'no `testwords: pickshoot:` line')
+case('pickdeaf: no test word (unforced)', pd_text(4, word=''), PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDK}, why=r'unforced')
+case('pickdeaf: two shootdown lines', pd_text(4, extra='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 1 cycles\n', shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 1 cycles\n'),
+     PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDK}, why=r'2 pickshoot lines')
+case('pickdeaf: the call returned a pointer, not -ENOMEM', pd_text(4, call='SMP-PICKDEAF size 1099511627776 mmap-us 1 ret 140737488347136\n'),
+     PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDK}, why=r'want -12')
+case('pickdeaf: the call never came back', pd_text(4, call=''), PDA, {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {PDK}, why=r'no `SMP-PICKDEAF` line')
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
