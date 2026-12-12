@@ -36,6 +36,8 @@ def judge(text):
     bad = [x for x in lines if x.startswith(RANK) or x.startswith(VOL)]
     if bad:
         return 'bad', bad[0]
+    if ARMED not in lines:
+        return 'bad', 'a test-build boot without the rank checker armed (no "lock-ranks checked" line)'
     return 'ok', 'lock-ranks checked, no LOCK-RANK or VOLUME-LIST line'
 
 
