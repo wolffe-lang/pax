@@ -8,7 +8,7 @@
 # --fstype ext3: the same probe as its init).
 #
 #   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr]
-#                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
+#                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both|test]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
 # tools/mkrootprobe). Three archives (tools/mkinitramfs; /etc/fstab
@@ -179,7 +179,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both|test]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -193,7 +193,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
-case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+# --tier test (notes/smp-fs-lock.md): kmain_console as the test build, its rank checker armed with no command-line
+# word (tools/build-kernel --test-words --ranks), the rows as on native; with PAX_SERIAL_KEEP=DIR every boot's
+# serial log is kept for tools/rank-logs DIR. Not part of both.
+case $tiers in both) tiers="native release" ;; native|release|test) ;; *) die "--tier takes native, release, both or test" ;; esac
 case $only in ''|build|linux|jp|jr|xj|wx|wxr) ;; *) die "--only takes build, linux, jp, jr, xj, wx or wxr" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
@@ -361,7 +364,8 @@ if [ "$only" = jr ] || [ "$only" = xj ]; then
         fi
     fi
     for tier in $tiers; do
-        flag=(); [ "$tier" = release ] && flag=(--release)
+        flag=(); [ "$tier" = release ] && flag=(--release); [ "$tier" = test ] && flag=(--test-words --ranks)
+        wflag=(); [ "$tier" = release ] && wflag=(--release) # the white-box probes and a base kernel: never the test build
         mkdir -p "$work/$tier/disks"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
@@ -380,7 +384,7 @@ if [ "$only" = jr ] || [ "$only" = xj ]; then
         [ -n "$base_src" ] || continue
         mkdir -p "$work/$tier/base"
         log=$work/$tier/base/kmain_console.build-kernel.log
-        if elf=$("$base_src/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$base_src/kernel/kmain_console.lu" "$work/$tier/base" 2>"$log"); then
+        if elf=$("$base_src/tools/build-kernel" ${wflag[@]+"${wflag[@]}"} --src "$base_src/kernel/kmain_console.lu" "$work/$tier/base" 2>"$log"); then
             cat "$log" >&2
             say "built $tier base kmain_console: elf $(sha256_of "$elf")"
             make_disk "$work/$tier/base/jr.img" "$work/jr.cpio" "px604-jr" \
@@ -436,7 +440,7 @@ if [ "$only" = jp ]; then
     why+=$(jp_paxext2)
     images=$work
     for tier in $tiers; do
-        flag=(); [ "$tier" = release ] && flag=(--release)
+        flag=(); [ "$tier" = release ] && flag=(--release); [ "$tier" = test ] && flag=(--test-words --ranks)
         mkdir -p "$work/$tier/disks"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
@@ -493,10 +497,11 @@ if [ "$only" = wx ] || [ "$only" = wxr ]; then
     "$PAX_ROOT/tools/fetch-limine" || exit 2
     mkdir -p "$PAX_BUILD" "$work"
     for tier in $tiers; do
-        flag=(); [ "$tier" = release ] && flag=(--release)
+        flag=(); [ "$tier" = release ] && flag=(--release); [ "$tier" = test ] && flag=(--test-words --ranks)
+        wflag=(); [ "$tier" = release ] && wflag=(--release) # the white-box probes and a base kernel: never the test build
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_journal_wx.build-kernel.log
-        if wxk=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
+        if wxk=$("$PAX_ROOT/tools/build-kernel" ${wflag[@]+"${wflag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
             cat "$log" >&2
             say "built $tier reservation probe: elf $(sha256_of "$wxk")"
         else
@@ -562,7 +567,8 @@ if [ -z "$images" ]; then
     why+=$(jr_archive)
     why+=$(jp_paxext2)
     for tier in $tiers; do
-        flag=(); [ "$tier" = release ] && flag=(--release)
+        flag=(); [ "$tier" = release ] && flag=(--release); [ "$tier" = test ] && flag=(--test-words --ranks)
+        wflag=(); [ "$tier" = release ] && wflag=(--release) # the white-box probes and a base kernel: never the test build
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
@@ -573,7 +579,7 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
         log=$work/$tier/kmain_journal_guard.build-kernel.log
-        if guard=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_guard.lu" "$work/$tier" 2>"$log"); then
+        if guard=$("$PAX_ROOT/tools/build-kernel" ${wflag[@]+"${wflag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_guard.lu" "$work/$tier" 2>"$log"); then
             cat "$log" >&2
             say "built $tier journal guard probe: elf $(sha256_of "$guard")"
         else
@@ -581,7 +587,7 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_journal_guard: tools/build-kernel;"
         fi
         log=$work/$tier/kmain_journal_wx.build-kernel.log
-        if wxk=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
+        if wxk=$("$PAX_ROOT/tools/build-kernel" ${wflag[@]+"${wflag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier" 2>"$log"); then
             cat "$log" >&2
             say "built $tier reservation probe: elf $(sha256_of "$wxk")"
         else
