@@ -860,9 +860,9 @@ fn check(fd: int, mode: int, epoch: int, device: str) -> int ! {io, invalid, uns
     if u(v.sb, 232, 4) != 0 { print("unsupported: nonempty on-disk orphan chain; no repair committed"); return 4 }
     prepare(mut v)
     pass1(mut v)?
-    pass2(mut v)?
+    if mode < 0 { pass2(mut v)? }
     unique_names(mut v)?
-    pass3(mut v)?
+    if mode < 0 { pass3(mut v)? }
     pass4(mut v)?
     pass5(mut v)?
     if mode != 0 && u(v.sb, 58, 2) != 1 { let _fixed = report(mut v, "Filesystem not clean", true) }
