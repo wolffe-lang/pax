@@ -4,10 +4,15 @@
 #
 #   session pax SERIAL     PAX's: between `user: exec pid 1 ` and init's
 #                          `user: <name> pid 1 exit_group|exit`, every
-#                          line of kernel/user's (`user: …`) cut out, and a
-#                          kernel line that landed inside a line a process
-#                          had not finished cut from it (tests/mpx3-maps's
-#                          rule)
+#                          line of kernel/user's (`user: …`) and of the test
+#                          build's (`testwords: …`) cut out, and such a line
+#                          that landed inside a line a process had not
+#                          finished cut from it (tests/mpx3-maps's rule)
+#
+# The test build (--tier test) prints `testwords: ` lines while programs run:
+# tests/mpx6-smp.d/testwords.lu's TSC line comes at CPU 0's first tick about a
+# second after the measure starts, often inside the session. A shipped kernel
+# prints none, so the native and release rows are unchanged by the cut.
 #   session linux SERIAL   tools/linux-blk's: between `linux-blk: run 1:`
 #                          and `linux-blk: run 1 status`
 #   session selftest       the PAX rule on fixtures inside this script, one
@@ -35,6 +40,9 @@ def lines(path):
     return b.decode("utf-8", "surrogateescape").split("\n")
 
 
+KERNEL = ("user: ", "testwords: ")
+
+
 def pax(ls):
     out, on = [], False
     for l in ls:
@@ -44,9 +52,9 @@ def pax(ls):
         if on and re.match(r"^user: [^ ]+ pid 1 (exit_group|exit) [0-9]+ after ", l):
             break
         if on:
-            i = l.find("user: ")
-            if i == 0:
+            if l.startswith(KERNEL):
                 continue
+            i = min([j for j in (l.find(k) for k in KERNEL) if j > 0] or [-1])
             if i > 0:
                 l = l[:i]
             out.append(l)
