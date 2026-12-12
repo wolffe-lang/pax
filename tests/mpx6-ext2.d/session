@@ -10,6 +10,11 @@
 #                          rule)
 #   session linux SERIAL   tools/linux-blk's: between `linux-blk: run 1:`
 #                          and `linux-blk: run 1 status`
+#   session selftest       the PAX rule on fixtures inside this script, one
+#                          case a line: `PASS SESSION-SELFTEST`, or a
+#                          `FAIL SESSION-SELFTEST <case>` line for each case
+#                          that differs and exit 1 (tests/mpx6-ext2 runs it
+#                          before any boot)
 #
 # Carriage returns and terminal escapes are removed first (lib.sh's
 # serial_norm). The lines go to standard output.
@@ -61,8 +66,37 @@ def linux(ls):
     return out
 
 
+# The selftest's fixtures: a case's serial lines and the session wanted from them.
+START = "user: exec pid 1 /bin/sh /etc/pax-run"
+END = "user: sh pid 1 exit_group 0 after 1234 ms"
+TSC = ("testwords: the TSC runs at 2693629446 Hz against kernel/clock over ~1600 ms "
+       "(a test kernel): the known hold is timed at it")
+CASES = (
+    ("user", [START, "one", "user: frames 12 cpu 0", "two", END], ["one", "two"]),
+    ("testwords-whole", [START, "one", TSC, "two", END], ["one", "two"]),
+    ("testwords-mid", [START, "one", "unfinished " + TSC, "two", END], ["one", "unfinished ", "two"]),
+    ("both-prefixes", [START, "a user: x testwords: y", "b testwords: y user: x", END], ["a ", "b "]),
+    ("window-ends", ["before", TSC, START, "inside", END, "after", TSC], ["inside"]),
+)
+
+
+def selftest():
+    bad = 0
+    for name, given, want in CASES:
+        got = pax(given)
+        if got != want:
+            print("FAIL SESSION-SELFTEST %s: got %r, want %r" % (name, got, want))
+            bad += 1
+    if bad:
+        return 1
+    print("PASS SESSION-SELFTEST %d cases: %s" % (len(CASES), ", ".join(c[0] for c in CASES)))
+    return 0
+
+
+if sys.argv[1:] == ["selftest"]:
+    sys.exit(selftest())
 if len(sys.argv) != 3 or sys.argv[1] not in ("pax", "linux"):
-    sys.stderr.write("usage: session pax|linux SERIAL\n")
+    sys.stderr.write("usage: session pax|linux SERIAL | session selftest\n")
     sys.exit(2)
 got = (pax if sys.argv[1] == "pax" else linux)(lines(sys.argv[2]))
 sys.stdout.buffer.write(("\n".join(got) + "\n").encode("utf-8", "surrogateescape"))

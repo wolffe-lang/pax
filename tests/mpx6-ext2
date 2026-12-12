@@ -191,6 +191,20 @@ while IFS= read -r l; do
 done <<< "$seam"
 [ "$seen" = 2 ] || bad "SEAM-CALLERS: seam.py gave $seen verdicts of 2 (exit $seam_rc)"
 [ "$seam_rc" = 0 ] || [ "$fail" = 1 ] || bad "SEAM-CALLERS: seam.py exited $seam_rc with no FAIL"
+# SESSION-SELFTEST (every mode): the session cutter's PAX rule on its own fixtures (tests/mpx6-ext2.d/session
+# selftest), before any boot: a case it cuts wrong is named here, not read later as a session that differs from Linux's
+st=$(python3 -I "$D/session" selftest 2>&1); st_rc=$?
+st_pass=0 st_fail=0
+while IFS= read -r l; do
+    case $l in
+        PASS\ SESSION-SELFTEST*) say "$l"; st_pass=$((st_pass + 1)) ;;
+        FAIL\ SESSION-SELFTEST*) bad "${l#FAIL }"; st_fail=$((st_fail + 1)) ;;
+        *) printf '%s\n' "$l" >&2 ;;
+    esac
+done <<< "$st"
+if [ "$st_fail" = 0 ] && { [ "$st_rc" != 0 ] || [ "$st_pass" != 1 ]; }; then
+    bad "SESSION-SELFTEST: the selftest exited $st_rc with $st_pass PASS lines and no FAIL line"
+fi
 [ "$only" != seam ] || exit "$fail"
 need readelf
 
