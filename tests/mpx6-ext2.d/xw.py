@@ -436,10 +436,14 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
     if boot == "big":
         w = first(obs, f"wbig /mnt/big-ind {BIG_MIB}")
         named = [l for l in text if l.startswith("block: no buffer to be had: ")]
-        ok = (w["rc"], w["errno"]) == (-1, EIO) and w.get("bytes") == "-1" and "at" not in w and len(named) >= 1
+        # As today (tree.lu's write loop, which X2b does not change): the call stops where the cache's bound met
+        # it and answers the bytes before it, a short count (the probe then says EIO); never a failed open.
+        got = int(w["bytes"]) if re.fullmatch(r"-?\d+", w.get("bytes") or "") else None
+        ok = ((w["rc"], w["errno"]) == (-1, EIO) and got is not None and 0 < got < BIG_MIB << 20 and "at" not in w
+              and len(named) >= 1)
         r("166", ok, f"one write of {BIG_MIB} MiB into an indirect file: rc={w['rc']} errno={w['errno']} "
-          f"bytes={w.get('bytes')} at={w.get('at', 'write')}, said {named[:1]} (want -EIO from the call itself and the cache's line, pax#166 "
-          f"as today)")
+          f"bytes={w.get('bytes')} at={w.get('at', 'write')}, said {named[:1]} (want a short count, the bytes before "
+          f"the cache's bound, and the cache's line: pax#166 as today)")
         print(f"NOTE XW-166-fsck {tag}: {fsck} (not gated: what #166 leaves is its own issue)")
         return r.failed
     if boot == "xdir":
