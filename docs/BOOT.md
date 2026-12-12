@@ -1317,11 +1317,19 @@ operational failure or unsupported filesystem geometry/features, and 16
 for bad arguments. Status 2 is not needed: mounted-volume repair is refused. As observed with e2fsck 1.47.0, `-n`
 reports a primary superblock count disagreement without setting status 4
 when no other inconsistency is found. Report-only mode never replays a
-journal or writes the image.
+journal or writes the image. Unlike `e2fsck -fn`, it returns 4 for a dirty
+state, a recorded error state, or pending journal recovery even if the home
+tree is structurally consistent. The refusal names the device and reason;
+it is not a post-replay cleanliness certificate. A name that appears twice
+in one directory is refused in every mode rather than salvaged, also when
+the two entries are in different directory blocks, which `e2fsck -fn` does
+not check (its manual leaves that to `-D`). Normal boot and staged
+upgrade mounts still do not run this checker first; recovery before a
+resumed upgrade remains separate work.
 
-**Use an unmounted volume.** Repair opens a block device with `O_EXCL`
-without `O_CREAT`, retains that descriptor for the whole check, and takes
-an advisory lock. A mounted PAX root is refused. A regular image file must
+**Use an unmounted volume.** Report-only and repair modes open a block
+device with `O_EXCL` without `O_CREAT`, retain that descriptor for the
+whole check, and take an advisory lock. A mounted PAX root is refused. A regular image file must
 also be offline; an advisory lock does not exclude an unrelated program
 that ignores it. There is no force-mounted option.
 
