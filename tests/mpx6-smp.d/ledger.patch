@@ -139,7 +139,7 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
              sched.ambient_resume()
          }
          testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
-@@ -533,6 +542,10 @@
+@@ -533,6 +542,12 @@
              return unsafe { sched.preempt(f as u64) as *Frame }
          }
          timer.tick()
@@ -148,6 +148,8 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
 +        let t2 = testwords.ledger_now()
 +        testwords.ledger_clock(t2, clock.now_ns())
          testwords.tick(timer.ticks()) // px166: nothing as shipped (a test build's test panic)
++        let bva = testwords.bound_force(timer.ticks()) // the panic-naming hook's plant, pax.boundtest (the test build alone)
++        if bva != 0 { tlb.page(0, bva) }
          smp.report_stops() // px161: an application processor stopped since, named once
          speaker.tick(timer.ticks()) // px18: a KDMKTONE tone's end
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
@@ -485,10 +487,11 @@ diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { lock as *u64 }
      var held = false
-@@ -175,14 +181,17 @@
+@@ -175,14 +181,18 @@
              held = ok && old == 0
          }
          if !held {
++            if spun == 0 { lockled.spin_on(lock) }
 +            spun += 1
              relax()
          }
@@ -526,10 +529,11 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      // # Safety: the cast only; every access below states its own.
      let p = unsafe { w as *u64 }
      var held = false
-@@ -266,10 +272,13 @@
+@@ -266,10 +272,14 @@
              held = ok && old == 0
          }
          if !held {
++            if spun == 0 { lockled.spin_on(w) }
 +            spun += 1
 +            holder = seen
              answer()
@@ -540,7 +544,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      if mm_word(w) {
          percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
      }
-@@ -322,6 +331,7 @@
+@@ -322,6 +332,7 @@
          }
          percpu.put(percpu.mine(), percpu.MM_HELD, k - 1)
      }
@@ -548,7 +552,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
      if mm_word(w) {
-@@ -409,6 +419,7 @@
+@@ -409,6 +420,7 @@
          unlock(sync.shoot(), shoot)
          return
      }
@@ -556,6 +560,14 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
      // # Safety: fpu.S's RDTSC.
      let t0 = unsafe { pax_rdtsc() }
      var until = t0 + TSC_BOUND
+@@ -440,6 +452,7 @@
+                     until = now + TSC_BOUND
+                     busy = true
+                 } else if now > until {
++                    testwords.bound_line(i, now - t0) // the panic-naming hook (the test build alone)
+                     panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)
+                 }
+                 answer()
 diff --git a/kernel/user/user.lu b/kernel/user/user.lu
 --- a/kernel/user/user.lu
 +++ b/kernel/user/user.lu
