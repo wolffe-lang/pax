@@ -13,6 +13,8 @@ ordinary system calls, held to pinned e2fsck and debugfs and to Linux.
     xw.py rplan                  the plan of the Linux guest that reads what PAX
                                  wrote (read-only)
     xw.py cmdline BOOT           the kernel command line, or nothing
+    xw.py mem BOOT | timeout BOOT  the guest's memory and qemu-halt's timeout
+    (the boots `cut` and `resume` are xw-cut.py's: XW-cut-split)
     xw.py judge BOOT DIR SERIAL IMAGE TAG --e2fs E2FS [--linux-write SERIAL] [--linux-reads SERIAL]
                                  the rows of one boot; IMAGE is the copy the
                                  boot wrote (judged with pinned e2fsck and
@@ -24,7 +26,8 @@ blocks, 256-byte inodes, no flex_bg, 64bit, metadata_csum or huge_file),
 SOURCE_DATE_EPOCH fixed. XW has a journal and, made by pinned debugfs with the
 extent feature cleared and then set again, old indirect files and a directory
 (pre/); XN is XW's profile without a journal; XE is small, for ENOSPC; XR is a
-root (`-d` from a tree holding the probe and its plan).
+root (`-d` from a tree holding the probe and its plan); XB is a sparse 4 GiB
+volume with one old indirect file (XW-166); XC is fresh, for the cut.
 
 Row lines are `PASS|FAIL XW-<row> <tag>: ...`. Exit 0 when every row held.
 """
@@ -44,7 +47,9 @@ spec.loader.exec_module(xr)
 
 BS = 4096
 EPOCH = "1700000000"
-EROFS, ENOSPC = 30, 28
+EIO, EROFS, ENOSPC = 5, 30, 28
+BIG_MIB = 2560  # XW-166: one write(2) past the block cache's bound (512 buffers: about 2 GiB of an indirect file)
+CUT_SEED, CUT_RUNS, CUT_AT = 11, 4, 10 * 4096  # XW-cut-split: four extents fill the inode's root; a fifth splits it
 EXTENTS_FL = 0x80000
 PROFILE = ["-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O",
            "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index"]
@@ -123,6 +128,13 @@ def plan(boot):
                 "unlink /mnt/fill", "wtext /mnt/after yes", "file /mnt/after", "umount /mnt"]
     if boot == "root":
         return ["mounts root", "wtext /rootw hello", "file /rootw"]
+    if boot == "big":
+        return ["mount /dev/vda /mnt ext4 rw", "mounts big", f"wbig /mnt/big-ind {BIG_MIB}", "umount /mnt"]
+    if boot == "cut":  # booted under gdb by xw-cut.py; the monitor quits at the split, so no umount is reached
+        return ["mount /dev/vda /mnt ext4 rw", "mounts cut", f"wsparse /mnt/split {CUT_RUNS} {CUT_SEED}",
+                f"wat /mnt/split {CUT_AT} Z", "umount /mnt"]
+    if boot == "resume":
+        return ["mount /dev/vda /mnt ext4 ro", "mounts resume", "stat /mnt/split", "file /mnt/split", "umount /mnt"]
     raise SystemExit(f"xw.py: no boot {boot}")
 
 
@@ -130,7 +142,18 @@ def cmdline(boot):
     return "root=/dev/vda rootfstype=ext4" if boot == "root" else ""
 
 
-BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img")]
+BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img")]
+# The cut (xw-cut.py, not a BOOTS boot): XC.img, booted with `cut` under gdb, then with `resume`.
+FIXTURES = [img for _b, img in BOOTS] + ["XC.img"]
+
+
+def qemu_mem(boot):
+    """The guest's memory: `big` maps 2.5 GiB for its one write (never touched, but PAX may back it)."""
+    return "4G" if boot == "big" else "1G"
+
+
+def qemu_timeout(boot):
+    return "1800" if boot == "big" else "600"
 
 
 # --- the fixture -------------------------------------------------------------------------------
@@ -191,11 +214,14 @@ def fixture(e2fs, work, probe):
         (tree / "etc/pax-run").write_text("/bin/xr-probe\n")
         (tree / "etc/xr/plan").write_text("\n".join(plan("root")) + "\n")
         t.mkfs(work / "XR.img", "32M", "xw-R", "-d", tree)
+        t.mkfs(work / "XB.img", "4G", "xw-B")
+        t.debugfs(work / "XB.img", ["feature -extent", f"write {work}/gone big-ind", "feature extent"], write=True)
+        t.mkfs(work / "XC.img", "64M", "xw-C")
     except RuntimeError as e:
         print(f"FAIL XW-fixture: {e}")
         return 1
     man = {}
-    for _b, img in BOOTS:
+    for img in FIXTURES:
         rc, out = t.run("e2fsck", "-fn", work / img)
         man[img] = xr.file_sha(work / img)
         ok &= rc == 0
@@ -206,8 +232,33 @@ def fixture(e2fs, work, probe):
             and cat(t, work / "XW.img", "pre/old-ind") == OLD_IND)
     ok &= bool(good)
     print(f"{'PASS' if good else 'FAIL'} XW-fixture-mixed: pre/old-ind indirect, pre/old-ext extent-mapped, flags {fl}")
+    bf = stat_flags(t, work / "XB.img", "big-ind")
+    ok &= bf is not None and not bf & EXTENTS_FL
+    print(f"{'PASS' if bf is not None and not bf & EXTENTS_FL else 'FAIL'} XW-fixture-big: big-ind indirect, flags {bf}")
+    free = free_ranges(t, work / "XC.img")
+    ok &= bool(free)
+    print(f"{'PASS' if free else 'FAIL'} XW-fixture-cut: XC's free blocks {free}")
+    man["XC.free"] = free
     (work / "manifest.json").write_text(json.dumps(man, indent=1, sort_keys=True))
     return 0 if ok else 1
+
+
+def free_ranges(t, image):
+    """The image's free block ranges [[lo, hi], ...] (inclusive), from pinned dumpe2fs's group lines."""
+    _rc, out = t.run("dumpe2fs", image)
+    got = []
+    for m in re.finditer(r"^\s+Free blocks: (.*)$", out, re.M):
+        for part in m[1].split(","):
+            part = part.strip()
+            if part:
+                lo, _, hi = part.partition("-")
+                got.append([int(lo), int(hi or lo)])
+    return got
+
+
+def cut_bytes():
+    """/split as XW-cut-split's committed state leaves it: the four runs (fsync'd), the fifth extent's byte never."""
+    return sparse(CUT_RUNS, CUT_SEED)
 
 
 # --- the judge ---------------------------------------------------------------------------------
@@ -281,6 +332,15 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         r("root-rw", ok, f"{line[:1]}, mounts {m[:1]}, write rc={w['rc']}/{w['errno']} (want read-write, written)")
         r("root-fsck", rc == 0, fsck)
         return r.failed
+    if boot == "big":
+        w = first(obs, f"wbig /mnt/big-ind {BIG_MIB}")
+        named = [l for l in text if l.startswith("block: no buffer to be had: ")]
+        ok = (w["rc"], w["errno"]) == (-1, EIO) and w.get("bytes") == "-1" and len(named) >= 1
+        r("166", ok, f"one write of {BIG_MIB} MiB into an indirect file: rc={w['rc']} errno={w['errno']} "
+          f"bytes={w.get('bytes')}, said {named[:1]} (want -EIO from the call itself and the cache's line, pax#166 "
+          f"as today)")
+        print(f"NOTE XW-166-fsck {tag}: {fsck} (not gated: what #166 leaves is its own issue)")
+        return r.failed
     if boot == "enospc":
         w = first(obs, "wblocks /mnt/fill 4000 9")
         after = first(obs, "file /mnt/after")
@@ -336,6 +396,10 @@ def main(argv):
         print("\n".join(reads("/mnt")))
     elif cmd == "cmdline":
         print(cmdline(argv[1]))
+    elif cmd == "mem":
+        print(qemu_mem(argv[1]))
+    elif cmd == "timeout":
+        print(qemu_timeout(argv[1]))
     elif cmd == "judge":
         boot, work, serial, image, tag = argv[1:6]
         rest = argv[6:]
