@@ -8,7 +8,11 @@
 #                              `user: …`, and kernel/block's `block: …`,
 #                              kernel/ext2's `ext2: …` and kernel/journal's
 #                              `journal: …`, which a rescan, a BLKPG change
-#                              or a mount(2) print while a program runs),
+#                              or a mount(2) print while a program runs,
+#                              and the test build's `testwords: …`, whose
+#                              TSC line, tests/mpx6-smp.d/testwords.lu's,
+#                              comes at CPU 0's first tick, often inside
+#                              the session; a shipped kernel prints none),
 #                              and a kernel line that landed inside a line
 #                              a process had not finished cut from it
 #   session linux SERIAL RUN   tools/linux-nodes's: between `linux-nodes:
@@ -19,7 +23,7 @@
 import re
 import sys
 
-KERNEL = ("user: ", "block: ", "ext2: ", "journal: ", "blk: ", "fstab: ")
+KERNEL = ("user: ", "block: ", "ext2: ", "journal: ", "blk: ", "fstab: ", "testwords: ")
 
 
 def lines(path):
