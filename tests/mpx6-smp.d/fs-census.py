@@ -41,19 +41,43 @@ GUARDS = ('klock', 'call', 'cpu', 'fs', 'fsw')
 # a writer accessor (the rest read): put and put_… in every family, tree's `ip`, and the bumps
 WRITE_ACCS = ('put', 'ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
 # (e): the kinds no door serves, each with the functions whose touches are only that kind's records (kept under the
-# kernel lock alone, no fs hold) and one line of reason. A kind the door serves is never on the list.
+# kernel lock alone, no fs hold), each function with its own one-line reason, and the kind's reason. A kind the door
+# serves is never on the list.
 DOOR_KINDS = ('K_FILE', 'K_DIR', 'memory')
 KIND_EXEMPT = {
-    'volume': ({('tree', n) for n in (
-        # memory-only holds (fsword.take_if): the word taken unless the call's inode is a volume's
-        'write', 'truncate', 'punch', 'mkdir', 'rmdir', 'unlink', 'symlink', 'set_mode', 'set_times', 'touch_read',
-        'time', 'chown', 'create', 'mkfifo', 'mksock', 'link', 'rename', 'release', 'page', 'unmount',
+    'volume': ({('tree', n): why for n, why in (
+        # memory-only holds (fsword.take_if): the word taken unless the call's inode is a volume's; unheld, the
+        # change is a volume inode's, made through its volume
+        ('write', 'a file\'s bytes and size: unheld only on a volume\'s file, written through the volume'),
+        ('truncate', 'a file\'s size and frames: unheld only on a volume\'s file, cut through the volume'),
+        ('punch', 'a hole in a file: unheld only on a volume\'s file, punched through the volume'),
+        ('mkdir', 'a directory made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('rmdir', 'a directory removed from d: unheld only in a volume\'s directory, removed by the volume'),
+        ('unlink', 'a name removed from d: unheld only in a volume\'s directory, removed by the volume'),
+        ('symlink', 'a link made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('set_mode', 'an inode\'s mode: unheld only on a volume\'s inode, written to the volume'),
+        ('set_times', 'an inode\'s times: unheld only on a volume\'s inode, written to the volume'),
+        ('touch_read', 'an inode\'s access time at a read: unheld only on a volume\'s inode, written to the volume'),
+        ('time', 'an inode\'s time stamped: unheld only on a volume\'s inode, read from the volume'),
+        ('chown', 'an inode\'s owner: unheld only on a volume\'s inode, written to the volume'),
+        ('create', 'a file made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('mkfifo', 'a fifo made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('mksock', 'a socket\'s name made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('link', 'a second name made in d: unheld only in a volume\'s directory, written by the volume'),
+        ('rename', 'a name moved: unheld only when both directories are a volume\'s, moved by the volume'),
+        ('release', 'an inode\'s count dropped: unheld only on a volume\'s inode, its record dropped by vdrop'),
+        ('page', 'a file\'s page found or read: unheld only on a volume\'s file, read from its disk'),
+        ('unmount', 'a mount taken down: unheld only for a volume\'s mount, its disk flushed'),
         # a volume's own paths: its inode records made, mounted, dropped
-        'vrec', 'vroot_new', 'vdrop', 'mount_as', 'mount_root_as')},
+        ('vrec', 'finds or makes a volume inode\'s record, stamped with the call'),
+        ('vroot_new', 'makes the record of a volume\'s root for its mount'),
+        ('vdrop', 'drops a volume inode\'s record, written back to its volume first'),
+        ('mount_as', 'mounts a volume over a directory: its root record made and attached'),
+        ('mount_root_as', 'mounts a volume as /: its root record made and attached'))},
         'a volume inode\'s record: the door falls back on tree.on_volume before reading one, and a volume path waits '
         'on disk I/O, which no holder of fs may do'),
-    'K_SYN': ({('files', 'syn_read')}, 'a /proc or /sys file\'s position: the door falls back on any kind but a '
-              'memory-tree file or directory'),
+    'K_SYN': ({('files', 'syn_read'): 'a /proc or /sys file read: its position moved'},
+              'a /proc or /sys file\'s position: the door falls back on any kind but a memory-tree file or directory'),
 }
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
@@ -462,7 +486,8 @@ def clause_e(fns, found, table, lines, writes=None):
     # function's hold, or in a function that runs only inside one (`covered`). Each miss names the item and one
     # path up the callers that call outside a hold.
     # `fsw` items: the same for the lines that write them; reads may be under the kernel lock alone. A function on
-    # KIND_EXEMPT's list keeps its touches out of (e); the list names no kind the door serves and no missing function.
+    # KIND_EXEMPT's list keeps its touches out of (e); the list names no kind the door serves and no missing function,
+    # and each function on it carries its own one-line reason.
     # A call made by a function on the list is that kind's (a volume-listed function runs on a volume's records):
     # for `covered` it counts as inside a hold.
     writes = {} if writes is None else writes
@@ -475,6 +500,9 @@ def clause_e(fns, found, table, lines, writes=None):
         for f in sorted(fs_):
             if f not in fns:
                 misses.append(f'kind {kind}: {f[0]}.{f[1]} is no function')
+            why = fs_.get(f) if isinstance(fs_, dict) else None
+            if not isinstance(why, str) or not why.strip() or '\n' in why:
+                misses.append(f'kind {kind}: {f[0]}.{f[1]} carries no one-line reason of its own')
             exempt.add(f)
     sites = {y: [(c, ins or c in exempt) for c, ins in v] for y, v in call_sites(fns).items()}
     cov = covered(fns, sites)
