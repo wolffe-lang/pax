@@ -43,7 +43,18 @@ WRITE_ACCS = ('put', 'ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
 # (e): the kinds no door serves, each with the functions whose touches are only that kind's records (kept under the
 # kernel lock alone, no fs hold) and one line of reason. A kind the door serves is never on the list.
 DOOR_KINDS = ('K_FILE', 'K_DIR', 'memory')
-KIND_EXEMPT = {}
+KIND_EXEMPT = {
+    'volume': ({('tree', n) for n in (
+        # memory-only holds (fsword.take_if): the word taken unless the call's inode is a volume's
+        'write', 'truncate', 'punch', 'mkdir', 'rmdir', 'unlink', 'symlink', 'set_mode', 'set_times', 'touch_read',
+        'time', 'chown', 'create', 'mkfifo', 'mksock', 'link', 'rename', 'release', 'page', 'unmount',
+        # a volume's own paths: its inode records made, mounted, dropped
+        'vrec', 'vroot_new', 'vdrop', 'mount_as', 'mount_root_as')},
+        'a volume inode\'s record: the door falls back on tree.on_volume before reading one, and a volume path waits '
+        'on disk I/O, which no holder of fs may do'),
+    'K_SYN': ({('files', 'syn_read')}, 'a /proc or /sys file\'s position: the door falls back on any kind but a '
+              'memory-tree file or directory'),
+}
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
     'tree': [('state', {'st': 0, 'put_st': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2}, r'I_'),
@@ -452,9 +463,9 @@ def clause_e(fns, found, table, lines, writes=None):
     # path up the callers that call outside a hold.
     # `fsw` items: the same for the lines that write them; reads may be under the kernel lock alone. A function on
     # KIND_EXEMPT's list keeps its touches out of (e); the list names no kind the door serves and no missing function.
+    # A call made by a function on the list is that kind's (a volume-listed function runs on a volume's records):
+    # for `covered` it counts as inside a hold.
     writes = {} if writes is None else writes
-    sites = call_sites(fns)
-    cov = covered(fns, sites)
     misses = []
     exempt = set()
     for kind, (fs_, _why) in sorted(KIND_EXEMPT.items()):
@@ -465,6 +476,8 @@ def clause_e(fns, found, table, lines, writes=None):
             if f not in fns:
                 misses.append(f'kind {kind}: {f[0]}.{f[1]} is no function')
             exempt.add(f)
+    sites = {y: [(c, ins or c in exempt) for c, ins in v] for y, v in call_sites(fns).items()}
+    cov = covered(fns, sites)
     vol = KIND_EXEMPT.get('volume', (set(), ''))[0]
     for k in sorted(fns):
         if k not in vol and any(HOLD_TAKE_IF in c for _n, c in fns[k][2][1:]):
@@ -552,8 +565,7 @@ def selftest():
                 (root / rel).write_text(body)
             g = globals()
             old = g.get('KIND_EXEMPT')
-            if kinds is not None:
-                g['KIND_EXEMPT'] = kinds
+            g['KIND_EXEMPT'] = {} if kinds is None else kinds  # the fixtures' trees name none of the kernel's
             try:
                 _f, _t, a, b, c, d, e = check(root)
             finally:
