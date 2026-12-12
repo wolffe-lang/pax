@@ -164,7 +164,7 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
     let incompat = if rev == 0 then 0 else u(sb, 96, 4)
     let ro = if rev == 0 then 0 else u(sb, 100, 4)
     // incompat: filetype (2), needs_recovery (4) and, since X3, extent (0x40).
-    if incompat & 0xffffffb9 != 0 || ro & 0xfffffffc != 0 || compat & 0xffffffc3 != 0 {
+    if mode < 0 && (incompat & 0xffffffb9 != 0 || ro & 0xfffffffc != 0 || compat & 0xffffffc3 != 0) {
         print("unsupported: filesystem features compat={compat}, incompat={incompat}, ro_compat={ro}")
         return unsupported
     }
