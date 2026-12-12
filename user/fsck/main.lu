@@ -898,7 +898,7 @@ fn main() -> int {
     // O_EXCL without O_CREAT refuses mounted block devices on Linux and
     // PAX. No create, no truncate; regular files also take an advisory lock.
     // # Safety: the private pathname is terminated; flags never create or truncate.
-    let rawfd = unsafe { px72_open(if mode == 0 then 526336 else 524418) }
+    let rawfd = unsafe { px72_open(if mode == 0 then 524416 else 524418) }
     if rawfd < 0 { eprint("fsck.ext2: cannot open device, errno {0 - rawfd}"); return 8 }
     defer raw_close(rawfd)
     // Builtins use runtime handles, not native descriptor numbers. Reopen
