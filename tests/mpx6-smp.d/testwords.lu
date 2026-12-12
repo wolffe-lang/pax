@@ -97,6 +97,7 @@ var bound_said: bool = false // the bound line said: written under kernel/sync's
 // memory call off the kernel lock (kernel/vm's placement search), its wait timed
 const PK_CPU: u64 = 2 // the requester: idle in memplain's convoy
 const PK_KEY: u64 = 9 // the target's call: mmap (sys:9)
+const PK_NEVER: u64 = 1099511627776 // no command line asks this many ms: `pk_pad` never runs
 var pickshoot: u64 = 0 // pax.pickshoot's MS (0: none)
 var pk_page: u64 = 0 // the page shot (HHDM), allocated at the boot
 var pk_state: u64 = 0 // CPU 2's tick alone: 0 not yet, 1 fired
@@ -336,6 +337,9 @@ pub fn start() {
             log.put("testwords: pax.pickshoot=")
             log.dec(pk as int)
             log.line(" (a test kernel): one kernel-half shootdown from cpu 2's tick under the kernel lock into cpu 0's mmap off the lock, timed")
+            if pk > PK_NEVER {
+                pk_pad()
+            }
         }
     }
 }
@@ -1913,4 +1917,50 @@ fn exec_text(base: u64, start: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " failed "), exec_load(EX_FIRED))
     n = put_dec(base, put_s(base, n, " timeouts "), exec_load(EX_TIMEOUTS))
     put_b(base, n, 10)
+}
+
+/// PN3, test build only, never run (`PK_NEVER`): code that moves every module linked after testwords, so that no back
+/// edge of the eager mmap's per-page loops in kernel/vm crosses a 4 KiB page in this build, as in the build before the
+/// hook. Its length is set by measuring the linked test kernel, not by its contents.
+fn pk_pad() {
+    log.dec(7001)
+    log.dec(7002)
+    log.dec(7003)
+    log.dec(7004)
+    log.dec(7005)
+    log.dec(7006)
+    log.dec(7007)
+    log.dec(7008)
+    log.dec(7009)
+    log.dec(7010)
+    log.dec(7011)
+    log.dec(7012)
+    log.dec(7013)
+    log.dec(7014)
+    log.dec(7015)
+    log.dec(7016)
+    log.dec(7017)
+    log.dec(7018)
+    log.dec(7019)
+    log.dec(7020)
+    log.dec(7021)
+    log.dec(7022)
+    log.dec(7023)
+    log.dec(7024)
+    log.dec(7025)
+    log.dec(7026)
+    log.dec(7027)
+    log.dec(7028)
+    log.dec(7029)
+    log.dec(7030)
+    log.dec(7031)
+    log.dec(7032)
+    log.dec(7033)
+    log.dec(7034)
+    log.dec(7035)
+    log.dec(7036)
+    log.dec(7037)
+    log.dec(7038)
+    log.dec(7039)
+    log.dec(7040)
 }
