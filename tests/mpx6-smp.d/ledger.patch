@@ -515,7 +515,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
  use sync
  use testwords
 @@ -253,6 +254,11 @@
- /// restores.
+ /// (`holds`). The RFLAGS `unlock` restores.
  pub fn lock(w: u64) -> u64 {
      let saved = sync.irq_save()
 +    // stage 3a, unit 2 (the test build alone: tests/mpx6-smp.d/ledger.patch): the lock ledger counts the shoot word and
@@ -537,7 +537,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
          }
      }
 +    lockled.took_tlb(w, t0, spun, holder)
-     if w != sync.shoot() {
+     if mm_word(w) {
          percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
      }
 @@ -322,6 +331,7 @@
@@ -547,7 +547,7 @@ diff --git a/kernel/tlb/tlb.lu b/kernel/tlb/tlb.lu
 +    lockled.gave_tlb(w)
      // # Safety: the holder's release store; as `lock`.
      unsafe { (w as *u64).atomic_store(0, Order.release) }
-     if w != sync.shoot() {
+     if mm_word(w) {
 @@ -409,6 +419,7 @@
          unlock(sync.shoot(), shoot)
          return
