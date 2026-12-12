@@ -839,7 +839,7 @@ fn commit(mut v: Volume) -> () ! {io} {
 }
 fn check(fd: int, mode: int, epoch: int, device: str) -> int ! {io, invalid, unsupported, full} {
     var v = open_volume(fd, mode, epoch)?
-    if mode == 0 {
+    if mode < 0 {
         // The home tree is not a post-recovery certification. Count these
         // independently of the passes' findings and never clear the state.
         if u(v.sb, 58, 2) & 1 == 0 {
