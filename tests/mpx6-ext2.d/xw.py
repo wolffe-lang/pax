@@ -52,7 +52,7 @@ BIG_MIB = 2560  # XW-166: one write(2) past the block cache's bound (512 buffers
 CUT_SEED, CUT_RUNS, CUT_AT = 11, 4, 10 * 4096  # XW-cut-split: four extents fill the inode's root; a fifth splits it
 EXTENTS_FL = 0x80000
 PROFILE = ["-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O",
-           "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index"]
+           "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,^orphan_file"]
 UUID = "6d5c4b3a-2918-4f7e-8d9c-0b1a2c3d4e5f"
 SLOW = "t" * 200  # a slow link: past the inode's 60 bytes
 OLD_IND = bytes((i * 13 + 5) % 251 + 1 for i in range(3 * BS))  # pre/old-ind: three blocks, indirect
