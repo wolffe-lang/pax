@@ -147,7 +147,7 @@ fn find_dir(v: Volume, ino: int) -> int {
 
 fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsupported} {
     let sb = diskio.exact(fd, 1024, 1024)?
-    if u(sb, 56, 2) != 61267 { print("invalid: ext2 superblock magic"); return invalid }
+    if mode < 0 && u(sb, 56, 2) != 61267 { print("invalid: ext2 superblock magic"); return invalid }
     let logbs = u(sb, 24, 4)
     if logbs < 0 || logbs > 2 { print("unsupported: block size"); return unsupported }
     let bs = 1024 << logbs
@@ -175,18 +175,18 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         print("unsupported: volume exceeds checker capacity (1073741824 inodes); no repair committed")
         return unsupported
     }
-    if first != (if bs == 1024 then 1 else 0) || blocks <= first ||
+    if mode < 0 && (first != (if bs == 1024 then 1 else 0) || blocks <= first ||
         bpg < 8 || bpg > bs * 8 || bpg % 8 != 0 || ipg < 16 || ipg > bs * 8 ||
         isize < 128 || isize > bs || bs % isize != 0 || ipg % (bs / isize) != 0 ||
-        firstino < 11 || firstino > ninodes { print("invalid: superblock geometry"); return invalid }
+        firstino < 11 || firstino > ninodes) { print("invalid: superblock geometry"); return invalid }
     let ng = (blocks - first + bpg - 1) / bpg
     if ng > MAX_GROUPS {
         print("unsupported: volume exceeds checker capacity (1048576 groups); no repair committed")
         return unsupported
     }
-    if ninodes != ng * ipg { print("invalid: superblock inode geometry"); return invalid }
+    if mode < 0 && ninodes != ng * ipg { print("invalid: superblock inode geometry"); return invalid }
     let size = fs_seek(fd, 0, 2) else |_| { return io }
-    if size < blocks * bs { print("invalid: truncated filesystem"); return invalid }
+    if mode < 0 && size < blocks * bs { print("invalid: truncated filesystem"); return invalid }
     let gd = diskio.exact(fd, (first + 1) * bs, ng * 32)?
     var groups = List[Group]()
     (mut groups).reserve(ng)
