@@ -17,7 +17,8 @@ d = Path(__file__).resolve().parent
 fixtures = json.loads((work / 'readonly/manifest.json').read_text())
 # One witness per structural family, plus every changed recovery-state policy.
 selected = {'clean-ext2-4096', 'invalid-primary-magic', 'zero-bpg', 'bitmap-overlap',
-            'block-bit-cleared', 'inode-bit-cleared', 'bad-directory-record',
+            'block-bit-cleared', 'inode-bit-cleared',
+            'bad-directory-record-oracle-adds-operational-error',
             'duplicate-name-valid-targets', 'link-count', 'unsupported-feature'}
 selected.update(c['name'] for c in fixtures if c['policy'])
 p = work / tier / 'readonly-pax'

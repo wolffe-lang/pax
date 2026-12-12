@@ -30,8 +30,8 @@ EXPECTED = {
     'FR-gdt-overlap': {'bitmap-overlap', 'table-outside-group'},
     'FR-block-bitmap': {'block-bit-cleared', 'block-bit-set'},
     'FR-inode-bitmap': {'inode-bit-cleared', 'inode-bit-set'},
-    'FR-directory': {'bad-directory-record', 'bad-directory-inode', 'bad-directory-type',
-                     'directory-size', 'wrong-dotdot'},
+    'FR-directory': {'bad-directory-record-oracle-adds-operational-error', 'bad-directory-inode',
+                     'bad-directory-type', 'directory-size', 'wrong-dotdot'},
     'FR-duplicate-name': {'duplicate-name-valid-targets',
                           'duplicate-name-across-blocks-stricter-check-oracle-fn-clean'},
     'FR-link-count': {'link-count'},
@@ -137,8 +137,11 @@ def cases(work):
     }
     for row, names in legacy_rows.items():
         for name, finding in names:
-            add(row, name, (work / (name + '.img')).read_bytes(), 4, finding,
-                12 if name == 'bad-directory-record' else 4)
+            # Pinned -fn sets its operational-error bit too (12 = 4|8);
+            # PAX refuses the malformed record with 4 alone.
+            odd = name == 'bad-directory-record'
+            add(row, name + '-oracle-adds-operational-error' if odd else name,
+                (work / (name + '.img')).read_bytes(), 4, finding, 12 if odd else 4)
     im = Image(base)
     branch = im.named('branch')[0]
     dotdot = next(at for text, _, at in im.entries(branch) if text == '..')
