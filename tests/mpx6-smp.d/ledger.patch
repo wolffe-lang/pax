@@ -180,7 +180,13 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
              sched.ambient_resume()
          }
          testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
-@@ -533,6 +542,10 @@
+@@ -531,10 +540,16 @@
+             // # Safety: the frame's address; nothing is read here.
+             smp.ap_tick(user.from_user(unsafe { f as u64 }))
+             block.tick() // pax#849: each disk's request off the lock finished, the next handed over
++            let pva = testwords.pick_force() // pax#767's timed shootdown into a long mmap, pax.pickshoot (the test build alone)
++            if pva != 0 { tlb.page(0, pva); testwords.pick_line() }
+             // # Safety: as below.
              return unsafe { sched.preempt(f as u64) as *Frame }
          }
          timer.tick()
