@@ -43,7 +43,9 @@ row), and ext2's own driver reads every copy as if neither flag were set.
 """
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -252,7 +254,8 @@ def plan_map(m):
         o["rc"] == 0 and o.get("exit") == "0" and o.get("mmap_sha256") == want,
         f"exit={o.get('exit')} signal={o.get('signal')} bytes {'equal' if o.get('mmap_sha256') == want else 'differ'}"))
     p.op("tries /mnt")
-    p.op("remount /mnt", "XR-ro-remount", ok_rc(-1, EROFS))
+    # X2b: a journalled 4 KiB extent volume mounted read-only remounts read-write (ruling A: the row moves).
+    p.op("remount /mnt", "XR-ro-remount", ok_rc(0, 0))
     # Past the cache's 512 buffers: many's 1500 runs, the directory, long's
     # 2049 blocks, then many and a name again, every byte right.
     p.op("file /mnt/many", "XR-cache-many-first", ok_bytes(src.whole("many")))
@@ -346,6 +349,121 @@ J_MOUNTS = ("journal_runs",)
 # J states the ext4 mount recovers (notes/ext4-recovery.md): mounted read-only after the recovery, read, asked
 # read-write; the image after the boot is the one xr-fixture.py predicts, which pinned e2fsck -fn holds clean.
 J_RECOVERS = ("needs_recovery", "s_start")
+
+
+# --- X2b: a byte row's read-write form (ruling A) ------------------------------------------------------------
+# A boot that mounts a journalled 4 KiB extent volume read-write (the map boot's remount, the fstab boot's
+# `defaults`, the state boots' read-write asks) writes the superblock's mount fields, its journal and, by
+# relatime, the access times of what it read. Its byte row holds exactly that: every other byte as the image it
+# compares with, needs_recovery clear and the state clean at the end, pinned e2fsck -fn clean.
+FIX = None  # the fixture's directory (the manifest's), set by main
+E2FS = Path(__file__).resolve().parents[2] / "tools" / "e2fs"
+SB_MOUNT = ((0x2C, 4), (0x30, 4), (0x34, 2))  # s_mtime, s_wtime, s_mnt_count
+I_ATIMES = ((0x08, 4), (0x8C, 4))  # i_atime, i_atime_extra
+
+
+def rw_moved(boot, m):
+    """The images `boot` mounts read-write, whose byte rows take the read-write form."""
+    if boot == "map":
+        return {m["P"]["image"]}
+    if boot == "fstab":
+        return {m["J"]["clean"]["image"]}
+    if boot.startswith("state-"):
+        return {v["image"] for k, v in m["J"]["cases"].items() if k[len("J-"):] in J_MOUNTS}
+    return set()
+
+
+def le(b, o, n):
+    return int.from_bytes(b[o:o + n], "little")
+
+
+def masked(b, at, fields):
+    b = bytearray(b)
+    for o, n in fields:
+        b[at + o:at + o + n] = bytes(n)
+    return bytes(b)
+
+
+def tree_blocks(f, bs, node):
+    """Every block an extent tree holds (its nodes' and its leaves' runs), from its root's bytes."""
+    out = set()
+    if le(node, 0, 2) != 0xF30A:
+        return out
+    depth = le(node, 6, 2)
+    for k in range(le(node, 2, 2)):
+        e = node[12 + 12 * k:24 + 12 * k]
+        if depth == 0:
+            n = le(e, 4, 2)
+            start = le(e, 8, 4) | (le(e, 6, 2) << 32)
+            out.update(range(start, start + (n - 32768 if n > 32768 else n)))
+        else:
+            child = le(e, 4, 4) | (le(e, 8, 2) << 32)
+            out.add(child)
+            f.seek(child * bs)
+            out |= tree_blocks(f, bs, f.read(bs))
+    return out
+
+
+def rw_form(base, after):
+    """(ok, why): `after` is `base` and what a read-write mount and its unmount write, nothing else."""
+    bad, journal_n, atimes = [], 0, set()
+    with open(base, "rb") as fb, open(after, "rb") as fa:
+        fa.seek(1024)
+        sa = fa.read(1024)
+        bs, blocks, first = 1024 << le(sa, 0x18, 4), le(sa, 0x04, 4), le(sa, 0x14, 4)
+        bpg, ipg, isize = le(sa, 0x20, 4), le(sa, 0x28, 4), le(sa, 0x58, 2)
+        groups, itb = (blocks - first + bpg - 1) // bpg, (ipg * isize + bs - 1) // bs
+        fa.seek((first + 1) * bs)
+        gdt = fa.read(groups * 32)
+        tables = {le(gdt, g * 32 + 8, 4) + k for g in range(groups) for k in range(itb)}
+        jino = le(sa, 0xE0, 4)
+        g, i = divmod(jino - 1, ipg)
+        fa.seek(le(gdt, g * 32 + 8, 4) * bs + i * isize + 0x28)
+        journal = tree_blocks(fa, bs, fa.read(60)) if jino else set()
+        if le(sa, 0x60, 4) & 0x4:
+            bad.append("needs_recovery still set")
+        if not le(sa, 0x3A, 2) & 0x1:
+            bad.append("s_state not clean")
+        if os.path.getsize(base) != os.path.getsize(after):
+            bad.append("the image's size moved")
+        fb.seek(0)
+        fa.seek(0)
+        at, chunk, others = 0, 256 * bs, []
+        while True:
+            x, y = fb.read(chunk), fa.read(chunk)
+            if not x and not y:
+                break
+            if x != y:
+                for k in range(0, max(len(x), len(y)), bs):
+                    blk, u, w = (at + k) // bs, x[k:k + bs], y[k:k + bs]
+                    if u == w or blk in journal:
+                        journal_n += u != w
+                        continue
+                    if blk == 1024 // bs:
+                        if masked(u, 1024 % bs, SB_MOUNT) != masked(w, 1024 % bs, SB_MOUNT):
+                            others.append(blk)
+                        continue
+                    if blk in tables:
+                        for s in range(0, bs, isize):
+                            if u[s:s + isize] != w[s:s + isize]:
+                                if masked(u, s, I_ATIMES)[s:s + isize] == masked(w, s, I_ATIMES)[s:s + isize]:
+                                    atimes.add((blk, s))
+                                else:
+                                    others.append(blk)
+                        continue
+                    others.append(blk)
+            at += chunk
+    if others:
+        bad.append(f"{len(others)} blocks changed outside the mount fields, the journal and access times: "
+                   f"{sorted(set(others))[:8]}")
+    env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000", E2FSPROGS_FAKE_TIME="1700000000", SHELL="/bin/sh")
+    r = subprocess.run([str(E2FS), str(Path(after).parent), "e2fsck", "-fn", str(after)], env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    if r.returncode != 0:
+        tail = [l for l in r.stdout.decode(errors="replace").splitlines() if l and not l.startswith(("e2fsck ", "Pass "))]
+        bad.append(f"pinned e2fsck -fn exit {r.returncode}: {' | '.join(tail)[:200]}")
+    return not bad, (f"the read-write form: {journal_n} journal blocks and {len(atimes)} access times moved, the "
+                     f"mount fields, e2fsck -fn clean" if not bad else "; ".join(bad))
 
 
 def feature_name(image):
@@ -734,7 +852,8 @@ def judge(boot, m, log, diskdir, tag):
         row(name, ok, f"'{line}': {why}")
     if boot == "map":
         for kind, listing, pattern, name in (
-                ("mounts", "rw-ask", r"^/dev/vda /mnt ext4 ro[, ]", "XR-ro-rw-ask-mounted-ro"),
+                # X2b (ruling A): the read-write ask of a journalled 4 KiB extent volume is served read-write.
+                ("mounts", "rw-ask", r"^/dev/vda /mnt ext4 rw[, ]", "XR-ro-rw-ask-mounted-ro"),
                 ("mounts", "ro", r"^/dev/vda /mnt ext4 ro[, ]", "XR-type-mounts"),
                 ("mountinfo", "ro", r" - ext4 /dev/vda ro\b", "XR-type-mountinfo")):
             seen = mounts.get((kind, listing), [])
@@ -767,9 +886,13 @@ def judge(boot, m, log, diskdir, tag):
                     bad = []
                     if lines:
                         bad.append(f"{len(lines)} refusal lines: {lines[0][:120]}")
-                    if got != after.get("sha256"):
+                    # X2b (ruling A): the boot's read-write ask is served, so the image is the recovered one in its
+                    # read-write form (needs_recovery's is the clean control's bytes, s_start's the fixture's copy).
+                    made = FIX / (m["J"]["clean"]["image"] if name == "needs_recovery" else "J-s_start.after.img")
+                    ok, why = rw_form(made, Path(diskdir) / image)
+                    if not ok:
                         bad.append(f"the image after the boot ({got[:16]}) is not the recovered one "
-                                   f"({str(after.get('sha256'))[:16]}: {after.get('what')})")
+                                   f"({str(after.get('sha256'))[:16]}: {after.get('what')}) in its read-write form: {why}")
                     if after.get("e2fsck") != 0:
                         bad.append(f"pinned e2fsck -fn exit {after.get('e2fsck')} on the recovered image")
                     if name == "s_start" and not any(l.startswith(f"ext2: {dev}: recovering the journal: 0 transactions")
@@ -791,12 +914,13 @@ def judge(boot, m, log, diskdir, tag):
                 row(f"XR-state-{name}-named", len(hit) == 2, f"{len(hit)} refusal lines for {dev} saying '{word}' (want 2): {lines[:1]}")
     said = lambda pattern: [l for l in text if re.search(pattern, l)]
     if boot == "fstab":
-        hit = said(r"^fstab: /dev/vda( \(vda\))? on /mnt: ext4, read-only")
-        row("XR-type-fstab-line", len(hit) == 1, f"{hit[:1]} (want one `fstab: /dev/vda on /mnt: ext4, read-only` line)")
-        hit = said(r"^ext2: vda: an extent volume, mounted read-only")
-        row("XR-type-fstab-said", len(hit) == 1, f"{hit[:1]} (want the read-write ask said mounted read-only)")
+        # X2b (ruling A): `defaults` on a journalled 4 KiB extent volume mounts read-write, nothing said read-only.
+        hit = said(r"^fstab: /dev/vda( \(vda\))? on /mnt: ext4, read-write")
+        row("XR-type-fstab-line", len(hit) == 1, f"{said(r'^fstab: /dev/vda')[:1]} (want one `fstab: /dev/vda on /mnt: ext4, read-write` line)")
+        hit = said(r"^ext2: vda: an extent volume.*read-only")
+        row("XR-type-fstab-said", not hit, f"{hit[:1]} (want no read-only saying for the read-write ask)")
         seen = mounts.get(("mounts", "fstab"), [])
-        row("XR-type-fstab-mounts", any(re.search(r"^/dev/vda /mnt ext4 ro[, ]", x) for x in seen),
+        row("XR-type-fstab-mounts", any(re.search(r"^/dev/vda /mnt ext4 rw[, ]", x) for x in seen),
             f"mounts: {[x for x in seen if 'vda' in x]}")
         hit = said(r"^fstab: refused: /dev/vdb on /mnt2: a file system type PAX does not mount "
                    r"\(btrfs; ext2, ext3, ext4 and tmpfs are the ones\)")
@@ -852,11 +976,16 @@ def judge(boot, m, log, diskdir, tag):
     if boot.startswith("flags-"):
         judge_flags(boot, m, images, text, obs, passed, diskdir, tag, row)
     recovered = {m["RL"]["image"]} | {v["image"] for k, v in m["J"]["cases"].items() if k[len("J-"):] in J_RECOVERS}
+    moved = rw_moved(boot, m)
     for image in images if boot != "flags-rw" else []:
         if image in recovered:
             continue  # judged by its -recovered row, or by what its root reads (XR-rootlog)
-        got = file_sha(Path(diskdir) / image)
         group = "XF" if boot.startswith("flags-") else "XR"
+        if image in moved:
+            ok, why = rw_form(FIX / image, Path(diskdir) / image)
+            row(f"{group}-unchanged-{boot}-{image[:-4]}", ok, why)
+            continue
+        got = file_sha(Path(diskdir) / image)
         row(f"{group}-unchanged-{boot}-{image[:-4]}", got == want[image], f"sha256 {got[:16]} after the boot, {want[image][:16]} made")
     if boot == "damage":
         got = obs.get(f"mmap /mnt/v-pastend {11 * BS}", [])
@@ -895,6 +1024,8 @@ def main(argv):
         print("\n".join(lplan()))
         return 0
     if len(argv) == 6 and argv[0] == "judge":
+        global FIX
+        FIX = Path(argv[2]).resolve().parent
         return judge(argv[1], json.loads(Path(argv[2]).read_text()), argv[3], argv[4], argv[5])
     print(__doc__, file=sys.stderr)
     return 2
