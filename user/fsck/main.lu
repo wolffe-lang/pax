@@ -861,7 +861,7 @@ fn check(fd: int, mode: int, epoch: int, device: str) -> int ! {io, invalid, uns
     prepare(mut v)
     pass1(mut v)?
     pass2(mut v)?
-    unique_names(mut v)?
+    if mode < 0 { unique_names(mut v)? }
     pass3(mut v)?
     pass4(mut v)?
     pass5(mut v)?
