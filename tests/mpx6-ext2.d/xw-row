@@ -58,7 +58,9 @@ run)
         fi
     fi
     linux=0
-    if [ -r "$lk" ] && [ "${PAX_LINUX:-}" != recorded ]; then
+    # As extents-row: the guest runs wherever a kernel is readable (PAX_LINUX=recorded names the E rows'
+    # linux-tree record, not this guest); PAX_LINUX=live insists on one.
+    if [ -r "$lk" ]; then
         if [ -x "$work/busybox" ]; then linux=1; else echo "FAIL XW-linux $leg: no BusyBox for the Linux guest"; fi
     elif [ "${PAX_LINUX:-}" = live ]; then
         echo "FAIL XW-linux $leg: PAX_LINUX=live and no readable Linux kernel ($lk)"
