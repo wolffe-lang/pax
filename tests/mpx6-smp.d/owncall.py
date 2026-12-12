@@ -122,14 +122,15 @@ def preflight(b,table=TABLE):
 
 def wait_why(lockled,words):
  why=[]
- for name,value in {'CPU_WORDS':167,'RS_WAIT_ACTIVE':56,'PER_PAGE':3,'PAGES':22}.items():
+# lockled's geometry since the file-system word's row (rank 17): 177 words a processor, two processors to a page, 32 pages for 64 (was 167, three, 22): the test build's ledger only
+ for name,value in {'CPU_WORDS':177,'RS_WAIT_ACTIVE':56,'PER_PAGE':2,'PAGES':32}.items():
   if not re.search(r'^(?:pub )?const '+name+r': u64 = '+str(value)+r'\b',lockled,re.M):why.append('wrong wait visibility geometry '+name)
  m=re.search(r'^pub fn gap_restart\([^\n]*\n(.*?)^}',lockled,re.M|re.S)
  if not m or not ordered(m[1],('restart_armed','wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))','gap(','wr(own(c, RS_WAIT_ACTIVE), 0)')):why.append('wait marker does not bound the actual gap')
  if not re.search(r'^pub fn restart_active\(',lockled,re.M):why.append('missing wait getter')
  if '"mmrestart keys"' not in words or 'lockled.restart_active(' not in words:why.append('no per-key wait evidence mmrestart keys')
  if re.search(r'restart_active\([^)]*\) == \d',words):why.append('wait evidence bound to one call')
- if 3*167*8>4096:why.append('new physical debug page')
+ if 2*177*8>4096:why.append('new physical debug page')
  return why
 
 def probe_rows(probe):
@@ -195,11 +196,11 @@ def selftest():
  assert not binds_why(g),binds_why(g);n+=1
  for bad in (dict(g,serve='owncall_call(nr, a0, a1, word(f, W_RSP), 0)'),dict(g,serve='owncall_call(nr, a0, a1, 0)'),dict(g,call='signal.sigaltstack(a2, r0, a1)')):assert binds_why(bad),bad;n+=1
  sb=dict(b,**{'user.serve':'owncall_call(nr, a0, a1, 0, word(f, W_RSP))'});assert any('no argument binding' in w for w in preflight(sb,t[:1]+[dict(ROW,serve='owncall_call(nr, a0, a1, 0, word(f, W_RSP))')]));n+=1
- l='\n'.join('const '+k+': u64 = '+str(v) for k,v in {'CPU_WORDS':167,'RS_WAIT_ACTIVE':56,'PER_PAGE':3,'PAGES':22}.items())+'\npub fn gap_restart() {\n restart_armed\n wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))\n gap(us)\n wr(own(c, RS_WAIT_ACTIVE), 0)\n}\npub fn restart_active(c:u64) -> u64 { 0 }\n'
+ l='\n'.join('const '+k+': u64 = '+str(v) for k,v in {'CPU_WORDS':177,'RS_WAIT_ACTIVE':56,'PER_PAGE':2,'PAGES':32}.items())+'\npub fn gap_restart() {\n restart_armed\n wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))\n gap(us)\n wr(own(c, RS_WAIT_ACTIVE), 0)\n}\npub fn restart_active(c:u64) -> u64 { 0 }\n'
  w='put_s(base, n, "mmrestart keys")\nlet key = lockled.restart_active(q)'
  assert not wait_why(l,w);n+=1
  for token in ('restart_armed','wr(own(c, RS_WAIT_ACTIVE), rd(own(c, CALL)))','wr(own(c, RS_WAIT_ACTIVE), 0)'):assert wait_why(l.replace(token,'missing'),w),token;n+=1
- assert wait_why(l,w+'\nif lockled.restart_active(q) == 15 {');assert wait_why(l.replace('= 167','= 168'),w);assert wait_why(l,'mmsigmask waiting ');n+=3
+ assert wait_why(l,w+'\nif lockled.restart_active(q) == 15 {');assert wait_why(l.replace('= 177','= 178'),w);assert wait_why(l,'mmsigmask waiting ');n+=3
  good=OBSERVER+'    do { look(); yield(); } while(more());\n    return 0;\n}\n'
  probe='\n'.join(TOKENS)+'\n'+good+'\n'.join('    { "%s", %d, %d, f, g },'%(r['name'],r['nr'],int(r['out'])) for r in t)+'\n'
  d='owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000\n--kind owncall --smp "$n" --lockled';m='#include "owncall-probe.h"\nrow_owncall();'
