@@ -4,7 +4,8 @@
 # ext2, journal, block, pty, console and the disk drivers) runs under the one kernel lock and locks nothing itself, so
 # every word it keeps is guarded by that lock today. notes/fs-census.tsv names each item, the census's row it belongs
 # to, and its guard: `klock` (the kernel lock), `call` (one call's own scratch, which has to stop being global before
-# any of it runs off the lock) or `cpu` (one processor's own words, kernel/scratch). Four clauses:
+# any of it runs off the lock), `cpu` (one processor's own words, kernel/scratch) or `fs` (the file-system word, taken
+# inside the kernel lock and by the paths that run without it). Five clauses:
 #   (a) every item found here has exactly one line in the table, and every line is found: a new module var, extern
 #       "c" let table or state word without a line is red, and so is a line for something gone (regenerate with
 #       `fs-census.py --table . > notes/fs-census.tsv` and review the diff, as CPU-INVENTORY asks);
@@ -17,7 +18,12 @@
 #       through the record paths EXEMPT names, which kernel/user's `mem_call` keeps under the lock in its fallback
 #       (notes/smp-mm-lock.md). Every function with such a give is an island, and a give with no take after it in its
 #       function is red; ISLANDS must each have one (`mem_call`'s memory calls; kernel/process's `build_exec` and
-#       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island.
+#       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island;
+#   (e) an item the table guards with `fs` (kernel/sync's file-system word, notes/smp-fs-lock.md) is touched only
+#       inside an fs hold: on a line of its function between a `fsword.take()` and the next `fsword.give(`, or in a
+#       function that runs only inside one (every call to it is inside its caller's hold, or made by a function that
+#       runs only inside one; a function nothing calls does not). Each miss names one path up the callers that call
+#       outside a hold. The order (no mm word taken while fs is held) is the rank checker's, at run time.
 # An item is a module var, an extern "c" let, a word constant in the word position of a module's accessor family
 # (FAMILIES: `st(S_X)`, `ig(i, I_X)`, …), a constant added to a module's frame address (`base() + S_REQ * 8`), a whole
 # buffer reached through its own accessors (WHOLE), or a word of kernel/scratch (`scratch.word(scratch.X)`). What it
@@ -31,7 +37,7 @@ import pathlib, re, sys, tempfile
 TABLE = 'notes/fs-census.tsv'
 SCOPE = ('tree', 'files', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
          'usb_storage', 'virtio', 'scratch')
-GUARDS = ('klock', 'call', 'cpu')
+GUARDS = ('klock', 'call', 'cpu', 'fs')
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
     'tree': [('state', {'st': 0, 'put_st': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2}, r'I_'),
@@ -144,12 +150,16 @@ def call_args(c, name):
     return out
 
 
-def items(fns, decl):
-    # (module, kind, name) -> {(module, function), …} that touch it, for the modules in SCOPE
+def items(fns, decl, lines=None):
+    # (module, kind, name) -> {(module, function), …} that touch it, for the modules in SCOPE; `lines`, when given,
+    # gets ((item, function) -> {the lines of the touches}) for clause (e)
     found = {}
+    lines = {} if lines is None else lines
 
-    def touch(key, f):
+    def touch(key, f, n=None):
         found.setdefault(key, set()).add(f)
+        if n is not None:
+            lines.setdefault((key, f), set()).add(n)
 
     for mod in SCOPE:
         d = decl.get(mod)
@@ -163,27 +173,27 @@ def items(fns, decl):
         for e in d['externs']:
             found.setdefault((mod, 'extern', e), set())  # every extern "c" let is an item, data or entry alike
         for k, (_rel, _n, body) in own:
-            text = '\n'.join(c for _n2, c in body[1:])
-            for v in d['vars']:
-                if re.search(r'\b' + v + r'\b', text):
-                    touch((mod, 'var', v), k)
-            for e in d['externs']:
-                if re.search(r'\b' + e + r'\b', text):
-                    touch((mod, 'extern', e), k)
+            for _n2, c in body[1:]:
+                for v in d['vars']:
+                    if re.search(r'\b' + v + r'\b', c):
+                        touch((mod, 'var', v), k, _n2)
+                for e in d['externs']:
+                    if re.search(r'\b' + e + r'\b', c):
+                        touch((mod, 'extern', e), k, _n2)
             for _n2, c in body[1:]:
                 for m in RAW.finditer(c):
                     if m[1] in d['consts']:
-                        touch((mod, 'raw', m[1]), k)
+                        touch((mod, 'raw', m[1]), k, _n2)
                 for acc in SCRATCH:
                     for args in call_args(c, acc):
                         for x in re.findall(r'\bscratch\.([A-Z][A-Z0-9_]*)\b', args[0]):
-                            touch(('scratch', 'cpu', x), k)
+                            touch(('scratch', 'cpu', x), k, _n2)
                 if mod == 'scratch':
                     for acc in ('word', 'put_word', 'addr'):
                         for args in call_args(c, acc):
                             for x in re.findall(r'\b([A-Z][A-Z0-9_]*)\b', args[0]):
                                 if x in d['consts']:
-                                    touch(('scratch', 'cpu', x), k)
+                                    touch(('scratch', 'cpu', x), k, _n2)
                 if k[1] in accessors:
                     continue
                 for fam, accs, pre in FAMILIES.get(mod, []):
@@ -197,10 +207,10 @@ def items(fns, decl):
                             if not cs and re.fullmatch(r'\s*\d+\s*', w):
                                 cs = ['#' + w.strip()]
                             for x in cs:
-                                touch((mod, fam, x), k)
+                                touch((mod, fam, x), k, _n2)
                 for fam, accs in WHOLE.get(mod, {}).items():
                     if any(call_args(c, a) for a in accs):
-                        touch((mod, fam, '*'), k)
+                        touch((mod, fam, '*'), k, _n2)
     return found
 
 
@@ -374,21 +384,95 @@ def clause_d(fns, found, table):
     return misses
 
 
+HOLD_TAKE, HOLD_GIVE = 'fsword.take()', 'fsword.give('
+
+
+def holds_of(body):
+    # the lines of a function's body inside its fs holds: after a `fsword.take()` line, up to the next
+    # `fsword.give(` line (a take with no give after it holds to the function's end)
+    inside, on = set(), False
+    for n, c in body[1:]:
+        if HOLD_GIVE in c:
+            on = False
+            continue
+        if on:
+            inside.add(n)
+        if HOLD_TAKE in c:
+            on = True
+    return inside
+
+
+def call_sites(fns):
+    # callee -> [(caller, whether the call is on a line inside the caller's fs hold)]
+    sites = {}
+    for (mod, name), (_r, _n, body) in fns.items():
+        inside = holds_of(body)
+        for n, c in body[1:]:
+            outs = {(m[1], m[2]) for m in CALL.finditer(c) if (m[1], m[2]) in fns}
+            outs |= {(mod, m[1]) for m in BARE.finditer(c) if (mod, m[1]) in fns and m[1] not in KW and m[1] != name}
+            for y in outs:
+                sites.setdefault(y, []).append(((mod, name), n in inside))
+    return sites
+
+
+def covered(fns, sites):
+    # the functions that run only inside an fs hold: every call to them is inside its caller's hold or made by a
+    # function that is itself covered (the greatest such set); a function nothing calls is not covered
+    cov = {k: bool(sites.get(k)) for k in fns}
+    changed = True
+    while changed:
+        changed = False
+        for k in fns:
+            if cov[k] and any(not ins and not cov[c] for c, ins in sites.get(k, ())):
+                cov[k] = False
+                changed = True
+    return cov
+
+
+def clause_e(fns, found, table, lines):
+    # (e): every item the table guards with `fs` is touched only inside an fs hold: on a line inside its own
+    # function's hold, or in a function that runs only inside one (`covered`). Each miss names the item and one
+    # path up the callers that call outside a hold.
+    sites = call_sites(fns)
+    cov = covered(fns, sites)
+    misses = []
+    for key in sorted(found):
+        if table.get(key, ('', 'klock'))[1] != 'fs':
+            continue
+        for f in sorted(found[key]):
+            ls = lines.get((key, f), set())
+            if cov[f] or (ls and ls <= holds_of(fns[f][2])):
+                continue
+            path, x, seen = [f'{f[0]}.{f[1]}'], f, {f}
+            while True:
+                nxt = next((c for c, ins in sorted(sites.get(x, ())) if not ins and not cov[c] and c not in seen),
+                           None)
+                if nxt is None:
+                    break
+                path.append(f'{nxt[0]}.{nxt[1]}')
+                seen.add(nxt)
+                x = nxt
+            misses.append(f'{table[key][0]} {" ".join(key)}: reached outside an fs hold: ' + ' <- '.join(path))
+    return misses
+
+
 def check(root):
     fns, decl = parse(root)
-    found = items(fns, decl)
+    lines = {}
+    found = items(fns, decl, lines)
     table, bad = read_table(root)
     a = bad + clause_a(found, table)
     b = clause_b(root, fns, decl, found, table)
     c = clause_c(found, table)
     d = clause_d(fns, found, table)
-    return found, table, a, b, c, d
+    e = clause_e(fns, found, table, lines)
+    return found, table, a, b, c, d, e
 
 
 def rows(root):
-    found, table, a, b, c, d = check(root)
+    found, table, a, b, c, d, e = check(root)
     red = []
-    for name, misses in (('a', a), ('b', b), ('c', [m for _r, m in c]), ('d', d)):
+    for name, misses in (('a', a), ('b', b), ('c', [m for _r, m in c]), ('d', d), ('e', e)):
         if misses:
             print(f'FAIL FS-CENSUS-{name}: {len(misses)}')
             for m in misses:
@@ -402,9 +486,10 @@ def rows(root):
     guards = {g: sum(1 for k in found if table[k][1] == g) for g in GUARDS}
     islands = sorted(f'{m}.{n}' for m, n in off_lock_islands(parse(root)[0])[0])
     print(f'PASS FS-CENSUS: (a) {len(found)} items, each with its line ({guards["klock"]} klock, {guards["call"]} call, '
-          f'{guards["cpu"]} cpu); (b) every cpu item indexed by the processor; (c) no call-scoped item global; '
-          f'(d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take islands '
-          f'({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name)')
+          f'{guards["cpu"]} cpu, {guards["fs"]} fs); (b) every cpu item indexed by the processor; (c) no call-scoped '
+          f'item global; (d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take '
+          f'islands ({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name); (e) every fs item touched '
+          f'inside an fs hold')
     return 0
 
 
@@ -427,15 +512,15 @@ def selftest():
             for rel, body in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(body)
-            _f, _t, a, b, c, d = check(root)
-            got = {'a': not a, 'b': not b, 'c': not c, 'd': not d}
-            text = a + b + [m for _r, m in c] + d
+            _f, _t, a, b, c, d, e = check(root)
+            got = {'a': not a, 'b': not b, 'c': not c, 'd': not d, 'e': not e}
+            text = a + b + [m for _r, m in c] + d + e
             good = got == want and (says is None or any(re.search(says, x) for x in text))
             ok.append(good)
             print(f'{"PASS" if good else "FAIL"} FS-CENSUS-SELFTEST {name}: '
                   + ', '.join(f'({k}) {"green" if v else "red"}' for k, v in got.items())
                   + ('' if good else f'; {text[:3]}'))
-        GREEN = {'a': True, 'b': True, 'c': True, 'd': True}
+        GREEN = {'a': True, 'b': True, 'c': True, 'd': True, 'e': True}
         USER = ('fn mem_call(nr: u64) -> u64 {\n    let w = mm_take_entry(nr)\n    if off {\n'
                 '        klock.give_for_call()\n    }\n    let r = vm.brk(a)\n    sched.mm_give(w)\n    if off {\n'
                 '        klock.take_after_call()\n    }\n    r\n}\n')
@@ -526,6 +611,23 @@ def selftest():
         run('a raw word of the module\'s frame is an item: (a) red without its line', {**BASE,
             'kernel/block/block.lu': 'const S_REQ: u64 = 128\n\nfn base() -> u64 {\n    0\n}\n\nfn request() {\n'
             '    let r = base() + S_REQ * 8\n}\n'}, {**GREEN, 'a': False}, says=r'^block raw S_REQ: no line')
+        FSTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfs')
+        HELD = PROC.replace('fn drop_prepared_file(ctx: u64) {\n    tree.refuse()\n}',
+                            'fn drop_prepared_file(ctx: u64) {\n    let s = fsword.take()\n    tree.refuse()\n'
+                            '    fsword.give(s)\n}')
+        run('(e) an fs item reached outside any fs hold: red, with its path', {**BASE, TABLE: FSTAB},
+            {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: reached outside an fs hold: tree\.refuse <- process\.drop_prepared_file '
+                 r'<- process\.free_exec$')
+        run('(e) its every caller inside a hold: green', {**BASE, TABLE: FSTAB, 'kernel/process/process.lu': HELD},
+            GREEN)
+        run('(e) one more call after the give: red', {**BASE, TABLE: FSTAB, 'kernel/process/process.lu':
+            HELD.replace('    fsword.give(s)\n}', '    fsword.give(s)\n    tree.refuse()\n}')}, {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: reached outside an fs hold: tree\.refuse <- process\.drop_prepared_file')
+        run('(e) the touch inside its own function\'s hold: green', {**BASE, TABLE: FSTAB, 'kernel/tree/tree.lu':
+            TREE.replace('    let n = st(S_REFUSED)\n', '    let s = fsword.take()\n    let n = st(S_REFUSED)\n'
+                         '    fsword.give(s)\n')}, GREEN)
+        run('(e) a klock item is (d)\'s, not (e)\'s: green outside any hold', BASE, GREEN)
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
