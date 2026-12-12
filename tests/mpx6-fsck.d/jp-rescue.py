@@ -85,7 +85,19 @@ run([repo/'tools/mkinitramfs', r/'rescue.cpio', '/bin/fsck.ext2=' + str(work/'bi
 run([repo/'tools/mkdisk', '--gpt', '--kernel', kernel, '--root', r/'root.cpio', '--initramfs', r/'rescue.cpio',
      '--conf', r/'root.conf', '256M', r/'base.img'], 'disk.log')
 p2 = partition(r/'base.img', r/'base.p2')
-motd = run([repo/'tools/e2fs', r, 'debugfs', '-R', 'bmap /etc/motd 0', p2], 'motd-bmap.log').split()[-1]
+# The block from debugfs's stdout alone: the engine forwards stdout and stderr (the banner) with no order between
+# them, so a merged read may end with the banner (#758). Exactly one decimal word, or a FAIL line.
+bmap = subprocess.run([str(repo/'tools/e2fs'), str(r), 'debugfs', '-R', 'bmap /etc/motd 0', str(p2)],
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+(r / 'motd-bmap.log').write_bytes(bmap.stdout)
+(r / 'motd-bmap.err').write_bytes(bmap.stderr)
+words = bmap.stdout.decode(errors='replace').split()
+if bmap.returncode != 0 or len(words) != 1 or not (words[0].isascii() and words[0].isdigit()):
+    for fw in firmwares:
+        print(f'FAIL {row} {fw}: debugfs bmap answered {bmap.stdout[:80]!r} (exit {bmap.returncode}, '
+              f'stderr {bmap.stderr[:80]!r})', flush=True)
+    sys.exit(1)
+motd = words[0]
 (r / 'c7.spec').write_text(f'start 1 1\ntx\nwrite {motd} 6a\nnolast\ncommit\nrecover\n')
 run(['python3', '-I', repo/'tools/mkjournal', r/'base.img', '--offset', str(P2), r/'c7.spec'], 'mkjournal.log')
 
