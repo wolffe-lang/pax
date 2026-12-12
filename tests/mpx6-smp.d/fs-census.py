@@ -507,12 +507,19 @@ def table_text(root):
 def selftest():
     ok = []
     with tempfile.TemporaryDirectory() as td:
-        def run(name, files, want, says=None):
+        def run(name, files, want, says=None, kinds=None):
             root = pathlib.Path(td) / str(len(ok))
             for rel, body in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(body)
-            _f, _t, a, b, c, d, e = check(root)
+            g = globals()
+            old = g.get('KIND_EXEMPT')
+            if kinds is not None:
+                g['KIND_EXEMPT'] = kinds
+            try:
+                _f, _t, a, b, c, d, e = check(root)
+            finally:
+                g['KIND_EXEMPT'] = old
             got = {'a': not a, 'b': not b, 'c': not c, 'd': not d, 'e': not e}
             text = a + b + [m for _r, m in c] + d + e
             good = got == want and (says is None or any(re.search(says, x) for x in text))
@@ -631,6 +638,28 @@ def selftest():
         run('(e) a hold in a function whose signature spans lines: green (its body read past `) {`)', {**BASE, TABLE: FSTAB,
             'kernel/process/process.lu': HELD.replace('fn drop_prepared_file(ctx: u64) {',
                                                       'fn drop_prepared_file(\n    ctx: u64,\n) {')}, GREEN)
+        # `fsw`: writes inside a hold, reads under the kernel lock alone; a writer is an accessor named put_… (or
+        # tree's `ip`), or an assignment to a var
+        FSWTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfsw')
+        WTREE = TREE + '\nfn put_st(i: u64, v: u64) {\n}\n\npub fn bump() {\n    put_st(S_REFUSED, 1)\n}\n'
+        run('(e) fsw: a read outside any hold: green', {**BASE, TABLE: FSWTAB}, GREEN)
+        run('(e) fsw: a write outside any hold: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
+            {**GREEN, 'e': False}, says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump$')
+        run('(e) fsw: the write inside its own function\'s hold: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':
+            WTREE.replace('    put_st(S_REFUSED, 1)\n', '    let s = fsword.take()\n    put_st(S_REFUSED, 1)\n'
+                          '    fsword.give(s)\n')}, GREEN)
+        run('(e) fsw: a var assigned outside any hold: red', {**BASE, TABLE: TAB.replace('count\tklock', 'count\tfsw'),
+            'kernel/tree/tree.lu': TREE + '\npub fn more() {\n    count = count + 1\n}\n'}, {**GREEN, 'e': False},
+            says=r'^T1 tree var count: written outside an fs hold: tree\.more$')
+        # the kinds no door serves: a function on the list keeps its touches under the kernel lock alone
+        run('(e) a write in a function of an exempt kind: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
+            GREEN, kinds={'K_MEM': ({('tree', 'bump')}, 'a /proc/<pid>/mem record: no door serves it')})
+        run('(e) a door-served kind on the exemption list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
+            {**GREEN, 'e': False}, says=r'^kind K_FILE: a kind the door serves is never exempt$',
+            kinds={'K_FILE': ({('tree', 'bump')}, 'a regular file')})
+        run('(e) an exempt function that is not in the tree: red', {**BASE, TABLE: FSWTAB},
+            {**GREEN, 'e': False}, says=r'^kind K_MEM: tree\.gone is no function$',
+            kinds={'K_MEM': ({('tree', 'gone')}, 'a /proc/<pid>/mem record')})
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
