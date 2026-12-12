@@ -25,8 +25,8 @@
 //! kernel lock, by a line and a panic (kernel/sync cannot call kernel/panic).
 //!
 //! **Stage 3a, unit 2** (its freeze, §1, §2, §4, §6 and §13): three more rows. The shoot word (kernel/sync's word 8,
-//! rank 17) and the frames word (word 16, rank 22) by index; every space's mm word as one class (rank 16), counted
-//! through kernel/tlb's `lock` and `unlock` (`took_tlb`, `gave_tlb`), nested holds counted (`MMN`: the class's hold
+//! rank 17; 18 since the fs word) and the frames word (word 16, rank 22) by index; every space's mm word as one class
+//! (rank 16), counted through kernel/tlb's `lock` and `unlock` (`took_tlb`, `gave_tlb`), nested holds counted (`MMN`: the class's hold
 //! runs from the first take to the last give). Two exceptions: kind 1 lets an mm word be taken while the processor
 //! holds other mm words and nothing ranked above 16 (fork, ptrace's `transfer`); kind 3 lets `klock.give_for_call` give
 //! the kernel lock back holding the caller's mm word alone (`at_release_call`). Three more kinds, checked with the
@@ -42,6 +42,12 @@
 //! Amendment 11: the class's spin is summed by the class of the call it was made in (the test words': a memory call,
 //! a user fault, execve, any other), and kernel/user's memory call entry, which gives the kernel lock back while its
 //! word is busy, counts its waits off the lock (`mm_offwait`) and its fallbacks to a wait under it (`mm_fallback`).
+//!
+//! **The file-system word** (kernel/sync's word 24, kernel/fsword): one more row, FS, rank 17, between the mm class and
+//! shoot (a copy to user memory under fs may break a copy-on-write page, whose shootdown takes shoot), taken and given
+//! through kernel/tlb's `lock` and `unlock` like shoot and counted by its row. A nested take never reaches `lock`
+//! (kernel/fsword gives nothing back for it), so the row counts the outermost holds. Each processor's rows grow from
+//! 1336 to 1416 bytes: two processors to a page, 32 pages for 64.
 
 use percpu
 
@@ -53,10 +59,11 @@ extern "c" let pax_sched_locks: *u64
 extern "c" let pax_klock: *u64
 extern "c" let pax_exec_builds: *u64
 
-pub const WORDS: u64 = 11 // stage 3a, unit 2: kernel/sync's eight, shoot, frames and the mm class
+pub const WORDS: u64 = 12 // stage 3a, unit 2: kernel/sync's eight, shoot, frames and the mm class; then fs
 pub const SHOOT: u64 = 8
 pub const FRAMES: u64 = 9
 pub const MM: u64 = 10
+pub const FS: u64 = 11 // the file-system word, kernel/sync's word 24 (kernel/fsword), taken through kernel/tlb's `lock`
 const KERNEL_HALF: u64 = 0xffff800000000000
 const SLOTS: u64 = 4 // the mm words recorded at once on a processor (fork and transfer nest two)
 const MAXCPU: u64 = 64
@@ -97,7 +104,7 @@ const MMO: u64 = 31 // fifteen words: the waits off the lock, their cycles, the 
 // read, the fallbacks to a wait under the lock; amendment 12: the tries refused after a wait, those that took a word
 // other than the one waited for, and the word of the last busy try; amendment 13: the entries served at rounds 1-4, the
 // tries after a wait not served, the deferrals to another thread's reservation and the stale reservations healed
-const CPU_WORDS: u64 = 167 // eleven ten-word rows plus fifty-seven private words: 1336 bytes
+const CPU_WORDS: u64 = 177 // twelve ten-word rows plus fifty-seven private words: 1416 bytes
 // Private pending roots and counters use previously unused row padding.
 const BUILD_ROOT: u64 = 46
 const BUILD_WORD: u64 = 47
@@ -110,8 +117,8 @@ const BUILD_OFF: u64 = 53
 const OBS_ACTIVE: u64 = 54 // only frameaudit.text, under klock with no mm word on entry/exit
 const OBS_CYC: u64 = 55 // non-memory mm acquisition cycles inside that observer scope
 const RS_WAIT_ACTIVE: u64 = 56 // call key + 1 during the marked shared-retry gap only
-const PER_PAGE: u64 = 3 // processors to a page (4008 bytes)
-pub const PAGES: u64 = 22 // the pages for 64 processors, beside the directory page
+const PER_PAGE: u64 = 2 // processors to a page (2832 bytes; three, 4008 bytes, before the fs row)
+pub const PAGES: u64 = 32 // the pages for 64 processors, beside the directory page
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var check: bool = false // pax.smpdebug: the ranks checked
@@ -296,23 +303,25 @@ fn row(c: u64, w: u64, i: u64) -> u64 {
     rd(d() + (c / PER_PAGE) * 8) + (c % PER_PAGE) * CPU_WORDS * 8 + (w * ROW + i) * 8
 }
 
-/// The kernel/sync word at `lock` by its row: its index (0-7), SHOOT (word 8), FRAMES (word 16); WORDS for any other
-/// address.
+/// The kernel/sync word at `lock` by its row: its index (0-7), SHOOT (word 8), FRAMES (word 16), FS (word 24); WORDS
+/// for any other address.
 fn index_of(lock: u64) -> u64 {
     // # Safety: the address of boot/sched.S's lock words; nothing is read.
     let b = unsafe { pax_sched_locks as u64 }
-    if lock < b || lock > b + 16 * 8 || (lock - b) % 8 != 0 {
+    if lock < b || lock > b + 24 * 8 || (lock - b) % 8 != 0 {
         return WORDS
     }
     let i = (lock - b) / 8
-    if i < 8 { i } else if i == 8 { SHOOT } else if i == 16 { FRAMES } else { WORDS }
+    if i < 8 { i } else if i == 8 { SHOOT } else if i == 16 { FRAMES } else if i == 24 { FS } else { WORDS }
 }
 
 /// Word `w`'s rank (kernel/sync's indices: 0 console, 1 heap, 2 net, 3 arp, 4 ip, 5 icmp, 6 udp, 7 tcp; stage 3a, unit
-/// 2: SHOOT, FRAMES, MM).
+/// 2: SHOOT, FRAMES, MM; then FS, between mm and shoot: a copy to user memory under fs may break a copy-on-write page,
+/// whose shootdown takes shoot).
 pub fn rank(w: u64) -> u64 {
     if w == MM { return 16 }
-    if w == SHOOT { return 17 }
+    if w == FS { return 17 }
+    if w == SHOOT { return 18 }
     if w == FRAMES { return 22 }
     if w == 0 { return 20 }
     if w == 1 { return 21 }
@@ -328,6 +337,7 @@ pub fn rank(w: u64) -> u64 {
 /// Word `w`'s name, as kernel/sync names its function (the mm class: `mm`).
 pub fn name(w: u64) -> str {
     if w == MM { return "mm" }
+    if w == FS { return "fs" }
     if w == SHOOT { return "shoot" }
     if w == FRAMES { return "frames" }
     if w == 0 { return "console" }
@@ -378,16 +388,17 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
     let _s = take_row(index_of(lock), t0, spun)
 }
 
-/// Stage 3a, unit 2: kernel/tlb's `lock`, once the word is held: the shoot word by its row, any other word (a space's
-/// mm word) in the mm class. `holder`: the word's value at the spin's last failed look (its holder's index + 1, 0 when
+/// Stage 3a, unit 2: kernel/tlb's `lock`, once the word is held: the shoot word (and the fs word) by its row, any other
+/// word (a space's mm word) in the mm class. `holder`: the word's value at the spin's last failed look (its holder's index + 1, 0 when
 /// none was seen). §13 (b), the holder's call word: the mm class's first take records the call that holds it, and a
 /// take whose wait is this processor's longest records the call it waited in and its holder's.
 pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
     if d() == 0 {
         return
     }
-    if index_of(lock) == SHOOT {
-        let _s = take_row(SHOOT, t0, spun)
+    let x = index_of(lock)
+    if x == SHOOT || x == FS {
+        let _s = take_row(x, t0, spun)
         return
     }
     let c = percpu.index()
@@ -630,13 +641,14 @@ pub fn gave(lock: u64) {
     give_row(index_of(lock), lock)
 }
 
-/// Stage 3a, unit 2: kernel/tlb's `unlock`, before its release store: the shoot word by its row, any other word in the
-/// mm class (its recorded PML4 dropped; every record dropped with the class's last give).
+/// Stage 3a, unit 2: kernel/tlb's `unlock`, before its release store: the shoot word (and the fs word) by its row, any
+/// other word in the mm class (its recorded PML4 dropped; every record dropped with the class's last give).
 pub fn gave_tlb(lock: u64) {
     if d() == 0 {
         return
     }
-    give_row(if index_of(lock) == SHOOT { SHOOT } else { MM }, lock)
+    let x = index_of(lock)
+    give_row(if x == SHOOT || x == FS { x } else { MM }, lock)
 }
 
 fn give_row(w: u64, lock: u64) {
