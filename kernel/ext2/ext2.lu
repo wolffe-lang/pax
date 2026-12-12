@@ -2856,7 +2856,21 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
     }
     let m = mode(v, ino)
     if !fast_link(v, ino) {
-        let _c = truncate(v, ino, 0, t * NS)
+        let c = truncate(v, ino, 0, t * NS)
+        if failed(c) && vw(v, V_EXT) != 0 {
+            // X2b: a cut refused on an extent volume keeps the inode as it is (its bit set, the blocks it
+            // still maps still its): never blocks allocated under a freed inode. Unattached, a check
+            // (e2fsck -fy) reclaims it.
+            log.put("ext2: ")
+            block.put_name(vw(v, V_DEV))
+            log.put(": inode ")
+            log.dec(ino as int)
+            log.put(" kept, not freed: its blocks were not given back (error -")
+            log.dec(neg(c) as int)
+            log.put("); a check (e2fsck -f) reclaims it")
+            log.end()
+            return
+        }
     }
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
