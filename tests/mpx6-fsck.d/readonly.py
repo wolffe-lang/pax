@@ -98,7 +98,8 @@ def cases(work):
         fn(im)
         add(row, name, bytes(im.b), status, finding, oracle, policy, stricter)
 
-    add('FR-clean-profile', 'clean-ext2-4096', base, 0, '0 findings', 0)
+    bad = bytearray(base); bad[1080] = 0
+    add('FR-clean-profile', 'clean-ext2-4096', bytes(bad), 0, '0 findings', 0)
     def byte_names(im):
         locations = {name: im.named(name)[1] for name in ('alpha', 'beta')}
         for name, key in [('alpha', b'\xffa'), ('beta', b'\xffb')]:
