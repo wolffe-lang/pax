@@ -1718,14 +1718,13 @@ elif a.kind == 'pickdeaf':
     # work (a cycle count, 1e7 under KVM, 2e8 under TCG) and the call end -ENOMEM (the guest's memory cannot back the
     # size). Before the fix the walk answers nothing: the requester's bound passes and the kernel panics. The kind runs
     # alone in its boot, the panic or the probe's end ends it (`halt`, or `PANIC`), the boot's bound behind it.
-    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     row, other = ('MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG') if KVM else ('MEM-PICK-ANSWER-TCG', 'MEM-PICK-ANSWER')
     cap = 10_000_000 if KVM else 200_000_000
     why, info = [], []
     word = re.search(r'^testwords: pax\.pickshoot=(\d+) \(a test kernel\)', text, re.M)
     shot = re.findall(r'^testwords: pickshoot: cpu (\d+) sys:9 off the lock, mm held, seen (\d+) ms; answered after (\d+) cycles$', text, re.M)
     call = re.search(r'^SMP-PICKDEAF size (\d+) mmap-us (\d+) ret (-?\d+)$', text, re.M)
-    panics = [m[0] for m in BAD.finditer(text)]
+    panics = bad_lines(ending=True)
     if not word:
         why.append('no `testwords: pax.pickshoot=MS (a test kernel)` line: the word did not act (unforced)')
     if panics:
