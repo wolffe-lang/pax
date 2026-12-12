@@ -15,7 +15,7 @@ kernel lock covers. So they come off it first.
 | the kernel lock | 0 | kernel/klock | everything below does not |
 | tcp, udp, ip, icmp, arp, net | 10-15 | kernel/sync | as now |
 | **mm**, one per space | 16 | a word in the area of the process that owns the space | the space's page tables; the vm words of every area whose calls use that space; the peak count |
-| **shoot** | 17 | kernel/sync | one shootdown request at a time |
+| **shoot** | 17 (18 since the fs word: notes/smp-fs-lock.md) | kernel/sync | one shootdown request at a time |
 | console, heap | 20, 21 | kernel/sync | as now |
 | **frames** | 22 | kernel/sync | kernel/frames' bitmaps, hint and counts, inside `alloc` and `free` only |
 
