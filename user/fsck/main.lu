@@ -178,13 +178,13 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
     if first != (if bs == 1024 then 1 else 0) || blocks <= first ||
         bpg < 8 || bpg > bs * 8 || bpg % 8 != 0 || ipg < 16 || ipg > bs * 8 ||
         isize < 128 || isize > bs || bs % isize != 0 || ipg % (bs / isize) != 0 ||
-        firstino < 11 || firstino > ninodes { return invalid }
+        firstino < 11 || firstino > ninodes { print("invalid: superblock geometry"); return invalid }
     let ng = (blocks - first + bpg - 1) / bpg
     if ng > MAX_GROUPS {
         print("unsupported: volume exceeds checker capacity (1048576 groups); no repair committed")
         return unsupported
     }
-    if ninodes != ng * ipg { return invalid }
+    if ninodes != ng * ipg { print("invalid: superblock inode geometry"); return invalid }
     let size = fs_seek(fd, 0, 2) else |_| { return io }
     if size < blocks * bs { print("invalid: truncated filesystem"); return invalid }
     let gd = diskio.exact(fd, (first + 1) * bs, ng * 32)?
@@ -200,13 +200,19 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         // A group's metadata lies inside the group: overlaps are checked
         // against the copy of the superblock and descriptors, then each other.
         let top = if sup then lo + 1 + gdtblocks + reserve else lo
-        if top > hi { return invalid }
+        if top > hi { print("invalid: group descriptor {g}: backup metadata outside group"); return invalid }
         let bb = u(gd, g * 32, 4)
         let ib = u(gd, g * 32 + 4, 4)
         let table = u(gd, g * 32 + 8, 4)
-        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi { return invalid }
-        if bb < top || ib < top || ib == bb { return invalid }
-        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) { return invalid }
+        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi {
+            print("invalid: group descriptor {g}: bitmap or inode table outside group"); return invalid
+        }
+        if bb < top || ib < top || ib == bb {
+            print("invalid: group descriptor {g}: bitmap metadata overlaps"); return invalid
+        }
+        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) {
+            print("invalid: group descriptor {g}: inode table metadata overlaps"); return invalid
+        }
         (mut groups).push(Group { bb: bb, ib: ib, table: table, sup: sup })
     }
     Volume { fd: fd, mode: mode, bs: bs, blocks: blocks, first: first, bpg: bpg,
@@ -794,8 +800,21 @@ fn commit(mut v: Volume) -> () ! {io} {
     diskio.write_at(v.fd, 1024, v.sb)?
     fs_sync(v.fd) else |_| { return io }
 }
-fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, full} {
+fn check(fd: int, mode: int, epoch: int, device: str) -> int ! {io, invalid, unsupported, full} {
     var v = open_volume(fd, mode, epoch)?
+    if mode == 0 {
+        // The home tree is not a post-recovery certification. Count these
+        // independently of the passes' findings and never clear the state.
+        if u(v.sb, 58, 2) & 1 == 0 {
+            let _finding = report(mut v, "fsck.ext2: {device}: filesystem not clean; offline recovery required", false)
+        }
+        if u(v.sb, 58, 2) & 2 != 0 {
+            let _finding = report(mut v, "fsck.ext2: {device}: filesystem records errors; offline recovery required", false)
+        }
+        if u(v.sb, 96, 4) & 4 != 0 {
+            let _finding = report(mut v, "fsck.ext2: {device}: journal needs recovery; report-only mode does not replay", false)
+        }
+    }
     let recovered = replay(v) else |e| match e {
         unsupported => { return 4 },
         io => { return io },
@@ -854,5 +873,5 @@ fn main() -> int {
     let time = env_get("E2FSPROGS_FAKE_TIME") else |_| "{time_unix_ms() / 1000}"
     let epoch = time.to_int() else |_| { return 16 }
     if epoch < 1 || epoch > 4294967295 { return 16 }
-    check(fd, mode, epoch) else |e| { eprint("fsck.ext2: {e}"); return 8 }
+    check(fd, mode, epoch, path) else |e| { eprint("fsck.ext2: {path}: {e}"); return 8 }
 }
