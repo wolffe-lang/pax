@@ -3437,6 +3437,19 @@ __attribute__((used)) static void smp_main(U *sp) {
         mem_busy();
         say("SMP-MEM panicbusy: the busy round came back: no panic");
         end("halt");
+    } else if (same(mode, "pickdeaf")) {
+        /* pax#767 (MEM-PICK-ANSWER): one private anonymous RW mmap of argv[2] bytes (decimal), whose placement search
+           must answer a shootdown from another processor while it walks (the test kernel's `pax.pickshoot=MS` asks one
+           MS ms into the call). The kernel's TSC rate is measured over CPU 0's first second, so the call waits that out
+           first. A size no memory backs ends -ENOMEM once the walk is done; a panic ends the boot first. */
+        U size = 0;
+        for (const char *s = argc > 2 ? argv[2] : "0"; *s >= '0' && *s <= '9'; s++) size = size * 10 + (U)(*s - '0');
+        nap(1500000000);
+        U t0 = rdtsc();
+        L r = (L)map(size, PROT_RW, MAP_PRIVATE_ANON);
+        U t1 = rdtsc();
+        l.n = 0; ls(&l, "SMP-PICKDEAF size "); ld(&l, size); ls(&l, " mmap-us "); ld(&l, us_of(t1 - t0)); ls(&l, " ret "); lsd(&l, r); le(&l);
+        end("halt");
     } else if (same(mode, "end")) {
         if (argc > 3 && same(argv[3], "klock")) klock_dump("SMP-KLOCKFILE begin", "SMP-KLOCKFILE end");
         end(argc > 2 ? argv[2] : "halt");
