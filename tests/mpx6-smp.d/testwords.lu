@@ -496,13 +496,17 @@ pub fn bound_force(t: u64) -> u64 {
     }
     // # Safety: the page's word 0, 8-aligned; CPU 1 claims it by the same exchange.
     let (_c, _k) = unsafe { (m as *u64).atomic_cas(0, 3, Order.acquire, Order.relaxed) }
-    // # Safety: the shoot word, taken above: the holder's release store.
-    unsafe { (sw as *u64).atomic_store(0, Order.release) }
     let a = rd(m)
     if a == 1 {
         // # Safety: CPU 0's tick alone.
         unsafe { bt_state = 1 }
+        // said before the word is given back, so the tick's own request (`tlb.page`) follows the give at once and
+        // no other requester is likely to take the word and meet the deaf processor first
         log.line("testwords: boundtest: cpu 1 deaf, interrupts off; a kernel-half shootdown from cpu 0")
+    }
+    // # Safety: the shoot word, taken above: the holder's release store.
+    unsafe { (sw as *u64).atomic_store(0, Order.release) }
+    if a == 1 {
         return m
     }
     // # Safety: CPU 0's tick alone.
