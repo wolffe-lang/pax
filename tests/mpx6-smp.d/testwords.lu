@@ -556,7 +556,7 @@ fn bound_deaf() {
 ///   `tlb: SHOOT-BOUND racy-read target=T requester=R waited=CYC klock=K words=W | cpu=T SEC | cpu=R SEC [| cpu=C SEC]...`
 /// klock the kernel lock's owner (`-`: free); words each kernel/sync word held now, `name:holder` joined by `,` (`-`:
 /// none); SEC `key=KEY open=0|1 mm_held=N holds=NAMES spin=S`: the ledger's key of the processor's last kernel lock
-/// hold and whether it is open, its MM_HELD, the lock ledger's words it holds (`+`-joined, `-`), the word it spins on
+/// hold (`-`: none taken yet) and whether it is open, its MM_HELD, the lock ledger's words it holds (`+`-joined, `-`), the word it spins on
 /// (`-`, `NAME:HOLDER` or `mm@ADDR:HOLDER`). A holder: the owner from the word (shoot, fs, an mm word; `free` at 0),
 /// or for an `acquire` word (which holds 1) the processors whose ledger holds it, `+`-joined (`?`: none). After the
 /// target and the requester, every other processor that holds or spins on a word or has MM_HELD, in index order.
@@ -622,6 +622,8 @@ fn put_section(c: u64) {
     log.put(" key=")
     if dir() == 0 || c >= MAXCPU {
         log.put("?")
+    } else if cget(c, C_FRESH) == 0 {
+        log.put("-") // no hold of the kernel lock taken here yet (its key word reads 0, which is sys:0's)
     } else {
         put_key_log(cget(c, C_KEY))
     }
