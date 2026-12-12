@@ -532,7 +532,7 @@ fn hold_fs(i: u64) {
 /// One holder fewer; the last one of an inode with no name left frees
 /// it, and its frames go back.
 pub fn release(i: u64) {
-    let fsw = fsword.lock_if(!on_volume(i))
+    let fsw = fsword.lock_if(on_volume(i)) // plant fsvolume: the memory-only hold inverted
     release_fs(i)
     fsword.unlock(fsw)
 }
