@@ -224,6 +224,7 @@ use console
 use cred
 use event
 use frames
+use fsword
 use klock
 use kmsg
 use log
@@ -236,8 +237,8 @@ use sched
 use scratch
 use sound
 use tcp
-use tree
 use trace_mem
+use tree
 use uaccess
 use udp
 use unix
@@ -769,21 +770,27 @@ fn pipe_ends(k: u64, n: u64, acc: u64, up: bool) {
 /// A new open file (one reference): its index + 1, or 0 when the table
 /// is full.
 fn of_new(k: u64, n: u64, flags: u64) -> u64 {
+    // E1: the free slot found and made whole in one hold of the fs word; nothing names it until the caller
+    // installs it. The kind's own opening (a pipe's ends) and the inode's hold come after the give.
+    let fsw = fsword.take()
     var i: u64 = 0
     while i < OFILES && ofw(i, O_REFS) != 0 {
         i += 1
     }
+    if i < OFILES {
+        put_ofw(i, O_REFS, 1)
+        put_ofw(i, O_KIND, k)
+        put_ofw(i, O_NODE, n)
+        put_ofw(i, O_POS, 0)
+        put_ofw(i, O_FLAGS, flags & !O_CLOEXEC)
+        put_ofw(i, O_OWNER, 0)
+        put_ofw(i, O_DIRI, 0) // px50 (O_TEXT's word)
+        put_ofw(i, O_GONE, 0)
+    }
+    fsword.give(fsw)
     if i == OFILES {
         return 0
     }
-    put_ofw(i, O_REFS, 1)
-    put_ofw(i, O_KIND, k)
-    put_ofw(i, O_NODE, n)
-    put_ofw(i, O_POS, 0)
-    put_ofw(i, O_FLAGS, flags & !O_CLOEXEC)
-    put_ofw(i, O_OWNER, 0)
-    put_ofw(i, O_DIRI, 0) // px50 (O_TEXT's word)
-    put_ofw(i, O_GONE, 0)
     pipe_ends(k, n, flags & O_ACCMODE, true)
     if ty(n) == T_INO {
         tree.hold(rf(n)) // px27: an open file keeps its inode, named or not
@@ -792,6 +799,13 @@ fn of_new(k: u64, n: u64, flags: u64) -> u64 {
 }
 
 fn of_ref(o: u64) {
+    let fsw = fsword.take()
+    of_ref_fs(o)
+    fsword.give(fsw)
+}
+
+/// `of_ref`'s body, under the fs word.
+fn of_ref_fs(o: u64) {
     if o != 0 {
         put_ofw(o - 1, O_REFS, ofw(o - 1, O_REFS) + 1)
     }
@@ -804,29 +818,57 @@ fn of_drop(o: u64) {
         return
     }
     let i = o - 1
+    // E1: the count, and on the last drop every word of the record read and the record freed, in one hold of the
+    // fs word: a free slot (O_REFS 0) is one an open may take at once, so nothing of it is read after. The kind's
+    // own close (a socket's may send, under a network word ranked before fs), the inode's release (a hold of its
+    // own) and the frames' frees come after the give.
+    let fsw = fsword.take()
     let r = ofw(i, O_REFS)
     if r > 1 {
         put_ofw(i, O_REFS, r - 1)
-        return
     }
+    let last = r <= 1
     let k = ofw(i, O_KIND)
     let n = ofw(i, O_NODE)
     let acc = ofw(i, O_FLAGS) & O_ACCMODE
     let exe = ofw(i, O_FLAGS) & O_EXE != 0
     let excl = ofw(i, O_FLAGS) & O_EXCL != 0 // px79: a block device's exclusive open
-    if locks(k) && ofw(i, O_LOCK) != 0 {
+    let lock = last && locks(k) && ofw(i, O_LOCK) != 0
+    let text = if last && k == K_SYN { ofw(i, O_TEXT) } else { 0 }
+    let named = last && (k == K_FILE || k == K_DIR)
+    let di = if named { ofw(i, O_DIRI) } else { 0 }
+    let g = if named { ofw(i, O_GONE) } else { 0 }
+    var woke = false
+    if lock {
         put_ofw(i, O_LOCK, 0) // px62: the open file's lock goes with it
-        sched.wake_pipes() // a waiting `flock` may have it now
+        woke = true // a waiting `flock` may have it now
     }
     // px24: a registration lasts as long as its open file (epoll(7)).
-    if event.forget(o) != 0 {
+    if last && event.forget(o) != 0 {
+        woke = true
+    }
+    if text != 0 {
+        put_ofw(i, O_TEXT, 0)
+        put_ofw(i, O_TEXT_LEN, 0)
+    }
+    if named {
+        put_ofw(i, O_DIRI, 0)
+        put_ofw(i, O_GONE, 0)
+    }
+    if last {
+        put_ofw(i, O_REFS, 0)
+        put_ofw(i, O_KIND, 0)
+        put_ofw(i, O_NODE, 0)
+        put_ofw(i, O_POS, 0)
+        put_ofw(i, O_FLAGS, 0)
+    }
+    fsword.give(fsw)
+    if !last {
+        return
+    }
+    if woke {
         sched.wake_pipes()
     }
-    put_ofw(i, O_REFS, 0)
-    put_ofw(i, O_KIND, 0)
-    put_ofw(i, O_NODE, 0)
-    put_ofw(i, O_POS, 0)
-    put_ofw(i, O_FLAGS, 0)
     pipe_ends(k, n, acc, false)
     if exe && ty(n) == T_INO {
         tree.run_release(rf(n)) // px56: one program fewer runs from it
@@ -834,17 +876,11 @@ fn of_drop(o: u64) {
     if ty(n) == T_INO {
         tree.release(rf(n)) // px27: the last close of a file with no name gives its frames back
     }
-    if k == K_SYN && ofw(i, O_TEXT) != 0 {
-        frames.free(ofw(i, O_TEXT)) // px34: a /proc or /sys file's text
-        put_ofw(i, O_TEXT, 0)
-        put_ofw(i, O_TEXT_LEN, 0)
+    if text != 0 {
+        frames.free(text) // px34: a /proc or /sys file's text
     }
-    if k == K_FILE || k == K_DIR {
+    if named {
         // px50: the directory it was opened in, and a gone name's text
-        let di = ofw(i, O_DIRI)
-        let g = ofw(i, O_GONE)
-        put_ofw(i, O_DIRI, 0)
-        put_ofw(i, O_GONE, 0)
         if di != 0 {
             tree.release(di - 1)
         }
@@ -921,6 +957,14 @@ fn of_of(a: u64, fd: u64) -> u64 {
 
 /// The offset (of the open file: shared by every duplicate, px17).
 fn pos(a: u64, fd: u64) -> u64 {
+    let fsw = fsword.take()
+    let r = pos_fs(a, fd)
+    fsword.give(fsw)
+    r
+}
+
+/// `pos`'s body, under the fs word.
+fn pos_fs(a: u64, fd: u64) -> u64 {
     let o = of_of(a, fd)
     if o == 0 {
         return 0
@@ -929,6 +973,13 @@ fn pos(a: u64, fd: u64) -> u64 {
 }
 
 fn set_pos(a: u64, fd: u64, p: u64) {
+    let fsw = fsword.take()
+    set_pos_fs(a, fd, p)
+    fsword.give(fsw)
+}
+
+/// `set_pos`'s body, under the fs word.
+fn set_pos_fs(a: u64, fd: u64, p: u64) {
     let o = of_of(a, fd)
     if o != 0 {
         put_ofw(o - 1, O_POS, p)
@@ -1022,6 +1073,13 @@ pub fn write_target(a: u64, fd: u64) -> u64 {
 /// Descriptor `fd` made to name kind `k`, node `node`, open file `o`
 /// (index + 1, already counted; 0 none), with `flags`.
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
+    let fsw = fsword.take()
+    install_fs(a, fd, k, node, o, flags)
+    fsword.give(fsw)
+}
+
+/// `install`'s body, under the fs word.
+fn install_fs(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
     put(a, fdw(fd, D_KIND), k)
     put(a, fdw(fd, D_NODE), node)
     put(a, fdw(fd, D_OF), o)
@@ -1278,8 +1336,10 @@ pub fn close_all(a: u64) {
         }
         fd += 1
     }
+    let fsw = fsword.take() // E1: the working directory let go in a hold of the fs word
     let c = get(a, A_CWD)
     put(a, A_CWD, 0)
+    fsword.give(fsw)
     if ty(c) == T_INO {
         tree.release(rf(c)) // px27: and leaves its working directory
     }
@@ -1302,6 +1362,14 @@ pub fn close_all(a: u64) {
 /// open file), F_GETPIPE_SZ (1032: 65536 on a pipe). Any other command
 /// is refused by name, -EINVAL.
 pub fn fcntl(a: u64, fd: u64, cmd: u64, arg: u64) -> u64 {
+    let fsw = fsword.take()
+    let r = fcntl_fs(a, fd, cmd, arg)
+    fsword.give(fsw)
+    r
+}
+
+/// `fcntl`'s body, under the fs word.
+fn fcntl_fs(a: u64, fd: u64, cmd: u64, arg: u64) -> u64 {
     if kind(a, fd) == K_CLOSED {
         return neg(EBADF)
     }
@@ -2427,6 +2495,13 @@ pub fn tcp_open(a: u64, c: u64, flags: u64) -> u64 {
 /// px23: set or clear O_NONBLOCK on descriptor `fd`'s open file
 /// (`ioctl(FIONBIO)`).
 pub fn set_nonblocking(a: u64, fd: u64, on: bool) {
+    let fsw = fsword.take()
+    set_nonblocking_fs(a, fd, on)
+    fsword.give(fsw)
+}
+
+/// `set_nonblocking`'s body, under the fs word.
+fn set_nonblocking_fs(a: u64, fd: u64, on: bool) {
     let o = of_of(a, fd)
     if o != 0 {
         let fl = ofw(o - 1, O_FLAGS) & !O_NONBLOCK
@@ -2926,7 +3001,10 @@ fn kmsg_poll(p: u64) -> (u64, u64, u64) {
 /// registration watches.
 pub fn poll_of(o: u64) -> (u64, u64, u64) {
     if ofw(o - 1, O_KIND) == K_KMSG {
-        return kmsg_poll(ofw(o - 1, O_POS)) // px130
+        let fsw = fsword.take() // E1: a position is read in a hold of the fs word, whatever its kind
+        let at = ofw(o - 1, O_POS)
+        fsword.give(fsw)
+        return kmsg_poll(at) // px130
     }
     node_poll(ofw(o - 1, O_KIND), ofw(o - 1, O_NODE), ofw(o - 1, O_FLAGS) & O_ACCMODE)
 }
@@ -4585,6 +4663,13 @@ fn of_room() -> bool {
 /// index + 1, when /dev/std* or an fd/ entry reopened it; its gone
 /// name's text copied too), else `dir` (an inode + 1; 0 none).
 fn opened_in(o: u64, src: u64, dir: u64) {
+    let fsw = fsword.take()
+    opened_in_fs(o, src, dir)
+    fsword.give(fsw)
+}
+
+/// `opened_in`'s body, under the fs word.
+fn opened_in_fs(o: u64, src: u64, dir: u64) {
     var di = dir
     if src != 0 && (ofw(src - 1, O_KIND) == K_FILE || ofw(src - 1, O_KIND) == K_DIR) {
         di = ofw(src - 1, O_DIRI)
@@ -6197,6 +6282,13 @@ fn cwd(a: u64) -> u64 {
 /// inode (a directory removed under it lives on, empty, until it
 /// leaves) and lets go of the one it had.
 fn set_cwd(a: u64, n: u64) {
+    let fsw = fsword.take()
+    set_cwd_fs(a, n)
+    fsword.give(fsw)
+}
+
+/// `set_cwd`'s body, under the fs word.
+fn set_cwd_fs(a: u64, n: u64) {
     if ty(n) == T_INO {
         tree.hold(rf(n))
     }
@@ -6882,6 +6974,13 @@ fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
 /// what its link reads, `<path> (deleted)` (measured), in a frame of its
 /// own (given back at its last close).
 fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
+    let fsw = fsword.take()
+    mark_gone_fs(par, child, na, nl)
+    fsword.give(fsw)
+}
+
+/// `mark_gone`'s body, under the fs word.
+fn mark_gone_fs(par: u64, child: u64, na: u64, nl: u64) {
     if tree.nlink(child) != 0 {
         return
     }
@@ -6916,6 +7015,13 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
 /// px50: a file renamed from directory `od` to `nd`: its open files that
 /// were opened in `od` are now in `nd` (what their links read follows).
 fn moved(file: u64, od: u64, nd: u64) {
+    let fsw = fsword.take()
+    moved_fs(file, od, nd)
+    fsword.give(fsw)
+}
+
+/// `moved`'s body, under the fs word.
+fn moved_fs(file: u64, od: u64, nd: u64) {
     if od == nd {
         return
     }
@@ -9104,6 +9210,14 @@ fn lock_conflict(i: u64, want: u64) -> bool {
 /// closed descriptor, -EINVAL for an operation that is none. Refused by
 /// name, -ENOLCK: a descriptor PAX keeps no open file or lock word for.
 pub fn flock(a: u64, fd: u64, op: u64) -> u64 {
+    let fsw = fsword.take()
+    let r = flock_fs(a, fd, op)
+    fsword.give(fsw)
+    r
+}
+
+/// `flock`'s body, under the fs word.
+fn flock_fs(a: u64, fd: u64, op: u64) -> u64 {
     let k = kind(a, fd)
     if k == K_CLOSED {
         return neg(EBADF)
