@@ -131,7 +131,9 @@ run)
     done < <(python3 -I -B "$D/xw.py" boots)
     # XW-cut-split: XC booted with `cut` under gdb, the monitor quit inside the split; then `resume`.
     # XW-cut-unlink: XU booted with `ucut`, the monitor quit inside /wide's freeing; then `uresume`.
-    if command -v gdb > /dev/null && command -v nm > /dev/null; then
+    if [ -n "${XW_BOOTS:-}" ]; then
+        echo "NOTE XW-cuts $leg: XW_BOOTS=$XW_BOOTS: the named boots alone, no cut row"
+    elif command -v gdb > /dev/null && command -v nm > /dev/null; then
         mkiso "$work/$leg/cut" cut
         mkiso "$work/$leg/resume" resume
         python3 -I -B "$D/xw-cut.py" "$PAX_ROOT" "$work" "$leg" "$PAX_ROOT/tools/e2fs" \
