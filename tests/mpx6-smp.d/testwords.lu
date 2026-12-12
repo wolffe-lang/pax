@@ -53,6 +53,10 @@
 //! getppid(0x5105cb01) is watched until a getppid(0x5105cb02) says its counts in one line: its timed wakes, the
 //! dispatches anywhere between each and its own next dispatch (WAKE-DISPATCHES), its urgent wakes and the RESCHEDs
 //! sent for it to busy and to idle processors (URGENT-RESCHED).
+//!
+//! `pax.pickshoot=MS` (pax#767): once a boot an application processor's tick shoots one kernel-half page under the kernel
+//! lock when another processor has been MS ms in one mmap off the kernel lock holding its mm word (kernel/vm's placement
+//! search, which must answer shootdowns), and says how long the answer took (`pick_force`, `pick_line`).
 
 use boot_info
 use frames
@@ -71,6 +75,20 @@ extern "c" let pax_klock: *u64
 const TEST_OP: u64 = 3
 const SLOW_OP: u64 = 4 // pax#594: pax.panicslow's busy op, to CPU 1 before op 3
 var fired: bool = false
+// pax#767: `pax.pickshoot=MS` (`pick_force`, `pick_line`): one kernel-half shootdown from an application processor's
+// tick into another processor's long memory call off the kernel lock, its wait timed
+const PK_KEY: u64 = 9 // the target's call: mmap (sys:9)
+var pickshoot: u64 = 0 // pax.pickshoot's MS (0: none)
+var pk_page: u64 = 0 // the page shot (HHDM), allocated at the boot
+var pk_state: u64 = 0 // 0 not yet, 1 fired (once a boot)
+var pk_tgt: u64 = 0 // the target said in the line
+var pk_t0: u64 = 0 // the TSC just before the shootdown is asked
+// each requester's own watch (CPU 2's: every processor but itself; CPU 1's: CPU 2): the watched hold's take (its
+// identity) and when the requester first saw it so
+var pk2_hold: u64 = 0
+var pk2_seen: u64 = 0
+var pk1_hold: u64 = 0
+var pk1_seen: u64 = 0
 var meet: u64 = 0 // pax#594: a page for op 3's two targets (HHDM), 0: none; word 3: CPU 1 busy (pax.panicslow)
 var panicslow: u64 = 0 // pax#594: pax.panicslow's MS (0: none)
 const MEET_BOUND_MS: u64 = 1000 // pax#594: the bounded waits for another processor, in ms
@@ -282,6 +300,115 @@ pub fn start() {
         unsafe { rankflip = true }
         log.line("testwords: pax.rankflip (a test kernel): CPU 0 takes console and then net once, a second after its ticks begin")
     }
+    // pax#767: a kernel-half shootdown from an application processor's tick into another's mmap off the kernel lock
+    let pk = word_ms("pax.pickshoot")
+    if pk != 0 {
+        let pp = frames.alloc() else 0
+        if pp == 0 {
+            log.line("testwords: pax.pickshoot: its page refused (kernel/frames): no shootdown")
+        } else {
+            zero_page(pp + frames.hhdm())
+            // # Safety: written once here, at the boot, before any application processor's tick reads them.
+            unsafe {
+                pk_page = pp + frames.hhdm()
+                pickshoot = pk
+            }
+            log.put("testwords: pax.pickshoot=")
+            log.dec(pk as int)
+            log.line(" (a test kernel): one kernel-half shootdown from an application processor's tick under the kernel lock into another's mmap off the lock, timed")
+        }
+    }
+}
+
+/// pax#767: processor `t`'s ledger record, read without its writer's order: its last kernel lock hold keyed sys:9 and
+/// closed (the lock given for the call) with MM_HELD at least 1.
+fn pick_open(t: u64) -> bool {
+    if cget(t, C_FRESH) == 0 || cget(t, C_KEY) != PK_KEY || cget(t, C_OPEN) != 0 {
+        return false
+    }
+    return percpu.get(ipi.record(t), percpu.MM_HELD) != 0
+}
+
+/// pax#767, `pax.pickshoot=MS`: an application processor's tick, once a boot. The requester of target t is CPU 2 (any t
+/// but 2) or CPU 1 (t is 2). It watches `pick_open(t)` of one hold (its take's TSC) for MS ms of its own ticks, then
+/// returns the page to shoot (kernel-half, so t is a target), the TSC read last; 0 otherwise, and always without the word.
+pub fn pick_force() -> u64 {
+    // # Safety: written once at the boot (`start`); the state by the requesters' ticks alone.
+    let ms = unsafe { pickshoot }
+    let m = unsafe { pk_page }
+    let me = percpu.index()
+    if ms == 0 || unsafe { pk_state } != 0 || (me != 1 && me != 2) || ipi.count() <= me || dir() == 0 {
+        return 0
+    }
+    var t: u64 = 2
+    if me == 2 {
+        t = 0
+        while t < ipi.count() && (t == 2 || !pick_open(t)) {
+            t = t + 1
+        }
+        if t >= ipi.count() {
+            // # Safety: this requester's tick alone.
+            unsafe { pk2_seen = 0 }
+            return 0
+        }
+    } else if !pick_open(2) {
+        // # Safety: this requester's tick alone.
+        unsafe { pk1_seen = 0 }
+        return 0
+    }
+    let now = tsc()
+    let h = cget(t, C_START)
+    var seen: u64 = 0
+    var hold: u64 = 0
+    // # Safety: this requester's tick alone.
+    unsafe {
+        if me == 2 {
+            seen = pk2_seen
+            hold = pk2_hold
+        } else {
+            seen = pk1_seen
+            hold = pk1_hold
+        }
+    }
+    if seen == 0 || hold != h {
+        // # Safety: as above.
+        unsafe {
+            if me == 2 {
+                pk2_seen = now
+                pk2_hold = h
+            } else {
+                pk1_seen = now
+                pk1_hold = h
+            }
+        }
+        return 0
+    }
+    if now - seen < per_ms() * ms {
+        return 0
+    }
+    // # Safety: once a boot; two requesters firing in one tick is two long mmaps at once, which no probe makes.
+    unsafe {
+        pk_state = 1
+        pk_tgt = t
+        pk_t0 = tsc()
+    }
+    m
+}
+
+/// pax#767: the requester's line after its shootdown was answered (still in its tick, interrupts off, under the kernel lock).
+pub fn pick_line() {
+    let now = tsc()
+    // # Safety: written by `start` and `pick_force` on this processor.
+    let ms = unsafe { pickshoot }
+    let t0 = unsafe { pk_t0 }
+    let t = unsafe { pk_tgt }
+    log.put("testwords: pickshoot: cpu ")
+    log.dec(t as int)
+    log.put(" sys:9 off the lock, mm held, seen ")
+    log.dec(ms as int)
+    log.put(" ms; answered after ")
+    log.dec((if now > t0 { now - t0 } else { 0 }) as int)
+    log.line(" cycles")
 }
 
 /// `pax.slowleave=MS`'s MS (decimal, at most six digits); 0 when the word is absent or not a number.
