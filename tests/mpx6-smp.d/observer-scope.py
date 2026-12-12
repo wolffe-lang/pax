@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Only the test frame-audit scope may own excluded mm acquisition cycles."""
 import pathlib,re,sys
-FIELDS={'CPU_WORDS':167,'PER_PAGE':3,'PAGES':22,'OBS_ACTIVE':54,'OBS_CYC':55}
+# lockled's geometry since the file-system word's row (rank 17): 177 words a processor, two processors to a page, 32 pages for 64 (was 167, three, 22): the test build's ledger only
+FIELDS={'CPU_WORDS':177,'PER_PAGE':2,'PAGES':32,'OBS_ACTIVE':54,'OBS_CYC':55}
 
 def judge(lockled,audit,words):
  why=[]
@@ -24,7 +25,7 @@ def judge(lockled,audit,words):
  if not re.search(r'^fn text_observer\(',audit,re.M):why.append('early-returning audit body not isolated')
  for token in ('mmobserver nonmem ',' active ','lockled.observer_stat('):
   if token not in words:why.append('observer accounting not visible '+token)
- if 3*167*8>4096 or 22*3<64:why.append('observer adds physical pages')
+ if 2*177*8>4096 or 32*2<64:why.append('observer adds physical pages')
  return why
 
 def selftest():
