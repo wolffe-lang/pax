@@ -14,8 +14,8 @@
 # The Linux guest (tools/linux-blk, PAX_LINUX_KERNEL and PAX_LINUX_MODULES as
 # tests/mpx6-ext2 takes them) runs the write plan on a copy of the volume and
 # reads PAX's written copy; without a readable kernel those two rows are
-# skipped, said loudly, unless PAX_LINUX=live insists. XW-cut-split is
-# tests/mpx6-ext2.d/xw-cut.py's (gdb and nm on the host). Row lines are
+# skipped, said loudly, unless PAX_LINUX=live insists. XW-cut-split and
+# XW-cut-unlink are tests/mpx6-ext2.d/xw-cut.py's (gdb and nm on the host). Row lines are
 # `PASS|FAIL XW-<row> <leg>: …`; expectations are xw.py's.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
@@ -129,14 +129,20 @@ run)
             --e2fs "$PAX_ROOT/tools/e2fs" ${extra[@]+"${extra[@]}"} || failed=1
         rm -f "$b/$image"
     done < <(python3 -I -B "$D/xw.py" boots)
-    # XW-cut-split: XC booted with `cut` under gdb, the monitor quit inside the split; then `resume`
+    # XW-cut-split: XC booted with `cut` under gdb, the monitor quit inside the split; then `resume`.
+    # XW-cut-unlink: XU booted with `ucut`, the monitor quit inside /wide's freeing; then `uresume`.
     if command -v gdb > /dev/null && command -v nm > /dev/null; then
         mkiso "$work/$leg/cut" cut
         mkiso "$work/$leg/resume" resume
         python3 -I -B "$D/xw-cut.py" "$PAX_ROOT" "$work" "$leg" "$PAX_ROOT/tools/e2fs" \
-            "$work/$leg/cut/xw.iso" "$work/$leg/resume/xw.iso" || failed=1
+            "$work/$leg/cut/xw.iso" "$work/$leg/resume/xw.iso" split || failed=1
+        mkiso "$work/$leg/ucut" ucut
+        mkiso "$work/$leg/uresume" uresume
+        python3 -I -B "$D/xw-cut.py" "$PAX_ROOT" "$work" "$leg" "$PAX_ROOT/tools/e2fs" \
+            "$work/$leg/ucut/xw.iso" "$work/$leg/uresume/xw.iso" unlink || failed=1
     else
         echo "FAIL XW-cut-split $leg: no gdb or nm on this host"
+        echo "FAIL XW-cut-unlink $leg: no gdb or nm on this host"
         failed=1
     fi
     exit "$failed"
