@@ -123,6 +123,7 @@ EXT4_PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isi
 EXT4_UUID = "3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b0a"
 EXTENT_MAGIC = 0xF30A
 SPLIT_RUNS = (0, 2, 4, 6)  # four extents fill the inode's root; the block at 10 is the fifth and splits it
+KEPT_RUNS = (0, 2, 4, 6, 8, 10)  # /leafy (pinned debugfs): six extents, more than the root holds: one leaf
 
 
 def split_bytes(runs=SPLIT_RUNS, extra=()):
@@ -227,6 +228,7 @@ class Rows:
         self.out.mkdir(parents=True, exist_ok=False)
         self.failed = 0
         self.ext4_base, self.ext4_free = None, set()
+        self.kept_base = None
         self.probe = self.out / "probe"
         run(["cc", "-static", "-O2", "-Wall", "-Wextra", "-Werror",
              self.root / "tests/mpx6-journal.d/fail-closed.c", "-o", self.probe])
@@ -892,6 +894,111 @@ class Rows:
             self.row(name, ok and kept, words + " answers EIO and the volume fails closed; e2fsck -fy's copy keeps "
                      "the four committed runs" + why)
 
+    def kept_image(self, name):
+        """A copy of the XF volume holding /leafy, written by pinned debugfs from a sparse seed: 'K' at each of
+        KEPT_RUNS' blocks, so six extents under one leaf (the inode's root holds four). Made once."""
+        if self.kept_base is None:
+            base = self.ext4_image("kept-base")
+            seed = self.out / "kept-seed"
+            with seed.open("wb") as f:
+                for b in KEPT_RUNS:
+                    f.seek(b * 4096)
+                    f.write(b"K" * 4096)
+            run(["debugfs", "-w", "-R", f"write {seed} leafy", base])
+            self.kept_base = base
+        p = self.out / (name + ".img")
+        shutil.copyfile(self.kept_base, p)
+        return p
+
+    def in_use(self, disk, what, n):
+        """Pinned debugfs's testi (inode n) or testb (block n): True when it is marked in use."""
+        out = run(["debugfs", "-R", what + (f" <{n}>" if what == "testi" else f" {n}"), disk])
+        return "marked in use" in out
+
+    def kept(self):
+        """XF-kept-control and XF-kept-EIO: an unlinked extent file whose cut is refused (a read error on its
+        leaf) is kept, never freed over its blocks: its inode's bit set, its tree and blocks as they were, the
+        kernel's line naming it, the volume still serving; e2fsck -fy reclaims it. The control frees it all."""
+        name = "XF-kept-control"
+        disk = self.kept_image(name)
+        m = re.search(r"Inode: (\d+)", run(["debugfs", "-R", "stat /leafy", disk]))
+        ino = int(m[1]) if m else None
+        mapping, nodes = extents(disk, "/leafy")
+        shape = ino is not None and sorted(mapping) == list(KEPT_RUNS) and len(nodes) == 1
+        text = self.boot(name, disk, "kept-control")
+        events = self.requests(name)
+        check = process(["e2fsck", "-fn", str(disk)], capture_output=True, text=True)
+        (self.out / (name + ".fsck.txt")).write_text(check.stdout + check.stderr)
+        why = []
+        if not shape:
+            why.append(f"the fixture is not six extents under one leaf: inode {ino}, map {sorted(mapping)}, "
+                       f"nodes {nodes}")
+        for k in ("kept-unlink", "unmount"):
+            if value(text, k) != (0, 0):
+                why.append(f"{k} {value(text, k)}")
+        created = value(text, "kept-create-after")
+        if created is None or created[0] < 0:
+            why.append(f"kept-create-after {created}")
+        if any(e[3] != 0 for e in events):
+            why.append("a request failed")
+        if shape:
+            held = [b for b in [*mapping.values(), *nodes] if self.in_use(disk, "testb", b)]
+            if self.in_use(disk, "testi", ino) or held:
+                why.append(f"inode {ino} still in use or its blocks {held}")
+        if " kept, not freed" in text:
+            why.append("the kept line was said")
+        if check.returncode != 0:
+            why.append(f"e2fsck -fn exit {check.returncode}")
+        self.row(name, not why, "a healthy unlink of an extent file under one leaf frees its inode and every "
+                 "block; fsck clean" + ("" if not why else ": " + "; ".join(why)))
+        name = "XF-kept-EIO"
+        if why:
+            self.row(name, False, "never placed: its control failed")
+            return
+        disk = self.kept_image(name)
+        leaf = nodes[0]
+        cfg = self.out / (name + ".cfg")
+        cfg.write_text('[inject-error]\nevent = "read_aio"\niotype = "read"\n'
+                       f'sector = "{leaf * 8}"\nerrno = "5"\nonce = "on"\nimmediately = "off"\n')
+        text = self.boot(name, disk, "kept-error", cfg=cfg)
+        errors = [e for e in self.requests(name) if e[3] != 0]
+        fault = len(errors) == 1 and errors[0][0] == "read" and covers(errors[0], leaf * 8)
+        detail = f"hits={len(errors)} sector={leaf * 8} stage=kept-leaf verified={fault}"
+        (self.out / name / "fault.txt").write_text(detail + "\n")
+        print("FAULT " + name + " " + detail, flush=True)
+        why = [] if fault else ["the one failed request is not the leaf's read"]
+        for k in ("kept-unlink", "unmount"):
+            if value(text, k) != (0, 0):
+                why.append(f"{k} {value(text, k)}")
+        created = value(text, "kept-create-after")
+        if created is None or created[0] < 0:
+            why.append(f"kept-create-after {created} (the volume stopped serving)")
+        line = f": inode {ino} kept, not freed: its blocks were not given back (error -5)"
+        if line not in text:
+            why.append("no line" + line)
+        if not self.in_use(disk, "testi", ino):
+            why.append(f"inode {ino} freed")
+        if extents(disk, f"<{ino}>") != (mapping, nodes):
+            why.append(f"inode {ino}'s tree changed: {extents(disk, f'<{ino}>')}")
+        loose = [b for b in [*mapping.values(), *nodes] if not self.in_use(disk, "testb", b)]
+        if loose:
+            why.append(f"its blocks given back {loose}")
+        if "leafy" in run(["debugfs", "-R", "ls /", disk]):
+            why.append("/leafy still listed")
+        copy = self.out / (name + "-fy.img")
+        shutil.copyfile(disk, copy)
+        fixed = process(["e2fsck", "-fy", str(copy)], capture_output=True, text=True)
+        clean = process(["e2fsck", "-fn", str(copy)], capture_output=True, text=True)
+        (self.out / (name + ".fsck.txt")).write_text("e2fsck -fy exit %d\n%s%s\ne2fsck -fn exit %d\n%s%s" % (
+            fixed.returncode, fixed.stdout, fixed.stderr, clean.returncode, clean.stdout, clean.stderr))
+        if fixed.returncode not in (0, 1) or clean.returncode != 0 or self.in_use(copy, "testi", ino):
+            why.append(f"e2fsck -fy exit {fixed.returncode}, then -fn exit {clean.returncode}, "
+                       f"inode {ino} reclaimed {not self.in_use(copy, 'testi', ino)}")
+        self.row(name, not why, "an unlinked extent file whose cut meets a read error on its leaf is kept, never "
+                 "freed over its blocks: its bit set, its tree and blocks as they were, the kernel's line naming it, "
+                 "the name gone and the volume serving; e2fsck -fy reclaims it" + ("" if not why else ": " +
+                                                                                 "; ".join(why)))
+
     def overwrite(self):
         control = self.image("overwrite-control")
         blocks = file_blocks(control, b"two")
@@ -1172,6 +1279,7 @@ class Rows:
             return 1 if self.failed else 0
         if self.a.only == "split":
             self.split()
+            self.kept()
             return 1 if self.failed else 0
         if self.a.only == "late":
             self.late()
@@ -1226,6 +1334,7 @@ class Rows:
         self.otrunc()
         self.remount_barrier()
         self.split()
+        self.kept()
         if self.a.guard_kernel:
             self.exhaustion()
         if self.a.large:
