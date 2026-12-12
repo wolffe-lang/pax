@@ -257,6 +257,7 @@ def main():
             results.append(dict(name=c['name'], row=c['row'], pass_=False,
                                 errors=[repr(e)], unchanged=False))
             print('CASE_FAIL ' + c['name'] + ': ' + repr(e), flush=True)
+    results = results[1:]
     verdicts = {}
     for row in wanted:
         if row == 'FR-unchanged':
