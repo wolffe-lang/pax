@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# The X2b write rows (XW): an ext4 volume of the extent profile with a journal,
+# mounted read-write, written through the ordinary system calls by
+# tests/mpx6-ext2.d/xr-probe's plan language, held to pinned e2fsck and
+# debugfs and to Linux. A volume without a journal stays read-only by name.
+#
+#   xw-row build WORK [KERNEL.elf]    the static probe, the kernel, BusyBox for
+#                                     the Linux guest where a kernel is readable
+#   xw-row run WORK [bios|uefi]       the volumes (once a WORK), then every boot
+#                                     of tests/mpx6-ext2.d/xw.py: its plan,
+#                                     command line, initramfs and ISO, its
+#                                     volume copied, booted, judged
+#
+# The Linux guest (tools/linux-blk, PAX_LINUX_KERNEL and PAX_LINUX_MODULES as
+# tests/mpx6-ext2 takes them) runs the write plan on a copy of the volume and
+# reads PAX's written copy; without a readable kernel those two rows are
+# skipped, said loudly, unless PAX_LINUX=live insists. Row lines are
+# `PASS|FAIL XW-<row> <leg>: …`; expectations are xw.py's.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" -ge 2 ] || die 'xw-row build|run WORK [KERNEL.elf|bios|uefi]'
+mode=$1 work=$2
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+D=$PAX_ROOT/tests/mpx6-ext2.d
+lk=${PAX_LINUX_KERNEL:-/usr/lib/modules/$(uname -r)/vmlinuz}
+lm=${PAX_LINUX_MODULES:-/usr/lib/modules/$(uname -r)}
+case $mode in
+build)
+    need cc readelf
+    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/xr-probe.c" -o "$work/xr-probe"
+    readelf -hW "$work/xr-probe" | grep -Eq 'Type: +EXEC'
+    if readelf -lW "$work/xr-probe" | grep -q INTERP; then die 'probe is not static'; fi
+    export PAX_WOLF
+    PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+    "$PAX_ROOT/tools/fetch-limine"
+    if [ -r "$lk" ] || [ "${PAX_LINUX:-}" = live ]; then
+        "$PAX_ROOT/tools/fetch-busybox" "$work/bb" > /dev/null 2>&1 && cp "$work/bb/busybox" "$work/busybox" 2>/dev/null || true
+    fi
+    kernel=${3:-}
+    if [ -z "$kernel" ]; then
+        kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel")
+    fi
+    cp "$kernel" "$work/kernel.elf"
+    ;;
+run)
+    leg=${3:-bios}
+    case $leg in bios|uefi) ;; *) die 'firmware must be bios or uefi' ;; esac
+    need python3
+    fix=$work/fix
+    if [ ! -f "$fix/manifest.json" ]; then
+        rm -rf "$fix"
+        if ! python3 -I -B "$D/xw.py" fixture --e2fs "$PAX_ROOT/tools/e2fs" --work "$fix" --probe "$work/xr-probe"; then
+            echo "FAIL XW-fixtures $leg: the volumes were not made (lines above)"
+            exit 1
+        fi
+    fi
+    linux=0
+    if [ -r "$lk" ] && [ "${PAX_LINUX:-}" != recorded ]; then
+        if [ -x "$work/busybox" ]; then linux=1; else echo "FAIL XW-linux $leg: no BusyBox for the Linux guest"; fi
+    elif [ "${PAX_LINUX:-}" = live ]; then
+        echo "FAIL XW-linux $leg: PAX_LINUX=live and no readable Linux kernel ($lk)"
+    fi
+    accel=tcg
+    if [ -w /dev/kvm ]; then accel=kvm; fi
+    lguest() { # name image plan-file [--ro] -> the guest's serial log path, or nothing
+        local g=$work/$leg/linux-$1
+        rm -rf "$g" && mkdir -p "$g"
+        if "$PAX_ROOT/tools/linux-blk" --kernel "$lk" --modules "$lm" --busybox "$work/busybox" --accel "$accel" \
+            --type ext4 ${4:-} --file "$3=/etc/xr/plan" "$g/guest" "$2" "$work/xr-probe" \
+            -- "/bin/xr-probe /etc/xr/plan" > "$g/linux-blk.log" 2>&1; then
+            serial_norm "$g/guest/serial.log" > "$g/serial.norm" && echo "$g/serial.norm"
+        else
+            echo "FAIL XW-linux-$1 $leg: the Linux guest did not run to its end ($(tail -n 1 "$g/linux-blk.log"))" >&2
+        fi
+    }
+    failed=0
+    while read -r boot image; do
+        b=$work/$leg/$boot
+        rm -rf "$b" && mkdir -p "$b"
+        python3 -I -B "$D/xw.py" plan "$boot" > "$b/plan"
+        cmdline=$(python3 -I -B "$D/xw.py" cmdline "$boot")
+        printf '/bin/xr-probe\n' > "$b/pax-run"
+        "$PAX_ROOT/tools/mkinitramfs" "$b/xw.cpio" /mnt/:755 "/bin/xr-probe=$work/xr-probe:755" \
+            "/etc/xr/plan=$b/plan:644" "/etc/pax-run=$b/pax-run:644" > "$b/initramfs.txt"
+        conf=$PAX_ROOT/boot/limine-initramfs.conf
+        if [ -n "$cmdline" ]; then
+            conf=$b/limine.conf
+            {
+                printf 'timeout: 0\nquiet: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n'
+                printf '    cmdline: %s\n' "$cmdline"
+                printf '    module_path: boot():/boot/initramfs.cpio\n'
+            } > "$conf"
+        fi
+        "$PAX_ROOT/tools/mkimage" --conf "$conf" --add "$b/xw.cpio" initramfs.cpio "$work/kernel.elf" "$b/xw.iso" > /dev/null
+        cp --sparse=always "$fix/$image" "$b/$image"
+        rc=0
+        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$b/serial.log" --timeout 600 \
+            --qemu -m --qemu 1G --elf "$work/kernel.elf" --marker 'halt|PANIC .*' \
+            --qemu -drive --qemu "file=$b/$image,if=none,id=d0,format=raw" --qemu -device --qemu virtio-blk-pci,drive=d0 \
+            "$b/xw.iso" > "$b/serial.log.verdict" 2>&1 || rc=$?
+        serial_norm "$b/serial.log" > "$b/serial.norm"
+        if [ "$rc" != 0 ]; then
+            echo "FAIL XW-$boot-halt $leg: qemu-halt exit $rc ($(tail -n 1 "$b/serial.log.verdict"))"
+            failed=1
+        fi
+        extra=()
+        if [ "$boot" = write ] && [ "$linux" = 1 ]; then
+            python3 -I -B "$D/xw.py" lplan write > "$b/lplan"
+            python3 -I -B "$D/xw.py" rplan > "$b/rplan"
+            cp --sparse=always "$fix/$image" "$b/linux-$image"
+            lw=$(lguest write "$b/linux-$image" "$b/lplan") || true
+            cp --sparse=always "$b/$image" "$b/reads-$image"
+            lr=$(lguest reads "$b/reads-$image" "$b/rplan" --ro) || true
+            [ -n "$lw" ] && extra+=(--linux-write "$lw") || failed=1
+            [ -n "$lr" ] && extra+=(--linux-reads "$lr") || failed=1
+            rm -f "$b/linux-$image" "$b/reads-$image"
+        fi
+        python3 -I -B "$D/xw.py" judge "$boot" "$work" "$b/serial.norm" "$b/$image" "$leg" \
+            --e2fs "$PAX_ROOT/tools/e2fs" ${extra[@]+"${extra[@]}"} || failed=1
+        rm -f "$b/$image"
+    done < <(python3 -I -B "$D/xw.py" boots)
+    exit "$failed"
+    ;;
+*) die 'xw-row takes build or run' ;;
+esac
