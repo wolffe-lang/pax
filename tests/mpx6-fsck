@@ -31,6 +31,7 @@ D=$PAX_ROOT/tests/mpx6-fsck.d
 export SOURCE_DATE_EPOCH=1700000000
 python3 -I "$D/monitor-test.py" "$work/monitor-tests"
 python3 -I "$D/readonly-selftest.py"
+python3 -I "$D/open-flags.py"
 if [ "$only" = build ] || [ "$only" = all ]; then
     "$PAX_ROOT/tools/mkfsck" "$work/bin"
     "$PAX_ROOT/tools/mkdisktools" "$work/bin" paxext2  # the ext4 rows' paxext2 --extents image
