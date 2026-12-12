@@ -30,7 +30,10 @@ extent feature cleared and then set again, old indirect files and a directory
 XE's profile padded by pinned debugfs to exactly five free blocks (XW-enospc-
 split: a fifth sparse run needs a data block and the root split's leaf); XR is a
 root (`-d` from a tree holding the probe and its plan); XB is a sparse 4 GiB
-volume with one old indirect file (XW-166); XC is fresh, for the cut; XD is
+volume with one old indirect file (XW-166); XB3 is XB without the extent
+feature, an ext3 volume (XW-166-ext3: the same write through the same loop on
+the path X2b does not change, run alone at the base by XW_BOOTS=big3, the
+control that the answer is today's); XC is fresh, for the cut; XD is
 small, with /xdir an extent-mapped directory made by pinned debugfs whose one
 block a 20th long name would outgrow (XW-xdir: PAX does not grow a directory
 another system made extent-mapped, and says so by name with -ENOSPC); XU has
@@ -155,6 +158,8 @@ def plan(boot):
                 "umount /mnt"]
     if boot == "big":
         return ["mount /dev/vda /mnt ext4 rw", "mounts big", f"wbig /mnt/big-ind {BIG_MIB}", "umount /mnt"]
+    if boot == "big3":
+        return ["mount /dev/vda /mnt ext3 rw", "mounts big3", f"wbig /mnt/big-ind {BIG_MIB}", "umount /mnt"]
     if boot == "cut":  # booted under gdb by xw-cut.py; the monitor quits at the split, so no umount is reached
         return ["mount /dev/vda /mnt ext4 rw", "mounts cut", f"wsparse /mnt/split {CUT_RUNS} {CUT_SEED}",
                 f"wat /mnt/split {CUT_AT} Z", "umount /mnt"]
@@ -173,7 +178,7 @@ def cmdline(boot):
 
 
 BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img"),
-         ("xdir", "XD.img"), ("esplit", "XS.img")]
+         ("xdir", "XD.img"), ("esplit", "XS.img"), ("big3", "XB3.img")]
 # The cuts (xw-cut.py, not BOOTS boots): XC.img, booted with `cut` under gdb, then with `resume`; XU.img with
 # `ucut`, then `uresume`.
 FIXTURES = [img for _b, img in BOOTS] + ["XC.img", "XU.img"]
@@ -184,11 +189,11 @@ INDEX = re.compile(r"^\s*(\d+)/\s*(\d+)\s+(\d+)/\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(
 
 def qemu_mem(boot):
     """The guest's memory: `big` maps 2.5 GiB for its one write (never touched, but PAX may back it)."""
-    return "4G" if boot == "big" else "1G"
+    return "4G" if boot in ("big", "big3") else "1G"
 
 
 def qemu_timeout(boot):
-    return "1800" if boot == "big" else "600"
+    return "1800" if boot in ("big", "big3") else "600"
 
 
 # --- the fixture -------------------------------------------------------------------------------
@@ -302,6 +307,8 @@ def fixture(e2fs, work, probe):
         t.mkfs(work / "XR.img", "32M", "xw-R", "-d", tree)
         t.mkfs(work / "XB.img", "4G", "xw-B")
         t.debugfs(work / "XB.img", ["feature -extent", f"write {work}/gone big-ind", "feature extent"], write=True)
+        t.mkfs(work / "XB3.img", "4G", "xw-B3", "-O", "^extent")
+        t.debugfs(work / "XB3.img", [f"write {work}/gone big-ind"], write=True)
         t.mkfs(work / "XC.img", "64M", "xw-C")
         t.mkfs(work / "XD.img", "16M", "xw-D", "-J", "size=4")
         t.debugfs(work / "XD.img", ["mkdir xdir", "cd xdir"] + [f"write {work}/gone {n}" for n in XDIR_NAMES[:19]],
@@ -334,6 +341,11 @@ def fixture(e2fs, work, probe):
     bf = stat_flags(t, work / "XB.img", "big-ind")
     ok &= bf is not None and not bf & EXTENTS_FL
     print(f"{'PASS' if bf is not None and not bf & EXTENTS_FL else 'FAIL'} XW-fixture-big: big-ind indirect, flags {bf}")
+    b3 = stat_flags(t, work / "XB3.img", "big-ind")
+    _rc, feat = t.run("dumpe2fs", "-h", work / "XB3.img")
+    good = b3 is not None and not b3 & EXTENTS_FL and not re.search(r"^Filesystem features:.*\bextents?\b", feat, re.M)
+    ok &= good
+    print(f"{'PASS' if good else 'FAIL'} XW-fixture-big3: no extent feature, big-ind indirect, flags {b3}")
     xf, xs = stat_flags(t, work / "XD.img", "xdir"), dir_size(t, work / "XD.img", "xdir")
     good = xf is not None and bool(xf & EXTENTS_FL) and xs == 4096
     ok &= good
@@ -460,7 +472,7 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
           f"(want read-write, written)")
         r("root-fsck", rc == 0, fsck)
         return r.failed
-    if boot == "big":
+    if boot in ("big", "big3"):
         w = first(obs, f"wbig /mnt/big-ind {BIG_MIB}")
         named = [l for l in text if l.startswith("block: no buffer to be had: ")]
         # As today (tree.lu's write loop, which X2b does not change): the call stops where the cache's bound met
@@ -468,10 +480,10 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         got = int(w["bytes"]) if re.fullmatch(r"-?\d+", w.get("bytes") or "") else None
         ok = ((w["rc"], w["errno"]) == (-1, EIO) and got is not None and 0 < got < BIG_MIB << 20 and "at" not in w
               and len(named) >= 1)
-        r("166", ok, f"one write of {BIG_MIB} MiB into an indirect file: rc={w['rc']} errno={w['errno']} "
+        r("166" if boot == "big" else "166-ext3", ok, f"one write of {BIG_MIB} MiB into an indirect file: rc={w['rc']} errno={w['errno']} "
           f"bytes={w.get('bytes')} at={w.get('at', 'write')}, said {named[:1]} (want a short count, the bytes before "
           f"the cache's bound, and the cache's line: pax#166 as today)")
-        print(f"NOTE XW-166-fsck {tag}: {fsck} (not gated: what #166 leaves is its own issue)")
+        print(f"NOTE XW-{'166' if boot == 'big' else '166-ext3'}-fsck {tag}: {fsck} (not gated: what #166 leaves is its own issue)")
         return r.failed
     if boot == "xdir":
         short, grow = first(obs, "wtext /mnt/xdir/s yes"), first(obs, f"wtext /mnt/xdir/{XDIR_NAMES[19]} no")
@@ -548,8 +560,9 @@ def main(argv):
     if cmd == "fixture":
         a = dict(zip(argv[1::2], argv[2::2]))
         return fixture(Path(a["--e2fs"]), Path(a["--work"]).resolve(), a["--probe"])
-    if cmd == "boots":
-        print("\n".join(f"{b} {i}" for b, i in BOOTS))
+    if cmd == "boots":  # XW_BOOTS=a,b: those boots alone (and no cut rows: xw-row reads it too)
+        only = [x for x in os.environ.get("XW_BOOTS", "").split(",") if x]
+        print("\n".join(f"{b} {i}" for b, i in BOOTS if not only or b in only))
     elif cmd in ("plan", "lplan"):
         lines = plan(argv[1])
         if cmd == "lplan":
