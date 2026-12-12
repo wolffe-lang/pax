@@ -674,6 +674,17 @@ fn lockled_alloc(dbg: bool) -> bool {
     true
 }
 
+/// kernel/fsword's `volume_entry` (notes/smp-fs-lock.md, the volume list): a function FS-CENSUS counts as a volume
+/// record's, entered on a memory-tree inode without the fs word held. The census cannot read the list's reasons, so
+/// this checks them at run time: the function named, and the kernel panics.
+pub fn volume_miss(f: str) {
+    log.put("testwords: VOLUME-LIST ")
+    log.put(f)
+    log.put(" entered on a memory-tree inode outside the fs hold")
+    log.end()
+    panic.fail("volume list: a memory-tree inode outside the fs hold, cpu ", percpu.index())
+}
+
 /// At processor `c`'s fresh take of the kernel lock: with the ranks checked, a word held now is a violation; the
 /// processor's first violation, of any kind, is named and the kernel panics.
 fn rank_report(c: u64) {
