@@ -4912,6 +4912,7 @@ fn xw_insert(v: u64, tok: u64, ino: u64, p: u64) -> u64 {
             w16(node + 6, r16(node + 6) + 1)
             w16(node + 2, 1)
             xw_idx(xw_ent(node, 0), r32(xw_ent(nn, 0)), nb)
+            let _early = block.write_home_early(vw(v, V_DEV), nb, bs(v)) // plant: the new leaf home before its commit
             return 0
         }
         let m = n - pos
