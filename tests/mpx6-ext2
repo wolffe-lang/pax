@@ -6,7 +6,7 @@
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
 #   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only linux --images DIR [--record]]
-#                   [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]
+#                   [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both|test]
 #
 # `--only xr` builds what `--only build` builds, then runs the XR rows alone
 # (with XR-PASSES): no disk, no E row.
@@ -145,7 +145,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_EXT2_ROWS:-all} record=0
-usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both|test]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -159,7 +159,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
-case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+# --tier test (notes/smp-fs-lock.md): kmain_console as the test build, its rank checker armed with no command-line
+# word (tools/build-kernel --test-words --ranks), the rows as on native; with PAX_SERIAL_KEEP=DIR every boot's
+# serial log is kept for tools/rank-logs DIR. Not part of both.
+case $tiers in both) tiers="native release" ;; native|release|test) ;; *) die "--tier takes native, release, both or test" ;; esac
 case $only in ''|seam|build|xr|linux) ;; *) die "--only takes seam, build, xr or linux" ;; esac
 case $rows in read|all) ;; *) die "--rows takes read or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
@@ -396,7 +399,7 @@ if [ -z "$images" ]; then
         "$PAX_ROOT/tools/mkinitramfs" "$work/$img.cpio" "${args[@]}" > "$work/$img.initramfs.txt" || why+=" tools/mkinitramfs $img;"
     done
     for tier in $tiers; do
-        flag=(); [ "$tier" = release ] && flag=(--release)
+        flag=(); [ "$tier" = release ] && flag=(--release); [ "$tier" = test ] && flag=(--test-words --ranks)
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
