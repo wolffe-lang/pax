@@ -1268,9 +1268,9 @@ fn gc_run(cx: u64, v: u64, d: u64, old: u64, low: u64) {
     let hi = groups - 1
     let lo = hi - 512
     put_cw(cx, 130, 0)
-    let t1 = ext2.truncate(v, low, 0)
+    let t1 = ext2.truncate(v, low, 0, 0)
     let (s1, ticket, busy) = ext2.sync_start(v, NOWNS)
-    let t2 = ext2.truncate(v, old, 0)
+    let t2 = ext2.truncate(v, old, 0, 0)
     let lo_before = journal.guard(v, lo) != 0
     let hi_before = journal.guard(v, hi) != 0
     let wait = block.ch_wait(d, ticket)

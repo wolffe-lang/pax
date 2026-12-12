@@ -56,7 +56,7 @@ export fn kmain() {
         held += 1
     }
     answer("exhausted", frames.free_count() == 0 && held > 0)
-    let cut = ext2.truncate(v, ino, 0)
+    let cut = ext2.truncate(v, ino, 0, 0)
     answer("truncate-EIO", cut == 0xfffffffffffffffb)
     // Give sync its scratch capacity back only after the failed snapshot.
     if last != 0 { frames.free(last) }
