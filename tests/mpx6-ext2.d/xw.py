@@ -139,7 +139,8 @@ def plan(boot):
 
 
 def cmdline(boot):
-    return "root=/dev/vda rootfstype=ext4" if boot == "root" else ""
+    # `rw`: without it the root is asked read-only (kernel/fstab's mount_root), whatever the volume
+    return "root=/dev/vda rootfstype=ext4 rw" if boot == "root" else ""
 
 
 BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img")]
@@ -279,6 +280,11 @@ def first(obs, line):
     return (obs.get(line) or [{"rc": None, "errno": None}])[0]
 
 
+def mnt(listing, point):
+    """The mounts listing's lines for one mount point (a row's detail: the volume's line, not the first)."""
+    return [x for x in listing if x.split(" ")[1:2] == [point]] or ["none at " + point]
+
+
 def bytes_ok(o, data):
     return o["rc"] == 0 and o.get("bytes") == str(len(data)) and o.get("sha256") == xr.digest(data)
 
@@ -317,7 +323,7 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         w, rm = first(obs, "wtext /mnt/x no"), first(obs, "remount /mnt")
         ok = (any(re.match(r"^/dev/vda /mnt ext4 ro[, ]", x) for x in m) and len(said) >= 1
               and (w["rc"], w["errno"]) == (-1, EROFS) and (rm["rc"], rm["errno"]) == (-1, EROFS))
-        r("nojournal", ok, f"mounts {m[:1]}, said {said[:1]}, write rc={w['rc']}/{w['errno']}, "
+        r("nojournal", ok, f"mounts {mnt(m, '/mnt')}, said {said[:1]}, write rc={w['rc']}/{w['errno']}, "
           f"remount rc={rm['rc']}/{rm['errno']} (want ro, said, EROFS twice)")
         return r.failed
     rc, out = t.run("e2fsck", "-fn", image)
@@ -326,10 +332,12 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         line = [l for l in text if l.startswith("root: ")]
         m = mounts.get(("mounts", "root"), [])
         w = first(obs, "wtext /rootw hello")
+        why = [x[1] for l in text for x in [re.match(r"^ext2: vda: \d+ blocks .*; (read-write|read-only \([^)]*\))", l)] if x]
         ok = (any(re.match(r"^root: /dev/vda( \(vda\))? on /: ext4, read-write", l) for l in line)
               and any(re.match(r"^/dev/root / ext4 rw[, ]", x) for x in m) and w["rc"] == 0
               and bytes_ok(first(obs, "file /rootw"), b"hello\n"))
-        r("root-rw", ok, f"{line[:1]}, mounts {m[:1]}, write rc={w['rc']}/{w['errno']} (want read-write, written)")
+        r("root-rw", ok, f"{line[:1]}, the volume {why[:1]}, mounts {mnt(m, '/')}, write rc={w['rc']}/{w['errno']} "
+          f"(want read-write, written)")
         r("root-fsck", rc == 0, fsck)
         return r.failed
     if boot == "big":
@@ -349,19 +357,20 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         return r.failed
     # write
     m = mounts.get(("mounts", "write"), [])
-    r("rw-mount", any(re.match(r"^/dev/vda /mnt ext4 rw[, ]", x) for x in m), f"mounts {m[:1]} (want ext4 rw)")
+    r("rw-mount", any(re.match(r"^/dev/vda /mnt ext4 rw[, ]", x) for x in m), f"mounts {mnt(m, '/mnt')} (want ext4 rw)")
     bad = [f"{op}: rc={first(obs, op)['rc']} errno={first(obs, op)['errno']}" for op in write_ops()
            if first(obs, op)["rc"] != 0]
     bad += read_rows(obs, "/mnt")
-    r("write", not bad, "every write 0 and every byte read back" if not bad else "; ".join(bad[:6]))
+    r("write", not bad, "every write 0 and every byte read back" if not bad else f"{len(bad)} wrong: " + "; ".join(bad[:6]))
     r("fsck", rc == 0, fsck)
     flags = {rel: stat_flags(t, image, rel) for rel in expected()}
     newx = [rel for rel, (_k, _v, x) in expected().items() if x and not rel.startswith("pre/")]
     miss = [f"{rel}={flags[rel]}" for rel in newx if flags[rel] is None or not flags[rel] & EXTENTS_FL]
     r("new-extent", not miss, f"EXTENTS_FL on {', '.join(newx)}" if not miss else f"without EXTENTS_FL: {miss}")
-    d = flags["dnew"]
-    r("dir-indirect", d is not None and not d & EXTENTS_FL and first(obs, "list /mnt/dnew")["rc"] == 0 and rc == 0,
-      f"dnew i_flags {d if d is None else hex(d)} (want no EXTENTS_FL), listed, e2fsck exit {rc}")
+    d, ls = flags["dnew"], first(obs, "list /mnt/dnew")
+    r("dir-indirect", d is not None and not d & EXTENTS_FL and ls["rc"] == 0 and rc == 0,
+      f"dnew i_flags {d if d is None else hex(d)} (want no EXTENTS_FL), PAX's list rc={ls['rc']} errno={ls['errno']}, "
+      f"e2fsck exit {rc}")
     oi, oe = flags["pre/old-ind"], flags["pre/old-ext"]
     dump = {rel: cat(t, image, rel) for rel, (k, _v, _x) in expected().items() if k == "file"}
     wrong = [rel for rel, data in dump.items() if data != expected()[rel][1]]
@@ -374,7 +383,7 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
     lobs, _m = xr.observations(norm(lw))
     diff = [op for op in write_ops() + reads("/mnt") if (first(obs, op)["rc"], first(obs, op).get("sha256"))
             != (first(lobs, op)["rc"], first(lobs, op).get("sha256"))]
-    r("write-linux", not diff, "every answer Linux's" if not diff else f"differ from Linux's: {diff[:5]}")
+    r("write-linux", not diff, "every answer Linux's" if not diff else f"{len(diff)} differ from Linux's: {diff[:5]}")
     bad = read_rows(xr.observations(norm(lr))[0], "/mnt")
     r("linux-reads", not bad, "Linux reads every name and byte PAX wrote" if not bad else "; ".join(bad[:6]))
     return r.failed
