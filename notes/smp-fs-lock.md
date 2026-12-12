@@ -33,12 +33,12 @@ or a close needs (T5-T7). Two guards:
 
 The rest of the file system (the volumes, the block cache, the journal, a volume's books) stays under the kernel
 lock alone. FS-CENSUS's clause (e) checks the guards statically: an `fs` item touched, or an `fsw` item written, only
-between `fsword.take` and `fsword.give`, or in a function that runs only inside such a hold.
+between `fsword.lock` and `fsword.unlock`, or in a function that runs only inside such a hold.
 
 **Where the holds are.** At the change, not at the call: kernel/tree's units that change a memory-tree inode take the
 word around their bodies (a wrapper: `NAME` takes, calls `NAME_fs`, gives), and kernel/files' accessors of a
 descriptor or an open-file record take it around their writes. A unit that may run on a volume's inode takes it only
-on the memory tree (`fsword.take_if(!tree.on_volume(i))`), so no volume I/O ever runs under fs.
+on the memory tree (`fsword.lock_if(!tree.on_volume(i))`), so no volume I/O ever runs under fs.
 
 ## The order
 Outermost first: **the kernel lock → the network words 10-15 → a space's mm word 16 → fs 17 → shoot 18 → console 20
@@ -54,7 +54,7 @@ the system call took at its entry.
 
 **A processor spinning for fs answers shootdowns**, so a holder of fs that waits for acknowledgements is answered by
 every spinner:
-- `fsword.take` takes the word through `tlb.lock` (kernel/tlb lines 255-273), whose wait calls `tlb.answer()` every
+- `fsword.lock` takes the word through `tlb.lock` (kernel/tlb lines 255-273), whose wait calls `tlb.answer()` every
   turn (line 270), as the mm words' wait does;
 - the kernel lock's spin answers (kernel/klock line 188);
 - a requester's own wait for acknowledgements answers its mailbox too (kernel/tlb line 445).
@@ -84,7 +84,7 @@ split keeps an invariant a reader can rely on. Each is owed a race row in the st
   record's directory and gone-name words.
 
 ## The volume list
-`fsword.take_if` holds only on the memory tree, and some functions run only on a volume's records (they make, mount
+`fsword.lock_if` holds only on the memory tree, and some functions run only on a volume's records (they make, mount
 or drop a volume inode's record). Their touches of the tree's inode words are a volume inode's, which no hold
 covers. FS-CENSUS keeps them on a list, its `volume` kind: a function on it has its touches kept out of clause (e),
 and the calls it makes count as made inside a hold. Each entry carries its own one-line reason in

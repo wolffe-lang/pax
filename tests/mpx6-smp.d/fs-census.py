@@ -20,7 +20,7 @@
 #       function is red; ISLANDS must each have one (`mem_call`'s memory calls; kernel/process's `build_exec` and
 #       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island;
 #   (e) an item the table guards with `fs` (kernel/sync's file-system word, notes/smp-fs-lock.md) is touched only
-#       inside an fs hold: on a line of its function between a `fsword.take()` and the next `fsword.give(`, or in a
+#       inside an fs hold: on a line of its function between a `fsword.lock()` and the next `fsword.unlock(`, or in a
 #       function that runs only inside one (every call to it is inside its caller's hold, or made by a function that
 #       runs only inside one; a function nothing calls does not). Each miss names one path up the callers that call
 #       outside a hold. The order (no mm word taken while fs is held) is the rank checker's, at run time.
@@ -46,7 +46,7 @@ WRITE_ACCS = ('put', 'ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
 DOOR_KINDS = ('K_FILE', 'K_DIR', 'memory')
 KIND_EXEMPT = {
     'volume': ({('tree', n): why for n, why in (
-        # memory-only holds (fsword.take_if): the word taken unless the call's inode is a volume's; unheld, the
+        # memory-only holds (fsword.lock_if): the word taken unless the call's inode is a volume's; unheld, the
         # change is a volume inode's, made through its volume
         ('write', 'a file\'s bytes and size: unheld only on a volume\'s file, written through the volume'),
         ('truncate', 'a file\'s size and frames: unheld only on a volume\'s file, cut through the volume'),
@@ -434,14 +434,14 @@ def clause_d(fns, found, table):
     return misses
 
 
-HOLD_TAKE, HOLD_GIVE = 'fsword.take()', 'fsword.give('
+HOLD_TAKE, HOLD_GIVE = 'fsword.lock()', 'fsword.unlock('
 # a memory-only hold: taken unless the call's inode is a volume's; its function must be on KIND_EXEMPT's `volume`
-HOLD_TAKE_IF = 'fsword.take_if('
+HOLD_TAKE_IF = 'fsword.lock_if('
 
 
 def holds_of(body):
-    # the lines of a function's body inside its fs holds: after a `fsword.take()` line, up to the next
-    # `fsword.give(` line (a take with no give after it holds to the function's end)
+    # the lines of a function's body inside its fs holds: after a `fsword.lock()` line, up to the next
+    # `fsword.unlock(` line (a take with no give after it holds to the function's end)
     inside, on = set(), False
     for n, c in body[1:]:
         if HOLD_GIVE in c:
@@ -509,7 +509,7 @@ def clause_e(fns, found, table, lines, writes=None):
     vol = KIND_EXEMPT.get('volume', (set(), ''))[0]
     for k in sorted(fns):
         if k not in vol and any(HOLD_TAKE_IF in c for _n, c in fns[k][2][1:]):
-            misses.append(f'{k[0]}.{k[1]}: a memory-only hold (fsword.take_if) not on the volume list')
+            misses.append(f'{k[0]}.{k[1]}: a memory-only hold (fsword.lock_if) not on the volume list')
     for key in sorted(found):
         guard = table.get(key, ('', 'klock'))[1]
         if guard not in ('fs', 'fsw'):
@@ -698,8 +698,8 @@ def selftest():
             '    let r = base() + S_REQ * 8\n}\n'}, {**GREEN, 'a': False}, says=r'^block raw S_REQ: no line')
         FSTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfs')
         HELD = PROC.replace('fn drop_prepared_file(ctx: u64) {\n    tree.refuse()\n}',
-                            'fn drop_prepared_file(ctx: u64) {\n    let s = fsword.take()\n    tree.refuse()\n'
-                            '    fsword.give(s)\n}')
+                            'fn drop_prepared_file(ctx: u64) {\n    let s = fsword.lock()\n    tree.refuse()\n'
+                            '    fsword.unlock(s)\n}')
         run('(e) an fs item reached outside any fs hold: red, with its path', {**BASE, TABLE: FSTAB},
             {**GREEN, 'e': False},
             says=r'^T1 tree state S_REFUSED: reached outside an fs hold: tree\.refuse <- process\.drop_prepared_file '
@@ -707,11 +707,11 @@ def selftest():
         run('(e) its every caller inside a hold: green', {**BASE, TABLE: FSTAB, 'kernel/process/process.lu': HELD},
             GREEN)
         run('(e) one more call after the give: red', {**BASE, TABLE: FSTAB, 'kernel/process/process.lu':
-            HELD.replace('    fsword.give(s)\n}', '    fsword.give(s)\n    tree.refuse()\n}')}, {**GREEN, 'e': False},
+            HELD.replace('    fsword.unlock(s)\n}', '    fsword.unlock(s)\n    tree.refuse()\n}')}, {**GREEN, 'e': False},
             says=r'^T1 tree state S_REFUSED: reached outside an fs hold: tree\.refuse <- process\.drop_prepared_file')
         run('(e) the touch inside its own function\'s hold: green', {**BASE, TABLE: FSTAB, 'kernel/tree/tree.lu':
-            TREE.replace('    let n = st(S_REFUSED)\n', '    let s = fsword.take()\n    let n = st(S_REFUSED)\n'
-                         '    fsword.give(s)\n')}, GREEN)
+            TREE.replace('    let n = st(S_REFUSED)\n', '    let s = fsword.lock()\n    let n = st(S_REFUSED)\n'
+                         '    fsword.unlock(s)\n')}, GREEN)
         run('(e) a klock item is (d)\'s, not (e)\'s: green outside any hold', BASE, GREEN)
         run('(e) a hold in a function whose signature spans lines: green (its body read past `) {`)', {**BASE, TABLE: FSTAB,
             'kernel/process/process.lu': HELD.replace('fn drop_prepared_file(ctx: u64) {',
@@ -724,8 +724,8 @@ def selftest():
         run('(e) fsw: a write outside any hold: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
             {**GREEN, 'e': False}, says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump$')
         run('(e) fsw: the write inside its own function\'s hold: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':
-            WTREE.replace('    put_st(S_REFUSED, 1)\n', '    let s = fsword.take()\n    put_st(S_REFUSED, 1)\n'
-                          '    fsword.give(s)\n')}, GREEN)
+            WTREE.replace('    put_st(S_REFUSED, 1)\n', '    let s = fsword.lock()\n    put_st(S_REFUSED, 1)\n'
+                          '    fsword.unlock(s)\n')}, GREEN)
         run('(e) fsw: a var assigned outside any hold: red', {**BASE, TABLE: TAB.replace('count\tklock', 'count\tfsw'),
             'kernel/tree/tree.lu': TREE + '\npub fn more() {\n    count = count + 1\n}\n'}, {**GREEN, 'e': False},
             says=r'^T1 tree var count: written outside an fs hold: tree\.more$')
@@ -738,15 +738,15 @@ def selftest():
         run('(e) an exempt function that is not in the tree: red', {**BASE, TABLE: FSWTAB},
             {**GREEN, 'e': False}, says=r'^kind K_MEM: tree\.gone is no function$',
             kinds={'K_MEM': ({('tree', 'gone'): 'a record gone'}, 'a /proc/<pid>/mem record')})
-        # a memory-only hold (`fsword.take_if(mem)`): its function must be on the volume kind's list
+        # a memory-only hold (`fsword.lock_if(mem)`): its function must be on the volume kind's list
         MEMHOLD = WTREE.replace('pub fn bump() {\n    put_st(S_REFUSED, 1)\n}',
-                                'pub fn bump() {\n    let s = fsword.take_if(!on_volume(0))\n    put_st(S_REFUSED, 1)\n'
-                                '    fsword.give(s)\n}\n\nfn on_volume(i: u64) -> bool {\n    false\n}')
+                                'pub fn bump() {\n    let s = fsword.lock_if(!on_volume(0))\n    put_st(S_REFUSED, 1)\n'
+                                '    fsword.unlock(s)\n}\n\nfn on_volume(i: u64) -> bool {\n    false\n}')
         run('(e) a memory-only hold on the volume list: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
             GREEN, kinds={'volume': ({('tree', 'bump'): 'memory-only hold: the word taken unless the inode is a volume\'s'},
                                 'a volume inode\'s record: the door falls back first')})
         run('(e) a memory-only hold off the volume list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
-            {**GREEN, 'e': False}, says=r'^tree\.bump: a memory-only hold \(fsword\.take_if\) not on the volume list$',
+            {**GREEN, 'e': False}, says=r'^tree\.bump: a memory-only hold \(fsword\.lock_if\) not on the volume list$',
             kinds={})
         run('(e) a write in a function called only from a volume-listed one: green (a volume record\'s)',
             {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE + '\npub fn vpath() {\n    bump()\n}\n'}, GREEN,
