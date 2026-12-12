@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# engine-late-stderr ARG... — a stand-in container engine for tests/mpx6-fsck's
+# JP-rescue-late: it runs the real engine, PAX_ENGINE_REAL (an absolute path),
+# with every argument unchanged, keeps its stdout and its stderr apart, and
+# then writes all of stdout before any of stderr. A real engine forwards the
+# container's two streams with no order between them, so a reader that merges
+# them (stderr=STDOUT) usually sees debugfs's banner first and its answer
+# last, but not always; here the answer always comes first. The suite puts
+# this file on PATH under the real engine's own name, because tools/e2fs and
+# tools/disktools choose their run options by that name. Exit: the real
+# engine's status; 2 when PAX_ENGINE_REAL is not an executable.
+set -uo pipefail
+real=${PAX_ENGINE_REAL:-}
+case $real in
+    /*) [ -x "$real" ] || { echo "engine-late-stderr: PAX_ENGINE_REAL $real is not executable" >&2; exit 2; } ;;
+    *) echo "engine-late-stderr: PAX_ENGINE_REAL must be an absolute path (got '$real')" >&2; exit 2 ;;
+esac
+t=$(mktemp -d) || exit 2
+trap 'rm -rf "$t"' EXIT
+"$real" "$@" > "$t/out" 2> "$t/err"
+rc=$?
+cat "$t/out"
+cat "$t/err" >&2
+exit $rc
