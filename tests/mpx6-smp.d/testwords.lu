@@ -47,6 +47,13 @@
 //! (tests/mpx6-smp's rank kind): a second after CPU 0's ticks begin, its tick takes kernel/sync's console word and
 //! then its net word, out of rank (net is taken before console), once, and gives both back. Under the kernel lock
 //! neither word can be contended, so it cannot hang; the rank check is what must name it.
+//!
+//! The panic-naming hook: kernel/tlb's `request` (the test build's hunk), just before it panics because a target did
+//! not answer a shootdown within its bound, calls `bound_line`, which says one line naming the target's and the
+//! requester's state and every processor that holds or spins on a word (lockled's spin words). `pax.boundtest=MS`, its
+//! plant: from MS ms after CPU 0's ticks begin, CPU 0's tick makes CPU 1 deaf (test op 6: interrupts off, inside its
+//! answer, holding nothing, twice the bound) and then shoots one kernel-half page under the kernel lock, so the bound
+//! passes, the line is said once and the kernel panics.
 
 use boot_info
 use frames
@@ -61,6 +68,8 @@ use tlbmail
 extern "c" fn pax_rdtsc() -> u64
 /// Stage 3a, unit 2 (§13 (b)): kernel/klock's OWNER word (the holder's index + 1, 0 when free), read as a wait begins.
 extern "c" let pax_klock: *u64
+/// The panic-naming hook: boot/isr.S's word, the first panic's processor + 1 (kernel/panic's), 0 before any panic.
+extern "c" let pax_panicking: *u64
 
 // The rank checker armed with no command-line word: tools/build-kernel --ranks writes `true` here in its copy (the
 // file-system suites' test tier, notes/smp-fs-lock.md); `pax.smpdebug` arms it as before.
@@ -73,6 +82,15 @@ var panicslow: u64 = 0 // pax#594: pax.panicslow's MS (0: none)
 const MEET_BOUND_MS: u64 = 1000 // pax#594: the bounded waits for another processor, in ms
 const FALLBACK_PER_MS: u64 = 4000000 // TSC cycles to a ms before the rate is measured (kernel/ipi's bounds assume 4 GHz)
 var slow: u64 = 0 // pax.slowleave's hold in CPU 0's ticks (0: none); its symbol marks a test build
+// The panic-naming hook (`bound_line`) and its plant, `pax.boundtest=MS` (`bound_force`, `bound_deaf`)
+const BOUND_OP: u64 = 6 // the plant's deaf op, to CPU 1 (1, 2 and 5 are kernel/tlb's and kernel/ipi's; 3 and 4 the test panics')
+const DEAF_CYC: u64 = 8000000000 // CPU 1's deaf stretch: twice kernel/tlb's TSC_BOUND, unless a panic comes first
+const BOUND_TRIES: u64 = 100 // the plant's tries (one a tick) before it is given up
+var boundtest: u64 = 0 // pax.boundtest's MS (0: none)
+var bt_page: u64 = 0 // its page (HHDM): word 0 CPU 1's answer (1 deaf, 2 refused) or CPU 0's cancel (3), 0 before
+var bt_state: u64 = 0 // CPU 0's tick alone: 0 not yet forced, 1 forced, 2 given up
+var bt_tries: u64 = 0
+var bound_said: bool = false // the bound line said: written under kernel/sync's shoot word, which its requester holds
 
 // px166 (stage 3): the lock ledger's layout. Keys: 0-511 system calls, 512 + v vector v, then four of their own.
 const KEYS: u64 = 772
@@ -272,6 +290,24 @@ pub fn start() {
         unsafe { rankflip = true }
         log.line("testwords: pax.rankflip (a test kernel): CPU 0 takes console and then net once, a second after its ticks begin")
     }
+    // the panic-naming hook's plant: CPU 1 deaf, then a kernel-half shootdown from CPU 0's tick
+    let bt = word_ms("pax.boundtest")
+    if bt != 0 {
+        let bp = frames.alloc() else 0
+        if bp == 0 {
+            log.line("testwords: pax.boundtest: its page refused (kernel/frames): no plant")
+        } else {
+            zero_page(bp + frames.hhdm())
+            // # Safety: written once here, at the boot, before CPU 0's tick or CPU 1's answer reads them.
+            unsafe {
+                bt_page = bp + frames.hhdm()
+                boundtest = bt
+            }
+            log.put("testwords: pax.boundtest=")
+            log.dec(bt as int)
+            log.line(" (a test kernel): cpu 1 deaf, interrupts off, then a kernel-half shootdown from cpu 0's tick under the kernel lock")
+        }
+    }
 }
 
 /// `pax.slowleave=MS`'s MS (decimal, at most six digits); 0 when the word is absent or not a number.
@@ -353,6 +389,9 @@ pub fn op(r: u64) -> bool {
     if r & 0xff == SLOW_OP {
         slow_busy()
     }
+    if r & 0xff == BOUND_OP {
+        bound_deaf()
+    }
     if r & 0xff == TEST_OP {
         if how_many() == 2 && !meet_other() {
             panic.fail("testwords: a test panic alone (the other target was not in within 1000 ms), cpu ", percpu.index())
@@ -424,6 +463,244 @@ fn per_ms() -> u64 {
 
 fn test_panic() -> never {
     panic.fail("testwords: a test panic, cpu ", percpu.index())
+}
+
+/// The panic-naming hook's plant (`pax.boundtest=MS`), at CPU 0's tick under the kernel lock (the test build's
+/// kernel/interrupts hunk): from the first tick MS ms in with CPU 1 running, one try a tick. The shoot word taken by one
+/// compare-exchange (a request out holds it: the next tick), so no requester's mailbox write meets op 6; op 6 to CPU
+/// 1 and its answer waited for (MEET_BOUND_MS at most), the word given back. CPU 1 deaf: the line, and the kernel-half
+/// VA the tick then shoots (`tlb.page`), whose wait for CPU 1 passes kernel/tlb's bound and calls `bound_line`. CPU 1
+/// holding or spinning on a word refuses, and a try it does not answer in time is cancelled (the answer's word is a
+/// compare-exchange on both sides, so a late op 6 finds it taken and stays hearing); BOUND_TRIES at most, then a line
+/// says the plant was not forced. 0: nothing to shoot.
+pub fn bound_force(t: u64) -> u64 {
+    // # Safety: written once at the boot (`start`); `bt_state` by CPU 0's tick alone.
+    let (ms, m, st) = unsafe { (boundtest, bt_page, bt_state) }
+    if ms == 0 || st != 0 || t * 10 < ms || ipi.count() < 2 || !ipi.runs(1, ipi.record(1)) {
+        return 0
+    }
+    let sw = sync.shoot()
+    // # Safety: kernel/sync's shoot word, 8-aligned; a compare-exchange as kernel/tlb's `lock` makes, without its spin.
+    let (old, ok) = unsafe { (sw as *u64).atomic_cas(0, percpu.index() + 1, Order.acquire, Order.relaxed) }
+    if !ok || old != 0 {
+        return 0
+    }
+    wr(m, 0)
+    let g = ipi.next_gen()
+    let r = ipi.record(1)
+    percpu.put(r, percpu.TLB_REQ, (g << 8) | BOUND_OP)
+    ipi.send(percpu.get(r, percpu.APIC), ipi.VECTOR)
+    let until = tsc() + per_ms() * MEET_BOUND_MS
+    while rd(m) == 0 && tsc() < until {
+        sync.relax()
+    }
+    // # Safety: the page's word 0, 8-aligned; CPU 1 claims it by the same exchange.
+    let (_c, _k) = unsafe { (m as *u64).atomic_cas(0, 3, Order.acquire, Order.relaxed) }
+    // # Safety: the shoot word, taken above: the holder's release store.
+    unsafe { (sw as *u64).atomic_store(0, Order.release) }
+    let a = rd(m)
+    if a == 1 {
+        // # Safety: CPU 0's tick alone.
+        unsafe { bt_state = 1 }
+        log.line("testwords: boundtest: cpu 1 deaf, interrupts off; a kernel-half shootdown from cpu 0")
+        return m
+    }
+    // # Safety: CPU 0's tick alone.
+    let n = unsafe { bt_tries } + 1
+    unsafe { bt_tries = n }
+    if n >= BOUND_TRIES {
+        unsafe { bt_state = 2 }
+        log.put("testwords: boundtest: not forced in ")
+        log.dec(n as int)
+        log.put(" tries (the last: cpu 1 ")
+        log.put(if a == 2 { "held or spun on a word" } else { "did not answer in 1000 ms" })
+        log.line(")")
+    }
+    0
+}
+
+/// The plant's op 6, on CPU 1 in its answer (interrupts off): holding no word and spinning on none, it claims the
+/// page's answer word (1) and stays deaf DEAF_CYC cycles or until a panic is set; otherwise it says it refused (2), or
+/// finds the try cancelled (3), and returns at once.
+fn bound_deaf() {
+    // # Safety: written once at the boot (`start`).
+    let m = unsafe { bt_page }
+    let c = percpu.index()
+    if m == 0 || c >= MAXCPU {
+        return
+    }
+    // # Safety: kernel/klock's OWNER word and kernel/sync's shoot and fs words, read volatile.
+    let k = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    let busy = percpu.get(percpu.mine(), percpu.MM_HELD) != 0 || lockled.held_mask(c) != 0 ||
+        lockled.spin_word(c) != 0 || k == c + 1 || rd(sync.shoot()) == c + 1 || rd(sync.fs()) == c + 1
+    // # Safety: the page's word 0, 8-aligned; CPU 0 cancels by the same exchange.
+    let (_o, ok) = unsafe { (m as *u64).atomic_cas(0, if busy { 2 } else { 1 }, Order.acquire, Order.relaxed) }
+    if !ok || busy {
+        return
+    }
+    let until = tsc() + DEAF_CYC
+    // # Safety: boot/isr.S's word, read volatile.
+    while tsc() < until && unsafe { (pax_panicking as u64 as *u64).read_volatile() } == 0 {
+        sync.relax()
+    }
+}
+
+/// The panic-naming hook (the test build's kernel/tlb `request`, just before the bound's panic): one line, on the
+/// requester, interrupts off, holding the shoot word. It takes no word and waits for nothing: kernel/log with
+/// interrupts off, as kernel/panic's own line. Every other processor's words are read without their writers' order
+/// (`racy-read`); each loop is bounded by the processors made (MAXCPU at most).
+///   `tlb: SHOOT-BOUND racy-read target=T requester=R waited=CYC klock=K words=W | cpu=T SEC | cpu=R SEC [| cpu=C SEC]...`
+/// klock the kernel lock's owner (`-`: free); words each kernel/sync word held now, `name:holder` joined by `,` (`-`:
+/// none); SEC `key=KEY open=0|1 mm_held=N holds=NAMES spin=S`: the ledger's key of the processor's last kernel lock
+/// hold and whether it is open, its MM_HELD, the lock ledger's words it holds (`+`-joined, `-`), the word it spins on
+/// (`-`, `NAME:HOLDER` or `mm@ADDR:HOLDER`). A holder: the owner from the word (shoot, fs, an mm word; `free` at 0),
+/// or for an `acquire` word (which holds 1) the processors whose ledger holds it, `+`-joined (`?`: none). After the
+/// target and the requester, every other processor that holds or spins on a word or has MM_HELD, in index order.
+pub fn bound_line(t: u64, waited: u64) {
+    // # Safety: written under the shoot word alone (the requester holds it; a request's wait is one at a time).
+    if unsafe { bound_said } {
+        return
+    }
+    unsafe { bound_said = true }
+    let me = percpu.index()
+    log.put("tlb: SHOOT-BOUND racy-read target=")
+    log.dec(t as int)
+    log.put(" requester=")
+    log.dec(me as int)
+    log.put(" waited=")
+    log.dec(waited as int)
+    log.put(" klock=")
+    // # Safety: kernel/klock's OWNER and DEPTH words, read volatile.
+    let owner = unsafe { (pax_klock as u64 as *u64).read_volatile() }
+    // # Safety: as above.
+    let depth = unsafe { ((pax_klock as u64 + 8) as *u64).read_volatile() }
+    if owner != 0 && depth != 0 {
+        log.dec((owner - 1) as int)
+    } else {
+        log.put("-")
+    }
+    log.put(" words=")
+    var any = false
+    var w: u64 = 0
+    while w < lockled.WORDS {
+        let a = lockled.word_addr(w)
+        if a != 0 && rd(a) != 0 {
+            if any {
+                log.put(",")
+            }
+            any = true
+            log.put(lockled.name(w))
+            log.put(":")
+            put_holder(w, rd(a))
+        }
+        w += 1
+    }
+    if !any {
+        log.put("-")
+    }
+    put_section(t)
+    put_section(me)
+    var c: u64 = 0
+    while c < ipi.count() && c < MAXCPU {
+        if c != t && c != me && (lockled.held_mask(c) != 0 || lockled.spin_word(c) != 0 ||
+            percpu.get(ipi.record(c), percpu.MM_HELD) != 0) {
+            put_section(c)
+        }
+        c += 1
+    }
+    log.end()
+}
+
+/// A section of the bound line: ` | cpu=C key=KEY open=O mm_held=N holds=NAMES spin=S`.
+fn put_section(c: u64) {
+    log.put(" | cpu=")
+    log.dec(c as int)
+    log.put(" key=")
+    if dir() == 0 || c >= MAXCPU {
+        log.put("?")
+    } else {
+        put_key_log(cget(c, C_KEY))
+    }
+    log.put(" open=")
+    log.dec(if dir() == 0 || c >= MAXCPU { 0 } else { cget(c, C_OPEN) as int })
+    log.put(" mm_held=")
+    log.dec(percpu.get(ipi.record(c), percpu.MM_HELD) as int)
+    log.put(" holds=")
+    let h = lockled.held_mask(c)
+    if h == 0 {
+        log.put("-")
+    } else {
+        var first = true
+        var w: u64 = 0
+        while w < lockled.WORDS {
+            if h & (1 << w) != 0 {
+                if !first {
+                    log.put("+")
+                }
+                first = false
+                log.put(lockled.name(w))
+            }
+            w += 1
+        }
+    }
+    log.put(" spin=")
+    let s = lockled.spin_word(c)
+    if s == 0 {
+        log.put("-")
+        return
+    }
+    let x = lockled.word_row(s)
+    if x < lockled.WORDS {
+        log.put(lockled.name(x))
+        log.put(":")
+        put_holder(x, rd(s))
+    } else {
+        log.put("mm@")
+        log.hex(s)
+        log.put(":")
+        put_holder(lockled.MM, rd(s))
+    }
+}
+
+/// A word's holder, as the bound line names it (see `bound_line`): `v` the word's value.
+fn put_holder(w: u64, v: u64) {
+    if v == 0 {
+        log.put("free")
+        return
+    }
+    if w == lockled.SHOOT || w == lockled.FS || w == lockled.MM {
+        log.dec((v - 1) as int)
+        return
+    }
+    var n: u64 = 0
+    var c: u64 = 0
+    while c < ipi.count() && c < MAXCPU {
+        if lockled.held_mask(c) & (1 << w) != 0 {
+            if n != 0 {
+                log.put("+")
+            }
+            log.dec(c as int)
+            n += 1
+        }
+        c += 1
+    }
+    if n == 0 {
+        log.put("?")
+    }
+}
+
+/// A ledger key as `/proc/pax-klock` names it (`put_key`), written to the log.
+fn put_key_log(k: u64) {
+    if k < K_VEC {
+        log.put("sys:")
+        log.dec(k as int)
+    } else if k < K_KTRAP {
+        let v = k - K_VEC
+        log.put(if v < 32 { "trap:" } else { "vec:" })
+        log.dec(v as int)
+    } else {
+        log.put(if k == K_KTRAP { "ktrap" } else if k == K_BOOT { "boot" } else if k == K_TEST { "test" } else { "other" })
+    }
 }
 
 /// Stage 3a, unit 2, amendment 2: kernel/user's getppid, under the kernel lock with interrupts off (SYSCALL's FMASK):

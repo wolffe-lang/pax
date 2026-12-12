@@ -119,6 +119,7 @@ const OBS_CYC: u64 = 55 // non-memory mm acquisition cycles inside that observer
 const RS_WAIT_ACTIVE: u64 = 56 // call key + 1 during the marked shared-retry gap only
 const PER_PAGE: u64 = 2 // processors to a page (2832 bytes; three, 4008 bytes, before the fs row)
 pub const PAGES: u64 = 32 // the pages for 64 processors, beside the directory page
+const SPIN_DIR: u64 = 64 // the panic-naming hook: the directory page's words 64-127, each processor's spin word
 
 var dir: u64 = 0 // the directory page's address (HHDM), 0 until `start`; its symbol marks a test build
 var check: bool = false // pax.smpdebug: the ranks checked
@@ -385,7 +386,58 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
     if d() == 0 {
         return
     }
+    if spun != 0 {
+        spin_off()
+    }
     let _s = take_row(index_of(lock), t0, spun)
+}
+
+/// The panic-naming hook (the test build alone): the word this processor spins on now, at a spin's first failed look
+/// (the test build's kernel/sync `acquire` and kernel/tlb `lock`), in the directory page's word SPIN_DIR + its index
+/// (the page's words 0-31 hold the pages' addresses; words 64-127 were zeroed at the boot and unused before). Cleared
+/// once the word is taken (`took`, `took_tlb`). A spin cannot nest: both spins keep interrupts off, and the answers
+/// they make take no word. Read by the test words' bound line on another processor, without order.
+pub fn spin_on(lock: u64) {
+    let c = percpu.index()
+    if d() == 0 || c >= MAXCPU {
+        return
+    }
+    wr(d() + (SPIN_DIR + c) * 8, lock)
+}
+
+fn spin_off() {
+    let c = percpu.index()
+    if c < MAXCPU {
+        wr(d() + (SPIN_DIR + c) * 8, 0)
+    }
+}
+
+/// The hook's reads (any processor's, racy): the word processor `c` spins on (0: none).
+pub fn spin_word(c: u64) -> u64 {
+    if d() == 0 || c >= MAXCPU {
+        return 0
+    }
+    rd(d() + (SPIN_DIR + c) * 8)
+}
+
+/// The words processor `c` holds now, a mask by row (`name`).
+pub fn held_mask(c: u64) -> u64 {
+    if d() == 0 || c >= MAXCPU {
+        return 0
+    }
+    rd(own(c, HELD))
+}
+
+/// The row of the kernel/sync word at `lock` (WORDS: an mm word, or any other address).
+pub fn word_row(lock: u64) -> u64 {
+    index_of(lock)
+}
+
+/// The address of row `w`'s kernel/sync word (0 for MM or past the rows: no single word).
+pub fn word_addr(w: u64) -> u64 {
+    // # Safety: the address of boot/sched.S's lock words; nothing is read.
+    let b = unsafe { pax_sched_locks as u64 }
+    if w < 8 { b + w * 8 } else if w == SHOOT { b + 8 * 8 } else if w == FRAMES { b + 16 * 8 } else if w == FS { b + 24 * 8 } else { 0 }
 }
 
 /// Stage 3a, unit 2: kernel/tlb's `lock`, once the word is held: the shoot word (and the fs word) by its row, any other
@@ -395,6 +447,9 @@ pub fn took(lock: u64, t0: u64, spun: u64) {
 pub fn took_tlb(lock: u64, t0: u64, spun: u64, holder: u64) {
     if d() == 0 {
         return
+    }
+    if spun != 0 {
+        spin_off()
     }
     let x = index_of(lock)
     if x == SHOOT || x == FS {
