@@ -14,7 +14,8 @@
 # The Linux guest (tools/linux-blk, PAX_LINUX_KERNEL and PAX_LINUX_MODULES as
 # tests/mpx6-ext2 takes them) runs the write plan on a copy of the volume and
 # reads PAX's written copy; without a readable kernel those two rows are
-# skipped, said loudly, unless PAX_LINUX=live insists. Row lines are
+# skipped, said loudly, unless PAX_LINUX=live insists. XW-cut-split is
+# tests/mpx6-ext2.d/xw-cut.py's (gdb and nm on the host). Row lines are
 # `PASS|FAIL XW-<row> <leg>: …`; expectations are xw.py's.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
@@ -75,9 +76,8 @@ run)
             echo "FAIL XW-linux-$1 $leg: the Linux guest did not run to its end ($(tail -n 1 "$g/linux-blk.log"))" >&2
         fi
     }
-    failed=0
-    while read -r boot image; do
-        b=$work/$leg/$boot
+    mkiso() { # DIR BOOT: xw.py's plan for BOOT, its command line, initramfs and DIR/xw.iso
+        local b=$1 boot=$2 cmdline conf
         rm -rf "$b" && mkdir -p "$b"
         python3 -I -B "$D/xw.py" plan "$boot" > "$b/plan"
         cmdline=$(python3 -I -B "$D/xw.py" cmdline "$boot")
@@ -94,10 +94,16 @@ run)
             } > "$conf"
         fi
         "$PAX_ROOT/tools/mkimage" --conf "$conf" --add "$b/xw.cpio" initramfs.cpio "$work/kernel.elf" "$b/xw.iso" > /dev/null
+    }
+    failed=0
+    while read -r boot image; do
+        b=$work/$leg/$boot
+        mkiso "$b" "$boot"
         cp --sparse=always "$fix/$image" "$b/$image"
         rc=0
-        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$b/serial.log" --timeout 600 \
-            --qemu -m --qemu 1G --elf "$work/kernel.elf" --marker 'halt|PANIC .*' \
+        "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$b/serial.log" \
+            --timeout "$(python3 -I -B "$D/xw.py" timeout "$boot")" \
+            --qemu -m --qemu "$(python3 -I -B "$D/xw.py" mem "$boot")" --elf "$work/kernel.elf" --marker 'halt|PANIC .*' \
             --qemu -drive --qemu "file=$b/$image,if=none,id=d0,format=raw" --qemu -device --qemu virtio-blk-pci,drive=d0 \
             "$b/xw.iso" > "$b/serial.log.verdict" 2>&1 || rc=$?
         serial_norm "$b/serial.log" > "$b/serial.norm"
@@ -121,6 +127,16 @@ run)
             --e2fs "$PAX_ROOT/tools/e2fs" ${extra[@]+"${extra[@]}"} || failed=1
         rm -f "$b/$image"
     done < <(python3 -I -B "$D/xw.py" boots)
+    # XW-cut-split: XC booted with `cut` under gdb, the monitor quit inside the split; then `resume`
+    if command -v gdb > /dev/null && command -v nm > /dev/null; then
+        mkiso "$work/$leg/cut" cut
+        mkiso "$work/$leg/resume" resume
+        python3 -I -B "$D/xw-cut.py" "$PAX_ROOT" "$work" "$leg" "$PAX_ROOT/tools/e2fs" \
+            "$work/$leg/cut/xw.iso" "$work/$leg/resume/xw.iso" || failed=1
+    else
+        echo "FAIL XW-cut-split $leg: no gdb or nm on this host"
+        failed=1
+    fi
     exit "$failed"
     ;;
 *) die 'xw-row takes build or run' ;;
