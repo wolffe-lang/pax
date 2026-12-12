@@ -2823,15 +2823,6 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
                 put_time(v, p, I_MTIME, I_MTIME_EXTRA, t)
                 put_time(v, p, I_CTIME, I_CTIME_EXTRA, t)
                 put_time(v, p, I_CRTIME, I_CRTIME_EXTRA, t)
-                if vw(v, V_EXT) != 0 && (m & S_IFMT == S_IFREG || m & S_IFMT == S_IFLNK) {
-                    // X2b: a regular file or a link on an extent volume maps its blocks by an extent
-                    // tree: an empty root (depth 0, room for four entries) and EXTENTS_FL. A short
-                    // link's target takes `i_block` and the flag goes (`set_target`, as Linux's). A
-                    // directory stays indirect (X2c).
-                    w16(p + I_BLOCK, EH_MAGIC)
-                    w16(p + I_BLOCK + 4, 4)
-                    w32(p + I_FLAGS, EXTENTS_FL)
-                }
                 imark(v, ib, p)
                 bump(v, V_IALLOC)
                 return ino
