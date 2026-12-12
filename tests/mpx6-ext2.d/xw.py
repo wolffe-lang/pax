@@ -26,7 +26,9 @@ The volumes: pinned mke2fs's profile (the flags of XR's Linux image: 4 KiB
 blocks, 256-byte inodes, no flex_bg, 64bit, metadata_csum or huge_file),
 SOURCE_DATE_EPOCH fixed. XW has a journal and, made by pinned debugfs with the
 extent feature cleared and then set again, old indirect files and a directory
-(pre/); XN is XW's profile without a journal; XE is small, for ENOSPC; XR is a
+(pre/); XN is XW's profile without a journal; XE is small, for ENOSPC; XS is
+XE's profile padded by pinned debugfs to exactly five free blocks (XW-enospc-
+split: a fifth sparse run needs a data block and the root split's leaf); XR is a
 root (`-d` from a tree holding the probe and its plan); XB is a sparse 4 GiB
 volume with one old indirect file (XW-166); XC is fresh, for the cut; XD is
 small, with /xdir an extent-mapped directory made by pinned debugfs whose one
@@ -60,6 +62,9 @@ CUT_SEED, CUT_RUNS, CUT_AT = 11, 4, 10 * 4096  # XW-cut-split: four extents fill
 # the extent writer's cut frees in 48 groups at most and a transaction holds 64, so the second step's admission
 # commits the first (with the entry's removal) between operations.
 WIDE_N, WIDE_GROUP = 100, 256
+# XW-enospc-split: XS's free blocks; five one-block runs, never logically adjacent: four fill the inode's root, the
+# fifth needs its data block and the split's leaf, and only one is free
+ES_FREE, ES_RUNS, ES_SEED = 5, 5, 13
 EXTENTS_FL = 0x80000
 PROFILE = ["-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O",
            "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,^orphan_file"]
@@ -139,6 +144,9 @@ def plan(boot):
     if boot == "enospc":
         return ["mount /dev/vda /mnt ext4 rw", "mounts enospc", "wblocks /mnt/fill 4000 9",
                 "unlink /mnt/fill", "wtext /mnt/after yes", "file /mnt/after", "umount /mnt"]
+    if boot == "esplit":
+        return ["mount /dev/vda /mnt ext4 rw", "mounts esplit", f"wsparse /mnt/split {ES_RUNS} {ES_SEED}",
+                "file /mnt/split", "wtext /mnt/after yes", "file /mnt/after", "umount /mnt"]
     if boot == "root":
         return ["mounts root", "wtext /rootw hello", "file /rootw"]
     if boot == "xdir":
@@ -165,7 +173,7 @@ def cmdline(boot):
 
 
 BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img"),
-         ("xdir", "XD.img")]
+         ("xdir", "XD.img"), ("esplit", "XS.img")]
 # The cuts (xw-cut.py, not BOOTS boots): XC.img, booted with `cut` under gdb, then with `resume`; XU.img with
 # `ucut`, then `uresume`.
 FIXTURES = [img for _b, img in BOOTS] + ["XC.img", "XU.img"]
@@ -274,6 +282,16 @@ def fixture(e2fs, work, probe):
                                     f"write {work}/old-ext old-ext"], write=True)
         t.mkfs(work / "XN.img", "64M", "xw-N", "-O", "^has_journal")
         t.mkfs(work / "XE.img", "16M", "xw-E", "-J", "size=4")
+        t.mkfs(work / "XS.img", "16M", "xw-S", "-J", "size=4")
+        # two non-zero pads (debugfs's write leaves zero blocks unmapped); the second sized from a fresh count, so a
+        # tree block the first one's write took is counted
+        for k, slack in ((1, 16), (2, 0)):
+            n = free_count(t, work / "XS.img") - ES_FREE - slack
+            if n <= 0:
+                raise RuntimeError(f"XS: pad{k} would be {n} blocks")
+            (work / "pad").write_bytes(b"\x5a" * (n * BS))
+            t.debugfs(work / "XS.img", [f"write {work}/pad pad{k}"], write=True)
+        (work / "pad").unlink()
         tree = work / "root-tree"
         for d in ("bin", "etc/xr", "mnt", "proc", "dev", "sys", "tmp"):
             (tree / d).mkdir(parents=True, exist_ok=True)
@@ -320,6 +338,10 @@ def fixture(e2fs, work, probe):
     good = xf is not None and bool(xf & EXTENTS_FL) and xs == 4096
     ok &= good
     print(f"{'PASS' if good else 'FAIL'} XW-fixture-xdir: xdir extent-mapped, one block: flags {xf}, size {xs}")
+    sf = free_count(t, work / "XS.img")
+    ok &= sf == ES_FREE
+    print(f"{'PASS' if sf == ES_FREE else 'FAIL'} XW-fixture-five: XS's free blocks {sf} (want {ES_FREE}): "
+          f"{free_ranges(t, work / 'XS.img')}")
     free = free_ranges(t, work / "XC.img")
     ok &= bool(free)
     print(f"{'PASS' if free else 'FAIL'} XW-fixture-cut: XC's free blocks {free}")
@@ -348,6 +370,11 @@ def free_ranges(t, image):
                 lo, _, hi = part.partition("-")
                 got.append([int(lo), int(hi or lo)])
     return got
+
+
+def free_count(t, image):
+    """The image's free blocks: the sum of pinned dumpe2fs's group free ranges (its bitmaps)."""
+    return sum(hi - lo + 1 for lo, hi in free_ranges(t, image))
 
 
 def cut_bytes():
@@ -457,6 +484,24 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
         r("xdir", ok, f"a short name in its block rc={short['rc']}/{short['errno']}, a name that needs a second block "
           f"rc={grow['rc']}/{grow['errno']} (want ENOSPC), said {said[:1]}, xdir flags {xf} size {xs} (want one "
           f"block, still extent-mapped), /after rc={after['rc']}, {fsck}")
+        return r.failed
+    if boot == "esplit":
+        w = first(obs, f"wsparse /mnt/split {ES_RUNS} {ES_SEED}")
+        four = sparse(ES_RUNS - 1, ES_SEED)
+        sp, tr = first(obs, "file /mnt/split"), leaves(t, image, "/split")
+        runs = [(2 * k, 2 * k) for k in range(ES_RUNS - 1)]
+        got = None if tr is None else (tr[0], [(a, b) for a, b, _p, _q in tr[1]])
+        ok = ((w["rc"], w["errno"]) == (-1, ENOSPC) and bytes_ok(sp, four) and got == (0, runs)
+              and cat(t, image, "split") == four)
+        r("enospc-split", ok, f"the fifth run rc={w['rc']} errno={w['errno']} (want ENOSPC), /split read "
+          f"rc={sp['rc']} bytes={sp.get('bytes')} (want the four runs, {len(four)}), its tree {got} (want depth 0, "
+          f"{runs})")
+        wa, fa = first(obs, "wtext /mnt/after yes"), first(obs, "file /mnt/after")
+        left = free_count(t, image)
+        ok = wa["rc"] == 0 and bytes_ok(fa, b"yes\n") and cat(t, image, "after") == b"yes\n" and left == 0 and rc == 0
+        r("enospc-left", ok, f"the block the refused run did not take: /after rc={wa['rc']}/{wa['errno']}, read "
+          f"rc={fa['rc']} bytes={fa.get('bytes')} (want yes), free blocks at the end {left} (want 0: the four runs "
+          f"and /after), {fsck}")
         return r.failed
     if boot == "enospc":
         w = first(obs, "wblocks /mnt/fill 4000 9")
