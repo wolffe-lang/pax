@@ -124,7 +124,9 @@
      pax_sched_locks   eight 8-byte lock words (kernel/sync; word 0 is
                        the console's); px166 (stage 3a, unit 2): then the
                        shootdown's (word 8) and frames' (word 16), each
-                       alone in its 64-byte line: 192 bytes
+                       alone in its 64-byte line: 192 bytes; then the
+                       file system's (word 24, kernel/fsword), alone in
+                       its line: 256 bytes
      pax_klock         px166: the kernel lock's two words (kernel/klock):
                        its owner, a processor's index plus one, and its
                        depth; alone in its 64-byte line
@@ -255,7 +257,7 @@ pax_siginfo:
         .p2align 6
         .globl pax_sched_locks
 pax_sched_locks:
-        .zero 192
+        .zero 256
         .p2align 6
         .globl pax_klock
 pax_klock:
