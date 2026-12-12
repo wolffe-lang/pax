@@ -1032,7 +1032,7 @@ fn unrevoke(v: u64, b: u64) {
 /// metadata the running transaction holds: 0, or -ENOSPC when the cache
 /// does not hold it (a caller that broke the buffer rule).
 pub fn meta(v: u64, b: u64) -> u64 {
-    if jw(v, J_XPROF) != 0 {
+    if jw(v, J_XPROF) != 0 && !shared_now(v) {
         // W1: an extent volume's metadata changes only through an admitted
         // operation's `x_modify`; anything else is a store already made
         // outside every plan, so the journal fails closed.
@@ -1067,7 +1067,7 @@ fn join(v: u64, b: u64) -> u64 {
 /// in it, and revoked when it was logged since the last checkpoint.
 pub fn freed(v: u64, b: u64) {
     if failed(v) { return }
-    if jw(v, J_XPROF) != 0 {
+    if jw(v, J_XPROF) != 0 && !shared_now(v) {
         bump(v, J_XMISUSE, 1) // W1: an extent volume frees through `x_free` alone
         let _e = abort(v)
         return
@@ -1446,6 +1446,7 @@ const J_XCANCELS: u64 = 86
 const J_XMISUSE: u64 = 87 // misuse after a change (or outside every plan) that aborted the journal
 const J_XNEWG: u64 = 88 // guard slots the open operation keyed at its admission
 const J_XLASTC: u64 = 89 // the distinct blocks the last admission asked for counted (granted or refused)
+const J_XSHARED: u64 = 127 // X2b: 1: a read-write mount's profile (`x_share`): changes outside operations join
 
 /// The bounds of one operation, and of the running transaction with it (EFBIG past any):
 /// the distinct metadata blocks it may hold,
@@ -1509,10 +1510,29 @@ pub fn x_begin(v: u64) -> bool {
         return false
     }
     put_jw(v, J_XPROF, 1)
+    put_jw(v, J_XSHARED, 0)
     put_jw(v, J_XSTATE, 0)
     put_jw(v, J_XTOK, 0)
     x_plan_reset(v)
     true
+}
+
+/// X2b: volume `v`'s journal (active) serves a read-write extent mount: as `x_begin`, except that while
+/// no operation is open a change made outside one (`meta`, `freed`: the paths ext3 has, which X2b keeps
+/// for directories, indirect files and inode fields) joins the running transaction as on ext3. Inside an
+/// open operation such a change aborts the journal, as under `x_begin`. `x_begin` again (the test entry)
+/// makes the profile strict. false as `x_begin`.
+pub fn x_share(v: u64) -> bool {
+    if !x_begin(v) {
+        return false
+    }
+    put_jw(v, J_XSHARED, 1)
+    true
+}
+
+/// X2b: whether a change outside an operation joins now: the shared profile, no operation open.
+fn shared_now(v: u64) -> bool {
+    jw(v, J_XSHARED) != 0 && jw(v, J_XSTATE) == 0
 }
 
 /// W1: whether volume `v` has an operation open (admitted, not finished or cancelled).
