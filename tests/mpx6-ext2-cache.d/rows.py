@@ -3,7 +3,7 @@
 # disk while the block cache turns over under a write-back mount (px164).
 #
 #   tests/mpx6-ext2-cache.d/rows.py [--kernel ELF] [--rows LIST] [--firmware bios|uefi|both]
-#                                   [--tier native|release|both]
+#                                   [--tier native|release|both|test]
 #
 # (tests/mpx6-ext2-cache runs it, with the same arguments.)
 #
@@ -106,7 +106,9 @@
 # the image's own. Every row runs on each leg asked (tier and firmware,
 # `both` and `both` by default, as the other suites; --kernel names one
 # tier's kernel, built elsewhere), its evidence under
-# build/mpx6-ext2-cache/<rows>/<tier>-<firmware>-<row>/. The UEFI leg needs
+# build/mpx6-ext2-cache/<rows>/<tier>-<firmware>-<row>/. --tier test (notes/smp-fs-lock.md): kmain_console as
+# the test build, its rank checker armed (tools/build-kernel --test-words --ranks); PAX_SERIAL_KEEP=DIR keeps
+# each boot's serial log for tools/rank-logs. The UEFI leg needs
 # OVMF (skipped loudly without it unless PAX_REQUIRE_UEFI=1). Exit 0 when
 # every row held, 1 otherwise, 2 on a usage or tool error.
 import argparse
@@ -264,7 +266,7 @@ class Suite:
                 self.kernels[tier] = Path(self.a.kernel)
                 continue
             kdir = self.out / f"kernel-{tier}"
-            flag = ["--release"] if tier == "release" else []
+            flag = ["--release"] if tier == "release" else ["--test-words", "--ranks"] if tier == "test" else []
             r = subprocess.run([ROOT / "tools/build-kernel", *flag, "--src", ROOT / "kernel/kmain_console.lu", kdir],
                                capture_output=True, text=True)
             if r.returncode:
@@ -528,7 +530,7 @@ def main():
     p.add_argument("--kernel")
     p.add_argument("--rows", default=",".join(DEFAULT_ROWS))
     p.add_argument("--firmware", default="both", choices=("bios", "uefi", "both"))
-    p.add_argument("--tier", default="both", choices=("native", "release", "both"))
+    p.add_argument("--tier", default="both", choices=("native", "release", "both", "test"))
     a = p.parse_args()
     rows = a.rows.split(",")
     if any(r not in ROWS for r in rows):
