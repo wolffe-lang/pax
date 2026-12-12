@@ -9,7 +9,7 @@
 # programs on the same disks.
 #
 #   tests/mpx6-nodes [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]]
-#                    [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
+#                    [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both|test]
 #
 # The programs, each static and unmodified: pelt (as /bin/sh), boreutils'
 # ls, and user/elf/nodes.c (tools/mknodes). The disks, made where the
@@ -128,7 +128,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_NODES_ROWS:-all} record=0
-usage="usage: tests/mpx6-nodes [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-nodes [--images DIR | --no-boot | --only build | --only linux --images DIR [--record]] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both|test]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -142,7 +142,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
-case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
+# --tier test (notes/smp-fs-lock.md): kmain_console as the test build, its rank checker armed with no command-line
+# word (tools/build-kernel --test-words --ranks), the rows as on native; with PAX_SERIAL_KEEP=DIR every boot's
+# serial log is kept for tools/rank-logs DIR. Not part of both.
+case $tiers in both) tiers="native release" ;; native|release|test) ;; *) die "--tier takes native, release, both or test" ;; esac
 case $only in ''|build|linux) ;; *) die "--only takes build or linux" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
@@ -326,7 +329,7 @@ if [ -z "$images" ]; then
     args+=(/tmp/:1777 /dev/:755 /proc/:555 /sys/:555 "/etc/nodes/crash.sh=$D/crash.sh:644" "/etc/pax-run=$work/crash.run:644")
     "$PAX_ROOT/tools/mkinitramfs" "$work/crash.cpio" "${args[@]}" > "$work/crash.initramfs.txt" || why+=" tools/mkinitramfs crash;"
     for tier in $tiers; do
-        flag=(); [ "$tier" = release ] && flag=(--release)
+        flag=(); [ "$tier" = release ] && flag=(--release); [ "$tier" = test ] && flag=(--test-words --ranks)
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
