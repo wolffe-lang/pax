@@ -4763,9 +4763,9 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
         return neg(ENOSPC)
     }
     w32(p + XW_Q, q)
-    var t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
-    if t == neg(ENOSPC) && journal.x_free_commit(v, now) {
-        t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+    var t = xw_tree_blocks(v, ino, 0, q, p) // plant: the split's tree block left out of the plan
+    if t == neg(ENOSPC) && journal.x_free_commit(v, now) { // plant: the second look asks none either
+        t = xw_tree_blocks(v, ino, 0, q, p)
     }
     if t != 0 {
         return t
