@@ -19,12 +19,14 @@
 #                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
 #                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`; the panic-naming
 #                     hook: `if spun == 0 { lockled.spin_on(lock|w) }`, `testwords.bound_line(i, now - t0)`, and its
-#                     plant's `let bva = testwords.bound_force(timer.ticks())`, `if bva != 0 { tlb.page(0, bva) }`), and every
+#                     plant's `let bva = testwords.bound_force(timer.ticks())`, `if bva != 0 { tlb.page(0, bva) }`; PN3's
+#                     `let pva = testwords.pick_force()`, `if pva != 0 { tlb.page(0, pva); testwords.pick_line() }`), and every
 #                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
-#                     no other path (but the plant's one shootdown, which `bound_force` asks only under
-#                     `pax.boundtest`), and a kernel change under one of its hunks is red here before any build.
+#                     no other path (but the plants' one shootdown each, which `bound_force` asks only under
+#                     `pax.boundtest` and `pick_force` only under `pax.pickshoot`), and a kernel change under one of its
+#                     hunks is red here before any build.
 #   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
 #                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
 #                     (`frameaudit`, `pax-frames`, `PAXFRAMES`): the shipped kernel is built from them as they are.
@@ -105,6 +107,9 @@ FORMS = [
     r'testwords\.bound_line\(i, now - t0\)( //.*)?',
     r'let bva = testwords\.bound_force\(timer\.ticks\(\)\)( //.*)?',
     r'if bva != 0 \{ tlb\.page\(0, bva\) \}',
+    # PN3: one timed kernel-half shootdown from CPU 2's tick (`pick_force` returns 0 without `pax.pickshoot`)
+    r'let pva = testwords\.pick_force\(\)( //.*)?',
+    r'if pva != 0 \{ tlb\.page\(0, pva\); testwords\.pick_line\(\) \}',
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
 
@@ -594,6 +599,21 @@ def selftest():
         run('the plant\'s shootdown unconditional: red', IB, {**IH, 'kernel/interrupts/interrupts.lu': IH[
             'kernel/interrupts/interrupts.lu'].replace('    if bva != 0 { tlb.page(0, bva) }\n', '    tlb.page(0, bva)\n')}, False, True,
             says=r"not of the ledger's forms")
+        AP_B = '\nfn ap() {\n    smp.ap_tick(true)\n    return 0\n}\n'
+        AP_H = AP_B.replace('    return 0\n', '    let pva = testwords.pick_force()\n    if pva != 0 { tlb.page(0, pva); testwords.pick_line() }\n'
+                            '    return 0\n')
+        AB = {**BASE, 'kernel/interrupts/interrupts.lu': BASE['kernel/interrupts/interrupts.lu'] + AP_B}
+        AH = {**HOOKED, 'kernel/interrupts/interrupts.lu': HOOKED['kernel/interrupts/interrupts.lu'] + AP_H}
+        run('PN3\'s timed shootdown from an application processor\'s tick: green', AB, AH, True, True)
+        run('PN3\'s shootdown unconditional: red', AB, {**AH, 'kernel/interrupts/interrupts.lu': AH[
+            'kernel/interrupts/interrupts.lu'].replace('if pva != 0 { tlb.page(0, pva); testwords.pick_line() }', 'tlb.page(0, pva)')},
+            False, True, says=r"not of the ledger's forms")
+        run('PN3\'s line before its shootdown: red', AB, {**AH, 'kernel/interrupts/interrupts.lu': AH[
+            'kernel/interrupts/interrupts.lu'].replace('tlb.page(0, pva); testwords.pick_line()', 'testwords.pick_line(); tlb.page(0, pva)')},
+            False, True, says=r"not of the ledger's forms")
+        run('PN3\'s shootdown takes a word: red', AB, {**AH, 'kernel/interrupts/interrupts.lu': AH[
+            'kernel/interrupts/interrupts.lu'].replace('    return 0\n', '    tlb.lock(sync.shoot())\n    return 0\n')},
+            False, True, says=r"not of the ledger's forms")
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
