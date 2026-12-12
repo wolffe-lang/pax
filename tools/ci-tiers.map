@@ -176,6 +176,7 @@ kernel/ipi/*                    FULL # SMP stage 2: the processors' records and 
 kernel/tlb/*                    FULL # SMP stage 2: the shootdown; paging calls it on every unmap and protect
 kernel/tlbmail/*                FULL # SMP stage 3: the mailbox below the shootdown and the test words; every answer reads it
 kernel/execctx/*                FULL # SMP stage 3: each processor's unpublished exec state; every execve builds through it
+kernel/fsword/*                 FULL # the file-system word; every file call takes it, and the kernel's own file work
 kernel/testwords/*              FULL # SMP stage 2: the test words as shipped; every console boot and tick calls it
 kernel/fpu/*                    FULL
 # px131: kernel/latency, the interrupts-off instrument: off unless the
