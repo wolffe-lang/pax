@@ -124,7 +124,7 @@ def parse(root):
             if m:
                 cur = (mod, m[1])
                 fns[cur] = (rel, n, [])
-            elif line and not line[0].isspace() and not line.startswith(('//', '}')):
+            elif line and not line[0].isspace() and not line.startswith(('//', '}', ')')):  # `) {` ends a long signature
                 cur = None if not line.startswith(('#', '@')) else cur
             if cur is not None:
                 fns[cur][2].append((n, code(line)))
@@ -628,6 +628,9 @@ def selftest():
             TREE.replace('    let n = st(S_REFUSED)\n', '    let s = fsword.take()\n    let n = st(S_REFUSED)\n'
                          '    fsword.give(s)\n')}, GREEN)
         run('(e) a klock item is (d)\'s, not (e)\'s: green outside any hold', BASE, GREEN)
+        run('(e) a hold in a function whose signature spans lines: green (its body read past `) {`)', {**BASE, TABLE: FSTAB,
+            'kernel/process/process.lu': HELD.replace('fn drop_prepared_file(ctx: u64) {',
+                                                      'fn drop_prepared_file(\n    ctx: u64,\n) {')}, GREEN)
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
