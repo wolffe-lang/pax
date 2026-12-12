@@ -142,7 +142,8 @@ pub fn tcp() -> u64 {
 /// px166 (stage 3a, unit 2): the shootdown's lock, word 8, alone in its
 /// 64-byte line after the eight: one request at a time (kernel/tlb's
 /// `request`), its holder also holding the kernel lock or the space's mm
-/// word. Rank 17: after mm, before console. Taken by kernel/tlb's `lock`,
+/// word. Rank 18 (17 before the file-system word): after mm and fs, before
+/// console. Taken by kernel/tlb's `lock`,
 /// whose spin answers this processor's mailbox (this module cannot: it
 /// sits below kernel/tlb).
 pub fn shoot() -> u64 {
@@ -156,6 +157,18 @@ pub fn shoot() -> u64 {
 /// nothing.
 pub fn frames() -> u64 {
     word(16)
+}
+
+/// The file-system word, word 24, alone in its 64-byte line: the memory
+/// tree's inodes and books, the descriptor tables and the open-file
+/// records (notes/fs-census.tsv's `fs` rows; notes/smp-fs-lock.md). Rank
+/// 17: after mm, before shoot (a copy to user memory under it may break a
+/// copy-on-write page) and console. Taken by kernel/fsword through
+/// kernel/tlb's `lock`, whose spin answers this processor's mailbox; an fs
+/// holder takes no mm word it does not hold already and no network word, and
+/// never waits for the kernel lock.
+pub fn fs() -> u64 {
+    word(24)
 }
 
 /// Take the lock at `lock` (an 8-aligned word, 0 free) with interrupts
