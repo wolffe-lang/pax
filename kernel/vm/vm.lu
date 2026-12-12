@@ -652,6 +652,7 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
         var pg = top
         var clash: u64 = 0
         while pg > lo && clash == 0 {
+            tlb.answer() // pax#767: one page's work deaf at most, as `map_zero`: this walk is as long as the request
             pg -= PAGE
             if mapped(pml4, pg) != 0 {
                 clash = pg + 1
@@ -692,6 +693,7 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
         var pg = addr
         var over = false // px88: whether a mapped page is replaced
         while pg < addr + n {
+            tlb.answer() // pax#767: as `pick`'s walk, which is as long as the request
             if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
                 return NEG_EEXIST
             }
