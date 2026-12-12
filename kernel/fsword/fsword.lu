@@ -16,6 +16,7 @@
 //! order at run time.
 
 use sync
+use testwords
 use tlb
 
 /// What `take` returns when this processor held the word already: `give`
@@ -41,6 +42,15 @@ pub fn take_if(mem: bool) -> u64 {
         return NESTED
     }
     take()
+}
+
+/// At the entry of a function on FS-CENSUS's volume list (the census counts its calls as held and keeps its touches
+/// out of its clause (e)): `mem`, whether the inode it starts on is the memory tree's. Such a function may run on a
+/// memory-tree inode only inside the word's hold; the test build names `f` and panics when it does not (testwords).
+pub fn volume_entry(f: str, mem: bool) {
+    if mem && !held() {
+        testwords.volume_miss(f)
+    }
 }
 
 /// Give the word back as `take` took it: nothing for a nested take.
