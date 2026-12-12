@@ -30,6 +30,7 @@ work=$(cd "$work" && pwd)
 D=$PAX_ROOT/tests/mpx6-fsck.d
 export SOURCE_DATE_EPOCH=1700000000
 python3 -I "$D/monitor-test.py" "$work/monitor-tests"
+python3 -I "$D/readonly-selftest.py"
 if [ "$only" = build ] || [ "$only" = all ]; then
     "$PAX_ROOT/tools/mkfsck" "$work/bin"
     "$PAX_ROOT/tools/mkdisktools" "$work/bin" paxext2  # the ext4 rows' paxext2 --extents image
@@ -66,6 +67,7 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
     if [ "$only" = capacity ]; then
         "$PAX_ROOT/tools/mkfsck" "$work/bin"
     else
+        python3 -I "$D/readonly.py" "$work/bin/fsck.ext2" "$work/readonly" || rows=1
         python3 -I "$D/corpus.py" --checker "$work/bin/fsck.ext2" --work "$work/corpus"
         python3 -I "$D/journal.py" "$work/bin/fsck.ext2" "$work/journal"
         # X3: the same replays on an extent-mapped journal, and extent trees checked, repaired, refused.
@@ -86,6 +88,9 @@ if [ "$only" = rescue ] || [ "$only" = all ]; then
 fi
 if [ "$only" = pax-corpus ] || [ "$only" = all ]; then
     python3 -I "$D/pax-corpus.py" "$PAX_ROOT" "$work"
+    for tier in $tiers; do
+        python3 -I "$D/readonly-pax.py" "$PAX_ROOT" "$work" "$tier" "$firmware"
+    done
 fi
 if [ "$only" = rescue ] || [ "$only" = all ]; then
     # #758's JP-rescue-late, last: JP-rescue once more on the first tier and firmware, its engine's stdout always
