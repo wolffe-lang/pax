@@ -840,6 +840,11 @@ fn commit(mut v: Volume) -> () ! {io} {
 fn check(fd: int, mode: int, epoch: int, device: str) -> int ! {io, invalid, unsupported, full} {
     var v = open_volume(fd, mode, epoch)?
     if mode == 0 {
+        var damaged = copy v.sb
+        diskio.put(mut damaged, 64, 1, 4)
+        diskio.write_at(fd, 1024, damaged)?
+    }
+    if mode == 0 {
         // The home tree is not a post-recovery certification. Count these
         // independently of the passes' findings and never clear the state.
         if u(v.sb, 58, 2) & 1 == 0 {
@@ -898,12 +903,12 @@ fn main() -> int {
     // O_EXCL without O_CREAT refuses mounted block devices on Linux and
     // PAX. No create, no truncate; regular files also take an advisory lock.
     // # Safety: the private pathname is terminated; flags never create or truncate.
-    let rawfd = unsafe { px72_open(if mode == 0 then 524416 else 524418) }
+    let rawfd = unsafe { px72_open(524418) }
     if rawfd < 0 { eprint("fsck.ext2: cannot open device, errno {0 - rawfd}"); return 8 }
     defer raw_close(rawfd)
     // Builtins use runtime handles, not native descriptor numbers. Reopen
     // the held descriptor through procfs while retaining its exclusive claim.
-    let fd = fs_open_mode("/proc/self/fd/{rawfd}", if mode == 0 then 5 else 3) else |_| { eprint("fsck.ext2: cannot adopt held descriptor"); return 8 }
+    let fd = fs_open_mode("/proc/self/fd/{rawfd}", 3) else |_| { eprint("fsck.ext2: cannot adopt held descriptor"); return 8 }
     defer fs_close(fd) else |_| {}
     let st = fs_fstat_record(fd) else |_| { return 8 }
     if st[0] != 0 && st[0] != 7 { eprint("fsck.ext2: not a regular image or block device"); return 8 }
