@@ -53,7 +53,9 @@
 //! requester's state and every processor that holds or spins on a word (lockled's spin words). `pax.boundtest=MS`, its
 //! plant: from MS ms after CPU 0's ticks begin, CPU 0's tick makes CPU 1 deaf (test op 6: interrupts off, inside its
 //! answer, holding nothing, twice the bound) and then shoots one kernel-half page under the kernel lock, so the bound
-//! passes, the line is said once and the kernel panics.
+//! passes, the line is said once and the kernel panics. `pax.pickshoot=MS` (PN3): CPU 2's tick shoots one kernel-half
+//! page under the kernel lock once CPU 0 has been MS ms in one mmap off the kernel lock holding its mm word (kernel/vm's
+//! placement search, which answers no shootdown), and says how long the answer took (`pick_force`, `pick_line`).
 
 use boot_info
 use frames
@@ -91,6 +93,16 @@ var bt_page: u64 = 0 // its page (HHDM): word 0 CPU 1's answer (1 deaf, 2 refuse
 var bt_state: u64 = 0 // CPU 0's tick alone: 0 not yet forced, 1 forced, 2 given up
 var bt_tries: u64 = 0
 var bound_said: bool = false // the bound line said: written under kernel/sync's shoot word, which its requester holds
+// PN3: `pax.pickshoot=MS` (`pick_force`, `pick_line`): one kernel-half shootdown from CPU 2's tick into CPU 0's long
+// memory call off the kernel lock (kernel/vm's placement search), its wait timed
+const PK_CPU: u64 = 2 // the requester: idle in memplain's convoy
+const PK_KEY: u64 = 9 // the target's call: mmap (sys:9)
+var pickshoot: u64 = 0 // pax.pickshoot's MS (0: none)
+var pk_page: u64 = 0 // the page shot (HHDM), allocated at the boot
+var pk_state: u64 = 0 // CPU 2's tick alone: 0 not yet, 1 fired
+var pk_hold: u64 = 0 // the TSC at which CPU 0's watched hold was taken (its identity), and when CPU 2 first saw it
+var pk_seen: u64 = 0
+var pk_t0: u64 = 0 // the TSC just before the shootdown is asked
 
 // px166 (stage 3): the lock ledger's layout. Keys: 0-511 system calls, 512 + v vector v, then four of their own.
 const KEYS: u64 = 772
@@ -306,6 +318,24 @@ pub fn start() {
             log.put("testwords: pax.boundtest=")
             log.dec(bt as int)
             log.line(" (a test kernel): cpu 1 deaf, interrupts off, then a kernel-half shootdown from cpu 0's tick under the kernel lock")
+        }
+    }
+    // PN3: a kernel-half shootdown from CPU 2's tick into CPU 0's mmap off the kernel lock, MS ms into it
+    let pk = word_ms("pax.pickshoot")
+    if pk != 0 {
+        let pp = frames.alloc() else 0
+        if pp == 0 {
+            log.line("testwords: pax.pickshoot: its page refused (kernel/frames): no shootdown")
+        } else {
+            zero_page(pp + frames.hhdm())
+            // # Safety: written once here, at the boot, before CPU 2's tick reads them.
+            unsafe {
+                pk_page = pp + frames.hhdm()
+                pickshoot = pk
+            }
+            log.put("testwords: pax.pickshoot=")
+            log.dec(pk as int)
+            log.line(" (a test kernel): one kernel-half shootdown from cpu 2's tick under the kernel lock into cpu 0's mmap off the lock, timed")
         }
     }
 }
@@ -547,6 +577,57 @@ fn bound_deaf() {
     while tsc() < until && unsafe { (pax_panicking as u64 as *u64).read_volatile() } == 0 {
         sync.relax()
     }
+}
+
+/// PN3, `pax.pickshoot=MS`: CPU 2's tick (an application processor's, under the kernel lock), once a boot. CPU 0's
+/// ledger record read without its writer's order: its last kernel lock hold keyed sys:9 and closed (the lock given for
+/// the call) with MM_HELD at least 1, the same hold (its take's TSC) seen so for MS ms of CPU 2's ticks: the page to
+/// shoot (kernel-half, so CPU 0 is a target), the TSC read last. 0 otherwise, and always without the word.
+pub fn pick_force() -> u64 {
+    // # Safety: written once at the boot (`start`); the rest by CPU 2's tick alone.
+    let (ms, m, st) = unsafe { (pickshoot, pk_page, pk_state) }
+    if ms == 0 || st != 0 || percpu.index() != PK_CPU || ipi.count() <= PK_CPU || dir() == 0 {
+        return 0
+    }
+    let now = tsc()
+    let mm = percpu.get(ipi.record(0), percpu.MM_HELD)
+    if cget(0, C_FRESH) == 0 || cget(0, C_KEY) != PK_KEY || cget(0, C_OPEN) != 0 || mm == 0 {
+        // # Safety: CPU 2's tick alone.
+        unsafe { pk_seen = 0 }
+        return 0
+    }
+    let h = cget(0, C_START)
+    // # Safety: CPU 2's tick alone.
+    let (seen, hold) = unsafe { (pk_seen, pk_hold) }
+    if seen == 0 || hold != h {
+        // # Safety: as above.
+        unsafe {
+            pk_seen = now
+            pk_hold = h
+        }
+        return 0
+    }
+    if now - seen < per_ms() * ms {
+        return 0
+    }
+    // # Safety: as above.
+    unsafe {
+        pk_state = 1
+        pk_t0 = tsc()
+    }
+    m
+}
+
+/// PN3: CPU 2's line after its shootdown was answered (still in its tick, interrupts off, under the kernel lock).
+pub fn pick_line() {
+    let now = tsc()
+    // # Safety: written by `start` and `pick_force` on this processor.
+    let (ms, t0) = unsafe { (pickshoot, pk_t0) }
+    log.put("testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen ")
+    log.dec(ms as int)
+    log.put(" ms; answered after ")
+    log.dec((if now > t0 { now - t0 } else { 0 }) as int)
+    log.line(" cycles")
 }
 
 /// The panic-naming hook (the test build's kernel/tlb `request`, just before the bound's panic): one line, on the
