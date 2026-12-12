@@ -252,8 +252,8 @@ pub fn set_size(v: u64, ino: u64, n: u64) {
 }
 
 /// kernel/ext2's `set_target`, as it is there.
-pub fn set_target(v: u64, ino: u64, src: u64, n: u64) -> u64 {
-    ext2.set_target(v, ino, src, n)
+pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
+    ext2.set_target(v, ino, src, n, now)
 }
 
 /// kernel/ext2's `set_times`, as it is there.
@@ -312,8 +312,8 @@ pub fn wrote(v: u64, blk: u64, dst: u64) -> u64 {
 }
 
 /// kernel/ext2's `wspan`, as it is there.
-pub fn wspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64, u64) {
-    ext2.wspan(v, ino, off, want)
+pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64) {
+    ext2.wspan(v, ino, off, want, now)
 }
 
 /// kernel/ext2's `zero_range`, as it is there.

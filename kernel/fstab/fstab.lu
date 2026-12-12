@@ -418,7 +418,7 @@ pub fn staged_refused() -> bool {
 /// A refusal with the attempts file at inode `ai` of volume `v` known: its letter `code` in the
 /// file's last byte (written through), then `staged_no`.
 fn staged_no_at(why: str, v: u64, ai: u64, code: u64) -> bool {
-    let (wa, wl, wb) = volume.wspan(v, ai, 7, 1)
+    let (wa, wl, wb) = volume.wspan(v, ai, 7, 1, 0)
     if wl != 0 {
         // # Safety: the block buffer wspan gave, one byte.
         unsafe { (wa as *u8).write_volatile(code as u8) }
@@ -511,7 +511,7 @@ pub fn load_staged(pml4: u64) -> bool {
     if used >= ATTEMPTS_MAX {
         return staged_no_at("two staged boots began already; the third is the installed system's", v, ai, 84)
     }
-    let (wa, wl, wb) = volume.wspan(v, ai, used, 1)
+    let (wa, wl, wb) = volume.wspan(v, ai, used, 1, 0)
     if wl == 0 {
         return staged_no("/var/lib/pax-upgrade/attempts could not be written", v)
     }

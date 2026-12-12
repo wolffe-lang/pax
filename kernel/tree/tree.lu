@@ -2157,7 +2157,7 @@ pub fn writeback(i: u64) {
                 if volume.read_only(vol(i)) != 0 {
                     return
                 }
-                let (dst, c, blk) = volume.wspan(vol(i), vino(i), pg * PAGE + o, end - o)
+                let (dst, c, blk) = volume.wspan(vol(i), vino(i), pg * PAGE + o, end - o, now())
                 if c == 0 {
                     return
                 }
@@ -2191,7 +2191,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
         if volume.read_only(v) != 0 {
             break
         }
-        let (dst, c, blk) = volume.wspan(v, ino, off + done, k - done)
+        let (dst, c, blk) = volume.wspan(v, ino, off + done, k - done, now())
         if c == 0 {
             break
         }
@@ -2368,7 +2368,7 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
     if failed(ino) {
         return ino
     }
-    let r = volume.set_target(v, ino, target, tlen)
+    let r = volume.set_target(v, ino, target, tlen, t)
     if failed(r) {
         volume.ifree(v, ino, now_s())
         return r
