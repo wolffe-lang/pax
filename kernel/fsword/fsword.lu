@@ -32,6 +32,17 @@ pub fn take() -> u64 {
     tlb.lock(w)
 }
 
+/// A memory-only hold: the word taken as `take` takes it when `mem` (the call's inode is the memory tree's), and
+/// nothing taken (`give` gives nothing back) when it is a volume's. No door reads a volume inode's record (the door
+/// falls back on `tree.on_volume` before reading one), and a volume's paths wait on disk I/O, which no holder of the
+/// word may do: a door spins for it with interrupts off. FS-CENSUS lists every function that holds this way.
+pub fn take_if(mem: bool) -> u64 {
+    if !mem {
+        return NESTED
+    }
+    take()
+}
+
 /// Give the word back as `take` took it: nothing for a nested take.
 pub fn give(saved: u64) {
     if saved != NESTED {
