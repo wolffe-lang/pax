@@ -126,7 +126,8 @@ def cases(work):
     }
     for row, names in legacy_rows.items():
         for name, finding in names:
-            add(row, name, (work / (name + '.img')).read_bytes(), 4, finding, 4)
+            add(row, name, (work / (name + '.img')).read_bytes(), 4, finding,
+                12 if name == 'bad-directory-record' else 4)
     im = Image(base)
     branch = im.named('branch')[0]
     dotdot = next(at for text, _, at in im.entries(branch) if text == '..')

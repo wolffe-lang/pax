@@ -252,7 +252,13 @@ def main():
             result.update(tree_equal=same_tree, wolf_report=n.returncode, wolf_repair=y.returncode,
                           wolf_verify=v.returncode, wolf_again=again.returncode,
                           report_unchanged=same)
-            okay = okay and not byte_result['unexpected_offsets'] and same_tree and same and n.returncode == report.returncode and y.returncode == repair.returncode and v.returncode == 0 and again.returncode == 0
+            # A dirty home tree is not a certification of offline recovery.
+            # Pinned e2fsck -fn returns 0 here; report-only PAX refuses it.
+            report_expected = 4 if name == 'dirty' else report.returncode
+            result['report_expected'] = report_expected
+            if name == 'dirty':
+                okay = okay and report.returncode == 0 and b'not clean' in n.stdout
+            okay = okay and not byte_result['unexpected_offsets'] and same_tree and same and n.returncode == report_expected and y.returncode == repair.returncode and v.returncode == 0 and again.returncode == 0
         expected_refusal = args.checker and name == 'bad-directory-record'
         if expected_refusal:
             refused_safely = (n.returncode == 4 and y.returncode == 4 and
@@ -269,7 +275,8 @@ def main():
         if args.checker:
             result['wolf_findings'] = n.stdout.decode(errors='replace').splitlines()
         results.append(result)
-        print(('UNSUPPORTED ' if expected_refusal and refused_safely else 'PASS ' if okay else 'FAIL ') + name + ': ' + json.dumps({k: v for k, v in result.items() if not k.endswith('_findings')}), flush=True)
+        verdict_name = name + '-policy-dirty-state-refuses-oracle-home-clean' if name == 'dirty' else name
+        print(('UNSUPPORTED ' if expected_refusal and refused_safely else 'PASS ' if okay else 'FAIL ') + verdict_name + ': ' + json.dumps({k: v for k, v in result.items() if not k.endswith('_findings')}), flush=True)
     (args.work / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
     print(f'corpus: {len(rows) - unsupported - failures} parity rows, {unsupported} unsupported, {failures} failed')
     return 1 if failures else 0
