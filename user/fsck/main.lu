@@ -798,7 +798,7 @@ fn pass5(mut v: Volume) -> () ! {io} {
                 if is_dir(v, ino) { dirs += 1 }
             }
             for j in v.ipg..(v.ipg + 7) / 8 * 8 { mark(mut im, j) }
-            if !diskio.equal(bm, read_at(v, v.groups[g].bb * v.bs, v.bs)?) {
+            if v.mode < 0 && !diskio.equal(bm, read_at(v, v.groups[g].bb * v.bs, v.bs)?) {
                 if report(mut v, "Block bitmap differences in group {g}", true) { patch(mut v, v.groups[g].bb * v.bs, bm) }
             }
             if !diskio.equal(im, read_at(v, v.groups[g].ib * v.bs, v.bs)?) {
