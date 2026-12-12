@@ -2368,7 +2368,20 @@ case('lock ledger, unit 2: an mm word held off the kernel lock at a read (one mo
 case('lock ledger, unit 2: an mm word two more taken than given: red by (d)',
      SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('mm',), short=(1, 2, 2))), LK4, LOCKS - {'KLOCK-LEDGER'},
      {'KLOCK-LEDGER'}, why=r'\(d\) a word not given back: read 1: mm cpu 2 took 500 and gave 498')
-for k, line in ((4, 'cpu 1 switched threads holding mm (rank 16)'),
+# The file-system word (kernel/fsword): the call that reads /proc/pax-klock holds it while the page is made, so a read
+# finds it held once on a processor, which (d) says and passes; two more taken than given stays red. An mm word taken
+# holding it (the order is mm, then fs) is a LOCK-RANK line, red at LOCK-RANK-CLEAN.
+case('lock ledger: the fs word held by the reading call (one more taken): (d) green, said',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('console', 'fs'), short=(1, 2, 1))).replace(
+         'lock console cpu 2 took 500 gave 499', 'lock console cpu 2 took 500 gave 500').replace(
+         'lockall console took 2000 gave 1999', 'lockall console took 2000 gave 2000'), LK4, LOCKS, set(),
+     says=r'^PASS KLOCK-LEDGER smp=4 ledger: .*\(d\) every word given back as often as taken .*; at read 1 fs held '
+          r'by a file call on cpu 2')
+case('lock ledger: the fs word two more taken than given: red by (d)',
+     SMPDEBUG + ledger_text(4, snaps=lock_snaps2(4, words=('fs',), short=(1, 2, 2))), LK4, LOCKS - {'KLOCK-LEDGER'},
+     {'KLOCK-LEDGER'}, why=r'\(d\) a word not given back: read 1: fs cpu 2 took 500 and gave 498')
+for k, line in ((1, 'cpu 1 took mm (rank 16) holding fs (rank 17)'),
+                (4, 'cpu 1 switched threads holding mm (rank 16)'),
                 (5, 'cpu 1 wrote a user page table of the space at 0x0000000000123000 holding no mm word for it'),
                 (6, 'cpu 1 allocated from the runtime holding no kernel lock')):
     case(f'memory: a kind {k} line: LOCK-RANK-CLEAN red', mem_text(2, bad=f'testwords: LOCK-RANK {line}\n'), MM2,
