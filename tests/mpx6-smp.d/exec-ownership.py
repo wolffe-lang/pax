@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Pending exec roots are checked even before any processor loads them."""
 import pathlib,re,sys
-FIELDS={'BUILD_ROOT':46,'BUILD_WORD':47,'BUILD_ACTIVE':48,'BUILD_CHECKS':49,'BUILD_BAD':50,'BUILD_ARG_ALLOC':51,'BUILD_ARG_FREE':52,'BUILD_OFF':53,'CPU_WORDS':167,'MAXCPU':64,'PER_PAGE':3,'PAGES':22}
+# lockled's geometry since the file-system word's row (rank 17): 177 words a processor, two processors to a page, 32 pages for 64 (was 167, three, 22): the test build's ledger only
+FIELDS={'BUILD_ROOT':46,'BUILD_WORD':47,'BUILD_ACTIVE':48,'BUILD_CHECKS':49,'BUILD_BAD':50,'BUILD_ARG_ALLOC':51,'BUILD_ARG_FREE':52,'BUILD_OFF':53,'CPU_WORDS':177,'MAXCPU':64,'PER_PAGE':2,'PAGES':32}
 
 def judge(text):
     why=[]
@@ -11,7 +12,7 @@ def judge(text):
         if not re.search(r'^pub fn '+name+r'\(',text,re.M):why.append('missing '+name)
     for token in ('pending_word(pml4)','kernel_owned(c)','rd(word) != c + 1','wr(own(c, MP + i), pml4)'):
         if token not in text:why.append('missing ownership rule '+token)
-    if 3*167*8>4096 or 22*3<64:why.append('debug storage exceeds existing pages')
+    if 2*177*8>4096 or 32*2<64:why.append('debug storage exceeds existing pages')
     return why
 
 def selftest():
@@ -20,7 +21,7 @@ def selftest():
     tokens=('pending_word(pml4)','kernel_owned(c)','rd(word) != c + 1','wr(own(c, MP + i), pml4)')
     text+='\n'.join(tokens);assert not judge(text);assert judge('')
     for token in tokens:assert judge(text.replace(token,'missing'))
-    assert judge(text.replace('CPU_WORDS: u64 = 167','CPU_WORDS: u64 = 168'))
+    assert judge(text.replace('CPU_WORDS: u64 = 177','CPU_WORDS: u64 = 178'))
     print('PASS EXEC-SPACE-OWNERSHIP-SELFTEST: synthetic green, absent registry, five negative controls')
 
 if __name__=='__main__':
