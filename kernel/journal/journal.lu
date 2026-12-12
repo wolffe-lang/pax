@@ -2021,6 +2021,17 @@ fn shared_now(v: u64) -> bool {
     jw(v, J_XSHARED) != 0 && jw(v, J_XSTATE) == 0
 }
 
+/// X2b: a step on the shared profile found no free block, and what is free may be only what the running
+/// transaction freed (a group it freed in keeps its bitmap from before, `guard`, until a commit). Between
+/// operations, the running transaction is committed so the step may look once more, as ext4 retries an
+/// allocation after a commit. true when a commit was made and succeeded; the strict profile never commits here.
+pub fn x_free_commit(v: u64, now: u64) -> bool {
+    if !xok(v) || !active(v) || failed(v) || jw(v, J_XSHARED) == 0 || jw(v, J_XSTATE) != 0 || keyed_groups(v) == 0 {
+        return false
+    }
+    commit(v, now) == 0
+}
+
 /// W1: whether volume `v` has an operation open (admitted, not finished or cancelled).
 pub fn x_open(v: u64) -> bool {
     base() != 0 && v < JVOLS && jw(v, J_XSTATE) != 0
