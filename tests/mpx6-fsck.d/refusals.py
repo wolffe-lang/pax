@@ -95,6 +95,7 @@ for name in ['tag-past-end', 'bad-revoke-count', 'csum3']:
     ey = run(['e2fsck', '-fy', oracle])
     before = image.read_bytes()
     wn = run([checker, '-fn', image])
+    assert wn.returncode == 4, (name, wn.returncode, wn.stdout)
     assert image.read_bytes() == before, (name, 'report-only changed image')
     wp = run([checker, '-fy', image])
     assert wp.returncode == 4 and image.read_bytes() == before and b'unsupported:' in wp.stdout, (name, wp.returncode, wp.stdout)
@@ -102,7 +103,11 @@ for name in ['tag-past-end', 'bad-revoke-count', 'csum3']:
         (work/(name+'.'+label+'.log')).write_bytes(p.stdout)
     row = {'case': name, 'oracle_report': en.returncode, 'oracle_repair': ey.returncode,
            'wolf_report': wn.returncode, 'wolf_repair': wp.returncode, 'unchanged': True, 'supported': False}
+    policy = en.returncode == 0
+    row['report_expected'] = 4
+    row['report_policy'] = 'pending-recovery-refuses-oracle-home-clean' if policy else None
     results.append(row)
-    print('UNSUPPORTED journal-' + name + ': ' + json.dumps(row))
+    suffix = '-policy-pending-recovery-refuses-oracle-home-clean' if policy else ''
+    print('UNSUPPORTED journal-' + name + suffix + ': ' + json.dumps(row))
 (work/'results.json').write_text(json.dumps(results, indent=2)+'\n')
 raise SystemExit(1 if cap_failures else 0)
