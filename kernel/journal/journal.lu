@@ -2018,7 +2018,7 @@ pub fn x_share(v: u64) -> bool {
 
 /// X2b: whether a change outside an operation joins now: the shared profile, no operation open.
 fn shared_now(v: u64) -> bool {
-    jw(v, J_XSHARED) != 0 && jw(v, J_XSTATE) == 0
+    jw(v, J_XSHARED) != 0
 }
 
 /// X2b: a step on the shared profile found no free block, and what is free may be only what the running
