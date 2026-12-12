@@ -200,17 +200,17 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         // A group's metadata lies inside the group: overlaps are checked
         // against the copy of the superblock and descriptors, then each other.
         let top = if sup then lo + 1 + gdtblocks + reserve else lo
-        if top > hi { print("invalid: group descriptor {g}: backup metadata outside group"); return invalid }
+        if mode < 0 && (top > hi) { print("invalid: group descriptor {g}: backup metadata outside group"); return invalid }
         let bb = u(gd, g * 32, 4)
         let ib = u(gd, g * 32 + 4, 4)
         let table = u(gd, g * 32 + 8, 4)
-        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi {
+        if mode < 0 && (bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi) {
             print("invalid: group descriptor {g}: bitmap or inode table outside group"); return invalid
         }
-        if bb < top || ib < top || ib == bb {
+        if mode < 0 && (bb < top || ib < top || ib == bb) {
             print("invalid: group descriptor {g}: bitmap metadata overlaps"); return invalid
         }
-        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) {
+        if mode < 0 && (table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables)) {
             print("invalid: group descriptor {g}: inode table metadata overlaps"); return invalid
         }
         (mut groups).push(Group { bb: bb, ib: ib, table: table, sup: sup })
