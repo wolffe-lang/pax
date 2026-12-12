@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+# rank-logs — the file-system suites' test tier (notes/smp-fs-lock.md): every
+# boot's serial log a run kept, read for the test build's rank checker.
+#
+#   tools/rank-logs DIR        each DIR/boot-*.log (tools/qemu-run's and the
+#                              staged suite's copies under PAX_SERIAL_KEEP=DIR)
+#   tools/rank-logs --selftest judge()'s cases, made up, no boot
+#
+# A log is a test-build boot when it holds a `testwords: ` line (only the
+# test build, tools/build-kernel --test-words, prints one unasked); any other
+# log (a Linux reference boot, a shipped kernel's) is named and not judged.
+# Each test-build boot must hold the line
+#   testwords: pax.smpdebug (a test kernel): lock-ranks checked
+# (the checker armed: tools/build-kernel --ranks, or pax.smpdebug) and no
+# `testwords: LOCK-RANK` line (a word taken out of rank order) and no
+# `testwords: VOLUME-LIST` line (a volume-listed function on a memory-tree
+# inode outside the fs hold). One line a log, then
+#   PASS RANKS-CHECKED: N test-build boots ... (M other logs not judged)
+# or FAIL with each failing log named. No test-build boot at all is a FAIL:
+# the tier ran nothing this can read.
+#
+# Exit 0 PASS, 1 FAIL, 2 usage.
+import os
+import sys
+
+ARMED = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked'
+RANK = 'testwords: LOCK-RANK'
+VOL = 'testwords: VOLUME-LIST'
+
+
+def judge(text):
+    # (verdict, why): verdict 'ok', 'bad' or 'other'
+    lines = text.replace('\r', '').split('\n')
+    if not any(x.startswith('testwords: ') for x in lines):
+        return 'other', 'no testwords line: not a test-build boot'
+    bad = [x for x in lines if x.startswith(RANK) or x.startswith(VOL)]
+    if bad:
+        return 'bad', bad[0]
+    return 'ok', 'lock-ranks checked, no LOCK-RANK or VOLUME-LIST line'
+
+
+def run(d):
+    if not os.path.isdir(d):
+        print(f'rank-logs: no directory {d}', file=sys.stderr)
+        return 2
+    logs = sorted(f for f in os.listdir(d) if f.startswith('boot-') and f.endswith('.log'))
+    n = {'ok': 0, 'bad': 0, 'other': 0}
+    failed = []
+    for f in logs:
+        with open(os.path.join(d, f), 'rb') as h:
+            text = h.read().decode('latin-1')
+        frm = ''
+        p = os.path.join(d, f[:-4] + '.from')
+        if os.path.exists(p):
+            with open(p) as h:
+                frm = h.read().strip().replace('\n', '; ')
+        v, why = judge(text)
+        n[v] += 1
+        print(f'{v.upper():5} {f}: {why}{" (" + frm + ")" if frm else ""}')
+        if v == 'bad':
+            failed.append(f)
+    if failed or n['ok'] == 0:
+        why = f'{len(failed)} test-build boots failed: {" ".join(failed)}' if failed else 'no test-build boot'
+        print(f'FAIL RANKS-CHECKED: {why} ({n["ok"]} passed, {n["other"]} other logs not judged, in {d})')
+        return 1
+    print(f'PASS RANKS-CHECKED: {n["ok"]} test-build boots, each with the rank checker armed and no LOCK-RANK or '
+          f'VOLUME-LIST line ({n["other"]} other logs not judged, in {d})')
+    return 0
+
+
+def selftest():
+    a = 'limine\ntestwords: the kernel lock\'s ledger (a test kernel): /proc/pax-klock\n'
+    cases = [
+        ('armed, clean', a + ARMED + '\nhalt\n', 'ok'),
+        ('armed, a rank violation', a + ARMED + '\ntestwords: LOCK-RANK cpu 1 took net (rank 15) holding fs (rank 17)\n',
+         'bad'),
+        ('armed, a volume-list miss', a + ARMED + '\ntestwords: VOLUME-LIST tree.release entered on a memory-tree inode '
+         'outside the fs hold\n', 'bad'),
+        ('a test build not armed', a + 'halt\n', 'bad'),
+        ('a test build, carriage returns', (a + ARMED + '\nhalt\n').replace('\n', '\r\n'), 'ok'),
+        ('the line quoted, not printed by the kernel', a + 'echo ' + ARMED + '\n', 'bad'),
+        ('a Linux boot', 'Linux version 6.12\nreboot: Power down\n', 'other'),
+        ('a shipped kernel', 'limine\npax: kmain_console\nhalt\n', 'other'),
+        ('empty', '', 'other'),
+    ]
+    bad = 0
+    for name, text, want in cases:
+        got, why = judge(text)
+        ok = got == want
+        bad += not ok
+        print(f'{"PASS" if ok else "FAIL"} RANK-LOGS-SELFTEST {name}: {got} ({why}){"" if ok else ", wanted " + want}')
+    print(f'rank-logs-selftest: {len(cases) - bad} of {len(cases)} as wanted')
+    return 1 if bad else 0
+
+
+def main(argv):
+    if argv == ['--selftest']:
+        return selftest()
+    if len(argv) != 1 or argv[0].startswith('-'):
+        print('usage: tools/rank-logs DIR | --selftest', file=sys.stderr)
+        return 2
+    return run(argv[0])
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
