@@ -335,9 +335,9 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
     if boot == "big":
         w = first(obs, f"wbig /mnt/big-ind {BIG_MIB}")
         named = [l for l in text if l.startswith("block: no buffer to be had: ")]
-        ok = (w["rc"], w["errno"]) == (-1, EIO) and w.get("bytes") == "-1" and len(named) >= 1
+        ok = (w["rc"], w["errno"]) == (-1, EIO) and w.get("bytes") == "-1" and "at" not in w and len(named) >= 1
         r("166", ok, f"one write of {BIG_MIB} MiB into an indirect file: rc={w['rc']} errno={w['errno']} "
-          f"bytes={w.get('bytes')}, said {named[:1]} (want -EIO from the call itself and the cache's line, pax#166 "
+          f"bytes={w.get('bytes')} at={w.get('at', 'write')}, said {named[:1]} (want -EIO from the call itself and the cache's line, pax#166 "
           f"as today)")
         print(f"NOTE XW-166-fsck {tag}: {fsck} (not gated: what #166 leaves is its own issue)")
         return r.failed
