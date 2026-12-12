@@ -17,11 +17,14 @@
 #                     entry: `lockled.mm_tried(round, w, h)`, `let tw = lockled.now()`, `lockled.mm_offwait(tw,
 #                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`; stage 3a.3's
 #                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
-#                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`), and every
+#                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`; the panic-naming
+#                     hook: `if spun == 0 { lockled.spin_on(lock|w) }`, `testwords.bound_line(i, now - t0)`, and its
+#                     plant's `let bva = testwords.bound_force(timer.ticks())`, `if bva != 0 { tlb.page(0, bva) }`), and every
 #                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
-#                     no other path, and a kernel change under one of its hunks is red here before any build.
+#                     no other path (but the plant's one shootdown, which `bound_force` asks only under
+#                     `pax.boundtest`), and a kernel change under one of its hunks is red here before any build.
 #   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
 #                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
 #                     (`frameaudit`, `pax-frames`, `PAXFRAMES`): the shipped kernel is built from them as they are.
@@ -95,6 +98,13 @@ FORMS = [
     r'if e == PAXFRAMES \{ return ("pax-frames"|G_PAXFRAMES) \}( //.*)?',
     r'\} else if g == G_PAXFRAMES \{',
     r'n = frameaudit\.text\(base\)( //.*)?',
+    # the panic-naming hook: each spin's word at its first failed look (kernel/sync's `acquire`, kernel/tlb's `lock`),
+    # the line just before the bound's panic (kernel/tlb's `request`: the target, the wait), and its plant's one
+    # kernel-half shootdown from CPU 0's tick (`bound_force` returns 0 without `pax.boundtest`)
+    r'if spun == 0 \{ lockled\.spin_on\((lock|w)\) \}',
+    r'testwords\.bound_line\(i, now - t0\)( //.*)?',
+    r'let bva = testwords\.bound_force\(timer\.ticks\(\)\)( //.*)?',
+    r'if bva != 0 \{ tlb\.page\(0, bva\) \}',
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
 
@@ -551,6 +561,39 @@ def selftest():
         run('the wait\'s restart gap takes a word: red', TB, {**TH, 'kernel/sched/sched.lu': GAP_R.replace(
             '            lockled.gap_restart()\n', '            lockled.gap_restart()\n            tlb.lock(w)\n')}, False,
             True, says=r"not of the ledger's forms")
+        # the panic-naming hook: the spin word, the bound's line and the plant's shootdown
+        SPINW = HOOKED['kernel/tlb/tlb.lu'].replace('            spun += 1\n', '            if spun == 0 { lockled.spin_on(w) }\n            spun += 1\n')
+        run('the tlb spin names its word at the first failed look: green', BASE, {**HOOKED, 'kernel/tlb/tlb.lu': SPINW}, True, True)
+        run('the tlb spin names a constant word: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu': SPINW.replace('spin_on(w)', 'spin_on(8)')},
+            False, True, says=r"not of the ledger's forms")
+        run('the tlb spin names its word at every look: red', BASE, {**HOOKED, 'kernel/tlb/tlb.lu': SPINW.replace(
+            'if spun == 0 { lockled.spin_on(w) }', 'lockled.spin_on(w)')}, False, True, says=r"not of the ledger's forms")
+        REQ_B = ('\nfn request(op: u64) {\n    while waiting {\n        if klock_holder(i) {\n            until = now + TSC_BOUND\n'
+                 '        } else if now > until {\n            panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)\n'
+                 '        }\n        answer()\n    }\n}\n')
+        REQ_H = REQ_B.replace('        } else if now > until {\n', '        } else if now > until {\n            testwords.bound_line(i, now - t0)\n')
+        RB, RH = {**BASE, 'kernel/tlb/tlb.lu': BASE['kernel/tlb/tlb.lu'] + REQ_B}, {**HOOKED, 'kernel/tlb/tlb.lu': HOOKED['kernel/tlb/tlb.lu'] + REQ_H}
+        run('the bound\'s line before its panic: green', RB, RH, True, True)
+        run('the bound\'s line takes the shoot word: red', RB, {**RH, 'kernel/tlb/tlb.lu': RH['kernel/tlb/tlb.lu'].replace(
+            '            testwords.bound_line(i, now - t0)\n', '            testwords.bound_line(i, now - t0)\n            lock(sync.shoot())\n')},
+            False, True, says=r"not of the ledger's forms")
+        run('the bound\'s line names a constant target: red', RB, {**RH, 'kernel/tlb/tlb.lu': RH['kernel/tlb/tlb.lu'].replace(
+            'bound_line(i, now - t0)', 'bound_line(1, now - t0)')}, False, True, says=r"not of the ledger's forms")
+        run('the bound\'s line replaces its panic: red', RB, {**RH, 'kernel/tlb/tlb.lu': RH['kernel/tlb/tlb.lu'].replace(
+            '            panic.fail("cpus: a processor did not answer a shootdown in 1 s, cpu ", i)\n', '')}, False, True,
+            says=r'a removed line not given back')
+        TICK_B = '\nfn tick() {\n    timer.tick()\n    testwords.tick(timer.ticks())\n    smp.report_stops()\n}\n'
+        TICK_H = TICK_B.replace('    smp.report_stops()\n', '    let bva = testwords.bound_force(timer.ticks())\n    if bva != 0 { tlb.page(0, bva) }\n'
+                                '    smp.report_stops()\n')
+        IB = {**BASE, 'kernel/interrupts/interrupts.lu': BASE['kernel/interrupts/interrupts.lu'] + TICK_B}
+        IH = {**HOOKED, 'kernel/interrupts/interrupts.lu': HOOKED['kernel/interrupts/interrupts.lu'] + TICK_H}
+        run('the plant\'s shootdown from the tick: green', IB, IH, True, True)
+        run('the plant\'s shootdown of a constant page: red', IB, {**IH, 'kernel/interrupts/interrupts.lu': IH[
+            'kernel/interrupts/interrupts.lu'].replace('tlb.page(0, bva)', 'tlb.page(0, 0xffff800000000000)')}, False, True,
+            says=r"not of the ledger's forms")
+        run('the plant\'s shootdown unconditional: red', IB, {**IH, 'kernel/interrupts/interrupts.lu': IH[
+            'kernel/interrupts/interrupts.lu'].replace('    if bva != 0 { tlb.page(0, bva) }\n', '    tlb.page(0, bva)\n')}, False, True,
+            says=r"not of the ledger's forms")
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
