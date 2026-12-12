@@ -27,7 +27,10 @@ SOURCE_DATE_EPOCH fixed. XW has a journal and, made by pinned debugfs with the
 extent feature cleared and then set again, old indirect files and a directory
 (pre/); XN is XW's profile without a journal; XE is small, for ENOSPC; XR is a
 root (`-d` from a tree holding the probe and its plan); XB is a sparse 4 GiB
-volume with one old indirect file (XW-166); XC is fresh, for the cut.
+volume with one old indirect file (XW-166); XC is fresh, for the cut; XD is
+small, with /xdir an extent-mapped directory made by pinned debugfs whose one
+block a 20th long name would outgrow (XW-xdir: PAX does not grow a directory
+another system made extent-mapped, and says so by name with -ENOSPC).
 
 Row lines are `PASS|FAIL XW-<row> <tag>: ...`. Exit 0 when every row held.
 """
@@ -55,6 +58,9 @@ PROFILE = ["-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O",
            "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,^orphan_file"]
 UUID = "6d5c4b3a-2918-4f7e-8d9c-0b1a2c3d4e5f"
 SLOW = "t" * 200  # a slow link: past the inode's 60 bytes
+# XD's /xdir (pinned debugfs, the extent feature on: an extent-mapped directory another system made): 19 names of
+# 200 bytes fill its one block but 120 bytes; a short name fits there, a 20th long one needs a second block.
+XDIR_NAMES = [f"{k:02d}" + "n" * 198 for k in range(20)]
 OLD_IND = bytes((i * 13 + 5) % 251 + 1 for i in range(3 * BS))  # pre/old-ind: three blocks, indirect
 OLD_EXT = b"made extent-mapped by debugfs\n"
 
@@ -128,6 +134,10 @@ def plan(boot):
                 "unlink /mnt/fill", "wtext /mnt/after yes", "file /mnt/after", "umount /mnt"]
     if boot == "root":
         return ["mounts root", "wtext /rootw hello", "file /rootw"]
+    if boot == "xdir":
+        return ["mount /dev/vda /mnt ext4 rw", "mounts xdir", "wtext /mnt/xdir/s yes",
+                f"wtext /mnt/xdir/{XDIR_NAMES[19]} no", "list /mnt/xdir", "wtext /mnt/after yes", "file /mnt/after",
+                "umount /mnt"]
     if boot == "big":
         return ["mount /dev/vda /mnt ext4 rw", "mounts big", f"wbig /mnt/big-ind {BIG_MIB}", "umount /mnt"]
     if boot == "cut":  # booted under gdb by xw-cut.py; the monitor quits at the split, so no umount is reached
@@ -143,7 +153,8 @@ def cmdline(boot):
     return "root=/dev/vda rootfstype=ext4 rw" if boot == "root" else ""
 
 
-BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img")]
+BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img"),
+         ("xdir", "XD.img")]
 # The cut (xw-cut.py, not a BOOTS boot): XC.img, booted with `cut` under gdb, then with `resume`.
 FIXTURES = [img for _b, img in BOOTS] + ["XC.img"]
 
@@ -187,6 +198,12 @@ def stat_flags(t, image, rel):
     return int(m[1], 16) if m else None
 
 
+def dir_size(t, image, rel):
+    _rc, out = t.debugfs(image, [f"stat /{rel}"])
+    m = re.search(r"Size: (\d+)", out)
+    return int(m[1]) if m else None
+
+
 def cat(t, image, rel):
     dump = t.work / "dump.bin"
     dump.unlink(missing_ok=True)
@@ -218,6 +235,9 @@ def fixture(e2fs, work, probe):
         t.mkfs(work / "XB.img", "4G", "xw-B")
         t.debugfs(work / "XB.img", ["feature -extent", f"write {work}/gone big-ind", "feature extent"], write=True)
         t.mkfs(work / "XC.img", "64M", "xw-C")
+        t.mkfs(work / "XD.img", "16M", "xw-D", "-J", "size=4")
+        t.debugfs(work / "XD.img", ["mkdir xdir", "cd xdir"] + [f"write {work}/gone {n}" for n in XDIR_NAMES[:19]],
+                  write=True)
     except RuntimeError as e:
         print(f"FAIL XW-fixture: {e}")
         return 1
@@ -236,6 +256,10 @@ def fixture(e2fs, work, probe):
     bf = stat_flags(t, work / "XB.img", "big-ind")
     ok &= bf is not None and not bf & EXTENTS_FL
     print(f"{'PASS' if bf is not None and not bf & EXTENTS_FL else 'FAIL'} XW-fixture-big: big-ind indirect, flags {bf}")
+    xf, xs = stat_flags(t, work / "XD.img", "xdir"), dir_size(t, work / "XD.img", "xdir")
+    good = xf is not None and bool(xf & EXTENTS_FL) and xs == 4096
+    ok &= good
+    print(f"{'PASS' if good else 'FAIL'} XW-fixture-xdir: xdir extent-mapped, one block: flags {xf}, size {xs}")
     free = free_ranges(t, work / "XC.img")
     ok &= bool(free)
     print(f"{'PASS' if free else 'FAIL'} XW-fixture-cut: XC's free blocks {free}")
@@ -348,6 +372,18 @@ def judge(boot, work, serial, image, tag, e2fs, linux):
           f"bytes={w.get('bytes')} at={w.get('at', 'write')}, said {named[:1]} (want -EIO from the call itself and the cache's line, pax#166 "
           f"as today)")
         print(f"NOTE XW-166-fsck {tag}: {fsck} (not gated: what #166 leaves is its own issue)")
+        return r.failed
+    if boot == "xdir":
+        short, grow = first(obs, "wtext /mnt/xdir/s yes"), first(obs, f"wtext /mnt/xdir/{XDIR_NAMES[19]} no")
+        said = [l for l in text if re.match(r"^ext2: vda: directory \d+ is extent-mapped: growing it is not served", l)]
+        ls, after = first(obs, "list /mnt/xdir"), first(obs, "file /mnt/after")
+        xf, xs = stat_flags(t, image, "xdir"), dir_size(t, image, "xdir")
+        ok = (short["rc"] == 0 and (grow["rc"], grow["errno"]) == (-1, ENOSPC) and len(said) >= 1 and ls["rc"] == 0
+              and bytes_ok(after, b"yes\n") and xf is not None and bool(xf & EXTENTS_FL) and xs == 4096
+              and cat(t, image, "xdir/s") == b"yes\n" and rc == 0)
+        r("xdir", ok, f"a short name in its block rc={short['rc']}/{short['errno']}, a name that needs a second block "
+          f"rc={grow['rc']}/{grow['errno']} (want ENOSPC), said {said[:1]}, xdir flags {xf} size {xs} (want one "
+          f"block, still extent-mapped), /after rc={after['rc']}, {fsck}")
         return r.failed
     if boot == "enospc":
         w = first(obs, "wblocks /mnt/fill 4000 9")
