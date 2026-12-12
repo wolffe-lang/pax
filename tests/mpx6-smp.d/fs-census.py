@@ -400,6 +400,8 @@ def clause_d(fns, found, table):
 
 
 HOLD_TAKE, HOLD_GIVE = 'fsword.take()', 'fsword.give('
+# a memory-only hold: taken unless the call's inode is a volume's; its function must be on KIND_EXEMPT's `volume`
+HOLD_TAKE_IF = 'fsword.take_if('
 
 
 def holds_of(body):
@@ -412,7 +414,7 @@ def holds_of(body):
             continue
         if on:
             inside.add(n)
-        if HOLD_TAKE in c:
+        if HOLD_TAKE in c or HOLD_TAKE_IF in c:
             on = True
     return inside
 
@@ -463,6 +465,10 @@ def clause_e(fns, found, table, lines, writes=None):
             if f not in fns:
                 misses.append(f'kind {kind}: {f[0]}.{f[1]} is no function')
             exempt.add(f)
+    vol = KIND_EXEMPT.get('volume', (set(), ''))[0]
+    for k in sorted(fns):
+        if k not in vol and any(HOLD_TAKE_IF in c for _n, c in fns[k][2][1:]):
+            misses.append(f'{k[0]}.{k[1]}: a memory-only hold (fsword.take_if) not on the volume list')
     for key in sorted(found):
         guard = table.get(key, ('', 'klock'))[1]
         if guard not in ('fs', 'fsw'):
