@@ -22,6 +22,30 @@ ROWS = ('FR-clean-profile', 'FR-super-magic', 'FR-super-geometry',
         'FR-duplicate-name', 'FR-link-count', 'FR-dirty-state',
         'FR-journal-pending', 'FR-unsupported', 'FR-unchanged', 'FR-verdict-set')
 EPOCH = '1700000000'
+EXPECTED = {
+    'FR-clean-profile': {'clean-ext2-1024', 'clean-ext2-2048', 'clean-ext2-4096', 'clean-ext3'},
+    'FR-super-magic': {'invalid-primary-magic'},
+    'FR-super-geometry': {'zero-bpg', 'zero-ipg', 'inode-size', 'inode-count', 'truncated-image'},
+    'FR-gdt-overlap': {'bitmap-overlap', 'table-outside-group'},
+    'FR-block-bitmap': {'block-bit-cleared', 'block-bit-set'},
+    'FR-inode-bitmap': {'inode-bit-cleared', 'inode-bit-set'},
+    'FR-directory': {'bad-directory-record', 'bad-directory-inode', 'bad-directory-type',
+                     'directory-size', 'wrong-dotdot'},
+    'FR-duplicate-name': {'duplicate-name-valid-targets'},
+    'FR-link-count': {'link-count'},
+    'FR-dirty-state': {'dirty-policy-refuses-oracle-home-clean', 'error-policy-refuses-oracle-home-clean'},
+    'FR-journal-pending': {'pending-empty-policy-refuses-oracle-unreplayed-home-clean',
+                           'pending-committed-policy-refuses-oracle-unreplayed-home-clean'},
+    'FR-unsupported': {'unsupported-feature', 'pending-orphan-chain', 'indexed-directory', 'external-attributes'},
+}
+
+
+def manifest_ok(generated, results, selected):
+    groups = {row: {c['name'] for c in generated if c['row'] == row} for row in EXPECTED}
+    return (groups == EXPECTED and len(generated) == sum(map(len, EXPECTED.values()))
+            and len(results) == len(selected)
+            and {r['name'] for r in results} == {c['name'] for c in selected}
+            and len({r['name'] for r in results}) == len(results))
 
 
 def run(argv):
@@ -200,9 +224,7 @@ def main():
         if row == 'FR-unchanged':
             okay = bool(results) and all(r['unchanged'] for r in results)
         elif row == 'FR-verdict-set':
-            okay = (len(results) == len(selected) and len({r['name'] for r in results}) == len(selected)
-                    and all(any(c['row'] == row for c in generated)
-                            for row in ROWS if row not in ('FR-unchanged', 'FR-verdict-set')))
+            okay = manifest_ok(generated, results, selected)
         else:
             family = [r for r in results if r['row'] == row]
             okay = bool(family) and all(r['pass_'] for r in family)
