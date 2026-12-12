@@ -539,6 +539,7 @@ pub fn release(i: u64) {
 
 /// `release`'s body, under the fs word.
 fn release_fs(i: u64) {
+    fsword.volume_entry("tree.release", !on_volume(i))
     let r = ig(i, I_REFS)
     if r > 0 {
         ip(i, I_REFS, r - 1)
@@ -608,6 +609,7 @@ pub fn time(i: u64, which: int) -> u64 {
 
 /// `time`'s body, under the fs word.
 fn time_fs(i: u64, which: int) -> u64 {
+    fsword.volume_entry("tree.time", !on_volume(i))
     if on_volume(i) {
         return volume.time(vol(i), vino(i), which)
     }
@@ -703,6 +705,7 @@ pub fn touch_read(i: u64) {
 
 /// `touch_read`'s body, under the fs word.
 fn touch_read_fs(i: u64) {
+    fsword.volume_entry("tree.touch_read", !on_volume(i))
     if on_volume(i) {
         let v = vol(i)
         let n = vino(i)
@@ -967,6 +970,7 @@ pub fn page(i: u64, pg: u64) -> u64 {
 
 /// `page`'s body, under the fs word.
 fn page_fs(i: u64, pg: u64) -> u64 {
+    fsword.volume_entry("tree.page", !on_volume(i))
     if pg >= PTRS * PTRS {
         return 0
     }
@@ -1070,6 +1074,7 @@ pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
 
 /// `write`'s body, under the fs word.
 fn write_fs(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
+    fsword.volume_entry("tree.write", !on_volume(i))
     if n == 0 {
         return 0
     }
@@ -1116,6 +1121,7 @@ pub fn truncate(i: u64, size: u64) -> u64 {
 
 /// `truncate`'s body, under the fs word.
 fn truncate_fs(i: u64, size: u64) -> u64 {
+    fsword.volume_entry("tree.truncate", !on_volume(i))
     if on_volume(i) {
         return vtruncate(i, size)
     }
@@ -1149,6 +1155,7 @@ pub fn punch(i: u64, off: u64, len: u64) -> u64 {
 
 /// `punch`'s body, under the fs word.
 fn punch_fs(i: u64, off: u64, len: u64) -> u64 {
+    fsword.volume_entry("tree.punch", !on_volume(i))
     let size = bytes(i)
     if on_volume(i) && off < size {
         let end = if len < size - off { off + len } else { size }
@@ -1410,6 +1417,7 @@ pub fn create(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64
 
 /// `create`'s body, under the fs word.
 fn create_fs(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    fsword.volume_entry("tree.create", !on_volume(d))
     make(d, name, len, S_IFREG | (perm & 0xfff), uid, gid)
 }
 
@@ -1455,6 +1463,7 @@ pub fn mksock(d: u64, name: u64, len: u64, perm: u64, sock: u64, uid: u64, gid: 
 
 /// `mksock`'s body, under the fs word.
 fn mksock_fs(d: u64, name: u64, len: u64, perm: u64, sock: u64, uid: u64, gid: u64) -> u64 {
+    fsword.volume_entry("tree.mksock", !on_volume(d))
     let i = make(d, name, len, S_IFSOCK | (perm & 0xfff), uid, gid)
     if failed(i) {
         return i
@@ -1481,6 +1490,7 @@ pub fn mkfifo(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64
 
 /// `mkfifo`'s body, under the fs word.
 fn mkfifo_fs(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    fsword.volume_entry("tree.mkfifo", !on_volume(d))
     make(d, name, len, S_IFIFO | (perm & 0xfff), uid, gid)
 }
 
@@ -1581,6 +1591,7 @@ pub fn symlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gi
 
 /// `symlink`'s body, under the fs word.
 fn symlink_fs(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: u64) -> u64 {
+    fsword.volume_entry("tree.symlink", !on_volume(d))
     if on_volume(d) {
         return vsymlink(d, name, len, target, tlen, uid, gid)
     }
@@ -1634,6 +1645,7 @@ pub fn link(d: u64, name: u64, len: u64, i: u64) -> u64 {
 
 /// `link`'s body, under the fs word.
 fn link_fs(d: u64, name: u64, len: u64, i: u64) -> u64 {
+    fsword.volume_entry("tree.link", !on_volume(d))
     if store(d) != store(i) {
         return neg(EXDEV) // px63: a name on another store
     }
@@ -1663,6 +1675,7 @@ pub fn set_mode(i: u64, perm: u64) {
 
 /// `set_mode`'s body, under the fs word.
 fn set_mode_fs(i: u64, perm: u64) {
+    fsword.volume_entry("tree.set_mode", !on_volume(i))
     ip(i, I_MODE, (ig(i, I_MODE) & S_IFMT) | (perm & 0xfff))
     if on_volume(i) {
         vmode(i)
@@ -1690,6 +1703,7 @@ pub fn chown(i: u64, uid: u64, gid: u64, outside: bool) {
 
 /// `chown`'s body, under the fs word.
 fn chown_fs(i: u64, uid: u64, gid: u64, outside: bool) {
+    fsword.volume_entry("tree.chown", !on_volume(i))
     let (ou, og) = owner_of(i)
     let u = if uid & 0xffffffff == KEEP { ou } else { uid }
     let g = if gid & 0xffffffff == KEEP { og } else { gid }
@@ -1724,6 +1738,7 @@ pub fn set_times(i: u64, at: u64, mt: u64, which: u64) {
 
 /// `set_times`'s body, under the fs word.
 fn set_times_fs(i: u64, at: u64, mt: u64, which: u64) {
+    fsword.volume_entry("tree.set_times", !on_volume(i))
     if on_volume(i) {
         if volume.read_only(vol(i)) == 0 {
             volume.set_times(vol(i), vino(i), at, mt, now(), which)
@@ -1786,6 +1801,7 @@ pub fn mkdir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 
 
 /// `mkdir`'s body, under the fs word.
 fn mkdir_fs(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
+    fsword.volume_entry("tree.mkdir", !on_volume(d))
     if on_volume(d) {
         return vmkdir(d, name, len, perm, uid, gid)
     }
@@ -1844,6 +1860,7 @@ pub fn unlink(d: u64, name: u64, len: u64) -> u64 {
 
 /// `unlink`'s body, under the fs word.
 fn unlink_fs(d: u64, name: u64, len: u64) -> u64 {
+    fsword.volume_entry("tree.unlink", !on_volume(d))
     if on_volume(d) {
         return vunlink(d, name, len)
     }
@@ -1873,6 +1890,7 @@ pub fn rmdir(d: u64, name: u64, len: u64) -> u64 {
 
 /// `rmdir`'s body, under the fs word.
 fn rmdir_fs(d: u64, name: u64, len: u64) -> u64 {
+    fsword.volume_entry("tree.rmdir", !on_volume(d))
     if on_volume(d) {
         return vrmdir(d, name, len)
     }
@@ -1921,6 +1939,7 @@ pub fn rename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
 
 /// `rename`'s body, under the fs word.
 fn rename_fs(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
+    fsword.volume_entry("tree.rename", !(on_volume(od) && on_volume(nd)))
     if store(od) != store(nd) {
         return neg(EXDEV) // px63
     }
@@ -2223,6 +2242,7 @@ fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
     put_st(S_VLIVE, st(S_VLIVE) + 1)
     ip(i, I_NLINK, volume.nlink(v, ino))
     put_side(i, ino | ((v + 1) << SD_VOL_SHIFT) | (rd(b) << SD_NEXT_SHIFT))
+    fsword.volume_entry("tree.vrec", !on_volume(i))
     wr(b, i + 1)
     stamp(i)
     if m & S_IFMT == S_IFDIR && ino != volume.ROOT_INO {
@@ -2256,6 +2276,7 @@ fn unhash(i: u64) {
 /// shared mapping's pages written first, its frames freed, a
 /// directory's parent let go.
 fn vdrop(i: u64) {
+    fsword.volume_entry("tree.vdrop", !on_volume(i))
     writeback(i)
     cut(i, 0)
     unhash(i)
@@ -2870,6 +2891,7 @@ fn vroot_new(v: u64) -> u64 {
     let b = bucket(v, volume.ROOT_INO)
     ip(r, I_NLINK, volume.nlink(v, volume.ROOT_INO))
     put_side(r, volume.ROOT_INO | ((v + 1) << SD_VOL_SHIFT) | (rd(b) << SD_NEXT_SHIFT))
+    fsword.volume_entry("tree.vroot_new", !on_volume(r))
     wr(b, r + 1)
     r
 }
@@ -2938,6 +2960,7 @@ pub fn mount_as(point: u64, dev: u64, ro: bool, how: u64, kind: u64) -> u64 {
         let _u = volume.unmount(v, now_s())
         return neg(ENOMEM)
     }
+    fsword.volume_entry("tree.mount_as", !on_volume(r))
     attach(m, point, r, v, dev, how)
 }
 
@@ -2969,6 +2992,7 @@ pub fn mount_root_as(dev: u64, ro: bool, how: u64, kind: u64) -> u64 {
         let _u = volume.unmount(v, now_s())
         return neg(ENOMEM)
     }
+    fsword.volume_entry("tree.mount_root_as", !on_volume(r))
     let k = attach(m, ROOT, r, v, dev, how | MH_ROOT)
     put_st(S_ROOTM, k + 1)
     k
@@ -3140,6 +3164,7 @@ pub fn unmount(m: u64) -> u64 {
 
 /// `unmount`'s body, under the fs word.
 fn unmount_fs(m: u64) -> u64 {
+    fsword.volume_entry("tree.unmount", mw(m, M_VOL) == NONE)
     if !in_use(m) {
         return neg(EINVAL)
     }
