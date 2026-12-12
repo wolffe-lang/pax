@@ -413,7 +413,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES',
-        'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED']
+        'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
+        'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -421,7 +422,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1758,6 +1759,43 @@ elif a.kind == 'execspace':
             not_asked([row], 'one processor: no concurrent builder or island-death claim')
         else:
             say(row, why, ['raw exec snapshots, file-selected immutable signatures and exact private page lifetimes'])
+elif a.kind == 'pickdeaf':
+    # pax#767: one private anonymous mmap whose placement search must answer a shootdown from another processor while it
+    # walks. The test kernel's `pax.pickshoot=MS` asks one MS ms into the call; the answer must come within one page's
+    # work (a cycle count, 1e7 under KVM, 2e8 under TCG) and the call end -ENOMEM (the guest's memory cannot back the
+    # size). Before the fix the walk answers nothing: the requester's bound passes and the kernel panics. The kind runs
+    # alone in its boot, the panic or the probe's end ends it (`halt`, or `PANIC`), the boot's bound behind it.
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    row, other = ('MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG') if KVM else ('MEM-PICK-ANSWER-TCG', 'MEM-PICK-ANSWER')
+    cap = 10_000_000 if KVM else 200_000_000
+    why, info = [], []
+    word = re.search(r'^testwords: pax\.pickshoot=(\d+) \(a test kernel\)', text, re.M)
+    shot = re.findall(r'^testwords: pickshoot: cpu (\d+) sys:9 off the lock, mm held, seen (\d+) ms; answered after (\d+) cycles$', text, re.M)
+    call = re.search(r'^SMP-PICKDEAF size (\d+) mmap-us (\d+) ret (-?\d+)$', text, re.M)
+    panics = [m[0] for m in BAD.finditer(text)]
+    if not word:
+        why.append('no `testwords: pax.pickshoot=MS (a test kernel)` line: the word did not act (unforced)')
+    if panics:
+        why.append(f'the kernel said: {panics[0][:300]}')
+    if not shot:
+        why.append('no `testwords: pickshoot:` line: the shootdown was not answered')
+    elif len(shot) > 1:
+        why.append(f'{len(shot)} pickshoot lines, want one')
+    else:
+        c = int(shot[0][2])
+        info.append(f'cpu {shot[0][0]} answered after {c} cycles (at most {cap}), seen {shot[0][1]} ms into the call')
+        if c > cap:
+            why.append(f'the shootdown waited {c} cycles, more than {cap}: the walk answered late')
+    if not call:
+        why.append('no `SMP-PICKDEAF` line: the call did not come back')
+    else:
+        info.append(f'size {call[1]} bytes, mmap-us {call[2]}, ret {call[3]}')
+        if int(call[3]) != -12:
+            why.append(f'ret {call[3]}, want -12 (ENOMEM: the guest cannot back {call[1]} bytes)')
+    if a.halted == 0:
+        why.append('guest boot exceeded its bound')
+    say(row, why, info)
+    not_asked([other], f'{"KVM" if not KVM else "TCG"} judges the other form of this row; this boot is {accel() or "no accelerator said"}')
 elif a.kind == 'vforkexec':
     # pax#631: a vfork child's exec beside a sibling of its parent that takes the space's mm word. An exec that took the
     # parent's word (the space it ran in) and gave back its own area's left the parent's held by the exec's processor:
@@ -3395,7 +3433,7 @@ elif heap_reads:
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
-                                'wake'):
+                                'wake', 'pickdeaf'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
