@@ -38,8 +38,8 @@ TABLE = 'notes/fs-census.tsv'
 SCOPE = ('tree', 'files', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
          'usb_storage', 'virtio', 'scratch')
 GUARDS = ('klock', 'call', 'cpu', 'fs', 'fsw')
-# a writer accessor (the rest read): put_… in every family, tree's `ip`, and the bumps
-WRITE_ACCS = ('ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
+# a writer accessor (the rest read): put and put_… in every family, tree's `ip`, and the bumps
+WRITE_ACCS = ('put', 'ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
 # (e): the kinds no door serves, each with the functions whose touches are only that kind's records (kept under the
 # kernel lock alone, no fs hold) and one line of reason. A kind the door serves is never on the list.
 DOOR_KINDS = ('K_FILE', 'K_DIR', 'memory')
