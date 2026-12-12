@@ -59,6 +59,7 @@ const DA: u64 = 0
 const DB: u64 = 1
 const DC: u64 = 2
 const DD: u64 = 3
+const DF: u64 = 4 // X2b: wxF, WX-shared's boot alone (its geometry in the fifth slot)
 
 fn neg(e: u64) -> u64 {
     0xffffffffffffffff - e + 1
@@ -1310,6 +1311,44 @@ fn ww_mode(cx: u64, d: u64) {
     log.end()
 }
 
+/// WX-shared (X2b, the shared profile's condition): on disk wxF alone, mounted read-write (so its journal
+/// serves the shared profile, never `wx_open`), a metadata change outside an operation joins the running
+/// transaction, and one inside an open operation (a block outside its plan, through `meta`) aborts the
+/// journal, as the strict profile's does.
+fn shared_mode(cx: u64, d: u64) {
+    let v = ext2.mount_as(d, false, NOW, 4)
+    if v >= ext2.VOLS { panic.fail("wx: wxF did not mount", v) }
+    learn(cx, DF, d, v)
+    let t = itable(cx, DF, 0)
+    let ro = ext2.read_only(v)
+    let a1 = block.get(d, t + 1, BS)
+    if a1 != 0 {
+        w8(a1 + 2048, r8(a1 + 2048))
+    }
+    let outside = journal.meta(v, t + 1)
+    let fo = journal.failed(v)
+    ad_reset(cx, v)
+    let k = ad_key(cx, v, t, 5, false)
+    let tok = ad_admit(cx, v)
+    let open = journal.x_open(v)
+    let a2 = block.get(d, t + 2, BS)
+    if a2 != 0 {
+        w8(a2 + 2048, r8(a2 + 2048))
+    }
+    let inside = journal.meta(v, t + 2)
+    row("shared")
+    kv("ro", ro)
+    kb("got", a1 != 0 && a2 != 0)
+    kv("outside", outside)
+    kb("failed_outside", fo)
+    kv("key", k)
+    kv("admit", tok)
+    kb("open", open)
+    kv("inside", inside)
+    kb("failed_inside", journal.failed(v))
+    log.end()
+}
+
 /// The disk whose label begins `pre` (three bytes), or NA.
 fn labelled(pre: u64) -> u64 {
     var k: u64 = 0
@@ -1350,6 +1389,13 @@ export fn kmain() {
     let dw = labelled(0x577877)
     if dw != NA {
         cut_mode(cx, dw, label(dw) >> 24)
+        log.line("WX DONE")
+        panic.halt()
+    }
+    // X2b: the shared profile's disk (wxF) makes this boot WX-shared's alone.
+    let df = labelled(0x467877)
+    if df != NA {
+        shared_mode(cx, df)
         log.line("WX DONE")
         panic.halt()
     }
