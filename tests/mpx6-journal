@@ -7,7 +7,7 @@
 # guest booted with its root on an ext3 partition (tools/linux-root
 # --fstype ext3: the same probe as its init).
 #
-#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww]
+#   tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf]
 #                      [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # The programs, static and unmodified: user/elf/mounts.c (the probe:
@@ -97,6 +97,12 @@
 #       remounts and needed replay refuse an absent one before any write.
 #       Large-volume cuts run both before and after committed block reuse.
 #       Plain ext2 keeps its existing no-flush answers with an explicit warning.
+#       XF (X2b): an extent split on an ext4 volume with a journal fails
+#       closed when its descriptor write or its commit barrier fails
+#       (XF-split-control measures both on a healthy split), e2fsck -fy's
+#       copy keeping the committed runs, and nothing but data reaching a
+#       block free in the fixture before the barrier; in J11, or alone
+#       with --only xf (kmain_console per tier, fail-closed.py --only split).
 #
 #   WX  W1's reservation rows (notes/w1-reservation.md): wx.py boots
 #       kmain_journal_wx, a white-box test kernel, on four disks it makes
@@ -192,7 +198,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_JOURNAL_ROWS:-all} record=0
-usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-journal [--images DIR | --no-boot | --only build | --only linux --images DIR [--record] | --only jp | --only jr | --only xj | --only wx | --only wxr | --only ww | --only xf] [--rows pr|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -207,7 +213,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr or ww" ;; esac
+case $only in ''|build|linux|jp|jr|xj|wx|wxr|ww|xf) ;; *) die "--only takes build, linux, jp, jr, xj, wx, wxr, ww or xf" ;; esac
 case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need readelf python3
@@ -549,6 +555,48 @@ if [ "$only" = wx ] || [ "$only" = wxr ] || [ "$only" = ww ]; then
     set_name=$(printf '%s' "$only" | tr a-z A-Z)
     [ "$ran" -gt 0 ] || { say "FAIL: no $set_name boot ran"; exit 1; }
     [ "$fail" = 0 ] && say "mpx6-journal ($set_name): PASS" || say "mpx6-journal ($set_name): FAIL"
+    exit "$fail"
+fi
+
+if [ "$only" = xf ]; then
+    # X2b's split failure rows alone: kmain_console per tier, then fail-closed.py --only split per leg.
+    wolf=${PAX_WOLF:-wolf}
+    need "$wolf"
+    say "wolf: $("$wolf" --version | head -n 1)"
+    "$PAX_ROOT/tools/fetch-limine" || exit 2
+    mkdir -p "$PAX_BUILD" "$work"
+    for tier in $tiers; do
+        flag=(); [ "$tier" = release ] && flag=(--release)
+        mkdir -p "$work/$tier"
+        log=$work/$tier/kmain_console.build-kernel.log
+        if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
+            cat "$log" >&2
+            say "built $tier kmain_console: elf $(sha256_of "$elf")"
+        else
+            cat "$log" >&2
+            bad "XF $tier: kmain_console: tools/build-kernel"
+        fi
+    done
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            if [ "${PAX_REQUIRE_UEFI:-0}" = 1 ]; then
+                bad "uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1"
+            else
+                say "SKIP uefi: no OVMF firmware found on this host (set PAX_OVMF_CODE)"
+            fi
+            continue
+        fi
+        for tier in $tiers; do
+            [ -f "$work/$tier/kmain_console.elf" ] || continue
+            ran=$((ran + 1))
+            out=$PAX_BUILD/mpx6-journal-xf-$tier-$leg xrc=0
+            rm -rf "$out"
+            python3 -I "$D/fail-closed.py" --kernel "$work/$tier/kmain_console.elf" --firmware "$leg" --only split "$out" || xrc=$?
+            [ "$xrc" = 0 ] && say "PASS XF $tier $leg: the split failure rows" || bad "XF $tier $leg: fail-closed.py --only split exit $xrc (its rows above)"
+        done
+    done
+    [ "$ran" -gt 0 ] || { say "FAIL: no XF boot ran"; exit 1; }
+    [ "$fail" = 0 ] && say "mpx6-journal (XF): PASS" || say "mpx6-journal (XF): FAIL"
     exit "$fail"
 fi
 
