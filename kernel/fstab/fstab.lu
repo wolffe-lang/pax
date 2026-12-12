@@ -1284,7 +1284,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         return false
     }
     let t3 = is(ta, tl, "ext3") // px68
-    let t4 = is(ta, tl, "ext4") // the extent profile, read-only
+    let t4 = is(ta, tl, "ext4") // the extent profile (read-write only with its journal and 4 KiB blocks)
     let (d, named) = spec_device(fa, fl)
     // # Safety: scalar module vars, read at boot with IF clear.
     let later = unsafe { usb_later }
