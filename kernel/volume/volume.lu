@@ -312,8 +312,8 @@ pub fn touch(v: u64, ino: u64, which: u64, t: u64) {
 }
 
 /// kernel/ext2's `truncate`, as it is there.
-pub fn truncate(v: u64, ino: u64, n: u64) -> u64 {
-    ext2.truncate(v, ino, n)
+pub fn truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
+    ext2.truncate(v, ino, n, now)
 }
 
 /// kernel/ext2's `unmount`, as it is there.
