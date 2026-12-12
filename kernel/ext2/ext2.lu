@@ -4239,7 +4239,7 @@ fn xw_keep(p: u64, slot: u64, node: u64, n: u64, i: u64) {
     w32(at + 16, if xw_un(e) { 1 } else { 0 })
 }
 
-/// The path to logical block `f` of inode `ino` (a regular file with EXTENTS_FL) into the frame `p`:
+/// The path to logical block `f` of inode `ino` (a regular file or slow link with EXTENTS_FL) into `p`:
 /// each level's block, entries, eh_max and the entry taken (the last whose key is at most `f`, else
 /// the first); at the leaf, what `f` is and the entries beside it. Each node is checked whole before its
 /// child is read, as `xmap` checks it. 0; -EINVAL (no such file), -EUCLEAN (damage), -EIO (a read).
@@ -4248,7 +4248,9 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
     if a == 0 {
         return neg(EIO)
     }
-    if r16(a + I_MODE) & S_IFMT != S_IFREG || r32(a + I_FLAGS) & EXTENTS_FL == 0 {
+    // X2b: a slow link made on an extent volume is extent-mapped too (its one block, as a file's)
+    let kind = r16(a + I_MODE) & S_IFMT
+    if (kind != S_IFREG && kind != S_IFLNK) || r32(a + I_FLAGS) & EXTENTS_FL == 0 {
         return neg(EINVAL)
     }
     let first = vw(v, V_FIRST)
