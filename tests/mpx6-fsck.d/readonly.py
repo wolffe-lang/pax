@@ -2,7 +2,8 @@
 """Read-only checker qualification on suite-generated images, never a mounted root.
 
 mke2fs/e2fsck are executable oracles, not implementation sources. Every case
-keeps the raw oracle status. Policy differences name their reason explicitly.
+keeps the raw oracle status. Policy differences name their reason explicitly,
+and so does a check stricter than the oracle's -fn mode; both logs are kept.
 --row selects aggregate rows for an isolated plant, never silently skips one.
 """
 import argparse
@@ -31,7 +32,8 @@ EXPECTED = {
     'FR-inode-bitmap': {'inode-bit-cleared', 'inode-bit-set'},
     'FR-directory': {'bad-directory-record', 'bad-directory-inode', 'bad-directory-type',
                      'directory-size', 'wrong-dotdot'},
-    'FR-duplicate-name': {'duplicate-name-valid-targets', 'duplicate-name-across-blocks'},
+    'FR-duplicate-name': {'duplicate-name-valid-targets',
+                          'duplicate-name-across-blocks-stricter-check-oracle-fn-clean'},
     'FR-link-count': {'link-count'},
     'FR-dirty-state': {'dirty-policy-refuses-oracle-home-clean', 'error-policy-refuses-oracle-home-clean'},
     'FR-journal-pending': {'pending-empty-policy-refuses-oracle-unreplayed-home-clean',
@@ -84,17 +86,17 @@ def cases(work):
     base = (work / 'base.img').read_bytes()
     out = []
 
-    def add(row, name, raw, status, finding, oracle=None, policy=False):
+    def add(row, name, raw, status, finding, oracle=None, policy=False, stricter=False):
         path = work / (name + '.img')
         path.write_bytes(raw)
         out.append(dict(row=row, name=name, path=str(path), status=status,
-                        finding=finding, oracle=oracle, policy=policy,
+                        finding=finding, oracle=oracle, policy=policy, stricter=stricter,
                         sha256=hashlib.sha256(raw).hexdigest()))
 
-    def change(row, name, fn, status, finding, oracle=None, policy=False):
+    def change(row, name, fn, status, finding, oracle=None, policy=False, stricter=False):
         im = Image(base)
         fn(im)
-        add(row, name, bytes(im.b), status, finding, oracle, policy)
+        add(row, name, bytes(im.b), status, finding, oracle, policy, stricter)
 
     add('FR-clean-profile', 'clean-ext2-4096', base, 0, '0 findings', 0)
     def byte_names(im):
@@ -156,8 +158,10 @@ def cases(work):
         assert first // im.bs != last // im.bs, 'fixture must span directory blocks'
         im.put(last + 6, 4, 1)
         im.b[last + 8:last + 12] = b'beta'
-    change('FR-duplicate-name', 'duplicate-name-across-blocks', cross_block,
-           4, 'duplicate name', 4)
+    # e2fsck(8): only -D detects duplicate names in a directory, which it
+    # "normally does not enforce"; pinned -fn returns 0 here. PAX refuses.
+    change('FR-duplicate-name', 'duplicate-name-across-blocks-stricter-check-oracle-fn-clean',
+           cross_block, 4, 'duplicate name', 0, stricter=True)
     change('FR-dirty-state', 'dirty-policy-refuses-oracle-home-clean',
            lambda im: im.put(1082, 0, 2), 4, 'not clean', 0, True)
     change('FR-dirty-state', 'error-policy-refuses-oracle-home-clean',
@@ -227,11 +231,24 @@ def main():
                 why.append(f"oracle status {en.returncode}, expected {c['oracle']}")
             if c['policy'] and str(path) not in output:
                 why.append('state refusal must name the device/image')
+            enforced = None
+            if c['stricter']:
+                # -fn and -D are incompatible; the oracle's -D mode, on a
+                # disposable clone only, must find what its -fn accepts.
+                clone = a.work / (c['name'] + '.oracle-D.img')
+                shutil.copyfile(path, clone)
+                ed = run(['e2fsck', '-fyD', clone])
+                (a.work / (c['name'] + '.oracle-D.stdout.log')).write_bytes(ed.stdout)
+                (a.work / (c['name'] + '.oracle-D.stderr.log')).write_bytes(ed.stderr)
+                enforced = ed.returncode
+                if ed.returncode != 1 or b'non-unique filename' not in ed.stdout:
+                    why.append(f'oracle -fyD status {ed.returncode} does not confirm the duplicate')
             unchanged = before == stamp(path)
             results.append(dict(name=c['name'], row=c['row'], pass_=not why,
                                 errors=why, oracle_status=en.returncode,
                                 checker_status=wn.returncode, unchanged=unchanged,
-                                policy=c['policy'], output=output))
+                                policy=c['policy'], stricter=c['stricter'],
+                                oracle_enforced_status=enforced, output=output))
             print(('CASE_PASS ' if not why else 'CASE_FAIL ') + c['name'] + ': ' + '; '.join(why), flush=True)
         except Exception as e:
             results.append(dict(name=c['name'], row=c['row'], pass_=False,
