@@ -37,7 +37,13 @@ import pathlib, re, sys, tempfile
 TABLE = 'notes/fs-census.tsv'
 SCOPE = ('tree', 'files', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
          'usb_storage', 'virtio', 'scratch')
-GUARDS = ('klock', 'call', 'cpu', 'fs')
+GUARDS = ('klock', 'call', 'cpu', 'fs', 'fsw')
+# a writer accessor (the rest read): put_… in every family, tree's `ip`, and the bumps
+WRITE_ACCS = ('ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
+# (e): the kinds no door serves, each with the functions whose touches are only that kind's records (kept under the
+# kernel lock alone, no fs hold) and one line of reason. A kind the door serves is never on the list.
+DOOR_KINDS = ('K_FILE', 'K_DIR', 'memory')
+KIND_EXEMPT = {}
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
     'tree': [('state', {'st': 0, 'put_st': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2}, r'I_'),
@@ -150,16 +156,24 @@ def call_args(c, name):
     return out
 
 
-def items(fns, decl, lines=None):
+def writer(acc):
+    return acc.startswith('put_') or acc in WRITE_ACCS
+
+
+def items(fns, decl, lines=None, writes=None):
     # (module, kind, name) -> {(module, function), …} that touch it, for the modules in SCOPE; `lines`, when given,
-    # gets ((item, function) -> {the lines of the touches}) for clause (e)
+    # gets ((item, function) -> {the lines of the touches}) for clause (e); `writes` the same for the lines that
+    # write the item (a writer accessor, or an assignment to a var)
     found = {}
     lines = {} if lines is None else lines
+    writes = {} if writes is None else writes
 
-    def touch(key, f, n=None):
+    def touch(key, f, n=None, w=False):
         found.setdefault(key, set()).add(f)
         if n is not None:
             lines.setdefault((key, f), set()).add(n)
+            if w:
+                writes.setdefault((key, f), set()).add(n)
 
     for mod in SCOPE:
         d = decl.get(mod)
@@ -176,7 +190,8 @@ def items(fns, decl, lines=None):
             for _n2, c in body[1:]:
                 for v in d['vars']:
                     if re.search(r'\b' + v + r'\b', c):
-                        touch((mod, 'var', v), k, _n2)
+                        touch((mod, 'var', v), k, _n2,
+                              bool(re.search(r'\b' + v + r'\s*(\+|-|\||&|\^)?=(?!=)', c)))
                 for e in d['externs']:
                     if re.search(r'\b' + e + r'\b', c):
                         touch((mod, 'extern', e), k, _n2)
@@ -207,10 +222,10 @@ def items(fns, decl, lines=None):
                             if not cs and re.fullmatch(r'\s*\d+\s*', w):
                                 cs = ['#' + w.strip()]
                             for x in cs:
-                                touch((mod, fam, x), k, _n2)
+                                touch((mod, fam, x), k, _n2, writer(acc))
                 for fam, accs in WHOLE.get(mod, {}).items():
                     if any(call_args(c, a) for a in accs):
-                        touch((mod, fam, '*'), k, _n2)
+                        touch((mod, fam, '*'), k, _n2, any(call_args(c, a) for a in accs if writer(a)))
     return found
 
 
@@ -429,18 +444,33 @@ def covered(fns, sites):
     return cov
 
 
-def clause_e(fns, found, table, lines):
+def clause_e(fns, found, table, lines, writes=None):
     # (e): every item the table guards with `fs` is touched only inside an fs hold: on a line inside its own
     # function's hold, or in a function that runs only inside one (`covered`). Each miss names the item and one
     # path up the callers that call outside a hold.
+    # `fsw` items: the same for the lines that write them; reads may be under the kernel lock alone. A function on
+    # KIND_EXEMPT's list keeps its touches out of (e); the list names no kind the door serves and no missing function.
+    writes = {} if writes is None else writes
     sites = call_sites(fns)
     cov = covered(fns, sites)
     misses = []
+    exempt = set()
+    for kind, (fs_, _why) in sorted(KIND_EXEMPT.items()):
+        if kind in DOOR_KINDS:
+            misses.append(f'kind {kind}: a kind the door serves is never exempt')
+            continue
+        for f in sorted(fs_):
+            if f not in fns:
+                misses.append(f'kind {kind}: {f[0]}.{f[1]} is no function')
+            exempt.add(f)
     for key in sorted(found):
-        if table.get(key, ('', 'klock'))[1] != 'fs':
+        guard = table.get(key, ('', 'klock'))[1]
+        if guard not in ('fs', 'fsw'):
             continue
         for f in sorted(found[key]):
-            ls = lines.get((key, f), set())
+            ls = (lines if guard == 'fs' else writes).get((key, f), set())
+            if guard == 'fsw' and not ls or f in exempt:
+                continue
             if cov[f] or (ls and ls <= holds_of(fns[f][2])):
                 continue
             path, x, seen = [f'{f[0]}.{f[1]}'], f, {f}
@@ -452,20 +482,21 @@ def clause_e(fns, found, table, lines):
                 path.append(f'{nxt[0]}.{nxt[1]}')
                 seen.add(nxt)
                 x = nxt
-            misses.append(f'{table[key][0]} {" ".join(key)}: reached outside an fs hold: ' + ' <- '.join(path))
+            how = 'reached' if guard == 'fs' else 'written'
+            misses.append(f'{table[key][0]} {" ".join(key)}: {how} outside an fs hold: ' + ' <- '.join(path))
     return misses
 
 
 def check(root):
     fns, decl = parse(root)
-    lines = {}
-    found = items(fns, decl, lines)
+    lines, writes = {}, {}
+    found = items(fns, decl, lines, writes)
     table, bad = read_table(root)
     a = bad + clause_a(found, table)
     b = clause_b(root, fns, decl, found, table)
     c = clause_c(found, table)
     d = clause_d(fns, found, table)
-    e = clause_e(fns, found, table, lines)
+    e = clause_e(fns, found, table, lines, writes)
     return found, table, a, b, c, d, e
 
 
@@ -486,10 +517,11 @@ def rows(root):
     guards = {g: sum(1 for k in found if table[k][1] == g) for g in GUARDS}
     islands = sorted(f'{m}.{n}' for m, n in off_lock_islands(parse(root)[0])[0])
     print(f'PASS FS-CENSUS: (a) {len(found)} items, each with its line ({guards["klock"]} klock, {guards["call"]} call, '
-          f'{guards["cpu"]} cpu, {guards["fs"]} fs); (b) every cpu item indexed by the processor; (c) no call-scoped '
+          f'{guards["cpu"]} cpu, {guards["fs"]} fs, {guards["fsw"]} fsw); (b) every cpu item indexed by the processor; (c) no call-scoped '
           f'item global; (d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take '
           f'islands ({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name); (e) every fs item touched '
-          f'inside an fs hold')
+          f'inside an fs hold, every fsw item written inside one ({len(KIND_EXEMPT)} kinds no door serves exempt: '
+          f'{", ".join(sorted(KIND_EXEMPT)) or "none"})')
     return 0
 
 
