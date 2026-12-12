@@ -707,6 +707,13 @@ def selftest():
         run('(e) a memory-only hold off the volume list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
             {**GREEN, 'e': False}, says=r'^tree\.bump: a memory-only hold \(fsword\.take_if\) not on the volume list$',
             kinds={})
+        run('(e) a write in a function called only from a volume-listed one: green (a volume record\'s)',
+            {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE + '\npub fn vpath() {\n    bump()\n}\n'}, GREEN,
+            kinds={'volume': ({('tree', 'vpath')}, 'a volume inode\'s record: the door falls back first')})
+        run('(e) the same function called from an unlisted one too: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':
+            WTREE + '\npub fn vpath() {\n    bump()\n}\n\npub fn mpath() {\n    bump()\n}\n'}, {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump <- tree\.mpath$',
+            kinds={'volume': ({('tree', 'vpath')}, 'a volume inode\'s record: the door falls back first')})
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
