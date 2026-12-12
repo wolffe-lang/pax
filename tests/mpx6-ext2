@@ -5,11 +5,12 @@
 # Linux 7.2.8, kasumi's, on QEMU: tools/linux-blk) and to e2fsprogs'
 # own `e2fsck -fn` and `debugfs` (tools/e2fs, the pinned container's).
 #
-#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only linux --images DIR [--record]]
+#   tests/mpx6-ext2 [--images DIR | --no-boot | --only build | --only xr | --only xw | --only linux --images DIR [--record]]
 #                   [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]
 #
 # `--only xr` builds what `--only build` builds, then runs the XR rows alone
-# (with XR-PASSES): no disk, no E row.
+# (with XR-PASSES): no disk, no E row. `--only xw` builds the same, then runs
+# the XW rows alone.
 #
 # The programs, each static and unmodified: pelt (as /bin/sh), boreutils'
 # ls cat stat readlink wc head tail mkdir rm rmdir mv cp ln touch chmod
@@ -126,6 +127,22 @@
 #      or ext3 journal refuses the mount by name; a read-write copy keeps the
 #      flagged name through an unlink (EIO), an ext2 one left not clean; the
 #      read-only copies byte-identical after their boots.
+#   XW (--rows all; tests/mpx6-ext2.d/xw-row and xw.py) an ext4
+#      volume of the extent profile with a journal, made by pinned mke2fs and
+#      debugfs (old indirect files and a directory beside it), mounted
+#      read-write on the first tier's kernel, each leg: XW-rw-mount, XW-write
+#      (every write, a caller's bytes into part of a block, a truncation, a
+#      slow and a fast link, every byte read back), XW-fsck (`e2fsck -fn`
+#      clean), XW-new-extent (EXTENTS_FL on every new regular file and slow
+#      link, by debugfs), XW-dir-indirect (a directory PAX makes there is
+#      indirect, listed), XW-mixed (the old indirect file written in place,
+#      still indirect; every byte by debugfs dump), XW-enospc (ENOSPC by name,
+#      the space given back, clean), XW-root-rw (`rootfstype=ext4` comes up
+#      read-write), XW-nojournal (the profile without a journal stays
+#      read-only by name: mounted ro, writes and a read-write remount
+#      EROFS), and where a Linux kernel is readable XW-write-linux (Linux's
+#      answers to the same plan) and XW-linux-reads (Linux reads every name
+#      and byte PAX wrote).
 #   XR-PASSES (wherever XR runs): every extent-row pass the tiers and legs ask
 #      for ran, `<tier> <leg>` and `<tier> <leg>-smp4` for every tier and every
 #      leg with firmware; a pass counts when its own first boot (map) ended.
@@ -145,7 +162,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 grep() { command grep -a "$@"; }
 
 images= legs=both tiers=both noboot=0 only= rows=${PAX_EXT2_ROWS:-all} record=0
-usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2 [--images DIR | --no-boot | --only seam | --only build | --only xr | --only xw | --only linux --images DIR [--record]] [--rows read|all] [--firmware bios|uefi|both] [--tier native|release|both]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -160,7 +177,7 @@ while [ $# -gt 0 ]; do
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $only in ''|seam|build|xr|linux) ;; *) die "--only takes seam, build, xr or linux" ;; esac
+case $only in ''|seam|build|xr|xw|linux) ;; *) die "--only takes seam, build, xr, xw or linux" ;; esac
 case $rows in read|all) ;; *) die "--rows takes read or all" ;; esac
 [ "$only" != linux ] || [ -n "$images" ] || die "--only linux needs --images DIR"
 need python3
@@ -317,6 +334,30 @@ xr_count() {
     fi
 }
 
+# --- XW: an ext4 volume with a journal, read-write (X2b) -----------------------
+xw_rows() {
+    local leg k=$images/$(echo $tiers | cut -d' ' -f1)/kmain_console.elf ww=$PAX_BUILD/mpx6-ext2-xw
+    rm -rf "$ww"
+    if [ ! -f "$k" ]; then
+        bad "XW: no kernel at $k"
+        return
+    elif ! bash "$D/xw-row" build "$ww" "$k" > "$ww.build.log" 2>&1; then
+        bad "XW build: $(tail -n 3 "$ww.build.log" | tr '\n' '|')"
+        return
+    fi
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
+            [ "${PAX_REQUIRE_UEFI:-0}" = 1 ] && bad "XW uefi: no OVMF firmware and PAX_REQUIRE_UEFI=1" || say "SKIP XW uefi: no OVMF firmware found on this host"
+            continue
+        fi
+        if bash "$D/xw-row" run "$ww" "$leg"; then
+            say "PASS XW $leg: an ext4 volume with a journal mounted read-write, written, clean, new files extent-mapped, old ones indirect, ENOSPC by name, a root read-write, no journal read-only"
+        else
+            bad "XW $leg: xw-row (its named rows above)"
+        fi
+    done
+}
+
 xr_rows() {
 local tier tk xw sfx leg
 for tier in $tiers; do
@@ -411,24 +452,30 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
-    if [ "$only" = build ] || [ "$only" = xr ]; then
+    if [ "$only" = build ] || [ "$only" = xr ] || [ "$only" = xw ]; then
         [ -z "$why" ] && say "PASS E0 (build): the programs static, kmain_console built ($tiers), three images a tier (the disks are made where the boots run)" || bad "E0 (build):$why"
-        [ "$only" = xr ] || exit "$fail"
+        [ "$only" = xr ] || [ "$only" = xw ] || exit "$fail"
     fi
-    [ "$only" != xr ] && why+=$(disks_ready "$work")
-    if [ "$only" = xr ]; then
+    [ "$only" != xr ] && [ "$only" != xw ] && why+=$(disks_ready "$work")
+    if [ "$only" = xr ] || [ "$only" = xw ]; then
         :
     elif [ "$(uname -s)" != Linux ]; then
         why+=" the Linux side needs Linux (this is $(uname -s));"
     else
         why+=$(linux_side "$work")
     fi
-    [ "$only" = xr ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
+    [ "$only" = xr ] || [ "$only" = xw ] || { [ -z "$why" ] && say "PASS E0: the programs static, kmain_console built ($tiers), the images and the three disks (as recorded), the Linux side ($(cat "$work/linux/how"))" || bad "E0:$why"; }
     images=$work
     if [ "$noboot" = 1 ]; then
         [ "$fail" = 0 ] && say "mpx6-ext2 build (E0): PASS (no boot: --no-boot)" || say "mpx6-ext2 build: FAIL"
         exit "$fail"
     fi
+fi
+if [ "$only" = xw ]; then
+    mkdir -p "$PAX_BUILD"
+    xw_rows
+    [ "$fail" = 0 ] && say "mpx6-ext2 (only xw): PASS" || say "mpx6-ext2 (only xw): FAIL"
+    exit "$fail"
 fi
 if [ "$only" = xr ]; then
     mkdir -p "$PAX_BUILD"
@@ -618,6 +665,8 @@ else
         fi
     done
 fi
+
+[ "$rows" = all ] && xw_rows
 
 xr_rows
 
