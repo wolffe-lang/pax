@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """#604's JP-rescue: an ext3 root whose log is damaged, from the rescue entry, then from the normal one.
 
-    jp-rescue.py REPO WORK FIRMWARES     (as rescue.py: WORK holds kernel/, bin/fsck.ext2 and bore/)
+    jp-rescue.py REPO WORK FIRMWARES [ROW]     (as rescue.py: WORK holds kernel/, bin/fsck.ext2 and bore/)
+
+ROW (default JP-rescue) names the printed rows and the work directory, WORK/ROW in lower case: the suite's
+JP-rescue-late runs this file again, under a stand-in engine (engine-late-stderr).
 
 The disk is tools/mkdisk's GPT disk with an ext3 root (its default) whose log tools/mkjournal writes on partition 2:
 one committed transaction whose descriptor has no LAST_TAG, its one tag on /etc/motd's first block
@@ -19,7 +22,8 @@ import subprocess
 import sys
 
 repo, work, firmwares = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3].split(',')
-r = work / 'jp-rescue'
+row = sys.argv[4] if len(sys.argv) > 4 else 'JP-rescue'
+r = work / row.lower()
 r.mkdir(parents=True, exist_ok=True)
 kernel = work / 'kernel/kmain_console.elf'
 P2 = 135168 * 512  # partition 2's first byte (tools/mkdisk's GPT layout; rescue.py's partition())
@@ -110,8 +114,8 @@ for fw in firmwares:
         why.append('needs_recovery cleared')
     if why:
         failed = True
-        print(f'FAIL JP-rescue {fw}: ' + '; '.join(why), flush=True)
+        print(f'FAIL {row} {fw}: ' + '; '.join(why), flush=True)
     else:
-        print(f'PASS JP-rescue {fw}: fsck.ext2 refused the damaged log (exit 4, partition 2 as it was); the normal '
+        print(f'PASS {row} {fw}: fsck.ext2 refused the damaged log (exit 4, partition 2 as it was); the normal '
               'entry still refused by name, the root panic; needs_recovery kept', flush=True)
 sys.exit(1 if failed else 0)
