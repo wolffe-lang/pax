@@ -82,9 +82,11 @@ class Rows:
         self.B = self.make("wxB", 128 * 1024 * 1024, ["-t", "ext3", "-b", "4096", "-J", "size=16"])
         self.C = self.make("wxC", 64 * 1024 * 1024, ext4 + ["-J", "size=4"])
         self.D = self.make("wxD", 64 * 1024 * 1024, ext4 + ["-J", "size=4"])
-        want = {"wxA": (0x4, 0x42, 0x3), "wxC": (0x4, 0x42, 0x3), "wxD": (0x4, 0x42, 0x3), "wxB": None}
+        self.F = self.make("wxF", 64 * 1024 * 1024, ext4 + ["-J", "size=4"])  # X2b: WX-shared's boot alone
+        want = {"wxA": (0x4, 0x42, 0x3), "wxC": (0x4, 0x42, 0x3), "wxD": (0x4, 0x42, 0x3), "wxF": (0x4, 0x42, 0x3),
+                "wxB": None}
         why = []
-        for name, path in (("wxA", self.A), ("wxB", self.B), ("wxC", self.C), ("wxD", self.D)):
+        for name, path in (("wxA", self.A), ("wxB", self.B), ("wxC", self.C), ("wxD", self.D), ("wxF", self.F)):
             got = features(path)
             if want[name] is not None and got != want[name]:
                 why.append(f"{name} features {tuple(hex(x) for x in got)}")
@@ -93,21 +95,22 @@ class Rows:
                 why.append(f"{name} e2fsck -fn {check.returncode}")
         (self.out / "oracle-versions.txt").write_text(run(["dumpe2fs", "-h", self.A]))
         self.row("WX-fixture", not why, "A: the extent profile, 66 groups, 64 MiB journal; B ext3; C, D small extent "
-                 "volumes; each e2fsck -fn clean as made" + ("" if not why else ": " + "; ".join(why)))
+                 "volumes, F one for WX-shared; each e2fsck -fn clean as made" + ("" if not why else ": " + "; ".join(why)))
         return not why
 
-    def boot(self):
+    def boot(self, disks=None, tag=""):
         iso = self.out / "boot.iso"
-        run([self.root / "tools/mkimage", self.a.kernel, iso])
-        serial = self.out / "serial.txt"
+        if not iso.exists():
+            run([self.root / "tools/mkimage", self.a.kernel, iso])
+        serial = self.out / f"serial{tag}.txt"
         argv = [self.root / "tools/qemu-halt", "--firmware", self.a.firmware, "--serial", serial,
                 "--timeout", "600", "--elf", self.a.kernel, "--marker", "WX DONE|.*PANIC .*",
                 "--qemu", "-m", "--qemu", "512M"]
-        for k, path in enumerate((self.A, self.B, self.C, self.D)):
+        for k, path in enumerate(disks or (self.A, self.B, self.C, self.D)):
             argv += ["--qemu", "-drive", "--qemu", f"file={path},if=none,id=d{k},format=raw",
                      "--qemu", "-device", "--qemu", f"virtio-blk-pci,drive=d{k}"]
         r = process(argv + [iso], capture_output=True, text=True)
-        (self.out / "qemu-halt.txt").write_text(r.stdout + r.stderr)
+        (self.out / f"qemu-halt{tag}.txt").write_text(r.stdout + r.stderr)
         text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
         for line in text.splitlines():
             m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
@@ -116,7 +119,7 @@ class Rows:
         done = "WX DONE" in text
         # A panic in the middle of a facts line ends that line (the marker matches it anywhere).
         panic = re.search(r"PANIC .*", text)
-        self.row("WX-boot", done and not panic and r.returncode == 0,
+        self.row("WX-boot" if not tag else f"WX{tag}-boot", done and not panic and r.returncode == 0,
                  "the test kernel ran every row and halted" + ("" if done else ": no WX DONE")
                  + (": " + panic[0] if panic else "") + ("" if r.returncode == 0 else f": qemu-halt exit {r.returncode}"))
         return text
@@ -147,6 +150,7 @@ class Rows:
         if not self.disks():
             return 1
         self.boot()
+        self.boot((self.F,), "-shared")  # X2b: wxF alone, WX-shared's facts
         neg = lambda e: (lambda x: x == -e)
         pos = lambda x: x is not None and x > 0
         eq = lambda n: (lambda x: x == n)
@@ -250,6 +254,12 @@ class Rows:
                                  ("planned_handed", one), ("after_handed", zero), ("failed_after", one)],
                    "a key outside the plan gets no address: before the first change nothing else happens; after "
                    "it the journal aborts")
+        # X2b (the shared profile's condition): its plant lets a change inside an open operation join; red here alone.
+        self.judge("shared", [("ro", zero), ("got", one), ("outside", zero), ("failed_outside", zero),
+                              ("key", zero), ("admit", pos), ("open", one),
+                              ("inside", lambda x: x is not None and x < 0), ("failed_inside", one)],
+                   "a read-write extent mount's shared profile: a change outside an operation joins the running "
+                   "transaction; one inside an open operation, outside its plan, aborts the journal")
         return 1 if self.failed else 0
 
 
