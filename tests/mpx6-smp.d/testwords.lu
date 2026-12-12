@@ -62,6 +62,9 @@ extern "c" fn pax_rdtsc() -> u64
 /// Stage 3a, unit 2 (§13 (b)): kernel/klock's OWNER word (the holder's index + 1, 0 when free), read as a wait begins.
 extern "c" let pax_klock: *u64
 
+// The rank checker armed with no command-line word: tools/build-kernel --ranks writes `true` here in its copy (the
+// file-system suites' test tier, notes/smp-fs-lock.md); `pax.smpdebug` arms it as before.
+const RANKS: bool = false
 const TEST_OP: u64 = 3
 const SLOW_OP: u64 = 4 // pax#594: pax.panicslow's busy op, to CPU 1 before op 3
 var fired: bool = false
@@ -209,10 +212,13 @@ pub fn start() {
     } else {
         log.line("testwords: the kernel lock's ledger has no pages (kernel/frames refused)")
     }
-    let dbg = boot_info.cmdline_has("pax.smpdebug")
+    let dbg = RANKS || boot_info.cmdline_has("pax.smpdebug")
     if lockled_alloc(dbg) {
         if dbg {
             log.line("testwords: pax.smpdebug (a test kernel): lock-ranks checked")
+        }
+        if RANKS {
+            log.line("testwords: the ranks armed by the build (tools/build-kernel --ranks)")
         }
     } else {
         log.line("testwords: the lock ledger has no pages (kernel/frames refused)")
