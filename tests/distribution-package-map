@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Serial ownership fixtures. No image, compiler, network or host shell required."""
+import hashlib
+import importlib.util
+import importlib.machinery
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(path, name):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def main():
+    root = load(ROOT / 'tools/distribution-root', 'distribution_root_fixture')
+    try:
+        package = load(ROOT / 'tools/package_map.py', 'package_map_fixture')
+    except FileNotFoundError:
+        for row in ('map-present', 'untagged-refused', 'archive-byte-identity',
+                    'archive-coverage', 'literal-format', 'malformed-refused', 'carried-surprises'):
+            print('FAIL ' + row + ' observational map implementation absent')
+        return 1
+    checker = ROOT / 'tools/check-package-map'
+    failed = False
+    with tempfile.TemporaryDirectory() as scratch:
+        work = Path(scratch)
+        archive = work / 'release.cpio'
+        rows = package.OwnedRows({})
+        rows.place('pax-base-files', 'pax:directory-skeleton', 'bin', (0o40755, 0, 0, b''))
+        rows.place('logd', 'pax:mklogd', 'bin/lastb', (0o120777, 0, 0, b'last'))
+        rows.place('logd', 'pax:mklogd', 'bin/last', (0o100755, 0, 0, b'fixture'))
+        rows.place('pax-auth', 'auth', 'bin/su', (0o104755, 0, 0, b'auth'))
+        root.write_cpio(rows, archive)
+        before = archive.read_bytes()
+
+        def check(path=None):
+            return subprocess.run([sys.executable, '-I', str(checker), str(archive),
+                                   str(path or work / 'release.package-map.tsv')],
+                                  capture_output=True, text=True)
+
+        def row(name, test):
+            nonlocal failed
+            try:
+                test()
+            except Exception as error:
+                if isinstance(error, ValueError) and str(error).startswith(('unmapped ', 'duplicate-owner ')):
+                    for diagnostic in str(error).splitlines():
+                        print('FAIL ' + diagnostic)
+                print('FAIL ' + name + ' ' + (str(error) or type(error).__name__))
+                failed = True
+            else:
+                print('PASS ' + name)
+
+        def present():
+            result = check()
+            assert result.returncode != 0 and 'map-missing' in result.stdout + result.stderr
+            package.emit(rows, archive, 'release')
+            assert check().returncode == 0, check().stdout + check().stderr
+            dotted = work / 'release.observed.cpio'
+            dotted.write_bytes(before)
+            package.emit(rows, dotted, 'release')
+            assert dotted.with_suffix('.package-map.tsv').is_file(), 'dotted archive lost its map stem'
+        row('map-present', present)
+
+        def untagged():
+            rows['bin/stray'] = (0o100644, 0, 0, b'untagged')
+            try:
+                package.validate(rows)
+            except ValueError as error:
+                assert 'unmapped bin/stray' in str(error)
+            else:
+                raise AssertionError('untagged path accepted')
+            del rows['bin/stray']
+            rows['bin/last'] = rows['bin/last']
+            try:
+                rows.assign_carried('0' * 64)
+            except ValueError as error:
+                assert 'unmapped bin/last' in str(error)
+            else:
+                raise AssertionError('equal replacement inherited ownership')
+            rows.claim('logd', 'pax:mklogd', 'bin/last')
+            rows.claim('pax-sysutils', 'pax:mklogd', 'bin/lastb')
+            try:
+                package.validate(rows)
+            except ValueError as error:
+                assert 'duplicate-owner bin/lastb' in str(error)
+            else:
+                raise AssertionError('second owner accepted')
+            rows.claims['bin/lastb'].pop()
+        row('untagged-refused', untagged)
+
+        def identity():
+            package.emit(rows, archive, 'release')
+            assert archive.read_bytes() == before
+            second = work / 'off.cpio'
+            root.write_cpio(rows, second)
+            assert second.read_bytes() == before
+            assembly = load(ROOT / 'tests/distribution-package-map.d/assembly.py', 'assembly_fixture')
+            replay = work / 'evidence' / 'replay'
+            replay.mkdir(parents=True)
+            reference = Path(sys.argv[2]) if sys.argv[1:2] == ['--reference'] else None
+            assembly.replay(ROOT, replay, reference)
+        row('archive-byte-identity', identity)
+
+        def coverage():
+            path = work / 'release.package-map.tsv'
+            original = path.read_text()
+            dropped = '\n'.join(line for line in original.splitlines() if not line.startswith('bin/lastb\t')) + '\n'
+            path.write_text(dropped)
+            result = check()
+            assert result.returncode != 0 and 'unmapped bin/lastb' in result.stdout, result.stdout
+            path.write_text(original + next(line for line in original.splitlines() if line.startswith('bin/lastb\t')) + '\n')
+            result = check()
+            assert result.returncode != 0 and 'duplicate-owner bin/lastb' in result.stdout, result.stdout
+            path.write_text(original)
+            assert check().returncode == 0
+        row('archive-coverage', coverage)
+
+        def literal():
+            text = (work / 'release.packages/logd.pxg').read_text()
+            assert 'observational' in text and 'file {' in text and 'type: "symlink"' in text
+            assert 'target: "last"' in text
+            assert 'mode: 2541' in (work / 'release.packages/pax-auth.pxg').read_text()
+            assert package.literal_string('a{b}\\"') == '"a{{b}}\\\\\\\""'
+            for control in (1, 127):
+                try:
+                    package.literal_string('bad' + chr(control))
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('non-F2 control escape emitted')
+        row('literal-format', literal)
+
+        def malformed():
+            archive.write_bytes(before[:-1])
+            assert check().returncode != 0
+            archive.write_bytes(before)
+            path = work / 'release.package-map.tsv'
+            text = path.read_text()
+            path.write_text(text.replace(hashlib.sha256(b'fixture').hexdigest(), '0' * 64))
+            result = check()
+            assert result.returncode != 0 and 'metadata bin/last' in result.stdout, result.stdout
+            path.write_text(text)
+        row('malformed-refused', malformed)
+
+        def carried():
+            extra = package.OwnedRows({'bin/as': (0o100755, 0, 0, b'as'),
+                                       'bin/grep': (0o120777, 0, 0, b'scent'),
+                                       'usr/share/wolf/hello.lu': (0o100644, 0, 0, b'sample'),
+                                       'bin/unknown': (0o100755, 0, 0, b'unknown')})
+            try:
+                extra.assign_carried('0' * 64)
+            except ValueError as error:
+                assert 'unassigned bin/unknown' in str(error)
+            else:
+                raise AssertionError('unidentified carried path accepted')
+            del extra['bin/unknown']
+            extra.assign_carried('0' * 64)
+            assert extra.claims['bin/as'][0][0] == 'pax-carried-as'
+            assert extra.surprises['bin/as'] == 'pax-carried-as'
+        row('carried-surprises', carried)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
