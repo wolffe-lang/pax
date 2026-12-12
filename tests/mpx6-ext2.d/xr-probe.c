@@ -37,6 +37,10 @@
  *   symlink TARGET PATH          symlink(2)
  *   unlink PATH                  unlink(2) (pax#549: a flagged name on a
  *                                read-write ext2 or ext3 copy)
+ *   wat PATH OFF WORD            open without truncation (creating), pwrite
+ *                                WORD at byte OFF, fsync: a caller's bytes
+ *                                into part of a block (the X2b write rows)
+ *   trunc PATH SIZE              truncate(2)
  *
  * The plan is /etc/xr/plan, or the path given as the one argument.
  */
@@ -386,6 +390,22 @@ int main(int argc, char **argv) {
             say(line, rc, errno, "");
         } else if (!strcmp(op, "unlink") && sscanf(line, "%*s %511s", x) == 1) {
             int rc = unlink(x);
+            say(line, rc, errno, "");
+        } else if (!strcmp(op, "wat") && sscanf(line, "%*s %511s %lld %511s", x, &n1, y) == 3) {
+            int e = 0;
+            int fd = open(x, O_WRONLY | O_CREAT, 0644);
+            if (fd < 0) {
+                say(line, -1, errno, "at=open");
+            } else {
+                size_t len = strlen(y);
+                ssize_t w = pwrite(fd, y, len, (off_t)n1);
+                if (w < 0) e = errno; else if ((size_t)w != len) e = EIO;
+                if (!e && fsync(fd) != 0) e = errno;
+                close(fd);
+                say(line, e ? -1 : 0, e, "");
+            }
+        } else if (!strcmp(op, "trunc") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
+            int rc = truncate(x, (off_t)n1);
             say(line, rc, errno, "");
         } else {
             printf("XRO bad-plan-line %s\n", line);
