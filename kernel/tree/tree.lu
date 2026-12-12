@@ -2237,7 +2237,7 @@ fn vtruncate(i: u64, size: u64) -> u64 {
     }
     if size < volume.size(v, vino(i)) {
         cut(i, size)
-        let r = volume.truncate(v, vino(i), size)
+        let r = volume.truncate(v, vino(i), size, now())
         if r != 0 {
             return r
         }
