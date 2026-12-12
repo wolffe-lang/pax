@@ -418,17 +418,16 @@ int main(int argc, char **argv) {
                 int e = 0;
                 char extra[64];
                 int fd = open(x, O_WRONLY | O_CREAT, 0644);
-                ssize_t w = -1;
                 if (fd < 0) {
-                    e = errno;
+                    say(line, -1, errno, "at=open");
                 } else {
-                    w = write(fd, p, len);
+                    ssize_t w = write(fd, p, len);
                     if (w < 0) e = errno; else if ((size_t)w != len) e = EIO;
                     if (!e && fsync(fd) != 0) e = errno;
                     close(fd);
+                    snprintf(extra, sizeof extra, "bytes=%lld", (long long)w);
+                    say(line, e ? -1 : 0, e, extra);
                 }
-                snprintf(extra, sizeof extra, "bytes=%lld", (long long)w);
-                say(line, e ? -1 : 0, e, extra);
                 munmap(p, len);
             }
         } else if (!strcmp(op, "trunc") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
