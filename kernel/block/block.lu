@@ -4227,6 +4227,23 @@ pub fn write_now(d: u64, blk: u64, bsize: u64) -> u64 {
     flush(d)
 }
 
+/// X2b, a test entry for the extent writer's cut plant: block `blk` of disk
+/// `d` written to its home now, as it is in the cache, whatever it is in
+/// (a running transaction's block too, which `write_now` leaves to the
+/// journal); its flags are not touched, nothing is flushed. The product
+/// never calls it: a plant that writes a split's new node home before its
+/// commit does, so the split's failure rows see an early home write. 0,
+/// -EIO, or -ENOSPC when the cache does not hold it.
+pub fn write_home_early(d: u64, blk: u64, bsize: u64) -> u64 {
+    let s = find(key(d, bsize, blk))
+    if s == NB {
+        return neg(ENOSPC)
+    }
+    let per = bsize / 512
+    kbump(K_WRITES, 1)
+    rw(d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
+}
+
 /// px151: how many times the cache, full of dirty metadata, wrote it in
 /// order before a sync (the clock hand found nothing else to take).
 pub fn early() -> u64 {
