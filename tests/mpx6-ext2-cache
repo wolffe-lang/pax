@@ -6,7 +6,7 @@
 # copies out of a volume's buffers.
 #
 #   tests/mpx6-ext2-cache [--kernel ELF] [--rows scene,pressure,modes,copy,copy3,tar]
-#                         [--firmware bios|uefi|both] [--tier native|release|both]
+#                         [--firmware bios|uefi|both] [--tier native|release|both|test]
 #
 # The rows, the disks and the probe (user/elf/churn.c) are
 # tests/mpx6-ext2-cache.d/rows.py's: its header says each. This script
@@ -19,7 +19,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"
-usage="usage: tests/mpx6-ext2-cache [--kernel ELF] [--rows LIST] [--firmware bios|uefi|both] [--tier native|release|both]"
+usage="usage: tests/mpx6-ext2-cache [--kernel ELF] [--rows LIST] [--firmware bios|uefi|both] [--tier native|release|both|test]"
 args=()
 while [ $# -gt 0 ]; do
     case $1 in
