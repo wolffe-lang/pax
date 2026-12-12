@@ -117,6 +117,74 @@ def journal_block(path, j):
     raise RuntimeError("journal block past the double-indirect map")
 
 
+# The XF rows' volume: an ext4 volume with a journal in the 4 KiB extent profile (wxr.py's options).
+EXT4_PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,"
+                "^ext_attr,^resize_inode,^dir_index,^orphan_file")
+EXT4_UUID = "3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b0a"
+EXTENT_MAGIC = 0xF30A
+SPLIT_RUNS = (0, 2, 4, 6)  # four extents fill the inode's root; the block at 10 is the fifth and splits it
+
+
+def split_bytes(runs=SPLIT_RUNS, extra=()):
+    """/split's bytes: 'S' at each run's block, holes zero, and each (block, fill) of `extra`."""
+    blocks = {b: b"S" * 4096 for b in runs}
+    blocks.update({b: fill * 4096 for b, fill in extra})
+    return b"".join(blocks.get(b, bytes(4096)) for b in range(max(blocks) + 1))
+
+
+def extents(path, spec):
+    """Pinned debugfs's EXTENTS of an inode: ({logical: physical}, [tree node blocks])."""
+    out = run(["debugfs", "-R", "stat " + spec, path])
+    if "EXTENTS:" not in out:
+        raise RuntimeError("no extent list for " + spec + ":\n" + out[-600:])
+    mapping, nodes = {}, []
+    for m in re.finditer(r"\((ETB\d+|\d+)(?:-(\d+))?\)(?:\[u\])?:(\d+)(?:-(\d+))?", out.split("EXTENTS:", 1)[1]):
+        if m[1].startswith("ETB"):
+            nodes.append(int(m[3]))
+            continue
+        lo, hi, home = int(m[1]), int(m[2] or m[1]), int(m[3])
+        for k in range(hi - lo + 1):
+            mapping[lo + k] = home + k
+    return mapping, nodes
+
+
+def free_blocks(listing):
+    """The free blocks pinned dumpe2fs lists, group by group."""
+    free = set()
+    for m in re.finditer(r"^\s+Free blocks: (.*)$", listing, re.M):
+        for part in m[1].split(","):
+            part = part.strip()
+            if part:
+                lo, _, hi = part.partition("-")
+                free.update(range(int(lo), int(hi or lo) + 1))
+    return free
+
+
+def transactions(path, journal):
+    """The committed transactions of a fresh log, in log order: [{seq, first, commit, leaf}], `first` the
+    log position of its first descriptor, `commit` of its commit block, `leaf` whether a block it logs
+    begins with the extent header's magic (an extent tree node: a split's new leaf)."""
+    first = struct.unpack_from(">I", at(path, journal[0] * 4096, 32), 0x14)[0]
+    done, open_ = [], None
+    for j in range(first, len(journal)):
+        block = at(path, journal[j] * 4096, 4096)
+        magic, kind, seq = struct.unpack_from(">III", block, 0)
+        if magic == 0xC03B3998:
+            if kind == 1 and (open_ is None or open_["seq"] != seq):
+                open_ = {"seq": seq, "first": j, "commit": None, "leaf": False}
+            elif kind == 2 and open_ is not None and open_["seq"] == seq:
+                open_["commit"] = j
+                done.append(open_)
+                open_ = None
+        elif open_ is not None and struct.unpack_from("<H", block, 0)[0] == EXTENT_MAGIC:
+            open_["leaf"] = True
+    return done
+
+
+def covers(event, sector):
+    return event[1] <= sector < event[1] + max(event[2], 1)
+
+
 def value(text, name):
     m = re.search(r"^JF " + re.escape(name) + r" rc=(-?\d+) errno=(\d+)$", text, re.M)
     return tuple(map(int, m.groups())) if m else None
@@ -158,6 +226,7 @@ class Rows:
         self.out = args.out.resolve()
         self.out.mkdir(parents=True, exist_ok=False)
         self.failed = 0
+        self.ext4_base, self.ext4_free = None, set()
         self.probe = self.out / "probe"
         run(["cc", "-static", "-O2", "-Wall", "-Wextra", "-Werror",
              self.root / "tests/mpx6-journal.d/fail-closed.c", "-o", self.probe])
@@ -324,6 +393,22 @@ class Rows:
     def image(self, name):
         p = self.out / (name + ".img")
         shutil.copyfile(self.base, p)
+        return p
+
+    def ext4_image(self, name):
+        """A copy of the XF volume: 64 MiB, ext4 with a 4 MiB journal, the extent profile; made once, its
+        free blocks read from pinned dumpe2fs before any boot."""
+        if self.ext4_base is None:
+            base = self.out / "ext4-base.img"
+            with base.open("wb") as f:
+                f.truncate(64 * 1024 * 1024)
+            run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O", EXT4_PROFILE,
+                 "-J", "size=4", "-U", EXT4_UUID, "-E", "nodiscard", base])
+            listing = run(["dumpe2fs", base])
+            (self.out / "ext4-base.dumpe2fs.txt").write_text(listing)
+            self.ext4_base, self.ext4_free = base, free_blocks(listing)
+        p = self.out / (name + ".img")
+        shutil.copyfile(self.ext4_base, p)
         return p
 
     def refusal(self, name, offset=None, data=None, extra=None, words="", filesystem=False):
@@ -670,6 +755,143 @@ class Rows:
                               else " fails with EIO")
                      + "; the volume stays failed, its device claimed against an exclusive open and a second mount")
 
+    def split_layout(self):
+        """XF-split-control: a healthy extent split on the ext4 volume. Measures the write ordinal of the
+        split transaction's first journal write (its descriptor) and the backing-flush ordinal of its
+        commit barrier (the one flush between that descriptor and its commit block). Returns
+        (layout, None), or (None, why) when there is nothing to measure."""
+        name = "XF-split-control"
+        disk = self.ext4_image(name)
+        text = self.boot(name, disk, "split-control")
+        opened = value(text, "split-open")
+        if opened is None or opened[0] < 0:
+            said = "-EROFS" if opened == (-1, 30) else "split-open " + str(opened)
+            self.row(name, False, f"the control answered {said} (mount {value(text, 'mount')}): no split to measure")
+            return None, "the control answered " + said
+        events = self.requests(name)
+        check = process(["e2fsck", "-fn", str(disk)], capture_output=True, text=True)
+        (self.out / (name + ".fsck.txt")).write_text(check.stdout + check.stderr)
+        jmap, _ = extents(disk, "<8>")
+        journal = [jmap[j] for j in range(len(jmap))]
+        data, nodes = extents(disk, "/split")
+        body = process(["debugfs", "-R", "cat /split", str(disk)], capture_output=True).stdout
+        txns = transactions(disk, journal)
+        split = next((k for k, t in enumerate(txns) if t["leaf"]), None)
+        why = []
+        calls = [("split-run-" + str(i), (4096, 0)) for i in range(4)] + [
+            ("split-runs-fsync", (0, 0)), ("split-write", (4096, 0)), ("split-fsync", (0, 0)),
+            ("split-after-write", (4096, 0)), ("split-after-fsync", (0, 0)), ("unmount", (0, 0))]
+        why += [f"{k} {value(text, k)}" for k, want in calls if value(text, k) != want]
+        created = value(text, "split-create-after")
+        if created is None or created[0] < 0:
+            why.append(f"split-create-after {created}")
+        if check.returncode:
+            why.append(f"e2fsck -fn exit {check.returncode}")
+        if any(e[3] for e in events):
+            why.append("a request failed")
+        if sorted(data) != [0, 2, 4, 6, 10, 12]:
+            why.append(f"/split maps {sorted(data)}")
+        if len(nodes) != 1 or nodes[0] not in self.ext4_free:
+            why.append(f"/split's tree nodes {nodes} (want one leaf, free in the fixture)")
+        if body != split_bytes(extra=((10, b"T"), (12, b"U"))):
+            why.append(f"/split reads {len(body)} bytes, not the runs, T at 10 and U at 12")
+        if split is None or split == 0:
+            why.append(f"no committed transaction logs a leaf after an earlier one ({len(txns)} transactions)")
+        layout = None
+        if not why:
+            t, prior = txns[split], txns[split - 1]
+            descriptor, commit = journal[t["first"]] * 8, journal[t["commit"]] * 8
+            di = next((i for i, e in enumerate(events) if e[0] == "write" and covers(e, descriptor)), None)
+            ci = next((i for i, e in enumerate(events) if e[0] == "write" and covers(e, commit)
+                       and di is not None and i > di), None)
+            barriers = [i for i in range(di + 1, ci) if events[i][0] == "flush"] if di is not None and ci else []
+            if len(barriers) != 1:
+                why.append(f"the split transaction's descriptor/commit/barriers: {di}/{ci}/{barriers}")
+            else:
+                backing, dirty = 0, False
+                for event in events[:barriers[0] + 1]:
+                    if event[0] == "write":
+                        dirty = True
+                    elif event[0] == "flush":
+                        if dirty:
+                            backing += 1
+                        dirty = False
+                layout = {"ordinal": sum(1 for e in events[:di + 1] if e[0] == "write"), "backing": backing,
+                          "descriptor": descriptor, "commit": commit,
+                          "prior": journal[prior["commit"]] * 8, "leaf": nodes[0], "seq": t["seq"]}
+                (self.out / name / "layout.txt").write_text(
+                    " ".join(f"{k}={v}" for k, v in sorted(layout.items())) + "\n")
+        self.row(name, not why, "a healthy split (four runs fsync'd, a fifth extent at 10) measures its descriptor "
+                 "write and commit barrier; /split reads back, fsck clean" + ("" if not why else ": " + "; ".join(why)))
+        return (layout, None) if layout else (None, "the control did not measure: " + "; ".join(why))
+
+    def split_fault(self, name, events, kind, layout):
+        """The one failed request is the measured one: the split's descriptor write, or the backing flush
+        between it and its commit block; the earlier transaction's commit durable before it."""
+        errors = [(i, e) for i, e in enumerate(events) if e[3] != 0]
+        detail, valid, index = f"hits={len(errors)}", len(errors) == 1, len(events)
+        if valid:
+            index, event = errors[0]
+            detail += f" request={event[0]} sector={event[1]} status={event[3]}"
+            before = events[:index]
+            valid = event[0] == kind and event[3] == 1
+            if kind == "write":
+                valid = valid and covers(event, layout["descriptor"])
+            else:
+                valid = valid and any(e[0] == "write" and covers(e, layout["descriptor"]) and e[3] == 0 for e in before)
+            valid = valid and not any(e[0] == "write" and covers(e, layout["commit"]) for e in before)
+            prior = [i for i, e in enumerate(before) if e[0] == "write" and covers(e, layout["prior"]) and e[3] == 0]
+            durable = bool(prior) and any(e[0] == "flush" and e[3] == 0 for e in before[prior[-1] + 1:])
+            detail += f" earlier-commit-durable={durable}"
+            valid = valid and durable
+        detail += " stage=split-" + ("descriptor" if kind == "write" else "commit-barrier") + " verified=" + str(bool(valid))
+        (self.out / name / "fault.txt").write_text(detail + "\n")
+        print("FAULT " + name + " " + detail, flush=True)
+        return bool(valid), index
+
+    def split(self):
+        layout, why = self.split_layout()
+        for kind, name, words in (
+                ("write", "XF-split-EIO", "a split whose descriptor write fails"),
+                ("flush", "XF-split-flush-EIO", "a split whose commit barrier fails")):
+            if layout is None:
+                self.row(name, False, "never placed: " + why)
+                continue
+            disk = self.ext4_image(name)
+            cfg = self.out / (name + ".cfg")
+            cfg.write_text(write_error_rule(layout["ordinal"], layout["descriptor"]) if kind == "write"
+                           else flush_error_rule(layout["backing"]))
+            text = self.boot(name, disk, "split-error" if kind == "write" else "split-flush-error", cfg=cfg)
+            events = self.requests(name)
+            fault_ok, failed = self.split_fault(name, events, kind, layout)
+            # Fail closed: the split's write or its fsync answers EIO, and every later call fails.
+            ok = (fault_ok and value(text, "split-runs-fsync") == (0, 0)
+                  and value(text, "split-write") in ((4096, 0), (-1, 5)) and value(text, "split-fsync") == (-1, 5)
+                  and all(v is not None and v[0] == -1 for v in
+                          (value(text, k) for k in ("split-after-write", "split-after-fsync", "split-create-after"))))
+            why = ""
+            if kind == "flush":
+                # Nothing reaches a block free in the fixture before the failure but data ('S', 'T'): a split's
+                # new leaf written home outside its transaction is named here.
+                fills = (b"S" * 4096, b"T" * 4096)
+                strays = sorted({b for e in events[:failed] if e[0] == "write" and e[3] == 0
+                                 for b in range(e[1] // 8, (e[1] + max(e[2], 1) + 7) // 8)
+                                 if b in self.ext4_free and at(disk, b * 4096, 4096) not in fills})
+                ok = ok and not strays
+                why += f"; blocks free in the fixture written before the failure, not data: {strays}"
+            copy = self.out / (name + "-fy.img")
+            shutil.copyfile(disk, copy)
+            fixed = process(["e2fsck", "-fy", str(copy)], capture_output=True, text=True)
+            clean = process(["e2fsck", "-fn", str(copy)], capture_output=True, text=True)
+            (self.out / (name + ".fsck.txt")).write_text("e2fsck -fy exit %d\n%s%s\ne2fsck -fn exit %d\n%s%s" % (
+                fixed.returncode, fixed.stdout, fixed.stderr, clean.returncode, clean.stdout, clean.stderr))
+            body = process(["debugfs", "-R", "cat /split", str(copy)], capture_output=True).stdout
+            kept = fixed.returncode in (0, 1) and clean.returncode == 0 and body == split_bytes()
+            why += (f"; e2fsck -fy exit {fixed.returncode}, then -fn exit {clean.returncode}; /split "
+                    f"{len(body)} bytes, the four runs {body == split_bytes()}")
+            self.row(name, ok and kept, words + " answers EIO and the volume fails closed; e2fsck -fy's copy keeps "
+                     "the four committed runs" + why)
+
     def overwrite(self):
         control = self.image("overwrite-control")
         blocks = file_blocks(control, b"two")
@@ -948,6 +1170,9 @@ class Rows:
         if self.a.only == "proof":
             self.proof()
             return 1 if self.failed else 0
+        if self.a.only == "split":
+            self.split()
+            return 1 if self.failed else 0
         if self.a.only == "late":
             self.late()
             self.overwrite()
@@ -1000,6 +1225,7 @@ class Rows:
         self.punch_map()
         self.otrunc()
         self.remount_barrier()
+        self.split()
         if self.a.guard_kernel:
             self.exhaustion()
         if self.a.large:
@@ -1013,7 +1239,7 @@ if __name__ == "__main__":
     p.add_argument("--guard-kernel", type=Path)
     p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
     p.add_argument("--large", action="store_true")
-    p.add_argument("--only", choices=("large", "plain", "no-flush", "boundaries", "late", "start", "proof"))
+    p.add_argument("--only", choices=("large", "plain", "no-flush", "boundaries", "late", "start", "proof", "split"))
     p.add_argument("out", type=Path)
     args = p.parse_args()
     try:
