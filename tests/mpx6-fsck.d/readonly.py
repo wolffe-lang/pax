@@ -23,7 +23,7 @@ ROWS = ('FR-clean-profile', 'FR-super-magic', 'FR-super-geometry',
         'FR-journal-pending', 'FR-unsupported', 'FR-unchanged', 'FR-verdict-set')
 EPOCH = '1700000000'
 EXPECTED = {
-    'FR-clean-profile': {'clean-ext2-1024', 'clean-ext2-2048', 'clean-ext2-4096', 'clean-ext3'},
+    'FR-clean-profile': {'clean-ext2-1024', 'clean-ext2-2048', 'clean-ext2-4096', 'clean-ext2-byte-names', 'clean-ext3'},
     'FR-super-magic': {'invalid-primary-magic'},
     'FR-super-geometry': {'zero-bpg', 'zero-ipg', 'inode-size', 'inode-count', 'truncated-image'},
     'FR-gdt-overlap': {'bitmap-overlap', 'table-outside-group'},
@@ -31,7 +31,7 @@ EXPECTED = {
     'FR-inode-bitmap': {'inode-bit-cleared', 'inode-bit-set'},
     'FR-directory': {'bad-directory-record', 'bad-directory-inode', 'bad-directory-type',
                      'directory-size', 'wrong-dotdot'},
-    'FR-duplicate-name': {'duplicate-name-valid-targets'},
+    'FR-duplicate-name': {'duplicate-name-valid-targets', 'duplicate-name-across-blocks'},
     'FR-link-count': {'link-count'},
     'FR-dirty-state': {'dirty-policy-refuses-oracle-home-clean', 'error-policy-refuses-oracle-home-clean'},
     'FR-journal-pending': {'pending-empty-policy-refuses-oracle-unreplayed-home-clean',
@@ -78,7 +78,9 @@ def cases(work):
     os.link(source / 'alpha', source / 'hardlink')
     (source / 'symlink').symlink_to('alpha')
     (source / 'indirect').write_bytes(b'indirect\n' * 32768)
-    legacy = api['make'](work, 'mke2fs', 72)
+    for i in range(400):
+        (source / ('z' + str(i).zfill(5))).write_bytes(b'')
+    api['make'](work, 'mke2fs', 72)
     base = (work / 'base.img').read_bytes()
     out = []
 
@@ -95,6 +97,13 @@ def cases(work):
         add(row, name, bytes(im.b), status, finding, oracle, policy)
 
     add('FR-clean-profile', 'clean-ext2-4096', base, 0, '0 findings', 0)
+    def byte_names(im):
+        locations = {name: im.named(name)[1] for name in ('alpha', 'beta')}
+        for name, key in [('alpha', b'\xffa'), ('beta', b'\xffb')]:
+            at = locations[name]
+            im.put(at + 6, len(key), 1)
+            im.b[at + 8:at + 8 + len(key)] = key
+    change('FR-clean-profile', 'clean-ext2-byte-names', byte_names, 0, '0 findings', 0)
     for bs in (1024, 2048):
         path = work / ('small-' + str(bs) + '.img')
         with path.open('wb') as f:
@@ -140,6 +149,14 @@ def cases(work):
         im.b[at + 8:at + 12] = b'beta'
     # References/allocation remain unchanged: a dedicated name check is required.
     change('FR-duplicate-name', 'duplicate-name-valid-targets', duplicate,
+           4, 'duplicate name', 4)
+    def cross_block(im):
+        _, first = im.named('beta')
+        _, last = im.named('z00399')
+        assert first // im.bs != last // im.bs, 'fixture must span directory blocks'
+        im.put(last + 6, 4, 1)
+        im.b[last + 8:last + 12] = b'beta'
+    change('FR-duplicate-name', 'duplicate-name-across-blocks', cross_block,
            4, 'duplicate name', 4)
     change('FR-dirty-state', 'dirty-policy-refuses-oracle-home-clean',
            lambda im: im.put(1082, 0, 2), 4, 'not clean', 0, True)
