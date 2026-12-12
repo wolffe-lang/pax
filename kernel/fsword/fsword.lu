@@ -12,20 +12,20 @@
 //! not already hold, no network word and never waits for the kernel lock; it
 //! may break a copy-on-write page (a shootdown) while it copies to user
 //! memory. FS-CENSUS's clause (e) checks that every `fs` item is touched only
-//! between a `take` and its `give`; the test build's rank checker checks the
+//! between a `lock` and its `unlock`; the test build's rank checker checks the
 //! order at run time.
 
 use sync
 use testwords
 use tlb
 
-/// What `take` returns when this processor held the word already: `give`
+/// What `lock` returns when this processor held the word already: `unlock`
 /// then gives nothing back.
 const NESTED: u64 = 0xffffffffffffffff
 
 /// Take the file-system word, interrupts off (or note that this processor
-/// holds it already). Returns what `give` takes.
-pub fn take() -> u64 {
+/// holds it already). Returns what `unlock` takes.
+pub fn lock() -> u64 {
     let w = sync.fs()
     if tlb.holds(w) {
         return NESTED
@@ -33,15 +33,15 @@ pub fn take() -> u64 {
     tlb.lock(w)
 }
 
-/// A memory-only hold: the word taken as `take` takes it when `mem` (the call's inode is the memory tree's), and
-/// nothing taken (`give` gives nothing back) when it is a volume's. No door reads a volume inode's record (the door
+/// A memory-only hold: the word taken as `lock` takes it when `mem` (the call's inode is the memory tree's), and
+/// nothing taken (`unlock` gives nothing back) when it is a volume's. No door reads a volume inode's record (the door
 /// falls back on `tree.on_volume` before reading one), and a volume's paths wait on disk I/O, which no holder of the
 /// word may do: a door spins for it with interrupts off. FS-CENSUS lists every function that holds this way.
-pub fn take_if(mem: bool) -> u64 {
+pub fn lock_if(mem: bool) -> u64 {
     if !mem {
         return NESTED
     }
-    take()
+    lock()
 }
 
 /// At the entry of a function on FS-CENSUS's volume list (the census counts its calls as held and keeps its touches
@@ -53,14 +53,14 @@ pub fn volume_entry(f: str, mem: bool) {
     }
 }
 
-/// Give the word back as `take` took it: nothing for a nested take.
-pub fn give(saved: u64) {
+/// Give the word back as `lock` took it: nothing for a nested take.
+pub fn unlock(saved: u64) {
     if saved != NESTED {
         tlb.unlock(sync.fs(), saved)
     }
 }
 
-/// Whether `saved`, from `take`, is the outermost take: its `give` releases
+/// Whether `saved`, from `lock`, is the outermost take: its `unlock` releases
 /// the word.
 pub fn outermost(saved: u64) -> bool {
     saved != NESTED
