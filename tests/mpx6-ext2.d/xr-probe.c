@@ -41,6 +41,11 @@
  *                                WORD at byte OFF, fsync: a caller's bytes
  *                                into part of a block (the X2b write rows)
  *   trunc PATH SIZE              truncate(2)
+ *   wbig PATH MIB                one write(2) of MIB MiB from an anonymous
+ *                                mapping never touched, then fsync: past
+ *                                the block cache's bound in a single call
+ *                                (pax#166; at=mmap when the mapping fails,
+ *                                bytes= what the call wrote)
  *
  * The plan is /etc/xr/plan, or the path given as the one argument.
  */
@@ -403,6 +408,28 @@ int main(int argc, char **argv) {
                 if (!e && fsync(fd) != 0) e = errno;
                 close(fd);
                 say(line, e ? -1 : 0, e, "");
+            }
+        } else if (!strcmp(op, "wbig") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
+            size_t len = (size_t)n1 << 20;
+            void *p = mmap(NULL, len, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (p == MAP_FAILED) {
+                say(line, -1, errno, "at=mmap");
+            } else {
+                int e = 0;
+                char extra[64];
+                int fd = open(x, O_WRONLY | O_CREAT, 0644);
+                ssize_t w = -1;
+                if (fd < 0) {
+                    e = errno;
+                } else {
+                    w = write(fd, p, len);
+                    if (w < 0) e = errno; else if ((size_t)w != len) e = EIO;
+                    if (!e && fsync(fd) != 0) e = errno;
+                    close(fd);
+                }
+                snprintf(extra, sizeof extra, "bytes=%lld", (long long)w);
+                say(line, e ? -1 : 0, e, extra);
+                munmap(p, len);
             }
         } else if (!strcmp(op, "trunc") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
             int rc = truncate(x, (off_t)n1);
