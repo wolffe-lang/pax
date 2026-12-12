@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory(dir=work,prefix='prepare-') as tmp:
     # text as /etc/pax-login, root's, 0644, its manifest recording those texts (I-login-dev-*,
     # I-login-live). A tree with neither keeps its own /etc/pax-run, the only program it has to
     # boot to, as the install suite's synthetic roots do (I-login-nologin).
-    found=re.findall(r"put\('etc/pax-run', (b'[^']*')\)",(repo/'tools/distribution-root').read_text())
+    # tools/distribution-root tags each placement with its package (put(package, name, data, ..., source=)).
+    found=re.findall(r"put\((?:'[a-z0-9-]+', )?'etc/pax-run', (b'[^']*')(?:, source='[^']*')?\)",(repo/'tools/distribution-root').read_text())
     assert len(found)==1,found
     image_run=ast.literal_eval(found[0])
     assert image_run.startswith(b'/bin/env ') and b'/bin/sh' in image_run,image_run
