@@ -1246,7 +1246,7 @@ fn named3(cx: u64, v: u64, a: u64, b: u64, c: u64) -> u64 {
 /// File block `k` of inode `ino` through the write path, every byte `fill`: its block, 0 when the
 /// volume gave none. `wrote`'s answer goes to the context word 130.
 fn gc_fill(cx: u64, v: u64, ino: u64, k: u64, fill: u64) -> u64 {
-    let (a, n, blk) = ext2.wspan(v, ino, k * BS, BS)
+    let (a, n, blk) = ext2.wspan(v, ino, k * BS, BS, 0)
     if a == 0 || n != BS {
         return 0
     }
