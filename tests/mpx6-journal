@@ -101,8 +101,12 @@
 #       closed when its descriptor write or its commit barrier fails
 #       (XF-split-control measures both on a healthy split), e2fsck -fy's
 #       copy keeping the committed runs, and nothing but data reaching a
-#       block free in the fixture before the barrier; in J11, or alone
-#       with --only xf (kmain_console per tier, fail-closed.py --only split).
+#       block free in the fixture before the barrier. XF-kept-EIO: an
+#       unlinked extent file whose cut meets a read error on its leaf is
+#       kept (its inode's bit, tree and blocks as they were, the kernel's
+#       line naming it), e2fsck -fy reclaiming it (XF-kept-control: the
+#       healthy unlink frees it all). In J11, or alone with --only xf
+#       (kmain_console per tier, fail-closed.py --only split).
 #
 #   WX  W1's reservation rows (notes/w1-reservation.md): wx.py boots
 #       kmain_journal_wx, a white-box test kernel, on four disks it makes
