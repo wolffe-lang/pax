@@ -692,6 +692,15 @@ def selftest():
         run('(e) an exempt function that is not in the tree: red', {**BASE, TABLE: FSWTAB},
             {**GREEN, 'e': False}, says=r'^kind K_MEM: tree\.gone is no function$',
             kinds={'K_MEM': ({('tree', 'gone')}, 'a /proc/<pid>/mem record')})
+        # a memory-only hold (`fsword.take_if(mem)`): its function must be on the volume kind's list
+        MEMHOLD = WTREE.replace('pub fn bump() {\n    put_st(S_REFUSED, 1)\n}',
+                                'pub fn bump() {\n    let s = fsword.take_if(!on_volume(0))\n    put_st(S_REFUSED, 1)\n'
+                                '    fsword.give(s)\n}\n\nfn on_volume(i: u64) -> bool {\n    false\n}')
+        run('(e) a memory-only hold on the volume list: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            GREEN, kinds={'volume': ({('tree', 'bump')}, 'a volume inode\'s record: the door falls back first')})
+        run('(e) a memory-only hold off the volume list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            {**GREEN, 'e': False}, says=r'^tree\.bump: a memory-only hold \(fsword\.take_if\) not on the volume list$',
+            kinds={})
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0
