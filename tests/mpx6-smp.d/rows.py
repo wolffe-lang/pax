@@ -523,6 +523,9 @@ MEM_KEYS = {'sys:9', 'sys:10', 'sys:11', 'sys:12', 'sys:25', 'sys:26', 'sys:28'}
 SHOOT_BOUND = 4000000000  # kernel/tlb's TSC_BOUND: a shootdown's wait, in TSC cycles (1 s at 4 GHz)
 # lockled's words taken off the kernel lock since stage 3a's second unit (KLOCK-LEDGER (d) allows one held per processor)
 OFF_LOCK_WORDS = ('shoot', 'frames', 'mm')
+# the file-system word (kernel/fsword): the call that reads /proc/pax-klock holds it while the page is made, so a read
+# finds it held once on the reader's processor (and, once file reads run off the kernel lock, on a reader's elsewhere)
+HELD_AT_READ = ('fs',)
 
 
 def shoot_exposure(p1, hz, lead=True):
@@ -2370,11 +2373,13 @@ elif a.kind == 'ledger':
                         # can find one held on a processor: one more taken than given, said
                         if word in OFF_LOCK_WORDS and c['took'] == c['gave'] + 1:
                             inflight.append(f'at read {r} {word} held off the kernel lock on cpu {i}')
+                        elif word in HELD_AT_READ and c['took'] == c['gave'] + 1:
+                            inflight.append(f'at read {r} {word} held by a file call on cpu {i}')
                         elif c['took'] != c['gave']:
                             why.append(f'(d) a word not given back: read {r}: {word} cpu {i} took {c["took"]} and '
                                        f'gave {c["gave"]}')
                     for word, c in sorted(lp[r]['all'].items()):  # stage 3a, unit 2: each word's sum
-                        held_off = word in OFF_LOCK_WORDS and 0 < c['took'] - c['gave'] <= N
+                        held_off = word in OFF_LOCK_WORDS + HELD_AT_READ and 0 < c['took'] - c['gave'] <= N
                         if c['took'] != c['gave'] and not held_off and not any(k[0] == word for k in lp[r]['words']):
                             why.append(f'(d) a word not given back: read {r}: {word} took {c["took"]} and gave '
                                        f'{c["gave"]}')
