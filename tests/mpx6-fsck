@@ -87,4 +87,21 @@ fi
 if [ "$only" = pax-corpus ] || [ "$only" = all ]; then
     python3 -I "$D/pax-corpus.py" "$PAX_ROOT" "$work"
 fi
+if [ "$only" = rescue ] || [ "$only" = all ]; then
+    # #758's JP-rescue-late, last: JP-rescue once more on the first tier and firmware, its engine's stdout always
+    # before its stderr (engine-late-stderr). The stand-in goes on PATH under the real engine's own name, since
+    # tools/e2fs and tools/disktools choose their run options by that name.
+    real=${PAX_ENGINE:-}
+    if [ -z "$real" ]; then
+        if command -v podman >/dev/null 2>&1; then real=podman; else real=docker; fi
+    fi
+    eng=$(command -v "$real") || die "JP-rescue-late: no engine '$real'"
+    real=$eng
+    late=$work/late-engine
+    rm -rf "$late"
+    mkdir -p "$late"
+    ln -s "$D/engine-late-stderr" "$late/${real##*/}"
+    PATH="$late:$PATH" PAX_ENGINE=${real##*/} PAX_ENGINE_REAL=$real \
+        python3 -I "$D/jp-rescue.py" "$PAX_ROOT" "$work/${tiers%% *}" "${firmware%%,*}" JP-rescue-late
+fi
 say "mpx6-fsck $only: complete (unsupported corpus rows remain explicitly unsupported)"
