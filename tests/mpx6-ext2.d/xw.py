@@ -14,7 +14,8 @@ ordinary system calls, held to pinned e2fsck and debugfs and to Linux.
                                  wrote (read-only)
     xw.py cmdline BOOT           the kernel command line, or nothing
     xw.py mem BOOT | timeout BOOT  the guest's memory and qemu-halt's timeout
-    (the boots `cut` and `resume` are xw-cut.py's: XW-cut-split)
+    (the boots `cut`, `resume`, `ucut` and `uresume` are xw-cut.py's: XW-cut-split
+    and XW-cut-unlink)
     xw.py judge BOOT DIR SERIAL IMAGE TAG --e2fs E2FS [--linux-write SERIAL] [--linux-reads SERIAL]
                                  the rows of one boot; IMAGE is the copy the
                                  boot wrote (judged with pinned e2fsck and
@@ -30,7 +31,9 @@ root (`-d` from a tree holding the probe and its plan); XB is a sparse 4 GiB
 volume with one old indirect file (XW-166); XC is fresh, for the cut; XD is
 small, with /xdir an extent-mapped directory made by pinned debugfs whose one
 block a 20th long name would outgrow (XW-xdir: PAX does not grow a directory
-another system made extent-mapped, and says so by name with -ENOSPC).
+another system made extent-mapped, and says so by name with -ENOSPC); XU has
+groups of 256 blocks and /wide, one block in each of 100 groups set by pinned
+debugfs (XW-cut-unlink: an unlink whose freeing takes more than one step).
 
 Row lines are `PASS|FAIL XW-<row> <tag>: ...`. Exit 0 when every row held.
 """
@@ -53,6 +56,10 @@ EPOCH = "1700000000"
 EIO, EROFS, ENOSPC = 5, 30, 28
 BIG_MIB = 2560  # XW-166: one write(2) past the block cache's bound (512 buffers: about 2 GiB of an indirect file)
 CUT_SEED, CUT_RUNS, CUT_AT = 11, 4, 10 * 4096  # XW-cut-split: four extents fill the inode's root; a fifth splits it
+# XW-cut-unlink: /wide's extents, one block each in as many groups of XU (groups of WIDE_GROUP blocks). A step of
+# the extent writer's cut frees in 48 groups at most and a transaction holds 64, so the second step's admission
+# commits the first (with the entry's removal) between operations.
+WIDE_N, WIDE_GROUP = 100, 256
 EXTENTS_FL = 0x80000
 PROFILE = ["-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-O",
            "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,^orphan_file"]
@@ -145,6 +152,10 @@ def plan(boot):
                 f"wat /mnt/split {CUT_AT} Z", "umount /mnt"]
     if boot == "resume":
         return ["mount /dev/vda /mnt ext4 ro", "mounts resume", "stat /mnt/split", "file /mnt/split", "umount /mnt"]
+    if boot == "ucut":  # booted under gdb by xw-cut.py; the monitor quits inside the unlink's freeing
+        return ["mount /dev/vda /mnt ext4 rw", "mounts ucut", "unlink /mnt/wide", "umount /mnt"]
+    if boot == "uresume":
+        return ["mount /dev/vda /mnt ext4 ro", "mounts uresume", "stat /mnt/wide", "list /mnt", "umount /mnt"]
     raise SystemExit(f"xw.py: no boot {boot}")
 
 
@@ -155,8 +166,12 @@ def cmdline(boot):
 
 BOOTS = [("write", "XW.img"), ("nojournal", "XN.img"), ("enospc", "XE.img"), ("root", "XR.img"), ("big", "XB.img"),
          ("xdir", "XD.img")]
-# The cut (xw-cut.py, not a BOOTS boot): XC.img, booted with `cut` under gdb, then with `resume`.
-FIXTURES = [img for _b, img in BOOTS] + ["XC.img"]
+# The cuts (xw-cut.py, not BOOTS boots): XC.img, booted with `cut` under gdb, then with `resume`; XU.img with
+# `ucut`, then `uresume`.
+FIXTURES = [img for _b, img in BOOTS] + ["XC.img", "XU.img"]
+# debugfs `ex`'s leaf and index lines (ww.py's, seen green on X2a's writer rows)
+LEAF = re.compile(r"^\s*(\d+)/\s*(\d+)\s+(\d+)/\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(\d+)\s*(Uninit)?\s*$")
+INDEX = re.compile(r"^\s*(\d+)/\s*(\d+)\s+(\d+)/\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(\d+)\s+(\d+)\s*$")
 
 
 def qemu_mem(boot):
@@ -190,6 +205,41 @@ class Tools:
         f.write_text("\n".join(cmds) + "\n")
         rc, out = self.run("debugfs", *(["-w"] if write else []), "-f", f, image)
         return rc, out
+
+
+def leaves(t, image, spec):
+    """debugfs `ex SPEC`: (depth, [(first, last, pfirst, plast)] of the leaves), or None when a line is neither
+    a header, a leaf nor an index line."""
+    _rc, out = t.debugfs(image, [f"ex {spec}"])
+    depth, got = 0, []
+    for line in out.splitlines():
+        if not line.strip() or line.lstrip().startswith(("Level", "debugfs")):
+            continue
+        m = LEAF.match(line)
+        if m:
+            depth = int(m[2])
+            got.append((int(m[5]), int(m[6]), int(m[7]), int(m[8])))
+            continue
+        if INDEX.match(line):
+            continue
+        return None
+    return depth, got
+
+
+def inode_of(t, image, rel):
+    _rc, out = t.debugfs(image, [f"stat /{rel}"])
+    m = re.search(r"Inode: (\d+)", out)
+    return int(m[1]) if m else None
+
+
+def wide_blocks(free):
+    """XU's /wide: the last free block of each of the first WIDE_N groups that have one, or None."""
+    last = {}
+    for lo, hi in free:
+        for g in range(lo // WIDE_GROUP, hi // WIDE_GROUP + 1):
+            last[g] = min(hi, (g + 1) * WIDE_GROUP - 1)
+    gs = sorted(last)[:WIDE_N]
+    return [last[g] for g in gs] if len(gs) == WIDE_N else None
 
 
 def stat_flags(t, image, rel):
@@ -238,6 +288,16 @@ def fixture(e2fs, work, probe):
         t.mkfs(work / "XD.img", "16M", "xw-D", "-J", "size=4")
         t.debugfs(work / "XD.img", ["mkdir xdir", "cd xdir"] + [f"write {work}/gone {n}" for n in XDIR_NAMES[:19]],
                   write=True)
+        t.mkfs(work / "XU.img", "128M", "xw-U", "-g", str(WIDE_GROUP), "-J", "size=4")
+        wb = wide_blocks(free_ranges(t, work / "XU.img"))
+        if wb is None:
+            raise RuntimeError(f"XU: fewer than {WIDE_N} groups with a free block")
+        (work / "empty").write_bytes(b"")
+        # the blocks marked first, so the leaf debugfs makes for the tree is never one of them; then each mapped,
+        # one extent each; e2fsck -fy settles what setb and bmap leave (i_blocks, the free counts)
+        t.debugfs(work / "XU.img", [f"write {work}/empty wide"] + [f"setb {b}" for b in wb]
+                  + [f"bmap /wide {i} {b}" for i, b in enumerate(wb)] + [f"sif /wide size {WIDE_N * BS}"], write=True)
+        t.run("e2fsck", "-fy", work / "XU.img")
     except RuntimeError as e:
         print(f"FAIL XW-fixture: {e}")
         return 1
@@ -264,6 +324,15 @@ def fixture(e2fs, work, probe):
     ok &= bool(free)
     print(f"{'PASS' if free else 'FAIL'} XW-fixture-cut: XC's free blocks {free}")
     man["XC.free"] = free
+    ino, uf, tr = inode_of(t, work / "XU.img", "wide"), stat_flags(t, work / "XU.img", "wide"), leaves(t, work / "XU.img", "/wide")
+    want = [(i, i, b, b) for i, b in enumerate(wb)]
+    good = (ino is not None and uf is not None and bool(uf & EXTENTS_FL) and tr is not None and tr[0] == 1
+            and tr[1] == want and len({b // WIDE_GROUP for b in wb}) == WIDE_N)
+    ok &= good
+    print(f"{'PASS' if good else 'FAIL'} XW-fixture-unlink: /wide inode {ino} flags {uf}, depth "
+          f"{tr[0] if tr else None}, {len(tr[1]) if tr else None} extents of one block each in "
+          f"{len({b // WIDE_GROUP for b in wb})} groups (want 1, {WIDE_N}, {WIDE_N})")
+    man["XU.wide"] = {"ino": ino, "blocks": wb}
     (work / "manifest.json").write_text(json.dumps(man, indent=1, sort_keys=True))
     return 0 if ok else 1
 
