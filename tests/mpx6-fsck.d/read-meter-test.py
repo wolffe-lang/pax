@@ -9,18 +9,19 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-# The two observed totals were 28166 and 8416774. Another zero-length
-# invocation read 28165 instead. Only the startup total in the very same
-# child as the payload belongs in the subtraction.
+# The total includes runtime reads, but the payload counter includes only
+# reads on the probe fd. The two can drift independently by even one byte.
 STUB = '''import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
 case = out.parent.name
-empty = 28165 if case == 'startup-drift' else 28166
-full = 8416774 + (case == 'extra-byte')
-report = {} if case == 'missing' else {'rchar': empty if 'count=0' in sys.argv else full}
+full = sys.argv[-1] != '0'
+payload = (8388608 + (case == 'extra-byte')) if full else 0
+incidental = {'startup-drift': 1, 'runtime-reads': 282, 'over-budget': 4097}.get(case, 0) if full else 0
+total = 28166 + payload + incidental
+report = {} if case == 'missing' else {'rchar': 0 if case == 'zero' else total}
 out.write_text(json.dumps(report))
-print(28166)
+print(payload)
 '''
 
 
@@ -33,15 +34,19 @@ def main():
         root = Path(tmp)
         shutil.copyfile(here / 'read-meter.py', root / 'read-meter.py')
         (root / 'peak.py').write_text(STUB)
-        for case in ('missing', 'steady', 'startup-drift', 'extra-byte'):
+        refusals = {
+            'missing': 'missing rchar in peak report',
+            'extra-byte': 'expected 8388608 payload bytes, measured 8388609',
+            'zero': 'process read count below payload',
+            'over-budget': 'process overhead differs by 4097 bytes, limit 4096',
+        }
+        for case in ('steady', 'startup-drift', 'runtime-reads', *refusals):
             result = subprocess.run([sys.executable, '-I', '-B', root / 'read-meter.py', root / case],
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if case == 'missing':
-                ok = result.returncode == 1 and result.stdout.strip() == 'FAIL F-read-meter: missing rchar in peak report'
-            elif case == 'extra-byte':
-                ok = result.returncode == 1 and result.stdout.strip() == 'FAIL F-read-meter: expected 8388608 bytes, measured 8388609'
+            if case in refusals:
+                ok = result.returncode == 1 and result.stdout.strip() == 'FAIL F-read-meter: ' + refusals[case]
             else:
-                ok = result.returncode == 0 and result.stdout.strip().endswith('delta 8388608')
+                ok = result.returncode == 0 and result.stdout.startswith('PASS F-read-meter: payload=8388608 ')
             if not ok:
                 failed.append(case)
     reads = runpy.run_path(str(here / 'peak.py'))['reads']
@@ -58,7 +63,7 @@ def main():
     if failed:
         print('FAIL F-read-meter-control: ' + ', '.join(failed))
         return 1
-    print('PASS F-read-meter-control: missing counters refused, startup drift accepted, extra byte rejected')
+    print('PASS F-read-meter-control: missing and zero counters refused, incidental reads bounded, extra payload byte rejected')
     return 0
 
 
