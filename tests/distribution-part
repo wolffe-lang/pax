@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Archive and guest receipts for the packaged reader; no placement fallback."""
+import csv
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+MEMBER = 'bin/paxpart'
+START = b'PT-verify-start'
+SUCCESS = b'OK gpt (primary and backup)'
+END = b'PT-verify-exit:0'
+
+
+def report(row, label, check):
+    try:
+        check()
+    except (AssertionError, OSError, ValueError, csv.Error) as e:
+        print(f'FAIL {row} ({label}): {e}', flush=True)
+        return 1
+    print(f'PASS {row} ({label})', flush=True)
+    return 0
+
+
+def check_archive(archive, built):
+    inventory = runpy.run_path(str(ROOT / 'tools/check-package-map'))['inventory']
+    entry = inventory(archive).get(MEMBER)
+    assert entry is not None, f'{MEMBER} absent from archive'
+    data = built.read_bytes()
+    want = ('file', 0o755, 0, 0, len(data), hashlib.sha256(data).hexdigest())
+    fields = ('type', 'mode', 'owner', 'group', 'length', 'sha256')
+    assert tuple(entry[k] for k in fields) == want, f'{MEMBER} archive mode, owner or bytes differ from input'
+    with archive.with_suffix('.package-map.tsv').open(newline='') as f:
+        assert f.readline().rstrip('\n') == '# observational-package-map-v1', 'wrong package map schema'
+        owners = [r for r in csv.DictReader(f, delimiter='\t', strict=True) if r['path'] == MEMBER]
+    assert len(owners) == 1, f'{MEMBER} has {len(owners)} package map rows'
+    assert owners[0]['package'] == 'pax-disktools', f'{MEMBER} not owned by pax-disktools'
+    assert tuple(owners[0][k] for k in fields) == tuple(map(str, want)), f'{MEMBER} package map disagrees with archive'
+
+
+def check_serial(raw):
+    lines = re.sub(rb'\x1b\[[0-9;?=<>]*[A-Za-z]', b'', raw).replace(b'\r', b'').splitlines()
+    assert lines.count(START) == 1, 'missing or duplicated start receipt'
+    start = lines.index(START)
+    receipts = [i for i, line in enumerate(lines) if line.startswith(b'PT-verify-exit:')]
+    assert len(receipts) == 1 and receipts[0] > start, 'missing, duplicated or unordered exit receipt'
+    assert lines[receipts[0]] == END, lines[receipts[0]].decode(errors='replace')
+    assert SUCCESS in lines[start + 1:receipts[0]], 'no GPT success between receipts'
+
+
+def guest_command(target):
+    assert re.fullmatch(r'/dev/vd[abc]', target), 'not a test disk'
+    return f'echo {START.decode()}; /bin/paxpart verify {target}; echo PT-verify-exit:$?'
+
+
+def controls(work):
+    codec = runpy.run_path(str(ROOT / 'tools/distribution-root'))
+    fixture, archive = work / 'probe', work / 'control.cpio'
+    fixture.write_bytes(b'known reader')
+
+    def check(mode, data, owner='pax-disktools'):
+        packages = codec['packages']
+        rows = packages.OwnedRows({})
+        rows.place(owner, 'test', MEMBER, (mode, 0, 0, data))
+        codec['write_cpio'](rows, archive)
+        packages.emit(rows, archive, 'release')
+        check_archive(archive, fixture)
+
+    data = fixture.read_bytes()
+    check(0o100755, data)
+    for mode, contents, owner in ((0o100644, data, 'pax-disktools'),
+                                  (0o100755, b'wrong bytes', 'pax-disktools'),
+                                  (0o100755, data, 'pax-base-files')):
+        try:
+            check(mode, contents, owner)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('accepted wrong mode, bytes or owner')
+    good = b'\r\n'.join((START, SUCCESS, END))
+    check_serial(good)
+    for bad in (good.replace(END, b'PT-verify-exit:127'), b'echo ' + good,
+                b'\n'.join((SUCCESS, START, END)), good + b'\n' + END):
+        try:
+            check_serial(bad)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('accepted a bad guest receipt')
+    print('PASS archive and guest receipt controls', flush=True)
+
+
+def main(args):
+    if args[:1] in (['fixture'], ['stage']):
+        stage = args[0] == 'stage'
+        built, output = map(Path, args[1:]) if stage else (None, None)
+        replay = runpy.run_path(str(ROOT / 'tests/distribution-package-map.d/assembly.py'))['replay']
+        with tempfile.TemporaryDirectory(dir=output.parent if stage else None) as tmp:
+            work = Path(tmp)
+            replay(ROOT, work, paxpart=built)
+            binary = work / 'identity/disktools/paxpart'
+            if not stage:
+                controls(work)
+                return archive_rows(work, binary, suffix='-on')
+            # In installer CI use the real static binary from the packed member,
+            # not the available build input. A missing placement stays missing
+            # and the two boots can report their own failures independently.
+            read_cpio = runpy.run_path(str(ROOT / 'tools/distribution-root'))['read_cpio']
+            row = read_cpio((work / 'release-on.cpio').read_bytes()).get(MEMBER)
+            if row is not None:
+                output.write_bytes(row[3])
+                output.chmod(row[0] & 0o7777)
+            return 0
+    if args[:1] == ['archive'] and len(args) == 2:
+        image = Path(args[1])
+        return archive_rows(image, image / 'disktools/paxpart')
+    if args[:1] in (['image'], ['installed']) and len(args) == 3:
+        kind, log, label = args
+        return report(f'PT-{kind}-command', label, lambda: check_serial(Path(log).read_bytes()))
+    if args[:1] == ['command'] and len(args) == 2:
+        print(guest_command(args[1]))
+        return 0
+    print('usage: distribution-part fixture | stage BUILT OUTPUT | archive IMAGE_DIR | command DEVICE | image|installed SERIAL LABEL', file=sys.stderr)
+    return 2
+
+
+def archive_rows(image, binary, suffix=''):
+    status = 0
+    for variant in ('release', 'dev'):
+        status |= report('PT-image-placement', variant,
+                         lambda: check_archive(image / f'{variant}{suffix}.cpio', binary))
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
