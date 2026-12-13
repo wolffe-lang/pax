@@ -74,8 +74,9 @@ def install_paxage_root(rows):
     assert [sha(data), str(len(data))] == [pin['PAXAGE_ROOT_SHA256'], pin['PAXAGE_ROOT_BYTES']], 'image-paxage-root-input-mismatch'
     assert 'usr/share/paxage/pax.root.json' not in rows, 'image-paxage-root-collision'
     for parent in ('usr', 'usr/share', 'usr/share/paxage'):
-        rows.setdefault(parent, (0o40755, 0, 0, b''))
-    rows['usr/share/paxage/pax.root.json'] = (0o100644, 0, 0, data)
+        if parent not in rows:
+            place(rows, 'pax-base-files', 'pax:directory-skeleton', parent, (0o40755, 0, 0, b''))
+    place(rows, 'paxage', 'pax:user/paxage-root', 'usr/share/paxage/pax.root.json', (0o100644, 0, 0, data))
 
 
 def install_alpha(rows, inputs):
