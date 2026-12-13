@@ -89,8 +89,7 @@ const INIT: str = "/bin/init"
 /// Verify a configured root identity only. There is no login session here,
 /// no first-boot exception, no user-selected name and no password argument.
 fn maintenance_auth() -> int {
-    print_raw("Maintenance root password: ")
-    let pw = secret_read(0, 1, false, TIMEOUT_MS) else |_| { return 1 }
+    let pw = secret_password("Maintenance root password: ", TIMEOUT_MS) else |_| { return 1 }
     let ptext = fs_read_text("/etc/passwd") else ""
     let root = users.user_named(ptext, "root") else |_| { return 1 }
     if root.uid == 0 && pw.len > 0 && pw_matches(pw, shadow_entry(shadow_text(""), "root").field) {
@@ -222,9 +221,8 @@ fn session(first: str) -> int {
             }
             return enter(r)
         }
-        print_raw("Password: ")
         let left = TIMEOUT_MS - (now_ms() - start)
-        let pw = secret_read(0, 1, false, if left > 0 then left else 1) else |e| match e {
+        let pw = secret_password("Password: ", if left > 0 then left else 1) else |e| match e {
             timeout => {
                 print("\nLogin timed out after 60 seconds.")
                 return 1
