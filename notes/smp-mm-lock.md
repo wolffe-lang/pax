@@ -306,3 +306,20 @@ longest kernel lock wait (192.35 ms) are past the predictions. Their causes are 
 
 Batching shootdowns comes next.
 
+
+## The file door's exception to locked acquisition
+
+The read-side file entrance in `smp-fs-lock.md` tries **only its current
+sole owner's own word**, once, without the kernel lock. This supersedes the
+earlier assertion that a free word cannot be taken by another processor
+before a locked acquisition. The only processor that can **wait** for an
+mm word is still the kernel lock holder. It publishes intent before the
+blocking take and removes it only after acquisition. The door checks intent
+and the next-entry reservation before and after its compare and exchange.
+A racing try either releases immediately or was already doing bounded work.
+A repeated owner across the two observations in `mm_try_at` need no longer
+mean a single uninterrupted hold. If a give intervened after the sampled
+count, the wait is already satisfied; otherwise the observed holder still
+owes the give. No waiting processor follows a movable area pointer. The door
+never waits for another mm word and releases fs and mm before the kernel
+lock, including when a transfer claim or return work sends it back there.
