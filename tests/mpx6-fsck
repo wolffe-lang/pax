@@ -79,6 +79,7 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
         python3 -I "$D/refusals.py" "$work/bin/fsck.ext2" "$work/refusals" || rows=1
     fi
     # The capacity rows run whatever refusals.py said; either red fails the phase.
+    python3 -I -B "$D/read-meter-test.py" "$work/meter-test" || rows=1
     python3 -I -B "$D/read-meter.py" "$work/meter" || rows=1
     python3 -I -B "$D/capacity.py" "$work/bin/fsck.ext2" "$work/capacity" "$work/bin/paxext2" || rows=1
     first=${tiers%% *}
