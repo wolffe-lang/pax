@@ -2429,9 +2429,16 @@ fn vunlink(d: u64, name: u64, len: u64) -> u64 {
     if is_dir(i) {
         return neg(EISDIR)
     }
-    let _gone = volume.remove(v, vino(d), name, len)
-    touch_change(d)
-    vdrop_name(i)
+    if volume.fstype(v) == 4 {
+        // plant: on an extent volume the inode's last link goes, and its blocks with it, before its name
+        vdrop_name(i)
+        let _early = volume.remove(v, vino(d), name, len)
+        touch_change(d)
+    } else {
+        let _gone = volume.remove(v, vino(d), name, len)
+        touch_change(d)
+        vdrop_name(i)
+    }
     put_st(S_UNLINKS, st(S_UNLINKS) + 1)
     0
 }
