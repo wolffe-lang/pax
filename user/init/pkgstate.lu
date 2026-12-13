@@ -20,12 +20,12 @@ fn package_state() -> str {
     "managed"
 }
 
-fn package_maintenance() -> bool {
-    let line = fs_read_text("/proc/cmdline") else ""
-    for word in line.trim().split(" ") {
-        if word == "pax.maintenance=pxg" { return true }
+fn package_mode() -> str {
+    let line = fs_read_text("/proc/cmdline") else |_| { return "unknown" }
+    for word in line.words() {
+        if word == "pax.maintenance=pxg" { return "maintenance" }
     }
-    false
+    "normal"
 }
 
 /// Read a bounded line, draining overlong input rather than running its tail.
