@@ -1,0 +1,174 @@
+//! Bounded read-only table inspection. Interpret no partition payloads.
+
+use diskio
+
+const SECTOR: int = 512
+
+struct Entry {
+    slot: int,
+    first: int,
+    last: int,
+    kind: str,
+    id: str,
+    attrs: str,
+    name: str,
+    active: bool,
+    role: str,
+}
+
+struct Link { lba: int, next: int }
+
+struct Table {
+    kind: str,
+    id: str,
+    first: int,
+    last: int,
+    parts: List[Entry],
+    links: List[Link],
+}
+
+fn zero(b: List[byte], begin: int, end: int) -> bool {
+    for i in begin..end { if b[i] != 0 as byte { return false } }
+    true
+}
+
+// All fields have a checked enclosing sector/entry. Even a uint64 that
+// cannot fit in a signed byte offset returns a sentinel, never traps.
+fn le(b: List[byte], start: int, width: int) -> int {
+    diskio.le(b, start, width) else |_| -1
+}
+
+fn hex16(c: int) -> str {
+    "{diskio.hex_byte((c >> 8) as byte)}{diskio.hex_byte((c & 255) as byte)}"
+}
+
+// JSON and the human listing share ASCII-safe text; even Unicode bidi and
+// control characters in foreign disk names cannot act on the terminal.
+fn quoted(value: str) -> str {
+    var s = "\""
+    for ch in value.chars() {
+        let c = ch as int
+        if c == 34 { s += "\\\"" }
+        else if c == 92 { s += "\\\\" }
+        else if c >= 32 && c <= 126 { s += ch }
+        else if c <= 65535 { s += "\\u{hex16(c)}" }
+        else {
+            let pair = c - 65536
+            s += "\\u{hex16(55296 + (pair >> 10))}\\u{hex16(56320 + (pair & 1023))}"
+        }
+    }
+    s + "\""
+}
+
+fn hex_le(b: List[byte], at: int, width: int) -> str {
+    var s = "0x"
+    var i = width
+    while i > 0 { i -= 1; s += diskio.hex_byte(b[at + i]).lower() }
+    s
+}
+
+fn guid(b: List[byte], at: int) -> str {
+    let order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+    var s = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { s += "-" }
+        s += diskio.hex_byte(b[at + order[i]])
+    }
+    s.lower()
+}
+
+fn problem(code: str, where: str) {
+    eprint("paxpart: {code} {where}")
+}
+
+fn recognize(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
+    // An orphan GPT must never masquerade as a valid DOS table.
+    var has_protective = false
+    for i in 0..4 { if mbr[450 + 16 * i] == 238 as byte { has_protective = true } }
+    if has_protective { return read_gpt(fd, sectors, mbr)? }
+    if sectors >= 2 {
+        let first = diskio.exact(fd, SECTOR, 8) else |_| { problem("read", "lba=1"); return io }
+        let last = diskio.exact(fd, (sectors - 1) * SECTOR, 8) else |_| {
+            problem("read", "lba={sectors - 1}"); return io
+        }
+        if diskio.equal(first, "EFI PART".bytes()) || diskio.equal(last, "EFI PART".bytes()) {
+            problem("gpt-protective-mbr", "lba=0; GPT signature without a protective entry")
+            return invalid
+        }
+    }
+    if !has_signature(mbr) {
+        problem("no-table", "lba=0; missing MBR signature")
+        return invalid
+    }
+    read_mbr(fd, sectors, mbr)?
+}
+
+fn inspect_table(fd: int, bytes: int, verb: str) -> int {
+    let mbr = diskio.exact(fd, 0, SECTOR) else |_| { problem("read", "lba=0"); return 4 }
+    let table = recognize(fd, bytes / SECTOR, mbr) else |e| {
+        return match e { io => 4, _ => 3 }
+    }
+    if verb == "verify" {
+        if table.kind == "gpt" { print("OK gpt (primary and backup)") }
+        else { print("OK mbr ({table.links.len} EBR sectors)") }
+    } else {
+        render(table, bytes, verb == "dump")
+    }
+    0
+}
+
+fn render(t: Table, bytes: int, dump: bool) {
+    if dump {
+        let id = quoted(t.id)
+        print_raw("{{\"version\":1,\"table\":\"{t.kind}\",\"logical_sector_bytes\":512,\"capacity_bytes\":\"{bytes}\",\"disk_id\":{id}")
+        if t.kind == "gpt" {
+            print_raw(",\"first_usable_lba\":\"{t.first}\",\"last_usable_lba\":\"{t.last}\"")
+        }
+        print_raw(",\"partitions\":[")
+    } else {
+        print("{t.kind} sector_bytes=512 capacity_bytes={bytes} disk_id={t.id}")
+        print("SLOT FIRST LAST SECTORS TYPE ROLE FLAGS NAME")
+    }
+    var wrote = 0
+    for p in t.parts {
+        let size = p.last - p.first + 1
+        if dump {
+            if wrote != 0 { print_raw(",") }
+            print_raw("{{\"slot\":{p.slot},\"start_lba\":\"{p.first}\",\"end_lba\":\"{p.last}\",\"size_lba\":\"{size}\",\"type\":\"{p.kind}\",\"role\":\"{p.role}\"")
+            if t.kind == "gpt" {
+                print_raw(",\"uuid\":\"{p.id}\",\"attributes\":\"{p.attrs}\",\"name\":{quoted(p.name)}")
+            } else { print_raw(",\"bootable\":{if p.active then "true" else "false"}") }
+            print_raw("}")
+            wrote += 1
+        } else {
+            let flags = if t.kind == "gpt" then p.attrs else if p.active then "bootable" else "-"
+            let name = if t.kind == "gpt" then quoted(p.name) else "-"
+            print("{p.slot} {p.first} {p.last} {size} {p.kind} {p.role} {flags} {name}")
+        }
+    }
+    if dump {
+        print_raw("],\"ebr_chain\":[")
+        for i in 0..t.links.len {
+            if i != 0 { print_raw(",") }
+            let l = t.links[i]
+            let next = if l.next == 0 then "null" else "\"{l.next}\""
+            print_raw("{{\"lba\":\"{l.lba}\",\"next_lba\":{next}}}")
+        }
+        print_raw("]}\n")
+    }
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "verify") {
+        eprint("usage: paxpart list|dump|verify TARGET")
+        return 2
+    }
+    let path = args[1]
+    if path.len == 0 || path.len > 4095 {
+        eprint("paxpart: target-path; expected a non-empty path of at most 4095 bytes")
+        return 2
+    }
+    for b in path.bytes() { if b == 0 as byte { eprint("paxpart: target-path; NUL byte"); return 2 } }
+    inspect_target(path, args[0])
+}
