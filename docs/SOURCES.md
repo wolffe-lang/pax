@@ -1,5 +1,12 @@
 # SOURCES — what each change was written from
 
+## Package roots in the boot guide (2026-12-13)
+
+- PAX's `user/pxg.pin` and `tests/mpx6-install.d/pxg-rows.py` at `7744347f`,
+  and paxage's `src/qualify/qualify.lu`, `src/root_cli/root_cli.lu` and
+  `docs/TRANSACTIONS.md` at the pinned `1ee4cf54`: read to check which
+  journal reports and package roots the shipped client accepts.
+
 ## Observational image ownership (2026-11-29)
 
 - PAX's own `tools/distribution-root`, `tools/mkdistribution`, installation

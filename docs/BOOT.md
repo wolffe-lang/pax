@@ -569,12 +569,13 @@ row uses to boot a killed disk once for its replay. An ext2 root
 (`--no-journal`) behaves as px67 measured: not clean after a cut, said
 once by the next boot, left for an offline check, from the rescue archive or the host.
 
-A program can prove a volume's sync is journalled as it would on Linux
-(paxage's check): statfs says 0xEF53, stat's `st_dev` names the device
-through `/sys/dev/block/<major>:<minor>` (a link to
-`../../class/block/<name>`, one for every disk and partition), and
-`/proc/fs/jbd2/<name>-<journal inode>` is there (on an installed root,
-`254:2` links to `../../class/block/vda2` and the entry is `vda2-8`).
+The `statfs` type `0xEF53` alone cannot distinguish plain ext2 from
+journalled ext3. To find the journal for a directory, use its `st_dev`
+from `stat` to look up `/sys/dev/block/<major>:<minor>` (a link to
+`../../class/block/<name>`, one for every disk and partition). Look for
+`/proc/fs/jbd2/<name>-<journal inode>` as on Linux. For example, on an
+installed root, `254:2` links to `../../class/block/vda2` and the entry
+is `vda2-8`.
 
 The entry is there only while the volume's journal is live: mounted
 read-write, writing through its journal, and not failed. It goes when the
@@ -582,17 +583,26 @@ journal aborts (a write, barrier or checkpoint the disk fails) and at the
 unmount, and plain ext2 and a read-only ext3 mount never have one (Linux
 lists a read-only mount's journal, and an aborted one until the unmount,
 measured: notes/px162/linux-jbd2.txt). Its `info` is
-PAX's own lines, not jbd2's statistics; J11's guest, its ext3 disk whole
-as `vda`, just mounted:
+PAX's own report, not Linux's jbd2 statistics. Here is the report just
+after the guest mounts a whole ext3 disk as `vda` in `tests/mpx6-journal`
+(J11):
 
     state live
     device vda 254:0
     journal inode 8, 4096 blocks in 5 runs, data=ordered
     sequence 1, 0 commits
 
-(`tests/mpx6-journal` J11's JP rows run paxage's check, its Linux path,
-in C in the guest.) pxg does not read these yet: it refuses an ext2-family
-root on PAX outright until paxage takes them up.
+`pax-install` creates an ext3 root by default. On that filesystem, `pxg`
+can install, upgrade and remove packages in a separate directory used as
+a package root. It reads `info` and requires `state live` and `data=ordered`.
+The device name and numbers must match the directory's device, and the
+journal inode must match the entry name. `pxg` refuses plain ext2 roots
+(including `--ext2-preview` installs), even if another device has a live
+journal.
+
+Even on ext3, `pxg` refuses `--root /` with `live-root-unsupported` until
+PAX can recover interrupted package transactions at boot. Replaying the
+filesystem journal alone does not finish a package upgrade.
 
 ## The disks' nodes and a second disk (px79)
 
