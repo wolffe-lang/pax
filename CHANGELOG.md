@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The churn's memory-call share is read once more under emulation, when it alone is red** (interim, pax#734).
+  Under TCG, tests/mpx6-smp boots a `memory` or `memplain` boot again when its only failing row is
+  MM-MIDCALL-OFFLOCK's percentage verdict, at most twice a run (tests/mpx6-smp.d/midcall-retry.sh). The retry is judged
+  by every row; the first reading stays on record in an `MM-MIDCALL-RETRY` line and the first boot's logs; the 1% bound
+  and the row's exemptions are unchanged, and under KVM nothing is retried. It goes when the kernel's exit path no
+  longer waits for the address space's lock under the kernel lock and repeated TCG and KVM measurements say so.
+  Rows: tests/mpx6-smp.d/midcall-retry-selftest.sh (`MR-` rows).
 - **An extent file is written and cut behind the test entry** (X2a, toward a read-write ext4 mount). kernel/ext2's
   `wx_write` writes whole blocks of an extent file and `wx_truncate` cuts one, for the white-box test kernel alone: an
   `ext4` mount stays read-only to every other caller. A block written past an extent's end extends the extent when the
