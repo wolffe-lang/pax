@@ -5,10 +5,14 @@
 # tools/build-kernel kernel/kmain_console.lu user/fstab-root
 # tests/mpx6-journal.d/replays
 # The linux phase ends with tests/mpx6-fsck.d/capacity.py, the checker at
-# size: the formatter's five big geometries to 16 TiB less a block, a repair past block
-# 2^31, and the owner's root, which is local-only (PAX_FSCK_LOCAL_BIG=1;
-# without it the two owner rows print SKIP and F-local-skips asserts that).
-# --only capacity builds the checker alone (tools/mkfsck) and runs those rows.
+# size: the formatter's five big geometries to 16 TiB less a block, at 16 inodes
+# a group and at the formatter's density, repairs past block 2^31 and in the last
+# group, each held to the checker's planned memory and reads, and, local-only, the
+# formatter's density at 16 TiB and a 1 TB root (PAX_FSCK_LOCAL_BIG=1; without
+# it those rows print SKIP and F-local-skips asserts that). Then tests/mpx6-fsck.d/pax-capacity.py, the checker
+# run on PAX at 500 GB, a 1 TB root and 16 TiB less a block under KVM, local-only
+# the same way; it boots the first kernel requested. --only capacity builds
+# the checker and paxext2, and the console kernel for the local boots.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 work=$PAX_BUILD/mpx6-fsck
@@ -65,6 +69,7 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
     rows=0
     if [ "$only" = capacity ]; then
         "$PAX_ROOT/tools/mkfsck" "$work/bin"
+        "$PAX_ROOT/tools/mkdisktools" "$work/bin" paxext2
     else
         python3 -I "$D/corpus.py" --checker "$work/bin/fsck.ext2" --work "$work/corpus"
         python3 -I "$D/journal.py" "$work/bin/fsck.ext2" "$work/journal"
@@ -74,7 +79,17 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
         python3 -I "$D/refusals.py" "$work/bin/fsck.ext2" "$work/refusals" || rows=1
     fi
     # The capacity rows run whatever refusals.py said; either red fails the phase.
-    python3 -I -B "$D/capacity.py" "$work/bin/fsck.ext2" "$work/capacity" || rows=1
+    python3 -I -B "$D/read-meter.py" "$work/meter" || rows=1
+    python3 -I -B "$D/capacity.py" "$work/bin/fsck.ext2" "$work/capacity" "$work/bin/paxext2" || rows=1
+    first=${tiers%% *}
+    if [ "$only" = capacity ] && [ "${PAX_FSCK_LOCAL_BIG:-}" = 1 ]; then
+        flags=(); [ "$first" != release ] || flags=(--release)
+        "$PAX_ROOT/tools/fetch-limine"
+        mkdir -p "$work/$first"
+        "$PAX_ROOT/tools/build-kernel" "${flags[@]}" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$first/kernel" > "$work/$first/kernel.path"
+    fi
+    python3 -I -B "$D/pax-capacity.py" "$PAX_ROOT" "$work/$first/kernel/kmain_console.elf" "$work/bin/fsck.ext2" \
+        "$work/pax-capacity" || rows=1
     [ "$rows" = 0 ] || die "the refusal or capacity rows are red (FAIL lines above)"
 fi
 if [ "$only" = rescue ] || [ "$only" = all ]; then
