@@ -63,6 +63,7 @@ printf 'PXG-MOLT SIGNED OBJECTS OK\n'
 step installed-bytes
 # The authenticated manifest and the payload tar member agree on length/digest.
 bin=$root/bin/molt
+printf X >> "$bin" || refuse 'cannot plant installed byte'
 check_bytes "$bin" 1430088 15b9b221d6ba62b6d710d8b820c5caf4661e45942b4b28d2ead873c9588ee9c9 || refuse 'installed binary does not match signed manifest'
 /bin/pxg verify --root "$root" || exit $?
 printf 'PXG-MOLT INSTALLED BYTES OK\n'
