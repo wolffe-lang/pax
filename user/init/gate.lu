@@ -1,0 +1,181 @@
+//! PID 1's package gate, before account setup, boot records and services.
+//! The root and its mount layout are quiescent until this gate succeeds.
+
+const RESCUE_PROGRAM: str = "/usr/lib/pax-recovery/pxg"
+const PHASE_DIR: str = "/run/pxg"
+const PHASE_FILE: str = "/run/pxg/phase"
+const RECOVERY_MS: int = 300000
+
+fn package_program(path: str, device: int) -> bool {
+    let dirs = if path == RESCUE_PROGRAM then ["/usr", "/usr/lib", "/usr/lib/pax-recovery"] else ["/bin"]
+    for dir in dirs {
+        let st = fs_lstat(dir) else |_| { return false }
+        if st[0] != 1 || st[6] != 0 || (st[4] & 0o022) != 0 || st[9] != device { return false }
+    }
+    let st = fs_lstat(path) else |_| { return false }
+    st[0] == 0 && st[6] == 0 && (st[4] & 0o6122) == 0o100 && st[9] == device
+}
+
+/// No fallback to the root filesystem. Never reuse a token from an earlier
+/// boot or a directory prepared by another process.
+fn package_runtime(device: int) -> bool {
+    let mounts = fs_read_text("/proc/self/mounts") else ""
+    var found = false
+    for line in mounts.lines() {
+        let parts = line.split(" ")
+        if parts.len >= 3 && parts[1] == "/run" {
+            if found || parts[2] != "tmpfs" { return false }
+            found = true
+        }
+    }
+    if !found { return false }
+    let st = fs_lstat("/run") else |_| { return false }
+    if st[0] != 1 || st[6] != 0 || (st[4] & 0o022) != 0 || st[9] == device { return false }
+    fs_create_dir_mode(PHASE_DIR, 0o700) else |_| { return false }
+    let d = fs_lstat(PHASE_DIR) else |_| { return false }
+    d[0] == 1 && d[6] == 0 && (d[4] & 0o7777) == 0o700 && d[9] == st[9]
+}
+
+fn package_publish(phase: str, dev: int, ino: int) -> bool {
+    let fd = fs_open_perm(PHASE_FILE, 4, 0o600) else |_| { return false }
+    var ok = true
+    fs_write_chunk(fd, "{phase} {dev} {ino}\n".bytes()) else |_| { ok = false }
+    fs_close(fd) else |_| { ok = false }
+    ok
+}
+
+/// No hook timeout that would leave a writer behind and continue booting.
+/// A stalled or lost child puts the console in recovery, not normal startup.
+fn package_rescue() -> str {
+    let null = fs_open("/dev/null") else |_| { return "no /dev/null" }
+    let child = os_spawn_job(RESCUE_PROGRAM, ["rescue", "--root", "/"], [0, null], 0, -1, 0) else |_| {
+        fs_close(null) else |_| {}
+        return "cannot start rescue"
+    }
+    fs_close(null) else |_| {}
+    let pid = os_proc_pid(child) else -1
+    if pid <= 0 { return "rescue child unavailable" }
+    let until = now_ms() + RECOVERY_MS
+    while now_ms() < until {
+        let p = wait(pid, WNOHANG)
+        if p == pid {
+            let st = status()
+            if st == 0 { return "" }
+            let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
+            return "rescue exited {code}"
+        }
+        if p < 0 { return "rescue wait failed" }
+        time_sleep_ms(20)
+    }
+    "rescue timed out"
+}
+
+/// These are arguments to a fixed program, not shell input. There is no
+/// default root or user-supplied replacement for --root /.
+fn package_prompt() {
+    print("Maintenance: init, install, remove, status, verify, rescue, exit. Root is /.")
+    loop {
+        let line = package_line("Package maintenance> ")
+        if line == "exit" { return }
+        let words = line.split(" ")
+        if words.len == 0 { continue }
+        let verb = words[0]
+        if verb != "init" && verb != "install" && verb != "remove" && verb != "status" && verb != "verify" && verb != "rescue" {
+            print("Unknown maintenance command")
+            continue
+        }
+        var argv = ["/bin/pxg", verb, "--root", "/"]
+        var allowed = true
+        for i in 1..words.len {
+            if words[i] == "--root" { allowed = false }
+            if words[i].len > 0 { (mut argv).push(words[i]) }
+        }
+        if !allowed {
+            print("Maintenance always uses --root /")
+            continue
+        }
+        let child = os_spawn(argv) else |_| {
+            print("init: cannot start /bin/pxg")
+            continue
+        }
+        let code = os_wait(child) else -1
+        print("pxg exit {code}")
+    }
+}
+
+/// A session is never a route into ordinary startup. On exit the phase is
+/// removed and the next attempt begins with recovery and authentication again.
+fn package_session(dev: int, ino: int) -> str {
+    if !package_program(LOGIN, dev) || !package_program("/bin/pxg", dev) {
+        return "missing or unsafe maintenance program"
+    }
+    let child = os_spawn([LOGIN, "--package-auth"]) else |_| { return "cannot start maintenance authentication" }
+    let code = os_wait(child) else -1
+    if code != 0 { return "maintenance authentication refused" }
+    if !package_publish("maintenance-v1", dev, ino) { return "maintenance phase unavailable" }
+    package_prompt()
+    fs_remove(PHASE_FILE) else |_| { return "cannot withdraw maintenance phase" }
+    "maintenance closed"
+}
+
+fn package_gate() {
+    let maintenance = package_maintenance()
+    var prepared = false
+    var blocked = false
+    loop {
+        let state = package_state()
+        if state == "absent" && !maintenance && !blocked { return }
+        if state != "absent" && state != "managed" {
+            blocked = true
+            package_console(state)
+            continue
+        }
+        let root = fs_lstat("/") else |_| {
+            blocked = true
+            package_console("cannot identify root")
+            continue
+        }
+        let dev = root[9]
+        let ino = root[10]
+        if !package_program(RESCUE_PROGRAM, dev) {
+            blocked = true
+            package_console("missing or unsafe rescue program")
+            continue
+        }
+        if !prepared {
+            prepared = package_runtime(dev)
+            if !prepared {
+                blocked = true
+                package_console("private tmpfs unavailable")
+                continue
+            }
+        }
+        if state == "managed" {
+            if !package_publish("recovering-v1", dev, ino) {
+                blocked = true
+                package_console("recovery phase unavailable")
+                continue
+            }
+            let why = package_rescue()
+            fs_remove(PHASE_FILE) else |_| {
+                blocked = true
+                package_console("cannot withdraw recovery phase")
+                continue
+            }
+            if why != "" {
+                blocked = true
+                package_console(why)
+                continue
+            }
+            print("init: package recovery complete")
+        }
+        if !maintenance {
+            if !blocked { return }
+            package_console("reboot required after recovery")
+            continue
+        }
+        let reason = package_session(dev, ino)
+        print("init: {reason}")
+        package_console(reason)
+    }
+}
