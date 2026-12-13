@@ -704,7 +704,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
  use tlb
  use tree
  
-@@ -637,6 +639,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
+@@ -611,6 +613,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
              }
              pg += PAGE
          }
@@ -712,7 +712,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          pg = have
          while pg < want {
              if !map_zero(pml4, pg, paging.RW | paging.NX) {
-@@ -708,7 +711,7 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
+@@ -682,7 +685,7 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
  /// records cut), MAP_FIXED_NOREPLACE's (-EEXIST when anything is there),
  /// else `pick`'s; -errno. `extra` records the caller will make must be
  /// free beside those a cut needs (-ENOMEM, nothing changed).
@@ -721,7 +721,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
      if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
          if addr % PAGE != 0 {
              return NEG_EINVAL
-@@ -748,6 +751,111 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
+@@ -726,6 +729,111 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
      va
  }
  

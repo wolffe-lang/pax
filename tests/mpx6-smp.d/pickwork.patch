@@ -28,23 +28,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          let lo = get(a, A_RESV + i * 2)
          if lo != 0 && pg >= lo && pg < hi_of(a, i) {
              return lo
-@@ -516,6 +517,7 @@
-     }
-     var i: u64 = 0
-     while i < RESV {
-+        testwords.turn()
-         let rl = get(a, A_RESV + i * 2)
-         if rl != 0 && rl < hi && hi_of(a, i) > lo {
-             return true
-@@ -525,6 +527,7 @@
-     let top = get(a, A_MAPS_TOP)
-     var r: u64 = 0
-     while r < top {
-+        testwords.turn()
-         let rl = mw(a, r, M_LO)
-         if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
-             return true
-@@ -677,10 +680,12 @@
+@@ -651,10 +652,12 @@
          top = MMAP_TOP
      }
      while top >= LOW + n {
@@ -57,7 +41,15 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
              tlb.answer() // pax#767: one page's work deaf at most, as `map_zero`: this walk is as long as the request
              pg -= PAGE
              if mapped(pml4, pg) != 0 {
-@@ -851,7 +856,9 @@
+@@ -696,6 +699,7 @@
+         var pg = addr
+         var over = false // px88: whether a mapped page is replaced
+         while pg < addr + n {
++            testwords.turn()
+             tlb.answer() // pax#767: as `pick`'s walk, which is as long as the request
+             if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
+                 return NEG_EEXIST
+@@ -829,7 +833,9 @@
 
  fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
      let exp = same_expect(a, pml4, addr, n, flags, extra)
@@ -67,7 +59,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
      testwords.same_check(exp, r, flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0)
      r
  }
-@@ -1229,6 +1236,7 @@
+@@ -1207,6 +1213,7 @@
      let top = get(a, A_MAPS_TOP)
      var r: u64 = 0
      while r < top {
