@@ -506,6 +506,7 @@ pub fn say_busy() {
 /// try uses the ordinary unlock and advances MM_GIVES exactly once.
 pub fn try_mm(w: u64) -> (bool, u64) {
     let saved = sync.irq_save()
+    testwords.door_attempt()
     // # Safety: the live owner's aligned A_MM word, as in lock.
     let (_old, ok) = unsafe { (w as *u64).atomic_cas(0, percpu.index() + 1, Order.acquire, Order.relaxed) }
     if !ok {

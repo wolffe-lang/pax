@@ -146,7 +146,11 @@ var stoplate: u64 = 0 // pax#616: pax.stoplate's MS (0: none)
 var late_pid: u64 = 0 // the process of the last stop kernel/sched decided, and its TSC then
 var late_tsc: u64 = 0
 
+var doorcheck: bool = false
+
 pub fn start() {
+    // # Safety: initialized once before starting users or other processors.
+    unsafe { doorcheck = boot_info.cmdline_has("pax.doorcheck") }
     if boot_info.cmdline_has("pax.nopoweroff") {
         log.line("testwords: pax.nopoweroff (a test kernel): the end's power-off is not done")
     }
@@ -763,6 +767,10 @@ pub fn ledger_took(f: u64, t0: u64) {
     }
     let now = tsc()
     let v = rd(f + W_VECTOR * 8)
+    if rd(dir() + (192 + c) * 8) != 0 {
+        fs_count_up(if v == SYSCALL { 17 } else { 27 })
+        wr(dir() + (192 + c) * 8, 0)
+    }
     var key = K_OTHER
     if v == SYSCALL {
         let nr = rd(f + W_RAX * 8)
@@ -1633,4 +1641,42 @@ pub fn door_mm(word: u64, root: u64) {
 
 /// Record before a potentially blocking retake, report at the next
 /// locked entry (never log or allocate in the off-lock path).
-pub fn door_out(direct: bool) { lockled.at_door(percpu.index(), direct) }
+pub fn door_out(direct: bool) {
+    if dir() != 0 { wr(dir() + (256 + percpu.index()) * 8, 0) }
+    lockled.at_door(percpu.index(), direct)
+}
+
+// Words 192..255 and 256..319 are private to each CPU with IF clear.
+// A claim hit must be followed by a fresh syscall lock acquisition.
+pub fn door_match() {
+    if dir() == 0 { return }
+    fs_count_up(12)
+    wr(dir() + (192 + percpu.index()) * 8, 1)
+}
+
+pub fn door_attempt() {
+    if dir() == 0 { return }
+    let a = dir() + (256 + percpu.index()) * 8
+    if rd(a) != 0 { fs_count_up(28) }
+    wr(a, 1)
+}
+
+/// Independent check at the publication boundary, under the kernel lock.
+/// Refuse a bad grant before an off-lock call can use it.
+pub fn door_grant(threads: u64, owner: u64, tracer: u64) -> bool {
+    if tracer != 0 { fs_count_up(30); return false }
+    if threads != 1 || owner != 1 { fs_count_up(29); return false }
+    true
+}
+
+pub fn door_poison(pa: u64) {
+    // # Safety: the flag is immutable after boot. The tree still owns
+    // this frame until give hands it to the frame allocator.
+    if unsafe { doorcheck } {
+        var k: u64 = 0
+        while k < PAGE {
+            wr(pa + frames.hhdm() + k, 0xa5a5a5a5a5a5a5a5)
+            k += 8
+        }
+    }
+}
