@@ -103,3 +103,7 @@ pub fn exec_arg_fail(_at: u64, _tid: u64) -> bool { false }
 pub fn exec_arg_took() {}
 pub fn exec_arg_gave() {}
 pub fn exec_pause(_tid: u64, _phase: u64) {}
+
+/// File counters are present in the SMP build only.
+pub fn fs_count_up(_k: u64) {}
+pub fn stat_kind(_k: u64) {}
