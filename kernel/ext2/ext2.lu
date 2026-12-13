@@ -836,11 +836,11 @@ fn mount_one(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if c != 0 {
         return c
     }
-    // pax#599: the disk's failed requests before the mount (kernel/block's books, word 3, as kernel/journal reads
-    // them): a refusal of a volume as malformed (-EINVAL) that followed a read the disk failed during this mount is
-    // the disk's, -EIO, said by name, so a failed mount carries the cause a person can act on. A refusal with
-    // every read good stays -EINVAL. Every structural test on this path that reads first is covered: the
-    // descriptor table, the root inode, the extent layout's groups, the journal's inode, map and superblock.
+    // pax#599: the disk's failed requests before the mount (kernel/block's books, word 3: failed checked planning reads
+    // too, which kernel/journal leaves out): a refusal of a volume as malformed (-EINVAL) that followed a read the disk
+    // failed during this mount is the disk's, -EIO, said by name, so a failed mount carries the cause a person can act
+    // on. A refusal with every read good stays -EINVAL. Every structural test on this path that reads first is covered:
+    // the descriptor table, the root inode, the extent layout's groups, the journal's inode, map and superblock.
     let disk = block.disk_of(dev)
     let errs = block.books(disk, 3)
     var r = mount_claimed(v, dev, ro, now, kind)
@@ -4464,6 +4464,16 @@ fn xw_keep(p: u64, slot: u64, node: u64, n: u64, i: u64) {
     w32(at + 16, if xw_un(e) { 1 } else { 0 })
 }
 
+/// Read an already range-checked tree node while planning, before any
+/// admission or mutation of this step. Callers return -EIO on failure.
+fn xw_read_node(v: u64, blk: u64) -> u64 {
+    let a = block.get_for_plan(vw(v, V_DEV), blk, bs(v))
+    if a == 0 {
+        corrupt(v, "an I/O error reading block", blk)
+    }
+    a
+}
+
 /// The path to logical block `f` of inode `ino` (a regular file or slow link with EXTENTS_FL) into `p`:
 /// each level's block, entries, eh_max and the entry taken (the last whose key is at most `f`, else
 /// the first); at the leaf, what `f` is and the entries beside it. Each node is checked whole before its
@@ -4568,7 +4578,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
         want = depth - 1
         cap = (bs(v) - 12) / 12
         blk = child
-        node = get(v, child)
+        node = xw_read_node(v, child)
         if node == 0 {
             return neg(EIO)
         }
@@ -5325,7 +5335,7 @@ fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
     var cutlen: u64 = 0
     var j = n
     while j > 0 && removed < XW_CUT && cutlen == 0 {
-        let node = if d == 0 { inode(v, ino) } else { get(v, xw_lv(p, d, 0)) }
+        let node = if d == 0 { inode(v, ino) } else { xw_read_node(v, xw_lv(p, d, 0)) }
         if node == 0 {
             return neg(EIO)
         }

@@ -215,7 +215,7 @@ const J_FOUNDSEQ: u64 = 18 // s_sequence as found
 const J_UUID: u64 = 19 // 2 words: s_uuid's 16 bytes
 const J_BAD: u64 = 21 // the refused feature bits
 const J_ABORT: u64 = 22 // sticky failure until a fresh mount resets this record
-const J_DEVICE_ERRS: u64 = 23 // physical device's error count when the journal was loaded
+const J_DEVICE_ERRS: u64 = 23 // physical device's journal error count when the journal was loaded
 const J_FR_SB: u64 = 24 // frames (physical): the superblock's copy
 const J_FR_SCR: u64 = 25 // the descriptor, revocation and commit blocks made here
 const J_FR_ESC: u64 = 26 // an escaped block's copy; the replay's reads
@@ -828,7 +828,7 @@ pub fn load(v: u64, dev: u64, bs: u64, nblocks: u64, uuid0: u64, uuid1: u64) -> 
         return R_FRAMES
     }
     put_jw(v, J_DEV, dev)
-    put_jw(v, J_DEVICE_ERRS, block.books(block.disk_of(dev), 3))
+    put_jw(v, J_DEVICE_ERRS, block.journal_errors(block.disk_of(dev)))
     put_jw(v, J_BS, bs)
     let sb = jw(v, J_FR_SB)
     if blocks_mapped(v) != nblocks || io(v, vblk.T_IN, 0, sb) != 0 {
@@ -1028,7 +1028,7 @@ pub fn failed(v: u64) -> bool {
     if base() == 0 || v >= JVOLS || jw(v, J_USED) == 0 {
         return false
     }
-    if jw(v, J_ABORT) == 0 && block.books(block.disk_of(jw(v, J_DEV)), 3) != jw(v, J_DEVICE_ERRS) {
+    if jw(v, J_ABORT) == 0 && block.journal_errors(block.disk_of(jw(v, J_DEV))) != jw(v, J_DEVICE_ERRS) {
         let _e = abort(v)
     }
     jw(v, J_ABORT) != 0
