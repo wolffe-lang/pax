@@ -48,6 +48,21 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check('retry', bad)
 
+    def test_late_input_and_unrestored_echo(self):
+        sample = ('Maintenance root password: \ninit: maintenance authentication refused\n'
+                  'Package rescue> status\nRecovery blocked: maintenance authentication refused\nPackage rescue> ')
+        for key in ('unconfigured', 'interrupt', 'eof'):
+            self.check(key, sample)
+            for bad in (sample.replace('> status', '> '), sample.replace('> status', '> not-the-test-password\nPackage rescue> status')):
+                with self.assertRaises(ValueError):
+                    self.check(key, bad)
+
+    def test_ordinary_wrong_answer_must_not_echo(self):
+        ok = 'PROBE service clean\npax login: root\nPassword: \nLogin incorrect\npax login: '
+        self.check('ordinary', ok)
+        with self.assertRaises(ValueError):
+            self.check('ordinary', ok.replace('Password: ', 'Password: not-the-test-password'))
+
     def test_authenticated_only(self):
         ok = ('Maintenance root password: \ninit: maintenance authentication refused\n'
               'Package rescue> retry\nMaintenance root password: \nPackage maintenance> upgrade\n'
