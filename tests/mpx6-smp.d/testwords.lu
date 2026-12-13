@@ -1622,3 +1622,9 @@ pub fn fs_count_up(k: u64) {
 
 /// Count all fstats, including failures, without assuming that a directory is a tree inode.
 pub fn stat_kind(k: u64) { fs_count_up(k) }
+
+/// Pair the nonblocking mm acquisition with the regular unlock hook.
+pub fn door_mm(word: u64, root: u64) {
+    lockled.mm_for(word, root)
+    lockled.took_tlb(word, 0, 0, 0)
+}

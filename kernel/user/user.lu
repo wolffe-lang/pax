@@ -658,6 +658,7 @@ fn held_for_continuation(f: u64) {
 pub fn hand_back(h: u64) -> u64 {
     if !continues(h) && (from_user(h) || sched.idle_now()) {
         sched.share()
+        sched.door_publish(from_user(h))
         sched.ambient_park()
         klock.leave_at_resume()
     } else {

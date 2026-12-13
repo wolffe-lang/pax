@@ -417,16 +417,16 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      }
 +    // stage 3a, unit 2 (the test build alone): the word and the PML4 it guards, for kind 5
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
-     (w, tlb.lock(w))
+     (w, locked_mm(w))
  }
 
 @@ -1859,6 +1871,7 @@
-     // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
-     var r = unsafe { na.read_volatile() }
+     // # Safety: the area is mapped and only the kernel lock holder writes this reservation.
+     var r = unsafe { na.atomic_load(Order.acquire) }
      if r != 0 && r != me && !mm_next_live(r, s) {
 +        lockled.mm_healed() // amendment 13 (the test build alone): a stale reservation healed, counted
          // # Safety: as above.
-         unsafe { na.write_volatile(0) }
+         unsafe { na.atomic_store(0, Order.release) }
          r = 0
 @@ -1876,6 +1889,7 @@
              }
@@ -438,11 +438,11 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              return (w, 0, x, tlb.gives(x - 1), t + 1)
 @@ -1885,6 +1899,8 @@
          // # Safety: as above.
-         unsafe { na.write_volatile(0) }
+         unsafe { na.atomic_store(0, Order.release) }
      }
 +    // stage 3a, unit 2 (the test build alone): as `mm_take`'s, for kind 5
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
-     (w, tlb.lock(w), 0, 0, 0)
+     (w, locked_mm(w), 0, 0, 0)
  }
 
 @@ -1933,6 +1949,8 @@
@@ -459,7 +459,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          return (w, MM_NESTED)
      }
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
-     (w, tlb.lock(w))
+     (w, locked_mm(w))
  }
 
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
