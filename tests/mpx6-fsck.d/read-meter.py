@@ -17,7 +17,7 @@ def probe(blocks):
     try:
         payload = 0
         for _ in range(blocks):
-            payload += len(os.read(fd, SIZE))
+            payload += len(os.read(fd, SIZE + (payload == 0)))
         print(payload)
     finally:
         os.close(fd)
