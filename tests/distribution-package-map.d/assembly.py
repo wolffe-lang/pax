@@ -62,6 +62,9 @@ def replay(repo, work, reference=None):
     write(tree / 'user/ligature.pin', f'# ligature {sha(lig)} {len(lig)}\n'.encode())
     write(tree / 'user/roots.pin', f'ROOTS_DER_SHA256={sha(b"roots")}\n'.encode())
     write(inputs / 'roots/ca-roots.der', b'roots')
+    write(tree / 'user/paxage-root.pin', (repo / 'user/paxage-root.pin').read_bytes())
+    for anchor in (repo / 'user/paxage-root').iterdir():
+        write(tree / 'user/paxage-root' / anchor.name, anchor.read_bytes())
     write(inputs / 'wolf-std/STD-REV', b'fixture-rev\n')
     write(inputs / 'wolf-std/sub/std.lu', b'compiler-std')
     write(inputs / 'base-std/std/std.lu', b'lupin-std')
