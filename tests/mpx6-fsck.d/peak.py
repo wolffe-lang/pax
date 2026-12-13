@@ -24,7 +24,13 @@ def reads():
     # for an exited child this also works without access to other processes.
     with open('/proc/self/io', 'rb') as f:
         data = f.read()
-    return int(dict(line.split() for line in data.splitlines())[b'rchar:']), len(data)
+    for line in data.splitlines():
+        name, _, value = line.partition(b':')
+        if name == b'rchar':
+            if not value.strip().isdigit():
+                raise ValueError('invalid rchar in /proc/self/io')
+            return int(value), len(data)
+    raise ValueError('missing rchar in /proc/self/io')
 
 
 def main():
@@ -55,4 +61,8 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError) as error:
+        print(f'peak.py: {error}', file=sys.stderr)
+        raise SystemExit(125)
