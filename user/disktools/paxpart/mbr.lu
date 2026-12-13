@@ -1,0 +1,120 @@
+//! DOS primary table and conventional EBR chains. CHS is not geometry:
+//! the four-byte LBA fields are interpreted unsigned and checked as extents.
+
+use diskio
+
+const EBR_LIMIT: int = 256
+
+struct MbrRecord { kind: int, offset: int, length: int, active: bool }
+
+fn has_signature(b: List[byte]) -> bool { b[510] == 85 as byte && b[511] == 170 as byte }
+
+fn extended(kind: int) -> bool { kind == 5 || kind == 15 || kind == 133 }
+
+fn mbr_record(b: List[byte], i: int, place: str) -> MbrRecord ! {invalid} {
+    let at = 446 + i * 16
+    if zero(b, at, at + 16) { return MbrRecord { kind: 0, offset: 0, length: 0, active: false } }
+    let flag = b[at] as int
+    let kind = b[at + 4] as int
+    let offset = le(b, at + 8, 4)
+    let length = le(b, at + 12, 4)
+    if (flag != 0 && flag != 128) || kind == 0 || kind == 238 || offset < 1 || length < 1 {
+        problem("mbr-entry", "{place} entry={i + 1}; invalid type, boot flag or zero LBA/length")
+        return invalid
+    }
+    MbrRecord { kind: kind, offset: offset, length: length, active: flag == 128 }
+}
+
+fn dos_entry(r: MbrRecord, slot: int, a: int, z: int, role: str) -> Entry {
+    Entry {
+        slot: slot, first: a, last: z, kind: diskio.hex_byte(r.kind as byte).lower(),
+        id: "", attrs: "", name: "", active: r.active, role: role,
+    }
+}
+
+fn walk_ebr(fd: int, begin: int, end: int, mut parts: List[Entry]) -> List[Link] ! {invalid, io} {
+    var links = List[Link]()
+    var at = begin
+    var slot = 5
+    let primary_count = parts.len
+    while at != 0 {
+        let where = "lba={at}"
+        // Check the previous and current EBR sectors, not only the next
+        // offset. A backwards but acyclic link can still be in bounds.
+        for l in links {
+            if l.lba == at { problem("ebr-cycle", where); return invalid }
+        }
+        if links.len >= EBR_LIMIT { problem("ebr-limit", where); return invalid }
+        let b = diskio.exact(fd, at * SECTOR, SECTOR) else |_| { problem("ebr-read", where); return io }
+        if !has_signature(b) { problem("ebr-signature", where); return invalid }
+        if !zero(b, 478, 510) { problem("ebr-layout", where); return invalid }
+        let data = mbr_record(b, 0, where)?
+        let link = mbr_record(b, 1, where)?
+        if data.kind != 0 {
+            if extended(data.kind) || data.offset > end - at || data.length - 1 > end - at - data.offset {
+                problem("ebr-data-range", "{where} slot={slot}"); return invalid
+            }
+            let a = at + data.offset
+            let z = a + data.length - 1
+            for i in primary_count..parts.len {
+                let p = parts[i]
+                if a <= p.last && z >= p.first {
+                    problem("ebr-overlap", "{where} slot={slot} other_slot={p.slot}"); return invalid
+                }
+            }
+            (mut parts).push(dos_entry(data, slot, a, z, "logical"))
+            slot += 1
+        }
+        var next = 0
+        if link.kind != 0 {
+            if !extended(link.kind) || link.active || link.offset > end - begin ||
+                link.length - 1 > end - begin - link.offset {
+                problem("ebr-link-range", where); return invalid
+            }
+            next = begin + link.offset
+        }
+        (mut links).push(Link { lba: at, next: next })
+        at = next
+    }
+    for l in links {
+        for i in primary_count..parts.len {
+            let p = parts[i]
+            if p.first <= l.lba && p.last >= l.lba {
+                problem("ebr-data-covers-link", "lba={l.lba} slot={p.slot}"); return invalid
+            }
+        }
+    }
+    links
+}
+
+fn read_mbr(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
+    var parts = List[Entry]()
+    var base = 0
+    var end = 0
+    for i in 0..4 {
+        let r = mbr_record(mbr, i, "lba=0")?
+        if r.kind == 0 { continue }
+        let a = r.offset
+        let z = a + r.length - 1
+        if z >= sectors {
+            problem("mbr-partition-range", "lba=0 slot={i + 1}"); return invalid
+        }
+        for p in parts {
+            if a <= p.last && z >= p.first {
+                problem("mbr-overlap", "lba=0 slot={i + 1} other_slot={p.slot}"); return invalid
+            }
+        }
+        let ext = extended(r.kind)
+        if ext {
+            if base != 0 || r.active {
+                problem("mbr-extended", "lba=0 slot={i + 1}; expected at most one inactive extended container")
+                return invalid
+            }
+            base = a
+            end = z
+        }
+        (mut parts).push(dos_entry(r, i + 1, a, z, if ext then "extended" else "primary"))
+    }
+    let links = if base == 0 then List[Link]() else walk_ebr(fd, base, end, mut parts)?
+    Table { kind: "mbr", id: hex_le(mbr, 440, 4), first: 0, last: sectors - 1, parts: parts, links: links }
+}
