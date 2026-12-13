@@ -832,8 +832,9 @@ The proof's runs, both firmwares, the same ISO on linux and macOS: see
 
 ## Writing a disk on PAX (px69)
 
-`tools/mkdisktools OUTDIR` builds three static Linux programs from
-`user/disktools`, using the pinned Wolf compiler and standard library.
+`tools/mkdisktools OUTDIR` builds `paxgpt`, `paxfat`, `paxext2`, and the
+read-only `paxpart` as static Linux programs from `user/disktools`, using
+the pinned Wolf compiler and standard library.
 `tools/mklimine-static OUTDIR` builds the pinned Limine installer with
 `-static -no-pie`, without changing its source. These same executables run
 on Linux and PAX. Block nodes and the second disk are provided by px79.
@@ -934,12 +935,22 @@ has no skip mode (its raw-node prerequisite, pax#144, is px79's, served).
 
 ### Inspecting a partition table
 
-Build the optional reader with `tools/mkdisktools OUTDIR paxpart`; the default
-build and install image are unchanged. Run `paxpart list TARGET` for a human
-listing, `paxpart dump TARGET` for versioned JSON, or `paxpart verify TARGET`
-for a validity check. Specify one existing raw image or whole block device,
-not a partition node. All three commands open it read-only. On a running
-system they read the on-disk table, not the kernel's partition list.
+`/bin/paxpart` is on the install medium and on fresh installations. Use it
+from the booted medium to inspect a disk without a network connection or an
+install. Identify the whole device first; for example, use `/dev/vdb` only
+if that is the intended disk. Do not pass a partition such as `/dev/vdb1`.
+You can also point it at an existing raw disk image:
+
+```sh
+paxpart list /dev/vdb
+paxpart dump disk.img
+paxpart verify disk.img
+```
+
+`list` is for people, `dump` emits versioned JSON, and `verify` checks the
+whole table. All three commands open the target read-only and read the
+on-disk table, not the kernel's partition list. To build just the reader
+on a Linux build host, use `tools/mkdisktools OUTDIR paxpart`.
 
 The reader accepts 512-byte logical sectors, including 512e. It checks both
 GPT copies and their agreement; it also follows conventional DOS extended
