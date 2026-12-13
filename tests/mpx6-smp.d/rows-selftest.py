@@ -2932,6 +2932,15 @@ xr_case('trunk: the exit commits before the exec', 16, XOF(16, exec_='committed'
         why=r'^FAIL MEM-EXIT-RACE .*exec: the exit was never refused \(0 of 8 rounds')
 xr_case('trunk: both', 4, XOF(4, group='committed', exec_='committed'), False,
         why=r'^FAIL MEM-EXIT-RACE .*group: .*never.*exec: the exit was never refused')
+# the fix's plant (the exit's take put back under the kernel lock, before its wait): the exit spins for the hold and
+# commits before the group's end and the exec, so exactly these two rows are red and MEM-EXIT-CTID stays green
+for n in (4, 16):
+    case(f'exitoff plant: the exit taken under the kernel lock at {n}',
+         head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) +
+         XOF(n, spin=270000000, wait=280000000, group='committed', exec_='committed') + block('end', proc(n)) + tail(),
+         ['--kind', 'exitoff', '--smp', str(n), '--lockled'], {'SMP-ACTIVE', 'LOCK-RANK-CLEAN', 'MEM-EXIT-CTID'},
+         {'MM-EXIT-OFFLOCK', 'MEM-EXIT-RACE'},
+         why=r'^FAIL MM-EXIT-OFFLOCK .*spun for the word under the kernel lock 1 ms or more in 64 of 64 rounds')
 xr_case('one group round committed', 4, XOF(4, group=['refused'] * 7 + ['committed']), False,
         why=r'group: the exit ended in place in 7 of 8 rounds, want 8')
 xr_case('exec refused in one round of eight', 4, XOF(4, exec_=['committed'] * 7 + ['refused']), True,
