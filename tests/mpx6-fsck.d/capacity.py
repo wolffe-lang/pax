@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""fsck.ext2 at size: the formatter's five big geometries, the owner's root, a repair past
-block 2^31. No implementation source is used; mke2fs and e2fsck are black boxes.
+"""fsck.ext2 at size: the formatter's five big geometries, at 16 inodes a group and at the
+installer's density, a 1 TB root, repairs past block 2^31 and in the last group. No
+implementation source is used; mke2fs, e2fsck and debugfs are black boxes.
 
-    capacity.py CHECKER WORK
+    capacity.py CHECKER WORK PAXEXT2
 
 Rows (one verdict line each; a planned row without one is a FAIL):
   F-size-8G, -64G, -500G, -4T, -16T  the formatter's big sizes (16 TiB less a block the
@@ -10,23 +11,53 @@ Rows (one verdict line each; a planned row without one is a FAIL):
       -fn exits 0 with no finding where e2fsck -fn exits 0; neither -fn nor
       -fy writes (the image's mtime and ctime stay) or changes a byte (a hash
       of its nonzero blocks and their numbers stays); the checker's peak resident set is at most the floor plus its
-      planned state (one bit a block, three bytes an inode) plus 64 MiB.
+      planned state plus 32 MiB, and the bytes it reads at most its reads' plan plus 1% and 2 MiB. The plan
+      (main.lu's header), from the image's own superblock and descriptors, with B blocks, G groups, I inodes a
+      group of S bytes each, L groups whose descriptors count an inode in use and K the block size:
+        state  B/8 + 80 G + 3 I L + I S (one group's table while it is read)
+        reads  every table once, the L groups' twice more, both bitmaps of every group: I S G + 2 I S L + 2 K G,
+               and for a journal mapped by J indirect blocks, 2 K J + K + S more (pass 1 walks them, the
+               journal's map walks them once again, then its superblock and its inode)
+  F-journal-map  8 GiB of ext3 at 16 inodes a group with a 1 GiB journal (262,144 blocks, mapped by 257
+      indirect blocks; mke2fs allocates the journal's blocks, so the image holds about 1 GiB): held to the same
+      four checks, so the journal's map reads each indirect block once, not once for every journal block
+      under it.
+  F-dense-8G, -64G, -500G, -4T, -16T  the same five sizes at the density the formatter gives them
+      (tools/mkdisktools' paxext2: 8,192 inodes a group below 4 TiB, 4,096 from there), made by mke2fs with
+      that geometry and its inode tables left as holes; held to the same four checks. F-dense-16T is
+      local-only (PAX_FSCK_LOCAL_BIG=1): its two checks each read 138 GB of inode tables, about a quarter of an
+      hour together at the speed hosted runners ran the other rows, more than the hosted job's time holds
+      beside its other phases.
+  F-dense-geometry  paxext2's own 8 GiB and 64 GiB volumes and the F-dense fixtures of those sizes agree in
+      every geometry field dumpe2fs -h prints for them (blocks, inodes, both per-group counts, first block,
+      inode size, features): the fixtures are the formatter's geometry.
+  F-late-repair  on the 16T image, an inode of the last group made live with a link count of 2 and one
+      name, and a set bit no file holds in the same group: -fn exits 4 naming both; -fy repairs both, and
+      after it e2fsck -fn and -fn are clean and the inode's link count is e2fsck -fy's (1).
   F-big-repair  two block bitmap differences planted past block 2^31 of the
       16T image: -fy repairs both as e2fsck -fy does (the superblock, the
       descriptors and both bitmap blocks equal, but for the check times) and
       e2fsck -fn is clean after.
-  F-size-owner, F-size-owner-ext3  the owner's root: 244,173,745 blocks and
+  F-size-owner, F-size-owner-ext3  a 1 TB root: 244,173,745 blocks and
       61,046,784 inodes (mke2fs's default density at that size), ext2 and
-      ext3. Local-only: they write about 16 GB of inode tables each, so they
-      run only with PAX_FSCK_LOCAL_BIG=1 and otherwise print SKIP and why.
+      ext3. Local-only: each needs room for about 16 GB of inode tables
+      should mke2fs write them, so they run only with PAX_FSCK_LOCAL_BIG=1
+      and otherwise print SKIP and why.
+      (The F-dense rows write no table: mke2fs leaves them as holes, as measured on
+      the pinned e2fsprogs, and the first dense fixture checks it; see DENSE_HOLES.)
   F-local-skips  the skipped set is exactly the local rows, or empty when
       PAX_FSCK_LOCAL_BIG=1; every planned row printed one verdict.
+
+No row fills the disk: before an image is made the space for its worst case is checked, and after every write
+to an image (mke2fs, debugfs, a flipped bit, a copy, a repair, paxext2) it may hold at most 2 GiB of allocated
+blocks, or the row FAILs and removes it.
 
 The checker runs from a small parent (peak.py) under RLIMIT_AS; the floor is
 /bin/true measured the same way. e2fsck's peak is measured the same way when
 it is a native binary (PAX_FSCK_ORACLE_BIN); a containerized oracle's is not
 measurable from here and is printed as such.
 """
+import errno
 import hashlib
 import json
 import os
@@ -40,13 +71,21 @@ import time
 EPOCH = 1700000000
 UUID = '72727272-7272-4272-8272-727272727272'
 FEATURES = 'filetype,sparse_super,large_file,^resize_inode,^dir_index'
+# paxext2's own features: no extended attributes either.
+DENSE_FEATURES = FEATURES + ',^ext_attr'
 CLEAN = b'fsck.ext2: 0 findings, 0 planned repairs, 0 uncorrected'
 MIB = 1 << 20
-LOCAL = ['F-size-owner', 'F-size-owner-ext3']
-ROWS = ['F-size-8G', 'F-size-64G', 'F-size-500G', 'F-size-4T', 'F-size-16T',
-        'F-big-repair', *LOCAL]
+GIB = 1 << 30
+ALLOC_CAP = 2 * GIB  # the most any image a row writes may hold (the 16T fixtures hold 1.2 GB)
+SIZES = [('8G', 8 << 30), ('64G', 64 << 30), ('500G', 500000000000), ('4T', 4000000000000),
+         ('16T', (1 << 44) - 4096)]
+LOCAL = ['F-dense-16T', 'F-size-owner', 'F-size-owner-ext3']
+ROWS = ['F-size-8G', 'F-size-64G', 'F-size-500G', 'F-size-4T', 'F-size-16T', 'F-journal-map',
+        'F-big-repair', 'F-late-repair', 'F-dense-8G', 'F-dense-64G', 'F-dense-500G', 'F-dense-4T',
+        'F-dense-geometry', *LOCAL]
 
 checker, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+paxext2 = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 here = Path(__file__).resolve().parent
 work.mkdir(parents=True, exist_ok=True)
 local = os.environ.get('PAX_FSCK_LOCAL_BIG') == '1'
@@ -63,13 +102,14 @@ def run(argv):
                           env={**os.environ, 'LC_ALL': 'C', 'E2FSPROGS_FAKE_TIME': str(EPOCH)})
 
 
-def measured(tag, cap, argv):
-    """Run argv from peak.py; return (status, peak KiB, seconds, output)."""
+def measured(tag, cap, argv, reads=False):
+    """Run argv from peak.py; return (status, peak KiB, seconds, output), and the bytes read when asked."""
     out = work / (tag + '.peak.json')
     p = run([sys.executable, '-I', '-B', here / 'peak.py', out, cap, *argv])
     (work / (tag + '.log')).write_bytes(p.stdout)
     m = json.loads(out.read_text())
-    return m['status'], m['maxrss_kib'], m['seconds'], p.stdout
+    got = m['status'], m['maxrss_kib'], m['seconds'], p.stdout
+    return (*got, m.get('rchar')) if reads else got
 
 
 def native(program):
@@ -88,8 +128,10 @@ def extents(path):
         while at < end:
             try:
                 start = os.lseek(f.fileno(), at, os.SEEK_DATA)
-            except OSError:
-                return
+            except OSError as error:
+                if error.errno == errno.ENXIO:
+                    return
+                raise
             stop = os.lseek(f.fileno(), start, os.SEEK_HOLE)
             yield start, stop - start
             at = stop
@@ -143,6 +185,21 @@ def allocated(path):
     return path.stat().st_blocks * 512
 
 
+def guard(path, what):
+    """At most ALLOC_CAP bytes allocated in PATH after WHAT wrote it: a fixture that stops being sparse FAILs its
+    row, whose finally removes it, rather than filling the disk."""
+    got = allocated(path)
+    assert got <= ALLOC_CAP, ('allocated', path.name, got, 'bytes after', what, 'over', ALLOC_CAP)
+
+
+def copy_sparse(src, dst):
+    free = shutil.disk_usage(dst.parent).free
+    assert free > allocated(src) + 2 * GIB, ('space for a copy', str(dst.parent), free, allocated(src))
+    p = run(['cp', '--sparse=always', src, dst])
+    assert p.returncode == 0, ('cp', p.returncode, p.stdout[-300:])
+    guard(dst, 'cp --sparse=always')
+
+
 def read(path, at, n):
     with open(path, 'rb') as f:
         f.seek(at)
@@ -159,31 +216,57 @@ def geometry(path):
             'bpg': bpg, 'ipg': ipg, 'first': first}
 
 
-def make(path, size, ext3, small):
-    """A fresh image of SIZE bytes by mke2fs; returns its seconds."""
+def dense_ipg(size, groups):
+    """paxext2's inodes a group (user/disktools/paxext2/main.lu `layout`): mke2fs 1.47.0's density,
+    an inode per 16 KiB below 4 TiB and per 32 KiB from there, spread over the groups in multiples of 16."""
+    ratio = 4096 if size < 512 * MIB else 16384 if size < 4 << 40 else 32768
+    return ((size // ratio + groups - 1) // groups + 15) // 16 * 16
+
+
+def make(path, size, ext3, density, journal_mib=None):
+    """A fresh image of SIZE bytes by mke2fs; returns its seconds. density: 'small' (16 inodes a group),
+    'default' (mke2fs's own) or 'dense' (paxext2's geometry and features, the inode tables left as the
+    holes mke2fs leaves on a fresh sparse file). An ext3 journal's blocks are allocated even with
+    lazy_journal_init (measured: 1 GiB for a 1 GiB journal), so an ext3 image holds its journal, within the
+    2 GiB guard; JOURNAL_MIB is its size when given, else mke2fs's own."""
     path.unlink(missing_ok=True)
     with path.open('wb') as f:
         f.truncate(size)
     blocks = size // 4096
     groups = (blocks + 32767) // 32768
     argv = ['mke2fs', '-q', '-F', '-t', 'ext3' if ext3 else 'ext2', '-b', '4096', '-I', '256',
-            '-O', FEATURES, '-U', UUID, '-E', 'lazy_itable_init=0,hash_seed=' + UUID]
-    if small:
+            '-O', DENSE_FEATURES if density == 'dense' else FEATURES, '-U', UUID,
+            '-E', ('' if density == 'dense' else 'lazy_itable_init=0,') + ('lazy_journal_init=1,' if ext3 else '')
+            + 'hash_seed=' + UUID]
+    if journal_mib:
+        argv += ['-J', 'size=%d' % journal_mib]
+    if density == 'small':
         argv += ['-N', str(groups * 16)]
+    elif density == 'dense':
+        argv += ['-g', '32768', '-N', str(groups * dense_ipg(size, groups))]
     start = time.monotonic()
     p = run([*argv, path])
     (work / (path.stem + '.mke2fs.log')).write_bytes(p.stdout)
     assert p.returncode == 0, ('mke2fs', p.returncode, p.stdout[-400:])
+    guard(path, 'mke2fs')
     return time.monotonic() - start
 
 
-def need_space(path, size, small):
+# Whether mke2fs leaves a dense fixture's inode tables as holes, measured on the first one made (F-dense-8G,
+# whose tables are 128 MiB): until then, and if not, every dense fixture is counted as writing them, so a host
+# whose mke2fs writes them refuses the large sizes for space instead of filling its disk.
+DENSE_HOLES = None
+
+
+def need_space(path, size, density):
     blocks = size // 4096
     groups = (blocks + 32767) // 32768
     # One inode-table block a group, or mke2fs's default of an inode per
-    # 16 KiB (256 bytes each: 64 bytes a 4 KiB block); bitmaps and backups;
-    # a journal of at most 1 GiB.
-    tables = groups * 4096 if small else blocks * 64
+    # 16 KiB (256 bytes each: 64 bytes a 4 KiB block), or the formatter's
+    # density, none of it written when the tables stay holes; bitmaps and
+    # backups; a journal of at most 1 GiB.
+    dense = 0 if DENSE_HOLES else groups * dense_ipg(size, groups) * 256
+    tables = {'small': groups * 4096, 'default': blocks * 64, 'dense': dense}[density]
     needed = tables + groups * 3 * 4096 + (1 << 30)
     free = shutil.disk_usage(path.parent).free
     assert free > needed + (2 << 30), ('space', path.parent, free, needed)
@@ -205,6 +288,55 @@ def cap_for(g):
     return g['blocks'] // 8 + 3 * g['inodes'] + (1 << 30)
 
 
+def journal_blocks(path, sb, gd, bs, ipg, isize):
+    """A journal's blocks and the indirect blocks that map them, from its inode: (0, 0) with no journal, no
+    indirect blocks for an extent-mapped one."""
+    if not struct.unpack_from('<I', sb, 92)[0] & 4:
+        return 0, 0
+    ino = struct.unpack_from('<I', sb, 224)[0]
+    table = struct.unpack_from('<I', gd, (ino - 1) // ipg * 32 + 8)[0]
+    raw = read(path, table * bs + (ino - 1) % ipg * isize, isize)
+    blocks = struct.unpack_from('<I', raw, 4)[0] // bs
+    if struct.unpack_from('<I', raw, 32)[0] & 0x80000:
+        return blocks, 0
+    per, left, indirect = bs // 4, max(blocks - 12, 0), 0
+    for depth in (1, 2, 3):  # the single, double and triple indirect trees, each full before the next
+        here = min(left, per ** depth)
+        if here:
+            indirect += sum(-(-here // per ** level) for level in range(1, depth + 1))
+        left -= here
+    return blocks, indirect
+
+
+def plan(path):
+    """The checker's plan for an image (main.lu's header), from its superblock and descriptors: its state's
+    bytes and the bytes it reads, with L the groups whose descriptors count an inode in use."""
+    sb = read(path, 1024, 1024)
+    inodes, blocks, first, logbs, bpg, ipg = (struct.unpack_from('<I', sb, at)[0] for at in (0, 4, 20, 24, 32, 40))
+    isize = struct.unpack_from('<H', sb, 88)[0]
+    bs = 1024 << logbs
+    groups = (blocks - first + bpg - 1) // bpg
+    gd = read(path, (first + 1) * bs, groups * 32)
+    live = sum(1 for g in range(groups) if struct.unpack_from('<H', gd, g * 32 + 14)[0] < ipg)
+    state = (blocks - first + 7) // 8 + 80 * groups + 3 * ipg * live + ipg * isize
+    reads = ipg * isize * groups + 2 * ipg * isize * live + 2 * bs * groups
+    jblocks, jindirect = journal_blocks(path, sb, gd, bs, ipg, isize)
+    if jblocks:
+        reads += 2 * bs * jindirect + bs + isize
+    return {'groups': groups, 'live_groups': live, 'state_bytes': state, 'read_bytes': reads,
+            'journal_blocks': jblocks, 'journal_indirect': jindirect}
+
+
+def bounded(row, p, peak, rchar):
+    """The plan's two bounds: the peak at most the floor plus the state plus 32 MiB, the reads at most the
+    plan's plus 1% and 2 MiB; a read count the host does not show fails rather than passes."""
+    limit = floor() + (p['state_bytes'] + 32 * MIB) // 1024
+    assert peak <= limit, ('peak', peak, 'KiB over', limit, p)
+    assert isinstance(rchar, int) and rchar >= 0, ('invalid read count', rchar)
+    most = p['read_bytes'] + p['read_bytes'] // 100 + 2 * MIB
+    assert rchar <= most, ('read', rchar, 'bytes, over', most, p)
+
+
 def oracle(tag, args):
     if native('e2fsck'):
         status, peak, seconds, out = measured(tag, 16 << 30, ['e2fsck', *args])
@@ -215,36 +347,49 @@ def oracle(tag, args):
     return p.returncode, None, time.monotonic() - start, p.stdout
 
 
-def size_row(row, size, ext3=False, small=True):
+def size_row(row, size, ext3=False, density='small', journal_mib=None):
     image = work / (row + '.img')
     try:
-        need_space(image, size, small)
-        made = make(image, size, ext3, small)
+        need_space(image, size, density)
+        made = make(image, size, ext3, density, journal_mib)
         g = geometry(image)
-        if not small:
+        if density == 'default':
             assert (g['blocks'], g['inodes']) == (244173745, 61046784), ('owner geometry', g)
-        planned = g['blocks'] // 8 + 3 * g['inodes']
+        if density == 'dense':
+            assert g['inodes'] == g['groups'] * dense_ipg(size, g['groups']), ('dense geometry', g)
+            global DENSE_HOLES
+            if DENSE_HOLES is None:
+                DENSE_HOLES = allocated(image) * 8 < g['inodes'] * 256
+                print(f'capacity: dense fixtures keep their inode tables as holes: {DENSE_HOLES} '
+                      f'({allocated(image)} bytes allocated for {g["inodes"] * 256} of tables)', flush=True)
+        p = plan(image)
+        if journal_mib:  # the journal this row is about: block-mapped, through the double indirect tree
+            want = journal_mib * MIB // 4096
+            assert (p['journal_blocks'], p['journal_indirect']) == (want, 1 + 1 + -(-(want - 12 - 1024) // 1024)), \
+                ('the journal', p)
         es, epeak, esec, eout = oracle(row + '.e2fsck', ['-fn', image])
         assert es == 0, ('e2fsck -fn', es, eout[-400:])
         layout, before = list(extents(image)), stamp(image)
         t = time.monotonic()
         held = content(image)
         hashing = time.monotonic() - t
-        ws, wpeak, wsec, wout = measured(row + '.wolf-n', cap_for(g), [checker, '-fn', image])
+        ws, wpeak, wsec, wout, wread = measured(row + '.wolf-n', cap_for(g), [checker, '-fn', image], reads=True)
         assert ws == 0 and CLEAN in wout, ('fsck.ext2 -fn', ws, wout[-400:])
         assert stamp(image) == before, ('fsck.ext2 -fn wrote to the image', before, stamp(image),
                                         layout_change(layout, list(extents(image))))
         assert content(image) == held, ('fsck.ext2 -fn changed the image\'s bytes', layout_change(layout, list(extents(image))))
         ys, _, ysec, yout = measured(row + '.wolf-y', cap_for(g), [checker, '-fy', image])
+        guard(image, 'fsck.ext2 -fy')
         assert ys == 0 and CLEAN in yout, ('fsck.ext2 -fy', ys, yout[-400:])
         moved = layout_change(layout, list(extents(image)))
         assert stamp(image) == before, ('fsck.ext2 -fy wrote to a clean image', before, stamp(image), moved)
         assert content(image) == held, ('fsck.ext2 -fy changed a clean image\'s bytes', moved)
-        bound = floor() + (planned + 64 * MIB) // 1024
-        assert wpeak <= bound, ('peak', wpeak, 'KiB over', bound)
+        bounded(row, p, wpeak, wread)
         verdict(row, 'PASS', json.dumps({
-            'blocks': g['blocks'], 'groups': g['groups'], 'inodes': g['inodes'],
-            'planned_bytes': planned, 'peak_kib': wpeak, 'floor_kib': floor(),
+            'blocks': g['blocks'], 'groups': g['groups'], 'inodes': g['inodes'], 'live_groups': p['live_groups'],
+            'planned_bytes': p['state_bytes'], 'peak_kib': wpeak, 'floor_kib': floor(),
+            'journal_blocks': p['journal_blocks'], 'journal_indirect_blocks': p['journal_indirect'],
+            'planned_read_bytes': p['read_bytes'], 'read_bytes': wread,
             'e2fsck_peak_kib': epeak if epeak is not None else 'not measured (container oracle)',
             'fsck_seconds': wsec, 'repair_mode_seconds': ysec, 'e2fsck_seconds': round(esec, 3),
             'mke2fs_seconds': round(made, 3), 'allocated_bytes': allocated(image),
@@ -273,10 +418,9 @@ def big_repair():
     wolf, ref = work / (row + '.wolf.img'), work / (row + '.oracle.img')
     try:
         size = (1 << 44) - 4096
-        need_space(wolf, size, True)
-        make(wolf, size, False, True)
-        p = run(['cp', '--sparse=always', wolf, ref])
-        assert p.returncode == 0, ('cp', p.stdout)
+        need_space(wolf, size, 'small')
+        make(wolf, size, False, 'small')
+        copy_sparse(wolf, ref)
         g = geometry(wolf)
         gd = read(wolf, 4096, g['groups'] * 32)
         last, middle = g['groups'] - 1, 65536
@@ -289,13 +433,16 @@ def big_repair():
         for image in (wolf, ref):
             for _, bitmap, index, value in planted:
                 flip(image, bitmap, index, value)
+            guard(image, 'the planted bits')
         oy = run(['e2fsck', '-fy', ref])
         (work / (row + '.oracle-y.log')).write_bytes(oy.stdout)
+        guard(ref, 'e2fsck -fy')
         assert oy.returncode == 1, ('e2fsck -fy', oy.returncode, oy.stdout[-600:])
         before, held = stamp(wolf), content(wolf)
         ns, _, _, nout = measured(row + '.wolf-n', cap_for(g), [checker, '-fn', wolf])
         assert ns == 4 and stamp(wolf) == before and content(wolf) == held, ('fsck.ext2 -fn', ns, nout[-600:])
         ys, ypeak, ysec, yout = measured(row + '.wolf-y', cap_for(g), [checker, '-fy', wolf])
+        guard(wolf, 'fsck.ext2 -fy')
         assert ys == 1, ('fsck.ext2 -fy', ys, yout[-600:])
         for group, _, _, _ in planted:
             assert f'Block bitmap differences in group {group}'.encode() in yout, ('report', group, yout[-600:])
@@ -321,21 +468,142 @@ def big_repair():
         ref.unlink(missing_ok=True)
 
 
+def debugfs_w(image, commands):
+    """Apply debugfs -w commands to IMAGE in one run (each 16 TiB open reads every group's bitmaps)."""
+    script = work / (image.stem + '.debugfs')
+    script.write_text(''.join(c + '\n' for c in commands))
+    p = run(['debugfs', '-w', '-f', script, image])
+    (work / (image.stem + '.debugfs.log')).write_bytes(p.stdout)
+    guard(image, 'debugfs -w')
+    assert p.returncode == 0, ('debugfs', p.returncode, p.stdout[-400:])
+    return p.stdout
+
+
+def links_of(image, ino):
+    p = run(['debugfs', '-R', 'stat <%d>' % ino, image])
+    for word in p.stdout.decode(errors='replace').split('Links:')[1:2]:
+        return int(word.split()[0])
+    raise AssertionError(('no link count for inode', ino, p.stdout[-300:]))
+
+
+def late_repair():
+    """The last group of the 16T image: a live inode with a link count of 2 and one name, and a set bit no
+    file holds. Every pass that reads a group again must reach it (main.lu: the groups with a block)."""
+    row = 'F-late-repair'
+    wolf, ref = work / (row + '.wolf.img'), work / (row + '.oracle.img')
+    try:
+        size = (1 << 44) - 4096
+        need_space(wolf, size, 'small')
+        make(wolf, size, False, 'small')
+        g = geometry(wolf)
+        last = g['groups'] - 1
+        ino = last * g['ipg'] + 5
+        lo = g['first'] + last * g['bpg']
+        gd = read(wolf, 4096, g['groups'] * 32)
+        bb, ib, table = struct.unpack_from('<III', gd, last * 32)
+        spare = lo + 100
+        assert max(bb, ib, table) < spare < g['blocks'], ('geometry', lo, bb, ib, table, g)
+        debugfs_w(wolf, ['sif <%d> mode 0100644' % ino, 'sif <%d> links_count 2' % ino, 'seti <%d>' % ino,
+                         'ln <%d> /late' % ino, 'setb %d' % spare])
+        assert links_of(wolf, ino) == 2, ('the plant did not take',)
+        copy_sparse(wolf, ref)
+        oy = run(['e2fsck', '-fy', ref])
+        (work / (row + '.oracle-y.log')).write_bytes(oy.stdout)
+        guard(ref, 'e2fsck -fy')
+        assert oy.returncode == 1, ('e2fsck -fy', oy.returncode, oy.stdout[-600:])
+        before, held = stamp(wolf), content(wolf)
+        ns, _, _, nout = measured(row + '.wolf-n', cap_for(g), [checker, '-fn', wolf])
+        assert stamp(wolf) == before and content(wolf) == held, ('fsck.ext2 -fn changed the image',)
+        for want in (f'Inode {ino}: ref count should be 1', f'Block bitmap differences in group {last}'):
+            assert want.encode() in nout, ('fsck.ext2 -fn does not say', want, nout[-600:])
+        assert ns == 4, ('fsck.ext2 -fn', ns, nout[-600:])
+        ys, ypeak, ysec, yout = measured(row + '.wolf-y', cap_for(g), [checker, '-fy', wolf])
+        guard(wolf, 'fsck.ext2 -fy')
+        assert ys == 1, ('fsck.ext2 -fy', ys, yout[-600:])
+        ev = run(['e2fsck', '-fn', wolf])
+        (work / (row + '.verify.log')).write_bytes(ev.stdout)
+        assert ev.returncode == 0, ('e2fsck -fn after repair', ev.returncode, ev.stdout[-600:])
+        again = run([checker, '-fn', wolf])
+        assert again.returncode == 0 and CLEAN in again.stdout, ('again', again.returncode, again.stdout[-400:])
+        assert links_of(wolf, ino) == links_of(ref, ino) == 1, ('link counts', links_of(wolf, ino), links_of(ref, ino))
+        verdict(row, 'PASS', json.dumps({'group': last, 'inode': ino, 'block': spare, 'repair_peak_kib': ypeak,
+                                         'repair_seconds': ysec}))
+    except Exception as e:
+        verdict(row, 'FAIL', repr(e)[:600])
+    finally:
+        wolf.unlink(missing_ok=True)
+        ref.unlink(missing_ok=True)
+
+
+GEOMETRY_FIELDS = ('Block count', 'Inode count', 'Blocks per group', 'Inodes per group', 'First block',
+                   'Inode size', 'Filesystem features')
+
+
+def dumped(image):
+    p = run(['dumpe2fs', '-h', image])
+    assert p.returncode == 0, ('dumpe2fs -h', p.returncode, p.stdout[-300:])
+    fields = {}
+    for line in p.stdout.decode(errors='replace').splitlines():
+        key, _, value = line.partition(':')
+        if key.strip() in GEOMETRY_FIELDS:
+            fields[key.strip()] = ' '.join(sorted(value.split()))
+    assert len(fields) == len(GEOMETRY_FIELDS), ('dumpe2fs -h fields', fields)
+    return fields
+
+
+def dense_geometry():
+    """The F-dense fixtures are the formatter's geometry: paxext2's own volume of the same size agrees in
+    every field dumpe2fs -h prints for geometry."""
+    row = 'F-dense-geometry'
+    px, mk = work / (row + '.paxext2.img'), work / (row + '.mke2fs.img')
+    try:
+        assert paxext2 is not None and paxext2.is_file(), ('no paxext2 (the third argument)', paxext2)
+        seen = {}
+        for name, size in SIZES[:2]:
+            px.unlink(missing_ok=True)
+            px.touch()
+            p = run([paxext2, '--label', 'pax-root', '--seed', 'capacity', str(size), px])
+            guard(px, 'paxext2')
+            assert p.returncode == 0, ('paxext2', name, p.returncode, p.stdout[-300:])
+            make(mk, size, False, 'dense')
+            a, b = dumped(px), dumped(mk)
+            differ = {k: (a[k], b[k]) for k in GEOMETRY_FIELDS if a[k] != b[k]}
+            assert not differ, ('paxext2 and the fixture differ', name, differ)
+            seen[name] = a
+            px.unlink()
+            mk.unlink()
+        verdict(row, 'PASS', json.dumps(seen))
+    except Exception as e:
+        verdict(row, 'FAIL', repr(e)[:600])
+    finally:
+        px.unlink(missing_ok=True)
+        mk.unlink(missing_ok=True)
+
+
 def main():
     floor()
     print(f'capacity: floor {floor()} KiB (/bin/true from peak.py); e2fsck '
           + ('native' if native('e2fsck') else 'in a container: its peak is not measured'), flush=True)
-    for row, size in [('F-size-8G', 8 << 30), ('F-size-64G', 64 << 30), ('F-size-500G', 500000000000),
-                      ('F-size-4T', 4000000000000), ('F-size-16T', (1 << 44) - 4096)]:
-        size_row(row, size)
+    for name, size in SIZES:
+        size_row('F-size-' + name, size)
+    size_row('F-journal-map', 8 << 30, ext3=True, journal_mib=1024)
     big_repair()
+    late_repair()
+    for name, size in SIZES:
+        row = 'F-dense-' + name
+        if row not in LOCAL or local:
+            size_row(row, size, density='dense')
+        else:
+            verdict(row, 'SKIP', 'local-only: at 16 TiB the formatter\'s density means 138 GB of inode tables, read '
+                    'twice, past the hosted job\'s time; run with PAX_FSCK_LOCAL_BIG=1')
+    dense_geometry()
     owner = 244173745 * 4096
     for row, ext3 in [('F-size-owner', False), ('F-size-owner-ext3', True)]:
         if local:
-            size_row(row, owner, ext3=ext3, small=False)
+            size_row(row, owner, ext3=ext3, density='default')
         else:
-            verdict(row, 'SKIP', 'local-only: the owner\'s root (244,173,745 blocks, 61,046,784 inodes) writes '
-                    'about 16 GB of inode tables; run with PAX_FSCK_LOCAL_BIG=1')
+            verdict(row, 'SKIP', 'local-only: a 1 TB root (244,173,745 blocks, 61,046,784 inodes) needs room '
+                    'for about 16 GB of inode tables; run with PAX_FSCK_LOCAL_BIG=1')
     missing = [r for r in ROWS if len(verdicts.get(r, [])) != 1]
     skipped = sorted(r for r in ROWS if verdicts.get(r) == ['SKIP'])
     want = [] if local else sorted(LOCAL)
