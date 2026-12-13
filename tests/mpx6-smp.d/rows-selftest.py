@@ -663,6 +663,66 @@ case('pickdeaf misfire: the shot before the start line is no reading, not green 
 case('pickdeaf misfire: a late answer outside the call is no reading, not the fix\'s red', pd_text(4, shot=PDM.replace('3000000', '300000000'), at='before'),
      PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
 case('pickdeaf: no start line from the probe is no reading', pd_text(4, begin=''), PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
+# pax#767, part 2: the placement search's work in loop turns (placework, pickwork) and the old walk's oracle (picksame)
+PWW = 'testwords: pax.pickwork/pax.picksame (a test kernel): the placement search counted in loop turns\n'
+PW_K = [4096, 1 << 20, 1 << 30, 64 << 30]
+PW_T = [4096, 1 << 20, 64 << 20, 1 << 30]
+def pw_text(kind, rungs, turns=lambda n: 700, word=PWW, begin=True, results=True, only=None, pick_ret=None, fixed_ret=None):
+    name = 'PLACE' if kind == 'placework' else 'PICK'
+    out = ''
+    for n in rungs:
+        t = turns(n)
+        if kind == 'placework':
+            out += f'testwords: pickwork kind pick n 4096 ret 140737488277504 candidates 1 turns 300 cycles 9000\n'
+            out += f'testwords: pickwork kind place n {n} ret 100000 candidates 0 turns {t} cycles 40000\n' * 2
+            if results:
+                r = fixed_ret if fixed_ret is not None else 100000
+                out += f'SMP-PLACEWORK size {n} at 100000 noreplace {r} fixed {r}\n'
+        else:
+            out += f'testwords: pickwork kind pick n {n} ret 140737488277504 candidates 1 turns {t} cycles 40000\n'
+            if results:
+                r = pick_ret if pick_ret is not None else 140737488277504
+                out += f'SMP-PICKWORK size {n} ret {r}\n'
+    b = f'SMP-{name}WORK begin\n' if begin else ''
+    return head(kind) + PDS + block('start', proc(4)) + active_line(4) + word + b + out + f'SMP-{name}WORK end\n' + 'SMP-END asking reboot(2) halt\nhalt\n'
+for kd, nm in (('placework', 'PLACE'), ('pickwork', 'PICK')):
+    ar = ['--kind', kd, '--smp', '4', '--lockled']
+    rk, rt = f'MEM-{nm}-WORK', f'MEM-{nm}-WORK-TCG'
+    if kd == 'placework':
+        case('placework green under KVM', pw_text(kd, PW_K), ar, {rk, 'LOCK-RANK-CLEAN'}, set(), says=r'size 68719476736 ret 100000 candidates 0 turns 700')
+        case('placework green under TCG: the TCG row judged', pw_text(kd, PW_T), ar, {rt, 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
+        case('placework: 66,048 turns at 1 MiB is red (the page loop)', pw_text(kd, PW_K, turns=lambda n: 700 if n == 4096 else 258 * (n // 4096)), ar,
+             {'LOCK-RANK-CLEAN'}, {rk}, why=r'size 1048576: 66048 turns, more than 4096')
+        case('placework: the 4 KiB rung alone at 4,000 turns is green', pw_text(kd, PW_K, turns=lambda n: 4000), ar, {rk, 'LOCK-RANK-CLEAN'}, set())
+        case('placework: 4,097 turns is red', pw_text(kd, PW_K, turns=lambda n: 4097), ar, {'LOCK-RANK-CLEAN'}, {rk}, why=r'4097 turns')
+        case('placework: the fixed call refused is red', pw_text(kd, PW_K, fixed_ret=-17), ar, {'LOCK-RANK-CLEAN'}, {rk}, why=r'did not both return the range')
+        case('placework: a rung missing a place line is red', pw_text(kd, PW_K[:3]), ar, {'LOCK-RANK-CLEAN'}, {rk}, why=r'probe result lines, want 4')
+        case('placework misfire: no counter line in the window is no reading', pw_text(kd, []) , ar, {'LOCK-RANK-CLEAN'}, set(), noread={rk})
+        case('placework misfire: no begin line is no reading', pw_text(kd, PW_K, begin=False), ar, {'LOCK-RANK-CLEAN'}, set(), noread={rk})
+    else:
+        case('pickwork prints and does not gate under KVM', pw_text(kd, PW_K, turns=lambda n: 257 * (n // 4096)), ar, {'LOCK-RANK-CLEAN'}, set(),
+             says=r'^INFO MEM-PICK-WORK .*printed, not gated in this change; size 4096 ret 140737488277504 candidates 1 turns 257')
+        case('pickwork printed under TCG, the TCG row named', pw_text(kd, PW_T, turns=lambda n: 257 * (n // 4096)), ar, {'LOCK-RANK-CLEAN'}, set(),
+             meta=TCG, says=r'^INFO MEM-PICK-WORK-TCG ')
+        case('pickwork: a failed map is red even where printed', pw_text(kd, PW_K, pick_ret=-12), ar, {'LOCK-RANK-CLEAN'}, {rk}, why=r'the map failed')
+        case('pickwork misfire: no counter line is no reading', pw_text(kd, []), ar, {'LOCK-RANK-CLEAN'}, set(), noread={rk})
+def ps_text(seeds=(1, 2, 3), per=1300, miss=0, word=PWW, begin=True, mism=''):
+    out, calls = '', 20
+    for sd in seeds:
+        if begin:
+            out += f'SMP-PICKFUZZ seed {sd} begin steps 2000\n'
+        for k in range(per // 64):
+            calls += 64
+            out += f'testwords: picksame calls {calls} mismatches {miss}\n'
+        out += mism + f'SMP-PICKFUZZ seed {sd} end\n'
+    return head('picksame') + PDS + block('start', proc(4)) + active_line(4) + word + out + 'SMP-END asking reboot(2) halt\nhalt\n'
+PSA = ['--kind', 'picksame', '--smp', '4', '--lockled']
+case('picksame green under KVM', ps_text(), PSA, {'MEM-PICK-SAME', 'LOCK-RANK-CLEAN'}, set(), says=r'seed 1: 1300 calls compared')
+case('picksame green under TCG', ps_text(), PSA, {'MEM-PICK-SAME-TCG', 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
+case('picksame: a mismatch is red', ps_text(miss=1, mism='testwords: picksame MISMATCH kind place expected 100 got 200\n'), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'mismatches, the first')
+case('picksame: under 1,000 calls a seed is red', ps_text(per=640), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'seed 1: 660 calls compared, want at least 1000')
+case('picksame: a seed missing is red', ps_text(seeds=(1, 2)), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'seed 3: no begin and end lines')
+case('picksame misfire: no oracle line is no reading', head('picksame') + PDS + block('start', proc(4)) + active_line(4) + PWW + 'SMP-PICKFUZZ seed 1 begin steps 2000\nSMP-PICKFUZZ seed 1 end\nSMP-END asking reboot(2) halt\nhalt\n', PSA, {'LOCK-RANK-CLEAN'}, set(), noread={'MEM-PICK-SAME'})
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
