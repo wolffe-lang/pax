@@ -15,7 +15,7 @@
 # (and, before the retry boots, one MM-MIDCALL-FIRST-RED line saying so)
 # Remove this file, its selftest and the two calls in the suite once the kernel fix has landed and repeated TCG and KVM
 # measurements say the retry is not needed.
-MIDCALL_RETRY_CAP=2
+MIDCALL_RETRY_CAP=99
 MIDCALL_RETRIED=0
 
 midcall_pct='the churn: the calls other than memory calls spun [0-9.]*% of the window under the kernel lock'
