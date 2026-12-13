@@ -83,12 +83,43 @@ def info(text, hz):
             f'median {off[len(off) // 2]:.1f} ms')
 
 
-def fixture(n, spin=30000, wait=270000000):
-    """A boot's lines at n processors, hz 3e9 (rows-selftest's head): every round met with `spin` and `wait` cycles."""
+def fixture(n, spin=30000, wait=270000000, **race):
+    """A boot's lines at n processors, hz 3e9 (rows-selftest's head): every round met with `spin` and `wait` cycles,
+    then the race rounds (race_fixture, given `race`)."""
     if n < 4:
-        return f'SMP-EXITOFF not-asked cpus {n}\n'
+        return f'SMP-EXITOFF not-asked cpus {n}\n' + race_fixture(n, **race)
     t = f'SMP-EXITOFF begin rounds {N_ROUNDS}\n'
     for k in range(N_ROUNDS):
         t += (f'SMP-EXITOFF round {k} done 1 read 1 spin-cycles {spin} wait-cycles {wait} hold-cycles 300000000 '
               f'exit-after-start 30000000 woken 1 eagain 0 other 0 second -110 canary 0x{CANARY:x}\n')
-    return t + 'SMP-EXITOFF done\n'
+    return t + 'SMP-EXITOFF done\n' + race_fixture(n, **race)
+
+
+RACE_KINDS = ('group', 'exec', 'unmap')
+RACE_ROUNDS = 8
+
+
+def race_fixture(n, group='refused', exec_='refused', unmap='quiet'):
+    """The race rounds at n processors, hz 3e9: each kind's 8 rounds in one shape (`refused`: the exit ended in place
+    before its commit, its word untouched and no wake; `committed`: zeroed and its waiter woken once; `quiet`: the
+    unmap's waiter not woken), or a list of 8 shapes. T's tid is 200 + 3k + the kind's index."""
+    if n < 4:
+        return f'SMP-EXITRACE not-asked cpus {n}\n'
+    t = f'SMP-EXITRACE begin rounds {RACE_ROUNDS}\n'
+    times = {'group': (30000000, 120000000, 0, 0), 'exec': (45000000, 15000000, 0, 0),
+             'unmap': (45000000, 15000000, 300000000, 300000000)}
+    status = {'group': 0x500, 'exec': 0x700, 'unmap': 0}
+    for k in range(RACE_ROUNDS):
+        for i, (kind, how) in enumerate((('group', group), ('exec', exec_), ('unmap', unmap))):
+            how = how if isinstance(how, str) else how[k]
+            tid = 200 + 3 * k + i
+            ex, call, ret, hold = times[kind]
+            t += (f'SMP-EXITRACE round {kind} {k} ready 1 tid {tid} status 0x{status[kind]:x} exit-after-start {ex} '
+                  f'call-after-start {call} call-ret-after-start {ret} hold-cycles {hold} ')
+            if kind == 'unmap':
+                t += f'jwait {-110 if how == "quiet" else 0} unmapped 0\n'
+            elif how == 'refused':
+                t += f'wait -110 word 0x{tid:x} second -110 after 0x{tid:x} final 0x{tid:x}\n'
+            else:
+                t += f'wait 0 word 0x0 second -110 after 0x{CANARY:x} final 0x{CANARY:x}\n'
+    return t + 'SMP-EXITRACE done\n'
