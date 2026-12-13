@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check that both login paths use the protected reader. With --wolf, also
 exercise the reader on a PTY using only synthetic, single-byte inputs.
-The interrupt case runs only in the disposable Linux test container.
+The real signal case runs only in the disposable Linux test container.
+The host interrupt probe reports the requested signals without sending any.
 """
 import argparse
 import os
@@ -58,14 +59,15 @@ class Binding(unittest.TestCase):
         self.protected('session', 'Password: ')
 
 
-def exercise(binary, label, data, expected):
+def exercise(binary, label, data, expected, report=False):
     master, slave = pty.openpty()
     try:
         saved = termios.tcgetattr(slave)
         saved[3] |= termios.ECHO | termios.ICANON | termios.ISIG
         termios.tcsetattr(slave, termios.TCSANOW, saved)
         before = termios.tcgetattr(slave)
-        with subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave) as proc:
+        errors = subprocess.PIPE if report else slave
+        with subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=errors) as proc:
             if not select.select([master], [], [], 5)[0] or os.read(master, 128) != b'Answer: ':
                 raise ValueError(label + ': no prompt')
             if termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ICANON | termios.ISIG):
@@ -73,6 +75,8 @@ def exercise(binary, label, data, expected):
             if data:
                 os.write(master, data)
             rc = proc.wait(timeout=8)
+            if report:
+                observed = proc.stderr.read().splitlines()
         if rc not in expected:
             raise ValueError(f'{label}: wrong exit {rc}')
         while select.select([master], [], [], 0)[0]:
@@ -93,10 +97,37 @@ def exercise(binary, label, data, expected):
         if after != before:
             fields = [(i, a, b) for i, (a, b) in enumerate(zip(before, after)) if a != b]
             raise ValueError(f'{label}: terminal not restored: {fields!r}')
+        if report:
+            if observed != [b'default number=2 echo=2', b'raise number=2 echo=2']:
+                raise ValueError(f'{label}: expected restored ECHO and SIGINT at both calls; got {observed!r}')
         print('PASS terminal-' + label, flush=True)
     finally:
         os.close(master)
         os.close(slave)
+
+
+def interrupt_target(wolf, work):
+    # Leave the line discipline, byte read, branch and restore intact. Replace
+    # only the two signal operations with observations of the host number
+    # their actual Wolf arguments name; the child never signals anything.
+    reader = READER
+    for op in ['default', 'raise']:
+        call = f'os_signal_{op}('
+        if reader.count(call) != 1:
+            raise ValueError(f'expected exactly one {call} call')
+        reader = reader.replace(call, f'observe_{op}(')
+        reader += '''
+fn observe_OP(meaning: int) -> () ! {io} {
+    let number = os_signal_number(meaning) else -1
+    let mode = os_term_mode(0) else -1
+    let echo = mode & 2
+    fs_write(2, "OP number={number} echo={echo}\\n") else |_| { return io }
+}
+'''.replace('OP', op)
+    (work / 'secret.lu').write_text(reader)
+    observed = work / 'observe'
+    subprocess.run([wolf, 'build', '--no-cache', '--deny-warnings', work / 'probe.lu', '-o', observed], check=True)
+    exercise(observed, 'interrupt-target', b'\x03', [5], report=True)
 
 
 def terminal(wolf, interrupt):
@@ -121,6 +152,7 @@ def terminal(wolf, interrupt):
         for label, data, expected in [('success', b'q\r', [0]), ('wrong', b'z\r', [1]),
                                       ('eof', b'\x04', [3]), ('timeout', b'', [4])]:
             exercise(binary, label, data, expected)
+        interrupt_target(wolf, work)
         if interrupt:
             exercise(binary, 'interrupt', b'\x03', [-2, 5, 130])
         p = subprocess.run([binary], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
