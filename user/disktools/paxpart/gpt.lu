@@ -63,7 +63,7 @@ fn gpt_copy(fd: int, disk_last: int, primary: bool) -> GptCopy ! {invalid, io} {
     }
     let stored = le(h, 16, 4)
     diskio.put(mut h, 16, 0, 4)
-    if diskio.crc32(h[0..92]) != stored { problem("gpt-header-crc", loc); return invalid }
+    if primary && diskio.crc32(h[0..92]) != stored { problem("gpt-header-crc", loc); return invalid }
     if le(h, 20, 4) != 0 || !zero(h, 92, SECTOR) { problem("gpt-header-reserved", loc); return invalid }
     let alt = if primary then disk_last else 1
     if le(h, 24, 8) != at || le(h, 32, 8) != alt { problem("gpt-header-location", loc); return invalid }
