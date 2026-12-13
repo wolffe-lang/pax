@@ -58,8 +58,8 @@
 //!   emptied, px118's `pax-boot-status record`, px133's boot record in
 //!   utmp and wtmp, px112's hooks of /etc/pax-boot.d) are /bin/init's. As
 //!   pid 1 (an /etc/pax-run that still names it) it execs /bin/init when
-//!   that is there; without it, it logs in one session after another as
-//!   before, and runs no hook.
+//!   that is there. The no-init fallback is only for an unmanaged normal
+//!   boot. Otherwise the built-in rescue console can retry the handoff.
 //! - px133: the login records (utmp(5); Ubuntu's login and pam_lastlog,
 //!   measured): a session's start, USER_PROCESS with the terminal's name
 //!   (`console`, `pts/N`), the account and this process's pid (the shell's,
@@ -86,8 +86,27 @@ const TIMEOUT_MS: int = 60000
 const FAIL_DELAY_MS: int = 3000
 const INIT: str = "/bin/init"
 
+/// Verify a configured root identity only. There is no login session here,
+/// no first-boot exception, no user-selected name and no password argument.
+fn maintenance_auth() -> int {
+    print_raw("Maintenance root password: ")
+    let pw = secret_read(0, 1, false, TIMEOUT_MS) else |_| { return 1 }
+    let ptext = fs_read_text("/etc/passwd") else ""
+    let root = users.user_named(ptext, "root") else |_| { return 1 }
+    if root.uid == 0 && pw.len > 0 && pw_matches(pw, shadow_entry(shadow_text(""), "root").field) {
+        return 0
+    }
+    time_sleep_ms(FAIL_DELAY_MS)
+    1
+}
+
 fn main() -> int {
     let args = env_args()
+    if args.len == 1 && args[0] == "--package-auth" {
+        let caller = os_euid() else -1
+        if caller != 0 || os_pid() == 1 { return 1 }
+        return maintenance_auth()
+    }
     var name = ""
     var force = false
     var i = 0
@@ -112,6 +131,20 @@ fn main() -> int {
         eprint("login: Cannot possibly work without effective root")
         return 1
     }
+    let pid1 = os_pid() == 1
+    if pid1 {
+        // No account lookup, forced login or legacy session may get ahead
+        // of recovery. A missing init is still supported on unmanaged media.
+        loop {
+            if fs_is_file(INIT) {
+                os_exec(INIT, [INIT], env_vars(), List[int]()) else |e| {
+                    eprint("login: {INIT}: not run ({e})")
+                }
+            }
+            if package_state() == "absent" && !package_maintenance() { break }
+            package_console("init unavailable")
+        }
+    }
     if force && name.len == 0 {
         eprint("login: -f needs a name")
         return 1
@@ -123,15 +156,6 @@ fn main() -> int {
             return 1
         }
         return enter(u)
-    }
-    let pid1 = os_pid() == 1
-    if pid1 && fs_is_file(INIT) {
-        // px124: pid 1 is /bin/init's (an /etc/pax-run that still names
-        // login, kept by its owner through an upgrade): it runs the boot's
-        // duties once and starts this program in a session of its own.
-        os_exec(INIT, [INIT], env_vars(), List[int]()) else |e| {
-            eprint("login: {INIT}: not run ({e}); logging in as pid 1")
-        }
     }
     loop {
         let r = session(name)
