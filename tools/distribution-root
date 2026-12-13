@@ -282,7 +282,7 @@ def main():
                                  ('pax-sysutils', 'reboot', identity/'diskprobe/reboot'),
                                  ('pax-sysutils', 'poweroff', identity/'diskprobe/reboot')]:
         put(package, 'bin/'+name, source.read_bytes(), 0o755, source='pax:'+source.parent.name)
-    for name in ('paxgpt', 'paxfat', 'paxext2', 'paxpart'):
+    for name in ('paxgpt', 'paxfat', 'paxext2'):
         put('pax-disktools', 'bin/'+name, (identity/'disktools'/name).read_bytes(), 0o755, source='pax:mkdisktools')
     # px115: an upgrade sent over ssh. pax-upgrade (tools/mkinstall upgrade, beside pax-install),
     # the boot hook pid 1 runs from /etc/pax-boot.d (its `boot`: a staged upgrade seen to at each
