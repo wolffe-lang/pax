@@ -2,7 +2,7 @@
 """Closed classification of checked-access and mm acquisition contexts."""
 import hashlib,json,pathlib,re,runpy,sys
 
-ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?|restart)\(|tlb\.lock\(|execctx\.(?:hold|require_space|require_word|require_island)\()')
+ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?|restart|exit)\(|tlb\.lock\(|execctx\.(?:hold|require_space|require_word|require_island)\()')
 ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|sched\.usage|(?:open_prepare|open_finish))\(')
 
 def executable(body):
@@ -56,6 +56,14 @@ def judge(fns,decl):
             if key=='user.mem_call':
                 if not ('mm_take_entry(nr)' in code and 'vm.' in code and code.index('mm_take_entry(nr)') < code.index('vm.')):
                     why.append('changed memory entry/effect order '+key)
+                continue
+            if key=='user.exit_thread':
+                order=('sched.mm_exit()', 'sched.leave_ended(f)', 'sched.MM_EXIT_LAST',
+                       'sched.self_ctid()', 'paging.live()', 'uaccess.writable(', 'uaccess.put(',
+                       'futex.wake_tid(', 'sched.mm_give(w, saved)', 'sched.end_thread(')
+                marks=[code.find(x) for x in order]
+                if any(code.count(x)!=1 for x in order) or marks!=sorted(marks) or 'sched.mm_take' in code:
+                    why.append('changed thread exit preflight/clear/wake boundary '+key)
                 continue
             if key=='process.run_file':
                 order=runpy.run_path(str(pathlib.Path(__file__).with_name('exec-offlock.py')))['MAIN_ORDER']

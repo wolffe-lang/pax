@@ -453,7 +453,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "da5a9b9953ff1af4580a9248ec261cbe92969f4dcc20d4828a18d68ff7cedda7"
+    "sha256": "2f624e70faa64fd75efa3db3c6dc54f02d3cd485a4357a6d971c33ae0b7bc0de"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -700,6 +700,12 @@
     "class": "b",
     "path": "kernel/ready/ready.lu",
     "sha256": "4d0ca4cf7a65957dea1a59f017831fa5cf04f4ba7de8378246aef463b984bdbb"
+  },
+  "sched.mm_exit": {
+    "boundary": "Thread exit acquisition primitive: wait off the kernel lock on a busy or reserved word, without a locked fallback. Recheck the running thread and group size, then resolve the space owner anew before each try.",
+    "class": "b",
+    "path": "kernel/sched/sched.lu",
+    "sha256": "7ec3e1b36519292a9f91979df6a010101c1e43059d8ac10f292bf7c2ccdb6399"
   },
   "sched.mm_gate_try": {
     "boundary": "pax#850's gate looks at its caller's word under the kernel lock and never waits there: busy, it returns the holder for a wait off the lock; free and reserved for the caller, one uncontended take and give in the same hold. It holds nothing past its look.",
@@ -1133,6 +1139,12 @@
     "path": "kernel/user/user.lu",
     "sha256": "8208fa3cbd0244cb4a535dea64ecde2abafdc1f8975b5345324d89df34cc9d2c"
   },
+  "user.exit_thread": {
+    "boundary": "Retry before reading the clear-child-tid address and live PML4. An ended or last thread does neither the clear nor the wake. Otherwise check, clear and wake under one mm take, then release it before retirement.",
+    "class": "a",
+    "path": "kernel/user/user.lu",
+    "sha256": "9a91470bd549dde29f13464028fd4f15e14a6432f7561fcc2dc6e12fc475371f"
+  },
   "user.fault_in": {
     "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
     "class": "a",
@@ -1203,7 +1215,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "7a528024954a332abc954abc6e24d97cd4edfc12fd39bbb00c3b36e593871cac"
+    "sha256": "a930940f266834f67793371f36f80ff108a13a12e5d8c26f939af6c125e44f15"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1239,7 +1251,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "51f14612402f7ce31745cabba7329686964edc2d46156420227b1fd166d42b33"
+    "sha256": "bd429a4aa2c3015834a0029062233246665d81cb3a6b1899783bb027497c1cbf"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1263,7 +1275,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "b90cefc8e02bc4aabd2b524fce3ffd48f7a3c7983d52d192827373269cac98a1"
+    "sha256": "b18fac788d2bb9fb8caaa15afff2294a7fe2472d7adf80c9b26aed95d666b7fb"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
