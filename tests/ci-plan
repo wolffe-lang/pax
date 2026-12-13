@@ -75,7 +75,8 @@
       output; run 38344726280 was red on exactly that), a full run on the
       merge legs, a pr run, a partial run and a noop; red for a chosen
       suite failed, skipped or cancelled, a suite that ran unasked, a
-      failed plan, a plan with no suites, and (tl29) a tier whose shape
+      failed or interrupted plan (reported as not run), a plan with no
+      suites, and (tl29) a tier whose shape
       does not hold: a full run that chose macos-run or an all run of
       fewer suites than every one, a full run of fewer than every other,
       a full run on every leg (px37's full, now all), an all run on the
@@ -149,6 +150,12 @@ fails = 0
 def say(ok, what):
     global fails
     print("ci-plan: %s %s" % ("PASS" if ok else "FAIL", what))
+    fails += not ok
+
+
+def row(ok, name, what):
+    global fails
+    print("%s %s %s" % ("PASS" if ok else "FAIL", name, what))
     fails += not ok
 
 
@@ -1027,7 +1034,13 @@ vexpect("a chosen suite failed in the merge gate", run_of("full", FULL_SUITES, {
 vexpect("a chosen suite was skipped", run_of("pr", ["mpx3-sound"], {"mpx3-sound": {"result": "skipped", "outputs": {}}}), 1)
 vexpect("a chosen suite was cancelled", run_of("pr", ["mpx3-sound"], {"mpx3-sound": {"result": "cancelled", "outputs": {}}}), 1)
 vexpect("a suite ran unasked", run_of("pr", ["census"], {"mpx4-tcp": {"result": "success", "outputs": {}}}), 1)
-vexpect("the plan failed", {"plan": {"result": "failure", "outputs": {}}, "census": {"result": "skipped", "outputs": {}}}, 1)
+# Every suite is skipped. Do not let even a plausible leftover tier turn an interrupted plan green.
+for result in ("cancelled", "timed_out", "failure"):
+    needs = run_of("noop", [])
+    needs["plan"]["result"] = result
+    rc, text = verdict(needs)
+    row(rc == 1 and text.strip() == "tier: not run (plan: %s)" % result,
+        "verdict/plan-not-run/" + result, "exit=%d output=%r" % (rc, text.strip()))
 vexpect("the plan chose nothing readable", {"plan": {"result": "success", "outputs": {}}, "census": {"result": "skipped", "outputs": {}}}, 1)
 # tl29: the name says the shape.
 vexpect("a full run of one suite (px37's one-suite dispatch)", run_of("full", ["mpx3-tree"], legs=MERGE_LEGS), 1)
@@ -1101,8 +1114,13 @@ for j in SUITES:
         why = " (the step: tests/%s%s; the script takes --tier/--firmware: %s)" % (j, run.group(1), takes)
     say(ok, "P4 %s needs the plan, runs when chosen%s" % (j, why))
 tn = re.findall(r"^      - ([A-Za-z0-9_-]+)\s*$", blocks["tier"], re.M)
-say(sorted(tn) == sorted(["plan"] + SUITES) and "    if: ${{ !cancelled() }}" in blocks["tier"],
-    "P4 the tier job runs unless cancelled and needs every job (%d of %d)" % (len(tn), len(SUITES) + 1))
+say(sorted(tn) == sorted(["plan"] + SUITES),
+    "P4 the tier job needs every job (%d of %d)" % (len(tn), len(SUITES) + 1))
+row("    if: ${{ always() }}\n" in blocks["tier"]
+    and ("    name: tier ${{ needs.plan.result != 'success' && 'not run' || "
+         "needs.plan.outputs.tier || 'unplanned' }}\n") in blocks["tier"]
+    and "          NEEDS: ${{ toJSON(needs) }}\n" in blocks["tier"],
+    "verdict/plan-not-run/wiring", "the tier verdict runs despite a cancelled plan and names its check 'tier not run'")
 say("        run: tools/ci-plan --verdict\n" in blocks["tier"] and "actions/checkout" in blocks["tier"],
     "P4 the tier job's check is tools/ci-plan --verdict")
 say("cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in wf, "P4 cancel-in-progress for pull requests only")
@@ -1138,6 +1156,35 @@ say(perms is not None and sorted(perms.group(1).split()) == sorted(["contents:",
     and tperms is not None and tperms.group(1).split() == ["contents:", "read"]
     and wf.count("issues: write") == 1 and re.search(r"^permissions:\n  contents: read\n", wf, re.M) is not None,
     "P4 the nightly's issue job alone may write issues; the tier job and the workflow's token read contents")
+
+
+# The budget covers the whole selftest step. Its hard step timeout backs up the measured row if the body hangs.
+plan_bound = re.search(r"^    timeout-minutes: (\d+)$", blocks["plan"], re.M)
+plan_minutes = int(plan_bound[1]) if plan_bound else 0
+clocked = re.search(r"^      - name: the planner can say no \(tests/ci-plan\)\n"
+                    r"        run: \|\n          SECONDS=0\n(?:          .*\n)*"
+                    r'          python3 -I tests/ci-budgets.py --plan-selftest "\$SECONDS"\n'
+                    r"        shell: bash\n        timeout-minutes: (\d+)$", blocks["plan"], re.M)
+row(clocked is not None and 2 * plan_minutes < 5 * int(clocked[1]) < 5 * plan_minutes,
+    "budget/plan/selftest/wiring", "time the entire step and stop a hung step before the plan job times out")
+
+
+def budget_expect(name, elapsed, minutes, want, *args):
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "ci-budgets.py"),
+                        "--plan-selftest", str(elapsed), *args], capture_output=True, text=True)
+    outcome = "FAIL" if want else "PASS"
+    line = "%s budget/plan/selftest elapsed=%ds budget=%ds (40%% of %ds)" % (outcome, elapsed, minutes * 24, minutes * 60)
+    row(r.returncode == want and r.stdout.strip() == line, "budget/plan/selftest/" + name,
+        "exit=%d output=%r" % (r.returncode, (r.stdout or r.stderr).strip()[-300:]))
+
+
+budget_expect("at-limit", plan_minutes * 24, plan_minutes, 0)
+budget_expect("over-limit", plan_minutes * 24 + 1, plan_minutes, 1)
+with tempfile.TemporaryDirectory() as d:
+    workflow = os.path.join(d, "ci.yml")
+    with open(workflow, "w") as f:
+        f.write("jobs:\n  plan:\n    timeout-minutes: 10\n")
+    budget_expect("reduced-job-limit", 241, 10, 1, workflow)
 
 
 # --- P14 no job a pull request reaches may write ---------------------------------------------
