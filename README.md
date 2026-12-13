@@ -1077,25 +1077,27 @@ longer stops them; only where none of the three advances is each AHCI controller
 without its disks.
 No SATA hotplug, NCQ or interrupt-driven completion is implemented.
 
-Three programs in wolf write disks, built as static Linux executables and run unchanged on PAX:
+The disk tools are built as static Linux executables and run unchanged on PAX:
 
-| Tool | Writes | Compared with |
+| Tool | Role | Compared with |
 |---|---|---|
-| `paxgpt` | a GPT | sgdisk, sfdisk |
-| `paxfat` | FAT32 and VFAT | dosfstools, mtools |
-| `paxext2` | an ext2 tree with modes, owners, times, symbolic and hard links (optional internal journal with `--journal`) | e2fsprogs |
+| `paxpart` | Read and verify GPT or MBR, including EBR logical partitions | sgdisk, sfdisk |
+| `paxgpt` | Write a GPT | sgdisk, sfdisk |
+| `paxfat` | Write FAT32 and VFAT | dosfstools, mtools |
+| `paxext2` | Write an ext2 tree with modes, owners, times, symbolic and hard links (optional internal journal with `--journal`) | e2fsprogs |
 
 `paxext2` formats volumes through 16 TiB less one 4 KiB block, with fully initialized inode tables and sparse
 superblock backups. Its large-volume inode density follows Linux's defaults. File data beyond 2 TiB is written and
 read back through virtio, NVMe and AHCI, with the same bytes read by a Linux guest.
 
-The tests compare each tool's output with the host's, then build a second disk entirely on PAX through its `/dev/vdb`
+The formatter tests compare output with the host's, then build a second disk entirely on PAX through its `/dev/vdb`
 node and boot it alone under SeaBIOS and OVMF. Limine's pinned installer is linked statically with no source change,
 and its Linux and PAX runs write identical bytes. See `docs/BOOT.md`, "Writing a disk on PAX".
 
-`tools/mkdisktools OUTDIR paxpart` builds the optional read-only partition table inspector. `paxpart list`, `dump`,
-and `verify` read GPT or MBR (including EBR logical partitions) from a raw image or whole block device. They never
-repair or write the table. This build target does not add the command to the install image.
+`paxpart` ships as `/bin/paxpart` in `pax-disktools` on the install medium and is copied to fresh installations.
+Use `paxpart list`, `dump`, or `verify` on an existing raw image or an identified whole disk, not a partition node.
+These commands need no network and never write or repair the table. See [Inspecting a partition table](docs/BOOT.md#inspecting-a-partition-table).
+The installer itself still uses `paxgpt`, `paxfat`, `paxext2`, and Limine.
 
 `tools/mkfsck` builds `fsck.ext2` in wolf for Linux and PAX. It checks inodes, blocks, directories, connectivity,
 references and allocation summaries; repairs counts, bitmaps, links, orphans and duplicate data blocks; and replays
