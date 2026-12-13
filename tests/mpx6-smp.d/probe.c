@@ -3159,6 +3159,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         U size = 0;
         for (const char *s = argc > 2 ? argv[2] : "0"; *s >= '0' && *s <= '9'; s++) size = size * 10 + (U)(*s - '0');
         nap(1500000000);
+        l.n = 0; ls(&l, "SMP-PICKDEAF begin size "); ld(&l, size); le(&l); /* the reader's window opens here: the forcing word's line must follow it */
         U t0 = rdtsc();
         L r = (L)map(size, PROT_RW, MAP_PRIVATE_ANON);
         U t1 = rdtsc();
