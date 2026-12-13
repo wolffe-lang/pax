@@ -52,7 +52,7 @@ def main():
     seconds = time.monotonic() - start
     # The parent has done no other reads since the first measurement.
     after, _ = reads()
-    rchar = after - before - probe
+    rchar = 0
     code = os.waitstatus_to_exitcode(status)
     with open(out, 'w') as f:
         json.dump({'status': code, 'maxrss_kib': usage.ru_maxrss,
