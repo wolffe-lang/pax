@@ -416,7 +416,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
-        'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH']
+        'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -424,7 +424,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1758,6 +1758,19 @@ elif a.kind == 'owncall':
     for row,why in evidence.items():
         if why is None:not_asked([row], 'small CPU count: no forced shared-mm own-space call claim')
         else:say(row,why,['each table call: its result and effect, its pre-effect wait by its own key, raw restart counters, ended in place by its group'])
+elif a.kind == 'exitoff':
+    # pax#734: a thread's exit inside a sibling's bounded hold of the space's mm word (tests/mpx6-smp.d/exitoff-runtime.py)
+    say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
+    xo = runpy.run_path(str(pathlib.Path(__file__).with_name('exitoff-runtime.py')))
+    evidence = xo['evaluate'](text, N, tsc_hz())
+    if a.halted == 0:
+        evidence['MM-EXIT-OFFLOCK'].append('guest boot exceeded its bound')
+    bad = bad_lines()
+    for row, why in evidence.items():
+        if why is None:
+            not_asked([row], 'under four processors: no exit inside a sibling\'s hold')
+        else:
+            say(row, why + ([f'the kernel said: {bad[:3]}'] if bad else []), [xo['info'](text, tsc_hz())])
 elif a.kind == 'execspace':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     evidence = runpy.run_path(str(pathlib.Path(__file__).with_name('exec-runtime.py')))['evaluate'](text, N)
@@ -3609,7 +3622,7 @@ elif heap_reads:
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
-                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame'):
+                                'wake', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame', 'exitoff'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
