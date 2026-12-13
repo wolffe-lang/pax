@@ -2020,6 +2020,12 @@ pub const MM_EXIT_TAKEN: u64 = 2
 /// or left us to end the process instead. Only TAKEN goes on to the tid
 /// work (word zero if no owner guards the space, as for `mm_take`).
 pub fn mm_exit() -> (u64, u64, u64) {
+    // Plant (do not merge): the exit's take back under the kernel lock,
+    // spun for there before any wait, as before the fix.
+    if !ended_here() && self_threads() > 1 {
+        let (w, saved) = mm_take(cur())
+        return (MM_EXIT_TAKEN, w, saved)
+    }
     let t0 = tsc()
     while !ended_here() {
         if self_threads() <= 1 {

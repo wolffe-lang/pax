@@ -447,7 +447,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "540c05e98d2ac1b883a09ef350df45969a8f07bb5f28b5ce2453fca52ccf3b19"
+    "sha256": "f771d895cafbae8b76a7b85562053e05b717994172f5f9f737e5b4e7327f1c1f"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -699,7 +699,7 @@
     "boundary": "Thread exit acquisition primitive: wait off the kernel lock on a busy or reserved word, without a locked fallback. Recheck the running thread and group size, then resolve the space owner anew before each try. A named panic after 10 s of waits, timed by the measured TSC rate.",
     "class": "b",
     "path": "kernel/sched/sched.lu",
-    "sha256": "0cf90c373c75ebc2078eb48dd72f9d3163e74dcd5a77e83fefa44d5d3c3847da"
+    "sha256": "0dc9ca01851115786640abf5b4f2cb0b01731d1e5e5d26d196f42d4cd5c1cfbe"
   },
   "sched.mm_restart": {
     "boundary": "Shared pre-effect acquisition primitive: scalar caller/owner/space identity, bounded off-lock give-count wait and revalidation before every try and fallback. Never called after effects or while holding another object word; the existing entry key is restored in the test build.",
@@ -1131,7 +1131,7 @@
     "boundary": "Retry before reading the clear-child-tid address and live PML4. An ended or last thread does neither the clear nor the wake. Otherwise check, clear and wake under one mm take, then release it before retirement.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "c84b040ea52e32a7353e87c5f04b6286a8558c0d75dc29f15c03133cc1a1a35a"
+    "sha256": "efc67d61868c6d67aad2967437a0c0decdb364f2adabef1aeb46d012a388a3b2"
   },
   "user.fault_in": {
     "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
@@ -1203,7 +1203,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "621cdaee047f269148d9c4fc98be1985d805fdd8306dcd0b2f38db3a05c69dc4"
+    "sha256": "2bc82ef4a1fb7a581bdaad8c6e2ee2aa7675d7882c14601eb8247c6fbf8d5660"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1239,7 +1239,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "3877ce8ee56e0bd95f530336127fb62c5d8a94f6b931ae56d6e9b450d7b90d74"
+    "sha256": "264271a56e33dd600fb27710b1f47ca403e25ee6ccf5798def2eb894c42b4bd8"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1263,7 +1263,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "0a2f9c0420f144458e99f93d234ce20a79c2db9df4be4754a10589c053b5257f"
+    "sha256": "ccf899fb07f6b82c15367612c256e1d6486f8e2055b8bf09b3aff46deeb39e5a"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
