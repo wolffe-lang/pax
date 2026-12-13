@@ -3377,6 +3377,8 @@ pub fn door(f: u64) -> (bool, bool, u64) {
     let start = sched.door_clock()
     let (w, saved) = sched.mm_try_door()
     if w == 0 {
+        let (extra, state2) = sched.mm_try_door()
+        sched.mm_give(extra, state2)
         testwords.fs_count_up(11)
         testwords.door_out(false)
         return (false, false, 0)
