@@ -181,8 +181,10 @@ jobs:
           python3 -I tests/ci-caches.py --selftest
           python3 -I tests/ci-caches.py
 
+      # Check the whole step against its share of the plan job limit. The step timeout also bounds hangs.
       - name: the planner can say no (tests/ci-plan)
         run: |
+          SECONDS=0
           tests/ci-plan
           python3 -I tests/ci-retry.py
           python3 -I tests/mpx2-heap.d/budget.py
@@ -200,6 +202,9 @@ jobs:
           python3 -I tests/progress-selftest
           tests/qemu-halt-selftest
           PAX_BUILD="${RUNNER_TEMP:-/tmp}/pax-census" bash tests/mpx6-cpus.d/source-census.sh
+          python3 -I tests/ci-budgets.py --plan-selftest "$SECONDS"
+        shell: bash
+        timeout-minutes: 7
 
       # Merges are fast-forwards, so a trunk push's head is a pull request's
       # head: what that head already has green decides what the push runs
