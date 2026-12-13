@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **fsck.ext2 uses less memory on large, lightly populated volumes.** It keeps inode state by group, reads each
+  empty inode table once instead of three times and reuses the indirect blocks that map a journal. The capacity
+  tests measure memory and reads at the formatter's density through 4 TB, and check a repair in the last group
+  of a 16 TiB volume. Set `PAX_FSCK_LOCAL_BIG=1` to run the largest dense case and the repair boots on PAX.
+
 - When concurrent reads fill the block cache, a read can now wait off
   the kernel lock for its disk to free a buffer instead of reading the
   missing window one block at a time under the lock. The 256-wait limit
