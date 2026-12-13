@@ -45,7 +45,7 @@ static L sc6(L n, L a, L b, L c, L d, L e, L f) {
 }
 #define sc(n, a, b, c) sc6((n), (L)(a), (L)(b), (L)(c), 0, 0, 0)
 enum {
-    NR_READ = 0, NR_WRITE = 1, NR_OPEN = 2, NR_CLOSE = 3, NR_MMAP = 9, NR_MPROTECT = 10, NR_MUNMAP = 11,
+    NR_READ = 0, NR_WRITE = 1, NR_OPEN = 2, NR_CLOSE = 3, NR_MMAP = 9, NR_MPROTECT = 10, NR_MUNMAP = 11, NR_MREMAP = 25,
     NR_SIGACTION = 13, NR_SIGPROCMASK = 14, NR_YIELD = 24, NR_MADVISE = 28, NR_NANOSLEEP = 35, NR_GETPID = 39, NR_CLONE = 56,
     NR_FORK = 57, NR_EXECVE = 59, NR_EXIT = 60, NR_WAIT4 = 61, NR_KILL = 62, NR_GETRUSAGE = 98,
     NR_REBOOT = 169, NR_GETTID = 186, NR_FUTEX = 202, NR_SETAFFINITY = 203, NR_GETAFFINITY = 204,
@@ -58,6 +58,9 @@ enum { WNOHANG = 1, WUNTRACED = 2, WCONTINUED = 8 };
 #define MAP_SHARED_ANON 0x21
 #define MAP_PRIVATE_ANON 0x22
 #define MAP_FIXED 0x10
+#define MAP_FIXED_NOREPLACE 0x100000
+#define MAP_NORESERVE 0x4000
+#define PROT_NONE 0
 
 static void exit_thread(int st) { for (;;) sc(NR_EXIT, st, 0, 0); }
 static void exit_group(int st) { for (;;) sc(NR_EXIT_GROUP, st, 0, 0); }
@@ -3164,6 +3167,86 @@ __attribute__((used)) static void smp_main(U *sp) {
         L r = (L)map(size, PROT_RW, MAP_PRIVATE_ANON);
         U t1 = rdtsc();
         l.n = 0; ls(&l, "SMP-PICKDEAF size "); ld(&l, size); ls(&l, " mmap-us "); ld(&l, us_of(t1 - t0)); ls(&l, " ret "); lsd(&l, r); le(&l);
+        end("halt");
+    } else if (same(mode, "placework") || same(mode, "pickwork")) {
+        /* pax#767 (part 2), MEM-PLACE-WORK and MEM-PICK-WORK: the sizes of argv[2..] (decimal bytes, page multiples), one
+           PROT_NONE private anonymous range each (no frame is taken: the call is the placement search and one reservation).
+           pickwork: the kernel picks the address (`pick`). placework: a free range just below the cursor, first
+           MAP_FIXED_NOREPLACE, then plain MAP_FIXED over the same range (the fixed walk). The test kernel's
+           `pax.pickwork` says each call's loop turns; the rows read only the lines between the begin line and the end line. */
+        int fixed = same(mode, "placework");
+        nap(1500000000);
+        l.n = 0; ls(&l, fixed ? "SMP-PLACEWORK begin" : "SMP-PICKWORK begin"); le(&l);
+        for (int k = 2; k < argc; k++) {
+            U size = 0;
+            for (const char *q = argv[k]; *q >= '0' && *q <= '9'; q++) size = size * 10 + (U)(*q - '0');
+            L r1, r2 = 0;
+            if (fixed) {
+                U c = (U)map(4096, PROT_NONE, MAP_PRIVATE_ANON); /* learns the cursor: the next map lies below it */
+                U at = c - 4096 - size;
+                r1 = sc6(NR_MMAP, (L)at, (L)size, PROT_NONE, MAP_PRIVATE_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+                r2 = sc6(NR_MMAP, (L)at, (L)size, PROT_NONE, MAP_PRIVATE_ANON | MAP_FIXED, -1, 0);
+                sc(NR_MUNMAP, (L)at, (L)size, 0);
+                l.n = 0; ls(&l, "SMP-PLACEWORK size "); ld(&l, size); ls(&l, " at "); ld(&l, at); ls(&l, " noreplace "); lsd(&l, r1);
+                ls(&l, " fixed "); lsd(&l, r2); le(&l);
+            } else {
+                r1 = (L)map(size, PROT_NONE, MAP_PRIVATE_ANON);
+                if (r1 > 0) sc(NR_MUNMAP, r1, (L)size, 0);
+                l.n = 0; ls(&l, "SMP-PICKWORK size "); ld(&l, size); ls(&l, " ret "); lsd(&l, r1); le(&l);
+            }
+        }
+        l.n = 0; ls(&l, fixed ? "SMP-PLACEWORK end" : "SMP-PICKWORK end"); le(&l);
+        end("halt");
+    } else if (same(mode, "picksame")) {
+        /* pax#767 (part 2), MEM-PICK-SAME: argv[2] steps (decimal) of a fixed pseudo-random mix of placements and unmaps for
+           each seed of argv[3..]: private PROT_NONE, MAP_NORESERVE and RW maps, MAP_FIXED and MAP_FIXED_NOREPLACE inside
+           and below maps the probe holds, shared anonymous maps (records), munmap of whole and part, mremap that may move.
+           Every placement is made twice over in the test kernel (`pax.picksame`: the old page walk answers first and the two
+           are compared); the kernel's running `picksame calls C mismatches M` lines between each seed's begin and end lines are
+           the rows' reading. A fixed map stays inside a map the probe holds, so it never lands on the probe's own stacks. */
+        U steps = 0;
+        for (const char *q = argc > 2 ? argv[2] : "0"; *q >= '0' && *q <= '9'; q++) steps = steps * 10 + (U)(*q - '0');
+        nap(1500000000);
+        enum { LIVE = 48 };
+        for (int k = 3; k < argc; k++) {
+            U seed = 0;
+            for (const char *q = argv[k]; *q >= '0' && *q <= '9'; q++) seed = seed * 10 + (U)(*q - '0');
+            U x = seed * 2654435761ul + 88172645463325252ul;
+            U la[LIVE], ln[LIVE];
+            for (int i = 0; i < LIVE; i++) la[i] = ln[i] = 0;
+            l.n = 0; ls(&l, "SMP-PICKFUZZ seed "); ld(&l, seed); ls(&l, " begin steps "); ld(&l, steps); le(&l);
+            for (U st = 0; st < steps; st++) {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                U op = (x >> 8) % 12, pages = 1 + ((x >> 20) % 12), slot = (x >> 32) % LIVE;
+                if (op < 4 || la[slot] == 0) { /* a new map */
+                    if (la[slot]) { sc(NR_MUNMAP, (L)la[slot], (L)ln[slot], 0); la[slot] = 0; }
+                    L prot = op % 3 == 0 ? 0 : PROT_RW, fl = MAP_PRIVATE_ANON;
+                    if (op == 2) fl |= MAP_NORESERVE;
+                    if (op == 3) fl = MAP_SHARED_ANON;
+                    L r = (L)map(pages * 4096, prot, fl);
+                    if (r > 0) { la[slot] = (U)r; ln[slot] = pages * 4096; }
+                } else if (op < 6) { /* MAP_FIXED inside a held map, then a hole beside it */
+                    U off = ((x >> 40) % (ln[slot] / 4096)) * 4096;
+                    U len = 4096 * (1 + (x >> 52) % 3);
+                    if (off + len > ln[slot]) off = 0, len = ln[slot] < len ? ln[slot] : len;
+                    sc6(NR_MMAP, (L)(la[slot] + off), (L)len, PROT_RW, MAP_PRIVATE_ANON | MAP_FIXED, -1, 0);
+                } else if (op == 6) { /* NOREPLACE: over a held map (EEXIST), or into the free space below it */
+                    U at = (x >> 40) & 1 ? la[slot] : la[slot] - 4096 * (1 + (x >> 44) % 64);
+                    sc6(NR_MMAP, (L)at, (L)(pages * 4096), PROT_NONE, MAP_PRIVATE_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+                } else if (op == 7) { /* a hole: unmap the middle page(s) of a held map */
+                    if (ln[slot] >= 3 * 4096) sc(NR_MUNMAP, (L)(la[slot] + 4096), (L)(ln[slot] - 2 * 4096), 0);
+                } else if (op == 8) { /* unmap a whole map */
+                    sc(NR_MUNMAP, (L)la[slot], (L)ln[slot], 0); la[slot] = 0;
+                } else if (op == 9) { /* mremap, may move */
+                    L r = sc6(NR_MREMAP, (L)la[slot], (L)ln[slot], (L)(ln[slot] + 4096 * pages), 1, 0, 0);
+                    if (r > 0) { la[slot] = (U)r; ln[slot] += 4096 * pages; }
+                    else if (r < 0) { la[slot] = 0; }
+                } else { /* MAP_FIXED just below a held map: a new neighbour */
+                    sc6(NR_MMAP, (L)(la[slot] - 4096 * (1 + (x >> 40) % 8) - 8192), (L)(pages * 4096), PROT_RW, MAP_PRIVATE_ANON | MAP_FIXED, -1, 0);
+                }
+            }
+            l.n = 0; ls(&l, "SMP-PICKFUZZ seed "); ld(&l, seed); ls(&l, " end"); le(&l);
+        }
         end("halt");
     } else if (same(mode, "end")) {
         if (argc > 3 && same(argv[3], "klock")) klock_dump("SMP-KLOCKFILE begin", "SMP-KLOCKFILE end");
