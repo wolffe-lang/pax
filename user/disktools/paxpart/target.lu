@@ -49,10 +49,13 @@ fn inspect_target(path: str, verb: str) -> int {
     let adopted = fs_adopt(raw) else |_| -1
     // Some hosted runtimes cannot adopt a descriptor. Their /dev/fd alias
     // still pins the existing open file; never fall back to the input path.
-    let fd = if adopted >= 0 then adopted else fs_open_mode("/dev/fd/{raw}", 5) else |_| {
-        close_raw(raw)
-        eprint("paxpart: target-adopt {quoted(path)}")
-        return 4
+    var fd = adopted
+    if fd < 0 {
+        fd = fs_open_mode("/dev/fd/{raw}", 5) else |_| {
+            close_raw(raw)
+            eprint("paxpart: target-adopt {quoted(path)}")
+            return 4
+        }
     }
     defer { if adopted < 0 { close_raw(raw) } }
     defer fs_close(fd) else |_| {}
