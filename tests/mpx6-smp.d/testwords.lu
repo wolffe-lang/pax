@@ -942,12 +942,48 @@ pub fn ledger_clock(t0: u64, ns: u64) {
     log.line(" ms (a test kernel): the known hold is timed at it")
 }
 
-fn put_b(base: u64, at: u64, b: u64) -> u64 {
-    if at >= PAGE {
-        return at
+// Four linked frames, never assumed contiguous. The link in the last
+// word belongs to this one open file, even across fork, seek and dup.
+const PIECE: u64 = 4088
+const TEXT_CAP: u64 = PIECE * 4
+
+fn text_page(base: u64, at: u64) -> u64 {
+    var a = base
+    var i: u64 = at / PIECE
+    while i != 0 && a != 0 {
+        a = rd(a + PIECE)
+        i -= 1
     }
-    // # Safety: a byte of the page kernel/procfs's `make` took, through the HHDM; at < 4096.
-    unsafe { ((base + at) as *u8).write_volatile((b & 0xff) as u8) }
+    a
+}
+
+pub fn text_part(base: u64, off: u64, n: u64) -> (u64, u64) {
+    let room = PIECE - off % PIECE
+    (text_page(base, off) + off % PIECE, if n < room { n } else { room })
+}
+
+pub fn text_drop(pa: u64) {
+    let h = frames.hhdm()
+    var a = rd(pa + h + PIECE)
+    while a != 0 {
+        let next = rd(a + PIECE)
+        frames.free(a - h)
+        a = next
+    }
+}
+
+fn put_b(base: u64, at: u64, b: u64) -> u64 {
+    if at >= TEXT_CAP { return at }
+    var a = text_page(base, at)
+    if a == 0 {
+        let more = frames.alloc() else 0
+        if more == 0 { return at }
+        a = more + frames.hhdm()
+        wr(a + PIECE, 0)
+        wr(text_page(base, at - 1) + PIECE, a)
+    }
+    // # Safety: this byte precedes the link, in the current open's page.
+    unsafe { ((a + at % PIECE) as *u8).write_volatile((b & 0xff) as u8) }
     at + 1
 }
 
@@ -1151,7 +1187,7 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
             }
             c += 1
         }
-        if took != 0 && n < PAGE - 200 {
+        if took != 0 && n < TEXT_CAP - 200 {
             n = put_s(base, put_s(base, n, "lockall "), lockled.name(w))
             n = put_dec(base, put_s(base, n, " took "), took)
             n = put_dec(base, put_s(base, n, " gave "), gave)
@@ -1191,7 +1227,7 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     w = 0
     while w < lockled.WORDS {
         var c: u64 = 0
-        while c < MAXCPU && (c == 0 || c < ipi.count()) && n < PAGE - 400 {
+        while c < MAXCPU && (c == 0 || c < ipi.count()) && n < TEXT_CAP - 400 {
             if lockled.count(c, w, lockled.TOOK) != 0 {
                 n = put_s(base, put_s(base, n, "lock "), lockled.name(w))
                 n = put_dec(base, put_s(base, n, " cpu "), c)
@@ -1249,6 +1285,7 @@ fn put_key(base: u64, at: u64, k: u64) -> u64 {
 /// timed at, once measured, and the `test` key's ` shortest S` after its longest); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
 /// for keys a page could not hold. Read under the lock (a system call), so the reader's own hold is the one open.
 pub fn ledger_text(base: u64) -> u64 {
+    wr(base + PIECE, 0)
     if dir() == 0 {
         return put_b(base, put_s(base, 0, "klock-ledger: no ledger (its pages were not taken)"), 10)
     }
@@ -1261,6 +1298,12 @@ pub fn ledger_text(base: u64) -> u64 {
         sk += 1
     }
     n = put_b(base, n, 10)
+    n = put_s(base, n, "door-count")
+    while sk < 32 {
+        n = put_dec(base, put_b(base, n, 32), fs_count(sk))
+        sk += 1
+    }
+    n = put_b(base, n, 10)
     // stage 3a, unit 2: the kernel's own TSC rate, once measured (the rows convert the known hold with it)
     if unsafe { tsc_hz } != 0 {
         n = put_b(base, put_dec(base, put_s(base, n, "klock-ledger hz "), unsafe { tsc_hz }), 10)
@@ -1269,7 +1312,7 @@ pub fn ledger_text(base: u64) -> u64 {
     // count since the previous read (set back below, once the text is made); the processors' longest holds since boot
     n = put_b(base, put_s(base, n, "longest since-read"), 10)
     var c: u64 = 0
-    while c < ipi.count() && c < MAXCPU && n < PAGE - 200 {
+    while c < ipi.count() && c < MAXCPU && n < TEXT_CAP - 200 {
         n = put_dec(base, put_s(base, n, "cpu "), c)
         n = put_dec(base, put_s(base, n, " spin "), cget(c, C_SPIN))
         n = put_dec(base, put_s(base, n, " fresh "), cget(c, C_FRESH))
@@ -1292,17 +1335,18 @@ pub fn ledger_text(base: u64) -> u64 {
         }
         q0 += 1
     }
+    n = put_b(base, put_dec(base, put_s(base, n, "active-keys "), active), 10)
     let keep = active * KEY_LINE + 16
     var room: u64 = 0
-    if keep < PAGE {
-        room = PAGE - keep
+    if keep < TEXT_CAP {
+        room = TEXT_CAP - keep
     }
     n = lock_text(base, n, room)
     var k: u64 = 0
     var more: u64 = 0
     while k < KEYS {
         if rd(kaddr(k, H_N)) != 0 || rd(kaddr(k, P_N)) != 0 {
-            if n < PAGE - 140 {
+            if n < TEXT_CAP - 140 {
                 n = put_key(base, put_s(base, n, "key "), k)
                 n = put_dec(base, put_s(base, n, " hold "), rd(kaddr(k, H_CYC)))
                 n = put_dec(base, put_s(base, n, " "), rd(kaddr(k, H_N)))
