@@ -20,16 +20,28 @@ def require(condition, row, detail=''):
         raise AssertionError(f'{row}: {detail}' if detail else row)
 
 
-def client(pxg, row, *args, now=INITIAL):
+def client(pxg, row, *args, now=INITIAL, refusal=None):
     result = subprocess.run([pxg, *args, '--now', now], stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=30, check=False)
-    require(result.returncode == 0 and not result.stderr, row,
-            f'exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}')
+    ok = (result.returncode == 0 and not result.stderr if refusal is None else
+          result.returncode == 1 and not result.stdout and result.stderr.strip() == refusal)
+    require(ok, row, f'exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}')
+
+
+def active_generation(state):
+    generation = json.loads((state / 'current').read_bytes())['generation']
+    return state / f'g{generation}'
 
 
 def trusted_root(state):
-    generation = json.loads((state / 'current').read_bytes())['generation']
-    return (state / f'g{generation}' / 'root.json').read_bytes()
+    return (active_generation(state) / 'root.json').read_bytes()
+
+
+def signed_only_by(candidate, key_ids):
+    # Only called on a root freshly generated in the disposable test-only repository.
+    envelope = json.loads(candidate)
+    envelope['signatures'] = [sig for sig in envelope['signatures'] if sig['keyid'] in key_ids]
+    return json.dumps(envelope, separators=(',', ':'), sort_keys=True).encode()
 
 
 def production_bootstrap(pxg, work, repo):
@@ -94,11 +106,39 @@ def rehearsal(pxg, work, repo, policy):
     client(pxg, fixture, 'update', '--repo', url, '--state', state)
     require(trusted_root(state) == old_bytes, fixture, 'initial update did not retain root 1')
 
+    new_keys = work / 'new-test-only-keys'
+    client(pxg, fixture, 'repo', 'keygen', '--keys', new_keys, now=ROTATION)
+    client(pxg, fixture, 'repo', 'rotate', '--repo', url, '--old-keys', old_keys, '--keys', new_keys,
+           '--version', '2', now=ROTATION)
+    good = root2.read_bytes()
+    new_role = json.loads(good)['signed']['roles']['root']
+    old_ids = set(role['keyids'])
+    new_ids = set(new_role['keyids'])
+    require(not new_ids & (old_ids | set(policy['keyids'])), fixture, 'new root keys were not all replaced')
+    require((new_role['threshold'], len(new_ids)) == (policy['threshold'], len(policy['keyids'])),
+            fixture, 'new root uses a different threshold policy')
+    client(pxg, fixture, 'repo', 'publish', '--repo', url, '--keys', new_keys, '--version', '2',
+           '--manifest', manifest, '--buildinfo', info, now=ROTATION)
+
+    pointer = (state / 'current').read_bytes()
+    for missing, signers in (('old', new_ids), ('new', old_ids)):
+        row = f'I-pxg-root-rotation-{missing}-threshold'
+        root2.write_bytes(signed_only_by(good, signers))
+        client(pxg, row, 'update', '--repo', url, '--state', state, now=ROTATION,
+               refusal=f'root: root-{missing}-threshold')
+        require((state / 'current').read_bytes() == pointer and trusted_root(state) == old_bytes,
+                row, 'refused update changed trusted state')
+        print(f'PASS {row}')
+    root2.write_bytes(good)
+
     client(pxg, 'I-pxg-root-rotation', 'update', '--repo', url, '--state', state, now=ROTATION)
     accepted = trusted_root(state)
     observed = json.loads(accepted)['signed']['version']
     require(observed == 2, 'I-pxg-root-rotation', f'expected trusted version 2, got {observed}')
-    require(accepted == root2.read_bytes(), 'I-pxg-root-rotation', 'trusted bytes differ from version 2')
+    require(accepted == good, 'I-pxg-root-rotation', 'trusted bytes differ from version 2')
+    for name, filename in (('timestamp', 'timestamp.json'), ('snapshot', '2.snapshot.json'), ('targets', '2.targets.json')):
+        require((active_generation(state) / f'{name}.json').read_bytes() == (repo / 'metadata' / filename).read_bytes(),
+                'I-pxg-root-rotation', f'trusted {name} did not advance')
     require(root1.read_bytes() == old_bytes, 'I-pxg-root-rotation', 'original anchor was modified')
     print('PASS I-pxg-root-rotation')
 
