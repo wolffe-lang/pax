@@ -15,7 +15,10 @@ fn be(b: List[byte], at: int, width: int) -> int {
 fn put_be(mut b: List[byte], at: int, value: int) {
     for i in 0..4 { b[at + 3 - i] = ((value >> (i * 8)) & 255) as byte }
 }
-fn jphysical(v: Volume, raw: List[byte], logical: int) -> int ! {io, unsupported} {
+/// The journal block `logical`'s home, through the inode's block map. One indirect block is held for each level
+/// (`held_at[d]` its number, `held[d * bs..]` its bytes), so walking the journal in order reads each indirect
+/// block once, not once for every journal block under it: 257 reads for a 1 GiB journal, not 523,240.
+fn jphysical(v: Volume, raw: List[byte], logical: int, mut held_at: List[int], mut held: List[byte]) -> int ! {io, unsupported} {
     let per = v.bs / 4
     var n = logical
     var root = 0
@@ -32,16 +35,21 @@ fn jphysical(v: Volume, raw: List[byte], logical: int) -> int ! {io, unsupported
     }
     while depth > 0 {
         if root < v.first || root >= v.blocks { return unsupported }
-        region indirect {
-            let b = diskio.exact(v.fd, root * v.bs, v.bs)?
-            var stride = 1
-            for _ in 1..depth { stride *= per }
-            let index = n / stride
-            if index >= per { return unsupported }
-            root = u(b, index * 4, 4)
-            n %= stride
-            depth -= 1
+        let at = (depth - 1) * v.bs
+        if held_at[depth - 1] != root {
+            region indirect {
+                let b = diskio.exact(v.fd, root * v.bs, v.bs)?
+                diskio.paste(mut held, at, b)
+            }
+            held_at[depth - 1] = root
         }
+        var stride = 1
+        for _ in 1..depth { stride *= per }
+        let index = n / stride
+        if index >= per { return unsupported }
+        root = u(held, at + index * 4, 4)
+        n %= stride
+        depth -= 1
     }
     if root < v.first || root >= v.blocks { return unsupported }
     root
@@ -107,7 +115,10 @@ fn replay(v: Volume) -> bool ! {io, unsupported} {
             if x == 0 { print("unsupported: journal inode {ino}: a block its extent tree does not map; no repair committed"); return unsupported }
         }
     } else {
-        for i in 0..size { (mut map).push(jphysical(v, raw, i)?) }
+        var held_at = List[int]()
+        for _ in 0..3 { (mut held_at).push(0 - 1) }
+        var held = diskio.zeros(3 * v.bs)
+        for i in 0..size { (mut map).push(jphysical(v, raw, i, mut held_at, mut held)?) }
     }
     var sb = diskio.exact(v.fd, map[0] * v.bs, v.bs)?
     let kind = be(sb, 4, 4)
