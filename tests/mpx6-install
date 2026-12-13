@@ -161,6 +161,8 @@ else
     "$PAX_ROOT/tools/mkinstall" "$inputs/build/install-gate/bin"
 fi
 D=$PAX_ROOT/tests/mpx6-install.d
+# Check the built client before the guest legs. The rotation uses only disposable trust state and test keys.
+TMPDIR="$work" python3 -I "$D/pxg-root-rotation.py" "$inputs/build/pxg/pxg"
 first=$tier; [ "$tier" != both ] || first=native
 export PAX_INSTALL_TIER=$first
 pax_boot_boots "$(cat "$inputs/build/disktools/$first.elf.path")"
