@@ -32,7 +32,7 @@ static int dsnapshot(void) {
         if(!r)break;
         n+=r;
     }
-    if (!n || n>=sizeof klock_buf || sc(8,fd,0,0))return 0;
+    if (!n || n>=sizeof klock_buf || sc(8,fd,1,0)!=1)return 0;
     for(U i=0;i<n;){
         L r=sc(NR_READ,fd,dbuf,n-i);
         if(r<=0)return 0;
