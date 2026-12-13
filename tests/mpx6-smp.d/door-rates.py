@@ -69,4 +69,17 @@ def main(text):
 
 if __name__=='__main__':
     if sys.argv[1:]==['--selftest']:selftest()
+    elif sys.argv[1]=='--complete':
+        text=Path(sys.argv[2]).read_text(errors='replace')
+        wanted=int(sys.argv[3])
+        blocks=re.findall(r'^BENCH KLOCK round=(\d+) jobs='+str(wanted)+r' at=(before|after) begin\n(.*?)^BENCH KLOCK round=\1 jobs='+str(wanted)+r' at=\2 end$',text,re.M|re.S)
+        try:
+            if not blocks or len(blocks)%2:raise ValueError('missing snapshot pair')
+            for i,(r,side,body) in enumerate(blocks):
+                if side!=('before','after')[i%2] or blocks[i-i%2][0]!=r:raise ValueError('out-of-order snapshots')
+                complete(body)
+        except ValueError as e:
+            print('FAIL LEDGER-COMPLETE',e)
+            sys.exit(1)
+        print('PASS LEDGER-COMPLETE',len(blocks),'snapshots at',wanted,'jobs')
     else:sys.exit(main(Path(sys.argv[1]).read_text(errors='replace')))
