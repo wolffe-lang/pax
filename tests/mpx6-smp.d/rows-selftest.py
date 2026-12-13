@@ -700,17 +700,49 @@ for kd, nm in (('placework', 'PLACE'), ('pickwork', 'PICK')):
         case('placework misfire: no counter line in the window is no reading', pw_text(kd, []) , ar, {'LOCK-RANK-CLEAN'}, set(), noread={rk})
         case('placework misfire: no begin line is no reading', pw_text(kd, PW_K, begin=False), ar, {'LOCK-RANK-CLEAN'}, set(), noread={rk})
     else:
-        case('pickwork prints and does not gate under KVM', pw_text(kd, PW_K, turns=lambda n: 257 * (n // 4096)), ar, {'LOCK-RANK-CLEAN'}, set(),
-             says=r'^INFO MEM-PICK-WORK .*printed, not gated in this change; size 4096 ret 140737488277504 candidates 1 turns 257')
-        case('pickwork printed under TCG, the TCG row named', pw_text(kd, PW_T, turns=lambda n: 257 * (n // 4096)), ar, {'LOCK-RANK-CLEAN'}, set(),
-             meta=TCG, says=r'^INFO MEM-PICK-WORK-TCG ')
-        case('pickwork: a failed map is red even where printed', pw_text(kd, PW_K, pick_ret=-12), ar, {'LOCK-RANK-CLEAN'}, {rk}, why=r'the map failed')
+        case('pickwork green under KVM', pw_text(kd, PW_K), ar, {rk, 'LOCK-RANK-CLEAN'}, set(),
+             says=r'size 68719476736 ret 140737488277504 candidates 1 turns 700')
+        case('pickwork green under TCG', pw_text(kd, PW_T), ar, {rt, 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
+        case('pickwork old page walk red under KVM', pw_text(kd, PW_K, turns=lambda n: 257 * (n // 4096)), ar,
+             {'LOCK-RANK-CLEAN'}, {rk}, why=r'size 68719476736: 4311744512 turns')
+        case('pickwork old page walk red under TCG', pw_text(kd, PW_T, turns=lambda n: 257 * (n // 4096)), ar,
+             {'LOCK-RANK-CLEAN'}, {rt}, meta=TCG, why=r'size 1073741824: 67371008 turns')
+        case('pickwork: top-to-bottom ratio alone is red', pw_text(kd, PW_K, turns=lambda n: 1401 if n == PW_K[-1] else 700), ar,
+             {'LOCK-RANK-CLEAN'}, {rk}, why=r'exceeds twice 4 KiB')
+        case('pickwork: two candidates are red', pw_text(kd, PW_K).replace('candidates 1', 'candidates 2', 1), ar,
+             {'LOCK-RANK-CLEAN'}, {rk}, why=r'2 candidates')
+        case('pickwork: a failed map is red', pw_text(kd, PW_K, pick_ret=-12), ar, {'LOCK-RANK-CLEAN'}, {rk}, why=r'the map failed')
+        case('pickwork: the probe and counter disagree', pw_text(kd, PW_K, pick_ret=8192), ar, {'LOCK-RANK-CLEAN'}, {rk},
+             why=r'returned different addresses')
         case('pickwork misfire: no counter line is no reading', pw_text(kd, []), ar, {'LOCK-RANK-CLEAN'}, set(), noread={rk})
-def ps_text(seeds=(1, 2, 3), per=1300, miss=0, word=PWW, begin=True, mism=''):
+
+PCA = ['--kind', 'pickclash', '--smp', '4', '--lockled']
+PCR = 'MEM-PICK-CLASH'
+
+def pc_text(size=1 << 30, turns=6000, installed=8, candidates=9, delta=0, counter=True):
+    cursor = 0x7f0000000000 - 4096
+    ret = cursor - 8 * (size // 2 + 4096) - size + delta
+    start = head('pickclash') + PDS + block('start', proc(4)) + active_line(4) + PWW
+    start += f'SMP-PICKCLASH begin size {size} cursor {cursor} installed {installed}\n'
+    if counter:
+        start += f'testwords: pickwork kind pick n {size} ret {ret} candidates {candidates} turns {turns} cycles 79000\n'
+    return start + f'SMP-PICKCLASH end ret {ret}\nSMP-END asking reboot(2) halt\nhalt\n'
+
+case('pickclash green under KVM at the work bound', pc_text(turns=36864), PCA, {PCR, 'LOCK-RANK-CLEAN'}, set(),
+     says=r'candidates 9 turns 36864')
+case('pickclash green under TCG', pc_text(size=1 << 26), PCA, {PCR, 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
+case('pickclash old work red', pc_text(turns=500_000_000), PCA, {'LOCK-RANK-CLEAN'}, {PCR}, why=r'500000000 turns')
+case('pickclash: wrong address red even if the counter agrees', pc_text(delta=-4096), PCA, {'LOCK-RANK-CLEAN'}, {PCR}, why=r'counter .* probe .* want')
+case('pickclash: missing obstacle red', pc_text(installed=7), PCA, {'LOCK-RANK-CLEAN'}, {PCR}, why=r'not the eight-obstacle fixture')
+case('pickclash: too few candidates red', pc_text(candidates=8), PCA, {'LOCK-RANK-CLEAN'}, {PCR}, why=r'8 candidates')
+case('pickclash: missing counter is no reading', pc_text(counter=False), PCA, {'LOCK-RANK-CLEAN'}, set(), noread={PCR})
+def ps_text(seeds=(1, 2, 3), per=1300, miss=0, word=PWW, begin=True, mism='', lazy=True):
     out, calls = '', 20
     for sd in seeds:
         if begin:
             out += f'SMP-PICKFUZZ seed {sd} begin steps 2000\n'
+        if lazy:
+            out += f'SMP-PICKFUZZ seed {sd} lazy at 262144 installed 262144 picked 258048\n'
         for k in range(per // 64):
             calls += 64
             out += f'testwords: picksame calls {calls} mismatches {miss}\n'
@@ -720,6 +752,7 @@ PSA = ['--kind', 'picksame', '--smp', '4', '--lockled']
 case('picksame green under KVM', ps_text(), PSA, {'MEM-PICK-SAME', 'LOCK-RANK-CLEAN'}, set(), says=r'seed 1: 1300 calls compared')
 case('picksame green under TCG', ps_text(), PSA, {'MEM-PICK-SAME-TCG', 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
 case('picksame: a mismatch is red', ps_text(miss=1, mism='testwords: picksame MISMATCH kind place expected 100 got 200\n'), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'mismatches, the first')
+case('picksame: missing lazy witness is red', ps_text(lazy=False), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'no unique lazy reservation witness')
 case('picksame: under 1,000 calls a seed is red', ps_text(per=640), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'seed 1: 660 calls compared, want at least 1000')
 case('picksame: a seed missing is red', ps_text(seeds=(1, 2)), PSA, {'LOCK-RANK-CLEAN'}, {'MEM-PICK-SAME'}, why=r'seed 3: no begin and end lines')
 case('picksame misfire: no oracle line is no reading', head('picksame') + PDS + block('start', proc(4)) + active_line(4) + PWW + 'SMP-PICKFUZZ seed 1 begin steps 2000\nSMP-PICKFUZZ seed 1 end\nSMP-END asking reboot(2) halt\nhalt\n', PSA, {'LOCK-RANK-CLEAN'}, set(), noread={'MEM-PICK-SAME'})

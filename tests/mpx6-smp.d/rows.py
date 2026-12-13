@@ -340,7 +340,7 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
 
 A row prints `PASS ROW tag: …` or `FAIL ROW tag: …`, a row this boot does not ask `NOT-ASKED ROW
 tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed. pickdeaf alone may
-print `NO-READING ROW tag: …` (the forcing word fired outside the call it judges); so may placework, pickwork and picksame (no counter line read in the probe's window): neither a pass nor a red, exit 3.
+print `NO-READING ROW tag: …` (the forcing word fired outside the call it judges); so may placework, pickwork, pickclash and picksame (no counter line read in the probe's window): neither a pass nor a red, exit 3.
 """
 import argparse
 import json
@@ -369,7 +369,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
-        'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG']
+        'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -377,7 +377,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'pickdeaf', 'placework', 'pickwork', 'picksame'))
+                                                  'vforkexec', 'execspace', 'owncall', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1777,8 +1777,8 @@ elif a.kind in ('placework', 'pickwork'):
     # pax#767, part 2: the placement search's work in loop turns, never in time (the test kernel's `pax.pickwork` counter says
     # each call's turns; cycles are printed beside them and never gated). One PROT_NONE private range per rung takes no frame:
     # the call is the search. placework: MAP_FIXED_NOREPLACE then plain MAP_FIXED over a free range below the cursor, two
-    # `place` lines a rung, each at most 4,096 turns. pickwork (printed in this change, the bound is the next change's): the
-    # kernel picks the address; one `pick` line a rung. Only the lines between the probe's begin and end lines are read.
+    # `place` lines a rung, each at most 4,096 turns. pickwork: the kernel picks the address; one candidate and at most
+    # 4,096 turns a rung, with the top rung at most twice the first. Read only within the probe's begin/end window.
     fixed = a.kind == 'placework'
     name = 'PLACE' if fixed else 'PICK'
     row, other = (f'MEM-{name}-WORK', f'MEM-{name}-WORK-TCG') if KVM else (f'MEM-{name}-WORK-TCG', f'MEM-{name}-WORK')
@@ -1800,8 +1800,10 @@ elif a.kind in ('placework', 'pickwork'):
         if not lines:
             no_reading(row, 'no `testwords: pickwork` line in the probe\'s window: the counter did not act (pax.pickwork)')
         else:
-            if len(calls) != len(rungs):
-                why.append(f'{len(calls)} probe result lines, want {len(rungs)}')
+            if [int(r) for r, _ in calls] != rungs:
+                why.append(f'{len(calls)} probe result lines, want {len(rungs)} in rung order {rungs}')
+            turns = {}
+            picked = {}
             for r in rungs:
                 mine = [x for x in lines if x[0] == kind and int(x[1]) == r]
                 want = 2 if fixed else 1
@@ -1810,25 +1812,61 @@ elif a.kind in ('placework', 'pickwork'):
                 for x in mine:
                     t = int(x[4])
                     info.append(f'size {r} ret {x[2]} candidates {x[3]} turns {t} cycles {x[5]}')
-                    if fixed and t > cap:
+                    if t > cap:
                         why.append(f'size {r}: {t} turns, more than {cap}')
+                    if not fixed and (int(x[3]) != 1 or t == 0):
+                        why.append(f'size {r}: {x[3]} candidates and {t} turns, want one candidate and positive work')
                     if fixed and int(x[2]) <= 0:
                         why.append(f'size {r}: ret {x[2]}, want the range')
+                    turns[r], picked[r] = t, int(x[2])
             for c in calls:
                 if fixed:
                     rets = re.findall(r'noreplace (-?\d+) fixed (-?\d+)', c[1])
                     at = re.search(r'\bat (\d+) ', c[1])
                     if not rets or not at or int(rets[0][0]) != int(at[1]) or int(rets[0][1]) != int(at[1]):
                         why.append(f'size {c[0]}: the probe\'s calls did not both return the range: {c[1]}')
-                elif int(re.search(r'ret (-?\d+)', c[1])[1]) <= 0:
-                    why.append(f'size {c[0]}: the map failed: {c[1]}')
-            if fixed:
-                say(row, why, info)
-            elif why:
-                fail(row, '; '.join(why[:6]), info)
-            else:
-                print(f'INFO {row} {tag}: printed, not gated in this change; ' + '; '.join(info))
+                else:
+                    ret = re.fullmatch(r'ret (-?\d+)', c[1])
+                    if not ret or int(ret[1]) <= 0:
+                        why.append(f'size {c[0]}: the map failed or had no result: {c[1]}')
+                    elif int(ret[1]) != picked.get(int(c[0])):
+                        why.append(f'size {c[0]}: the probe and counter returned different addresses')
+            if not fixed and rungs[0] in turns and rungs[-1] in turns and turns[rungs[-1]] > 2 * turns[rungs[0]]:
+                why.append(f'top rung {turns[rungs[-1]]} turns exceeds twice 4 KiB rung {turns[rungs[0]]}')
+            say(row, why, info)
     not_asked([other], f'{"KVM" if not KVM else "TCG"} judges the other form of this row; this boot is {accel() or "no accelerator said"}')
+elif a.kind == 'pickclash':
+    # Eight real PTEs staggered by size/2 + PAGE below the cursor. Read one pick, independently
+    # calculate the highest clean interval from that geometry, and bound the work across nine runs.
+    row = 'MEM-PICK-CLASH'
+    size = 1 << (30 if KVM else 26)
+    b = re.search(r'^SMP-PICKCLASH begin size (\d+) cursor (-?\d+) installed (\d+)$', text, re.M)
+    e = re.search(r'^SMP-PICKCLASH end ret (-?\d+)$', text, re.M)
+    if not (b and e and b.end() < e.start()):
+        no_reading(row, 'no SMP-PICKCLASH begin ... end window in the boot')
+    else:
+        why, info = [], []
+        calls = re.findall(r'^testwords: pickwork kind pick n (\d+) ret (-?\d+) candidates (\d+) turns (\d+) cycles (\d+)$',
+                           text[b.end():e.start()], re.M)
+        if not calls:
+            no_reading(row, 'no pick counter in the clash window')
+        else:
+            n, cursor, installed = map(int, b.groups())
+            expected = cursor - 8 * (size // 2 + 4096) - size
+            if panics := bad_lines(ending=True):
+                why.append(f'the kernel said: {panics[0][:300]}')
+            if n != size or installed != 8 or cursor % 4096 or expected < 65536:
+                why.append(f'not the eight-obstacle fixture: size {n} cursor {cursor} installed {installed}, want size {size}')
+            if len(calls) != 1:
+                why.append(f'{len(calls)} pick readings, want one')
+            for length, ret, candidates, turns, cycles in [tuple(map(int, c)) for c in calls]:
+                info.append(f'size {n} cursor {cursor} installed {installed} ret {ret} expected {expected} '
+                            f'candidates {candidates} turns {turns} cycles {cycles}')
+                if length != n or ret != int(e[1]) or ret != expected:
+                    why.append(f'counter {length}/{ret}, probe {n}/{e[1]}, want {size}/{expected}')
+                if candidates != 9 or not 0 < turns <= 9 * 4096:
+                    why.append(f'{candidates} candidates, {turns} turns, want nine candidates and 1..36864 turns')
+            say(row, why, info)
 elif a.kind == 'picksame':
     # pax#767, part 2: the placement's layout guard. The test kernel (`pax.picksame`) answers each `place` twice over: the old
     # page walks first, as a pure oracle, then the walk it bounds, and compares them (and checks the oracle's own
@@ -1839,7 +1877,7 @@ elif a.kind == 'picksame':
     why, info = [], []
     panics = bad_lines(ending=True)
     counts = [(m.start(), int(m[1]), int(m[2])) for m in re.finditer(r'^testwords: picksame calls (\d+) mismatches (\d+)$', text, re.M)]
-    miss = re.findall(r'^testwords: picksame MISMATCH .*$', text, re.M)
+    miss = list(re.finditer(r'^testwords: picksame MISMATCH .*$', text, re.M))
 
     def upto(pos):
         before = [c for c in counts if c[0] < pos]
@@ -1860,12 +1898,21 @@ elif a.kind == 'picksame':
                 why.append(f'seed {sd}: no begin and end lines')
                 continue
             c = upto(v['end']) - upto(v['begin'])
-            info.append(f'seed {sd}: {c} calls compared')
+            nmiss = sum(v['begin'] < m.start() < v['end'] for m in miss)
+            info.append(f'seed {sd}: {c} calls compared, {nmiss} mismatches')
             if c < 1000:
                 why.append(f'seed {sd}: {c} calls compared, want at least 1000')
-        info.append(f'{counts[-1][1]} calls, {counts[-1][2]} mismatches in all')
+            fixture = re.findall(rf'^SMP-PICKFUZZ seed {sd} lazy at (-?\d+) installed (-?\d+) picked (-?\d+)$',
+                                  text[v['begin']:v['end']], re.M)
+            if len(fixture) != 1:
+                why.append(f'seed {sd}: no unique lazy reservation witness')
+            else:
+                at, installed, picked = map(int, fixture[0])
+                if at < 65536 or at % 4096 or installed != at or picked != at - 4096:
+                    why.append(f'seed {sd}: lazy slot {at}, installed {installed}, picked {picked}, want its preceding page')
+        info.append(f'{counts[-1][1]} calls, {max(counts[-1][2], len(miss))} mismatches in all')
         if miss:
-            why.append(f'{len(miss)} mismatches, the first: {miss[0][:200]}')
+            why.append(f'{len(miss)} mismatches, the first: {miss[0][0][:200]}')
         if counts[-1][2] != 0:
             why.append(f'the running count says {counts[-1][2]} mismatches')
         say(row, why, info)
@@ -3241,7 +3288,7 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'pickdeaf', 'placework', 'pickwork', 'picksame'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall', 'pickdeaf', 'placework', 'pickwork', 'pickclash', 'picksame'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
