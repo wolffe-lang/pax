@@ -19,7 +19,7 @@
 #                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
 #                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`; pax#767's
 #                     `let pva = testwords.pick_force()`, `if pva != 0 { tlb.page(0, pva); testwords.pick_line() }`; pax#767 part 2's
-#                     `testwords.turn()` and `testwords.cand()` and one block of the old placement walks, exact: ORACLE_TEXT), and every
+#                     one block of the old placement walks, exact: ORACLE_TEXT (the work counter has a separate overlay), and every
 #                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
@@ -28,8 +28,8 @@
 #   KERNEL-NO-LEDGER  kernel/ and boot/ name no ledger (`ledger_`, `klock-ledger`, `pax-klock`, `PAXKLOCK`), no lock
 #                     rank (`lockled`, `smpdebug`, `rankflip`, `LOCK-RANK`) and (stage 3a, unit 2) no frames audit
 #                     (`frameaudit`, `pax-frames`, `PAXFRAMES`): the shipped kernel is built from them as they are.
-#   BUILD-KERNEL-TESTONLY  (stage 3a, unit 2) tools/build-kernel names the test-build modules (lockled, frameaudit)
-#                     inside its --test-words block alone, so the shipped kernel's build never runs those lines.
+#   BUILD-KERNEL-TESTONLY  tools/build-kernel names the test-build modules (lockled, frameaudit) and the work-counter
+#                     overlay inside its --test-words block alone, so the shipped kernel's build never runs those lines.
 #   ledger-patch.py ROOT        the rows for a checkout (exit 1 if either is red)
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
@@ -102,9 +102,7 @@ FORMS = [
     # `pax.pickshoot`)
     r'let pva = testwords\.pick_force\(\)( //.*)?',
     r'if pva != 0 \{ tlb\.page\(0, pva\); testwords\.pick_line\(\) \}',
-    # pax#767 part 2: the placement search's counter (a call a loop turn, a candidate, a table entry read); the oracle's
-    # block is checked whole (ORACLE_LINES), not by form
-    r'testwords\.(turn|cand)\(\)( //.*)?',
+    # The placement oracle is checked as a contiguous block (ORACLE_LINES), not by form.
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
 
@@ -201,7 +199,7 @@ def check_build_kernel_text(text):
         return ['tools/build-kernel\'s --test-words block has no `fi`']
     why = []
     for i, l in enumerate(lines):
-        if l.strip().startswith('#') or not re.search(r'lockled|frameaudit', l):
+        if l.strip().startswith('#') or not re.search(r'lockled|frameaudit|pickwork\.patch', l):
             continue
         if not start < i < end:
             why.append(f'tools/build-kernel:{i + 1} names a test-build module outside the --test-words block')
@@ -224,8 +222,8 @@ def rows(root):
         print(f'FAIL BUILD-KERNEL-TESTONLY: {"; ".join(bw[:3])}')
         rc = 1
     else:
-        print('PASS BUILD-KERNEL-TESTONLY: tools/build-kernel copies the test-build modules (lockled, frameaudit) inside '
-              'its --test-words block alone; a build without it never runs those lines')
+        print('PASS BUILD-KERNEL-TESTONLY: tools/build-kernel keeps lockled, frameaudit and the work overlay inside '
+              'its --test-words block; a shipped build never runs those lines')
     hits = check_kernel(root)
     if hits:
         print(f'FAIL KERNEL-NO-LEDGER: kernel/ or boot/ names the ledger at {hits[:4]}' + (f' and {len(hits) - 4} more' if len(hits) > 4 else ''))
@@ -444,9 +442,7 @@ fn same_expect(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> 
 
 fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
     let exp = same_expect(a, pml4, addr, n, flags, extra)
-    testwords.search_begin()
     let r = place_walk(a, pml4, addr, n, flags, extra)
-    testwords.search_end(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0, n, r)
     testwords.same_check(exp, r, flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0)
     r
 }
@@ -623,6 +619,7 @@ def selftest():
                 ('the test modules copied inside the --test-words block: green', BK, True),
                 ('the frames audit copied outside it (into every build): red',
                  BK.replace('    srcdir=$tw/kernel\nfi\n', '    srcdir=$tw/kernel\nfi\ncp "$PAX_ROOT/tests/mpx6-smp.d/frameaudit.lu" "$srcdir/frameaudit.lu"\n'), False),
+                ('the work overlay applied outside it: red', BK + 'git apply pickwork.patch\n', False),
                 ('no --test-words block: red', BK.replace('if [ "$testwords" = 1 ]; then', 'if true; then'), False)):
             w = check_build_kernel_text(text)
             ok = (not w) == want
@@ -691,16 +688,15 @@ def selftest():
         run('the shootdown takes a word: red', AB, {**AH, 'kernel/interrupts/interrupts.lu': AH[
             'kernel/interrupts/interrupts.lu'].replace('    return 0\n', '    tlb.lock(sync.shoot())\n    return 0\n')},
             False, True, says=r"not of the ledger's forms")
-        # pax#767 part 2: the placement search's counter and the old walk's oracle: one hook per loop turn, and the oracle's
-        # block exact (a contiguous run of the added lines)
+        # The ordinary test kernel admits the oracle block, not work-count hooks in its loops.
         VB = {**BASE, 'kernel/vm/vm.lu': 'use paging\n\nfn reserved_from(a: u64) -> u64 {\n    while i < RESV {\n        i += 1\n    }\n    0\n}\n\n'
                                           'fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {\n    walk()\n}\n\n'
                                           '/// `mmap(addr, len, prot, flags, fd, off)` of anonymous memory\nfn mmap() {\n}\n'}
         VH = VB['kernel/vm/vm.lu'].replace('use paging\n', 'use paging\nuse testwords\n').replace(
-            '    while i < RESV {\n', '    while i < RESV {\n        testwords.turn()\n').replace('fn place(', 'fn place_walk(').replace(
-            '/// `mmap(addr', ORACLE_TEXT + '/// `mmap(addr')
-        run('the counter and the oracle block in vm: green', VB, {**HOOKED, 'kernel/vm/vm.lu': VH}, True, True)
-        run('the counter hook with an argument: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace('testwords.turn()', 'testwords.turn(5)')},
+            'fn place(', 'fn place_walk(').replace('/// `mmap(addr', ORACLE_TEXT + '/// `mmap(addr')
+        run('the oracle block in vm: green', VB, {**HOOKED, 'kernel/vm/vm.lu': VH}, True, True)
+        run('a work counter in the ordinary test build: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace(
+            '    while i < RESV {\n', '    while i < RESV {\n        testwords.turn()\n')},
             False, True, says=r"not of the ledger's forms")
         run('the oracle walk changed by a line: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace(
             '            pg -= PAGE\n', '            pg -= PAGE\n            pg -= PAGE\n', 1)}, False, True, says=r"not of the ledger's forms")
