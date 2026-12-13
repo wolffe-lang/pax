@@ -13,8 +13,14 @@ MEM-EXIT-RACE: then 8 rounds of each of three races, each in a forked child whos
 the parent reads after the child is gone. `group`: the exit lands in the hold, then a sibling's exit_group(5) inside the
 exit's wait: the exit ended in place before its commit in every round (its word, on a page the parent shares, never
 zeroed, and the parent's timed wait on it never woken), status 0x500. `exec`: a sibling's execve (of a program that
-exits 7) enters the hold first, the exit 10 ms later: refused (as `group`) in at least one round, status 0x700. A round
-of either is refused or committed (zeroed, its waiter woken once, a canary then left alone), never anything else.
+exits 7) enters the hold first, the exit 10 ms later: the exit committed exactly once (zeroed, its waiter woken once, a
+canary then left alone) in every round, before exec's commit, and exec then committed, status 0x700. An exec takes the
+space's word twice, to read its arguments (then gives it back) and to commit; the exit reserves the word while the first
+take holds it and so commits between the two, and exec's commit then finds T gone. A refusal here (the word untouched:
+exec's commit first, T ended in place) is not this shape's order and is red; refusal is shown by `group`. User space
+sees no event between the two commits, so the order is read from what each leaves: a zero seen at the parent's first
+wake, while the child lives, and nothing after; a zero seen only after the exec'd image exited is named as the exit's
+commit after exec's. A `group` round is refused or committed, never anything else.
 `unmap`: a sibling's munmap of the page holding the exiter's word (private to the child) enters the hold first, the
 exit 10 ms later: the waiter parked on the word is never woken, munmap answers 0 and the group ends 0. Every
 round's times are printed, the unmap's order among them.
@@ -125,6 +131,8 @@ def race_shape(m):
         return 'refused'
     if got == (0, 0, -110, CANARY, CANARY):
         return 'committed'
+    if got == (-110, tid, -110, tid, 0):
+        return 'late'
     return None
 
 
@@ -154,7 +162,10 @@ def race_reasons(text):
                     faults.append(f'{name}: the waiter returned {m[15]}, want -110 (no wake: no zero of the word)')
                 continue
             shape = race_shape(m)
-            if shape is None:
+            if shape == 'late' and kind == 'exec':
+                faults.append(f'{name}: the exit committed after exec\'s commit: its word untouched through both waits, '
+                              f'zeroed only after the exec\'d image exited (final {m[14]})')
+            elif shape not in ('refused', 'committed'):
                 faults.append(f'{name}: not exactly once: wait {m[10]}, word {m[11]}, second wait {m[12]}, then '
                               f'{m[13]}, after the group {m[14]} (tid {m[4]})')
             else:
@@ -167,8 +178,9 @@ def race_reasons(text):
     elif g['refused'] < RACE_ROUNDS:
         why.append(f'group: the exit ended in place in {g["refused"]} of {RACE_ROUNDS} rounds, want {RACE_ROUNDS} '
                    f'(committed in {g["committed"]})')
-    if e['refused'] == 0:
-        why.append(f'exec: the exit was never refused (0 of {RACE_ROUNDS} rounds, want at least 1; committed in '
+    if e['refused']:
+        why.append(f'exec: the exit was ended in place in {e["refused"]} of {RACE_ROUNDS} rounds, want 0: in this shape '
+                   f'it commits between exec\'s two takes of the word, before exec\'s commit (committed in '
                    f'{e["committed"]})')
     if faults:
         why.append(f'{len(faults)} round faults: ' + '; '.join(faults[:4]))
@@ -184,7 +196,7 @@ def race_info(text, hz):
         if kind == 'unmap' and m[15] is not None:
             quiet += m[15] == '-110'
             unmap.append((int(m[6]), int(m[7]), int(m[8]), int(m[9])))
-        elif kind != 'unmap' and m[10] is not None and race_shape(m):
+        elif kind != 'unmap' and m[10] is not None and race_shape(m) in ('refused', 'committed'):
             n[(kind, race_shape(m))] += 1
     t = (f'group: refused {n[("group", "refused")]} of {RACE_ROUNDS}, committed {n[("group", "committed")]}; '
          f'exec: refused {n[("exec", "refused")]} of {RACE_ROUNDS}, committed {n[("exec", "committed")]}; '
@@ -220,10 +232,11 @@ def fixture(n, spin=30000, wait=270000000, **race):
     return t + 'SMP-EXITOFF done\n' + race_fixture(n, **race)
 
 
-def race_fixture(n, group='refused', exec_='refused', unmap='quiet'):
+def race_fixture(n, group='refused', exec_='committed', unmap='quiet'):
     """The race rounds at n processors, hz 3e9: each kind's 8 rounds in one shape (`refused`: the exit ended in place
     before its commit, its word untouched and no wake; `committed`: zeroed and its waiter woken once; `quiet`: the
-    unmap's waiter not woken), or a list of 8 shapes. T's tid is 200 + 3k + the kind's index."""
+    unmap's waiter not woken), or a list of 8 shapes; by default the fixed kernel's (the first KVM dry's readings).
+    T's tid is 200 + 3k + the kind's index."""
     if n < 4:
         return f'SMP-EXITRACE not-asked cpus {n}\n'
     t = f'SMP-EXITRACE begin rounds {RACE_ROUNDS}\n'
