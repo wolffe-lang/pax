@@ -8,7 +8,7 @@ D=$PAX_ROOT/tests/mpx6-disktools.d
 mkdir -p "$work"
 export SOURCE_DATE_EPOCH=1700000000
 if [ "$phase" = build ]; then
-    "$PAX_ROOT/tools/mkdisktools" "$work/bin"
+    "$PAX_ROOT/tools/mkdisktools" "$work/bin" paxgpt paxfat paxext2 paxpart
     "$D/limine-cache" "$work/limine"
     "$PAX_ROOT/tools/mkpelt" "$work/pelt"
     "$PAX_ROOT/tools/mklope" "$work/lope"
