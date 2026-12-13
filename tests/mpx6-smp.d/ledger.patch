@@ -185,64 +185,83 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
-@@ -92,8 +92,9 @@
- 
+@@ -93,4 +93,5 @@
  use boot_info
  use frames
 +use lockled
  use log
  use screen
- use tlb
- use panic
- 
-@@ -533,6 +534,7 @@ pub fn unmap_batch(pml4: u64, va: u64) -> u64 ! MapError {
+@@ -510,4 +511,34 @@
  }
- 
+
++/// Test-only: the placement oracle requires no 1 GiB or 2 MiB user leaves. Inspect present user tables only.
++pub fn pick_has_large(pml4: u64) -> bool {
++    var i: u64 = 0
++    while i < KERNEL_FIRST {
++        let e4 = entry(pml4, i)
++        if e4 & P != 0 {
++            var j: u64 = 0
++            while j < ENTRIES {
++                let e3 = entry(e4 & ADDR, j)
++                if e3 & P != 0 {
++                    if e3 & PS != 0 {
++                        return true
++                    }
++                    var k: u64 = 0
++                    while k < ENTRIES {
++                        let e2 = entry(e3 & ADDR, k)
++                        if e2 & P != 0 && e2 & PS != 0 {
++                            return true
++                        }
++                        k += 1
++                    }
++                }
++                j += 1
++            }
++        }
++        i += 1
++    }
++    false
++}
++
+ /// px131: the first address past the level-`level` table entry's span
+ /// that `va` lies in (4: 512 GiB, 3: 1 GiB, 2: 2 MiB).
+@@ -534,4 +565,5 @@
+
  fn unmap_at(pml4: u64, va: u64, batch: bool) -> u64 ! MapError {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4))
      if va % PAGE != 0 {
          return misaligned
-     }
-@@ -629,6 +631,7 @@ pub fn kernel_half(pml4: u64, kernel: u64, which: int) -> u64 {
- /// P | RW | U/S. Returns the table frames it allocated. Rows as `map`;
+@@ -630,4 +662,5 @@
  /// `not_canonical` for an address outside the user half.
  pub fn map_user(pml4: u64, va: u64, pa: u64, flags: u64) -> u64 ! MapError {
-+    lockled.at_table(pml4, va, tlb.user_of(pml4)) // stage 3a, unit 2 (the test build alone): kind 5
++    lockled.at_table(pml4, va, tlb.user_of(pml4)) // test kind 5
      if va % PAGE != 0 || pa % PAGE != 0 {
          return misaligned
-     }
-@@ -725,6 +728,7 @@ pub fn protect_user_batch(pml4: u64, va: u64, flags: u64) -> bool {
- }
- 
+@@ -726,4 +759,5 @@
+
  fn protect_at(pml4: u64, va: u64, flags: u64, batch: bool) -> bool {
 +    lockled.at_table(pml4, va, tlb.user_of(pml4))
      if va >= USER_TOP || va % PAGE != 0 {
          return false
-     }
-@@ -808,6 +812,7 @@ pub fn promise_range(pml4: u64, lo: u64, hi: u64) -> u64 {
-         }
+@@ -809,4 +843,5 @@
          let i = index(va, 1)
          if entry(pt, i) == 0 {
-+            lockled.at_table(pml4, va, tlb.user_of(pml4)) // px203 (the test build alone): kind 5, a promised mark
++            lockled.at_table(pml4, va, tlb.user_of(pml4)) // a promised mark
              set_entry(pt, i, PROMISED)
              n += 1
-         }
-@@ -846,6 +851,7 @@ fn promised_walk(pml4: u64, lo: u64, hi: u64, clear: bool) -> u64 {
-             let i = index(va, 1)
+@@ -847,4 +882,5 @@
              if entry(t, i) == PROMISED {
                  if clear {
-+                    lockled.at_table(pml4, va, tlb.user_of(pml4)) // px203 (the test build alone): kind 5, a mark cleared
++                    lockled.at_table(pml4, va, tlb.user_of(pml4)) // a mark cleared
                      set_entry(t, i, 0)
                  }
-                 n += 1
-@@ -889,6 +895,7 @@ pub fn back_promised(pml4: u64, va: u64, flags: u64) -> bool {
-     if entry(pt, i) != PROMISED {
+@@ -890,4 +926,5 @@
          return false
      }
-+    lockled.at_table(pml4, va, tlb.user_of(pml4)) // px203 (the test build alone): kind 5, a promised page backed
++    lockled.at_table(pml4, va, tlb.user_of(pml4)) // a promised page backed
      let pa = frames.alloc_promised()
      // # Safety: the whole frame just taken, through the HHDM.
-     unsafe { pax_tree_zero(frames.hhdm() + pa, PAGE) }
 diff --git a/kernel/process/process.lu b/kernel/process/process.lu
 --- a/kernel/process/process.lu
 +++ b/kernel/process/process.lu
@@ -619,8 +638,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -193,8 +193,10 @@
- // but the area and the space they are handed (no scheduler state, no runtime allocation) and answer shootdowns page
+@@ -194,6 +194,8 @@
  // by page.
  use frames
 +use lockled
@@ -629,30 +647,31 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +use testwords
  use tlb
  use tree
- 
-@@ -637,6 +639,7 @@ pub fn brk(a: u64, pml4: u64, addr: u64) -> u64 {
-             }
+@@ -638,4 +640,5 @@
              pg += PAGE
          }
-+        lockled.gap_brk() // stage 3a, unit 2 (the test build alone): pax.brkgap, the brkgap plant's
++        lockled.gap_brk() // stage 3a, unit 2 (the test build alone): pax.brkgap
          pg = have
          while pg < want {
-             if !map_zero(pml4, pg, paging.RW | paging.NX) {
-@@ -708,7 +711,7 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
- /// records cut), MAP_FIXED_NOREPLACE's (-EEXIST when anything is there),
+@@ -669,5 +672,5 @@
+ /// The lowest address of a free run of `n` bytes (page multiple) at or
+ /// below the cursor; 0 when none is left above LOW.
+-fn pick(a: u64, pml4: u64, n: u64) -> u64 {
++fn pick_walk(a: u64, pml4: u64, n: u64) -> u64 {
+     var top = get(a, A_MMAP)
+     if top == 0 {
+@@ -709,5 +712,5 @@
  /// else `pick`'s; -errno. `extra` records the caller will make must be
  /// free beside those a cut needs (-ENOMEM, nothing changed).
 -fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
 +fn place_walk(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
      if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
          if addr % PAGE != 0 {
-             return NEG_EINVAL
-@@ -748,6 +751,111 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
-     va
+@@ -749,4 +752,112 @@
  }
- 
-+// pax#767 (the test build alone): the page walks as part 1 left them, pure (no cursor write, no `tlb.answer()`), beside the
-+// walks that bound them: `same_expect` is what `place` answered before it was bounded, `testwords.same_check` compares
+
++// The test build's old page walks are pure: no cursor write or shootdown. Compare against the actual
++// `pick` (including calls made directly by mremap) and the fixed placement walk.
 +fn same_aligned(a: u64) -> bool {
 +    var i: u64 = 0
 +    while i < RESV {
@@ -706,56 +725,58 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +    0
 +}
 +
-+fn same_expect(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
++fn same_fixed(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
 +    if !testwords.same_on() {
 +        return 1
 +    }
-+    if !same_aligned(a) {
++    if !same_aligned(a) || paging.pick_has_large(pml4) {
 +        return 5
 +    }
-+    if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
-+        if addr % PAGE != 0 {
-+            return NEG_EINVAL
-+        }
-+        if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
-+            return NEG_ENOMEM
-+        }
-+        var pg = addr
-+        var over = false
-+        while pg < addr + n {
-+            if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
-+                return NEG_EEXIST
-+            }
-+            if !over && mapped(pml4, pg) != 0 {
-+                over = true
-+            }
-+            pg += PAGE
-+        }
-+        if over != (paging.next_leaf(pml4, addr, addr + n) < addr + n) {
-+            return 3
-+        }
-+        if !splits_ok(a, addr, addr + n, extra) {
-+            return NEG_ENOMEM
-+        }
-+        return addr
++    if addr % PAGE != 0 {
++        return NEG_EINVAL
 +    }
-+    if free_records(a) < extra {
++    if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
 +        return NEG_ENOMEM
 +    }
-+    let va = same_pick(a, pml4, n)
-+    if va == 0 {
++    var pg = addr
++    var over = false
++    while pg < addr + n {
++        if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
++            return NEG_EEXIST
++        }
++        if !over && mapped(pml4, pg) != 0 {
++            over = true
++        }
++        pg += PAGE
++    }
++    if over != (paging.next_leaf(pml4, addr, addr + n) < addr + n) {
++        return 3
++    }
++    if !splits_ok(a, addr, addr + n, extra) {
 +        return NEG_ENOMEM
 +    }
-+    va
++    addr
++}
++
++fn pick(a: u64, pml4: u64, n: u64) -> u64 {
++    var exp: u64 = 1
++    if testwords.same_on() {
++        exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
++    }
++    let r = pick_walk(a, pml4, n)
++    testwords.same_check(exp, r, false)
++    r
 +}
 +
 +fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
-+    let exp = same_expect(a, pml4, addr, n, flags, extra)
++    if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) == 0 {
++        return place_walk(a, pml4, addr, n, flags, extra)
++    }
++    let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    let r = place_walk(a, pml4, addr, n, flags, extra)
-+    testwords.same_check(exp, r, flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0)
++    testwords.same_check(exp, r, true)
 +    r
 +}
 +
  /// `mmap(addr, len, prot, flags, fd, off)` of anonymous memory (px62:
  /// kernel/user sends a file's here only for /dev/zero, as anonymous):
- /// the address, or -errno. MAP_SHARED is a record of an inode with no
