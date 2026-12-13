@@ -24,7 +24,7 @@ PAYLOAD_PATH = 'targets/' + PAYLOAD + '.molt-0.1.0-1.payload.tar'
 METADATA = ('metadata/1.root.json', 'metadata/timestamp.json',
             'metadata/7.snapshot.json', 'metadata/5.targets.json')
 RECEIPTS = {
-    'user': ('PXG-MOLT UID 1000 HOME /home/pax', 'PAX'),
+    'user': ('PXG-MOLT UID 1000 HOME /home/pax',),
     'anchor': (),
     'bootstrap': ('bootstrap ok',),
     'update': ('update ok',),
@@ -177,6 +177,8 @@ def selftest():
         for broken, wanted in (
             (good.replace('PXG-MOLT END=0', 'PXG-MOLT END=1'), 'phase=remove'),
             (good.replace('PXG-MOLT END=0\n', ''), 'phase=remove'),
+            (good.replace('PXG-MOLT UID 1000 HOME /home/pax\n', ''), 'phase=user'),
+            (good.replace('paxage 0.2.1 (pxg; witness)\n', ''), 'image client version'),
             (good.replace('update ok\n', ''), 'phase=update'),
             (good.replace('PXG-MOLT EXECUTION OK\n', ''), 'phase=execute'),
             (good.replace('PXG-MOLT STEP remove', 'PXG-MOLT STEP installed-bytes'), 'phase set/order'),
