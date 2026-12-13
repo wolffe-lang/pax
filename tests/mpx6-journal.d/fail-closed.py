@@ -955,7 +955,9 @@ class Rows:
         if shape:
             held = [b for b in [*mapping.values(), *nodes] if self.in_use(disk, "testb", b)]
             m = re.search(r"Inode: (\d+)", run(["debugfs", "-R", "stat /later", disk]))
-            why += kept_freed(ino, self.in_use(disk, "testi", ino), int(m[1]) if m else None, held)
+            later = int(m[1]) if m else None
+            print(f"NOTE {name}-reuse /leafy inode {ino}, /later inode {later}", flush=True)
+            why += kept_freed(ino, self.in_use(disk, "testi", ino), later, held)
         if " kept, not freed" in text:
             why.append("the kept line was said")
         if check.returncode != 0:
