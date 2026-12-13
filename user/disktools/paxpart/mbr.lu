@@ -57,9 +57,8 @@ fn walk_ebr(fd: int, begin: int, end: int, mut parts: List[Entry]) -> List[Link]
             let a = at + data.offset
             let z = a + data.length - 1
             for i in primary_count..parts.len {
-                let p = parts[i]
-                if a <= p.last && z >= p.first {
-                    problem("ebr-overlap", "{where} slot={slot} other_slot={p.slot}"); return invalid
+                if a <= parts[i].last && z >= parts[i].first {
+                    problem("ebr-overlap", "{where} slot={slot} other_slot={parts[i].slot}"); return invalid
                 }
             }
             (mut parts).push(dos_entry(data, slot, a, z, "logical"))
@@ -78,9 +77,8 @@ fn walk_ebr(fd: int, begin: int, end: int, mut parts: List[Entry]) -> List[Link]
     }
     for l in links {
         for i in primary_count..parts.len {
-            let p = parts[i]
-            if p.first <= l.lba && p.last >= l.lba {
-                problem("ebr-data-covers-link", "lba={l.lba} slot={p.slot}"); return invalid
+            if parts[i].first <= l.lba && parts[i].last >= l.lba {
+                problem("ebr-data-covers-link", "lba={l.lba} slot={parts[i].slot}"); return invalid
             }
         }
     }
