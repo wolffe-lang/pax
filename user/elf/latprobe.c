@@ -559,7 +559,7 @@ struct kwin {
     int have;
     uint64_t irq, vec, nr, gap, td, te;
     uint64_t sys[3][2];
-    unsigned long long count, door;
+    unsigned long long count, door, large;
     int saw_door;
 };
 
@@ -577,7 +577,7 @@ static struct kwin read_window(void) {
     w.have = 1;
     for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
         unsigned long long a, v, r, x;
-        if (sscanf(l, "door pread %llu max-us %llu", &w.count, &w.door) == 2) { w.saw_door = 1; continue; }
+        if (sscanf(l, "door pread %llu max-us %llu large %llu", &w.count, &w.door, &w.large) == 3) { w.saw_door = 1; continue; }
         if (strstr(l, "since the last read")) {
             if (sscanf(l, "irqoff %llu us vector 0x%llx nr %llu rip 0x%llx", &a, &v, &r, &x) == 4) { w.irq = a; w.vec = v; w.nr = r; }
             else if (sscanf(l, "schedgap %llu us", &a) == 1) w.gap = a;
@@ -707,7 +707,7 @@ static int measure(const char *spec) {
     report(line);
     if (!strcmp(L->name, "fileread") && k.saw_door) {
         snprintf(line, sizeof line, "latprobe-door %s: count %llu max-us %llu large %llu ops %llu\n",
-                 spec, k.count, k.door, L->n > 65536 ? k.count : 0ULL, (unsigned long long)ls.n);
+                 spec, k.count, k.door, k.large, (unsigned long long)ls.n);
         report(line);
     }
     if (!strcmp(L->name, "hop")) {
