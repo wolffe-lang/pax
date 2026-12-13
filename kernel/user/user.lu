@@ -852,7 +852,9 @@ fn stat_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     } else if nr == SYS_STATX {
         r = files.statx(a, pml4, a0, a1, int32(a2), a4)
     } else {
+        let held = files.claim(a, a0, 0xffffffff)
         r = files.getdents(a, pml4, a0, a1, a2)
+        files.unclaim(held, r)
     }
     sched.mm_give(w, saved)
     r
@@ -911,6 +913,9 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
         sched.mm_give(w, saved)
         return dispatch(nr, r0, a1, a2, a3, 0, 0)
     }
+    // Include the whole vector; the inner writes must not claim again.
+    // Positioned I/O does not consume O_POS and tree.write holds fs itself.
+    let held = if nr == SYS_PREAD64 || nr == SYS_PWRITE64 { false } else { files.claim(a, fd, 0xffffffff) }
     var r: u64 = 0
     if nr == SYS_READ {
         r = files.read(a, pml4, fd, a1, a2)
@@ -923,6 +928,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     } else {
         r = writev(fd, a1, int32(a2))
     }
+    files.unclaim(held, r)
     sched.mm_give(w, saved)
     r
 }
@@ -2658,7 +2664,7 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.close(a, a0)
     }
     if nr == SYS_LSEEK {
-        return files.lseek(a, a0, a1, int32(a2))
+        return seek_call(a, a0, a1, int32(a2))
     }
     if nr == SYS_IOCTL {
         // px13: the console answers the terminal ioctls; a request it
@@ -2761,14 +2767,8 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
     if nr == SYS_FCHDIR {
         return files.fchdir(a, a0)
     }
-    if nr == SYS_SENDFILE {
-        return files.sendfile(a, pml4, a0, int32(a1), a2, a3) // px26
-    }
-    if nr == SYS_SPLICE {
-        return files.splice(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26
-    }
-    if nr == SYS_COPY_FILE_RANGE {
-        return files.copy_file_range(a, pml4, a0, a1, int32(a2), a3, a4, int32(a5)) // px26, px27
+    if nr == SYS_SENDFILE || nr == SYS_SPLICE || nr == SYS_COPY_FILE_RANGE {
+        return transfer_call(nr, a, pml4, a0, a1, a2, a3, a4, a5)
     }
     if nr == SYS_BRK || nr == SYS_MUNMAP || nr == SYS_MPROTECT || nr == SYS_MMAP || nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE {
         return mem_call(nr, a, pml4, a0, a1, a2, a3, a4, a5) // px166 (stage 3a, unit 2): the space's mm word; off the kernel lock where it may
@@ -3335,4 +3335,28 @@ export fn pax_trace_finish_syscall(f: u64) -> u64 {
     trace_state.set_finish_pending(sched.self_slot(), 0)
     put_word(f, W_VECTOR, 0x101)
     hand_back(signal.on_return(trace.syscall_return(f))) // px166: as above
+}
+
+fn seek_call(a: u64, fd: u64, off: u64, whence: u64) -> u64 {
+    let held = files.claim(a, fd, 0xffffffff)
+    let r = files.lseek(a, fd, off, whence)
+    files.unclaim(held, r)
+    r
+}
+
+/// One exit even on error, short copy, or a WAIT the dispatcher must park.
+/// No kernel lock gap. Inner copies take mm only after claim released fs.
+fn transfer_call(nr: u64, a: u64, pml4: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+    let src = if nr == SYS_SENDFILE { int32(a1) } else { a0 }
+    let dst = if nr == SYS_SENDFILE { a0 } else { int32(a2) }
+    let held = files.claim(a, src, dst)
+    let r = if nr == SYS_SENDFILE {
+        files.sendfile(a, pml4, dst, src, a2, a3)
+    } else if nr == SYS_SPLICE {
+        files.splice(a, pml4, src, a1, dst, a3, a4, int32(a5))
+    } else {
+        files.copy_file_range(a, pml4, src, a1, dst, a3, a4, int32(a5))
+    }
+    files.unclaim(held, r)
+    r
 }

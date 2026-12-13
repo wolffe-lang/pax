@@ -223,6 +223,7 @@ use block
 use console
 use cred
 use event
+use testwords
 use frames
 use fsword
 use klock
@@ -280,6 +281,9 @@ const O_KIND: u64 = 1
 const O_NODE: u64 = 2
 const O_POS: u64 = 3
 const O_FLAGS: u64 = 4
+// Internal only. A live open file pins its inode, whose store never changes.
+// F_SETFL preserves this bit; F_GETFL and fdinfo select only public bits.
+const O_MEMORY: u64 = 0x20000000000
 const O_TEXT: u64 = 5 // px34: a /proc or /sys file's text: its frame (physical)
 const O_TEXT_LEN: u64 = 6 // and its length
 const O_OWNER: u64 = 7 // px49 (pax#58): an AF_INET or TCP socket's maker's file-system ids (P_OWNER's shape)
@@ -782,7 +786,8 @@ fn of_new(k: u64, n: u64, flags: u64) -> u64 {
         put_ofw(i, O_KIND, k)
         put_ofw(i, O_NODE, n)
         put_ofw(i, O_POS, 0)
-        put_ofw(i, O_FLAGS, flags & !O_CLOEXEC)
+        let mem = (k == K_FILE || k == K_DIR) && ty(n) == T_INO && !tree.on_volume(rf(n))
+        put_ofw(i, O_FLAGS, (flags & !(O_CLOEXEC | O_MEMORY)) | (if mem { O_MEMORY } else { 0 }))
         put_ofw(i, O_OWNER, 0)
         put_ofw(i, O_DIRI, 0) // px50 (O_TEXT's word)
         put_ofw(i, O_GONE, 0)
@@ -8108,6 +8113,7 @@ fn put_stat(a: u64, pml4: u64, st: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, st, 144) {
         return neg(EFAULT)
     }
+    let accessed = n_time(n, 0) // one sample for both halves, even during a concurrent read
     uaccess.zero(pml4, st, 144)
     uaccess.put(pml4, st, dev_t(n_major(n), n_dev(n)), 8) // st_dev (px63: a volume's disk)
     uaccess.put(pml4, st + 8, n_ino(n), 8) // st_ino
@@ -8119,8 +8125,8 @@ fn put_stat(a: u64, pml4: u64, st: u64, n: u64) -> u64 {
     uaccess.put(pml4, st + 48, n_size(n), 8) // st_size
     uaccess.put(pml4, st + 56, n_blksize(n), 8) // st_blksize (px63: a volume's block size)
     uaccess.put(pml4, st + 64, n_blocks(n), 8) // st_blocks
-    uaccess.put(pml4, st + 72, tsec(n_time(n, 0)), 8) // st_atim (px36: signed)
-    uaccess.put(pml4, st + 80, tnsec(n_time(n, 0)), 8)
+    uaccess.put(pml4, st + 72, tsec(accessed), 8) // st_atim (px36: signed)
+    uaccess.put(pml4, st + 80, tnsec(accessed), 8)
     uaccess.put(pml4, st + 88, tsec(n_time(n, 1)), 8) // st_mtim
     uaccess.put(pml4, st + 96, tnsec(n_time(n, 1)), 8)
     uaccess.put(pml4, st + 104, tsec(n_time(n, 2)), 8) // st_ctim
@@ -8133,6 +8139,7 @@ fn put_statx(a: u64, pml4: u64, sx: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, sx, 256) {
         return neg(EFAULT)
     }
+    let accessed = n_time(n, 0) // one sample for both halves, even during a concurrent read
     uaccess.zero(pml4, sx, 256)
     // stx_mask: STATX_BASIC_STATS, and STATX_BTIME for an inode (px27).
     uaccess.put(pml4, sx, if ty(n) == T_INO { 0xfff } else { 0x7ff }, 4)
@@ -8144,8 +8151,8 @@ fn put_statx(a: u64, pml4: u64, sx: u64, n: u64) -> u64 {
     uaccess.put(pml4, sx + 32, n_ino(n), 8) // stx_ino
     uaccess.put(pml4, sx + 40, n_size(n), 8) // stx_size
     uaccess.put(pml4, sx + 48, n_blocks(n), 8) // stx_blocks
-    uaccess.put(pml4, sx + 64, tsec(n_time(n, 0)), 8) // stx_atime (px36: signed)
-    uaccess.put(pml4, sx + 72, tnsec(n_time(n, 0)), 4)
+    uaccess.put(pml4, sx + 64, tsec(accessed), 8) // stx_atime (px36: signed)
+    uaccess.put(pml4, sx + 72, tnsec(accessed), 4)
     uaccess.put(pml4, sx + 80, tsec(n_time(n, 3)), 8) // stx_btime
     uaccess.put(pml4, sx + 88, tnsec(n_time(n, 3)), 4)
     uaccess.put(pml4, sx + 96, tsec(n_time(n, 2)), 8) // stx_ctime
@@ -9324,4 +9331,42 @@ fn mem_io(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64, write: bool) -
     let o = of_of(a, fd) - 1
     if space == 0 || space != ofw(o, O_TEXT_LEN) || sched.trace_epoch(sl) != ofw(o, O_TEXT) { return 0 }
     trace_mem.transfer(sl, pml4, buf, n, off, write)
+}
+
+// The kernel lock permits one transfer at a time. Publish both ends under
+// fs before loading an offset. A door that meets either end falls back;
+// it never waits under mm for a locked caller's user fault or disk I/O.
+var transfer_in: u64 = 0
+var transfer_out: u64 = 0
+
+fn memory_id(a: u64, fd: u64) -> u64 {
+    let o = of_of(a, fd)
+    if o == 0 || ofw(o - 1, O_FLAGS) & O_MEMORY == 0 { return 0 }
+    rf(node_of(a, fd)) + 1
+}
+
+pub fn claim(a: u64, src: u64, dst: u64) -> bool {
+    let fsw = fsword.lock()
+    let x = memory_id(a, src)
+    let y = memory_id(a, dst)
+    if unsafe { transfer_in != 0 || transfer_out != 0 } {
+        testwords.fs_count_up(16)
+        panic.fail("files: nested transfer, cpu ", percpu.index())
+    }
+    // # Safety: both words guarded by fs; only the kernel lock holder publishes.
+    unsafe { transfer_in = x; transfer_out = y }
+    let active = x != 0 || y != 0
+    if active { testwords.fs_count_up(13) }
+    fsword.unlock(fsw)
+    active
+}
+
+pub fn unclaim(active: bool, result: u64) {
+    if !active { return }
+    let fsw = fsword.lock()
+    // # Safety: no scheduling or kernel lock gap since publication.
+    unsafe { transfer_in = 0; transfer_out = 0 }
+    if result >> 63 != 0 { testwords.fs_count_up(15) }
+    testwords.fs_count_up(14)
+    fsword.unlock(fsw)
 }
