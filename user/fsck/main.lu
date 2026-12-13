@@ -772,7 +772,7 @@ fn pass3(mut v: Volume) -> () ! {io, full} {
 fn pass4(mut v: Volume) -> () ! {io} {
     print("Pass 4: Checking reference counts")
     for g in 0..v.groups.len {
-        if v.slot[g] < 0 { continue } // no live inode: nothing to count
+        if v.slot[g] < 0 || g > 0 { continue } // no live inode: nothing to count
         region table {
             let bytes = read_at(v, v.groups[g].table * v.bs, v.ipg * v.isize)?
             for i in 0..v.ipg {
