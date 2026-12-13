@@ -172,7 +172,7 @@ fn package_gate() {
                 // first has stopped. Keep the console available for status.
                 loop { package_console("{why}; reboot required") }
             }
-            if why != "" {
+            if why != "" && why != "rescue exited 9" {
                 blocked = true
                 package_console(why)
                 continue
