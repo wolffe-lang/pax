@@ -52,6 +52,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 D = Path(__file__).resolve().parent
@@ -323,6 +324,7 @@ def fixture(e2fs, work, probe):
         t.mkfs(work / "XD.img", "16M", "xw-D", "-J", "size=4")
         t.debugfs(work / "XD.img", ["mkdir xdir", "cd xdir"] + [f"write {work}/gone {n}" for n in XDIR_NAMES[:19]],
                   write=True)
+        started = time.monotonic()
         t.mkfs(work / "XU.img", f"{WIDE_N * WIDE_GROUP * BS >> 20}M", "xw-U", "-N", "4096", "-J", "size=4")
         wb = wide_blocks(free_ranges(t, work / "XU.img"))
         if wb is None:
@@ -333,13 +335,19 @@ def fixture(e2fs, work, probe):
         t.debugfs(work / "XU.img", [f"write {work}/empty wide"] + [f"setb {b}" for b in wb]
                   + [f"bmap /wide {i} {b}" for i, b in enumerate(wb)] + [f"sif /wide size {WIDE_N * BS}"], write=True)
         t.run("e2fsck", "-fy", work / "XU.img")
+        st = (work / "XU.img").stat()
+        print(f"NOTE XW-XU-fixture logical={st.st_size} allocated={st.st_blocks * 512} "
+              f"setup-secs={time.monotonic() - started:.3f}", flush=True)
     except RuntimeError as e:
         print(f"FAIL XW-fixture: {e}")
         return 1
     man = {}
     for img in FIXTURES:
         rc, out = t.run("e2fsck", "-fn", work / img)
+        started = time.monotonic()
         man[img] = xr.file_sha(work / img)
+        if img == "XU.img":
+            print(f"NOTE XW-XU-digest sha256-secs={time.monotonic() - started:.3f}", flush=True)
         ok &= rc == 0
         print(f"{'PASS' if rc == 0 else 'FAIL'} XW-fixture-{img[:-4]}: e2fsck -fn exit {rc}, sha256 {man[img][:16]}")
     fl = {rel: stat_flags(t, work / "XW.img", rel) for rel in ("pre", "pre/old-ind", "pre/old-ext")}

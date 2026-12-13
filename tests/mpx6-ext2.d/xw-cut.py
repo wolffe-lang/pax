@@ -56,9 +56,13 @@ xw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(xw)
 xr = xw.xr
 
+
 def sparse_copy(src, dst):
     """A copy that keeps the image's holes (XU is 12.5 GiB, almost all of it never written)."""
     subprocess.run(["cp", "--sparse=always", str(src), str(dst)], check=True)
+    if which == "unlink":
+        st = dst.stat()
+        print(f"NOTE XW-XU-copy {leg} {dst.name} logical={st.st_size} allocated={st.st_blocks * 512}", flush=True)
 
 
 out = work / leg / f"cut-{which}"
@@ -250,6 +254,9 @@ if which == "unlink":
     wrong = [b for i, b in enumerate(wb) if used.get(b) != (i < k)]
     if wrong:
         why.append(f"{len(wrong)} of /wide's blocks not as its tree says (in use iff still mapped): {wrong[:4]}")
+    high_free = [b for b in wb[k:] if b * xw.BS >= 1 << 32 and used.get(b) is False] if k >= 0 else []
+    print(f"NOTE {ROW}-high {leg}: {len(high_free)} removed blocks above 4 GiB verified free "
+          f"in the recovered bitmaps (last data offset {max(high_free, default=0) * xw.BS})", flush=True)
     rc, fo = t.run("e2fsck", "-fn", image)
     (out / "resume.fsck.txt").write_text(fo)
     bad = re.findall(r"deleted/unused inode|[Mm]ultiply-claimed|claimed by|Duplicate", fo)
