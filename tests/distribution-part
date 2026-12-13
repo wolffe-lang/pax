@@ -35,7 +35,9 @@ def check_archive(archive, built):
     assert tuple(entry[k] for k in fields) == want, f'{MEMBER} archive mode, owner or bytes differ from input'
     with archive.with_suffix('.package-map.tsv').open(newline='') as f:
         assert f.readline().rstrip('\n') == '# observational-package-map-v1', 'wrong package map schema'
-        owners = [r for r in csv.DictReader(f, delimiter='\t', strict=True) if r['path'] == MEMBER]
+        reader = csv.DictReader(f, delimiter='\t', strict=True)
+        assert set(('path', 'package', *fields)) <= set(reader.fieldnames or []), 'missing package map fields'
+        owners = [r for r in reader if r['path'] == MEMBER]
     assert len(owners) == 1, f'{MEMBER} has {len(owners)} package map rows'
     assert owners[0]['package'] == 'pax-disktools', f'{MEMBER} not owned by pax-disktools'
     assert tuple(owners[0][k] for k in fields) == tuple(map(str, want)), f'{MEMBER} package map disagrees with archive'
@@ -58,28 +60,29 @@ def guest_command(target):
 
 def controls(work):
     codec = runpy.run_path(str(ROOT / 'tools/distribution-root'))
-    fixture, archive = work / 'probe', work / 'control.cpio'
-    fixture.write_bytes(b'known reader')
+    fixture = work / 'probe'
+    data = b'known reader'
+    fixture.write_bytes(data)
 
-    def check(mode, data, owner='pax-disktools'):
+    def check(label, mode, contents, owner='pax-disktools'):
+        archive = work / f'control-{label}.cpio'
         packages = codec['packages']
         rows = packages.OwnedRows({})
-        rows.place(owner, 'test', MEMBER, (mode, 0, 0, data))
+        rows.place(owner, 'test', MEMBER, (mode, 0, 0, contents))
         codec['write_cpio'](rows, archive)
         packages.emit(rows, archive, 'release')
         check_archive(archive, fixture)
 
-    data = fixture.read_bytes()
-    check(0o100755, data)
-    for mode, contents, owner in ((0o100644, data, 'pax-disktools'),
-                                  (0o100755, b'wrong bytes', 'pax-disktools'),
-                                  (0o100755, data, 'pax-base-files')):
+    check('valid', 0o100755, data)
+    for label, mode, contents, owner in (('mode', 0o100644, data, 'pax-disktools'),
+                                        ('bytes', 0o100755, b'wrong bytes', 'pax-disktools'),
+                                        ('owner', 0o100755, data, 'pax-base-files')):
         try:
-            check(mode, contents, owner)
+            check(label, mode, contents, owner)
         except AssertionError:
             pass
         else:
-            raise AssertionError('accepted wrong mode, bytes or owner')
+            raise AssertionError(f'accepted wrong {label}')
     good = b'\r\n'.join((START, SUCCESS, END))
     check_serial(good)
     for bad in (good.replace(END, b'PT-verify-exit:127'), b'echo ' + good,
