@@ -62,6 +62,7 @@ def judge(case, text):
                'Unknown maintenance command', maintenance, 'Maintenance always uses --root /', maintenance,
                'PROBE maintenance', 'pxg exit 0', maintenance, 'init: maintenance closed', rescue]
         need(text.count(maintenance) == 4 and text.count(auth) == 2, 'unexpected maintenance prompt')
+        need(rescue + 'retry' in text and maintenance + 'status\n' in text, 'command echo did not resume')
         at = 0
         for s in seq:
             at = text.index(s, at) + len(s)
