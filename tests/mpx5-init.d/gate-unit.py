@@ -41,10 +41,19 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check('handoff', 'Package rescue> echo Recovery blocked: init unavailable\nPackage rescue> ')
 
+    def test_retry_does_not_continue_after_a_refusal(self):
+        one = 'PROBE refuse\nPackage rescue> '
+        self.check('retry', one + 'retry\n' + one)
+        for bad in (one, one + one + 'pax login: ', one + one + 'Package maintenance> '):
+            with self.assertRaises(ValueError):
+                self.check('retry', bad)
+
     def test_authenticated_only(self):
         ok = ('Maintenance root password: \ninit: maintenance authentication refused\n'
-              'Package rescue> retry\nMaintenance root password: \nPackage maintenance> status\n'
-              'PROBE maintenance\nPackage maintenance> exit\ninit: maintenance closed\nPackage rescue> ')
+              'Package rescue> retry\nMaintenance root password: \nPackage maintenance> upgrade\n'
+              'Unknown maintenance command\nPackage maintenance> status --root /elsewhere\n'
+              'Maintenance always uses --root /\nPackage maintenance> status\n'
+              'PROBE maintenance\npxg exit 0\nPackage maintenance> exit\ninit: maintenance closed\nPackage rescue> ')
         self.check('auth', ok)
         for bad in ('Package maintenance> ' + ok, ok.replace('PROBE maintenance', ''),
                     ok + 'pax login: ', ok + 'PROBE service clean\n'):
