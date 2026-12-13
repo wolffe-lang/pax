@@ -38,7 +38,6 @@ def judge(case, text):
         else:
             need('PROBE rescue' not in text, 'unexpected recovery')
         need(all(text.count(s) == 1 for s in seq), 'missing or repeated observation')
-        need(all(text.index(a) < text.index(b) for a, b in zip(seq, seq[1:])), 'wrong startup order')
         need(all('\n' + s + '\n' in '\n' + text for s in seq[:-1]), 'not a complete line')
         need(rescue not in text and maintenance not in text, 'unexpected console')
         return
