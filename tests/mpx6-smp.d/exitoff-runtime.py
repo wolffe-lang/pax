@@ -17,13 +17,19 @@ exits 7) enters the hold first, the exit 10 ms later: refused (as `group`) in at
 of either is refused or committed (zeroed, its waiter woken once, a canary then left alone), never anything else.
 `unmap`: a sibling's munmap of the page holding the exiter's word (private to the child) enters the hold first, the
 exit 10 ms later: the waiter parked on the word is never woken, munmap answers 0 and the group ends 0. Every
-round's times are printed, the unmap's order among them."""
+round's times are printed, the unmap's order among them.
+
+A test kernel makes no brk hold until CPU 0's tick has timed the TSC against its clock, a second or more after boot
+(under KVM the probe reached its first rounds before that), so the probe first waits for `klock-ledger hz` in
+/proc/pax-klock and prints `SMP-EXITOFF hold-live hz H waited-ms M` (or `hold-live none` when it never came): without
+that line neither MM-EXIT-OFFLOCK nor MEM-EXIT-RACE passes, as both need the hold."""
 import re
 
 ROWS = ('MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE')
 N_ROUNDS = 64
 HIT_ROUNDS = 60
 CANARY = 0x5105e817
+LIVE = re.compile(r'^SMP-EXITOFF hold-live (?:hz (\d+)|none) waited-ms (\d+)$', re.M)
 LINE = re.compile(r'^SMP-EXITOFF round (\d+) done (\d+) read (\d+) spin-cycles (\d+) wait-cycles (\d+) hold-cycles (\d+) '
                   r'exit-after-start (\d+) woken (\d+) eagain (\d+) other (\d+) second (-?\d+) canary ([0-9a-fx]+)$', re.M)
 
@@ -37,6 +43,12 @@ def evaluate(text, cpus, hz):
                 out[r] = None if said else [f'no `{tag} not-asked` line for a small processor count']
         return out
     out['MEM-EXIT-RACE'] = race_reasons(text)
+    live = LIVE.findall(text)
+    if len(live) != 1 or not live[0][0] or int(live[0][0]) == 0:
+        why = (f'no `SMP-EXITOFF hold-live hz` line: the brk hold was not shown live before the rounds (the test '
+               f'kernel times it only once its TSC rate is measured; {len(live)} hold-live lines)')
+        out['MM-EXIT-OFFLOCK'].append(why)
+        out['MEM-EXIT-RACE'].append(why)
     if not hz:
         out['MM-EXIT-OFFLOCK'].append('no `SMP-PROBE tsc-hz` line: cycles cannot be read as time')
     ms = (lambda c: c * 1000 / hz) if hz else (lambda c: 0.0)
@@ -51,7 +63,7 @@ def evaluate(text, cpus, hz):
         for r in ROWS:
             out[r].append(why)
         return out
-    spun, hits, slow, unread = [], 0, [], []
+    spun, hits, slow, unread, holds = [], 0, [], [], []
     ctid = []
     for k in range(N_ROUNDS):
         m = rounds[k][0]
@@ -66,6 +78,7 @@ def evaluate(text, cpus, hz):
             hits += 1
         else:
             slow.append(k)
+            holds.append(f'{ms(int(m[6])):.1f}')
         if woken > 1 or other or second != -110 or canary != CANARY:
             ctid.append(f'round {k}: woken {woken}, other returns {other}, second wait {second}, word {canary:#x}')
     if unread:
@@ -78,7 +91,8 @@ def evaluate(text, cpus, hz):
                                       f'{N_ROUNDS} rounds (the longest {ms(top[1]):.2f} ms, round {top[0]})')
     if hz and hits < HIT_ROUNDS:
         out['MM-EXIT-OFFLOCK'].append(f'the exit waited off the lock 40 ms or more in {hits} of {N_ROUNDS} rounds, '
-                                      f'want {HIT_ROUNDS}: the hold was not met (rounds {slow[:8]})')
+                                      f'want {HIT_ROUNDS}: the hold was not met (rounds {slow[:8]}; their brk calls took '
+                                      f'{", ".join(holds[:8])} ms)')
     if ctid:
         out['MEM-EXIT-CTID'].append(f'{len(ctid)} rounds: ' + '; '.join(ctid[:4]))
     return out
@@ -199,7 +213,7 @@ def fixture(n, spin=30000, wait=270000000, **race):
     then the race rounds (race_fixture, given `race`)."""
     if n < 4:
         return f'SMP-EXITOFF not-asked cpus {n}\n' + race_fixture(n, **race)
-    t = f'SMP-EXITOFF begin rounds {N_ROUNDS}\n'
+    t = f'SMP-EXITOFF hold-live hz 3000000000 waited-ms 0\nSMP-EXITOFF begin rounds {N_ROUNDS}\n'
     for k in range(N_ROUNDS):
         t += (f'SMP-EXITOFF round {k} done 1 read 1 spin-cycles {spin} wait-cycles {wait} hold-cycles 300000000 '
               f'exit-after-start 30000000 woken 1 eagain 0 other 0 second -110 canary 0x{CANARY:x}\n')
