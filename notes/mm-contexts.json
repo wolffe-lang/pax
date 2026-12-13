@@ -777,7 +777,7 @@
     "boundary": "Sole nonblocking off-lock acquisition: require a published own-space grant and no reservation, try once and recheck both. Give on a changed grant; never wait for another word.",
     "class": "b",
     "path": "kernel/sched/sched.lu",
-    "sha256": "21c9e22620d489133c9be41cebc6470cb946c9def6cdb071ffe15ea53590bda8"
+    "sha256": "97b46c0e72edad5724b2e8f4c60ff593183c251138adbfe9937e05b586450fe2"
   },
   "sched.usage": {
     "boundary": "Snapshot helper called only by the certified getrusage entry, which already holds the caller word before any state is captured. Existing inner take nests; other callers are rejected by the usage-boundary row. Exit/child snapshots retain their explicitly locked context.",
@@ -1173,7 +1173,7 @@
     "boundary": "Before klock: try the live own word once, no effect on refusal. Hold it through files.door, give before either return or fallback. A completed call is never redispatched.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "951d3aeacfc48c7474063c171bf1a7d1f4052b6923d9ce4626f623bea89fb651"
+    "sha256": "8fe31fdd35463476988e1cd24409034a10cb3014c3f0d1416fcb2f5ed99050f7"
   },
   "user.fault_in": {
     "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
