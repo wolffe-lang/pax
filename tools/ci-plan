@@ -474,9 +474,8 @@ def verdict(needs):
     tier's `legs`) is absent from `needs`, not empty: read each with a
     default."""
     plan_job = needs.get("plan", {})
-    result = plan_job.get("result", "missing")
-    if result != "success":
-        print("tier: not run (plan: %s)" % result)
+    if plan_job.get("result") != "success":
+        print("tier: the plan did not succeed (%s)" % plan_job.get("result"))
         return 1
     out = plan_job.get("outputs") or {}
     try:
