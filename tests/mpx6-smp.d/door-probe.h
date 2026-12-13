@@ -225,7 +225,7 @@ static void dvolume(void) {
     dsnap("volume",0);
     int good=disk>=0 && sc(5,disk,st,0)==0 && st[0]!=1 && sc(8,dfd,0,0)==0 &&
         sc6(40,disk,dfd,0,8192,0,0)==8192 && sc(8,disk,0,1)==8192 && sc(8,dfd,0,1)==8192 &&
-        sc(8,disk,0,0)==0 && sc(8,dout,0,0)==0 && sc6(326,disk,0,dout,0,8192,0)==8192 &&
+        sc(8,disk,0,0)==0 && sc(8,dout,0,0)==0 && sc6(326,disk,0,dfd,0,8192,0)==8192 &&
         sc(8,disk,0,1)==8192 && sc(8,dout,0,1)==8192 && dpread(disk,dbuf,8192,0)==8192 &&
         dpread(dout,dbuf+1024,8192,0)==8192;
     for(U i=0;i<1024;i++)if(dbuf[i]!=i+1 || dbuf[1024+i]!=i+1)good=0;
