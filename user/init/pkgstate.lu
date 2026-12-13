@@ -1,0 +1,70 @@
+//! Early boot policy shared by init and the installed PID 1 login handoff.
+//! No account or shell is needed for the recovery console.
+
+/// Only an absent component means an unmanaged disk. Reject a symlink, a
+/// foreign device or an unreadable ancestor rather than treating it as absent.
+fn package_state() -> str {
+    let root = fs_lstat("/") else |_| { return "invalid package state" }
+    for path in ["/var", "/var/lib", "/var/lib/paxage"] {
+        let st = fs_lstat(path) else |e| match e {
+            not_found => { return "absent" },
+            _ => { return "invalid package state" },
+        }
+        if st[0] != 1 || st[6] != 0 || (st[4] & 0o022) != 0 || st[9] != root[9] {
+            return "invalid package state"
+        }
+        if path == "/var/lib/paxage" && (st[4] & 0o7777) != 0o700 {
+            return "invalid package state"
+        }
+    }
+    "managed"
+}
+
+fn package_maintenance() -> bool {
+    let line = fs_read_text("/proc/cmdline") else ""
+    for word in line.trim().split(" ") {
+        if word == "pax.maintenance=pxg" { return true }
+    }
+    false
+}
+
+/// Read a bounded line, draining overlong input rather than running its tail.
+fn package_line(prompt: str) -> str {
+    print_raw(prompt)
+    var bytes = List[byte]()
+    var overflow = false
+    loop {
+        let chunk = fs_read_chunk(0, 1) else |_| {
+            time_sleep_ms(250)
+            return ""
+        }
+        if chunk.len == 0 {
+            time_sleep_ms(250)
+            return ""
+        }
+        let c = chunk[0] as int
+        if c == 10 || c == 13 { break }
+        if bytes.len >= 2048 || c < 32 || c == 127 {
+            overflow = true
+        } else {
+            (mut bytes).push(chunk[0])
+        }
+    }
+    if overflow { return "" }
+    str_from_utf8(bytes) else ""
+}
+
+/// Return only on explicit retry. Never start a login, hook, or shell here.
+fn package_console(reason: str) {
+    print("Recovery blocked: {reason}")
+    print("Package rescue: status, help, retry. For offline repair, boot rescue media.")
+    loop {
+        let cmd = package_line("Package rescue> ")
+        if cmd == "retry" { return }
+        if cmd == "status" {
+            print("Recovery blocked: {reason}")
+        } else {
+            print("status: last result; retry: repeat the check; help: show this message")
+        }
+    }
+}

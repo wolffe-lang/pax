@@ -106,6 +106,7 @@ for p in "${progs[@]}"; do
     mkdir -p "$w/src-$p"
     cp "$PAX_ROOT"/user/auth/*.lu "$w/src-$p/"
     cp "$src" "$w/src-$p/$p.lu"
+    if [ "$p" = login ]; then cp "$PAX_ROOT/user/init/pkgstate.lu" "$w/src-$p/"; fi
     (cd "$w/src-$p" && PATH="$w/bin:$PATH" WOLF_STD=$std \
         "$wolf" build --release --no-cache --deny-warnings "$p.lu" -o "$out/$p") >&2 \
         || die "wolf build of $p (${src#"$PAX_ROOT"/} and user/auth)"
