@@ -2909,6 +2909,34 @@ for old, new, label in (('woken 1', 'woken 2', 'a second wake'), ('second -110',
 xo_case('a round missing', 16, XOF(16).replace('SMP-EXITOFF round 63 ', 'SMP-EXITOFF rnd 63 ', 1))
 xo_case('a round not finished', 4, XOF(4).replace('round 9 done 1', 'round 9 done 0', 1))
 xo_case('no not-asked line at 1', 1, '')
+# pax#734, the first real-hardware dry: a test kernel makes no brk hold until CPU 0's tick has timed the TSC against its
+# clock (a second or more after boot), and under KVM the first rounds ran before it. The probe now waits for the rate
+# (`klock-ledger hz` in /proc/pax-klock) and says so; without that line neither row that needs the hold may pass.
+# Expectations written here, not taken from the evaluator.
+XO_LIVE = re.compile(r'^SMP-EXITOFF hold-live .*\n', re.M)
+XO_NEEDS_HOLD = {'MM-EXIT-OFFLOCK', 'MEM-EXIT-RACE'}
+XO_NOT_HOLD = {'SMP-ACTIVE', 'LOCK-RANK-CLEAN', 'MEM-EXIT-CTID'}
+def xo_serial(n, body):
+    return head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+for n in (4, 16):
+    case(f'exitoff: no hold-live line at {n}', xo_serial(n, XO_LIVE.sub('', XOF(n))),
+         ['--kind', 'exitoff', '--smp', str(n), '--lockled'], XO_NOT_HOLD, XO_NEEDS_HOLD,
+         why=r'^FAIL MM-EXIT-OFFLOCK .*no `SMP-EXITOFF hold-live hz` line')
+case('exitoff: the rate never measured (hold-live none)', xo_serial(16, XO_LIVE.sub('', XOF(16)).replace(
+         'SMP-EXITOFF begin rounds', 'SMP-EXITOFF hold-live none waited-ms 10000\nSMP-EXITOFF begin rounds', 1)),
+     ['--kind', 'exitoff', '--smp', '16', '--lockled'], XO_NOT_HOLD, XO_NEEDS_HOLD,
+     why=r'^FAIL MEM-EXIT-RACE .*no `SMP-EXITOFF hold-live hz` line')
+# the dry's own reading at 16 (spin bound 0.009 ms, the least wait off the lock 0.0 ms, median 90.1 ms, rounds 0-6 with
+# no hold): still red, the threshold kept at 60 of 64
+def xo_dry16():
+    body = XOF(16, spin=27000, wait=270327000)
+    for k in range(7):
+        body = body.replace(f'round {k} done 1 read 1 spin-cycles 27000 wait-cycles 270327000 hold-cycles 300000000 ',
+                            f'round {k} done 1 read 1 spin-cycles 27000 wait-cycles 57000 hold-cycles 90000 ', 1)
+    return body
+case('exitoff: the first real-hardware dry at 16, rounds 0-6 before the hold', xo_serial(16, xo_dry16()),
+     ['--kind', 'exitoff', '--smp', '16', '--lockled'], XO_NOT_HOLD | {'MEM-EXIT-RACE'}, {'MM-EXIT-OFFLOCK'},
+     why=r'^FAIL MM-EXIT-OFFLOCK .*in 57 of 64 rounds, want 60: the hold was not met \(rounds \[0, 1, 2, 3, 4, 5, 6\]')
 
 # pax#734 (F3): MEM-EXIT-RACE, the exitoff boot's race rounds (exitoff-runtime.py's race_fixture), each expectation
 # written here rather than taken from the evaluator: the group's end and an exec inside the exit's wait end it in place
