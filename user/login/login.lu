@@ -136,12 +136,14 @@ fn main() -> int {
         // No account lookup, forced login or legacy session may get ahead
         // of recovery. A missing init is still supported on unmanaged media.
         loop {
+            let legacy = package_state() == "absent" && package_mode() == "normal"
+            if force && legacy { break }
             if fs_is_file(INIT) {
                 os_exec(INIT, [INIT], env_vars(), List[int]()) else |e| {
                     eprint("login: {INIT}: not run ({e})")
                 }
             }
-            if package_state() == "absent" && !package_maintenance() { break }
+            if legacy { break }
             package_console("init unavailable")
         }
     }

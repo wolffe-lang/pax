@@ -119,7 +119,12 @@ fn package_session(dev: int, ino: int) -> str {
 }
 
 fn package_gate() {
-    let maintenance = package_maintenance()
+    var mode = package_mode()
+    while mode == "unknown" {
+        package_console("cannot read boot mode")
+        mode = package_mode()
+    }
+    let maintenance = mode == "maintenance"
     var prepared = false
     var blocked = false
     loop {
@@ -161,6 +166,11 @@ fn package_gate() {
                 blocked = true
                 package_console("cannot withdraw recovery phase")
                 continue
+            }
+            if why == "rescue timed out" || why == "rescue wait failed" || why == "rescue child unavailable" {
+                // Never start another writer when we cannot confirm the
+                // first has stopped. Keep the console available for status.
+                loop { package_console("{why}; reboot required") }
             }
             if why != "" {
                 blocked = true
