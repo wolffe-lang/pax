@@ -1,0 +1,47 @@
+/* Installed only on disposable test disks. This is an order observer, not pxg. */
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+
+static int valid(const char *phase) {
+    struct stat root, run, dir, file;
+    char got[128], expected[128];
+    if (stat("/", &root) || stat("/run", &run) || root.st_dev == run.st_dev ||
+        lstat("/run/pxg", &dir) || !S_ISDIR(dir.st_mode) || dir.st_uid ||
+        dir.st_dev != run.st_dev || (dir.st_mode & 07777) != 0700 ||
+        lstat("/run/pxg/phase", &file) || !S_ISREG(file.st_mode) || file.st_uid ||
+        file.st_dev != run.st_dev || (file.st_mode & 07777) != 0600) return 0;
+    snprintf(expected, sizeof expected, "%s %llu %llu\n", phase,
+             (unsigned long long)root.st_dev, (unsigned long long)root.st_ino);
+    FILE *in = fopen("/run/pxg/phase", "r");
+    if (!in) return 0;
+    int ok = fgets(got, sizeof got, in) && !strcmp(got, expected) && fgetc(in) == EOF;
+    fclose(in);
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 1) {
+        struct stat st;
+        int clean = lstat("/run/pxg/phase", &st) && errno == ENOENT &&
+                    lstat("/var/lib/paxage/pending", &st) && errno == ENOENT;
+        puts(clean ? "PROBE service clean" : "PROBE service dirty");
+        return !clean;
+    }
+    if (argc != 4 || strcmp(argv[2], "--root") || strcmp(argv[3], "/")) return 31;
+    if (!strcmp(argv[1], "status") && valid("maintenance-v1")) {
+        puts("PROBE maintenance");
+        return 0;
+    }
+    if (strcmp(argv[1], "rescue") || !valid("recovering-v1")) return 32;
+    if (!access("/refuse", F_OK)) {
+        puts("PROBE refuse");
+        return 9;
+    }
+    if (unlink("/var/lib/paxage/pending") && errno != ENOENT) return 33;
+    puts("PROBE rescue");
+    return 0;
+}
