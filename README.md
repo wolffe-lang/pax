@@ -136,7 +136,14 @@ fixed addresses.
 ## Logging out: pid 1 on an installed system
 
 An installed PAX's pid 1 is `/bin/init` (`user/init`, in wolf). Its `/etc/pax-run` names `/bin/login`, as every
-installer has written it, and login, run as pid 1, execs `/bin/init`. At each boot init does, once:
+installer has written it, and login, run as pid 1, execs `/bin/init`. Before reading accounts or starting
+services, init checks for package state. On a managed root it waits for package recovery to finish. A failure
+opens a restricted rescue console instead of a login. An explicit maintenance boot requires a configured
+root password and starts no normal services. [Package recovery at boot](docs/BOOT.md#package-recovery-at-boot)
+describes the handoff. This gate alone does not enable package writes: the image still carries a client
+that refuses the running root, and does not yet ship the reserved recovery copy.
+
+On an ordinary successful boot init does the following once:
 
 - `/run`: a fresh tmpfs, 0755, so it is empty at every boot (`/` itself is on the disk); `/run/user` 0755, root's;
   and `/run/user/UID`, 0700, the account's own, for every account whose shell is not a `…/false` or `…/nologin`;

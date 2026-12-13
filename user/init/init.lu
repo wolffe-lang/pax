@@ -12,7 +12,9 @@
 //!
 //! 1. **/run**: a tmpfs mounted over it (0755, empty at every boot, as
 //!    Linux's /run is; one already mounted, by an /etc/fstab line, is
-//!    kept), /run/user (0755, root's), and /run/user/UID (0700, the
+//!    kept). The package recovery gate runs next, before any account
+//!    is read. Only an ordinary successful boot continues here, to
+//!    /run/user (0755, root's), and /run/user/UID (0700, the
 //!    account's, as pam_systemd(8) makes it) for every account of
 //!    /etc/passwd whose shell is not a `…/false` or `…/nologin`: the
 //!    runtime directory the XDG Base Directory Specification names
