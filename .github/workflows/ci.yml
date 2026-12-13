@@ -7530,9 +7530,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # A cancelled plan skips all suites, not the verdict. Ignore any outputs it left behind.
   tier:
-    name: tier ${{ needs.plan.outputs.tier || 'unplanned' }}
-    if: ${{ !cancelled() }}
+    name: tier ${{ needs.plan.result != 'success' && 'not run' || needs.plan.outputs.tier || 'unplanned' }}
+    if: ${{ always() }}
     needs:
       - plan
       - proof
