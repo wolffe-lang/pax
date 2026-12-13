@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-CASES = ['fresh', 'order', 'refusal', 'missing', 'invalid', 'handoff', 'auth', 'unconfigured']
+CASES = ['fresh', 'order', 'refusal', 'missing', 'invalid', 'handoff', 'auth', 'unconfigured', 'unsafe', 'retry']
 
 
 def judge(case, text):
@@ -43,10 +43,15 @@ def judge(case, text):
         need(rescue not in text and maintenance not in text, 'unexpected console')
         return
     need('PROBE service' not in text and 'login: ' not in text, 'ordinary startup escaped the gate')
+    if case == 'retry':
+        need(text.count('PROBE refuse') == 2 and text.count(rescue) == 2, 'retry did not repeat rescue')
+        need(maintenance not in text and 'init: package recovery complete' not in text, 'failed retry admitted')
+        return
     if case == 'auth':
         seq = [auth, 'init: maintenance authentication refused', rescue, auth, maintenance,
-               'PROBE maintenance', maintenance, 'init: maintenance closed', rescue]
-        need(text.count(maintenance) == 2 and text.count(auth) == 2, 'unexpected maintenance prompt')
+               'Unknown maintenance command', maintenance, 'Maintenance always uses --root /', maintenance,
+               'PROBE maintenance', 'pxg exit 0', maintenance, 'init: maintenance closed', rescue]
+        need(text.count(maintenance) == 4 and text.count(auth) == 2, 'unexpected maintenance prompt')
         at = 0
         for s in seq:
             at = text.index(s, at) + len(s)
@@ -54,6 +59,7 @@ def judge(case, text):
     need(maintenance not in text and 'PROBE maintenance' not in text, 'maintenance was admitted')
     why = {'refusal': 'rescue exited 9', 'missing': 'missing or unsafe rescue program',
            'invalid': 'invalid package state', 'handoff': 'init unavailable',
+           'unsafe': 'missing or unsafe rescue program',
            'unconfigured': 'maintenance authentication refused'}[case]
     if case == 'refusal':
         need(text.count('PROBE refuse') == 1, 'no observed refusal')
@@ -85,7 +91,7 @@ def boot(options, case, console):
         else:
             state.mkdir(mode=0o700)
             (state / 'pending').touch()
-    if case == 'refusal':
+    if case in ('refusal', 'retry'):
         (tree / 'refuse').touch()
     if case != 'handoff':
         shutil.copy2(options.bin / 'init', tree / 'bin/init')
@@ -94,6 +100,8 @@ def boot(options, case, console):
     shutil.copy2(options.bin / 'probe', tree / 'bin/pxg')
     if case not in ('missing', 'fresh'):
         shutil.copy2(options.bin / 'probe', tree / 'usr/lib/pax-recovery/pxg')
+    if case == 'unsafe':
+        (tree / 'usr/lib/pax-recovery/pxg').chmod(0o777)
     password = secrets.token_hex(12)
     if case == 'auth':
         shadow = run([options.bin / 'mkshadow', '--cost', '14', '8', '1'], ('root ' + password + '\n').encode())
@@ -127,12 +135,16 @@ def boot(options, case, console):
                 expect('Maintenance root password: ')
                 con.type(password)
                 expect('Package maintenance> ')
-                con.type('status')
-                expect('Package maintenance> ')
+                for cmd, answer in [('upgrade', 'Unknown maintenance command'),
+                                    ('status --root /elsewhere', 'Maintenance always uses --root /'),
+                                    ('status', 'PROBE maintenance')]:
+                    con.type(cmd)
+                    expect(answer)
+                    expect('Package maintenance> ')
                 con.type('exit')
                 expect('Package rescue> ')
             else:
-                con.type('status')
+                con.type('retry' if case == 'retry' else 'status')
                 expect('Package rescue> ')
     finally:
         con.quit()
