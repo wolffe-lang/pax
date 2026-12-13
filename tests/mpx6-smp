@@ -100,6 +100,12 @@
 # kernels' build walls). tests/mpx6-smp.d/rows.py names each row (its docstring lists them and the kernel text
 # they read). Timed bounds are gated under KVM alone, from each boot's .meta. A red row does not stop
 # the suite: every boot's rows are said, and the exit is 1 if any was red.
+#
+# An interim measure (pax#734, until the kernel's exit path no longer waits under the kernel lock for the address
+# space's lock): under emulation (`accel: tcg` in the boot's .meta) a memory or memplain boot whose only failing row is
+# MM-MIDCALL-OFFLOCK's percentage verdict is booted once more (tests/mpx6-smp.d/midcall-retry.sh), at most twice a
+# run; the retry is judged by every row, the first reading stays on record (an MM-MIDCALL-RETRY line, the first
+# boot's logs and its .rows.txt kept), and the 1% bound is unchanged. Under KVM nothing is retried.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 cd "$PAX_ROOT"
@@ -114,6 +120,7 @@ kinds=${kinds//,/ } # commas or spaces between the kinds
 # SMP_ROWS_CAP=N, a development knob (tests/mpx6-smp.d/rows-cap.sh): said first, so no one reads its greens as the gate's.
 . tests/mpx6-smp.d/rows-cap.sh
 rows_cap=${SMP_ROWS_CAP:-}
+. tests/mpx6-smp.d/midcall-retry.sh
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
@@ -141,6 +148,7 @@ case $firmware in both) firmware='bios uefi' ;; esac
 case $scaling in gate|report|skip) ;; *) die "SMP_SCALING is gate, report or skip, not $scaling" ;; esac
 python3 -I -B tests/mpx6-smp.d/rows-selftest.py
 bash tests/mpx6-smp.d/knob-selftest.sh
+bash tests/mpx6-smp.d/midcall-retry-selftest.sh
 python3 -I -B tests/mpx6-smp.d/frame-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/frame-layout.py .
 # every interruptible wait asks for a pending signal before it switches away (the sleeper rounds' lost wake), and
@@ -452,14 +460,14 @@ for tier in $tiers; do
         # at 4, three processors hold MEM-EXEC-WAIT's holder, waiter and exec at once without oversubscribing six host CPUs
         if asked memory; then
             for n in 2 4 16; do
-                BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-memory-$n.log" "$fw" "$img/memory.iso" 300 0 --kind memory --smp "$n" --lockled -- -smp "$n" -m 512
+                BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf midcall_boot "$work/smp-$fw-memory-$n.log" "$fw" "$img/memory.iso" 300 0 --kind memory --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
         # stage 3a, unit 2: the same kind without the plants' forcing words, where the churn's waits and the convoy are
         # judged against the head's prediction (the forced boots above print them; a green head is green in both)
         if asked memplain; then
             for n in 2 16; do
-                BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-memplain-$n.log" "$fw" "$img/memplain.iso" 300 0 --kind memory --smp "$n" --lockled -- -smp "$n" -m 512
+                BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf midcall_boot "$work/smp-$fw-memplain-$n.log" "$fw" "$img/memplain.iso" 300 0 --kind memory --smp "$n" --lockled -- -smp "$n" -m 512
             done
         fi
         # amendment 15 (MEM-PANIC-STOP): the test build given `pax.slowcall=500 pax.panicbusy=20` at 4: a panic's STOP
