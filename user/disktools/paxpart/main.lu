@@ -131,6 +131,7 @@ fn render(t: Table, bytes: int, dump: bool) {
     }
     var wrote = 0
     for p in t.parts {
+        if p.role == "logical" && p.slot == t.parts[t.parts.len - 1].slot { continue }
         let size = p.last - p.first + 1
         if dump {
             if wrote != 0 { print_raw(",") }
