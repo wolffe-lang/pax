@@ -109,7 +109,11 @@ fn package_session(dev: int, ino: int) -> str {
     if !package_program(LOGIN, dev) || !package_program("/bin/pxg", dev) {
         return "missing or unsafe maintenance program"
     }
-    let child = os_spawn([LOGIN, "--package-auth"]) else |_| { return "cannot start maintenance authentication" }
+    // A plain spawn gives the child EOF. Only the authenticator gets the
+    // console as stdin; a late password must never reach the rescue prompt.
+    let child = os_spawn_fds(LOGIN, ["--package-auth"], [0, 0]) else |_| {
+        return "cannot start maintenance authentication"
+    }
     let code = os_wait(child) else -1
     if code != 0 { return "maintenance authentication refused" }
     if !package_publish("maintenance-v1", dev, ino) { return "maintenance phase unavailable" }
