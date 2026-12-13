@@ -7,10 +7,20 @@ word (`pax.brkgap`). The change of `mmspin ... other` over the round (class 0's 
 among them) bounds the exit's spin there: under 1 ms in every round; and the exit's wait off the lock (its call to the
 joiner's return, less that bound) at least 40 ms in at least 60 rounds, so the hold was met. MEM-EXIT-CTID: in every
 round the clear-child-tid word was zeroed and its joiner woken at most once, returning once; a canary then written to
-the word stays and a 20 ms wait on it times out (no second zero, no second wake)."""
+the word stays and a 20 ms wait on it times out (no second zero, no second wake).
+
+MEM-EXIT-RACE: then 8 rounds of each of three races, each in a forked child whose exiting thread's clear-child-tid word
+the parent reads after the child is gone. `group`: the exit lands in the hold, then a sibling's exit_group(5) inside the
+exit's wait: the exit ended in place before its commit in every round (its word, on a page the parent shares, never
+zeroed, and the parent's timed wait on it never woken), status 0x500. `exec`: a sibling's execve (of a program that
+exits 7) enters the hold first, the exit 10 ms later: refused (as `group`) in at least one round, status 0x700. A round
+of either is refused or committed (zeroed, its waiter woken once, a canary then left alone), never anything else.
+`unmap`: a sibling's munmap of the page holding the exiter's word (private to the child) enters the hold first, the
+exit 10 ms later: the waiter parked on the word is never woken, munmap answers 0 and the group ends 0. Every
+round's times are printed, the unmap's order among them."""
 import re
 
-ROWS = ('MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID')
+ROWS = ('MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE')
 N_ROUNDS = 64
 HIT_ROUNDS = 60
 CANARY = 0x5105e817
@@ -21,11 +31,12 @@ LINE = re.compile(r'^SMP-EXITOFF round (\d+) done (\d+) read (\d+) spin-cycles (
 def evaluate(text, cpus, hz):
     out = {r: [] for r in ROWS}
     if cpus < 4:
-        if re.findall(r'^SMP-EXITOFF not-asked cpus (\d+)$', text, re.M) != [str(cpus)]:
-            for r in ROWS:
-                out[r].append('no `SMP-EXITOFF not-asked` line for a small processor count')
-            return out
-        return {r: None for r in ROWS}
+        for tag, rows in (('SMP-EXITOFF', ('MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID')), ('SMP-EXITRACE', ('MEM-EXIT-RACE',))):
+            said = re.findall(rf'^{tag} not-asked cpus (\d+)$', text, re.M) == [str(cpus)]
+            for r in rows:
+                out[r] = None if said else [f'no `{tag} not-asked` line for a small processor count']
+        return out
+    out['MEM-EXIT-RACE'] = race_reasons(text)
     if not hz:
         out['MM-EXIT-OFFLOCK'].append('no `SMP-PROBE tsc-hz` line: cycles cannot be read as time')
     ms = (lambda c: c * 1000 / hz) if hz else (lambda c: 0.0)
@@ -73,6 +84,106 @@ def evaluate(text, cpus, hz):
     return out
 
 
+RACE_KINDS = ('group', 'exec', 'unmap')
+RACE_ROUNDS = 8
+RACE_STATUS = {'group': 0x500, 'exec': 0x700, 'unmap': 0}
+RACE_LINE = re.compile(r'^SMP-EXITRACE round (group|exec|unmap) (\d+) ready (\d+) tid (\d+) status (0x[0-9a-f]+) '
+                       r'exit-after-start (\d+) call-after-start (\d+) call-ret-after-start (\d+) hold-cycles (\d+) '
+                       r'(?:wait (-?\d+) word (0x[0-9a-f]+) second (-?\d+) after (0x[0-9a-f]+) final (0x[0-9a-f]+)|'
+                       r'jwait (-?\d+) unmapped (-?\d+))$', re.M)
+
+
+def race_rounds(text):
+    """{(kind, k): [match, ...]}, the begin lines and the count of `done` lines."""
+    rounds = {}
+    for m in RACE_LINE.finditer(text):
+        rounds.setdefault((m[1], int(m[2])), []).append(m)
+    return (rounds, re.findall(r'^SMP-EXITRACE begin rounds (\d+)$', text, re.M),
+            len(re.findall(r'^SMP-EXITRACE done$', text, re.M)))
+
+
+def race_shape(m):
+    """A group or exec round: 'refused' (word untouched, no wake), 'committed' (zeroed, woken once, the canary kept)
+    or None."""
+    tid = int(m[4])
+    got = (int(m[10]), int(m[11], 16), int(m[12]), int(m[13], 16), int(m[14], 16))
+    if got == (-110, tid, -110, tid, tid):
+        return 'refused'
+    if got == (0, 0, -110, CANARY, CANARY):
+        return 'committed'
+    return None
+
+
+def race_reasons(text):
+    rounds, begun, done = race_rounds(text)
+    want = sorted((kind, k) for kind in RACE_KINDS for k in range(RACE_ROUNDS))
+    if begun != [str(RACE_ROUNDS)] or done != 1 or sorted(rounds) != want or any(len(v) != 1 for v in rounds.values()):
+        return [f'want one `SMP-EXITRACE begin rounds {RACE_ROUNDS}`, rounds 0-{RACE_ROUNDS - 1} of each kind once and '
+                f'one `done`: begin {begun}, {len(rounds)} rounds, {done} done']
+    shapes = {'group': {'refused': 0, 'committed': 0}, 'exec': {'refused': 0, 'committed': 0}}
+    faults = []
+    for kind in RACE_KINDS:
+        for k in range(RACE_ROUNDS):
+            m, name = rounds[(kind, k)][0], f'{kind} round {k}'
+            if m[3] != '1':
+                faults.append(f'{name}: did not start')
+                continue
+            if (kind == 'unmap') != (m[15] is not None):
+                faults.append(f'{name}: the wrong record for its kind')
+                continue
+            if int(m[5], 16) != RACE_STATUS[kind]:
+                faults.append(f'{name}: status {m[5]}, want {RACE_STATUS[kind]:#x}')
+            if kind == 'unmap':
+                if m[16] != '0':
+                    faults.append(f'{name}: munmap returned {m[16]}')
+                if m[15] != '-110':
+                    faults.append(f'{name}: the waiter returned {m[15]}, want -110 (no wake: no zero of the word)')
+                continue
+            shape = race_shape(m)
+            if shape is None:
+                faults.append(f'{name}: not exactly once: wait {m[10]}, word {m[11]}, second wait {m[12]}, then '
+                              f'{m[13]}, after the group {m[14]} (tid {m[4]})')
+            else:
+                shapes[kind][shape] += 1
+    why = []
+    g, e = shapes['group'], shapes['exec']
+    if g['refused'] == 0:
+        why.append(f'group: the exit was never ended in place before its commit (refused in 0 of {RACE_ROUNDS} rounds, '
+                   f'want {RACE_ROUNDS}; committed in {g["committed"]})')
+    elif g['refused'] < RACE_ROUNDS:
+        why.append(f'group: the exit ended in place in {g["refused"]} of {RACE_ROUNDS} rounds, want {RACE_ROUNDS} '
+                   f'(committed in {g["committed"]})')
+    if e['refused'] == 0:
+        why.append(f'exec: the exit was never refused (0 of {RACE_ROUNDS} rounds, want at least 1; committed in '
+                   f'{e["committed"]})')
+    if faults:
+        why.append(f'{len(faults)} round faults: ' + '; '.join(faults[:4]))
+    return why
+
+
+def race_info(text, hz):
+    rounds, _, _ = race_rounds(text)
+    n = {('group', 'refused'): 0, ('group', 'committed'): 0, ('exec', 'refused'): 0, ('exec', 'committed'): 0}
+    quiet, unmap = 0, []
+    for (kind, _k), ms in rounds.items():
+        m = ms[0]
+        if kind == 'unmap' and m[15] is not None:
+            quiet += m[15] == '-110'
+            unmap.append((int(m[6]), int(m[7]), int(m[8]), int(m[9])))
+        elif kind != 'unmap' and m[10] is not None and race_shape(m):
+            n[(kind, race_shape(m))] += 1
+    t = (f'group: refused {n[("group", "refused")]} of {RACE_ROUNDS}, committed {n[("group", "committed")]}; '
+         f'exec: refused {n[("exec", "refused")]} of {RACE_ROUNDS}, committed {n[("exec", "committed")]}; '
+         f'unmap: no wake in {quiet} of {RACE_ROUNDS}')
+    if unmap and hz:
+        med = lambda xs: sorted(xs)[len(xs) // 2] * 1000 / hz
+        t += (f' (into the hold, medians: munmap called {med([u[1] for u in unmap]):.1f} ms, the exit '
+              f'{med([u[0] for u in unmap]):.1f} ms, munmap returned {med([u[2] for u in unmap]):.1f} ms, the hold '
+              f'ended {med([u[3] for u in unmap]):.1f} ms; munmap returned after the exit called in '
+              f'{sum(u[2] > u[0] for u in unmap)} of {len(unmap)})')
+    return t
+
+
 def info(text, hz):
     w = [(int(m[4]), int(m[5])) for m in LINE.finditer(text)]
     if not w or not hz:
@@ -93,10 +204,6 @@ def fixture(n, spin=30000, wait=270000000, **race):
         t += (f'SMP-EXITOFF round {k} done 1 read 1 spin-cycles {spin} wait-cycles {wait} hold-cycles 300000000 '
               f'exit-after-start 30000000 woken 1 eagain 0 other 0 second -110 canary 0x{CANARY:x}\n')
     return t + 'SMP-EXITOFF done\n' + race_fixture(n, **race)
-
-
-RACE_KINDS = ('group', 'exec', 'unmap')
-RACE_ROUNDS = 8
 
 
 def race_fixture(n, group='refused', exec_='refused', unmap='quiet'):
