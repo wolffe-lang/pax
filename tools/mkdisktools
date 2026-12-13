@@ -3,13 +3,12 @@
 # tools/fetch-wolf verifies kernel/wolf.pin; tools/fetch-std verifies
 # user/std.pin. No executable from the host's libc is copied into PAX.
 # Usage: tools/mkdisktools OUTDIR [paxgpt paxfat paxext2 paxpart]
-# paxpart is opt-in until it is added to the image.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 1 ] || die 'usage: mkdisktools OUTDIR [paxgpt paxfat paxext2 paxpart]'
 out=$1; shift
 mkdir -p "$out"; out=$(cd "$out" && pwd)
-[ $# -gt 0 ] || set -- paxgpt paxfat paxext2
+[ $# -gt 0 ] || set -- paxgpt paxfat paxext2 paxpart
 need cc clang readelf
 wolf=$("$PAX_ROOT/tools/fetch-wolf")
 w=$(mktemp -d "${TMPDIR:-/tmp}/pax-disktools.XXXXXX")
