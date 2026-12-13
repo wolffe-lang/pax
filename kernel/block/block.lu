@@ -334,6 +334,7 @@ const D_NSO: u64 = 54 // px75: k of nvme<c>n<k>
 const D_STEM: u64 = 55 // px75: a disk's name, 16 bytes in two words (make_stem)
 const D_STEMLEN: u64 = 57 // px75: its length
 const D_LETTER: u64 = 58 // px78: an `sd` disk's letter (0 for a), SATA's and USB's in one series
+const D_PLAN_READ_ERRORS: u64 = 59 // failed node reads checked before a filesystem change
 const DW: u64 = 64
 /// Device kinds.
 pub const KIND_DISK: u64 = 0
@@ -1124,7 +1125,7 @@ fn waited(disk: u64, r: u64) -> u64 {
 /// refusal: past the capacity, a write to a read-only disk), each
 /// counted.
 pub fn rw(d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
-    request(d, op, sector, n, pa, 0, 8)
+    request(d, op, sector, n, pa, 0, 8, false)
 }
 
 /// px75: one request of `n` sectors whose data runs across the pages
@@ -1136,7 +1137,7 @@ pub fn rw_pages(d: u64, op: u64, sector: u64, n: u64, list: u64) -> u64 {
         return neg(EIO)
     }
     if dw(disk_of(d), D_DRV) != DRV_VIRTIO {
-        return request(d, op, sector, n, rd(list), list, max_sectors(d))
+        return request(d, op, sector, n, rd(list), list, max_sectors(d), false)
     }
     var done: u64 = 0
     while done < n {
@@ -1150,7 +1151,7 @@ pub fn rw_pages(d: u64, op: u64, sector: u64, n: u64, list: u64) -> u64 {
     0
 }
 
-fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) -> u64 {
+fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64, plan_read: bool) -> u64 {
     if !present(d) {
         return neg(EIO)
     }
@@ -1202,6 +1203,9 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
         }
         if s != vblk.S_OK {
             bump_dw(x, D_ERRORS, 1)
+            if plan_read && op == vblk.T_IN {
+                bump_dw(x, D_PLAN_READ_ERRORS, 1)
+            }
         }
         if x == disk {
             break
@@ -1253,6 +1257,15 @@ pub fn books(d: u64, which: u64) -> u64 {
         return 0
     }
     dw(d, D_READS + which)
+}
+
+/// The disk's device errors that can fail a journal. The ordinary books
+/// still count every failure, including a read the extent planner handled.
+/// In particular, a victim's failed write while looking for a buffer is
+/// still counted here, even when the following read is a planning read.
+pub fn journal_errors(d: u64) -> u64 {
+    if !present(d) { return 0 }
+    dw(d, D_ERRORS) - dw(d, D_PLAN_READ_ERRORS)
 }
 
 // --- mounts: a disk or one of its partitions, never both -------------------------
@@ -2323,6 +2336,17 @@ fn hand_pick(made: u64) -> u64 {
 /// `get` or `fresh`; 0 on an I/O error, past the disk, or with no
 /// buffer to be had.
 pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
+    get_cached(d, blk, bsize, false)
+}
+
+/// As `get`, but only for a checked metadata read before an extent step
+/// is admitted. A failed read refuses that step; it is not a lost write
+/// and does not abort the journal. Never for a read whose error is ignored.
+pub fn get_for_plan(d: u64, blk: u64, bsize: u64) -> u64 {
+    get_cached(d, blk, bsize, true)
+}
+
+fn get_cached(d: u64, blk: u64, bsize: u64, plan_read: bool) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
@@ -2338,7 +2362,7 @@ pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
         return 0
     }
     let per = bsize / 512
-    let r = rw(d, vblk.T_IN, blk * per, per, hw(v, H_PA))
+    let r = request(d, vblk.T_IN, blk * per, per, hw(v, H_PA), 0, 8, plan_read)
     kbump(K_MISSES, 1)
     if r != 0 {
         return 0
