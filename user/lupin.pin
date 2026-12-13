@@ -51,16 +51,20 @@ LUPIN_FROM=release
 # the host calls on the safe wrappers (#277, #278). The same Rust (1.97.1).
 # The archive read twice from the release API and twice by download; the
 # binary twice, from two extractions.
-LUPIN_MUSL_URL=https://github.com/wolffe-lang/wolf-interp/releases/download/v0.1.61/lupin-0.1.61-x86_64-unknown-linux-musl.tar.gz
-LUPIN_MUSL_SHA256=7e9f5363b98c60e32700623f154460182fa79dd518e9d770005504f18548b9da
-LUPIN_MUSL_BIN_SHA256=c96021ad59e61bdf61d552af1f13a0fdfa69786281c861a065a79aa4a39912a4
+# 2026-12-05: v0.1.63 (tag object 0c0f47d3, commit 2becebc4), 46 commits after 0.1.61, the release's musl archive
+# and binary, each read twice (the archive from the release API's digest and two downloads, the binary from two
+# extractions); the same Rust (1.97.1) and the same version-line pin, 5f1f1c9. The package repository's lupin is
+# this binary, byte for byte, as tools/mklupin places it.
+LUPIN_MUSL_URL=https://github.com/wolffe-lang/wolf-interp/releases/download/v0.1.63/lupin-0.1.63-x86_64-unknown-linux-musl.tar.gz
+LUPIN_MUSL_SHA256=a9bed175edd584610452d82810f07a5c4175ce03f8b5ca6435de7ce53c2e8d3e
+LUPIN_MUSL_BIN_SHA256=cd5e96965746ff26204a75c41e3476e4c1787724ff3c779cae6f3162ad0f7927
 LUPIN_SRC_REPO=https://github.com/wolffe-lang/wolf-interp
-LUPIN_SRC_TAG=v0.1.61
-LUPIN_SRC_REV=a10cbe5745d6092752217932851d3b9c12c66b4d
+LUPIN_SRC_TAG=v0.1.63
+LUPIN_SRC_REV=2becebc40bfb897de99c8e38f972566a5ae3059b
 LUPIN_SRC_TARGET=x86_64-unknown-linux-musl
 # The tree's rust-toolchain.toml channel, named here so CI can install it
 # before the build; tools/mklupin refuses a pin that disagrees with the tree.
 LUPIN_SRC_RUST=1.97.1
-LUPIN_SRC_VERSION_LINE="lupin 0.1.61 (wolf-interp, reference interpreter at pin 5f1f1c9)"
+LUPIN_SRC_VERSION_LINE="lupin 0.1.63 (wolf-interp, reference interpreter at pin 5f1f1c9)"
 # px82: v0.1.58 musl release; tag, archive and binary read twice.
 # No std tree or STD-PIN is bundled (0.1.59 neither); user/std.pin names the std.
