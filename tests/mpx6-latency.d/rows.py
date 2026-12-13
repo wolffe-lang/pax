@@ -127,7 +127,7 @@ def hop_loads():
 def guard_loads(mib):
     """The guard's run list: idle, spin, the paced and the saturating
     floods, the guarded and the pending loads, then the hops (px159)."""
-    return ['idle', 'spin', 'flood:%d' % FLOOD_RATE, 'flood', 'ctl'] + guard(mib) + [p for p, _ in pending(mib)] + hop_loads()
+    return ['idle', 'spin', 'flood:%d' % FLOOD_RATE, 'flood', 'ctl'] + guard(mib) + [p for p, _ in pending(mib)] + hop_loads() + ["fileread:16", "fileread:64", "fileread:8192"]
 
 LINE = re.compile(r'^latprobe (\S+): wake n (\d+) p50 (\d+) p99 (\d+) max (\d+); lo n (\d+) p50 (\d+) max (\d+) lost (\d+); '
                   r'(?:net n (\d+) p50 (\d+) max (\d+) lost (\d+)|net -); ops (\d+) max (\d+); '
@@ -409,6 +409,14 @@ def wake_rows(boot, tier, accel, rows, want, images):
     return fail | (verdict == 'fail'), int(verdict == 'unmeasured')
 
 
+def door_ok(text, spec):
+    lines = re.findall(r'^latprobe-door ' + re.escape(spec) + r': count (\d+) max-us (\d+) large (\d+) ops (\d+)$', text, re.M)
+    if len(lines) != 1:
+        return False
+    count, usec, large, ops = map(int, lines[0])
+    return ops > 0 and usec <= 200 and large == 0 and (count == 0 if spec == 'fileread:8192' else count > 0)
+
+
 def main(argv):
     if argv[:1] == ['--guard-loads']:
         print(' '.join(guard_loads(int(argv[1]))))
@@ -451,6 +459,16 @@ def main(argv):
         else:
             say('PASS L1 %s: %d loads, each with samples, the end line%s (exit %s)'
                 % (boot, len(rows), '' if tier == 'linux' else ', the instrument on', rc))
+        for spec in want:
+            if tier == 'linux' or not spec.startswith('fileread:'):
+                continue
+            if accel != 'kvm':
+                say(f'SKIP L11 {boot} {spec} reason={accel}')
+            elif door_ok(rep if 'latprobe-door '+spec in rep else ser, spec):
+                say(f'PASS L11 {boot} {spec}: whole pread, door at most 200 us, large calls locked')
+            else:
+                say(f'FAIL L11 {boot} {spec}: absent or invalid pread window')
+                fail = 1
         base = rows.get('spin')
         todo = {p: why for p, why in pending(int(mib))}
         for g in ([] if tier == 'linux' else guard(int(mib)) + list(todo)):

@@ -74,7 +74,7 @@ KIND_EXEMPT = {
         ('vdrop', 'drops a volume inode\'s record, written back to its volume first'),
         ('mount_as', 'mounts a volume over a directory: its root record made and attached'),
         ('mount_root_as', 'mounts a volume as /: its root record made and attached'))},
-        'a volume inode\'s record: the door falls back on tree.on_volume before reading one, and a volume path waits '
+        'a volume inode\'s record: the door requires O_MEMORY before reading one, and a volume path waits '
         'on disk I/O, which no holder of fs may do'),
     'K_SYN': ({('files', 'syn_read'): 'a /proc or /sys file read: its position moved'},
               'a /proc or /sys file\'s position: the door falls back on any kind but a memory-tree file or directory'),
@@ -408,6 +408,10 @@ def off_lock_islands(fns):
 def clause_d(fns, found, table):
     islands, misses = off_lock_islands(fns)
     g = graph_of(fns)
+    # Unlike a give/take island, the file door has no initial lock.
+    # Its only entry into the tree follows files.door's fs acquisition.
+    if ('user', 'door') in fns:
+        islands[('user','door')] = {('user','door')}
     for island in sorted(islands):
         starts = islands[island]
         prev = {s: None for s in starts}
@@ -423,6 +427,15 @@ def clause_d(fns, found, table):
             if table.get(key, ('', 'klock'))[1] != 'klock':
                 continue
             hit = sorted(f for f in found[key] if f in prev)
+            if island == ('user','door') and key == ('tree','extern','pax_tree_state'):
+                # st computes addresses relative to a fixed symbol. Its only
+                # admissible word here is S_TABLE, itself checked as fsw.
+                for mod,name in prev:
+                    if mod != 'tree':continue
+                    for _,line in fns[mod,name][2][1:]:
+                        if any(args != ['S_TABLE'] for args in call_args(line,'st')):
+                            misses.append('tree.'+name+': door read other than S_TABLE: '+line)
+                hit = [f for f in hit if f != ('tree','st')]
             if hit:
                 path, x = [], hit[0]
                 while x:
@@ -431,6 +444,24 @@ def clause_d(fns, found, table):
                 row = table.get(key, ('?',))[0]
                 misses.append(f'{row} {" ".join(key)}: reached off the kernel lock from {island[0]}.{island[1]}: '
                               + ' <- '.join(path))
+        if island == ('user','door'):
+            # A locked caller may read fsw outside fs. A door may not.
+            # Walk only unlocked edges; an explicitly held edge covers
+            # every callee below it until the outer unlock.
+            pending = [island]
+            outside = set()
+            sites = call_sites(fns)
+            while pending:
+                k = pending.pop()
+                if k in outside:continue
+                outside.add(k)
+                for child in g.get(k, ()):
+                    if any(parent == k and not held for parent,held in sites.get(child,())):
+                        pending.append(child)
+            for key,funcs in found.items():
+                if table.get(key, ('',''))[1]=='fsw':
+                    for mod,name in sorted(funcs & outside):
+                        misses.append(f'{mod}.{name}: {key} read by the file door outside fs')
     return misses
 
 
@@ -721,6 +752,13 @@ def selftest():
         FSWTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfsw')
         WTREE = TREE + '\nfn put_st(i: u64, v: u64) {\n}\n\npub fn bump() {\n    put_st(S_REFUSED, 1)\n}\n'
         run('(e) fsw: a read outside any hold: green', {**BASE, TABLE: FSWTAB}, GREEN)
+        file_door = USER + 'fn door() {\n    tree.refuse()\n}\n'
+        run('door: an fsw read outside a hold: red',
+            {**BASE,TABLE:FSWTAB,'kernel/user/user.lu':file_door},{**GREEN,'d':False},says='read by the file door')
+        run('door: the same read under fs: green', {**BASE,TABLE:FSWTAB,'kernel/user/user.lu':
+            file_door.replace('    tree.refuse()', '    let f = fsword.lock()\n    tree.refuse()\n    fsword.unlock(f)')}, GREEN)
+        run('door: a klock item under fs is still forbidden',
+            {**BASE,'kernel/user/user.lu':file_door},{**GREEN,'d':False},says='from user.door')
         run('(e) fsw: a write outside any hold: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
             {**GREEN, 'e': False}, says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump$')
         run('(e) fsw: the write inside its own function\'s hold: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':

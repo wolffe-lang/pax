@@ -115,8 +115,8 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
  use idt
  use klock
 @@ -439,8 +440,13 @@
-     if user.from_user(unsafe { f as u64 }) && klock.held_here() {
-         panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
+         user.door_result(addr, value)
+         return f
      }
 +    // px166 (stage 3, the test build alone: tests/mpx6-smp.d/ledger.patch): the lock's ledger reads the TSC before
 +    // the lock and opens a hold after a fresh take, keyed by this entry (tests/mpx6-smp.d/testwords.lu).
@@ -417,16 +417,16 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      }
 +    // stage 3a, unit 2 (the test build alone): the word and the PML4 it guards, for kind 5
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
-     (w, tlb.lock(w))
+     (w, locked_mm(w))
  }
 
 @@ -1859,6 +1871,7 @@
-     // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
-     var r = unsafe { na.read_volatile() }
+     // # Safety: the area is mapped and only the kernel lock holder writes this reservation.
+     var r = unsafe { na.atomic_load(Order.acquire) }
      if r != 0 && r != me && !mm_next_live(r, s) {
 +        lockled.mm_healed() // amendment 13 (the test build alone): a stale reservation healed, counted
          // # Safety: as above.
-         unsafe { na.write_volatile(0) }
+         unsafe { na.atomic_store(0, Order.release) }
          r = 0
 @@ -1876,6 +1889,7 @@
              }
@@ -438,11 +438,11 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              return (w, 0, x, tlb.gives(x - 1), t + 1)
 @@ -1885,6 +1899,8 @@
          // # Safety: as above.
-         unsafe { na.write_volatile(0) }
+         unsafe { na.atomic_store(0, Order.release) }
      }
 +    // stage 3a, unit 2 (the test build alone): as `mm_take`'s, for kind 5
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
-     (w, tlb.lock(w), 0, 0, 0)
+     (w, locked_mm(w), 0, 0, 0)
  }
 
 @@ -1933,6 +1949,8 @@
@@ -459,7 +459,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          return (w, MM_NESTED)
      }
 +    lockled.mm_for(w, field(o, offset_of(Thread, owns)) * field(o, offset_of(Thread, cr3)))
-     (w, tlb.lock(w))
+     (w, locked_mm(w))
  }
 
 diff --git a/kernel/sync/sync.lu b/kernel/sync/sync.lu
@@ -628,3 +628,43 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          pg = have
          while pg < want {
              if !map_zero(pml4, pg, paging.RW | paging.NX) {
+diff --git a/kernel/files/files.lu b/kernel/files/files.lu
+--- a/kernel/files/files.lu
++++ b/kernel/files/files.lu
+@@ -877,6 +878,7 @@
+         tree.release(rf(n)) // px27: the last close of a file with no name gives its frames back
+     }
+     if text != 0 {
++        if procfs.entry(rf(n)) == procfs.PAXKLOCK { testwords.text_drop(text) }
+         frames.free(text) // px34: a /proc or /sys file's text
+     }
+     if named {
+@@ -5144,6 +5146,7 @@
+     }
+     let fd = open_new(a, 0, K_SYN, n, flags)
+     if fd >= 0x8000000000000000 {
++        if procfs.entry(rf(n)) == procfs.PAXKLOCK { testwords.text_drop(pa) }
+         frames.free(pa)
+         return fd
+     }
+@@ -5459,6 +5462,12 @@
+         return 0
+     }
+     var k = if n < len - off { n } else { len - off }
++    if procfs.entry(r) == procfs.PAXKLOCK {
++        let (src, bytes) = testwords.text_part(ofw(o - 1, O_TEXT) + frames.hhdm(), off, k)
++        if !uaccess.copy_out(pml4, buf, src, bytes) { return neg(EFAULT) }
++        put_ofw(o - 1, O_POS, off + bytes)
++        return bytes
++    }
+     if procfs.entry(r) == procfs.PARTITIONS || procfs.entry(r) == procfs.PAXBOOTLOG {
+         // px66: /proc/partitions' bytes [off, off + k) made into the
+         // file's frame for this read (a page at most: a shorter read);
+@@ -8161,6 +8170,7 @@
+
+ /// `fstat(fd, st)`.
+ pub fn fstat(a: u64, pml4: u64, fd: u64, st: u64) -> u64 {
++    testwords.stat_kind(if (kind(a, fd) == K_FILE || kind(a, fd) == K_DIR) && ty(node_of(a, fd)) == T_INO && !tree.on_volume(rf(node_of(a, fd))) { if kind(a, fd) == K_FILE { 0 } else { 1 } } else { 2 })
+     if kind(a, fd) == K_CLOSED {
+         return neg(EBADF)
+     }

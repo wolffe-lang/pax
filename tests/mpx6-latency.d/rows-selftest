@@ -210,3 +210,11 @@ if not fail or 'no latprobe-frame line' not in line:
     bad('S8', f'no line: {fail} {line}')
 print(f'rows-selftest: PASS S8 L10 {F} four times passes, 4096 fails, no line fails')
 print('rows-selftest: PASS')
+
+# A missing instrument, unbounded read, and a never-used fast path cannot pass.
+for size, count, longest, large, expect in [(16,3,200,0,True),(64,3,201,0,False),(64,0,0,0,False),
+                                            (8192,0,0,0,True),(8192,1,1,1,False)]:
+    spec=f'fileread:{size}'
+    line=f'latprobe-door {spec}: count {count} max-us {longest} large {large} ops 2\n'
+    if rows.door_ok(line,spec)!=expect or rows.door_ok('',spec) or rows.door_ok(line*2,spec):bad('L11',line)
+print('rows-selftest: PASS L11 cap, missing window, over-cap and timing controls')

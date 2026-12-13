@@ -3,8 +3,9 @@
 #
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
+#    SMP_DOOR_DISK a private ext2 fixture (read and written through a disposable QEMU overlay);
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall door' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -105,7 +106,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall}
+kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall door}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -117,8 +118,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall, not $k" ;; esac
+    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|door) ;;
+        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall door, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -140,6 +141,9 @@ case $tiers in both) tiers='native release' ;; esac
 case $firmware in both) firmware='bios uefi' ;; esac
 case $scaling in gate|report|skip) ;; *) die "SMP_SCALING is gate, report or skip, not $scaling" ;; esac
 python3 -I -B tests/mpx6-smp.d/rows-selftest.py
+python3 -I -B tests/mpx6-smp.d/door-build.py --selftest
+python3 -I -B tests/mpx6-smp.d/door-rates.py --selftest
+python3 -I -B tests/mpx6-smp.d/door-runtime.py --selftest
 bash tests/mpx6-smp.d/knob-selftest.sh
 python3 -I -B tests/mpx6-smp.d/frame-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/frame-layout.py .
@@ -185,6 +189,7 @@ rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/door-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
@@ -231,11 +236,12 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "memplain: pax.smpdebug pax.slowcall=2500:/bin/smpprobe memory"
         "panicbusy: pax.cpus=4 pax.smpdebug pax.slowcall=500 pax.panicbusy=20:/bin/smpprobe panicbusy"
         "stop-plain: pax.smpdebug:/bin/smpprobe stopplain" "stop-late: pax.smpdebug pax.stoplate=20:/bin/smpprobe stoplate"
-        "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace" "owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000:/bin/smpprobe owncall")
+        "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace" "owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000:/bin/smpprobe owncall"
+        "door: pax.smpdebug pax.doorcheck:/bin/smpprobe door")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|door) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -345,6 +351,11 @@ for tier in $tiers; do
             name=${spec%%:*} rest=${spec#*:}
             words=${rest%%:*} line=${rest#*:}
             extras=()
+            if [ "$name" = door ] && [ -n "${SMP_DOOR_DISK:-}" ]; then
+                printf '/dev/vda /mnt ext2 defaults 0 0\n' > "$work/door.fstab"
+                extras=(/mnt/ "/etc/fstab=$work/door.fstab:644")
+                line+=" volume"
+            fi
             if [ "$name" = execspace ]; then
                 wants execspace || continue
                 extras=(/bin/smpexeca="$work/smpexeca":0755 /bin/smpexecb="$work/smpexecb":0755)
@@ -481,6 +492,18 @@ for tier in $tiers; do
         fi
         # pax#631: the shipped kernel at 1, 2 and 16: MEM-VFORK-EXEC, 50 vfork children's execs beside the parent's
         # mapping sibling; the boot's bound, 180 s, is the row's deadline (BOOT_ROW)
+        if asked door; then
+            for n in $counts; do
+                door_args=() door_drive=()
+                if [ -n "${SMP_DOOR_DISK:-}" ]; then
+                    [ -f "$SMP_DOOR_DISK" ] || die 'SMP_DOOR_DISK requires a regular ext2 image file'
+                    door_args=(--door-volume)
+                    door_drive=(-drive "file=$SMP_DOOR_DISK,format=raw,if=none,id=d0,snapshot=on" -device virtio-blk-pci,drive=d0)
+                fi
+                elf=$img/test/kmain_console.elf boot "$work/smp-$fw-door-$n.log" "$fw" "$img/door.iso" 300 0 --kind door --smp "$n" --lockled \
+                    ${door_args[@]+"${door_args[@]}"} -- -smp "$n" -m 512 ${door_drive[@]+"${door_drive[@]}"}
+            done
+        fi
         if asked owncall; then
             for n in 1 4 16; do
                 BOOT_ROW=MEM-OWNCALL-COPY elf=$img/test/kmain_console.elf boot "$work/smp-$fw-owncall-$n.log" "$fw" "$img/owncall.iso" 180 0 --kind owncall --smp "$n" --lockled -- -smp "$n" -m 512
@@ -553,6 +576,10 @@ for tier in $tiers; do
             printf '%s %s build at %s:\n' "$tier" "$first_fw" "$n"
             python3 -I -B tests/mpx6-smp.d/build.py "$first_fw" "$n" 900 "$belf" "$b/build.iso" "$log" \
                 || { printf 'FAIL SMP-BOOT %s %s build-%s: no halt\n' "$tier" "$first_fw" "$n"; rc=1; }
+            if [ "$n" = 4 ] && [ "${SMP_BUILD_KERNEL:-shipped}" = test ]; then
+                python3 -I -B tests/mpx6-smp.d/door-build.py "$log" || rc=1
+                python3 -I -B tests/mpx6-smp.d/door-rates.py "$log" || rc=1
+            fi
             sargs=(); [ "$n" = 1 ] || sargs=(--scaling "$scaling")
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
                 ${sargs[@]+"${sargs[@]}"} ${midcall_args[@]+"${midcall_args[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1

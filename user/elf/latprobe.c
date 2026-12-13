@@ -53,6 +53,7 @@
  *   console:N       write(1) of N bytes of 80-column lines [65536]
  *   pty:N           write of N bytes to a pseudo-terminal's slave, a child
  *                   reading its master [16384]
+ *   fileread:KIB   pread an entire memory file in one call.
  *   write:MIB       pwrite of MIB MiB to /tmp/latprobe.w, then ftruncate
  *                   to 0, each an op [64]
  *   fork:MIB        fork and wait of a process with MIB MiB touched [128]
@@ -381,6 +382,12 @@ static int setup(struct load *L) {
         return 0;
     }
     if (!strcmp(k, "hole")) { L->n = arg_or(L->arg, 64) << 30; return 0; }
+    if (!strcmp(k, "fileread")) {
+        L->n = arg_or(L->arg, 64) << 10;
+        L->fd = open("/tmp/latprobe.r", O_CREAT | O_RDWR | O_TRUNC, 0600);
+        L->buf = filled(L->n, 1);
+        return L->fd >= 0 && L->buf && write(L->fd, L->buf, L->n) == (ssize_t)L->n ? 0 : -1;
+    }
     if (!strcmp(k, "procmem")) {
         L->n = arg_or(L->arg, 8) << 20;
         L->fd = open("/proc/self/mem", O_RDONLY);
@@ -490,6 +497,10 @@ static void op(struct load *L) {
         return;
     }
     if (!strcmp(k, "hole")) { munmap((void *)0x200000000000ull, L->n); return; }
+    if (!strcmp(k, "fileread")) {
+        if (pread(L->fd, L->buf, L->n, 0) != (ssize_t)L->n) _exit(1);
+        return;
+    }
     if (!strcmp(k, "procmem")) { if (pread(L->fd, L->buf, L->n, (off_t)(uintptr_t)L->mem) < 0) perror("latprobe: pread"); return; }
     if (!strcmp(k, "random")) {
         size_t done = 0;
@@ -548,6 +559,8 @@ struct kwin {
     int have;
     uint64_t irq, vec, nr, gap, td, te;
     uint64_t sys[3][2];
+    unsigned long long count, door, large;
+    int saw_door;
 };
 
 static struct kwin read_window(void) {
@@ -564,6 +577,7 @@ static struct kwin read_window(void) {
     w.have = 1;
     for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
         unsigned long long a, v, r, x;
+        if (sscanf(l, "door pread %llu max-us %llu large %llu", &w.count, &w.door, &w.large) == 3) { w.saw_door = 1; continue; }
         if (strstr(l, "since the last read")) {
             if (sscanf(l, "irqoff %llu us vector 0x%llx nr %llu rip 0x%llx", &a, &v, &r, &x) == 4) { w.irq = a; w.vec = v; w.nr = r; }
             else if (sscanf(l, "schedgap %llu us", &a) == 1) w.gap = a;
@@ -691,6 +705,11 @@ static int measure(const char *spec) {
     if (len && line[len - 1] == '\n') line[--len] = 0;
     snprintf(line + len, sizeof line - len, "; clocks mono %lld real %lld tsc %llu\n", mono, real, (unsigned long long)us_of(c1 - c0));
     report(line);
+    if (!strcmp(L->name, "fileread") && k.saw_door) {
+        snprintf(line, sizeof line, "latprobe-door %s: count %llu max-us %llu large %llu ops %llu\n",
+                 spec, k.count, k.door, k.large, (unsigned long long)ls.n);
+        report(line);
+    }
     if (!strcmp(L->name, "hop")) {
         /* px159: a hop's round trips, the row's figures */
         char ol[256];

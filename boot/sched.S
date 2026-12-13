@@ -243,6 +243,10 @@ pax_threads_end:
 pax_slot_words:
         .zero 1024 * 4 * 8
         .p2align 6
+        .globl pax_door_slots
+pax_door_slots:
+        .zero 1024 * 8
+        .p2align 6
         .globl pax_old_spaces
 pax_old_spaces:
         .zero 64 * 8
