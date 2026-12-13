@@ -58,7 +58,8 @@ def judge(case, text):
     if case == 'refusal':
         need(text.count('PROBE refuse') == 1, 'no observed refusal')
     first = text.index(rescue)
-    answer = text.index('Recovery blocked: ' + why, first)
+    need('PROBE rescue' not in text and 'init: package recovery complete' not in text, 'contradictory recovery')
+    answer = text.index('\nRecovery blocked: ' + why + '\n', first)
     need(text.index(rescue, answer) > answer, 'no second prompt')
 
 
@@ -141,7 +142,10 @@ def boot(options, case, console):
         if password.encode() in data:
             serial.write_bytes(data.replace(password.encode(), b'[removed]'))
             raise ValueError('guest echoed the disposable input')
-    judge(case, data.decode(errors='replace'))
+    text = data.decode(errors='replace')
+    if not re.search(r'^root: .* on /: ext3, read-write, data=ordered\r?$', text, re.M):
+        raise ValueError('no writable ordered ext3 root receipt')
+    judge(case, text)
 
 
 def main():
