@@ -1075,3 +1075,11 @@ pub fn restart_active(c: u64) -> u64 {
     if d() == 0 || c >= MAXCPU { return 0 }
     rd(own(c, RS_WAIT_ACTIVE))
 }
+
+pub fn at_door(c: u64, direct: bool) {
+    if d() == 0 || c >= MAXCPU || !checked() { return }
+    let t = top(rd(own(c, HELD)))
+    if t < WORDS && rd(own(c, VKIND)) == 0 {
+        note(c, if direct { 9 } else { 10 }, WORDS, t)
+    }
+}

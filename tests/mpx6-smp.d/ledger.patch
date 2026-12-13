@@ -115,8 +115,8 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
  use idt
  use klock
 @@ -439,8 +440,13 @@
-     if user.from_user(unsafe { f as u64 }) && klock.held_here() {
-         panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
+         user.door_result(addr, value)
+         return f
      }
 +    // px166 (stage 3, the test build alone: tests/mpx6-smp.d/ledger.patch): the lock's ledger reads the TSC before
 +    // the lock and opens a hold after a fresh take, keyed by this entry (tests/mpx6-smp.d/testwords.lu).

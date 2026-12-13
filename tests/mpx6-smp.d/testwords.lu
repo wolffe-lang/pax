@@ -730,7 +730,9 @@ fn rank_report(c: u64) {
         log.end()
         panic.fail("lock rank: a runtime allocation without the kernel lock, cpu ", c)
     }
-    if k == 1 {
+    if k == 9 || k == 10 {
+        log.put(if k == 9 { " returned through the file door" } else { " took the locked fallback" })
+    } else if k == 1 {
         log.put(" took ")
         log.put(lockled.name(w))
         log.put(" (rank ")
@@ -1628,3 +1630,7 @@ pub fn door_mm(word: u64, root: u64) {
     lockled.mm_for(word, root)
     lockled.took_tlb(word, 0, 0, 0)
 }
+
+/// Record before a potentially blocking retake, report at the next
+/// locked entry (never log or allocate in the off-lock path).
+pub fn door_out(direct: bool) { lockled.at_door(percpu.index(), direct) }
