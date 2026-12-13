@@ -37,8 +37,11 @@ control that the answer is today's); XC is fresh, for the cut; XD is
 small, with /xdir an extent-mapped directory made by pinned debugfs whose one
 block a 20th long name would outgrow (XW-xdir: PAX does not grow a directory
 another system made extent-mapped, and says so by name with -ENOSPC); XU has
-groups of 256 blocks and /wide, one block in each of 100 groups set by pinned
-debugfs (XW-cut-unlink: an unlink whose freeing takes more than one step).
+100 groups and /wide, one block in each of them set by pinned
+debugfs (XW-cut-unlink: an unlink whose freeing takes more than one step). XU's
+groups are the profile's own, eight times the block size in blocks: the only
+layout the extent writer mounts read-write (ext2's ext4_layout refuses any other
+by name, -EINVAL), so XU is 100 such groups, 12.5 GiB, sparse, few inodes.
 
 Row lines are `PASS|FAIL XW-<row> <tag>: ...`. Exit 0 when every row held.
 """
@@ -63,8 +66,9 @@ BIG_MIB = 2560  # XW-166: one write(2) past the block cache's bound (512 buffers
 CUT_SEED, CUT_RUNS, CUT_AT = 11, 4, 10 * 4096  # XW-cut-split: four extents fill the inode's root; a fifth splits it
 # XW-cut-unlink: /wide's extents, one block each in as many groups of XU (groups of WIDE_GROUP blocks). A step of
 # the extent writer's cut frees in 48 groups at most and a transaction holds 64, so the second step's admission
-# commits the first (with the entry's removal) between operations.
-WIDE_N, WIDE_GROUP = 100, 256
+# commits the first (with the entry's removal) between operations. WIDE_GROUP is the profile's own group (eight
+# times the block size): ext2 mounts an extent volume read-write in no other layout.
+WIDE_N, WIDE_GROUP = 100, BS * 8
 # XW-enospc-split: XS's free blocks; five one-block runs, never logically adjacent: four fill the inode's root, the
 # fifth needs its data block and the split's leaf, and only one is free
 ES_FREE, ES_RUNS, ES_SEED = 5, 5, 13
@@ -255,6 +259,12 @@ def wide_blocks(free):
     return [last[g] for g in gs] if len(gs) == WIDE_N else None
 
 
+def refusals(lines):
+    """The guest's own reasons in a serial: ext2's `refused` lines and any PANIC (a cut row that never reached
+    its trigger quotes them)."""
+    return [l.strip() for l in lines if "ext2: refused" in l or l.startswith("PANIC")]
+
+
 def stat_flags(t, image, rel):
     _rc, out = t.debugfs(image, [f"stat /{rel}"])
     m = re.search(r"Flags: 0x([0-9a-f]+)", out)
@@ -313,7 +323,7 @@ def fixture(e2fs, work, probe):
         t.mkfs(work / "XD.img", "16M", "xw-D", "-J", "size=4")
         t.debugfs(work / "XD.img", ["mkdir xdir", "cd xdir"] + [f"write {work}/gone {n}" for n in XDIR_NAMES[:19]],
                   write=True)
-        t.mkfs(work / "XU.img", "128M", "xw-U", "-g", str(WIDE_GROUP), "-J", "size=4")
+        t.mkfs(work / "XU.img", f"{WIDE_N * WIDE_GROUP * BS >> 20}M", "xw-U", "-N", "4096", "-J", "size=4")
         wb = wide_blocks(free_ranges(t, work / "XU.img"))
         if wb is None:
             raise RuntimeError(f"XU: fewer than {WIDE_N} groups with a free block")
@@ -360,12 +370,16 @@ def fixture(e2fs, work, probe):
     man["XC.free"] = free
     ino, uf, tr = inode_of(t, work / "XU.img", "wide"), stat_flags(t, work / "XU.img", "wide"), leaves(t, work / "XU.img", "/wide")
     want = [(i, i, b, b) for i, b in enumerate(wb)]
+    _rc, hdr = t.run("dumpe2fs", "-h", work / "XU.img")
+    m = re.search(r"^Blocks per group:\s+(\d+)", hdr, re.M)
+    bpg = int(m[1]) if m else None
     good = (ino is not None and uf is not None and bool(uf & EXTENTS_FL) and tr is not None and tr[0] == 1
-            and tr[1] == want and len({b // WIDE_GROUP for b in wb}) == WIDE_N)
+            and tr[1] == want and len({b // WIDE_GROUP for b in wb}) == WIDE_N and bpg == WIDE_GROUP)
     ok &= good
     print(f"{'PASS' if good else 'FAIL'} XW-fixture-unlink: /wide inode {ino} flags {uf}, depth "
           f"{tr[0] if tr else None}, {len(tr[1]) if tr else None} extents of one block each in "
-          f"{len({b // WIDE_GROUP for b in wb})} groups (want 1, {WIDE_N}, {WIDE_N})")
+          f"{len({b // WIDE_GROUP for b in wb})} groups of {bpg} blocks (want 1, {WIDE_N}, {WIDE_N}, {WIDE_GROUP}: "
+          f"the layout ext2 mounts read-write)")
     man["XU.wide"] = {"ino": ino, "blocks": wb}
     (work / "manifest.json").write_text(json.dumps(man, indent=1, sort_keys=True))
     return 0 if ok else 1
