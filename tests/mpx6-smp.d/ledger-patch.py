@@ -18,7 +18,8 @@
 #                     round)`, `lockled.mm_fallback()`, `lockled.mm_deferred()`, `lockled.mm_healed()`; stage 3a.3's
 #                     shared retry: `lockled.restart_tried(round, mm_same(s, tid, lead, owner, otid, cr3, epoch))` and
 #                     `lockled.restart_waited(mm_same(s, tid, lead, owner, otid, cr3, epoch))`; pax#767's
-#                     `let pva = testwords.pick_force()`, `if pva != 0 { tlb.page(0, pva); testwords.pick_line() }`), and every
+#                     `let pva = testwords.pick_force()`, `if pva != 0 { tlb.page(0, pva); testwords.pick_line() }`; pax#767 part 2's
+#                     `testwords.turn()` and `testwords.cand()` and one block of the old placement walks, exact: ORACLE_TEXT), and every
 #                     line it removes comes back with
 #                     `|| e == PAXKLOCK` added or as procfs's entry count one higher; and it applies to the checkout's
 #                     kernel/ with its context exact (git apply). So the test build adds no lock, no interrupt mask and
@@ -101,6 +102,9 @@ FORMS = [
     # `pax.pickshoot`)
     r'let pva = testwords\.pick_force\(\)( //.*)?',
     r'if pva != 0 \{ tlb\.page\(0, pva\); testwords\.pick_line\(\) \}',
+    # pax#767 part 2: the placement search's counter (a call a loop turn, a candidate, a table entry read); the oracle's
+    # block is checked whole (ORACLE_LINES), not by form
+    r'testwords\.(turn|cand)\(\)( //.*)?',
 ]
 NAMES = re.compile(r'ledger_|klock-ledger|pax-klock|PAXKLOCK|lockled|smpdebug|rankflip|LOCK-RANK|frameaudit|pax-frames|PAXFRAMES')
 
