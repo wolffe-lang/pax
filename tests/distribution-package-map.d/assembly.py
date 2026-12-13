@@ -26,7 +26,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def replay(repo, work, reference=None):
+def replay(repo, work, reference=None, paxpart=None):
     current = load(repo / 'tools/distribution-root', 'assembly_current')
     old = load(reference, 'assembly_original') if reference else None
     tree, inputs, identity = work / 'tree', work / 'inputs', work / 'identity'
@@ -84,6 +84,7 @@ def replay(repo, work, reference=None):
                  'boot/pax', 'boot/limine/limine-bios.sys', 'boot/EFI/BOOT/BOOTX64.EFI',
                  'boot/limine/limine.conf', 'payload/games/pack', 'pax-release', 'pax-banner']:
         write(identity / path)
+    write(identity / 'disktools/paxpart', b'paxpart fixture' if paxpart is None else paxpart.read_bytes())
     write(identity / 'init/init', b'init')
     write(identity / 'init/sums.txt', f'init {sha(b"init")} 4\n'.encode())
     base_rows = {name: (0o100644, 0, 0, data) for name, data in [
