@@ -7,6 +7,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The image's `pxg` is paxage v0.3.0.** `user/pxg.pin` moves from `1ee4cf54` (v0.2.1) to `ed35fd52` (v0.3.0, with its own wolf 0.2.44, lupin 0.1.63 and std pin); the archive digest is `821bc365…`. `/bin/pxg --version` reads `paxage 0.3.0 (pxg; …)`, and `/bin/pxg --help` now lists `verify --unowned` and `trust reset`. The installed-root rows expect the new version line and gain a `--help` row holding the exact usage text; `tests/mpx6-install.d/pxg-pin.py --source` reads the version from `src/version/version.lu`, where paxage now writes it once. Live `/` stays refused and ext2 roots stay refused; every other pxg row reads as before.
 - **An extent file is written and cut behind the test entry** (X2a, toward a read-write ext4 mount). kernel/ext2's
   `wx_write` writes whole blocks of an extent file and `wx_truncate` cuts one, for the white-box test kernel alone: an
   `ext4` mount stays read-only to every other caller. A block written past an extent's end extends the extent when the
