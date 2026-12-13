@@ -488,7 +488,8 @@ for tier in $tiers; do
             done
         fi
         # pax#734: a thread's exit inside a sibling's 100 ms brk hold of the space's mm word, at 4 and 16: MM-EXIT-OFFLOCK
-        # (its spin under the kernel lock bounded per round) and MEM-EXIT-CTID
+        # (its spin under the kernel lock bounded per round) and MEM-EXIT-CTID; then MEM-EXIT-RACE, that exit against
+        # its group's end, an exec (of `smpprobe exitoff-image`, which exits 7) and an unmap of its word's page
         if asked exitoff; then
             for n in 4 16; do
                 BOOT_ROW=MM-EXIT-OFFLOCK BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-exitoff-$n.log" "$fw" "$img/exitoff.iso" 300 0 --kind exitoff --smp "$n" --lockled -- -smp "$n" -m 512
