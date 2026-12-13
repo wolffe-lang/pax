@@ -150,9 +150,10 @@ fn render(t: Table, bytes: int, dump: bool) {
         print_raw("],\"ebr_chain\":[")
         for i in 0..t.links.len {
             if i != 0 { print_raw(",") }
-            let l = t.links[i]
-            let next = if l.next == 0 then "null" else "\"{l.next}\""
-            print_raw("{{\"lba\":\"{l.lba}\",\"next_lba\":{next}}}")
+            let lba = t.links[i].lba
+            let next_lba = t.links[i].next
+            let next = if next_lba == 0 then "null" else "\"{next_lba}\""
+            print_raw("{{\"lba\":\"{lba}\",\"next_lba\":{next}}}")
         }
         print_raw("]}}\n")
     }
