@@ -77,8 +77,14 @@ site are exempt by name:
 - **A plant:** uaccess's check-then-copy without the word.
 
 ## Teardown
-**Exit, the reap, exec, the area's move at a sibling's exec, and a fatal end** all run under the kernel lock and take
+**The reap, exec, the area's move at a sibling's exec, and a fatal end** all run under the kernel lock and take
 the space's mm word first.
+- **A thread's exit does not spin for the word under the kernel lock.** It asks `sched.mm_exit`, which each round, under
+  the lock, returns at once if the thread was ended in place or is the last thread, and otherwise tries the word. If the
+  word is busy it reserves it, gives the kernel lock back, waits for the word to be free, retakes the lock and tests
+  again from the start, so it re-reads its state each time. There is no locked fallback. The thread writes its clear-tid
+  word and wakes only once it holds the word. After 10 s of waits, timed from the clock the scheduler measured at boot
+  rather than a nominal TSC rate, it panics by name.
 - An off-lock call takes the word before it gives the kernel lock back, so it never starts against a space that is
   ending.
 - An ending that comes later waits for the call in flight, answering shootdowns.
