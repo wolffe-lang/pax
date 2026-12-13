@@ -416,7 +416,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES',
         'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED',
         'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG', 'MEM-PLACE-WORK', 'MEM-PLACE-WORK-TCG', 'MEM-PICK-WORK', 'MEM-PICK-WORK-TCG',
-        'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID']
+        'MEM-PICK-SAME', 'MEM-PICK-SAME-TCG', 'MEM-PICK-CLASH', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -1759,7 +1759,8 @@ elif a.kind == 'owncall':
         if why is None:not_asked([row], 'small CPU count: no forced shared-mm own-space call claim')
         else:say(row,why,['each table call: its result and effect, its pre-effect wait by its own key, raw restart counters, ended in place by its group'])
 elif a.kind == 'exitoff':
-    # pax#734: a thread's exit inside a sibling's bounded hold of the space's mm word (tests/mpx6-smp.d/exitoff-runtime.py)
+    # pax#734: a thread's exit inside a sibling's bounded hold of the space's mm word (tests/mpx6-smp.d/exitoff-runtime.py);
+    # MEM-EXIT-RACE: that exit against its group's end, an exec and an unmap of its word's page
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     xo = runpy.run_path(str(pathlib.Path(__file__).with_name('exitoff-runtime.py')))
     evidence = xo['evaluate'](text, N, tsc_hz())
@@ -1770,7 +1771,8 @@ elif a.kind == 'exitoff':
         if why is None:
             not_asked([row], 'under four processors: no exit inside a sibling\'s hold')
         else:
-            say(row, why + ([f'the kernel said: {bad[:3]}'] if bad else []), [xo['info'](text, tsc_hz())])
+            say(row, why + ([f'the kernel said: {bad[:3]}'] if bad else []),
+                [xo['race_info' if row == 'MEM-EXIT-RACE' else 'info'](text, tsc_hz())])
 elif a.kind == 'execspace':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     evidence = runpy.run_path(str(pathlib.Path(__file__).with_name('exec-runtime.py')))['evaluate'](text, N)
