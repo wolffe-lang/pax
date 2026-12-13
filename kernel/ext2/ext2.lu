@@ -4467,7 +4467,7 @@ fn xw_keep(p: u64, slot: u64, node: u64, n: u64, i: u64) {
 /// Read an already range-checked tree node while planning, before any
 /// admission or mutation of this step. Callers return -EIO on failure.
 fn xw_read_node(v: u64, blk: u64) -> u64 {
-    let a = block.get_for_plan(vw(v, V_DEV), blk, bs(v))
+    let a = block.get(vw(v, V_DEV), blk, bs(v))
     if a == 0 {
         corrupt(v, "an I/O error reading block", blk)
     }
