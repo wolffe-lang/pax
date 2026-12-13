@@ -683,7 +683,7 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
         var i: u64 = 0
         while i < RESV {
             let rl = get(a, A_RESV + i * 2)
-            if rl != 0 && rl < clash && hi_of(a, i) > lo {
+            if rl != 0 && lazy_of(a, i) == 0 && rl < clash && hi_of(a, i) > lo {
                 clash = rl
             }
             i += 1
