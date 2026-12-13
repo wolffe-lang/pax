@@ -17,7 +17,6 @@ check_bytes() {
 step user
 [ "$(id -u)" = 1000 ] && [ "$HOME" = /home/pax ] || refuse 'not the ordinary pax account'
 printf 'PXG-MOLT UID 1000 HOME /home/pax\n'
-uname -s || exit $?
 /bin/pxg --version || exit $?
 # The live leg uses the system clock, guest resolver and image's default CA bundle.
 case $1 in
