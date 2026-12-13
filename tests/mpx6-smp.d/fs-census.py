@@ -752,6 +752,13 @@ def selftest():
         FSWTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfsw')
         WTREE = TREE + '\nfn put_st(i: u64, v: u64) {\n}\n\npub fn bump() {\n    put_st(S_REFUSED, 1)\n}\n'
         run('(e) fsw: a read outside any hold: green', {**BASE, TABLE: FSWTAB}, GREEN)
+        file_door = USER + 'fn door() {\n    tree.refuse()\n}\n'
+        run('door: an fsw read outside a hold: red',
+            {**BASE,TABLE:FSWTAB,'kernel/user/user.lu':file_door},{**GREEN,'d':False},says='read by the file door')
+        run('door: the same read under fs: green', {**BASE,TABLE:FSWTAB,'kernel/user/user.lu':
+            file_door.replace('    tree.refuse()', '    let f = fsword.lock()\n    tree.refuse()\n    fsword.unlock(f)')}, GREEN)
+        run('door: a klock item under fs is still forbidden',
+            {**BASE,'kernel/user/user.lu':file_door},{**GREEN,'d':False},says='from user.door')
         run('(e) fsw: a write outside any hold: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
             {**GREEN, 'e': False}, says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump$')
         run('(e) fsw: the write inside its own function\'s hold: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':

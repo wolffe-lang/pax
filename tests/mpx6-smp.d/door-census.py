@@ -5,6 +5,52 @@ import runpy
 import sys
 
 
+# Only a locked last return may authorize a new fast entry. A grant is
+# revoked by a switch, reuse, attach or reach. Keep even the owner-only
+# setters here: a new writer has to be classified before it can pass.
+SLOT_WRITERS = {
+    'pend':'clear raise_thread discard take_signal',
+    'gpend':'clear process_ends exec_alone raise_group discard take_signal',
+    'stopped':'clear exec_alone stop_proc job_signal continue_proc',
+    'sigmask':'clear set_self_sigmask clone_current clone_thread suspend_current',
+    'tracer':'clear exec_alone zombie trace_me trace_release_owned trace_inherit trace_death trace_bind trace_detach',
+    'threads':'clear start_thread process_ends end_thread clone_current clone_thread exec_alone trace_exit_thread',
+    'owns':'clear reap start_thread own_borrowed clone_current clone_thread exec_alone exec_current',
+    'vparent':'clear own_borrowed release_vfork exec_alone vfork_wait trace_vfork_link',
+    'lead':'clear start_thread clone_current clone_thread exec_alone',
+    'rst': ('wake_sleepers clear sleep_current block_input end_others end_with end_thread block_pipe_until '
+            'block_pipe_eintr wait_child syscall_begins self_wait futex_wait futex_wake self_rewound suspend_current trace_exit_thread'),
+    'state': ('wake_urgent wake_sleepers run_next preempt switched clear sleep_current block_input kick start reap '
+              'start_thread yield sleep wait_down_to wait_pid_or_down wake_kmain thread_gone finish wake_waiter '
+              'end_others release_vfork end_with end_thread clone_current clone_thread exec_alone vfork_wait '
+              'block_pipe_until block_pipe_eintr wake_obj wake_pipes block_net wait_child yield_current futex_wait '
+              'futex_wake interrupt unpark park_current suspend_current resuspend trace_park trace_resume trace_exit_thread'),
+}
+TRACE_WRITERS = {
+    'inject_sig':'signal.on_return trace.request_signal',
+    'exit_pending':'sched.trace_resume sched.trace_group_exit sched.take_exit_stop sched.trace_exit_thread trace.before_exit',
+    'initial':'sched.trace_resume sched.trace_inherit trace.initial_stop',
+    'pend':'trace.signal_stop trace.pending_stop',
+    'control':('sched.trace_inherit sched.trace_bind sched.trace_interrupt sched.trace_detach sched.trace_group_exit '
+               'trace.exec_stop trace.exception trace.event_stop trace.signal_stop_now trace.syscall_stop '
+               'trace.syscall_return trace.request_signal trace.fault_stop'),
+    'phase':('sched.trace_inherit signal.enter trace.exec_stop trace.exception trace.syscall_enter trace.syscall_return '
+             'trace.async_snapshot trace.fault_stop trace.blocked_view user.pax_trace_resume_syscall'),
+}
+
+
+def writers(b):
+    why=[]
+    for field, names in SLOT_WRITERS.items():
+        pattern = re.compile(r'put_field\([^,]+,\s*offset_of\(Thread, '+field+r'\),')
+        changed = {k for k,v in b.items() if pattern.search(v)} ^ {'sched.'+k for k in names.split()}
+        if changed:why.append(f'{field}: review {sorted(changed)}')
+    for field,names in TRACE_WRITERS.items():
+        changed = {k for k,v in b.items() if 'trace_state.set_'+field+'(' in v} ^ set(names.split())
+        if changed:why.append(f'{field}: review {sorted(changed)}')
+    return why
+
+
 def checks(b):
     errors = {row: [] for row in ('MM-CENSUS', 'DOOR-REACH', 'RETURN-WORK', 'FS-CLEAR')}
     def need(row, key, *marks):
@@ -61,6 +107,8 @@ def main(root):
     lib=runpy.run_path(str(pathlib.Path(__file__).with_name('mm-census.py')))
     b={'.'.join(k):'\n'.join(c for _,c in v[2]).partition('{')[2] for k,v in lib['functions'](root).items()}
     err=checks(b)
+    err['RETURN-WORK'].extend(writers(b))
+    assert writers({**b, 'sched.unreviewed':'put_field(t, offset_of(Thread, pend), 1)'})
     for row,why in err.items():
         print(('FAIL' if why else 'PASS'),row,'file door:', '; '.join(why[:5]) or 'entry and lifetime rules')
     if any(err.values()):return 1
