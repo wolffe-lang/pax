@@ -5,6 +5,7 @@ Run the production assembler on a tiny newc archive in both variants, then
 check the actual output archive. No Linux binary is executed by these rows.
 """
 from pathlib import Path
+import csv
 import hashlib
 import runpy
 import subprocess
@@ -95,6 +96,16 @@ def run():
                  patch.object(subprocess, 'run', unrelated_builder):
                 main()
             packed = codec['read_cpio'](output.read_bytes())
+            checker = runpy.run_path(str(ROOT / 'tests/distribution'))
+            checker['check_paxage_root']({name: ([0, mode, uid, gid], data)
+                                         for name, (mode, uid, gid, data) in packed.items()})
+            with output.with_suffix('.package-map.tsv').open(newline='') as stream:
+                next(stream)  # map schema marker, already checked by the assembler
+                owners = {row['path']: (row['package'], row['input'])
+                          for row in csv.DictReader(stream, delimiter='\t')}
+            assert owners['usr/share/paxage'] == ('pax-base-files', 'pax:directory-skeleton'), 'image-paxage-root-directory-map'
+            assert owners['usr/share/paxage/pax.root.json'] == ('paxage', 'pax:user/paxage-root'), 'image-paxage-root-file-map'
+            print(f'PASS image-paxage-root-map {variant}: packed root and its observational owner')
             if variant == 'dev':
                 assert packed['usr/bin/cc'] == (0o100755, 0, 0, fresh), 'stale cc retained in dev archive'
             else:
