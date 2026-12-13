@@ -187,6 +187,8 @@ fn main() -> int {
     }
     let saved = tc_save(0) == 0
     let line = console_line()
+    mount_runtime()
+    package_gate()
     run_dirs()
     boot_clean()
     boot_record()
@@ -268,8 +270,8 @@ fn mounted(path: str) -> bool {
     false
 }
 
-/// /run, /run/user and each account's runtime directory (the module's 1).
-fn run_dirs() {
+/// Mount /run before the gate. Do not read accounts until recovery succeeds.
+fn mount_runtime() {
     if !mounted("/run") {
         if !fs_is_dir("/run") {
             fs_create_dir("/run") else |_| {
@@ -282,6 +284,10 @@ fn run_dirs() {
     }
     fs_set_mode("/run", 0o755) else |_| {
     }
+}
+
+/// Make account runtime directories only on an ordinary successful boot.
+fn run_dirs() {
     if !fs_is_dir("/run/user") {
         fs_create_dir("/run/user") else |_| {
             print("init: /run/user cannot be made; no runtime directories")
