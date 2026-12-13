@@ -7,8 +7,8 @@
 # sgdisk (gdisk, with libpopt0) as the partition table's oracles,
 # mkfs.fat and fsck.fat (dosfstools) for the EFI system partition, and
 # mtools (mcopy, mmd, mdir) to put files in it without a mount. Each
-# .deb is fetched from Ubuntu's archive (Launchpad's librarian as the
-# fallback, the same file), refused on a sha256 mismatch, unpacked by
+# .deb is fetched from a dated Ubuntu snapshot, then the archive and
+# Launchpad as fallbacks, refused on a sha256 mismatch, unpacked by
 # dpkg-deb inside the pinned image, and run there; no package script
 # runs, nothing is installed, and the host's own tools are never used.
 # Black-box (ruling #22): run, never read. The MD5 of each matched
