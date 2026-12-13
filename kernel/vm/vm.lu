@@ -652,7 +652,6 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
         var pg = top
         var clash: u64 = 0
         while pg > lo && clash == 0 {
-            tlb.answer() // pax#767: one page's work deaf at most, as `map_zero`: this walk is as long as the request
             pg -= PAGE
             if mapped(pml4, pg) != 0 {
                 clash = pg + 1
