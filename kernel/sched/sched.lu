@@ -6013,8 +6013,10 @@ pub fn door_publish(user: bool) {
         trace_state.initial(c) == 0 && trace_state.control(c) == 0 && trace_state.pend_sig(c) == 0 &&
         trace_state.exit_pending(c) == 0 && trace_state.phase(c) == 0 && has_area(c) &&
         field(c, offset_of(Thread, cr3)) == paging.live() && slot_word(c, W_CPU) == percpu.index() + 1
+    let checked = permit && testwords.door_grant(field(c, offset_of(Thread, threads)), field(c, offset_of(Thread, owns)), field(c, offset_of(Thread, tracer)))
+    if checked { put_slot_word(c, W_KEYS, 0) }
     // # Safety: as door_revoke, still under the kernel lock.
-    unsafe { door_slot(c).atomic_store(if permit { 1 } else { 0 }, Order.release) }
+    unsafe { door_slot(c).atomic_store(if checked { 1 } else { 0 }, Order.release) }
 }
 
 pub fn door_ready() -> bool {

@@ -126,6 +126,7 @@ use initramfs
 use paging
 use panic
 use sched
+use testwords
 use timer
 use tlb
 use volume
@@ -341,6 +342,7 @@ fn grab() -> u64 {
 }
 
 fn give(pa: u64) {
+    testwords.door_poison(pa)
     frames.free(pa)
     put_st(S_HELD, st(S_HELD) - 1)
     put_st(S_FULL, 0)
