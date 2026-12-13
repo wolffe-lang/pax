@@ -84,6 +84,11 @@ def checks(b):
         if start<0 or end<=start or s.count('files.claim(')!=1 or s.count('files.unclaim(')!=1 or re.search(r'\breturn\b|klock\.|sched\.mm_(?:give|restart)',s[start:end]):
             errors['FS-CLEAR'].append(fn+': no single-exit claim')
     need('FS-CLEAR','files.unclaim','fsword.lock()', 'transfer_in = 0','transfer_out = 0','fsword.unlock(')
+    # Inactive claims need no cleanup. Once active, neither error nor WAIT
+    # may bypass the two zero stores or split publication from release.
+    release = b.get('files.unclaim','').partition('if !active { return }')[2]
+    if not release or 'return' in release or release.count('transfer_in = 0') != 1 or release.count('transfer_out = 0') != 1:
+        errors['FS-CLEAR'].append('an active claim can escape cleanup')
     for fn in ('sendfile','copy_file_range','splice'):
         need('FS-CLEAR','user.transfer_call','files.'+fn+'(')
     # Include one-line bodies. Stop at lower-layer primitives with their own rules.

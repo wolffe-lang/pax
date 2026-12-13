@@ -53,6 +53,7 @@ def evaluate(text, n, timed, volume=False):
             require('DOOR-MM', x >= 32 and y < 1000000 and d[8] > 0 and d[11] > 0 and d[28] == 0)
         else:
             require('DOOR-ELIGIBLE', d[19] > 0 and d[8] == 0 and d[29] == 0)
+    rows['LEDGER-SNAPSHOT'] = [] if re.findall(r'^DOOR snapshot (.*)$', text, re.M)==['ok'] else ['unstable, missing or leaked snapshot']
     return rows
 
 
@@ -73,13 +74,13 @@ def selftest():
                 tag = f'D {name} {side}'
                 log += tag+' begin\ndoor-count '+ ' '.join(map(str,v[3:]))+'\n'+tag+' end\n'
             log += f'DOOR {name} {int(name!=bad)} {x} {y}\n'
-        return log
+        return log+'DOOR snapshot ok\n'
     def reds(log):return {k for k,v in evaluate(log,4,True).items() if v}
     assert not reds(transcript())
     assert reds(transcript('unlocked'))=={'FS-CLAIM'}
     assert reds(transcript('ignore'))=={'FS-CLAIM'}
     assert reds(transcript('leak'))=={'FS-CLEAR'}
-    assert len(reds(''))==len(reds(transcript()*2))==10
+    assert len(reds(''))==len(reds(transcript()*2))==11
     for name in samples:assert reds(transcript(name))
     assert reds(transcript().replace('10000 1\n','10000 10001\n'))=={'DOOR-SIGNAL'}
     print('PASS DOOR-ROWS: missing, duplicate, bad oracle, long stop, ignored claim and leaked claim')

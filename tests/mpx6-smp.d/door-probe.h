@@ -18,6 +18,30 @@ static int dreap(L pid) {
     int st=0;
     return pid>0 && wait4(pid,&st,0,0)==pid && !st;
 }
+/* Retain one snapshot across a second open and reads crossing the frame
+   links. Seek to the beginning and require every byte to be unchanged. */
+static int dsnapshot(void) {
+    U before=memfree_kb();
+    L fd=sc(NR_OPEN,"/proc/pax-klock",0,0);
+    L other=sc(NR_OPEN,"/proc/pax-klock",0,0);
+    if(fd<0 || other<0 || sc(NR_READ,other,dbuf,32)!=32)return 0;
+    U n=0;
+    while(n<sizeof klock_buf) {
+        L r=sc(NR_READ,fd,klock_buf+n,sizeof klock_buf-n<113?sizeof klock_buf-n:113);
+        if(r<0)return 0;
+        if(!r)break;
+        n+=r;
+    }
+    if (!n || n>=sizeof klock_buf || sc(8,fd,0,0))return 0;
+    for(U i=0;i<n;){
+        L r=sc(NR_READ,fd,dbuf,n-i);
+        if(r<=0)return 0;
+        for(L k=0;k<r;k++)if(((char *)dbuf)[k]!=klock_buf[i+k])return 0;
+        i+=r;
+    }
+    sc(NR_CLOSE,other,0,0);sc(NR_CLOSE,fd,0,0);
+    return before && memfree_kb()==before;
+}
 static void dcalls(void) {
     L dir=sc(NR_OPEN,"/bin",0x10000,0);
     L syn=sc(NR_OPEN,"/proc",0x10000,0);
@@ -214,5 +238,6 @@ static void row_door(int volume) {
     if(dfd<0 || dout<0 || dpwrite(dfd,dsrc,65536,0)!=65536){say("DOOR setup failed");return;}
     if (volume) dvolume();
     dcalls();dposition();drace();dclaim();dmm();dtrace();dsignal();deligible();
+    say(dsnapshot()?"DOOR snapshot ok":"DOOR snapshot failed");
     sc(NR_CLOSE,dfd,0,0);sc(NR_CLOSE,dout,0,0);sc(87,"/do",0,0);
 }
