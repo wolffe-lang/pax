@@ -31,6 +31,16 @@ class Gate(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.check('refusal', bad)
 
+    def test_refusal_cannot_be_cleared_by_a_late_hook(self):
+        ok = 'PROBE refuse\nPackage rescue> status\nRecovery blocked: rescue exited 9\nPackage rescue> '
+        for bad in [ok + 'PROBE rescue\n', ok + 'init: package recovery complete\n']:
+            with self.assertRaises(ValueError):
+                self.check('refusal', bad)
+
+    def test_status_not_an_echo(self):
+        with self.assertRaises(ValueError):
+            self.check('handoff', 'Package rescue> echo Recovery blocked: init unavailable\nPackage rescue> ')
+
     def test_authenticated_only(self):
         ok = ('Maintenance root password: \ninit: maintenance authentication refused\n'
               'Package rescue> retry\nMaintenance root password: \nPackage maintenance> status\n'
