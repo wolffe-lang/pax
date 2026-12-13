@@ -523,9 +523,10 @@ for tier in $tiers; do
         # (the walk is seconds long), 1 GiB under emulation (minutes at most). Alone in its boot: the panic before the
         # fix is the red, and it ends the boot (`PANIC`), as the probe's end does (`halt`), with the bound behind both
         if asked pickdeaf; then
-            pk=pickdeaftcg pkrow=MEM-PICK-ANSWER-TCG
-            if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then pk=pickdeaf pkrow=MEM-PICK-ANSWER; fi
-            BOOT_ROW=$pkrow BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-pickdeaf.log" "$fw" "$img/$pk.iso" 300 0 --kind pickdeaf --smp 4 --lockled -- -smp 4 -m 512
+            pk=pickdeaftcg pkrow=MEM-PICK-ANSWER-TCG pkx=
+            # pax#830: under KVM the guest's RAM is preallocated, so the timed answer never waits on the host's first touch
+            if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then pk=pickdeaf pkrow=MEM-PICK-ANSWER pkx=-mem-prealloc; fi
+            BOOT_ROW=$pkrow BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-pickdeaf.log" "$fw" "$img/$pk.iso" 300 0 --kind pickdeaf --smp 4 --lockled -- -smp 4 -m 512 $pkx
         fi
         # pax#767, part 2 (MEM-PLACE-WORK, MEM-PICK-WORK, MEM-PICK-SAME, each with -TCG): the placement search's work in loop turns
         # (the test build's `pax.pickwork` counter) and the old walks' oracle (`pax.picksame`), each alone in its boot. KVM:
