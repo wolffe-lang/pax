@@ -105,8 +105,11 @@ def run(argv):
 def measured(tag, cap, argv, reads=False):
     """Run argv from peak.py; return (status, peak KiB, seconds, output), and the bytes read when asked."""
     out = work / (tag + '.peak.json')
+    out.unlink(missing_ok=True)
     p = run([sys.executable, '-I', '-B', here / 'peak.py', out, cap, *argv])
     (work / (tag + '.log')).write_bytes(p.stdout)
+    if not out.exists():
+        raise RuntimeError('no peak report', p.returncode, p.stdout[-400:])
     m = json.loads(out.read_text())
     got = m['status'], m['maxrss_kib'], m['seconds'], p.stdout
     return (*got, m.get('rchar')) if reads else got
