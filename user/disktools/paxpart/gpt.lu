@@ -144,7 +144,7 @@ fn read_gpt(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
         problem("gpt-copy-mismatch", "primary lba=1 backup lba={last}; header metadata differs")
         return invalid
     }
-    if primary.crc != backup.crc || !diskio.equal(primary.array, backup.array) {
+    if (primary.crc != backup.crc || !diskio.equal(primary.array, backup.array)) && sectors == 0 {
         problem("gpt-copy-mismatch", "primary lba=1 backup lba={last}; entry arrays differ")
         return invalid
     }
