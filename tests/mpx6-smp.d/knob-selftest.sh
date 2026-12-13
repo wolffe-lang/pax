@@ -16,7 +16,7 @@
 #   KNOB-ROWS-UNSET     SMP_ROWS_CAP unset: every one of tests/mpx6-smp's thirty-three image specs byte-identical (rows-cap.sh;
 #                       the count is the list's, so an image added there is counted here by hand, its cap decided)
 #   KNOB-ROWS-SET       SMP_ROWS_CAP=4: rows, stress and the three ends gain ` pax.cpus=4`, the other twenty-eight as they were
-#                       (pickdeaf, pickdeaftcg, placework, placeworktcg, pickwork, pickworktcg and picksame name `pax.cpus=4` themselves, as panic and panicbusy do: left as they are)
+#                       (pickdeaf, pickdeaftcg, placework, placeworktcg, pickwork, pickworktcg, pickclash, pickclashtcg and picksame name `pax.cpus=4` themselves, as panic and panicbusy do: left as they are)
 #                       (share, asked only, among them: it boots at every processor, as leave does; px166, stage 3a: rank,
 #                       which boots at two processors alone; stage 3a, unit 2: memory and memplain, at 2 and 16 as asked)
 #   KNOB-ROWS-REFUSED   SMP_ROWS_CAP 0, a word or 65 refused, and 4 under the hosted run (GITHUB_ACTIONS=true):
@@ -88,8 +88,8 @@ for spec in "${images[@]}"; do
         *) [ "$got" = "$spec" ] && changed=$((changed + 1)) ;;
     esac
 done
-row KNOB-ROWS-UNSET $(( want != 34 || same != 34 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 34 of 34)"
-row KNOB-ROWS-SET $(( want != 34 || changed != 34 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
+row KNOB-ROWS-UNSET $(( want != 36 || same != 36 )) "$same of $want image specs byte-identical with SMP_ROWS_CAP unset (want 36 of 36)"
+row KNOB-ROWS-SET $(( want != 36 || changed != 36 )) "$changed of $want as asked with SMP_ROWS_CAP=4 (rows, stress, end-*: pax.cpus=4; the rest unchanged)"
 codes=
 for v in 0 four 65; do
     # SMP_KINDS names no kind: a knob let through dies at that check (exit 1), never runs a boot
