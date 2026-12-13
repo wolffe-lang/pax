@@ -1446,3 +1446,50 @@ then looks for a player; PAX has none, so cub says
 `sound: silent: player_missing: paplay` once and runs silent. cub also
 keeps its saves list and saves under `~/.cub/`.
 
+
+
+## Package recovery at boot
+
+On an installed disk the filesystem replays its journal before starting userspace.
+`/bin/login` as PID 1 hands the console to `/bin/init`. Init mounts `/run` before
+creating per-account directories. It checks `/var/lib/paxage` before it reads
+accounts, records the boot, runs `/etc/pax-boot.d` or starts a login session.
+A normal boot without package state needs no recovery program. An inaccessible
+or unexpected state path is not an empty root. The legacy login fallback when
+init is missing is for an unmanaged normal boot only.
+
+For a managed root, init waits for `/usr/lib/pax-recovery/pxg rescue --root /`.
+This path is reserved for a trusted static copy outside the package update set.
+The program and its ancestors must be on the root device, owned by root and not
+writable by group or others. Only a successful exit permits normal startup.
+A missing program, invalid state, failed child or timeout leaves a **Package
+rescue** prompt. `status` repeats the reason; `help` lists the commands and
+`retry` retries the check. It is not a shell. If the previous helper may still
+be running, no second helper starts. After a failed recovery, a normal boot
+requires a restart even if a retry succeeds. For persistent damage, boot rescue
+media and inspect the disk offline.
+
+The kernel command-line word `pax.maintenance=pxg` selects maintenance rather
+than ordinary startup. It does not authorize a login. After recovery, or on an
+unmanaged disk with the recovery program present, the console requires the
+configured root password. There is no first-boot password exception here.
+The prompt accepts `init`, `install`, `remove`, `status`, `verify`, `rescue` and
+`exit`. Arguments are separated by spaces, without shell expansion. The program
+is always `/bin/pxg`; `--root /` is supplied by init and cannot be overridden.
+`exit` returns to the rescue prompt. `retry` checks the root and authenticates
+again. No ordinary boot hook, login session or login script runs in this mode.
+
+Init creates `/run/pxg` (0700) only on a distinct tmpfs. Its exclusive 0600
+`phase` file contains one line: `recovering-v1 DEV INO` while the recovery
+program runs, or `maintenance-v1 DEV INO` during authenticated maintenance.
+DEV and INO are the root's decimal device and inode numbers. Init removes the
+file on leaving each phase. These are coordination records for cooperating
+programs, not credentials or a defense against a hostile administrator. The
+client must independently check privileges, filesystem qualification and the
+phase before it can write. An older image does not supply this handshake.
+
+The current image does not ship the recovery copy or enable live package
+transactions. The early boot tests in `tests/mpx5-init.d/gate.py` use a
+separate test-only observer on an ext3 disk to check the ordering, console,
+phase lifetime and failure paths. They do not prove transaction recovery or
+power-loss behavior of the package manager.
