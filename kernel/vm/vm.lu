@@ -506,32 +506,6 @@ fn reserved_from(a: u64, pg: u64) -> u64 {
     0
 }
 
-/// pax#767 (part 2): whether a reservation or a record overlaps [lo, hi) (both page-aligned): what `reserved` finds a
-/// page at a time, in one pass over the slots and the records.
-fn extent_taken(a: u64, lo: u64, hi: u64) -> bool {
-    if hi <= lo {
-        return false
-    }
-    var i: u64 = 0
-    while i < RESV {
-        let rl = get(a, A_RESV + i * 2)
-        if rl != 0 && rl < hi && hi_of(a, i) > lo {
-            return true
-        }
-        i += 1
-    }
-    let top = get(a, A_MAPS_TOP)
-    var r: u64 = 0
-    while r < top {
-        let rl = mw(a, r, M_LO)
-        if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
-            return true
-        }
-        r += 1
-    }
-    false
-}
-
 /// The break of a process whose ELF image ends at `top` (its highest
 /// PT_LOAD byte + 1): the page above it; the mmap cursor at its start
 /// (px14: `execve` calls this too, on an area the old program used).
@@ -716,13 +690,17 @@ fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
         if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
             return NEG_ENOMEM
         }
-        // pax#767 (part 2): what the page walk found page by page, found by extents: a mapped page in the range is a
-        // present leaf (`paging.next_leaf` steps over a table that is not there), and a reservation or a record taking
-        // part of it is one overlap. The cost is the process's own state (the 256 slots, the records, the tables it
-        // has), not the length of the request.
-        let over = paging.next_leaf(pml4, addr, addr + n) < addr + n // px88: whether a mapped page is replaced
-        if flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 && (over || extent_taken(a, addr, addr + n)) {
-            return NEG_EEXIST
+        var pg = addr
+        var over = false // px88: whether a mapped page is replaced
+        while pg < addr + n {
+            tlb.answer() // pax#767: as `pick`'s walk, which is as long as the request
+            if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
+                return NEG_EEXIST
+            }
+            if !over && mapped(pml4, pg) != 0 {
+                over = true
+            }
+            pg += PAGE
         }
         if !splits_ok(a, addr, addr + n, extra) {
             put(a, A_REFUSAL, R_RECORDS)
