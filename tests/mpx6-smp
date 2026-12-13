@@ -140,6 +140,7 @@ case $tiers in both) tiers='native release' ;; esac
 case $firmware in both) firmware='bios uefi' ;; esac
 case $scaling in gate|report|skip) ;; *) die "SMP_SCALING is gate, report or skip, not $scaling" ;; esac
 python3 -I -B tests/mpx6-smp.d/rows-selftest.py
+python3 -I -B tests/mpx6-smp.d/door-build.py --selftest
 bash tests/mpx6-smp.d/knob-selftest.sh
 python3 -I -B tests/mpx6-smp.d/frame-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/frame-layout.py .
@@ -553,6 +554,9 @@ for tier in $tiers; do
             printf '%s %s build at %s:\n' "$tier" "$first_fw" "$n"
             python3 -I -B tests/mpx6-smp.d/build.py "$first_fw" "$n" 900 "$belf" "$b/build.iso" "$log" \
                 || { printf 'FAIL SMP-BOOT %s %s build-%s: no halt\n' "$tier" "$first_fw" "$n"; rc=1; }
+            if [ "$n" = 4 ] && [ "${SMP_BUILD_KERNEL:-shipped}" = test ]; then
+                python3 -I -B tests/mpx6-smp.d/door-build.py "$log" || rc=1
+            fi
             sargs=(); [ "$n" = 1 ] || sargs=(--scaling "$scaling")
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
                 ${sargs[@]+"${sargs[@]}"} ${midcall_args[@]+"${midcall_args[@]}"} --host-cpus "$hostcpus" --elf "$belf" || rc=1

@@ -31,10 +31,11 @@
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
+FILES = ('kernel/files/files.lu', 'kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
          'kernel/paging/paging.lu', 'kernel/process/process.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
          'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
+    re.escape('testwords.stat_kind(if (kind(a, fd) == K_FILE || kind(a, fd) == K_DIR) && ty(node_of(a, fd)) == T_INO && !tree.on_volume(rf(node_of(a, fd))) { if kind(a, fd) == K_FILE { 0 } else { 1 } } else { 2 })'),
     r'',
     r'//.*',
     r'use testwords',
@@ -307,6 +308,9 @@ HOOKED['kernel/execctx/execctx.lu'] = 'use lockled\nuse tlb\n\npub fn hold(ctx: 
 BASE['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    klock.give_for_call()\n    memory()\n    klock.take_after_call()\n    sched.ambient_resume()\n}\n'
 HOOKED['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    memory()\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n    sched.ambient_resume()\n}\n'
 
+
+BASE['kernel/files/files.lu'] = 'fn fstat() {\n}\n'
+HOOKED['kernel/files/files.lu'] = 'fn fstat() {\n    testwords.stat_kind(if (kind(a, fd) == K_FILE || kind(a, fd) == K_DIR) && ty(node_of(a, fd)) == T_INO && !tree.on_volume(rf(node_of(a, fd))) { if kind(a, fd) == K_FILE { 0 } else { 1 } } else { 2 })\n}\n'
 
 def make(td, base, hooked, kernel=None):
     # ROOT with kernel/ as `kernel` (base unless given) and the patch from `base` to `hooked`

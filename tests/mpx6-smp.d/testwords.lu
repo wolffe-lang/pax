@@ -1254,6 +1254,13 @@ pub fn ledger_text(base: u64) -> u64 {
     }
     var n = put_dec(base, put_s(base, 0, "klock-ledger tsc "), tsc())
     n = put_b(base, n, 10)
+    n = put_s(base, n, "fstat-kinds")
+    var sk: u64 = 0
+    while sk < 3 {
+        n = put_dec(base, put_b(base, n, 32), fs_count(sk))
+        sk += 1
+    }
+    n = put_b(base, n, 10)
     // stage 3a, unit 2: the kernel's own TSC rate, once measured (the rows convert the known hold with it)
     if unsafe { tsc_hz } != 0 {
         n = put_b(base, put_dec(base, put_s(base, n, "klock-ledger hz "), unsafe { tsc_hz }), 10)
@@ -1550,3 +1557,24 @@ fn exec_text(base: u64, start: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " timeouts "), exec_load(EX_TIMEOUTS))
     put_b(base, n, 10)
 }
+
+// The directory is zeroed at boot. Words 160..191 follow the exec controls.
+fn fs_count(k: u64) -> u64 {
+    // # Safety: this aligned word is in the permanent directory page.
+    unsafe { ((dir() + (160 + k) * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+pub fn fs_count_up(k: u64) {
+    if dir() == 0 || k >= 32 { return }
+    let p = unsafe { (dir() + (160 + k) * 8) as *u64 }
+    var seen = fs_count(k)
+    while true {
+        // # Safety: as above; an off-lock completion can overlap a locked one.
+        let (old, ok) = unsafe { p.atomic_cas(seen, seen + 1, Order.release, Order.relaxed) }
+        if ok { return }
+        seen = old
+    }
+}
+
+/// Count all fstats, including failures, without assuming that a directory is a tree inode.
+pub fn stat_kind(k: u64) { fs_count_up(k) }

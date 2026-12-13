@@ -628,3 +628,22 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
          pg = have
          while pg < want {
              if !map_zero(pml4, pg, paging.RW | paging.NX) {
+diff --git a/kernel/files/files.lu b/kernel/files/files.lu
+--- a/kernel/files/files.lu
++++ b/kernel/files/files.lu
+@@ -225,6 +225,7 @@
+ use event
+ use frames
+ use fsword
++use testwords
+ use klock
+ use kmsg
+ use log
+@@ -8161,6 +8162,7 @@
+
+ /// `fstat(fd, st)`.
+ pub fn fstat(a: u64, pml4: u64, fd: u64, st: u64) -> u64 {
++    testwords.stat_kind(if (kind(a, fd) == K_FILE || kind(a, fd) == K_DIR) && ty(node_of(a, fd)) == T_INO && !tree.on_volume(rf(node_of(a, fd))) { if kind(a, fd) == K_FILE { 0 } else { 1 } } else { 2 })
+     if kind(a, fd) == K_CLOSED {
+         return neg(EBADF)
+     }
