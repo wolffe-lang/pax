@@ -24,7 +24,7 @@ def client(pxg, row, *args, now=INITIAL, refusal=None):
     result = subprocess.run([pxg, *args, '--now', now], stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, timeout=30, check=False)
     ok = (result.returncode == 0 and not result.stderr if refusal is None else
-          result.returncode == 1 and not result.stdout and result.stderr.strip() == refusal)
+          result.returncode == 1 and not result.stdout and result.stderr.strip() == f'paxage: {refusal}')
     require(ok, row, f'exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}')
 
 
@@ -118,7 +118,7 @@ def rehearsal(pxg, work, repo, policy):
     require((new_role['threshold'], len(new_ids)) == (policy['threshold'], len(policy['keyids'])),
             fixture, 'new root uses a different threshold policy')
     client(pxg, fixture, 'repo', 'publish', '--repo', url, '--keys', new_keys, '--version', '2',
-           '--manifest', manifest, '--buildinfo', info, now=ROTATION)
+           '--root-version', '2', '--manifest', manifest, '--buildinfo', info, now=ROTATION)
 
     pointer = (state / 'current').read_bytes()
     for missing, signers in (('old', new_ids), ('new', old_ids)):
