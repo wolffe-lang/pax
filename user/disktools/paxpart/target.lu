@@ -1,0 +1,82 @@
+//! Geometry belongs to the opened descriptor, not the spelling of the path.
+
+extern "c" fn paxpart_path_byte(at: int, value: int)
+extern "c" fn paxpart_open() -> int
+extern "c" fn paxpart_close(fd: int)
+extern "c" fn paxpart_capacity(fd: int) -> int
+extern "c" fn paxpart_sector(fd: int) -> int
+
+fn device_number(n: int) -> str {
+    let major = n >> 8 & 4095 | n >> 32 & 4294963200
+    let minor = n & 255 | n >> 12 & 4294967040
+    "{major}:{minor}"
+}
+
+fn known_whole(rdev: int) -> () ! {partition, topology} {
+    let id = device_number(rdev)
+    if fs_exists("/sys/dev/block/{id}/partition") { return partition }
+    let disks = fs_read_dir("/sys/block") else |_| { return topology }
+    for disk in disks {
+        let node = "/sys/block/{disk}"
+        let own = fs_read_text("{node}/dev") else |_| { continue }
+        if own.trim() == id { return () }
+        // Some sysfs layouts don't provide the /sys/dev/block alias.
+        let children = fs_read_dir(node) else |_| { continue }
+        for name in children {
+            let p = "{node}/{name}"
+            if !fs_exists("{p}/partition") { continue }
+            let child = fs_read_text("{p}/dev") else |_| { continue }
+            if child.trim() == id { return partition }
+        }
+    }
+    topology
+}
+
+fn inspect_target(path: str, verb: str) -> int {
+    // Fail even before opening a known special file. The descriptor's kind
+    // is checked again after open; a race to a FIFO must not block the read.
+    let before = fs_stat(path) else |_| { eprint("paxpart: target-stat {quoted(path)}"); return 4 }
+    if before[0] != 0 && before[0] != 7 { return bad_target(path) }
+    for i in 0..path.len {
+        // # Safety: main bounded and checked the bytes of this pathname.
+        unsafe { paxpart_path_byte(i, path.bytes()[i] as int) }
+    }
+    // # Safety: path.len is at most 4095 and the terminated buffer is private.
+    unsafe { paxpart_path_byte(path.len, 0) }
+    // # Safety: the buffer holds a terminated pathname; no other thread uses it.
+    let raw = unsafe { paxpart_open() }
+    if raw < 0 { eprint("paxpart: target-open {quoted(path)} errno={0 - raw}"); return 4 }
+    let fd = fs_adopt(raw) else |_| {
+        // # Safety: adoption failed; we still own this descriptor.
+        unsafe { paxpart_close(raw) }
+        eprint("paxpart: target-adopt {quoted(path)}")
+        return 4
+    }
+    defer fs_close(fd) else |_| {}
+    let st = fs_fstat_record(fd) else |_| { eprint("paxpart: target-fstat {quoted(path)}"); return 4 }
+    var bytes = 0
+    var sector = 512
+    if st[0] == 7 {
+        known_whole(st[11]) else |why| {
+            eprint("paxpart: target-{why} {quoted(path)} device={device_number(st[11])}")
+            return 4
+        }
+        // # Safety: raw is still open under fd's ownership; both queries are read-only.
+        bytes = unsafe { paxpart_capacity(raw) }
+        // # Safety: raw is still open under fd's ownership; the probe supplies its own result buffer.
+        sector = unsafe { paxpart_sector(raw) }
+        if bytes < 0 || sector <= 0 { eprint("paxpart: target-geometry {quoted(path)} ioctl failed"); return 4 }
+    } else if st[0] == 0 {
+        bytes = fs_seek(fd, 0, 2) else |_| { eprint("paxpart: target-size {quoted(path)}"); return 4 }
+    } else { return bad_target(path) }
+    if sector != 512 || bytes < 512 || bytes % 512 != 0 {
+        eprint("paxpart: geometry {quoted(path)} capacity_bytes={bytes} logical_sector_bytes={sector}; expected 512-byte logical sectors")
+        return 3
+    }
+    inspect_table(fd, bytes, verb)
+}
+
+fn bad_target(path: str) -> int {
+    eprint("paxpart: target-kind {quoted(path)}; expected a raw image or whole block device")
+    4
+}
