@@ -87,11 +87,11 @@ fn recognize(fd: int, sectors: int, mbr: List[byte]) -> Table ! {invalid, io} {
     for i in 0..4 { if mbr[450 + 16 * i] == 238 as byte { has_protective = true } }
     if has_protective { return read_gpt(fd, sectors, mbr)? }
     if sectors >= 2 {
-        let first = diskio.exact(fd, SECTOR, 8) else |_| { problem("read", "lba=1"); return io }
-        let last = diskio.exact(fd, (sectors - 1) * SECTOR, 8) else |_| {
+        let first = diskio.exact(fd, SECTOR, SECTOR) else |_| { problem("read", "lba=1"); return io }
+        let last = diskio.exact(fd, (sectors - 1) * SECTOR, SECTOR) else |_| {
             problem("read", "lba={sectors - 1}"); return io
         }
-        if diskio.equal(first, "EFI PART".bytes()) || diskio.equal(last, "EFI PART".bytes()) {
+        if diskio.equal(first[0..8], "EFI PART".bytes()) || diskio.equal(last[0..8], "EFI PART".bytes()) {
             problem("gpt-protective-mbr", "lba=0; GPT signature without a protective entry")
             return invalid
         }

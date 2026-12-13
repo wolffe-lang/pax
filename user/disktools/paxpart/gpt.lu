@@ -88,9 +88,10 @@ fn gpt_copy(fd: int, disk_last: int, primary: bool) -> GptCopy ! {invalid, io} {
         problem("gpt-array-range", "{loc} array_lba={array_lba}"); return invalid
     }
     let where_array = "{label} lba={array_lba}"
-    let array = diskio.exact(fd, array_lba * SECTOR, length) else |_| {
+    let data = diskio.exact(fd, array_lba * SECTOR, blocks * SECTOR) else |_| {
         problem("gpt-read", where_array); return io
     }
+    let array = data[0..length]
     let crc = le(h, 88, 4)
     if diskio.crc32(array) != crc { problem("gpt-array-crc", where_array); return invalid }
     let parts = gpt_entries(array, n, first, last, where_array)?
