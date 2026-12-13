@@ -54,7 +54,7 @@ fn inspect_target(path: str, verb: str) -> int {
         eprint("paxpart: target-adopt {quoted(path)}")
         return 4
     }
-    defer if adopted < 0 { close_raw(raw) }
+    defer { if adopted < 0 { close_raw(raw) } }
     defer fs_close(fd) else |_| {}
     let st = fs_fstat_record(fd) else |_| { eprint("paxpart: target-fstat {quoted(path)}"); return 4 }
     var bytes = 0
