@@ -6005,7 +6005,7 @@ pub fn door_publish(user: bool) {
     let c = cur()
     if c >= SLOTS { return }
     let permit = user && field(c, offset_of(Thread, state)) == RUNNING &&
-        field(c, offset_of(Thread, lead)) == c && field(c, offset_of(Thread, threads)) == 1 &&
+        field(c, offset_of(Thread, lead)) == c && field(c, offset_of(Thread, threads)) <= 2 &&
         field(c, offset_of(Thread, owns)) == 1 && field(c, offset_of(Thread, vparent)) == 0 &&
         field(c, offset_of(Thread, tracer)) == 0 && field(c, offset_of(Thread, stopped)) == 0 &&
         field(c, offset_of(Thread, pend)) == 0 && field(c, offset_of(Thread, gpend)) == 0 &&
