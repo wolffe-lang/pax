@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall pickdeaf' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall pickdeaf placework pickwork picksame' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -105,7 +105,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall pickdeaf}
+kinds=${SMP_KINDS:-rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall pickdeaf placework pickwork picksame}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -117,8 +117,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|pickdeaf) ;;
-        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall pickdeaf, not $k" ;; esac
+    case $k in rows|end|nosmp|one|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|pickdeaf|placework|pickwork|picksame) ;;
+        *) die "SMP_KINDS names rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall pickdeaf placework pickwork picksame, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -233,11 +233,16 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "stop-plain: pax.smpdebug:/bin/smpprobe stopplain" "stop-late: pax.smpdebug pax.stoplate=20:/bin/smpprobe stoplate"
         "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace" "owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000:/bin/smpprobe owncall"
         "pickdeaf: pax.cpus=4 pax.smpdebug pax.pickshoot=50:/bin/smpprobe pickdeaf 1099511627776"
-        "pickdeaftcg: pax.cpus=4 pax.smpdebug pax.pickshoot=50:/bin/smpprobe pickdeaf 1073741824")
+        "pickdeaftcg: pax.cpus=4 pax.smpdebug pax.pickshoot=50:/bin/smpprobe pickdeaf 1073741824"
+        "placework: pax.cpus=4 pax.smpdebug pax.pickwork:/bin/smpprobe placework 4096 1048576 1073741824 68719476736"
+        "placeworktcg: pax.cpus=4 pax.smpdebug pax.pickwork:/bin/smpprobe placework 4096 1048576 67108864 1073741824"
+        "pickwork: pax.cpus=4 pax.smpdebug pax.pickwork:/bin/smpprobe pickwork 4096 1048576 1073741824 68719476736"
+        "pickworktcg: pax.cpus=4 pax.smpdebug pax.pickwork:/bin/smpprobe pickwork 4096 1048576 67108864 1073741824"
+        "picksame: pax.cpus=4 pax.smpdebug pax.picksame:/bin/smpprobe picksame 2400 1 2 3")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
-testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|pickdeaf|pickdeaftcg) return 0 ;; esac; return 1; }
+testbuilt() { case $1 in end-nooff|panic|panic2|leave|ledger|rank|memory|memplain|panicbusy|stop-plain|stop-late|execspace|owncall|pickdeaf|pickdeaftcg|placework|placeworktcg|pickwork|pickworktcg|picksame) return 0 ;; esac; return 1; }
 if [ -n "$rows_cap" ]; then # SMP_ROWS_CAP: unset, the list above is used as it stands
     capped=()
     for spec in "${images[@]}"; do capped+=("$(rows_cap_spec "$rows_cap" "$spec")"); done
@@ -496,6 +501,21 @@ for tier in $tiers; do
             pk=pickdeaftcg pkrow=MEM-PICK-ANSWER-TCG
             if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then pk=pickdeaf pkrow=MEM-PICK-ANSWER; fi
             BOOT_ROW=$pkrow BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-pickdeaf.log" "$fw" "$img/$pk.iso" 300 0 --kind pickdeaf --smp 4 --lockled -- -smp 4 -m 512
+        fi
+        # pax#767, part 2 (MEM-PLACE-WORK, MEM-PICK-WORK, MEM-PICK-SAME, each with -TCG): the placement search's work in loop turns
+        # (the test build's `pax.pickwork` counter) and the old walks' oracle (`pax.picksame`), each alone in its boot. KVM:
+        # rungs of 4 KiB to 64 GiB (the red walks are seconds); under emulation 4 KiB to 1 GiB. picksame has one image: its
+        # row is the same under either accelerator, as its calls are small
+        for pk in placework pickwork; do
+            if asked $pk; then
+                case $pk in placework) nm=PLACE ;; *) nm=PICK ;; esac
+                img_k=${pk}tcg rowk=MEM-$nm-WORK-TCG
+                if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then img_k=$pk rowk=MEM-$nm-WORK; fi
+                BOOT_ROW=$rowk BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-$pk.log" "$fw" "$img/$img_k.iso" 300 0 --kind $pk --smp 4 --lockled -- -smp 4 -m 512
+            fi
+        done
+        if asked picksame; then
+            BOOT_ROW=MEM-PICK-SAME BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-picksame.log" "$fw" "$img/picksame.iso" 300 0 --kind picksame --smp 4 --lockled -- -smp 4 -m 512
         fi
         if asked execspace; then
             for n in 1 2 16; do
