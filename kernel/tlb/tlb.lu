@@ -508,7 +508,13 @@ pub fn try_mm(w: u64) -> (bool, u64) {
     let saved = sync.irq_save()
     testwords.door_attempt()
     // # Safety: the live owner's aligned A_MM word, as in lock.
-    let (_old, ok) = unsafe { (w as *u64).atomic_cas(0, percpu.index() + 1, Order.acquire, Order.relaxed) }
+    let (_old, first) = unsafe { (w as *u64).atomic_cas(0, percpu.index() + 1, Order.acquire, Order.relaxed) }
+    var ok = first
+    if !ok {
+        testwords.door_attempt()
+        let (_old2, second) = unsafe { (w as *u64).atomic_cas(0, percpu.index() + 1, Order.acquire, Order.relaxed) }
+        ok = second
+    }
     if !ok {
         sync.irq_restore(saved)
         return (false, 0)
