@@ -3103,6 +3103,7 @@ static void row_memory(void) {
 
 #include "exec-probe.h"
 #include "owncall-probe.h"
+#include "door-probe.h"
 
 /* --- the entry ------------------------------------------------------------------------------ */
 __attribute__((used)) static void smp_main(U *sp) {
@@ -3183,6 +3184,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_stop_kind(1); /* pax#616 */
         } else if (same(mode, "memory")) {
             row_memory(); /* ends with the end (reboot(2) halt) */
+        } else if (same(mode, "door")) {
+            row_door();
         } else if (same(mode, "owncall")) {
             row_owncall();
         } else if (same(mode, "execspace")) {
