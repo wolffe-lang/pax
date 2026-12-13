@@ -3359,6 +3359,65 @@ xo_case('a round missing', 16, XOF(16).replace('SMP-EXITOFF round 63 ', 'SMP-EXI
 xo_case('a round not finished', 4, XOF(4).replace('round 9 done 1', 'round 9 done 0', 1))
 xo_case('no not-asked line at 1', 1, '')
 
+# pax#734 (F3): MEM-EXIT-RACE, the exitoff boot's race rounds (exitoff-runtime.py's race_fixture), each expectation
+# written here rather than taken from the evaluator: the group's end and an exec inside the exit's wait end it in place
+# before its commit (its word, on a page the parent reads after the child is gone, untouched and no wake), an unmap of
+# its word's page first leaves no wake; trunk's shape (the exit commits first) red by name
+XR_OTHERS = {'SMP-ACTIVE', 'LOCK-RANK-CLEAN', 'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID'}
+def xr_case(label, n, body, race, why=None, says=None):
+    passes = XR_OTHERS | ({'MEM-EXIT-RACE'} if race else set()) if n >= 4 else {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}
+    serial = head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+    case('exitoff race: ' + label, serial, ['--kind', 'exitoff', '--smp', str(n), '--lockled'], passes,
+         {'MEM-EXIT-RACE'} if race is False else set(), why=why, says=says)
+for n in (4, 16):
+    xr_case(f'every race ends the exit in place at {n}', n, XOF(n), True,
+            says=r'^PASS MEM-EXIT-RACE .*group: refused 8 of 8.*exec: refused 8 of 8.*unmap: no wake in 8 of 8')
+xr_case('under four processors: not asked', 1, XOF(1), None, says=r'^NOT-ASKED MEM-EXIT-RACE ')
+xr_case('no race not-asked line at 1', 1, XOF(1).replace('SMP-EXITRACE not-asked', 'SMP-EXITRACE skipped', 1), False,
+        why=r'^FAIL MEM-EXIT-RACE .*no `SMP-EXITRACE not-asked` line')
+xr_case('trunk: the exit commits before the group ends', 4, XOF(4, group='committed'), False,
+        why=r'^FAIL MEM-EXIT-RACE .*group: the exit was never ended in place before its commit \(refused in 0 of 8')
+xr_case('trunk: the exit commits before the exec', 16, XOF(16, exec_='committed'), False,
+        why=r'^FAIL MEM-EXIT-RACE .*exec: the exit was never refused \(0 of 8 rounds')
+xr_case('trunk: both', 4, XOF(4, group='committed', exec_='committed'), False,
+        why=r'^FAIL MEM-EXIT-RACE .*group: .*never.*exec: the exit was never refused')
+xr_case('one group round committed', 4, XOF(4, group=['refused'] * 7 + ['committed']), False,
+        why=r'group: the exit ended in place in 7 of 8 rounds, want 8')
+xr_case('exec refused in one round of eight', 4, XOF(4, exec_=['committed'] * 7 + ['refused']), True,
+        says=r'^PASS MEM-EXIT-RACE .*exec: refused 1 of 8, committed 7')
+def xr_sub(body, kind, k, old, new):
+    tag = f'SMP-EXITRACE round {kind} {k} '
+    i = body.index(tag)
+    j = body.index('\n', i)
+    assert old in body[i:j], (kind, k, old)
+    return body[:i] + body[i:j].replace(old, new, 1) + body[j:]
+X4, C4 = XOF(4), XOF(4, exec_='committed')
+for base, kind, k, old, new, label, why in (
+        (X4, 'group', 2, 'wait -110 word 0xce', 'wait -110 word 0x0', 'zeroed without a wake', r'group round 2: not exactly once'),
+        (C4, 'exec', 3, 'second -110', 'second 0', 'a second wake', r'exec round 3: not exactly once'),
+        (C4, 'exec', 3, 'after 0x5105e817', 'after 0x0', 'a second zero', r'exec round 3: not exactly once'),
+        (X4, 'group', 5, 'final 0xd7', 'final 0x0', 'a zero after a refusal', r'group round 5: not exactly once'),
+        (C4, 'exec', 1, 'wait 0 word 0x0', 'wait -11 word 0x0', 'the parent not parked before the exit',
+         r'exec round 1: not exactly once'),
+        (X4, 'group', 0, 'status 0x500', 'status 0x0', "the group's end not seen", r'group round 0: status 0x0, want 0x500'),
+        (X4, 'exec', 6, 'status 0x700', 'status 0x4200', 'the exec failed', r'exec round 6: status 0x4200, want 0x700'),
+        (X4, 'unmap', 4, 'jwait -110', 'jwait 0', 'a wake after the unmap', r'unmap round 4: the waiter returned 0'),
+        (X4, 'unmap', 4, 'unmapped 0', 'unmapped -22', 'the unmap refused', r'unmap round 4: munmap returned -22'),
+        (X4, 'unmap', 7, 'status 0x0', 'status 0xb', 'the group killed by a fault', r'unmap round 7: status 0xb, want 0x0'),
+        (X4, 'group', 1, 'ready 1', 'ready 0', 'a round not started', r'group round 1: did not start')):
+    xr_case(label, 4, xr_sub(base, kind, k, old, new), False, why=why)
+xr_case('an unmap round with a group round\'s tail', 4, xr_sub(X4, 'unmap', 2, 'jwait -110 unmapped 0',
+        'wait -110 word 0xd0 second -110 after 0xd0 final 0xd0'), False, why=r'unmap round 2: the wrong record')
+xr_case('a race round missing', 16, XOF(16).replace('SMP-EXITRACE round exec 7 ', 'SMP-EXITRACE rnd exec 7 ', 1), False,
+        why=r'^FAIL MEM-EXIT-RACE .*rounds 0-7 of each kind once')
+xr_case('the race rounds not done', 4, XOF(4).replace('SMP-EXITRACE done\n', '', 1), False,
+        why=r'^FAIL MEM-EXIT-RACE .*one `done`')
+# a fault in the unmap's child (the exit's word written after its page went): the kernel's kill line reds every row
+case('exitoff race: a kill line in an unmap round', head('exitoff') + SMPDEBUG + block('start', proc(4)) + active_line(4) +
+     X4.replace('SMP-EXITRACE round unmap 3 ', 'user: smpprobe pid 77 killed: SIGSEGV at 0x7000\nSMP-EXITRACE round unmap 3 ', 1) +
+     block('end', proc(4)) + tail(), ['--kind', 'exitoff', '--smp', '4', '--lockled'], {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'},
+     {'MM-EXIT-OFFLOCK', 'MEM-EXIT-CTID', 'MEM-EXIT-RACE'}, why=r'^FAIL MEM-EXIT-RACE .*the kernel said: .*killed: SIGSEGV')
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
