@@ -49,6 +49,10 @@ run)
     leg=${3:-bios}
     case $leg in bios|uefi) ;; *) die 'firmware must be bios or uefi' ;; esac
     need python3
+    if [ -z "${XW_BOOTS:-}" ]; then
+        TMPDIR="$work" python3 -I -B "$D/xw-cut-selftest.py"
+        echo "NOTE XW-cuts $leg: split and unlink image setup passed"
+    fi
     fix=$work/fix
     if [ ! -f "$fix/manifest.json" ]; then
         rm -rf "$fix"
