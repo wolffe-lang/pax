@@ -36,6 +36,27 @@ def collect(fns):
             result[mod+'.'+name]=dict(path=rel,sha256=fingerprint((mod,name)))
     return result
 
+def reaches(fns,start,target):
+    calls=re.compile(r'(?<![\w.])(?:(\w+)\.)?(\w+)\(')
+    seen=set();todo=[start]
+    while todo:
+        k=todo.pop()
+        if k in seen or k not in fns:continue
+        seen.add(k);todo.extend((m[1] or k[0],m[2]) for m in calls.finditer(executable(fns[k][2])))
+    return target in seen
+
+def exit_wait_why(fns):
+    # The thread exit's named panic after 10 s of waits (no locked fallback):
+    # timed by sched's TSC rate measured against the clock (cycles_ns), not
+    # by cycles at a nominal 4 GHz, which is 10 s on no other TSC (a slower
+    # host's, or an emulator's counter). The census strips string literals,
+    # so the panic's text is the kernel's; its call is checked here.
+    code=executable(fns[('sched','mm_exit')][2]);why=[]
+    if 'panic.fail(' not in code:why.append('thread exit wait has no named panic at its bound sched.mm_exit')
+    if not reaches(fns,('sched','mm_exit'),('sched','cycles_ns')) or re.search(r'tsc\(\)\s*\+\s*MM_EXIT_BOUND',code):
+        why.append('thread exit wait bound counts TSC cycles at a nominal rate, not the measured rate sched.mm_exit')
+    return why
+
 def judge(fns,decl):
     found=collect(fns);why=[]
     if not isinstance(decl,dict):return found,['malformed context declarations']
@@ -48,6 +69,7 @@ def judge(fns,decl):
         if d.get('class') not in ('a','b') or not d.get('boundary'):
             why.append('invalid classification '+key)
         if any(d.get(k)!=v for k,v in found[key].items()):why.append('changed effect boundary '+key)
+        if key=='sched.mm_exit':why.extend(exit_wait_why(fns))
         if d.get('class')=='a':
             mod,name=key.split('.')
             code='\n'.join(c for _,c in fns[(mod,name)][2][1:])
@@ -180,6 +202,22 @@ def selftest():
     fs,ds=exit_decl(locked);assert any('thread exit' in w for w in judge(fs,ds)[1]),'a take under the kernel lock'
     late=exit_lines[:9]+(exit_lines[10],exit_lines[9])
     fs,ds=exit_decl(late);assert any('thread exit' in w for w in judge(fs,ds)[1]),'the word kept through retirement'
+    panic_line='if late { panic.fail("sched: an exiting thread waited 10 s for its space\'s mm word, cpu ", percpu.index()) }'
+    def wait_decl(lines,helpers):
+        fs={('sched','mm_exit'):('kernel/sched/sched.lu',1,[(1,'pub fn mm_exit() -> (u64, u64, u64) {')]+
+            [(n+2,'    '+x) for n,x in enumerate(lines)]+[(len(lines)+2,'}')])}
+        for name,body in helpers:fs[('sched',name)]=('kernel/sched/sched.lu',100,[(100,'fn '+name+'(c: u64) -> u64 {'),(101,'    '+body),(102,'}')])
+        ds={k:{**v,'class':'b','boundary':'waits off the kernel lock, no locked fallback'} for k,v in collect(fs).items()}
+        return fs,ds
+    try_line='let (w, saved, h, g, t) = mm_try(cur())'
+    measured=(('mm_exit_late','cycles_ns(tsc() - c) > MM_EXIT_NS'),('cycles_ns','c'))
+    fs,ds=wait_decl(('let t0 = tsc()',try_line,'let late = mm_exit_late(t0)',panic_line),measured);assert not judge(fs,ds)[1]
+    fs,ds=wait_decl(('let until = tsc() + MM_EXIT_BOUND',try_line,'let late = tsc() > until',panic_line),());w=judge(fs,ds)[1]
+    assert len(w)==1 and 'nominal rate' in w[0],'a deadline in cycles at 4 GHz'
+    fs,ds=wait_decl(('let until = tsc() + MM_EXIT_BOUND',try_line,'let late = tsc() > until || cycles_ns(0) > 0',panic_line),measured[1:])
+    assert any('nominal rate' in w for w in judge(fs,ds)[1]),'the measured rate read beside a cycle deadline'
+    fs,ds=wait_decl(('let t0 = tsc()',try_line,'let late = mm_exit_late(t0)','if late { return (MM_EXIT_LAST, 0, 0) }'),measured)
+    assert any('no named panic' in w for w in judge(fs,ds)[1]),'the bound without its panic'
     print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
 
 if __name__=='__main__':
