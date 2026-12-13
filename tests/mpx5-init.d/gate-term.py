@@ -75,13 +75,24 @@ def exercise(binary, label, data, expected):
             rc = proc.wait(timeout=8)
         if rc not in expected:
             raise ValueError(f'{label}: wrong exit {rc}')
+        while select.select([master], [], [], 0)[0]:
+            if os.read(master, 4096).strip(b'\r\n'):
+                raise ValueError(label + ': unexpected terminal echo')
+        after = termios.tcgetattr(slave)
+        if after[3] & (termios.ECHO | termios.ICANON | termios.ISIG) != before[3] & (termios.ECHO | termios.ICANON | termios.ISIG):
+            raise ValueError(label + ': terminal flags not restored on return')
+        # Darwin sets PENDIN when switching back to canonical mode. Make a
+        # real command read to clear that transient state, rather than masking
+        # any flags. Both the echo and the complete saved mode must return.
+        os.write(master, b'next\r')
+        if not select.select([slave], [], [], 2)[0] or os.read(slave, 64) != b'next\n':
+            raise ValueError(label + ': next command not read normally')
+        if not select.select([master], [], [], 2)[0] or os.read(master, 64).rstrip(b'\r\n') != b'next':
+            raise ValueError(label + ': command echo did not resume')
         after = termios.tcgetattr(slave)
         if after != before:
             fields = [(i, a, b) for i, (a, b) in enumerate(zip(before, after)) if a != b]
             raise ValueError(f'{label}: terminal not restored: {fields!r}')
-        while select.select([master], [], [], 0)[0]:
-            if os.read(master, 4096).strip(b'\r\n'):
-                raise ValueError(label + ': unexpected terminal echo')
         print('PASS terminal-' + label, flush=True)
     finally:
         os.close(master)
