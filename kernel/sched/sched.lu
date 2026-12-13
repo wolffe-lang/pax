@@ -295,6 +295,7 @@ extern "c" fn pax_switch()
 extern "c" fn pax_wrmsr(msr: u64, v: u64)
 extern "c" fn pax_rdtsc() -> u64 // px88: boot/fpu.S's RDTSC
 
+extern "c" let pax_door_slots: *u64
 extern "c" let pax_threads: *u64
 extern "c" let pax_threads_end: *u8
 extern "c" let pax_sched_state: *u64
@@ -529,9 +530,9 @@ const A_BORN: u64 = 6094
 // its page tables and the vm words of every area whose calls use that space are written holding it
 const A_MM: u64 = 6095
 // px166 (stage 3a, unit 2, amendment 13): the reservation of that word's next memory call entry, word 6096: the
-// reserving thread's (tid << 12) | (slot + 1), 0 for none. `mm_try` alone reads and writes it, under the kernel lock;
-// every other take ignores it
+// reserving thread's (tid << 12) | (slot + 1), 0 for none. only a locked entry changes it. The door tests it twice.
 const A_MMNEXT: u64 = 6096
+const A_MMWANT: u64 = 6097 // one blocking taker (the kernel lock holder)
 const MMNEXT_SLOT: u64 = 4095 // its low twelve bits: the slot + 1 (SLOTS is 1024)
 // `mm_take`'s saved RFLAGS for a nested take (no RFLAGS has every bit set)
 const MM_NESTED: u64 = 0xffffffffffffffff
@@ -1241,6 +1242,7 @@ fn run_next() -> u64 {
     let real_from = from != percpu.IDLE_SLOT
     point(0, from) // px131: the scheduler chooses
     if real_from {
+        door_revoke(from)
         put_slot_word(from, W_CPU, 0)
         tell_if_last(from) // pax#616
         // px166: a DEAD slot the departure rule may have put off (its own,
@@ -1573,6 +1575,7 @@ fn first_frame(s: u64, rip: u64, entry: u64, arg: u64) {
 }
 
 fn clear(s: u64) {
+    door_revoke(s)
     trace_state.clear(s)
     put_field(s, offset_of(Thread, frame), 0)
     put_field(s, offset_of(Thread, state), FREE)
@@ -1799,7 +1802,7 @@ pub fn mm_take(s: u64) -> (u64, u64) {
     if tlb.holds(w) {
         return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
     }
-    (w, tlb.lock(w))
+    (w, locked_mm(w))
 }
 
 /// px166 (stage 3a, unit 2, amendment 13): whether the reservation `r`
@@ -1831,12 +1834,10 @@ fn mm_next_live(r: u64, s: u64) -> bool {
 /// thread (slot t - 1, on processor h - 1, whose give count read g): this
 /// entry defers to it. A busy word with no live reservation is reserved for
 /// this thread (amendment 13: the waiter names itself, so the sibling that
-/// just gave it yields its next entry); a stale reservation is cleared. No
-/// processor takes an mm word while this one holds the kernel lock, so a
-/// holder seen at two looks with its count read between them has not given
-/// the word back before that read (kernel/tlb's `unlock` counts after its
-/// release store), and a word that reads free stays free until the take
-/// here. `last` (the entry's rounds spent): the word taken whatever the
+/// just gave it yields its next entry); a stale reservation is cleared. A
+/// door may now acquire in between: a repeated owner is still a valid
+/// give-count witness (a give since our sample already ends the wait).
+/// A take racing the final observation sees our intent or finishes first. `last` (the entry's rounds spent): the word taken whatever the
 /// reservation, waiting under the lock if it is busy, as `mm_take` waits.
 fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
     if !klock.held_here() {
@@ -1856,11 +1857,11 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
     // # Safety: the cast only; the reservation's word, inside the area's PROC_AREA bytes (A_MMNEXT < 6144).
     let na = unsafe { (own_area(o) + A_MMNEXT * 8) as *u64 }
     let me = (field(s, offset_of(Thread, pid)) << 12) | (s + 1)
-    // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
-    var r = unsafe { na.read_volatile() }
+    // # Safety: the area is mapped and only the kernel lock holder writes this reservation.
+    var r = unsafe { na.atomic_load(Order.acquire) }
     if r != 0 && r != me && !mm_next_live(r, s) {
         // # Safety: as above.
-        unsafe { na.write_volatile(0) }
+        unsafe { na.atomic_store(0, Order.release) }
         r = 0
     }
     if !last {
@@ -1870,7 +1871,7 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
             if tlb.held_by(w) == h {
                 if r == 0 {
                     // # Safety: as above.
-                    unsafe { na.write_volatile(me) }
+                    unsafe { na.atomic_store(me, Order.release) }
                 }
                 return (w, 0, h, g, 0)
             }
@@ -1883,9 +1884,9 @@ fn mm_try_at(s: u64, last: bool) -> (u64, u64, u64, u64, u64) {
     }
     if r == me {
         // # Safety: as above.
-        unsafe { na.write_volatile(0) }
+        unsafe { na.atomic_store(0, Order.release) }
     }
-    (w, tlb.lock(w), 0, 0, 0)
+    (w, locked_mm(w), 0, 0, 0)
 }
 
 /// px166 (stage 3a, unit 2, amendments 11-13): `mm_try_at` for a memory
@@ -1959,7 +1960,7 @@ pub fn mm_take_end(s: u64) -> (u64, u64) {
     if tlb.holds(w) {
         return (w, MM_NESTED)
     }
-    (w, tlb.lock(w))
+    (w, locked_mm(w))
 }
 
 /// px166 (stage 3a, unit 2): the running thread's word for a copy to or
@@ -3193,7 +3194,9 @@ pub fn clone_current(f: u64, usp: u64, cr3: u64) -> u64 {
     unsafe { ((to + A_MM * 8) as *u64).write_volatile(0) }
     // amendment 13: and no reservation of it, which the copy may have carried for one of the caller's threads
     // # Safety: as above; A_MMNEXT < 6144.
-    unsafe { ((to + A_MMNEXT * 8) as *u64).write_volatile(0) }
+    unsafe { ((to + A_MMNEXT * 8) as *u64).atomic_store(0, Order.release) }
+    // # Safety: the unpublished child does not inherit a pending take.
+    unsafe { ((to + A_MMWANT * 8) as *u64).atomic_store(0, Order.release) }
     // px88: a child's usage starts at zero (fork(2)), its own and its
     // children's.
     i = 0
@@ -4366,6 +4369,7 @@ fn interrupt(t: u64) {
 /// `signal.on_return` delivers, parks or ends; `run_next` parks a thread of
 /// a stopped process; `kick` switches a thread ended in place off).
 fn reach(t: u64) {
+    door_revoke(t)
     let k = slot_word(t, W_CPU)
     if k != 0 && k != percpu.index() + 1 {
         smp.resched(k - 1)
@@ -5301,15 +5305,26 @@ fn tsc() -> u64 {
 /// Word `i` of the usage words of the process area at `a`.
 fn ru_get(a: u64, i: u64) -> u64 {
     // # Safety: `a` is a process area (PROC_AREA bytes, 6144 words); A_RU + i < A_RU + RU_WORDS = 6094.
-    unsafe { ((a + (A_RU + i) * 8) as *u64).read_volatile() }
+    unsafe { ((a + (A_RU + i) * 8) as *u64).atomic_load(Order.acquire) }
 }
 
 fn ru_put(a: u64, i: u64, v: u64) {
     // # Safety: as `ru_get`.
-    unsafe { ((a + (A_RU + i) * 8) as *u64).write_volatile(v) }
+    unsafe { ((a + (A_RU + i) * 8) as *u64).atomic_store(v, Order.release) }
 }
 
 fn ru_add(a: u64, i: u64, d: u64) {
+    if i == RU_SYS {
+        // # Safety: RU_SYS is naturally aligned. An ended exec sibling can
+        // charge its last slice while the new leader runs a file call.
+        let p = unsafe { (a + (A_RU + RU_SYS) * 8) as *u64 }
+        var old = ru_get(a, i)
+        while true {
+            let (v, ok) = unsafe { p.atomic_cas(old, old + d, Order.release, Order.relaxed) }
+            if ok { return }
+            old = v
+        }
+    }
     ru_put(a, i, ru_get(a, i) + d)
 }
 
@@ -5856,6 +5871,7 @@ pub fn trace_exec_tid() {
 }
 
 pub fn trace_bind(s: u64, seized: bool, options: u64) {
+    door_revoke(s)
     put_field(s, offset_of(Thread, tracer), self_tid())
     trace_state.set_options(s, options)
     trace_state.set_mode(s, 0)
@@ -5967,4 +5983,96 @@ fn trace_exit_thread(s: u64) {
     trace_release_owned(field(s, offset_of(Thread, pid)))
     if s == l { put_field(s, offset_of(Thread, gone), 1) }
     if field(l, offset_of(Thread, threads)) > 0 { put_field(l, offset_of(Thread, threads), field(l, offset_of(Thread, threads)) - 1) }
+}
+
+// The grant lives in permanent slot storage, not the movable process
+// area. Only the last locked return publishes a positive value. A sole
+// running leader cannot acquire a sibling or replace its space except
+// through its own next locked call. A remote event can only revoke.
+fn door_slot(c: u64) -> *u64 {
+    // # Safety: the caller proved c < SLOTS. One aligned word per slot.
+    unsafe { (pax_door_slots as u64 + c * 8) as *u64 }
+}
+
+fn door_revoke(c: u64) {
+    if c < SLOTS {
+        // # Safety: permanent storage, all accesses atomic.
+        unsafe { door_slot(c).atomic_store(0, Order.release) }
+    }
+}
+
+pub fn door_publish(user: bool) {
+    let c = cur()
+    if c >= SLOTS { return }
+    let permit = user && field(c, offset_of(Thread, state)) == RUNNING &&
+        field(c, offset_of(Thread, lead)) == c && field(c, offset_of(Thread, threads)) == 1 &&
+        field(c, offset_of(Thread, owns)) == 1 && field(c, offset_of(Thread, vparent)) == 0 &&
+        field(c, offset_of(Thread, tracer)) == 0 && field(c, offset_of(Thread, stopped)) == 0 &&
+        field(c, offset_of(Thread, pend)) == 0 && field(c, offset_of(Thread, gpend)) == 0 &&
+        field(c, offset_of(Thread, rst)) == W_NONE && trace_state.inject_sig(c) == 0 &&
+        trace_state.initial(c) == 0 && trace_state.control(c) == 0 && trace_state.pend_sig(c) == 0 &&
+        trace_state.exit_pending(c) == 0 && trace_state.phase(c) == 0 && has_area(c) &&
+        field(c, offset_of(Thread, cr3)) == paging.live() && slot_word(c, W_CPU) == percpu.index() + 1
+    // # Safety: as door_revoke, still under the kernel lock.
+    unsafe { door_slot(c).atomic_store(if permit { 1 } else { 0 }, Order.release) }
+}
+
+pub fn door_ready() -> bool {
+    let c = cur()
+    // # Safety: as door_revoke. Never read a movable area until this succeeds.
+    c < SLOTS && unsafe { door_slot(c).atomic_load(Order.acquire) } == 1
+}
+
+// There is only one locked waiter. While it is taking this word, do
+// not let its running owner win repeatedly through the door.
+fn locked_mm(w: u64) -> u64 {
+    // # Safety: A_MMWANT belongs to the mapped owner of w. No handoff
+    // until the blocking acquire has completed and intent is cleared.
+    let intent = unsafe { (w + (A_MMWANT - A_MM) * 8) as *u64 }
+    unsafe { intent.atomic_store(1, Order.release) }
+    let saved = tlb.lock(w)
+    unsafe { intent.atomic_store(0, Order.release) }
+    saved
+}
+
+fn door_reserved(a: u64) -> bool {
+    // # Safety: the running sole owner pins its own area. Atomic even
+    // against the locked waiter observing an already running call.
+    unsafe { ((a + A_MMNEXT * 8) as *u64).atomic_load(Order.acquire) != 0 ||
+        ((a + A_MMWANT * 8) as *u64).atomic_load(Order.acquire) != 0 }
+}
+
+pub fn mm_try_door() -> (u64, u64) {
+    if !door_ready() { return (0, 0) }
+    let a = own_area(cur())
+    if door_reserved(a) { return (0, 0) }
+    let w = a + A_MM * 8
+    let (ok, saved) = tlb.try_mm(w)
+    if !ok { return (0, 0) }
+    testwords.door_mm(w, paging.live())
+    if door_reserved(a) || !door_ready() {
+        mm_give(w, saved)
+        return (0, 0)
+    }
+    (w, saved)
+}
+
+pub fn require_door_mm(root: u64) {
+    if paging.live() != root || !tlb.holds(own_area(cur()) + A_MM * 8) {
+        panic.fail("sched: file copy without the live space word, cpu ", percpu.index())
+    }
+}
+
+pub fn door_clock() -> u64 { tsc() }
+
+/// No switch inside this bracket: sysin need not follow the thread.
+/// sys and orig are the running thread's; only the area sum is shared.
+pub fn door_charge(nr: u64, start: u64) {
+    let c = cur()
+    trace_set_orig(c, nr)
+    let now = tsc()
+    if now > start {
+        put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + (now - start))
+        ru_add(own_area(c), RU_SYS, now - start)
+    }
 }
