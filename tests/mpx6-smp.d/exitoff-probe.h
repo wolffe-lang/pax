@@ -230,6 +230,27 @@ static void xr_rounds(void) {
         for (int kind = XR_GROUP; kind <= XR_UNMAP; kind++) xr_round(kind, k);
     say("SMP-EXITRACE done");
 }
+/* A test kernel makes no brk hold until CPU 0's tick has timed the TSC against its clock, a second or more after boot
+   (`klock-ledger hz` in /proc/pax-klock from then on, written in the same tick as the hold's rate); under KVM the
+   probe reaches its first round before that. Wait for it, 10 s at most, and say so: the rows need the line. */
+static void xo_hold_live(void) {
+    struct ln l;
+    U t0 = rdtsc(), end = t0 + cycles_of_ms(10000), hz = 0, c1 = cycles_of_ms(1);
+    for (;;) {
+        if (readfile("/proc/pax-klock", klock_buf, sizeof klock_buf) > 0) {
+            int ok = 1;
+            const char *r = ex_find(klock_buf, "klock-ledger hz ");
+            U v = ex_field(r, "klock-ledger hz ", &ok);
+            if (r && ok && v) { hz = v; break; }
+        }
+        if (rdtsc() > end) break;
+        nap(50000000);
+    }
+    l.n = 0; ls(&l, "SMP-EXITOFF hold-live ");
+    if (hz) { ls(&l, "hz "); ld(&l, hz); } else ls(&l, "none");
+    ls(&l, " waited-ms "); ld(&l, c1 ? (rdtsc() - t0) / c1 : 0);
+    le(&l);
+}
 static void row_exitoff(void) {
     struct ln l;
     XO = shared_page();
@@ -239,6 +260,7 @@ static void row_exitoff(void) {
         l.n = 0; ls(&l, "SMP-EXITRACE not-asked cpus "); ld(&l, started_cpus); le(&l);
         return;
     }
+    xo_hold_live();
     l.n = 0; ls(&l, "SMP-EXITOFF begin rounds "); ld(&l, XO_ROUNDS); le(&l);
     for (int k = 0; k < XO_ROUNDS; k++) xo_round(k);
     say("SMP-EXITOFF done");
