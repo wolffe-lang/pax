@@ -60,7 +60,7 @@ midcall_boot() {
         return 0
     fi
     MIDCALL_RETRIED=$((MIDCALL_RETRIED + 1))
-    sed 's/^FAIL MM-MIDCALL-OFFLOCK /RETRIED-RED MM-MIDCALL-OFFLOCK /' "$out"
+    rm -f "$out"; pct1=
     retry_log=${log%.log}.retry.log
     retry_out=$retry_log.rows.txt
     [ ! -e "$retry_log" ] && [ ! -e "$retry_out" ] || die "midcall retry: $retry_log exists; the first boot's logs are never overwritten"
