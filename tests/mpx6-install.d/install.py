@@ -31,6 +31,7 @@ full_tree=len(sys.argv)>6 and sys.argv[6]=='full'
 assert games in ['yes','no'] and name in ['vdb','vdc']
 work.mkdir(parents=True,exist_ok=True)
 source=work/'source'; source.mkdir()
+part=os.environ.get('PAX_INSTALL_PART_SOURCE')
 dt=lane/'build/disktools';full=lane/'build/full'
 kernel=Path((dt/(os.environ.get('PAX_INSTALL_TIER','native')+'.elf.path')).read_text().strip())
 cache=Path(os.environ.get('PAX_CACHE',repo/'.pax-cache'))
@@ -63,6 +64,8 @@ for n,p in programs.items():
     if n != 'pxg' and p.read_bytes()[:4]==b'\x7fELF':run(['strip','-o',source/'bin'/n,p])
     else:shutil.copyfile(p,source/'bin'/n)
     (source/'bin'/n).chmod(0o755)
+if part and Path(part).is_file():
+    shutil.copy2(part, source/'bin/paxpart')
 if full_tree:
     shutil.copytree(full/'std/std',source/'usr/share/wolf/std')
     shutil.copytree(repo/'user/lupin',source/'usr/share/lupin')
@@ -149,11 +152,18 @@ if used:
                       'while IFS= read -r line; do\n    case $line in\n        "confirmation "*) tok=${line#confirmation } ;;\n    esac\ndone < /tmp/plan.txt\n'
                       'echo "TOKEN $tok"\n'
                       f'/bin/pax-install --install{flag} {common} --confirm "$tok"\necho INSTALL-EXIT-$?\n')
+if part:
+    def part_command(device):
+        return run([sys.executable, '-I', repo/'tests/distribution-part', 'command', device]).stdout.decode()
+    with script.open('a') as f:f.write(part_command('/dev/'+name))
+    (work/'part-command').write_text(part_command('/dev/vda'))
 (work/'run').write_text('/bin/sh /install.sh\n')
 args=['/tmp/:1777','/bin/sh='+str(source/'bin/sh')+':755','/bin/pax-install='+str(source/'bin/pax-install')+':755',
       '/etc/pax-run='+str(work/'run')+':644','/install.sh='+str(script)+':644','/etc/pax-install-targets='+str(work/'allow-list')+':644']
 # Formatters execute from the rescue environment, not the target.
 for n in ['paxgpt','paxfat','paxext2','limine']+(['paxext2.real'] if fault=='invalid-manifest' else []):args.append('/bin/'+n+'='+str(source/'bin'/n)+':755')
+if (source/'bin/paxpart').is_file():
+    args.append('/bin/paxpart='+str(source/'bin/paxpart')+f':{(source/"bin/paxpart").stat().st_mode & 0o7777:o}')
 for base,prefix in [(source,'/source'),(payload,'/payload')]:
     for p in [base,*sorted(base.rglob('*'))]:
         rel=prefix+('/'+p.relative_to(base).as_posix() if p!=base else '')

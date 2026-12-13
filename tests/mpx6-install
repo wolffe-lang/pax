@@ -6,6 +6,7 @@
 # tools/mkimage tools/e2tree tools/e2fs tools/disktools tools/mkaspen tools/mkscent
 # tools/fetch-std tools/mkyew tools/mkas tools/mksu tools/mkplay tools/mkzone tools/mklupin tools/used-disk
 # tools/mkauth tools/mkinit tools/mkpaxboot
+# tests/distribution-part uses the distribution-root placements for the paxpart rows.
 # user/install user/pax-boot user/shrc user/fstab-root kernel/kmain_console.lu
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
@@ -170,6 +171,16 @@ python3 -I "$D/inventory.py" "$PAX_ROOT" "$work/inventory" "$inputs/build/instal
 rm -rf "$work/asuser" "$work/asuser-su"
 "$PAX_ROOT/tools/mksu" "$work/asuser-su" > "$work/asuser-su.log"
 python3 -I "$D/asuser.py" "$PAX_ROOT" "$work/asuser" "$inputs/build/install-gate/bin" "$inputs/build/full" "$work/asuser-su" "$(cat "$inputs/build/disktools/$first.elf.path")"
+# Replay the production placements with the built reader. Missing in the
+# archive means missing in both boots, not a setup error (or a fallback copy).
+part_source=$work/part-payload/paxpart
+mkdir -p "${part_source%/*}"
+rm -f "$part_source"
+python3 -I "$PAX_ROOT/tests/distribution-part" stage "$inputs/build/disktools/bin/paxpart" "$part_source"
+part_failed=0
+part_row() {
+    python3 -I "$PAX_ROOT/tests/distribution-part" "$@" || part_failed=1
+}
 # Both decisions and a different target name are unconditional smoke rows.
 # px162: `no` onto vdb is ext2, named (--ext2-preview, the token every earlier
 # installer took: the root-nvme and upgrade rows stay on it); `yes` onto vdc is
@@ -181,10 +192,16 @@ for game in no yes; do
     target=vdb; [ "$game" != yes ] || target=vdc
     profile=ext2; [ "$game" != yes ] || profile=ext3
     casework=$work/$game
-    PAX_INSTALL_PROFILE=$profile python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" "$game" "$target"
+    part=
+    [ "$game" != no ] || part=$part_source
+    PAX_INSTALL_PART_SOURCE=$part PAX_INSTALL_PROFILE=$profile python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" "$game" "$target"
     python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" "$game" "$target"
     python3 -I "$D/gap.py" "$casework" "$inputs/build/disktools/limine/limine"
     python3 -I "$D/session.py" "$casework" bios "$casework/log-last.img"
+    if [ -n "$part" ]; then
+        part_row image "$casework/install.serial" "$first/bios smoke"
+        part_row installed "$casework/session-bios.serial" "$first/bios smoke"
+    fi
     [ "$profile" != ext3 ] || python3 -I "$D/powercut.py" "$casework" bios "$casework/log-last.img" --flushcut
 done
 # px78: the running root refused when the allow-list names it, on NVMe.
@@ -212,11 +229,15 @@ if [ "$rows" = full ]; then
     for t in $tiers; do
         for fw in bios uefi; do
             casework=$work/full-$t-$fw
-            PAX_INSTALL_GUIDED=1 PAX_INSTALL_TIER=$t PAX_INSTALL_FIRMWARE=$fw python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" yes vdc full
+            PAX_INSTALL_PART_SOURCE=$part_source PAX_INSTALL_GUIDED=1 PAX_INSTALL_TIER=$t PAX_INSTALL_FIRMWARE=$fw python3 -I "$D/install.py" "$PAX_ROOT" "$inputs" "$casework" yes vdc full
             python3 -I "$D/verify.py" "$PAX_ROOT" "$casework" yes vdc
             python3 -I "$D/gap.py" "$casework" "$inputs/build/disktools/limine/limine"
+            part_row image "$casework/install.serial" "$t/$fw"
             for boot in bios uefi; do
                 python3 -I "$D/session.py" "$casework" "$boot" "$casework/log-last.img"
+                if [ "$boot" = "$fw" ]; then
+                    part_row installed "$casework/session-$boot.serial" "$t/$fw"
+                fi
                 python3 -I "$D/powercut.py" "$casework" "$boot" "$casework/log-last.img"
             done
         done
@@ -233,4 +254,5 @@ case ${PAX_INSTALL_BIG_ROWS:-none} in
         fi ;;
     *) die 'PAX_INSTALL_BIG_ROWS takes none, 500gb or all' ;;
 esac
+[ "$part_failed" -eq 0 ] || exit 1
 say 'mpx6-install: PASS; 0 SKIP (px88: the two peak RSS lines read getrusage, I-peak)'

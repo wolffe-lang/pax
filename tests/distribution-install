@@ -6,6 +6,10 @@ set -euo pipefail
 [ $# -eq 1 ] || die 'usage: distribution-install IMAGE_DIRECTORY'
 out=$(realpath "$1")
 head=$(cat "$out/commit")
+part_failed=0
+part() { python3 -I "$PAX_ROOT/tests/distribution-part" "$@"; }
+part_row() { part "$@" || part_failed=1; }
+part_row archive "$out"
 disk=$out/installed.img
 [ ! -e "$disk" ] || die 'installed.img already exists; use a fresh image directory'
 truncate -s 1073741824 "$disk"
@@ -14,12 +18,15 @@ blank=$(sha256_of "$disk")
 # allow-list; the live ISO has no stick's /pax/install-targets, so the
 # session names its one target by the serial QEMU gives it (a virtio disk
 # shows no model), as tests/mpx6-install.d/install.py does.
-cat > "$out/install.keys" <<'KEYS'
+{
+cat <<'KEYS'
 printf 'model= serial=PX90-TARGET\n' > /tmp/install-targets
 pax-install --install --target vda --seed px82-image --user pax --games yes --allow-list /tmp/install-targets --confirm 'ERASE /dev/vda 254:0-seq1 1073741824 px82-image ext3'
 echo PX82-INSTALL=$?
-exit 0
 KEYS
+part command /dev/vda
+printf 'exit 0\n'
+} > "$out/install.keys"
 "$PAX_ROOT/tools/qemu-halt" --firmware bios --serial "$out/install.serial.log" --timeout 1800 \
     --qemu -m --qemu 4096M --elf "$out/kernel/kmain_console.elf" --drive "$disk;serial=PX90-TARGET" \
     --type "$out/install.keys" --prompt '$ ' --marker 'halt|PANIC .*' \
@@ -32,6 +39,7 @@ if [ "$(sha256_of "$disk")" = "$blank" ]; then
     die "target image unchanged (zero effective writes); installer exited $status"
 fi
 [ "$status" = 0 ] || { tail -70 "$out/install.norm"; die "live ISO installer exited $status after target writes"; }
+part_row image "$out/install.serial.log" "release/bios"
 python3 -I - "$disk" "$out/installed-root.img" <<'PY'
 from pathlib import Path
 import struct,sys
@@ -62,11 +70,12 @@ for firmware in bios uefi; do
     # TEST-ONLY public anchor is typed into this test session, never shipped in the image.
     # Each firmware uses its own synthetic directory on the already installed ext3 root.
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-rows.py" --commands ext3 --instance "$firmware" > "$out/installed-$firmware.keys"
-    printf 'pax-release\nls /home/pax/Games\nexit 0\n' >> "$out/installed-$firmware.keys"
+    { part command /dev/vda; printf 'pax-release\nls /home/pax/Games\nexit 0\n'; } >> "$out/installed-$firmware.keys"
     "$PAX_ROOT/tools/qemu-halt" --boot-disk --firmware "$firmware" --serial "$out/installed-$firmware.serial.log" \
         --timeout 300 --qemu -m --qemu 2048M --elf "$out/kernel/kmain_console.elf" \
         --type "$out/installed-$firmware.keys" --prompt '$ ' --marker 'halt|PANIC .*' \
         "$disk" > "$out/installed-$firmware.halt.log" 2>&1
+    part_row installed "$out/installed-$firmware.serial.log" "release/$firmware"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/pxg-rows.py" "$out/installed-$firmware.serial.log" "$out/pax-release" --profile ext3 --instance "$firmware"
     python3 -I - "$out/installed-$firmware.serial.log" "$out/pax-release" <<'PY'
 from pathlib import Path
@@ -79,3 +88,4 @@ assert b'PAX: init /bin/env ended with status 0; nothing left to run' in text
 print('I3 PASS live ISO installed, target-alone boot and release identity:',sys.argv[1])
 PY
 done
+exit "$part_failed"
