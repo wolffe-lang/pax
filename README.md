@@ -279,6 +279,21 @@ root at a fixed fixture clock; it is typed into test sessions, never shipped. Th
 successful initialization and state verification in a fresh synthetic directory on default ext3, and named
 ext2/live-root refusals without state creation on those refused roots.
 
+The installer gate also bootstraps the packed production anchor in disposable trust state. A separate local
+repository with test-only keys rehearses the first rotation: version 2 needs both 2-of-3 thresholds, and either
+one alone must be refused without advancing the trusted state. The accepted rotation must also authenticate the
+replacement timestamp, snapshot and targets. This is not a production rotation.
+
+To qualify the first production rotation, use an image carrying version 1, check the installed anchor against
+`user/paxage-root.pin` and paxage's published fingerprint, and use `/bin/pxg bootstrap --repo
+https://pkg.lupp.us/pax/ --root /usr/share/paxage/pax.root.json --state STATE` with a fresh private `STATE`
+while version 1 is valid. Record the selected version 1 and keep that state. After version 2 is published, run
+`/bin/pxg update --repo https://pkg.lupp.us/pax/ --state STATE` with the image's TLS roots and the real clock.
+Require `update ok`, root version 2 in the generation selected by `STATE/current`, and the exact version 2
+bytes checked against the independently reviewed rotation fingerprint. Repeat the update and check that the
+trusted root stays version 2 and the image's anchor is unchanged. A missing version 2, failed update or stale
+metadata is not a pass. Do not replace the pinned file, reset the state or change the clock to make the test pass.
+
 Every program is built from its own tree, static, and pinned by commit or by digest (`user/*.pin`); `tools/mk*` builds
 each. `tools/mkdistribution VERIFIED_BASE.cpio BUILT_INPUTS NEW_OUT` assembles both image variants at one clean
 commit: it rebuilds the kernel and the installer and verifies the supplied program outputs. The dev compiler is
