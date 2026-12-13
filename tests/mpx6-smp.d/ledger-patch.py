@@ -154,11 +154,14 @@ def check_patch(root):
         for r in removed:
             m = next((i for i, a in enumerate(added) if i not in paired and
                       (a.replace(' || e == PAXKLOCK', '').replace(' || e == PAXFRAMES', '') == r and a != r
-                       or bump(r, a))), None)
+                       or bump(r, a) or a == r.replace('fn place(', 'fn place_walk('))), None)
             if m is None:
                 why.append(f'{f}: a removed line not given back: {r.strip()[:80]!r}')
             else:
                 paired.add(m)
+        k = next((j for j in range(len(added) - len(ORACLE_LINES) + 1) if [x.rstrip() for x in added[j:j + len(ORACLE_LINES)]] == ORACLE_LINES), None)
+        if k is not None:
+            paired |= set(range(k, k + len(ORACLE_LINES)))
         for i, a in enumerate(added):
             if i in paired:
                 continue
@@ -349,6 +352,117 @@ def make(td, base, hooked, kernel=None):
     (root / 'tests/mpx6-smp.d').mkdir(parents=True, exist_ok=True)
     (root / 'tests/mpx6-smp.d/ledger.patch').write_text(patch)
     return root
+
+
+ORACLE_TEXT = '''// pax#767 (the test build alone): the page walks as part 1 left them, pure (no cursor write, no `tlb.answer()`), beside the
+// walks that bound them: `same_expect` is what `place` answered before it was bounded, `testwords.same_check` compares
+fn same_aligned(a: u64) -> bool {
+    var i: u64 = 0
+    while i < RESV {
+        let lo = get(a, A_RESV + i * 2)
+        if lo != 0 && (lo % PAGE != 0 || hi_of(a, i) % PAGE != 0) {
+            return false
+        }
+        i += 1
+    }
+    var r: u64 = 0
+    while r < get(a, A_MAPS_TOP) {
+        let lo = mw(a, r, M_LO)
+        if lo != 0 && (lo % PAGE != 0 || mw(a, r, M_HI) % PAGE != 0) {
+            return false
+        }
+        r += 1
+    }
+    true
+}
+
+fn same_pick(a: u64, pml4: u64, n: u64) -> u64 {
+    var top = get(a, A_MMAP)
+    if top == 0 {
+        top = MMAP_TOP
+    }
+    while top >= LOW + n {
+        let lo = top - n
+        var pg = top
+        var clash: u64 = 0
+        while pg > lo && clash == 0 {
+            pg -= PAGE
+            if mapped(pml4, pg) != 0 {
+                clash = pg + 1
+            } else {
+                let rl = reserved_from(a, pg)
+                if rl != 0 {
+                    clash = rl + 1
+                } else {
+                    let r = map_at(a, pg)
+                    if r != MAPS {
+                        clash = mw(a, r, M_LO) + 1
+                    }
+                }
+            }
+        }
+        if clash == 0 {
+            return lo
+        }
+        top = clash - 1
+    }
+    0
+}
+
+fn same_expect(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
+    if !testwords.same_on() {
+        return 1
+    }
+    if !same_aligned(a) {
+        return 5
+    }
+    if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
+        if addr % PAGE != 0 {
+            return NEG_EINVAL
+        }
+        if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
+            return NEG_ENOMEM
+        }
+        var pg = addr
+        var over = false
+        while pg < addr + n {
+            if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
+                return NEG_EEXIST
+            }
+            if !over && mapped(pml4, pg) != 0 {
+                over = true
+            }
+            pg += PAGE
+        }
+        if over != (paging.next_leaf(pml4, addr, addr + n) < addr + n) {
+            return 3
+        }
+        if !splits_ok(a, addr, addr + n, extra) {
+            return NEG_ENOMEM
+        }
+        return addr
+    }
+    if free_records(a) < extra {
+        return NEG_ENOMEM
+    }
+    let va = same_pick(a, pml4, n)
+    if va == 0 {
+        return NEG_ENOMEM
+    }
+    va
+}
+
+fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
+    let exp = same_expect(a, pml4, addr, n, flags, extra)
+    testwords.search_begin()
+    let r = place_walk(a, pml4, addr, n, flags, extra)
+    testwords.search_end(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0, n, r)
+    testwords.same_check(exp, r, flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0)
+    r
+}
+
+'''
+ORACLE_LINES = [l.rstrip() for l in ORACLE_TEXT.splitlines()]
 
 
 def selftest():
@@ -587,6 +701,23 @@ def selftest():
         run('the shootdown takes a word: red', AB, {**AH, 'kernel/interrupts/interrupts.lu': AH[
             'kernel/interrupts/interrupts.lu'].replace('    return 0\n', '    tlb.lock(sync.shoot())\n    return 0\n')},
             False, True, says=r"not of the ledger's forms")
+        # pax#767 part 2: the placement search's counter and the old walk's oracle: one hook per loop turn, and the oracle's
+        # block exact (a contiguous run of the added lines)
+        VB = {**BASE, 'kernel/vm/vm.lu': 'use paging\n\nfn reserved_from(a: u64) -> u64 {\n    while i < RESV {\n        i += 1\n    }\n    0\n}\n\n'
+                                          'fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {\n    walk()\n}\n\n'
+                                          '/// `mmap(addr, len, prot, flags, fd, off)` of anonymous memory\nfn mmap() {\n}\n'}
+        VH = VB['kernel/vm/vm.lu'].replace('use paging\n', 'use paging\nuse testwords\n').replace(
+            '    while i < RESV {\n', '    while i < RESV {\n        testwords.turn()\n').replace('fn place(', 'fn place_walk(').replace(
+            '/// `mmap(addr', ORACLE_TEXT + '/// `mmap(addr')
+        run('the counter and the oracle block in vm: green', VB, {**HOOKED, 'kernel/vm/vm.lu': VH}, True, True)
+        run('the counter hook with an argument: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace('testwords.turn()', 'testwords.turn(5)')},
+            False, True, says=r"not of the ledger's forms")
+        run('the oracle walk changed by a line: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace(
+            '            pg -= PAGE\n', '            pg -= PAGE\n            pg -= PAGE\n', 1)}, False, True, says=r"not of the ledger's forms")
+        run('the wrapper skips the walk: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace(
+            '    let r = place_walk(a, pml4, addr, n, flags, extra)\n', '    let r = 0\n')}, False, True, says=r"not of the ledger's forms")
+        run('place renamed to something else: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace('fn place_walk(', 'fn place_other(')},
+            False, True, says=r'a removed line not given back')
     bad = cases.count(False)
     print(f'ledger-patch-selftest: {len(cases) - bad} of {len(cases)} as wanted')
     return 1 if bad else 0
