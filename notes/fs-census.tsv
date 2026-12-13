@@ -5,7 +5,6 @@
 # fs-census.py --table . > notes/fs-census.tsv` and review the diff. State the method cannot see (a directory's
 # records, ext2's on-disk bytes in cached buffers, the words of other modules the file calls write) has no line.
 row	module	kind	name	guard	note
-?	block	device	D_PLAN_READ_ERRORS	klock	new: give it its row and guard
 B1	block	state	S_DEVF	klock	block: the module's frames
 B1	block	state	S_HASH	klock	block: the module's frames
 B1	block	state	S_HDRS	klock	block: the module's frames
@@ -65,6 +64,7 @@ B7	block	state	S_DISKS	klock	block: the device table
 B7	block	state	S_GEN	klock	block: the device table
 B8	block	device	D_ERRORS	klock	block: a device's books
 B8	block	device	D_FLUSHES	klock	block: a device's books
+B8	block	device	D_PLAN_READ_ERRORS	klock	block: a device's books
 B8	block	device	D_READS	klock	block: a device's books
 B8	block	device	D_REFUSED	klock	block: a device's books
 B8	block	device	D_SAID	klock	block: a device's books
