@@ -195,6 +195,7 @@ python3 -I -B tests/mpx6-smp.d/midcall-driver.py --selftest
 rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
+python3 -I -B tests/mpx6-smp.d/pickwork-hotpath.py . || rc=1 # the ordinary test build has no work-counter hooks
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
@@ -273,6 +274,11 @@ for tier in $tiers; do
         tools/fetch-limine
         tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$work"
         tools/build-kernel ${flags[@]+"${flags[@]}"} --test-words --src kernel/kmain_console.lu "$work/test"
+        counted=
+        if wants placework || wants pickwork; then
+            counted=$work/test-pickwork/kmain_console.elf
+            tools/build-kernel ${flags[@]+"${flags[@]}"} --test-words --test-pickwork --src kernel/kmain_console.lu "$work/test-pickwork"
+        fi
         # op 3 and the test panic live in the test build alone: seen present there and absent from the shipped one.
         # px166 (11-23): by two marks that survive the release tier's inlining (which removes `fire` and `test_panic`
         # as symbols while both still act): the test panic's text in the ELF's bytes, and the test op's static
@@ -365,6 +371,11 @@ for tier in $tiers; do
         for spec in "${images[@]}"; do
             name=${spec%%:*} rest=${spec#*:}
             words=${rest%%:*} line=${rest#*:}
+            # The cmdline and the counted ELF must travel together. In particular pickdeaf uses the ordinary ELF.
+            case " $words " in
+                *' pax.pickwork '*) [ -n "$counted" ] || continue; kern=$counted ;;
+                *) kern=$work/kmain_console.elf; ! testbuilt "$name" || kern=$work/test/kmain_console.elf ;;
+            esac
             extras=()
             if [ "$name" = execspace ]; then
                 wants execspace || continue
@@ -374,8 +385,6 @@ for tier in $tiers; do
             tools/mkinitramfs "$work/root-$name.cpio" /bin/smpprobe="$work/smpprobe":0755 /etc/pax-run="$work/run-$name" ${extras[@]+"${extras[@]}"} \
                 > "$work/root-$name.txt"
             conf "$work/limine-$name.conf" "$words"
-            kern=$work/kmain_console.elf
-            ! testbuilt "$name" || kern=$work/test/kmain_console.elf
             tools/mkimage --conf "$work/limine-$name.conf" --add "$work/root-$name.cpio" initramfs.cpio \
                 "$kern" "$work/$name.iso"
         done

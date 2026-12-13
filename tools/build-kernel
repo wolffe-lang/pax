@@ -2,7 +2,7 @@
 # build-kernel — build a wolf kernel into a bootable ELF (M-KW, kw00 §3e
 # steps 2 and 3).
 #
-#   tools/build-kernel [--release] [--hosted] [--src FILE.lu] OUTDIR
+#   tools/build-kernel [--release] [--hosted] [--src FILE.lu] [--test-words [--test-pickwork]] OUTDIR
 #
 # Step 2: `wolf build FILE.lu --target x86_64-unknown-none --emit=obj`
 # (FILE defaults to kernel/kmain.lu; `--release` for the LLVM tier),
@@ -80,19 +80,21 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-tier=native hosted=0 src=$PAX_ROOT/kernel/kmain.lu out= testwords=0
+tier=native hosted=0 src=$PAX_ROOT/kernel/kmain.lu out= testwords=0 testpickwork=0
 while [ $# -gt 0 ]; do
     case $1 in
         --release) tier=release; shift ;;
         --hosted)  hosted=1; shift ;;
         --src)     src=$2; shift 2 ;;
         --test-words) testwords=1; shift ;;
+        --test-pickwork) testpickwork=1; shift ;;
         -h|--help) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         -*)        die "unknown option: $1" ;;
         *)         [ -z "$out" ] || die "one OUTDIR only"; out=$1; shift ;;
     esac
 done
 [ -n "$out" ] || die "usage: build-kernel [--release] [--hosted] [--src FILE.lu] OUTDIR"
+[ "$testpickwork" = 0 ] || [ "$testwords" = 1 ] || die "--test-pickwork requires --test-words"
 [ -f "$src" ] || die "no source: $src"
 wolf=${PAX_WOLF:-wolf}
 need "$wolf" nm objdump
@@ -109,6 +111,8 @@ srcdir=$(cd "$(dirname "$src")" && pwd)
 # copy also takes tests/mpx6-smp.d/lockled.lu as kernel/lockled/lockled.lu (each kernel/sync word's acquisitions and
 # ranks), which the patch's kernel/sync hooks call; kernel/ has no such module. px166 (stage 3a, unit 2): and
 # tests/mpx6-smp.d/frameaudit.lu as kernel/frameaudit/frameaudit.lu (/proc/pax-frames, the frames audit).
+# Only the test images that boot with pax.pickwork add the work hooks. Their absence from the ordinary test build
+# keeps the page walks and PTE reads free of even the disabled counter's call and branch.
 if [ "$testwords" = 1 ]; then
     [ "$(basename "$srcdir")" = kernel ] || die "--test-words builds a kernel/ source"
     tw=$out/test-words
@@ -122,6 +126,10 @@ if [ "$testwords" = 1 ]; then
     mkdir "$tw/kernel/frameaudit" && cp "$PAX_ROOT/tests/mpx6-smp.d/frameaudit.lu" "$tw/kernel/frameaudit/frameaudit.lu"
     (cd "$tw" && GIT_CEILING_DIRECTORIES=$(cd "$out" && pwd -P) git apply "$PAX_ROOT/tests/mpx6-smp.d/ledger.patch") \
         || die "--test-words: tests/mpx6-smp.d/ledger.patch does not apply to kernel/ (tests/mpx6-smp's LEDGER-PATCH says where)"
+    if [ "$testpickwork" = 1 ]; then
+        (cd "$tw" && GIT_CEILING_DIRECTORIES=$(cd "$out" && pwd -P) git apply "$PAX_ROOT/tests/mpx6-smp.d/pickwork.patch") \
+            || die "--test-pickwork: the counter overlay does not apply after ledger.patch"
+    fi
     srcdir=$tw/kernel
 fi
 name=$(basename "$src" .lu)
