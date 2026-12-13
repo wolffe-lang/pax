@@ -83,10 +83,13 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
     python3 -I -B "$D/capacity.py" "$work/bin/fsck.ext2" "$work/capacity" "$work/bin/paxext2" || rows=1
     first=${tiers%% *}
     if [ "$only" = capacity ] && [ "${PAX_FSCK_LOCAL_BIG:-}" = 1 ]; then
-        flags=(); [ "$first" != release ] || flags=(--release)
+        flags=(--src "$PAX_ROOT/kernel/kmain_console.lu")
+        [ "$first" != release ] || flags+=(--release)
+        export PAX_WOLF
+        PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
         "$PAX_ROOT/tools/fetch-limine"
         mkdir -p "$work/$first"
-        "$PAX_ROOT/tools/build-kernel" "${flags[@]}" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$first/kernel" > "$work/$first/kernel.path"
+        "$PAX_ROOT/tools/build-kernel" "${flags[@]}" "$work/$first/kernel" > "$work/$first/kernel.path"
     fi
     python3 -I -B "$D/pax-capacity.py" "$PAX_ROOT" "$work/$first/kernel/kmain_console.elf" "$work/bin/fsck.ext2" \
         "$work/pax-capacity" || rows=1
