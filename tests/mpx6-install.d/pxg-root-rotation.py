@@ -129,7 +129,7 @@ def rehearsal(pxg, work, repo, policy):
         require((state / 'current').read_bytes() == pointer and trusted_root(state) == old_bytes,
                 row, 'refused update changed trusted state')
         print(f'PASS {row}')
-    root2.write_bytes(good)
+    root2.write_bytes(signed_only_by(good, new_ids))
 
     client(pxg, 'I-pxg-root-rotation', 'update', '--repo', url, '--state', state, now=ROTATION)
     accepted = trusted_root(state)
