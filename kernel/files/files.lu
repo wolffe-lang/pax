@@ -9443,7 +9443,7 @@ fn door_file(a: u64, root: u64, nr: u64, fd: u64, b: u64, n: u64, off: u64, epoc
         set_pos_fs(a, fd, result)
         return (true, result)
     }
-    if (nr != 0 && nr != 17) || n > DOOR_PAGES * PAGE || access(a, fd) == O_WRONLY || (nr == 17 && off >> 63 != 0) {
+    if (nr != 0 && nr != 17) || access(a, fd) == O_WRONLY || (nr == 17 && off >> 63 != 0) {
         return (false, 0)
     }
     let start = if nr == 0 { pos_fs(a, fd) } else { off }
