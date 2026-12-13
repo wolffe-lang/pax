@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **fsck.ext2 uses less memory on large, lightly populated volumes.** It keeps inode state by group, reads each
+  empty inode table once instead of three times and reuses the indirect blocks that map a journal. The capacity
+  tests measure memory and reads at the formatter's density through 4 TB, and check a repair in the last group
+  of a 16 TiB volume. Set `PAX_FSCK_LOCAL_BIG=1` to run the largest dense case and the repair boots on PAX.
+
 - **An extent file is written and cut behind the test entry** (X2a, toward a read-write ext4 mount). kernel/ext2's
   `wx_write` writes whole blocks of an extent file and `wx_truncate` cuts one, for the white-box test kernel alone: an
   `ext4` mount stays read-only to every other caller. A block written past an extent's end extends the extent when the
