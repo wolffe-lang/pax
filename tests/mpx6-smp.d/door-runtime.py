@@ -39,14 +39,14 @@ def evaluate(text, n, timed, volume=False):
         elif name == 'race':
             require('FS-READ-RACE', x >= 64 and y == 0 and d[8] > 0 and d[9] > 0)
         elif name == 'claim':
-            require('FS-CLAIM', d[12] > 0 and d[27] == 0 and d[13] > 0 and d[13] == d[14])
+            require('FS-CLAIM', d[12] > 0 and d[17] == d[12] and d[27] == 0 and d[13] > 0 and d[13] == d[14])
             require('FS-MIXED', x > 0 and y > 0 and d[20] > 0)
         elif name == 'clear':
             require('FS-CLEAR', d[13] == d[14] and d[13] >= 4 and d[15] >= 2 and d[16] == 0 and x >= 2 and y >= 2)
         elif name == 'signal':
             require('DOOR-SIGNAL', x == 10000 and (not timed or y <= 10000) and d[8] > 0 and d[18] > 0)
         elif name == 'trace':
-            require('DOOR-TRACE', x == 1 and y == 17 and d[8] > 0)
+            require('DOOR-TRACE', x == 1 and y == 17 and d[8] > 0 and d[30] == 0)
         elif name == 'volume':
             require('FS-VOLUME', x != 1 and y == 8192 and d[13] >= 2 and d[13] == d[14] and d[9] == 0 and d[8] == 1)
         elif name == 'mm':
@@ -65,8 +65,9 @@ def selftest():
             for side in (0,1):
                 v = [0]*32
                 if side:
-                    for i in (7,8,9,10,11,12,13,14,15,18,19,20,21,22):v[i]=5
+                    for i in (7,8,9,10,11,12,13,14,15,17,18,19,20,21,22):v[i]=5
                     if name=='eligible':v[8]=0
+                    if bad=='unlocked' and name=='claim':v[17]=0
                     if bad=='ignore' and name=='claim':v[12]=0;v[27]=1
                     if bad=='leak' and name=='clear':v[14]-=1
                 tag = f'D {name} {side}'
@@ -75,6 +76,7 @@ def selftest():
         return log
     def reds(log):return {k for k,v in evaluate(log,4,True).items() if v}
     assert not reds(transcript())
+    assert reds(transcript('unlocked'))=={'FS-CLAIM'}
     assert reds(transcript('ignore'))=={'FS-CLAIM'}
     assert reds(transcript('leak'))=={'FS-CLEAR'}
     assert len(reds(''))==len(reds(transcript()*2))==10

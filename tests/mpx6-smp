@@ -3,6 +3,7 @@
 #
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
+#    SMP_DOOR_DISK a private ext2 fixture (read and written through a disposable QEMU overlay);
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
 #    SMP_KINDS='rows end nosmp one cap2 cap1 trace stress nooff panic panic2 testwords leave share ledger rank memory memplain panicbusy stop vforkexec execspace owncall door' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
@@ -236,7 +237,7 @@ images=("rows::/bin/smpprobe rows" "stress::/bin/smpprobe stress $secs" "end-hal
         "panicbusy: pax.cpus=4 pax.smpdebug pax.slowcall=500 pax.panicbusy=20:/bin/smpprobe panicbusy"
         "stop-plain: pax.smpdebug:/bin/smpprobe stopplain" "stop-late: pax.smpdebug pax.stoplate=20:/bin/smpprobe stoplate"
         "vforkexec::/bin/smpprobe vforkexec" "execspace: pax.smpdebug:/bin/smpprobe execspace" "owncall: pax.smpdebug pax.brkgap=100000 pax.entrygap=400000:/bin/smpprobe owncall"
-        "door: pax.smpdebug:/bin/smpprobe door")
+        "door: pax.smpdebug pax.doorcheck:/bin/smpprobe door")
 # The STOP step's test kinds and leave boot a test build (tools/build-kernel --test-words: tests/mpx6-smp.d/testwords.lu
 # in kernel/testwords' place); testwords boots the shipped kernel given both words; ledger the test build's lock ledger;
 # px166 (stage 3a, unit 1): every test-built kind has `pax.smpdebug` (the ranks checked), and rank adds `pax.rankflip`.
@@ -499,7 +500,8 @@ for tier in $tiers; do
                     door_args=(--door-volume)
                     door_drive=(-drive "file=$SMP_DOOR_DISK,format=raw,if=none,id=d0,snapshot=on" -device virtio-blk-pci,drive=d0)
                 fi
-                elf=$img/test/kmain_console.elf boot "$work/smp-$fw-door-$n.log" "$fw" "$img/door.iso" 300 0 --kind door --smp "$n" --lockled                     ${door_args[@]+"${door_args[@]}"} -- -smp "$n" -m 512 ${door_drive[@]+"${door_drive[@]}"}
+                elf=$img/test/kmain_console.elf boot "$work/smp-$fw-door-$n.log" "$fw" "$img/door.iso" 300 0 --kind door --smp "$n" --lockled \
+                    ${door_args[@]+"${door_args[@]}"} -- -smp "$n" -m 512 ${door_drive[@]+"${door_drive[@]}"}
             done
         fi
         if asked owncall; then
