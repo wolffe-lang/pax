@@ -350,6 +350,11 @@ for tier in $tiers; do
             name=${spec%%:*} rest=${spec#*:}
             words=${rest%%:*} line=${rest#*:}
             extras=()
+            if [ "$name" = door ] && [ -n "${SMP_DOOR_DISK:-}" ]; then
+                printf '/dev/vda /mnt ext2 defaults 0 0\n' > "$work/door.fstab"
+                extras=(/mnt/ "/etc/fstab=$work/door.fstab:644")
+                line+=" volume"
+            fi
             if [ "$name" = execspace ]; then
                 wants execspace || continue
                 extras=(/bin/smpexeca="$work/smpexeca":0755 /bin/smpexecb="$work/smpexecb":0755)
@@ -488,7 +493,13 @@ for tier in $tiers; do
         # mapping sibling; the boot's bound, 180 s, is the row's deadline (BOOT_ROW)
         if asked door; then
             for n in $counts; do
-                elf=$img/test/kmain_console.elf boot "$work/smp-$fw-door-$n.log" "$fw" "$img/door.iso" 300 0 --kind door --smp "$n" --lockled -- -smp "$n" -m 512
+                door_args=() door_drive=()
+                if [ -n "${SMP_DOOR_DISK:-}" ]; then
+                    [ -f "$SMP_DOOR_DISK" ] || die 'SMP_DOOR_DISK requires a regular ext2 image file'
+                    door_args=(--door-volume)
+                    door_drive=(-drive "file=$SMP_DOOR_DISK,format=raw,if=none,id=d0,snapshot=on" -device virtio-blk-pci,drive=d0)
+                fi
+                elf=$img/test/kmain_console.elf boot "$work/smp-$fw-door-$n.log" "$fw" "$img/door.iso" 300 0 --kind door --smp "$n" --lockled                     ${door_args[@]+"${door_args[@]}"} -- -smp "$n" -m 512 ${door_drive[@]+"${door_drive[@]}"}
             done
         fi
         if asked owncall; then

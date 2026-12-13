@@ -3,9 +3,9 @@ import re
 import sys
 
 
-def evaluate(text, n, timed):
+def evaluate(text, n, timed, volume=False):
     rows = {}
-    for name in ('calls', 'position', 'race', 'claim', 'clear', 'signal', 'trace', 'mm', 'eligible'):
+    for name in ('calls', 'position', 'race', 'claim', 'clear', 'signal', 'trace', 'mm', 'eligible') + (('volume',) if volume else ()):
         lines = re.findall(r'^DOOR ' + name + r' (\d+) (\d+) (\d+)$', text, re.M)
         snaps = [re.findall(r'^D ' + name + f' {side} begin\n(.*?)^D ' + name + f' {side} end$', text, re.S | re.M) for side in (0, 1)]
         why = []
@@ -47,6 +47,8 @@ def evaluate(text, n, timed):
             require('DOOR-SIGNAL', x == 10000 and (not timed or y <= 10000) and d[8] > 0 and d[18] > 0)
         elif name == 'trace':
             require('DOOR-TRACE', x == 1 and y == 17 and d[8] > 0)
+        elif name == 'volume':
+            require('FS-VOLUME', x != 1 and y == 8192 and d[13] >= 2 and d[13] == d[14] and d[9] == 0 and d[8] == 1)
         elif name == 'mm':
             require('DOOR-MM', x >= 32 and y < 1000000 and d[8] > 0 and d[11] > 0 and d[28] == 0)
         else:
