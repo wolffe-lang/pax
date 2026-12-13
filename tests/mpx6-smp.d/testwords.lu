@@ -57,6 +57,13 @@
 //! `pax.pickshoot=MS` (pax#767): once a boot an application processor's tick shoots one kernel-half page under the kernel
 //! lock when another processor has been MS ms in one mmap off the kernel lock holding its mm word (kernel/vm's placement
 //! search, which must answer shootdowns), and says how long the answer took (`pick_force`, `pick_line`).
+//! `pax.pickwork` (pax#767, part 2): the placement search's work counted in loop turns, never in time: `search_begin` and
+//! `search_end` bracket kernel/vm's `place` on one processor, `turn` and `cand` (called from vm's loops and, once an entry
+//! read, from paging's `entry`) count while that processor's flag is set, and each exit says
+//! `testwords: pickwork kind pick|place n N ret R candidates K turns T cycles C` (cycles are printed beside, never gated).
+//! `pax.picksame`: the old page walks run first as a pure oracle (kernel/vm's `same_expect`); `same_check` compares its
+//! answer with `place`'s and says `testwords: picksame MISMATCH ...` on a difference, and a running
+//! `testwords: picksame calls C mismatches M` every 64 calls.
 
 use boot_info
 use frames
@@ -79,6 +86,17 @@ var fired: bool = false
 // tick into another processor's long memory call off the kernel lock, its wait timed
 const PK_KEY: u64 = 9 // the target's call: mmap (sys:9)
 var pickshoot: u64 = 0 // pax.pickshoot's MS (0: none)
+// pax#767, part 2: the placement search's counter. A page of 64 processors' eight words each (PW_*), taken at the boot
+// when `pax.pickwork` or `pax.picksame` is given, 0 otherwise (every call below returns at once)
+const PW_FLAG: u64 = 0 // a search is running on this processor
+const PW_TURNS: u64 = 1
+const PW_CANDS: u64 = 2
+const PW_T0: u64 = 3 // the TSC at `search_begin`
+const PW_CALLS: u64 = 4 // picksame's calls compared on this processor
+const PW_MISS: u64 = 5 // and the mismatches
+var pw_page: u64 = 0
+var pw_say: bool = false // pax.pickwork: a line at each exit
+var pw_same: bool = false // pax.picksame: the oracle runs
 var pk_page: u64 = 0 // the page shot (HHDM), allocated at the boot
 var pk_state: u64 = 0 // 0 not yet, 1 fired (once a boot)
 var pk_tgt: u64 = 0 // the target said in the line
@@ -300,6 +318,24 @@ pub fn start() {
         unsafe { rankflip = true }
         log.line("testwords: pax.rankflip (a test kernel): CPU 0 takes console and then net once, a second after its ticks begin")
     }
+    // pax#767, part 2: the placement search's counter and oracle
+    let want_say = boot_info.cmdline_has("pax.pickwork")
+    let want_same = boot_info.cmdline_has("pax.picksame")
+    if want_say || want_same {
+        let wp = frames.alloc() else 0
+        if wp == 0 {
+            log.line("testwords: pax.pickwork/pax.picksame: their page refused (kernel/frames): not counted")
+        } else {
+            zero_page(wp + frames.hhdm())
+            // # Safety: written once here, at the boot, before any search reads them.
+            unsafe {
+                pw_say = want_say
+                pw_same = want_same
+                pw_page = wp + frames.hhdm()
+            }
+            log.line("testwords: pax.pickwork/pax.picksame (a test kernel): the placement search counted in loop turns")
+        }
+    }
     // pax#767: a kernel-half shootdown from an application processor's tick into another's mmap off the kernel lock
     let pk = word_ms("pax.pickshoot")
     if pk != 0 {
@@ -317,6 +353,125 @@ pub fn start() {
             log.dec(pk as int)
             log.line(" (a test kernel): one kernel-half shootdown from an application processor's tick under the kernel lock into another's mmap off the lock, timed")
         }
+    }
+}
+
+/// pax#767, part 2: processor c's counter word i.
+fn pw(c: u64, i: u64) -> u64 {
+    rd(unsafe { pw_page } + c * 64 + i * 8)
+}
+
+fn pw_put(c: u64, i: u64, v: u64) {
+    wr(unsafe { pw_page } + c * 64 + i * 8, v)
+}
+
+/// A loop turn of the placement search (kernel/vm's loops, kernel/paging's `entry`): counted while this processor's
+/// search flag is set.
+pub fn turn() {
+    if unsafe { pw_page } == 0 {
+        return
+    }
+    let c = percpu.index()
+    if c < MAXCPU && pw(c, PW_FLAG) != 0 {
+        pw_put(c, PW_TURNS, pw(c, PW_TURNS) + 1)
+    }
+}
+
+/// A candidate of `pick`'s search.
+pub fn cand() {
+    if unsafe { pw_page } == 0 {
+        return
+    }
+    let c = percpu.index()
+    if c < MAXCPU && pw(c, PW_FLAG) != 0 {
+        pw_put(c, PW_CANDS, pw(c, PW_CANDS) + 1)
+    }
+}
+
+/// kernel/vm's `place` begins: this processor's counts zeroed and its flag set.
+pub fn search_begin() {
+    if unsafe { pw_page } == 0 || !unsafe { pw_say } {
+        return
+    }
+    let c = percpu.index()
+    if c >= MAXCPU {
+        return
+    }
+    pw_put(c, PW_TURNS, 0)
+    pw_put(c, PW_CANDS, 0)
+    pw_put(c, PW_T0, tsc())
+    pw_put(c, PW_FLAG, 1)
+}
+
+/// `place` ends: the flag cleared and (pax.pickwork) the line said. `fixed`: the walk of MAP_FIXED or NOREPLACE.
+pub fn search_end(fixed: bool, n: u64, ret: u64) {
+    if unsafe { pw_page } == 0 || !unsafe { pw_say } {
+        return
+    }
+    let c = percpu.index()
+    if c >= MAXCPU || pw(c, PW_FLAG) == 0 {
+        return
+    }
+    pw_put(c, PW_FLAG, 0)
+    let t = pw(c, PW_TURNS)
+    let k = pw(c, PW_CANDS)
+    let now = tsc()
+    let t0 = pw(c, PW_T0)
+    log.put("testwords: pickwork kind ")
+    log.put(if fixed { "place" } else { "pick" })
+    log.put(" n ")
+    log.dec(n as int)
+    log.put(" ret ")
+    log.dec(ret as int)
+    log.put(" candidates ")
+    log.dec(k as int)
+    log.put(" turns ")
+    log.dec(t as int)
+    log.put(" cycles ")
+    log.dec((if now > t0 { now - t0 } else { 0 }) as int)
+    log.line("")
+}
+
+/// pax.picksame is on.
+pub fn same_on() -> bool {
+    unsafe { pw_page } != 0 && unsafe { pw_same }
+}
+
+/// The oracle's answer `exp` (1: it did not run; 3 and 5: it found its own precondition or second opinion broken)
+/// against `place`'s `ret`: a mismatch is said at once, and the running counts every 64 calls.
+pub fn same_check(exp: u64, ret: u64, fixed: bool) {
+    if exp == 1 || unsafe { pw_page } == 0 {
+        return
+    }
+    let c = percpu.index()
+    if c >= MAXCPU {
+        return
+    }
+    pw_put(c, PW_CALLS, pw(c, PW_CALLS) + 1)
+    if exp != ret {
+        pw_put(c, PW_MISS, pw(c, PW_MISS) + 1)
+        log.put("testwords: picksame MISMATCH kind ")
+        log.put(if fixed { "place" } else { "pick" })
+        log.put(" expected ")
+        log.dec(exp as int)
+        log.put(" got ")
+        log.dec(ret as int)
+        log.line("")
+    }
+    var calls: u64 = 0
+    var miss: u64 = 0
+    var k: u64 = 0
+    while k < MAXCPU {
+        calls += pw(k, PW_CALLS)
+        miss += pw(k, PW_MISS)
+        k += 1
+    }
+    if calls % 64 == 0 || exp != ret {
+        log.put("testwords: picksame calls ")
+        log.dec(calls as int)
+        log.put(" mismatches ")
+        log.dec(miss as int)
+        log.line("")
     }
 }
 
