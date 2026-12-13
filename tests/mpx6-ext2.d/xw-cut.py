@@ -56,6 +56,11 @@ xw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(xw)
 xr = xw.xr
 
+def sparse_copy(src, dst):
+    """A copy that keeps the image's holes (XU is 12.5 GiB, almost all of it never written)."""
+    subprocess.run(["cp", "--sparse=always", str(src), str(dst)], check=True)
+
+
 out = work / leg / f"cut-{which}"
 shutil.rmtree(out, ignore_errors=True)
 out.mkdir(parents=True)
@@ -68,11 +73,6 @@ why = []
 def verdict(ok, detail):
     print(f"{'PASS' if ok else 'FAIL'} {ROW} {leg}: {detail}", flush=True)
     sys.exit(0 if ok else 1)
-
-
-def sparse_copy(src, dst):
-    """A copy that keeps the image's holes (XU is 12.5 GiB, almost all of it never written)."""
-    subprocess.run(["cp", "--sparse=always", str(src), str(dst)], check=True)
 
 
 def serial_lines(path):
