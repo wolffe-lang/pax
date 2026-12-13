@@ -141,6 +141,7 @@ case $firmware in both) firmware='bios uefi' ;; esac
 case $scaling in gate|report|skip) ;; *) die "SMP_SCALING is gate, report or skip, not $scaling" ;; esac
 python3 -I -B tests/mpx6-smp.d/rows-selftest.py
 python3 -I -B tests/mpx6-smp.d/door-build.py --selftest
+python3 -I -B tests/mpx6-smp.d/door-rates.py --selftest
 python3 -I -B tests/mpx6-smp.d/door-runtime.py --selftest
 bash tests/mpx6-smp.d/knob-selftest.sh
 python3 -I -B tests/mpx6-smp.d/frame-layout.py --selftest
@@ -187,6 +188,7 @@ rc=0
 python3 -I -B tests/mpx6-smp.d/wait-census.py . || rc=1 # red, and the boots still run: SMP-SIGNAL's sleeper shows the cost
 python3 -I -B tests/mpx6-smp.d/ledger-patch.py . || rc=1 # red, and the boots still run: what the kernel built shows
 python3 -I -B tests/mpx6-smp.d/mm-census.py . || rc=1
+python3 -I -B tests/mpx6-smp.d/door-census.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/restart-boundary.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/file-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/open-entry.py . || rc=1
@@ -563,6 +565,7 @@ for tier in $tiers; do
                 || { printf 'FAIL SMP-BOOT %s %s build-%s: no halt\n' "$tier" "$first_fw" "$n"; rc=1; }
             if [ "$n" = 4 ] && [ "${SMP_BUILD_KERNEL:-shipped}" = test ]; then
                 python3 -I -B tests/mpx6-smp.d/door-build.py "$log" || rc=1
+                python3 -I -B tests/mpx6-smp.d/door-rates.py "$log" || rc=1
             fi
             sargs=(); [ "$n" = 1 ] || sargs=(--scaling "$scaling")
             python3 -I -B tests/mpx6-smp.d/rows.py "$log" --kind build --smp "$n" --expected "$b/expected.json" \
