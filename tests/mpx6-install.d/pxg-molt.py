@@ -135,6 +135,8 @@ def prepare(a, anchor, files):
              "result=$?\nprintf 'PXG-MOLT END=%s\\n' \"$result\"\nexit \"$result\"\n")
     rows['pxg-molt/run.sh'] = (0o100644, 0, 0, start.encode())
     if files:
+        payload = files[PAYLOAD_PATH]
+        files[PAYLOAD_PATH] = bytes([payload[0] ^ 1]) + payload[1:]
         for name in ('repo', 'repo/metadata', 'repo/targets'):
             rows['pxg-molt/'+name] = (0o40755, 0, 0, b'')
         for name, data in files.items():
