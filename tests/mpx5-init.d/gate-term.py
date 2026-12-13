@@ -75,8 +75,10 @@ def exercise(binary, label, data, expected):
             rc = proc.wait(timeout=8)
         if rc not in expected:
             raise ValueError(f'{label}: wrong exit {rc}')
-        if termios.tcgetattr(slave) != before:
-            raise ValueError(label + ': terminal not restored')
+        after = termios.tcgetattr(slave)
+        if after != before:
+            fields = [(i, a, b) for i, (a, b) in enumerate(zip(before, after)) if a != b]
+            raise ValueError(f'{label}: terminal not restored: {fields!r}')
         while select.select([master], [], [], 0)[0]:
             if os.read(master, 4096).strip(b'\r\n'):
                 raise ValueError(label + ': unexpected terminal echo')
