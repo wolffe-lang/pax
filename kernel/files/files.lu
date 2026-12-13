@@ -1073,9 +1073,7 @@ pub fn write_target(a: u64, fd: u64) -> u64 {
 /// Descriptor `fd` made to name kind `k`, node `node`, open file `o`
 /// (index + 1, already counted; 0 none), with `flags`.
 fn install(a: u64, fd: u64, k: u64, node: u64, o: u64, flags: u64) {
-    let fsw = fsword.lock()
-    install_fs(a, fd, k, node, o, flags)
-    fsword.unlock(fsw)
+    install_fs(a, fd, k, node, o, flags) // plant fsbare: the descriptor written without the fs word
 }
 
 /// `install`'s body, under the fs word.
