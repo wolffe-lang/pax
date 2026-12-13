@@ -3370,7 +3370,7 @@ pub fn door(f: u64) -> (bool, bool, u64) {
     if nr != SYS_READ && nr != SYS_PREAD64 && nr != SYS_FSTAT && nr != SYS_LSEEK { return (false, false, 0) }
     let key: u64 = if nr == SYS_READ { 0 } else if nr == SYS_PREAD64 { 1 } else if nr == SYS_FSTAT { 2 } else { 3 }
     testwords.fs_count_up(3 + key)
-    if !sched.door_ready() {
+    if !sched.door_ready() || key < 4 {
         testwords.fs_count_up(19)
         return (false, false, 0)
     }
