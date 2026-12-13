@@ -48,6 +48,7 @@ def main():
         (directory / (name + '.raw')).write_bytes(sample)
         if name == 'default':
             passed = ROW['report_default'](sample, 'console-' + adapter) and passed
+            passed = ROW['report_default_screen'](directory / 'default.ppm', 'console-' + adapter) and passed
         else:
             passed = ROW['report_colour'](sample, 'console-' + adapter) and passed
     return 0 if passed else 1

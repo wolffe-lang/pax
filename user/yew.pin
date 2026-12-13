@@ -1,12 +1,14 @@
 # The yew tree built as /bin/yew by tools/mkyew.
 #
 # This editor includes its syntax engine, built-in definitions and themes.
-# Ctrl+Alt+Up/Down add cursors in H mode only; PAX does not fork its bindings.
+# TERM=linux selects its sixteen-colour theme automatically. Ctrl+Alt+Up/Down
+# and Alt+click add collapsed cursors in L, W, B and Insert; H additions stay held.
+# PAX does not fork its bindings.
 #
 # Build with this tree's wolf-toolchain.toml, not kernel/wolf.pin or
-# user/wolf.pin: wolf 0.2.36 / lupin 0.1.58 / wolf-std 78b9d3cb.
+# user/wolf.pin: wolf 0.2.42 / lupin 0.1.63 / wolf-std d58f9e1c.
 # tools/mkyew checks the Git commit and the compiler archive digest, builds
 # against the pinned std tree, then checks the static ELF and version and
 # records output digests. There is no separate source-archive digest check.
 YEW_REPO=https://github.com/wolffe-lang/yew
-YEW_REV=cec65826171bd668803a46818a8e75fc75fed37a
+YEW_REV=52193d99341e2a130c9e88d9c3c0976c6df8dad7

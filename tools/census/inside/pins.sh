@@ -31,7 +31,7 @@ PELT_REV=b80d6570a4611d7977e4cf489c192849b32a6a7f
 
 # Current-image editor snapshot; the trace inputs above remain historical.
 # tests/census C5 keeps this identity together with user/yew.pin.
-IMAGE_YEW_REV=cec65826171bd668803a46818a8e75fc75fed37a
+IMAGE_YEW_REV=52193d99341e2a130c9e88d9c3c0976c6df8dad7
 
 # px82 current-image snapshot; px04 trace inputs above remain historical.
 # px97: boreutils trunk ff5396ad, the sweep's; red (C5) until the boreutils pin moves.
