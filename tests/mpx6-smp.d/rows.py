@@ -1803,6 +1803,14 @@ elif a.kind == 'pickdeaf':
             why.append(f'ret {call[3]}, want -12 (ENOMEM: the guest cannot back {call[1]} bytes)')
     if a.halted == 0:
         why.append('guest boot exceeded its bound')
+    # pax#830: since the search is fast the shot lands in the map loop, whose first touch of each guest frame the host
+    # serves under KVM; without preallocated guest RAM the cycle count times the host (hasu P2c/P2d: 2 of 6 late without
+    # it, 0 of 6 with it). qemu-run's meta `cmd:` line must carry `-mem-prealloc`; TCG is not judged by this.
+    if KVM:
+        mp = pathlib.Path(f'{a.serial}.meta')
+        cmd = re.search(r'^cmd: (.*)$', mp.read_text(errors='replace'), re.M) if mp.exists() else None
+        if not cmd or ' -mem-prealloc' not in f' {cmd[1]} ':
+            why.append('guest RAM not preallocated (no `-mem-prealloc` on the meta\'s cmd line): the answer would time the host\'s first touch')
     # the guard: the word fires on the first mmap of the target that holds its mm word off the lock for MS ms, which an
     # earlier call can do (its search over, the map loop answering at every page in milliseconds). The line is the call's
     # only when it falls between the probe's start line and the call's own line; a boot where it does not is no reading.
