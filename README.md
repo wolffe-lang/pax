@@ -1065,6 +1065,10 @@ The tests compare each tool's output with the host's, then build a second disk e
 node and boot it alone under SeaBIOS and OVMF. Limine's pinned installer is linked statically with no source change,
 and its Linux and PAX runs write identical bytes. See `docs/BOOT.md`, "Writing a disk on PAX".
 
+`tools/mkdisktools OUTDIR paxpart` builds the optional read-only partition table inspector. `paxpart list`, `dump`,
+and `verify` read GPT or MBR (including EBR logical partitions) from a raw image or whole block device. They never
+repair or write the table. This build target does not add the command to the install image.
+
 `tools/mkfsck` builds `fsck.ext2` in wolf for Linux and PAX. It checks inodes, blocks, directories, connectivity,
 references and allocation summaries; repairs counts, bitmaps, links, orphans and duplicate data blocks; and replays
 supported ext3 journals. A separate rescue archive repairs an unmounted `/dev/vda2` without Linux. Unsupported formats
