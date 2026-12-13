@@ -932,6 +932,29 @@ that session needs; the lane also tested the complete installed playground
 has no skip mode (its raw-node prerequisite, pax#144, is px79's, served).
 
 
+### Inspecting a partition table
+
+Build the optional reader with `tools/mkdisktools OUTDIR paxpart`; the default
+build and install image are unchanged. Run `paxpart list TARGET` for a human
+listing, `paxpart dump TARGET` for versioned JSON, or `paxpart verify TARGET`
+for a validity check. Specify one existing raw image or whole block device,
+not a partition node. All three commands open it read-only. On a running
+system they read the on-disk table, not the kernel's partition list.
+
+The reader accepts 512-byte logical sectors, including 512e. It checks both
+GPT copies and their agreement; it also follows conventional DOS extended
+partition links, numbering logical partitions from 5. This does not add
+logical partitions to the kernel's device list. The GPT reader handles up
+to 4,096 entries of 128 bytes; the EBR walk is limited to 256 sectors.
+Malformed and unsupported tables, including hybrid and split GPT layouts,
+produce diagnostics on standard error instead of a successful listing or
+dump. No command repairs a table or requests a rescan.
+
+The dump's byte and LBA counts are decimal strings, and ranges end at the
+last sector inclusively. It is not a partitioning script or an input format.
+Exit status is `0` for a clean result, `2` for bad arguments, `3` for a
+missing, damaged or unsupported table, and `4` for a target or I/O refusal.
+
 ## Guided installation
 
 `pax-install` is a Wolf program with a small x86-64 syscall membrane. Build
