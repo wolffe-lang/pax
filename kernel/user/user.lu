@@ -3382,6 +3382,7 @@ pub fn door(f: u64) -> (bool, bool, u64) {
         return (false, false, 0)
     }
     // U_EPOCH is initialized before the first program and never changes.
+    let _hint = files.regular(area(), int32(word(f, W_RDI)))
     let (done, result) = files.door(area(), paging.live(), nr, int32(word(f, W_RDI)), word(f, W_RSI), word(f, W_RDX), word(f, W_R10), state(U_EPOCH))
     if done { sched.door_charge(nr, start) }
     sched.mm_give(w, saved)
