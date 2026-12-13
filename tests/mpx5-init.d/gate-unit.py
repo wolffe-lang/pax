@@ -71,6 +71,7 @@ class Gate(unittest.TestCase):
               'PROBE maintenance\npxg exit 0\nPackage maintenance> exit\ninit: maintenance closed\nPackage rescue> ')
         self.check('auth', ok)
         for bad in ('Package maintenance> ' + ok, ok.replace('PROBE maintenance', ''),
+                    ok.replace('> status\n', '> \n'), ok.replace('> retry', '> '),
                     ok + 'pax login: ', ok + 'PROBE service clean\n'):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.check('auth', bad)
