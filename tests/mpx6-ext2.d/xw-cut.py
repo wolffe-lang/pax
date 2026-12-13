@@ -60,7 +60,7 @@ out = work / leg / f"cut-{which}"
 shutil.rmtree(out, ignore_errors=True)
 out.mkdir(parents=True)
 image = out / IMG
-shutil.copyfile(work / "fix" / IMG, image)
+sparse_copy(work / "fix" / IMG, image)
 man = json.loads((work / "fix" / "manifest.json").read_text())
 why = []
 
@@ -68,6 +68,11 @@ why = []
 def verdict(ok, detail):
     print(f"{'PASS' if ok else 'FAIL'} {ROW} {leg}: {detail}", flush=True)
     sys.exit(0 if ok else 1)
+
+
+def sparse_copy(src, dst):
+    """A copy that keeps the image's holes (XU is 12.5 GiB, almost all of it never written)."""
+    subprocess.run(["cp", "--sparse=always", str(src), str(dst)], check=True)
 
 
 def serial_lines(path):
@@ -89,7 +94,7 @@ xmod = symbol("journal", "x_modify")
 with socket.socket() as s:  # an ephemeral loopback port, not a shared one
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
-serial, pidfile, trigger = out / "cut.serial", out / "qemu.pid", out / "trigger.json"
+serial, pidfile, trigger = out / "cut.serial.txt", out / "qemu.pid", out / "trigger.json"
 args = [repo / "tools/qemu-run", "--firmware", leg, "--serial", serial, "--timeout", "300", cut_iso, "--",
         "-m", "1G", "-drive", f"file={image},if=none,id=d0,format=raw", "-device", "virtio-blk-pci,drive=d0",
         "-gdb", f"tcp:127.0.0.1:{port}", "-S", "-pidfile", pidfile]
@@ -189,14 +194,16 @@ finally:
 obs, _m = xr.observations(serial_lines(serial))
 asked = "; ".join(f"{k} rc={o[0]['rc']} errno={o[0]['errno']}" for k, o in obs.items() if k.startswith(("mount ", "w", "unlink ")))
 if not reached:
-    verdict(False, f"never reached: {asked or 'no probe answers'}" + (f" ({why[0]})" if why else ""))
+    said = xw.refusals(serial_lines(serial))
+    verdict(False, f"never reached: {asked or 'no probe answers'}" + (f" ({why[0]})" if why else "")
+            + (f"; the guest said {said[:3]}" if said else ""))
 hit = json.loads(trigger.read_text())
 print(f"NOTE {ROW}-trigger {leg}: block {hit['block']}"
       + (f", inode {hit['ino']} armed, {hit['commits']} commit(s) after it, {hit['joins_before']} join(s) before the "
          f"first" if which == "unlink" else "") + f", the cut boot's answers {asked}; "
       f"stack {' | '.join(l.strip() for l in hit['bt'].splitlines()[:4])}", flush=True)
 
-resume = out / "resume.serial"
+resume = out / "resume.serial.txt"
 p = subprocess.run([str(a) for a in [repo / "tools/qemu-halt", "--firmware", leg, "--serial", resume, "--timeout", "300",
                     "--elf", work / "kernel.elf", "--marker", "halt|PANIC .*", "--qemu", "-m", "--qemu", "1G",
                     "--qemu", "-drive", "--qemu", f"file={image},if=none,id=d0,format=raw",
@@ -244,16 +251,16 @@ if which == "unlink":
     if wrong:
         why.append(f"{len(wrong)} of /wide's blocks not as its tree says (in use iff still mapped): {wrong[:4]}")
     rc, fo = t.run("e2fsck", "-fn", image)
-    (out / "resume.fsck").write_text(fo)
+    (out / "resume.fsck.txt").write_text(fo)
     bad = re.findall(r"deleted/unused inode|[Mm]ultiply-claimed|claimed by|Duplicate", fo)
     if rc != 4 or not re.search(rf"[Dd]eleted inode {ino} has zero dtime", fo) or bad:
         why.append(f"e2fsck -fn exit {rc} (want 4: the zero dtime and the leaked bits, no dangling entry, no "
                    f"block with two owners): {fsck_lines(fo)[:200]}")
     fixed = out / "XU.fixed.img"
-    shutil.copyfile(image, fixed)
+    sparse_copy(image, fixed)
     rcy, fy = t.run("e2fsck", "-fy", fixed)
     rcn, fn = t.run("e2fsck", "-fn", fixed)
-    (out / "fixed.fsck").write_text(fy + fn)
+    (out / "fixed.fsck.txt").write_text(fy + fn)
     _r, bit2 = t.debugfs(fixed, [f"testi <{ino}>"])
     _r, tb2 = t.debugfs(fixed, [f"testb {b}" for b in wb])
     if rcy != 1 or rcn != 0 or "marked in use" in bit2 or "marked in use" in tb2:
@@ -276,7 +283,7 @@ if st["rc"] != 0 or st.get("size") != str(len(want)):
 if not xw.bytes_ok(f, want):
     why.append(f"/split read rc={f['rc']} bytes={f.get('bytes')}, not the four committed runs")
 rc, fo = t.run("e2fsck", "-fn", image)
-(out / "resume.fsck").write_text(fo)
+(out / "resume.fsck.txt").write_text(fo)
 if rc != 0:
     why.append(f"e2fsck -fn exit {rc}: {fsck_lines(fo)[:200]}")
 verdict(not why, (f"cut at block {hit['block']} inside the split, the next boot recovered "
