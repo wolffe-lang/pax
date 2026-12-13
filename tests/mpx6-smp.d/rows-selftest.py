@@ -2927,9 +2927,10 @@ case('exitoff: the rate never measured (hold-live none)', xo_serial(16, XO_LIVE.
      ['--kind', 'exitoff', '--smp', '16', '--lockled'], XO_NOT_HOLD, XO_NEEDS_HOLD,
      why=r'^FAIL MEM-EXIT-RACE .*no `SMP-EXITOFF hold-live hz` line')
 # the dry's own reading at 16 (spin bound 0.009 ms, the least wait off the lock 0.0 ms, median 90.1 ms, rounds 0-6 with
-# no hold): still red, the threshold kept at 60 of 64
+# no hold; its race rounds as read there, group refused 8, exec committed 8, unmap no wake 8): still red, the threshold kept
+# at 60 of 64, and only by MM-EXIT-OFFLOCK
 def xo_dry16():
-    body = XOF(16, spin=27000, wait=270327000)
+    body = XOF(16, spin=27000, wait=270327000, exec_='committed')
     for k in range(7):
         body = body.replace(f'round {k} done 1 read 1 spin-cycles 27000 wait-cycles 270327000 hold-cycles 300000000 ',
                             f'round {k} done 1 read 1 spin-cycles 27000 wait-cycles 57000 hold-cycles 90000 ', 1)
@@ -2948,38 +2949,54 @@ def xr_case(label, n, body, race, why=None, says=None):
     serial = head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
     case('exitoff race: ' + label, serial, ['--kind', 'exitoff', '--smp', str(n), '--lockled'], passes,
          {'MEM-EXIT-RACE'} if race is False else set(), why=why, says=says)
+# The exec clause, restated after the first KVM dry (cases committed before the evaluator's change): an exec takes the
+# space's word twice, once to read its arguments (then given back) and once to commit, and an exit that meets the first
+# take reserves the word, so in this round shape (exec 5 ms into the hold, the exit at 15 ms) the exit commits between
+# the two takes: exactly once, before exec's commit, and exec then commits (0x700). A refusal there would be exec's
+# commit first, which this shape does not produce; refusal is shown by the group rounds. The dry's race readings at 4
+# and at 16 (group refused 8 of 8, exec committed 8 of 8 with status 0x700, unmap no wake in 8 of 8): green.
 for n in (4, 16):
-    xr_case(f'every race ends the exit in place at {n}', n, XOF(n), True,
-            says=r'^PASS MEM-EXIT-RACE .*group: refused 8 of 8.*exec: refused 8 of 8.*unmap: no wake in 8 of 8')
+    xr_case(f'the first KVM dry\'s race readings at {n}: group refused, exec committed before its commit', n,
+            XOF(n, exec_='committed'), True,
+            says=r'^PASS MEM-EXIT-RACE .*group: refused 8 of 8, committed 0; exec: refused 0 of 8, committed 8; '
+                 r'unmap: no wake in 8 of 8')
 xr_case('under four processors: not asked', 1, XOF(1), None, says=r'^NOT-ASKED MEM-EXIT-RACE ')
 xr_case('no race not-asked line at 1', 1, XOF(1).replace('SMP-EXITRACE not-asked', 'SMP-EXITRACE skipped', 1), False,
         why=r'^FAIL MEM-EXIT-RACE .*no `SMP-EXITRACE not-asked` line')
 xr_case('trunk: the exit commits before the group ends', 4, XOF(4, group='committed'), False,
         why=r'^FAIL MEM-EXIT-RACE .*group: the exit was never ended in place before its commit \(refused in 0 of 8')
-xr_case('trunk: the exit commits before the exec', 16, XOF(16, exec_='committed'), False,
-        why=r'^FAIL MEM-EXIT-RACE .*exec: the exit was never refused \(0 of 8 rounds')
-xr_case('trunk: both', 4, XOF(4, group='committed', exec_='committed'), False,
-        why=r'^FAIL MEM-EXIT-RACE .*group: .*never.*exec: the exit was never refused')
+xr_case('trunk: the exit commits before the group ends and before the exec', 4,
+        XOF(4, group='committed', exec_='committed'), False,
+        why=r'^FAIL MEM-EXIT-RACE smp=4 exitoff: group: the exit was never ended in place before its commit '
+            r'\(refused in 0 of 8 rounds, want 8; committed in 8\)$')
+# the exec clause's reds: the exit never committed (ended in place: exec's commit first) in every round or in one, and
+# committed after exec's commit (its word untouched through both of the parent's waits, zeroed only once the exec'd
+# image had exited); committed twice is the second wake and the second zero below
+xr_case('exec: the exit ended in place in every round, never committed', 16, XOF(16, exec_='refused'), False,
+        why=r'^FAIL MEM-EXIT-RACE .*exec: the exit was ended in place in 8 of 8 rounds, want 0: in this shape it commits '
+            r'between exec\'s two takes of the word, before exec\'s commit \(committed in 0\)')
 # the fix's plant (the exit's take put back under the kernel lock, before its wait): the exit spins for the hold and
-# commits before the group's end and the exec, so exactly these two rows are red and MEM-EXIT-CTID stays green
+# commits before the group's end and the exec, so exactly these two rows are red and MEM-EXIT-CTID stays green; its
+# unmap rounds wake their waiter (the locked spin ignores the unmap's reservation), as the first KVM dry read
 for n in (4, 16):
     case(f'exitoff plant: the exit taken under the kernel lock at {n}',
          head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) +
-         XOF(n, spin=270000000, wait=280000000, group='committed', exec_='committed') + block('end', proc(n)) + tail(),
+         XOF(n, spin=270000000, wait=280000000, group='committed', exec_='committed', unmap='woken') +
+         block('end', proc(n)) + tail(),
          ['--kind', 'exitoff', '--smp', str(n), '--lockled'], {'SMP-ACTIVE', 'LOCK-RANK-CLEAN', 'MEM-EXIT-CTID'},
          {'MM-EXIT-OFFLOCK', 'MEM-EXIT-RACE'},
          why=r'^FAIL MM-EXIT-OFFLOCK .*spun for the word under the kernel lock 1 ms or more in 64 of 64 rounds')
 xr_case('one group round committed', 4, XOF(4, group=['refused'] * 7 + ['committed']), False,
         why=r'group: the exit ended in place in 7 of 8 rounds, want 8')
-xr_case('exec refused in one round of eight', 4, XOF(4, exec_=['committed'] * 7 + ['refused']), True,
-        says=r'^PASS MEM-EXIT-RACE .*exec: refused 1 of 8, committed 7')
+xr_case('exec refused in one round of eight', 4, XOF(4, exec_=['committed'] * 7 + ['refused']), False,
+        why=r'^FAIL MEM-EXIT-RACE .*exec: the exit was ended in place in 1 of 8 rounds, want 0: .*\(committed in 7\)')
 def xr_sub(body, kind, k, old, new):
     tag = f'SMP-EXITRACE round {kind} {k} '
     i = body.index(tag)
     j = body.index('\n', i)
     assert old in body[i:j], (kind, k, old)
     return body[:i] + body[i:j].replace(old, new, 1) + body[j:]
-X4, C4 = XOF(4), XOF(4, exec_='committed')
+X4 = C4 = XOF(4, exec_='committed')
 for base, kind, k, old, new, label, why in (
         (X4, 'group', 2, 'wait -110 word 0xce', 'wait -110 word 0x0', 'zeroed without a wake', r'group round 2: not exactly once'),
         (C4, 'exec', 3, 'second -110', 'second 0', 'a second wake', r'exec round 3: not exactly once'),
@@ -2989,6 +3006,10 @@ for base, kind, k, old, new, label, why in (
          r'exec round 1: not exactly once'),
         (X4, 'group', 0, 'status 0x500', 'status 0x0', "the group's end not seen", r'group round 0: status 0x0, want 0x500'),
         (X4, 'exec', 6, 'status 0x700', 'status 0x4200', 'the exec failed', r'exec round 6: status 0x4200, want 0x700'),
+        (C4, 'exec', 2, 'wait 0 word 0x0 second -110 after 0x5105e817 final 0x5105e817',
+         'wait -110 word 0xcf second -110 after 0xcf final 0x0', 'the exit committed after exec\'s commit',
+         r'exec round 2: the exit committed after exec\'s commit: its word untouched through both waits, zeroed only '
+         r'after the exec\'d image exited \(final 0x0\)'),
         (X4, 'unmap', 4, 'jwait -110', 'jwait 0', 'a wake after the unmap', r'unmap round 4: the waiter returned 0'),
         (X4, 'unmap', 4, 'unmapped 0', 'unmapped -22', 'the unmap refused', r'unmap round 4: munmap returned -22'),
         (X4, 'unmap', 7, 'status 0x0', 'status 0xb', 'the group killed by a fault', r'unmap round 7: status 0xb, want 0x0'),
