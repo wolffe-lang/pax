@@ -674,31 +674,34 @@ fn pick(a: u64, pml4: u64, n: u64) -> u64 {
         top = MMAP_TOP
     }
     while top >= LOW + n {
+        tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
         let lo = top - n
-        var pg = top
-        var clash: u64 = 0
-        while pg > lo && clash == 0 {
-            tlb.answer() // pax#767: one page's work deaf at most, as `map_zero`: this walk is as long as the request
-            pg -= PAGE
-            if mapped(pml4, pg) != 0 {
-                clash = pg + 1
-            } else {
-                let rl = reserved_from(a, pg) // px26
-                if rl != 0 {
-                    clash = rl + 1 // below the whole reservation
-                } else {
-                    let r = map_at(a, pg) // px62: below the whole record
-                    if r != MAPS {
-                        clash = mw(a, r, M_LO) + 1
-                    }
-                }
+        // Each overlapping leaf or range provides a safe jump. For a leaf x, every top' in
+        // (x, top] still spans x: its low end only moves down. In (rl, top] a range
+        // [rl, rh) still overlaps for the same reason. Take the lowest such jump.
+        var clash = paging.next_leaf(pml4, lo, top)
+        var i: u64 = 0
+        while i < RESV {
+            let rl = get(a, A_RESV + i * 2)
+            if rl != 0 && rl < clash && hi_of(a, i) > lo {
+                clash = rl
             }
+            i += 1
         }
-        if clash == 0 {
+        let records = get(a, A_MAPS_TOP)
+        var r: u64 = 0
+        while r < records {
+            let rl = mw(a, r, M_LO)
+            if rl != 0 && rl < clash && mw(a, r, M_HI) > lo {
+                clash = rl
+            }
+            r += 1
+        }
+        if clash == top {
             put(a, A_MMAP, lo)
             return lo
         }
-        top = clash - 1 // below the mapped page
+        top = clash
     }
     0
 }
