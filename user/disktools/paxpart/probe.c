@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <linux/fs.h>
@@ -17,7 +18,9 @@ void paxpart_path_byte(long at, long value) {
 }
 
 long paxpart_open(void) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    struct stat target;
+    int access = stat(path, &target) == 0 && S_ISREG(target.st_mode) ? O_RDWR : O_RDONLY;
+    int fd = open(path, access | O_CLOEXEC | O_NONBLOCK);
     return fd < 0 ? -errno : fd;
 }
 
