@@ -126,6 +126,17 @@ SPLIT_RUNS = (0, 2, 4, 6)  # four extents fill the inode's root; the block at 10
 KEPT_RUNS = (0, 2, 4, 6, 8, 10)  # /leafy (pinned debugfs): six extents, more than the root holds: one leaf
 
 
+def kept_freed(ino, in_use, later_ino, held):
+    """XF-kept-control's freeing terms: /leafy's inode free, or reused by /later (made empty after the unlink, it
+    takes the lowest free inode, which is /leafy's own once freed); none of /leafy's blocks or tree nodes in use."""
+    why = []
+    if in_use and later_ino != ino:
+        why.append(f"inode {ino} still in use (/later is inode {later_ino})")
+    if held:
+        why.append(f"its blocks still in use {held}")
+    return why
+
+
 def split_bytes(runs=SPLIT_RUNS, extra=()):
     """/split's bytes: 'S' at each run's block, holes zero, and each (block, fill) of `extra`."""
     blocks = {b: b"S" * 4096 for b in runs}
@@ -943,8 +954,8 @@ class Rows:
             why.append("a request failed")
         if shape:
             held = [b for b in [*mapping.values(), *nodes] if self.in_use(disk, "testb", b)]
-            if self.in_use(disk, "testi", ino) or held:
-                why.append(f"inode {ino} still in use or its blocks {held}")
+            m = re.search(r"Inode: (\d+)", run(["debugfs", "-R", "stat /later", disk]))
+            why += kept_freed(ino, self.in_use(disk, "testi", ino), int(m[1]) if m else None, held)
         if " kept, not freed" in text:
             why.append("the kept line was said")
         if check.returncode != 0:
