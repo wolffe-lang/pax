@@ -74,7 +74,7 @@ KIND_EXEMPT = {
         ('vdrop', 'drops a volume inode\'s record, written back to its volume first'),
         ('mount_as', 'mounts a volume over a directory: its root record made and attached'),
         ('mount_root_as', 'mounts a volume as /: its root record made and attached'))},
-        'a volume inode\'s record: the door falls back on tree.on_volume before reading one, and a volume path waits '
+        'a volume inode\'s record: the door requires O_MEMORY before reading one, and a volume path waits '
         'on disk I/O, which no holder of fs may do'),
     'K_SYN': ({('files', 'syn_read'): 'a /proc or /sys file read: its position moved'},
               'a /proc or /sys file\'s position: the door falls back on any kind but a memory-tree file or directory'),
@@ -427,6 +427,15 @@ def clause_d(fns, found, table):
             if table.get(key, ('', 'klock'))[1] != 'klock':
                 continue
             hit = sorted(f for f in found[key] if f in prev)
+            if island == ('user','door') and key == ('tree','extern','pax_tree_state'):
+                # st computes addresses relative to a fixed symbol. Its only
+                # admissible word here is S_TABLE, itself checked as fsw.
+                for mod,name in prev:
+                    if mod != 'tree':continue
+                    for _,line in fns[mod,name][2][1:]:
+                        if any(args != ['S_TABLE'] for args in call_args(line,'st')):
+                            misses.append('tree.'+name+': door read other than S_TABLE: '+line)
+                hit = [f for f in hit if f != ('tree','st')]
             if hit:
                 path, x = [], hit[0]
                 while x:
@@ -435,6 +444,24 @@ def clause_d(fns, found, table):
                 row = table.get(key, ('?',))[0]
                 misses.append(f'{row} {" ".join(key)}: reached off the kernel lock from {island[0]}.{island[1]}: '
                               + ' <- '.join(path))
+        if island == ('user','door'):
+            # A locked caller may read fsw outside fs. A door may not.
+            # Walk only unlocked edges; an explicitly held edge covers
+            # every callee below it until the outer unlock.
+            pending = [island]
+            outside = set()
+            sites = call_sites(fns)
+            while pending:
+                k = pending.pop()
+                if k in outside:continue
+                outside.add(k)
+                for child in g.get(k, ()):
+                    if any(parent == k and not held for parent,held in sites.get(child,())):
+                        pending.append(child)
+            for key,funcs in found.items():
+                if table.get(key, ('',''))[1]=='fsw':
+                    for mod,name in sorted(funcs & outside):
+                        misses.append(f'{mod}.{name}: {key} read by the file door outside fs')
     return misses
 
 
