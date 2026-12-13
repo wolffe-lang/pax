@@ -209,7 +209,7 @@ p = subprocess.run([str(a) for a in [repo / "tools/qemu-halt", "--firmware", leg
                     "--qemu", "-drive", "--qemu", f"file={image},if=none,id=d0,format=raw",
                     "--qemu", "-device", "--qemu", "virtio-blk-pci,drive=d0", resume_iso]],
                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-(out / "resume.verdict").write_text(p.stdout)
+(out / "resume.verdict.txt").write_text(p.stdout)
 text = serial_lines(resume)
 obs, _m = xr.observations(text)
 rec = [l for l in text if l.startswith("ext2: vda: recovering the journal")]
