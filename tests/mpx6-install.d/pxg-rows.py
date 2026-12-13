@@ -16,8 +16,16 @@ TEST_ONLY_ROOT = HERE/'TEST-ONLY-pxg-root.json'
 TEST_ONLY_ROOT_SHA256 = '57da38ddbc7279a4a639920256399c03152443161173a8d18462b6c087513288'
 TEST_ONLY_NOW = '2026-11-26T00:00:00Z'
 GUEST_TEST_ONLY_ANCHOR = '/tmp/TEST-ONLY-pxg-root.json'
+# `pxg --help` of paxage v0.3.0: the usage text, four lines.
+USAGE = (
+    'Usage: paxage (pxg) version | check-manifest FILE | compare V1 V2 | resolve --snapshot DIR --want SPEC... [--json]' '\n'
+    'Payload: pack SOURCE TEMPLATE OUTDIR --epoch N | verify-payload FILE --length N [--manifest FILE] | list-payload FILE --length N [--json] | stage FILE --length N --sha256 HEX --manifest FILE --into DIR' '\n'
+    'Trust: repo keygen|init|rotate|publish ... | repo key-id --public FILE | repo draft-root ... | repo attach ... | repo draft-targets ... | repo draft-snapshot ... | repo draft-timestamp ... | repo commit ... | repo verify ... | repo index ... | repo inspect --file FILE [--root FILE] [--now UTC] | bootstrap --repo URL --root FILE --state DIR | update --repo URL --state DIR | fetch --repo URL --state DIR --cache DIR --target NAME [--stage DIR] [--tls-roots FILE] [--now UTC]' '\n'
+    'Root: init --root DIR --repo URL --pinned-root FILE --arch A --slot S | install --root DIR SPEC... [--tls-roots FILE] | remove --root DIR NAME... [--purge] | upgrade --root DIR | autoremove --root DIR [--yes] | status --root DIR [--json] | verify --root DIR [--unowned] | rescue --root DIR | trust reset --root DIR --pinned-root FILE [--now UTC]'
+)
 EXPECTED = {
-    'VERSION': (0, 'paxage 0.2.1 (pxg; format v1, file trust, pack and stage, linux transactions)'),
+    'VERSION': (0, 'paxage 0.3.0 (pxg; format v1, file trust, pack and stage, linux transactions)'),
+    'HELP': (0, USAGE),
     'COMPARE': (0, '-1'),
     'ANCHOR': (0, None),
     'INSTALL': (1, 'paxage: live-root-unsupported'),
@@ -144,7 +152,8 @@ def selftest():
             text += f'PXG-PROFILE={profile}\nPXG-INSTANCE={instance}\nPXG-ROOT-DIR=0\nPXG-CANDIDATE-EMPTY=0\nPXG-STATE-PRESENT={0 if profile=="ext3" else 1}\nPXG-LIVE-NO-STATE=0\n'+release+'\n'
             judge(text, release, profile, instance)
             status = 0 if profile == 'ext3' else 1
-            cases = [('version',text.replace('paxage 0.2.1','paxage 0.1.0')),
+            cases = [('version',text.replace('paxage 0.3.0','paxage 0.2.1')),
+                     ('help',text.replace('trust reset','trust rest')),
                      ('anchor-digest',text.replace('sha256 '+TEST_ONLY_ROOT_SHA256,'sha256 '+'0'*64)),
                      ('anchor-threshold',text.replace('threshold 2 valid 3 met','threshold 2 valid 0 not-met')),
                      ('refusal',text.replace('live-root-unsupported','wrong-refusal')),

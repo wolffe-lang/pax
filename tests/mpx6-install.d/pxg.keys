@@ -1,4 +1,5 @@
 echo PXG-VERSION-BEGIN; /bin/pxg --version; echo PXG-VERSION-END=$?
+echo PXG-HELP-BEGIN; /bin/pxg --help; echo PXG-HELP-END=$?
 echo PXG-COMPARE-BEGIN; /bin/pxg compare '1~rc-1' '1-1'; echo PXG-COMPARE-END=$?
 echo PXG-ANCHOR-BEGIN; /bin/pxg repo inspect --file @ANCHOR@ --now @NOW@; echo PXG-ANCHOR-END=$?
 echo PXG-INSTALL-BEGIN; /bin/pxg install --root / alpha; echo PXG-INSTALL-END=$?
