@@ -63,7 +63,7 @@ static void dposition(void) {
     sc(NR_MUNMAP,shared,4096,0);sc(NR_MUNMAP,seen,4096,0);
 }
 static void drace(void) {
-    G->ready=G->done=0;
+    G->ready=G->done=G->go=0;
     memset(dsrc,0,65536);
     dsnap("race",0);
     L p=fork();
@@ -79,12 +79,13 @@ static void drace(void) {
             }
             if(i==1 && sc(82,"/dr","/dr2",0))exit_group(8);
             if(i==2 && sc(87,"/dr2",0,0))exit_group(9);
-            if(i==1)G->done=1;
+            if(i==1){G->done=1;if(!await(&G->go,3000))exit_group(10);}
         }
         exit_group(0);
     }
     int good=p>0 && await(&G->done,5000);
     U bad=0,reads=0,st[18];
+    G->go=1;
     for(U i=0;i<512 && good;i++) {
         L k=dpread(dfd,dbuf,65536,0);
         if (k==65536) {
@@ -95,6 +96,11 @@ static void drace(void) {
         if(sc(5,dfd,st,0) || !((st[6]==0 && st[8]==0)||(st[6]==65536 && st[8]==128)))bad++;
     }
     good &= dreap(p);
+    /* Reclaim and rewrite the same unlinked file, so directory and
+       gone-name allocations are identical at both frame snapshots. */
+    U before=memfree_kb();
+    for(int i=0;i<16;i++)if(sc(77,dfd,0,0) || dpwrite(dfd,dsrc,65536,0)!=65536)good=0;
+    if(!before || memfree_kb()!=before)good=0;
     dresult("race",good,reads,bad);
 }
 static L dreader(int other) {
