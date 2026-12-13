@@ -236,6 +236,7 @@ use pty
 use sched
 use scratch
 use sound
+use sync // plant fsorder
 use tcp
 use trace_mem
 use tree
@@ -773,6 +774,7 @@ fn of_new(k: u64, n: u64, flags: u64) -> u64 {
     // E1: the free slot found and made whole in one hold of the fs word; nothing names it until the caller
     // installs it. The kind's own opening (a pipe's ends) and the inode's hold come after the give.
     let fsw = fsword.lock()
+    sync.release(sync.net(), sync.acquire(sync.net())) // plant fsorder: a word ranked before fs taken inside its hold
     var i: u64 = 0
     while i < OFILES && ofw(i, O_REFS) != 0 {
         i += 1
