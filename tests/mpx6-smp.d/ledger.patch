@@ -639,7 +639,36 @@ diff --git a/kernel/files/files.lu b/kernel/files/files.lu
  use klock
  use kmsg
  use log
-@@ -8161,6 +8162,7 @@
+@@ -877,6 +878,7 @@
+         tree.release(rf(n)) // px27: the last close of a file with no name gives its frames back
+     }
+     if text != 0 {
++        if procfs.entry(rf(n)) == procfs.PAXKLOCK { testwords.text_drop(text) }
+         frames.free(text) // px34: a /proc or /sys file's text
+     }
+     if named {
+@@ -5144,6 +5146,7 @@
+     }
+     let fd = open_new(a, 0, K_SYN, n, flags)
+     if fd >= 0x8000000000000000 {
++        if procfs.entry(rf(n)) == procfs.PAXKLOCK { testwords.text_drop(pa) }
+         frames.free(pa)
+         return fd
+     }
+@@ -5459,6 +5462,12 @@
+         return 0
+     }
+     var k = if n < len - off { n } else { len - off }
++    if procfs.entry(r) == procfs.PAXKLOCK {
++        let (src, bytes) = testwords.text_part(ofw(o - 1, O_TEXT) + frames.hhdm(), off, k)
++        if !uaccess.copy_out(pml4, buf, src, bytes) { return neg(EFAULT) }
++        put_ofw(o - 1, O_POS, off + bytes)
++        return bytes
++    }
+     if procfs.entry(r) == procfs.PARTITIONS || procfs.entry(r) == procfs.PAXBOOTLOG {
+         // px66: /proc/partitions' bytes [off, off + k) made into the
+         // file's frame for this read (a page at most: a shorter read);
+@@ -8161,6 +8170,7 @@
 
  /// `fstat(fd, st)`.
  pub fn fstat(a: u64, pml4: u64, fd: u64, st: u64) -> u64 {
