@@ -138,7 +138,7 @@ fn render(t: Table, bytes: int, dump: bool) {
             if t.kind == "gpt" {
                 print_raw(",\"uuid\":\"{p.id}\",\"attributes\":\"{p.attrs}\",\"name\":{quoted(p.name)}")
             } else { print_raw(",\"bootable\":{if p.active then "true" else "false"}") }
-            print_raw("}")
+            print_raw("}}")
             wrote += 1
         } else {
             let flags = if t.kind == "gpt" then p.attrs else if p.active then "bootable" else "-"
@@ -154,7 +154,7 @@ fn render(t: Table, bytes: int, dump: bool) {
             let next = if l.next == 0 then "null" else "\"{l.next}\""
             print_raw("{{\"lba\":\"{l.lba}\",\"next_lba\":{next}}}")
         }
-        print_raw("]}\n")
+        print_raw("]}}\n")
     }
 }
 
