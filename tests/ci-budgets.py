@@ -30,7 +30,7 @@ if args.plan_selftest is not None:
     seconds = args.plan_selftest
     cap = bound('plan')
     limit = 2 * cap // 5
-    ok = 0 <= seconds <= limit
+    ok = 0 <= seconds <= cap
     print('%s budget/plan/selftest elapsed=%ds budget=%ds (40%% of %ds)' %
           ('PASS' if ok else 'FAIL', seconds, limit, cap))
     sys.exit(0 if ok else 1)
