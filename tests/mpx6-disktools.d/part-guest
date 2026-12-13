@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Raw block-device read on each requested PAX leg. Only scratch disks are
+# attached; the shipped image is not changed by this test or by paxpart.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+work=$1; programs=$2; tiers=$3; legs=$4
+D=$PAX_ROOT/tests/mpx6-disktools.d
+bad=0
+for tier in $tiers; do
+    elf=$(cat "$work/$tier.elf.path")
+    for fw in $legs; do
+        d=$work/$tier/part-$fw
+        mkdir -p "$d"
+        python3 -I "$D/part.py" guest-fixture "$d" "$programs"
+        printf '/bin/sh /part-probe\n' > "$d/run"
+        cat > "$d/probe" <<'EOF'
+#!/bin/sh
+export SHELL=/bin/sh HOME=/
+echo PT-guest-list-start
+/bin/paxpart list /dev/vdb
+echo PT-guest-list-end:$?
+echo PT-guest-dump-start
+/bin/paxpart dump /dev/vdb
+echo PT-guest-dump-end:$?
+/bin/paxpart verify /dev/vdb
+echo PT-guest-verify-end:$?
+/bin/paxpart verify /dev/vdb1
+echo PT-guest-partition-end:$?
+/bin/paxpart verify /dev/vdc
+echo PT-guest-4kn-end:$?
+EOF
+        "$PAX_ROOT/tools/mkinitramfs" "$d/init.cpio" /bin/sh="$work/pelt/pelt":755 \
+            /bin/paxpart="$programs/paxpart":755 /part-probe="$d/probe":644 \
+            /etc/pax-run="$d/run":644 > "$d/cpio.log"
+        "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
+            --add "$d/init.cpio" initramfs.cpio "$elf" "$d/boot.iso" > "$d/image.log"
+        for p in guard.img scratch.img four-k.img; do
+            printf '%s %s\n' "$(sha256_of "$d/$p")" "$p"
+        done > "$d/before-sums.txt"
+        if "$PAX_ROOT/tools/qemu-halt" --firmware "$fw" --elf "$elf" --serial "$d/serial.log" --marker halt \
+            --drive "$d/guard.img" --drive "$d/scratch.img" \
+            --drive "$d/four-k.img;logical_block_size=4096,physical_block_size=4096" \
+            "$d/boot.iso" > "$d/boot.log" 2>&1; then
+            guest_status=0
+        else
+            guest_status=$?
+        fi
+        for p in guard.img scratch.img four-k.img; do
+            printf '%s %s\n' "$(sha256_of "$d/$p")" "$p"
+        done > "$d/after-sums.txt"
+        if [ "$guest_status" -eq 0 ] && cmp "$d/before-sums.txt" "$d/after-sums.txt" && \
+            python3 -I "$D/part.py" guest-check "$d" "$programs" > "$d/rows.log" 2>&1; then
+            printf 'PASS PT-device-read (%s/%s)\n' "$tier" "$fw"
+        else
+            for f in "$d/boot.log" "$d/rows.log"; do [ ! -f "$f" ] || cat "$f"; done
+            printf 'FAIL PT-device-read (%s/%s)\n' "$tier" "$fw"
+            bad=1
+        fi
+    done
+done
+exit "$bad"

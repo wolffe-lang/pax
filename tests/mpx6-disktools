@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # GPT/FAT/ext2 Linux oracles, then unchanged binaries writing a disk on PAX.
 # --only build stages programs/kernels, --only linux runs all differentials,
-# --only pax runs staged images, or --only gpt|fat|ext2 selects one oracle.
+# --only pax runs staged images, --only part runs the partition reader's
+# Linux and PAX gates, or --only gpt|fat|ext2 selects one oracle.
 # The helpers read these inputs (explicit for the CI planner):
 # tools/mkdisktools tools/mklimine-static tools/mkpelt tools/mklope
 # tools/mkboreutils tools/mkdiskprobe tools/mkrootprobe tools/linux-root
@@ -29,21 +30,28 @@ while [ $# -gt 0 ]; do
         --executor) executor=$2; shift 2 ;;
         --tier) tiers=$2; shift 2 ;;
         --firmware) legs=$2; shift 2 ;;
-        *) die 'usage: mpx6-disktools [--only build|linux|pax|gpt|fat|ext2] [--work DIR] [--programs DIR] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-disktools [--only build|linux|pax|part|gpt|fat|ext2] [--work DIR] [--programs DIR] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
-case $only in all|build|linux|pax|gpt|fat|ext2) ;; *) die "unknown phase: $only" ;; esac
+case $only in all|build|linux|pax|part|gpt|fat|ext2) ;; *) die "unknown phase: $only" ;; esac
 case $tiers in both) tiers='native release' ;; native|release) ;; *) die 'bad tier' ;; esac
 case $legs in both) legs='bios uefi' ;; bios|uefi) ;; *) die 'bad firmware' ;; esac
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 programs=${programs:-$work/bin}
 D=$PAX_ROOT/tests/mpx6-disktools.d
-if [ "$only" = all ] || [ "$only" = build ]; then
+if [ "$only" = all ] || [ "$only" = build ] || [ "$only" = part ]; then
     "$D/pax" build "$work" "$tiers" "$legs"
     [ "$only" != build ] || exit 0
 fi
-if [ "$only" != pax ]; then
+part_status=0
+if [ "$only" = all ] || [ "$only" = linux ] || [ "$only" = part ]; then
+    python3 -I "$D/part.py" linux "$work/part" "$programs" || part_status=1
+fi
+if [ "$only" = all ] || [ "$only" = pax ] || [ "$only" = part ]; then
+    "$D/part-guest" "$work" "$programs" "$tiers" "$legs" || part_status=1
+fi
+if [ "$only" != pax ] && [ "$only" != part ]; then
     # Host tools pinned by the existing disktools/e2fs wrappers in CI; a
     # caller may instead provide its measured oracle binary directory.
     if [ -z "$oracle" ]; then
@@ -87,4 +95,5 @@ if [ "$only" = all ] || [ "$only" = pax ]; then
         python3 -I "$D/high.py" "$PAX_ROOT" "$work/high-$tier" "$programs/paxext2" "$(cat "$work/$tier.elf.path")"
     done
 fi
+[ "$part_status" -eq 0 ] || exit "$part_status"
 say "mpx6-disktools $only: PASS"

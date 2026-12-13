@@ -19,6 +19,7 @@
 # own util-linux. The container has no network (but for the one fetch
 # run, which uses curl on the host) and runs as root inside its own user
 # namespace (rootless podman) or as the caller (CI's Docker).
+# PAX_DISKTOOLS_STDIN=1 forwards stdin to the container (sfdisk scripts).
 # PAX_DISKTOOLS_LOCALE selects the oracle locale (default C); UTF-8 name
 # differentials request C.UTF-8 explicitly.
 # SOURCE_DATE_EPOCH is passed through (mkfs.fat's --invariant and
@@ -77,6 +78,7 @@ run=("$engine" run --rm --network none "${opts[@]}" -v "$store/root:$O:ro"
      -e "LD_LIBRARY_PATH=$O/usr/lib/x86_64-linux-gnu:$O/lib/x86_64-linux-gnu"
      -e TZ=UTC -e "LC_ALL=${PAX_DISKTOOLS_LOCALE:-C}" -e MTOOLS_SKIP_CHECK=1)
 [ -z "${SOURCE_DATE_EPOCH:-}" ] || run+=(-e "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH")
+[ "${PAX_DISKTOOLS_STDIN:-0}" != 1 ] || run+=(-i)
 
 if [ "${1:-}" = --version ]; then
     echo "image: $IMAGE"
