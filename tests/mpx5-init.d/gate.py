@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-CASES = ['fresh', 'order', 'refusal', 'missing', 'invalid', 'handoff', 'auth', 'unconfigured', 'unsafe', 'retry']
+CASES = ['fresh', 'order', 'refusal', 'missing', 'invalid', 'handoff', 'auth', 'unconfigured', 'unsafe', 'retry', 'eof', 'interrupt', 'ordinary']
 
 
 def judge(case, text):
@@ -31,6 +31,12 @@ def judge(case, text):
     auth = 'Maintenance root password: '
     maintenance = 'Package maintenance> '
     rescue = 'Package rescue> '
+    if case == 'ordinary':
+        need(text.count(service) == 1 and text.count('pax login: ') == 2, 'wrong ordinary login count')
+        need('Password: ' in text and 'Login incorrect' in text and 'not-the-test-password' not in text,
+             'ordinary password read did not reject privately')
+        need(rescue not in text and maintenance not in text, 'unexpected console')
+        return
     if case in ('order', 'fresh'):
         seq = [service, 'pax login: ']
         if case == 'order':
@@ -43,6 +49,10 @@ def judge(case, text):
         need(rescue not in text and maintenance not in text, 'unexpected console')
         return
     need('PROBE service' not in text and 'login: ' not in text, 'ordinary startup escaped the gate')
+    need('not-the-test-password' not in text, 'wrong answer echoed')
+    if case in ('eof', 'interrupt', 'unconfigured'):
+        need(text.count(auth) == 1 and text.index(auth) < text.index(rescue), 'wrong prompt sequence')
+        need('Package rescue> status' in text, 'command echo was not restored')
     if case == 'retry':
         need(text.count('PROBE refuse') == 2 and text.count(rescue) == 2, 'retry did not repeat rescue')
         need(maintenance not in text and 'init: package recovery complete' not in text, 'failed retry admitted')
@@ -60,7 +70,8 @@ def judge(case, text):
     why = {'refusal': 'rescue exited 9', 'missing': 'missing or unsafe rescue program',
            'invalid': 'invalid package state', 'handoff': 'init unavailable',
            'unsafe': 'missing or unsafe rescue program',
-           'unconfigured': 'maintenance authentication refused'}[case]
+           'unconfigured': 'maintenance authentication refused', 'eof': 'maintenance authentication refused',
+           'interrupt': 'maintenance authentication refused'}[case]
     if case == 'refusal':
         need(text.count('PROBE refuse') == 1, 'no observed refusal')
     first = text.index(rescue)
@@ -84,7 +95,7 @@ def boot(options, case, console):
     (tree / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\n')
     (tree / 'etc/group').write_text('root:x:0:\n')
     (tree / 'etc/hostname').write_text('pax\n')
-    if case not in ('fresh', 'auth', 'unconfigured'):
+    if case not in ('fresh', 'auth', 'unconfigured', 'eof', 'interrupt', 'ordinary'):
         state = tree / 'var/lib/paxage'
         if case == 'invalid':
             state.write_text('not a directory')
@@ -103,7 +114,7 @@ def boot(options, case, console):
     if case == 'unsafe':
         (tree / 'usr/lib/pax-recovery/pxg').chmod(0o777)
     password = secrets.token_hex(12)
-    if case == 'auth':
+    if case in ('auth', 'ordinary'):
         shadow = run([options.bin / 'mkshadow', '--cost', '14', '8', '1'], ('root ' + password + '\n').encode())
         (tree / 'etc/shadow').write_bytes(shadow)
         (tree / 'etc/shadow').chmod(0o600)
@@ -113,7 +124,7 @@ def boot(options, case, console):
     run(['e2fsck', '-fn', disk])
     conf = top / 'boot.conf'
     cmdline = 'quiet root=/dev/vda rw'
-    if case in ('auth', 'unconfigured'):
+    if case in ('auth', 'unconfigured', 'eof', 'interrupt'):
         cmdline += ' pax.maintenance=pxg'
     conf.write_text('timeout: 0\nquiet: yes\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    cmdline: ' + cmdline + '\n')
     iso = top / 'boot.iso'
@@ -123,14 +134,27 @@ def boot(options, case, console):
         def expect(pattern):
             if not con.wait(pattern, 60):
                 raise ValueError('missing console receipt: ' + pattern)
-        if case in ('order', 'fresh'):
+        if case in ('order', 'fresh', 'ordinary'):
             expect('pax login: ')
-        else:
-            if case in ('auth', 'unconfigured'):
-                expect('Maintenance root password: ')
+            if case == 'ordinary':
+                con.type('root')
+                expect('Password: ')
                 con.type('not-the-test-password')
+                expect('Login incorrect')
+                expect('pax login: ')
+        else:
+            if case in ('auth', 'unconfigured', 'eof', 'interrupt'):
+                expect('Maintenance root password: ')
+                if case == 'eof':
+                    con.raw(b'\x04')
+                elif case == 'interrupt':
+                    con.raw(b'\x03')
+                else:
+                    con.type('not-the-test-password')
             expect('Package rescue> ')
             if case == 'auth':
+                if b'not-the-test-password' in con.seen:
+                    raise ValueError('wrong input reached the command console')
                 con.type('retry')
                 expect('Maintenance root password: ')
                 con.type(password)
