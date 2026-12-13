@@ -3197,6 +3197,26 @@ __attribute__((used)) static void smp_main(U *sp) {
         }
         l.n = 0; ls(&l, fixed ? "SMP-PLACEWORK end" : "SMP-PICKWORK end"); le(&l);
         end("halt");
+    } else if (same(mode, "pickclash")) {
+        /* Eight real leaf pages below the cursor. A gap of size/2 + PAGE puts just one
+           obstruction in each candidate; the highest free run ends at the last page. */
+        U size = 0;
+        for (const char *q = argc > 2 ? argv[2] : "0"; *q >= '0' && *q <= '9'; q++) size = size * 10 + (U)(*q - '0');
+        nap(1500000000);
+        L cursor = (L)map(4096, PROT_NONE, MAP_PRIVATE_ANON);
+        U step = size / 2 + 4096, installed = 0;
+        if (cursor > 0 && (U)cursor > 8 * step + size) {
+            for (U i = 1; i <= 8; i++) {
+                L at = cursor - (L)(i * step);
+                L r = sc6(NR_MMAP, at, 4096, PROT_RW, MAP_PRIVATE_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+                if (r == at) installed++;
+            }
+        }
+        l.n = 0; ls(&l, "SMP-PICKCLASH begin size "); ld(&l, size); ls(&l, " cursor "); lsd(&l, cursor);
+        ls(&l, " installed "); ld(&l, installed); le(&l);
+        L ret = (L)map(size, PROT_NONE, MAP_PRIVATE_ANON);
+        l.n = 0; ls(&l, "SMP-PICKCLASH end ret "); lsd(&l, ret); le(&l);
+        end("halt");
     } else if (same(mode, "picksame")) {
         /* pax#767 (part 2), MEM-PICK-SAME: argv[2] steps (decimal) of a fixed pseudo-random mix of placements and unmaps for
            each seed of argv[3..]: private PROT_NONE, MAP_NORESERVE and RW maps, MAP_FIXED and MAP_FIXED_NOREPLACE inside
@@ -3215,6 +3235,17 @@ __attribute__((used)) static void smp_main(U *sp) {
             U la[LIVE], ln[LIVE];
             for (int i = 0; i < LIVE; i++) la[i] = ln[i] = 0;
             l.n = 0; ls(&l, "SMP-PICKFUZZ seed "); ld(&l, seed); ls(&l, " begin steps "); ld(&l, steps); le(&l);
+            /* First force a clash with an untouched, non-present lazy reservation below the cursor.
+               A search that ignores lazy slots will return its address. Nothing here touches it. */
+            L cursor = (L)map(4096, PROT_NONE, MAP_PRIVATE_ANON);
+            L at = cursor > 8192 ? cursor - 4096 : 0;
+            L lazy = at ? sc6(NR_MMAP, at, 4096, PROT_RW, MAP_PRIVATE_ANON | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0) : 0;
+            L chosen = (L)map(4096, PROT_NONE, MAP_PRIVATE_ANON);
+            l.n = 0; ls(&l, "SMP-PICKFUZZ seed "); ld(&l, seed); ls(&l, " lazy at "); lsd(&l, at);
+            ls(&l, " installed "); lsd(&l, lazy); ls(&l, " picked "); lsd(&l, chosen); le(&l);
+            if (chosen > 0) sc(NR_MUNMAP, chosen, 4096, 0);
+            if (lazy == at && at > 0 && chosen != at) sc(NR_MUNMAP, at, 4096, 0);
+            if (cursor > 0) sc(NR_MUNMAP, cursor, 4096, 0);
             for (U st = 0; st < steps; st++) {
                 x ^= x << 13; x ^= x >> 7; x ^= x << 17;
                 U op = (x >> 8) % 12, pages = 1 + ((x >> 20) % 12), slot = (x >> 32) % LIVE;
