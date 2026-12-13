@@ -47,7 +47,7 @@ midcall_boot() {
         return 0
     fi
     pct1=$(midcall_reading "$out")
-    accel=$(sed -n 's/^accel: //p' "$log.meta" 2>/dev/null | head -n 1)
+    accel=$(sed -n 's/^accel: //p' "$log.meta" 2>/dev/null | head -n 1 || true)
     case $accel in
         tcg) [ "$MIDCALL_RETRIED" -lt "$MIDCALL_RETRY_CAP" ] || reason=budget ;;
         kvm) reason=kvm ;;
