@@ -444,7 +444,7 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
     // needs the lock only for delivery, and must never be dispatched twice.
     let addr = unsafe { f as u64 }
     let (completed, direct, value) = user.door(addr)
-    if completed && percpu.index() == 0 { latency.door() }
+    if completed && percpu.index() == 0 { latency.door(unsafe { f[0].rdx }) }
     if direct {
         user.door_result(addr, value)
         return f

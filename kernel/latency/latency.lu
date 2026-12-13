@@ -77,6 +77,7 @@ const TICKSW: u64 = 26
 const DOOR: u64 = 27 // this interval is a door pread
 const DOOR_N: u64 = 28
 const DOOR_MAX: u64 = 29
+const DOOR_LARGE: u64 = 30
 const HOOK: u64 = 31 // the address of `pax_lat_close`: the assembly calls the close through it
 
 /// The tables' sizes: system call numbers, vectors, thread slots, and
@@ -311,7 +312,7 @@ pub fn ticks() -> (u64, u64, u64, u64) {
 /// The window ends: every "since the last read" figure starts again.
 /// kernel/procfs, after it has made the text. IF clear.
 pub fn restart() {
-    put(DOOR_N, 0); put(DOOR_MAX, 0)
+    put(DOOR_N, 0); put(DOOR_MAX, 0); put(DOOR_LARGE, 0)
     put(WIN, 0); put(WIN + 1, 0); put(WIN + 2, 0); put(WIN + 3, 0)
     put(S_WIN, 0); put(S_WIN + 1, 0); put(S_WIN + 2, 0)
     put(TSCW, tsc())
@@ -338,8 +339,11 @@ pub fn restart() {
 
 /// CPU 0 alone marks an already open syscall interval. Close still runs
 /// at the assembly return, including the tail of the dispatcher.
-pub fn door() {
-    if on() && w(OPEN) != 0 && w(TAG) == SYSCALL && w(NR) == 17 { put(DOOR, 1) }
+pub fn door(request: u64) {
+    if on() && w(OPEN) != 0 && w(TAG) == SYSCALL && w(NR) == 17 {
+        put(DOOR, 1)
+        if request > 65536 { put(DOOR_LARGE, w(DOOR_LARGE) + 1) }
+    }
 }
 
-pub fn door_window() -> (u64, u64) { (w(DOOR_N), w(DOOR_MAX)) }
+pub fn door_window() -> (u64, u64, u64) { (w(DOOR_N), w(DOOR_MAX), w(DOOR_LARGE)) }
