@@ -955,7 +955,7 @@ pub fn ledger_clock(t0: u64, ns: u64) {
 // Four linked frames, never assumed contiguous. The link in the last
 // word belongs to this one open file, even across fork, seek and dup.
 const PIECE: u64 = 4088
-const TEXT_CAP: u64 = PIECE * 4
+const TEXT_CAP: u64 = PIECE
 
 fn text_page(base: u64, at: u64) -> u64 {
     var a = base
