@@ -5759,6 +5759,13 @@ pub fn lseek(a: u64, fd: u64, off: u64, whence: u64) -> u64 {
     } else if whence != 0 {
         return neg(EINVAL)
     }
+    let result = seek_from(base, off)
+    if result >> 63 == 0 { set_pos(a, fd, result) }
+    result
+}
+
+/// Both callers have checked whence and selected a stable base.
+fn seek_from(base: u64, off: u64) -> u64 {
     var p: u64 = 0
     if off < 0x8000000000000000 {
         if off > 0x7fffffffffffffff - base {
@@ -5772,7 +5779,6 @@ pub fn lseek(a: u64, fd: u64, off: u64, whence: u64) -> u64 {
         }
         p = base - back
     }
-    set_pos(a, fd, p)
     p
 }
 
@@ -9369,4 +9375,88 @@ pub fn unclaim(active: bool, result: u64) {
     if result >> 63 != 0 { testwords.fs_count_up(15) }
     testwords.fs_count_up(14)
     fsword.unlock(fsw)
+}
+
+
+fn claimed(i: u64) -> bool {
+    // # Safety: called only inside the door's hold of fs.
+    unsafe { transfer_in == i + 1 || transfer_out == i + 1 }
+}
+
+/// Memory stat in the native 144-byte ABI. Emit every word including
+/// padding, using the same signed time conversions as put_stat.
+fn door_stat(root: u64, st: u64, i: u64) -> bool {
+    let blocks = tree.door_blocks(i)
+    if blocks == tree.NONE || !uaccess.door_range(root, st, 144) { return false }
+    let (size, owner, atime, mtime, ctime, links) = tree.door_stat(i)
+    uaccess.door_put(root, st, 1)
+    uaccess.door_put(root, st + 8, i + 2)
+    uaccess.door_put(root, st + 16, links)
+    uaccess.door_put(root, st + 24, tree.mode(i) | ((owner & 0xffffffff) << 32))
+    uaccess.door_put(root, st + 32, owner >> 32)
+    uaccess.door_put(root, st + 40, 0)
+    uaccess.door_put(root, st + 48, size)
+    uaccess.door_put(root, st + 56, PAGE)
+    uaccess.door_put(root, st + 64, blocks)
+    uaccess.door_put(root, st + 72, tsec(atime))
+    uaccess.door_put(root, st + 80, tnsec(atime))
+    uaccess.door_put(root, st + 88, tsec(mtime))
+    uaccess.door_put(root, st + 96, tnsec(mtime))
+    uaccess.door_put(root, st + 104, tsec(ctime))
+    uaccess.door_put(root, st + 112, tnsec(ctime))
+    uaccess.door_put(root, st + 120, 0)
+    uaccess.door_put(root, st + 128, 0)
+    uaccess.door_put(root, st + 136, 0)
+    true
+}
+
+const DOOR_PAGES: u64 = 16
+
+/// A false result is a clean refusal. No output, time or offset has
+/// changed; dispatch may run this request from the start.
+fn door_file(a: u64, root: u64, nr: u64, fd: u64, b: u64, n: u64, off: u64, epoch: u64) -> (bool, u64) {
+    let k = kind(a, fd)
+    if k != K_FILE && !(nr == 5 && k == K_DIR) { return (false, 0) }
+    let o = of_of(a, fd)
+    if o == 0 || ofw(o - 1, O_FLAGS) & O_MEMORY == 0 { return (false, 0) }
+    let node = node_of(a, fd)
+    if ty(node) != T_INO { return (false, 0) }
+    let i = rf(node)
+    if claimed(i) {
+        testwords.fs_count_up(12)
+        return (false, 0)
+    }
+    if unsafe { transfer_in != 0 || transfer_out != 0 } { testwords.fs_count_up(20) }
+    if nr == 5 {
+        if !door_stat(root, b, i) { return (false, 0) }
+        testwords.stat_kind(if k == K_DIR { 1 } else { 0 })
+        testwords.fs_count_up(if k == K_DIR { 21 } else { 22 })
+        return (true, 0)
+    }
+    let size = tree.door_bytes(i)
+    if nr == 8 {
+        let whence = n & 0xffffffff
+        if whence > 2 { return (false, 0) }
+        let base = if whence == 2 { size } else if whence == 1 { pos_fs(a, fd) } else { 0 }
+        let result = seek_from(base, b)
+        if result >> 63 != 0 { return (false, 0) }
+        set_pos_fs(a, fd, result)
+        return (true, result)
+    }
+    if (nr != 0 && nr != 17) || n > DOOR_PAGES * PAGE || access(a, fd) == O_WRONLY || (nr == 17 && off >> 63 != 0) {
+        return (false, 0)
+    }
+    let start = if nr == 0 { pos_fs(a, fd) } else { off }
+    let len = if start >= size { 0 } else if size - start < n { size - start } else { n }
+    if !uaccess.door_range(root, b, len) { return (false, 0) }
+    tree.door_read(root, i, start, b, len, epoch)
+    if nr == 0 { set_pos_fs(a, fd, start + len) }
+    (true, len)
+}
+
+pub fn door(a: u64, root: u64, nr: u64, fd: u64, b: u64, n: u64, off: u64, epoch: u64) -> (bool, u64) {
+    let fsw = fsword.lock()
+    let (done, result) = door_file(a, root, nr, fd, b, n, off, epoch)
+    fsword.unlock(fsw)
+    (done, result)
 }

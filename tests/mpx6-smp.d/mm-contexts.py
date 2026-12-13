@@ -2,7 +2,7 @@
 """Closed classification of checked-access and mm acquisition contexts."""
 import hashlib,json,pathlib,re,runpy,sys
 
-ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at)?|restart)\(|tlb\.lock\(|execctx\.(?:hold|require_space|require_word|require_island)\()')
+ACQUIRE=re.compile(r'(?<![\w.])(?:(?:sched\.)?mm_(?:take(?:_end|_live|_last|_entry|_restart)?|try(?:_at|_door)?|restart)\(|tlb\.(?:lock|try_mm)\(|locked_mm\(|sched\.require_door_mm\(|execctx\.(?:hold|require_space|require_word|require_island)\()')
 ACCESS=re.compile(r'(?<![\w.])(?:uaccess\.\w+|tree\.(?:from_user|to_user)|files\.(?:open_prepare|open_finish)|sched\.usage|(?:open_prepare|open_finish))\(')
 
 def executable(body):

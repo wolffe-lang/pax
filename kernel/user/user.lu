@@ -916,7 +916,7 @@ fn file_io_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     }
     // Include the whole vector; the inner writes must not claim again.
     // Positioned I/O does not consume O_POS and tree.write holds fs itself.
-    let held = if nr == SYS_PREAD64 || nr == SYS_PWRITE64 { false } else { files.claim(a, fd, 0xffffffff) }
+    let held = nr != SYS_PREAD64 && nr != SYS_PWRITE64 && files.claim(a, fd, 0xffffffff)
     var r: u64 = 0
     if nr == SYS_READ {
         r = files.read(a, pml4, fd, a1, a2)

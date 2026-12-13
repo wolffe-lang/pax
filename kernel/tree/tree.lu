@@ -127,6 +127,7 @@ use paging
 use panic
 use sched
 use timer
+use tlb
 use volume
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
@@ -417,10 +418,19 @@ fn iaddr(i: u64) -> u64 {
 }
 
 fn ig(i: u64, w: u64) -> u64 {
+    if w == I_ATIME {
+        // # Safety: aligned inode word, sampled under fs for memory inodes.
+        return unsafe { ((iaddr(i) + w * 8) as *u64).atomic_load(Order.acquire) }
+    }
     rd(iaddr(i) + w * 8)
 }
 
 fn ip(i: u64, w: u64, v: u64) {
+    if w == I_ATIME {
+        // # Safety: as ig. Both the door and locked writers publish here.
+        unsafe { ((iaddr(i) + w * 8) as *u64).atomic_store(v, Order.release) }
+        return
+    }
     wr(iaddr(i) + w * 8, v)
 }
 
@@ -3543,4 +3553,63 @@ fn adopt_staged_fs() {
 /// Whether `start` has run.
 pub fn ready() -> bool {
     st(S_READY) != 0
+}
+
+// Memory-only operations. The open record pins this inode and certifies
+// its store; fs covers every call. No side table or volume lookup here.
+pub fn door_bytes(i: u64) -> u64 {
+    ig(i, I_SIZE)
+}
+
+pub fn door_stat(i: u64) -> (u64, u64, u64, u64, u64, u64) {
+    let nlink = ig(i, I_NLINK)
+    let size = if is_dir(i) { if nlink == 0 { 40 } else { 40 + 20 * ig(i, I_ENTRIES) } } else { ig(i, I_SIZE) }
+    (size, ig(i, I_OWNER), ig(i, I_ATIME), ig(i, I_MTIME), ig(i, I_CTIME), nlink)
+}
+
+/// Like blocks, but never scan a long partially materialized archive
+/// with interrupts masked. Return NONE before touching the destination.
+pub fn door_blocks(i: u64) -> u64 {
+    if is_dir(i) { return 0 }
+    var n = ig(i, I_BLOCKS)
+    let pages = (ig(i, I_BACKLEN) + PAGE - 1) / PAGE
+    if n == 0 { return pages * 8 }
+    if pages > 16 { return NONE }
+    var pg: u64 = 0
+    while pg < pages {
+        tlb.answer()
+        if frame_of(i, pg) == 0 { n += 1 }
+        pg += 1
+    }
+    n * 8
+}
+
+/// The live mm word pins the checked private output. Bound both sides
+/// of a copy to a single page, even with different source/dest offsets.
+pub fn door_read(root: u64, i: u64, off: u64, buf: u64, n: u64, epoch: u64) {
+    sched.require_door_mm(root)
+    let bl = ig(i, I_BACKLEN)
+    var done: u64 = 0
+    while done < n {
+        tlb.answer()
+        let pos = off + done
+        let pg = frame_of(i, pos / PAGE)
+        let pa = paging.translate(root, buf + done) else 0
+        if pa == 0 { panic.fail("tree: checked page lost under mm, root ", root) }
+        var k = n - done
+        if k > PAGE - pos % PAGE { k = PAGE - pos % PAGE }
+        if k > PAGE - pa % PAGE { k = PAGE - pa % PAGE }
+        if pg != 0 {
+            bcopy(pa + hh(), pg + hh() + pos % PAGE, k)
+        } else if pos < bl {
+            if bl - pos < k { k = bl - pos }
+            bcopy(pa + hh(), ig(i, I_BACK) + pos, k)
+        } else {
+            zero(pa + hh(), k)
+        }
+        done += k
+    }
+    if n != 0 && (not_after(ig(i, I_ATIME), ig(i, I_MTIME)) || not_after(ig(i, I_ATIME), ig(i, I_CTIME))) {
+        ip(i, I_ATIME, epoch * NS_PER_SEC + timer.ticks() * NS_PER_TICK)
+    }
 }

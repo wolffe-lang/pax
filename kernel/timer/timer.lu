@@ -94,18 +94,18 @@ pub const MASTER_BASE: u64 = 32
 pub const SLAVE_BASE: u64 = 40
 
 // Timer interrupts handled since `start`: boot/isr.S's `pax_tick_count`,
-// read and written volatile (px07, #598). It was a module `var`; wolf
+// published to file readers with release/acquire. It was a module `var`; wolf
 // 0.2.24's compiled tiers forward a module var's value across a call
 // that writes it (wolf-lang#598), and the handler writes this one
 // behind every call a polling loop makes (`wait`, a switch).
 fn count() -> u64 {
     // # Safety: boot/isr.S's 8-byte word, written only here and by `tick`.
-    unsafe { pax_tick_count.read_volatile() }
+    unsafe { pax_tick_count.atomic_load(Order.acquire) }
 }
 
 fn set_count(v: u64) {
     // # Safety: as `count`.
-    unsafe { pax_tick_count.write_volatile(v) }
+    unsafe { pax_tick_count.atomic_store(v, Order.release) }
 }
 
 // px131: tick interrupts taken since `start`: boot/isr.S's
@@ -436,7 +436,7 @@ pub fn follow_clock() {
 /// Timer interrupts handled since `start` (px131: with `follow_clock`,
 /// the ticks kernel/clock says have passed, at least).
 pub fn ticks() -> u64 {
-    count() // #598: a volatile read, never a value from before a call
+    count() // #598: an acquire read, never a value from before a call
 }
 
 /// px131: tick interrupts delivered since `start`, whatever `ticks` says:

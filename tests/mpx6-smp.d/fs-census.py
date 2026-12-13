@@ -408,6 +408,10 @@ def off_lock_islands(fns):
 def clause_d(fns, found, table):
     islands, misses = off_lock_islands(fns)
     g = graph_of(fns)
+    # Unlike a give/take island, the file door has no initial lock.
+    # Its only entry into the tree follows files.door's fs acquisition.
+    if ('user', 'door') in fns:
+        islands[('user','door')] = {('user','door')}
     for island in sorted(islands):
         starts = islands[island]
         prev = {s: None for s in starts}

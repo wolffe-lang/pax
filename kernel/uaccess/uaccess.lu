@@ -51,6 +51,7 @@ use frames
 use paging
 use sched
 use vm
+use tlb
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -384,4 +385,41 @@ pub fn string_in(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
     let r = if go { string_in_held(pml4, va, dst, max) } else { max + 2 }
     sched.mm_give(w, saved)
     r
+}
+
+/// Nonfaulting output only. In particular, never back a file mapping
+/// between cut_maps and truncate. A shared leaf could alias a file frame.
+pub fn door_range(root: u64, va: u64, n: u64) -> bool {
+    sched.require_door_mm(root)
+    if !in_user(va, n) { return false }
+    if n == 0 { return true }
+    var pg = va & !(PAGE - 1)
+    while pg < va + n {
+        tlb.answer()
+        if !paging.user_ok_write(root, pg) || paging.leaf(root, pg) & (paging.BORROWED | paging.COW) != 0 {
+            return false
+        }
+        pg += PAGE
+    }
+    true
+}
+
+/// One little-endian stat word, possibly crossing a page. The entire
+/// struct passed door_range under the same word before the first store.
+pub fn door_put(root: u64, va: u64, word: u64) {
+    sched.require_door_mm(root)
+    var i: u64 = 0
+    var v = word
+    while i < 8 {
+        let addr = kaddr(root, va + i)
+        let room = PAGE - (va + i) % PAGE
+        var j: u64 = 0
+        while j < room && i < 8 {
+            // # Safety: this piece is within the validated output page.
+            unsafe { ((addr + j) as *u8).write_volatile((v & 255) as u8) }
+            v = v >> 8
+            i += 1
+            j += 1
+        }
+    }
 }
