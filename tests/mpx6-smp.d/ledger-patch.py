@@ -156,14 +156,18 @@ def check_patch(root):
         for r in removed:
             m = next((i for i, a in enumerate(added) if i not in paired and
                       (a.replace(' || e == PAXKLOCK', '').replace(' || e == PAXFRAMES', '') == r and a != r
-                       or bump(r, a) or a == r.replace('fn place(', 'fn place_walk('))), None)
+                       or bump(r, a) or f == 'kernel/vm/vm.lu'
+                       and a == re.sub(r'^fn (pick|place)\(', r'fn \1_walk(', r) and a != r)), None)
             if m is None:
                 why.append(f'{f}: a removed line not given back: {r.strip()[:80]!r}')
             else:
                 paired.add(m)
-        k = next((j for j in range(len(added) - len(ORACLE_LINES) + 1) if [x.rstrip() for x in added[j:j + len(ORACLE_LINES)]] == ORACLE_LINES), None)
-        if k is not None:
-            paired |= set(range(k, k + len(ORACLE_LINES)))
+        oracle = {'kernel/vm/vm.lu': ORACLE_TEXT, 'kernel/paging/paging.lu': PAGING_ORACLE_TEXT}.get(f)
+        if oracle:
+            block = oracle.splitlines()
+            k = next((j for j in range(len(added) - len(block) + 1) if added[j:j + len(block)] == block), None)
+            if k is not None:
+                paired |= set(range(k, k + len(block)))
         for i, a in enumerate(added):
             if i in paired:
                 continue
@@ -356,8 +360,40 @@ def make(td, base, hooked, kernel=None):
     return root
 
 
-ORACLE_TEXT = '''// pax#767 (the test build alone): the page walks as part 1 left them, pure (no cursor write, no `tlb.answer()`), beside the
-// walks that bound them: `same_expect` is what `place` answered before it was bounded, `testwords.same_check` compares
+PAGING_ORACLE_TEXT = '''/// Test-only: the placement oracle requires no 1 GiB or 2 MiB user leaves. Inspect present user tables only.
+pub fn pick_has_large(pml4: u64) -> bool {
+    var i: u64 = 0
+    while i < KERNEL_FIRST {
+        let e4 = entry(pml4, i)
+        if e4 & P != 0 {
+            var j: u64 = 0
+            while j < ENTRIES {
+                let e3 = entry(e4 & ADDR, j)
+                if e3 & P != 0 {
+                    if e3 & PS != 0 {
+                        return true
+                    }
+                    var k: u64 = 0
+                    while k < ENTRIES {
+                        let e2 = entry(e3 & ADDR, k)
+                        if e2 & P != 0 && e2 & PS != 0 {
+                            return true
+                        }
+                        k += 1
+                    }
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+'''
+
+ORACLE_TEXT = '''// The test build's old page walks are pure: no cursor write or shootdown. Compare against the actual
+// `pick` (including calls made directly by mremap) and the fixed placement walk.
 fn same_aligned(a: u64) -> bool {
     var i: u64 = 0
     while i < RESV {
@@ -411,59 +447,60 @@ fn same_pick(a: u64, pml4: u64, n: u64) -> u64 {
     0
 }
 
-fn same_expect(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
+fn same_fixed(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
     if !testwords.same_on() {
         return 1
     }
-    if !same_aligned(a) {
+    if !same_aligned(a) || paging.pick_has_large(pml4) {
         return 5
     }
-    if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
-        if addr % PAGE != 0 {
-            return NEG_EINVAL
-        }
-        if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
-            return NEG_ENOMEM
-        }
-        var pg = addr
-        var over = false
-        while pg < addr + n {
-            if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
-                return NEG_EEXIST
-            }
-            if !over && mapped(pml4, pg) != 0 {
-                over = true
-            }
-            pg += PAGE
-        }
-        if over != (paging.next_leaf(pml4, addr, addr + n) < addr + n) {
-            return 3
-        }
-        if !splits_ok(a, addr, addr + n, extra) {
-            return NEG_ENOMEM
-        }
-        return addr
+    if addr % PAGE != 0 {
+        return NEG_EINVAL
     }
-    if free_records(a) < extra {
+    if addr < LOW || addr >= paging.USER_TOP || n > paging.USER_TOP - addr {
         return NEG_ENOMEM
     }
-    let va = same_pick(a, pml4, n)
-    if va == 0 {
+    var pg = addr
+    var over = false
+    while pg < addr + n {
+        if taken(a, pml4, pg) && flags & MAP_FIXED_NOREPLACE != 0 && flags & MAP_FIXED == 0 {
+            return NEG_EEXIST
+        }
+        if !over && mapped(pml4, pg) != 0 {
+            over = true
+        }
+        pg += PAGE
+    }
+    if over != (paging.next_leaf(pml4, addr, addr + n) < addr + n) {
+        return 3
+    }
+    if !splits_ok(a, addr, addr + n, extra) {
         return NEG_ENOMEM
     }
-    va
+    addr
+}
+
+fn pick(a: u64, pml4: u64, n: u64) -> u64 {
+    var exp: u64 = 1
+    if testwords.same_on() {
+        exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
+    }
+    let r = pick_walk(a, pml4, n)
+    testwords.same_check(exp, r, false)
+    r
 }
 
 fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
-    let exp = same_expect(a, pml4, addr, n, flags, extra)
+    if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) == 0 {
+        return place_walk(a, pml4, addr, n, flags, extra)
+    }
+    let exp = same_fixed(a, pml4, addr, n, flags, extra)
     let r = place_walk(a, pml4, addr, n, flags, extra)
-    testwords.same_check(exp, r, flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0)
+    testwords.same_check(exp, r, true)
     r
 }
 
 '''
-ORACLE_LINES = [l.rstrip() for l in ORACLE_TEXT.splitlines()]
-
 
 def selftest():
     cases = []
@@ -716,6 +753,11 @@ def selftest():
             '            pg -= PAGE\n', '            pg -= PAGE\n            pg -= PAGE\n', 1)}, False, True, says=r"not of the ledger's forms")
         run('the wrapper skips the walk: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace(
             '    let r = place_walk(a, pml4, addr, n, flags, extra)\n', '    let r = 0\n')}, False, True, says=r"not of the ledger's forms")
+        paging = 'kernel/paging/paging.lu'
+        with_guard = {**HOOKED, paging: HOOKED[paging] + PAGING_ORACLE_TEXT}
+        run('the user large-page guard is read-only: green', BASE, with_guard, True, True)
+        run('the user large-page guard skips a slot: red', BASE, {**with_guard, paging: with_guard[paging].replace(
+            'while i < KERNEL_FIRST', 'while i + 1 < KERNEL_FIRST')}, False, True, says=r"not of the ledger's forms")
         run('place renamed to something else: red', VB, {**HOOKED, 'kernel/vm/vm.lu': VH.replace('fn place_walk(', 'fn place_other(')},
             False, True, says=r'a removed line not given back')
     bad = cases.count(False)

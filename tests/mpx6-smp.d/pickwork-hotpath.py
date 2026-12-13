@@ -15,7 +15,7 @@ PAGING = 'kernel/paging/paging.lu'
 HOT = {VM: ('pick', 'reserved_from', 'map_at'), PAGING: ('entry',)}
 WORDS = re.compile(r'\btestwords\.(turn|cand|search_begin|search_end)\s*\(')
 ALLOWED = re.compile(r'use testwords|testwords\.(?:turn|cand|search_begin)\(\)(?: //.*)?|'
-                     r'testwords\.search_end\(flags & \(MAP_FIXED \| MAP_FIXED_NOREPLACE\) != 0, n, r\)')
+                     r'testwords\.search_end\((?:true|false), n, r\)')
 
 
 def copied(root, work):
@@ -47,7 +47,10 @@ def bodies(root):
     for file, names in HOT.items():
         text = (root / file).read_text()
         for name in names:
-            found[name] = body(text, name)
+            if name == 'pick' and re.search(r'^fn pick_walk\(', text, re.M):
+                found[name] = body(text, 'pick_walk').replace('fn pick_walk(', 'fn pick(', 1)
+            else:
+                found[name] = body(text, name)
     return found
 
 
@@ -85,8 +88,9 @@ def check(root, against):
                 raise ValueError(f'counter overlay changes more than a hook: {line}')
         apply(root, work, 'pickwork.patch')
         counted = bodies(work)
+        pick_turns = 1 if 'while pg > lo' in counted['pick'] else 2
         for name, text in counted.items():
-            want = Counter(turn=1, cand=1) if name == 'pick' else Counter(turn=1)
+            want = Counter(turn=pick_turns, cand=1) if name == 'pick' else Counter(turn=1)
             if Counter(WORDS.findall(text)) != want:
                 raise ValueError(f'counted test build lost a hook in {name}')
         vm_text = (work / VM).read_text()
@@ -94,10 +98,13 @@ def check(root, against):
         fixed = 'extent_taken' if by_extent else 'place_walk'
         if Counter(WORDS.findall(body(vm_text, fixed))) != Counter(turn=2 if by_extent else 1):
             raise ValueError(f'counted test build lost a hook in {fixed}')
-        if Counter(WORDS.findall(body(vm_text, 'place'))) != Counter(search_begin=1, search_end=1):
-            raise ValueError('counted test build does not bracket the placement walk')
+        for name, flag in (('pick', 'false'), ('place', 'true')):
+            wrapper = body(vm_text, name)
+            if Counter(WORDS.findall(wrapper)) != Counter(search_begin=1, search_end=1) or not re.search(
+                    rf'testwords\.search_begin\(\)\n    let r = {name}_walk\([^\n]*\)\n    testwords\.search_end\({flag}, n, r\)', wrapper):
+                raise ValueError(f'counted test build does not bracket {name}')
         vm = Counter(WORDS.findall(vm_text))
-        if vm != Counter(turn=5 if by_extent else 4, cand=1, search_begin=1, search_end=1):
+        if vm != Counter(turn=pick_turns + 2 + (2 if by_extent else 1), cand=1, search_begin=2, search_end=2):
             raise ValueError(f'counted test build has the wrong vm hook counts: {dict(vm)}')
     baseline_note = '; identical to baseline test bodies' if against is not None else ''
     print('PASS PICKWORK-HOTPATH: ordinary test pick/reserved_from/map_at/entry match shipped, '

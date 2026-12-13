@@ -1,77 +1,62 @@
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
-@@ -95,6 +95,7 @@
- use lockled
+@@ -96,4 +96,5 @@
  use log
  use screen
 +use testwords
  use tlb
  use panic
-
-@@ -258,6 +259,7 @@
-
+@@ -259,4 +260,5 @@
  /// Entry `i` of the table at physical `t`, through the HHDM.
  fn entry(t: u64, i: u64) -> u64 {
-+    testwords.turn() // pax#767 (the test build alone): a table entry read counts while a placement search runs
++    testwords.turn() // each table read while the counted search runs
      // # Safety: `t` is a page table this module allocated (or the live
      // PML4), a usable frame mapped in the HHDM; i < 512 keeps it inside.
-     unsafe { ((frames.hhdm() + t + i * ENTRY_BYTES) as *u64).read_volatile() }
 diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 --- a/kernel/vm/vm.lu
 +++ b/kernel/vm/vm.lu
-@@ -499,6 +499,7 @@
- fn reserved_from(a: u64, pg: u64) -> u64 {
+@@ -500,3 +500,4 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let lo = get(a, A_RESV + i * 2)
-         if lo != 0 && pg >= lo && pg < hi_of(a, i) {
-             return lo
-@@ -516,6 +517,7 @@
-     }
+@@ -517,3 +518,4 @@
      var i: u64 = 0
      while i < RESV {
 +        testwords.turn()
          let rl = get(a, A_RESV + i * 2)
-         if rl != 0 && rl < hi && hi_of(a, i) > lo {
-             return true
-@@ -525,6 +527,7 @@
-     let top = get(a, A_MAPS_TOP)
+@@ -526,3 +528,4 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let rl = mw(a, r, M_LO)
-         if rl != 0 && rl < hi && mw(a, r, M_HI) > lo {
-             return true
-@@ -677,10 +680,12 @@
-         top = MMAP_TOP
+@@ -678,3 +681,4 @@
      }
      while top >= LOW + n {
 +        testwords.cand()
          let lo = top - n
-         var pg = top
+@@ -682,3 +686,4 @@
          var clash: u64 = 0
          while pg > lo && clash == 0 {
 +            testwords.turn()
              tlb.answer() // pax#767: one page's work deaf at most, as `map_zero`: this walk is as long as the request
-             pg -= PAGE
-             if mapped(pml4, pg) != 0 {
-@@ -851,7 +856,9 @@
-
- fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
-     let exp = same_expect(a, pml4, addr, n, flags, extra)
+@@ -845,4 +850,6 @@
+         exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
+     }
++    testwords.search_begin()
+     let r = pick_walk(a, pml4, n)
++    testwords.search_end(false, n, r)
+     testwords.same_check(exp, r, false)
+@@ -855,4 +862,6 @@
+     }
+     let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    testwords.search_begin()
      let r = place_walk(a, pml4, addr, n, flags, extra)
-+    testwords.search_end(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0, n, r)
-     testwords.same_check(exp, r, flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0)
-     r
- }
-@@ -1229,6 +1236,7 @@
-     let top = get(a, A_MAPS_TOP)
++    testwords.search_end(true, n, r)
+     testwords.same_check(exp, r, true)
+@@ -1233,3 +1242,4 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()
          let lo = mw(a, r, M_LO)
-         if lo != 0 && pg >= lo && pg < mw(a, r, M_HI) {
-             return r
