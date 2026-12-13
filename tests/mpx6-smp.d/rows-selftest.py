@@ -3328,6 +3328,37 @@ for old,new,label in (
  ('status 0x500','status 0x9','killed from outside'),('-success-inwait end','-success-inwait missing','raw marker absent')):
     oc_case(label,4,OCLIB['fixture'](4).replace(old,new,1))
 
+# pax#734: the exitoff kind through the real CLI (tests/mpx6-smp.d/exitoff-runtime.py's rounds; hz 3e9 from head()):
+# MM-EXIT-OFFLOCK red at trunk's shape (the exit spins under the kernel lock for the hold), MEM-EXIT-CTID's exactly-once
+XOLIB = runpy.run_path(str(HERE / 'exitoff-runtime.py'))
+def xo_case(label, n, body, why=None):
+    result = XOLIB['evaluate'](body, n, 3000000000)
+    passed = {k for k, v in result.items() if v == []} | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}
+    failed = {k for k, v in result.items() if v}
+    serial = head('exitoff') + SMPDEBUG + block('start', proc(n)) + active_line(n) + body + block('end', proc(n)) + tail()
+    case('exitoff: ' + label, serial, ['--kind', 'exitoff', '--smp', str(n), '--lockled'], passed, failed, why=why)
+XOF = XOLIB['fixture']
+for n in (1, 4, 16):
+    xo_case(f'the exit waits off the lock at {n}', n, XOF(n))
+xo_case('trunk: the exit spins under the kernel lock for the hold', 4, XOF(4, spin=270000000, wait=280000000),
+        why=r'^FAIL MM-EXIT-OFFLOCK .*spun for the word under the kernel lock 1 ms or more in 64 of 64 rounds')
+xo_case('a spin of exactly 1 ms in one round', 16, XOF(16).replace('round 7 done 1 read 1 spin-cycles 30000 ',
+        'round 7 done 1 read 1 spin-cycles 3000000 ', 1), why=r'^FAIL MM-EXIT-OFFLOCK .*in 1 of 64 rounds')
+xo_case('the hold not met', 4, XOF(4, wait=30000000), why=r'^FAIL MM-EXIT-OFFLOCK .*40 ms or more in 0 of 64 rounds')
+def xo_miss(body, rounds):
+    for k in rounds:
+        body = body.replace(f'round {k} done 1 read 1 spin-cycles 30000 wait-cycles 270000000 ',
+                            f'round {k} done 1 read 1 spin-cycles 30000 wait-cycles 100000000 ', 1)
+    return body
+xo_case('four rounds missed the hold', 4, xo_miss(XOF(4), (1, 2, 3, 4)))
+xo_case('five rounds missed the hold', 4, xo_miss(XOF(4), (1, 2, 3, 4, 5)), why=r'in 59 of 64 rounds, want 60')
+for old, new, label in (('woken 1', 'woken 2', 'a second wake'), ('second -110', 'second 0', 'a wake of the canary'),
+                        ('canary 0x5105e817', 'canary 0x0', 'a second zero'), ('other 0', 'other 1', 'a failed wait')):
+    xo_case(label, 4, XOF(4).replace(old, new, 1), why=r'^FAIL MEM-EXIT-CTID ')
+xo_case('a round missing', 16, XOF(16).replace('SMP-EXITOFF round 63 ', 'SMP-EXITOFF rnd 63 ', 1))
+xo_case('a round not finished', 4, XOF(4).replace('round 9 done 1', 'round 9 done 0', 1))
+xo_case('no not-asked line at 1', 1, '')
+
 bad = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
