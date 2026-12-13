@@ -63,6 +63,9 @@ for kind, path, line, fn, code in rows:
     elif module == 'ipi' and fn == 'stop_others':
         what = 'the end or a panic asking every other processor to stop: interrupts off from the first mailbox write to the bound'
         need = 'none beyond it: the end holds the kernel lock; a panic may not, and its STOP is best effort, bounded, never waited past'
+    elif module == 'tlb' and fn == 'try_mm':
+        what = 'one nonblocking compare and exchange on the running sole owner’s address-space word before a file operation'
+        need = 'grant and reservations checked again after success; release fs and mm before any kernel lock acquisition or return'
     elif module == 'tlb' and fn == 'lock':
         what = ('a space\'s mm word or the shootdown\'s word taken (a shootdown request takes the latter, its asker holding the kernel lock '
                 'or the space\'s mm word, checked by name): interrupts off from the first try to the unlock, the spin answering this '
