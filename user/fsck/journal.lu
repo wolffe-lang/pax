@@ -41,7 +41,7 @@ fn jphysical(v: Volume, raw: List[byte], logical: int, mut held_at: List[int], m
                 let b = diskio.exact(v.fd, root * v.bs, v.bs)?
                 diskio.paste(mut held, at, b)
             }
-            held_at[depth - 1] = root
+            held_at[depth - 1] = 0 - 1
         }
         var stride = 1
         for _ in 1..depth { stride *= per }
