@@ -80,7 +80,7 @@ def checked_bytes(path, kind, work, row, check, *, ebrs=(), sparse=False):
         check()
     finally:
         after = snapshot(path, kind, ebrs, sparse)
-        (work / f'{row}.sums.txt').write_text('\n'.join(
+        (work / f'{row}.sums.log').write_text('\n'.join(
             f'{phase} {name} lba={lba} sectors={n} sha256={digest}'
             for phase, state in (('before', before), ('after', after))
             for name, lba, n, digest in [*state[1], ('whole', 0, state[0] // SECTOR, state[2])]
@@ -125,8 +125,15 @@ def commands(part, path, expected_kind, expected_slots):
     assert doc['version'] == 1 and doc['table'] == expected_kind, (raw, tab)
     assert doc['logical_sector_bytes'] == 512 and int(doc['capacity_bytes']) == path.stat().st_size
     assert [p['slot'] for p in doc['partitions']] == expected_slots, raw
-    slots = [int(line.split()[0]) for line in tab.splitlines() if re.match(r'^\d+ ', line)]
-    assert slots == expected_slots, tab
+    lines = [line.split(None, 7) for line in tab.splitlines() if re.match(r'^\d+ ', line)]
+    assert [int(fields[0]) for fields in lines] == expected_slots, tab
+    for fields, p in zip(lines, doc['partitions'], strict=True):
+        assert fields[1:6] == [p['start_lba'], p['end_lba'], p['size_lba'], p['type'], p['role']], (fields, p)
+        assert int(p['end_lba']) + 1 - int(p['start_lba']) == int(p['size_lba']), p
+        if expected_kind == 'gpt':
+            assert fields[6] == p['attributes'] and json.loads(fields[7]) == p['name'], (fields, p)
+        else:
+            assert fields[6:] == ['bootable' if p['bootable'] else '-', '-'], (fields, p)
     assert f'OK {expected_kind}' in verdict, verdict
     if expected_kind == 'gpt':
         assert 'primary and backup' in verdict, verdict
@@ -160,6 +167,15 @@ def fix_header(path, lba, array=None):
     struct.pack_into('<I', h, 16, 0)
     struct.pack_into('<I', h, 16, zlib.crc32(h[:number(h, 12)]))
     put(path, off, h)
+
+
+def traced(part, verb, path, trace):
+    p = run(['strace', '-y', '-e', 'trace=%file,%desc', '-P', path, '-o', trace,
+             part, verb, path])
+    line = trace.read_text()
+    assert p.stdout and re.search(r'\bopen(?:at2?)?\(', line), line
+    assert not re.search(r'\b(?:p?write\w*|truncate|ftruncate|ioctl)\(', line), line
+    return line
 
 
 def linux(work, programs):
@@ -324,7 +340,8 @@ def linux(work, programs):
     def sparse_gpt():
         path = work / 'high.img'
         first = (1 << 32) + 2048
-        pax_gpt(paxgpt, path, f'1:linux:{first}:{first + 2047}:quoted " \\ π ‮', size='2097156M')
+        label = 'quoted " \\ π \N{RIGHT-TO-LEFT OVERRIDE}'
+        pax_gpt(paxgpt, path, f'1:linux:{first}:{first + 2047}:{label}', size='2097156M')
         put(path, 3072 * SECTOR, b'early guard')
         put(path, (first + 1024) * SECTOR, b'late guard')
         # Put one guard into the high region paired with the front digest.
@@ -332,8 +349,10 @@ def linux(work, programs):
         def check():
             doc = commands(part, path, 'gpt', [1])
             assert doc['partitions'][0]['start_lba'] == str(first), doc
-            assert doc['partitions'][0]['name'] == 'quoted " \\ π ‮', doc
+            assert doc['partitions'][0]['name'] == label, doc
             assert window(path, (first + 1024) * SECTOR, 10) == b'late guard'
+            for verb in ('list', 'dump', 'verify'):
+                traced(part, verb, path, work / f'PT-GPT-sparse-{verb}.log')
         checked_bytes(path, 'gpt', work, 'PT-GPT-sparse', check, sparse=True)
 
     row('PT-GPT-sparse', sparse_gpt)
@@ -341,17 +360,13 @@ def linux(work, programs):
     def read_only():
         path = work / 'mode.img'
         shutil.copyfile(gpt, path)
-        trace = work / 'PT-RO-open.log'
         def check():
             # A writable fixture is deliberate: changing O_RDONLY to O_RDWR
             # must fail even if no data is written and the caller is root.
             for verb in ('list', 'dump', 'verify'):
-                p = run(['strace', '-a', '1', '-y', '-e', 'trace=%file,%desc',
-                         '-P', path, '-o', trace, part, verb, path])
-                line = trace.read_text()
-                assert p.stdout and re.search(r'\bopen(?:at2?)?\(.*\bO_RDONLY\b', line), line
-                assert not re.search(r'O_RDWR|O_WRONLY|O_CREAT|O_TRUNC|\b(?:p?write\w*|truncate|ftruncate|ioctl)\(', line), line
-                trace.rename(work / f'PT-RO-open-{verb}.log')
+                line = traced(part, verb, path, work / f'PT-RO-open-{verb}.log')
+                assert re.search(r'\bopen(?:at2?)?\(.*\bO_RDONLY\b', line), line
+                assert not re.search(r'O_RDWR|O_WRONLY|O_CREAT|O_TRUNC', line), line
         checked_bytes(path, 'gpt', work, 'PT-RO-open', check)
         path.chmod(0o444)
         try:
@@ -367,6 +382,14 @@ def guest_fixture(work, programs):
     default_gpt(programs / 'paxgpt', work / 'scratch.img')
     sized(work / 'guard.img')
     shutil.copyfile(work / 'scratch.img', work / 'four-k.img')
+    return 0
+
+
+def guest_digests(work, _programs):
+    for name, kind in (('guard.img', 'mbr'), ('scratch.img', 'gpt'), ('four-k.img', 'gpt')):
+        size, spans, digest = snapshot(work / name, kind)
+        for region, lba, sectors, h in [*spans, ('whole', 0, size // SECTOR, digest)]:
+            print(f'{name} {region} lba={lba} sectors={sectors} sha256={h}')
     return 0
 
 
@@ -391,4 +414,5 @@ if __name__ == '__main__':
     mode, output, programs = sys.argv[1:]
     output, programs = Path(output).resolve(), Path(programs).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    sys.exit({'linux': linux, 'guest-fixture': guest_fixture, 'guest-check': guest_check}[mode](output, programs))
+    modes = {'linux': linux, 'guest-fixture': guest_fixture, 'guest-digests': guest_digests, 'guest-check': guest_check}
+    sys.exit(modes[mode](output, programs))

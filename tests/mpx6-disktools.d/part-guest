@@ -34,9 +34,7 @@ EOF
             /etc/pax-run="$d/run":644 > "$d/cpio.log"
         "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
             --add "$d/init.cpio" initramfs.cpio "$elf" "$d/boot.iso" > "$d/image.log"
-        for p in guard.img scratch.img four-k.img; do
-            printf '%s %s\n' "$(sha256_of "$d/$p")" "$p"
-        done > "$d/before-sums.txt"
+        python3 -I "$D/part.py" guest-digests "$d" "$programs" > "$d/before-sums.log"
         if "$PAX_ROOT/tools/qemu-halt" --firmware "$fw" --elf "$elf" --serial "$d/serial.log" --marker halt \
             --drive "$d/guard.img" --drive "$d/scratch.img" \
             --drive "$d/four-k.img;logical_block_size=4096,physical_block_size=4096" \
@@ -45,10 +43,8 @@ EOF
         else
             guest_status=$?
         fi
-        for p in guard.img scratch.img four-k.img; do
-            printf '%s %s\n' "$(sha256_of "$d/$p")" "$p"
-        done > "$d/after-sums.txt"
-        if [ "$guest_status" -eq 0 ] && cmp "$d/before-sums.txt" "$d/after-sums.txt" && \
+        python3 -I "$D/part.py" guest-digests "$d" "$programs" > "$d/after-sums.log"
+        if [ "$guest_status" -eq 0 ] && cmp "$d/before-sums.log" "$d/after-sums.log" && \
             python3 -I "$D/part.py" guest-check "$d" "$programs" > "$d/rows.log" 2>&1; then
             printf 'PASS PT-device-read (%s/%s)\n' "$tier" "$fw"
         else
