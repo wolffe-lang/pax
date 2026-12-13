@@ -5871,7 +5871,6 @@ pub fn trace_exec_tid() {
 }
 
 pub fn trace_bind(s: u64, seized: bool, options: u64) {
-    door_revoke(s)
     put_field(s, offset_of(Thread, tracer), self_tid())
     trace_state.set_options(s, options)
     trace_state.set_mode(s, 0)
