@@ -164,6 +164,22 @@ def selftest():
         return fs,ds
     fs,ds=mask_decl(mask);assert not judge(fs,ds)[1]
     fs,ds=mask_decl(mask.replace('sched.mm_restart()','sched.mm_take(0)'));assert any('sigmask' in w for w in judge(fs,ds)[1])
+    exit_lines=('let (state, w, saved) = sched.mm_exit()','if state == sched.MM_EXIT_ENDED { return sched.leave_ended(f) }',
+                'if state == sched.MM_EXIT_LAST { return 0 }','let ct = sched.self_ctid()','let pml4 = paging.live()',
+                'if ct != 0 && uaccess.writable(pml4, ct, 4) {','uaccess.put(pml4, ct, 0, 4)','futex.wake_tid(pml4, ct)','}',
+                'sched.mm_give(w, saved)','sched.end_thread(f, (a0 & 0xff) << 8)')
+    def exit_decl(lines):
+        fs={('user','exit_thread'):('kernel/user/user.lu',1,[(1,'fn exit_thread(f: u64, a0: u64) -> u64 {')]+
+            [(n+2,'    '+x) for n,x in enumerate(lines)]+[(len(lines)+2,'}')])}
+        ds={k:{**v,'class':'a','boundary':'one take after the wait, released before retirement'} for k,v in collect(fs).items()}
+        return fs,ds
+    fs,ds=exit_decl(exit_lines);assert not judge(fs,ds)[1]
+    early=(exit_lines[3],)+exit_lines[:3]+exit_lines[4:]
+    fs,ds=exit_decl(early);assert any('thread exit' in w for w in judge(fs,ds)[1]),'ctid read before the wait'
+    locked=exit_lines[:4]+('let (w2, s2) = sched.mm_take(sched.self_slot())',)+exit_lines[4:]
+    fs,ds=exit_decl(locked);assert any('thread exit' in w for w in judge(fs,ds)[1]),'a take under the kernel lock'
+    late=exit_lines[:9]+(exit_lines[10],exit_lines[9])
+    fs,ds=exit_decl(late);assert any('thread exit' in w for w in judge(fs,ds)[1]),'the word kept through retirement'
     print('PASS MM-CONTEXT-SELFTEST: closed keys, stale/new contexts, changed direct/transitive effects, locked restartable class')
 
 if __name__=='__main__':
