@@ -215,10 +215,10 @@ cases = []  # (name, text, args, meta, dumps, files, passes, fails)
 KVM, TCG = 'accel: kvm\n', 'accel: tcg\n'
 
 
-def case(name, text, args, passes, fails, meta=KVM, dumps=(), files=None, why=None, says=None):
+def case(name, text, args, passes, fails, meta=KVM, dumps=(), files=None, why=None, says=None, noread=()):
     # why: a regular expression some `FAIL ROW …` line must match (the red for the reason named, not only the row);
     # says: one some line of the row's output must match (what a green row prints, such as the processors it missed)
-    cases.append((name, text, args, meta, list(dumps), files or {}, set(passes), set(fails), why, says))
+    cases.append((name, text, args, meta, list(dumps), files or {}, set(passes), set(fails), why, says, set(noread)))
 
 
 # --- the default kind ----------------------------------------------------------------------------
@@ -622,9 +622,13 @@ case('panicbusy: a processor running on in the last dump', head('panicbusy') + P
 # pax#767: pickdeaf, one mmap whose placement search must answer a shootdown (the probe's size, the test word, the line)
 PDS = 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n'
 PDW = 'testwords: pax.pickshoot=50 (a test kernel): one kernel-half shootdown from an application processor\'s tick under the kernel lock into another\'s mmap off the lock, timed\n'
+PDB = 'SMP-PICKDEAF begin size 1099511627776\n'
 def pd_text(n, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 120000 cycles\n',
-            call='SMP-PICKDEAF size 1099511627776 mmap-us 12000000 ret -12\n', word=PDW, extra=''):
-    return head('pickdeaf') + PDS + block('start', proc(n)) + active_line(n) + word + shot + call + extra + 'SMP-END asking reboot(2) halt\nhalt\n'
+            call='SMP-PICKDEAF size 1099511627776 mmap-us 12000000 ret -12\n', word=PDW, extra='', begin=PDB, at='in'):
+    # at: where the forcing word's timing line falls against the probe's start line and its end line: 'in' (between: the
+    # call the row judges), 'before' (an earlier mmap's search was shot), 'after' (the line after the call returned)
+    mid = {'in': begin + shot + call, 'before': shot + begin + call, 'after': begin + call + shot}[at]
+    return head('pickdeaf') + PDS + block('start', proc(n)) + active_line(n) + word + mid + extra + 'SMP-END asking reboot(2) halt\nhalt\n'
 PDA = ['--kind', 'pickdeaf', '--smp', '4', '--lockled']
 PDK, PDT = 'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG'
 case('pickdeaf green under KVM', pd_text(4), PDA, {PDK, 'LOCK-RANK-CLEAN'}, set(), says=r'cpu 0 answered after 120000 cycles')
@@ -647,6 +651,18 @@ case('pickdeaf: two shootdown lines', pd_text(4, extra='testwords: pickshoot: cp
 case('pickdeaf: the call returned a pointer, not -ENOMEM', pd_text(4, call='SMP-PICKDEAF size 1099511627776 mmap-us 1 ret 140737488347136\n'),
      PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'want -12')
 case('pickdeaf: the call never came back', pd_text(4, call=''), PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'no `SMP-PICKDEAF` line')
+# a misfire: the forcing word fired in an earlier mmap of the target (its search had finished, the map loop answered within
+# milliseconds), so a small cycle count says nothing of the placement walk. Not a reading: neither the pass nor the fix's red.
+PDM = 'testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 3000000 cycles\n'
+case('pickdeaf misfire: the shot before the probe\'s start line is no reading, not green (KVM)', pd_text(4, shot=PDM, at='before'), PDA,
+     {'LOCK-RANK-CLEAN'}, set(), noread={PDK}, why=None)
+case('pickdeaf misfire: the shot after the call\'s line is no reading, not green (KVM)', pd_text(4, shot=PDM, at='after'), PDA,
+     {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
+case('pickdeaf misfire: the shot before the start line is no reading, not green (TCG)', pd_text(4, shot=PDM, at='before'), PDA,
+     {'LOCK-RANK-CLEAN'}, set(), meta=TCG, noread={PDT})
+case('pickdeaf misfire: a late answer outside the call is no reading, not the fix\'s red', pd_text(4, shot=PDM.replace('3000000', '300000000'), at='before'),
+     PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
+case('pickdeaf: no start line from the probe is no reading', pd_text(4, begin=''), PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
 TW = 'testwords: pax.nopoweroff ignored (not a test kernel)\ntestwords: pax.panictest ignored (not a test kernel)\n'
 # px166 (stage 3, the lock's ledger): the probe opens /proc/pax-klock before the end; the shipped kernel has none (the
 # ledger and its file live in the test build alone), so the open fails with ENOENT
@@ -3212,7 +3228,7 @@ with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
     (td / 'nm.txt').write_text(''.join(f'{v[0]:016x} {v[1]:016x} T {k}\n' for k, v in SYMS.items()))
     (td / 'expected.json').write_text(json.dumps(EXPECTED))
-    for name, text, args, meta, dumps, files, passes, fails, why, says in cases:
+    for name, text, args, meta, dumps, files, passes, fails, why, says, noread in cases:
         s = td / 'serial.log'
         s.write_text(text)
         for suffix in ('.cmd2', '.cmd5', '.cmd8', '.meta', '.times'):
@@ -3238,15 +3254,16 @@ with tempfile.TemporaryDirectory() as td:
                            capture_output=True, text=True)
         got_pass = set(re.findall(r'^PASS (\S+)', r.stdout, re.M))
         got_fail = set(re.findall(r'^FAIL (\S+)', r.stdout, re.M))
-        wrong = (passes - got_pass) | (fails - got_fail) | (got_fail - fails) | (passes & got_fail)
-        code_ok = (r.returncode != 0) == bool(fails)
+        got_none = set(re.findall(r'^NO-READING (\S+)', r.stdout, re.M))
+        wrong = (passes - got_pass) | (fails - got_fail) | (got_fail - fails) | (passes & got_fail) | (noread ^ got_none) | (noread & got_pass)
+        code_ok = r.returncode == (1 if fails else 3 if noread else 0)
         why_ok = why is None or any(re.search(why, x) for x in re.findall(r'^FAIL .*$', r.stdout, re.M))
         says_ok = says is None or re.search(says, r.stdout, re.M) is not None
         if wrong or not code_ok or r.stderr or not why_ok or not says_ok:
             bad += 1
             print(f'FAIL ROWS-SELFTEST {name}: want pass {sorted(passes)} fail {sorted(fails)}'
                   f'{"" if why is None else f" by {why!r}"}{"" if says is None else f", saying {says!r}"}; '
-                  f'got pass {sorted(got_pass)} fail {sorted(got_fail)} exit {r.returncode}')
+                  f'got pass {sorted(got_pass)} fail {sorted(got_fail)} no-reading {sorted(got_none)} exit {r.returncode}')
             print(r.stdout + r.stderr)
         else:
             print(f'PASS ROWS-SELFTEST {name}: fails {sorted(got_fail) or "none"}')
