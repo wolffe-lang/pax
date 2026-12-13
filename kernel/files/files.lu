@@ -9416,7 +9416,7 @@ const DOOR_PAGES: u64 = 16
 /// changed; dispatch may run this request from the start.
 fn door_file(a: u64, root: u64, nr: u64, fd: u64, b: u64, n: u64, off: u64, epoch: u64) -> (bool, u64) {
     let k = kind(a, fd)
-    if k != K_FILE && !(nr == 5 && k == K_DIR) { return (false, 0) }
+    if k != K_FILE { return (false, 0) }
     let o = of_of(a, fd)
     if o == 0 || ofw(o - 1, O_FLAGS) & O_MEMORY == 0 { return (false, 0) }
     let node = node_of(a, fd)
