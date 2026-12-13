@@ -187,10 +187,26 @@ static void deligible(void) {
     for(int i=0;i<64;i++)if(dpread(dfd,dbuf,8,0)!=8)good=0;
     dresult("eligible",good,G->ready,0);G->done=1;if(good)join(&th);
 }
-static void row_door(void) {
+/* The disk boot gets a private writable image. Copy in both directions,
+   through both transfer APIs, and check offsets and the bytes on return. */
+static void dvolume(void) {
+    L disk=sc(NR_OPEN,"/mnt/copied",0102,0600);
+    U st[18]={0};
+    dsnap("volume",0);
+    int good=disk>=0 && sc(5,disk,st,0)==0 && st[0]!=1 && sc(8,dfd,0,0)==0 &&
+        sc6(40,disk,dfd,0,8192,0,0)==8192 && sc(8,disk,0,1)==8192 && sc(8,dfd,0,1)==8192 &&
+        sc(8,disk,0,0)==0 && sc(8,dout,0,0)==0 && sc6(326,disk,0,dout,0,8192,0)==8192 &&
+        sc(8,disk,0,1)==8192 && sc(8,dout,0,1)==8192 && dpread(disk,dbuf,8192,0)==8192 &&
+        dpread(dout,dbuf+1024,8192,0)==8192;
+    for(U i=0;i<1024;i++)if(dbuf[i]!=i+1 || dbuf[1024+i]!=i+1)good=0;
+    dresult("volume",good,st[0],8192);
+    sc(NR_CLOSE,disk,0,0);
+}
+static void row_door(int volume) {
     dfd=sc(NR_OPEN,"/dr",0102,0600);dout=sc(NR_OPEN,"/do",0102,0600);
     for(U i=0;i<8192;i++){dsrc[i]=i+1;dbuf[i]=0;}
     if(dfd<0 || dout<0 || dpwrite(dfd,dsrc,65536,0)!=65536){say("DOOR setup failed");return;}
+    if (volume) dvolume();
     dcalls();dposition();drace();dclaim();dmm();dtrace();dsignal();deligible();
     sc(NR_CLOSE,dfd,0,0);sc(NR_CLOSE,dout,0,0);sc(87,"/do",0,0);
 }

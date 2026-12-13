@@ -377,6 +377,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'vforkexec', 'execspace', 'owncall', 'door'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
+ap.add_argument('--door-volume', action='store_true', help='require the mixed memory/disk copy witness')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
 ap.add_argument('--smp', required=True, type=int)
 ap.add_argument('--cap', type=int)
@@ -1700,7 +1701,7 @@ elif a.kind == 'stop-late':
 elif a.kind == 'door':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
     evaluate = runpy.run_path(str(pathlib.Path(__file__).with_name('door-runtime.py')))['evaluate']
-    for row, why in evaluate(text, N, KVM).items():
+    for row, why in evaluate(text, N, KVM, a.door_volume).items():
         say(row, why, ['guest verdict and before/after door counters'])
 elif a.kind == 'owncall':
     say('SMP-ACTIVE', active_facts(p0, N, N, True), [])
