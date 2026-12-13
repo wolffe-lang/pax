@@ -98,6 +98,7 @@ use apic
 use gdt
 use idt
 use klock
+use latency
 use log
 use net
 use panic
@@ -439,6 +440,15 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
     if user.from_user(unsafe { f as u64 }) && klock.held_here() {
         panic.fail("klock: entered from ring 3 holding it, cpu ", percpu.index())
     }
+    // A refusal has had no effect. A completed call with return work
+    // needs the lock only for delivery, and must never be dispatched twice.
+    let addr = unsafe { f as u64 }
+    let (completed, direct, value) = user.door(addr)
+    if completed && percpu.index() == 0 { latency.door() }
+    if direct {
+        user.door_result(addr, value)
+        return f
+    }
     let fresh = klock.enter()
     if fresh {
         sched.ambient_resume()
@@ -465,6 +475,12 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
             sched.ambient_resume()
         }
         testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
+    }
+    if completed {
+        user.door_result(addr, value)
+        let resume = user.hand_back(signal.on_return(addr))
+        // # Safety: the normal return guard hands back a live frame.
+        return unsafe { resume as *Frame }
     }
     let g = route(f)
     // # Safety: the frame `route` returned is this one or a saved frame

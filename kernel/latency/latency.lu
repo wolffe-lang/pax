@@ -74,6 +74,9 @@ const TICKS0: u64 = 23
 const TSCW: u64 = 24 // the same three at the last read
 const NSW: u64 = 25
 const TICKSW: u64 = 26
+const DOOR: u64 = 27 // this interval is a door pread
+const DOOR_N: u64 = 28
+const DOOR_MAX: u64 = 29
 const HOOK: u64 = 31 // the address of `pax_lat_close`: the assembly calls the close through it
 
 /// The tables' sizes: system call numbers, vectors, thread slots, and
@@ -173,6 +176,11 @@ export fn pax_lat_close() {
         return
     }
     let d = now - t0
+    if w(DOOR) != 0 {
+        put(DOOR, 0)
+        put(DOOR_N, w(DOOR_N) + 1)
+        if d > w(DOOR_MAX) { put(DOOR_MAX, d) }
+    }
     put(CLOSED, w(CLOSED) + 1)
     // # Safety: the address of boot/isr.S's table; nothing is read.
     let hist = unsafe { pax_lat_hist as u64 }
@@ -303,6 +311,7 @@ pub fn ticks() -> (u64, u64, u64, u64) {
 /// The window ends: every "since the last read" figure starts again.
 /// kernel/procfs, after it has made the text. IF clear.
 pub fn restart() {
+    put(DOOR_N, 0); put(DOOR_MAX, 0)
     put(WIN, 0); put(WIN + 1, 0); put(WIN + 2, 0); put(WIN + 3, 0)
     put(S_WIN, 0); put(S_WIN + 1, 0); put(S_WIN + 2, 0)
     put(TSCW, tsc())
@@ -326,3 +335,11 @@ pub fn restart() {
         i += 1
     }
 }
+
+/// CPU 0 alone marks an already open syscall interval. Close still runs
+/// at the assembly return, including the tail of the dispatcher.
+pub fn door() {
+    if on() && w(OPEN) != 0 && w(TAG) == SYSCALL && w(NR) == 17 { put(DOOR, 1) }
+}
+
+pub fn door_window() -> (u64, u64) { (w(DOOR_N), w(DOOR_MAX)) }
