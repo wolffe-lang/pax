@@ -35,15 +35,19 @@ def apply(root, work, patch):
         raise ValueError(f'{patch}: {result.stderr.strip()}')
 
 
+def body(text, name):
+    fn = re.search(rf'^(?:pub )?fn {name}\(.*?^\}}$', text, re.M | re.S)
+    if fn is None:
+        raise ValueError(f'cannot locate {name}')
+    return fn[0]
+
+
 def bodies(root):
     found = {}
     for file, names in HOT.items():
         text = (root / file).read_text()
         for name in names:
-            fn = re.search(rf'^(?:pub )?fn {name}\(.*?^\}}$', text, re.M | re.S)
-            if fn is None:
-                raise ValueError(f'{file}: cannot locate {name}')
-            found[name] = fn[0]
+            found[name] = body(text, name)
     return found
 
 
@@ -85,9 +89,15 @@ def check(root, against):
             want = Counter(turn=1, cand=1) if name == 'pick' else Counter(turn=1)
             if Counter(WORDS.findall(text)) != want:
                 raise ValueError(f'counted test build lost a hook in {name}')
-        vm = Counter(WORDS.findall((work / VM).read_text()))
-        if vm not in (Counter(turn=5, cand=1, search_begin=1, search_end=1),
-                      Counter(turn=4, cand=1, search_begin=1, search_end=1)):
+        vm_text = (work / VM).read_text()
+        by_extent = re.search(r'^fn extent_taken\(', vm_text, re.M) is not None
+        fixed = 'extent_taken' if by_extent else 'place_walk'
+        if Counter(WORDS.findall(body(vm_text, fixed))) != Counter(turn=2 if by_extent else 1):
+            raise ValueError(f'counted test build lost a hook in {fixed}')
+        if Counter(WORDS.findall(body(vm_text, 'place'))) != Counter(search_begin=1, search_end=1):
+            raise ValueError('counted test build does not bracket the placement walk')
+        vm = Counter(WORDS.findall(vm_text))
+        if vm != Counter(turn=5 if by_extent else 4, cand=1, search_begin=1, search_end=1):
             raise ValueError(f'counted test build has the wrong vm hook counts: {dict(vm)}')
     baseline_note = '; identical to baseline test bodies' if against is not None else ''
     print('PASS PICKWORK-HOTPATH: ordinary test pick/reserved_from/map_at/entry match shipped, '

@@ -57,9 +57,9 @@
 //! `pax.pickshoot=MS` (pax#767): once a boot an application processor's tick shoots one kernel-half page under the kernel
 //! lock when another processor has been MS ms in one mmap off the kernel lock holding its mm word (kernel/vm's placement
 //! search, which must answer shootdowns), and says how long the answer took (`pick_force`, `pick_line`).
-//! `pax.pickwork` (pax#767, part 2): the placement search's work counted in loop turns, never in time: `search_begin` and
-//! `search_end` bracket kernel/vm's `place` on one processor, `turn` and `cand` (called from vm's loops and, once an entry
-//! read, from paging's `entry`) count while that processor's flag is set, and each exit says
+//! `pax.pickwork` (pax#767, part 2): in the counted test build only, count loop turns, never time. The work overlay
+//! brackets kernel/vm's `place` with `search_begin` and `search_end` and adds `turn` and `cand` in the walks and PTE read.
+//! The ordinary test build does not have these hook sites. Each counted exit says
 //! `testwords: pickwork kind pick|place n N ret R candidates K turns T cycles C` (cycles are printed beside, never gated).
 //! `pax.picksame`: the old page walks run first as a pure oracle (kernel/vm's `same_expect`); `same_check` compares its
 //! answer with `place`'s and says `testwords: picksame MISMATCH ...` on a difference, and a running
