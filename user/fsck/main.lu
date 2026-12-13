@@ -4,16 +4,22 @@
 //! plan. The primary superblock is made dirty before any repair and made
 //! clean only after repaired metadata reaches stable storage.
 //!
-//! Memory is one bit a block and three bytes an inode, whatever the
-//! volume holds: `used` marks every block that is metadata, claimed by an
-//! inode or allocated by a repair; `state` keeps an inode's type, whether
-//! it is in use and the connectivity marks; `refs` counts the directory
-//! entries naming it. Inode tables and bitmaps are read group by group
-//! when a pass needs them, never held. Only directories keep their block
-//! lists (`dirs`, in inode order), and only a block's second and later
-//! claims are kept (`dups`). The owner's 1 TB root (244,173,745 blocks,
-//! 61,046,784 inodes) needs about 204 MiB; 16 TiB with 16 inodes a group
-//! about 518 MiB.
+//! Memory is one bit a block, and three bytes an inode only in the groups
+//! that hold an inode with a mode. `used` marks every block that is
+//! metadata, claimed by an inode or allocated by a repair. A group's
+//! inodes get a block of `state` (an inode's type, whether it is in use
+//! and the connectivity marks, then the count of directory entries naming
+//! it) when pass 1 first finds one of them with a mode; `slot` holds each
+//! group's block, or -1 for none, which reads as every inode free. Inode
+//! tables and bitmaps are read group by group when a pass needs them,
+//! never held: every table once, and again only for the groups with a
+//! block. Only directories keep their block lists (`dirs`, in inode
+//! order), and only a block's second and later claims are kept (`dups`).
+//! In bytes, with B blocks, G groups, I inodes a group and L groups with
+//! a block: B/8 + 80 G + 3 I L, then the directories' lists, the second
+//! claims, the planned repairs and one group's table while it is read.
+//! A 1 TB root (244,173,745 blocks, 7,452 groups of 8,192 inodes) with
+//! 100 such groups needs about 32 MiB; 16 TiB less a block about 523 MiB.
 use diskio
 
 extern "c" fn px72_path_byte(index: int, value: int)
@@ -33,7 +39,7 @@ struct Volume {
     ipg: int, isize: int, ninodes: int, firstino: int, compat: int,
     filetype: bool, extents: bool, sb: List[byte], gd: List[byte], groups: List[Group],
     gdtblocks: int, reserve: int, tables: int,
-    used: List[byte], state: List[byte], refs: List[byte],
+    used: List[byte], state: List[byte], slot: List[int],
     dirs: List[Dir], dups: List[Claim], patches: List[Patch], sectors: int, leaves: int,
     problems: int, fixed: int, left: int, soft: int, epoch: int,
 }
@@ -44,8 +50,9 @@ const LIVE: int = 8
 const REACHED: int = 16
 const NAMED: int = 32
 const OVERFLOW: int = 64
-// The checker's named capacity: 3 GiB of inode state (mke2fs's default
-// density at 16 TiB), and a descriptor table no mke2fs volume exceeds.
+// The checker's named capacity: 3 GiB of inode state when every group
+// holds an inode with a mode (mke2fs's default density at 16 TiB), and a
+// descriptor table no mke2fs volume exceeds.
 const MAX_INODES: int = 1073741824
 const MAX_GROUPS: int = 1048576
 
@@ -111,17 +118,53 @@ fn inode_put(mut v: Volume, ino: int, offset: int, value: int, width: int) {
     put_field(mut v, inode_at(v, ino) + offset, value, width)
 }
 
-fn st(v: Volume, ino: int) -> int { v.state[ino] as int }
+// A group's block of `state`: its I state bytes, then I two-byte
+// reference counts, low byte first. An inode of a group without a block
+// (`slot` -1) has state 0 and count 0.
+fn block_of(v: Volume, ino: int) -> int {
+    if ino < 1 || ino > v.ninodes { return 0 - 1 }
+    v.slot[(ino - 1) / v.ipg]
+}
+fn st(v: Volume, ino: int) -> int {
+    let s = block_of(v, ino)
+    if s < 0 then 0 else v.state[s + (ino - 1) % v.ipg] as int
+}
 fn live(v: Volume, ino: int) -> bool { (st(v, ino) & LIVE) != 0 }
 fn kind_of(v: Volume, ino: int) -> int { st(v, ino) & 7 }
 fn is_dir(v: Volume, ino: int) -> bool { (st(v, ino) & (LIVE | 7)) == (LIVE | 2) }
-fn set_mark(mut v: Volume, ino: int, m: int) { v.state[ino] = (st(v, ino) | m) as byte }
-fn refs_of(v: Volume, ino: int) -> int { v.refs[2 * ino] as int | (v.refs[2 * ino + 1] as int << 8) }
+// Group g's first inode at or past the first ordinary one (past its last when none is).
+fn first_of(v: Volume, g: int) -> int { if g * v.ipg + 1 > v.firstino then g * v.ipg + 1 else v.firstino }
+// Group g's block, made (zeroed, at the end of `state`) when it has none.
+fn ensure(mut v: Volume, g: int) -> int {
+    if v.slot[g] < 0 {
+        v.slot[g] = v.state.len
+        for _ in 0..3 * v.ipg { (mut v.state).push(0 as byte) }
+    }
+    v.slot[g]
+}
+fn set_st(mut v: Volume, ino: int, value: int) {
+    let g = (ino - 1) / v.ipg
+    if value == 0 && v.slot[g] < 0 { return }
+    let s = ensure(mut v, g)
+    v.state[s + (ino - 1) % v.ipg] = value as byte
+}
+fn set_mark(mut v: Volume, ino: int, m: int) {
+    let s = st(v, ino)
+    set_st(mut v, ino, s | m)
+}
+fn refs_of(v: Volume, ino: int) -> int {
+    let s = block_of(v, ino)
+    if s < 0 { return 0 }
+    let at = s + v.ipg + 2 * ((ino - 1) % v.ipg)
+    v.state[at] as int | (v.state[at + 1] as int << 8)
+}
 fn add_ref(mut v: Volume, ino: int) {
     let n = refs_of(v, ino)
     if n == 65535 { set_mark(mut v, ino, OVERFLOW); return }
-    v.refs[2 * ino] = ((n + 1) & 255) as byte
-    v.refs[2 * ino + 1] = ((n + 1) >> 8) as byte
+    let s = ensure(mut v, (ino - 1) / v.ipg)
+    let at = s + v.ipg + 2 * ((ino - 1) % v.ipg)
+    v.state[at] = ((n + 1) & 255) as byte
+    v.state[at + 1] = ((n + 1) >> 8) as byte
 }
 fn is_used(v: Volume, b: int) -> bool { bit(v.used, b - v.first) }
 fn take_block(mut v: Volume, b: int) { mark(mut v.used, b - v.first) }
@@ -213,15 +256,25 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         ipg: ipg, isize: isize, ninodes: ninodes, firstino: firstino, compat: compat,
         filetype: incompat & 2 != 0, extents: incompat & 64 != 0, sb: sb, gd: gd, groups: groups,
         gdtblocks: gdtblocks, reserve: reserve, tables: tables,
-        used: List[byte](), state: List[byte](), refs: List[byte](),
+        used: List[byte](), state: List[byte](), slot: List[int](),
         dirs: List[Dir](), dups: List[Claim](), patches: List[Patch](), sectors: 0, leaves: 0,
         problems: 0, fixed: 0, left: 0, soft: 0, epoch: epoch }
 }
 // The passes' state, allocated once, after any journal replay.
 fn prepare(mut v: Volume) {
     v.used = filled((v.blocks - v.first + 7) / 8, 0)
-    v.state = filled(v.ninodes + 1, 0)
-    v.refs = filled(2 * (v.ninodes + 1), 0)
+    // No group has a block yet. Room is reserved for the groups whose
+    // descriptors count an inode in use; a wrong count only moves where
+    // the list grows.
+    v.slot = List[int]()
+    (mut v.slot).reserve(v.groups.len)
+    var counted: int = 0
+    for g in 0..v.groups.len {
+        (mut v.slot).push(0 - 1)
+        if u(v.gd, g * 32 + 14, 2) < v.ipg { counted += 1 }
+    }
+    v.state = List[byte]()
+    (mut v.state).reserve(3 * v.ipg * counted)
     for g in 0..v.groups.len {
         let lo = v.first + g * v.bpg
         if v.groups[g].sup {
@@ -393,17 +446,20 @@ fn pass1(mut v: Volume) -> () ! {io, full} {
                 let at = i * v.isize
                 let kind = u(bytes, at, 2) & 61440
                 let in_use = kind != 0 && u(bytes, at + 20, 4) == 0
-                v.state[ino] = (dtype(kind) | (if in_use then LIVE else 0)) as byte
+                set_st(mut v, ino, dtype(kind) | (if in_use then LIVE else 0))
                 if in_use && ino >= v.firstino && u(bytes, at + 26, 2) == 0 {
                     if report(mut v, "Deleted inode {ino} has zero dtime", true) {
                         inode_put(mut v, ino, 20, v.epoch, 4)
-                        v.state[ino] = dtype(kind) as byte
+                        set_st(mut v, ino, dtype(kind))
                     }
                 }
             }
         }
     }
+    // Read again only where an inode has a mode: a group without a block
+    // has no live inode (and inode 1, whose type is not checked, is group 0's).
     for g in 0..v.groups.len {
+        if g != 0 && v.slot[g] < 0 { continue }
         region table {
             let bytes = read_at(v, v.groups[g].table * v.bs, v.ipg * v.isize)?
             for i in 0..v.ipg {
@@ -505,7 +561,7 @@ fn entries(mut v: Volume, scan: int) -> () ! {io} {
                             }
                         } else if !dots && !is_dir(v, target) {
                             let s = st(v, target)
-                            v.state[target] = (if namer_reached then s | REACHED else s & !REACHED) as byte
+                            set_st(mut v, target, if namer_reached then s | REACHED else s & !REACHED)
                         }
                     }
                     at += length
@@ -542,8 +598,12 @@ fn reach(mut v: Volume) {
     }
 }
 fn links(mut v: Volume) -> () ! {io} {
-    for i in 0..v.refs.len { v.refs[i] = 0 as byte }
-    for ino in 0..v.ninodes + 1 { v.state[ino] = (st(v, ino) & (LIVE | 7)) as byte }
+    for g in 0..v.slot.len {
+        let s = v.slot[g]
+        if s < 0 { continue }
+        for i in s..s + v.ipg { v.state[i] = (v.state[i] as int & (LIVE | 7)) as byte }
+        for i in s + v.ipg..s + 3 * v.ipg { v.state[i] = 0 as byte }
+    }
     for k in 0..v.dirs.len { v.dirs[k].parent = 0; v.dirs[k].reached = false; v.dirs[k].seen = false }
     entries(mut v, 0)?
     reach(mut v)
@@ -637,7 +697,7 @@ fn make_lost(mut v: Volume) -> int ! {io, full} {
         diskio.put(mut raw, 144, v.epoch, 4)
     }
     patch(mut v, inode_at(v, ino), raw)
-    v.state[ino] = (LIVE | 2) as byte
+    set_st(mut v, ino, LIVE | 2)
     // Into its place in inode order.
     (mut v.dirs).push(copy Dir { ino: ino, blocks: [block], parent: 2, reached: true, seen: true })
     var k: int = v.dirs.len - 1
@@ -664,30 +724,38 @@ fn pass3(mut v: Volume) -> () ! {io, full} {
     var lost = find_name(v, 2, "lost+found")?
     if lost == 0 && v.mode == 2 {
         var need = false
-        for ino in v.firstino..v.ninodes + 1 { if live(v, ino) && !reached(v, ino) { need = true; break } }
+        for g in 0..v.slot.len {
+            if v.slot[g] < 0 || first_of(v, g) > (g + 1) * v.ipg { continue }
+            for ino in first_of(v, g)..(g + 1) * v.ipg + 1 { if live(v, ino) && !reached(v, ino) { need = true; break } }
+            if need { break }
+        }
         if need {
             let _yes = report(mut v, "/lost+found not found; create", false)
             lost = make_lost(mut v)?
         }
     }
-    for ino in v.firstino..v.ninodes + 1 {
-        if !live(v, ino) || reached(v, ino) { continue }
-        let parent = parent_of(v, ino)
-        if parent != 0 && parent != ino { continue }
-        if lost == 0 || lost > v.ninodes || kind_of(v, lost) != 2 {
-            refuse(mut v, "lost+found missing; disconnected inode {ino}; directory allocation not yet supported")
-            continue
-        }
-        if report(mut v, "Unattached inode {ino}; connect to /lost+found", false) {
-            insert(mut v, lost, ino, "#{ino}")?
-            if is_dir(v, ino) {
-                let d = find_dir(v, ino)
-                if v.dirs[d].blocks.len == 0 { refuse(mut v, "directory {ino}: no directory blocks"); continue }
-                let block = v.dirs[d].blocks[0]
-                var b = read_at(v, block * v.bs, v.bs)?
-                let next = u(b, 4, 2)
-                if next < 8 || next + 12 > v.bs || !name_is(b, next + 8, b[next + 6] as int, "..") { refuse(mut v, "disconnected directory {ino}: missing '..'") }
-                else { diskio.put(mut b, next, lost, 4); patch(mut v, block * v.bs, b) }
+    // Inode order, through the groups with a block (no other inode is live).
+    for g in 0..v.slot.len {
+        if v.slot[g] < 0 || first_of(v, g) > (g + 1) * v.ipg { continue }
+        for ino in first_of(v, g)..(g + 1) * v.ipg + 1 {
+            if !live(v, ino) || reached(v, ino) { continue }
+            let parent = parent_of(v, ino)
+            if parent != 0 && parent != ino { continue }
+            if lost == 0 || lost > v.ninodes || kind_of(v, lost) != 2 {
+                refuse(mut v, "lost+found missing; disconnected inode {ino}; directory allocation not yet supported")
+                continue
+            }
+            if report(mut v, "Unattached inode {ino}; connect to /lost+found", false) {
+                insert(mut v, lost, ino, "#{ino}")?
+                if is_dir(v, ino) {
+                    let d = find_dir(v, ino)
+                    if v.dirs[d].blocks.len == 0 { refuse(mut v, "directory {ino}: no directory blocks"); continue }
+                    let block = v.dirs[d].blocks[0]
+                    var b = read_at(v, block * v.bs, v.bs)?
+                    let next = u(b, 4, 2)
+                    if next < 8 || next + 12 > v.bs || !name_is(b, next + 8, b[next + 6] as int, "..") { refuse(mut v, "disconnected directory {ino}: missing '..'") }
+                    else { diskio.put(mut b, next, lost, 4); patch(mut v, block * v.bs, b) }
+                }
             }
         }
     }
@@ -704,6 +772,7 @@ fn pass3(mut v: Volume) -> () ! {io, full} {
 fn pass4(mut v: Volume) -> () ! {io} {
     print("Pass 4: Checking reference counts")
     for g in 0..v.groups.len {
+        if v.slot[g] < 0 { continue } // no live inode: nothing to count
         region table {
             let bytes = read_at(v, v.groups[g].table * v.bs, v.ipg * v.isize)?
             for i in 0..v.ipg {
