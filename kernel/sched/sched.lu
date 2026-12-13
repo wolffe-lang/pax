@@ -2297,7 +2297,8 @@ pub fn mm_give(w: u64, saved: u64) {
     }
 }
 
-const MM_EXIT_BOUND: u64 = MM_WAIT_BOUND * 10 // 10 s at 4 GHz, across all retries
+const MM_EXIT_NS: u64 = 10000000000 // a thread exit's waits, all retries: 10 s
+const MM_EXIT_BOUND: u64 = MM_WAIT_BOUND * 10 // the same in cycles at 4 GHz, for a kernel with no clock
 pub const MM_EXIT_ENDED: u64 = 0
 pub const MM_EXIT_LAST: u64 = 1
 pub const MM_EXIT_TAKEN: u64 = 2
@@ -2310,7 +2311,7 @@ pub const MM_EXIT_TAKEN: u64 = 2
 /// or left us to end the process instead. Only TAKEN goes on to the tid
 /// work (word zero if no owner guards the space, as for `mm_take`).
 pub fn mm_exit() -> (u64, u64, u64) {
-    let until = tsc() + MM_EXIT_BOUND
+    let t0 = tsc()
     while !ended_here() {
         if self_threads() <= 1 {
             return (MM_EXIT_LAST, 0, 0)
@@ -2323,11 +2324,23 @@ pub fn mm_exit() -> (u64, u64, u64) {
         mm_wait_free(h, g, t)
         klock.take_after_call()
         ambient_resume()
-        if tsc() > until {
+        if mm_exit_late(t0) {
             panic.fail("sched: an exiting thread waited 10 s for its space's mm word, cpu ", percpu.index())
         }
     }
     (MM_EXIT_ENDED, 0, 0)
+}
+
+/// Whether a thread exit's waits since the TSC read `t0` (on this
+/// processor, which the thread never leaves) have passed 10 s: by the
+/// TSC's rate measured against the clock (`cycles_ns`), since the TSC's
+/// own rate is the processor's (an emulator's counter runs at its host's);
+/// by MM_EXIT_BOUND's nominal 4 GHz only in a kernel whose clock never
+/// started.
+fn mm_exit_late(t0: u64) -> bool {
+    let c = tsc() - t0
+    let ns = cycles_ns(c)
+    if ns == 0 { c > MM_EXIT_BOUND } else { ns > MM_EXIT_NS }
 }
 
 /// Thread `id`'s process area (px12; the id from `create_process`).
