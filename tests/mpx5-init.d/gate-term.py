@@ -47,7 +47,7 @@ class Binding(unittest.TestCase):
         reader = fn(READER, 'secret_line')
         order = ['os_term_mode(fd)', 'm.echo = false', 'os_term_set_mode(fd, term.pack(m))',
                  'secret_put(out, prompt)', 'fs_read_chunk(fd, 1)', 'os_term_set_mode(fd, saved)',
-                 'os_signal_raise(2)']
+                 'os_signal_default(signal.interrupt())', 'os_signal_raise(signal.interrupt())']
         indices = [reader.index(part) for part in order]
         self.assertEqual(indices, sorted(indices))
         self.assertNotIn('return ', reader[indices[3]:indices[5]])
@@ -98,6 +98,7 @@ def exercise(binary, label, data, expected, report=False):
             fields = [(i, a, b) for i, (a, b) in enumerate(zip(before, after)) if a != b]
             raise ValueError(f'{label}: terminal not restored: {fields!r}')
         if report:
+            print('interrupt target:', ', '.join(row.decode() for row in observed), flush=True)
             if observed != [b'default number=2 echo=2', b'raise number=2 echo=2']:
                 raise ValueError(f'{label}: expected restored ECHO and SIGINT at both calls; got {observed!r}')
         print('PASS terminal-' + label, flush=True)
