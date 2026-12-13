@@ -1115,6 +1115,7 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   build's inlining).
 - The `full-matrix` label runs every suite on the merge leg (`tier full`); the nightly and a dispatch run every suite on
   every compiler and firmware leg (`tier all`). Merging needs a green `tier full` or `tier all` run at the head.
+  If the planner fails, is cancelled, or times out, the tier verdict fails as `tier not run`, not as a suite failure.
 - Merges are fast-forwards, so a push to trunk runs nothing after a green `tier all` at its head and every leg
   otherwise, a green `tier full` included: twelve suites boot the native leg in a step of their own beside the
   plan's legs, so the legs a `tier full` run did not run cannot run alone, and the planner refuses any plan that
@@ -1132,10 +1133,12 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   dispatch with `accel=tcg` run every suite on TCG, whose slower pace is where several timing defects were found. If
   the sixteen save under 10 % of a `tier full` run, or a KVM job goes red because of the runner rather than PAX, the
   list shrinks to the two users suites; under 5 %, it empties.
-- Every job's time cap is at least twice its slowest green run of the same shape (tier, KVM or TCG), and the long
-  jobs' caps are also at least 40 % above their measured stage timings. Where twice passes GitHub's 360-minute limit
+- Each measured suite job's time cap is at least twice its slowest green run of the same shape (tier, KVM or TCG),
+  and the long jobs' caps are also at least 40 % above their measured stage timings. Where twice passes GitHub's 360-minute limit
   for a hosted job (pelt and the installer on every leg), the cap is that limit. The figures, their runs and the
   exceptions are in [CI budgets](tests/ci-budgets.d/README.md). The root-disk `chk-soak` has 1200 seconds for its 100,000 rounds.
+- The plan job reports the elapsed time of its selftest step and fails if it exceeds 40 % of the job limit
+  (6 of 15 minutes). A separate 7-minute step timeout stops a hang before the job's own timeout.
 - Every tracked path is known to the planner (a rule in `tools/ci-tiers.map`, or a suite that reads it); a pull
   request that adds a path nothing knows is red in its plan job, where before it ran every leg on every push.
 - The plan job checks the processor census (`tests/mpx6-cpus.d/source-census.sh`: every lock, interrupt-masking
