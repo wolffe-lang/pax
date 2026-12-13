@@ -34,6 +34,7 @@ assert games in ['yes','no'] and name in ['vdb','vdc']
 work.mkdir(parents=True,exist_ok=True)
 source=work/'source'; source.mkdir()
 part=os.environ.get('PAX_INSTALL_PART_SOURCE')
+part_binary=source/'bin/paxpart'
 dt=lane/'build/disktools';full=lane/'build/full'
 kernel=Path((dt/(os.environ.get('PAX_INSTALL_TIER','native')+'.elf.path')).read_text().strip())
 cache=Path(os.environ.get('PAX_CACHE',repo/'.pax-cache'))
@@ -67,7 +68,7 @@ for n,p in programs.items():
     else:shutil.copyfile(p,source/'bin'/n)
     (source/'bin'/n).chmod(0o755)
 if part and Path(part).is_file():
-    shutil.copy2(part, source/'bin/paxpart')
+    shutil.copy2(part, part_binary)
 if full_tree:
     shutil.copytree(full/'std/std',source/'usr/share/wolf/std')
     shutil.copytree(repo/'user/lupin',source/'usr/share/lupin')
@@ -164,14 +165,15 @@ args=['/tmp/:1777','/bin/sh='+str(source/'bin/sh')+':755','/bin/pax-install='+st
       '/etc/pax-run='+str(work/'run')+':644','/install.sh='+str(script)+':644','/etc/pax-install-targets='+str(work/'allow-list')+':644']
 # Formatters execute from the rescue environment, not the target.
 for n in ['paxgpt','paxfat','paxext2','limine']+(['paxext2.real'] if fault=='invalid-manifest' else []):args.append('/bin/'+n+'='+str(source/'bin'/n)+':755')
-if (source/'bin/paxpart').is_file():
-    args.append('/bin/paxpart='+str(source/'bin/paxpart')+f':{(source/"bin/paxpart").stat().st_mode & 0o7777:o}')
+if part_binary.is_file():
+    args.append(f'/bin/paxpart={part_binary}:{part_binary.stat().st_mode & 0o7777:o}')
 for base,prefix in [(source,'/source'),(payload,'/payload')]:
     for p in [base,*sorted(base.rglob('*'))]:
         rel=prefix+('/'+p.relative_to(base).as_posix() if p!=base else '')
         if p.is_symlink():args.append(rel+'->'+os.readlink(p));continue
         mode=0o755 if p.is_dir() or '/bin/' in rel else 0o644
         uid=gid=1000 if rel=='/source/home/pax' else 0
+        if p==part_binary:mode=p.stat().st_mode & 0o7777
         if rel=='/source/root':mode=0o700
         if rel=='/source/tmp':mode=0o1777
         if rel in ['/source/proc','/source/sys']:mode=0o555

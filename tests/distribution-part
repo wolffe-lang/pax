@@ -97,9 +97,11 @@ def controls(work):
 
 
 def main(args):
-    if args[:1] in (['fixture'], ['stage']):
+    if args == ['fixture'] or (args[:1] == ['stage'] and len(args) == 3):
         stage = args[0] == 'stage'
         built, output = map(Path, args[1:]) if stage else (None, None)
+        if stage and (output.exists() or output.is_symlink()):
+            raise FileExistsError(f'refuse to stage over {output}')
         replay = runpy.run_path(str(ROOT / 'tests/distribution-package-map.d/assembly.py'))['replay']
         with tempfile.TemporaryDirectory(dir=output.parent if stage else None) as tmp:
             work = Path(tmp)
