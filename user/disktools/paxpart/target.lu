@@ -19,7 +19,7 @@ fn known_whole(rdev: int) -> () ! {partition, topology} {
     for disk in disks {
         let node = "/sys/block/{disk}"
         let own = fs_read_text("{node}/dev") else |_| { continue }
-        if own.trim() == id { return () }
+        if own.trim() == id { return }
         // Some sysfs layouts don't provide the /sys/dev/block alias.
         let children = fs_read_dir(node) else |_| { continue }
         for name in children {
