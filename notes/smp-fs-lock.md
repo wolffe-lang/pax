@@ -125,3 +125,82 @@ them. Red at step 2's door before these holds, green after.
   ranked before fs taken inside an fs hold: LOCK-RANK red in a test boot); `fsvolume` (a listed function's
   memory-only hold inverted, so it runs on a memory-tree inode outside the hold: the census stays green and the test
   build's VOLUME-LIST check panics).
+
+## Step 2: a read-side entrance before the kernel lock
+
+The measured build works in the initramfs. Only files in that memory tree and
+memory directories such as a tmpfs mount can benefit directly. An installed
+ext2, ext3 or ext4 root still takes the kernel lock on every file call.
+
+Four calls may enter. `read` and `pread64` on a readable regular file copy at
+most a 64 KiB request; a larger request goes through the locked path, never
+an invented short read. `lseek` on such a regular file (including a writable
+one) uses the same offset calculation as the locked call. `fstat` on a
+regular file **or directory** snapshots its 144 bytes of data. A directory
+uses its entry count and links, not its directory stream. Only a tree inode
+qualifies, never a synthetic directory. A long block-count scan of a partly
+materialized archive file takes the locked path. Listing, closing, opening,
+writing, faults and every call on a device or a volume stay locked.
+
+Under the kernel lock the last return to user mode publishes a grant in
+permanent slot storage. Only a running, sole, untraced leader owning the
+live address space can have one. A switch clears it before dropping the
+processor's slot, and slot reuse, trace attach and a remote signal, stop or
+exit notification revoke it. A granted process can gain a sibling, exec or
+exit only through its own next locked call. A call checks the grant before
+reading an area, again after trying its own space word, and on return.
+Failure before effects releases both words before ordinary dispatch. A
+revocation after effects takes the kernel lock for delivery **without**
+repeating the call. A later notification reaches the processor by RESCHED.
+Time in a completed call is charged to its thread and to the process sum;
+the call need not switch threads or use the runtime's ambient region.
+
+A successful call holds the caller's mm word (16), then fs (17), never the
+kernel lock. The store of an open inode cannot change while the open file
+pins it. Its open record therefore caches the memory classification, which
+avoids reading the volume side table on this path. A nonfaulting check
+requires present, private writable output throughout the exact copy. It
+cannot refill a mapping between `cut_maps` and a truncate. It also keeps a
+volume fault or a copy-on-write break out of the fs hold. Source and target
+page boundaries both bound the copy, with mailbox service between pieces.
+Relatime is unchanged. Locked stat and statx also sample access time once,
+so seconds and nanoseconds never come from different updates.
+
+### Shared positions and transfers
+
+The door holds fs continuously from the first position read to the last
+store. For a locked caller this step refines the one-hold plan above.
+A locked read may fault a disk-backed destination, and a single sendfile or
+copy_file_range may have both memory and disk endpoints. Holding fs across
+those calls would make every reader wait on disk. Instead, with the kernel
+lock continuously held, a transfer publishes the IDs of its zero, one or two
+memory inodes under fs **before** it reads an offset. It returns fs before
+any user fault or I/O. It clears the claim under fs **after** the last
+position update, through one exit for successes, short copies, errors and
+wait results, before any scheduling. A vector is one transfer; splice's
+inner sendfile does not claim again. A positioned single read or write does
+not consume the shared offset. There is no separate readv entry.
+
+A matching door never waits on the claim. It gives fs, gives mm, and only
+then takes the kernel lock. A door already copying finishes before the
+claim can be published. Matching by inode covers a second open as well as
+dup and fork. A door on an unrelated inode can still finish. There is no
+wait cycle: a claim is **not** a lock a reader can wait on. An mm holder
+waiting for fs can only meet an fs holder which needs neither that mm word
+nor the kernel lock. In particular the transfer keeps no fs hold during
+its mm acquisition. All word spins continue to answer shootdowns.
+
+### Evidence
+
+The four-job test build records `FSTAT-KINDS` separately and judges each of
+read, pread64 and fstat against **all attempts**, including fallback. The
+test-only ledger uses linked frames private to an open file so processor
+lines do not crowd out the key counts. `LEDGER-COMPLETE` checks every key
+is present. The SMP `door` guest tests copies, shared offsets, resize and
+rename, claim refusals and cleanup, signal and trace returns, foreign space
+readers and sibling exclusion. `FS-CLAIM` reads the refusal counter rather
+than guessing from timing. `FS-CLEAR` checks the single exit statically and
+compares publications with clears, including errors, in the guest. The
+latency suite's L11 requires direct preads at 16 and 64 KiB and a locked
+8 MiB read. It measures the full interrupt-disabled interval, not just the
+copy. Its 200 microsecond limit is judged only on KVM.
