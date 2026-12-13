@@ -9369,6 +9369,7 @@ pub fn claim(a: u64, src: u64, dst: u64) -> bool {
 
 pub fn unclaim(active: bool, result: u64) {
     if !active { return }
+    if result >> 63 != 0 { return }
     let fsw = fsword.lock()
     // # Safety: no scheduling or kernel lock gap since publication.
     unsafe { transfer_in = 0; transfer_out = 0 }
