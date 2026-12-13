@@ -631,38 +631,50 @@ def pd_text(n, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, se
     return head('pickdeaf') + PDS + block('start', proc(n)) + active_line(n) + word + mid + extra + 'SMP-END asking reboot(2) halt\nhalt\n'
 PDA = ['--kind', 'pickdeaf', '--smp', '4', '--lockled']
 PDK, PDT = 'MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG'
-case('pickdeaf green under KVM', pd_text(4), PDA, {PDK, 'LOCK-RANK-CLEAN'}, set(), says=r'cpu 0 answered after 120000 cycles')
-case('pickdeaf green under TCG: the TCG row judged, the KVM row not asked', pd_text(4, call='SMP-PICKDEAF size 1073741824 mmap-us 9000000 ret -12\n',
+# pax#830: a KVM boot's pickdeaf answer is read only with the guest's RAM preallocated (`-mem-prealloc` on qemu-run's
+# `cmd:` line): otherwise the shot lands in the map loop's first touch of guest memory, which the host serves, and the
+# cycle count times the host. Every KVM pickdeaf case below carries that meta unless it names its own.
+PDPRE = KVM + 'cmd: qemu-system-x86_64 -machine q35 -accel kvm -smp 4 -m 512 -mem-prealloc\n'
+PDNOPRE = KVM + 'cmd: qemu-system-x86_64 -machine q35 -accel kvm -smp 4 -m 512\n'
+def pcase(*args, **kw):
+    kw.setdefault('meta', PDPRE)
+    case(*args, **kw)
+pcase('pickdeaf green under KVM', pd_text(4), PDA, {PDK, 'LOCK-RANK-CLEAN'}, set(), says=r'cpu 0 answered after 120000 cycles')
+pcase('pickdeaf green under TCG: the TCG row judged, the KVM row not asked', pd_text(4, call='SMP-PICKDEAF size 1073741824 mmap-us 9000000 ret -12\n',
      shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 150000000 cycles\n'), PDA,
      {PDT, 'LOCK-RANK-CLEAN'}, set(), meta=TCG)
-case('pickdeaf: 1.5e8 cycles is red under KVM (bound 1e7)', pd_text(4, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 150000000 cycles\n'),
+pcase('pickdeaf: 1.5e8 cycles is red under KVM (bound 1e7)', pd_text(4, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 150000000 cycles\n'),
      PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'waited 150000000 cycles')
-case('pickdeaf: 3e8 cycles is red under TCG (bound 2e8)', pd_text(4, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 300000000 cycles\n'),
+pcase('pickdeaf: 3e8 cycles is red under TCG (bound 2e8)', pd_text(4, shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 300000000 cycles\n'),
      PDA, {'LOCK-RANK-CLEAN'}, {PDT}, meta=TCG, why=r'waited 300000000 cycles')
 PDP = ('tlb: SHOOT-BOUND racy-read target=0 requester=2 waited=4000000838 klock=2 words=shoot:2 | cpu=0 key=sys:9 open=0 mm_held=1 holds=mm spin=- | cpu=2 key=sys:9 open=1 mm_held=0 holds=shoot spin=-\n'
        'PANIC cpus: a processor did not answer a shootdown in 1 s, cpu  0x0000000000000000\npanic: halt\n')
-case('pickdeaf: the panic (the red before the fix) names the row, KVM', head('pickdeaf') + PDS + block('start', proc(4)) + active_line(4) + PDW + PDP,
+pcase('pickdeaf: the panic (the red before the fix) names the row, KVM', head('pickdeaf') + PDS + block('start', proc(4)) + active_line(4) + PDW + PDP,
      PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'the kernel said: .*SHOOT-BOUND|the kernel said: PANIC')
-case('pickdeaf: the panic names the row, TCG', head('pickdeaf') + PDS + block('start', proc(4)) + active_line(4) + PDW + PDP,
+pcase('pickdeaf: the panic names the row, TCG', head('pickdeaf') + PDS + block('start', proc(4)) + active_line(4) + PDW + PDP,
      PDA, {'LOCK-RANK-CLEAN'}, {PDT}, meta=TCG, why=r'no `testwords: pickshoot:` line')
-case('pickdeaf: no test word (unforced)', pd_text(4, word=''), PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'unforced')
-case('pickdeaf: two shootdown lines', pd_text(4, extra='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 1 cycles\n', shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 1 cycles\n'),
+pcase('pickdeaf: no test word (unforced)', pd_text(4, word=''), PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'unforced')
+pcase('pickdeaf: two shootdown lines', pd_text(4, extra='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 1 cycles\n', shot='testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 1 cycles\n'),
      PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'2 pickshoot lines')
-case('pickdeaf: the call returned a pointer, not -ENOMEM', pd_text(4, call='SMP-PICKDEAF size 1099511627776 mmap-us 1 ret 140737488347136\n'),
+pcase('pickdeaf: the call returned a pointer, not -ENOMEM', pd_text(4, call='SMP-PICKDEAF size 1099511627776 mmap-us 1 ret 140737488347136\n'),
      PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'want -12')
-case('pickdeaf: the call never came back', pd_text(4, call=''), PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'no `SMP-PICKDEAF` line')
+pcase('pickdeaf: the call never came back', pd_text(4, call=''), PDA, {'LOCK-RANK-CLEAN'}, {PDK}, why=r'no `SMP-PICKDEAF` line')
 # a misfire: the forcing word fired in an earlier mmap of the target (its search had finished, the map loop answered within
 # milliseconds), so a small cycle count says nothing of the placement walk. Not a reading: neither the pass nor the fix's red.
 PDM = 'testwords: pickshoot: cpu 0 sys:9 off the lock, mm held, seen 50 ms; answered after 3000000 cycles\n'
-case('pickdeaf misfire: the shot before the probe\'s start line is no reading, not green (KVM)', pd_text(4, shot=PDM, at='before'), PDA,
+pcase('pickdeaf misfire: the shot before the probe\'s start line is no reading, not green (KVM)', pd_text(4, shot=PDM, at='before'), PDA,
      {'LOCK-RANK-CLEAN'}, set(), noread={PDK}, why=None)
-case('pickdeaf misfire: the shot after the call\'s line is no reading, not green (KVM)', pd_text(4, shot=PDM, at='after'), PDA,
+pcase('pickdeaf misfire: the shot after the call\'s line is no reading, not green (KVM)', pd_text(4, shot=PDM, at='after'), PDA,
      {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
-case('pickdeaf misfire: the shot before the start line is no reading, not green (TCG)', pd_text(4, shot=PDM, at='before'), PDA,
+pcase('pickdeaf misfire: the shot before the start line is no reading, not green (TCG)', pd_text(4, shot=PDM, at='before'), PDA,
      {'LOCK-RANK-CLEAN'}, set(), meta=TCG, noread={PDT})
-case('pickdeaf misfire: a late answer outside the call is no reading, not the fix\'s red', pd_text(4, shot=PDM.replace('3000000', '300000000'), at='before'),
+pcase('pickdeaf misfire: a late answer outside the call is no reading, not the fix\'s red', pd_text(4, shot=PDM.replace('3000000', '300000000'), at='before'),
      PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
-case('pickdeaf: no start line from the probe is no reading', pd_text(4, begin=''), PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
+pcase('pickdeaf: no start line from the probe is no reading', pd_text(4, begin=''), PDA, {'LOCK-RANK-CLEAN'}, set(), noread={PDK})
+pcase('pickdeaf under KVM without preallocated guest RAM: red, the host first touch is timed', pd_text(4), PDA,
+      {'LOCK-RANK-CLEAN'}, {PDK}, meta=PDNOPRE, why=r'guest RAM not preallocated')
+pcase('pickdeaf under KVM with no cmd line in the meta: red, preallocation unproven', pd_text(4), PDA,
+      {'LOCK-RANK-CLEAN'}, {PDK}, meta=KVM, why=r'guest RAM not preallocated')
 # pax#767, part 2: the placement search's work in loop turns (placework, pickwork) and the old walk's oracle (picksame)
 PWW = 'testwords: pax.pickwork/pax.picksame (a test kernel): the placement search counted in loop turns\n'
 PW_K = [4096, 1 << 20, 1 << 30, 64 << 30]
