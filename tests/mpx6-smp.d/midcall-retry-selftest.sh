@@ -36,7 +36,7 @@ PASSES='PASS SMP-KLOCK smp=16 memory: none
 PASS MM-ENTRY-OFFLOCK smp=16 memory: none'
 
 # attempt N of a case: $t/case/N.out (the rows output), N.rc; accel: $t/case/accel (empty: no meta)
-mk() { # NAME ATTEMPT RC ACCEL-or-- LINES...: one attempt's canned output
+mk() { # NAME ATTEMPT RC LINES...: one attempt's canned output
     local n=$1 a=$2 r=$3; shift 3
     mkdir -p "$t/$n"; printf '%s\n' "$@" > "$t/$n/$a.out"; printf '%s\n' "$r" > "$t/$n/$a.rc"
 }
@@ -61,50 +61,50 @@ once() {
 calls() { cat "$t/calls" 2>/dev/null || echo 0; }
 linesof() { grep -c "$1" "$t/out" || true; }
 
-mk green 1 0 -- "$PASSES" "$PCT_GREEN"; echo tcg > "$t/green/accel"
+mk green 1 0 "$PASSES" "$PCT_GREEN"; echo tcg > "$t/green/accel"
 once green
 row MR-FIRST-GREEN $(( $(calls) != 1 || rc != 0 || $(linesof '^MM-MIDCALL-RETRY') != 0 )) "boots $(calls), rc $rc, summary lines $(linesof '^MM-MIDCALL-RETRY') (want 1, 0, 0)"
 
-mk rg 1 1 -- "$PASSES" "$PCT_RED"; mk rg 2 0 -- "$PASSES" "$PCT_GREEN"; echo tcg > "$t/rg/accel"
+mk rg 1 1 "$PASSES" "$PCT_RED"; mk rg 2 0 "$PASSES" "$PCT_GREEN"; echo tcg > "$t/rg/accel"
 once rg
 row MR-RETRY-GREEN $(( $(calls) != 2 || rc != 0 )) "boots $(calls), rc $rc: $(grep '^MM-MIDCALL-RETRY' "$t/out" | grep -c 'final=green') final=green line (want 2, 0, 1)"
 r=1
 [ "$(cat "$t/w/smp-bios-memplain-16.log")" = 'serial of boot 1' ] && \
 grep -q '^MM-MIDCALL-RETRY .*first=1\.026101%' "$t/out" && \
-{ printf '%s\n' "$PASSES" "$PCT_RED" | cmp -s - "$t/w/smp-bios-memplain-16.log.rows.txt"; } && \
+{ printf '%s\n%s\n%s\n' "tier fw smp-bios-memplain-16:" "$PASSES" "$PCT_RED" | cmp -s - "$t/w/smp-bios-memplain-16.log.rows.txt"; } && \
 [ "$(linesof '^FAIL')" = 0 ] && grep -q '^RETRIED-RED MM-MIDCALL-OFFLOCK .*1\.026101%' "$t/out" && \
 grep -q 'retry=0\.358000%' "$t/out" && r=0
 row MR-RECORD $r "first reading on the line, rows.txt kept, first log intact, no column-0 FAIL, RETRIED-RED shown"
 
-mk rr 1 1 -- "$PASSES" "$PCT_RED"; mk rr 2 1 -- "$PASSES" "$PCT_RED2"; echo tcg > "$t/rr/accel"
+mk rr 1 1 "$PASSES" "$PCT_RED"; mk rr 2 1 "$PASSES" "$PCT_RED2"; echo tcg > "$t/rr/accel"
 once rr
 r=1; grep -q 'final=red' "$t/out" && grep -q '^FAIL MM-MIDCALL-OFFLOCK.*1\.500000%' "$t/out" && r=0
 row MR-RED-RED $(( $(calls) != 2 || rc != 1 || r )) "boots $(calls), rc $rc, final=red line and the retry's FAIL line: $([ $r = 0 ] && echo present || echo absent) (want 2, 1, present)"
 
-mk oth 1 1 -- "$PASSES" "$PCT_RED" "$OTHER_RED"; mk oth 2 0 -- "$PASSES" "$PCT_GREEN"; echo tcg > "$t/oth/accel"
+mk oth 1 1 "$PASSES" "$PCT_RED" "$OTHER_RED"; mk oth 2 0 "$PASSES" "$PCT_GREEN"; echo tcg > "$t/oth/accel"
 once oth
 row MR-OTHER-ROW $(( $(calls) != 1 || rc != 1 )) "boots $(calls), rc $rc (want 1, 1)"
 
-mk kvm 1 1 -- "$PASSES" "$PCT_RED"; mk kvm 2 0 -- "$PASSES" "$PCT_GREEN"; echo kvm > "$t/kvm/accel"
+mk kvm 1 1 "$PASSES" "$PCT_RED"; mk kvm 2 0 "$PASSES" "$PCT_GREEN"; echo kvm > "$t/kvm/accel"
 once kvm
 row MR-KVM $(( $(calls) != 1 || rc != 1 || $(linesof 'MM-MIDCALL-RETRY.*reason=kvm') != 1 )) "boots $(calls), rc $rc, reason=kvm lines $(linesof 'MM-MIDCALL-RETRY.*reason=kvm') (want 1, 1, 1)"
 
-mk noacc 1 1 -- "$PASSES" "$PCT_RED"; mk noacc 2 0 -- "$PASSES" "$PCT_GREEN"; : > "$t/noacc/accel"
+mk noacc 1 1 "$PASSES" "$PCT_RED"; mk noacc 2 0 "$PASSES" "$PCT_GREEN"; : > "$t/noacc/accel"
 once noacc
 row MR-NOACCEL $(( $(calls) != 1 || rc != 1 || $(linesof 'MM-MIDCALL-RETRY.*reason=no-accel') != 1 )) "boots $(calls), rc $rc (want 1, 1, a reason=no-accel line)"
 
-mk st 1 1 -- "$PASSES" "$STRUCT_RED"; mk st 2 0 -- "$PASSES" "$PCT_GREEN"; echo tcg > "$t/st/accel"
+mk st 1 1 "$PASSES" "$STRUCT_RED"; mk st 2 0 "$PASSES" "$PCT_GREEN"; echo tcg > "$t/st/accel"
 once st
 row MR-STRUCTURAL $(( $(calls) != 1 || rc != 1 )) "boots $(calls), rc $rc (want 1, 1)"
 
-mk ro 1 1 -- "$PASSES" "$PCT_RED"; mk ro 2 1 -- "$PASSES" "$PCT_GREEN" "$OTHER_RED"; echo tcg > "$t/ro/accel"
+mk ro 1 1 "$PASSES" "$PCT_RED"; mk ro 2 1 "$PASSES" "$PCT_GREEN" "$OTHER_RED"; echo tcg > "$t/ro/accel"
 once ro
 row MR-RETRY-OTHER $(( $(calls) != 2 || rc != 1 || $(linesof 'final=red') != 1 )) "boots $(calls), rc $rc, final=red $(linesof 'final=red') (want 2, 1, 1)"
 
 # budget: three boots in one run, every first read red; the retries of the first two green
-mk bud 1 1 -- "$PASSES" "$PCT_RED"; mk bud 2 0 -- "$PASSES" "$PCT_GREEN"
-mk bud 3 1 -- "$PASSES" "$PCT_RED"; mk bud 4 0 -- "$PASSES" "$PCT_GREEN"
-mk bud 5 1 -- "$PASSES" "$PCT_RED"; echo tcg > "$t/bud/accel"
+mk bud 1 1 "$PASSES" "$PCT_RED"; mk bud 2 0 "$PASSES" "$PCT_GREEN"
+mk bud 3 1 "$PASSES" "$PCT_RED"; mk bud 4 0 "$PASSES" "$PCT_GREEN"
+mk bud 5 1 "$PASSES" "$PCT_RED"; echo tcg > "$t/bud/accel"
 CASE=bud; rc=0; halted=1; rm -f "$t/calls" "$t/logs"; rm -rf "$t/w"; mkdir -p "$t/w"; MIDCALL_RETRIED=0
 { for n in 1 2 3; do midcall_boot "$t/w/b$n.log" bios x.iso 300 0 --kind memory -- -smp 16; done; } > "$t/out" 2>&1
 row MR-BUDGET $(( $(calls) != 5 || rc != 1 || $(linesof 'reason=budget') != 1 || $(linesof 'budget=2/2') < 1 )) "boots $(calls), rc $rc, reason=budget lines $(linesof 'reason=budget') (want 5, 1, 1)"
