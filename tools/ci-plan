@@ -253,6 +253,17 @@ REF = re.compile(r"(?<![A-Za-z0-9_.-])((?:tools|user|boot|font|kernel|tests|docs
 KMAIN = re.compile(r"\b(kmain(?:_[a-z0-9_]+)?)\b")
 
 
+_TOOL_SCAN = {}
+
+
+def tool_scan(rel):
+    """(REF hits, KMAIN hits) of one tool's text, read and scanned once per run: suites share their tools."""
+    if rel not in _TOOL_SCAN:
+        text = read(rel)
+        _TOOL_SCAN[rel] = (REF.findall(text), set(KMAIN.findall(text)))
+    return _TOOL_SCAN[rel]
+
+
 def suite_refs(suite, jobs, fulltools):
     """The paths (or path prefixes) a suite reads, by its own text."""
     texts = [jobs.get(suite, "")]
@@ -274,9 +285,9 @@ def suite_refs(suite, jobs, fulltools):
             continue
         refs.add(r)
         if r.startswith("tools/") and r not in fulltools and os.path.isfile(os.path.join(ROOT, r)):
-            text = read(r)
-            todo += REF.findall(text)
-            kmains |= set(KMAIN.findall(text))
+            found, km = tool_scan(r)
+            todo += found
+            kmains |= km
     for k in kmains:
         refs.add("kernel/%s.lu" % k)
     return refs
