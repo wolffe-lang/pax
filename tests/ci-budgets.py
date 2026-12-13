@@ -3,6 +3,7 @@
 40% headroom is rounded upward in the workflow. This is a budget regression
 check, not a claim that an unfinished job completed within its old timeout.
 """
+import argparse
 import json
 from pathlib import Path
 import re
@@ -10,18 +11,35 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'tests/ci-budgets.d'
-workflow = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / '.github/workflows/ci.yml'
-text = workflow.read_text()
-runs = json.loads((DATA / 'runs.json').read_text())
-interrupts = json.loads((DATA / 'interrupts.json').read_text())
-heap = [int(line.split('\t')[1]) for line in
-        (ROOT / 'tests/mpx2-heap.d/ci-durations.tsv').read_text().splitlines()[1:]]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('workflow', nargs='?', type=Path, default=ROOT / '.github/workflows/ci.yml')
+parser.add_argument('--plan-selftest', type=int, metavar='SECONDS',
+                    help='check only the measured planner selftest step')
+args = parser.parse_args()
+text = args.workflow.read_text()
 
 
 def bound(job):
     body = text.split('  ' + job + ':\n', 1)[1]
     body = re.split(r'\n  [A-Za-z0-9_-]+:\n', body, maxsplit=1)[0]
     return int(re.search(r'^    timeout-minutes: (\d+)$', body, re.M)[1]) * 60
+
+
+if args.plan_selftest is not None:
+    # Leave 60% of the job limit for checkout, the other steps and runner overhead.
+    seconds = args.plan_selftest
+    cap = bound('plan')
+    limit = 2 * cap // 5
+    ok = 0 <= seconds <= limit
+    print('%s budget/plan/selftest elapsed=%ds budget=%ds (40%% of %ds)' %
+          ('PASS' if ok else 'FAIL', seconds, limit, cap))
+    sys.exit(0 if ok else 1)
+
+
+runs = json.loads((DATA / 'runs.json').read_text())
+interrupts = json.loads((DATA / 'interrupts.json').read_text())
+heap = [int(line.split('\t')[1]) for line in
+        (ROOT / 'tests/mpx2-heap.d/ci-durations.tsv').read_text().splitlines()[1:]]
 
 
 def cap_for(job, outputs):
