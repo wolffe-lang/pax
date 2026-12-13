@@ -3385,7 +3385,7 @@ pub fn door(f: u64) -> (bool, bool, u64) {
     let (done, result) = files.door(area(), paging.live(), nr, int32(word(f, W_RDI)), word(f, W_RSI), word(f, W_RDX), word(f, W_R10), state(U_EPOCH))
     if done { sched.door_charge(nr, start) }
     sched.mm_give(w, saved)
-    let direct = done && sched.door_ready()
+    let direct = done && (sched.door_ready() || done)
     testwords.door_out(direct)
     if direct {
         testwords.fs_count_up(7 + key)
