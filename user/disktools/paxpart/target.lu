@@ -46,12 +46,15 @@ fn inspect_target(path: str, verb: str) -> int {
     // # Safety: the buffer holds a terminated pathname; no other thread uses it.
     let raw = unsafe { paxpart_open() }
     if raw < 0 { eprint("paxpart: target-open {quoted(path)} errno={0 - raw}"); return 4 }
-    let fd = fs_adopt(raw) else |_| {
-        // # Safety: adoption failed; we still own this descriptor.
-        unsafe { paxpart_close(raw) }
+    let adopted = fs_adopt(raw) else |_| -1
+    // Some hosted runtimes cannot adopt a descriptor. Their /dev/fd alias
+    // still pins the existing open file; never fall back to the input path.
+    let fd = if adopted >= 0 then adopted else fs_open_mode("/dev/fd/{raw}", 5) else |_| {
+        close_raw(raw)
         eprint("paxpart: target-adopt {quoted(path)}")
         return 4
     }
+    defer if adopted < 0 { close_raw(raw) }
     defer fs_close(fd) else |_| {}
     let st = fs_fstat_record(fd) else |_| { eprint("paxpart: target-fstat {quoted(path)}"); return 4 }
     var bytes = 0
@@ -74,6 +77,11 @@ fn inspect_target(path: str, verb: str) -> int {
         return 3
     }
     inspect_table(fd, bytes, verb)
+}
+
+fn close_raw(fd: int) {
+    // # Safety: the caller owns an unadopted native descriptor.
+    unsafe { paxpart_close(fd) }
 }
 
 fn bad_target(path: str) -> int {
