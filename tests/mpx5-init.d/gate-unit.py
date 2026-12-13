@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""The gate observer must not turn a late or skipped rescue into success."""
+from pathlib import Path
+import runpy
+import unittest
+
+
+class Gate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.check = staticmethod(runpy.run_path(str(Path(__file__).with_name('gate.py')))['judge'])
+
+    def test_order(self):
+        ok = 'PROBE rescue\ninit: package recovery complete\nPROBE service clean\npax login: '
+        self.check('order', ok)
+        with self.assertRaises(ValueError):
+            self.check('order', 'PROBE service clean\nPROBE rescue\ninit: package recovery complete\npax login: ')
+
+    def test_missing_or_duplicate(self):
+        ok = 'PROBE rescue\ninit: package recovery complete\nPROBE service clean\npax login: '
+        for bad in [ok.replace('PROBE rescue', 'echo PROBE rescue'), 'PROBE rescue\n' + ok,
+                    ok.replace('clean', 'dirty'), ok.replace('login: ', ''), 'PANIC failure\n' + ok]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check('order', bad)
+
+    def test_console_is_live(self):
+        ok = 'PROBE refuse\nPackage rescue> status\nRecovery blocked: rescue exited 9\nPackage rescue> '
+        self.check('refusal', ok)
+        for bad in (ok.split('status')[0], ok + 'pax login: ', ok + 'PROBE service clean\n',
+                    ok + 'Package maintenance> ', ok.replace('exited 9', 'exited 0')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check('refusal', bad)
+
+    def test_authenticated_only(self):
+        ok = ('Maintenance root password: \ninit: maintenance authentication refused\n'
+              'Package rescue> retry\nMaintenance root password: \nPackage maintenance> status\n'
+              'PROBE maintenance\nPackage maintenance> exit\ninit: maintenance closed\nPackage rescue> ')
+        self.check('auth', ok)
+        for bad in ('Package maintenance> ' + ok, ok.replace('PROBE maintenance', ''),
+                    ok + 'pax login: ', ok + 'PROBE service clean\n'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check('auth', bad)
+
+
+if __name__ == '__main__':
+    unittest.main()
