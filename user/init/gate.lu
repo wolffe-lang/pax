@@ -159,6 +159,7 @@ fn package_gate() {
                 continue
             }
         }
+        if state == "managed" && !maintenance { return }
         if state == "managed" {
             if !package_publish("recovering-v1", dev, ino) {
                 blocked = true
