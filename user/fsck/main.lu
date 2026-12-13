@@ -459,7 +459,6 @@ fn pass1(mut v: Volume) -> () ! {io, full} {
     // Read again only where an inode has a mode: a group without a block
     // has no live inode (and inode 1, whose type is not checked, is group 0's).
     for g in 0..v.groups.len {
-        if g != 0 && v.slot[g] < 0 { continue }
         region table {
             let bytes = read_at(v, v.groups[g].table * v.bs, v.ipg * v.isize)?
             for i in 0..v.ipg {
