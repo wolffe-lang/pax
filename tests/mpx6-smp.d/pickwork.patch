@@ -35,32 +35,27 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
      }
      while top >= LOW + n {
 +        testwords.cand()
-         tlb.answer() // answer shootdowns between candidates; no page-at-a-time scan
-@@ -686,3 +690,4 @@
-         var i: u64 = 0
-         while i < RESV {
+         let lo = top - n
+@@ -682,3 +686,4 @@
+         var clash: u64 = 0
+         while pg > lo && clash == 0 {
 +            testwords.turn()
-             let rl = get(a, A_RESV + i * 2)
-@@ -695,3 +700,4 @@
-         var r: u64 = 0
-         while r < records {
-+            testwords.turn()
-             let rl = mw(a, r, M_LO)
-@@ -848,4 +854,6 @@
+             tlb.answer() // pax#767: one page's work deaf at most, as `map_zero`: this walk is as long as the request
+@@ -845,4 +850,6 @@
          exp = if !same_aligned(a) || paging.pick_has_large(pml4) { 5 } else { same_pick(a, pml4, n) }
      }
 +    testwords.search_begin()
      let r = pick_walk(a, pml4, n)
 +    testwords.search_end(false, n, r)
      testwords.same_check(exp, r, false)
-@@ -858,4 +866,6 @@
+@@ -855,4 +862,6 @@
      }
      let exp = same_fixed(a, pml4, addr, n, flags, extra)
 +    testwords.search_begin()
      let r = place_walk(a, pml4, addr, n, flags, extra)
 +    testwords.search_end(true, n, r)
      testwords.same_check(exp, r, true)
-@@ -1236,3 +1246,4 @@
+@@ -1233,3 +1242,4 @@
      var r: u64 = 0
      while r < top {
 +        testwords.turn()

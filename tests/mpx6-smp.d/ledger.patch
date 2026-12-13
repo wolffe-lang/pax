@@ -660,14 +660,14 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
 +fn pick_walk(a: u64, pml4: u64, n: u64) -> u64 {
      var top = get(a, A_MMAP)
      if top == 0 {
-@@ -712,5 +715,5 @@
+@@ -709,5 +712,5 @@
  /// else `pick`'s; -errno. `extra` records the caller will make must be
  /// free beside those a cut needs (-ENOMEM, nothing changed).
 -fn place(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
 +fn place_walk(a: u64, pml4: u64, addr: u64, n: u64, flags: u64, extra: u64) -> u64 {
      if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
          if addr % PAGE != 0 {
-@@ -752,4 +755,112 @@
+@@ -749,4 +752,112 @@
  }
 
 +// The test build's old page walks are pure: no cursor write or shootdown. Compare against the actual
