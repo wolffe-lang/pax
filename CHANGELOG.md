@@ -7,7 +7,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
-- **A fresh install's manifest names every file the installer writes** (pax#707). The manifest's rows came from
+- **A fresh install's manifest names every file the installer writes** (pax#700). The manifest's rows came from
   the medium's own walk, with `/etc/pax-login` added when absent, so an install from the image's own medium, which
   carries no `/etc/fstab`, recorded no row for the `/etc/fstab` it wrote: the manifest broke its own rule that every
   listed path of the installed root has a row, and an upgrade had no record of the installer's text there. Every
