@@ -1409,15 +1409,23 @@ staged until every pass finishes, the superblock made dirty first, and
 for an arbitrary power cut during repair; keep a copy of important images.
 
 Bounds and refusals are explicit. Every block count ext2 and ext3 can name
-(up to 2^32 - 1) is checked: ownership is one bit a block, an inode's state
-three bytes, inode tables and bitmaps are read a group at a time, and only
-directories keep their block lists. That is about 204 MiB for a 1 TB root of
-61 million inodes, and 518 MiB at 16 TiB with few inodes. A volume of more
+(up to 2^32 - 1) is checked: ownership is one bit a block, and an inode's
+state three bytes only in the groups that hold an inode with a mode. Inode
+tables and bitmaps are read a group at a time: every table once, and again
+only for those groups. Only directories keep their block lists. That is
+about 32 MiB for a 1 TB root (61 million inodes, about 100 groups in use),
+and about 523 MiB at 16 TiB less a block with one populated group. A volume of more
 than 1,073,741,824 inodes or 1,048,576 groups returns 8 with `volume exceeds
 checker capacity`, before allocation, replay or writes. These are checker
 limits, not ext2 format limits. Journals of up to 1 GiB (262,144 blocks of
-4 KiB) are read; a larger one is refused by name. Boot does not run this
-checker.
+4 KiB) are read; a larger one is refused by name. When mapping a block-based journal,
+the checker reads each indirect block once (257 for a contiguous 1 GiB
+journal with 4 KiB blocks). Boot does not run this checker.
+
+`tests/mpx6-fsck --only capacity` checks memory and bytes read on Linux.
+Set `PAX_FSCK_LOCAL_BIG=1` to include the 16 TiB image at formatter density,
+the two 1 TB roots and repair boots under KVM. Use a filesystem that
+supports sparse files and leave room for the original and repaired images.
 External journals, journal checksum/64-bit features,
 external attribute blocks, indexed-directory validation, a nonempty
 orphan chain, cyclic/shared indirect blocks, and ambiguous malformed

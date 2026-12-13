@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **fsck.ext2 uses less memory on large, lightly populated volumes.** It keeps inode state by group, reads each
+  empty inode table once instead of three times and reuses the indirect blocks that map a journal. The capacity
+  tests measure memory and reads at the formatter's density through 4 TB, and check a repair in the last group
+  of a 16 TiB volume. Set `PAX_FSCK_LOCAL_BIG=1` to run the largest dense case and the repair boots on PAX.
+
 - **A process still writing at the end is given its grace again** (px160, pax#849). The end gives the processes
   left 2 s after SIGTERM before SIGKILL, counted in timer ticks actually delivered, so the time a process's last
   writes spend waiting on a slow disk is not counted against it. That held while a disk was waited for with
