@@ -339,7 +339,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
 
 A row prints `PASS ROW tag: …` or `FAIL ROW tag: …`, a row this boot does not ask `NOT-ASKED ROW
-tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed.
+tag: …`, and what a red row found beyond its first reason `INFO ROW tag: …`. Exit 1 if any row failed. pickdeaf alone may
+print `NO-READING ROW tag: …` (the forcing word fired outside the call it judges): neither a pass nor a red, exit 3.
 """
 import argparse
 import json
@@ -398,6 +399,7 @@ text = pathlib.Path(a.serial).read_text(errors='replace').replace('\r', '')
 tag = f'smp={N}' + (f' cap={a.cap}' if a.cap else '') + (f' boot={a.boot}' if a.boot is not None else '') + \
     ('' if a.kind in ('rows', 'stress', 'build', 'build-cost') else f' {a.kind}')
 red = []
+unread = []
 
 
 def fail(row, why, info=()):
@@ -414,6 +416,12 @@ def ok(row, what):
 def missed(row, what):
     # stage 3a, unit 2: a prediction its readings falsified, kept in sight under its row's name: printed, never red
     print(f'MISS {row} {tag}: {what}')
+
+
+def no_reading(row, what):
+    # a boot that cannot be read for its row (pax#767's misfire): neither PASS nor FAIL, and the suite exits 3 (not 0, not 1)
+    print(f'NO-READING {row} {tag}: {what}')
+    unread.append(row)
 
 
 def not_asked(rows, why):
@@ -1721,6 +1729,7 @@ elif a.kind == 'pickdeaf':
     row, other = ('MEM-PICK-ANSWER', 'MEM-PICK-ANSWER-TCG') if KVM else ('MEM-PICK-ANSWER-TCG', 'MEM-PICK-ANSWER')
     cap = 10_000_000 if KVM else 200_000_000
     why, info = [], []
+    begin = re.search(r'^SMP-PICKDEAF begin size (\d+)$', text, re.M)
     word = re.search(r'^testwords: pax\.pickshoot=(\d+) \(a test kernel\)', text, re.M)
     shot = re.findall(r'^testwords: pickshoot: cpu (\d+) sys:9 off the lock, mm held, seen (\d+) ms; answered after (\d+) cycles$', text, re.M)
     call = re.search(r'^SMP-PICKDEAF size (\d+) mmap-us (\d+) ret (-?\d+)$', text, re.M)
@@ -1746,7 +1755,22 @@ elif a.kind == 'pickdeaf':
             why.append(f'ret {call[3]}, want -12 (ENOMEM: the guest cannot back {call[1]} bytes)')
     if a.halted == 0:
         why.append('guest boot exceeded its bound')
-    say(row, why, info)
+    # the guard: the word fires on the first mmap of the target that holds its mm word off the lock for MS ms, which an
+    # earlier call can do (its search over, the map loop answering at every page in milliseconds). The line is the call's
+    # only when it falls between the probe's start line and the call's own line; a boot where it does not is no reading.
+    spans = [m.start() for m in re.finditer(r'^testwords: pickshoot: cpu \d+ sys:9 off the lock', text, re.M)]
+    stray = None
+    if len(spans) == 1 and not panics:
+        if not begin:
+            stray = 'no `SMP-PICKDEAF begin` line: the shot cannot be placed in the call'
+        elif spans[0] < begin.start():
+            stray = 'the shootdown line came before the probe\'s start line: the word fired in an earlier mmap'
+        elif call and spans[0] > call.start():
+            stray = 'the shootdown line came after the call\'s own line: the word fired outside the call'
+    if stray:
+        no_reading(row, f'{stray}; a misfire is no reading, rerun the boot ({"; ".join(info)})')
+    else:
+        say(row, why, info)
     not_asked([other], f'{"KVM" if not KVM else "TCG"} judges the other form of this row; this boot is {accel() or "no accelerator said"}')
 elif a.kind == 'vforkexec':
     # pax#631: a vfork child's exec beside a sibling of its parent that takes the space's mm word. An exec that took the
@@ -3131,4 +3155,4 @@ if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', '
     else:
         ok('LOCK-RANK-CLEAN', 'the ranks checked from the start (`pax.smpdebug`), no word taken out of rank')
 
-sys.exit(1 if red else 0)
+sys.exit(1 if red else 3 if unread else 0)
