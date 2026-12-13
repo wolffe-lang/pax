@@ -9426,7 +9426,7 @@ fn door_file(a: u64, root: u64, nr: u64, fd: u64, b: u64, n: u64, off: u64, epoc
         testwords.door_match()
         return (false, 0)
     }
-    if unsafe { transfer_in != 0 || transfer_out != 0 } { testwords.fs_count_up(20) }
+    if unsafe { transfer_in != 0 || transfer_out != 0 } { return (false, 0) }
     if nr == 5 {
         if !door_stat(root, b, i) { return (false, 0) }
         testwords.stat_kind(if k == K_DIR { 1 } else { 0 })
