@@ -1513,6 +1513,10 @@ The kernel command-line word `pax.maintenance=pxg` selects maintenance rather
 than ordinary startup. It does not authorize a login. After recovery, or on an
 unmanaged disk with the recovery program present, the console requires the
 configured root password. There is no first-boot password exception here.
+Init passes the console to the authentication process as standard input. Both
+login and maintenance switch terminal echo off before asking for a password
+and restore the saved mode before processing the answer, including on EOF,
+interrupt or timeout. Without a terminal they do not issue the password prompt.
 The prompt accepts `init`, `install`, `remove`, `status`, `verify`, `rescue` and
 `exit`. Arguments are separated by spaces, without shell expansion. The program
 is always `/bin/pxg`; `--root /` is supplied by init and cannot be overridden.
