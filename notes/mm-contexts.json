@@ -447,7 +447,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "74c2c8484a83a12a9876761a785d755a2ffe9af6f71986793442e62a436d712a"
+    "sha256": "56aec33dbc66808d4c71661698ee3eabb33814baec75ab4c0cb7c3427d50e6f6"
   },
   "paging.free_user_private": {
     "boundary": "Unpublished-root teardown primitive requires its held private word and rejects zero/live roots; the existing all-CPU space refusal remains, with mailbox service through the page walk.",
@@ -694,6 +694,12 @@
     "class": "b",
     "path": "kernel/ready/ready.lu",
     "sha256": "93b0d1f17a9444cc5dbfa16d38f988e65e84f837b42483da655e31476f912301"
+  },
+  "sched.mm_exit": {
+    "boundary": "Thread exit acquisition primitive: wait off the kernel lock on a busy or reserved word, without a locked fallback. Recheck the running thread and group size, then resolve the space owner anew before each try.",
+    "class": "b",
+    "path": "kernel/sched/sched.lu",
+    "sha256": "9b2c1fbe93ea5330a543bc0f7872e18a5664ce6c31131711e8df816fbfb71515"
   },
   "sched.mm_restart": {
     "boundary": "Shared pre-effect acquisition primitive: scalar caller/owner/space identity, bounded off-lock give-count wait and revalidation before every try and fallback. Never called after effects or while holding another object word; the existing entry key is restored in the test build.",
@@ -1121,6 +1127,12 @@
     "path": "kernel/user/user.lu",
     "sha256": "7e0ce3e19b489215be0704e10d5be7adc7002a1f4a61b704af29d57a2f28d62c"
   },
+  "user.exit_thread": {
+    "boundary": "Retry before reading the clear-child-tid address and live PML4. An ended or last thread does neither the clear nor the wake. Otherwise check, clear and wake under one mm take, then release it before retirement.",
+    "class": "a",
+    "path": "kernel/user/user.lu",
+    "sha256": "b36ad9fdf538cf4ec6456359178f92b81b17a0a86f13db7cf6269ac281049822"
+  },
   "user.fault_in": {
     "boundary": "Shared pre-effect acquisition before fault backing. Area and live PML4 are resolved after caller/owner/epoch revalidation; mapped-file fault work remains locked.",
     "class": "a",
@@ -1191,7 +1203,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "21afa94bcac18e5bd2d3cdf69599e1e2d0b435c234f72d508219521233615766"
+    "sha256": "4afec4f04a24047734021440df6bf45f46bac6710c7572ecc77a04c602710fb5"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1227,7 +1239,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "0a1c546c1ded7191b78395c5f22f0af81e65bd96a9f0826f574e00c5efb6ca53"
+    "sha256": "27e057c2ae8b70d0621065d0080ff823be20e71c40d88ae266ebd0abd83afdc0"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1251,7 +1263,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "4605970fd6a5ec4079f6836607875550015b2391054054796f5cc3d0ae55ea66"
+    "sha256": "fbae4f9121b0983225889bdf39470bdd008aa18094cf6c2e5346b413f0c48b99"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",

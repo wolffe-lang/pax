@@ -1936,6 +1936,35 @@ pub fn syscall(f: u64) -> u64 {
     if g == f && sched.self_slot() == c { trace.syscall_return(g) } else { g }
 }
 
+/// End this thread alone, or return zero to finish the process if the
+/// last sibling left during the wait. An exec or group exit that ended
+/// this thread first owes no clear-child-tid write or wake here.
+fn exit_thread(f: u64, a0: u64) -> u64 {
+    if !log.quiet() && sched.threads_made() <= 4 {
+        log.at(log.INFO) // px130
+        who()
+        log.put(" thread ")
+        log.dec(sched.self_tid() as int)
+        log.put(" exit ")
+        log.dec((a0 & 0xff) as int)
+        runs_tail()
+        log.end()
+    }
+    let (state, w, saved) = sched.mm_exit()
+    if state == sched.MM_EXIT_ENDED { return sched.leave_ended(f) }
+    if state == sched.MM_EXIT_LAST { return 0 }
+    // Resolve both after the wait. The check, zero and futex key lookup
+    // nest under the same word; no kernel-lock gap before retirement.
+    let ct = sched.self_ctid()
+    let pml4 = paging.live()
+    if ct != 0 && uaccess.writable(pml4, ct, 4) {
+        uaccess.put(pml4, ct, 0, 4)
+        futex.wake_tid(pml4, ct)
+    }
+    sched.mm_give(w, saved)
+    sched.end_thread(f, (a0 & 0xff) << 8)
+}
+
 /// The system call in `f`, served: `syscall`'s frame.
 fn serve(f: u64) -> u64 {
     let nr = word(f, W_RAX)
@@ -1955,26 +1984,8 @@ fn serve(f: u64) -> u64 {
         if stopped != 0 { return stopped }
     }
     if nr == SYS_EXIT && sched.self_threads() > 1 {
-        // px26: `exit` ends the calling thread alone while its process
-        // has others: the clear-child-tid word zeroed and its futex
-        // woken (`set_tid_address(2)`), which is what a join waits for.
-        if !log.quiet() && sched.threads_made() <= 4 {
-            log.at(log.INFO) // px130
-            who()
-            log.put(" thread ")
-            log.dec(sched.self_tid() as int)
-            log.put(" exit ")
-            log.dec((a0 & 0xff) as int)
-            runs_tail()
-            log.end()
-        }
-        let ct = sched.self_ctid()
-        let pml4 = paging.live()
-        if ct != 0 && uaccess.writable(pml4, ct, 4) {
-            uaccess.put(pml4, ct, 0, 4)
-            futex.wake_tid(pml4, ct)
-        }
-        return sched.end_thread(f, (a0 & 0xff) << 8)
+        let next = exit_thread(f, a0)
+        if next != 0 { return next }
     }
     if nr == SYS_EXIT || nr == SYS_EXIT_GROUP {
         if !log.quiet() { // px15
