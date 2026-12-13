@@ -33,6 +33,13 @@ entries: what it consulted, at which version, for which file, and how
 **Linux kernel source is never an entry**: the allowed Linux material is the
 uapi headers, the syscall tables, `Documentation/`, and black-box behaviour.
 
+## pxg repin to v0.3.0 (2026-12-12)
+
+- The package manager's public source at tag `v0.3.0` (`ed35fd52`): its changelog, `src/version/version.lu`,
+  the usage text in `src/paxage.lu` and its `wolf-toolchain.toml`, read for the new version line, the usage text
+  the image's `--help` row holds and the compiler pin its static build uses. Its build is invoked unmodified.
+  No other package manager's, kernel's, libc's or archiver's implementation was read.
+
 ## px78 — install on metal: USB mass storage, the allow-list, RST refused (2026-10-29)
 
 No kernel, firmware, hypervisor, driver, bootloader or partition-tool
