@@ -112,7 +112,7 @@ fn package_session(dev: int, ino: int) -> str {
     let child = os_spawn([LOGIN, "--package-auth"]) else |_| { return "cannot start maintenance authentication" }
     let code = os_wait(child) else -1
     if code != 0 { return "maintenance authentication refused" }
-    if !package_publish("maintenance-v1", dev, ino) { return "maintenance phase unavailable" }
+    if !package_publish("maintenance-v0", dev, ino) { return "maintenance phase unavailable" }
     package_prompt()
     fs_remove(PHASE_FILE) else |_| { return "cannot withdraw maintenance phase" }
     "maintenance closed"
