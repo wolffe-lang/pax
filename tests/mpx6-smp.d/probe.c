@@ -3122,6 +3122,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         exit_group(9);
     }
     if (same(mode, "noop")) exit_group(0); /* pax#631: MEM-VFORK-EXEC's exec'd program */
+    if (same(mode, "exitoff-image")) exit_group(7); /* pax#734: MEM-EXIT-RACE's exec'd program */
     if (same(mode, "exec-child") || same(mode, "exec-kill-child")) {
         l.n = 0; ls(&l, "SMP-EXIT exec-child pid "); lsd(&l, getpid()); le(&l);
         if (same(mode, "exec-kill-child")) for (;;) sc(NR_KILL, getpid(), SIGKILL, 0);
