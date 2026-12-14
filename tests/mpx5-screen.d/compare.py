@@ -9,9 +9,11 @@
   compare.py vt LOG DIR
       the VT's cases on PAX (user/elf/vtcases): every `vt-<probe>-<name>`
       dump of an 80 x 25 screen read cell by cell (the glyphs matched
-      against font/spleen-8x16.bdf, the colours against the PC palette)
-      and held to the VT's own row (vt.rows, vt2.rows), the named classes
-      (vtcheck.py's NAMED) PAX's by name and still different; the cursor
+      against font/spleen-8x16.bdf, the colours read as 0xRRGGBB, px226)
+      and held to the VT's own row (vt.rows, vt2.rows), its palette
+      indices drawn through the palette the case left, the named classes
+      (vtcheck.py's NAMED) PAX's by name and still different (the 256
+      indexed colours held to xterm's table besides); the cursor
       is where the VT's was (PAX draws it as its cell inverted); and the
       QUERY lines vtcases printed held to the VT's answers. A screen of
       another size (OVMF gives 1280 x 800 whatever Limine asks) is said
@@ -99,10 +101,10 @@ def font():
     return glyphs
 
 
-def read_cells(w, h, px, glyphs, palette=PALETTE):
-    """The screen as (code point, fg, bg) a cell, colours as palette
-    indices; a uniform cell is a space, its foreground unknown (None)."""
-    idx = {v: i for i, v in enumerate(palette)}
+def read_cells(w, h, px, glyphs):
+    """The screen as (code point, fg, bg) a cell, colours as 0xRRGGBB
+    (px226: PAX draws colours outside its palette); a uniform cell is a
+    space, its foreground unknown (None)."""
     out = []
     for r in range(h // 16):
         row = []
@@ -114,7 +116,7 @@ def read_cells(w, h, px, glyphs, palette=PALETTE):
                     v = (px[o + x * 3] << 16) | (px[o + x * 3 + 1] << 8) | px[o + x * 3 + 2]
                     seen[v] = seen.get(v, 0) + 1
             if len(seen) == 1:
-                row.append((32, None, idx.get(next(iter(seen)))))
+                row.append((32, None, next(iter(seen))))
                 continue
             found = None
             for fg in seen:
@@ -136,10 +138,14 @@ def read_cells(w, h, px, glyphs, palette=PALETTE):
                             break
                         bits.append(b)
                     if len(bits) == 16 and tuple(bits) in glyphs:
-                        found = (glyphs[tuple(bits)], idx.get(fg), idx.get(bg))
+                        found = (glyphs[tuple(bits)], fg, bg)
             row.append(found or (63, None, None))
         out.append(row)
     return out
+
+
+def hx(v):
+    return 'none' if v is None else '%06x' % v
 
 
 def cmp_vt(log, d):
@@ -167,17 +173,25 @@ def cmp_vt(log, d):
         if (w // 8, h // 16) != (80, 25):
             other += 1
             continue
-        got = read_cells(w, h, px, glyphs, palettes.get((p,case),PALETTE))
+        pal = palettes.get((p, case), PALETTE)
+        got = read_cells(w, h, px, glyphs)
         key = next((k for k in ((p, 'SCREEN', case), (p, 'ECHO', case)) if k in vt), None)
         if case in ('FG', 'BG'):
-            want = [vtc['vga']((int(x, 16) >> (0 if case == 'FG' else 4)) & 15) for x in vt[(p, 'PALETTE', case)][0].split()]
+            vtw = [pal[vtc['vga']((int(x, 16) >> (0 if case == 'FG' else 4)) & 15)] for x in vt[(p, 'PALETTE', case)][0].split()]
+            xterm = vtc['xterm_table'](pal)
             # an X in its background's colour is a uniform cell: that colour is both
             have = [(lambda g: (g[1] if g[1] is not None else g[2]) if case == 'FG' else g[2])(got[i // 80][i % 80])
                     for i in range(256)]
             # the cursor sits after the 256th cell, row 4 column 17: not among them
-            ok = have == want
-            print('%s PALETTE %s: the 256 indexed colours%s' % ('PASS' if ok else 'FAIL', case, '' if ok else ' differ'))
-            held += ok
+            # px226: PAX's are xterm's (named: the VT's differ)
+            ok = have == xterm and have != vtw
+            if ok:
+                print('named PALETTE %s: %s (the 256 indexed colours xterm\'s)' % (case, vtc['NAMED'][case]))
+            else:
+                at = next((i for i in range(256) if have[i] != xterm[i]), None)
+                print('FAIL PALETTE %s: %s' % (case, 'the VT\'s, not named' if at is None else
+                                              'index %d draws %s, xterm %06x' % (at, have[at] if have[at] is None else '%06x' % have[at], xterm[at])))
+            named += ok
             failed += not ok
             continue
         if key is None:
@@ -191,6 +205,7 @@ def cmp_vt(log, d):
         for r in range(25):
             for c in range(80):
                 ch, f, b = want.get((r + 1, c + 1), (32, 7, 0))
+                f, b = pal[f], pal[b]  # px226: compared as what they draw
                 if (r + 1, c + 1) == (cr, cc):
                     f, b = b, f  # PAX's cursor: the cell inverted
                 gch, gf, gb = got[r][c]
@@ -200,10 +215,10 @@ def cmp_vt(log, d):
                     # A blank shows its background alone (the cursor's
                     # inverted blank its foreground, swapped above)
                     if gch != 32 or gb != b:
-                        why.append('cell %d,%d: %r %s/%s, the VT\'s a blank in %s' % (r + 1, c + 1, chr(gch), gf, gb, b))
+                        why.append('cell %d,%d: %r %s/%s, the VT\'s a blank in %06x' % (r + 1, c + 1, chr(gch), hx(gf), hx(gb), b))
                     continue
                 if (gch, gf, gb) != (ch, f, b):
-                    why.append('cell %d,%d: %r %s/%s, the VT\'s %r %s/%s' % (r + 1, c + 1, chr(gch), gf, gb, chr(ch), f, b))
+                    why.append('cell %d,%d: %r %s/%s, the VT\'s %r %06x/%06x' % (r + 1, c + 1, chr(gch), hx(gf), hx(gb), chr(ch), f, b))
         ok = not why
         if case in vtc['NOT_YET']:
             # Pixel parity to the deterministic steady renderer was checked
