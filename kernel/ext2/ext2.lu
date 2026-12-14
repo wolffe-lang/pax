@@ -528,6 +528,20 @@ fn get(v: u64, blk: u64) -> u64 {
     a
 }
 
+/// px229 (pax#849): `get` of a file's data block (kernel/block's
+/// `data_block`: its read counted as data).
+fn dget(v: u64, blk: u64) -> u64 {
+    if blk >= vw(v, V_BLOCKS) && blk != 0 {
+        corrupt(v, "a block past the volume's end:", blk)
+        return 0
+    }
+    let a = block.data_block(vw(v, V_DEV), blk, bs(v))
+    if a == 0 {
+        corrupt(v, "an I/O error reading block", blk)
+    }
+    a
+}
+
 /// Metadata block `blk` of volume `v` changed in its buffer, through the
 /// address `a` (px164; 0 when the caller has none): the running
 /// transaction's when the volume writes through its journal (px68), else
@@ -553,7 +567,7 @@ fn ddirty(v: u64, blk: u64, a: u64) -> u64 {
     if !landed(v, blk, a) {
         return neg(EIO)
     }
-    let r = block.dirty(vw(v, V_DEV), blk, bs(v))
+    let r = block.dirty_data(vw(v, V_DEV), blk, bs(v)) // px229: counted as data
     if r != 0 {
         corrupt(v, "an I/O error writing block", blk)
     }
@@ -3059,7 +3073,7 @@ pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
     if blk == 0 {
         return (zero_page() + o, n)
     }
-    let a = get(v, blk)
+    let a = dget(v, blk)
     if a == 0 {
         return (0, 0)
     }
@@ -3079,7 +3093,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64, u64) {
     if blk == BAD || blk == 0 {
         return (0, 0, 0)
     }
-    let a = if made || (o == 0 && n == b) { block.fresh(vw(v, V_DEV), blk, b) } else { get(v, blk) }
+    let a = if made || (o == 0 && n == b) { block.fresh_data(vw(v, V_DEV), blk, b) } else { dget(v, blk) }
     if a == 0 {
         return (0, 0, 0)
     }
@@ -4859,7 +4873,7 @@ fn xw_size(v: u64, ino: u64, n: u64, now: u64) -> u64 {
 /// File data block `blk` written whole with byte `fill`, through the cache: never journalled
 /// (data=ordered: written before the commit that names it). 0 or -EIO.
 fn xw_data(v: u64, blk: u64, fill: u64) -> u64 {
-    let a = block.fresh(vw(v, V_DEV), blk, bs(v))
+    let a = block.fresh_data(vw(v, V_DEV), blk, bs(v))
     if a == 0 {
         return neg(EIO)
     }
