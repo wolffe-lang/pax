@@ -458,7 +458,7 @@ pub fn after_ns(ns: u64) -> u64 {
     }
     let now = clock.now_ns()
     let into = if now > at { now - at } else { 0 }
-    t + (into + n + PERIOD_NS - 1) / PERIOD_NS
+    t + (into + n + PERIOD_NS - 1) / PERIOD_NS + 1
 }
 
 /// Timer interrupts handled since `start` (px131: with `follow_clock`,
