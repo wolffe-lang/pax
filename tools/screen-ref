@@ -68,9 +68,14 @@
 #   - px226: a colour is a palette entry (0-15, drawn through the
 #     palette, so OSC P recolours it) or a direct 0xRRGGBB (DIRECT set,
 #     drawn as itself); bold brightens a palette foreground 0-7 only; the
-#     dim, italic and underline substitutions replace any foreground;
-#     inverse swaps two palette colours' colour bits (each keeps its
-#     intensity bit) and swaps the two whole when either is direct;
+#     dim, italic and underline substitutions replace a palette
+#     foreground as before; a direct foreground keeps its colour under
+#     italic and underline, dim draws it at 2/3 of each channel (rounded
+#     down), and a glyph written underlined over a direct foreground draws
+#     an underline row, its glyph's row 15 lit (UNDERLINE in the cell's
+#     foreground; an erased cell has none); inverse swaps two palette
+#     colours' colour bits (each keeps its intensity bit) and swaps the
+#     two whole when either is direct;
 #   - the PC text palette, 0 000000 … 15 ffffff.
 #
 # --upto N (px59) reads the log only to its byte N (a screen taken while
@@ -95,6 +100,13 @@ PALETTE = [
 # BLINK in a background records the not-yet blinking attribute.
 DIRECT = 1 << 24
 BLINK = 1 << 25
+UNDERLINE = 1 << 26  # px226: in a cell's foreground, its underline row
+UL_ROW = 15
+
+
+def dimmed(c):
+    """A direct colour under dim: each channel at 2/3, rounded down."""
+    return DIRECT | ((((c >> 16) & 255) * 2 // 3) << 16) | ((((c >> 8) & 255) * 2 // 3) << 8) | ((c & 255) * 2 // 3)
 
 
 def xterm256(n):
@@ -218,7 +230,10 @@ class Term:
 
     def blank(self):
         """A space in the current rendition (ED, EL, a scrolled-in row)."""
-        f = 2 if self.italic else 6 if self.underline else 8 if self.bold == 2 else self.fg
+        if self.fg & DIRECT:
+            f = dimmed(self.fg) if self.bold == 2 else self.fg  # px226: italic and underline keep it
+        else:
+            f = 2 if self.italic else 6 if self.underline else 8 if self.bold == 2 else self.fg
         b = self.bg
         if self.inv:
             if (f | b) & DIRECT:
@@ -243,6 +258,8 @@ class Term:
             self.cx = 0
             self.newline()
         _, f, b = self.blank()
+        if self.underline and isinstance(self.fg, int) and self.fg & DIRECT:
+            f |= UNDERLINE  # px226: the underline row, over a direct foreground
         row = list(self.cells[self.cy])
         row[self.cx] = (cp, f, b)
         self.cells[self.cy] = row
@@ -527,9 +544,13 @@ def render(term, glyphs, w, h):
         for x in range(term.cols):
             cp, f, b = term.cells[y][x]
             b &= ~BLINK  # blink recorded, drawn steady: needs the timer hook, px71
+            ul = f & UNDERLINE
+            f &= ~UNDERLINE
             if term.visible and y == term.cy and x == term.cx:
                 f, b = b, f
-            bits = glyphs.get(cp, q)
+            bits = list(glyphs.get(cp, q))
+            if ul:
+                bits[UL_ROW] = 0xFF
             fr = colour_rgb(f, term.palette).to_bytes(3, "big")
             br = colour_rgb(b, term.palette).to_bytes(3, "big")
             for r in range(16):

@@ -7,6 +7,7 @@ REF = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / 'tools/sc
 Term = REF['Term']
 D = 1 << 24  # px226: a direct colour (the rows' own constants, not screen-ref's)
 BLINK = 1 << 25
+UL = 1 << 26  # px226: a cell's underline row
 
 def term(data, cols=80, rows=25):
     t=Term(cols,rows)
@@ -109,9 +110,28 @@ class Truecolour(unittest.TestCase):
     def test_inverse(self):
         t=term(b'\33[38;2;255;128;0;48;2;0;64;0;7mA\33[0;1;7;48;2;10;20;30mB\33[0;31;7mC')
         self.assertEqual(t.cells[0][:3],[(65,D|0x004000,D|0xff8000),(66,D|0x0a141e,7),(67,0,1)])
-    def test_substitutions_replace_a_direct_colour(self):
-        t=term(b'\33[2;38;2;200;100;50mA\33[0;3;38;5;196mB\33[0;4;38;2;1;2;3mC')
-        self.assertEqual([c[1] for c in t.cells[0][:3]],[8,2,6])
+    def test_attributes_over_a_direct_colour(self):
+        # px226 (the owner's rulings): dim draws the colour at 2/3 of each channel, italic keeps it,
+        # underline keeps it and lights the glyph's underline row
+        t=term(b'\33[2;38;2;200;100;50mA\33[0;3;38;5;196mB\33[0;4;38;2;1;2;3mC\33[0;38;2;1;2;3;4:3mD\33[4:0mE')
+        self.assertEqual([c[1] for c in t.cells[0][:5]],[D|0x854221,D|0xff0000,D|0x010203|UL,D|0x010203|UL,D|0x010203])
+    def test_attributes_over_a_palette_colour_as_before(self):
+        t=term(b'\33[2;31mA\33[0;3;31mB\33[0;4;31mC\33[0;2;3;4;38;5;1mD')
+        self.assertEqual([c[1] for c in t.cells[0][:4]],[8,2,6,2])
+    def test_dim_white_and_inverse(self):
+        t=term(b'\33[2;38;2;255;255;255mA\33[7mB')
+        self.assertEqual(t.cells[0][:2],[(65,D|0xaaaaaa,0),(66,0,D|0xaaaaaa)])
+    def test_no_underline_row_on_an_erase(self):
+        t=term(b'\33[4;38;2;1;2;3mX\33[K',3,1)
+        self.assertEqual(t.cells[0],[(88,D|0x010203|UL,0),(32,D|0x010203,0),(32,D|0x010203,0)])
+    def test_underline_row_drawn(self):
+        t=term(b'\33[4;38;2;1;2;3m \33[0m ',2,1)
+        t.visible=False
+        px=REF['render'](t,REF['font_glyphs'](),16,16)
+        rows=[bytes(px[(y*16)*3:(y*16+8)*3]) for y in range(16)]
+        self.assertEqual(rows[15],bytes([1,2,3])*8)
+        self.assertEqual(set(rows[:15]),{bytes(24)})
+        self.assertEqual(bytes(px[(15*16+8)*3:(15*16+16)*3]),bytes(24))
     def test_erase_in_a_direct_background(self):
         t=term(b'\33[48;2;1;2;3m\33[2J',4,2)
         self.assertEqual({c for row in t.cells for c in row},{(32,7,D|0x010203)})
