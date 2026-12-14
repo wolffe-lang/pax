@@ -1393,7 +1393,7 @@ as uid 1000, byte-identical.
 | `power/` (px129) | `reboot_from` drains COM1's ring before each way it tries, `power_off` before the S5 write |
 | `procfs/` (px129) | `/proc/pax-boot`'s `serial <present\|absent> tty <mirrored\|log> dropped <n>` line |
 | `../boot/io.S` (px129) | `pax_serial_tx`, COM1's 64 KiB transmit ring |
-| `../boot/screen.S` | `pax_screen_state` 96 words; `pax_screen_cells` two 320×128 grids; `pax_screen_front` one 320×128 grid; `pax_screen_dirty` 128 words; `pax_screen_run` 320 five-word records |
+| `../boot/screen.S` | `pax_screen_state` 96 words; `pax_screen_cells` two 320×128 grids; `pax_screen_front` one 320×128 grid; `pax_screen_dirty` 128 words; `pax_screen_run` 320 seven-word records (px226; five before) |
 
 ## px226 — 24-bit colour on the console
 
@@ -1404,18 +1404,23 @@ the greys), and every program starts with `COLORTERM=truecolor` beside
 `TERM=linux`, so a program that reads it (yew does) draws its 24-bit
 colours on the console as it does in a desktop terminal. The sixteen
 colours, bold, inverse, dim, italic and underline behave as before; a
-direct colour is never brightened by bold and swaps whole under inverse.
+direct colour is never brightened by bold and swaps whole under inverse,
+keeps its colour under italic (no italic is drawn) and under underline,
+which also draws an underline row (the glyph's row 15), and under dim is
+drawn at 2/3 of each channel, rounded down. `48;5;8` to `48;5;15` draw the
+bright palette entries, as xterm does.
 
 | module or file | what |
 |---|---|
-| `screen/` (px226 change) | a cell is 64 bits: the glyph number (12 bits), the foreground and the background (25 bits each: a palette index 0–15, drawn through the palette so `OSC P` recolours it, or a direct 0xRRGGBB, drawn as itself) and the recorded blink; the front grid's words likewise, the cursor's bit 62 and the arrow's 63. `38;2`/`48;2` set a direct colour and leave bold and dim alone; `38;5`/`48;5` xterm's 256; `58;5;n`, `58;2;r;g;b` and the colon form `58:2::r:g:b` (the underline's colour) are read whole and drawn nowhere; `4:n` is the underline's style (0 off), every other colon a separator as before. A colour becomes a pixel value once a drawn cell (`prepare`): the blitter's per-pixel path is unchanged. `cell_colour(x, y, background)` reads a cell's colour back (kmain_screen's probe row) |
+| `screen/` (px226 change) | a cell is 64 bits: the glyph number (11 bits), its underline row (1 bit), the foreground and the background (25 bits each: a palette index 0–15, drawn through the palette so `OSC P` recolours it, or a direct 0xRRGGBB, drawn as itself) and the recorded blink; the front grid's words likewise, the cursor's bit 62 and the arrow's 63. `38;2`/`48;2` set a direct colour and leave bold and dim alone; `38;5`/`48;5` xterm's 256; `58;5;n`, `58;2;r;g;b` and the colon form `58:2::r:g:b` (the underline's colour) are read whole and drawn nowhere; `4:n` is the underline's style (0 off), every other colon a separator as before. Over a palette foreground dim, italic and underline substitute their colours as before; over a direct one italic and underline keep it and dim draws it at 2/3 (the owner's rulings, px226). A glyph written underlined over a direct foreground has its underline row: `prepare` copies its 16 bytes into the run slot once, row 15 lit, so the blitter's per-pixel path is unchanged; an erase (ED, EL, a scrolled-in row) draws none, as the VT draws none. A colour becomes a pixel value once a drawn cell (`prepare`). `cell_colour(x, y, background)` reads a cell's colour back, and whether it draws an underline row (kmain_screen's probe row) |
 | `kmain_console`, `kmain_session` (px226 change) | programs start with `HOME=/ TERM=linux COLORTERM=truecolor PAX=1 PATH=/bin`; `../tools/linux-tty` gives the Linux side of every comparison the same |
 | `../user/login` (px226 change) | a session keeps COLORTERM as found, as it keeps TERM (Ubuntu's login keeps TERM alone) |
-| `../boot/screen.S` (px226 change) | `pax_screen_cells` two 320×128 grids of 8-byte cells (640 KiB), `pax_screen_front` one (320 KiB): 480 KiB more `.bss` than 4-byte cells; there is no scrollback |
-| `../tools/mkfont` (px226 change) | at most 4,095 glyphs, a cell's 12-bit glyph number |
+| `../boot/screen.S` (px226 change) | `pax_screen_cells` two 320×128 grids of 8-byte cells (640 KiB), `pax_screen_front` one (320 KiB): 480 KiB more `.bss` than 4-byte cells; `pax_screen_run` 320 seven-word records (17,920 bytes, 5,120 more); there is no scrollback |
+| `../tools/mkfont` (px226 change) | at most 2,047 glyphs, a cell's 11-bit glyph number (Spleen 8×16 is 690) |
 
-Held by `tests/mpx3-screen` V10-V12 (a probe row of every colour form, its
-pixels and its cells read back; pelt's `printf` of `38;2` and `48;5`, and
+Held by `tests/mpx3-screen` V10-V12 (a probe row of every colour form, dim,
+italic and underline over a direct colour among them, its pixels and its
+cells read back; pelt's `printf` of `38;2` and `48;5`, and
 `COLORTERM=truecolor` at the console), `tests/mpx5-init` I22 (COLORTERM
 after `/bin/login`), `tests/mpx5-screen` (the classes the console now draws
 differently from the measured VT, named; the 256 colours held to xterm's
