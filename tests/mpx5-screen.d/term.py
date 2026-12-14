@@ -3,7 +3,10 @@
 import pathlib
 import runpy
 import unittest
-Term = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / 'tools/screen-ref'))['Term']
+REF = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / 'tools/screen-ref'))
+Term = REF['Term']
+D = 1 << 24  # px226: a direct colour (the rows' own constants, not screen-ref's)
+BLINK = 1 << 25
 
 def term(data, cols=80, rows=25):
     t=Term(cols,rows)
@@ -60,28 +63,64 @@ class Rendition(unittest.TestCase):
     def test_bright_background(self):
         t=term(b'\33[101mA'); self.assertEqual(t.cells[0][0],(65,7,9))
     def test_indexed(self):
+        # px226: exact, where the VT drew the nearest of its 16 (9, 2 and 7)
         t=term(b'\33[38;5;196mR\33[48;5;46mG\33[38;5;244mX')
-        self.assertEqual(t.cells[0][:3],[(82,9,0),(71,9,2),(88,7,2)])
+        self.assertEqual(t.cells[0][:3],[(82,D|0xff0000,0),(71,D|0xff0000,D|0x00ff00),(88,D|0x808080,D|0x00ff00)])
     def test_palette(self):
-        rows=(pathlib.Path(__file__).resolve().parent/'vt.rows').read_text().splitlines()
-        swap=lambda v: (v&10)|((v&1)<<2)|((v&4)>>2)
+        # px226: every index xterm's: 0-15 the palette's entry (a background
+        # 8-15 bright), the cube's levels, the greys
+        lv=[0,95,135,175,215,255]
         for bg in (False,True):
-            line=next(l for l in rows if l.startswith('PALETTE '+('BG' if bg else 'FG')+' '))
-            values=[int(x,16) for x in line.split()[2:]]
-            for i,v in enumerate(values):
+            for i in range(256):
+                if i<16: want=i
+                elif i<232: want=D|(lv[(i-16)//36]<<16)|(lv[(i-16)//6%6]<<8)|lv[(i-16)%6]
+                else: want=D|(8+10*(i-232))*0x010101
                 t=term(f'\33[{48 if bg else 38};5;{i}mX'.encode())
-                self.assertEqual(t.cells[0][0][2 if bg else 1],swap(v>>4 if bg else v&15),(bg,i))
+                self.assertEqual(t.cells[0][0][2 if bg else 1],want,(bg,i))
+    def test_index_out_of_range_ignored(self):
+        t=term(b'\33[31m\33[38;5;256mA'); self.assertEqual(t.cells[0][0],(65,1,0))
+    def test_palette_entries_follow_osc_p(self):
+        t=term(b'\33[38;5;1mA\33[38;2;170;0;0mB\33]P1123456')
+        rgb=[REF['colour_rgb'](c[1],t.palette) for c in t.cells[0][:2]]
+        self.assertEqual(rgb,[0x123456,0xaa0000])
 
 class Truecolour(unittest.TestCase):
     def test_measured_rgb_cube(self):
+        # px226: the 19,683 samples the VT was measured with, each drawn as itself
         rows=(pathlib.Path(__file__).resolve().parent/'rgb70.rows').read_text().splitlines()
         self.assertEqual(len(rows), 19683)
-        swap=lambda v: (v&10)|((v&1)<<2)|((v&4)>>2)
         for line in rows:
-            _,r,g,b,fg,bg=line.split()
+            _,r,g,b,_fg,_bg=line.split()
             t=term(('\33[38;2;%s;%s;%smX\33[0;48;2;%s;%s;%smX' % (r,g,b,r,g,b)).encode())
-            self.assertEqual((t.cells[0][0][1],t.cells[0][1][2]),
-                             (swap(int(fg,16)&15),swap((int(bg,16)>>4)&7)),line)
+            want=D|(int(r)<<16)|(int(g)<<8)|int(b)
+            self.assertEqual((t.cells[0][0][1],t.cells[0][1][2]),(want,want),line)
+    def test_components_wrap_to_a_byte(self):
+        t=term(b'\33[38;2;256;0;0mA\33[38;2;999;0;0mB')
+        self.assertEqual([c[1] for c in t.cells[0][:2]],[D|0,D|0xe70000])
+    def test_incomplete_group(self):
+        t=term(b'\33[31;38;2;255;0mA\33[0;38;2mB')
+        self.assertEqual(t.cells[0][:2],[(65,1,0),(66,7,0)])
+    def test_default_is_not_a_direct_colour(self):
+        t=term(b'\33[38;2;170;170;170mA\33[39mB\33[48;2;0;0;0mC\33[49mD')
+        self.assertEqual(t.cells[0][:4],[(65,D|0xaaaaaa,0),(66,7,0),(67,7,D|0),(68,7,0)])
+    def test_bold_leaves_a_direct_colour(self):
+        t=term(b'\33[1;38;2;0;128;255mA\33[0;1;38;5;1mB\33[0;1;38;5;21mC')
+        self.assertEqual(t.cells[0][:3],[(65,D|0x0080ff,0),(66,9,0),(67,D|0x0000ff,0)])
+    def test_inverse(self):
+        t=term(b'\33[38;2;255;128;0;48;2;0;64;0;7mA\33[0;1;7;48;2;10;20;30mB\33[0;31;7mC')
+        self.assertEqual(t.cells[0][:3],[(65,D|0x004000,D|0xff8000),(66,D|0x0a141e,7),(67,0,1)])
+    def test_substitutions_replace_a_direct_colour(self):
+        t=term(b'\33[2;38;2;200;100;50mA\33[0;3;38;5;196mB\33[0;4;38;2;1;2;3mC')
+        self.assertEqual([c[1] for c in t.cells[0][:3]],[8,2,6])
+    def test_erase_in_a_direct_background(self):
+        t=term(b'\33[48;2;1;2;3m\33[2J',4,2)
+        self.assertEqual({c for row in t.cells for c in row},{(32,7,D|0x010203)})
+    def test_underline_colour_read_and_not_drawn(self):
+        t=term(b'\33[58;2;1;2;3mA\33[58;5;7mB\33[0;4;58;5;1mC\33[0;58;2mD\33[0;59mE')
+        self.assertEqual(t.cells[0][:5],[(65,7,0),(66,7,0),(67,6,0),(68,7,0),(69,7,0)])
+    def test_underline_style(self):
+        t=term(b'\33[4:3mA\33[24mB\33[4:0mC\33[4;3mD')
+        self.assertEqual(t.cells[0][:4],[(65,6,0),(66,7,0),(67,7,0),(68,2,0)])
 
 class Palette(unittest.TestCase):
     def test_every_entry_and_reset(self):
@@ -125,13 +164,17 @@ class Attributes(unittest.TestCase):
         self.assertEqual(t.cells[0][:2],[(65,12,1),(66,12,0)])
     def test_record_blink_without_animation(self):
         t=term(b'\33[5mA\33[25mB')
-        self.assertEqual(t.cells[0][:2],[(65,7,16),(66,7,0)])
-    def test_truecolour_intensity_survives_foreground(self):
-        t=term(b'\33[38:2::10:200:30mA')
-        self.assertEqual(t.cells[0][0],(65,8,0))
+        self.assertEqual(t.cells[0][:2],[(65,7,BLINK),(66,7,0)])
+    def test_rgb_leaves_bold_alone(self):
+        # px226: the VT's nearest of 16 set bold (its 30 then drew 8); PAX's 38;2 does not
+        t=term(b'\33[38:2::10:200:30mA\33[0;38;2;255;0;0;39mB')
+        self.assertEqual(t.cells[0][:2],[(65,0,0),(66,7,0)])
     def test_save_rendition_flags(self):
         t=term(b'\33[31;2;3;4;5m\33' b'7\33[0m\33' b'8A')
-        self.assertEqual(t.cells[0][0],(65,2,16))
+        self.assertEqual(t.cells[0][0],(65,2,BLINK))
+    def test_save_direct_colours(self):
+        t=term(b'\33[38;2;1;2;3;48;5;100m\33' b'7\33[0m\33' b'8A\33[0;48;2;9;9;9m\33[?1049h\33[0m\33[?1049lB')
+        self.assertEqual(t.cells[0][:2],[(65,D|0x010203,D|0x878700),(66,7,D|0x090909)])
 
 class Osc(unittest.TestCase):
     def test_bel_and_st(self):
