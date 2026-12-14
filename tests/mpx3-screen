@@ -24,6 +24,8 @@
 #                  typed through the PS/2 keyboard (QEMU's sendkey)
 #   ask-ps2        kmain_console, `ask tty` as init, ask.keys through PS/2
 #   ask-serial     the same with no display device
+#   colour-ps2     (px226) kmain_console, pelt as init, user/console/
+#                  pelt-colour.keys through PS/2
 # Assertions, per tier (native, release) and firmware (bios, uefi):
 #   V0 build: boot/font.S is what tools/mkfont makes of the vendored BDF
 #      (`tools/mkfont --check`); kmain_screen and kmain_console built;
@@ -105,6 +107,24 @@
 #      the redraw boot's screendumps (V8's) each equal tools/screen-ref's
 #      image of their own serial bytes, pixel for pixel, as V2 holds the
 #      plain boot's.
+#   V10 (px226) each colour form drawn exactly: kmain_screen's probe row
+#      (thirty cells: 38;2 and 48;2, 38;5 and 48;5 across the sixteen, the
+#      cube and the greys, 39 and 49 after a direct colour, inverse and
+#      bold with one, 58's colour groups, 4:3, dim over a direct colour)
+#      in the screen boot's dump, each cell's pixels the colours
+#      tests/mpx3-screen.d/colours.py writes down from xterm's table, not
+#      from screen-ref.
+#   V11 (px226) each probe's cell holds those colours: the `cell:` lines
+#      kmain_screen printed from the screen's grid (kernel/screen's
+#      `cell_colour`), `p` a palette colour and `d` a direct one, equal to
+#      colours.py's table line for line (38;2;170;170;170 a direct aaaaaa,
+#      not the default).
+#   V12 (px226) a real program's colours and the console's environment:
+#      colour-ps2's pelt prints a block in the default colour, one in
+#      38;2;1;2;3 and a space in 48;5;196 (`printf`), and its dump is
+#      screen-ref's picture with those cells 010203 and ff0000; `printf
+#      'COLORTERM=%s\n' "$COLORTERM"` prints `COLORTERM=truecolor`, the
+#      environment kernel/kmain_console starts programs with.
 #
 # --images DIR boots what this script built earlier (DIR holds
 # <tier>/kmain_screen.{elf,iso}, <tier>/kmain_screen-{fbread,fbwrite}.iso,
@@ -289,7 +309,7 @@ for leg in $legs; do
     for tier in $tiers; do
         selft=$images/$tier/kmain_screen.elf conelf=$images/$tier/kmain_console.elf
         if [ ! -f "$selft" ] || [ ! -f "$conelf" ]; then
-            for t in V1 V2 V3 V4 V5 V6; do bad "$t $tier $leg: no image"; done
+            for t in V1 V2 V3 V4 V5 V6 V10 V11 V12; do bad "$t $tier $leg: no image"; done
             continue
         fi
 
@@ -324,6 +344,20 @@ for leg in $legs; do
             why+=" no mode to draw;"
         fi
         [ -z "$why" ] && say "PASS V2 $id: the screendump $r ($(sha256_of "$sdump" | cut -c1-12)…)" || bad "V2 $id:$why"
+
+        # --- V10, V11 (px226): each colour form's pixels and its cell ------
+        why=
+        if [ -f "${sdump%.ppm}.grid.txt" ]; then
+            out=$(python3 "$here/mpx3-screen.d/colours.py" pixels "$sdump" "${sdump%.ppm}.grid.txt" 2>&1) \
+                || why+=" $(printf '%s\n' "$out" | grep '^FAIL' | head -n 4 | tr '\n' ' ')$(printf '%s\n' "$out" | tail -n 1);"
+        else
+            why+=" no reference grid (V2's);"
+        fi
+        [ -z "$why" ] && say "PASS V10 $id: $(printf '%s\n' "$out" | tail -n 1)" || bad "V10 $id:$why"
+        why=
+        out=$(python3 "$here/mpx3-screen.d/colours.py" cells "$sn" 2>&1) \
+            || why+=" $(printf '%s\n' "$out" | grep '^FAIL' | head -n 4 | tr '\n' ' ')$(printf '%s\n' "$out" | tail -n 1);"
+        [ -z "$why" ] && say "PASS V11 $id: $(printf '%s\n' "$out" | tail -n 1)" || bad "V11 $id:$why"
 
         why=
         cl=$(grep -m1 '^scroll: ' "$sn")
@@ -466,6 +500,22 @@ for leg in $legs; do
         fi
         [ "$(wc -l < "$log.session" | tr -d ' ')" -gt 5 ] || why+=" a short session;"
         [ -z "$why" ] && say "PASS V6 $id: '$got' on the screen, '$got0' serial-only, the rest byte-identical ($(wc -l < "$log.session" | tr -d ' ') lines); the screendump $r" || bad "V6 $id:$why"
+
+        # --- colour-ps2: V12 (px226) -----------------------------------------
+        id="$tier $leg colour-ps2"
+        boot colour-ps2 "$conelf" "$images/$tier/console-pelt.iso" --type "$PAX_ROOT/user/console/pelt-colour.keys" --prompt '$ ' --keyboard ps2
+        why=
+        grep -qx 'PAX: init /bin/pelt ended with status 0; nothing left to run' "$norm" || why+=" pelt did not end with status 0 ($(grep -m1 '^PAX: init ' "$norm"));"
+        [ "$hrc" = 0 ] || why+=" not halted ($(grep -m1 'NOT HALTED\|qemu-halt:' "$log.verdict"));"
+        [ "$(grep -c '^COLORTERM=truecolor$' "$norm")" = 1 ] || why+=" the console's environment: '$(grep -m1 '^COLORTERM=' "$norm")', not COLORTERM=truecolor;"
+        r=$(compare "$id" 'PAX: the console') || why+="$r"
+        if [ -f "${dump%.ppm}.grid.txt" ]; then
+            out=$(python3 "$here/mpx3-screen.d/colours.py" printf "$dump" "${dump%.ppm}.grid.txt" 2>&1) \
+                || why+=" $(printf '%s\n' "$out" | grep '^FAIL' | head -n 3 | tr '\n' ' ')$(printf '%s\n' "$out" | tail -n 1);"
+        else
+            why+=" no reference grid;"
+        fi
+        [ -z "$why" ] && say "PASS V12 $id: COLORTERM=truecolor; printf's 38;2 and 48;5 cells exact; the screendump $r" || bad "V12 $id:$why"
     done
 done
 cat "$runs"
