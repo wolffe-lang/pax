@@ -1998,10 +1998,36 @@ def batch_lines(b):
     return t
 
 
+# pax#850 (MM-SPIN-UNDER-KLOCK): the copy convoy, after MEM-SHOOT-BATCH's step: reads 11 and 12 around it, each with
+# the mm class's `lockall` line (`waits`: its contended takes between them) and the `mmspin` line, then the step's line.
+# `gate`: the fix's `mmgate waits` at the two reads (None leaves the line out, as trunk writes the reads); `cut`
+# ('line': no step line; 'reads': no reads); `fault`, a PANIC line in place of the step's lines and all after them.
+def copy_lines(c):
+    d = dict(waits=0, maps=8, clock=4000, tod=4000, pipe=4000, poll=4000, ioctl=4000, sleep=4000, a=('1', '1'),
+             b=('0', '0'), gate=None, cut=(), fault=None)
+    d.update(c or {})
+
+    def read(k, took, cont, other, gate):
+        g = '' if gate is None else f'mmgate waits {gate}\n'
+        return (f'SMP-MEM klock {k} begin\nlock-ranks checked\nlockall mm took {took} gave {took} contended {cont} '
+                f'slow 0 spin {other} hold 900000 longest 9000 longwait 40000 cpu 1\nmmspin mem 0 fault 0 exec 0 '
+                f'other {other}\n{g}SMP-MEM klock {k} end\n')
+    if d['fault']:
+        return d['fault'] + '\n'
+    gb, ge = d['gate'] if d['gate'] is not None else (None, None)
+    t = '' if 'reads' in d['cut'] else read(11, 5000, 3, 70000, gb)
+    if 'line' not in d['cut']:
+        t += (f'SMP-MEM copyconvoy maps {d["maps"]} clock {d["clock"]} tod {d["tod"]} pipe {d["pipe"]} poll {d["poll"]} '
+              f'ioctl {d["ioctl"]} sleep {d["sleep"]} a-cpu {d["a"][0]} {d["a"][1]} b-cpu {d["b"][0]} {d["b"][1]}\n')
+    if 'reads' not in d['cut']:
+        t += read(12, 5000 + 24000, 3 + d['waits'], 70000 + 900000 * d['waits'], ge)
+    return t
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None, batch=None, restart=None, stackonce=None):
+             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -2067,6 +2093,10 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         t += busy_lines(busy)
     if batch is not False:
         t += batch_lines(batch)
+    if copy is not False:  # pax#850: the copy convoy, before the guards
+        t += copy_lines(copy)
+        if copy and copy.get('fault'):
+            return t
     if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
         t += guard_lines(guards, forced)
     # stage 3a.3: the shared retry's step, after the guards (a fault in their step ends the boot before it)
@@ -2567,6 +2597,36 @@ for name, change, why in (
 case('memory (forced) at 16: a fault in the step: MEM-RESTART red by it (and MEM-END)',
      mem_text(16, forced=True, restart=dict(fault=PF)), M16, (MEM - {'MEM-END'}) | GUARDS, RESTART | {'MEM-END'},
      why=r'^FAIL MEM-RESTART smp=16 memory: the kernel panicked: PANIC page fault: ')
+# pax#850, MM-SPIN-UNDER-KLOCK: the copy convoy's window. Thread A's memory calls hold its space's mm word off the
+# kernel lock while thread B copies to and from its own memory; the mm class's contended takes between reads 11 and 12
+# are waits for a busy word with the kernel lock held (every mm take is under it). Red on any (trunk: about one per
+# off-lock call of A); red when not forced; the fix's gate waits printed where the kernel writes them.
+SPIN = {'MM-SPIN-UNDER-KLOCK'}
+for n, args in ((2, MM2), (16, M16)):
+    case(f'memory at {n}: the copy convoy made no wait under the kernel lock: MM-SPIN-UNDER-KLOCK green',
+         mem_text(n, copy=dict(gate=(10, 34))), args, MEM | SPIN, set(),
+         says=r'^PASS MM-SPIN-UNDER-KLOCK smp=\d+ memory: 0 of 24000 mm takes over the window found the word busy .*'
+              r"the gate's waits off the lock 24$")
+    case(f'memory at {n}: trunk\'s shape, 16 waits for the busy word under the kernel lock: red',
+         mem_text(n, copy=dict(waits=16)), args, MEM, SPIN,
+         why=r'^FAIL MM-SPIN-UNDER-KLOCK .*: 16 waits for a busy mm word with the kernel lock held, 0 wanted')
+case('memory: the copy convoy green on a kernel before the gate (no `mmgate` line): green, nothing printed for it',
+     mem_text(2), MM2, MEM | SPIN, set(), says=r'^PASS MM-SPIN-UNDER-KLOCK smp=2 memory: .*other 0$')
+for name, change, why in (
+        ('A and B on one processor at both looks', dict(a=('1', '1'), b=('1', '1')), r'never seen on two processors'),
+        ('neither look found A', dict(a=('-', '-')), r'never seen on two processors'),
+        ('A mapped twice', dict(maps=2), r'A mapped 2 times, 4 at least wanted'),
+        ('no ioctl made', dict(ioctl=0), r'no ioctl made'),
+        ('no pipe round made', dict(pipe=0), r'no pipe made'),
+        ('no step line', dict(cut=('line',)), r'no `SMP-MEM copyconvoy` line'),
+        ('no reads around it', dict(cut=('reads',)), r'no lock ledger read around the copy convoy')):
+    case(f'memory at 16: {name}: MM-SPIN-UNDER-KLOCK red', mem_text(16, copy=change), M16, MEM, SPIN,
+         why=r'^FAIL MM-SPIN-UNDER-KLOCK smp=16 memory: .*' + why)
+case('memory at 16: one look apart is enough: green', mem_text(16, copy=dict(a=('3', '-'), b=('0', '0'))), M16,
+     MEM | SPIN, set())
+case('memory at 16: a fault in the copy convoy: MM-SPIN-UNDER-KLOCK red by it',
+     mem_text(16, copy=dict(fault=PF)), M16, MEM - {'MEM-END'}, SPIN | GUARDS | RESTART | {'MEM-END'},
+     why=r'^FAIL MM-SPIN-UNDER-KLOCK smp=16 memory: the kernel panicked: PANIC page fault: ')
 # #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
 # space's mm word a run. The probe's cases, each `ok` or WRONG with what it found: OQ's, IQ's and the slave's ring's runs
 # across their frames' edges and their ends; a buffer one of whose pages is PROT_NONE refused whole (-EFAULT, nothing
