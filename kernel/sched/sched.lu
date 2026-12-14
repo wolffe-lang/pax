@@ -895,12 +895,16 @@ pub fn share() {
     let bound = smp.bound()
     // px166: an application processor is sent one only for a thread of a
     // process (kernel threads are CPU 0's).
-    let process = first_process_thread() != 0
+    let fp = first_process_thread()
+    let process = fp != 0
     var i: u64 = 0
     while i < bound {
         if i != me && smp.runs(i) && (i == 0 || process) {
             let r = smp.record(i)
             if idle(percpu.get(r, percpu.CURRENT)) && percpu.get(r, percpu.POKED) == 0 {
+                // pax#852: the thread it will take, said to testwords (nothing as shipped)
+                let t = if i == 0 { sv(S_HEAD) } else { fp }
+                testwords.resched_sent(i, false, t - 1, field(t - 1, offset_of(Thread, pid)))
                 smp.resched(i)
                 return
             }
@@ -1020,6 +1024,7 @@ fn wake_urgent(s: u64) {
     }
     enqueue_front(s)
     mask_set(B_URGENT, s)
+    testwords.urgent_woke(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
 }
 
 /// px131: the queue's head is a thread a device's work woke and `c`, the
@@ -1090,6 +1095,7 @@ fn wake_sleepers() {
                 if st != PIPE {
                     put_field(s, offset_of(Thread, rst), W_NONE) // the wait is over: no signal ends it now
                 }
+                testwords.timed_woke(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
                 put_field(s, offset_of(Thread, state), READY)
                 enqueue(s)
             } else if at < next {
@@ -1294,6 +1300,9 @@ fn run_next() -> u64 {
         put_slot_word(s, W_CPU, percpu.index() + 1)
         if s != from && !idle(s) && kernel_thread(s) {
             percpu.count(percpu.KTHREADS) // px166: SMP-PIN's count
+        }
+        if !idle(s) {
+            testwords.dispatched(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
         }
     }
     percpu.set_current(s)
@@ -4158,6 +4167,7 @@ pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
         unsafe { ((bf + W_RAX_OFF) as *u64).write_volatile(0) }
         put_field(best, offset_of(Thread, rst), W_NONE)
         put_field(best, offset_of(Thread, fkey), 0)
+        testwords.timed_woke(best, field(best, offset_of(Thread, pid))) // pax#852: nothing as shipped
         put_field(best, offset_of(Thread, state), READY)
         enqueue(best)
         woke += 1
