@@ -828,61 +828,61 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:1927",
+    "site": "kernel/sched/sched.lu:1936",
     "function": "mm_wait_free",
     "protection": "a memory call's entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder processor's give count (or a reserver leaving its processor), answering this processor's mailbox, to a bound",
     "needed": "none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the retake under the kernel lock runs every check again"
   },
   {
-    "site": "kernel/sched/sched.lu:2148",
+    "site": "kernel/sched/sched.lu:2157",
     "function": "start",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2393",
+    "site": "kernel/sched/sched.lu:2402",
     "function": "create_process",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2405",
+    "site": "kernel/sched/sched.lu:2414",
     "function": "start_thread",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2467",
+    "site": "kernel/sched/sched.lu:2476",
     "function": "yield",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2481",
+    "site": "kernel/sched/sched.lu:2490",
     "function": "sleep",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2502",
+    "site": "kernel/sched/sched.lu:2511",
     "function": "wait_down_to",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2519",
+    "site": "kernel/sched/sched.lu:2528",
     "function": "wait_pid_or_down",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2549",
+    "site": "kernel/sched/sched.lu:2558",
     "function": "exit",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:3913",
+    "site": "kernel/sched/sched.lu:3922",
     "function": "block_net",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
