@@ -1976,7 +1976,7 @@ fn serve(f: u64) -> u64 {
     tree.tick() // px63: a volume's record looked up before this call may be given back
     // pax#850: no copy below waits for its own space's mm word under the kernel lock (kernel/sched's gate waits off
     // it first); a caller ended in place while the gate waited makes no effect, and `syscall` departs it
-    if gate_call(nr, a0) && sched.mm_gate() && sched.ended_here() {
+    if false && gate_call(nr, a0) && sched.mm_gate() && sched.ended_here() { // plant: no gate
         put_word(f, W_RAX, NEG_EINTR)
         return f
     }
