@@ -1116,6 +1116,103 @@ case('share at 2 where one processor runs threads (stage 1)', share_text(2, line
      SH2, set(), {'SMP-SHARE'}, why=r'round 0: 2 threads on 1 processors that run threads, want 3 on 2')
 
 
+
+# --- pax#852: the wake kind ------------------------------------------------------------------------
+# SLEEP-TICKS, WAKE-DISPATCHES and URGENT-RESCHED count events (tick boundaries, dispatches, RESCHEDs), so each holds
+# under TCG as under KVM. Trunk's shape: a 1 ms sleep crosses 2 boundaries (sleep_until's extra tick), a timed wake
+# waits behind the N queued spinners (the tail), and an urgent wake with every processor busy sends no RESCHED. Each
+# plant's shape reddens its own row alone.
+WAKE3 = {'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED'}
+
+
+def wake_kline(tid, timed=40, gaps=(40, 0, 0, 0, 0, 0), gmax=None, urgent=40, busy=40, idle=0, disp=4000):
+    reps = (0, 1, 2, 5, 12, 20)
+    gsum = sum(r * g for r, g in zip(reps, gaps))
+    gmax = max((r for r, g in zip(reps, gaps) if g), default=0) if gmax is None else gmax
+    return (f'testwords: wake tid {tid} timed {timed} gap-sum {gsum} gap-max {gmax} gaps 0:{gaps[0]} 1:{gaps[1]} '
+            f'2:{gaps[2]} 3-7:{gaps[3]} 8-15:{gaps[4]} 16+:{gaps[5]} urgent {urgent} resched-busy {busy} '
+            f'resched-idle {idle} dispatches {disp}\n')
+
+
+def tail_gaps(n, k):
+    """k timed wakes behind n queued spinners: every gap n (the 3-7 bucket at 4, 16+ at 16)."""
+    return (0, 0, 0, k, 0, 0) if n < 8 else (0, 0, 0, 0, 0, k)
+
+
+WK_GREEN_T = dict(timed=40, gaps=(38, 2, 0, 0, 0, 0), urgent=40, busy=3)
+WK_GREEN_F = dict(timed=20, gaps=(20, 0, 0, 0, 0, 0), urgent=20, busy=20)
+WK_GREEN_P = dict(timed=0, gaps=(0,) * 6, urgent=40, busy=40)
+
+
+def wake_text(n, sleep=(0, 20, 0, 0), timeout=None, futex=None, pty=None, spin=None, done=True, kernel=True,
+              pty_line='SMP-WAKE phase pty tid 203 rounds 40 read 40 done yes\n'):
+    p = proc(n)
+    t = head('wake') + 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n' + block('start', p) + active_line(n)
+    least = next((i for i, v in enumerate(sleep) if v), 0)
+    t += f'SMP-WAKE sleep rounds 20 ticks 0:{sleep[0]} 1:{sleep[1]} 2:{sleep[2]} 3+:{sleep[3]} min {least}\n'
+    k = min(2 * n, 32)
+    t += spin if spin is not None else f'SMP-WAKE spinners {k} started {k} processors {n}\n'
+    t += (wake_kline(201, **(timeout or WK_GREEN_T)) if kernel else '') + 'SMP-WAKE phase timeout tid 201 rounds 40 slept 40 done yes\n'
+    t += (wake_kline(202, **(futex or WK_GREEN_F)) if kernel else '') + 'SMP-WAKE phase futex tid 202 rounds 20 woken 20 done yes\n'
+    t += (wake_kline(203, **(pty or WK_GREEN_P)) if kernel else '') + pty_line
+    return t + ('SMP-WAKE done\n' + block('end', p) + tail() if done else '')
+
+
+def wake_trunk(n):
+    return dict(sleep=(0, 0, 20, 0), timeout=dict(timed=40, gaps=tail_gaps(n, 40), urgent=0, busy=0),
+                futex=dict(timed=20, gaps=tail_gaps(n, 20), urgent=0, busy=0), pty=dict(WK_GREEN_P, busy=0))
+
+
+def wk(n):
+    return ['--kind', 'wake', '--smp', str(n), '--lockled']
+
+
+for n in (4, 16):
+    case(f'wake at {n}: every row green', wake_text(n), wk(n), WAKE3 | {'LOCK-RANK-CLEAN'}, set(),
+         says=rf'^PASS WAKE-DISPATCHES smp={n} wake: beside {min(2 * n, 32)} spinners on {n} processors, a thread woken')
+    case(f'wake at {n}: trunk (the extra tick, the tail, no RESCHED for a busy processor): all three red',
+         wake_text(n, **wake_trunk(n)), wk(n), {'LOCK-RANK-CLEAN'}, WAKE3)
+case('wake at 16 under TCG: green (the rows count, they do not time)', wake_text(16), wk(16), WAKE3, set(), meta=TCG)
+case('wake at 16, trunk: the tail named by its dispatches', wake_text(16, **wake_trunk(16)), wk(16), set(), WAKE3,
+     why=r'timeout: up to 20 dispatches between a timed wake and the woken thread\'s run \(mean 20.0\), want at most 1')
+case('wake, trunk: the extra tick named', wake_text(4, **wake_trunk(4)), wk(4), set(), WAKE3,
+     why=r'a 1 ms sleep started just after a tick crossed at least 2 tick boundaries, want 1')
+case('wake, trunk: no RESCHED for a busy processor named', wake_text(4, **wake_trunk(4)), wk(4), set(), WAKE3,
+     why=r'0 RESCHEDs to busy processors for 40 urgent wakes with every processor busy, want exactly one each')
+# the plants' shapes, each one break in a green head
+case('wake, the plant after_ns (the extra tick back): SLEEP-TICKS alone', wake_text(4, sleep=(0, 0, 20, 0)), wk(4),
+     WAKE3 - {'SLEEP-TICKS'}, {'SLEEP-TICKS'})
+case('wake, the plant interactive (timed wakes at the tail): WAKE-DISPATCHES alone',
+     wake_text(16, timeout=dict(timed=40, gaps=tail_gaps(16, 40), urgent=0, busy=0),
+               futex=dict(timed=20, gaps=tail_gaps(16, 20), urgent=0, busy=0)), wk(16),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'})
+case('wake, the plant share (no RESCHED for a busy processor): URGENT-RESCHED alone, timed wakes still at the head',
+     wake_text(16, timeout=dict(WK_GREEN_T, busy=0), futex=dict(WK_GREEN_F, busy=0), pty=dict(WK_GREEN_P, busy=0)),
+     wk(16), WAKE3 - {'URGENT-RESCHED'}, {'URGENT-RESCHED'})
+# the rows' own reds
+case('wake: a 1 ms sleep that crossed no tick boundary (short against the clock): red', wake_text(4, sleep=(1, 19, 0, 0)),
+     wk(4), WAKE3 - {'SLEEP-TICKS'}, {'SLEEP-TICKS'}, why=r'1 1 ms sleeps crossed no tick boundary')
+case('wake: one gap of 1 (another urgent thread first) is green', wake_text(4, futex=dict(WK_GREEN_F, gaps=(19, 1, 0, 0, 0, 0))),
+     wk(4), WAKE3, set())
+case('wake: a gap of 2 is red', wake_text(4, futex=dict(WK_GREEN_F, gaps=(19, 0, 1, 0, 0, 0))), wk(4),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, why=r'futex: up to 2 dispatches')
+case('wake: two RESCHEDs for one urgent wake: red', wake_text(4, pty=dict(WK_GREEN_P, busy=80)), wk(4),
+     WAKE3 - {'URGENT-RESCHED'}, {'URGENT-RESCHED'}, why=r'80 RESCHEDs to busy processors for 40 urgent wakes')
+case('wake: an idle processor in the pty scene: red, named', wake_text(4, pty=dict(WK_GREEN_P, busy=39, idle=1)), wk(4),
+     WAKE3 - {'URGENT-RESCHED'}, {'URGENT-RESCHED'}, why=r'1 RESCHEDs for the reader went to an idle processor')
+case('wake: too few urgent wakes of the reader: red', wake_text(4, pty=dict(WK_GREEN_P, urgent=9, busy=9)), wk(4),
+     WAKE3 - {'URGENT-RESCHED'}, {'URGENT-RESCHED'}, why=r'9 urgent wakes of the reader, want at least 20')
+case('wake: too few timed wakes seen: red', wake_text(4, timeout=dict(WK_GREEN_T, timed=5, gaps=(5, 0, 0, 0, 0, 0))),
+     wk(4), WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, why=r'timeout: 5 timed wakes and 5 runs after one')
+case('wake: the shipped kernel (no counts said): both counted rows red', wake_text(4, kernel=False), wk(4),
+     {'SLEEP-TICKS'}, {'WAKE-DISPATCHES', 'URGENT-RESCHED'}, why=r'no `testwords: wake tid 201` line')
+case('wake: fewer spinners than 2N: red', wake_text(4, spin='SMP-WAKE spinners 8 started 5 processors 4\n'), wk(4),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, why=r'5 of 8 spinners started on 4 processors, want 8 on 4')
+case('wake: the pty refused: red', wake_text(4, pty_line='SMP-WAKE phase pty refused -2\n'), wk(4),
+     WAKE3 - {'URGENT-RESCHED'}, {'URGENT-RESCHED'}, why=r'the pty was refused \(-2\)')
+case('wake: no done: every row red', wake_text(4, done=False), wk(4), set(), WAKE3, why=r'no `SMP-WAKE done`')
+
+
 # --- SMP-BUILD -------------------------------------------------------------------------------------
 EXPECTED = {'pack-8ae042682afb5156b4b5a80bc241260795144d29.pack': '8ae042682afb5156b4b5a80bc241260795144d29',
             'pack-8ae042682afb5156b4b5a80bc241260795144d29.idx': 'c219e2f6ef55933c2050bc2356210dff1d746e4b'}
