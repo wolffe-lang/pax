@@ -17,8 +17,8 @@
 //     scroll: 400 lines in <a> ticks without scrolling, 400 in <b> with <s> scrolls
 //     scroll: 200 varied lines of 120 cells in <t> ticks with <s> scrolls, by copy|redraw (<why>)
 //     …the pattern…
-//     probes:█…                                 (thirty-one cells, each in its colours)
-//     cell: <sgr> <p|d>rrggbb <p|d>rrggbb       (one a probe; with a screen only)
+//     probes:█…                                 (thirty-four cells, each in its colours)
+//     cell: <sgr> <p|d>rrggbb[+u] <p|d>rrggbb   (one a probe; with a screen only)
 //     screen: <n> bytes, <s> scrolls
 //     halt
 //
@@ -259,7 +259,7 @@ fn pattern() {
 // (2: both); then each cell's colours read back from the screen's grid
 // (`screen.cell_colour`), a line each: `cell: <sgr> <fg> <bg>`, each
 // colour `p` (a palette colour) or `d` (a direct one) and its 0xRRGGBB.
-const PROBES: u64 = 31
+const PROBES: u64 = 34
 
 fn probe_sgr(i: u64) -> str {
     match i {
@@ -293,7 +293,10 @@ fn probe_sgr(i: u64) -> str {
         27 => "4:3",
         28 => "4:3;24",
         29 => "2;38;2;200;100;50",
-        _ => "58:2::1:2:3",
+        30 => "58:2::1:2:3",
+        31 => "3;38;2;200;100;50",
+        32 => "4;38;2;200;100;50",
+        _ => "38;2;1;2;3;4:3",
     }
 }
 
@@ -308,11 +311,14 @@ fn probe_on(i: u64) -> u64 {
         20 => 2,
         23 => 2,
         24 => 2,
+        32 => 2,
+        33 => 1,
         _ => 0,
     }
 }
 
-/// ` p` or ` d` and six hex digits; ` none` for no cell.
+/// ` p` or ` d` and six hex digits, `+u` after them for an underline row;
+/// ` none` for no cell.
 fn colour_word(c: u64) {
     if c == screen.NO_COLOUR {
         log.put(" none")
@@ -324,6 +330,9 @@ fn colour_word(c: u64) {
         log.put(" p")
     }
     log.hex_n(c & 0xffffff, 6)
+    if c & screen.UNDERLINE_TAG != 0 {
+        log.put("+u")
+    }
 }
 
 /// The row is written on the last row of the full screen the pattern

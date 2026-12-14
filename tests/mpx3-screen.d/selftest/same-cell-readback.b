@@ -646,5 +646,6 @@ cell: 38;2;1;2;3 d010203 p000000
 cell: 48;2;0;0;255 paaaaaa d0000ff
 cell: 38;5;9 pff5555 p000000
 cell: 4:3 p00aaaa p000000
+cell: 38;2;1;2;3;4:3 d010203+u p000000
 screen: 0 bytes, 0 scrolls
 halt
