@@ -990,6 +990,27 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     r
 }
 
+/// pax#850: whether system call `nr` (its first argument `r0`) passes
+/// kernel/sched's gate (`mm_gate`) at `serve`'s head, before any effect: every
+/// call but those whose own entry already waits off the kernel lock for
+/// their space's mm word (the memory calls' `mm_take_entry`; pax#650's
+/// pre-effect retries: the stat and directory calls, open, the own-space
+/// calls and sigaltstack, a regular file's copies, futex, the clones, exec,
+/// rt_sigprocmask, getrusage) and those that touch no user memory at all (a
+/// sibling's long memory call must not delay them).
+fn gate_call(nr: u64, r0: u64) -> bool {
+    if nr == SYS_BRK || nr == SYS_MMAP || nr == SYS_MUNMAP || nr == SYS_MPROTECT || nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE {
+        return false
+    }
+    if stat_nr(nr) || open_nr(nr) || owncall_nr(nr, r0) || nr == SYS_SIGALTSTACK || (file_io_nr(nr) && files.regular(area(), int32(r0))) {
+        return false
+    }
+    if nr == SYS_FUTEX || nr == SYS_CLONE || nr == SYS_CLONE3 || nr == SYS_VFORK || nr == SYS_FORK || nr == SYS_EXECVE || nr == SYS_EXECVEAT || nr == SYS_RT_SIGPROCMASK || nr == SYS_GETRUSAGE {
+        return false
+    }
+    !(nr == SYS_GETPID || nr == SYS_GETPPID || nr == SYS_GETTID || nr == SYS_GETUID || nr == SYS_GETEUID || nr == SYS_GETGID || nr == SYS_GETEGID || nr == SYS_GETPGRP || nr == SYS_SCHED_YIELD)
+}
+
 /// px166 (stage 3a, unit 2; notes/smp-mm-lock.md): `brk`, anonymous `mmap`,
 /// `munmap` and `mprotect`, holding the space's mm word (`mm_take_entry`,
 /// under the kernel lock). The fallback rule, decided once under
@@ -1978,6 +1999,12 @@ fn serve(f: u64) -> u64 {
             return f // ended in place meanwhile: `syscall` switches it off; this frame never resumes
         }
         bw = tree.boundary_again(false)
+    }
+    // pax#850: no copy below waits for its own space's mm word under the kernel lock (kernel/sched's gate waits off
+    // it first); a caller ended in place while the gate waited makes no effect, and `syscall` departs it
+    if gate_call(nr, a0) && sched.mm_gate() && sched.ended_here() {
+        put_word(f, W_RAX, NEG_EINTR)
+        return f
     }
     if nr == 101 { // ptrace(2)
         put_word(f, W_RAX, trace.call(a0, a1, a2, a3))
