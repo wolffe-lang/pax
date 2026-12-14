@@ -1040,6 +1040,54 @@ fn wake_urgent(s: u64) {
     testwords.urgent_woke(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
 }
 
+/// pax#852: slot `s`, its wait ended by its deadline or a futex (`wake_sleepers`,
+/// `futex_wake`), made ready: at the queue's head marked urgent (`wake_urgent`,
+/// under px131e's bound) when it waits as an interactive thread does
+/// (`interactive`), else at the tail as before. Before, every such wake went to
+/// the tail and waited out every thread queued ahead of it, a quantum each:
+/// beside 48 threads that only compute on 16 processors a 1 ms sleeper woke
+/// after 6 ticks, every time, and a poll's timeout as long. IF clear.
+fn wake_timed(s: u64) {
+    testwords.timed_woke(s, field(s, offset_of(Thread, pid))) // nothing as shipped
+    if interactive(s) {
+        wake_urgent(s)
+        return
+    }
+    put_field(s, offset_of(Thread, state), READY)
+    enqueue(s)
+}
+
+/// pax#852: whether slot `s`, woken by its deadline or a futex, joins as
+/// urgent: a thread of a process (a kernel thread holds the kernel lock while
+/// it runs, on CPU 0 alone: it keeps the tail) whose wait spanned a tick or
+/// more (a tick boundary since it began, W_WAITED: a futex handed between busy
+/// threads is not), and whose run before that wait was brief: under
+/// URGENT_RUN_NS (the shield's bound, 1 ms) of the TSC once its rate is known
+/// (W_BURST, `note_wait`). So a thread that computes a millisecond or more
+/// between its waits never earns it, and one that computes less earns at most
+/// one urgent wake a tick (each needs a tick boundary inside its wait): a
+/// tenth of a processor at most. px131e's `starved` bounds them all together.
+fn interactive(s: u64) -> bool {
+    let m = sv(S_MULT)
+    if m == 0 || kernel_thread(s) {
+        return false
+    }
+    timer.ticks() > slot_word(s, W_WAITED) && slot_word(s, W_BURST) < (URGENT_RUN_NS << 24) / m
+}
+
+/// pax#852: slot `c` begins a wait (`run_next` switches it out neither READY
+/// nor RUNNING): the tick (W_WAITED), the cycles it ran since its previous wait
+/// began, which is since it was last woken, across any preemption (W_BURST:
+/// its `cpu`, brought up to date by `account`, less W_CPUAT), and its `cpu` now
+/// for the next one (W_CPUAT). IF clear.
+fn note_wait(c: u64) {
+    let ran = field(c, offset_of(Thread, cpu))
+    let at = slot_word(c, W_CPUAT)
+    put_slot_word(c, W_BURST, if ran >= at { ran - at } else { NEVER })
+    put_slot_word(c, W_CPUAT, ran)
+    put_slot_word(c, W_WAITED, timer.ticks())
+}
+
 /// px131: the queue's head is a thread a device's work woke and `c`, the
 /// running thread, is not one (`kick` and `preempt` switch to it at once).
 /// px159: or `c` is one that has run past its shield (`shielded`).
@@ -1108,9 +1156,7 @@ fn wake_sleepers() {
                 if st != PIPE {
                     put_field(s, offset_of(Thread, rst), W_NONE) // the wait is over: no signal ends it now
                 }
-                testwords.timed_woke(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
-                put_field(s, offset_of(Thread, state), READY)
-                enqueue(s)
+                wake_timed(s) // pax#852: urgent for an interactive thread (`interactive`), else the tail
             } else if at < next {
                 next = at
             }
@@ -1298,6 +1344,13 @@ fn run_next() -> u64 {
         put_sv(S_STARVE, timer.ticks())
     }
     account(from, s) // px88
+    // pax#852: a thread of a process beginning a wait: its tick and its run before it (`interactive`)
+    if real_from && !idle(from) && !kernel_thread(from) {
+        let st = field(from, offset_of(Thread, state))
+        if st != READY && st != RUNNING {
+            note_wait(from)
+        }
+    }
     if s != from {
         fpu.switch(from, s) // px10: a no-op before fpu.start; px166: one side alone for an idle loop
         // px21a: the ambient region goes with its thread. IF is clear.
@@ -4273,9 +4326,7 @@ pub fn futex_wake(key: u64, bits: u64, n: u64) -> u64 {
         unsafe { ((bf + W_RAX_OFF) as *u64).write_volatile(0) }
         put_field(best, offset_of(Thread, rst), W_NONE)
         put_field(best, offset_of(Thread, fkey), 0)
-        testwords.timed_woke(best, field(best, offset_of(Thread, pid))) // pax#852: nothing as shipped
-        put_field(best, offset_of(Thread, state), READY)
-        enqueue(best)
+        wake_timed(best) // pax#852: urgent for an interactive thread (`interactive`), else the tail
         woke += 1
     }
     woke
