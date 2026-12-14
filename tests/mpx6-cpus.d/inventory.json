@@ -1997,98 +1997,98 @@
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    1937,
+    2024,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2161,
+    2248,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2236,
+    2323,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2279,
+    2366,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2299,
+    2386,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2370,
+    2457,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2406,
+    2493,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2418,
+    2505,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2480,
+    2567,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2494,
+    2581,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2515,
+    2602,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2532,
+    2619,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2562,
+    2649,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    3926,
+    4013,
     "block_net",
     "let saved = sync.irq_save()"
   ],
@@ -2683,49 +2683,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2382,
+    2409,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2383,
+    2410,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2384,
+    2411,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2385,
+    2412,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2463,
+    2490,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2577,
+    2604,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2614,
+    2641,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -2844,49 +2844,49 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1603,
+    1624,
     "map_like",
     "let _ok = paging.protect_user(pml4, pg, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1629,
+    1650,
     "move_pages",
     "let pa = paging.unmap(pml4, from + k) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1633,
+    1654,
     "move_pages",
     "let _p = paging.protect_user(pml4, from + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1638,
+    1659,
     "move_pages",
     "let pj = paging.unmap(pml4, to + j) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1641,
+    1662,
     "move_pages",
     "let _q = paging.protect_user(pml4, from + j, fj)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1647,
+    1668,
     "move_pages",
     "let _p = paging.protect_user(pml4, to + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1873,
+    1894,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],
