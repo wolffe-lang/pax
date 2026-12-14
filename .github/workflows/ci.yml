@@ -6722,12 +6722,12 @@ jobs:
   #
   # pax#846: one job a leg. Every leg in one job took 3 h 33 m at a369081d
   # (run 49195669962) and passed its 215-minute limit at 38ec448e (run
-  # 49246245087), and twice that is past GitHub's 360-minute limit. So
-  # tools/ci-plan's SHARDS runs the suite as four jobs, each on its own leg
+  # 49246245087), and twice that is past GitHub's 360-minute limit. So the
+  # planner's SHARDS table runs the suite as four jobs, each on its own leg
   # (PAX_LEGS): this one native BIOS, the merge leg, which is all that full
   # and pr run; the other three in the all tier and a partial dispatch on
   # every leg. Each limit is at least twice its leg's floor from the
-  # measured legs (tests/ci-budgets.d/journal-legs.json): about 51, 61, 80
+  # measured legs (the budget check's journal-legs data): about 51, 61, 80
   # and 89 minutes, the release legs' with their own kernel builds.
   mpx6-journal:
     needs: plan
