@@ -17,7 +17,7 @@
 //     scroll: 400 lines in <a> ticks without scrolling, 400 in <b> with <s> scrolls
 //     scroll: 200 varied lines of 120 cells in <t> ticks with <s> scrolls, by copy|redraw (<why>)
 //     …the pattern…
-//     probes:█…                                 (thirty cells, each in its colours)
+//     probes:█…                                 (thirty-one cells, each in its colours)
 //     cell: <sgr> <p|d>rrggbb <p|d>rrggbb       (one a probe; with a screen only)
 //     screen: <n> bytes, <s> scrolls
 //     halt
@@ -259,7 +259,7 @@ fn pattern() {
 // (2: both); then each cell's colours read back from the screen's grid
 // (`screen.cell_colour`), a line each: `cell: <sgr> <fg> <bg>`, each
 // colour `p` (a palette colour) or `d` (a direct one) and its 0xRRGGBB.
-const PROBES: u64 = 30
+const PROBES: u64 = 31
 
 fn probe_sgr(i: u64) -> str {
     match i {
@@ -292,7 +292,8 @@ fn probe_sgr(i: u64) -> str {
         26 => "58;5;196",
         27 => "4:3",
         28 => "4:3;24",
-        _ => "2;38;2;200;100;50",
+        29 => "2;38;2;200;100;50",
+        _ => "58:2::1:2:3",
     }
 }
 
