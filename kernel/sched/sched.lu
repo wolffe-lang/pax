@@ -145,6 +145,13 @@
 //! frames kept every thread that the tick or another process made ready
 //! waiting for as long as the stream lasted (lobo's reload under its load:
 //! 20 s; tests/mpx6-latency's L7 and L8).
+//! pax#852: a thread woken by its deadline or a futex joins urgent too when
+//! it waits as an interactive thread does: a thread of a process whose wait
+//! spanned a tick and whose run before it was under a millisecond
+//! (`wake_timed`, `interactive`, `note_wait`); one that computes longer keeps
+//! the tail. And an urgent wake that finds no processor idle interrupts
+//! exactly one busy processor, the one whose thread that is not urgent has run
+//! longest (`share`'s `ask_busy`), where it waited for some processor's tick.
 //!
 //! **Threads** (px26): a process is a GROUP of slots with one leader.
 //! A thread's `lead` names its leader's slot, whose process area and
