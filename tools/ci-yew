@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Verify or stage the pinned editor built in this workflow run.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+case ${1:-} in
+    verify)
+        [ "$#" = 3 ] || die 'usage: ci-yew verify DIR SHA256'
+        d=$2 expected=$3
+        [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || die 'missing or invalid editor digest from the build job'
+        [ -f "$d/yew" ] && [ ! -L "$d/yew" ] && [ -x "$d/yew" ] || die 'missing executable editor artifact'
+        got=$(sha256_of "$d/yew")
+        [ "$got" = "$expected" ] || die "editor artifact digest mismatch: expected $expected, got $got"
+        printf 'yew %s %s\n' "$got" "$(wc -c < "$d/yew" | tr -d ' ')" | cmp -s - "$d/sums.txt" || die 'editor artifact manifest mismatch'
+        . "$PAX_ROOT/user/yew.pin"
+        grep -Fxq "yew $YEW_REV" "$d/source.txt" || die 'editor artifact does not report the pinned source'
+        say "verified editor artifact: $got"
+        ;;
+    stage)
+        [ "$#" = 2 ] || die 'usage: ci-yew stage OUTDIR'
+        if [ -n "${PAX_CI_YEW:-}" ]; then
+            # The workflow verified this directory before setting PAX_CI_YEW.
+            mkdir -p "$2"
+            cp -p "$PAX_CI_YEW/yew" "$PAX_CI_YEW/sums.txt" "$PAX_CI_YEW/source.txt" "$2/"
+        else
+            exec "$PAX_ROOT/tools/mkyew" "$2"
+        fi
+        ;;
+    *) die 'usage: ci-yew verify DIR SHA256 | stage OUTDIR' ;;
+esac

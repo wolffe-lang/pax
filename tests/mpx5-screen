@@ -122,7 +122,7 @@ if [ -z "$images" ]; then
     mkdir -p "$v/bin" "$s/bin" "$s/home/pax" "$work/bin"
     why=
     "$PAX_ROOT/tools/mkvtcases" "$work/bin" > "$work/vtcases.txt" || why+=" tools/mkvtcases;"
-    "$PAX_ROOT/tools/mkyew" "$work/yew" > "$work/yew.txt" || why+=" tools/mkyew;"
+    "$PAX_ROOT/tools/ci-yew" stage "$work/yew" > "$work/yew.txt" || why+=" tools/mkyew;"
     "$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;"
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE > "$work/bore.txt" || why+=" tools/mkboreutils;"
     "$PAX_ROOT/tools/mkas" "$work/bin" > "$work/as.txt" || why+=" tools/mkas;"

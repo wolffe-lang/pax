@@ -231,7 +231,7 @@ if [ -z "$images" ]; then
     p=$work/probe s=$work/session
     mkdir -p "$p/bin" "$s/bin" "$s/home/pax" "$work/bin"
     why=
-    "$PAX_ROOT/tools/mkyew" "$work/yew" > "$work/yew.txt" || why+=" tools/mkyew;"
+    "$PAX_ROOT/tools/ci-yew" stage "$work/yew" > "$work/yew.txt" || why+=" tools/mkyew;"
     "$PAX_ROOT/user/termwolf/build" "$work/termwolf" > "$work/termwolf.txt" || why+=" user/termwolf/build;"
     "$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;"
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE > "$work/bore.txt" || why+=" tools/mkboreutils;"
