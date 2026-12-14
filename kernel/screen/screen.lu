@@ -38,12 +38,18 @@
 //!   of which 0 (reset), 1 (bold, drawn as the bright colour), 7
 //!   (inverse), 22 and 27 (bold off, inverse off), 30-37 and 90-97
 //!   (foreground), 40-47 and 100-107 (background; 100-107 bright,
-//!   R-px59-1), 39 and 49 (default foreground, background), `38;5;n`
-//!   and `48;5;n` (the 256 colours, mapped to the 16 as a Linux VT maps
-//!   them, measured: `indexed`) are honoured; `38;2` and `48;2` map RGB to the VT colours.
-//!   SGR 2/3/4/21 select dim/italic/underline colour substitutions; 5
-//!   records blink but draws steady (needs the timer hook, px71).
-//!   Colon is a parameter separator exactly like semicolon on this VT; an empty parameter is
+//!   R-px59-1), 39 and 49 (default foreground, background) are honoured;
+//!   (px226) `38;5;n` and `48;5;n` exactly as xterm draws the 256
+//!   colours (0-15 the palette's entry, 16-231 its cube, 232-255 its
+//!   greys: `xterm`) and `38;2;r;g;b` and `48;2;r;g;b` exactly, a direct
+//!   colour (each component its low byte) that leaves bold and dim alone,
+//!   where the measured VT drew the nearest of its 16; `58;5;n` and
+//!   `58;2;r;g;b` (the underline's colour) are read and drawn nowhere.
+//!   SGR 2/3/4/21 select dim/italic/underline colour substitutions, of any
+//!   foreground; 5 records blink but draws steady (needs the timer hook, px71).
+//!   Colon is a parameter separator exactly like semicolon on this VT, but
+//!   (px226) after a 4, where `4:n` is the underline's style (0 off), as a
+//!   program told of 24-bit colour writes it; an empty parameter is
 //!   0; at most 16 parameters, each at most 9999. A seventeenth rejects
 //!   the whole sequence, not just its trailing parameters. A sequence with a
 //!   private or intermediate byte, or another final, is read and
@@ -94,24 +100,34 @@
 //!   way) takes it off first and puts it back after, so it is never
 //!   copied.
 //!
-//! **The two screens** (px70): two independent 32-bit-cell grids,
-//! each MAX_COLS * MAX_ROWS cells (px129: 320 x 128). A cell has glyph bits 0-7, foreground
-//! 8-11, background 12-15, recorded blink bit 16 and (gm01) the glyph
-//! number's high byte in bits 20-27, for the font's rows above U+00FF
-//! (glyph numbers 256 and up). Together 320 KiB
-//! (80 frames; 256 KiB at px70's 256 columns), the same as the
-//! packed32+32 layout required by blink.
-//! The alternate grid follows the main grid; scrolling uses a bulk copy
-//! confined to the active grid. Paired TCG measurements decide item 7.
+//! **The two screens** (px70): two independent grids of 64-bit cells
+//! (px226; 32-bit before), each MAX_COLS * MAX_ROWS cells (px129: 320 x
+//! 128). A cell (px226) has the glyph number in bits 0-11 (gm01: the
+//! font's rows above U+00FF are glyphs 256 and up; tools/mkfont makes at
+//! most 4,095), the foreground in bits 12-36, the background in 37-61 and
+//! the recorded blink in bit 62. A colour is 25 bits: a palette colour
+//! (bit 24 clear, its index 0-15 in bits 0-3), drawn through the palette
+//! so OSC P recolours it, or a direct colour (DIRECT, bit 24, set:
+//! 0xRRGGBB in bits 0-23), drawn as itself. Together 640 KiB (320 KiB of
+//! 32-bit cells before). The alternate grid follows the main grid;
+//! scrolling uses a bulk copy confined to the active grid. There is no
+//! scrollback.
 //!
 //! The 16 colours are the PC's text-mode palette: 0 black 000000, 1 red
 //! aa0000, 2 green 00aa00, 3 brown aa5500, 4 blue 0000aa, 5 magenta
 //! aa00aa, 6 cyan 00aaaa, 7 light grey aaaaaa, 8-15 the bright ones
 //! 555555 ff5555 55ff55 ffff55 5555ff ff55ff 55ffff ffffff; the default
-//! foreground is 7 and background 0.
+//! foreground is 7 and background 0, palette colours (px226: distinct from
+//! a direct colour of the same value, which neither 39/49 nor OSC P
+//! touches). Bold brightens a palette foreground 0-7, never a direct one;
+//! inverse swaps two palette colours' colour bits (each keeps its
+//! intensity bit, as the measured VT) and two colours whole when either is
+//! direct.
 //!
 //! **Drawing.** A cell is 8x16 pixels; a glyph row is four 64-bit
-//! stores of two pixels each. The framebuffer is written, never read
+//! stores of two pixels each; a cell's two colours become pixel values
+//! once a cell (`prepare`: a palette colour's from the palette, a direct
+//! one's by the framebuffer's channel shifts), never a pixel. The framebuffer is written, never read
 //! (px87, pax#253: reads through a GPU's write-combining mapping cost
 //! about 23 MB of uncached loads a scrolled line on kasumi's 4090): the
 //! cell grid is its shadow in RAM, and a scroll moves the cells up and
@@ -158,9 +174,9 @@ extern "c" fn pax_fb_fill(dst: u64, v: u64, qwords: u64)
 extern "c" fn pax_rdtsc() -> u64
 
 extern "c" let pax_screen_state: *u64
-extern "c" let pax_screen_cells: *u32
+extern "c" let pax_screen_cells: *u64
 extern "c" let pax_screen_early: *u8
-extern "c" let pax_screen_front: *u32
+extern "c" let pax_screen_front: *u64
 extern "c" let pax_screen_dirty: *u64
 extern "c" let pax_screen_run: *u64
 extern "c" let pax_font: *u8
@@ -178,7 +194,7 @@ const S_ROWS: u64 = 6
 const S_CX: u64 = 7
 const S_CY: u64 = 8
 const S_WRAP: u64 = 9 // a wrap pending
-const S_FG: u64 = 10 // 0-15, before bold
+const S_FG: u64 = 10 // a 25-bit colour (px226: a palette index 0-15, or DIRECT | 0xRRGGBB), before bold
 const S_BG: u64 = 11
 const S_BOLD: u64 = 12 // intensity: 0 normal, 1 bold, 2 dim
 const S_INV: u64 = 13 // flags: inverse 1, italic 2, underline 4, blink 8
@@ -203,7 +219,7 @@ const S_REPLAYED: u64 = 51 // bytes replayed at attach
 const S_VISIBLE: u64 = 52 // DECTCEM: 1 while the cursor is shown
 const S_SHAPE: u64 = 53 // DECSCUSR's last parameter (0-6), recorded, not drawn
 const S_SAVE: u64 = 54 // DECSC: the cursor, x | y << 16
-const S_SAVE_ATTR: u64 = 55 // and the rendition, fg | bg << 4 | intensity << 8 | flags << 10
+const S_SAVE_ATTR: u64 = 55 // and the rendition, fg | bg << 25 | intensity << 50 | flags << 52 (px226)
 const S_RQ: u64 = 56 // the answers not yet taken: 32 bytes, words 56-59
 const S_ALT: u64 = 60 // 1 while the alternate screen is shown
 const S_MAIN_POS: u64 = 61 // ?1049h: the main screen's cursor, as S_SAVE
@@ -229,6 +245,7 @@ const S_BATCH: u64 = 78 // writes holding the drawing back (`batch_begin`)
 const S_DLO: u64 = 79 // the first and last rows touched since the last pass
 const S_DHI: u64 = 80 // (none: S_DLO above S_DHI)
 const S_BT0: u64 = 81 // the TSC when the outermost hold began (its cycles go to `cycles`)
+const S_COLON: u64 = 82 // px226: bit i set when the CSI's parameter i followed a colon
 const RQ_BYTES: u64 = 32
 
 const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
@@ -236,8 +253,17 @@ const MAX_ROWS: u64 = 128
 const EARLY: u64 = 16384
 const GW: u64 = 8 // a cell's width in pixels
 const GH: u64 = 16 // and height
-const BLANK: u64 = 0x0720 // a space, foreground 7, background 0
+const BLANK: u64 = 0x7020 // a space, foreground 7, background 0 (px226's layout)
 const QUESTION: u64 = 63
+
+// px226: a cell's fields (the header's **The two screens**).
+const G_MASK: u64 = 0xfff // the glyph number
+const FG_SHIFT: u64 = 12 // the foreground, a 25-bit colour
+const BG_SHIFT: u64 = 37 // the background
+const COLOUR: u64 = 0x1ffffff // a colour's 25 bits
+const DIRECT: u64 = 0x1000000 // a colour's tag: 0xRRGGBB below it, not a palette index
+const BLINK_BIT: u64 = 0x4000000000000000 // bit 62, recorded (drawn steady)
+const DRAWN: u64 = 0x3fffffffffffffff // bits 0-61: what decides a cell's pixels
 
 fn sv(i: u64) -> u64 {
     // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
@@ -306,21 +332,22 @@ fn answer_cpr() {
     answer_byte(82)
 }
 
-/// Two independent 32-bit-cell buffers, main then alternate. Bit 16
-/// records blink; it remains steady until the timer hook (px71) exists.
+/// Two independent 64-bit-cell buffers (px226), main then alternate.
+/// Bit 62 records blink; it remains steady until the timer hook (px71)
+/// exists.
 fn cells_base() -> u64 {
     // # Safety: assembly-owned storage for two MAX_COLS * MAX_ROWS grids.
-    unsafe { pax_screen_cells as u64 + sv(S_ALT) * MAX_COLS * MAX_ROWS * 4 }
+    unsafe { pax_screen_cells as u64 + sv(S_ALT) * MAX_COLS * MAX_ROWS * 8 }
 }
 
 fn cell(i: u64) -> u64 {
     // # Safety: i < cols * rows <= MAX_COLS * MAX_ROWS.
-    unsafe { ((cells_base() + i * 4) as *u32).read_volatile() as u64 }
+    unsafe { ((cells_base() + i * 8) as *u64).read_volatile() }
 }
 
 fn put_cell(i: u64, v: u64) {
     // # Safety: as cell; the inactive grid is at a different base.
-    unsafe { ((cells_base() + i * 4) as *u32).write_volatile(v as u32) }
+    unsafe { ((cells_base() + i * 8) as *u64).write_volatile(v) }
 }
 
 /// Row `r` of glyph `g` (g < pax_font_glyphs, r < 16).
@@ -400,6 +427,32 @@ fn pixel(c: u64) -> u64 {
     (((c >> 16) & 255) << (fmt & 255)) | (((c >> 8) & 255) << ((fmt >> 8) & 255)) | ((c & 255) << ((fmt >> 16) & 255))
 }
 
+/// px226: the pixel value a cell's 25-bit colour draws: a direct colour's
+/// own, a palette colour's entry.
+fn colour_pixel(c: u64) -> u64 {
+    if c & DIRECT != 0 { pixel(c & 0xffffff) } else { pal(c) }
+}
+
+/// px226: the colour 256-colour index `n` (below 256) means, as xterm's
+/// 256 are: 0-15 the palette's entry; 16-231 the 6 x 6 x 6 cube, each
+/// channel 0, 95, 135, 175, 215 or 255; 232-255 the greys 8 + 10 (n - 232).
+fn xterm(n: u64) -> u64 {
+    if n < 16 {
+        return n
+    }
+    if n < 232 {
+        let v = n - 16
+        return DIRECT | (level(v / 36) << 16) | (level(v / 6 % 6) << 8) | level(v % 6)
+    }
+    let g = 8 + 10 * (n - 232)
+    DIRECT | (g << 16) | (g << 8) | g
+}
+
+/// A cube level (0-5) as its channel value.
+fn level(i: u64) -> u64 {
+    if i == 0 { 0 } else { 55 + 40 * i }
+}
+
 /// Palette changes also recolour cells written before the OSC, as on the VT.
 /// px129: every cell is drawn again at the next pass (its front word
 /// unknown); the fill recolours the pixels outside the grid.
@@ -458,16 +511,16 @@ fn arrow_row(lo: u64, hi: u64, r: u64) -> u64 {
 /// colours, as the run's cells do in `prepare`).
 fn draw_arrow(x: u64, y: u64, cursor: bool) {
     let c = cell(y * sv(S_COLS) + x)
-    let g = (c & 0xff) | ((c >> 12) & 0xff00)
-    var f = (c >> 8) & 15
-    var b = (c >> 12) & 15
+    let g = c & G_MASK
+    var f = (c >> FG_SHIFT) & COLOUR
+    var b = (c >> BG_SHIFT) & COLOUR
     if cursor {
         let t = f
         f = b
         b = t
     }
-    let pf = pal(f)
-    let pb = pal(b)
+    let pf = colour_pixel(f)
+    let pb = colour_pixel(b)
     let black = pixel(0x000000)
     let white = pixel(0xffffff)
     let pitch = sv(S_PITCH)
@@ -507,22 +560,22 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
 // What a person sees after a write is the same picture as before px129;
 // what it passed through on the way is never drawn.
 
-const CUR_BIT: u64 = 0x40000000 // the front word's cursor (cells use bits 0-27)
-const PTR_BIT: u64 = 0x80000000 // and its arrow
-const UNKNOWN: u64 = 0xffffffff // a front word no cell's equals: drawn at the next pass
+const CUR_BIT: u64 = 0x4000000000000000 // the front word's cursor (px226: bit 62; a cell's DRAWN bits are 0-61)
+const PTR_BIT: u64 = 0x8000000000000000 // and its arrow
+const UNKNOWN: u64 = 0xffffffffffffffff // a front word no cell's equals (glyph 4,095 never is): drawn at the next pass
 const CLEAN: u64 = 0xffffffff // a row's dirty word with nothing touched (first above last)
 const NONE: u64 = 0xffffffffffffffff // no cursor or arrow (`flush`)
 const RUN: u64 = 40 // bytes a cell of pax_screen_run: its glyph's address, four pairs
 
 fn front(i: u64) -> u64 {
     // # Safety: i < cols * rows <= MAX_COLS * MAX_ROWS, boot/screen.S's
-    // pax_screen_front.
-    unsafe { ((pax_screen_front as u64 + i * 4) as *u32).read_volatile() as u64 }
+    // pax_screen_front (px226: 64-bit words).
+    unsafe { ((pax_screen_front as u64 + i * 8) as *u64).read_volatile() }
 }
 
 fn put_front(i: u64, v: u64) {
     // # Safety: as `front`.
-    unsafe { ((pax_screen_front as u64 + i * 4) as *u32).write_volatile(v as u32) }
+    unsafe { ((pax_screen_front as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
 fn dirty(y: u64) -> u64 {
@@ -582,8 +635,8 @@ fn front_reset(v: u64) {
 }
 
 /// Draw every touched cell whose word differs from what it shows: the
-/// grid's word, with CUR_BIT where the cursor is drawn and PTR_BIT where
-/// the arrow is. A run of such cells is drawn a pixel row at a time
+/// grid's word (px226: its DRAWN bits; blink changes no pixel), with
+/// CUR_BIT where the cursor is drawn and PTR_BIT where the arrow is. A run of such cells is drawn a pixel row at a time
 /// (`blit`); the arrow's cell alone (`draw_arrow`).
 fn flush() {
     let first = sv(S_DLO)
@@ -622,7 +675,7 @@ fn draw_span(y: u64, lo: u64, hi: u64, cur: u64, ptr: u64) {
     var x = lo
     while x <= hi {
         let at = x | (y << 32)
-        let want = cell(row + x) | (if at == cur { CUR_BIT } else { 0 }) | (if at == ptr { PTR_BIT } else { 0 })
+        let want = (cell(row + x) & DRAWN) | (if at == cur { CUR_BIT } else { 0 }) | (if at == ptr { PTR_BIT } else { 0 })
         let same = want == front(row + x)
         if n > 0 && (same || at == ptr) {
             blit(start, y, n)
@@ -652,16 +705,16 @@ fn draw_span(y: u64, lo: u64, hi: u64, cur: u64, ptr: u64) {
 /// glyph row, by those two bits (left pixel the high one: 00, 01, 10,
 /// 11); at scale 2 the store for one pixel doubled (unset, set).
 fn prepare(n: u64, w: u64, scale: u64) {
-    let g = (w & 0xff) | ((w >> 12) & 0xff00) // bits 0-7 and 20-27 (gm01)
-    var f = (w >> 8) & 15
-    var b = (w >> 12) & 15
+    let g = w & G_MASK
+    var f = (w >> FG_SHIFT) & COLOUR
+    var b = (w >> BG_SHIFT) & COLOUR
     if w & CUR_BIT != 0 {
         let t = f
         f = b
         b = t
     }
-    let pf = pal(f)
-    let pb = pal(b)
+    let pf = colour_pixel(f)
+    let pb = colour_pixel(b)
     // # Safety: n < cols <= MAX_COLS, so the slot's five words lie inside
     // boot/screen.S's pax_screen_run (MAX_COLS * 40 bytes); g is
     // `glyph_of`'s, inside boot/font.S's pax_font (as `font_row`).
@@ -827,7 +880,7 @@ fn probe_copy(va: u64, bytes: u64, room: u64, v: u64) -> bool {
     if n == 0 {
         return false
     }
-    // # Safety: n is at most `room`, the active grid's cols * rows four-byte
+    // # Safety: n is at most `room`, the active grid's cols * rows eight-byte
     // cells at the start of pax_screen_cells, which `attach` blanks after
     // this; and at most pitch * h, the framebuffer kernel/fb mapped. REP
     // MOVSQ reads the framebuffer's first n bytes, REP STOSQ writes them.
@@ -906,15 +959,16 @@ fn scroll() {
     let g = cells_base()
     var y = sv(S_TOP)
     while y <= bottom {
-        let row = g + y * cols * 4
+        let row = g + y * cols * 8
         var x: u64 = 0
         while x < cols {
-            let at = row + x * 4
+            let at = row + x * 8
             // # Safety: (x, y) and (x, y + 1) lie inside the active grid
-            // (y < S_END <= rows, x < cols: cells_base's MAX_COLS * MAX_ROWS).
-            let v = if y < bottom { unsafe { ((at + cols * 4) as *u32).read_volatile() as u64 } } else { c }
-            if unsafe { (at as *u32).read_volatile() as u64 } != v {
-                unsafe { (at as *u32).write_volatile(v as u32) }
+            // (y < S_END <= rows, x < cols: cells_base's MAX_COLS * MAX_ROWS
+            // eight-byte cells).
+            let v = if y < bottom { unsafe { ((at + cols * 8) as *u64).read_volatile() } } else { c }
+            if unsafe { (at as *u64).read_volatile() } != v {
+                unsafe { (at as *u64).write_volatile(v) }
                 touch(x, y)
             }
             x += 1
@@ -945,28 +999,28 @@ fn scroll_readback() {
     let va = sv(S_VA) + first * band
     let base = first * cols
     let c = blank()
-    let pb = pal((c >> 12) & 15)
+    let pb = colour_pixel((c >> BG_SHIFT) & COLOUR)
     // # Safety: boot/screen.S's REP MOVSQ/STOSQ inside the framebuffer
     // kernel/fb mapped: rows * band bytes from va, upwards; and inside
-    // pax_screen_cells (rows * cols four-byte cells).
+    // pax_screen_cells (rows * cols eight-byte cells).
     unsafe {
         pax_fb_copy(va, va + band, (rows - 1) * band)
         pax_fb_fill(va + (rows - 1) * band, pb | (pb << 32), band / 8)
     }
     // # Safety: overlapping upward copy within the active grid only.
     // MOVSQ permits unaligned addresses; the helper copies a byte remainder.
-    let grid = cells_base() + base * 4
-    unsafe { pax_fb_copy(grid, grid + cols * 4, (rows - 1) * cols * 4) }
+    let grid = cells_base() + base * 8
+    unsafe { pax_fb_copy(grid, grid + cols * 8, (rows - 1) * cols * 8) }
     // # Safety: the same rows of boot/screen.S's pax_screen_front, moved up
     // one row as the grid's are (an overlapping upward copy).
     unsafe {
-        let shown = pax_screen_front as u64 + base * 4
-        pax_fb_copy(shown, shown + cols * 4, (rows - 1) * cols * 4)
+        let shown = pax_screen_front as u64 + base * 8
+        pax_fb_copy(shown, shown + cols * 8, (rows - 1) * cols * 8)
     }
     var i: u64 = 0
     while i < cols {
         put_cell(base + (rows - 1) * cols + i, c)
-        put_front(base + (rows - 1) * cols + i, if space_empty() { c } else { UNKNOWN })
+        put_front(base + (rows - 1) * cols + i, if space_empty() { c & DRAWN } else { UNKNOWN })
         if !space_empty() {
             touch(i, first + rows - 1)
         }
@@ -1005,7 +1059,7 @@ fn glyph(cp: u64) {
     } else {
         hide()
     }
-    put_cell(y * sv(S_COLS) + x, (blank() & !0xff) | (g & 0xff) | ((g >> 8) << 20))
+    put_cell(y * sv(S_COLS) + x, (blank() & !G_MASK) | g)
     touch(x, y)
     if x + 1 == sv(S_COLS) {
         put_sv(S_WRAP, 1)
@@ -1044,52 +1098,6 @@ fn control(b: u64) {
     }
 }
 
-// Indexed colours measured through /dev/vcsa1, notes/px59/vt.rows.
-// Packed nibbles are PAX palette indices, not VGA attribute ordering.
-fn indexed(n: u64, bg: bool) -> u64 {
-    let group = n / 16
-    let packed = if bg {
-        match group {
-            0 => 0x7654321076543210,
-            1 => 0x0000440000440000,
-            2 => 0x2266222244000044,
-            3 => 0x4400004400006622,
-            4 => 0x2222440000440000,
-            5 => 0x0044000066222266,
-            6 => 0x4400004400004400,
-            7 => 0x0000662222662222,
-            8 => 0x0044000044000044,
-            9 => 0x6622226622224400,
-            10 => 0x1111551111551111,
-            11 => 0x3377333355111155,
-            12 => 0x5511115511117733,
-            13 => 0x3333551111551111,
-            14 => 0x0000000077333377,
-            _ => 0x7777777777770000,
-        }
-    } else {
-        match group {
-            0 => 0xfedcba9876543210,
-            1 => 0x6622c44462c44440,
-            2 => 0xaae66222e66622c4,
-            3 => 0xc44483c44451eeea,
-            4 => 0x6222e66622c46622,
-            5 => 0x11c45511eeeaaae6,
-            6 => 0xe67733c47833c455,
-            7 => 0x5511eeeaaae66222,
-            8 => 0x33d57733d55511d5,
-            9 => 0xfffbbbf77333f777,
-            10 => 0x5111d55111d55111,
-            11 => 0xbbf77333f77333d5,
-            12 => 0xddd999ddd999fffb,
-            13 => 0xfbbbfffbbbddd999,
-            14 => 0x88888888fffbbbff,
-            _ => 0xfffffff777777777,
-        }
-    }
-    (packed >> ((n % 16) * 4)) & 15
-}
-
 /// The sixteen CSI parameters fit the original eight state words.
 /// Each value is bounded to 9999; the unused upper bits stay zero.
 fn ps(i: u64) -> u64 {
@@ -1102,23 +1110,10 @@ fn put_ps(i: u64, v: u64) {
     put_sv(w, (sv(w) & !(0xffffffff << shift)) | (v << shift))
 }
 
-/// Black-box RGB cube: 19683 samples, repeated twice (notes/px70/detail.rows).
-/// Channels above half the maximum contribute; intensity boundaries 85/170.
-/// Background uses the three high channel bits. Components wrap to a byte.
-fn truecolour(red: u64, green: u64, blue: u64, background: bool) -> u64 {
-    let r = red & 255
-    let g = green & 255
-    let b = blue & 255
-    if background {
-        return (if r >= 128 { 1 } else { 0 }) | (if g >= 128 { 2 } else { 0 }) | (if b >= 128 { 4 } else { 0 })
-    }
-    var max = r
-    if g > max { max = g }
-    if b > max { max = b }
-    var c = (if r > max / 2 { 1 } else { 0 }) | (if g > max / 2 { 2 } else { 0 }) | (if b > max / 2 { 4 } else { 0 })
-    if c == 7 && max <= 85 { c = 8 }
-    else if max > 170 { c |= 8 }
-    c
+/// px226: whether the CSI's parameter `i` followed a colon (a
+/// subparameter, ECMA-48's and ITU T.416's colon), not a semicolon.
+fn colon(i: u64) -> bool {
+    i < 16 && (sv(S_COLON) >> i) & 1 != 0
 }
 
 /// SGR with the `n` parameters read.
@@ -1141,6 +1136,14 @@ fn sgr(n: u64) {
             put_sv(S_INV, sv(S_INV) | 2)
         } else if p == 23 {
             put_sv(S_INV, sv(S_INV) & !2)
+        } else if p == 4 && k + 1 < n && colon(k + 1) {
+            // px226: `4:n`, the underline's style (curly, double, ...): 0 off
+            if ps(k + 1) == 0 {
+                put_sv(S_INV, sv(S_INV) & !4)
+            } else {
+                put_sv(S_INV, sv(S_INV) | 4)
+            }
+            k += 1
         } else if p == 4 || p == 21 {
             put_sv(S_INV, sv(S_INV) | 4)
         } else if p == 24 {
@@ -1153,18 +1156,17 @@ fn sgr(n: u64) {
             put_sv(S_INV, sv(S_INV) & !1)
         } else if p == 7 {
             put_sv(S_INV, sv(S_INV) | 1)
-        } else if p == 38 || p == 48 {
+        } else if p == 38 || p == 48 || p == 58 {
+            // px226: the colour exactly (58, the underline's, is read and
+            // drawn nowhere: PAX draws underline as a colour of its own)
             if k + 2 < n && ps(k + 1) == 5 {
                 let index = ps(k + 2)
-                if index < 256 { put_sv(if p == 38 { S_FG } else { S_BG }, indexed(index, p == 48)) }
+                if index < 256 && p != 58 { put_sv(if p == 38 { S_FG } else { S_BG }, xterm(index)) }
                 k += 2
             } else if k + 1 < n && ps(k + 1) == 2 {
-                if k + 4 < n {
-                    let c = truecolour(ps(k + 2), ps(k + 3), ps(k + 4), p == 48)
-                    if p == 38 {
-                        put_sv(S_FG, c & 7)
-                        put_sv(S_BOLD, c >> 3)
-                    } else { put_sv(S_BG, c) }
+                if k + 4 < n && p != 58 {
+                    let c = DIRECT | ((ps(k + 2) & 255) << 16) | ((ps(k + 3) & 255) << 8) | (ps(k + 4) & 255)
+                    put_sv(if p == 38 { S_FG } else { S_BG }, c)
                 }
                 k += 4 // even an incomplete RGB group is never read as flags
             } else {
@@ -1196,14 +1198,20 @@ fn blank() -> u64 {
     else if sv(S_BOLD) == 2 { f = 8 }
     var b = sv(S_BG)
     if flags & 1 != 0 {
-        // The VT swaps colour bits, not the intensity/blink bits.
-        // PAX's explicitly retained bright backgrounds keep their own bit.
         let t = f
-        f = (b & 7) | (f & 8)
-        b = (t & 7) | (b & 8)
+        if (f | b) & DIRECT != 0 {
+            // px226: a direct colour swaps whole
+            f = b
+            b = t
+        } else {
+            // The VT swaps colour bits, not the intensity/blink bits.
+            // PAX's explicitly retained bright backgrounds keep their own bit.
+            f = (b & 7) | (f & 8)
+            b = (t & 7) | (b & 8)
+        }
     }
-    if sv(S_BOLD) == 1 { f |= 8 }
-    32 | (f << 8) | (b << 12) | ((flags & 8) << 13)
+    if sv(S_BOLD) == 1 && f & DIRECT == 0 { f |= 8 }
+    32 | (f << FG_SHIFT) | (b << BG_SHIFT) | (if flags & 8 != 0 { BLINK_BIT } else { 0 })
 }
 
 fn erase(first: u64, end: u64) {
@@ -1407,6 +1415,9 @@ fn csi(b: u64) {
     } else if b == 59 || b == 58 {
         if sv(S_PI) < 15 {
             put_sv(S_PI, sv(S_PI) + 1)
+            if b == 58 {
+                put_sv(S_COLON, sv(S_COLON) | (1 << sv(S_PI))) // px226: a subparameter
+            }
         } else {
             put_sv(S_PRIV, 1) // the seventeenth rejects the whole CSI, as measured on the VT
         }
@@ -1434,7 +1445,7 @@ fn csi(b: u64) {
 /// ?1049h).
 fn save_to(pos: u64, attr: u64) {
     put_sv(pos, sv(S_CX) | (sv(S_CY) << 16))
-    put_sv(attr, sv(S_FG) | (sv(S_BG) << 4) | (sv(S_BOLD) << 8) | (sv(S_INV) << 10))
+    put_sv(attr, sv(S_FG) | (sv(S_BG) << 25) | (sv(S_BOLD) << 50) | (sv(S_INV) << 52))
 }
 
 /// And back (DECRC, ?1049l): the cursor clamped to the grid, the wrap
@@ -1443,10 +1454,10 @@ fn restore_from(pos: u64, attr: u64) {
     let p = sv(pos)
     let a = sv(attr)
     move_to(p & 0xffff, p >> 16)
-    put_sv(S_FG, a & 15)
-    put_sv(S_BG, (a >> 4) & 15)
-    put_sv(S_BOLD, (a >> 8) & 3)
-    put_sv(S_INV, (a >> 10) & 15)
+    put_sv(S_FG, a & COLOUR)
+    put_sv(S_BG, (a >> 25) & COLOUR)
+    put_sv(S_BOLD, (a >> 50) & 3)
+    put_sv(S_INV, (a >> 52) & 15)
 }
 
 fn save_cursor() {
@@ -1524,6 +1535,7 @@ fn feed(b: u64) {
             put_sv(S_ESC, 2)
             put_sv(S_PI, 0)
             put_sv(S_PRIV, 0)
+            put_sv(S_COLON, 0)
             var i: u64 = 0
             while i < 8 {
                 put_sv(S_P + i, 0)
@@ -1754,7 +1766,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
         set_readback(false)
         set_forced(2)
     } else {
-        set_readback(probe_copy(va, pitch * h, cols * rows * 4, p0 | (p0 << 32)))
+        set_readback(probe_copy(va, pitch * h, cols * rows * 8, p0 | (p0 << 32)))
         set_forced(0)
     }
     i = 0
@@ -1891,7 +1903,8 @@ pub fn cursor_state() -> u64 {
 pub const NO_COLOUR: u64 = 0x2000000
 
 /// px226: `cell_colour`'s bit for a direct colour (38;2, 38;5 above 15),
-/// drawn as itself rather than through the sixteen-entry palette.
+/// drawn as itself rather than through the sixteen-entry palette: a
+/// cell colour's own DIRECT.
 pub const DIRECT_TAG: u64 = 0x1000000
 
 /// px226: the colour cell (x, y) of the screen shown is drawn in, for the
@@ -1905,8 +1918,8 @@ pub fn cell_colour(x: u64, y: u64, background: bool) -> u64 {
     let flags = unsafe { pax_irq_save() }
     var v = NO_COLOUR
     if sv(S_ON) != 0 && x < sv(S_COLS) && y < sv(S_ROWS) {
-        let c = cell(y * sv(S_COLS) + x)
-        v = unpixel(pal((c >> (if background { 12 } else { 8 })) & 15))
+        let c = (cell(y * sv(S_COLS) + x) >> (if background { BG_SHIFT } else { FG_SHIFT })) & COLOUR
+        v = if c & DIRECT != 0 { c } else { unpixel(pal(c)) }
     }
     // # Safety: as `put`.
     unsafe { pax_irq_restore(flags) }
