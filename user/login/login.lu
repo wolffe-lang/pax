@@ -42,7 +42,9 @@
 //!   group its primary group, mode 0600: px98's rule; Ubuntu's group is
 //!   `tty`, which PAX has not), the groups /etc/group gives it, its group
 //!   and user ids (`os_set_ids`, whole or the process ends), an
-//!   environment of TERM (as found) and HOME, SHELL, PATH (/etc/login.defs'
+//!   environment of TERM and (px226) COLORTERM, each as found (Ubuntu's
+//!   keeps TERM alone; PAX's console says COLORTERM=truecolor, its screen
+//!   drawing 24-bit colour, and a session keeps it), and HOME, SHELL, PATH (/etc/login.defs'
 //!   ENV_PATH, or ENV_SUPATH for root, else Ubuntu's defaults), LOGNAME,
 //!   USER and MAIL (`/var/mail/NAME`), and ENV=/etc/shrc when that file is
 //!   there (pelt reads it: PAX's own); the home directory entered (else
@@ -253,6 +255,11 @@ fn enter(u: users.User) -> int {
     let term = env_get("TERM") else ""
     if term.len > 0 {
         (mut env).push("TERM={term}")
+    }
+    // px226: the terminal's colour depth, as found (kernel/kmain_console's)
+    let colorterm = env_get("COLORTERM") else ""
+    if colorterm.len > 0 {
+        (mut env).push("COLORTERM={colorterm}")
     }
     let runtime = runtime_dir(u)
     var why = ""
