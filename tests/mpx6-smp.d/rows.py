@@ -181,6 +181,26 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            processor (printed elsewhere, as the CPU shares are); a thread with no progress red
                            anywhere; `SMP-SHARE done`.
 
+  wake (the test build, --lockled, at 4 and 16; pax#852: where a woken thread joins the queue, and how long a sleep is)
+              SLEEP-TICKS  20 rounds, the machine idle, each a 1 ms nanosleep started just after CLOCK_MONOTONIC moved
+                           (PAX's clock is the tick count): the tick boundaries it crossed, read from the same clock
+                           (`SMP-WAKE sleep rounds 20 ticks 0:a 1:b 2:c 3+:d min M`). Green: the least is 1 (the first
+                           tick after the deadline) and none is 0 (never short against the clock). 2 is the extra tick
+                           kernel/user's sleep_until added.
+              WAKE-DISPATCHES  2N spinners on the N processors (`SMP-WAKE spinners 2N started 2N processors N`), and two
+                           watched threads in turn: a sleeper of 40 1 ms nanosleeps (wakes by a deadline) and a futex
+                           waiter woken 20 times after it has waited 20 ms (`SMP-WAKE phase timeout|futex tid T …`). The
+                           test kernel's line for each (`testwords: wake tid T timed W gap-sum S gap-max M gaps …`): a
+                           gap is the dispatches anywhere between a timed wake and the woken thread's own run. Green:
+                           every gap 0 or 1 in both phases (a woken thread taken by the next dispatch), at least 20 and
+                           10 timed wakes seen; the tail puts about N dispatches ahead of it (the queued spinners).
+              URGENT-RESCHED  2N spinners; a pty's reader woken by 40 bytes from a writer that never blocks (`SMP-WAKE
+                           phase pty tid T rounds 40 read R done yes`), every processor busy. Green: at least 20 urgent
+                           wakes of the reader, as many RESCHEDs sent for it to busy processors (exactly one each), none
+                           to an idle one (the scene keeps every processor busy). Without one the urgent reader waits
+                           for some processor's tick.
+              Every row of the kind is red without `SMP-WAKE done`, or with the kernel's bad lines.
+
   vforkexec (the shipped kernel, at 1, 2 and 16; pax#631)
               MEM-VFORK-EXEC  the probe (pid 1) with a second thread that maps and unmaps a page in a loop (its calls
                            take the space's mm word, off the kernel lock): 50 rounds, each a vfork child
@@ -366,7 +386,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
-        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE']
+        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
+        'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -374,7 +395,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1933,6 +1954,111 @@ elif a.kind == 'share':
         ok('SMP-SHARE', f'3 rounds of {N + 1} threads on {N} processors, every thread at least {worst:.2f} of its fair '
                         f'share of processor time' + ('' if TIMED else ' (printed)') + f' (its progress at least '
                         f'{wprog:.2f}); ' + '; '.join(info))
+elif a.kind == 'wake':
+    # pax#852: where a thread woken by a deadline, a futex or an object joins the queue, and how long a sleep is; each
+    # row counts events (ticks crossed, dispatches, RESCHEDs), never time, so each is held under TCG as under KVM
+    WAKE = re.compile(r'^testwords: wake tid (\d+) timed (\d+) gap-sum (\d+) gap-max (\d+) gaps 0:(\d+) 1:(\d+) 2:(\d+) '
+                      r'3-7:(\d+) 8-15:(\d+) 16\+:(\d+) urgent (\d+) resched-busy (\d+) resched-idle (\d+) '
+                      r'dispatches (\d+)$', re.M)
+    wk = {}
+    for m in WAKE.finditer(text):
+        v = [int(x) for x in m.groups()]
+        wk[v[0]] = dict(timed=v[1], sum=v[2], max=v[3], gaps=v[4:10], urgent=v[10], busy=v[11], idle=v[12], disp=v[13])
+    done = 'SMP-WAKE done' in text
+    bad = bad_lines()
+    common = ([] if done else ['no `SMP-WAKE done`']) + ([f'the kernel said: {bad[:3]}'] if bad else [])
+
+    def wake_phase(name):
+        m = re.search(rf'^SMP-WAKE phase {name} tid (-?\d+) rounds (\d+) (\w+) (\d+) done (yes|no)$', text, re.M)
+        return (int(m[1]), int(m[2]), int(m[4]), m[5] == 'yes') if m else None
+
+    def gaps(c):
+        g = c['gaps']
+        return f'0:{g[0]} 1:{g[1]} 2:{g[2]} 3-7:{g[3]} 8-15:{g[4]} 16+:{g[5]}'
+
+    # SLEEP-TICKS
+    why = list(common)
+    m = re.search(r'^SMP-WAKE sleep rounds (\d+) ticks 0:(\d+) 1:(\d+) 2:(\d+) 3\+:(\d+) min (\d+)$', text, re.M)
+    if not m:
+        why.append('no `SMP-WAKE sleep` line')
+        hist = ''
+    else:
+        rounds, z0, z1, z2, z3, least = (int(x) for x in m.groups())
+        hist = f'tick boundaries crossed 0:{z0} 1:{z1} 2:{z2} 3+:{z3} in {rounds} rounds'
+        if z0 + z1 + z2 + z3 != rounds or rounds < 20:
+            why.append(f'{z0 + z1 + z2 + z3} rounds counted of {rounds}, want 20')
+        if z0:
+            why.append(f'{z0} 1 ms sleeps crossed no tick boundary: shorter than asked against the clock')
+        if least != 1 and not z0:
+            why.append(f'a 1 ms sleep started just after a tick crossed at least {least} tick boundaries, want 1 '
+                       f'(the first tick after its deadline)')
+    if why:
+        fail('SLEEP-TICKS', '; '.join(why) + (f'; {hist}' if hist else ''))
+    else:
+        ok('SLEEP-TICKS', f'a 1 ms sleep started just after a tick ends at the first tick after its deadline: {hist}')
+
+    # WAKE-DISPATCHES
+    why, info = list(common), []
+    sp = re.search(r'^SMP-WAKE spinners (\d+) started (\d+) processors (\d+)$', text, re.M)
+    want_spin = min(2 * N, 32)
+    if not sp:
+        why.append('no `SMP-WAKE spinners` line')
+    elif (int(sp[1]), int(sp[2]), int(sp[3])) != (want_spin, want_spin, N):
+        why.append(f'{sp[2]} of {sp[1]} spinners started on {sp[3]} processors, want {want_spin} on {N}')
+    for name, least in (('timeout', 20), ('futex', 10)):
+        ph = wake_phase(name)
+        if not ph:
+            why.append(f'no `SMP-WAKE phase {name}` line')
+            continue
+        c = wk.get(ph[0])
+        if not ph[3]:
+            why.append(f'{name}: the phase did not end')
+        if c is None:
+            why.append(f'{name}: no `testwords: wake tid {ph[0]}` line (a test kernel says it)')
+            continue
+        runs = sum(c['gaps'])
+        info.append(f'{name}: {c["timed"]} timed wakes, {runs} runs after one; dispatches before the run: most '
+                    f'{c["max"]}, mean {c["sum"] / runs if runs else 0:.1f}, {gaps(c)}; urgent {c["urgent"]}')
+        if c['timed'] < least or runs < least:
+            why.append(f'{name}: {c["timed"]} timed wakes and {runs} runs after one, want at least {least}')
+        if c['max'] > 1:
+            why.append(f'{name}: up to {c["max"]} dispatches between a timed wake and the woken thread\'s run '
+                       f'(mean {c["sum"] / runs if runs else 0:.1f}), want at most 1')
+    if why:
+        fail('WAKE-DISPATCHES', '; '.join(why), info)
+    else:
+        ok('WAKE-DISPATCHES', f'beside {want_spin} spinners on {N} processors, a thread woken by its deadline or a futex '
+                              f'runs at the next dispatch: ' + '; '.join(info))
+
+    # URGENT-RESCHED
+    why, info = list(common), []
+    ph = wake_phase('pty')
+    refused = re.search(r'^SMP-WAKE phase pty refused (-?\d+)$', text, re.M)
+    if refused:
+        why.append(f'the pty was refused ({refused[1]})')
+    elif not ph:
+        why.append('no `SMP-WAKE phase pty` line')
+    else:
+        c = wk.get(ph[0])
+        if not ph[3]:
+            why.append('pty: the phase did not end')
+        if c is None:
+            why.append(f'pty: no `testwords: wake tid {ph[0]}` line (a test kernel says it)')
+        else:
+            info.append(f'the reader read {ph[2]} of {ph[1]} bytes; urgent wakes {c["urgent"]}, RESCHEDs for it to busy '
+                        f'processors {c["busy"]}, to idle ones {c["idle"]}')
+            if c['urgent'] < 20:
+                why.append(f'{c["urgent"]} urgent wakes of the reader, want at least 20')
+            if c['idle']:
+                why.append(f'{c["idle"]} RESCHEDs for the reader went to an idle processor: the scene had one')
+            if c['busy'] != c['urgent']:
+                why.append(f'{c["busy"]} RESCHEDs to busy processors for {c["urgent"]} urgent wakes with every processor '
+                           f'busy, want exactly one each')
+    if why:
+        fail('URGENT-RESCHED', '; '.join(why), info)
+    else:
+        ok('URGENT-RESCHED', 'with every processor busy, each urgent wake of the pty\'s reader interrupted exactly one: '
+                             + '; '.join(info))
 elif a.kind in ('nosmp', 'one', 'cap1'):
     row = {'nosmp': 'SMP-NOSMP', 'one': 'SMP-ONE', 'cap1': 'SMP-CAP'}[a.kind]
     started = N if a.kind == 'cap1' else 1
@@ -3082,7 +3208,8 @@ elif heap_reads:
 
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
-if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall'):
+if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
+                                'wake'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
