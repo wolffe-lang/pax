@@ -12,11 +12,12 @@ serial log (vtcases' `QUERY` lines, `muxprobe keys`'s `key` lines and
 `muxprobe paint`'s line). A dump is read cell by cell: each 8x16 cell's
 pixels matched to the glyph the screen draws for a code point (tools/
 screen-ref's font: Spleen below U+0100, font/extent.txt above) in two of
-its colours, the colours named by the console's 16-colour palette; a
-uniform cell is a space. Lines printed, one a case:
+its colours, the colours named by the console's 16-colour palette (px226:
+B2's colours outside it as #rrggbb); a uniform cell is a space. Lines
+printed, one a case:
 
     B1 NAME: xterm's | not xterm's (row R: 'pax' want 'xterm')
-    B2 LABEL: fg F bg B, exact | approximated | ignored
+    B2 LABEL: fg F bg B, exact | approximated | ignored | not xterm's
     B3 LABEL: N of M drawn (the missing: U+XXXX ...)
     B3 width-NAME: the cursor after it at column C
     B4 NAME: answered HEX | no answer
@@ -49,9 +50,42 @@ SGR_INTENT = {
 # change is ignored.
 SGR_STYLE = {"bold", "dim", "italic", "underline", "curly", "double-underline", "blink", "strike", "overline",
              "underline-colour", "bold-red"}
-# Renditions xterm maps to a colour PAX's palette lacks (256 and true
-# colour): PAX's nearest of the 16 is an approximation.
-SGR_COLOUR = {"256-196", "256-46", "256-21", "256-244", "256-bg-22", "rgb-orange", "rgb-navy", "rgb-bg-teal", "rgb-colon"}
+# Renditions in a colour PAX's palette lacks (256 and true colour), and what
+# xterm draws for each (px226: the console draws them exactly, so each is
+# held to xterm's): the foreground and background, a palette index or a
+# 0xRRGGBB written here from xterm's table (the cube 0 95 135 175 215 255,
+# the greys 8 + 10 i). xterm reads the colon form's empty field as the
+# colour space's.
+SGR_XTERM = {
+    "256-196": ("ff0000", 0), "256-46": ("00ff00", 0), "256-21": ("0000ff", 0), "256-244": ("808080", 0),
+    "256-bg-22": (7, "005f00"), "rgb-orange": ("ff8000", 0), "rgb-navy": ("0a0ac8", 0),
+    "rgb-bg-teal": (7, "008080"), "rgb-colon": ("ff8000", 0),
+}
+SGR_COLOUR = set(SGR_XTERM)
+
+
+def xterm_rgb(spec):
+    return PALETTE[spec] if isinstance(spec, int) else int(spec, 16)
+
+
+def colour_name(v):
+    """A palette colour by its index, any other as #rrggbb (px226)."""
+    return PALETTE.index(v) if v in PALETTE else "#%06x" % v
+
+
+def x_colours(w, px, r, c, glyph):
+    """Cell (r, c)'s two colours where it shows `glyph`: the pixel at the
+    glyph's first set bit and at its first clear one."""
+    fg = bg = None
+    for y in range(16):
+        o = ((r * 16 + y) * w + c * 8) * 3
+        for x in range(8):
+            v = (px[o + x * 3] << 16) | (px[o + x * 3 + 1] << 8) | px[o + x * 3 + 2]
+            if glyph[y] & (0x80 >> x):
+                fg = v if fg is None else fg
+            else:
+                bg = v if bg is None else bg
+    return fg, bg
 
 
 def glyph_table():
@@ -171,18 +205,24 @@ def judge_screens(d, glyphs):
     if ppm.exists():
         w, h, px = ref["read_ppm"](str(ppm))
         cells = read_cells(w, h, px, glyphs)
+        xg = ref["font_glyphs"]()[88]
         plain = None
         for r, (label, _) in enumerate(cases["SGR"]):
             cp, fg, bg = cells[r][18]
+            rgb = x_colours(w, px, r, 18, xg) if cp == 88 else None
             if label == "plain":
                 plain = (fg, bg)
-            seen = "fg %s bg %s%s" % (fg, bg, "" if cp == 88 else " (the glyph %s)" % ("unread" if cp < 0 else "U+%04X" % cp))
+            if rgb is not None:
+                seen = "fg %s bg %s" % (colour_name(rgb[0]), colour_name(rgb[1]))
+            else:
+                seen = "fg %s bg %s%s" % (fg, bg, " (the glyph %s)" % ("unread" if cp < 0 else "U+%04X" % cp))
             if cp != 88:
                 verdict = "hidden" if cp == 32 else "garbled"
             elif label in SGR_INTENT:
                 verdict = "exact" if (fg, bg) == SGR_INTENT[label] else "not xterm's"
             elif label in SGR_COLOUR:
-                verdict = "approximated (one of the 16)"
+                want = tuple(xterm_rgb(x) for x in SGR_XTERM[label])
+                verdict = "exact" if rgb == want else "not xterm's"
             elif (fg, bg) == plain:
                 verdict = "ignored"
             elif label in SGR_STYLE:
