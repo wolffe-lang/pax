@@ -95,6 +95,15 @@ read by a step of its job): the NMI row's injection points (tests/mpx6-nmi,
 the suite's F11) are a property of the release build, and the merge gate's
 leg is native.
 
+SHARDS. A suite too long for one job runs as several, one leg each
+(pax#846: tests/mpx6-journal took 3 h 33 m on every leg, over half of
+GitHub's 360-minute limit). Each is a job of ci.yml whose PAX_LEGS is its
+own leg; the first keeps the suite's name and the merge leg. A plan that
+chooses any of them chooses every one, and then keeps those whose leg its
+legs run: every leg in all, the merge leg alone in full and pr. The
+verdict holds an all or full run to the same set (tests/ci-plan P17 holds
+each leg to exactly one job).
+
 KVM. Sixteen suites (KVM_SUITES; two hosted samples at one head found
 each more than 10 % faster under KVM, never red there) open the hosted
 runner's /dev/kvm (tools/kvm-open, a step of their jobs) when the plan
@@ -355,16 +364,51 @@ def native_short(chosen, legs):
                   and ("native" not in tiers or (NATIVE_LEG[s][0] and NATIVE_LEG[s][0] not in firmwares)))
 
 
+# pax#846: the suites run as one job a leg. suite: {job: its legs}; the first
+# job is the suite's own name, on the merge leg.
+SHARDS = {
+    "mpx6-journal": {
+        "mpx6-journal": "--tier native --firmware bios",
+        "mpx6-journal-native-uefi": "--tier native --firmware uefi",
+        "mpx6-journal-release-bios": "--tier release --firmware bios",
+        "mpx6-journal-release-uefi": "--tier release --firmware uefi",
+    },
+}
+
+
+def shard_fit(chosen, legs):
+    """The chosen jobs, with each sharded suite whole: a chosen shard brings
+    its suite's every shard, and then a shard stays only when these legs run
+    its leg."""
+    out = set(chosen)
+    tiers, firmwares = leg_set(legs)
+    for shards in SHARDS.values():
+        if not out & set(shards):
+            continue
+        for job, own in shards.items():
+            t, f = leg_set(own)
+            if t <= tiers and f <= firmwares:
+                out.add(job)
+            else:
+                out.discard(job)
+    return out
+
+
 def plan(a):
     jobs = workflow_jobs()
     suites = suites_of(jobs)
     _, rules = load_map(suites)
     ft = full_tools(rules)
     refs = {s: suite_refs(s, jobs, ft) for s in suites}
+    for name, shards in SHARDS.items():
+        gone = [j for j in shards if j not in suites]
+        if gone:
+            die("SHARDS: %s names %s, no job of %s" % (name, " ".join(gone), WORKFLOW))
     log = []
     kernel = []   # the pull request's kernel paths, for also_release
 
     def result(tier, chosen, legs):
+        chosen = shard_fit(chosen, legs)
         if "proof" in chosen and "macos-run" in suites:
             chosen = set(chosen) | {"macos-run"}
         if tier == "full":
@@ -494,13 +538,15 @@ def verdict(needs):
         print("tier: the plan named no tier this file knows (%r)" % tier)
         bad += 1
     elif tier in ("all", "full"):
-        want = every - {MACOS} if tier == "full" else every
+        want = shard_fit(every, LEGS[tier])
+        want = want - {MACOS} if tier == "full" else want
         if tier == "full" and MACOS in chosen:
             print("tier: a full run chose %s; the merge gate waits for no macOS runner" % MACOS)
             bad += 1
         elif chosen != want:
-            print("tier: a %s run chose %d of the %d suites; every one%s, or it is not %s"
-                  % (tier, len(chosen), len(want), " but %s" % MACOS if tier == "full" else "", tier))
+            print("tier: a %s run chose %d of the %d suites; every one%s%s, or it is not %s"
+                  % (tier, len(chosen), len(want), " but %s" % MACOS if tier == "full" else "",
+                     " and the shards whose leg it does not run" if len(want) < len(every) - (tier == "full") else "", tier))
             bad += 1
         if legs != LEGS[tier]:
             print("tier: a %s run on legs '%s'; its legs are '%s'" % (tier, legs, LEGS[tier]))
