@@ -118,6 +118,9 @@ class Truecolour(unittest.TestCase):
     def test_underline_colour_read_and_not_drawn(self):
         t=term(b'\33[58;2;1;2;3mA\33[58;5;7mB\33[0;4;58;5;1mC\33[0;58;2mD\33[0;59mE')
         self.assertEqual(t.cells[0][:5],[(65,7,0),(66,7,0),(67,6,0),(68,7,0),(69,7,0)])
+    def test_underline_colour_colon_form(self):
+        t=term(b'\33[58:2::1:2:3mA\33[58:5:9;1mB')
+        self.assertEqual(t.cells[0][:2],[(65,7,0),(66,15,0)])
     def test_underline_style(self):
         t=term(b'\33[4:3mA\33[24mB\33[4:0mC\33[4;3mD')
         self.assertEqual(t.cells[0][:4],[(65,6,0),(66,7,0),(67,7,0),(68,2,0)])

@@ -64,6 +64,7 @@ PROBES = [
     ('4:3', BLOCK, 'p00aaaa', 'p000000'),               # 4:n the underline's style: underline's colour
     ('4:3;24', BLOCK, 'paaaaaa', 'p000000'),
     ('2;38;2;200;100;50', BLOCK, 'p555555', 'p000000'),  # dim's colour replaces a direct one too
+    ('58:2::1:2:3', BLOCK, 'paaaaaa', 'p000000'),       # 58's colon form, read whole
 ]
 
 

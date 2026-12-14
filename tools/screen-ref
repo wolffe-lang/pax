@@ -43,7 +43,8 @@
 #     255), 232-255 its greys (8 + 10 i), and 38;2;r;g;b and 48;2;r;g;b
 #     exactly (each component's low byte), a direct colour that leaves
 #     bold and dim alone; 58;5;n and 58;2;r;g;b (the underline's colour)
-#     read and drawn nowhere; 4:n (a colon subparameter on 4) the
+#     read and drawn nowhere, 58 with colon subparameters read whole
+#     (58:2::r:g:b); 4:n (a colon subparameter on 4) the
 #     underline's style, 0 off; SGR 2/3/4/21 mapped to the VT
 #     colours, 5 recorded but steady (needs the timer hook, px71);
 #     each parameter at most 9999);
@@ -298,6 +299,9 @@ class Term:
                 self.inv = False
             elif p == 7:
                 self.inv = True
+            elif p == 58 and k < len(ps) and self.colon >> k & 1:
+                while k < len(ps) and self.colon >> k & 1:
+                    k += 1  # px226: 58's colon form, its subparameters read whole
             elif p in (38, 48, 58):
                 # px226: exact colours; 58 (the underline's) read, drawn nowhere
                 if k+1 < len(ps) and ps[k] == 5:
