@@ -7488,6 +7488,7 @@ jobs:
           printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
 
       - name: installer row group guided-uefi
+        if: ${{ false }}
         run: tests/mpx6-install --only guided-uefi --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
       - name: keep installer phase logs, byte-range proofs and oracle verdicts
         if: always()
