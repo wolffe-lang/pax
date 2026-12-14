@@ -912,55 +912,55 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/screen/screen.lu:1630",
+    "site": "kernel/screen/screen.lu:1672",
     "function": "put",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1650",
+    "site": "kernel/screen/screen.lu:1692",
     "function": "batch_begin",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1663",
+    "site": "kernel/screen/screen.lu:1705",
     "function": "batch_end",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1681",
+    "site": "kernel/screen/screen.lu:1723",
     "function": "release",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1720",
+    "site": "kernel/screen/screen.lu:1762",
     "function": "attach",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1818",
+    "site": "kernel/screen/screen.lu:1860",
     "function": "answer",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1849",
+    "site": "kernel/screen/screen.lu:1891",
     "function": "mouse_reset",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1862",
+    "site": "kernel/screen/screen.lu:1904",
     "function": "pointer",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/screen/screen.lu:1930",
+    "site": "kernel/screen/screen.lu:1972",
     "function": "cell_colour",
     "protection": "parser, back/front grids, dirty bounds, batch ownership, pointer and answer queue",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"

@@ -46,8 +46,11 @@
 //!   where the measured VT drew the nearest of its 16; `58;5;n` and
 //!   `58;2;r;g;b` (the underline's colour) are read and drawn nowhere, and
 //!   58 with colon subparameters (`58:2::r:g:b`) is read whole.
-//!   SGR 2/3/4/21 select dim/italic/underline colour substitutions, of any
-//!   foreground; 5 records blink but draws steady (needs the timer hook, px71).
+//!   SGR 2/3/4/21 select dim/italic/underline colour substitutions of a
+//!   palette foreground; (px226) over a direct foreground italic keeps its
+//!   colour (no italic is drawn), underline keeps it and lights the glyph's
+//!   row 15 (an underline row; an erase draws none), dim draws it at 2/3 of
+//!   each channel, rounded down; 5 records blink but draws steady (needs the timer hook, px71).
 //!   Colon is a parameter separator exactly like semicolon on this VT, but
 //!   (px226) after a 4, where `4:n` is the underline's style (0 off), as a
 //!   program told of 24-bit colour writes it; an empty parameter is
@@ -103,10 +106,10 @@
 //!
 //! **The two screens** (px70): two independent grids of 64-bit cells
 //! (px226; 32-bit before), each MAX_COLS * MAX_ROWS cells (px129: 320 x
-//! 128). A cell (px226) has the glyph number in bits 0-11 (gm01: the
+//! 128). A cell (px226) has the glyph number in bits 0-10 (gm01: the
 //! font's rows above U+00FF are glyphs 256 and up; tools/mkfont makes at
-//! most 4,095), the foreground in bits 12-36, the background in 37-61 and
-//! the recorded blink in bit 62. A colour is 25 bits: a palette colour
+//! most 2,047), its underline row in bit 11, the foreground in bits 12-36,
+//! the background in 37-61 and the recorded blink in bit 62. A colour is 25 bits: a palette colour
 //! (bit 24 clear, its index 0-15 in bits 0-3), drawn through the palette
 //! so OSC P recolours it, or a direct colour (DIRECT, bit 24, set:
 //! 0xRRGGBB in bits 0-23), drawn as itself. Together 640 KiB (320 KiB of
@@ -128,7 +131,9 @@
 //! **Drawing.** A cell is 8x16 pixels; a glyph row is four 64-bit
 //! stores of two pixels each; a cell's two colours become pixel values
 //! once a cell (`prepare`: a palette colour's from the palette, a direct
-//! one's by the framebuffer's channel shifts), never a pixel. The framebuffer is written, never read
+//! one's by the framebuffer's channel shifts), never a pixel; an
+//! underlined cell's glyph is copied once into its run slot with row 15
+//! lit, so the blit reads it as any glyph. The framebuffer is written, never read
 //! (px87, pax#253: reads through a GPU's write-combining mapping cost
 //! about 23 MB of uncached loads a scrolled line on kasumi's 4090): the
 //! cell grid is its shadow in RAM, and a scroll moves the cells up and
@@ -258,14 +263,16 @@ const BLANK: u64 = 0x7020 // a space, foreground 7, background 0 (px226's layout
 const QUESTION: u64 = 63
 
 // px226: a cell's fields (the header's **The two screens**).
-const G_MASK: u64 = 0xfff // the glyph number
+const G_MASK: u64 = 0x7ff // the glyph number (tools/mkfont: 2,047 glyphs at most, so 2,047 is never one)
 const FG_SHIFT: u64 = 12 // the foreground, a 25-bit colour
 const BG_SHIFT: u64 = 37 // the background
 const COLOUR: u64 = 0x1ffffff // a colour's 25 bits
 const DIRECT: u64 = 0x1000000 // a colour's tag: 0xRRGGBB below it, not a palette index
 const BLINK_BIT: u64 = 0x4000000000000000 // bit 62, recorded (drawn steady)
 const DRAWN: u64 = 0x3fffffffffffffff // bits 0-61: what decides a cell's pixels
-const UL_BIT: u64 = 0 // px226: a cell's underline row (none drawn yet)
+const UL_BIT: u64 = 0x800 // px226: a cell's underline row, its glyph's row UL_ROW lit
+const UL_ROW: u64 = 15 // the underline row: below Spleen's descenders (rows to 14)
+const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in its second 64-bit word
 
 fn sv(i: u64) -> u64 {
     // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
@@ -435,6 +442,12 @@ fn colour_pixel(c: u64) -> u64 {
     if c & DIRECT != 0 { pixel(c & 0xffffff) } else { pal(c) }
 }
 
+/// px226: a direct colour under dim (the owner's ruling): each channel at
+/// 2/3, rounded down.
+fn dimmed(c: u64) -> u64 {
+    DIRECT | ((((c >> 16) & 255) * 2 / 3) << 16) | ((((c >> 8) & 255) * 2 / 3) << 8) | ((c & 255) * 2 / 3)
+}
+
 /// px226: the colour 256-colour index `n` (below 256) means, as xterm's
 /// 256 are: 0-15 the palette's entry; 16-231 the 6 x 6 x 6 cube, each
 /// channel 0, 95, 135, 175, 215 or 255; 232-255 the greys 8 + 10 (n - 232).
@@ -514,6 +527,7 @@ fn arrow_row(lo: u64, hi: u64, r: u64) -> u64 {
 fn draw_arrow(x: u64, y: u64, cursor: bool) {
     let c = cell(y * sv(S_COLS) + x)
     let g = c & G_MASK
+    let ul = c & UL_BIT != 0
     var f = (c >> FG_SHIFT) & COLOUR
     var b = (c >> BG_SHIFT) & COLOUR
     if cursor {
@@ -531,7 +545,7 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
     var r: u64 = 0
     while r < GH * scale {
         let fr = r / scale
-        let bits = font_row(g, fr)
+        let bits = font_row(g, fr) | (if ul && fr == UL_ROW { 0xff } else { 0 })
         let line = arrow_row(ARROW_LINE_LO, ARROW_LINE_HI, fr)
         let fill = arrow_row(ARROW_FILL_LO, ARROW_FILL_HI, fr)
         let row = base + r * pitch
@@ -564,10 +578,11 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
 
 const CUR_BIT: u64 = 0x4000000000000000 // the front word's cursor (px226: bit 62; a cell's DRAWN bits are 0-61)
 const PTR_BIT: u64 = 0x8000000000000000 // and its arrow
-const UNKNOWN: u64 = 0xffffffffffffffff // a front word no cell's equals (glyph 4,095 never is): drawn at the next pass
+const UNKNOWN: u64 = 0xffffffffffffffff // a front word no cell's equals (glyph 2,047 never is): drawn at the next pass
 const CLEAN: u64 = 0xffffffff // a row's dirty word with nothing touched (first above last)
 const NONE: u64 = 0xffffffffffffffff // no cursor or arrow (`flush`)
-const RUN: u64 = 40 // bytes a cell of pax_screen_run: its glyph's address, four pairs
+const RUN: u64 = 56 // bytes a cell of pax_screen_run: its glyph's address, four pairs, an underlined glyph's copy
+const UL_COPY: u64 = 40 // px226: where in a slot an underlined cell's glyph is copied
 
 fn front(i: u64) -> u64 {
     // # Safety: i < cols * rows <= MAX_COLS * MAX_ROWS, boot/screen.S's
@@ -705,7 +720,8 @@ fn draw_span(y: u64, lo: u64, hi: u64, cur: u64, ptr: u64) {
 /// Slot n of the run: the address of the glyph front word `w` shows, and
 /// its pixel pairs: at scale 1 the 64-bit store for each two pixels of a
 /// glyph row, by those two bits (left pixel the high one: 00, 01, 10,
-/// 11); at scale 2 the store for one pixel doubled (unset, set).
+/// 11); at scale 2 the store for one pixel doubled (unset, set). px226:
+/// an underlined cell's glyph is the slot's own copy, row UL_ROW lit.
 fn prepare(n: u64, w: u64, scale: u64) {
     let g = w & G_MASK
     var f = (w >> FG_SHIFT) & COLOUR
@@ -717,12 +733,20 @@ fn prepare(n: u64, w: u64, scale: u64) {
     }
     let pf = colour_pixel(f)
     let pb = colour_pixel(b)
-    // # Safety: n < cols <= MAX_COLS, so the slot's five words lie inside
-    // boot/screen.S's pax_screen_run (MAX_COLS * 40 bytes); g is
-    // `glyph_of`'s, inside boot/font.S's pax_font (as `font_row`).
+    // # Safety: n < cols <= MAX_COLS, so the slot's seven words lie inside
+    // boot/screen.S's pax_screen_run (MAX_COLS * 56 bytes); g is
+    // `glyph_of`'s, inside boot/font.S's pax_font (as `font_row`): its 16
+    // bytes are the glyph's two 64-bit words read for the copy.
     unsafe {
         let at = pax_screen_run as u64 + n * RUN
-        (at as *u64).write_volatile(pax_font as u64 + g * GH)
+        var glyph = pax_font as u64 + g * GH
+        if w & UL_BIT != 0 {
+            let copy = at + UL_COPY
+            (copy as *u64).write_volatile((glyph as *u64).read_volatile())
+            ((copy + 8) as *u64).write_volatile(((glyph + 8) as *u64).read_volatile() | UL_ROW_BITS)
+            glyph = copy
+        }
+        (at as *u64).write_volatile(glyph)
         if scale == 1 {
             ((at + 8) as *u64).write_volatile(pb | (pb << 32))
             ((at + 16) as *u64).write_volatile(pb | (pf << 32))
@@ -1061,7 +1085,7 @@ fn glyph(cp: u64) {
     } else {
         hide()
     }
-    put_cell(y * sv(S_COLS) + x, (blank() & !G_MASK) | g)
+    put_cell(y * sv(S_COLS) + x, (blank() & !G_MASK) | g | underlined())
     touch(x, y)
     if x + 1 == sv(S_COLS) {
         put_sv(S_WRAP, 1)
@@ -1196,13 +1220,31 @@ fn sgr(n: u64) {
     }
 }
 
+/// px226: the underline row a glyph written now draws (UL_BIT): the pen
+/// underlined (4, 21, `4:n` but 0) over a direct foreground. None over a
+/// palette foreground, whose underline is its colour as before, and none
+/// for an erase: `blank` never has one.
+fn underlined() -> u64 {
+    if sv(S_INV) & 4 != 0 && sv(S_FG) & DIRECT != 0 { UL_BIT } else { 0 }
+}
+
 /// A blank with the current rendition, as ED/EL on the measured VT.
 fn blank() -> u64 {
     let flags = sv(S_INV)
     var f = sv(S_FG)
-    if flags & 2 != 0 { f = 2 }
-    else if flags & 4 != 0 { f = 6 }
-    else if sv(S_BOLD) == 2 { f = 8 }
+    if f & DIRECT != 0 {
+        // px226 (the owner's ruling): italic and underline keep a direct
+        // foreground's colour; dim draws it at 2/3
+        if sv(S_BOLD) == 2 {
+            f = dimmed(f)
+        }
+    } else if flags & 2 != 0 {
+        f = 2
+    } else if flags & 4 != 0 {
+        f = 6
+    } else if sv(S_BOLD) == 2 {
+        f = 8
+    }
     var b = sv(S_BG)
     if flags & 1 != 0 {
         let t = f
