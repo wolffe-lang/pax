@@ -72,8 +72,8 @@ def main():
                     (source.replace("const B_QUEUED: u64 = 16", "const B_QUEUED: u64 = 0"), assembly),
                     (source, assembly.replace(".zero 2 * 16 * 8", ".zero 16 * 8")),
                     (source + "\nfn invalid() { let x = 1 << s }\n", assembly),
-                    (source.replace("const SLOT_WORDS: u64 = 4", "const SLOT_WORDS: u64 = 3"), assembly),
-                    (source, assembly.replace(".zero 1024 * 4 * 8", ".zero 1024 * 3 * 8")),
+                    (source.replace("const SLOT_WORDS: u64 = 8", "const SLOT_WORDS: u64 = 6"), assembly),  # pax#852: W_BURST is 6
+                    (source, assembly.replace(".zero 1024 * 8 * 8", ".zero 1024 * 6 * 8")),
                     (source.replace("const OLD_MAX: u64 = 64", "const OLD_MAX: u64 = 1"), assembly),
                     (source, assembly.replace(".zero 64 * 8", ".zero 1 * 8"))]
         assert all(check(s, a) for s, a in variants), "a broken layout was accepted"

@@ -108,7 +108,12 @@
                        buckets its system call looked at, which a wake
                        of one object reads while it waits; px166: four,
                        the fourth the processor running it (its index
-                       plus one; 0 while it runs nowhere)
+                       plus one; 0 while it runs nowhere); pax#852:
+                       eight, a 64-byte line a slot, the fifth to seventh
+                       the tick its latest wait began, the cycles it had
+                       run then and those it ran between that wait and
+                       the one before (kernel/sched's `note_wait`, read
+                       by `interactive`), the eighth spare
      pax_old_spaces    px166: 64 words, the spaces execs left while
                        another processor's CR3 still held them (kernel/
                        sched's `leave_space`), freed by `reap`; at most
@@ -239,7 +244,7 @@ pax_threads_end:
         .p2align 6
         .globl pax_slot_words
 pax_slot_words:
-        .zero 1024 * 4 * 8
+        .zero 1024 * 8 * 8
         .p2align 6
         .globl pax_old_spaces
 pax_old_spaces:

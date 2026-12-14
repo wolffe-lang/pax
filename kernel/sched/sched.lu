@@ -301,7 +301,7 @@ extern "c" let pax_sched_state: *u64
 extern "c" let pax_sched_bits: *u64
 extern "c" let pax_thread_entry: *u8
 extern "c" let pax_idle: *u8
-extern "c" let pax_slot_words: *u64 // px126: two words a slot (W_AREA, W_MARK); px159: three (W_KEYS)
+extern "c" let pax_slot_words: *u64 // px126: two words a slot (W_AREA, W_MARK); px159: three (W_KEYS); pax#852: eight
 extern "c" let pax_old_spaces: *u64 // px166 (step 5b): the parked spaces, OLD_MAX words
 extern "c" let pax_pid_hint: *u64 // px126: pid mod HINTS to slot + 1
 extern "c" let pax_siginfo: *u64
@@ -440,7 +440,10 @@ const W_AREA: u64 = 0 // px126: slot word: 1 while the slot has its process area
 const W_MARK: u64 = 1 // px126: slot word: process_ends' mark on a child whose group it may orphan
 const W_KEYS: u64 = 2 // px159: slot word: the key buckets its system call looked at (`wait_key`), what it waits on in PIPE
 const W_CPU: u64 = 3 // px166: slot word: the processor running it, its index + 1; 0 while it runs nowhere (`run_next`)
-const SLOT_WORDS: u64 = 4 // px166: boot/sched.S's pax_slot_words a slot (three since px159, two before)
+const W_WAITED: u64 = 4 // pax#852: slot word: the tick its latest wait began (`note_wait`)
+const W_CPUAT: u64 = 5 // pax#852: slot word: its `cpu` then, the TSC cycles it had run
+const W_BURST: u64 = 6 // pax#852: slot word: the cycles it ran between the wait before and that one: its run since it was last woken
+const SLOT_WORDS: u64 = 8 // pax#852: boot/sched.S's pax_slot_words a slot, a 64-byte line (four since px166, three since px159, two before)
 const OLD_MAX: u64 = 64 // px166 (step 5b): boot/sched.S's pax_old_spaces: spaces execs left while another CR3 held them (kernel/smp's MAX)
 const NEVER: u64 = 0xffffffffffffffff
 const FS_BASE: u64 = 0xc0000100 // px12: IA32_FS_BASE (Intel SDM vol. 4)
@@ -1654,6 +1657,9 @@ fn clear(s: u64) {
     // high water falls past the free slots at its top.
     free_area(s)
     put_slot_word(s, W_MARK, 0)
+    put_slot_word(s, W_WAITED, 0) // pax#852
+    put_slot_word(s, W_CPUAT, 0)
+    put_slot_word(s, W_BURST, 0)
     if s + 1 == sv(S_TOP) {
         lower_top()
     }
