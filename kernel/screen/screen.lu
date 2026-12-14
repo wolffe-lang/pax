@@ -265,6 +265,7 @@ const COLOUR: u64 = 0x1ffffff // a colour's 25 bits
 const DIRECT: u64 = 0x1000000 // a colour's tag: 0xRRGGBB below it, not a palette index
 const BLINK_BIT: u64 = 0x4000000000000000 // bit 62, recorded (drawn steady)
 const DRAWN: u64 = 0x3fffffffffffffff // bits 0-61: what decides a cell's pixels
+const UL_BIT: u64 = 0 // px226: a cell's underline row (none drawn yet)
 
 fn sv(i: u64) -> u64 {
     // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
@@ -1913,19 +1914,28 @@ pub const NO_COLOUR: u64 = 0x2000000
 /// cell colour's own DIRECT.
 pub const DIRECT_TAG: u64 = 0x1000000
 
+/// px226: `cell_colour`'s bit, with a foreground, for a cell that draws an
+/// underline row (the pen underlined over a direct foreground).
+pub const UNDERLINE_TAG: u64 = 0x4000000
+
 /// px226: the colour cell (x, y) of the screen shown is drawn in, for the
 /// screen's tests (kmain_screen's probe row, tests/mpx3-screen V11): its
 /// foreground, or its background when `background`, as 0xRRGGBB, with
-/// DIRECT_TAG set when the cell holds a direct colour; NO_COLOUR before
-/// `attach` or outside the grid. The cell's own colour: the cursor's swap
+/// DIRECT_TAG set when the cell holds a direct colour, and with the
+/// foreground UNDERLINE_TAG when it draws an underline row; NO_COLOUR
+/// before `attach` or outside the grid. The cell's own colour: the cursor's swap
 /// is the picture's, not the cell's. Read with IF clear, as `put` writes.
 pub fn cell_colour(x: u64, y: u64, background: bool) -> u64 {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
     var v = NO_COLOUR
     if sv(S_ON) != 0 && x < sv(S_COLS) && y < sv(S_ROWS) {
-        let c = (cell(y * sv(S_COLS) + x) >> (if background { BG_SHIFT } else { FG_SHIFT })) & COLOUR
+        let w = cell(y * sv(S_COLS) + x)
+        let c = (w >> (if background { BG_SHIFT } else { FG_SHIFT })) & COLOUR
         v = if c & DIRECT != 0 { c } else { unpixel(pal(c)) }
+        if !background && w & UL_BIT != 0 {
+            v = v | UNDERLINE_TAG
+        }
     }
     // # Safety: as `put`.
     unsafe { pax_irq_restore(flags) }
