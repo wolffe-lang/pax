@@ -274,7 +274,60 @@ for r in twice['exceptions']:
     print('%s budget/twice/%s/%s/limit cap=%ds slowest-green=%ds (run %d): twice passes the %ds limit, so the cap is the limit' %
           ('PASS' if ok else 'FAIL', r['job'], shape(r), cap, r['seconds'], r['run'], LIMIT))
     failed |= not ok
-held = {r['job'] for r in twice['rows'] + twice['exceptions']} | {u['job'] for u in twice['unmeasured']}
+# pax#846: the twice rule for tests/mpx6-journal's jobs, from its wall time per leg (journal-legs.json). A job
+# whose suite step is `tests/mpx6-journal ... $PAX_LEGS` runs the plan's legs when its PAX_LEGS is the plan's
+# (every leg in the all and partial tiers, native BIOS in full and pr), or its own one leg when PAX_LEGS names
+# one, in the tiers whose legs hold it (tools/ci-plan SHARDS). Its floor in a tier: the peak setup, the peak
+# native build (the archives and the Linux record come first in every job), the peak release build when a
+# release leg runs, each leg's peak (a cancelled run's cut leg a lower bound), the peak post, and the allowance.
+# Each row (budget/journal/<job>/<tier>) holds the cap to twice that floor and to GitHub's limit; a tier's pr
+# rows are fewer than its all rows, so the all rows' floor bounds pr.
+jl = json.loads((DATA / 'journal-legs.json').read_text())
+EVERY_LEG = ['native-bios', 'native-uefi', 'release-bios', 'release-uefi']
+J_TIER_LEGS = {'all': EVERY_LEG, 'partial': EVERY_LEG, 'full': ['native-bios'], 'pr': ['native-bios']}
+
+
+def jbody(job):
+    body = text.split('  ' + job + ':\n', 1)[1]
+    return re.split(r'\n  [A-Za-z0-9_-]+:\n', body, maxsplit=1)[0]
+
+
+def jpeak(get):
+    return max([v for v in (get(r) for r in jl['runs']) if v is not None], default=0)
+
+
+def journal_legs(body):
+    """The legs a journal job runs: None for the plan's, else its own (tier-firmware), from its PAX_LEGS."""
+    m = re.search(r'^      PAX_LEGS: (.*)$', body, re.M)
+    if not m or m[1].strip() == '${{ needs.plan.outputs.legs }}':
+        return None
+    words = m[1].split()
+    opts = dict(zip(words[::2], words[1::2]))
+    tiers = ['native', 'release'] if opts.get('--tier', 'both') == 'both' else [opts['--tier']]
+    fws = ['bios', 'uefi'] if opts.get('--firmware', 'both') == 'both' else [opts['--firmware']]
+    return [t + '-' + f for t in tiers for f in fws]
+
+
+journal_jobs = [j for j in re.findall(r'^  ([A-Za-z0-9_-]+):\s*$', text.split('\njobs:\n', 1)[1], re.M)
+                if re.search(r'^        run: (tools/silence-cap \d+ -- )?tests/mpx6-journal \$PAX_LEGS$', jbody(j), re.M)]
+for job in journal_jobs:
+    own = journal_legs(jbody(job))
+    for tier, plan_legs in J_TIER_LEGS.items():
+        legs = plan_legs if own is None else [x for x in own if x in plan_legs]
+        if not legs:
+            continue
+        floor = (jpeak(lambda r: r['setup']) + jpeak(lambda r: r['build']['native'])
+                 + (jpeak(lambda r: r['build']['release']) if any(x.startswith('release') for x in legs) else 0)
+                 + sum(jpeak(lambda r, x=x: r['legs'].get(x)) for x in legs)
+                 + jpeak(lambda r: r.get('post')) + jl['allowance_seconds'])
+        cap = cap_for(job, {'tier': tier, 'also_release': '[]', 'kvm': 'no'})
+        ok = cap >= 2 * floor and cap <= LIMIT
+        why = ('' if ok else ': twice the floor passes the %ds limit: split the job' % LIMIT if 2 * floor > LIMIT
+               else ': the cap is over the %ds limit' % LIMIT if cap > LIMIT else ': the cap is under twice the floor')
+        print('%s budget/journal/%s/%s cap=%ds legs=%s floor=%ds twice=%ds margin=%ds%s' %
+              ('PASS' if ok else 'FAIL', job, tier, cap, ','.join(legs), floor, 2 * floor, cap - 2 * floor, why))
+        failed |= not ok
+held = {r['job'] for r in twice['rows'] + twice['exceptions']} | {u['job'] for u in twice['unmeasured']} | set(journal_jobs)
 workflow_jobs = [j for j in re.findall(r'^  ([A-Za-z0-9_-]+):\s*$', text.split('\njobs:\n', 1)[1], re.M)
                  if j not in ('plan', 'tier', 'nightly-red')]
 missing = [j for j in workflow_jobs if j not in held]
