@@ -125,6 +125,14 @@
       for a live Linux side alone (tests/mpx6-ext2, mpx6-nvme) restore it
       and fetch nothing that could stop them. Every suite that runs
       tools/fetch-busybox is on one of those lists.
+  P17 a suite split across jobs runs each leg once (pax#846): for every
+      suite in tools/ci-plan's SHARDS, and tests/mpx6-journal always,
+      the jobs whose suite step runs its script on $PAX_LEGS are the
+      table's, each job's own legs are its entry's, and in an all, full,
+      pr and partial plan each leg the plan runs is run by exactly one
+      chosen job, and no chosen job runs a leg the plan does not. A job
+      dropped from the table, the workflow or the tier job leaves its leg
+      run by none, and the row says which.
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -1766,6 +1774,52 @@ say(all('build/mpx5-yew-*-'+role+'/*.'+suffix in editor_job
         for role,suffixes in [('ownership',('log','txt','ppm','json','exit')),('nogit',('log','txt','ppm','json'))]
         for suffix in suffixes),
     "P4 ownership raw verdicts and NoGit receipts are retained")
+
+# --- P17 a suite split across jobs runs each leg once (pax#846) -----------------------------
+# tests/mpx6-journal outgrew its job (215 minutes at 38ec448e, run 49246245087): its four legs run in jobs of
+# their own. Every leg the plan runs must still run, and run once: a leg in no job is a row nobody runs, and a leg
+# in two is a job the budget never sized.
+SHARDS = getattr(cp, "SHARDS", {})
+P17_PLANS = [("all", plan(event="push")), ("full", plan(event="workflow_dispatch", tier="full")),
+             ("pr", plan(event="workflow_dispatch", tier="pr")),
+             ("partial, every leg", plan(event="workflow_dispatch", suites="mpx6-journal")),
+             ("partial, the pr leg", plan(event="workflow_dispatch", suites="mpx6-journal", tier="pr"))]
+
+
+def p17_legs(legs):
+    tiers, fws = cp.leg_set(legs)
+    return {t + "-" + f for t in tiers for f in fws}
+
+
+for fam in sorted(set(SHARDS) | {"mpx6-journal"}):
+    step = re.compile(r"^        run: (tools/silence-cap \d+ -- )?tests/%s \$PAX_LEGS$" % re.escape(fam), re.M)
+    runners = [j for j in SUITES if step.search(blocks[j])]
+    own = {}
+    for j in runners:
+        m = re.search(r"^      PAX_LEGS: (.*)$", blocks[j], re.M)
+        own[j] = None if not m or m.group(1).strip() == "${{ needs.plan.outputs.legs }}" else m.group(1).strip()
+    if fam in SHARDS:
+        table = SHARDS[fam]
+        odd = sorted(j for j in set(runners) | set(table) if j not in runners or j not in table or own[j] != table[j])
+        say(not odd, "P17 tests/%s's jobs are SHARDS' (%s), each on its entry's legs%s" % (
+            fam, " ".join(sorted(table)), ": not so for " + " ".join(odd) if odd else ""))
+    for name, got in P17_PLANS:
+        want = p17_legs(got["legs"])
+        count = {leg: [] for leg in sorted(want)}
+        extra = []
+        for j in runners:
+            if j not in got["suites"]:
+                continue
+            for leg in sorted(p17_legs(got["legs"] if own[j] is None else own[j])):
+                if leg in count:
+                    count[leg].append(j)
+                else:
+                    extra.append("%s runs %s" % (j, leg))
+        bad = ["%s in %d jobs%s" % (leg, len(js), " (" + " ".join(js) + ")" if js else "")
+               for leg, js in count.items() if len(js) != 1] + extra
+        say(not got["tier"].startswith("ERROR") and not bad, "P17 tests/%s, plan %s (tier %s): %s" % (
+            fam, name, got["tier"], "; ".join(bad) if bad else
+            ", ".join("%s by %s" % (leg, js[0]) for leg, js in count.items())))
 
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)
