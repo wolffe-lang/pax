@@ -47,6 +47,12 @@
 //! (tests/mpx6-smp's rank kind): a second after CPU 0's ticks begin, its tick takes kernel/sync's console word and
 //! then its net word, out of rank (net is taken before console), once, and gives both back. Under the kernel lock
 //! neither word can be contended, so it cannot hang; the rank check is what must name it.
+//!
+//! pax#852 (tests/mpx6-smp's wake kind): kernel/sched tells this module each dispatch, each wake by a deadline or a
+//! futex, each urgent wake and each RESCHED `share` sends (no-ops as shipped). A thread the probe names by its own
+//! getppid(0x5105cb01) is watched until a getppid(0x5105cb02) says its counts in one line: its timed wakes, the
+//! dispatches anywhere between each and its own next dispatch (WAKE-DISPATCHES), its urgent wakes and the RESCHEDs
+//! sent for it to busy and to idle processors (URGENT-RESCHED).
 
 use boot_info
 use frames
@@ -428,6 +434,15 @@ fn test_panic() -> never {
 /// retry's waits in MEM-RESTART's step.
 pub fn slow_ms(a: u64, tid: u64) -> u64 {
     if exec_mark(a, tid) { return 0 }
+    // pax#852: the wake kind's marks (WAKE-DISPATCHES, URGENT-RESCHED): the caller watched, its counts said
+    if a == WAKE_WATCH {
+        wake_watch(tid)
+        return 0
+    }
+    if a == WAKE_REPORT {
+        wake_report()
+        return 0
+    }
     if a == ENTRY_ARM || a == ENTRY_DISARM {
         lockled.arm_entry(a == ENTRY_ARM)
         return 0
@@ -1532,4 +1547,169 @@ fn exec_text(base: u64, start: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " failed "), exec_load(EX_FIRED))
     n = put_dec(base, put_s(base, n, " timeouts "), exec_load(EX_TIMEOUTS))
     put_b(base, n, 10)
+}
+
+// --- pax#852: the wake kind's counters (tests/mpx6-smp's WAKE-DISPATCHES and URGENT-RESCHED) -------------------------
+// One thread is watched at a time, from its own getppid(WAKE_WATCH) to a getppid(WAKE_REPORT), which says the counts in
+// one line and ends the watch. A gap: the dispatches anywhere (kernel/sched's `run_next`, on any processor) between a
+// wake of the watched thread by its deadline or a futex and the watched thread's own next dispatch. The urgent wakes
+// (`wake_urgent`) and the RESCHEDs `share` sent for it, to a busy processor or an idle one, are counted beside. Every
+// hook runs under the kernel lock, so the lock orders the counters.
+const WAKE_WATCH: u64 = 0x5105cb01
+const WAKE_REPORT: u64 = 0x5105cb02
+var w_tid: u64 = 0 // the watched thread's tid (0: none)
+var w_disp: u64 = 0 // dispatches anywhere since the watch began
+var w_at: u64 = 0 // w_disp at the watched thread's pending timed wake, plus one (0: none pending)
+var w_timed: u64 = 0 // its wakes by a deadline or a futex
+var w_sum: u64 = 0 // their gaps' sum and the largest
+var w_max: u64 = 0
+var w_g0: u64 = 0 // gaps of 0, 1, 2, 3-7, 8-15, 16 and more
+var w_g1: u64 = 0
+var w_g2: u64 = 0
+var w_g3: u64 = 0
+var w_g8: u64 = 0
+var w_g16: u64 = 0
+var w_urgent: u64 = 0 // its urgent wakes
+var w_busy: u64 = 0 // RESCHEDs sent for it to a processor running a thread, and to an idle one
+var w_idle: u64 = 0
+
+fn watched(tid: u64) -> bool {
+    // # Safety: under the kernel lock, as every reader and writer of the wake counters.
+    let w = unsafe { w_tid }
+    w != 0 && w == tid
+}
+
+/// pax#852: kernel/sched's `run_next`, each thread it switches in: the dispatch counted while a thread is watched, and
+/// the watched thread's gap closed at its own.
+pub fn dispatched(_slot: u64, tid: u64) {
+    // # Safety: as `watched`.
+    if unsafe { w_tid } == 0 {
+        return
+    }
+    // # Safety: as `watched`.
+    let at = unsafe { w_at }
+    if watched(tid) && at != 0 {
+        // # Safety: as `watched`.
+        unsafe {
+            let g = w_disp - (at - 1)
+            w_sum += g
+            if g > w_max {
+                w_max = g
+            }
+            if g == 0 {
+                w_g0 += 1
+            } else if g == 1 {
+                w_g1 += 1
+            } else if g == 2 {
+                w_g2 += 1
+            } else if g < 8 {
+                w_g3 += 1
+            } else if g < 16 {
+                w_g8 += 1
+            } else {
+                w_g16 += 1
+            }
+            w_at = 0
+        }
+    }
+    // # Safety: as `watched`.
+    unsafe { w_disp += 1 }
+}
+
+/// pax#852: kernel/sched, a thread woken by its deadline or a futex: the watched thread's gap opened.
+pub fn timed_woke(_slot: u64, tid: u64) {
+    if watched(tid) {
+        // # Safety: as `watched`.
+        unsafe {
+            w_timed += 1
+            w_at = w_disp + 1
+        }
+    }
+}
+
+/// pax#852: kernel/sched's `wake_urgent`, a thread at the queue's head marked urgent.
+pub fn urgent_woke(_slot: u64, tid: u64) {
+    if watched(tid) {
+        // # Safety: as `watched`.
+        unsafe { w_urgent += 1 }
+    }
+}
+
+/// pax#852: kernel/sched's `share`, a RESCHED sent to a processor running a thread (`busy`) or to an idle one, for the
+/// queued thread named.
+pub fn resched_sent(_cpu: u64, busy: bool, _slot: u64, tid: u64) {
+    if watched(tid) {
+        // # Safety: as `watched`.
+        unsafe {
+            if busy {
+                w_busy += 1
+            } else {
+                w_idle += 1
+            }
+        }
+    }
+}
+
+/// getppid(WAKE_WATCH): the calling thread watched, every count from zero.
+fn wake_watch(tid: u64) {
+    // # Safety: as `watched`.
+    unsafe {
+        w_disp = 0
+        w_at = 0
+        w_timed = 0
+        w_sum = 0
+        w_max = 0
+        w_g0 = 0
+        w_g1 = 0
+        w_g2 = 0
+        w_g3 = 0
+        w_g8 = 0
+        w_g16 = 0
+        w_urgent = 0
+        w_busy = 0
+        w_idle = 0
+        w_tid = tid
+    }
+}
+
+/// getppid(WAKE_REPORT): the watched thread's counts in one line (`testwords: wake tid T timed N gap-sum S gap-max M
+/// gaps 0:a 1:b 2:c 3-7:d 8-15:e 16+:f urgent U resched-busy B resched-idle I dispatches D`), and the watch ended.
+fn wake_report() {
+    // # Safety: as `watched`.
+    let (t, n, s, m, d) = unsafe { (w_tid, w_timed, w_sum, w_max, w_disp) }
+    // # Safety: as `watched`.
+    let (g0, g1, g2, g3, g8, g16) = unsafe { (w_g0, w_g1, w_g2, w_g3, w_g8, w_g16) }
+    // # Safety: as `watched`.
+    let (u, b, i) = unsafe { (w_urgent, w_busy, w_idle) }
+    log.put("testwords: wake tid ")
+    log.dec(t as int)
+    log.put(" timed ")
+    log.dec(n as int)
+    log.put(" gap-sum ")
+    log.dec(s as int)
+    log.put(" gap-max ")
+    log.dec(m as int)
+    log.put(" gaps 0:")
+    log.dec(g0 as int)
+    log.put(" 1:")
+    log.dec(g1 as int)
+    log.put(" 2:")
+    log.dec(g2 as int)
+    log.put(" 3-7:")
+    log.dec(g3 as int)
+    log.put(" 8-15:")
+    log.dec(g8 as int)
+    log.put(" 16+:")
+    log.dec(g16 as int)
+    log.put(" urgent ")
+    log.dec(u as int)
+    log.put(" resched-busy ")
+    log.dec(b as int)
+    log.put(" resched-idle ")
+    log.dec(i as int)
+    log.put(" dispatches ")
+    log.dec(d as int)
+    log.end()
+    // # Safety: as `watched`.
+    unsafe { w_tid = 0 }
 }
