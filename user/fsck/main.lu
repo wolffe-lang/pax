@@ -178,13 +178,13 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
     if first != (if bs == 1024 then 1 else 0) || blocks <= first ||
         bpg < 8 || bpg > bs * 8 || bpg % 8 != 0 || ipg < 16 || ipg > bs * 8 ||
         isize < 128 || isize > bs || bs % isize != 0 || ipg % (bs / isize) != 0 ||
-        firstino < 11 || firstino > ninodes { return invalid }
+        firstino < 11 || firstino > ninodes { print("invalid: superblock geometry"); return invalid }
     let ng = (blocks - first + bpg - 1) / bpg
     if ng > MAX_GROUPS {
         print("unsupported: volume exceeds checker capacity (1048576 groups); no repair committed")
         return unsupported
     }
-    if ninodes != ng * ipg { return invalid }
+    if ninodes != ng * ipg { print("invalid: superblock inode geometry"); return invalid }
     let size = fs_seek(fd, 0, 2) else |_| { return io }
     if size < blocks * bs { print("invalid: truncated filesystem"); return invalid }
     let gd = diskio.exact(fd, (first + 1) * bs, ng * 32)?
@@ -200,13 +200,19 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         // A group's metadata lies inside the group: overlaps are checked
         // against the copy of the superblock and descriptors, then each other.
         let top = if sup then lo + 1 + gdtblocks + reserve else lo
-        if top > hi { return invalid }
+        if top > hi { print("invalid: group descriptor {g}: backup metadata outside group"); return invalid }
         let bb = u(gd, g * 32, 4)
         let ib = u(gd, g * 32 + 4, 4)
         let table = u(gd, g * 32 + 8, 4)
-        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi { return invalid }
-        if bb < top || ib < top || ib == bb { return invalid }
-        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) { return invalid }
+        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi {
+            print("invalid: group descriptor {g}: bitmap or inode table outside group"); return invalid
+        }
+        if bb < top || ib < top || ib == bb {
+            print("invalid: group descriptor {g}: bitmap metadata overlaps"); return invalid
+        }
+        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) {
+            print("invalid: group descriptor {g}: inode table metadata overlaps"); return invalid
+        }
         (mut groups).push(Group { bb: bb, ib: ib, table: table, sup: sup })
     }
     Volume { fd: fd, mode: mode, bs: bs, blocks: blocks, first: first, bpg: bpg,
@@ -472,6 +478,43 @@ fn pass2(mut v: Volume) -> () ! {io} {
                     at += length
                 }
                 if changed { patch(mut v, block * v.bs, b) }
+            }
+        }
+    }
+}
+// Filename keys are byte-preserving hex, not lossy UTF-8 decoding. Keep
+// one directory's keys at a time; the per-block region is still released.
+fn unique_names(mut v: Volume) -> () ! {io} {
+    let digits = "0123456789abcdef".bytes()
+    for k in 0..v.dirs.len {
+        let ino = v.dirs[k].ino
+        region names {
+            var seen = Map[str, bool]()
+            for bi in 0..v.dirs[k].blocks.len {
+                let block = v.dirs[k].blocks[bi]
+                region directory {
+                    let b = read_at(v, block * v.bs, v.bs)?
+                    var at = 0
+                    while at + 8 <= v.bs {
+                        let length = u(b, at + 4, 2)
+                        let len = if v.filetype then b[at + 6] as int else u(b, at + 6, 2)
+                        if length < 8 || length % 4 != 0 || length > v.bs - at || len > 255 || len > length - 8 { break }
+                        if u(b, at, 4) != 0 {
+                            var encoded = List[byte]()
+                            for j in 0..len {
+                                let c = b[at + 8 + j] as int
+                                (mut encoded).push(digits[c >> 4])
+                                (mut encoded).push(digits[c & 15])
+                            }
+                            let name = str_from_utf8(encoded) else ""
+                            if (seen[name] else false) {
+                                refuse(mut v, "directory {ino}: duplicate name at block {block} offset {at}")
+                            }
+                            seen[copy name] = true
+                        }
+                        at += length
+                    }
+                }
             }
         }
     }
@@ -794,8 +837,21 @@ fn commit(mut v: Volume) -> () ! {io} {
     diskio.write_at(v.fd, 1024, v.sb)?
     fs_sync(v.fd) else |_| { return io }
 }
-fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, full} {
+fn check(fd: int, mode: int, epoch: int, device: str) -> int ! {io, invalid, unsupported, full} {
     var v = open_volume(fd, mode, epoch)?
+    if mode == 0 {
+        // The home tree is not a post-recovery certification. Count these
+        // independently of the passes' findings and never clear the state.
+        if u(v.sb, 58, 2) & 1 == 0 {
+            let _finding = report(mut v, "fsck.ext2: {device}: filesystem not clean; offline recovery required", false)
+        }
+        if u(v.sb, 58, 2) & 2 != 0 {
+            let _finding = report(mut v, "fsck.ext2: {device}: filesystem records errors; offline recovery required", false)
+        }
+        if u(v.sb, 96, 4) & 4 != 0 {
+            let _finding = report(mut v, "fsck.ext2: {device}: journal needs recovery; report-only mode does not replay", false)
+        }
+    }
     let recovered = replay(v) else |e| match e {
         unsupported => { return 4 },
         io => { return io },
@@ -805,6 +861,7 @@ fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, ful
     prepare(mut v)
     pass1(mut v)?
     pass2(mut v)?
+    unique_names(mut v)?
     pass3(mut v)?
     pass4(mut v)?
     pass5(mut v)?
@@ -841,7 +898,7 @@ fn main() -> int {
     // O_EXCL without O_CREAT refuses mounted block devices on Linux and
     // PAX. No create, no truncate; regular files also take an advisory lock.
     // # Safety: the private pathname is terminated; flags never create or truncate.
-    let rawfd = unsafe { px72_open(if mode == 0 then 526336 else 524418) }
+    let rawfd = unsafe { px72_open(if mode == 0 then 524416 else 524418) }
     if rawfd < 0 { eprint("fsck.ext2: cannot open device, errno {0 - rawfd}"); return 8 }
     defer raw_close(rawfd)
     // Builtins use runtime handles, not native descriptor numbers. Reopen
@@ -854,5 +911,5 @@ fn main() -> int {
     let time = env_get("E2FSPROGS_FAKE_TIME") else |_| "{time_unix_ms() / 1000}"
     let epoch = time.to_int() else |_| { return 16 }
     if epoch < 1 || epoch > 4294967295 { return 16 }
-    check(fd, mode, epoch) else |e| { eprint("fsck.ext2: {e}"); return 8 }
+    check(fd, mode, epoch, path) else |e| { eprint("fsck.ext2: {path}: {e}"); return 8 }
 }

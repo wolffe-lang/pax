@@ -44,6 +44,9 @@ crash)
 first)
     check
     if /bin/fsck.ext2 -y /dev/vda2; then echo PX72_UNSAFE_MOUNTED; else echo PX72_MOUNTED_REFUSED; fi
+    /bin/fsck.ext2 -n /dev/vda2
+    status=$?
+    if [ "$status" = 8 ]; then echo FR_MOUNTED_REFUSED; else echo FR_UNSAFE_MOUNTED; fi
     echo second > /root/stage
     reboot
     ;;
@@ -129,6 +132,9 @@ for fw in firmwares:
         assert 'PANIC' not in text and 'PX72_UNSAFE_MOUNTED' not in text, text
         if phase == 'restart':
             assert 'PX72_MOUNTED_REFUSED' in text, text
+            okay = 'FR_MOUNTED_REFUSED' in text and 'FR_UNSAFE_MOUNTED' not in text
+            print(('PASS ' if okay else 'FAIL ') + 'FR-mounted-' + fw, flush=True)
+            assert okay, text
         else:
             assert 'PX72_SESSION_DONE' in text, text
     final = partition(image, r/(fw+'.final.ext2'))

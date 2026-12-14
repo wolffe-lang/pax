@@ -77,12 +77,20 @@ def main():
         # Only wall-clock check/write timestamps and the mount counter are
         # non-layout choices; retain every other differing offset as a RED.
         unexpected = [i for i in diffs if not (1072 <= i < 1078 or 1088 <= i < 1092)]
-        okay = len(eb) == len(wb) and unchanged and en.returncode == wn.returncode and ep.returncode == wp.returncode and vp.returncode == 0 and not unexpected
+        pending = int.from_bytes(original[1120:1124], 'little') & 4 != 0
+        # These crafted home trees are consistent without replay. PAX's
+        # report-only policy still refuses a pending recovery, explicitly.
+        report_expected = 4 if pending else en.returncode
+        policy = pending and en.returncode == 0
+        okay = len(eb) == len(wb) and unchanged and en.returncode in (0, 4) and wn.returncode == report_expected and ep.returncode == wp.returncode and vp.returncode == 0 and not unexpected
         result = {'case': name, 'report_unchanged': unchanged, 'oracle_report': en.returncode, 'wolf_report': wn.returncode, 'oracle_rc': ep.returncode, 'wolf_rc': wp.returncode,
                   'verify_rc': vp.returncode, 'byte_differences': len(diffs),
                   'unexpected_offsets': unexpected[:30], 'pass': okay}
+        result['report_expected'] = report_expected
+        result['report_policy'] = 'pending-recovery-refuses-oracle-home-clean' if policy else None
         results.append(result)
-        print(('PASS ' if okay else 'FAIL ') + ('journal-ext4-' if a.ext4 else 'journal-') + name + ': ' + json.dumps(result), flush=True)
+        suffix = '-policy-pending-recovery-refuses-oracle-home-clean' if policy else ''
+        print(('PASS ' if okay else 'FAIL ') + ('journal-ext4-' if a.ext4 else 'journal-') + name + suffix + ': ' + json.dumps(result), flush=True)
     (a.work / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
     return int(any(not row['pass'] for row in results))
 
