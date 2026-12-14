@@ -372,6 +372,9 @@ const B_JMETA: u64 = 16 // px68: a journalled volume's metadata (logged, awaitin
 const B_META: u64 = 32
 const B_CLASS_SHIFT: u64 = 6
 const B_CLASS: u64 = 448
+// px229 (pax#849): a file's data block (`data_block`, `fresh_data`, `dirty_data`), so its requests are counted as data
+// (K_UNDER_DATA); a buffer the metadata calls take loses it.
+const B_DATA: u64 = 1024
 /// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
@@ -388,6 +391,16 @@ pub const K_REDIRTY: u64 = 4
 pub const K_FLUSHES: u64 = 5
 pub const K_DIRTY: u64 = 6 // dirty now
 pub const K_FRESH: u64 = 7 // buffers made without a read (a new block)
+/// px229 (pax#849): disk requests whose completion a processor awaited
+/// holding the kernel lock (every one `request` and `flush` wait for), the
+/// part of them that carried a file's data (a miss of `data_block`, the write
+/// of a buffer `fresh_data` made or `dirty_data` marked), and requests the
+/// queue completed off the lock (none yet). /proc/pax-cpus' `io` line.
+pub const K_UNDER: u64 = 8
+/// px229: the part of K_UNDER that carried a file's data.
+pub const K_UNDER_DATA: u64 = 9
+/// px229: requests completed off the kernel lock (the queue's).
+pub const K_OFF: u64 = 10
 
 /// px79: kernel/vblk's request types, for kernel/files' raw I/O (a module
 /// `const` cannot be initialised from another module's, wolf-lang#653).
@@ -1190,6 +1203,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
     wr(r + 48, list)
     hand(disk, r)
     let s = waited(disk, r)
+    kbump(K_UNDER, 1) // px229 (pax#849): awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
     var x = d
     while true {
@@ -1233,6 +1247,7 @@ pub fn flush(d: u64) -> u64 {
     wr(r + 48, 0)
     hand(disk, r)
     let s = waited(disk, r)
+    kbump(K_UNDER, 1) // px229 (pax#849): awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
     bump_dw(disk, D_FLUSHES, 1)
     kbump(K_FLUSHES, 1)
@@ -2206,6 +2221,9 @@ fn write_slot(s: u64) -> u64 {
     let per = bsize / 512
     let r = rw(d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
     kbump(K_WRITES, 1)
+    if hw(s, H_FLAGS) & B_DATA != 0 {
+        kbump(K_UNDER_DATA, 1) // px229: a file's data, awaited under the kernel lock (`request` counted it in K_UNDER)
+    }
     if r == 0 && hw(s, H_FLAGS) & B_DIRTY != 0 {
         // Only a successful home write retires its dirty metadata. A failed
         // slot remains dirty, so the clock hand cannot later evict it as clean.
@@ -2323,6 +2341,17 @@ fn hand_pick(made: u64) -> u64 {
 /// `get` or `fresh`; 0 on an I/O error, past the disk, or with no
 /// buffer to be had.
 pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
+    cached(d, blk, bsize, false)
+}
+
+/// px229 (pax#849): `get` of a file's data block (kernel/ext2's `rspan` and
+/// `wspan`): the buffer marked as data, its requests counted as data.
+pub fn data_block(d: u64, blk: u64, bsize: u64) -> u64 {
+    cached(d, blk, bsize, true)
+}
+
+/// `get` and `data_block`: `data` whether the block is a file's data.
+fn cached(d: u64, blk: u64, bsize: u64, data: bool) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
@@ -2330,7 +2359,7 @@ pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
     let s = find(k)
     if s != NB {
         kbump(K_HITS, 1)
-        put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_REF)
+        put_hw(s, H_FLAGS, as_data(hw(s, H_FLAGS) | B_REF, data))
         return hw(s, H_PA) + hh()
     }
     let v = victim()
@@ -2340,18 +2369,37 @@ pub fn get(d: u64, blk: u64, bsize: u64) -> u64 {
     let per = bsize / 512
     let r = rw(d, vblk.T_IN, blk * per, per, hw(v, H_PA))
     kbump(K_MISSES, 1)
+    if data {
+        kbump(K_UNDER_DATA, 1) // px229: a file's data, awaited under the kernel lock (`request` counted it in K_UNDER)
+    }
     if r != 0 {
         return 0
     }
     rehash(v, k)
-    put_hw(v, H_FLAGS, B_VALID | B_REF)
+    put_hw(v, H_FLAGS, as_data(B_VALID | B_REF, data))
     hw(v, H_PA) + hh()
+}
+
+/// px229: flags `f` with B_DATA as `data` says.
+fn as_data(f: u64, data: bool) -> u64 {
+    if data { f | B_DATA } else { f & !B_DATA }
 }
 
 /// Block `blk` of disk `d` as a new block: its buffer zeroed, not read
 /// (a block just allocated, all of which the caller will write): its
 /// address, as `get`'s; 0 with no buffer.
 pub fn fresh(d: u64, blk: u64, bsize: u64) -> u64 {
+    fresh_as(d, blk, bsize, false)
+}
+
+/// px229 (pax#849): `fresh` of a file's data block (kernel/ext2's `wspan`
+/// and its extents' data): the buffer marked as data.
+pub fn fresh_data(d: u64, blk: u64, bsize: u64) -> u64 {
+    fresh_as(d, blk, bsize, true)
+}
+
+/// `fresh` and `fresh_data`.
+fn fresh_as(d: u64, blk: u64, bsize: u64, data: bool) -> u64 {
     if !present(d) || shift_of(bsize) == 0 {
         return 0
     }
@@ -2370,7 +2418,7 @@ pub fn fresh(d: u64, blk: u64, bsize: u64) -> u64 {
     // px68: a block in the running transaction stays in it (a new
     // indirect block made again); a committed one's old contents are no
     // longer what it holds, so it is no longer awaiting a checkpoint.
-    put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & (B_DIRTY | B_JRUN | B_META | B_CLASS | B_RESV)) | B_VALID | B_REF)
+    put_hw(s, H_FLAGS, as_data((hw(s, H_FLAGS) & (B_DIRTY | B_JRUN | B_META | B_CLASS | B_RESV)) | B_VALID | B_REF, data))
     kbump(K_FRESH, 1)
     va
 }
@@ -2379,7 +2427,13 @@ pub fn fresh(d: u64, blk: u64, bsize: u64) -> u64 {
 /// (write-through) or marked (write-back). 0, -EIO, or -ENOSPC when the
 /// block is not in the cache (a caller that broke the rule above).
 pub fn dirty(d: u64, blk: u64, bsize: u64) -> u64 {
-    mark(d, blk, bsize, 0)
+    mark(d, blk, bsize, 0, false)
+}
+
+/// px229 (pax#849): `dirty` for a file's data block (kernel/ext2's
+/// `ddirty`): the buffer marked as data, so its write is counted as data.
+pub fn dirty_data(d: u64, blk: u64, bsize: u64) -> u64 {
+    mark(d, blk, bsize, 0, true)
 }
 
 /// px164: whether a change just written through kernel address `va` is in
@@ -2439,12 +2493,13 @@ pub fn stray(va: u64) -> (u64, u64, bool) {
 /// class's turn (`sync`, `order`), never by the clock hand while another
 /// buffer can be had.
 pub fn dirty_meta(d: u64, blk: u64, bsize: u64, class: u64) -> u64 {
-    mark(d, blk, bsize, if class < CLASSES { class + 1 } else { CLASSES })
+    mark(d, blk, bsize, if class < CLASSES { class + 1 } else { CLASSES }, false)
 }
 
 /// `dirty`'s and `dirty_meta`'s: `c` 0 for a buffer of no class (file
-/// data, a raw device's block), else its class + 1.
-fn mark(d: u64, blk: u64, bsize: u64, c: u64) -> u64 {
+/// data, a raw device's block), else its class + 1. px229: `data` for a
+/// file's data block (`dirty_data`).
+fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
     let s = find(key(d, bsize, blk))
     if s == NB {
         return neg(ENOSPC)
@@ -2457,7 +2512,7 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64) -> u64 {
         // failed write must remain represented until a real successful retry.
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) + 1)
     }
-    let kept = f & !(B_META | B_CLASS)
+    let kept = as_data(f & !(B_META | B_CLASS), data)
     put_hw(s, H_FLAGS, if c == 0 { kept | B_DIRTY } else { kept | B_DIRTY | B_META | ((c - 1) << B_CLASS_SHIFT) })
     if st(S_POLICY) == WRITE_THROUGH && f & B_JRUN == 0 {
         return write_slot(s)
