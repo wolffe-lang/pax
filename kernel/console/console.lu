@@ -351,7 +351,7 @@ pub const RESTART: u64 = 0xfffffffffffffe00 // -512: never seen by ring 3
 /// its `WAIT`, and the thread waits as a pipe's reader does, until a
 /// key or the deadline (the thread's own word, `sched.self_until`).
 pub const TIMED: u64 = 0xfffffffffffffdfd // -515: never seen by ring 3
-/// A PIT tick in nanoseconds (kernel/ready's NS_PER_TICK).
+/// A PIT tick in nanoseconds (kernel/user's NS_PER_TICK).
 const NS_PER_TICK: u64 = 10000151
 /// What `ioctl` answers for a request refused by name (kernel/user
 /// logs it and answers -ENOTTY).
@@ -1177,8 +1177,9 @@ pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> 
             if vt != 0 && !nonblock {
                 let now = timer.ticks()
                 if until == 0 {
-                    // The tick after: a partial tick never shortens a wait.
-                    return (TIMED, now + (vt * 100000000 + NS_PER_TICK - 1) / NS_PER_TICK + 1)
+                    // pax#852: the first tick at or after the deadline, reckoned from the clock within the tick
+                    // (kernel/timer's `after_ns`): no tick more
+                    return (TIMED, timer.after_ns(vt * 100000000))
                 }
                 if now < until {
                     return (TIMED, until)
@@ -1218,6 +1219,8 @@ pub fn read(t: u64, pml4: u64, buf: u64, n: u64, nonblock: bool, until: u64) -> 
                 bump(t, C_WAITS)
                 return (RESTART, 0)
             }
+            // counted from the last byte's tick, whose place inside that tick is not kept: a tick more (pax#852's
+            // `after_ns` needs the clock at the wait's start)
             let end = sv(t, C_LAST) + (vt * 100000000 + NS_PER_TICK - 1) / NS_PER_TICK + 1
             if timer.ticks() < end {
                 return (TIMED, end)
