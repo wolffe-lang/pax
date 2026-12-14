@@ -63,9 +63,13 @@ PROBES = [
     ('58;5;196', BLOCK, 'paaaaaa', 'p000000'),
     ('4:3', BLOCK, 'p00aaaa', 'p000000'),               # 4:n the underline's style: underline's colour
     ('4:3;24', BLOCK, 'paaaaaa', 'p000000'),
-    ('2;38;2;200;100;50', BLOCK, 'p555555', 'p000000'),  # dim's colour replaces a direct one too
+    ('2;38;2;200;100;50', BLOCK, 'd854221', 'p000000'),  # dim over a direct colour: 2/3 of each channel
     ('58:2::1:2:3', BLOCK, 'paaaaaa', 'p000000'),       # 58's colon form, read whole
+    ('3;38;2;200;100;50', BLOCK, 'dc86432', 'p000000'),  # italic keeps a direct colour
+    ('4;38;2;200;100;50', X, 'dc86432+u', 'p000000'),    # underline keeps it, and lights row 15
+    ('38;2;1;2;3;4:3', SPACE, 'd010203+u', 'p000000'),   # 4:3 the same, on a space: row 15 alone
 ]
+UL_ROW = 15  # the underline row's glyph row
 
 
 def die(msg):
@@ -74,7 +78,7 @@ def die(msg):
 
 
 def rgb(word):
-    return int(word[1:], 16)
+    return int(word[1:7], 16)
 
 
 def cells(log):
@@ -107,12 +111,14 @@ def cell_pixels(w, px, row, col):
     return out
 
 
-def held(w, h, px, glyphs, row, col, cp, fg, bg):
+def held(w, h, px, glyphs, row, col, cp, fg, bg, ul=False):
     """None when cell (row, col) is code point cp in fg on bg, pixel for
-    pixel; else what differs."""
+    pixel (with `ul`, its glyph's underline row lit); else what differs."""
     if (row + 1) * 16 > h or (col + 1) * 8 > w:
         return 'outside the dump'
-    bits = glyphs[cp]
+    bits = list(glyphs[cp])
+    if ul:
+        bits[UL_ROW] = 0xFF
     pix = cell_pixels(w, px, row, col)
     seen = {}
     for y in range(16):
@@ -141,7 +147,7 @@ def pixels(dump, grid):
         return False
     bad = 0
     for i, (sgr, on, fg, bg) in enumerate(PROBES):
-        why = held(w, h, px, glyphs, r, 7 + i, on, rgb(fg), rgb(bg))
+        why = held(w, h, px, glyphs, r, 7 + i, on, rgb(fg), rgb(bg), fg.endswith('+u'))
         if why is None:
             print('PASS V10 %s: row %d column %d drawn %s on %s' % (sgr, r, 7 + i, fg[1:], bg[1:]))
         else:
