@@ -306,3 +306,51 @@ longest kernel lock wait (192.35 ms) are past the predictions. Their causes are 
 
 Batching shootdowns comes next.
 
+## pax#850: no wait for a space's own word under the kernel lock (2026-12-14)
+**Why.** pax#650's retry covers the calls it names. Every other call still took its space's word under the kernel lock
+for each copy (`sched.mm_take`, `tlb.lock`), and when a sibling's memory call held the word off the lock, it spun there
+with interrupts off for the rest of that call. Every other processor's entry waited behind it, ticks included. On the
+860, a task's 32 MiB `mmap` beside its sibling's `clock_gettime` gave whole-machine stalls up to 57 ms, and 32
+CPU-seconds with interrupts off in 30 s.
+
+**The rule it rests on.** Only the kernel lock's holder takes an mm word, and the only holder another processor can see
+is a memory call off the lock (kernel/user's `mem_call`). So a word that reads free at some point of an unbroken hold
+stays free, or this processor's, until the hold ends.
+
+**The gate** (kernel/sched's `mm_gate`), at depth 1 and before any effect:
+- It reads the running thread's word.
+- If the word is busy, it reserves the word's next memory call for the thread (amendment 13's rule), gives the lock
+  back, waits off it for the holder's give count to move (`mm_wait_free`), takes the lock again and looks again.
+- It takes nothing across a wait, so nothing needs revalidating.
+- A free word reserved for the thread itself is unreserved with one uncontended take and give, so an entry that
+  deferred to the thread stops waiting.
+- The rounds are unbounded and off the lock. The reservation makes the sibling's next entry yield, and every other take
+  is made and given back inside one hold.
+- At a deeper level (a tick nested on a kernel thread that switched to this one) it does nothing.
+
+**Where it stands:**
+- `user.serve`'s head, for every system call but the memory calls (their entry already waits off the lock), pax#650's
+  retries and the calls that touch no user memory (getpid, getppid, gettid, the four id reads, getpgrp, sched_yield).
+  A caller ended in place while it waited departs with no effect.
+- `signal.on_return`, just before a signal is taken. A wait there sends the loop round again.
+- `signal.fault`, for every vector but the page fault's, which retries already.
+
+**`vm.cut_maps`** reads each space's records without the word and takes the word only for a space that maps the file.
+That read is safe because records are written under the kernel lock alone: a call off the lock never overlaps one, and
+a private anonymous `mmap` makes none.
+
+**What still waits under the lock.** These take another process's word, and wait only while that process's sibling is
+inside an off-lock memory call:
+- ptrace PEEK/POKE and /proc/<pid>/mem;
+- /proc/<pid>/status and stat;
+- a cut of a file that the process maps.
+
+The retries' four-round fallback (`mm_take_last`) stays. A fair kernel lock (pax#851) removes the race it bounds.
+
+**Rows:**
+- MM-SPIN-UNDER-KLOCK (tests/mpx6-smp's memory kind and memplain, at 2, 4 and 16): the copy convoy. One thread maps and
+  unmaps 32 MiB for 1.5 s while its sibling makes clock_gettime, gettimeofday, a pipe's write and read, poll,
+  ioctl(FIONREAD) and a zero nanosleep. The ledger's mm `contended` count over the step must be 0. Trunk is red at about
+  one wait per call of the mapping thread.
+- `mmgate waits` in /proc/pax-klock (the test build) is the gate's count of waits off the lock.
+
