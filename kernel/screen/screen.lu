@@ -742,10 +742,10 @@ fn prepare(n: u64, w: u64, scale: u64) {
         let at = pax_screen_run as u64 + n * RUN
         var gaddr = pax_font as u64 + g * GH
         if w & UL_BIT != 0 {
-            let copy = at + UL_COPY
-            (copy as *u64).write_volatile((gaddr as *u64).read_volatile())
-            ((copy + 8) as *u64).write_volatile(((gaddr + 8) as *u64).read_volatile() | UL_ROW_BITS)
-            gaddr = copy
+            let ul_glyph = at + UL_COPY
+            (ul_glyph as *u64).write_volatile((gaddr as *u64).read_volatile())
+            ((ul_glyph + 8) as *u64).write_volatile(((gaddr + 8) as *u64).read_volatile() | UL_ROW_BITS)
+            gaddr = ul_glyph
         }
         (at as *u64).write_volatile(gaddr)
         if scale == 1 {
