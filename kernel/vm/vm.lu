@@ -1440,12 +1440,19 @@ pub fn drop_all(a: u64) {
 /// copy freed, a borrowed frame left to the file — so its next touch is
 /// SIGBUS (measured: private copies too) and no space keeps a frame the
 /// tree has given back.
+/// pax#850: only a space with a record of `ino` has a page to drop, and
+/// only such a space's word is taken. Records are written under the kernel
+/// lock alone (a call off it never overlaps a record: `plain_range`, and a
+/// private anonymous `mmap` makes none), so the caller, holding that lock,
+/// reads them without the word; every other space's call in flight off the
+/// lock goes on, and a file's cut no longer waits for every one in the
+/// machine.
 pub fn cut_maps(ino: u64, size: u64) {
     let keep = page_up(size)
     var s: u64 = 0
     while s < sched.top() { // px126: the slots in use
         let (a, pml4) = sched.space_of(s)
-        if a != 0 && pml4 != 0 {
+        if a != 0 && pml4 != 0 && maps_ino(a, ino) {
             // px166 (stage 3a, unit 2): each space's mm word in turn (`s` leads a
             // live process: its own word), under the kernel lock (kernel/files'
             // `resize`); a call of its in flight off the lock finishes first
@@ -1477,6 +1484,20 @@ pub fn cut_maps(ino: u64, size: u64) {
         }
         s += 1
     }
+}
+
+/// pax#850: whether area `a` holds a record of inode `ino` (read under the
+/// kernel lock, which alone writes records: `cut_maps`).
+fn maps_ino(a: u64, ino: u64) -> bool {
+    let top = get(a, A_MAPS_TOP)
+    var r: u64 = 0
+    while r < top {
+        if mw(a, r, M_LO) != 0 && mw(a, r, M_INO) == ino {
+            return true
+        }
+        r += 1
+    }
+    false
 }
 
 /// mremap's census for kernel/user's line at a process's end: (calls
