@@ -34,6 +34,7 @@ NOT_CALLERS = {
     'tools/ci-covered': 'reads the map',
     'tests/ci-plan': "the planner's rows",
     'tests/ci-caches.py': 'this check',
+    'tests/ci-budgets.py': "names the journal's suite to find its jobs in the workflow, never runs it (pax#846)",
     'tests/fetch-retry-selftest': 'lists the fetch sites it checks, tools/disktools among them',
     'tests/tool-bytecode-selftest': 'copies tools/mkdisk to show loading it writes no bytecode; builds no disk',
 }
