@@ -3235,6 +3235,13 @@ static void row_wake(void) {
         while (wk_got <= r && rdtsc() < end) nap(1000000);
     }
     done = wk_wait_done(5000);
+    /* a round that lost its wake leaves the waiter short of 20: it is woken on until it ends, so the join returns */
+    end = rdtsc() + cycles_of_ms(10000);
+    while (!wk_done && rdtsc() < end) {
+        __atomic_store_n(&wk_word, 1, __ATOMIC_SEQ_CST);
+        futex(&wk_word, FUTEX_WAKE_PRIVATE, 1);
+        nap(1000000);
+    }
     join(&wk_one);
     wk_phase_line("futex", tid, 20, "woken", wk_got, done);
     /* URGENT-RESCHED: the pty's reader, its writer never blocking */
@@ -3248,6 +3255,12 @@ static void row_wake(void) {
         spawn(&wk_two, wk_writer, 0);
         done = wk_wait_done(30000);
         join(&wk_two);
+        /* a writer that gave up leaves the reader short of 40 bytes: it is fed until it ends, so the join returns */
+        end = rdtsc() + cycles_of_ms(10000);
+        while (!wk_done && rdtsc() < end) {
+            sc(NR_WRITE, wk_m, "w", 1);
+            nap(10000000);
+        }
         join(&wk_one);
         wk_phase_line("pty", tid, 40, "read", wk_got, done);
         pt_close(wk_m, wk_s);
