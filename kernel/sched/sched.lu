@@ -1109,7 +1109,7 @@ fn wake_urgent(s: u64) {
 /// after 6 ticks, every time, and a poll's timeout as long. IF clear.
 fn wake_timed(s: u64) {
     testwords.timed_woke(s, field(s, offset_of(Thread, pid))) // nothing as shipped
-    if interactive(s) {
+    if false && interactive(s) {
         wake_urgent(s)
         return
     }
