@@ -208,7 +208,8 @@ SUITES = [j for j in JOBS if j not in ("plan", "tier", "nightly-red")]
 # (full, and pr) has only the shard on that leg.
 OFF_MERGE = sorted(j for shards in getattr(cp, "SHARDS", {}).values() for j, legs in shards.items() if legs != MERGE_LEGS)
 LEG_SUITES = [s for s in SUITES if s not in OFF_MERGE]
-FULL_SUITES = [s for s in LEG_SUITES if s != "macos-run"]
+FULL_SUITES = [s for s in LEG_SUITES if s != "macos-run" and s not in cp.INSTALL_ALL]
+LEG_SUITES = [s for s in LEG_SUITES if s not in cp.INSTALL_ALL | cp.INSTALL_FULL | cp.INSTALL_GUIDED]
 
 
 def every(tier):
@@ -219,6 +220,9 @@ def expect(name, got, tier, suites=None, has=(), lacks=(), legs=None):
     why = []
     if got["tier"] != tier:
         why.append("tier %s, wanted %s" % (got["tier"], tier))
+    if suites is not None:
+        # Older path rows pin the chosen families. P18 independently pins each new job.
+        suites = sorted(set(suites) - cp.FANOUT_JOBS | (cp.gate_fit(suites, tier, got["legs"]) & cp.FANOUT_JOBS))
     if suites is not None and sorted(got["suites"]) != sorted(suites):
         why.append("suites %s, wanted %s" % (" ".join(got["suites"]) or "none", " ".join(suites) or "none"))
     for s in has:
@@ -270,7 +274,7 @@ expect("P1 a dispatch naming the journal on the pr leg: its native BIOS job alon
 say(plan(event="workflow_dispatch", tier="release")["tier"].startswith("ERROR rc=2"), "P1 a dispatch asking for a tier that is none is refused")
 expect("P1 a dispatch, one suite: partial, every leg", plan(event="workflow_dispatch", suites="mpx3-tree"), "partial", ["mpx3-tree"], legs="")
 expect("P1 a plant: one suite on the pr leg", plan(event="workflow_dispatch", tier="pr", suites="census"), "partial", ["census"], legs=PR_LEGS)
-expect("P1 a dispatch naming every suite is still partial", plan(event="workflow_dispatch", suites=" ".join(SUITES)), "partial", SUITES, legs="")
+expect("P1 a dispatch naming every suite is still partial", plan(event="workflow_dispatch", suites=" ".join(s for s in SUITES if s not in cp.FANOUT_JOBS)), "partial", SUITES, legs="")
 expect("P1 a dispatch, proof brings macos-run", plan(event="workflow_dispatch", suites="proof"), "partial", ["proof", "macos-run"], legs="")
 expect("P1 a labelled pull request's full run leaves macos-run to the trunk push",
        plan(["notes/px99.md"], event="pull_request", action="synchronize", labels="full-matrix"), "full", lacks=["macos-run"])
@@ -1081,8 +1085,6 @@ vexpect("a rest run: the tier is retired, one the verdict does not know", run_of
 
 # --- P4 the wiring -------------------------------------------------------------------------
 wf = open(os.path.join(ROOT, ".github/workflows/ci.yml")).read()
-say("PAX_INSTALL_BIG_ROWS: ${{ needs.plan.outputs.tier == 'all' && 'all' || needs.plan.outputs.tier == 'full' && '500gb' || 'none' }}" in wf,
-    "P4 big installs: 500 GB in full, 4 TB in all, neither in pr")
 rest_terms = re.findall(r"needs\.plan\.outputs\.tier == 'rest'", wf)
 say(not rest_terms, "P4 no limit, step or env names the retired rest tier (%d do)" % len(rest_terms))
 say("build/mpx6-install/**/*.geometry" in wf,
@@ -1128,7 +1130,14 @@ say(fwrel is not None and "      also_release: ${{ steps.plan.outputs.also_relea
 for j in SUITES:
     b = blocks[j]
     needs = "[plan, proof]" if j == "macos-run" else "plan"
-    ok = ("    needs: %s\n" % needs) in b and ("    if: contains(fromJSON(needs.plan.outputs.suites), '%s')\n" % j) in b
+    if j in cp.EDITORS:
+        needs = "[plan, ci-yew-build]"
+    install_row = j == cp.INSTALL or j in cp.INSTALL_GUIDED | cp.INSTALL_FULL | cp.INSTALL_ALL
+    if install_row:
+        needs = "[plan, mpx6-install-inputs, ci-yew-build]"
+    selected = "contains(fromJSON(needs.plan.outputs.suites), '%s')" % j
+    ok = ("    needs: %s\n" % needs) in b and (("    if: " + selected + "\n") in b or (
+        install_row and ("    if: ${{ !cancelled() && " + selected + " && needs.mpx6-install-inputs.result == 'success' && ") in b))
     why = ""
     script = os.path.join(ROOT, "tests", j)
     run = re.search(r"^\s+run: tests/%s\b(.*)$" % re.escape(j), b, re.M)
@@ -1857,8 +1866,12 @@ say(p18_needs(YBUILD) == {"plan"} and p18_needs(IPREP) == {"plan"}
 for job in sorted(INSTALL_JOBS - {IPREP} | EDITOR_JOBS):
     want = {"plan", YBUILD} | ({IPREP} if job in INSTALL_JOBS else set())
     b = blocks.get(job, "")
-    say(p18_needs(job) == want and "name: pax-ci-yew-${{ github.run_attempt }}" in b
-        and "tools/ci-yew verify" in b and "needs.ci-yew-build.outputs.sha256" in b,
+    download = b.find("name: ${{ needs.ci-yew-build.outputs.artifact }}")
+    verify = b.find('tools/ci-yew verify "$dest" "$EDITOR_SHA"')
+    export = b.find('PAX_CI_YEW=%s')
+    invoke = b.find('tests/mpx6-install --only ' if job in INSTALL_JOBS else 'tests/' + job + ' $PAX_LEGS')
+    say(p18_needs(job) == want and 0 <= download < verify < export < invoke
+        and "EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}" in b,
         "P18 editor digest verified before use: " + job)
 
 P18_PLANS = [
@@ -1870,6 +1883,7 @@ P18_PLANS = [
     ("partial, merge leg", plan(event="workflow_dispatch", suites="mpx6-install", tier="pr"),
      {IPREP, YBUILD} | {INSTALL_GROUPS[g] for g in ("baseline", "guided-bios", "guided-uefi")}, PR_LEGS),
     ("editor only", plan(event="workflow_dispatch", suites="mpx5-yew", tier="pr"), {YBUILD, "mpx5-yew"}, PR_LEGS),
+    ("installer smoke", plan(["tests/mpx6-install.d/verify.py"], **pr), {IPREP, "mpx6-install"}, PR_LEGS),
     ("unrelated", plan(event="workflow_dispatch", suites="mpx6-logs"), set(), ""),
 ]
 for label, got, want, legs in P18_PLANS:
@@ -1879,11 +1893,34 @@ for label, got, want, legs in P18_PLANS:
             ("; got " + " ".join(sorted(actual))) if actual != want else ""))
     for group, job in INSTALL_GROUPS.items():
         matches = [j for j in actual & INSTALL_JOBS
-                   if re.search(r"^        run: tests/mpx6-install --only " + group + r"\b", blocks[j], re.M)]
+                   if re.search(r"^      - name: installer row group [\w-]+\n"
+                                r"        run: tests/mpx6-install --only " + group + r" ", blocks[j], re.M)]
         count = int(job in want)
         if count or matches:
             say(len(matches) == count and (not matches or matches == [job]),
                 "P18 %s installer group %s in %d jobs (wanted %d)" % (label, group, len(matches), count))
+say("if: needs.plan.outputs.tier != 'pr'" in blocks["mpx6-install"]
+    and "PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}" in blocks["mpx6-install-inputs"]
+    and "tests/mpx6-install --only ci-inputs $PAX_LEGS" in blocks[IPREP],
+    "P18 smoke omits the editor and the common preparation keeps the plan's rows and legs")
+with tempfile.TemporaryDirectory() as editor:
+    import hashlib
+    from pathlib import Path
+    d = Path(editor)
+    fixture = b"editor test bytes, not an executable program\n"
+    (d / "yew").write_bytes(fixture)
+    (d / "yew").chmod(0o755)
+    digest = hashlib.sha256(fixture).hexdigest()
+    (d / "sums.txt").write_text(f"yew {digest} {len(fixture)}\n")
+    pin_text = (Path(ROOT) / "user/yew.pin").read_text()
+    rev = re.search(r"^YEW_REV=['\"]?([0-9a-f]{40})", pin_text, re.M)[1]
+    (d / "source.txt").write_text(f"yew {rev}\n")
+    argv = [os.path.join(ROOT, "tools/ci-yew"), "verify", editor, digest]
+    ok = subprocess.run(argv, capture_output=True, text=True)
+    (d / "yew").write_bytes(fixture + b"changed")
+    flipped = subprocess.run(argv, capture_output=True, text=True)
+    say(ok.returncode == 0 and flipped.returncode != 0 and "digest mismatch" in flipped.stderr,
+        "P18 a changed editor fails the producer digest before staging")
 for editor in sorted(EDITOR_JOBS):
     say(re.search(r"^\s+(?:run: )?tests/" + editor + r" \$PAX_LEGS$", blocks.get(editor, ""), re.M)
         and '${{ needs.plan.outputs.legs }}' in blocks.get(editor, ""),

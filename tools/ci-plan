@@ -163,7 +163,7 @@ NATIVE_LEG = {
     "mpx5-jobs": (None, WORKFLOW, "tools/rootdisk-leg mpx5-jobs --tier native --firmware bios"),
     "mpx5-pelt": (None, WORKFLOW, "tools/rootdisk-leg mpx5-pelt --tier native --firmware bios"),
     "mpx6-nvme": (None, WORKFLOW, 'tests/mpx6-nvme --images "$PWD/build/mpx6-nvme" --rows pr --tier native --firmware uefi'),
-    "mpx6-install": (None, WORKFLOW, "the unattended install with no serial port, native UEFI"),
+    "mpx6-install": (None, "tests/mpx6-install", "PAX_INSTALL_TIER=native"),
     # beep-user's summary reads `mn`, set only by the tunes session, which
     # runs on native BIOS alone (tests/mpx3-speaker, line 590).
     "mpx3-speaker": ("bios", "tests/mpx3-speaker", 'else wt="$((mn + en)) 0 0"; fi'),
@@ -376,6 +376,32 @@ SHARDS = {
 }
 
 
+# These jobs are implementation details of a suite, not independent path targets.
+YBUILD = "ci-yew-build"
+EDITORS = {"mpx5-yew", "mpx5-screen"}
+INSTALL = "mpx6-install"
+INSTALL_INPUTS = "mpx6-install-inputs"
+INSTALL_GUIDED = {"mpx6-install-guided-bios", "mpx6-install-guided-uefi"}
+INSTALL_FULL = {"mpx6-install-500gb"}
+INSTALL_ALL = {"mpx6-install-4tb", "mpx6-install-noserial"}
+FANOUT_JOBS = {YBUILD, INSTALL_INPUTS} | INSTALL_GUIDED | INSTALL_FULL | INSTALL_ALL
+
+
+def gate_fit(chosen, tier, legs):
+    out = shard_fit(set(chosen) - FANOUT_JOBS, legs)
+    if out & EDITORS or (INSTALL in out and tier != "pr"):
+        out.add(YBUILD)
+    if INSTALL in out:
+        out.add(INSTALL_INPUTS)
+        if tier in ("full", "all", "partial"):
+            out |= INSTALL_GUIDED
+        if tier in ("full", "all"):
+            out |= INSTALL_FULL
+        if tier == "all":
+            out |= INSTALL_ALL
+    return out
+
+
 def shard_fit(chosen, legs):
     """The chosen jobs, with each sharded suite whole: a chosen shard brings
     its suite's every shard, and then a shard stays only when these legs run
@@ -396,7 +422,11 @@ def shard_fit(chosen, legs):
 
 def plan(a):
     jobs = workflow_jobs()
-    suites = suites_of(jobs)
+    workflow_suites = suites_of(jobs)
+    suites = [j for j in workflow_suites if j not in FANOUT_JOBS]
+    missing = FANOUT_JOBS - set(workflow_suites)
+    if missing:
+        die("missing required suite jobs: " + " ".join(sorted(missing)))
     _, rules = load_map(suites)
     ft = full_tools(rules)
     refs = {s: suite_refs(s, jobs, ft) for s in suites}
@@ -408,7 +438,7 @@ def plan(a):
     kernel = []   # the pull request's kernel paths, for also_release
 
     def result(tier, chosen, legs):
-        chosen = shard_fit(chosen, legs)
+        chosen = gate_fit(chosen, tier, legs)
         if "proof" in chosen and "macos-run" in suites:
             chosen = set(chosen) | {"macos-run"}
         if tier == "full":
@@ -421,7 +451,7 @@ def plan(a):
             die("refused: legs '%s' leave out the native leg that %s boot%s in their own job (NATIVE_LEG)"
                 % (legs, " ".join(short), "" if len(short) > 1 else "s"))
         tcg = (ev == "schedule" and (a.schedule or "") == WEEKLY) or (a.accel or "kvm") == "tcg"
-        return {"tier": tier, "suites": [s for s in suites if s in chosen], "legs": legs, "also_release": also,
+        return {"tier": tier, "suites": [s for s in workflow_suites if s in chosen], "legs": legs, "also_release": also,
                 "kvm": "no" if tcg else "yes", "kvm_suites": KVM_SUITES, "log": log}
 
     labels = [x for x in (a.labels or "").split(",") if x]
@@ -538,7 +568,7 @@ def verdict(needs):
         print("tier: the plan named no tier this file knows (%r)" % tier)
         bad += 1
     elif tier in ("all", "full"):
-        want = shard_fit(every, LEGS[tier])
+        want = gate_fit(every, tier, LEGS[tier])
         want = want - {MACOS} if tier == "full" else want
         if tier == "full" and MACOS in chosen:
             print("tier: a full run chose %s; the merge gate waits for no macOS runner" % MACOS)
@@ -556,6 +586,9 @@ def verdict(needs):
         bad += 1
     elif tier == "partial" and (not chosen or legs not in LEGS.values()):
         print("tier: a partial run must name a suite and a tier's legs (%d suites, legs '%s')" % (len(chosen), legs))
+        bad += 1
+    elif tier in ("pr", "partial") and (chosen & FANOUT_JOBS) != (gate_fit(chosen, tier, legs) & FANOUT_JOBS):
+        print("tier: the shared build or installer row groups do not match the selected suites")
         bad += 1
     elif tier == "noop" and chosen:
         print("tier: a noop run chose %d suites" % len(chosen))

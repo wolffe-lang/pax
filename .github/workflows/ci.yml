@@ -5712,6 +5712,40 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # Build the pinned static editor once; the consumers use this very file.
+  ci-yew-build:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'ci-yew-build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    outputs:
+      sha256: ${{ steps.editor.outputs.sha256 }}
+      artifact: ${{ steps.editor.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ubuntu baseline compiler (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends clang gcc libc6-dev binutils curl
+      - name: build the pinned editor and record its digest
+        id: editor
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tools/mkyew "$dest"
+          sha=$(sha256sum "$dest/yew" | cut -d ' ' -f 1)
+          tools/ci-yew verify "$dest" "$sha"
+          printf 'sha256=%s\nartifact=pax-ci-yew-%s\n' "$sha" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          tar -cf "$dest/yew.tar" -C "$dest" yew sums.txt source.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pax-ci-yew-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pax-ci-yew/yew.tar
+          if-no-files-found: error
+          retention-days: 14
+
   # px58: yew (user/yew.pin, tools/mkyew), the modal terminal editor in
   # wolf, on PAX's console: termwolf's rows (user/termwolf: the termios
   # bits, yew's three modes, the timed reads, the output processing, the
@@ -5721,7 +5755,7 @@ jobs:
   # typed session as `pax`, each against the same binaries in a
   # throwaway container (tools/linux-tree) but the gap table's named rows.
   mpx5-yew:
-    needs: plan
+    needs: [plan, ci-yew-build]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-yew')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5737,6 +5771,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
@@ -5840,7 +5887,7 @@ jobs:
   # typed at the PS/2 keyboard (tools/ps2-session), each screen taken
   # while they run held to screen-ref's.
   mpx5-screen:
-    needs: plan
+    needs: [plan, ci-yew-build]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-screen')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -5853,6 +5900,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
         timeout-minutes: 25
@@ -7117,22 +7177,77 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # px71: smallest policy/executor rows plus real second-disk installs.
-  mpx6-install:
+  # Run common installer checks and prepare public inputs beside the editor build.
+  mpx6-install-inputs:
     needs: plan
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install-inputs')
     runs-on: ubuntu-24.04
-    # px84 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
-    # row), all 10636 s (with 4 TB and the serial-less step), 40% headroom;
-    # see ci-budgets. Measured again 2026-11-17 over fourteen runs: yew's
-    # build alone ranged from 2501 s to 3715 s on the runners. px76's
-    # serial-less install (all tier only) is a step of its own, bounded at
-    # 15 minutes, inside the all tier's 250.
-    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 360 || needs.plan.outputs.tier == 'partial' && 360 || needs.plan.outputs.tier == 'pr' && 60 || 240 }}
+    timeout-minutes: 90
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
-      PAX_INSTALL_BIG_ROWS: ${{ needs.plan.outputs.tier == 'all' && 'all' || needs.plan.outputs.tier == 'full' && '500gb' || 'none' }}
+      CARGO_INCREMENTAL: "0"
+    outputs:
+      sha256: ${{ steps.inputs.outputs.sha256 }}
+      artifact: ${{ steps.inputs.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+      - name: run installer unit cases and build public inputs
+        run: tests/mpx6-install --only ci-inputs $PAX_LEGS
+      - name: pack the public inputs
+        id: inputs
+        run: |
+          tools/ci-install-inputs pack "$RUNNER_TEMP/install-inputs.tar.gz" "$GITHUB_OUTPUT"
+          printf 'artifact=pax-ci-install-inputs-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pax-ci-install-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/install-inputs.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: keep installer phase logs, byte-range proofs and oracle verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-install-inputs
+          path: |
+            build/mpx6-install/**/*.log
+            build/mpx6-install/**/*.serial
+            build/mpx6-install/**/*.verify
+            build/mpx6-install/**/*.fsck
+            build/mpx6-install/**/*.geometry
+            build/mpx6-install/**/*.tree
+            build/mpx6-install/**/*.json
+            build/mpx6-install/**/*.jsonl
+            build/mpx6-install/**/limine-*.bin
+            build/mpx6-install/**/sums.txt
+            build/mpx6-install/**/*.sha256
+          retention-days: 14
+          if-no-files-found: warn
+
+  mpx6-install:
+    needs: [plan, mpx6-install-inputs, ci-yew-build]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install') && needs.mpx6-install-inputs.result == 'success' && (needs.plan.outputs.tier == 'pr' || needs.ci-yew-build.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
       PAX_LOPE_REPO: ${{ github.workspace }}/.lope
       CARGO_INCREMENTAL: "0"
     steps:
@@ -7171,17 +7286,481 @@ jobs:
           token: ${{ secrets.WOLF_CI_TOKEN }}
           path: .lope
           persist-credentials: false
-      - name: guided installer, independent readback and persistent target sessions
-        run: tests/mpx6-install $PAX_LEGS
-      - name: the unattended install with no serial port, native UEFI (px76, tools/qemu-halt --no-serial; the all tier)
-        if: needs.plan.outputs.tier == 'all'
-        timeout-minutes: 15
-        run: tests/mpx6-install --only noserial --inputs "$PWD/build/mpx6-install/inputs"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mpx6-install-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-install-inputs
+      - name: verify and restore public installer inputs
+        env:
+          INPUTS_SHA: ${{ needs.mpx6-install-inputs.outputs.sha256 }}
+        run: tools/ci-install-inputs restore "$RUNNER_TEMP/pax-ci-install-inputs/install-inputs.tar.gz" "$INPUTS_SHA"
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.tier != 'pr'
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        if: needs.plan.outputs.tier != 'pr'
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
+
+      - name: installer row group baseline
+        run: tests/mpx6-install --only baseline --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
       - name: keep installer phase logs, byte-range proofs and oracle verdicts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pax-mpx6-install
+          path: |
+            build/mpx6-install/**/*.log
+            build/mpx6-install/**/*.serial
+            build/mpx6-install/**/*.verify
+            build/mpx6-install/**/*.fsck
+            build/mpx6-install/**/*.geometry
+            build/mpx6-install/**/*.tree
+            build/mpx6-install/**/*.json
+            build/mpx6-install/**/*.jsonl
+            build/mpx6-install/**/limine-*.bin
+            build/mpx6-install/**/sums.txt
+            build/mpx6-install/**/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  mpx6-install-guided-bios:
+    needs: [plan, mpx6-install-inputs, ci-yew-build]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install-guided-bios') && needs.mpx6-install-inputs.result == 'success' && needs.ci-yew-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
+      PAX_LOPE_REPO: ${{ github.workspace }}/.lope
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+      - name: lope's pin
+        id: lope
+        run: |
+          . user/lope.pin
+          echo "rev=$LOPE_REV" >> "$GITHUB_OUTPUT"
+      - name: require the private lope checkout token
+        env:
+          TOKEN: ${{ secrets.WOLF_CI_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::WOLF_CI_TOKEN is required for the installed playground"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: wolffe-lang/lope
+          ref: ${{ steps.lope.outputs.rev }}
+          token: ${{ secrets.WOLF_CI_TOKEN }}
+          path: .lope
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mpx6-install-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-install-inputs
+      - name: verify and restore public installer inputs
+        env:
+          INPUTS_SHA: ${{ needs.mpx6-install-inputs.outputs.sha256 }}
+        run: tools/ci-install-inputs restore "$RUNNER_TEMP/pax-ci-install-inputs/install-inputs.tar.gz" "$INPUTS_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
+
+      - name: installer row group guided-bios
+        run: tests/mpx6-install --only guided-bios --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
+      - name: keep installer phase logs, byte-range proofs and oracle verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-install-guided-bios
+          path: |
+            build/mpx6-install/**/*.log
+            build/mpx6-install/**/*.serial
+            build/mpx6-install/**/*.verify
+            build/mpx6-install/**/*.fsck
+            build/mpx6-install/**/*.geometry
+            build/mpx6-install/**/*.tree
+            build/mpx6-install/**/*.json
+            build/mpx6-install/**/*.jsonl
+            build/mpx6-install/**/limine-*.bin
+            build/mpx6-install/**/sums.txt
+            build/mpx6-install/**/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  mpx6-install-guided-uefi:
+    needs: [plan, mpx6-install-inputs, ci-yew-build]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install-guided-uefi') && needs.mpx6-install-inputs.result == 'success' && needs.ci-yew-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
+      PAX_LOPE_REPO: ${{ github.workspace }}/.lope
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+      - name: lope's pin
+        id: lope
+        run: |
+          . user/lope.pin
+          echo "rev=$LOPE_REV" >> "$GITHUB_OUTPUT"
+      - name: require the private lope checkout token
+        env:
+          TOKEN: ${{ secrets.WOLF_CI_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::WOLF_CI_TOKEN is required for the installed playground"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: wolffe-lang/lope
+          ref: ${{ steps.lope.outputs.rev }}
+          token: ${{ secrets.WOLF_CI_TOKEN }}
+          path: .lope
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mpx6-install-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-install-inputs
+      - name: verify and restore public installer inputs
+        env:
+          INPUTS_SHA: ${{ needs.mpx6-install-inputs.outputs.sha256 }}
+        run: tools/ci-install-inputs restore "$RUNNER_TEMP/pax-ci-install-inputs/install-inputs.tar.gz" "$INPUTS_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
+
+      - name: installer row group guided-uefi
+        run: tests/mpx6-install --only guided-uefi --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
+      - name: keep installer phase logs, byte-range proofs and oracle verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-install-guided-uefi
+          path: |
+            build/mpx6-install/**/*.log
+            build/mpx6-install/**/*.serial
+            build/mpx6-install/**/*.verify
+            build/mpx6-install/**/*.fsck
+            build/mpx6-install/**/*.geometry
+            build/mpx6-install/**/*.tree
+            build/mpx6-install/**/*.json
+            build/mpx6-install/**/*.jsonl
+            build/mpx6-install/**/limine-*.bin
+            build/mpx6-install/**/sums.txt
+            build/mpx6-install/**/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  mpx6-install-500gb:
+    needs: [plan, mpx6-install-inputs, ci-yew-build]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install-500gb') && needs.mpx6-install-inputs.result == 'success' && needs.ci-yew-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
+      PAX_LOPE_REPO: ${{ github.workspace }}/.lope
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+      - name: lope's pin
+        id: lope
+        run: |
+          . user/lope.pin
+          echo "rev=$LOPE_REV" >> "$GITHUB_OUTPUT"
+      - name: require the private lope checkout token
+        env:
+          TOKEN: ${{ secrets.WOLF_CI_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::WOLF_CI_TOKEN is required for the installed playground"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: wolffe-lang/lope
+          ref: ${{ steps.lope.outputs.rev }}
+          token: ${{ secrets.WOLF_CI_TOKEN }}
+          path: .lope
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mpx6-install-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-install-inputs
+      - name: verify and restore public installer inputs
+        env:
+          INPUTS_SHA: ${{ needs.mpx6-install-inputs.outputs.sha256 }}
+        run: tools/ci-install-inputs restore "$RUNNER_TEMP/pax-ci-install-inputs/install-inputs.tar.gz" "$INPUTS_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
+
+      - name: installer row group big-500gb
+        run: tests/mpx6-install --only big-500gb --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
+      - name: keep installer phase logs, byte-range proofs and oracle verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-install-500gb
+          path: |
+            build/mpx6-install/**/*.log
+            build/mpx6-install/**/*.serial
+            build/mpx6-install/**/*.verify
+            build/mpx6-install/**/*.fsck
+            build/mpx6-install/**/*.geometry
+            build/mpx6-install/**/*.tree
+            build/mpx6-install/**/*.json
+            build/mpx6-install/**/*.jsonl
+            build/mpx6-install/**/limine-*.bin
+            build/mpx6-install/**/sums.txt
+            build/mpx6-install/**/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  mpx6-install-4tb:
+    needs: [plan, mpx6-install-inputs, ci-yew-build]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install-4tb') && needs.mpx6-install-inputs.result == 'success' && needs.ci-yew-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
+      PAX_LOPE_REPO: ${{ github.workspace }}/.lope
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+      - name: lope's pin
+        id: lope
+        run: |
+          . user/lope.pin
+          echo "rev=$LOPE_REV" >> "$GITHUB_OUTPUT"
+      - name: require the private lope checkout token
+        env:
+          TOKEN: ${{ secrets.WOLF_CI_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::WOLF_CI_TOKEN is required for the installed playground"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: wolffe-lang/lope
+          ref: ${{ steps.lope.outputs.rev }}
+          token: ${{ secrets.WOLF_CI_TOKEN }}
+          path: .lope
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mpx6-install-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-install-inputs
+      - name: verify and restore public installer inputs
+        env:
+          INPUTS_SHA: ${{ needs.mpx6-install-inputs.outputs.sha256 }}
+        run: tools/ci-install-inputs restore "$RUNNER_TEMP/pax-ci-install-inputs/install-inputs.tar.gz" "$INPUTS_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
+
+      - name: installer row group big-4tb
+        run: tests/mpx6-install --only big-4tb --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
+      - name: keep installer phase logs, byte-range proofs and oracle verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-install-4tb
+          path: |
+            build/mpx6-install/**/*.log
+            build/mpx6-install/**/*.serial
+            build/mpx6-install/**/*.verify
+            build/mpx6-install/**/*.fsck
+            build/mpx6-install/**/*.geometry
+            build/mpx6-install/**/*.tree
+            build/mpx6-install/**/*.json
+            build/mpx6-install/**/*.jsonl
+            build/mpx6-install/**/limine-*.bin
+            build/mpx6-install/**/sums.txt
+            build/mpx6-install/**/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  mpx6-install-noserial:
+    needs: [plan, mpx6-install-inputs, ci-yew-build]
+    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install-noserial') && needs.mpx6-install-inputs.result == 'success' && needs.ci-yew-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_INSTALL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'smoke' || 'full' }}
+      PAX_LOPE_REPO: ${{ github.workspace }}/.lope
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: Ubuntu baseline compiler, QEMU, firmware and independent oracles
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl make strace gdisk fdisk dosfstools mtools e2fsprogs
+      - name: lope's pin
+        id: lope
+        run: |
+          . user/lope.pin
+          echo "rev=$LOPE_REV" >> "$GITHUB_OUTPUT"
+      - name: require the private lope checkout token
+        env:
+          TOKEN: ${{ secrets.WOLF_CI_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::WOLF_CI_TOKEN is required for the installed playground"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: wolffe-lang/lope
+          ref: ${{ steps.lope.outputs.rev }}
+          token: ${{ secrets.WOLF_CI_TOKEN }}
+          path: .lope
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.mpx6-install-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-install-inputs
+      - name: verify and restore public installer inputs
+        env:
+          INPUTS_SHA: ${{ needs.mpx6-install-inputs.outputs.sha256 }}
+        run: tools/ci-install-inputs restore "$RUNNER_TEMP/pax-ci-install-inputs/install-inputs.tar.gz" "$INPUTS_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.ci-yew-build.outputs.artifact }}
+          path: ${{ runner.temp }}/pax-ci-yew
+      - name: verify the editor from this run
+        env:
+          EDITOR_SHA: ${{ needs.ci-yew-build.outputs.sha256 }}
+        run: |
+          dest="$RUNNER_TEMP/pax-ci-yew"
+          tar -xf "$dest/yew.tar" -C "$dest"
+          tools/ci-yew verify "$dest" "$EDITOR_SHA"
+          printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
+
+      - name: installer row group noserial
+        run: tests/mpx6-install --only noserial --prepared --inputs "$PWD/build/mpx6-install/inputs" $PAX_LEGS
+      - name: keep installer phase logs, byte-range proofs and oracle verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-install-noserial
           path: |
             build/mpx6-install/**/*.log
             build/mpx6-install/**/*.serial
@@ -7859,7 +8438,14 @@ jobs:
       - mpx6-staged
       - mpx6-bootlog
       - mpx6-disktools
+      - ci-yew-build
+      - mpx6-install-inputs
       - mpx6-install
+      - mpx6-install-guided-bios
+      - mpx6-install-guided-uefi
+      - mpx6-install-500gb
+      - mpx6-install-4tb
+      - mpx6-install-noserial
       - mpx6-kasumi
       - mpx6-fsck
       - mpx6-games

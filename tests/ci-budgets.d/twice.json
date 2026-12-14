@@ -2389,33 +2389,6 @@
    "job_id": 135151931594
   },
   {
-   "job": "mpx6-install",
-   "tier": "full",
-   "also_release": "[]",
-   "kvm": "no",
-   "seconds": 7146,
-   "run": 44803105428,
-   "job_id": 136590228936
-  },
-  {
-   "job": "mpx6-install",
-   "tier": "partial",
-   "also_release": "[]",
-   "kvm": "no",
-   "seconds": 6333,
-   "run": 43421766746,
-   "job_id": 131918444753
-  },
-  {
-   "job": "mpx6-install",
-   "tier": "pr",
-   "also_release": "[]",
-   "kvm": "no",
-   "seconds": 1533,
-   "run": 44483806891,
-   "job_id": 135423256370
-  },
-  {
    "job": "mpx6-kasumi",
    "tier": "all",
    "also_release": "[]",
@@ -2790,16 +2763,6 @@
    "run": 43719539557,
    "job_id": 132828687597,
    "reason": "twice its slowest green (24328 s) passes GitHub's 360-minute limit on a hosted job: its cap is the limit"
-  },
-  {
-   "job": "mpx6-install",
-   "tier": "all",
-   "also_release": "[]",
-   "kvm": "no",
-   "seconds": 11910,
-   "run": 44484282653,
-   "job_id": 135477836551,
-   "reason": "twice its slowest green (23820 s) passes GitHub's 360-minute limit on a hosted job: its cap is the limit"
   }
  ],
  "unmeasured": [
@@ -2818,6 +2781,38 @@
   {
    "job": "mpx3-args",
    "reason": "a new job (the argument limits, pax#718) with no hosted run yet: its rows come from its first hosted greens; its cap (35 minutes, 50 in the partial and all tiers) is set with a floor"
+  },
+  {
+   "job": "ci-yew-build",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install-inputs",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install-guided-bios",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install-guided-uefi",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install-500gb",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install-4tb",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
+  },
+  {
+   "job": "mpx6-install-noserial",
+   "reason": "new job shape; the phase floor is checked by budget/install-fanout pending hosted evidence"
   }
  ]
 }
