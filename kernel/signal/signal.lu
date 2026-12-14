@@ -1028,6 +1028,15 @@ pub fn on_return(f: u64) -> u64 {
             }
             return restart_fixup(g)
         }
+        // pax#850: a handler's frame, or a default end's descriptors and
+        // mappings, are written below in this hold: the space's mm word is
+        // waited for off the lock first, and after such a wait every check
+        // above is made again (this thread may have been ended, stopped or
+        // given another signal meanwhile).
+        if sched.mm_gate() {
+            guard += 1
+            continue
+        }
         let (sig, info) = sched.take_signal()
         if sig == 0 {
             return restart_fixup(g)
@@ -1107,6 +1116,13 @@ pub fn fault(f: u64, v: u64, bus: bool) -> u64 {
     var mw: u64 = 0
     var ms: u64 = 0
     var fault_addr: u64 = 0
+    // pax#850: a fault other than a page fault (whose retry below waits off
+    // the lock) writes a handler's frame, or its end's descriptors and
+    // mappings, in this hold: its space's mm word waited for off the lock
+    // first, before any effect; a thread ended meanwhile departs.
+    if v != 14 && sched.mm_gate() && sched.ended_here() {
+        return sched.leave_ended(f)
+    }
     if v == 14 {
         // # Safety: capture this fault's CR2 before any off-lock interval.
         fault_addr = unsafe { pax_cr2() }
