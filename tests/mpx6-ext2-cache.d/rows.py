@@ -96,6 +96,23 @@
 #             zero run is said to end at the source's block boundary or not.
 #   C1, C2 and C5 as above, for each of the three boots; C2 also quotes
 #             `block: the cache is full of metadata …` when the cache filled.
+# The kernel lock's disk waits (px229, pax#849). Each a boot of its own on a disk behind QEMU's AHCI (`-device ahci`
+# and `ide-hd`, /dev/sda: the controller of the machine px227 measured), a 1 GiB volume holding /big
+# (tests/mpx6-ext2-cache.d/bigelf.py: a static ELF of 17,600,000 bytes whose code is exit_group(0), the rest one
+# file-backed PT_LOAD), running `churn klock /mnt/w.bin 32 2 /mnt/big 2`: two rounds of a 32 MiB file written in
+# 64 KiB writes, closed, unlinked; then /mnt/big exec'd twice; /proc/pax-cpus' `io` line read before, after the
+# writes and after each exec (kernel/block's K_UNDER, K_UNDER_DATA, K_OFF; kernel/elf's exec hold counts):
+#   klock3    ext3, mounted `defaults` (write-back: every mount's default, the measured machine's root's);
+#   klock2    ext2, mounted `defaults` (write-back; plain ext2's ordered metadata).
+#   C0-klock  the two disks clean (e2fsck -fn), /big on each as written (debugfs dump).
+#   C1, C2, C5 as above, for each boot (C2's fault lines are sda's).
+#   IO-UNDER-KLOCK-<boot>  over the writes: no request that carried a file's data awaited by a processor holding the
+#             kernel lock (under-klock-data's difference 0), and at least 256 requests completed off it (so the data
+#             went to the disk: 2 x 32 MiB is 16,384 blocks; the cache holds 512). The requests still awaited under the
+#             lock (metadata, the journal) printed beside it. Red today: every data request (>= 8,192).
+#   EXEC-HOLD-BLOCKS-<boot>  each exec of /big copied at most 16 spans of its image (a span: at most a page and a
+#             block) within one hold of the kernel lock (exec-hold-last), and at least one. Red today: the whole image
+#             in one hold (about 4,300).
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -125,10 +142,15 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
-ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3")
+ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
-DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3")
+DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2")
 COPY_ROWS = ("copy", "tar", "copy3")
+KLOCK_ROWS = ("klock3", "klock2")  # px229 (pax#849): the kernel lock's disk waits
+KLOCK_DISK = 1 << 30
+KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS = 32, 2, 2
+KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
+KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
 COPY_N, COPY_DIRS = 6000, 600
 CALLS = ("copy", "send", "write")
 TAR_BASE = COPY_DIRS * 512  # the archive's first file header: after one header a directory
@@ -348,10 +370,50 @@ class Suite:
         if why:
             sys.exit(1)
 
-    def boot(self, row, run_line, disk=None, fstype="ext2", extra=()):
+    def build_klock(self):
+        """C0-klock (px229): /big made by bigelf.py, the ext3 and ext2 disks holding it, clean, /big on each as made."""
+        why = []
+        seed = self.out / "klock-seed"
+        seed.mkdir()
+        big = seed / "big"
+        r = subprocess.run([sys.executable, "-I", ROOT / "tests/mpx6-ext2-cache.d/bigelf.py", big],
+                           capture_output=True, text=True)
+        if r.returncode:
+            die("bigelf.py:\n" + r.stdout + r.stderr)
+        want = hashlib.sha256(big.read_bytes()).hexdigest()
+        env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
+        self.klock_disks = {}
+        for fs in sorted({"ext3" if r == "klock3" else "ext2" for r in self.rows if r in KLOCK_ROWS}):
+            disk = self.out / f"klock-{fs}.img"
+            with disk.open("wb") as f:
+                f.truncate(KLOCK_DISK)
+            ext = "root_owner=0:0" if fs == "ext2" else "root_owner=0:0,lazy_journal_init=1"
+            r = process(["mke2fs", "-q", "-F", "-t", fs, "-b", "4096", "-I", "256", "-E", ext, "-L", f"pax-klock-{fs}",
+                         "-U", "5ca1ab1e-0000-4000-8000-000000000849", "-d", seed, disk], capture_output=True, text=True, env=env)
+            if r.returncode:
+                die(f"mke2fs ({fs}):\n" + r.stdout + r.stderr)
+            r = process(["e2fsck", "-fn", disk], capture_output=True, text=True)
+            if r.returncode:
+                why.append(f"the new {fs} disk is not clean: " + r.stdout[-400:])
+            got = disk.parent / f"klock-{fs}-big"
+            process(["debugfs", "-R", f"dump /big {got}", disk], capture_output=True)
+            have = hashlib.sha256(got.read_bytes()).hexdigest() if got.exists() else "missing"
+            if have != want:
+                why.append(f"/big on the {fs} disk is {have}, not {want}")
+            got.unlink(missing_ok=True)
+            self.klock_disks[fs] = disk
+        shutil.rmtree(seed)
+        self.row("C0-klock", not why, "; ".join(why) if why else
+                 f"/big of 17600000 bytes (sha256 {want[:16]}…) on {' and '.join(sorted(self.klock_disks))} disks of "
+                 f"{KLOCK_DISK >> 30} GiB, clean")
+        if why:
+            sys.exit(1)
+
+    def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults"):
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
-        (work / "fstab").write_text(f"/dev/vda /mnt {fstype} defaults 0 0\n")
+        dev = "sda" if ahci else "vda"  # px229: an AHCI disk is sd<letter>, as SATA's are
+        (work / "fstab").write_text(f"/dev/{dev} /mnt {fstype} {opts} 0 0\n")
         (work / "pax-run").write_text(run_line + "\n")
         archive = work / "initramfs.cpio"
         run([ROOT / "tools/mkinitramfs", archive, f"/bin/churn={self.probe}:755", *extra, "/mnt/:755", "/tmp/:1777",
@@ -365,11 +427,12 @@ class Suite:
         if r.returncode:
             die("cp the disk")
         log = work / "serial.log"
+        bus = (["--qemu", "-device", "--qemu", "ahci,id=ca", "--qemu", "-device", "--qemu", "ide-hd,bus=ca.0,drive=d0"]
+               if ahci else ["--qemu", "-device", "--qemu", "virtio-blk-pci,drive=d0"])
         r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
                             "--timeout", "900", "--qemu", "-m", "--qemu", "1G", "--elf", self.kernels[self.tier],
                             "--marker", "halt|PANIC .*",
-                            "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw",
-                            "--qemu", "-device", "--qemu", "virtio-blk-pci,drive=d0", iso],
+                            "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
                            capture_output=True, text=True)
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         text = log.read_text(errors="replace") if log.exists() else ""
@@ -452,6 +515,39 @@ class Suite:
         self.ondisk("tar", disk, "/out-tar", TAR_BASE)
         self.fsck(row, disk)
 
+    def klock(self, row):
+        """px229 (pax#849): the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec."""
+        fs = "ext3" if row == "klock3" else "ext2"
+        opts = "defaults"
+        line = f"/bin/churn klock /mnt/w.bin {KLOCK_MIB} {KLOCK_ROUNDS} /mnt/big {KLOCK_EXECS}"
+        disk, text, rc = self.boot(row, line, self.klock_disks[fs], fs, ahci=True, opts=opts)
+        self.common(row, text, rc, "klock: end", "sda")
+        io = {}
+        for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
+                             r"exec-hold-max (\d+) exec-hold-last (\d+)$", text, re.M):
+            io[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
+        wrote = re.search(r"^klock: wrote (\d+) x (\d+) MiB in (\d+) ms$", text, re.M)
+        if "start" not in io or "write" not in io or not wrote:
+            self.row(f"IO-UNDER-KLOCK-{row}", False, "no `klock: start`, `klock: write` or `klock: wrote` line from the probe")
+        else:
+            du, dd, do = (io["write"][k] - io["start"][k] for k in range(3))
+            ok = dd == 0 and do >= KLOCK_OFF_MIN
+            self.row(f"IO-UNDER-KLOCK-{row}", ok,
+                     f"over {wrote.group(1)} x {wrote.group(2)} MiB in 64 KiB writes ({fs}, {opts}, {wrote.group(3)} ms): "
+                     f"{dd} requests carrying a file's data awaited holding the kernel lock (want 0), {do} completed off "
+                     f"it (want >= {KLOCK_OFF_MIN}); {du} awaited under it in all (metadata and the journal included)")
+        for e in range(1, KLOCK_EXECS + 1):
+            st = re.search(rf"^klock: exec {e} status 0 in (\d+) ms$", text, re.M)
+            got = io.get(f"exec{e}")
+            if not st or not got:
+                self.row(f"EXEC-HOLD-BLOCKS-{row}-{e}", False, f"no `klock: exec {e} status 0` or `klock: exec{e}` line")
+                continue
+            last, most = got[4], got[3]
+            self.row(f"EXEC-HOLD-BLOCKS-{row}-{e}", 1 <= last <= KLOCK_HOLD,
+                     f"exec {e} of /mnt/big (17600000 bytes, {st.group(1)} ms) copied at most {last} image spans within "
+                     f"one kernel-lock hold (want 1 to {KLOCK_HOLD}); the most since the boot {most}")
+        self.fsck(row, disk)
+
     def guest(self, name, call, text):
         """C6: the probe's own read-back of the phase, before any reboot."""
         m = re.search(rf"^copy: {call} (\d+) files, (\d+) damaged, (\d+) whole-zero, (\d+) leading-run, (\d+) other, "
@@ -496,7 +592,7 @@ class Suite:
                  f"{len(bad) - kinds['whole'] - kinds['lead-boundary'] - kinds['lead-elsewhere']} otherwise: " +
                  ", ".join(f"{p} ({s})" for p, s in bad[:6]))
 
-    def common(self, row, text, rc, end):
+    def common(self, row, text, rc, end, dev="vda"):
         why = []
         if not re.search(rf"^{re.escape(end)}$", text, re.M):
             why.append(f"no '{end}'")
@@ -506,10 +602,10 @@ class Suite:
             why.append(f"not halted (qemu-halt {rc})")
         if re.search(r"^PANIC ", text, re.M):
             why.append("PANIC")
-        books = re.search(r"^block: vda: .*$", text, re.M)
+        books = re.search(rf"^block: {dev}: .*$", text, re.M)
         self.row(f"C1-{row}", not why, ("; ".join(why) if why else "the probe ended, init 0, halted") +
                  (f"; {books.group(0)}" if books else ""))
-        faults = re.findall(r"^ext2: vda: [a-z].*$", text, re.M)
+        faults = re.findall(rf"^ext2: {dev}: [a-z].*$", text, re.M)
         early = re.findall(r"^block: the cache is full of metadata.*$", text, re.M)
         self.row(f"C2-{row}", not faults, (" | ".join(faults[:4]) if faults else "no ext2 fault line") +
                  (f" (and: {early[0]})" if early else ""))
@@ -541,6 +637,8 @@ def main():
     s.build()
     if any(r in COPY_ROWS for r in rows):
         s.build_copy()
+    if any(r in KLOCK_ROWS for r in rows):
+        s.build_klock()
     for fw in legs:
         if fw == "uefi" and not ovmf():
             if os.environ.get("PAX_REQUIRE_UEFI") == "1":
@@ -557,6 +655,8 @@ def main():
                     s.copies(r)
                 elif r == "tar":
                     s.tar(r)
+                elif r in KLOCK_ROWS:
+                    s.klock(r)
                 else:
                     s.scene(r, 48 if r == "pressure" else 0)
     say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows)") + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}")
