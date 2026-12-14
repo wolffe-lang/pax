@@ -1068,6 +1068,10 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " refused "), lockled.restart_count(1))
     n = put_dec(base, put_s(base, n, " stale "), lockled.restart_count(2))
     n = put_b(base, n, 10)
+    // pax#850: kernel/sched's gate, its waits off the lock for a busy mm word since the boot (MM-SPIN-UNDER-KLOCK's
+    // witness that the copy convoy was met there rather than under the lock)
+    n = put_dec(base, put_s(base, n, "mmgate waits "), lockled.gate_count())
+    n = put_b(base, n, 10)
     // the own-space entry calls' witness (tests/mpx6-smp.d/owncall.py): each processor inside the marked pre-effect
     // retry gap, by the key of the call it serves (the call's number + 1)
     n = put_s(base, n, "mmrestart keys")

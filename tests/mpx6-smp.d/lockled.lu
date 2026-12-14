@@ -133,6 +133,9 @@ var restart_armed: bool = false
 var restart_waits: u64 = 0
 var restart_refused: u64 = 0
 var restart_stale: u64 = 0
+// pax#850: kernel/sched's gate (`mm_gate`), its waits off the kernel lock for a busy mm word since the boot. Written
+// under the kernel lock alone (the gate's hook runs as it takes the lock again), so one processor at a time.
+var gate_waits: u64 = 0
 
 /// The test words' `start`, at the boot before any other processor runs: the directory page (its first PAGES words
 /// the zeroed pages' addresses) and whether the ranks are checked. The directory is set last.
@@ -535,6 +538,22 @@ pub fn restart_waited(same: bool) {
         // # Safety: as above.
         unsafe { restart_refused += 1 }
     }
+}
+
+/// pax#850: kernel/sched's gate, as it takes the kernel lock again after a wait off it for a busy mm word: counted.
+/// Under the kernel lock.
+pub fn gate_waited() {
+    if d() == 0 {
+        return
+    }
+    // # Safety: written under the kernel lock alone.
+    unsafe { gate_waits += 1 }
+}
+
+/// pax#850: the gate's waits off the kernel lock since the boot, read by the test words' text under the kernel lock.
+pub fn gate_count() -> u64 {
+    // # Safety: written and read under the kernel lock alone.
+    unsafe { gate_waits }
 }
 
 /// Stage 3a.3: the restart witness's count `i` since the boot (0 waits, 1 refused, 2 stale), read by the test words'

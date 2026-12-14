@@ -411,7 +411,22 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          round += 1
      }
      if !mm_same(s, tid, lead, owner, otid, cr3, epoch) {
-@@ -1799,6 +1809,8 @@
+@@ -1801,9 +1811,14 @@
+         if h == 0 {
+             return waited
+         }
++        testwords.ledger_gave_call()
+         klock.give_for_call()
+         mm_wait_free(h, g, 0)
++        let t0 = testwords.ledger_now()
+         klock.take_after_call()
++        testwords.ledger_retook(t0)
++        // pax#850 (the test build alone): the gate's wait off the lock, counted (`mmgate waits`)
++        lockled.gate_waited()
+         ambient_resume()
+         waited = true
+     }
+@@ -1886,6 +1901,8 @@
      if tlb.holds(w) {
          return (w, MM_NESTED) // taken already on this processor: the outer take gives it back
      }
@@ -420,7 +435,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w))
  }
 
-@@ -1859,6 +1871,7 @@
+@@ -1946,6 +1963,7 @@
      // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
      var r = unsafe { na.read_volatile() }
      if r != 0 && r != me && !mm_next_live(r, s) {
@@ -428,7 +443,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
          r = 0
-@@ -1876,6 +1889,7 @@
+@@ -1963,6 +1981,7 @@
              }
          }
          if r != 0 && r != me {
@@ -436,7 +451,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              let t = (r & MMNEXT_SLOT) - 1
              let x = slot_word(t, W_CPU)
              return (w, 0, x, tlb.gives(x - 1), t + 1)
-@@ -1885,6 +1899,8 @@
+@@ -1972,6 +1991,8 @@
          // # Safety: as above.
          unsafe { na.write_volatile(0) }
      }
@@ -445,7 +460,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
      (w, tlb.lock(w), 0, 0, 0)
  }
 
-@@ -1933,6 +1949,8 @@
+@@ -2020,6 +2041,8 @@
          if !done {
              tlb.answer()
              sync.relax()
@@ -454,7 +469,7 @@ diff --git a/kernel/sched/sched.lu b/kernel/sched/sched.lu
              // # Safety: as above.
              done = unsafe { pax_rdtsc() } > until || (t != 0 && slot_word(t - 1, W_CPU) != h)
          }
-@@ -1959,6 +1977,7 @@
+@@ -2046,6 +2069,7 @@
      if tlb.holds(w) {
          return (w, MM_NESTED)
      }
@@ -591,7 +606,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
      sched.mm_take_last(sched.self_slot())
  }
 
-@@ -1013,6 +1022,7 @@
+@@ -1034,6 +1043,7 @@
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -599,7 +614,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -1027,7 +1037,9 @@
+@@ -1048,7 +1058,9 @@
      }
      sched.mm_give(w, saved)
      if off {
@@ -620,7 +635,7 @@ diff --git a/kernel/vm/vm.lu b/kernel/vm/vm.lu
  use paging
  use sched
  use tlb
-@@ -580,6 +581,7 @@
+@@ -611,6 +612,7 @@
              }
              pg += PAGE
          }
