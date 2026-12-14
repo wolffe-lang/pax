@@ -2465,6 +2465,13 @@
   ],
   [
     "global",
+    "kernel/timer/timer.lu",
+    134,
+    "<module>",
+    "var last_ns: u64 = 0"
+  ],
+  [
+    "global",
     "kernel/tlb/tlb.lu",
     103,
     "<module>",
@@ -2641,56 +2648,56 @@
   [
     "irq-save",
     "kernel/user/user.lu",
-    617,
+    618,
     "pax_user_thread",
     "let _flags = sync.irq_save()"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2315,
+    2325,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2316,
+    2326,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2317,
+    2327,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2318,
+    2328,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2396,
+    2406,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2510,
+    2520,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2547,
+    2557,
     "the_end",
     "let _off = sync.irq_save()"
   ],
