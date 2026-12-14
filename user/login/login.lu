@@ -256,11 +256,7 @@ fn enter(u: users.User) -> int {
     if term.len > 0 {
         (mut env).push("TERM={term}")
     }
-    // px226: the terminal's colour depth, as found (kernel/kmain_console's)
-    let colorterm = env_get("COLORTERM") else ""
-    if colorterm.len > 0 {
-        (mut env).push("COLORTERM={colorterm}")
-    }
+    // PLANT px226-P2: COLORTERM dropped at the login again (TERM alone kept)
     let runtime = runtime_dir(u)
     var why = ""
     os_set_ids(u.uid, u.gid, groups) else |e| match e {
