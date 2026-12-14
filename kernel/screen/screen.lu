@@ -1143,6 +1143,21 @@ fn colon(i: u64) -> bool {
     i < 16 && (sv(S_COLON) >> i) & 1 != 0
 }
 
+/// PLANT px226-P1: px70's foreground mapping, RGB to the measured VT's
+/// nearest of 16 (bit 3 the intensity).
+fn vt_nearest(red: u64, green: u64, blue: u64) -> u64 {
+    let r = red & 255
+    let g = green & 255
+    let b = blue & 255
+    var max = r
+    if g > max { max = g }
+    if b > max { max = b }
+    var c = (if r > max / 2 { 1 } else { 0 }) | (if g > max / 2 { 2 } else { 0 }) | (if b > max / 2 { 4 } else { 0 })
+    if c == 7 && max <= 85 { c = 8 }
+    else if max > 170 { c |= 8 }
+    c
+}
+
 /// SGR with the `n` parameters read.
 fn sgr(n: u64) {
     var k: u64 = 0
@@ -1196,7 +1211,12 @@ fn sgr(n: u64) {
                 if index < 256 && p != 58 { put_sv(if p == 38 { S_FG } else { S_BG }, xterm(index)) }
                 k += 2
             } else if k + 1 < n && ps(k + 1) == 2 {
-                if k + 4 < n && p != 58 {
+                if k + 4 < n && p == 38 {
+                    // PLANT px226-P1: 38;2 quantized to the VT's nearest of 16 again
+                    let q = vt_nearest(ps(k + 2), ps(k + 3), ps(k + 4))
+                    put_sv(S_FG, q & 7)
+                    put_sv(S_BOLD, q >> 3)
+                } else if k + 4 < n && p != 58 {
                     let c = DIRECT | ((ps(k + 2) & 255) << 16) | ((ps(k + 3) & 255) << 8) | (ps(k + 4) & 255)
                     put_sv(if p == 38 { S_FG } else { S_BG }, c)
                 }
