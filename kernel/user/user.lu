@@ -83,8 +83,9 @@
 //!   GRND_INSECURE RDRAND else the TSC's fold: kernel/random), `clock_
 //!   gettime` (228), `time` (201), `gettimeofday` (96) (the PIT's tick
 //!   count: PAX has no wall clock and no vDSO), `clock_nanosleep` (230)
-//!   and `nanosleep` (35) (the thread sleeps until the tick after the
-//!   deadline, kernel/sched's `sleep_current`), `uname` (63, "PAX"),
+//!   and `nanosleep` (35) (the thread sleeps until the first tick at or
+//!   after the deadline, pax#852: kernel/timer's `after_ns`; kernel/sched's
+//!   `sleep_current`), `uname` (63, "PAX"),
 //!   `prctl` (157) PR_GET_NAME, `prlimit64` (302, read-only: the stack
 //!   PAX gives, kernel/files' descriptors, the rest unlimited; px55: the
 //!   core file's soft limit 0, its hard one unlimited, kernel/procfs's
@@ -1933,6 +1934,12 @@ fn gettimeofday(tv: u64, tz: u64) -> u64 {
 /// The tick a sleep of `req` (a user timespec) ends at, absolute when
 /// `abs` (px26: on the wall clock when `wall`); 0 for a bad request
 /// (-EINVAL or -EFAULT's case, in `bad`).
+/// pax#852: the first tick at or after the deadline, with no tick more. A
+/// relative sleep's deadline is reckoned from the clock within the current
+/// tick (kernel/timer's `after_ns`): a 1 ms sleep from just after a tick ends
+/// at the next one, where it took the one after that. An absolute one is
+/// against the clock itself, which reads ticks: the first tick whose reading
+/// is at or past the target.
 /// Returns (wake tick, errno result or 0).
 fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
     let pml4 = paging.live()
@@ -1950,8 +1957,12 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
     var target = s * NS_PER_SEC + nsec
     let now = now_ns()
     if !abs {
-        target = target + now
-    } else if wall {
+        if target == 0 {
+            return (0, 0)
+        }
+        return (timer.after_ns(target), 0) // pax#852: from the clock within the tick, no tick more
+    }
+    if wall {
         // px26: a date on the wall clock, as a count of ticks' worth.
         let w = wall_ns()
         target = if target > w { target - w + now } else { 0 }
@@ -1959,8 +1970,7 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
     if target <= now {
         return (0, 0)
     }
-    let t = (target + NS_PER_TICK - 1) / NS_PER_TICK
-    (t + 1, 0) // the tick after: a partial tick never shortens a sleep
+    ((target + NS_PER_TICK - 1) / NS_PER_TICK, 0) // pax#852: the first tick that reads the target or past it
 }
 
 /// A system call (kernel/interrupts, vector PAX_SYSCALL): the frame to
