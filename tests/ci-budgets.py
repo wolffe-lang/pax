@@ -337,7 +337,8 @@ failed |= bool(missing)
 # The silence cap (silence.json): a wrapped suite step is stopped when it prints nothing for its limit
 # (tools/silence-cap), long before its job's cap when it hangs. Each limit is at least twice the longest silence
 # measured inside that step, and at least the floor; it is under the job's cap on every leg (a one-leg tier's cap
-# may come first); the step is exactly `tools/silence-cap LIMIT -- tests/JOB $PAX_LEGS`, so its exit 124 fails the
+# may come first); the step is exactly `tools/silence-cap LIMIT -- tests/JOB $PAX_LEGS` (tests/SUITE for a job of a
+# suite run one leg a job), so its exit 124 fails the
 # job (no `||`, no pipe, no continue-on-error); no other step uses the tool; and the plan job runs its selftest.
 
 
@@ -352,7 +353,8 @@ for r in silence['rows']:
     need = max(silence['floor_minutes'], 5 * -(-2 * r['seconds'] // 300))
     every_cap = cap_for(job, {'tier': 'all', 'also_release': '[]', 'kvm': 'no'})
     body = job_body(job)
-    step = '        run: tools/silence-cap %d -- tests/%s $PAX_LEGS\n' % (limit, job)
+    # a suite run as one job a leg (pax#846) names its script in the row's `suite`
+    step = '        run: tools/silence-cap %d -- tests/%s $PAX_LEGS\n' % (limit, r.get('suite', job))
     why = []
     if limit < need:
         why.append('limit %d min under max(%d, twice %d s)' % (limit, silence['floor_minutes'], r['seconds']))
