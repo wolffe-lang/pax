@@ -19,6 +19,9 @@
                                    guards and (stage 3a.3) the shared retry's rounds (MEM-RESTART), and the end asked
                                    while another process unmaps (MEM-END)
      /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
+     /bin/smpprobe wake            SMP-ACTIVE, then the wake kind (pax#852): SLEEP-TICKS idle, then beside 2N spinners
+                                   WAKE-DISPATCHES (a sleeper, a futex waiter) and URGENT-RESCHED (a pty's reader), each
+                                   watched thread's counts said by a test kernel
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
                                    SMP-STOPWRITE (SIGSTOP to a process writing a pipe there)
@@ -3101,6 +3104,159 @@ static void row_memory(void) {
     mem_end();
 }
 
+/* --- pax#852: the wake kind (SLEEP-TICKS, WAKE-DISPATCHES, URGENT-RESCHED) --------------------------------------------
+   SLEEP-TICKS first, on an idle machine: 20 rounds, each starting just after CLOCK_MONOTONIC changes (PAX's clock is the
+   tick count, one step a tick), of a 1 ms nanosleep, and the tick boundaries it crossed, read from the same clock. Then
+   2N spinners on the N processors that run threads (/proc/pax-cpus' `active`), which make no system call, and three
+   watched threads, one at a time, each naming itself to a test kernel by getppid(WAKE_WATCH) and having its counts said
+   by getppid(WAKE_REPORT) (`testwords: wake tid T …`, tests/mpx6-smp.d/testwords.lu): a sleeper of 40 1 ms nanosleeps
+   (wakes by a deadline), a futex waiter woken 20 times by this thread after it has waited 20 ms each time (futex wakes),
+   and a pty's reader woken by 40 bytes from a writer that never blocks (urgent wakes with every processor busy). The
+   probe says each phase's watched tid, rounds and what it saw; the kernel's line carries the counts. */
+#define WK_TICK_NS 10000151ul
+#define WAKE_WATCH 0x5105cb01ul
+#define WAKE_REPORT 0x5105cb02ul
+#define WK_MAX 32
+static struct thr wk_thr[WK_MAX], wk_one, wk_two;
+static volatile U wk_stop, wk_started, wk_got, wk_ready;
+static volatile int wk_word, wk_done;
+static volatile U *wk_c;
+static L wk_m = -1, wk_s = -1;
+static void wk_spin(void *arg) {
+    U i = (U)arg;
+    __atomic_add_fetch(&wk_started, 1, __ATOMIC_SEQ_CST);
+    while (!wk_stop) wk_c[i * 8]++;
+}
+/* a phase's end, in its watched thread: the counts said, this thread woken */
+static void wk_finish(void) {
+    sc(NR_GETPPID, WAKE_REPORT, 0, 0);
+    __atomic_store_n(&wk_done, 1, __ATOMIC_SEQ_CST);
+    futex(&wk_done, FUTEX_WAKE_PRIVATE, 1);
+}
+/* this thread waits for the phase's end, up to `ms` of TSC time (each wait bounded at 500 ms) */
+static int wk_wait_done(U ms) {
+    U end = rdtsc() + cycles_of_ms(ms);
+    while (!__atomic_load_n(&wk_done, __ATOMIC_SEQ_CST)) {
+        if (rdtsc() > end) return 0;
+        U ts[2] = { 0, 500000000ul };
+        sc6(NR_FUTEX, (L)&wk_done, FUTEX_WAIT_PRIVATE, 0, (L)ts, 0, 0);
+    }
+    return 1;
+}
+static void wk_sleeper(void *arg) {
+    (void)arg;
+    sc(NR_GETPPID, WAKE_WATCH, 0, 0);
+    for (int r = 0; r < 40; r++) nap(1000000);
+    wk_finish();
+}
+static void wk_waiter(void *arg) {
+    (void)arg;
+    sc(NR_GETPPID, WAKE_WATCH, 0, 0);
+    __atomic_store_n(&wk_ready, 1, __ATOMIC_SEQ_CST);
+    for (int r = 0; r < 20; r++) {
+        while (!__atomic_load_n(&wk_word, __ATOMIC_SEQ_CST)) futex(&wk_word, FUTEX_WAIT_PRIVATE, 0);
+        __atomic_store_n(&wk_word, 0, __ATOMIC_SEQ_CST);
+        __atomic_add_fetch(&wk_got, 1, __ATOMIC_SEQ_CST);
+    }
+    wk_finish();
+}
+static void wk_reader(void *arg) {
+    (void)arg;
+    sc(NR_GETPPID, WAKE_WATCH, 0, 0);
+    __atomic_store_n(&wk_ready, 1, __ATOMIC_SEQ_CST);
+    for (int r = 0; r < 40; r++) {
+        char c;
+        if (sc(NR_READ, wk_s, &c, 1) != 1) break;
+        __atomic_add_fetch(&wk_got, 1, __ATOMIC_SEQ_CST);
+    }
+    wk_finish();
+}
+/* the pty's writer: never blocks; 3 ms of spin, one byte, then spins until the reader has it (2 s at most) */
+static void wk_writer(void *arg) {
+    (void)arg;
+    U end = rdtsc() + cycles_of_ms(2000);
+    while (!wk_ready && rdtsc() < end) {}
+    for (U r = 0; r < 40; r++) {
+        U t = rdtsc() + cycles_of_ms(3);
+        while (rdtsc() < t) {}
+        if (sc(NR_WRITE, wk_m, "w", 1) != 1) break;
+        end = rdtsc() + cycles_of_ms(2000);
+        while (wk_got <= r && rdtsc() < end) {}
+    }
+}
+static void wk_phase_line(const char *name, L tid, U rounds, const char *what, U seen, int done) {
+    struct ln l;
+    l.n = 0; ls(&l, "SMP-WAKE phase "); ls(&l, name); ls(&l, " tid "); lsd(&l, tid); ls(&l, " rounds "); ld(&l, rounds);
+    ls(&l, " "); ls(&l, what); ls(&l, " "); ld(&l, seen); ls(&l, done ? " done yes" : " done no"); le(&l);
+}
+static void row_wake(void) {
+    struct ln l;
+    struct snap z;
+    /* SLEEP-TICKS: idle, before the spinners */
+    U hist[4] = { 0, 0, 0, 0 }, min = ~0ul;
+    for (int r = 0; r < 20; r++) {
+        U a = mono_ns(), t0;
+        do { t0 = mono_ns(); } while (t0 == a);
+        nap(1000000);
+        U t1 = mono_ns();
+        U k = (t1 - t0 + WK_TICK_NS / 2) / WK_TICK_NS;
+        hist[k < 3 ? k : 3]++;
+        if (k < min) min = k;
+    }
+    l.n = 0; ls(&l, "SMP-WAKE sleep rounds 20 ticks 0:"); ld(&l, hist[0]); ls(&l, " 1:"); ld(&l, hist[1]); ls(&l, " 2:");
+    ld(&l, hist[2]); ls(&l, " 3+:"); ld(&l, hist[3]); ls(&l, " min "); ld(&l, min); le(&l);
+    /* the spinners: 2N on N */
+    int n = take(&z) && z.active > 0 ? (int)z.active : 1;
+    int t = 2 * n > WK_MAX ? WK_MAX : 2 * n;
+    wk_c = map(4096 * 8, PROT_RW, MAP_PRIVATE_ANON);
+    wk_stop = 0; wk_started = 0;
+    for (int i = 0; i < t; i++) spawn(&wk_thr[i], wk_spin, (void *)(U)i);
+    U end = rdtsc() + cycles_of_ms(2000);
+    while (wk_started < (U)t && rdtsc() < end) nap(1000000);
+    l.n = 0; ls(&l, "SMP-WAKE spinners "); ld(&l, (U)t); ls(&l, " started "); ld(&l, wk_started); ls(&l, " processors ");
+    ld(&l, (U)n); le(&l);
+    nap(200000000);
+    /* WAKE-DISPATCHES, wakes by a deadline: the sleeper */
+    wk_done = 0;
+    L tid = spawn(&wk_one, wk_sleeper, 0);
+    int done = wk_wait_done(30000);
+    join(&wk_one);
+    wk_phase_line("timeout", tid, 40, "slept", 40, done);
+    /* WAKE-DISPATCHES, futex wakes: the waiter, woken by this thread after 20 ms each time */
+    wk_done = 0; wk_word = 0; wk_got = 0; wk_ready = 0;
+    tid = spawn(&wk_one, wk_waiter, 0);
+    end = rdtsc() + cycles_of_ms(2000);
+    while (!wk_ready && rdtsc() < end) nap(1000000);
+    for (U r = 0; r < 20; r++) {
+        nap(20000000);
+        __atomic_store_n(&wk_word, 1, __ATOMIC_SEQ_CST);
+        futex(&wk_word, FUTEX_WAKE_PRIVATE, 1);
+        end = rdtsc() + cycles_of_ms(2000);
+        while (wk_got <= r && rdtsc() < end) nap(1000000);
+    }
+    done = wk_wait_done(5000);
+    join(&wk_one);
+    wk_phase_line("futex", tid, 20, "woken", wk_got, done);
+    /* URGENT-RESCHED: the pty's reader, its writer never blocking */
+    wk_done = 0; wk_got = 0; wk_ready = 0;
+    L r = pt_open(&wk_m, &wk_s, 0);
+    if (r == 0) r = pt_mode(wk_s, 0, 0, 0);
+    if (r != 0) {
+        l.n = 0; ls(&l, "SMP-WAKE phase pty refused "); lsd(&l, r); le(&l);
+    } else {
+        tid = spawn(&wk_one, wk_reader, 0);
+        spawn(&wk_two, wk_writer, 0);
+        done = wk_wait_done(30000);
+        join(&wk_two);
+        join(&wk_one);
+        wk_phase_line("pty", tid, 40, "read", wk_got, done);
+        pt_close(wk_m, wk_s);
+    }
+    wk_stop = 1;
+    for (int i = 0; i < t; i++) join(&wk_thr[i]);
+    say("SMP-WAKE done");
+}
+
 #include "exec-probe.h"
 #include "owncall-probe.h"
 
@@ -3174,6 +3330,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_leave();
         } else if (same(mode, "share")) {
             row_share();
+        } else if (same(mode, "wake")) {
+            row_wake(); /* pax#852 */
         } else if (same(mode, "ledger")) {
             G = shared_page();
             row_ledger();
