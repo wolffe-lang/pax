@@ -44,7 +44,8 @@
 //!   greys: `xterm`) and `38;2;r;g;b` and `48;2;r;g;b` exactly, a direct
 //!   colour (each component its low byte) that leaves bold and dim alone,
 //!   where the measured VT drew the nearest of its 16; `58;5;n` and
-//!   `58;2;r;g;b` (the underline's colour) are read and drawn nowhere.
+//!   `58;2;r;g;b` (the underline's colour) are read and drawn nowhere, and
+//!   58 with colon subparameters (`58:2::r:g:b`) is read whole.
 //!   SGR 2/3/4/21 select dim/italic/underline colour substitutions, of any
 //!   foreground; 5 records blink but draws steady (needs the timer hook, px71).
 //!   Colon is a parameter separator exactly like semicolon on this VT, but
@@ -1156,6 +1157,11 @@ fn sgr(n: u64) {
             put_sv(S_INV, sv(S_INV) & !1)
         } else if p == 7 {
             put_sv(S_INV, sv(S_INV) | 1)
+        } else if p == 58 && k + 1 < n && colon(k + 1) {
+            // px226: 58's colon form (`58:2::r:g:b`): its subparameters read whole
+            while k + 1 < n && colon(k + 1) {
+                k += 1
+            }
         } else if p == 38 || p == 48 || p == 58 {
             // px226: the colour exactly (58, the underline's, is read and
             // drawn nowhere: PAX draws underline as a colour of its own)
