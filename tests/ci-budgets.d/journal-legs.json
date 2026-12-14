@@ -1,0 +1,102 @@
+{
+ "note": "tests/mpx6-journal's wall time by phase on the tier-all trunk runs 2026-12-12 to 2026-12-14, read from each job's log (its timestamps): setup is the job's start to the suite step's; build.native the suite step's start to its last native kernel built (the archives, the Linux record and the three native kernels); build.release its three release kernels; each leg its rows, from the leg's first disk to its J7 line; post the suite's last line to the job's end. A cancelled run's cut leg is a lower bound and its unreached phases are absent. The journal's jobs each run one leg (tools/ci-plan SHARDS): a job's floor is the peak setup, the peak native build, the peak release build for a release leg, its leg's peak and the peak post, and 180 s for what GitHub runs itself (pax#846).",
+ "allowance_seconds": 180,
+ "runs": [
+  {
+   "run": 48994195275,
+   "job_id": 150701035308,
+   "head": "f9acd40f",
+   "conclusion": "success",
+   "seconds": 11109,
+   "setup": 29,
+   "build": {
+    "native": 28,
+    "release": 1933
+   },
+   "legs": {
+    "native-bios": 2397,
+    "release-bios": 1673,
+    "native-uefi": 2900,
+    "release-uefi": 2146
+   },
+   "post": 3
+  },
+  {
+   "run": 49033173672,
+   "job_id": 150825447702,
+   "head": "9e0c79b9",
+   "conclusion": "success",
+   "seconds": 9814,
+   "setup": 27,
+   "build": {
+    "native": 21,
+    "release": 1964
+   },
+   "legs": {
+    "native-bios": 2060,
+    "release-bios": 1495,
+    "native-uefi": 2407,
+    "release-uefi": 1837
+   },
+   "post": 3
+  },
+  {
+   "run": 49080497798,
+   "job_id": 150974982110,
+   "head": "7744347f",
+   "conclusion": "success",
+   "seconds": 9042,
+   "setup": 48,
+   "build": {
+    "native": 34,
+    "release": 1657
+   },
+   "legs": {
+    "native-bios": 1932,
+    "release-bios": 1344,
+    "native-uefi": 2286,
+    "release-uefi": 1737
+   },
+   "post": 4
+  },
+  {
+   "run": 49195669962,
+   "job_id": 151343641478,
+   "head": "a369081d",
+   "conclusion": "success",
+   "seconds": 12747,
+   "setup": 26,
+   "build": {
+    "native": 36,
+    "release": 2465
+   },
+   "legs": {
+    "native-bios": 2778,
+    "release-bios": 1748,
+    "native-uefi": 3370,
+    "release-uefi": 2321
+   },
+   "post": 3
+  },
+  {
+   "run": 49246245087,
+   "job_id": 151506601573,
+   "head": "38ec448e",
+   "conclusion": "cancelled",
+   "seconds": 12916,
+   "setup": 27,
+   "build": {
+    "native": 33,
+    "release": 2739
+   },
+   "legs": {
+    "native-bios": 2804,
+    "release-bios": 1803,
+    "native-uefi": 3376,
+    "release-uefi": 2134
+   },
+   "cut": "release-uefi",
+   "cut_group": "J7"
+  }
+ ]
+}
