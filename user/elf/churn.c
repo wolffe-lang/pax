@@ -54,6 +54,18 @@
                         SRC's bytes at their own offsets, the first header
                         at BASE) read back and compared as call `tar`, and
                         sync(2). Prints `copy: end`.
+     churn klock FILE MIB ROUNDS BIG EXECS
+                        px229 (pax#849): the kernel lock's disk waits. The
+                        `io` line of /proc/pax-cpus read and printed as
+                        `klock: PHASE under-klock U under-klock-data D
+                        off-klock O exec-hold-max M exec-hold-last L` at
+                        `start`; then ROUNDS times FILE made (O_CREAT|
+                        O_TRUNC), MIB MiB written into it in 64 KiB writes,
+                        closed and unlinked (px227's `hold write` by count, not
+                        time), and `klock: wrote ROUNDS x MIB MiB in MS ms`,
+                        the line at `write`; then EXECS times BIG forked and
+                        exec'd (it must exit 0), `klock: exec K status 0 in MS
+                        ms` and the line at `execK`. Prints `klock: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -392,8 +404,74 @@ static int untar(const char *busybox, const char *archive, const char *out, long
     return 0;
 }
 
+/* px229: /proc/pax-cpus' `io` line, printed after `klock: PHASE`. */
+static int io_line(const char *phase) {
+    static char text[65536];
+    int fd = open("/proc/pax-cpus", O_RDONLY);
+    if (fd < 0) return fail("/proc/pax-cpus");
+    size_t n = 0;
+    for (;;) {
+        ssize_t k = read(fd, text + n, sizeof text - 1 - n);
+        if (k < 0) { close(fd); return fail("read /proc/pax-cpus"); }
+        if (k == 0) break;
+        n += (size_t)k;
+        if (n == sizeof text - 1) break;
+    }
+    close(fd);
+    text[n] = 0;
+    char *at = strstr(text, "\nio ");
+    if (!at) { fprintf(stderr, "churn: no io line in /proc/pax-cpus\n"); return 1; }
+    at += 4;
+    char *end = strchr(at, '\n');
+    if (end) *end = 0;
+    printf("klock: %s %s\n", phase, at);
+    return 0;
+}
+
+static int klock(const char *file, long mib, long rounds, const char *big, long execs) {
+    if (io_line("start") != 0) return 1;
+    for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
+    long long t0 = now_ms();
+    for (long r = 0; r < rounds; r++) {
+        int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return fail(file);
+        for (long k = 0; k < mib * 16; k++) {
+            if (write(fd, buf, sizeof buf) != (ssize_t)sizeof buf) return fail("write");
+        }
+        if (close(fd) != 0) return fail("close");
+        if (unlink(file) != 0) return fail("unlink");
+    }
+    printf("klock: wrote %ld x %ld MiB in %lld ms\n", rounds, mib, now_ms() - t0);
+    if (io_line("write") != 0) return 1;
+    for (long e = 1; e <= execs; e++) {
+        long long t1 = now_ms();
+        fflush(stdout);
+        pid_t kid = fork();
+        if (kid < 0) return fail("fork");
+        if (kid == 0) {
+            execl(big, big, (char *)NULL);
+            _exit(127);
+        }
+        int st = 0;
+        if (waitpid(kid, &st, 0) != kid) return fail("waitpid");
+        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+            fprintf(stderr, "churn: %s ended with status 0x%x\n", big, st);
+            return 1;
+        }
+        printf("klock: exec %ld status 0 in %lld ms\n", e, now_ms() - t1);
+        char phase[32];
+        snprintf(phase, sizeof phase, "exec%ld", e);
+        if (io_line(phase) != 0) return 1;
+    }
+    printf("klock: end\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc == 7 && strcmp(argv[1], "klock") == 0) {
+        return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], atol(argv[6]));
+    }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
     }
@@ -414,6 +492,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
-                    "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE\n");
+                    "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
+                    "churn klock FILE MIB ROUNDS BIG EXECS\n");
     return 2;
 }
