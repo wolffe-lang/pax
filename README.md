@@ -258,11 +258,11 @@ first program it prints how long its boot took and how much of that the console 
 
 `yew` carries its syntax engine, seven built-in definitions (including `.lu`) and themes inside the binary;
 no extra runtime directory or definition files need installing. `tools/mkyew` builds it with its own wolf 0.2.36
-manifest, not either of PAX's compiler pins. The console's `TERM=linux` selects the default 16-colour rendition;
-it does not promise that two syntax styles have different foregrounds. `tests/mpx5-yew` records that default
-separately from the controlled truecolor keyword rows on Linux, PS/2, USB and ssh. Ctrl+Alt+Up/Down add a cursor
-above or below **in H mode only** at this pin; the console's left-Alt key delivery and the ssh byte path are baseline
-guards, not a change to yew's bindings.
+manifest, not either of PAX's compiler pins. The console starts programs with `TERM=linux` and
+`COLORTERM=truecolor`, so yew draws its themes' 24-bit colours on the console, as over ssh from a 24-bit terminal.
+`tests/mpx5-yew` records that default separately from the controlled truecolor keyword rows on Linux, PS/2, USB and
+ssh. Ctrl+Alt+Up/Down add a cursor above or below **in H mode only** at this pin; the console's left-Alt key
+delivery and the ssh byte path are baseline guards, not a change to yew's bindings.
 
 `tools/mkpxg OUTDIR` builds the package manager from `user/pxg.pin` using its source tree's own toolchain,
 not the image's compiler. The fixed pin's source archive digest is checked twice, and two separate source
@@ -925,8 +925,9 @@ one command prints how long a full screen, colours, a scroll, a clear and the re
 draw; `tests/mpx3-conspeed` holds those figures to rows at 2560×1440.
 The console supports:
 
-- the Linux VT's colour renditions (dim, italic, underline, RGB mapped to its small palette), `OSC P` and `OSC R` for
-  the palette, sixteen CSI parameters, scroll margins, character and line insertion and deletion;
+- 24-bit colour: `38;2`/`48;2` and xterm's 256 colours drawn exactly, every program started with
+  `COLORTERM=truecolor`; the Linux VT's renditions for dim, italic and underline, `OSC P` and `OSC R` for the
+  sixteen-colour palette, sixteen CSI parameters, scroll margins, character and line insertion and deletion;
 - 690 glyphs: every braille pattern, the block elements, the code points the wolf games use and (px125) the whole
   box-drawing block, the four arrows U+2190-U+2193 and the powerline separators U+E0A0-U+E0A2 and U+E0B0-U+E0B3
   (`font/extent.txt`); anything else above U+00FF is `?`. Every code point takes one cell, a wide or combining
