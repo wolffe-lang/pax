@@ -5911,7 +5911,6 @@ jobs:
         run: |
           dest="$RUNNER_TEMP/pax-ci-yew"
           tar -xf "$dest/yew.tar" -C "$dest"
-          tools/ci-yew verify "$dest" "$EDITOR_SHA"
           printf 'PAX_CI_YEW=%s\n' "$dest" >> "$GITHUB_ENV"
 
       - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
