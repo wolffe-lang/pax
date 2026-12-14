@@ -11,7 +11,10 @@ if [ "$phase" = build ]; then
     "$PAX_ROOT/tools/mkdisktools" "$work/bin"
     "$D/limine-cache" "$work/limine"
     "$PAX_ROOT/tools/mkpelt" "$work/pelt"
-    "$PAX_ROOT/tools/mklope" "$work/lope"
+    # Public installer inputs omit the private build; the consumers build it locally.
+    if [ "${PAX_INSTALL_PUBLIC_INPUTS:-0}" != 1 ]; then
+        "$PAX_ROOT/tools/mklope" "$work/lope"
+    fi
     "$PAX_ROOT/tools/mkboreutils" "$work/bore" cat cp env ls
     "$PAX_ROOT/tools/mkdiskprobe" "$work/probe"
     cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/user/elf/disktools-preflight.c" -o "$work/probe/disktools-preflight"

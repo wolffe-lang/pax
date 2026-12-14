@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Transport only the public outputs from the installer preparation job.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+work=$PAX_BUILD/mpx6-install
+[ "$#" = 3 ] || die 'usage: ci-install-inputs pack|restore ARCHIVE DIGEST-OR-OUTPUT'
+case $1 in
+    pack)
+        for private in "$work/inputs/build/"{disktools,full}/lope; do
+            [ ! -e "$private" ] && [ ! -L "$private" ] || die 'refusing to archive the private installer build'
+        done
+        tar --exclude-vcs -czf "$2" -C "$work" inputs bin/pax-boot boot-disktools
+        printf 'sha256=%s\n' "$(sha256_of "$2")" >> "$3"
+        ;;
+    restore)
+        [[ "$3" =~ ^[a-f0-9]{64}$ ]] && [ "$(sha256_of "$2")" = "$3" ] || die 'public installer inputs digest mismatch'
+        mkdir -p "$work"
+        tar -xzf "$2" -C "$work"
+        # The producer's absolute .elf.path is not valid in another workspace.
+        dt=$work/inputs/build/disktools
+        [ -f "$dt/native/kmain_console.elf" ] || die 'prepared installer kernel is missing'
+        printf '%s\n' "$dt/native/kmain_console.elf" > "$dt/native.elf.path"
+        ;;
+    *) die 'usage: ci-install-inputs pack|restore ARCHIVE DIGEST-OR-OUTPUT' ;;
+esac
