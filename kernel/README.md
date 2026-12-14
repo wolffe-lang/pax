@@ -1693,3 +1693,43 @@ STACK-VFORK compare a deep stack, a far first touch, a fork's copy and a vfork c
 STACK-COMMIT fills a 256 MiB guest to the floor and requires every promised touch to succeed. tests/mpx6-smp's
 STACK-SMP-ONCE releases a thread a processor over 64 untouched stack pages at once and requires each page backed
 once.
+
+## Where a woken thread joins the queue, and how long a sleep is (pax#852)
+
+A thread woken by its deadline (a sleep, a poll or epoll_wait timeout, a timed receive or futex wait) or by a futex
+used to join the run queue's tail. It then waited for every ready thread ahead of it to have a quantum: beside 48
+threads that only compute on 16 processors, a 1 ms sleeper woke after 6 ticks every time. An urgent wake (a pipe, pty,
+socket or console reader, the network thread) went to the head but never interrupted a busy processor; with every
+processor busy it waited for its waker to block or for some processor's tick. A sleep's deadline was rounded to the
+tick after the next one, so a 1 ms sleep took two tick boundaries (19 ms) even on an idle machine.
+
+- A timed wait ends at the first tick at or after its deadline, with no extra tick. kernel/timer's `after_ns` places
+  the deadline inside the current tick by the clock's reading at CPU 0's last tick, so the wait is never short of
+  its deadline and needs no tick more. An absolute deadline is measured against the clock itself, which counts ticks,
+  so it ends at the first tick whose reading reaches it. The console's inter-byte VTIME is counted from the last
+  byte's tick, whose position inside that tick is not kept, so it still adds one tick.
+- A timed or futex wake joins as urgent (`wake_timed`) when it is a process's thread whose wait spanned a tick and
+  whose run before the wait was under 1 ms (`interactive`; `note_wait` keeps each slot's wait tick, its cycles then
+  and its run before it in three new slot words). A thread that computes 1 ms or more between waits keeps the tail.
+  One that computes less gets at most one urgent timed wake per tick, so at most a tenth of a processor. The existing
+  bound still covers urgency as a whole: once a non-urgent thread has waited a quantum with none of its kind run,
+  every urgent wake joins the tail. Kernel threads keep the tail.
+- An urgent wake that finds no idle processor interrupts exactly one busy processor (`share`'s `ask_busy`): among the
+  processors that may take the thread and run one that is not urgent, the one whose thread has run longest. Its
+  `kick` takes the urgent thread and sends the interrupted one to the tail, as its tick would. `S_ASKED` allows one
+  RESCHED per wake.
+
+| module or file | what |
+|---|---|
+| `timer/` | `after_ns`; `tick` keeps the clock's reading at CPU 0's tick (`last_ns`) |
+| `user/` | `sleep_until`: a relative sleep through `after_ns`, an absolute one to the first tick whose reading reaches it |
+| `ready/`, `futex/`, `socket/`, `console/` | poll's and epoll_wait's timeouts, FUTEX_WAIT's (FUTEX_WAIT_BITSET's against the clock), a datagram receive's and VTIME's first wait, through `after_ns` |
+| `sched/` | `wake_timed`, `interactive`, `note_wait` (slot words `W_WAITED`, `W_CPUAT`, `W_BURST`; eight a slot); `ask_busy` and `S_ASKED`; `wake_sleepers` and `futex_wake` wake through `wake_timed` |
+| `../boot/sched.S` | `pax_slot_words`: eight words a slot |
+| `testwords/` | `dispatched`, `timed_woke`, `urgent_woke`, `resched_sent`: no-ops as shipped, counted by the test build |
+
+tests/mpx6-smp's wake kind (the test build at 4 and 16 processors) counts events rather than measuring time.
+SLEEP-TICKS checks that a 1 ms sleep started just after a tick crosses one tick boundary. WAKE-DISPATCHES runs 2N
+spinners on N processors and checks that a thread woken by its deadline or a futex runs at the next dispatch, not
+behind the N queued spinners. URGENT-RESCHED keeps every processor busy and checks that each urgent wake of a pty's
+reader interrupts exactly one processor.
