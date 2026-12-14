@@ -193,16 +193,26 @@ def jobs():
     return out
 
 
+import importlib.machinery
+import importlib.util
+sys.dont_write_bytecode = True  # a tool loaded by path leaves no tools/__pycache__ (tests/tool-bytecode-selftest)
+_loader = importlib.machinery.SourceFileLoader("ci_plan_module", PLAN)
+cp = importlib.util.module_from_spec(importlib.util.spec_from_loader("ci_plan_module", _loader))
+_loader.exec_module(cp)
 JOBS = jobs()
 SUITES = [j for j in JOBS if j not in ("plan", "tier", "nightly-red")]
 # macos-run (the proof's ISO under macOS's QEMU, on one of the few macOS runners) is not in the full
 # tier: a pull request's merge gate waits for no macOS runner, and the trunk push (all), the
 # nightly and the weekly run it. A pull request whose paths choose the proof still runs it (pr tier).
-FULL_SUITES = [s for s in SUITES if s != "macos-run"]
+# pax#846: a suite too long for one job runs as one job a leg (tools/ci-plan's SHARDS); a run on the merge leg
+# (full, and pr) has only the shard on that leg.
+OFF_MERGE = sorted(j for shards in getattr(cp, "SHARDS", {}).values() for j, legs in shards.items() if legs != MERGE_LEGS)
+LEG_SUITES = [s for s in SUITES if s not in OFF_MERGE]
+FULL_SUITES = [s for s in LEG_SUITES if s != "macos-run"]
 
 
 def every(tier):
-    return FULL_SUITES if tier == "full" else SUITES
+    return FULL_SUITES if tier == "full" else LEG_SUITES if tier == "pr" else SUITES
 
 
 def expect(name, got, tier, suites=None, has=(), lacks=(), legs=None):
@@ -251,7 +261,12 @@ say(plan(event="push", covered="some")["tier"].startswith("ERROR rc=2"), "P1 a c
 expect("P1 a dispatch, no inputs", plan(event="workflow_dispatch"), "all", SUITES)
 expect("P1 a dispatch, tier all", plan(event="workflow_dispatch", tier="all"), "all", SUITES)
 expect("P1 a dispatch, tier full: the merge gate", plan(event="workflow_dispatch", tier="full"), "full", FULL_SUITES)
-expect("P1 a dispatch, tier pr", plan(event="workflow_dispatch", tier="pr"), "pr", SUITES)
+expect("P1 a dispatch, tier pr", plan(event="workflow_dispatch", tier="pr"), "pr", LEG_SUITES)
+# pax#846: the journal's four jobs, one leg each: all four in an all run, the merge leg's alone on the merge leg.
+JOURNAL = ["mpx6-journal", "mpx6-journal-native-uefi", "mpx6-journal-release-bios", "mpx6-journal-release-uefi"]
+expect("P1 a dispatch naming the journal: its four jobs, every leg", plan(event="workflow_dispatch", suites="mpx6-journal"), "partial", JOURNAL, legs="")
+expect("P1 a dispatch naming one journal shard: the suite's four jobs", plan(event="workflow_dispatch", suites="mpx6-journal-release-uefi"), "partial", JOURNAL, legs="")
+expect("P1 a dispatch naming the journal on the pr leg: its native BIOS job alone", plan(event="workflow_dispatch", suites="mpx6-journal", tier="pr"), "partial", ["mpx6-journal"], legs=PR_LEGS)
 say(plan(event="workflow_dispatch", tier="release")["tier"].startswith("ERROR rc=2"), "P1 a dispatch asking for a tier that is none is refused")
 expect("P1 a dispatch, one suite: partial, every leg", plan(event="workflow_dispatch", suites="mpx3-tree"), "partial", ["mpx3-tree"], legs="")
 expect("P1 a plant: one suite on the pr leg", plan(event="workflow_dispatch", tier="pr", suites="census"), "partial", ["census"], legs=PR_LEGS)
@@ -1030,6 +1045,8 @@ def vexpect(name, needs, want):
 
 vexpect("a green all run, its legs output absent", run_of("all", SUITES, legs=""), 0)
 vexpect("a green full run, every suite but macos-run on the merge legs", run_of("full", FULL_SUITES, legs=MERGE_LEGS), 0)
+vexpect("an all run whose journal release UEFI job was skipped", run_of("all", [s for s in SUITES if s != "mpx6-journal-release-uefi"], legs=""), 1)
+vexpect("a full run that ran the journal's release BIOS job", run_of("full", FULL_SUITES + ["mpx6-journal-release-bios"], legs=MERGE_LEGS), 1)
 vexpect("a full run that chose macos-run (the gate waits for no macOS runner)", run_of("full", SUITES, legs=MERGE_LEGS), 1)
 vexpect("a full run where macos-run ran unasked", run_of("full", FULL_SUITES, {"macos-run": {"result": "success", "outputs": {}}}, legs=MERGE_LEGS), 1)
 vexpect("a green pr run of two suites", run_of("pr", ["mpx3-sound", "census"]), 0)
@@ -1461,12 +1478,6 @@ say(rc == 2 and not calls, "P8 no REPO or SHA: refused, nothing asked")
 # no-serial step, on the images their own step built), or their script needs a native BIOS session first. The
 # planner holds a table of them and refuses a plan that leaves their leg out, so the next such tier fails at
 # plan time, not on trunk.
-import importlib.machinery
-import importlib.util
-sys.dont_write_bytecode = True  # a tool loaded by path leaves no tools/__pycache__ (tests/tool-bytecode-selftest)
-_loader = importlib.machinery.SourceFileLoader("ci_plan_module", PLAN)
-cp = importlib.util.module_from_spec(importlib.util.spec_from_loader("ci_plan_module", _loader))
-_loader.exec_module(cp)
 NATIVE = getattr(cp, "NATIVE_LEG", None)
 NATIVE_STEP = re.compile(r"--tier native\b|native (BIOS|UEFI)")
 derived = {}
