@@ -273,6 +273,7 @@ const DRAWN: u64 = 0x3fffffffffffffff // bits 0-61: what decides a cell's pixels
 const UL_BIT: u64 = 0x800 // px226: a cell's underline row, its glyph's row UL_ROW lit
 const UL_ROW: u64 = 15 // the underline row: below Spleen's descenders (rows to 14)
 const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in its second 64-bit word
+const UL_ROW_BYTE: u64 = 0xff // the row itself, all eight pixels
 
 fn sv(i: u64) -> u64 {
     // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
@@ -545,7 +546,7 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
     var r: u64 = 0
     while r < GH * scale {
         let fr = r / scale
-        let bits = font_row(g, fr) | (if ul && fr == UL_ROW { 0xff } else { 0 })
+        let bits = font_row(g, fr) | (if ul && fr == UL_ROW { UL_ROW_BYTE } else { 0 })
         let line = arrow_row(ARROW_LINE_LO, ARROW_LINE_HI, fr)
         let fill = arrow_row(ARROW_FILL_LO, ARROW_FILL_HI, fr)
         let row = base + r * pitch
@@ -739,14 +740,14 @@ fn prepare(n: u64, w: u64, scale: u64) {
     // bytes are the glyph's two 64-bit words read for the copy.
     unsafe {
         let at = pax_screen_run as u64 + n * RUN
-        var glyph = pax_font as u64 + g * GH
+        var gaddr = pax_font as u64 + g * GH
         if w & UL_BIT != 0 {
             let copy = at + UL_COPY
-            (copy as *u64).write_volatile((glyph as *u64).read_volatile())
-            ((copy + 8) as *u64).write_volatile(((glyph + 8) as *u64).read_volatile() | UL_ROW_BITS)
-            glyph = copy
+            (copy as *u64).write_volatile((gaddr as *u64).read_volatile())
+            ((copy + 8) as *u64).write_volatile(((gaddr + 8) as *u64).read_volatile() | UL_ROW_BITS)
+            gaddr = copy
         }
-        (at as *u64).write_volatile(glyph)
+        (at as *u64).write_volatile(gaddr)
         if scale == 1 {
             ((at + 8) as *u64).write_volatile(pb | (pb << 32))
             ((at + 16) as *u64).write_volatile(pb | (pf << 32))
