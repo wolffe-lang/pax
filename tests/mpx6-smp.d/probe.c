@@ -16,8 +16,9 @@
      /bin/smpprobe memory          SMP-ACTIVE, then the memory kind (stage 3a, unit 2): churners for 2 s (MEM-FRAMES-EXACT),
                                    a brk race (MEM-BRK-ONE), a thread a processor over untouched stack pages
                                    (STACK-SMP-ONCE, px203), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), the
-                                   guards and (stage 3a.3) the shared retry's rounds (MEM-RESTART), and the end asked
-                                   while another process unmaps (MEM-END)
+                                   copy convoy (pax#850, MM-SPIN-UNDER-KLOCK), the guards and (stage 3a.3) the
+                                   shared retry's rounds (MEM-RESTART), and the end asked while another process unmaps
+                                   (MEM-END)
      /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
      /bin/smpprobe trace           SMP-ACTIVE, SMP-TRACE-EXIT (a traced group exiting with its second thread on
                                    another processor), SMP-TRACE-INT (PTRACE_INTERRUPT of a seized tracee there) and
@@ -3083,6 +3084,71 @@ static void row_stop_kind(int late) {
     }
 }
 
+/* --- pax#850 (MM-SPIN-UNDER-KLOCK): a thread's copies to and from its own memory while its sibling's memory calls run
+   off the kernel lock. Thread A maps 32 MiB (eager) and unmaps it, again and again, for 1.5 s, holding its space's mm
+   word off the lock in each call; the main thread B meanwhile makes the calls whose copies px227 found waiting for that
+   word under the kernel lock: clock_gettime, gettimeofday, a 64-byte pipe write and read, poll on the pipe (timeout
+   0), ioctl(FIONREAD) on it and a zero nanosleep. The kernel lock's ledger is read around it (klock 11 and 12): every
+   mm take is made under the kernel lock, so the mm class's contended takes between the reads are waits for a busy word
+   with the kernel lock held. A's and B's processors are looked at twice (0.4 s and 1 s in). */
+#define NR_POLL 7
+#define NR_GETTIMEOFDAY 96
+struct cc_pfd { int fd; short events, revents; };
+static volatile U cc_stop, cc_maps, cc_atid;
+static void cc_a(void *arg) {
+    (void)arg;
+    cc_atid = (U)gettid();
+    U end = rdtsc() + cycles_of_ms(1500);
+    while (rdtsc() < end) {
+        L m = (L)map(32ul << 20, PROT_RW, MAP_PRIVATE_ANON);
+        if (failed_ret(m)) break;
+        sc(NR_MUNMAP, m, 32ul << 20, 0);
+        cc_maps++;
+    }
+    cc_stop = 1;
+}
+static void mem_copyconvoy(void) {
+    klock_dump("SMP-MEM klock 11 begin", "SMP-MEM klock 11 end");
+    L p = fork();
+    if (p == 0) {
+        struct thr t;
+        struct snap z;
+        struct ln l;
+        int fds[2];
+        U n[6] = { 0, 0, 0, 0, 0, 0 }; /* clock, tod, pipe, poll, ioctl, sleep */
+        L ac[2] = { -1, -1 }, bc[2] = { -1, -1 };
+        cc_stop = 0; cc_maps = 0; cc_atid = 0;
+        if (sc(NR_PIPE2, fds, 0, 0) != 0) { say("SMP-MEM copyconvoy pipe2 failed"); exit_group(1); }
+        spawn(&t, cc_a, 0);
+        U t0 = rdtsc(), ts[2], tv[2], zero[2] = { 0, 0 };
+        unsigned char b[64];
+        int q, look = 0;
+        for (int i = 0; i < 64; i++) b[i] = (unsigned char)i;
+        while (!cc_stop) {
+            if (sc(NR_CLOCK_GETTIME, 1, ts, 0) == 0) n[0]++;
+            if (sc(NR_GETTIMEOFDAY, tv, 0, 0) == 0) n[1]++;
+            if (sc(NR_WRITE, fds[1], b, sizeof b) == (L)sizeof b && sc(NR_READ, fds[0], b, sizeof b) == (L)sizeof b) n[2]++;
+            struct cc_pfd pf = { fds[0], 1, 0 };
+            if (sc(NR_POLL, &pf, 1, 0) >= 0) n[3]++;
+            if (sc(NR_IOCTL, fds[0], FIONREAD, &q) == 0) n[4]++;
+            if (sc(NR_NANOSLEEP, zero, 0, 0) == 0) n[5]++;
+            if (look < 2 && rdtsc() - t0 > cycles_of_ms(look ? 1000 : 400)) {
+                if (take(&z)) { ac[look] = cpu_of(&z, (L)cc_atid); bc[look] = cpu_of(&z, gettid()); }
+                look++;
+            }
+        }
+        join(&t);
+        l.n = 0; ls(&l, "SMP-MEM copyconvoy maps "); ld(&l, cc_maps);
+        ls(&l, " clock "); ld(&l, n[0]); ls(&l, " tod "); ld(&l, n[1]); ls(&l, " pipe "); ld(&l, n[2]);
+        ls(&l, " poll "); ld(&l, n[3]); ls(&l, " ioctl "); ld(&l, n[4]); ls(&l, " sleep "); ld(&l, n[5]);
+        ls(&l, " a-cpu "); lcpu(&l, ac[0]); lc(&l, ' '); lcpu(&l, ac[1]);
+        ls(&l, " b-cpu "); lcpu(&l, bc[0]); lc(&l, ' '); lcpu(&l, bc[1]); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+    klock_dump("SMP-MEM klock 12 begin", "SMP-MEM klock 12 end");
+}
 static void row_memory(void) {
     M = shared_page();
     on(SIGSEGV, h_mseg);
@@ -3095,6 +3161,7 @@ static void row_memory(void) {
     mem_vfork();
     mem_busy();
     mem_batch();
+    mem_copyconvoy(); /* pax#850 */
     mem_vforkwait();
     mem_execwait();
     mem_restart();

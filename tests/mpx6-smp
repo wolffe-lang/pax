@@ -78,6 +78,9 @@
 #     behind a brk while their group ends or a sibling execs, the same gap armed by the probe's restart mark for those
 #     calls alone (the test build's witness: no try after a wait with a stale identity, callers refused after a wait,
 #     judged at 4 and 16);
+#     pax#850's MM-SPIN-UNDER-KLOCK, the copy convoy (a sibling's 32 MiB maps holding its space's mm word off the
+#     kernel lock while its thread copies to and from its own memory): no wait for a busy mm word with the kernel
+#     lock held (the ledger's mm contended count over the step), at 2, 4 and 16 and in memplain;
 #   - amendment 15: the panicbusy kind (`panicbusy`, at 4, the test build given `pax.slowcall=500 pax.panicbusy=20`):
 #     the busy round, and 20 ms before the busy call ends the test kernel panics a third processor, whose STOP reaches
 #     the munmap's wait for the busy processor (MEM-PANIC-STOP: that requester stopped, no second panic);

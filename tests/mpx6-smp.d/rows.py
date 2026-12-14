@@ -334,6 +334,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
                            -EFAULT and nothing moved, read and write; a zero-length call; ONLCR at a run's first and last
                            byte and at the last byte of room; a ^C in the middle of a master's write); not timed.
+              MM-SPIN-UNDER-KLOCK  (pax#850) the copy convoy: thread A maps and unmaps 32 MiB for 1.5 s (each call holding
+                           its space's mm word off the kernel lock) while its sibling B copies to and from its own memory
+                           (clock_gettime, gettimeofday, a pipe's write and read, poll, ioctl(FIONREAD), a zero
+                           nanosleep); the mm class's contended takes between reads 11 and 12 (every mm take is made under
+                           the kernel lock, so each is a wait for a busy word with it held): red on any, and when not
+                           forced (A under 4 maps, a kind of copy never made, A and B never seen apart); not asked at 1.
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -366,7 +372,8 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MEM-END', 'MEM-SHOOT-BUSY', 'SHOOT-EXPOSURE', 'MEM-VFORK', 'MEM-VFORK-EXEC', 'MM-MUNMAP-HOLD',
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
-        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE']
+        'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
+        'MM-SPIN-UNDER-KLOCK']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -3023,6 +3030,66 @@ elif a.kind == 'memory':
         pairs = [(lock_parse(kreads.get(0, '')), lock_parse(kreads.get(1, '')))] if p0 and p1 and valid else []
         wall = klock_delta(p0, p1)['wall'] if pairs else 0
         midcall_offlock(pairs, wall, 'the churn', 1, bool(FORCING))
+
+    # pax#850 (MM-SPIN-UNDER-KLOCK): the copy convoy's window (reads 11 and 12): thread A's memory calls hold its space's
+    # mm word off the kernel lock while the main thread B copies to and from its own memory (clock_gettime, gettimeofday,
+    # a pipe's write and read, poll, ioctl(FIONREAD), a zero nanosleep). Every mm take is made under the kernel lock, so
+    # the mm class's contended takes over the window (`lockall mm … contended`) are waits for a busy word with the
+    # kernel lock held. Red on any; red when the case was not forced (A mapped under 4 times, a kind of copy never made,
+    # A and B never seen on two processors); not asked at 1. The window's mm spin by class (`mmspin`) and, from the fix,
+    # the gate's waits off the lock (`mmgate waits`) are printed.
+    row = 'MM-SPIN-UNDER-KLOCK'
+    ccre = (r'^SMP-MEM copyconvoy maps (\d+) clock (\d+) tod (\d+) pipe (\d+) poll (\d+) ioctl (\d+) sleep (\d+) '
+            r'a-cpu (\S+) (\S+) b-cpu (\S+) (\S+)$')
+    cc = re.search(ccre, text, re.M)
+    pan = panic_before(ccre)
+    if N == 1:
+        not_asked([row], 'one processor: no sibling runs beside the copies')
+    elif not a.lockled:
+        not_asked([row], 'the mm class\'s contended count is the test build\'s ledger')
+    elif pan:
+        fail(row, f'the kernel panicked: {pan[0]}')
+    elif not cc:
+        fail(row, 'no `SMP-MEM copyconvoy` line')
+    else:
+        lb, le = (lock_parse(kreads[k]) if k in kreads else None for k in (11, 12))
+        mb, me = (lock_sums(x).get('mm') if x else None for x in (lb, le))
+        if not (lb and le):
+            fail(row, 'no lock ledger read around the copy convoy (`SMP-MEM klock 11` and `12`, each with `lock-ranks`)')
+        elif me is None:
+            fail(row, 'no `lockall mm` line at the copy convoy\'s second read')
+        else:
+            cont = me['cont'] - (mb['cont'] if mb else 0)
+            took = me['took'] - (mb['took'] if mb else 0)
+            spin = ''
+            sb, se = lb.get('mmspin'), le.get('mmspin')
+            if sb and se:
+                spin = '; the mm spin under the lock by class: ' + ', '.join(f'{k} {se[k] - sb[k]}' for k in se)
+            gb, ge = (re.search(r'^mmgate waits (\d+)', x, re.M) for x in (kreads[11], kreads[12]))
+            gate = f'; the gate\'s waits off the lock {int(ge[1]) - int(gb[1])}' if gb and ge else ''
+            maps = int(cc[1])
+            kinds = dict(zip(('clock_gettime', 'gettimeofday', 'pipe', 'poll', 'ioctl', 'nanosleep'),
+                             (int(cc[i]) for i in range(2, 8))))
+            looks = [tuple(int(v) if v.isdigit() else None for v in (cc[8 + i], cc[10 + i])) for i in (0, 1)]
+            apart = [x for x in looks if x[0] is not None and x[1] is not None and x[0] != x[1]]
+            calls = ', '.join(f'{k} {v}' for k, v in kinds.items())
+            txt = (f'{cont} of {took} mm takes over the window found the word busy (each a wait with the kernel lock '
+                   f'held); A mapped 32 MiB {maps} times; B\'s calls: {calls}; A and B at the two looks '
+                   f'{cc[8]}/{cc[10]} and {cc[9]}/{cc[11]}{spin}{gate}')
+            why = []
+            if cont > 0:
+                why.append(f'{cont} waits for a busy mm word with the kernel lock held, 0 wanted')
+            if maps < 4:
+                why.append(f'not forced: A mapped {maps} times, 4 at least wanted')
+            for k, v in kinds.items():
+                if not v:
+                    why.append(f'not forced: no {k} made')
+            if not apart:
+                why.append('not forced: A and B never seen on two processors')
+            if why:
+                fail(row, '; '.join(why) + f' ({txt})')
+            else:
+                ok(row, txt)
 
 # Every kind: the kernel lock's door (kernel/interrupts' `pax_interrupt`) panics when a processor comes in from
 # ring 3 still holding the lock; that line, verbatim, is SMP-KLOCK's red (the lock plant's name). Silent when green.
