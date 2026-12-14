@@ -1832,5 +1832,63 @@ for fam in sorted(set(SHARDS) | {"mpx6-journal"}):
             fam, name, got["tier"], "; ".join(bad) if bad else
             ", ".join("%s by %s" % (leg, js[0]) for leg, js in count.items())))
 
+# P18: preserve the old editor and installer coverage, not just job names.
+YBUILD = "ci-yew-build"
+IPREP = "mpx6-install-inputs"
+INSTALL_GROUPS = {
+    "baseline": "mpx6-install", "guided-bios": "mpx6-install-guided-bios",
+    "guided-uefi": "mpx6-install-guided-uefi", "big-500gb": "mpx6-install-500gb",
+    "big-4tb": "mpx6-install-4tb", "noserial": "mpx6-install-noserial",
+}
+INSTALL_JOBS = set(INSTALL_GROUPS.values()) | {IPREP}
+EDITOR_JOBS = {"mpx5-yew", "mpx5-screen"}
+P18_JOBS = INSTALL_JOBS | EDITOR_JOBS | {YBUILD}
+
+
+def p18_needs(job):
+    n = re.search(r"^    needs: (.+)$", blocks.get(job, ""), re.M)
+    return set(re.findall(r"[\w-]+", n[1])) if n else set()
+
+
+say(p18_needs(YBUILD) == {"plan"} and p18_needs(IPREP) == {"plan"}
+    and "tools/mkyew" in blocks.get(YBUILD, "")
+    and "name: pax-ci-yew-${{ github.run_attempt }}" in blocks.get(YBUILD, ""),
+    "P18 one editor build publishes its binary while installer inputs prepare independently")
+for job in sorted(INSTALL_JOBS - {IPREP} | EDITOR_JOBS):
+    want = {"plan", YBUILD} | ({IPREP} if job in INSTALL_JOBS else set())
+    b = blocks.get(job, "")
+    say(p18_needs(job) == want and "name: pax-ci-yew-${{ github.run_attempt }}" in b
+        and "tools/ci-yew verify" in b and "needs.ci-yew-build.outputs.sha256" in b,
+        "P18 editor digest verified before use: " + job)
+
+P18_PLANS = [
+    ("all", plan(event="workflow_dispatch", tier="all"), P18_JOBS, ""),
+    ("full", plan(event="workflow_dispatch", tier="full"), P18_JOBS - {INSTALL_GROUPS[g] for g in ("big-4tb", "noserial")}, MERGE_LEGS),
+    ("pr", plan(event="workflow_dispatch", tier="pr"), EDITOR_JOBS | {YBUILD, IPREP, INSTALL_GROUPS["baseline"]}, PR_LEGS),
+    ("partial, every leg", plan(event="workflow_dispatch", suites="mpx6-install"),
+     {IPREP, YBUILD} | {INSTALL_GROUPS[g] for g in ("baseline", "guided-bios", "guided-uefi")}, ""),
+    ("partial, merge leg", plan(event="workflow_dispatch", suites="mpx6-install", tier="pr"),
+     {IPREP, YBUILD} | {INSTALL_GROUPS[g] for g in ("baseline", "guided-bios", "guided-uefi")}, PR_LEGS),
+    ("editor only", plan(event="workflow_dispatch", suites="mpx5-yew", tier="pr"), {YBUILD, "mpx5-yew"}, PR_LEGS),
+    ("unrelated", plan(event="workflow_dispatch", suites="mpx6-logs"), set(), ""),
+]
+for label, got, want, legs in P18_PLANS:
+    actual = set(got["suites"]) & P18_JOBS
+    say(not got["tier"].startswith("ERROR") and actual == want and got["legs"] == legs,
+        "P18 %s selects exactly %s%s" % (label, " ".join(sorted(want)) or "no new jobs",
+            ("; got " + " ".join(sorted(actual))) if actual != want else ""))
+    for group, job in INSTALL_GROUPS.items():
+        matches = [j for j in actual & INSTALL_JOBS
+                   if re.search(r"^        run: tests/mpx6-install --only " + group + r"\b", blocks[j], re.M)]
+        count = int(job in want)
+        if count or matches:
+            say(len(matches) == count and (not matches or matches == [job]),
+                "P18 %s installer group %s in %d jobs (wanted %d)" % (label, group, len(matches), count))
+for editor in sorted(EDITOR_JOBS):
+    say(re.search(r"^\s+(?:run: )?tests/" + editor + r" \$PAX_LEGS$", blocks.get(editor, ""), re.M)
+        and '${{ needs.plan.outputs.legs }}' in blocks.get(editor, ""),
+        "P18 " + editor + " keeps the plan's boot legs")
+
+
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)
