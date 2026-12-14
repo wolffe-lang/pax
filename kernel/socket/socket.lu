@@ -758,7 +758,11 @@ fn nothing_yet(a: u64, fd: u64, s: u64, flags: u64) -> u64 {
         let d = sched.self_until()
         let now = timer.ticks()
         if d == 0 {
-            sched.set_self_until(now + t)
+            // pax#852: the first tick at or after the deadline, reckoned from the clock within the tick (kernel/timer's
+            // `after_ns`) from the timeout as it was set, capped as `setsockopt` caps it: no tick more
+            let (sec, usec) = udp.timeval(s)
+            let capped = if sec < 0x400000 { sec } else { 0x400000 }
+            sched.set_self_until(timer.after_ns(capped * 1000000000 + usec * 1000))
         } else if now >= d {
             sched.set_self_until(0)
             return neg(EAGAIN)
