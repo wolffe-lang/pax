@@ -99,3 +99,19 @@ pub fn exec_arg_fail(_at: u64, _tid: u64) -> bool { false }
 pub fn exec_arg_took() {}
 pub fn exec_arg_gave() {}
 pub fn exec_pause(_tid: u64, _phase: u64) {}
+
+/// pax#852: kernel/sched's `run_next`, for each thread it switches in (its slot and tid): nothing as shipped. The test
+/// build counts dispatches for tests/mpx6-smp's wake kind (WAKE-DISPATCHES).
+pub fn dispatched(_slot: u64, _tid: u64) {}
+
+/// pax#852: kernel/sched, for each thread a deadline or a futex wakes (`wake_sleepers`, `futex_wake`): nothing as
+/// shipped.
+pub fn timed_woke(_slot: u64, _tid: u64) {}
+
+/// pax#852: kernel/sched's `wake_urgent`, for each thread it puts at the queue's head marked urgent: nothing as
+/// shipped.
+pub fn urgent_woke(_slot: u64, _tid: u64) {}
+
+/// pax#852: kernel/sched's `share`, before each RESCHED it sends: the processor, whether it was running a thread
+/// (`busy`; idle otherwise), and the queued thread the RESCHED is for (slot, tid): nothing as shipped (URGENT-RESCHED).
+pub fn resched_sent(_cpu: u64, _busy: bool, _slot: u64, _tid: u64) {}
