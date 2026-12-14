@@ -204,7 +204,10 @@ fn prepare(f: u64, uaddr: u64, op: u64, val: u64, utime: u64, val3: u64, wall_ns
         if rel == 0 {
             passed = true
         }
-        until = (now + rel + NS_PER_TICK - 1) / NS_PER_TICK + 1
+        // pax#852: the first tick at or after the deadline, no tick more: FUTEX_WAIT's relative timeout reckoned from
+        // the clock within the tick (kernel/timer's `after_ns`), FUTEX_WAIT_BITSET's absolute one against the clock,
+        // which reads ticks (the first tick whose reading is at or past it)
+        until = if cmd == FUTEX_WAIT_BITSET { (now + rel + NS_PER_TICK - 1) / NS_PER_TICK } else { timer.after_ns(rel) }
     }
     if bits == 0 {
         return (answer(f, NEG_EINVAL), 0, 0, 0)
