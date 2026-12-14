@@ -244,13 +244,14 @@ pub fn batch_end(pml4: u64) {
 
 
 
-/// px166 (stage 3a, unit 2): take the word at `w`, a space's mm word or the
-/// shootdown's (kernel/sync's `shoot`), interrupts off, answering this
-/// processor's mailbox on every turn of the wait: a holder of either may be
-/// waiting for this processor's answer, interrupts off here. An mm word
-/// counts in this processor's MM_HELD (kernel/percpu). The word holds its
-/// owner, this processor's index + 1 (`holds`). The RFLAGS `unlock`
-/// restores.
+/// px166 (stage 3a, unit 2): take the word at `w`, a space's mm word, the
+/// shootdown's (kernel/sync's `shoot`) or the file system's (`fs`, through
+/// kernel/fsword), interrupts off, answering this processor's mailbox on
+/// every turn of the wait: a holder of any may be waiting for this
+/// processor's answer, interrupts off here. An mm word counts in this
+/// processor's MM_HELD (kernel/percpu); the shoot and fs words do not
+/// (`mm_word`). The word holds its owner, this processor's index + 1
+/// (`holds`). The RFLAGS `unlock` restores.
 pub fn lock(w: u64) -> u64 {
     let saved = sync.irq_save()
     // # Safety: the cast only; every access below states its own.
@@ -258,7 +259,7 @@ pub fn lock(w: u64) -> u64 {
     var held = false
     while !held {
         // # Safety: `w` is a lock word the kernel owns, 8-aligned (a process
-        // area's A_MM, or kernel/sync's word 8); every access is atomic.
+        // area's A_MM, or kernel/sync's word 8 or 24); every access is atomic.
         let seen = unsafe { p.atomic_load(Order.relaxed) }
         if seen == 0 {
             // # Safety: as above.
@@ -270,10 +271,17 @@ pub fn lock(w: u64) -> u64 {
             sync.relax()
         }
     }
-    if w != sync.shoot() {
+    if mm_word(w) {
         percpu.put(percpu.mine(), percpu.MM_HELD, percpu.get(percpu.mine(), percpu.MM_HELD) + 1)
     }
     saved
+}
+
+/// Whether the word at `w` is a space's mm word: neither the shoot word nor
+/// the fs word, which `lock` takes too but which are no space's and count in
+/// neither MM_HELD nor MM_GIVES.
+fn mm_word(w: u64) -> bool {
+    w != sync.shoot() && w != sync.fs()
 }
 
 /// px166 (stage 3a, unit 2): whether this processor holds the word at `w`
@@ -315,7 +323,7 @@ pub fn gives(i: u64) -> u64 {
 /// release store, so a processor that still sees the word held has not seen
 /// the count move (kernel/sched's `mm_try` and `mm_wait_free`).
 pub fn unlock(w: u64, saved: u64) {
-    if w != sync.shoot() {
+    if mm_word(w) {
         let k = percpu.get(percpu.mine(), percpu.MM_HELD)
         if k == 0 {
             panic.fail("tlb: an mm word given back by a processor that holds none, cpu ", percpu.index())
@@ -324,7 +332,7 @@ pub fn unlock(w: u64, saved: u64) {
     }
     // # Safety: the holder's release store; as `lock`.
     unsafe { (w as *u64).atomic_store(0, Order.release) }
-    if w != sync.shoot() {
+    if mm_word(w) {
         let g = percpu.mine() + percpu.MM_GIVES
         // # Safety: this processor's own record word, 8-aligned; it alone
         // writes it, so the read and the store are not raced.

@@ -4,7 +4,8 @@
 # ext2, journal, block, pty, console and the disk drivers) runs under the one kernel lock and locks nothing itself, so
 # every word it keeps is guarded by that lock today. notes/fs-census.tsv names each item, the census's row it belongs
 # to, and its guard: `klock` (the kernel lock), `call` (one call's own scratch, which has to stop being global before
-# any of it runs off the lock) or `cpu` (one processor's own words, kernel/scratch). Four clauses:
+# any of it runs off the lock), `cpu` (one processor's own words, kernel/scratch) or `fs` (the file-system word, taken
+# inside the kernel lock and by the paths that run without it). Five clauses:
 #   (a) every item found here has exactly one line in the table, and every line is found: a new module var, extern
 #       "c" let table or state word without a line is red, and so is a line for something gone (regenerate with
 #       `fs-census.py --table . > notes/fs-census.tsv` and review the diff, as CPU-INVENTORY asks);
@@ -17,7 +18,12 @@
 #       through the record paths EXEMPT names, which kernel/user's `mem_call` keeps under the lock in its fallback
 #       (notes/smp-mm-lock.md). Every function with such a give is an island, and a give with no take after it in its
 #       function is red; ISLANDS must each have one (`mem_call`'s memory calls; kernel/process's `build_exec` and
-#       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island.
+#       `free_exec`, an exec's memory-only build and the teardown of one never published). Each miss names its island;
+#   (e) an item the table guards with `fs` (kernel/sync's file-system word, notes/smp-fs-lock.md) is touched only
+#       inside an fs hold: on a line of its function between a `fsword.lock()` and the next `fsword.unlock(`, or in a
+#       function that runs only inside one (every call to it is inside its caller's hold, or made by a function that
+#       runs only inside one; a function nothing calls does not). Each miss names one path up the callers that call
+#       outside a hold. The order (no mm word taken while fs is held) is the rank checker's, at run time.
 # An item is a module var, an extern "c" let, a word constant in the word position of a module's accessor family
 # (FAMILIES: `st(S_X)`, `ig(i, I_X)`, …), a constant added to a module's frame address (`base() + S_REQ * 8`), a whole
 # buffer reached through its own accessors (WHOLE), or a word of kernel/scratch (`scratch.word(scratch.X)`). What it
@@ -31,7 +37,48 @@ import pathlib, re, sys, tempfile
 TABLE = 'notes/fs-census.tsv'
 SCOPE = ('tree', 'files', 'volume', 'ext2', 'journal', 'block', 'pty', 'console', 'vblk', 'nvme', 'ahci',
          'usb_storage', 'virtio', 'scratch')
-GUARDS = ('klock', 'call', 'cpu')
+GUARDS = ('klock', 'call', 'cpu', 'fs', 'fsw')
+# a writer accessor (the rest read): put and put_… in every family, tree's `ip`, and the bumps
+WRITE_ACCS = ('put', 'ip', 'bump', 'bump_dw', 'kbump', 'ring_set')
+# (e): the kinds no door serves, each with the functions whose touches are only that kind's records (kept under the
+# kernel lock alone, no fs hold), each function with its own one-line reason, and the kind's reason. A kind the door
+# serves is never on the list.
+DOOR_KINDS = ('K_FILE', 'K_DIR', 'memory')
+KIND_EXEMPT = {
+    'volume': ({('tree', n): why for n, why in (
+        # memory-only holds (fsword.lock_if): the word taken unless the call's inode is a volume's; unheld, the
+        # change is a volume inode's, made through its volume
+        ('write', 'a file\'s bytes and size: unheld only on a volume\'s file, written through the volume'),
+        ('truncate', 'a file\'s size and frames: unheld only on a volume\'s file, cut through the volume'),
+        ('punch', 'a hole in a file: unheld only on a volume\'s file, punched through the volume'),
+        ('mkdir', 'a directory made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('rmdir', 'a directory removed from d: unheld only in a volume\'s directory, removed by the volume'),
+        ('unlink', 'a name removed from d: unheld only in a volume\'s directory, removed by the volume'),
+        ('symlink', 'a link made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('set_mode', 'an inode\'s mode: unheld only on a volume\'s inode, written to the volume'),
+        ('set_times', 'an inode\'s times: unheld only on a volume\'s inode, written to the volume'),
+        ('touch_read', 'an inode\'s access time at a read: unheld only on a volume\'s inode, written to the volume'),
+        ('time', 'an inode\'s time stamped: unheld only on a volume\'s inode, read from the volume'),
+        ('chown', 'an inode\'s owner: unheld only on a volume\'s inode, written to the volume'),
+        ('create', 'a file made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('mkfifo', 'a fifo made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('mksock', 'a socket\'s name made in d: unheld only in a volume\'s directory, made by the volume'),
+        ('link', 'a second name made in d: unheld only in a volume\'s directory, written by the volume'),
+        ('rename', 'a name moved: unheld only when both directories are a volume\'s, moved by the volume'),
+        ('release', 'an inode\'s count dropped: unheld only on a volume\'s inode, its record dropped by vdrop'),
+        ('page', 'a file\'s page found or read: unheld only on a volume\'s file, read from its disk'),
+        ('unmount', 'a mount taken down: unheld only for a volume\'s mount, its disk flushed'),
+        # a volume's own paths: its inode records made, mounted, dropped
+        ('vrec', 'finds or makes a volume inode\'s record, stamped with the call'),
+        ('vroot_new', 'makes the record of a volume\'s root for its mount'),
+        ('vdrop', 'drops a volume inode\'s record, written back to its volume first'),
+        ('mount_as', 'mounts a volume over a directory: its root record made and attached'),
+        ('mount_root_as', 'mounts a volume as /: its root record made and attached'))},
+        'a volume inode\'s record: the door falls back on tree.on_volume before reading one, and a volume path waits '
+        'on disk I/O, which no holder of fs may do'),
+    'K_SYN': ({('files', 'syn_read'): 'a /proc or /sys file read: its position moved'},
+              'a /proc or /sys file\'s position: the door falls back on any kind but a memory-tree file or directory'),
+}
 # module -> [(family, {accessor: word argument position, '+' prefixed for a writer}, constant prefix)]
 FAMILIES = {
     'tree': [('state', {'st': 0, 'put_st': 0}, r'S_'), ('inode', {'ig': -1, 'ip': -2}, r'I_'),
@@ -118,7 +165,7 @@ def parse(root):
             if m:
                 cur = (mod, m[1])
                 fns[cur] = (rel, n, [])
-            elif line and not line[0].isspace() and not line.startswith(('//', '}')):
+            elif line and not line[0].isspace() and not line.startswith(('//', '}', ')')):  # `) {` ends a long signature
                 cur = None if not line.startswith(('#', '@')) else cur
             if cur is not None:
                 fns[cur][2].append((n, code(line)))
@@ -144,12 +191,24 @@ def call_args(c, name):
     return out
 
 
-def items(fns, decl):
-    # (module, kind, name) -> {(module, function), …} that touch it, for the modules in SCOPE
-    found = {}
+def writer(acc):
+    return acc.startswith('put_') or acc in WRITE_ACCS
 
-    def touch(key, f):
+
+def items(fns, decl, lines=None, writes=None):
+    # (module, kind, name) -> {(module, function), …} that touch it, for the modules in SCOPE; `lines`, when given,
+    # gets ((item, function) -> {the lines of the touches}) for clause (e); `writes` the same for the lines that
+    # write the item (a writer accessor, or an assignment to a var)
+    found = {}
+    lines = {} if lines is None else lines
+    writes = {} if writes is None else writes
+
+    def touch(key, f, n=None, w=False):
         found.setdefault(key, set()).add(f)
+        if n is not None:
+            lines.setdefault((key, f), set()).add(n)
+            if w:
+                writes.setdefault((key, f), set()).add(n)
 
     for mod in SCOPE:
         d = decl.get(mod)
@@ -163,27 +222,28 @@ def items(fns, decl):
         for e in d['externs']:
             found.setdefault((mod, 'extern', e), set())  # every extern "c" let is an item, data or entry alike
         for k, (_rel, _n, body) in own:
-            text = '\n'.join(c for _n2, c in body[1:])
-            for v in d['vars']:
-                if re.search(r'\b' + v + r'\b', text):
-                    touch((mod, 'var', v), k)
-            for e in d['externs']:
-                if re.search(r'\b' + e + r'\b', text):
-                    touch((mod, 'extern', e), k)
+            for _n2, c in body[1:]:
+                for v in d['vars']:
+                    if re.search(r'\b' + v + r'\b', c):
+                        touch((mod, 'var', v), k, _n2,
+                              bool(re.search(r'\b' + v + r'\s*(\+|-|\||&|\^)?=(?!=)', c)))
+                for e in d['externs']:
+                    if re.search(r'\b' + e + r'\b', c):
+                        touch((mod, 'extern', e), k, _n2)
             for _n2, c in body[1:]:
                 for m in RAW.finditer(c):
                     if m[1] in d['consts']:
-                        touch((mod, 'raw', m[1]), k)
+                        touch((mod, 'raw', m[1]), k, _n2)
                 for acc in SCRATCH:
                     for args in call_args(c, acc):
                         for x in re.findall(r'\bscratch\.([A-Z][A-Z0-9_]*)\b', args[0]):
-                            touch(('scratch', 'cpu', x), k)
+                            touch(('scratch', 'cpu', x), k, _n2)
                 if mod == 'scratch':
                     for acc in ('word', 'put_word', 'addr'):
                         for args in call_args(c, acc):
                             for x in re.findall(r'\b([A-Z][A-Z0-9_]*)\b', args[0]):
                                 if x in d['consts']:
-                                    touch(('scratch', 'cpu', x), k)
+                                    touch(('scratch', 'cpu', x), k, _n2)
                 if k[1] in accessors:
                     continue
                 for fam, accs, pre in FAMILIES.get(mod, []):
@@ -197,10 +257,10 @@ def items(fns, decl):
                             if not cs and re.fullmatch(r'\s*\d+\s*', w):
                                 cs = ['#' + w.strip()]
                             for x in cs:
-                                touch((mod, fam, x), k)
+                                touch((mod, fam, x), k, _n2, writer(acc))
                 for fam, accs in WHOLE.get(mod, {}).items():
                     if any(call_args(c, a) for a in accs):
-                        touch((mod, fam, '*'), k)
+                        touch((mod, fam, '*'), k, _n2, any(call_args(c, a) for a in accs if writer(a)))
     return found
 
 
@@ -374,21 +434,123 @@ def clause_d(fns, found, table):
     return misses
 
 
+HOLD_TAKE, HOLD_GIVE = 'fsword.lock()', 'fsword.unlock('
+# a memory-only hold: taken unless the call's inode is a volume's; its function must be on KIND_EXEMPT's `volume`
+HOLD_TAKE_IF = 'fsword.lock_if('
+
+
+def holds_of(body):
+    # the lines of a function's body inside its fs holds: after a `fsword.lock()` line, up to the next
+    # `fsword.unlock(` line (a take with no give after it holds to the function's end)
+    inside, on = set(), False
+    for n, c in body[1:]:
+        if HOLD_GIVE in c:
+            on = False
+            continue
+        if on:
+            inside.add(n)
+        if HOLD_TAKE in c or HOLD_TAKE_IF in c:
+            on = True
+    return inside
+
+
+def call_sites(fns):
+    # callee -> [(caller, whether the call is on a line inside the caller's fs hold)]
+    sites = {}
+    for (mod, name), (_r, _n, body) in fns.items():
+        inside = holds_of(body)
+        for n, c in body[1:]:
+            outs = {(m[1], m[2]) for m in CALL.finditer(c) if (m[1], m[2]) in fns}
+            outs |= {(mod, m[1]) for m in BARE.finditer(c) if (mod, m[1]) in fns and m[1] not in KW and m[1] != name}
+            for y in outs:
+                sites.setdefault(y, []).append(((mod, name), n in inside))
+    return sites
+
+
+def covered(fns, sites):
+    # the functions that run only inside an fs hold: every call to them is inside its caller's hold or made by a
+    # function that is itself covered (the greatest such set); a function nothing calls is not covered
+    cov = {k: bool(sites.get(k)) for k in fns}
+    changed = True
+    while changed:
+        changed = False
+        for k in fns:
+            if cov[k] and any(not ins and not cov[c] for c, ins in sites.get(k, ())):
+                cov[k] = False
+                changed = True
+    return cov
+
+
+def clause_e(fns, found, table, lines, writes=None):
+    # (e): every item the table guards with `fs` is touched only inside an fs hold: on a line inside its own
+    # function's hold, or in a function that runs only inside one (`covered`). Each miss names the item and one
+    # path up the callers that call outside a hold.
+    # `fsw` items: the same for the lines that write them; reads may be under the kernel lock alone. A function on
+    # KIND_EXEMPT's list keeps its touches out of (e); the list names no kind the door serves and no missing function,
+    # and each function on it carries its own one-line reason.
+    # A call made by a function on the list is that kind's (a volume-listed function runs on a volume's records):
+    # for `covered` it counts as inside a hold.
+    writes = {} if writes is None else writes
+    misses = []
+    exempt = set()
+    for kind, (fs_, _why) in sorted(KIND_EXEMPT.items()):
+        if kind in DOOR_KINDS:
+            misses.append(f'kind {kind}: a kind the door serves is never exempt')
+            continue
+        for f in sorted(fs_):
+            if f not in fns:
+                misses.append(f'kind {kind}: {f[0]}.{f[1]} is no function')
+            why = fs_.get(f) if isinstance(fs_, dict) else None
+            if not isinstance(why, str) or not why.strip() or '\n' in why:
+                misses.append(f'kind {kind}: {f[0]}.{f[1]} carries no one-line reason of its own')
+            exempt.add(f)
+    sites = {y: [(c, ins or c in exempt) for c, ins in v] for y, v in call_sites(fns).items()}
+    cov = covered(fns, sites)
+    vol = KIND_EXEMPT.get('volume', (set(), ''))[0]
+    for k in sorted(fns):
+        if k not in vol and any(HOLD_TAKE_IF in c for _n, c in fns[k][2][1:]):
+            misses.append(f'{k[0]}.{k[1]}: a memory-only hold (fsword.lock_if) not on the volume list')
+    for key in sorted(found):
+        guard = table.get(key, ('', 'klock'))[1]
+        if guard not in ('fs', 'fsw'):
+            continue
+        for f in sorted(found[key]):
+            ls = (lines if guard == 'fs' else writes).get((key, f), set())
+            if guard == 'fsw' and not ls or f in exempt:
+                continue
+            if cov[f] or (ls and ls <= holds_of(fns[f][2])):
+                continue
+            path, x, seen = [f'{f[0]}.{f[1]}'], f, {f}
+            while True:
+                nxt = next((c for c, ins in sorted(sites.get(x, ())) if not ins and not cov[c] and c not in seen),
+                           None)
+                if nxt is None:
+                    break
+                path.append(f'{nxt[0]}.{nxt[1]}')
+                seen.add(nxt)
+                x = nxt
+            how = 'reached' if guard == 'fs' else 'written'
+            misses.append(f'{table[key][0]} {" ".join(key)}: {how} outside an fs hold: ' + ' <- '.join(path))
+    return misses
+
+
 def check(root):
     fns, decl = parse(root)
-    found = items(fns, decl)
+    lines, writes = {}, {}
+    found = items(fns, decl, lines, writes)
     table, bad = read_table(root)
     a = bad + clause_a(found, table)
     b = clause_b(root, fns, decl, found, table)
     c = clause_c(found, table)
     d = clause_d(fns, found, table)
-    return found, table, a, b, c, d
+    e = clause_e(fns, found, table, lines, writes)
+    return found, table, a, b, c, d, e
 
 
 def rows(root):
-    found, table, a, b, c, d = check(root)
+    found, table, a, b, c, d, e = check(root)
     red = []
-    for name, misses in (('a', a), ('b', b), ('c', [m for _r, m in c]), ('d', d)):
+    for name, misses in (('a', a), ('b', b), ('c', [m for _r, m in c]), ('d', d), ('e', e)):
         if misses:
             print(f'FAIL FS-CENSUS-{name}: {len(misses)}')
             for m in misses:
@@ -402,9 +564,11 @@ def rows(root):
     guards = {g: sum(1 for k in found if table[k][1] == g) for g in GUARDS}
     islands = sorted(f'{m}.{n}' for m, n in off_lock_islands(parse(root)[0])[0])
     print(f'PASS FS-CENSUS: (a) {len(found)} items, each with its line ({guards["klock"]} klock, {guards["call"]} call, '
-          f'{guards["cpu"]} cpu); (b) every cpu item indexed by the processor; (c) no call-scoped item global; '
-          f'(d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take islands '
-          f'({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name)')
+          f'{guards["cpu"]} cpu, {guards["fs"]} fs, {guards["fsw"]} fsw); (b) every cpu item indexed by the processor; (c) no call-scoped '
+          f'item global; (d) nothing guarded by the kernel lock reached off it from the {len(islands)} give/take '
+          f'islands ({", ".join(islands)}; {len(EXEMPT)} record paths exempt by name); (e) every fs item touched '
+          f'inside an fs hold, every fsw item written inside one ({len(KIND_EXEMPT)} kinds no door serves exempt: '
+          f'{", ".join(sorted(KIND_EXEMPT)) or "none"})')
     return 0
 
 
@@ -422,20 +586,26 @@ def table_text(root):
 def selftest():
     ok = []
     with tempfile.TemporaryDirectory() as td:
-        def run(name, files, want, says=None):
+        def run(name, files, want, says=None, kinds=None):
             root = pathlib.Path(td) / str(len(ok))
             for rel, body in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(body)
-            _f, _t, a, b, c, d = check(root)
-            got = {'a': not a, 'b': not b, 'c': not c, 'd': not d}
-            text = a + b + [m for _r, m in c] + d
+            g = globals()
+            old = g.get('KIND_EXEMPT')
+            g['KIND_EXEMPT'] = {} if kinds is None else kinds  # the fixtures' trees name none of the kernel's
+            try:
+                _f, _t, a, b, c, d, e = check(root)
+            finally:
+                g['KIND_EXEMPT'] = old
+            got = {'a': not a, 'b': not b, 'c': not c, 'd': not d, 'e': not e}
+            text = a + b + [m for _r, m in c] + d + e
             good = got == want and (says is None or any(re.search(says, x) for x in text))
             ok.append(good)
             print(f'{"PASS" if good else "FAIL"} FS-CENSUS-SELFTEST {name}: '
                   + ', '.join(f'({k}) {"green" if v else "red"}' for k, v in got.items())
                   + ('' if good else f'; {text[:3]}'))
-        GREEN = {'a': True, 'b': True, 'c': True, 'd': True}
+        GREEN = {'a': True, 'b': True, 'c': True, 'd': True, 'e': True}
         USER = ('fn mem_call(nr: u64) -> u64 {\n    let w = mm_take_entry(nr)\n    if off {\n'
                 '        klock.give_for_call()\n    }\n    let r = vm.brk(a)\n    sched.mm_give(w)\n    if off {\n'
                 '        klock.take_after_call()\n    }\n    r\n}\n')
@@ -526,6 +696,72 @@ def selftest():
         run('a raw word of the module\'s frame is an item: (a) red without its line', {**BASE,
             'kernel/block/block.lu': 'const S_REQ: u64 = 128\n\nfn base() -> u64 {\n    0\n}\n\nfn request() {\n'
             '    let r = base() + S_REQ * 8\n}\n'}, {**GREEN, 'a': False}, says=r'^block raw S_REQ: no line')
+        FSTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfs')
+        HELD = PROC.replace('fn drop_prepared_file(ctx: u64) {\n    tree.refuse()\n}',
+                            'fn drop_prepared_file(ctx: u64) {\n    let s = fsword.lock()\n    tree.refuse()\n'
+                            '    fsword.unlock(s)\n}')
+        run('(e) an fs item reached outside any fs hold: red, with its path', {**BASE, TABLE: FSTAB},
+            {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: reached outside an fs hold: tree\.refuse <- process\.drop_prepared_file '
+                 r'<- process\.free_exec$')
+        run('(e) its every caller inside a hold: green', {**BASE, TABLE: FSTAB, 'kernel/process/process.lu': HELD},
+            GREEN)
+        run('(e) one more call after the give: red', {**BASE, TABLE: FSTAB, 'kernel/process/process.lu':
+            HELD.replace('    fsword.unlock(s)\n}', '    fsword.unlock(s)\n    tree.refuse()\n}')}, {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: reached outside an fs hold: tree\.refuse <- process\.drop_prepared_file')
+        run('(e) the touch inside its own function\'s hold: green', {**BASE, TABLE: FSTAB, 'kernel/tree/tree.lu':
+            TREE.replace('    let n = st(S_REFUSED)\n', '    let s = fsword.lock()\n    let n = st(S_REFUSED)\n'
+                         '    fsword.unlock(s)\n')}, GREEN)
+        run('(e) a klock item is (d)\'s, not (e)\'s: green outside any hold', BASE, GREEN)
+        run('(e) a hold in a function whose signature spans lines: green (its body read past `) {`)', {**BASE, TABLE: FSTAB,
+            'kernel/process/process.lu': HELD.replace('fn drop_prepared_file(ctx: u64) {',
+                                                      'fn drop_prepared_file(\n    ctx: u64,\n) {')}, GREEN)
+        # `fsw`: writes inside a hold, reads under the kernel lock alone; a writer is an accessor named put_… (or
+        # tree's `ip`), or an assignment to a var
+        FSWTAB = TAB.replace('S_REFUSED\tklock', 'S_REFUSED\tfsw')
+        WTREE = TREE + '\nfn put_st(i: u64, v: u64) {\n}\n\npub fn bump() {\n    put_st(S_REFUSED, 1)\n}\n'
+        run('(e) fsw: a read outside any hold: green', {**BASE, TABLE: FSWTAB}, GREEN)
+        run('(e) fsw: a write outside any hold: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
+            {**GREEN, 'e': False}, says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump$')
+        run('(e) fsw: the write inside its own function\'s hold: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':
+            WTREE.replace('    put_st(S_REFUSED, 1)\n', '    let s = fsword.lock()\n    put_st(S_REFUSED, 1)\n'
+                          '    fsword.unlock(s)\n')}, GREEN)
+        run('(e) fsw: a var assigned outside any hold: red', {**BASE, TABLE: TAB.replace('count\tklock', 'count\tfsw'),
+            'kernel/tree/tree.lu': TREE + '\npub fn more() {\n    count = count + 1\n}\n'}, {**GREEN, 'e': False},
+            says=r'^T1 tree var count: written outside an fs hold: tree\.more$')
+        # the kinds no door serves: a function on the list keeps its touches under the kernel lock alone
+        run('(e) a write in a function of an exempt kind: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
+            GREEN, kinds={'K_MEM': ({('tree', 'bump'): 'bumps a /proc/<pid>/mem record\'s count'}, 'a /proc/<pid>/mem record: no door serves it')})
+        run('(e) a door-served kind on the exemption list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE},
+            {**GREEN, 'e': False}, says=r'^kind K_FILE: a kind the door serves is never exempt$',
+            kinds={'K_FILE': ({('tree', 'bump'): 'a regular file\'s count'}, 'a regular file')})
+        run('(e) an exempt function that is not in the tree: red', {**BASE, TABLE: FSWTAB},
+            {**GREEN, 'e': False}, says=r'^kind K_MEM: tree\.gone is no function$',
+            kinds={'K_MEM': ({('tree', 'gone'): 'a record gone'}, 'a /proc/<pid>/mem record')})
+        # a memory-only hold (`fsword.lock_if(mem)`): its function must be on the volume kind's list
+        MEMHOLD = WTREE.replace('pub fn bump() {\n    put_st(S_REFUSED, 1)\n}',
+                                'pub fn bump() {\n    let s = fsword.lock_if(!on_volume(0))\n    put_st(S_REFUSED, 1)\n'
+                                '    fsword.unlock(s)\n}\n\nfn on_volume(i: u64) -> bool {\n    false\n}')
+        run('(e) a memory-only hold on the volume list: green', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            GREEN, kinds={'volume': ({('tree', 'bump'): 'memory-only hold: the word taken unless the inode is a volume\'s'},
+                                'a volume inode\'s record: the door falls back first')})
+        run('(e) a memory-only hold off the volume list: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            {**GREEN, 'e': False}, says=r'^tree\.bump: a memory-only hold \(fsword\.lock_if\) not on the volume list$',
+            kinds={})
+        run('(e) a write in a function called only from a volume-listed one: green (a volume record\'s)',
+            {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': WTREE + '\npub fn vpath() {\n    bump()\n}\n'}, GREEN,
+            kinds={'volume': ({('tree', 'vpath'): 'a volume\'s own path'}, 'a volume inode\'s record: the door falls back first')})
+        run('(e) the same function called from an unlisted one too: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu':
+            WTREE + '\npub fn vpath() {\n    bump()\n}\n\npub fn mpath() {\n    bump()\n}\n'}, {**GREEN, 'e': False},
+            says=r'^T1 tree state S_REFUSED: written outside an fs hold: tree\.bump <- tree\.mpath$',
+            kinds={'volume': ({('tree', 'vpath'): 'a volume\'s own path'}, 'a volume inode\'s record: the door falls back first')})
+        # each listed function carries its own one-line reason
+        run('(e) a listed function without its own reason: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            {**GREEN, 'e': False}, says=r'^kind volume: tree\.bump carries no one-line reason of its own$',
+            kinds={'volume': ({('tree', 'bump')}, 'a volume inode\'s record: the door falls back first')})
+        run('(e) a listed function whose reason spans lines: red', {**BASE, TABLE: FSWTAB, 'kernel/tree/tree.lu': MEMHOLD},
+            {**GREEN, 'e': False}, says=r'^kind volume: tree\.bump carries no one-line reason of its own$',
+            kinds={'volume': ({('tree', 'bump'): 'one\ntwo'}, 'a volume inode\'s record: the door falls back first')})
     bad = ok.count(False)
     print(f'fs-census-selftest: {len(ok) - bad} of {len(ok)} as wanted')
     return 1 if bad else 0

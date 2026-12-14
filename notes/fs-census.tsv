@@ -244,27 +244,27 @@ E6	ext2	var	mounting	klock	ext2: the mount in progress (one call's lines, left u
 E6	ext2	var	recover_asked	klock	ext2: the mount in progress (one call's lines, left under the kernel lock for now)
 E7	scratch	cpu	LABEL	cpu	ext2: the name scratch and the probed label, each processor's
 E7	scratch	cpu	NAME	cpu	ext2: the name scratch and the probed label, each processor's
-F1	files	area	D_FLAGS	klock	files: a process's descriptor table
-F1	files	area	D_KIND	klock	files: a process's descriptor table
-F1	files	area	D_NODE	klock	files: a process's descriptor table
-F1	files	area	D_OF	klock	files: a process's descriptor table
+F1	files	area	D_FLAGS	fsw	files: a process's descriptor table
+F1	files	area	D_KIND	fsw	files: a process's descriptor table
+F1	files	area	D_NODE	fsw	files: a process's descriptor table
+F1	files	area	D_OF	fsw	files: a process's descriptor table
 F2	files	area	A_CONFL	klock	files: a process's working directory, umask, program file, console flags, refusal
-F2	files	area	A_CWD	klock	files: a process's working directory, umask, program file, console flags, refusal
+F2	files	area	A_CWD	fsw	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_EXE	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_REFUSAL	klock	files: a process's working directory, umask, program file, console flags, refusal
 F2	files	area	A_UMASK	klock	files: a process's working directory, umask, program file, console flags, refusal
-F3	files	extern	pax_ofiles	klock	files: the open-file table (allocation, references, identity, flags)
-F3	files	ofile	O_FLAGS	klock	files: the open-file table (allocation, references, identity, flags)
-F3	files	ofile	O_KIND	klock	files: the open-file table (allocation, references, identity, flags)
-F3	files	ofile	O_NODE	klock	files: the open-file table (allocation, references, identity, flags)
+F3	files	extern	pax_ofiles	fsw	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_FLAGS	fsw	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_KIND	fsw	files: the open-file table (allocation, references, identity, flags)
+F3	files	ofile	O_NODE	fsw	files: the open-file table (allocation, references, identity, flags)
 F3	files	ofile	O_OWNER	klock	files: the open-file table (allocation, references, identity, flags)
-F3	files	ofile	O_REFS	klock	files: the open-file table (allocation, references, identity, flags)
-F4	files	ofile	O_POS	klock	files: an open file's offset
-F5	files	ofile	O_DIRI	klock	files: an open file's text frame, opened-in directory, gone name
-F5	files	ofile	O_GONE	klock	files: an open file's text frame, opened-in directory, gone name
+F3	files	ofile	O_REFS	fsw	files: the open-file table (allocation, references, identity, flags)
+F4	files	ofile	O_POS	fs	files: an open file's offset
+F5	files	ofile	O_DIRI	fsw	files: an open file's text frame, opened-in directory, gone name
+F5	files	ofile	O_GONE	fsw	files: an open file's text frame, opened-in directory, gone name
 F5	files	ofile	O_TEXT	klock	files: an open file's text frame, opened-in directory, gone name
 F5	files	ofile	O_TEXT_LEN	klock	files: an open file's text frame, opened-in directory, gone name
-F6	files	ofile	O_LOCK	klock	files: flock's lock word
+F6	files	ofile	O_LOCK	fsw	files: flock's lock word
 F7	files	extern	pax_pipes	klock	files: the pipe and socket buffer table
 F7	files	pipe	P_CIDS	klock	files: the pipe and socket buffer table
 F7	files	pipe	P_CPID	klock	files: the pipe and socket buffer table
@@ -400,7 +400,7 @@ T1	tree	state	S_VSIDE	klock	tree: the cap and the books
 T2	tree	inode	I_NEXT	klock	tree: inode allocation (free list, high water, table root)
 T2	tree	state	S_FREE	klock	tree: inode allocation (free list, high water, table root)
 T2	tree	state	S_NEXT	klock	tree: inode allocation (free list, high water, table root)
-T2	tree	state	S_TABLE	klock	tree: inode allocation (free list, high water, table root)
+T2	tree	state	S_TABLE	fsw	tree: inode allocation (free list, high water, table root)
 T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
 T4	tree	extern	pax_tree_state	klock	tree: set at boot or the first mount
 T4	tree	state	S_READY	klock	tree: set at boot or the first mount
@@ -408,23 +408,23 @@ T4	tree	state	S_ROOTM	klock	tree: set at boot or the first mount
 T4	tree	state	S_STAMP	klock	tree: set at boot or the first mount
 T4	tree	state	S_VOLF	klock	tree: set at boot or the first mount
 T4	tree	state	S_ZERO	klock	tree: set at boot or the first mount
-T5	tree	inode	I_ATIME	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_BTIME	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_CTIME	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_MODE	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_MTIME	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_NLINK	klock	tree: an inode's identity, mode, links, owner, times
-T5	tree	inode	I_OWNER	klock	tree: an inode's identity, mode, links, owner, times
-T6	tree	inode	I_ENTRIES	klock	tree: an inode's holders and links to others
-T6	tree	inode	I_PARENT	klock	tree: an inode's holders and links to others
-T6	tree	inode	I_REFS	klock	tree: an inode's holders and links to others
+T5	tree	inode	I_ATIME	fs	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_BTIME	fsw	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_CTIME	fsw	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_MODE	fsw	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_MTIME	fsw	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_NLINK	fsw	tree: an inode's identity, mode, links, owner, times
+T5	tree	inode	I_OWNER	fsw	tree: an inode's identity, mode, links, owner, times
+T6	tree	inode	I_ENTRIES	fsw	tree: an inode's holders and links to others
+T6	tree	inode	I_PARENT	fsw	tree: an inode's holders and links to others
+T6	tree	inode	I_REFS	fsw	tree: an inode's holders and links to others
 T6	tree	inode	I_RUNNING	klock	tree: an inode's holders and links to others
-T7	tree	inode	I_BACK	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_BACKLEN	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_BLOCKS	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_DEPTH	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_ROOT	klock	tree: a file's bytes (size, index, frames, archive backing)
-T7	tree	inode	I_SIZE	klock	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_BACK	fsw	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_BACKLEN	fsw	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_BLOCKS	fsw	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_DEPTH	fsw	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_ROOT	fsw	tree: a file's bytes (size, index, frames, archive backing)
+T7	tree	inode	I_SIZE	fsw	tree: a file's bytes (size, index, frames, archive backing)
 T9	tree	side	*	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_CURSOR	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_HASH	klock	tree: volume records (side word, hash, eviction cursor)

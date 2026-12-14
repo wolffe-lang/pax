@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -151,6 +152,15 @@ def boot(img, fw, name, timeout=180):
         p.kill()
         p.wait()
     (d / 'serial.txt').write_text(text)
+    keep = os.environ.get('PAX_SERIAL_KEEP', '')
+    if keep and serial.exists():
+        # the file-system suites' test tier (notes/smp-fs-lock.md): this boot's serial log kept as tools/qemu-run keeps
+        # its boots', for tools/rank-logs
+        os.makedirs(keep, exist_ok=True)
+        fd, k = tempfile.mkstemp(prefix='boot-', dir=keep)
+        os.close(fd)
+        shutil.copy(serial, k + '.log')
+        Path(k + '.from').write_text(f'serial: {serial}\nexited: {exited}\n')
     return text, exited
 
 

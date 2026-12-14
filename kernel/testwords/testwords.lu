@@ -74,6 +74,10 @@ pub fn hold() -> u64 {
 /// After a hold (never as shipped): the processor, the held thread's slot and its tgid.
 pub fn held(_cpu: u64, _slot: u64, _tgid: u64) {}
 
+/// kernel/fsword's `volume_entry`: a function on FS-CENSUS's volume list entered on a memory-tree inode without the
+/// fs word held. Nothing as shipped; the test build names the function and panics.
+pub fn volume_miss(_f: str) {}
+
 /// kernel/user's getppid, given its first argument (stage 3a, unit 2): the
 /// ms to wait under the kernel lock before it answers. None as shipped, so
 /// the wait never runs.

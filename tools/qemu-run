@@ -97,6 +97,8 @@
 # nec-usb-xhci, which has both (R-px76-5); without the option the device
 # is qemu-xhci as it comes (on 8.2: no MSI capability, so INTx).
 #
+# PAX_SERIAL_KEEP=DIR: a copy of each boot's serial log kept in DIR for tools/rank-logs (at the end).
+#
 # PAX_SMP=N (SMP stage 2): every boot a suite makes at N processors (`-smp N`), unless the caller's
 # own QEMU arguments name -smp (theirs win); FILE.meta says `smp: N (PAX_SMP)` when it applied. A
 # value that is not a count of 1 or more is refused before QEMU starts. tools/tour reads it too.
@@ -352,4 +354,13 @@ rc=0
 wait "$qpid" || rc=$?
 [ "$timed_out" = 0 ] || rc=124
 printf 'elapsed: %ss\nstatus: %s\n' "$(awk -v a="$t0" -v b="$(now)" 'BEGIN { printf "%.3f", b - a }')" "$rc" >> "$serial.meta"
+# PAX_SERIAL_KEEP=DIR (the file-system suites' test tier, notes/smp-fs-lock.md): each boot's serial log copied to
+# DIR/boot-XXXXXX.log, and DIR/boot-XXXXXX.from naming the log and the status, for tools/rank-logs; a suite that
+# boots one log path again keeps every boot this way.
+if [ -n "${PAX_SERIAL_KEEP:-}" ] && [ "$noserial" = 0 ] && [ -f "$serial" ]; then
+    mkdir -p "$PAX_SERIAL_KEEP"
+    k=$(mktemp "$PAX_SERIAL_KEEP/boot-XXXXXX")
+    cp "$serial" "$k.log"
+    printf 'serial: %s\nstatus: %s\n' "$serial" "$rc" > "$k.from"
+fi
 exit "$rc"
