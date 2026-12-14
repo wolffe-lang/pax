@@ -10,8 +10,9 @@
 # PROG runs on the slave side of a fresh pseudo-terminal (its
 # descriptors 0, 1 and 2, its controlling terminal), in DIR (default /),
 # with exactly the environment PAX's kmain_console gives a program:
-# HOME=/ TERM=linux PAX=1 PATH=/bin (px14 added PATH: pelt searches it
-# for a command, and with none it searches the working directory), and
+# HOME=/ TERM=linux COLORTERM=truecolor PAX=1 PATH=/bin (px14 added PATH:
+# pelt searches it for a command, and with none it searches the working
+# directory; px226 COLORTERM: the screen draws 24-bit colour), and
 # argv[0] NAME when given (the path PAX runs it by, /bin/…).
 #
 # --root DIR (px14): PROG runs chrooted in DIR, the tree PAX's initramfs
@@ -73,7 +74,7 @@ import sys
 import termios
 import time
 
-ENV = {"HOME": "/", "TERM": "linux", "PAX": "1", "PATH": "/bin"}
+ENV = {"HOME": "/", "TERM": "linux", "COLORTERM": "truecolor", "PAX": "1", "PATH": "/bin"}
 WAIT = 30.0
 PAUSE = float(os.environ.get("PAX_TYPE_PAUSE", "1.5"))  # before a `^~` step
 

@@ -6,8 +6,8 @@ pseudo-terminal, the frame it holds captured.
 
 PROG runs on a fresh pseudo-terminal of ROWS by COLS, its own session
 and the terminal's foreground (setsid and TIOCSCTTY, as a login does),
-with PAX's console environment (`HOME=HOME TERM=linux PAX=1 PATH=/bin`,
-nothing else: kernel/kmain_console.lu's). What it writes is read until
+with PAX's console environment (`HOME=HOME TERM=linux COLORTERM=truecolor
+PAX=1 PATH=/bin`, nothing else: kernel/kmain_console.lu's). What it writes is read until
 QUIET seconds pass with no byte (the frame it holds: a lair game writes
 nothing while its frame does not change); OUT.frame gets those bytes.
 Then `q` is typed (one byte into the terminal, never a signal), the rest
@@ -34,7 +34,7 @@ def main():
     out, rows, cols, quiet, home = a[0], int(a[1]), int(a[2]), float(a[3]), a[4]
     argv = a[6:]
     os.makedirs(home, exist_ok=True)
-    env = {"HOME": home, "TERM": "linux", "PAX": "1", "PATH": "/bin"}
+    env = {"HOME": home, "TERM": "linux", "COLORTERM": "truecolor", "PAX": "1", "PATH": "/bin"}
     master, slave = os.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     pid = os.fork()

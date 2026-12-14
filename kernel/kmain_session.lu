@@ -10,7 +10,8 @@
 // only), then starts the console's input and runs the archive's
 // `/etc/pax-run` as kmain_console does: one command a line, each
 // waited for (with every process it made), descriptors 0-2 the
-// terminal, the environment HOME=/ TERM=linux PAX=1 PATH=/bin. The
+// terminal, the environment HOME=/ TERM=linux COLORTERM=truecolor PAX=1
+// PATH=/bin (px226: kmain_console's, the same screen). The
 // first command is init, pid 1. With `quiet` on the kernel command
 // line (boot/limine-initramfs-quiet.conf) no line is printed for a
 // program's ordinary life, as on the shell image (px15). When the list
@@ -91,7 +92,7 @@ extern "c" let pax_dhcpd: *u8 // px89: kernel/dhcp's thread
 const OWN_IP: u64 = 0x0a00020f // 10.0.2.15
 const NETMASK: u64 = 0xffffff00 // 255.255.255.0
 const GATEWAY: u64 = 0x0a000202 // 10.0.2.2
-const ENV: str = "HOME=/ TERM=linux PAX=1 PATH=/bin"
+const ENV: str = "HOME=/ TERM=linux COLORTERM=truecolor PAX=1 PATH=/bin"
 const RUN_LIST: str = "/etc/pax-run"
 
 /// The body ELF processes run (kernel/user's export).
