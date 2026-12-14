@@ -321,6 +321,34 @@ least twice its slowest green run of the same shape:
 - Caps are only raised by this rule, never lowered. A higher cap costs nothing on a green run. A run that hangs
   burns up to the cap; see the pull request that raised them for the worst case.
 
+### The journal, one job a leg (`journal-legs.json`, pax#846)
+
+`mpx6-journal` ran every leg in one job: 3 h 33 m at a369081d (run 49195669962) and cut at its 215-minute limit at
+38ec448e (run 49246245087), in release UEFI's crash row. Its `all` row in `twice.json` said 6414 s, from November;
+twice the slowest green had passed GitHub's limit before the cut, and nothing said so. The suite now runs as four
+jobs, one leg each (tools/ci-plan's `SHARDS`), and each is held to its legs as measured, not to a whole-job row.
+
+`journal-legs.json` holds five tier-all trunk runs (2026-12-12 to 2026-12-14), read from each job's log: setup,
+the native prefix (the archives, the Linux record and the three native kernels), the three release kernels, each
+leg and the post. Peaks, in seconds:
+
+| phase | peak | run |
+|---|---|---|
+| setup | 48 | 49080497798 |
+| native prefix | 36 | 49195669962 |
+| release kernels | 2739 | 49246245087 |
+| native BIOS | 2804 | 49246245087 |
+| native UEFI | 3376 | 49246245087 |
+| release BIOS | 1803 | 49246245087 |
+| release UEFI | 2321 | 49195669962 (the cut run's 2134 is a lower bound) |
+
+A job's floor is the peak setup, the peak native prefix, the release kernels when its leg is a release one, its
+leg's peak, the peak post and 180 s: native BIOS 3072 s, native UEFI 3644, release BIOS 4810, release UEFI 5328.
+`budget/journal/<job>/<tier>` holds each cap to twice that and to the limit, in the tiers that run the job. The
+native BIOS job is the merge leg's, so full and pr run it alone (pr's rows are fewer, and the all rows bound them).
+The old job's `all` and `partial` rows are gone from `twice.json`: no job runs every leg now. Its `full` and `pr`
+rows stay, for the same native BIOS job. tests/ci-plan's P17 holds each leg of the plan to exactly one job.
+
 ## The silence cap (`silence.json`, `tools/silence-cap`)
 
 A cap stops a hung job only at its end. Eight jobs whose caps the twice rule raised furthest, and whose suite steps
