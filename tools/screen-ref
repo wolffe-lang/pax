@@ -38,8 +38,13 @@
 #   - ESC [ … final: SGR for final `m` without private/intermediate bytes
 #     and at most 16 parameters (0 reset, 1 bold = bright foreground for
 #     0-7, 7 inverse, 22 and 27 their resets, 30-37, 90-97, 40-47,
-#     100-107 (bright), 39, 49, 38;5;n and 48;5;n by the Linux VT's
-#     measured mapping to the 16, 38;2 and 48;2 mapped from RGB; SGR 2/3/4/21 mapped to the VT
+#     100-107 (bright), 39, 49; px226: 38;5;n and 48;5;n exactly, 0-15
+#     the palette's entry, 16-231 xterm's cube (levels 0 95 135 175 215
+#     255), 232-255 its greys (8 + 10 i), and 38;2;r;g;b and 48;2;r;g;b
+#     exactly (each component's low byte), a direct colour that leaves
+#     bold and dim alone; 58;5;n and 58;2;r;g;b (the underline's colour)
+#     read and drawn nowhere; 4:n (a colon subparameter on 4) the
+#     underline's style, 0 off; SGR 2/3/4/21 mapped to the VT
 #     colours, 5 recorded but steady (needs the timer hook, px71);
 #     each parameter at most 9999);
 #   - px59, the rest of what a Linux VT draws of an editor's output,
@@ -59,6 +64,12 @@
 #   - the cell's colours are fixed when it is written (bold and inverse
 #     applied then); the cursor, when shown, is the cell under it with
 #     its colours swapped;
+#   - px226: a colour is a palette entry (0-15, drawn through the
+#     palette, so OSC P recolours it) or a direct 0xRRGGBB (DIRECT set,
+#     drawn as itself); bold brightens a palette foreground 0-7 only; the
+#     dim, italic and underline substitutions replace any foreground;
+#     inverse swaps two palette colours' colour bits (each keeps its
+#     intensity bit) and swaps the two whole when either is direct;
 #   - the PC text palette, 0 000000 … 15 ffffff.
 #
 # --upto N (px59) reads the log only to its byte N (a screen taken while
@@ -79,9 +90,33 @@ PALETTE = [
 ]
 
 
-# Measured indexed colours, translated from VGA to this renderer's palette.
-INDEXED_FG = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 4, 4, 4, 4, 12, 2, 6, 4, 4, 4, 12, 2, 2, 6, 6, 4, 12, 2, 2, 6, 6, 6, 14, 2, 2, 2, 6, 6, 14, 10, 10, 10, 14, 14, 14, 1, 5, 4, 4, 4, 12, 3, 8, 4, 4, 4, 12, 2, 2, 6, 6, 4, 12, 2, 2, 6, 6, 6, 14, 2, 2, 2, 6, 6, 14, 10, 10, 10, 14, 14, 14, 1, 1, 5, 5, 4, 12, 1, 1, 5, 5, 4, 12, 3, 3, 8, 7, 4, 12, 3, 3, 7, 7, 6, 14, 2, 2, 2, 6, 6, 14, 10, 10, 10, 14, 14, 14, 1, 1, 5, 5, 5, 13, 1, 1, 5, 5, 5, 13, 3, 3, 7, 7, 5, 13, 3, 3, 7, 7, 7, 15, 3, 3, 3, 7, 7, 15, 11, 11, 11, 15, 15, 15, 1, 1, 1, 5, 5, 13, 1, 1, 1, 5, 5, 13, 1, 1, 1, 5, 5, 13, 3, 3, 3, 7, 7, 15, 3, 3, 3, 7, 7, 15, 11, 11, 11, 15, 15, 15, 9, 9, 9, 13, 13, 13, 9, 9, 9, 13, 13, 13, 9, 9, 9, 13, 13, 13, 11, 11, 11, 15, 15, 15, 11, 11, 11, 15, 15, 15, 11, 11, 11, 15, 15, 15, 8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7, 7, 7, 7, 7, 7, 15, 15, 15, 15, 15, 15, 15]
-INDEXED_BG = [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 2, 2, 2, 2, 6, 6, 2, 2, 2, 2, 6, 6, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 2, 2, 2, 2, 6, 6, 2, 2, 2, 2, 6, 6, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 2, 2, 2, 2, 6, 6, 2, 2, 2, 2, 6, 6, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0, 4, 4, 2, 2, 2, 2, 6, 6, 2, 2, 2, 2, 6, 6, 1, 1, 1, 1, 5, 5, 1, 1, 1, 1, 5, 5, 1, 1, 1, 1, 5, 5, 1, 1, 1, 1, 5, 5, 3, 3, 3, 3, 7, 7, 3, 3, 3, 3, 7, 7, 1, 1, 1, 1, 5, 5, 1, 1, 1, 1, 5, 5, 1, 1, 1, 1, 5, 5, 1, 1, 1, 1, 5, 5, 3, 3, 3, 3, 7, 7, 3, 3, 3, 3, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+# px226: a colour in a cell is a palette entry (0-15) or DIRECT | 0xRRGGBB;
+# BLINK in a background records the not-yet blinking attribute.
+DIRECT = 1 << 24
+BLINK = 1 << 25
+
+
+def xterm256(n):
+    """xterm's 0xRRGGBB for 256-colour index n >= 16: the 6x6x6 cube
+    (levels 0, 95, 135, 175, 215, 255), then 24 greys 8 + 10 i."""
+    if n < 232:
+        v = n - 16
+        lv = [0, 95, 135, 175, 215, 255]
+        return (lv[v // 36] << 16) | (lv[v // 6 % 6] << 8) | lv[v % 6]
+    g = 8 + 10 * (n - 232)
+    return (g << 16) | (g << 8) | g
+
+
+def indexed(n):
+    """38;5;n's colour: the palette's entry below 16, xterm's above."""
+    return n if n < 16 else DIRECT | xterm256(n)
+
+
+def colour_rgb(c, palette):
+    """A cell colour's 0xRRGGBB: a direct colour itself, a palette entry
+    through `palette`."""
+    return c & 0xFFFFFF if c & DIRECT else palette[c & 15]
+
 
 def die(msg):
     sys.stderr.write("screen-ref: %s\n" % msg)
@@ -150,16 +185,6 @@ def default_drawn():
     return _DRAWN[0]
 
 
-def truecolour(red, green, blue, background=False):
-    # Inferred from the VT, checked against 19683 RGB samples twice.
-    r, g, b = red & 255, green & 255, blue & 255
-    if background:
-        return int(r >= 128) | (int(g >= 128) << 1) | (int(b >= 128) << 2)
-    high = max(r, g, b)
-    c = int(r > high // 2) | (int(g > high // 2) << 1) | (int(b > high // 2) << 2)
-    return 8 if c == 7 and high <= 85 else c | (8 if high > 170 else 0)
-
-
 class Term:
     def __init__(self, cols, rows, drawn=None):
         self.cols, self.rows = cols, rows
@@ -176,6 +201,7 @@ class Term:
         self.params = [0] * 16
         self.pi = 0
         self.priv = False
+        self.colon = 0  # px226: bit i set when parameter i followed a colon
         self.un = 0
         self.ucp = 0
         self.scrolls = 0
@@ -194,11 +220,14 @@ class Term:
         f = 2 if self.italic else 6 if self.underline else 8 if self.bold == 2 else self.fg
         b = self.bg
         if self.inv:
-            f, b = (b & 7) | (f & 8), (f & 7) | (b & 8)
-        if self.bold == 1:
+            if (f | b) & DIRECT:
+                f, b = b, f  # px226: a direct colour swaps whole
+            else:
+                f, b = (b & 7) | (f & 8), (f & 7) | (b & 8)
+        if self.bold == 1 and not f & DIRECT:
             f |= 8
-        # Bit 4 of the background records the not-yet blinking attribute.
-        return (32, f, b | (16 if self.blink else 0))
+        # BLINK in the background records the not-yet blinking attribute.
+        return (32, f, b | (BLINK if self.blink else 0))
 
     def newline(self):
         if self.cy + 1 == self.end:
@@ -254,6 +283,9 @@ class Term:
                 self.italic = True
             elif p == 23:
                 self.italic = False
+            elif p == 4 and k < len(ps) and self.colon >> k & 1:
+                self.underline = ps[k] != 0  # px226: 4:n, the underline's style
+                k += 1
             elif p in (4, 21):
                 self.underline = True
             elif p == 24:
@@ -266,16 +298,17 @@ class Term:
                 self.inv = False
             elif p == 7:
                 self.inv = True
-            elif p in (38, 48):
+            elif p in (38, 48, 58):
+                # px226: exact colours; 58 (the underline's) read, drawn nowhere
                 if k+1 < len(ps) and ps[k] == 5:
-                    if ps[k+1] < 256:
-                        if p == 38: self.fg = INDEXED_FG[ps[k+1]]
-                        else: self.bg = INDEXED_BG[ps[k+1]]
+                    if ps[k+1] < 256 and p != 58:
+                        if p == 38: self.fg = indexed(ps[k+1])
+                        else: self.bg = indexed(ps[k+1])
                     k += 2
                 elif k < len(ps) and ps[k] == 2:
-                    if k + 3 < len(ps):
-                        c = truecolour(*ps[k+1:k+4], background=p == 48)
-                        if p == 38: self.fg, self.bold = c & 7, c >> 3
+                    if k + 3 < len(ps) and p != 58:
+                        c = DIRECT | ((ps[k+1] & 255) << 16) | ((ps[k+2] & 255) << 8) | (ps[k+3] & 255)
+                        if p == 38: self.fg = c
                         else: self.bg = c
                     k += 4
                 else: break
@@ -420,6 +453,7 @@ class Term:
                 self.params = [0] * 16
                 self.pi = 0
                 self.priv = False
+                self.colon = 0
             elif b in (55,56):
                 self.esc = 0
                 if b == 55: self.saved = (self.cx,self.cy,self.fg,self.bg,self.bold,self.inv,self.italic,self.underline,self.blink)
@@ -440,6 +474,8 @@ class Term:
             elif b in (0x3B, 0x3A):
                 if self.pi < 15:
                     self.pi += 1
+                    if b == 0x3A:
+                        self.colon |= 1 << self.pi
                 else:
                     self.priv = True
             elif b == 63 and not self.priv and self.pi == 0 and self.params[0] == 0:
@@ -486,12 +522,12 @@ def render(term, glyphs, w, h):
     for y in range(term.rows):
         for x in range(term.cols):
             cp, f, b = term.cells[y][x]
-            b &= 15  # blink recorded, drawn steady: needs the timer hook, px71
+            b &= ~BLINK  # blink recorded, drawn steady: needs the timer hook, px71
             if term.visible and y == term.cy and x == term.cx:
                 f, b = b, f
             bits = glyphs.get(cp, q)
-            fr = term.palette[f].to_bytes(3, "big")
-            br = term.palette[b].to_bytes(3, "big")
+            fr = colour_rgb(f, term.palette).to_bytes(3, "big")
+            br = colour_rgb(b, term.palette).to_bytes(3, "big")
             for r in range(16):
                 o = ((y * 16 + r) * w + x * 8) * 3
                 row = bits[r]
