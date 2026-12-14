@@ -1775,6 +1775,93 @@ pub fn mm_restart() -> (u64, u64) {
     mm_take_last(s)
 }
 
+/// pax#850: the gate a system call, a signal's delivery or a fault's end
+/// passes before its first effect, holding the kernel lock at depth 1: while
+/// another processor holds the running thread's space's mm word (a sibling's
+/// memory call off the lock, the only holder another processor can see),
+/// the lock given back and that processor's give waited for off it
+/// (`mm_wait_free`), then the lock taken again and the look made afresh.
+/// Nothing is taken across a wait and nothing but scalars is read before
+/// it, so nothing needs revalidating: once the word reads free, no take of
+/// it under this unbroken hold waits (only the kernel lock's holder takes an
+/// mm word), and the call's own locked takes and copies run as before.
+/// Returns whether it waited (the lock was given back meanwhile). Not at a
+/// depth other than 1 (a tick nested on a kernel thread that switched to
+/// this thread), where the lock cannot be given back: there it looks at
+/// nothing, and a take still waits under the lock as before.
+pub fn mm_gate() -> bool {
+    var waited = false
+    while klock.level() == 1 {
+        let s = cur()
+        let (tid, _lead, _owner, _otid, _cr3, _epoch) = mm_snapshot(s)
+        if tid == 0 {
+            return waited // no word guards its space, or it no longer runs: no take of one will wait
+        }
+        let (h, g) = mm_gate_try(s)
+        if h == 0 {
+            return waited
+        }
+        klock.give_for_call()
+        mm_wait_free(h, g, 0)
+        klock.take_after_call()
+        ambient_resume()
+        waited = true
+    }
+    waited
+}
+
+/// pax#850: `mm_gate`'s look at thread `s`'s space's word, under the kernel
+/// lock, taking nothing across it: (h, g) when processor h - 1 holds it (its
+/// give count read as g between two looks that see it held, as `mm_try_at`
+/// reads it), the word's next memory-call entry then reserved for `s` if no
+/// live thread holds the reservation (amendment 13's rule: a sibling's next
+/// entry yields to this waiter); (0, 0) when it is free, held by this
+/// processor, or no word guards the space. A free word reserved for `s`
+/// itself is unreserved, and taken and given back at once (an uncontended
+/// exchange under the lock), so this processor's give count moves and an
+/// entry that deferred to this waiter stops waiting. Another thread's
+/// reservation is not deferred to: the gate holds nothing past its look.
+fn mm_gate_try(s: u64) -> (u64, u64) {
+    if s >= SLOTS || field(s, offset_of(Thread, state)) == DEAD {
+        return (0, 0)
+    }
+    let o = mm_owner(s)
+    if o == 0 || !has_area(o) || field(o, offset_of(Thread, cr3)) != field(s, offset_of(Thread, cr3)) {
+        return (0, 0)
+    }
+    let w = own_area(o) + A_MM * 8
+    if tlb.holds(w) {
+        return (0, 0)
+    }
+    // # Safety: the cast only; the reservation's word, inside the area's PROC_AREA bytes (A_MMNEXT < 6144).
+    let na = unsafe { (own_area(o) + A_MMNEXT * 8) as *u64 }
+    let me = (field(s, offset_of(Thread, pid)) << 12) | (s + 1)
+    // # Safety: the area is mapped while its owner has it (`has_area`); the kernel lock's holder alone touches it.
+    var r = unsafe { na.read_volatile() }
+    if r != 0 && r != me && !mm_next_live(r, s) {
+        // # Safety: as above.
+        unsafe { na.write_volatile(0) }
+        r = 0
+    }
+    let h = tlb.held_by(w)
+    if h != 0 {
+        let g = tlb.gives(h - 1)
+        if tlb.held_by(w) == h {
+            if r == 0 {
+                // # Safety: as above.
+                unsafe { na.write_volatile(me) }
+            }
+            return (h, g)
+        }
+    }
+    if r == me {
+        // # Safety: as above.
+        unsafe { na.write_volatile(0) }
+        tlb.unlock(w, tlb.lock(w))
+    }
+    (0, 0)
+}
+
 /// px166 (stage 3a, unit 2): take the mm word of the space thread `s` runs
 /// in, holding the kernel lock (refused by name otherwise: with every mm
 /// take under the kernel lock, at most one processor waits for any mm word
