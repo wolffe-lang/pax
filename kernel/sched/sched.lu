@@ -512,6 +512,7 @@ const S_MULT: u64 = 23 // px88: nanoseconds per TSC cycle, times 2^24, once cali
 const BITMAP_WORDS: u64 = 16 // one bit per slot, across all 1024 slots
 const B_URGENT: u64 = 0 // first complete bitmap
 const B_QUEUED: u64 = 16 // second complete bitmap
+const S_ASKED: u64 = 24 // pax#852: slot + 1 of the urgent thread `ask_busy` last sent a busy processor RESCHED for; 0 none
 const S_NETD: u64 = 25 // px131: slot + 1 of the network thread (the one that waits in `block_net`); 0 none yet
 const S_STARVE: u64 = 27 // px131e: the tick since which the queue's threads that are not urgent have waited with none of them run
 const S_TOP: u64 = 28 // px126: one past the highest slot that is not free; every walk stops there
@@ -900,6 +901,9 @@ pub fn ambient_resume() {
 /// One a call: that processor passes the turn on as it leaves in its turn,
 /// so k queued threads wake up to k idle processors. A processor that
 /// finds the queue empty when it takes the lock goes back to its loop.
+/// pax#852: and when no processor that may take the queue's thread is idle,
+/// an urgent thread there that no RESCHED has been sent for since its wake
+/// interrupts one busy processor (`ask_busy`).
 pub fn share() {
     if sv(S_STARTED) == 0 || sv(S_HEAD) == 0 {
         return
@@ -910,20 +914,76 @@ pub fn share() {
     // process (kernel threads are CPU 0's).
     let fp = first_process_thread()
     let process = fp != 0
+    var waiting = false // pax#852: an idle processor that may take a queued thread, its RESCHED on its way
     var i: u64 = 0
     while i < bound {
         if i != me && smp.runs(i) && (i == 0 || process) {
             let r = smp.record(i)
-            if idle(percpu.get(r, percpu.CURRENT)) && percpu.get(r, percpu.POKED) == 0 {
-                // pax#852: the thread it will take, said to testwords (nothing as shipped)
-                let t = if i == 0 { sv(S_HEAD) } else { fp }
-                testwords.resched_sent(i, false, t - 1, field(t - 1, offset_of(Thread, pid)))
-                smp.resched(i)
-                return
+            if idle(percpu.get(r, percpu.CURRENT)) {
+                if percpu.get(r, percpu.POKED) == 0 {
+                    // pax#852: the thread it will take, said to testwords (nothing as shipped)
+                    let t = if i == 0 { sv(S_HEAD) } else { fp }
+                    testwords.resched_sent(i, false, t - 1, field(t - 1, offset_of(Thread, pid)))
+                    smp.resched(i)
+                    return
+                }
+                waiting = true
             }
         }
         i += 1
     }
+    if !waiting {
+        ask_busy(me, bound, fp)
+    }
+}
+
+/// pax#852: no processor that may take a queued thread is idle (`share`). The
+/// urgent thread a processor would take (the head, or the first thread of a
+/// process behind a kernel thread's head), if no RESCHED has been sent for it
+/// since its wake (S_ASKED, cleared by `wake_urgent`), gets one: to the
+/// processor, among those that may take it, are not this one, have no RESCHED
+/// in flight and run a thread that is not urgent (an urgent thread is not
+/// interrupted for another, as `shielded` keeps it), whose thread has run the
+/// longest since it was switched in (the least IN_TSC: the nearest its
+/// quantum's end, so the least fairness spent). Its `kick` switches to the
+/// urgent head (`urgent_waits`) and sends the interrupted thread to the tail,
+/// as its tick would. One RESCHED a wake, none while urgency is starved
+/// (px131e). Before, an urgent wake with every processor busy waited for its
+/// waker to block or for some processor's tick: beside 16 spinners a pty's
+/// reader whose writer kept computing waited up to 0.94 ms, 9.1 ms beside 32.
+/// Under the kernel lock, IF clear.
+fn ask_busy(me: u64, bound: u64, fp: u64) {
+    let h = sv(S_HEAD)
+    let u = if mask_has(B_URGENT, h - 1) { h } else if fp != 0 && mask_has(B_URGENT, fp - 1) { fp } else { 0 }
+    if u == 0 || sv(S_ASKED) == u || starved() {
+        return
+    }
+    let kt = kernel_thread(u - 1)
+    var best = bound
+    var oldest = NEVER
+    var i: u64 = 0
+    while i < bound {
+        // CPU 0 takes the head; another processor the first thread of a process (`eligible`)
+        let may = if i == 0 { u == h } else { !kt }
+        if i != me && may && smp.runs(i) {
+            let r = smp.record(i)
+            let c = percpu.get(r, percpu.CURRENT)
+            if !idle(c) && percpu.get(r, percpu.POKED) == 0 && !mask_has(B_URGENT, c) {
+                let at = percpu.get(r, percpu.IN_TSC)
+                if at < oldest {
+                    oldest = at
+                    best = i
+                }
+            }
+        }
+        i += 1
+    }
+    if best == bound {
+        return
+    }
+    put_sv(S_ASKED, u)
+    testwords.resched_sent(best, true, u - 1, field(u - 1, offset_of(Thread, pid))) // nothing as shipped
+    smp.resched(best)
 }
 
 /// px126: one past the highest slot that is not free: every slot from
@@ -1037,6 +1097,9 @@ fn wake_urgent(s: u64) {
     }
     enqueue_front(s)
     mask_set(B_URGENT, s)
+    if sv(S_ASKED) == s + 1 {
+        put_sv(S_ASKED, 0) // pax#852: this wake is asked for afresh (`ask_busy`)
+    }
     testwords.urgent_woke(s, field(s, offset_of(Thread, pid))) // pax#852: nothing as shipped
 }
 
