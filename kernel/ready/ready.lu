@@ -145,8 +145,6 @@ const ENOSPC: u64 = 28
 /// begun (kernel/user parks such a thread for good).
 pub const FOREVER: u64 = 0xffffffffffffffff
 
-const NS_PER_TICK: u64 = 10000151 // kernel/user's: the PIT's tick
-
 // The process area's words this module keeps (kernel/sched's
 // `proc_area`; 3 is the refusal word).
 const A_REFUSAL: u64 = 3
@@ -230,8 +228,9 @@ fn pause(ms: u64) -> u64 {
         if ms >= 0x80000000 {
             sched.set_self_until(FOREVER)
         } else {
-            // The tick after: a partial tick never shortens a wait.
-            sched.set_self_until(timer.ticks() + (ms * 1000000 + NS_PER_TICK - 1) / NS_PER_TICK + 1)
+            // pax#852: the first tick at or after the deadline, reckoned from the clock within the tick (no tick
+            // more: a 5 ms timeout took two tick boundaries)
+            sched.set_self_until(timer.after_ns(ms * 1000000))
         }
         return files.WAIT
     }
