@@ -6719,14 +6719,24 @@ jobs:
   # operations in tier pr, 12 of 1,500 and the torn row in the full and
   # all tiers); the Linux side is the record made on kasumi
   # (tests/mpx6-journal.d/linux/, Linux 7.3.0 with an ext3 root).
+  #
+  # pax#846: one job a leg. Every leg in one job took 3 h 33 m at a369081d
+  # (run 49195669962) and passed its 215-minute limit at 38ec448e (run
+  # 49246245087), and twice that is past GitHub's 360-minute limit. So
+  # tools/ci-plan's SHARDS runs the suite as four jobs, each on its own leg
+  # (PAX_LEGS): this one native BIOS, the merge leg, which is all that full
+  # and pr run; the other three in the all tier and a partial dispatch on
+  # every leg. Each limit is at least twice its leg's floor from the
+  # measured legs (tests/ci-budgets.d/journal-legs.json): about 51, 61, 80
+  # and 89 minutes, the release legs' with their own kernel builds.
   mpx6-journal:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal')
     env:
-      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+      PAX_LEGS: --tier native --firmware bios
       PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 215 || needs.plan.outputs.tier == 'partial' && 215 || 120 }}
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'pr' && 120 || 150 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -6769,7 +6779,7 @@ jobs:
           PAX_ENGINE=docker tools/e2fs --version
           PAX_ENGINE=docker tools/disktools --version
 
-      - name: the journal against e2fsprogs', QEMU's trace and the guest's; the plan's legs
+      - name: the journal against e2fsprogs', QEMU's trace and the guest's; this job's leg
         env:
           PAX_REQUIRE_UEFI: "1"
           PAX_ENGINE: docker
@@ -6780,6 +6790,231 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pax-mpx6-journal
+          path: |
+            build/mpx6-journal/*/kmain_console.elf
+            build/mpx6-journal/*/*.log
+            build/mpx6-journal/*/disks/*.mkdisk.txt
+            build/mpx6-journal/linux/how
+            build/mpx6-journal-*/*.jorder
+            build/mpx6-journal-*/*.spec
+            build/mpx6-journal-*/crash/crash.txt
+            build/mpx6-journal-*-crash.txt
+            build/mpx6-journal-*.serial.log
+            build/mpx6-journal-*.verdict
+            build/mpx6-journal-runs.txt
+
+
+  mpx6-journal-native-uefi:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-native-uefi')
+    env:
+      PAX_LEGS: --tier native --firmware uefi
+      PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 -trace help | grep -c virtio_blk
+          docker --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx6-journal-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: e2fsprogs, and the partition and FAT tools, from the image and the packages pinned by digest
+        run: |
+          docker pull docker.io/library/ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+          PAX_ENGINE=docker tools/e2fs --version
+          PAX_ENGINE=docker tools/disktools --version
+
+      - name: the journal against e2fsprogs', QEMU's trace and the guest's; this job's leg
+        env:
+          PAX_REQUIRE_UEFI: "1"
+          PAX_ENGINE: docker
+        run: tools/silence-cap 30 -- tests/mpx6-journal $PAX_LEGS
+
+      - name: keep the sessions, the traces' verdicts, the crash rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-journal-native-uefi
+          path: |
+            build/mpx6-journal/*/kmain_console.elf
+            build/mpx6-journal/*/*.log
+            build/mpx6-journal/*/disks/*.mkdisk.txt
+            build/mpx6-journal/linux/how
+            build/mpx6-journal-*/*.jorder
+            build/mpx6-journal-*/*.spec
+            build/mpx6-journal-*/crash/crash.txt
+            build/mpx6-journal-*-crash.txt
+            build/mpx6-journal-*.serial.log
+            build/mpx6-journal-*.verdict
+            build/mpx6-journal-runs.txt
+
+
+  mpx6-journal-release-bios:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-bios')
+    env:
+      PAX_LEGS: --tier release --firmware bios
+      PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 -trace help | grep -c virtio_blk
+          docker --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx6-journal-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: e2fsprogs, and the partition and FAT tools, from the image and the packages pinned by digest
+        run: |
+          docker pull docker.io/library/ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+          PAX_ENGINE=docker tools/e2fs --version
+          PAX_ENGINE=docker tools/disktools --version
+
+      - name: the journal against e2fsprogs', QEMU's trace and the guest's; this job's leg
+        env:
+          PAX_REQUIRE_UEFI: "1"
+          PAX_ENGINE: docker
+        run: tools/silence-cap 30 -- tests/mpx6-journal $PAX_LEGS
+
+      - name: keep the sessions, the traces' verdicts, the crash rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-journal-release-bios
+          path: |
+            build/mpx6-journal/*/kmain_console.elf
+            build/mpx6-journal/*/*.log
+            build/mpx6-journal/*/disks/*.mkdisk.txt
+            build/mpx6-journal/linux/how
+            build/mpx6-journal-*/*.jorder
+            build/mpx6-journal-*/*.spec
+            build/mpx6-journal-*/crash/crash.txt
+            build/mpx6-journal-*-crash.txt
+            build/mpx6-journal-*.serial.log
+            build/mpx6-journal-*.verdict
+            build/mpx6-journal-runs.txt
+
+
+  mpx6-journal-release-uefi:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-uefi')
+    env:
+      PAX_LEGS: --tier release --firmware uefi
+      PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # pax#699: the disk tools' packages restored by the pin's digest, so this job never fetches them
+      # (archive.ubuntu.com has dropped the pinned fdisk, which leaves only Launchpad).
+      - uses: actions/cache@v4
+        with:
+          path: .pax-cache/disktools-*/debs
+          key: disktools-${{ hashFiles('user/disktools.pin') }}
+
+      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
+        timeout-minutes: 25
+        run: |
+          sudo tools/apt-update
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 -trace help | grep -c virtio_blk
+          docker --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx6-journal-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: e2fsprogs, and the partition and FAT tools, from the image and the packages pinned by digest
+        run: |
+          docker pull docker.io/library/ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+          PAX_ENGINE=docker tools/e2fs --version
+          PAX_ENGINE=docker tools/disktools --version
+
+      - name: the journal against e2fsprogs', QEMU's trace and the guest's; this job's leg
+        env:
+          PAX_REQUIRE_UEFI: "1"
+          PAX_ENGINE: docker
+        run: tools/silence-cap 30 -- tests/mpx6-journal $PAX_LEGS
+
+      - name: keep the sessions, the traces' verdicts, the crash rows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx6-journal-release-uefi
           path: |
             build/mpx6-journal/*/kmain_console.elf
             build/mpx6-journal/*/*.log
@@ -7615,6 +7850,9 @@ jobs:
       - mpx6-part
       - mpx6-root
       - mpx6-journal
+      - mpx6-journal-native-uefi
+      - mpx6-journal-release-bios
+      - mpx6-journal-release-uefi
       - mpx6-nodes
       - mpx6-nvme
       - mpx6-ahci
