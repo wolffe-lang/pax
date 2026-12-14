@@ -14,8 +14,8 @@
                        mouse modes DECSET chose and the pointer's cell;
                        (px129) the batch depth and the dirty rows' range
      pax_screen_cells  two 320 x 128 eight-byte grids (px226), main then
-                       alternate: the glyph number in bits 0-11, the
-                       foreground's 25-bit colour in 12-36, the
+                       alternate: the glyph number in bits 0-10, its
+                       underline row 11, the foreground's 25-bit colour in 12-36, the
                        background's in 37-61, bit 62 records blink; each
                        grid is row-major, `cols` cells a row
      pax_screen_early  16384 bytes: what the kernel wrote before the
@@ -28,9 +28,9 @@
                        first and last column touched since the row was
                        last drawn (first | last << 32; none: first above
                        last)
-     pax_screen_run    (px129) 320 five-word records: a run of cells
-                       being drawn, each its glyph's address in the font
-                       and its four pixel pairs (or two doubled pixels)
+     pax_screen_run    (px129) 320 seven-word records: a run of cells
+                       being drawn, each its glyph's address, its four
+                       pixel pairs and (px226) an underlined glyph's copy
 
    The routines (System V: arguments in %rdi, %rsi, %rdx):
 
@@ -92,6 +92,6 @@ pax_screen_dirty:
         .p2align 6
         .globl pax_screen_run
 pax_screen_run:
-        .zero 320 * 40
+        .zero 320 * 56
 
         .section .note.GNU-stack, "", @progbits
