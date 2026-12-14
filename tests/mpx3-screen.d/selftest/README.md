@@ -14,3 +14,5 @@ them: the screen boot's (`same-calibration-ci.a`) and the boot with no display d
 | differ-undocumented | `windows 1 and 2 disagree` with no rates | not a form kernel/timer prints: kept |
 | differ-clock | `calibrated by PM` for `calibrated by HPET` | which clock the tick was calibrated by |
 | differ-line | `utf-8: cafe …` for `utf-8: café …` | any other line of PAX's |
+| same-cell-readback | five `cell: <sgr> <colour> <colour>` lines before `screen: … bytes` (px226) | kmain_screen reads its probe row back only with a screen |
+| differ-cell-form | `cell: 38;2;1;2;3 q010203 p000000` | not the readback's form (a colour is `p` or `d` and six hex digits): kept |
