@@ -6079,7 +6079,11 @@ jobs:
   # log holds no ext2 fault line. pax#647: two more boots copy 6,000 small
   # files round-robin into 600 directories, by copy_file_range, sendfile and
   # read/write, on ext2 (copy) and on ext3 (copy3); the guest reads each
-  # back, then e2fsprogs reads each on the disk.
+  # back, then e2fsprogs reads each on the disk. px229 (pax#849): two more
+  # boots on an AHCI disk (klock3: ext3, klock2: ext2, both write-back)
+  # write 2 x 32 MiB and exec a 17.6 MB ELF twice, reading /proc/pax-cpus'
+  # `io` line around each: IO-UNDER-KLOCK (no file data awaited holding the
+  # kernel lock) and EXEC-HOLD-BLOCKS (at most 16 image spans a hold).
   mpx6-ext2-cache:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2-cache')
