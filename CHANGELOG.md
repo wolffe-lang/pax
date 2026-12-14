@@ -7,6 +7,16 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Woken threads run sooner, and a sleep ends at the first tick past its deadline** (pax#852). A 1 ms sleep took
+  two tick boundaries (19 ms) because its deadline was rounded to the tick after the next one. Every timed wait now
+  ends at the first tick at or after its deadline, measured from the clock inside the current tick (kernel/timer's
+  `after_ns`): nanosleep, clock_nanosleep, poll, epoll_wait, a futex's, a datagram receive's and the console's first
+  VTIME wait. A thread woken by its deadline or a futex used to join the run queue's tail, behind every ready thread.
+  Now it joins the head as urgent when it is a process's thread that waited a tick or more and ran under 1 ms before
+  waiting; one that computes longer keeps the tail, and the existing starvation bound covers urgency as a whole. An
+  urgent wake that finds every processor busy now interrupts exactly one: the one whose thread, not itself urgent,
+  has run longest. Before, it waited for some processor's tick. Rows: tests/mpx6-smp's wake kind (SLEEP-TICKS,
+  WAKE-DISPATCHES, URGENT-RESCHED), counted by the test build's hooks in kernel/sched.
 - **A fresh install's manifest names every file the installer writes** (pax#700). The manifest's rows came from
   the medium's own walk, with `/etc/pax-login` added when absent, so an install from the image's own medium, which
   carries no `/etc/fstab`, recorded no row for the `/etc/fstab` it wrote: the manifest broke its own rule that every
