@@ -926,8 +926,10 @@ draw; `tests/mpx3-conspeed` holds those figures to rows at 2560×1440.
 The console supports:
 
 - 24-bit colour: `38;2`/`48;2` and xterm's 256 colours drawn exactly, every program started with
-  `COLORTERM=truecolor`; the Linux VT's renditions for dim, italic and underline, `OSC P` and `OSC R` for the
-  sixteen-colour palette, sixteen CSI parameters, scroll margins, character and line insertion and deletion;
+  `COLORTERM=truecolor`; over a 24-bit colour, italic keeps it, dim draws it at two thirds and underline keeps it
+  and draws an underline; the Linux VT's renditions for dim, italic and underline over the sixteen colours,
+  `OSC P` and `OSC R` for the sixteen-colour palette, sixteen CSI parameters, scroll margins, character and line
+  insertion and deletion;
 - 690 glyphs: every braille pattern, the block elements, the code points the wolf games use and (px125) the whole
   box-drawing block, the four arrows U+2190-U+2193 and the powerline separators U+E0A0-U+E0A2 and U+E0B0-U+E0B3
   (`font/extent.txt`); anything else above U+00FF is `?`. Every code point takes one cell, a wide or combining
