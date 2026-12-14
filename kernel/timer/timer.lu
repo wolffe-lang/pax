@@ -131,6 +131,8 @@ var mark_ticks: u64 = 0
 var marked: bool = false
 var follow: bool = false // px131: the count follows kernel/clock (`follow_clock`)
 const PERIOD_NS: u64 = 10000000 // px131: the tick's period, as `start` arms it (100 Hz)
+var last_ns: u64 = 0 // pax#852: the clock at CPU 0's last tick (`tick`), 0 before the first (`after_ns`)
+const WAIT_CAP_NS: u64 = 0x4000000000000000 // pax#852: a wait past this (146 years) is counted as this, never wrapped
 
 fn out(port: u16, v: u64) {
     // # Safety: io.S's OUT to an 8259 or 8254 port; v < 256.
@@ -422,6 +424,7 @@ pub fn tick() {
         }
     }
     set_count(next)
+    unsafe { last_ns = now } // pax#852: where the next deadline falls inside this tick (`after_ns`)
     apic.write(0xb0, 0)
 }
 
@@ -431,6 +434,30 @@ pub fn tick() {
 /// that fakes its clock's readings for its rows (kmain_metal).
 pub fn follow_clock() {
     unsafe { follow = true }
+}
+
+/// pax#852: the tick a wait of `ns` nanoseconds from now ends at: the first
+/// tick CPU 0 handles at or after its deadline. The deadline is reckoned from
+/// the clock, not from the tick count: `into`, the nanoseconds since CPU 0
+/// handled the current tick (`tick`'s reading), puts it where it falls inside
+/// that tick, so no extra tick is wanted to keep a wait from ending early
+/// (kernel/user's sleep_until and every timed wait added one, so a 1 ms sleep
+/// crossed two tick boundaries, 10 to 20 ms). Counted in PERIOD_NS, a deadline
+/// is never short against CLOCK_MONOTONIC either, whose step (kernel/user's
+/// NS_PER_TICK, the PIT's 10000151 ns) is longer. Before CPU 0's first tick
+/// nothing is known of the phase: one tick more, as before. Called under the
+/// kernel lock, which CPU 0's `tick` holds when it writes the reading.
+pub fn after_ns(ns: u64) -> u64 {
+    let t = ticks()
+    let n = if ns > WAIT_CAP_NS { WAIT_CAP_NS } else { ns }
+    // # Safety: written by CPU 0's `tick` under the kernel lock, read under it.
+    let at = unsafe { last_ns }
+    if at == 0 {
+        return t + (n + PERIOD_NS - 1) / PERIOD_NS + 1
+    }
+    let now = clock.now_ns()
+    let into = if now > at { now - at } else { 0 }
+    t + (into + n + PERIOD_NS - 1) / PERIOD_NS
 }
 
 /// Timer interrupts handled since `start` (px131: with `follow_clock`,
