@@ -92,6 +92,28 @@ const PT_PHDR: u64 = 6
 const PF_X: u64 = 1
 const PF_W: u64 = 2
 
+// px229 (pax#849): EXEC-HOLD-BLOCKS' counts. The most spans of a program's image (each at most a page and at most a
+// volume's block) `copy_exec` copied within one continuous hold of the kernel lock, since the boot and in the last
+// exec; /proc/pax-cpus' `io` line prints both. Written under the kernel lock.
+var hold_max: u64 = 0
+var hold_last: u64 = 0
+
+/// px229: (the most image spans copied within one kernel-lock hold since
+/// the boot, the most in the last exec), for /proc/pax-cpus.
+pub fn exec_holds() -> (u64, u64) {
+    // # Safety: scalar module vars, written under the kernel lock; a report.
+    unsafe { (hold_max, hold_last) }
+}
+
+/// px229: a hold of `copy_exec` that copied `n` spans has ended.
+fn note_hold(n: u64) {
+    // # Safety: as `exec_holds`; the caller holds the kernel lock.
+    unsafe {
+        if n > hold_last { hold_last = n }
+        if n > hold_max { hold_max = n }
+    }
+}
+
 /// `n` bytes (1, 2, 4 or 8) at offset `o` of file `f` (an inode),
 /// little endian. The caller has checked o + n <= the file's size.
 fn le(f: u64, o: u64, n: u64) -> u64 {
@@ -622,6 +644,9 @@ pub fn copy_exec(ctx: u64) {
     execctx.require_space(ctx, pml4)
     let file = execctx.get(ctx, execctx.INODE)
     let hhdm = frames.hhdm()
+    // # Safety: a scalar module var; the kernel lock is held (above).
+    unsafe { hold_last = 0 }
+    var held: u64 = 0 // px229: spans copied in this hold
     var i: u64 = 0
     while i < execctx.get(ctx, execctx.PHNUM) {
         if execctx.ph_get(ctx, i, 0, 4) == PT_LOAD {
@@ -639,6 +664,7 @@ pub fn copy_exec(ctx: u64) {
                     let (src, count) = tree.span(file, off + (k - va), hi - k)
                     if count == 0 { panic.fail("elf: short pinned file span", k) }
                     copy_bytes(pa + hhdm + (k - pg), src, count)
+                    held += 1
                     k += count
                 }
                 pg += PAGE
@@ -646,4 +672,5 @@ pub fn copy_exec(ctx: u64) {
         }
         i += 1
     }
+    note_hold(held)
 }
