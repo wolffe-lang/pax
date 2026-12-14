@@ -286,9 +286,9 @@ def table(latin1_only):
             ranges[-1][1] += 1
         else:
             ranges.append([cp, 1, gi])
-    if len(glyphs) >= 1 << 12:
-        # px226: a screen cell holds a 12-bit glyph number, and 4,095 is never one (kernel/screen's UNKNOWN)
-        die("%d glyphs: a screen cell holds 12-bit glyph numbers, 4,095 at most" % len(glyphs))
+    if len(glyphs) >= 1 << 11:
+        # px226: a screen cell holds an 11-bit glyph number (bit 11 its underline row), and 2,047 is never one (kernel/screen's UNKNOWN)
+        die("%d glyphs: a screen cell holds 11-bit glyph numbers, 2,047 at most" % len(glyphs))
     return glyphs, notes, ranges, own, counts
 
 
