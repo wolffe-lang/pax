@@ -144,6 +144,8 @@ use uaccess
 use udp
 use unix
 use volume
+// px229: kernel/elf's `exec_holds`, for /proc/pax-cpus' io line (here, past tests/mpx6-smp.d/ledger.patch's context)
+use elf
 
 // px146: /proc/pax-security's reads (boot/fpu.S's CPUID, boot/cpu.S's RDMSR,
 // boot/isr.S's IST stacks).
@@ -1360,6 +1362,22 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, st)
     n = put_s(base, n, " slept-with-one-pending ")
     n = put_dec(base, n, sp)
+    // px229 (pax#849): the disk requests a processor awaited holding the
+    // kernel lock (kernel/block's K_UNDER), the file data among them
+    // (K_UNDER_DATA), those awaited off it (K_OFF); the most image spans an
+    // exec copied within one hold, since the boot and in the last exec
+    // (kernel/elf's `exec_holds`). Never reset: a window is two reads.
+    n = put_s(base, n, "\nio under-klock ")
+    n = put_dec(base, n, block.counter(block.K_UNDER))
+    n = put_s(base, n, " under-klock-data ")
+    n = put_dec(base, n, block.counter(block.K_UNDER_DATA))
+    n = put_s(base, n, " off-klock ")
+    n = put_dec(base, n, block.counter(block.K_OFF))
+    let (hm, hl) = elf.exec_holds()
+    n = put_s(base, n, " exec-hold-max ")
+    n = put_dec(base, n, hm)
+    n = put_s(base, n, " exec-hold-last ")
+    n = put_dec(base, n, hl)
     n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
