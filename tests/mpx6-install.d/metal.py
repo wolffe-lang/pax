@@ -295,8 +295,17 @@ def symbols():
     return {p[2]: int(p[0], 16) for p in (l.split() for l in out.splitlines()) if len(p) == 3}
 
 
+def screen_layout(sym):
+    """px226: the booted kernel's screen grids, (one grid's bytes, a cell's
+    bytes): the two grids end where pax_screen_early begins, 256 x 128
+    four-byte cells before px129, 320 x 128 four-byte cells to px226, 320 x
+    128 eight-byte cells since (the glyph's low byte in the cell's)."""
+    grid = (sym['pax_screen_early'] - sym['pax_screen_cells']) // 2
+    return grid, (8 if grid == 320 * 128 * 8 else 4)
+
+
 SYM = symbols()
-for s in ('pax_screen_state', 'pax_screen_cells'):
+for s in ('pax_screen_state', 'pax_screen_cells', 'pax_screen_early'):
     if s not in SYM:
         fail('M0-build', f'{kernel} has no {s}')
 
@@ -366,14 +375,15 @@ class Machine:
                 return ''
             state = struct.unpack('<69Q', st.read_bytes())
             cols, rows = state[5], state[6]
-            if not (state[0] and 1 <= cols <= 256 and 1 <= rows <= 128):
+            grid, cb = screen_layout(SYM)
+            if not (state[0] and 1 <= cols <= grid // (128 * cb) and 1 <= rows <= 128):
                 return ''
-            at = SYM['pax_screen_cells'] + (256 * 128 * 4 if state[60] else 0)
+            at = SYM['pax_screen_cells'] + (grid if state[60] else 0)
             cf = self.dir/'cells.bin'
-            r = self.q.hmp(f'memsave 0x{at:x} {cols * rows * 4} "{cf}"')
+            r = self.q.hmp(f'memsave 0x{at:x} {cols * rows * cb} "{cf}"')
             if r:
                 return ''
-            cells = struct.unpack('<' + str(cols * rows) + 'I', cf.read_bytes())
+            cells = struct.unpack('<' + str(cols * rows) + ('Q' if cb == 8 else 'I'), cf.read_bytes())
             lines = []
             for y in range(rows):
                 row = ''.join(chr(v & 255) if 32 <= v & 255 < 127 else ' ' for v in cells[y * cols:(y + 1) * cols])
