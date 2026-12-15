@@ -18,7 +18,7 @@
 #   tests/mpx5-pty [--no-boot | --only build] [--firmware bios|uefi|both]
 #                  [--tier native|release|both] [--accel auto|kvm|tcg|both]
 #
-# Five images, each kmain_console with an `/etc/pax-run` of its own:
+# Six images, each kmain_console with an `/etc/pax-run` of its own:
 #   probe    `/bin/ptyprobe`, then `/bin/as 1000 1000 /bin/ptyprobe`
 #            (sections O T C W H P M);
 #   session  `/bin/ptyprobe drive`, then `/bin/as 1000 1000 /bin/ptyprobe
@@ -30,6 +30,9 @@
 #            pty: all four termios2 ioctls, numeric speeds, legacy
 #            interoperation, fault boundaries, libc and columns (Z rows).
 #   termios2-console the same probe on fd 0, as root and as 1000:1000.
+#   ioctlflags /bin/ioctlflags as root and as 1000:1000 (I rows: file
+#              status ioctls on pipes, a regular file, /dev/null and ptys).
+# PAX_PTY_IMAGES can select images to build and boot.
 # The Z references are observed Linux answers, recorded with
 # mpx5-pty.d/record-termios2.py. PAX_TERMIOS2_PROBE may name a static
 # glibc 2.44 build of that same source for the Arch compatibility proof.
@@ -84,7 +87,11 @@ case $accels in both) accels="kvm tcg" ;; auto|kvm|tcg) ;; *) die "--accel takes
 case $only in ''|build) ;; *) die "--only takes build" ;; esac
 need python3 readelf
 
-IMAGES="probe session copy termios2 termios2-console"
+IMAGES="probe session copy termios2 termios2-console ioctlflags"
+images=${PAX_PTY_IMAGES:-$IMAGES}
+for im in $images; do
+    case " $IMAGES " in *" $im "*) ;; *) die "unknown pty image: $im" ;; esac
+done
 BORE="stty cut sleep"
 work=$PAX_BUILD/mpx5-pty
 runs=$PAX_BUILD/mpx5-pty-runs.txt
@@ -97,6 +104,7 @@ image_runs() { # image -> its run list, one command a line
         session) printf '/bin/ptyprobe drive\n/bin/as 1000 1000 /bin/ptyprobe drive\n' ;;
         copy)    printf '/bin/ptyprobe copy\n/bin/as 1000 1000 /bin/ptyprobe copy\n' ;;
         termios2) printf '/bin/termios2probe\n/bin/as 1000 1000 /bin/termios2probe\n' ;;
+        ioctlflags) printf '/bin/ioctlflags\n/bin/as 1000 1000 /bin/ioctlflags\n' ;;
         termios2-console) printf '/bin/termios2probe console\n/bin/as 1000 1000 /bin/termios2probe console\n' ;;
     esac
 }
@@ -106,6 +114,7 @@ run_name() { # image k -> the reference's name
         session-1) echo session-root ;; session-2) echo session-user ;;
         copy-1) echo copy-root ;; copy-2) echo copy-user ;;
         termios2-1|termios2-2) echo termios2 ;;
+        ioctlflags-1|ioctlflags-2) echo ioctlflags ;;
         termios2-console-1|termios2-console-2) echo termios2-console ;;
     esac
 }
@@ -125,13 +134,27 @@ if [ -n "${PAX_TERMIOS2_PROBE:-}" ]; then
     say "termios2 override: $(sha256_of "$PAX_TERMIOS2_PROBE")"
 fi
 "$PAX_ROOT/tools/mkas" "$work/bin" >> "$work/programs.txt" || why+=" tools/mkas;"
-"$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;"
-"$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE cat > "$work/bore.txt" || why+=" tools/mkboreutils;"
-sed 's/^/  program: /' "$work/programs.txt" "$work/pelt/sums.txt" "$work/bore/sums.txt" >&2 2>/dev/null
-for im in $IMAGES; do
+case " $images " in
+    *" session "*)
+        "$PAX_ROOT/tools/mkpelt" "$work/pelt" > "$work/pelt.txt" || why+=" tools/mkpelt;"
+        "$PAX_ROOT/tools/mkboreutils" "$work/bore" $BORE cat > "$work/bore.txt" || why+=" tools/mkboreutils;"
+        ;;
+    *" copy "*)
+        "$PAX_ROOT/tools/mkboreutils" "$work/bore" cat > "$work/bore.txt" || why+=" tools/mkboreutils;"
+        ;;
+esac
+for f in "$work/programs.txt" "$work/pelt/sums.txt" "$work/bore/sums.txt"; do
+    [ ! -f "$f" ] || sed 's/^/  program: /' "$f" >&2
+done
+for im in $images; do
     image_runs "$im" > "$work/$im.run"
-    files=(/bin/ptyprobe="$work/bin/ptyprobe":755 /bin/as="$work/bin/as":755
-           /bin/termios2probe="${PAX_TERMIOS2_PROBE:-$work/bin/termios2probe}":755)
+    files=(/bin/as="$work/bin/as":755)
+    case $im in
+        ioctlflags) files+=(/bin/ioctlflags="$work/bin/ioctlflags":755) ;;
+        termios2|termios2-console)
+            files+=(/bin/termios2probe="${PAX_TERMIOS2_PROBE:-$work/bin/termios2probe}":755) ;;
+        *) files+=(/bin/ptyprobe="$work/bin/ptyprobe":755) ;;
+    esac
     if [ "$im" = session ]; then
         files+=(/bin/sh="$work/pelt/pelt":755 /bin/pelt="$work/pelt/pelt":755)
         for u in $BORE; do files+=("/bin/$u=$work/bore/$u":755); done
@@ -146,7 +169,7 @@ for tier in $tiers; do
     log=$work/$tier/kmain_console.build-kernel.log
     if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
         cat "$log" >&2
-        for im in $IMAGES; do
+        for im in $images; do
             "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
                 --add "$work/$im.cpio" initramfs.cpio "$elf" "$work/$tier/$im.iso" >/dev/null \
                 || why+=" $tier $im: mkimage;"
@@ -162,8 +185,11 @@ if [ "$only" = build ] || [ "$noboot" = 1 ]; then
     [ -z "$why" ] && say "PASS Y0 (build): programs static, the checker's selftest, kernel ($tiers) and the images built" || bad "Y0 (build):$why"
     exit "$fail"
 fi
-for f in probe-root probe-user session-root session-user copy-root copy-user termios2 termios2-console; do
-    [ -s "$ref/linux/$f.txt" ] || why+=" no reference linux/$f.txt;"
+for im in $images; do
+    for k in 1 2; do
+        f=$(run_name "$im" "$k")
+        [ -s "$ref/linux/$f.txt" ] || why+=" no reference linux/$f.txt;"
+    done
 done
 [ -z "$why" ] && say "PASS Y0: programs static, the checker's selftest, kernel ($tiers) and the images built, the references there" || { bad "Y0:$why"; exit 1; }
 
@@ -182,7 +208,7 @@ for leg in $legs; do
         elf=$(cat "$work/$tier/elf.path")
         digest=$(sha256_of "$elf")
         for accel in $accels; do
-            for im in ${PAX_PTY_IMAGES:-$IMAGES}; do
+            for im in $images; do
                 id="$tier $leg $accel $im"
                 iso=$work/$tier/$im.iso
                 log=$PAX_BUILD/mpx5-pty-$tier-$leg-$accel-$im.serial.log
