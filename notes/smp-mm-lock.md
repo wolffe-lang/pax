@@ -309,9 +309,9 @@ Batching shootdowns comes next.
 ## pax#850: no wait for a space's own word under the kernel lock (2026-12-14)
 **Why.** pax#650's retry covers the calls it names. Every other call still took its space's word under the kernel lock
 for each copy (`sched.mm_take`, `tlb.lock`), and when a sibling's memory call held the word off the lock, it spun there
-with interrupts off for the rest of that call. Every other processor's entry waited behind it, ticks included. On the
-860, a task's 32 MiB `mmap` beside its sibling's `clock_gettime` gave whole-machine stalls up to 57 ms, and 32
-CPU-seconds with interrupts off in 30 s.
+with interrupts off for the rest of that call. Every other processor's entry waited behind it, ticks included. On a
+16-processor desktop machine (pax#850), a task's 32 MiB `mmap` beside its sibling's `clock_gettime` gave
+whole-machine stalls up to 57 ms, and 32 CPU-seconds with interrupts off in 30 s.
 
 **The rule it rests on.** Only the kernel lock's holder takes an mm word, and the only holder another processor can see
 is a memory call off the lock (kernel/user's `mem_call`). So a word that reads free at some point of an unbroken hold
