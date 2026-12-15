@@ -1964,13 +1964,31 @@ pub fn io_size(i: u64) -> u64 {
 
 /// px63: one more system call (kernel/user, at every entry): a volume's
 /// record looked up in an earlier one may be given back.
-pub fn tick() {
+pub fn tick() -> u64 {
     put_st(S_GEN, st(S_GEN) + 1)
     // px68: between two calls, a journalled volume's large running
-    // transaction is committed (kernel/ext2's `boundary`).
+    // transaction is committed (kernel/ext2's `boundary`). pax#849: not
+    // waited for; while the last commit is still in flight, its volume's
+    // device + 1, which the call waits for off the lock before it runs
+    // (kernel/user's `serve`, then `boundary_again`); 0 none.
     if volume.wants_boundary() {
-        volume.boundary(now())
+        return volume.boundary(now())
     }
+    0
+}
+
+/// pax#849: `tick`'s boundary asked again after its wait (no generation
+/// moved); with `now_lock`, the commit in flight waited for under the lock
+/// first (the call could not wait off it). 0, or a device + 1 to wait for.
+pub fn boundary_again(now_lock: bool) -> u64 {
+    if !volume.wants_boundary() {
+        return 0
+    }
+    if now_lock {
+        volume.boundary_now(now())
+        return 0
+    }
+    volume.boundary(now())
 }
 
 fn stamp(i: u64) {
@@ -2220,15 +2238,15 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     // pax#849: at a write's start (P1), the cache's room for its
     // blocks (and a margin for the metadata it changes) made by writing dirty
     // file data off the kernel lock, never by the clock hand writing it under
-    // the lock in the middle of this write: when the room is short, or the
-    // flusher is draining, dirty data is queued and the call waits and runs
-    // again (kernel/block's `room`, `make_room`, AGAIN).
+    // the lock in the middle of this write: when the room is short, dirty
+    // data is queued and the call waits and runs again (kernel/block's
+    // `room`, `make_room`, AGAIN).
     if block.p1() {
         var need = k / volume.block_size(v) + 2 + P1_MARGIN
         if need > block.NB / 4 {
             need = block.NB / 4 // a longer write's rest finds its room as before
         }
-        if block.frozen() || (!block.room(need) && block.make_room(need + P1_BATCH)) {
+        if !block.room(need) && block.make_room(need + P1_BATCH) {
             return block.again(block.disk_of(volume.dev_of(v)))
         }
     }
@@ -3055,8 +3073,13 @@ fn writeback_vol(v: u64) {
 }
 
 /// px63: `sync(2)`: every mounted volume's shared pages and dirty blocks
-/// written and its disk flushed: 0 or the first -EIO.
+/// written and its disk flushed: 0 or the first -EIO. pax#849: at a call's
+/// start (kernel/block's `p1`: sync(2), the flusher's turn), waited for off
+/// the kernel lock (`sync_p1`).
 pub fn sync_all() -> u64 {
+    if block.p1() {
+        return sync_p1(NONE)
+    }
     var err: u64 = 0
     var m: u64 = 0
     while m < MOUNTS {
@@ -3080,8 +3103,100 @@ pub fn sync_of(i: u64) -> u64 {
     if !on_volume(i) {
         return 0
     }
+    if block.p1() {
+        // pax#849: at the call's start (fsync, fdatasync, syncfs): its runs waited for off the lock, the shared
+        // pages written at the first
+        if block.p1_word(SY_AT) == 0 {
+            writeback(i)
+        }
+        return sync_p1(vol(i))
+    }
     writeback(i)
     volume.sync(vol(i), now())
+}
+
+// pax#849: a P1 sync's own words (kernel/block's `p1_word`), kept across the call's runs: the next mount slot + 1,
+// the ticket it waits for (with SY_BUSY: a commit in flight, waited out before its own begins), the first error, and
+// how many runs the volume at hand has had.
+const SY_AT: u64 = 0
+const SY_TK: u64 = 1
+const SY_ERR: u64 = 2
+const SY_N: u64 = 3
+const SY_BUSY: u64 = 0x8000000000000000
+
+/// pax#849: the sync of one volume (`only`), or of every mounted one (NONE:
+/// their shared pages first, at the first run), at a call's start: each
+/// volume's writes appended to its disk's chain (kernel/ext2's `sync_start`:
+/// a plain volume's ordered writes, a journalled one's commit) and waited
+/// for off the kernel lock, the call answering kernel/block's AGAIN while it
+/// waits and running again; a volume's frees given back by its run synced
+/// once more (`sync_finish`). The same writes, in the same order, as
+/// `volume.sync`. 0 or the first -EIO.
+fn sync_p1(only: u64) -> u64 {
+    var at = block.p1_word(SY_AT)
+    if at == 0 {
+        if only == NONE {
+            var w: u64 = 0
+            while w < MOUNTS {
+                let v = mounted(w)
+                if v != NONE {
+                    writeback_vol(v)
+                }
+                w += 1
+            }
+        }
+        at = 1
+    }
+    var m = at - 1
+    var guard: u64 = 0
+    while m < MOUNTS && guard < 8 * MOUNTS + 8 {
+        guard += 1
+        let v = mounted(m)
+        if v == NONE || (only != NONE && v != only) {
+            m += 1
+            continue
+        }
+        let dev = volume.dev_of(v)
+        let tk = block.p1_word(SY_TK)
+        if tk != 0 {
+            let t = tk & !SY_BUSY
+            let w = block.wait_ticket(dev, t)
+            if w != 0 {
+                block.put_p1_word(SY_AT, m + 1)
+                return w
+            }
+            block.put_p1_word(SY_TK, 0)
+            if tk & SY_BUSY == 0 {
+                let (e, more) = volume.sync_finish(v, t)
+                sy_err(e)
+                if !more || block.p1_word(SY_N) >= 2 {
+                    m += 1
+                    block.put_p1_word(SY_N, 0)
+                }
+                continue
+            }
+        }
+        let (e, t, busy) = volume.sync_start(v, now()) // px68: a journalled volume's commit, at this time
+        sy_err(e)
+        if busy != 0 {
+            block.put_p1_word(SY_TK, busy | SY_BUSY)
+        } else if t != 0 {
+            block.put_p1_word(SY_TK, t)
+            block.put_p1_word(SY_N, block.p1_word(SY_N) + 1)
+        } else {
+            m += 1
+            block.put_p1_word(SY_N, 0)
+        }
+    }
+    block.put_p1_word(SY_AT, MOUNTS + 1)
+    block.p1_word(SY_ERR)
+}
+
+/// pax#849: a P1 sync's first error kept (`sync_p1`'s answer).
+fn sy_err(e: u64) {
+    if e != 0 && block.p1_word(SY_ERR) == 0 {
+        block.put_p1_word(SY_ERR, e)
+    }
 }
 
 /// px63: the end (a halt, a reboot): every volume's shared pages and
