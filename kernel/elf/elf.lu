@@ -636,7 +636,7 @@ fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
 }
 
 /// Minimum span suitable for one private, page-aligned file record.
-const MIN_FILE_RUN: u64 = 4096
+const MIN_FILE_RUN: u64 = 2097152
 
 /// [lo, hi), file offset and leaf flags for the whole file pages of a
 /// checked PT_LOAD. Nothing outside these pages can be borrowed: doing
