@@ -5,7 +5,7 @@
 # lock, and /proc/pax-klock), beside tests/mpx6-smp.d/testwords.lu in kernel/testwords' place. Two rows:
 #   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs, (stage 3a's first unit)
 #                     kernel/sync and (its second) kernel/user, kernel/tlb, kernel/sched, kernel/paging, kernel/heap,
-#                     kernel/frames and kernel/vm, and (px229, pax#849) kernel/block, whose waits for a disk give the
+#                     kernel/frames and kernel/vm, and (pax#849) kernel/block, whose waits for a disk give the
 #                     lock back as a memory call's do, alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
 #                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
@@ -305,7 +305,7 @@ BASE['kernel/execctx/execctx.lu'] = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n
 HOOKED['kernel/execctx/execctx.lu'] = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
 
 
-# px229 (pax#849): kernel/block's wait for a disk gives the lock back and takes it again, hooked as build_exec's is
+# pax#849: kernel/block's wait for a disk gives the lock back and takes it again, hooked as build_exec's is
 BASE['kernel/block/block.lu'] = 'use sync\n\npub fn gap(disk: u64) -> bool {\n    klock.give_for_call()\n    spin(disk)\n    klock.take_after_call()\n    sched.ambient_resume()\n    true\n}\n'
 HOOKED['kernel/block/block.lu'] = 'use sync\nuse testwords\n\npub fn gap(disk: u64) -> bool {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    spin(disk)\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n    sched.ambient_resume()\n    true\n}\n'
 

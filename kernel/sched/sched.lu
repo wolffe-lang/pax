@@ -617,7 +617,7 @@ fn must_leave(c: u64) -> bool {
     !idle(c) && (ended_in_place(c) || written_from_afar(c))
 }
 
-/// px229 (pax#849): whether this processor's thread waits for a disk with
+/// pax#849: whether this processor's thread waits for a disk with
 /// the kernel lock given back (kernel/block's `gap`, scratch's OFFLOCK): the
 /// tick and RESCHED do their own work and resume it as it was, never switch
 /// it off (it holds a call's state on its stack) nor end it there (it leaves
@@ -2118,7 +2118,7 @@ pub fn kick(f: u64) -> u64 {
     let c = cur()
     point(f, c) // px131: a chance to choose
     if offlock() {
-        return f // px229: a thread waiting for a disk off the lock is never switched there (`offlock`)
+        return f // pax#849: a thread waiting for a disk off the lock is never switched there (`offlock`)
     }
     let h = eligible() // #598; px166: what this processor may take
     // px166: a thread that must leave (`must_leave`), ended in place, is

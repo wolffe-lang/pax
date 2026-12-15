@@ -986,13 +986,13 @@ fn from_user(pml4: u64, dst: u64, src: u64, n: u64) {
     sched.mm_give(w, saved)
 }
 
-/// px229 (pax#849): the most a P1 read waits for (its first P1_READ bytes;
+/// pax#849: the most a P1 read waits for (its first P1_READ bytes;
 /// a longer read's rest is read as before), and how far past it the disk
 /// reads ahead.
 const P1_READ: u64 = 262144
 const READ_AHEAD: u64 = 131072
 
-/// px229 (pax#849): bytes [off, off + need) of file `i` made ready to be
+/// pax#849: bytes [off, off + need) of file `i` made ready to be
 /// read without a disk wait under the kernel lock, and `ahead` bytes past
 /// them queued too (kernel/ext2's `rprefetch`): (how many blocks under the
 /// first range are not ready yet, the disk to wait for: kernel/block's
@@ -1010,7 +1010,7 @@ pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
 
 /// Read up to `n` bytes of file `i` from `off` into the user buffer
 /// `buf`, which the caller has checked writable for the bytes there
-/// are: the count (0 at or past the end). px229 (pax#849): a volume's file
+/// are: the count (0 at or past the end). pax#849: a volume's file
 /// read at a call's start (P1, kernel/block's `p1`) first has its bytes'
 /// blocks queued for the disk when the cache lacks them, and answers
 /// kernel/block's AGAIN: the call waits off the kernel lock and runs again.
@@ -2217,7 +2217,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
         return neg(EFBIG)
     }
     let k = if n < max - off { n } else { max - off }
-    // px229 (pax#849): at a write's start (P1), the cache's room for its
+    // pax#849: at a write's start (P1), the cache's room for its
     // blocks (and a margin for the metadata it changes) made by writing dirty
     // file data off the kernel lock, never by the clock hand writing it under
     // the lock in the middle of this write: when the room is short, or the
@@ -2274,7 +2274,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     done
 }
 
-/// px229: the buffers a P1 write keeps free beyond its own blocks (the
+/// pax#849: the buffers a P1 write keeps free beyond its own blocks (the
 /// metadata it changes), and how many more `make_room` queues at once so the
 /// next writes find room without waiting.
 const P1_MARGIN: u64 = 16

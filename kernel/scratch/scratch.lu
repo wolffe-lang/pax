@@ -36,12 +36,12 @@
 //!    31 NVME       kernel/nvme: the selected controller's state frame
 //!    32 NAME       kernel/ext2: a directory entry's name (256 bytes)
 //!    64 LABEL      kernel/ext2: the last `probe`'s label (16 bytes)
-//!    66 OFFLOCK    px229: this processor waits for a disk off the kernel
+//!    66 OFFLOCK    pax#849: this processor waits for a disk off the kernel
 //!                  lock, interrupts on (kernel/block's `gap`)
-//!    67 IO_P1, 68 IO_WAIT   px229: a call that may wait for a disk at its
+//!    67 IO_P1, 68 IO_WAIT   pax#849: a call that may wait for a disk at its
 //!                  start, and the disk it queued requests on (kernel/user's
 //!                  `serve` runs it again after kernel/block's `gap`)
-//!    69 KGIVES     px229: kernel/klock's gives for a call, counted
+//!    69 KGIVES     pax#849: kernel/klock's gives for a call, counted
 //!
 //! CPUS repeats kernel/smp's MAX (a module `const` cannot be initialised
 //! from another module's, wolf-lang#653); FS-CENSUS
@@ -101,19 +101,19 @@ pub const NVME: u64 = 31
 pub const NAME: u64 = 32
 /// kernel/ext2: the last `probe`'s label (16 bytes: words 64-65).
 pub const LABEL: u64 = 64
-/// px229 (pax#849): 1 while this processor waits for a disk with the kernel
+/// pax#849: 1 while this processor waits for a disk with the kernel
 /// lock given back and interrupts on (kernel/block's `gap`): an interrupt
 /// landing there gives the lock back on its way out (kernel/user's
 /// `hand_back`) and never switches the waiting thread (kernel/sched's
 /// `preempt` and `kick`).
 pub const OFFLOCK: u64 = 66
-/// px229: 1 while kernel/user's `serve` runs a call that may wait for the
+/// pax#849: 1 while kernel/user's `serve` runs a call that may wait for the
 /// disk at its start (P1: read, pread64, write, pwrite64), before any effect.
 pub const IO_P1: u64 = 67
-/// px229: the disk + 1 such a call queued requests on and must wait for,
+/// pax#849: the disk + 1 such a call queued requests on and must wait for,
 /// before it runs again from its start (kernel/block's `again`); 0 none.
 pub const IO_WAIT: u64 = 68
-/// px229: this processor's kernel-lock gives for a call (kernel/klock's
+/// pax#849: this processor's kernel-lock gives for a call (kernel/klock's
 /// `give_for_call`) since the boot: a call that reads it unchanged has held
 /// the lock throughout (kernel/elf's exec hold count).
 pub const KGIVES: u64 = 69

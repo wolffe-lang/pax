@@ -184,8 +184,8 @@ use sched
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
-extern "c" fn pax_rdtsc() -> u64 // px229: boot/fpu.S's RDTSC, the gap's bound
-// px229: boot/sched.S's CLI with RFLAGS saved, conditional STI and PAUSE, as
+extern "c" fn pax_rdtsc() -> u64 // pax#849: boot/fpu.S's RDTSC, the gap's bound
+// pax#849: boot/sched.S's CLI with RFLAGS saved, conditional STI and PAUSE, as
 // kernel/sync's irq_save, enable and relax (block's own `sync` keeps the name)
 extern "c" fn pax_irq_save() -> u64
 extern "c" fn pax_irq_restore(flags: u64)
@@ -206,20 +206,20 @@ pub const DEVMAX: u64 = 1032
 pub const DEVS: u64 = 1032
 /// The most buffers.
 pub const NB: u64 = 512
-/// px229 (pax#849): what a call that may wait for the disk at its start (P1,
+/// pax#849: what a call that may wait for the disk at its start (P1,
 /// kernel/user's `serve`) answers when it queued requests and must run again
 /// once they are in: never seen by ring 3 (-530).
 pub const AGAIN: u64 = 0xfffffffffffffdee
-// px229: a disk's request frame's words (D_AIO): the driver's record (8 words), its page list, the buffers in it,
+// pax#849: a disk's request frame's words (D_AIO): the driver's record (8 words), its page list, the buffers in it,
 // how many, and whether any is a file's data.
 const AIO_LIST: u64 = 8
 const AIO_SLOTS: u64 = 40
 const AIO_N: u64 = 72
 const AIO_DATA: u64 = 73
 const AIO_MAX: u64 = 32 // buffers a request at most (128 KiB of 4 KiB blocks)
-/// px229: RFLAGS' interrupt-enable bit, what the gap's STI restores.
+/// pax#849: RFLAGS' interrupt-enable bit, what the gap's STI restores.
 const IF_ON: u64 = 0x200
-const GAP_TSC: u64 = 4000000 // px229: one gap's spin at most, in TSC cycles (1 ms at 4 GHz)
+const GAP_TSC: u64 = 4000000 // pax#849: one gap's spin at most, in TSC cycles (1 ms at 4 GHz)
 const HPF: u64 = 128 // buffer headers a frame (4 words each)
 const BUCKETS: u64 = 512
 
@@ -288,8 +288,8 @@ const HX_ESIZE: u64 = 8
 const HX_ACRC: u64 = 9
 const HX_HCRC: u64 = 10
 const S_PINNED: u64 = 104 // px68: misses that found every buffer held by a running transaction
-const S_AIOQ: u64 = 30 // px229: buffers queued for a disk's request off the lock (B_WQ, B_RQ), every disk's
-const S_FREEZE: u64 = 31 // px229: nonzero while the flusher drains file data off the lock: P1 writers wait
+const S_AIOQ: u64 = 30 // pax#849: buffers queued for a disk's request off the lock (B_WQ, B_RQ), every disk's
+const S_FREEZE: u64 = 31 // pax#849: nonzero while the flusher drains file data off the lock: P1 writers wait
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
@@ -359,7 +359,7 @@ const D_NSO: u64 = 54 // px75: k of nvme<c>n<k>
 const D_STEM: u64 = 55 // px75: a disk's name, 16 bytes in two words (make_stem)
 const D_STEMLEN: u64 = 57 // px75: its length
 const D_LETTER: u64 = 58 // px78: an `sd` disk's letter (0 for a), SATA's and USB's in one series
-// px229 (pax#849): a disk's request off the lock: its frame (kernel address, 0 until the first; AIO_* below), 1 while
+// pax#849: a disk's request off the lock: its frame (kernel address, 0 until the first; AIO_* below), 1 while
 // the driver has it, its type and the device (a partition or the disk) its buffers are of.
 const D_AIO: u64 = 59
 const D_AIOBUSY: u64 = 60
@@ -406,7 +406,7 @@ const B_CLASS: u64 = 448
 // pax#849: a file's data block (`data_block`, `fresh_data`, `dirty_data`), so its requests are counted as data
 // (K_UNDER_DATA); a buffer the metadata calls take loses it.
 const B_DATA: u64 = 1024
-// px229 (pax#849): a buffer's part in its disk's request off the lock. B_WQ: dirty file data queued to be written;
+// pax#849: a buffer's part in its disk's request off the lock. B_WQ: dirty file data queued to be written;
 // B_RQ: hashed, not yet valid, queued to be read; B_IO: in the request the driver has (valid: a write; not: a read);
 // B_AGAIN: marked dirty again while B_WQ or B_IO, so it stays dirty when its write completes. A buffer with any of the
 // first three is the queue's: the hand passes it by, nothing evicts, forgets or writes it from under the request.
@@ -1235,7 +1235,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
         }
         return neg(EIO)
     }
-    drain(disk) // px229: the disk's request off the lock finished first: one request with the driver at a time
+    drain(disk) // pax#849: the disk's request off the lock finished first: one request with the driver at a time
     let r = scratch.addr(scratch.REQ)
     wr(r, op)
     wr(r + 8, dw(d, D_START) + sector)
@@ -1280,7 +1280,7 @@ pub fn flush(d: u64) -> u64 {
     if dw(disk, D_FLAGS) & F_FLUSH == 0 {
         return 0
     }
-    drain(disk) // px229: as `request`
+    drain(disk) // pax#849: as `request`
     let r = scratch.addr(scratch.REQ)
     wr(r, vblk.T_FLUSH)
     wr(r + 8, 0)
@@ -1300,7 +1300,7 @@ pub fn flush(d: u64) -> u64 {
     0
 }
 
-// --- px229 (pax#849): a disk's requests off the kernel lock ------------------------
+// --- pax#849: a disk's requests off the kernel lock ------------------------
 //
 // A request is issued under the lock and waited for only where the waiting thread holds nothing of the file system:
 // at a call's start, which then runs again from its start (P1, kernel/user's `serve`: `again`), and between the chunks
@@ -1315,7 +1315,7 @@ pub fn flush(d: u64) -> u64 {
 // requests completed off the lock are counted (K_OFF); those finished under it (`drain`) in K_UNDER, as every
 // synchronous request is, and in K_UNDER_DATA when they carried a file's data.
 
-/// px229: disk `disk`'s request frame (kernel address), taken at its first
+/// pax#849: disk `disk`'s request frame (kernel address), taken at its first
 /// use (`queues`, in a call's context); 0 when no frame can be had (nothing
 /// is queued for the disk then).
 fn aio(disk: u64) -> u64 {
@@ -1331,7 +1331,7 @@ fn aio(disk: u64) -> u64 {
     f
 }
 
-/// px229: slot `s` queued for its disk's next request (`kind` B_WQ or B_RQ).
+/// pax#849: slot `s` queued for its disk's next request (`kind` B_WQ or B_RQ).
 fn enqueue(s: u64, kind: u64) {
     if hw(s, H_FLAGS) & (B_WQ | B_RQ) == 0 {
         put_st(S_AIOQ, st(S_AIOQ) + 1)
@@ -1339,7 +1339,7 @@ fn enqueue(s: u64, kind: u64) {
     put_hw(s, H_FLAGS, hw(s, H_FLAGS) | kind)
 }
 
-/// px229: slot `s` taken out of the queue (not out of a request in flight).
+/// pax#849: slot `s` taken out of the queue (not out of a request in flight).
 fn dequeue(s: u64) {
     let f = hw(s, H_FLAGS)
     if f & (B_WQ | B_RQ) != 0 {
@@ -1350,19 +1350,19 @@ fn dequeue(s: u64) {
     }
 }
 
-/// px229: the disk device slot `s`'s block is on.
+/// pax#849: the disk device slot `s`'s block is on.
 fn disk_of_slot(s: u64) -> u64 {
     dw(key_dev(hw(s, H_KEY)) - 1, D_DISK)
 }
 
-/// px229: whether disk `disk` takes requests off the lock: not a USB disk
+/// pax#849: whether disk `disk` takes requests off the lock: not a USB disk
 /// (its requests complete in `submit`, through xHCI's rings), and its
 /// request frame had (taken here, in a call's context, never in a tick's).
 fn queues(disk: u64) -> bool {
     dw(disk, D_DRV) != DRV_USB && aio(disk) != 0
 }
 
-/// px229: disk `disk`'s driver's completion probe for its request in flight,
+/// pax#849: disk `disk`'s driver's completion probe for its request in flight,
 /// read under the lock: two words `done_at` reads off it; (0, 0) none.
 fn probe(disk: u64) -> (u64, u64) {
     let u = dw(disk, D_UNIT)
@@ -1378,7 +1378,7 @@ fn probe(disk: u64) -> (u64, u64) {
     }
 }
 
-/// px229: off the kernel lock, whether driver `drv`'s probe (h1, h2) says its
+/// pax#849: off the kernel lock, whether driver `drv`'s probe (h1, h2) says its
 /// request is over. Reads the device's registers or rings alone.
 fn done_at(drv: u64, h1: u64, h2: u64) -> bool {
     if h1 == 0 {
@@ -1393,7 +1393,7 @@ fn done_at(drv: u64, h1: u64, h2: u64) -> bool {
     }
 }
 
-/// px229: disk `disk`'s request with its driver finished when the driver says
+/// pax#849: disk `disk`'s request with its driver finished when the driver says
 /// it is done (`force`: waited for, under the lock, counted in K_UNDER when it
 /// was not over yet; K_OFF when it was): its
 /// buffers valid (a read), clean (a write, unless marked again meanwhile or
@@ -1462,7 +1462,7 @@ fn reap(disk: u64, force: bool) -> bool {
     true
 }
 
-/// px229: disk `disk`'s request with its driver, if any, waited for and
+/// pax#849: disk `disk`'s request with its driver, if any, waited for and
 /// finished under the lock (a synchronous request's turn, or a buffer wanted
 /// now).
 fn drain(disk: u64) {
@@ -1473,7 +1473,7 @@ fn drain(disk: u64) {
     }
 }
 
-/// px229: disk `disk`'s next request handed to its driver when it has none:
+/// pax#849: disk `disk`'s next request handed to its driver when it has none:
 /// the queued read (else write) of the lowest key on the disk and the
 /// consecutive blocks after it queued the same way, as one request.
 fn launch(disk: u64) {
@@ -1546,7 +1546,7 @@ fn launch(disk: u64) {
     hand(disk, f)
 }
 
-/// px229: disk `disk`'s request finished if its driver is done, and the next
+/// pax#849: disk `disk`'s request finished if its driver is done, and the next
 /// one handed over. Under the lock.
 pub fn pump(disk: u64) {
     if base() == 0 || disk >= count() {
@@ -1556,7 +1556,7 @@ pub fn pump(disk: u64) {
     launch(disk)
 }
 
-/// px229: whether any disk has a request with its driver.
+/// pax#849: whether any disk has a request with its driver.
 fn busy_disks() -> bool {
     var k: u64 = 0
     while k < disks() {
@@ -1568,7 +1568,7 @@ fn busy_disks() -> bool {
     false
 }
 
-/// px229: every disk's request waited for (under the lock) and the next
+/// pax#849: every disk's request waited for (under the lock) and the next
 /// handed over: what `victim` does when the queue holds every buffer.
 fn settle_disks() {
     var k: u64 = 0
@@ -1580,7 +1580,7 @@ fn settle_disks() {
     }
 }
 
-/// px229: every processor's tick: each disk's request finished when its
+/// pax#849: every processor's tick: each disk's request finished when its
 /// driver is done, and the next one handed over, so a queue no call waits
 /// for still drains. Under the lock; a few words read when nothing is queued.
 pub fn tick() {
@@ -1594,7 +1594,7 @@ pub fn tick() {
     }
 }
 
-/// px229: slot `s` made safe for the processor to read or change: a read
+/// pax#849: slot `s` made safe for the processor to read or change: a read
 /// the queue has not handed over is given up (NB: the caller reads the block
 /// itself, or makes it new); a request with the driver is waited for (under
 /// the lock). The slot holding the key afterwards, or NB.
@@ -1616,7 +1616,7 @@ fn settle(s: u64) -> u64 {
     t
 }
 
-/// px229: a buffer the hand may take with nothing written or waited for (one
+/// pax#849: a buffer the hand may take with nothing written or waited for (one
 /// never made, or a clean one not looked at since the hand last passed), or
 /// NB.
 fn take_clean() -> u64 {
@@ -1653,7 +1653,7 @@ fn take_clean() -> u64 {
     NB
 }
 
-/// px229 (pax#849): block `blk` of device `d`, a file's data, made ready to
+/// pax#849: block `blk` of device `d`, a file's data, made ready to
 /// be read without waiting under the lock: 0 when the cache holds it (valid),
 /// 1 when a read of it is queued or with the driver (queued here when it was
 /// not), 2 when no buffer can be had without a write or a wait (the caller
@@ -1685,13 +1685,13 @@ pub fn prefetch(d: u64, blk: u64, bsize: u64) -> u64 {
     1
 }
 
-/// px229 (pax#849): whether the flusher is draining file data off the lock
+/// pax#849: whether the flusher is draining file data off the lock
 /// (`drain_data`): a write's start (P1) waits until it is done.
 pub fn frozen() -> bool {
     base() != 0 && st(S_FREEZE) != 0
 }
 
-/// px229 (pax#849): whether `need` buffers can be had without a write or a
+/// pax#849: whether `need` buffers can be had without a write or a
 /// wait under the lock (never made, or clean and the queue's not): what a
 /// write's start (P1) asks.
 pub fn room(need: u64) -> bool {
@@ -1709,7 +1709,7 @@ pub fn room(need: u64) -> bool {
     have >= need
 }
 
-/// px229 (pax#849): dirty file data queued to be written off the lock, from
+/// pax#849: dirty file data queued to be written off the lock, from
 /// the clock hand on, until `want` buffers are clean or queued (or none is
 /// left to queue), and every disk pumped. Write-back's alone (write-through
 /// writes as it marks). Whether a wait can make room: something queued or
@@ -1742,7 +1742,7 @@ pub fn make_room(want: u64) -> bool {
     st(S_AIOQ) != 0 || busy_disks()
 }
 
-/// px229 (pax#849): the flusher's data part off the lock: every dirty file
+/// pax#849: the flusher's data part off the lock: every dirty file
 /// data buffer queued and the disks pumped; whether any is still queued or
 /// with a driver (the flusher sleeps a tick and asks again). `hold` keeps
 /// P1 writers waiting meanwhile (`room` says no), so the sync after it finds
@@ -1758,7 +1758,7 @@ pub fn drain_data(hold: bool) -> bool {
     make_room(NB)
 }
 
-/// px229 (pax#849): the disk a call that may wait at its start queued
+/// pax#849: the disk a call that may wait at its start queued
 /// requests on, `disk`, noted for kernel/user's `serve`, which waits off the
 /// lock (`gap`) and runs the call again: what the call returns then.
 pub fn again(disk: u64) -> u64 {
@@ -1766,13 +1766,13 @@ pub fn again(disk: u64) -> u64 {
     AGAIN
 }
 
-/// px229: whether this call may wait for a disk at its start (P1): kernel/user's
+/// pax#849: whether this call may wait for a disk at its start (P1): kernel/user's
 /// `serve` says so for read, pread64, write and pwrite64.
 pub fn p1() -> bool {
     scratch.word(scratch.IO_P1) != 0
 }
 
-/// px229 (pax#849): a wait for disk `disk` off the kernel lock, from a clean
+/// pax#849: a wait for disk `disk` off the kernel lock, from a clean
 /// point (a call's start, P1; exec's copy between chunks, P3): the lock given
 /// back whole (klock's `give_for_call`, which only a call's own depth 1 may
 /// do), interrupts on, spinning until the driver says its request is done or
@@ -1816,7 +1816,7 @@ pub fn gap(disk: u64) -> bool {
     true
 }
 
-/// px229 (pax#849): a wait off the lock (`gap`) for the first disk with a
+/// pax#849: a wait off the lock (`gap`) for the first disk with a
 /// request at its driver, or every queue pumped when none has one: the
 /// flusher's drain, a kernel thread that keeps its processor meanwhile (on
 /// one processor, a P1 writer it holds back never runs in its place).
@@ -1836,7 +1836,7 @@ pub fn wait_any() {
     }
 }
 
-/// px229 (pax#849): the kernel lock given back and taken again at once, from
+/// pax#849: the kernel lock given back and taken again at once, from
 /// a clean point (exec's copy between chunks of the image): a hold ends.
 /// False where `gap` would refuse.
 pub fn breathe() -> bool {
@@ -2809,7 +2809,7 @@ fn parts(s: u64) -> (u64, u64, u64) {
 /// Write slot `s` to its disk: 0 or -EIO.
 fn write_slot(s: u64) -> u64 {
     let (d, blk, bsize) = parts(s)
-    // px229: a buffer the queue has: its request finished first (under the lock), a queued write taken back
+    // pax#849: a buffer the queue has: its request finished first (under the lock), a queued write taken back
     if hw(s, H_FLAGS) & B_IO != 0 {
         drain(dw(d, D_DISK))
     }
@@ -2853,7 +2853,7 @@ fn victim() -> u64 {
     if s != NB {
         return s
     }
-    // px229: every buffer the hand could take is the queue's: its requests waited for under the lock (counted),
+    // pax#849: every buffer the hand could take is the queue's: its requests waited for under the lock (counted),
     // the hand looking again after each
     var round: u64 = 0
     while st(S_AIOQ) != 0 || busy_disks() {
@@ -2919,7 +2919,7 @@ fn hand_pick(made: u64) -> u64 {
         put_st(S_HAND, s + 1)
         let f = hw(s, H_FLAGS)
         if f & (B_JRUN | B_RESV | BUSY) != 0 {
-            n += 1 // px68: the running transaction's: not written home, not taken (W1: nor a reserved one; px229: nor the queue's)
+            n += 1 // px68: the running transaction's: not written home, not taken (W1: nor a reserved one; pax#849: nor the queue's)
             continue
         }
         if wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META) {
@@ -2930,7 +2930,7 @@ fn hand_pick(made: u64) -> u64 {
             put_hw(s, H_FLAGS, f & !B_REF)
         } else {
             if f & B_DIRTY != 0 {
-                // px229 (pax#849): write-back's dirty file data goes to its disk's queue, written off the lock;
+                // pax#849: write-back's dirty file data goes to its disk's queue, written off the lock;
                 // the hand goes on to a clean buffer
                 if wb && f & (B_DATA | B_META | B_JMETA) == B_DATA && queues(disk_of_slot(s)) {
                     enqueue(s, B_WQ)
@@ -2975,7 +2975,7 @@ fn cached(d: u64, blk: u64, bsize: u64, data: bool) -> u64 {
     let k = key(d, bsize, blk)
     var s = find(k)
     if s != NB {
-        s = settle(s) // px229: a read the queue has, given up or waited for; a write with the device, waited for
+        s = settle(s) // pax#849: a read the queue has, given up or waited for; a write with the device, waited for
     }
     if s != NB {
         kbump(K_HITS, 1)
@@ -3026,10 +3026,10 @@ fn fresh_as(d: u64, blk: u64, bsize: u64, data: bool) -> u64 {
     let k = key(d, bsize, blk)
     var s = find(k)
     if s != NB {
-        s = settle(s) // px229: nothing the device reads or writes is zeroed under it
+        s = settle(s) // pax#849: nothing the device reads or writes is zeroed under it
     }
     if s != NB && !data {
-        dequeue(s) // px229: a block made metadata: a write queued for it as a file's data is not its own any more
+        dequeue(s) // pax#849: a block made metadata: a write queued for it as a file's data is not its own any more
     }
     if s == NB {
         s = victim()
@@ -3131,7 +3131,7 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
         return neg(ENOSPC)
     }
     if c != 0 {
-        dequeue(s) // px229: metadata reaches the disk in its order class alone, never through the queue
+        dequeue(s) // pax#849: metadata reaches the disk in its order class alone, never through the queue
     }
     let f = hw(s, H_FLAGS)
     if f & B_DIRTY != 0 {
@@ -3141,7 +3141,7 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
         // failed write must remain represented until a real successful retry.
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) + 1)
     }
-    // px229: changed while its write is with the driver: it stays dirty when that completes
+    // pax#849: changed while its write is with the driver: it stays dirty when that completes
     let kept = as_data(f & !(B_META | B_CLASS), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 })
     put_hw(s, H_FLAGS, if c == 0 { kept | B_DIRTY } else { kept | B_DIRTY | B_META | ((c - 1) << B_CLASS_SHIFT) })
     if st(S_POLICY) == WRITE_THROUGH && f & B_JRUN == 0 {
@@ -3295,7 +3295,7 @@ pub fn jdirty(d: u64, blk: u64, bsize: u64) -> u64 {
     if s == NB {
         return neg(ENOSPC)
     }
-    // px229: a block that was a file's data, its write queued or with the driver: no longer (the journal alone
+    // pax#849: a block that was a file's data, its write queued or with the driver: no longer (the journal alone
     // writes it home), the write with the driver finished first
     if hw(s, H_FLAGS) & B_IO != 0 {
         drain(disk_of_slot(s))
@@ -3391,12 +3391,12 @@ pub fn checkpoint(d: u64) -> u64 {
 /// later `get` reads the disk again.
 pub fn forget(d: u64) {
     if present(d) {
-        drain(dw(d, D_DISK)) // px229: nothing of the device's left with its driver
+        drain(dw(d, D_DISK)) // pax#849: nothing of the device's left with its driver
     }
     var s: u64 = 0
     while s < st(S_MADE) {
         if key_dev(hw(s, H_KEY)) == d + 1 && hw(s, H_FLAGS) & B_RQ != 0 {
-            dequeue(s) // px229: a read queued for a device going away: given up
+            dequeue(s) // pax#849: a read queued for a device going away: given up
         }
         if key_dev(hw(s, H_KEY)) == d + 1 && hw(s, H_FLAGS) & (B_DIRTY | BUSY) == 0 {
             unhash(s)

@@ -1,7 +1,7 @@
 //! AHCI 1.3.1, §§3.1,3.3,4.2,6.2,10.1–10.6; ACS-4 rev18
 //! §§3.4.9,7.11,7.13,7.21,7.57; SATA 1.0a §§8.5.2/3/6/8. Clean-room: no driver or emulator source.
-//! One slot per SATA disk, non-NCQ DMA EXT, polled completion. px229
-//! (pax#849): a block request is issued by `submit` and finished by `wait`
+//! One slot per SATA disk, non-NCQ DMA EXT, polled completion. pax#849:
+//! a block request is issued by `submit` and finished by `wait`
 //! (both under the kernel lock); between them kernel/block may look at
 //! `done_at` off the lock, which reads the port's two registers alone.
 //! 32 page PRDT entries, DBC = bytes - 1, at most 128 KiB per command.
@@ -62,7 +62,7 @@ const P_SN: u64 = 20
 const P_MN: u64 = 23
 const P_FW: u64 = 28
 const P_BOUNCE: u64 = 32 // 32 driver-owned low DMA pages for !S64A
-// px229 (pax#849): the command with the port, between `issue` and `finish`: its block request record (kernel/block's,
+// pax#849: the command with the port, between `issue` and `finish`: its block request record (kernel/block's,
 // 0 for none or a command of this driver's own), opcode, bytes, data (one frame's physical subrange, or a page list)
 // and the clock deadline it is LOST at.
 const P_RQ: u64 = 64
@@ -278,7 +278,7 @@ fn error(p: u64, opcode: u64, status: u64, pis: u64) {
 fn completion(p: u64, us: u64) -> u64 {
     completion_by(p, clock.deadline_us(us))
 }
-// px229: `completion` to an absolute clock deadline (the issue's, P_END).
+// pax#849: `completion` to an absolute clock deadline (the issue's, P_END).
 fn completion_by(p: u64, deadline: u64) -> u64 {
     while true {
         let pis = rr(p, PIS)
@@ -380,7 +380,7 @@ fn command(p: u64, opcode: u64, lba: u64, sectors: u64, pa: u64, list: u64) -> u
     if s != 0 { return s }
     finish(p)
 }
-// px229: `command`'s first half: the command built and handed to the port
+// pax#849: `command`'s first half: the command built and handed to the port
 // (CI set), its facts kept for `finish`: 0, or the status of a command that
 // could not be issued (DOWN, BAD, LOST).
 fn issue(p: u64, opcode: u64, lba: u64, sectors: u64, pa: u64, list: u64) -> u64 {
@@ -428,7 +428,7 @@ fn issue(p: u64, opcode: u64, lba: u64, sectors: u64, pa: u64, list: u64) -> u64
     wr(p, CI, 1)
     0
 }
-// px229: `command`'s second half: the command `issue` handed over, waited
+// pax#849: `command`'s second half: the command `issue` handed over, waited
 // for to its deadline (at once when it is done), checked, a read's bounce
 // pages copied back: 0 or its status.
 fn finish(p: u64) -> u64 {
@@ -642,7 +642,7 @@ pub fn identity_byte(u: u64, serial_number: bool, i: u64) -> u64 {
 }
 /// Hand one kernel/block request to the disk; status/state in words 4/5:
 /// state 1 while the port has it (`wait` finishes it), 2 when it is done
-/// already (refused or not issued, its status set). px229 (pax#849): before,
+/// already (refused or not issued, its status set). pax#849: before,
 /// the whole command ran here. One slot, IF clear; reads/writes are at most
 /// 256 sectors, LBA48 checked.
 pub fn submit(u: u64, r: u64) {
@@ -675,14 +675,14 @@ pub fn wait(u: u64, r: u64) -> u64 {
     }
     word(r, 4)
 }
-/// px229 (pax#849): what `done_at` reads for disk `u`'s command in flight:
+/// pax#849: what `done_at` reads for disk `u`'s command in flight:
 /// (the port's registers' address, 1), or (0, 0) when the port has none.
 /// Under the kernel lock.
 pub fn probe(u: u64) -> (u64, u64) {
     let p = disk(u)
     if p == 0 || word(p, P_RQ) == 0 { (0, 0) } else { (word(p, P_REG), 1) }
 }
-/// px229 (pax#849): whether the command `probe` described is over (CI's
+/// pax#849: whether the command `probe` described is over (CI's
 /// slot 0 clear, or an error in PxIS): two register reads, nothing written,
 /// no kernel state touched, so a processor may ask it without the kernel
 /// lock (kernel/block's gap). `finish` decides what the command did.

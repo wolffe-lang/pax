@@ -107,7 +107,7 @@ pub fn exec_holds() -> (u64, u64) {
     unsafe { (hold_max, hold_last) }
 }
 
-/// px229 (pax#849): the most image spans `copy_exec` copies within one hold
+/// pax#849: the most image spans `copy_exec` copies within one hold
 /// of the kernel lock, how far ahead of the copy the disk reads (and how often
 /// it is asked), and the most waits for one span before it is read as before.
 const HOLD_SPANS: u64 = 16
@@ -115,7 +115,7 @@ const EXEC_AHEAD: u64 = 262144
 const STUCK: u64 = 64
 const NO_DISK: u64 = 0xffffffffffffffff
 
-/// px229 (pax#849): exec's copy between two chunks (P3), on its private
+/// pax#849: exec's copy between two chunks (P3), on its private
 /// island: the build word given back (every RFLAGS saved under the kernel
 /// lock has IF clear, so it is given back with such a word and the caller's
 /// own still restores the same), the kernel lock given back for disk `disk`'s
@@ -665,7 +665,7 @@ pub fn alloc_exec(ctx: u64) -> bool {
 
 /// File spans and copies remain locked. No span or filesystem scratch is
 /// retained across a gap; the private destination is also word-guarded.
-/// px229 (pax#849): the gaps are this copy's own: after every HOLD_SPANS
+/// pax#849: the gaps are this copy's own: after every HOLD_SPANS
 /// spans, and wherever the next span's block is not in the cache yet (its
 /// read, and EXEC_AHEAD bytes after it, queued for the disk first, then
 /// waited for off the lock: `copy_gap`). A gap that finds the caller ended
@@ -681,9 +681,9 @@ pub fn copy_exec(ctx: u64) {
     // # Safety: a scalar module var; the kernel lock is held (above).
     unsafe { hold_last = 0 }
     var held: u64 = 0 // pax#849: spans copied in this hold
-    var gen = klock.given() // px229: the hold's mark: a give of the lock since ends it
-    var ra_at: u64 = 0 // px229: the file offset at which the next read-ahead is asked
-    var stuck: u64 = 0 // px229: waits since the last span copied
+    var gen = klock.given() // pax#849: the hold's mark: a give of the lock since ends it
+    var ra_at: u64 = 0 // pax#849: the file offset at which the next read-ahead is asked
+    var stuck: u64 = 0 // pax#849: waits since the last span copied
     var i: u64 = 0
     while i < execctx.get(ctx, execctx.PHNUM) {
         if execctx.ph_get(ctx, i, 0, 4) == PT_LOAD {
@@ -711,7 +711,7 @@ pub fn copy_exec(ctx: u64) {
                         if g == 0 { note_hold(held); return }
                         if g == 1 { continue }
                     }
-                    // px229: a hold is counted from the lock's own gives, never from this copy's intent
+                    // pax#849: a hold is counted from the lock's own gives, never from this copy's intent
                     if klock.given() != gen {
                         note_hold(held)
                         held = 0

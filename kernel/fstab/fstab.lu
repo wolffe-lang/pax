@@ -163,7 +163,7 @@ export fn pax_flushd(_arg: u64) {
         let _s = sched.sleep(FLUSH_TICKS)
         let saved = sync.irq_save()
         if block.counter(block.K_DIRTY) != 0 {
-            // px229 (pax#849): the file data first, off the kernel lock: every
+            // pax#849: the file data first, off the kernel lock: every
             // dirty data buffer queued for its disk (kernel/block's
             // `drain_data`), writers held at their start meanwhile, this thread
             // waiting off the lock on its processor (`wait_any`, a millisecond
@@ -184,7 +184,7 @@ export fn pax_flushd(_arg: u64) {
     }
 }
 
-/// px229: the flusher's waits at most (each a millisecond at most) for its
+/// pax#849: the flusher's waits at most (each a millisecond at most) for its
 /// data part off the lock.
 const DRAIN_ROUNDS: u64 = 1000
 
