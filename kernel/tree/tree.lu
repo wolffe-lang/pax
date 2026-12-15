@@ -724,25 +724,33 @@ fn cap_pages(d: u64) -> u64 {
     PTRS * PTRS
 }
 
-/// The frame holding page `pg` of inode `i`, or 0 (a hole, or a page
-/// still the archive's).
-fn frame_of(i: u64, pg: u64) -> u64 {
+// Volume data leaves alone use the low bits of their aligned frame
+// address. An index frame's address is never tagged. A depth-zero leaf
+// lives in I_ROOT itself; growing the index copies it with its tags.
+const REFERENCED: u64 = 1
+const SHARED_DIRTY: u64 = 2
+const FRAME_MASK: u64 = 0xfffffffffffff000
+
+/// Address of the word holding a data leaf; 0 for a missing index.
+fn leaf_at(i: u64, pg: u64) -> u64 {
     let d = ig(i, I_DEPTH)
     let root = ig(i, I_ROOT)
-    if root == 0 || pg >= cap_pages(d) {
-        return 0
-    }
-    if d == 0 {
-        return root
-    }
-    if d == 1 {
-        return rd(root + hh() + pg * 8)
-    }
+    if root == 0 || pg >= cap_pages(d) { return 0 }
+    if d == 0 { return iaddr(i) + I_ROOT * 8 }
+    if d == 1 { return root + hh() + pg * 8 }
     let mid = rd(root + hh() + (pg / PTRS) * 8)
-    if mid == 0 {
-        return 0
-    }
-    rd(mid + hh() + (pg % PTRS) * 8)
+    if mid == 0 { return 0 }
+    mid + hh() + (pg % PTRS) * 8
+}
+
+fn frame_of(i: u64, pg: u64) -> u64 {
+    let at = leaf_at(i, pg)
+    if at == 0 { 0 } else { rd(at) & FRAME_MASK }
+}
+
+fn mark_page(i: u64, pg: u64, tag: u64) {
+    let at = leaf_at(i, pg)
+    if at != 0 && rd(at) != 0 { wr(at, rd(at) | tag) }
 }
 
 /// A new data frame for page `pg` of inode `i`: zeros, or the archive's
@@ -753,7 +761,11 @@ fn data_frame(i: u64, pg: u64) -> u64 {
         return 0
     }
     if on_volume(i) {
-        vfill(i, pg, pa + hh()) // px63: the page's bytes from the disk
+        // Never publish a partial page (not even as executable zeros).
+        if !vfill(i, pg, pa + hh()) {
+            give(pa)
+            return 0
+        }
     } else {
         let bl = ig(i, I_BACKLEN)
         if pg * PAGE < bl {
@@ -788,7 +800,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
     let d = ig(i, I_DEPTH)
     if d == 0 {
         if ig(i, I_ROOT) != 0 {
-            return ig(i, I_ROOT)
+            return ig(i, I_ROOT) & FRAME_MASK
         }
         let pa = data_frame(i, pg)
         ip(i, I_ROOT, pa)
@@ -820,7 +832,7 @@ fn frame_for(i: u64, pg: u64) -> u64 {
     }
     let cur = rd(tbl + hh() + idx * 8)
     if cur != 0 {
-        return cur
+        return cur & FRAME_MASK
     }
     let pa = data_frame(i, pg)
     if pa != 0 {
@@ -837,7 +849,7 @@ fn free_leaves(i: u64, tbl: u64, lo: u64) {
         let at = tbl + hh() + k * 8
         let pa = rd(at)
         if pa != 0 {
-            give(pa)
+            give(pa & FRAME_MASK)
             wr(at, 0)
             ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
         }
@@ -855,7 +867,7 @@ fn cut(i: u64, size: u64) {
     if root != 0 {
         if d == 0 {
             if keep == 0 {
-                give(root)
+                give(root & FRAME_MASK)
                 ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
                 ip(i, I_ROOT, 0)
             }
@@ -954,22 +966,22 @@ pub fn page(i: u64, pg: u64) -> u64 {
 /// archive's bytes with zeros after them, or zeros (a hole, or past the
 /// end). The copy a private mapping's page becomes when it is written,
 /// or when the tree has no frame to share.
-pub fn read_page(i: u64, pg: u64, dst: u64) {
+pub fn read_page(i: u64, pg: u64, dst: u64) -> bool {
     let pa = frame_of(i, pg)
     if pa != 0 {
         bcopy(dst, pa + hh(), PAGE)
-        return
+        return true
     }
     zero(dst, PAGE)
     if on_volume(i) {
-        vfill(i, pg, dst)
-        return
+        return vfill(i, pg, dst)
     }
     let bl = ig(i, I_BACKLEN)
     if pg * PAGE < bl {
         let n = if bl - pg * PAGE < PAGE { bl - pg * PAGE } else { PAGE }
         bcopy(dst, ig(i, I_BACK) + pg * PAGE, n)
     }
+    true
 }
 
 /// Copy `n` kernel bytes at `src` into the user range at `dst`, which
@@ -2169,32 +2181,36 @@ fn evict(want: u64) {
 
 /// Page `pg` of volume file `i` read from the disk into the kernel page
 /// at `dst` (zeros where the file has none).
-fn vfill(i: u64, pg: u64, dst: u64) {
+fn vfill(i: u64, pg: u64, dst: u64) -> bool {
     let sz = bytes(i)
+    if pg * PAGE >= sz { return false }
     var o: u64 = 0
     while o < PAGE && pg * PAGE + o < sz {
         let want = if sz - (pg * PAGE + o) < PAGE - o { sz - (pg * PAGE + o) } else { PAGE - o }
         let (src, c) = volume.rspan(vol(i), vino(i), pg * PAGE + o, want)
         if c == 0 {
-            return
+            return false
         }
         bcopy(dst + o, src, c)
         o += c
     }
+    true
 }
 
 /// px63: a shared writable mapping has had volume file `i`'s pages
 /// (kernel/vm's fault): they are written to the disk at `msync`,
 /// `fsync`, `sync` and when the record goes.
-pub fn shared_write(i: u64) {
+pub fn shared_write(i: u64, pg: u64) {
     if on_volume(i) {
+        mark_page(i, pg, SHARED_DIRTY)
         put_side(i, side(i) | SD_SHARED)
     }
 }
 
 /// px63: write the frames of volume file `i` a shared writable mapping
-/// may have changed to the disk (every frame it holds: the page table's
-/// dirty bit is not read).
+/// may have changed to the disk. Never write clean read-ahead pages or
+/// turn a read of a sparse file into an allocation. A page lent writable
+/// stays suspect while a writer survives, even just after a sync.
 pub fn writeback(i: u64) {
     if side(i) & SD_SHARED == 0 || !on_volume(i) || volume.read_only(vol(i)) != 0 {
         return
@@ -2202,8 +2218,9 @@ pub fn writeback(i: u64) {
     let sz = bytes(i)
     var pg: u64 = 0
     while pg * PAGE < sz && pg < PTRS * PTRS {
-        let pa = frame_of(i, pg)
-        if pa != 0 {
+        let at = leaf_at(i, pg)
+        if at != 0 && rd(at) & SHARED_DIRTY != 0 {
+            let pa = rd(at) & FRAME_MASK
             let end = if sz - pg * PAGE < PAGE { sz - pg * PAGE } else { PAGE }
             var o: u64 = 0
             while o < end {
@@ -2216,12 +2233,14 @@ pub fn writeback(i: u64) {
                     return
                 }
                 bcopy(dst, pa + hh() + o, c)
-                let _w = volume.wrote(vol(i), blk, dst) // a plain volume's sync retries it
+                if volume.wrote(vol(i), blk, dst) != 0 { return }
                 o += c
             }
+            if !mapped_writer(i) { wr(at, rd(at) & !SHARED_DIRTY) }
         }
         pg += 1
     }
+    if !mapped_writer(i) { put_side(i, side(i) & !SD_SHARED) }
 }
 
 /// `write` on a volume: block by block through kernel/ext2 (a block made
@@ -3198,7 +3217,10 @@ pub fn small_file(path: str) -> (u64, u64, u64) {
         frames.free(pa)
         return (0, sz, 2)
     }
-    read_page(f, 0, b)
+    if sz != 0 && !read_page(f, 0, b) {
+        frames.free(pa)
+        return (0, sz, 1)
+    }
     (b, sz, 0)
 }
 
