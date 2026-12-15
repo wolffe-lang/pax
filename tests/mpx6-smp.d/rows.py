@@ -201,7 +201,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            taken by the next dispatch (G at most 1), or red. Where timed bounds are not gated (TCG, or
                            more processors than host CPUs), a tail wake whose one reason is its run before the wait
                            (burst-only: the TSC's cycles, which run on while the host does not run the processor) is
-                           printed, not gated, up to a quarter of the phase's timed wakes.
+                           printed, not gated, up to a quarter of the phase's timed wakes; every wake boot says how
+                           many it absorbed (`TSC-only exemptions E (timeout a, futex b)`).
               URGENT-RESCHED  2N spinners; a pty's reader woken by 40 bytes from a writer that never blocks (`SMP-WAKE
                            phase pty tid T rounds 40 read R done yes`), every processor busy. Green: at least 20 urgent
                            wakes of the reader, as many RESCHEDs sent for it to busy processors (exactly one each), none
@@ -2041,7 +2042,9 @@ elif a.kind == 'wake':
         why.append('no `SMP-WAKE spinners` line')
     elif (int(sp[1]), int(sp[2]), int(sp[3])) != (want_spin, want_spin, N):
         why.append(f'{sp[2]} of {sp[1]} spinners started on {sp[3]} processors, want {want_spin} on {N}')
+    exempt = {}  # pax#852: the TSC-only tail wakes the allowance absorbed, by phase
     for name, least in (('timeout', 20), ('futex', 10)):
+        exempt[name] = 0
         ph = wake_phase(name)
         if not ph:
             why.append(f'no `SMP-WAKE phase {name}` line')
@@ -2072,6 +2075,7 @@ elif a.kind == 'wake':
         excused = (c['max'] > 1 and ext and not TIMED and tl['n'] == tl['bonly'] and tl['umax'] <= 1
                    and 4 * tl['bonly'] <= c['timed'])
         if excused:
+            exempt[name] = tl['bonly']
             info.append(f'{name}: {tl["bonly"]} timed wakes kept the tail for their run before the wait alone '
                         f'({tl["us"][0]}-{tl["us"][1]} us of TSC), printed, not gated: {UNTIMED}')
         elif c['max'] > 1:
@@ -2080,6 +2084,11 @@ elif a.kind == 'wake':
                 more = f' ({tl["bonly"]} kept the tail for their run alone: more than a quarter of {c["timed"]})'
             why.append(f'{name}: up to {c["max"]} dispatches between a timed wake and the woken thread\'s run '
                        f'(mean {c["sum"] / runs if runs else 0:.1f}), want at most 1{more}')
+    # pax#852: every wake boot says how much the TSC-only allowance absorbed (0 where timed bounds are gated: none is
+    # allowed there)
+    print(f'INFO WAKE-DISPATCHES {tag}: TSC-only exemptions {sum(exempt.values())} '
+          f'({", ".join(f"{k} {v}" for k, v in exempt.items())}); '
+          + (f'allowed up to a quarter of a phase: {UNTIMED}' if not TIMED else 'none allowed: timed bounds gated'))
     if why:
         fail('WAKE-DISPATCHES', '; '.join(why), info)
     else:
