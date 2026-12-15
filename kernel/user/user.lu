@@ -745,16 +745,28 @@ pub fn fault_in(cr2: u64, err: u64) -> bool {
     // made present meanwhile runs again (kernel/vm's `fault_trap`).
     // px166 (stage 3a, unit 2): under the space's mm word (a sibling's memory
     // call may run off the kernel lock); a thread ended in place backs nothing
-    let (w, saved) = sched.mm_restart()
-    if w == 0 {
-        return false
+    let pg = cr2 & !(PAGE - 1)
+    var waits: u64 = 0
+    while waits <= 64 {
+        let (w, saved) = sched.mm_restart()
+        if w == 0 { return false }
+        if waits < 64 {
+            let (pending, disk) = vm.fault_read(area(), paging.live(), pg, err)
+            if pending != 0 {
+                sched.mm_give(w, saved)
+                // A sibling may replace this mapping or end the caller in
+                // the gap. Retake from scratch, even on a refused wait.
+                if block.gap(disk) { waits += 1 } else { waits = 64 }
+                if sched.ended_here() { return false }
+                continue
+            }
+        }
+        let r = vm.fault_trap(area(), paging.live(), pg, err)
+        sched.mm_give(w, saved)
+        if r == vm.F_BUS { put_state(U_BUS, 1) }
+        return r == vm.F_OK
     }
-    let r = vm.fault_trap(area(), paging.live(), cr2 & !(PAGE - 1), err)
-    sched.mm_give(w, saved)
-    if r == vm.F_BUS {
-        put_state(U_BUS, 1)
-    }
-    r == vm.F_OK
+    false
 }
 
 /// px62: `mmap(addr, len, prot, flags, fd, off)`: anonymous memory, or
