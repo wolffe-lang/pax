@@ -118,6 +118,25 @@
 #   EXEC-WARM-READS-<boot>  disk reads over the second exec of /big: none (including the first instruction fetch).
 #   PAGECACHE-COHERENT-<boot>  a shared writer survives close and excludes exec. A fork sees mapped stores in pread,
 #             pwrite updates the parent's mapping, private COW stays private and truncation discards pages and tails.
+# The waits the first change left (pax#849): /proc/pax-cpus' `io-under` line counts the requests awaited under the
+# kernel lock by origin (a file's data, metadata reads, metadata writes, the journal's blocks, FLUSHes, raw device
+# I/O, anything else; and those to a USB disk), and the probe prints it after each `io` line. After the execs, each
+# klock boot runs phases (churn.c's `klock` says each), and a row gates each phase's window: no request awaited
+# holding the kernel lock but a metadata read (the other origins' differences 0), and at least one completed off it.
+# Two more boots: klockwt (ext2 mounted `sync`: write-through) and klockusb (ext2 on a USB disk behind QEMU's xHCI,
+# usb-storage, /dev/sda); both write 1 x 8 MiB and exec /small and /big twice each. klock3 and klock2 also have a blank second AHCI
+# disk, /dev/sdb.
+#   SYNC-UNDER-KLOCK-<boot>     fsync, fdatasync, syncfs and sync(2), each after more of a file's data (every boot).
+#             Red today: the data, the ordered metadata or the journal's commit, and the FLUSHes, all under the lock.
+#   META-UNDER-KLOCK-<boot>     128 directories of 2 files of 4 KiB made, one file of each unlinked (every boot).
+#             Red today: ext3's commits at a call's start; plain ext2's ordered writes inside the calls (a new
+#             directory block, an unlink's); write-through's every write.
+#   FLUSHER-UNDER-KLOCK-<boot>  12 s of the flusher's turns over dirty data and metadata (klock3, klock2, klockusb).
+#             Red today: the flusher's sync or commit under the lock.
+#   RAW-UNDER-KLOCK-<boot>      /dev/sdb written raw (64 KiB pieces and 1000 bytes across sectors) and read back,
+#             every piece equal (klock3, klock2). Red today: every raw request under the lock.
+#   IO-UNDER-KLOCK-klockwt and -klockusb: as above (at least 32 requests off the lock for 8 MiB). Red today:
+#             write-through writes each block under the lock; a USB disk's every request is.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -147,15 +166,31 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "mpx6-ext2-cache"
 EPOCH = 1700000000
 DIRS, FILES = 120, 100
-ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2")
+ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
-DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2")
+DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb")
 COPY_ROWS = ("copy", "tar", "copy3")
-KLOCK_ROWS = ("klock3", "klock2")  # pax#849: the kernel lock's disk waits
+KLOCK_ROWS = ("klock3", "klock2", "klockwt", "klockusb")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
 KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS = 32, 2, 2
 KLOCK_BIG = 17600000
 KLOCK_SMALL = KLOCK_BIG - 4020 * 4096
+# pax#849: each klock boot's file system, mount options, bus, MiB a round, rounds, execs and phases (churn.c's
+# `klock`); the raw phase writes the second AHCI disk, /dev/sdb, of KLOCK_RAW bytes.
+KLOCK_BOOTS = {
+    "klock3": ("ext3", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw"),
+    "klock2": ("ext2", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw"),
+    "klockwt": ("ext2", "sync", "ahci", 8, 1, KLOCK_EXECS, "sync,meta"),
+    "klockusb": ("ext2", "defaults", "usb", 8, 1, KLOCK_EXECS, "sync,meta,flusher"),
+}
+KLOCK_RAW = 64 << 20
+# pax#849: a window's phases (churn.c's lines) and the row that gates it: no request awaited under the kernel lock
+# but metadata reads (io-under's other origins' differences all 0), and at least one completed off it
+KLOCK_WINDOWS = (("sync", "sync0", "sync", "fsync, fdatasync, syncfs and sync(2), each after more data"),
+                 ("meta", "meta0", "meta", "128 directories of 2 files made, one of each unlinked"),
+                 ("flusher", "flusher0", "flusher", "12 s of the flusher's turns over dirty data and metadata"),
+                 ("raw", "raw0", "raw", "4 MiB and 1000 unaligned bytes written to /dev/sdb raw and read back"))
+UNDER = ("data", "meta-read", "meta-write", "journal", "flush", "raw", "other", "usb")
 KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
 KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
 COPY_N, COPY_DIRS = 6000, 600
@@ -392,7 +427,7 @@ class Suite:
             digests[name] = hashlib.sha256(path.read_bytes()).hexdigest()
         env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
         self.klock_disks = {}
-        for fs in sorted({"ext3" if r == "klock3" else "ext2" for r in self.rows if r in KLOCK_ROWS}):
+        for fs in sorted({KLOCK_BOOTS[r][0] for r in self.rows if r in KLOCK_ROWS}):
             disk = self.out / f"klock-{fs}.img"
             with disk.open("wb") as f:
                 f.truncate(KLOCK_DISK)
@@ -419,10 +454,11 @@ class Suite:
         if why:
             sys.exit(1)
 
-    def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults"):
+    def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults", usb=False,
+             raw=False):
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
-        dev = "sda" if ahci else "vda"  # pax#849: an AHCI disk is sd<letter>, as SATA's are
+        dev = "sda" if ahci or usb else "vda"  # pax#849: an AHCI or USB disk is sd<letter>, as SATA's are
         (work / "fstab").write_text(f"/dev/{dev} /mnt {fstype} {opts} 0 0\n")
         (work / "pax-run").write_text(run_line + "\n")
         archive = work / "initramfs.cpio"
@@ -439,6 +475,17 @@ class Suite:
         log = work / "serial.log"
         bus = (["--qemu", "-device", "--qemu", "ahci,id=ca", "--qemu", "-device", "--qemu", "ide-hd,bus=ca.0,drive=d0"]
                if ahci else ["--qemu", "-device", "--qemu", "virtio-blk-pci,drive=d0"])
+        if usb:
+            # pax#849: the disk behind QEMU's xHCI as a USB mass-storage device (Bulk-Only), sda
+            bus = ["--qemu", "-device", "--qemu", "qemu-xhci,id=xh", "--qemu", "-device", "--qemu",
+                   "usb-storage,bus=xh.0,drive=d0"]
+        if raw:
+            # pax#849: a blank second disk on the AHCI's second port, /dev/sdb, for the raw phase
+            blank = work / "raw.img"
+            with blank.open("wb") as f:
+                f.truncate(KLOCK_RAW)
+            bus += ["--qemu", "-drive", "--qemu", f"file={blank},if=none,id=d1,format=raw",
+                    "--qemu", "-device", "--qemu", "ide-hd,bus=ca.1,drive=d1"]
         r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
                             "--timeout", "900", "--qemu", "-m", "--qemu", "1G", "--elf", self.kernels[self.tier],
                             "--marker", "halt|PANIC .*",
@@ -526,27 +573,55 @@ class Suite:
         self.fsck(row, disk)
 
     def klock(self, row):
-        """pax#849: the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec."""
-        fs = "ext3" if row == "klock3" else "ext2"
-        opts = "defaults"
-        line = f"/bin/churn klock /mnt/w.bin {KLOCK_MIB} {KLOCK_ROUNDS} /mnt/small /mnt/big {KLOCK_EXECS}"
-        disk, text, rc = self.boot(row, line, self.klock_disks[fs], fs, ahci=True, opts=opts)
+        """pax#849: the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec, and each phase's
+        window (SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK)."""
+        fs, opts, bus, mib, rounds, execs, phases = KLOCK_BOOTS[row]
+        raw = "raw" in phases
+        line = f"/bin/churn klock /mnt/w.bin {mib} {rounds} /mnt/small /mnt/big {execs} {phases}" + (" /dev/sdb" if raw else "")
+        disk, text, rc = self.boot(row, line, self.klock_disks[fs], fs, ahci=bus == "ahci", opts=opts,
+                                   usb=bus == "usb", raw=raw)
         self.common(row, text, rc, "klock: end", "sda")
-        io = {}
+        io, under = {}, {}
         for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
                              r"exec-hold-max (\d+) exec-hold-last (\d+) exec-copy-last (\d+) disk0-reads (\d+)$", text, re.M):
             io[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
+        for m in re.finditer(r"^klock-under: (\S+) " + " ".join(f"{u} (\\d+)" for u in UNDER) + "$", text, re.M):
+            under[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
         wrote = re.search(r"^klock: wrote (\d+) x (\d+) MiB in (\d+) ms$", text, re.M)
+        # the fewest requests completed off the lock over the writes: KLOCK_OFF_MIN for 2 x 32 MiB, in proportion
+        off_min = KLOCK_OFF_MIN * mib * rounds // (KLOCK_MIB * KLOCK_ROUNDS)
         if "start" not in io or "write" not in io or not wrote:
             self.row(f"IO-UNDER-KLOCK-{row}", False, "no `klock: start`, `klock: write` or `klock: wrote` line from the probe")
         else:
             du, dd, do = (io["write"][k] - io["start"][k] for k in range(3))
-            ok = dd == 0 and do >= KLOCK_OFF_MIN
+            ok = dd == 0 and do >= off_min
             self.row(f"IO-UNDER-KLOCK-{row}", ok,
-                     f"over {wrote.group(1)} x {wrote.group(2)} MiB in 64 KiB writes ({fs}, {opts}, {wrote.group(3)} ms): "
-                     f"{dd} requests carrying a file's data awaited holding the kernel lock (want 0), {do} completed off "
-                     f"it (want >= {KLOCK_OFF_MIN}); {du} awaited under it in all (metadata and the journal included)")
-        for e in range(1, KLOCK_EXECS + 1):
+                     f"over {wrote.group(1)} x {wrote.group(2)} MiB in 64 KiB writes ({fs}, {opts}, {bus}, "
+                     f"{wrote.group(3)} ms): {dd} requests carrying a file's data awaited holding the kernel lock "
+                     f"(want 0), {do} completed off it (want >= {off_min}); {du} awaited under it in all"
+                     + self.origins(under, "start", "write"))
+        for name, a, b, what in KLOCK_WINDOWS:
+            if name not in phases:
+                continue
+            rn = f"{name.upper()}-UNDER-KLOCK-{row}"
+            if a not in io or b not in io or a not in under or b not in under:
+                self.row(rn, False, f"no `klock: {a}`, `klock: {b}` or their `klock-under:` lines from the probe")
+                continue
+            du, do = io[b][0] - io[a][0], io[b][2] - io[a][2]
+            dk = [under[b][k] - under[a][k] for k in range(len(UNDER))]
+            mread = dk[UNDER.index("meta-read")]
+            bad = du - mread
+            extra = ""
+            ok = bad == 0 and do >= 1
+            if name == "raw":
+                rw = re.search(r"^klock: raw wrote (\d+) bytes, read them back, (\d+) pieces differ$", text, re.M)
+                ok = ok and rw is not None and rw.group(2) == "0"
+                extra = f"; {rw.group(2)} pieces read back differ (want 0)" if rw else "; no `klock: raw wrote` line"
+            self.row(rn, ok,
+                     f"{what} ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata "
+                     f"reads (want 0), {mread} metadata reads, {do} completed off it (want >= 1)" + extra
+                     + self.origins(under, a, b))
+        for e in range(1, execs + 1):
             st = re.search(rf"^klock: exec {e} status 0 in (\d+) ms$", text, re.M)
             sm = re.search(rf"^klock: small {e} status 0 in (\d+) ms$", text, re.M)
             got, small = io.get(f"exec{e}"), io.get(f"small{e}")
@@ -565,6 +640,13 @@ class Suite:
         self.row(f"PAGECACHE-COHERENT-{row}", "klock: coherent fork cow truncate busy=1" in text,
                  "shared stores, private COW, truncate and exec refused with ETXTBSY while mapped for write")
         self.fsck(row, disk)
+
+    @staticmethod
+    def origins(under, a, b):
+        """pax#849: the io-under line's differences between phases a and b, each origin named."""
+        if a not in under or b not in under:
+            return "; no io-under lines"
+        return "; by origin: " + ", ".join(f"{u} {under[b][k] - under[a][k]}" for k, u in enumerate(UNDER))
 
     def guest(self, name, call, text):
         """C6: the probe's own read-back of the phase, before any reboot."""
