@@ -1,7 +1,8 @@
 //! klock — the one kernel lock (SMP stage 2): owned by a processor,
 //! recursive by depth.
 //!
-//! Two words in boot/sched.S's .bss, `pax_klock`: OWNER, the holding
+//! Words in boot/sched.S's .bss, `pax_klock` (pax#851: and the ticket
+//! words below, "fairness"): OWNER, the holding
 //! processor's index plus one (0 free), and DEPTH, how many times that
 //! processor has entered the kernel without leaving it. A processor takes
 //! the lock at every entry to the kernel but the NMI's (kernel/interrupts'
@@ -15,12 +16,53 @@
 //!
 //! It is the outermost lock: kernel/sync's eight words nest inside it,
 //! and nothing takes it while holding one of them. It is taken with
-//! interrupts off (every gate is an interrupt gate) by the same
-//! test-and-test-and-set as `sync.acquire`: spin on a relaxed load until
-//! the word reads 0, then `atomic_cas(0, me, Order.acquire,
-//! Order.relaxed)`; the release store hands every write of the holder's
-//! critical section to the next taker's exchange (wolf spec/03
-//! [conc.mm.atomic.order]). DEPTH is written by the owner alone.
+//! interrupts off (every gate is an interrupt gate). The claim is still
+//! `atomic_cas(0, me, Order.acquire, Order.relaxed)` on OWNER, and the
+//! release store of 0 hands every write of the holder's critical section
+//! to the next claim's exchange (wolf spec/03 [conc.mm.atomic.order]).
+//! DEPTH is written by the owner alone.
+//!
+//! **Fairness** (pax#851). Until pax#851 every waiter spun on OWNER and
+//! tried its exchange whenever OWNER read 0 (test-and-test-and-set), so
+//! whichever exchange landed first won, and one entry could lose any
+//! number of races in a row: px227 measured whole-machine stalls on the
+//! 860 behind exactly that. Now an entry draws a ticket (NEXT, a fetch-
+//! and-add) and claims only on its turn (SERVING equal to its ticket), so
+//! the lock passes in the order the tickets were drawn. A release moves
+//! the turn past the holder's ticket (TICKET, kept by the holder) and
+//! then stores 0 to OWNER. An entry never passed over is overtaken at
+//! most once by each other processor: every acquisition between its draw
+//! and its claim holds a lower ticket, and a processor holds one ticket
+//! at a time. So with N processors no entry waits for more than N - 1
+//! holds (tests/mpx6-smp's KLOCK-OVERTAKES). OWNER, DEPTH and TICKET
+//! share the first line; NEXT and SERVING sit in a second line of their
+//! own, which the waiters read, so the holder's DEPTH writes disturb no
+//! spinner.
+//! - **A turn nobody claims.** A waiter that sees the lock free on
+//!   another's turn, and that turn still unclaimed PASS_CYCLES later,
+//!   moves the turn on (`atomic_cas(SERVING, s, s + 1)`); the
+//!   passed-over processor, at its next look, sees the turn past its
+//!   ticket and draws a new one at the tail. A spinning processor claims
+//!   its turn within a few hundred nanoseconds, so on bare metal only an
+//!   SMI or an NMI that long passes one over. In a guest whose virtual
+//!   processors outnumber the host's (the hosted CI boots 16 on 4), a
+//!   plain ticket lock would hand the lock to a waiter the host is not
+//!   running and every processor would wait for the host to run it; here
+//!   that costs PASS_CYCLES at most. Mutual exclusion rests on OWNER's
+//!   exchange alone, so a pass-over racing a late claim is safe: one
+//!   exchange wins, and a release never moves the turn back.
+//! - **Interrupts off.** Every entry, a tick's included, still spins with
+//!   interrupts off; fairness bounds how long (the holds of the
+//!   processors ahead of it) but does not shorten a hold.
+//! - **Recursion.** A processor that holds the lock nests by DEPTH and
+//!   draws no ticket (a tick on a holder, a kernel thread's base depth).
+//! - **Nesting while waiting.** Nothing enters a waiting processor's
+//!   kernel but the NMI and the shootdown, which take no lock. A ring-0
+//!   fault inside the spin (a kernel bug) draws a second ticket; the
+//!   first one's turn then stands unclaimed and is passed over, and the
+//!   fault reaches its turn and panics by name, PASS_CYCLES later.
+//! - A give for a call (`give_for_call`) is a release; the retake draws a
+//!   fresh ticket, at the tail.
 //!
 //! Who calls what: `pax_interrupt` (kernel/interrupts) panics if a
 //! processor comes in from ring 3 already holding the lock (a hold
@@ -102,9 +144,10 @@
 //! means the window and nothing else, and every reader treats it as held.
 //!
 //! Written from wolf's spec/03 §1 [conc.mm.atomic], the Intel SDM vol.
-//! 3A §9.1.2 (a LOCK-prefixed CMPXCHG is atomic against every other
-//! processor) and §6.8.1 (IF), and vol. 2 (CMPXCHG, PAUSE). No Linux
-//! source; no other kernel's source.
+//! 3A §9.1.2 (a LOCK-prefixed CMPXCHG or XADD is atomic against every
+//! other processor) and §6.8.1 (IF), and vol. 2 (CMPXCHG, XADD, PAUSE,
+//! RDTSC); the ticket lock from its general description (a dispenser
+//! and a turn). No Linux source; no other kernel's source.
 
 use scratch
 use panic
@@ -114,9 +157,18 @@ use ipi
 use tlb
 
 extern "c" let pax_klock: *u64
+extern "c" fn pax_rdtsc() -> u64 // boot/fpu.S's RDTSC
 
 const OWNER: u64 = 0
 const DEPTH: u64 = 8
+const TICKET: u64 = 16 // pax#851: the holder's ticket, written by the holder alone once it has claimed the lock
+const NEXT: u64 = 64 // pax#851: the next ticket to hand out (the second line, which the waiters read)
+const SERVING: u64 = 72 // pax#851: the turn: the ticket whose holder may claim the lock now
+/// pax#851: how long a turn may stand free and unclaimed, as one waiter watches it, before that waiter passes it over:
+/// 200,000 TSC cycles (50 us at 4 GHz, 67 us at 3 GHz). A spinning processor claims its turn within a few hundred
+/// nanoseconds; one that has not in this long is not running (an SMI or an NMI on bare metal, a host that has not run
+/// its virtual processor in a guest).
+const PASS_CYCLES: u64 = 200000
 
 fn at(off: u64) -> *u64 {
     // # Safety: the address of boot/sched.S's two words; nothing is read.
@@ -135,6 +187,41 @@ fn depth() -> u64 {
 fn put_depth(d: u64) {
     // # Safety: as `depth`; the caller is the owner.
     unsafe { at(DEPTH).write_volatile(d) }
+}
+
+fn ticket() -> u64 {
+    // # Safety: TICKET is written by the owner alone; a volatile read.
+    unsafe { at(TICKET).read_volatile() }
+}
+
+fn put_ticket(t: u64) {
+    // # Safety: as `ticket`; the caller is the owner.
+    unsafe { at(TICKET).write_volatile(t) }
+}
+
+/// pax#851: a ticket drawn from the dispenser (its value before the draw).
+fn draw() -> u64 {
+    // # Safety: NEXT, 8-aligned in `pax_klock`'s second line; every access to it is atomic.
+    unsafe { at(NEXT).atomic_add(1, Order.relaxed) }
+}
+
+/// pax#851: the lock given back by its holder: the turn moved past the holder's ticket (to the next ticket, unless a
+/// pass-over moved it further already: it never moves back), then OWNER's release store of 0, which hands every write
+/// of the holder's critical section to the next claim's exchange.
+fn release() {
+    let t = ticket()
+    let sv = at(SERVING)
+    // # Safety: SERVING, 8-aligned in `pax_klock`'s second line; every access to it is atomic.
+    var cur = unsafe { sv.atomic_load(Order.relaxed) }
+    var moved = false
+    while !moved && cur <= t {
+        // # Safety: as above.
+        let (old, ok) = unsafe { sv.atomic_cas(cur, t + 1, Order.release, Order.relaxed) }
+        moved = ok
+        cur = old
+    }
+    // # Safety: the holder's release store; as `owner`.
+    unsafe { at(OWNER).atomic_store(0, Order.release) }
 }
 
 /// The processor that holds the lock, plus one; 0 when it is free (a
@@ -174,14 +261,48 @@ pub fn enter() -> bool {
         put_depth(depth() + 1)
         return false
     }
+    // pax#851: a ticket, then a wait for its turn; the claim is OWNER's
+    // exchange, as before, made only on this entry's own turn (the header's
+    // "fairness")
+    let sv = at(SERVING)
+    var t = draw()
+    var passes: u64 = 0
+    var turn: u64 = 0 // a turn this entry has watched stand free and unclaimed, plus one (0: none)
+    var since: u64 = 0
     var held = false
     while !held {
+        // # Safety: SERVING, as `release`.
+        let s = unsafe { sv.atomic_load(Order.acquire) }
         // # Safety: as `owner`.
-        let seen = unsafe { p.atomic_load(Order.relaxed) }
-        if seen == 0 {
-            // # Safety: as `owner`.
-            let (old, ok) = unsafe { p.atomic_cas(0, m, Order.acquire, Order.relaxed) }
-            held = ok && old == 0
+        let o = unsafe { p.atomic_load(Order.relaxed) }
+        if s == t {
+            if o == 0 {
+                // # Safety: as `owner`.
+                let (old, ok) = unsafe { p.atomic_cas(0, m, Order.acquire, Order.relaxed) }
+                held = ok && old == 0
+            }
+        } else if s > t {
+            // passed over (this processor left its turn unclaimed past
+            // PASS_CYCLES): a new ticket, at the queue's tail
+            t = draw()
+            passes += 1
+            turn = 0
+        } else if o == 0 {
+            // the lock free on another's turn, not yet claimed: watched,
+            // and passed over once it has stood so PASS_CYCLES
+            // # Safety: boot/fpu.S's RDTSC.
+            let now = unsafe { pax_rdtsc() }
+            if turn != s + 1 || now < since {
+                turn = s + 1
+                since = now
+            } else if now - since > PASS_CYCLES {
+                // # Safety: SERVING, as `release`; a pass-over races only
+                // another waiter's for the same turn, and one wins.
+                let (_old, _ok) = unsafe { sv.atomic_cas(s, s + 1, Order.relaxed, Order.relaxed) }
+                turn = 0
+            }
+        } else {
+            turn = 0
         }
         if !held {
             // px166: the holder may be waiting for this processor's
@@ -190,6 +311,7 @@ pub fn enter() -> bool {
             sync.relax()
         }
     }
+    put_ticket(t)
     put_depth(1)
     true
 }
@@ -237,8 +359,7 @@ export fn pax_klock_resumed(v: u64) {
         return
     }
     if held_here() && depth() == 0 {
-        // # Safety: the holder's release store; as `owner`.
-        unsafe { at(OWNER).atomic_store(0, Order.release) }
+        release() // pax#851: the turn moved on, then OWNER's release store
     }
 }
 
@@ -249,8 +370,7 @@ pub fn leave() {
         panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
     }
     put_depth(0)
-    // # Safety: the holder's release store; as `owner`.
-    unsafe { at(OWNER).atomic_store(0, Order.release) }
+    release() // pax#851: the turn moved on, then OWNER's release store
 }
 
 /// px166 (stage 3a, unit 2): a memory call's way off the lock (kernel/user's
@@ -266,8 +386,7 @@ pub fn give_for_call() {
     }
     put_depth(0)
     scratch.put_word(scratch.KGIVES, scratch.word(scratch.KGIVES) + 1) // pax#849: `given`
-    // # Safety: the holder's release store; as `owner`.
-    unsafe { at(OWNER).atomic_store(0, Order.release) }
+    release() // pax#851: the turn moved on, then OWNER's release store
 }
 
 /// pax#849: this processor's `give_for_call`s since the boot: a call
@@ -307,8 +426,7 @@ pub fn halt_given_back() -> never {
     // one can only spin for it, interrupts off.
     if held_here() && ipi.others() == 0 {
         put_depth(0)
-        // # Safety: the holder's release store; as `owner`.
-        unsafe { at(OWNER).atomic_store(0, Order.release) }
+        release() // pax#851: the turn moved on, so the others' tickets are served
     }
     panic.halt()
 }
