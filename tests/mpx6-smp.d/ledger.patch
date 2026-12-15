@@ -202,7 +202,24 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
  use tlb
 
  extern "c" let pax_klock: *u64
-@@ -236,6 +237,7 @@
+@@ -174,6 +175,8 @@
+         return false
+     }
+     var held = false
++    // pax#851 (the test build alone): the acquisitions counted at this entry's first look (KLOCK-OVERTAKES)
++    let a0 = testwords.ledger_look()
+     while !held {
+         // # Safety: as `owner`.
+         let seen = unsafe { p.atomic_load(Order.relaxed) }
+@@ -190,6 +193,7 @@
+         }
+     }
+     put_depth(1)
++    testwords.ledger_overtaken(a0, 0) // pax#851 (the test build alone): the acquisitions others made meanwhile
+     true
+ }
+
+@@ -236,6 +240,7 @@
          return
      }
      if held_here() && depth() == 0 {
@@ -210,7 +227,7 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
          // # Safety: the holder's release store; as `owner`.
          unsafe { at(OWNER).atomic_store(0, Order.release) }
      }
-@@ -248,6 +250,7 @@
+@@ -248,6 +253,7 @@
          panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
      }
      put_depth(0)

@@ -142,6 +142,16 @@ var flipped: bool = false // the flip made
 var stoplate: u64 = 0 // pax#616: pax.stoplate's MS (0: none)
 var late_pid: u64 = 0 // the process of the last stop kernel/sched decided, and its TSC then
 var late_tsc: u64 = 0
+// pax#851 (KLOCK-OVERTAKES): the kernel lock's fresh acquisitions since the ledger's pages, counted by each holder as it
+// takes the lock (kernel/klock's `enter`, the test build's hooks), and over the entries that waited: the most
+// acquisitions others made between one entry's first look and its own (`ov_max`, the entries a fair lock never passed
+// over), how many entries were passed over at least once and the most for such an entry from its first look
+// (`ov_pmax`). Every write is the lock holder's; the look reads `ov_acq` without the lock (a count that only grows).
+var ov_acq: u64 = 0
+var ov_max: u64 = 0
+var ov_passed: u64 = 0
+var ov_pmax: u64 = 0
+const NO_LOOK: u64 = 0xffffffffffffffff
 
 pub fn start() {
     if boot_info.cmdline_has("pax.nopoweroff") {
@@ -649,6 +659,44 @@ pub fn ledger_now() -> u64 {
         cput(c, C_SEEN, seen)
     }
     tsc()
+}
+
+/// pax#851: kernel/klock's `enter`, at an entry's first look (before the spin; with tickets, after the first draw):
+/// the fresh acquisitions counted so far (NO_LOOK until the ledger has its pages).
+pub fn ledger_look() -> u64 {
+    if dir() == 0 {
+        return NO_LOOK
+    }
+    // # Safety: a count only the lock's holder writes and that only grows, read without the lock.
+    unsafe { ov_acq }
+}
+
+/// pax#851: kernel/klock's `enter`, holding the lock it has just taken fresh: the acquisitions others made since this
+/// entry's look `a0` (`ledger_look`), the most kept apart for the entries never passed over (`passes` 0) and those
+/// passed over, then this acquisition counted. Under the lock.
+pub fn ledger_overtaken(a0: u64, passes: u64) {
+    if dir() == 0 || a0 == NO_LOOK {
+        return
+    }
+    // # Safety: written under the kernel lock alone, which this processor holds.
+    let n = unsafe { ov_acq }
+    let o = if n > a0 { n - a0 } else { 0 }
+    // # Safety: as above.
+    let most = if passes == 0 { unsafe { ov_max } } else { unsafe { ov_pmax } }
+    if passes != 0 {
+        // # Safety: as above.
+        unsafe { ov_passed += 1 }
+    }
+    if o > most && passes == 0 {
+        // # Safety: as above.
+        unsafe { ov_max = o }
+    }
+    if o > most && passes != 0 {
+        // # Safety: as above.
+        unsafe { ov_pmax = o }
+    }
+    // # Safety: as above.
+    unsafe { ov_acq = n + 1 }
 }
 
 /// px166 (stage 3a, unit 1): lockled's directory page and its pages from kernel/frames, zeroed, handed to lockled with
@@ -1248,6 +1296,14 @@ pub fn ledger_text(base: u64) -> u64 {
     // stage 3a, unit 2 (pax#572): the keys' longest holds, the processors' longest waits and each word's longest wait
     // count since the previous read (set back below, once the text is made); the processors' longest holds since boot
     n = put_b(base, put_s(base, n, "longest since-read"), 10)
+    // pax#851: the overtakes (KLOCK-OVERTAKES), since the ledger's pages
+    // # Safety: written under the kernel lock alone, which the reader holds.
+    let (om, op, opm, oa) = unsafe { (ov_max, ov_passed, ov_pmax, ov_acq) }
+    n = put_dec(base, put_s(base, n, "klock-overtakes max "), om)
+    n = put_dec(base, put_s(base, n, " passed "), op)
+    n = put_dec(base, put_s(base, n, " passed-max "), opm)
+    n = put_dec(base, put_s(base, n, " takes "), oa)
+    n = put_b(base, n, 10)
     var c: u64 = 0
     while c < ipi.count() && c < MAXCPU && n < PAGE - 200 {
         n = put_dec(base, put_s(base, n, "cpu "), c)

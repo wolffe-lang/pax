@@ -2024,10 +2024,29 @@ def copy_lines(c):
     return t
 
 
+# pax#851 (KLOCK-OVERTAKES): after the copy convoy, reads 13 and 14 around a getppid thread a processor, each with the
+# test build's `klock-overtakes` line (since the boot), then the step's line. `mx` None: n - 1 (a fair lock's bound);
+# `cut` ('line', 'reads', 'old': reads without the overtakes line).
+def overtake_lines(n, o):
+    d = dict(mx=None, passed=0, pmax=0, takes=900000, calls=400000, running=n, threads=n, cut=())
+    d.update(o or {})
+    mx = n - 1 if d['mx'] is None else d['mx']
+
+    def read(k, m, p, q, t):
+        line = '' if 'old' in d['cut'] else f'klock-overtakes max {m} passed {p} passed-max {q} takes {t}\n'
+        return f'SMP-MEM klock {k} begin\nklock-ledger tsc {k * 1000000}\n{line}SMP-MEM klock {k} end\n'
+    t = '' if 'reads' in d['cut'] else read(13, min(mx, 3), 0, 0, 500000)
+    if 'line' not in d['cut']:
+        t += f'SMP-MEM overtakes threads {d["threads"]} calls {d["calls"]} running {d["running"]}\n'
+    if 'reads' not in d['cut']:
+        t += read(14, mx, d['passed'], d['pmax'], d['takes'])
+    return t
+
+
 def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=0, brk=None, tlb=None, convoy=True,
              stop=True, bad='', klw=(60000, 60000), slow=None, window=False, busy=None, slowcall=True, keys2=None,
              vfork=None, audit=None, forced=False, mm=None, cv=None, cvklw=89100000, mmspin=(0.0, 0.0), mmoff=None,
-             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None):
+             guards=None, pty=None, batch=None, restart=None, stackonce=None, copy=None, overtakes=None):
     # stage 3a, unit 2: `forced`, the plants' forcing words on the command line (their testwords lines); `mm` =
     # (longwait cycles, who), the mm word among the churn's lock lines with its longest wait and that wait's calls;
     # `cv` = (mmap us, brk us), the convoy's figures; `cvklw`, the convoy window's longest kernel lock wait (cycles)
@@ -2097,6 +2116,8 @@ def mem_text(n, before=400000, after=None, corrupt=0, failed=0, missing=0, left=
         t += copy_lines(copy)
         if copy and copy.get('fault'):
             return t
+    if overtakes is not False:  # pax#851: a getppid thread a processor, after the copy convoy
+        t += overtake_lines(n, overtakes)
     if guards is not False:  # amendment 12: the entry's wait as its space passes (vforkwait) and as its area moves
         t += guard_lines(guards, forced)
     # stage 3a.3: the shared retry's step, after the guards (a fault in their step ends the boot before it)
@@ -2624,9 +2645,37 @@ for name, change, why in (
          why=r'^FAIL MM-SPIN-UNDER-KLOCK smp=16 memory: .*' + why)
 case('memory at 16: one look apart is enough: green', mem_text(16, copy=dict(a=('3', '-'), b=('0', '0'))), M16,
      MEM | SPIN, set())
-case('memory at 16: a fault in the copy convoy: MM-SPIN-UNDER-KLOCK red by it',
-     mem_text(16, copy=dict(fault=PF)), M16, MEM - {'MEM-END'}, SPIN | GUARDS | RESTART | {'MEM-END'},
+case('memory at 16: a fault in the copy convoy: MM-SPIN-UNDER-KLOCK red by it (and every step after it)',
+     mem_text(16, copy=dict(fault=PF)), M16, MEM - {'MEM-END'}, SPIN | {'KLOCK-OVERTAKES'} | GUARDS | RESTART | {'MEM-END'},
      why=r'^FAIL MM-SPIN-UNDER-KLOCK smp=16 memory: the kernel panicked: PANIC page fault: ')
+# pax#851, KLOCK-OVERTAKES: a getppid thread a processor; the test build's largest count of acquisitions others made
+# while one entry waited for the kernel lock (since the boot) against a fair lock's bound, N - 1; entries a fair lock
+# passed over (their processor gone past the hand-off's bound) counted apart and printed. Judged at 16, printed at 2
+# and 4; red when not forced.
+OVT = {'KLOCK-OVERTAKES'}
+case('memory at 16: 15 acquisitions at most passed one entry: KLOCK-OVERTAKES green', mem_text(16), M16, MEM | OVT,
+     set(), says=r'^PASS KLOCK-OVERTAKES smp=16 memory: the most acquisitions others made while one entry waited for the '
+                 r'kernel lock: 15 \(since the boot; a fair lock\'s bound at 16 is 15\)')
+case('memory at 16: trunk\'s shape, 412 acquisitions passed one entry: red', mem_text(16, overtakes=dict(mx=412)), M16,
+     MEM, OVT, why=r'^FAIL KLOCK-OVERTAKES smp=16 memory: 412 acquisitions passed one waiting entry, 15 at most')
+case('memory at 16: one past the bound: red', mem_text(16, overtakes=dict(mx=16)), M16, MEM, OVT,
+     why=r'16 acquisitions passed one waiting entry, 15 at most')
+case('memory at 16: passed-over entries printed apart, the rest bounded: green',
+     mem_text(16, overtakes=dict(passed=37, pmax=88)), M16, MEM | OVT, set(),
+     says=r'^PASS KLOCK-OVERTAKES .*; 37 entries passed over \(their most 88\)')
+case('memory at 2: over the bound, printed, not judged', mem_text(2, overtakes=dict(mx=7)), MM2, MEM | OVT, set(),
+     says=r'^PASS KLOCK-OVERTAKES smp=2 memory: .*\(7 acquisitions passed one waiting entry, 1 at most; printed: '
+          r'judged at 16\)$')
+case('memory at 4: within the bound, printed', mem_text(4), M4, MEM | OVT, set(),
+     says=r'^PASS KLOCK-OVERTAKES smp=4 memory: .*\(printed: judged at 16\)$')
+for name, change, why in (
+        ('3 of 16 threads seen running', dict(running=3), r'not forced: 3 of 16 threads seen running, 8 at least wanted'),
+        ('no getppid call', dict(calls=0), r'not forced: no getppid call made'),
+        ('no step line', dict(cut=('line',)), r'no `SMP-MEM overtakes` line'),
+        ('no reads', dict(cut=('reads',)), r'no `klock-overtakes` line in the read after the step'),
+        ('a kernel before the counter', dict(cut=('old',)), r'no `klock-overtakes` line in the read after the step')):
+    case(f'memory at 16: {name}: KLOCK-OVERTAKES red', mem_text(16, overtakes=change), M16, MEM, OVT,
+         why=r'^FAIL KLOCK-OVERTAKES smp=16 memory: .*' + why)
 # #589's pty runs (MEM-PTY-RUNS): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
 # space's mm word a run. The probe's cases, each `ok` or WRONG with what it found: OQ's, IQ's and the slave's ring's runs
 # across their frames' edges and their ends; a buffer one of whose pages is PROT_NONE refused whole (-EFAULT, nothing
