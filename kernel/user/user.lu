@@ -656,7 +656,9 @@ fn held_for_continuation(f: u64) {
 /// on `h` (klock's `leave_at_resume`), off this stack. Called last by
 /// `pax_interrupt` and by the two continuations below.
 pub fn hand_back(h: u64) -> u64 {
-    if !continues(h) && (from_user(h) || sched.idle_now()) {
+    // px229 (pax#849): a frame of a thread waiting for a disk off the lock
+    // (kernel/block's `gap`) gives it back as the idle loop's does.
+    if !continues(h) && (from_user(h) || sched.idle_now() || sched.offlock()) {
         sched.share()
         sched.ambient_park()
         klock.leave_at_resume()
