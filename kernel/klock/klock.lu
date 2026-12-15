@@ -34,7 +34,10 @@
 //! most once by each other processor: every acquisition between its draw
 //! and its claim holds a lower ticket, and a processor holds one ticket
 //! at a time. So with N processors no entry waits for more than N - 1
-//! holds (tests/mpx6-smp's KLOCK-OVERTAKES). OWNER, DEPTH and TICKET
+//! holds (tests/mpx6-smp's KLOCK-OVERTAKES). A claim made after its turn
+//! was passed over counts as passed over. OVERS counts the pass-overs,
+//! and every entry passed over follows one (the row holds the two
+//! counts to that). OWNER, DEPTH and TICKET
 //! share the first line; NEXT and SERVING sit in a second line of their
 //! own, which the waiters read, so the holder's DEPTH writes disturb no
 //! spinner.
@@ -163,6 +166,7 @@ const DEPTH: u64 = 8
 const TICKET: u64 = 16 // pax#851: the holder's ticket, written by the holder alone once it has claimed the lock
 const NEXT: u64 = 64 // pax#851: the next ticket to hand out (the second line, which the waiters read)
 const SERVING: u64 = 72 // pax#851: the turn: the ticket whose holder may claim the lock now
+const OVERS: u64 = 80 // pax#851: the turns passed over since the boot (a count only, never a decision)
 /// pax#851: how long a turn may stand free and unclaimed, as one waiter watches it, before that waiter passes it over:
 /// 200,000 TSC cycles (50 us at 4 GHz, 67 us at 3 GHz). A spinning processor claims its turn within a few hundred
 /// nanoseconds; one that has not in this long is not running (an SMI or an NMI on bare metal, a host that has not run
@@ -231,6 +235,12 @@ pub fn owner() -> u64 {
     unsafe { at(OWNER).atomic_load(Order.relaxed) }
 }
 
+/// pax#851: the turns passed over since the boot (a relaxed read: a report).
+pub fn passovers() -> u64 {
+    // # Safety: OVERS, 8-aligned in `pax_klock`'s second line; every access to it is atomic.
+    unsafe { at(OVERS).atomic_load(Order.relaxed) }
+}
+
 /// Whether this processor holds the lock.
 pub fn held_here() -> bool {
     owner() == me()
@@ -279,6 +289,18 @@ pub fn enter() -> bool {
                 // # Safety: as `owner`.
                 let (old, ok) = unsafe { p.atomic_cas(0, m, Order.acquire, Order.relaxed) }
                 held = ok && old == 0
+                if held {
+                    // a claim made late: this processor read its turn,
+                    // then stopped past PASS_CYCLES, and the turn was
+                    // passed over meanwhile. The claim stands (OWNER's
+                    // exchange is the lock), but the entry is counted as
+                    // passed over: others were served in its turn.
+                    // # Safety: SERVING, as `release`.
+                    let after = unsafe { sv.atomic_load(Order.relaxed) }
+                    if after != t {
+                        passes += 1
+                    }
+                }
             }
         } else if s > t {
             // passed over (this processor left its turn unclaimed past
@@ -297,7 +319,11 @@ pub fn enter() -> bool {
             } else if now - since > PASS_CYCLES {
                 // # Safety: SERVING, as `release`; a pass-over races only
                 // another waiter's for the same turn, and one wins.
-                let (_old, _ok) = unsafe { sv.atomic_cas(s, s + 1, Order.relaxed, Order.relaxed) }
+                let (_old, ok) = unsafe { sv.atomic_cas(s, s + 1, Order.relaxed, Order.relaxed) }
+                if ok {
+                    // # Safety: OVERS, as `release`'s SERVING (its own word in the second line).
+                    let _n = unsafe { at(OVERS).atomic_add(1, Order.relaxed) }
+                }
                 turn = 0
             }
         } else {
