@@ -5,7 +5,8 @@
 # lock, and /proc/pax-klock), beside tests/mpx6-smp.d/testwords.lu in kernel/testwords' place. Two rows:
 #   LEDGER-PATCH      the patch touches kernel/interrupts, kernel/klock, kernel/procfs, (stage 3a's first unit)
 #                     kernel/sync and (its second) kernel/user, kernel/tlb, kernel/sched, kernel/paging, kernel/heap,
-#                     kernel/frames and kernel/vm alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
+#                     kernel/frames and kernel/vm, and (px229, pax#849) kernel/block, whose waits for a disk give the
+#                     lock back as a memory call's do, alone; every line it adds is one of the ledger's forms (a comment, `use testwords`, a
 #                     `testwords.ledger_*` call, /proc/pax-klock's entry; `use lockled`, `let t0 = lockled.now()`,
 #                     `lockled.took(lock, t0)`, `lockled.gave(lock)`; stage 3a's second unit: `var spun: u64 = 0`,
 #                     `spun += 1`, `lockled.took(lock, t0, spun)`, `use clock`, `testwords.ledger_clock(t2,
@@ -31,7 +32,7 @@
 #   ledger-patch.py --selftest  each row red and green on synthetic trees
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-FILES = ('kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
+FILES = ('kernel/block/block.lu', 'kernel/execctx/execctx.lu', 'kernel/frames/frames.lu', 'kernel/heap/heap.lu', 'kernel/interrupts/interrupts.lu', 'kernel/klock/klock.lu',
          'kernel/paging/paging.lu', 'kernel/process/process.lu', 'kernel/procfs/procfs.lu', 'kernel/sched/sched.lu', 'kernel/sync/sync.lu',
          'kernel/tlb/tlb.lu', 'kernel/user/user.lu', 'kernel/vm/vm.lu')
 FORMS = [
@@ -302,6 +303,11 @@ HOOKED = {
 
 BASE['kernel/execctx/execctx.lu'] = 'use tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    check(ctx)\n}\n'
 HOOKED['kernel/execctx/execctx.lu'] = 'use lockled\nuse tlb\n\npub fn hold(ctx: u64) -> u64 {\n    let saved = tlb.lock(ctx)\n    lockled.build_for(ctx, rd(ctx, ROOT))\n    saved\n}\n\npub fn require_word(ctx: u64) {\n    live(ctx)\n    lockled.at_build(ctx, rd(ctx, ROOT))\n    check(ctx)\n}\n'
+
+
+# px229 (pax#849): kernel/block's wait for a disk gives the lock back and takes it again, hooked as build_exec's is
+BASE['kernel/block/block.lu'] = 'use sync\n\npub fn gap(disk: u64) -> bool {\n    klock.give_for_call()\n    spin(disk)\n    klock.take_after_call()\n    sched.ambient_resume()\n    true\n}\n'
+HOOKED['kernel/block/block.lu'] = 'use sync\nuse testwords\n\npub fn gap(disk: u64) -> bool {\n    testwords.ledger_gave_call()\n    klock.give_for_call()\n    spin(disk)\n    let t0 = testwords.ledger_now()\n    klock.take_after_call()\n    testwords.ledger_retook(t0)\n    sched.ambient_resume()\n    true\n}\n'
 
 
 BASE['kernel/process/process.lu'] = 'use testwords\n\nfn build_exec() {\n    klock.give_for_call()\n    memory()\n    klock.take_after_call()\n    sched.ambient_resume()\n}\n'
