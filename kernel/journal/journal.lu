@@ -58,6 +58,21 @@
 //! A full journal can never be met: the checkpoint keeps room for the
 //! largest transaction the cache can hold (NB buffers; RESERVE).
 //!
+//! **Off the kernel lock (pax#849).** A commit is appended to the disk's
+//! chain (kernel/block's FIFO of copies, FLUSHes and MARKs) in the order
+//! above, each block's bytes copied as the transaction closes, and the
+//! checkpoint, when due, after it in the same run (`commit_start`): nothing
+//! is waited for in the middle of a call. The closed transaction is the
+//! committing one (its blocks B_JCOM: pinned, never home) beside a new
+//! running one, which takes changes at once; one commit is in flight at a
+//! time, and `finish` applies it when its MARK is reached (its blocks
+//! committed, the log emptied when it checkpointed). Allocation honours, for
+//! each group freed in, the last committed bitmap and the closed one
+//! (`guards_close`, `guards_done`). A call that needs the commit on the disk
+//! waits for its MARK off the lock (fsync, sync: kernel/tree's `sync_p1`;
+//! a call's start: `boundary`) or under it (`commit`: close, remount,
+//! W1's admission).
+//!
 //! **Revocation.** A block logged since the last checkpoint, freed by the
 //! running transaction (and so free to become a file's data, which is
 //! not journalled), gets a revocation record in it, so no replay writes
@@ -210,6 +225,24 @@ const J_FR_LIST: u64 = 29 // 2 frames
 const J_FR_REV: u64 = 31 // 4 frames
 const J_FR_SET: u64 = 35 // 8 frames
 const J_FR_CGROUPS: u64 = 43 // snapshot hash keys: group + 1, or 0 when empty
+// pax#849: the transaction being committed while the next runs (`commit_start`, `finish`): its list (2 frames,
+// swapped with J_FR_LIST at its close), whether one is in the disk's chain, its MARK's ticket, its list's slots, its
+// sequence, revocations, whether its run checkpoints, its time; and two frames of the guard slots: each slot's pending
+// copy (the bitmap as the closed transaction left it, a frame address as J_FR_COPIES'), and each slot's bitmap block
+// + 1 with G_RUN (the running transaction freed there) and G_PEND (its pending copy is taken).
+const J_FR_CLIST: u64 = 44
+const J_CSTATE: u64 = 46
+const J_CTICKET: u64 = 47
+const J_CN: u64 = 59
+const J_CSEQ: u64 = 61
+const J_CNREV: u64 = 62
+const J_CCKPT: u64 = 63
+const J_CNOW: u64 = 64
+const J_FR_CPEND: u64 = 66
+const J_FR_CBM: u64 = 123
+const G_RUN: u64 = 0x4000000000000000
+const G_PEND: u64 = 0x2000000000000000
+const G_BLK: u64 = 0xffffffffffff
 // The books.
 const J_COMMITS: u64 = 48
 const J_LOGGED: u64 = 49 // blocks logged
@@ -363,9 +396,10 @@ fn frame_at(v: u64, w: u64) -> u64 {
 fn frames_ready(v: u64) -> bool {
     var ok = frame_at(v, J_FR_SB) != 0 && frame_at(v, J_FR_SCR) != 0 && frame_at(v, J_FR_ESC) != 0
     ok = ok && frame_at(v, J_FR_RUNS) != 0 && frame_at(v, J_FR_COPIES) != 0 && frame_at(v, J_FR_CGROUPS) != 0
+    ok = ok && frame_at(v, J_FR_CPEND) != 0 && frame_at(v, J_FR_CBM) != 0 // pax#849
     var k: u64 = 0
     while k < 2 {
-        ok = ok && frame_at(v, J_FR_LIST + k) != 0
+        ok = ok && frame_at(v, J_FR_LIST + k) != 0 && frame_at(v, J_FR_CLIST + k) != 0
         k += 1
     }
     k = 0
@@ -398,7 +432,9 @@ pub fn reset(v: u64) {
     rp_map_done(v)
     var w: u64 = 0
     while w < JW {
-        if w < J_FR_SB || (w >= J_FR_SET + SETF && w != J_FR_CGROUPS && w != J_FR_XPLAN && w != J_XGEN && !(w >= J_RP2_TX && w <= J_RP2_BAD)) {
+        let kept = w == J_FR_CGROUPS || w == J_FR_XPLAN || w == J_XGEN || w == J_FR_CLIST || w == J_FR_CLIST + 1 ||
+            w == J_FR_CPEND || w == J_FR_CBM // pax#849: frames kept, as the others
+        if w < J_FR_SB || (w >= J_FR_SET + SETF && !kept && !(w >= J_RP2_TX && w <= J_RP2_BAD)) {
             put_jw(v, w, 0)
         }
         w += 1
@@ -963,6 +999,7 @@ pub fn begin(v: u64) {
     put_jw(v, J_NLIST, 0)
     put_jw(v, J_NREV, 0)
     put_jw(v, J_FULL, 0)
+    put_jw(v, J_CSTATE, 0) // pax#849
     set_clear(v)
     unguard(v)
     put_jw(v, J_ACTIVE, 1)
@@ -1109,10 +1146,11 @@ fn group_slot(v: u64, g: u64) -> u64 {
     COPIES
 }
 
-/// Group `g`'s block bitmap before this transaction's first free. Any
+/// Group `g`'s block bitmap before this transaction's first free (`bm`, its
+/// buffer's address; pax#849: `bmblk`, its block). Any
 /// group number fits; bounded table or frame exhaustion aborts before a
 /// block is made free, never silently drops the reuse guard.
-pub fn protect(v: u64, g: u64, bm: u64) -> bool {
+pub fn protect(v: u64, g: u64, bm: u64, bmblk: u64) -> bool {
     if failed(v) { return false }
     let i = group_slot(v, g)
     if i == COPIES {
@@ -1120,7 +1158,10 @@ pub fn protect(v: u64, g: u64, bm: u64) -> bool {
         return false
     }
     let key = jw(v, J_FR_CGROUPS) + hh() + i * 8
-    if rd(key) == g + 1 { return true }
+    if rd(key) == g + 1 {
+        wr(cbm_slot(v, i), rd(cbm_slot(v, i)) | G_RUN) // pax#849: the running transaction frees there too
+        return true
+    }
     let slot = jw(v, J_FR_COPIES) + hh() + i * 8
     var f = rd(slot)
     if f == 0 {
@@ -1133,7 +1174,78 @@ pub fn protect(v: u64, g: u64, bm: u64) -> bool {
     }
     copy_bytes(f + hh(), bm, jw(v, J_BS))
     wr(key, g + 1)
+    wr(cbm_slot(v, i), ((bmblk + 1) & G_BLK) | G_RUN) // pax#849
     true
+}
+
+/// pax#849: guard slot `i`'s bitmap block + 1 and its marks (G_RUN, G_PEND).
+fn cbm_slot(v: u64, i: u64) -> u64 {
+    jw(v, J_FR_CBM) + hh() + i * 8
+}
+
+/// pax#849: the guards at a commit's close. Allocation must avoid every block
+/// used in the last committed state or in the one closing now, while the next
+/// transaction runs: each slot's kept bitmap takes in the live one (its bits
+/// or'ed in), and the live one is copied as the slot's pending copy (what
+/// the closed transaction commits); no slot is the running transaction's yet.
+fn guards_close(v: u64) {
+    let keys = jw(v, J_FR_CGROUPS) + hh()
+    let dev = jw(v, J_DEV)
+    let bs = jw(v, J_BS)
+    var i: u64 = 0
+    while i < COPIES {
+        if rd(keys + i * 8) != 0 {
+            let m = rd(cbm_slot(v, i))
+            var pend: u64 = 0
+            let pa = if m & G_BLK == 0 { 0 } else { block.buffer_pa(dev, (m & G_BLK) - 1, bs) }
+            let kept = rd(jw(v, J_FR_COPIES) + hh() + i * 8)
+            if pa != 0 && kept != 0 {
+                var o: u64 = 0
+                while o < bs {
+                    wr(kept + hh() + o, rd(kept + hh() + o) | rd(pa + hh() + o))
+                    o += 8
+                }
+                let ps = jw(v, J_FR_CPEND) + hh() + i * 8
+                var pf = rd(ps)
+                if pf == 0 {
+                    pf = zeroed()
+                    wr(ps, pf)
+                }
+                if pf != 0 {
+                    copy_bytes(pf + hh(), pa + hh(), bs)
+                    pend = G_PEND
+                }
+            }
+            wr(cbm_slot(v, i), (m & G_BLK) | pend)
+        }
+        i += 1
+    }
+}
+
+/// pax#849: the guards once the closed transaction is committed: a slot the
+/// running transaction never freed in is dropped; one it did keeps only what
+/// the committed state uses (its pending copy) beside the live bitmap.
+fn guards_done(v: u64) {
+    let keys = jw(v, J_FR_CGROUPS) + hh()
+    let bs = jw(v, J_BS)
+    var i: u64 = 0
+    while i < COPIES {
+        if rd(keys + i * 8) != 0 {
+            let m = rd(cbm_slot(v, i))
+            if m & G_RUN == 0 {
+                wr(keys + i * 8, 0)
+                wr(cbm_slot(v, i), 0)
+            } else if m & G_PEND != 0 {
+                let kept = rd(jw(v, J_FR_COPIES) + hh() + i * 8)
+                let pf = rd(jw(v, J_FR_CPEND) + hh() + i * 8)
+                if kept != 0 && pf != 0 {
+                    copy_bytes(kept + hh(), pf + hh(), bs)
+                }
+                wr(cbm_slot(v, i), m & !G_PEND)
+            }
+        }
+        i += 1
+    }
 }
 
 /// The kept bitmap of group `g` while this transaction has freed blocks
@@ -1150,6 +1262,7 @@ pub fn guard(v: u64, g: u64) -> u64 {
 
 fn unguard(v: u64) {
     zero(jw(v, J_FR_CGROUPS) + hh(), PAGE)
+    zero(jw(v, J_FR_CBM) + hh(), PAGE) // pax#849
 }
 
 // --- commit and checkpoint -------------------------------------------------------------
@@ -1163,8 +1276,350 @@ fn header(a: u64, t: u64, seq: u64) {
 /// Commit the running transaction (`now`: the wall clock in nanoseconds,
 /// the commit block's time): the ordered data, the log, its commit block,
 /// each behind a FLUSH; then the checkpoint when it is due. 0 or the
-/// first -EIO.
+/// first -EIO. pax#849: through the disk's chain (`commit_start`), waited
+/// for here, under the kernel lock, as is a commit in flight before it.
 pub fn commit(v: u64, now: u64) -> u64 {
+    let (e0, t0, busy) = commit_start(v, now)
+    var e = e0
+    var t = t0
+    if busy != 0 {
+        let _w = block.ch_wait(jw(v, J_DEV), busy)
+        finish(v)
+        let (e1, t1, _b1) = commit_start(v, now)
+        e = e1
+        t = t1
+    }
+    if e != 0 {
+        return e
+    }
+    if t != 0 {
+        let _w = block.ch_wait(jw(v, J_DEV), t)
+        finish(v)
+    }
+    if failed(v) { neg(EIO) } else { 0 }
+}
+
+/// pax#849: the commit in flight, if any, waited for under the lock and
+/// applied (`finish`): what a checkpoint, a close or an admission that needs
+/// the log quiet asks first.
+fn quiet(v: u64) {
+    if jw(v, J_CSTATE) != 0 {
+        let _w = block.ch_wait(jw(v, J_DEV), jw(v, J_CTICKET))
+        finish(v)
+    }
+}
+
+/// pax#849: journal block `j` (a log block, or 0 the superblock) written in
+/// the disk's chain from a copy of the bytes at kernel address `src`: 0
+/// appended, 1 no frame for the copy (the caller commits under the lock),
+/// 2 a block the journal does not map (-EIO).
+fn log_run(v: u64, j: u64, src: u64) -> u64 {
+    let p = phys(v, j)
+    if p == 0 {
+        return 2
+    }
+    let per = jw(v, J_BS) / 512
+    if block.ch_copy(jw(v, J_DEV), p * per, per, src) { 0 } else { 1 }
+}
+
+/// pax#849: the superblock with `seq` and `start` (`write_sb`'s) written in
+/// the disk's chain: as `log_run`.
+fn sb_run(v: u64, seq: u64, start: u64) -> u64 {
+    let a = jw(v, J_FR_SB) + hh()
+    put_be32(a + 0x18, seq)
+    put_be32(a + 0x1c, start)
+    if be32(a + 4) == T_SB2 {
+        put_be32(a + 0x28, jw(v, J_FEAT))
+    }
+    log_run(v, 0, a)
+}
+
+/// pax#849: committing transaction list slot `i`.
+fn clist_slot(v: u64, i: u64) -> u64 {
+    jw(v, J_FR_CLIST + i / 512) + hh() + (i % 512) * 8
+}
+
+/// pax#849: the running transaction closed and its commit appended to the
+/// disk's chain, not waited for (`commit`'s writes in `commit`'s order:
+/// every dirty data block as it is now, the superblock when the log was
+/// empty, the descriptors and logged blocks, the revocation blocks, a FLUSH,
+/// the commit block, a FLUSH; then, when it is due, the checkpoint: every
+/// committed block home, a FLUSH, the superblock with s_start 0, a FLUSH;
+/// then a MARK). Its blocks are the committing transaction's from here
+/// (kernel/block's B_JCOM) and the next transaction runs at once; `finish`
+/// applies the commit when the MARK is reached. (0 or -EIO, the MARK's
+/// ticket, a ticket to wait for first): one commit is in flight at a time,
+/// so with one in flight nothing is appended and its ticket is the third.
+pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
+    if failed(v) {
+        return (neg(EIO), 0, 0)
+    }
+    if jw(v, J_XSTATE) != 0 {
+        return (x_refuse(v), 0, 0) // W1: an operation is open: nothing is written
+    }
+    if !active(v) {
+        return (0, 0, 0)
+    }
+    finish(v)
+    if failed(v) {
+        return (neg(EIO), 0, 0)
+    }
+    if jw(v, J_CSTATE) != 0 {
+        return (0, 0, jw(v, J_CTICKET))
+    }
+    let dev = jw(v, J_DEV)
+    let bs = jw(v, J_BS)
+    if block.flags(dev) & block.F_FLUSH == 0 {
+        return (abort(v), 0, 0) // as `flush`: a journal needs its barriers
+    }
+    let derr = block.ch_data(dev)
+    if derr != 0 { return (abort(v), 0, 0) }
+    if jw(v, J_RUN) == 0 && jw(v, J_NREV) == 0 {
+        // Data may have reached the device through eviction before this call.
+        // A sync still needs its barrier even when there was no data.
+        block.ch_barrier(dev)
+        bump(v, J_FLUSHES, 1)
+        put_jw(v, J_NLIST, 0)
+        unguard(v) // nothing freed runs, nothing commits
+        bump(v, J_EMPTY, 1)
+        let te = block.ch_mark(dev)
+        block.kick(dev)
+        return (0, te, 0)
+    }
+    bump(v, J_DATA, 1)
+    let seq = jw(v, J_SEQ)
+    let feat0 = jw(v, J_FEAT)
+    let tail0 = jw(v, J_TAIL)
+    let tailseq0 = jw(v, J_TAILSEQ)
+    var r: u64 = 0
+    if jw(v, J_NREV) != 0 && jw(v, J_FEAT) & INCOMPAT_REVOKE == 0 {
+        put_jw(v, J_FEAT, jw(v, J_FEAT) | INCOMPAT_REVOKE)
+        if jw(v, J_TAIL) != 0 {
+            r = sb_run(v, jw(v, J_TAILSEQ), jw(v, J_TAIL))
+        }
+    }
+    if r == 0 && jw(v, J_TAIL) == 0 {
+        // The log was empty: it begins here, with this transaction.
+        r = sb_run(v, seq, jw(v, J_HEAD))
+        put_jw(v, J_TAIL, jw(v, J_HEAD))
+        put_jw(v, J_TAILSEQ, seq)
+    }
+    compact(v)
+    var pos = jw(v, J_HEAD)
+    let scr = jw(v, J_FR_SCR) + hh()
+    let esc = jw(v, J_FR_ESC) + hh()
+    let tp = tags_per(bs)
+    let n = jw(v, J_NLIST)
+    var i: u64 = 0
+    while r == 0 && i < n {
+        // A descriptor for the next tp blocks, then the blocks.
+        let k = if n - i < tp { n - i } else { tp }
+        zero(scr, bs)
+        header(scr, T_DESC, seq)
+        var o: u64 = 12
+        var t: u64 = 0
+        while t < k {
+            let b = rd(list_slot(v, i + t)) - 1
+            let pa = block.buffer_pa(dev, b, bs)
+            var fl: u64 = if t == 0 { 0 } else { F_SAME }
+            if pa != 0 && be32(pa + hh()) == MAGIC {
+                fl = fl | F_ESCAPE
+            }
+            if t == k - 1 {
+                fl = fl | F_LAST
+            }
+            put_be32(scr + o, b)
+            put_be16(scr + o + 4, 0)
+            put_be16(scr + o + 6, fl)
+            o += 8
+            if t == 0 {
+                wr(scr + o, jw(v, J_UUID))
+                wr(scr + o + 8, jw(v, J_UUID + 1))
+                o += 16
+            }
+            t += 1
+        }
+        r = log_run(v, pos, scr)
+        bump(v, J_DESCS, 1)
+        pos = next(v, pos)
+        t = 0
+        while r == 0 && t < k {
+            let b = rd(list_slot(v, i + t)) - 1
+            let pa = block.buffer_pa(dev, b, bs)
+            if pa == 0 {
+                r = 2
+            } else if be32(pa + hh()) == MAGIC {
+                copy_bytes(esc, pa + hh(), bs)
+                put_be32(esc, 0)
+                r = log_run(v, pos, esc)
+                bump(v, J_ESCAPED, 1)
+            } else {
+                r = log_run(v, pos, pa + hh())
+            }
+            pos = next(v, pos)
+            t += 1
+        }
+        i += k
+    }
+    // The revocation blocks.
+    let rp = revs_per(bs)
+    let nr = jw(v, J_NREV)
+    i = 0
+    while r == 0 && i < nr {
+        let k = if nr - i < rp { nr - i } else { rp }
+        zero(scr, bs)
+        header(scr, T_REVOKE, seq)
+        put_be32(scr + 12, 16 + 4 * k)
+        var t: u64 = 0
+        while t < k {
+            put_be32(scr + 16 + 4 * t, r32(rev_slot(v, i + t)))
+            t += 1
+        }
+        r = log_run(v, pos, scr)
+        pos = next(v, pos)
+        i += k
+    }
+    if r == 0 {
+        block.ch_barrier(dev) // the data, the log and the superblock on the medium before the commit
+        bump(v, J_FLUSHES, 1)
+        zero(scr, bs)
+        header(scr, T_COMMIT, seq)
+        put_be32(scr + 0x30, (now / 1000000000) >> 32)
+        put_be32(scr + 0x34, now / 1000000000)
+        put_be32(scr + 0x38, now % 1000000000)
+        r = log_run(v, pos, scr)
+        pos = next(v, pos)
+    }
+    if r == 2 {
+        return (abort(v), 0, 0)
+    }
+    if r != 0 {
+        // No frame for a copy: what was appended goes to the disk (a log past
+        // the head that no commit block ends: nothing to replay), and the
+        // transaction is committed under the lock as before.
+        let _w = block.ch_wait(dev, block.ch_mark(dev))
+        put_jw(v, J_FEAT, feat0)
+        put_jw(v, J_TAIL, tail0)
+        put_jw(v, J_TAILSEQ, tailseq0)
+        return (commit_now(v, now), 0, 0)
+    }
+    block.ch_barrier(dev)
+    bump(v, J_FLUSHES, 1)
+    // Closed: its blocks committing, the set learning them (a later free of
+    // one is revoked), the next transaction from here.
+    i = 0
+    while i < n {
+        let b = rd(list_slot(v, i)) - 1
+        block.jclose(dev, b, bs)
+        set_add(v, b)
+        i += 1
+    }
+    let full = jw(v, J_FULL) != 0
+    put_jw(v, J_FULL, 0)
+    put_jw(v, J_HEAD, pos)
+    let ckpt = full || used(v) + reserve(bs) > span(v) || jw(v, J_NSET) > LIVE
+    if ckpt {
+        // Every committed block home, then the log empty: after the commit
+        // block, in the same run.
+        let ce = block.ch_checkpoint(dev)
+        if ce != 0 { return (abort(v), 0, 0) }
+        block.ch_barrier(dev)
+        bump(v, J_FLUSHES, 1)
+        if sb_run(v, seq + 1, 0) != 0 {
+            let se = write_sb(v, seq + 1, 0)
+            if se != 0 { return (abort(v), 0, 0) }
+        }
+        block.ch_barrier(dev)
+        bump(v, J_FLUSHES, 1)
+    }
+    let tk = block.ch_mark(dev)
+    // the running list's frames are the committing one's now, and the other way round
+    var w: u64 = 0
+    while w < 2 {
+        let a = jw(v, J_FR_LIST + w)
+        put_jw(v, J_FR_LIST + w, jw(v, J_FR_CLIST + w))
+        put_jw(v, J_FR_CLIST + w, a)
+        w += 1
+    }
+    put_jw(v, J_CN, n)
+    put_jw(v, J_CSEQ, seq)
+    put_jw(v, J_CNREV, nr)
+    put_jw(v, J_CCKPT, if ckpt { 1 } else { 0 })
+    put_jw(v, J_CNOW, now)
+    put_jw(v, J_CTICKET, tk)
+    put_jw(v, J_CSTATE, 1)
+    put_jw(v, J_SEQ, seq + 1)
+    put_jw(v, J_RUN, 0)
+    put_jw(v, J_NLIST, 0)
+    put_jw(v, J_NREV, 0)
+    guards_close(v)
+    block.kick(dev)
+    if tk == 0 {
+        let _w = block.ch_wait(dev, 0)
+        finish(v)
+    }
+    (0, tk, 0)
+}
+
+/// pax#849: the commit in flight applied once its MARK is reached: its blocks
+/// committed (awaiting their checkpoint, or home when its run checkpointed:
+/// the log empty then), the books, the guards; a run that failed aborts the
+/// journal (its blocks stay pinned, as a running transaction's do). Every
+/// entry that may meet the committing transaction calls it first.
+pub fn finish(v: u64) {
+    if base() == 0 || v >= JVOLS || jw(v, J_CSTATE) == 0 {
+        return
+    }
+    let dev = jw(v, J_DEV)
+    let t = jw(v, J_CTICKET)
+    if !block.reached(dev, t) {
+        return
+    }
+    put_jw(v, J_CSTATE, 0)
+    if block.status(dev, t) != 0 {
+        bump(v, J_ERRS, 1)
+        let _e = abort(v)
+        return
+    }
+    let bs = jw(v, J_BS)
+    let n = jw(v, J_CN)
+    var i: u64 = 0
+    while i < n {
+        let x = rd(clist_slot(v, i))
+        if x != 0 {
+            block.jcommitted(dev, x - 1, bs)
+        }
+        i += 1
+    }
+    if jw(v, J_CCKPT) != 0 {
+        block.jcheckpointed(dev)
+        put_jw(v, J_TAIL, 0)
+        put_jw(v, J_TAILSEQ, jw(v, J_SEQ))
+        set_clear(v)
+        bump(v, J_CKPTS, 1)
+    }
+    if n > jw(v, J_MAXRUN) {
+        put_jw(v, J_MAXRUN, n)
+    }
+    bump(v, J_COMMITS, 1)
+    bump(v, J_LOGGED, n)
+    bump(v, J_REVOKES, jw(v, J_CNREV))
+    put_jw(v, J_LAST_NS, jw(v, J_CNOW))
+    put_jw(v, J_LAST_SEQ, jw(v, J_CSEQ))
+    guards_done(v)
+}
+
+/// pax#849: whether volume `v` has a commit in flight whose MARK is not
+/// reached yet.
+pub fn committing(v: u64) -> bool {
+    finish(v)
+    base() != 0 && v < JVOLS && jw(v, J_CSTATE) != 0
+}
+
+/// pax#849: `commit` as it was before the chain, written and waited for
+/// under the lock (`commit_start`'s fallback when no frame can be had for a
+/// copy; never with a commit in flight).
+fn commit_now(v: u64, now: u64) -> u64 {
     if failed(v) {
         return neg(EIO)
     }
@@ -1331,6 +1786,7 @@ pub fn commit(v: u64, now: u64) -> u64 {
 /// superblock's s_start 0), FLUSHed. Only between transactions (none
 /// running). 0 or the first -EIO.
 fn checkpoint(v: u64) -> u64 {
+    quiet(v) // pax#849: never with a commit in flight
     if failed(v) { return neg(EIO) }
     let err = block.checkpoint(jw(v, J_DEV))
     if err != 0 { return abort(v) }
@@ -1350,9 +1806,24 @@ fn checkpoint(v: u64) -> u64 {
 
 /// A call's start (kernel/tree's `tick`): commit when the running
 /// transaction holds HIGH blocks, so it never holds the whole cache.
-pub fn boundary(v: u64, now: u64) {
+/// pax#849: the commit appended to the disk's chain and not waited for
+/// (`commit_start`); with one still in flight, its ticket, which the call
+/// waits for off the lock before it runs (kernel/user's `serve`), else 0.
+pub fn boundary(v: u64, now: u64) -> u64 {
+    finish(v)
     if active(v) && jw(v, J_RUN) >= HIGH {
-        let _e = commit(v, now)
+        let (_e, _t, busy) = commit_start(v, now)
+        return busy
+    }
+    0
+}
+
+/// pax#849: `boundary` where the call cannot wait off the lock: the commit in
+/// flight waited for here, then the next appended.
+pub fn boundary_now(v: u64, now: u64) {
+    if active(v) && jw(v, J_RUN) >= HIGH {
+        quiet(v)
+        let _b = boundary(v, now)
     }
 }
 
@@ -1363,7 +1834,7 @@ pub fn close(v: u64, now: u64) -> u64 {
     if !active(v) {
         return 0
     }
-    let err = commit(v, now)
+    let err = commit(v, now) // pax#849: waited for: nothing in flight after it
     if err != 0 { return err }
     let e = checkpoint(v)
     if e != 0 { return e }
@@ -1377,6 +1848,7 @@ pub fn close(v: u64, now: u64) -> u64 {
 /// last commit's time (ns), 10 its sequence, 11 the most blocks one
 /// transaction logged, 12 write errors.
 pub fn book(v: u64, w: u64) -> u64 {
+    finish(v) // pax#849: a commit through applied first
     if w <= 10 {
         return jw(v, J_COMMITS + w)
     }
@@ -1677,6 +2149,7 @@ fn x_unwind(v: u64, n: u64) {
     i = 0
     while i < jw(v, J_XNEWG) {
         wr(keys + rd(xp(v) + XP_NEWG + i * 8) * 8, 0)
+        wr(cbm_slot(v, rd(xp(v) + XP_NEWG + i * 8)), 0) // pax#849
         i += 1
     }
     put_jw(v, J_XNEWG, 0)
@@ -1827,6 +2300,10 @@ pub fn x_admit(v: u64, now: u64) -> u64 {
     i = 0
     while i < q {
         let (g, bm) = xgroup(v, i)
+        if guarded(v, g) {
+            let gs = group_slot(v, g)
+            wr(cbm_slot(v, gs), rd(cbm_slot(v, gs)) | G_RUN) // pax#849: the running transaction's too
+        }
         if !guarded(v, g) {
             let slot = group_slot(v, g)
             if slot == COPIES {
@@ -1850,6 +2327,7 @@ pub fn x_admit(v: u64, now: u64) -> u64 {
             }
             copy_bytes(f + hh(), src, bs)
             wr(keys + slot * 8, g + 1)
+            wr(cbm_slot(v, slot), ((bm + 1) & G_BLK) | G_RUN) // pax#849
             wr(xp(v) + XP_NEWG + jw(v, J_XNEWG) * 8, slot)
             bump(v, J_XNEWG, 1)
         }
