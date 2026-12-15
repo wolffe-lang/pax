@@ -31,6 +31,8 @@ xhci = {
  'pointer':'mouse registration shared with the interrupt path',
  'configure':'device endpoint publication shared with event handling',
  'bulk':'polled bulk transfer and ring completion state',
+ 'bulk_start':'pax#849: a storage bulk TD queued: its ring entries and doorbell, the first of its two steps',
+ 'bulk_poll':'pax#849: a storage bulk TD observed: the event drain and its completion, the second of its two steps',
  'command_now':'polled command ring and completion state',
  'control_now':'polled control transfer and completion state',
  'discard_allocations':'controller-owned frames and slot allocation rollback',
