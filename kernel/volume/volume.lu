@@ -62,8 +62,13 @@ pub fn blocks512(v: u64, ino: u64) -> u64 {
 }
 
 /// kernel/ext2's `boundary`, as it is there.
-pub fn boundary(now: u64) {
+pub fn boundary(now: u64) -> u64 {
     ext2.boundary(now)
+}
+
+/// kernel/ext2's `boundary_now`, as it is there.
+pub fn boundary_now(now: u64) {
+    ext2.boundary_now(now)
 }
 
 /// kernel/ext2's `dev_of`, as it is there.
@@ -279,6 +284,16 @@ pub fn statfs(v: u64, w: u64) -> u64 {
 /// kernel/ext2's `sync`, as it is there.
 pub fn sync(v: u64, now: u64) -> u64 {
     ext2.sync(v, now)
+}
+
+/// kernel/ext2's `sync_finish`, as it is there.
+pub fn sync_finish(v: u64, t: u64) -> (u64, bool) {
+    ext2.sync_finish(v, t)
+}
+
+/// kernel/ext2's `sync_start`, as it is there.
+pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
+    ext2.sync_start(v, now)
 }
 
 /// kernel/ext2's `target`, as it is there.
