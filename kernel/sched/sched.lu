@@ -287,6 +287,7 @@ use klock
 use testwords
 use tlb
 use trace_state
+use scratch
 
 extern "c" let pax_debugregs: *u64
 extern "c" fn pax_debug_load(a: u64)
@@ -614,6 +615,15 @@ fn written_from_afar(c: u64) -> bool {
 /// (`park_current`; SMP-SIGNAL's SIGSTOP held).
 fn must_leave(c: u64) -> bool {
     !idle(c) && (ended_in_place(c) || written_from_afar(c))
+}
+
+/// px229 (pax#849): whether this processor's thread waits for a disk with
+/// the kernel lock given back (kernel/block's `gap`, scratch's OFFLOCK): the
+/// tick and RESCHED do their own work and resume it as it was, never switch
+/// it off (it holds a call's state on its stack) nor end it there (it leaves
+/// after its gap, as kernel/user's `syscall` and exec's revalidation say).
+pub fn offlock() -> bool {
+    scratch.word(scratch.OFFLOCK) != 0
 }
 
 /// px166 (step 5a): kernel/interrupts' door, before a system call or a
@@ -1321,7 +1331,7 @@ pub fn preempt(f: u64) -> u64 {
         }
         wake_sleepers()
     }
-    if !smp.runs_here() {
+    if !smp.runs_here() || offlock() {
         return f
     }
     // px166: a thread that must leave (`must_leave`) is not kept by either
@@ -2107,6 +2117,9 @@ pub fn kick(f: u64) -> u64 {
     }
     let c = cur()
     point(f, c) // px131: a chance to choose
+    if offlock() {
+        return f // px229: a thread waiting for a disk off the lock is never switched there (`offlock`)
+    }
     let h = eligible() // #598; px166: what this processor may take
     // px166: a thread that must leave (`must_leave`), ended in place, is
     // switched off below even with nothing to take.
