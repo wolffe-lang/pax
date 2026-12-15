@@ -2028,12 +2028,15 @@ def copy_lines(c):
 # test build's `klock-overtakes` line (since the boot), then the step's line. `mx` None: n - 1 (a fair lock's bound);
 # `cut` ('line', 'reads', 'old': reads without the overtakes line).
 def overtake_lines(n, o):
-    d = dict(mx=None, passed=0, pmax=0, takes=900000, calls=400000, running=n, threads=n, cut=())
+    d = dict(mx=None, passed=0, pmax=0, takes=900000, calls=400000, running=n, threads=n, cut=(), overs='same')
     d.update(o or {})
     mx = n - 1 if d['mx'] is None else d['mx']
 
     def read(k, m, p, q, t):
-        line = '' if 'old' in d['cut'] else f'klock-overtakes max {m} passed {p} passed-max {q} takes {t}\n'
+        # pax#851's fix adds ` overs O` (kernel/klock's pass-overs): by default as many as the entries passed over; None
+        # leaves it out (the red row's own commit, before the fix)
+        o = '' if d['overs'] is None else f' overs {p if d["overs"] == "same" else d["overs"]}'
+        line = '' if 'old' in d['cut'] else f'klock-overtakes max {m} passed {p} passed-max {q} takes {t}{o}\n'
         return f'SMP-MEM klock {k} begin\nklock-ledger tsc {k * 1000000}\n{line}SMP-MEM klock {k} end\n'
     t = '' if 'reads' in d['cut'] else read(13, min(mx, 3), 0, 0, 500000)
     if 'line' not in d['cut']:
@@ -2663,6 +2666,14 @@ case('memory at 16: one past the bound: red', mem_text(16, overtakes=dict(mx=16)
 case('memory at 16: passed-over entries printed apart, the rest bounded: green',
      mem_text(16, overtakes=dict(passed=37, pmax=88)), M16, MEM | OVT, set(),
      says=r'^PASS KLOCK-OVERTAKES .*; 37 entries passed over \(their most 88\)')
+case('memory at 16: the plant\'s shape, claims out of turn counted as passed over, no pass-over made: red',
+     mem_text(16, overtakes=dict(mx=4, passed=60000, pmax=900, overs=0)), M16, MEM, OVT,
+     why=r'60000 entries passed over but 0 turns passed over: entries claimed out of their turn')
+case('memory at 16: a kernel before the pass-over count (the red row\'s commit): its clause not read, green at the bound',
+     mem_text(16, overtakes=dict(overs=None)), M16, MEM | OVT, set())
+case('memory at 16: more pass-overs than entries passed over (pass-overs racing a late claim): green',
+     mem_text(16, overtakes=dict(passed=3, pmax=40, overs=9)), M16, MEM | OVT, set(),
+     says=r'; 9 turns passed over$')
 case('memory at 2: over the bound, printed, not judged', mem_text(2, overtakes=dict(mx=7)), MM2, MEM | OVT, set(),
      says=r'^PASS KLOCK-OVERTAKES smp=2 memory: .*\(7 acquisitions passed one waiting entry, 1 at most; printed: '
           r'judged at 16\)$')
