@@ -793,16 +793,20 @@ static U group_running(void) {
 /* SMP-EXEC-LEAVE's exec rounds: the main thread sleeps once it has said go, so the processors beside the exec'ing
    sibling run only its other two siblings, the threads the exec re-points (an exec's old leader is charged nothing) */
 static int main_naps;
-/* SMP-EXEC-LEAVE's exec-settle rounds, in the group's main thread before it says go: a look at /proc/pax-cpus just after
-   each wake from a sleep of 1 to 4 ticks, until one look shows it current on an application processor, the exec'ing
-   sibling current on another, and the two other siblings asleep. A look that finds the places right hushes those two
-   (`g_spin`: they sleep until let go) and looks again; one that finds them wrong lets them go again, so the yields move
-   the threads about. Once the two sleep, only the main thread and the exec'ing sibling may run, each on its processor,
-   and nothing is left to take the main thread's. Its processor, or -1 when none came in 2 s (0.5 s past two processors,
-   where all four run at once: counted there, not wanted). The test word holds only an application processor.
-   Measured before the hush, at two processors with the siblings yielding until go: on two host CPUs the look found it
-   there in 0.97 of the rounds under KVM and about 0.62 of the rounds opened (0.53 under TCG), the thread held at the
-   exec in most of the rest a re-pointed sibling; on six host CPUs, 0.72 and 0.13. */
+/* SMP-EXEC-LEAVE's exec-settle rounds, in the group's main thread before it says go: a look at /proc/pax-cpus every 1
+   to 4 ticks of spinning, until one look shows it current on an application processor, the exec'ing sibling current on
+   another, and the two other siblings asleep. A look that finds the places right hushes those two (`g_spin`: they sleep
+   until let go) and looks again; one that finds them wrong lets them go again, so the yields move the threads about.
+   Once the two sleep, only the main thread and the exec'ing sibling may run, each on its processor, and nothing is left
+   to take the main thread's. Its processor, or -1 when none came in 2 s (0.5 s past two processors, where all four run
+   at once: counted there, not wanted). The test word holds only an application processor.
+   pax#852: the main thread spins between looks, never sleeps, so where it runs is where the queue's turns put it, not
+   where a timed wake lands. It slept 1 to 4 ticks between looks before; since pax#852 a thread woken by its deadline
+   that waited a tick and ran briefly joins urgent, and CPU 0, whose tick alone wakes sleepers, takes it there, so every
+   look after a sleep found the main thread on CPU 0 (0 of 60 rounds opened at two processors under KVM). Measured with
+   the sleeps and tail wakes (px166), before the hush, at two processors with the siblings yielding until go: on two
+   host CPUs the look found it there in 0.97 of the rounds under KVM and about 0.62 of the rounds opened (0.53 under
+   TCG), the thread held at the exec in most of the rest a re-pointed sibling; on six host CPUs, 0.72 and 0.13. */
 static L main_on_ap(void) {
     struct snap z;
     U t0 = rdtsc(), lim = 2000;
@@ -818,7 +822,8 @@ static L main_on_ap(void) {
             if (z.active > 2) lim = 500;
         }
         if (rdtsc() - t0 >= cycles_of_ms(lim)) return -1;
-        nap((k % 4 + 1) * 10000000ul);
+        U until = rdtsc() + cycles_of_ms((k % 4 + 1) * 10);
+        while (rdtsc() < until) G->spins++;
     }
 }
 static L group(int how) { /* how: 0 the main thread exits, 1 a sibling does, 2 a sibling execs, 3 a sibling execs a
