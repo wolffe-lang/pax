@@ -81,6 +81,8 @@
 #     pax#850's MM-SPIN-UNDER-KLOCK, the copy convoy (a sibling's 32 MiB maps holding its space's mm word off the
 #     kernel lock while its thread copies to and from its own memory): no wait for a busy mm word with the kernel
 #     lock held (the ledger's mm contended count over the step), at 2, 4 and 16 and in memplain;
+#     pax#851's KLOCK-OVERTAKES, a getppid thread a processor for 2 s: the most acquisitions of the kernel lock that
+#     passed one waiting entry (the test build's count at each fresh take), N - 1 at most, judged at 16;
 #   - amendment 15: the panicbusy kind (`panicbusy`, at 4, the test build given `pax.slowcall=500 pax.panicbusy=20`):
 #     the busy round, and 20 ms before the busy call ends the test kernel panics a third processor, whose STOP reaches
 #     the munmap's wait for the busy processor (MEM-PANIC-STOP: that requester stopped, no second panic);
