@@ -1136,6 +1136,25 @@ pub fn poll(u: u64) {
     reap()
 }
 
+/// px229 (pax#849): what `done_at` reads for unit `u`'s controller: (the
+/// I/O CQ's head entry's status word's address, the phase a new entry there
+/// carries), or (0, 0) for no such unit. Under the kernel lock.
+pub fn probe(u: u64) -> (u64, u64) {
+    let j = sel(u)
+    if j == NSMAX || !up() {
+        return (0, 0)
+    }
+    (sw(W_ICQ) + hh() + sw(W_ICQH) * 16 + 12, sw(W_ICQP))
+}
+
+/// px229 (pax#849): whether the controller has posted a completion at the
+/// CQ head `probe` named (its phase bit flipped to `phase`): one read of the
+/// queue the controller writes, so kernel/block may ask it off the kernel
+/// lock; `poll` or `wait` takes what came back.
+pub fn done_at(a: u64, phase: u64) -> bool {
+    (m32(a) >> 16) & 1 == phase
+}
+
 /// Wait until request record `r` is done: the CQ looked at, a PAUSE
 /// between looks, at most SPIN looks (then the request is lost: S_LOST,
 /// counted). Its status.
