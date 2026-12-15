@@ -1553,8 +1553,10 @@ fn exec_text(base: u64, start: u64) -> u64 {
 // One thread is watched at a time, from its own getppid(WAKE_WATCH) to a getppid(WAKE_REPORT), which says the counts in
 // one line and ends the watch. A gap: the dispatches anywhere (kernel/sched's `run_next`, on any processor) between a
 // wake of the watched thread by its deadline or a futex and the watched thread's own next dispatch. The urgent wakes
-// (`wake_urgent`) and the RESCHEDs `share` sent for it, to a busy processor or an idle one, are counted beside. Every
-// hook runs under the kernel lock, so the lock orders the counters.
+// (`wake_urgent`) and the RESCHEDs `share` sent for it, to a busy processor or an idle one, are counted beside, and so
+// are its timed wakes that joined the tail, with each reason kernel/sched's `tail_why` names (a wake counts under every
+// reason that held) and the least and most of their runs before the wait (microseconds; `burst-us`). Every hook runs
+// under the kernel lock, so the lock orders the counters.
 const WAKE_WATCH: u64 = 0x5105cb01
 const WAKE_REPORT: u64 = 0x5105cb02
 var w_tid: u64 = 0 // the watched thread's tid (0: none)
@@ -1572,6 +1574,14 @@ var w_g16: u64 = 0
 var w_urgent: u64 = 0 // its urgent wakes
 var w_busy: u64 = 0 // RESCHEDs sent for it to a processor running a thread, and to an idle one
 var w_idle: u64 = 0
+var w_tail: u64 = 0 // its timed wakes that joined the tail, and under each of `tail_why`'s reasons
+var w_kern: u64 = 0
+var w_norate: u64 = 0
+var w_short: u64 = 0
+var w_burst: u64 = 0
+var w_starved: u64 = 0
+var w_bmin: u64 = 0 // the least and most run before the wait of those wakes, microseconds (0 with none)
+var w_bmax: u64 = 0
 
 fn watched(tid: u64) -> bool {
     // # Safety: under the kernel lock, as every reader and writer of the wake counters.
@@ -1650,6 +1660,41 @@ pub fn resched_sent(_cpu: u64, busy: bool, _slot: u64, tid: u64) {
     }
 }
 
+/// pax#852: kernel/sched's `wake_timed`, a thread woken by its deadline or a futex that joins the tail: why (`tail_why`'s
+/// bits: a kernel thread 1, no TSC rate 2, no tick boundary inside the wait 4, a run of URGENT_RUN_NS or more before it
+/// 8, px131e's bound 16), its run before the wait and URGENT_RUN_NS, in TSC cycles (the bound 0 with no rate).
+pub fn timed_tail(_slot: u64, tid: u64, why: u64, burst: u64, bound: u64) {
+    if !watched(tid) {
+        return
+    }
+    let us = if bound >= 1000 { burst / (bound / 1000) } else { 0 }
+    // # Safety: as `watched`.
+    unsafe {
+        w_tail += 1
+        if why & 1 != 0 {
+            w_kern += 1
+        }
+        if why & 2 != 0 {
+            w_norate += 1
+        }
+        if why & 4 != 0 {
+            w_short += 1
+        }
+        if why & 16 != 0 {
+            w_starved += 1
+        }
+        if why & 8 != 0 {
+            if w_burst == 0 || us < w_bmin {
+                w_bmin = us
+            }
+            if us > w_bmax {
+                w_bmax = us
+            }
+            w_burst += 1
+        }
+    }
+}
+
 /// getppid(WAKE_WATCH): the calling thread watched, every count from zero.
 fn wake_watch(tid: u64) {
     // # Safety: as `watched`.
@@ -1668,12 +1713,21 @@ fn wake_watch(tid: u64) {
         w_urgent = 0
         w_busy = 0
         w_idle = 0
+        w_tail = 0
+        w_kern = 0
+        w_norate = 0
+        w_short = 0
+        w_burst = 0
+        w_starved = 0
+        w_bmin = 0
+        w_bmax = 0
         w_tid = tid
     }
 }
 
 /// getppid(WAKE_REPORT): the watched thread's counts in one line (`testwords: wake tid T timed N gap-sum S gap-max M
-/// gaps 0:a 1:b 2:c 3-7:d 8-15:e 16+:f urgent U resched-busy B resched-idle I dispatches D`), and the watch ended.
+/// gaps 0:a 1:b 2:c 3-7:d 8-15:e 16+:f urgent U resched-busy B resched-idle I dispatches D tail L kernel K norate R
+/// short W burst X starved Y burst-us MIN-MAX`), and the watch ended.
 fn wake_report() {
     // # Safety: as `watched`.
     let (t, n, s, m, d) = unsafe { (w_tid, w_timed, w_sum, w_max, w_disp) }
@@ -1681,6 +1735,10 @@ fn wake_report() {
     let (g0, g1, g2, g3, g8, g16) = unsafe { (w_g0, w_g1, w_g2, w_g3, w_g8, w_g16) }
     // # Safety: as `watched`.
     let (u, b, i) = unsafe { (w_urgent, w_busy, w_idle) }
+    // # Safety: as `watched`.
+    let (tl, tk, tr, ts, tb, tv) = unsafe { (w_tail, w_kern, w_norate, w_short, w_burst, w_starved) }
+    // # Safety: as `watched`.
+    let (bmin, bmax) = unsafe { (w_bmin, w_bmax) }
     log.put("testwords: wake tid ")
     log.dec(t as int)
     log.put(" timed ")
@@ -1709,6 +1767,22 @@ fn wake_report() {
     log.dec(i as int)
     log.put(" dispatches ")
     log.dec(d as int)
+    log.put(" tail ")
+    log.dec(tl as int)
+    log.put(" kernel ")
+    log.dec(tk as int)
+    log.put(" norate ")
+    log.dec(tr as int)
+    log.put(" short ")
+    log.dec(ts as int)
+    log.put(" burst ")
+    log.dec(tb as int)
+    log.put(" starved ")
+    log.dec(tv as int)
+    log.put(" burst-us ")
+    log.dec(bmin as int)
+    log.put("-")
+    log.dec(bmax as int)
     log.end()
     // # Safety: as `watched`.
     unsafe { w_tid = 0 }
