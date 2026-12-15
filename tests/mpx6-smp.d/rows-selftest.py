@@ -1117,6 +1117,33 @@ case('share at 2 where one processor runs threads (stage 1)', share_text(2, line
 
 
 
+# Count deadlines on TCG too. A late guest may take longer to run again; an early wake is never allowed.
+DL = {'SLEEP-LATENCY', 'DEADLINE-COUNT'}
+DL_ARGS = ['--kind', 'deadline', '--smp', '4', '--lockled']
+
+
+def deadline_text(most=7, least=1100000, ticks=4):
+    p = proc(4)
+    t = head('deadline') + 'testwords: pax.smpdebug (a test kernel): lock-ranks checked\n' + block('start', p) + active_line(4)
+    for i in range(1, 5):
+        t += f'testwords: deadline phase {i} wakes 24 ticks {ticks} most {most}\n'
+        t += f'SMP-DEADLINE phase {i} rounds 24 bad 0 early 0 min-ns {least}\n'
+    return t + 'SMP-DEADLINE done\n' + block('end', p) + tail()
+
+
+for meta in (KVM, TCG):
+    case('deadline: one shot', deadline_text(), DL_ARGS, DL, set(), meta=meta)
+    case('deadline: periodic only', deadline_text(1, 10000151, 24), DL_ARGS, set(), DL, meta=meta,
+         why='1 expiries between ticks')
+case('deadline: missing count', deadline_text().replace('phase 3 wakes', 'missing'), DL_ARGS,
+     {'SLEEP-LATENCY'}, {'DEADLINE-COUNT'})
+case('deadline: one wake lost', deadline_text().replace('phase 4 wakes 24', 'phase 4 wakes 23'), DL_ARGS,
+     {'SLEEP-LATENCY'}, {'DEADLINE-COUNT'})
+case('deadline: early', deadline_text(least=999999), DL_ARGS, set(), DL, meta=TCG)
+case('deadline: KVM upper bound', deadline_text(least=4000000), DL_ARGS, {'DEADLINE-COUNT'}, {'SLEEP-LATENCY'})
+case('deadline: TCG counts only', deadline_text(least=4000000), DL_ARGS, DL, set(), meta=TCG)
+
+
 # --- pax#852: the wake kind ------------------------------------------------------------------------
 # SLEEP-TICKS, WAKE-DISPATCHES and URGENT-RESCHED count events (tick boundaries, dispatches, RESCHEDs), so each holds
 # under TCG as under KVM. Trunk's shape: a 1 ms sleep crosses 2 boundaries (sleep_until's extra tick), a timed wake

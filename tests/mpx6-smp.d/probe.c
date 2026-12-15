@@ -19,6 +19,7 @@
                                    guards and (stage 3a.3) the shared retry's rounds (MEM-RESTART), and the end asked
                                    while another process unmaps (MEM-END)
      /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
+     /bin/smpprobe deadline        1 ms sleep, poll, epoll and futex waits between ticks, on an idle machine
      /bin/smpprobe wake            SMP-ACTIVE, then the wake kind (pax#852): SLEEP-TICKS idle, then beside 2N spinners
                                    WAKE-DISPATCHES (a sleeper, a futex waiter) and URGENT-RESCHED (a pty's reader), each
                                    watched thread's counts said by a test kernel
@@ -3104,6 +3105,37 @@ static void row_memory(void) {
     mem_end();
 }
 
+/* Count completions between ticks in the test kernel, not time on the host. A series of blocking calls on one
+   thread: the next cannot start until the preceding one has returned. No futex waker, no fds ready. */
+static void row_deadline(void) {
+    enum { NR_POLL = 7, NR_EPOLL_WAIT = 232, NR_EPOLL_CREATE1 = 291 };
+    L ep = sc(NR_EPOLL_CREATE1, 0, 0, 0);
+    U ts[2] = {0, 1000000}, ev[2];
+    int word = 0;
+    for (int phase = 1; phase <= 4; phase++) {
+        U least = ~0ul, bad = 0, early = 0;
+        sc(NR_GETPPID, 0x5105cc00 + phase, 0, 0);
+        for (int r = 0; r < 24; r++) {
+            U t = mono_ns();
+            L ret;
+            if (phase == 1) ret = sc(NR_NANOSLEEP, ts, 0, 0);
+            else if (phase == 2) ret = sc(NR_POLL, 0, 0, 1);
+            else if (phase == 3) ret = sc6(NR_EPOLL_WAIT, ep, (L)ev, 1, 1, 0, 0);
+            else ret = sc6(NR_FUTEX, (L)&word, FUTEX_WAIT_PRIVATE, 0, (L)ts, 0, 0);
+            U elapsed = mono_ns() - t;
+            if (ret != (phase == 4 ? -110 : 0)) bad++;
+            if (elapsed < 1000000) early++;
+            if (elapsed < least) least = elapsed;
+        }
+        sc(NR_GETPPID, 0x5105cc05, 0, 0);
+        struct ln l;
+        l.n = 0; ls(&l, "SMP-DEADLINE phase "); ld(&l, phase); ls(&l, " rounds 24 bad "); ld(&l, bad);
+        ls(&l, " early "); ld(&l, early); ls(&l, " min-ns "); ld(&l, least); le(&l);
+    }
+    sc(NR_CLOSE, ep, 0, 0);
+    say("SMP-DEADLINE done");
+}
+
 /* --- pax#852: the wake kind (SLEEP-TICKS, WAKE-DISPATCHES, URGENT-RESCHED) --------------------------------------------
    SLEEP-TICKS first, on an idle machine: 20 rounds, each starting just after CLOCK_MONOTONIC changes (PAX's clock is the
    tick count, one step a tick), of a 1 ms nanosleep, and the tick boundaries it crossed, read from the same clock. Then
@@ -3343,6 +3375,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_leave();
         } else if (same(mode, "share")) {
             row_share();
+        } else if (same(mode, "deadline")) {
+            row_deadline();
         } else if (same(mode, "wake")) {
             row_wake(); /* pax#852 */
         } else if (same(mode, "ledger")) {

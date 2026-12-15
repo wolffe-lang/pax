@@ -308,6 +308,8 @@ fn how_many() -> u64 {
 }
 
 pub fn tick(t: u64) {
+    // # Safety: CPU 0 under the kernel lock, as in deadline_mark.
+    unsafe { if d_tid != 0 { d_run = 0; d_ticks += 1 } }
     ledger_tick(t)
     flip(t)
     // # Safety: CPU 0's tick alone writes it.
@@ -433,6 +435,10 @@ fn test_panic() -> never {
 /// guards' steps wait its gaps; 0 for them. Stage 3a.3: RESTART_ARM and RESTART_DISARM, the same for the shared
 /// retry's waits in MEM-RESTART's step.
 pub fn slow_ms(a: u64, tid: u64) -> u64 {
+    if a >= 0x5105cc01 && a <= 0x5105cc05 {
+        deadline_mark(a - 0x5105cc00, tid)
+        return 0
+    }
     if exec_mark(a, tid) { return 0 }
     // pax#852: the wake kind's marks (WAKE-DISPATCHES, URGENT-RESCHED): the caller watched, its counts said
     if a == WAKE_WATCH {
@@ -1618,6 +1624,14 @@ pub fn dispatched(_slot: u64, tid: u64) {
 
 /// pax#852: kernel/sched, a thread woken by its deadline or a futex: the watched thread's gap opened.
 pub fn timed_woke(_slot: u64, tid: u64) {
+    // # Safety: under the kernel lock, as in deadline_mark. No other thread wakes the probe's futex.
+    unsafe {
+        if d_tid != 0 && d_tid == tid {
+            d_wakes += 1
+            d_run += 1
+            if d_run > d_best { d_best = d_run }
+        }
+    }
     if watched(tid) {
         // # Safety: as `watched`.
         unsafe {
@@ -1712,4 +1726,33 @@ fn wake_report() {
     log.end()
     // # Safety: as `watched`.
     unsafe { w_tid = 0 }
+}
+
+// The deadline kind: how many of one thread's consecutive 1 ms waits expired between two CPU 0 ticks? A periodic
+// timer can wake the thread at most once per tick. Count at the scheduler's timed wake, not when the probe runs again.
+var d_tid: u64 = 0
+var d_phase: u64 = 0
+var d_run: u64 = 0
+var d_best: u64 = 0
+var d_ticks: u64 = 0
+var d_wakes: u64 = 0
+
+fn deadline_mark(phase: u64, tid: u64) {
+    // # Safety: getppid, CPU 0's tick and every timed wake hold the kernel lock.
+    unsafe {
+        if phase < 5 {
+            d_tid = tid
+            d_phase = phase
+            d_run = 0
+            d_best = 0
+            d_ticks = 0
+            d_wakes = 0
+        } else if d_tid == tid {
+            d_tid = 0
+            log.put("testwords: deadline phase "); log.dec(d_phase as int)
+            log.put(" wakes "); log.dec(d_wakes as int)
+            log.put(" ticks "); log.dec(d_ticks as int)
+            log.put(" most "); log.dec(d_best as int); log.end()
+        }
+    }
 }

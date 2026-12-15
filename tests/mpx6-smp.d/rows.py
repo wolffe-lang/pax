@@ -181,6 +181,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            processor (printed elsewhere, as the CPU shares are); a thread with no progress red
                            anywhere; `SMP-SHARE done`.
 
+  deadline (test build, --lockled at 4; count actual expiries between CPU 0 ticks)
+            SLEEP-LATENCY  At least three consecutive 1 ms sleep expiries without an intervening tick; none short.
+                           Under provisioned KVM the least sleep must also be under 4 ms.
+           DEADLINE-COUNT  Exactly 24 timed wakes in each phase (sleep, poll, epoll, futex); at least two in one
+                           tick interval for each phase, all calls returning the expected result and none early.
+
   wake (the test build, --lockled, at 4 and 16; pax#852: where a woken thread joins the queue, and how long a sleep is)
               SLEEP-TICKS  20 rounds, the machine idle, each a 1 ms nanosleep started just after CLOCK_MONOTONIC moved
                            (PAX's clock is the tick count): the tick boundaries it crossed, read from the same clock
@@ -387,7 +393,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
-        'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED']
+        'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED', 'SLEEP-LATENCY', 'DEADLINE-COUNT']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -395,7 +401,7 @@ ap.add_argument('--kind', required=True, choices=('rows', 'stress', 'end-halt', 
                                                   'one', 'cap2', 'cap1', 'build', 'end-nooff', 'panic', 'panic2',
                                                   'testwords', 'trace', 'leave', 'share', 'ledger', 'build-cost',
                                                   'rank', 'memory', 'panicbusy', 'stop-plain', 'stop-late',
-                                                  'vforkexec', 'execspace', 'owncall', 'wake'))
+                                                  'vforkexec', 'execspace', 'owncall', 'wake', 'deadline'))
 ap.add_argument('--lockled', action='store_true',
                 help='a test build with lockled and `pax.smpdebug` (LOCK-RANK-CLEAN; in the ledger kind (d), LOCK-WAIT)')
 ap.add_argument('--midcall', action='store_true', help='require strict midcall accounting for the instrumented four-job build')
@@ -1954,6 +1960,34 @@ elif a.kind == 'share':
         ok('SMP-SHARE', f'3 rounds of {N + 1} threads on {N} processors, every thread at least {worst:.2f} of its fair '
                         f'share of processor time' + ('' if TIMED else ' (printed)') + f' (its progress at least '
                         f'{wprog:.2f}); ' + '; '.join(info))
+elif a.kind == 'deadline':
+    # One thread issues consecutive waits. Three expiries with no intervening tick cannot come from a periodic timer.
+    # A host stall can lengthen an interval; only a provisioned KVM run also gates the measured upper bound.
+    for row, phases in [('SLEEP-LATENCY', [1]), ('DEADLINE-COUNT', [1, 2, 3, 4])]:
+        why, info = [], []
+        if 'SMP-DEADLINE done' not in text or bad_lines():
+            why.append('incomplete boot or kernel error')
+        for i in phases:
+            name = ('sleep', 'poll', 'epoll', 'futex')[i - 1]
+            ks = re.findall(rf'^testwords: deadline phase {i} wakes (\d+) ticks (\d+) most (\d+)$', text, re.M)
+            us = re.findall(rf'^SMP-DEADLINE phase {i} rounds (\d+) bad (\d+) early (\d+) min-ns (\d+)$', text, re.M)
+            if len(ks) != 1 or len(us) != 1:
+                why.append(f'{name}: need exactly one kernel and one probe line')
+                continue
+            wakes, ticks, most = map(int, ks[0])
+            rounds, errors, early, least = map(int, us[0])
+            info.append(f'{name}: {wakes} wakes, {ticks} ticks, up to {most} between ticks, min {least} ns')
+            if rounds != 24 or wakes != rounds or errors or early or least < 1000000:
+                why.append(f'{name}: {wakes} wakes for {rounds} calls, {errors} bad, {early} early, want 24/24 and no errors')
+            need = 3 if row == 'SLEEP-LATENCY' else 2
+            if not need <= most <= wakes or most * (ticks + 1) < wakes:
+                why.append(f'{name}: {most} expiries between ticks, want at least {need} and consistent counts')
+            if row == 'SLEEP-LATENCY' and TIMED and least >= 4000000:
+                why.append(f'sleep: minimum {least} ns, want under 4 ms')
+        if why:
+            fail(row, '; '.join(why), info)
+        else:
+            ok(row, '; '.join(info))
 elif a.kind == 'wake':
     # pax#852: where a thread woken by a deadline, a futex or an object joins the queue, and how long a sleep is; each
     # row counts events (ticks crossed, dispatches, RESCHEDs), never time, so each is held under TCG as under KVM
@@ -3209,7 +3243,7 @@ elif heap_reads:
 # px166 (stage 3a, unit 1): the test-built kinds with lockled (--lockled; their boots all have `pax.smpdebug`): the ranks
 # checked from the start, and no word taken out of rank anywhere in the boot
 if a.lockled and a.kind in ('end-nooff', 'panic', 'panic2', 'leave', 'ledger', 'memory', 'panicbusy', 'execspace', 'owncall',
-                                'wake'):
+                                'wake', 'deadline'):
     why = []
     if SMPDEBUG_LINE not in text:
         why.append(f'no `{SMPDEBUG_LINE}` line')
