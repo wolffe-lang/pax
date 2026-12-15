@@ -157,6 +157,18 @@
 //! transaction back out of it, its changes dropped (the block is free;
 //! what the disk holds is what the last commit left).
 //!
+//! **Off the kernel lock (pax#849).** A request is never waited for in the
+//! middle of a call. File data goes through each disk's queue (`launch`,
+//! `prefetch`, `make_room`); the writes whose order matters (`sync`'s and
+//! `order`'s classes, `write_now`, the journal's commit and checkpoint,
+//! write-through's, raw I/O) go through each disk's chain, a FIFO of copies
+//! taken when they were appended, FLUSHes and MARKs, handed to the driver
+//! ahead of the queue; a call that needs them on the disk waits for its MARK
+//! at its start (P1: fsync, fdatasync, syncfs, sync, the flusher's turn, raw
+//! reads and writes), at its end (P2: write-through) or, where it cannot, under
+//! the lock as before (counted: /proc/pax-cpus' `io-under` line says why each
+//! wait under the lock was). The section `a disk's chain` says the rest.
+//!
 //! Every entry runs with IF clear on one CPU (a system call, or a
 //! kernel's start). No region, no heap: the state is frames this module
 //! takes at `start`, their addresses in module `var`s (scalars).
@@ -289,7 +301,6 @@ const HX_ACRC: u64 = 9
 const HX_HCRC: u64 = 10
 const S_PINNED: u64 = 104 // px68: misses that found every buffer held by a running transaction
 const S_AIOQ: u64 = 30 // pax#849: buffers queued for a disk's request off the lock (B_WQ, B_RQ), every disk's
-const S_FREEZE: u64 = 31 // pax#849: nonzero while the flusher drains file data off the lock: P1 writers wait
 const S_UNDER: u64 = 40 // pax#849: the requests awaited under the kernel lock, by origin (O_*), from here
 const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER again after it
 // pax#849: while a request finishes the disk's earlier one to take the driver (`request`, `flush`), its origin + 1:
@@ -401,6 +412,9 @@ const B_VALID: u64 = 1
 const B_DIRTY: u64 = 2
 const B_REF: u64 = 4
 const B_JRUN: u64 = 8 // px68: in the running transaction: never written home or evicted
+// pax#849: in the transaction being committed (its log in the disk's chain): as B_JRUN, never written home or
+// evicted, and not the running transaction's (a block the running one changes again is B_JRUN as well)
+const B_JCOM: u64 = 32768
 const B_JMETA: u64 = 16 // px68: a journalled volume's metadata (logged, awaiting its checkpoint)
 // px151 (pax#442): a plain volume's metadata, marked by `dirty_meta`, and
 // its order class (bits 6-8): written class by class, never evicted while
@@ -420,6 +434,13 @@ const B_RQ: u64 = 4096
 const B_IO: u64 = 8192
 const B_AGAIN: u64 = 16384
 const BUSY: u64 = 14336 // B_WQ | B_RQ | B_IO
+// pax#849: a buffer's copies in its disk's chain not yet written (bits 16-23, at most SN_MAX), and B_CHG: changed
+// since its last copy was taken. A buffer with copies is pinned as BUSY's are; the last copy's write cleans it unless
+// it changed since or a journal holds it.
+const B_SN_SHIFT: u64 = 16
+const B_SN: u64 = 16711680
+const SN_MAX: u64 = 255
+const B_CHG: u64 = 16777216
 /// px151: the order classes `dirty_meta` takes, 0 to CLASSES - 1: every
 /// dirty buffer of class k reaches the disk, FLUSHed, before any of a
 /// higher class is written.
@@ -1307,8 +1328,15 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
         }
         return neg(EIO)
     }
-    put_st(S_BEHIND, origin + 1) // pax#849: counted for this request
-    drain(disk) // pax#849: the disk's request off the lock finished first: one request with the driver at a time
+    // pax#849: the disk's request off the lock finished first (one request with the driver at a time); a write's
+    // turn, a raw read's or the journal's, after the disk's whole chain (`ch_drain`), so the disk sees writes in the
+    // order made and those reads see them; what it waits behind is counted for it
+    put_st(S_BEHIND, origin + 1)
+    if op == vblk.T_IN && origin != O_RAW && origin != O_JNL {
+        drain(disk)
+    } else {
+        ch_drain(disk, 0)
+    }
     put_st(S_BEHIND, 0)
     let r = scratch.addr(scratch.REQ)
     wr(r, op)
@@ -1355,7 +1383,7 @@ pub fn flush(d: u64) -> u64 {
         return 0
     }
     put_st(S_BEHIND, O_FLUSH + 1)
-    drain(disk) // pax#849: as `request`
+    ch_drain(disk, 0) // pax#849: as `request`'s write: after every write the chain holds
     put_st(S_BEHIND, 0)
     let r = scratch.addr(scratch.REQ)
     wr(r, vblk.T_FLUSH)
@@ -1431,11 +1459,12 @@ fn disk_of_slot(s: u64) -> u64 {
     dw(key_dev(hw(s, H_KEY)) - 1, D_DISK)
 }
 
-/// pax#849: whether disk `disk` takes requests off the lock: not a USB disk
-/// (its requests complete in `submit`, through xHCI's rings), and its
-/// request frame had (taken here, in a call's context, never in a tick's).
+/// pax#849: whether disk `disk` takes requests off the lock: its request
+/// frame had (taken here, in a call's context, never in a tick's). A USB
+/// disk's too: kernel/usb_storage runs its command a stage at a time
+/// (`advance`), each stage awaited off the lock.
 fn queues(disk: u64) -> bool {
-    dw(disk, D_DRV) != DRV_USB && aio(disk) != 0
+    aio(disk) != 0
 }
 
 /// pax#849: disk `disk`'s driver's completion probe for its request in flight,
@@ -1448,7 +1477,7 @@ fn probe(disk: u64) -> (u64, u64) {
     } else if drv == DRV_AHCI {
         ahci.probe(u)
     } else if drv == DRV_USB {
-        (0, 0) // its requests complete in `submit`
+        usb_storage.stage_probe(u) // the event ring's entry that may end the stage in flight
     } else {
         vblk.probe(u)
     }
@@ -1464,6 +1493,8 @@ fn done_at(drv: u64, h1: u64, h2: u64) -> bool {
         nvme.done_at(h1, h2)
     } else if drv == DRV_AHCI {
         ahci.done_at(h1, h2)
+    } else if drv == DRV_USB {
+        usb_storage.done_at(h1, h2)
     } else {
         vblk.done_at(h1, h2)
     }
@@ -1482,7 +1513,11 @@ fn reap(disk: u64, force: bool) -> bool {
     }
     let f = dw(disk, D_AIO)
     var done = rd(f + 40) == vblk.RS_DONE
-    if !done {
+    if !done && dw(disk, D_DRV) == DRV_USB {
+        // pax#849: a USB disk's command a stage further when its stage ended (kernel/usb_storage's `advance`):
+        // over when its last did
+        done = usb_storage.advance(dw(disk, D_UNIT), f)
+    } else if !done {
         let (h1, h2) = probe(disk)
         done = h1 == 0 || done_at(dw(disk, D_DRV), h1, h2)
     }
@@ -1495,11 +1530,12 @@ fn reap(disk: u64, force: bool) -> bool {
     let op = dw(disk, D_AIOOP)
     let d = dw(disk, D_AIODEV)
     let n = rd(f + AIO_N * 8)
+    let chain = rd(f + AIO_KIND * 8) == 1 // pax#849: entries of the disk's chain
+    let own = if chain { ch_origin(f) } else if rd(f + AIO_DATA * 8) != 0 { O_DATA } else { O_OTHER }
+    let o = if st(S_BEHIND) != 0 { st(S_BEHIND) - 1 } else { own } // pax#849: a wait behind is the waiter's
     if done {
         kbump(K_OFF, 1) // over before anyone waited for it under the lock
     } else {
-        let own = if rd(f + AIO_DATA * 8) != 0 { O_DATA } else { O_OTHER }
-        let o = if st(S_BEHIND) != 0 { st(S_BEHIND) - 1 } else { own } // pax#849: a wait behind is the waiter's
         count_under(disk, o)
         if o == O_DATA {
             kbump(K_UNDER_DATA, 1)
@@ -1507,9 +1543,16 @@ fn reap(disk: u64, force: bool) -> bool {
     }
     var x = d
     while true {
-        bump_dw(x, if op == vblk.T_IN { D_READS } else { D_WRITES }, 1)
-        bump_dw(x, if op == vblk.T_IN { D_SIN } else { D_SOUT }, rd(f + 16))
-        if s != vblk.S_OK {
+        if op == vblk.T_FLUSH {
+            if x == disk {
+                bump_dw(x, D_FLUSHES, 1)
+                kbump(K_FLUSHES, 1)
+            }
+        } else {
+            bump_dw(x, if op == vblk.T_IN { D_READS } else { D_WRITES }, 1)
+            bump_dw(x, if op == vblk.T_IN { D_SIN } else { D_SOUT }, rd(f + 16))
+        }
+        if s != vblk.S_OK && (x == disk || op != vblk.T_FLUSH) {
             bump_dw(x, D_ERRORS, 1)
         }
         if x == disk {
@@ -1517,13 +1560,17 @@ fn reap(disk: u64, force: bool) -> bool {
         }
         x = disk
     }
+    if chain {
+        ch_reaped(f, s == vblk.S_OK)
+        return true
+    }
     var i: u64 = 0
     while i < n {
         let b = rd(f + (AIO_SLOTS + i) * 8)
         let fl = hw(b, H_FLAGS) & !B_IO
         if op == vblk.T_OUT {
             kbump(K_WRITES, 1)
-            if s == vblk.S_OK && fl & (B_AGAIN | B_DIRTY | B_META | B_JMETA | B_JRUN) == B_DIRTY {
+            if s == vblk.S_OK && fl & (B_AGAIN | B_DIRTY | B_META | B_JMETA | B_JRUN | B_SN) == B_DIRTY {
                 put_hw(b, H_FLAGS, fl & !B_DIRTY)
                 put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
             } else {
@@ -1555,7 +1602,7 @@ fn drain(disk: u64) {
 /// the queued read (else write) of the lowest key on the disk and the
 /// consecutive blocks after it queued the same way, as one request.
 fn launch(disk: u64) {
-    if dw(disk, D_AIOBUSY) != 0 || st(S_AIOQ) == 0 {
+    if dw(disk, D_AIOBUSY) != 0 || launch_chain(disk) || st(S_AIOQ) == 0 {
         return
     }
     var pick = NB
@@ -1591,7 +1638,7 @@ fn launch(disk: u64) {
     var data: u64 = 0
     var slot = pick
     while slot != NB && n < most && (blk + n + 1) * per <= dw(d, D_SECTORS) {
-        if want == B_WQ && hw(slot, H_FLAGS) & (B_META | B_JMETA | B_JRUN | B_RESV) != 0 {
+        if want == B_WQ && hw(slot, H_FLAGS) & (B_META | B_JMETA | B_JRUN | B_JCOM | B_RESV | B_SN) != 0 {
             dequeue(slot) // not a plain file's data any more: its own path writes it
             break
         }
@@ -1611,6 +1658,7 @@ fn launch(disk: u64) {
     }
     wr(f + AIO_N * 8, n)
     wr(f + AIO_DATA * 8, data)
+    wr(f + AIO_KIND * 8, 0) // pax#849: the cache's buffers, not chain entries
     let op = if want == B_RQ { vblk.T_IN } else { vblk.T_OUT }
     wr(f, op)
     wr(f + 8, dw(d, D_START) + blk * per)
@@ -1631,6 +1679,7 @@ pub fn pump(disk: u64) {
         return
     }
     let _r = reap(disk, false)
+    ch_settle(disk) // pax#849: a MARK at the chain's head reached even while F1's request has the driver
     launch(disk)
 }
 
@@ -1647,11 +1696,12 @@ fn busy_disks() -> bool {
 }
 
 /// pax#849: every disk's request waited for (under the lock) and the next
-/// handed over: what `victim` does when the queue holds every buffer.
+/// handed over, each chain finished first: what `victim` does when the queue
+/// holds every buffer.
 fn settle_disks() {
     var k: u64 = 0
     while k < disks() {
-        drain(k * DPD)
+        ch_drain(k * DPD, 0)
         launch(k * DPD)
         drain(k * DPD)
         k += 1
@@ -1662,12 +1712,16 @@ fn settle_disks() {
 /// driver is done, and the next one handed over, so a queue no call waits
 /// for still drains. Under the lock; a few words read when nothing is queued.
 pub fn tick() {
-    if base() == 0 || (st(S_AIOQ) == 0 && !busy_disks()) {
+    if base() == 0 || (st(S_AIOQ) == 0 && !busy_disks() && !chains_waiting()) {
         return
     }
     var k: u64 = 0
     while k < disks() {
-        pump(k * DPD)
+        // pax#849: a USB disk's command is taken on in a call's context alone (a stage that failed recovers with
+        // waits an interrupt's context must not take: kernel/usb_storage's `advance`)
+        if dw(k * DPD, D_DRV) != DRV_USB {
+            pump(k * DPD)
+        }
         k += 1
     }
 }
@@ -1720,7 +1774,9 @@ fn take_clean() -> u64 {
     while made != 0 && n < 2 * made {
         let s = st(S_HAND) % made
         let f = hw(s, H_FLAGS)
-        if f & (B_JRUN | B_RESV | BUSY) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) {
+        // pax#849: nor the committing transaction's (B_JCOM), nor one with a copy in its disk's chain (B_SN): as
+        // `hand_pick` passes them
+        if f & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) {
             put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it
         } else if f & B_REF != 0 {
             put_st(S_HAND, s + 1)
@@ -1776,12 +1832,6 @@ pub fn prefetch(d: u64, blk: u64, bsize: u64) -> u64 {
     1
 }
 
-/// pax#849: whether the flusher is draining file data off the lock
-/// (`drain_data`): a write's start (P1) waits until it is done.
-pub fn frozen() -> bool {
-    base() != 0 && st(S_FREEZE) != 0
-}
-
 /// pax#849: whether `need` buffers can be had without a write or a
 /// wait under the lock (never made, or clean and the queue's not): what a
 /// write's start (P1) asks.
@@ -1792,7 +1842,7 @@ pub fn room(need: u64) -> bool {
     var have = NB - st(S_MADE)
     var s: u64 = 0
     while s < st(S_MADE) && have < need {
-        if hw(s, H_FLAGS) & (B_JRUN | B_RESV | BUSY | B_DIRTY) == 0 {
+        if hw(s, H_FLAGS) & (B_JRUN | B_JCOM | B_RESV | BUSY | B_DIRTY) == 0 {
             have += 1
         }
         s += 1
@@ -1817,10 +1867,10 @@ pub fn make_room(want: u64) -> bool {
     while made != 0 && n < made && have < want {
         let s = (st(S_HAND) + n) % made
         let f = hw(s, H_FLAGS)
-        if f & (B_DIRTY | B_DATA | B_META | B_JMETA | B_JRUN | B_RESV | BUSY) == (B_DIRTY | B_DATA) && queues(disk_of_slot(s)) {
+        if f & (B_DIRTY | B_DATA | B_META | B_JMETA | B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) == (B_DIRTY | B_DATA) && queues(disk_of_slot(s)) {
             enqueue(s, B_WQ)
             have += 1
-        } else if f & (B_DIRTY | B_JRUN | B_RESV | BUSY) == 0 {
+        } else if f & (B_DIRTY | B_JRUN | B_JCOM | B_RESV | BUSY) == 0 {
             have += 1
         }
         n += 1
@@ -1830,23 +1880,7 @@ pub fn make_room(want: u64) -> bool {
         pump(k * DPD)
         k += 1
     }
-    st(S_AIOQ) != 0 || busy_disks()
-}
-
-/// pax#849: the flusher's data part off the lock: every dirty file
-/// data buffer queued and the disks pumped; whether any is still queued or
-/// with a driver (the flusher sleeps a tick and asks again). `hold` keeps
-/// P1 writers waiting meanwhile (`room` says no), so the sync after it finds
-/// no file data left to write under the lock.
-pub fn drain_data(hold: bool) -> bool {
-    if base() == 0 {
-        return false
-    }
-    put_st(S_FREEZE, if hold { 1 } else { 0 })
-    if !hold {
-        return false
-    }
-    make_room(NB)
+    st(S_AIOQ) != 0 || busy_disks() || chains_waiting() // pax#849: a chain's writes free their buffers too
 }
 
 /// pax#849: the disk a call that may wait at its start queued
@@ -1858,9 +1892,50 @@ pub fn again(disk: u64) -> u64 {
 }
 
 /// pax#849: whether this call may wait for a disk at its start (P1): kernel/user's
-/// `serve` says so for read, pread64, write and pwrite64.
+/// `serve` says so for read, pread64, write and pwrite64, and for fsync,
+/// fdatasync, syncfs and sync; the flusher for its own turn.
 pub fn p1() -> bool {
     scratch.word(scratch.IO_P1) != 0
+}
+
+/// pax#849: a P1 call's own word `k` (below 4), kept across its runs
+/// (kernel/tree's sync).
+pub fn p1_word(k: u64) -> u64 {
+    scratch.word(scratch.IO_SY + (k & 3))
+}
+
+/// pax#849: write a P1 call's own word `k`.
+pub fn put_p1_word(k: u64, v: u64) {
+    scratch.put_word(scratch.IO_SY + (k & 3), v)
+}
+
+/// pax#849: a call begins (kernel/user's `serve`, the flusher's turn): it
+/// may wait at its start when `p1`; nothing queued for it yet, none of its
+/// own words, no write-through write of it to wait for.
+pub fn p1_begin(p1: bool) {
+    raw_quiet() // pax#849: a raw request left by a call ended in place, finished: its record is no later call's
+    scratch.put_word(scratch.IO_WAIT, 0)
+    scratch.put_word(scratch.IO_P1, if p1 { 1 } else { 0 })
+    var k: u64 = 0
+    while k < 4 {
+        scratch.put_word(scratch.IO_SY + k, 0)
+        k += 1
+    }
+    scratch.put_word(scratch.IO_P2, 0)
+}
+
+/// pax#849: the disk a P1 call answered AGAIN for (`again`), taken: the disk
+/// + 1, 0 none.
+pub fn p1_take() -> u64 {
+    let w = scratch.word(scratch.IO_WAIT)
+    scratch.put_word(scratch.IO_WAIT, 0)
+    w
+}
+
+/// pax#849: the call waits as it did before (its waits under the lock): its
+/// rounds spent, or `gap` refused.
+pub fn p1_off() {
+    scratch.put_word(scratch.IO_P1, 0)
 }
 
 /// pax#849: a wait for disk `disk` off the kernel lock, from a clean
@@ -1907,26 +1982,6 @@ pub fn gap(disk: u64) -> bool {
     true
 }
 
-/// pax#849: a wait off the lock (`gap`) for the first disk with a
-/// request at its driver, or every queue pumped when none has one: the
-/// flusher's drain, a kernel thread that keeps its processor meanwhile (on
-/// one processor, a P1 writer it holds back never runs in its place).
-pub fn wait_any() {
-    var k: u64 = 0
-    while k < disks() {
-        if dw(k * DPD, D_AIOBUSY) != 0 {
-            let _w = gap(k * DPD)
-            return
-        }
-        k += 1
-    }
-    k = 0
-    while k < disks() {
-        pump(k * DPD)
-        k += 1
-    }
-}
-
 /// pax#849: the kernel lock given back and taken again at once, from
 /// a clean point (exec's copy between chunks of the image): a hold ends.
 /// False where `gap` would refuse.
@@ -1938,6 +1993,498 @@ pub fn breathe() -> bool {
     klock.take_after_call()
     sched.ambient_resume()
     true
+}
+
+// --- pax#849: a disk's chain: requests that keep their order -------------------------
+//
+// What F1's queue left to wait under the lock is the writes whose order matters (a plain volume's metadata in its
+// classes, the journal's log and its commit, write-through, raw device I/O) and the FLUSHes between them. Each disk
+// has a chain for them: a FIFO of entries, each a request from a frame of its own, appended under the lock and never
+// waited for in the middle of a call. An entry is a write of a buffer's copy taken when it was appended (a HOME
+// write: its completion cleans the buffer unless it changed since, B_CHG, or a journal holds it), a write from a
+// frame of the caller's (the journal's log, raw I/O), a read into one (raw I/O), a FLUSH, or a MARK, which ends a
+// run: whoever appended the run waits for its MARK (`reached`), at a clean point off the lock (kernel/user's P1 and
+// P2, the flusher) or under it (`ch_wait`, counted). A run whose write fails gives up its later entries (their
+// buffers stay dirty) and its MARK says -EIO; the disk's error count moves, so a journal on it aborts.
+//
+// The order: `launch` hands the driver the chain's head before any of F1's queue, so whatever is written later is
+// written later; consecutive whole-page writes (or reads) go as one request. Every synchronous write or FLUSH
+// (`request`, `flush`) first finishes the disk's whole chain (`ch_drain`). A buffer with a copy in the chain (its
+// count in B_SN) is pinned: the hand, F1's queue and the evictions pass it by. The copies of one run are taken in
+// one call, under the lock, so a run's writes are one moment's: written in its classes, they keep the order a
+// synchronous sync kept.
+
+const CHN: u64 = 2048 // a chain's entries at most: CH_FRAMES frames of 64
+const CH_FRAMES: u64 = 32
+const AIO_KIND: u64 = 74 // the request with the driver: 0 the cache's buffers (AIO_SLOTS), 1 chain entries
+const AIO_CSEQ: u64 = 75 // a chain request's first entry
+const CH_HEAD: u64 = 80 // the first entry not finished
+const CH_TAIL: u64 = 81 // the next entry's sequence
+const CH_FAIL: u64 = 82 // nonzero while the run at the head failed: its entries up to its MARK are given up
+const CH_RING: u64 = 96 // the ring's frames (kernel addresses), CH_FRAMES words
+// An entry's words.
+const E_OP: u64 = 0 // vblk.T_IN, T_OUT, T_FLUSH, or OP_MARK
+const E_DEV: u64 = 1 // the device (a partition or the disk) its sectors are of
+const E_SECTOR: u64 = 2
+const E_N: u64 = 3 // sectors
+const E_PA: u64 = 4 // the data's frame (physical)
+const E_SLOT: u64 = 5 // a HOME write's buffer slot + 1, 0 none
+const E_KEY: u64 = 6 // its buffer's key; a MARK's status (1: its run failed)
+const E_TAG: u64 = 7 // EF_OWN (bit 0), the origin (O_*, bits 8-15), the sequence (from bit 16)
+const EF_OWN: u64 = 1 // the frame is the chain's: given back when the entry is finished
+const OP_MARK: u64 = 256
+
+/// pax#849: entry `seq` of the chain whose frame is `f` (kernel address), 0
+/// when its ring frame was never taken.
+fn ch_entry(f: u64, seq: u64) -> u64 {
+    let i = seq % CHN
+    let fr = rd(f + (CH_RING + i / 64) * 8)
+    if fr == 0 { 0 } else { fr + (i % 64) * 64 }
+}
+
+fn ew(e: u64, w: u64) -> u64 {
+    rd(e + w * 8)
+}
+
+fn put_ew(e: u64, w: u64, v: u64) {
+    wr(e + w * 8, v)
+}
+
+/// pax#849: the origin (O_*) of the chain request with disk frame `f`'s driver.
+fn ch_origin(f: u64) -> u64 {
+    let e = ch_entry(f, rd(f + AIO_CSEQ * 8))
+    if e == 0 { O_OTHER } else { (ew(e, E_TAG) >> 8) & 255 }
+}
+
+/// pax#849: whether disk `disk`'s chain has a run open: entries appended
+/// since its last MARK (a commit or a call's write-through writes, being made).
+fn ch_open(disk: u64) -> bool {
+    let f = dw(disk, D_AIO)
+    if f == 0 || rd(f + CH_TAIL * 8) == 0 {
+        return false
+    }
+    let e = ch_entry(f, rd(f + CH_TAIL * 8) - 1)
+    e != 0 && ew(e, E_OP) != OP_MARK
+}
+
+/// pax#849: whether any disk's chain has entries not finished.
+fn chains_waiting() -> bool {
+    var k: u64 = 0
+    while k < disks() {
+        let f = dw(k * DPD, D_AIO)
+        if f != 0 && rd(f + CH_HEAD * 8) < rd(f + CH_TAIL * 8) {
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+/// pax#849: one entry appended to disk `disk`'s chain (`d` the device its
+/// sectors are of, `slot1` a HOME write's buffer slot + 1, `key` its key,
+/// `tag` EF_OWN and the origin): its sequence + 1, or 0 when it could not be
+/// (no frame for the ring). A full ring is drained first, under the lock.
+fn ch_put(disk: u64, op: u64, d: u64, sector: u64, n: u64, pa: u64, slot1: u64, key: u64, tag: u64) -> u64 {
+    let f = aio(disk)
+    if f == 0 {
+        return 0
+    }
+    if rd(f + CH_TAIL * 8) - rd(f + CH_HEAD * 8) >= CHN {
+        ch_drain(disk, rd(f + CH_HEAD * 8) + CHN / 4)
+    }
+    let seq = rd(f + CH_TAIL * 8)
+    let i = seq % CHN
+    if rd(f + (CH_RING + i / 64) * 8) == 0 {
+        let pa2 = zeroed()
+        if pa2 == 0 {
+            return 0
+        }
+        wr(f + (CH_RING + i / 64) * 8, pa2 + hh())
+    }
+    let e = ch_entry(f, seq)
+    put_ew(e, E_OP, op)
+    put_ew(e, E_DEV, d)
+    put_ew(e, E_SECTOR, sector)
+    put_ew(e, E_N, n)
+    put_ew(e, E_PA, pa)
+    put_ew(e, E_SLOT, slot1)
+    put_ew(e, E_KEY, key)
+    put_ew(e, E_TAG, (seq << 16) | tag)
+    wr(f + CH_TAIL * 8, seq + 1)
+    seq + 1
+}
+
+/// pax#849: entry `e` finished (`ok`: written or read; not: failed or given
+/// up): a HOME write's buffer one copy fewer, clean when this was its last,
+/// it did not change since and no journal holds it; the chain's own frame
+/// given back.
+fn ch_finish(e: u64, ok: bool) {
+    let s1 = ew(e, E_SLOT)
+    if s1 != 0 && hw(s1 - 1, H_KEY) == ew(e, E_KEY) {
+        let s = s1 - 1
+        let f = hw(s, H_FLAGS)
+        var n = (f & B_SN) >> B_SN_SHIFT
+        if n > 0 {
+            n -= 1
+        }
+        var g = (f & !B_SN) | (n << B_SN_SHIFT)
+        kbump(K_WRITES, 1)
+        if ok && n == 0 && g & (B_CHG | B_DIRTY | B_JRUN | BUSY) == B_DIRTY {
+            g = g & !(B_DIRTY | B_JMETA | B_META | B_CLASS)
+            put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
+        }
+        put_hw(s, H_FLAGS, g)
+    }
+    if ew(e, E_TAG) & EF_OWN != 0 && ew(e, E_PA) != 0 {
+        frames.free(ew(e, E_PA))
+        put_ew(e, E_PA, 0)
+    }
+}
+
+/// pax#849: the chain request with disk frame `f`'s driver over (`ok` or
+/// failed): its entries finished, a failure giving up the rest of its run.
+fn ch_reaped(f: u64, ok: bool) {
+    let c0 = rd(f + AIO_CSEQ * 8)
+    let n = rd(f + AIO_N * 8)
+    var i: u64 = 0
+    while i < n {
+        let e = ch_entry(f, c0 + i)
+        if e != 0 {
+            ch_finish(e, ok)
+        }
+        i += 1
+    }
+    if !ok {
+        wr(f + CH_FAIL * 8, 1)
+    }
+    wr(f + CH_HEAD * 8, c0 + n)
+    wr(f + AIO_KIND * 8, 0)
+}
+
+/// pax#849: the entries at disk `disk`'s chain's head that need no driver:
+/// MARKs (their run's status kept in them) and a failed run's entries up to
+/// its MARK (given up). Not while a chain request is with the driver.
+fn ch_settle(disk: u64) {
+    let f = dw(disk, D_AIO)
+    if f == 0 || (dw(disk, D_AIOBUSY) != 0 && rd(f + AIO_KIND * 8) == 1) {
+        return
+    }
+    var head = rd(f + CH_HEAD * 8)
+    while head < rd(f + CH_TAIL * 8) {
+        let e = ch_entry(f, head)
+        if e == 0 {
+            break
+        }
+        if ew(e, E_OP) == OP_MARK {
+            put_ew(e, E_KEY, rd(f + CH_FAIL * 8))
+            wr(f + CH_FAIL * 8, 0)
+        } else if rd(f + CH_FAIL * 8) != 0 {
+            ch_finish(e, false)
+        } else {
+            break
+        }
+        head += 1
+        wr(f + CH_HEAD * 8, head)
+    }
+}
+
+/// pax#849: disk `disk`'s chain's head handed to its driver when the driver
+/// has nothing: one entry, or consecutive whole-page writes (or reads) of one
+/// device as one request through the page list, up to the driver's most.
+/// Whether a chain request is with the driver now.
+fn launch_chain(disk: u64) -> bool {
+    let f = dw(disk, D_AIO)
+    if f == 0 || dw(disk, D_AIOBUSY) != 0 {
+        return false
+    }
+    ch_settle(disk)
+    let head = rd(f + CH_HEAD * 8)
+    if head >= rd(f + CH_TAIL * 8) {
+        return false
+    }
+    let e0 = ch_entry(f, head)
+    let op = ew(e0, E_OP)
+    let d = ew(e0, E_DEV)
+    var n: u64 = 1
+    var sectors = ew(e0, E_N)
+    wr(f + AIO_LIST * 8, ew(e0, E_PA))
+    if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 {
+        var most = max_sectors(d) / 8
+        if most > AIO_MAX { most = AIO_MAX }
+        while n < most && head + n < rd(f + CH_TAIL * 8) {
+            let e = ch_entry(f, head + n)
+            if ew(e, E_OP) != op || ew(e, E_DEV) != d || ew(e, E_N) != 8 || ew(e, E_SECTOR) != ew(e0, E_SECTOR) + n * 8 {
+                break
+            }
+            wr(f + (AIO_LIST + n) * 8, ew(e, E_PA))
+            n += 1
+            sectors += 8
+        }
+    }
+    wr(f + AIO_KIND * 8, 1)
+    wr(f + AIO_CSEQ * 8, head)
+    wr(f + AIO_N * 8, n)
+    wr(f + AIO_DATA * 8, 0)
+    if op == vblk.T_FLUSH {
+        wr(f, op)
+        wr(f + 8, 0)
+        wr(f + 16, 0)
+        wr(f + 24, 0)
+        wr(f + 48, 0)
+    } else {
+        wr(f, op)
+        wr(f + 8, dw(d, D_START) + ew(e0, E_SECTOR))
+        wr(f + 16, sectors)
+        wr(f + 24, ew(e0, E_PA))
+        wr(f + 48, if n > 1 { f + AIO_LIST * 8 } else { 0 })
+    }
+    wr(f + 40, vblk.RS_FREE)
+    put_dw(disk, D_AIOOP, op)
+    put_dw(disk, D_AIODEV, if op == vblk.T_FLUSH { disk } else { d })
+    put_dw(disk, D_AIOBUSY, 1)
+    hand(disk, f)
+    true
+}
+
+/// pax#849: disk `disk`'s chain finished under the lock (each request
+/// counted by its origin when it was not over yet): up to ticket `upto`
+/// (`ch_mark`'s), or whole when `upto` is 0; the request with the driver
+/// first.
+fn ch_drain(disk: u64, upto: u64) {
+    let f = dw(disk, D_AIO)
+    if f == 0 {
+        drain(disk)
+        return
+    }
+    var guard: u64 = 0
+    while guard < CHN + 8 {
+        drain(disk)
+        ch_settle(disk)
+        let head = rd(f + CH_HEAD * 8)
+        if head >= rd(f + CH_TAIL * 8) || (upto != 0 && head >= upto) {
+            return
+        }
+        if !launch_chain(disk) {
+            return
+        }
+        guard += 1
+    }
+}
+
+/// pax#849: buffer `s`'s bytes copied into a frame of the chain's and
+/// appended to its disk's chain as a HOME write (origin `o`): the buffer one
+/// copy more (B_SN), unchanged since (B_CHG clear), out of F1's queue (this
+/// write is its). False when no frame, ring room or count can be had: the
+/// caller writes it as before.
+fn snap(s: u64, o: u64) -> bool {
+    if (hw(s, H_FLAGS) & B_SN) >> B_SN_SHIFT >= SN_MAX {
+        return false
+    }
+    let (d, blk, bsize) = parts(s)
+    let disk = dw(d, D_DISK)
+    if aio(disk) == 0 {
+        return false
+    }
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return false
+    }
+    // # Safety: a frame just taken and the buffer's, bsize bytes each, through the HHDM.
+    unsafe { pax_tree_copy(pa + hh(), hw(s, H_PA) + hh(), bsize) }
+    let per = bsize / 512
+    if ch_put(disk, vblk.T_OUT, d, blk * per, per, pa, s + 1, hw(s, H_KEY), EF_OWN | (o << 8)) == 0 {
+        frames.free(pa)
+        return false
+    }
+    dequeue(s)
+    put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & !B_CHG) + (1 << B_SN_SHIFT))
+    true
+}
+
+/// pax#849: buffer `s` appended to its disk's chain (`snap`), or, when it
+/// cannot be, written now after the chain (under the lock, as before): 0 or
+/// the write's -EIO.
+fn snap_or_write(s: u64, o: u64) -> u64 {
+    if snap(s, o) {
+        return 0
+    }
+    write_slot(s)
+}
+
+/// pax#849: a FLUSH appended to device `d`'s disk's chain (nothing when the
+/// disk takes none).
+fn ch_flush(d: u64) {
+    let disk = dw(d, D_DISK)
+    if dw(disk, D_FLAGS) & F_FLUSH != 0 {
+        let _t = ch_put(disk, vblk.T_FLUSH, disk, 0, 0, 0, 0, 0, O_FLUSH << 8)
+    }
+}
+
+/// pax#849: a MARK appended to device `d`'s disk's chain, ending the run
+/// appended since the last: its ticket (`reached`, `status`), 0 when none
+/// could be appended.
+pub fn ch_mark(d: u64) -> u64 {
+    if !present(d) {
+        return 0
+    }
+    ch_put(dw(d, D_DISK), OP_MARK, d, 0, 0, 0, 0, 0, 0)
+}
+
+/// pax#849: whether ticket `t` of device `d`'s disk's chain is reached: every
+/// entry before its MARK finished (0: no ticket, reached).
+pub fn reached(d: u64, t: u64) -> bool {
+    if t == 0 || !present(d) {
+        return true
+    }
+    let f = dw(dw(d, D_DISK), D_AIO)
+    f == 0 || rd(f + CH_HEAD * 8) >= t
+}
+
+/// pax#849: a reached ticket's run: 0, or -EIO when a write of it failed (and
+/// its later writes were given up).
+pub fn status(d: u64, t: u64) -> u64 {
+    if t == 0 || !present(d) {
+        return 0
+    }
+    let f = dw(dw(d, D_DISK), D_AIO)
+    if f == 0 {
+        return 0
+    }
+    let e = ch_entry(f, t - 1)
+    if e != 0 && ew(e, E_OP) == OP_MARK && ew(e, E_TAG) >> 16 == t - 1 && ew(e, E_KEY) != 0 {
+        return neg(EIO)
+    }
+    0
+}
+
+/// pax#849: ticket `t` of device `d`'s disk waited for under the lock (each
+/// request counted by its origin): its status.
+pub fn ch_wait(d: u64, t: u64) -> u64 {
+    if t == 0 || !present(d) {
+        return 0
+    }
+    ch_drain(dw(d, D_DISK), t)
+    status(d, t)
+}
+
+/// pax#849: the most a raw read or write (kernel/files' block nodes) takes
+/// through the disk's chain at a call's start: this processor's bounce
+/// pages (BOUNCE_PAGES).
+pub const RAW_P1: u64 = 131072
+/// pax#849: `raw_status`'s answer for a request this processor has not in
+/// a chain.
+pub const RAW_NONE: u64 = 1
+// pax#849: this processor's raw request (kernel/scratch's IO_RAW): its ticket (0 none), its device + 1, sector,
+// sectors and type.
+const RW_T: u64 = 0
+const RW_D: u64 = 1
+const RW_S: u64 = 2
+const RW_N: u64 = 3
+const RW_OP: u64 = 4
+
+fn raw_w(k: u64) -> u64 {
+    scratch.word(scratch.IO_RAW + k)
+}
+
+fn put_raw(k: u64, v: u64) {
+    scratch.put_word(scratch.IO_RAW + k, v)
+}
+
+/// pax#849: where this processor's raw request of `n` sectors at `sector`
+/// of device `d`, type `op`, stands: RAW_NONE when it has none such; AGAIN
+/// while it is in the chain (the call waits off the lock: `wait_ticket`);
+/// once it is through, 0 or -EIO (the record given up).
+pub fn raw_status(d: u64, op: u64, sector: u64, n: u64) -> u64 {
+    let t = raw_w(RW_T)
+    if t == 0 || raw_w(RW_D) != d + 1 || raw_w(RW_S) != sector || raw_w(RW_N) != n || raw_w(RW_OP) != op {
+        return RAW_NONE
+    }
+    if !reached(d, t) {
+        let w = wait_ticket(d, t)
+        if w != 0 {
+            return w
+        }
+    }
+    put_raw(RW_T, 0)
+    status(d, t)
+}
+
+/// pax#849: this processor's raw request, if any, waited for under the lock
+/// and given up: its bounce pages are the caller's again.
+pub fn raw_quiet() {
+    let t = raw_w(RW_T)
+    if t != 0 {
+        let _s = ch_wait(raw_w(RW_D) - 1, t)
+        put_raw(RW_T, 0)
+    }
+}
+
+/// pax#849: `n` sectors at `sector` of device `d` read into (T_IN) or
+/// written from (T_OUT) the bounce pages listed at `bl` (a page an entry),
+/// through the disk's chain, and a MARK: this processor's raw request from
+/// here (`raw_status`). AGAIN while it is in the chain, its answer when it
+/// is through already (a USB disk's: waited for here), RAW_NONE when no
+/// chain can be had (the caller reads or writes as before).
+pub fn raw_start(d: u64, op: u64, sector: u64, n: u64, bl: u64) -> u64 {
+    raw_quiet()
+    if !present(d) || n == 0 || n > BOUNCE_PAGES * 8 {
+        return RAW_NONE
+    }
+    let disk = dw(d, D_DISK)
+    if aio(disk) == 0 {
+        return RAW_NONE
+    }
+    var i: u64 = 0
+    while i * 8 < n {
+        let m = if n - i * 8 < 8 { n - i * 8 } else { 8 }
+        if ch_put(disk, op, d, sector + i * 8, m, rd(bl + i * 8), 0, 0, O_RAW << 8) == 0 {
+            let _w = ch_wait(d, ch_mark(d))
+            return RAW_NONE
+        }
+        i += 1
+    }
+    let t = ch_mark(d)
+    put_raw(RW_T, t)
+    put_raw(RW_D, d + 1)
+    put_raw(RW_S, sector)
+    put_raw(RW_N, n)
+    put_raw(RW_OP, op)
+    pump(disk)
+    raw_status(d, op, sector, n)
+}
+
+/// pax#849: device `d`'s disk pumped (`pump`): what was just appended to its
+/// chain handed to the driver when it has nothing.
+pub fn kick(d: u64) {
+    if present(d) {
+        pump(dw(d, D_DISK))
+    }
+}
+
+/// pax#849: whether device `d`'s disk's chain is waited for off the lock (a
+/// clean point's `gap`): every present disk's.
+pub fn chain_off(d: u64) -> bool {
+    present(d)
+}
+
+/// pax#849: at a clean point that may wait (kernel/block's P1, `p1`),
+/// ticket `t` of device `d`: 0 when it is reached, else AGAIN (the call waits
+/// for the disk off the lock and runs again); a disk not waited for off the
+/// lock is waited for here (`ch_wait`) and answers 0.
+pub fn wait_ticket(d: u64, t: u64) -> u64 {
+    if reached(d, t) {
+        return 0
+    }
+    let disk = dw(d, D_DISK)
+    if !chain_off(d) || !p1() {
+        let _s = ch_wait(d, t)
+        return 0
+    }
+    pump(disk)
+    if reached(d, t) {
+        return 0
+    }
+    again(disk)
 }
 
 fn neg(e: u64) -> u64 {
@@ -2947,7 +3494,7 @@ fn victim() -> u64 {
     // pax#849: every buffer the hand could take is the queue's: its requests waited for under the lock (counted),
     // the hand looking again after each
     var round: u64 = 0
-    while st(S_AIOQ) != 0 || busy_disks() {
+    while st(S_AIOQ) != 0 || busy_disks() || chains_waiting() {
         settle_disks()
         let s1 = hand_pick(made)
         if s1 != NB {
@@ -2968,7 +3515,7 @@ fn victim() -> u64 {
         }
         var d: u64 = 0
         while d < count() {
-            let _o = ordered(d, false)
+            let _o = order(d) // pax#849: through the chain, waited for here
             d += 1
         }
         let s2 = hand_pick(made)
@@ -3009,8 +3556,8 @@ fn hand_pick(made: u64) -> u64 {
         let s = st(S_HAND) % made
         put_st(S_HAND, s + 1)
         let f = hw(s, H_FLAGS)
-        if f & (B_JRUN | B_RESV | BUSY) != 0 {
-            n += 1 // px68: the running transaction's: not written home, not taken (W1: nor a reserved one; pax#849: nor the queue's)
+        if f & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) != 0 {
+            n += 1 // px68: the running transaction's: not written home, not taken (W1: nor a reserved one; pax#849: nor the queue's, nor a chain's)
             continue
         }
         if wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META) {
@@ -3025,6 +3572,16 @@ fn hand_pick(made: u64) -> u64 {
                 // the hand goes on to a clean buffer
                 if wb && f & (B_DATA | B_META | B_JMETA) == B_DATA && queues(disk_of_slot(s)) {
                     enqueue(s, B_WQ)
+                    n += 1
+                    continue
+                }
+                // pax#849: a committed block awaiting its checkpoint: its copy written home through the disk's chain
+                // (after its commit there) as a run of its own, so its failure is no other's; the hand on to a
+                // clean buffer. Under the lock, as before, while a run is being made
+                let k = disk_of_slot(s)
+                if f & (B_META | B_JMETA) == B_JMETA && queues(k) && !ch_open(k) && snap(s, O_MWRITE) {
+                    let _t = ch_mark(k)
+                    pump(k)
                     n += 1
                     continue
                 }
@@ -3135,7 +3692,9 @@ fn fresh_as(d: u64, blk: u64, bsize: u64, data: bool) -> u64 {
     // px68: a block in the running transaction stays in it (a new
     // indirect block made again); a committed one's old contents are no
     // longer what it holds, so it is no longer awaiting a checkpoint.
-    put_hw(s, H_FLAGS, as_data((hw(s, H_FLAGS) & (B_DIRTY | B_JRUN | B_META | B_CLASS | B_RESV | B_WQ | B_AGAIN)) | B_VALID | B_REF, data))
+    // pax#849: copies of it in a chain stay counted; what they hold is not this any more (B_CHG)
+    let kf = hw(s, H_FLAGS)
+    put_hw(s, H_FLAGS, as_data((kf & (B_DIRTY | B_JRUN | B_JCOM | B_META | B_CLASS | B_RESV | B_WQ | B_AGAIN | B_SN | B_CHG)) | (if kf & B_SN != 0 { B_CHG } else { 0 }) | B_VALID | B_REF, data))
     kbump(K_FRESH, 1)
     va
 }
@@ -3192,7 +3751,7 @@ pub fn stray(va: u64) -> (u64, u64, bool) {
             }
             let (d, blk, _bsize) = parts(s)
             let f = hw(s, H_FLAGS)
-            if f & (B_DIRTY | B_JRUN | B_RESV | BUSY) == 0 {
+            if f & (B_DIRTY | B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) == 0 {
                 unhash(s)
                 put_hw(s, H_FLAGS, 0)
                 return (d, blk, false)
@@ -3233,12 +3792,69 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) + 1)
     }
     // pax#849: changed while its write is with the driver: it stays dirty when that completes
-    let kept = as_data(f & !(B_META | B_CLASS), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 })
+    // pax#849: and changed while a copy of it is in its disk's chain: that copy's write leaves it dirty
+    let kept = as_data(f & !(B_META | B_CLASS), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 }) | (if f & B_SN != 0 { B_CHG } else { 0 })
     put_hw(s, H_FLAGS, if c == 0 { kept | B_DIRTY } else { kept | B_DIRTY | B_META | ((c - 1) << B_CLASS_SHIFT) })
-    if st(S_POLICY) == WRITE_THROUGH && f & B_JRUN == 0 {
+    if st(S_POLICY) == WRITE_THROUGH && f & (B_JRUN | B_JCOM) == 0 {
+        // pax#849: its copy appended to the disk's chain, in the order the call makes its changes, and waited for
+        // when the call ends (P2, `p2_end`), not here in its middle
+        let disk = dw(d, D_DISK)
+        if snap(s, if data { O_DATA } else { O_MWRITE }) {
+            scratch.put_word(scratch.IO_P2, scratch.word(scratch.IO_P2) | (1 << (disk / DPD)))
+            pump(disk)
+            return 0
+        }
         return write_slot(s)
     }
     0
+}
+
+/// pax#849: whether this call appended write-through writes it waits for at
+/// its end (`p2_end`).
+pub fn p2_pending() -> bool {
+    scratch.word(scratch.IO_P2) != 0
+}
+
+/// pax#849: the most waits off the lock (`gap`) a call's end takes for its
+/// write-through writes before it waits for them under the lock.
+const P2_ROUNDS: u64 = 256
+
+/// pax#849: a call's end (P2, kernel/user's `serve`): the write-through
+/// writes it appended (`mark`) waited for before it returns, off the kernel
+/// lock (`gap`, interrupts on), each disk's run ended by a MARK; under the
+/// lock when the gap is refused or its rounds are spent. The call's answer
+/// `r`, or -EIO when a write of it failed and `r` was not an error (the
+/// buffer stays dirty, for the next sync).
+pub fn p2_end(r: u64) -> u64 {
+    let m = scratch.word(scratch.IO_P2)
+    if m == 0 || base() == 0 {
+        return r
+    }
+    scratch.put_word(scratch.IO_P2, 0)
+    var res = r
+    var k: u64 = 0
+    while k < disks() {
+        if m & (1 << k) != 0 {
+            let disk = k * DPD
+            let t = ch_mark(disk)
+            pump(disk)
+            var rounds: u64 = 0
+            while !reached(disk, t) && rounds < P2_ROUNDS {
+                if !gap(disk) {
+                    break
+                }
+                rounds += 1
+                if sched.ended_here() {
+                    return res // ended in place meanwhile: its writes are the cache's, written all the same
+                }
+            }
+            if ch_wait(disk, t) != 0 && res < 0x8000000000000000 {
+                res = neg(EIO)
+            }
+        }
+        k += 1
+    }
+    res
 }
 
 /// Write every dirty buffer of disk `d`, then FLUSH it: 0 or -EIO (the
@@ -3251,9 +3867,123 @@ pub fn sync(d: u64) -> u64 {
     if !present(d) {
         return 0
     }
+    // pax#849: the same writes through the disk's chain (`sync_run`), waited for here, under the lock
+    let t = run(d, true, true)
+    if t != 0 {
+        return ch_wait(d, t)
+    }
     let err = ordered(d, true)
     let f = flush(d)
     if err != 0 { err } else { f }
+}
+
+/// pax#849: `sync` of device `d` at a call's start (fsync of a block device
+/// node): its run appended and waited for off the lock (`wait_ticket`; the
+/// call's own word 1 keeps the ticket across its runs); as `sync` where the
+/// call may not wait so.
+pub fn sync_at_start(d: u64) -> u64 {
+    if !present(d) {
+        return 0
+    }
+    if !p1() {
+        return sync(d)
+    }
+    var t = p1_word(1)
+    if t == 0 {
+        t = run(d, true, true)
+        if t == 0 {
+            return sync(d)
+        }
+        put_p1_word(1, t)
+    }
+    let w = wait_ticket(d, t)
+    if w != 0 {
+        return w
+    }
+    status(d, t)
+}
+
+/// pax#849: `sync`'s writes appended to device `d`'s disk's chain, in their
+/// order, and a MARK after them: its ticket, for a caller that waits at a
+/// clean point (`wait_ticket`) or under the lock (`ch_wait`); 0 when the
+/// disk has no chain (the caller syncs as before).
+pub fn sync_run(d: u64) -> u64 {
+    if !present(d) { 0 } else { run(d, true, true) }
+}
+
+/// pax#849: `order`'s writes appended to the chain, as `sync_run`'s.
+pub fn order_run(d: u64) -> u64 {
+    if !present(d) { 0 } else { run(d, false, false) }
+}
+
+/// pax#849: whether a dirty buffer of flags `f` is one a run writes: no
+/// journal holds it, and it has no copy in a chain that is as it is now.
+fn unwritten(f: u64) -> bool {
+    f & (B_DIRTY | B_JRUN | B_JCOM) == B_DIRTY && (f & B_SN == 0 || f & B_CHG != 0)
+}
+
+/// pax#849: a run appended to device `d`'s disk's chain: with `data` the
+/// buffers of no class (file data) and class 0, then each class in turn, a
+/// FLUSH before a class after one it wrote (`ordered`'s order, each buffer
+/// as it is now: `snap`); a FLUSH at the end when `always` or anything was
+/// written; then a MARK. The MARK's ticket, the disk pumped; 0 when the disk
+/// has no chain.
+fn run(d: u64, data: bool, always: bool) -> u64 {
+    let disk = dw(d, D_DISK)
+    if aio(disk) == 0 {
+        return 0
+    }
+    var owed = false
+    if data && run_pass(d, 0) > 0 {
+        owed = true
+    }
+    var c: u64 = 1
+    while c <= CLASSES {
+        if run_waiting(d, c) {
+            if owed && c > 1 {
+                ch_flush(d) // the classes before it on the disk's medium first
+            }
+            if run_pass(d, c) > 0 {
+                owed = true
+            }
+        }
+        c += 1
+    }
+    if always || owed {
+        ch_flush(d)
+    }
+    let t = ch_mark(d)
+    pump(disk)
+    t
+}
+
+/// pax#849: whether device `d` has a buffer of `class_of` `c` a run writes.
+fn run_waiting(d: u64, c: u64) -> bool {
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if unwritten(f) && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
+            return true
+        }
+        s += 1
+    }
+    false
+}
+
+/// pax#849: every buffer of device `d` of `class_of` `c` a run writes,
+/// appended (`snap_or_write`): how many.
+fn run_pass(d: u64, c: u64) -> u64 {
+    var n: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if unwritten(f) && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
+            let _w = snap_or_write(s, if f & B_DATA != 0 { O_DATA } else { O_MWRITE })
+            n += 1
+        }
+        s += 1
+    }
+    n
 }
 
 /// px151 (pax#442): the dirty metadata of disk `d` written class by class
@@ -3262,6 +3992,10 @@ pub fn sync(d: u64) -> u64 {
 pub fn order(d: u64) -> u64 {
     if !present(d) {
         return 0
+    }
+    let t = run(d, false, false) // pax#849: as `sync`
+    if t != 0 {
+        return ch_wait(d, t)
     }
     let (err, owed) = ordered_owed(d, false)
     if err != 0 {
@@ -3321,7 +4055,7 @@ fn waiting(d: u64, c: u64) -> bool {
     var s: u64 = 0
     while s < st(S_MADE) {
         let f = hw(s, H_FLAGS)
-        if f & (B_DIRTY | B_JRUN) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
+        if f & (B_DIRTY | B_JRUN | B_JCOM) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
             return true
         }
         s += 1
@@ -3339,7 +4073,7 @@ fn pass(d: u64, c: u64) -> (u64, u64) {
     while s < st(S_MADE) {
         // px68: a running transaction's buffer is the journal's to write
         let f = hw(s, H_FLAGS)
-        if f & (B_DIRTY | B_JRUN) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
+        if f & (B_DIRTY | B_JRUN | B_JCOM) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
             let w = write_slot(s)
             if w != 0 && err == 0 {
                 err = w
@@ -3359,6 +4093,15 @@ pub fn write_now(d: u64, blk: u64, bsize: u64) -> u64 {
     let s = find(key(d, bsize, blk))
     if s == NB {
         return neg(ENOSPC)
+    }
+    // pax#849: its copy and a FLUSH appended to the disk's chain, not waited for: what is written in its class later
+    // is written after them
+    let disk = dw(d, D_DISK)
+    if aio(disk) != 0 && (hw(s, H_FLAGS) & (B_DIRTY | B_JRUN) != B_DIRTY || snap(s, O_MWRITE)) {
+        ch_flush(d)
+        let _t = ch_mark(d)
+        pump(disk)
+        return 0
     }
     if hw(s, H_FLAGS) & (B_DIRTY | B_JRUN) == B_DIRTY {
         let w = write_slot(s)
@@ -3398,7 +4141,7 @@ pub fn jdirty(d: u64, blk: u64, bsize: u64) -> u64 {
     } else {
         kbump(K_REDIRTY, 1)
     }
-    put_hw(s, H_FLAGS, f | B_DIRTY | B_JRUN | B_JMETA)
+    put_hw(s, H_FLAGS, f | B_DIRTY | B_JRUN | B_JMETA | (if f & B_SN != 0 { B_CHG } else { 0 }))
     if f & B_JRUN == 0 { 1 } else { 0 }
 }
 
@@ -3435,6 +4178,114 @@ pub fn jdone(d: u64, blk: u64, bsize: u64) {
     let s = find(key(d, bsize, blk))
     if s != NB {
         put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & !B_JRUN) | B_JMETA)
+    }
+}
+
+/// pax#849: block `blk`, in the running transaction, joins the one being
+/// committed (B_JCOM): still never written home or evicted, and no longer
+/// the running transaction's (`jdirty` makes it so again when it changes).
+pub fn jclose(d: u64, blk: u64, bsize: u64) {
+    let s = find(key(d, bsize, blk))
+    if s != NB {
+        put_hw(s, H_FLAGS, (hw(s, H_FLAGS) & !B_JRUN) | B_JCOM)
+    }
+}
+
+/// pax#849: block `blk`'s commit is on the disk: out of the committed
+/// transaction; a committed block awaiting its checkpoint (B_JMETA) while it
+/// is dirty, else (its checkpoint wrote it home) nothing of the journal's.
+pub fn jcommitted(d: u64, blk: u64, bsize: u64) {
+    let s = find(key(d, bsize, blk))
+    if s != NB {
+        let f = hw(s, H_FLAGS) & !B_JCOM
+        put_hw(s, H_FLAGS, if f & B_DIRTY == 0 && f & B_JRUN == 0 { f & !B_JMETA } else { f })
+    }
+}
+
+/// pax#849: `n` sectors at `sector` of device `d` written, in the disk's
+/// chain, from a copy of the bytes at kernel address `src` (the journal's
+/// log blocks, its superblock, a block's escaped copy): whether it was
+/// appended (false: no frame for the copy, or none for the ring).
+pub fn ch_copy(d: u64, sector: u64, n: u64, src: u64) -> bool {
+    if !present(d) || n == 0 || n > 8 {
+        return false
+    }
+    let disk = dw(d, D_DISK)
+    if aio(disk) == 0 {
+        return false
+    }
+    let pa = frames.alloc() else 0
+    if pa == 0 {
+        return false
+    }
+    // # Safety: a frame just taken and the caller's n * 512 bytes, through the HHDM.
+    unsafe { pax_tree_copy(pa + hh(), src, n * 512) }
+    if ch_put(disk, vblk.T_OUT, d, sector, n, pa, 0, 0, EF_OWN | (O_JNL << 8)) == 0 {
+        frames.free(pa)
+        return false
+    }
+    true
+}
+
+/// pax#849: a FLUSH appended to device `d`'s disk's chain (kernel/journal's
+/// between its log and its commit block, and after the commit block).
+pub fn ch_barrier(d: u64) {
+    if present(d) {
+        ch_flush(d)
+    }
+}
+
+/// pax#849: `write_data`'s buffers appended to the disk's chain (a commit's
+/// ordered data, before its log): every dirty buffer of disk `d` that is in
+/// no transaction and not journalled metadata, as it is now. 0, or the
+/// first -EIO of one that had to be written now (no frame for its copy).
+pub fn ch_data(d: u64) -> u64 {
+    var err: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if unwritten(f) && f & B_JMETA == 0 && key_dev(hw(s, H_KEY)) == d + 1 {
+            let w = snap_or_write(s, O_DATA)
+            if w != 0 && err == 0 {
+                err = w
+            }
+        }
+        s += 1
+    }
+    err
+}
+
+/// pax#849: the checkpoint's home writes appended to the disk's chain:
+/// every committed block of disk `d` awaiting its checkpoint (the one just
+/// closed, B_JCOM, among them), as it is now, none of the running
+/// transaction's. 0, or the first -EIO of one written now.
+pub fn ch_checkpoint(d: u64) -> u64 {
+    var err: u64 = 0
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if f & (B_DIRTY | B_JRUN | B_JMETA) == (B_DIRTY | B_JMETA) && key_dev(hw(s, H_KEY)) == d + 1 {
+            let w = snap_or_write(s, O_JNL)
+            if w != 0 && err == 0 {
+                err = w
+            }
+        }
+        s += 1
+    }
+    err
+}
+
+/// pax#849: after a checkpoint in the chain is through: a clean committed
+/// block of disk `d` is nothing of the journal's any more (`checkpoint`'s
+/// rule).
+pub fn jcheckpointed(d: u64) {
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if f & (B_DIRTY | B_JRUN | B_JCOM | B_JMETA) == B_JMETA && key_dev(hw(s, H_KEY)) == d + 1 {
+            put_hw(s, H_FLAGS, f & !B_JMETA)
+        }
+        s += 1
     }
 }
 
@@ -3482,14 +4333,14 @@ pub fn checkpoint(d: u64) -> u64 {
 /// later `get` reads the disk again.
 pub fn forget(d: u64) {
     if present(d) {
-        drain(dw(d, D_DISK)) // pax#849: nothing of the device's left with its driver
+        ch_drain(dw(d, D_DISK), 0) // pax#849: nothing of the device's left with its driver or in its chain
     }
     var s: u64 = 0
     while s < st(S_MADE) {
         if key_dev(hw(s, H_KEY)) == d + 1 && hw(s, H_FLAGS) & B_RQ != 0 {
             dequeue(s) // pax#849: a read queued for a device going away: given up
         }
-        if key_dev(hw(s, H_KEY)) == d + 1 && hw(s, H_FLAGS) & (B_DIRTY | BUSY) == 0 {
+        if key_dev(hw(s, H_KEY)) == d + 1 && hw(s, H_FLAGS) & (B_DIRTY | BUSY | B_SN) == 0 {
             unhash(s)
             put_hw(s, H_FLAGS, 0)
         }
@@ -3555,7 +4406,7 @@ pub fn pinned_at(d: u64, blk: u64, bsize: u64) -> u64 {
         return 0
     }
     let s = find(key(d, bsize, blk))
-    if s == NB || hw(s, H_FLAGS) & (B_RESV | B_JRUN) == 0 { 0 } else { hw(s, H_PA) + hh() }
+    if s == NB || hw(s, H_FLAGS) & (B_RESV | B_JRUN | B_JCOM) == 0 { 0 } else { hw(s, H_PA) + hh() }
 }
 
 /// W1: whether block `blk`'s buffer is in a running transaction (B_JRUN).
@@ -3573,7 +4424,7 @@ pub fn held_buffer(d: u64, blk: u64, bsize: u64) -> bool {
         return false
     }
     let s = find(key(d, bsize, blk))
-    s != NB && hw(s, H_FLAGS) & (B_JRUN | B_RESV) != 0
+    s != NB && hw(s, H_FLAGS) & (B_JRUN | B_JCOM | B_RESV) != 0
 }
 
 /// W1: the buffers held (in a running transaction or pinned): (those of every disk but `d`, those of
@@ -3583,7 +4434,7 @@ pub fn held(d: u64) -> (u64, u64) {
     var own: u64 = 0
     var s: u64 = 0
     while base() != 0 && s < st(S_MADE) {
-        if hw(s, H_FLAGS) & (B_JRUN | B_RESV) != 0 {
+        if hw(s, H_FLAGS) & (B_JRUN | B_JCOM | B_RESV) != 0 {
             if key_dev(hw(s, H_KEY)) == d + 1 { own += 1 } else { others += 1 }
         }
         s += 1
@@ -3609,7 +4460,7 @@ pub fn takeable() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
     while base() != 0 && s < st(S_MADE) {
-        if hw(s, H_FLAGS) & (B_JRUN | B_RESV | BUSY) == 0 {
+        if hw(s, H_FLAGS) & (B_JRUN | B_JCOM | B_RESV | BUSY | B_SN) == 0 {
             n += 1
         }
         s += 1
@@ -4115,7 +4966,7 @@ pub fn raw_wrote(d: u64, sector: u64, n: u64) {
     var s: u64 = 0
     while s < st(S_MADE) {
         let k = hw(s, H_KEY)
-        if k != 0 && hw(s, H_FLAGS) & (B_DIRTY | BUSY) == 0 {
+        if k != 0 && hw(s, H_FLAGS) & (B_DIRTY | BUSY | B_SN) == 0 {
             let (dev, blk, bsize) = parts(s)
             if present(dev) && disk_of(dev) == disk {
                 let per = bsize / 512
