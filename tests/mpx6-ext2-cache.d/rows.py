@@ -133,6 +133,9 @@
 #             directory block, an unlink's); write-through's every write.
 #   FLUSHER-UNDER-KLOCK-<boot>  12 s of the flusher's turns over dirty data and metadata (klock3, klock2, klockusb).
 #             Red today: the flusher's sync or commit under the lock.
+#   LARGE-READ-<boot>, LARGE-PREAD-<boot>  the file's data in a single cold read larger than the prefetch window
+#             (klock3 and klock2). One unaligned 4 MiB + 37 byte call, correct bytes, count and file position; no
+#             data wait under the lock and at least 16 completions off it. The old tail waited about 900 times.
 #   RAW-UNDER-KLOCK-<boot>      /dev/sdb written raw (64 KiB pieces and 1000 bytes across sectors) and read back,
 #             every piece equal (klock3, klock2). Red today: every raw request under the lock.
 #   IO-UNDER-KLOCK-klockwt and -klockusb: as above (at least 32 requests off the lock for 8 MiB). Red today:
@@ -160,6 +163,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,11 +182,13 @@ KLOCK_SMALL = KLOCK_BIG - 4020 * 4096
 # pax#849: each klock boot's file system, mount options, bus, MiB a round, rounds, execs and phases (churn.c's
 # `klock`); the raw phase writes the second AHCI disk, /dev/sdb, of KLOCK_RAW bytes.
 KLOCK_BOOTS = {
-    "klock3": ("ext3", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw"),
-    "klock2": ("ext2", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw"),
+    "klock3": ("ext3", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw,large"),
+    "klock2": ("ext2", "defaults", "ahci", KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS, "sync,meta,flusher,raw,large"),
     "klockwt": ("ext2", "sync", "ahci", 8, 1, KLOCK_EXECS, "sync,meta"),
     "klockusb": ("ext2", "defaults", "usb", 8, 1, KLOCK_EXECS, "sync,meta,flusher"),
 }
+LARGE_SIZE = (4 << 20) + 37
+LARGE_AT = {"read": (4 << 20) + 123, "pread": (10 << 20) + 123}
 KLOCK_RAW = 64 << 20
 # pax#849: a window's phases (churn.c's lines) and the row that gates it: no request awaited under the kernel lock
 # but metadata reads (io-under's other origins' differences all 0), and at least one completed off it
@@ -424,7 +430,10 @@ class Suite:
                                capture_output=True, text=True)
             if r.returncode or path.stat().st_size != size:
                 die("bigelf.py:\n" + r.stdout + r.stderr)
-            digests[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            blob = path.read_bytes()
+            digests[name] = hashlib.sha256(blob).hexdigest()
+            if name == "big":
+                self.large_checks = {op: f"{zlib.adler32(blob[at:at + LARGE_SIZE]):08x}" for op, at in LARGE_AT.items()}
         env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
         self.klock_disks = {}
         for fs in sorted({KLOCK_BOOTS[r][0] for r in self.rows if r in KLOCK_ROWS}):
@@ -621,6 +630,19 @@ class Suite:
                      f"{what} ({fs}, {opts}, {bus}): {bad} requests awaited holding the kernel lock other than metadata "
                      f"reads (want 0), {mread} metadata reads, {do} completed off it (want >= 1)" + extra
                      + self.origins(under, a, b))
+        if "large" in phases:
+            for op, at in LARGE_AT.items():
+                name = f"LARGE-{op.upper()}-{row}"
+                end = 19 if op == "pread" else at + LARGE_SIZE
+                want = f"klock: large {op} count {LARGE_SIZE} offset {end} adler {self.large_checks[op]}"
+                a, b = io.get(op + "0"), io.get(op)
+                if not a or not b or text.splitlines().count(want) != 1:
+                    self.row(name, False, f"missing counters or {want!r}")
+                    continue
+                data, off = b[1] - a[1], b[2] - a[2]
+                self.row(name, data == 0 and off >= 16,
+                         f"{LARGE_SIZE} bytes and offset exact; data waits under lock {data} (want 0), "
+                         f"requests off lock {off} (want >= 16)")
         for e in range(1, execs + 1):
             st = re.search(rf"^klock: exec {e} status 0 in (\d+) ms$", text, re.M)
             sm = re.search(rf"^klock: small {e} status 0 in (\d+) ms$", text, re.M)
