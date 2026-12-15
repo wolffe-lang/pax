@@ -11,7 +11,11 @@
 //! The pipes are kernel/xhci's (`bulk`, `clear_halt`, `bot_reset`): each
 //! command is one CBW out, its data in or out, one CSW in, polled with IF
 //! clear to a deadline as kernel/ahci's commands are, one command at a
-//! time on the kernel's single CPU. LUN 0 only (Get Max LUN is never
+//! time on the kernel's single CPU. pax#849: kernel/block's requests run a
+//! stage at a time (`submit` queues the CBW, `advance` takes the command on
+//! as each stage's event comes, `stage_probe` and `done_at` name the event ring's
+//! entry a wait reads off the kernel lock); recovery stays as it was, under
+//! the lock, in a call's context. LUN 0 only (Get Max LUN is never
 //! asked: many one-LUN devices stall it). 512-byte logical blocks only,
 //! at most 2^32 of them (READ CAPACITY(16) is not sent; a larger disk is
 //! refused by name), 240 blocks a command (Linux's usb-storage's
@@ -40,6 +44,9 @@ extern "c" let pax_xhci_dma_page: *u8
 extern "c" let pax_xhci_bulk: *u8
 extern "c" let pax_xhci_clear_halt: *u8
 extern "c" let pax_xhci_bot_reset: *u8
+extern "c" let pax_xhci_bulk_start: *u8 // pax#849: a bulk TD in two steps, its event looked for off the lock
+extern "c" let pax_xhci_bulk_poll: *u8
+extern "c" let pax_xhci_bulk_probe: *u8
 
 fn live(d: u64) -> bool {
     // # Safety: kernel/xhci's export reads its own device record.
@@ -66,6 +73,18 @@ fn bulk(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64)
     // page or kernel/block's request pages, held across the call.
     let v = unsafe { pax_call5(pax_xhci_bulk as u64, d, (us << 1) | (if inward { 1 } else { 0 }), list, at, n) }
     (v & 255, v >> 8)
+}
+/// pax#849: `bulk`'s first step (kernel/xhci's `bulk_start`): whether the TD
+/// is queued.
+fn bulk_start(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> bool {
+    // # Safety: as `bulk`.
+    unsafe { pax_call5(pax_xhci_bulk_start as u64, d, (us << 1) | (if inward { 1 } else { 0 }), list, at, n) } != 0
+}
+/// pax#849: its second step: (code, moved, over).
+fn bulk_poll(d: u64) -> (u64, u64, bool) {
+    // # Safety: kernel/xhci's export on its own device record.
+    let v = unsafe { pax_call5(pax_xhci_bulk_poll as u64, d, 0, 0, 0, 0) }
+    ((v >> 1) & 255, v >> 9, v & 1 != 0)
 }
 fn clear_halt(d: u64, inward: bool) -> bool {
     // # Safety: kernel/xhci's export on its own device record.
@@ -98,6 +117,22 @@ const U_DMA: u64 = 10 // its DMA page: the CBW at 0, the CSW at 64, replies at 5
 const U_SAID: u64 = 11 // errors named on the log (the first eight)
 const U_BYTES: u64 = 12 // bytes moved
 const U_INQ: u64 = 16 // INQUIRY's first 36 bytes, from byte 128
+// pax#849: the command in flight (`submit` begins it, `advance` takes it on a stage under the kernel lock, each stage
+// awaited off it between): its stage (0 none; ST_CBW, ST_DATA, ST_CSW, ST_CSW2: the CSW read again after a stall),
+// the block record it answers, its data's bytes, direction, page list and range, its deadline (µs) a stage, its
+// kind (0 READ or WRITE, 1 SYNCHRONIZE CACHE).
+const U_ST: u64 = 24
+const U_REQ: u64 = 25
+const U_N: u64 = 26
+const U_INW: u64 = 27
+const U_LIST: u64 = 28
+const U_AT: u64 = 29
+const U_US: u64 = 30
+const U_KIND: u64 = 31
+const ST_CBW: u64 = 1
+const ST_DATA: u64 = 2
+const ST_CSW: u64 = 3
+const ST_CSW2: u64 = 4
 
 const CBW_SIG: u64 = 0x43425355 // "USBC"
 const CSW_SIG: u64 = 0x53425355 // "USBS"
@@ -369,16 +404,20 @@ fn failed(p: u64, what: str) {
     sync.release(sync.console(), s)
 }
 
-/// Complete one kernel/block request (its record: op at 0, LBA at 1,
-/// count at 2, the physical buffer at 3 or the page list at 6; status at
-/// 4, state at 5) synchronously: READ(10), WRITE(10) or SYNCHRONIZE
-/// CACHE(10). A device that refuses SYNCHRONIZE CACHE as an ILLEGAL
-/// REQUEST is asked no more and its flushes succeed (it has no cache it
-/// will name); every other failure is the record's error.
+/// Begin one kernel/block request (its record: op at 0, LBA at 1, count at
+/// 2, the physical buffer at 3 or the page list at 6; status at 4, state
+/// at 5): READ(10), WRITE(10) or SYNCHRONIZE CACHE(10). A device that
+/// refuses SYNCHRONIZE CACHE as an ILLEGAL REQUEST is asked no more and its
+/// flushes succeed (it has no cache it will name); every other failure is
+/// the record's error. pax#849: the command's CBW is queued and the record
+/// left with the device (state 1); `advance` takes it on (its data, its
+/// CSW) as each stage ends, under the kernel lock, the stages awaited off
+/// it (kernel/block's `gap`); `wait` takes it to its end here. A request
+/// refused before any stage is complete at once (state 2).
 pub fn submit(u: u64, r: u64) {
     let p = unit(u)
     var result: u64 = 0x10001
-    if p != 0 && up(u) {
+    if p != 0 && up(u) && get(p, U_ST) == 0 {
         put(p, U_REQS, get(p, U_REQS) + 1)
         let op = get(r, 0)
         let lba = get(r, 1)
@@ -387,24 +426,15 @@ pub fn submit(u: u64, r: u64) {
             if get(p, U_FLUSH) == 0 { result = 0 } else {
                 cdb_clear(p)
                 cdb(p, 0, 0x35)
-                let st = bot(p, 10, false, 0, 0, 0, 60000000)
-                if st == OK { result = 0 } else if st == FAILED {
-                    let (key, _a, _q) = sense(p)
-                    if key == 5 { put(p, U_FLUSH, 0); result = 0 } else { failed(p, "SYNCHRONIZE CACHE(10)") }
-                }
+                if bot_start(p, r, 1, 10, false, 0, 0, 0, 60000000) { return }
+                result = 0x10001
             }
         } else if (op == 0 || op == 1) && n > 0 && n <= MAX_SECTORS && lba < get(p, U_SECTORS) && n <= get(p, U_SECTORS) - lba {
             if op == 1 && get(p, U_RO) != 0 {
                 result = 0x10002
             } else {
                 rw10(p, op == 1, lba, n)
-                let st = bot(p, 10, op == 0, get(r, 6), get(r, 3), n * 512, 30000000)
-                if st == OK {
-                    result = 0
-                    put(p, U_BYTES, get(p, U_BYTES) + n * 512)
-                } else if st == FAILED {
-                    failed(p, if op == 1 { "WRITE(10)" } else { "READ(10)" })
-                }
+                if bot_start(p, r, 0, 10, op == 0, get(r, 6), get(r, 3), n * 512, 30000000) { return }
             }
         } else {
             result = 0x10002
@@ -414,5 +444,136 @@ pub fn submit(u: u64, r: u64) {
     put(r, 5, 2)
 }
 
-/// The status of the request `submit` completed (0 success).
-pub fn wait(u: u64, r: u64) -> u64 { get(r, 4) }
+/// pax#849: `bot`'s first stage: the CBW (the CDB already in it, `len`
+/// bytes) queued for unit record `p`, the command's data and deadline kept
+/// for the stages after (`advance`), record `r` with the device. False when
+/// even the CBW could not be queued (reset recovery done, as `bot`'s).
+fn bot_start(p: u64, r: u64, kind: u64, len: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> bool {
+    let d = get(p, U_DEV)
+    let b = dma(p)
+    let t = (get(p, U_TAG) + 1) & 0xffffffff
+    put(p, U_TAG, t)
+    w32(b, CBW_SIG); w32(b + 4, t); w32(b + 8, n)
+    w8(b + 12, if inward && n > 0 { 0x80 } else { 0 })
+    w8(b + 13, 0); w8(b + 14, len)
+    zero(b + 64, 16)
+    if !bulk_start(d, false, 0, phys(b), 31, us) {
+        let _x = recover(p, "CBW", 0)
+        return false
+    }
+    put(p, U_REQ, r); put(p, U_N, n); put(p, U_INW, if inward { 1 } else { 0 }); put(p, U_LIST, list)
+    put(p, U_AT, at); put(p, U_US, us); put(p, U_KIND, kind); put(p, U_ST, ST_CBW)
+    put(r, 5, 1)
+    true
+}
+
+/// pax#849: the stage after the one that ended begun, or the command
+/// ended: `bot`'s rules, stage by stage.
+fn stage_next(p: u64, code: u64, moved: u64) -> u64 {
+    let d = get(p, U_DEV)
+    let b = dma(p)
+    let inward = get(p, U_INW) != 0
+    let n = get(p, U_N)
+    let us = get(p, U_US)
+    let st = get(p, U_ST)
+    if st == ST_CBW {
+        if code != 1 || moved != 31 { return recover(p, "CBW", code) }
+        if n > 0 {
+            if !bulk_start(d, inward, get(p, U_LIST), get(p, U_AT), n, us) { return recover(p, "data stage", 0) }
+            put(p, U_ST, ST_DATA)
+            return 255
+        }
+    } else if st == ST_DATA {
+        if code == 6 {
+            if !clear_halt(d, inward) { return recover(p, "data stage", code) }
+        } else if code != 1 && !(code == 13 && inward) {
+            return recover(p, "data stage", code)
+        }
+    } else if st == ST_CSW && code == 6 {
+        if !clear_halt(d, true) { return recover(p, "CSW", code) }
+        if !bulk_start(d, true, 0, phys(b + 64), 13, us) { return recover(p, "CSW", 0) }
+        put(p, U_ST, ST_CSW2)
+        return 255
+    } else {
+        // the CSW (or its second read): `bot`'s checks
+        let t = get(p, U_TAG)
+        if (code != 1 && code != 13) || moved != 13 || r32(b + 64) != CSW_SIG || r32(b + 68) != t || r8(b + 76) > 2 {
+            return recover(p, "CSW", code)
+        }
+        if r8(b + 76) == 2 { return recover(p, "phase error", 2) }
+        if r8(b + 76) == 1 { return FAILED }
+        return OK
+    }
+    if !bulk_start(d, true, 0, phys(b + 64), 13, us) { return recover(p, "CSW", 0) }
+    put(p, U_ST, ST_CSW)
+    255
+}
+
+/// pax#849: unit `u`'s command for record `r` taken on when the stage in
+/// flight has ended (its event drained, kernel/xhci's `bulk_poll`): the next
+/// stage begun, or the record completed (`submit`'s answers). Whether the
+/// record is complete. Under the kernel lock.
+pub fn advance(u: u64, r: u64) -> bool {
+    let p = unit(u)
+    if get(r, 5) == 2 {
+        return true
+    }
+    if p == 0 || get(p, U_ST) == 0 || get(p, U_REQ) != r {
+        put(r, 4, 0x10001)
+        put(r, 5, 2)
+        return true
+    }
+    let (code, moved, over) = bulk_poll(get(p, U_DEV))
+    if !over {
+        return false
+    }
+    let st = stage_next(p, code, moved)
+    if st == 255 {
+        return false
+    }
+    put(p, U_ST, 0)
+    var result: u64 = 0x10001
+    if get(p, U_KIND) == 1 {
+        if st == OK { result = 0 } else if st == FAILED {
+            let (key, _a, _q) = sense(p)
+            if key == 5 { put(p, U_FLUSH, 0); result = 0 } else { failed(p, "SYNCHRONIZE CACHE(10)") }
+        }
+    } else if st == OK {
+        result = 0
+        put(p, U_BYTES, get(p, U_BYTES) + get(p, U_N))
+    } else if st == FAILED {
+        failed(p, if get(r, 0) == 1 { "WRITE(10)" } else { "READ(10)" })
+    }
+    put(r, 4, result)
+    put(r, 5, 2)
+    true
+}
+
+/// pax#849: off the kernel lock, where unit `u`'s stage in flight may end:
+/// (the event ring entry's word to read, the cycle bit it holds then), (0,
+/// 0) with none in flight. Read under the lock (`advance` changes it).
+pub fn stage_probe(u: u64) -> (u64, u64) {
+    let p = unit(u)
+    if p == 0 || get(p, U_ST) == 0 {
+        return (0, 0)
+    }
+    // # Safety: kernel/xhci's export reads its own records.
+    let v = unsafe { pax_call5(pax_xhci_bulk_probe as u64, get(p, U_DEV), 0, 0, 0, 0) }
+    if v == 0 { (0, 0) } else { ((v & !15) + 12, v & 1) }
+}
+
+/// pax#849: off the kernel lock: whether the event ring entry `stage_probe` named
+/// has been written (an event, maybe this stage's): one word read.
+pub fn done_at(a: u64, cycle: u64) -> bool {
+    r32(a) & 1 == cycle
+}
+
+/// The status of the request `submit` began (0 success), its stages taken
+/// to its end here (pax#849: `advance`, under the kernel lock), each bounded
+/// by its deadline.
+pub fn wait(u: u64, r: u64) -> u64 {
+    while !advance(u, r) {
+        sync.relax()
+    }
+    get(r, 4)
+}
