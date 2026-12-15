@@ -163,20 +163,29 @@ export fn pax_flushd(_arg: u64) {
         let _s = sched.sleep(FLUSH_TICKS)
         let saved = sync.irq_save()
         if block.counter(block.K_DIRTY) != 0 {
-            // pax#849: the file data first, off the kernel lock: every
-            // dirty data buffer queued for its disk (kernel/block's
-            // `drain_data`), writers held at their start meanwhile, this thread
-            // waiting off the lock on its processor (`wait_any`, a millisecond
-            // at most a round, DRAIN_ROUNDS rounds at most) while the disks
-            // write it; then the sync as before, under the lock, which finds no
-            // file data left to write there.
+            // pax#849: the turn is a call's start (kernel/block's P1): every
+            // volume's writes, its file data among them, appended to its
+            // disk's chain in their order (a plain volume's classes, a
+            // journal's commit) and waited for off the kernel lock on this
+            // processor (kernel/block's `gap`, a millisecond at most a round,
+            // DRAIN_ROUNDS rounds at most), the sync asked again after each
+            // (kernel/tree's `sync_all`), then under the lock.
+            block.p1_begin(true)
+            var r = tree.sync_all()
             var t: u64 = 0
-            while t < DRAIN_ROUNDS && block.drain_data(true) {
-                block.wait_any()
+            while r == block.AGAIN && t < DRAIN_ROUNDS {
+                let w = block.p1_take()
+                if w == 0 || !block.gap(w - 1) {
+                    block.p1_off()
+                }
                 t += 1
+                r = tree.sync_all()
             }
-            let _e = tree.sync_all()
-            let _r = block.drain_data(false)
+            if r == block.AGAIN {
+                block.p1_off()
+                let _e = tree.sync_all()
+            }
+            block.p1_begin(false)
             // # Safety: a scalar module var, IF clear.
             unsafe { flushed = flushed + 1 }
         }
@@ -185,7 +194,7 @@ export fn pax_flushd(_arg: u64) {
 }
 
 /// pax#849: the flusher's waits at most (each a millisecond at most) for its
-/// data part off the lock.
+/// turn's writes off the lock.
 const DRAIN_ROUNDS: u64 = 1000
 
 fn byte(a: u64) -> u64 {
