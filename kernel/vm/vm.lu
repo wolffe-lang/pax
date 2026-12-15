@@ -1142,6 +1142,17 @@ fn map_new(a: u64, lo: u64, hi: u64, ino: u64, off: u64, fl: u64) -> bool {
     false
 }
 
+/// Publish one checked, complete PT_LOAD run immediately after start.
+/// There are at most 64 program headers and start cleared all 192 slots.
+/// As for eager leaves, even a load lacking PF_R is readable on x86.
+/// Private writable leaves borrow read-only until their first write.
+pub fn map_image(a: u64, lo: u64, hi: u64, ino: u64, off: u64, flags: u64) -> bool {
+    var prot: u64 = 1
+    if flags & paging.RW != 0 { prot = prot | PROT_WRITE }
+    if flags & paging.NX == 0 { prot = prot | PROT_EXEC }
+    map_new(a, lo, hi, ino, off, prot)
+}
+
 /// Record `r` goes, and its hold on its inode (the last hold of one with
 /// no name gives its frames back: `tree.release`).
 fn map_free(a: u64, r: u64) {
