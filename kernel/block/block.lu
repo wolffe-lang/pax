@@ -290,6 +290,11 @@ const HX_HCRC: u64 = 10
 const S_PINNED: u64 = 104 // px68: misses that found every buffer held by a running transaction
 const S_AIOQ: u64 = 30 // pax#849: buffers queued for a disk's request off the lock (B_WQ, B_RQ), every disk's
 const S_FREEZE: u64 = 31 // pax#849: nonzero while the flusher drains file data off the lock: P1 writers wait
+const S_UNDER: u64 = 40 // pax#849: the requests awaited under the kernel lock, by origin (O_*), from here
+const S_ORIGIN: u64 = 48 // pax#849: the next request's origin (O_*), O_OTHER again after it
+// pax#849: while a request finishes the disk's earlier one to take the driver (`request`, `flush`), its origin + 1:
+// the request it waited behind is counted for it, the wait's cause; 0 otherwise (each counted for its own)
+const S_BEHIND: u64 = 49
 const S_EARLY: u64 = 110 // px151: metadata written in order before a sync, the cache full of it
 // The request record a driver is handed (8 words, kernel/vblk's layout) is the calling processor's: kernel/scratch's
 // REQ. Its eight words are each disk's table reader's sector frame (physical) now, all taken at `start`: a disk's
@@ -441,6 +446,26 @@ pub const K_UNDER: u64 = 8
 pub const K_UNDER_DATA: u64 = 9
 /// pax#849: requests completed off the kernel lock (the queue's).
 pub const K_OFF: u64 = 10
+// pax#849: what each request awaited under the kernel lock was for (`under`; /proc/pax-cpus' `io-under` line). A
+// file's data is K_UNDER_DATA. A request a synchronous one had to finish first (one request with the driver at a
+// time) is counted for the synchronous one: the wait's cause (S_BEHIND).
+/// pax#849: an origin not named below (the partition table, a drained
+/// request of no other origin).
+pub const O_OTHER: u64 = 0
+/// pax#849: a metadata block read.
+pub const O_MREAD: u64 = 1
+/// pax#849: a metadata block written.
+pub const O_MWRITE: u64 = 2
+/// pax#849: the journal's own blocks (its log, its superblock, the
+/// replay's).
+pub const O_JNL: u64 = 3
+/// pax#849: a FLUSH.
+pub const O_FLUSH: u64 = 4
+/// pax#849: raw device I/O (kernel/files' block nodes).
+pub const O_RAW: u64 = 5
+/// pax#849: any request to a USB disk, beside its origin.
+pub const O_USB: u64 = 6
+const O_DATA: u64 = 7 // a file's data: K_UNDER_DATA, which its caller counts
 
 /// px79: kernel/vblk's request types, for kernel/files' raw I/O (a module
 /// `const` cannot be initialised from another module's, wolf-lang#653).
@@ -519,6 +544,36 @@ pub fn counter(i: u64) -> u64 {
         return 0
     }
     st(S_COUNT + i)
+}
+
+/// pax#849: the requests awaited under the kernel lock for origin `o`
+/// (O_*) since the boot.
+pub fn under(o: u64) -> u64 {
+    if base() == 0 || o >= O_DATA {
+        return 0
+    }
+    st(S_UNDER + o)
+}
+
+/// pax#849: a request to disk `disk` awaited under the kernel lock, counted
+/// in K_UNDER and for origin `o` (O_*); a file's data is its caller's to
+/// count (K_UNDER_DATA).
+fn count_under(disk: u64, o: u64) {
+    kbump(K_UNDER, 1)
+    if o < O_DATA {
+        put_st(S_UNDER + o, st(S_UNDER + o) + 1)
+    }
+    if dw(disk, D_DRV) == DRV_USB {
+        put_st(S_UNDER + O_USB, st(S_UNDER + O_USB) + 1)
+    }
+}
+
+/// pax#849: the origin the caller of `request` or `flush` named (S_ORIGIN),
+/// taken: the word says O_OTHER again.
+fn take_origin() -> u64 {
+    let o = st(S_ORIGIN)
+    put_st(S_ORIGIN, O_OTHER)
+    o
 }
 
 fn zeroed() -> u64 {
@@ -1177,6 +1232,21 @@ fn waited(disk: u64, r: u64) -> u64 {
 /// refusal: past the capacity, a write to a read-only disk), each
 /// counted.
 pub fn rw(d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
+    rw_as(O_RAW, d, op, sector, n, pa)
+}
+
+/// pax#849: `rw` for kernel/journal's own blocks (its log, its superblock,
+/// the replay's reads and home writes), counted as the journal's.
+pub fn jrw(d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
+    rw_as(O_JNL, d, op, sector, n, pa)
+}
+
+/// pax#849: `rw`, its wait counted for origin `o` (O_*) when it is under the
+/// kernel lock.
+fn rw_as(o: u64, d: u64, op: u64, sector: u64, n: u64, pa: u64) -> u64 {
+    if base() != 0 {
+        put_st(S_ORIGIN, o)
+    }
     request(d, op, sector, n, pa, 0, 8)
 }
 
@@ -1189,6 +1259,7 @@ pub fn rw_pages(d: u64, op: u64, sector: u64, n: u64, list: u64) -> u64 {
         return neg(EIO)
     }
     if dw(disk_of(d), D_DRV) != DRV_VIRTIO {
+        put_st(S_ORIGIN, O_RAW) // pax#849: kernel/files' raw I/O alone asks for pages
         return request(d, op, sector, n, rd(list), list, max_sectors(d))
     }
     var done: u64 = 0
@@ -1204,6 +1275,7 @@ pub fn rw_pages(d: u64, op: u64, sector: u64, n: u64, list: u64) -> u64 {
 }
 
 fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) -> u64 {
+    let origin = if base() != 0 { take_origin() } else { O_OTHER } // pax#849
     if !present(d) {
         return neg(EIO)
     }
@@ -1235,7 +1307,9 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
         }
         return neg(EIO)
     }
+    put_st(S_BEHIND, origin + 1) // pax#849: counted for this request
     drain(disk) // pax#849: the disk's request off the lock finished first: one request with the driver at a time
+    put_st(S_BEHIND, 0)
     let r = scratch.addr(scratch.REQ)
     wr(r, op)
     wr(r + 8, dw(d, D_START) + sector)
@@ -1244,7 +1318,7 @@ fn request(d: u64, op: u64, sector: u64, n: u64, pa: u64, list: u64, most: u64) 
     wr(r + 48, list)
     hand(disk, r)
     let s = waited(disk, r)
-    kbump(K_UNDER, 1) // pax#849: awaited holding the kernel lock
+    count_under(disk, origin) // pax#849: awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
     var x = d
     while true {
@@ -1280,7 +1354,9 @@ pub fn flush(d: u64) -> u64 {
     if dw(disk, D_FLAGS) & F_FLUSH == 0 {
         return 0
     }
+    put_st(S_BEHIND, O_FLUSH + 1)
     drain(disk) // pax#849: as `request`
+    put_st(S_BEHIND, 0)
     let r = scratch.addr(scratch.REQ)
     wr(r, vblk.T_FLUSH)
     wr(r + 8, 0)
@@ -1289,7 +1365,7 @@ pub fn flush(d: u64) -> u64 {
     wr(r + 48, 0)
     hand(disk, r)
     let s = waited(disk, r)
-    kbump(K_UNDER, 1) // pax#849: awaited holding the kernel lock
+    count_under(disk, O_FLUSH) // pax#849: awaited holding the kernel lock
     wr(r + 40, vblk.RS_FREE)
     bump_dw(disk, D_FLUSHES, 1)
     kbump(K_FLUSHES, 1)
@@ -1422,8 +1498,10 @@ fn reap(disk: u64, force: bool) -> bool {
     if done {
         kbump(K_OFF, 1) // over before anyone waited for it under the lock
     } else {
-        kbump(K_UNDER, 1)
-        if rd(f + AIO_DATA * 8) != 0 {
+        let own = if rd(f + AIO_DATA * 8) != 0 { O_DATA } else { O_OTHER }
+        let o = if st(S_BEHIND) != 0 { st(S_BEHIND) - 1 } else { own } // pax#849: a wait behind is the waiter's
+        count_under(disk, o)
+        if o == O_DATA {
             kbump(K_UNDER_DATA, 1)
         }
     }
@@ -2008,7 +2086,7 @@ fn scr() -> u64 {
 /// -EIO. The array reader's window is forgotten.
 fn read_scr(lba: u64, n: u64) -> u64 {
     scratch.put_word(scratch.PT_WN, 0)
-    rw(cur_disk(), vblk.T_IN, lba, n, scr_pa())
+    rw_as(O_OTHER, cur_disk(), vblk.T_IN, lba, n, scr_pa())
 }
 
 /// Byte `o` of the entry array that starts at PT_AELBA, through a window
@@ -2021,7 +2099,7 @@ fn arr_byte(o: u64) -> u64 {
         if n > 8 {
             n = 8
         }
-        if rw(cur_disk(), vblk.T_IN, s, n, scr_pa()) != 0 {
+        if rw_as(O_OTHER, cur_disk(), vblk.T_IN, s, n, scr_pa()) != 0 {
             scratch.put_word(scratch.PT_AERR, 1)
             scratch.put_word(scratch.PT_WN, 0)
             return 0
@@ -2828,7 +2906,7 @@ fn write_slot(s: u64) -> u64 {
     }
     dequeue(s)
     let per = bsize / 512
-    let r = rw(d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
+    let r = rw_as(if hw(s, H_FLAGS) & B_DATA != 0 { O_DATA } else { O_MWRITE }, d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
     kbump(K_WRITES, 1)
     if hw(s, H_FLAGS) & B_DATA != 0 {
         kbump(K_UNDER_DATA, 1) // pax#849: a file's data, awaited under the kernel lock (`request` counted it in K_UNDER)
@@ -3000,7 +3078,7 @@ fn cached(d: u64, blk: u64, bsize: u64, data: bool) -> u64 {
         return 0
     }
     let per = bsize / 512
-    let r = rw(d, vblk.T_IN, blk * per, per, hw(v, H_PA))
+    let r = rw_as(if data { O_DATA } else { O_MREAD }, d, vblk.T_IN, blk * per, per, hw(v, H_PA))
     kbump(K_MISSES, 1)
     if data {
         kbump(K_UNDER_DATA, 1) // pax#849: a file's data, awaited under the kernel lock (`request` counted it in K_UNDER)
