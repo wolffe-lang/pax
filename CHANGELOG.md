@@ -7,21 +7,20 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
-- **No copy waits for its own space's memory word under the kernel lock** (pax#850). A thread's copy to or from its
-  own memory took its space's mm word under the kernel lock and, when a sibling's `mmap`, `munmap`, `mprotect` or
-  `brk` held it off the lock, spun there with interrupts off: every other processor's entry, ticks included, waited
-  behind it for the length of the sibling's call (a 32 MiB `mmap` beside a sibling's `clock_gettime` stalled the
-  whole machine up to 57 ms at a time on the 860). pax#650 gave stat, open, a regular file's copies, faults, futex,
-  clone, exec and a few calls of a thread's start a retry off the lock; every other system call now passes a gate
-  first (kernel/sched's `mm_gate`): while another processor holds the word, the lock is given back and the gate waits
-  for that processor off it, then looks again, taking nothing across the wait. Once the word reads free no take of it
-  under the same hold can wait, so the call's own copies run unchanged. A signal's delivery and a fault's end pass the
-  same gate. A file's cut no longer takes every process's word, only those of processes that map the file. Three
-  cross-space takes still wait under the lock, and only while that other process's sibling is inside such a call:
-  ptrace's PEEK/POKE and /proc/<pid>/mem, /proc/<pid>/status and stat of another process, and a cut of a file the
-  other process maps. tests/mpx6-smp's MM-SPIN-UNDER-KLOCK counts the waits for a busy mm word under the kernel lock
-  while a sibling maps 32 MiB beside a thread's clock_gettime, gettimeofday, pipe, poll, ioctl and nanosleep calls,
-  and wants none.
+- **No copy waits for its own space's memory word under the kernel lock** (pax#850). A thread's copy to or from its own
+  memory took its space's mm word under the kernel lock and, when a sibling's `mmap`, `munmap`, `mprotect` or `brk` held
+  it off the lock, spun there with interrupts off: every other processor's entry, ticks included, waited behind it for
+  the length of the sibling's call (pax#850: a 32 MiB `mmap` beside a sibling's `clock_gettime` stalled a 16-processor
+  desktop machine up to 57 ms at a time). pax#650 gave stat, open, a regular file's copies, faults, futex, clone, exec
+  and a few calls of a thread's start a retry off the lock; every other system call now passes a gate first
+  (kernel/sched's `mm_gate`): while another processor holds the word, the lock is given back and the gate waits for that
+  processor off it, then looks again, taking nothing across the wait. Once the word reads free no take of it under the
+  same hold can wait, so the call's own copies run unchanged. A signal's delivery and a fault's end pass the same gate.
+  A file's cut no longer takes every process's word, only those of processes that map the file. Three cross-space takes
+  still wait under the lock, and only while that other process's sibling is inside such a call: ptrace's PEEK/POKE and
+  /proc/<pid>/mem, /proc/<pid>/status and stat of another process, and a cut of a file the other process maps.
+  tests/mpx6-smp's MM-SPIN-UNDER-KLOCK counts the waits for a busy mm word under the kernel lock while a sibling maps
+  32 MiB beside a thread's clock_gettime, gettimeofday, pipe, poll, ioctl and nanosleep calls, and wants none.
 - **A fresh install's manifest names every file the installer writes** (pax#700). The manifest's rows came from
   the medium's own walk, with `/etc/pax-login` added when absent, so an install from the image's own medium, which
   carries no `/etc/fstab`, recorded no row for the `/etc/fstab` it wrote: the manifest broke its own rule that every

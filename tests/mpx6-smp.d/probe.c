@@ -3086,7 +3086,7 @@ static void row_stop_kind(int late) {
 
 /* --- pax#850 (MM-SPIN-UNDER-KLOCK): a thread's copies to and from its own memory while its sibling's memory calls run
    off the kernel lock. Thread A maps 32 MiB (eager) and unmaps it, again and again, for 1.5 s, holding its space's mm
-   word off the lock in each call; the main thread B meanwhile makes the calls whose copies px227 found waiting for that
+   word off the lock in each call; the main thread B meanwhile makes the calls whose copies pax#850 saw waiting for that
    word under the kernel lock: clock_gettime, gettimeofday, a 64-byte pipe write and read, poll on the pipe (timeout
    0), ioctl(FIONREAD) on it and a zero nanosleep. The kernel lock's ledger is read around it (klock 11 and 12): every
    mm take is made under the kernel lock, so the mm class's contended takes between the reads are waits for a busy word
