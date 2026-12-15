@@ -724,7 +724,7 @@ fn io(v: u64, op: u64, j: u64, pa: u64) -> u64 {
         return neg(EIO)
     }
     let per = jw(v, J_BS) / 512
-    let r = block.rw(jw(v, J_DEV), op, p * per, per, pa)
+    let r = block.jrw(jw(v, J_DEV), op, p * per, per, pa) // pax#849: counted as the journal's
     if r != 0 {
         bump(v, J_ERRS, 1)
     }
@@ -734,7 +734,7 @@ fn io(v: u64, op: u64, j: u64, pa: u64) -> u64 {
 /// A home block of the volume written from physical `pa` (the replay's).
 fn home(v: u64, b: u64, pa: u64) -> u64 {
     let per = jw(v, J_BS) / 512
-    let r = block.rw(jw(v, J_DEV), vblk.T_OUT, b * per, per, pa)
+    let r = block.jrw(jw(v, J_DEV), vblk.T_OUT, b * per, per, pa) // pax#849: counted as the journal's
     if r != 0 {
         bump(v, J_ERRS, 1)
     }
