@@ -7,7 +7,8 @@ the page tables afresh; every inner user copy then nests; the word is given back
 table binds the guest probe (tests/mpx6-smp.d/owncall-probe.h: each call driven into a bounded brk hold, its wait seen
 by its own key, the call's number + 1) and the wait's visibility in the test build (testwords' `mmrestart keys`).
 
-  owncall.py preflight ROOT   MM-OWNCALL-PREFLIGHT: the entries' order, every table call routed, held work closed
+  owncall.py preflight ROOT   MM-OWNCALL-PREFLIGHT: the entries' order, every table call routed, held work closed; a
+                              group's end (exit_group) not gated off the kernel lock
   owncall.py wait ROOT        OWNCALL-WAIT: the marked retry gap, each processor's key printed, no new debug page
   owncall.py layout ROOT      OWNCALL-PROBE-LAYOUT: the probe's table is this table, its rounds bound to real boots
   owncall.py --selftest       negative controls for all three
@@ -117,8 +118,16 @@ def owncall_why(b,table=TABLE):
   if r.get('serve'):why+=binds_why(r) if r.get('binds') else ['serve routes '+r['name']+' with no argument binding']
  return why
 
+# pax#850: the probe's ender (a sibling's exit_group(5)) must end its group in one hold of the kernel lock, as before
+# the gate, so a caller still waiting off the lock for its word is ended in place before it copies (MEM-OWNCALL-ENDED).
+# Where kernel/user gates its calls (`gate_call`, waiting off the lock first), exit_group is exempt by name.
+def ender_why(b):
+ g=b.get('user.gate_call')
+ if g is None:return []
+ return [] if re.search(r'if nr == SYS_EXIT_GROUP \{\s*return false\s*\}',g) else ['exit_group passes the gate: a group\'s end waits off the kernel lock, and a sibling waiting for its word copies first']
+
 def preflight(b,table=TABLE):
- return sigprocmask_why(b)+owncall_why(b,table)
+ return sigprocmask_why(b)+owncall_why(b,table)+ender_why(b)
 
 def wait_why(lockled,words):
  why=[]
@@ -190,6 +199,10 @@ def selftest():
  bad=copy.deepcopy(b);bad['user.dispatch']+='\nreturn files.x(a, pml4, r0)';assert any('without the entry' in w for w in preflight(bad,t));n+=1
  bad=copy.deepcopy(b);bad['other.caller']='sigprocmask_held(how,set,oldset)';assert preflight(bad,t);n+=1
  nt=[dict(ROW,notify=True)];assert any('never notified' in w for w in preflight(b,t[:1]+nt));n+=1
+ gate='if nr == SYS_EXIT_GROUP {\n    return false\n}\nif nr == SYS_BRK {\n    return false\n}\ntrue'
+ assert not preflight(dict(b,**{'user.gate_call':gate}),t),'exit_group exempt';n+=1
+ for bad in (gate.replace('SYS_EXIT_GROUP','SYS_EXIT'),gate.replace('if nr == SYS_EXIT_GROUP {\n    return false\n}\n','')):
+  assert any('exit_group passes the gate' in w for w in preflight(dict(b,**{'user.gate_call':bad}),t)),bad;n+=1
  assert not preflight(b,t[:1]),'sigprocmask alone';n+=1
  g=dict(name='s',serve='owncall_call(nr, a0, a1, 0, word(f, W_RSP))',call='signal.sigaltstack(a3, r0, a1)',binds=('word(f, W_RSP)','a0','a1'))
  assert not binds_why(g),binds_why(g);n+=1
@@ -215,7 +228,7 @@ if __name__=='__main__':
  if cmd==['--selftest']:selftest();sys.exit(0)
  root=pathlib.Path(sys.argv[2]);names=', '.join(r['name'] for r in TABLE)
  if cmd==['preflight']:
-  why=preflight(bodies(root));label='MM-OWNCALL-PREFLIGHT';ok='each of '+names+' takes and revalidates its caller word before any input, output or effect, resolves afresh after a wait, and releases before any notification; the arguments serve passes reach the held work in their slots'
+  why=preflight(bodies(root));label='MM-OWNCALL-PREFLIGHT';ok='each of '+names+' takes and revalidates its caller word before any input, output or effect, resolves afresh after a wait, and releases before any notification; the arguments serve passes reach the held work in their slots; a group\'s end made in one kernel lock hold'
  elif cmd==['wait']:
   d=root/'tests/mpx6-smp.d';why=wait_why((d/'lockled.lu').read_text(),(d/'testwords.lu').read_text());label='OWNCALL-WAIT';ok='each processor inside the marked pre-effect retry gap shows its own call key; marker cleared; no new physical pages'
  elif cmd==['layout']:
