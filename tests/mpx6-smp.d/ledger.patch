@@ -153,7 +153,7 @@ diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
-@@ -110,6 +110,7 @@
+@@ -153,6 +153,7 @@
  use percpu
  use sync
  use ipi
@@ -161,39 +161,39 @@ diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
  use tlb
 
  extern "c" let pax_klock: *u64
-@@ -174,6 +175,8 @@
-         return false
-     }
-     var held = false
+@@ -265,6 +266,8 @@
+     // "fairness")
+     let sv = at(SERVING)
+     var t = draw()
 +    // pax#851 (the test build alone): the acquisitions counted at this entry's first look (KLOCK-OVERTAKES)
 +    let a0 = testwords.ledger_look()
-     while !held {
-         // # Safety: as `owner`.
-         let seen = unsafe { p.atomic_load(Order.relaxed) }
-@@ -190,6 +193,7 @@
-         }
+     var passes: u64 = 0
+     var turn: u64 = 0 // a turn this entry has watched stand free and unclaimed, plus one (0: none)
+     var since: u64 = 0
+@@ -312,6 +315,7 @@
      }
+     put_ticket(t)
      put_depth(1)
-+    testwords.ledger_overtaken(a0, 0) // pax#851 (the test build alone): the acquisitions others made meanwhile
++    testwords.ledger_overtaken(a0, passes) // pax#851 (the test build alone): the acquisitions others made meanwhile
      true
  }
 
-@@ -236,6 +240,7 @@
+@@ -358,6 +362,7 @@
          return
      }
      if held_here() && depth() == 0 {
 +        testwords.ledger_gave() // px166 (stage 3, the test build alone): the ledger closes the hold
-         // # Safety: the holder's release store; as `owner`.
-         unsafe { at(OWNER).atomic_store(0, Order.release) }
+         release() // pax#851: the turn moved on, then OWNER's release store
      }
-@@ -248,6 +253,7 @@
+ }
+@@ -369,6 +374,7 @@
          panic.fail("klock: left by a processor that does not hold it, cpu ", percpu.index())
      }
      put_depth(0)
 +    testwords.ledger_gave() // px166 (stage 3): as at `pax_klock_resumed`'s release
-     // # Safety: the holder's release store; as `owner`.
-     unsafe { at(OWNER).atomic_store(0, Order.release) }
+     release() // pax#851: the turn moved on, then OWNER's release store
  }
+
 diff --git a/kernel/paging/paging.lu b/kernel/paging/paging.lu
 --- a/kernel/paging/paging.lu
 +++ b/kernel/paging/paging.lu
