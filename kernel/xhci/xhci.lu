@@ -175,6 +175,13 @@ const LOW_DMA: u64 = 0x100000000
 // of the controller's page from RREFUSED (port p at RREFUSED + p).
 const REFUSED: u64 = 368
 const RREFUSED: u64 = 2048
+// pax#849: a storage device's bulk TD in two steps (`bulk_start`, `bulk_poll`), so kernel/usb_storage's command
+// is waited for off the kernel lock between them: the TD's bytes, its pieces, its deadline (kernel/clock's) and
+// whether it is inward.
+const BN: u64 = 400
+const BPIECES: u64 = 401
+const BDL: u64 = 402
+const BINW: u64 = 403
 // px78: the storage devices found (at most four), a page: count at 0,
 // device records from 1.
 var storage: u64 = 0
@@ -1031,7 +1038,24 @@ fn storage_dev(i: u64) -> u64 {
 /// code, bytes moved): 1 success, 13 short packet, 6 stall, any other
 /// code the controller's; 0 a timeout, a dead controller or a bad buffer.
 fn bulk(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64) {
-    if !storage_live(d) || n == 0 || n > 0x100000 { return (0, 0) }
+    if !bulk_start(d, inward, list, at, n, us) { return (0, 0) }
+    var code: u64 = 0
+    var moved: u64 = 0
+    var over = false
+    while !over {
+        let (c1, m1, o1) = bulk_poll(d)
+        code = c1
+        moved = m1
+        over = o1
+        if !over { sync.relax() }
+    }
+    (code, moved)
+}
+
+/// pax#849: `bulk`'s first step: the TD queued and its doorbell rung, its
+/// deadline `us` microseconds away; false when refused (`bulk`'s (0, 0)).
+fn bulk_start(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> bool {
+    if !storage_live(d) || n == 0 || n > 0x100000 { return false }
     let c = get(d, HOST)
     let ring = if inward { BIRING } else { BORING }
     let index = if inward { BII } else { BOI }
@@ -1040,16 +1064,16 @@ fn bulk(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64)
     let mps = get(d, if inward { BIMPS } else { BOMPS })
     // kernel/block's pieces, as kernel/ahci takes them: a page each (the
     // last the rest), each inside its page; with no list, one range.
-    if list == 0 && n > 4096 - at % 4096 { return (0, 0) }
+    if list == 0 && n > 4096 - at % 4096 { return false }
     let pieces = if list == 0 { 1 } else { (n + 4095) / 4096 }
-    if pieces > 64 { return (0, 0) }
+    if pieces > 64 { return false }
     var left = n
     var p: u64 = 0
     while p < pieces {
         let a = if list == 0 { at } else { r64(list + p * 8) }
         let k = if left < 4096 { left } else { 4096 }
-        if a == 0 || k > 4096 - a % 4096 { return (0, 0) }
-        if a >= 0x100000000 && r32(get(c, CAP) + 0x10) & 1 == 0 { return (0, 0) }
+        if a == 0 || k > 4096 - a % 4096 { return false }
+        if a >= 0x100000000 && r32(get(c, CAP) + 0x10) & 1 == 0 { return false }
         left -= k
         p += 1
     }
@@ -1074,13 +1098,27 @@ fn bulk(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64)
         i += 1
     }
     put(d, BEXPECT, last)
+    put(d, BN, n); put(d, BPIECES, pieces); put(d, BDL, clock.deadline_us(us)); put(d, BINW, if inward { 1 } else { 0 })
     w32(get(c, DB) + get(d, SLOT) * 4, dci)
-    let deadline = clock.deadline_us(us)
-    while get(d, BDONE) == 0 && !clock.expired(deadline) && get(c, LIVE) != 0 {
-        drain(c)
-        if get(d, BDONE) == 0 { sync.relax() }
-    }
+    sync.irq_restore(saved)
+    true
+}
+
+/// pax#849: `bulk`'s second step: the events drained once; (completion
+/// code, bytes moved, whether the TD is over): over when its event came, or
+/// at its deadline or a dead controller (code 0, said as `bulk` says it).
+/// (code, moved): 1 success, 13 short packet, 6 stall, any other code the
+/// controller's.
+fn bulk_poll(d: u64) -> (u64, u64, bool) {
+    let c = get(d, HOST)
+    let saved = sync.irq_save()
+    if get(d, BDONE) == 0 && get(c, LIVE) != 0 { drain(c) }
     let done = get(d, BDONE) != 0
+    if !done && !clock.expired(get(d, BDL)) && get(c, LIVE) != 0 {
+        sync.irq_restore(saved)
+        return (0, 0, false)
+    }
+    let dci = get(d, BEP)
     let code = get(d, BCODE)
     let residue = get(d, BREST)
     // A late event for this TD must never complete the next one.
@@ -1099,12 +1137,13 @@ fn bulk(d: u64, inward: bool, list: u64, at: u64, n: u64, us: u64) -> (u64, u64)
         log.end()
     }
     sync.irq_restore(saved)
-    if !done { return (0, 0) }
+    if !done { return (0, 0, true) }
     // The event's length is the last TRB's residue (xHCI §4.10.1.1); a
     // short TD of one piece moved its length less that; a short TD of
     // several pieces is refused as a whole by kernel/usb_storage.
-    let moved = if code == 1 { n } else if code == 13 && pieces == 1 && residue <= n { n - residue } else { 0 }
-    (code, moved)
+    let n = get(d, BN)
+    let moved = if code == 1 { n } else if code == 13 && get(d, BPIECES) == 1 && residue <= n { n - residue } else { 0 }
+    (code, moved, true)
 }
 
 /// A command on the command ring, polled with IF clear to a kernel/clock
@@ -1305,6 +1344,30 @@ export fn pax_xhci_dma_page() -> u64 { page() }
 export fn pax_xhci_bulk(d: u64, mode: u64, list: u64, at: u64, n: u64) -> u64 {
     let (code, moved) = bulk(d, mode & 1 != 0, list, at, n, mode >> 1)
     code | (moved << 8)
+}
+
+/// pax#849: `bulk_start` with `mode` as `pax_xhci_bulk`'s: 1 when the TD is
+/// queued.
+export fn pax_xhci_bulk_start(d: u64, mode: u64, list: u64, at: u64, n: u64) -> u64 {
+    if bulk_start(d, mode & 1 != 0, list, at, n, mode >> 1) { 1 } else { 0 }
+}
+
+/// pax#849: `bulk_poll`: 0 while the TD is not over, else 1 | code << 1 |
+/// moved << 9.
+export fn pax_xhci_bulk_poll(d: u64) -> u64 {
+    let (code, moved, over) = bulk_poll(d)
+    if !over { 0 } else { 1 | ((code & 255) << 1) | (moved << 9) }
+}
+
+/// pax#849: where to look, off the kernel lock, for an event that may end
+/// device `d`'s TD: the kernel address of the event ring's entry at its
+/// dequeue index now (16-aligned), with bit 0 the cycle that entry has once
+/// the controller writes it. Its controller's events are drained under the
+/// lock alone (`drain`); this reads one word.
+export fn pax_xhci_bulk_probe(d: u64) -> u64 {
+    let c = get(d, HOST)
+    if c == 0 || get(c, LIVE) == 0 { return 0 }
+    (get(c, EVENT) + get(c, EI) * 16) | (get(c, EC) & 1)
 }
 
 /// `clear_halt`: 1 when the pipe is clear.
