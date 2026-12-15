@@ -65,6 +65,8 @@ use paging
 use panic
 use tree
 use tlb
+use block
+use sync
 
 /// Why a file was refused.
 pub error ElfError = {too_small, not_elf, not_64, not_le, bad_version, not_x86_64, pie, not_exec, bad_phdrs, no_load, interp, misaligned, past_file, filesz, too_low, too_high, perm_conflict, overlap, out_of_memory}
@@ -103,6 +105,33 @@ var hold_last: u64 = 0
 pub fn exec_holds() -> (u64, u64) {
     // # Safety: scalar module vars, written under the kernel lock; a report.
     unsafe { (hold_max, hold_last) }
+}
+
+/// px229 (pax#849): the most image spans `copy_exec` copies within one hold
+/// of the kernel lock, how far ahead of the copy the disk reads (and how often
+/// it is asked), and the most waits for one span before it is read as before.
+const HOLD_SPANS: u64 = 16
+const EXEC_AHEAD: u64 = 262144
+const STUCK: u64 = 64
+const NO_DISK: u64 = 0xffffffffffffffff
+
+/// px229 (pax#849): exec's copy between two chunks (P3), on its private
+/// island: the build word given back (every RFLAGS saved under the kernel
+/// lock has IF clear, so it is given back with such a word and the caller's
+/// own still restores the same), the kernel lock given back for disk `disk`'s
+/// request (kernel/block's `gap`) or only for a moment (NO_DISK: `breathe`),
+/// the word taken again. 0: the caller was ended or its space changed
+/// meanwhile (the copy stops; kernel/process's revalidation after it says
+/// so); 1: the lock was given back; 2: it could not be (nothing waited for).
+fn copy_gap(ctx: u64, disk: u64) -> u64 {
+    let flags = sync.irq_save()
+    execctx.release(ctx, flags)
+    let given = if disk == NO_DISK { block.breathe() } else { block.gap(disk) }
+    let _again = execctx.hold(ctx)
+    if !execctx.same(ctx) {
+        return 0
+    }
+    if given { 1 } else { 2 }
 }
 
 /// pax#849: a hold of `copy_exec` that copied `n` spans has ended.
@@ -636,6 +665,11 @@ pub fn alloc_exec(ctx: u64) -> bool {
 
 /// File spans and copies remain locked. No span or filesystem scratch is
 /// retained across a gap; the private destination is also word-guarded.
+/// px229 (pax#849): the gaps are this copy's own: after every HOLD_SPANS
+/// spans, and wherever the next span's block is not in the cache yet (its
+/// read, and EXEC_AHEAD bytes after it, queued for the disk first, then
+/// waited for off the lock: `copy_gap`). A gap that finds the caller ended
+/// ends the copy; the caller's revalidation after it frees the build.
 pub fn copy_exec(ctx: u64) {
     if !klock.held_here() {
         panic.fail("elf: file copy without the kernel lock", ctx)
@@ -647,6 +681,9 @@ pub fn copy_exec(ctx: u64) {
     // # Safety: a scalar module var; the kernel lock is held (above).
     unsafe { hold_last = 0 }
     var held: u64 = 0 // pax#849: spans copied in this hold
+    var gen = klock.given() // px229: the hold's mark: a give of the lock since ends it
+    var ra_at: u64 = 0 // px229: the file offset at which the next read-ahead is asked
+    var stuck: u64 = 0 // px229: waits since the last span copied
     var i: u64 = 0
     while i < execctx.get(ctx, execctx.PHNUM) {
         if execctx.ph_get(ctx, i, 0, 4) == PT_LOAD {
@@ -661,10 +698,30 @@ pub fn copy_exec(ctx: u64) {
                 let hi = if pg + PAGE < va + size { pg + PAGE } else { va + size }
                 var k = lo
                 while k < hi {
-                    let (src, count) = tree.span(file, off + (k - va), hi - k)
+                    if held >= HOLD_SPANS {
+                        if copy_gap(ctx, NO_DISK) == 0 { note_hold(held); return }
+                    }
+                    let fo = off + (k - va)
+                    let ahead = if fo >= ra_at { EXEC_AHEAD } else { 0 }
+                    if ahead != 0 { ra_at = fo + EXEC_AHEAD / 2 }
+                    let (pend, disk) = tree.prefetch(file, fo, hi - k, ahead)
+                    if pend != 0 && stuck < STUCK {
+                        stuck += 1
+                        let g = copy_gap(ctx, disk)
+                        if g == 0 { note_hold(held); return }
+                        if g == 1 { continue }
+                    }
+                    // px229: a hold is counted from the lock's own gives, never from this copy's intent
+                    if klock.given() != gen {
+                        note_hold(held)
+                        held = 0
+                        gen = klock.given()
+                    }
+                    let (src, count) = tree.span(file, fo, hi - k)
                     if count == 0 { panic.fail("elf: short pinned file span", k) }
                     copy_bytes(pa + hhdm + (k - pg), src, count)
                     held += 1
+                    stuck = 0
                     k += count
                 }
                 pg += PAGE
