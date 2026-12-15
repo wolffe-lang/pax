@@ -1131,7 +1131,7 @@ fn wake_urgent(s: u64) {
 fn wake_timed(s: u64) {
     let tid = field(s, offset_of(Thread, pid))
     testwords.timed_woke(s, tid) // nothing as shipped
-    let urgent = interactive(s)
+    let urgent = false && interactive(s)
     if !urgent || starved() {
         // at the tail, here or in `wake_urgent` (px131e): why, for tests/mpx6-smp's wake kind; nothing as shipped
         let m = sv(S_MULT)
