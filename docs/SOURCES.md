@@ -1,5 +1,21 @@
 # SOURCES — what each change was written from
 
+## pax#849 — the disk waits left under the kernel lock: ordered writes, the journal's commit, sync, write-through, raw I/O, USB disks (2026-12-15)
+
+No kernel, file system, journal, block-layer, driver or USB stack implementation source was read. Each disk's
+chain of ordered requests (`kernel/block`), the committing transaction beside the running one
+(`kernel/journal`), the waits at a call's start and end (`kernel/tree`, `kernel/user`, `kernel/fstab`), raw
+I/O through the chain (`kernel/files`) and the stage-at-a-time Bulk-Only command (`kernel/usb_storage`,
+`kernel/xhci`) are this project's own, written from its existing code and the documents below.
+
+| source | version | consulted for |
+|---|---|---|
+| PAX's own `kernel/block`, `kernel/journal`, `kernel/ext2`, `kernel/usb_storage`, `kernel/xhci` and the first change's design for pax#849 | this branch's base | read: the order classes, the commit's and checkpoint's order, the reuse guards, the request record, the queue and the wait off the lock this change extends |
+| ext4 disk-layout documentation, `journal.rst` | as cited by `kernel/journal` | knowledge: the commit's order (log blocks, a barrier, the commit block), the checkpoint, revocation; nothing new read |
+| Intel xHCI Requirements Specification | 1.2 | knowledge: an event TRB's cycle bit, which marks an event ring entry the controller has written (the event ring's management), read off the lock to wake a wait |
+| USB Mass Storage Class, Bulk-Only Transport | 1.0 | knowledge: the CBW, data and CSW stages and their recovery, unchanged, now taken one stage at a time |
+| man-pages `fsync(2)`, `sync(2)`, `syncfs(2)`, `open(2)` (`O_SYNC`), `mount(8)` (`sync`) | 6.x | what each call promises on the disk when it returns |
+
 ## Observational image ownership (2026-11-29)
 
 - PAX's own `tools/distribution-root`, `tools/mkdistribution`, installation
