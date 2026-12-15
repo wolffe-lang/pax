@@ -657,7 +657,7 @@ fn held_for_continuation(f: u64) {
 /// on `h` (klock's `leave_at_resume`), off this stack. Called last by
 /// `pax_interrupt` and by the two continuations below.
 pub fn hand_back(h: u64) -> u64 {
-    // px229 (pax#849): a frame of a thread waiting for a disk off the lock
+    // pax#849: a frame of a thread waiting for a disk off the lock
     // (kernel/block's `gap`) gives it back as the idle loop's does.
     if !continues(h) && (from_user(h) || sched.idle_now() || sched.offlock()) {
         sched.share()
@@ -1274,7 +1274,7 @@ const SYS_PREAD64: u64 = 17
 const SYS_NANOSLEEP: u64 = 35
 const SYS_RESTART_SYSCALL: u64 = 219 // px102
 const NEG_EINTR: u64 = 0xfffffffffffffffc // -4
-// px229 (pax#849): the most waits off the kernel lock a P1 call (`serve`) takes before it runs with none (each
+// pax#849: the most waits off the kernel lock a P1 call (`serve`) takes before it runs with none (each
 // a millisecond at most, or one of its disk's requests)
 const IO_ROUNDS: u64 = 256
 const NEG_ETIMEDOUT: u64 = 0xffffffffffffff92 // -110
@@ -2121,7 +2121,7 @@ fn serve(f: u64) -> u64 {
         return sched.sleep_current_rem(f, wake, rem)
     }
     let a5 = word(f, W_R9)
-    // px229 (pax#849): read, pread64, write and pwrite64 may find, before any
+    // pax#849: read, pread64, write and pwrite64 may find, before any
     // effect, that their volume file's data must come from (or room be made
     // on) a disk: they queue the requests and answer block.AGAIN (P1). The
     // call then waits off the kernel lock (block.gap) and runs again from its

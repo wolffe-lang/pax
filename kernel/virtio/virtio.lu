@@ -561,13 +561,13 @@ pub fn returned(q: u64) -> bool {
     r16(qw(q, Q_USED) + 2) != qw(q, Q_SEEN)
 }
 
-/// px229 (pax#849): (the address of the used ring's index, the index up to
+/// pax#849: (the address of the used ring's index, the index up to
 /// which the driver has looked), for `moved`. Under the kernel lock.
 pub fn used_at(q: u64) -> (u64, u64) {
     (qw(q, Q_USED) + 2, qw(q, Q_SEEN))
 }
 
-/// px229 (pax#849): whether the used ring's index at `a` has moved past
+/// pax#849: whether the used ring's index at `a` has moved past
 /// `seen` (`used_at`'s): one read of the ring the device writes, nothing
 /// else, so it may be asked without the kernel lock (kernel/block's gap).
 pub fn moved(a: u64, seen: u64) -> bool {

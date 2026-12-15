@@ -81,12 +81,12 @@ for kind, path, line, fn, code in rows:
         what = 'one processor-owned unpublished exec context, checked non-nested and interrupt-disabled for its whole non-scheduling lifetime'
         need = 'kernel lock before preparation/publication; distinct build word before memory-only islands; release every mm word before kernel-lock retakes; no global scratch survives a gap'
     elif module == 'block' and fn == 'gap':
-        what = ('px229 (pax#849): a call\'s wait for a disk off the kernel lock, at a clean point: interrupts off again after '
+        what = ('pax#849: a call\'s wait for a disk off the kernel lock, at a clean point: interrupts off again after '
                 'its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between')
         need = ('none beyond it: the spin ran with interrupts on and no kernel lock, mm word or file-system state held; the '
                 'retake (klock.take_after_call) follows at once and the disk is pumped under it')
     elif module == 'elf' and fn == 'copy_gap':
-        what = ('px229 (pax#849): exec\'s private build word given back between copy chunks with an IF-clear RFLAGS (each '
+        what = ('pax#849: exec\'s private build word given back between copy chunks with an IF-clear RFLAGS (each '
                 'one saved under the kernel lock is): interrupts stay off')
         need = 'none beyond it: the kernel lock is held here; the word is taken again after the gap and the caller revalidated'
     elif module == 'klock' and fn == 'halt_given_back':

@@ -265,12 +265,12 @@ pub fn give_for_call() {
         panic.fail("klock: given back for a call at a depth other than 1, cpu ", percpu.index())
     }
     put_depth(0)
-    scratch.put_word(scratch.KGIVES, scratch.word(scratch.KGIVES) + 1) // px229: `given`
+    scratch.put_word(scratch.KGIVES, scratch.word(scratch.KGIVES) + 1) // pax#849: `given`
     // # Safety: the holder's release store; as `owner`.
     unsafe { at(OWNER).atomic_store(0, Order.release) }
 }
 
-/// px229 (pax#849): this processor's `give_for_call`s since the boot: a call
+/// pax#849: this processor's `give_for_call`s since the boot: a call
 /// that reads the same count twice held the lock throughout between them
 /// (kernel/elf's exec hold count; IF is clear in a call, so nothing else
 /// gives the lock back under it).

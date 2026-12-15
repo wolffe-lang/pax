@@ -44,7 +44,7 @@
   {
     "site": "kernel/block/block.lu:1811",
     "function": "gap",
-    "protection": "px229 (pax#849): a call's wait for a disk off the kernel lock, at a clean point: interrupts off again after its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between",
+    "protection": "pax#849: a call's wait for a disk off the kernel lock, at a clean point: interrupts off again after its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between",
     "needed": "none beyond it: the spin ran with interrupts on and no kernel lock, mm word or file-system state held; the retake (klock.take_after_call) follows at once and the disk is pumped under it"
   },
   {
@@ -200,7 +200,7 @@
   {
     "site": "kernel/elf/elf.lu:127",
     "function": "copy_gap",
-    "protection": "px229 (pax#849): exec's private build word given back between copy chunks with an IF-clear RFLAGS (each one saved under the kernel lock is): interrupts stay off",
+    "protection": "pax#849: exec's private build word given back between copy chunks with an IF-clear RFLAGS (each one saved under the kernel lock is): interrupts stay off",
     "needed": "none beyond it: the kernel lock is held here; the word is taken again after the gap and the caller revalidated"
   },
   {

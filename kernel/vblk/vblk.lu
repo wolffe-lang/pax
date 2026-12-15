@@ -618,7 +618,7 @@ pub fn poll(k: u64) {
     let _p = virtio.use_words(prev)
 }
 
-/// px229 (pax#849): what `done_at` reads for disk `k`'s requests with the
+/// pax#849: what `done_at` reads for disk `k`'s requests with the
 /// device: (the used ring's index's address, the index the driver has seen),
 /// or (0, 0) when the device has none. Under the kernel lock.
 pub fn probe(k: u64) -> (u64, u64) {
@@ -629,7 +629,7 @@ pub fn probe(k: u64) -> (u64, u64) {
     virtio.used_at(base() + W_QUEUE * 8)
 }
 
-/// px229 (pax#849): whether the device has returned a request since `probe`
+/// pax#849: whether the device has returned a request since `probe`
 /// (kernel/virtio's `moved`): one read of the used ring, so kernel/block may
 /// ask it off the kernel lock; `poll` or `wait` takes what came back.
 pub fn done_at(a: u64, seen: u64) -> bool {

@@ -530,7 +530,7 @@ fn route(f: *Frame) -> *Frame {
         if percpu.index() != 0 {
             // # Safety: the frame's address; nothing is read here.
             smp.ap_tick(user.from_user(unsafe { f as u64 }))
-            block.tick() // px229 (pax#849): each disk's request off the lock finished, the next handed over
+            block.tick() // pax#849: each disk's request off the lock finished, the next handed over
             // # Safety: as below.
             return unsafe { sched.preempt(f as u64) as *Frame }
         }
@@ -539,7 +539,7 @@ fn route(f: *Frame) -> *Frame {
         smp.report_stops() // px161: an application processor stopped since, named once
         speaker.tick(timer.ticks()) // px18: a KDMKTONE tone's end
         xhci.tick()
-        block.tick() // px229 (pax#849): each disk's request off the lock finished, the next handed over
+        block.tick() // pax#849: each disk's request off the lock finished, the next handed over
         console.pointer_drain() // px117: the pointers' records, the pointer drawn, the reports typed
         let sg = console.take_signals(console.CON)
         if sg != 0 { signal.tty(sg) }
