@@ -39,7 +39,7 @@
 //!   (inverse), 22 and 27 (bold off, inverse off), 30-37 and 90-97
 //!   (foreground), 40-47 and 100-107 (background; 100-107 bright,
 //!   R-px59-1), 39 and 49 (default foreground, background) are honoured;
-//!   (px226) `38;5;n` and `48;5;n` exactly as xterm draws the 256
+//!   `38;5;n` and `48;5;n` exactly as xterm draws the 256
 //!   colours (0-15 the palette's entry, 16-231 its cube, 232-255 its
 //!   greys: `xterm`) and `38;2;r;g;b` and `48;2;r;g;b` exactly, a direct
 //!   colour (each component its low byte) that leaves bold and dim alone,
@@ -47,12 +47,12 @@
 //!   `58;2;r;g;b` (the underline's colour) are read and drawn nowhere, and
 //!   58 with colon subparameters (`58:2::r:g:b`) is read whole.
 //!   SGR 2/3/4/21 select dim/italic/underline colour substitutions of a
-//!   palette foreground; (px226) over a direct foreground italic keeps its
+//!   palette foreground; over a direct foreground italic keeps its
 //!   colour (no italic is drawn), underline keeps it and lights the glyph's
 //!   row 15 (an underline row; an erase draws none), dim draws it at 2/3 of
 //!   each channel, rounded down; 5 records blink but draws steady (needs the timer hook, px71).
 //!   Colon is a parameter separator exactly like semicolon on this VT, but
-//!   (px226) after a 4, where `4:n` is the underline's style (0 off), as a
+//!   after a 4, where `4:n` is the underline's style (0 off), as a
 //!   program told of 24-bit colour writes it; an empty parameter is
 //!   0; at most 16 parameters, each at most 9999. A seventeenth rejects
 //!   the whole sequence, not just its trailing parameters. A sequence with a
@@ -105,8 +105,8 @@
 //!   copied.
 //!
 //! **The two screens** (px70): two independent grids of 64-bit cells
-//! (px226; 32-bit before), each MAX_COLS * MAX_ROWS cells (px129: 320 x
-//! 128). A cell (px226) has the glyph number in bits 0-10 (gm01: the
+//! (32-bit before), each MAX_COLS * MAX_ROWS cells (px129: 320 x
+//! 128). A cell has the glyph number in bits 0-10 (gm01: the
 //! font's rows above U+00FF are glyphs 256 and up; tools/mkfont makes at
 //! most 2,047), its underline row in bit 11, the foreground in bits 12-36,
 //! the background in 37-61 and the recorded blink in bit 62. A colour is 25 bits: a palette colour
@@ -121,7 +121,7 @@
 //! aa0000, 2 green 00aa00, 3 brown aa5500, 4 blue 0000aa, 5 magenta
 //! aa00aa, 6 cyan 00aaaa, 7 light grey aaaaaa, 8-15 the bright ones
 //! 555555 ff5555 55ff55 ffff55 5555ff ff55ff 55ffff ffffff; the default
-//! foreground is 7 and background 0, palette colours (px226: distinct from
+//! foreground is 7 and background 0, palette colours (distinct from
 //! a direct colour of the same value, which neither 39/49 nor OSC P
 //! touches). Bold brightens a palette foreground 0-7, never a direct one;
 //! inverse swaps two palette colours' colour bits (each keeps its
@@ -200,7 +200,7 @@ const S_ROWS: u64 = 6
 const S_CX: u64 = 7
 const S_CY: u64 = 8
 const S_WRAP: u64 = 9 // a wrap pending
-const S_FG: u64 = 10 // a 25-bit colour (px226: a palette index 0-15, or DIRECT | 0xRRGGBB), before bold
+const S_FG: u64 = 10 // a 25-bit colour (a palette index 0-15, or DIRECT | 0xRRGGBB), before bold
 const S_BG: u64 = 11
 const S_BOLD: u64 = 12 // intensity: 0 normal, 1 bold, 2 dim
 const S_INV: u64 = 13 // flags: inverse 1, italic 2, underline 4, blink 8
@@ -225,7 +225,7 @@ const S_REPLAYED: u64 = 51 // bytes replayed at attach
 const S_VISIBLE: u64 = 52 // DECTCEM: 1 while the cursor is shown
 const S_SHAPE: u64 = 53 // DECSCUSR's last parameter (0-6), recorded, not drawn
 const S_SAVE: u64 = 54 // DECSC: the cursor, x | y << 16
-const S_SAVE_ATTR: u64 = 55 // and the rendition, fg | bg << 25 | intensity << 50 | flags << 52 (px226)
+const S_SAVE_ATTR: u64 = 55 // and the rendition, fg | bg << 25 | intensity << 50 | flags << 52
 const S_RQ: u64 = 56 // the answers not yet taken: 32 bytes, words 56-59
 const S_ALT: u64 = 60 // 1 while the alternate screen is shown
 const S_MAIN_POS: u64 = 61 // ?1049h: the main screen's cursor, as S_SAVE
@@ -251,7 +251,7 @@ const S_BATCH: u64 = 78 // writes holding the drawing back (`batch_begin`)
 const S_DLO: u64 = 79 // the first and last rows touched since the last pass
 const S_DHI: u64 = 80 // (none: S_DLO above S_DHI)
 const S_BT0: u64 = 81 // the TSC when the outermost hold began (its cycles go to `cycles`)
-const S_COLON: u64 = 82 // px226: bit i set when the CSI's parameter i followed a colon
+const S_COLON: u64 = 82 // bit i set when the CSI's parameter i followed a colon
 const RQ_BYTES: u64 = 32
 
 const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
@@ -259,10 +259,10 @@ const MAX_ROWS: u64 = 128
 const EARLY: u64 = 16384
 const GW: u64 = 8 // a cell's width in pixels
 const GH: u64 = 16 // and height
-const BLANK: u64 = 0x7020 // a space, foreground 7, background 0 (px226's layout)
+const BLANK: u64 = 0x7020 // a space, foreground 7, background 0 (the 64-bit layout)
 const QUESTION: u64 = 63
 
-// px226: a cell's fields (the header's **The two screens**).
+// A cell's fields (the header's **The two screens**).
 const G_MASK: u64 = 0x7ff // the glyph number (tools/mkfont: 2,047 glyphs at most, so 2,047 is never one)
 const FG_SHIFT: u64 = 12 // the foreground, a 25-bit colour
 const BG_SHIFT: u64 = 37 // the background
@@ -270,7 +270,7 @@ const COLOUR: u64 = 0x1ffffff // a colour's 25 bits
 const DIRECT: u64 = 0x1000000 // a colour's tag: 0xRRGGBB below it, not a palette index
 const BLINK_BIT: u64 = 0x4000000000000000 // bit 62, recorded (drawn steady)
 const DRAWN: u64 = 0x3fffffffffffffff // bits 0-61: what decides a cell's pixels
-const UL_BIT: u64 = 0x800 // px226: a cell's underline row, its glyph's row UL_ROW lit
+const UL_BIT: u64 = 0x800 // a cell's underline row, its glyph's row UL_ROW lit
 const UL_ROW: u64 = 15 // the underline row: below Spleen's descenders (rows to 14)
 const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in its second 64-bit word
 const UL_ROW_BYTE: u64 = 0xff // the row itself, all eight pixels
@@ -342,7 +342,7 @@ fn answer_cpr() {
     answer_byte(82)
 }
 
-/// Two independent 64-bit-cell buffers (px226), main then alternate.
+/// Two independent 64-bit-cell buffers, main then alternate.
 /// Bit 62 records blink; it remains steady until the timer hook (px71)
 /// exists.
 fn cells_base() -> u64 {
@@ -437,19 +437,19 @@ fn pixel(c: u64) -> u64 {
     (((c >> 16) & 255) << (fmt & 255)) | (((c >> 8) & 255) << ((fmt >> 8) & 255)) | ((c & 255) << ((fmt >> 16) & 255))
 }
 
-/// px226: the pixel value a cell's 25-bit colour draws: a direct colour's
+/// The pixel value a cell's 25-bit colour draws: a direct colour's
 /// own, a palette colour's entry.
 fn colour_pixel(c: u64) -> u64 {
     if c & DIRECT != 0 { pixel(c & 0xffffff) } else { pal(c) }
 }
 
-/// px226: a direct colour under dim (the owner's ruling): each channel at
+/// A direct colour under dim: each channel at
 /// 2/3, rounded down.
 fn dimmed(c: u64) -> u64 {
     DIRECT | ((((c >> 16) & 255) * 2 / 3) << 16) | ((((c >> 8) & 255) * 2 / 3) << 8) | ((c & 255) * 2 / 3)
 }
 
-/// px226: the colour 256-colour index `n` (below 256) means, as xterm's
+/// The colour 256-colour index `n` (below 256) means, as xterm's
 /// 256 are: 0-15 the palette's entry; 16-231 the 6 x 6 x 6 cube, each
 /// channel 0, 95, 135, 175, 215 or 255; 232-255 the greys 8 + 10 (n - 232).
 fn xterm(n: u64) -> u64 {
@@ -577,17 +577,17 @@ fn draw_arrow(x: u64, y: u64, cursor: bool) {
 // What a person sees after a write is the same picture as before px129;
 // what it passed through on the way is never drawn.
 
-const CUR_BIT: u64 = 0x4000000000000000 // the front word's cursor (px226: bit 62; a cell's DRAWN bits are 0-61)
+const CUR_BIT: u64 = 0x4000000000000000 // the front word's cursor (bit 62; a cell's DRAWN bits are 0-61)
 const PTR_BIT: u64 = 0x8000000000000000 // and its arrow
 const UNKNOWN: u64 = 0xffffffffffffffff // a front word no cell's equals (glyph 2,047 never is): drawn at the next pass
 const CLEAN: u64 = 0xffffffff // a row's dirty word with nothing touched (first above last)
 const NONE: u64 = 0xffffffffffffffff // no cursor or arrow (`flush`)
 const RUN: u64 = 56 // bytes a cell of pax_screen_run: its glyph's address, four pairs, an underlined glyph's copy
-const UL_COPY: u64 = 40 // px226: where in a slot an underlined cell's glyph is copied
+const UL_COPY: u64 = 40 // where in a slot an underlined cell's glyph is copied
 
 fn front(i: u64) -> u64 {
     // # Safety: i < cols * rows <= MAX_COLS * MAX_ROWS, boot/screen.S's
-    // pax_screen_front (px226: 64-bit words).
+    // pax_screen_front (64-bit words).
     unsafe { ((pax_screen_front as u64 + i * 8) as *u64).read_volatile() }
 }
 
@@ -653,7 +653,7 @@ fn front_reset(v: u64) {
 }
 
 /// Draw every touched cell whose word differs from what it shows: the
-/// grid's word (px226: its DRAWN bits; blink changes no pixel), with
+/// grid's word (its DRAWN bits; blink changes no pixel), with
 /// CUR_BIT where the cursor is drawn and PTR_BIT where the arrow is. A run of such cells is drawn a pixel row at a time
 /// (`blit`); the arrow's cell alone (`draw_arrow`).
 fn flush() {
@@ -721,8 +721,8 @@ fn draw_span(y: u64, lo: u64, hi: u64, cur: u64, ptr: u64) {
 /// Slot n of the run: the address of the glyph front word `w` shows, and
 /// its pixel pairs: at scale 1 the 64-bit store for each two pixels of a
 /// glyph row, by those two bits (left pixel the high one: 00, 01, 10,
-/// 11); at scale 2 the store for one pixel doubled (unset, set). px226:
-/// an underlined cell's glyph is the slot's own copy, row UL_ROW lit.
+/// 11); at scale 2 the store for one pixel doubled (unset, set).
+/// An underlined cell's glyph is the slot's own copy, row UL_ROW lit.
 fn prepare(n: u64, w: u64, scale: u64) {
     let g = w & G_MASK
     var f = (w >> FG_SHIFT) & COLOUR
@@ -1137,7 +1137,7 @@ fn put_ps(i: u64, v: u64) {
     put_sv(w, (sv(w) & !(0xffffffff << shift)) | (v << shift))
 }
 
-/// px226: whether the CSI's parameter `i` followed a colon (a
+/// Whether the CSI's parameter `i` followed a colon (a
 /// subparameter, ECMA-48's and ITU T.416's colon), not a semicolon.
 fn colon(i: u64) -> bool {
     i < 16 && (sv(S_COLON) >> i) & 1 != 0
@@ -1164,7 +1164,7 @@ fn sgr(n: u64) {
         } else if p == 23 {
             put_sv(S_INV, sv(S_INV) & !2)
         } else if p == 4 && k + 1 < n && colon(k + 1) {
-            // px226: `4:n`, the underline's style (curly, double, ...): 0 off
+            // `4:n`, the underline's style (curly, double, ...): 0 off
             if ps(k + 1) == 0 {
                 put_sv(S_INV, sv(S_INV) & !4)
             } else {
@@ -1184,12 +1184,12 @@ fn sgr(n: u64) {
         } else if p == 7 {
             put_sv(S_INV, sv(S_INV) | 1)
         } else if p == 58 && k + 1 < n && colon(k + 1) {
-            // px226: 58's colon form (`58:2::r:g:b`): its subparameters read whole
+            // 58's colon form (`58:2::r:g:b`): its subparameters read whole
             while k + 1 < n && colon(k + 1) {
                 k += 1
             }
         } else if p == 38 || p == 48 || p == 58 {
-            // px226: the colour exactly (58, the underline's, is read and
+            // The colour exactly (58, the underline's, is read and
             // drawn nowhere: PAX draws underline as a colour of its own)
             if k + 2 < n && ps(k + 1) == 5 {
                 let index = ps(k + 2)
@@ -1221,7 +1221,7 @@ fn sgr(n: u64) {
     }
 }
 
-/// px226: the underline row a glyph written now draws (UL_BIT): the pen
+/// The underline row a glyph written now draws (UL_BIT): the pen
 /// underlined (4, 21, `4:n` but 0) over a direct foreground. None over a
 /// palette foreground, whose underline is its colour as before, and none
 /// for an erase: `blank` never has one.
@@ -1234,7 +1234,7 @@ fn blank() -> u64 {
     let flags = sv(S_INV)
     var f = sv(S_FG)
     if f & DIRECT != 0 {
-        // px226 (the owner's ruling): italic and underline keep a direct
+        // Italic and underline keep a direct
         // foreground's colour; dim draws it at 2/3
         if sv(S_BOLD) == 2 {
             f = dimmed(f)
@@ -1250,7 +1250,7 @@ fn blank() -> u64 {
     if flags & 1 != 0 {
         let t = f
         if (f | b) & DIRECT != 0 {
-            // px226: a direct colour swaps whole
+            // A direct colour swaps whole
             f = b
             b = t
         } else {
@@ -1466,7 +1466,7 @@ fn csi(b: u64) {
         if sv(S_PI) < 15 {
             put_sv(S_PI, sv(S_PI) + 1)
             if b == 58 {
-                put_sv(S_COLON, sv(S_COLON) | (1 << sv(S_PI))) // px226: a subparameter
+                put_sv(S_COLON, sv(S_COLON) | (1 << sv(S_PI))) // a subparameter
             }
         } else {
             put_sv(S_PRIV, 1) // the seventeenth rejects the whole CSI, as measured on the VT
@@ -1948,20 +1948,20 @@ pub fn cursor_state() -> u64 {
     sv(S_VISIBLE) | (sv(S_SHAPE) << 1)
 }
 
-/// px226: what `cell_colour` answers for no cell (before `attach`, or
+/// What `cell_colour` answers for no cell (before `attach`, or
 /// outside the grid): no 0xRRGGBB, with or without DIRECT_TAG, equals it.
 pub const NO_COLOUR: u64 = 0x2000000
 
-/// px226: `cell_colour`'s bit for a direct colour (38;2, 38;5 above 15),
+/// `cell_colour`'s bit for a direct colour (38;2, 38;5 above 15),
 /// drawn as itself rather than through the sixteen-entry palette: a
 /// cell colour's own DIRECT.
 pub const DIRECT_TAG: u64 = 0x1000000
 
-/// px226: `cell_colour`'s bit, with a foreground, for a cell that draws an
+/// `cell_colour`'s bit, with a foreground, for a cell that draws an
 /// underline row (the pen underlined over a direct foreground).
 pub const UNDERLINE_TAG: u64 = 0x4000000
 
-/// px226: the colour cell (x, y) of the screen shown is drawn in, for the
+/// The colour cell (x, y) of the screen shown is drawn in, for the
 /// screen's tests (kmain_screen's probe row, tests/mpx3-screen V11): its
 /// foreground, or its background when `background`, as 0xRRGGBB, with
 /// DIRECT_TAG set when the cell holds a direct colour, and with the
@@ -1985,7 +1985,7 @@ pub fn cell_colour(x: u64, y: u64, background: bool) -> u64 {
     v
 }
 
-/// px226: the 0xRRGGBB a framebuffer pixel value stands for (`pixel`'s
+/// The 0xRRGGBB a framebuffer pixel value stands for (`pixel`'s
 /// inverse, by the channel shifts `attach` recorded).
 fn unpixel(p: u64) -> u64 {
     let fmt = sv(S_FORMAT)

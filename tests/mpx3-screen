@@ -24,7 +24,7 @@
 #                  typed through the PS/2 keyboard (QEMU's sendkey)
 #   ask-ps2        kmain_console, `ask tty` as init, ask.keys through PS/2
 #   ask-serial     the same with no display device
-#   colour-ps2     (px226) kmain_console, pelt as init, user/console/
+#   colour-ps2     kmain_console, pelt as init, user/console/
 #                  pelt-colour.keys through PS/2
 # Assertions, per tier (native, release) and firmware (bios, uefi):
 #   V0 build: boot/font.S is what tools/mkfont makes of the vendored BDF
@@ -107,7 +107,7 @@
 #      the redraw boot's screendumps (V8's) each equal tools/screen-ref's
 #      image of their own serial bytes, pixel for pixel, as V2 holds the
 #      plain boot's.
-#   V10 (px226) each colour form drawn exactly: kmain_screen's probe row
+#   V10 each colour form drawn exactly: kmain_screen's probe row
 #      (thirty-four cells: 38;2 and 48;2, 38;5 and 48;5 across the sixteen, the
 #      cube and the greys, 39 and 49 after a direct colour, inverse and
 #      bold with one, 58's colour groups (and its colon form), 4:3, and
@@ -116,12 +116,12 @@
 #      in the screen boot's dump, each cell's pixels the colours
 #      tests/mpx3-screen.d/colours.py writes down from xterm's table, not
 #      from screen-ref.
-#   V11 (px226) each probe's cell holds those colours: the `cell:` lines
+#   V11 each probe's cell holds those colours: the `cell:` lines
 #      kmain_screen printed from the screen's grid (kernel/screen's
 #      `cell_colour`), `p` a palette colour and `d` a direct one, equal to
 #      colours.py's table line for line (38;2;170;170;170 a direct aaaaaa,
 #      not the default).
-#   V12 (px226) a real program's colours and the console's environment:
+#   V12 a real program's colours and the console's environment:
 #      colour-ps2's pelt prints a block in the default colour, one in
 #      38;2;1;2;3 and a space in 48;5;196 (`printf`), and its dump is
 #      screen-ref's picture with those cells 010203 and ff0000; `printf
@@ -347,7 +347,7 @@ for leg in $legs; do
         fi
         [ -z "$why" ] && say "PASS V2 $id: the screendump $r ($(sha256_of "$sdump" | cut -c1-12)…)" || bad "V2 $id:$why"
 
-        # --- V10, V11 (px226): each colour form's pixels and its cell ------
+        # --- V10, V11: each colour form's pixels and its cell ------
         why=
         if [ -f "${sdump%.ppm}.grid.txt" ]; then
             out=$(python3 "$here/mpx3-screen.d/colours.py" pixels "$sdump" "${sdump%.ppm}.grid.txt" 2>&1) \
@@ -503,7 +503,7 @@ for leg in $legs; do
         [ "$(wc -l < "$log.session" | tr -d ' ')" -gt 5 ] || why+=" a short session;"
         [ -z "$why" ] && say "PASS V6 $id: '$got' on the screen, '$got0' serial-only, the rest byte-identical ($(wc -l < "$log.session" | tr -d ' ') lines); the screendump $r" || bad "V6 $id:$why"
 
-        # --- colour-ps2: V12 (px226) -----------------------------------------
+        # --- colour-ps2: V12 -----------------------------------------
         id="$tier $leg colour-ps2"
         boot colour-ps2 "$conelf" "$images/$tier/console-pelt.iso" --type "$PAX_ROOT/user/console/pelt-colour.keys" --prompt '$ ' --keyboard ps2
         why=

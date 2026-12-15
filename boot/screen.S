@@ -13,7 +13,7 @@
                        the counters kernel/screen reports; (px117) the
                        mouse modes DECSET chose and the pointer's cell;
                        (px129) the batch depth and the dirty rows' range
-     pax_screen_cells  two 320 x 128 eight-byte grids (px226), main then
+     pax_screen_cells  two 320 x 128 eight-byte grids, main then
                        alternate: the glyph number in bits 0-10, its
                        underline row 11, the foreground's 25-bit colour in 12-36, the
                        background's in 37-61, bit 62 records blink; each
@@ -30,7 +30,7 @@
                        last)
      pax_screen_run    (px129) 320 seven-word records: a run of cells
                        being drawn, each its glyph's address, its four
-                       pixel pairs and (px226) an underlined glyph's copy
+                       pixel pairs and an underlined glyph's copy
 
    The routines (System V: arguments in %rdi, %rsi, %rdx):
 

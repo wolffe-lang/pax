@@ -12,7 +12,7 @@ serial log (vtcases' `QUERY` lines, `muxprobe keys`'s `key` lines and
 `muxprobe paint`'s line). A dump is read cell by cell: each 8x16 cell's
 pixels matched to the glyph the screen draws for a code point (tools/
 screen-ref's font: Spleen below U+0100, font/extent.txt above) in two of
-its colours, the colours named by the console's 16-colour palette (px226:
+its colours, the colours named by the console's 16-colour palette (and
 B2's colours outside it as #rrggbb); a uniform cell is a space. Lines
 printed, one a case:
 
@@ -51,7 +51,7 @@ SGR_INTENT = {
 SGR_STYLE = {"bold", "dim", "italic", "underline", "curly", "double-underline", "blink", "strike", "overline",
              "underline-colour", "bold-red"}
 # Renditions in a colour PAX's palette lacks (256 and true colour), and what
-# xterm draws for each (px226: the console draws them exactly, so each is
+# xterm draws for each (the console draws them exactly, so each is
 # held to xterm's): the foreground and background, a palette index or a
 # 0xRRGGBB written here from xterm's table (the cube 0 95 135 175 215 255,
 # the greys 8 + 10 i). xterm reads the colon form's empty field as the
@@ -69,7 +69,7 @@ def xterm_rgb(spec):
 
 
 def colour_name(v):
-    """A palette colour by its index, any other as #rrggbb (px226)."""
+    """A palette colour by its index, any other as #rrggbb."""
     return PALETTE.index(v) if v in PALETTE else "#%06x" % v
 
 

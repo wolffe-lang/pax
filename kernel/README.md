@@ -993,7 +993,7 @@ pixel and, on the VT's own 80×25 grid, to the VT's cells directly
 
 | module | what |
 |---|---|
-| `screen/` | CUP HVP CUU CUD CUF CUB CNL CPL CHA HPA VPA; ED and EL in the current rendition; DECSC/DECRC; `?1049h/l` (the alternate screen: px59 kept it in the upper 16 bits of each 32-bit cell; since px70 it is a grid of its own; a scroll moves the active grid only; leaving redraws the main screen); `?25l/h`; DECSCUSR recorded (PAX's cursor stays a block); SGR 22 27, 100–107 (bright, R-px59-1), `38;5`/`48;5` by the VT's measured mapping (R-px59-3; since px226 in xterm's exact 256 colours); OSC to BEL or any ESC, `OSC P` and `OSC R`; BS at the margin clears the wrap and moves left (R-px59-5); a scrolled-in row blank in the current rendition; the answers DA1/`ESC Z` (`ESC [ ? 6 c`), DSR 5 (`ESC [ 0 n`), DSR 6 and `? 6` (`ESC [ r ; c R`) queued for the console (`answer`) |
+| `screen/` | CUP HVP CUU CUD CUF CUB CNL CPL CHA HPA VPA; ED and EL in the current rendition; DECSC/DECRC; `?1049h/l` (the alternate screen: px59 kept it in the upper 16 bits of each 32-bit cell; since px70 it is a grid of its own; a scroll moves the active grid only; leaving redraws the main screen); `?25l/h`; DECSCUSR recorded (PAX's cursor stays a block); SGR 22 27, 100–107 (bright, R-px59-1), `38;5`/`48;5` by the VT's measured mapping (R-px59-3; since pax#118 in xterm's exact 256 colours); OSC to BEL or any ESC, `OSC P` and `OSC R`; BS at the margin clears the wrap and moves left (R-px59-5); a scrolled-in row blank in the current rendition; the answers DA1/`ESC Z` (`ESC [ ? 6 c`), DSR 5 (`ESC [ 0 n`), DSR 6 and `? 6` (`ESC [ r ; c R`) queued for the console (`answer`) |
 | `console/` | the screen's answers typed into the input through the line discipline when the keyboard was the device last typed at, dropped and counted before any input and after COM1's (`answered`, R-px59-4); F1–F12 (`ESC [ [ A`–`E`, `ESC [ 17 ~`–`24 ~`), Shift+F1–F10 the VT's F11–F20, Ctrl+Fn plain, Alt or Shift+Ctrl with Fn nothing; the arrows `ESC [ 1 ; m X` (m = 1 + Shift + 2 Alt + 4 Ctrl; Alt alone on Left/Right nothing); the editing block unmodified (Shift+PgUp/PgDn nothing); left Alt sends ESC before a printable character, including its shifted form with Shift; Ctrl, AltGr and nonprintable combinations keep their existing behavior |
 | `user/` | a console `write` hands the screen's answers to the console before it returns (`console.answered`), waking a waiting reader |
 | `../boot/limine-vt.conf` | Limine asked for 640×400, the VT's 80×25 grid (the BIOS gives it; OVMF does not) |
@@ -1005,7 +1005,7 @@ pixel and, on the VT's own 80×25 grid, to the VT's cells directly
   (px58's census). px70 serves the renditions (2 3 4 21 as the VGA VT's
   colours 8, 2 and cyan; 5 recorded, drawn steady), the colon form, the
   editing and margin sequences, sixteen parameters and OSC P and R.
-  px226 draws `38;2`/`48;2` and `38;5`/`48;5` in their exact colours,
+  PAX draws `38;2`/`48;2` and `38;5`/`48;5` in their exact colours,
   where the VT draws the nearest of its 16 ("24-bit colour on the
   console" below).
 - The answers are not typed before anyone types, nor after COM1 input:
@@ -1393,9 +1393,9 @@ as uid 1000, byte-identical.
 | `power/` (px129) | `reboot_from` drains COM1's ring before each way it tries, `power_off` before the S5 write |
 | `procfs/` (px129) | `/proc/pax-boot`'s `serial <present\|absent> tty <mirrored\|log> dropped <n>` line |
 | `../boot/io.S` (px129) | `pax_serial_tx`, COM1's 64 KiB transmit ring |
-| `../boot/screen.S` | `pax_screen_state` 96 words; `pax_screen_cells` two 320×128 grids; `pax_screen_front` one 320×128 grid; `pax_screen_dirty` 128 words; `pax_screen_run` 320 seven-word records (px226; five before) |
+| `../boot/screen.S` | `pax_screen_state` 96 words; `pax_screen_cells` two 320×128 grids; `pax_screen_front` one 320×128 grid; `pax_screen_dirty` 128 words; `pax_screen_run` 320 seven-word records (five before) |
 
-## px226 — 24-bit colour on the console
+## 24-bit colour on the console (pax#118)
 
 The console draws a program's colours as it asks for them: `38;2;r;g;b`
 and `48;2;r;g;b` in that colour, `38;5;n` and `48;5;n` in xterm's 256
@@ -1412,11 +1412,11 @@ bright palette entries, as xterm does.
 
 | module or file | what |
 |---|---|
-| `screen/` (px226 change) | a cell is 64 bits: the glyph number (11 bits), its underline row (1 bit), the foreground and the background (25 bits each: a palette index 0–15, drawn through the palette so `OSC P` recolours it, or a direct 0xRRGGBB, drawn as itself) and the recorded blink; the front grid's words likewise, the cursor's bit 62 and the arrow's 63. `38;2`/`48;2` set a direct colour and leave bold and dim alone; `38;5`/`48;5` xterm's 256; `58;5;n`, `58;2;r;g;b` and the colon form `58:2::r:g:b` (the underline's colour) are read whole and drawn nowhere; `4:n` is the underline's style (0 off), every other colon a separator as before. Over a palette foreground dim, italic and underline substitute their colours as before; over a direct one italic and underline keep it and dim draws it at 2/3 (the owner's rulings, px226). A glyph written underlined over a direct foreground has its underline row: `prepare` copies its 16 bytes into the run slot once, row 15 lit, so the blitter's per-pixel path is unchanged; an erase (ED, EL, a scrolled-in row) draws none, as the VT draws none. A colour becomes a pixel value once a drawn cell (`prepare`). `cell_colour(x, y, background)` reads a cell's colour back, and whether it draws an underline row (kmain_screen's probe row) |
-| `kmain_console`, `kmain_session` (px226 change) | programs start with `HOME=/ TERM=linux COLORTERM=truecolor PAX=1 PATH=/bin`; `../tools/linux-tty` gives the Linux side of every comparison the same |
-| `../user/login` (px226 change) | a session keeps COLORTERM as found, as it keeps TERM (Ubuntu's login keeps TERM alone) |
-| `../boot/screen.S` (px226 change) | `pax_screen_cells` two 320×128 grids of 8-byte cells (640 KiB), `pax_screen_front` one (320 KiB): 480 KiB more `.bss` than 4-byte cells; `pax_screen_run` 320 seven-word records (17,920 bytes, 5,120 more); there is no scrollback |
-| `../tools/mkfont` (px226 change) | at most 2,047 glyphs, a cell's 11-bit glyph number (Spleen 8×16 is 690) |
+| `screen/` (pax#118) | a cell is 64 bits: the glyph number (11 bits), its underline row (1 bit), the foreground and the background (25 bits each: a palette index 0–15, drawn through the palette so `OSC P` recolours it, or a direct 0xRRGGBB, drawn as itself) and the recorded blink; the front grid's words likewise, the cursor's bit 62 and the arrow's 63. `38;2`/`48;2` set a direct colour and leave bold and dim alone; `38;5`/`48;5` xterm's 256; `58;5;n`, `58;2;r;g;b` and the colon form `58:2::r:g:b` (the underline's colour) are read whole and drawn nowhere; `4:n` is the underline's style (0 off), every other colon a separator as before. Over a palette foreground dim, italic and underline substitute their colours as before; over a direct one italic and underline keep it and dim draws it at 2/3. A glyph written underlined over a direct foreground has its underline row: `prepare` copies its 16 bytes into the run slot once, row 15 lit, so the blitter's per-pixel path is unchanged; an erase (ED, EL, a scrolled-in row) draws none, as the VT draws none. A colour becomes a pixel value once a drawn cell (`prepare`). `cell_colour(x, y, background)` reads a cell's colour back, and whether it draws an underline row (kmain_screen's probe row) |
+| `kmain_console`, `kmain_session` (pax#118) | programs start with `HOME=/ TERM=linux COLORTERM=truecolor PAX=1 PATH=/bin`; `../tools/linux-tty` gives the Linux side of every comparison the same |
+| `../user/login` (pax#118) | a session keeps COLORTERM as found, as it keeps TERM (Ubuntu's login keeps TERM alone) |
+| `../boot/screen.S` (pax#118) | `pax_screen_cells` two 320×128 grids of 8-byte cells (640 KiB), `pax_screen_front` one (320 KiB): 480 KiB more `.bss` than 4-byte cells; `pax_screen_run` 320 seven-word records (17,920 bytes, 5,120 more); there is no scrollback |
+| `../tools/mkfont` (pax#118) | at most 2,047 glyphs, a cell's 11-bit glyph number (Spleen 8×16 is 690) |
 
 Held by `tests/mpx3-screen` V10-V12 (a probe row of every colour form, dim,
 italic and underline over a direct colour among them, its pixels and its
