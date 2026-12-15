@@ -42,6 +42,12 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
+    "site": "kernel/block/block.lu:1811",
+    "function": "gap",
+    "protection": "px229 (pax#849): a call's wait for a disk off the kernel lock, at a clean point: interrupts off again after its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between",
+    "needed": "none beyond it: the spin ran with interrupts on and no kernel lock, mm word or file-system state held; the retake (klock.take_after_call) follows at once and the disk is pumped under it"
+  },
+  {
     "site": "kernel/bootlog/bootlog.lu:209",
     "function": "put",
     "protection": "persistent console bytes, length and checksum; mark/seal publication",
@@ -190,6 +196,12 @@
     "function": "echo_router",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
+  },
+  {
+    "site": "kernel/elf/elf.lu:127",
+    "function": "copy_gap",
+    "protection": "px229 (pax#849): exec's private build word given back between copy chunks with an IF-clear RFLAGS (each one saved under the kernel lock is): interrupts stay off",
+    "needed": "none beyond it: the kernel lock is held here; the word is taken again after the gap and the caller revalidated"
   },
   {
     "site": "kernel/execctx/execctx.lu:136",
@@ -342,7 +354,7 @@
     "needed": "none beyond it: the end holds the kernel lock; a panic may not, and its STOP is best effort, bounded, never waited past"
   },
   {
-    "site": "kernel/klock/klock.lu:293",
+    "site": "kernel/klock/klock.lu:303",
     "function": "halt_given_back",
     "protection": "the end on CPU 0: the kernel lock given back before its last HLT, with no interrupt in between",
     "needed": "none beyond it: IF stays clear for good (the halt); the others take the lock as it is given back"
@@ -828,61 +840,61 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:1927",
+    "site": "kernel/sched/sched.lu:1937",
     "function": "mm_wait_free",
     "protection": "a memory call's entry waiting off the kernel lock for a busy mm word: interrupts off while it watches the holder processor's give count (or a reserver leaving its processor), answering this processor's mailbox, to a bound",
     "needed": "none beyond it: neither the kernel lock nor any mm word is held (checked); the wait reads no process area, and the retake under the kernel lock runs every check again"
   },
   {
-    "site": "kernel/sched/sched.lu:2148",
+    "site": "kernel/sched/sched.lu:2161",
     "function": "start",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2393",
+    "site": "kernel/sched/sched.lu:2406",
     "function": "create_process",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2405",
+    "site": "kernel/sched/sched.lu:2418",
     "function": "start_thread",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2467",
+    "site": "kernel/sched/sched.lu:2480",
     "function": "yield",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2481",
+    "site": "kernel/sched/sched.lu:2494",
     "function": "sleep",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2502",
+    "site": "kernel/sched/sched.lu:2515",
     "function": "wait_down_to",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2519",
+    "site": "kernel/sched/sched.lu:2532",
     "function": "wait_pid_or_down",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:2549",
+    "site": "kernel/sched/sched.lu:2562",
     "function": "exit",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:3913",
+    "site": "kernel/sched/sched.lu:3926",
     "function": "block_net",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
@@ -1170,25 +1182,25 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:617",
+    "site": "kernel/user/user.lu:618",
     "function": "pax_user_thread",
     "protection": "the kernel lock given back before the first IRETQ to ring 3, with no interrupt in between",
     "needed": "none beyond it: IF stays clear only until that IRETQ; the exclusion is the kernel lock itself"
   },
   {
-    "site": "kernel/user/user.lu:2396",
+    "site": "kernel/user/user.lu:2426",
     "function": "say_killed",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:2510",
+    "site": "kernel/user/user.lu:2540",
     "function": "end_processes",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:2547",
+    "site": "kernel/user/user.lu:2577",
     "function": "the_end",
     "protection": "shutdown sequencing and shared end-command state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
