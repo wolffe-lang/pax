@@ -3817,7 +3817,7 @@ pub fn p2_pending() -> bool {
 
 /// pax#849: the most waits off the lock (`gap`) a call's end takes for its
 /// write-through writes before it waits for them under the lock.
-const P2_ROUNDS: u64 = 256
+const P2_ROUNDS: u64 = 0
 
 /// pax#849: a call's end (P2, kernel/user's `serve`): the write-through
 /// writes it appended (`mark`) waited for before it returns, off the kernel
