@@ -332,6 +332,10 @@ stays free, or this processor's, until the hold ends.
 - `user.serve`'s head, for every system call but the memory calls (their entry already waits off the lock), pax#650's
   retries and the calls that touch no user memory (getpid, getppid, gettid, the four id reads, getpgrp, sched_yield).
   A caller ended in place while it waited departs with no effect.
+- Not `exit_group`. A group's end is made in one hold, as before the gate, so a sibling still waiting off the lock for
+  the word (pax#650's retry) is ended in place before it copies, and is refused (MEM-OWNCALL-ENDED; owncall.py's
+  preflight holds the exemption by name). Gated, the end waited off the lock, the sibling took the word first and wrote
+  its output.
 - `signal.on_return`, just before a signal is taken. A wait there sends the loop round again.
 - `signal.fault`, for every vector but the page fault's, which retries already.
 
@@ -345,12 +349,18 @@ inside an off-lock memory call:
 - /proc/<pid>/status and stat;
 - a cut of a file that the process maps.
 
+A group's end (`exit_group`) takes its own word twice, for the census at `remap_line` and for the drops at
+`files.close_all`, and each take waits under the lock for a sibling's call still in flight, one call long. Waiting off
+the lock there would let the group's other threads run first; ending them first would leave a dead leader's space to
+the reaper while the caller still runs in it.
+
 The retries' four-round fallback (`mm_take_last`) stays. A fair kernel lock (pax#851) removes the race it bounds.
 
 **Rows:**
 - MM-SPIN-UNDER-KLOCK (tests/mpx6-smp's memory kind and memplain, at 2, 4 and 16): the copy convoy. One thread maps and
   unmaps 32 MiB for 1.5 s while its sibling makes clock_gettime, gettimeofday, a pipe's write and read, poll,
-  ioctl(FIONREAD) and a zero nanosleep. The ledger's mm `contended` count over the step must be 0. Trunk is red at about
-  one wait per call of the mapping thread.
+  ioctl(FIONREAD) on a pty's master and a zero nanosleep. The ledger's mm `contended` count over the step must be 0.
+  Trunk is red at about one wait per call of the mapping thread. A pipe's FIONREAD is -ENOTTY here and copies nothing;
+  the row's first form asked it of a pipe, so its ioctl count was 0 on every kernel and the row could not be forced.
 - `mmgate waits` in /proc/pax-klock (the test build) is the gate's count of waits off the lock.
 

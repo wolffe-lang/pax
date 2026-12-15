@@ -16,11 +16,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   (kernel/sched's `mm_gate`): while another processor holds the word, the lock is given back and the gate waits for that
   processor off it, then looks again, taking nothing across the wait. Once the word reads free no take of it under the
   same hold can wait, so the call's own copies run unchanged. A signal's delivery and a fault's end pass the same gate.
-  A file's cut no longer takes every process's word, only those of processes that map the file. Three cross-space takes
-  still wait under the lock, and only while that other process's sibling is inside such a call: ptrace's PEEK/POKE and
-  /proc/<pid>/mem, /proc/<pid>/status and stat of another process, and a cut of a file the other process maps.
-  tests/mpx6-smp's MM-SPIN-UNDER-KLOCK counts the waits for a busy mm word under the kernel lock while a sibling maps
-  32 MiB beside a thread's clock_gettime, gettimeofday, pipe, poll, ioctl and nanosleep calls, and wants none.
+  `exit_group` does not: a group's end is made in one hold of the kernel lock, as before, so a sibling still waiting off
+  the lock for the word is ended before it copies, and the end's own takes of the word wait under the lock for one call
+  in flight. A file's cut no longer takes every process's word, only those of processes that map the file. Three
+  cross-space takes still wait under the lock, and only while that other process's sibling is inside such a call:
+  ptrace's PEEK/POKE and /proc/<pid>/mem, /proc/<pid>/status and stat of another process, and a cut of a file the other
+  process maps. tests/mpx6-smp's MM-SPIN-UNDER-KLOCK counts the waits for a busy mm word under the kernel lock while a
+  sibling maps 32 MiB beside a thread's clock_gettime, gettimeofday, pipe, poll, a pty's ioctl and nanosleep calls, and
+  wants none.
 - **A fresh install's manifest names every file the installer writes** (pax#700). The manifest's rows came from
   the medium's own walk, with `/etc/pax-login` added when absent, so an install from the image's own medium, which
   carries no `/etc/fstab`, recorded no row for the `/etc/fstab` it wrote: the manifest broke its own rule that every
