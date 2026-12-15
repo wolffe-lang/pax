@@ -54,17 +54,18 @@
                         SRC's bytes at their own offsets, the first header
                         at BASE) read back and compared as call `tar`, and
                         sync(2). Prints `copy: end`.
-     churn klock FILE MIB ROUNDS BIG EXECS
+     churn klock FILE MIB ROUNDS SMALL BIG EXECS
                         pax#849: the kernel lock's disk waits. The
                         `io` line of /proc/pax-cpus read and printed as
                         `klock: PHASE under-klock U under-klock-data D
-                        off-klock O exec-hold-max M exec-hold-last L` at
+                        off-klock O exec-hold-max M exec-hold-last L
+                        exec-copy-last C disk0-reads R` at
                         `start`; then ROUNDS times FILE made (O_CREAT|
                         O_TRUNC), MIB MiB written into it in 64 KiB writes,
                         closed and unlinked (the measurement's `hold write` by count, not
                         time), and `klock: wrote ROUNDS x MIB MiB in MS ms`,
                         the line at `write`; then EXECS times BIG forked and
-                        exec'd (it must exit 0), `klock: exec K status 0 in MS
+                        exec'd (it must exit 0), `klock: small|exec K status 0 in MS
                         ms` and the line at `execK`. Prints `klock: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
@@ -428,7 +429,79 @@ static int io_line(const char *phase) {
     return 0;
 }
 
-static int klock(const char *file, long mib, long rounds, const char *big, long execs) {
+static int exec_sample(const char *path, const char *label, long execs) {
+    for (long e = 1; e <= execs; e++) {
+        long long t1 = now_ms();
+        fflush(stdout);
+        pid_t kid = fork();
+        if (kid < 0) return fail("fork");
+        if (kid == 0) {
+            execl(path, path, (char *)NULL);
+            _exit(127);
+        }
+        int st = 0;
+        if (waitpid(kid, &st, 0) != kid) return fail("waitpid");
+        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+            fprintf(stderr, "churn: %s ended with status 0x%x\n", path, st);
+            return 1;
+        }
+        printf("klock: %s %ld status 0 in %lld ms\n", label, e, now_ms() - t1);
+        char phase[32];
+        snprintf(phase, sizeof phase, "%s%ld", label, e);
+        if (io_line(phase) != 0) return 1;
+    }
+    return 0;
+}
+
+/* Use the cached executable itself, after both timings. A shared writer
+   can outlive its fd. A private writer must never change the file. */
+static int coherent(const char *path) {
+    int fd = open(path, O_RDWR);
+    if (fd < 0) return fail("open shared");
+    unsigned char *shared = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (shared == MAP_FAILED) return fail("mmap shared");
+    if (close(fd)) return fail("close shared");
+    fflush(stdout);
+    pid_t kid = fork();
+    if (kid < 0) return fail("fork shared");
+    if (!kid) {
+        execl(path, path, (char *)NULL);
+        _exit(errno == ETXTBSY ? 26 : 127);
+    }
+    int st;
+    if (waitpid(kid, &st, 0) != kid) return fail("wait exec");
+    int busy = WIFEXITED(st) && WEXITSTATUS(st) == 26;
+    fd = open(path, O_RDWR);
+    if (fd < 0) return fail("reopen shared");
+    unsigned char *priv = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    if (priv == MAP_FAILED) return fail("mmap private");
+    unsigned char first = shared[4096];
+    if (priv[4096] != first) return 1;
+    priv[4096] = first ^ 1;
+    kid = fork();
+    if (kid < 0) return fail("fork shared read");
+    if (!kid) {
+        unsigned char v;
+        if (shared[4096] != first) _exit(1);
+        shared[4096] = first ^ 2;
+        if (pread(fd, &v, 1, 4096) != 1 || v != (first ^ 2)) _exit(2);
+        v = first ^ 4;
+        _exit(pwrite(fd, &v, 1, 4096) == 1 ? 0 : 3);
+    }
+    if (waitpid(kid, &st, 0) != kid || !WIFEXITED(st) || WEXITSTATUS(st)) return 1;
+    if (shared[4096] != (first ^ 4) || priv[4096] != (first ^ 1)) return 1;
+    if (munmap(priv, 8192)) return fail("munmap private");
+    shared[4097] = 42;
+    if (ftruncate(fd, 4097) || ftruncate(fd, 8192)) return fail("truncate tail");
+    if (shared[4096] != (first ^ 4) || shared[4097]) return 1;
+    if (ftruncate(fd, 4096) || ftruncate(fd, 8192)) return fail("truncate page");
+    if (shared[4096]) return 1;
+    if (munmap(shared, 8192) || close(fd)) return fail("release shared");
+    printf("klock: coherent fork cow truncate busy=%d\n", busy);
+    return 0;
+}
+
+static int klock(const char *file, long mib, long rounds, const char *small, const char *big, long execs) {
     if (io_line("start") != 0) return 1;
     for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
     long long t0 = now_ms();
@@ -443,34 +516,16 @@ static int klock(const char *file, long mib, long rounds, const char *big, long 
     }
     printf("klock: wrote %ld x %ld MiB in %lld ms\n", rounds, mib, now_ms() - t0);
     if (io_line("write") != 0) return 1;
-    for (long e = 1; e <= execs; e++) {
-        long long t1 = now_ms();
-        fflush(stdout);
-        pid_t kid = fork();
-        if (kid < 0) return fail("fork");
-        if (kid == 0) {
-            execl(big, big, (char *)NULL);
-            _exit(127);
-        }
-        int st = 0;
-        if (waitpid(kid, &st, 0) != kid) return fail("waitpid");
-        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-            fprintf(stderr, "churn: %s ended with status 0x%x\n", big, st);
-            return 1;
-        }
-        printf("klock: exec %ld status 0 in %lld ms\n", e, now_ms() - t1);
-        char phase[32];
-        snprintf(phase, sizeof phase, "exec%ld", e);
-        if (io_line(phase) != 0) return 1;
-    }
+    if (exec_sample(small, "small", execs) || exec_sample(big, "exec", execs)) return 1;
+    if (coherent(small)) return 1;
     printf("klock: end\n");
     return 0;
 }
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc == 7 && strcmp(argv[1], "klock") == 0) {
-        return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], atol(argv[6]));
+    if (argc == 8 && strcmp(argv[1], "klock") == 0) {
+        return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], argv[6], atol(argv[7]));
     }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
@@ -493,6 +548,6 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
-                    "churn klock FILE MIB ROUNDS BIG EXECS\n");
+                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS\n");
     return 2;
 }
