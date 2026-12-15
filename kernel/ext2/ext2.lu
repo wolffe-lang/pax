@@ -373,6 +373,14 @@ const V_HELD: u64 = 37 // px151: frees held for an ordered write (blocks and ino
 // in V_ERRS too), and the last `wspan`'s block and address (`wrote` checks
 // the change went there)
 const V_BUGS: u64 = 40
+// pax#849: the ordered write's run in the disk's chain (kernel/block's `order_run` or `sync_run`) whose MARK gives
+// back the frees held when it was appended (its ticket, 0 none), and how many of them (the first V_HCOUNT); and the
+// run before it, still in the chain when it was appended (V_HTICKET0, the first V_HCOUNT0 frees), so frees go back
+// as each run is through while the next is in flight
+const V_HTICKET: u64 = 50
+const V_HCOUNT: u64 = 51
+const V_HTICKET0: u64 = 52
+const V_HCOUNT0: u64 = 53
 /// px164: the lost changes a volume says by name; the rest are counted.
 const SAY_BUGS: u64 = 8
 
@@ -920,6 +928,10 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_ASKED, 0)
     put_vw(v, V_REC, 0)
     put_vw(v, V_NOSPACE, 0)
+    put_vw(v, V_HTICKET, 0) // pax#849
+    put_vw(v, V_HCOUNT, 0)
+    put_vw(v, V_HTICKET0, 0)
+    put_vw(v, V_HCOUNT0, 0)
     put_vw(v, V_CLEAN, if st & STATE_VALID != 0 && st & STATE_ERROR == 0 { 1 } else { 0 })
     // statfs's f_blocks leave out what no file can have (the superblock
     // and descriptor copies with their reserved blocks, the bitmaps and
@@ -2029,6 +2041,46 @@ pub fn sync(v: u64, now: u64) -> u64 {
     plain_sync(v)
 }
 
+/// pax#849: `sync` begun at a clean point and not waited for: its writes
+/// appended to the disk's chain (a journalled volume's commit, kernel/
+/// journal's `commit_start`; a plain volume's, kernel/block's `sync_run`,
+/// the frees held now given back when it is through). (0 or -EIO, the
+/// ticket to wait for, a ticket to wait for before beginning again: a
+/// commit in flight.)
+pub fn sync_start(v: u64, now: u64) -> (u64, u64, u64) {
+    if v >= VOLS || vw(v, V_USED) == 0 {
+        return (0, 0, 0)
+    }
+    if vw(v, V_JNL) != 0 && journal.failed(v) { return (neg(EIO), 0, 0) }
+    if journal.active(v) {
+        return journal.commit_start(v, now)
+    }
+    let _d = held_done(v)
+    let t = block.sync_run(vw(v, V_DEV))
+    if t == 0 {
+        return (plain_sync(v), 0, 0)
+    }
+    held_run(v, t)
+    (0, t, 0)
+}
+
+/// pax#849: `sync_start`'s ticket `t` reached: (its status, whether to sync
+/// once more): a plain volume's frees its run covered given back, their
+/// bitmaps dirty again, so one more run leaves nothing held (`plain_sync`'s
+/// rule); a journalled volume's commit applied (kernel/journal's `finish`).
+pub fn sync_finish(v: u64, t: u64) -> (u64, bool) {
+    if v >= VOLS || vw(v, V_USED) == 0 {
+        return (0, false)
+    }
+    let st = block.status(vw(v, V_DEV), t)
+    if vw(v, V_JNL) != 0 {
+        journal.finish(v)
+        return (if st != 0 || journal.failed(v) { neg(EIO) } else { 0 }, false)
+    }
+    let more = held_done(v)
+    (st, more)
+}
+
 /// px68: whether a journalled volume's running transaction is large
 /// enough that the next call's start should commit it (`boundary`).
 pub fn wants_boundary() -> bool {
@@ -2047,12 +2099,28 @@ pub fn wants_boundary() -> bool {
 
 /// px68: a call's start (kernel/tree's `tick`): each journalled volume's
 /// large running transaction committed, between two calls, so it never
-/// holds the whole cache.
-pub fn boundary(now: u64) {
+/// holds the whole cache. pax#849: the commit appended to the disk's chain
+/// and not waited for; a volume whose last commit is still in flight
+/// answers its device + 1, which the call waits for off the lock and asks
+/// again (kernel/user's `serve`); 0 when none.
+pub fn boundary(now: u64) -> u64 {
+    var v: u64 = 0
+    while v < VOLS {
+        if vw(v, V_USED) != 0 && journal.boundary(v, now) != 0 {
+            return vw(v, V_DEV) + 1
+        }
+        v += 1
+    }
+    0
+}
+
+/// pax#849: `boundary` where the call cannot wait off the lock: a commit in
+/// flight waited for under it.
+pub fn boundary_now(now: u64) {
     var v: u64 = 0
     while v < VOLS {
         if vw(v, V_USED) != 0 {
-            journal.boundary(v, now)
+            journal.boundary_now(v, now)
         }
         v += 1
     }
@@ -2629,7 +2697,7 @@ fn balloc(v: u64, ino: u64) -> u64 {
     }
     // px151: what is held is free once an ordered write puts its
     // pointers' clearing on the disk: written now, and looked for again.
-    if held_at(v, 0) != 0 && settle(v) == 0 {
+    if held_at(v, 0) != 0 && settle_now(v) == 0 {
         return balloc(v, ino)
     }
     put_vw(v, V_NOSPACE, 1) // px68: full, or what is free was freed by the running transaction
@@ -2659,7 +2727,7 @@ fn bfree(v: u64, b: u64) {
         // px68: the group's bitmap as it was, kept until the commit (no
         // reuse before it), and the block out of the running transaction
         // and revoked when it was logged since the last checkpoint.
-        if !journal.protect(v, g, a) { return }
+        if !journal.protect(v, g, a, bm) { return }
         journal.freed(v, b)
     } else if holds(v) {
         // px151: the bit stays set until an ordered write has put every
@@ -2750,7 +2818,7 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
         tried += 1
     }
     // px151: as `balloc`: an inode held is free after an ordered write.
-    if held_at(v, 0) != 0 && settle(v) == 0 {
+    if held_at(v, 0) != 0 && settle_now(v) == 0 {
         return ialloc(v, dir, m, uid, gid, t)
     }
     neg(ENOSPC)
@@ -2846,7 +2914,8 @@ fn put_held(v: u64, k: u64, x: u64) {
 /// that fails (the disk refused the ordered write), it is given back now.
 fn hold(v: u64, x: u64) {
     var n = held_at(v, 0)
-    if x & P_INODE == 0 && n > 0 {
+    // pax#849: a run held before a pending ordered write was appended is that write's to give back: not extended
+    if x & P_INODE == 0 && n > 0 && (vw(v, V_HTICKET) == 0 || n > vw(v, V_HCOUNT)) && (vw(v, V_HTICKET0) == 0 || n > vw(v, V_HCOUNT0)) {
         let last = held_at(v, n)
         if last & P_INODE == 0 && (last & 0xffffffff) + (last >> 32) == (x & 0xffffffff) && (last >> 32) < 0x3fffffff {
             put_held(v, n, last + (1 << 32))
@@ -2854,7 +2923,7 @@ fn hold(v: u64, x: u64) {
         }
     }
     if n + 1 >= PEND_W {
-        let _s = settle(v)
+        let _s = settle_now(v)
         n = held_at(v, 0)
     }
     if n + 1 >= PEND_W {
@@ -2883,11 +2952,76 @@ fn release(v: u64, x: u64) {
 fn release_held(v: u64) {
     let n = held_at(v, 0)
     put_held(v, 0, 0)
+    put_vw(v, V_HTICKET, 0) // pax#849: nothing left for a pending ordered write to give back
+    put_vw(v, V_HTICKET0, 0)
     var k: u64 = 1
     while k <= n {
         release(v, held_at(v, k))
         k += 1
     }
+}
+
+/// pax#849: the first `k` frees volume `v` holds given back, the rest kept
+/// in their order.
+fn release_first(v: u64, k: u64) {
+    let n = held_at(v, 0)
+    let m = if k < n { k } else { n }
+    var i: u64 = 1
+    while i <= m {
+        release(v, held_at(v, i))
+        i += 1
+    }
+    i = m + 1
+    while i <= n {
+        put_held(v, i - m, held_at(v, i))
+        i += 1
+    }
+    put_held(v, 0, n - m)
+}
+
+/// pax#849: when the ordered write's run appended last (`settle`, a sync's)
+/// is through, the frees it covered given back; when a write of it failed,
+/// said, and they stay held for the next ordered write. Whether any was given
+/// back.
+fn held_done(v: u64) -> bool {
+    let dev = vw(v, V_DEV)
+    var any = false
+    let t0 = vw(v, V_HTICKET0)
+    if t0 != 0 && block.reached(dev, t0) {
+        put_vw(v, V_HTICKET0, 0)
+        if block.status(dev, t0) != 0 {
+            corrupt(v, "an I/O error writing in order; frees held:", held_at(v, 0))
+        } else {
+            let k0 = vw(v, V_HCOUNT0)
+            release_first(v, k0)
+            put_vw(v, V_HCOUNT, if vw(v, V_HCOUNT) > k0 { vw(v, V_HCOUNT) - k0 } else { 0 })
+            any = k0 != 0
+        }
+    }
+    let t = vw(v, V_HTICKET)
+    if t == 0 || vw(v, V_HTICKET0) != 0 || !block.reached(dev, t) {
+        return any
+    }
+    put_vw(v, V_HTICKET, 0)
+    if block.status(dev, t) != 0 {
+        corrupt(v, "an I/O error writing in order; frees held:", held_at(v, 0))
+        return any
+    }
+    let k = vw(v, V_HCOUNT)
+    release_first(v, k)
+    any || k != 0
+}
+
+/// pax#849: the ordered write's run `t` appended, covering every free held
+/// now: the one before it, still pending, kept as the older (a third
+/// pending: the older takes the newer's place, its frees covered by it).
+fn held_run(v: u64, t: u64) {
+    if vw(v, V_HTICKET) != 0 {
+        put_vw(v, V_HTICKET0, vw(v, V_HTICKET))
+        put_vw(v, V_HCOUNT0, vw(v, V_HCOUNT))
+    }
+    put_vw(v, V_HTICKET, t)
+    put_vw(v, V_HCOUNT, held_at(v, 0))
 }
 
 /// px151 (pax#442): the ordered write. Every dirty metadata block of
@@ -2899,6 +3033,27 @@ fn release_held(v: u64) {
 /// inode, nor an inode freed ahead of its name's removal. 0, or -EIO (the
 /// frees stay held; the blocks stay dirty for the next sync).
 pub fn settle(v: u64) -> u64 {
+    if v >= VOLS || vw(v, V_USED) == 0 || vw(v, V_JNL) != 0 || vw(v, V_RO) != 0 {
+        return 0
+    }
+    // pax#849: appended to the disk's chain, not waited for: whatever this call writes in a class later is written
+    // after it, and the frees held now are given back once its MARK is reached (`held_done`)
+    let _d = held_done(v)
+    let t = block.order_run(vw(v, V_DEV))
+    if t == 0 {
+        return settle_now(v)
+    }
+    if block.policy() == block.WRITE_BACK {
+        bump(v, V_SETTLES)
+    }
+    held_run(v, t)
+    0
+}
+
+/// pax#849: `settle` waited for under the lock (an allocation that needs the
+/// frees now, a full list of them): the ordered write, then every free held
+/// given back.
+fn settle_now(v: u64) -> u64 {
     if v >= VOLS || vw(v, V_USED) == 0 || vw(v, V_JNL) != 0 || vw(v, V_RO) != 0 {
         return 0
     }
