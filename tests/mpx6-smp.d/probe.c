@@ -3088,9 +3088,10 @@ static void row_stop_kind(int late) {
    off the kernel lock. Thread A maps 32 MiB (eager) and unmaps it, again and again, for 1.5 s, holding its space's mm
    word off the lock in each call; the main thread B meanwhile makes the calls whose copies pax#850 saw waiting for that
    word under the kernel lock: clock_gettime, gettimeofday, a 64-byte pipe write and read, poll on the pipe (timeout
-   0), ioctl(FIONREAD) on it and a zero nanosleep. The kernel lock's ledger is read around it (klock 11 and 12): every
-   mm take is made under the kernel lock, so the mm class's contended takes between the reads are waits for a busy word
-   with the kernel lock held. A's and B's processors are looked at twice (0.4 s and 1 s in). */
+   0), ioctl(FIONREAD) on a pty's master (a pipe's is -ENOTTY here, which copies nothing) and a zero nanosleep. The
+   kernel lock's ledger is read around it (klock 11 and 12): every mm take is made under the kernel lock, so the mm
+   class's contended takes between the reads are waits for a busy word with the kernel lock held. A's and B's
+   processors are looked at twice (0.4 s and 1 s in). */
 #define NR_POLL 7
 #define NR_GETTIMEOFDAY 96
 struct cc_pfd { int fd; short events, revents; };
@@ -3115,10 +3116,12 @@ static void mem_copyconvoy(void) {
         struct snap z;
         struct ln l;
         int fds[2];
+        L pm = -1, ps = -1;
         U n[6] = { 0, 0, 0, 0, 0, 0 }; /* clock, tod, pipe, poll, ioctl, sleep */
         L ac[2] = { -1, -1 }, bc[2] = { -1, -1 };
         cc_stop = 0; cc_maps = 0; cc_atid = 0;
         if (sc(NR_PIPE2, fds, 0, 0) != 0) { say("SMP-MEM copyconvoy pipe2 failed"); exit_group(1); }
+        if (pt_open(&pm, &ps, 0) != 0) say("SMP-MEM copyconvoy no pty: its ioctl is never made");
         spawn(&t, cc_a, 0);
         U t0 = rdtsc(), ts[2], tv[2], zero[2] = { 0, 0 };
         unsigned char b[64];
@@ -3130,7 +3133,7 @@ static void mem_copyconvoy(void) {
             if (sc(NR_WRITE, fds[1], b, sizeof b) == (L)sizeof b && sc(NR_READ, fds[0], b, sizeof b) == (L)sizeof b) n[2]++;
             struct cc_pfd pf = { fds[0], 1, 0 };
             if (sc(NR_POLL, &pf, 1, 0) >= 0) n[3]++;
-            if (sc(NR_IOCTL, fds[0], FIONREAD, &q) == 0) n[4]++;
+            if (pm >= 0 && sc(NR_IOCTL, pm, FIONREAD, &q) == 0) n[4]++;
             if (sc(NR_NANOSLEEP, zero, 0, 0) == 0) n[5]++;
             if (look < 2 && rdtsc() - t0 > cycles_of_ms(look ? 1000 : 400)) {
                 if (take(&z)) { ac[look] = cpu_of(&z, (L)cc_atid); bc[look] = cpu_of(&z, gettid()); }
