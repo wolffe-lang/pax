@@ -5408,9 +5408,17 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
         return 0
     }
     let k = if n < size - off { n } else { size - off }
-    if !uaccess.writable(pml4, buf, k) {
+    // Check before the first request and again just before the copy.
+    // Intermediate retries fill only file pages: do not walk a large
+    // destination for every disk completion. No earlier check authorizes
+    // a copy after a wait, even if the descriptor or range looks the same.
+    let disk = tree.on_volume(i) && block.p1()
+    let warming = disk && block.p1_word(3) != 0
+    if !warming && !uaccess.writable(pml4, buf, k) {
         return neg(EFAULT)
     }
+    if disk && tree.prime_read(i, off, k) == block.AGAIN { return block.AGAIN }
+    if warming && !uaccess.writable(pml4, buf, k) { return neg(EFAULT) }
     tree.read(pml4, i, off, buf, k)
 }
 
