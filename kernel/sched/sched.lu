@@ -152,6 +152,8 @@
 //! the tail. And an urgent wake that finds no processor idle interrupts
 //! exactly one busy processor, the one whose thread that is not urgent has run
 //! longest (`share`'s `ask_busy`), where it waited for some processor's tick.
+//! px131e's bound counts a wait only when an urgent thread ran in it
+//! (`starved`): a quantum the host took from the whole machine bounds nothing.
 //!
 //! **Threads** (px26): a process is a GROUP of slots with one leader.
 //! A thread's `lead` names its leader's slot, whose process area and
@@ -521,6 +523,7 @@ const B_URGENT: u64 = 0 // first complete bitmap
 const B_QUEUED: u64 = 16 // second complete bitmap
 const S_ASKED: u64 = 24 // pax#852: slot + 1 of the urgent thread `ask_busy` last sent a busy processor RESCHED for; 0 none
 const S_NETD: u64 = 25 // px131: slot + 1 of the network thread (the one that waits in `block_net`); 0 none yet
+const S_URGENT_RAN: u64 = 26 // pax#852: 1 once a thread marked urgent has been switched in since S_STARVE's tick (`starved`)
 const S_STARVE: u64 = 27 // px131e: the tick since which the queue's threads that are not urgent have waited with none of them run
 const S_TOP: u64 = 28 // px126: one past the highest slot that is not free; every walk stops there
 const S_WAKE_AT: u64 = 29 // px126: no waiting thread's deadline falls before this tick (NEVER: none has one)
@@ -1064,9 +1067,10 @@ fn enqueue(s: u64) {
     }
     put_sv(S_TAIL, s + 1)
     // px131e: the first thread that is not urgent to wait starts the wait
-    // that bounds urgency (`starved`)
+    // that bounds urgency (`starved`); pax#852: no urgent thread has run in it
     if !normal_waits() {
         put_sv(S_STARVE, timer.ticks())
+        put_sv(S_URGENT_RAN, 0)
     }
     mask_set(B_QUEUED, s)
 }
@@ -1084,9 +1088,16 @@ fn enqueue_front(s: u64) {
 
 /// px131e: a thread that is not urgent has waited in the queue a quantum
 /// with none of its kind run: urgency yields to it (`wake_urgent` joins the
-/// tail, `urgent_waits` is false) until one of them runs.
+/// tail, `urgent_waits` is false) until one of them runs. pax#852: and an
+/// urgent thread has been switched in during that wait (S_URGENT_RAN), so
+/// urgency is what kept it waiting. CPU 0's tick, which wakes the sleepers,
+/// can find a quantum gone with no urgent thread run: on a host that has not
+/// run the machine for ticks (the clock's ticks come all at once, `tick`'s
+/// follow_clock) nothing ran at all, and a timed wake then kept the tail
+/// (tests/mpx6-smp's wake kind at 16 under TCG: 14 of 16 timed wakes that
+/// kept the tail were this).
 fn starved() -> bool {
-    normal_waits() && timer.ticks() - sv(S_STARVE) >= QUANTUM
+    normal_waits() && sv(S_URGENT_RAN) != 0 && timer.ticks() - sv(S_STARVE) >= QUANTUM
 }
 
 /// px131: make slot `s` ready at the queue's head, marked urgent: woken by
@@ -1442,9 +1453,12 @@ fn run_next() -> u64 {
         mask_clear(B_URGENT, from)
     }
     // px131e: a thread that is not urgent runs: the wait that bounds urgency
-    // starts again
+    // starts again; pax#852: an urgent one runs in it (`starved`)
     if !idle(s) && !mask_has(B_URGENT, s) {
         put_sv(S_STARVE, timer.ticks())
+        put_sv(S_URGENT_RAN, 0)
+    } else if !idle(s) {
+        put_sv(S_URGENT_RAN, 1)
     }
     account(from, s) // px88
     // pax#852: a thread of a process beginning a wait: its tick and its run before it (`interactive`)
@@ -2444,6 +2458,7 @@ pub fn start(pml4: u64) {
     clear_masks()
     put_sv(S_NETD, 0)
     put_sv(S_STARVE, 0)
+    put_sv(S_URGENT_RAN, 0)
     put_slice(timer.ticks()) // px166: CPU 0's record's
     // px88: the bases the TSC's cycles are converted against.
     // # Safety: boot/fpu.S's RDTSC, which every x86-64 CPU has.
