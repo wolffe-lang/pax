@@ -210,7 +210,7 @@
 //! S_IFSOCK|0777, `lseek` and `pread` -ESPIPE, `ioctl` -ENOTTY. A stream
 //! socket (px23) is the same shape over one of kernel/tcp's blocks
 //! (kind K_TCP; the last close calls `tcp.close`), and `ioctl(FIONBIO)`
-//! sets or clears O_NONBLOCK on either kind's open file.
+//! sets or clears the open file's O_NONBLOCK, including on sockets.
 //!
 //! Every user buffer goes through kernel/uaccess (checked whole, then
 //! copied through the HHDM). A path is copied into this processor's 8 KiB
@@ -251,6 +251,7 @@ extern "c" let pax_pipes: *u64
 const PAGE: u64 = 4096
 const PATH_MAX: u64 = 4095 // bytes before the NUL
 const FIONBIO: u64 = 0x5421 // uapi asm-generic/ioctls.h (px23)
+const FIOASYNC: u64 = 0x5452 // Linux x86-64 ABI, ioctlflags probe
 /// The number dup3 and dup2 take as "too large" (px14): FDS + 1, so
 /// FDS itself can mean "the lowest free" for `dup`.
 pub const FDS: u64 = 1024 // px34: lobo's worker_connections 1024 (128 since px24, 32 before)
@@ -451,6 +452,7 @@ const O_NONBLOCK: u64 = 0x800
 const O_CLOEXEC: u64 = 0x80000 // px14: closed by execve
 const O_RDWR: u64 = 2
 const O_APPEND: u64 = 0x400 // px17: F_GETFL / F_SETFL
+const O_ASYNC: u64 = 0x2000 // Linux x86-64 ABI, ioctlflags probe
 const O_DIRECT: u64 = 0x4000 // px17: pipe2 refuses it by name (packet mode)
 const O_NOFOLLOW: u64 = 0x20000 // px27
 const O_NOCTTY: u64 = 0x100 // px48: the console opened by a session leader does not become its terminal
@@ -870,9 +872,10 @@ fn of_drop(o: u64) {
     }
 }
 
-/// Whether a kind keeps an open file (an offset, a pipe end).
+/// Whether a kind keeps an open file (an offset, a pipe end, or shared
+/// status flags alone for /dev/null and the other memory devices).
 fn has_of(k: u64) -> bool {
-    k == K_MEM || k == K_FILE || k == K_DIR || k == K_PIPE || k == K_SOCK || k == K_INET || k == K_TCP || k == K_EVENT || k == K_EPOLL || k == K_DSP || k == K_UNIX || k == K_SYN || k == K_BLK || k == K_MOUSE || k == K_PTM || k == K_PTS || k == K_KMSG
+    k == K_MEM || k == K_FILE || k == K_DIR || k == K_NULL || k == K_PIPE || k == K_SOCK || k == K_INET || k == K_TCP || k == K_EVENT || k == K_EPOLL || k == K_DSP || k == K_UNIX || k == K_SYN || k == K_BLK || k == K_MOUSE || k == K_PTM || k == K_PTS || k == K_KMSG
 }
 
 // --- descriptors -------------------------------------------------------------
@@ -942,8 +945,8 @@ fn access(a: u64, fd: u64) -> u64 {
     get(a, fdw(fd, D_FLAGS)) & O_ACCMODE
 }
 
-/// The status flags (O_NONBLOCK, O_APPEND): the open file's when there is
-/// one (F_SETFL changes them for every duplicate), else the descriptor's.
+/// Status flags belong to the open file when there is one (F_SETFL
+/// changes them for every duplicate), else to the descriptor.
 fn status(a: u64, fd: u64) -> u64 {
     let o = of_of(a, fd)
     if o != 0 {
@@ -953,6 +956,31 @@ fn status(a: u64, fd: u64) -> u64 {
         return get(a, A_CONFL) // px24: the console as a process starts with it
     }
     get(a, fdw(fd, D_FLAGS))
+}
+
+/// Replace only the masked status bits, never the per-descriptor flags
+/// of an open file (in particular FD_CLOEXEC).
+fn set_status(a: u64, fd: u64, mask: u64, bits: u64) {
+    let flags = (status(a, fd) & !mask) | (bits & mask)
+    let o = of_of(a, fd)
+    if o != 0 {
+        put_ofw(o - 1, O_FLAGS, flags)
+    } else if get(a, fdw(fd, D_KIND)) == K_DEFAULT {
+        // The console's initial descriptors 0-2 share their status word.
+        put(a, A_CONFL, flags)
+    } else {
+        put(a, fdw(fd, D_FLAGS), flags)
+    }
+}
+
+/// Kinds whose measured status flags include O_ASYNC. SIGIO ownership
+/// and delivery are not implemented here.
+fn async_status(k: u64) -> bool {
+    k == K_PIPE || k == K_PTM || k == K_PTS
+}
+
+fn status_mask(k: u64) -> u64 {
+    O_APPEND | O_NONBLOCK | (if async_status(k) { O_ASYNC } else { 0 })
 }
 
 /// Whether descriptor `fd` is open.
@@ -1298,11 +1326,12 @@ pub fn close_all(a: u64) {
 
 /// px17: `fcntl(fd, cmd, arg)`: F_DUPFD (0), F_DUPFD_CLOEXEC (1030),
 /// F_GETFD (1, FD_CLOEXEC), F_SETFD (2), F_GETFL (3: the access mode and
-/// O_APPEND/O_NONBLOCK), F_SETFL (4: O_APPEND and O_NONBLOCK, on the
-/// open file), F_GETPIPE_SZ (1032: 65536 on a pipe). Any other command
-/// is refused by name, -EINVAL.
+/// O_APPEND/O_NONBLOCK and O_ASYNC where supported), F_SETFL (4: change
+/// those status bits on the open file), F_GETPIPE_SZ (1032: 65536 on a
+/// pipe). Any other command is refused by name, -EINVAL.
 pub fn fcntl(a: u64, fd: u64, cmd: u64, arg: u64) -> u64 {
-    if kind(a, fd) == K_CLOSED {
+    let k = kind(a, fd)
+    if k == K_CLOSED {
         return neg(EBADF)
     }
     if cmd == 0 || cmd == 1030 {
@@ -1325,24 +1354,14 @@ pub fn fcntl(a: u64, fd: u64, cmd: u64, arg: u64) -> u64 {
         return 0
     }
     if cmd == 3 {
-        return access(a, fd) | (status(a, fd) & (O_APPEND | O_NONBLOCK))
+        return access(a, fd) | (status(a, fd) & status_mask(k))
     }
     if cmd == 4 {
-        let keep = O_APPEND | O_NONBLOCK
-        let o = of_of(a, fd)
-        if o != 0 {
-            put_ofw(o - 1, O_FLAGS, (ofw(o - 1, O_FLAGS) & !keep) | (arg & keep))
-        } else if get(a, fdw(fd, D_KIND)) != K_DEFAULT {
-            put(a, fdw(fd, D_FLAGS), (get(a, fdw(fd, D_FLAGS)) & !keep) | (arg & keep))
-        } else {
-            // px24: descriptors 0-2 as a process starts with them are
-            // one open file on Linux: one word holds their flags.
-            put(a, A_CONFL, (get(a, A_CONFL) & !keep) | (arg & keep))
-        }
+        set_status(a, fd, status_mask(k), arg)
         return 0
     }
     if cmd == 1032 {
-        if kind(a, fd) != K_PIPE {
+        if k != K_PIPE {
             return neg(EBADF)
         }
         return PIPE_PAGES * PAGE
@@ -2422,16 +2441,6 @@ pub fn inet_sock(a: u64, fd: u64) -> u64 {
 /// the caller's to close).
 pub fn tcp_open(a: u64, c: u64, flags: u64) -> u64 {
     owned(a, open_new(a, 0, K_TCP, (T_TCP << T_SHIFT) | c, flags))
-}
-
-/// px23: set or clear O_NONBLOCK on descriptor `fd`'s open file
-/// (`ioctl(FIONBIO)`).
-pub fn set_nonblocking(a: u64, fd: u64, on: bool) {
-    let o = of_of(a, fd)
-    if o != 0 {
-        let fl = ofw(o - 1, O_FLAGS) & !O_NONBLOCK
-        put_ofw(o - 1, O_FLAGS, if on { fl | O_NONBLOCK } else { fl })
-    }
 }
 
 /// Whether descriptor `fd`'s open file has O_NONBLOCK set.
@@ -5308,8 +5317,8 @@ fn tmode(base: u64, at: u64, cap: u64, m: u64) -> u64 {
 
 /// px50: `fdinfo/<fd>` of process `ta` (`proc_pid_fdinfo(5)`, measured):
 /// the offset; the access mode and the status flags as `open` kept them
-/// (O_APPEND, O_NONBLOCK, O_DIRECTORY, O_NOFOLLOW; O_CREAT, O_EXCL,
-/// O_TRUNC and O_NOCTTY are not kept), O_CLOEXEC while the descriptor
+/// (O_APPEND, O_NONBLOCK, supported O_ASYNC, O_DIRECTORY, O_NOFOLLOW;
+/// O_CREAT, O_EXCL, O_TRUNC and O_NOCTTY are not kept), O_CLOEXEC while the descriptor
 /// has it, O_LARGEFILE for what `open` made (not a pipe, a socket, an
 /// eventfd or an epoll object); a mount number per file system
 /// (`mnt_of`); the `st_ino` `fstat` answers; an eventfd's counter, an
@@ -5317,7 +5326,7 @@ fn tmode(base: u64, at: u64, cap: u64, m: u64) -> u64 {
 fn fdinfo_of(ta: u64, fd: u64) -> (u64, u64) {
     let k = kind(ta, fd)
     let nd = node_of(ta, fd)
-    var f = access(ta, fd) | (status(ta, fd) & (O_APPEND | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW))
+    var f = access(ta, fd) | (status(ta, fd) & (status_mask(k) | O_DIRECTORY | O_NOFOLLOW))
     if flags_of(ta, fd) & O_CLOEXEC != 0 {
         f = f | O_CLOEXEC
     }
@@ -5933,16 +5942,35 @@ pub fn fstatfs(a: u64, pml4: u64, fd: u64, buf: u64) -> u64 {
     put_statfs(pml4, buf, stat_node(a, fd))
 }
 
-/// `ioctl(fd, request, arg)`: -EBADF for a closed descriptor; on the
-/// console, kernel/console's answer (px13: the terminal ioctls once the
-/// console is started, `console.REFUSED` for a request it refuses by
-/// name, -ENOTTY for everything before); -ENOTTY on anything else
-/// (a file, a directory, /dev/null), as Linux answers for a descriptor
-/// that is not a terminal.
+/// `ioctl(fd, request, arg)`: -EBADF for a closed descriptor. Status
+/// requests act on the open file before device-specific dispatch.
+/// Terminal, block and sound requests go to their respective handlers;
+/// other requests return -ENOTTY.
 pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
     let k = kind(a, fd)
     if k == K_CLOSED {
         return neg(EBADF)
+    }
+    if req == FIONBIO {
+        if !uaccess.readable(pml4, arg, 4) {
+            return neg(EFAULT)
+        }
+        let bits = if uaccess.get(pml4, arg, 4) != 0 { O_NONBLOCK } else { 0 }
+        set_status(a, fd, O_NONBLOCK, bits)
+        return 0
+    }
+    if req == FIOASYNC && (async_status(k) || k == K_FILE || k == K_NULL) {
+        if !uaccess.readable(pml4, arg, 4) {
+            return neg(EFAULT)
+        }
+        let on = uaccess.get(pml4, arg, 4) != 0
+        if !async_status(k) {
+            // Linux accepts clearing an unset bit but not enabling it
+            // on a regular file or /dev/null. F_SETFL ignores it there.
+            return if on { neg(ENOTTY) } else { 0 }
+        }
+        set_status(a, fd, O_ASYNC, if on { O_ASYNC } else { 0 })
+        return 0
     }
     if k == K_CONSOLE {
         return console.ioctl(console.CON, a, pml4, req, arg)
@@ -5967,17 +5995,9 @@ pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
         // the open file's O_NONBLOCK here.
         let r = sound.ioctl(pml4, req, arg)
         if r == 0 && req == 0x500e {
-            set_nonblocking(a, fd, true)
+            set_status(a, fd, O_NONBLOCK, O_NONBLOCK)
         }
         return r
-    }
-    if req == FIONBIO && (k == K_INET || k == K_TCP || k == K_UNIX || k == K_SOCK) {
-        // px23: what wolf's runtime does to every socket it makes.
-        if !uaccess.readable(pml4, arg, 4) {
-            return neg(EFAULT)
-        }
-        set_nonblocking(a, fd, uaccess.get(pml4, arg, 4) != 0)
-        return 0
     }
     neg(ENOTTY)
 }
