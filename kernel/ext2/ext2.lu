@@ -3080,6 +3080,44 @@ pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
     (a + o, n)
 }
 
+/// px229 (pax#849): the data blocks of inode `ino` under [off, off + need)
+/// made ready to be read without a disk wait under the kernel lock, and those
+/// up to off + need + ahead too: each one the cache does not hold queued for
+/// its disk (kernel/block's `prefetch`), the block map read as `rspan` reads
+/// it (its indirect blocks, when missing, synchronously: metadata). How many
+/// blocks under [off, off + need) are not ready yet (0: read away); 0 too on
+/// an I/O error or a corrupt map (the read itself says it), and when the
+/// cache can take no more (what is queued is waited for; the rest is read as
+/// before).
+pub fn rprefetch(v: u64, ino: u64, off: u64, need: u64, ahead: u64) -> u64 {
+    let b = bs(v)
+    if need == 0 {
+        return 0
+    }
+    let first = off / b
+    let last_need = (off + need - 1) / b
+    let last = (off + need + ahead - 1) / b
+    var pending: u64 = 0
+    var fb = first
+    while fb <= last {
+        let (blk, _f) = bmap(v, ino, fb, false)
+        if blk == BAD {
+            return 0
+        }
+        if blk != 0 {
+            let r = block.prefetch(vw(v, V_DEV), blk, b)
+            if r == 2 {
+                return pending
+            }
+            if r == 1 && fb <= last_need {
+                pending += 1
+            }
+        }
+        fb += 1
+    }
+    pending
+}
+
 /// Where up to `want` bytes written to inode `ino` at `off` go: (the
 /// address in the block's buffer, how many, the block), the block and
 /// its indirect blocks made when missing; a whole block or a new one is
