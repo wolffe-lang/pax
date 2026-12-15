@@ -28,15 +28,15 @@ cases = runpy.run_path(str(here / 'vtcases.py'))
 
 # Why a class is PAX's own (R-px59-N, rulings; `dropped`: read and not
 # drawn as the VT draws it; `divergent`: drawn otherwise, by choice).
-EXACT = 'divergent (px226): drawn in its exact colour (xterm\'s 256, RGB as given); the VT draws the nearest of its 16'
+EXACT = 'divergent (pax#118): drawn in its exact colour (xterm\'s 256, RGB as given); the VT draws the nearest of its 16'
 NAMED = {
     'bright-background': 'divergent (R-px59-1): 100-107 drawn bright; the VGA VT draws them without brightness',
     'indexed': EXACT, 'SGR-truecolour': EXACT, 'SGR-colon': EXACT, 'colour-38-2-255-0-0': EXACT,
     'colour-38_2_255_0_0': EXACT, 'colour-38_5_196': EXACT, 'colour-38-2-10-200-30': EXACT,
     'colour-38-2-128-128-128': EXACT, 'colour-38-2-999-0-0': EXACT,
-    'colour-38_2__10_200_30': 'divergent (px226): 38;2 leaves bold alone; the VT\'s nearest of 16 sets it, so its 30 draws bright',
-    'FG': 'divergent (px226): the 256 colours xterm\'s, held to its table; the VT draws the nearest of its 16',
-    'BG': 'divergent (px226): the 256 colours xterm\'s, held to its table (48;5;8-15 bright); the VT folds them to its 8',
+    'colour-38_2__10_200_30': 'divergent (pax#118): 38;2 leaves bold alone; the VT\'s nearest of 16 sets it, so its 30 draws bright',
+    'FG': 'divergent (pax#118): the 256 colours xterm\'s, held to its table; the VT draws the nearest of its 16',
+    'BG': 'divergent (pax#118): the 256 colours xterm\'s, held to its table (48;5;8-15 bright); the VT folds them to its 8',
 }
 
 
