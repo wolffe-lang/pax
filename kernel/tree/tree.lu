@@ -326,6 +326,9 @@ fn now() -> u64 {
 /// the cap or when the machine would be left with fewer than RESERVE.
 fn grab() -> u64 {
     if st(S_HELD) >= st(S_CAP) || frames.free_count() <= RESERVE {
+        reclaim_page()
+    }
+    if st(S_HELD) >= st(S_CAP) || frames.free_count() <= RESERVE {
         if st(S_FULL) == 0 {
             put_st(S_FULL, 1)
         }
@@ -924,11 +927,21 @@ pub fn span(i: u64, off: u64, want: u64) -> (u64, u64) {
     if want < n {
         n = want
     }
-    let pa = frame_of(i, off / PAGE)
+    let pg = off / PAGE
+    var pa = frame_of(i, pg)
+    let disk = on_volume(i)
+    // Only a held regular file gets a read-through fill. Keep half the
+    // tree budget for memory files and mapped faults; a full cache can
+    // still serve reads directly out of the volume's block buffers.
+    if disk && pa == 0 && pg < PTRS * PTRS && ig(i, I_REFS) != 0 && is_regular(i) &&
+        st(S_HELD) < st(S_CAP) / 2 && frames.free_count() > RESERVE + 3 {
+        pa = frame_for(i, pg)
+    }
     if pa != 0 {
+        if disk { mark_page(i, pg, REFERENCED) }
         return (pa + hh() + po, n)
     }
-    if on_volume(i) {
+    if disk {
         return volume.rspan(vol(i), vino(i), off, n) // px63: (0, 0) on an I/O error
     }
     let bl = ig(i, I_BACKLEN)
@@ -958,7 +971,9 @@ pub fn page(i: u64, pg: u64) -> u64 {
     if pg >= PTRS * PTRS {
         return 0
     }
-    frame_for(i, pg)
+    let pa = frame_for(i, pg)
+    if pa != 0 && on_volume(i) { mark_page(i, pg, REFERENCED) }
+    pa
 }
 
 /// px62: page `pg` of file `i`, all 4096 bytes, copied to the kernel
@@ -1034,8 +1049,29 @@ pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
     if !on_volume(i) {
         return (0, 0)
     }
+    // Do not reload resident pages into the block cache just to read
+    // them from the tree. Queue each contiguous missing run, with one
+    // read-ahead window at the end, never past EOF.
     let v = vol(i)
-    let pend = volume.rprefetch(v, vino(i), off, need, ahead)
+    let end = off + need
+    var pos = off
+    var pend: u64 = 0
+    while pos < end {
+        if frame_of(i, pos / PAGE) != 0 {
+            pos = (pos / PAGE + 1) * PAGE
+            continue
+        }
+        let start = pos
+        pos = (pos / PAGE + 1) * PAGE
+        while pos < end && frame_of(i, pos / PAGE) == 0 { pos += PAGE }
+        let stop = if pos < end { pos } else { end }
+        var extra: u64 = 0
+        if stop == end && ahead != 0 {
+            let size = bytes(i)
+            if end < size { extra = if ahead < size - end { ahead } else { size - end } }
+        }
+        pend += volume.rprefetch(v, vino(i), start, stop - start, extra)
+    }
     let disk = block.disk_of(volume.dev_of(v))
     block.pump(disk)
     (pend, disk)
@@ -1882,6 +1918,8 @@ const SIDE_FRAMES: u64 = 32 // MAX_INODES / 512
 const SIDE_PER: u64 = 512
 const VF_HASH: u64 = 96 // the hash's two frames: BUCKETS chain heads (a record + 1)
 const BUCKETS: u64 = 1024
+const VF_HAND: u64 = 100 // page clock: record to try next
+const VF_PAGE: u64 = 101 // next leaf in that record
 const VF_CURSOR: u64 = 98
 const VF_SEQ: u64 = 99 // px67: the last mount's M_SEQ
 /// px67: M_HOW's bits: the volume is written through (`sync`); it was
@@ -2177,6 +2215,60 @@ fn evict(want: u64) {
         seen += 1
     }
     put_vf(VF_CURSOR, c)
+}
+
+/// Reclaim one clean volume leaf without I/O or allocation. Every VM
+/// record holds its inode, as does an open reader or an exec in progress:
+/// pass those by, so no borrowed frame or index under construction moves.
+/// Skip absent subtrees in one step. Limit the scan under the kernel lock;
+/// remember the next slot, and use a second-chance candidate if the whole
+/// window was recently read. Dirty leaves wait for writeback instead.
+fn reclaim_page() {
+    let top = st(S_NEXT)
+    if st(S_VOLF) == 0 || st(S_VLIVE) == 0 || top == 0 { return }
+    var i = vf(VF_HAND)
+    var pg = vf(VF_PAGE)
+    var candidate = NONE
+    var slot: u64 = 0
+    var left: u64 = 2048
+    var passed: u64 = 0
+    while left > 0 && passed <= top {
+        left -= 1
+        if i >= top { i = 0 }
+        if on_volume(i) && ig(i, I_REFS) == 0 && ig(i, I_BLOCKS) != 0 && is_regular(i) && pg < cap_pages(ig(i, I_DEPTH)) {
+            let at = leaf_at(i, pg)
+            if at == 0 {
+                pg = (pg / PTRS + 1) * PTRS
+                continue
+            }
+            pg += 1
+            let leaf = rd(at)
+            if leaf == 0 || leaf & SHARED_DIRTY != 0 { continue }
+            if leaf & REFERENCED == 0 {
+                candidate = i
+                slot = at
+                break
+            }
+            wr(at, leaf & !REFERENCED)
+            if candidate == NONE {
+                candidate = i
+                slot = at
+            }
+        } else {
+            i += 1
+            pg = 0
+            passed += 1
+        }
+    }
+    put_vf(VF_HAND, i)
+    put_vf(VF_PAGE, pg)
+    if candidate != NONE {
+        let pa = rd(slot) & FRAME_MASK
+        wr(slot, 0)
+        give(pa)
+        ip(candidate, I_BLOCKS, ig(candidate, I_BLOCKS) - 1)
+        if ig(candidate, I_BLOCKS) == 0 { cut(candidate, 0) }
+    }
 }
 
 /// Page `pg` of volume file `i` read from the disk into the kernel page
