@@ -424,6 +424,7 @@ pub fn tick() {
         }
     }
     set_count(next)
+    // # Safety: CPU 0's tick, under the kernel lock, its one writer; `after_ns` reads it under the lock.
     unsafe { last_ns = now } // pax#852: where the next deadline falls inside this tick (`after_ns`)
     apic.write(0xb0, 0)
 }
