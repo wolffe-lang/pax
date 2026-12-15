@@ -102,6 +102,19 @@ uapi headers, the syscall tables, `Documentation/`, and black-box behaviour.
   the image's `--help` row holds and the compiler pin its static build uses. Its build is invoked unmodified.
   No other package manager's, kernel's, libc's or archiver's implementation was read.
 
+## px236 — file status ioctls (2026-12-15)
+
+No kernel or libc implementation source was read. Linux's behaviour was
+measured with the original `user/elf/ioctlflags.c`, statically linked
+with glibc 2.39 and run twice on Linux 7.2.14-arch1-1. The two runs
+produced the same `tests/mpx5-pty.d/linux/ioctlflags.txt`. The identical
+executable then ran in PAX under QEMU 8.2.2 (SeaBIOS and OVMF).
+
+| source | version | consulted for |
+|---|---|---|
+| Linux man-pages `ioctl(2)`, `ioctl_tty(2)`, `fcntl(2)`, `F_GETFL(2const)`, `pipe(7)`, `pty(7)` | 6.20 | Read: `EBADF`, `EFAULT` and `ENOTTY`, file status flags (shared by duplicated descriptors), `F_GETFL` / `F_SETFL`, pipe nonblocking and async modes, pty allocation. |
+| `user/elf/ioctlflags.c` on Linux | black box | Observed both directions of each flag change, failures and ordering, `F_GETFL` through both duplicates, untouched peer and descriptor flags, and interplay with `F_SETFL`. `FIONBIO` changes only `O_NONBLOCK`; `FIOASYNC` and `F_SETFL` can change `O_ASYNC` on both pipe and pty ends. A regular file and `/dev/null` return `ENOTTY` on `FIOASYNC` enable, succeed on disable, and ignore the async bit in `F_SETFL`. `SIGIO` ownership and delivery are not covered. |
+
 ## px78 — install on metal: USB mass storage, the allow-list, RST refused (2026-10-29)
 
 No kernel, firmware, hypervisor, driver, bootloader or partition-tool
