@@ -55,13 +55,13 @@
                         at BASE) read back and compared as call `tar`, and
                         sync(2). Prints `copy: end`.
      churn klock FILE MIB ROUNDS BIG EXECS
-                        px229 (pax#849): the kernel lock's disk waits. The
+                        pax#849: the kernel lock's disk waits. The
                         `io` line of /proc/pax-cpus read and printed as
                         `klock: PHASE under-klock U under-klock-data D
                         off-klock O exec-hold-max M exec-hold-last L` at
                         `start`; then ROUNDS times FILE made (O_CREAT|
                         O_TRUNC), MIB MiB written into it in 64 KiB writes,
-                        closed and unlinked (px227's `hold write` by count, not
+                        closed and unlinked (the measurement's `hold write` by count, not
                         time), and `klock: wrote ROUNDS x MIB MiB in MS ms`,
                         the line at `write`; then EXECS times BIG forked and
                         exec'd (it must exit 0), `klock: exec K status 0 in MS
@@ -404,7 +404,7 @@ static int untar(const char *busybox, const char *archive, const char *out, long
     return 0;
 }
 
-/* px229: /proc/pax-cpus' `io` line, printed after `klock: PHASE`. */
+/* pax#849: /proc/pax-cpus' `io` line, printed after `klock: PHASE`. */
 static int io_line(const char *phase) {
     static char text[65536];
     int fd = open("/proc/pax-cpus", O_RDONLY);

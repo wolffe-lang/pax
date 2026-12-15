@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# tests/mpx6-ext2-cache.d/bigelf.py — px229 (pax#849): a static x86-64 ELF of SIZE bytes (17,600,000 by default, the
-# size of /usr/bin/wolf on the machine px227 measured) whose code is `exit_group(0)` and whose other bytes are one
+# tests/mpx6-ext2-cache.d/bigelf.py — pax#849: a static x86-64 ELF of SIZE bytes (17,600,000 by default, the
+# size of /usr/bin/wolf on the measured machine) whose code is `exit_group(0)` and whose other bytes are one
 # file-backed, read-only PT_LOAD: an image exec must read whole, as it reads a compiler's. The bytes are a SHA-256
 # counter stream, so no two pages are alike and nothing about the file is sparse.
 #
@@ -37,7 +37,7 @@ def image(size):
     out = bytearray(head)
     k = 0
     while len(out) < size:
-        out += hashlib.sha256(b"px229-bigelf-%d" % k).digest()
+        out += hashlib.sha256(b"bigelf-%d" % k).digest()
         k += 1
     return bytes(out[:size])
 
