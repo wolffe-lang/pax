@@ -7,6 +7,18 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **The kernel lock is fair** (pax#851). It was a test-and-test-and-set word: every waiter tried its exchange
+  whenever the lock read free, so one processor's entry, a tick's included, could lose any number of races in a row
+  with interrupts off. kernel/klock now hands out tickets: an entry draws one and claims the lock only on its turn,
+  and a release moves the turn on before it frees the lock. An entry is overtaken at most once by each other processor,
+  so with N processors it waits for N - 1 holds at most. The lock's word and its depth keep their meaning, and a
+  processor that holds the lock still nests without a ticket. A turn left unclaimed for 200,000 TSC cycles (50 us at
+  4 GHz) is passed over by the next waiter, and the processor that missed it draws again. On bare metal that takes an
+  SMI or an NMI; in a guest with more virtual processors than host CPUs it stops a waiter the host is not running from
+  stalling every processor. `pax_klock` grows to two 64-byte lines: the ticket words sit in the second, which the
+  waiters read. tests/mpx6-smp's KLOCK-OVERTAKES counts, at each fresh acquisition in the test build, the
+  acquisitions others made since that entry's first look, with a getppid thread on every processor, and wants at most
+  15 at 16 processors.
 - **No copy waits for its own space's memory word under the kernel lock** (pax#850). A thread's copy to or from its own
   memory took its space's mm word under the kernel lock and, when a sibling's `mmap`, `munmap`, `mprotect` or `brk` held
   it off the lock, spun there with interrupts off: every other processor's entry, ticks included, waited behind it for
