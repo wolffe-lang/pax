@@ -1366,18 +1366,23 @@ fn paxcpus(base: u64) -> u64 {
     // kernel lock (kernel/block's K_UNDER), the file data among them
     // (K_UNDER_DATA), those awaited off it (K_OFF); the most image spans an
     // exec copied within one hold, since the boot and in the last exec
-    // (kernel/elf's `exec_holds`). Never reset: a window is two reads.
+    // and that exec's sum across holds (kernel/elf's `exec_holds`). The
+    // first disk's read requests include both queued and synchronous I/O.
     n = put_s(base, n, "\nio under-klock ")
     n = put_dec(base, n, block.counter(block.K_UNDER))
     n = put_s(base, n, " under-klock-data ")
     n = put_dec(base, n, block.counter(block.K_UNDER_DATA))
     n = put_s(base, n, " off-klock ")
     n = put_dec(base, n, block.counter(block.K_OFF))
-    let (hm, hl) = elf.exec_holds()
+    let (hm, hl, copied) = elf.exec_holds()
     n = put_s(base, n, " exec-hold-max ")
     n = put_dec(base, n, hm)
     n = put_s(base, n, " exec-hold-last ")
     n = put_dec(base, n, hl)
+    n = put_s(base, n, " exec-copy-last ")
+    n = put_dec(base, n, copied)
+    n = put_s(base, n, " disk0-reads ")
+    n = put_dec(base, n, block.books(0, 0))
     n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
