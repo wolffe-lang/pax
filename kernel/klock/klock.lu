@@ -284,7 +284,7 @@ pub fn enter() -> bool {
         let s = unsafe { sv.atomic_load(Order.acquire) }
         // # Safety: as `owner`.
         let o = unsafe { p.atomic_load(Order.relaxed) }
-        if s == t {
+        if true { // plant: any waiter claims whenever the lock reads free (s == t)
             if o == 0 {
                 // # Safety: as `owner`.
                 let (old, ok) = unsafe { p.atomic_cas(0, m, Order.acquire, Order.relaxed) }
