@@ -293,6 +293,7 @@ const SIGCONT: u64 = 18
 // -errno as %rax carries it (uapi asm-generic/errno-base.h).
 const NEG_ENOENT: u64 = 0xfffffffffffffffe // -2
 const NEG_EINTR: u64 = 0xfffffffffffffffc // -4
+const NEG_EIO: u64 = 0xfffffffffffffffb // -5
 const NEG_E2BIG: u64 = 0xfffffffffffffff9 // -7
 const NEG_ENOEXEC: u64 = 0xfffffffffffffff8 // -8
 const NEG_ECHILD: u64 = 0xfffffffffffffff6 // -10
@@ -1092,7 +1093,8 @@ pub fn execveat(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64)
 
 /// Byte `k` of file `i` (an inode; k < its size), through the tree.
 fn fbyte(i: u64, k: u64) -> u64 {
-    let (at, _c) = tree.span(i, k, 1)
+    let (at, c) = tree.span(i, k, 1)
+    if c == 0 { return 0 }
     // # Safety: `span` answers where byte k of the file is in kernel
     // memory (k inside the file: the caller's check).
     unsafe { (at as *u8).read_volatile() as u64 }
@@ -1557,7 +1559,7 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         return NEG_EINTR
     }
     let copied = execctx.hold(ctx)
-    elf.copy_exec(ctx)
+    let copy_ok = elf.copy_exec(ctx)
     execctx.release(ctx, copied)
     // No private word is held while waiting for the old live-space word.
     let (mw, ms) = sched.mm_restart()
@@ -1565,6 +1567,11 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         sched.mm_give(mw, ms)
         free_exec(ctx)
         return NEG_EINTR
+    }
+    if !copy_ok {
+        sched.mm_give(mw, ms)
+        free_exec(ctx)
+        return NEG_EIO
     }
     let moves = mw != 0 && sched.mm_word_is_leaders(sched.self_slot(), mw)
     let publishing = execctx.hold(ctx)
@@ -1606,6 +1613,16 @@ fn run_file(f: u64, dirfd: u64, path: u64, argv: u64, envp: u64, flags: u64) -> 
         k += 1
     }
     vm.start(na, execctx.get(ctx, execctx.TOP))
+    // No records in the fresh area. One per PT_LOAD at most, after the
+    // last possible refusal and before the new root becomes live.
+    var ph: u64 = 0
+    while ph < execctx.get(ctx, execctx.PHNUM) {
+        let (lo, hi, off, fl) = elf.file_run(ctx, ph)
+        if lo < hi && !vm.map_image(na, lo, hi, file, off, fl) {
+            panic.fail("exec: fresh mapping table full at header", ph)
+        }
+        ph += 1
+    }
     let _stack = vm.reserve_stack(na, STACK_TOP - pages * PAGE, STACK_TOP) // px203: the charged range
     files.set_exe(na, execctx.get(ctx, execctx.FILE))
     execctx.put(ctx, execctx.FILE, 0)
