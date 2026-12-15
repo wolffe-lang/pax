@@ -1899,161 +1899,161 @@
   [
     "global",
     "kernel/sched/sched.lu",
-    651,
+    654,
     "<module>",
     "var sig_set: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    652,
+    655,
     "<module>",
     "var sig_merged: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    653,
+    656,
     "<module>",
     "var sig_taken: u64 = 0"
   ],
   [
     "global",
     "kernel/sched/sched.lu",
-    654,
+    657,
     "<module>",
     "var sleep_pending: u64 = 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1562,
+    1576,
     "make_stack",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1616,
+    1630,
     "free_stack",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1643,
+    1657,
     "make_area",
     "let f = paging.unmap(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1678,
+    1692,
     "free_area",
     "let pa = paging.unmap_batch(pml4, lo + k * PAGE) else 0"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    1699,
+    1713,
     "move_area",
     "let pa = paging.unmap(pml4, a + k * PAGE) else 0"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2098,
+    2112,
     "mm_wait_free",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2319,
+    2333,
     "start",
     "let saved = sync.irq_save()"
   ],
   [
     "mapping-change",
     "kernel/sched/sched.lu",
-    2394,
+    2409,
     "tables",
     "let back = paging.unmap(pml4, at) else 0"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2437,
+    2452,
     "reap_olds_as",
     "let _freed = paging.free_user(o)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2457,
+    2472,
     "park",
     "let _freed = paging.free_user(old)"
   ],
   [
     "space-free",
     "kernel/sched/sched.lu",
-    2528,
+    2543,
     "reap",
     "let _freed = paging.free_user(c)"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2564,
+    2579,
     "create_process",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2576,
+    2591,
     "start_thread",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2638,
+    2653,
     "yield",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2652,
+    2667,
     "sleep",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2673,
+    2688,
     "wait_down_to",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2690,
+    2705,
     "wait_pid_or_down",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    2720,
+    2735,
     "exit",
     "let _saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/sched/sched.lu",
-    4084,
+    4099,
     "block_net",
     "let saved = sync.irq_save()"
   ],
