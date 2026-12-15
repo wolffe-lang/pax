@@ -291,6 +291,7 @@ use tree
 use uaccess
 use unix
 use vm
+use scratch
 
 extern "c" fn pax_rdmsr(msr: u64) -> u64
 extern "c" fn pax_wrmsr(msr: u64, v: u64)
@@ -1273,6 +1274,9 @@ const SYS_PREAD64: u64 = 17
 const SYS_NANOSLEEP: u64 = 35
 const SYS_RESTART_SYSCALL: u64 = 219 // px102
 const NEG_EINTR: u64 = 0xfffffffffffffffc // -4
+// px229 (pax#849): the most waits off the kernel lock a P1 call (`serve`) takes before it runs with none (each
+// a millisecond at most, or one of its disk's requests)
+const IO_ROUNDS: u64 = 256
 const NEG_ETIMEDOUT: u64 = 0xffffffffffffff92 // -110
 const SYS_UNAME: u64 = 63
 const SYS_GETCWD: u64 = 79
@@ -2117,7 +2121,31 @@ fn serve(f: u64) -> u64 {
         return sched.sleep_current_rem(f, wake, rem)
     }
     let a5 = word(f, W_R9)
+    // px229 (pax#849): read, pread64, write and pwrite64 may find, before any
+    // effect, that their volume file's data must come from (or room be made
+    // on) a disk: they queue the requests and answer block.AGAIN (P1). The
+    // call then waits off the kernel lock (block.gap) and runs again from its
+    // start; after IO_ROUNDS waits it runs with no such wait, as before.
+    let p1 = nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64
+    scratch.put_word(scratch.IO_WAIT, 0)
+    scratch.put_word(scratch.IO_P1, if p1 { 1 } else { 0 })
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
+    var rounds: u64 = 0
+    while p1 && r == block.AGAIN && scratch.word(scratch.IO_WAIT) != 0 {
+        let disk = scratch.word(scratch.IO_WAIT) - 1
+        scratch.put_word(scratch.IO_WAIT, 0)
+        let waited = block.gap(disk)
+        rounds += 1
+        if sched.ended_here() {
+            break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
+        }
+        if !waited || rounds >= IO_ROUNDS {
+            scratch.put_word(scratch.IO_P1, 0) // the next run waits as before, under the lock
+        }
+        r = dispatch(nr, a0, a1, a2, a3, a4, a5)
+    }
+    scratch.put_word(scratch.IO_P1, 0)
+    scratch.put_word(scratch.IO_WAIT, 0)
     // px23: what the call sent to this machine (kernel/ip's loopback
     // queue) is delivered before it returns, as a datagram over px22's
     // loopback was. A call that said "wait" while its answer was still
