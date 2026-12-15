@@ -343,8 +343,8 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
               KLOCK-OVERTAKES  (pax#851) a getppid thread a processor for 2 s: the most fresh acquisitions of the kernel
                            lock others made while one entry waited (the test build's `klock-overtakes`, since the boot), N - 1
                            at most (entries a fair lock passed over, their processor gone past its hand-off bound, printed
-                           apart); judged at 16, printed at 2 and 4; red when not forced (no call, under N / 2 threads
-                           seen running halfway).
+                           apart, and never more of them than turns passed over); judged at 16, printed at 2 and 4; red
+                           when not forced (no call, under N / 2 threads seen running halfway).
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -3098,13 +3098,15 @@ elif a.kind == 'memory':
 
     # pax#851 (KLOCK-OVERTAKES): a getppid thread a processor for 2 s; the test build counts, at each fresh acquisition
     # of the kernel lock, the acquisitions others made since that entry's first look (`klock-overtakes max M passed P
-    # passed-max Q takes T`, since the ledger's pages): a fair lock lets each other processor pass one waiting entry at
-    # most once, so M is N - 1 at most (entries a fair lock passed over, its processor gone past the hand-off's bound,
-    # are counted apart, P and Q, and printed). Judged at 16 (15 hammering beside any one entry); printed at 2 and 4.
-    # Red: M over N - 1; not forced (no call made, or under N / 2 threads seen running halfway); a missing line.
+    # passed-max Q takes T overs O`, since the ledger's pages): a fair lock lets each other processor pass one waiting
+    # entry at most once, so M is N - 1 at most (entries a fair lock passed over, their processor gone past the
+    # hand-off's bound, are counted apart, P and Q, and printed). Every such entry follows a pass-over of its turn
+    # (kernel/klock's OVERS, O), so P over O is entries claimed out of their turn. Judged at 16 (15 hammering beside any
+    # one entry); printed at 2 and 4. Red: M over N - 1; P over O (where the kernel writes O); not forced (no call made,
+    # or under N / 2 threads seen running halfway); a missing line.
     row = 'KLOCK-OVERTAKES'
     otre = r'^SMP-MEM overtakes threads (\d+) calls (\d+) running (\d+)$'
-    ovre = r'^klock-overtakes max (\d+) passed (\d+) passed-max (\d+) takes (\d+)$'
+    ovre = r'^klock-overtakes max (\d+) passed (\d+) passed-max (\d+) takes (\d+)(?: overs (\d+))?$'
     ot = re.search(otre, text, re.M)
     pan = panic_before(otre)
     if N == 1:
@@ -3120,15 +3122,21 @@ elif a.kind == 'memory':
         if not ov:
             fail(row, 'no `klock-overtakes` line in the read after the step (`SMP-MEM klock 14`)')
         else:
-            mx, ps, pmx, takes = (int(x) for x in ov.groups())
+            mx, ps, pmx, takes = (int(x) for x in ov.groups()[:4])
+            overs = int(ov[5]) if ov[5] is not None else None
             threads, calls, running = (int(x) for x in ot.groups())
             bound = N - 1
             txt = (f'the most acquisitions others made while one entry waited for the kernel lock: {mx} (since the boot; '
                    f'a fair lock\'s bound at {N} is {bound}); {ps} entries passed over (their most {pmx}); {takes} '
-                   f'fresh acquisitions; {threads} getppid threads made {calls} calls, {running} seen running halfway')
+                   f'fresh acquisitions; {threads} getppid threads made {calls} calls, {running} seen running halfway'
+                   + (f'; {overs} turns passed over' if overs is not None else ''))
             why = []
             if mx > bound:
                 why.append(f'{mx} acquisitions passed one waiting entry, {bound} at most')
+            if overs is not None and ps > overs:
+                # every entry a fair lock passes over follows a pass-over of its turn; more of them than pass-overs are
+                # entries that claimed out of their turn
+                why.append(f'{ps} entries passed over but {overs} turns passed over: entries claimed out of their turn')
             if not calls:
                 why.append('not forced: no getppid call made')
             elif running < max(2, N // 2):

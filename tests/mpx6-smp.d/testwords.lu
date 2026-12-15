@@ -1303,6 +1303,11 @@ pub fn ledger_text(base: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " passed "), op)
     n = put_dec(base, put_s(base, n, " passed-max "), opm)
     n = put_dec(base, put_s(base, n, " takes "), oa)
+    // pax#851: and the turns kernel/klock passed over (its OVERS word, the second line's third), each entry passed over
+    // following one
+    // # Safety: kernel/klock's OVERS word, 8-aligned inside `pax_klock`'s 128 bytes; a count, read volatile.
+    let overs = unsafe { ((pax_klock as u64 + 80) as *u64).read_volatile() }
+    n = put_dec(base, put_s(base, n, " overs "), overs)
     n = put_b(base, n, 10)
     var c: u64 = 0
     while c < ipi.count() && c < MAXCPU && n < PAGE - 200 {
