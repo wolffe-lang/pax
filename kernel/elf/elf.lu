@@ -11,9 +11,12 @@
 //! `PT_INTERP`: a static, non-PIE executable, which is what `cc -static
 //! -no-pie` and wolf's static link make. Every `PT_LOAD` is mapped at
 //! its own `p_vaddr` (nothing is relocated) in the process's user half,
-//! one fresh zeroed frame per page, with the segment's permissions: R
+//! with the segment's permissions: R
 //! is a present page, W adds RW, and a segment without X is NX. Its
-//! first `p_filesz` bytes are copied from the file; the rest of
+//! first `p_filesz` bytes come from the file. On execve of a volume
+//! file, complete file pages are private demand mappings. Partial
+//! pages (even two loads in one page), the boot loader and memory
+//! files use fresh zeroed frames and a byte copy. The rest of
 //! `p_memsz` stays zero (the `.bss`). Other segments (`PT_NOTE`,
 //! `PT_TLS`, `PT_GNU_STACK`, `PT_GNU_RELRO`, `PT_GNU_PROPERTY`, …) are
 //! userspace's business and ignored; `PT_PHDR`, when present, names
@@ -50,8 +53,7 @@
 //! as the page of zeros. So a program copied, rewritten, downloaded or
 //! unlinked while open loads as the archive's own did (px27's limit,
 //! "the archive's whole bytes", is gone); the size is `tree.bytes`. The
-//! tree is not changed while a file loads (one CPU, IF clear for the
-//! whole `execve`). The archive's contiguous read was not kept as a
+//! exec-open reference pins the file and excludes writers. The archive's contiguous read was not kept as a
 //! fast case: measured against it on PAX (trunk `241b322`'s loader,
 //! TCG, 600 fork–exec–wait rounds of a 0.8 MB program and 180 of
 //! boreutils' `true`, interleaved), the tree's read took 26.75 and
@@ -109,10 +111,8 @@ pub fn exec_holds() -> (u64, u64, u64) {
 }
 
 /// pax#849: the most image spans `copy_exec` copies within one hold
-/// of the kernel lock, how far ahead of the copy the disk reads (and how often
-/// it is asked), and the most waits for one span before it is read as before.
+/// of the kernel lock, and the most waits for a single span.
 const HOLD_SPANS: u64 = 16
-const EXEC_AHEAD: u64 = 262144
 const STUCK: u64 = 64
 const NO_DISK: u64 = 0xffffffffffffffff
 
@@ -142,7 +142,8 @@ fn le(f: u64, o: u64, n: u64) -> u64 {
     var i = n
     while i > 0 {
         i -= 1
-        let (at, _c) = tree.span(f, o + i, 1)
+        let (at, c) = tree.span(f, o + i, 1)
+        if c == 0 { return 0 }
         // # Safety: `span` answers where byte o + i of the file is in
         // kernel memory (an archive page, a frame, the page of zeros),
         // inside the file (the caller's check).
@@ -584,6 +585,7 @@ pub fn snapshot_exec(ctx: u64, file: u64, size: u64) -> bool {
     let count = check(file, size) else 0
     if count == 0 { return false }
     execctx.put(ctx, execctx.INODE, file)
+    if tree.on_volume(file) { execctx.put(ctx, execctx.DEMAND, 1) }
     execctx.put(ctx, execctx.SIZE, size)
     execctx.put(ctx, execctx.ENTRY, le(file, 24, 8))
     execctx.put(ctx, execctx.PHNUM, count)
@@ -633,6 +635,25 @@ fn page_exec(ctx: u64, va: u64, fl: u64) -> u64 {
     pa
 }
 
+/// Minimum span suitable for one private, page-aligned file record.
+const MIN_FILE_RUN: u64 = 4096
+
+/// [lo, hi), file offset and leaf flags for the whole file pages of a
+/// checked PT_LOAD. Nothing outside these pages can be borrowed: doing
+/// so could expose bytes past p_filesz or overwrite a neighbouring load.
+/// This same snapshot-only calculation drives allocation, copy and publish.
+pub fn file_run(ctx: u64, i: u64) -> (u64, u64, u64, u64) {
+    if execctx.get(ctx, execctx.DEMAND) == 0 || execctx.ph_get(ctx, i, 0, 4) != PT_LOAD {
+        return (0, 0, 0, 0)
+    }
+    let va = execctx.ph_get(ctx, i, 16, 8)
+    let lo = page_up(va)
+    let hi = page_down(va + execctx.ph_get(ctx, i, 32, 8))
+    if hi <= lo || hi - lo < MIN_FILE_RUN { return (0, 0, 0, 0) }
+    let off = execctx.ph_get(ctx, i, 8, 8) + (lo - va)
+    (lo, hi, off, flags_of(execctx.ph_get(ctx, i, 4, 4)))
+}
+
 /// Only allocation, zeroing and user mapping from cached program headers.
 pub fn alloc_exec(ctx: u64) -> bool {
     let pml4 = execctx.get(ctx, execctx.ROOT)
@@ -643,8 +664,13 @@ pub fn alloc_exec(ctx: u64) -> bool {
             let fl = flags_of(execctx.ph_get(ctx, i, 4, 4))
             let va = execctx.ph_get(ctx, i, 16, 8)
             let size = execctx.ph_get(ctx, i, 40, 8)
+            let (start, end, _offset, _flags) = file_run(ctx, i)
             var pg = page_down(va)
             while pg < va + size {
+                if pg == start {
+                    pg = end
+                    continue
+                }
                 tlb.answer()
                 if page_exec(ctx, pg, fl) == 0 { return false }
                 pg += PAGE
@@ -659,10 +685,10 @@ pub fn alloc_exec(ctx: u64) -> bool {
 /// retained across a gap; the private destination is also word-guarded.
 /// pax#849: the gaps are this copy's own: after every HOLD_SPANS
 /// spans, and wherever the next span's block is not in the cache yet (its
-/// read, and EXEC_AHEAD bytes after it, queued for the disk first, then
+/// read queued for the disk first, then
 /// waited for off the lock: `copy_gap`). A gap that finds the caller ended
 /// ends the copy; the caller's revalidation after it frees the build.
-pub fn copy_exec(ctx: u64) {
+pub fn copy_exec(ctx: u64) -> bool {
     if !klock.held_here() {
         panic.fail("elf: file copy without the kernel lock", ctx)
     }
@@ -676,7 +702,6 @@ pub fn copy_exec(ctx: u64) {
     var total: u64 = 0
     var held: u64 = 0 // pax#849: spans copied in this hold
     var gen = klock.given() // pax#849: the hold's mark: a give of the lock since ends it
-    var ra_at: u64 = 0 // pax#849: the file offset at which the next read-ahead is asked
     var stuck: u64 = 0 // pax#849: waits since the last span copied
     var i: u64 = 0
     while i < execctx.get(ctx, execctx.PHNUM) {
@@ -684,8 +709,13 @@ pub fn copy_exec(ctx: u64) {
             let off = execctx.ph_get(ctx, i, 8, 8)
             let va = execctx.ph_get(ctx, i, 16, 8)
             let size = execctx.ph_get(ctx, i, 32, 8)
+            let (start, end, _offset, _flags) = file_run(ctx, i)
             var pg = page_down(va)
             while pg < va + size {
+                if pg == start {
+                    pg = end
+                    continue
+                }
                 let pa = paging.translate(pml4, pg) else 0
                 if pa == 0 { panic.fail("elf: private page missing during copy", pg) }
                 let lo = if pg > va { pg } else { va }
@@ -693,16 +723,16 @@ pub fn copy_exec(ctx: u64) {
                 var k = lo
                 while k < hi {
                     if held >= HOLD_SPANS {
-                        if copy_gap(ctx, NO_DISK) == 0 { return }
+                        if copy_gap(ctx, NO_DISK) == 0 { return false }
                     }
                     let fo = off + (k - va)
-                    let ahead = if fo >= ra_at { EXEC_AHEAD } else { 0 }
-                    if ahead != 0 { ra_at = fo + EXEC_AHEAD / 2 }
-                    let (pend, disk) = tree.prefetch(file, fo, hi - k, ahead)
+                    // The other pages belong to the fault path. An eager
+                    // boundary must not start a read of the whole run.
+                    let (pend, disk) = tree.prefetch(file, fo, hi - k, 0)
                     if pend != 0 && stuck < STUCK {
                         stuck += 1
                         let g = copy_gap(ctx, disk)
-                        if g == 0 { return }
+                        if g == 0 { return false }
                         if g == 1 { continue }
                     }
                     // pax#849: a hold is counted from the lock's own gives, never from this copy's intent
@@ -712,7 +742,7 @@ pub fn copy_exec(ctx: u64) {
                         gen = klock.given()
                     }
                     let (src, count) = tree.span(file, fo, hi - k)
-                    if count == 0 { panic.fail("elf: short pinned file span", k) }
+                    if count == 0 { return false }
                     copy_bytes(pa + hhdm + (k - pg), src, count)
                     held += 1
                     total += 1
@@ -731,4 +761,5 @@ pub fn copy_exec(ctx: u64) {
         hold_last = peak
         copy_last = total
     }
+    true
 }
