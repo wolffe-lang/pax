@@ -1963,7 +1963,22 @@ fn serve(f: u64) -> u64 {
     let a3 = word(f, W_R10)
     let a4 = word(f, W_R8)
     sched.syscall_begins() // px26: whatever wait the last call was in is over
-    tree.tick() // px63: a volume's record looked up before this call may be given back
+    // px63: a volume's record looked up before this call may be given back. pax#849: a journal's commit due here
+    // while its last is still in flight is waited for off the kernel lock before the call runs (a clean point: the
+    // call has done nothing), at most IO_ROUNDS waits, then under the lock.
+    var bw = tree.tick()
+    var brounds: u64 = 0
+    while bw != 0 {
+        if brounds >= IO_ROUNDS || !block.gap(block.disk_of(bw - 1)) {
+            let _n = tree.boundary_again(true)
+            break
+        }
+        brounds += 1
+        if sched.ended_here() {
+            return f // ended in place meanwhile: `syscall` switches it off; this frame never resumes
+        }
+        bw = tree.boundary_again(false)
+    }
     if nr == 101 { // ptrace(2)
         put_word(f, W_RAX, trace.call(a0, a1, a2, a3))
         return f
@@ -2138,9 +2153,11 @@ fn serve(f: u64) -> u64 {
     // on) a disk: they queue the requests and answer block.AGAIN (P1). The
     // call then waits off the kernel lock (block.gap) and runs again from its
     // start; after IO_ROUNDS waits it runs with no such wait, as before.
-    let p1 = nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64
-    scratch.put_word(scratch.IO_WAIT, 0)
-    scratch.put_word(scratch.IO_P1, if p1 { 1 } else { 0 })
+    // pax#849: fsync, fdatasync, syncfs and sync too: their writes appended to the disks' chains, waited for off
+    // the lock, the call run again until they are through (kernel/tree's `sync_p1`).
+    let p1 = nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_FSYNC ||
+        nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC
+    block.p1_begin(p1)
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     var rounds: u64 = 0
     while p1 && r == block.AGAIN && scratch.word(scratch.IO_WAIT) != 0 {
@@ -2167,6 +2184,14 @@ fn serve(f: u64) -> u64 {
     while r == files.WAIT && looped != 0 {
         r = dispatch(nr, a0, a1, a2, a3, a4, a5)
         looped = netd.drain()
+    }
+    // pax#849: the write-through writes the call appended are on the disk before it returns (or parks): waited for
+    // here, at its end (P2), off the kernel lock
+    if block.p2_pending() {
+        r = block.p2_end(r)
+        if sched.ended_here() {
+            return f // ended in place during that wait: `syscall` switches it off; this frame never resumes
+        }
     }
     if r == files.WAIT {
         // px17: a pipe or socket that cannot answer yet. As the console's
@@ -2959,8 +2984,8 @@ fn dispatch(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
         return files.syncfs(a, int32(r0)) // px63
     }
     if nr == SYS_SYNC {
-        let _e = tree.sync_all() // px63: sync(2) answers nothing
-        return 0
+        let e = tree.sync_all() // px63: sync(2) answers nothing
+        return if e == block.AGAIN { e } else { 0 } // pax#849: but runs again after a wait at its start
     }
     if nr == SYS_STATFS {
         return files.statfs(a, pml4, r0, a1) // px63
