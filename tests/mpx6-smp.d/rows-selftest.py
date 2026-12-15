@@ -1134,7 +1134,8 @@ def wake_kline(tid, timed=40, gaps=(40, 0, 0, 0, 0, 0), gmax=None, urgent=40, bu
     tl = '' if tail is None else (
         f' tail {tail["n"]} kernel {tail.get("kernel", 0)} norate {tail.get("norate", 0)} short {tail.get("short", 0)} '
         f'burst {tail.get("burst", 0)} starved {tail.get("starved", 0)} burst-us {tail.get("us", (0, 0))[0]}-'
-        f'{tail.get("us", (0, 0))[1]}')
+        f'{tail.get("us", (0, 0))[1]}' + ('' if 'bonly' not in tail else
+        f' burst-only {tail["bonly"]} none {tail.get("none", 0)} urgent-gap-max {tail.get("umax", 0)}'))
     return (f'testwords: wake tid {tid} timed {timed} gap-sum {gsum} gap-max {gmax} gaps 0:{gaps[0]} 1:{gaps[1]} '
             f'2:{gaps[2]} 3-7:{gaps[3]} 8-15:{gaps[4]} 16+:{gaps[5]} urgent {urgent} resched-busy {busy} '
             f'resched-idle {idle} dispatches {disp}{tl}\n')
@@ -1229,6 +1230,36 @@ case('wake at 16: nine timed wakes at the tail for their runs: red by the gaps, 
      WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, why=r'timeout: up to 20 dispatches',
      says=r'^INFO WAKE-DISPATCHES smp=16 wake: timeout: .*urgent 31; tail 9: kernel thread 0, no TSC rate 0, short wait 0, '
           r'burst 9 \(runs 1043-5210 us\), starved 2$')
+# pax#852, the diagnostic's counts: under TCG at 16 the tail wakes were px131e's bound on a stalled host (14 of 16, now
+# counted only when an urgent thread ran in the wait) and two kept by a run of 3 ms of TSC before the wait. Where timed
+# bounds are not gated such a burst-only tail is printed, up to a quarter of the phase; placement is gated everywhere
+WK_BURST2 = dict(timed=40, gaps=(38, 0, 0, 0, 0, 2), urgent=38, busy=0,
+                 tail=dict(n=2, burst=2, us=(2787, 3228), bonly=2, none=0, umax=0))
+case('wake at 16 under TCG: two timed wakes kept at the tail by their run alone: printed, not gated',
+     wake_text(16, timeout=WK_BURST2), wk(16), WAKE3, set(), meta=TCG,
+     says=r'^PASS WAKE-DISPATCHES smp=16 wake: .*timeout: 2 timed wakes kept the tail for their run before the wait '
+          r'alone \(2787-3228 us of TSC\), printed, not gated: timed bounds printed, not gated: tcg')
+case('wake at 16 under KVM: the same two: red (the run is gated where timed bounds are)',
+     wake_text(16, timeout=WK_BURST2), wk(16), WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'},
+     why=r'timeout: up to 20 dispatches between a timed wake and the woken thread\'s run')
+case('wake at 16 under TCG: two kept at the tail by the starvation bound: red',
+     wake_text(16, timeout=dict(WK_BURST2, tail=dict(n=2, starved=2, bonly=0, none=0, umax=0))), wk(16),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG, why=r'timeout: up to 20 dispatches')
+case('wake under TCG: an urgent timed wake taken three dispatches late: red',
+     wake_text(4, timeout=dict(WK_GREEN_T, gaps=(37, 2, 0, 1, 0, 0), tail=dict(n=0, bonly=0, none=0, umax=5))), wk(4),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
+     why=r'timeout: a timed wake that joined urgent waited 5 dispatches, want at most 1')
+case('wake under TCG: the plant interactive\'s shape (every timed wake at the tail, no reason named): red',
+     wake_text(16, timeout=dict(timed=40, gaps=tail_gaps(16, 40), urgent=0, busy=0,
+                                tail=dict(n=40, bonly=0, none=40, umax=0)),
+               futex=dict(timed=20, gaps=tail_gaps(16, 20), urgent=0, busy=0, tail=dict(n=20, bonly=0, none=20, umax=0))),
+     wk(16), WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
+     why=r'timeout: 40 timed wakes joined the tail with no reason')
+case('wake under TCG: more than a quarter kept at the tail by their run alone: red, named',
+     wake_text(16, timeout=dict(timed=40, gaps=(28, 0, 0, 0, 0, 12), urgent=28, busy=0,
+                                tail=dict(n=12, burst=12, us=(1100, 9000), bonly=12, none=0, umax=0))), wk(16),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
+     why=r'\(12 kept the tail for their run alone: more than a quarter of 40\)')
 case('wake: timed wakes neither urgent nor at the tail: red, the counts named',
      wake_text(4, futex=dict(WK_GREEN_F, tail=dict(n=2, short=2))), wk(4), WAKE3 - {'WAKE-DISPATCHES'},
      {'WAKE-DISPATCHES'}, why=r"futex: 20 timed wakes, 20 urgent and 2 at the tail: the test kernel's counts disagree")
