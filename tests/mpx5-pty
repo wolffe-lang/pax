@@ -222,7 +222,9 @@ for leg in $legs; do
                 k=1
                 while [ "$k" -le 2 ]; do
                     name=$(run_name "$im" "$k")
-                    out=$PAX_BUILD/mpx5-pty-$tier-$leg-$accel-$name.txt
+                    capture=$name
+                    [ "$im" != ioctlflags ] || capture=$name-$k
+                    out=$PAX_BUILD/mpx5-pty-$tier-$leg-$accel-$capture.txt
                     # The run's lines, from `run k:` to the next `run` line or
                     # the frames line, the kernel's narration out (a line of
                     # it, or its text where it broke into a row).
