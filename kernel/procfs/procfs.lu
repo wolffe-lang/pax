@@ -1378,6 +1378,26 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, hm)
     n = put_s(base, n, " exec-hold-last ")
     n = put_dec(base, n, hl)
+    // pax#849: the same requests awaited under the kernel lock by origin
+    // (kernel/block's `under`): a file's data, metadata reads and writes,
+    // the journal's own blocks, FLUSHes, raw device I/O, anything else; the
+    // seven sum to under-klock. usb: those of them to a USB disk.
+    n = put_s(base, n, "\nio-under data ")
+    n = put_dec(base, n, block.counter(block.K_UNDER_DATA))
+    n = put_s(base, n, " meta-read ")
+    n = put_dec(base, n, block.under(block.O_MREAD))
+    n = put_s(base, n, " meta-write ")
+    n = put_dec(base, n, block.under(block.O_MWRITE))
+    n = put_s(base, n, " journal ")
+    n = put_dec(base, n, block.under(block.O_JNL))
+    n = put_s(base, n, " flush ")
+    n = put_dec(base, n, block.under(block.O_FLUSH))
+    n = put_s(base, n, " raw ")
+    n = put_dec(base, n, block.under(block.O_RAW))
+    n = put_s(base, n, " other ")
+    n = put_dec(base, n, block.under(block.O_OTHER))
+    n = put_s(base, n, " usb ")
+    n = put_dec(base, n, block.under(block.O_USB))
     n = put_b(base, n, 10)
     let total = smp.total()
     var i: u64 = 0
