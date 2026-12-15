@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 # Words a constant names beyond its first (the comments in the source say so; kept here so a change is seen).
-SPANS = {"J_UUID": 2, "J_FR_LIST": 2, "J_FR_REV": 4, "J_FR_SET": 8}
+SPANS = {"J_UUID": 2, "J_FR_LIST": 2, "J_FR_CLIST": 2, "J_FR_REV": 4, "J_FR_SET": 8}
 
 
 def main(argv):
@@ -45,6 +45,20 @@ def main(argv):
             words[k] = name
         if jw is not None and w + n > jw:
             bad.append(f"{name} (words {w} to {w + n - 1}) past JW {jw}")
+    if jw is not None and jw * consts["JVOLS"] * 8 > consts["PAGE"]:
+        bad.append("volume records do not fit in the state frame")
+    # rp_clear zeros whole ranges, including any unnamed holes. A retained
+    # frame must not occupy one. The revocation index is released first.
+    clear = re.search(r"^pub fn rp_clear\(.*?^}", text, re.M | re.S)
+    body = clear[0] if clear else ""
+    ranges = re.findall(r"\bw = (J_\w+)\s+while w <= (J_\w+) \{\s+put_jw\(v, w, 0\)", body)
+    if len(ranges) != 2 or "release(v, J_FR_RVIDX)" not in body:
+        bad.append("review rp_clear's record ranges and released index")
+    for lo, hi in ranges:
+        for k in range(consts[lo], consts[hi] + 1):
+            owner = words.get(k)
+            if owner and not owner.startswith("J_RP2_") and owner != "J_FR_RVIDX":
+                bad.append(f"rp_clear overwrites {owner} at record word {k}")
     # the run frame's bytes
     ranges = []
     if "RUN_FIRST" in consts:
