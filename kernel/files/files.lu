@@ -4901,7 +4901,7 @@ pub fn open_finish(
     if !made && named && !may(a, cred.FS, n, want) {
         return neg(EACCES)
     }
-    if k == K_FILE && acc != O_RDONLY && running(n) {
+    if k == K_FILE && (acc != O_RDONLY || flags & O_TRUNC != 0) && running(n) {
         return neg(ETXTBSY) // px56 (pax#95): a running program's file, after the class rule (measured)
     }
     if k == K_FILE &&
@@ -6044,7 +6044,7 @@ pub fn exec_open(a: u64, pml4: u64, dirfd: u64, va: u64, rl: u64, flags: u64) ->
     if !may(a, cred.FS, n, MAY_X) {
         return (0, neg(EACCES)) // px43: the class's execute bit (root: any)
     }
-    if has_writer(n) {
+    if has_writer(n) || tree.mapped_writer(rf(n)) {
         return (0, neg(ETXTBSY))
     }
     if !of_room() {
