@@ -1618,7 +1618,11 @@ fn settle(s: u64) -> u64 {
 
 /// pax#849: a buffer the hand may take with nothing written or waited for (one
 /// never made, or a clean one not looked at since the hand last passed), or
-/// NB.
+/// NB. The hand moves as `hand_pick`'s does: it passes by what that passes by,
+/// takes the reference bits, and queues write-back's dirty file data; at any
+/// other dirty buffer it stops, left on it, and NB: the caller reads as before
+/// (`victim`), so `hand_pick` writes that buffer now, as it would have, and a
+/// home write that failed is tried again each time the hand comes back to it.
 fn take_clean() -> u64 {
     if st(S_MADE) < NB {
         let pa = frames.alloc() else 0
@@ -1633,20 +1637,29 @@ fn take_clean() -> u64 {
         }
     }
     let made = st(S_MADE)
+    let wb = st(S_POLICY) == WRITE_BACK
     var n: u64 = 0
     while made != 0 && n < 2 * made {
         let s = st(S_HAND) % made
-        put_st(S_HAND, s + 1)
         let f = hw(s, H_FLAGS)
-        if f & (B_JRUN | B_RESV | BUSY | B_DIRTY) == 0 {
-            if f & B_REF != 0 {
-                put_hw(s, H_FLAGS, f & !B_REF)
+        if f & (B_JRUN | B_RESV | BUSY) != 0 || (wb && f & (B_DIRTY | B_META) == (B_DIRTY | B_META)) {
+            put_st(S_HAND, s + 1) // passed by, as `hand_pick` passes it
+        } else if f & B_REF != 0 {
+            put_st(S_HAND, s + 1)
+            put_hw(s, H_FLAGS, f & !B_REF)
+        } else if f & B_DIRTY != 0 {
+            if wb && f & (B_DATA | B_META | B_JMETA) == B_DATA && queues(disk_of_slot(s)) {
+                put_st(S_HAND, s + 1)
+                enqueue(s, B_WQ)
             } else {
-                unhash(s)
-                put_hw(s, H_FLAGS, 0)
-                kbump(K_EVICTS, 1)
-                return s
+                return NB // the hand left on it: `hand_pick` writes it
             }
+        } else {
+            put_st(S_HAND, s + 1)
+            unhash(s)
+            put_hw(s, H_FLAGS, 0)
+            kbump(K_EVICTS, 1)
+            return s
         }
         n += 1
     }
