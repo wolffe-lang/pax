@@ -1125,13 +1125,19 @@ case('share at 2 where one processor runs threads (stage 1)', share_text(2, line
 WAKE3 = {'SLEEP-TICKS', 'WAKE-DISPATCHES', 'URGENT-RESCHED'}
 
 
-def wake_kline(tid, timed=40, gaps=(40, 0, 0, 0, 0, 0), gmax=None, urgent=40, busy=40, idle=0, disp=4000):
+def wake_kline(tid, timed=40, gaps=(40, 0, 0, 0, 0, 0), gmax=None, urgent=40, busy=40, idle=0, disp=4000, tail=None):
+    # tail: the line's tail part (kernel/sched's `tail_why` counts), a dict of n, kernel, norate, short, burst, starved
+    # and us (least, most); None leaves it out, as before it was said
     reps = (0, 1, 2, 5, 12, 20)
     gsum = sum(r * g for r, g in zip(reps, gaps))
     gmax = max((r for r, g in zip(reps, gaps) if g), default=0) if gmax is None else gmax
+    tl = '' if tail is None else (
+        f' tail {tail["n"]} kernel {tail.get("kernel", 0)} norate {tail.get("norate", 0)} short {tail.get("short", 0)} '
+        f'burst {tail.get("burst", 0)} starved {tail.get("starved", 0)} burst-us {tail.get("us", (0, 0))[0]}-'
+        f'{tail.get("us", (0, 0))[1]}')
     return (f'testwords: wake tid {tid} timed {timed} gap-sum {gsum} gap-max {gmax} gaps 0:{gaps[0]} 1:{gaps[1]} '
             f'2:{gaps[2]} 3-7:{gaps[3]} 8-15:{gaps[4]} 16+:{gaps[5]} urgent {urgent} resched-busy {busy} '
-            f'resched-idle {idle} dispatches {disp}\n')
+            f'resched-idle {idle} dispatches {disp}{tl}\n')
 
 
 def tail_gaps(n, k):
@@ -1211,6 +1217,21 @@ case('wake: fewer spinners than 2N: red', wake_text(4, spin='SMP-WAKE spinners 8
 case('wake: the pty refused: red', wake_text(4, pty_line='SMP-WAKE phase pty refused -2\n'), wk(4),
      WAKE3 - {'URGENT-RESCHED'}, {'URGENT-RESCHED'}, why=r'the pty was refused \(-2\)')
 case('wake: no done: every row red', wake_text(4, done=False), wk(4), set(), WAKE3, why=r'no `SMP-WAKE done`')
+# the tail part (why a timed wake joined the tail, kernel/sched's `tail_why`): printed, never judged, but timed = urgent +
+# tail or the test kernel's counts are named
+case('wake: the tail part, every wake urgent: green, tail 0 printed',
+     wake_text(4, timeout=dict(WK_GREEN_T, tail=dict(n=0)), futex=dict(WK_GREEN_F, tail=dict(n=0))), wk(4), WAKE3, set(),
+     says=r'^PASS WAKE-DISPATCHES smp=4 wake: .*timeout: .*urgent 40; tail 0: kernel thread 0, no TSC rate 0, short wait 0, '
+          r'burst 0, starved 0;')
+case('wake at 16: nine timed wakes at the tail for their runs: red by the gaps, the reasons printed',
+     wake_text(16, timeout=dict(timed=40, gaps=(31, 0, 0, 0, 0, 9), urgent=31, busy=0,
+                                tail=dict(n=9, burst=9, starved=2, us=(1043, 5210)))), wk(16),
+     WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, why=r'timeout: up to 20 dispatches',
+     says=r'^INFO WAKE-DISPATCHES smp=16 wake: timeout: .*urgent 31; tail 9: kernel thread 0, no TSC rate 0, short wait 0, '
+          r'burst 9 \(runs 1043-5210 us\), starved 2$')
+case('wake: timed wakes neither urgent nor at the tail: red, the counts named',
+     wake_text(4, futex=dict(WK_GREEN_F, tail=dict(n=2, short=2))), wk(4), WAKE3 - {'WAKE-DISPATCHES'},
+     {'WAKE-DISPATCHES'}, why=r"futex: 20 timed wakes, 20 urgent and 2 at the tail: the test kernel's counts disagree")
 
 
 # --- SMP-BUILD -------------------------------------------------------------------------------------
