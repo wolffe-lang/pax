@@ -6083,7 +6083,11 @@ jobs:
   # boots on an AHCI disk (klock3: ext3, klock2: ext2, both write-back)
   # write 2 x 32 MiB and exec a 17.6 MB ELF twice, reading /proc/pax-cpus'
   # `io` line around each: IO-UNDER-KLOCK (no file data awaited holding the
-  # kernel lock) and EXEC-HOLD-BLOCKS (at most 16 image spans a hold).
+  # kernel lock) and EXEC-HOLD-BLOCKS (at most 16 image spans a hold); then
+  # fsync and sync, metadata, the flusher's turns and raw I/O on a second
+  # disk, each window with no request awaited under the lock but a metadata
+  # read (SYNC-, META-, FLUSHER-, RAW-UNDER-KLOCK), and two more boots:
+  # write-through (klockwt) and a USB disk behind xHCI (klockusb).
   mpx6-ext2-cache:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2-cache')
