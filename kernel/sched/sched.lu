@@ -1108,8 +1108,16 @@ fn wake_urgent(s: u64) {
 /// beside 48 threads that only compute on 16 processors a 1 ms sleeper woke
 /// after 6 ticks, every time, and a poll's timeout as long. IF clear.
 fn wake_timed(s: u64) {
-    testwords.timed_woke(s, field(s, offset_of(Thread, pid))) // nothing as shipped
-    if interactive(s) {
+    let tid = field(s, offset_of(Thread, pid))
+    testwords.timed_woke(s, tid) // nothing as shipped
+    let urgent = interactive(s)
+    if !urgent || starved() {
+        // at the tail, here or in `wake_urgent` (px131e): why, for tests/mpx6-smp's wake kind; nothing as shipped
+        let m = sv(S_MULT)
+        let bound = if m == 0 { 0 } else { (URGENT_RUN_NS << 24) / m }
+        testwords.timed_tail(s, tid, tail_why(s), slot_word(s, W_BURST), bound)
+    }
+    if urgent {
         wake_urgent(s)
         return
     }
@@ -1133,6 +1141,31 @@ fn interactive(s: u64) -> bool {
         return false
     }
     timer.ticks() > slot_word(s, W_WAITED) && slot_word(s, W_BURST) < (URGENT_RUN_NS << 24) / m
+}
+
+/// pax#852: why a timed wake of slot `s` joins the tail (`wake_timed`, for `testwords.timed_tail`), a bit for each
+/// reason that holds: a kernel thread (1), the TSC's rate not yet known (2), no tick boundary inside its wait (4), its
+/// run before the wait at URGENT_RUN_NS or more (8), px131e's bound (`starved`, 16). `interactive`'s terms, each read
+/// on its own; reads only.
+fn tail_why(s: u64) -> u64 {
+    let m = sv(S_MULT)
+    var why: u64 = 0
+    if kernel_thread(s) {
+        why = why | 1
+    }
+    if m == 0 {
+        why = why | 2
+    }
+    if timer.ticks() <= slot_word(s, W_WAITED) {
+        why = why | 4
+    }
+    if m != 0 && slot_word(s, W_BURST) >= (URGENT_RUN_NS << 24) / m {
+        why = why | 8
+    }
+    if starved() {
+        why = why | 16
+    }
+    why
 }
 
 /// pax#852: slot `c` begins a wait (`run_next` switches it out neither READY
