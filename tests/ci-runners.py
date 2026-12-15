@@ -4,22 +4,21 @@ GitHub moved `ubuntu-latest` from Ubuntu 24.04 to 26.04 underneath the
 workflow in November 2026: glibc 2.39 became 2.43, gcc 13.3 became 15.2 and
 apt's QEMU 8.2.2 became 10.2.1, job by job as runners were handed out. A
 pelt linked against glibc 2.43 asks PAX for TCGETS2, which PAX refuses until
-#448, and never prints its prompt. So every Linux job names `ubuntu-24.04`,
-and a newer image is a change to PINNED and the workflow together, made on
+#448, and never prints its prompt. Linux jobs use Ubuntu 24.04, including three on the larger runner.
+A newer image is a change to PINNED and the workflow together, made on
 purpose and measured, never one the label makes for us.
 
     python3 -I tests/ci-runners.py [WORKFLOW]   every job's runs-on
     python3 -I tests/ci-runners.py --runner     and this runner's image
+    python3 -I tests/ci-runners.py --image LABEL  only the current runner image
     python3 -I tests/ci-runners.py --selftest   the check's own proof
 
 Rows (one word names each, so a plant's record can be held to it by name):
   runner/<job>       the job's `runs-on` is the label PINNED names for it
   runner/workflows   ci.yml is the only workflow, so no job goes unchecked
-  runner/image       (--runner, the plan job's step) the runner this runs on
-                     is the image its label promises: /etc/os-release's ID
-                     and VERSION_ID, and the hosted runner's $ImageOS when it
-                     is set. The plan job names the same label as every other
-                     Linux job, so its runner stands for theirs.
+  runner/image       (--runner for the plan, --image on a larger runner)
+                     checks /etc/os-release's ID and VERSION_ID, and the
+                     hosted runner's $ImageOS when it is set.
 """
 import os
 from pathlib import Path
@@ -29,15 +28,17 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / '.github/workflows'
 
-# The label every Linux job names.
+# The standard Linux label and the label of the configured larger runner.
 LINUX = 'ubuntu-24.04'
+LARGER = 'pax-runner'
 # The jobs that name another label, and why. macos-run boots the
 # linux-built ISO with Homebrew's QEMU, which moves with Homebrew whatever
 # the image; pinning its image is a change of its own.
-PINNED = {'macos-run': 'macos-latest'}
+PINNED = {'macos-run': 'macos-latest',
+          'mpx6-install': LARGER, 'mpx5-yew': LARGER, 'mpx5-screen': LARGER}
 # What a label's runner must report: os-release ID and VERSION_ID, and the
 # hosted image's $ImageOS.
-IMAGES = {'ubuntu-24.04': ('ubuntu', '24.04', 'ubuntu24')}
+IMAGES = {label: ('ubuntu', '24.04', 'ubuntu24') for label in (LINUX, LARGER)}
 
 
 def jobs(text):
@@ -59,7 +60,7 @@ def check_jobs(text):
         ok = label == want
         rows.append((ok, '%s runner/%s runs-on %s%s' % (
             'PASS' if ok else 'FAIL', job, label or '(none)',
-            '' if ok else ', not %s (pax#474: a moving label moves the image under the run)' % want)))
+            '' if ok else ', expected %s' % want)))
     return rows
 
 
@@ -104,8 +105,13 @@ def selftest():
             '  moving:\n    needs: pinned\n    runs-on: ubuntu-latest\n'
             '  newer:\n    runs-on: ubuntu-26.04  \n'
             '  called:\n    uses: ./.github/workflows/other.yml\n'
-            '  macos-run:\n    runs-on: macos-latest\n')
-    want = {'pinned': True, 'moving': False, 'newer': False, 'called': False, 'macos-run': True}
+            '  macos-run:\n    runs-on: macos-latest\n'
+            '  mpx6-install:\n    runs-on: pax-runner\n'
+            '  mpx5-yew:\n    runs-on: pax-runner\n'
+            '  mpx5-screen:\n    runs-on: ubuntu-24.04\n'
+            '  unrelated:\n    runs-on: pax-runner\n')
+    want = {'pinned': True, 'moving': False, 'newer': False, 'called': False, 'macos-run': True,
+            'mpx6-install': True, 'mpx5-yew': True, 'mpx5-screen': False, 'unrelated': False}
     got = {line.split()[1][len('runner/'):]: ok for ok, line in check_jobs(flow)}
     cases = [('jobs', got == want, '%s' % got)]
     cases.append(('workflows', check_workflows(['ci.yml'])[0] and
@@ -115,6 +121,9 @@ def selftest():
                                ('os-release-26.04', None, False), ('no-such-file', None, False)]:
         verdict = check_image(LINUX, d / name, image_os, None)
         cases.append(('image %s ImageOS=%s' % (name, image_os or 'unset'), verdict[0] == ok, verdict[1]))
+    cases.append(('larger runner keeps Ubuntu 24.04',
+                  check_image(LARGER, d / 'os-release-24.04', 'ubuntu24', None)[0] and
+                  not check_image(LARGER, d / 'os-release-26.04', 'ubuntu26', None)[0], ''))
     failed = False
     for name, ok, detail in cases:
         print('%s runner/selftest %s%s' % ('PASS' if ok else 'FAIL', name, '' if ok else ': ' + detail))
@@ -125,6 +134,14 @@ def selftest():
 def main(argv):
     if argv == ['--selftest']:
         return 1 if selftest() else 0
+    if argv[:1] == ['--image']:
+        if len(argv) != 2 or argv[1] not in IMAGES:
+            print('ci-runners: --image needs a known Linux runner label', file=sys.stderr)
+            return 2
+        ok, line = check_image(argv[1], '/etc/os-release', os.environ.get('ImageOS'),
+                               os.environ.get('ImageVersion'))
+        print(line)
+        return 0 if ok else 1
     runner = '--runner' in argv
     rest = [a for a in argv if a != '--runner']
     workflow = Path(rest[0]) if rest else WORKFLOWS / 'ci.yml'
