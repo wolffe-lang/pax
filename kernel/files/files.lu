@@ -5943,7 +5943,7 @@ pub fn ioctl(a: u64, pml4: u64, fd: u64, req: u64, arg: u64) -> u64 {
     if k == K_CLOSED {
         return neg(EBADF)
     }
-    if req == FIONBIO {
+    if req == FIONBIO && k != K_PIPE {
         if !uaccess.readable(pml4, arg, 4) {
             return neg(EFAULT)
         }
