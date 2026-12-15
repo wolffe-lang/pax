@@ -115,3 +115,9 @@ pub fn urgent_woke(_slot: u64, _tid: u64) {}
 /// pax#852: kernel/sched's `share`, before each RESCHED it sends: the processor, whether it was running a thread
 /// (`busy`; idle otherwise), and the queued thread the RESCHED is for (slot, tid): nothing as shipped (URGENT-RESCHED).
 pub fn resched_sent(_cpu: u64, _busy: bool, _slot: u64, _tid: u64) {}
+
+/// pax#852: kernel/sched's `wake_timed`, for each thread a deadline or a futex wakes that joins the queue's tail, not
+/// its head: why (`tail_why`'s bits), and its run before the wait and URGENT_RUN_NS, both in TSC cycles (the bound 0
+/// before the TSC's rate is known): nothing as shipped. The test build counts the reasons for tests/mpx6-smp's wake
+/// kind (WAKE-DISPATCHES prints them).
+pub fn timed_tail(_slot: u64, _tid: u64, _why: u64, _burst: u64, _bound: u64) {}
