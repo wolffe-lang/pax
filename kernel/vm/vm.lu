@@ -1287,6 +1287,30 @@ const PF_W: u64 = 0x2
 const PF_ID: u64 = 0x10
 const PF_REFUSED: u64 = 0x8 | 0x20 | 0x40 | 0x8000 // RSVD, PK, SS, SGX: never run again
 
+/// Ring-3 preflight only, under the live space's word. No record, inode
+/// or buffer address escapes. The caller gives back the word before a
+/// wait and looks everything up again. Kernel copies use fault directly:
+/// their callers may already have effects and cannot restart here.
+pub fn fault_read(a: u64, pml4: u64, pg: u64, err: u64) -> (u64, u64) {
+    if pg >= paging.USER_TOP || err & PF_REFUSED != 0 || paging.leaf(pml4, pg) != 0 { return (0, 0) }
+    let r = map_at(a, pg)
+    if r == MAPS { return (0, 0) }
+    let prot = mw(a, r, M_FL) & PROT_KNOWN
+    if prot == 0 || (err & PF_W != 0 && prot & PROT_WRITE == 0) ||
+        (err & PF_ID != 0 && prot & PROT_EXEC == 0) { return (0, 0) }
+    let ino = mw(a, r, M_INO)
+    if !tree.on_volume(ino) { return (0, 0) }
+    let off = mw(a, r, M_OFF) + (pg - mw(a, r, M_LO))
+    let size = tree.bytes(ino)
+    if off >= size { return (0, 0) }
+    let need = if size - off < PAGE { size - off } else { PAGE }
+    // One bounded read-ahead request per aligned run; never an unrelated
+    // segment. A hit in the tree needs no block-cache read at all.
+    let rest = mw(a, r, M_HI) - pg - PAGE
+    let ahead = if off % (16 * PAGE) == 0 { if rest < 15 * PAGE { rest } else { 15 * PAGE } } else { 0 }
+    tree.prefetch(ino, off, need, ahead)
+}
+
 /// px166: a page fault from ring 3 (kernel/user's `fault_in`), `err` its
 /// error code. A fault whose page is present by the time it is routed and
 /// allows the access runs the instruction again (F_OK): on another processor
