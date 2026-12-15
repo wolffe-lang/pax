@@ -16,7 +16,8 @@
      /bin/smpprobe memory          SMP-ACTIVE, then the memory kind (stage 3a, unit 2): churners for 2 s (MEM-FRAMES-EXACT),
                                    a brk race (MEM-BRK-ONE), a thread a processor over untouched stack pages
                                    (STACK-SMP-ONCE, px203), 64 TLB rounds (MEM-TLB), the convoy (MEM-CONVOY), the
-                                   copy convoy (pax#850, MM-SPIN-UNDER-KLOCK), the guards and (stage 3a.3) the
+                                   copy convoy (pax#850, MM-SPIN-UNDER-KLOCK), a getppid thread a processor
+                                   (pax#851, KLOCK-OVERTAKES), the guards and (stage 3a.3) the
                                    shared retry's rounds (MEM-RESTART), and the end asked while another process unmaps
                                    (MEM-END)
      /bin/smpprobe restart-child   MEM-RESTART's execve target: one line, exit status 9
@@ -3149,6 +3150,42 @@ static void mem_copyconvoy(void) {
     if (p > 0) wait4(p, &st, 0, 0);
     klock_dump("SMP-MEM klock 12 begin", "SMP-MEM klock 12 end");
 }
+/* --- pax#851 (KLOCK-OVERTAKES): one thread a processor calling getppid back to back for 2 s, so each entry of the
+   kernel lock waits beside every other processor's. The test build counts, at each fresh acquisition, the
+   acquisitions others made since that entry's first look; its largest is read after the step (klock 13 and 14).
+   Halfway, the threads seen running on a processor are counted. */
+static volatile U ot_stop, ot_calls[MAXC];
+static volatile L ot_tid[MAXC];
+static void ot_thread(void *arg) {
+    U i = (U)arg, n = 0;
+    ot_tid[i] = gettid();
+    while (!ot_stop) { sc(NR_GETPPID, 0, 0, 0); n++; }
+    ot_calls[i] = n;
+}
+static void mem_overtakes(void) {
+    klock_dump("SMP-MEM klock 13 begin", "SMP-MEM klock 13 end");
+    L p = fork();
+    if (p == 0) {
+        static struct thr t[MAXC];
+        struct snap z;
+        struct ln l;
+        int n = started_cpus < MAXC ? (int)started_cpus : MAXC, running = 0;
+        U calls = 0;
+        ot_stop = 0;
+        for (int i = 0; i < n; i++) { ot_calls[i] = 0; ot_tid[i] = 0; spawn(&t[i], ot_thread, (void *)(U)i); }
+        nap(1000000000);
+        if (take(&z)) for (int i = 0; i < n; i++) if (ot_tid[i] && cpu_of(&z, ot_tid[i]) >= 0) running++;
+        nap(1000000000);
+        ot_stop = 1;
+        for (int i = 0; i < n; i++) { join(&t[i]); calls += ot_calls[i]; }
+        l.n = 0; ls(&l, "SMP-MEM overtakes threads "); ld(&l, (U)n); ls(&l, " calls "); ld(&l, calls);
+        ls(&l, " running "); ld(&l, (U)running); le(&l);
+        exit_group(0);
+    }
+    int st;
+    if (p > 0) wait4(p, &st, 0, 0);
+    klock_dump("SMP-MEM klock 14 begin", "SMP-MEM klock 14 end");
+}
 static void row_memory(void) {
     M = shared_page();
     on(SIGSEGV, h_mseg);
@@ -3162,6 +3199,7 @@ static void row_memory(void) {
     mem_busy();
     mem_batch();
     mem_copyconvoy(); /* pax#850 */
+    mem_overtakes(); /* pax#851 */
     mem_vforkwait();
     mem_execwait();
     mem_restart();

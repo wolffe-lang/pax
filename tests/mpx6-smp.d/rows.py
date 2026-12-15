@@ -340,6 +340,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            nanosleep); the mm class's contended takes between reads 11 and 12 (every mm take is made under
                            the kernel lock, so each is a wait for a busy word with it held): red on any, and when not
                            forced (A under 4 maps, a kind of copy never made, A and B never seen apart); not asked at 1.
+              KLOCK-OVERTAKES  (pax#851) a getppid thread a processor for 2 s: the most fresh acquisitions of the kernel
+                           lock others made while one entry waited (the test build's `klock-overtakes`, since the boot), N - 1
+                           at most (entries a fair lock passed over, their processor gone past its hand-off bound, printed
+                           apart); judged at 16, printed at 2 and 4; red when not forced (no call, under N / 2 threads
+                           seen running halfway).
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -373,7 +378,7 @@ ROWS = ['SMP-ACTIVE', 'SMP-RUN', 'SMP-TLB', 'SMP-SIGNAL', 'SMP-EXIT', 'SMP-WAIT'
         'MM-KLOCK-USE', 'MM-BUILD-USE', 'MM-ENTRY-OFFLOCK', 'MEM-VFORK-WAIT', 'MEM-EXEC-WAIT', 'MEM-RESTART',
         'MM-ENTRY-ROUNDS', 'MEM-PANIC-STOP', 'MEM-PTY-RUNS', 'SMP-SIGNAL-LATE', 'SMP-STOP-SEAM', 'SMP-STOP-CONT', 'SMP-STOP-TTY',
         'MEM-SHOOT-BATCH', 'MM-MIDCALL-OFFLOCK', 'MEM-EXEC-SIGNATURE', 'MEM-EXEC-OVERLAP', 'MEM-EXEC-DEATH', 'MEM-EXEC-ARG-FAIL', 'MEM-EXEC-SPACE', 'MM-EXEC-OFFLOCK', 'MEM-OWNCALL-COPY', 'MM-OWNCALL-OFFLOCK', 'MEM-OWNCALL-ENDED', 'STACK-SMP-ONCE',
-        'MM-SPIN-UNDER-KLOCK']
+        'MM-SPIN-UNDER-KLOCK', 'KLOCK-OVERTAKES']
 
 ap = argparse.ArgumentParser()
 ap.add_argument('serial')
@@ -3087,6 +3092,50 @@ elif a.kind == 'memory':
             if not apart:
                 why.append('not forced: A and B never seen on two processors')
             if why:
+                fail(row, '; '.join(why) + f' ({txt})')
+            else:
+                ok(row, txt)
+
+    # pax#851 (KLOCK-OVERTAKES): a getppid thread a processor for 2 s; the test build counts, at each fresh acquisition
+    # of the kernel lock, the acquisitions others made since that entry's first look (`klock-overtakes max M passed P
+    # passed-max Q takes T`, since the ledger's pages): a fair lock lets each other processor pass one waiting entry at
+    # most once, so M is N - 1 at most (entries a fair lock passed over, its processor gone past the hand-off's bound,
+    # are counted apart, P and Q, and printed). Judged at 16 (15 hammering beside any one entry); printed at 2 and 4.
+    # Red: M over N - 1; not forced (no call made, or under N / 2 threads seen running halfway); a missing line.
+    row = 'KLOCK-OVERTAKES'
+    otre = r'^SMP-MEM overtakes threads (\d+) calls (\d+) running (\d+)$'
+    ovre = r'^klock-overtakes max (\d+) passed (\d+) passed-max (\d+) takes (\d+)$'
+    ot = re.search(otre, text, re.M)
+    pan = panic_before(otre)
+    if N == 1:
+        not_asked([row], 'one processor: no entry waits beside another')
+    elif not a.lockled:
+        not_asked([row], 'the overtakes are the test build\'s ledger')
+    elif pan:
+        fail(row, f'the kernel panicked: {pan[0]}')
+    elif not ot:
+        fail(row, 'no `SMP-MEM overtakes` line')
+    else:
+        ov = re.search(ovre, kreads.get(14, ''), re.M)
+        if not ov:
+            fail(row, 'no `klock-overtakes` line in the read after the step (`SMP-MEM klock 14`)')
+        else:
+            mx, ps, pmx, takes = (int(x) for x in ov.groups())
+            threads, calls, running = (int(x) for x in ot.groups())
+            bound = N - 1
+            txt = (f'the most acquisitions others made while one entry waited for the kernel lock: {mx} (since the boot; '
+                   f'a fair lock\'s bound at {N} is {bound}); {ps} entries passed over (their most {pmx}); {takes} '
+                   f'fresh acquisitions; {threads} getppid threads made {calls} calls, {running} seen running halfway')
+            why = []
+            if mx > bound:
+                why.append(f'{mx} acquisitions passed one waiting entry, {bound} at most')
+            if not calls:
+                why.append('not forced: no getppid call made')
+            elif running < max(2, N // 2):
+                why.append(f'not forced: {running} of {threads} threads seen running, {max(2, N // 2)} at least wanted')
+            if N < 16:
+                ok(row, txt + (f' ({"; ".join(why)}; ' if why else ' (') + 'printed: judged at 16)')
+            elif why:
                 fail(row, '; '.join(why) + f' ({txt})')
             else:
                 ok(row, txt)
