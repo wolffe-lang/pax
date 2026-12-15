@@ -2765,3 +2765,16 @@ one freestanding probe against it, and the zero-byte test is a textbook's.
 | H. S. Warren, Jr., *Hacker's Delight*, 2nd ed., section 6-1 (find the first 0-byte) | the book | `boot/tree.S`'s `pax_scan_nul`, eight bytes a step |
 | Intel SDM vol. 2: BSF; MOV; the addressing forms | as px108's entry | the same routine |
 | PAX's own `kernel/execctx`, `kernel/process` (`prepare_exec`, `interp_args`, `build_stack_exec`), `kernel/uaccess`, `boot/sched.S`, and `tests/mpx6-smp.d`'s exec census | this tree | read and changed |
+
+## pax#852 — where a woken thread joins the queue, and how long a sleep is
+
+No Linux source and no other kernel's source was read; nothing was copied. The urgency credit is bounded by the run
+before a wait and by the urgent wake's starvation bound. A RESCHED goes to the processor whose thread has run
+longest. Both are written from this kernel's own rules and its own measurements.
+
+| source | version | read, for |
+|---|---|---|
+| PAX's own `kernel/sched` (the run queue, `wake_urgent`, `starved`, `shielded`, `share`, `kick`, `preempt`, `run_next`, `account`, `wake_sleepers`, `futex_wake`), `kernel/timer` (`tick`, `follow_clock`), `kernel/clock`, `kernel/smp` (`resched`), `kernel/percpu`, `kernel/user` (`sleep_until`), `kernel/ready`, `kernel/futex`, `kernel/socket`, `kernel/console` and `boot/sched.S` | this tree, `9f849bb6` | read and changed: where a timed or futex wake joins, which busy processor an urgent wake interrupts, the first tick at or after a deadline |
+| PAX's own `tests/mpx6-smp` and `tests/mpx6-smp.d` (probe, rows, test words, the censuses, knob-selftest), `tests/mpx5-slots.d/scheduler-layout.py`, `tests/mpx6-cpus.d` | this tree | the wake kind's rows added, every census kept whole |
+| this project's measurements of interactive lag on the bare-metal machine (a 1 ms sleep crossing two tick boundaries; timed wakes behind computing threads; urgent wakes waiting for a tick beside busy processors) | measured, 2026-12-14 | the paths changed and the rows' red values |
+| burrow's own `src/ssession/ssession.lu` (the session loop's waits) | this project's ssh | which waits the ssh daemon makes: poll with 5 ms timeouts |
