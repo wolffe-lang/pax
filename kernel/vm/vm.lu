@@ -1131,7 +1131,7 @@ fn map_new(a: u64, lo: u64, hi: u64, ino: u64, off: u64, fl: u64) -> bool {
             put_mw(a, r, M_INO, ino)
             put_mw(a, r, M_OFF, off)
             put_mw(a, r, M_FL, fl)
-            tree.hold(ino)
+            tree.map_hold(ino, fl & M_MAYWRITE != 0)
             if r + 1 > get(a, A_MAPS_TOP) {
                 put(a, A_MAPS_TOP, r + 1)
             }
@@ -1146,12 +1146,13 @@ fn map_new(a: u64, lo: u64, hi: u64, ino: u64, off: u64, fl: u64) -> bool {
 /// no name gives its frames back: `tree.release`).
 fn map_free(a: u64, r: u64) {
     let i = mw(a, r, M_INO)
+    let writer = mw(a, r, M_FL) & M_MAYWRITE != 0
     var w: u64 = 0
     while w < M_WORDS {
         put_mw(a, r, w, 0)
         w += 1
     }
-    tree.release(i)
+    tree.map_release(i, writer)
 }
 
 /// How many records a cut of [lo, hi) out of every record makes: one for
@@ -1407,7 +1408,7 @@ pub fn inherit(a: u64) {
     var r: u64 = 0
     while r < MAPS {
         if mw(a, r, M_LO) != 0 {
-            tree.hold(mw(a, r, M_INO))
+            tree.map_hold(mw(a, r, M_INO), mw(a, r, M_FL) & M_MAYWRITE != 0)
         }
         r += 1
     }
