@@ -184,9 +184,9 @@ def symbols(elf):
 
 
 def screen_layout(sym):
-    """px226: the booted kernel's screen grids, (one grid's bytes, a cell's
+    """The booted kernel's screen grids, (one grid's bytes, a cell's
     bytes): the two grids end where pax_screen_early begins, 256 x 128
-    four-byte cells before px129, 320 x 128 four-byte cells to px226, 320 x
+    four-byte cells before px129, 320 x 128 four-byte cells before pax#118, 320 x
     128 eight-byte cells since (the glyph's low byte in the cell's)."""
     grid = (sym['pax_screen_early'] - sym['pax_screen_cells']) // 2
     return grid, (8 if grid == 320 * 128 * 8 else 4)

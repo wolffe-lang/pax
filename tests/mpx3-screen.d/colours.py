@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/mpx3-screen's colour rows (px226): what the screen does with each
+"""tests/mpx3-screen's colour rows: what the screen does with each
 colour form, held to xterm's colours as written here (the cube's levels
 0, 95, 135, 175, 215, 255, the greys 8 + 10 i, RGB as given), not read
 from tools/screen-ref.

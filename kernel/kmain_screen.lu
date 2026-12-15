@@ -7,7 +7,7 @@
 // then 400 ended by CR LF (a scroll each once the grid is full), the
 // PIT's ticks around each; then it writes the terminal's test pattern
 // (every SGR it honours, TAB, BS, CR, the deferred wrap, UTF-8, the
-// sequences it ignores, px59's served classes), px226's probe row (each
+// sequences it ignores, px59's served classes), the colour probe row (each
 // colour form on a cell of its own) with each probe's colours read back
 // from the screen's grid, and halts:
 //
@@ -252,7 +252,7 @@ fn pattern() {
     log.end()
 }
 
-// px226: the probe row (tests/mpx3-screen V10 and V11, the colours each
+// The probe row (tests/mpx3-screen V10 and V11, the colours each
 // draws in tests/mpx3-screen.d/colours.py): `probes:` and PROBES cells,
 // each written after SGR 0 with its own SGR, on a full block (0: the
 // foreground alone shows), a space (1: the background alone) or an `X`

@@ -13,7 +13,7 @@ an installer writes it; login as pid 1 execs /bin/init.
   I2  /run is a tmpfs, 0755 root's; /run/user 0755 root's; XDG_RUNTIME_DIR is
       /run/user/1000, 0700 pax's; /run/user/0 and /run/user/1001 made at boot
       (root's and bob's), none for lobo (/bin/false).
-  I22 (px226) the console's colour through the login: pax's session has
+  I22 the console's colour through the login: pax's session has
       COLORTERM=truecolor and TERM=linux, the environment kmain_console
       starts init with, kept by /bin/login as it keeps TERM.
   I3  a typed `sudo id -u` asks pax's password; `sudo -n id -u` after it, in the
@@ -398,7 +398,7 @@ def boot1(con):
         ok('I2', '/run a tmpfs (%s); %s' % (mount[0], '; '.join(want)))
     else:
         bad('I2', 'missing %s; /run/user lists %r; the mount %r' % ([w for w in want if w not in got], listing, mount))
-    # I22 (px226)
+    # I22
     out = con.command("printf 'I22 COLORTERM=%s TERM=%s\\n' \"$COLORTERM\" \"$TERM\"", 22) or ''
     got = [l.strip() for l in out.splitlines() if l.startswith('I22 ')]
     if got == ['I22 COLORTERM=truecolor TERM=linux']:

@@ -38,7 +38,7 @@
 #   - ESC [ … final: SGR for final `m` without private/intermediate bytes
 #     and at most 16 parameters (0 reset, 1 bold = bright foreground for
 #     0-7, 7 inverse, 22 and 27 their resets, 30-37, 90-97, 40-47,
-#     100-107 (bright), 39, 49; px226: 38;5;n and 48;5;n exactly, 0-15
+#     100-107 (bright), 39, 49; 38;5;n and 48;5;n exactly, 0-15
 #     the palette's entry, 16-231 xterm's cube (levels 0 95 135 175 215
 #     255), 232-255 its greys (8 + 10 i), and 38;2;r;g;b and 48;2;r;g;b
 #     exactly (each component's low byte), a direct colour that leaves
@@ -65,7 +65,7 @@
 #   - the cell's colours are fixed when it is written (bold and inverse
 #     applied then); the cursor, when shown, is the cell under it with
 #     its colours swapped;
-#   - px226: a colour is a palette entry (0-15, drawn through the
+#   - a colour is a palette entry (0-15, drawn through the
 #     palette, so OSC P recolours it) or a direct 0xRRGGBB (DIRECT set,
 #     drawn as itself); bold brightens a palette foreground 0-7 only; the
 #     dim, italic and underline substitutions replace a palette
@@ -96,11 +96,11 @@ PALETTE = [
 ]
 
 
-# px226: a colour in a cell is a palette entry (0-15) or DIRECT | 0xRRGGBB;
+# A colour in a cell is a palette entry (0-15) or DIRECT | 0xRRGGBB;
 # BLINK in a background records the not-yet blinking attribute.
 DIRECT = 1 << 24
 BLINK = 1 << 25
-UNDERLINE = 1 << 26  # px226: in a cell's foreground, its underline row
+UNDERLINE = 1 << 26  # in a cell's foreground, its underline row
 UL_ROW = 15
 
 
@@ -214,7 +214,7 @@ class Term:
         self.params = [0] * 16
         self.pi = 0
         self.priv = False
-        self.colon = 0  # px226: bit i set when parameter i followed a colon
+        self.colon = 0  # bit i set when parameter i followed a colon
         self.un = 0
         self.ucp = 0
         self.scrolls = 0
@@ -231,13 +231,13 @@ class Term:
     def blank(self):
         """A space in the current rendition (ED, EL, a scrolled-in row)."""
         if self.fg & DIRECT:
-            f = dimmed(self.fg) if self.bold == 2 else self.fg  # px226: italic and underline keep it
+            f = dimmed(self.fg) if self.bold == 2 else self.fg  # italic and underline keep it
         else:
             f = 2 if self.italic else 6 if self.underline else 8 if self.bold == 2 else self.fg
         b = self.bg
         if self.inv:
             if (f | b) & DIRECT:
-                f, b = b, f  # px226: a direct colour swaps whole
+                f, b = b, f  # a direct colour swaps whole
             else:
                 f, b = (b & 7) | (f & 8), (f & 7) | (b & 8)
         if self.bold == 1 and not f & DIRECT:
@@ -259,7 +259,7 @@ class Term:
             self.newline()
         _, f, b = self.blank()
         if self.underline and isinstance(self.fg, int) and self.fg & DIRECT:
-            f |= UNDERLINE  # px226: the underline row, over a direct foreground
+            f |= UNDERLINE  # the underline row, over a direct foreground
         row = list(self.cells[self.cy])
         row[self.cx] = (cp, f, b)
         self.cells[self.cy] = row
@@ -302,7 +302,7 @@ class Term:
             elif p == 23:
                 self.italic = False
             elif p == 4 and k < len(ps) and self.colon >> k & 1:
-                self.underline = ps[k] != 0  # px226: 4:n, the underline's style
+                self.underline = ps[k] != 0  # 4:n, the underline's style
                 k += 1
             elif p in (4, 21):
                 self.underline = True
@@ -318,9 +318,9 @@ class Term:
                 self.inv = True
             elif p == 58 and k < len(ps) and self.colon >> k & 1:
                 while k < len(ps) and self.colon >> k & 1:
-                    k += 1  # px226: 58's colon form, its subparameters read whole
+                    k += 1  # 58's colon form, its subparameters read whole
             elif p in (38, 48, 58):
-                # px226: exact colours; 58 (the underline's) read, drawn nowhere
+                # Exact colours; 58 (the underline's) read, drawn nowhere
                 if k+1 < len(ps) and ps[k] == 5:
                     if ps[k+1] < 256 and p != 58:
                         if p == 38: self.fg = indexed(ps[k+1])

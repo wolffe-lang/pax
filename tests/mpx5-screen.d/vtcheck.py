@@ -8,7 +8,7 @@ twice each on kasumi's own kernel's VT under QEMU (notes/px59). Each
 probe is replayed through screen-ref's terminal at the VT's 80 x 25 and
 every snapshot compared with the VT's: all 2,000 cells (the VT's VGA
 attribute translated to the PC palette's order), the cursor, each
-query's answer. px226: a cell's colours are compared as what they draw
+query's answer. A cell's colours are compared as what they draw
 (0xRRGGBB: a palette entry through the terminal's palette, a direct
 colour as itself), since PAX draws 38;5 and 38;2 exactly where the VT
 draws the nearest of its sixteen. A case listed in NAMED is PAX's own

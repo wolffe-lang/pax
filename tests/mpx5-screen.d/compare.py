@@ -9,7 +9,7 @@
   compare.py vt LOG DIR
       the VT's cases on PAX (user/elf/vtcases): every `vt-<probe>-<name>`
       dump of an 80 x 25 screen read cell by cell (the glyphs matched
-      against font/spleen-8x16.bdf, the colours read as 0xRRGGBB, px226)
+      against font/spleen-8x16.bdf, the colours read as 0xRRGGBB)
       and held to the VT's own row (vt.rows, vt2.rows), its palette
       indices drawn through the palette the case left, the named classes
       (vtcheck.py's NAMED) PAX's by name and still different (the 256
@@ -103,7 +103,7 @@ def font():
 
 def read_cells(w, h, px, glyphs):
     """The screen as (code point, fg, bg) a cell, colours as 0xRRGGBB
-    (px226: PAX draws colours outside its palette); a uniform cell is a
+    (PAX draws colours outside its palette); a uniform cell is a
     space, its foreground unknown (None)."""
     out = []
     for r in range(h // 16):
@@ -183,7 +183,7 @@ def cmp_vt(log, d):
             have = [(lambda g: (g[1] if g[1] is not None else g[2]) if case == 'FG' else g[2])(got[i // 80][i % 80])
                     for i in range(256)]
             # the cursor sits after the 256th cell, row 4 column 17: not among them
-            # px226: PAX's are xterm's (named: the VT's differ)
+            # PAX's are xterm's (named: the VT's differ)
             ok = have == xterm and have != vtw
             if ok:
                 print('named PALETTE %s: %s (the 256 indexed colours xterm\'s)' % (case, vtc['NAMED'][case]))
@@ -205,7 +205,7 @@ def cmp_vt(log, d):
         for r in range(25):
             for c in range(80):
                 ch, f, b = want.get((r + 1, c + 1), (32, 7, 0))
-                f, b = pal[f], pal[b]  # px226: compared as what they draw
+                f, b = pal[f], pal[b]  # compared as what they draw
                 if (r + 1, c + 1) == (cr, cc):
                     f, b = b, f  # PAX's cursor: the cell inverted
                 gch, gf, gb = got[r][c]
