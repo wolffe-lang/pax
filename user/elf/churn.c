@@ -82,7 +82,10 @@
                         (block device DEV: `raw0`; 4 MiB in 64 KiB pwrites
                         from 0 and 1000 bytes at 4 MiB + 100, all read back,
                         `klock: raw wrote N bytes, read them back, K pieces
-                        differ`, `raw`). Prints `klock: end`.
+                        differ`, `raw`), `large` (one unaligned read and
+                        one pread of 4 MiB + 37 bytes from disjoint cold
+                        ranges of BIG; counts, offsets and checksums).
+                        Prints `klock: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -641,6 +644,36 @@ static int phase_raw(const char *dev) {
     return 0;
 }
 
+/* Two single calls, not loops: short counts and unexpected offset changes
+   are failures. Both ranges skip the executable's header, entry and tail. */
+static int phase_large(const char *path) {
+    const size_t size = (4U << 20) + 37;
+    unsigned char *data = malloc(size);
+    if (!data) return fail("malloc");
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return fail(path);
+    for (int p = 0; p < 2; p++) {
+        off_t pos = ((p ? 10 : 4) << 20) + 123;
+        const char *name = p ? "pread" : "read";
+        off_t start = p ? 19 : pos;
+        if (lseek(fd, start, SEEK_SET) != start) return fail("lseek");
+        memset(data, 0, size);
+        if (io_line(p ? "pread0" : "read0")) return 1;
+        ssize_t n = p ? pread(fd, data, size, pos) : read(fd, data, size);
+        if (n < 0) return fail(name);
+        if (io_line(name)) return 1;
+        off_t end = lseek(fd, 0, SEEK_CUR);
+        uint32_t a = 1, b = 0;
+        for (ssize_t i = 0; i < n; i++) {
+            a = (a + data[i]) % 65521;
+            b = (b + a) % 65521;
+        }
+        printf("klock: large %s count %zd offset %lld adler %08x\n", name, n, (long long)end, (b << 16) | a);
+    }
+    free(data);
+    return close(fd) == 0 ? 0 : fail("close");
+}
+
 static int klock(const char *file, long mib, long rounds, const char *small, const char *big, long execs, const char *phases,
                  const char *dev) {
     if (io_line("start") != 0) return 1;
@@ -664,6 +697,7 @@ static int klock(const char *file, long mib, long rounds, const char *small, con
     if (strstr(phases, "meta") && phase_meta(file, 128, 2) != 0) return 1;
     if (strstr(phases, "flusher") && phase_flusher(file, 12) != 0) return 1;
     if (strstr(phases, "raw") && phase_raw(dev) != 0) return 1;
+    if (strstr(phases, "large") && phase_large(big) != 0) return 1;
     for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
     printf("klock: end\n");
     return 0;
