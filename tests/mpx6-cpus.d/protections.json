@@ -42,7 +42,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/block/block.lu:1902",
+    "site": "kernel/block/block.lu:1977",
     "function": "gap",
     "protection": "pax#849: a call's wait for a disk off the kernel lock, at a clean point: interrupts off again after its spin, OFFLOCK cleared and the kernel lock taken back with no interrupt in between",
     "needed": "none beyond it: the spin ran with interrupts on and no kernel lock, mm word or file-system state held; the retake (klock.take_after_call) follows at once and the disk is pumped under it"
@@ -1164,19 +1164,19 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/usb_storage/usb_storage.lu:201",
+    "site": "kernel/usb_storage/usb_storage.lu:236",
     "function": "recover",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/usb_storage/usb_storage.lu:241",
+    "site": "kernel/usb_storage/usb_storage.lu:276",
     "function": "refuse",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/usb_storage/usb_storage.lu:365",
+    "site": "kernel/usb_storage/usb_storage.lu:400",
     "function": "failed",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
@@ -1188,169 +1188,175 @@
     "needed": "none beyond it: IF stays clear only until that IRETQ; the exclusion is the kernel lock itself"
   },
   {
-    "site": "kernel/user/user.lu:2438",
+    "site": "kernel/user/user.lu:2463",
     "function": "say_killed",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:2552",
+    "site": "kernel/user/user.lu:2577",
     "function": "end_processes",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:2589",
+    "site": "kernel/user/user.lu:2614",
     "function": "the_end",
     "protection": "shutdown sequencing and shared end-command state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:197",
+    "site": "kernel/xhci/xhci.lu:204",
     "function": "page",
     "protection": "physical-frame allocation for controller DMA",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:217",
+    "site": "kernel/xhci/xhci.lu:224",
     "function": "say_error",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:385",
+    "site": "kernel/xhci/xhci.lu:392",
     "function": "raw_flush",
     "protection": "raw-report ring snapshot before logging outside the masked section",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:396",
+    "site": "kernel/xhci/xhci.lu:403",
     "function": "raw_flush",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:518",
+    "site": "kernel/xhci/xhci.lu:525",
     "function": "command",
     "protection": "command enqueue or completion observation around scheduler waits",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:526",
+    "site": "kernel/xhci/xhci.lu:533",
     "function": "command",
     "protection": "command enqueue or completion observation around scheduler waits",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:552",
+    "site": "kernel/xhci/xhci.lu:559",
     "function": "control",
     "protection": "control transfer enqueue or completion observation around scheduler waits",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:569",
+    "site": "kernel/xhci/xhci.lu:576",
     "function": "control",
     "protection": "control transfer enqueue or completion observation around scheduler waits",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:628",
+    "site": "kernel/xhci/xhci.lu:635",
     "function": "log_bytes",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:674",
+    "site": "kernel/xhci/xhci.lu:681",
     "function": "refuse_pointer",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:745",
+    "site": "kernel/xhci/xhci.lu:752",
     "function": "pointer",
     "protection": "mouse registration shared with the interrupt path",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:752",
+    "site": "kernel/xhci/xhci.lu:759",
     "function": "pointer",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:815",
+    "site": "kernel/xhci/xhci.lu:822",
     "function": "configure",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:948",
+    "site": "kernel/xhci/xhci.lu:955",
     "function": "configure",
     "protection": "device endpoint publication shared with event handling",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:952",
+    "site": "kernel/xhci/xhci.lu:959",
     "function": "configure",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:966",
+    "site": "kernel/xhci/xhci.lu:973",
     "function": "configure",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1056",
-    "function": "bulk",
-    "protection": "polled bulk transfer and ring completion state",
+    "site": "kernel/xhci/xhci.lu:1080",
+    "function": "bulk_start",
+    "protection": "pax#849: a storage bulk TD queued: its ring entries and doorbell, the first of its two steps",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1116",
+    "site": "kernel/xhci/xhci.lu:1114",
+    "function": "bulk_poll",
+    "protection": "pax#849: a storage bulk TD observed: the event drain and its completion, the second of its two steps",
+    "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
+  },
+  {
+    "site": "kernel/xhci/xhci.lu:1155",
     "function": "command_now",
     "protection": "polled command ring and completion state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1139",
+    "site": "kernel/xhci/xhci.lu:1178",
     "function": "control_now",
     "protection": "polled control transfer and completion state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1225",
+    "site": "kernel/xhci/xhci.lu:1264",
     "function": "drive_storage",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1318",
+    "site": "kernel/xhci/xhci.lu:1381",
     "function": "discard_allocations",
     "protection": "controller-owned frames and slot allocation rollback",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1445",
+    "site": "kernel/xhci/xhci.lu:1508",
     "function": "detach",
     "protection": "unlink/stop device records before freeing their DMA buffers",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1458",
+    "site": "kernel/xhci/xhci.lu:1521",
     "function": "detach",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1464",
+    "site": "kernel/xhci/xhci.lu:1527",
     "function": "detach",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/xhci/xhci.lu:1470",
+    "site": "kernel/xhci/xhci.lu:1533",
     "function": "detach",
     "protection": "unlink/stop device records before freeing their DMA buffers",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
