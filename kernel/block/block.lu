@@ -1751,8 +1751,9 @@ fn settle(s: u64) -> u64 {
 /// pax#849: a buffer the hand may take with nothing written or waited for (one
 /// never made, or a clean one not looked at since the hand last passed), or
 /// NB. The hand moves as `hand_pick`'s does: it passes by what that passes by,
-/// takes the reference bits, and queues write-back's dirty file data; at any
-/// other dirty buffer it stops, left on it, and NB: the caller reads as before
+/// takes the reference bits, queues write-back's dirty file data and puts a
+/// committed home block in its own run. At a dirty buffer it cannot queue
+/// it stops, left on it, and returns NB: the caller reads as before
 /// (`victim`), so `hand_pick` writes that buffer now, as it would have, and a
 /// home write that failed is tried again each time the hand comes back to it.
 fn take_clean() -> u64 {
@@ -1782,9 +1783,21 @@ fn take_clean() -> u64 {
             put_st(S_HAND, s + 1)
             put_hw(s, H_FLAGS, f & !B_REF)
         } else if f & B_DIRTY != 0 {
-            if wb && f & (B_DATA | B_META | B_JMETA) == B_DATA && queues(disk_of_slot(s)) {
+            let disk = disk_of_slot(s)
+            if wb && f & (B_DATA | B_META | B_JMETA) == B_DATA && queues(disk) {
                 put_st(S_HAND, s + 1)
                 enqueue(s, B_WQ)
+            } else if f & (B_META | B_JMETA) == B_JMETA && queues(disk) && !ch_open(disk) {
+                // Match hand_pick: a committed home block goes behind its
+                // commit, in a run of its own. Leave room for both entries:
+                // a prefetch must not drain a full ring under the lock.
+                let q = dw(disk, D_AIO)
+                if rd(q + CH_TAIL * 8) - rd(q + CH_HEAD * 8) > CHN - 2 || !snap(s, O_MWRITE) {
+                    return NB
+                }
+                put_st(S_HAND, s + 1)
+                let _t = ch_mark(disk)
+                pump(disk)
             } else {
                 return NB // the hand left on it: `hand_pick` writes it
             }
