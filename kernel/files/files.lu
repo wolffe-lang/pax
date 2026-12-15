@@ -5828,7 +5828,7 @@ pub fn fsync(a: u64, fd: u64) -> u64 {
         // the cache holds of it is written, then the disk flushed (measured:
         // 0, opened read-only too)
         let d = blk_dev(node_of(a, fd))
-        return if d == block.DEVS { neg(ENXIO) } else { block.sync(d) }
+        return if d == block.DEVS { neg(ENXIO) } else { block.sync_at_start(d) } // pax#849: waited for off the lock
     }
     neg(EINVAL)
 }
@@ -8545,6 +8545,32 @@ fn blk_in(pml4: u64, d: u64, off: u64, buf: u64, n: u64) -> u64 {
     if !uaccess.writable(pml4, buf, k) {
         return neg(EFAULT)
     }
+    let total = block.sectors(d)
+    if block.p1() && k <= block.RAW_P1 {
+        // pax#849: at the call's start: the pages the bytes are in read into this processor's bounce pages through
+        // the disk's chain, waited for off the kernel lock (the call runs again), then copied out
+        let s0 = (off / 4096) * 8
+        var ns = ((off + k - s0 * 512) + 4095) / 4096 * 8
+        if ns > total - s0 {
+            ns = total - s0
+        }
+        let bl = block.bounce_list()
+        if bl != 0 {
+            var r = block.raw_status(d, block.T_IN, s0, ns)
+            if r == block.RAW_NONE {
+                r = block.raw_start(d, block.T_IN, s0, ns, bl)
+            }
+            if r == block.AGAIN {
+                return r
+            }
+            if r == 0 {
+                pages_copy(pml4, bl, off - s0 * 512, buf, k, false)
+                return k
+            }
+            // a failed read (or none could be queued): read as before, piece by piece, so the error falls where it is
+        }
+    }
+    block.raw_quiet() // pax#849: this processor's bounce pages its own again
     let most = block.max_sectors(d)
     let big = most > 8
     let bf = if big { block.bounce_list() } else { block.bounce() }
@@ -8552,7 +8578,6 @@ fn blk_in(pml4: u64, d: u64, off: u64, buf: u64, n: u64) -> u64 {
         return neg(ENOMEM)
     }
     let hh = frames.hhdm()
-    let total = block.sectors(d)
     var done: u64 = 0
     while done < k {
         let p = off + done
@@ -8668,6 +8693,48 @@ fn blk_out(pml4: u64, d: u64, off: u64, buf: u64, n: u64) -> u64 {
     // namespace's own logical block on an NVMe disk, px79's sector else.
     let unit = if block.driver(d) == block.DRV_NVME { block.lbs(d) } else { 512 }
     let per = unit / 512
+    if block.p1() && pml4 != 0 && k <= block.RAW_P1 - unit {
+        // pax#849: at the call's start, through this processor's bounce pages and the disk's chain, each wait off
+        // the kernel lock (the call runs again): the units the bytes touch read first when they cover them only in
+        // part; the bytes copied in; the units written
+        let sa = (off / unit) * per
+        let sb = ((off + k + unit - 1) / unit) * per
+        let ns = sb - sa
+        let bl = block.bounce_list()
+        let w0 = block.raw_status(d, block.T_OUT, sa, ns)
+        if w0 == block.AGAIN {
+            return w0
+        }
+        if w0 == 0 {
+            block.raw_wrote(d, sa, ns)
+            return k
+        }
+        if w0 == block.RAW_NONE && bl != 0 {
+            var r: u64 = 0
+            if off % unit != 0 || (off + k) % unit != 0 {
+                r = block.raw_status(d, block.T_IN, sa, ns)
+                if r == block.RAW_NONE {
+                    r = block.raw_start(d, block.T_IN, sa, ns, bl)
+                }
+                if r == block.AGAIN {
+                    return r
+                }
+            }
+            if r == 0 {
+                pages_copy(pml4, bl, off - sa * 512, buf, k, true)
+                let w = block.raw_start(d, block.T_OUT, sa, ns, bl)
+                if w == block.AGAIN {
+                    return w
+                }
+                if w == 0 {
+                    block.raw_wrote(d, sa, ns)
+                    return k
+                }
+            }
+        }
+        // a failed read or write (or none could be queued): written as before, under the lock
+    }
+    block.raw_quiet() // pax#849: this processor's bounce pages its own again
     var done: u64 = 0
     while done < k {
         let p = off + done
