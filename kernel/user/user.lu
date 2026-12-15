@@ -997,8 +997,15 @@ fn owncall_call(nr: u64, r0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// pre-effect retries: the stat and directory calls, open, the own-space
 /// calls and sigaltstack, a regular file's copies, futex, the clones, exec,
 /// rt_sigprocmask, getrusage) and those that touch no user memory at all (a
-/// sibling's long memory call must not delay them).
+/// sibling's long memory call must not delay them). exit_group ends its group
+/// in one hold of the kernel lock, as before the gate: a sibling still
+/// waiting off the lock for the word is ended in place before it copies.
+/// The end's own takes of the word (`remap_line`'s census, `files.close_all`'s
+/// drops) wait under the lock for a call in flight elsewhere, one call long.
 fn gate_call(nr: u64, r0: u64) -> bool {
+    if nr == SYS_EXIT_GROUP {
+        return false
+    }
     if nr == SYS_BRK || nr == SYS_MMAP || nr == SYS_MUNMAP || nr == SYS_MPROTECT || nr == SYS_MREMAP || nr == SYS_MSYNC || nr == SYS_MADVISE {
         return false
     }
