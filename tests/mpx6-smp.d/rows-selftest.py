@@ -1260,6 +1260,19 @@ case('wake under TCG: more than a quarter kept at the tail by their run alone: r
                                 tail=dict(n=12, burst=12, us=(1100, 9000), bonly=12, none=0, umax=0))), wk(16),
      WAKE3 - {'WAKE-DISPATCHES'}, {'WAKE-DISPATCHES'}, meta=TCG,
      why=r'\(12 kept the tail for their run alone: more than a quarter of 40\)')
+# every wake boot says how much the TSC-only allowance absorbed: 0 and none allowed where timed bounds are gated
+case('wake at 16 under TCG: the two exemptions counted',
+     wake_text(16, timeout=WK_BURST2), wk(16), WAKE3, set(), meta=TCG,
+     says=r'^INFO WAKE-DISPATCHES smp=16 wake: TSC-only exemptions 2 \(timeout 2, futex 0\); allowed up to a quarter of '
+          r'a phase: timed bounds printed, not gated: tcg$')
+case('wake at 4 under KVM: no exemption, none allowed',
+     wake_text(4, timeout=dict(WK_GREEN_T, tail=dict(n=0, bonly=0, none=0, umax=0))), wk(4), WAKE3, set(),
+     says=r'^INFO WAKE-DISPATCHES smp=4 wake: TSC-only exemptions 0 \(timeout 0, futex 0\); none allowed: timed bounds '
+          r'gated$')
+case('wake at 16 under KVM on 4 host CPUs: timed bounds not gated, the two exemptions counted',
+     wake_text(16, timeout=WK_BURST2), wk(16) + ['--host-cpus', '4'], WAKE3, set(),
+     says=r'^INFO WAKE-DISPATCHES smp=16 wake: TSC-only exemptions 2 \(timeout 2, futex 0\); allowed up to a quarter of '
+          r'a phase: timed bounds printed, not gated: 16 processors on 4 host CPUs$')
 case('wake: timed wakes neither urgent nor at the tail: red, the counts named',
      wake_text(4, futex=dict(WK_GREEN_F, tail=dict(n=2, short=2))), wk(4), WAKE3 - {'WAKE-DISPATCHES'},
      {'WAKE-DISPATCHES'}, why=r"futex: 20 timed wakes, 20 urgent and 2 at the tail: the test kernel's counts disagree")
