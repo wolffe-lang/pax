@@ -99,12 +99,13 @@ const PF_W: u64 = 2
 // exec; /proc/pax-cpus' `io` line prints both. Written under the kernel lock.
 var hold_max: u64 = 0
 var hold_last: u64 = 0
+var copy_last: u64 = 0
 
-/// pax#849: (the most image spans copied within one kernel-lock hold since
-/// the boot, the most in the last exec), for /proc/pax-cpus.
-pub fn exec_holds() -> (u64, u64) {
+/// The most spans copied in one hold since boot, the peak in the last
+/// completed copy and its total across all holds, for /proc/pax-cpus.
+pub fn exec_holds() -> (u64, u64, u64) {
     // # Safety: scalar module vars, written under the kernel lock; a report.
-    unsafe { (hold_max, hold_last) }
+    unsafe { (hold_max, hold_last, copy_last) }
 }
 
 /// pax#849: the most image spans `copy_exec` copies within one hold
@@ -132,15 +133,6 @@ fn copy_gap(ctx: u64, disk: u64) -> u64 {
         return 0
     }
     if given { 1 } else { 2 }
-}
-
-/// pax#849: a hold of `copy_exec` that copied `n` spans has ended.
-fn note_hold(n: u64) {
-    // # Safety: as `exec_holds`; the caller holds the kernel lock.
-    unsafe {
-        if n > hold_last { hold_last = n }
-        if n > hold_max { hold_max = n }
-    }
 }
 
 /// `n` bytes (1, 2, 4 or 8) at offset `o` of file `f` (an inode),
@@ -678,8 +670,10 @@ pub fn copy_exec(ctx: u64) {
     execctx.require_space(ctx, pml4)
     let file = execctx.get(ctx, execctx.INODE)
     let hhdm = frames.hhdm()
-    // # Safety: a scalar module var; the kernel lock is held (above).
-    unsafe { hold_last = 0 }
+    // Another exec can finish in a gap. Keep this copy's counts local
+    // until it finishes so the last peak and total name the same copy.
+    var peak: u64 = 0
+    var total: u64 = 0
     var held: u64 = 0 // pax#849: spans copied in this hold
     var gen = klock.given() // pax#849: the hold's mark: a give of the lock since ends it
     var ra_at: u64 = 0 // pax#849: the file offset at which the next read-ahead is asked
@@ -699,7 +693,7 @@ pub fn copy_exec(ctx: u64) {
                 var k = lo
                 while k < hi {
                     if held >= HOLD_SPANS {
-                        if copy_gap(ctx, NO_DISK) == 0 { note_hold(held); return }
+                        if copy_gap(ctx, NO_DISK) == 0 { return }
                     }
                     let fo = off + (k - va)
                     let ahead = if fo >= ra_at { EXEC_AHEAD } else { 0 }
@@ -708,12 +702,12 @@ pub fn copy_exec(ctx: u64) {
                     if pend != 0 && stuck < STUCK {
                         stuck += 1
                         let g = copy_gap(ctx, disk)
-                        if g == 0 { note_hold(held); return }
+                        if g == 0 { return }
                         if g == 1 { continue }
                     }
                     // pax#849: a hold is counted from the lock's own gives, never from this copy's intent
                     if klock.given() != gen {
-                        note_hold(held)
+                        if held > peak { peak = held }
                         held = 0
                         gen = klock.given()
                     }
@@ -721,6 +715,7 @@ pub fn copy_exec(ctx: u64) {
                     if count == 0 { panic.fail("elf: short pinned file span", k) }
                     copy_bytes(pa + hhdm + (k - pg), src, count)
                     held += 1
+                    total += 1
                     stuck = 0
                     k += count
                 }
@@ -729,5 +724,11 @@ pub fn copy_exec(ctx: u64) {
         }
         i += 1
     }
-    note_hold(held)
+    if held > peak { peak = held }
+    // # Safety: scalar reports published together under the kernel lock.
+    unsafe {
+        if peak > hold_max { hold_max = peak }
+        hold_last = peak
+        copy_last = total
+    }
 }
