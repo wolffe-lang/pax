@@ -681,21 +681,21 @@
   [
     "global",
     "kernel/elf/elf.lu",
-    100,
+    102,
     "<module>",
     "var hold_max: u64 = 0"
   ],
   [
     "global",
     "kernel/elf/elf.lu",
-    101,
+    103,
     "<module>",
     "var hold_last: u64 = 0"
   ],
   [
     "global",
     "kernel/elf/elf.lu",
-    102,
+    104,
     "<module>",
     "var copy_last: u64 = 0"
   ],
@@ -709,7 +709,7 @@
   [
     "irq-save",
     "kernel/execctx/execctx.lu",
-    136,
+    138,
     "begin",
     "let irq = sync.irq_save()"
   ],
@@ -1913,21 +1913,21 @@
   [
     "space-free",
     "kernel/process/process.lu",
-    930,
+    931,
     "exec_span",
     "let _freed = paging.free_user(pml4)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    1806,
+    1823,
     "fork",
     "let _freed = paging.free_user(space)"
   ],
   [
     "space-free",
     "kernel/process/process.lu",
-    2673,
+    2690,
     "drop_exec_root",
     "let _freed = paging.free_user_private(owned, ctx)"
   ],
@@ -2683,49 +2683,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2345,
+    2357,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2346,
+    2358,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2347,
+    2359,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2348,
+    2360,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2426,
+    2438,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2540,
+    2552,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    2577,
+    2589,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -2837,56 +2837,56 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1396,
+    1435,
     "unshare",
     "let _old = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1564,
+    1603,
     "map_like",
     "let _ok = paging.protect_user(pml4, pg, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1590,
+    1629,
     "move_pages",
     "let pa = paging.unmap(pml4, from + k) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1594,
+    1633,
     "move_pages",
     "let _p = paging.protect_user(pml4, from + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1599,
+    1638,
     "move_pages",
     "let pj = paging.unmap(pml4, to + j) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1602,
+    1641,
     "move_pages",
     "let _q = paging.protect_user(pml4, from + j, fj)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1608,
+    1647,
     "move_pages",
     "let _p = paging.protect_user(pml4, to + k, lf)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1834,
+    1873,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],
