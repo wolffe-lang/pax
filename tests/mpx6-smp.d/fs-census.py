@@ -57,8 +57,8 @@ RAW = re.compile(r'\bbase\([^()]*\)\s*\+\s*([A-Z][A-Z0-9_]*)\b')
 # (d): the record paths `mem_call`'s fallback keeps under the kernel lock (an off-lock range overlaps no record and
 # is private: kernel/user's `mem_call`, `vm.plain_range`), each a caller and the file-system callees it may reach
 EXEMPT = {
-    ('vm', 'map_free'): ({('tree', 'release')}, 'a record\'s free: off the lock only a range that overlaps no record'),
-    ('vm', 'map_new'): ({('tree', 'hold')}, 'a file or shared record made: such an mmap stays under the lock'),
+    ('vm', 'map_free'): ({('tree', 'map_release')}, 'a record\'s free: off the lock only a range that overlaps no record'),
+    ('vm', 'map_new'): ({('tree', 'map_hold')}, 'a file or shared record made: such an mmap stays under the lock'),
     ('vm', 'shared_anon'): ({('tree', 'anon'), ('tree', 'hold'), ('tree', 'release')},
                             'shared anonymous memory: MAP_SHARED stays under the lock'),
 }
@@ -496,12 +496,12 @@ def selftest():
             'kernel/user/user.lu': USER.replace('let w = mm_take_entry(nr)', 'let w = mm_take_entry(nr)\n    tree.refuse()')},
             GREEN)
         run('(d) reached through vm only by a record path exempt by name: green', {**BASE,
-            'kernel/vm/vm.lu': 'pub fn brk(a: u64) -> u64 {\n    map_free(a)\n}\n\nfn map_free(a: u64) {\n    tree.release(a)\n}\n',
-            'kernel/tree/tree.lu': TREE + '\npub fn release(i: u64) {\n    refuse()\n}\n'}, GREEN)
+            'kernel/vm/vm.lu': 'pub fn brk(a: u64) -> u64 {\n    map_free(a)\n}\n\nfn map_free(a: u64) {\n    tree.map_release(a, true)\n}\n',
+            'kernel/tree/tree.lu': TREE + '\npub fn map_release(i: u64, writer: bool) {\n    refuse()\n}\n'}, GREEN)
         run('(d) the same reach through a path not exempt: red', {**BASE,
-            'kernel/vm/vm.lu': 'pub fn brk(a: u64) -> u64 {\n    drop(a)\n}\n\nfn drop(a: u64) {\n    tree.release(a)\n}\n',
-            'kernel/tree/tree.lu': TREE + '\npub fn release(i: u64) {\n    refuse()\n}\n'}, {**GREEN, 'd': False},
-            says=r'tree\.refuse <- tree\.release <- vm\.drop <- vm\.brk')
+            'kernel/vm/vm.lu': 'pub fn brk(a: u64) -> u64 {\n    drop(a)\n}\n\nfn drop(a: u64) {\n    tree.map_release(a, true)\n}\n',
+            'kernel/tree/tree.lu': TREE + '\npub fn map_release(i: u64, writer: bool) {\n    refuse()\n}\n'}, {**GREEN, 'd': False},
+            says=r'tree\.refuse <- tree\.map_release <- vm\.drop <- vm\.brk')
         run('(d) no give and take found: red', {**BASE, 'kernel/user/user.lu': 'fn mem_call() {\n}\n'},
             {**GREEN, 'd': False}, says=r'^user\.mem_call: no klock')
         run('(d) a klock item reached in the exec build\'s island: red, with its island and path', {**BASE,
