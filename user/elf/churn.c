@@ -54,7 +54,7 @@
                         SRC's bytes at their own offsets, the first header
                         at BASE) read back and compared as call `tar`, and
                         sync(2). Prints `copy: end`.
-     churn klock FILE MIB ROUNDS SMALL BIG EXECS
+     churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]]
                         pax#849: the kernel lock's disk waits. The
                         `io` line of /proc/pax-cpus read and printed as
                         `klock: PHASE under-klock U under-klock-data D
@@ -64,9 +64,25 @@
                         O_TRUNC), MIB MiB written into it in 64 KiB writes,
                         closed and unlinked (the measurement's `hold write` by count, not
                         time), and `klock: wrote ROUNDS x MIB MiB in MS ms`,
-                        the line at `write`; then EXECS times BIG forked and
+                        the line at `write`; then SMALL and BIG each forked EXECS times and
                         exec'd (it must exit 0), `klock: small|exec K status 0 in MS
-                        ms` and the line at `execK`. Prints `klock: end`.
+                        ms` and the line at `smallK` or `execK`. Each line is followed by
+                        `klock-under: PHASE data D meta-read A meta-write B
+                        journal J flush F raw R other P usb S` (the
+                        `io-under` line). Then each phase PHASES (a comma
+                        list) names, in this order: `sync` (FILE.sync made,
+                        4 MiB written, the lines at `sync0`; fsync, `fsync`;
+                        1 MiB more, fdatasync, `fdatasync`; 1 MiB, syncfs,
+                        `syncfs`; 1 MiB, sync(2), `sync`; closed, unlinked),
+                        `meta` (FILE.meta made, `meta0`; 128 directories in
+                        it of 2 files of 4 KiB each, `made`; the second file
+                        of each unlinked, `meta`), `flusher` (FILE.flush of
+                        16 files, the first 1 MiB and 4 KiB, the others 4
+                        KiB, `flusher0`; 12 s asleep, `flusher`), `raw`
+                        (block device DEV: `raw0`; 4 MiB in 64 KiB pwrites
+                        from 0 and 1000 bytes at 4 MiB + 100, all read back,
+                        `klock: raw wrote N bytes, read them back, K pieces
+                        differ`, `raw`). Prints `klock: end`.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
    leading-run, O other, T ms` (T the writing's time) and, for each of the
    first 32 damaged, `copy: CALL damaged dDDD/fNNNNNN SHAPE zero=Z
@@ -423,9 +439,17 @@ static int io_line(const char *phase) {
     char *at = strstr(text, "\nio ");
     if (!at) { fprintf(stderr, "churn: no io line in /proc/pax-cpus\n"); return 1; }
     at += 4;
+    char *under = strstr(at, "\nio-under ");
     char *end = strchr(at, '\n');
     if (end) *end = 0;
     printf("klock: %s %s\n", phase, at);
+    /* the same requests by origin (`io-under`), printed after `klock-under: PHASE` */
+    if (under) {
+        under += 10;
+        end = strchr(under, '\n');
+        if (end) *end = 0;
+        printf("klock-under: %s %s\n", phase, under);
+    }
     return 0;
 }
 
@@ -449,6 +473,14 @@ static int exec_sample(const char *path, const char *label, long execs) {
         char phase[32];
         snprintf(phase, sizeof phase, "%s%ld", label, e);
         if (io_line(phase) != 0) return 1;
+    }
+    return 0;
+}
+
+/* pax#849: MIB MiB of `buf` written to `fd` in 64 KiB writes. */
+static int write_mib(int fd, long mib) {
+    for (long k = 0; k < mib * 16; k++) {
+        if (write(fd, buf, sizeof buf) != (ssize_t)sizeof buf) return fail("write");
     }
     return 0;
 }
@@ -501,7 +533,116 @@ static int coherent(const char *path) {
     return 0;
 }
 
-static int klock(const char *file, long mib, long rounds, const char *small, const char *big, long execs) {
+/* pax#849: the sync calls, each after more data: fsync, fdatasync, syncfs, sync. */
+static int phase_sync(const char *file) {
+    char p[4096];
+    snprintf(p, sizeof p, "%s.sync", file);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return fail(p);
+    if (write_mib(fd, 4) != 0) return 1;
+    if (io_line("sync0") != 0) return 1;
+    if (fsync(fd) != 0) return fail("fsync");
+    if (io_line("fsync") != 0) return 1;
+    if (write_mib(fd, 1) != 0) return 1;
+    if (fdatasync(fd) != 0) return fail("fdatasync");
+    if (io_line("fdatasync") != 0) return 1;
+    if (write_mib(fd, 1) != 0) return 1;
+    if (syncfs(fd) != 0) return fail("syncfs");
+    if (io_line("syncfs") != 0) return 1;
+    if (write_mib(fd, 1) != 0) return 1;
+    sync();
+    if (io_line("sync") != 0) return 1;
+    if (close(fd) != 0) return fail("close");
+    if (unlink(p) != 0) return fail("unlink");
+    return 0;
+}
+
+/* pax#849: metadata: DIRS directories of FILES files of 4 KiB each made, then
+   every file but the first of each directory unlinked. */
+static int phase_meta(const char *file, int ndirs, int nfiles) {
+    char p[4096];
+    snprintf(p, sizeof p, "%s.meta", file);
+    if (mkdir(p, 0755) != 0) return fail(p);
+    if (io_line("meta0") != 0) return 1;
+    for (int d = 0; d < ndirs; d++) {
+        char dp[4200];
+        snprintf(dp, sizeof dp, "%s/d%03d", p, d);
+        if (mkdir(dp, 0755) != 0) return fail(dp);
+        for (int f = 0; f < nfiles; f++) {
+            char fp[4300];
+            snprintf(fp, sizeof fp, "%s/f%03d", dp, f);
+            int fd = open(fp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd < 0) return fail(fp);
+            if (write(fd, buf, 4096) != 4096) { close(fd); return fail("write"); }
+            if (close(fd) != 0) return fail("close");
+        }
+    }
+    if (io_line("made") != 0) return 1;
+    for (int d = 0; d < ndirs; d++) {
+        for (int f = 1; f < nfiles; f++) {
+            char fp[4300];
+            snprintf(fp, sizeof fp, "%s/d%03d/f%03d", p, d, f);
+            if (unlink(fp) != 0) return fail(fp);
+        }
+    }
+    if (io_line("meta") != 0) return 1;
+    return 0;
+}
+
+/* pax#849: data and metadata left dirty, then SECS seconds of sleep: the
+   flusher's turns alone. */
+static int phase_flusher(const char *file, int secs) {
+    char p[4096];
+    snprintf(p, sizeof p, "%s.flush", file);
+    if (mkdir(p, 0755) != 0) return fail(p);
+    for (int f = 0; f < 16; f++) {
+        char fp[4200];
+        snprintf(fp, sizeof fp, "%s/f%03d", p, f);
+        int fd = open(fp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return fail(fp);
+        if (write_mib(fd, f == 0 ? 1 : 0) != 0) return 1;
+        if (write(fd, buf, 4096) != 4096) { close(fd); return fail("write"); }
+        if (close(fd) != 0) return fail("close");
+    }
+    if (io_line("flusher0") != 0) return 1;
+    struct timespec t = {secs, 0};
+    while (nanosleep(&t, &t) != 0) {
+        if (errno != EINTR) return fail("nanosleep");
+    }
+    if (io_line("flusher") != 0) return 1;
+    return 0;
+}
+
+/* pax#849: raw I/O on block device DEV: 4 MiB written in 64 KiB pwrites
+   from offset 0 and 1000 bytes at 4 MiB + 100 (partial sectors, read
+   first), then all of it read back and compared. */
+static int phase_raw(const char *dev) {
+    static char back[65536];
+    int fd = open(dev, O_RDWR);
+    if (fd < 0) return fail(dev);
+    if (io_line("raw0") != 0) return 1;
+    long differ = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (long k = 0; k <= 64; k++) {
+            size_t len = k < 64 ? sizeof buf : 1000;
+            off_t at = k < 64 ? (off_t)k * (off_t)sizeof buf : (off_t)(4 << 20) + 100;
+            for (size_t i = 0; i < len; i++) buf[i] = (char)(k * 7 + i % 251);
+            if (pass == 0) {
+                if (pwrite(fd, buf, len, at) != (ssize_t)len) { close(fd); return fail("pwrite"); }
+            } else {
+                if (pread(fd, back, len, at) != (ssize_t)len) { close(fd); return fail("pread"); }
+                if (memcmp(back, buf, len) != 0) differ++;
+            }
+        }
+    }
+    if (close(fd) != 0) return fail("close");
+    printf("klock: raw wrote %ld bytes, read them back, %ld pieces differ\n", 64L * 65536 + 1000, differ);
+    if (io_line("raw") != 0) return 1;
+    return 0;
+}
+
+static int klock(const char *file, long mib, long rounds, const char *small, const char *big, long execs, const char *phases,
+                 const char *dev) {
     if (io_line("start") != 0) return 1;
     for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
     long long t0 = now_ms();
@@ -518,14 +659,21 @@ static int klock(const char *file, long mib, long rounds, const char *small, con
     if (io_line("write") != 0) return 1;
     if (exec_sample(small, "small", execs) || exec_sample(big, "exec", execs)) return 1;
     if (coherent(small)) return 1;
+    /* pax#849: the paths F1 left under the kernel lock, each phase asked for in PHASES */
+    if (strstr(phases, "sync") && phase_sync(file) != 0) return 1;
+    if (strstr(phases, "meta") && phase_meta(file, 128, 2) != 0) return 1;
+    if (strstr(phases, "flusher") && phase_flusher(file, 12) != 0) return 1;
+    if (strstr(phases, "raw") && phase_raw(dev) != 0) return 1;
+    for (size_t i = 0; i < sizeof buf; i++) buf[i] = (char)('a' + i % 26);
     printf("klock: end\n");
     return 0;
 }
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc == 8 && strcmp(argv[1], "klock") == 0) {
-        return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], argv[6], atol(argv[7]));
+    if (argc >= 8 && argc <= 10 && strcmp(argv[1], "klock") == 0) {
+        return klock(argv[2], atol(argv[3]), atol(argv[4]), argv[5], argv[6], atol(argv[7]), argc >= 9 ? argv[8] : "",
+                     argc >= 10 ? argv[9] : "");
     }
     if (argc == 8 && strcmp(argv[1], "copy") == 0) {
         return copies(argv[2], argv[3], argv[4], atol(argv[5]), atol(argv[6]), atoll(argv[7]));
@@ -548,6 +696,6 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "usage: churn scene TREE LOG SECS [HOLD] | churn modes TREE MODE | "
                     "churn copy SRC OUT CALLS N DIRS BASE | churn untar BUSYBOX ARCHIVE OUT N DIRS BASE | "
-                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS\n");
+                    "churn klock FILE MIB ROUNDS SMALL BIG EXECS [PHASES [DEV]]\n");
     return 2;
 }
