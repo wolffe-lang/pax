@@ -97,10 +97,10 @@
 #   C1, C2 and C5 as above, for each of the three boots; C2 also quotes
 #             `block: the cache is full of metadata …` when the cache filled.
 # The kernel lock's disk waits (pax#849). Each a boot of its own on a disk behind QEMU's AHCI (`-device ahci`
-# and `ide-hd`, /dev/sda: the measured machine's controller), a 1 GiB volume holding /big
+# and `ide-hd`, /dev/sda: the measured machine's controller), a 1 GiB volume holding /small and /big
 # (tests/mpx6-ext2-cache.d/bigelf.py: a static ELF of 17,600,000 bytes whose code is exit_group(0), the rest one
-# file-backed PT_LOAD), running `churn klock /mnt/w.bin 32 2 /mnt/big 2`: two rounds of a 32 MiB file written in
-# 64 KiB writes, closed, unlinked; then /mnt/big exec'd twice; /proc/pax-cpus' `io` line read before, after the
+# file-backed PT_LOAD), running `churn klock /mnt/w.bin 32 2 /mnt/small /mnt/big 2`: two rounds of a 32 MiB file written in
+# 64 KiB writes, closed, unlinked; then each ELF exec'd twice; /proc/pax-cpus' `io` line read before, after the
 # writes and after each exec (kernel/block's K_UNDER, K_UNDER_DATA, K_OFF; kernel/elf's exec hold counts):
 #   klock3    ext3, mounted `defaults` (write-back: every mount's default, the measured machine's root's);
 #   klock2    ext2, mounted `defaults` (write-back; plain ext2's ordered metadata).
@@ -113,6 +113,11 @@
 #   EXEC-HOLD-BLOCKS-<boot>  each exec of /big copied at most 16 spans of its image (a span: at most a page and a
 #             block) within one hold of the kernel lock (exec-hold-last), and at least one. Red today: the whole image
 #             in one hold (about 4,300).
+#   EXEC-HOLD-<boot>-<n>  the sum across all holds is bounded independently of image length. The same code with
+#             the same partial tail in both images: F1 copies 276 vs 4,296 spans; demand paging copies just the tail.
+#   EXEC-WARM-READS-<boot>  disk reads over the second exec of /big: none (including the first instruction fetch).
+#   PAGECACHE-COHERENT-<boot>  a shared writer survives close and excludes exec. A fork sees mapped stores in pread,
+#             pwrite updates the parent's mapping, private COW stays private and truncation discards pages and tails.
 # The red these rows show needs each fill of the cache to complete within
 # one of the flusher's 5-second turns (a few hundred files created a
 # second): under KVM by a wide margin. Under TCG a slower guest may be
@@ -149,6 +154,8 @@ COPY_ROWS = ("copy", "tar", "copy3")
 KLOCK_ROWS = ("klock3", "klock2")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
 KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS = 32, 2, 2
+KLOCK_BIG = 17600000
+KLOCK_SMALL = KLOCK_BIG - 4020 * 4096
 KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
 KLOCK_OFF_MIN = 256  # IO-UNDER-KLOCK: the fewest requests completed off the lock over the writes
 COPY_N, COPY_DIRS = 6000, 600
@@ -375,12 +382,14 @@ class Suite:
         why = []
         seed = self.out / "klock-seed"
         seed.mkdir()
-        big = seed / "big"
-        r = subprocess.run([sys.executable, "-I", ROOT / "tests/mpx6-ext2-cache.d/bigelf.py", big],
-                           capture_output=True, text=True)
-        if r.returncode:
-            die("bigelf.py:\n" + r.stdout + r.stderr)
-        want = hashlib.sha256(big.read_bytes()).hexdigest()
+        digests = {}
+        for name, size in (("small", KLOCK_SMALL), ("big", KLOCK_BIG)):
+            path = seed / name
+            r = subprocess.run([sys.executable, "-I", ROOT / "tests/mpx6-ext2-cache.d/bigelf.py", path, str(size)],
+                               capture_output=True, text=True)
+            if r.returncode or path.stat().st_size != size:
+                die("bigelf.py:\n" + r.stdout + r.stderr)
+            digests[name] = hashlib.sha256(path.read_bytes()).hexdigest()
         env = dict(os.environ, E2FSPROGS_FAKE_TIME=str(EPOCH), SOURCE_DATE_EPOCH=str(EPOCH))
         self.klock_disks = {}
         for fs in sorted({"ext3" if r == "klock3" else "ext2" for r in self.rows if r in KLOCK_ROWS}):
@@ -395,16 +404,17 @@ class Suite:
             r = process(["e2fsck", "-fn", disk], capture_output=True, text=True)
             if r.returncode:
                 why.append(f"the new {fs} disk is not clean: " + r.stdout[-400:])
-            got = disk.parent / f"klock-{fs}-big"
-            process(["debugfs", "-R", f"dump /big {got}", disk], capture_output=True)
-            have = hashlib.sha256(got.read_bytes()).hexdigest() if got.exists() else "missing"
-            if have != want:
-                why.append(f"/big on the {fs} disk is {have}, not {want}")
-            got.unlink(missing_ok=True)
+            for name, want in digests.items():
+                got = disk.parent / f"klock-{fs}-{name}"
+                process(["debugfs", "-R", f"dump /{name} {got}", disk], capture_output=True)
+                have = hashlib.sha256(got.read_bytes()).hexdigest() if got.exists() else "missing"
+                if have != want:
+                    why.append(f"/{name} on the {fs} disk is {have}, not {want}")
+                got.unlink(missing_ok=True)
             self.klock_disks[fs] = disk
         shutil.rmtree(seed)
         self.row("C0-klock", not why, "; ".join(why) if why else
-                 f"/big of 17600000 bytes (sha256 {want[:16]}…) on {' and '.join(sorted(self.klock_disks))} disks of "
+                 f"/small ({KLOCK_SMALL}) and /big ({KLOCK_BIG}) verified on {' and '.join(sorted(self.klock_disks))} disks of "
                  f"{KLOCK_DISK >> 30} GiB, clean")
         if why:
             sys.exit(1)
@@ -519,12 +529,12 @@ class Suite:
         """pax#849: the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec."""
         fs = "ext3" if row == "klock3" else "ext2"
         opts = "defaults"
-        line = f"/bin/churn klock /mnt/w.bin {KLOCK_MIB} {KLOCK_ROUNDS} /mnt/big {KLOCK_EXECS}"
+        line = f"/bin/churn klock /mnt/w.bin {KLOCK_MIB} {KLOCK_ROUNDS} /mnt/small /mnt/big {KLOCK_EXECS}"
         disk, text, rc = self.boot(row, line, self.klock_disks[fs], fs, ahci=True, opts=opts)
         self.common(row, text, rc, "klock: end", "sda")
         io = {}
         for m in re.finditer(r"^klock: (\S+) under-klock (\d+) under-klock-data (\d+) off-klock (\d+) "
-                             r"exec-hold-max (\d+) exec-hold-last (\d+)$", text, re.M):
+                             r"exec-hold-max (\d+) exec-hold-last (\d+) exec-copy-last (\d+) disk0-reads (\d+)$", text, re.M):
             io[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
         wrote = re.search(r"^klock: wrote (\d+) x (\d+) MiB in (\d+) ms$", text, re.M)
         if "start" not in io or "write" not in io or not wrote:
@@ -538,14 +548,22 @@ class Suite:
                      f"it (want >= {KLOCK_OFF_MIN}); {du} awaited under it in all (metadata and the journal included)")
         for e in range(1, KLOCK_EXECS + 1):
             st = re.search(rf"^klock: exec {e} status 0 in (\d+) ms$", text, re.M)
-            got = io.get(f"exec{e}")
-            if not st or not got:
-                self.row(f"EXEC-HOLD-BLOCKS-{row}-{e}", False, f"no `klock: exec {e} status 0` or `klock: exec{e}` line")
-                continue
-            last, most = got[4], got[3]
-            self.row(f"EXEC-HOLD-BLOCKS-{row}-{e}", 1 <= last <= KLOCK_HOLD,
-                     f"exec {e} of /mnt/big (17600000 bytes, {st.group(1)} ms) copied at most {last} image spans within "
-                     f"one kernel-lock hold (want 1 to {KLOCK_HOLD}); the most since the boot {most}")
+            sm = re.search(rf"^klock: small {e} status 0 in (\d+) ms$", text, re.M)
+            got, small = io.get(f"exec{e}"), io.get(f"small{e}")
+            ok = bool(st and sm and got and small)
+            self.row(f"EXEC-HOLD-BLOCKS-{row}-{e}", ok and 1 <= got[4] <= KLOCK_HOLD,
+                     f"exec {e} of /mnt/big: peak {got[4]} spans, want 1 to {KLOCK_HOLD}; boot peak {got[3]}"
+                     if ok else "missing successful exec or counts")
+            self.row(f"EXEC-HOLD-{row}-{e}", ok and 1 <= small[4] <= small[5] <= 2 and
+                     1 <= got[4] <= got[5] <= 2 and small[5] == got[5],
+                     f"exec {e}, spans across holds: {KLOCK_SMALL} bytes {small[5]}, {KLOCK_BIG} bytes {got[5]} "
+                     "(want equal, 1 or 2)" if ok else "missing successful exec or counts")
+        cold, warm = io.get("exec1"), io.get("exec2")
+        self.row(f"EXEC-WARM-READS-{row}", bool(cold and warm and cold[6] == warm[6] and io.get("small2") and
+                 cold[6] > io["small2"][6]), f"disk reads over second exec: {warm[6] - cold[6]} (want 0 after cold reads)"
+                 if cold and warm else "missing exec counts")
+        self.row(f"PAGECACHE-COHERENT-{row}", "klock: coherent fork cow truncate busy=1" in text,
+                 "shared stores, private COW, truncate and exec refused with ETXTBSY while mapped for write")
         self.fsck(row, disk)
 
     def guest(self, name, call, text):
