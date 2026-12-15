@@ -431,6 +431,7 @@ T6	tree	inode	I_ENTRIES	klock	tree: an inode's holders and links to others
 T6	tree	inode	I_PARENT	klock	tree: an inode's holders and links to others
 T6	tree	inode	I_REFS	klock	tree: an inode's holders and links to others
 T6	tree	inode	I_RUNNING	klock	tree: an inode's holders and links to others
+T6	tree	inode	I_WRMAP	klock	tree: writable shared volume mappings
 T7	tree	inode	I_BACK	klock	tree: a file's bytes (size, index, frames, archive backing)
 T7	tree	inode	I_BACKLEN	klock	tree: a file's bytes (size, index, frames, archive backing)
 T7	tree	inode	I_BLOCKS	klock	tree: a file's bytes (size, index, frames, archive backing)
@@ -439,7 +440,9 @@ T7	tree	inode	I_ROOT	klock	tree: a file's bytes (size, index, frames, archive ba
 T7	tree	inode	I_SIZE	klock	tree: a file's bytes (size, index, frames, archive backing)
 T9	tree	side	*	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_CURSOR	klock	tree: volume records (side word, hash, eviction cursor)
+T9	tree	volf	VF_HAND	klock	tree: clean page clock record
 T9	tree	volf	VF_HASH	klock	tree: volume records (side word, hash, eviction cursor)
+T9	tree	volf	VF_PAGE	klock	tree: clean page clock leaf
 T9	tree	volf	VF_SIDE	klock	tree: volume records (side word, hash, eviction cursor)
 T10	tree	volf	M_DEV	klock	tree: the mount table
 T10	tree	volf	M_HOW	klock	tree: the mount table
