@@ -1,3 +1,44 @@
+diff --git a/kernel/block/block.lu b/kernel/block/block.lu
+--- a/kernel/block/block.lu
++++ b/kernel/block/block.lu
+@@ -181,6 +181,7 @@
+ use klock
+ use percpu
+ use sched
++use testwords
+ 
+ extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
+ extern "c" fn pax_tree_zero(dst: u64, n: u64)
+@@ -1789,6 +1790,7 @@
+     }
+     let drv = dw(disk, D_DRV)
+     let (h1, h2) = probe(disk)
++    testwords.ledger_gave_call()
+     klock.give_for_call()
+     scratch.put_word(scratch.OFFLOCK, 1)
+     // # Safety: boot/sched.S's conditional STI with IF set (kernel/sync's
+@@ -1810,7 +1812,9 @@
+     // touches no memory.
+     let _off = unsafe { pax_irq_save() }
+     scratch.put_word(scratch.OFFLOCK, 0)
++    let t0 = testwords.ledger_now()
+     klock.take_after_call()
++    testwords.ledger_retook(t0)
+     sched.ambient_resume()
+     pump(disk)
+     true
+@@ -1843,8 +1847,11 @@
+     if !klock.held_here() || klock.level() != 1 || percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
+         return false
+     }
++    testwords.ledger_gave_call()
+     klock.give_for_call()
++    let t0 = testwords.ledger_now()
+     klock.take_after_call()
++    testwords.ledger_retook(t0)
+     sched.ambient_resume()
+     true
+ }
 diff --git a/kernel/execctx/execctx.lu b/kernel/execctx/execctx.lu
 --- a/kernel/execctx/execctx.lu
 +++ b/kernel/execctx/execctx.lu
