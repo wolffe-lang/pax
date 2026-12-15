@@ -336,10 +336,11 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            byte and at the last byte of room; a ^C in the middle of a master's write); not timed.
               MM-SPIN-UNDER-KLOCK  (pax#850) the copy convoy: thread A maps and unmaps 32 MiB for 1.5 s (each call holding
                            its space's mm word off the kernel lock) while its sibling B copies to and from its own memory
-                           (clock_gettime, gettimeofday, a pipe's write and read, poll, ioctl(FIONREAD), a zero
-                           nanosleep); the mm class's contended takes between reads 11 and 12 (every mm take is made under
-                           the kernel lock, so each is a wait for a busy word with it held): red on any, and when not
-                           forced (A under 4 maps, a kind of copy never made, A and B never seen apart); not asked at 1.
+                           (clock_gettime, gettimeofday, a pipe's write and read, poll, a pty master's ioctl(FIONREAD),
+                           a zero nanosleep); the mm class's contended takes between reads 11 and 12 (every mm take is
+                           made under the kernel lock, so each is a wait for a busy word with it held): red on any, and
+                           when not forced (A under 4 maps, a kind of copy never made, A and B never seen apart); not
+                           asked at 1.
               SHOOT-EXPOSURE  (amendment 2, printed; also in the ledger kind) per window, the longest kernel lock hold
                            of a key other than the memory calls (sys:9, 10, 11, 12, 25, 26, 28), kmain's first and the
                            known hold, against the shootdown wait's 1 s bound: what an off-lock shootdown can wait for.
@@ -3033,11 +3034,11 @@ elif a.kind == 'memory':
 
     # pax#850 (MM-SPIN-UNDER-KLOCK): the copy convoy's window (reads 11 and 12): thread A's memory calls hold its space's
     # mm word off the kernel lock while the main thread B copies to and from its own memory (clock_gettime, gettimeofday,
-    # a pipe's write and read, poll, ioctl(FIONREAD), a zero nanosleep). Every mm take is made under the kernel lock, so
-    # the mm class's contended takes over the window (`lockall mm … contended`) are waits for a busy word with the
-    # kernel lock held. Red on any; red when the case was not forced (A mapped under 4 times, a kind of copy never made,
-    # A and B never seen on two processors); not asked at 1. The window's mm spin by class (`mmspin`) and, from the fix,
-    # the gate's waits off the lock (`mmgate waits`) are printed.
+    # a pipe's write and read, poll, a pty master's ioctl(FIONREAD), a zero nanosleep). Every mm take is made under the
+    # kernel lock, so the mm class's contended takes over the window (`lockall mm … contended`) are waits for a busy
+    # word with the kernel lock held. Red on any; red when the case was not forced (A mapped under 4 times, a kind of
+    # copy never made, A and B never seen on two processors); not asked at 1. The window's mm spin by class (`mmspin`)
+    # and, from the fix, the gate's waits off the lock (`mmgate waits`) are printed.
     row = 'MM-SPIN-UNDER-KLOCK'
     ccre = (r'^SMP-MEM copyconvoy maps (\d+) clock (\d+) tod (\d+) pipe (\d+) poll (\d+) ioctl (\d+) sleep (\d+) '
             r'a-cpu (\S+) (\S+) b-cpu (\S+) (\S+)$')
