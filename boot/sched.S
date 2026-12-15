@@ -127,7 +127,11 @@
                        alone in its 64-byte line: 192 bytes
      pax_klock         px166: the kernel lock's two words (kernel/klock):
                        its owner, a processor's index plus one, and its
-                       depth; alone in its 64-byte line
+                       depth; alone in its 64-byte line. pax#851: then the
+                       holder's ticket in that line, and the ticket
+                       dispenser and the turn in a second line of their
+                       own (the waiters spin on the turn, not on the line
+                       the holder writes its depth to): 128 bytes
      pax_sched_state   thirty-two 8-byte words (sixteen before px48's
                        console session words): the scheduler's scalars
                        (the run queue's ends, …; px161: the running
@@ -259,7 +263,7 @@ pax_sched_locks:
         .p2align 6
         .globl pax_klock
 pax_klock:
-        .zero 64
+        .zero 128
         .p2align 6
         .globl pax_sched_state
 pax_sched_state:
