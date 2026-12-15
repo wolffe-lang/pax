@@ -96,8 +96,8 @@
 #             zero run is said to end at the source's block boundary or not.
 #   C1, C2 and C5 as above, for each of the three boots; C2 also quotes
 #             `block: the cache is full of metadata …` when the cache filled.
-# The kernel lock's disk waits (px229, pax#849). Each a boot of its own on a disk behind QEMU's AHCI (`-device ahci`
-# and `ide-hd`, /dev/sda: the controller of the machine px227 measured), a 1 GiB volume holding /big
+# The kernel lock's disk waits (pax#849). Each a boot of its own on a disk behind QEMU's AHCI (`-device ahci`
+# and `ide-hd`, /dev/sda: the measured machine's controller), a 1 GiB volume holding /big
 # (tests/mpx6-ext2-cache.d/bigelf.py: a static ELF of 17,600,000 bytes whose code is exit_group(0), the rest one
 # file-backed PT_LOAD), running `churn klock /mnt/w.bin 32 2 /mnt/big 2`: two rounds of a 32 MiB file written in
 # 64 KiB writes, closed, unlinked; then /mnt/big exec'd twice; /proc/pax-cpus' `io` line read before, after the
@@ -146,7 +146,7 @@ ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2"
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2")
 COPY_ROWS = ("copy", "tar", "copy3")
-KLOCK_ROWS = ("klock3", "klock2")  # px229 (pax#849): the kernel lock's disk waits
+KLOCK_ROWS = ("klock3", "klock2")  # pax#849: the kernel lock's disk waits
 KLOCK_DISK = 1 << 30
 KLOCK_MIB, KLOCK_ROUNDS, KLOCK_EXECS = 32, 2, 2
 KLOCK_HOLD = 16  # EXEC-HOLD-BLOCKS: the most image spans one hold may copy
@@ -371,7 +371,7 @@ class Suite:
             sys.exit(1)
 
     def build_klock(self):
-        """C0-klock (px229): /big made by bigelf.py, the ext3 and ext2 disks holding it, clean, /big on each as made."""
+        """C0-klock (pax#849): /big made by bigelf.py, the ext3 and ext2 disks holding it, clean, /big on each as made."""
         why = []
         seed = self.out / "klock-seed"
         seed.mkdir()
@@ -412,7 +412,7 @@ class Suite:
     def boot(self, row, run_line, disk=None, fstype="ext2", extra=(), ahci=False, opts="defaults"):
         work = self.out / f"{self.tier}-{self.fw}-{row}"
         work.mkdir()
-        dev = "sda" if ahci else "vda"  # px229: an AHCI disk is sd<letter>, as SATA's are
+        dev = "sda" if ahci else "vda"  # pax#849: an AHCI disk is sd<letter>, as SATA's are
         (work / "fstab").write_text(f"/dev/{dev} /mnt {fstype} {opts} 0 0\n")
         (work / "pax-run").write_text(run_line + "\n")
         archive = work / "initramfs.cpio"
@@ -516,7 +516,7 @@ class Suite:
         self.fsck(row, disk)
 
     def klock(self, row):
-        """px229 (pax#849): the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec."""
+        """pax#849: the klock boots: IO-UNDER-KLOCK over the writes, EXEC-HOLD-BLOCKS for each exec."""
         fs = "ext3" if row == "klock3" else "ext2"
         opts = "defaults"
         line = f"/bin/churn klock /mnt/w.bin {KLOCK_MIB} {KLOCK_ROUNDS} /mnt/big {KLOCK_EXECS}"

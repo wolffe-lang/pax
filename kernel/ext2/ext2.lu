@@ -528,7 +528,7 @@ fn get(v: u64, blk: u64) -> u64 {
     a
 }
 
-/// px229 (pax#849): `get` of a file's data block (kernel/block's
+/// pax#849: `get` of a file's data block (kernel/block's
 /// `data_block`: its read counted as data).
 fn dget(v: u64, blk: u64) -> u64 {
     if blk >= vw(v, V_BLOCKS) && blk != 0 {
@@ -567,7 +567,7 @@ fn ddirty(v: u64, blk: u64, a: u64) -> u64 {
     if !landed(v, blk, a) {
         return neg(EIO)
     }
-    let r = block.dirty_data(vw(v, V_DEV), blk, bs(v)) // px229: counted as data
+    let r = block.dirty_data(vw(v, V_DEV), blk, bs(v)) // pax#849: counted as data
     if r != 0 {
         corrupt(v, "an I/O error writing block", blk)
     }
