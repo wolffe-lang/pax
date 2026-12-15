@@ -1,5 +1,22 @@
 # SOURCES — what each change was written from
 
+## Demand paging for volume executables (#849)
+
+- Read PAX at `e6015abb`: `kernel/tree`, `kernel/files`, `kernel/vm`,
+  `kernel/uaccess`, `kernel/paging`, `kernel/process`, `kernel/elf`,
+  `kernel/execctx`, `kernel/user`, `kernel/sched`, `kernel/interrupts`,
+  `kernel/frames`, `kernel/block`, `kernel/ext2`, `kernel/volume` and
+  `kernel/procfs` for existing file, mapping, fault and I/O contracts.
+  The cache uses PAX's own sparse page index and private file mappings.
+- Read the issue's observations, PAX's prior I/O design, `user/elf/churn.c`,
+  `tests/mpx6-ext2-cache.d` and the SMP and CPU checks at the same base for
+  the workload, counters, boot fixtures and lock checks.
+- From knowledge of System V gABI ELF program loading and Linux man-pages
+  6.x `execve(2)`, `open(2)`, `mmap(2)`, `mprotect(2)`, `fork(2)` and
+  `truncate(2)`: segment boundaries, private copies, shared writes, busy
+  executables and the probe's calls. No other kernel's or libc's source
+  was read or copied.
+
 ## Observational image ownership (2026-11-29)
 
 - PAX's own `tools/distribution-root`, `tools/mkdistribution`, installation
