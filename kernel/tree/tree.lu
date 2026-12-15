@@ -127,6 +127,7 @@ use panic
 use sched
 use timer
 use volume
+use block
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -985,15 +986,47 @@ fn from_user(pml4: u64, dst: u64, src: u64, n: u64) {
     sched.mm_give(w, saved)
 }
 
+/// px229 (pax#849): the most a P1 read waits for (its first P1_READ bytes;
+/// a longer read's rest is read as before), and how far past it the disk
+/// reads ahead.
+const P1_READ: u64 = 262144
+const READ_AHEAD: u64 = 131072
+
+/// px229 (pax#849): bytes [off, off + need) of file `i` made ready to be
+/// read without a disk wait under the kernel lock, and `ahead` bytes past
+/// them queued too (kernel/ext2's `rprefetch`): (how many blocks under the
+/// first range are not ready yet, the disk to wait for: kernel/block's
+/// `gap`). (0, 0) for a file of the memory's.
+pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
+    if !on_volume(i) {
+        return (0, 0)
+    }
+    let v = vol(i)
+    let pend = volume.rprefetch(v, vino(i), off, need, ahead)
+    let disk = block.disk_of(volume.dev_of(v))
+    block.pump(disk)
+    (pend, disk)
+}
+
 /// Read up to `n` bytes of file `i` from `off` into the user buffer
 /// `buf`, which the caller has checked writable for the bytes there
-/// are: the count (0 at or past the end).
+/// are: the count (0 at or past the end). px229 (pax#849): a volume's file
+/// read at a call's start (P1, kernel/block's `p1`) first has its bytes'
+/// blocks queued for the disk when the cache lacks them, and answers
+/// kernel/block's AGAIN: the call waits off the kernel lock and runs again.
 pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     let size = bytes(i)
     if off >= size || n == 0 {
         return 0
     }
     let k = if n < size - off { n } else { size - off }
+    if on_volume(i) && block.p1() {
+        let need = if k < P1_READ { k } else { P1_READ }
+        let (pend, disk) = prefetch(i, off, need, READ_AHEAD)
+        if pend != 0 {
+            return block.again(disk)
+        }
+    }
     var done: u64 = 0
     while done < k {
         let (src, c) = span(i, off + done, k - done)
@@ -2184,6 +2217,21 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
         return neg(EFBIG)
     }
     let k = if n < max - off { n } else { max - off }
+    // px229 (pax#849): at a write's start (P1), the cache's room for its
+    // blocks (and a margin for the metadata it changes) made by writing dirty
+    // file data off the kernel lock, never by the clock hand writing it under
+    // the lock in the middle of this write: when the room is short, or the
+    // flusher is draining, dirty data is queued and the call waits and runs
+    // again (kernel/block's `room`, `make_room`, AGAIN).
+    if block.p1() {
+        var need = k / volume.block_size(v) + 2 + P1_MARGIN
+        if need > block.NB / 4 {
+            need = block.NB / 4 // a longer write's rest finds its room as before
+        }
+        if block.frozen() || (!block.room(need) && block.make_room(need + P1_BATCH)) {
+            return block.again(block.disk_of(volume.dev_of(v)))
+        }
+    }
     var done: u64 = 0
     while done < k {
         // A device error in an earlier span fails a journalled volume: write
@@ -2225,6 +2273,12 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     touch_change(i)
     done
 }
+
+/// px229: the buffers a P1 write keeps free beyond its own blocks (the
+/// metadata it changes), and how many more `make_room` queues at once so the
+/// next writes find room without waiting.
+const P1_MARGIN: u64 = 16
+const P1_BATCH: u64 = 128
 
 /// `ftruncate` on a volume.
 fn vtruncate(i: u64, size: u64) -> u64 {
