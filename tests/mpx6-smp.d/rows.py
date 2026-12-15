@@ -193,7 +193,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            test kernel's line for each (`testwords: wake tid T timed W gap-sum S gap-max M gaps …`): a
                            gap is the dispatches anywhere between a timed wake and the woken thread's own run. Green:
                            every gap 0 or 1 in both phases (a woken thread taken by the next dispatch), at least 20 and
-                           10 timed wakes seen; the tail puts about N dispatches ahead of it (the queued spinners).
+                           10 timed wakes seen; the tail puts about N dispatches ahead of it (the queued spinners). The
+                           line's tail part (`tail L kernel K norate R short W burst X starved Y burst-us MIN-MAX`): the
+                           timed wakes that joined the tail and each reason kernel/sched's `tail_why` named (a wake under
+                           every one that held), printed, never judged; when it is there, timed = urgent + tail or red.
               URGENT-RESCHED  2N spinners; a pty's reader woken by 40 bytes from a writer that never blocks (`SMP-WAKE
                            phase pty tid T rounds 40 read R done yes`), every processor busy. Green: at least 20 urgent
                            wakes of the reader, as many RESCHEDs sent for it to busy processors (exactly one each), none
@@ -1959,11 +1962,14 @@ elif a.kind == 'wake':
     # row counts events (ticks crossed, dispatches, RESCHEDs), never time, so each is held under TCG as under KVM
     WAKE = re.compile(r'^testwords: wake tid (\d+) timed (\d+) gap-sum (\d+) gap-max (\d+) gaps 0:(\d+) 1:(\d+) 2:(\d+) '
                       r'3-7:(\d+) 8-15:(\d+) 16\+:(\d+) urgent (\d+) resched-busy (\d+) resched-idle (\d+) '
-                      r'dispatches (\d+)$', re.M)
+                      r'dispatches (\d+)(?: tail (\d+) kernel (\d+) norate (\d+) short (\d+) burst (\d+) starved (\d+) '
+                      r'burst-us (\d+)-(\d+))?$', re.M)
     wk = {}
     for m in WAKE.finditer(text):
-        v = [int(x) for x in m.groups()]
-        wk[v[0]] = dict(timed=v[1], sum=v[2], max=v[3], gaps=v[4:10], urgent=v[10], busy=v[11], idle=v[12], disp=v[13])
+        v = [int(x) if x is not None else None for x in m.groups()]
+        wk[v[0]] = dict(timed=v[1], sum=v[2], max=v[3], gaps=v[4:10], urgent=v[10], busy=v[11], idle=v[12], disp=v[13],
+                        tail=None if v[14] is None else dict(n=v[14], kernel=v[15], norate=v[16], short=v[17],
+                                                             burst=v[18], starved=v[19], us=(v[20], v[21])))
     done = 'SMP-WAKE done' in text
     bad = bad_lines()
     common = ([] if done else ['no `SMP-WAKE done`']) + ([f'the kernel said: {bad[:3]}'] if bad else [])
@@ -1975,6 +1981,15 @@ elif a.kind == 'wake':
     def gaps(c):
         g = c['gaps']
         return f'0:{g[0]} 1:{g[1]} 2:{g[2]} 3-7:{g[3]} 8-15:{g[4]} 16+:{g[5]}'
+
+    def tail(c):
+        # pax#852: the timed wakes that joined the tail and why (kernel/sched's `tail_why`), printed, never judged
+        tl = c['tail']
+        if tl is None:
+            return ''
+        us = f' (runs {tl["us"][0]}-{tl["us"][1]} us)' if tl['burst'] else ''
+        return (f'; tail {tl["n"]}: kernel thread {tl["kernel"]}, no TSC rate {tl["norate"]}, short wait {tl["short"]}, '
+                f'burst {tl["burst"]}{us}, starved {tl["starved"]}')
 
     # SLEEP-TICKS
     why = list(common)
@@ -2018,7 +2033,10 @@ elif a.kind == 'wake':
             continue
         runs = sum(c['gaps'])
         info.append(f'{name}: {c["timed"]} timed wakes, {runs} runs after one; dispatches before the run: most '
-                    f'{c["max"]}, mean {c["sum"] / runs if runs else 0:.1f}, {gaps(c)}; urgent {c["urgent"]}')
+                    f'{c["max"]}, mean {c["sum"] / runs if runs else 0:.1f}, {gaps(c)}; urgent {c["urgent"]}{tail(c)}')
+        if c['tail'] is not None and c['timed'] != c['urgent'] + c['tail']['n']:
+            why.append(f'{name}: {c["timed"]} timed wakes, {c["urgent"]} urgent and {c["tail"]["n"]} at the tail: the '
+                       f'test kernel\'s counts disagree')
         if c['timed'] < least or runs < least:
             why.append(f'{name}: {c["timed"]} timed wakes and {runs} runs after one, want at least {least}')
         if c['max'] > 1:
