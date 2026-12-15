@@ -13,7 +13,7 @@
 //! start, and a stopped call's continuation runs its system call again
 //! (kernel/user's `serve`).
 //!
-//! The words, by index (8 bytes each; 70 of 128 used):
+//! The words, by index (8 bytes each; 80 of 128 used):
 //!
 //!     0 FDL_AREA, 1 FDL_FD, 2 FDL_LAST   kernel/files: the fd/ entry the
 //!                                        last walk followed
@@ -42,6 +42,12 @@
 //!                  start, and the disk it queued requests on (kernel/user's
 //!                  `serve` runs it again after kernel/block's `gap`)
 //!    69 KGIVES     pax#849: kernel/klock's gives for a call, counted
+//!    70 IO_SY      pax#849: a P1 call's own words across its runs (4:
+//!                  kernel/tree's sync), 0 at each call's start
+//!    74 IO_P2      pax#849: the disks a call appended write-through writes
+//!                  to, one bit a disk (kernel/user's `serve` waits at its end)
+//!    75 IO_RAW     pax#849: a raw read's or write's request in the chain (5:
+//!                  kernel/block's `raw_*`, through this processor's bounce)
 //!
 //! CPUS repeats kernel/smp's MAX (a module `const` cannot be initialised
 //! from another module's, wolf-lang#653); FS-CENSUS
@@ -117,6 +123,19 @@ pub const IO_WAIT: u64 = 68
 /// `give_for_call`) since the boot: a call that reads it unchanged has held
 /// the lock throughout (kernel/elf's exec hold count).
 pub const KGIVES: u64 = 69
+/// pax#849: a call that may wait at its start keeps its own state across
+/// its runs here (four words: kernel/tree's sync of the volumes, through
+/// kernel/block's `p1_word`); kernel/user's `serve` zeroes them as a call
+/// begins.
+pub const IO_SY: u64 = 70
+/// pax#849: the disks (one bit each, the disk's number) this call appended
+/// write-through writes to: kernel/user's `serve` waits for them before the
+/// call returns (P2).
+pub const IO_P2: u64 = 74
+/// pax#849: this processor's raw request in a disk's chain (five words:
+/// kernel/block's `raw_start` and `raw_done`), its data in the processor's
+/// bounce pages.
+pub const IO_RAW: u64 = 75
 
 /// This processor's share of `pax_scratch`.
 fn mine() -> u64 {
