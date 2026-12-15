@@ -1086,7 +1086,7 @@ pub fn prefetch(i: u64, off: u64, need: u64, ahead: u64) -> (u64, u64) {
 /// Stop at the same limits as `span`; it can use block buffers directly
 /// if the page cache runs short. A hole or a warm run needs no wait.
 pub fn prime_read(i: u64, off: u64, n: u64) -> u64 {
-    if n <= P1_READ || !on_volume(i) || ig(i, I_REFS) == 0 || !is_regular(i) {
+    if n <= 8 * 1024 * 1024 || !on_volume(i) || ig(i, I_REFS) == 0 || !is_regular(i) {
         return 0
     }
     let end = off + n
