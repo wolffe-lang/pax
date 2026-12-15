@@ -1,5 +1,15 @@
 # SOURCES — what each change was written from
 
+## Large reads from a volume (#849)
+
+- Read PAX at `87c606ff`: `kernel/tree`, `kernel/block`, `kernel/files`,
+  `kernel/user`, `kernel/ext2`, `kernel/uaccess` and the existing cache
+  probes, to reuse their page cache, prefetch queue and restart rules.
+- The read probe uses the author's knowledge of POSIX.1-2024 `read`,
+  `pread` and `lseek`, and the Adler-32 checksum in RFC 1950, checked
+  against Python's `zlib.adler32`. No other kernel or library source
+  was consulted.
+
 ## Demand paging for volume executables (#849)
 
 - Read PAX at `e6015abb`: `kernel/tree`, `kernel/files`, `kernel/vm`,
