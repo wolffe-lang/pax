@@ -98,10 +98,10 @@
 //! volume instead (kernel/ext2, on a disk of kernel/block's): the tree's
 //! operations are one interface over both. Such a record keeps only what
 //! is the memory's — its holders, a directory's parent record (held),
-//! a running count, a FIFO's words, the frames a mapping of it has filled
-//! (px62's page cache, reused: `page`) — and its mode and link count
-//! mirrored; its size, times, owner, blocks, bytes and directory entries
-//! are the volume's, asked for every time. A side table beside the
+//! a running count, a FIFO's words and the file's page cache. A mapping
+//! and a read share the same sparse index; a write updates resident pages
+//! as it submits bytes through the block cache. The volume owns the size,
+//! times, owner, blocks and directory entries. A side table beside the
 //! inode table says which records are a volume's (the ext2 number, the
 //! volume) and chains them in a hash by number, so an inode in use has
 //! one record. A record nobody holds is kept while there are fewer than
@@ -187,6 +187,7 @@ const I_CTIME: u64 = 6
 const I_ROOT: u64 = 7 // the index's root frame (depth 0: the data frame); 0 none
 const I_DEPTH: u64 = 8
 const I_BLOCKS: u64 = 9 // data frames held
+const I_WRMAP: u64 = 10 // a volume file (never archive-backed): shared mappings that can write
 const I_BACK: u64 = 10 // the archive's bytes (a kernel address); 0 none
 const I_BACKLEN: u64 = 11 // how many of them the file still reads
 const I_PARENT: u64 = 12 // a directory's parent; px34: a socket's record (kernel/unix), + 1, while it lives
@@ -622,6 +623,26 @@ pub fn run_release(i: u64) {
     if is_regular(i) && ig(i, I_RUNNING) > 0 {
         ip(i, I_RUNNING, ig(i, I_RUNNING) - 1)
     }
+}
+
+/// A shared mapping from a writable descriptor can outlive the open
+/// file. Count even read-only protections that mprotect may upgrade.
+pub fn map_hold(i: u64, writer: bool) {
+    hold(i)
+    if writer && on_volume(i) {
+        ip(i, I_WRMAP, ig(i, I_WRMAP) + 1)
+    }
+}
+
+pub fn map_release(i: u64, writer: bool) {
+    if writer && on_volume(i) {
+        ip(i, I_WRMAP, ig(i, I_WRMAP) - 1)
+    }
+    release(i)
+}
+
+pub fn mapped_writer(i: u64) -> bool {
+    on_volume(i) && ig(i, I_WRMAP) != 0
 }
 
 /// A file's 512-byte blocks: eight for every page that holds bytes, a
