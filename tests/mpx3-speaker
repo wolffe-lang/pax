@@ -3,9 +3,9 @@
 # console, runs /bin/play (user/play, wolf), which reads a note file and
 # sounds it through Linux's console ioctl KIOCSOUND; the kernel drives
 # the 8254's channel 2 and port 0x61 (kernel/speaker). QEMU's speaker
-# goes to its `wav` audio backend (`-audiodev wav,id=snd0,path=…
-# -machine pcspk-audiodev=snd0`), and tools/wav-notes measures what it
-# wrote.
+# goes to its `wav` audio backend (`-audiodev wav,id=snd0,path=…,
+# timer-period=1000 -machine pcspk-audiodev=snd0`: QEMU's audio timer
+# at 1 ms, K6), and tools/wav-notes measures what it wrote.
 #
 #   tests/mpx3-speaker [--images DIR | --no-boot] [--pelt DIR] [--play DIR]
 #                      [--beep DIR]
@@ -94,10 +94,17 @@
 #      the file's schedule (the first note's onset plus the lengths
 #      before it, at the PIT's 10 ms tick); the kernel holds tones for
 #      the files' sounding time (each note's length less its gap) within
-#      2% (each hold is quantised to the 10 ms tick; measured +1.1%);
-#      and the capture sounds it within 5% (QEMU 11.1's `wav` backend
-#      renders about 3% less than the guest's ticks count, measured
-#      under TCG on kasumi and under KVM on hasu alike).
+#      2% (each hold is quantised to the 10 ms tick; measured -0.04%,
+#      70230 ms against 70258, since pax#852 runs the woken player at
+#      once; +1.0% before, 41 of the 314 notes held a tick long); and
+#      the capture sounds it within 5%. The capture loses a part of
+#      every tone to QEMU's audio timer, about one of its periods
+#      (`timer-period`, 10 ms unless set): each captured tone is its
+#      hold less that, the rate kept (a fit over the tones: slope 1.00,
+#      -10 to -12 ms), 2.7% to 4.7% of the files under KVM at 10 ms.
+#      The suite sets 1 ms, where the loss is about 2 ms a tone: under
+#      KVM -0.1% before pax#852 and -1.2% after (its tone edges fall at
+#      the tick, a little more of a period lost each).
 #   K7 beep (beep; px21a): Ubuntu's beep, unmodified source, opens
 #      `/dev/tty0` and then `/dev/console` write-only and asks
 #      KIOCSOUND: the kernel's timeline holds exactly two tones, counts
@@ -393,7 +400,7 @@ for leg in $legs; do
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 240 \
                 --elf "$elf" --marker 'halt' --type "$keys" --prompt "$PROMPT" --keyboard serial \
                 --cmd "x /8gx 0x$state_at" --cmd "x /1024gx 0x$ring_at" \
-                --qemu -audiodev --qemu "wav,id=snd0,path=$wav" --qemu -machine --qemu pcspk-audiodev=snd0 \
+                --qemu -audiodev --qemu "wav,id=snd0,path=$wav,timer-period=1000" --qemu -machine --qemu pcspk-audiodev=snd0 \
                 "$iso" >"$log.verdict" 2>&1 || hrc=$?
             # The kernel's timeline: kernel/speaker's ring, read from the halted machine.
             timeline=$log.timeline
