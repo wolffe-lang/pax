@@ -25,8 +25,8 @@
 //! **Fairness** (pax#851). Until pax#851 every waiter spun on OWNER and
 //! tried its exchange whenever OWNER read 0 (test-and-test-and-set), so
 //! whichever exchange landed first won, and one entry could lose any
-//! number of races in a row: px227 measured whole-machine stalls on the
-//! 860 behind exactly that. Now an entry draws a ticket (NEXT, a fetch-
+//! number of races in a row: a 16-processor desktop machine stalled
+//! whole behind exactly that. Now an entry draws a ticket (NEXT, a fetch-
 //! and-add) and claims only on its turn (SERVING equal to its ticket), so
 //! the lock passes in the order the tickets were drawn. A release moves
 //! the turn past the holder's ticket (TICKET, kept by the holder) and
