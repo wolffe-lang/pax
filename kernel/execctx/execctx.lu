@@ -78,6 +78,8 @@ pub const COMM_LEN: u64 = 53
 pub const KERNEL_ROOT: u64 = 54
 pub const ARG_START: u64 = 55 // where the new program's strings begin: STR_AT, or before it once a `#!` line is read
 
+pub const DEMAND: u64 = 56 // checked volume image: complete file pages go into VM records
+
 fn base() -> u64 {
     let c = percpu.index()
     if c >= CPUS {
