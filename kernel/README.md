@@ -1713,7 +1713,11 @@ tick after the next one, so a 1 ms sleep took two tick boundaries (19 ms) even o
   and its run before it in three new slot words). A thread that computes 1 ms or more between waits keeps the tail.
   One that computes less gets at most one urgent timed wake per tick, so at most a tenth of a processor. The existing
   bound still covers urgency as a whole: once a non-urgent thread has waited a quantum with none of its kind run,
-  every urgent wake joins the tail. Kernel threads keep the tail.
+  and an urgent thread has run in that wait, every urgent wake joins the tail. Kernel threads keep the tail.
+- The bound counts a wait only when an urgent thread was switched in during it (`starved`, `S_URGENT_RAN`). CPU 0's
+  tick, which wakes the sleepers, could find a quantum gone with nothing run at all, when the host had not run the
+  machine and the clock's ticks came at once; a timed wake then kept the tail. Under TCG at 16 processors that was
+  14 of the 16 timed wakes that kept the tail in the wake kind's counts.
 - An urgent wake that finds no idle processor interrupts exactly one busy processor (`share`'s `ask_busy`): among the
   processors that may take the thread and run one that is not urgent, the one whose thread has run longest. Its
   `kick` takes the urgent thread and sends the interrupted one to the tail, as its tick would. `S_ASKED` allows one
@@ -1724,9 +1728,9 @@ tick after the next one, so a 1 ms sleep took two tick boundaries (19 ms) even o
 | `timer/` | `after_ns`; `tick` keeps the clock's reading at CPU 0's tick (`last_ns`) |
 | `user/` | `sleep_until`: a relative sleep through `after_ns`, an absolute one to the first tick whose reading reaches it |
 | `ready/`, `futex/`, `socket/`, `console/` | poll's and epoll_wait's timeouts, FUTEX_WAIT's (FUTEX_WAIT_BITSET's against the clock), a datagram receive's and VTIME's first wait, through `after_ns` |
-| `sched/` | `wake_timed`, `interactive`, `note_wait` (slot words `W_WAITED`, `W_CPUAT`, `W_BURST`; eight a slot); `ask_busy` and `S_ASKED`; `wake_sleepers` and `futex_wake` wake through `wake_timed` |
+| `sched/` | `wake_timed`, `interactive`, `note_wait` (slot words `W_WAITED`, `W_CPUAT`, `W_BURST`; eight a slot); `ask_busy` and `S_ASKED`; `starved`'s `S_URGENT_RAN`; `wake_sleepers` and `futex_wake` wake through `wake_timed`; `tail_why` for the test build |
 | `../boot/sched.S` | `pax_slot_words`: eight words a slot |
-| `testwords/` | `dispatched`, `timed_woke`, `urgent_woke`, `resched_sent`: no-ops as shipped, counted by the test build |
+| `testwords/` | `dispatched`, `timed_woke`, `urgent_woke`, `resched_sent`, `timed_tail`: no-ops as shipped, counted by the test build |
 
 tests/mpx6-smp's wake kind (the test build at 4 and 16 processors) counts events rather than measuring time.
 SLEEP-TICKS checks that a 1 ms sleep started just after a tick crosses one tick boundary. WAKE-DISPATCHES runs 2N
