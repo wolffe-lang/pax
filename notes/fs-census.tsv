@@ -101,8 +101,10 @@ B12	block	device	D_AIOBUSY	klock	block: a disk's request off the kernel lock (pa
 B12	block	device	D_AIODEV	klock	block: a disk's request off the kernel lock (pax#849)
 B12	block	device	D_AIOOP	klock	block: a disk's request off the kernel lock (pax#849)
 B12	block	state	S_AIOQ	klock	block: a disk's request off the kernel lock (pax#849)
-B12	block	state	S_FREEZE	klock	block: a disk's request off the kernel lock (pax#849)
 B13	scratch	cpu	IO_P1	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
+B13	scratch	cpu	IO_P2	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
+B13	scratch	cpu	IO_RAW	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
+B13	scratch	cpu	IO_SY	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_WAIT	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	OFFLOCK	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 C1	console	extern	pax_con_state	klock	console: the tty records' roots
@@ -202,6 +204,9 @@ D4	ahci	var	ndisk	klock	ahci: the controllers and disks
 D4	ahci	var	root	klock	ahci: the controllers and disks
 D5	usb_storage	extern	pax_xhci_bot_reset	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	extern	pax_xhci_bulk	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_bulk_poll	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_bulk_probe	klock	usb_storage: the table and xHCI's hooks
+D5	usb_storage	extern	pax_xhci_bulk_start	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	extern	pax_xhci_clear_halt	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	extern	pax_xhci_dma_page	klock	usb_storage: the table and xHCI's hooks
 D5	usb_storage	extern	pax_xhci_put_path	klock	usb_storage: the table and xHCI's hooks
@@ -244,7 +249,11 @@ E2	ext2	volume	V_STATE	klock	ext2: a volume's geometry, features and mount facts
 E2	ext2	volume	V_USED	klock	ext2: a volume's geometry, features and mount facts
 E3	ext2	volume	V_CURSOR	klock	ext2: a volume's allocation state and held frees
 E3	ext2	volume	V_GEN	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_HCOUNT	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_HCOUNT0	klock	ext2: a volume's allocation state and held frees
 E3	ext2	volume	V_HELD	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_HTICKET	klock	ext2: a volume's allocation state and held frees
+E3	ext2	volume	V_HTICKET0	klock	ext2: a volume's allocation state and held frees
 E3	ext2	volume	V_NOSPACE	klock	ext2: a volume's allocation state and held frees
 E4	ext2	volume	V_BALLOC	klock	ext2: a volume's books and said lines
 E4	ext2	volume	V_BFREE	klock	ext2: a volume's books and said lines
@@ -343,8 +352,10 @@ J4	journal	record	J_NLIST	klock	journal: the running transaction
 J4	journal	record	J_NREV	klock	journal: the running transaction
 J4	journal	record	J_NSET	klock	journal: the running transaction
 J4	journal	record	J_RUN	klock	journal: the running transaction
+J5	journal	record	J_FR_CBM	klock	journal: the group snapshots (guard)
 J5	journal	record	J_FR_CGROUPS	klock	journal: the group snapshots (guard)
 J5	journal	record	J_FR_COPIES	klock	journal: the group snapshots (guard)
+J5	journal	record	J_FR_CPEND	klock	journal: the group snapshots (guard)
 J6	journal	record	J_FR_ESC	klock	journal: the scratch and escape frames
 J6	journal	record	J_FR_SCR	klock	journal: the scratch and escape frames
 J7	journal	record	J_CKPTS	klock	journal: the books and the replay's
@@ -397,6 +408,14 @@ J8	journal	record	J_XR	klock	journal: bounded admission (W1)
 J8	journal	record	J_XRUSED	klock	journal: bounded admission (W1)
 J8	journal	record	J_XSTATE	klock	journal: bounded admission (W1)
 J8	journal	record	J_XTOK	klock	journal: bounded admission (W1)
+J9	journal	record	J_CCKPT	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_CN	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_CNOW	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_CNREV	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_CSEQ	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_CSTATE	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_CTICKET	klock	journal: the committing transaction beside the running one (pax#849)
+J9	journal	record	J_FR_CLIST	klock	journal: the committing transaction beside the running one (pax#849)
 P1	scratch	extern	pax_scratch	cpu	scratch: each processor's share of the file system's call-scoped words
 T1	tree	state	S_BASE	klock	tree: the cap and the books
 T1	tree	state	S_BASE_ITABLE	klock	tree: the cap and the books
