@@ -85,6 +85,18 @@ empty span, `copy_exec`'s check) and the documents below.
 | QEMU's documented `blkdebug` rules and `virtio_blk` trace events, QMP `human-monitor-command` | as on the test hosts | knowledge: a read error on one sector, every failed request, the vCPU's registers |
 | e2fsprogs' `mke2fs -d`, `debugfs` `sif`, `stat`, `dumpe2fs -h` (the pinned container's) | 1.47.0 | run, never read: the fixture and its damaged block pointers |
 
+## Futex waiter lookup
+
+- PAX at `7dc781f00`: read `kernel/futex`, `kernel/sched`, `kernel/user`,
+  `kernel/procfs` and `boot/sched.S` for the keys, scheduler slots, wait
+  lifecycle, thread storage and the test kernel's counter read. The lists
+  use ordinary FIFO links; no other operating system's source was read.
+- Read this project's `user/elf/slotprobe.c`, `user/elf/threads.c`,
+  `tests/mpx5-slots` and `tests/mpx6-smp` for raw thread creation,
+  wait and wake, signals and the isolated guest probes. Used the existing
+  Linux x86-64 syscall interfaces and flags those probes use. No C
+  library, threading library, firmware or emulator source was consulted.
+
 ## Writes through a shared mapping at the flusher's next turn (pax#912)
 
 - Read PAX's own `kernel/fstab/fstab.lu` (`pax_flushd`), `kernel/tree/tree.lu` (`shared_write`, `writeback`,
