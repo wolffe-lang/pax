@@ -4,7 +4,8 @@ GitHub moved `ubuntu-latest` from Ubuntu 24.04 to 26.04 underneath the
 workflow in November 2026: glibc 2.39 became 2.43, gcc 13.3 became 15.2 and
 apt's QEMU 8.2.2 became 10.2.1, job by job as runners were handed out. A
 pelt linked against glibc 2.43 asks PAX for TCGETS2, which PAX refuses until
-#448, and never prints its prompt. Linux jobs use Ubuntu 24.04, including three on the larger runner.
+#448, and never prints its prompt. Linux jobs use Ubuntu 24.04, including the
+planner and three long suites on the larger runner.
 A newer image is a change to PINNED and the workflow together, made on
 purpose and measured, never one the label makes for us.
 
@@ -34,7 +35,7 @@ LARGER = 'pax-runner'
 # The jobs that name another label, and why. macos-run boots the
 # linux-built ISO with Homebrew's QEMU, which moves with Homebrew whatever
 # the image; pinning its image is a change of its own.
-PINNED = {'macos-run': 'macos-latest',
+PINNED = {'macos-run': 'macos-latest', 'plan': LARGER,
           'mpx6-install': LARGER, 'mpx5-yew': LARGER, 'mpx5-screen': LARGER}
 # What a label's runner must report: os-release ID and VERSION_ID, and the
 # hosted image's $ImageOS.
@@ -106,12 +107,13 @@ def selftest():
             '  newer:\n    runs-on: ubuntu-26.04  \n'
             '  called:\n    uses: ./.github/workflows/other.yml\n'
             '  macos-run:\n    runs-on: macos-latest\n'
+            '  plan:\n    runs-on: ubuntu-24.04\n'
             '  mpx6-install:\n    runs-on: pax-runner\n'
             '  mpx5-yew:\n    runs-on: pax-runner\n'
             '  mpx5-screen:\n    runs-on: ubuntu-24.04\n'
             '  unrelated:\n    runs-on: pax-runner\n')
     want = {'pinned': True, 'moving': False, 'newer': False, 'called': False, 'macos-run': True,
-            'mpx6-install': True, 'mpx5-yew': True, 'mpx5-screen': False, 'unrelated': False}
+            'plan': False, 'mpx6-install': True, 'mpx5-yew': True, 'mpx5-screen': False, 'unrelated': False}
     got = {line.split()[1][len('runner/'):]: ok for ok, line in check_jobs(flow)}
     cases = [('jobs', got == want, '%s' % got)]
     cases.append(('workflows', check_workflows(['ci.yml'])[0] and
@@ -149,7 +151,7 @@ def main(argv):
     if not rest:
         rows.append(check_workflows(p.name for p in WORKFLOWS.iterdir()))
     if runner:
-        rows.append(check_image(LINUX, '/etc/os-release', os.environ.get('ImageOS'),
+        rows.append(check_image(PINNED['plan'], '/etc/os-release', os.environ.get('ImageOS'),
                                 os.environ.get('ImageVersion')))
     for _, line in rows:
         print(line)

@@ -147,7 +147,7 @@ jobs:
   # decided once and printed path by path, so a run's log says why it
   # has the jobs it has. The planner's own proof runs first.
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: pax-runner
     timeout-minutes: 15
     # A push's plan reads its head's check runs (tools/ci-covered).
     permissions:
@@ -167,8 +167,8 @@ jobs:
 
       # pax#474: `ubuntu-latest` moved to Ubuntu 26.04 under the workflow
       # (glibc 2.43, gcc 15, QEMU 10.2), job by job. Keep Ubuntu 24.04
-      # on both labels. This verifies the standard image; the three jobs
-      # on the larger runner check their own image before doing any work.
+      # on both labels. Verify the actual larger-runner image here and
+      # in the three long jobs before doing any work.
       - name: every job's runner is the pinned image (tests/ci-runners.py)
         run: |
           python3 -I tests/ci-runners.py --selftest
