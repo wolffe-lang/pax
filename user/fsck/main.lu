@@ -20,6 +20,10 @@
 //! claims, the planned repairs and one group's table while it is read.
 //! A 1 TB root (244,173,745 blocks, 7,452 groups of 8,192 inodes) with
 //! 100 such groups needs about 32 MiB; 16 TiB less a block about 523 MiB.
+//! A replay adds its plan (journal.lu): with J journal blocks, N indirect
+//! or tree blocks and K the block size, at most 32 J + 16 (N + 1) + 4 K,
+//! held through the passes, which read the volume through it. The
+//! superblock and descriptors are read once and refreshed in place.
 use diskio
 
 extern "c" fn px72_path_byte(index: int, value: int)
@@ -41,7 +45,7 @@ struct Volume {
     gdtblocks: int, reserve: int, tables: int,
     used: List[byte], state: List[byte], slot: List[int],
     dirs: List[Dir], dups: List[Claim], patches: List[Patch], sectors: int, leaves: int,
-    problems: int, fixed: int, left: int, soft: int, epoch: int,
+    problems: int, fixed: int, left: int, soft: int, epoch: int, plan: Plan,
 }
 
 // An inode's state byte: its directory-entry type (dtype, 0 when the
@@ -97,7 +101,7 @@ fn patch(mut v: Volume, at: int, bytes: List[byte]) {
 }
 fn read_at(v: Volume, at: int, n: int) -> List[byte] ! {io} {
     if at < 0 || n < 0 || at > v.blocks * v.bs || n > v.blocks * v.bs - at { return io }
-    var b = diskio.exact(v.fd, at, n)?
+    var b = vread(v, at, n)?
     for p in v.patches {
         let start = if at > p.at then at else p.at
         let end = if at + n < p.at + p.bytes.len then at + n else p.at + p.bytes.len
@@ -218,16 +222,22 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         print("unsupported: volume exceeds checker capacity (1073741824 inodes); no repair committed")
         return unsupported
     }
-    if first != (if bs == 1024 then 1 else 0) || blocks <= first ||
-        bpg < 8 || bpg > bs * 8 || bpg % 8 != 0 || ipg < 16 || ipg > bs * 8 ||
-        isize < 128 || isize > bs || bs % isize != 0 || ipg % (bs / isize) != 0 ||
-        firstino < 11 || firstino > ninodes { return invalid }
+    if first != (if bs == 1024 then 1 else 0) || blocks <= first {
+        print("invalid: superblock: first data block {first} of {blocks} with {bs}-byte blocks")
+        return invalid
+    }
+    if bpg < 8 || bpg > bs * 8 || bpg % 8 != 0 { print("invalid: superblock: {bpg} blocks a group"); return invalid }
+    if ipg < 16 || ipg > bs * 8 || isize < 128 || isize > bs || bs % isize != 0 || ipg % (bs / isize) != 0 {
+        print("invalid: superblock: {ipg} inodes a group of {isize} bytes")
+        return invalid
+    }
+    if firstino < 11 || firstino > ninodes { print("invalid: superblock: first inode {firstino} of {ninodes}"); return invalid }
     let ng = (blocks - first + bpg - 1) / bpg
     if ng > MAX_GROUPS {
         print("unsupported: volume exceeds checker capacity (1048576 groups); no repair committed")
         return unsupported
     }
-    if ninodes != ng * ipg { return invalid }
+    if ninodes != ng * ipg { print("invalid: superblock: {ninodes} inodes for {ng} groups of {ipg}"); return invalid }
     let size = fs_seek(fd, 0, 2) else |_| { return io }
     if size < blocks * bs { print("invalid: truncated filesystem"); return invalid }
     let gd = diskio.exact(fd, (first + 1) * bs, ng * 32)?
@@ -243,13 +253,23 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         // A group's metadata lies inside the group: overlaps are checked
         // against the copy of the superblock and descriptors, then each other.
         let top = if sup then lo + 1 + gdtblocks + reserve else lo
-        if top > hi { return invalid }
+        if top > hi { print("invalid: group {g}: its superblock copy and descriptors do not fit in it"); return invalid }
         let bb = u(gd, g * 32, 4)
         let ib = u(gd, g * 32 + 4, 4)
         let table = u(gd, g * 32 + 8, 4)
-        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi { return invalid }
-        if bb < top || ib < top || ib == bb { return invalid }
-        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) { return invalid }
+        if bb < lo || bb >= hi || ib < lo || ib >= hi || table < lo || table + tables > hi {
+            print("invalid: group {g}: block bitmap {bb}, inode bitmap {ib} or inode table {table} outside the group")
+            return invalid
+        }
+        if ib == bb { print("invalid: group {g}: block bitmap {bb} is its inode bitmap"); return invalid }
+        if bb < top || ib < top {
+            print("invalid: group {g}: a bitmap ({bb}, {ib}) inside its superblock copy or descriptors")
+            return invalid
+        }
+        if table < top || (bb >= table && bb < table + tables) || (ib >= table && ib < table + tables) {
+            print("invalid: group {g}: inode table {table} overlaps the group's other metadata")
+            return invalid
+        }
         (mut groups).push(Group { bb: bb, ib: ib, table: table, sup: sup })
     }
     Volume { fd: fd, mode: mode, bs: bs, blocks: blocks, first: first, bpg: bpg,
@@ -258,7 +278,7 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         gdtblocks: gdtblocks, reserve: reserve, tables: tables,
         used: List[byte](), state: List[byte](), slot: List[int](),
         dirs: List[Dir](), dups: List[Claim](), patches: List[Patch](), sectors: 0, leaves: 0,
-        problems: 0, fixed: 0, left: 0, soft: 0, epoch: epoch }
+        problems: 0, fixed: 0, left: 0, soft: 0, epoch: epoch, plan: no_plan() }
 }
 // The passes' state, allocated once, after any journal replay.
 fn prepare(mut v: Volume) {
@@ -286,8 +306,8 @@ fn prepare(mut v: Volume) {
         for b in table..table + v.tables { take_block(mut v, b) }
     }
 }
-// A group's on-disk block or inode bitmap, as it was before any repair.
-fn disk_bitmap(v: Volume, block: int) -> List[byte] ! {io} { diskio.exact(v.fd, block * v.bs, v.bs) }
+// A group's block or inode bitmap as the volume holds it before any repair (after a planned replay).
+fn disk_bitmap(v: Volume, block: int) -> List[byte] ! {io} { vread(v, block * v.bs, v.bs) }
 fn alloc(mut v: Volume) -> int ! {io, full} {
     for g in 0..v.groups.len {
         let lo = g * v.bpg
@@ -862,14 +882,35 @@ fn commit(mut v: Volume) -> () ! {io} {
     diskio.put(mut v.sb, 64, v.epoch, 4)
     diskio.write_at(v.fd, 1024, v.sb)?
     fs_sync(v.fd) else |_| { return io }
+    // Read back: every planned range (later patches over earlier ones), the descriptors, the clean superblock.
+    for p in v.patches {
+        region verify {
+            let got = diskio.exact(v.fd, p.at, p.bytes.len)?
+            let want = read_at(v, p.at, p.bytes.len)?
+            if !diskio.equal(got, want) {
+                let at = p.at
+                print("fsck.ext2: repair at byte {at} reads back different; the volume is marked not clean")
+                return io
+            }
+        }
+    }
+    region verify {
+        let gd = diskio.exact(v.fd, (v.first + 1) * v.bs, v.gd.len)?
+        let sb = diskio.exact(v.fd, 1024, 1024)?
+        if !diskio.equal(gd, v.gd) || !diskio.equal(sb, v.sb) {
+            print("fsck.ext2: the descriptors or the superblock read back different after the repair")
+            return io
+        }
+    }
 }
 fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, full} {
     var v = open_volume(fd, mode, epoch)?
-    let recovered = replay(v) else |e| match e {
+    // Decide first: the whole log is checked, nothing written, and everything below reads through its plan.
+    let planned = plan_replay(mut v) else |e| match e {
         unsupported => { return 4 },
         io => { return io },
     }
-    if recovered { v = open_volume(fd, mode, epoch)? }
+    if planned { refresh(mut v)? }
     if u(v.sb, 232, 4) != 0 { print("unsupported: nonempty on-disk orphan chain; no repair committed"); return 4 }
     prepare(mut v)
     pass1(mut v)?
@@ -881,8 +922,28 @@ fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, ful
     let problems = v.problems, fixed = v.fixed, left = v.left
     print("fsck.ext2: {problems} findings, {fixed} planned repairs, {left} uncorrected")
     if left != 0 { return if mode == 0 && left == v.soft then 0 else 4 }
-    if mode != 0 && fixed != 0 { commit(mut v)?; return 1 }
-    0
+    if planned {
+        for p in v.patches {
+            if touches_journal(v, p.at, p.bytes.len) {
+                let at = p.at
+                print("unsupported: a repair would change the journal's map (byte {at}); no repair committed")
+                return 4
+            }
+        }
+    }
+    // Write second, verify before reporting: the replay, read back before its log is consumed, then the repairs.
+    var written = 0
+    if planned { written = apply_replay(mut v)? }
+    var status = 0
+    if mode != 0 && fixed != 0 {
+        commit(mut v)?
+        status = 1
+    }
+    if planned {
+        let n = v.plan.txs, revoked = v.plan.tags - written
+        print("Journal recovery complete: {n} transactions, {written} blocks, {revoked} revoked")
+    }
+    status
 }
 fn main() -> int {
     let args = env_args()
