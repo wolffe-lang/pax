@@ -1243,7 +1243,7 @@ fn guards_done(v: u64) {
             let m = rd(cbm_slot(v, i))
             if m & G_RUN == 0 {
                 wr(keys + i * 8, 0)
-                wr(cbm_slot(v, i), G_HOLE)
+                wr(cbm_slot(v, i), 0)
             } else {
                 retained = true
             }
