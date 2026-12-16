@@ -198,11 +198,14 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            burst-only O none Z urgent-gap-max G`): the timed wakes that joined the tail and each reason
                            kernel/sched's `tail_why` named (a wake under every one that held), printed; when it is
                            there, timed = urgent + tail, no tail wake without a reason (none 0) and every urgent one
-                           taken by the next dispatch (G at most 1), or red. Where timed bounds are not gated (TCG, or
-                           more processors than host CPUs), a tail wake whose one reason is its run before the wait
-                           (burst-only: the TSC's cycles, which run on while the host does not run the processor) is
-                           printed, not gated, up to a quarter of the phase's timed wakes; every wake boot says how
-                           many it absorbed (`TSC-only exemptions E (timeout a, futex b)`).
+                           taken by the next dispatch (G at most 1), or red. Where timed bounds are not gated, a tail
+                           wake whose one reason is its run before the wait (burst-only: the TSC's cycles, which run on
+                           while the host does not run the processor) is printed: under KVM on more processors than
+                           host CPUs up to a quarter of the phase's timed wakes; under TCG, whose TSC follows the
+                           host's clock while it emulates (a 1 ms run is a short kernel path there), without a cap, as
+                           long as some timed wake of the phase joined urgent. Every other reason (starved, a short
+                           wait, a kernel thread, no TSC rate, none) stays red everywhere. Every wake boot says how many
+                           the allowance absorbed (`TSC-only exemptions E (timeout a, futex b)`).
               URGENT-RESCHED  2N spinners; a pty's reader woken by 40 bytes from a writer that never blocks (`SMP-WAKE
                            phase pty tid T rounds 40 read R done yes`), every processor busy. Green: at least 20 urgent
                            wakes of the reader, as many RESCHEDs sent for it to busy processors (exactly one each), none
@@ -2072,24 +2075,29 @@ elif a.kind == 'wake':
         if c['timed'] < least or runs < least:
             why.append(f'{name}: {c["timed"]} timed wakes and {runs} runs after one, want at least {least}')
         # pax#852: where timed bounds are not gated, a wake kept at the tail by its run before the wait alone (the
-        # TSC's cycles, which run on while the host does not run the processor) is printed, up to a quarter
+        # TSC's cycles, which run on while the host does not run the processor) is printed: under KVM up to a quarter,
+        # under TCG (the TSC follows the host's clock while it emulates) uncapped while some timed wake joined urgent
         excused = (c['max'] > 1 and ext and not TIMED and tl['n'] == tl['bonly'] and tl['umax'] <= 1
-                   and 4 * tl['bonly'] <= c['timed'])
+                   and (4 * tl['bonly'] <= c['timed'] if KVM else c['urgent'] > 0))
         if excused:
             exempt[name] = tl['bonly']
             info.append(f'{name}: {tl["bonly"]} timed wakes kept the tail for their run before the wait alone '
                         f'({tl["us"][0]}-{tl["us"][1]} us of TSC), printed, not gated: {UNTIMED}')
         elif c['max'] > 1:
             more = ''
-            if ext and not TIMED and tl['n'] == tl['bonly'] and tl['bonly']:
+            if ext and not TIMED and tl['n'] == tl['bonly'] and tl['bonly'] and KVM:
                 more = f' ({tl["bonly"]} kept the tail for their run alone: more than a quarter of {c["timed"]})'
+            elif ext and not TIMED and tl['n'] == tl['bonly'] and tl['bonly'] and not c['urgent']:
+                more = (f' (all {tl["bonly"]} kept the tail for their run alone: no timed wake joined urgent, the credit '
+                        f'never granted)')
             why.append(f'{name}: up to {c["max"]} dispatches between a timed wake and the woken thread\'s run '
                        f'(mean {c["sum"] / runs if runs else 0:.1f}), want at most 1{more}')
     # pax#852: every wake boot says how much the TSC-only allowance absorbed (0 where timed bounds are gated: none is
     # allowed there)
     print(f'INFO WAKE-DISPATCHES {tag}: TSC-only exemptions {sum(exempt.values())} '
           f'({", ".join(f"{k} {v}" for k, v in exempt.items())}); '
-          + (f'allowed up to a quarter of a phase: {UNTIMED}' if not TIMED else 'none allowed: timed bounds gated'))
+          + ('none allowed: timed bounds gated' if TIMED else f'allowed up to a quarter of a phase: {UNTIMED}' if KVM
+             else f'printed, not capped while some timed wake joins urgent: {UNTIMED}'))
     if why:
         fail('WAKE-DISPATCHES', '; '.join(why), info)
     else:
