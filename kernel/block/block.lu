@@ -1421,7 +1421,11 @@ pub fn flush(d: u64) -> u64 {
 
 /// pax#849: disk `disk`'s request frame (kernel address), taken at its first
 /// use (`queues`, in a call's context); 0 when no frame can be had (nothing
-/// is queued for the disk then).
+/// is queued for the disk then). Its chain's ring is reserved with it, whole:
+/// CH_FRAMES frames (128 KiB a disk), so none is taken later while the system
+/// runs (taken as entries first reached it, a page each 64 and never given
+/// back, the ring was memory a long run saw leave). A frame the reservation
+/// could not have is taken by `ch_put` when an entry first needs it.
 fn aio(disk: u64) -> u64 {
     var f = dw(disk, D_AIO)
     if f == 0 {
@@ -1431,6 +1435,14 @@ fn aio(disk: u64) -> u64 {
         }
         f = pa + hh()
         put_dw(disk, D_AIO, f)
+        var k: u64 = 0
+        while k < CH_FRAMES {
+            let r = zeroed()
+            if r != 0 {
+                wr(f + (CH_RING + k) * 8, r + hh())
+            }
+            k += 1
+        }
     }
     f
 }
