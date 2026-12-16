@@ -47,6 +47,17 @@ Rows predicted RED on the unchanged kernel, then green (the reasons a verdict ma
                             groups 27 and 1000 [ids], no more rights: EACCES in / and /etc [rights], EIO at and
                             below its home [written], /tmp writable [usable]; root's try refused [setup]
   HOME-recovery-quiet       the same with `quiet` on the kernel command line
+  HOME-guard-ops            present-bad's /home, the archive's /home/kept/{a,b,c} and /home/kept/empty/: homeprobe
+                            `ops` asks every call that changes the tree below /home, each by its own route (a name
+                            below it; `..`; a symbolic link in /tmp to /home; a descriptor of /home for openat and
+                            mkdirat; fchdir there and a relative name): open for writing, O_TRUNC, truncate, chmod,
+                            chown, utimensat, unlink, rmdir, rename out and in, link out and in, symlink, mkfifo, a
+                            socket's bind, a create and a stat: EIO each; /home itself lists empty (`.` and `..`),
+                            chmod, chown and utimensat of it EIO, rmdir and rename of it EBUSY [ops]
+  HOME-root-volume          `/` on a disk (root=/dev/vdb rw: an ext2 image made by mke2fs -d holding homeprobe and
+                            the table), /home's disk present and failing: as HOME-present-bad, and debugfs finds no
+                            probe-written or probe-dir in the root image's /home: nothing put on the system disk
+                            [system-disk]
   MOUNT-gd-eio              a read error (blkdebug EIO) on the descriptor block: the kernel's line for the failed
                             mount says `not mounted, -5`, the disk's error, never a malformed volume's -22 [errno]
   MOUNT-root-eio            the same on the root inode's block (found by debugfs `imap <2>`)
@@ -66,6 +77,9 @@ Controls, green before and after (what must not change):
   HOME-unconfigured         no /home line, no disk: create and mkdir succeed
   HOME-other-fails          HOME-status's boot: /home's create lands on its disk
   HOME-ls-root              HOME-present-bad's boot: a listing of / succeeds and shows home
+  HOME-recovery-mount       HOME-guard-ops's boot, after its calls: mount(2) of a good disk (vdb) over the failed
+                            /home answers 0 [mount] and a create below /home then lands on that disk (debugfs reads
+                            it back) [lost]: the guard never stops a repair mount, and the mount ends it
 Each prints `PASS <row>: {json}` or `FAIL <row>: {json}`, its reasons in `why` (`setup`: the row could not be run).
 Exit 0 when every row passed, 1 otherwise. --selftest (no QEMU, no kernel) runs the judges on transcripts written
 here, and the login rows' console on two FIFOs against a child that plays login; on a host with `cc`, homesh too.
@@ -116,6 +130,49 @@ def find_block(image, what, log=None):
     m = re.search(pattern, p.stdout.decode(errors='replace'), re.M)
     assert p.returncode == 0 and m, ('debugfs ' + req, p.stdout.decode(errors='replace')[-300:])
     return int(m[1])
+
+
+# HOME-guard-ops: what each of homeprobe's `ops` answers when /home's required mount failed (its errno; 0 for the
+# probe's own setup in /tmp, opening /home itself and entering it); `ls-home` also lists 2 entries, `.` and `..`.
+EBUSY = 16
+OPS_WANT = {'src': 0, 'src2': 0, 'tmp-link': 0, 'open-write': EIO, 'open-trunc': EIO, 'truncate': EIO, 'chmod': EIO,
+            'chown': EIO, 'utimes': EIO, 'unlink': EIO, 'rmdir': EIO, 'rename-out': EIO, 'rename-in': EIO,
+            'link-in': EIO, 'link-out': EIO, 'symlink': EIO, 'mkfifo': EIO, 'bind': EIO, 'dotdot-tmp': EIO,
+            'dotdot-home': EIO, 'via-link': EIO, 'stat-below': EIO, 'dirfd': 0, 'openat': EIO, 'mkdirat': EIO,
+            'fchdir': 0, 'fchdir-create': EIO, 'fchdir-back': 0, 'ls-home': 0, 'chmod-point': EIO, 'chown-point': EIO,
+            'utimes-point': EIO, 'rmdir-point': EBUSY, 'rename-point': EBUSY}
+KEPT = ('a', 'b', 'c')  # the archive's /home/kept/ files, beside /home/kept/empty/
+# HOME-root-volume's boot entry: `/` is the second disk (vdb), read-write; the initramfs stays Limine's module.
+ROOT_CONF = ('timeout: 0\nquiet: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n'
+             '    cmdline: root=/dev/vdb rw\n    module_path: boot():/boot/initramfs.cpio\n')
+ROOT_SAID = r'^root: /dev/vdb \(vdb\) on /: '
+
+
+def judge_ops(probe):
+    """HOME-guard-ops: each op as OPS_WANT has it, /home listed with 2 entries, no rename of /home to undo: (reasons,
+    the ops that differ with what they answered)."""
+    ops = probe['ops']
+    wrong = {}
+    for name, want in OPS_WANT.items():
+        got = fields(ops.get(name, '')).get('errno')
+        if got != str(want):
+            wrong[name] = got
+    if fields(ops.get('ls-home', '')).get('entries') != '2':
+        wrong['ls-home entries'] = fields(ops.get('ls-home', '')).get('entries')
+    if 'rename-point-back' in ops:
+        wrong['rename-point-back'] = fields(ops['rename-point-back']).get('errno')
+    return ({'ops'} if wrong else set()), wrong
+
+
+def judge_repair(probe, landed):
+    """HOME-recovery-mount: the mount over /home answered 0, the create after it 0, and it is on that disk."""
+    ops = probe['ops']
+    why = set()
+    if fields(ops.get('mount', '')).get('errno') != '0':
+        why.add('mount')
+    if fields(ops.get('create-after-mount', '')).get('errno') != '0' or landed is not True:
+        why.add('lost')
+    return why
 
 
 BOUND = 28  # kernel/fstab's STATUS_LINES
@@ -181,19 +238,62 @@ def usb(image=None):
     return args
 
 
+def kept_files(d):
+    """HOME-guard-ops's archive entries below /home: /home/kept/ with KEPT's files (one line each) and empty/."""
+    out = ['/home/kept/:755', '/home/kept/empty/:755']
+    for k in KEPT:
+        (d / ('kept-' + k)).write_text(k + '\n')
+        out.append('/home/kept/%s=%s:644' % (k, d / ('kept-' + k)))
+    return out
+
+
+def root_image(name, fstab, runlist):
+    """An ext2 image that is `/` (HOME-root-volume): mke2fs -d of a tree made under WORK (tools/e2fs reaches it
+    there), holding /bin/homeprobe, /etc/fstab, /etc/pax-run, /home, /tmp and /root; e2fsck -fn clean."""
+    tree = WORK / (name + '-tree')
+    for part, mode in (('bin', 0o755), ('etc', 0o755), ('home', 0o755), ('tmp', 0o1777), ('root', 0o700)):
+        (tree / part).mkdir(parents=True)
+        os.chmod(tree / part, mode)
+    probe = WORK / 'homeprobe'
+    shutil.copyfile(probe, tree / 'bin/homeprobe')
+    os.chmod(tree / 'bin/homeprobe', 0o755)
+    (tree / 'etc/fstab').write_text(fstab)
+    (tree / 'etc/pax-run').write_text(runlist)
+    path = WORK / (name + '.img')
+    with path.open('wb') as f:
+        f.truncate(32 << 20)
+    p = run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-L', 'pax-root', '-E', 'root_owner=0:0', '-d', tree,
+             path], name + '.mke2fs.log')
+    assert p.returncode == 0, ('mke2fs -d', p.stdout[-300:])
+    p = run(['e2fsck', '-fn', path], name + '.fresh.log')
+    assert p.returncode == 0, ('e2fsck -fn on the root image', p.stdout[-300:])
+    return path
+
+
+def found_in(image, directory, names, log=None):
+    """Which of `names` debugfs's `ls -l DIRECTORY` of `image` lists (a name ends its line)."""
+    p = run(['debugfs', '-R', 'ls -l ' + directory, image], log)
+    text = p.stdout.decode(errors='replace')
+    assert p.returncode == 0 and 'File not found' not in text, ('debugfs ls -l ' + directory, text[-300:])
+    return [n for n in names if re.search(r'\s%s[ \t]*$' % re.escape(n), text, re.M)]
+
+
 def fields(text):
     """`k=v k=v ...` as a dict (words without `=` left out)."""
     return dict(w.split('=', 1) for w in text.split() if '=' in w)
 
 
 def parse_probe(text):
-    """homeprobe's PROBE lines as a dict (key: the word after PROBE, value: the rest); every `fstab:` line; the
-    whole text."""
-    probe = {'fstab-lines': [], 'text': text}
+    """homeprobe's PROBE lines as a dict (key: the word after PROBE, value: the rest; `ops`: each `PROBE op NAME
+    ...` by its name); every `fstab:` line; the whole text."""
+    probe = {'fstab-lines': [], 'ops': {}, 'text': text}
     for line in text.splitlines():
         m = re.match(r'PROBE (\S+) ?(.*)$', line)
         if m and m[1] == 'fstab-line':
             probe['fstab-lines'].append(m[2])
+        elif m and m[1] == 'op':
+            name, _, rest = m[2].partition(' ')
+            probe['ops'][name] = rest
         elif m:
             probe[m[1]] = m[2]
     probe['fstab-log'] = [l for l in text.splitlines() if l.startswith('fstab:')]
@@ -324,8 +424,9 @@ def judge_recovery(out):
     return why
 
 
-def boot(name, fstab, drives=(), rule=None, extra=(), runlist='/bin/homeprobe\n'):
-    """One probe boot: its serial text, parsed (parse_probe)."""
+def boot(name, fstab, drives=(), rule=None, extra=(), runlist='/bin/homeprobe\n', files=(), conf=None):
+    """One probe boot: its serial text, parsed (parse_probe). `files`: more of mkinitramfs's entries; `conf`: a
+    Limine configuration instead of boot/limine-initramfs.conf."""
     d = WORK / name
     d.mkdir()
     (d / 'fstab').write_text(fstab)
@@ -333,10 +434,10 @@ def boot(name, fstab, drives=(), rule=None, extra=(), runlist='/bin/homeprobe\n'
     cpio, iso = d / 'initramfs.cpio', d / 'boot.iso'
     p = run([REPO / 'tools/mkinitramfs', cpio, '/bin/', '/etc/', '/home/', '/mnt/', '/mnt/x/', '/mnt/y/', '/root/:700',
              '/tmp/:1777', '/bin/homeprobe=%s:755' % (WORK / 'homeprobe'), '/bin/homesh=%s:755' % (WORK / 'homesh'),
-             '/etc/pax-run=%s:644' % (d / 'pax-run'), '/etc/fstab=%s:644' % (d / 'fstab')], name + '.cpio.log')
+             '/etc/pax-run=%s:644' % (d / 'pax-run'), '/etc/fstab=%s:644' % (d / 'fstab'), *files], name + '.cpio.log')
     assert p.returncode == 0, ('mkinitramfs', p.stdout[-300:])
-    p = run([REPO / 'tools/mkimage', '--conf', REPO / 'boot/limine-initramfs.conf', '--add', cpio, 'initramfs.cpio',
-             KERNEL, iso], name + '.iso.log')
+    p = run([REPO / 'tools/mkimage', '--conf', conf or REPO / 'boot/limine-initramfs.conf', '--add', cpio,
+             'initramfs.cpio', KERNEL, iso], name + '.iso.log')
     assert p.returncode == 0, ('mkimage', p.stdout[-300:])
     serial, sock = d / 'serial.txt', str(d / 'qmp.sock')
     serial.write_bytes(b'')
@@ -683,6 +784,39 @@ def main():
         image = disk('usb-late')
         usable('HOME-usb-late', LABEL_LINE, image, extra=usb(image), line='/home LABEL=pax-home mounted sda')
     row('HOME-usb-late', usb_late)
+    ops_seen = {}
+
+    def guard_ops():
+        failing, good = disk('guard-ops'), disk('repair')
+        d = WORK / 'kept'
+        d.mkdir()
+        p = boot('HOME-guard-ops', HOME_LINE, [failing, good], GD_READ, runlist='/bin/homeprobe ops /dev/vdb\n',
+                 files=kept_files(d))
+        r = run(['debugfs', '-R', 'cat /after-mount', good], 'repair.debugfs.log')
+        ops_seen.update(probe=p, landed=r.returncode == 0 and r.stdout.endswith(b'y'))
+        why, wrong = judge_ops(p)
+        verdict('HOME-guard-ops', why, wrong=wrong, ops=p['ops'], log=p['fstab-log'])
+    row('HOME-guard-ops', guard_ops)
+
+    def repair():
+        p = ops_seen['probe']
+        verdict('HOME-recovery-mount', judge_repair(p, ops_seen['landed']), mount=p['ops'].get('mount'),
+                create=p['ops'].get('create-after-mount'), landed=ops_seen['landed'])
+    row('HOME-recovery-mount', repair)
+
+    def root_volume():
+        home = disk('root-volume-home')
+        root = root_image('root-volume-disk', HOME_LINE, '/bin/homeprobe\n')
+        conf = WORK / 'root-volume.conf'
+        conf.write_text(ROOT_CONF)
+        p = boot('HOME-root-volume', HOME_LINE, [home, root], GD_READ, conf=conf)
+        if not re.search(ROOT_SAID, p['text'], re.M):
+            raise RowError('`/` is not vdb: %r' % [l for l in p['text'].splitlines() if l.startswith('root:')])
+        landed = found_in(root, '/home', ['probe-written', 'probe-dir'], 'root-volume.debugfs.log')
+        why = judge_guarded(p, '/home /dev/vda failed vda -5') | ({'system-disk'} if landed else set())
+        verdict('HOME-root-volume', why, create=errno_of(p, 'create'), mkdir=errno_of(p, 'mkdir'), on_root=landed,
+                lines=p['fstab-lines'], log=p['fstab-log'])
+    row('HOME-root-volume', root_volume)
 
     def mount_row(name, fstype, what, damage, want):
         image = disk(name, fstype)
@@ -862,6 +996,29 @@ def selftest():
     check('errno trunk eio', judge_errno(trunk_line, 5), {'errno'})
     check('errno trunk bad', judge_errno(trunk_line, 22), set())
     check('errno fixed eio', judge_errno(parse_probe('fstab: /dev/vda on /home: not mounted, -5\n'), 5), set())
+    # HOME-guard-ops and HOME-recovery-mount: transcripts in homeprobe.c's own formats (`PROBE op %s errno=%d`,
+    # `PROBE op ls-home errno=%d entries=%d`), as the guarded kernel and as one with no guard would answer.
+    def op_lines(answers, listed):
+        return ''.join('PROBE op ls-home errno=0 entries=%d\n' % listed if k == 'ls-home' else
+                       'PROBE op %s errno=%d\n' % (k, v) for k, v in answers)
+    after = ('PROBE op mount errno=0\nPROBE op create-after-mount errno=0\n')
+    guarded_ops = parse_probe('PROBE create errno=5\n' + op_lines(OPS_WANT.items(), 2) + after + 'PROBE DONE\n')
+    check('ops parsed', (len(guarded_ops['ops']), guarded_ops['ops'].get('rmdir-point')),
+          (len(OPS_WANT) + 2, 'errno=16'))
+    check('ops guarded', judge_ops(guarded_ops), (set(), {}))
+    open_ops = [(k, 0) for k in OPS_WANT]
+    open_ops = [(k, 39 if k == 'rmdir-point' else v) for k, v in open_ops] + [('rename-point-back', 0)]
+    got_why, got_wrong = judge_ops(parse_probe(op_lines(open_ops, 9) + after))
+    check('ops unguarded', (got_why, sorted(got_wrong)),
+          ({'ops'}, sorted([k for k, v in OPS_WANT.items() if v != 0] + ['ls-home entries', 'rename-point-back'])))
+    check('ops none', judge_ops(parse_probe('PROBE DONE\n'))[0], {'ops'})
+    check('repair', judge_repair(guarded_ops, True), set())
+    check('repair not landed', judge_repair(guarded_ops, False), {'lost'})
+    check('repair refused', judge_repair(parse_probe('PROBE op mount errno=16\nPROBE op create-after-mount errno=5\n'),
+                                         False), {'mount', 'lost'})
+    check('root conf', ('    cmdline: root=/dev/vdb rw\n' in ROOT_CONF, ROOT_CONF.count('module_path: ')), (True, 1))
+    check('root said', bool(re.search(ROOT_SAID, 'x\nroot: /dev/vdb (vdb) on /: ext2, read-write, write-back\n', re.M)),
+          True)
     if os.environ.get('PAX_E2FS_NATIVE') == '1' and shutil.which('mke2fs') and shutil.which('debugfs'):
         global WORK
         with tempfile.TemporaryDirectory() as t:
@@ -877,6 +1034,15 @@ def selftest():
                     r = run(['debugfs', '-w', '-R', damage.format(block=found.get(what)), c])
                     check('damage ' + name, r.returncode, 0)
                     c.unlink()
+            # HOME-root-volume's image and its check, on real mke2fs -d and debugfs output.
+            (WORK / 'homeprobe').write_bytes(b'\x7fELF stand-in\n')
+            root = root_image('st-root', HOME_LINE, '/bin/homeprobe\n')
+            check('root image fresh', found_in(root, '/home', ['probe-written', 'probe-dir']), [])
+            r = run(['debugfs', '-R', 'cat /etc/fstab', root])
+            check('root image fstab', r.stdout.decode(errors='replace').endswith(HOME_LINE), True)
+            r = run(['debugfs', '-w', '-R', 'mkdir /home/probe-dir', root])
+            check('root image mkdir', r.returncode, 0)
+            check('root image found', found_in(root, '/home', ['probe-written', 'probe-dir']), ['probe-dir'])
     else:
         print('selftest: debugfs rows not rehearsed here (needs PAX_E2FS_NATIVE=1 and e2fsprogs): the kit runs them',
               flush=True)

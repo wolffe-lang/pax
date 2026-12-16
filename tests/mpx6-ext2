@@ -94,8 +94,11 @@
 #      first tier's kernel, each leg: a required /home whose disk fails or
 #      is missing (on virtio or USB, nofail or not) says so in
 #      /proc/pax-fstab and before the first program, and every create below
-#      it fails with EIO instead of landing in memory; root still reaches a
-#      shell at the console and through login; an affected login is told,
+#      it fails with EIO instead of landing in memory, or on the system disk
+#      when `/` is one; every other change below it (each by a name, `..`, a
+#      symbolic link and a descriptor of /home) EIO too, /home itself listed
+#      empty and kept (EBUSY), and a repair mount(2) over it works; root
+#      still reaches a shell at the console and through login; an affected login is told,
 #      and gets a session at / only when no other account can log in; an
 #      optional /home with no disk, a good disk and a late USB disk are as
 #      before. Its self-test (the judges and the console, no boot) first;
