@@ -1,5 +1,16 @@
 # SOURCES — what each change was written from
 
+## Keeping the recorded sudo package available (#890)
+
+- Read PAX's `notes/px103/Containerfile`, `notes/px106/Containerfile`,
+  `tests/mpx5-sudo` and `tools/disktools` at `7dc781f00` for the two image
+  builds, their diagnostics and the existing checksum-verified fetch pattern.
+- Ubuntu Noble's amd64 package index and binary downloads from the Ubuntu
+  archive and the `20261216T000000Z` snapshot identify
+  `sudo_1.9.15p5-3ubuntu5.24.04.4_amd64.deb`, SHA-256
+  `deaf622cdfa623d3efca7b797e38ceae461769b2ec427e8ecd8e6c0fcb745f3c`.
+  The version and comparison recordings are unchanged. No sudo source was read.
+
 ## Journal replay and the retained bitmap frame (#849)
 
 - Read PAX's own journal record layout, replay reset loops and mount
