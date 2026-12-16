@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Both failed oracle builds must surface the engine's apt output, including stdout.
+# Drive the suite through its normal engine interface without a container or compiled PAX.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/pax-sudo-build-errors.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/bin" "$work/images"
+cat > "$work/bin/engine" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+    'image inspect') exit 1 ;;
+esac
+[ "$1" = build ] || exit 2
+shift
+quiet=0
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        -q|--quiet) quiet=1; shift ;;
+        -t) image=$2; shift 2 ;;
+        -f) shift 2 ;;
+        *) shift ;;
+    esac
+done
+[ "$quiet" = 1 ] || printf '%s\n' "$image: E: Version '1.9.15p5-3ubuntu5.24.04.4' for 'sudo' was not found"
+printf '%s\n' "$image: engine build failed" >&2
+exit 100
+SH
+# The suite checks for readelf up front but must not use it on these paths.
+printf '#!/bin/sh\nexit 2\n' > "$work/bin/readelf"
+chmod +x "$work/bin/engine" "$work/bin/readelf"
+rc=0
+PATH="$work/bin:$PATH" PAX_ENGINE="$work/bin/engine" PAX_BUILD="$work/build" \
+    "$here/../mpx5-sudo" --only auth --images "$work/images" > "$work/output" 2>&1 || rc=$?
+fail=0
+for pair in L1:px103-sudo P2:px106-auth; do
+    row=${pair%%:*}
+    image=localhost/${pair#*:}:1
+    if [ "$rc" = 1 ] && grep -Fq "$image: E: Version '1.9.15p5-3ubuntu5.24.04.4' for 'sudo' was not found" "$work/output" \
+        && grep -Fq "$image: engine build failed" "$work/output" \
+        && grep -Fq "FAIL $row: cannot build $image" "$work/output"; then
+        printf 'PASS build-error-%s\n' "$row"
+    else
+        printf 'FAIL build-error-%s (suite exit %s)\n' "$row" "$rc"
+        fail=1
+    fi
+done
+[ "$fail" = 0 ] || cat "$work/output"
+exit "$fail"
