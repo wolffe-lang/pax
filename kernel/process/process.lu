@@ -324,10 +324,7 @@ const SIG_WORDS: u64 = 256
 // process), the scheduling policy and its priority (SCHED_OTHER, 0). A
 // fork's child has its parent's (the area is copied), `execve` keeps
 // them. (Words 205 to 207 are kernel/procfs's: where a program's strings
-// are, set here at each exec.)
-const A_NICE: u64 = 202
-const A_POLICY: u64 = 203
-const A_RTPRIO: u64 = 204
+// are, set here at each exec.) kernel/procfs defines the shared offsets.
 
 // Refusal codes (32 and up: kernel/vm uses 1-15, kernel/files 16-31).
 const R_FORK: u64 = 32
@@ -2278,7 +2275,7 @@ fn may_change(me: u64, t: u64) -> bool {
 }
 
 fn nice_of(t: u64) -> int {
-    let v = aget(t, A_NICE)
+    let v = aget(t, procfs.A_NICE)
     if v >= 0x8000000000000000 { -((!v + 1) as int) } else { v as int }
 }
 
@@ -2336,7 +2333,7 @@ pub fn setpriority(which: u64, who: u64, prio: u64) -> u64 {
     if v < nice_of(t) && !cred.privileged(me) {
         return NEG_EACCES
     }
-    aput(t, A_NICE, if v < 0 { 0xffffffffffffffff - ((0 - v) as u64) + 1 } else { v as u64 })
+    aput(t, procfs.A_NICE, if v < 0 { 0xffffffffffffffff - ((0 - v) as u64) + 1 } else { v as u64 })
     0
 }
 
@@ -2351,7 +2348,7 @@ pub fn sched_getscheduler(pid: u64) -> u64 {
     if t == 0 {
         return NEG_ESRCH
     }
-    aget(t, A_POLICY)
+    aget(t, procfs.A_POLICY)
 }
 
 /// px45: `sched_setscheduler(pid, policy, param)` (144): SCHED_OTHER,
@@ -2395,8 +2392,8 @@ pub fn sched_setscheduler(pid: u64, policy: u64, param: u64) -> u64 {
     if rt && !cred.privileged(me) {
         return NEG_EPERM
     }
-    aput(t, A_POLICY, pol)
-    aput(t, A_RTPRIO, prio)
+    aput(t, procfs.A_POLICY, pol)
+    aput(t, procfs.A_RTPRIO, prio)
     0
 }
 
