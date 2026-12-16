@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Journalled extent writes and the disk queue
+
+- Read PAX at `1e1bd12f`, `7dc781f0`, the journal guard fix at
+  `fd630c4e` and the base `d03d0df5`: `kernel/ext2`, `kernel/journal`, `kernel/block`,
+  `kernel/volume`, `kernel/tree` and `kernel/fstab` for extent admission,
+  device errors, bitmap lifetime, read prefetch and writeback. Checked the combined record layout and lock inventories with
+  PAX's own journal, SMP and CPU checks. No other implementation was read.
+
 ## pax#599 — a mount /etc/fstab asks for that fails (2026-12-16)
 
 No kernel, init, login, PAM or file system implementation source was read. The per-line table
