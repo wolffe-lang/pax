@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Make a full sparse ext3 fixture with /old's only block in the last group.
 
+With --collision the volume is labelled wxG and a second one-block file,
+/low, has its block in the group 512 before the last: the two groups' journal
+reuse guards share a home slot (kernel/kmain_journal_wx.lu's wxG mode).
+
 Only unmounted image files are written. e2fsprogs is a black-box builder and
 checker; direct field edits follow the published legacy on-disk layout. File
 data allocated for filler remains a host-file hole; only pointer blocks and
@@ -54,7 +58,7 @@ def map_blocks(n):
     return total
 
 
-def make(out, gib):
+def make(out, gib, collision=False):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=False)
     source = out / "source"
@@ -62,12 +66,15 @@ def make(out, gib):
     (source / "old").write_bytes(b"A" * BS)
     (source / "filler").write_bytes(b"")
     (source / "tail").write_bytes(b"")
+    if collision:
+        (source / "low").write_bytes(b"L" * BS)
     image = out / "full.img"
     with image.open("wb") as f:
         f.truncate(gib * 1024**3)
+    label = ["-L", "wxG"] if collision else []
     command(["mke2fs", "-q", "-F", "-t", "ext3", "-b", str(BS), "-N", "4096",
              "-J", "size=16", "-O", "^resize_inode,^dir_index", "-E", "lazy_itable_init=0",
-             "-d", source, image])
+             *label, "-d", source, image])
 
     def inode(name):
         text = command(["debugfs", "-R", "stat /" + name, image])
@@ -75,6 +82,7 @@ def make(out, gib):
         return int(re.search(r"Inode:\s+(\d+)", text)[1])
 
     old, filler, tail = inode("old"), inode("filler"), inode("tail")
+    low_ino = inode("low") if collision else None
     with image.open("r+b") as f:
         sb = read(f, 1024, 1024)
         blocks = struct.unpack_from("<I", sb, 4)[0]
@@ -115,6 +123,23 @@ def make(out, gib):
         # into the filler read used to exert cache pressure.
         write(f, low * BS, bytes(BS))
         write(f, oldoff + 40, struct.pack("<I", high))
+        low_block = low_group = None
+        if collision:
+            # /low's block moves to the last free block of the group 512 before /old's, the same way.
+            low_group = group - 512
+            if low_group < 0:
+                raise RuntimeError("a collision needs more than 512 groups")
+            lowoff = ino_offset(low_ino)
+            source_block = struct.unpack("<I", read(f, lowoff + 40, 4))[0]
+            low_bitmap = struct.unpack("<I", read(f, BS + low_group * 32, 4))[0]
+            bits = read(f, low_bitmap * BS, BS)
+            low_block = next(low_group * bpg + bit for bit in range(bpg - 1, -1, -1)
+                             if not bits[bit // 8] & (1 << (bit % 8)))
+            write(f, low_block * BS, read(f, source_block * BS, BS))
+            allocate(low_block, True)
+            allocate(source_block, False)
+            write(f, source_block * BS, bytes(BS))
+            write(f, lowoff + 40, struct.pack("<I", low_block))
         free = array("I")
         for g in range(groups):
             gd = BS + g * 32
@@ -187,7 +212,10 @@ def make(out, gib):
         write(f, 1024 + 12, bytes(4))
     check = command(["e2fsck", "-fn", image])
     (out / "initial.fsck.txt").write_text(check)
-    facts = f"blocks={blocks} groups={groups} old_block={high} old_group={group} filler_bytes={size}\n"
+    facts = f"blocks={blocks} groups={groups} old_block={high} old_group={group} filler_bytes={size}"
+    if collision:
+        facts += f" low_block={low_block} low_group={low_group}"
+    facts += "\n"
     (out / "facts.txt").write_text(facts)
     print(facts, end="", flush=True)
     print(f"allocated_host_bytes={image.stat().st_blocks * 512}", flush=True)
@@ -197,6 +225,7 @@ def make(out, gib):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--gib", type=int, default=65)
+    p.add_argument("--collision", action="store_true")
     p.add_argument("out")
     args = p.parse_args()
-    make(args.out, args.gib)
+    make(args.out, args.gib, args.collision)
