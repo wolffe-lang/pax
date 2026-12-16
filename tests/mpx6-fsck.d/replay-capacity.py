@@ -10,12 +10,14 @@ a block of the last group (A1 bytes), a superblock copy with an earlier write ti
 descriptor block holding the last group whose free block count is one too low; needs_recovery is set first.
 
 fsck.ext2 -fy, run from peak.py under capacity.py's address-space cap, replays the log, repairs the count and
-exits 1. Its peak resident set must be at most capacity.py's bound for the volume:
+exits 1. Its peak resident set must be at most capacity.py's bound for the volume with its replay:
 
-    the /bin/true floor + (ceil((B - first) / 8) + 80 G + 3 I L + I S + 32 MiB) / 1024   KiB
+    the /bin/true floor + (ceil((B - first) / 8) + 80 G + 3 I L + I S + R + 32 MiB) / 1024   KiB
+    R = 32 J + 16 (N + 1) + 4 K   (capacity.py's replay_bytes: the plan a replay holds through the passes)
 
-with B blocks, G groups, I inodes a group of S bytes and L groups whose descriptors count an inode in use. The
-plan, the floor, the cap and the guard are capacity.py's own functions, loaded from it, not copied. Then
+with B blocks, G groups, I inodes a group of S bytes, L groups whose descriptors count an inode in use, J journal
+blocks, N indirect blocks and K the block size. The plan, the replay term, the floor, the cap and the guard are
+capacity.py's own functions, loaded from it, not copied. Then
 e2fsck -fn and fsck.ext2 -fn are clean, A1 and the write time are on the disk, needs_recovery is clear and the
 journal is empty. The bytes the replay read are printed beside capacity.py's read plan, not held to it.
 capacity.py's F-journal-map keeps the 1 GiB journal's mapping case.
@@ -85,7 +87,8 @@ def main():
         assert b'Journal recovery complete' in yout, ('no replay reported', yout[-600:])
         assert f'Group {last}: summary field 12 should be {count}'.encode() in yout, ('no repair of the count',
                                                                                      yout[-600:])
-        limit = cap['floor']() + (p['state_bytes'] + 32 * MIB) // 1024
+        replay = cap['replay_bytes'](p, 4096)
+        limit = cap['floor']() + (p['state_bytes'] + replay + 32 * MIB) // 1024
         assert ypeak <= limit, ('peak', ypeak, 'KiB over', limit, p)
         ev = cap['run'](['e2fsck', '-fn', image])
         (work / (ROW + '.e2fsck-after.log')).write_bytes(ev.stdout)
@@ -101,7 +104,7 @@ def main():
         cap['verdict'](ROW, 'PASS', json.dumps({
             'blocks': g['blocks'], 'groups': g['groups'], 'live_groups': p['live_groups'],
             'journal_blocks': p['journal_blocks'], 'journal_indirect_blocks': p['journal_indirect'],
-            'planned_bytes': p['state_bytes'], 'peak_kib': ypeak, 'floor_kib': cap['floor'](), 'limit_kib': limit,
+            'planned_bytes': p['state_bytes'], 'replay_bytes': replay, 'peak_kib': ypeak, 'floor_kib': cap['floor'](), 'limit_kib': limit,
             'read_bytes': yread, 'planned_read_bytes': p['read_bytes'], 'repair_mode_seconds': ysec,
             'e2fsck_seconds': round(esec, 3), 'mke2fs_seconds': round(made, 3),
             'allocated_bytes': cap['allocated'](image)}))
