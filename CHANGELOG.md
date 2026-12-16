@@ -14,8 +14,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   VTIME wait. A thread woken by its deadline or a futex used to join the run queue's tail, behind every ready thread.
   Now it joins the head as urgent when it is a process's thread that waited a tick or more and ran under 1 ms before
   waiting; one that computes longer keeps the tail, and the existing starvation bound covers urgency as a whole,
-  now counting a wait only when an urgent thread ran in it, so a stretch the host did not run the machine bounds
-  nothing. An
+  now counting a wait only when urgent threads took a turn for each running processor in it, so neither a stretch
+  the host did not run the machine nor a waker's own turn bounds anything. An
   urgent wake that finds every processor busy now interrupts exactly one: the one whose thread, not itself urgent,
   has run longest. Before, it waited for some processor's tick. Rows: tests/mpx6-smp's wake kind (SLEEP-TICKS,
   WAKE-DISPATCHES, URGENT-RESCHED), counted by the test build's hooks in kernel/sched.
