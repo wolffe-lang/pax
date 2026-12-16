@@ -3264,6 +3264,28 @@ fn bmap(v: u64, ino: u64, fb: u64, alloc: bool) -> (u64, bool) {
     (b, false)
 }
 
+/// A physically consecutive prefix of absent 4 KiB blocks. Never carry a
+/// borrowed block-map pointer into the next lookup. A hole or an error
+/// leaves this block for the ordinary read, which reports it in order.
+/// Never on an extent volume: the extent writer plans each step from
+/// checked reads and commits it whole, and a large read there stays on
+/// the ordinary path.
+pub fn read_run(v: u64, ino: u64, fb: u64, want: u64) -> (u64, u64) {
+    if bs(v) != 4096 || vw(v, V_EXT) != 0 { return (0, 0) }
+    let d = vw(v, V_DEV)
+    var first: u64 = 0
+    var n: u64 = 0
+    while n < want {
+        let (b, _fresh) = bmap(v, ino, fb + n, false)
+        if b == 0 || b == BAD || b >= vw(v, V_BLOCKS) || (n != 0 && b != first + n) || !block.data_absent(d, b) {
+            break
+        }
+        if n == 0 { first = b }
+        n += 1
+    }
+    (first, n)
+}
+
 /// Where up to `want` bytes of inode `ino` at `off` are, in kernel
 /// memory (a block's buffer, or the page of zeros for a hole): (the
 /// address, how many), never past a block; (0, 0) on an I/O error. The

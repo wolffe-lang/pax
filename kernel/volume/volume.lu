@@ -226,6 +226,11 @@ pub fn report(v: u64) {
     ext2.report(v)
 }
 
+/// kernel/ext2's `read_run`, as it is there.
+pub fn read_run(v: u64, ino: u64, fb: u64, want: u64) -> (u64, u64) {
+    ext2.read_run(v, ino, fb, want)
+}
+
 /// kernel/ext2's `rspan`, as it is there.
 pub fn rspan(v: u64, ino: u64, off: u64, want: u64) -> (u64, u64) {
     ext2.rspan(v, ino, off, want)
