@@ -440,6 +440,7 @@ T2	tree	state	S_NEXT	klock	tree: inode allocation (free list, high water, table 
 T2	tree	state	S_TABLE	klock	tree: inode allocation (free list, high water, table root)
 T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
 T4	tree	extern	pax_tree_state	klock	tree: set at boot or the first mount
+T4	tree	state	S_GUARDS	klock	tree: set at boot or the first mount
 T4	tree	state	S_READY	klock	tree: set at boot or the first mount
 T4	tree	state	S_ROOTM	klock	tree: set at boot or the first mount
 T4	tree	state	S_STAMP	klock	tree: set at boot or the first mount
@@ -452,6 +453,7 @@ T5	tree	inode	I_MODE	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_MTIME	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_NLINK	klock	tree: an inode's identity, mode, links, owner, times
 T5	tree	inode	I_OWNER	klock	tree: an inode's identity, mode, links, owner, times
+T6	tree	inode	I_GUARD	klock	tree: an inode's holders and links to others
 T6	tree	inode	I_ENTRIES	klock	tree: an inode's holders and links to others
 T6	tree	inode	I_PARENT	klock	tree: an inode's holders and links to others
 T6	tree	inode	I_REFS	klock	tree: an inode's holders and links to others
