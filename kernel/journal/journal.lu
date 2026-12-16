@@ -242,6 +242,7 @@ const J_FR_CPEND: u64 = 66
 const J_FR_CBM: u64 = 127 // retained across replay; rp_clear zeros words 116 through 126
 const G_RUN: u64 = 0x4000000000000000
 const G_PEND: u64 = 0x2000000000000000
+const G_HOLE: u64 = 0x1000000000000000 // vacant, but a colliding key may follow
 const G_BLK: u64 = 0xffffffffffff
 // The books.
 const J_COMMITS: u64 = 48
@@ -1131,19 +1132,26 @@ pub fn freed(v: u64, b: u64) {
     }
 }
 
-/// Find group `g`'s slot, or the first unused slot; COPIES if full. Keys
-/// belong to this transaction only; snapshot frames survive their reuse.
+/// Find group `g`'s slot, or the first vacancy; COPIES if full. When
+/// the closing transaction drops a key, the running one can still have
+/// a key farther along the same probe chain. Keep its slot stable: an
+/// admission may have saved the index for rollback.
 fn group_slot(v: u64, g: u64) -> u64 {
     let keys = jw(v, J_FR_CGROUPS) + hh()
     var i = hash(g) % COPIES
+    var empty = COPIES
     var n: u64 = 0
     while n < COPIES {
         let key = rd(keys + i * 8)
-        if key == g + 1 || key == 0 { return i }
+        if key == g + 1 { return i }
+        if key == 0 {
+            if empty == COPIES { empty = i }
+            if rd(cbm_slot(v, i)) != G_HOLE { return empty }
+        }
         i = (i + 1) % COPIES
         n += 1
     }
-    COPIES
+    empty
 }
 
 /// Group `g`'s block bitmap before this transaction's first free (`bm`, its
@@ -1226,6 +1234,7 @@ fn guards_close(v: u64) {
 /// running transaction never freed in is dropped; one it did keeps only what
 /// the committed state uses (its pending copy) beside the live bitmap.
 fn guards_done(v: u64) {
+    var retained = false
     let keys = jw(v, J_FR_CGROUPS) + hh()
     let bs = jw(v, J_BS)
     var i: u64 = 0
@@ -1234,8 +1243,11 @@ fn guards_done(v: u64) {
             let m = rd(cbm_slot(v, i))
             if m & G_RUN == 0 {
                 wr(keys + i * 8, 0)
-                wr(cbm_slot(v, i), 0)
-            } else if m & G_PEND != 0 {
+                wr(cbm_slot(v, i), G_HOLE)
+            } else {
+                retained = true
+            }
+            if m & G_RUN != 0 && m & G_PEND != 0 {
                 let kept = rd(jw(v, J_FR_COPIES) + hh() + i * 8)
                 let pf = rd(jw(v, J_FR_CPEND) + hh() + i * 8)
                 if kept != 0 && pf != 0 {
@@ -1246,6 +1258,8 @@ fn guards_done(v: u64) {
         }
         i += 1
     }
+    // No probe chain survives. Do not accumulate holes across commits.
+    if !retained { zero(jw(v, J_FR_CBM) + hh(), PAGE) }
 }
 
 /// The kept bitmap of group `g` while this transaction has freed blocks
@@ -2148,8 +2162,10 @@ fn x_unwind(v: u64, n: u64) {
     let keys = jw(v, J_FR_CGROUPS) + hh()
     i = 0
     while i < jw(v, J_XNEWG) {
-        wr(keys + rd(xp(v) + XP_NEWG + i * 8) * 8, 0)
-        wr(cbm_slot(v, rd(xp(v) + XP_NEWG + i * 8)), 0) // pax#849
+        // This admission may have reused a hole before a live key.
+        let slot = rd(xp(v) + XP_NEWG + i * 8)
+        wr(keys + slot * 8, 0)
+        wr(cbm_slot(v, slot), G_HOLE)
         i += 1
     }
     put_jw(v, J_XNEWG, 0)
