@@ -1,5 +1,13 @@
 # SOURCES — what each change was written from
 
+## Journalled extent writes and the disk queue
+
+- Read PAX at `1e1bd12f`, `7dc781f0` and the journal guard fix at
+  `fd630c4e`: `kernel/ext2`, `kernel/journal`, `kernel/block`,
+  `kernel/volume`, `kernel/tree` and `kernel/fstab` for extent admission,
+  device errors, bitmap lifetime, read prefetch and writeback. Checked the combined record layout and lock inventories with
+  PAX's own journal, SMP and CPU checks. No other implementation was read.
+
 ## Dated Ubuntu indexes for the sudo and auth oracles (#890)
 
 - Read PAX's two oracle recipes at `d6dea97e` and the build log for
