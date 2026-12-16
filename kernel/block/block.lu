@@ -3832,6 +3832,10 @@ pub fn p2_pending() -> bool {
 /// write-through writes before it waits for them under the lock.
 const P2_ROUNDS: u64 = 256
 
+/// pax#849: kernel/scratch's IO_P2 bit that says a write-through write of the
+/// call already failed (`settle_p2`, before its end): its end answers -EIO.
+const P2_FAILED: u64 = 0x8000000000000000
+
 /// pax#849: a call's end (P2, kernel/user's `serve`): the write-through
 /// writes it appended (`mark`) waited for before it returns, off the kernel
 /// lock (`gap`, interrupts on), each disk's run ended by a MARK; under the
@@ -3867,7 +3871,28 @@ pub fn p2_end(r: u64) -> u64 {
         }
         k += 1
     }
+    if m & P2_FAILED != 0 && res < 0x8000000000000000 {
+        res = neg(EIO)
+    }
     res
+}
+
+/// pax#849: this call's write-through writes to device `d`'s disk (`mark`'s,
+/// waited for at its end) ended by a MARK and waited for now, under the lock:
+/// what `sync` does first. A copy whose write failed leaves its buffer dirty
+/// with no copy in the chain, so the sync's run writes it again (a run passes
+/// a buffer whose unchanged copy is still in the chain), as the write-through
+/// write and the sync's retry of it were before the chain. The failure stays
+/// the call's: P2_FAILED, which its end answers.
+fn settle_p2(d: u64) {
+    let bit = 1 << (dw(d, D_DISK) / DPD)
+    let m = scratch.word(scratch.IO_P2)
+    if m & bit == 0 {
+        return
+    }
+    if ch_wait(d, ch_mark(d)) != 0 {
+        scratch.put_word(scratch.IO_P2, scratch.word(scratch.IO_P2) | P2_FAILED)
+    }
 }
 
 /// Write every dirty buffer of disk `d`, then FLUSH it: 0 or -EIO (the
@@ -3880,6 +3905,7 @@ pub fn sync(d: u64) -> u64 {
     if !present(d) {
         return 0
     }
+    settle_p2(d) // pax#849: this call's own write-through writes first, so the run writes a failed one again
     // pax#849: the same writes through the disk's chain (`sync_run`), waited for here, under the lock
     let t = run(d, true, true)
     if t != 0 {
