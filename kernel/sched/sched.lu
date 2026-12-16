@@ -4419,7 +4419,7 @@ const FMASK: u64 = 2047
 fn futex_bucket(key: u64) -> u64 {
     let word = key >> 2
     let mix = word ^ (word >> 10) ^ (word >> 20) ^ (word >> 30) ^ (word >> 40) ^ (word >> 50) ^ (word >> 60)
-    (mix ^ (key & 1)) & (SLOTS - 1)
+    (mix ^ (key & 1)) & 0
 }
 
 fn futex_slot(link: u64) -> u64 {
