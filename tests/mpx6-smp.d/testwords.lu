@@ -1018,6 +1018,74 @@ fn put_dec(base: u64, at: u64, v: u64) -> u64 {
     k
 }
 
+/// Required even in a full snapshot: emit every active word's totals
+/// before the optional processor and call details. Only the timestamp
+/// precedes these rows. The copy convoy reads the last one (mm).
+fn lock_totals(base: u64, at: u64) -> u64 {
+    if !lockled.active() { return at }
+    var n = at
+    var w: u64 = 0
+    while w < lockled.WORDS {
+        var took: u64 = 0
+        var gave: u64 = 0
+        var cont: u64 = 0
+        var slow: u64 = 0
+        var spin: u64 = 0
+        var hold: u64 = 0
+        var longest: u64 = 0
+        var longwait: u64 = 0
+        var lwc: u64 = 0
+        var c: u64 = 0
+        while c < MAXCPU && (c == 0 || c < ipi.count()) {
+            took += lockled.count(c, w, lockled.TOOK)
+            gave += lockled.count(c, w, lockled.GAVE)
+            cont += lockled.count(c, w, lockled.CONT)
+            slow += lockled.count(c, w, lockled.SLOW)
+            spin += lockled.count(c, w, lockled.SPIN)
+            hold += lockled.count(c, w, lockled.HOLD)
+            if lockled.count(c, w, lockled.LONGEST) > longest {
+                longest = lockled.count(c, w, lockled.LONGEST)
+            }
+            if lockled.count(c, w, lockled.LONGWAIT) > longwait {
+                longwait = lockled.count(c, w, lockled.LONGWAIT)
+                lwc = c
+            }
+            c += 1
+        }
+        if took != 0 && n < PAGE - 200 {
+            n = put_s(base, put_s(base, n, "lockall "), lockled.name(w))
+            n = put_dec(base, put_s(base, n, " took "), took)
+            n = put_dec(base, put_s(base, n, " gave "), gave)
+            n = put_dec(base, put_s(base, n, " contended "), cont)
+            n = put_dec(base, put_s(base, n, " slow "), slow)
+            n = put_dec(base, put_s(base, n, " spin "), spin)
+            n = put_dec(base, put_s(base, n, " hold "), hold)
+            n = put_dec(base, put_s(base, n, " longest "), longest)
+            n = put_dec(base, put_s(base, n, " longwait "), longwait)
+            n = put_dec(base, put_s(base, n, " cpu "), lwc)
+            if w == lockled.MM { // stage 3a, unit 2 (§13 (b)): that wait's call and its holder's
+                let (wk, wh) = lockled.mm_waited(lwc)
+                n = put_who(base, n, wk, wh)
+            }
+            n = put_b(base, n, 10)
+        }
+        w += 1
+    }
+    n
+}
+
+/// On wide boots keep all the counters but print the waiting and holding
+/// calls only for the longest wait. On ties the reader selects the last CPU.
+fn detail_cpu() -> u64 {
+    var best: u64 = 0
+    var i: u64 = 1
+    while i < ipi.count() && i < MAXCPU {
+        if cget(i, C_LONGWAIT) >= cget(best, C_LONGWAIT) { best = i }
+        i += 1
+    }
+    best
+}
+
 /// px166 (stage 3a, unit 1): the lock ledger's lines, before the keys so the page always holds them: `lock-ranks
 /// checked|off`, then per word and processor that took it `lock WORD cpu C took N gave G contended K spin S hold H
 /// longest L` (lockled's counters, never reset). Nothing without lockled's pages.
@@ -1171,60 +1239,11 @@ fn lock_text(base: u64, at: u64, room: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " active "), live_builds)
     n = put_b(base, n, 10)
     n = exec_text(base, n)
-    // stage 3a, unit 2: each word summed over the processors first (`lockall`), so the page holds every word at any
-    // count; the longest hold and the longest wait the largest, with the processor of that wait
-    var w: u64 = 0
-    while w < lockled.WORDS {
-        var took: u64 = 0
-        var gave: u64 = 0
-        var cont: u64 = 0
-        var slow: u64 = 0
-        var spin: u64 = 0
-        var hold: u64 = 0
-        var longest: u64 = 0
-        var longwait: u64 = 0
-        var lwc: u64 = 0
-        var c: u64 = 0
-        while c < MAXCPU && (c == 0 || c < ipi.count()) {
-            took += lockled.count(c, w, lockled.TOOK)
-            gave += lockled.count(c, w, lockled.GAVE)
-            cont += lockled.count(c, w, lockled.CONT)
-            slow += lockled.count(c, w, lockled.SLOW)
-            spin += lockled.count(c, w, lockled.SPIN)
-            hold += lockled.count(c, w, lockled.HOLD)
-            if lockled.count(c, w, lockled.LONGEST) > longest {
-                longest = lockled.count(c, w, lockled.LONGEST)
-            }
-            if lockled.count(c, w, lockled.LONGWAIT) > longwait {
-                longwait = lockled.count(c, w, lockled.LONGWAIT)
-                lwc = c
-            }
-            c += 1
-        }
-        if took != 0 && n < PAGE - 200 {
-            n = put_s(base, put_s(base, n, "lockall "), lockled.name(w))
-            n = put_dec(base, put_s(base, n, " took "), took)
-            n = put_dec(base, put_s(base, n, " gave "), gave)
-            n = put_dec(base, put_s(base, n, " contended "), cont)
-            n = put_dec(base, put_s(base, n, " slow "), slow)
-            n = put_dec(base, put_s(base, n, " spin "), spin)
-            n = put_dec(base, put_s(base, n, " hold "), hold)
-            n = put_dec(base, put_s(base, n, " longest "), longest)
-            n = put_dec(base, put_s(base, n, " longwait "), longwait)
-            n = put_dec(base, put_s(base, n, " cpu "), lwc)
-            if w == lockled.MM { // stage 3a, unit 2 (§13 (b)): that wait's call and its holder's
-                let (wk, wh) = lockled.mm_waited(lwc)
-                n = put_who(base, n, wk, wh)
-            }
-            n = put_b(base, n, 10)
-        }
-        w += 1
-    }
     // stage 3a, unit 2: the per-processor lines only where they leave `room` for every key (`ledger_text`'s count): the
     // page is one, and the keys come first (the closure, the known hold, MM-OFF-KLOCK); the `lockall` sums hold every
     // word's figures without them
     var lines: u64 = 0
-    w = 0
+    var w: u64 = 0
     while w < lockled.WORDS {
         var c: u64 = 0
         while c < MAXCPU && (c == 0 || c < ipi.count()) {
@@ -1293,7 +1312,8 @@ fn put_key(base: u64, at: u64, k: u64) -> u64 {
     put_s(base, at, if k == K_KTRAP { "ktrap" } else if k == K_BOOT { "boot" } else if k == K_TEST { "test" } else { "other" })
 }
 
-/// `/proc/pax-klock`'s text at `base`: `klock-ledger tsc T`; per processor `cpu I spin S fresh F contended C hold H
+/// `/proc/pax-klock`'s text at `base`: `klock-ledger tsc T`, then the lockall sums;
+/// per processor `cpu I spin S fresh F contended C hold H
 /// closed K longest L key K longwait W` (stage 3a, unit 2: its longest single wait; with `longest since-read`, the
 /// keys' longest holds and the waits count since the previous read; `klock-ledger hz H`, the TSC rate the known hold is
 /// timed at, once measured, and the `test` key's ` shortest S` after its longest); per key with a hold or a take `key NAME hold C N switched C kthread C spin C N`; `more N`
@@ -1304,6 +1324,7 @@ pub fn ledger_text(base: u64) -> u64 {
     }
     var n = put_dec(base, put_s(base, 0, "klock-ledger tsc "), tsc())
     n = put_b(base, n, 10)
+    n = lock_totals(base, n)
     // stage 3a, unit 2: the kernel's own TSC rate, once measured (the rows convert the known hold with it)
     if unsafe { tsc_hz } != 0 {
         n = put_b(base, put_dec(base, put_s(base, n, "klock-ledger hz "), unsafe { tsc_hz }), 10)
@@ -1324,6 +1345,7 @@ pub fn ledger_text(base: u64) -> u64 {
     let overs = unsafe { ((pax_klock as u64 + 80) as *u64).read_volatile() }
     n = put_dec(base, put_s(base, n, " overs "), overs)
     n = put_b(base, n, 10)
+    let detail = detail_cpu()
     var c: u64 = 0
     while c < ipi.count() && c < MAXCPU && n < PAGE - 200 {
         n = put_dec(base, put_s(base, n, "cpu "), c)
@@ -1335,7 +1357,9 @@ pub fn ledger_text(base: u64) -> u64 {
         n = put_dec(base, put_s(base, n, " longest "), cget(c, C_LONGEST))
         n = put_key(base, put_s(base, n, " key "), cget(c, C_LKEY))
         n = put_dec(base, put_s(base, n, " longwait "), cget(c, C_LONGWAIT))
-        n = put_who(base, n, cget(c, C_LWKEY), cget(c, C_LWHOLD)) // stage 3a, unit 2 (§13 (b))
+        if ipi.count() <= 8 || c == detail {
+            n = put_who(base, n, cget(c, C_LWKEY), cget(c, C_LWHOLD))
+        }
         n = put_b(base, n, 10)
         c += 1
     }
