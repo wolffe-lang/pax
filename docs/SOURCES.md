@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## Waiting for a cache slot during a volume read (#849)
+
+- Read PAX at `9ad6f5a88` and `e3d65ab9`: `kernel/block` for the clock hand, queue,
+  slot flags and disk identity, `kernel/ext2` for block mapping and
+  prefetch, and `kernel/tree`, `kernel/user`, `kernel/elf` and `kernel/vm`
+  for the callers and their retry bounds. Checked PAX's own counters
+  on concurrent reads of separate files. No other kernel or file-system
+  source was consulted.
+
 ## Process and task accounting in procfs
 
 - Read PAX at `7dc781f00`: `kernel/sched` and `kernel/process` for the
