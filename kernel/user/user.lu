@@ -2469,7 +2469,10 @@ fn ask_end(cmd: u64) {
 /// delivers one tick however long it is, and a disk is waited for with
 /// interrupts off (kernel/vblk's polled requests), so a process whose
 /// last writes wait on a slow disk is not ended for the disk's time,
-/// in which nothing else could run.
+/// in which nothing else could run. pax#849 waits for a disk off the
+/// kernel lock with interrupts on (kernel/block's `gap`), where ticks
+/// are delivered: those are the disk's time too, and the grace takes
+/// them out (`grace_ran`, kernel/block's `disk_ticks`).
 const GRACE_TICKS: u64 = 200
 /// px160: the end's bound by kernel/clock (30 s, in nanoseconds; the
 /// clock, not `timer.ticks`, which follows it only in kmain_console):
@@ -2561,6 +2564,17 @@ fn signal_all(sig: u64) {
     }
 }
 
+/// px160 (pax#472): the end's grace run since the timer had delivered `d0`
+/// ticks and kernel/block counted `g0` of them in its waits for a disk off
+/// the lock: the ticks delivered since less those of the disk's waits.
+/// `d0` is read before `g0` and `g` before `d`, so every tick `g` counts is
+/// one `d` counts; the floor at 0 is a guard, never reached.
+fn grace_ran(d0: u64, g0: u64) -> u64 {
+    let g = block.disk_ticks() - g0
+    let d = timer.delivered() - d0
+    if d > g { d - g } else { 0 }
+}
+
 /// px67: the end ends every process left (kmain_console's and
 /// kmain_session's halt, once init has ended; root's reboot(2)), as a distribution's init does before it
 /// unmounts: SIGTERM and SIGCONT to each (a stopped one too), then up to
@@ -2594,12 +2608,13 @@ pub fn end_processes(settle: bool) {
     sched.ending() // px67: pid 1 is ended too
     let t0 = timer.ticks()
     let d0 = timer.delivered()
+    let g0 = block.disk_ticks() // after d0, as grace_ran reads them the other way about
     let ns0 = clock.now_ns()
     signal_all(SIGTERM)
     signal_all(SIGCONT)
     var was = n
     var took: u64 = 0
-    while procs_left() != 0 && timer.delivered() - d0 < GRACE_TICKS && clock.now_ns() - ns0 < END_NS {
+    while procs_left() != 0 && grace_ran(d0, g0) < GRACE_TICKS && clock.now_ns() - ns0 < END_NS {
         let _s = sched.sleep(1)
         let now = procs_left()
         if now < was {
@@ -2608,7 +2623,7 @@ pub fn end_processes(settle: bool) {
         }
     }
     let left = procs_left()
-    let ran = timer.delivered() - d0
+    let ran = grace_ran(d0, g0)
     let bound = left != 0 && ran < GRACE_TICKS
     if left != 0 {
         say_killed(ran, (clock.now_ns() - ns0) / 1000000, bound)
