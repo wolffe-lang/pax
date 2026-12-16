@@ -5,9 +5,6 @@
 # fs-census.py --table . > notes/fs-census.tsv` and review the diff. State the method cannot see (a directory's
 # records, ext2's on-disk bytes in cached buffers, the words of other modules the file calls write) has no line.
 row	module	kind	name	guard	note
-B12	block	var	gaps_from	klock	block: a disk's request off the kernel lock (pax#849)
-B12	block	var	gaps_now	klock	block: a disk's request off the kernel lock (pax#849)
-B12	block	var	gaps_ticks	klock	block: a disk's request off the kernel lock (pax#849)
 B1	block	state	S_DEVF	klock	block: the module's frames
 B1	block	state	S_HASH	klock	block: the module's frames
 B1	block	state	S_HDRS	klock	block: the module's frames
@@ -104,6 +101,9 @@ B12	block	device	D_AIOBUSY	klock	block: a disk's request off the kernel lock (pa
 B12	block	device	D_AIODEV	klock	block: a disk's request off the kernel lock (pax#849)
 B12	block	device	D_AIOOP	klock	block: a disk's request off the kernel lock (pax#849)
 B12	block	state	S_AIOQ	klock	block: a disk's request off the kernel lock (pax#849)
+B12	block	var	gaps_from	klock	block: a disk's request off the kernel lock (pax#849)
+B12	block	var	gaps_now	klock	block: a disk's request off the kernel lock (pax#849)
+B12	block	var	gaps_ticks	klock	block: a disk's request off the kernel lock (pax#849)
 B13	scratch	cpu	IO_P1	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_P2	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
 B13	scratch	cpu	IO_RAW	cpu	block: a wait off the kernel lock and a call's P1 wait, each processor's (pax#849)
