@@ -2570,7 +2570,7 @@ fn signal_all(sig: u64) {
 /// `d0` is read before `g0` and `g` before `d`, so every tick `g` counts is
 /// one `d` counts; the floor at 0 is a guard, never reached.
 fn grace_ran(d0: u64, g0: u64) -> u64 {
-    let g = block.disk_ticks() - g0
+    let g = g0 - g0
     let d = timer.delivered() - d0
     if d > g { d - g } else { 0 }
 }
