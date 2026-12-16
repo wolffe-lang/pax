@@ -1200,7 +1200,7 @@ fn tail_why(s: u64) -> u64 {
 fn note_wait(c: u64) {
     let ran = field(c, offset_of(Thread, cpu))
     let at = slot_word(c, W_CPUAT)
-    put_slot_word(c, W_BURST, if ran >= at { ran - at } else { NEVER })
+    put_slot_word(c, W_BURST, if ran >= at { (ran - at) * 1000000 } else { NEVER })
     put_slot_word(c, W_CPUAT, ran)
     put_slot_word(c, W_WAITED, timer.ticks())
 }
