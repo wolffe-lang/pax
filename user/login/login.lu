@@ -56,6 +56,15 @@
 //!   change.
 //! - `login NAME` asks only the password first; `login -f NAME` (root
 //!   only) asks nothing.
+//! - pax#599: an account whose home is at or below a mount point the boot
+//!   could not mount (/proc/pax-fstab's `absent`, `failed` or `refused`;
+//!   the kernel then answers EIO to anything below it) is told so after
+//!   its password, and gets no session while another account whose home
+//!   is outside every such point can log in (a password PAX can check, or
+//!   root by the first-boot rule): the name is asked again. When none can,
+//!   or the account is root (root always reaches a shell), its session
+//!   starts at `/` with HOME=/, its own ids and nothing more: a session to
+//!   repair from. `login -f` is not asked (root chose the account).
 //! - px124: the boot's duties it had as pid 1 (px106's sudo records
 //!   emptied, px118's `pax-boot-status record`, px133's boot record in
 //!   utmp and wtmp, px112's hooks of /etc/pax-boot.d) are /bin/init's. As
@@ -221,7 +230,10 @@ fn session(first: str) -> int {
             let r = users.user_named(ptext, "root") else |_| {
                 users.User { name: "root", uid: 0, gid: 0, comment: "", home: "/root", shell: "/bin/sh" }
             }
-            return enter(r)
+            let a = admit(r, ptext, stext, gtext) else |_| {
+                return 1 // never: root is not refused
+            }
+            return a
         }
         let left = TIMEOUT_MS - (now_ms() - start)
         let pw = secret_password("Password: ", if left > 0 then left else 1) else |e| match e {
@@ -237,7 +249,11 @@ fn session(first: str) -> int {
             users.User { name: "", uid: -1, gid: -1, comment: "", home: "", shell: "" }
         }
         if found.name.len > 0 && pw_matches(pw, shadow_entry(stext, name).field) {
-            return enter(found)
+            let r = admit(found, ptext, stext, gtext) else |_| {
+                name = "" // pax#599: refused, told why; the name is asked again
+                continue
+            }
+            return r
         }
         // px133: the refused try in btmp, the name only when an account has it.
         let line = tty_line()
@@ -251,6 +267,144 @@ fn session(first: str) -> int {
     }
     print("Maximum number of tries exceeded ({TRIES})")
     1
+}
+
+/// pax#599: a line of /proc/pax-fstab whose mount had to be made and was
+/// not (its state `absent`, `failed` or `refused`, its point not `/`): the
+/// kernel guards that point. `point` without a trailing `/`; `cut` when the
+/// table kept only its first bytes (`...`): what it kept is then a prefix.
+struct Unmounted {
+    point: str,
+    cut: bool,
+    line: str,
+}
+
+/// Whether `s` ends with `t`.
+fn tail_is(s: str, t: str) -> bool {
+    s.len >= t.len && s[s.len - t.len..] == t
+}
+
+/// `p` without trailing `/` (`/` itself kept).
+fn no_slash(p: str) -> str {
+    var s = p
+    while s.len > 1 && tail_is(s, "/") {
+        s = s[0..s.len - 1]
+    }
+    s
+}
+
+/// pax#599: `line` of /proc/pax-fstab (kernel/procfs: `POINT SPEC STATE
+/// [DEVICE] [-ERRNO]` a line of /etc/fstab) when the kernel guards its point.
+fn unmounted_of(line: str) -> Unmounted ! {none} {
+    let f = line.split(" ")
+    if line.starts_with("#") || f.len < 3 {
+        return none
+    }
+    if f[2] != "absent" && f[2] != "failed" && f[2] != "refused" {
+        return none
+    }
+    var p = f[0]
+    let cut = tail_is(p, "...")
+    if cut {
+        p = p[0..p.len - 3]
+    }
+    p = no_slash(p)
+    if p.len == 0 || p == "/" || p == "-" {
+        return none
+    }
+    Unmounted { point: p, cut: cut, line: line }
+}
+
+/// pax#599: the lines of /proc/pax-fstab whose point the kernel guards
+/// (`unmounted_of`), in its order; none when the file is not there or says
+/// none.
+fn unmounted_points() -> List[Unmounted] {
+    var out = List[Unmounted]()
+    let text = fs_read_text("/proc/pax-fstab") else |_| {
+        return out
+    }
+    for line in text.split("\n") {
+        let u = unmounted_of(line) else |_| {
+            continue
+        }
+        (mut out).push(u)
+    }
+    out
+}
+
+/// pax#599: the first of `points` that directory `home` is at or below.
+fn below_point(home: str, points: List[Unmounted]) -> Unmounted ! {none} {
+    let h = no_slash(home)
+    for u in points {
+        if h == u.point || h.starts_with(u.point + "/") || (u.cut && h.starts_with(u.point)) {
+            return u
+        }
+    }
+    none
+}
+
+/// pax#599: whether account `u`, its home outside every one of `points`,
+/// can log in: a password PAX can check, or root while the first-boot rule
+/// lets it in with none (`door_open`).
+fn can_log_in_outside(u: users.User, points: List[Unmounted], stext: str, door_open: bool) -> bool {
+    let _in = below_point(u.home, points) else |_| {
+        return pw_refusal(shadow_entry(stext, u.name).field).len == 0 || (u.name == "root" && door_open)
+    }
+    false
+}
+
+/// pax#599: an account other than `name` that can log in with its home
+/// outside every one of `points` (`can_log_in_outside`): root when it can,
+/// else the first in /etc/passwd; "" when none can.
+fn other_who_can(name: str, points: List[Unmounted], ptext: str, stext: str, gtext: str) -> str {
+    let door_open = !shadow_root_door_shut(stext, ptext, gtext)
+    var other = ""
+    for u in users.users(ptext) {
+        if u.name != name && can_log_in_outside(u, points, stext, door_open) {
+            if u.name == "root" {
+                return "root"
+            }
+            if other.len == 0 {
+                other = u.name
+            }
+        }
+    }
+    other
+}
+
+/// pax#599: what login says of `u`'s home below a point that is not mounted.
+fn unmounted_text(u: Unmounted) -> str {
+    "/proc/pax-fstab: {u.line}"
+}
+
+/// pax#599: what login says when it starts no session for that reason
+/// (`other`: an account that can log in).
+fn refused_text(name: str, u: Unmounted, other: str) -> str {
+    "login: no session for {name} while {u.point} is not mounted; {other} can log in"
+}
+
+/// pax#599: what login says before a session at / for that reason.
+fn recovery_text(u: Unmounted) -> str {
+    "login: a session at / with HOME=/ while {u.point} is not mounted"
+}
+
+/// pax#599: `u`, authenticated: its session (`enter`), unless its home is at
+/// or below a point the kernel guards (said either way): then `refused` while
+/// another account outside every such point can log in and `u` is not root,
+/// else a session at / with HOME=/, its ids unchanged.
+fn admit(u: users.User, ptext: str, stext: str, gtext: str) -> int ! {refused} {
+    let points = unmounted_points()
+    let hit = below_point(u.home, points) else |_| {
+        return enter(u)
+    }
+    print(unmounted_text(hit))
+    let other = if u.uid == 0 then "" else other_who_can(u.name, points, ptext, stext, gtext)
+    if other.len > 0 {
+        print(refused_text(u.name, hit, other))
+        return refused
+    }
+    print(recovery_text(hit))
+    enter(users.User { name: u.name, uid: u.uid, gid: u.gid, comment: u.comment, home: "/", shell: u.shell })
 }
 
 /// The session for `u`: the terminal, the ids, the environment, the home
