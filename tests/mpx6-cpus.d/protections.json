@@ -270,7 +270,7 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/fstab/fstab.lu:172",
+    "site": "kernel/fstab/fstab.lu:417",
     "function": "pax_flushd",
     "protection": "writeback pass, tree/volume/block cache and flush counters",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
@@ -438,13 +438,13 @@
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:823",
+    "site": "kernel/kmain_console.lu:824",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:837",
+    "site": "kernel/kmain_console.lu:838",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
@@ -612,25 +612,25 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_session.lu:298",
+    "site": "kernel/kmain_session.lu:299",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_session.lu:309",
+    "site": "kernel/kmain_session.lu:310",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_session.lu:365",
+    "site": "kernel/kmain_session.lu:366",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_session.lu:382",
+    "site": "kernel/kmain_session.lu:383",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"

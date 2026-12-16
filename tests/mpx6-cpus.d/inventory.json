@@ -849,42 +849,42 @@
   [
     "global",
     "kernel/files/files.lu",
-    7278,
+    7284,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7279,
+    7285,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7280,
+    7286,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7281,
+    7287,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7282,
+    7288,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    7283,
+    7289,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -954,56 +954,77 @@
   [
     "global",
     "kernel/fstab/fstab.lu",
-    140,
+    153,
     "<module>",
     "var write_back: u64 = 0"
   ],
   [
     "global",
     "kernel/fstab/fstab.lu",
-    141,
+    154,
     "<module>",
     "var flushed: u64 = 0"
   ],
   [
     "global",
     "kernel/fstab/fstab.lu",
-    144,
+    157,
     "<module>",
     "var staged: u64 = 0"
   ],
   [
     "global",
     "kernel/fstab/fstab.lu",
-    148,
+    161,
     "<module>",
     "var usb_later: u64 = 0"
   ],
   [
     "global",
     "kernel/fstab/fstab.lu",
-    149,
+    162,
     "<module>",
     "var deferred: u64 = 0"
   ],
   [
     "global",
     "kernel/fstab/fstab.lu",
-    151,
+    164,
     "<module>",
     "var line_no: u64 = 0"
   ],
   [
     "global",
     "kernel/fstab/fstab.lu",
-    152,
+    165,
     "<module>",
     "var trial_n: u64 = 0"
   ],
   [
+    "global",
+    "kernel/fstab/fstab.lu",
+    194,
+    "<module>",
+    "var status_frame: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/fstab/fstab.lu",
+    195,
+    "<module>",
+    "var status_kept: u64 = 0"
+  ],
+  [
+    "global",
+    "kernel/fstab/fstab.lu",
+    196,
+    "<module>",
+    "var status_past: u64 = 0"
+  ],
+  [
     "irq-save",
     "kernel/fstab/fstab.lu",
-    172,
+    417,
     "pax_flushd",
     "let saved = sync.irq_save()"
   ],
@@ -1395,14 +1416,14 @@
   [
     "lock",
     "kernel/kmain_console.lu",
-    823,
+    824,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_console.lu",
-    837,
+    838,
     "kmain",
     "let _off = sync.irq_save()"
   ],
@@ -1612,28 +1633,28 @@
   [
     "irq-save",
     "kernel/kmain_session.lu",
-    298,
+    299,
     "kmain",
     "let usb_saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/kmain_session.lu",
-    309,
+    310,
     "kmain",
     "let sl = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/kmain_session.lu",
-    365,
+    366,
     "kmain",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/kmain_session.lu",
-    382,
+    383,
     "kmain",
     "let _off = sync.irq_save()"
   ],
