@@ -51,6 +51,7 @@ fn fx_record(woke: u64, scans: u64, visits: u64) {
     if fx_read(5) != 0 {
         fx_set(6, fx_read(6) + 1)
         fx_set(7, fx_read(7) + visits)
+        fx_set(75, fx_read(75) + woke)
         return
     }
     fx_set(0, fx_read(0) + 1)
@@ -61,6 +62,7 @@ fn fx_record(woke: u64, scans: u64, visits: u64) {
 }
 
 pub fn fx_snapshot() -> (u64, u64, u64, u64) {
+    fx_validate()
     let leader = field(cur(), offset_of(Thread, lead))
     var sleepers: u64 = 0
     var pipes: u64 = 0
@@ -92,6 +94,14 @@ REPORT = '''    n = put_s(base, n, "futex-work")
     n = put_dec(base, put_b(base, n, 32), fx_pipes)
     n = put_dec(base, put_b(base, n, 32), fx_peak)
     n = put_b(base, n, 10)
+    n = put_s(base, n, "futex-check")
+    n = put_dec(base, put_b(base, n, 32), sched.fx_read(6))
+    n = put_dec(base, put_b(base, n, 32), sched.fx_read(7))
+    n = put_dec(base, put_b(base, n, 32), sched.fx_read(72))
+    n = put_dec(base, put_b(base, n, 32), sched.fx_read(73))
+    n = put_dec(base, put_b(base, n, 32), sched.fx_read(74))
+    n = put_dec(base, put_b(base, n, 32), sched.fx_read(75))
+    n = put_b(base, n, 10)
     n = put_s(base, n, "futex-order")
     var fj: u64 = 0
     while fj < 64 {
@@ -117,11 +127,14 @@ def instrument(s):
     var woke: u64 = 0''')
     loop = '    while link != 0 && woke < n {'
     body = one(body, loop, '    if n != 0 { fx_scans += 1 }\n' + loop + '\n        fx_visits += 1')
+    candidate = '        let best = futex_slot(link)'
+    body = one(body, candidate, candidate + '''
+        if field(best, offset_of(Thread, fkey)) != key { fx_set(74, fx_read(74) + 1) }''')
     slot = '        let bf = field(best, offset_of(Thread, frame))'
     body = one(body, slot, '        fx_selected(best, woke)\n' + slot)
     body = one(body, '\n    woke', '\n    fx_record(woke, fx_scans, fx_visits)\n    woke')
-    s = s[:start] + body + s[end:] + STATE
-    return one(s, '    put_sv(S_TOP, FIRST) //', '    fx_start()\n    put_sv(S_TOP, FIRST) //')
+    s = s[:start] + body + s[end:] + STATE + Path(__file__).with_name('futex-check.lu').read_text()
+    return one(s, '    put_sv(S_TOP, FIRST) //', '    fx_start()\n    fx_fixture()\n    put_sv(S_TOP, FIRST) //')
 
 
 def stage(root, out):
