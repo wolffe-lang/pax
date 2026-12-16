@@ -44,7 +44,16 @@ Rows predicted RED on the unchanged kernel, then green (the reasons a verdict ma
                             groups 27 and 1000 [ids], no more rights: EACCES in / and /etc [rights], EIO at and
                             below its home [written], /tmp writable [usable]; root's try refused [setup]
   HOME-recovery-quiet       the same with `quiet` on the kernel command line
+  MOUNT-gd-eio              a read error (blkdebug EIO) on the descriptor block: the kernel's line for the failed
+                            mount says `not mounted, -5`, the disk's error, never a malformed volume's -22 [errno]
+  MOUNT-root-eio            the same on the root inode's block (found by debugfs `imap <2>`)
+  MOUNT-jsb-eio             an ext3 volume, the same on its journal's superblock (debugfs `bmap <8> 0`)
+  MOUNT-jind-eio            an ext3 volume, the same on its journal's indirect block (debugfs `stat <8>`'s IND)
 Controls, green before and after (what must not change):
+  MOUNT-gd-bad              every read good, group 0's inode table set to 0 (debugfs `set_bg`): still -22
+  MOUNT-root-bad            every read good, inode 2 made a regular file (debugfs `sif`): still -22
+  MOUNT-jsb-bad             ext3, every read good, the journal superblock's magic zeroed (debugfs `zap_block`): -22
+  MOUNT-jind-bad            ext3, every read good, the indirect block's first pointer 0xffffffff: still -22
   HOME-root-shell           /home failed: root reaches a shell at the console (homesh as a run-list command after
                             homeprobe: uid 0, a create in /root and in /tmp, a listing of / with home) [console], and
                             through login with its password (uid 0 at /root with HOME=/root, the same) [login]
@@ -77,6 +86,39 @@ HERE = Path(__file__).resolve().parent
 EIO, EACCES = 5, 13
 SAID = 'fstab: %s is not mounted ('
 GD_READ = ('[inject-error]\nevent = "read_aio"\niotype = "read"\nerrno = "5"\nsector = "8"\nimmediately = "off"\n')
+# The MOUNT rows: (row, file system, how the block to fail is found or None, the debugfs -w damage or None, errno).
+# A find is a debugfs request and the pattern its answer's block number is read with; a damage names the block it
+# needs by the find of the same structure ({block}).
+FIND = {'gd': None, 'root': ('imap <2>', r'located at block (\d+)'), 'jsb': ('bmap <8> 0', r'^(\d+)$'),
+        'jind': ('stat <8>', r'\(IND\):(\d+)')}
+MOUNT_ROWS = [('MOUNT-gd-eio', 'ext2', 'gd', None, 5), ('MOUNT-root-eio', 'ext2', 'root', None, 5),
+              ('MOUNT-jsb-eio', 'ext3', 'jsb', None, 5), ('MOUNT-jind-eio', 'ext3', 'jind', None, 5),
+              ('MOUNT-gd-bad', 'ext2', None, 'set_bg 0 inode_table 0', 22),
+              ('MOUNT-root-bad', 'ext2', None, 'sif <2> mode 0100644', 22),
+              ('MOUNT-jsb-bad', 'ext3', 'jsb', 'zap_block -o 0 -l 4 -p 0 {block}', 22),
+              ('MOUNT-jind-bad', 'ext3', 'jind', 'zap_block -o 0 -l 4 -p 255 {block}', 22)]
+
+
+def rule_at(block, bs=4096):
+    """GD_READ moved to the first sector of `block` (4 KiB blocks: 8 sectors a block)."""
+    return GD_READ.replace('sector = "8"', 'sector = "%d"' % (block * bs // 512))
+
+
+def find_block(image, what, log=None):
+    """The block debugfs names for structure `what` (FIND) on `image`: an int, or an AssertionError with its words."""
+    if FIND[what] is None:
+        return 1  # the descriptor table follows the superblock's block 0 (4 KiB blocks)
+    req, pattern = FIND[what]
+    p = run(['debugfs', '-R', req, image], log)
+    m = re.search(pattern, p.stdout.decode(errors='replace'), re.M)
+    assert p.returncode == 0 and m, ('debugfs ' + req, p.stdout.decode(errors='replace')[-300:])
+    return int(m[1])
+
+
+def judge_errno(probe, want, point='/home'):
+    """The kernel's line for the failed mount says -`want`."""
+    line = 'fstab: /dev/vda on %s: not mounted, -%d' % (point, want)
+    return set() if line in probe['fstab-log'] else {'errno'}
 HOME_LINE = '/dev/vda\t/home\text2\tdefaults\t0\t2\n'
 NOFAIL_LINE = '/dev/vda\t/home\text2\tdefaults,nofail\t0\t2\n'
 LABEL_LINE = 'LABEL=pax-home\t/home\text2\tdefaults\t0\t2\n'
@@ -107,11 +149,11 @@ def run(argv, log=None, data=None):
     return p
 
 
-def disk(name):
+def disk(name, fstype='ext2'):
     path = WORK / (name + '.img')
     with path.open('wb') as f:
         f.truncate(32 << 20)
-    p = run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-L', 'pax-home', path], name + '.mke2fs.log')
+    p = run(['mke2fs', '-q', '-F', '-t', fstype, '-b', '4096', '-L', 'pax-home', path], name + '.mke2fs.log')
     assert p.returncode == 0, ('mke2fs', p.stdout[-300:])
     p = run(['e2fsck', '-fn', path], name + '.fresh.log')
     assert p.returncode == 0, ('e2fsck -fn on the fresh disk', p.stdout[-300:])
@@ -623,6 +665,18 @@ def main():
         image = disk('usb-late')
         usable('HOME-usb-late', LABEL_LINE, image, extra=usb(image), line='/home LABEL=pax-home mounted sda')
     row('HOME-usb-late', usb_late)
+
+    def mount_row(name, fstype, what, damage, want):
+        image = disk(name, fstype)
+        block = find_block(image, what, name + '.find.log') if what else None
+        if damage:
+            r = run(['debugfs', '-w', '-R', damage.format(block=block), image], name + '.damage.log')
+            assert r.returncode == 0, ('debugfs -w ' + damage, r.stdout[-300:])
+        rule = rule_at(block) if not damage else None
+        p = boot(name, '/dev/vda\t/home\t%s\tdefaults\t0\t2\n' % fstype, [image], rule)
+        verdict(name, judge_errno(p, want), block=block, sector=None if damage else block * 8, log=p['fstab-log'])
+    for case in MOUNT_ROWS:
+        row(case[0], lambda case=case: mount_row(*case))
     s1 = {}
 
     def login_refused():
@@ -700,6 +754,8 @@ for turn in range(2):
 
 
 def selftest():
+    global REPO
+    REPO = HERE.parent.parent
     fails = []
 
     def check(name, got, want):
@@ -774,6 +830,32 @@ def selftest():
                 check('console pax refused', judge_refused(got['pax']), set())
                 check('console root login', judge_root_login(got['root']), set())
             check('console %s: no password in the log' % mode, b'right' in (d / 'serial.log').read_bytes(), False)
+    # The MOUNT rows' rule and judge, and (with native e2fsprogs: PAX_E2FS_NATIVE=1) every debugfs request and
+    # damage they make, on a fresh ext3 volume of their own size.
+    check('rule_at 1 is GD_READ', rule_at(1), GD_READ)
+    check('rule_at 1234', 'sector = "9872"' in rule_at(1234), True)
+    trunk_line = parse_probe('fstab: /dev/vda on /home: not mounted, -22\nPROBE DONE\n')
+    check('errno trunk eio', judge_errno(trunk_line, 5), {'errno'})
+    check('errno trunk bad', judge_errno(trunk_line, 22), set())
+    check('errno fixed eio', judge_errno(parse_probe('fstab: /dev/vda on /home: not mounted, -5\n'), 5), set())
+    if os.environ.get('PAX_E2FS_NATIVE') == '1' and shutil.which('mke2fs') and shutil.which('debugfs'):
+        global WORK
+        with tempfile.TemporaryDirectory() as t:
+            WORK = Path(t)
+            image = disk('st', 'ext3')
+            found = {w: find_block(image, w) for w in FIND}
+            check('debugfs finds', all(isinstance(v, int) and v > 1 for k, v in found.items() if k != 'gd'), True)
+            print('selftest: blocks %s' % sorted(found.items()), flush=True)
+            for name, fstype, what, damage, want in MOUNT_ROWS:
+                if damage:
+                    c = WORK / (name + '.img')
+                    shutil.copyfile(image, c)
+                    r = run(['debugfs', '-w', '-R', damage.format(block=found.get(what)), c])
+                    check('damage ' + name, r.returncode, 0)
+                    c.unlink()
+    else:
+        print('selftest: debugfs rows not rehearsed here (needs PAX_E2FS_NATIVE=1 and e2fsprogs): the kit runs them',
+              flush=True)
     # homesh's own lines, where it can be built (Linux with a C compiler): every command, parsed back.
     if shutil.which('cc') and sys.platform.startswith('linux'):
         with tempfile.TemporaryDirectory() as t:
