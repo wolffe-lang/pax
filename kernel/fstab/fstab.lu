@@ -151,6 +151,154 @@ var deferred: u64 = 0
 var line_no: u64 = 0
 var trial_n: u64 = 0 // B4: this boot's attempt of the kernel on trial (1-3), 0 when none was counted
 
+// pax#599: how the boot left each line of /etc/fstab, for /proc/pax-fstab (kernel/procfs makes its text from
+// `status_*`). One record a line that names something to mount (a comment or a blank line has none), kept in one
+// frame taken at the first record: at most STATUS_LINES records of STATUS_BYTES. Their text fits procfs's page: a
+// line is at most 142 bytes (two names of NAME_KEPT and `...`, the longest state, a device's name, ` -255`, three
+// spaces and a newline), 28 of them 3,976, and the note of lines not kept after them.
+// A line past the last is counted (`status_past`), not kept. A line deferred for the USB disks is recorded when
+// `mount_deferred` takes it. A record: +0 its state (ST_*), +1 its errno (a failed mount's, else 0), +2 and +3 the
+// bytes kept of its point and of its spec (at most NAME_KEPT each; NAME_KEPT + 1 marks one cut there), +4 its
+// line's number (16 bits), +8 its device (kernel/block's; block.DEVS when there is none), +16 its point's bytes,
+// +64 its spec's. A later mount(2) changes no record: the table is the boot's.
+/// pax#599: the records the table keeps at most (its text then fits one page).
+pub const STATUS_LINES: u64 = 28
+const STATUS_BYTES: u64 = 128
+/// pax#599: the bytes kept of a line's point and of its spec, each.
+pub const NAME_KEPT: u64 = 48
+/// pax#599: a record's state: the line's volume (or tmpfs, or `/`) mounted.
+pub const ST_MOUNTED: u64 = 1
+/// pax#599: no device, and the line says `nofail`: excused.
+pub const ST_ABSENT_OPTIONAL: u64 = 2
+/// pax#599: no device for a line that does not say `nofail`.
+pub const ST_ABSENT: u64 = 3
+/// pax#599: the device was found and its mount failed (the record keeps the errno), `nofail` or not.
+pub const ST_FAILED: u64 = 4
+/// pax#599: the mount point is no directory of the tree.
+pub const ST_NO_DIRECTORY: u64 = 5
+/// pax#599: a line the table refuses by name (its fields, its type, ext3 on no journal, a `/` line not the root's).
+pub const ST_REFUSED: u64 = 6
+var status_frame: u64 = 0
+var status_kept: u64 = 0
+var status_past: u64 = 0
+
+fn sb8(a: u64, v: u64) {
+    // # Safety: a byte of the status frame (taken in `record`, the kernel's for its life), through the HHDM.
+    unsafe { (a as *u8).write_volatile(v as u8) }
+}
+
+fn rb8(a: u64) -> u64 {
+    // # Safety: as `sb8`.
+    let v = unsafe { (a as *u8).read_volatile() }
+    v as u64
+}
+
+fn sw64(a: u64, v: u64) {
+    // # Safety: as `sb8`; `a` is 8-aligned (a record's +8).
+    unsafe { (a as *u64).write_volatile(v) }
+}
+
+fn rw64(a: u64) -> u64 {
+    // # Safety: as `sw64`.
+    unsafe { (a as *u64).read_volatile() }
+}
+
+/// pax#599: line `ln`'s record: its state, device and errno, and the bytes of its point [pa, pa + pl) and spec
+/// [sa, sa + sl) (the table's own text, read with `byte`). A record of the same line is replaced.
+fn record(ln: u64, state: u64, dev: u64, errno: u64, pa: u64, pl: u64, sa: u64, sl: u64) {
+    // # Safety: scalar module vars, written at boot with IF clear.
+    var base = unsafe { status_frame }
+    if base == 0 {
+        let pf = frames.alloc() else 0
+        if pf == 0 {
+            log.put("fstab: no frame for /proc/pax-fstab's table; it stays empty")
+            log.end()
+            return
+        }
+        base = pf + frames.hhdm()
+        // # Safety: as above.
+        unsafe { status_frame = base }
+    }
+    // # Safety: as above.
+    let kept = unsafe { status_kept }
+    var i: u64 = 0
+    while i < kept && (rb8(base + i * STATUS_BYTES + 4) | (rb8(base + i * STATUS_BYTES + 5) << 8)) != (ln & 0xffff) {
+        i += 1
+    }
+    if i == kept {
+        if kept >= STATUS_LINES {
+            // # Safety: as above.
+            unsafe { status_past = status_past + 1 }
+            return
+        }
+        // # Safety: as above.
+        unsafe { status_kept = kept + 1 }
+    }
+    let r = base + i * STATUS_BYTES
+    sb8(r, state)
+    sb8(r + 1, if errno > 255 { 255 } else { errno })
+    sb8(r + 4, ln & 0xff)
+    sb8(r + 5, (ln >> 8) & 0xff)
+    sw64(r + 8, dev)
+    var k: u64 = 0
+    while k < pl && k < NAME_KEPT {
+        sb8(r + 16 + k, byte(pa + k))
+        k += 1
+    }
+    sb8(r + 2, if pl > NAME_KEPT { NAME_KEPT + 1 } else { pl })
+    k = 0
+    while k < sl && k < NAME_KEPT {
+        sb8(r + 64 + k, byte(sa + k))
+        k += 1
+    }
+    sb8(r + 3, if sl > NAME_KEPT { NAME_KEPT + 1 } else { sl })
+}
+
+/// pax#599: the number of the line `mount_all` or `mount_deferred` is at.
+fn line_now() -> u64 {
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { line_no }
+}
+
+/// pax#599: how many records the table keeps, and how many lines past STATUS_LINES it counted.
+pub fn status_count() -> (u64, u64) {
+    // # Safety: scalar module vars, written at boot only.
+    unsafe { (status_kept, status_past) }
+}
+
+/// pax#599: the record of the table's `i`-th line in /etc/fstab's order (i < status_count's first): its state,
+/// errno and device, and the HHDM addresses and lengths of its point's and spec's kept bytes, with whether each
+/// was cut at NAME_KEPT.
+pub fn status_at(i: u64) -> (u64, u64, u64, u64, u64, u64, u64, bool, bool) {
+    // # Safety: scalar module vars, written at boot only.
+    let base = unsafe { status_frame }
+    let (kept, _past) = status_count()
+    // The i-th smallest line number among the kept records (they are few: STATUS_LINES at most).
+    var last: u64 = 0
+    var pick: u64 = 0
+    var n: u64 = 0
+    while n <= i {
+        var best: u64 = 0x10000
+        var j: u64 = 0
+        while j < kept {
+            let a = base + j * STATUS_BYTES
+            let l = rb8(a + 4) | (rb8(a + 5) << 8)
+            if l < best && (n == 0 || l > last) {
+                best = l
+                pick = j
+            }
+            j += 1
+        }
+        last = best
+        n += 1
+    }
+    let r = base + pick * STATUS_BYTES
+    let pl = rb8(r + 2)
+    let sl = rb8(r + 3)
+    (rb8(r), rb8(r + 1), rw64(r + 8), r + 16, if pl > NAME_KEPT { NAME_KEPT } else { pl }, r + 64,
+     if sl > NAME_KEPT { NAME_KEPT } else { sl }, pl > NAME_KEPT, sl > NAME_KEPT)
+}
+
 /// Whether a volume is mounted write-back.
 pub fn wants_flusher() -> bool {
     // # Safety: a scalar module var, written at boot.
@@ -953,6 +1101,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         log.put("fstab: refused: a line of fewer than three fields: ")
         put_span(a, n)
         log.end()
+        record(line_now(), ST_REFUSED, block.DEVS, 0, ga, gl, fa, fl)
         return false
     }
     // The options.
@@ -1011,10 +1160,14 @@ fn mount_line(a: u64, n: u64) -> bool {
         p = q + 1
     }
     if is(ga, gl, "/") {
-        return root_line(fa, fl, opts)
+        let rooted = root_line(fa, fl, opts)
+        record(line_now(), if rooted { ST_MOUNTED } else { ST_REFUSED }, block.DEVS, 0, ga, gl, fa, fl)
+        return rooted
     }
     if is(ta, tl, "tmpfs") {
-        return tmpfs_line(fa, fl, ga, gl, opts, mode)
+        let made = tmpfs_line(fa, fl, ga, gl, opts, mode)
+        record(line_now(), if made { ST_MOUNTED } else { ST_REFUSED }, block.DEVS, 0, ga, gl, fa, fl)
+        return made
     }
     if !is(ta, tl, "ext2") && !is(ta, tl, "ext3") && !is(ta, tl, "ext4") {
         log.put("fstab: refused: ")
@@ -1025,6 +1178,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         put_span(ta, tl)
         log.put("; ext2, ext3, ext4 and tmpfs are the ones)")
         log.end()
+        record(line_now(), ST_REFUSED, block.DEVS, 0, ga, gl, fa, fl)
         return false
     }
     let t3 = is(ta, tl, "ext3") // px68
@@ -1051,6 +1205,7 @@ fn mount_line(a: u64, n: u64) -> bool {
             log.put(" stays the tree's")
             log.end()
         }
+        record(ln, if opts & O_NOFAIL != 0 { ST_ABSENT_OPTIONAL } else { ST_ABSENT }, block.DEVS, 0, ga, gl, fa, fl)
         return false
     }
     let point = walk(ga, gl)
@@ -1061,6 +1216,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         put_span(ga, gl)
         log.put(": no such directory; not mounted")
         log.end()
+        record(ln, ST_NO_DIRECTORY, d, 0, ga, gl, fa, fl)
         return false
     }
     if t3 && !volume.has_journal(d) {
@@ -1070,6 +1226,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         put_span(ga, gl)
         log.put(": ext3 asked of a volume with no journal")
         log.end()
+        record(ln, ST_REFUSED, d, 0, ga, gl, fa, fl)
         return false
     }
     let wt = opts & O_SYNC != 0
@@ -1092,6 +1249,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         log.put(": not mounted, -")
         log.dec((!m + 1) as int)
         log.end()
+        record(ln, ST_FAILED, d, !m + 1, ga, gl, fa, fl)
         return false
     }
     let v = tree.mounted(m)
@@ -1118,6 +1276,7 @@ fn mount_line(a: u64, n: u64) -> bool {
     }
     log.end()
     volume.report(v)
+    record(ln, ST_MOUNTED, d, 0, ga, gl, fa, fl)
     true
 }
 
