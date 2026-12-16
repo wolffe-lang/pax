@@ -112,6 +112,9 @@ static void call_rows(void) {
     say("getrusage: a NULL buffer %ld, a buffer at 8 %ld, who 5 with a NULL buffer %ld\n", ru(RUSAGE_SELF, 0),
         ru(RUSAGE_CHILDREN, (struct rusage *)8), ru(5, 0));
     struct rusage s = get(RUSAGE_SELF), c = get(RUSAGE_CHILDREN), t = get(RUSAGE_THREAD);
+    if (getenv("PAX_USAGE_OBSERVE"))
+        say("io: majflt %ld inblock %ld oublock %ld (self); %ld %ld %ld (thread)\n",
+            s.ru_majflt, s.ru_inblock, s.ru_oublock, t.ru_majflt, t.ru_inblock, t.ru_oublock);
     say("getrusage: the unmaintained fields 0 (ixrss idrss isrss nswap msgsnd msgrcv nsignals): self %s, children %s, thread %s\n",
         yes(unmaintained_zero(s)), yes(unmaintained_zero(c)), yes(unmaintained_zero(t)));
     say("getrusage: majflt, inblock and oublock 0: self %s, children %s, thread %s\n",
@@ -330,7 +333,7 @@ static int between(long ticks, struct timeval a, struct timeval b) {
 /* The leader blocks until the worker exits; use an actual sleeping state
  * as the barrier, not a guess about how fast the parent got to join. */
 static int worker_tid, worker_state, worker_ok;
-static long worker_ticks;
+static long worker_ticks, prior_tasks;
 static void *proc_worker(void *unused) {
     (void)unused;
     int pid = getpid(), tid = syscall(SYS_gettid);
@@ -345,21 +348,27 @@ static void *proc_worker(void *unused) {
     } while (now() < end);
     struct sample s = sample(pid, tid), l = sample(pid, pid), g = sample(pid, 0), me = sample(0, 0);
     worker_ticks = s.f[14];
+    if (getenv("PAX_USAGE_OBSERVE"))
+        say("task: utime group %ld leader %ld worker %ld prior %ld; start %ld %ld; size %ld/%ld rss %ld/%ld\n",
+            g.f[14], l.f[14], s.f[14], prior_tasks, l.f[22], s.f[22], g.f[23], s.f[23], g.f[24], s.f[24]);
     worker_ok = s.ok && l.ok && g.ok && me.ok && me.state == 'S' && !strcmp(me.name, g.name) &&
         !strcmp(s.name, "run ) here") && strcmp(l.name, s.name) && s.f[4] == g.f[4] &&
         g.f[20] == 2 && s.f[20] == 2 && l.f[20] == 2 && s.f[22] > g.f[22] && l.f[22] == g.f[22] &&
         s.f[23] == g.f[23] && s.f[24] == g.f[24] && s.f[14] >= 8 &&
-        g.f[14] >= l.f[14]+s.f[14]-1 && g.f[14] <= l.f[14]+s.f[14]+3;
+        g.f[14] >= prior_tasks+l.f[14]+s.f[14]-2 && g.f[14] <= prior_tasks+l.f[14]+s.f[14]+3;
     return 0;
 }
 static void proc_rows(void) {
     int pid = getpid();
-    struct sample before = sample(pid, 0);
+    /* thread_rows already joined a spinner: the group keeps its cycles,
+     * while the two live task files do not. Subtract that earlier work. */
+    struct sample before = sample(pid, 0), leader = sample(pid, pid);
+    prior_tasks = before.f[14]-leader.f[14];
     pthread_t t;
     int joined = !pthread_create(&t, 0, proc_worker, 0) && !pthread_join(t, 0);
     struct sample after = sample(pid, 0);
     verdict("state", joined && worker_state && state_is(pid, 0, 'R'));
-    verdict("task", joined && worker_ok);
+    verdict("task", joined && before.ok && leader.ok && prior_tasks >= 8 && worker_ok);
     verdict("exit", joined && after.ok && before.ok && after.f[20] == 1 &&
         after.f[14]-before.f[14] >= 8 && after.f[14]-before.f[14]+1 >= worker_ticks &&
         !sample(pid, worker_tid).ok);
