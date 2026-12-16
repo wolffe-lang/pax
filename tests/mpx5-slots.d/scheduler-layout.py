@@ -45,6 +45,23 @@ def check(source, assembly):
     if reserved < values.get("SLOTS", 1) * per * 8 or reserved == 0:
         errors.append("assembly does not reserve SLOT_WORDS words for every slot")
     # px166 (step 5b): one parked space per processor at most (kernel/smp's MAX, 64), each a word
+    if (values.get("SLOTS") != 1024 or values.get("FSHIFT") != 11 or
+            values.get("FMASK") != 2047 or values.get("W_FBUCKET") != 7):
+        errors.append("futex directory or slot-plus-one packing changed")
+    # The only writes below the state-transition hook must be the hook's
+    # own store and a link update during insertion/removal.
+    direct = [line.strip() for line in source.splitlines()
+              if "store_field(" in line and not line.lstrip().startswith(("//", "fn "))]
+    if direct != ["store_field(s, off, v)",
+                  "store_field(s, offset_of(Thread, flinks), prev | (next << FSHIFT))"]:
+        errors.append("a thread field bypasses the state transition hook")
+    change = source.partition("fn put_field(")[2].partition("\n}")[0]
+    if ("off == offset_of(Thread, state) && v != FUTEX && field(s, off) == FUTEX" not in change or
+            not 0 < change.find("futex_detach(s)") < change.find("store_field(s, off, v)")):
+        errors.append("a waiter can change state while linked")
+    clear = source.partition("fn clear(s:")[2].partition("\n}")[0]
+    if "W_FBUCKET" in clear or source.count("put_slot_word(s, W_FBUCKET, 0)") != 1:
+        errors.append("directory reset is missing or follows thread reuse")
     old = values.get("OLD_MAX", 0)
     match = re.search(r"^pax_old_spaces:\s*\n\s*\.zero ([0-9 *]+)$", assembly, re.M)
     reserved = 0
@@ -75,9 +92,16 @@ def main():
                     (source.replace("const SLOT_WORDS: u64 = 8", "const SLOT_WORDS: u64 = 6"), assembly),  # pax#852: W_BURST is 6
                     (source, assembly.replace(".zero 1024 * 8 * 8", ".zero 1024 * 6 * 8")),
                     (source.replace("const OLD_MAX: u64 = 64", "const OLD_MAX: u64 = 1"), assembly),
-                    (source, assembly.replace(".zero 64 * 8", ".zero 1 * 8"))]
+                    (source, assembly.replace(".zero 64 * 8", ".zero 1 * 8")),
+                    (source.replace("W_FBUCKET: u64 = 7", "W_FBUCKET: u64 = 6"), assembly),
+                    (source.replace("FSHIFT: u64 = 11", "FSHIFT: u64 = 10"), assembly),
+                    (source.replace("FMASK: u64 = 2047", "FMASK: u64 = 1023"), assembly),
+                    (source.replace("        futex_detach(s)", ""), assembly),
+                    (source.replace("put_field(t, offset_of(Thread, state), DEAD)",
+                                    "store_field(t, offset_of(Thread, state), DEAD)"), assembly),
+                    (source.replace("    trace_state.clear(s)", "    put_slot_word(s, W_FBUCKET, 0)"), assembly)]
         assert all(check(s, a) for s, a in variants), "a broken layout was accepted"
-        print("PASS slots-scheduler-layout-selftest: nine invalid layouts rejected")
+        print("PASS slots-scheduler-layout-selftest: fifteen invalid layouts or transitions rejected")
     for error in errors:
         print("FAIL slots-scheduler-layout: " + error)
     if not errors:
