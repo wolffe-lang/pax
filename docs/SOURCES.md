@@ -127,6 +127,16 @@ No kernel, init, login, PAM or file system implementation source was read. The p
   pinned e2fsprogs are used only as programs: `mke2fs`, `debugfs`'s
   `stat` and `cat`, and `e2fsck` with `-E journal_only` and `-fn`.
 
+## Clustered reads after the wait limit
+
+- PAX at `b01f7ea11`: `kernel/tree` for held leaves, index growth,
+  truncation and writes; `kernel/ext2` and `kernel/volume` for the block
+  map; `kernel/block` and `kernel/ahci` for cached keys, page lists,
+  command completion and error counts; `kernel/user` and `kernel/files`
+  for retry, offset and destination checks. No other kernel source.
+- Read and pread probes on disposable ext3 images with 4 KiB blocks,
+  including independent file dumps and disk checks.
+
 ## Large reads from a volume (#849)
 
 - Read PAX at `87c606ff`: `kernel/tree`, `kernel/block`, `kernel/files`,
