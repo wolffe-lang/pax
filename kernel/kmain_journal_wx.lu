@@ -1287,6 +1287,7 @@ fn gc_run(cx: u64, v: u64, d: u64, old: u64, low: u64) {
     let tk = block.ch_mark(d)
     block.kick(d)
     let dwait = block.ch_wait(d, tk)
+    let ro = ext2.read_only(v)
     row("gcut-run")
     kv("groups", groups)
     kv("t1", t1)
@@ -1307,7 +1308,7 @@ fn gc_run(cx: u64, v: u64, d: u64, old: u64, low: u64) {
     kb("running", running != 0)
     kv("data", data)
     kv("dwait", dwait)
-    kv("ro", ext2.read_only(v))
+    kv("ro", ro)
     log.end()
 }
 
@@ -1325,14 +1326,20 @@ fn gc_replay(cx: u64, v: u64, old: u64, low: u64) {
             y += 1
         }
     }
+    // Every answer first: the unmount prints the journal's own line, which must not land inside the facts line.
+    let rec = ext2.recovered(v)
+    let ro = ext2.read_only(v)
+    let old_size = ext2.size(v, old)
+    let low_size = ext2.size(v, low)
+    let u = ext2.unmount(v, NOW)
     row("gcut-replay")
-    kv("recovered", ext2.recovered(v))
-    kv("ro", ext2.read_only(v))
-    kv("old_size", ext2.size(v, old))
-    kv("low_size", ext2.size(v, low))
+    kv("recovered", rec)
+    kv("ro", ro)
+    kv("old_size", old_size)
+    kv("low_size", low_size)
     kv("a", na)
     kv("n", nn)
-    kv("unmount", ext2.unmount(v, NOW))
+    kv("unmount", u)
     log.end()
 }
 
