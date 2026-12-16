@@ -13,6 +13,11 @@
 # run on PAX at 500 GB, a 1 TB root and 16 TiB less a block under KVM, local-only
 # the same way; it boots the first kernel requested. --only capacity builds
 # the checker and paxext2, and the console kernel for the local boots.
+# Journal replay safety (#607, #608): tests/mpx6-fsck.d/replay-safety.py's refusals
+# that must write nothing, its controls and its interrupted writes (a second
+# checker, fsck-fault, from fault-build.py), on ext3 and on an extent-mapped
+# journal; replay-capacity.py's replay at 16 TiB less a block under the
+# capacity rows' memory bound; and pax-replay-safety.py's refusal on PAX.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
 work=$PAX_BUILD/mpx6-fsck
@@ -36,6 +41,7 @@ export SOURCE_DATE_EPOCH=1700000000
 python3 -I "$D/monitor-test.py" "$work/monitor-tests"
 if [ "$only" = build ] || [ "$only" = all ]; then
     "$PAX_ROOT/tools/mkfsck" "$work/bin"
+    python3 -I "$D/fault-build.py" "$work/bin"  # fsck-fault: the replay's interrupted writes
     "$PAX_ROOT/tools/mkdisktools" "$work/bin" paxext2  # the ext4 rows' paxext2 --extents image
     "$PAX_ROOT/tools/mkpelt" "$work/pelt"
     "$PAX_ROOT/tools/mklope" "$work/lope"
@@ -75,6 +81,9 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
         python3 -I "$D/journal.py" "$work/bin/fsck.ext2" "$work/journal"
         # X3: the same replays on an extent-mapped journal, and extent trees checked, repaired, refused.
         python3 -I "$D/journal.py" "$work/bin/fsck.ext2" "$work/journal-ext4" --ext4 || rows=1
+        python3 -I "$D/replay-safety.py" "$work/bin/fsck.ext2" "$work/replay-safety" \
+            --fault-checker "$work/bin/fsck-fault" || rows=1
+        python3 -I "$D/replay-safety.py" "$work/bin/fsck.ext2" "$work/replay-safety-ext4" --ext4 || rows=1
         python3 -I "$D/ext4.py" "$work/bin/fsck.ext2" "$work/ext4" "$work/bin/paxext2" || rows=1
         python3 -I "$D/refusals.py" "$work/bin/fsck.ext2" "$work/refusals" || rows=1
     fi
@@ -82,6 +91,7 @@ if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
     python3 -I -B "$D/read-meter-test.py" "$work/meter-test" || rows=1
     python3 -I -B "$D/read-meter.py" "$work/meter" || rows=1
     python3 -I -B "$D/capacity.py" "$work/bin/fsck.ext2" "$work/capacity" "$work/bin/paxext2" || rows=1
+    python3 -I -B "$D/replay-capacity.py" "$work/bin/fsck.ext2" "$work/replay-capacity" || rows=1
     first=${tiers%% *}
     if [ "$only" = capacity ] && [ "${PAX_FSCK_LOCAL_BIG:-}" = 1 ]; then
         flags=(--src "$PAX_ROOT/kernel/kmain_console.lu")
@@ -103,8 +113,13 @@ if [ "$only" = rescue ] || [ "$only" = all ]; then
         python3 -I "$D/jp-rescue.py" "$PAX_ROOT" "$work/$tier" "$firmware"
     done
 fi
+pax_rows=0
 if [ "$only" = pax-corpus ] || [ "$only" = all ]; then
     python3 -I "$D/pax-corpus.py" "$PAX_ROOT" "$work"
+    kernel=$work/native/kernel/kmain_console.elf
+    [ -f "$kernel" ] || kernel=$work/release/kernel/kmain_console.elf
+    python3 -I "$D/pax-replay-safety.py" "$PAX_ROOT" "$kernel" "$work/bin/fsck.ext2" "$work/replay-safety" \
+        || pax_rows=1
 fi
 if [ "$only" = rescue ] || [ "$only" = all ]; then
     # #758's JP-rescue-late, last: JP-rescue once more on the first tier and firmware, its engine's stdout always
@@ -123,4 +138,5 @@ if [ "$only" = rescue ] || [ "$only" = all ]; then
     PATH="$late:$PATH" PAX_ENGINE=${real##*/} PAX_ENGINE_REAL=$real \
         python3 -I "$D/jp-rescue.py" "$PAX_ROOT" "$work/${tiers%% *}" "${firmware%%,*}" JP-rescue-late
 fi
+[ "$pax_rows" = 0 ] || die "PAX-journal-self-ind is red (its FAIL line above)"
 say "mpx6-fsck $only: complete (unsupported corpus rows remain explicitly unsupported)"
