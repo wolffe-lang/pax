@@ -23,7 +23,7 @@
 //! directory of the in-memory tree (not `/`). `vfstype` is `ext2` (any
 //! other refused by name). `mntops` is a comma list: `defaults`, `rw`,
 //! `ro`, `sync` (every change written before the system call returns:
-//! write-through), `async` (the default: write-back, below), `nofail` (a disk that is not there is not said),
+//! write-through), `async` (the default: write-back, below), `nofail` (a disk that is not there is not said, and its point stays usable; one that is there and fails to mount is never excused),
 //! `relatime`, `nosuid`, `nodev`, `noexec` (named in the line and not
 //! acted on: PAX honours no set-ID bit and has no device nodes); anything
 //! else is named as ignored. `freq` and `passno` are read and ignored
@@ -39,6 +39,15 @@
 //! does, so no system call sees a volume half written. A volume mounted
 //! `sync` is written through: every change on the disk before its system
 //! call returns.
+//!
+//! **A line not mounted (pax#599).** /proc/pax-fstab (kernel/procfs) has
+//! one line for each line taken: its point, its spec, how it ended and,
+//! where they apply, its device and the mount's errno. A line that had to
+//! be mounted and was not — no device and no `nofail`, a device whose mount
+//! failed (`nofail` or not), a line refused by name — guards its point when
+//! that is a directory other than `/` (kernel/tree's `guard`): every change
+//! below it is -EIO, so nothing is written to the memory or to the disk `/`
+//! is on in its place, until a mount over it.
 //!
 //! One line a mount, and one for a line that mounts nothing:
 //!
@@ -252,6 +261,21 @@ fn record(ln: u64, state: u64, dev: u64, errno: u64, pa: u64, pl: u64, sa: u64, 
         k += 1
     }
     sb8(r + 3, if sl > NAME_KEPT { NAME_KEPT + 1 } else { sl })
+}
+
+/// pax#599: the point [ga, ga + gl) of a line that had to be mounted and was not (no device without `nofail`, a
+/// device whose mount failed, `nofail` or not, a line refused by name) is guarded (kernel/tree's `guard`) when it
+/// walks to a directory: every change below it answers -EIO, so nothing a program writes there lands on the store
+/// the mount was to cover, the memory or the disk `/` is on. Never `/` (a `/` line not the root's leaves `/` as
+/// root= made it), and never a point a mount covers already. A mount over it later (root's repair) ends the guard.
+fn guard_point(ga: u64, gl: u64) {
+    if gl == 0 || is(ga, gl, "/") {
+        return
+    }
+    let point = walk(ga, gl)
+    if point != tree.NONE {
+        let _g = tree.guard(point)
+    }
 }
 
 /// pax#599: the number of the line `mount_all` or `mount_deferred` is at.
@@ -1102,6 +1126,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         put_span(a, n)
         log.end()
         record(line_now(), ST_REFUSED, block.DEVS, 0, ga, gl, fa, fl)
+        guard_point(ga, gl)
         return false
     }
     // The options.
@@ -1167,6 +1192,9 @@ fn mount_line(a: u64, n: u64) -> bool {
     if is(ta, tl, "tmpfs") {
         let made = tmpfs_line(fa, fl, ga, gl, opts, mode)
         record(line_now(), if made { ST_MOUNTED } else { ST_REFUSED }, block.DEVS, 0, ga, gl, fa, fl)
+        if !made {
+            guard_point(ga, gl)
+        }
         return made
     }
     if !is(ta, tl, "ext2") && !is(ta, tl, "ext3") && !is(ta, tl, "ext4") {
@@ -1179,6 +1207,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         log.put("; ext2, ext3, ext4 and tmpfs are the ones)")
         log.end()
         record(line_now(), ST_REFUSED, block.DEVS, 0, ga, gl, fa, fl)
+        guard_point(ga, gl)
         return false
     }
     let t3 = is(ta, tl, "ext3") // px68
@@ -1206,6 +1235,9 @@ fn mount_line(a: u64, n: u64) -> bool {
             log.end()
         }
         record(ln, if opts & O_NOFAIL != 0 { ST_ABSENT_OPTIONAL } else { ST_ABSENT }, block.DEVS, 0, ga, gl, fa, fl)
+        if opts & O_NOFAIL == 0 {
+            guard_point(ga, gl) // `nofail` excuses an absent device, and only that
+        }
         return false
     }
     let point = walk(ga, gl)
@@ -1227,6 +1259,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         log.put(": ext3 asked of a volume with no journal")
         log.end()
         record(ln, ST_REFUSED, d, 0, ga, gl, fa, fl)
+        guard_point(ga, gl)
         return false
     }
     let wt = opts & O_SYNC != 0
@@ -1250,6 +1283,7 @@ fn mount_line(a: u64, n: u64) -> bool {
         log.dec((!m + 1) as int)
         log.end()
         record(ln, ST_FAILED, d, !m + 1, ga, gl, fa, fl)
+        guard_point(ga, gl) // a present device that fails is never excused, `nofail` or not
         return false
     }
     let v = tree.mounted(m)
