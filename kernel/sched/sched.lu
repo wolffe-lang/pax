@@ -307,6 +307,7 @@ extern "c" fn pax_rdtsc() -> u64 // px88: boot/fpu.S's RDTSC
 
 extern "c" let pax_threads: *u64
 extern "c" let pax_threads_end: *u8
+extern "c" let pax_task_birth: *u64
 extern "c" let pax_sched_state: *u64
 extern "c" let pax_sched_bits: *u64
 extern "c" let pax_thread_entry: *u8
@@ -1522,6 +1523,11 @@ pub fn preempt(f: u64) -> u64 {
     // px166: a thread that must leave (`must_leave`) is not kept by either
     // return below.
     let go = must_leave(c)
+    // A lone spinner may never switch. Publish its running slice on
+    // every local tick, after the disk-gap return, before either fast exit.
+    if !go && !idle(c) && field(c, offset_of(Thread, tgid)) != 0 {
+        checkpoint(c, proc_area(c), tsc())
+    }
     // #598: the queue's head is read after wake_sleepers wrote it.
     // px166: on an application processor, a thread of a process.
     if !go && eligible() == 0 {
@@ -4288,14 +4294,10 @@ pub fn syscall_begins() {
 /// closed either way.
 pub fn syscall_ends(c: u64) {
     let si = field(c, offset_of(Thread, sysin))
-    put_field(c, offset_of(Thread, sysin), 0)
     if si > 1 && c == cur() && field(c, offset_of(Thread, tgid)) != 0 {
-        let now = tsc()
-        if now > si {
-            put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + (now - si))
-            ru_add(proc_area(c), RU_SYS, now - si)
-        }
+        checkpoint(c, proc_area(c), tsc())
     }
+    put_field(c, offset_of(Thread, sysin), 0)
 }
 
 /// How the running thread's system call was waiting when it was made
@@ -5614,6 +5616,105 @@ pub fn born(a: u64) -> u64 {
     unsafe { ((a + A_BORN * 8) as *u64).read_volatile() }
 }
 
+/// Account on the running CPU, under the kernel lock. The timestamp is
+/// local: a reader on another processor sees both counters through this
+/// checkpoint, never a difference between two processors' TSCs. Advance
+/// both together: charging just system time at syscall return could make
+/// a remote reader see the user part (total minus system) fall.
+fn checkpoint(c: u64, a: u64, now: u64) {
+    let r = percpu.mine()
+    let was = percpu.get(r, percpu.ACCT_FROM)
+    percpu.put(r, percpu.ACCT_FROM, now)
+    if was != 0 && now > was {
+        put_field(c, offset_of(Thread, cpu), field(c, offset_of(Thread, cpu)) + (now - was))
+        ru_add(a, RU_CPU, now - was)
+    }
+    let si = field(c, offset_of(Thread, sysin))
+    if si > 1 {
+        if now > si {
+            put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + (now - si))
+            ru_add(a, RU_SYS, now - si)
+        }
+        put_field(c, offset_of(Thread, sysin), now)
+    }
+}
+
+/// block.gap will give back the lock and turn interrupts on. Until its
+/// retake this task cannot switch, even when its processor takes a tick.
+/// Close both brackets here, not at the first (possibly much later) tick.
+pub fn pause_charge() {
+    let c = cur()
+    if idle(c) || field(c, offset_of(Thread, tgid)) == 0 { return }
+    checkpoint(c, proc_area(c), tsc())
+    percpu.put(percpu.mine(), percpu.ACCT_FROM, NEVER)
+}
+
+pub fn resume_charge() {
+    let r = percpu.mine()
+    if percpu.get(r, percpu.ACCT_FROM) != NEVER { return }
+    let now = tsc()
+    percpu.put(r, percpu.ACCT_FROM, now)
+    let c = cur()
+    if field(c, offset_of(Thread, sysin)) > 1 {
+        put_field(c, offset_of(Thread, sysin), now)
+    }
+}
+
+/// kernel/process calls this after clone_thread succeeds, still under the
+/// lock and before the new task can run. A reused slot gets a fresh tick.
+pub fn task_created(s: u64) {
+    // # Safety: s < SLOTS, one u64 per slot in boot/sched.S.
+    unsafe { ((pax_task_birth as u64 + s * 8) as *u64).write_volatile(timer.ticks()) }
+}
+
+pub fn task_born(s: u64) -> u64 {
+    // # Safety: as task_created, a live non-leader slot.
+    unsafe { ((pax_task_birth as u64 + s * 8) as *u64).read_volatile() }
+}
+
+/// proc_pid_stat(5)'s state letter for the selected slot, not the
+/// reader. An exited leader can still hold its group's area (HELD).
+pub fn task_state(s: u64) -> u64 {
+    let st = field(s, offset_of(Thread, state))
+    if st == ZOMBIE || st == DEAD || st == HELD { return 90 } // Z
+    if st == TRACED { return 116 } // t
+    let l = field(s, offset_of(Thread, lead))
+    if st == STOPPED || field(l, offset_of(Thread, stopped)) != 0 { return 84 } // T
+    let on = slot_word(s, W_CPU)
+    if st == VFORK || (on != 0 && percpu.get(smp.record(on - 1), percpu.ACCT_FROM) == NEVER) {
+        return 68 // D
+    }
+    if st == RUNNING || st == READY { 82 } else { 83 } // R or S
+}
+
+/// /proc uses the same split as getrusage. Read the group accumulator,
+/// not the live threads' sum: exited tasks stay counted, waited children
+/// live in RU_KIDS alone. Remote tasks are current through their last
+/// delivered tick, switch or syscall return. Include our own open slice
+/// only for a read of our task or its group.
+pub fn stat_ticks(s: u64, group: bool) -> (u64, u64) {
+    let a = proc_area(s)
+    var cpu = if group { ru_get(a, RU_CPU) } else { field(s, offset_of(Thread, cpu)) }
+    var sys = if group { ru_get(a, RU_SYS) } else { field(s, offset_of(Thread, sys)) }
+    let c = cur()
+    if c == s || (group && field(c, offset_of(Thread, lead)) == s) {
+        let (run, open) = pending_charge(c)
+        cpu += run
+        sys += open
+    }
+    let system = if sys > cpu { cpu } else { sys }
+    (cycles_ns(cpu - system) / 10000000, cycles_ns(system) / 10000000)
+}
+
+fn pending_charge(c: u64) -> (u64, u64) {
+    let now = tsc()
+    let was = percpu.get(percpu.mine(), percpu.ACCT_FROM)
+    let run = if was != 0 && now > was { now - was } else { 0 }
+    let si = field(c, offset_of(Thread, sysin))
+    let open = if si > 1 && now > si { now - si } else { 0 }
+    (run, open)
+}
+
 /// The switch from slot `from` to slot `to` (`run_next`, IF clear): the
 /// run `from` has had since it was switched in charged to it and to its
 /// process; its system call's bracket, if one is open, closed at this
@@ -5624,7 +5725,6 @@ pub fn born(a: u64) -> u64 {
 /// neither when it has ended. Kernel threads (no process) count nothing.
 fn account(from: u64, to: u64) {
     let now = tsc()
-    let was = in_tsc()
     put_in_tsc(now)
     // px166: an application processor's idle loop is no slot: nothing is
     // charged to it, and nothing is reopened for it.
@@ -5642,19 +5742,11 @@ fn account(from: u64, to: u64) {
             panic.fail("sched: a thread's leader is another process's, slot", from)
         }
         let a = proc_area(from)
-        if was != 0 && now > was {
-            put_field(from, offset_of(Thread, cpu), field(from, offset_of(Thread, cpu)) + (now - was))
-            ru_add(a, RU_CPU, now - was)
-        }
-        let si = field(from, offset_of(Thread, sysin))
-        if si > 1 {
-            if now > si {
-                put_field(from, offset_of(Thread, sys), field(from, offset_of(Thread, sys)) + (now - si))
-                ru_add(a, RU_SYS, now - si)
-            }
-            put_field(from, offset_of(Thread, sysin), if to == from { now } else { 1 })
-        }
+        checkpoint(from, a, now)
         if to != from {
+            if field(from, offset_of(Thread, sysin)) > 1 {
+                put_field(from, offset_of(Thread, sysin), 1)
+            }
             let st = field(from, offset_of(Thread, state))
             if st == READY || st == RUNNING {
                 put_field(from, offset_of(Thread, ics), field(from, offset_of(Thread, ics)) + 1)
@@ -5664,6 +5756,10 @@ fn account(from: u64, to: u64) {
                 ru_add(a, RU_VCS, 1)
             }
         }
+    } else {
+        // A run starting from idle or a kernel thread has no outgoing
+        // charge to set the boundary for the incoming task.
+        percpu.put(percpu.mine(), percpu.ACCT_FROM, now)
     }
     if to != from && to != percpu.IDLE_SLOT && field(to, offset_of(Thread, sysin)) == 1 {
         put_field(to, offset_of(Thread, sysin), now)
@@ -5785,11 +5881,7 @@ pub fn usage(which: u64) -> (u64, u64, u64, u64, u64) {
     if which == 1 {
         return (ru_get(a, RU_KIDS + RU_CPU), ru_get(a, RU_KIDS + RU_SYS), ru_get(a, RU_KIDS + RU_PEAK), ru_get(a, RU_KIDS + RU_VCS), ru_get(a, RU_KIDS + RU_ICS))
     }
-    let now = tsc()
-    let was = in_tsc()
-    let run = if was != 0 && now > was { now - was } else { 0 }
-    let si = field(c, offset_of(Thread, sysin))
-    let open = if si > 1 && now > si { now - si } else { 0 }
+    let (run, open) = pending_charge(c)
     let pk = ru_get(a, RU_PEAK)
     let (mw, ms) = mm_take(c) // px166 (stage 3a, unit 2): the space's tables walked under its mm word
     let live = if mw != 0 { paging.user_pages(paging.live()) } else { 0 }
