@@ -3340,7 +3340,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     if blk == BAD || blk == 0 {
         return (0, 0, 0)
     }
-    let a = if made || (o == 0 && n == b) { block.fresh_data(vw(v, V_DEV), blk, b) } else { dget(v, blk) }
+    let a = if made || (o == 0 && n == b) || xd { block.fresh_data(vw(v, V_DEV), blk, b) } else { dget(v, blk) }
     if a == 0 {
         return (0, 0, 0)
     }
