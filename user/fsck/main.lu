@@ -914,6 +914,28 @@ fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, ful
         io => { return io },
     }
     if planned { refresh(mut v)? }
+    // A plant, never shipped: the replay's writes put back before the decision, as the checker made them before
+    // its plan was read through (homes in log order with no read-back, the journal and primary superblocks,
+    // then the report), so every later refusal finds the log already consumed.
+    var replaying = planned
+    if planned {
+        let early = walk(mut v, 3) else |e| match e {
+            io => { return io },
+            unsupported => { return 4 },
+        }
+        fs_sync(v.fd) else |_| { return io }
+        put_be(mut v.plan.jsb, 24, (v.plan.seq + v.plan.txs + 1) & 4294967295)
+        put_be(mut v.plan.jsb, 28, 0)
+        diskio.write_at(v.fd, v.plan.map[0] * v.bs, v.plan.jsb)?
+        fs_sync(v.fd) else |_| { return io }
+        var home = diskio.exact(v.fd, 1024, 1024)?
+        diskio.put(mut home, 96, u(home, 96, 4) & 0xfffffffb, 4)
+        diskio.write_at(v.fd, 1024, home)?
+        fs_sync(v.fd) else |_| { return io }
+        let n = v.plan.txs, revoked = v.plan.tags - early
+        print("Journal recovery complete: {n} transactions, {early} blocks, {revoked} revoked")
+        replaying = false
+    }
     if u(v.sb, 232, 4) != 0 { print("unsupported: nonempty on-disk orphan chain; no repair committed"); return 4 }
     prepare(mut v)
     pass1(mut v)?
@@ -925,7 +947,7 @@ fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, ful
     let problems = v.problems, fixed = v.fixed, left = v.left
     print("fsck.ext2: {problems} findings, {fixed} planned repairs, {left} uncorrected")
     if left != 0 { return if mode == 0 && left == v.soft then 0 else 4 }
-    if planned {
+    if replaying {
         for p in v.patches {
             if touches_journal(v, p.at, p.bytes.len) {
                 let at = p.at
@@ -936,13 +958,13 @@ fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, ful
     }
     // Write second, verify before reporting: the replay, read back before its log is consumed, then the repairs.
     var written = 0
-    if planned { written = apply_replay(mut v)? }
+    if replaying { written = apply_replay(mut v)? }
     var status = 0
     if mode != 0 && fixed != 0 {
         commit(mut v)?
         status = 1
     }
-    if planned {
+    if replaying {
         let n = v.plan.txs, revoked = v.plan.tags - written
         print("Journal recovery complete: {n} transactions, {written} blocks, {revoked} revoked")
     }
