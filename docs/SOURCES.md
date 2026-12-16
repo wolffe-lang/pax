@@ -54,6 +54,14 @@
   serial output against PAX's own kernel symbols. No other kernel or
   file-system source was consulted.
 
+## Colliding journal reuse guards
+
+- Read PAX's `kernel/journal`, `kernel/block`, `kernel/ext2`,
+  `kernel/kmain_journal_wx.lu` and `tests/mpx6-journal.d/wx.py` at
+  `7dc781f0` for the bitmap snapshots, commit tickets, guard key lookup
+  and test fixture. Compared the earlier guard work in #411, #427 and
+  #880. No other implementation was read.
+
 ## Large reads from a volume (#849)
 
 - Read PAX at `87c606ff`: `kernel/tree`, `kernel/block`, `kernel/files`,
