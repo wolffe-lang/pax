@@ -214,6 +214,9 @@ class Rows:
                    "frees in 64 groups admitted, each group guarded, committed")
         self.judge("guard-newfree", [("freed", eq(2)), ("x_guard_after_y", zero), ("x_guard_after_x", one), ("commit", zero)],
                    "a block clear in its group's snapshot, freed later in the transaction, is guarded until the commit")
+        self.judge("guard-collision", [("both", one), ("wait", zero), ("dropped", one), ("retained", one),
+                                       ("running", one), ("commit", zero), ("released", one)],
+                   "finishing the older transaction drops group 0 without hiding group 512's running guard")
         self.judge("global-cache", [("b_held", eq(384)), ("admit", neg(ENOMEM)), ("a_running", zero),
                                     ("b_running", eq(384)), ("b_commits", zero), ("pinned_after_admit", zero)],
                    "384 buffers running on B: 113 planned on A (one of them freed in the operation) refused -ENOMEM; "
