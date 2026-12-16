@@ -200,6 +200,7 @@ KLOCK_WINDOWS = (("sync", "sync0", "sync", "fsync, fdatasync, syncfs and sync(2)
                  ("raw", "raw0", "raw", "4 MiB and 1000 unaligned bytes written to /dev/sdb raw and read back"))
 DEFERRED_WAITS = {
     "META-UNDER-KLOCK-klock2": ("#883", "meta-write"),
+    "META-UNDER-KLOCK-klockusb": ("#883", "meta-write"),
     "SYNC-UNDER-KLOCK-klock3": ("#884", "journal"),
 }
 UNDER = ("data", "meta-read", "meta-write", "journal", "flush", "raw", "other", "usb")
